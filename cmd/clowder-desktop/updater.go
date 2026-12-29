@@ -31,6 +31,8 @@ const (
 type desktopUpdater struct {
 	app                     *application.App
 	mainWin                 *application.WebviewWindow
+	revealWindow            func()
+	trayHidden              func() bool
 	backendURL              string
 	attached                bool
 	dataPath                string
@@ -280,14 +282,9 @@ func (u *desktopUpdater) OnMenuClick() {
 }
 
 func (u *desktopUpdater) showWindow() {
-	if u.mainWin == nil {
-		return
+	if u.revealWindow != nil {
+		u.revealWindow()
 	}
-	if u.mainWin.IsMinimised() {
-		u.mainWin.UnMinimise()
-	}
-	u.mainWin.Show()
-	u.mainWin.Focus()
 }
 
 // CheckAuto honors the shared auto-check preference before contacting GitHub,

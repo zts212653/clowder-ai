@@ -20,7 +20,13 @@ import {
   fetchAttachmentsAsFiles,
   writeTextToClipboard,
 } from "../../lib/messageCopy";
-import { CLOWDER_FILE_REF_MIME, extractDroppedFiles, type ComposerHandle } from "../../lib/composerDrag";
+import {
+  CLOWDER_FILE_REF_MIME,
+  handleComposerFileDrop,
+  uploadRemoteDroppedItems,
+  type ComposerHandle,
+} from "../../lib/composerDrag";
+import { relayClient } from "../../lib/relayClient";
 
 function detectDragMode(dt: DataTransfer): "none" | "files" | "ref" {
   const types = Array.from(dt.types);
@@ -162,12 +168,16 @@ function useChatFileDrag(
       dragDepthRef.current = 0;
       setDragMode("none");
       setDropNotice("");
+      if (relayClient.isRemoteMode()) {
+        uploadRemoteDroppedItems(ev.items, composerRef.current, setDropNotice, L);
+        return;
+      }
       composerRef.current?.insertLocalPaths(ev.items);
       window.requestAnimationFrame(() => {
         composerRef.current?.focus();
       });
     });
-  }, [composerRef]);
+  }, [composerRef, L]);
 
   const dragHandlers = {
     onDragEnter: (e: DragEvent<HTMLElement>) => {
@@ -200,17 +210,15 @@ function useChatFileDrag(
         if (refText) handleQuoteFile(refText);
         return;
       }
-      if (supportsDesktopFileDrop()) return;
-      const { files, skippedDirs } = extractDroppedFiles(e.dataTransfer);
-      if (skippedDirs > 0) {
-        setDropNotice(
-          L(
-            "浏览器无法读取拖入的文件夹路径，请复制文件夹后粘贴，或使用桌面端直接拖入",
-            "Browser cannot read dropped folder paths — copy and paste the folder path, or drag it in the desktop app",
-          ),
-        );
-      }
-      if (files.length > 0) composerRef.current?.addFiles(files);
+      handleComposerFileDrop({
+        dataTransfer: e.dataTransfer,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        target: "chat",
+        composer: composerRef.current,
+        setNotice: setDropNotice,
+        L,
+      });
     },
   };
 

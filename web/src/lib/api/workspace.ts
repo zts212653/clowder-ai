@@ -78,12 +78,16 @@ export interface RemoveWorktreesResult {
   repos: ProjectWorktrees[];
 }
 
+export type GitDiffScope = "working" | "branch";
+
 export interface GitChangeFile {
   path: string;
   relPath: string;
-  status: "M" | "A" | "D" | "R" | "U" | string;
+  origPath?: string;
+  status: "M" | "A" | "D" | "R" | "C" | "U" | string;
   staged: boolean;
   unstaged: boolean;
+  conflicted?: boolean;
   additions: number;
   deletions: number;
 }
@@ -92,10 +96,26 @@ export interface GitRepoStatus {
   projectId: string;
   projectName: string;
   projectPath: string;
+  dirName?: string;
+  mainBranch?: string;
   isGitRepo: boolean;
+  isWorktree?: boolean;
+  isMain?: boolean;
+  isSubmodule?: boolean;
   branch?: string;
+  upstream?: string;
+  ahead?: number;
+  behind?: number;
+  aheadMain?: number;
+  topicId?: string;
+  topicTitle?: string;
+  isCurrentTopic?: boolean;
+  agents?: WorktreeAgent[];
   files: GitChangeFile[];
+  filesTruncated?: boolean;
+  totalFiles?: number;
   error?: string;
+  errorCode?: string;
 }
 
 export interface GitDiffResult {
@@ -107,6 +127,7 @@ export interface GitDiffResult {
   truncated?: boolean;
   isBinary?: boolean;
   untracked?: boolean;
+  scope?: GitDiffScope;
 }
 
 export interface PickFolderResult {
@@ -253,14 +274,18 @@ export const workspaceApi = {
         body: JSON.stringify(body),
       },
     ),
-  getTopicGitStatus: (topicId: string) =>
-    req<{ repos: GitRepoStatus[] }>(
-      `/api/v1/topics/${encodeURIComponent(topicId)}/git/status`,
-    ).then((r) => r.repos),
-  getTopicGitDiff: (topicId: string, repoPath: string, relPath: string) => {
+  getTopicGitStatus: (topicId: string, scope: GitDiffScope = "working", signal?: AbortSignal) => {
+    const qs = scope === "branch" ? "?scope=branch" : "";
+    return req<{ repos: GitRepoStatus[] }>(
+      `/api/v1/topics/${encodeURIComponent(topicId)}/git/status${qs}`,
+      signal ? { signal } : undefined,
+    ).then((r) => r.repos);
+  },
+  getTopicGitDiff: (topicId: string, repoPath: string, relPath: string, scope: GitDiffScope = "working") => {
     const qs = new URLSearchParams();
     qs.set("repo", repoPath);
     qs.set("path", relPath);
+    if (scope === "branch") qs.set("scope", "branch");
     return req<GitDiffResult>(
       `/api/v1/topics/${encodeURIComponent(topicId)}/git/diff?${qs.toString()}`,
     );

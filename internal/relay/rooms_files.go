@@ -30,7 +30,11 @@ func writeEncryptedBlob(dir, fileID string, body io.Reader, maxBytes int64, expe
 		return "", 0, "", err
 	}
 	hasher := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(body, maxBytes+1))
+	var src io.Reader = body
+	if maxBytes > 0 {
+		src = io.LimitReader(body, maxBytes+1)
+	}
+	written, copyErr := io.Copy(io.MultiWriter(f, hasher), src)
 	closeErr := f.Close()
 	if copyErr != nil {
 		_ = procutil.Remove(tmpPath)
@@ -44,7 +48,7 @@ func writeEncryptedBlob(dir, fileID string, body io.Reader, maxBytes int64, expe
 		_ = procutil.Remove(tmpPath)
 		return "", 0, "", errors.New("empty file payload")
 	}
-	if written > maxBytes {
+	if maxBytes > 0 && written > maxBytes {
 		_ = procutil.Remove(tmpPath)
 		return "", 0, "", ErrRoomFileTooLarge
 	}
@@ -58,6 +62,65 @@ func writeEncryptedBlob(dir, fileID string, body io.Reader, maxBytes int64, expe
 		return "", 0, "", err
 	}
 	return finalPath, written, actualHash, nil
+}
+
+var cgf2BlockBuckets = [...]uint64{1, 2, 4, 8, 16, 32, 64, 128, 256, 321}
+
+// CGF2PaddedBlockCount returns the discrete fixed-block bucket (>= dataBlocks) used by CGF2
+// so relays observe only 10 coarse ciphertext sizes for files <= 20 MiB and exact block counts above.
+func CGF2PaddedBlockCount(dataBlocks uint64) uint64 {
+	if dataBlocks == 0 {
+		dataBlocks = 1
+	}
+	for _, b := range cgf2BlockBuckets {
+		if dataBlocks <= b {
+			return b
+		}
+	}
+	return dataBlocks
+}
+
+// CGF2CipherSize returns the exact CGF2 ciphertext byte length for a plaintext file of
+// plainSize bytes (4B magic + padded 64 KiB GCM blocks), or -1 if negative or overflowing.
+func CGF2CipherSize(plainSize int64) int64 {
+	if plainSize < 0 {
+		return -1
+	}
+	const (
+		cgf2BlockCipherBytes = 64 << 10
+		cgf2BlockDataCap     = cgf2BlockCipherBytes - 16 - 5
+		maxSafePlain         = (1<<62 - 4) / 2
+	)
+	if plainSize > maxSafePlain {
+		return -1
+	}
+	dataBlocks := uint64(plainSize)/cgf2BlockDataCap + 1
+	return 4 + int64(CGF2PaddedBlockCount(dataBlocks))*cgf2BlockCipherBytes
+}
+
+// effectiveMaxCipherBytes converts configured plaintext MaxFileBytes (<0 = unlimited,
+// 0 = DefaultMaxRoomFileBytes) into the CGF2 ciphertext byte ceiling, respecting global disk cap.
+func (rs *RoomStore) effectiveMaxCipherBytes() int64 {
+	var limit int64
+	switch {
+	case rs.opts.MaxFileBytes < 0:
+		limit = 0 // unlimited per-file
+	case rs.opts.MaxFileBytes == 0:
+		limit = CGF2CipherSize(DefaultMaxRoomFileBytes)
+	default:
+		limit = CGF2CipherSize(rs.opts.MaxFileBytes)
+	}
+	// Preserve existing room blob-quota cap when MaxFileBytes is at or below the default 20 MiB;
+	// custom operators raising MaxFileBytes above MaxBlobQuota can still store single large files
+	// (LRU eviction keeps the newly committed blob).
+	if limit > 0 && rs.opts.MaxFileBytes >= 0 && rs.opts.MaxFileBytes <= DefaultMaxRoomFileBytes &&
+		rs.opts.MaxBlobQuota > 0 && limit > rs.opts.MaxBlobQuota {
+		limit = rs.opts.MaxBlobQuota
+	}
+	if rs.opts.MaxTotalBlobBytes > 0 && (limit <= 0 || limit > rs.opts.MaxTotalBlobBytes) {
+		limit = rs.opts.MaxTotalBlobBytes
+	}
+	return limit
 }
 
 // PutFileWithDigest streams an opaque encrypted file blob to disk and verifies expectedSHA256 (when non-empty)
@@ -89,16 +152,7 @@ func (rs *RoomStore) putRoomFileWithQuota(
 		return RoomFileMeta{}, err
 	}
 	fileID := "rf_" + B64U(rawID)
-	limit := rs.opts.MaxFileBytes
-	if limit == DefaultMaxRoomFileBytes {
-		limit = MaxPeerCipherBytes
-	}
-	if rs.opts.MaxBlobQuota > 0 && limit > rs.opts.MaxBlobQuota {
-		limit = rs.opts.MaxBlobQuota
-	}
-	if rs.opts.MaxTotalBlobBytes > 0 && limit > rs.opts.MaxTotalBlobBytes {
-		limit = rs.opts.MaxTotalBlobBytes
-	}
+	limit := rs.effectiveMaxCipherBytes()
 	finalPath, written, actualHash, err := writeEncryptedBlob(filepath.Join(rs.blobDir, roomID), fileID, body, limit, expectedSHA256)
 	if err != nil {
 		return RoomFileMeta{}, err

@@ -1,4 +1,4 @@
-import type { Topic } from "./api";
+import type { Project, Topic } from "./api";
 import { formatLocaleTag, tr } from "./i18n.ts";
 import {
   compareActivityTimestampsDesc,
@@ -7,7 +7,11 @@ import {
   type TopicSortBy,
 } from "./topicFilter.ts";
 import {
+  appendAttachedHiddenSubtopics,
   buildSidebarTreeRows,
+  indexHiddenSubtopics,
+  sidebarAnchorId,
+  type BuildSidebarTreeOptions,
   type BuiltSidebarTree,
   type SidebarTopUnit,
 } from "./topicTree.ts";
@@ -33,11 +37,13 @@ export type TopicGroupBy = "none" | "project";
 export interface SidebarViewPrefs {
   groupBy: TopicGroupBy;
   sortBy: TopicSortBy;
+  showHiddenSubtopics: boolean;
 }
 
 export const DEFAULT_SIDEBAR_VIEW_PREFS: SidebarViewPrefs = {
   groupBy: "none",
   sortBy: "activity",
+  showHiddenSubtopics: false,
 };
 
 export const NO_PROJECT_GROUP_ID = "__none__";
@@ -122,7 +128,7 @@ export function readSidebarViewPrefs(): SidebarViewPrefs {
     const groupBy: TopicGroupBy = parsed.groupBy === "project" ? "project" : "none";
     const sortBy: TopicSortBy =
       parsed.sortBy === "created" || parsed.sortBy === "manual" ? parsed.sortBy : "activity";
-    return { groupBy, sortBy };
+    return { groupBy, sortBy, showHiddenSubtopics: Boolean(parsed.showHiddenSubtopics) };
   } catch {
     return DEFAULT_SIDEBAR_VIEW_PREFS;
   }
@@ -184,6 +190,22 @@ export function getPrimaryProjectId(topic: Topic): string {
     : NO_PROJECT_GROUP_ID;
 }
 
+export function freeTopicProject(topicGroups: string[] = []): Project {
+  return { id: NO_PROJECT_GROUP_ID, name: tr("自由话题", "Free Topics"), path: "", createdAt: "", topicGroups };
+}
+
+export function applyProjectGroupToTopics(
+  list: Topic[],
+  project: Project,
+  changes: Map<string, string | undefined>,
+): Topic[] {
+  return list.map((t) =>
+    getPrimaryProjectId(t) === project.id
+      ? { ...t, projects: project.id === NO_PROJECT_GROUP_ID ? t.projects : [project, ...t.projects.slice(1)], groupName: changes.get(t.id) ?? t.groupName }
+      : t,
+  );
+}
+
 export interface FolderTopicIndicators {
   hasWorking: boolean;
   hasUrgent: boolean;
@@ -201,6 +223,7 @@ export interface FolderUnreadSummary {
 export interface SidebarProjectSection extends FolderTopicIndicators {
   name: string;
   topics: Topic[];
+  tree: BuiltSidebarTree;
   pinnedCount: number;
   firstPinnedTopicId?: string;
 }
@@ -222,7 +245,8 @@ export interface SidebarProjectGroup extends FolderTopicIndicators {
   tree: BuiltSidebarTree;
 }
 
-export interface BuildProjectGroupsOptions {
+export interface BuildProjectGroupsOptions
+  extends Pick<BuildSidebarTreeOptions, "hiddenSubtopics" | "defaultCollapsedHidden" | "expandedHiddenParentIds"> {
   sortBy: TopicSortBy;
   projectOrder: string[];
   projects?: Topic["projects"];
@@ -411,13 +435,13 @@ export function formatPinnedOriginInfo(topic: Topic): {
   const hasProject = topic.projects.length > 0 && Boolean(topic.projects[0]?.id);
   const baseName = hasProject
     ? topic.projects[0].name || topic.projects[0].id
-    : tr("未关联项目", "No Project");
+    : tr("自由话题", "Free Topics");
   const extraCount = hasProject ? Math.max(0, topic.projects.length - 1) : 0;
   const groupName = topic.groupName?.trim() || "";
   const label = groupName ? `${baseName} · ${groupName}` : baseName;
   const fullProjects = hasProject
     ? topic.projects.map((p) => p.name || p.id).join(" + ")
-    : tr("未关联项目", "No Project");
+    : tr("自由话题", "Free Topics");
   const tooltip = groupName ? `${fullProjects} · ${groupName}` : fullProjects;
   return { shortLabel: baseName, label, extraCount, tooltip };
 }
@@ -428,7 +452,6 @@ export function formatPinnedOriginInfo(topic: Topic): {
  * - Pinned topics are passed separately via `opts.pinnedTopics` so counts reflect
  *   only remaining unpinned topics while keeping all-pinned projects/groups reachable.
  * - Within each project group, tag/subtopic trees remain enabled with visual depth capped at 1.
- * - Unassigned topics gather in a quiet trailing "未关联项目" bucket.
  */
 export function buildSidebarProjectGroups(
   topics: Topic[],
@@ -461,7 +484,7 @@ export function buildSidebarProjectGroups(
     } else {
       const name =
         pid === NO_PROJECT_GROUP_ID
-          ? tr("未关联项目", "No Project")
+          ? tr("自由话题", "Free Topics")
           : (t.projects[0]?.name || pid);
       buckets.set(pid, { name, topics: [t] });
     }
@@ -482,39 +505,49 @@ export function buildSidebarProjectGroups(
 
   const unreadExcludeTopicId =
     opts.unreadExcludeTopicId !== undefined ? opts.unreadExcludeTopicId : opts.activeTopicId;
+  const hiddenIndex = indexHiddenSubtopics(opts.hiddenSubtopics);
+  const shownHidden = opts.defaultCollapsedHidden === false && hiddenIndex.size > 0 ? hiddenIndex : undefined;
 
   const groups: SidebarProjectGroup[] = [];
   for (const [id, bucket] of buckets.entries()) {
-    const indicators = summarizeFolderTopicIndicators(bucket.topics, unreadExcludeTopicId);
-    let hasActiveTopic = false;
-    let latestActivity = "";
-    let latestCreatedAt = "";
-
-    for (const t of bucket.topics) {
-      if (opts.activeTopicId && t.id === opts.activeTopicId) hasActiveTopic = true;
-      const act = getTopicActivityTimestamp(t);
-      if (!latestActivity || compareActivityTimestampsDesc(act, latestActivity) < 0) {
-        latestActivity = act;
-      }
-      const cr = t.createdAt || "";
-      if (!latestCreatedAt || compareActivityTimestampsDesc(cr, latestCreatedAt) < 0) {
-        latestCreatedAt = cr;
-      }
-    }
-
     const project = opts.projects?.find((p) => p.id === id) ?? bucket.topics[0]?.projects[0];
     const names = project?.topicGroups ?? [];
     const projPinned = pinnedByProjectList.get(id) ?? [];
     const ungroupedPinned = projPinned.filter((t) => !t.groupName || !names.includes(t.groupName));
+    const allGroupTopics = appendAttachedHiddenSubtopics(bucket.topics, shownHidden);
+    const indicators = summarizeFolderTopicIndicators(allGroupTopics, unreadExcludeTopicId);
+    let hasActiveTopic = false;
+    let latestActivity = "";
+    let latestCreatedAt = "";
+
+    for (const t of allGroupTopics) {
+      if (opts.activeTopicId && t.id === opts.activeTopicId) hasActiveTopic = true;
+      const act = getTopicActivityTimestamp(t);
+      if (!latestActivity || compareActivityTimestampsDesc(act, latestActivity) < 0) latestActivity = act;
+      const cr = t.createdAt || "";
+      if (!latestCreatedAt || compareActivityTimestampsDesc(cr, latestCreatedAt) < 0) latestCreatedAt = cr;
+    }
+
+    const treeOpts: BuildSidebarTreeOptions = {
+      sortBy: opts.sortBy,
+      maxVisualDepth: PROJECT_GROUP_MAX_NEST_DEPTH,
+      unreadExcludeTopicId,
+      hiddenSubtopics: hiddenIndex.size > 0 ? hiddenIndex : undefined,
+      defaultCollapsedHidden: opts.defaultCollapsedHidden,
+      expandedHiddenParentIds: opts.expandedHiddenParentIds,
+    };
     const sections = names
       .map((name) => {
         const sPinned = pinnedBySectionList.get(`${id}::${name}`) ?? [];
-        const sectionTopics = bucket.topics
+        const sectionRoots = bucket.topics
           .filter((t) => t.groupName === name)
           .sort((a, b) => compareTopicsBySort(a, b, opts.sortBy));
+        const sectionTopics = appendAttachedHiddenSubtopics(sectionRoots, shownHidden);
+        const sectionTree = buildSidebarTreeRows(sectionRoots, opts.collapsedParentIds, opts.activeTopicId, treeOpts);
         return {
           name,
           topics: sectionTopics,
+          tree: sectionTree,
           pinnedCount: sPinned.length,
           firstPinnedTopicId: sPinned[0]?.id,
           ...summarizeFolderTopicIndicators(sectionTopics, unreadExcludeTopicId),
@@ -525,19 +558,18 @@ export function buildSidebarProjectGroups(
       bucket.topics.filter((t) => !t.groupName || !names.includes(t.groupName)),
       opts.collapsedParentIds,
       opts.activeTopicId,
-      {
-        sortBy: opts.sortBy,
-        maxVisualDepth: PROJECT_GROUP_MAX_NEST_DEPTH,
-        unreadExcludeTopicId,
-      },
+      treeOpts,
     );
+    hasActiveTopic ||=
+      tree.rows.some((r) => r.descendantActive) ||
+      sections.some((s) => s.tree.rows.some((r) => r.descendantActive));
 
     groups.push({
       id,
       name: bucket.name,
       project,
       sections,
-      count: bucket.topics.length,
+      count: allGroupTopics.length,
       pinnedCount: projPinned.length,
       ungroupedPinnedCount: ungroupedPinned.length,
       firstPinnedTopicId: projPinned[0]?.id,
@@ -552,9 +584,6 @@ export function buildSidebarProjectGroups(
   }
 
   groups.sort((a, b) => {
-    if (a.id === NO_PROJECT_GROUP_ID && b.id !== NO_PROJECT_GROUP_ID) return 1;
-    if (b.id === NO_PROJECT_GROUP_ID && a.id !== NO_PROJECT_GROUP_ID) return -1;
-
     const ra = orderRank.get(a.id);
     const rb = orderRank.get(b.id);
     if (ra !== undefined && rb !== undefined && ra !== rb) return ra - rb;
@@ -575,7 +604,7 @@ export function buildSidebarProjectGroups(
 }
 
 export function canDragProjectGroups(
-  view: SidebarViewPrefs,
+  view: Pick<SidebarViewPrefs, "groupBy">,
   opts: { filterActive: boolean; query: string; archivedOnly: boolean },
 ): boolean {
   if (opts.filterActive || opts.archivedOnly || opts.query.trim() !== "") return false;
@@ -586,7 +615,7 @@ export const canDragCrossGroupInProject = canDragProjectGroups;
 
 export function canDragUnitInZone(
   pinned: boolean,
-  view: SidebarViewPrefs,
+  view: Pick<SidebarViewPrefs, "sortBy">,
   opts: { filterActive: boolean; query: string; archivedOnly: boolean },
 ): boolean {
   if (opts.filterActive || opts.archivedOnly || opts.query.trim() !== "") return false;
@@ -625,21 +654,20 @@ export function mergeReorderedProjectOrder(
   prevOrder: string[],
   visibleReorderedIds: string[],
 ): string[] {
-  const cleaned = visibleReorderedIds.filter((id) => id !== NO_PROJECT_GROUP_ID);
-  const cleanedSet = new Set(cleaned);
+  const visibleSet = new Set(visibleReorderedIds);
   const out: string[] = [];
   let cursor = 0;
   for (const id of prevOrder) {
-    if (cleanedSet.has(id)) {
-      if (cursor < cleaned.length) {
-        out.push(cleaned[cursor++]);
+    if (visibleSet.has(id)) {
+      if (cursor < visibleReorderedIds.length) {
+        out.push(visibleReorderedIds[cursor++]);
       }
-    } else if (id !== NO_PROJECT_GROUP_ID) {
+    } else {
       out.push(id);
     }
   }
-  while (cursor < cleaned.length) {
-    out.push(cleaned[cursor++]);
+  while (cursor < visibleReorderedIds.length) {
+    out.push(visibleReorderedIds[cursor++]);
   }
   return out;
 }
@@ -653,7 +681,7 @@ export function selectedGroupTopics(
   const idSet = ids instanceof Set ? ids : new Set(ids);
   return pool.filter(
     (t) =>
-      t.projects[0]?.id === projectId &&
+      getPrimaryProjectId(t) === projectId &&
       idSet.has(t.id) &&
       (targetGroup === undefined || t.groupName !== targetGroup),
   );
@@ -710,10 +738,34 @@ export function buildBatchTopicSections(
   };
 }
 
-export function revealSelection(prev: Record<string, boolean>, previous: string | null, selected: string, pid: string, group: string) {
-  const key = pid + "::" + group;
-  if (previous === selected || (!prev[pid] && !prev[key])) return prev;
-  return { ...prev, [pid]: false, [key]: false };
+export interface SidebarSelectionKey {
+  selectedId: string | null;
+  useProjectGroups: boolean;
+}
+
+export function sidebarLocateTarget(
+  id: string,
+  topics: Topic[],
+  pending?: ReadonlyMap<string, number>,
+  opts?: { showHiddenSubtopics?: boolean; expandedHiddenParentIds?: Readonly<Record<string, boolean>> },
+) {
+  const targetId = sidebarAnchorId(id, topics, pending, opts);
+  return topics.find((topic) => topic.id === targetId && !topic.archived);
+}
+
+export function shouldAutoRevealSelection(
+  prev: SidebarSelectionKey | null,
+  next: SidebarSelectionKey,
+): boolean {
+  if (!next.selectedId) return false;
+  if (!prev) return true;
+  return prev.selectedId !== next.selectedId || prev.useProjectGroups !== next.useProjectGroups;
+}
+
+export function revealSelection(prev: Record<string, boolean>, pid: string, group: string) {
+  const key = group ? `${pid}::${group}` : "";
+  if (!prev[pid] && (!key || !prev[key])) return prev;
+  return key ? { ...prev, [pid]: false, [key]: false } : { ...prev, [pid]: false };
 }
 
 /**
@@ -725,14 +777,17 @@ export function findActiveFolderEntry(
   activeTopicId: string | null | undefined,
 ): { folderKey: string; index: number } | null {
   if (!activeTopicId) return null;
+  const matchesUnit = (u: SidebarTopUnit) =>
+    u.allTopicIds.includes(activeTopicId) ||
+    u.rows.some((r) => r.topic.id === activeTopicId || r.descendantActive);
   for (const group of projectGroups) {
     for (const section of group.sections) {
-      const idx = section.topics.findIndex((t) => t.id === activeTopicId);
+      const idx = section.tree.units.findIndex(matchesUnit);
       if (idx >= 0) {
         return { folderKey: sectionFolderLimitKey(group.id, section.name), index: idx };
       }
     }
-    const unitIdx = group.tree.units.findIndex((u) => u.allTopicIds.includes(activeTopicId));
+    const unitIdx = group.tree.units.findIndex(matchesUnit);
     if (unitIdx >= 0) {
       return { folderKey: projectFolderLimitKey(group.id), index: unitIdx };
     }

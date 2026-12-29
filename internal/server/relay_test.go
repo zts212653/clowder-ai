@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -65,6 +67,28 @@ func TestServerRelayAPIAndPairingLifecycle(t *testing.T) {
 	if !strings.HasPrefix(officialPair.URL, officialURL+"/#pair=") || !strings.Contains(officialPair.QRSVG, "<svg") {
 		t.Fatalf("unexpected official pairing response: url=%q", officialPair.URL)
 	}
+	// Local desktop handshake signing returns a verifiable ECDSA P-256 signature for relay.json's identity.
+	ephKey, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ephB64 := relay.B64U(ephKey.PublicKey().Bytes())
+	nonceRaw, _ := relay.RandomBytes(16)
+	nonceB64 := relay.B64U(nonceRaw)
+	var signed struct {
+		ClientID      string `json:"clientId"`
+		ClientSignPub string `json:"clientSignPub"`
+		Sig           string `json:"sig"`
+	}
+	mustJSON(t, doReq(t, h, http.MethodPost, "/api/v1/devices/handshake-sign", map[string]any{
+		"deviceId": "peer-device-1", "clientEphPub": ephB64, "clientNonce": nonceB64,
+	}), http.StatusOK, &signed)
+	pubRaw, _ := relay.DecodeB64U(signed.ClientSignPub)
+	sigRaw, _ := relay.DecodeB64U(signed.Sig)
+	t1 := relay.BuildHandshakeInitTranscript("peer-device-1", signed.ClientID, ephB64, nonceB64)
+	if signed.ClientID != st.DeviceID || !relay.VerifyRawSignature(pubRaw, t1, sigRaw) {
+		t.Fatalf("desktop handshake-sign returned unverifiable signature: %+v", signed)
+	}
 
 	// 3. Configure custom relayUrl + token + deviceName, and create one-time QR pairing ticket.
 	hubSrv := httptest.NewServer(relay.NewHub("tok123", nil, "test-1.0").Handler())
@@ -85,6 +109,15 @@ func TestServerRelayAPIAndPairingLifecycle(t *testing.T) {
 	mustJSON(t, doReq(t, h, http.MethodPut, "/api/v1/relay/config", map[string]any{"relayUrl": ""}), http.StatusOK, &st)
 	if st.UsingCustom || st.CustomRelayURL != "" || st.HasToken || st.RelayURL != officialURL {
 		t.Fatalf("expected reset to official relay, got %+v", st)
+	}
+
+	srv.PauseFriendsLAN()
+	if _, err := mgr.UpdateConfig(nil, nil, nil, &st.DeviceName); err == nil {
+		t.Error("predecessor still writes relay.json after giving up server.lock")
+	}
+	srv.ResumeFriendsLAN()
+	if _, err := mgr.UpdateConfig(nil, nil, nil, &st.DeviceName); err != nil {
+		t.Fatalf("rollback did not reopen relay config: %v", err)
 	}
 
 	// 5. Renaming or revoking non-existent client returns 404; empty name returns 400.
@@ -229,6 +262,9 @@ func TestServerHostPluginRelayPolicyEnforcementAndFriendsLANOnly(t *testing.T) {
 		method, path string
 		body         any
 	}{
+		{http.MethodPost, "/api/v1/devices/handshake-sign", map[string]any{"deviceId": "d1", "clientEphPub": "x", "clientNonce": "y"}},
+		{http.MethodPost, "/api/v1/devices/send", map[string]any{"device": "d1", "text": "blocked"}},
+		{http.MethodPost, "/api/v1/devices/d1/probe", nil},
 		{http.MethodPut, "/api/v1/relay/config", map[string]any{"enabled": true}},
 		{http.MethodPost, "/api/v1/relay/pair", nil},
 		{http.MethodPatch, "/api/v1/relay/clients/c1", map[string]any{"name": "phone"}},
@@ -340,9 +376,10 @@ func TestServerHostPluginDefaultRelayURL(t *testing.T) {
 	mfBytes, _ := json.Marshal(plugins.Manifest{
 		SchemaVersion: plugins.ExtensionSchemaVer, ID: "intranet-relay", Name: "Intranet Relay", Version: "1.0.0", Kind: "extension",
 		Host: &plugins.HostSpec{Relay: &plugins.HostRelaySpec{
-			DisableRemoteDevices: true,
-			DisablePublicRelay:   true,
-			DefaultRelayURL:      intranetSrv.URL + "/",
+			DisableRemoteDevices:    true,
+			DisablePublicRelay:      true,
+			DefaultRelayURL:         intranetSrv.URL + "/",
+			PreferDirectFriendTopic: true,
 		}},
 	})
 	if err := os.WriteFile(filepath.Join(extDir, plugins.ManifestFileName), mfBytes, 0o644); err != nil {
@@ -352,6 +389,15 @@ func TestServerHostPluginDefaultRelayURL(t *testing.T) {
 	pm := plugins.NewManager(filepath.Join(tmpDir, "plugins"), nil)
 	pm.SetBundledDirs(bundledDir)
 	pm.Reload()
+
+	// Seed a stale custom relayUrl + token in relay.json before managed policy is applied,
+	// simulating an intranet user who previously manually configured an older relay port (e.g. 8787).
+	staleURL := "http://127.0.0.1:8787"
+	staleTok := "stale-intranet-tok"
+	if _, err := mgr.UpdateConfig(nil, &staleURL, &staleTok, nil); err != nil {
+		t.Fatalf("seed stale custom relay: %v", err)
+	}
+
 	srv.SetPluginsManager(pm)
 	srv.SetRelayManager(mgr)
 
@@ -366,11 +412,30 @@ func TestServerHostPluginDefaultRelayURL(t *testing.T) {
 	publicHits.Store(0)
 	h := srv.Handler()
 
-	// 1. Relay status exposes plugin defaultRelayUrl as active default without marking UsingCustom.
+	// 1. Managed mode auto-migrates stale custom relayUrl/token back to plugin defaultRelayUrl.
 	var rStatus relay.StatusView
 	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/relay/status", nil), http.StatusOK, &rStatus)
-	if !rStatus.RemoteDisabled || !rStatus.PublicRelayDisabled || rStatus.UsingCustom || rStatus.RelayURL != intranetSrv.URL || rStatus.DefaultRelayURL != intranetSrv.URL {
-		t.Fatalf("unexpected relay status with plugin defaultRelayUrl: %+v", rStatus)
+	if !rStatus.RemoteDisabled || !rStatus.PublicRelayDisabled || rStatus.UsingCustom || rStatus.HasToken ||
+		rStatus.RelayURL != intranetSrv.URL || rStatus.DefaultRelayURL != intranetSrv.URL || mgr.RelayAuthToken() != "" {
+		t.Fatalf("unexpected relay status after managed auto-migration: %+v tok=%q", rStatus, mgr.RelayAuthToken())
+	}
+
+	// 1b. Reset-to-default via PUT /api/v1/relay/config remains reachable even when DisableRemoteDevices=true,
+	//     while all other mutations (enabling remote access, setting custom URL or token) remain 403 Forbidden.
+	var resetStatus relay.StatusView
+	mustJSON(t, doReq(t, h, http.MethodPut, "/api/v1/relay/config", map[string]any{"relayUrl": "", "clearToken": true}), http.StatusOK, &resetStatus)
+	if resetStatus.UsingCustom || resetStatus.HasToken || resetStatus.RelayURL != intranetSrv.URL {
+		t.Fatalf("unexpected status after reset-to-default: %+v", resetStatus)
+	}
+	for _, blocked := range []map[string]any{
+		{"enabled": true},
+		{"relayUrl": "http://127.0.0.1:19999"},
+		{"relayUrl": "", "token": "injected"},
+		{"deviceName": "renamed"},
+	} {
+		if rec := doReq(t, h, http.MethodPut, "/api/v1/relay/config", blocked); rec.Code != http.StatusForbidden {
+			t.Fatalf("PUT /api/v1/relay/config (%v) expected 403 under DisableRemoteDevices, got %d %s", blocked, rec.Code, rec.Body.String())
+		}
 	}
 
 	// 2. Friends snapshot & card carry the intranet default relay URL, never hitting official relay.
@@ -388,8 +453,8 @@ func TestServerHostPluginDefaultRelayURL(t *testing.T) {
 	// 3. Cat Groups work out of the box against the plugin's intranet relay, while cross-origin hubUrl stays blocked.
 	var gSnap friends.GroupSnapshotView
 	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/groups", nil), http.StatusOK, &gSnap)
-	if !gSnap.HubAvailable || !gSnap.PublicRelayDisabled {
-		t.Fatalf("expected groups enabled via plugin default relay, got %+v", gSnap)
+	if !gSnap.HubAvailable || !gSnap.PublicRelayDisabled || !gSnap.PreferDirectFriendTopic {
+		t.Fatalf("expected groups enabled with preferDirectFriendTopic via plugin default relay, got %+v", gSnap)
 	}
 	if rec := doReq(t, h, http.MethodPost, "/api/v1/groups", map[string]any{"name": "内网群"}); rec.Code != http.StatusCreated {
 		t.Fatalf("POST /api/v1/groups expected 201 via plugin default relay, got %d %s", rec.Code, rec.Body.String())
@@ -421,5 +486,80 @@ func TestServerHostPluginDefaultRelayURL(t *testing.T) {
 	mgr.SetPolicy(relay.Policy{DisablePublicRelay: true, DefaultRelayURL: officialURL})
 	if eff := mgr.EffectiveRelayURL(); eff != "" {
 		t.Fatalf("expected empty effective relay when plugin defaultRelayUrl points to blocked official relay, got %q", eff)
+	}
+
+	// 5. Re-entering managed mode from a custom relay auto-migrates persisted custom URL/token back to plugin default;
+	//    and in LAN-only mode (no defaultRelayUrl) with historical enabled=true + custom URL, reset-to-default clears it cleanly.
+	mgr.SetPolicy(relay.Policy{DisablePublicRelay: true, DefaultRelayURL: intranetSrv.URL})
+	if _, err := mgr.UpdateConfig(nil, &customURL, &tok, nil); err != nil {
+		t.Fatalf("re-seed custom relay: %v", err)
+	}
+	mgr.SetPolicy(relay.Policy{DisableRemoteDevices: true, DisablePublicRelay: true, DefaultRelayURL: intranetSrv.URL})
+	if st := mgr.Status(); st.UsingCustom || st.HasToken || st.RelayURL != intranetSrv.URL || mgr.RelayAuthToken() != "" {
+		t.Fatalf("expected live managed policy reload to clear custom relay, got %+v tok=%q", st, mgr.RelayAuthToken())
+	}
+	enTrue := true
+	mgr.SetPolicy(relay.Policy{DisablePublicRelay: true})
+	if _, err := mgr.UpdateConfig(&enTrue, &customURL, &tok, nil); err != nil {
+		t.Fatalf("seed custom+enabled before LAN-only policy: %v", err)
+	}
+	mgr.SetPolicy(relay.Policy{DisableRemoteDevices: true, DisablePublicRelay: true})
+	var lanReset relay.StatusView
+	mustJSON(t, doReq(t, h, http.MethodPut, "/api/v1/relay/config", map[string]any{"relayUrl": "", "clearToken": true}), http.StatusOK, &lanReset)
+	if lanReset.UsingCustom || lanReset.HasToken || lanReset.RelayURL != "" {
+		t.Fatalf("expected LAN-only reset-to-default to clear custom relay, got %+v", lanReset)
+	}
+}
+
+func TestDeviceClientVoucherHTTPBoundary(t *testing.T) {
+	t.Parallel()
+	srv, _ := newTestSecurityServer(t)
+	mgr, err := relay.NewManager(filepath.Join(t.TempDir(), "relay.json"), srv.Handler(), "test-1.0")
+	if err != nil {
+		t.Fatalf("new relay manager: %v", err)
+	}
+	t.Cleanup(mgr.Close)
+	srv.SetRelayManager(mgr)
+	h := srv.Handler()
+
+	en := true
+	dummyRelay := "http://127.0.0.1:1"
+	if _, err := mgr.UpdateConfig(&en, &dummyRelay, nil, nil); err != nil {
+		t.Fatalf("UpdateConfig: %v", err)
+	}
+	peerKey, err := relay.GenerateIdentityKey()
+	if err != nil {
+		t.Fatalf("GenerateIdentityKey: %v", err)
+	}
+	peerID := peerKey.DeviceID()
+	if _, err := mgr.UpsertNode(relay.OwnedNode{
+		DeviceID: peerID,
+		SignPub:  relay.B64U(peerKey.PublicBytes()),
+		Name:     "MacAir",
+	}); err != nil {
+		t.Fatalf("UpsertNode: %v", err)
+	}
+
+	// Non-tunnel local request must be rejected with 403.
+	if rec := doReq(t, h, http.MethodPost, "/api/v1/devices/"+peerID+"/voucher", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("local POST voucher expected 403, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Remote tunnel without authenticated client ID must be rejected with 403.
+	reqNoClient := httptest.NewRequest(http.MethodPost, "/api/v1/devices/"+peerID+"/voucher", nil)
+	reqNoClient = reqNoClient.WithContext(relay.WithRemoteTunnel(reqNoClient.Context()))
+	recNoClient := httptest.NewRecorder()
+	h.ServeHTTP(recNoClient, reqNoClient)
+	if recNoClient.Code != http.StatusForbidden {
+		t.Fatalf("tunnel without clientID expected 403, got %d %s", recNoClient.Code, recNoClient.Body.String())
+	}
+
+	// Unknown remote client ID must be rejected with 403.
+	reqUnknown := httptest.NewRequest(http.MethodPost, "/api/v1/devices/"+peerID+"/voucher", nil)
+	reqUnknown = reqUnknown.WithContext(relay.WithRemoteClientID(relay.WithRemoteTunnel(reqUnknown.Context()), "not-paired"))
+	recUnknown := httptest.NewRecorder()
+	h.ServeHTTP(recUnknown, reqUnknown)
+	if recUnknown.Code != http.StatusForbidden {
+		t.Fatalf("unpaired remote client expected 403, got %d %s", recUnknown.Code, recUnknown.Body.String())
 	}
 }

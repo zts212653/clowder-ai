@@ -1,11 +1,13 @@
-import { Check, Copy, Download } from "lucide-react";
+import { Check, Copy, Download, Heart } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
   groupsApi,
   parseGroupFileAttachmentUrl,
+  stickersApi,
   type Attachment,
 } from "../lib/api";
+import { downloadFileFromHref } from "../lib/desktopDownload";
 import { useI18n } from "../lib/i18n";
 import {
   copyImageUrlToClipboard,
@@ -13,9 +15,11 @@ import {
   rememberCopiedUserMessage,
   writeTextToClipboard,
 } from "../lib/messageCopy";
+import { relayClient } from "../lib/relayClient";
 import { toast } from "../lib/toast";
 import { useFileActions } from "../ui/FileContextMenu";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
+import { RelayImage } from "../ui/RelayImage";
 import { WorkingIndicator } from "../ui/WorkingIndicator";
 
 export function formatAttSize(n: number): string {
@@ -96,17 +100,40 @@ function UserAttachmentImages({
 }) {
   const { L } = useI18n();
   const fileActions = useFileActions();
+  const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
+  const [savingId, setSavingId] = useState<string | null>(null);
   if (imgAtts.length === 0) return null;
+
+  const handleSaveSticker = async (a: Attachment) => {
+    if (!a.url || savingId === a.id) return;
+    setSavingId(a.id);
+    try {
+      const res = await stickersApi.saveStickerFromAttachment(a.url, a.name);
+      setSavedIds((prev) => ({ ...prev, [a.id]: true }));
+      toast.success(
+        res.duplicate
+          ? L("该表情已经在收藏里了", "Already in your favorite stickers")
+          : L("已添加到收藏表情", "Added to favorite stickers"),
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : L("收藏表情失败", "Failed to save sticker"));
+    } finally {
+      setSavingId((curr) => (curr === a.id ? null : curr));
+    }
+  };
+
   return (
     <div className={`msg-att-imgs${imgAtts.length === 1 ? " is-single" : ""}`}>
       {imgAtts.map((a) => {
         const isAttCopied = copiedAttId === a.id;
+        const isSaved = Boolean(savedIds[a.id]);
+        const isSticker = Boolean(a.isSticker);
         return (
-          <div key={a.id} className="msg-att-img-wrap">
+          <div key={a.id} className={`msg-att-img-wrap${isSticker ? " is-sticker" : ""}`}>
             <button
               type="button"
-              className="msg-att-img-btn"
-              title={`${a.name} (${formatAttSize(a.size)})`}
+              className={`msg-att-img-btn${isSticker ? " is-sticker" : ""}`}
+              title={isSticker ? a.name : `${a.name} (${formatAttSize(a.size)})`}
               onClick={() => onOpenLightbox({ src: a.url!, alt: a.name, fileRef: a.path })}
               onContextMenu={(e) => {
                 if (!a.path || !fileActions) return;
@@ -123,28 +150,51 @@ function UserAttachmentImages({
                 });
               }}
             >
-              <img src={a.url} alt={a.name} loading="lazy" />
+              <RelayImage src={a.url} alt={a.name} loading="lazy" />
             </button>
-            <button
-              type="button"
-              className={`msg-att-img-copy${isAttCopied ? " is-copied" : ""}`}
-              title={
-                isAttCopied
-                  ? L("已复制图片", "Image copied")
-                  : L(`复制图片 ${a.name}`, `Copy image ${a.name}`)
-              }
-              aria-label={
-                isAttCopied
-                  ? L("已复制图片", "Image copied")
-                  : L(`复制图片 ${a.name}`, `Copy image ${a.name}`)
-              }
-              onClick={(e) => {
-                e.stopPropagation();
-                void onCopyImage(a);
-              }}
-            >
-              {isAttCopied ? <Check size={12.5} /> : <Copy size={12.5} />}
-            </button>
+            <div className={`msg-att-img-acts${isAttCopied || isSaved ? " is-visible" : ""}`}>
+              <button
+                type="button"
+                className={`msg-att-img-act msg-att-img-fav${isSaved ? " is-saved" : ""}`}
+                disabled={savingId === a.id}
+                title={
+                  isSaved
+                    ? L("已添加到收藏表情", "Saved to favorite stickers")
+                    : L("添加到收藏表情", "Add to favorite stickers")
+                }
+                aria-label={
+                  isSaved
+                    ? L("已添加到收藏表情", "Saved to favorite stickers")
+                    : L("添加到收藏表情", "Add to favorite stickers")
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleSaveSticker(a);
+                }}
+              >
+                <Heart size={12.5} fill={isSaved ? "currentColor" : "none"} />
+              </button>
+              <button
+                type="button"
+                className={`msg-att-img-act msg-att-img-copy${isAttCopied ? " is-copied" : ""}`}
+                title={
+                  isAttCopied
+                    ? L("已复制图片", "Image copied")
+                    : L(`复制图片 ${a.name}`, `Copy image ${a.name}`)
+                }
+                aria-label={
+                  isAttCopied
+                    ? L("已复制图片", "Image copied")
+                    : L(`复制图片 ${a.name}`, `Copy image ${a.name}`)
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void onCopyImage(a);
+                }}
+              >
+                {isAttCopied ? <Check size={12.5} /> : <Copy size={12.5} />}
+              </button>
+            </div>
           </div>
         );
       })}
@@ -170,6 +220,10 @@ function UserAttachmentFiles({
   if (fileAtts.length === 0) return null;
 
   const openGroupAttachment = async (att: Attachment, groupFile: { groupId: string; fileId: string }) => {
+    if (relayClient.isRemoteMode()) {
+      if (att.url) onOpenFile(att.url);
+      return;
+    }
     const cached = materializedPathsRef.current.get(att.id);
     if (cached) {
       onOpenFile(cached);
@@ -199,8 +253,10 @@ function UserAttachmentFiles({
   return (
     <div className="msg-att-files">
       {fileAtts.map((a) => {
-        const groupFile = !a.path ? parseGroupFileAttachmentUrl(a.url) : null;
-        const resolvedPath = a.path || materializedPathsRef.current.get(a.id);
+        const isRemote = relayClient.isRemoteMode();
+        const parsedGroupFile = parseGroupFileAttachmentUrl(a.url);
+        const groupFile = isRemote ? parsedGroupFile : (!a.path ? parsedGroupFile : null);
+        const resolvedPath = isRemote && parsedGroupFile ? undefined : (a.path || materializedPathsRef.current.get(a.id));
         const canOpenInViewer = Boolean(resolvedPath || groupFile);
         const isOpening = openingId === a.id;
         const isAttCopied = copiedAttId === a.id;
@@ -265,6 +321,12 @@ function UserAttachmentFiles({
                 download={a.name}
                 className="msg-att-chip-main"
                 title={L(`点击下载 ${a.name}`, `Download ${a.name}`)}
+                onClick={(e) => {
+                  if (relayClient.isRemoteMode() && downloadHref.startsWith("/api/v1/")) {
+                    e.preventDefault();
+                    void downloadFileFromHref(downloadHref, a.name);
+                  }
+                }}
               >
                 {chipInner}
               </a>
@@ -288,6 +350,12 @@ function UserAttachmentFiles({
                 download={a.name}
                 className="msg-att-chip-dl"
                 title={L("下载文件", "Download file")}
+                onClick={(e) => {
+                  if (relayClient.isRemoteMode() && downloadHref.startsWith("/api/v1/")) {
+                    e.preventDefault();
+                    void downloadFileFromHref(downloadHref, a.name);
+                  }
+                }}
               >
                 <Download size={12} />
               </a>

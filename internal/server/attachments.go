@@ -6,14 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"mime"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,37 +23,15 @@ import (
 )
 
 const (
-	maxAttachmentBytes   = 32 * 1024 * 1024 // 32 MB per uploaded attachment
 	maxAttachmentsPerMsg = 16
 	stagingCleanupPeriod = 30 * time.Minute
 	stagingMaxAge        = 24 * time.Hour
-	maxFileSearchVisited = 8000
-	defaultFileSearchCap = 20
-	maxFileSearchCap     = 50
 )
 
 var (
 	stagingCleanupMu   sync.Mutex
 	lastStagingCleanup time.Time
 )
-
-var fileSearchSkipDirs = map[string]bool{
-	".git":         true,
-	"node_modules": true,
-	"dist":         true,
-	"build":        true,
-	"target":       true,
-	"vendor":       true,
-	".next":        true,
-	".nuxt":        true,
-	".venv":        true,
-	"venv":         true,
-	"__pycache__":  true,
-	".cache":       true,
-	"coverage":     true,
-	".idea":        true,
-	".vscode":      true,
-}
 
 func (s *Server) maybeCleanupStaging() {
 	stagingCleanupMu.Lock()
@@ -72,6 +47,8 @@ func (s *Server) maybeCleanupStaging() {
 
 // handleUploadAttachment stores an uploaded image or file into the topic's attachment directory
 // (when topicId is provided) or into the staging directory (for new-topic drafts).
+// Localhost and direct LAN tunnel uploads stream straight to disk without an artificial size cap;
+// only blind public-relay tunnel requests enforce MaxTunnelRawMediaBytes.
 func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) {
 	if s.engine == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("attachment storage unavailable"))
@@ -79,46 +56,122 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	}
 	s.maybeCleanupStaging()
 
-	maxBytes := int64(maxAttachmentBytes)
-	if relay.IsRemoteTunnel(r.Context()) {
+	var maxBytes int64
+	if relay.IsRelayOnlyTunnel(r.Context()) {
 		maxBytes = relay.MaxTunnelRawMediaBytes
+		r.Body = http.MaxBytesReader(unwrapResponseWriter(w), r.Body, maxBytes+256*1024)
 	}
-	r.Body = http.MaxBytesReader(unwrapResponseWriter(w), r.Body, maxBytes+256*1024)
-	if err := r.ParseMultipartForm(4 << 20); err != nil {
+	mr, err := r.MultipartReader()
+	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024)))
 			return
 		}
-		if hasHostPathError(err) {
-			writeErr(w, http.StatusInternalServerError, errors.New("failed to parse multipart upload"))
-			return
-		}
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid multipart upload (max %d MB): %w", maxBytes/(1024*1024), err))
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid multipart upload: %w", err))
 		return
 	}
-	if r.MultipartForm != nil {
-		defer func() { _ = r.MultipartForm.RemoveAll() }()
+
+	var (
+		topicID     string
+		wantSticker bool
+		hasFile     bool
+		attID       string
+		origName    string
+		stagedPath  string
+		headIsStkr  bool
+	)
+	cleanupStaged := func() {
+		if stagedPath != "" {
+			_ = procutil.Remove(stagedPath)
+			stagedPath = ""
+		}
 	}
 
-	file, header, err := r.FormFile("file")
-	if err != nil {
+	for {
+		part, perr := mr.NextPart()
+		if errors.Is(perr, io.EOF) {
+			break
+		}
+		if perr != nil {
+			cleanupStaged()
+			var maxErr *http.MaxBytesError
+			if errors.As(perr, &maxErr) {
+				writeErr(w, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024)))
+				return
+			}
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid multipart upload: %w", perr))
+			return
+		}
+		formName := part.FormName()
+		switch formName {
+		case "file":
+			if hasFile {
+				_ = part.Close()
+				continue
+			}
+			hasFile = true
+			// Write directly into topicDir when topicId already preceded the file part;
+			// otherwise stream into stagingDir and atomically move once trailing fields arrive.
+			writeDir, dirStatus, dirErr := s.resolveAttachmentUploadDir(r.Context(), topicID)
+			if dirErr != nil {
+				_ = part.Close()
+				writeErr(w, dirStatus, dirErr)
+				return
+			}
+			var status int
+			var werr error
+			attID, origName, stagedPath, headIsStkr, status, werr = writeUploadedAttachmentFile(
+				writeDir, part.FileName(), part.Header.Get("Content-Type"), part, maxBytes, wantSticker,
+			)
+			_ = part.Close()
+			if werr != nil {
+				cleanupStaged()
+				writeErr(w, status, werr)
+				return
+			}
+		case "topicId":
+			val, rerr := io.ReadAll(io.LimitReader(part, 4096))
+			_ = part.Close()
+			if rerr == nil {
+				topicID = strings.TrimSpace(string(val))
+			}
+		case "isSticker":
+			val, rerr := io.ReadAll(io.LimitReader(part, 64))
+			_ = part.Close()
+			if rerr == nil {
+				sval := strings.TrimSpace(string(val))
+				wantSticker = sval == "1" || strings.EqualFold(sval, "true")
+			}
+		default:
+			_, _ = io.Copy(io.Discard, io.LimitReader(part, 64*1024))
+			_ = part.Close()
+		}
+	}
+
+	if !hasFile {
+		cleanupStaged()
 		writeErr(w, http.StatusBadRequest, errors.New("missing multipart field 'file'"))
 		return
 	}
-	defer file.Close()
 
-	topicID := strings.TrimSpace(r.FormValue("topicId"))
 	targetDir, status, err := s.resolveAttachmentUploadDir(r.Context(), topicID)
 	if err != nil {
+		cleanupStaged()
 		writeErr(w, status, err)
 		return
 	}
-
-	attID, origName, destPath, status, err := writeUploadedAttachmentFile(targetDir, header.Filename, header.Header.Get("Content-Type"), file, maxBytes)
-	if err != nil {
-		writeErr(w, status, err)
-		return
+	if wantSticker && headIsStkr && !strings.HasPrefix(attID, stickerAttachmentIDPrefix) {
+		attID = stickerAttachmentIDPrefix + attID
+	}
+	destPath := filepath.Join(targetDir, attID+"__"+origName)
+	if !procutil.SamePath(stagedPath, destPath) {
+		if err := moveFile(stagedPath, destPath); err != nil {
+			cleanupStaged()
+			status, safeErr := sanitizeStorageWriteError(err, "failed to save uploaded attachment")
+			writeErr(w, status, safeErr)
+			return
+		}
 	}
 
 	att := inspectAttachmentFile(attID, origName, destPath, topicID)
@@ -148,16 +201,16 @@ func (s *Server) resolveAttachmentUploadDir(ctx context.Context, topicID string)
 	return targetDir, 0, nil
 }
 
-func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType string, file io.Reader, maxBytes int64) (string, string, string, int, error) {
-	// Read leading bytes to sniff content type and enforce exact size limit.
+func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType string, file io.Reader, maxBytes int64, wantSticker bool) (string, string, string, bool, int, error) {
+	// Read leading bytes to sniff content type and enforce optional size limit.
 	head := make([]byte, 8192)
 	nHead, readErr := io.ReadFull(file, head)
 	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
 		var maxErr *http.MaxBytesError
 		if errors.As(readErr, &maxErr) {
-			return "", "", "", http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024))
+			return "", "", "", false, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024))
 		}
-		return "", "", "", http.StatusBadRequest, errors.New("failed to read uploaded file")
+		return "", "", "", false, http.StatusBadRequest, errors.New("failed to read uploaded file")
 	}
 	head = head[:nHead]
 
@@ -170,11 +223,15 @@ func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType strin
 	}
 
 	attID := uuid.NewString()
+	headIsSticker := len(head) > 0 && isSafeStickerMIME(parseBaseMediaType(http.DetectContentType(head)))
+	if wantSticker && headIsSticker {
+		attID = stickerAttachmentIDPrefix + attID
+	}
 	destPath := filepath.Join(targetDir, attID+"__"+origName)
 	out, err := os.OpenFile(destPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		status, safeErr := sanitizeStorageWriteError(err, "failed to save uploaded attachment")
-		return "", "", "", status, safeErr
+		return "", "", "", false, status, safeErr
 	}
 
 	var written int64
@@ -185,35 +242,39 @@ func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType strin
 			_ = out.Close()
 			_ = procutil.Remove(destPath)
 			status, safeErr := sanitizeStorageWriteError(wErr, "failed to save uploaded attachment")
-			return "", "", "", status, safeErr
+			return "", "", "", false, status, safeErr
 		}
 	}
 
-	nCopy, copyErr := io.Copy(out, io.LimitReader(file, maxBytes-written+1))
+	var src io.Reader = file
+	if maxBytes > 0 {
+		src = io.LimitReader(file, maxBytes-written+1)
+	}
+	nCopy, copyErr := io.Copy(out, src)
 	written += nCopy
 	closeErr := out.Close()
 	if copyErr != nil {
 		_ = procutil.Remove(destPath)
 		var maxErr *http.MaxBytesError
 		if errors.As(copyErr, &maxErr) {
-			return "", "", "", http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024))
+			return "", "", "", false, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024))
 		}
 		if hasHostPathError(copyErr) {
 			status, safeErr := sanitizeStorageWriteError(copyErr, "failed to save uploaded attachment")
-			return "", "", "", status, safeErr
+			return "", "", "", false, status, safeErr
 		}
-		return "", "", "", http.StatusBadRequest, errors.New("failed to read uploaded file")
+		return "", "", "", false, http.StatusBadRequest, errors.New("failed to read uploaded file")
 	}
 	if closeErr != nil {
 		_ = procutil.Remove(destPath)
 		status, safeErr := sanitizeStorageWriteError(closeErr, "failed to save uploaded attachment")
-		return "", "", "", status, safeErr
+		return "", "", "", false, status, safeErr
 	}
-	if written > maxBytes {
+	if maxBytes > 0 && written > maxBytes {
 		_ = procutil.Remove(destPath)
-		return "", "", "", http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024))
+		return "", "", "", false, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds %d MB limit", maxBytes/(1024*1024))
 	}
-	return attID, origName, destPath, 0, nil
+	return attID, origName, destPath, headIsSticker, 0, nil
 }
 
 // handleGetAttachment serves a staged or topic-scoped attachment by ID (for composer previews).
@@ -360,7 +421,7 @@ func (s *Server) handleGetTopicAttachment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if strings.HasPrefix(attID, "timg_") && r.URL.Query().Get("resolve") == "1" {
-		if relay.IsRemoteTunnel(r.Context()) {
+		if relay.IsRestrictedRemoteTunnel(r.Context()) {
 			writePermissionDenied(w, "resolving local attachment paths is not allowed over remote tunnel")
 			return
 		}
@@ -437,19 +498,20 @@ func moveFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
+		_ = in.Close()
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
+	_, copyErr := io.Copy(out, in)
+	_ = in.Close()
+	closeErr := out.Close()
+	if copyErr != nil || closeErr != nil {
 		_ = procutil.Remove(dst)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		_ = procutil.Remove(dst)
-		return err
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
 	}
 	_ = procutil.Remove(src)
 	return nil
@@ -482,6 +544,9 @@ func serveAttachmentFile(w http.ResponseWriter, r *http.Request, fullPath, origN
 
 	w.Header().Set("Content-Type", mimeType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if relay.IsRemoteTunnel(r.Context()) {
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	}
 	if isImage {
 		w.Header().Set("Content-Security-Policy", attachmentImageSandboxCSP)
 	} else {
@@ -495,7 +560,8 @@ func serveAttachmentFile(w http.ResponseWriter, r *http.Request, fullPath, origN
 	} else {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename*=UTF-8''%s", url.PathEscape(origName)))
 	}
-	http.ServeContent(w, r, origName, info.ModTime(), f)
+	isSafeRasterImage := isImage && !isActiveDoc && ext != ".svg" && ext != ".svgz"
+	serveFileOrRemotePreview(w, r, f, info, origName, isSafeRasterImage, forceDownload)
 }
 
 func inspectAttachmentFile(attID, origName, fullPath, topicID string) store.Attachment {
@@ -538,17 +604,22 @@ func inspectAttachmentFile(attID, origName, fullPath, topicID string) store.Atta
 	if topicID != "" {
 		attURL = fmt.Sprintf("/api/v1/topics/%s/attachments/%s", url.PathEscape(topicID), url.PathEscape(attID))
 	}
+	isSticker := false
+	if strings.HasPrefix(attID, stickerAttachmentIDPrefix) && len(sample) > 0 && size <= maxStickerBytes {
+		isSticker = isSafeStickerMIME(parseBaseMediaType(http.DetectContentType(sample)))
+	}
 
 	return store.Attachment{
-		ID:       attID,
-		Name:     origName,
-		MimeType: mimeType,
-		Size:     size,
-		Path:     fullPath,
-		IsImage:  isImage,
-		IsText:   isText,
-		Lines:    lines,
-		URL:      attURL,
+		ID:        attID,
+		Name:      origName,
+		MimeType:  mimeType,
+		Size:      size,
+		Path:      fullPath,
+		IsImage:   isImage,
+		IsSticker: isSticker,
+		IsText:    isText,
+		Lines:     lines,
+		URL:       attURL,
 	}
 }
 
@@ -641,148 +712,4 @@ var mimePreferredExt = map[string]string{
 
 func preferredExtForMIME(m string) string {
 	return mimePreferredExt[strings.ToLower(strings.TrimSpace(m))]
-}
-
-// --- Topic Workspace Fuzzy File Search (for composer `#` file mention) ---
-
-type topicFileSearchHit struct {
-	ProjectName string `json:"projectName"`
-	RelPath     string `json:"relPath"`
-	Path        string `json:"path"`
-	IsDir       bool   `json:"isDir"`
-	score       int
-}
-
-func (s *Server) handleSearchTopicFiles(w http.ResponseWriter, r *http.Request) {
-	topicID := strings.TrimSpace(r.PathValue("id"))
-	tp, err := s.store.GetTopic(r.Context(), topicID)
-	if err != nil {
-		writeErrOrNotFound(w, http.StatusInternalServerError, err)
-		return
-	}
-
-	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-	limit := defaultFileSearchCap
-	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
-		if n, convErr := strconv.Atoi(raw); convErr == nil && n > 0 {
-			limit = n
-		}
-	}
-	if limit > maxFileSearchCap {
-		limit = maxFileSearchCap
-	}
-	if len(tp.Projects) == 0 {
-		writeJSON(w, http.StatusOK, map[string]any{"files": []topicFileSearchHit{}})
-		return
-	}
-
-	hits := searchTopicProjectFiles(tp.Projects, q, limit)
-	writeJSON(w, http.StatusOK, map[string]any{"files": hits})
-}
-
-func searchTopicProjectFiles(projects []store.Project, q string, limit int) []topicFileSearchHit {
-	visited := 0
-	var hits []topicFileSearchHit
-	for projIdx, proj := range projects {
-		root := strings.TrimSpace(proj.Path)
-		if root == "" {
-			continue
-		}
-		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || p == root {
-				return nil
-			}
-			name := d.Name()
-			if d.IsDir() && (fileSearchSkipDirs[name] || strings.HasPrefix(name, ".")) {
-				return filepath.SkipDir
-			}
-			visited++
-			if visited > maxFileSearchVisited {
-				return fs.SkipAll
-			}
-			if d.IsDir() || (strings.HasPrefix(name, ".") && q == "") {
-				return nil
-			}
-			rel, rErr := filepath.Rel(root, p)
-			if rErr != nil {
-				return nil
-			}
-			rel = filepath.ToSlash(rel)
-			score, ok := scoreFileMatch(q, proj.Name, rel, name)
-			if !ok {
-				return nil
-			}
-			if projIdx == 0 {
-				score += 4 // Slightly prefer primary project files on ties.
-			}
-			hits = append(hits, topicFileSearchHit{
-				ProjectName: proj.Name, RelPath: rel, Path: p, IsDir: false, score: score,
-			})
-			return nil
-		})
-		if visited > maxFileSearchVisited {
-			break
-		}
-	}
-
-	sort.Slice(hits, func(i, j int) bool {
-		if hits[i].score != hits[j].score {
-			return hits[i].score > hits[j].score
-		}
-		if len(hits[i].RelPath) != len(hits[j].RelPath) {
-			return len(hits[i].RelPath) < len(hits[j].RelPath)
-		}
-		return hits[i].RelPath < hits[j].RelPath
-	})
-	if len(hits) > limit {
-		hits = hits[:limit]
-	}
-	if hits == nil {
-		return []topicFileSearchHit{}
-	}
-	return hits
-}
-
-func scoreFileMatch(q, projectName, relPath, baseName string) (int, bool) {
-	depth := strings.Count(relPath, "/")
-	if q == "" {
-		return 100 - depth*10, true
-	}
-	baseLower := strings.ToLower(baseName)
-	relLower := strings.ToLower(relPath)
-	fullLower := strings.ToLower(projectName) + "/" + relLower
-
-	switch {
-	case baseLower == q:
-		return 500 - depth*2, true
-	case strings.HasPrefix(baseLower, q):
-		return 400 - depth*2, true
-	case strings.Contains(baseLower, q):
-		return 300 - depth*2, true
-	case strings.Contains(relLower, q) || strings.Contains(fullLower, q):
-		return 200 - depth*2, true
-	case isSubsequence(q, baseLower):
-		return 120 - depth*2, true
-	case isSubsequence(q, relLower):
-		return 80 - depth*2, true
-	default:
-		return 0, false
-	}
-}
-
-func isSubsequence(needle, haystack string) bool {
-	if needle == "" {
-		return true
-	}
-	nr := []rune(needle)
-	idx := 0
-	for _, r := range haystack {
-		if r == nr[idx] {
-			idx++
-			if idx == len(nr) {
-				return true
-			}
-		}
-	}
-	return false
 }

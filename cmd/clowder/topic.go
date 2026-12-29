@@ -35,9 +35,11 @@ func runTopicCLI(args []string, defaultDB string, stdin io.Reader, out io.Writer
 		return runTopicTitleCLI(rest, defaultDB, out)
 	case "goal", "endless-goal":
 		return runTopicGoalCLI(rest, defaultDB, stdin, out)
+	case "projects", "project", "move", "mv":
+		return runTopicProjectsCLI(rest, defaultDB, out)
 	default:
 		printTopicUsage(out)
-		return fmt.Errorf("unknown topic subcommand %q (expected: spawn | relations | detach | title | goal)", sub)
+		return fmt.Errorf("unknown topic subcommand %q (expected: spawn | relations | detach | title | goal | projects)", sub)
 	}
 }
 
@@ -49,6 +51,7 @@ func printTopicUsage(w io.Writer) {
 	fmt.Fprintln(w, "  clowder topic detach [--topic <id>] [--parent <id>] [--json]")
 	fmt.Fprintln(w, "  clowder topic title <title> [--topic <id>] [--from <agentId>] [--json]")
 	fmt.Fprintln(w, "  clowder topic goal <text|-> [--topic <id>] [--from <agentId>] [--json]")
+	fmt.Fprintln(w, "  clowder topic projects [<id|name|path>...] [--project <id|name|path>] [--clear] [--topic <id>] [--json]")
 }
 
 type multiStringFlag []string
@@ -273,20 +276,9 @@ func runTopicDetachCLI(args []string, defaultDB string, out io.Writer) error {
 	if apiURL == "" {
 		return fmt.Errorf("missing CLOWDER_API_URL (and no running local clowder daemon found)")
 	}
-	raw, _ := json.Marshal(map[string]any{"parentTopicId": strings.TrimSpace(*parentFlag)})
-	req, err := http.NewRequest(http.MethodPut, apiURL+"/api/v1/topics/"+url.PathEscape(topicID)+"/parent", bytes.NewReader(raw))
+	body, err := putTopicSubresource(apiURL, topicID, "parent", "topic detach", map[string]any{"parentTopicId": strings.TrimSpace(*parentFlag)})
 	if err != nil {
 		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("update parent failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	if *asJSON {
 		_, err = fmt.Fprintln(out, strings.TrimSpace(string(body)))
@@ -336,27 +328,12 @@ func runTopicTitleCLI(args []string, defaultDB string, out io.Writer) error {
 		return fmt.Errorf("missing CLOWDER_API_URL (and no running local clowder daemon found)")
 	}
 
-	raw, err := json.Marshal(map[string]any{
+	body, err := putTopicSubresource(apiURL, topicID, "title", "topic title", map[string]any{
 		"title":       title,
 		"fromAgentId": strings.TrimSpace(*fromFlag),
 	})
 	if err != nil {
 		return err
-	}
-	req, err := http.NewRequest(http.MethodPut, apiURL+"/api/v1/topics/"+url.PathEscape(topicID)+"/title", bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 300 {
-		return parsePeerHTTPError("topic title", resp.StatusCode, body)
 	}
 	if *asJSON {
 		_, err = fmt.Fprintln(out, strings.TrimSpace(string(body)))
@@ -425,27 +402,12 @@ func runTopicGoalCLI(args []string, defaultDB string, stdin io.Reader, out io.Wr
 		return fmt.Errorf("missing CLOWDER_API_URL (and no running local clowder daemon found)")
 	}
 
-	raw, err := json.Marshal(map[string]any{
+	body, err := putTopicSubresource(apiURL, topicID, "endless-goal", "topic goal", map[string]any{
 		"goal":        goal,
 		"fromAgentId": strings.TrimSpace(*fromFlag),
 	})
 	if err != nil {
 		return err
-	}
-	req, err := http.NewRequest(http.MethodPut, apiURL+"/api/v1/topics/"+url.PathEscape(topicID)+"/endless-goal", bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 300 {
-		return parsePeerHTTPError("topic goal", resp.StatusCode, body)
 	}
 	if *asJSON {
 		_, err = fmt.Fprintln(out, strings.TrimSpace(string(body)))
@@ -464,4 +426,111 @@ func runTopicGoalCLI(args []string, defaultDB string, stdin io.Reader, out io.Wr
 		fmt.Fprintln(out, "本话题无穷模式目标已锁定且对 Agent 只读，未覆盖。")
 	}
 	return nil
+}
+
+func runTopicProjectsCLI(args []string, defaultDB string, out io.Writer) error {
+	fs := flag.NewFlagSet("topic projects", flag.ContinueOnError)
+	fs.SetOutput(out)
+	apiFlag := fs.String("api", "", "Clowder API base URL")
+	topicFlag := fs.String("topic", os.Getenv("CLOWDER_TOPIC_ID"), "Topic ID")
+	var projectsFlag []string
+	fs.Func("project", "Project ID, name, or directory path (repeatable or comma-separated; first is primary)", func(v string) error {
+		for _, p := range strings.Split(v, ",") {
+			projectsFlag = append(projectsFlag, strings.TrimSpace(p))
+		}
+		return nil
+	})
+	clearFlag := fs.Bool("clear", false, "Unbind all projects from the topic")
+	asJSON := fs.Bool("json", false, "Output JSON")
+
+	reordered := reorderFlagsFirst(args,
+		flagPairSet("api", "topic", "project"),
+		flagPairSet("clear", "json", "h", "help"),
+	)
+	if err := fs.Parse(reordered); err != nil {
+		return err
+	}
+	posArgs := fs.Args()
+	if *clearFlag && (len(projectsFlag) > 0 || len(posArgs) > 0) {
+		return fmt.Errorf("--clear cannot be combined with project selectors")
+	}
+	if len(projectsFlag) > 0 && len(posArgs) > 0 {
+		return fmt.Errorf("cannot combine --project with positional arguments (use --topic <id> to specify the topic)")
+	}
+	selectors := projectsFlag
+	if len(posArgs) > 0 {
+		selectors = posArgs
+	}
+	if !*clearFlag && len(selectors) == 0 {
+		return fmt.Errorf("missing project selector (usage: clowder topic projects <id|name|path>... [--topic <id>] [--json], or --clear to unbind all projects)")
+	}
+	topicID := strings.TrimSpace(*topicFlag)
+	if topicID == "" {
+		return fmt.Errorf("missing topic ID (set CLOWDER_TOPIC_ID or pass --topic <id>)")
+	}
+	apiURL := resolvePeerAPIURL(*apiFlag, defaultDB)
+	if apiURL == "" {
+		return fmt.Errorf("missing CLOWDER_API_URL (and no running local clowder daemon found)")
+	}
+
+	projectIDs := []string{}
+	if !*clearFlag {
+		registered, _, err := fetchProjectsFromAPI(apiURL)
+		if err != nil {
+			return err
+		}
+		resolved, err := resolveProjectTargets(registered, selectors)
+		if err != nil {
+			return err
+		}
+		projectIDs = make([]string, 0, len(resolved))
+		for _, p := range resolved {
+			projectIDs = append(projectIDs, p.ID)
+		}
+	}
+
+	body, err := putTopicSubresource(apiURL, topicID, "projects", "topic projects", map[string]any{"projectIds": projectIDs})
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		_, err = fmt.Fprintln(out, strings.TrimSpace(string(body)))
+		return err
+	}
+	var updated store.Topic
+	if err := json.Unmarshal(body, &updated); err != nil {
+		return err
+	}
+	if len(updated.Projects) == 0 {
+		fmt.Fprintf(out, "已清空话题「%s」的关联项目。\n", updated.Title)
+		return nil
+	}
+	names := make([]string, 0, len(updated.Projects))
+	for _, p := range updated.Projects {
+		names = append(names, p.Name)
+	}
+	fmt.Fprintf(out, "已更新话题「%s」的关联项目：%s\n", updated.Title, strings.Join(names, ", "))
+	return nil
+}
+
+func putTopicSubresource(apiURL, topicID, subresource, errPrefix string, payload any) ([]byte, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(http.MethodPut, apiURL+"/api/v1/topics/"+url.PathEscape(topicID)+"/"+subresource, bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 300 {
+		return nil, parsePeerHTTPError(errPrefix, resp.StatusCode, body)
+	}
+	return body, nil
 }

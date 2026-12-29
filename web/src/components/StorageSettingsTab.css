@@ -70,19 +70,6 @@
   flex-wrap: wrap;
   flex-shrink: 0;
 }
-.storage-truncated-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 9px 12px;
-  color: var(--ink-2);
-  background: var(--card);
-  box-shadow: var(--card-shadow);
-  border-radius: var(--r-md);
-  font-size: 0.89286rem;
-}
 .storage-group-head {
   align-items: baseline;
   margin-bottom: 4px;
@@ -205,7 +192,7 @@
 .storage-item + .storage-item { border-top: 1px solid var(--hairline); }
 .storage-line.storage-main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 28px 76px;
+  grid-template-columns: 16px minmax(0, 1fr) 28px 76px;
 }
 .storage-main > button:last-child:not(.icon-btn) { justify-self: end; }
 .storage-row b span { font-weight: normal; color: var(--ink-3); }
@@ -278,12 +265,13 @@
   box-shadow: var(--shadow-pop);
   padding: 20px;
 }
-.storage-targets section, .storage-targets section > div { display: grid; gap: 6px; margin-block: 8px; }
+.storage-targets details > div { display: grid; gap: 6px; margin-block: 8px; }
 .storage-targets .storage-link { justify-self: start; }
-.storage-targets section p { margin: 0; }
+.storage-targets details p { margin: 0; }
 .storage-targets { max-height: 40dvh; overflow-x: hidden; overflow-y: auto; }
 .storage-receipt { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; padding: 10px; background: var(--elevated); border-radius: var(--r-lg); }
 .storage-receipt > div + div { margin-top: 6px; }
+.storage-confirm strong > span { white-space: nowrap; }
 .storage-confirm::backdrop { background: var(--scrim); }
 .storage-confirm h3 { margin: 0 0 12px; }
 .storage-confirm p { color: var(--ink-2); }
@@ -324,3 +312,13 @@
 .storage-failure .storage-line { justify-content: flex-start; margin-top: 6px; }
 .storage-main > small { justify-self: end; }
 .storage-body button:disabled { opacity: .5; cursor: default; }
+
+.storage-sticky.storage-selection { top: auto; bottom: 0; flex-wrap: wrap; }
+
+.storage-recommend { align-self: flex-start; }
+.storage-row small, .storage-group-head, .storage-list h4 { font-variant-numeric: tabular-nums; }
+.storage-confirm .storage-targets { margin-block: 8px; }
+
+.storage-row[aria-expanded="true"] small { white-space: normal; overflow-wrap: anywhere; }
+
+.storage-targets summary { cursor: pointer; margin-block: 8px; font-variant-numeric: tabular-nums; }

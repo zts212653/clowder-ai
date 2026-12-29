@@ -1,8 +1,9 @@
 import { Plus, RefreshCw, Sparkles } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   type CommunityCircle,
+  type CommunityComment,
   type CommunityPost,
   type CommunityProfile,
   type FriendView,
@@ -13,14 +14,23 @@ import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import {
   buildCatScoutPrompt,
+  filterAndSortSocialPosts,
+  resolvePostLastActivity,
+  resolveSocialAvatar,
   socialPlazaCacheKey,
+  type SocialFeedSort,
+  type SocialKindFilter,
   type SocialPlazaCacheEntry,
 } from "../../lib/socialPlaza";
+import { useUserProfile } from "../../lib/uiStyle";
 import { getCached, setCached, VIEW_CACHE_KEYS } from "../../lib/viewCache";
 import { SearchField } from "../../ui/SearchField";
 import {
+  SocialForumDetail,
+  SocialForumEmptyState,
+  SocialForumList,
+  SocialForumToolbar,
   SocialMemberCard,
-  SocialPostCard,
   usePostCommentsMap,
 } from "./SocialPlazaCards";
 
@@ -28,6 +38,7 @@ export interface MemberPeekTarget {
   deviceId: string;
   signPub?: string;
   displayName: string;
+  avatar?: string;
   bio?: string;
   nowText?: string;
   lookingFor?: string;
@@ -198,22 +209,24 @@ function useSocialPlazaFeed({
     }
   };
 
-  const handleDeletePost = async (postId: string) => {
+  const handleDeletePost = async (postId: string): Promise<boolean> => {
     if (confirmDeletePostId !== postId) {
       setConfirmDeletePostId(postId);
-      return;
+      return false;
     }
     try {
       await api.deleteSocialPost(postId);
       setConfirmDeletePostId(null);
       patchPosts((list) => list.filter((p) => p.id !== postId));
       onFlashNotice(L("动态已删除", "Post deleted"));
+      return true;
     } catch (err) {
       onFlashNotice(err instanceof Error ? err.message : L("删除失败", "Delete failed"), true);
+      return false;
     }
   };
 
-  const handleBlockAuthor = async (post: CommunityPost) => {
+  const handleBlockAuthor = async (post: CommunityPost): Promise<boolean> => {
     try {
       const res = await api.updateSocialConfig({ blockDeviceId: post.deviceId });
       onSocialStateChange({ ...socialState, config: res.config });
@@ -228,8 +241,10 @@ function useSocialPlazaFeed({
         );
       }
       onFlashNotice(L(`已在本机屏蔽「${post.authorName}」`, `Blocked ${post.authorName} locally`));
+      return true;
     } catch (err) {
       onFlashNotice(err instanceof Error ? err.message : L("拉黑失败", "Block failed"), true);
+      return false;
     }
   };
 
@@ -241,6 +256,7 @@ function useSocialPlazaFeed({
     loading: activeEntry ? loading : true,
     loadError: current ? loadError : null,
     confirmDeletePostId,
+    setConfirmDeletePostId,
     joiningCircle,
     joinedCircles,
     isJoined,
@@ -397,6 +413,168 @@ function SocialPlazaHeader({
   );
 }
 
+function SocialMembersSection({
+  members,
+  myDeviceId,
+  friendIds,
+  submittedQuery,
+  resolveAvatar,
+  onPeekMember,
+  onOpenFriend,
+  onGoToMe,
+}: {
+  members: readonly CommunityProfile[];
+  myDeviceId: string;
+  friendIds: ReadonlySet<string>;
+  submittedQuery: string;
+  resolveAvatar: (deviceId: string, remoteAvatar?: string) => string;
+  onPeekMember: (target: MemberPeekTarget) => void;
+  onOpenFriend: (deviceId: string) => void;
+  onGoToMe: () => void;
+}) {
+  const { L } = useI18n();
+  if (members.length === 0) {
+    return (
+      <div className="social-empty-card">
+        <div>
+          {submittedQuery.trim()
+            ? L("没有搜到相关名片", "No matching profiles found")
+            : L("这个圈子还没有公开名片，去「我的名片」发布第一张吧。", "No public cards here yet.")}
+        </div>
+        <button type="button" className="btn btn-sm" onClick={onGoToMe}>
+          {L("去看我的名片", "Open My Card")}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="social-member-grid">
+      {members.map((member) => {
+        const avatar = resolveAvatar(member.deviceId, member.avatar);
+        return (
+          <SocialMemberCard
+            key={member.deviceId}
+            member={member}
+            avatar={avatar}
+            myDeviceId={myDeviceId}
+            isFriend={friendIds.has(member.deviceId)}
+            onPeek={() =>
+              onPeekMember({
+                deviceId: member.deviceId,
+                signPub: member.signPub,
+                displayName: member.displayName,
+                avatar,
+                bio: member.bio,
+                nowText: member.nowText,
+                lookingFor: member.lookingFor,
+                tags: member.tags,
+                gateMode: member.gateMode,
+                updatedAt: member.nowUpdatedAt || member.updatedAt,
+              })
+            }
+            onOpenFriend={() => onOpenFriend(member.deviceId)}
+            onGoToMe={onGoToMe}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function useForumViewState({
+  posts,
+  commentsByPost,
+  activeCircleId,
+  submittedQuery,
+  isFeedTab,
+  onClearDeleteConfirm,
+}: {
+  posts: readonly CommunityPost[];
+  commentsByPost: ReturnType<typeof usePostCommentsMap>["commentsByPost"];
+  activeCircleId: string;
+  submittedQuery: string;
+  isFeedTab: boolean;
+  onClearDeleteConfirm: () => void;
+}) {
+  const [kindFilter, setKindFilter] = useState<SocialKindFilter>("all");
+  const [feedSort, setFeedSort] = useState<SocialFeedSort>("latest");
+  const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedPostId(null);
+    onClearDeleteConfirm();
+  }, [activeCircleId, submittedQuery, onClearDeleteConfirm]);
+
+  useEffect(() => {
+    if (!selectedPostId || !isFeedTab) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      if (document.querySelector(".modal-backdrop")) return;
+      setSelectedPostId(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedPostId, isFeedTab]);
+
+  const visiblePosts = useMemo(() => {
+    const lastActivityByPost: Record<string, string> = {};
+    for (const post of posts) {
+      lastActivityByPost[post.id] = resolvePostLastActivity(post, commentsByPost[post.id]?.items);
+    }
+    return filterAndSortSocialPosts(posts, { kindFilter, sort: feedSort, lastActivityByPost });
+  }, [posts, commentsByPost, kindFilter, feedSort]);
+
+  const selectedPost = useMemo(
+    () => (selectedPostId ? posts.find((p) => p.id === selectedPostId) ?? null : null),
+    [posts, selectedPostId],
+  );
+
+  return {
+    kindFilter,
+    setKindFilter,
+    feedSort,
+    setFeedSort,
+    selectedPostId,
+    setSelectedPostId,
+    visiblePosts,
+    selectedPost,
+  };
+}
+
+function useSocialAvatarResolver(
+  myDeviceId: string,
+  myAvatar: string,
+  friends: readonly FriendView[],
+  members: readonly CommunityProfile[],
+) {
+  const friendAvatarByDeviceId = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const f of friends) {
+      if (f.avatar) out.set(f.deviceId, f.avatar);
+    }
+    return out;
+  }, [friends]);
+  const memberAvatarByDeviceId = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const m of members) {
+      if (m.avatar) out.set(m.deviceId, m.avatar);
+    }
+    return out;
+  }, [members]);
+  return useCallback(
+    (deviceId: string, remoteAvatar?: string) =>
+      resolveSocialAvatar(deviceId, remoteAvatar, {
+        myDeviceId,
+        myAvatar,
+        friendAvatarByDeviceId,
+        memberAvatarByDeviceId,
+      }),
+    [myDeviceId, myAvatar, friendAvatarByDeviceId, memberAvatarByDeviceId],
+  );
+}
+
 export function SocialPlazaPane({
   socialState,
   circles,
@@ -414,9 +592,11 @@ export function SocialPlazaPane({
   onFlashNotice,
 }: SocialPlazaPaneProps) {
   const { L, resolvedLocale } = useI18n();
+  const { userProfile } = useUserProfile();
   const [subTab, setSubTab] = useState<PlazaSubTab>("feed");
   const [plazaSearchDraft, setPlazaSearchDraft] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
+
   const st = useSocialPlazaFeed({
     socialState,
     activeCircle,
@@ -426,29 +606,47 @@ export function SocialPlazaPane({
     onFlashNotice,
   });
 
-  const circleNameById = new Map(circles.map((c) => [c.id, c.name]));
-  const friendIds = new Set(friends.map((f) => f.deviceId));
-  const memberByDeviceId = new Map(st.members.map((m) => [m.deviceId, m]));
+  const clearDeleteConfirm = useCallback(() => st.setConfirmDeletePostId(null), [st.setConfirmDeletePostId]);
+  const forum = useForumViewState({
+    posts: st.posts,
+    commentsByPost: st.comments.commentsByPost,
+    activeCircleId: activeCircle?.id ?? "",
+    submittedQuery,
+    isFeedTab: subTab === "feed",
+    onClearDeleteConfirm: clearDeleteConfirm,
+  });
+
+  const circleNameById = useMemo(() => new Map(circles.map((c) => [c.id, c.name])), [circles]);
+  const friendIds = useMemo(() => new Set(friends.map((f) => f.deviceId)), [friends]);
+  const memberByDeviceId = useMemo(() => new Map(st.members.map((m) => [m.deviceId, m])), [st.members]);
+  const resolveAvatar = useSocialAvatarResolver(myDeviceId, userProfile.avatar, friends, st.members);
   const totalActive7d = circles.reduce((sum, c) => sum + (c.active7d || 0), 0);
 
-  function handlePeekPostAuthor(post: CommunityPost) {
-    if (myDeviceId && post.deviceId === myDeviceId) {
+  const peekDevice = (
+    deviceId: string,
+    name: string,
+    remoteAvatar?: string,
+    signPub?: string,
+    gate?: string,
+  ) => {
+    if (myDeviceId && deviceId === myDeviceId) {
       onGoToMe();
       return;
     }
-    const known = memberByDeviceId.get(post.deviceId);
+    const known = memberByDeviceId.get(deviceId);
     onPeekMember({
-      deviceId: post.deviceId,
-      signPub: known?.signPub || post.authorSignPub,
-      displayName: known?.displayName || post.authorName,
+      deviceId,
+      signPub: known?.signPub || signPub,
+      displayName: known?.displayName || name,
+      avatar: resolveAvatar(deviceId, remoteAvatar || known?.avatar),
       bio: known?.bio,
       nowText: known?.nowText,
       lookingFor: known?.lookingFor,
       tags: known?.tags,
-      gateMode: known?.gateMode || post.authorGate,
+      gateMode: known?.gateMode || gate,
       updatedAt: known?.nowUpdatedAt || known?.updatedAt,
     });
-  }
+  };
 
   return (
     <div className="social-col">
@@ -467,8 +665,14 @@ export function SocialPlazaPane({
           setPlazaSearchDraft("");
           setSubmittedQuery("");
         }}
-        onSelectSubTab={setSubTab}
-        onRefresh={() => void st.loadData(true)}
+        onSelectSubTab={(next) => {
+          setSubTab(next);
+          if (next === "people") forum.setSelectedPostId(null);
+        }}
+        onRefresh={() => {
+          void st.loadData(true);
+          if (forum.selectedPostId) void st.comments.loadPostComments(forum.selectedPostId, true);
+        }}
         onToggleJoin={() => void st.handleToggleJoin()}
         onOpenCompose={onOpenCompose}
         onScout={
@@ -488,77 +692,83 @@ export function SocialPlazaPane({
       ) : st.loading && st.posts.length === 0 && st.members.length === 0 ? (
         <div className="social-empty-card">{L("正在同步广场内容…", "Loading plaza…")}</div>
       ) : subTab === "feed" ? (
-        st.posts.length === 0 ? (
-          <div className="social-empty-card">
-            <div>
-              {submittedQuery.trim()
-                ? L("没有搜到相关动态", "No matching posts found")
-                : L("这个圈子还没有动态，发第一条分享你最近在啃的问题吧。", "No posts yet. Share what you are working on.")}
-            </div>
-            <button type="button" className="btn primary btn-sm" onClick={onOpenCompose}>
-              <Plus size={13} strokeWidth={2} />
-              <span>{L("发第一条动态", "Post First Card")}</span>
-            </button>
-          </div>
+        forum.selectedPost ? (
+          <SocialForumDetail
+            post={forum.selectedPost}
+            circleName={circleNameById.get(forum.selectedPost.circleId) ?? forum.selectedPost.circleId}
+            myDeviceId={myDeviceId}
+            commentState={st.comments.commentsByPost[forum.selectedPost.id]}
+            confirmDelete={st.confirmDeletePostId === forum.selectedPost.id}
+            resolveAvatar={resolveAvatar}
+            onBack={() => {
+              forum.setSelectedPostId(null);
+              clearDeleteConfirm();
+            }}
+            onToggleLike={() => void st.handleToggleLike(forum.selectedPost!)}
+            onCommentDraftChange={(v) => st.comments.setCommentDraft(forum.selectedPost!.id, v)}
+            onSubmitComment={() => void st.comments.handleSubmitComment(forum.selectedPost!.id)}
+            onDeleteComment={(cid) => void st.comments.handleDeleteComment(forum.selectedPost!.id, cid)}
+            onDeletePost={() => {
+              void st.handleDeletePost(forum.selectedPost!.id).then((deleted) => {
+                if (deleted) forum.setSelectedPostId(null);
+              });
+            }}
+            onPeekAuthor={() => {
+              const p = forum.selectedPost!;
+              peekDevice(p.deviceId, p.authorName, p.authorAvatar, p.authorSignPub, p.authorGate);
+            }}
+            onPeekCommentAuthor={(cm: CommunityComment) =>
+              peekDevice(cm.deviceId, cm.authorName, cm.authorAvatar)
+            }
+            onReport={() => onOpenReport("post", forum.selectedPost!.id, forum.selectedPost!.title)}
+            onBlock={() => {
+              void st.handleBlockAuthor(forum.selectedPost!).then((blocked) => {
+                if (blocked) forum.setSelectedPostId(null);
+              });
+            }}
+          />
         ) : (
-          st.posts.map((post) => (
-            <SocialPostCard
-              key={post.id}
-              post={post}
-              circleName={circleNameById.get(post.circleId) ?? post.circleId}
-              showCircleTag={!activeCircle}
-              myDeviceId={myDeviceId}
-              commentState={st.comments.commentsByPost[post.id]}
-              confirmDelete={st.confirmDeletePostId === post.id}
-              onToggleLike={() => void st.handleToggleLike(post)}
-              onToggleComments={() => void st.comments.handleToggleComments(post.id)}
-              onCommentDraftChange={(v) => st.comments.setCommentDraft(post.id, v)}
-              onSubmitComment={() => void st.comments.handleSubmitComment(post.id)}
-              onDeleteComment={(cid) => void st.comments.handleDeleteComment(post.id, cid)}
-              onDeletePost={() => void st.handleDeletePost(post.id)}
-              onPeekAuthor={() => handlePeekPostAuthor(post)}
-              onReport={() => onOpenReport("post", post.id, post.title)}
-              onBlock={() => void st.handleBlockAuthor(post)}
+          <>
+            <SocialForumToolbar
+              kindFilter={forum.kindFilter}
+              sort={forum.feedSort}
+              onKindFilterChange={forum.setKindFilter}
+              onSortChange={forum.setFeedSort}
             />
-          ))
+            {forum.visiblePosts.length === 0 ? (
+              <SocialForumEmptyState
+                submittedQuery={submittedQuery}
+                kindFilter={forum.kindFilter}
+                onResetKind={() => forum.setKindFilter("all")}
+                onOpenCompose={onOpenCompose}
+              />
+            ) : (
+              <SocialForumList
+                posts={forum.visiblePosts}
+                circleNameById={circleNameById}
+                showCircleTag={!activeCircle}
+                commentsByPost={st.comments.commentsByPost}
+                resolveAvatar={resolveAvatar}
+                onOpenPost={(postId) => {
+                  forum.setSelectedPostId(postId);
+                  clearDeleteConfirm();
+                  void st.comments.loadPostComments(postId);
+                }}
+              />
+            )}
+          </>
         )
-      ) : st.members.length === 0 ? (
-        <div className="social-empty-card">
-          <div>
-            {submittedQuery.trim()
-              ? L("没有搜到相关名片", "No matching profiles found")
-              : L("这个圈子还没有公开名片，去「我的名片」发布第一张吧。", "No public cards here yet.")}
-          </div>
-          <button type="button" className="btn btn-sm" onClick={onGoToMe}>
-            {L("去看我的名片", "Open My Card")}
-          </button>
-        </div>
       ) : (
-        <div className="social-member-grid">
-          {st.members.map((member) => (
-            <SocialMemberCard
-              key={member.deviceId}
-              member={member}
-              myDeviceId={myDeviceId}
-              isFriend={friendIds.has(member.deviceId)}
-              onPeek={() =>
-                onPeekMember({
-                  deviceId: member.deviceId,
-                  signPub: member.signPub,
-                  displayName: member.displayName,
-                  bio: member.bio,
-                  nowText: member.nowText,
-                  lookingFor: member.lookingFor,
-                  tags: member.tags,
-                  gateMode: member.gateMode,
-                  updatedAt: member.nowUpdatedAt || member.updatedAt,
-                })
-              }
-              onOpenFriend={() => onOpenFriend(member.deviceId)}
-              onGoToMe={onGoToMe}
-            />
-          ))}
-        </div>
+        <SocialMembersSection
+          members={st.members}
+          myDeviceId={myDeviceId}
+          friendIds={friendIds}
+          submittedQuery={submittedQuery}
+          resolveAvatar={resolveAvatar}
+          onPeekMember={onPeekMember}
+          onOpenFriend={onOpenFriend}
+          onGoToMe={onGoToMe}
+        />
       )}
     </div>
   );

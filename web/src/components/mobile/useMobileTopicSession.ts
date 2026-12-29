@@ -8,6 +8,7 @@ import {
   type ApprovalResolveBody,
   type DeliveryMode,
   type Message,
+  type MessageQuote,
   type Topic,
   type TopicQueueSnapshot,
   type Work,
@@ -355,7 +356,7 @@ function createMobileTopicSyncController(params: {
             initialSyncPending: false,
           };
         });
-        const lastSeq = reconciledLatest[reconciledLatest.length - 1]?.seq ?? 0;
+        const lastSeq = reconciledLatest.reduce((max, m) => (m.status !== "streaming" && m.seq > max ? m.seq : max), 0);
         if (lastSeq > 0) void api.markTopicRead(tid, lastSeq).catch(() => {});
       })
       .catch(() => {
@@ -666,6 +667,7 @@ export function useMobileTopicSession(opts: UseMobileTopicSessionOptions) {
   );
 
   const actions = useMobileTopicActions({
+    activeHostId, activeSessionKeyRef,
     activeTopic, setTopics, setTopicQueue, setTopicApprovals,
     refreshAllHostsInbox, showToast, L, onPinToBottomNext,
   });
@@ -687,6 +689,8 @@ export function useMobileTopicSession(opts: UseMobileTopicSessionOptions) {
 }
 
 interface UseMobileTopicActionsOptions {
+  activeHostId: string;
+  activeSessionKeyRef: React.MutableRefObject<string>;
   activeTopic: Topic | undefined;
   setTopics: React.Dispatch<React.SetStateAction<Topic[]>>;
   setTopicQueue: React.Dispatch<React.SetStateAction<TopicQueueSnapshot | null>>;
@@ -697,45 +701,34 @@ interface UseMobileTopicActionsOptions {
   onPinToBottomNext: () => void;
 }
 
-function useTopicResolutionActions({
-  setTopicApprovals,
-  refreshAllHostsInbox,
-  showToast,
-  L,
-}: Pick<
-  UseMobileTopicActionsOptions,
-  "setTopicApprovals" | "refreshAllHostsInbox" | "showToast" | "L"
->) {
-  const handleResolveApproval = useCallback(
-    async (
-      approvalId: string,
-      body: ApprovalResolveBody,
-    ) => {
-      const updated = await api.resolveApproval(approvalId, {
-        ...body,
-        decidedBy: L("手机端", "Mobile"),
-      });
-      setTopicApprovals((prev) => ({ ...prev, [updated.id]: updated }));
-      showToast(L("已回执", "Submitted"));
-      void refreshAllHostsInbox();
-    },
-    [refreshAllHostsInbox, showToast, L, setTopicApprovals],
-  );
-
-  return { handleResolveApproval };
-}
-
 function useMobileTopicActions(opts: UseMobileTopicActionsOptions) {
   const {
-    activeTopic, setTopics, setTopicQueue, refreshAllHostsInbox, showToast, L, onPinToBottomNext,
+    activeHostId, activeSessionKeyRef, activeTopic, setTopics, setTopicQueue,
+    setTopicApprovals, refreshAllHostsInbox, showToast, L, onPinToBottomNext,
   } = opts;
 
+  const handleResolveApproval = useCallback(
+    async (approvalId: string, body: ApprovalResolveBody) => {
+      const updated = await api.resolveApproval(
+        approvalId,
+        { ...body, decidedBy: L("手机端", "Mobile") },
+        activeHostId,
+      );
+      void refreshAllHostsInbox();
+      if (activeSessionKeyRef.current !== `${activeHostId}:${updated.topicId}`) return;
+      setTopicApprovals((prev) => ({ ...prev, [updated.id]: updated }));
+      showToast(L("已回执", "Submitted"));
+    },
+    [activeHostId, activeSessionKeyRef, refreshAllHostsInbox, showToast, L, setTopicApprovals],
+  );
+
   const handleSendMessage = useCallback(
-    async (content: string, attachmentIds: string[], delivery?: DeliveryMode) => {
+    async (content: string, attachmentIds: string[], delivery?: DeliveryMode, quote?: MessageQuote) => {
       if (!activeTopic) throw new Error(L("当前没有选中的话题", "No topic selected"));
       onPinToBottomNext();
       const res = await api.postMessage(activeTopic.id, content, {
         attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
+        quote,
         delivery,
       });
       if (res.queue) setTopicQueue(res.queue);
@@ -785,13 +778,11 @@ function useMobileTopicActions(opts: UseMobileTopicActionsOptions) {
     [activeTopic, setTopics, showToast, L],
   );
 
-  const resolutionActions = useTopicResolutionActions(opts);
-
   return {
     handleSendMessage,
     handleCancelTopic,
     handleDismissStatus,
     handleChangeAgentEfforts,
-    ...resolutionActions,
+    handleResolveApproval,
   };
 }

@@ -5,6 +5,12 @@ export function overlapsBrowser(a: Box, b: Box): boolean {
     && Math.max(a.top, b.top) < Math.min(a.bottom, b.bottom);
 }
 
+/** Covering hides the native page, so only do it until the page has something to show; trailing resources may load for minutes. */
+export function browserLoadOverlay(loading: boolean, slow: boolean, state?: { title: string; canBack: boolean }) {
+  const waiting = loading && !state?.canBack && !state?.title;
+  return { waiting, slow: waiting && slow };
+}
+
 export type BrowserErrorKind = "blocked_origin" | "cert" | "timeout" | "interrupted" | "offline" | "not_found" | "connect" | "unknown";
 
 export function classifyBrowserError(issue?: string): BrowserErrorKind {

@@ -6,6 +6,7 @@ import {
   type Message,
   type Topic,
 } from "./topicsTypes.ts";
+import type { TopicFilePreview } from "./workspace.ts";
 
 export type CatGroupWakePolicy = "all" | "friends" | "confirm";
 
@@ -46,6 +47,7 @@ export interface CatGroupView {
   lastSyncedSeq: number;
   myCatIds: string[];
   wakePolicy: CatGroupWakePolicy;
+  isDirect?: boolean;
   members: CatGroupMember[];
   working?: CatGroupWorking[];
   failedInviteDeviceIds?: string[];
@@ -57,6 +59,7 @@ export interface CatGroupSnapshot {
   myDeviceId: string;
   hubAvailable?: boolean;
   publicRelayDisabled?: boolean;
+  preferDirectFriendTopic?: boolean;
   groups: CatGroupView[];
 }
 
@@ -148,12 +151,13 @@ export function parseGroupEventMeta(rawTitle?: string): ParsedGroupEventMeta {
 export function isAutoAuthorizedGroupReply(
   m: Pick<Message, "senderType" | "eventMeta">,
 ): boolean {
-  if (m.eventMeta?.eventType !== "group_message") return false;
+  const evType = m.eventMeta?.eventType;
+  if (evType !== "group_message" && evType !== "friend_direct") return false;
   if (m.senderType === "agent") {
-    return (m.eventMeta.topicKey ?? "").trim().toLowerCase() === "auth=auto";
+    return (m.eventMeta?.topicKey ?? "").trim().toLowerCase() === "auth=auto";
   }
   if (m.senderType === "event") {
-    return parseGroupEventMeta(m.eventMeta.title).auth === "auto";
+    return parseGroupEventMeta(m.eventMeta?.title).auth === "auto";
   }
   return false;
 }
@@ -217,4 +221,16 @@ export const groupsApi = {
       `/api/v1/groups/${encodeURIComponent(groupId)}/files/${encodeURIComponent(fileId)}/materialize`,
       { method: "POST", body: "{}" },
     ),
+  previewGroupFile: (
+    groupId: string,
+    fileId: string,
+    opts?: { start?: number; end?: number },
+  ) => {
+    const params = new URLSearchParams({ preview: "1" });
+    if (opts?.start && opts.start > 0) params.set("start", String(opts.start));
+    if (opts?.end && opts.end > 0) params.set("end", String(opts.end));
+    return req<TopicFilePreview>(
+      `/api/v1/groups/${encodeURIComponent(groupId)}/files/${encodeURIComponent(fileId)}?${params.toString()}`,
+    );
+  },
 };

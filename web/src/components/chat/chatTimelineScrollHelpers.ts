@@ -79,7 +79,11 @@ export function captureTimelineSnapshot(
   el: HTMLElement,
   inner: HTMLElement | null,
   hasHiddenTail = false,
+  pinnedBottom = false,
 ): Omit<TopicScrollSnapshot, "updatedAt"> {
+  if (pinnedBottom && !hasHiddenTail) {
+    return { atBottom: true, scrollTop: Math.max(0, Math.round(el.scrollHeight)) };
+  }
   const atBottom = !hasHiddenTail && distanceFromBottom(el) <= BOTTOM_PIN_THRESHOLD;
   const scrollTop = Math.max(0, Math.round(el.scrollTop));
   if (atBottom) return { atBottom: true, scrollTop };

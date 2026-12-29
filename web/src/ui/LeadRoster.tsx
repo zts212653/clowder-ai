@@ -6,6 +6,12 @@ import { AVATAR_SIZE, AgentAvatar, resolveFormattedAgentRuntime } from "./AgentA
 import { EndlessGoalPopover } from "./LeadRosterEndless";
 import "./LeadRoster.css";
 
+export interface RsiBoardShortcut {
+  version: number;
+  title: string;
+  open: () => void;
+}
+
 interface LeadRosterProps {
   topicId?: string;
   agents: Agent[];
@@ -17,6 +23,7 @@ interface LeadRosterProps {
   endlessRetrying?: boolean;
   endlessGoal?: string;
   endlessGoalSource?: "agent" | "manual" | "";
+  rsiBoard?: RsiBoardShortcut | null;
   placement: "hero" | "topbar";
   popUp?: boolean;
   onSelect: (agentId: string) => void | Promise<void>;
@@ -204,6 +211,7 @@ interface LeadSelectedPillProps {
   endlessMode: boolean;
   endlessRounds: number;
   endlessRetrying: boolean;
+  rsiBoard?: RsiBoardShortcut | null;
   placement: "hero" | "topbar";
   hasGoalPopover: boolean;
   goalOpen: boolean;
@@ -219,6 +227,7 @@ function LeadSelectedPill({
   endlessMode,
   endlessRounds,
   endlessRetrying,
+  rsiBoard,
   placement,
   hasGoalPopover,
   goalOpen,
@@ -265,6 +274,26 @@ function LeadSelectedPill({
           endlessBtnRef={endlessBtnRef}
           onEndlessClick={onEndlessClick}
         />
+      )}
+      {placement === "topbar" && endlessMode && rsiBoard && (
+        <button
+          type="button"
+          className={`lead-endless-btn lead-board-btn is-on${endlessRetrying ? " is-retrying" : ""}`}
+          title={L(
+            `打开看板：${rsiBoard.title}（v${rsiBoard.version}）`,
+            `Open board: ${rsiBoard.title} (v${rsiBoard.version})`,
+          )}
+          aria-label={L(
+            `打开看板 ${rsiBoard.title} v${rsiBoard.version}`,
+            `Open board ${rsiBoard.title} v${rsiBoard.version}`,
+          )}
+          onClick={rsiBoard.open}
+        >
+          <span className="lead-endless-label">
+            <span className="lead-board-prefix">{L("看板 ", "Board ")}</span>
+            {`v${rsiBoard.version}`}
+          </span>
+        </button>
       )}
       <button
         type="button"
@@ -397,7 +426,7 @@ export function LeadRoster(props: LeadRosterProps) {
   const {
     topicId, agents, harnesses = [], agentEfforts, leadAgentId,
     endlessMode = false, endlessRounds = 0, endlessRetrying = false,
-    endlessGoal = "", endlessGoalSource = "", placement, popUp = false,
+    endlessGoal = "", endlessGoalSource = "", rsiBoard = null, placement, popUp = false,
     onSelect, onToggleEndless, onSaveEndlessGoal,
   } = props;
   const { L } = useI18n();
@@ -441,6 +470,7 @@ export function LeadRoster(props: LeadRosterProps) {
           endlessMode={endlessMode}
           endlessRounds={endlessRounds}
           endlessRetrying={endlessRetrying}
+          rsiBoard={rsiBoard}
           placement={placement}
           hasGoalPopover={hasGoalPopover}
           goalOpen={goalOpen}

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -166,6 +167,72 @@ var builtinCatCafePresets = []builtinCatCafeMeta{
 		BreedEn:     "Siamese",
 		Avatar:      "/avatars/cats/gemini.jpg",
 		AccentColor: "#5B9BD5",
+	},
+	{
+		Adapter:     "copilot",
+		MinimalName: "Copilot",
+		BrandColor:  "#24292F",
+		Nickname:    "航航",
+		NicknameEn:  "Pilot",
+		Breed:       "蓝猫",
+		BreedEn:     "Russian Blue",
+		Avatar:      "/avatars/cats/copilot.jpg",
+		AccentColor: "#4A6FA5",
+	},
+	{
+		Adapter:     "cursor",
+		MinimalName: "Cursor",
+		BrandColor:  "#171715",
+		Nickname:    "点点",
+		NicknameEn:  "Dash",
+		Breed:       "银渐层",
+		BreedEn:     "Silver Shaded",
+		Avatar:      "/avatars/cats/cursor.jpg",
+		AccentColor: "#3D405B",
+	},
+	{
+		Adapter:     "qwen",
+		MinimalName: "Qwen",
+		BrandColor:  "#6336E7",
+		Nickname:    "千千",
+		NicknameEn:  "Iris",
+		Breed:       "美短虎斑",
+		BreedEn:     "Silver Tabby",
+		Avatar:      "/avatars/cats/qwen.jpg",
+		AccentColor: "#6F5CE7",
+	},
+	{
+		Adapter:     "codebuddy",
+		MinimalName: "CodeBuddy",
+		BrandColor:  "#2EA99D",
+		Nickname:    "搭搭",
+		NicknameEn:  "Buddy",
+		Breed:       "三花猫",
+		BreedEn:     "Calico",
+		Avatar:      "/avatars/cats/codebuddy.jpg",
+		AccentColor: "#2EA99D",
+	},
+	{
+		Adapter:     "trae",
+		MinimalName: "TRAE",
+		BrandColor:  "#16A34A",
+		Nickname:    "翠翠",
+		NicknameEn:  "Jade",
+		Breed:       "狸花猫",
+		BreedEn:     "Dragon Li",
+		Avatar:      "/avatars/cats/trae.jpg",
+		AccentColor: "#16A34A",
+	},
+	{
+		Adapter:     "codearts",
+		MinimalName: "CodeArts",
+		BrandColor:  "#1677FF",
+		Nickname:    "道道",
+		NicknameEn:  "Dao",
+		Breed:       "蓝双布偶猫",
+		BreedEn:     "Blue Bicolor Ragdoll",
+		Avatar:      "/avatars/cats/codearts.jpg",
+		AccentColor: "#1677FF",
 	},
 }
 
@@ -368,10 +435,15 @@ func ResolveAgentForStyle(a Agent, style UIStyle) Agent {
 	return ResolveAgentForStyleAndLocale(a, style, i18n.LocaleZhCN)
 }
 
+var legacyFamilyAvatar = regexp.MustCompile(`^/avatars/family/[a-z0-9-]+\.png$`)
+
 // ResolveAgentForStyleAndLocale returns a copy of a with DisplayName and Name dynamically resolved
 // for (style, loc) whenever the member has not been given a custom name.
-// Avatar is kept as-is ("" means follow active style default in UI).
+// Resolve legacy family avatars for mobile hosts that only ship WebP assets.
 func ResolveAgentForStyleAndLocale(a Agent, style UIStyle, loc i18n.Locale) Agent {
+	if legacyFamilyAvatar.MatchString(a.Avatar) {
+		a.Avatar = strings.TrimSuffix(a.Avatar, ".png") + ".webp"
+	}
 	if a.CustomName {
 		return a
 	}

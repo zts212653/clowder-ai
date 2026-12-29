@@ -69,6 +69,7 @@ export interface Schedule {
   topicMode: ScheduleTopicMode;
   topicId?: string;
   freshSession: boolean;
+  silent: boolean;
   enabled: boolean;
   lastRunAt?: string;
   lastStatus?: string; // "" | "running" | "ok" | "interrupted" | "error"
@@ -127,11 +128,13 @@ export interface CompanionConfig {
   mainAgentId: string;
   topicId: string;
   autoOrganize: boolean;
+  scanExternalCli?: boolean;
   intervalHours: number;
   maxProactivePerDay: number;
   proactiveCooldownHours: number;
   lastOrganizedAt?: string;
   lastScannedCreatedAt?: string;
+  lastExternalCliScannedAt?: string;
   lastOrganizeSummary?: string;
   lastOrganizeError?: string;
   lastOrganizeErrorDetail?: string;
@@ -192,11 +195,27 @@ export interface CompanionOpenLoop {
   updatedAt: string;
 }
 
+export interface CompanionCapture {
+  id: string;
+  kind: "page" | "selection" | "note";
+  source: string;
+  url?: string;
+  title?: string;
+  selection?: string;
+  excerpt?: string;
+  note?: string;
+  status: "pending" | "digested";
+  createdAt: string;
+  digestedAt?: string;
+  truncated?: boolean;
+}
+
 export interface CompanionSnapshot {
   config: CompanionConfig;
   organizing: boolean;
   memories: CompanionMemory[];
   loops: CompanionOpenLoop[];
+  pendingCaptures?: number;
 }
 
 export interface CompanionOrganizeResult {
@@ -205,6 +224,8 @@ export interface CompanionOrganizeResult {
   skipReason?: string;
   scannedTopics: number;
   scannedMessages: number;
+  digestedCaptures?: number;
+  scannedExternalCli?: number;
   updatedIds: string[];
   updatedProfileIds?: string[];
   loopsAdded?: number;
@@ -267,10 +288,10 @@ export interface PluginInfo {
   iconUrl?: string;
   avatarUrl?: string;
   enabled: boolean;
-  status: "active" | "disabled" | "error" | string;
+  status: "active" | "disabled" | "builtin" | "error" | string;
+  supersededByBuiltin?: boolean;
   error?: string;
-  sourceType: "git" | "archive" | "local" | "manual" | "bundled" | string;
-  bundled?: boolean;
+  sourceType: "git" | "archive" | "local" | "manual" | string;
   source?: string;
   subpath?: string;
   ref?: string;
@@ -536,7 +557,7 @@ export interface WorktreeCleanupResult extends BranchResult {
 }
 
 export type StorageSizeState = "complete" | "partial" | "unmeasured";
-export type StorageScanScope = "" | "worktrees" | "untracked" | "clowder" | "cli" | "all";
+export type StorageScanScope = "" | "worktrees" | "untracked" | "build" | "clowder" | "cli" | "all";
 export type StorageTruncatedReason = "file_limit" | "timeout" | "";
 
 export interface StorageGroupMeta {
@@ -558,7 +579,7 @@ export interface StorageEntry {
   cached?: boolean;
   repoName?: string;
   repoPath?: string;
-  group: "clowder" | "worktrees" | "cli" | "untracked";
+  group: "clowder" | "build" | "worktrees" | "cli" | "untracked";
   path: string;
   category: string;
   name: string;
@@ -568,7 +589,8 @@ export interface StorageEntry {
   unreadableCount: number;
   skippedCount: number;
   cleanKind: string;
-  singleOnly?: boolean;
+  modTime?: number;
+  unreferenced?: string;
   detached?: boolean;
   projectId: string;
   lifecycle: string;

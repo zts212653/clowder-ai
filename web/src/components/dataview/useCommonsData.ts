@@ -134,7 +134,7 @@ export function useCommonsData({ mode, refreshRevision, onTableCountChange, onFl
     } catch (e) {
       if (seq === overviewReqSeqRef.current) setOverviewErr(e instanceof Error ? e.message : String(e));
     } finally {
-      if (!silent && seq === overviewReqSeqRef.current) setOverviewLoading(false);
+      if (seq === overviewReqSeqRef.current) setOverviewLoading(false);
     }
   }, [onTableCountChange, detailState.selectRow, setRowsPage, setRowsErr]);
 

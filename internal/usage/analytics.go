@@ -10,6 +10,28 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
+// ModelResolver maps a recorded (adapter, model) pair to its canonical underlying model ID
+// so aliased or profile-ID records aggregate and price under the real model name.
+type ModelResolver func(adapter, model string) string
+
+type modelResolverContextKey struct{}
+
+// WithModelResolver attaches a canonical model resolver to ctx for usage analytics builders.
+func WithModelResolver(ctx context.Context, fn ModelResolver) context.Context {
+	if ctx == nil || fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, modelResolverContextKey{}, fn)
+}
+
+func modelResolverFromContext(ctx context.Context) ModelResolver {
+	if ctx == nil {
+		return nil
+	}
+	fn, _ := ctx.Value(modelResolverContextKey{}).(ModelResolver)
+	return fn
+}
+
 // ParseLocation resolves an IANA timezone string, falling back to time.Local.
 func ParseLocation(tz string) *time.Location {
 	tz = strings.TrimSpace(tz)
@@ -71,7 +93,8 @@ func ResolveRange(periodRaw, fromRaw, toRaw string, loc *time.Location, now time
 	}
 }
 
-func enrichRows(rows []store.UsageCallRow, pricer *Pricer) []enrichedRow {
+func enrichRows(ctx context.Context, rows []store.UsageCallRow, pricer *Pricer) []enrichedRow {
+	resolveModel := modelResolverFromContext(ctx)
 	out := make([]enrichedRow, 0, len(rows))
 	for _, r := range rows {
 		var er enrichedRow
@@ -96,6 +119,11 @@ func enrichRows(rows []store.UsageCallRow, pricer *Pricer) []enrichedRow {
 			er.toolDurationMS = maxInt64(0, r.Usage.ToolDurationMS)
 			er.ttftMS = maxInt64(0, r.Usage.TTFTMS)
 			er.toolCalls = maxInt(0, r.Usage.ToolCalls)
+		}
+		if resolveModel != nil && rawModel != "" {
+			if resolved := strings.TrimSpace(resolveModel(er.adapter, rawModel)); resolved != "" {
+				rawModel = resolved
+			}
 		}
 		er.model = cleanModelID(rawModel)
 		er.priceKey = normalizeModelKey(rawModel)
@@ -255,7 +283,7 @@ func BuildSummary(ctx context.Context, st *store.Store, periodRaw, fromRaw, toRa
 	if err != nil {
 		return SummaryResponse{}, err
 	}
-	rows := enrichRows(rawRows, pricer)
+	rows := enrichRows(ctx, rawRows, pricer)
 
 	acc := newSummaryAccumulator(since, until, hourly, rows, loc, now)
 	for _, r := range rows {

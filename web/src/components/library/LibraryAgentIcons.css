@@ -194,6 +194,44 @@
   box-shadow: 0 0 0 1.5px var(--paper);
 }
 
+/* Semantic 4: Unmanaged skill conflict (soft amber tint + 6px amber corner dot) */
+.lib-agents.is-hand .lib-ag.is-conflict,
+.lib-ag.is-conflict {
+  background: var(--amber-tint);
+  border: 1px solid color-mix(in srgb, var(--amber) 52%, transparent);
+}
+
+.lib-agents.is-hand .lib-ag.is-conflict .lib-ic,
+.lib-ag.is-conflict .lib-ic {
+  filter: none;
+  opacity: 1;
+}
+
+.lib-agents.is-hand .lib-ag.is-conflict::before,
+.lib-ag.is-conflict::before {
+  content: none;
+}
+
+.lib-ag.is-conflict::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 0 1.5px var(--paper);
+}
+
+.lib-ag.is-conflict.is-open {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--amber) 35%, transparent);
+}
+
+.lib-ag.is-err.is-open {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 35%, transparent);
+}
+
 .lib-ag-static {
   cursor: default;
 }

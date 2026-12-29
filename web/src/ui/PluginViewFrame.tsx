@@ -13,6 +13,7 @@ import { api, subscribeGlobalEvents } from "../lib/api";
 import { tr, useI18n } from "../lib/i18n";
 import { handlePluginCopyText } from "../lib/pluginCopyText";
 import { handlePluginState } from "../lib/pluginState";
+import { relayClient } from "../lib/relayClient";
 import { useUIStyle } from "../lib/uiStyle";
 import "./PluginViewFrame.css";
 export type { ActivePluginSlot } from "../lib/activePlugins";
@@ -21,6 +22,7 @@ const MAX_BYTES = 32 * 1024 * 1024;
 let booted = false;
 const initialPlugins = getActivePlugins();
 async function refreshPlugins() {
+  if (relayClient.isRemoteMode()) return;
   const previous = getActivePlugins();
   try {
     const { plugins } = await api.listPlugins();
@@ -42,7 +44,9 @@ function subscribePlugins(cb: () => void) {
 }
 const useActivePlugins = () => useSyncExternalStore(subscribePlugins, getActivePlugins, getActivePlugins);
 export function usePluginSlots(slot: "composer_toolbar" | "sidebar_nav"): ActivePluginSlot[] {
-  return useActivePlugins().flatMap((p) => (p.uiSlots ?? []).filter((s) => s?.slot === slot && s.entry?.trim()).map((s) => slotOf(p, s.entry, s.title)));
+  const plugins = useActivePlugins();
+  if (relayClient.isRemoteMode()) return [];
+  return plugins.flatMap((p) => (p.uiSlots ?? []).filter((s) => s?.slot === slot && s.entry?.trim()).map((s) => slotOf(p, s.entry, s.title)));
 }
 export function useContentProvider(fileName?: string): ActivePluginSlot | null {
   return findContentProvider(useActivePlugins(), fileName);
@@ -61,10 +65,17 @@ async function fetchSource(src: ContentSource): Promise<{ bytes: ArrayBuffer; sh
       (/^\/api\/v1\/works\/[^/]+\/versions\/\d+\/raw$/.test(u.pathname) && (!u.search || u.searchParams.get("download") === "1")));
   if (!ok) throw new Error(tr("文件地址无效", "Invalid file URL"));
   if (typeof src.size === "number" && src.size > MAX_BYTES) throw new Error(tr("文件超过 32 MiB", "File exceeds 32 MiB"));
-  const res = await fetch(u.pathname + u.search, { cache: "no-store", credentials: "same-origin", redirect: "error" });
-  if (!res.ok) throw new Error(tr(`无法读取文件 (${res.status})`, `Unable to read file (${res.status})`));
-  if (Number(res.headers.get("content-length") || 0) > MAX_BYTES) throw new Error(tr("文件超过 32 MiB", "File exceeds 32 MiB"));
-  const bytes = await res.arrayBuffer();
+  let bytes: ArrayBuffer;
+  if (relayClient.isRemoteMode()) {
+    const res = await relayClient.request(u.pathname + u.search, { method: "GET" });
+    if (!res.ok) throw new Error(tr(`无法读取文件 (${res.status})`, `Unable to read file (${res.status})`));
+    bytes = res.bytes.slice().buffer;
+  } else {
+    const res = await fetch(u.pathname + u.search, { cache: "no-store", credentials: "same-origin", redirect: "error" });
+    if (!res.ok) throw new Error(tr(`无法读取文件 (${res.status})`, `Unable to read file (${res.status})`));
+    if (Number(res.headers.get("content-length") || 0) > MAX_BYTES) throw new Error(tr("文件超过 32 MiB", "File exceeds 32 MiB"));
+    bytes = await res.arrayBuffer();
+  }
   if (bytes.byteLength > MAX_BYTES) throw new Error(tr("文件超过 32 MiB", "File exceeds 32 MiB"));
   return { bytes, sha256: await digestHex(bytes) };
 }
@@ -111,7 +122,9 @@ async function handlePluginOpenWorkIntent(
   form.append("slug", `doc-${sha256.slice(0, 12)}-${stem}`);
   form.append("title", tr(`${stem}（修订）`, `${stem} (Revised)`));
   form.append("note", tr("插件导出修订副本", "Revised copy exported by plugin"));
-  const res = await fetch("/api/v1/works", { method: "POST", body: form });
+  const res = relayClient.isRemoteMode()
+    ? await relayClient.request("/api/v1/works", { method: "POST", body: form })
+    : await fetch("/api/v1/works", { method: "POST", body: form });
   if (!res.ok) throw new Error(tr(`保存作品失败 (${res.status})`, `Failed to save work (${res.status})`));
   const out = (await res.json()) as { work?: { id?: string }; version?: { version?: number } };
   const workId = out.work?.id;

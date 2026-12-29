@@ -56,25 +56,9 @@ func (m *Manager) refreshClaudeOAuthToken(ctx context.Context, rawAuth []byte, r
 		"refresh_token": refreshToken,
 		"client_id":     claudeOAuthClientID,
 	})
-	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, tokenURL, bytes.NewReader(payload))
+	body, permanentErr, err := m.postOAuthTokenRefresh(ctx, tokenURL, payload)
 	if err != nil {
-		return nil, "", false, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	resp, err := m.httpClient.Do(req)
-	if err != nil {
-		return nil, "", false, err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
-	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, "", true, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, "", false, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, "", permanentErr, err
 	}
 	var tokResp struct {
 		AccessToken  string `json:"access_token"`
@@ -255,11 +239,13 @@ func (m *Manager) observeClaudeRateLimit(owner string, info clowderruntime.Claud
 			break
 		}
 	}
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
+	m.mu.Lock()
 	i := findAccountIndex(v.Accounts, id, AdapterClaude)
 	if id == "" || i < 0 || v.Accounts[i].Adapter != AdapterClaude || (m.cachedLiveIDs[AdapterClaude] != "" && m.cachedLiveIDs[AdapterClaude] != id) {
 		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		return
 	}
 	if len(bytes.TrimSpace(liveAuth)) > 0 && !jsonRawEqual(v.Accounts[i].Auth, liveAuth) {
@@ -281,9 +267,10 @@ func (m *Manager) observeClaudeRateLimit(owner string, info clowderruntime.Claud
 	q.Error = ""
 	v.Accounts[i].LastQuota = &q
 	m.quotas[id] = q
-	err := m.writeVaultLocked(v)
 	notify := m.quotaObserver
 	m.mu.Unlock()
+	err := m.writeVaultLocked(v)
+	m.vaultMu.Unlock()
 	if err == nil && notify != nil {
 		sample := toAccountView(v.Accounts[i], true, q)
 		sample.Quota = &q

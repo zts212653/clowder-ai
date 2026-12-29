@@ -13,7 +13,7 @@ import {
   Send,
   Trash2,
 } from "lucide-react";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Agent, Work, WorkCardRef, WorkKind, WorkVersion } from "../../lib/api";
 import { isDesktopApp } from "../../lib/desktopBridge";
 import { useI18n } from "../../lib/i18n";
@@ -45,6 +45,7 @@ interface WorkPreviewHeaderProps {
   fitMenuOpen: boolean;
   fitButtonLabel: string;
   onToggleFitMenu: () => void;
+  findButton?: ReactNode;
   onBack?: () => void;
   onJumpToTopic?: (topicId: string, messageId?: string) => void;
   onQuoteWork?: (work: Work, version: WorkVersion) => void;
@@ -443,7 +444,7 @@ export function WorkPreviewHeader(props: WorkPreviewHeaderProps) {
 
   const canShare = Boolean(
     props.shareContext &&
-      !relayClient.isRemoteMode() &&
+      !relayClient.isRestrictedRemoteMode() &&
       !props.fallbackRef &&
       ((props.shareContext.friends?.length ?? 0) > 0 ||
         (props.shareContext.catGroups?.length ?? 0) > 0),
@@ -500,6 +501,7 @@ export function WorkPreviewHeader(props: WorkPreviewHeaderProps) {
               <ChevronDown size={12} className="work-fit-btn-chev" />
             </button>
           )}
+          {props.findButton}
           <WorkHeaderActionButtons
             {...props}
             confirmDelete={confirmDelete}

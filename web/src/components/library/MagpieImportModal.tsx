@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import type { LibraryImportMagpieResult } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import { Checkbox } from "../../ui/Checkbox";
 import { tildePath } from "./helpers";
 
 export interface MagpieModalState {
@@ -51,22 +52,18 @@ export function MagpieImportModal({
             <div>{L(`• Skills：${magpieModal.preview?.skillsImported ?? 0} 个`, `• Skills: ${magpieModal.preview?.skillsImported ?? 0}`)}</div>
             <div>{L(`• 项目配置：${magpieModal.preview?.projectsImported ?? 0} 个`, `• Project configs: ${magpieModal.preview?.projectsImported ?? 0}`)}</div>
           </div>
-          <label className="lib-check-label" style={{ alignItems: "flex-start" }}>
-            <input
-              type="checkbox"
-              style={{ marginTop: 3 }}
-              checked={magpieModal.takeover}
-              onChange={(e) =>
-                setMagpieModal((prev) => (prev ? { ...prev, takeover: e.target.checked } : null))
-              }
-            />
-            <span>
-              {L(
-                "导入后立即执行一次接管同步（原地替换旧的 Magpie 标记块与软链，保留各 Agent 自有配置，修改前自动备份）",
-                "Run a takeover sync right after import (replaces old Magpie marker blocks and symlinks in place while preserving each agent's own settings, backed up first)",
-              )}
-            </span>
-          </label>
+          <Checkbox
+            align="top"
+            checked={magpieModal.takeover}
+            onChange={(checked) =>
+              setMagpieModal((prev) => (prev ? { ...prev, takeover: checked } : null))
+            }
+          >
+            {L(
+              "导入后立即执行一次接管同步（原地替换旧的 Magpie 标记块与软链，保留各 Agent 自有配置，修改前自动备份）",
+              "Run a takeover sync right after import (replaces old Magpie marker blocks and symlinks in place while preserving each agent's own settings, backed up first)",
+            )}
+          </Checkbox>
         </div>
         <div className="modal-foot lib-modal-foot">
           <button type="button" className="btn ghost btn-sm" onClick={() => setMagpieModal(null)}>

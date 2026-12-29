@@ -1,4 +1,4 @@
-import { useEffect, useState, type ImgHTMLAttributes } from "react";
+import { useLayoutEffect, useState, type ImgHTMLAttributes, type VideoHTMLAttributes } from "react";
 import { useI18n } from "../lib/i18n";
 import { isRelayTunneledMediaPath } from "../lib/mobileSheet";
 import { relayClient } from "../lib/relayClient";
@@ -11,26 +11,37 @@ export function useRelayMediaUrl(src: string | undefined | null, hostId?: string
   resolvedUrl: string;
   loading: boolean;
   failed: boolean;
+  mimeType: string;
+  resized: boolean;
 } {
   const needsRelay = relayClient.isRemoteMode() && isRelayTunneledMediaPath(src);
   const activeHostId = needsRelay ? hostId || relayClient.getActiveHostId() : "";
-  const [result, setResult] = useState<{ src: string; host: string; retry: number; url: string } | null>(null);
+  const [result, setResult] = useState<{
+    src: string;
+    host: string;
+    retry: number;
+    url: string;
+    mimeType: string;
+    resized: boolean;
+  } | null>(null);
   const current = result?.src === src && result?.host === activeHostId && result.retry === retry ? result : null;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!needsRelay || !src) {
       setResult(null);
       return;
     }
     let cancelled = false;
     const lease = relayClient.acquireBlobUrl(src, activeHostId || undefined, retry);
-    void lease.url
-      .then((url) => {
-        if (!cancelled) setResult({ src, host: activeHostId, retry, url });
-      })
-      .catch(() => {
-        if (!cancelled) setResult({ src, host: activeHostId, retry, url: "" });
-      });
+    const apply = (m: { url: string; mimeType: string; resized: boolean }) =>
+      setResult({ src, host: activeHostId, retry, ...m });
+    if (lease.resolved) {
+      apply(lease.resolved);
+    } else {
+      void lease.meta
+        .then((m) => { if (!cancelled) apply(m); })
+        .catch(() => { if (!cancelled) apply({ url: "", mimeType: "", resized: false }); });
+    }
     return () => {
       cancelled = true;
       lease.release();
@@ -38,12 +49,14 @@ export function useRelayMediaUrl(src: string | undefined | null, hostId?: string
   }, [needsRelay, src, activeHostId, retry]);
 
   if (!needsRelay) {
-    return { resolvedUrl: src ?? "", loading: false, failed: false };
+    return { resolvedUrl: src ?? "", loading: false, failed: false, mimeType: "", resized: false };
   }
   return {
     resolvedUrl: current?.url ?? "",
     loading: !current,
     failed: current?.url === "",
+    mimeType: current?.mimeType ?? "",
+    resized: Boolean(current?.resized),
   };
 }
 
@@ -66,4 +79,23 @@ export function RelayImage({ src, alt = "", className = "", ...rest }: RelayImag
     return <span className={`m-img-skeleton ${className}`.trim()} aria-hidden="true" />;
   }
   return <img src={resolvedUrl} alt={alt} className={className} {...rest} />;
+}
+
+interface RelayVideoProps extends Omit<VideoHTMLAttributes<HTMLVideoElement>, "src" | "poster"> {
+  src: string;
+  poster?: string;
+}
+
+export function RelayVideo({ src, poster, controls, playsInline, ...rest }: RelayVideoProps) {
+  const { resolvedUrl: resolvedSrc } = useRelayMediaUrl(src);
+  const { resolvedUrl: resolvedPoster } = useRelayMediaUrl(poster ?? null);
+  return (
+    <video
+      {...rest}
+      src={resolvedSrc || undefined}
+      poster={resolvedPoster || undefined}
+      controls={controls ?? true}
+      playsInline={playsInline ?? true}
+    />
+  );
 }

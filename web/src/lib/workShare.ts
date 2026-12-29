@@ -1,4 +1,5 @@
-import type { CatGroupView, FriendView } from "./api";
+import type { CatGroupView, FriendView } from "./api.ts";
+import { isDirectFriendGroup } from "./sidebarCatGroups.ts";
 
 export interface WorkShareContextProps {
   friends?: readonly FriendView[];
@@ -33,23 +34,22 @@ export function buildWorkShareTargets(
 ): { friends: WorkShareTarget[]; groups: WorkShareTarget[] } {
   const friendById = new Map(friends.map((f) => [f.deviceId, f]));
   const directPairGroupIds = new Set<string>();
-  const friendHasDirectGroup = new Set<string>();
 
-  if (myDeviceId) {
+  if (myDeviceId && hubAvailable) {
     for (const g of groups) {
+      if (!isDirectFriendGroup(g, myDeviceId)) continue;
       const uniqueIds = Array.from(new Set(g.members.map((m) => m.deviceId).filter(Boolean)));
       if (uniqueIds.length === 2 && uniqueIds.includes(myDeviceId)) {
         const peerId = uniqueIds.find((id) => id !== myDeviceId);
         if (peerId && friendById.has(peerId)) {
           directPairGroupIds.add(g.id);
-          friendHasDirectGroup.add(peerId);
         }
       }
     }
   }
 
   const friendTargets: WorkShareTarget[] = friends.map((f) => {
-    const offlineTolerant = hubAvailable || friendHasDirectGroup.has(f.deviceId);
+    const offlineTolerant = hubAvailable;
     const online = f.status !== "offline";
     const subtitle =
       f.status === "lan"

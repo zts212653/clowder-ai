@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -139,21 +140,37 @@ func TestEndlessModeLongBackoffRetriesUntilSuccess(t *testing.T) {
 
 func TestEndlessModeAuthFailureStillStops(t *testing.T) {
 	t.Parallel()
-	var attempts atomic.Int32
-	eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-		attempts.Add(1)
-		emit(runtime.Event{Kind: runtime.EventError, Err: "HTTP 401 Unauthorized: invalid api key"})
-	})
-	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 0)
+	for _, tc := range []struct {
+		name, errText, wantSummary string
+	}{
+		{"http 401 auth", "HTTP 401 Unauthorized: invalid api key", "登录或鉴权失效"},
+		{"cursor sign in intercept", "Please sign in to continue", "登录或鉴权失效"},
+		{"cursor upgrade plan intercept", "Upgrade your plan to continue", "配额或额度已用尽"},
+		{"cursor payment method intercept", "Add a payment method to continue", "配额或额度已用尽"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+				attempts.Add(1)
+				emit(runtime.Event{Kind: runtime.EventError, Err: tc.errText})
+			})
+			eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 0)
 
-	tp := mustTopic(t, st, store.Topic{Title: "鉴权失败必停测试", LeadAgentID: "claude", EndlessMode: true})
-	mustPostWait(t, eng, tp.ID, "开始")
+			tp := mustTopic(t, st, store.Topic{Title: "致命失败必停-" + tc.name, LeadAgentID: "claude", EndlessMode: true})
+			mustPostWait(t, eng, tp.ID, "开始")
 
-	if attempts.Load() != 1 {
-		t.Fatalf("expected auth error to fail immediately without endless looping, got %d attempts", attempts.Load())
-	}
-	if cur := mustGetTopic(t, st, tp.ID); cur.Status != store.TopicError {
-		t.Fatalf("expected TopicError on auth failure, got %q", cur.Status)
+			if attempts.Load() != 1 {
+				t.Fatalf("expected fatal error to stop immediately without endless looping, got %d attempts", attempts.Load())
+			}
+			cur := mustGetTopic(t, st, tp.ID)
+			if cur.Status != store.TopicError || !isEndlessFatalStatusNote(cur.StatusNote) || !strings.Contains(cur.StatusNote, tc.wantSummary) {
+				t.Fatalf("unexpected topic state: status=%q note=%q", cur.Status, cur.StatusNote)
+			}
+			msgs := mustMessages(t, st, tp.ID)
+			if last := msgs[len(msgs)-1]; last.Status != store.StatusError || last.Content != "" || !strings.Contains(last.ErrorText, tc.errText) {
+				t.Fatalf("unexpected final message: status=%q content=%q err=%q", last.Status, last.Content, last.ErrorText)
+			}
+		})
 	}
 }
 
@@ -166,7 +183,7 @@ func TestEndlessModePromptHidesHumanInputAndInjectsIronRules(t *testing.T) {
 	for _, goos := range []string{"windows", "darwin"} {
 		cmd := cliCommandForOS(goos)
 		for _, agent := range []store.Agent{lead, peer} {
-			sys := buildSystemPromptForOS(agent, tp, []store.Agent{lead, peer}, true, nil, "", TopicLineageContext{}, goos)
+			sys := buildSystemPromptForOS(agent, tp, []store.Agent{lead, peer}, true, TopicLineageContext{}, goos)
 			for _, fragment := range []string{"主动 @ 人类", cmd + " ask", cmd + " ping"} {
 				if strings.Contains(sys, fragment) {
 					t.Errorf("%s %s: endless prompt contains %q", goos, agent.ID, fragment)
@@ -350,10 +367,159 @@ func TestEndlessGoalDraftOnceReadOnlyForAgentsAndFreshSessionSelfCheck(t *testin
 	if !strings.HasPrefix(captured[0].prompt, "[RSI 模式 · 首次起草初始任务基线]") {
 		t.Fatalf("expected round 1 coordinator prompt to request first draft at top, got:\n%s", captured[0].prompt)
 	}
+	for _, w := range []string{"不可变的外部终极目标", "硬验收容差", "安全边界", "成员分工", "临时顶班", "局部实验配方", "<environment>"} {
+		if !strings.Contains(captured[0].prompt, w) {
+			t.Errorf("zh goal draft missing %q", w)
+		}
+	}
+	if strings.Count(captured[0].prompt, "## 先验与线索") != 1 || !strings.Contains(captured[0].prompt, "## 约束锁尺") {
+		t.Errorf("expected one ledger instruction at draft: %s", captured[0].prompt)
+	}
+	if en := formatEndlessGoalPrefixForTurn(store.Topic{EndlessMode: true, LeadAgentID: "claude"}, store.Agent{ID: "claude"}, false, i18n.LocaleEn); !strings.Contains(en, "immutable external end goal") || !strings.Contains(en, "hard acceptance tolerances") || !strings.Contains(en, "safety boundaries") || !strings.Contains(en, "member assignments") || !strings.Contains(en, "temporary staffing") || !strings.Contains(en, "local experiment recipes") || !strings.Contains(en, "<environment>") || !strings.Contains(en, "## 先验与线索") || !strings.Contains(en, "## 约束锁尺") {
+		t.Errorf("en goal draft missing constraints:\n%s", en)
+	}
 	if captured[1].agent != "codex" || !strings.HasPrefix(captured[1].prompt, "[RSI 模式 · 初始任务基线") || !strings.Contains(captured[1].prompt, wantGoal) {
 		t.Fatalf("expected peer turn prompt to start with injected endlessGoal, got agent=%s prompt:\n%s", captured[1].agent, captured[1].prompt)
+	}
+	for _, prompt := range []string{captured[2].prompt, formatEndlessContinuationHint(15, true, true, true, i18n.LocaleEn)} {
+		for _, anchor := range []string{"rsi/evolution.md", "## 约束锁尺", "## 先验与线索", "## 死路"} {
+			if !strings.Contains(prompt, anchor) {
+				t.Errorf("fresh session missing %s: %s", anchor, prompt)
+			}
+		}
 	}
 	if captured[2].agent != "claude" || !strings.HasPrefix(captured[2].prompt, "[RSI 模式 · 初始任务基线") || !strings.Contains(captured[2].prompt, "[周期偏航自检]") || captured[3].agent != "claude" || strings.Contains(captured[3].prompt, "[RSI 模式 · 初始任务基线") {
 		t.Fatalf("expected round 2 coordinator prompt with goal + drift self-check, got:\n%s", captured[2].prompt)
 	}
+}
+
+func TestEndlessGoalInjectedReadOnlyInSameTopicDM(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	var mu sync.Mutex
+	prompts := map[string][]string{}
+	var lockedTopicID string
+	eng, st := setupEngineWithSelf(t, func(eng *Engine, ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		mu.Lock()
+		prompts[req.AgentID] = append(prompts[req.AgentID], req.Prompt)
+		mu.Unlock()
+		if strings.Contains(req.Prompt, "同话题第一问") {
+			if _, applied, err := eng.SetTopicEndlessGoal(ctx, lockedTopicID, req.AgentID, "试图篡改目标"); err == nil || applied || !strings.Contains(err.Error(), "私聊") {
+				t.Errorf("expected active DM goal write rejection, got applied=%v err=%v", applied, err)
+			}
+		}
+		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-" + req.AgentID})
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+	},
+		store.Agent{ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "mock", Available: true},
+		store.Agent{ID: "codex", Name: "codex", DisplayName: "Codex", Adapter: "mock", Available: true},
+	)
+	tp := mustTopic(t, st, store.Topic{Title: "DM目标锁死", LeadAgentID: "claude", EndlessMode: true, EndlessGoal: "LOCKED_DM_GOAL", EndlessGoalSource: store.EndlessGoalSourceManual})
+	lockedTopicID = tp.ID
+	origin := mustTopic(t, st, store.Topic{Title: "跨话题来源", LeadAgentID: "claude"})
+	dm := func(in PeerDMInput) {
+		if _, err := eng.SendPeerDM(ctx, in); err != nil {
+			t.Fatalf("SendPeerDM: %v", err)
+		}
+		eng.Wait()
+	}
+	dm(PeerDMInput{TopicID: tp.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "同话题第一问"})
+	if sess, _ := st.GetAgentSession(ctx, tp.ID, "codex"); sess.CLISessionID != "sess-codex" {
+		t.Fatalf("expected persisted codex session, got %q", sess.CLISessionID)
+	}
+	dm(PeerDMInput{TopicID: tp.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "同话题续聊"})
+	dm(PeerDMInput{TopicID: tp.ID, FromTopicID: origin.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "跨话题问"})
+	mu.Lock()
+	codex := append([]string(nil), prompts["codex"]...)
+	mu.Unlock()
+	if len(codex) != 3 ||
+		!strings.HasPrefix(codex[0], "[RSI 模式 · 人类锁定目标") || !strings.Contains(codex[0], "LOCKED_DM_GOAL") ||
+		!strings.HasPrefix(codex[1], "[RSI 模式 · 人类锁定目标") || !strings.Contains(codex[1], "LOCKED_DM_GOAL") ||
+		strings.Contains(codex[2], "[RSI 模式 ·") || strings.Contains(codex[2], "LOCKED_DM_GOAL") {
+		t.Fatalf("unexpected DM prompts: %+v", codex)
+	}
+	if got := formatEndlessGoalPrefixForTurn(store.Topic{EndlessMode: true, LeadAgentID: "claude"}, store.Agent{ID: "claude"}, true, i18n.LocaleZhCN); got != "" {
+		t.Fatalf("DM must not prompt goal drafting, got %q", got)
+	}
+}
+
+func TestRSITurnDispatchAndParentScope(t *testing.T) {
+	t.Parallel()
+	eng, st, _ := newRSIPlainEngine(t)
+	parent := mustTopic(t, st, store.Topic{Title: "HTTP", LeadAgentID: "claude", EndlessMode: true, EndlessGoal: "HTTP_LIMIT"})
+	child, err := eng.SetTopicParent(t.Context(), mustTopicTitle(t, st, "SQLite").ID, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		tp                    store.Topic
+		agent, session, reply string
+		round, reviews, goals int
+		loc                   i18n.Locale
+	}{
+		{parent, "claude", "resume", "", 0, 1, 0, i18n.LocaleZhCN},
+		{parent, "claude", "", "", 2, 1, 1, i18n.LocaleEn},
+		{parent, "codex", "", "", 0, 0, 1, i18n.LocaleZhCN},
+		{parent, "claude", "", parent.ID, 0, 0, 1, i18n.LocaleEn},
+		{child, "claude", "", "", 0, 0, 1, i18n.LocaleEn},
+		{child, "claude", "", "", 0, 0, 1, i18n.LocaleZhCN},
+		{child, "claude", "resume", "", 0, 0, 0, i18n.LocaleEn},
+		{child, "claude", "", parent.ID, 0, 0, 0, i18n.LocaleZhCN},
+	} {
+		tr := turnRunner{e: eng, ctx: t.Context(), tp: tc.tp, turnLocale: tc.loc, channel: store.ChannelPublic,
+			agent: store.Agent{ID: tc.agent}, lineage: eng.buildTopicLineage(t.Context(), tc.tp),
+			task: queuedTask{topicID: tc.tp.ID, replyToTopicID: tc.reply, endlessRound: tc.round}}
+		if tc.reply != "" {
+			tr.channel = store.ChannelDM
+		}
+		got, _ := tr.preparePrompt(tc.session)
+		if strings.Count(got.Prompt, "## 先验与线索") != tc.reviews || strings.Count(got.Prompt, "## 约束锁尺") != tc.reviews {
+			t.Errorf("unexpected ledger instructions: %s", got.Prompt)
+		}
+		if want := tc.tp.ID == child.ID && tc.goals == 1; strings.Contains(got.Prompt, "Clean-Sheet") != want ||
+			want && !(strings.Contains(got.Prompt, "常驻事实") && strings.Contains(got.Prompt, "死路") || strings.Contains(got.Prompt, "environment facts") && strings.Contains(got.Prompt, "dead ends")) {
+			t.Errorf("unexpected prior boundary: %s", got.Prompt)
+		}
+		if strings.Count(got.Prompt, "--review") != tc.reviews || strings.Count(got.Prompt, "HTTP_LIMIT") != tc.goals {
+			t.Errorf("topic=%s agent=%s session=%s reply=%s round=%d: %s", tc.tp.Title, tc.agent, tc.session, tc.reply, tc.round, got.Prompt)
+		}
+	}
+}
+
+func TestEndlessGoalResumeChanges(t *testing.T) {
+	t.Parallel()
+	eng, st, _ := newRSIPlainEngine(t)
+	tp := mustTopic(t, st, store.Topic{Title: "HTTP", LeadAgentID: "claude", EndlessMode: true, EndlessGoal: "HTTP_LIMIT", EndlessGoalSource: store.EndlessGoalSourceAgent})
+	tr := turnRunner{e: eng, ctx: t.Context(), tp: tp, turnLocale: i18n.LocaleZhCN, channel: store.ChannelPublic,
+		agent: store.Agent{ID: "codex"}, task: queuedTask{topicID: tp.ID}}
+	check := func(session, prefix, goal string) {
+		t.Helper()
+		want := 0
+		if prefix != "" {
+			want = 1
+		}
+		got, _ := tr.preparePrompt(session)
+		tr.sessLastContextHash = tr.env.hash
+		if strings.Contains(got.Prompt, "<environment_update>") || strings.Count(got.Prompt, "HTTP_") != want ||
+			(prefix != "" && (!strings.HasPrefix(got.Prompt, "[RSI 模式 · "+prefix) || !strings.Contains(got.Prompt, goal))) {
+			t.Fatalf("want %q %q, got %s", prefix, goal, got.Prompt)
+		}
+	}
+	check("", "初始任务基线", "HTTP_LIMIT")
+	check("resume", "", "")
+	before, tail, _ := strings.Cut(tr.env.hash, ";goal=")
+	_, after, _ := strings.Cut(tail, ";")
+	tr.sessLastContextHash = before + ";" + after
+	check("resume", "", "")
+	for _, goal := range []string{"HTTP_LIMIT", "HTTP_NEW"} {
+		if _, err := st.SetTopicEndlessGoalManual(t.Context(), tp.ID, goal); err != nil {
+			t.Fatal(err)
+		}
+		check("resume", "人类锁定目标", goal)
+		check("resume", "", "")
+	}
+	if _, err := st.SetTopicEndlessMode(t.Context(), tp.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	check("resume", "", "")
 }

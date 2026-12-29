@@ -150,6 +150,8 @@ test("progress leaves the list intact and unknown sizes never read as zero", () 
   const scanning = storageUpdate(previous, { status: "scanning" } as StorageSnapshot);
   const inventory = storageUpdate(scanning, { status: "scanning", entries: [item] } as StorageSnapshot);
   assert.equal(inventory?.entries, previous.entries);
+  const group = { status: "scanning", groups: {}, entries: [item] } as StorageSnapshot;
+  assert.equal(storageUpdate(scanning, group), group);
   assert.equal(storageUpdate(inventory, prev), prev);
   assert.equal(groupSize([item], 0, "?"), "?");
   assert.equal(groupSize([item, { ...item, sizeState: "complete" }], 1024, "?"), "≥ 1 KB");
@@ -242,29 +244,25 @@ test("historical PR facts preserve dirty state and confer no cleanup permission"
   assert.deepEqual(mergedWorktrees([entry]), []);
 });
 
-test("idle batch excludes single-only branches and review rows remain sorted by size", () => {
-  const keep = { group: "worktrees", cleanKind: "keep_branch_worktree", projectId: "p", bytes: 9 } as StorageEntry;
-  const review = { ...keep, cleanKind: "force_worktree", singleOnly: true };
-  const bigger = { ...review, bytes: 23 };
-  const entries = [review, keep, { ...keep, singleOnly: true }, bigger];
-  assert.deepEqual(storageRows(entries, "", "", "review"), [bigger, review, entries[2]]);
-  assert.deepEqual(mergedWorktrees(entries), [keep]);
-  assert.equal(activeCleanableStorageCount(entries), 1);
+test("recommendations exclude shared caches, ordinary folders and risky worktrees", () => {
+  const entries = ["go_cache", "shared_go_cache", "untracked_directory", "force_worktree", "keep_branch_worktree"].map((cleanKind, bytes) => ({ cleanKind, bytes } as StorageEntry));
+  assert.deepEqual(storageRows(entries, "", "", "review"), entries.slice(1).reverse());
+  assert.deepEqual(storageRows(entries, "", "", true), entries.slice(0, 1));
 });
 
-test("16 worktrees across projects keep open PRs in All and respect scoped cache", () => {
+test("16 worktrees across projects include open PRs in review and respect scoped cache", () => {
   const entries = Array.from({ length: 16 }, (_, i) => ({
     group: "worktrees", projectId: i % 2 ? "plugin" : "main", name: "work-" + i,
     path: "/repo/" + i, bytes: i,
     cleanKind: i < 5 ? "keep_branch_worktree" : i < 12 ? "force_worktree" : "",
-    singleOnly: i < 12, pr: i < 2 ? { state: "OPEN", number: [232, 5][i] } : undefined,
+    pr: i < 2 ? { state: "OPEN", number: [232, 5][i] } : undefined,
   } as StorageEntry));
   assert.equal(storageRows(entries, "", "", false).length, 16);
   assert.equal(cleanableStorageCount(entries), 0);
-  assert.equal(reviewStorageCount(entries), 10);
-  assert.deepEqual(storageRows(entries, "", "", "review"), entries.slice(2, 12).reverse());
+  assert.equal(reviewStorageCount(entries), 12);
+  assert.deepEqual(storageRows(entries, "", "", "review"), entries.slice(0, 12).reverse());
   const snap = { cached: true } as StorageSnapshot;
-  const batch = entries.slice(2, 4).map((e, i) => ({ ...e, singleOnly: false, cached: i === 0 ? false : undefined }));
+  const batch = entries.slice(2, 4).map((e, i) => ({ ...e, cleanKind: "merged_worktree", cached: i === 0 ? false : undefined }));
   assert.deepEqual(mergedWorktrees(batch, snap), [batch[0]]);
   assert.equal(activeCleanableStorageCount(batch, snap), 1);
   assert.equal(reviewStorageCount(entries, snap), 0);
@@ -282,9 +280,9 @@ test("cleanup receipts count only returned results, including stopped and interr
   }
 });
 
-test("dirty open PR stays in All with single removal only", () => {
-  const e = { group: "worktrees", cleanKind: "force_worktree", singleOnly: true, lifecycle: "dirty", pr: { number: 232, state: "OPEN" } } as StorageEntry;
+test("dirty open PR requires review", () => {
+  const e = { group: "worktrees", cleanKind: "force_worktree", lifecycle: "dirty", pr: { number: 232, state: "OPEN" } } as StorageEntry;
   assert.ok(isOpenPRWorktree(e));
-  assert.equal(reviewStorageCount([e]), 0);
+  assert.equal(reviewStorageCount([e]), 1);
   assert.deepEqual(mergedWorktrees([e]), []);
 });

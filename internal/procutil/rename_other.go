@@ -8,3 +8,8 @@ import "os"
 func RenameWithRetry(oldpath, newpath string) error {
 	return os.Rename(oldpath, newpath)
 }
+
+// ReadFile wraps os.ReadFile directly on non-Windows platforms.
+func ReadFile(path string) ([]byte, error) {
+	return os.ReadFile(path)
+}

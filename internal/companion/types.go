@@ -4,20 +4,29 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
-	AllAgentsToken            = "*"
-	DefaultIntervalHours      = 4
-	DefaultMaxProactivePerDay = 2
-	DefaultCooldownHours      = 4
-	DefaultMaxChars           = 160
-	MinMaxChars               = 60
-	MaxMaxChars               = 1200
-	MaxMemoryHistory          = 10
-	DefaultGreetingTTLHours   = 12
-	MaxGreetingTTLHours       = 7 * 24
-	MaxGreetingRunes          = 40
+	AllAgentsToken               = "*"
+	DefaultIntervalHours         = 4
+	DefaultMaxProactivePerDay    = 2
+	DefaultCooldownHours         = 4
+	DefaultMaxChars              = 160
+	MinMaxChars                  = 60
+	MaxMaxChars                  = 1200
+	MaxMemoryHistory             = 10
+	DefaultGreetingTTLHours      = 12
+	MaxGreetingTTLHours          = 7 * 24
+	MaxGreetingRunes             = 40
+	MaxCaptureCount              = 200
+	SnapshotCaptureLimit         = 30
+	MaxCaptureURLBytes           = 2048
+	MaxCaptureSelectionRunes     = 4000
+	MaxCaptureExcerptRunes       = 8000
+	CaptureBatchLimit            = 12
+	MaxExternalCLISessionsPerRun = 6
+	MaxIgnoredExternalSessionIDs = 32
 )
 
 // DraftGreeting is an optional, time-bounded welcome line displayed on the
@@ -40,23 +49,35 @@ type SetGreetingInput struct {
 // Config persists the main-cat companion identity, organizer cadence, proactive gate state,
 // and incremental scan watermark under <dataDir>/companion/config.json.
 type Config struct {
-	MainAgentID             string         `json:"mainAgentId"`
-	TopicID                 string         `json:"topicId"`
-	AutoOrganize            bool           `json:"autoOrganize"`
-	IntervalHours           int            `json:"intervalHours"`
-	MaxProactivePerDay      int            `json:"maxProactivePerDay"`
-	ProactiveCooldownHours  int            `json:"proactiveCooldownHours"`
-	LastOrganizedAt         string         `json:"lastOrganizedAt,omitempty"`
-	LastScannedCreatedAt    string         `json:"lastScannedCreatedAt,omitempty"`
-	LastOrganizeSummary     string         `json:"lastOrganizeSummary,omitempty"`
-	LastOrganizeError       string         `json:"lastOrganizeError,omitempty"`
-	LastOrganizeErrorDetail string         `json:"lastOrganizeErrorDetail,omitempty"`
-	ProactiveDay            string         `json:"proactiveDay,omitempty"`
-	ProactiveSentToday      int            `json:"proactiveSentToday"`
-	LastProactiveAt         string         `json:"lastProactiveAt,omitempty"`
-	RecentlyUpdatedIDs      []string       `json:"recentlyUpdatedIds"`
-	SeededPresetIDs         []string       `json:"seededPresetIds,omitempty"`
-	Greeting                *DraftGreeting `json:"greeting,omitempty"`
+	MainAgentID                  string         `json:"mainAgentId"`
+	TopicID                      string         `json:"topicId"`
+	AutoOrganize                 bool           `json:"autoOrganize"`
+	ScanExternalCLI              *bool          `json:"scanExternalCli,omitempty"`
+	IntervalHours                int            `json:"intervalHours"`
+	MaxProactivePerDay           int            `json:"maxProactivePerDay"`
+	ProactiveCooldownHours       int            `json:"proactiveCooldownHours"`
+	LastOrganizedAt              string         `json:"lastOrganizedAt,omitempty"`
+	LastScannedCreatedAt         string         `json:"lastScannedCreatedAt,omitempty"`
+	LastExternalCLIScannedAt     string         `json:"lastExternalCliScannedAt,omitempty"`
+	IgnoredExternalCLISessionIDs []string       `json:"ignoredExternalCliSessionIds,omitempty"`
+	LastOrganizeSummary          string         `json:"lastOrganizeSummary,omitempty"`
+	LastOrganizeError            string         `json:"lastOrganizeError,omitempty"`
+	LastOrganizeErrorDetail      string         `json:"lastOrganizeErrorDetail,omitempty"`
+	ProactiveDay                 string         `json:"proactiveDay,omitempty"`
+	ProactiveSentToday           int            `json:"proactiveSentToday"`
+	LastProactiveAt              string         `json:"lastProactiveAt,omitempty"`
+	RecentlyUpdatedIDs           []string       `json:"recentlyUpdatedIds"`
+	SeededPresetIDs              []string       `json:"seededPresetIds,omitempty"`
+	Greeting                     *DraftGreeting `json:"greeting,omitempty"`
+}
+
+// ScanExternalCLIEnabled reports whether background organization should include
+// incremental summaries from local non-Clowder CLI sessions (default true).
+func (c Config) ScanExternalCLIEnabled() bool {
+	if c.ScanExternalCLI == nil {
+		return true
+	}
+	return *c.ScanExternalCLI
 }
 
 // MemorySnapshot stores one immutable content revision for a living memory item.
@@ -115,18 +136,63 @@ type OpenLoop struct {
 	Truncated        bool   `json:"truncated,omitempty"`
 }
 
+// Capture stores one external reading, selection, or quick note dropped in for
+// silent background digestion. Captures are untrusted external materials: reading
+// or clipping something never implies user endorsement or execution authorization.
+type Capture struct {
+	ID         string `json:"id"`
+	Kind       string `json:"kind"`   // page | selection | note
+	Source     string `json:"source"` // browser-ext | browser-embedded | cli | api
+	URL        string `json:"url,omitempty"`
+	Title      string `json:"title,omitempty"`
+	Selection  string `json:"selection,omitempty"`
+	Excerpt    string `json:"excerpt,omitempty"`
+	Note       string `json:"note,omitempty"`
+	Status     string `json:"status"` // pending | digested
+	CreatedAt  string `json:"createdAt"`
+	DigestedAt string `json:"digestedAt,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
+}
+
+// CreateCaptureInput creates one external material capture.
+type CreateCaptureInput struct {
+	Kind      string `json:"kind,omitempty"`
+	Source    string `json:"source,omitempty"`
+	URL       string `json:"url,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Selection string `json:"selection,omitempty"`
+	Excerpt   string `json:"excerpt,omitempty"`
+	Note      string `json:"note,omitempty"`
+}
+
+// ExternalCLISessionSummary is a compact digest of one local non-Clowder CLI session.
+type ExternalCLISessionSummary struct {
+	Source               string
+	SessionID            string
+	Ref                  string
+	Cwd                  string
+	TotalTurns           int
+	Timestamp            time.Time
+	UserSnippets         []string
+	LastAssistantSnippet string
+}
+
 // Snapshot is the unified JSON view exposed by GET /api/v1/companion and SSE updates.
+// Capture bodies are intentionally excluded from the general snapshot so paired remote
+// clients and global SSE broadcasts only see the pending count, never raw web clips.
 type Snapshot struct {
-	Config     Config     `json:"config"`
-	Organizing bool       `json:"organizing"`
-	Memories   []Memory   `json:"memories"`
-	Loops      []OpenLoop `json:"loops"`
+	Config          Config     `json:"config"`
+	Organizing      bool       `json:"organizing"`
+	Memories        []Memory   `json:"memories"`
+	Loops           []OpenLoop `json:"loops"`
+	PendingCaptures int        `json:"pendingCaptures"`
 }
 
 // UpdateConfigInput selectively updates companion config fields.
 type UpdateConfigInput struct {
 	MainAgentID            *string `json:"mainAgentId,omitempty"`
 	AutoOrganize           *bool   `json:"autoOrganize,omitempty"`
+	ScanExternalCLI        *bool   `json:"scanExternalCli,omitempty"`
 	IntervalHours          *int    `json:"intervalHours,omitempty"`
 	MaxProactivePerDay     *int    `json:"maxProactivePerDay,omitempty"`
 	ProactiveCooldownHours *int    `json:"proactiveCooldownHours,omitempty"`
@@ -199,20 +265,22 @@ type SayResult struct {
 
 // OrganizeResult summarizes one organize pass.
 type OrganizeResult struct {
-	Ran               bool     `json:"ran"`
-	Skipped           bool     `json:"skipped,omitempty"`
-	SkipReason        string   `json:"skipReason,omitempty"`
-	ScannedTopics     int      `json:"scannedTopics"`
-	ScannedMsgs       int      `json:"scannedMessages"`
-	UpdatedIDs        []string `json:"updatedIds"`
-	UpdatedProfileIDs []string `json:"updatedProfileIds,omitempty"`
-	LoopsAdded        int      `json:"loopsAdded,omitempty"`
-	LoopsUpdated      int      `json:"loopsUpdated,omitempty"`
-	LoopsClosed       int      `json:"loopsClosed,omitempty"`
-	HasMore           bool     `json:"hasMore,omitempty"`
-	ProactiveSent     bool     `json:"proactiveSent"`
-	Summary           string   `json:"summary"`
-	Error             string   `json:"error,omitempty"`
+	Ran                bool     `json:"ran"`
+	Skipped            bool     `json:"skipped,omitempty"`
+	SkipReason         string   `json:"skipReason,omitempty"`
+	ScannedTopics      int      `json:"scannedTopics"`
+	ScannedMsgs        int      `json:"scannedMessages"`
+	DigestedCaptures   int      `json:"digestedCaptures,omitempty"`
+	ScannedExternalCLI int      `json:"scannedExternalCli,omitempty"`
+	UpdatedIDs         []string `json:"updatedIds"`
+	UpdatedProfileIDs  []string `json:"updatedProfileIds,omitempty"`
+	LoopsAdded         int      `json:"loopsAdded,omitempty"`
+	LoopsUpdated       int      `json:"loopsUpdated,omitempty"`
+	LoopsClosed        int      `json:"loopsClosed,omitempty"`
+	HasMore            bool     `json:"hasMore,omitempty"`
+	ProactiveSent      bool     `json:"proactiveSent"`
+	Summary            string   `json:"summary"`
+	Error              string   `json:"error,omitempty"`
 }
 
 // DefaultDirForDB returns the companion directory sibling to the Clowder SQLite DB file.

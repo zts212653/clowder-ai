@@ -51,7 +51,7 @@ func TestClaudeQuotaDoesNotMultiplyOnePercentToHundredAndRefreshesOn401(t *testi
 	m.allowKeychain = false
 	m.claudeBaseURL = srv.URL
 	m.claudeTokenURL = srv.URL + "/oauth/token"
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
 	v.Accounts = []Account{{
 		ID:       "claude-standby",
@@ -63,7 +63,7 @@ func TestClaudeQuotaDoesNotMultiplyOnePercentToHundredAndRefreshesOn401(t *testi
 		Auth:     json.RawMessage(`{"claudeAiOauth":{"accessToken":"sk-ant-oat01-stale","refreshToken":"rt-old"}}`),
 	}}
 	_ = m.writeVaultLocked(v)
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	view, err := m.ProbeQuota(ctx, "claude-standby")
 	if err != nil {
@@ -89,9 +89,9 @@ func TestClaudeQuotaDoesNotMultiplyOnePercentToHundredAndRefreshesOn401(t *testi
 	}
 
 	// Verify refreshed access/refresh token persisted into vault
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v2 := m.readVaultLocked()
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	if !strings.Contains(string(v2.Accounts[0].Auth), "sk-ant-oat01-fresh") || !strings.Contains(string(v2.Accounts[0].Auth), "rt-fresh") {
 		t.Fatalf("expected refreshed tokens persisted to vault, got %s", string(v2.Accounts[0].Auth))
 	}
@@ -259,25 +259,6 @@ func TestGeminiKimiMoonshotAndDeepSeekUnifiedProbes(t *testing.T) {
 	if !foundGemQuota {
 		t.Fatalf("expected persisted LastQuota to survive Manager restart")
 	}
-}
-
-func TestAntigravityModelGroupAutoSwitchScoping(t *testing.T) {
-	t.Parallel()
-	now := time.Now().UTC()
-	future := now.Add(3 * time.Hour)
-	q := AccountQuota{
-		Windows: []QuotaWindow{
-			{Name: "5 小时", Group: "Gemini Models", UsedPercent: 100.0, ResetsAt: &future},
-			{Name: "5 小时", Group: "Claude and GPT models", UsedPercent: 10.0, ResetsAt: &future},
-		},
-	}
-	if !isQuotaExhaustedForModel(q, now, "gemini-4-neon") {
-		t.Fatalf("expected Gemini model exhausted when Gemini Models group is at 100%%")
-	}
-	if isQuotaExhaustedForModel(q, now, "claude-opus-5-5") {
-		t.Fatalf("expected Claude model NOT exhausted when Claude and GPT models group is at 10%%")
-	}
-	_ = os.ErrNotExist
 }
 
 func TestClaudePassiveHostOnlyAndRateLimitKeepsTimestamp(t *testing.T) {
@@ -455,6 +436,36 @@ func TestGrokQuota401Refresh(t *testing.T) {
 	}
 }
 
+func TestInactiveCLIQuotaRequiresIsolation(t *testing.T) {
+	m, _, _, _ := newIsolatedTestManager(t)
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("XAI_API_KEY", "host")
+	for _, name := range []string{"devin", "devin.exe", "grok", "grok.exe"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("stub"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.runCmdFn = func(_ context.Context, _ string, env []string, name string, _ ...string) ([]byte, []byte, error) {
+		if strings.Contains(name, "devin") || strings.Contains(strings.Join(env, "\n"), "XAI_API_KEY=host") {
+			t.Errorf("host fallback %s", name)
+		}
+		return []byte(`{"windows":[{"used_percent":1}]}`), nil, nil
+	}
+	m.devinLiveSwapForTest = true
+	probeDevinStatusCLI(t.Context(), m, devinStoredAuth{CredentialsTOML: "token='fake'"}, false, time.Now())
+	acc := Account{Auth: json.RawMessage(`{}`)}
+	if _, ok := probeGrokUsageCLI(t.Context(), m, acc, false, time.Now()); !ok {
+		t.Fatal("isolated grok failed")
+	}
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, filepath.Join(dir, "missing"))
+	}
+	if _, ok := probeGrokUsageCLI(t.Context(), m, acc, false, time.Now()); ok {
+		t.Error("probe ran without temp directory")
+	}
+}
+
 func TestBatchRetainsRawHistoryAndResetsElapsedViews(t *testing.T) {
 	t.Parallel()
 	m, _, _, _ := newIsolatedTestManager(t)
@@ -534,7 +545,7 @@ func TestManagerCloseCancelsDetachedQuotaProbeAndPreventsVaultRecreate(t *testin
 	m := NewManager(vaultPath)
 	m.allowKeychain = false
 	m.claudeBaseURL = srv.URL
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
 	v.Accounts = []Account{{
 		ID:       "claude-bg",
@@ -546,10 +557,10 @@ func TestManagerCloseCancelsDetachedQuotaProbeAndPreventsVaultRecreate(t *testin
 		Auth:     json.RawMessage(`{"claudeAiOauth":{"accessToken":"sk-ant-oat01-bg","refreshToken":"rt-bg"}}`),
 	}}
 	if err := m.writeVaultLocked(v); err != nil {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		t.Fatalf("seed vault: %v", err)
 	}
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	reqCtx, reqCancel := context.WithCancel(context.Background())
 	reqDone := make(chan error, 1)
@@ -671,7 +682,7 @@ func TestClaudeLapsedRecoveryViaRateLimitProbeAllAndKeychain(t *testing.T) {
 
 	host := m.List(ctx).Accounts[0]
 	// Seed an inactive lapsed account to ensure ProbeAll skips inactive lapsed entries.
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
 	v.Accounts[0].Lapsed = "登录态已过期，请重新登录"
 	v.Accounts = append(v.Accounts, Account{
@@ -680,7 +691,7 @@ func TestClaudeLapsedRecoveryViaRateLimitProbeAllAndKeychain(t *testing.T) {
 		Auth: json.RawMessage(`{"claudeAiOauth":{"accessToken":"tok-dead","refreshToken":"rt-dead","expiresAt":1600000000000}}`),
 	})
 	_ = m.writeVaultLocked(v)
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	// 1. Passive rate_limit_event clears Lapsed and syncs rotated host credentials.
 	observe := m.BindClaudeRateLimit(ctx)
@@ -691,19 +702,19 @@ func TestClaudeLapsedRecoveryViaRateLimitProbeAllAndKeychain(t *testing.T) {
 		t.Fatal(err)
 	}
 	observe(clowderruntime.ClaudeRateLimitInfo{RateLimitType: "five_hour", Utilization: 0.25})
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	vAfterRL := m.readVaultLocked()
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	if vAfterRL.Accounts[0].Lapsed != "" || !strings.Contains(string(vAfterRL.Accounts[0].Auth), "tok-fresh") {
 		t.Fatalf("expected observeClaudeRateLimit to clear Lapsed & sync fresh auth, got lapsed=%q auth=%s", vAfterRL.Accounts[0].Lapsed, string(vAfterRL.Accounts[0].Auth))
 	}
 
 	// 2. Manual ProbeAll re-probes active lapsed account (recovering it) while skipping inactive lapsed accounts.
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v2 := m.readVaultLocked()
 	v2.Accounts[0].Lapsed = "登录态已过期，请重新登录"
 	_ = m.writeVaultLocked(v2)
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	snap := m.ProbeAll(ctx)
 	for _, a := range snap.Accounts {
@@ -732,12 +743,12 @@ func TestClaudeLapsedRecoveryViaRateLimitProbeAllAndKeychain(t *testing.T) {
 			}
 			return nil, nil, errors.New("not found")
 		}
-		m.mu.Lock()
+		m.vaultMu.Lock()
 		v3 := m.readVaultLocked()
 		v3.Accounts[0].Auth = json.RawMessage(staleAuth)
 		v3.Accounts[0].Lapsed = "登录态已过期，请重新登录"
 		_ = m.writeVaultLocked(v3)
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 
 		refreshed := m.ListFresh(ctx)
 		for _, a := range refreshed.Accounts {

@@ -194,20 +194,23 @@ func (s *Service) searchSingleSource(
 }
 
 func applyDomainQuery(query string, allowed, blocked []string) string {
-	out := query
+	var out strings.Builder
+	out.WriteString(query)
 	for _, d := range allowed {
 		d = strings.TrimSpace(d)
 		if d != "" {
-			out += " site:" + d
+			out.WriteString(" site:")
+			out.WriteString(d)
 		}
 	}
 	for _, d := range blocked {
 		d = strings.TrimSpace(d)
 		if d != "" {
-			out += " -site:" + d
+			out.WriteString(" -site:")
+			out.WriteString(d)
 		}
 	}
-	return out
+	return out.String()
 }
 
 func (s *Service) searchContextDev(ctx context.Context, query string, count int) ([]SearchResult, error) {

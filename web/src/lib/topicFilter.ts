@@ -1,4 +1,5 @@
 import { isCompanionDailyTopic, type Topic } from "./api/topicsTypes.ts";
+import { isSocialChatTopic } from "./friendPrivacy.ts";
 
 export type TopicStatusFilter =
   | ""
@@ -64,15 +65,50 @@ export function matchesTopicQuery(topic: Topic, rawQuery: string): boolean {
   return topic.projects.some((p) => p.name.toLowerCase().includes(q));
 }
 
+export function isHiddenSubtopic(t: Topic, pending?: ReadonlyMap<string, number>): boolean {
+  return Boolean(t.isSubtopic && !t.pinned && !pending?.has(t.id));
+}
+
+export function pickDefaultWorkspaceTopicId(
+  topics: readonly Topic[],
+  excludeId?: string,
+): string | null {
+  return (
+    topics.find(
+      (t) =>
+        t.id !== excludeId &&
+        !t.archived &&
+        !isHiddenSubtopic(t) &&
+        !isSocialChatTopic(t),
+    )?.id ?? null
+  );
+}
+
+export function selectionAfterDelete(
+  topics: Topic[],
+  id: string,
+  preferSocial = false,
+): string | null {
+  const deleted = topics.find((t) => t.id === id);
+  if (preferSocial || (deleted && isSocialChatTopic(deleted))) {
+    return topics.find((t) => t.id !== id && !t.archived && isSocialChatTopic(t))?.id ?? null;
+  }
+  if (deleted && isHiddenSubtopic(deleted) && deleted.sourceTopicId) return deleted.sourceTopicId;
+  return pickDefaultWorkspaceTopicId(topics, id);
+}
+
 export function filterTopics(
   activeTopics: Topic[],
   archivedTopics: Topic[],
   query: string,
   filter: TopicFilterState,
   companionTopicId = "",
+  pending?: ReadonlyMap<string, number>,
+  showHiddenSubtopics = false,
 ): { pool: Topic[]; items: Topic[] } {
   const scope = filter.status === "archived" ? archivedTopics : activeTopics;
-  const pool = scope.filter((t) => !isCompanionDailyTopic(t, companionTopicId));
+  const showAll = filter.status === "archived" || !!query.trim() || showHiddenSubtopics;
+  const pool = scope.filter((t) => !isCompanionDailyTopic(t, companionTopicId) && (showAll || !isHiddenSubtopic(t, pending)));
   const items = pool.filter((t) => {
     if (!matchesTopicQuery(t, query)) return false;
 
@@ -147,6 +183,8 @@ export function computeTopicStatusCounts(
   activeTopics: Topic[],
   archivedTopics: Topic[],
   archivedCountOverride?: number,
+  pending?: ReadonlyMap<string, number>,
+  showHiddenSubtopics = false,
 ) {
   let working = 0;
   let unread = 0;
@@ -154,6 +192,7 @@ export function computeTopicStatusCounts(
   let pinned = 0;
 
   for (const t of activeTopics) {
+    if (!showHiddenSubtopics && isHiddenSubtopic(t, pending)) continue;
     if (t.status === "working") working++;
     if ((t.unreadCount ?? 0) > 0) unread++;
     if (t.status === "needs_reply" || t.status === "error") needsReply++;

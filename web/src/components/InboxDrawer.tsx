@@ -1,9 +1,13 @@
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, Bell, Check, CheckSquare, RotateCcw, ShieldCheck, X } from "lucide-react";
+import { AlertCircle, Bell, Check, CheckSquare, Laptop, Monitor, RotateCcw, ShieldCheck, X } from "lucide-react";
 import type { Agent, Approval, Topic } from "../lib/api";
 import {
-  buildInboxPendingEntries,
+  LOCAL_HOST_ID,
+  mergeCrossHostPendingEntries,
+  type CrossHostInboxEntry,
+} from "../lib/desktopHostSync";
+import {
   computeInboxPopoverPosition,
   type InboxPendingEntry,
   type InboxPopoverPosition,
@@ -40,6 +44,12 @@ function formatRelativeTime(iso: string, locale?: Locale): string {
   return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+export interface InboxHostOption {
+  hostId: string;
+  hostName: string;
+  isLocal: boolean;
+}
+
 interface Props {
   pendingApprovals: Approval[];
   handledApprovals: Approval[];
@@ -47,14 +57,20 @@ interface Props {
   agents: Agent[];
   activeTopicId: string | null;
   activeApprovalKey: string | null;
+  activeHostId?: string;
+  activeHostName?: string;
+  hostOptions?: InboxHostOption[];
+  otherHostsInbox?: Record<string, CrossHostInboxEntry[]>;
   anchorRef?: RefObject<HTMLElement | null>;
   onSelectEntry: (entry: {
     key: string;
     topicId: string;
     focusMessageId?: string;
     approval?: Approval;
+    hostId?: string;
+    hostName?: string;
   }) => void;
-  onDismissTopicAttention: (topicId: string) => Promise<void>;
+  onDismissTopicAttention: (topicId: string, hostId?: string) => Promise<void>;
   onClose: () => void;
 }
 
@@ -113,27 +129,40 @@ function useInboxPopoverBehavior(
 function InboxDrawerHeader({
   tab,
   filter,
+  hostFilter,
+  hostOptions,
+  countByHost,
+  totalPendingAcrossHosts,
   pendingCount,
   handledCount,
   counts,
   onChangeTab,
   onChangeFilter,
+  onChangeHostFilter,
   onClose,
 }: {
   tab: "pending" | "handled";
   filter: InboxFilterKind;
+  hostFilter: string;
+  hostOptions: InboxHostOption[];
+  countByHost: Record<string, number>;
+  totalPendingAcrossHosts: number;
   pendingCount: number;
   handledCount: number;
   counts: { all: number; action: number; decision: number; attention: number };
   onChangeTab: (next: "pending" | "handled") => void;
   onChangeFilter: (next: InboxFilterKind) => void;
+  onChangeHostFilter: (next: string) => void;
   onClose: () => void;
 }) {
   const { L } = useI18n();
+  const showHostPills = tab === "pending" && hostOptions.length > 1;
   return (
     <div className="inbox-drawer-head">
       <div className="inbox-drawer-title-row">
-        <h2 className="inbox-drawer-title">{L("收件箱", "Inbox")}</h2>
+        <h2 className="inbox-drawer-title">
+          {showHostPills ? L("收件箱 · 全设备", "Inbox · All Devices") : L("收件箱", "Inbox")}
+        </h2>
         <div className="inbox-drawer-controls">
           <div className="seg seg-sm" role="tablist" aria-label={L("收件箱视图", "Inbox view")}>
             <button
@@ -166,6 +195,35 @@ function InboxDrawerHeader({
           </button>
         </div>
       </div>
+
+      {showHostPills && (
+        <div className="inbox-host-filters" role="group" aria-label={L("按设备筛选", "Filter by device")}>
+          <button
+            type="button"
+            className={`inbox-filter-pill${hostFilter === "all" ? " is-active" : ""}`}
+            onClick={() => onChangeHostFilter("all")}
+          >
+            {L("全部设备", "All devices")}{" "}
+            {totalPendingAcrossHosts > 0 && (
+              <span className="inbox-filter-cnt">{totalPendingAcrossHosts}</span>
+            )}
+          </button>
+          {hostOptions.map((opt) => {
+            const cnt = countByHost[opt.hostId] ?? 0;
+            return (
+              <button
+                key={opt.hostId || "__local__"}
+                type="button"
+                className={`inbox-filter-pill${hostFilter === opt.hostId ? " is-active" : ""}`}
+                onClick={() => onChangeHostFilter(opt.hostId)}
+              >
+                <span className="inbox-host-pill-name">{opt.hostName}</span>
+                {cnt > 0 && <span className="inbox-filter-cnt">{cnt}</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="inbox-filters">
         <button
@@ -210,16 +268,21 @@ function InboxPendingRow({
   entry,
   agent,
   isSelected,
+  showHostBadge,
+  activeHostId,
   onSelectEntry,
   onDismissTopicAttention,
 }: {
-  entry: InboxPendingEntry;
+  entry: CrossHostInboxEntry;
   agent?: Agent;
   isSelected: boolean;
+  showHostBadge: boolean;
+  activeHostId: string;
   onSelectEntry: Props["onSelectEntry"];
   onDismissTopicAttention: Props["onDismissTopicAttention"];
 }) {
   const { L, resolvedLocale } = useI18n();
+  const isOtherHost = entry.hostId !== activeHostId;
   return (
     <div className={`inbox-item${isSelected ? " is-selected" : ""}`}>
       <button
@@ -230,21 +293,35 @@ function InboxPendingRow({
             key: entry.key,
             topicId: entry.topicId,
             focusMessageId: entry.focusMessageId,
+            hostId: entry.hostId,
+            hostName: entry.hostName,
           })
         }
       >
         <div className="inbox-item-top">
-          {agent ? (
+          {agent && !isOtherHost ? (
             <AgentAvatar agent={agent} size={AVATAR_SIZE.inline} />
           ) : (
             <span className={`inbox-avatar-fallback${entry.kind === "error" ? " is-error" : ""}`}>
-              {entry.kind === "error" ? <AlertCircle size={11} /> : <Bell size={11} />}
+              {entry.kind === "error" ? (
+                <AlertCircle size={11} />
+              ) : isOtherHost ? (
+                entry.hostId === LOCAL_HOST_ID ? <Laptop size={11} /> : <Monitor size={11} />
+              ) : (
+                <Bell size={11} />
+              )}
             </span>
           )}
           <span className="inbox-item-title">{entry.title}</span>
           <span className="inbox-item-time">{formatRelativeTime(entry.timestamp, resolvedLocale)}</span>
         </div>
         <div className="inbox-item-meta">
+          {showHostBadge && (
+            <span className={`inbox-host-chip${isOtherHost ? " is-remote" : ""}`}>
+              {entry.hostId === LOCAL_HOST_ID ? <Laptop size={9.5} /> : <Monitor size={9.5} />}
+              <span>{entry.hostName}</span>
+            </span>
+          )}
           <span className={`inbox-kind-chip ${KIND_CHIP_CLASS[entry.kind]}`}>
             {entry.kind === "action" && <ShieldCheck size={10} />}
             {entry.kind === "decision" && <CheckSquare size={10} />}
@@ -266,7 +343,7 @@ function InboxPendingRow({
           }
           onClick={(e) => {
             e.stopPropagation();
-            void onDismissTopicAttention(entry.topicId);
+            void onDismissTopicAttention(entry.topicId, entry.hostId);
           }}
         >
           {entry.kind === "error" ? L("忽略", "Dismiss") : L("知晓", "Dismiss")}
@@ -362,17 +439,35 @@ function InboxHandledRow({
   );
 }
 
-function useInboxDrawerItems(
-  pendingApprovals: Approval[],
-  handledApprovals: Approval[],
-  topics: Topic[],
-  tab: "pending" | "handled",
-  filter: InboxFilterKind,
-) {
-  const pendingEntries = useMemo(
-    () => buildInboxPendingEntries(pendingApprovals, topics),
-    [pendingApprovals, topics],
+function useInboxDrawerItems(params: {
+  pendingApprovals: Approval[];
+  handledApprovals: Approval[];
+  topics: Topic[];
+  tab: "pending" | "handled";
+  filter: InboxFilterKind;
+  hostFilter: string;
+  activeHostId: string;
+  activeHostName: string;
+  otherHostsInbox: Record<string, CrossHostInboxEntry[]>;
+}) {
+  const {
+    pendingApprovals, handledApprovals, topics, tab, filter, hostFilter,
+    activeHostId, activeHostName, otherHostsInbox,
+  } = params;
+
+  const merged = useMemo(
+    () =>
+      mergeCrossHostPendingEntries({
+        activeHostId,
+        activeHostName,
+        activePendingApprovals: pendingApprovals,
+        activeTopics: topics,
+        otherHostsEntries: otherHostsInbox,
+        filterHostId: hostFilter,
+      }),
+    [activeHostId, activeHostName, pendingApprovals, topics, otherHostsInbox, hostFilter],
   );
+  const pendingEntries = merged.entries;
 
   const counts = useMemo(() => {
     if (tab === "pending") {
@@ -404,7 +499,14 @@ function useInboxDrawerItems(
     return handledApprovals.filter((a) => a.kind === filter);
   }, [handledApprovals, filter]);
 
-  return { pendingEntries, counts, visiblePending, visibleHandled };
+  return {
+    pendingEntries,
+    totalPendingAcrossHosts: merged.totalCount,
+    countByHost: merged.countByHost,
+    counts,
+    visiblePending,
+    visibleHandled,
+  };
 }
 
 function InboxDrawerList({
@@ -414,15 +516,19 @@ function InboxDrawerList({
   agentMap,
   activeTopicId,
   activeApprovalKey,
+  activeHostId,
+  showHostBadge,
   onSelectEntry,
   onDismissTopicAttention,
 }: {
   tab: "pending" | "handled";
-  visiblePending: InboxPendingEntry[];
+  visiblePending: CrossHostInboxEntry[];
   visibleHandled: Approval[];
   agentMap: Map<string, Agent>;
   activeTopicId: string | null;
   activeApprovalKey: string | null;
+  activeHostId: string;
+  showHostBadge: boolean;
   onSelectEntry: Props["onSelectEntry"];
   onDismissTopicAttention: Props["onDismissTopicAttention"];
 }) {
@@ -445,13 +551,16 @@ function InboxDrawerList({
       <>
         {visiblePending.map((entry) => (
           <InboxPendingRow
-            key={entry.key}
+            key={`${entry.hostId || "local"}:${entry.key}`}
             entry={entry}
             agent={entry.agentId ? agentMap.get(entry.agentId) : undefined}
             isSelected={
-              activeApprovalKey === entry.key ||
-              (!activeApprovalKey && activeTopicId === entry.topicId)
+              entry.hostId === activeHostId &&
+              (activeApprovalKey === entry.key ||
+                (!activeApprovalKey && activeTopicId === entry.topicId))
             }
+            showHostBadge={showHostBadge}
+            activeHostId={activeHostId}
             onSelectEntry={onSelectEntry}
             onDismissTopicAttention={onDismissTopicAttention}
           />
@@ -484,6 +593,9 @@ function InboxDrawerList({
   );
 }
 
+const EMPTY_HOST_OPTIONS: InboxHostOption[] = [];
+const EMPTY_OTHER_HOSTS_INBOX: Record<string, CrossHostInboxEntry[]> = {};
+
 export function InboxDrawer({
   pendingApprovals,
   handledApprovals,
@@ -491,6 +603,10 @@ export function InboxDrawer({
   agents,
   activeTopicId,
   activeApprovalKey,
+  activeHostId = LOCAL_HOST_ID,
+  activeHostName = "",
+  hostOptions = EMPTY_HOST_OPTIONS,
+  otherHostsInbox = EMPTY_OTHER_HOSTS_INBOX,
   anchorRef,
   onSelectEntry,
   onDismissTopicAttention,
@@ -499,16 +615,27 @@ export function InboxDrawer({
   const { L } = useI18n();
   const [tab, setTab] = useState<"pending" | "handled">("pending");
   const [filter, setFilter] = useState<InboxFilterKind>("all");
+  const [hostFilter, setHostFilter] = useState<string>("all");
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const pos = useInboxPopoverBehavior(anchorRef, popoverRef, onClose);
   const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
-  const { pendingEntries, counts, visiblePending, visibleHandled } = useInboxDrawerItems(
+  const {
+    totalPendingAcrossHosts,
+    countByHost,
+    counts,
+    visiblePending,
+    visibleHandled,
+  } = useInboxDrawerItems({
     pendingApprovals,
     handledApprovals,
     topics,
     tab,
     filter,
-  );
+    hostFilter,
+    activeHostId,
+    activeHostName,
+    otherHostsInbox,
+  });
 
   const popover = (
     <div
@@ -526,7 +653,11 @@ export function InboxDrawer({
       <InboxDrawerHeader
         tab={tab}
         filter={filter}
-        pendingCount={pendingEntries.length}
+        hostFilter={hostFilter}
+        hostOptions={hostOptions}
+        countByHost={countByHost}
+        totalPendingAcrossHosts={totalPendingAcrossHosts}
+        pendingCount={totalPendingAcrossHosts}
         handledCount={handledApprovals.length}
         counts={counts}
         onChangeTab={(next) => {
@@ -534,6 +665,7 @@ export function InboxDrawer({
           setFilter("all");
         }}
         onChangeFilter={setFilter}
+        onChangeHostFilter={setHostFilter}
         onClose={onClose}
       />
       <div className="inbox-list">
@@ -544,6 +676,8 @@ export function InboxDrawer({
           agentMap={agentMap}
           activeTopicId={activeTopicId}
           activeApprovalKey={activeApprovalKey}
+          activeHostId={activeHostId}
+          showHostBadge={hostOptions.length > 1}
           onSelectEntry={onSelectEntry}
           onDismissTopicAttention={onDismissTopicAttention}
         />

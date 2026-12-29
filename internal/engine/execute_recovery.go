@@ -19,21 +19,8 @@ func (tr *turnRunner) handleStartError(runReqSessID string, runErr error) bool {
 	if tr.trySessionRebuild(runReqSessID, cls, "start", runErr.Error()) {
 		return true
 	}
-	resumeMidTurn := tr.hasModelProgress && tr.newSessID != ""
-	if !tr.hasModelProgress || tr.newSessID != "" || tr.e.isTopicEndlessActive(tr.ctx, tr.task.topicID) {
-		retryCls := tr.retryClassForError(cls, runErr.Error())
-		if delay, stepInput, ok := tr.nextRetryDecision(retryCls, runErr.Error(), resumeMidTurn, tr.transientRetries); ok {
-			tr.transientRetries++
-			applog.Warn("engine", "turn.retry", "topic", applog.ShortID(tr.task.topicID), "agent", tr.agent.ID, "adapter", tr.agent.Adapter, "attempt", tr.transientRetries, "kind", retryCls.Kind, "delay", delay, "resumeMid", resumeMidTurn, "err", runErr)
-			if !tr.recordRecoveryStep(fmt.Sprintf("retry-%d", tr.transientRetries), "自动重试", stepInput, runErr.Error(), delay) {
-				return false
-			}
-			if resumeMidTurn {
-				tr.resumeWith(buildTransientContinuePrompt(retryCls, runErr.Error()))
-				tr.seg.markSegSep()
-			}
-			return true
-		}
+	if tr.tryTransientRetryAttempt(runReqSessID, cls, runErr.Error(), false) {
+		return true
 	}
 	tr.errText = runErr.Error()
 	tr.errPhase = "启动失败"
@@ -57,6 +44,8 @@ func (tr *turnRunner) handleEmptyReplyGuard() bool {
 	if !hasSideEffect {
 		if curID := tr.seg.currentMsgID(); curID != "" {
 			if fresh, gErr := tr.e.store.GetMessage(context.Background(), curID); gErr == nil && len(fresh.WorkRefs) > 0 {
+				hasSideEffect = true
+			} else if ids, dErr := tr.e.store.ListDeferredApprovalIDsByMessages(context.Background(), tr.task.topicID, tr.agent.ID, []string{curID}); dErr == nil && len(ids) > 0 {
 				hasSideEffect = true
 			}
 		}
@@ -169,40 +158,36 @@ func (tr *turnRunner) trySessionRebuild(runReqSessID string, cls ClassifiedError
 // tryTransientErrorRetry handles bounded transient error recovery for both
 // pre-output failures and mid-turn failures (when a valid CLI session ID exists).
 func (tr *turnRunner) tryTransientErrorRetry(runReqSessID string, cls ClassifiedError) bool {
-	retryCls := tr.retryClassForError(cls, tr.errText)
-	if !tr.hasModelProgress {
-		delay, stepInput, ok := tr.nextRetryDecision(retryCls, tr.errText, false, tr.transientRetries)
-		if !ok {
-			return false
-		}
-		tr.transientRetries++
-		applog.Warn("engine", "turn.retry", "topic", applog.ShortID(tr.task.topicID), "agent", tr.agent.ID, "adapter", tr.agent.Adapter, "attempt", tr.transientRetries, "kind", retryCls.Kind, "delay", delay, "resumeMid", false, "err", tr.errText)
-		if !tr.recordRecoveryStep(fmt.Sprintf("retry-%d", tr.transientRetries), "自动重试", stepInput, tr.errText, delay) {
-			return false
-		}
-		// Don't adopt a session ID from a zero-progress failed attempt.
-		tr.restoreSessionAfterZeroProgress(runReqSessID)
-		return true
-	}
+	return tr.tryTransientRetryAttempt(runReqSessID, cls, tr.errText, true)
+}
 
-	if tr.newSessID != "" || tr.e.isTopicEndlessActive(tr.ctx, tr.task.topicID) {
-		resumeMidTurn := tr.newSessID != ""
-		delay, stepInput, ok := tr.nextRetryDecision(retryCls, tr.errText, resumeMidTurn, tr.transientRetries)
-		if !ok {
-			return false
+func (tr *turnRunner) tryTransientRetryAttempt(runReqSessID string, cls ClassifiedError, rawErr string, restoreZeroProgress bool) bool {
+	resumeMidTurn := tr.hasModelProgress && tr.newSessID != ""
+	if tr.hasModelProgress && !resumeMidTurn && !tr.e.isTopicEndlessActive(tr.ctx, tr.task.topicID) {
+		return false
+	}
+	retryCls := tr.retryClassForError(cls, rawErr)
+	delay, stepInput, ok := tr.nextRetryDecision(retryCls, rawErr, resumeMidTurn, tr.transientRetries)
+	if !ok {
+		return false
+	}
+	tr.transientRetries++
+	applog.Warn("engine", "turn.retry", "topic", applog.ShortID(tr.task.topicID), "agent", tr.agent.ID, "adapter", tr.agent.Adapter, "attempt", tr.transientRetries, "kind", retryCls.Kind, "delay", delay, "resumeMid", resumeMidTurn, "err", rawErr)
+	if !tr.recordRecoveryStep(fmt.Sprintf("retry-%d", tr.transientRetries), "自动重试", stepInput, rawErr, delay) {
+		return false
+	}
+	if !tr.hasModelProgress {
+		if restoreZeroProgress {
+			// Don't adopt a session ID from a zero-progress failed attempt.
+			tr.restoreSessionAfterZeroProgress(runReqSessID)
 		}
-		tr.transientRetries++
-		applog.Warn("engine", "turn.retry", "topic", applog.ShortID(tr.task.topicID), "agent", tr.agent.ID, "adapter", tr.agent.Adapter, "attempt", tr.transientRetries, "kind", retryCls.Kind, "delay", delay, "resumeMid", resumeMidTurn, "err", tr.errText)
-		if !tr.recordRecoveryStep(fmt.Sprintf("retry-%d", tr.transientRetries), "自动重试", stepInput, tr.errText, delay) {
-			return false
-		}
-		if resumeMidTurn {
-			tr.resumeWith(buildTransientContinuePrompt(retryCls, tr.errText))
-		}
-		tr.seg.markSegSep()
 		return true
 	}
-	return false
+	if resumeMidTurn {
+		tr.resumeWith(buildTransientContinuePrompt(retryCls, rawErr))
+	}
+	tr.seg.markSegSep()
+	return true
 }
 
 // retryClassForError promotes an ambiguous quota error to a retryable concurrency rate limit
@@ -373,7 +358,7 @@ func (tr *turnRunner) waitRecoveryDelayWithCountdown(stepID, toolName, input str
 		tr.slot.lastActivity = text
 		tr.slot.lastEventAt = nowUTC
 		tr.e.mu.Unlock()
-		if msgID, rev, preview, updated := tr.seg.updateToolProgress(stepID, text, true); updated {
+		if msgID, rev, _, preview, updated := tr.seg.updateToolProgress(stepID, "", text, true); updated {
 			tr.e.broker.Publish(tr.task.topicID, SSEEvent{
 				Type: "tool_progress",
 				Data: map[string]any{

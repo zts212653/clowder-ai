@@ -59,7 +59,7 @@ func (e *Engine) DispatchTopicQueueEntry(ctx context.Context, topicID, entryID s
 	}
 	loc := e.resolvedLocale(ctx)
 	refTopics := e.resolveReferencedTopicHints(ctx, topicID, entry.Content)
-	steerPayload, rtAttachments := buildSteerArgsForLocale(senderLabel, entry.Content, entry.Attachments, loc, refTopics...)
+	steerPayload, rtAttachments := e.buildQuotedSteerArgsForLocale(ctx, topicID, senderLabel, entry.Content, entry.Attachments, entry.Quote, loc, refTopics...)
 
 	state := &queueDispatchState{}
 	for _, act := range actionTargets {
@@ -152,7 +152,7 @@ func (e *Engine) dispatchSingleQueueTarget(
 	if busy && (act.Mode == DispatchModeNow || act.Mode == DispatchModeSteer) {
 		// Probe live handle directly rather than short-circuiting on static adapter table,
 		// so mock runners and plugin adapters that implement Steer work seamlessly.
-		if ok, _ := e.trySteerPublicActive(topicID, act.AgentID, steerPayload, "", true, rtAttachments...); ok {
+		if ok, _ := e.steerPublic(topicID, act.AgentID, steerPayload, "", rtAttachments...); ok {
 			msg, mErr := e.ensureQueueMessageMaterialized(ctx, entry, state)
 			if mErr != nil {
 				return mErr

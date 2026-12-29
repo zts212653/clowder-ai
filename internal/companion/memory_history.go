@@ -113,6 +113,14 @@ func loadLoopsFile(path string) []OpenLoop {
 	return loops
 }
 
+func loadCapturesFile(path string) []Capture {
+	captures := loadJSONFile[[]Capture](path, nil)
+	if captures == nil {
+		return []Capture{}
+	}
+	return captures
+}
+
 // loadMemoriesFile returns (memories, exists, err).
 // It ONLY reports exists=false when the file is absent on disk; corrupted JSON
 // or other read errors return an error so callers never overwrite the file with defaults.

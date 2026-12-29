@@ -33,6 +33,7 @@ var (
 	ErrRoomNotFound             = errors.New("room not found")
 	ErrRoomForbidden            = errors.New("not a member of this room")
 	ErrRoomFull                 = errors.New("room member limit reached")
+	ErrRoomMembersChanged       = errors.New("room members changed")
 	ErrRoomLimitReached         = errors.New("device active room limit reached")
 	ErrRoomSingleMemberUpload   = errors.New("room requires at least two members before uploading files")
 	ErrPeerFileSelfUpload       = errors.New("cannot upload peer file addressed to self")
@@ -159,7 +160,7 @@ func OpenRoomStore(dir string, opts ...RoomStoreOptions) (*RoomStore, error) {
 		if o.MaxMessages > 0 {
 			opt.MaxMessages = o.MaxMessages
 		}
-		if o.MaxFileBytes > 0 {
+		if o.MaxFileBytes != 0 {
 			opt.MaxFileBytes = o.MaxFileBytes
 		}
 		if o.MaxBlobQuota > 0 {
@@ -254,6 +255,7 @@ CREATE TABLE IF NOT EXISTS room_members (
 	sign_pub TEXT NOT NULL,
 	sealed_invite TEXT NOT NULL DEFAULT '',
 	synced_seq INTEGER NOT NULL DEFAULT 0,
+	joined_seq INTEGER NOT NULL DEFAULT 0,
 	proto_ver INTEGER NOT NULL DEFAULT 1,
 	joined_at TEXT NOT NULL,
 	PRIMARY KEY (room_id, device_id),
@@ -354,6 +356,7 @@ CREATE INDEX IF NOT EXISTS idx_blind_invites_expires ON blind_invites(expires_at
 	for _, stmt := range []string{
 		`ALTER TABLE rooms ADD COLUMN last_seq INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE room_members ADD COLUMN synced_seq INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE room_members ADD COLUMN joined_seq INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE room_members ADD COLUMN proto_ver INTEGER NOT NULL DEFAULT 1`,
 		`ALTER TABLE room_files ADD COLUMN blob_seq INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE peer_files ADD COLUMN blob_seq INTEGER NOT NULL DEFAULT 0`,
@@ -456,7 +459,7 @@ func (rs *RoomStore) CreateRoomWithProto(ctx context.Context, roomID, creatorDev
 		return RoomSummary{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO room_members (room_id, device_id, sign_pub, sealed_invite, synced_seq, proto_ver, joined_at) VALUES (?, ?, ?, '', 0, ?, ?)`,
+		`INSERT INTO room_members (room_id, device_id, sign_pub, sealed_invite, synced_seq, joined_seq, proto_ver, joined_at) VALUES (?, ?, ?, '', 0, 0, ?, ?)`,
 		roomID, creatorDeviceID, creatorSignPub, creatorProtoVer, now,
 	); err != nil {
 		return RoomSummary{}, err
@@ -548,14 +551,23 @@ func (rs *RoomStore) AddMember(ctx context.Context, roomID, inviterDeviceID, tar
 				return nil, false, ErrRoomLimitReached
 			}
 		}
+		var joinSeq int64
+		if err := tx.QueryRowContext(ctx, `
+			SELECT MAX(r.last_seq, COALESCE((SELECT MAX(seq) FROM room_messages WHERE room_id = r.room_id), 0))
+			FROM rooms r WHERE r.room_id = ?
+		`, roomID).Scan(&joinSeq); err != nil {
+			return nil, false, err
+		}
 		targetProto := 1
 		_ = tx.QueryRowContext(ctx, `SELECT proto_ver FROM peer_directory WHERE device_id = ?`, strings.ToLower(targetDeviceID)).Scan(&targetProto)
 		if targetProto < 1 {
 			targetProto = 1
 		}
+		// Anchor new members at the room's current seq so they cannot retroactively read
+		// unpruned pre-join messages/file keys while preserving offline sync for existing members.
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO room_members (room_id, device_id, sign_pub, sealed_invite, synced_seq, proto_ver, joined_at) VALUES (?, ?, ?, ?, 0, ?, ?)`,
-			roomID, targetDeviceID, targetSignPub, strings.TrimSpace(sealedInvite), targetProto, now,
+			`INSERT INTO room_members (room_id, device_id, sign_pub, sealed_invite, synced_seq, joined_seq, proto_ver, joined_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			roomID, targetDeviceID, targetSignPub, strings.TrimSpace(sealedInvite), joinSeq, joinSeq, targetProto, now,
 		); err != nil {
 			return nil, false, err
 		}

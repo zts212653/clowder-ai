@@ -592,42 +592,36 @@ export function getRevealActionLabel(os?: string): string {
   }
 }
 
-// Keep in sync with internal/server/attachments.go (maxAttachmentsPerMsg / maxAttachmentBytes).
+// Keep in sync with internal/server/attachments.go (maxAttachmentsPerMsg).
 export const MAX_ATTACHMENTS_PER_MSG = 16;
-export const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 // Keep in sync with internal/relay/ws_transport.go (MaxTunnelRawMediaBytes).
 export const REMOTE_TUNNEL_MAX_VIDEO_BYTES = RELAY_MAX_RAW_UPLOAD_BYTES;
-// Keep in sync with internal/server/topic_file_preview.go (maxRichMediaBytes).
-export const LAN_MAX_VIDEO_DOWNLOAD_BYTES = 64 * 1024 * 1024;
-// Keep in sync with internal/server/works.go (maxWorkVideoBytes).
-export const MAX_WORK_VIDEO_BYTES = 1024 * 1024 * 1024;
 
-export function getAttachmentUploadLimitBytes(isRemoteMode: boolean): number {
-  return isRemoteMode ? REMOTE_TUNNEL_MAX_VIDEO_BYTES : MAX_ATTACHMENT_BYTES;
+/**
+ * Returns the attachment upload ceiling for the active transport:
+ * - public blind relay (`isRelayOnly === true`): 8 MiB
+ * - localhost or direct LAN (`isRelayOnly === false`): unlimited
+ */
+export function getAttachmentUploadLimitBytes(isRelayOnly: boolean): number {
+  return isRelayOnly ? REMOTE_TUNNEL_MAX_VIDEO_BYTES : Number.POSITIVE_INFINITY;
 }
 
 export function formatAttachmentOversizeMessage(
   fileName: string,
-  isRemoteMode: boolean,
+  _isRelayOnly: boolean,
   locale?: Locale,
 ): string {
-  if (isRemoteMode) {
-    return formatRemoteUploadTooLargeMessage(fileName, locale);
-  }
-  const name = fileName || tr("文件", "File", locale);
-  return tr(`${name} 超过 32 MB 上限`, `${name} exceeds the 32 MB limit`, locale);
+  return formatRemoteUploadTooLargeMessage(fileName, locale);
 }
 
 export function getVideoSaveWorkLimitKind(
   previewKind: string,
   size: number,
-  isRemoteMode: boolean,
-  canPublishLocal?: boolean,
-): "remote_oversized" | "lan_oversized" | "work_oversized" | null {
+  isRelayOnly: boolean,
+  _canPublishLocal?: boolean,
+): "remote_oversized" | null {
   if (previewKind !== "video") return null;
-  if (isRemoteMode && size > REMOTE_TUNNEL_MAX_VIDEO_BYTES) return "remote_oversized";
-  if (canPublishLocal === false && size > LAN_MAX_VIDEO_DOWNLOAD_BYTES) return "lan_oversized";
-  if (size > MAX_WORK_VIDEO_BYTES) return "work_oversized";
+  if (isRelayOnly && size > REMOTE_TUNNEL_MAX_VIDEO_BYTES) return "remote_oversized";
   return null;
 }
 

@@ -1,9 +1,14 @@
-import hljs from "highlight.js/lib/common";
 import { Music } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import {
+  ensureHighlightLanguage,
+  highlightLineSync,
+  isHighlightLanguageLoaded,
+  resolveHighlightLanguage,
+} from "../lib/codeHighlight";
 import { useWindowFullscreenShell } from "../ui/useWindowFullscreen";
-import { ApiError, api, type Agent, type TopicFilePreview } from "../lib/api";
+import { ApiError, api, groupsApi, parseGroupFileAttachmentUrl, type Agent, type TopicFilePreview } from "../lib/api";
 import { parentDirOfPath, parseLocalFileRef } from "../lib/fileRef";
 import { useI18n } from "../lib/i18n";
 import {
@@ -30,7 +35,9 @@ import { VideoPreviewPlayer } from "./VideoPreviewPlayer";
 import { relayClient } from "../lib/relayClient";
 import { REMOTE_TUNNEL_MAX_VIDEO_BYTES } from "../lib/fileRef";
 import { PluginViewFrame, useContentProvider } from "../ui/PluginViewFrame";
+import { RelayImage, useRelayMediaUrl } from "../ui/RelayImage";
 import { SelectionQuotePopover } from "../ui/SelectionQuotePopover";
+import { ViewerFindBar, ViewerFindButton, useViewerFind } from "../ui/ViewerFindBar";
 import "./CenterTabViewer.css";
 
 export { makeDiffCenterTab, makeFileCenterTab, makeWorkCenterTab, type CenterTab } from "../lib/workbenchTabs";
@@ -38,18 +45,6 @@ export { makeDiffCenterTab, makeFileCenterTab, makeWorkCenterTab, type CenterTab
 function isMarkdownFileName(name: string): boolean {
   const lower = name.toLowerCase();
   return lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".mdx");
-}
-
-function highlightLine(line: string, lang: string): string {
-  if (!line) return " ";
-  try {
-    if (lang && lang !== "text" && hljs.getLanguage(lang)) {
-      return hljs.highlight(line, { language: lang, ignoreIllegals: true }).value;
-    }
-  } catch {
-    // ignore highlight errors
-  }
-  return line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function readInitialWrap(): boolean {
@@ -138,8 +133,11 @@ function useFileTabData(topicId: string, fileRef: string) {
     setSelRange(null);
     setLightboxOpen(false);
 
-    void api
-      .getTopicFile(topicId, fileRef)
+    const groupFile = parseGroupFileAttachmentUrl(fileRef);
+    const req = groupFile
+      ? groupsApi.previewGroupFile(groupFile.groupId, groupFile.fileId)
+      : api.getTopicFile(topicId, fileRef);
+    void req
       .then((res) => {
         if (cancelled) return;
         setData(res);
@@ -223,10 +221,22 @@ function FileTabMediaBody({
 }) {
   const { L } = useI18n();
   const fileActions = useFileActions();
+  const [videoRetry, setVideoRetry] = useState(0);
+  const isVideo = previewKind === "video" && Boolean(data.rawUrl);
+  const isTunneledStream =
+    Boolean(data.rawUrl) && (previewKind === "video" || previewKind === "pdf" || previewKind === "audio");
+  const remoteBlocked = Boolean(
+    isVideo && relayClient.isRelayOnlyMode() && data.size > REMOTE_TUNNEL_MAX_VIDEO_BYTES,
+  );
+  const { resolvedUrl: resolvedMediaUrl } = useRelayMediaUrl(
+    isTunneledStream && !remoteBlocked ? data.rawUrl : null,
+    undefined,
+    videoRetry,
+  );
   if (previewKind === "image" && data.rawUrl) {
     return (
       <div className="center-viewer-img-wrap">
-        <img
+        <RelayImage
           src={data.rawUrl}
           alt={data.name}
           title={L("点击放大查看（右键更多操作）", "Click to zoom (right-click for more)")}
@@ -247,19 +257,21 @@ function FileTabMediaBody({
     );
   }
   if (previewKind === "pdf" && data.rawUrl) {
-    return <iframe src={data.rawUrl} title={data.name} className="center-viewer-embed" />;
+    return resolvedMediaUrl
+      ? <iframe src={resolvedMediaUrl} title={data.name} className="center-viewer-embed" />
+      : <div className="md-file-modal-state">{L("正在读取文件…", "Loading file…")}</div>;
   }
   if (previewKind === "video" && data.rawUrl) {
-    const remoteBlocked = relayClient.isRemoteMode() && data.size > REMOTE_TUNNEL_MAX_VIDEO_BYTES;
     return (
       <div className="center-viewer-media-wrap">
         <VideoPreviewPlayer
-          src={data.rawUrl}
+          src={resolvedMediaUrl || ""}
           title={data.name}
           sizeBytes={data.size}
           downloadHref={remoteBlocked ? undefined : downloadHref}
           remoteBlocked={remoteBlocked}
           variant="viewer"
+          onRetry={() => setVideoRetry((n) => n + 1)}
           onOpenInDefaultApp={
             fileActions && !relayClient.isRemoteMode()
               ? () => void fileActions.openInDefaultApp(actionPath)
@@ -275,7 +287,7 @@ function FileTabMediaBody({
       <Music size={28} className="center-viewer-fallback-ico" />
       <div className="center-viewer-fallback-title">{data.name}</div>
       <div className="center-viewer-fallback-sub">{formatBytes(data.size)}</div>
-      <audio controls src={data.rawUrl} className="center-viewer-audio" />
+      <audio controls src={resolvedMediaUrl || ""} className="center-viewer-audio" />
     </div>
   );
 }
@@ -317,10 +329,11 @@ function FileTabPreviewBody(props: FileTabPreviewBodyProps) {
   if (previewKind === "dir" && data) {
     return <FileTabDirectoryView data={data} onOpenFile={props.onOpenFile} />;
   }
-  if (showRenderedHtml && data?.sandboxUrl) {
+  if (showRenderedHtml && (data?.sandboxUrl || typeof data?.content === "string")) {
     return (
       <iframe
-        src={data.sandboxUrl}
+        src={data?.sandboxUrl || undefined}
+        srcDoc={data?.sandboxUrl ? undefined : data?.content}
         title={data.name}
         sandbox="allow-scripts allow-downloads"
         allowFullScreen
@@ -395,7 +408,16 @@ function resolveFileTabModes(
       !data.isDir &&
       isMarkdownFileName(data.name || tabTitle),
   );
-  const isHtmlPreviewable = Boolean(data && previewKind === "html" && data.sandboxUrl);
+  const isHtmlPreviewable = Boolean(
+    data &&
+      !data.isImage &&
+      !data.isBinary &&
+      !data.isDir &&
+      ((previewKind === "html" && data.sandboxUrl) ||
+        (relayClient.isRemoteMode() &&
+          (previewKind === "html" || /\.html?$/i.test(data.name || tabTitle)) &&
+          typeof data.content === "string")),
+  );
   const showRenderedMd = isMd && richMode === "render";
   const showRenderedHtml = isHtmlPreviewable && richMode === "render";
   const isCodeView = Boolean(
@@ -484,10 +506,19 @@ function readCodeLineNumber(node: Node): number | null {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
+function formatFileFindScopeNotice(data: TopicFilePreview | null, L: ReturnType<typeof useI18n>["L"]): string | null {
+  if (!data?.truncated) return null;
+  if (data.startLine && data.endLine && data.totalLines) {
+    return L(`仅查找当前已加载范围（第 ${data.startLine}–${data.endLine} 行，共 ${data.totalLines} 行）`, `Searching loaded range only (lines ${data.startLine}–${data.endLine} of ${data.totalLines})`);
+  }
+  return L("仅查找当前已加载范围（大文件已截断）", "Searching loaded range only (file truncated)");
+}
+
 function FileTabContent(props: FileTabContentProps) {
   const { topicId, tab, softWrap, onToggleWrap, onOpenFile, onQuoteFile, onQuoteSelection, onOpenWork } = props;
   const { L } = useI18n();
   const focusRowRef = useRef<HTMLDivElement>(null);
+  const viewerRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const state = useFileTabData(topicId, tab.fileRef);
   const { data, loading, errorInfo, richMode, setRichMode, lightboxOpen, setLightboxOpen } = state;
@@ -503,11 +534,24 @@ function FileTabContent(props: FileTabContentProps) {
     }
   }, [data, modes.isCodeView]);
 
+  const canonicalLang = modes.isCodeView ? resolveHighlightLanguage(data?.language ?? "text") : null;
+  const [highlightTick, setHighlightTick] = useState(0);
+  useEffect(() => {
+    if (!canonicalLang || isHighlightLanguageLoaded(canonicalLang)) return;
+    let active = true;
+    void ensureHighlightLanguage(canonicalLang).then((loaded) => {
+      if (active && loaded) setHighlightTick((n) => n + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, [canonicalLang]);
+
   const lines = useMemo(() => {
     if (!data?.content || !modes.isCodeView) return [];
-    const lang = data.language ?? "text";
-    return data.content.split("\n").map((raw) => highlightLine(raw, lang));
-  }, [data, modes.isCodeView]);
+    const lang = canonicalLang ?? undefined;
+    return data.content.split("\n").map((raw) => highlightLineSync(raw, lang));
+  }, [data, modes.isCodeView, canonicalLang, highlightTick]);
 
   const actionPath = data?.path || errorInfo?.path || tab.fileRef;
   const ix = useFileTabInteractions({
@@ -566,8 +610,11 @@ function FileTabContent(props: FileTabContentProps) {
     [modes.isCodeView, modes.showRenderedMd, baseFileRef],
   );
 
+  const find = useViewerFind(Boolean(!loading && !errorInfo && data && !provider && (modes.isCodeView || modes.showRenderedMd)), viewerRef, bodyRef);
+
   const viewerNode = (
     <div
+      ref={viewerRef}
       className={`center-viewer${fs.windowExpanded ? " is-window-fullscreen" : ""}`}
       style={fs.windowExpanded ? { top: fs.desktopTopInset } : undefined}
       role={fs.windowExpanded ? "dialog" : undefined}
@@ -593,11 +640,13 @@ function FileTabContent(props: FileTabContentProps) {
         canWindowFullscreen={canWindowFullscreen}
         windowExpanded={fs.windowExpanded}
         onToggleWindowExpanded={fs.toggleWindowExpanded}
+        findButton={<ViewerFindButton find={find} label={L("查找内容", "Find in file")} />}
         onRichModeChange={setRichMode}
         onToggleWrap={onToggleWrap}
         onQuoteFile={onQuoteFile}
         onCopyPath={ix.handleCopyPath}
       />
+      {find.open && <ViewerFindBar find={find} scopeNotice={formatFileFindScopeNotice(data, L)} />}
       <div ref={bodyRef} className={`center-viewer-body${modes.showRenderedMd ? " is-doc" : ""}`}>
         <FileTabPreviewBody
           topicId={topicId}

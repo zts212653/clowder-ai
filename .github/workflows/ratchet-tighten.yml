@@ -1,0 +1,94 @@
+name: Ratchet Tighten
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ratchet-tighten
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  tighten:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run monotonic ratchet tightening
+        id: tighten
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          OUT="$(node scripts/catscoop.mjs ratchet --ci)"
+          echo "$OUT"
+          if git diff --quiet -- .catscoop.ratchet.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff -- .catscoop.ratchet.json > /tmp/ratchet.diff
+          fi
+
+      - name: Close stale rolling PR when main is already tightest
+        if: steps.tighten.outputs.changed == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          BRANCH="chore/ratchet-tighten"
+          PR_NUM="$(gh pr list --state open --head "$BRANCH" --json number -q '.[0].number // empty')"
+          if [[ -n "$PR_NUM" ]]; then
+            gh pr close "$PR_NUM" --delete-branch --comment "main 基线已收紧至最新水位，自动关闭本滚动 PR。"
+          fi
+
+      - name: Push rolling branch and open/update single PR
+        if: steps.tighten.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          BRANCH="chore/ratchet-tighten"
+          HEAD_SHORT="$(git rev-parse --short HEAD)"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add .catscoop.ratchet.json
+          git commit -m "chore(health): tighten anti-rot ratchet baseline (${HEAD_SHORT})"
+          node scripts/catscoop.mjs check --ci
+          git push --force origin "HEAD:refs/heads/${BRANCH}"
+
+          {
+            printf '基于最新 `main`（`%s`）单线自动收紧 `.catscoop.ratchet.json`（只紧不松）。\n\n' "$HEAD_SHORT"
+            printf '普通功能 PR 保持对棘轮文件只读，由本唯一滚动 PR 串行落盘以消除多人合并冲突。\n\n'
+            printf '```diff\n'
+            cat /tmp/ratchet.diff
+            printf '```\n'
+          } > /tmp/ratchet-pr.md
+
+          PR_NUM="$(gh pr list --state open --head "$BRANCH" --json number -q '.[0].number // empty')"
+          if [[ -n "$PR_NUM" ]]; then
+            gh pr edit "$PR_NUM" --title "chore(health): tighten anti-rot ratchet baseline" --body-file /tmp/ratchet-pr.md
+            echo "Updated rolling PR #${PR_NUM}"
+          else
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore(health): tighten anti-rot ratchet baseline" \
+              --body-file /tmp/ratchet-pr.md
+          fi

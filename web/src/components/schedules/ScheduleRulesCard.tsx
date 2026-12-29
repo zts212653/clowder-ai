@@ -167,6 +167,36 @@ export function ScheduleRulesCard(props: ScheduleRulesCardProps) {
       <ScheduleTopicTargetRows {...props} />
       <ScheduleProjectsRow {...props} />
 
+      <div className="sched-inset-div" />
+      <div className="sched-inset-row">
+        <span className="sched-inset-label">
+          {L("完工提醒", "Completion Alerts")}
+          <span className="sched-inset-hint">
+            {draft.silent
+              ? L("正常跑完不弹窗不响铃，出错或 @你 仍提醒", "Stay quiet on completion; errors & pings still alert")
+              : L("跟随全局通知设置", "Follow global notification settings")}
+          </span>
+        </span>
+        <div className="sched-inset-ctrl">
+          <div className="seg seg-sm" role="group" aria-label={L("完工提醒", "Completion alerts")}>
+            <button
+              type="button"
+              className={`seg-btn${!draft.silent ? " is-active" : ""}`}
+              onClick={() => onUpdateImmediate((prev) => ({ ...prev, silent: false }))}
+            >
+              {L("默认提醒", "Default")}
+            </button>
+            <button
+              type="button"
+              className={`seg-btn${draft.silent ? " is-active" : ""}`}
+              onClick={() => onUpdateImmediate((prev) => ({ ...prev, silent: true }))}
+            >
+              {L("静默完工", "Silent")}
+            </button>
+          </div>
+        </div>
+      </div>
+
       {!checkSectionOpen && !draft.checkCmd.trim() && (
         <>
           <div className="sched-inset-div" />

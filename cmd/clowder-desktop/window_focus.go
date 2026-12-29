@@ -8,16 +8,17 @@ import (
 // interceptor (deferred activation focus + live maximized work-area clamping).
 // Kept OS-independent so the state machine is unit-tested on all platforms.
 const (
-	winMsgDestroy               uint32 = 0x0002 // WM_DESTROY
-	winMsgActivate              uint32 = 0x0006 // WM_ACTIVATE
-	winMsgSetFocus              uint32 = 0x0007 // WM_SETFOCUS
-	winMsgShowWindow            uint32 = 0x0018 // WM_SHOWWINDOW
-	winMsgSettingChange         uint32 = 0x001A // WM_SETTINGCHANGE
-	winMsgDisplayChange         uint32 = 0x007E // WM_DISPLAYCHANGE
-	winMsgNCCalcSize            uint32 = 0x0083 // WM_NCCALCSIZE
-	winMsgDPIChanged            uint32 = 0x02E0 // WM_DPICHANGED
-	winSPISetWorkArea                  = 0x002F // SPI_SETWORKAREA
-	winActivateInactive                = 0      // WA_INACTIVE
+	winMsgDestroy       uint32 = 0x0002 // WM_DESTROY
+	winMsgActivate      uint32 = 0x0006 // WM_ACTIVATE
+	winMsgSetFocus      uint32 = 0x0007 // WM_SETFOCUS
+	winMsgShowWindow    uint32 = 0x0018 // WM_SHOWWINDOW
+	winMsgSettingChange uint32 = 0x001A // WM_SETTINGCHANGE
+	winMsgDisplayChange uint32 = 0x007E // WM_DISPLAYCHANGE
+	winMsgNCCalcSize    uint32 = 0x0083 // WM_NCCALCSIZE
+	winMsgDPIChanged    uint32 = 0x02E0 // WM_DPICHANGED
+	winSPISetWorkArea          = 0x002F // SPI_SETWORKAREA
+	winActivateInactive        = 0      // WA_INACTIVE
+
 	winDeferredWebviewFocus     uint32 = 0x8000 + 668
 	winRefreshMaximisedWorkArea uint32 = 0x8000 + 669
 )

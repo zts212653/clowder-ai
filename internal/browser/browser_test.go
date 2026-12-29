@@ -534,3 +534,72 @@ func TestHTTPBrowserSession(t *testing.T) {
 		}
 	}
 }
+
+func TestRelayWSCaptureAndManifestLeastPrivilege(t *testing.T) {
+	t.Parallel()
+	rawManifest, err := extFiles.ReadFile("ext/manifest.json")
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	manifestStr := string(rawManifest)
+	for _, perm := range []string{`"contextMenus"`, `"activeTab"`, `"scripting"`} {
+		if !strings.Contains(manifestStr, perm) {
+			t.Fatalf("manifest missing permission %s", perm)
+		}
+	}
+	if strings.Contains(manifestStr, "<all_urls>") || strings.Contains(manifestStr, "host_permissions") {
+		t.Fatalf("manifest must not request broad host permissions:\n%s", manifestStr)
+	}
+
+	r := NewRelay()
+	defer r.Close()
+	var got CapturePayload
+	r.SetCaptureHandler(func(_ context.Context, p CapturePayload) (CaptureResult, error) {
+		if p.URL == "javascript:alert(1)" {
+			return CaptureResult{}, context.DeadlineExceeded
+		}
+		got = p
+		return CaptureResult{ID: "cap_ws_1", Deduplicated: false}, nil
+	})
+	srv := httptest.NewServer(http.HandlerFunc(r.ServeWS))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {ExtensionOrigin}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+
+	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"capture","id":"req1","capture":{"kind":"selection","source":"spoofed","url":"https://example.com/post","title":"Post","selection":"关键段落","note":"看看这个"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ack map[string]any
+	if err := json.Unmarshal(data, &ack); err != nil {
+		t.Fatalf("decode capture_ack: %v", err)
+	}
+	if ack["type"] != "capture_ack" || ack["id"] != "req1" || ack["ok"] != true || ack["captureId"] != "cap_ws_1" {
+		t.Fatalf("unexpected capture_ack: %+v", ack)
+	}
+	if got.Source != "browser-ext" || got.Selection != "关键段落" || got.Note != "看看这个" {
+		t.Fatalf("unexpected normalized capture payload: %+v", got)
+	}
+
+	// Handler errors propagate cleanly with ok=false.
+	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"capture","id":"req2","capture":{"url":"javascript:alert(1)"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	_, data2, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errAck map[string]any
+	if err := json.Unmarshal(data2, &errAck); err != nil || errAck["ok"] != false || errAck["id"] != "req2" {
+		t.Fatalf("expected error capture_ack, got %s", data2)
+	}
+}

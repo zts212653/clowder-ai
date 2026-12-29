@@ -18,6 +18,12 @@ const (
 	AdapterGrok        = "grok"
 	AdapterDevin       = "devin"
 	AdapterGemini      = "gemini"
+	AdapterCopilot     = "copilot"
+	AdapterCursor      = "cursor"
+	AdapterQwen        = "qwen"
+	AdapterCodeBuddy   = "codebuddy"
+	AdapterTrae        = "trae"
+	AdapterCodeArts    = "codearts"
 
 	AuthKindOAuth      = "oauth"
 	AuthKindSetupToken = "setup_token"
@@ -53,12 +59,13 @@ type AccountQuota struct {
 	ReadAt      *time.Time      `json:"readAt,omitempty"`
 	Error       string          `json:"error,omitempty"`
 	UpdatedAuth json.RawMessage `json:"-"` // internal: refreshed credential bytes to persist back to vault
+	Renewable   bool            `json:"-"` // internal: access token expired but the CLI can renew it, so the sign-in is still valid
 }
 
-// AdapterCapability describes one built-in CLI harness's multi-account support,
-// derived directly from runtime.BuiltinSpecs() + internal/accounts driver registry.
+// AdapterCapability describes the account features of a built-in or plugin CLI.
 type AdapterCapability struct {
 	ID                  string                          `json:"id"`
+	Source              string                          `json:"source,omitempty"` // runtime source, "plugin" for external CLI adapters
 	Label               string                          `json:"label"`
 	Installed           bool                            `json:"installed"`
 	Supported           bool                            `json:"supported"`

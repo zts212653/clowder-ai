@@ -5,6 +5,7 @@ import {
   CornerDownRight,
   CornerUpLeft,
   GitBranch,
+  Reply,
 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -12,23 +13,24 @@ import {
   STATUS_META,
   type Agent,
   type Attachment,
+  type CatGroupMember,
   type Message,
   type Topic,
   type Work,
 } from "../lib/api";
-import {
-  friendDirectTargetToAgent,
-  type FriendDirectTarget,
-} from "../lib/friendDirect";
+import { isStickerOnlyMessage } from "../lib/catEmotes";
 import {
   resolveHumanDirectOutboundInfo,
   type HumanDirectOutboundInfo,
 } from "../lib/friendDm";
-import { formatLocaleTag, tr, useI18n } from "../lib/i18n";
+import { tr, useI18n } from "../lib/i18n";
 import { getUserPrimaryCopyMode } from "../lib/messageCopy";
+import { resolveQuoteJumpTargetId } from "../lib/messageQuote";
+import { formatMessageFullTime, formatMessageTime } from "../lib/messageTime";
 import { useUserProfile } from "../lib/uiStyle";
-import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
+import { AVATAR_SIZE } from "../ui/AgentAvatar";
 import { HumanAvatar } from "../ui/HumanAvatar";
+import { MessageQuoteBar } from "../ui/MessageQuoteBar";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { RefreshSpinner, WorkingIndicator } from "../ui/WorkingIndicator";
@@ -36,23 +38,27 @@ import { formatAttSize, MessageAttachmentsStrip } from "./MessageAttachmentsStri
 
 export { formatAttSize, MessageAttachmentsStrip };
 
-export function formatTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleTimeString(formatLocaleTag(), { hour: "2-digit", minute: "2-digit" });
-}
+export {
+  formatMessageFullTime as formatFullTime,
+  formatMessageTime as formatTime,
+};
 
-export function formatFullTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString(formatLocaleTag(), {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+export function MessageTime({
+  iso,
+  className,
+}: {
+  iso: string;
+  className?: string;
+}) {
+  const { resolvedLocale } = useI18n();
+  const timeText = formatMessageTime(iso, new Date(), resolvedLocale);
+  if (!timeText) return null;
+  const fullTime = formatMessageFullTime(iso, resolvedLocale);
+  return (
+    <time className={className} dateTime={iso} title={fullTime || undefined}>
+      {timeText}
+    </time>
+  );
 }
 
 export function summarizeDMPreview(text: string): string {
@@ -147,7 +153,7 @@ export function resolveReplyRefInfo(
   const replyRefLabel = replyRefSnippet
     ? L(`${replyRefPrefix}「${replyRefSnippet}」`, `${replyRefPrefix} "${replyRefSnippet}"`)
     : isSelfContinuation
-      ? L(`接续 ${formatTime(triggerMsg.createdAt)} 的执行`, `Continuing run from ${formatTime(triggerMsg.createdAt)}`)
+      ? L(`接续 ${formatMessageTime(triggerMsg.createdAt)} 的执行`, `Continuing run from ${formatMessageTime(triggerMsg.createdAt)}`)
       : replyRefPrefix;
   return { showReplyRef: true, replyRefLabel };
 }
@@ -189,6 +195,44 @@ export function SpawnedTopicLinks({
   );
 }
 
+export function MessageQuoteAndSpawnButtons({
+  m,
+  onQuoteMessage,
+  onSpawnFromMessage,
+}: {
+  m: Message;
+  onQuoteMessage?: (message: Message) => void;
+  onSpawnFromMessage?: (message: Message) => void;
+}) {
+  const { L } = useI18n();
+  return (
+    <>
+      {onQuoteMessage && (
+        <button
+          type="button"
+          className="icon-btn is-sm msg-icon-btn"
+          title={L("引用这条消息", "Quote this message")}
+          aria-label={L("引用这条消息", "Quote this message")}
+          onClick={() => onQuoteMessage(m)}
+        >
+          <Reply size={13} />
+        </button>
+      )}
+      {onSpawnFromMessage && (
+        <button
+          type="button"
+          className="icon-btn is-sm msg-icon-btn"
+          title={L("从此消息开子话题", "Spawn subtopic from this message")}
+          aria-label={L("从此消息开子话题", "Spawn subtopic from this message")}
+          onClick={() => onSpawnFromMessage(m)}
+        >
+          <GitBranch size={13} />
+        </button>
+      )}
+    </>
+  );
+}
+
 function UserMessageEar({
   m,
   copyMode,
@@ -198,8 +242,8 @@ function UserMessageEar({
   onCopyContent,
   onCopyUserMessage,
   onReuseUserMessage,
+  onQuoteMessage,
   onSpawnFromMessage,
-  onContinueDirect,
 }: {
   m: Message;
   copyMode: ReturnType<typeof getUserPrimaryCopyMode>;
@@ -209,54 +253,28 @@ function UserMessageEar({
   onCopyContent: (msgId: string, text: string) => void;
   onCopyUserMessage?: (message: Message) => void;
   onReuseUserMessage?: (message: Message) => void;
+  onQuoteMessage?: (message: Message) => void;
   onSpawnFromMessage?: (message: Message) => void;
-  onContinueDirect?: () => void;
 }) {
-  const { L } = useI18n();
-  const timeText = formatTime(m.createdAt);
-  const fullTime = timeText ? formatFullTime(m.createdAt) : "";
+  const { L, resolvedLocale } = useI18n();
+  const hasTime = Boolean(formatMessageTime(m.createdAt, new Date(), resolvedLocale));
   const hasActions =
     copyMode !== "none" ||
+    Boolean(onQuoteMessage) ||
     (hasAttachments && Boolean(onReuseUserMessage)) ||
-    Boolean(onSpawnFromMessage) ||
-    Boolean(onContinueDirect);
-  if (!timeText && !hasActions) return null;
+    Boolean(onSpawnFromMessage);
+  if (!hasTime && !hasActions) return null;
 
   return (
     <div className={`msg-user-ear${isCopied ? " is-copied" : ""}`}>
-      {timeText && (
-        <time
-          className="msg-user-time"
-          dateTime={m.createdAt}
-          title={fullTime || undefined}
-        >
-          {timeText}
-        </time>
-      )}
+      <MessageTime iso={m.createdAt} className="msg-user-time" />
       {hasActions && (
         <div className="msg-user-actions">
-          {onContinueDirect && (
-            <button
-              type="button"
-              className="icon-btn is-sm msg-icon-btn is-direct-continue"
-              title={L("继续直传给对方猫", "Continue direct-sending to this friend's cat")}
-              aria-label={L("继续直传给对方猫", "Continue direct-sending to this friend's cat")}
-              onClick={onContinueDirect}
-            >
-              <ArrowUpRight size={13} />
-            </button>
-          )}
-          {onSpawnFromMessage && (
-            <button
-              type="button"
-              className="icon-btn is-sm msg-icon-btn"
-              title={L("从此消息开子话题", "Spawn subtopic from this message")}
-              aria-label={L("从此消息开子话题", "Spawn subtopic from this message")}
-              onClick={() => onSpawnFromMessage(m)}
-            >
-              <GitBranch size={13} />
-            </button>
-          )}
+          <MessageQuoteAndSpawnButtons
+            m={m}
+            onQuoteMessage={onQuoteMessage}
+            onSpawnFromMessage={onSpawnFromMessage}
+          />
           {hasAttachments && onReuseUserMessage && (
             <button
               type="button"
@@ -295,29 +313,42 @@ function HumanDirectOutboundNote({
   m,
   topicId,
   info,
-  matchedTarget,
   alreadyResent,
-  friendHostCatName,
-  onRelayViaLocalCat,
 }: {
   m: Message;
   topicId: string;
   info: HumanDirectOutboundInfo;
-  matchedTarget?: FriendDirectTarget;
   alreadyResent: boolean;
-  friendHostCatName?: string;
-  onRelayViaLocalCat?: (text: string) => void;
 }) {
   const { L } = useI18n();
   const [resendState, setResendState] = useState<"idle" | "sending" | "sent">("idle");
   const [resendError, setResendError] = useState("");
   const isResent = alreadyResent || resendState === "sent";
 
+  const attachmentIds = (m.attachments ?? [])
+    .map((a) => a.id?.trim() ?? "")
+    .filter((id) => id.length > 0);
+  const canResend = Boolean(info.text || (info.isDirectChat && attachmentIds.length > 0));
+
   const handleResend = async () => {
-    if (resendState === "sending" || isResent || !info.text) return;
+    if (resendState === "sending" || isResent || !canResend) return;
     setResendState("sending");
     setResendError("");
     try {
+      if (info.isDirectChat) {
+        const res = await api.postMessage(
+          topicId,
+          info.text,
+          attachmentIds.length > 0 ? { attachmentIds } : undefined,
+        );
+        if (!res.message?.errorText) {
+          setResendState("sent");
+        } else {
+          setResendState("idle");
+          setResendError(res.message.errorText || L("对方当前仍离线，消息未送达", "Friend is still offline"));
+        }
+        return;
+      }
       const res = await api.sendFriendMessage({
         friend: info.friendDeviceId,
         cat: info.targetCat || undefined,
@@ -344,15 +375,12 @@ function HumanDirectOutboundNote({
   };
 
   if (info.offline) {
-    const hostLabel = friendHostCatName?.trim()
-      ? L(`改由${friendHostCatName.trim()}代转`, `Relay via ${friendHostCatName.trim()}`)
-      : L("改由本机猫代转", "Relay via local cat");
     return (
       <div className="msg-user-note is-friend-failed">
         <span>{m.errorText || L("未送达 · 对方当前离线", "Not delivered · Friend offline")}</span>
         {isResent ? (
           <span className="msg-direct-resent">{L("已重发", "Resent")}</span>
-        ) : (
+        ) : canResend ? (
           <button
             type="button"
             className="msg-direct-act is-primary"
@@ -362,16 +390,7 @@ function HumanDirectOutboundNote({
             <RefreshSpinner active={resendState === "sending"} size={11} />
             <span>{resendState === "sending" ? L("重发中…", "Resending…") : L("重发", "Resend")}</span>
           </button>
-        )}
-        {onRelayViaLocalCat && info.text && (
-          <button
-            type="button"
-            className="msg-direct-act"
-            onClick={() => onRelayViaLocalCat(info.text)}
-          >
-            {hostLabel}
-          </button>
-        )}
+        ) : null}
         {resendError && <span className="msg-direct-err">{resendError}</span>}
       </div>
     );
@@ -384,9 +403,6 @@ function HumanDirectOutboundNote({
   return (
     <div className="msg-user-note is-friend-direct">
       <ArrowUpRight size={11.5} className="msg-direct-ico" />
-      {matchedTarget && (
-        <AgentAvatar agent={friendDirectTargetToAgent(matchedTarget)} size={AVATAR_SIZE.inline} />
-      )}
       <span>
         {L("直传给", "Direct to")} {targetSummary}
       </span>
@@ -399,11 +415,10 @@ export interface UserMessageRowProps {
   topicId: string;
   agents: Agent[];
   works?: readonly Work[];
-  friendTargets?: readonly FriendDirectTarget[];
-  friendHostCatName?: string;
+  groupMembers?: readonly CatGroupMember[];
+  messageById?: ReadonlyMap<string, Message>;
+  orderedMessages?: readonly Message[];
   humanDirectAlreadyResent?: boolean;
-  onContinueDirect?: (target: FriendDirectTarget) => void;
-  onRelayViaLocalCat?: (text: string) => void;
   isHighlighted: boolean;
   isCopied: boolean;
   onOpenFile: (fileRef: string) => void;
@@ -412,6 +427,8 @@ export interface UserMessageRowProps {
   onCopyContent: (msgId: string, text: string) => void;
   onCopyUserMessage?: (message: Message) => void;
   onReuseUserMessage?: (message: Message) => void;
+  onQuoteMessage?: (message: Message) => void;
+  onJumpToMessage?: (targetId: string) => void;
   spawnedTopics?: Topic[];
   onSpawnFromMessage?: (message: Message) => void;
   onSelectTopic?: (topicId: string) => void;
@@ -430,24 +447,19 @@ export function UserMessageRow(props: UserMessageRowProps) {
         ? L("复制消息（含附件）", "Copy message & attachments")
         : L("复制消息", "Copy message");
   const directInfo = resolveHumanDirectOutboundInfo(m);
-  const matchedDirectTarget = directInfo
-    ? props.friendTargets?.find(
-        (t) =>
-          t.friendDeviceId === directInfo.friendDeviceId &&
-          (directInfo.targetCat
-            ? t.catName.toLowerCase() === directInfo.targetCat.toLowerCase() ||
-              t.id.toLowerCase() === directInfo.targetCat.toLowerCase()
-            : t.isDefault),
-      ) ?? props.friendTargets?.[0]
-    : undefined;
+  const stickerOnly = isStickerOnlyMessage(m.content, atts);
   const bubbleClass = [
     "msg-user",
+    stickerOnly ? "is-sticker-only" : "",
     directInfo ? (directInfo.offline ? "is-friend-failed" : "is-friend-direct") : "",
   ]
     .filter(Boolean)
     .join(" ");
 
   const selfName = userProfile.name.trim() || (m.senderName ?? "").trim() || L("我", "Me");
+  const quoteTargetId = m.quote
+    ? resolveQuoteJumpTargetId(m.quote, props.messageById, props.orderedMessages)
+    : null;
 
   return (
     <div
@@ -465,33 +477,43 @@ export function UserMessageRow(props: UserMessageRowProps) {
           onCopyContent={props.onCopyContent}
           onCopyUserMessage={props.onCopyUserMessage}
           onReuseUserMessage={props.onReuseUserMessage}
+          onQuoteMessage={props.onQuoteMessage}
           onSpawnFromMessage={props.onSpawnFromMessage}
-          onContinueDirect={
-            matchedDirectTarget && props.onContinueDirect
-              ? () => props.onContinueDirect?.(matchedDirectTarget)
-              : undefined
-          }
         />
         <div className="msg-user-main">
-          <div className={bubbleClass}>
-            <MessageAttachmentsStrip
-              attachments={atts}
-              onOpenFile={props.onOpenFile}
-              onOpenLightbox={props.onOpenLightbox}
-            />
-            {m.content && (
-              <MarkdownContent
-                content={m.content}
-                topicId={topicId}
-                agents={agents}
-                friendTargets={props.friendTargets}
-                works={works}
-                compact
-                onOpenFile={props.onOpenFile}
-                onOpenWork={props.onOpenWork}
-                onOpenLightbox={props.onOpenLightbox}
+          <div className="msg-user-col">
+            {m.quote && (
+              <MessageQuoteBar
+                variant="message"
+                align="right"
+                quote={m.quote}
+                groupMembers={props.groupMembers}
+                onJump={
+                  quoteTargetId && props.onJumpToMessage
+                    ? () => props.onJumpToMessage?.(quoteTargetId)
+                    : undefined
+                }
               />
             )}
+            <div className={bubbleClass}>
+              <MessageAttachmentsStrip
+                attachments={atts}
+                onOpenFile={props.onOpenFile}
+                onOpenLightbox={props.onOpenLightbox}
+              />
+              {m.content && (
+                <MarkdownContent
+                  content={m.content}
+                  topicId={topicId}
+                  agents={agents}
+                  works={works}
+                  compact
+                  onOpenFile={props.onOpenFile}
+                  onOpenWork={props.onOpenWork}
+                  onOpenLightbox={props.onOpenLightbox}
+                />
+              )}
+            </div>
           </div>
           <HumanAvatar
             name={selfName}
@@ -507,10 +529,7 @@ export function UserMessageRow(props: UserMessageRowProps) {
           m={m}
           topicId={topicId}
           info={directInfo}
-          matchedTarget={matchedDirectTarget}
           alreadyResent={Boolean(props.humanDirectAlreadyResent)}
-          friendHostCatName={props.friendHostCatName}
-          onRelayViaLocalCat={props.onRelayViaLocalCat}
         />
       ) : (
         m.routingNote && <div className="msg-user-note">{m.routingNote}</div>

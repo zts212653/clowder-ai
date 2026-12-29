@@ -19,6 +19,9 @@ func EmbeddedWebFS() (fs.FS, error) {
 // SetRelayManager wires the optional remote E2EE relay tunnel manager onto the HTTP server.
 func (s *Server) SetRelayManager(mgr *relay.Manager) {
 	s.remoteState.relay = mgr
+	if mgr != nil {
+		mgr.SetTunnelWSHandler(s.handleTunnelWS)
+	}
 	if mgr != nil && s.engine != nil {
 		mgr.SetStatusObserver(func(status relay.StatusView) {
 			s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{
@@ -42,9 +45,10 @@ func (s *Server) currentHostRelayPolicy() relay.Policy {
 	}
 	hp := s.plugins.EffectiveHostRelayPolicy()
 	return relay.Policy{
-		DisableRemoteDevices: hp.DisableRemoteDevices,
-		DisablePublicRelay:   hp.DisablePublicRelay,
-		DefaultRelayURL:      hp.DefaultRelayURL,
+		DisableRemoteDevices:    hp.DisableRemoteDevices,
+		DisablePublicRelay:      hp.DisablePublicRelay,
+		DefaultRelayURL:         hp.DefaultRelayURL,
+		PreferDirectFriendTopic: hp.PreferDirectFriendTopic,
 	}
 }
 
@@ -52,8 +56,9 @@ func (s *Server) syncHostRelayPolicy() {
 	policy := s.currentHostRelayPolicy()
 	if s.remoteState.relay != nil {
 		prev := s.remoteState.relay.Policy()
+		prevURL := s.remoteState.relay.EffectiveRelayURL()
 		s.remoteState.relay.SetPolicy(policy)
-		if prev != policy && s.engine != nil {
+		if (prev != policy || prevURL != s.remoteState.relay.EffectiveRelayURL()) && s.engine != nil {
 			if fm := s.friendsManager(); fm != nil {
 				s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{
 					Type: "friends_updated",
@@ -69,9 +74,9 @@ func (s *Server) syncHostRelayPolicy() {
 
 func writeRelayError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, relay.ErrRemoteDevicesDisabled), errors.Is(err, relay.ErrPublicRelayDisabled):
+	case errors.Is(err, relay.ErrRemoteAccessOff), errors.Is(err, relay.ErrRemoteDevicesDisabled), errors.Is(err, relay.ErrPublicRelayDisabled):
 		writeErr(w, http.StatusForbidden, err)
-	case errors.Is(err, relay.ErrClientNotFound):
+	case errors.Is(err, relay.ErrClientNotFound), errors.Is(err, relay.ErrNodeNotFound):
 		writeErr(w, http.StatusNotFound, err)
 	default:
 		writeErr(w, http.StatusBadRequest, err)
@@ -122,6 +127,14 @@ func (s *Server) handleUpdateRelayConfig(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		writeRelayError(w, err)
 		return
+	}
+	if s.engine != nil {
+		if fm := s.friendsManager(); fm != nil {
+			s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{
+				Type: "friends_updated",
+				Data: fm.Snapshot(r.Context()),
+			})
+		}
 	}
 	if s.remoteState.groups != nil {
 		s.remoteState.groups.NotifyUpdated(r.Context())

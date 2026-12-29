@@ -78,6 +78,10 @@
   --z-popover: 60;
   --z-modal: 80;
   --z-toast: 120;
+
+  /* Safe-area insets (unifies browser env() and Android WebView --clowder-inset-*) */
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--clowder-inset-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--clowder-inset-bottom, 0px));
   --z-tooltip: 400;
 
   /* Scrollbars */
@@ -276,55 +280,57 @@ pre {
   cursor: auto;
 }
 
-/* Quiet floating scrollbars — transparent track, slim pill thumb, comfortable hit target.
- * Include bare pseudo-elements so root-scrolling views stay consistent with inner panes.
- * Firefox fallback is scoped behind @supports so Chromium 121+ keeps WebKit pill styling.
+/* Quiet floating scrollbars on fine-pointer desktop environments only.
+ * On touch devices (Android WebView / mobile browsers), applying custom ::-webkit-scrollbar
+ * disables native 0px overlay scrollbars and steals an 8px right-side layout gutter.
  */
-::-webkit-scrollbar,
-*::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
+@media (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar,
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
 
-::-webkit-scrollbar-track,
-::-webkit-scrollbar-corner,
-*::-webkit-scrollbar-track,
-*::-webkit-scrollbar-corner {
-  background: transparent;
-}
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner,
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
 
-::-webkit-scrollbar-button,
-*::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
+  ::-webkit-scrollbar-button,
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
 
-::-webkit-scrollbar-thumb,
-*::-webkit-scrollbar-thumb {
-  background-color: var(--scrollbar-thumb);
-  background-clip: content-box;
-  border: 2px solid transparent;
-  border-radius: 999px;
-  min-height: 32px;
-  min-width: 32px;
-}
+  ::-webkit-scrollbar-thumb,
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
+    background-clip: content-box;
+    border: 2px solid transparent;
+    border-radius: 999px;
+    min-height: 32px;
+    min-width: 32px;
+  }
 
-::-webkit-scrollbar-thumb:hover,
-*::-webkit-scrollbar-thumb:hover {
-  background-color: var(--scrollbar-thumb-hover);
-  border-width: 1px;
-}
+  ::-webkit-scrollbar-thumb:hover,
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
+    border-width: 1px;
+  }
 
-::-webkit-scrollbar-thumb:active,
-*::-webkit-scrollbar-thumb:active {
-  background-color: var(--scrollbar-thumb-active);
-  border-width: 1px;
-}
+  ::-webkit-scrollbar-thumb:active,
+  *::-webkit-scrollbar-thumb:active {
+    background-color: var(--scrollbar-thumb-active);
+    border-width: 1px;
+  }
 
-@supports not selector(::-webkit-scrollbar) {
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--scrollbar-thumb) transparent;
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+    }
   }
 }

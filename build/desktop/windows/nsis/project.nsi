@@ -9,7 +9,7 @@ SetCompressorDictSize 64
 !define INFO_COMPANYNAME    "Clowder AI"
 !define INFO_PRODUCTNAME    "Clowder AI"
 !ifndef INFO_PRODUCTVERSION
-    !define INFO_PRODUCTVERSION "2.1.2"
+    !define INFO_PRODUCTVERSION "2.1.3"
 !endif
 !define INFO_COPYRIGHT      "Copyright © 2026 Clowder AI"
 !define PRODUCT_EXECUTABLE  "clowder-desktop.exe"
@@ -142,6 +142,7 @@ install:
         File "/oname=clowder.exe" "${ARG_CLI_BINARY}"
     !endif
     !ifdef ARG_BUNDLED_PLUGINS_DIR
+        RMDir /r "$INSTDIR\bundled-plugins"
         SetOutPath "$INSTDIR\bundled-plugins"
         File /r "${ARG_BUNDLED_PLUGINS_DIR}\*.*"
         SetOutPath $INSTDIR

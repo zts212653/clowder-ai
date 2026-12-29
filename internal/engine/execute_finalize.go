@@ -33,9 +33,13 @@ func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn boo
 	sig := tr.consumeSlotSignals()
 	suppressReturn = sig.suppressReturn
 
+	sourceIDs := allSegMsgIDs
+	if task.resumedSourceMsgID != "" {
+		sourceIDs = append(append([]string(nil), allSegMsgIDs...), task.resumedSourceMsgID)
+	}
 	if didSplit && !segHasProgress && tr.errText == "" && tr.ctx.Err() == nil {
-		if tr.tryDiscardEmptySplitTail(msg, allSegMsgIDs, unansweredSteerIDs, sig) {
-			return store.StatusComplete, suppressReturn
+		if discarded, pub := tr.tryDiscardEmptySplitTail(msg, allSegMsgIDs, sourceIDs, unansweredSteerIDs, sig); discarded {
+			return store.StatusComplete, suppressReturn || pub
 		}
 	}
 
@@ -64,6 +68,9 @@ func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn boo
 	tr.publishMessageDoneAndIdle(msg)
 
 	if tr.handleNonCompleteFinalStatus(msg, sig, totalRetries) {
+		if tr.channel == store.ChannelPublic && !(msg.Status == store.StatusInterrupted && e.isPlannedRestartActive()) {
+			_ = e.store.DeleteDeferredApprovalsByMessages(context.Background(), task.topicID, sourceIDs)
+		}
 		if sig.explicit {
 			suppressReturn = sig.proposedApproval || sig.pingReason != ""
 		}
@@ -77,19 +84,31 @@ func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn boo
 			e.handlePostCompletionWithReturn(task.topicID, tr.agent, msg, tr.allAgents, "", sig.proposedApproval)
 			return status, suppressReturn
 		}
-		e.settleDMTopicWhenIdle(task.topicID, tr.agent.ID)
+		e.settleWorkingTopicIfIdleExcluding(task.topicID, tr.agent.ID)
 		return status, suppressReturn
 	}
 
-	if sig.act != nil && sig.act.Title != "" {
-		e.maybeApplyAgentTopicTitle(task.topicID, sig.act.Title)
+	if e.publishDeferredApprovalsForTurn(context.Background(), task.topicID, tr.agent.ID, msg.ID, sourceIDs) > 0 {
+		sig.proposedApproval, suppressReturn = true, true
 	}
-
-	// Post-completion trigger chain: explicit action -> optional single-handoff return -> quiet idle.
-	if task.parallel == nil || sig.explicit {
-		e.handlePostCompletionWithReturn(task.topicID, tr.agent, msg, tr.allAgents, task.returnToAgentID, sig.proposedApproval)
-	}
+	tr.completePublicTurn(msg, sig)
 	return status, suppressReturn
+}
+
+func (tr *turnRunner) completePublicTurn(reply store.Message, sig turnSlotSignals) {
+	if sig.act != nil && sig.act.Title != "" {
+		tr.e.maybeApplyAgentTopicTitle(tr.task.topicID, sig.act.Title)
+	}
+	if reply.ID == "" {
+		if tr.task.parallel == nil || sig.explicit {
+			tr.e.settleTopicWhenIdle(tr.task.topicID, tr.agent.ID, "")
+		}
+		return
+	}
+	// Post-completion trigger chain: explicit action -> optional single-handoff return -> endless -> quiet idle.
+	if tr.task.parallel == nil || sig.explicit {
+		tr.e.handlePostCompletionWithReturn(tr.task.topicID, tr.agent, reply, tr.allAgents, tr.task.returnToAgentID, sig.proposedApproval)
+	}
 }
 
 func (tr *turnRunner) consumeSlotSignals() turnSlotSignals {
@@ -108,6 +127,7 @@ func (tr *turnRunner) consumeSlotSignals() turnSlotSignals {
 	}
 	tr.slot.pendingAction = nil
 	tr.slot.pendingThenExplicit = false
+	tr.slot.finalizing = true
 	tr.slot.cancelReason = ""
 	tr.slot.cancelTopicNote = ""
 	return sig
@@ -240,156 +260,54 @@ func (tr *turnRunner) reportDiscardedHandoff(msg store.Message, act *store.Actio
 func (tr *turnRunner) tryDiscardEmptySplitTail(
 	msg store.Message,
 	allSegMsgIDs []string,
+	deferredSourceIDs []string,
 	unansweredSteerIDs []string,
 	sig turnSlotSignals,
-) bool {
+) (bool, bool) {
 	e := tr.e
 	task := tr.task
 
 	freshTail, gErr := e.store.GetMessage(context.Background(), msg.ID)
 	if gErr != nil || len(freshTail.WorkRefs) > 0 {
-		return false
+		return false, false
 	}
 	if dErr := e.store.DeleteMessage(context.Background(), msg.ID); dErr != nil {
-		return false
+		return false, false
 	}
 
 	e.unregisterStream(msg.ID)
-	if !tr.retriedFresh && tr.initialRequestedSessID != "" && tr.newSessID != "" && tr.newSessID != tr.initialRequestedSessID {
-		_ = e.store.ClearAgentSession(context.Background(), task.topicID, tr.agent.ID)
-	}
-	seenBatch := make([]string, 0, len(tr.promptRes.DeliveredMessageIDs)+len(allSegMsgIDs))
-	seenBatch = append(seenBatch, tr.promptRes.DeliveredMessageIDs...)
-	for _, id := range allSegMsgIDs {
-		if id != "" && id != msg.ID {
-			seenBatch = append(seenBatch, id)
-		}
-	}
-	_ = e.store.MarkMessagesSeen(context.Background(), task.topicID, tr.agent.ID, seenBatch)
-	_ = e.store.UpsertAgentSession(context.Background(), store.AgentSession{
-		TopicID:         task.topicID,
-		AgentID:         tr.agent.ID,
-		CLISessionID:    tr.newSessID,
-		LastSeenSeq:     tr.seenAtStart,
-		LastEffort:      tr.recordedLastEffort,
-		LastContextHash: tr.snapshot.hash,
-	})
+	tr.persistCompletedSession(tr.seenAtStart, allSegMsgIDs, msg.ID)
 	e.broker.Publish(task.topicID, SSEEvent{Type: "message_deleted", Data: map[string]any{"messageId": msg.ID}})
-	if (tr.channel == store.ChannelPublic || (tr.channel == store.ChannelDM && sig.explicit)) && sig.act != nil {
-		tr.publishAgentStatus(map[string]any{"agentId": tr.agent.ID, "status": "idle"})
-		if tr.channel == store.ChannelPublic && sig.act.Title != "" {
-			e.maybeApplyAgentTopicTitle(task.topicID, sig.act.Title)
-		}
-		var prevMsg store.Message
-		for i := len(allSegMsgIDs) - 1; i >= 0; i-- {
-			pid := allSegMsgIDs[i]
-			if pid == "" || pid == msg.ID {
-				continue
-			}
+	var prevMsg store.Message
+	for i := len(allSegMsgIDs) - 1; i >= 0; i-- {
+		if pid := allSegMsgIDs[i]; pid != "" && pid != msg.ID {
 			if loaded, lErr := e.store.GetMessage(context.Background(), pid); lErr == nil {
 				prevMsg = loaded
 				break
 			}
 		}
-		if prevMsg.ID != "" {
-			prevMsg.Action = sig.act
-			_ = e.store.UpdateMessage(context.Background(), prevMsg)
-			e.broker.Publish(task.topicID, SSEEvent{Type: "message_done", Data: prevMsg})
-			if tr.channel == store.ChannelDM {
-				if !actionTargetsInclude(sig.act, task.replyToAgentID) {
-					tr.mirrorQuietDMReply(prevMsg)
-				}
-				e.handlePostCompletionWithReturn(task.topicID, tr.agent, prevMsg, tr.allAgents, "", sig.proposedApproval)
-			} else if task.parallel == nil || sig.explicit {
-				e.handlePostCompletionWithReturn(task.topicID, tr.agent, prevMsg, tr.allAgents, task.returnToAgentID, sig.proposedApproval)
-			}
-			return true
-		}
 	}
-	if tr.tryRecoverUnansweredHumanSteer(msg, unansweredSteerIDs, sig) {
-		return true
+	published := false
+	if tr.channel == store.ChannelPublic && e.publishDeferredApprovalsForTurn(context.Background(), task.topicID, tr.agent.ID, prevMsg.ID, deferredSourceIDs) > 0 {
+		published, sig.proposedApproval = true, true
+	}
+	if prevMsg.ID != "" && (sig.act != nil || sig.pingReason != "") {
+		prevMsg.Action = sig.act
+		if sig.pingReason != "" {
+			prevMsg.PingReason = sig.pingReason
+		}
+		_ = e.store.UpdateMessage(context.Background(), prevMsg)
+		e.broker.Publish(task.topicID, SSEEvent{Type: "message_done", Data: prevMsg})
+	}
+	if prevMsg.ID != "" {
+		tr.emitTurnCompletedHooks(prevMsg)
+	}
+	if !published && tr.tryRecoverUnansweredHumanSteer(msg, unansweredSteerIDs, sig) {
+		return true, false
 	}
 	tr.publishAgentStatus(map[string]any{"agentId": tr.agent.ID, "status": "idle"})
-	if tr.channel == store.ChannelDM {
-		e.settleDMTopicWhenIdle(task.topicID, tr.agent.ID)
-	} else {
-		e.settleTopicWhenIdle(task.topicID, tr.agent.ID, "")
-	}
-	return true
-}
-
-func (tr *turnRunner) tryRecoverUnansweredHumanSteer(tailMsg store.Message, unansweredSteerIDs []string, sig turnSlotSignals) bool {
-	if tr.channel != store.ChannelPublic || sig.act != nil || sig.proposedApproval || sig.pingReason != "" {
-		return false
-	}
-	e := tr.e
-	e.mu.Lock()
-	drainingOrStopping := e.handover.draining || e.handover.shuttingDown || e.handover.resetPending
-	e.mu.Unlock()
-	if drainingOrStopping {
-		return false
-	}
-	task := tr.task
-	ctx := context.Background()
-
-	candidates := append([]string(nil), unansweredSteerIDs...)
-	if tid := strings.TrimSpace(tailMsg.TriggerMessageID); tid != "" {
-		found := false
-		for _, id := range candidates {
-			if id == tid {
-				found = true
-				break
-			}
-		}
-		if !found {
-			candidates = append(candidates, tid)
-		}
-	}
-	var steerMsg store.Message
-	var unmarkIDs []string
-	for _, id := range candidates {
-		id = strings.TrimSpace(id)
-		if id == "" || id == task.trigger.ID {
-			continue
-		}
-		m, err := e.store.GetMessage(ctx, id)
-		if err != nil || m.TopicID != task.topicID || m.Channel != store.ChannelPublic || m.SenderType != store.SenderUser {
-			continue
-		}
-		unmarkIDs = append(unmarkIDs, m.ID)
-		if steerMsg.ID == "" || m.Seq >= steerMsg.Seq {
-			steerMsg = m
-		}
-	}
-	if steerMsg.ID == "" {
-		return false
-	}
-	if tp, tErr := e.store.GetTopic(ctx, task.topicID); tErr != nil || tp.Archived {
-		return false
-	}
-	_ = e.store.UnmarkMessagesSeen(ctx, task.topicID, tr.agent.ID, unmarkIDs)
-	note := i18n.Pick(tr.turnLocale, "插话发生在回合收尾，自动续跑回复", "Steer arrived at turn end; continuing in a new turn")
-	if err := e.dispatchTargetsWithPriority(
-		task.topicID,
-		[]string{tr.agent.ID},
-		ModeExecute,
-		steerMsg,
-		hasTag(steerMsg.Content, "critique"),
-		"",
-		note,
-		0,
-		task.returnToAgentID,
-		map[string]bool{tr.agent.ID: true},
-	); err != nil {
-		return false
-	}
-	applog.Info("engine", "steer.empty_tail_recover",
-		"topic", applog.ShortID(task.topicID),
-		"agent", tr.agent.ID,
-		"steerMsg", applog.ShortID(steerMsg.ID),
-		"unmarked", len(unmarkIDs),
-	)
-	return true
+	tr.completePublicTurn(prevMsg, sig)
+	return true, published
 }
 
 type timeInterval struct {
@@ -470,6 +388,7 @@ func (tr *turnRunner) buildFinalUsage() (wallMS int64, ttftMS int64, resolvedMod
 	if resolvedModel == "" {
 		resolvedModel = strings.TrimSpace(tr.agent.Model)
 	}
+	resolvedModel = tr.e.canonicalizeModel(tr.agent.Adapter, resolvedModel)
 	reqModel := strings.TrimSpace(tr.reroutedFromModel)
 	if reqModel == "" {
 		reqModel = tr.requestedModel
@@ -490,6 +409,9 @@ func (tr *turnRunner) buildFinalUsage() (wallMS int64, ttftMS int64, resolvedMod
 	}
 	if resolvedModel != "" {
 		usage.Model = resolvedModel
+	} else if usage.Model != "" {
+		usage.Model = tr.e.canonicalizeModel(tr.agent.Adapter, usage.Model)
+		resolvedModel = usage.Model
 	}
 	if reqModel != "" {
 		usage.RequestedModel = reqModel
@@ -565,16 +487,7 @@ func (tr *turnRunner) applyFinalStatus(
 	default:
 		msg.Status = store.StatusComplete
 		msg.ErrorText = ""
-		tr.e.notifyTurnSuccess(tr.agent)
-		if tr.channel != store.ChannelDM {
-			tr.e.notifyPublicCompleted(tr.task.topicID)
-			if store.IsGroupTopicExternalKey(tr.tp.ExternalKey) {
-				replyTo := strings.TrimSpace(tr.task.trigger.SenderName)
-				tr.e.notifyGroupReply(context.Background(), tr.task.topicID, tr.agent, replyTo, *msg)
-			}
-			// Long-term memory extraction is triggered when a local user public message is
-			// persisted (engine/post.go + engine/queue.go), never on reply completion.
-		}
+		tr.emitTurnCompletedHooks(*msg)
 		actName := ""
 		if act != nil {
 			actName = act.Action
@@ -594,6 +507,49 @@ func (tr *turnRunner) applyFinalStatus(
 	}
 }
 
+func (tr *turnRunner) emitTurnCompletedHooks(reply store.Message) {
+	tr.e.notifyTurnSuccess(tr.agent)
+	if tr.channel == store.ChannelDM {
+		return
+	}
+	tr.e.notifyPublicCompleted(tr.task.topicID)
+	if store.IsGroupTopicExternalKey(tr.tp.ExternalKey) {
+		replyTo := strings.TrimSpace(tr.task.trigger.SenderName)
+		tr.e.notifyGroupReply(context.Background(), tr.task.topicID, tr.agent, replyTo, reply)
+	} else if store.IsFriendTopicExternalKey(tr.tp.ExternalKey) {
+		replyTo := friendDirectOutboundReplyTo(tr.task.trigger)
+		tr.e.notifyFriendDirectReply(context.Background(), tr.task.topicID, tr.agent, replyTo, reply)
+	}
+	// Long-term memory extraction is triggered when a local user public message is
+	// persisted (engine/post.go + engine/queue.go), never on reply completion.
+}
+
+func (tr *turnRunner) persistCompletedSession(watermark int64, allSegMsgIDs []string, excludeMsgID string) {
+	e := tr.e
+	task := tr.task
+	// If the CLI silently replaced the session ID mid-flight instead of resuming,
+	// drop stale seen markers so the new CLI session recovers prior topic history next turn.
+	if !tr.retriedFresh && tr.initialRequestedSessID != "" && tr.newSessID != "" && tr.newSessID != tr.initialRequestedSessID {
+		_ = e.store.ClearAgentSession(context.Background(), task.topicID, tr.agent.ID)
+	}
+	seenBatch := make([]string, 0, len(tr.promptRes.DeliveredMessageIDs)+len(allSegMsgIDs))
+	seenBatch = append(seenBatch, tr.promptRes.DeliveredMessageIDs...)
+	for _, id := range allSegMsgIDs {
+		if id != "" && id != excludeMsgID {
+			seenBatch = append(seenBatch, id)
+		}
+	}
+	_ = e.store.MarkMessagesSeen(context.Background(), task.topicID, tr.agent.ID, seenBatch)
+	_ = e.store.UpsertAgentSession(context.Background(), store.AgentSession{
+		TopicID:         task.topicID,
+		AgentID:         tr.agent.ID,
+		CLISessionID:    tr.newSessID,
+		LastSeenSeq:     watermark,
+		LastEffort:      tr.recordedLastEffort,
+		LastContextHash: tr.env.hash,
+	})
+}
+
 func (tr *turnRunner) persistSessionBinding(msg store.Message, initialSeq int64, didSplit bool, allSegMsgIDs []string) {
 	e := tr.e
 	task := tr.task
@@ -607,27 +563,7 @@ func (tr *turnRunner) persistSessionBinding(msg store.Message, initialSeq int64,
 		watermark = msg.Seq
 	}
 	if msg.Status == store.StatusComplete {
-		// If the CLI silently replaced the session ID mid-flight instead of resuming,
-		// drop stale seen markers so the new CLI session recovers prior topic history next turn.
-		if !tr.retriedFresh && tr.initialRequestedSessID != "" && tr.newSessID != "" && tr.newSessID != tr.initialRequestedSessID {
-			_ = e.store.ClearAgentSession(context.Background(), task.topicID, tr.agent.ID)
-		}
-		seenBatch := make([]string, 0, len(tr.promptRes.DeliveredMessageIDs)+len(allSegMsgIDs))
-		seenBatch = append(seenBatch, tr.promptRes.DeliveredMessageIDs...)
-		for _, id := range allSegMsgIDs {
-			if id != "" {
-				seenBatch = append(seenBatch, id)
-			}
-		}
-		_ = e.store.MarkMessagesSeen(context.Background(), task.topicID, tr.agent.ID, seenBatch)
-		_ = e.store.UpsertAgentSession(context.Background(), store.AgentSession{
-			TopicID:         task.topicID,
-			AgentID:         tr.agent.ID,
-			CLISessionID:    tr.newSessID,
-			LastSeenSeq:     watermark,
-			LastEffort:      tr.recordedLastEffort,
-			LastContextHash: tr.snapshot.hash,
-		})
+		tr.persistCompletedSession(watermark, allSegMsgIDs, "")
 	} else if tr.hasModelProgress && tr.newSessID != "" && !tr.finalCls.SessionExpired {
 		// Preserve valid CLI session binding when a turn fails or is interrupted AFTER
 		// making progress, so a human follow-up ("继续") resumes instead of starting blank.
@@ -644,17 +580,18 @@ func (tr *turnRunner) persistSessionBinding(msg store.Message, initialSeq int64,
 			CLISessionID:    tr.newSessID,
 			LastSeenSeq:     preserveWatermark,
 			LastEffort:      tr.recordedLastEffort,
-			LastContextHash: tr.snapshot.hash,
+			LastContextHash: tr.env.hash,
 		})
 	} else if msg.Status == store.StatusError && !tr.hasModelProgress && !tr.finalCls.SessionExpired && !tr.retriedFresh && tr.initialRequestedSessID != "" && tr.persistedSessID != tr.initialRequestedSessID {
 		// Restore the previously known good CLI session ID if a zero-progress failed attempt
 		// emitted a different temporary session ID before failing.
 		_ = e.store.UpsertAgentSession(context.Background(), store.AgentSession{
-			TopicID:      task.topicID,
-			AgentID:      tr.agent.ID,
-			CLISessionID: tr.initialRequestedSessID,
-			LastSeenSeq:  tr.sess.LastSeenSeq,
-			LastEffort:   tr.sessLastEffort,
+			TopicID:         task.topicID,
+			AgentID:         tr.agent.ID,
+			CLISessionID:    tr.initialRequestedSessID,
+			LastSeenSeq:     tr.sess.LastSeenSeq,
+			LastEffort:      tr.sessLastEffort,
+			LastContextHash: tr.sessLastContextHash,
 		})
 	}
 }
@@ -730,7 +667,12 @@ func (tr *turnRunner) mirrorQuietDMReply(msg store.Message) {
 	}
 
 	replySteer := formatQuietDMReplySteerText(tr.turnLocale, tr.agent, tr.tp, replyBody, isCrossReply)
-	if ok, _ := e.trySteerActive(replyTopicID, task.replyToAgentID, replySteer, triggerMsg.ID, false); ok {
+	if ok, _ := e.steerActive(steerRequest{
+		topicID:   replyTopicID,
+		agentID:   task.replyToAgentID,
+		text:      replySteer,
+		seenMsgID: triggerMsg.ID,
+	}); ok {
 		return
 	}
 

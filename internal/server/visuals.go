@@ -17,12 +17,9 @@ import (
 )
 
 const (
-	maxVisualHTMLBytes        = 512 * 1024       // 512 KB (inline ::clowder-visual cards)
-	maxHTMLFilePreviewBytes   = 20 * 1024 * 1024 // 20 MiB (standalone HTML preview in sandbox tab)
-	maxVisualMediaBytes       = 8 * 1024 * 1024  // 8 MB
-	maxRawFileBytes           = 16 * 1024 * 1024 // 16 MB (images)
-	maxRichMediaBytes         = 64 * 1024 * 1024 // 64 MB (pdf/video/audio/download)
-	maxPreviewTextBytes       = 256 * 1024       // 256 KB
+	maxVisualHTMLBytes        = 512 * 1024      // 512 KB (inline ::clowder-visual cards)
+	maxVisualMediaBytes       = 8 * 1024 * 1024 // 8 MB (inline visual media)
+	maxPreviewTextBytes       = 256 * 1024      // 256 KB
 	maxPreviewFullLines       = 800
 	previewWindowLines        = 240
 	maxDirPreviewEntries      = 200
@@ -386,7 +383,7 @@ func (s *Server) resolveTopicFileOnce(ctx context.Context, tp store.Topic, clean
 		ownRoots = append(ownRoots, adir)
 	}
 
-	if relay.IsRemoteTunnel(ctx) {
+	if relay.IsRestrictedRemoteTunnel(ctx) {
 		return resolveTopicFileRemote(ownRoots, topicRoots, cleanPath)
 	}
 

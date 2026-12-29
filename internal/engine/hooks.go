@@ -18,7 +18,9 @@ type promptHooks struct {
 	fallbackInstructions func(adapter string) string
 	companionPrompt      func(agentID, topicID string) string
 	friendsPrompt        func(loc i18n.Locale) string
+	devicesPrompt        func(loc i18n.Locale) string
 	groupPrompt          func(topicID string, loc i18n.Locale) string
+	friendDirectPrompt   func(topicID string, loc i18n.Locale) string
 	friendShareNote      func(deviceID string) string
 }
 
@@ -28,6 +30,7 @@ type turnHooks struct {
 	beforeRun             func(ctx context.Context, agent store.Agent) (TurnAccountBinding, error)
 	onQuotaExhausted      func(ctx context.Context, agent store.Agent) (TurnAccountBinding, bool)
 	defaultEffort         func(ctx context.Context, adapter, model string) string
+	modelCanonicalizer    func(adapter, model string) string
 	effortLevels          func(agent store.Agent) []string
 	agentReadiness        func(ctx context.Context, agents []store.Agent) []store.Agent
 	onAuthFailure         func(agent store.Agent, reason string)
@@ -39,6 +42,7 @@ type turnHooks struct {
 	groupTurnState        func(ctx context.Context, topicID string, agent store.Agent, working bool)
 	groupWorkingHeartbeat time.Duration
 	groupReply            func(ctx context.Context, topicID string, agent store.Agent, replyTo string, msg store.Message)
+	friendDirectReply     func(ctx context.Context, topicID string, agent store.Agent, replyTo string, msg store.Message)
 	groupTopicRebound     func(ctx context.Context, groupID, topicID string)
 }
 
@@ -65,6 +69,31 @@ func (e *Engine) SetDefaultEffortLookup(fn func(ctx context.Context, adapter, mo
 	e.hooks.mu.Lock()
 	e.hooks.turns.defaultEffort = fn
 	e.hooks.mu.Unlock()
+}
+
+// SetModelCanonicalizer registers an optional callback that resolves a harness model
+// alias or profile ID to its underlying canonical model ID for usage recording and logs.
+func (e *Engine) SetModelCanonicalizer(fn func(adapter, model string) string) {
+	e.hooks.mu.Lock()
+	e.hooks.turns.modelCanonicalizer = fn
+	e.hooks.mu.Unlock()
+}
+
+func (e *Engine) canonicalizeModel(adapter, model string) string {
+	model = strings.TrimSpace(model)
+	if e == nil || model == "" {
+		return model
+	}
+	e.hooks.mu.RLock()
+	fn := e.hooks.turns.modelCanonicalizer
+	e.hooks.mu.RUnlock()
+	if fn == nil {
+		return model
+	}
+	if resolved := strings.TrimSpace(fn(adapter, model)); resolved != "" {
+		return resolved
+	}
+	return model
 }
 
 // SetEffortLevelsResolver registers an optional callback that resolves the
@@ -105,6 +134,14 @@ func (e *Engine) SetCompanionPromptResolver(fn func(agentID, topicID string) str
 func (e *Engine) SetFriendsPromptResolver(fn func(loc i18n.Locale) string) {
 	e.hooks.mu.Lock()
 	e.hooks.prompts.friendsPrompt = fn
+	e.hooks.mu.Unlock()
+}
+
+// SetDevicesPromptResolver registers an optional callback that returns a compact owned-devices CLI
+// hint block for the L0 system prompt (empty string when no owned peer devices are paired).
+func (e *Engine) SetDevicesPromptResolver(fn func(loc i18n.Locale) string) {
+	e.hooks.mu.Lock()
+	e.hooks.prompts.devicesPrompt = fn
 	e.hooks.mu.Unlock()
 }
 
@@ -175,6 +212,26 @@ func (e *Engine) startGroupTurnWorking(topicID string, agent store.Agent) func()
 func (e *Engine) notifyGroupReply(ctx context.Context, topicID string, agent store.Agent, replyTo string, msg store.Message) {
 	e.hooks.mu.RLock()
 	fn := e.hooks.turns.groupReply
+	e.hooks.mu.RUnlock()
+	if fn != nil {
+		go fn(ctx, topicID, agent, replyTo, msg)
+	}
+}
+
+// SetFriendDirectHooks registers L0 prompt and final-reply sync callbacks for P2P 1v1 friend topics.
+func (e *Engine) SetFriendDirectHooks(
+	onPrompt func(topicID string, loc i18n.Locale) string,
+	onReply func(ctx context.Context, topicID string, agent store.Agent, replyTo string, msg store.Message),
+) {
+	e.hooks.mu.Lock()
+	e.hooks.prompts.friendDirectPrompt = onPrompt
+	e.hooks.turns.friendDirectReply = onReply
+	e.hooks.mu.Unlock()
+}
+
+func (e *Engine) notifyFriendDirectReply(ctx context.Context, topicID string, agent store.Agent, replyTo string, msg store.Message) {
+	e.hooks.mu.RLock()
+	fn := e.hooks.turns.friendDirectReply
 	e.hooks.mu.RUnlock()
 	if fn != nil {
 		go fn(ctx, topicID, agent, replyTo, msg)

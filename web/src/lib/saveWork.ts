@@ -1,6 +1,7 @@
 import { ApiError } from "./api/client.ts";
 import { downloadBlobFile } from "./desktopDownload.ts";
 import { relayClient } from "./relayClient.ts";
+import { responseToBlob } from "./relayLanStream.ts";
 import { tr } from "./i18n.ts";
 
 export function galleryZipName(name: string) {
@@ -18,9 +19,9 @@ export async function saveRelayWork(path: string, name: string, hostId?: string,
 }
 
 async function downloadRelayFile(path: string, name: string, hostId?: string) {
-  const response = await relayClient.request(path, { method: "GET" }, hostId);
+  const response = await relayClient.request(path, { method: "GET", stream: true }, hostId);
   if (!response.ok) throw new ApiError(response.status, await response.text() || "HTTP " + response.status);
-  await downloadBlobFile(new Blob([response.bytes.slice()]), name);
+  await downloadBlobFile(responseToBlob(response), name);
 }
 
 export function canSaveSource(src: string, origin: string) {

@@ -35,6 +35,7 @@ type Schedule struct {
 	TopicMode        ScheduleTopicMode `json:"topicMode"`
 	TopicID          string            `json:"topicId,omitempty"`
 	FreshSession     bool              `json:"freshSession"`
+	Silent           bool              `json:"silent"`
 	Enabled          bool              `json:"enabled"`
 	LastRunAt        *time.Time        `json:"lastRunAt,omitempty"`
 	LastStatus       string            `json:"lastStatus,omitempty"` // "" | "running" | "ok" | "error"
@@ -71,15 +72,16 @@ const (
 
 // EventMeta captures provenance and structured metadata for an external event message.
 type EventMeta struct {
-	SourceID   string    `json:"sourceId"`
-	SourceName string    `json:"sourceName,omitempty"`
-	EventType  string    `json:"eventType,omitempty"`
-	Title      string    `json:"title,omitempty"`
-	URL        string    `json:"url,omitempty"`
-	ExternalID string    `json:"externalId,omitempty"`
-	TopicKey   string    `json:"topicKey,omitempty"`
-	Mode       EventMode `json:"mode,omitempty"`
-	Local      bool      `json:"local,omitempty"`
+	SourceID     string    `json:"sourceId"`
+	SourceName   string    `json:"sourceName,omitempty"`
+	EventType    string    `json:"eventType,omitempty"`
+	Title        string    `json:"title,omitempty"`
+	URL          string    `json:"url,omitempty"`
+	ExternalID   string    `json:"externalId,omitempty"`
+	TopicKey     string    `json:"topicKey,omitempty"`
+	Mode         EventMode `json:"mode,omitempty"`
+	Local        bool      `json:"local,omitempty"`
+	ReplyTracked bool      `json:"replyTracked,omitempty"`
 }
 
 // IngressSource configures one authenticated external event source (/api/v1/ingest/{id}).
@@ -198,6 +200,10 @@ const (
 	GroupWakeAll     CatGroupWakePolicy = "all"
 	GroupWakeFriends CatGroupWakePolicy = "friends"
 	GroupWakeConfirm CatGroupWakePolicy = "confirm"
+
+	// CatGroupModeMulti marks an explicitly created (or demoted) multi-person cat group in CatGroup.DirectPeerID
+	// so it can never be mistaken for a legacy unnamed 1:1 direct friend room regardless of its name.
+	CatGroupModeMulti = "-"
 )
 
 // CatGroupCat describes one cat exposed by a member inside a cat group.
@@ -221,6 +227,7 @@ type CatGroup struct {
 	LastSyncedSeq int64              `json:"lastSyncedSeq"`
 	MyCatIDs      []string           `json:"myCatIds"`
 	WakePolicy    CatGroupWakePolicy `json:"wakePolicy"`
+	DirectPeerID  string             `json:"directPeerId,omitempty"`
 	CreatedAt     time.Time          `json:"createdAt"`
 	UpdatedAt     time.Time          `json:"updatedAt"`
 }

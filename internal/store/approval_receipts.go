@@ -30,10 +30,21 @@ func IsApprovalReceiptMessage(m Message) bool {
 	return false
 }
 
+// IsProactiveCompanionMessage reports whether m is an unsolicited proactive check-in
+// posted by the main cat (which may relay untrusted external materials before the user
+// ever confirms or responds).
+func IsProactiveCompanionMessage(m Message) bool {
+	if m.SenderType != SenderAgent {
+		return false
+	}
+	note := strings.ToLower(strings.TrimSpace(m.RoutingNote))
+	return note == "proactive" || strings.HasPrefix(note, "proactive:")
+}
+
 // IsTrustedLocalCollaborationMessage reports whether m can serve as local public
 // collaboration evidence for automatic evolution: complete, non-empty public
 // user/agent messages or settled approval/decision receipts, excluding DM,
-// incomplete, event, and scheduled trigger messages.
+// incomplete, event, scheduled trigger, and unsolicited proactive messages.
 func IsTrustedLocalCollaborationMessage(m Message) bool {
 	if m.ID == "" || m.EventMeta != nil || m.ScheduleMeta != nil || m.Status != StatusComplete {
 		return false
@@ -41,7 +52,7 @@ func IsTrustedLocalCollaborationMessage(m Message) bool {
 	if m.Channel != "" && m.Channel != ChannelPublic {
 		return false
 	}
-	if strings.TrimSpace(m.Content) == "" {
+	if strings.TrimSpace(m.Content) == "" || IsProactiveCompanionMessage(m) {
 		return false
 	}
 	switch m.SenderType {

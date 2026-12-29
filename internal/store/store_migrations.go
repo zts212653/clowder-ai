@@ -91,8 +91,12 @@ var columnMigrationStatements = []string{
 	// compat(ADR 014): topics.dm_count_used stopped being read/written in this release; DROP COLUMN in next release.
 	`ALTER TABLE messages DROP COLUMN decision_json`,
 	`ALTER TABLE cat_group_members ADD COLUMN avatar TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE cat_groups ADD COLUMN direct_peer_id TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE work_versions ADD COLUMN image_items_json TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE topics ADD COLUMN title_history TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE messages ADD COLUMN quote_json TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE queue_entries ADD COLUMN quote_json TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE schedules ADD COLUMN silent INTEGER NOT NULL DEFAULT 0`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -304,12 +308,21 @@ func (s *Store) migrateLegacyStatusesAndAgents(ctx context.Context) {
 	}
 }
 
+const settingSortableTimestampsMigrated = "schema_sortable_timestamps_migrated"
+
 // compat(sunset: 2027-03-01): drop legacy non-canonical timestamp normalization after pre-2.0.50 databases retire.
 // migrateSortableTimestamps idempotently normalizes legacy variable-width RFC3339Nano
 // timestamps (e.g. "2026-12-19T12:03:30.59Z" or "+08:00") into fixed 30-byte UTC
 // ("2006-01-02T15:04:05.000000000Z"). Fast pure-SQL updates handle standard UTC rows
 // in place, with a Go fallback for any non-UTC offset rows.
 func (s *Store) migrateSortableTimestamps(ctx context.Context) error {
+	val, err := s.GetSetting(ctx, settingSortableTimestampsMigrated)
+	if err != nil {
+		return err
+	}
+	if val == "1" {
+		return nil
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin sortable timestamp migration: %w", err)
@@ -324,6 +337,9 @@ func (s *Store) migrateSortableTimestamps(ctx context.Context) error {
 		}
 	}
 
+	if _, err := tx.ExecContext(ctx, upsertSettingSQL, settingSortableTimestampsMigrated, "1", formatSortableTimestamp(s.nowUTC())); err != nil {
+		return fmt.Errorf("mark sortable timestamp migration: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit sortable timestamp migration: %w", err)
 	}

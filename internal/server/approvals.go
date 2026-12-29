@@ -20,6 +20,7 @@ func (s *Server) registerBuiltinApprovalHandlers() {
 	}
 	s.engine.RegisterApprovalHandler(providerImport{s})
 	s.engine.RegisterApprovalHandler(friendSendHandler{s})
+	s.engine.RegisterApprovalHandler(friendWakeHandler{s})
 	s.engine.RegisterApprovalHandler(groupWakeHandler{s})
 	s.engine.RegisterApprovalHandler(groupSendHandler{s})
 	s.engine.RegisterApprovalHandler(&agentDeleteApprovalHandler{server: s})
@@ -34,6 +35,7 @@ func (s *Server) registerBuiltinApprovalHandlers() {
 	s.engine.RegisterApprovalHandler(&evolutionApplyHandler{server: s})
 	s.engine.SetApprovalCreatePolicy(s.decideEvolutionApprovalCreate)
 	s.engine.RegisterApprovalHandler(&feedbackDraftApprovalHandler{})
+	s.engine.RegisterApprovalHandler(&windowsElevateApprovalHandler{server: s})
 }
 
 // --- HTTP Handlers ---
@@ -125,8 +127,8 @@ func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if strings.TrimSpace(body.ActionType) == groupWakeAction {
-		writeErr(w, http.StatusForbidden, errors.New("群内 @ 唤醒审批卡由服务端接收管线自动生成，不允许外部提交"))
+	if act := strings.TrimSpace(body.ActionType); act == groupWakeAction || act == friendWakeAction {
+		writeErr(w, http.StatusForbidden, errors.New("外部 @ 唤醒审批卡由服务端接收管线自动生成，不允许外部提交"))
 		return
 	}
 	created, err := s.engine.CreateApproval(r.Context(), engine.CreateApprovalInput{
@@ -229,21 +231,32 @@ func (s *Server) guardApprovalResolve(w http.ResponseWriter, r *http.Request, id
 			return true
 		}
 		if payload, pErr := parseEvolutionPayload(approval.PayloadJSON); pErr == nil &&
-			payload.Delete && relay.IsRemoteTunnel(r.Context()) &&
+			payload.Delete && relay.IsRestrictedRemoteTunnel(r.Context()) &&
 			!strings.EqualFold(strings.TrimSpace(decision), "reject") {
 			writeErr(w, http.StatusForbidden, errors.New("永久删除活记忆仅限本机桌面端批准，手机远程端可查看详情或拒绝"))
 			return true
 		}
 		return false
 	case store.ActionFeedbackDraft:
-		if !isLoopbackRequest(r) {
+		if !isOwnerControlRequest(r) {
 			writeErr(w, http.StatusForbidden, errors.New("feedback endpoint is only available on localhost"))
 			return true
 		}
 		return s.rejectNonHumanRequest(w, r, "问题反馈确认仅限本机人类操作，Agent/CLI 不能自行批准")
-	case friendSendAction, groupWakeAction, groupSendAction:
+	case store.ActionWindowsElevate:
 		if isAgentOrCLIRequest(r) {
-			writeErr(w, http.StatusForbidden, errors.New("外发与群唤醒审批仅限本人确认，Agent/CLI 不能自行结算"))
+			writeErr(w, http.StatusForbidden, errors.New("Windows 管理员提权审批仅限人类操作，Agent/CLI 不能自行处理"))
+			return true
+		}
+		isReject := strings.EqualFold(strings.TrimSpace(decision), "reject")
+		if !isReject && (relay.IsRemoteTunnel(r.Context()) || !isLoopbackRequest(r)) {
+			writeErr(w, http.StatusForbidden, errors.New("Windows 管理员提权仅限本机桌面端批准（需确认系统 UAC），远程端可查看或拒绝"))
+			return true
+		}
+		return false
+	case friendSendAction, friendWakeAction, groupWakeAction, groupSendAction:
+		if isAgentOrCLIRequest(r) {
+			writeErr(w, http.StatusForbidden, errors.New("外发与唤醒审批仅限本人确认，Agent/CLI 不能自行结算"))
 			return true
 		}
 		return false

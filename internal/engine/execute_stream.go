@@ -360,24 +360,38 @@ func (tr *turnRunner) handleToolProgress(st *attemptStreamState, ev runtime.Even
 	if st.attempt > 0 && toolID != "" {
 		toolID = fmt.Sprintf("r%d-%s", st.attempt, toolID)
 	}
-	evMsgID, rev, preview, updated := tr.seg.updateToolProgress(toolID, ev.ToolOutput, ev.ToolOutputReplace)
+	evMsgID, rev, nextInput, preview, updated := tr.seg.updateToolProgress(toolID, ev.ToolInput, ev.ToolOutput, ev.ToolOutputReplace)
 	if updated {
+		if toolID != "" && nextInput != "" {
+			rec := st.toolUses[toolID]
+			if rec.name == "" {
+				rec.name = ev.ToolName
+			}
+			rec.input = nextInput
+			st.toolUses[toolID] = rec
+		}
 		tr.e.mu.Lock()
 		tr.slot.lastEventAt = now
 		if isSubagentToolName(ev.ToolName) {
 			if lastLine := lastNonEmptyLine(ev.ToolOutput); lastLine != "" {
 				tr.slot.lastActivity = "子代理 · " + truncateRunes(lastLine, 56)
 			}
+		} else if ev.ToolInput != "" && nextInput != "" {
+			tr.slot.lastActivity = "调用 " + summarizeToolActivity(ev.ToolName, nextInput)
 		}
 		tr.e.mu.Unlock()
-		st.progressEmitter.Emit(toolID, map[string]any{
+		payload := map[string]any{
 			"messageId": evMsgID,
 			"agentId":   tr.agent.ID,
 			"toolUseId": toolID,
 			"output":    preview,
 			"rev":       rev,
 			"timestamp": now.Format(time.RFC3339Nano),
-		}, now)
+		}
+		if nextInput != "" {
+			payload["input"] = nextInput
+		}
+		st.progressEmitter.Emit(toolID, payload, now)
 		return true
 	} else if last, ok := st.lastEmptyProgressEmit[toolID]; !ok || now.Sub(last) >= toolProgressEmptySSEThrottle {
 		st.lastEmptyProgressEmit[toolID] = now
@@ -435,6 +449,9 @@ func (tr *turnRunner) handleToolResult(st *attemptStreamState, ev runtime.Event)
 	if effectiveToolName == "" {
 		effectiveToolName = useRec.name
 	}
+	if ev.ToolInput != "" && useRec.input == "" {
+		useRec.input = ev.ToolInput
+	}
 	var toolImgs []store.ToolImage
 	if ev.ToolStatus != "error" {
 		toolImgs = tr.e.persistToolResultImages(tr.task.topicID, effectiveToolName, useRec.input, tr.cwd, ev.ToolImages)
@@ -451,6 +468,7 @@ func (tr *turnRunner) handleToolResult(st *attemptStreamState, ev runtime.Event)
 		ID:         toolID,
 		Type:       "tool_result",
 		ToolName:   effectiveToolName,
+		Input:      ev.ToolInput,
 		Output:     ev.ToolOutput,
 		Status:     ev.ToolStatus,
 		ExitCode:   ev.ToolExitCode,
@@ -504,7 +522,7 @@ func (tr *turnRunner) handleRetryEvent(st *attemptStreamState, ev runtime.Event)
 		tr.slot.lastEventAt = nowUTC
 		tr.slot.lastActivity = retryLabel
 		tr.e.mu.Unlock()
-		if evMsgID, rev, preview, updated := tr.seg.updateToolProgress(st.activeCLIRetryID, detail, true); updated {
+		if evMsgID, rev, _, preview, updated := tr.seg.updateToolProgress(st.activeCLIRetryID, "", detail, true); updated {
 			tr.e.broker.Publish(tr.task.topicID, SSEEvent{
 				Type: "tool_progress",
 				Data: map[string]any{
@@ -635,6 +653,7 @@ func (tr *turnRunner) publishLiveUsage(liveAttempt *store.Usage) {
 	if liveModel == "" {
 		liveModel = tr.requestedModel
 	}
+	liveModel = tr.e.canonicalizeModel(tr.agent.Adapter, liveModel)
 	liveRequested := strings.TrimSpace(tr.reroutedFromModel)
 	if liveRequested == "" {
 		liveRequested = tr.requestedModel

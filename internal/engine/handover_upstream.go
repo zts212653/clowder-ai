@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -28,7 +29,25 @@ func (e *Engine) AttachUpstreams(ctx context.Context, bridges []handoff.Upstream
 }
 
 func (e *Engine) attachBridge(ctx context.Context, slots []handoff.ActiveSlot, sock string, client *handoff.BridgeClient) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var subCtx context.Context
+	var subCancel context.CancelFunc
+	if client != nil {
+		subCtx, subCancel = context.WithCancel(ctx)
+	}
 	e.mu.Lock()
+	if e.handover.shuttingDown {
+		e.mu.Unlock()
+		if subCancel != nil {
+			subCancel()
+		}
+		if client != nil {
+			client.Close()
+		}
+		return
+	}
 	if e.remoteSlots == nil {
 		e.remoteSlots = map[slotKey][]*remoteSlot{}
 	}
@@ -37,6 +56,7 @@ func (e *Engine) attachBridge(ctx context.Context, slots []handoff.ActiveSlot, s
 		id:     e.handover.nextUpstreamID,
 		sock:   sock,
 		client: client,
+		cancel: subCancel,
 		slots:  map[slotKey]*remoteSlot{},
 	}
 	for _, sl := range slots {
@@ -67,12 +87,14 @@ func (e *Engine) attachBridge(ctx context.Context, slots []handoff.ActiveSlot, s
 		return
 	}
 
-	doneCh, err := client.SubscribeEvents(ctx, func(ev handoff.BridgeEvent) {
+	doneCh, err := client.SubscribeEvents(subCtx, func(ev handoff.BridgeEvent) {
 		e.handleBridgeEvent(up, ev)
 	})
 	if err != nil {
+		canceled := subCtx.Err() != nil
+		subCancel()
 		client.Close()
-		if ctx.Err() != nil {
+		if canceled {
 			e.detachUpstream(up)
 			return
 		}
@@ -83,7 +105,9 @@ func (e *Engine) attachBridge(ctx context.Context, slots []handoff.ActiveSlot, s
 	go func() {
 		defer client.Close()
 		<-doneCh
-		if ctx.Err() != nil {
+		canceled := subCtx.Err() != nil
+		subCancel()
+		if canceled {
 			e.detachUpstream(up)
 			return
 		}
@@ -92,6 +116,11 @@ func (e *Engine) attachBridge(ctx context.Context, slots []handoff.ActiveSlot, s
 }
 
 func (e *Engine) handleBridgeEvent(up *upstreamBridge, ev handoff.BridgeEvent) {
+	if !e.startTask() {
+		return
+	}
+	defer e.finishTask()
+
 	switch ev.Kind {
 	case "sse":
 		if ev.TopicID == "" || ev.EventType == "" {
@@ -135,6 +164,11 @@ func (e *Engine) handleBridgeEvent(up *upstreamBridge, ev handoff.BridgeEvent) {
 				onDrained(ev.TopicID, ev.AgentID, ev.MessageID)
 			}
 		}
+		// A bridged slot that finished upstream may be the last hop of an ingress
+		// chain; outside the draining branch nothing else re-evaluates the topic.
+		if removed && ev.TopicID != "" {
+			e.recordIngressReplies(ev.TopicID)
+		}
 	case "delegate":
 		if e.isDraining() {
 			if onDel := e.getOnDelegate(); onDel != nil {
@@ -145,7 +179,15 @@ func (e *Engine) handleBridgeEvent(up *upstreamBridge, ev handoff.BridgeEvent) {
 		if !e.markDelegateSeen(ev.ReplyMsgID) {
 			return
 		}
-		go e.handleDelegatedPostCompletion(ev.TopicID, ev.SpeakerID, ev.ReplyMsgID)
+		if !e.startTask() {
+			return
+		}
+		e.beginIngressDelegate(ev.TopicID)
+		go func() {
+			defer e.finishTask()
+			defer e.finishIngressDelegate(ev.TopicID)
+			e.handleDelegatedPostCompletion(ev.TopicID, ev.SpeakerID, ev.ReplyMsgID)
+		}()
 	}
 }
 
@@ -192,8 +234,13 @@ func (e *Engine) removeUpstreamSlot(up *upstreamBridge, key slotKey, msgID strin
 		target.closeDone()
 		if msgID != "" && !e.isStopping() {
 			msg, err := e.store.GetMessage(context.Background(), msgID)
-			if err == nil && msg.Status == store.StatusInterrupted && msg.Channel != store.ChannelDM {
-				e.settleWorkingTopicIfIdle(key.topicID)
+			if err == nil {
+				if msg.Status == store.StatusComplete {
+					// Idempotent fallback when draining an older predecessor that predates deferred approvals.
+					e.publishDeferredApprovalsForTurn(context.Background(), key.topicID, key.agentID, msg.ID, []string{msg.ID})
+				} else if msg.Status == store.StatusInterrupted && msg.Channel != store.ChannelDM {
+					e.settleWorkingTopicIfIdle(key.topicID)
+				}
 			}
 		}
 		e.scheduleDrainTopic(key.topicID)
@@ -236,11 +283,25 @@ func (e *Engine) handleDelegatedPostCompletion(topicID, speakerID, replyMsgID st
 		e.maybeNotifySpawnReturnOnError(ctx, topicID, speaker.ID, reply, reply.ErrorText)
 		return
 	}
+	if reply.SenderType != store.SenderAgent {
+		note := i18n.Pick(e.resolvedLocale(ctx), "插话发生在回合收尾，自动续跑回复", "Steer arrived at turn end; continuing in a new turn")
+		_ = e.dispatch(dispatchRequest{
+			topicID:       topicID,
+			targets:       []string{speaker.ID},
+			mode:          ModeExecute,
+			trigger:       reply,
+			critique:      hasTag(reply.Content, "critique"),
+			routingNote:   note,
+			prioritizeIDs: map[string]bool{speaker.ID: true},
+		})
+		return
+	}
+	suppressReturn := e.publishDeferredApprovalsForTurn(ctx, topicID, speaker.ID, reply.ID, []string{reply.ID}) > 0
 	allAgents, err := e.listResolvedAgents(ctx)
 	if err != nil {
 		return
 	}
-	e.handlePostCompletion(topicID, speaker, reply, allAgents)
+	e.handlePostCompletionWithReturn(topicID, speaker, reply, allAgents, "", suppressReturn)
 }
 
 func (e *Engine) detachUpstream(up *upstreamBridge) {
@@ -248,6 +309,11 @@ func (e *Engine) detachUpstream(up *upstreamBridge) {
 }
 
 func (e *Engine) finishUpstreamDrain(up *upstreamBridge) {
+	if !e.startTask() {
+		e.detachUpstream(up)
+		return
+	}
+	defer e.finishTask()
 	abandonedSlots, abandonedTopics := e.clearUpstream(up)
 	if len(abandonedSlots) == 0 {
 		return
@@ -269,6 +335,13 @@ func (e *Engine) finishUpstreamDrain(up *upstreamBridge) {
 			continue
 		}
 		e.settleWorkingTopicIfIdle(topicID)
+	}
+	// Every abandoned topic just changed shape (interrupted slots or a settled idle):
+	// re-evaluate ingress roots so external subscribers observe the terminal error or
+	// completion. While draining this only advances progress cursors; the terminal
+	// cursor is recorded by RecoverIngressReplies once the handover finishes.
+	for _, topicID := range abandonedTopics {
+		e.recordIngressReplies(topicID)
 	}
 }
 
@@ -315,8 +388,13 @@ func (e *Engine) clearUpstream(up *upstreamBridge) (abandonedSlots []store.Inter
 		}
 	}
 	e.handover.upstreams = nextUpstreams
+	cancel := up.cancel
+	up.cancel = nil
 	e.mu.Unlock()
 
+	if cancel != nil {
+		cancel()
+	}
 	for _, rs := range toClose {
 		rs.closeDone()
 	}
@@ -421,6 +499,7 @@ func (e *Engine) applyBridgedSSEEvent(topicID, eventType string, raw json.RawMes
 		var ev struct {
 			MessageID string `json:"messageId"`
 			ToolUseID string `json:"toolUseId"`
+			Input     string `json:"input"`
 			Output    string `json:"output"`
 			Rev       int64  `json:"rev"`
 		}
@@ -428,7 +507,7 @@ func (e *Engine) applyBridgedSSEEvent(topicID, eventType string, raw json.RawMes
 			return
 		}
 		if sb := e.getStreamBuffer(ev.MessageID); sb != nil {
-			sb.applyRemoteToolProgress(ev.ToolUseID, ev.Output, ev.Rev)
+			sb.applyRemoteToolProgress(ev.ToolUseID, ev.Input, ev.Output, ev.Rev)
 		}
 	case "message_usage_updated":
 		var ev struct {
@@ -467,8 +546,8 @@ func (e *Engine) hasRemoteSlot(topicID, agentID string) bool {
 	return false
 }
 
-func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, splitSegment, publicOnly bool, attachments ...runtime.Attachment) (bool, error) {
-	key := slotKey{topicID: topicID, agentID: agentID}
+func (e *Engine) steerRemote(req steerRequest) (bool, error) {
+	key := slotKey{topicID: req.topicID, agentID: req.agentID}
 	e.mu.Lock()
 	list := e.remoteSlots[key]
 	clients := make([]*handoff.BridgeClient, 0, len(list))
@@ -477,7 +556,7 @@ func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, s
 		if rs == nil {
 			continue
 		}
-		if publicOnly && normalizeChannel(rs.channel) != store.ChannelPublic {
+		if req.publicOnly && normalizeChannel(rs.channel) != store.ChannelPublic {
 			notPublic = true
 			continue
 		}
@@ -488,14 +567,14 @@ func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, s
 	}
 	e.mu.Unlock()
 	if len(clients) == 0 {
-		if publicOnly && notPublic && !hasPublic {
+		if req.publicOnly && notPublic && !hasPublic {
 			return false, errSteerNotPublicTurn
 		}
 		return false, runtime.ErrSteerClosed
 	}
 
-	reqAtts := make([]handoff.SteerAttachment, 0, len(attachments))
-	for _, a := range attachments {
+	reqAtts := make([]handoff.SteerAttachment, 0, len(req.attachments))
+	for _, a := range req.attachments {
 		reqAtts = append(reqAtts, handoff.SteerAttachment{
 			Name:     a.Name,
 			MimeType: a.MimeType,
@@ -511,12 +590,12 @@ func (e *Engine) trySteerRemote(topicID, agentID, steerText, seenMsgID string, s
 	for _, bc := range clients {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		resp, err := bc.Steer(ctx, handoff.SteerRequest{
-			TopicID:      topicID,
-			AgentID:      agentID,
-			Text:         steerText,
-			SeenMsgID:    seenMsgID,
-			SplitSegment: splitSegment,
-			PublicOnly:   publicOnly,
+			TopicID:      req.topicID,
+			AgentID:      req.agentID,
+			Text:         req.text,
+			SeenMsgID:    req.seenMsgID,
+			SplitSegment: req.splitSegment,
+			PublicOnly:   req.publicOnly,
 			Attachments:  reqAtts,
 		})
 		cancel()

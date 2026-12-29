@@ -81,3 +81,29 @@ export function dotsPainter(children: ArrayLike<Element>): Painter {
     });
   };
 }
+
+const PAW_FRAMES = [
+  [[1, 0.5, 0.32], [-11, -3, 0], 1, 0.9],
+  [[0.64, 1, 0.46], [-4, -12, -2], 0.96, 0.97],
+  [[0.34, 0.64, 1], [0, -4, -11], 0.97, 0.95],
+  [[0.32, 0.38, 0.62], [0, 0, -4], 0.99, 0.92],
+  [[0.34, 0.34, 0.34], [0, 0, 0], 1, 0.9],
+  [[0.56, 0.34, 0.32], [-3, 0, 0], 1, 0.9],
+] as const;
+
+export function pawPainter(children: ArrayLike<Element>): Painter {
+  const list = Array.from(children) as HTMLElement[];
+  const pad = list.find((child) => child.tagName?.toUpperCase() === "SVG");
+  const toes = list.filter((child) => child.tagName?.toUpperCase() === "SPAN");
+  return (step, active) => {
+    const [opacities, lifts, padScale, padOpacity] = PAW_FRAMES[step % 6];
+    if (pad) {
+      pad.style.opacity = active ? String(padOpacity) : "";
+      pad.style.transform = active && padScale !== 1 ? `scale(${padScale})` : "";
+    }
+    toes.slice(0, 3).forEach((toe, index) => {
+      toe.style.opacity = active ? String(opacities[index]) : "";
+      toe.style.transform = active && lifts[index] ? `translateY(${lifts[index]}%)` : "";
+    });
+  };
+}

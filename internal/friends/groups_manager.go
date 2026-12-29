@@ -76,7 +76,6 @@ type GroupManager struct {
 	store          *store.Store
 	relayMgr       *relay.Manager
 	attachmentsDir string
-	httpClient     *http.Client
 
 	lifeMu sync.Mutex
 	bg     bgGroup
@@ -95,6 +94,7 @@ type GroupManager struct {
 	onUpdatedFn         func(GroupSnapshotView)
 	onWorkingFn         func(groupID string, working []WorkingPayload)
 	onActivatedFn       func()
+	lanMgr              *Manager
 	workingTTL          time.Duration
 	workingByGroup      map[string]map[string]workingEntry // groupID -> "deviceId|catKey" -> entry
 	workingTimers       map[string]*time.Timer             // groupID -> next expiry sweep timer
@@ -121,7 +121,6 @@ func NewGroupManager(st *store.Store, relayMgr *relay.Manager, attachmentsDir st
 		attachmentsDir:  attDir,
 		dataDir:         dataDir,
 		visualsDir:      visualsDir,
-		httpClient:      &http.Client{Timeout: httpRequestTimeout},
 		workingTTL:      defaultWorkingTTL,
 		workingByGroup:  make(map[string]map[string]workingEntry),
 		workingTimers:   make(map[string]*time.Timer),
@@ -134,6 +133,17 @@ func (m *GroupManager) SetFriendSignPubProvider(fn FriendSignPubProvider) {
 	m.mu.Lock()
 	m.friendSignPubFn = fn
 	m.mu.Unlock()
+}
+
+// AttachLANManager binds the local friends.Manager so 1v1 friend conversations and same-LAN
+// groups can stream files of arbitrary size directly over LAN without hitting public relay limits.
+func (m *GroupManager) AttachLANManager(fm *Manager) {
+	m.mu.Lock()
+	m.lanMgr = fm
+	m.mu.Unlock()
+	if fm != nil {
+		fm.SetGroupLANFileHandler(m.receiveLANGroupFile)
+	}
 }
 
 // SetFriendExposedCatsProvider registers the per-friend exposed-cat privacy policy lookup used
@@ -329,21 +339,21 @@ func (m *GroupManager) doHubJSON(ctx context.Context, hubURL, method, reqPath st
 		return err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxHubResponseBytes+1))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := strings.TrimSpace(string(raw))
-		if msg == "" {
-			msg = resp.Status
-		}
-		return fmt.Errorf("群服错误 (%d): %s", resp.StatusCode, msg)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHubResponseBytes+1))
+	if err != nil {
+		return fmt.Errorf("读取群服响应失败（%s %s）：%w", method, reqPath, err)
 	}
-	if len(raw) > maxHubResponseBytes {
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && len(raw) > maxHubResponseBytes {
+		if ierr := relay.CheckRelayInterception(method, reqPath, resp, raw); ierr != nil {
+			return ierr
+		}
 		return errHubResponseTooLarge
 	}
-	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
-		if err := json.Unmarshal(raw, out); err != nil {
-			return err
+	if err := relay.DecodeRelayJSONResponse(method, reqPath, resp, raw, out); err != nil {
+		if resp.StatusCode == http.StatusConflict && !errors.Is(err, relay.ErrRelayInvalidResponse) && strings.Contains(err.Error(), relay.ErrRoomMembersChanged.Error()) {
+			return fmt.Errorf("%w: %s", relay.ErrRoomMembersChanged, strings.TrimSpace(string(raw)))
 		}
+		return err
 	}
 	return nil
 }
@@ -387,19 +397,22 @@ func (m *GroupManager) ResolvedMembers(ctx context.Context, g store.CatGroup) []
 func (m *GroupManager) Snapshot(ctx context.Context) GroupSnapshotView {
 	hubAvail := m.HasHub()
 	pubDisabled := m.PublicRelayDisabled()
+	preferDirect := m.PreferDirectFriendTopic()
 	groups, err := m.store.ListCatGroups(ctx)
 	if err != nil {
 		return GroupSnapshotView{
-			MyDeviceID:          m.myDeviceID(),
-			HubAvailable:        hubAvail,
-			PublicRelayDisabled: pubDisabled,
-			Groups:              []GroupView{},
+			MyDeviceID:              m.myDeviceID(),
+			HubAvailable:            hubAvail,
+			PublicRelayDisabled:     pubDisabled,
+			PreferDirectFriendTopic: preferDirect,
+			Groups:                  []GroupView{},
 		}
 	}
 	myID := m.myDeviceID()
 	views := make([]GroupView, 0, len(groups))
 	for _, g := range groups {
 		members := m.resolvedMembers(ctx, g)
+		isDirect := m.IsDirectChatWithMembers(g, members)
 		views = append(views, GroupView{
 			ID:            g.ID,
 			TopicID:       g.TopicID,
@@ -408,7 +421,8 @@ func (m *GroupManager) Snapshot(ctx context.Context) GroupSnapshotView {
 			Epoch:         g.Epoch,
 			LastSyncedSeq: g.LastSyncedSeq,
 			MyCatIDs:      g.MyCatIDs,
-			WakePolicy:    g.WakePolicy,
+			WakePolicy:    store.EffectiveGroupWakePolicy(g, isDirect),
+			IsDirect:      isDirect,
 			Members:       members,
 			Working:       m.activeWorking(g.ID),
 			CreatedAt:     g.CreatedAt.UTC().Format(time.RFC3339),
@@ -416,10 +430,11 @@ func (m *GroupManager) Snapshot(ctx context.Context) GroupSnapshotView {
 		})
 	}
 	return GroupSnapshotView{
-		MyDeviceID:          myID,
-		HubAvailable:        hubAvail,
-		PublicRelayDisabled: pubDisabled,
-		Groups:              views,
+		MyDeviceID:              myID,
+		HubAvailable:            hubAvail,
+		PublicRelayDisabled:     pubDisabled,
+		PreferDirectFriendTopic: preferDirect,
+		Groups:                  views,
 	}
 }
 
@@ -455,6 +470,16 @@ func cleanGroupName(raw string) string {
 // CreateGroup creates an ownerless room on the hub, binds a local topic, invites initial friends,
 // and broadcasts the initial group name & member profile.
 func (m *GroupManager) CreateGroup(ctx context.Context, name string, myCatIDs []string, targets []InviteTarget, hubURL string) (GroupView, error) {
+	return m.createRoom(ctx, name, myCatIDs, targets, hubURL, false)
+}
+
+// CreateDirectChat creates a 1:1 direct friend conversation backed by an E2EE room on the hub.
+// Unlike multi-person groups, it does not post a noisy group-creation banner and blocks 3rd-party invites.
+func (m *GroupManager) CreateDirectChat(ctx context.Context, name string, myCatIDs []string, target InviteTarget, hubURL string) (GroupView, error) {
+	return m.createRoom(ctx, name, myCatIDs, []InviteTarget{target}, hubURL, true)
+}
+
+func (m *GroupManager) createRoom(ctx context.Context, name string, myCatIDs []string, targets []InviteTarget, hubURL string, isDirect bool) (GroupView, error) {
 	name = cleanGroupName(name)
 	hub, err := m.validateHubURL(hubURL)
 	if err != nil {
@@ -491,15 +516,20 @@ func (m *GroupManager) CreateGroup(ctx context.Context, name string, myCatIDs []
 		topicID = tp.ID
 	}
 
+	directPeerID := store.CatGroupModeMulti
+	if isDirect && len(targets) > 0 {
+		directPeerID = strings.TrimSpace(targets[0].DeviceID)
+	}
 	g, err := m.store.UpsertCatGroup(ctx, store.CatGroup{
-		ID:         created.RoomID,
-		TopicID:    topicID,
-		HubURL:     hub,
-		Name:       name,
-		RoomKeyB64: roomKey,
-		Epoch:      created.Epoch,
-		MyCatIDs:   myCatIDs,
-		WakePolicy: store.GroupWakeConfirm,
+		ID:           created.RoomID,
+		TopicID:      topicID,
+		HubURL:       hub,
+		Name:         name,
+		RoomKeyB64:   roomKey,
+		Epoch:        created.Epoch,
+		MyCatIDs:     myCatIDs,
+		WakePolicy:   store.GroupWakeConfirm,
+		DirectPeerID: directPeerID,
 	})
 	if err != nil {
 		return GroupView{}, err
@@ -526,7 +556,7 @@ func (m *GroupManager) CreateGroup(ctx context.Context, name string, myCatIDs []
 		if tid == "" || tid == myID {
 			continue
 		}
-		if err := m.InviteMember(ctx, g.ID, t); err != nil {
+		if _, _, err := m.addGroupMember(ctx, g.ID, t, myName); err != nil {
 			if firstInviteErr == nil {
 				firstInviteErr = err
 			}
@@ -540,18 +570,29 @@ func (m *GroupManager) CreateGroup(ctx context.Context, name string, myCatIDs []
 	// abandoning a partially-formed multi-person group where an earlier peer already joined.
 	if firstInviteErr != nil && invitedCount == 0 {
 		m.rollbackCreatedGroup(ctx, g)
-		return GroupView{}, fmt.Errorf("邀请好友入群失败: %w", firstInviteErr)
+		return GroupView{}, fmt.Errorf("邀请好友失败: %w", firstInviteErr)
 	}
-	// Send initial profile/system announcement so all invitees know group name, creator avatar & cats.
-	_, _ = m.sendWireMessage(ctx, g, WireMessage{
-		Version:      1,
-		Kind:         "system",
-		SenderName:   myName,
-		SenderAvatar: myAvatar,
-		GroupName:    name,
-		SenderCats:   m.filterMyCats(ctx, myCatIDs),
-		Text:         fmt.Sprintf("%s 创建了猫猫群「%s」（无群主平等群，全员退群自动解散）", myName, name),
-	})
+	if isDirect {
+		// Silently publish profile & exposed cats without a noisy "created a cat group" banner.
+		_, _ = m.sendWireMessage(ctx, g, WireMessage{
+			Version:      1,
+			Kind:         "profile",
+			SenderName:   myName,
+			SenderAvatar: myAvatar,
+			SenderCats:   m.filterMyCats(ctx, myCatIDs),
+		})
+	} else {
+		// Send initial profile/system announcement so all invitees know group name, creator avatar & cats.
+		_, _ = m.sendWireMessage(ctx, g, WireMessage{
+			Version:      1,
+			Kind:         "system",
+			SenderName:   myName,
+			SenderAvatar: myAvatar,
+			GroupName:    name,
+			SenderCats:   m.filterMyCats(ctx, myCatIDs),
+			Text:         fmt.Sprintf("%s 创建了猫猫群「%s」（无群主平等群，全员退群自动解散）", myName, name),
+		})
+	}
 
 	m.reconcileRelayWatch(ctx)
 	m.notifyUpdated(ctx)
@@ -561,13 +602,21 @@ func (m *GroupManager) CreateGroup(ctx context.Context, name string, myCatIDs []
 			return v, nil
 		}
 	}
-	return GroupView{ID: g.ID, TopicID: g.TopicID, Name: g.Name, FailedInviteDeviceIDs: failedInviteIDs}, nil
+	return GroupView{ID: g.ID, TopicID: g.TopicID, Name: g.Name, IsDirect: isDirect, FailedInviteDeviceIDs: failedInviteIDs}, nil
 }
 
 // InviteMember invites a friend into an existing group equally (no owner role required).
+// Direct 1:1 friend chats reject third-party invites to preserve private conversation boundaries.
 func (m *GroupManager) InviteMember(ctx context.Context, groupID string, target InviteTarget) error {
 	if strings.TrimSpace(target.DeviceID) == "" || strings.TrimSpace(target.SignPub) == "" {
 		return errors.New("缺少好友设备公钥信息")
+	}
+	existing, err := m.store.GetCatGroup(ctx, groupID)
+	if err != nil {
+		return err
+	}
+	if m.IsDirectChat(ctx, existing) {
+		return ErrDirectChatNoInvite
 	}
 	myName, myAvatar, _ := m.localProfile(ctx)
 	g, added, err := m.addGroupMember(ctx, groupID, target, myName)
@@ -590,6 +639,9 @@ func (m *GroupManager) InviteMember(ctx context.Context, groupID string, target 
 }
 
 func (m *GroupManager) addGroupMember(ctx context.Context, groupID string, target InviteTarget, myName string) (store.CatGroup, bool, error) {
+	if strings.TrimSpace(target.DeviceID) == "" || strings.TrimSpace(target.SignPub) == "" {
+		return store.CatGroup{}, false, errors.New("缺少好友设备公钥信息")
+	}
 	// Read hints under the same lock as the join. Otherwise sync can ACK and
 	// prune newer profiles before the invitee is on the relay's recipient list.
 	m.syncMu.Lock()
@@ -610,12 +662,17 @@ func (m *GroupManager) addGroupMember(ctx context.Context, groupID string, targe
 			Cats:        mem.Cats,
 		})
 	}
+	roomKind := "group"
+	if pid := strings.TrimSpace(g.DirectPeerID); pid != "" && pid != store.CatGroupModeMulti {
+		roomKind = "direct"
+	}
 	inviteBytes, err := json.Marshal(InvitePayload{
 		RoomID:      g.ID,
 		HubURL:      g.HubURL,
 		Name:        g.Name,
 		RoomKeyB64:  g.RoomKeyB64,
 		Epoch:       g.Epoch,
+		RoomKind:    roomKind,
 		InviterName: myName,
 		Members:     hints,
 	})
@@ -662,115 +719,4 @@ func (m *GroupManager) rollbackCreatedGroup(ctx context.Context, g store.CatGrou
 	}
 	m.reconcileRelayWatch(cleanupCtx)
 	m.notifyUpdated(cleanupCtx)
-}
-
-// UpdateGroupSettings updates group name, local exposed cats in this group, or local wake policy.
-func (m *GroupManager) UpdateGroupSettings(ctx context.Context, groupID string, name *string, myCatIDs *[]string, wakePolicy *store.CatGroupWakePolicy) (GroupView, error) {
-	g, err := m.store.GetCatGroup(ctx, groupID)
-	if err != nil {
-		return GroupView{}, err
-	}
-	myName, myAvatar, _ := m.localProfile(ctx)
-	renamed := false
-	catsChanged := false
-	if name != nil {
-		nextName := cleanGroupName(*name)
-		if nextName != g.Name {
-			g.Name = nextName
-			renamed = true
-		}
-	}
-	if myCatIDs != nil {
-		g.MyCatIDs = append([]string(nil), (*myCatIDs)...)
-		catsChanged = true
-	}
-	if wakePolicy != nil {
-		g.WakePolicy = *wakePolicy
-	}
-	updated, err := m.store.UpsertCatGroup(ctx, g)
-	if err != nil {
-		return GroupView{}, err
-	}
-	myCats := m.filterMyCats(ctx, updated.MyCatIDs)
-	_ = m.store.UpsertCatGroupMember(ctx, store.CatGroupMember{
-		GroupID:       updated.ID,
-		DeviceID:      m.myDeviceID(),
-		DisplayName:   myName,
-		Avatar:        myAvatar,
-		ReplaceAvatar: true,
-		Cats:          myCats,
-		ReplaceCats:   true,
-		Online:        true,
-	})
-	if renamed {
-		m.mu.RLock()
-		renameFn := m.renameTopicFn
-		m.mu.RUnlock()
-		if renameFn != nil && updated.TopicID != "" {
-			_ = renameFn(ctx, updated.TopicID, updated.Name)
-		}
-		_, _ = m.sendWireMessage(ctx, updated, WireMessage{
-			Version:      1,
-			Kind:         "rename",
-			SenderName:   myName,
-			SenderAvatar: myAvatar,
-			GroupName:    updated.Name,
-			SenderCats:   myCats,
-			Text:         fmt.Sprintf("%s 将群名修改为「%s」", myName, updated.Name),
-		})
-	}
-	if catsChanged {
-		_, _ = m.sendWireMessage(ctx, updated, WireMessage{
-			Version:      1,
-			Kind:         "profile",
-			SenderName:   myName,
-			SenderAvatar: myAvatar,
-			SenderCats:   myCats,
-		})
-	}
-	m.notifyUpdated(ctx)
-	for _, v := range m.Snapshot(ctx).Groups {
-		if v.ID == updated.ID {
-			return v, nil
-		}
-	}
-	return GroupView{ID: updated.ID, Name: updated.Name}, nil
-}
-
-// LeaveGroup removes this device from the hub room and cleans up local metadata/topic.
-func (m *GroupManager) LeaveGroup(ctx context.Context, groupID string) (dissolved bool, err error) {
-	g, err := m.store.GetCatGroup(ctx, groupID)
-	if err != nil {
-		return false, err
-	}
-	myName, _, _ := m.localProfile(ctx)
-	_, _ = m.sendWireMessage(ctx, g, WireMessage{
-		Version:    1,
-		Kind:       "system",
-		SenderName: myName,
-		Text:       fmt.Sprintf("%s 退出了群聊", myName),
-	})
-	var res struct {
-		Dissolved bool `json:"dissolved"`
-	}
-	_ = m.doHubJSON(ctx, g.HubURL, http.MethodDelete, "/relay/rooms/"+url.PathEscape(g.ID)+"/members/me", nil, &res)
-
-	topicID := g.TopicID
-	m.clearWorkingGroup(g.ID)
-	// Drain any sync that read the pre-leave roster before deleting local state.
-	m.syncMu.Lock()
-	err = m.store.DeleteCatGroup(ctx, g.ID)
-	m.syncMu.Unlock()
-	if err != nil {
-		return res.Dissolved, err
-	}
-	m.mu.RLock()
-	delTopic := m.deleteTopicFn
-	m.mu.RUnlock()
-	if delTopic != nil && topicID != "" {
-		_ = delTopic(ctx, topicID)
-	}
-	m.reconcileRelayWatch(ctx)
-	m.notifyUpdated(ctx)
-	return res.Dissolved, nil
 }

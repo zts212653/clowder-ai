@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
 import test from "node:test";
 import { STATUS_META } from "../src/lib/api.ts";
-import { createWorkingTicker, dotsPainter, progressPainter } from "../src/lib/workingTicker.ts";
+import { createWorkingTicker, dotsPainter, pawPainter, progressPainter } from "../src/lib/workingTicker.ts";
 
 test("STATUS_META uses theme CSS variables so working accent follows minimal and catcafe styles", () => {
   assert.equal(STATUS_META.working.color, "var(--blue)");
@@ -45,20 +45,31 @@ test("mixed indicators share phase and release inline styles on pause and comple
   const fill = element("DIV");
   const hint = element("SPAN");
   const dots = [element(), element(), element()];
+  const pad = element("svg");
+  const toes = [element("SPAN"), element("SPAN"), element("SPAN")];
   const stopDots = subscribe(dots[0], dotsPainter([...dots, hint]));
+  const stopPaw = subscribe(pad, pawPainter([pad, ...toes, fill]));
   tick();
   const knownProgress = subscribe(fill, progressPainter(fill));
   assert.equal(timers.size, 1);
   const initial = fill.style.transform;
   assert.equal(dots[0].style.opacity, "1");
+  assert.equal(pad.style.transform, "scale(0.96)");
+  assert.equal(pad.style.opacity, "0.97");
+  assert.equal(toes[1].style.transform, "translateY(-12%)");
+  assert.equal(toes[1].style.opacity, "1");
   tick();
   assert.equal(dots[1].style.opacity, "1");
   assert.equal(hint.style.opacity, "");
   assert.notEqual(fill.style.transform, initial);
+  assert.equal(toes[2].style.opacity, "1");
   function reset() {
     assert.equal(fill.style.transform, "");
     assert.equal(fill.style.marginInline, "");
     assert.ok(dots.every((dot) => dot.style.opacity === ""));
+    assert.equal(pad.style.opacity, "");
+    assert.equal(pad.style.transform, "");
+    assert.ok(toes.every((toe) => toe.style.opacity === "" && toe.style.transform === ""));
   }
   doc.hidden = true;
   doc.dispatchEvent(new Event("visibilitychange"));
@@ -66,6 +77,8 @@ test("mixed indicators share phase and release inline styles on pause and comple
   doc.hidden = false;
   doc.dispatchEvent(new Event("visibilitychange"));
   assert.equal(fill.style.marginInline, "0");
+  assert.equal(toes[0].style.opacity, "1");
+  assert.equal(pad.style.transform, "");
   motion.matches = true;
   motion.dispatchEvent(new Event("change"));
   reset();
@@ -74,6 +87,7 @@ test("mixed indicators share phase and release inline styles on pause and comple
   tick();
   assert.equal(fill.style.transform, initial);
   knownProgress();
+  stopPaw();
   stopDots();
   tick();
   reset();

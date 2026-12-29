@@ -29,9 +29,8 @@
   gap: 8px;
 }
 
-.fp-search:focus-within {
-  border-bottom-color: var(--blue);
-  box-shadow: inset 0 -1px 0 var(--blue);
+.fp-search:focus-within .fp-ico-muted {
+  color: var(--blue);
 }
 
 .fp-search input {
@@ -42,6 +41,7 @@
   background: transparent;
   font-size: 0.92857rem;
   color: var(--ink-strong);
+  caret-color: var(--blue);
 }
 
 .fp-search input::placeholder {

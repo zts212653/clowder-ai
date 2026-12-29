@@ -90,6 +90,58 @@ func TestUsageEndpoints(t *testing.T) {
 	}
 }
 
+func TestUsageEndpointsResolveHarnessCanonicalModel(t *testing.T) {
+	t.Parallel()
+	srv, st, _, _ := newTestServer(t)
+	srv.harnessState.mu.Lock()
+	srv.harnessState.cache = []runtime.DetectedHarness{{
+		ID: "profile-cli",
+		ModelOptions: []runtime.ModelOption{{
+			ID: "a1b2c3d4e5f6", Label: "Profile A", ResolvedModel: "vendor-model-alpha",
+		}},
+	}}
+	srv.harnessState.mu.Unlock()
+	h := srv.Handler()
+	ctx := context.Background()
+
+	ag, err := st.CreateAgent(ctx, store.Agent{
+		Name: "p1", DisplayName: "ProfileCLI", Adapter: "profile-cli", Model: "a1b2c3d4e5f6", Available: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic, err := st.CreateTopic(ctx, store.Topic{Title: "归并接口测试", PreferredAgentIDs: []string{ag.ID}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{"a1b2c3d4e5f6", "vendor/a1b2c3d4e5f6", "vendor-model-alpha"} {
+		if _, err := st.CreateMessage(ctx, store.Message{
+			TopicID: topic.ID, SenderType: store.SenderAgent, SenderName: ag.DisplayName,
+			AgentID: ag.ID, Content: "done", Status: store.StatusComplete,
+			Usage: &store.Usage{InputTokens: 1000, OutputTokens: 200, Model: m, Adapter: "profile-cli"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var sum usage.SummaryResponse
+	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/usage/summary?period=7d", nil), http.StatusOK, &sum)
+	if len(sum.ByModel) != 1 || sum.ByModel[0].Model != "vendor-model-alpha" || sum.ByModel[0].Totals.Calls != 3 {
+		t.Fatalf("expected merged canonical model in summary, got %+v", sum.ByModel)
+	}
+
+	var led usage.LedgerResponse
+	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/usage/requests?period=7d&model=vendor-model-alpha", nil), http.StatusOK, &led)
+	if led.TotalRows != 3 || len(led.Models) != 1 || led.Models[0].ID != "vendor-model-alpha" {
+		t.Fatalf("expected merged ledger filter/facets, got total=%d models=%+v", led.TotalRows, led.Models)
+	}
+
+	recCSV := doReq(t, h, http.MethodGet, "/api/v1/usage/requests.csv?period=7d", nil)
+	if recCSV.Code != http.StatusOK || strings.Contains(recCSV.Body.String(), "a1b2c3d4e5f6") || !strings.Contains(recCSV.Body.String(), "vendor-model-alpha") {
+		t.Fatalf("csv should export canonical model: status=%d body=%s", recCSV.Code, recCSV.Body.String())
+	}
+}
+
 func TestUsageRequestsCSVFormulaInjectionAndHeaders(t *testing.T) {
 	t.Parallel()
 	srv, st, _, _ := newTestServer(t)

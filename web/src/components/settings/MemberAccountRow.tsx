@@ -2,6 +2,7 @@ import { Check, ChevronDown, ChevronRight, LogIn, Plus, RefreshCw } from "lucide
 import type { AccountsSnapshot, Agent, DetectedHarness } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import type { HarnessLoginRequest } from "../../ui/HarnessLoginModal";
+import { memberAccountOptions } from "../accounts/accountUtils";
 import type { MemberPopover } from "./useMembersDraft";
 
 export interface MemberAccountRowProps {
@@ -31,9 +32,8 @@ function buildMemberAccountDisplay(
   accountsSnap: AccountsSnapshot | null,
   L: (zh: string, en: string) => string,
 ) {
-  const adapterCap = (accountsSnap?.adapters ?? []).find((a) => a.id === draft.adapter);
-  const isBYOK = Boolean(adapterCap?.acceptsApiProviders);
-  const adapterAccounts = (accountsSnap?.accounts ?? []).filter((a) => a.adapter === draft.adapter);
+  const trimmedAccId = (draft.accountId ?? "").trim();
+  const { adapterAccounts, isBYOK, canManage } = memberAccountOptions(accountsSnap, draft.adapter, trimmedAccId);
   const unavailable = accountsSnap?.providerTargets?.find((t) => t.id === draft.adapter)?.unavailable;
   const providerKeyOptions: ProviderKeyOption[] =
     isBYOK && !unavailable
@@ -55,7 +55,6 @@ function buildMemberAccountDisplay(
   const syncedProviderCount =
     isBYOK && !unavailable ? (accountsSnap?.providers ?? []).filter((p) => p.targets?.[draft.adapter]).length : 0;
 
-  const trimmedAccId = (draft.accountId ?? "").trim();
   const boundAcc = trimmedAccId ? adapterAccounts.find((a) => a.id === trimmedAccId) ?? null : null;
   const boundProvKey = trimmedAccId ? providerKeyOptions.find((k) => k.id === trimmedAccId) ?? null : null;
   const activeHostAcc = adapterAccounts.find((a) => a.active) ?? null;
@@ -84,7 +83,7 @@ function buildMemberAccountDisplay(
           : isBYOK ? L("未配密钥", "No key") : L("未登录", "Not signed in");
 
   return {
-    isBYOK, unavailable, adapterAccounts, providerKeyOptions,
+    isBYOK, canManage, unavailable, adapterAccounts, providerKeyOptions,
     boundAcc, boundProvKey, hostLabel, isBound, dotTone, triggerLabel,
   };
 }
@@ -101,7 +100,7 @@ interface MemberAccountPopoverProps {
   onClose: () => void;
   onRefresh: () => void;
   onRequestHarnessLogin?: (req: HarnessLoginRequest) => void;
-  onOpenAccountsTab: (adapter: string) => void;
+  onOpenAccountsTab?: (adapter: string) => void;
 }
 
 function MemberNativeAccountsSection({
@@ -160,7 +159,13 @@ function MemberAccountPopover({
         <span className={`member-acct-dot ${hostLabel ? "is-ok" : "is-warn"}`} />
         <span className="member-acct-opt-txt">
           <span className="member-acct-opt-name">
-            {currentHarness.authProvider ? L("跟随本机当前供应商", "Follow local provider") : isBYOK ? currentHarness.id === "deepseek" ? L("跟随本机 / 已同步服务商", "Follow local / synced providers") : L("跟随已同步服务商", "Follow synced providers") : L("跟随本机当前账号", "Follow active local account")}
+            {currentHarness.authProvider
+              ? L("跟随本机当前供应商", "Follow local provider")
+              : !isBYOK
+                ? L("跟随本机当前账号", "Follow active local account")
+                : currentHarness.id === "deepseek" || adapterAccounts.length > 0
+                  ? L("跟随本机 / 已同步服务商", "Follow local / synced providers")
+                  : L("跟随已同步服务商", "Follow synced providers")}
           </span>
           <span className="member-acct-opt-sub">
             {currentHarness.authProvider && !hostLabel ? currentHarness.authDetail : hostLabel
@@ -225,11 +230,13 @@ function MemberAccountPopover({
           <span className="custom-pop-label">{L(`立即登录 ${currentHarness.label}`, `Sign in to ${currentHarness.label}`)}</span>
         </button>
       )}
-      <button type="button" className="custom-pop-item" onClick={() => onOpenAccountsTab(draft.adapter)}>
-        <Plus size={13} />
-        <span className="custom-pop-label">{L(`添加 / 管理 ${currentHarness.label} 账号`, `Add / manage ${currentHarness.label} accounts`)}</span>
-        <ChevronRight size={13} style={{ color: "var(--ink-3)" }} />
-      </button>
+      {onOpenAccountsTab && (
+        <button type="button" className="custom-pop-item" onClick={() => onOpenAccountsTab(draft.adapter)}>
+          <Plus size={13} />
+          <span className="custom-pop-label">{L(`添加 / 管理 ${currentHarness.label} 账号`, `Add / manage ${currentHarness.label} accounts`)}</span>
+          <ChevronRight size={13} style={{ color: "var(--ink-3)" }} />
+        </button>
+      )}
     </div>
   );
 }
@@ -241,6 +248,9 @@ export function MemberAccountRow({
   const { L } = useI18n();
   const display = buildMemberAccountDisplay(draft, currentHarness, accountsSnap, L);
   const { isBYOK, unavailable, boundAcc, boundProvKey, hostLabel, dotTone, triggerLabel } = display;
+  if (!display.canManage && !display.isBound && !currentHarness.canLogin && !currentHarness.authProvider) {
+    return null;
+  }
 
   return (
     <>
@@ -279,7 +289,7 @@ export function MemberAccountRow({
             onSelectAccountId={(id) => { updateMemberDraft({ ...draft, accountId: id }, aliasesText, true); setOpenPop("none"); }}
             onClose={() => setOpenPop("none")}
             onRefresh={onRefresh} onRequestHarnessLogin={onRequestHarnessLogin}
-            onOpenAccountsTab={onOpenAccountsTab}
+            onOpenAccountsTab={display.canManage ? onOpenAccountsTab : undefined}
           />
         )}
       </div>

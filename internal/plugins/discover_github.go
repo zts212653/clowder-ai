@@ -392,9 +392,45 @@ func httpGetJSONBytes(ctx context.Context, client *http.Client, rawURL string, a
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d from %s", resp.StatusCode, rawURL)
+		host := rawURL
+		if u, uerr := url.Parse(rawURL); uerr == nil && u.Host != "" {
+			host = u.Host
+		}
+		return nil, fmt.Errorf("HTTP %d (%s)", resp.StatusCode, host)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024))
+}
+
+// formatDiscoverFetchError turns raw net/http errors (which include full query URLs
+// and proxy details) into concise, user-actionable messages.
+func formatDiscoverFetchError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var raw string
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		raw = ue.Err.Error()
+	} else {
+		raw = err.Error()
+	}
+	lower := strings.ToLower(raw)
+	switch {
+	case strings.Contains(lower, "proxy authentication required") || strings.Contains(lower, "407"):
+		return "代理服务器需要认证（HTTP 407），请检查系统或网络代理配置后重试"
+	case strings.Contains(lower, "proxyconnect"):
+		return "无法连接代理服务器，请检查系统或网络代理配置后重试"
+	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded"):
+		return "连接超时，请检查网络或代理配置后重试"
+	case strings.Contains(lower, "no such host"):
+		return "无法解析远端域名，请检查网络或 DNS 配置后重试"
+	case strings.Contains(lower, "connection refused") || strings.Contains(lower, "connection reset"):
+		return "网络连接被拒绝或中断，请检查网络或代理配置后重试"
+	case strings.Contains(lower, "x509:") || strings.Contains(lower, "tls:"):
+		return "TLS 证书校验失败，请检查网络代理或系统证书配置后重试"
+	default:
+		return strings.TrimSpace(raw)
+	}
 }
 
 func sortDiscoveredPlugins(list []DiscoveredPlugin) {

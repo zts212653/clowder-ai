@@ -48,6 +48,25 @@ export function CompanionRhythmPopover({
           onClick={() => void onPatchConfig({ autoOrganize: !config.autoOrganize })}
         />
       </div>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+        }}
+      >
+        <span style={{ fontSize: "0.89286rem", color: "var(--ink)" }}>
+          {L("感知本机外部 CLI 会话", "Read local external CLI sessions")}
+        </span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={config.scanExternalCli !== false}
+          className={`toggle-switch${config.scanExternalCli !== false ? " is-on" : ""}`}
+          onClick={() => void onPatchConfig({ scanExternalCli: config.scanExternalCli === false })}
+        />
+      </div>
       <div>
         <div className="comp-field-label">
           <span>{L("自动整理频率", "Organize frequency")}</span>
@@ -70,8 +89,8 @@ export function CompanionRhythmPopover({
         </div>
         <div style={{ fontSize: "0.78571rem", color: "var(--ink-3)", marginTop: 4 }}>
           {L(
-            "仅在有新对话或挂念到期时触发，无动静不耗额度。",
-            "Only runs when there are new chats or due follow-ups — zero idle quota usage.",
+            "仅在有新对话、新见闻/外部 CLI 增量或挂念到期时触发，无动静不耗额度。",
+            "Only runs on new chats, clips/external CLI updates, or due follow-ups — zero idle quota usage.",
           )}
         </div>
       </div>

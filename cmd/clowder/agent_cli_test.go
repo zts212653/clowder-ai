@@ -218,6 +218,12 @@ func TestAgentProfileCLI(t *testing.T) {
 		t.Fatalf("lock: %v", err)
 	}
 	beforeLocked, _ := st.GetAgent(context.Background(), "codex")
+	// Use the open snapshot for grouping against a now locked server.
+	out.Reset()
+	err = submitAgentProfileProposals(ts.URL, "codex", mid, store.AgentProfilePatch{Clear: true, ExpectedVersion: &beforeLocked.Profile.Version}, []string{evidenceArg}, false, &out)
+	if err != nil || strings.Count(out.String(), "status=pending") != 2 {
+		t.Fatalf("both batches should be pending: %v %s", err, out.String())
+	}
 	out.Reset()
 	if err := runAgentCLI([]string{"profile", "set", "codex", "--api", ts.URL, "--as-agent", "--expected-version", strconv.FormatInt(beforeLocked.Profile.Version, 10), "--evidence", evidenceArg, "--summary", "非法改写"}, "", nil, &out); err != nil {
 		t.Fatalf("locked profile interactive edit should propose card: %v", err)
@@ -243,7 +249,7 @@ func TestAgentProfileCLI(t *testing.T) {
 	if err := runAgentCLI([]string{"profile", "clear", "codex", "--api", ts.URL, "--as-agent", "--expected-version", strconv.FormatInt(beforeClear.Profile.Version, 10), "--evidence", evidenceArg}, "", nil, &out); err != nil {
 		t.Fatalf("agent profile clear updates: %v", err)
 	}
-	if !strings.Contains(out.String(), "本次已逐项处理 5 项独立字段更新") || !strings.Contains(out.String(), "已提交审批授权卡") {
+	if strings.Count(out.String(), "已自动应用") != 1 || !strings.Contains(out.String(), "已提交审批授权卡") {
 		t.Fatalf("multi-field clear feedback missing: %s", out.String())
 	}
 	cleared, _ := st.GetAgent(context.Background(), "codex")
@@ -252,6 +258,13 @@ func TestAgentProfileCLI(t *testing.T) {
 		t.Fatalf("agent clear should preserve summary and clear unlocked fields: %+v", cleared.Profile)
 	}
 
+	for _, args := range [][]string{{"clear", "absent"}, {"set", "absent", "--summary", "x"}, {"set", "codex", "--sources", "review"}} {
+		out.Reset()
+		err := runAgentCLI(append(append([]string{"profile"}, args...), "--api", ts.URL, "--as-agent", "--expected-version", "0"), "", nil, &out)
+		if err == nil || args[1] == "absent" && !strings.Contains(err.Error(), "not found") {
+			t.Fatalf("%v: %v %s", args, err, out.String())
+		}
+	}
 	// Human clear succeeds.
 	out.Reset()
 	if err := runAgentCLI([]string{"profile", "clear", "codex", "--api", ts.URL}, "", nil, &out); err != nil {
@@ -260,6 +273,12 @@ func TestAgentProfileCLI(t *testing.T) {
 	got, _ := st.GetAgent(context.Background(), "codex")
 	if got.Profile.HasContent() {
 		t.Fatalf("expected cleared profile, got %+v", got.Profile)
+	}
+	out.Reset()
+	err = runAgentCLI([]string{"profile", "clear", "codex", "--api", ts.URL, "--as-agent", "--expected-version", strconv.FormatInt(got.Profile.Version, 10), "--json"}, "", nil, &out)
+	var skip map[string]any
+	if err != nil || json.Unmarshal(out.Bytes(), &skip) != nil || skip["skipped"] != true || skip["message"] == nil {
+		t.Fatalf("no-op: %v %s", err, out.String())
 	}
 }
 

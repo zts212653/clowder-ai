@@ -83,7 +83,7 @@ func TestEnglishSystemAndTurnPromptSecurityAndLanguageDirective(t *testing.T) {
 	peer := store.Agent{ID: "codex", Name: "Inky", DisplayName: "Inky", Adapter: "codex", Available: true}
 	topic := store.Topic{ID: "t-en", Title: "New Topic", TitleSource: store.TitleSourceAuto, LeadAgentID: "antigravity"}
 
-	sysEn := BuildSystemPromptWithLineageAndLocale(self, topic, []store.Agent{self, peer}, true, nil, "", TopicLineageContext{}, i18n.LocaleEn)
+	sysEn := BuildSystemPromptWithLineageAndLocale(self, topic, []store.Agent{self, peer}, true, TopicLineageContext{}, i18n.LocaleEn)
 	for _, want := range []string{
 		"# Identity & Runtime Environment",
 		"Name: Spots (@Spots, member ID: `antigravity`)",

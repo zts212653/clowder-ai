@@ -2,19 +2,40 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ApprovalOption } from "../src/lib/api.ts";
 import {
+  DECISION_NOTE_MAX_RUNES,
+  DECISION_NOTE_WARN_REMAINING,
   appendReplacementRequest,
   approvalWorks,
+  profileRounds,
   buildDecisionSkipSubmission,
   classifyApprovalState, classifyApprovalRisk, partitionApprovalPreview, stripLegacyRecSuffix,
   clearApprovalDraft,
   getApprovalDraft,
+  hasDecisionArchiveDetails,
   hasPinnedWork,
   resolveApprovalDraftKey,
   resolveDecisionForm,
   resolvePickedOptionId,
 } from "../src/lib/approvalCard.ts";
 import { relayClient } from "../src/lib/relayClient.ts";
-import { makeApproval } from "./_helpers.ts";
+import { makeApproval, makeMessage } from "./_helpers.ts";
+
+test("profile rounds include only visible cards from the same topic, sender and turn", () => {
+  const cards = ["old", "one", "two", "memory", "other", "hidden"].map(id => makeApproval({
+    id, topicId: "t", kind: "action", actionType: "evolution.apply", agentId: "sender",
+    sourceMessageId: id === "other" ? "other" : "turn", cardMessageId: id,
+    status: id === "old" ? "approved" : "pending",
+    payloadJson: JSON.stringify({ targetType: id === "memory" ? "memory" : "profile",
+      targetId: id === "old" ? "one" : id, fields: ["summary", "strengths"], baseVersion: 2 }),
+  }));
+  const items = cards.slice(0, -1).map(a => ({
+    kind: "message" as const, message: makeMessage({ id: a.id, topicId: a.topicId, senderType: "system", approvalId: a.id }),
+  }));
+  const rounds = profileRounds(items, id => cards.find(a => a.id === id));
+  assert.deepEqual(rounds.get("two")?.map(r => r.approval.id), ["one", "two"]);
+  assert.equal(rounds.has("memory"), false);
+  assert.equal(rounds.get("other")?.length, 1);
+});
 
 const TEST_OPTIONS: ApprovalOption[] = [
   { id: "opt-1", label: "方案 A（推荐）", recommended: true },
@@ -40,10 +61,16 @@ test("decision drafts follow the choice, clear selection, or skip independently"
   assert.deepEqual(form("opt-1", " draft ").submission, { ...choice, reason: "draft" });
   assert.deepEqual(form("", " draft ").submission, { decision: "steer", reason: "draft" });
   assert.deepEqual(buildDecisionSkipSubmission(), { decision: "skip" });
+  assert.equal(DECISION_NOTE_MAX_RUNES, 2000);
+  assert.equal(DECISION_NOTE_WARN_REMAINING, 200);
   for (const id of ["", "opt-2"]) {
-    const limit = "🐱".repeat(500);
-    assert.equal(form(id, ` ${limit} `).submission?.reason, limit);
-    assert.equal(form(id, `${limit}文`).submission, null);
+    const limit = "🐱".repeat(2000);
+    const exact = form(id, ` ${limit} `);
+    assert.equal(exact.submission?.reason, limit);
+    assert.equal(exact.excess, 0);
+    const over = form(id, `${limit}文`);
+    assert.equal(over.submission, null);
+    assert.equal(over.excess, 1);
   }
 });
 
@@ -178,4 +205,8 @@ test("risk rows lead without changing legacy option identity or ordinary action 
   assert.equal(stripLegacyRecSuffix("方案 A（推荐）"), "方案 A");
   assert.equal(stripLegacyRecSuffix("A (Recommended)"), "A");
   assert.equal(stripLegacyRecSuffix("推荐算法"), "推荐算法");
+  assert.equal(hasDecisionArchiveDetails({ summary: "  ", options: [], preview: [] }), false);
+  assert.equal(hasDecisionArchiveDetails({ summary: "背景", options: [], preview: [] }), true);
+  assert.equal(hasDecisionArchiveDetails({ summary: "", options: TEST_OPTIONS, preview: [] }), true);
+  assert.equal(hasDecisionArchiveDetails({ summary: "", options: [], preview: [row] }), true);
 });

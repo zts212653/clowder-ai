@@ -414,15 +414,18 @@ func (s *Store) listItems(ctx context.Context, q, scope, state string) ([]ItemVi
 	if (scope != "" && !validScope(scope)) || len(q) > 8192 {
 		return nil, ErrInvalid
 	}
-	cond, args := "m.archived=?", []any{state}
+	var cond strings.Builder
+	cond.WriteString("m.archived=?")
+	args := []any{state}
 	if scope != "" {
-		cond, args = cond+" AND m.scope=?", append(args, scope)
+		cond.WriteString(" AND m.scope=?")
+		args = append(args, scope)
 	}
 	for _, term := range strings.Fields(q) {
-		cond += " AND (instr(lower(m.text),lower(?))>0 OR instr(lower(coalesce(json_extract(m.payload,'$.key'),'')),lower(?))>0)"
+		cond.WriteString(" AND (instr(lower(m.text),lower(?))>0 OR instr(lower(coalesce(json_extract(m.payload,'$.key'),'')),lower(?))>0)")
 		args = append(args, term, term)
 	}
-	mems, err := queryMemories(ctx, s.db, "SELECT m.payload FROM memories m WHERE "+cond+" ORDER BY m.updated DESC,m.rowid DESC LIMIT 500", args...)
+	mems, err := queryMemories(ctx, s.db, "SELECT m.payload FROM memories m WHERE "+cond.String()+" ORDER BY m.updated DESC,m.rowid DESC LIMIT 500", args...)
 	return views(mems), err
 }
 func (s *Store) ListVisibleItems(ctx context.Context, q, scope string, a Actor) ([]ItemView, error) {

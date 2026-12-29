@@ -12,7 +12,7 @@ import type { Agent, DetectedHarness, ModelOption } from "../../lib/api";
 import { tr, useI18n } from "../../lib/i18n";
 import { supportsFast } from "../../lib/memberDraft";
 import { buildDefaultModelTooltip } from "../../lib/modelPickerTooltip";
-import { formatEffortShort, resolveModelOption } from "../../lib/topicEffort";
+import { dshRoute, formatEffortShort, resolveModelOption } from "../../lib/topicEffort";
 import { getHarnessInfo } from "../../ui/AgentAvatar";
 import {
   COLLAPSED_GROUP_LIMIT,
@@ -60,7 +60,7 @@ export function resolveHarnessModelOptions(
 function normalizeModelOption(adapter: string, opt: ModelOption): NormalizedModelOption {
   let group = (opt.group ?? "").trim();
   let cleanName = (opt.label || opt.id).trim();
-  let subText = opt.id;
+  let subText = adapter === "deepseek" ? dshRoute(opt.id) : opt.id;
 
   if (adapter === "claude") {
     if (!opt.id.includes("/")) {
@@ -91,7 +91,12 @@ function normalizeModelOption(adapter: string, opt: ModelOption): NormalizedMode
     else if (opt.id.includes("orchestrator")) group = "Orchestrator";
     else if (opt.id.startsWith("claude")) group = "Claude 5.5";
     else group = tr("其他", "Other");
-  } else if (!group) {
+  } else if (group) {
+    const prefix = `${group} · `;
+    if (cleanName.toLowerCase().startsWith(prefix.toLowerCase()) && cleanName.length > prefix.length) {
+      cleanName = cleanName.slice(prefix.length).trim();
+    }
+  } else {
     group = tr("可用模型", "Available Models");
   }
 

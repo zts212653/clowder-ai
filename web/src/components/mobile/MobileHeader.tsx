@@ -23,6 +23,7 @@ export interface MobileHeaderProps {
   activeHost: RelayHostState | undefined;
   hostCount?: number;
   activeTopic: Topic | undefined;
+  topicTitleOverride?: string;
   leadAgent: Agent | undefined;
   agentById: Map<string, Agent>;
   hostLoadError: string;
@@ -45,6 +46,7 @@ function MobileHeaderTitle({
   activeHost,
   hostCount = 1,
   activeTopic,
+  topicTitleOverride,
   hostLoadError,
   headerDotClass,
   resolvedLocale,
@@ -55,6 +57,7 @@ function MobileHeaderTitle({
   | "activeHost"
   | "hostCount"
   | "activeTopic"
+  | "topicTitleOverride"
   | "hostLoadError"
   | "headerDotClass"
   | "resolvedLocale"
@@ -83,7 +86,8 @@ function MobileHeaderTitle({
     >
       <span className="m-head-title-line">
         <span className="m-head-title">
-          {activeTopic?.title ||
+          {topicTitleOverride ||
+            activeTopic?.title ||
             (hostLoadError ? L("连接异常", "Connection error") : L("暂无话题", "No topics"))}
         </span>
         {activeTopic?.endlessMode && <InfinityIcon size={13} className="m-head-endless-ico" />}
@@ -329,6 +333,7 @@ export function MobileHeader(props: MobileHeaderProps) {
           activeHost={props.activeHost}
           hostCount={props.hostCount}
           activeTopic={props.activeTopic}
+          topicTitleOverride={props.topicTitleOverride}
           hostLoadError={props.hostLoadError}
           headerDotClass={props.headerDotClass}
           resolvedLocale={props.resolvedLocale}

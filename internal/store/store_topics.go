@@ -10,6 +10,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const subtopicPredicateSQL = `EXISTS (SELECT 1 FROM topics p WHERE p.id = t.source_topic_id AND p.external_key = '' AND p.archived_at = '')`
+
 const topicSelectCols = `
 	t.group_name, t.id, t.title, t.title_source, t.external_key, t.schedule_id, t.status, t.status_note, t.needs_reply_note, t.last_read_seq,
 	MAX(
@@ -21,7 +23,7 @@ const topicSelectCols = `
 		   AND m.seq > t.last_read_seq),
 		CASE WHEN t.manual_unread != 0 THEN 1 ELSE 0 END
 	) AS unread_count,
-	t.lead_agent_id, t.endless_mode, t.endless_rounds, t.endless_goal, t.endless_goal_source, t.source_topic_id, t.source_message_id, t.spawn_depth, t.return_topic_id, t.return_agent_id, t.preferred_agent_ids_json, t.agent_efforts_json, t.pinned, t.sort_order, t.archived_at, t.created_at, t.updated_at, t.last_activity_at`
+	t.lead_agent_id, t.endless_mode, t.endless_rounds, t.endless_goal, t.endless_goal_source, t.source_topic_id, ` + subtopicPredicateSQL + ` AS is_subtopic, t.source_message_id, t.spawn_depth, t.return_topic_id, t.return_agent_id, t.preferred_agent_ids_json, t.agent_efforts_json, t.pinned, t.sort_order, t.archived_at, t.created_at, t.updated_at, t.last_activity_at`
 
 // topicActiveOrderClause keeps pinned topics anchored at the top in user-defined sort_order,
 // while unpinned topics automatically float by most recent real public interaction (last_activity_at).
@@ -54,7 +56,7 @@ func (s *Store) ListTopics(ctx context.Context) ([]Topic, error) {
 func (s *Store) ListAttentionTopics(ctx context.Context) ([]Topic, error) {
 	return s.listTopicsQuery(
 		ctx,
-		`WHERE t.archived_at = '' AND t.status IN ('needs_reply', 'error') AND t.external_key NOT LIKE ? AND t.external_key NOT LIKE ?`,
+		`WHERE t.archived_at = '' AND (t.pinned = 1 OR NOT `+subtopicPredicateSQL+`) AND t.status IN ('needs_reply', 'error') AND t.external_key NOT LIKE ? AND t.external_key NOT LIKE ?`,
 		topicActiveOrderClause,
 		TopicListOptions{},
 		topicAttentionPrefetchCap,
@@ -63,12 +65,56 @@ func (s *Store) ListAttentionTopics(ctx context.Context) ([]Topic, error) {
 	)
 }
 
+func (s *Store) ListActiveChildren(ctx context.Context, id string) ([]Topic, error) {
+	return s.listTopicsQuery(ctx, `WHERE t.archived_at = '' AND t.source_topic_id = ?`, "", TopicListOptions{}, topicAttentionPrefetchCap, id)
+}
+
 func (s *Store) ListArchivedTopics(ctx context.Context) ([]Topic, error) {
 	return s.listTopicsQuery(ctx, `WHERE t.archived_at != ''`, `ORDER BY t.archived_at DESC, t.updated_at DESC, t.id ASC`, TopicListOptions{}, topicListPrefetchCap)
 }
 
 func (s *Store) ListAllTopics(ctx context.Context) ([]Topic, error) {
 	return s.listTopicsQuery(ctx, ``, topicActiveOrderClause, TopicListOptions{}, topicListPrefetchCap)
+}
+
+func scanLightTopics(rows *sql.Rows) ([]Topic, error) {
+	out := []Topic{}
+	for rows.Next() {
+		var t Topic
+		var archivedRaw, updatedRaw, lastActRaw string
+		if err := rows.Scan(&t.ID, &t.Title, &t.ExternalKey, &t.StatusNote, &archivedRaw, &updatedRaw, &lastActRaw); err != nil {
+			return nil, err
+		}
+		t.Archived = strings.TrimSpace(archivedRaw) != ""
+		t.UpdatedAt = parseStoreTime(updatedRaw)
+		t.LastActivityAt = parseStoreTime(lastActRaw)
+		if t.LastActivityAt.IsZero() {
+			t.LastActivityAt = t.UpdatedAt
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ListKeyedTopics returns lightweight metadata for topics with non-empty external_key
+// (optionally filtered by keyPrefix), using idx_topics_external_key without unread subqueries.
+func (s *Store) ListKeyedTopics(ctx context.Context, keyPrefix string) ([]Topic, error) {
+	archivedCol := `''`
+	if s.hasTopicArchivedCol.Load() {
+		archivedCol = `archived_at`
+	}
+	query := `SELECT id, title, external_key, status_note, ` + archivedCol + `, updated_at, last_activity_at FROM topics WHERE external_key != ''`
+	var args []any
+	if keyPrefix != "" {
+		query += ` AND external_key LIKE ?`
+		args = append(args, keyPrefix+"%")
+	}
+	rows, err := s.db.QueryContext(ctx, query+` ORDER BY COALESCE(NULLIF(last_activity_at, ''), updated_at) DESC, id ASC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanLightTopics(rows)
 }
 
 // ListTopicsPage returns topics filtered by archived mode ("", "only", "all")
@@ -181,7 +227,10 @@ func (s *Store) hydrateTopicsMeta(ctx context.Context, topics []Topic) error {
 		}
 		topics[i].ParticipantAgentIDs = mergeTopicParticipantIDs(topics[i], participantsByTopic[topics[i].ID])
 	}
-	return s.hydrateTopicAttentionTargets(ctx, topics)
+	if err := s.hydrateTopicAttentionTargets(ctx, topics); err != nil {
+		return err
+	}
+	return s.hydrateSocialTopicPreviews(ctx, topics)
 }
 
 func (s *Store) GetTopic(ctx context.Context, id string) (Topic, error) {
@@ -204,6 +253,9 @@ func (s *Store) GetTopic(ctx context.Context, id string) (Topic, error) {
 	}
 	t.ParticipantAgentIDs = mergeTopicParticipantIDs(t, msgAgents)
 	if err := s.hydrateTopicAttentionTarget(ctx, &t); err != nil {
+		return Topic{}, err
+	}
+	if err := s.hydrateSocialTopicPreview(ctx, &t); err != nil {
 		return Topic{}, err
 	}
 	return t, nil
@@ -616,7 +668,7 @@ func scanTopicPtr(r scanner) (*Topic, error) {
 	var endlessMode, pinned int
 	err := r.Scan(
 		&t.GroupName, &t.ID, &t.Title, &t.TitleSource, &t.ExternalKey, &t.ScheduleID, &statusRaw, &t.StatusNote, &t.NeedsReplyNote, &t.LastReadSeq, &t.UnreadCount,
-		&t.LeadAgentID, &endlessMode, &t.EndlessRounds, &t.EndlessGoal, &t.EndlessGoalSource, &t.SourceTopicID, &t.SourceMessageID, &t.SpawnDepth, &t.ReturnTopicID, &t.ReturnAgentID, &prefRaw, &effortsRaw, &pinned, &t.SortOrder, &archivedRaw, &createdRaw, &updatedRaw, &lastActivityRaw,
+		&t.LeadAgentID, &endlessMode, &t.EndlessRounds, &t.EndlessGoal, &t.EndlessGoalSource, &t.SourceTopicID, &t.IsSubtopic, &t.SourceMessageID, &t.SpawnDepth, &t.ReturnTopicID, &t.ReturnAgentID, &prefRaw, &effortsRaw, &pinned, &t.SortOrder, &archivedRaw, &createdRaw, &updatedRaw, &lastActivityRaw,
 	)
 	if err != nil {
 		return nil, err

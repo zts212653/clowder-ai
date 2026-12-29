@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -46,6 +49,7 @@ type PeerMessageSummary struct {
 	PeerTopicTitle   string               `json:"peerTopicTitle,omitempty"`
 	PeerDirection    store.PeerDirection  `json:"peerDirection,omitempty"`
 	Content          string               `json:"content"`
+	Attachments      []store.Attachment   `json:"attachments,omitempty"`
 	Status           store.MessageStatus  `json:"status"`
 	CreatedAt        time.Time            `json:"createdAt"`
 }
@@ -101,6 +105,7 @@ type slotActivitySnapshot struct {
 	channel     store.MessageChannel
 	activity    string
 	recentTools []string
+	recentPaths []string
 	liveTail    string
 	startedAt   time.Time
 	lastEventAt time.Time
@@ -148,15 +153,12 @@ func (e *Engine) snapshotActiveByTopic() map[string][]slotActivitySnapshot {
 		if len(s.recentTools) > 0 {
 			toolsCopy = append([]string(nil), s.recentTools...)
 		}
-		ch := s.activeChannel
-		if ch == "" {
-			ch = store.ChannelPublic
-		}
 		byTopic[k.topicID] = append(byTopic[k.topicID], slotActivitySnapshot{
 			agentID:     k.agentID,
-			channel:     ch,
+			channel:     s.effectiveChannel(),
 			activity:    s.lastActivity,
 			recentTools: toolsCopy,
+			recentPaths: append([]string(nil), s.recentPaths...),
 			liveTail:    s.liveTail,
 			startedAt:   s.startedAt,
 			lastEventAt: s.lastEventAt,
@@ -378,10 +380,10 @@ func (e *Engine) PeekTopic(ctx context.Context, topicID, viewerAgentID, viewerTo
 
 	visible := make([]PeerMessageSummary, 0, limit)
 	for _, m := range rawMsgs {
-		if m.Status == store.StatusStreaming && strings.TrimSpace(m.Content) == "" {
+		if m.Status == store.StatusStreaming && strings.TrimSpace(m.Content) == "" && len(m.Attachments) == 0 {
 			continue
 		}
-		if strings.TrimSpace(m.Content) == "" {
+		if strings.TrimSpace(m.Content) == "" && len(m.Attachments) == 0 {
 			continue
 		}
 		if m.Channel == store.ChannelDM && !dmVisibleToPeerViewer(m, viewerAgentID, viewerTopicID) {
@@ -458,6 +460,21 @@ func (e *Engine) SameProjectActivePeers(ctx context.Context, currentTopic store.
 	}
 
 	var hints []ConcurrentPeerHint
+	hideRSISiblings := false
+	siblingsChecked := false
+	currentParentID := strings.TrimSpace(currentTopic.SourceTopicID)
+	worktreeActivity := func(paths []string) string {
+		for _, p := range slices.Backward(paths) {
+			if !slices.ContainsFunc(currentTopic.Projects, func(proj store.Project) bool { return procutil.HasPathPrefix(p, proj.Path) }) {
+				for dir, n := filepath.Clean(p), 0; n < 5; n, dir = n+1, filepath.Dir(dir) {
+					if info, err := os.Stat(filepath.Join(dir, ".git")); err == nil && !info.IsDir() {
+						return fmt.Sprintf("%s (%s)", i18n.Pick(e.resolvedLocale(ctx), "独立 worktree", "isolated worktree"), filepath.Base(dir))
+					}
+				}
+			}
+		}
+		return ""
+	}
 	for _, tid := range otherActiveIDs {
 		tp, err := e.store.GetTopic(ctx, tid)
 		if err != nil || tp.Archived {
@@ -472,6 +489,20 @@ func (e *Engine) SameProjectActivePeers(ctx context.Context, currentTopic store.
 		}
 		if !shared {
 			continue
+		}
+		if !siblingsChecked {
+			siblingsChecked = true
+			if currentParentID != "" {
+				if parent, pErr := e.store.GetTopic(ctx, currentParentID); pErr == nil && parent.EndlessMode {
+					hideRSISiblings = true
+				}
+			}
+		}
+		if hideRSISiblings && strings.TrimSpace(tp.SourceTopicID) == currentParentID {
+			continue
+		}
+		for i := range activeByTopic[tid] {
+			activeByTopic[tid][i].activity = worktreeActivity(activeByTopic[tid][i].recentPaths)
 		}
 		hints = append(hints, ConcurrentPeerHint{
 			TopicID:      tp.ID,
@@ -551,6 +582,7 @@ func summarizePeerMessage(m store.Message, agentNames map[string]string, maxRune
 		PeerTopicTitle:   m.PeerTopicTitle,
 		PeerDirection:    m.PeerDirection,
 		Content:          truncateHeadTail(strings.TrimSpace(m.Content), maxRunes),
+		Attachments:      m.Attachments,
 		Status:           m.Status,
 		CreatedAt:        m.CreatedAt,
 	}
@@ -564,35 +596,66 @@ func cleanProjectPath(p string) string {
 	return filepath.Clean(p)
 }
 
+const maxToolActivityRunes = 64
+
 func summarizeToolActivity(toolName, rawInput string) string {
-	name := strings.TrimSpace(toolName)
+	name := collapseWhitespace(toolName)
 	if name == "" {
 		name = "工具"
 	}
 	raw := strings.TrimSpace(rawInput)
 	if raw == "" {
-		return name
+		return truncateRunes(name, maxToolActivityRunes)
 	}
 	var obj map[string]any
 	if err := json.Unmarshal([]byte(raw), &obj); err == nil {
 		for _, k := range []string{"Role", "role", "subagent_type", "agentPath"} {
-			if v, ok := obj[k].(string); ok && strings.TrimSpace(v) != "" {
-				return fmt.Sprintf("子代理: %s", truncateRunes(strings.TrimSpace(v), 44))
+			if v, ok := obj[k].(string); ok {
+				if role := collapseWhitespace(v); role != "" {
+					return truncateRunes("子代理: "+role, maxToolActivityRunes)
+				}
 			}
 		}
 		for _, k := range []string{"file_path", "path", "filepath", "file", "target_file", "Path", "TargetFile"} {
-			if v, ok := obj[k].(string); ok && strings.TrimSpace(v) != "" {
-				return fmt.Sprintf("%s: %s", name, truncateRunes(filepath.Base(strings.TrimSpace(v)), 40))
+			if v, ok := obj[k].(string); ok {
+				if p := strings.TrimSpace(v); p != "" {
+					return formatToolActivityPair(name, filepath.Base(p))
+				}
 			}
 		}
 		for _, k := range []string{"command", "cmd", "CommandLine", "pattern", "query", "url", "description"} {
-			if v, ok := obj[k].(string); ok && strings.TrimSpace(v) != "" {
-				compact := strings.Join(strings.Fields(v), " ")
-				return fmt.Sprintf("%s: %s", name, truncateRunes(compact, 48))
+			if v, ok := obj[k].(string); ok {
+				if compact := collapseWhitespace(v); compact != "" {
+					return formatToolActivityPair(name, compact)
+				}
 			}
 		}
 	}
-	return name
+	return truncateRunes(name, maxToolActivityRunes)
+}
+
+func formatToolActivityPair(name, detail string) string {
+	detail = collapseWhitespace(detail)
+	if detail == "" {
+		return truncateRunes(name, maxToolActivityRunes)
+	}
+	lowerName, lowerDetail := strings.ToLower(name), strings.ToLower(detail)
+	switch {
+	case lowerName == lowerDetail || strings.HasPrefix(lowerDetail, lowerName):
+		return truncateRunes(detail, maxToolActivityRunes)
+	case strings.Contains(lowerName, lowerDetail):
+		if utf8.RuneCountInString(name) <= maxToolActivityRunes {
+			return name
+		}
+		return truncateRunes(detail, maxToolActivityRunes)
+	default:
+		shortName := truncateRunes(name, 20)
+		rem := maxToolActivityRunes - utf8.RuneCountInString(shortName) - 2
+		if rem < 12 {
+			return truncateRunes(name, maxToolActivityRunes)
+		}
+		return shortName + ": " + truncateRunes(detail, rem)
+	}
 }
 
 func tailRunes(s string, max int) string {

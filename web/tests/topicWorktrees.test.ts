@@ -81,3 +81,56 @@ test("worktree scans follow chat visibility without losing cleanup receipts", as
     assert.deepEqual(scans, ["A", "A", "A", "A", "B"]);
   });
 });
+
+test("multi-worktree change grouping prioritizes current topic, preserves committed-only hints, and collapses clean repos", async () => {
+  const { partitionChangeRepos, pickDefaultExpandedChangePath } = await import("../src/components/scene/sceneUtils.ts");
+  const file = (relPath: string) => ({
+    path: `/wt/${relPath}`,
+    relPath,
+    status: "M",
+    staged: false,
+    unstaged: true,
+    additions: 3,
+    deletions: 1,
+  });
+  const repos = [
+    { projectId: "p1", projectName: "app", projectPath: "/repo", dirName: "app", isGitRepo: true, isMain: true, branch: "main", files: [] },
+    { projectId: "p1", projectName: "app", projectPath: "/repo-a", dirName: "app-a", isGitRepo: true, isWorktree: true, branch: "feat/other", files: [file("a.ts"), file("b.ts")] },
+    { projectId: "p1", projectName: "app", projectPath: "/repo-cur", dirName: "app-cur", isGitRepo: true, isWorktree: true, isCurrentTopic: true, branch: "feat/cur", topicTitle: "Current", files: [file("cur.ts")] },
+    { projectId: "p1", projectName: "app", projectPath: "/repo-com", dirName: "app-com", isGitRepo: true, isWorktree: true, branch: "fix/committed", aheadMain: 2, files: [] },
+  ];
+
+  const working = partitionChangeRepos(repos, "working", "");
+  assert.equal(working.isMultiGroup, true);
+  assert.equal(working.showRepoName, false);
+  assert.deepEqual(working.activeGroups.map((g) => g.repo.branch), ["feat/cur", "feat/other", "fix/committed"]);
+  assert.equal(working.activeGroups[2].committedOnly, true);
+  assert.deepEqual(working.cleanRepos.map((r) => r.branch), ["main"]);
+  assert.equal(pickDefaultExpandedChangePath(working.activeGroups), "/repo-cur");
+
+  // Search matches by branch name as well as file path.
+  const searchBranch = partitionChangeRepos(repos, "working", "committed");
+  assert.deepEqual(searchBranch.activeGroups.map((g) => g.repo.branch), ["fix/committed"]);
+  const searchFile = partitionChangeRepos(repos, "working", "a.ts");
+  assert.deepEqual(searchFile.activeGroups.map((g) => [g.repo.branch, g.files.map((f) => f.relPath)]), [["feat/other", ["a.ts"]]]);
+
+  // Single non-worktree repo stays ungrouped (flat).
+  const single = partitionChangeRepos([{ ...repos[0], files: [file("only.ts")] }], "working", "");
+  assert.equal(single.isMultiGroup, false);
+  assert.equal(single.showRepoName, false);
+  assert.equal(single.cleanRepos.length, 0);
+
+  // Main repo + submodules enables repo-name titles, keeps errored submodules active, and collapses clean ones.
+  const subRepos = [
+    { projectId: "p1", projectName: "super", projectPath: "/super", dirName: "super", isGitRepo: true, isMain: true, branch: "main", files: [] },
+    { projectId: "p1", projectName: "libs/alpha", projectPath: "/super/libs/alpha", dirName: "libs/alpha", isGitRepo: true, isSubmodule: true, branch: "main", files: [file("a.go")] },
+    { projectId: "p1", projectName: "libs/beta", projectPath: "/super/libs/beta", dirName: "libs/beta", isGitRepo: true, isSubmodule: true, branch: "main", files: [] },
+    { projectId: "p1", projectName: "libs/locked", projectPath: "/super/libs/locked", dirName: "libs/locked", isGitRepo: true, isSubmodule: true, branch: "", files: [], error: "Git 索引被锁定（index.lock）", errorCode: "locked" },
+  ];
+  const subView = partitionChangeRepos(subRepos, "working", "");
+  assert.equal(subView.isMultiGroup, true);
+  assert.equal(subView.showRepoName, true);
+  assert.deepEqual(subView.activeGroups.map((g) => g.repo.dirName), ["libs/alpha", "libs/locked"]);
+  assert.deepEqual(subView.cleanRepos.map((r) => r.dirName), ["libs/beta", "super"]);
+  assert.deepEqual(partitionChangeRepos(subRepos, "working", "locked").activeGroups.map((g) => g.repo.dirName), ["libs/locked"]);
+});

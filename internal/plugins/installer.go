@@ -184,6 +184,7 @@ func (m *Manager) commitInstalledPlugins(discovered []discoveredPlugin, only []s
 			Ref: ref, Commit: commit, InstalledVersion: dp.Manifest.Version,
 			InstalledAt: installedAt, UpdatedAt: now,
 		}
+		delete(reg.DismissedBundled, id)
 		commits = append(commits, installedPluginCommit{
 			ID:          id,
 			Manifest:    dp.Manifest,

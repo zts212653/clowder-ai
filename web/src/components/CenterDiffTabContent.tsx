@@ -9,7 +9,7 @@ import {
   MessageSquareQuote,
   WrapText,
 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type GitDiffResult } from "../lib/api";
 import {
   buildSideBySideRows,
@@ -18,8 +18,10 @@ import {
   type SideBySideRow,
 } from "../lib/diffView";
 import { useI18n } from "../lib/i18n";
+import { relayClient } from "../lib/relayClient";
 import type { WorkbenchTab } from "../lib/workbenchTabs";
 import { useFileActions } from "../ui/FileContextMenu";
+import { ViewerFindBar, ViewerFindButton, useViewerFind } from "../ui/ViewerFindBar";
 
 type DiffCenterTab = Extract<WorkbenchTab, { kind: "diff" }>;
 
@@ -47,6 +49,7 @@ interface DiffTabToolbarProps {
   diffView: DiffViewMode;
   softWrap: boolean;
   copied: boolean;
+  findButton?: ReactNode;
   onDiffViewChange: (mode: DiffViewMode) => void;
   onToggleWrap: () => void;
   onOpenFile: (fileRef: string) => void;
@@ -76,24 +79,28 @@ function DiffTabFileActionButtons({
           >
             <FolderSearch size={13.5} />
           </button>
-          <button
-            type="button"
-            className="center-viewer-icon-btn"
-            onClick={() => void fileActions.revealInFileManager(fullPath)}
-            title={fileActions.revealLabel}
-            aria-label={fileActions.revealLabel}
-          >
-            <FolderOpen size={13.5} />
-          </button>
-          <button
-            type="button"
-            className="center-viewer-icon-btn"
-            onClick={() => void fileActions.openInDefaultApp(fullPath)}
-            title={L("用默认应用打开", "Open in default app")}
-            aria-label={L("用默认应用打开", "Open in default app")}
-          >
-            <ExternalLink size={13.5} />
-          </button>
+          {!relayClient.isRemoteMode() && (
+            <>
+              <button
+                type="button"
+                className="center-viewer-icon-btn"
+                onClick={() => void fileActions.revealInFileManager(fullPath)}
+                title={fileActions.revealLabel}
+                aria-label={fileActions.revealLabel}
+              >
+                <FolderOpen size={13.5} />
+              </button>
+              <button
+                type="button"
+                className="center-viewer-icon-btn"
+                onClick={() => void fileActions.openInDefaultApp(fullPath)}
+                title={L("用默认应用打开", "Open in default app")}
+                aria-label={L("用默认应用打开", "Open in default app")}
+              >
+                <ExternalLink size={13.5} />
+              </button>
+            </>
+          )}
         </>
       )}
       <button
@@ -125,10 +132,18 @@ function DiffTabToolbar(props: DiffTabToolbarProps) {
         }}
       >
         <FileDiff size={13.5} style={{ color: "var(--ink-3)", flexShrink: 0 }} />
+        {tab.branch && (
+          <span className="diff-branch-pill" title={tab.repoPath}>
+            {tab.branch}
+          </span>
+        )}
         <span className="center-viewer-path" title={data?.fullPath || tab.relPath}>
           {tab.relPath}
         </span>
-        <span className={`git-status-badge is-${tab.status.toLowerCase()}`}>{tab.status}</span>
+        <span className={`git-status-badge is-${tab.status === "C" ? "r" : tab.status.toLowerCase()}`}>{tab.status}</span>
+        {tab.diffScope === "branch" && (
+          <span className="diff-scope-pill">{L("相对主干", "vs main")}</span>
+        )}
         {(stats.add > 0 || stats.del > 0) && (
           <span className="git-diff-stat">
             {stats.add > 0 && <span className="is-add">+{stats.add}</span>}
@@ -170,13 +185,14 @@ function DiffTabToolbar(props: DiffTabToolbarProps) {
         >
           <WrapText size={13.5} />
         </button>
+        {props.findButton}
         {canOpenFull && data?.fullPath && (
           <DiffTabFileActionButtons fullPath={data.fullPath} onOpenFile={props.onOpenFile} />
         )}
         <button
           type="button"
           className="center-viewer-btn"
-          onClick={() => props.onQuoteFile(`\`${tab.repoName}/${tab.relPath}\``)}
+          onClick={() => props.onQuoteFile(`\`${tab.dirName || tab.repoName}/${tab.relPath}\``)}
           title={L("引用路径到对话输入框", "Quote path in composer")}
         >
           <MessageSquareQuote size={12.5} />
@@ -294,6 +310,9 @@ export function DiffTabContent({
   onOpenFile,
   onQuoteFile,
 }: DiffTabContentProps) {
+  const { L } = useI18n();
+  const viewerRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<GitDiffResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -307,7 +326,7 @@ export function DiffTabContent({
     setData(null);
 
     void api
-      .getTopicGitDiff(topicId, tab.repoPath, tab.relPath)
+      .getTopicGitDiff(topicId, tab.repoPath, tab.relPath, tab.diffScope ?? "working")
       .then((res) => {
         if (!cancelled) setData(res);
       })
@@ -321,7 +340,7 @@ export function DiffTabContent({
     return () => {
       cancelled = true;
     };
-  }, [topicId, tab.repoPath, tab.relPath]);
+  }, [topicId, tab.repoPath, tab.relPath, tab.diffScope]);
 
   const parsed = useMemo(() => parseUnifiedDiff(data?.diff ?? ""), [data?.diff]);
   const sideBySideRows = useMemo(() => buildSideBySideRows(parsed), [parsed]);
@@ -341,8 +360,10 @@ export function DiffTabContent({
     window.setTimeout(() => setCopied(false), 1200);
   };
 
+  const find = useViewerFind(Boolean(!loading && !error && data && !data.isBinary && parsed.length > 0), viewerRef, bodyRef);
+
   return (
-    <div className="center-viewer">
+    <div ref={viewerRef} className="center-viewer">
       <DiffTabToolbar
         tab={tab}
         data={data}
@@ -351,13 +372,20 @@ export function DiffTabContent({
         diffView={diffView}
         softWrap={softWrap}
         copied={copied}
+        findButton={<ViewerFindButton find={find} label={L("查找更改内容", "Find in diff")} />}
         onDiffViewChange={setDiffView}
         onToggleWrap={onToggleWrap}
         onOpenFile={onOpenFile}
         onQuoteFile={onQuoteFile}
         onCopyPath={handleCopyPath}
       />
-      <div className="center-viewer-body">
+      {find.open && (
+        <ViewerFindBar
+          find={find}
+          scopeNotice={data?.truncated ? L("仅查找当前已加载范围（差异超过 256 KB 已截断）", "Searching loaded range only (diff truncated at 256 KB)") : null}
+        />
+      )}
+      <div ref={bodyRef} className="center-viewer-body">
         <DiffTabBody
           loading={loading}
           error={error}

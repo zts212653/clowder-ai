@@ -18,28 +18,30 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-func groupSendHTTPStatus(err error) int {
-	switch {
-	case err == nil:
-		return http.StatusOK
-	case errors.Is(err, relay.ErrRoomFileTooLarge):
-		return http.StatusRequestEntityTooLarge
-	case errors.Is(err, friends.ErrSensitiveUploadPath),
-		errors.Is(err, friends.ErrInvalidGroupIdentifier),
-		errors.Is(err, os.ErrNotExist),
-		errors.Is(err, store.ErrNotFound):
-		return http.StatusBadRequest
-	default:
-		return http.StatusBadGateway
-	}
-}
-
 type stagedWorkShareFile struct {
 	Path           string
 	Name           string
 	MimeType       string
 	Size           int64
 	ApprovedSHA256 string
+}
+
+func stagedWorkSharePaths(files []stagedWorkShareFile) []string {
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		paths = append(paths, f.Path)
+	}
+	return paths
+}
+
+func (s *Server) resolveWorkShareStageDir(stagingDir, topicID string, needApproval bool) (string, error) {
+	if needApproval && topicID != "" {
+		return s.engine.TopicAttachmentsDir(topicID)
+	}
+	if stagingDir != "" {
+		return stagingDir, nil
+	}
+	return s.engine.StagingAttachmentsDir()
 }
 
 // parseWorkShareSelector parses "<id|slug>" or "<id|slug>:v<N>" into (query, version).
@@ -126,25 +128,16 @@ func (s *Server) stageWorkFilesForTransfer(
 		if serr != nil || !info.Mode().IsRegular() {
 			return stagedWorkShareFile{}, http.StatusNotFound, errors.New("作品快照文件不可用")
 		}
-		if info.Size() > relay.DefaultMaxRoomFileBytes {
-			return stagedWorkShareFile{}, http.StatusRequestEntityTooLarge,
-				fmt.Errorf("作品文件 %q 超过单文件 20 MiB 传输上限", safeName)
-		}
 		destPath := filepath.Join(realTargetDir, uuid.NewString()+"__"+safeName)
 		dst, cerr := os.OpenFile(destPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if cerr != nil {
 			return stagedWorkShareFile{}, http.StatusInternalServerError, errors.New("暂存作品文件失败")
 		}
-		n, copyErr := io.Copy(dst, io.LimitReader(src, relay.DefaultMaxRoomFileBytes+1))
+		n, copyErr := io.Copy(dst, src)
 		closeErr := dst.Close()
 		if copyErr != nil || closeErr != nil {
 			_ = procutil.Remove(destPath)
 			return stagedWorkShareFile{}, http.StatusInternalServerError, errors.New("暂存作品文件失败")
-		}
-		if n > relay.DefaultMaxRoomFileBytes {
-			_ = procutil.Remove(destPath)
-			return stagedWorkShareFile{}, http.StatusRequestEntityTooLarge,
-				fmt.Errorf("作品文件 %q 超过单文件 20 MiB 传输上限", safeName)
 		}
 		return stagedWorkShareFile{
 			Path:     destPath,
@@ -186,7 +179,7 @@ func (s *Server) stageWorkFilesForTransfer(
 		return work, ver, staged, cleanup, 0, nil
 	}
 
-	// Large gallery (> 8 images): bundle as a single ZIP archive (capped at 20 MiB).
+	// Large gallery (> 8 images): bundle as a single ZIP archive.
 	entries, openStatus, openErr := openGalleryZipEntries(worksRoot, work, ver)
 	if openErr != nil {
 		return store.Work{}, store.WorkVersion{}, nil, func() {}, openStatus, openErr
@@ -203,38 +196,30 @@ func (s *Server) stageWorkFilesForTransfer(
 	if err != nil {
 		return store.Work{}, store.WorkVersion{}, nil, func() {}, http.StatusInternalServerError, errors.New("创建图集压缩包失败")
 	}
-	lim := &limitedWriter{w: dst, max: relay.DefaultMaxRoomFileBytes}
-	writeErr := writeGalleryZip(lim, ctx, entries)
+	cw := &countingWriter{w: dst}
+	writeErr := writeGalleryZip(cw, ctx, entries)
 	closeErr := dst.Close()
 	if writeErr != nil || closeErr != nil {
 		_ = procutil.Remove(destPath)
-		if errors.Is(writeErr, relay.ErrRoomFileTooLarge) {
-			return store.Work{}, store.WorkVersion{}, nil, func() {}, http.StatusRequestEntityTooLarge,
-				errors.New("图集打包后超过单文件 20 MiB 传输上限")
-		}
 		return store.Work{}, store.WorkVersion{}, nil, func() {}, http.StatusInternalServerError, errors.New("打包图集失败")
 	}
 	staged = append(staged, stagedWorkShareFile{
 		Path:     destPath,
 		Name:     zipName,
 		MimeType: "application/zip",
-		Size:     lim.written,
+		Size:     cw.written,
 	})
 	return work, ver, staged, cleanup, 0, nil
 }
 
-type limitedWriter struct {
+type countingWriter struct {
 	w       io.Writer
-	max     int64
 	written int64
 }
 
-func (lw *limitedWriter) Write(p []byte) (int, error) {
-	if lw.written+int64(len(p)) > lw.max {
-		return 0, relay.ErrRoomFileTooLarge
-	}
-	n, err := lw.w.Write(p)
-	lw.written += int64(n)
+func (cw *countingWriter) Write(p []byte) (int, error) {
+	n, err := cw.w.Write(p)
+	cw.written += int64(n)
 	return n, err
 }
 
@@ -262,103 +247,6 @@ func (s *Server) stageWorkRefsForTransfer(ctx context.Context, refs []string, ta
 		all = append(all, files...)
 	}
 	return all, cleanupAll, 0, nil
-}
-
-func (s *Server) resolveGroupByIDOrName(ctx context.Context, query string) (store.CatGroup, error) {
-	id := strings.TrimSpace(query)
-	if id == "" {
-		return store.CatGroup{}, errors.New("群标识不能为空")
-	}
-	g, err := s.store.GetCatGroup(ctx, id)
-	if err == nil {
-		return g, nil
-	}
-	all, listErr := s.store.ListCatGroups(ctx)
-	if listErr != nil {
-		return store.CatGroup{}, errors.New("未找到该猫猫群")
-	}
-	for _, item := range all {
-		if strings.EqualFold(strings.TrimSpace(item.Name), id) {
-			return item, nil
-		}
-	}
-	return store.CatGroup{}, errors.New("未找到该猫猫群")
-}
-
-func (s *Server) sendStagedFilesToGroup(
-	ctx context.Context,
-	g store.CatGroup,
-	text string,
-	files []stagedWorkShareFile,
-	agentID string,
-) (seq int64, topicID string, err error) {
-	return s.sendStagedFilesToGroupWithOpts(ctx, g, text, files, agentID, false)
-}
-
-func (s *Server) sendStagedFilesToGroupWithOpts(
-	ctx context.Context,
-	g store.CatGroup,
-	text string,
-	files []stagedWorkShareFile,
-	agentID string,
-	approved bool,
-) (seq int64, topicID string, err error) {
-	if s.remoteState.groups == nil {
-		return 0, "", errors.New("cat groups unavailable")
-	}
-	if s.engine != nil {
-		if tp, terr := s.engine.EnsureGroupTopic(ctx, g.ID, g.Name); terr == nil && tp.ID != "" {
-			g.TopicID = tp.ID
-		}
-	}
-	refs := make([]friends.GroupFileRef, 0, len(files))
-	localAtts := make([]store.Attachment, 0, len(files))
-	for _, f := range files {
-		ref, uerr := s.remoteState.groups.UploadGroupFileWithSHA256(ctx, g.ID, f.Path, f.Name, f.MimeType, f.ApprovedSHA256)
-		if uerr != nil {
-			return 0, g.TopicID, uerr
-		}
-		refs = append(refs, ref)
-		localAtts = append(localAtts, friends.BuildLazyAttachment(g.ID, ref))
-	}
-
-	aid := strings.TrimSpace(agentID)
-	if aid != "" {
-		ag, aerr := s.store.GetAgent(ctx, aid)
-		if aerr != nil {
-			return 0, g.TopicID, aerr
-		}
-		catName := strings.TrimSpace(ag.DisplayName)
-		if catName == "" {
-			catName = strings.TrimSpace(ag.Name)
-		}
-		rec, wire, serr := s.remoteState.groups.SendCatMessage(ctx, g.ID, ag.ID, catName, ag.Color, ag.Adapter, "", text, refs)
-		if serr != nil {
-			return 0, g.TopicID, serr
-		}
-		if rec.Seq > 0 && s.engine != nil {
-			delivery := engineGroupDeliveryFromCatSend(g, rec.Seq, s.groupMyDeviceID(), wire, localAtts)
-			delivery.AutoAuth = !approved
-			_, _ = s.engine.DeliverGroupIncoming(ctx, delivery)
-		}
-		return rec.Seq, g.TopicID, nil
-	}
-
-	rec, wire, serr := s.remoteState.groups.SendHumanMessage(ctx, g.ID, text, refs)
-	if serr != nil {
-		return 0, g.TopicID, serr
-	}
-	if g.TopicID != "" && s.engine != nil {
-		myID := s.groupMyDeviceID()
-		members := s.remoteState.groups.ResolvedMembers(ctx, g)
-		localTargets := resolveLocalGroupWakeTargets(friends.IncomingMessageEvent{
-			Group:   g,
-			Members: members,
-			Wire:    wire,
-		}, myID)
-		_, _ = s.engine.PostGroupHumanMessage(ctx, g.TopicID, wire.SenderName, text, localAtts, g.ID, rec.Seq, localTargets)
-	}
-	return rec.Seq, g.TopicID, nil
 }
 
 type shareWorkRequest struct {
@@ -399,12 +287,7 @@ func (s *Server) stageFriendSendWorkRefs(
 		}
 		resolvedTopicID = tp.ID
 	}
-	var stageDir string
-	if needApproval {
-		stageDir, err = s.engine.TopicAttachmentsDir(resolvedTopicID)
-	} else {
-		stageDir, err = s.engine.StagingAttachmentsDir()
-	}
+	stageDir, err := s.resolveWorkShareStageDir("", resolvedTopicID, needApproval)
 	if err != nil {
 		return nil, resolvedTopicID, cleanup, http.StatusServiceUnavailable, errors.New("attachment storage unavailable")
 	}
@@ -412,11 +295,7 @@ func (s *Server) stageFriendSendWorkRefs(
 	if stErr != nil {
 		return nil, resolvedTopicID, cleanup, stStatus, stErr
 	}
-	paths = make([]string, 0, len(stagedWorks))
-	for _, sf := range stagedWorks {
-		paths = append(paths, sf.Path)
-	}
-	return paths, resolvedTopicID, cleanupFn, 0, nil
+	return stagedWorkSharePaths(stagedWorks), resolvedTopicID, cleanupFn, 0, nil
 }
 
 func (s *Server) handleShareWork(w http.ResponseWriter, r *http.Request) {
@@ -481,21 +360,20 @@ func (s *Server) shareWorkToGroup(w http.ResponseWriter, r *http.Request, workID
 		}
 	}
 	isHumanUI := body.DirectHuman && aid == "" && !isAgentOrCLIRequest(r)
-	needApproval := !isHumanUI && g.WakePolicy == store.GroupWakeConfirm
+	needApproval := false
+	if !isHumanUI {
+		needApproval, _ = s.authorizeGroupAutoSend(r.Context(), g.ID)
+	}
 	approvalTopicID := strings.TrimSpace(body.TopicID)
 	if needApproval && approvalTopicID == "" {
 		if tp, terr := s.engine.EnsureGroupTopic(r.Context(), g.ID, g.Name); terr == nil && tp.ID != "" {
 			approvalTopicID = tp.ID
 		}
 	}
-	stageDir := stagingDir
-	if needApproval && approvalTopicID != "" {
-		attDir, derr := s.engine.TopicAttachmentsDir(approvalTopicID)
-		if derr != nil {
-			writeErr(w, http.StatusServiceUnavailable, errors.New("attachment storage unavailable"))
-			return
-		}
-		stageDir = attDir
+	stageDir, derr := s.resolveWorkShareStageDir(stagingDir, approvalTopicID, needApproval)
+	if derr != nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("attachment storage unavailable"))
+		return
 	}
 	work, ver, files, cleanup, stStatus, stErr := s.stageWorkFilesForTransfer(r.Context(), workID, body.Version, stageDir)
 	if stErr != nil {
@@ -510,8 +388,12 @@ func (s *Server) shareWorkToGroup(w http.ResponseWriter, r *http.Request, workID
 		return
 	}
 
-	seq, topicID, serr := s.sendStagedFilesToGroupWithOpts(r.Context(), g, body.Text, files, aid, false)
+	seq, topicID, serr := s.sendStagedFilesToGroupWithOpts(r.Context(), g, body.Text, files, aid, groupSendOpts{isExplicitHuman: isHumanUI})
 	if serr != nil {
+		if errors.Is(serr, errGroupSendApprovalRequired) {
+			s.downgradeGroupSendToApproval(w, r, g, body.Text, files, body.TopicID, aid)
+			return
+		}
 		writeErr(w, groupSendHTTPStatus(serr), serr)
 		return
 	}
@@ -540,7 +422,7 @@ func (s *Server) shareWorkToFriend(w http.ResponseWriter, r *http.Request, workI
 	}
 
 	isHumanUI := body.DirectHuman && strings.TrimSpace(body.AgentID) == "" && strings.TrimSpace(body.Cat) == "" && !isAgentOrCLIRequest(r)
-	if isHumanUI && s.remoteState.groups != nil && s.remoteState.groups.HasHub() {
+	if isHumanUI && s.remoteState.groups != nil && s.remoteState.groups.UseDirectFriendGroup() {
 		work, ver, files, cleanup, stStatus, stErr := s.stageWorkFilesForTransfer(r.Context(), workID, body.Version, stagingDir)
 		if stErr != nil {
 			writeErr(w, stStatus, stErr)
@@ -559,8 +441,16 @@ func (s *Server) shareWorkToFriend(w http.ResponseWriter, r *http.Request, workI
 			writeErr(w, http.StatusInternalServerError, gerr)
 			return
 		}
-		seq, topicID, serr := s.sendStagedFilesToGroup(r.Context(), g, body.Text, files, "")
+		myID := strings.TrimSpace(s.groupMyDeviceID())
+		seq, topicID, serr := s.sendStagedFilesToGroupWithOpts(r.Context(), g, body.Text, files, "", groupSendOpts{
+			isExplicitHuman: true,
+			requiredMembers: []string{myID, f.DeviceID},
+		})
 		if serr != nil {
+			if errors.Is(serr, relay.ErrRoomMembersChanged) {
+				writeErr(w, http.StatusConflict, fmt.Errorf("该对话已拉入新成员，不再是与「%s」的双人私聊，已取消直发以防泄露", f.Name))
+				return
+			}
 			writeErr(w, groupSendHTTPStatus(serr), serr)
 			return
 		}
@@ -584,14 +474,10 @@ func (s *Server) shareWorkToFriend(w http.ResponseWriter, r *http.Request, workI
 		}
 		topicID = tp.ID
 	}
-	stageDir := stagingDir
-	if needApproval {
-		attDir, derr := s.engine.TopicAttachmentsDir(topicID)
-		if derr != nil {
-			writeErr(w, http.StatusServiceUnavailable, errors.New("attachment storage unavailable"))
-			return
-		}
-		stageDir = attDir
+	stageDir, derr := s.resolveWorkShareStageDir(stagingDir, topicID, needApproval)
+	if derr != nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("attachment storage unavailable"))
+		return
 	}
 
 	work, ver, files, cleanup, stStatus, stErr := s.stageWorkFilesForTransfer(r.Context(), workID, body.Version, stageDir)
@@ -603,15 +489,11 @@ func (s *Server) shareWorkToFriend(w http.ResponseWriter, r *http.Request, workI
 		defer cleanup()
 	}
 
-	filePaths := make([]string, 0, len(files))
-	for _, sf := range files {
-		filePaths = append(filePaths, sf.Path)
-	}
 	p := friendSendPayload{
 		FriendDeviceID: f.DeviceID,
 		TargetCat:      strings.TrimSpace(body.Cat),
 		Text:           body.Text,
-		FilePaths:      filePaths,
+		FilePaths:      stagedWorkSharePaths(files),
 	}
 	if needApproval {
 		s.requestFriendApprovalWithCleanup(w, r, f, p, topicID, strings.TrimSpace(body.AgentID), cleanup)
@@ -621,6 +503,10 @@ func (s *Server) shareWorkToFriend(w http.ResponseWriter, r *http.Request, workI
 	if serr != nil {
 		if errors.Is(serr, friends.ErrFriendOffline) {
 			writeJSON(w, http.StatusConflict, res)
+			return
+		}
+		if errors.Is(serr, relay.ErrRelayDisconnected) {
+			writeErr(w, http.StatusBadGateway, serr)
 			return
 		}
 		if errors.Is(serr, friends.ErrFriendNotFound) {

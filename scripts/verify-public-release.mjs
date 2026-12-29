@@ -242,7 +242,34 @@ export function verifyHealthResponse(expectedTag, status, body) {
   if (json.version && json.version !== expectedTag) throw new Error(`/api/v1/health version mismatch: expected ${expectedTag}, got ${json.version}`);
   return json;
 }
-export function verifyProjectPresence(payload, expected) {
+export function canonicalizePath(targetPath, { realpath = fs.realpathSync.native, pathMod = path } = {}) {
+  const raw = String(targetPath || "").trim();
+  if (!raw) return "";
+  const resolved = pathMod.resolve(raw);
+  const tail = [];
+  let cur = resolved;
+  while (true) {
+    try {
+      const real = realpath(cur);
+      return tail.length ? pathMod.join(real, ...tail.reverse()) : real;
+    } catch {
+      const parent = pathMod.dirname(cur);
+      if (parent === cur) return resolved;
+      tail.push(pathMod.basename(cur));
+      cur = parent;
+    }
+  }
+}
+export function isSamePath(a, b, { realpath = fs.realpathSync.native, platform = process.platform } = {}) {
+  if (!String(a || "").trim() || !String(b || "").trim()) return false;
+  const pathMod = platform === "win32" ? path.win32 : path;
+  const norm = (p) => {
+    const c = canonicalizePath(p, { realpath, pathMod });
+    return platform === "win32" ? c.toLowerCase() : c;
+  };
+  return norm(a) === norm(b);
+}
+export function verifyProjectPresence(payload, expected, opts = {}) {
   let data = payload;
   if (typeof payload === "string" || Buffer.isBuffer(payload)) {
     try { data = JSON.parse(Buffer.isBuffer(payload) ? payload.toString("utf8") : payload); } catch { throw new Error("Invalid JSON from /api/v1/projects"); }
@@ -251,7 +278,7 @@ export function verifyProjectPresence(payload, expected) {
   if (!Array.isArray(projects)) throw new Error("Unexpected /api/v1/projects payload: missing projects array");
   const found = projects.find((p) => p && p.id === expected.id); if (!found) throw new Error(`Persisted project ${expected.id} missing from /api/v1/projects`);
   if (found.name !== expected.name) throw new Error(`Persisted project ${expected.id} name mismatch: expected ${expected.name}, got ${found.name}`);
-  if (path.resolve(String(found.path || "")) !== path.resolve(String(expected.path || ""))) throw new Error(`Persisted project ${expected.id} path mismatch: expected ${path.resolve(expected.path)}, got ${found.path}`);
+  if (!isSamePath(found.path, expected.path, opts)) throw new Error(`Persisted project ${expected.id} path mismatch: expected ${canonicalizePath(expected.path, { realpath: opts.realpath, pathMod: opts.platform === "win32" ? path.win32 : path }) || expected.path}, got ${found.path}`);
   return found;
 }
 export async function verifyServerSurface(baseUrl, expectedTag, { request = rawRequest } = {}) {
@@ -343,7 +370,7 @@ async function removeTempRoot(root) {
   throw new Error(`Failed to remove temp directory: ${root}`);
 }
 export async function withTempRoot(fn, onCleanup) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "clowder-public-verify-"));
+  const root = canonicalizePath(fs.mkdtempSync(path.join(os.tmpdir(), "clowder-public-verify-")));
   try { return await fn(root); } finally {
     await removeTempRoot(root);
     if (typeof onCleanup === "function") onCleanup(root);
@@ -629,7 +656,7 @@ async function waitForServerState(serverJsonPath, handle, dbPath, timeoutMs) {
     if (handle.isExited()) throw new Error(handle.exitedError?.() || "clowder serve exited before publishing server.json");
     const state = readServerState(serverJsonPath);
     if (state && state.pid === handle.pid) {
-      last = state; const sameDb = String(state.dataPath || "").trim() !== "" && path.resolve(String(state.dataPath)) === path.resolve(dbPath);
+      last = state; const sameDb = isSamePath(state.dataPath, dbPath);
       if (sameDb && isLoopbackAddr(state.addr)) return state;
     }
     await sleep(100);
@@ -807,5 +834,5 @@ async function main() {
     console.error(`[verify-release] FAIL: ${err.message}`); process.exitCode = 1;
   }
 }
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMain = process.argv[1] && isSamePath(process.argv[1], fileURLToPath(import.meta.url));
 if (isMain) main();

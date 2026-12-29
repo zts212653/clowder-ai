@@ -53,7 +53,11 @@ func stageWorkUploadTemp(worksRoot string, head []byte, file io.Reader, maxBytes
 		status, safeErr := sanitizeStorageWriteError(err, "failed to stage uploaded work file")
 		return "", 0, 0, status, safeErr
 	}
-	writtenTail, err := io.Copy(tmpFile, io.LimitReader(file, maxBytes-int64(writtenHead)+1))
+	var src io.Reader = file
+	if maxBytes > 0 {
+		src = io.LimitReader(file, maxBytes-int64(writtenHead)+1)
+	}
+	writtenTail, err := io.Copy(tmpFile, src)
 	if err != nil {
 		cleanup()
 		var maxErr *http.MaxBytesError
@@ -72,7 +76,7 @@ func stageWorkUploadTemp(worksRoot string, head []byte, file io.Reader, maxBytes
 		return "", 0, 0, status, safeErr
 	}
 	totalSize := int64(writtenHead) + writtenTail
-	if totalSize > maxBytes {
+	if maxBytes > 0 && totalSize > maxBytes {
 		_ = procutil.Remove(tmpPath)
 		return "", 0, 0, http.StatusRequestEntityTooLarge, fmt.Errorf("file exceeds limit of %d MB for kind %s", maxBytes/(1024*1024), kind)
 	}

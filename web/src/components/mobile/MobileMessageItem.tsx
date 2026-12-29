@@ -1,9 +1,8 @@
-import { FriendGlassBoxRow, FriendPeerTopicChip, resolveDmGroupSummary } from "../FriendTimelineRows";
-import { Check, ChevronRight, Copy, MessageSquare } from "lucide-react";
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { DevicePeerTopicChip, FriendGlassBoxRow, FriendPeerTopicChip, resolveDmGroupSummary } from "../FriendTimelineRows";
+import { ChevronRight, MessageSquare } from "lucide-react";
+import { memo, useMemo, useState } from "react";
 import {
   api,
-  isAutoAuthorizedGroupReply,
   type ActiveAgentState,
   type Agent,
   type Approval,
@@ -11,25 +10,18 @@ import {
   type Attachment,
   type CatGroupMember,
   type Message,
-  type Topic,
   type Work,
 } from "../../lib/api";
 import { resolveAgentLastEventMs } from "../../lib/agentSilence";
 import { extractFriendDeviceId, isAutoAuthorizedFriendOutbound } from "../../lib/friendDm";
-import { isFriendDMMessage } from "../../lib/friendPrivacy";
+import { isDeviceDMMessage, isFriendDMMessage } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
 import { AutoAllowWarningBadge } from "../../ui/OutboundSafetyUI";
 import { copyUserMessageToClipboard, writeTextToClipboard } from "../../lib/messageCopy";
-import {
-  classifyTimelineMessage,
-  formatGroupCatByline,
-  speakerContent,
-  type TimelineSpeaker,
-} from "../../lib/messagePresentation";
+import { classifyTimelineMessage } from "../../lib/messagePresentation";
+import type { MobileBubbleGroupPosition } from "../../lib/mobileTimeline";
 import { useAgentSilenceHint } from "../../lib/useAgentSilenceHint";
 import { workQuote } from "../../lib/works";
-import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
-import { HumanAvatar } from "../../ui/HumanAvatar";
 import { MarkdownContent } from "../markdown/MarkdownContent";
 import { LightboxShell } from "../markdown/MediaLightbox";
 import type { OpenWork } from "../../ui/MessageWorkCard";
@@ -43,6 +35,7 @@ import {
   MobileUserMessage,
   type AgentRuntimeBadgeMeta,
 } from "./MobileMessageParts";
+import { MobileGroupMessage } from "./MobileGroupMessageParts";
 import { WorkPreviewSurface } from "../WorkPreviewSurface";
 import "./MobileMessageItem.css";
 
@@ -63,18 +56,30 @@ export interface MobileMessageItemProps {
   topicId: string;
   topicExternalKey?: string;
   groupMembers?: readonly CatGroupMember[];
+  groupPosition?: MobileBubbleGroupPosition;
+  showSenderHeader?: boolean;
+  tightFollow?: boolean;
+  isActionOpen?: boolean;
+  groupWakePolicy?: string;
+  groupIsDirect?: boolean;
+  onTightenGroupPolicy?: () => Promise<void>;
   agents: Agent[];
   mentionAgents?: Agent[];
+  orderedMessages?: readonly Message[];
   agentById: Map<string, Agent>;
   worksById?: Map<string, Work>;
   approval?: Approval;
+  onToggleAction?: (msgId: string) => void;
+  onCloseAction?: () => void;
   onResolveApproval: (
     approvalId: string,
     body: { decision: ApprovalResolveDecision; option?: string; reason?: string },
   ) => Promise<void>;
   onOpenFile: (path: string) => void;
   onFillComposer: (text: string) => void;
+  onQuoteMessage?: (msg: Message) => void;
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
+  onJumpToMessage?: (targetId: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -115,129 +120,16 @@ function MobileWorkPreviewModal({
   );
 }
 
-function MobileGroupMessage({
-  msg,
-  group,
-  topicId,
-  agents,
-  worksList,
-  workPreview,
-  openWork,
-  copied,
-  onCopyText,
-  onOpenFile,
-  onOpenLightbox,
-}: {
-  msg: Message;
-  group: TimelineSpeaker;
-  topicId: string;
-  agents: Agent[];
-  worksList?: Work[];
-  workPreview: ReactNode;
-  openWork: OpenWork;
-  copied: boolean;
-  onCopyText: (text: string) => void;
-  onOpenFile: (path: string) => void;
-  onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
-}) {
-  const { L, resolvedLocale } = useI18n();
-  const atts = msg.attachments ?? [];
-  const isCat = group.kind !== "human";
-  const senderLabel = isCat ? group.catName : group.ownerName;
-
-  const head = (
-    <div className="m-msg-agent-head">
-      <div className="m-msg-agent-who">
-        <span className="msg-author-group">
-          {isCat ? (
-            <AgentAvatar agent={group.catAgent} size={AVATAR_SIZE.compact} showHarnessCorner={group.kind === "cat" || group.known} />
-          ) : (
-            <HumanAvatar
-              name={group.ownerName}
-              avatar={group.ownerAvatar}
-              size={AVATAR_SIZE.compact}
-              title={group.ownerName}
-            />
-          )}
-          <span className="m-msg-agent-name">{senderLabel}</span>
-        </span>
-        {group.kind === "dispatch" && <span className="m-msg-group-owner">{group.label}</span>}
-        {group.kind === "cat" && (
-          <span className="m-msg-group-owner">
-            {formatGroupCatByline(group, resolvedLocale)}
-          </span>
-        )}
-      </div>
-      <div className="m-msg-agent-acts">
-        {group.kind === "cat" && isAutoAuthorizedGroupReply(msg) && <AutoAllowWarningBadge kind="group" />}
-        <span className="m-msg-agent-time">{formatMsgTime(msg.createdAt)}</span>
-        {msg.content?.trim() && (
-          <button
-            type="button"
-            className={`m-msg-head-btn${copied ? " is-copied" : ""}`}
-            aria-label={copied ? L("已复制", "Copied") : L("复制回复", "Copy reply")}
-            onClick={() => onCopyText(msg.content)}
-          >
-            {copied ? <Check size={12.5} /> : <Copy size={12.5} />}
-          </button>
-        )}
-      </div>
-    </div>
-  );
-
-  const md = msg.content ? (
-    <MarkdownContent
-      content={speakerContent(group, msg.content)}
-      topicId={topicId}
-      agents={agents}
-      works={worksList}
-      compact={!isCat}
-      untrusted={group.kind !== "dispatch"}
-      onOpenFile={onOpenFile}
-      onOpenWork={openWork}
-      onOpenLightbox={onOpenLightbox}
-    />
-  ) : null;
-
-  const attachments = (
-    <MobileMessageAttachments
-      attachments={atts}
-      onOpenLightbox={onOpenLightbox}
-      onOpenFile={onOpenFile}
-      onCopyText={onCopyText}
-    />
-  );
-
-  if (isCat) {
-    return (
-      <article className="m-msg-agent" id={`msg-${msg.id}`}>
-        {head}
-        {md && <div className="m-msg-body">{md}</div>}
-        {attachments}
-        {workPreview}
-      </article>
-    );
-  }
-  return (
-    <article className="m-msg-group-human" id={`msg-${msg.id}`}>
-      {head}
-      {(md || atts.length > 0) && (
-        <div className="m-msg-group-bubble">
-          {attachments}
-          {md && <div className="m-user-md">{md}</div>}
-        </div>
-      )}
-      {workPreview}
-    </article>
-  );
-}
-
 export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMessageItemProps) {
   const {
     msg, agent, isLead, runtimeMeta, agentRuntimeState, topicId, topicExternalKey, groupMembers,
+    orderedMessages,
+    groupPosition, showSenderHeader, tightFollow, isActionOpen, onToggleAction, onCloseAction,
+    groupWakePolicy, groupIsDirect, onTightenGroupPolicy,
     agents, mentionAgents, agentById, worksById, approval, onResolveApproval, onOpenFile,
-    onFillComposer, onOpenLightbox, onToast,
+    onFillComposer, onQuoteMessage, onOpenLightbox, onJumpToMessage, onToast,
   } = props;
+  const groupWakeTightened = groupWakePolicy === "confirm";
   const effectiveMentionAgents = mentionAgents ?? agents;
   const { L, resolvedLocale } = useI18n();
   const [copied, setCopied] = useState(false);
@@ -316,9 +208,19 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
     return (
       <MobileUserMessage
         {...shared}
+        groupMembers={groupMembers}
+        orderedMessages={orderedMessages}
         copied={copied}
+        groupPosition={groupPosition}
+        tightFollow={tightFollow}
+        isActionOpen={isActionOpen}
+        onToggleAction={onToggleAction ? () => onToggleAction(msg.id) : undefined}
+        onCloseAction={onCloseAction}
         onCopyText={handleCopyText}
         onCopyUserMsg={handleCopyUserMsg}
+        onQuoteMessage={onQuoteMessage}
+        onJumpToMessage={onJumpToMessage}
+        onToast={onToast}
       />
     );
   }
@@ -327,8 +229,22 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
       <MobileGroupMessage
         {...shared}
         group={classified.group}
+        groupMembers={groupMembers}
+        orderedMessages={orderedMessages}
+        groupWakeTightened={groupWakeTightened}
+        groupIsDirect={groupIsDirect}
+        onTightenGroupPolicy={onTightenGroupPolicy}
         copied={copied}
+        groupPosition={groupPosition}
+        showSenderHeader={showSenderHeader}
+        tightFollow={tightFollow}
+        isActionOpen={isActionOpen}
+        onToggleAction={onToggleAction ? () => onToggleAction(msg.id) : undefined}
+        onCloseAction={onCloseAction}
         onCopyText={handleCopyText}
+        onQuoteMessage={onQuoteMessage}
+        onJumpToMessage={onJumpToMessage}
+        onToast={onToast}
       />
     );
   }
@@ -342,6 +258,7 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
         worksById={worksById}
         approval={approval}
         onResolveApproval={onResolveApproval}
+        onJumpToMessage={onJumpToMessage}
       />
     );
   }
@@ -350,6 +267,9 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
       {...shared}
       agent={agent}
       isLead={isLead}
+      groupWakeTightened={groupWakeTightened}
+      groupIsDirect={groupIsDirect}
+      onTightenGroupPolicy={onTightenGroupPolicy}
       runtimeMeta={runtimeMeta}
       worksById={worksById}
       approval={approval}
@@ -358,6 +278,10 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
       silentHint={silentHint}
       onToggleInfo={() => setInfoOpen((v) => !v)}
       onCopyText={handleCopyText}
+      onQuoteMessage={onQuoteMessage}
+      groupMembers={groupMembers}
+      orderedMessages={orderedMessages}
+      onJumpToMessage={onJumpToMessage}
       onResolveApproval={onResolveApproval}
     />
   );
@@ -372,7 +296,6 @@ export interface MobileDmGroupRowProps {
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
   onFillComposer: (text: string) => void;
   onSelectTopic: (topicId: string) => void;
-  onSelectFriendTopic: (topic: Topic) => void;
 }
 
 
@@ -385,7 +308,6 @@ function MobileDmEntryCard({
   onOpenLightbox,
   onFillComposer,
   onSelectTopic,
-  onSelectFriendTopic,
 }: {
   dm: Message;
   topicId: string;
@@ -395,7 +317,6 @@ function MobileDmEntryCard({
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
   onFillComposer: (text: string) => void;
   onSelectTopic: (topicId: string) => void;
-  onSelectFriendTopic: (topic: Topic) => void;
 }) {
   const { L } = useI18n();
   const fromName =
@@ -407,22 +328,22 @@ function MobileDmEntryCard({
     ? (agentById.get(dm.recipientAgentId)?.displayName ?? dm.recipientAgentId)
     : "";
   const peerLabel = dm.peerTopicTitle || dm.peerTopicId || "";
-  const isFriendDM = isFriendDMMessage(dm);
-  const showAutoAllowBadge = isAutoAuthorizedFriendOutbound(dm);
+  const isDeviceDM = isDeviceDMMessage(dm);
+  const isFriendDM = !isDeviceDM && isFriendDMMessage(dm);
+  const showAutoAllowBadge = !isDeviceDM && isAutoAuthorizedFriendOutbound(dm);
   const friendDeviceId = showAutoAllowBadge ? extractFriendDeviceId(dm) : "";
-  const peerChip = dm.peerTopicId ? (
-    isFriendDM ? (
-      <FriendPeerTopicChip className="m-dm-peer-btn"
-        peerTopicId={dm.peerTopicId}
-        peerLabel={peerLabel}
-        onSelectTopic={onSelectFriendTopic}
-      />
-    ) : (
-      <button type="button" className="m-dm-peer-btn" onClick={() => onSelectTopic(dm.peerTopicId!)}>
-        {peerLabel}
-      </button>
-    )
-  ) : null;
+  const peerChip =
+    dm.peerTopicId && peerLabel ? (
+      isDeviceDM ? (
+        <DevicePeerTopicChip className="m-dm-peer-btn" peerTopicId={dm.peerTopicId} peerLabel={peerLabel} />
+      ) : isFriendDM ? (
+        <FriendPeerTopicChip className="m-dm-peer-btn" peerLabel={peerLabel} />
+      ) : (
+        <button type="button" className="m-dm-peer-btn" onClick={() => onSelectTopic(dm.peerTopicId!)}>
+          {peerLabel}
+        </button>
+      )
+    ) : null;
   return (
     <div className="m-dm-item">
       <div className="m-dm-item-head">
@@ -488,7 +409,6 @@ export const MobileDmGroupRow = memo(function MobileDmGroupRow({
   onOpenLightbox,
   onFillComposer,
   onSelectTopic,
-  onSelectFriendTopic,
 }: MobileDmGroupRowProps) {
   const { L } = useI18n();
   const { foldTitle, streaming, preview } = resolveDmGroupSummary(messages, agentById, L, summarizeDMPreview);
@@ -514,7 +434,6 @@ export const MobileDmGroupRow = memo(function MobileDmGroupRow({
             onOpenLightbox={onOpenLightbox}
             onFillComposer={onFillComposer}
             onSelectTopic={onSelectTopic}
-            onSelectFriendTopic={onSelectFriendTopic}
           />
         ))}
       </div>

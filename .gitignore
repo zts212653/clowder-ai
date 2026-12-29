@@ -24,3 +24,12 @@ internal/server/webdist/*
 .DS_Store
 .idea/
 .vscode/
+
+# Android build outputs & synced web assets
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/web/
+
+android/.kotlin/

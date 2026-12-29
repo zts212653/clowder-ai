@@ -2,14 +2,9 @@ import {
   ArrowUpRight,
   Check,
   LogOut,
-  Mail,
-  MailOpen,
   MessageSquare,
-  Pin,
-  PinOff,
   Plus,
   RefreshCw,
-  SlidersHorizontal,
   UserPlus,
   Users,
   X,
@@ -26,104 +21,20 @@ import {
 } from "../../lib/api";
 import { resolveGroupMemberOwnerTags } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
-import type { MobileSocialConversationItem } from "../../lib/mobileFriends";
+import {
+  isDirectFriendGroup,
+  resolveDirectFriendPeer,
+} from "../../lib/sidebarCatGroups";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 import { AutoAllowDangerModal } from "../../ui/OutboundSafetyUI";
 import "../../ui/OutboundSafetyUI.css";
 import { MobileBottomSheet } from "./MobileBottomSheet";
 
-export function MobileConversationActionSheet({
-  item,
-  busy,
-  onClose,
-  onTogglePin,
-  onToggleRead,
-  onOpenSettings,
-}: {
-  item: MobileSocialConversationItem | null;
-  busy: boolean;
-  onClose: () => void;
-  onTogglePin: (item: MobileSocialConversationItem) => void;
-  onToggleRead: (item: MobileSocialConversationItem) => void;
-  onOpenSettings: (item: MobileSocialConversationItem) => void;
-}) {
-  const { L } = useI18n();
-  const canPinOrRead = Boolean(item?.topicId);
-  const hasSettings = Boolean(item?.group || item?.friend);
-  return (
-    <MobileBottomSheet
-      open={Boolean(item)}
-      onClose={onClose}
-      expandable={false}
-      ariaLabel={L("会话操作", "Conversation actions")}
-      header={
-        <>
-          <h3>{item?.displayName ?? ""}</h3>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label={L("关闭", "Close")}>
-            <X size={16} />
-          </button>
-        </>
-      }
-    >
-      {item && (
-        <div className="m-bs-group">
-          {canPinOrRead && (
-            <>
-              <button type="button" className="m-bs-row" disabled={busy} onClick={() => onTogglePin(item)}>
-                <span className="m-bs-row-ico">
-                  {item.pinned ? <PinOff size={15} /> : <Pin size={15} />}
-                </span>
-                <span className="m-bs-row-main">
-                  <span className="m-bs-row-title">
-                    {item.pinned ? L("取消置顶", "Unpin conversation") : L("置顶对话", "Pin to top")}
-                  </span>
-                  <span className="m-bs-row-sub">
-                    {item.pinned
-                      ? L("恢复按最近消息活跃度自动排序", "Return to sorting by recent activity")
-                      : L("固定在猫友会话列表最上方", "Keep anchored at the top of Friends chats")}
-                  </span>
-                </span>
-              </button>
-              <div className="m-bs-div" />
-              <button type="button" className="m-bs-row" disabled={busy} onClick={() => onToggleRead(item)}>
-                <span className="m-bs-row-ico">
-                  {item.unread > 0 ? <MailOpen size={15} /> : <Mail size={15} />}
-                </span>
-                <span className="m-bs-row-main">
-                  <span className="m-bs-row-title">
-                    {item.unread > 0 ? L("标为已读", "Mark as read") : L("标为未读", "Mark as unread")}
-                  </span>
-                </span>
-              </button>
-            </>
-          )}
-          {hasSettings && (
-            <>
-              {canPinOrRead && <div className="m-bs-div" />}
-              <button type="button" className="m-bs-row" disabled={busy} onClick={() => onOpenSettings(item)}>
-                <span className="m-bs-row-ico">
-                  <SlidersHorizontal size={15} />
-                </span>
-                <span className="m-bs-row-main">
-                  <span className="m-bs-row-title">
-                    {item.kind === "group"
-                      ? L("猫猫群成员与设置", "Group members & settings")
-                      : L("好友权限与开放猫", "Friend permissions & cats")}
-                  </span>
-                </span>
-              </button>
-            </>
-          )}
-        </div>
-      )}
-    </MobileBottomSheet>
-  );
-}
-
 function GroupMembersDrawerSection({
   group,
   myDeviceId,
+  isDirect,
   invitableFriends,
   inviteOpen,
   pickedInvite,
@@ -134,6 +45,7 @@ function GroupMembersDrawerSection({
 }: {
   group: CatGroupView;
   myDeviceId: string;
+  isDirect: boolean;
   invitableFriends: FriendView[];
   inviteOpen: boolean;
   pickedInvite: Record<string, boolean>;
@@ -148,15 +60,19 @@ function GroupMembersDrawerSection({
   return (
     <>
       <div className="m-bs-sec">
-        <span>{L(`群成员与猫 · ${group.members.length}`, `Members & Cats · ${group.members.length}`)}</span>
-        {invitableFriends.length > 0 && (
+        <span>
+          {isDirect
+            ? L("对话双方与猫", "Participants & Cats")
+            : L(`群成员与猫 · ${group.members.length}`, `Members & Cats · ${group.members.length}`)}
+        </span>
+        {!isDirect && invitableFriends.length > 0 && (
           <button type="button" className="m-fr-link-btn" onClick={onToggleInviteOpen}>
             {inviteOpen ? L("收起", "Hide") : L("+ 拉好友", "+ Invite")}
           </button>
         )}
       </div>
 
-      {inviteOpen && invitableFriends.length > 0 && (
+      {!isDirect && inviteOpen && invitableFriends.length > 0 && (
         <div className="m-bs-group">
           {invitableFriends.map((f, idx) => {
             const picked = Boolean(pickedInvite[f.deviceId]);
@@ -242,6 +158,7 @@ function GroupMembersDrawerSection({
 
 function GroupConfigAndLeaveSection({
   group,
+  isDirect,
   availableAgents,
   busy,
   confirmLeave,
@@ -251,6 +168,7 @@ function GroupConfigAndLeaveSection({
   onLeave,
 }: {
   group: CatGroupView;
+  isDirect: boolean;
   availableAgents: Agent[];
   busy: boolean;
   confirmLeave: boolean;
@@ -260,12 +178,22 @@ function GroupConfigAndLeaveSection({
   onLeave: () => void;
 }) {
   const { L } = useI18n();
+  const wakeOptions = isDirect
+    ? ([
+        ["confirm", L("每次先提示再运行", "Ask before running"), L("仅本对话生效；对方 @ 你的猫或代发前先弹确认卡", "This chat only; asks before waking or relaying")],
+        ["friends", L("允许对方直接唤醒", "Allow direct @-wake"), L("对方 @ 可自动唤醒并直接回复", "They can auto-wake and receive direct replies")],
+      ] as const)
+    : ([
+        ["confirm", L("每次先提示再运行", "Ask before running"), L("仅本群生效；外部 @ 你的猫或代发前先弹确认卡", "This group only; asks before waking or relaying")],
+        ["friends", L("仅我的猫咖好友", "Only my Cat Friends"), L("好友 @ 可自动唤醒，非好友 @ 仍弹确认卡", "Friends auto-wake; non-friends still prompt")],
+        ["all", L("群内所有人（含非好友）", "Anyone in group"), L("高风险：群内任意成员可直接唤醒", "High risk: anyone in group can wake")],
+      ] as const);
   return (
     <>
       <div className="m-bs-group">
         <div className="m-fr-sheet-sec">
           <div className="m-fr-sheet-sec-hd">
-            <strong>{L("我带进群的猫", "My Cats in Group")}</strong>
+            <strong>{isDirect ? L("本对话中开放的猫", "My Cats in Chat") : L("我带进群的猫", "My Cats in Group")}</strong>
           </div>
           <div className="m-fr-chip-wrap">
             {availableAgents.map((ag) => {
@@ -289,16 +217,14 @@ function GroupConfigAndLeaveSection({
 
         <div className="m-fr-sheet-sec">
           <div className="m-fr-sheet-sec-hd">
-            <strong>{L("谁可直接 @ 唤醒我的猫", "Who Can @-Wake My Cats")}</strong>
+            <strong>
+              {isDirect
+                ? L("对方能否直接 @ 唤醒我的猫", "Can They @-Wake My Cats")
+                : L("谁可直接 @ 唤醒我的猫", "Who Can @-Wake My Cats")}
+            </strong>
           </div>
           <div className="m-fr-policy-list">
-            {(
-              [
-                ["confirm", L("每次先提示再运行", "Ask before running"), L("外部 @ 你的猫前先弹确认卡", "Asks before waking your cats")],
-                ["friends", L("仅我的猫咖好友", "Only my Cat Friends"), L("好友在群里 @ 可自动唤醒", "Friends can auto-wake your cats")],
-                ["all", L("群内所有人（含非好友）", "Anyone in group"), L("高风险：群内任意成员可直接唤醒", "High risk: anyone in group can wake")],
-              ] as const
-            ).map(([val, title, desc]) => {
+            {wakeOptions.map(([val, title, desc]) => {
               const active = group.wakePolicy === val;
               const isRisk = val !== "confirm";
               return (
@@ -325,9 +251,13 @@ function GroupConfigAndLeaveSection({
         {confirmLeave ? (
           <div className="m-fr-sheet-sec">
             <span className="m-bs-row-sub">
-              {group.members.length <= 1
-                ? L("你是最后一位成员，退出后该群将自动解散销毁。", "You are the last member; leaving permanently dissolves the group.")
-                : L("退出后将不再接收该群消息，确认退出？", "You will stop receiving messages from this group. Leave?")}
+              {isDirect
+                ? group.members.length <= 1
+                  ? L("退出后将移除本机记录并销毁中继暂存密文。", "Leaving removes local history and destroys relay messages.")
+                  : L("退出后将不再接收这段对话的新消息，确认退出？", "You will stop receiving messages in this chat. Leave?")
+                : group.members.length <= 1
+                  ? L("你是最后一位成员，退出后该群将自动解散销毁。", "You are the last member; leaving permanently dissolves the group.")
+                  : L("退出后将不再接收该群消息，确认退出？", "You will stop receiving messages from this group. Leave?")}
             </span>
             <div className="m-fr-leave-acts">
               <button type="button" className="btn ghost btn-sm" disabled={busy} onClick={() => onSetConfirmLeave(false)}>
@@ -335,7 +265,13 @@ function GroupConfigAndLeaveSection({
               </button>
               <button type="button" className="btn danger btn-sm" disabled={busy} onClick={onLeave}>
                 <LogOut size={13} />
-                <span>{busy ? L("退出中…", "Leaving…") : L("确认退出", "Leave Group")}</span>
+                <span>
+                  {busy
+                    ? L("退出中…", "Leaving…")
+                    : isDirect
+                      ? L("确认退出", "Leave Chat")
+                      : L("确认退出", "Leave Group")}
+                </span>
               </button>
             </div>
           </div>
@@ -347,7 +283,7 @@ function GroupConfigAndLeaveSection({
             onClick={() => onSetConfirmLeave(true)}
           >
             <LogOut size={15} />
-            <span>{L("退出该猫猫群", "Leave Cat Group")}</span>
+            <span>{isDirect ? L("退出这段对话", "Leave Chat") : L("退出该猫猫群", "Leave Cat Group")}</span>
           </button>
         )}
       </div>
@@ -357,12 +293,16 @@ function GroupConfigAndLeaveSection({
 
 function useMobileGroupDrawerActions({
   group,
+  isDirect,
+  displayName,
   onClose,
   onGroupsSnapshotChange,
   showToast,
   L,
 }: {
   group: CatGroupView | null;
+  isDirect: boolean;
+  displayName: string;
   onClose: () => void;
   onGroupsSnapshotChange: (snap: CatGroupSnapshot) => void;
   showToast: (msg: string) => void;
@@ -383,7 +323,13 @@ function useMobileGroupDrawerActions({
       });
       if (okMsg) showToast(okMsg);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : L("更新群设置失败", "Failed to update group"));
+      showToast(
+        err instanceof Error
+          ? err.message
+          : isDirect
+            ? L("更新对话设置失败", "Failed to update chat settings")
+            : L("更新群设置失败", "Failed to update group"),
+      );
     } finally {
       setBusy(false);
     }
@@ -394,7 +340,7 @@ function useMobileGroupDrawerActions({
     setSyncing(true);
     try {
       onGroupsSnapshotChange(await api.syncGroups());
-      showToast(L("已同步群消息", "Group synced"));
+      showToast(isDirect ? L("已同步对话消息", "Chat synced") : L("已同步群消息", "Group synced"));
     } catch (err) {
       showToast(err instanceof Error ? err.message : L("同步失败", "Sync failed"));
     } finally {
@@ -423,9 +369,19 @@ function useMobileGroupDrawerActions({
       const res = await api.leaveGroup(group.id);
       onGroupsSnapshotChange(res.snapshot);
       onClose();
-      showToast(L(`已退出「${group.name}」`, `Left "${group.name}"`));
+      showToast(
+        isDirect
+          ? L(`已退出与「${displayName}」的对话`, `Left chat with "${displayName}"`)
+          : L(`已退出「${displayName}」`, `Left "${displayName}"`),
+      );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : L("退群失败", "Failed to leave group"));
+      showToast(
+        err instanceof Error
+          ? err.message
+          : isDirect
+            ? L("退出对话失败", "Failed to leave chat")
+            : L("退群失败", "Failed to leave group"),
+      );
     } finally {
       setBusy(false);
     }
@@ -458,8 +414,11 @@ export function MobileGroupDetailDrawer({
   const [pickedInvite, setPickedInvite] = useState<Record<string, boolean>>({});
   const [pendingPolicy, setPendingPolicy] = useState<"friends" | "all" | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const isDirect = Boolean(group && isDirectFriendGroup(group, myDeviceId));
+  const directPeer = group && isDirect ? resolveDirectFriendPeer(group, myDeviceId, friends) : null;
+  const heroName = group ? (isDirect ? (directPeer?.label || group.name) : group.name) : "";
   const { busy, syncing, patchGroup, sync, invite, leave } = useMobileGroupDrawerActions({
-    group, onClose, onGroupsSnapshotChange, showToast, L,
+    group, isDirect, displayName: heroName, onClose, onGroupsSnapshotChange, showToast, L,
   });
 
   useEffect(() => {
@@ -473,7 +432,7 @@ export function MobileGroupDetailDrawer({
 
   const availableAgents = agents.filter((a) => a.available);
   const existingIds = new Set(group.members.map((m) => m.deviceId));
-  const invitableFriends = friends.filter((f) => !existingIds.has(f.deviceId));
+  const invitableFriends = isDirect ? [] : friends.filter((f) => !existingIds.has(f.deviceId));
   const pickedInviteIds = Object.keys(pickedInvite).filter((k) => pickedInvite[k]);
 
   return (
@@ -481,17 +440,17 @@ export function MobileGroupDetailDrawer({
       <MobileBottomSheet
         open
         onClose={onClose}
-        ariaLabel={L("猫猫群信息", "Cat Group Info")}
+        ariaLabel={isDirect ? L("对话信息", "Chat Info") : L("猫猫群信息", "Cat Group Info")}
         header={
           <>
-            <h3>{L("猫猫群信息", "Cat Group Info")}</h3>
+            <h3>{isDirect ? L("对话信息", "Chat Info") : L("猫猫群信息", "Cat Group Info")}</h3>
             <div className="m-bs-head-right">
               <button
                 type="button"
                 className="icon-btn"
                 disabled={syncing}
                 onClick={() => void sync()}
-                aria-label={L("同步群消息", "Sync group")}
+                aria-label={isDirect ? L("同步对话消息", "Sync chat") : L("同步群消息", "Sync group")}
               >
                 <RefreshCw size={15} />
               </button>
@@ -504,13 +463,24 @@ export function MobileGroupDetailDrawer({
       >
         <div className="m-fr-sheet-hero">
           <div className="m-fr-sheet-person">
-            <span className="m-fr-group-fallback">
-              <Users size={19} />
-            </span>
+            {isDirect ? (
+              <HumanAvatar
+                name={heroName}
+                avatar={directPeer?.friend?.avatar || directPeer?.member?.avatar}
+                size={38}
+                fallbackInitial="?"
+              />
+            ) : (
+              <span className="m-fr-group-fallback">
+                <Users size={19} />
+              </span>
+            )}
             <div className="m-fr-sheet-person-meta">
-              <div className="m-fr-sheet-name">{group.name}</div>
+              <div className="m-fr-sheet-name">{heroName}</div>
               <div className="m-fr-sheet-sub">
-                {L(`E2EE 无群主猫群 · ${group.members.length} 人`, `Ownerless E2EE group · ${group.members.length} members`)}
+                {isDirect
+                  ? L("端到端加密 1 对 1 好友对话", "1-on-1 E2EE friend chat")
+                  : L(`E2EE 无群主猫群 · ${group.members.length} 人`, `Ownerless E2EE group · ${group.members.length} members`)}
               </div>
             </div>
           </div>
@@ -521,7 +491,7 @@ export function MobileGroupDetailDrawer({
               onClick={() => onOpenGroupChat(group.topicId)}
             >
               <MessageSquare size={15} />
-              <span>{L("进入群聊", "Open Group Chat")}</span>
+              <span>{isDirect ? L("进入对话", "Open Chat") : L("进入群聊", "Open Group Chat")}</span>
               <ArrowUpRight size={14} />
             </button>
           )}
@@ -530,6 +500,7 @@ export function MobileGroupDetailDrawer({
         <GroupMembersDrawerSection
           group={group}
           myDeviceId={myDeviceId}
+          isDirect={isDirect}
           invitableFriends={invitableFriends}
           inviteOpen={inviteOpen}
           pickedInvite={pickedInvite}
@@ -546,6 +517,7 @@ export function MobileGroupDetailDrawer({
 
         <GroupConfigAndLeaveSection
           group={group}
+          isDirect={isDirect}
           availableAgents={availableAgents}
           busy={busy}
           confirmLeave={confirmLeave}
@@ -559,7 +531,7 @@ export function MobileGroupDetailDrawer({
           onSelectWakePolicy={(val) => {
             if (val === group.wakePolicy) return;
             if (val === "friends" || val === "all") setPendingPolicy(val);
-            else void patchGroup({ wakePolicy: val }, L("已更新群唤醒规则", "Wake policy updated"));
+            else void patchGroup({ wakePolicy: val }, L("已更新唤醒规则", "Wake policy updated"));
           }}
           onSetConfirmLeave={setConfirmLeave}
           onLeave={() => void leave()}
@@ -568,14 +540,14 @@ export function MobileGroupDetailDrawer({
 
       <AutoAllowDangerModal
         open={pendingPolicy !== null}
-        kind={pendingPolicy === "all" ? "group_all" : "group_friends"}
-        targetName={group.name}
+        kind={isDirect ? "direct_friends" : pendingPolicy === "all" ? "group_all" : "group_friends"}
+        targetName={heroName}
         busy={busy}
         onCancel={() => setPendingPolicy(null)}
         onConfirm={async () => {
           if (!pendingPolicy) return;
           const next: CatGroupWakePolicy = pendingPolicy;
-          await patchGroup({ wakePolicy: next }, L("已更新群唤醒规则", "Wake policy updated"));
+          await patchGroup({ wakePolicy: next }, L("已更新唤醒规则", "Wake policy updated"));
           setPendingPolicy(null);
         }}
       />

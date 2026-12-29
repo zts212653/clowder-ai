@@ -78,7 +78,7 @@ func NewTelemetryReporter(opts TelemetryOptions) *TelemetryReporter {
 	}
 	client := opts.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: TelemetryDefaultHTTPTimeout}
+		client = NewDirectFirstHTTPClient(TelemetryDefaultHTTPTimeout)
 	}
 	checkEvery := opts.CheckInterval
 	if checkEvery <= 0 {
@@ -353,7 +353,7 @@ func (r *TelemetryReporter) SendIfDue(ctx context.Context) bool {
 		return false
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if resp.StatusCode != http.StatusNoContent {
 		return false
 	}
 	_ = r.store.SetSetting(ctx, TelemetrySettingLastSentAt, now.UTC().Format(time.RFC3339))

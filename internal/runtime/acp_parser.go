@@ -30,17 +30,19 @@ type acpPromptUsage struct {
 const maxACPTurnTailBytes = 4096
 
 type acpEventParser struct {
-	emittedTools   map[string]string          // toolCallId -> toolName
-	emittedKinds   map[string]string          // toolCallId -> ACP tool kind (read, edit, ...)
-	emittedInputs  map[string]json.RawMessage // toolCallId -> initial rawInput
-	defaultModel   string
-	toolObserver   acpToolObserver
-	msgImgSeq      int
-	turnTextMu     sync.Mutex
-	turnTail       []byte // bounded tail for extractACPExecutorError (avoids duplicating multi-MB replies)
-	turnTailDrop   bool   // true when current line exceeded maxACPTurnTailBytes without a newline
-	notAtLineStart bool   // false initially (at start of turn/line)
-	pendingWarn    []byte // buffered trailing line-start "⚠..." candidate held until turn end or next content
+	emittedTools     map[string]string          // toolCallId -> toolName
+	emittedKinds     map[string]string          // toolCallId -> ACP tool kind (read, edit, ...)
+	emittedInputs    map[string]json.RawMessage // toolCallId -> initial rawInput
+	defaultModel     string
+	toolObserver     acpToolObserver
+	msgImgSeq        int
+	turnTextMu       sync.Mutex
+	turnTail         []byte // bounded tail for extractACPExecutorError (avoids duplicating multi-MB replies)
+	turnTailDrop     bool   // true when current line exceeded maxACPTurnTailBytes without a newline
+	notAtLineStart   bool   // false initially (at start of turn/line)
+	turnHasActivity  bool   // true once emitted prose, non-empty thinking, tool events, or images occur in this turn
+	pendingWarn      []byte // buffered error candidate (trailing "⚠..." line or whole-turn standalone intercept)
+	pendingIntercept bool   // true when pendingWarn buffers a whole-turn standalone intercept candidate
 }
 
 // acpContent decodes the common text chunk form ({"text": "..."} or "...") directly
@@ -159,6 +161,11 @@ func extractACPPromptUsage(result json.RawMessage, fallbackModel string) (*acpPr
 			ModelID string          `json:"modelId"`
 			Model   string          `json:"model"`
 			Usage   *acpPromptUsage `json:"usage"`
+			Quota   *struct {
+				ModelUsage []struct {
+					Model string `json:"model"`
+				} `json:"model_usage"`
+			} `json:"quota"`
 			acpPromptUsage
 		} `json:"_meta"`
 	}
@@ -188,6 +195,14 @@ func extractACPPromptUsage(result json.RawMessage, fallbackModel string) (*acpPr
 		model = strings.TrimSpace(resp.Meta.ModelID)
 		if model == "" {
 			model = strings.TrimSpace(resp.Meta.Model)
+		}
+		if model == "" && resp.Meta.Quota != nil {
+			for i := len(resp.Meta.Quota.ModelUsage) - 1; i >= 0; i-- {
+				if m := strings.TrimSpace(resp.Meta.Quota.ModelUsage[i].Model); m != "" {
+					model = m
+					break
+				}
+			}
 		}
 	}
 	if model == "" {
@@ -244,34 +259,60 @@ func (p *acpEventParser) appendAssistantText(text string) {
 }
 
 // handleAssistantText streams normal assistant text immediately while holding
-// a trailing line-start "⚠..." candidate until either more content arrives
-// (flushed verbatim) or the turn completes (converted to an error without
-// polluting visible reply text if it matches an ACP executor error).
+// a trailing line-start "⚠..." candidate or a whole-turn standalone intercept
+// notice until either more content arrives (flushed verbatim) or the turn
+// completes (converted to an error without polluting visible reply text).
 func (p *acpEventParser) handleAssistantText(text string, emit func(Event)) {
-	var toEmit string
+	if text == "" {
+		return
+	}
+	var toEmit, emitNow string
 	p.turnTextMu.Lock()
+	if !p.turnHasActivity && (len(p.pendingWarn) == 0 || p.pendingIntercept) {
+		combined := text
+		if len(p.pendingWarn) > 0 {
+			combined = string(p.pendingWarn) + text
+		}
+		if canExtendToACPStandaloneIntercept(combined) {
+			p.pendingWarn = append(p.pendingWarn[:0], combined...)
+			p.pendingIntercept = true
+			p.turnTextMu.Unlock()
+			return
+		}
+		if p.pendingIntercept {
+			text = combined
+			p.pendingWarn = p.pendingWarn[:0]
+			p.pendingIntercept = false
+		}
+	}
+
 	if len(p.pendingWarn) > 0 {
 		hasNL := bytes.IndexByte(bytes.TrimLeft(p.pendingWarn, "\r\n"), '\n') >= 0
-		if hasNL {
-			if isOnlyLineBreaks(text) && len(p.pendingWarn)+len(text) <= maxACPTurnTailBytes {
-				p.pendingWarn = append(p.pendingWarn, text...)
-				p.turnTextMu.Unlock()
-				return
-			}
-			toEmit = string(p.pendingWarn)
-			p.pendingWarn = p.pendingWarn[:0]
-			p.notAtLineStart = toEmit[len(toEmit)-1] != '\n'
-		} else {
+		canAppend := isOnlyLineBreaks(text)
+		if !hasNL {
 			nl := strings.IndexByte(text, '\n')
-			if (nl < 0 || isOnlyLineBreaks(text[nl:])) && len(p.pendingWarn)+len(text) <= maxACPTurnTailBytes {
-				p.pendingWarn = append(p.pendingWarn, text...)
-				p.turnTextMu.Unlock()
-				return
-			}
-			toEmit = string(p.pendingWarn)
-			p.pendingWarn = p.pendingWarn[:0]
-			p.notAtLineStart = toEmit[len(toEmit)-1] != '\n'
+			canAppend = nl < 0 || isOnlyLineBreaks(text[nl:])
 		}
+		if canAppend && len(p.pendingWarn)+len(text) <= maxACPTurnTailBytes {
+			p.pendingWarn = append(p.pendingWarn, text...)
+			p.turnTextMu.Unlock()
+			return
+		}
+		toEmit = string(p.pendingWarn)
+		p.pendingWarn = p.pendingWarn[:0]
+		p.notAtLineStart = toEmit[len(toEmit)-1] != '\n'
+		p.turnHasActivity = true
+	}
+
+	var hold string
+	emitNow, hold = splitACPTrailingWarningChunk(text, !p.notAtLineStart)
+	if hold != "" {
+		p.pendingWarn = append(p.pendingWarn[:0], hold...)
+		p.pendingIntercept = false
+	}
+	if emitNow != "" {
+		p.notAtLineStart = emitNow[len(emitNow)-1] != '\n'
+		p.turnHasActivity = true
 	}
 	p.turnTextMu.Unlock()
 
@@ -279,35 +320,26 @@ func (p *acpEventParser) handleAssistantText(text string, emit func(Event)) {
 		p.appendAssistantText(toEmit)
 		emit(Event{Kind: EventTextDelta, Text: toEmit})
 	}
-
-	p.turnTextMu.Lock()
-	atLineStart := !p.notAtLineStart
-	emitNow, hold := splitACPTrailingWarningChunk(text, atLineStart)
-	if hold != "" {
-		p.pendingWarn = append(p.pendingWarn[:0], hold...)
-		if emitNow != "" {
-			p.notAtLineStart = emitNow[len(emitNow)-1] != '\n'
-		}
-	} else {
-		p.notAtLineStart = text[len(text)-1] != '\n'
-	}
-	p.turnTextMu.Unlock()
-
 	if emitNow != "" {
 		p.appendAssistantText(emitNow)
 		emit(Event{Kind: EventTextDelta, Text: emitNow})
 	}
 }
 
-func (p *acpEventParser) flushPendingWarn(emit func(Event)) {
+func (p *acpEventParser) flushPending(emit func(Event), markActivity bool) {
 	p.turnTextMu.Lock()
+	if markActivity {
+		p.turnHasActivity = true
+	}
 	if len(p.pendingWarn) == 0 {
 		p.turnTextMu.Unlock()
 		return
 	}
 	pending := string(p.pendingWarn)
 	p.pendingWarn = p.pendingWarn[:0]
+	p.pendingIntercept = false
 	p.notAtLineStart = pending[len(pending)-1] != '\n'
+	p.turnHasActivity = true
 	p.turnTextMu.Unlock()
 
 	p.appendAssistantText(pending)
@@ -316,18 +348,22 @@ func (p *acpEventParser) flushPendingWarn(emit func(Event)) {
 	}
 }
 
-// finishTurn inspects any buffered trailing warning line at turn completion.
-// If it matches an ACP executor error, the warning text is discarded (never
-// emitted as reply prose) and the normalized error string is returned;
-// otherwise any buffered warning text is flushed verbatim as EventTextDelta.
+// finishTurn inspects any buffered error candidate at turn completion.
+// If it matches an ACP executor error or standalone intercept notice, the
+// candidate text is discarded (never emitted as reply prose) and the
+// normalized error string is returned; otherwise any buffered text is flushed
+// verbatim as EventTextDelta.
 func (p *acpEventParser) finishTurn(emit func(Event)) string {
 	p.turnTextMu.Lock()
 	pending := ""
+	wasIntercept := p.pendingIntercept
 	if len(p.pendingWarn) > 0 {
 		pending = string(p.pendingWarn)
 		p.pendingWarn = p.pendingWarn[:0]
 	}
+	p.pendingIntercept = false
 	p.notAtLineStart = false
+	p.turnHasActivity = false
 	tail := ""
 	if len(p.turnTail) > 0 {
 		tail = string(p.turnTail)
@@ -337,7 +373,11 @@ func (p *acpEventParser) finishTurn(emit func(Event)) string {
 	p.turnTextMu.Unlock()
 
 	if pending != "" {
-		if errStr := extractACPExecutorError(pending); errStr != "" {
+		extract := extractACPExecutorError
+		if wasIntercept {
+			extract = extractACPStandaloneIntercept
+		}
+		if errStr := extract(pending); errStr != "" {
 			return errStr
 		}
 		if emit != nil {
@@ -388,7 +428,7 @@ func (p *acpEventParser) HandleUpdate(params json.RawMessage, wantSessionID stri
 			p.handleAssistantText(text, emit)
 		}
 		if len(imgs) > 0 {
-			p.flushPendingWarn(emit)
+			p.flushPending(emit, true)
 			p.msgImgSeq++
 			emit(Event{
 				Kind:       EventToolResult,
@@ -400,15 +440,15 @@ func (p *acpEventParser) HandleUpdate(params json.RawMessage, wantSessionID stri
 			})
 		}
 	case "agent_thought_chunk":
-		p.flushPendingWarn(emit)
 		if text, _ := u.Content.extractTextAndImages(); text != "" {
+			p.flushPending(emit, strings.TrimSpace(text) != "")
 			emit(Event{Kind: EventThinkingDelta, Text: text})
 		}
 	case "tool_call":
-		p.flushPendingWarn(emit)
+		p.flushPending(emit, true)
 		p.handleToolCall(u, emit)
 	case "tool_call_update":
-		p.flushPendingWarn(emit)
+		p.flushPending(emit, true)
 		p.handleToolCallUpdate(u, emit)
 	case "usage_update":
 		p.handleUsageUpdate(u, emit)
@@ -421,16 +461,16 @@ func (p *acpEventParser) handleToolCall(u *acpSessionUpdate, emit func(Event)) {
 	if name == "" {
 		name = "tool"
 	}
+	toolInput := compactJSONOrEmpty(u.RawInput)
 	if u.ToolCallID != "" {
 		p.emittedTools[u.ToolCallID] = name
 		if k := strings.ToLower(strings.TrimSpace(u.Kind)); k != "" {
 			p.emittedKinds[u.ToolCallID] = k
 		}
-		if len(bytes.TrimSpace(u.RawInput)) > 0 {
+		if toolInput != "" {
 			p.emittedInputs[u.ToolCallID] = append(json.RawMessage(nil), u.RawInput...)
 		}
 	}
-	toolInput := compactJSONOrEmpty(u.RawInput)
 	if p.toolObserver != nil {
 		p.toolObserver.OnToolUse(u.ToolCallID, name, toolInput)
 	}
@@ -440,6 +480,21 @@ func (p *acpEventParser) handleToolCall(u *acpSessionUpdate, emit func(Event)) {
 		ToolName:  name,
 		ToolInput: toolInput,
 	})
+}
+
+func (p *acpEventParser) resolveUpdateToolInput(u *acpSessionUpdate) string {
+	if in := compactJSONOrEmpty(u.RawInput); in != "" {
+		if u.ToolCallID != "" {
+			p.emittedInputs[u.ToolCallID] = append(json.RawMessage(nil), u.RawInput...)
+		}
+		return in
+	}
+	if u.ToolCallID != "" && len(p.emittedInputs[u.ToolCallID]) == 0 {
+		if title := strings.TrimSpace(u.Title); title != "" && p.emittedTools[u.ToolCallID] != "" && title != p.emittedTools[u.ToolCallID] {
+			return title
+		}
+	}
+	return ""
 }
 
 func (p *acpEventParser) handleToolCallUpdate(u *acpSessionUpdate, emit func(Event)) {
@@ -452,11 +507,9 @@ func (p *acpEventParser) handleToolCallUpdate(u *acpSessionUpdate, emit func(Eve
 		if k := strings.ToLower(strings.TrimSpace(u.Kind)); k != "" {
 			p.emittedKinds[u.ToolCallID] = k
 		}
-		if len(bytes.TrimSpace(u.RawInput)) > 0 {
-			p.emittedInputs[u.ToolCallID] = append(json.RawMessage(nil), u.RawInput...)
-		}
 	}
 	emittedNewUse := false
+	lateInput := ""
 	if u.ToolCallID != "" && p.emittedTools[u.ToolCallID] == "" {
 		if name == "" {
 			name = "tool"
@@ -464,6 +517,9 @@ func (p *acpEventParser) handleToolCallUpdate(u *acpSessionUpdate, emit func(Eve
 		p.emittedTools[u.ToolCallID] = name
 		emittedNewUse = true
 		toolInput := compactJSONOrEmpty(u.RawInput)
+		if toolInput != "" {
+			p.emittedInputs[u.ToolCallID] = append(json.RawMessage(nil), u.RawInput...)
+		}
 		if p.toolObserver != nil {
 			p.toolObserver.OnToolUse(u.ToolCallID, name, toolInput)
 		}
@@ -473,10 +529,12 @@ func (p *acpEventParser) handleToolCallUpdate(u *acpSessionUpdate, emit func(Eve
 			ToolName:  name,
 			ToolInput: toolInput,
 		})
+	} else {
+		lateInput = p.resolveUpdateToolInput(u)
 	}
 	st := strings.ToLower(strings.TrimSpace(u.Status))
 	if st == "completed" || st == "failed" || st == "error" {
-		p.emitToolCallResult(u, name, st, emit)
+		p.emitToolCallResult(u, name, st, lateInput, emit)
 		return
 	}
 	out, _ := u.Content.extractTextAndImages()
@@ -486,18 +544,19 @@ func (p *acpEventParser) handleToolCallUpdate(u *acpSessionUpdate, emit func(Eve
 			out = compactJSONOrEmpty(u.RawOutput)
 		}
 	}
-	if out != "" || !emittedNewUse {
+	if out != "" || lateInput != "" || !emittedNewUse {
 		emit(Event{
 			Kind:              EventToolProgress,
 			ToolUseID:         u.ToolCallID,
 			ToolName:          name,
+			ToolInput:         lateInput,
 			ToolOutput:        out,
 			ToolOutputReplace: true,
 		})
 	}
 }
 
-func (p *acpEventParser) emitToolCallResult(u *acpSessionUpdate, name, st string, emit func(Event)) {
+func (p *acpEventParser) emitToolCallResult(u *acpSessionUpdate, name, st, lateInput string, emit func(Event)) {
 	toolStatus := "ok"
 	if st == "failed" || st == "error" {
 		toolStatus = "error"
@@ -527,6 +586,7 @@ func (p *acpEventParser) emitToolCallResult(u *acpSessionUpdate, name, st string
 		Kind:       EventToolResult,
 		ToolUseID:  u.ToolCallID,
 		ToolName:   name,
+		ToolInput:  lateInput,
 		ToolOutput: out,
 		ToolStatus: toolStatus,
 		ToolImages: imgs,

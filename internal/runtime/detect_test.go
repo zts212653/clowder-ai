@@ -178,6 +178,33 @@ func TestParseCodexModelsPayload(t *testing.T) {
 	}
 }
 
+func TestCodexConfiguredDefault(t *testing.T) {
+	t.Parallel()
+	res, _ := parseCodexModelsPayload([]codexModelPayload{
+		{ID: "astra", IsDefault: true, DefaultReasoningEffort: "high"},
+		{ID: "sol", DisplayName: "Sol", DefaultReasoningEffort: "low",
+			SupportedReasoningEfforts: []struct {
+				ReasoningEffort string `json:"reasoningEffort"`
+			}{{ReasoningEffort: "low"}}},
+	})
+	for _, raw := range []string{`{}`, `{"config":{"model":null}}`, `invalid`} {
+		applyCodexConfiguredDefault(&res, []byte(raw))
+		if res.DefaultModel != "astra" || !res.Options[0].IsDefault {
+			t.Fatalf("missing config changed catalog default: %+v", res)
+		}
+	}
+	applyCodexConfiguredDefault(&res, []byte(`{"config":{"model":"sol"}}`))
+	if res.DefaultModel != "sol" || res.DefaultModelLabel != "Sol" || res.DefaultEffort != "low" ||
+		len(res.DefaultEffortLevels) != 1 || res.Options[0].IsDefault || !res.Options[1].IsDefault {
+		t.Fatalf("configured model did not replace catalog default: %+v", res)
+	}
+	applyCodexConfiguredDefault(&res, []byte(`{"config":{"model":"custom"}}`))
+	if res.DefaultModel != "custom" || res.DefaultModelLabel != "custom" || res.DefaultEffort != "" ||
+		len(res.DefaultEffortLevels) != 0 || res.Options[1].IsDefault {
+		t.Fatalf("unlisted model inherited catalog metadata: %+v", res)
+	}
+}
+
 func TestParseAntigravityModelsOutput(t *testing.T) {
 	t.Parallel()
 	raw := "\r\x1b[32mFetching available models...\x1b[0m\r\n" +
@@ -376,6 +403,21 @@ func TestRunProbeOutputCancelRaceFree(t *testing.T) {
 		if ok {
 			t.Fatalf("expected cancelled probe to return ok=false")
 		}
+	}
+}
+
+func TestProbeBinaryVersionNodeScript(t *testing.T) {
+	t.Parallel()
+	if _, ok := ResolveCLIBinary("node"); !ok {
+		return
+	}
+	script := filepath.Join(t.TempDir(), "zcode.cjs")
+	src := "#!/usr/bin/env node\nconsole.log('0.16.9');\n"
+	if err := os.WriteFile(script, []byte(src), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := probeBinaryVersion(context.Background(), script); got != "v0.16.9" {
+		t.Fatalf("probeBinaryVersion(%q) = %q, want v0.16.9", script, got)
 	}
 }
 

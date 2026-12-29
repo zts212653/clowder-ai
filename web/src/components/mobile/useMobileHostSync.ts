@@ -166,6 +166,7 @@ interface MobileHostGlobalEventsParams {
   setCatPresets: React.Dispatch<React.SetStateAction<CatCafePreset[]>>;
   setFriendsSnapshot: React.Dispatch<React.SetStateAction<FriendsSnapshot | null>>;
   setGroupsSnapshot: React.Dispatch<React.SetStateAction<CatGroupSnapshot | null>>;
+  setLoadedHostId: React.Dispatch<React.SetStateAction<string>>;
   applyHostStyleSnapshot: (styleSnap: UIStyleSnapshot, hostId: string) => void;
   refreshAllHostsInbox: () => Promise<void>;
 }
@@ -177,7 +178,7 @@ function buildMobileHostGlobalHandlers(
 ): Parameters<typeof subscribeGlobalEvents>[0] {
   const {
     subscribedHostId, setTopics, setProjects, setAgents, setHarnesses,
-    setCatPresets, setFriendsSnapshot, setGroupsSnapshot, applyHostStyleSnapshot, refreshAllHostsInbox,
+    setCatPresets, setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId, applyHostStyleSnapshot, refreshAllHostsInbox,
   } = params;
   let hostSyncToken = 0;
   let activeSync: ActiveHostGlobalSync | null = null;
@@ -209,6 +210,7 @@ function buildMobileHostGlobalHandlers(
         });
         if (friendsSnap) setFriendsSnapshot(friendsSnap);
         if (groupsSnap) setGroupsSnapshot(groupsSnap);
+        setLoadedHostId(subscribedHostId);
       })
       .catch(() => {
         if (activeSync && activeSync.token === token) activeSync = null;
@@ -305,6 +307,10 @@ function buildMobileHostGlobalHandlers(
       stream.changed();
       setGroupsSnapshot((prev) => applyGroupWorkingUpdate(prev, ev));
     },
+    onDevicesUpdated: () => {
+      if (!isCurrentHost()) return;
+      void relayClient.refreshRemoteOwnedNodes(subscribedHostId);
+    },
   };
 }
 
@@ -312,7 +318,7 @@ function useMobileHostGlobalEvents(params: MobileHostGlobalEventsParams) {
   const streamRef = useRef<MobileStartupStream | null>(null);
   const {
     subscribedHostId, sessionReady, activeHostIdRef, setTopics, setProjects,
-    setAgents, setHarnesses, setCatPresets, setFriendsSnapshot, setGroupsSnapshot,
+    setAgents, setHarnesses, setCatPresets, setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId,
     applyHostStyleSnapshot, refreshAllHostsInbox,
   } = params;
   useEffect(() => {
@@ -324,7 +330,7 @@ function useMobileHostGlobalEvents(params: MobileHostGlobalEventsParams) {
       buildMobileHostGlobalHandlers(
         {
           subscribedHostId, activeHostIdRef, setTopics, setProjects, setAgents,
-          setHarnesses, setCatPresets, setFriendsSnapshot, setGroupsSnapshot,
+          setHarnesses, setCatPresets, setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId,
           applyHostStyleSnapshot, refreshAllHostsInbox,
         },
         isCurrentHost, stream,
@@ -337,7 +343,7 @@ function useMobileHostGlobalEvents(params: MobileHostGlobalEventsParams) {
     };
   }, [
     subscribedHostId, sessionReady, activeHostIdRef, setTopics, setProjects,
-    setAgents, setHarnesses, setCatPresets, setFriendsSnapshot, setGroupsSnapshot,
+    setAgents, setHarnesses, setCatPresets, setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId,
     applyHostStyleSnapshot, refreshAllHostsInbox,
   ]);
   return streamRef;
@@ -361,6 +367,7 @@ interface UseActiveHostLoaderOptions {
   setTopics: React.Dispatch<React.SetStateAction<Topic[]>>;
   setFriendsSnapshot: React.Dispatch<React.SetStateAction<FriendsSnapshot | null>>;
   setGroupsSnapshot: React.Dispatch<React.SetStateAction<CatGroupSnapshot | null>>;
+  setLoadedHostId: React.Dispatch<React.SetStateAction<string>>;
   setHostLoadError: React.Dispatch<React.SetStateAction<string>>;
   setHandledApprovals: React.Dispatch<React.SetStateAction<Approval[]>>;
   setPendingByHost: React.Dispatch<React.SetStateAction<Record<string, MultiHostInboxEntry[]>>>;
@@ -370,7 +377,7 @@ async function fetchActiveHostDataBundle(isStale: () => boolean) {
   return Promise.all([
     loadMobileHostAppearance(api, isStale),
     api.listHarnesses(false).catch(() => null),
-    api.listProjects().catch(() => null),
+    api.listProjects().then((r) => r.projects).catch(() => null),
     api.listTopics(),
     api.getFriends().catch(() => null),
     api.getGroups().catch(() => null),
@@ -395,6 +402,7 @@ function useActiveHostLoader({
   setTopics,
   setFriendsSnapshot,
   setGroupsSnapshot,
+  setLoadedHostId,
   setHostLoadError,
   setHandledApprovals,
   setPendingByHost,
@@ -412,6 +420,7 @@ function useActiveHostLoader({
       setTopics([]);
       setFriendsSnapshot(null);
       setGroupsSnapshot(null);
+      setLoadedHostId("");
       onResetEmptyHostRef.current();
       return;
     }
@@ -419,6 +428,7 @@ function useActiveHostLoader({
     setHostLoadError("");
     try {
       await relayClient.ensureSession(reqHostId);
+      void relayClient.refreshRemoteOwnedNodes(reqHostId);
       // A render that started the handshake still owns its errors. Leave the
       // snapshot to the ready render, after it has installed the subscription.
       if (!activeHostSessionReady || isStale()) return;
@@ -444,6 +454,7 @@ function useActiveHostLoader({
       setTopics((prev) => mergeTopicsSnapshotList(prev, tpList));
       setFriendsSnapshot(friendsSnap);
       setGroupsSnapshot(groupsSnap);
+      setLoadedHostId(reqHostId);
       if (inboxSnap) {
         setHandledApprovals(inboxSnap.handledApprovals ?? []);
         const entries = buildInboxPendingEntries(inboxSnap.pendingApprovals ?? [], tpList);
@@ -470,7 +481,7 @@ function useActiveHostLoader({
     activeHostId, activeHostName, activeHostOnline, activeHostStatusKnown, activeHostSessionReady,
     streamRef, activeHostIdRef, hostLoadSeqRef, onSelectDefaultTopicRef, onResetEmptyHostRef,
     applyHostStyleSnapshot, setAgents, setHarnesses, setProjects, setTopics,
-    setFriendsSnapshot, setGroupsSnapshot, setHostLoadError, setHandledApprovals, setPendingByHost,
+    setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId, setHostLoadError, setHandledApprovals, setPendingByHost,
   ]);
 
   useEffect(() => {
@@ -574,6 +585,7 @@ export function useMobileHostSync({
   const [topics, setTopics] = useState<Topic[]>([]);
   const [friendsSnapshot, setFriendsSnapshot] = useState<FriendsSnapshot | null>(null);
   const [groupsSnapshot, setGroupsSnapshot] = useState<CatGroupSnapshot | null>(null);
+  const [loadedHostId, setLoadedHostId] = useState("");
   const [hostLoadError, setHostLoadError] = useState("");
   const [pendingByHost, setPendingByHost] = useState<Record<string, MultiHostInboxEntry[]>>({});
   const [handledApprovals, setHandledApprovals] = useState<Approval[]>([]);
@@ -597,6 +609,21 @@ export function useMobileHostSync({
   activeHostIdRef.current = activeHostId;
   const hostLoadSeqRef = useRef(0);
 
+  const prevHostIdRef = useRef(activeHostId);
+  useEffect(() => {
+    if (prevHostIdRef.current === activeHostId) return;
+    prevHostIdRef.current = activeHostId;
+    setLoadedHostId("");
+    setAgents([]);
+    setHarnesses([]);
+    setProjects([]);
+    setTopics([]);
+    setFriendsSnapshot(null);
+    setGroupsSnapshot(null);
+    setHandledApprovals([]);
+    setHostLoadError("");
+  }, [activeHostId]);
+
   const appearance = useMobileHostAppearance(activeHostId, hostLoadSeqRef, setAgents);
 
   const refreshAllHostsInbox = useCallback(async () => {
@@ -608,16 +635,19 @@ export function useMobileHostSync({
   const streamRef = useMobileHostGlobalEvents({
     subscribedHostId: activeHostId, sessionReady: activeHostSessionReady, activeHostIdRef,
     setTopics, setProjects, setAgents, setHarnesses, setCatPresets: appearance.setCatPresets,
-    setFriendsSnapshot, setGroupsSnapshot, applyHostStyleSnapshot: appearance.applyHostStyleSnapshot, refreshAllHostsInbox,
+    setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId, applyHostStyleSnapshot: appearance.applyHostStyleSnapshot, refreshAllHostsInbox,
   });
 
   const loadActiveHostData = useActiveHostLoader({
     activeHostId, activeHostName, activeHostOnline, activeHostStatusKnown, activeHostSessionReady,
     streamRef, activeHostIdRef, hostLoadSeqRef, onSelectDefaultTopicRef, onResetEmptyHostRef,
     applyHostStyleSnapshot: appearance.applyHostStyleSnapshot, setAgents, setHarnesses,
-    setProjects, setTopics, setFriendsSnapshot, setGroupsSnapshot, setHostLoadError, setHandledApprovals, setPendingByHost,
+    setProjects, setTopics, setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId, setHostLoadError, setHandledApprovals, setPendingByHost,
   });
 
+  const hostDataLoading = Boolean(
+    activeHost && !(activeHostStatusKnown && !activeHostOnline) && !hostLoadError && loadedHostId !== activeHostId,
+  );
   const readyAgents = useMemo(() => agents.filter((a) => isAgentReady(a)), [agents]);
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const totalPendingCount = useMemo(
@@ -626,7 +656,7 @@ export function useMobileHostSync({
   );
 
   return {
-    snap, activeHost, activeHostId, activeHostSessionReady,
+    snap, activeHost, activeHostId, activeHostSessionReady, hostDataLoading,
     themeChoice: appearance.themeChoice, setThemeChoice: appearance.setThemeChoice,
     viewportStyle: appearance.viewportStyle, resolvedLocale: appearance.resolvedLocale,
     i18nCtxValue: appearance.i18nCtxValue, styleCtxVal: appearance.styleCtxVal,

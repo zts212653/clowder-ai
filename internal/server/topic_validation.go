@@ -182,43 +182,21 @@ func resolveHarnessEffortLevels(cached []runtime.DetectedHarness, adapter, model
 	if adapter == "" {
 		return nil
 	}
-	for _, h := range cached {
-		if !strings.EqualFold(strings.TrimSpace(h.ID), adapter) {
-			continue
-		}
-		opt := findEffectiveHarnessModelOption(h, model)
-		if opt != nil {
-			if len(opt.EffortLevels) > 0 {
-				return opt.EffortLevels
+	if h, res, ok := runtime.ResolveEffectiveModel(cached, adapter, model); ok {
+		if res.Option != nil {
+			if len(res.Option.EffortLevels) > 0 {
+				return res.Option.EffortLevels
 			}
-			if model != "" && strings.TrimSpace(opt.DefaultEffort) == "" && harnessHasPerModelEfforts(h) {
+			if strings.TrimSpace(res.Option.DefaultEffort) == "" && harnessHasPerModelEfforts(h) {
 				return nil
 			}
 		}
 		if len(h.DefaultEffortLevels) > 0 {
 			return h.DefaultEffortLevels
 		}
-		break
 	}
 	if spec, ok := runtime.FindSpec(adapter); ok && len(spec.DefaultEffortLevels) > 0 {
 		return spec.DefaultEffortLevels
-	}
-	return nil
-}
-
-func findEffectiveHarnessModelOption(h runtime.DetectedHarness, explicitModel string) *runtime.ModelOption {
-	if explicitModel != "" {
-		return runtime.ResolveModelOption(h.ModelOptions, explicitModel)
-	}
-	if defID := strings.TrimSpace(h.DefaultModel); defID != "" {
-		if opt := runtime.ResolveModelOption(h.ModelOptions, defID); opt != nil {
-			return opt
-		}
-	}
-	for i := range h.ModelOptions {
-		if h.ModelOptions[i].IsDefault {
-			return &h.ModelOptions[i]
-		}
 	}
 	return nil
 }

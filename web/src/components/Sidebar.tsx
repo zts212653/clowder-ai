@@ -1,10 +1,8 @@
 import { Cat, Inbox, Plus } from "lucide-react";
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type MutableRefObject, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   isAgentReady,
-  isFriendTopic,
   type Agent,
-  type CatGroupView,
   type CompanionSnapshot,
   type FriendView,
   type GroupResult,
@@ -20,15 +18,15 @@ import {
   DEFAULT_NEW_TOPIC_BUTTON_POSITION,
   type NewTopicButtonPosition,
 } from "../lib/newTopicPrefs";
+import { freeTopicProject, NO_PROJECT_GROUP_ID } from "../lib/sidebarView";
 import { getTopicDisplayTitle } from "../lib/topicTitle";
 import { getStyleCopy, useUIStyle } from "../lib/uiStyle";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { SidebarSearchStrip } from "./sidebar/SidebarFilterChips";
-import { SidebarCatGroupsSection } from "./sidebar/SidebarCatGroups";
 import { restoreTopicProjectFocus, TopicProjectDialog } from "./sidebar/TopicProjectDialog";
 import type { SidebarRowContext } from "./sidebar/SidebarTopicRows";
 import { useSidebarDrag } from "./sidebar/useSidebarDrag";
-import { useSidebarFeedback } from "./sidebar/useSidebarFeedback";
+import { useSidebarFeedback, useSidebarNavigation } from "./sidebar/useSidebarFeedback";
 import { useSidebarState } from "./sidebar/useSidebarState";
 import { useSidebarScrollGutter, useSidebarViewMenu } from "./sidebar/useSidebarViewMenu";
 import {
@@ -48,6 +46,7 @@ interface SidebarProps {
   onSetPrimaryProject: (topic: Topic, projectId: string) => Promise<Project | undefined>;
   onRegisterProjectPath: (path: string) => Promise<Project>;
   projects?: Project[];
+  unassignedTopicGroups?: string[];
   topics: Topic[];
   archivedTopics?: Topic[];
   archivedTopicsCount?: number;
@@ -63,10 +62,7 @@ interface SidebarProps {
   companion?: CompanionSnapshot | null;
   companionTopic?: Topic | null;
   onOpenCompanion?: () => void;
-  catGroups?: CatGroupView[];
-  catGroupsHubAvailable?: boolean;
   friends?: FriendView[];
-  onOpenCreateGroup?: () => void;
   topicPendingCounts?: Map<string, number>;
   activeScheduleTopicIds?: Set<string>;
   notificationsMuted?: boolean;
@@ -75,6 +71,7 @@ interface SidebarProps {
   onToggleInbox: () => void;
   onNewTopic: () => void;
   onTogglePin: (t: Topic) => void | Promise<void>;
+  locateTopicRef?: MutableRefObject<((topic: Topic) => void) | null>;
   onRenameTopic?: (t: Topic, nextTitle: string) => void | Promise<void>;
   onInsertTopicRef?: (t: Topic) => void;
   onMarkTopicUnread?: (t: Topic) => void;
@@ -92,6 +89,7 @@ interface SidebarProps {
   onOpenSearch: (initialQuery?: string) => void;
   onSearchQueryChange?: (query: string) => void;
   hideTopSearchBar?: boolean;
+  topHostSwitcher?: ReactNode;
   newTopicButtonPosition?: NewTopicButtonPosition;
   width?: number;
 }
@@ -322,55 +320,6 @@ function useSidebarRename(onRenameTopic?: (t: Topic, nextTitle: string) => void 
   };
 }
 
-function useScrollActiveTopicIntoView({
-  listRef,
-  activeTopicId,
-  isTopicSelectionAllowed,
-  useProjectGroups,
-  activePinned,
-  collapsedProjectIds,
-  collapsedParentIds,
-  folderDisplayLimits,
-}: {
-  listRef: RefObject<HTMLDivElement | null>;
-  activeTopicId: string | null;
-  isTopicSelectionAllowed: boolean;
-  useProjectGroups: boolean;
-  activePinned: boolean;
-  collapsedProjectIds: Record<string, boolean>;
-  collapsedParentIds: Record<string, boolean>;
-  folderDisplayLimits: Record<string, number>;
-}) {
-  const pendingScrollRef = useRef(false);
-
-  useEffect(() => {
-    pendingScrollRef.current = Boolean(isTopicSelectionAllowed && activeTopicId);
-  }, [activeTopicId, isTopicSelectionAllowed, useProjectGroups, activePinned]);
-
-  useEffect(() => {
-    if (!pendingScrollRef.current || !isTopicSelectionAllowed || !activeTopicId) return;
-    const raf = window.requestAnimationFrame(() => {
-      const container = listRef.current;
-      if (!container) return;
-      const selected = container.querySelector<HTMLElement>(".topic-row.is-selected");
-      if (selected && typeof selected.scrollIntoView === "function") {
-        selected.scrollIntoView({ block: "nearest", behavior: "auto" });
-        pendingScrollRef.current = false;
-      }
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [
-    listRef,
-    activeTopicId,
-    isTopicSelectionAllowed,
-    useProjectGroups,
-    activePinned,
-    collapsedProjectIds,
-    collapsedParentIds,
-    folderDisplayLimits,
-  ]);
-}
-
 type SidebarRowContextCallbacks = Pick<
   SidebarRowContext,
   | "activeTopicId"
@@ -379,6 +328,7 @@ type SidebarRowContextCallbacks = Pick<
   | "ctxMenuTopicId"
   | "activeScheduleTopicIds"
   | "topicPendingCounts"
+  | "friendsByDeviceId"
   | "onReorderTopics"
   | "onReorderTopicsRef"
   | "onSelectTopic"
@@ -422,14 +372,20 @@ function buildSidebarRowContext(
 }
 
 function useSidebarController(props: SidebarProps) {
-  const projects = props.projects ?? [];
+  const { resolvedLocale, L } = useI18n();
+  const projects = useMemo(
+    () => [...(props.projects ?? []), freeTopicProject(props.unassignedTopicGroups)],
+    [props.projects, props.unassignedTopicGroups, resolvedLocale],
+  );
   const archivedTopics = props.archivedTopics ?? [];
   const agents = props.agents ?? [];
+  const friendsByDeviceId = useMemo(
+    () => new Map((props.friends ?? []).map((f) => [f.deviceId, f])),
+    [props.friends],
+  );
   const chatViewActive = props.chatViewActive ?? true;
   const newTopicActive = props.newTopicActive ?? false;
   const manuallyUnreadTopicId = props.manuallyUnreadTopicId ?? null;
-  const { resolvedLocale, L } = useI18n();
-
   const [ctxMenu, setCtxMenu] = useState<TopicContextMenuState | null>(null);
   const sidebarRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -442,6 +398,7 @@ function useSidebarController(props: SidebarProps) {
   const companionTopicId = props.companion?.config.topicId || props.companionTopic?.id || "";
 
   const state = useSidebarState({
+    topicPendingCounts: props.topicPendingCounts,
     projects,
     topics: props.topics,
     archivedTopics,
@@ -472,6 +429,7 @@ function useSidebarController(props: SidebarProps) {
   });
   const feedback = useSidebarFeedback({
     onTogglePin: props.onTogglePin,
+    expandSection: state.expandSection,
     onReorderTopics: props.onReorderTopics,
     listRef,
     pinnedSectionRef,
@@ -479,16 +437,7 @@ function useSidebarController(props: SidebarProps) {
   });
   onReorderTopicsRef.current = props.onReorderTopics ? feedback.handleReorderSafe : undefined;
 
-  useScrollActiveTopicIntoView({
-    listRef,
-    activeTopicId: props.activeTopicId,
-    isTopicSelectionAllowed,
-    useProjectGroups: state.useProjectGroups,
-    activePinned: state.activePinned,
-    collapsedProjectIds: state.collapsedProjectIds,
-    collapsedParentIds: state.collapsedParentIds,
-    folderDisplayLimits: state.folderDisplayLimits,
-  });
+  useSidebarNavigation(state, listRef, props.locateTopicRef, isTopicSelectionAllowed);
 
   const openTopicContextMenuAt = useCallback(
     (topic: Topic, x: number, y: number, returnFocusEl?: HTMLElement | null) => {
@@ -517,7 +466,7 @@ function useSidebarController(props: SidebarProps) {
       onOpenMemberSettings: props.onOpenMemberSettings,
     },
     props.onGroupsChanged,
-    (id) => (props.onNewTopicWithProject ? props.onNewTopicWithProject(id) : props.onNewTopic()),
+    (id) => (props.onNewTopicWithProject ? props.onNewTopicWithProject(id === NO_PROJECT_GROUP_ID ? null : id) : props.onNewTopic()),
     state.expandProjectSection,
     props.onDeleteProject,
     props.onMarkTopicsRead,
@@ -534,12 +483,13 @@ function useSidebarController(props: SidebarProps) {
   }, [state.viewPrefs.sortBy, state.handleChangeSortBy, resolvedLocale, feedback.showCtxToast, L]);
 
   const rowCtx = buildSidebarRowContext({
-    activeTopicId: props.activeTopicId,
+    activeTopicId: state.activeTopicId,
     isTopicSelectionAllowed,
     manuallyUnreadTopicId,
     ctxMenuTopicId: ctxMenu?.topic.id ?? null,
     activeScheduleTopicIds: props.activeScheduleTopicIds,
     topicPendingCounts: props.topicPendingCounts,
+    friendsByDeviceId,
     rename,
     drag,
     onReorderTopics: props.onReorderTopics ? feedback.handleReorderSafe : undefined,
@@ -592,19 +542,12 @@ export function Sidebar(props: SidebarProps) {
   const ctrl = useSidebarController(props);
   const [projectTarget, setProjectTarget] = useState<TopicContextMenuState | null>(null);
 
-  const archivedTopics = props.archivedTopics ?? [];
-  const agents = props.agents ?? [];
-  const chatViewActive = props.chatViewActive ?? true;
-  const newTopicActive = props.newTopicActive ?? false;
-  const inboxActive = props.inboxActive ?? false;
-  const inboxPendingCount = props.inboxPendingCount ?? 0;
-  const companion = props.companion ?? null;
-  const companionTopic = props.companionTopic ?? null;
-  const notificationsMuted = props.notificationsMuted ?? false;
-  const manuallyUnreadTopicId = props.manuallyUnreadTopicId ?? null;
-  const hideTopSearchBar = props.hideTopSearchBar ?? false;
-  const newTopicButtonPosition =
-    props.newTopicButtonPosition ?? DEFAULT_NEW_TOPIC_BUTTON_POSITION;
+  const {
+    archivedTopics = [], agents = [], chatViewActive = true, newTopicActive = false,
+    inboxActive = false, inboxPendingCount = 0, companion = null, companionTopic = null,
+    notificationsMuted = false, manuallyUnreadTopicId = null, hideTopSearchBar = false,
+    newTopicButtonPosition = DEFAULT_NEW_TOPIC_BUTTON_POSITION,
+  } = props;
   const topicsById = useMemo(() => new Map(props.topics.map((tp) => [tp.id, tp])), [props.topics]);
   const { ctxMenu, closeTopicContextMenu, sidebarRef } = ctrl;
   const menuTopic = resolveContextMenuTopic(ctxMenu, topicsById, archivedTopics);
@@ -626,28 +569,11 @@ export function Sidebar(props: SidebarProps) {
   useEffect(() => {
     if (projectTarget && (!projectTopic || projectTopic.archived)) setProjectTarget(null);
   }, [projectTarget, projectTopic]);
-  const catGroups = props.catGroups ?? [];
-  const friendTopics = useMemo(
-    () => props.topics.filter((tp) => !tp.archived && isFriendTopic(tp)),
-    [props.topics],
-  );
-  const friendsByDeviceId = useMemo(
-    () => new Map((props.friends ?? []).map((f) => [f.deviceId, f])),
-    [props.friends],
-  );
 
   const onSearchQueryChange = props.onSearchQueryChange;
   useEffect(() => {
     onSearchQueryChange?.(ctrl.state.query);
   }, [ctrl.state.query, onSearchQueryChange]);
-
-  const handleJumpToPinned = useCallback(
-    (targetTopicId?: string) => {
-      ctrl.state.expandSection("pinned");
-      window.requestAnimationFrame(() => ctrl.feedback.scrollToPinnedTopic(targetTopicId));
-    },
-    [ctrl.state.expandSection, ctrl.feedback.scrollToPinnedTopic],
-  );
 
   return (
     <aside
@@ -655,6 +581,7 @@ export function Sidebar(props: SidebarProps) {
       ref={ctrl.sidebarRef}
       style={props.width !== undefined ? { width: props.width } : undefined}
     >
+      {props.topHostSwitcher}
       {!hideTopSearchBar && (
         <SidebarSearchStrip
           query={ctrl.state.query}
@@ -690,25 +617,6 @@ export function Sidebar(props: SidebarProps) {
         L={L}
       />
       <SidebarTopicListArea
-        catGroupsSection={
-          props.onOpenCreateGroup ? (
-            <SidebarCatGroupsSection
-              groups={catGroups}
-              hubAvailable={props.catGroupsHubAvailable ?? true}
-              friendTopics={friendTopics}
-              friendsByDeviceId={friendsByDeviceId}
-              topicsById={topicsById}
-              topicPendingCounts={props.topicPendingCounts}
-              activeTopicId={props.activeTopicId}
-              isTopicSelectionAllowed={ctrl.isTopicSelectionAllowed}
-              collapsed={ctrl.state.sectionCollapsed.groups}
-              onToggleCollapsed={() => ctrl.state.toggleSectionCollapsed("groups")}
-              onSelectTopic={props.onSelectTopic}
-              onOpenTopicContextMenu={ctrl.rowCtx.onOpenContextMenu}
-              onOpenCreateGroup={props.onOpenCreateGroup}
-            />
-          ) : null
-        }
         state={ctrl.state}
         topicsCount={props.topics.length}
         archivedTopicsCount={props.archivedTopicsCount ?? archivedTopics.length}
@@ -722,7 +630,7 @@ export function Sidebar(props: SidebarProps) {
         setFilterOpen={ctrl.setFilterOpen}
         onNewTopicWithProject={props.onNewTopicWithProject}
         onOpenSearch={props.onOpenSearch}
-        onJumpToPinned={handleJumpToPinned}
+        onJumpToPinned={ctrl.feedback.scrollToPinnedTopic}
         manual={ctrl.manual}
         rowCtx={ctrl.rowCtx}
       />

@@ -24,7 +24,7 @@ async function publishPreview(topicId: string, source: Source) {
   const slug = "saved-" + crypto.getRandomValues(new Uint32Array(4)).join("-");
   // Only use disk-to-disk copy when the server marks this preview canPublishLocal (source.localPath).
   if ("src" in source && source.localPath) {
-    const res = await fetch("/api/v1/works/from-local", {
+    const init = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -33,7 +33,10 @@ async function publishPreview(topicId: string, source: Source) {
         slug,
         silent: true,
       }),
-    });
+    };
+    const res = relayClient.isRemoteMode()
+      ? await relayClient.request("/api/v1/works/from-local", init)
+      : await fetch("/api/v1/works/from-local", init);
     if (!res.ok) {
       const text = await res.text();
       throw new SaveWorkError(publishError(res.status, text), parsePublishErrorCode(text));

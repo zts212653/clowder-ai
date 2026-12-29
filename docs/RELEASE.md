@@ -22,20 +22,19 @@ Beta 频道定位为面向作者多机与少量内测桌面端用户的 **1–3 
 
 - **单线 `main` + 占下一 patch 号**：所有改动合入 `main`，日常发版节奏为 `vX.Y.Z-beta.1` →（按需修补）`vX.Y.Z-beta.2` → 跑稳 1–3 天后原地转正 `vX.Y.Z`（重大改版再自然升 minor 为 `vX.(Y+1).0-beta.1` → `vX.(Y+1).0`）。
 - **轻验发 Beta，全验转正式**：
-  - 发 Beta：`make release-local TAG=vX.Y.Z-beta.N`（自带 `make test` 与 11 个资产构建），发布后在作者其他设备切换「Beta 版」走一次应用内更新自验即可。
+  - 发 Beta：`make release-local TAG=vX.Y.Z-beta.N`（自带 `make test` 与 13 个资产构建），发布后在作者其他设备切换「Beta 版」走一次应用内更新自验即可。
   - 转正式：收口 `changelog.json` 后执行 `make release-local TAG=vX.Y.Z`，并补跑 `make verify-release TAG=vX.Y.Z` 完成公网匿名 6 步验收。
 - **Beta 远端自动退役**：正式版 `vX.Y.Z` 发布并公开后，`scripts/release-local.sh` 自动删除 GitHub 上同基础版本的历史 `vX.Y.Z-*` Pre-release（保留底层 Git tag，传 `--keep-prereleases` 可跳过）；停在旧 Beta 的客户端直接升级至正式版 `vX.Y.Z`，无依赖风险。
 - **Beta 客户端 14 天保质期提醒**：预发布版基于内嵌 `buildDate` 计算构建天数；超过 **14 天**仍未升级时，界面展示温和过期提醒引导检查更新（不阻断正常使用，正式版与源码开发版永不触发）。
 - **翻车止血与回退**：若某 Beta 存在严重缺陷，立即在 GitHub 将该 Pre-release 改回 Draft 或删除以阻断新用户拉取，修复后直接向前发 `-beta.(N+1)` 覆盖；确需退回旧正式版时，桌面端下载上一正式版安装包覆盖，CLI 执行 `clowder update --version vX.Y.(Z-1) --force`。
 - **历史兼容代码自然日退役（`compat(sunset: YYYY-MM-DD)`）**：
-  - Beta 之间及 Beta 退回正式版不承诺永久兼容；正式版历史兼容代码、旧迁移分支与旧协议适配统一添加注释标记 `// compat(sunset: YYYY-MM-DD)`（Shell 脚本用 `# compat(sunset: YYYY-MM-DD)`）。
-  - `make health-check`（`scripts/health/check.mjs`）自动扫描到期标记：距离退役日 ≤14 天输出非阻塞预警，超过自然日或日期格式非法直接红灯阻断，强制清理历史包袱。
+  - Beta 之间及 Beta 退回正式版不承诺永久兼容；正式版历史兼容代码、旧迁移分支与旧协议适配统一添加注释标记 `// compat(sunset: YYYY-MM-DD)`（Shell 脚本用 `# compat(sunset: YYYY-MM-DD)`），便于检索并按期清理历史包袱。
   - 需大范围清理远古 SQLite 历史迁移时，配合 `PRAGMA user_version` 校验最低支持世代，对超期古董库明确提示先经最后过渡版打开一次再升级，禁止静默损坏数据。
 
 ## 3. 本机一键发布全平台产物
 
 **受保护的 `main`**：先提交 PR 更新 `changelog.json` 和 5 个版本文件（`build/desktop/windows/` 下的 `info.json`、`nsis/project.nsi`、`nsis/wails_tools.nsh`、`wails.exe.manifest`，以及 `web/package.json`；若本地还有待同步改动需一并发版，合并进同一笔准备 PR 一次过 CI，不拆成两轮串行 PR）。
-合入后在干净的 `main` 上执行 `git pull --ff-only origin main`，核对发布提交，再运行 `bash scripts/release-local.sh vX.Y.Z --skip-bump --skip-tests`（仅在当前 `HEAD` 刚通过完整远端 CI 时附 `--skip-tests`，跳过本地重复复跑 `make test`；脚本仍会执行 `gen-changelog.mjs --strict` 校验、重建内嵌前端、构建并校验全部 11 个资产，并随后跑 `make verify-release` 公网验收）。脚本仅推送标签并发布 Release，无需绕过分支保护。
+合入后在干净的 `main` 上执行 `git pull --ff-only origin main`，核对发布提交，再运行 `bash scripts/release-local.sh vX.Y.Z --skip-bump --skip-tests`（仅在当前 `HEAD` 刚通过完整远端 CI 时附 `--skip-tests`，跳过本地重复复跑 `make test`；脚本仍会执行 `gen-changelog.mjs --strict` 校验、重建内嵌前端、构建并校验全部 13 个资产，并随后跑 `make verify-release` 公网验收）。脚本仅推送标签并发布 Release，无需绕过分支保护。
 
 允许直推 `main` 的仓库可用以下命令自动更新版本：
 
@@ -45,7 +44,7 @@ make release-local TAG=vX.Y.Z
 make release-local TAG=vX.Y.Z-beta.N
 ```
 
-- `scripts/release-local.sh` 会自动通过 `scripts/gen-changelog.mjs` 渲染下载表与更新内容，并行构建全套 11 个发布资产（macOS Apple Silicon `.dmg`、Windows `amd64` 安装器与便携版、以及 `darwin/arm64` / `linux/amd64` / `linux/arm64` / `windows/amd64` 四个独立 CLI）并推送 GitHub Release；发布正式版后自动清理同版本历史 Pre-release。
+- `scripts/release-local.sh` 会自动通过 `scripts/gen-changelog.mjs` 渲染下载表与更新内容，并行构建全套 13 个发布资产（macOS Apple Silicon `.dmg`、Windows `amd64` 安装器与便携版、已正式签名的 Android `.apk`（自动读取 `~/.config/clowder/android-signing.env`，缺失时阻断防 debug 签名泄漏）、以及 `darwin/arm64` / `linux/amd64` / `linux/arm64` / `windows/amd64` 四个独立 CLI）并推送 GitHub Release；发布正式版后自动清理同版本历史 Pre-release。
 - `.github/workflows/release.yml` 仅保留手动 `workflow_dispatch` 兜底，日常不依赖云端 CI 慢跑。
 
 ## 4. 发布后公网匿名验收

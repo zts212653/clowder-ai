@@ -27,6 +27,7 @@ import {
   CompanionRhythmPopover,
   CompanionVisibilityPopover,
 } from "./companion/CompanionPopovers";
+import { CompanionReadDetail, CompanionReadsTab, useCompanionReads } from "./companion/CompanionReadsTab";
 import { CompanionStatusStrip } from "./companion/CompanionStatusStrip";
 import { buildVisibleAgentsPatch } from "../lib/historyConflict";
 import { ALL_TOKEN, memoryVisibleTo, resolveVisibleIds } from "./companion/companionUtils";
@@ -76,7 +77,7 @@ function useCompanionFocusEffects({
   onFocusRhythmHandled?: () => void;
   rhythmOpen: boolean;
   visPopMemId: string | null;
-  setTab: Dispatch<SetStateAction<"memories" | "loops">>;
+  setTab: Dispatch<SetStateAction<"memories" | "loops" | "reads">>;
   setEditingId: Dispatch<SetStateAction<string | null>>;
   setVisPopMemId: Dispatch<SetStateAction<string | null>>;
   setRhythmOpen: Dispatch<SetStateAction<boolean>>;
@@ -179,7 +180,7 @@ function useCompanionMutations(args: {
   onSnapshotChange: (next: CompanionSnapshot) => void;
   setEditingId: Dispatch<SetStateAction<string | null>>;
   setNewMemOpen: Dispatch<SetStateAction<boolean>>;
-  setTab: Dispatch<SetStateAction<"memories" | "loops">>;
+  setTab: Dispatch<SetStateAction<"memories" | "loops" | "reads">>;
 }) {
   const { snapshot, agents, onOrganizeNow, onSnapshotChange, setEditingId, setNewMemOpen, setTab } = args;
   const { L } = useI18n();
@@ -272,25 +273,31 @@ function CompanionPanelHeader({
   tab,
   memoriesCount,
   pendingLoopsCount,
+  pendingReadsCount,
   missingMembers,
   mainAgentUnavailable,
   organizing,
   rhythmOpen,
+  canAdd,
   onSelectMemories,
   onSelectLoops,
+  onSelectReads,
   onOrganizeNow,
   onToggleRhythm,
   onAddClick,
 }: {
-  tab: "memories" | "loops";
+  tab: "memories" | "loops" | "reads";
   memoriesCount: number;
   pendingLoopsCount: number;
+  pendingReadsCount: number;
   missingMembers: boolean;
   mainAgentUnavailable: boolean;
   organizing: boolean;
   rhythmOpen: boolean;
+  canAdd: boolean;
   onSelectMemories: () => void;
   onSelectLoops: () => void;
+  onSelectReads: () => void;
   onOrganizeNow: () => void;
   onToggleRhythm: () => void;
   onAddClick: () => void;
@@ -301,6 +308,12 @@ function CompanionPanelHeader({
     : organizing
       ? L("正在整理记忆…", "Organizing Living Memory…")
       : L("立刻整理记忆", "Organize now");
+  const addTitle =
+    tab === "memories"
+      ? L("新增记忆", "Add memory")
+      : tab === "loops"
+        ? L("记一条挂念", "Add follow-up")
+        : L("记一条见闻", "Add clip");
   return (
     <div className="comp-head">
       <div className="scene-tabs no-scrollbar" role="tablist">
@@ -311,7 +324,7 @@ function CompanionPanelHeader({
           className={`scene-tab${tab === "memories" ? " is-active" : ""}`}
           onClick={onSelectMemories}
         >
-          <span>{L("记忆", "Living Memory")}</span>
+          <span>{L("记忆", "Memory")}</span>
           <span className="scene-tab-count">{memoriesCount}</span>
         </button>
         <button
@@ -323,6 +336,18 @@ function CompanionPanelHeader({
         >
           <span>{L("挂念", "Follow-ups")}</span>
           <span className="scene-tab-count">{pendingLoopsCount}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "reads"}
+          className={`scene-tab${tab === "reads" ? " is-active" : ""}`}
+          onClick={onSelectReads}
+        >
+          <span>{L("见闻", "Clips")}</span>
+          {pendingReadsCount > 0 && (
+            <span className="scene-tab-count comp-read-tab-pending">{pendingReadsCount}</span>
+          )}
         </button>
       </div>
       <div className="comp-head-actions">
@@ -347,15 +372,17 @@ function CompanionPanelHeader({
         >
           <SlidersHorizontal size={14} />
         </button>
-        <button
-          type="button"
-          className="icon-btn"
-          title={tab === "memories" ? L("新增记忆", "Add memory") : L("记一条挂念", "Add follow-up")}
-          aria-label={tab === "memories" ? L("新增记忆", "Add memory") : L("记一条挂念", "Add follow-up")}
-          onClick={onAddClick}
-        >
-          <Plus size={15} />
-        </button>
+        {canAdd && (
+          <button
+            type="button"
+            className="icon-btn"
+            title={addTitle}
+            aria-label={addTitle}
+            onClick={onAddClick}
+          >
+            <Plus size={15} />
+          </button>
+        )}
       </div>
     </div>
   );
@@ -412,7 +439,7 @@ function CompanionPanelOverlays({
 }
 
 interface CompanionPanelBodyProps {
-  tab: "memories" | "loops";
+  tab: "memories" | "loops" | "reads";
   snapshot: CompanionSnapshot;
   agents: Agent[];
   mainAgent?: Agent;
@@ -431,8 +458,9 @@ interface CompanionPanelBodyProps {
   rhythmOpen: boolean;
   addingLoop: boolean;
   highlightedLoopId: string | null;
+  reads: ReturnType<typeof useCompanionReads>;
   mutations: ReturnType<typeof useCompanionMutations>;
-  onTabChange: (next: "memories" | "loops") => void;
+  onTabChange: (next: "memories" | "loops" | "reads") => void;
   onCatFilterChange: (next: string) => void;
   onToggleReason: () => void;
   onToggleRhythm: () => void;
@@ -452,15 +480,22 @@ function CompanionPanelBody(p: CompanionPanelBodyProps) {
         tab={p.tab}
         memoriesCount={p.snapshot.memories.length}
         pendingLoopsCount={p.pendingLoops.length}
+        pendingReadsCount={p.snapshot.pendingCaptures ?? 0}
         missingMembers={p.missingMembers}
         mainAgentUnavailable={p.mainAgentUnavailable}
         organizing={p.snapshot.organizing}
         rhythmOpen={p.rhythmOpen}
+        canAdd={p.tab !== "reads" || !p.reads.localOnlyBlocked}
         onSelectMemories={() => p.onTabChange("memories")}
         onSelectLoops={() => p.onTabChange("loops")}
+        onSelectReads={() => p.onTabChange("reads")}
         onOrganizeNow={() => void p.mutations.handleOrganizeNow()}
         onToggleRhythm={p.onToggleRhythm}
-        onAddClick={() => (p.tab === "memories" ? p.onOpenNewMem() : p.onSetAddingLoop((v) => !v))}
+        onAddClick={() => {
+          if (p.tab === "memories") p.onOpenNewMem();
+          else if (p.tab === "loops") p.onSetAddingLoop((v) => !v);
+          else p.reads.setAddingRead((v) => !v);
+        }}
       />
       <CompanionStatusStrip
         missingMembers={p.missingMembers}
@@ -489,7 +524,7 @@ function CompanionPanelBody(p: CompanionPanelBodyProps) {
           onSelectMemory={p.onSelectMemory}
           onToggleVisPopover={p.onToggleVisPopover}
         />
-      ) : (
+      ) : p.tab === "loops" ? (
         <CompanionLoopsTab
           snapshot={p.snapshot}
           mainAgent={p.mainAgent}
@@ -506,6 +541,21 @@ function CompanionPanelBody(p: CompanionPanelBodyProps) {
           onDeleteLoop={p.mutations.handleDeleteLoop}
           onQuoteLoop={p.onQuoteLoop}
           onOpenTopic={p.onOpenTopic}
+        />
+      ) : (
+        <CompanionReadsTab
+          captures={p.reads.captures}
+          loading={p.reads.loading}
+          localOnlyBlocked={p.reads.localOnlyBlocked}
+          loadError={p.reads.loadError}
+          organizing={p.snapshot.organizing}
+          canOrganize={!p.missingMembers && !p.mainAgentUnavailable}
+          addingRead={p.reads.addingRead}
+          onSetAddingRead={p.reads.setAddingRead}
+          onSelectRead={p.reads.setSelectedReadId}
+          onCreateRead={p.reads.handleCreateRead}
+          onDeleteRead={p.reads.handleDeleteRead}
+          onOrganizeNow={() => void p.mutations.handleOrganizeNow()}
         />
       )}
     </>
@@ -529,7 +579,7 @@ function useCompanionDerived(snapshot: CompanionSnapshot, agents: Agent[], catFi
 }
 
 function useCompanionPanelState(props: CompanionPanelProps) {
-  const [tab, setTab] = useState<"memories" | "loops">("memories");
+  const [tab, setTab] = useState<"memories" | "loops" | "reads">("memories");
   const [showReason, setShowReason] = useState(false);
   const [catFilter, setCatFilter] = useState<string>("all");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -583,11 +633,17 @@ function useCompanionPanelState(props: CompanionPanelProps) {
     setTab,
   });
 
+  const reads = useCompanionReads({
+    active: tab === "reads",
+    snapshot: props.snapshot,
+    onSnapshotChange: props.onSnapshotChange,
+  });
+
   return {
     tab, setTab, showReason, setShowReason, catFilter, setCatFilter,
     setEditingId, rhythmOpen, setRhythmOpen, setVisPopMemId,
     newMemOpen, setNewMemOpen, addingLoop, setAddingLoop, highlightedLoopId,
-    panelRef, organizeError, organizeErrorDetail, missingMembers, mainAgentUnavailable, derived, mutations,
+    panelRef, organizeError, organizeErrorDetail, missingMembers, mainAgentUnavailable, derived, mutations, reads,
   };
 }
 
@@ -602,7 +658,7 @@ export function CompanionPanel(props: CompanionPanelProps) {
       ref={st.panelRef}
       className="comp-col"
       style={width ? { width: `${width}px` } : undefined}
-      aria-label={L("伙伴记忆与挂念", "Companion Living Memory & Follow-ups")}
+      aria-label={L("伙伴记忆、挂念与见闻", "Companion Memory, Follow-ups & Clips")}
     >
       {resizer}
       {d.editingMem ? (
@@ -615,6 +671,12 @@ export function CompanionPanel(props: CompanionPanelProps) {
           onMemoryUpdated={st.mutations.handleMemoryUpdated}
           onPatchMemory={st.mutations.handlePatchMemory}
           onDeleteMemory={st.mutations.handleDeleteMemory}
+        />
+      ) : st.reads.selectedRead ? (
+        <CompanionReadDetail
+          capture={st.reads.selectedRead}
+          onBack={() => st.reads.setSelectedReadId(null)}
+          onDelete={st.reads.handleDeleteRead}
         />
       ) : (
         <CompanionPanelBody
@@ -637,10 +699,15 @@ export function CompanionPanel(props: CompanionPanelProps) {
           rhythmOpen={st.rhythmOpen}
           addingLoop={st.addingLoop}
           highlightedLoopId={st.highlightedLoopId}
+          reads={st.reads}
           mutations={st.mutations}
           onTabChange={(next) => {
             st.setTab(next);
-            if (next === "memories") st.setAddingLoop(false);
+            if (next !== "loops") st.setAddingLoop(false);
+            if (next !== "reads") {
+              st.reads.setAddingRead(false);
+              st.reads.setSelectedReadId(null);
+            }
             st.setVisPopMemId(null);
           }}
           onCatFilterChange={st.setCatFilter}

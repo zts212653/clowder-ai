@@ -238,29 +238,13 @@
   --composer-fa2: 48%;
 }
 
-.composer-box.is-friend-direct {
-  --composer-tone: var(--blue);
-  --composer-a1: 9%;
-  --composer-a2: 36%;
-  --composer-fa1: 14%;
-  --composer-fa2: 52%;
-}
-
-.composer-box.is-friend-direct-offline {
-  --composer-tone: var(--amber);
-  --composer-a1: 8%;
-  --composer-a2: 42%;
-  --composer-fa1: 12%;
-  --composer-fa2: 56%;
-}
-
-.composer-box:is(.is-steerable, .is-multi-target, .is-friend-direct, .is-friend-direct-offline) {
+.composer-box:is(.is-steerable, .is-multi-target) {
   box-shadow:
     0 1px 5px color-mix(in srgb, var(--composer-tone) var(--composer-a1), transparent),
     0 0 0 1px color-mix(in srgb, var(--composer-tone) var(--composer-a2), transparent);
 }
 
-.composer-box:is(.is-steerable, .is-multi-target, .is-friend-direct, .is-friend-direct-offline):focus-within {
+.composer-box:is(.is-steerable, .is-multi-target):focus-within {
   box-shadow:
     0 4px 16px color-mix(in srgb, var(--composer-tone) var(--composer-fa1), transparent),
     0 0 0 1px color-mix(in srgb, var(--composer-tone) var(--composer-fa2), transparent);
@@ -370,12 +354,22 @@
   transition: background 120ms ease, box-shadow 120ms ease;
 }
 
+.composer-emote-img {
+  display: inline-block;
+  width: 1.44em;
+  height: 1.44em;
+  margin: 0 1px;
+  vertical-align: -0.3em;
+  object-fit: contain;
+  cursor: default;
+}
+
 .composer-pill:is(.is-mention, .is-work, .is-topic, .is-loop) {
   background: color-mix(in srgb, var(--pill-tone) var(--pill-bg-a, 10%), var(--paper));
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--pill-tone) var(--pill-ring-a, 24%), transparent);
 }
 
-:root[data-theme="dark"] .composer-pill:is(.is-mention, .is-friend, .is-work, .is-topic, .is-loop) {
+:root[data-theme="dark"] .composer-pill:is(.is-mention, .is-work, .is-topic, .is-loop) {
   background: color-mix(in srgb, var(--pill-tone) var(--pill-dark-bg-a, 18%), rgba(255, 255, 255, 0.06));
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--pill-tone) var(--pill-dark-ring-a, 32%), transparent);
 }
@@ -388,20 +382,12 @@
   color: var(--ink-strong);
 }
 
-.composer-pill.is-group,
-.composer-pill.is-friend {
+.composer-pill.is-group {
   --pill-tone: var(--blue);
   padding-left: 6px;
   color: var(--blue);
   background: var(--blue-tint);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) var(--pill-ring-a, 22%), transparent);
-}
-
-.composer-pill.is-friend {
-  --pill-ring-a: 24%;
-  --pill-dark-bg-a: 22%;
-  --pill-dark-ring-a: 36%;
-  padding-left: 4.5px;
 }
 
 .composer-pill.is-mode {
@@ -645,6 +631,11 @@
 .composer-queue-icon-btn:hover {
   background: var(--hover);
   color: var(--ink-strong);
+}
+
+.composer-tool-btn.is-active {
+  background: var(--selected);
+  color: var(--blue);
 }
 
 .composer-stop-ghost-btn:hover {
@@ -1052,43 +1043,18 @@
   background: var(--danger-tint);
 }
 
-.mention-friend-tag,
 .mention-quota-tag {
   font-size: 0.71429rem;
   font-weight: 500;
   line-height: 15px;
   padding: 0.5px 5px;
   border-radius: 4px;
-  color: var(--blue);
-  background: var(--blue-tint);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.mention-quota-tag {
   color: var(--amber);
   background: var(--amber-tint);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .mention-item.is-quota-exhausted .mention-member-left > :first-child {
   opacity: 0.62;
-}
-
-.mention-friend-ico {
-  color: var(--blue);
-  opacity: 0.78;
-  flex-shrink: 0;
-}
-
-.composer-friend-direct-hint {
-  font-size: 0.82143rem;
-  color: var(--ink-3);
-  padding: 0 4px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.composer-friend-direct-hint.is-offline {
-  color: var(--amber);
 }

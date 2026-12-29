@@ -22,13 +22,15 @@ function relSrc(filePath: string): string {
   return path.relative(SRC_DIR, filePath).split(path.sep).join("/");
 }
 
-function scanPattern(re: RegExp): string[] {
+function scanPattern(re: RegExp, allowFiles?: Set<string>): string[] {
   const violations: string[] = [];
   for (const file of walkFiles(SRC_DIR, [".ts", ".tsx"])) {
+    const rel = relSrc(file);
+    if (allowFiles?.has(rel)) continue;
     const lines = fs.readFileSync(file, "utf8").split("\n");
     for (let i = 0; i < lines.length; i += 1) {
       if (re.test(lines[i])) {
-        violations.push(`${relSrc(file)}:${i + 1}: ${lines[i].trim()}`);
+        violations.push(`${rel}:${i + 1}: ${lines[i].trim()}`);
       }
     }
   }
@@ -59,6 +61,50 @@ test("guard: no raw native <select> remains in web/src", () => {
     violations,
     [],
     `Use shared <SelectField /> instead of raw native <select>:\n${violations.join("\n")}`,
+  );
+});
+
+const ALLOWED_RAW_CHECKBOX_FILES = new Set([
+  // Single shared Checkbox primitive wrapping a visually hidden native <input type="checkbox">.
+  "ui/Checkbox.tsx",
+  // Isolated iframe HTML visual sandbox stylesheet string (not main app UI).
+  "components/markdown/htmlVisualSandbox.ts",
+]);
+
+test("guard: no raw native <input type='checkbox'> or hand-rolled role='checkbox' remains outside <Checkbox />", () => {
+  const violations = scanPattern(
+    /\b(?:type|role)\s*=\s*["']checkbox["']/,
+    ALLOWED_RAW_CHECKBOX_FILES,
+  );
+  assert.deepEqual(
+    violations,
+    [],
+    `Use shared <Checkbox /> instead of raw native <input type="checkbox"> or hand-rolled role="checkbox":\n${violations.join("\n")}`,
+  );
+});
+
+const ALLOWED_CHECKBOX_CSS_FILES = new Set([
+  // Global input reset explicitly excludes checkbox/radio/range/color/file.
+  "styles/tokens.css",
+  // Read-only remark-gfm task list checkboxes rendered from Markdown AST.
+  "styles/markdown.css",
+]);
+
+test("guard: no ad-hoc checkbox stylesheets duplicate <Checkbox />", () => {
+  const violations: string[] = [];
+  for (const file of walkFiles(SRC_DIR, [".css"])) {
+    const rel = relSrc(file);
+    if (rel === "ui/Checkbox.css" || ALLOWED_CHECKBOX_CSS_FILES.has(rel)) continue;
+    const clean = fs.readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const withoutDecls = clean.replace(/\{[^{}]*\}/g, "{}");
+    if (/\[type\s*=\s*["']?checkbox["']?\]/.test(withoutDecls)) {
+      violations.push(rel);
+    }
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `Use shared <Checkbox /> instead of hand-rolling checkbox CSS:\n${violations.join("\n")}`,
   );
 });
 

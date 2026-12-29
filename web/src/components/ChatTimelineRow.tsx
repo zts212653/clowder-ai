@@ -1,4 +1,4 @@
-import { Check, Copy, GitBranch, Info } from "lucide-react";
+import { Info } from "lucide-react";
 import { FriendGlassBoxRow } from "./FriendTimelineRows";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -10,16 +10,14 @@ import {
   type WorkCardRef,
 } from "../lib/api";
 import { extractFriendDeviceId } from "../lib/friendDm";
+import { resolveQuoteJumpTargetId } from "../lib/messageQuote";
 import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
+import { MessageQuoteBar } from "../ui/MessageQuoteBar";
 import { resolveAgentLastEventMs } from "../lib/agentSilence";
 import { isAuthErrorText } from "../lib/authError";
 import { useI18n } from "../lib/i18n";
-import { isSettled } from "../lib/messageFold";
 import {
   classifyTimelineMessage,
-  formatGroupCatByline,
-  speakerContent,
-  type TimelineSpeaker,
   type TimelineItem,
 } from "../lib/messagePresentation";
 import { buildMessageTimeline } from "../lib/messageTimeline";
@@ -31,7 +29,6 @@ import {
   resolveFormattedAgentRuntime,
   resolveMessageRuntime,
 } from "../ui/AgentAvatar";
-import { HumanAvatar } from "../ui/HumanAvatar";
 import {
   useTimelineActions,
   useTimelineEnv,
@@ -48,16 +45,12 @@ import {
   ScheduleMessageRow,
   SystemMessageRow,
 } from "./ChatTimelineAgentParts";
+import { GroupSpeakerRow, MessageCopyAndSpawnButtons } from "./ChatTimelineGroupRow";
 import "./ChatTimelineRow.css";
 import {
-  formatTime,
-  MessageAttachmentsStrip,
   resolveReplyRefInfo,
-  SpawnedTopicLinks,
   UserMessageRow,
 } from "./ChatTimelineRowParts";
-import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
-import { MarkdownContent } from "./markdown/MarkdownContent";
 import { WaitingDots } from "../ui/WorkingIndicator";
 
 export { TimelineDmGroupRow } from "./ChatTimelineDmGroup";
@@ -117,49 +110,6 @@ function MessageInfo({ className, children }: { className: string; children: Rea
   );
 }
 
-function MessageCopyAndSpawnButtons({
-  m,
-  isCopied,
-  copyLabel,
-  onCopyContent,
-  onSpawnFromMessage,
-}: {
-  m: Message;
-  isCopied: boolean;
-  copyLabel: string;
-  onCopyContent: (msgId: string, text: string) => void;
-  onSpawnFromMessage?: (message: Message) => void;
-}) {
-  const { L } = useI18n();
-  const copyTitle = isCopied ? L("已复制", "Copied") : copyLabel;
-  return (
-    <>
-      {m.content && (
-        <button
-          type="button"
-          className={`icon-btn is-sm msg-icon-btn${isCopied ? " is-copied" : ""}`}
-          title={copyTitle}
-          aria-label={copyTitle}
-          onClick={() => onCopyContent(m.id, m.content)}
-        >
-          {isCopied ? <Check size={13} /> : <Copy size={13} />}
-        </button>
-      )}
-      {onSpawnFromMessage && (
-        <button
-          type="button"
-          className="icon-btn is-sm msg-icon-btn"
-          title={L("从此消息开子话题", "Spawn subtopic from this message")}
-          aria-label={L("从此消息开子话题", "Spawn subtopic from this message")}
-          onClick={() => onSpawnFromMessage(m)}
-        >
-          <GitBranch size={13} />
-        </button>
-      )}
-    </>
-  );
-}
-
 function AgentMessageFooter({
   m,
   isCopied,
@@ -169,6 +119,7 @@ function AgentMessageFooter({
   inTok,
   outTok,
   onCopyContent,
+  onQuoteMessage,
   onSpawnFromMessage,
 }: {
   m: Message;
@@ -179,11 +130,13 @@ function AgentMessageFooter({
   inTok: number;
   outTok: number;
   onCopyContent: (msgId: string, text: string) => void;
+  onQuoteMessage?: (message: Message) => void;
   onSpawnFromMessage?: (message: Message) => void;
 }) {
   const { L } = useI18n();
   const hasFooterActions =
-    m.status !== "streaming" && (hasMetaInfo || Boolean(m.content) || Boolean(onSpawnFromMessage));
+    m.status !== "streaming" &&
+    (hasMetaInfo || Boolean(m.content) || Boolean(onQuoteMessage) || Boolean(onSpawnFromMessage));
   if (!hasFooterActions) return null;
 
   return (
@@ -194,6 +147,7 @@ function AgentMessageFooter({
           isCopied={isCopied}
           copyLabel={L("复制回复", "Copy reply")}
           onCopyContent={onCopyContent}
+          onQuoteMessage={onQuoteMessage}
           onSpawnFromMessage={onSpawnFromMessage}
         />
         {hasMetaInfo && (
@@ -325,6 +279,7 @@ function AgentMessageTail({
         inTok={view.inTok}
         outTok={view.outTok}
         onCopyContent={actions.onCopyContent}
+        onQuoteMessage={env.canQuoteMessage ? actions.onQuoteMessage : undefined}
         onSpawnFromMessage={env.canSpawnFromMessage ? actions.onSpawnFromMessage : undefined}
       />
       {view.isWaitingFirstToken && (
@@ -398,7 +353,7 @@ function AgentMessageRow({
           autoAllowBadge={
             isAutoAuthorizedGroupReply(m) ? (
               <AutoAllowWarningBadge
-                kind="group"
+                kind={env.activeGroup?.isDirect ? "direct" : "group"}
                 alreadyTightened={env.activeGroup?.wakePolicy === "confirm"}
                 onTighten={
                   env.activeGroup && env.canTightenGroupWakePolicy
@@ -419,12 +374,22 @@ function AgentMessageRow({
           replyRefLabel={view.replyRefLabel}
           onJumpToMessage={actions.onJumpToMessage}
         />
+        {m.quote && (
+          <MessageQuoteBar
+            variant="message"
+            quote={m.quote}
+            groupMembers={env.groupMembers}
+            onJump={(() => {
+              const targetId = resolveQuoteJumpTargetId(m.quote, env.messageById, env.orderedMessages);
+              return targetId ? () => actions.onJumpToMessage(targetId) : undefined;
+            })()}
+          />
+        )}
         <AgentTimelineBlocks
           m={m}
           timelineBlocks={view.timelineBlocks}
           topicId={env.topicId}
           agents={env.mentionAgents}
-          friendTargets={env.friendTargets}
           works={env.works}
           drawerModelLine={view.drawerModelLine}
           silentHint={silentHint}
@@ -453,178 +418,6 @@ function AgentMessageRow({
 
 const EMPTY_MODEL_DETAILS: string[] = [];
 
-function PeerMessageEar({
-  m,
-  isCopied,
-  onCopyContent,
-  onSpawnFromMessage,
-}: {
-  m: Message;
-  isCopied: boolean;
-  onCopyContent: (msgId: string, text: string) => void;
-  onSpawnFromMessage?: (message: Message) => void;
-}) {
-  const { L } = useI18n();
-  const hasActions = m.status !== "streaming" && (Boolean(m.content) || Boolean(onSpawnFromMessage));
-  if (!hasActions) return null;
-
-  return (
-    <div className={`msg-peer-ear${isCopied ? " is-copied" : ""}`}>
-      <MessageCopyAndSpawnButtons
-        m={m}
-        isCopied={isCopied}
-        copyLabel={L("复制消息", "Copy message")}
-        onCopyContent={onCopyContent}
-        onSpawnFromMessage={onSpawnFromMessage}
-      />
-    </div>
-  );
-}
-
-function GroupSpeakerRow({
-  props,
-  env,
-  actions,
-  group,
-}: {
-  props: TimelineMessageRowProps;
-  env: TimelineEnv;
-  actions: TimelineActions;
-  group: TimelineSpeaker;
-}) {
-  const { resolvedLocale } = useI18n();
-  const m = props.message;
-  const atts = m.attachments ?? [];
-  const isCat = group.kind !== "human";
-  const senderLabel = isCat ? group.catName : group.ownerName;
-  const showGroupAutoBadge = group.kind === "cat" && isAutoAuthorizedGroupReply(m);
-  const groupAlreadyTightened = env.activeGroup?.wakePolicy === "confirm";
-  const metaText = group.kind === "cat"
-    ? `${formatGroupCatByline(group, resolvedLocale)} · ${formatTime(m.createdAt)}`
-    : formatTime(m.createdAt);
-
-  const mdContent = m.content ? (
-    <MarkdownContent
-      content={speakerContent(group, m.content)}
-      topicId={env.topicId}
-      agents={env.mentionAgents}
-      friendTargets={env.friendTargets}
-      works={env.works}
-      compact={!isCat}
-      untrusted={group.kind !== "dispatch"}
-      onOpenFile={actions.onOpenFile}
-      onOpenWork={actions.onOpenWork}
-      onOpenLightbox={actions.onOpenLightbox}
-    />
-  ) : null;
-
-  const bodyEl = mdContent ? (
-    <CollapsibleMessageBody
-      blockKey={m.id}
-      foldMode={env.replyFoldMode}
-      settled={isSettled(m.status)}
-      streaming={false}
-      firstView={Boolean(props.firstUnreadView)}
-      searchHit={props.searchHit}
-      onToggle={actions.onToggleBody}
-    >
-      {isCat ? <div className="msg-body">{mdContent}</div> : mdContent}
-    </CollapsibleMessageBody>
-  ) : null;
-
-  return (
-    <article
-      className={`msg-agent-row${props.isHighlighted ? " is-jump-highlight" : ""}`}
-      id={`msg-${m.id}`}
-      data-scroll-anchor={m.id}
-    >
-      {isCat ? (
-        <AgentAvatar agent={group.catAgent} size={AVATAR_SIZE.message} showHarnessCorner={group.kind === "cat" || group.known} />
-      ) : (
-        <HumanAvatar
-          name={group.ownerName}
-          avatar={group.ownerAvatar}
-          size={AVATAR_SIZE.message}
-          className="msg-peer-avatar"
-          title={group.ownerName}
-        />
-      )}
-      <div className="msg-agent-col">
-        <div className="msg-agent-head">
-          <div className="msg-agent-head-left">
-            <span className="msg-sender">{senderLabel}</span>
-            {group.kind === "dispatch" && <span className="runtime-model-kbd">{group.label}</span>}
-            {showGroupAutoBadge && (
-              <AutoAllowWarningBadge
-                kind="group"
-                alreadyTightened={groupAlreadyTightened}
-                onTighten={
-                  env.activeGroup && env.canTightenGroupWakePolicy
-                    ? () => actions.onTightenGroupWakePolicy(env.activeGroup!.id)
-                    : undefined
-                }
-                onOpenSettings={
-                  env.canOpenGroupSafetySettings ? actions.onOpenGroupSafetySettings : undefined
-                }
-              />
-            )}
-            <span className="msg-meta">{metaText}</span>
-          </div>
-        </div>
-        {isCat ? (
-          <>
-            {bodyEl}
-            {atts.length > 0 && (
-              <MessageAttachmentsStrip
-                attachments={atts}
-                onOpenFile={actions.onOpenFile}
-                onOpenLightbox={actions.onOpenLightbox}
-                className="msg-peer-atts"
-              />
-            )}
-            <AgentMessageFooter
-              m={m}
-              isCopied={props.isCopied}
-              hasMetaInfo={false}
-              modelDetails={EMPTY_MODEL_DETAILS}
-              hasUsage={false}
-              inTok={0}
-              outTok={0}
-              onCopyContent={actions.onCopyContent}
-              onSpawnFromMessage={env.canSpawnFromMessage ? actions.onSpawnFromMessage : undefined}
-            />
-          </>
-        ) : (
-          <div className="msg-peer-row">
-            {(bodyEl || atts.length > 0) && (
-              <div className="msg-peer-main">
-                {bodyEl && <div className="msg-peer-bubble">{bodyEl}</div>}
-                {atts.length > 0 && (
-                  <MessageAttachmentsStrip
-                    attachments={atts}
-                    onOpenFile={actions.onOpenFile}
-                    onOpenLightbox={actions.onOpenLightbox}
-                  />
-                )}
-              </div>
-            )}
-            <PeerMessageEar
-              m={m}
-              isCopied={props.isCopied}
-              onCopyContent={actions.onCopyContent}
-              onSpawnFromMessage={env.canSpawnFromMessage ? actions.onSpawnFromMessage : undefined}
-            />
-          </div>
-        )}
-        <SpawnedTopicLinks
-          topics={props.spawnedTopics}
-          onSelectTopic={env.canSelectTopic ? actions.onSelectTopic : undefined}
-        />
-      </div>
-    </article>
-  );
-}
-
 export const TimelineMessageRow = memo(function TimelineMessageRow(props: TimelineMessageRowProps) {
   const { resolvedLocale } = useI18n();
   const env = useTimelineEnv();
@@ -652,7 +445,6 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
         m={m}
         topicId={env.topicId}
         agents={env.mentionAgents}
-        friendTargets={env.friendTargets}
         agentMap={env.agentMap}
         isHighlighted={props.isHighlighted}
         friendReplyPolicy={friendReplyPolicy}
@@ -674,6 +466,9 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
         topicId={env.topicId}
         agents={env.mentionAgents}
         works={env.works}
+        groupMembers={env.groupMembers}
+        messageById={env.messageById}
+        orderedMessages={env.orderedMessages}
         isHighlighted={props.isHighlighted}
         isCopied={props.isCopied}
         onOpenFile={actions.onOpenFile}
@@ -682,19 +477,43 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
         onCopyContent={actions.onCopyContent}
         onCopyUserMessage={actions.onCopyUserMessage}
         onReuseUserMessage={actions.onReuseUserMessage}
+        onQuoteMessage={env.canQuoteMessage ? actions.onQuoteMessage : undefined}
+        onJumpToMessage={actions.onJumpToMessage}
         spawnedTopics={props.spawnedTopics}
         onSpawnFromMessage={env.canSpawnFromMessage ? actions.onSpawnFromMessage : undefined}
         onSelectTopic={env.canSelectTopic ? actions.onSelectTopic : undefined}
-        friendTargets={env.friendTargets}
-        friendHostCatName={env.friendHostCatName}
         humanDirectAlreadyResent={props.humanDirectAlreadyResent}
-        onContinueDirect={env.canContinueDirect ? actions.onContinueDirect : undefined}
-        onRelayViaLocalCat={env.canRelayViaLocalCat ? actions.onRelayViaLocalCat : undefined}
       />
     );
   }
   if (classified.kind === "dispatch" || classified.kind === "group_cat" || classified.kind === "group_human") {
-    return <GroupSpeakerRow props={props} env={env} actions={actions} group={classified.group} />;
+    return (
+      <GroupSpeakerRow
+        message={m}
+        isHighlighted={props.isHighlighted}
+        isCopied={props.isCopied}
+        searchHit={props.searchHit}
+        firstUnreadView={props.firstUnreadView}
+        spawnedTopics={props.spawnedTopics}
+        env={env}
+        actions={actions}
+        group={classified.group}
+        catFooter={
+          <AgentMessageFooter
+            m={m}
+            isCopied={props.isCopied}
+            hasMetaInfo={false}
+            modelDetails={EMPTY_MODEL_DETAILS}
+            hasUsage={false}
+            inTok={0}
+            outTok={0}
+            onCopyContent={actions.onCopyContent}
+            onQuoteMessage={env.canQuoteMessage ? actions.onQuoteMessage : undefined}
+            onSpawnFromMessage={env.canSpawnFromMessage ? actions.onSpawnFromMessage : undefined}
+          />
+        }
+      />
+    );
   }
   if (classified.kind === "event") {
     return (
@@ -702,7 +521,6 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
         m={m}
         topicId={env.topicId}
         agents={env.mentionAgents}
-        friendTargets={env.friendTargets}
         works={env.works}
         isHighlighted={props.isHighlighted}
         onOpenFile={actions.onOpenFile}
@@ -741,6 +559,7 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
         onFillComposer={actions.onFillComposer}
         onOpenWork={actions.onOpenWork}
         onOpenLightbox={actions.onOpenLightbox}
+        onJumpToMessage={actions.onJumpToMessage}
         approval={props.approval}
         onResolveApproval={env.canResolveApproval ? actions.onResolveApproval : undefined}
       />

@@ -27,18 +27,19 @@ const publicMessageEffectiveTSExpr = `COALESCE(NULLIF(m.updated_at, ''), m.creat
 
 // publicCollaborationSenderFilter selects user/agent messages plus settled local
 // approval/decision receipts (SenderSystem with a known receipt marker) while
-// excluding unrelated system noise.
-const publicCollaborationSenderFilter = `(m.sender_type IN ('user', 'agent') OR (m.sender_type = 'system' AND (TRIM(m.content) LIKE '【拍板回执】%' OR TRIM(m.content) LIKE '【审批回执】%' OR TRIM(m.content) LIKE '[Decision Receipt]%' OR TRIM(m.content) LIKE '[Approval Receipt]%')))`
+// excluding unrelated system noise and unsolicited proactive companion relays.
+const publicCollaborationSenderFilter = `((m.sender_type = 'user' OR (m.sender_type = 'agent' AND NOT (LOWER(TRIM(COALESCE(m.routing_note, ''))) = 'proactive' OR LOWER(TRIM(COALESCE(m.routing_note, ''))) LIKE 'proactive:%'))) OR (m.sender_type = 'system' AND (TRIM(m.content) LIKE '【拍板回执】%' OR TRIM(m.content) LIKE '【审批回执】%' OR TRIM(m.content) LIKE '[Decision Receipt]%' OR TRIM(m.content) LIKE '[Approval Receipt]%')))`
 
-// nonDMTopicScopeFilter rejects friend and cat-group conversation topics from
+// nonDMTopicScopeFilter rejects friend, friend-thread, and cat-group conversation topics from
 // cross-topic reads (long-term memory ingestion / companion organizer) whose
-// contents belong to DM-like scopes. Shared by all such queries so the scope
+// contents belong to external peer scopes. Shared by all such queries so the scope
 // rule has one source of truth.
-const nonDMTopicScopeFilter = ` AND COALESCE(t.external_key, '') NOT LIKE ? AND COALESCE(t.external_key, '') NOT LIKE ?`
+const nonDMTopicScopeFilter = ` AND COALESCE(t.external_key, '') NOT LIKE ? AND COALESCE(t.external_key, '') NOT LIKE ? AND COALESCE(t.external_key, '') NOT LIKE ?`
 
 func topicScopeFilterArgs() []any {
 	return []any{
 		FriendTopicExternalKeyPrefix + "%",
+		FriendThreadTopicExternalKeyPrefix + "%",
 		GroupTopicExternalKeyPrefix + "%",
 	}
 }
@@ -76,6 +77,92 @@ func (s *Store) ListMessages(ctx context.Context, topicID string, afterSeq int64
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// TopicAttachmentMessage is a slim projection of a public message carrying attachments,
+// omitting message content/thinking/tool events so long chats stay tiny when listing files.
+type TopicAttachmentMessage struct {
+	MessageID   string
+	Seq         int64
+	SenderType  SenderType
+	SenderName  string
+	AgentID     string
+	Attachments []Attachment
+	CreatedAt   time.Time
+}
+
+// ListPublicAttachmentMessages returns only public messages with non-empty attachments in ascending seq order.
+func (s *Store) ListPublicAttachmentMessages(ctx context.Context, topicID string) ([]TopicAttachmentMessage, error) {
+	if !s.hasAttachmentsCol.Load() {
+		return []TopicAttachmentMessage{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, seq, sender_type, sender_name, agent_id, attachments_json, created_at
+		FROM messages
+		WHERE topic_id = ?
+		  AND (channel = '' OR channel = 'public')
+		  AND attachments_json != '' AND attachments_json != '[]'
+		ORDER BY seq ASC
+	`, strings.TrimSpace(topicID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []TopicAttachmentMessage{}
+	for rows.Next() {
+		var m TopicAttachmentMessage
+		var senderRaw, attRaw, createdRaw string
+		if err := rows.Scan(&m.MessageID, &m.Seq, &senderRaw, &m.SenderName, &m.AgentID, &attRaw, &createdRaw); err != nil {
+			return nil, err
+		}
+		m.SenderType = SenderType(senderRaw)
+		m.CreatedAt = parseStoreTime(createdRaw)
+		unmarshalJSON(attRaw, &m.Attachments)
+		if len(m.Attachments) > 0 {
+			out = append(out, m)
+		}
+	}
+	return out, rows.Err()
+}
+
+// ListTopicsByPeerTopic reports lightweight topics containing messages with peer_topic_id
+// matching peerPattern (exact when exact=true, prefix LIKE otherwise), honoring DM visibility.
+func (s *Store) ListTopicsByPeerTopic(ctx context.Context, peerPattern string, exact bool, viewerAgentID string, since time.Time, limit int) ([]Topic, error) {
+	where := []string{`m.status != 'streaming'`}
+	var args []any
+	if exact {
+		where = append(where, `m.peer_topic_id = ?`)
+		args = append(args, peerPattern)
+	} else {
+		where = append(where, `m.peer_topic_id LIKE ?`)
+		args = append(args, peerPattern+"%")
+	}
+	if viewer := strings.TrimSpace(viewerAgentID); viewer != "" {
+		where = append(where, `(m.channel != 'dm' OR m.agent_id = ? OR m.recipient_agent_id = ?)`)
+		args = append(args, viewer, viewer)
+	}
+	if !since.IsZero() {
+		where = append(where, `m.created_at >= ?`)
+		args = append(args, formatSortableTimestamp(since))
+	}
+	archivedCol := `''`
+	if s.hasTopicArchivedCol.Load() {
+		archivedCol = `t.archived_at`
+	}
+	query := `SELECT t.id, t.title, t.external_key, t.status_note, ` + archivedCol + `, MAX(m.created_at) AS last_at, MAX(m.created_at)
+		FROM messages m JOIN topics t ON t.id = m.topic_id
+		WHERE ` + strings.Join(where, " AND ") + ` GROUP BY t.id ORDER BY last_at DESC, t.id ASC`
+	if limit > 0 {
+		query += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanLightTopics(rows)
 }
 
 // ListMessagesPage queries a topic's messages with SQL-level channel filtering and DESC LIMIT N+1 pagination.

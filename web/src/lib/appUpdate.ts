@@ -12,6 +12,7 @@ import {
   subscribeDesktopUpdateEvents,
 } from "./desktopBridge.ts";
 import { tr } from "./i18n.ts";
+import { relayClient } from "./relayClient.ts";
 
 export interface AppUpdateViewState {
   autoCheck: boolean | null;
@@ -90,6 +91,7 @@ let lastCheckedAtMs = 0;
 let reloadPollingTimer: number | undefined;
 let reloadWatchGen = 0;
 let statusFetchSeq = 0;
+let monitorHostId = "";
 
 function emit(): void {
   for (const fn of [...listeners]) fn();
@@ -273,6 +275,7 @@ export function resetAppUpdateForTest(): void {
   clearReloadWatch();
   initialServerVersion = "";
   lastCheckedAtMs = 0;
+  monitorHostId = "";
   state = {
     autoCheck: null,
     channel: null,
@@ -290,6 +293,7 @@ export function resetAppUpdateForTest(): void {
 }
 
 function shouldUseDesktopBridgeUpdates(): boolean {
+  if (relayClient.isRemoteMode()) return false;
   const info = getDesktopBridgeInfo();
   return Boolean(info && info.supportsUpdate !== false);
 }
@@ -626,6 +630,31 @@ export function startAppUpdateMonitor(): () => void {
         stopMonitorFn = null;
       }
     };
+  }
+
+  const nextHostId = relayClient.getActiveHostId();
+  if (monitorHostId !== nextHostId) {
+    monitorHostId = nextHostId;
+    clearReloadWatch();
+    initialServerVersion = "";
+    lastCheckedAtMs = 0;
+    preferenceRevision += 1;
+    channelRevision += 1;
+    statusFetchSeq += 1;
+    state = {
+      autoCheck: null,
+      channel: null,
+      status: DEFAULT_STATUS,
+      dismissed: false,
+      modalOpen: false,
+      modalMode: "update",
+      reloadNeeded: false,
+      reloadVersion: "",
+      checking: false,
+      checkError: "",
+      actionError: "",
+    };
+    emit();
   }
 
   let unsubDesktop = () => {};

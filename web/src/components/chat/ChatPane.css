@@ -242,6 +242,9 @@
   min-height: 0;
   overflow-x: hidden;
   overflow-y: scroll;
+  /* Scroll anchoring is owned by useChatTimelineScroll; browser overflow-anchor
+     fights WebKit's enter-glide transform and shifts scrollTop up on async image loads. */
+  overflow-anchor: none;
   overscroll-behavior: contain;
   scrollbar-gutter: stable both-edges;
   padding: 20px 24px 24px;
@@ -482,18 +485,6 @@ button.dm-peer-topic:hover {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
-}
-
-.msg-system {
-  align-self: center;
-  font-size: 0.85714rem;
-  color: var(--ink-3);
-  background: var(--subtle);
-  padding: 4px 12px;
-  border-radius: 999px;
-  user-select: text;
-  -webkit-user-select: text;
-  cursor: auto;
 }
 
 .msg-event {
@@ -1017,11 +1008,35 @@ button.dm-peer-topic:hover {
   max-height: 280px;
 }
 
+.msg-att-img-btn.is-sticker,
+.msg-att-imgs.is-single .msg-att-img-btn.is-sticker {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 10px;
+  max-width: 144px;
+  max-height: 144px;
+}
+
 .msg-att-img-btn img {
   display: block;
   max-width: 100%;
   max-height: inherit;
   object-fit: cover;
+}
+
+.msg-att-img-btn.is-sticker img {
+  width: auto;
+  height: auto;
+  max-width: 144px;
+  max-height: 144px;
+  object-fit: contain;
+  border-radius: 10px;
+}
+
+.msg-user.is-sticker-only {
+  background: transparent;
+  box-shadow: none;
+  padding: 2px 0;
 }
 
 .msg-att-chip {

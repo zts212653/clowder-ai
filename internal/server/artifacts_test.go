@@ -156,7 +156,6 @@ func TestArtifactsMCP(t *testing.T) {
 		t.Fatal(snapshot)
 	}
 	assertWorksHTMLCSP(t, raw.Header().Get("Content-Security-Policy"))
-	publishFile("preview", "<!doctype html>"+strings.Repeat("x", maxWorkHTMLBytes), true)
 	doc := publishFile("report.json", "[42]", false)
 	if mcp.call("read_artifact", obj{"id": doc["id"]}, false)["text"] != "[42]" {
 		t.Fatal("missing JSON text")
@@ -173,7 +172,7 @@ func TestArtifactsMCP(t *testing.T) {
 		t.Fatal("default slug collision")
 	}
 	bigPath := filepath.Join(mcp.home, "成品.html")
-	_ = os.WriteFile(bigPath, bytes.Repeat([]byte("a"), maxWorkHTMLBytes), 0o600)
+	_ = os.WriteFile(bigPath, bytes.Repeat([]byte("a"), 2<<20), 0o600)
 	next := mcp.call("publish_artifact", obj{"file_path": bigPath, "slug": first["slug"]}, false)
 	if next["version"] != float64(2) || next["id"] != first["id"] {
 		t.Fatal(next)

@@ -8,6 +8,7 @@ import {
   ListPlus,
   Paperclip,
   RotateCcw,
+  Smile,
   Square,
   Users,
   X,
@@ -16,10 +17,12 @@ import type { ReactNode } from "react";
 import type { Agent, DeliveryMode } from "../../lib/api";
 import type { DraftAttachment } from "../../lib/draftStore";
 import { classifyFileRefMediaKind } from "../../lib/fileRef";
+import { isGroupHumanAgent } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
 import { relayClient } from "../../lib/relayClient";
 import type { LightboxOpenRequest } from "../../lib/topicImages";
 import { AVATAR_SIZE, AgentAvatar, type resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
+import { HumanAvatar } from "../../ui/HumanAvatar";
 import { RelayImage } from "../../ui/RelayImage";
 import { formatAttSize } from "./MobileMessageParts";
 import type { PrimaryEffortDisplay } from "./useMobileComposerRouting";
@@ -123,6 +126,7 @@ export interface InlineMentionCandidate {
   handle: string;
   label: string;
   aliases: string[];
+  isHuman?: boolean;
   spec: ReturnType<typeof resolveFormattedAgentRuntime> | null;
   agent: Agent | undefined;
 }
@@ -144,10 +148,20 @@ export function MobileComposerInlineMentions({
           key={item.id}
           type="button"
           className="m-inline-mention-item"
+          // Keep textarea focus until click. Blur unmounts the list before a tap can select.
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => onSelect(item)}
         >
           {item.agent ? (
-            <AgentAvatar agent={item.agent} size={AVATAR_SIZE.compact} showHarnessCorner />
+            item.isHuman || isGroupHumanAgent(item.agent) ? (
+              <HumanAvatar
+                name={item.label}
+                avatar={item.agent.avatar}
+                size={AVATAR_SIZE.compact}
+              />
+            ) : (
+              <AgentAvatar agent={item.agent} size={AVATAR_SIZE.compact} showHarnessCorner />
+            )
           ) : (
             <span className="m-inline-all-ico">
               <Users size={12} />
@@ -182,6 +196,8 @@ interface MobileComposerToolbarProps {
   primaryEffortDisplay: PrimaryEffortDisplay | null;
   onOpenEffortSheet: () => void;
   onPickFiles: () => void;
+  emojiOpen?: boolean;
+  onToggleEmoji?: () => void;
   queueAwareBusy: boolean;
   hasContent: boolean;
   canSend: boolean;
@@ -203,6 +219,8 @@ function MobileComposerLeftControls({
   primaryEffortDisplay,
   onOpenEffortSheet,
   onPickFiles,
+  emojiOpen,
+  onToggleEmoji,
 }: Pick<
   MobileComposerToolbarProps,
   | "hasExplicitMention"
@@ -214,11 +232,13 @@ function MobileComposerLeftControls({
   | "primaryEffortDisplay"
   | "onOpenEffortSheet"
   | "onPickFiles"
+  | "emojiOpen"
+  | "onToggleEmoji"
 >) {
   const { L } = useI18n();
-  const uploadHint = relayClient.isRemoteMode()
-    ? L("上传图片、视频或文件（远程限 8 MB）", "Upload image, video, or file (8 MB max remotely)")
-    : L("上传图片、视频或文件（单文件限 32 MB）", "Upload image, video, or file (32 MB max)");
+  const uploadHint = relayClient.isRelayOnlyMode()
+    ? L("添加附件：拍照、录视频或选择文件（公网中继限 8 MB）", "Add attachment: take a photo, record video or choose files (8 MB max via public relay)")
+    : L("添加附件：拍照、录视频或选择文件（直连无限制）", "Add attachment: take a photo, record video or choose files (unlimited over direct connection)");
   return (
     <div className="m-composer-left">
       <button
@@ -243,7 +263,11 @@ function MobileComposerLeftControls({
         <span className="m-av-stack">
           {stackAgents.map((a) => (
             <span key={a.id} className="m-av-stack-item">
-              <AgentAvatar agent={a} size={AVATAR_SIZE.compact} />
+              {isGroupHumanAgent(a) ? (
+                <HumanAvatar name={a.displayName || a.name} avatar={a.avatar} size={AVATAR_SIZE.compact} />
+              ) : (
+                <AgentAvatar agent={a} size={AVATAR_SIZE.compact} />
+              )}
             </span>
           ))}
           {stackOverflow > 0 && <span className="m-av-stack-more">+{stackOverflow}</span>}
@@ -278,11 +302,24 @@ function MobileComposerLeftControls({
         type="button"
         className="m-tool-btn"
         onClick={onPickFiles}
+        aria-haspopup="dialog"
         title={uploadHint}
         aria-label={uploadHint}
       >
         <Paperclip size={15} />
       </button>
+      {onToggleEmoji && (
+        <button
+          type="button"
+          className={`m-tool-btn${emojiOpen ? " is-active" : ""}`}
+          onClick={onToggleEmoji}
+          title={L("表情与收藏贴纸", "Emotes & Stickers")}
+          aria-label={L("表情与收藏贴纸", "Emotes & Stickers")}
+          aria-expanded={Boolean(emojiOpen)}
+        >
+          <Smile size={15.5} />
+        </button>
+      )}
     </div>
   );
 }
@@ -424,6 +461,8 @@ export function MobileComposerToolbar(props: MobileComposerToolbarProps) {
         primaryEffortDisplay={props.primaryEffortDisplay}
         onOpenEffortSheet={props.onOpenEffortSheet}
         onPickFiles={props.onPickFiles}
+        emojiOpen={props.emojiOpen}
+        onToggleEmoji={props.onToggleEmoji}
       />
       {props.jumpBottomSlot}
       <MobileComposerRightActions

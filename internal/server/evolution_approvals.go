@@ -5,14 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/meow-club/clowder-ai-air/internal/companion"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
-	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -23,6 +22,9 @@ type evolutionEvidence struct {
 	MessageID string `json:"messageId,omitempty"`
 }
 type evolutionPayload struct {
+	Fields      []string            `json:"fields,omitempty"`
+	Changes     map[string]*string  `json:"changes,omitempty"`
+	Bases       map[string]string   `json:"bases,omitempty"`
 	TargetType  string              `json:"targetType"`
 	TargetID    string              `json:"targetId"`
 	Field       string              `json:"field,omitempty"`
@@ -45,6 +47,7 @@ type evolutionExecResult struct {
 	UndoVersion           int64  `json:"undoVersion,omitempty"`
 }
 type evolutionTargetState struct {
+	Profile        store.AgentProfile
 	Version        int64
 	Text, Label    string
 	Display        string
@@ -72,6 +75,13 @@ func (h *evolutionApplyHandler) Validate(ctx context.Context, topic store.Topic,
 	title, summary := "更新活记忆："+state.Display, fmt.Sprintf("起草基线 v%d，当前 %d 字 → 提案 %d 字", payload.BaseVersion, utf8.RuneCountInString(state.Text), utf8.RuneCountInString(payload.AfterText))
 	if payload.TargetType == "profile" {
 		title = "更新成员画像：" + state.Label
+		if len(payload.Changes) > 0 {
+			var labels []string
+			for _, k := range payload.Fields {
+				labels = append(labels, evolutionProfileFields[k])
+			}
+			summary = fmt.Sprintf("v%d · %d 项 · %s", payload.BaseVersion, len(labels), strings.Join(labels, "、"))
+		}
 	}
 	if payload.Delete {
 		title = "删除活记忆：" + state.Display
@@ -86,6 +96,9 @@ func (h *evolutionApplyHandler) Validate(ctx context.Context, topic store.Topic,
 	preview := []store.ApprovalPreviewRow{
 		{Label: "目标", Value: state.Label},
 		{Label: "变更", Value: fmt.Sprintf("草案 v%d → 更新为 %d 字", payload.BaseVersion, utf8.RuneCountInString(payload.AfterText))},
+	}
+	if len(payload.Changes) > 0 {
+		preview[1].Value = summary
 	}
 	if state.Locked {
 		preview = append(preview, store.ApprovalPreviewRow{Label: "保护状态", Value: "目标已锁定，需本人授权修改"})
@@ -110,11 +123,17 @@ func (h *evolutionApplyHandler) Preflight(ctx context.Context, approval store.Ap
 		}
 		return err
 	}
+	if payload.TargetType == "profile" {
+		expected = payload.profileVersion(state, expected)
+		if state.Version == expected && payload.matchesProfile(state.Profile) {
+			return evolutionPreflightError("evolution_no_change", "当前内容已符合提案建议，无需重复应用", payload, expected, state)
+		}
+	}
 	if state.Version != expected {
 		return evolutionPreflightError(payload.TargetType+"_version_conflict",
 			fmt.Sprintf("起草基线已过期（期望 v%d，当前 v%d），请基于最新正文重新确认", expected, state.Version), payload, expected, state)
 	}
-	if !payload.Delete && state.Text == payload.AfterText {
+	if payload.TargetType == "memory" && !payload.Delete && state.Text == payload.AfterText {
 		return evolutionPreflightError("evolution_no_change", "当前内容已符合提案建议，无需重复应用", payload, expected, state)
 	}
 	return nil
@@ -135,7 +154,16 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 	}
 
 	if payload.Delete {
-		if err := h.server.companionMgr().DeleteMemoryChecked(ctx, payload.TargetID, &expected, false); err != nil {
+		mgr, err := h.server.companionMgr()
+		if err != nil {
+			return nil, "", err
+		}
+		if err := mgr.DeleteMemoryChecked(ctx, payload.TargetID, &expected, false); err != nil {
+			// A version conflict here (memory edited between preflight and delete) must take the
+			// same structured 409 path as updates, never an opaque failure or a success receipt.
+			if errors.Is(err, companion.ErrMemoryVersionConflict) {
+				return nil, "", h.executionConflict(ctx, payload, expected)
+			}
 			return nil, "", err
 		}
 		return &evolutionExecResult{TargetType: "memory", TargetID: payload.TargetID, Deleted: true}, "已永久删除活记忆 " + payload.TargetID, nil
@@ -146,9 +174,27 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 		kind = "活记忆"
 	}
 	if payload.TargetType == "profile" {
-		result.AfterVersion, err = h.server.updateEvolutionProfileField(ctx, payload.TargetID, payload.Field, payload.AfterText, expected, approval.DecidedBy == engine.EvolutionAutoDecider, payload.Sources)
-		if err == nil && approval.DecidedBy == engine.EvolutionAutoDecider && h.server.companionMgr() != nil {
-			h.server.companionMgr().RecordAgentProfileUpdated(payload.TargetID)
+		auto := approval.DecidedBy == engine.EvolutionAutoDecider
+		if !auto {
+			expected = payload.profileVersion(state, expected)
+		}
+		result.BeforeEmpty = !state.Profile.HasContent() && len(state.Sources) == 0
+		patch := store.AgentProfilePatch{ExpectedVersion: &expected, ByAgent: auto}
+		if len(payload.Sources) > 0 {
+			sources := normalizeStringList(append(state.Sources, payload.Sources...))
+			patch.Sources = &sources
+		}
+		for k, v := range payload.profileChanges() {
+			if !setProfilePatchField(&patch, k, v) {
+				return nil, "", fmt.Errorf("不支持的画像字段 %q", k)
+			}
+		}
+		updated, uErr := h.server.store.UpdateAgentProfile(ctx, payload.TargetID, patch)
+		result.AfterVersion, err = updated.Profile.Version, uErr
+		if err == nil && approval.DecidedBy == engine.EvolutionAutoDecider {
+			if mgr := h.server.loadedCompanionMgr(); mgr != nil {
+				mgr.RecordAgentProfileUpdated(payload.TargetID)
+			}
 		}
 	} else {
 		exp, val := expected, payload.AfterText
@@ -156,16 +202,36 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 		if len(payload.Sources) > 0 {
 			in.Sources = &payload.Sources
 		}
-		updated, uErr := h.server.companionMgr().UpdateMemory(ctx, payload.TargetID, in)
-		if uErr == nil {
+		if mgr, mErr := h.server.companionMgr(); mErr != nil {
+			err = mErr
+		} else if updated, uErr := mgr.UpdateMemory(ctx, payload.TargetID, in); uErr != nil {
+			err = uErr
+		} else {
 			result.AfterVersion = updated.Version
 		}
-		err = uErr
 	}
 	if err != nil {
+		if errors.Is(err, store.ErrAgentProfileConflict) || errors.Is(err, companion.ErrMemoryVersionConflict) {
+			return nil, "", h.executionConflict(ctx, payload, expected)
+		}
 		return nil, "", err
 	}
 	return result, fmt.Sprintf("已更新%s（%s）至 v%d", kind, payload.TargetID, result.AfterVersion), nil
+}
+
+// executionConflict builds the structured conflict for a write that raced a newer target
+// version. It never reuses the preflight-time state: if the current target cannot be read, the
+// conflict carries no version/content and asks the client to refresh.
+func (h *evolutionApplyHandler) executionConflict(ctx context.Context, payload evolutionPayload, expected int64) *engine.ApprovalPreflightError {
+	code := payload.TargetType + "_version_conflict"
+	fresh, err := h.server.readEvolutionTarget(context.WithoutCancel(ctx), payload.TargetType, payload.TargetID, payload.Field)
+	if err != nil {
+		return &engine.ApprovalPreflightError{Code: code, TargetType: payload.TargetType, TargetID: payload.TargetID, Field: payload.Field,
+			ExpectedVersion: expected, RefreshRequired: true,
+			Message: "起草基线已过期，且暂时读不到最新内容，请刷新后重新确认"}
+	}
+	return evolutionPreflightError(code,
+		fmt.Sprintf("起草基线已过期（期望 v%d，当前 v%d），请基于最新正文重新确认", expected, fresh.Version), payload, expected, fresh)
 }
 func parseEvolutionPayload(raw string) (evolutionPayload, error) {
 	var p evolutionPayload
@@ -191,8 +257,18 @@ func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMess
 	if in.TargetID == "" {
 		return evolutionPayload{}, evolutionTargetState{}, errors.New("targetId 不能为空")
 	}
+	if in.Changes != nil {
+		if in.TargetType != "profile" || len(in.Changes) == 0 || in.Field != "" || in.Delete || probe["afterText"] != nil {
+			return evolutionPayload{}, evolutionTargetState{}, errors.New("画像 changes 与单字段或删除操作不可混用")
+		}
+	} else if in.TargetType == "profile" && in.Field == "" {
+		return evolutionPayload{}, evolutionTargetState{}, errors.New("缺少画像字段")
+	}
 	state, err := s.readEvolutionTarget(ctx, in.TargetType, in.TargetID, in.Field)
 	if err != nil {
+		if errors.Is(err, errCompanionNotConfigured) {
+			return evolutionPayload{}, evolutionTargetState{}, evolutionReject(http.StatusInternalServerError, "companion_unconfigured", err.Error())
+		}
 		return evolutionPayload{}, evolutionTargetState{}, err
 	}
 	if _, ok := probe["baseVersion"]; !ok {
@@ -213,6 +289,36 @@ func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMess
 		}
 		return evolutionPayload{TargetType: "memory", TargetID: in.TargetID, BaseVersion: state.Version, BaseText: state.Text,
 			Delete: true, Evidence: evidence}, state, nil
+	}
+	if in.Changes != nil {
+		p := evolutionPayload{
+			TargetType: in.TargetType, TargetID: in.TargetID, BaseVersion: state.Version,
+			Evidence: evidence, Sources: normalizeStringList(in.Sources), Changes: in.Changes, Bases: map[string]string{},
+		}
+		for k, v := range p.Changes {
+			if v == nil {
+				return evolutionPayload{}, state, errors.New("画像内容必须是字符串")
+			}
+			val, err := store.ValidateProfileFieldValue(k, *v)
+			if err != nil {
+				return evolutionPayload{}, state, err
+			}
+			if strings.Contains(val, "<!-- clowder:") {
+				return evolutionPayload{}, state, evolutionReject(http.StatusBadRequest, "evolution_marker_escape", "内容包含保留标记，已拒绝")
+			}
+			old := store.ProfileFieldValue(state.Profile, k)
+			if val == old {
+				return evolutionPayload{}, state, errors.New("提案内容与当前正文一致，无需修改")
+			}
+			p.Changes[k], p.Bases[k] = &val, old
+			state.Pinned = state.Pinned || state.Profile.ProtectedField(k)
+		}
+		for _, k := range store.ProfileFieldKeys {
+			if p.Changes[k] != nil {
+				p.Fields = append(p.Fields, k)
+			}
+		}
+		return p, state, nil
 	}
 	var afterText string
 	rawAfter, hasAfter := probe["afterText"]
@@ -272,20 +378,41 @@ func evolutionPreflightError(code, msg string, p evolutionPayload, expected int6
 	return &engine.ApprovalPreflightError{Code: code, Message: msg, TargetType: p.TargetType, TargetID: p.TargetID, Field: p.Field,
 		ExpectedVersion: expected, CurrentVersion: state.Version, CurrentContent: state.Text}
 }
-func profileFieldText(p store.AgentProfile, field string) string {
-	switch field {
-	case "summary":
-		return p.Summary
-	case "strengths":
-		return p.Strengths
-	case "cautions":
-		return p.Cautions
-	case "personality":
-		return p.Personality
-	case "moments":
-		return p.Moments
+func (p evolutionPayload) profileChanges() map[string]*string {
+	if len(p.Changes) > 0 {
+		return p.Changes
 	}
-	return ""
+	return map[string]*string{p.Field: &p.AfterText}
+}
+func (p evolutionPayload) matchesProfile(profile store.AgentProfile) bool {
+	for k, v := range p.profileChanges() {
+		if store.ProfileFieldValue(profile, k) != *v {
+			return false
+		}
+	}
+	return true
+}
+func (p evolutionPayload) profileVersion(state evolutionTargetState, expected int64) int64 {
+	if expected != p.BaseVersion || expected == state.Version {
+		return expected
+	}
+	if p.Field != "" {
+		if state.Text == p.BaseText {
+			return state.Version
+		}
+		return expected
+	}
+	if maps.Equal(p.Bases, p.currentFields(state.Profile)) {
+		return state.Version
+	}
+	return expected
+}
+func (p evolutionPayload) currentFields(profile store.AgentProfile) map[string]string {
+	current := map[string]string{}
+	for k := range p.Changes {
+		current[k] = store.ProfileFieldValue(profile, k)
+	}
+	return current
 }
 func setProfilePatchField(patch *store.AgentProfilePatch, field string, val *string) bool {
 	switch field {
@@ -306,7 +433,7 @@ func setProfilePatchField(patch *store.AgentProfilePatch, field string, val *str
 }
 func (s *Server) readEvolutionTarget(ctx context.Context, targetType, targetID, field string) (evolutionTargetState, error) {
 	if targetType == "profile" {
-		if _, ok := evolutionProfileFields[field]; !ok {
+		if _, ok := evolutionProfileFields[field]; field != "" && !ok {
 			return evolutionTargetState{}, fmt.Errorf("%w: 不支持的画像字段 %q", store.ErrAgentProfileBadRequest, field)
 		}
 		agent, err := s.store.GetAgent(ctx, targetID)
@@ -323,12 +450,15 @@ func (s *Server) readEvolutionTarget(ctx context.Context, targetType, targetID, 
 		if name == "" {
 			name = agent.ID
 		}
-		text := profileFieldText(agent.Profile, field)
-		display := fmt.Sprintf("%s · %s", name, evolutionProfileFields[field])
-		return evolutionTargetState{Version: agent.Profile.Version, Text: text, Sources: append([]string{}, agent.Profile.Sources...),
+		text := store.ProfileFieldValue(agent.Profile, field)
+		display := name
+		if field != "" {
+			display += " · " + evolutionProfileFields[field]
+		}
+		return evolutionTargetState{Profile: agent.Profile, Version: agent.Profile.Version, Text: text, Sources: append([]string{}, agent.Profile.Sources...),
 			Label: display, Display: display,
 			Locked: !agent.Profile.AutoUpdate,
-			Pinned: slices.Contains(agent.Profile.PinnedFields, field) || (field == "summary" && text != "")}, nil
+			Pinned: agent.Profile.ProtectedField(field)}, nil
 	}
 	if targetType != "memory" {
 		return evolutionTargetState{}, fmt.Errorf("不支持的 targetType %q", targetType)
@@ -336,7 +466,11 @@ func (s *Server) readEvolutionTarget(ctx context.Context, targetType, targetID, 
 	if field != "" {
 		return evolutionTargetState{}, errors.New("memory 提案不接受 field")
 	}
-	snap, err := s.companionMgr().Snapshot(ctx)
+	mgr, err := s.companionMgr()
+	if err != nil {
+		return evolutionTargetState{}, err
+	}
+	snap, err := mgr.Snapshot(ctx)
 	if err != nil {
 		return evolutionTargetState{}, err
 	}
@@ -349,22 +483,6 @@ func (s *Server) readEvolutionTarget(ctx context.Context, targetType, targetID, 
 		}
 	}
 	return evolutionTargetState{}, fmt.Errorf("%w: 活记忆 %q", store.ErrNotFound, targetID)
-}
-func (s *Server) updateEvolutionProfileField(ctx context.Context, targetID, field, value string, expected int64, byAgent bool, sources []string) (int64, error) {
-	exp, val := expected, value
-	patch := store.AgentProfilePatch{ExpectedVersion: &exp, ByAgent: byAgent}
-	if len(sources) > 0 {
-		srcs := append([]string{}, sources...)
-		patch.Sources = &srcs
-	}
-	if !setProfilePatchField(&patch, field, &val) {
-		return 0, fmt.Errorf("不支持的画像字段 %q", field)
-	}
-	updated, err := s.store.UpdateAgentProfile(ctx, targetID, patch)
-	if err != nil {
-		return 0, err
-	}
-	return updated.Profile.Version, nil
 }
 func isAgentOrCLIRequest(r *http.Request) bool {
 	return strings.TrimSpace(r.Header.Get("X-Clowder-CLI")) == "1" ||
@@ -380,7 +498,7 @@ func (s *Server) rejectAgentOrCLIRequest(w http.ResponseWriter, r *http.Request,
 	return false
 }
 func (s *Server) rejectNonHumanRequest(w http.ResponseWriter, r *http.Request, msg string) bool {
-	if relay.IsRemoteTunnel(r.Context()) || isAgentOrCLIRequest(r) {
+	if !isOwnerControlRequest(r) || isAgentOrCLIRequest(r) {
 		writeErr(w, http.StatusForbidden, errors.New(msg))
 		return true
 	}
@@ -389,10 +507,16 @@ func (s *Server) rejectNonHumanRequest(w http.ResponseWriter, r *http.Request, m
 func writeApprovalPreflightError(w http.ResponseWriter, pre *engine.ApprovalPreflightError, includeContent bool) {
 	fields := map[string]any{
 		"code": pre.Code, "targetType": pre.TargetType, "targetId": pre.TargetID, "field": pre.Field,
-		"expectedVersion": pre.ExpectedVersion, "currentVersion": pre.CurrentVersion,
+		"expectedVersion": pre.ExpectedVersion,
 	}
-	if includeContent {
-		fields["currentContent"] = pre.CurrentContent
+	if pre.RefreshRequired {
+		// Latest state unknown: do not ship a stale version/content as "current".
+		fields["refreshRequired"] = true
+	} else {
+		fields["currentVersion"] = pre.CurrentVersion
+		if includeContent {
+			fields["currentContent"] = pre.CurrentContent
+		}
 	}
 	writeErrWithFields(w, http.StatusConflict, pre, fields)
 }
@@ -416,7 +540,15 @@ func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Reque
 	}
 	resp := map[string]any{"approval": approval, "payload": payload, "undoable": false}
 	if state, stateErr := s.readEvolutionTarget(r.Context(), payload.TargetType, payload.TargetID, payload.Field); stateErr == nil {
-		resp["currentVersion"], resp["currentText"], resp["targetLabel"] = state.Version, state.Text, state.Label
+		resp["currentVersion"], resp["targetLabel"] = state.Version, state.Label
+		if len(payload.Changes) > 0 {
+			resp["currentFields"] = payload.currentFields(state.Profile)
+		} else {
+			resp["currentText"] = state.Text
+		}
+		if payload.TargetType == "profile" && payload.profileVersion(state, payload.BaseVersion) != state.Version {
+			resp["profileConflict"] = true
+		}
 	} else if !errors.Is(stateErr, store.ErrNotFound) {
 		writeErr(w, http.StatusInternalServerError, stateErr)
 		return
@@ -490,22 +622,31 @@ func (s *Server) handleUndoApproval(w http.ResponseWriter, r *http.Request) {
 		snap := result.BeforeSnapshotVersion
 		updated, uErr := s.store.RestoreAgentProfile(r.Context(), result.TargetID, store.ProfileRestoreRequest{SnapshotVersion: &snap, ExpectedVersion: exp, Field: result.Field})
 		if errors.Is(uErr, store.ErrNotFound) && result.BeforeEmpty {
-			newVersion, uErr = s.updateEvolutionProfileField(r.Context(), result.TargetID, result.Field, "", exp, false, nil)
+			patch := store.AgentProfilePatch{ExpectedVersion: &exp, Clear: result.Field == ""}
+			if result.Field != "" {
+				setProfilePatchField(&patch, result.Field, new(string))
+			}
+			updated, uErr = s.store.UpdateAgentProfile(r.Context(), result.TargetID, patch)
+			newVersion = updated.Profile.Version
 		} else if uErr == nil {
 			newVersion = updated.Profile.Version
 		}
 		err = uErr
 	} else {
-		snap := result.BeforeSnapshotVersion
-		updated, uErr := s.companionMgr().RestoreMemory(r.Context(), result.TargetID, companion.RestoreMemoryInput{SnapshotVersion: &snap, ExpectedVersion: &exp})
-		if errors.Is(uErr, companion.ErrMemorySnapshotNotFound) && result.BeforeEmpty {
-			empty := ""
-			updated, uErr = s.companionMgr().UpdateMemory(r.Context(), result.TargetID, companion.UpdateMemoryInput{Content: &empty, ExpectedVersion: &exp})
+		if mgr, mErr := s.companionMgr(); mErr != nil {
+			err = mErr
+		} else {
+			snap := result.BeforeSnapshotVersion
+			updated, uErr := mgr.RestoreMemory(r.Context(), result.TargetID, companion.RestoreMemoryInput{SnapshotVersion: &snap, ExpectedVersion: &exp})
+			if errors.Is(uErr, companion.ErrMemorySnapshotNotFound) && result.BeforeEmpty {
+				empty := ""
+				updated, uErr = mgr.UpdateMemory(r.Context(), result.TargetID, companion.UpdateMemoryInput{Content: &empty, ExpectedVersion: &exp})
+			}
+			if uErr == nil {
+				newVersion = updated.Version
+			}
+			err = uErr
 		}
-		if uErr == nil {
-			newVersion = updated.Version
-		}
-		err = uErr
 	}
 	if err != nil {
 		if errors.Is(err, store.ErrAgentProfileConflict) || errors.Is(err, companion.ErrMemoryVersionConflict) {

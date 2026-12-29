@@ -249,6 +249,15 @@ func (e *Engine) RecoverStartupTopics(ctx context.Context, manifest *PlannedRest
 			resumed = append(resumed, tp.ID)
 		}
 	}
+	var keepDeferredMsgIDs []string
+	if manifest != nil {
+		for _, turn := range manifest.Turns {
+			if turn.InterruptedMessageID != "" {
+				keepDeferredMsgIDs = append(keepDeferredMsgIDs, turn.InterruptedMessageID)
+			}
+		}
+	}
+	_ = e.store.DeleteOrphanDeferredApprovals(ctx, keepDeferredMsgIDs)
 	if manifest != nil {
 		e.recoverPlannedRestartTurns(ctx, *manifest, resumed, deferred)
 	}
@@ -332,6 +341,17 @@ func (e *Engine) continueEndlessIfActive(topicID, finishingAgentID string, reply
 			e.publishTopicUpdated(saved)
 		}
 		return true
+	}
+	if qs, qErr := e.store.GetTopicQueueState(ctx, topicID); qErr == nil && !qs.Paused && len(qs.Items) > 0 {
+		e.resetEndlessNoToolStreak(topicID)
+		// A finishing reply yields to the upcoming drain. The nil-reply safety
+		// net runs after a drain attempt and must settle if nothing launched.
+		return reply != nil
+	}
+	if reply == nil {
+		if latest, ok := e.latestPublicTrigger(ctx, topicID); ok && latest.SenderType == store.SenderAgent && latest.Status == store.StatusComplete {
+			reply = &latest
+		}
 	}
 	e.mu.Lock()
 	if e.endless.cancelEpoch[topicID] != startEpoch {
@@ -532,9 +552,17 @@ func (e *Engine) scheduleEndlessDispatch(
 		return dispatch()
 	}
 
-	e.wg.Add(1)
+	e.mu.Lock()
+	if e.handover.shuttingDown || e.endless.timers[topicID].id != entryID {
+		e.mu.Unlock()
+		cancel()
+		return context.Canceled
+	}
+	e.trackTaskLocked()
+	e.mu.Unlock()
 	go func() {
-		defer e.wg.Done()
+		defer e.finishTask()
+		defer cancel()
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
 		select {

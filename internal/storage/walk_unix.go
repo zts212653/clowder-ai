@@ -63,3 +63,11 @@ func volume(p string) (Volume, error) {
 	}
 	return Volume{p, uint64(s.Blocks) * uint64(s.Bsize), uint64(s.Bavail) * uint64(s.Bsize)}, nil
 }
+
+func inspectRoot(p string, info *os.FileInfo) (string, error) {
+	path, err := resolveRoot(p)
+	if err == nil {
+		*info, err = os.Lstat(path)
+	}
+	return path, err
+}

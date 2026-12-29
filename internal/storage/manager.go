@@ -123,6 +123,20 @@ func (m *Manager) StartScanWithOptions(opts ScanOptions, local bool) Snapshot {
 		defer cancel()
 		onProgress := func(p Snapshot) {
 			m.mu.Lock()
+			if p.Status == "done" {
+				if ctx.Err() != nil {
+					m.mu.Unlock()
+					return
+				}
+				m.last = mergeSnapshot(m.last, p, p.Current, m.currentNow().UTC())
+				m.current = m.last
+				m.current.Status = "scanning"
+				m.current.Scan = &ScanProgress{Current: p.Current, Files: p.Files, Bytes: p.Bytes}
+				emit := m.current
+				m.mu.Unlock()
+				m.notify(emit)
+				return
+			}
 			if m.last.ScannedAt != nil || len(m.last.Entries) > 0 {
 				m.current.Status = "scanning"
 				m.current.Scan = &ScanProgress{Current: p.Current, Scope: opts.Scope, Full: opts.Full, Files: p.Files, Bytes: p.Bytes}
@@ -198,7 +212,7 @@ func mergeSnapshot(prev, next Snapshot, scope string, now time.Time) Snapshot {
 	for i := range next.Entries {
 		next.Entries[i].Cached = false
 	}
-	if scope == ScopeAll {
+	if scope == ScopeAll || scope == "" {
 		next.Status = "done"
 		next.Error = ""
 		next.ScannedAt = &now
@@ -209,53 +223,9 @@ func mergeSnapshot(prev, next Snapshot, scope string, now time.Time) Snapshot {
 		}
 		return next
 	}
-	if scope == "" {
-		// Default fast scan replaces clowder, worktrees, untracked.
-		// Preserve previously measured CLI entries if the new fast scan left CLI unmeasured.
-		next.Status = "done"
-		next.Error = ""
-		next.ScannedAt = &now
-		next.Cached = false
-		prevCLIMeasured := false
-		var prevCLI []Entry
-		for _, e := range prev.Entries {
-			if e.Group == "cli" {
-				prevCLI = append(prevCLI, e)
-				if e.SizeState != SizeUnmeasured {
-					prevCLIMeasured = true
-				}
-			}
-		}
-		nextCLIAllUnmeasured := true
-		for _, e := range next.Entries {
-			if e.Group == "cli" && e.SizeState != SizeUnmeasured {
-				nextCLIAllUnmeasured = false
-				break
-			}
-		}
-		if prevCLIMeasured && nextCLIAllUnmeasured {
-			kept := make([]Entry, 0, len(next.Entries)+len(prevCLI))
-			for _, e := range next.Entries {
-				if e.Group != "cli" {
-					kept = append(kept, e)
-				}
-			}
-			kept = append(kept, prevCLI...)
-			next.Entries = kept
-			next.Groups = computeGroupMeta(next.Entries, next.Truncated, next.TruncatedReason, prev.Groups, func(g string) bool {
-				return g != "cli"
-			}, now)
-			recomputeTotals(&next)
-			return next
-		}
-		groups := computeGroupMeta(next.Entries, next.Truncated, next.TruncatedReason, prev.Groups, func(g string) bool {
-			return g != "cli" || !nextCLIAllUnmeasured
-		}, now)
-		next.Groups = groups
-		return next
-	}
-
-	// Single-group incremental merge.
+	// A worktree refresh also replaces the unregistered folders measured with it.
+	_, hasDerived := next.Groups[ScopeUntracked]
+	replace := func(g string) bool { return g == scope || scope == ScopeWorktrees && hasDerived && g == ScopeUntracked }
 	out := prev
 	out.Status = "done"
 	out.Error = ""
@@ -263,14 +233,14 @@ func mergeSnapshot(prev, next Snapshot, scope string, now time.Time) Snapshot {
 	newKeys := make(map[string]bool, len(next.Entries))
 	var replacement []Entry
 	for _, e := range next.Entries {
-		if e.Group == scope {
+		if replace(e.Group) {
 			newKeys[procutil.PathKey(e.Path)] = true
 			replacement = append(replacement, e)
 		}
 	}
 	mergedEntries := make([]Entry, 0, len(prev.Entries)+len(replacement))
 	for _, e := range prev.Entries {
-		if e.Group == scope {
+		if replace(e.Group) {
 			continue
 		}
 		// Revoke any cross-group conflict (e.g. a path that moved between worktrees and untracked).
@@ -306,10 +276,8 @@ func mergeSnapshot(prev, next Snapshot, scope string, now time.Time) Snapshot {
 	}
 	out.Volumes = vols
 
-	// Update only the target group's metadata; keep other groups' metadata intact.
-	out.Groups = computeGroupMeta(out.Entries, next.Truncated, next.TruncatedReason, prev.Groups, func(g string) bool {
-		return g == scope
-	}, now)
+	// Preserve metadata for groups outside this refresh.
+	out.Groups = computeGroupMeta(out.Entries, next.Truncated, next.TruncatedReason, prev.Groups, replace, now)
 	recomputeTotals(&out)
 	return out
 }
@@ -327,7 +295,7 @@ func recomputeTotals(s *Snapshot) {
 		c.SkippedCount += e.SkippedCount
 		c.UnreadableCount += e.UnreadableCount
 		if e.CleanKind != "" && !e.Cached && e.original != nil {
-			cleanBytes += e.cleanBytes()
+			cleanBytes += e.Bytes
 		}
 		if !e.Cached && e.SizeState != SizeUnmeasured {
 			allCached = false
@@ -433,6 +401,7 @@ func (e *WorktreeError) Error() string { return e.Err.Error() }
 func (e *WorktreeError) Unwrap() error { return e.Err }
 
 type BatchResult struct {
+	FreeDelta  map[string]int64 `json:"freeDelta,omitempty"`
 	FreedBytes int64            `json:"freedBytes"`
 	Results    []WorktreeResult `json:"results"`
 }
@@ -465,13 +434,13 @@ func (m *Manager) BeginRemoval() (context.Context, func(), error) {
 	}, nil
 }
 
-var ErrInvalidTargets = errors.New("invalid worktree targets or missing confirmation")
+var ErrInvalidTargets = errors.New("invalid storage targets or missing confirmation")
 
 func (m *Manager) Clean(ctx context.Context, s Sources, t Target) (int64, error) {
-	if t.Kind == ForceWorktree || t.Kind == KeepBranchWorktree {
+	if t.Kind == Directory || t.Kind == ForceWorktree || t.Kind == KeepBranchWorktree {
 		return 0, ErrUnsafe
 	}
-	result, err := m.cleanTargets(ctx, s, []Target{t}, false)
+	result, err := m.cleanTargets(ctx, s, []Target{t}, false, false)
 	return result.FreedBytes, err
 }
 
@@ -481,15 +450,15 @@ func (m *Manager) CleanWorktrees(ctx context.Context, s Sources, targets []Targe
 		return BatchResult{}, ErrInvalidTargets
 	}
 	for _, t := range targets {
-		if !worktreeKind(t.Kind) || t.Kind == ForceWorktree && (!confirmed || len(targets) != 1) || t.ProjectID == "" || t.Path == "" || seen[t.Path] {
+		if (t.Kind == Directory || t.Kind == ForceWorktree) && !confirmed || worktreeKind(t.Kind) && t.ProjectID == "" || t.Path == "" || seen[t.Path] {
 			return BatchResult{}, ErrInvalidTargets
 		}
 		seen[t.Path] = true
 	}
-	return m.cleanTargets(ctx, s, targets, true)
+	return m.cleanTargets(ctx, s, targets, true, confirmed)
 }
 
-func (m *Manager) cleanTargets(ctx context.Context, s Sources, targets []Target, batch bool) (BatchResult, error) {
+func (m *Manager) cleanTargets(ctx context.Context, s Sources, targets []Target, batch, confirmed bool) (BatchResult, error) {
 	var result BatchResult
 	runCtx, end, err := m.BeginRemoval()
 	if err != nil {
@@ -513,13 +482,42 @@ func (m *Manager) cleanTargets(ctx context.Context, s Sources, targets []Target,
 		if e == nil {
 			return result, ErrUnsafe
 		}
-		if len(targets) > 1 && e.SingleOnly {
+		if !confirmed && (e.Detached || e.Status != nil && len(e.Status.Ignored) > 0) {
 			return result, ErrInvalidTargets
 		}
 		items[i] = *e
 	}
+	// Rediscover candidate roots once per batch. Each cache is still validated
+	// against its current files and directory identity just before go clean.
+	if discover := s.BuildRoots; discover != nil {
+		roots := sync.OnceValue(func() []Entry { return discover(runCtx) })
+		s.BuildRoots = func(context.Context) []Entry { return roots() }
+	}
+	type sample struct {
+		dir  string
+		free uint64
+	}
+	before := map[string]sample{}
+	for _, e := range items {
+		dir := filepath.Dir(e.Path)
+		if vol, err := volume(dir); err == nil {
+			before[vol.Name] = sample{dir, vol.Free}
+		}
+	}
 	result, singleErr := s.RemoveBatch(ctx, runCtx, items, s.cleanWithResult, m.reportCleanup)
+	result.FreeDelta = map[string]int64{}
 	v.Volumes = slices.Clone(v.Volumes)
+	for name, old := range before {
+		if vol, err := volume(old.dir); err == nil && vol.Name == name {
+			delta := int64(vol.Free) - int64(old.free)
+			result.FreeDelta[name] = delta
+			for j, item := range v.Volumes {
+				if item.Name == name {
+					v.Volumes[j] = vol
+				}
+			}
+		}
+	}
 	removed := map[string]bool{}
 	var failure *WorktreeError
 	if !batch && singleErr != nil && !errors.As(singleErr, &failure) {
@@ -542,13 +540,6 @@ func (m *Manager) cleanTargets(ctx context.Context, s Sources, targets []Target,
 			continue
 		}
 		removed[e.Path] = true
-		if vol, err := volume(filepath.Dir(e.Path)); err == nil {
-			for j, old := range v.Volumes {
-				if old.Name == vol.Name {
-					v.Volumes[j] = vol
-				}
-			}
-		}
 	}
 	if changed {
 		v.Entries = slices.DeleteFunc(v.Entries, func(e Entry) bool { return removed[e.Path] })

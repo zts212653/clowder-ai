@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -24,11 +25,12 @@ var (
 )
 
 type PostInput struct {
-	TopicID     string             `json:"topicId"`
-	SenderName  string             `json:"senderName,omitempty"`
-	Content     string             `json:"content"`
-	Attachments []store.Attachment `json:"attachments,omitempty"`
-	Delivery    DeliveryMode       `json:"delivery,omitempty"` // auto (default) | queue | steer | interrupt
+	TopicID     string              `json:"topicId"`
+	SenderName  string              `json:"senderName,omitempty"`
+	Content     string              `json:"content"`
+	Attachments []store.Attachment  `json:"attachments,omitempty"`
+	Quote       *store.MessageQuote `json:"quote,omitempty"`
+	Delivery    DeliveryMode        `json:"delivery,omitempty"` // auto (default) | queue | steer | interrupt
 	// SystemGenerated marks a submission whose content was produced by the host itself
 	// (e.g. the migration wizard prompt) rather than typed by the local user. It only
 	// feeds the memory ingestion gate; dispatch and queueing treat it as a normal post.
@@ -142,6 +144,7 @@ type engineHandoverState struct {
 // ioMu serializes SQLite manifest persistence/deletion and is always acquired before Engine.mu.
 type enginePlannedRestartState struct {
 	ioMu            sync.Mutex
+	turns           []PlannedRestartTurn // guarded by ioMu
 	active          bool
 	reason          string
 	expiresAt       time.Time
@@ -182,10 +185,13 @@ type engineSlotCoord struct {
 }
 
 type Engine struct {
-	fastNotices sync.Map // [agent ID, CLI session ID]
-	store       *store.Store
-	runners     *runtime.Registry
-	broker      *Broker
+	ingressMu     sync.Mutex
+	ingressTopics sync.Map       // topics with unresolved wake receipts
+	delegates     map[string]int // in-flight bridge delegates by topic, guarded by ingressMu
+	fastNotices   sync.Map       // [agent ID, CLI session ID]
+	store         *store.Store
+	runners       *runtime.Registry
+	broker        *Broker
 
 	cliEnv         engineCLIEnv
 	approvals      engineApprovalRegistry
@@ -201,13 +207,13 @@ type Engine struct {
 	plannedRestart          enginePlannedRestartState
 	endless                 engineEndlessState
 	slotCoord               engineSlotCoord
+	tasks                   engineTaskState
 	transientRetryDelays    []time.Duration
 	rateLimitRetryDelays    []time.Duration
 	rateLimitRetryDelaysSet bool
 	retryCountdownTick      time.Duration
 	stallCfg                turnStallConfig
 
-	wg            sync.WaitGroup
 	autoArchiveMu sync.Mutex
 }
 
@@ -245,20 +251,28 @@ func (e *Engine) resolvedLocale(ctx context.Context) i18n.Locale {
 // invoking local CLI subcommands on behalf of (topicID, agentID).
 func (e *Engine) BuildCLISubprocessEnv(topicID, agentID string) map[string]string {
 	apiURL, binPath, dataPath := e.getCLIEnv()
+	return buildCLISubprocessEnvWith(apiURL, binPath, dataPath, topicID, agentID, "", e.resolvedLocale(context.Background()))
+}
+
+func buildCLISubprocessEnvWith(apiURL, binPath, dataPath, topicID, agentID, messageID string, loc i18n.Locale) map[string]string {
 	if apiURL == "" {
 		return nil
 	}
 	if binPath == "" {
 		binPath = "clowder"
 	}
-	return map[string]string{
+	env := map[string]string{
 		"CLOWDER_API_URL":   apiURL,
 		"CLOWDER_TOPIC_ID":  topicID,
 		"CLOWDER_AGENT_ID":  agentID,
 		"CLOWDER_BIN":       binPath,
 		"CLOWDER_DATA_PATH": dataPath,
-		"CLOWDER_LOCALE":    string(e.resolvedLocale(context.Background())),
+		"CLOWDER_LOCALE":    string(loc),
 	}
+	if messageID != "" {
+		env["CLOWDER_MESSAGE_ID"] = messageID
+	}
+	return env
 }
 
 func (e *Engine) listResolvedAgents(ctx context.Context) ([]store.Agent, error) {
@@ -510,29 +524,6 @@ func (e *Engine) DataPath() string {
 	return dataPath
 }
 
-func (e *Engine) Wait() {
-	e.wg.Wait()
-}
-
-// WaitContext waits for all in-flight engine goroutines to exit or until ctx expires.
-func (e *Engine) WaitContext(ctx context.Context) error {
-	if ctx == nil {
-		e.wg.Wait()
-		return nil
-	}
-	done := make(chan struct{})
-	go func() {
-		e.wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
 // CancelAll stops all running local agent slots, clears pending queues, and cancels
 // pending endless-mode cooldown timers without altering persisted topic endless settings
 // (so RecoverStartupTopics can resume them after restart).
@@ -578,10 +569,7 @@ func (e *Engine) cancelAllWithReason(planned bool, _ string) {
 		}
 	}
 	for _, s := range e.slots {
-		for _, pending := range s.queue {
-			e.finishLocked(pending, store.StatusInterrupted, false)
-		}
-		s.queue = nil
+		e.interruptQueueLocked(s)
 		if isPlanned && s.cancelReason == "" {
 			s.cancelReason = msgReason
 		}
@@ -596,6 +584,13 @@ func (e *Engine) cancelAllWithReason(planned bool, _ string) {
 		}
 		delete(e.endless.timers, topicID)
 	}
+	if !planned {
+		for _, up := range e.handover.upstreams {
+			if up != nil && up.cancel != nil {
+				up.cancel()
+			}
+		}
+	}
 	e.mu.Unlock()
 }
 
@@ -608,7 +603,7 @@ func (e *Engine) activeAgents(topicID string, publicOnly bool) []string {
 	defer e.mu.Unlock()
 	seen := map[string]struct{}{}
 	for k, s := range e.slots {
-		if k.topicID == topicID && s.busy && (!publicOnly || normalizeChannel(s.activeChannel) == store.ChannelPublic) {
+		if k.topicID == topicID && s.busy && (!publicOnly || s.effectiveChannel() == store.ChannelPublic) {
 			seen[k.agentID] = struct{}{}
 		}
 	}
@@ -652,7 +647,7 @@ func (e *Engine) activeAgentsByTopic(publicOnly bool) map[string][]string {
 		set[agentID] = struct{}{}
 	}
 	for k, s := range e.slots {
-		if s.busy && (!publicOnly || normalizeChannel(s.activeChannel) == store.ChannelPublic) {
+		if s.busy && (!publicOnly || s.effectiveChannel() == store.ChannelPublic) {
 			add(k.topicID, k.agentID)
 		}
 	}
@@ -718,7 +713,7 @@ func (e *Engine) ArchiveTopic(ctx context.Context, topicID string) (store.Topic,
 	for _, apr := range canceledApprovals {
 		e.publishApprovalUpdated(apr)
 	}
-	e.publishTopicUpdated(updated)
+	e.PublishArchiveChange(ctx, updated)
 	return updated, nil
 }
 
@@ -734,8 +729,20 @@ func (e *Engine) UnarchiveTopic(ctx context.Context, topicID string) (store.Topi
 	if err != nil {
 		return store.Topic{}, err
 	}
-	e.publishTopicUpdated(updated)
+	e.PublishArchiveChange(ctx, updated)
 	return updated, nil
+}
+
+func (e *Engine) PublishArchiveChange(ctx context.Context, tp store.Topic) {
+	e.publishTopicUpdated(tp)
+	children, err := e.store.ListActiveChildren(ctx, tp.ID)
+	if err != nil {
+		applog.Warn("engine", "topic.children_refresh_failed", "err", err)
+		return
+	}
+	for _, child := range children {
+		e.publishTopicUpdated(child)
+	}
 }
 
 func (e *Engine) AddTopicUpdatedHook(fn func(store.Topic)) {

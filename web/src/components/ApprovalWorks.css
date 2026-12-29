@@ -43,6 +43,95 @@
   padding: 2px 6px;
   border-radius: 6px;
 }
+
+/* Compact work chips (pending decision card) & inline links (settled decision card) */
+.approval-works.is-chip,
+.approval-works.is-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-block: 0;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.approval-works.is-chip > button.approval-work-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 7px;
+  background: var(--paper);
+  box-shadow: var(--card-shadow);
+  color: var(--ink-strong);
+  font-size: 0.89286rem;
+  min-width: 0;
+}
+
+.approval-works.is-chip > button.approval-work-chip:hover {
+  background: var(--hover);
+}
+
+.approval-works.is-inline > button.approval-work-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: min(240px, 100%);
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 0.85714rem;
+  min-width: 0;
+}
+
+.approval-works.is-inline > button.approval-work-inline:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.approval-work-mini-ico,
+.approval-work-mini-arrow {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.approval-work-mini-arrow {
+  color: var(--ink-3);
+}
+
+.approval-work-mini-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.approval-works.is-inline .approval-work-mini-title {
+  font-weight: 450;
+}
+
+.approval-work-mini-ver {
+  font-size: 0.78571rem;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.approval-work-mini-seen {
+  font-size: 0.78571rem;
+  color: var(--green);
+  flex-shrink: 0;
+}
 .inbox-item-jump {
   width: 100%;
   background: transparent;

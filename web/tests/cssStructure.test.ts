@@ -472,7 +472,7 @@ test("CSS guard: disallow duplicate button or segmented control selector familie
   const FORBIDDEN_BTN_RE =
     /\.(?:btn\.xs|btn\.danger-ghost|lib-btn|friends-btn|sched-btn|cli-btn-soft|agent-profile-empty-btn|[a-z0-9-]+-btn-(?:primary|ghost))(?=$|[^a-zA-Z0-9_-])/;
   const FORBIDDEN_SEG_RE =
-    /\.(?:theme-seg(?:-btn)?|plg-seg(?:-btn)?|devices-seg(?:-btn)?|data-mode-seg|inbox-seg(?:-btn)?|works-seg|sched-seg|ws-seg(?:-btn)?|m-seg(?:-btn)?|center-viewer-seg(?:-btn)?|acct-seg(?:-btn)?|comp-seg(?:-btn)?|[a-z0-9-]+-seg-btn)(?=$|[^a-zA-Z0-9_-])/;
+    /\.(?:theme-seg(?:-btn)?|plg-seg(?:-btn)?|devices-seg(?:-btn)?|data-mode-seg|inbox-seg(?:-btn)?|works-seg|sched-seg|ws-seg(?:-btn)?|m-seg(?:-btn)?|center-viewer-seg(?:-btn)?|acct-seg(?:-btn)?|comp-seg(?:-btn)?|lib-tabs?|works-pill|[a-z0-9-]+-seg-btn)(?=$|[^a-zA-Z0-9_-])/;
   const styleViolations: string[] = [];
   for (const file of walkFiles(SRC_DIR, [".css"])) {
     const rel = relSrc(file);
@@ -553,15 +553,17 @@ test("TSX/CSS guard: disallow bare flex:1 text spans and narrow fixed-width cust
   assert.deepEqual(fixedPopViolations, [], fixedPopViolations.join("\n"));
 });
 
-test("CSS guard: companion main-cat menu scrolls when the roster outgrows the viewport", () => {
-  const css = stripCssComments(
-    fs.readFileSync(path.join(SRC_DIR, "components/CompanionPanel.css"), "utf8"),
-  );
-  const pop = css.match(/\.comp-maincat-pop\s*\{([^}]+)\}/);
-  assert.ok(pop, ".comp-maincat-pop rule must exist");
-  assert.match(pop[1], /\bmax-height\s*:/, "main-cat menu needs a max-height cap");
-  assert.match(pop[1], /\boverflow-y\s*:\s*auto\b/, "main-cat menu must scroll vertically");
-  assert.match(pop[1], /\boverflow-x\s*:\s*hidden\b/, "main-cat menu must declare overflow-x");
-  const row = css.match(/\.comp-maincat-pop-row\s*\{([^}]+)\}/);
-  assert.ok(row && /\bflex-shrink\s*:\s*0\b/.test(row[1]), "main-cat rows must not shrink inside the scroll column");
+test("CSS guard: safe-area insets flow through --safe-top/--safe-bottom tokens in tokens.css", () => {
+  const violations: string[] = [];
+  for (const file of walkFiles(SRC_DIR, [".css"])) {
+    const rel = relSrc(file);
+    if (rel === "styles/tokens.css") continue;
+    const css = stripCssComments(readCached(file));
+    if (/\benv\(\s*safe-area-inset-(?:top|bottom)\b/.test(css)) {
+      violations.push(
+        `${rel}: use var(--safe-top) / var(--safe-bottom) from tokens.css instead of bare env(safe-area-inset-*) so Android --clowder-inset-* is honored`,
+      );
+    }
+  }
+  assert.deepEqual(violations, [], violations.join("\n"));
 });

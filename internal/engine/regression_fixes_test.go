@@ -552,7 +552,7 @@ func TestDispatchTargetsWorkingNotSettledPrematurely(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := eng.dispatchTargetsWithDispatches(tp.ID, []string{"claude"}, ModeExecute, userMsg, false, "", "", "", 0, "", nil, nil); err != nil {
+	if err := eng.dispatch(dispatchRequest{topicID: tp.ID, targets: []string{"claude"}, mode: ModeExecute, trigger: userMsg}); err != nil {
 		t.Fatal(err)
 	}
 	waitSignal(t, started, "dispatched agent did not start")

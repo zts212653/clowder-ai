@@ -1,23 +1,90 @@
 import type { LocalPathInsertInput } from "./composerHighlight.ts";
+import {
+  canUseWindowsWebViewFileDrop,
+  dispatchWindowsWebViewFileDrop,
+  readDesktopDroppedFile,
+  supportsDesktopFileDrop,
+  type DesktopDroppedPathItem,
+} from "./desktopBridge.ts";
+import { relayClient } from "./relayClient.ts";
 
 export const CLOWDER_FILE_REF_MIME = "application/x-clowder-file-ref";
 
 export interface ComposerHandle {
   replaceText: (text: string) => void;
-  addFiles: (files: File[]) => void;
+  addFiles: (files: File[], hostId?: string) => void;
   insertLocalPaths: (items: readonly (string | LocalPathInsertInput)[]) => void;
   insertInlineTokens: (tokens: readonly string[]) => void;
   focus: () => void;
 }
 
-export function extractDroppedFiles(dt: DataTransfer): { files: File[]; skippedDirs: number } {
+/**
+ * Reads dropped local desktop files via the authenticated desktop bridge so they can
+ * be uploaded to a remote host as attachments instead of inserting unreachable local paths.
+ */
+export async function loadRemoteDroppedFiles(
+  items: readonly DesktopDroppedPathItem[],
+): Promise<{ files: File[]; skippedDirs: number; failedCount: number }> {
   const files: File[] = [];
+  let skippedDirs = 0;
+  let failedCount = 0;
+  for (const item of items) {
+    if (item.isDir) {
+      skippedDirs += 1;
+      continue;
+    }
+    const f = await readDesktopDroppedFile(item);
+    if (f) files.push(f);
+    else failedCount += 1;
+  }
+  return { files, skippedDirs, failedCount };
+}
+
+export function uploadRemoteDroppedItems(
+  items: readonly DesktopDroppedPathItem[],
+  composer: ComposerHandle | null,
+  setNotice: (msg: string) => void,
+  L: (zh: string, en: string) => string,
+): void {
+  const originHostId = relayClient.getActiveHostId();
+  void loadRemoteDroppedFiles(items).then(({ files, skippedDirs, failedCount }) => {
+    // Discard drop if user switched hosts while reading local files from disk.
+    if (relayClient.getActiveHostId() !== originHostId) return;
+    if (skippedDirs > 0) {
+      setNotice(
+        L(
+          "跨设备暂不支持直接上传整个文件夹，请拖入具体图片或文件",
+          "Uploading folders across devices isn't supported yet — drop individual images or files instead",
+        ),
+      );
+    } else if (failedCount > 0 && files.length === 0) {
+      setNotice(
+        L(
+          "无法读取拖入的本地文件，请点击回形针重新选择",
+          "Failed to read dropped file — click the paperclip button to select it",
+        ),
+      );
+    }
+    if (files.length > 0) composer?.addFiles(files, originHostId);
+    window.requestAnimationFrame(() => composer?.focus());
+  });
+}
+
+export function extractDroppedFiles(dt: DataTransfer): {
+  files: File[];
+  rawFiles: File[];
+  skippedDirs: number;
+} {
+  const files: File[] = [];
+  const rawFiles: File[] = [];
   let skippedDirs = 0;
 
   if (dt.items && dt.items.length > 0) {
     for (let i = 0; i < dt.items.length; i++) {
       const item = dt.items[i];
       if (item.kind !== "file") continue;
+      const f = item.getAsFile();
+      if (f) rawFiles.push(f);
       const entry = (
         item as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory?: boolean } | null }
       ).webkitGetAsEntry?.();
@@ -25,15 +92,54 @@ export function extractDroppedFiles(dt: DataTransfer): { files: File[]; skippedD
         skippedDirs++;
         continue;
       }
-      const f = item.getAsFile();
       if (f) files.push(f);
     }
-    return { files, skippedDirs };
+    return { files, rawFiles, skippedDirs };
   }
 
   for (let i = 0; i < dt.files.length; i++) {
     const f = dt.files[i];
-    if (f) files.push(f);
+    if (f) {
+      rawFiles.push(f);
+      files.push(f);
+    }
   }
-  return { files, skippedDirs };
+  return { files, rawFiles, skippedDirs };
+}
+
+export function handleComposerFileDrop({
+  dataTransfer, clientX, clientY, target, composer, setNotice, L,
+}: {
+  dataTransfer: DataTransfer;
+  clientX: number;
+  clientY: number;
+  target: "chat" | "draft";
+  composer: ComposerHandle | null;
+  setNotice: (msg: string) => void;
+  L: (zh: string, en: string) => string;
+}): void {
+  // Capture File objects synchronously before the browser clears DataTransfer after drop returns.
+  const { files, rawFiles, skippedDirs } = extractDroppedFiles(dataTransfer);
+  const originHostId = relayClient.getActiveHostId();
+  const isRemote = relayClient.isRemoteMode();
+  const applyFallback = () => {
+    if (relayClient.getActiveHostId() !== originHostId) return;
+    if (skippedDirs > 0) {
+      setNotice(
+        isRemote
+          ? L("跨设备暂不支持直接上传整个文件夹，请拖入具体图片或文件", "Uploading folders across devices isn't supported yet — drop individual images or files instead")
+          : L("浏览器无法读取拖入的文件夹路径，请复制文件夹后粘贴，或使用桌面端直接拖入", "Browser cannot read dropped folder paths — copy and paste the folder path, or drag it in the desktop app"),
+      );
+    }
+    if (files.length > 0) composer?.addFiles(files, originHostId);
+  };
+
+  if (!supportsDesktopFileDrop()) {
+    applyFallback();
+    return;
+  }
+  if (!canUseWindowsWebViewFileDrop()) return; // macOS / Linux native drop calls window._wails.handlePlatformFileDrop.
+  if (isRemote || !dispatchWindowsWebViewFileDrop({ rawFiles, clientX, clientY, target, fallback: applyFallback })) {
+    applyFallback();
+  }
 }

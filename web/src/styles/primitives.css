@@ -519,6 +519,18 @@
   gap: 4px;
 }
 
+/* Quiet variant for content toolbars right under a page header, so only the header reads as navigation.
+ * `:root` keeps it above the dark-theme `.seg` track. */
+:root .seg.seg-quiet {
+  padding: 0;
+  background: transparent;
+}
+
+.seg.seg-quiet .seg-btn.is-active {
+  background: var(--selected);
+  box-shadow: none;
+}
+
 .seg.seg-full {
   display: flex;
   width: 100%;
@@ -782,51 +794,54 @@
   background: var(--amber);
 }
 
-/* Compact quiet vertical scrollbar with stable width (avoids WebKit scrollbar-gutter 17px jump). */
-@supports not selector(::-webkit-scrollbar) {
-  .thin-scroll {
-    scrollbar-width: thin;
-    scrollbar-color: transparent transparent;
+/* Compact quiet vertical scrollbar on fine-pointer desktop environments only
+ * (preserves native 0px overlay scrollbars on touch devices and avoids WebKit 17px jump). */
+@media (hover: hover) and (pointer: fine) {
+  @supports not selector(::-webkit-scrollbar) {
+    .thin-scroll {
+      scrollbar-width: thin;
+      scrollbar-color: transparent transparent;
+    }
+
+    .thin-scroll:hover {
+      scrollbar-color: rgba(55, 53, 47, 0.18) transparent;
+    }
+
+    :root[data-theme="dark"] .thin-scroll:hover {
+      scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+    }
   }
 
-  .thin-scroll:hover {
-    scrollbar-color: rgba(55, 53, 47, 0.18) transparent;
+  .thin-scroll::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
   }
 
-  :root[data-theme="dark"] .thin-scroll:hover {
-    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  .thin-scroll::-webkit-scrollbar-track {
+    background: transparent;
+    margin: 4px 0;
   }
-}
 
-.thin-scroll::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
+  .thin-scroll::-webkit-scrollbar-thumb {
+    background-color: transparent;
+    background-clip: content-box;
+    border: 1px solid transparent;
+    border-radius: 999px;
+  }
 
-.thin-scroll::-webkit-scrollbar-track {
-  background: transparent;
-  margin: 4px 0;
-}
+  .thin-scroll:hover::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
+  }
 
-.thin-scroll::-webkit-scrollbar-thumb {
-  background-color: transparent;
-  background-clip: content-box;
-  border: 1px solid transparent;
-  border-radius: 999px;
-}
+  .thin-scroll::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
+    border-width: 1px;
+  }
 
-.thin-scroll:hover::-webkit-scrollbar-thumb {
-  background-color: var(--scrollbar-thumb);
-}
-
-.thin-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: var(--scrollbar-thumb-hover);
-  border-width: 1px;
-}
-
-.thin-scroll::-webkit-scrollbar-thumb:active {
-  background-color: var(--scrollbar-thumb-active);
-  border-width: 1px;
+  .thin-scroll::-webkit-scrollbar-thumb:active {
+    background-color: var(--scrollbar-thumb-active);
+    border-width: 1px;
+  }
 }
 
 .custom-pop {

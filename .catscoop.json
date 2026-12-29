@@ -1,0 +1,175 @@
+{
+  "version": 1,
+  "brand": {
+    "title": "猫咖防腐化监控",
+    "icon": "web/public/icon-192-dark.png"
+  },
+  "topology": {
+    "foundationModules": [
+      "internal/procutil",
+      "internal/sqliteutil",
+      "internal/applog",
+      "internal/netproxy",
+      "internal/i18n",
+      "internal/opener",
+      "internal/mcpstdio",
+      "internal/handoff",
+      "internal/runtime",
+      "internal/store",
+      "web/src/lib",
+      "web/src/ui",
+      "web/src/components/ui"
+    ],
+    "assemblyModules": [
+      "cmd/clowder",
+      "cmd/clowder-desktop",
+      "internal/server",
+      "internal/localserver",
+      "web/src",
+      "web/src/components/app"
+    ]
+  },
+  "probes": [
+    {
+      "id": "agents-md-size",
+      "name": "AGENTS.md 提示词税",
+      "kind": "glob_size",
+      "metric": "agentsMdKB",
+      "paths": ["AGENTS.md"],
+      "unit": "kb",
+      "runOn": "both",
+      "stage": "both"
+    },
+    {
+      "id": "boot-docs-size",
+      "name": "启动文档包总量",
+      "kind": "glob_size",
+      "metric": "bootDocsKB",
+      "paths": ["AGENTS.md", "DESIGN.md", "CONTRIBUTING.md"],
+      "unit": "kb",
+      "runOn": "both",
+      "stage": "both"
+    },
+    {
+      "id": "web-entry-bundle",
+      "name": "Web 首屏入口 gzip 体积",
+      "kind": "web_entry_gzip",
+      "metric": "entryJsGzipKB",
+      "cssMetric": "entryCssGzipKB",
+      "paths": ["web/dist/index.html"],
+      "missingOk": false,
+      "runOn": "both",
+      "stage": "both"
+    }
+  ],
+  "metrics": [
+    {
+      "key": "agentsMdKB",
+      "name": "AGENTS.md 体积",
+      "short": "AGENTS.md",
+      "desc": "每轮注入的核心协作规范字节体积（硬上限 14 KB）",
+      "unit": "KB",
+      "color": "#2563eb",
+      "direction": "lower",
+      "threshold": 14,
+      "thresholdLabel": "红线 14 KB",
+      "decimals": 1,
+      "ratchet": true,
+      "ratchetBuffer": 0.6
+    },
+    {
+      "key": "bootDocsKB",
+      "name": "启动文档总量",
+      "short": "启动文档",
+      "desc": "AGENTS.md + DESIGN.md + CONTRIBUTING.md 体积（硬上限 24 KB）",
+      "unit": "KB",
+      "color": "#7c3aed",
+      "direction": "lower",
+      "threshold": 24,
+      "thresholdLabel": "红线 24 KB",
+      "decimals": 1,
+      "ratchet": true,
+      "ratchetBuffer": 3.2
+    },
+    {
+      "key": "entryJsGzipKB",
+      "name": "首屏入口 JS (gz)",
+      "short": "首屏 JS",
+      "desc": "web/dist/index.html 同步入口 JS gzip 体积（忽略按需懒加载分块）",
+      "unit": "KB",
+      "color": "#059669",
+      "direction": "lower",
+      "threshold": 960,
+      "thresholdLabel": "预算 960 KB",
+      "decimals": 1,
+      "ratchet": true,
+      "ratchetBuffer": 180.1
+    },
+    {
+      "key": "entryCssGzipKB",
+      "name": "首屏入口 CSS (gz)",
+      "short": "首屏 CSS",
+      "desc": "web/dist/index.html 同步入口 CSS gzip 体积",
+      "unit": "KB",
+      "color": "#0891b2",
+      "direction": "lower",
+      "threshold": 145,
+      "thresholdLabel": "预算 145 KB",
+      "decimals": 1,
+      "ratchet": true,
+      "ratchetBuffer": 32.7
+    },
+    {
+      "key": "testDensity",
+      "name": "测试行占比",
+      "short": "测/业务",
+      "desc": "测试代码行数占非测试业务代码行数的百分比",
+      "unit": "%",
+      "color": "#0d9488",
+      "direction": "higher",
+      "decimals": 1,
+      "expr": "testLoc / max(1, bizLoc) * 100"
+    },
+    {
+      "key": "branchDensity",
+      "name": "分支密度",
+      "short": "分支/百行",
+      "desc": "每百行非测试代码平均条件分支数（衡量局部逻辑稠密度）",
+      "unit": "/100L",
+      "color": "#d97706",
+      "direction": "lower",
+      "decimals": 2,
+      "expr": "branches / max(1, bizLoc) * 100"
+    }
+  ],
+  "views": [
+    {
+      "id": "clowder-guard",
+      "title": "猫咖守卫",
+      "subtitle": "提示词税、首屏包体预算与 Go/React 结构热点总览",
+      "blocks": [
+        {
+          "type": "kpi_strip",
+          "title": "猫咖专属护栏",
+          "metrics": ["agentsMdKB", "bootDocsKB", "entryJsGzipKB", "entryCssGzipKB", "testDensity", "branchDensity"]
+        },
+        {
+          "type": "trend_chart",
+          "title": "逻辑稠密度与测试占比走势",
+          "metrics": ["branchDensity", "testDensity"]
+        },
+        {
+          "type": "findings",
+          "title": "AST 静态红线与性能告警",
+          "limit": 20
+        },
+        {
+          "type": "hotspots",
+          "title": "待瘦身热点文件",
+          "tab": "hotspots",
+          "limit": 15
+        }
+      ]
+    }
+  ]
+}

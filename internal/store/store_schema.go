@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS messages (
 	peer_direction TEXT NOT NULL DEFAULT '',
 	content TEXT NOT NULL DEFAULT '',
 	attachments_json TEXT NOT NULL DEFAULT '[]',
+	quote_json TEXT NOT NULL DEFAULT '',
 	thinking TEXT NOT NULL DEFAULT '',
 	tool_events_json TEXT NOT NULL DEFAULT '[]',
 	action_json TEXT NOT NULL DEFAULT '',
@@ -239,6 +240,7 @@ CREATE TABLE IF NOT EXISTS schedules (
 	topic_mode TEXT NOT NULL DEFAULT 'reuse',
 	topic_id TEXT NOT NULL DEFAULT '',
 	fresh_session INTEGER NOT NULL DEFAULT 1,
+	silent INTEGER NOT NULL DEFAULT 0,
 	enabled INTEGER NOT NULL DEFAULT 1,
 	last_run_at TEXT NOT NULL DEFAULT '',
 	last_status TEXT NOT NULL DEFAULT '',
@@ -260,6 +262,7 @@ CREATE TABLE IF NOT EXISTS queue_entries (
 	sender_name TEXT NOT NULL DEFAULT '',
 	content TEXT NOT NULL DEFAULT '',
 	attachments_json TEXT NOT NULL DEFAULT '[]',
+	quote_json TEXT NOT NULL DEFAULT '',
 	pending_targets_json TEXT NOT NULL DEFAULT '[]',
 	mode TEXT NOT NULL DEFAULT 'execute',
 	critique INTEGER NOT NULL DEFAULT 0,
@@ -318,6 +321,7 @@ CREATE TABLE IF NOT EXISTS cat_groups (
 	last_synced_seq INTEGER NOT NULL DEFAULT 0,
 	my_cat_ids_json TEXT NOT NULL DEFAULT '[]',
 	wake_policy TEXT NOT NULL DEFAULT 'confirm',
+	direct_peer_id TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );

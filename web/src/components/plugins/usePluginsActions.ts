@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import { syncActivePlugins } from "../../lib/activePlugins";
 import {
   api,
-  ApiError,
   type DiscoveredPlugin,
   type DiscoverSourceStatus,
   type PluginDiscoverResponse,
@@ -10,9 +9,10 @@ import {
   type PluginUpdateCheckItem,
   type PluginUpdateResult,
 } from "../../lib/api";
-import { captureDesktopPluginSourceAuth, supportsDesktopPluginAuth } from "../../lib/desktopBridge";
+import { supportsDesktopPluginAuth } from "../../lib/desktopBridge";
 import { useI18n } from "../../lib/i18n";
 import { mergeDiscoverRefresh, readDiscoverCache, writeDiscoverCache } from "../../lib/pluginDiscoverCache";
+import { pluginSourceAuth } from "../../lib/pluginSourceAuth";
 import {
   availablePluginIds,
   checkNotice,
@@ -24,36 +24,6 @@ import {
 
 export type PluginNotice = { kind: "ok" | "err"; text: string; target?: string };
 
-async function tryRecoverPluginSourceAuth(err: unknown): Promise<"recovered" | "cancelled" | "none"> {
-  if (!(err instanceof ApiError) || err.data?.authRequired !== true) {
-    return "none";
-  }
-  if (err.data.canBrowserAuth !== true || !supportsDesktopPluginAuth()) {
-    return "none";
-  }
-  const pluginId = typeof err.data.pluginId === "string" ? err.data.pluginId : "";
-  const sourceId = typeof err.data.sourceId === "string" ? err.data.sourceId : "";
-  if (!sourceId) {
-    return "none";
-  }
-  const authRes = await captureDesktopPluginSourceAuth(pluginId, sourceId);
-  if (authRes.ok) return "recovered";
-  if (authRes.cancelled) return "cancelled";
-  return "none";
-}
-
-async function runWithPluginSourceAuthRetry<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (err) {
-    const state = await tryRecoverPluginSourceAuth(err);
-    if (state === "recovered") {
-      return await fn();
-    }
-    throw err;
-  }
-}
-
 export interface UsePluginsActionsArgs {
   view: "installed" | "discover";
   onNotice: (notice: PluginNotice | null) => void;
@@ -64,23 +34,40 @@ export interface UsePluginsActionsArgs {
 
 interface UseDiscoverInstallArgs {
   mountedRef: RefObject<boolean>;
+  installedIDsRef: RefObject<ReadonlySet<string>>;
+  authSourcesByID: ReadonlyMap<string, DiscoverSourceStatus>;
   applyPlugins: (list: PluginInfo[], revision?: number) => void;
   clearInstalledUpdates: (installed: PluginInfo[]) => void;
+  onAuthRecovered: () => void;
   onNotice: (notice: PluginNotice | null) => void;
   onChanged?: () => void;
 }
 
 function useDiscoverInstall({
   mountedRef,
+  installedIDsRef,
+  authSourcesByID,
   applyPlugins,
   clearInstalledUpdates,
+  onAuthRecovered,
   onNotice,
   onChanged,
 }: UseDiscoverInstallArgs) {
   const { L } = useI18n();
   const [installingDiscover, setInstallingDiscover] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [discoverInstallErrors, setDiscoverInstallErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
   const inFlightRef = useRef<Map<string, string>>(new Map());
   const batchRef = useRef<Omit<DiscoverInstallBatch, "pending">>({ succeeded: [], failed: [] });
+
+  const setRowError = useCallback((key: string, msg: string | null) => {
+    setDiscoverInstallErrors((prev) => {
+      if (msg === null && !prev.has(key)) return prev;
+      const next = new Map(prev);
+      if (msg === null) next.delete(key);
+      else next.set(key, msg);
+      return next;
+    });
+  }, []);
 
   const handleInstallDiscovered = useCallback(
     async (item: DiscoveredPlugin) => {
@@ -94,22 +81,44 @@ function useDiscoverInstall({
         batchRef.current = { succeeded: [], failed: [] };
         onNotice(null);
       }
+      const isUpdate = installedIDsRef.current.has(item.id) || Boolean(item.installed);
+      setRowError(key, null);
       inFlight.set(key, item.id);
       setInstallingDiscover(new Map(inFlight));
       try {
-        const res = await runWithPluginSourceAuthRetry(() =>
+        const authSrc = item.sourceId ? authSourcesByID.get(item.sourceId) : undefined;
+        let preAuthed = false;
+        if (authSrc && authSrc.canBrowserAuth && supportsDesktopPluginAuth()) {
+          const authRes = await pluginSourceAuth.authenticate(authSrc.authPluginId ?? "", authSrc.id);
+          if (!authRes.ok) {
+            const msg = authRes.cancelled
+              ? L("已取消登录，未开始安装", "Sign-in cancelled")
+              : L("登录插件源失败，请重试", "Failed to sign in to plugin source");
+            throw new Error(msg);
+          }
+          preAuthed = true;
+          onAuthRecovered();
+        }
+
+        const doInstall = () =>
           api.installPlugin({
             source: item.source,
             subpath: item.subpath || undefined,
             only: [item.id],
-          }),
-        );
+          });
+        const res = preAuthed
+          ? await doInstall()
+          : await pluginSourceAuth.runWithRetry(doInstall, { onAuthRecovered });
         applyPlugins(res.plugins ?? [], res.revision);
-        if (mountedRef.current) clearInstalledUpdates(res.installed);
-        batchRef.current.succeeded.push({ name: item.name, version: item.version });
+        if (mountedRef.current) {
+          clearInstalledUpdates(res.installed);
+          setRowError(key, null);
+        }
+        batchRef.current.succeeded.push({ name: item.name, version: item.version, updated: isUpdate });
         onChanged?.();
       } catch (err) {
         const error = err instanceof Error ? err.message : L("安装失败", "Installation failed");
+        if (mountedRef.current) setRowError(key, error);
         batchRef.current.failed.push({ name: item.name, error });
       } finally {
         inFlight.delete(key);
@@ -119,10 +128,10 @@ function useDiscoverInstall({
         }
       }
     },
-    [L, applyPlugins, clearInstalledUpdates, mountedRef, onChanged, onNotice],
+    [L, applyPlugins, authSourcesByID, clearInstalledUpdates, installedIDsRef, mountedRef, onAuthRecovered, onChanged, onNotice, setRowError],
   );
 
-  return { installingDiscover, handleInstallDiscovered };
+  return { installingDiscover, discoverInstallErrors, handleInstallDiscovered };
 }
 
 function applyUpdateResults(
@@ -259,6 +268,7 @@ interface UsePluginUpdateActionsArgs {
   applyPlugins: (list: PluginInfo[], revision?: number) => void;
   setUpdates: Dispatch<SetStateAction<Record<string, PluginUpdateCheckItem>>>;
   updatableIds: string[];
+  onAuthRecovered: () => void;
   onNotice: (notice: PluginNotice | null) => void;
   onChanged?: () => void;
 }
@@ -267,6 +277,7 @@ function usePluginUpdateActions({
   applyPlugins,
   setUpdates,
   updatableIds,
+  onAuthRecovered,
   onNotice,
   onChanged,
 }: UsePluginUpdateActionsArgs) {
@@ -310,7 +321,7 @@ function usePluginUpdateActions({
       onNotice(null);
       try {
         const res = id
-          ? await runWithPluginSourceAuthRetry(() => api.updatePlugin(id))
+          ? await pluginSourceAuth.runWithRetry(() => api.updatePlugin(id), { onAuthRecovered })
           : await api.updateAllPlugins(updatableIds);
         applyPlugins(res.plugins, res.revision);
         const results = "result" in res ? [res.result] : res.results;
@@ -323,7 +334,7 @@ function usePluginUpdateActions({
         setUpdatingId(null);
       }
     },
-    [L, applyPlugins, onChanged, onNotice, setUpdates, updatableIds, updateBusy],
+    [L, applyPlugins, onAuthRecovered, onChanged, onNotice, setUpdates, updatableIds, updateBusy],
   );
 
   return { checking, updatingId, updateBusy, handleRefreshInstalled, handleUpdate };
@@ -333,6 +344,7 @@ interface UsePluginInstallAndToggleArgs {
   applyPlugins: (list: PluginInfo[], revision?: number) => void;
   clearInstalledUpdates: (installed: PluginInfo[]) => void;
   setUpdates: Dispatch<SetStateAction<Record<string, PluginUpdateCheckItem>>>;
+  onAuthRecovered: () => void;
   onNotice: (notice: PluginNotice | null) => void;
   onChanged?: () => void;
   onAfterInstall?: (firstInstalledId?: string) => void;
@@ -343,6 +355,7 @@ function usePluginInstallAndToggle({
   applyPlugins,
   clearInstalledUpdates,
   setUpdates,
+  onAuthRecovered,
   onNotice,
   onChanged,
   onAfterInstall,
@@ -359,7 +372,7 @@ function usePluginInstallAndToggle({
       setInstalling(true);
       onNotice(null);
       try {
-        const res = await runWithPluginSourceAuthRetry(() => api.installPlugin(req));
+        const res = await pluginSourceAuth.runWithRetry(() => api.installPlugin(req), { onAuthRecovered });
         applyPlugins(res.plugins ?? [], res.revision);
         clearInstalledUpdates(res.installed);
         onAfterInstall?.(res.installed?.[0]?.id);
@@ -382,7 +395,7 @@ function usePluginInstallAndToggle({
         setInstalling(false);
       }
     },
-    [L, applyPlugins, clearInstalledUpdates, installing, onAfterInstall, onChanged, onNotice],
+    [L, applyPlugins, clearInstalledUpdates, installing, onAfterInstall, onAuthRecovered, onChanged, onNotice],
   );
 
   const handleToggle = useCallback(
@@ -443,6 +456,7 @@ export function usePluginsActions({
   const [updates, setUpdates] = useState<Record<string, PluginUpdateCheckItem>>({});
   const [authenticatingSourceId, setAuthenticatingSourceId] = useState<string | null>(null);
   const pluginsRevRef = useRef(0);
+  const installedIDsRef = useRef<ReadonlySet<string>>(new Set());
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -455,6 +469,7 @@ export function usePluginsActions({
   const applyPlugins = useCallback((list: PluginInfo[], revision?: number) => {
     if (!shouldApplyPluginRevision(pluginsRevRef.current, revision)) return;
     if (typeof revision === "number") pluginsRevRef.current = revision;
+    installedIDsRef.current = new Set(list.map((p) => p.id));
     syncActivePlugins(list);
     if (mountedRef.current) setPlugins(list);
   }, []);
@@ -467,14 +482,26 @@ export function usePluginsActions({
     });
   }, []);
 
-  const { installingDiscover, handleInstallDiscovered } = useDiscoverInstall({
-    mountedRef, applyPlugins, clearInstalledUpdates, onNotice, onChanged,
-  });
   const catalog = usePluginCatalogLoaders(view, applyPlugins, onNotice);
+  const onAuthRecovered = useCallback(() => {
+    void catalog.loadDiscover({ refresh: true, silent: true });
+  }, [catalog.loadDiscover]);
+  const authSourcesByID = useMemo(() => {
+    const map = new Map<string, DiscoverSourceStatus>();
+    for (const s of catalog.discoverData?.sources ?? []) {
+      if (s.authRequired) map.set(s.id, s);
+    }
+    return map;
+  }, [catalog.discoverData?.sources]);
+  const { installingDiscover, discoverInstallErrors, handleInstallDiscovered } = useDiscoverInstall({
+    mountedRef, installedIDsRef, authSourcesByID, applyPlugins, clearInstalledUpdates, onAuthRecovered, onNotice, onChanged,
+  });
   const updatableIds = useMemo(() => availablePluginIds(updates), [updates]);
-  const upd = usePluginUpdateActions({ applyPlugins, setUpdates, updatableIds, onNotice, onChanged });
+  const upd = usePluginUpdateActions({
+    applyPlugins, setUpdates, updatableIds, onAuthRecovered, onNotice, onChanged,
+  });
   const lifecycle = usePluginInstallAndToggle({
-    applyPlugins, clearInstalledUpdates, setUpdates, onNotice, onChanged, onAfterInstall, onAfterRemove,
+    applyPlugins, clearInstalledUpdates, setUpdates, onAuthRecovered, onNotice, onChanged, onAfterInstall, onAfterRemove,
   });
 
   const handleAuthenticateSource = useCallback(
@@ -483,7 +510,7 @@ export function usePluginsActions({
       setAuthenticatingSourceId(source.id);
       onNotice(null);
       try {
-        const res = await captureDesktopPluginSourceAuth(source.authPluginId ?? "", source.id);
+        const res = await pluginSourceAuth.authenticate(source.authPluginId ?? "", source.id);
         if (res.ok) {
           await catalog.loadDiscover({ refresh: true });
           if (mountedRef.current) {
@@ -524,6 +551,7 @@ export function usePluginsActions({
     discoverRefreshing: catalog.discoverRefreshing,
     discoverError: catalog.discoverError,
     installingDiscover,
+    discoverInstallErrors,
     authenticatingSourceId,
     loadDiscover: catalog.loadDiscover,
     applyPlugins,

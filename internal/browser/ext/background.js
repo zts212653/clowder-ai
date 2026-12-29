@@ -21,6 +21,12 @@ let ws = null;
 let connected = false;
 let reconnectTimer = null;
 let reconnectDelayMs = 1000;
+let badgeFlashTimer = null;
+let captureSeq = 0;
+
+// Pending capture acknowledgements & connection waiters
+const pendingCaptures = new Map(); // reqId -> { resolve, reject, timer }
+const connectWaiters = [];
 
 // Ownership & session state (only tabs created by agents live here)
 const ownedTabs = new Map(); // tabId -> { sessionId, groupId, createdAt, lastUsedAt }
@@ -794,6 +800,10 @@ function connectWS() {
       managedCount: ownedTabs.size,
     });
     pushStatus();
+    while (connectWaiters.length > 0) {
+      const fn = connectWaiters.shift();
+      try { fn(true); } catch { /* ignore */ }
+    }
   };
 
   ws.onmessage = async (event) => {
@@ -806,6 +816,24 @@ function connectWS() {
 
     if (msg.type === "ping") {
       sendWS({ type: "pong" });
+      return;
+    }
+
+    if (msg.type === "capture_ack") {
+      const pending = pendingCaptures.get(msg.id);
+      if (pending) {
+        pendingCaptures.delete(msg.id);
+        clearTimeout(pending.timer);
+        if (msg.ok) {
+          pending.resolve({
+            ok: true,
+            captureId: msg.captureId || "",
+            deduplicated: Boolean(msg.deduplicated),
+          });
+        } else {
+          pending.reject(new Error(msg.error || "猫咖未能收下这条见闻"));
+        }
+      }
       return;
     }
 
@@ -847,6 +875,11 @@ function connectWS() {
   ws.onclose = () => {
     connected = false;
     ws = null;
+    for (const [id, pending] of pendingCaptures.entries()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error("与本机猫咖连接已断开"));
+      pendingCaptures.delete(id);
+    }
     updateBadge();
     scheduleReconnect();
   };
@@ -874,11 +907,266 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
+// ============================================================================
+// Silent Input Capture (page / selection / quick note)
+// ============================================================================
+
+const MENU_CAPTURE_PAGE = "clowder-capture-page";
+const MENU_CAPTURE_SELECTION = "clowder-capture-selection";
+
+function setupContextMenus() {
+  if (!chrome.contextMenus) return;
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: MENU_CAPTURE_PAGE,
+      title: "收进猫咖见闻（整页）",
+      contexts: ["page"],
+      documentUrlPatterns: ["http://*/*", "https://*/*"],
+    });
+    chrome.contextMenus.create({
+      id: MENU_CAPTURE_SELECTION,
+      title: "将选中段落收进猫咖见闻",
+      contexts: ["selection"],
+      documentUrlPatterns: ["http://*/*", "https://*/*"],
+    });
+  });
+}
+
+function isCapturableURL(raw) {
+  return /^https?:\/\//i.test(String(raw || "").trim());
+}
+
+function flashBadge(text, color) {
+  if (badgeFlashTimer) {
+    clearTimeout(badgeFlashTimer);
+    badgeFlashTimer = null;
+  }
+  chrome.action.setBadgeText({ text }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({ color }).catch(() => {});
+  badgeFlashTimer = setTimeout(() => {
+    badgeFlashTimer = null;
+    updateBadge();
+  }, 2400);
+}
+
+function ensureConnected(timeoutMs = 3500) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    return Promise.resolve(true);
+  }
+  connectWS();
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => {
+      const idx = connectWaiters.indexOf(done);
+      if (idx >= 0) connectWaiters.splice(idx, 1);
+      done(Boolean(ws && ws.readyState === WebSocket.OPEN));
+    }, timeoutMs);
+    connectWaiters.push(done);
+  });
+}
+
+async function extractTabContent(tabId, { selectionOnly = false } = {}) {
+  if (!tabId || !chrome.scripting) {
+    return { title: "", selection: "", excerpt: "" };
+  }
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      args: [Boolean(selectionOnly)],
+      func: (onlySelection) => {
+        const title = String(document.title || "").trim().slice(0, 200);
+        const selection = String(window.getSelection?.()?.toString() || "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 4000);
+        // When user explicitly selected text (or caller asked for selection-only preview),
+        // never scrape neighboring page content or full DOM.
+        if (onlySelection || selection) {
+          return { title, selection, excerpt: "" };
+        }
+        const root =
+          document.querySelector("#js_content") ||
+          document.querySelector("article") ||
+          document.querySelector("main") ||
+          document.querySelector("[role='main']") ||
+          document.body;
+        if (!root) {
+          return { title, selection: "", excerpt: "" };
+        }
+        const SKIP_TAGS = new Set([
+          "SCRIPT", "STYLE", "NOSCRIPT", "SVG", "NAV", "FOOTER", "ASIDE",
+          "IFRAME", "TEMPLATE", "OBJECT", "EMBED",
+        ]);
+        const BLOCK_TAGS = new Set([
+          "P", "DIV", "SECTION", "ARTICLE", "H1", "H2", "H3", "H4", "H5", "H6",
+          "LI", "TR", "BLOCKQUOTE", "PRE", "BR", "HR", "DT", "DD", "FIGCAPTION",
+        ]);
+        const isHiddenEl = (el) => {
+          if (!el || el.nodeType !== 1) return false;
+          if (SKIP_TAGS.has(el.tagName)) return true;
+          if (el.hidden || el.getAttribute("aria-hidden") === "true") return true;
+          const st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+          if (!st) return false;
+          return (
+            st.display === "none" ||
+            st.visibility === "hidden" ||
+            st.visibility === "collapse" ||
+            Number(st.opacity) === 0
+          );
+        };
+        for (let anc = root; anc && anc.nodeType === 1; anc = anc.parentElement) {
+          if (isHiddenEl(anc)) {
+            return { title, selection: "", excerpt: "" };
+          }
+        }
+        const walker = document.createTreeWalker(
+          root,
+          NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+          {
+            acceptNode(node) {
+              if (node.nodeType === 1) {
+                return isHiddenEl(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+              }
+              return NodeFilter.FILTER_ACCEPT;
+            },
+          },
+        );
+        const parts = [];
+        let total = 0;
+        let lastBlock = null;
+        while (walker.nextNode() && total < 6400) {
+          const text = String(walker.currentNode.nodeValue || "").replace(/\s+/g, " ").trim();
+          if (!text) continue;
+          let block = walker.currentNode.parentElement;
+          while (block && block !== root && !BLOCK_TAGS.has(block.tagName)) {
+            block = block.parentElement;
+          }
+          if (parts.length > 0) {
+            parts.push(block !== lastBlock ? "\n" : " ");
+          }
+          parts.push(text);
+          total += text.length + 1;
+          lastBlock = block;
+        }
+        const excerpt = parts
+          .join("")
+          .replace(/[ \t]+\n/g, "\n")
+          .replace(/\n{3,}/g, "\n\n")
+          .trim()
+          .slice(0, 6000);
+        return { title, selection: "", excerpt };
+      },
+    });
+    const first = results?.[0]?.result;
+    if (first && typeof first === "object") {
+      return {
+        title: String(first.title || ""),
+        selection: String(first.selection || ""),
+        excerpt: String(first.excerpt || ""),
+      };
+    }
+  } catch {
+    // Restricted pages or transient injection errors fall back to tab metadata.
+  }
+  return { title: "", selection: "", excerpt: "" };
+}
+
+async function sendCaptureToClowder(payload) {
+  const ready = await ensureConnected(3500);
+  if (!ready || !ws || ws.readyState !== WebSocket.OPEN) {
+    throw new Error("未连接到本机猫咖服务，请确认 clowder 正在运行");
+  }
+  const reqId = `cap_${Date.now()}_${++captureSeq}`;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingCaptures.delete(reqId);
+      reject(new Error("保存见闻超时，请确认本机猫咖服务正常"));
+    }, 5000);
+    pendingCaptures.set(reqId, { resolve, reject, timer });
+    sendWS({ type: "capture", id: reqId, capture: payload });
+  });
+}
+
+async function captureTabAndSend(tab, { note = "", selectionOverride = "", kindOverride = "", urlFallback = "" } = {}) {
+  const trimmedNote = String(note || "").trim();
+  const rawURL = isCapturableURL(tab?.url || urlFallback) ? String(tab?.url || urlFallback).trim() : "";
+  if (!rawURL && !trimmedNote) {
+    throw new Error("当前页面不支持采集，请切到网页或输入一句附言");
+  }
+  let title = rawURL ? String(tab?.title || "").trim().slice(0, 200) : "";
+  let selection = String(selectionOverride || "").trim().slice(0, 4000);
+  let excerpt = "";
+  const isExplicitSelection = kindOverride === "selection" || Boolean(selection);
+  if (rawURL && tab?.id && !isExplicitSelection) {
+    const extracted = await extractTabContent(tab.id, { selectionOnly: false });
+    if (!title && extracted.title) title = extracted.title;
+    if (extracted.selection) {
+      selection = extracted.selection;
+    } else {
+      excerpt = extracted.excerpt;
+    }
+  }
+  const kind = kindOverride || (selection ? "selection" : rawURL ? "page" : "note");
+  const res = await sendCaptureToClowder({ kind, url: rawURL, title, selection, excerpt, note: trimmedNote });
+  flashBadge("✓", "#0f7b6c");
+  return res;
+}
+
+async function captureActiveTab(opts = {}) {
+  const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (opts.preview && (active?.id !== opts.preview.tabId ||
+      (isCapturableURL(active?.url) ? active.url : "") !== opts.preview.url)) {
+    throw new Error("页面已变化，请重新打开扩展确认");
+  }
+  return captureTabAndSend(active, opts);
+}
+
+if (chrome.contextMenus) {
+  chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+    if (info.menuItemId !== MENU_CAPTURE_PAGE && info.menuItemId !== MENU_CAPTURE_SELECTION) {
+      return;
+    }
+    try {
+      const sel = info.menuItemId === MENU_CAPTURE_SELECTION ? String(info.selectionText || "").trim() : "";
+      await captureTabAndSend(tab, {
+        selectionOverride: sel,
+        kindOverride: sel ? "selection" : "page",
+        urlFallback: info.pageUrl || "",
+      });
+    } catch {
+      flashBadge("!", "#d94343");
+    }
+  });
+}
+
+if (chrome.commands) {
+  chrome.commands.onCommand.addListener(async (command) => {
+    if (command !== "capture-active-page") return;
+    try {
+      await captureActiveTab();
+    } catch {
+      flashBadge("!", "#d94343");
+    }
+  });
+}
+
 // Popup messages
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "popup_status") {
-    chrome.tabs.query({ active: true, currentWindow: true }).then(([active]) => {
+    chrome.tabs.query({ active: true, currentWindow: true }).then(async ([active]) => {
       const activeManaged = Boolean(active && ownedTabs.has(active.id));
+      const capturable = Boolean(active && isCapturableURL(active.url));
+      let selection = "";
+      if (capturable && active.id) {
+        const extracted = await extractTabContent(active.id, { selectionOnly: true });
+        selection = extracted.selection;
+      }
       sendResponse({
         connected,
         version: VERSION,
@@ -886,8 +1174,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         managedCount: ownedTabs.size,
         activeTabId: active?.id || null,
         activeManaged,
+        activeTab: {
+          capturable,
+          url: capturable ? String(active.url || "") : "",
+          title: capturable ? String(active.title || "") : "",
+          selection,
+        },
       });
     });
+    return true;
+  }
+  if (msg?.type === "popup_capture") {
+    captureActiveTab({ note: msg.note || "", preview: msg, selectionOverride: msg.selection })
+      .then((res) => sendResponse({ ok: true, ...res }))
+      .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
     return true;
   }
   if (msg?.type === "popup_keep_active") {
@@ -914,6 +1214,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   return false;
 });
 
-chrome.runtime.onStartup.addListener(() => connectWS());
-chrome.runtime.onInstalled.addListener(() => connectWS());
+chrome.runtime.onStartup.addListener(() => {
+  setupContextMenus();
+  connectWS();
+});
+chrome.runtime.onInstalled.addListener(() => {
+  setupContextMenus();
+  connectWS();
+});
+setupContextMenus();
 connectWS();

@@ -128,33 +128,47 @@ func encodeQRWithSpecs(data []byte, specs []qrSpec, eccFormatBits int, minVersio
 	return bestGrid, nil
 }
 
-// RenderQRSVG renders text as a crisp monochrome SVG QR code with a 4-module quiet zone.
+// renderQRPathSVG renders a boolean QR matrix into an anti-aliased, run-length merged SVG path
+// with pure-black foreground and no crispEdges attribute (which bloats dark modules and crushes
+// finder white rings under fractional WebKit/CoreGraphics scaling).
+func renderQRPathSVG(grid [][]bool, quiet int) string {
+	n := len(grid)
+	total := n + quiet*2
+	var path strings.Builder
+	for y := 0; y < n; y++ {
+		for x := 0; x < n; {
+			if !grid[y][x] {
+				x++
+				continue
+			}
+			run := 1
+			for x+run < n && grid[y][x+run] {
+				run++
+			}
+			fmt.Fprintf(&path, "M%d,%dh%dv1h-%dz", x+quiet, y+quiet, run, run)
+			x += run
+		}
+	}
+	return fmt.Sprintf(
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d"><rect width="100%%" height="100%%" fill="#ffffff"/><path d="%s" fill="#000000"/></svg>`,
+		total, total, path.String(),
+	)
+}
+
+// RenderQRSVG renders text as a monochrome SVG QR code with an ISO/IEC 18004 4-module quiet zone.
 func RenderQRSVG(text string) (string, error) {
 	grid, err := EncodeQR([]byte(text))
 	if err != nil {
 		return "", err
 	}
-	n := len(grid)
-	quiet := 4
-	total := n + quiet*2
-	var path strings.Builder
-	for y := 0; y < n; y++ {
-		for x := 0; x < n; x++ {
-			if grid[y][x] {
-				fmt.Fprintf(&path, "M%d,%dh1v1h-1z", x+quiet, y+quiet)
-			}
-		}
-	}
-	return fmt.Sprintf(
-		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" shape-rendering="crispEdges"><rect width="100%%" height="100%%" fill="#ffffff"/><path d="%s" fill="#171715"/></svg>`,
-		total, total, path.String(),
-	), nil
+	return renderQRPathSVG(grid, 4), nil
 }
 
-// RenderRoundedQRSVG renders a refined rounded-module QR SVG suitable for invite pass cards.
+// RenderRoundedQRSVG renders a refined rounded-module QR SVG suitable for short invite pass cards.
 // When reserveCenter is true and the payload fits within ECC Level H (~30% error recovery),
 // a small quiet square is cleared in the center so the UI can safely place a mini brand emblem.
-// If the payload exceeds Level H capacity, it transparently falls back to Level L with hasCenter=false.
+// High-density payloads (>33 modules, e.g. offline friend cards) fall back to solid merged-path
+// modules with a 4-module quiet zone so 1x displays remain reliably scannable.
 func RenderRoundedQRSVG(text string, reserveCenter bool) (svg string, hasCenter bool, err error) {
 	var grid [][]bool
 	if reserveCenter {
@@ -173,6 +187,9 @@ func RenderRoundedQRSVG(text string, reserveCenter bool) (svg string, hasCenter 
 	}
 
 	n := len(grid)
+	if !hasCenter && n > 33 {
+		return renderQRPathSVG(grid, 4), false, nil
+	}
 	quiet := 2
 	total := n + quiet*2
 

@@ -46,13 +46,17 @@ func supportsCustomTitlebar() bool {
 	return supportsCustomTitlebarForOS(runtime.GOOS)
 }
 
-func buildMainWindowOptions(windowURL string) application.WebviewWindowOptions {
-	return buildMainWindowOptionsForOS(runtime.GOOS, windowURL)
+func buildMainWindowOptions(windowURL string, onReload ...func()) application.WebviewWindowOptions {
+	return buildMainWindowOptionsForOS(runtime.GOOS, windowURL, onReload...)
 }
 
 const mainWindowMinWidth = 760
 
-func buildMainWindowOptionsForOS(goos, windowURL string) application.WebviewWindowOptions {
+func buildMainWindowOptionsForOS(goos, windowURL string, onReload ...func()) application.WebviewWindowOptions {
+	var reloadFn func()
+	if len(onReload) > 0 {
+		reloadFn = onReload[0]
+	}
 	return application.WebviewWindowOptions{
 		Name:             "main",
 		Title:            "Clowder AI",
@@ -88,6 +92,10 @@ func buildMainWindowOptionsForOS(goos, windowURL string) application.WebviewWind
 		KeyBindings: map[string]func(window application.Window){
 			"CmdOrCtrl+R": func(w application.Window) {
 				if embeddedBrowserHandleReload() {
+					return
+				}
+				if reloadFn != nil {
+					reloadFn()
 					return
 				}
 				if ww, ok := w.(*application.WebviewWindow); ok {

@@ -90,7 +90,44 @@ func probeCodexModels(ctx context.Context, binPath string) (probedModelsResult, 
 		}
 		cursor = resp.NextCursor
 	}
-	return parseCodexModelsPayload(allRaw)
+	res, ok := parseCodexModelsPayload(allRaw)
+	if !ok {
+		return res, false
+	}
+	// model/list marks the catalog default. An unpinned thread uses the
+	// effective config of this app-server, including the managed account.
+	if raw, err := conn.Call(tctx, "config/read", map[string]any{}); err == nil {
+		applyCodexConfiguredDefault(&res, raw)
+	}
+	return res, true
+}
+
+func applyCodexConfiguredDefault(res *probedModelsResult, raw json.RawMessage) {
+	var result struct {
+		Config struct {
+			Model string `json:"model"`
+		} `json:"config"`
+	}
+	if json.Unmarshal(raw, &result) != nil {
+		return
+	}
+	model := strings.TrimSpace(result.Config.Model)
+	if model == "" {
+		return
+	}
+	res.DefaultModel = model
+	res.DefaultModelLabel = model
+	res.DefaultEffortLevels = nil
+	res.DefaultEffort = ""
+	for i := range res.Options {
+		opt := &res.Options[i]
+		opt.IsDefault = opt.ID == model
+		if opt.IsDefault {
+			res.DefaultModelLabel = opt.Label
+			res.DefaultEffortLevels = append([]string(nil), opt.EffortLevels...)
+			res.DefaultEffort = opt.DefaultEffort
+		}
+	}
 }
 
 func parseCodexModelsPayload(items []codexModelPayload) (probedModelsResult, bool) {
@@ -343,10 +380,16 @@ func parseDevinModelsOutput(raw string) (probedModelsResult, bool) {
 	return probedModelsResult{Options: opts}, true
 }
 
-// probeGeminiModels discovers live Gemini models from Google AI Studio when
-// GEMINI_API_KEY / GOOGLE_API_KEY is available, combined with any default model
-// configured in ~/.gemini/settings.json or GEMINI_MODEL.
-func probeGeminiModels(ctx context.Context, _ string) (probedModelsResult, bool) {
+// probeGeminiModels prefers live ACP model discovery (`gemini --acp --yolo`) so
+// signed-in OAuth/subscription users see their actual routable models (including
+// `auto` and preview tiers), falling back to the Google AI Studio API and local
+// settings.json when ACP is unavailable or unauthenticated.
+func probeGeminiModels(ctx context.Context, binPath string) (probedModelsResult, bool) {
+	if strings.TrimSpace(binPath) != "" {
+		if res, ok := ProbeACPModels(ctx, binPath, []string{"--acp", "--yolo"}, 15*time.Second); ok {
+			return res, true
+		}
+	}
 	getenv := probeGetenv(ctx)
 	defaultModel := readGeminiDefaultModel(getenv)
 

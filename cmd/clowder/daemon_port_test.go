@@ -58,7 +58,7 @@ func TestDaemonStartStatusUsesChildStateAddress(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start failed: %v out=%s", err, out)
 	}
-	defer exec.Command(bin, "stop", "--data", dbPath, "--force").Run()
+	defer exec.Command(bin, "stop", "--data", dbPath).Run()
 	st, err := readServerState(dbPath)
 	_, actualPortText, _ := net.SplitHostPort(st.Addr)
 	actualPort, _ := strconv.Atoi(actualPortText)

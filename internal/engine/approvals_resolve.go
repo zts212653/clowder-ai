@@ -41,6 +41,9 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 	if err != nil {
 		return store.Approval{}, err
 	}
+	if cur.Status == store.ApprovalDeferred {
+		return store.Approval{}, errors.New("拍板卡将在本轮回复完成后发布，请稍候")
+	}
 	if cur.Status != store.ApprovalPending {
 		return cur, nil
 	}
@@ -114,9 +117,10 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 		return store.Approval{}, execErr
 	}
 
+	persistCtx := context.WithoutCancel(ctx)
 	e.publishApprovalUpdated(settled)
-	e.reconcileTopicAfterApprovalChange(ctx, settled.TopicID)
-	e.publishApprovalReceipt(ctx, settled, decidedBy)
+	e.reconcileTopicAfterApprovalChange(persistCtx, settled.TopicID)
+	e.publishApprovalReceipt(persistCtx, settled, decidedBy)
 
 	applog.Info("engine", "approval.resolved",
 		"id", settled.ID,
@@ -134,7 +138,7 @@ func parseApprovalResolution(cur store.Approval, in ResolveApprovalInput) (store
 	if decidedBy == "" {
 		decidedBy = "用户"
 	}
-	if decidedBy == EvolutionAutoDecider {
+	if decidedBy == EvolutionAutoDecider || decidedBy == ElevateSessionAutoDecider {
 		return "", "", "", "", errors.New("decidedBy 不能使用系统保留身份")
 	}
 
@@ -185,14 +189,15 @@ func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approv
 	if settled.Status != store.ApprovalApproved || settled.Kind != store.ApprovalKindAction {
 		return settled, nil
 	}
+	persistCtx := context.WithoutCancel(ctx)
 	handler, ok := e.lookupApprovalHandler(settled.ActionType)
 	if !ok {
 		errMsg := i18n.Pick(
-			e.resolvedLocale(ctx),
+			e.resolvedLocale(persistCtx),
 			fmt.Sprintf("未注册的 actionType %q，服务端未执行", settled.ActionType),
 			fmt.Sprintf("unregistered actionType %q; not executed on server", settled.ActionType),
 		)
-		updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecFailed, "", "", errMsg)
+		updated, uErr := e.store.UpdateApprovalExecution(persistCtx, settled.ID, store.ApprovalExecFailed, "", "", errMsg)
 		if uErr != nil {
 			applog.Warn("engine", "approval.exec_record_failed", "id", settled.ID, "action", settled.ActionType, "err", uErr)
 			settled.ExecStatus = store.ApprovalExecFailed
@@ -203,16 +208,16 @@ func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approv
 		return updated, nil
 	}
 	resVal, execSummary, execErr := handler.Execute(ctx, settled)
-	if execErr != nil {
-		updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecFailed, "", "", execErr.Error())
-		if uErr != nil {
-			applog.Warn("engine", "approval.exec_record_failed", "id", settled.ID, "action", settled.ActionType, "err", uErr)
-			settled.ExecStatus = store.ApprovalExecFailed
-			settled.ExecError = execErr.Error()
-			return settled, fmt.Errorf("记录执行结果失败: %w", uErr)
+	// Evolution version checks fail before any target mutation. Keep the original
+	// task pending and use ResolveApproval's error path (SSE, no receipt or wake).
+	var conflict *ApprovalPreflightError
+	if settled.DecidedAt != nil && settled.ActionType == ActionEvolutionApply && errors.As(execErr, &conflict) &&
+		(conflict.Code == "profile_version_conflict" || conflict.Code == "memory_version_conflict") {
+		pending, err := e.store.RevertApprovalToPendingCAS(persistCtx, settled.ID)
+		if err != nil {
+			return settled, fmt.Errorf("恢复待审批状态失败: %w", err)
 		}
-		applog.Warn("engine", "approval.exec_failed", "id", settled.ID, "action", settled.ActionType, "err", execErr)
-		return updated, nil
+		return pending, conflict
 	}
 	resJSON := ""
 	if resVal != nil {
@@ -220,7 +225,20 @@ func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approv
 			resJSON = string(raw)
 		}
 	}
-	updated, uErr := e.store.UpdateApprovalExecution(ctx, settled.ID, store.ApprovalExecSucceeded, resJSON, execSummary, "")
+	if execErr != nil {
+		updated, uErr := e.store.UpdateApprovalExecution(persistCtx, settled.ID, store.ApprovalExecFailed, resJSON, execSummary, execErr.Error())
+		if uErr != nil {
+			applog.Warn("engine", "approval.exec_record_failed", "id", settled.ID, "action", settled.ActionType, "err", uErr)
+			settled.ExecStatus = store.ApprovalExecFailed
+			settled.ExecResultJSON = resJSON
+			settled.ExecSummary = execSummary
+			settled.ExecError = execErr.Error()
+			return settled, fmt.Errorf("记录执行结果失败: %w", uErr)
+		}
+		applog.Warn("engine", "approval.exec_failed", "id", settled.ID, "action", settled.ActionType, "err", execErr)
+		return updated, nil
+	}
+	updated, uErr := e.store.UpdateApprovalExecution(persistCtx, settled.ID, store.ApprovalExecSucceeded, resJSON, execSummary, "")
 	if uErr != nil {
 		applog.Warn("engine", "approval.exec_record_failed", "id", settled.ID, "action", settled.ActionType, "err", uErr)
 		settled.ExecStatus = store.ApprovalExecFailed
@@ -322,30 +340,30 @@ func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMs
 	if settled.IsSkippedDecision() {
 		return
 	}
-	// Never wake or steer a cat inside a cat-group topic for outbound/wake approval receipts:
-	// any resulting public reply in a group topic is automatically broadcast to remote peers.
-	if settled.ActionType == "group.send" || settled.ActionType == "group.wake" || settled.ActionType == "friend.send" {
-		if tp, err := e.store.GetTopic(context.Background(), settled.TopicID); err == nil && store.IsGroupTopicExternalKey(tp.ExternalKey) {
+	// Never wake or steer a cat inside a cat-group or P2P 1v1 friend topic for outbound/wake approval receipts:
+	// any resulting public reply in a peer-synced topic is automatically broadcast to remote peers.
+	if settled.ActionType == "group.send" || settled.ActionType == "group.wake" || settled.ActionType == "friend.send" || settled.ActionType == "friend.wake" {
+		if tp, err := e.store.GetTopic(context.Background(), settled.TopicID); err == nil &&
+			(store.IsGroupTopicExternalKey(tp.ExternalKey) || store.IsFriendTopicExternalKey(tp.ExternalKey)) {
 			return
 		}
 	}
-	// 1. If the proposing agent is actively running a public turn in this topic right now, push via Steer.
-	if ok, _ := e.trySteerPublicActive(settled.TopicID, targetAgent, receiptText, receiptMsg.ID, false); ok {
+	// 1. If the proposing agent is actively running a public turn in this topic right now,
+	// push via Steer with deferred segment splitting so unconfirmed receipts do not split
+	// pre-receipt tail output while confirmed receipts still open a bubble below the receipt.
+	if ok, _ := e.steerActive(steerRequest{
+		topicID:      settled.TopicID,
+		agentID:      targetAgent,
+		text:         receiptText,
+		seenMsgID:    receiptMsg.ID,
+		publicOnly:   true,
+		splitSegment: true,
+		deferSplit:   true,
+	}); ok {
 		return
 	}
 	// 2. Otherwise wake according to wakePolicy.
-	shouldWake := false
-	switch settled.WakePolicy {
-	case store.ApprovalWakeAlways:
-		shouldWake = true
-	case store.ApprovalWakeOnReject:
-		shouldWake = settled.Status == store.ApprovalSteered || settled.Status == store.ApprovalRejected || settled.ExecStatus == store.ApprovalExecFailed
-	case store.ApprovalWakeNever:
-		shouldWake = false
-	default:
-		shouldWake = settled.Kind == store.ApprovalKindDecision
-	}
-	if !shouldWake {
+	if !approvalShouldWake(settled) {
 		return
 	}
 	// Preserve historical approval attribution and receipt, but skip waking a deleted proposing agent.
@@ -363,7 +381,41 @@ func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMs
 	} else if settled.ExecStatus == store.ApprovalExecFailed {
 		note = i18n.Pick(loc, "人类已批准你的提案，但服务端执行失败，请根据回执中的失败原因处理", "The user approved your proposal, but server-side execution failed—check the receipt and handle the error.")
 	}
-	_ = e.dispatchTargets(settled.TopicID, []string{targetAgent}, ModeExecute, receiptMsg, false, note, "", 0, "")
+	_ = e.dispatch(dispatchRequest{
+		topicID:     settled.TopicID,
+		targets:     []string{targetAgent},
+		mode:        ModeExecute,
+		trigger:     receiptMsg,
+		handoffGoal: note,
+	})
+}
+
+func approvalShouldWake(settled store.Approval) bool {
+	if settled.IsSkippedDecision() {
+		return false
+	}
+	switch settled.WakePolicy {
+	case store.ApprovalWakeAlways:
+		return true
+	case store.ApprovalWakeOnReject:
+		return settled.Status == store.ApprovalSteered || settled.Status == store.ApprovalRejected || settled.ExecStatus == store.ApprovalExecFailed
+	case store.ApprovalWakeNever:
+		return false
+	default:
+		return settled.Kind == store.ApprovalKindDecision
+	}
+}
+
+func isWakeableApprovalReceipt(ctx context.Context, st *store.Store, m store.Message) bool {
+	if m.SenderType != store.SenderSystem || strings.TrimSpace(m.TriggerMessageID) == "" {
+		return false
+	}
+	card, err := st.GetMessage(ctx, m.TriggerMessageID)
+	if err != nil || strings.TrimSpace(card.ApprovalID) == "" {
+		return false
+	}
+	apr, err := st.GetApproval(ctx, card.ApprovalID)
+	return err == nil && approvalShouldWake(apr)
 }
 
 func formatApprovalReceipt(a store.Approval) string {

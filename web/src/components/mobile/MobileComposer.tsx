@@ -1,29 +1,34 @@
 import { Loader2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  Agent,
-  DeliveryMode,
-  DetectedHarness,
-  TopicQueueSnapshot,
-} from "../../lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  applyCompletionReplacement,
-  detectCompletionTrigger,
-  filterAndRankMentions,
-} from "../../lib/composerCompletion";
-import { EMPTY_DRAFT, useTopicDraft, type DraftAttachment } from "../../lib/draftStore";
+  stickersApi,
+  type Agent,
+  type CatGroupMember,
+  type DeliveryMode,
+  type DetectedHarness,
+  type LocalSticker,
+  type MessageQuote,
+  type TopicQueueSnapshot,
+} from "../../lib/api";
+import { backspaceEmoteOrChar } from "../../lib/catEmotes";
+import {
+  EMPTY_DRAFT,
+  registerDraftInserters,
+  useTopicDraft,
+  type DraftAttachment,
+} from "../../lib/draftStore";
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import { isStalePostSendEcho, isUncertainSendError } from "../../lib/mobileSheet";
 import type { LightboxOpenRequest } from "../../lib/topicImages";
-import { findCatCafePreset, useUIStyle } from "../../lib/uiStyle";
-import { resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
+import { EmojiStickerPicker } from "../../ui/EmojiStickerPicker";
+import { MessageQuoteBar } from "../../ui/MessageQuoteBar";
+import { MobileAttachmentPicker } from "./MobileAttachmentPicker";
 import {
   MobileComposerAttachmentStrip,
   MobileComposerInlineMentions,
   MobileComposerRecoverBar,
   MobileComposerToolbar,
-  type InlineMentionCandidate,
 } from "./MobileComposerBar";
 import { MobileComposerQueueDock } from "./MobileComposerQueueDock";
 import {
@@ -33,6 +38,7 @@ import {
 } from "./MobileComposerSheets";
 import { useMobileComposerAttachments } from "./useMobileComposerAttachments";
 import { useMobileComposerRouting } from "./useMobileComposerRouting";
+import { useMobileInlineMentions } from "./useMobileInlineMentions";
 import "./MobileComposer.css";
 
 export interface MobileComposerProps {
@@ -42,6 +48,9 @@ export interface MobileComposerProps {
   leadAgentId?: string;
   fallbackAgentId?: string;
   agents: Agent[];
+  isCatGroup?: boolean;
+  isDirectFriendChat?: boolean;
+  groupMembers?: readonly CatGroupMember[];
   harnesses: DetectedHarness[];
   agentEfforts: Record<string, string>;
   onChangeAgentEfforts: (next: Record<string, string>) => Promise<void>;
@@ -54,149 +63,24 @@ export interface MobileComposerProps {
     content: string,
     attachmentIds: string[],
     delivery?: DeliveryMode,
+    quote?: MessageQuote,
   ) => Promise<{ queued?: boolean }>;
   onCancel: (keepQueue?: boolean, agentId?: string) => Promise<void>;
   onFocusChange: (focused: boolean) => void;
   onToast: (msg: string) => void;
   onOpenLightbox: (img: LightboxOpenRequest) => void;
-  externalFillRequest?: { id: number; text: string } | null;
+  externalFillRequest?: { id: number; text: string; files?: File[] } | null;
 }
 
 interface FailedRecoverDraft {
   text: string;
   attachments: DraftAttachment[];
+  quote?: MessageQuote;
   reason: string;
 }
 
-function buildInlineMentionCandidates(
-  query: string,
-  readyAgents: Agent[],
-  presets: ReturnType<typeof useUIStyle>["presets"],
-  harnesses: DetectedHarness[],
-  agentEfforts: Record<string, string>,
-  L: (zh: string, en: string) => string,
-): InlineMentionCandidate[] {
-  const items: InlineMentionCandidate[] = [
-    ...readyAgents.map((a) => {
-      const extraAliases: string[] = [];
-      if (!a.customName) {
-        const preset = findCatCafePreset(presets, a.adapter);
-        if (preset) {
-          extraAliases.push(
-            preset.nickname,
-            ...(preset.nicknameZh ? [preset.nicknameZh] : []),
-            ...(preset.nicknameEn ? [preset.nicknameEn] : []),
-            preset.minimalName,
-            preset.adapter,
-          );
-        }
-      }
-      return {
-        id: a.id,
-        handle: a.name,
-        label: a.displayName,
-        aliases: [...(a.aliases ?? []), ...extraAliases],
-        spec: resolveFormattedAgentRuntime(a, harnesses, agentEfforts[a.id]),
-        agent: a,
-      };
-    }),
-    {
-      id: "__all__",
-      handle: "all",
-      label: L("全体成员", "All members"),
-      aliases: ["全体"],
-      spec: null,
-      agent: undefined,
-    },
-  ];
-  return filterAndRankMentions(items, query);
-}
-
-function useMobileInlineMentions({
-  focused,
-  draftText,
-  selection,
-  readyAgents,
-  harnesses,
-  agentEfforts,
-  draftRef,
-  inputRef,
-  onDraftChange,
-  setSelection,
-}: {
-  focused: boolean;
-  draftText: string;
-  selection: { start: number; end: number };
-  readyAgents: Agent[];
-  harnesses: DetectedHarness[];
-  agentEfforts: Record<string, string>;
-  draftRef: React.MutableRefObject<{ text: string; attachments: DraftAttachment[] }>;
-  inputRef: React.RefObject<HTMLTextAreaElement | null>;
-  onDraftChange: ReturnType<typeof useTopicDraft>[1];
-  setSelection: (s: { start: number; end: number }) => void;
-}) {
-  const { L } = useI18n();
-  const { presets } = useUIStyle();
-  const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null);
-
-  const activeTrigger = useMemo(() => {
-    if (!focused) return null;
-    const trig = detectCompletionTrigger(draftText, selection.start, selection.end);
-    return trig?.kind === "mention" ? trig : null;
-  }, [focused, draftText, selection.start, selection.end]);
-
-  const triggerKey = activeTrigger ? `mention:${activeTrigger.start}` : null;
-  const effectiveTrigger =
-    activeTrigger && triggerKey !== dismissedTriggerKey ? activeTrigger : null;
-
-  useEffect(() => {
-    if (triggerKey === null || (dismissedTriggerKey !== null && dismissedTriggerKey !== triggerKey)) {
-      setDismissedTriggerKey(null);
-    }
-  }, [triggerKey, dismissedTriggerKey]);
-
-  const candidates = useMemo(
-    () =>
-      effectiveTrigger
-        ? buildInlineMentionCandidates(
-            effectiveTrigger.query,
-            readyAgents,
-            presets,
-            harnesses,
-            agentEfforts,
-            L,
-          )
-        : [],
-    [effectiveTrigger, readyAgents, presets, harnesses, agentEfforts, L],
-  );
-
-  const applyInlineMention = useCallback(
-    (item: InlineMentionCandidate) => {
-      if (!effectiveTrigger) return;
-      const { text: nextText, caret: nextCaret } = applyCompletionReplacement(
-        draftRef.current.text,
-        effectiveTrigger,
-        `@${item.handle}`,
-        [item.handle, item.label, ...item.aliases],
-      );
-      onDraftChange((prev) => ({ ...prev, text: nextText }));
-      setSelection({ start: nextCaret, end: nextCaret });
-      window.setTimeout(() => {
-        const ta = inputRef.current;
-        if (ta) {
-          ta.focus();
-          ta.setSelectionRange(nextCaret, nextCaret);
-        }
-      }, 0);
-    },
-    [effectiveTrigger, draftRef, inputRef, onDraftChange, setSelection],
-  );
-
-  return { effectiveTrigger, triggerKey, candidates, applyInlineMention, setDismissedTriggerKey };
-}
-
 interface UseMobileComposerSendOptions {
-  draftRef: React.MutableRefObject<{ text: string; attachments: DraftAttachment[] }>;
+  draftRef: React.MutableRefObject<{ text: string; attachments: DraftAttachment[]; quote?: MessageQuote }>;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   inputEpochRef: React.MutableRefObject<number>;
   composingRef: React.MutableRefObject<boolean>;
@@ -262,6 +146,7 @@ function useMobileComposerSend(opts: UseMobileComposerSendOptions) {
       const attsSnapshot = draftRef.current.attachments.filter(
         (a) => a.status === "ready" && a.server?.id,
       );
+      const quoteSnapshot = draftRef.current.quote;
       const attIds = attsSnapshot.map((a) => a.server!.id);
       if (!raw && attIds.length === 0) return;
 
@@ -286,11 +171,19 @@ function useMobileComposerSend(opts: UseMobileComposerSendOptions) {
       clearComposerTextareaAndScheduleGuard(ta, inputRef, lastSentGuardRef, raw, onDraftChange);
 
       try {
-        const res = await onSend(raw, attIds, delivery);
+        const res = await onSend(raw, attIds, delivery, quoteSnapshot);
+        for (const att of attsSnapshot) {
+          if (att.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(att.previewUrl);
+        }
         if (res.queued) onToast(L("已排入队列", "Added to queue"));
       } catch (err) {
         const msg = err instanceof Error ? err.message : L("发送失败", "Failed to send");
-        setFailedRecoverDraft({ text: raw, attachments: attsSnapshot, reason: msg });
+        setFailedRecoverDraft({
+          text: raw,
+          attachments: attsSnapshot,
+          ...(quoteSnapshot ? { quote: quoteSnapshot } : {}),
+          reason: msg,
+        });
         onToast(
           isUncertainSendError(msg)
             ? L("网络波动，如未发出可点上方恢复文字", "Network hiccup — tap Restore above if it wasn't delivered")
@@ -409,8 +302,12 @@ function MobileComposerTextarea(props: MobileComposerTextareaProps) {
   );
 }
 
+type ComposerSheet = "none" | "mention" | "effort" | "stop" | "attachment";
+
 function MobileComposerSheetsGroup({
   activeSheet,
+  isCatGroup,
+  isDirectFriendChat,
   routing,
   harnesses,
   agentEfforts,
@@ -420,7 +317,9 @@ function MobileComposerSheetsGroup({
   onChangeAgentEfforts,
   onCancel,
 }: {
-  activeSheet: "none" | "mention" | "effort" | "stop";
+  activeSheet: ComposerSheet;
+  isCatGroup: boolean;
+  isDirectFriendChat: boolean;
   routing: ReturnType<typeof useMobileComposerRouting>;
   harnesses: DetectedHarness[];
   agentEfforts: Record<string, string>;
@@ -435,6 +334,8 @@ function MobileComposerSheetsGroup({
       <MobileMentionSheet
         open={activeSheet === "mention"}
         onClose={onClose}
+        isCatGroup={isCatGroup}
+        isDirectFriendChat={isDirectFriendChat}
         hasExplicitMention={routing.hasExplicitMention}
         mentionedAll={routing.mentionedAll}
         mentionedAgentIds={routing.mentionedAgentIds}
@@ -482,9 +383,10 @@ function useMobileComposerSyncEffects({
   justEndedTimerRef,
   lastSentGuardRef,
   onDraftChange,
+  onUploadFiles,
   onResetState,
 }: {
-  externalFillRequest?: { id: number; text: string } | null;
+  externalFillRequest?: { id: number; text: string; files?: File[] } | null;
   draftText: string;
   topicId: string;
   draftKey: string;
@@ -495,23 +397,36 @@ function useMobileComposerSyncEffects({
   justEndedTimerRef: React.MutableRefObject<number | null>;
   lastSentGuardRef: React.MutableRefObject<{ raw: string; guardUntil: number }>;
   onDraftChange: ReturnType<typeof useTopicDraft>[1];
+  onUploadFiles: (files: File[]) => void;
   onResetState: () => void;
 }) {
   const lastAppliedFillIdRef = useRef<number | null>(null);
   const onResetRef = useRef(onResetState);
   onResetRef.current = onResetState;
+  const onUploadFilesRef = useRef(onUploadFiles);
+  onUploadFilesRef.current = onUploadFiles;
 
   useEffect(() => {
     if (!externalFillRequest || lastAppliedFillIdRef.current === externalFillRequest.id) return;
     lastAppliedFillIdRef.current = externalFillRequest.id;
-    onDraftChange((prev) => ({ ...prev, text: externalFillRequest.text }));
-    window.setTimeout(() => {
-      const ta = inputRef.current;
-      if (ta) {
-        ta.focus();
-        ta.setSelectionRange(ta.value.length, ta.value.length);
-      }
-    }, 30);
+    if (externalFillRequest.text) {
+      onDraftChange((prev) => ({
+        ...prev,
+        text: prev.text.trim()
+          ? `${prev.text}\n${externalFillRequest.text}`
+          : externalFillRequest.text,
+      }));
+      window.setTimeout(() => {
+        const ta = inputRef.current;
+        if (ta) {
+          ta.focus();
+          ta.setSelectionRange(ta.value.length, ta.value.length);
+        }
+      }, 30);
+    }
+    if (externalFillRequest.files && externalFillRequest.files.length > 0) {
+      onUploadFilesRef.current(externalFillRequest.files);
+    }
   }, [externalFillRequest, onDraftChange, inputRef]);
 
   useEffect(() => {
@@ -538,18 +453,19 @@ function useMobileComposerSyncEffects({
 
 function useMobileComposerController(props: MobileComposerProps) {
   const {
-    draftKey, topicId, leadAgentId = "", fallbackAgentId = "", agents, harnesses, agentEfforts,
+    draftKey, topicId, leadAgentId = "", fallbackAgentId = "", agents, isCatGroup = false,
+    isDirectFriendChat = false, harnesses, agentEfforts,
     activeAgents, isWorking, queue, onSend, onFocusChange, onToast, externalFillRequest,
   } = props;
   const [draft, onDraftChange] = useTopicDraft(draftKey);
-  const [activeSheet, setActiveSheet] = useState<"none" | "mention" | "effort" | "stop">("none");
+  const [activeSheet, setActiveSheet] = useState<ComposerSheet>("none");
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const [effortTabId, setEffortTabId] = useState("");
   const [selection, setSelection] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
   const [focused, setFocused] = useState(false);
   const [inputEpoch, setInputEpoch] = useState(0);
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inputEpochRef = useRef(0);
   const composingRef = useRef(false);
   const justEndedComposeRef = useRef(false);
@@ -558,14 +474,24 @@ function useMobileComposerController(props: MobileComposerProps) {
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
+  useEffect(
+    () =>
+      registerDraftInserters(draftKey, {
+        focus: () => {
+          window.setTimeout(() => inputRef.current?.focus(), 20);
+        },
+      }),
+    [draftKey],
+  );
+
   const attachments = useMobileComposerAttachments({ topicId, draftRef, onDraftChange, onToast });
   const routing = useMobileComposerRouting({
-    draftText: draft.text, agents, activeAgents, isWorking, leadAgentId, fallbackAgentId,
+    draftText: draft.text, agents, isCatGroup, isDirectFriendChat, activeAgents, isWorking, leadAgentId, fallbackAgentId,
     harnesses, agentEfforts, effortTabId, onDraftChange,
   });
   const mentions = useMobileInlineMentions({
     focused, draftText: draft.text, selection, readyAgents: routing.readyAgents, harnesses,
-    agentEfforts, draftRef, inputRef, onDraftChange, setSelection,
+    agentEfforts, isCatGroup, isDirectFriendChat, draftRef, inputRef, onDraftChange, setSelection,
   });
 
   const hasUploading = draft.attachments.some((a) => a.status === "uploading");
@@ -584,15 +510,17 @@ function useMobileComposerController(props: MobileComposerProps) {
   useMobileComposerSyncEffects({
     externalFillRequest, draftText: draft.text, topicId, draftKey, inputEpoch, inputRef,
     composingRef, justEndedComposeRef, justEndedTimerRef, lastSentGuardRef, onDraftChange,
+    onUploadFiles: attachments.uploadFiles,
     onResetState: () => {
       sendState.setFailedRecoverDraft(null);
       setActiveSheet("none");
+      setEmojiOpen(false);
     },
   });
 
   return {
-    draft, onDraftChange, activeSheet, setActiveSheet, setEffortTabId, setSelection, setFocused,
-    inputEpoch, inputRef, fileInputRef, inputEpochRef, composingRef, justEndedComposeRef,
+    draft, onDraftChange, activeSheet, setActiveSheet, emojiOpen, setEmojiOpen, setEffortTabId, setSelection, setFocused,
+    inputEpoch, inputRef, inputEpochRef, composingRef, justEndedComposeRef,
     justEndedTimerRef, lastSentGuardRef, attachments, routing, mentions, hasUploading, hasContent,
     canSend: !sendState.sending && !hasUploading && !hasErrorAttachment && hasContent,
     queueAwareBusy: isWorking || routing.activeAgentItems.length > 0 || Boolean(queue?.paused),
@@ -616,7 +544,11 @@ export function MobileComposer(props: MobileComposerProps) {
         <MobileComposerRecoverBar
           reason={c.failedRecoverDraft.reason}
           onRestore={() => {
-            c.onDraftChange({ text: c.failedRecoverDraft!.text, attachments: c.failedRecoverDraft!.attachments });
+            c.onDraftChange({
+              text: c.failedRecoverDraft!.text,
+              attachments: c.failedRecoverDraft!.attachments,
+              ...(c.failedRecoverDraft!.quote ? { quote: c.failedRecoverDraft!.quote } : {}),
+            });
             c.setFailedRecoverDraft(null);
             window.setTimeout(() => c.inputRef.current?.focus(), 20);
           }}
@@ -634,6 +566,21 @@ export function MobileComposer(props: MobileComposerProps) {
         />
       )}
       <div className="m-composer-box">
+        {c.draft.quote && (
+          <MessageQuoteBar
+            variant="composer"
+            compact
+            quote={c.draft.quote}
+            groupMembers={props.groupMembers}
+            onClear={() =>
+              c.onDraftChange((prev) => {
+                if (!prev.quote) return prev;
+                const { quote: _drop, ...rest } = prev;
+                return rest;
+              })
+            }
+          />
+        )}
         <MobileComposerAttachmentStrip
           attachments={c.draft.attachments} uploadingSpinner={<Loader2 size={12} className="spin" />}
           onOpenLightbox={onOpenLightbox} onRemove={c.attachments.removeDraftAttachment}
@@ -644,14 +591,14 @@ export function MobileComposer(props: MobileComposerProps) {
           composingRef={c.composingRef} justEndedComposeRef={c.justEndedComposeRef}
           justEndedTimerRef={c.justEndedTimerRef} lastSentGuardRef={c.lastSentGuardRef}
           hasActiveTrigger={Boolean(c.mentions.effectiveTrigger)} triggerKey={c.mentions.triggerKey}
-          onFocusStateChange={(f) => { c.setFocused(f); onFocusChange(f); }}
+          onFocusStateChange={(f) => {
+            c.setFocused(f);
+            if (f) c.setEmojiOpen(false);
+            onFocusChange(f);
+          }}
           onDraftChange={c.onDraftChange} onSelectionChange={c.setSelection}
           onPaste={c.attachments.handlePaste}
           onDismissTrigger={(k) => c.mentions.setDismissedTriggerKey(k)}
-        />
-        <input
-          ref={c.fileInputRef} type="file" multiple style={{ display: "none" }}
-          onChange={c.attachments.handleFileInputChange}
         />
         <MobileComposerToolbar
           jumpBottomSlot={props.jumpBottomSlot}
@@ -664,7 +611,21 @@ export function MobileComposer(props: MobileComposerProps) {
             c.setEffortTabId(c.routing.primaryEffortAgent?.id ?? "");
             c.setActiveSheet("effort");
           }}
-          onPickFiles={() => c.fileInputRef.current?.click()} queueAwareBusy={c.queueAwareBusy}
+          onPickFiles={() => {
+            if (!c.attachments.getUploadRoom()) return;
+            c.inputRef.current?.blur();
+            c.setEmojiOpen(false);
+            c.setActiveSheet("attachment");
+          }}
+          emojiOpen={c.emojiOpen}
+          onToggleEmoji={() => {
+            c.setEmojiOpen((prev) => {
+              const next = !prev;
+              if (next) c.inputRef.current?.blur();
+              return next;
+            });
+          }}
+          queueAwareBusy={c.queueAwareBusy}
           hasContent={c.hasContent} canSend={c.canSend} busySpinner={<Loader2 size={14} className="spin" />}
           isSendingOrUploading={c.sending || c.hasUploading}
           activeAgentCount={c.routing.activeAgentItems.length} endlessMode={endlessMode}
@@ -672,8 +633,41 @@ export function MobileComposer(props: MobileComposerProps) {
           onSend={(delivery) => void c.handleSend(delivery)}
         />
       </div>
+      <EmojiStickerPicker
+        variant="mobile"
+        open={c.emojiOpen}
+        onClose={() => c.setEmojiOpen(false)}
+        onInsertToken={(token) => {
+          c.onDraftChange((prev) => ({ ...prev, text: prev.text + token }));
+        }}
+        onBackspace={() => {
+          c.onDraftChange((prev) => ({ ...prev, text: backspaceEmoteOrChar(prev.text) }));
+        }}
+        onSendSticker={async (sticker: LocalSticker) => {
+          const att = await stickersApi.attachSticker(sticker.id, topicId);
+          const quote = c.draft.quote;
+          await props.onSend("", [att.id], c.queueAwareBusy ? "queue" : undefined, quote);
+          if (quote) {
+            c.onDraftChange((prev) => {
+              if (!prev.quote) return prev;
+              const { quote: _drop, ...rest } = prev;
+              return rest;
+            });
+          }
+        }}
+      />
+      <MobileAttachmentPicker
+        key={draftKey}
+        draftKey={draftKey}
+        open={c.activeSheet === "attachment"}
+        onClose={() => c.setActiveSheet("none")}
+        onChange={c.attachments.handleFileInputChange}
+      />
       <MobileComposerSheetsGroup
-        activeSheet={c.activeSheet} routing={c.routing} harnesses={harnesses}
+        activeSheet={c.activeSheet}
+        isCatGroup={props.isCatGroup ?? false}
+        isDirectFriendChat={props.isDirectFriendChat ?? false}
+        routing={c.routing} harnesses={harnesses}
         agentEfforts={agentEfforts} endlessMode={endlessMode}
         onClose={() => c.setActiveSheet("none")} onSelectEffortTab={c.setEffortTabId}
         onChangeAgentEfforts={onChangeAgentEfforts} onCancel={onCancel}

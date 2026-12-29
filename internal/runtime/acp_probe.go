@@ -9,7 +9,8 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
-func applyExtraEnv(base []string, extra map[string]string, strip ...string) []string {
+// ApplyExtraEnv removes inherited keys before applying explicit probe overrides.
+func ApplyExtraEnv(base []string, extra map[string]string, strip ...string) []string {
 	if len(extra) == 0 && len(strip) == 0 {
 		return base
 	}
@@ -51,7 +52,7 @@ func probeACPModels(ctx context.Context, binary string, args []string, extraEnv 
 
 	env := probeEnvForContext(ctx)
 	if len(extraEnv) > 0 && len(extraEnv[0]) > 0 {
-		env = procutil.WithNonInteractiveProbeEnv(applyExtraEnv(env, extraEnv[0]))
+		env = procutil.WithNonInteractiveProbeEnv(ApplyExtraEnv(env, extraEnv[0]))
 	}
 
 	conn, err := startJSONRPCConn(tctx, binary, args, cwd, env, nil, jsonrpcHandlers{})
@@ -144,6 +145,7 @@ func appendACPConfigModelOptions(res *probedModelsResult, modelOpt *acpConfigOpt
 		res.Options = append(res.Options, ModelOption{
 			ID:            id,
 			Label:         label,
+			Group:         strings.TrimSpace(o.GroupName),
 			Description:   strings.TrimSpace(o.Description),
 			IsDefault:     isDef,
 			EffortLevels:  append([]string{}, efforts...),

@@ -1,6 +1,5 @@
 import { createContext, useContext, useMemo, useRef, type ReactNode } from "react";
 import type { Agent, Approval, ApprovalResolveDecision, CatGroupMember, CatGroupView, FriendView, Message, Work } from "../lib/api";
-import type { FriendDirectTarget } from "../lib/friendDirect";
 import type { ReplyFoldMode } from "../lib/messageFold";
 import type { EffortTier } from "../lib/topicEffort";
 import type { LightboxOpenRequest } from "../lib/topicImages";
@@ -28,6 +27,8 @@ export interface TimelineActions {
   onCopyContent: (msgId: string, text: string) => void;
   onCopyUserMessage: (message: Message) => void;
   onReuseUserMessage: (message: Message) => void;
+  onQuoteMessage: (message: Message, selectedText?: string) => void;
+  onMentionGroupMember: (handle: string) => void;
   onJumpToMessage: (
     targetId: string,
     behavior?: ScrollBehavior,
@@ -39,20 +40,18 @@ export interface TimelineActions {
   onRequestHarnessLogin: (req: HarnessLoginRequest) => void;
   onSpawnFromMessage: (message: Message) => void;
   onSelectTopic: (topicId: string) => void;
-  onContinueDirect: (target: FriendDirectTarget) => void;
-  onRelayViaLocalCat: (text: string) => void;
   onTightenFriendPolicy: (deviceId: string) => Promise<void>;
   onTightenGroupWakePolicy: (groupId: string) => Promise<void>;
   onOpenGroupSafetySettings: () => void;
 }
 
 type OptionalActionKey =
+  | "onQuoteMessage"
+  | "onMentionGroupMember"
   | "onResolveApproval"
   | "onRequestHarnessLogin"
   | "onSpawnFromMessage"
   | "onSelectTopic"
-  | "onContinueDirect"
-  | "onRelayViaLocalCat"
   | "onTightenFriendPolicy"
   | "onTightenGroupWakePolicy"
   | "onOpenGroupSafetySettings";
@@ -71,15 +70,16 @@ export interface TimelineEnv {
   worksById: Map<string, Work>;
   groupMembers?: readonly CatGroupMember[];
   activeGroup?: CatGroupView | null;
+  myDeviceId?: string;
+  messageById?: ReadonlyMap<string, Message>;
+  orderedMessages?: readonly Message[];
   friendsById?: ReadonlyMap<string, FriendView>;
-  friendTargets?: readonly FriendDirectTarget[];
-  friendHostCatName?: string;
+  canQuoteMessage: boolean;
+  canMentionGroupMember: boolean;
   canResolveApproval: boolean;
   canRequestLogin: boolean;
   canSpawnFromMessage: boolean;
   canSelectTopic: boolean;
-  canContinueDirect: boolean;
-  canRelayViaLocalCat: boolean;
   canTightenFriendPolicy: boolean;
   canTightenGroupWakePolicy: boolean;
   canOpenGroupSafetySettings: boolean;
@@ -99,6 +99,8 @@ export function createStableTimelineActions(
     onCopyContent: (msgId, text) => actionsRef.current.onCopyContent(msgId, text),
     onCopyUserMessage: (message) => actionsRef.current.onCopyUserMessage(message),
     onReuseUserMessage: (message) => actionsRef.current.onReuseUserMessage(message),
+    onQuoteMessage: (message, selectedText) => actionsRef.current.onQuoteMessage?.(message, selectedText),
+    onMentionGroupMember: (handle) => actionsRef.current.onMentionGroupMember?.(handle),
     onJumpToMessage: (targetId, behavior, block) =>
       actionsRef.current.onJumpToMessage(targetId, behavior, block),
     onResolveApproval: (approvalId, body) =>
@@ -108,8 +110,6 @@ export function createStableTimelineActions(
     onRequestHarnessLogin: (req) => actionsRef.current.onRequestHarnessLogin?.(req),
     onSpawnFromMessage: (message) => actionsRef.current.onSpawnFromMessage?.(message),
     onSelectTopic: (topicId) => actionsRef.current.onSelectTopic?.(topicId),
-    onContinueDirect: (target) => actionsRef.current.onContinueDirect?.(target),
-    onRelayViaLocalCat: (text) => actionsRef.current.onRelayViaLocalCat?.(text),
     onTightenFriendPolicy: (deviceId) =>
       actionsRef.current.onTightenFriendPolicy?.(deviceId) ?? Promise.resolve(),
     onTightenGroupWakePolicy: (groupId) =>

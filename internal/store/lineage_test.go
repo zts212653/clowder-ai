@@ -50,6 +50,9 @@ func TestNativeTopicLineageRelationsDetachAndSubtreeArchive(t *testing.T) {
 		t.Fatalf("create solo: %v", err)
 	}
 
+	if root.IsSubtopic || !c1.IsSubtopic || !grand.IsSubtopic {
+		t.Fatal(root, c1, grand)
+	}
 	// Relations from c1: parent=root, child=grand, sibling=c2 (solo excluded)
 	rels, err := s.ListRelatedTopics(ctx, c1)
 	if err != nil {
@@ -108,7 +111,7 @@ func TestNativeTopicLineageRelationsDetachAndSubtreeArchive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("detach c1: %v", err)
 	}
-	if detached.SourceTopicID != "" || detached.SourceMessageID != "" || detached.SpawnDepth != 0 {
+	if detached.IsSubtopic || detached.SourceTopicID != "" || detached.SourceMessageID != "" || detached.SpawnDepth != 0 {
 		t.Fatalf("unexpected detached c1 state: %+v", detached)
 	}
 	grandAfter, err := s.GetTopic(ctx, grand.ID)
@@ -126,6 +129,42 @@ func TestNativeTopicLineageRelationsDetachAndSubtreeArchive(t *testing.T) {
 	}
 	if len(afterDetachIDs) != 2 {
 		t.Fatalf("expected 2 topics in root subtree after detaching c1, got %#v", afterDetachIDs)
+	}
+}
+
+func TestSubtopicAttention(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "attention.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	create := func(tp Topic) Topic {
+		v, err := s.CreateTopic(ctx, tp, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for _, key := range []string{CompanionTopicExternalKey, FriendTopicExternalKeyPrefix + "peer", GroupTopicExternalKeyPrefix + "team"} {
+		parent := create(Topic{Title: "转派来源", ExternalKey: key})
+		if child := create(Topic{Title: "工作话题", SourceTopicID: parent.ID}); child.IsSubtopic {
+			t.Fatal(key, child)
+		}
+	}
+	parent := create(Topic{Title: "主话题"})
+	child := create(Topic{Title: "跨项目", SourceTopicID: parent.ID, Status: TopicError})
+	pinned := create(Topic{Title: "置顶", SourceTopicID: parent.ID, Status: TopicNeedsReply, Pinned: true})
+	if list, err := s.ListAttentionTopics(ctx); err != nil || len(list) != 1 || list[0].ID != pinned.ID || !child.IsSubtopic {
+		t.Fatal(err, list, child)
+	}
+	parent.Archived = true
+	if _, err = s.UpdateTopic(ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := s.ListAttentionTopics(ctx); err != nil || len(list) != 2 || list[1].IsSubtopic {
+		t.Fatal(err, list)
 	}
 }
 

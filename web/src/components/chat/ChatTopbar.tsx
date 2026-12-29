@@ -1,46 +1,63 @@
 import {
   ChevronDown,
+  Monitor,
   PanelRight,
   Pin,
   Search,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   isAgentReady,
   type Agent,
   type CatGroupView,
   type CompanionSnapshot,
   type DetectedHarness,
+  type FriendView,
   type Project,
   type ProjectWorktrees,
   type Topic,
   type TopicRelation,
 } from "../../lib/api";
 import { buildCompanionTopbarTooltip } from "../../lib/companionDisplay";
-import type { FriendDirectTarget } from "../../lib/friendDirect";
+import { formatFindShortcutLabel } from "../../lib/findShortcut";
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
+import { relayClient } from "../../lib/relayClient";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
-import { LeadRoster } from "../../ui/LeadRoster";
+import { LeadRoster, type RsiBoardShortcut } from "../../ui/LeadRoster";
 import { TopicLineagePopover } from "../../ui/TopicLineagePopover";
-import { toast } from "../../lib/toast";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { WorktreePopover, type BrowsingWorktree, type RemoveWorktrees } from "../../ui/WorktreePopover";
 import { ChatTopbarRepoMenu } from "./ChatTopbarRepoMenu";
-import { TopbarFriendDirectGroup } from "./ChatTopbarFriendDirect";
 import { GroupTopbarLeft, GroupTopbarRight } from "./ChatTopbarGroupHeader";
 import { TopbarAttentionTag } from "./TopbarAttentionTag";
 
 export interface ChatGroupContext {
   group: CatGroupView;
   myDeviceId: string;
+  friends?: readonly FriendView[];
   onOpenInvite: () => void;
   onOpenSafetySettings?: () => void;
   onTightenWakePolicy?: (groupId: string) => Promise<void>;
 }
 
-interface ChatTopbarProps {
+export interface ChatTopbarTopicActions {
+  onOpenFilesPanel: (openAttachPicker?: boolean) => void;
+  onAttachRefProject: (projectId: string) => Promise<void>;
+  onAttachRefPath: (dirPath: string) => Promise<void>;
+  onRemoveProject: (projectId: string) => Promise<void>;
+  onDeleteProject?: (project: Project) => Promise<void>;
+  onSetPrimaryProject: (projectId: string) => Promise<void>;
+  onRenameTopic: (title: string) => void;
+  onTogglePin?: () => Promise<void>;
+  onSetLeadAgent: (agentId: string) => Promise<void>;
+  onToggleEndless?: (enabled: boolean) => Promise<void>;
+  onSaveEndlessGoal?: (goal: string) => Promise<void>;
+  rsiBoard?: RsiBoardShortcut | null;
+}
+
+interface ChatTopbarProps extends ChatTopbarTopicActions {
   topic: Topic;
   projects: Project[];
   agents: Agent[];
@@ -58,17 +75,6 @@ interface ChatTopbarProps {
   onToggleScene: () => void;
   finderOpen?: boolean;
   onToggleFinder?: () => void;
-  onOpenFilesPanel: (openAttachPicker?: boolean) => void;
-  onAttachRefProject: (projectId: string) => Promise<void>;
-  onAttachRefPath: (dirPath: string) => Promise<void>;
-  onRemoveProject: (projectId: string) => Promise<void>;
-  onDeleteProject?: (project: Project) => Promise<void>;
-  onSetPrimaryProject: (projectId: string) => Promise<void>;
-  onRenameTopic: (title: string) => void;
-  onTogglePin?: () => Promise<void>;
-  onSetLeadAgent: (agentId: string) => Promise<void>;
-  onToggleEndless?: (enabled: boolean) => Promise<void>;
-  onSaveEndlessGoal?: (goal: string) => Promise<void>;
   onDismissStatus: () => Promise<void>;
   attentionCount?: number;
   onJumpAttention?: () => void;
@@ -84,9 +90,6 @@ interface ChatTopbarProps {
   onQuoteFile: (refText: string) => void;
   onRemoveWorktrees: RemoveWorktrees;
   onJumpStreaming?: () => void;
-  friendTargets?: readonly FriendDirectTarget[];
-  activeDirectTarget?: FriendDirectTarget | null;
-  onToggleFriendTarget?: (target: FriendDirectTarget) => void;
   groupCtx?: ChatGroupContext | null;
   onMentionGroupCat?: (mentionText: string) => void;
 }
@@ -117,8 +120,6 @@ function ChatPinButton({
         setBusy(true);
         try {
           await onTogglePin();
-        } catch {
-          toast.error(L("置顶操作失败，请重试", "Failed to update pin. Retry."));
         } finally {
           setBusy(false);
         }
@@ -435,66 +436,20 @@ function NormalTopbarCrumb({
 }
 
 function NormalTopbarRight({
-  topic,
-  agents,
-  harnesses,
-  workingAgents,
-  endlessRetrying,
-  sceneOpen,
-  openWorkbenchTabCount,
-  onToggleScene,
-  finderOpen = false,
-  onToggleFinder,
-  onTogglePin,
-  onSetLeadAgent,
-  onToggleEndless,
-  onSaveEndlessGoal,
-  onDismissStatus,
-  attentionCount = 0,
-  onJumpAttention,
-  onSelectTopic,
-  worktreeRepos,
-  worktreesLoading,
-  onRefreshWorktrees,
-  onBrowseWorktree,
-  onQuoteFile,
-  onRemoveWorktrees,
-  onJumpStreaming,
-  friendTargets,
-  activeDirectTarget,
-  onToggleFriendTarget,
-  L,
-}: {
-  topic: Topic;
-  agents: Agent[];
-  harnesses: DetectedHarness[];
-  workingAgents: Agent[];
-  endlessRetrying: boolean;
-  sceneOpen: boolean;
-  openWorkbenchTabCount: number;
-  onToggleScene: () => void;
-  finderOpen?: boolean;
-  onToggleFinder?: () => void;
-  onTogglePin?: () => Promise<void>;
-  onSetLeadAgent: (agentId: string) => Promise<void>;
-  onToggleEndless?: (enabled: boolean) => Promise<void>;
-  onSaveEndlessGoal?: (goal: string) => Promise<void>;
-  onDismissStatus: () => Promise<void>;
-  attentionCount?: number;
-  onJumpAttention?: () => void;
-  onSelectTopic?: (topicId: string) => void;
-  worktreeRepos: ProjectWorktrees[];
-  worktreesLoading: boolean;
-  onRefreshWorktrees: () => void | Promise<void>;
-  onBrowseWorktree: (wt: BrowsingWorktree) => void;
-  onQuoteFile: (refText: string) => void;
-  onRemoveWorktrees: RemoveWorktrees;
-  onJumpStreaming?: () => void;
-  friendTargets?: readonly FriendDirectTarget[];
-  activeDirectTarget?: FriendDirectTarget | null;
-  onToggleFriendTarget?: (target: FriendDirectTarget) => void;
-  L: LocalizeFn;
-}) {
+  topic, agents, harnesses, workingAgents, endlessRetrying, rsiBoard, sceneOpen,
+  openWorkbenchTabCount, onToggleScene, finderOpen = false, onToggleFinder, onTogglePin,
+  onSetLeadAgent, onToggleEndless, onSaveEndlessGoal, onDismissStatus, attentionCount = 0,
+  onJumpAttention, onSelectTopic, worktreeRepos, worktreesLoading, onRefreshWorktrees,
+  onBrowseWorktree, onQuoteFile, onRemoveWorktrees, onJumpStreaming, L,
+}: Pick<
+  ChatTopbarProps,
+  | "topic" | "agents" | "harnesses" | "workingAgents" | "endlessRetrying" | "rsiBoard"
+  | "sceneOpen" | "openWorkbenchTabCount" | "onToggleScene" | "finderOpen" | "onToggleFinder"
+  | "onTogglePin" | "onSetLeadAgent" | "onToggleEndless" | "onSaveEndlessGoal"
+  | "onDismissStatus" | "attentionCount" | "onJumpAttention" | "onSelectTopic"
+  | "worktreeRepos" | "worktreesLoading" | "onRefreshWorktrees" | "onBrowseWorktree"
+  | "onQuoteFile" | "onRemoveWorktrees" | "onJumpStreaming"
+> & { L: LocalizeFn }) {
   const statusDismissible = topic.status === "needs_reply" || topic.status === "error";
   const hasGitWorktrees = useMemo(
     () => worktreeRepos.some((r) => r.isGitRepo && r.worktrees.length > 0),
@@ -511,14 +466,6 @@ function NormalTopbarRight({
 
   return (
     <>
-      {friendTargets && friendTargets.length > 0 && (
-        <TopbarFriendDirectGroup
-          friendTargets={friendTargets}
-          activeDirectTarget={activeDirectTarget}
-          onToggleFriendTarget={onToggleFriendTarget}
-          L={L}
-        />
-      )}
       <LeadRoster
         topicId={topic.id}
         agents={agents}
@@ -530,6 +477,7 @@ function NormalTopbarRight({
         endlessRetrying={endlessRetrying}
         endlessGoal={topic.endlessGoal ?? ""}
         endlessGoalSource={topic.endlessGoalSource ?? ""}
+        rsiBoard={rsiBoard}
         placement="topbar"
         onSelect={onSetLeadAgent}
         onToggleEndless={onToggleEndless}
@@ -584,9 +532,32 @@ function NormalTopbarRight({
 }
 
 function FinderToggleButton({ open, onToggle, L }: { open: boolean; onToggle: () => void; L: LocalizeFn }) {
+  const shortcut = formatFindShortcutLabel();
   return (
-    <button type="button" className={`icon-btn${open ? " is-active" : ""}`} title={L("查找本话题消息", "Find messages in topic")} aria-label={L("查找本话题消息", "Find messages in topic")} aria-pressed={open} onClick={onToggle}>
+    <button type="button" className={`icon-btn${open ? " is-active" : ""}`} title={L(`查找本话题消息（${shortcut}）`, `Find messages in topic (${shortcut})`)} aria-label={L("查找本话题消息", "Find messages in topic")} aria-pressed={open} onClick={onToggle}>
       <Search size={14} strokeWidth={1.8} />
+    </button>
+  );
+}
+
+function RemoteHostCrumb() {
+  const { L } = useI18n();
+  const snap = useSyncExternalStore(
+    (cb) => relayClient.subscribe(cb),
+    () => relayClient.getSnapshot(),
+  );
+  if (snap.relayShell || !snap.activeHostId) return null;
+  const host = snap.hosts.find((h) => h.deviceId === snap.activeHostId);
+  const name = host?.deviceName || snap.activeHostId;
+  return (
+    <button
+      type="button"
+      className="crumb-remote-host"
+      title={L(`正在操控远端设备 ${name} · 点击返回本机`, `Viewing remote host ${name} · Click to return to this computer`)}
+      onClick={() => relayClient.setActiveHost("")}
+    >
+      <Monitor size={11.5} strokeWidth={1.9} aria-hidden="true" />
+      <span>{name}</span>
     </button>
   );
 }
@@ -620,6 +591,7 @@ export function ChatTopbar({
   onSetLeadAgent,
   onToggleEndless,
   onSaveEndlessGoal,
+  rsiBoard,
   onDismissStatus,
   attentionCount,
   onJumpAttention,
@@ -635,9 +607,6 @@ export function ChatTopbar({
   onQuoteFile,
   onRemoveWorktrees,
   onJumpStreaming,
-  friendTargets,
-  activeDirectTarget,
-  onToggleFriendTarget,
   groupCtx,
   onMentionGroupCat,
 }: ChatTopbarProps) {
@@ -652,6 +621,7 @@ export function ChatTopbar({
       style={chatRightInset > 0 ? { paddingRight: `${18 + chatRightInset}px` } : undefined}
     >
       <div className="chat-topbar-left">
+        <RemoteHostCrumb />
         {isCompanionTopic ? (
           <CompanionTopbarLeft
             topicId={topic.id}
@@ -666,6 +636,8 @@ export function ChatTopbar({
         ) : groupCtx ? (
           <GroupTopbarLeft
             group={groupCtx.group}
+            myDeviceId={groupCtx.myDeviceId}
+            friends={groupCtx.friends}
             pinned={Boolean(topic.pinned)}
             onRenameGroup={onRenameTopic}
             onTogglePin={onTogglePin}
@@ -733,6 +705,7 @@ export function ChatTopbar({
             harnesses={harnesses}
             workingAgents={workingAgents}
             endlessRetrying={endlessRetrying}
+            rsiBoard={rsiBoard}
             sceneOpen={sceneOpen}
             openWorkbenchTabCount={openWorkbenchTabCount}
             onToggleScene={onToggleScene}
@@ -753,9 +726,6 @@ export function ChatTopbar({
             onQuoteFile={onQuoteFile}
             onRemoveWorktrees={onRemoveWorktrees}
             onJumpStreaming={onJumpStreaming}
-            friendTargets={friendTargets}
-            activeDirectTarget={activeDirectTarget}
-            onToggleFriendTarget={onToggleFriendTarget}
             L={L}
           />
         )}

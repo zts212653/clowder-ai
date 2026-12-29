@@ -527,7 +527,12 @@ func TestTurnRecordSkipsFriendGroupDMTopics(t *testing.T) {
 	eng.Wait()
 	expectNoRecord(t, records, "companion daily topic")
 	// 4. Friend/group topics reject even a mislabeled local-user message at the gate.
-	for _, key := range []string{store.FriendTopicExternalKey("peer_dev_A"), store.GroupTopicExternalKey("grp-1"), store.CompanionTopicExternalKey} {
+	for _, key := range []string{
+		store.FriendTopicExternalKey("peer_dev_A"),
+		store.FriendThreadTopicExternalKey("peer_dev_A", "ft_1"),
+		store.GroupTopicExternalKey("grp-1"),
+		store.CompanionTopicExternalKey,
+	} {
 		if isLocalPublicUserMessage(store.Topic{ExternalKey: key}, store.Message{ID: "x", SenderType: store.SenderUser, Content: "c", Status: store.StatusComplete}) {
 			t.Fatalf("topic %q must reject local user ingest", key)
 		}
@@ -550,8 +555,8 @@ func TestSystemPromptIncludesBuiltinMemoryCommands(t *testing.T) {
 	self := store.Agent{ID: "agent-1", Name: "cat", Adapter: "mock"}
 	topic := store.Topic{ID: "topic-1", Title: "记忆提示词"}
 	for _, goos := range []string{"windows", "linux"} {
-		prompt := buildSystemPromptForOS(self, topic, []store.Agent{self}, true, nil, "", TopicLineageContext{}, goos)
-		english := buildSystemPromptForOSEn(self, topic, []store.Agent{self}, true, nil, "", TopicLineageContext{}, goos)
+		prompt := buildSystemPromptForOS(self, topic, []store.Agent{self}, true, TopicLineageContext{}, goos)
+		english := buildSystemPromptForOSEn(self, topic, []store.Agent{self}, true, TopicLineageContext{}, goos)
 		cmd := `"$CLOWDER_BIN"`
 		if goos == "windows" {
 			cmd = `& "$env:CLOWDER_BIN"`

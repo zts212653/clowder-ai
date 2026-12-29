@@ -1,11 +1,14 @@
 import {
   AlertTriangle,
+  Mail,
+  MailOpen,
   MessageSquare,
-  MoreHorizontal,
   Pin,
+  PinOff,
   Plus,
   SlidersHorizontal,
   Users,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef } from "react";
 import {
@@ -14,8 +17,10 @@ import {
   type FriendView,
 } from "../../lib/api";
 import { effectiveReplyPolicy } from "../../lib/friendPrivacy";
+import { useI18n } from "../../lib/i18n";
 import {
   filterMobileFriends,
+  formatSocialConversationSubtitle,
   formatWeChatTime,
   type MobileSocialConversationItem,
 } from "../../lib/mobileFriends";
@@ -23,6 +28,7 @@ import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { formatFriendStatusLabel } from "../FriendsView";
+import { MobileBottomSheet } from "./MobileBottomSheet";
 
 function GroupAvatarPair({ group }: { group: CatGroupView }) {
   const cats = group.members.flatMap((m) => m.cats).slice(0, 2);
@@ -50,29 +56,6 @@ function GroupAvatarPair({ group }: { group: CatGroupView }) {
       </span>
     </span>
   );
-}
-
-function renderConversationSubtitle(
-  item: MobileSocialConversationItem,
-  L: (zh: string, en: string) => string,
-): string {
-  const note = (item.topic?.needsReplyNote || item.topic?.statusNote || "").trim();
-  if (item.kind === "group" && item.group) {
-    const base = L(`${item.group.members.length} 人`, `${item.group.members.length} members`);
-    if (note) return `${base} · ${note}`;
-    const catNames = item.group.members
-      .flatMap((m) => m.cats.map((c) => c.name))
-      .slice(0, 3)
-      .join("、");
-    return catNames ? `${base} · ${catNames}` : base;
-  }
-  if (note) return note;
-  if (item.friend) {
-    const status = item.friend.status === "offline" ? L("离线", "Offline") : L("在线", "Online");
-    const cats = item.friend.cats.map((c) => c.name).slice(0, 2).join("、");
-    return cats ? `${status} · ${L("开放", "Open")} ${cats}` : status;
-  }
-  return L("1 对 1 好友对话", "Direct friend chat");
 }
 
 function renderConversationBadge(item: MobileSocialConversationItem) {
@@ -134,11 +117,11 @@ export function MobileChatsStream({
     <div className="m-bs-group">
       {items.map((item, idx) => {
         const timeLabel = formatWeChatTime(item.activityAt, resolvedLocale);
-        const subText = renderConversationSubtitle(item, L);
+        const subText = formatSocialConversationSubtitle(item, L);
         return (
           <div key={item.key}>
             {idx > 0 && <div className="m-bs-div" />}
-            <div className={`m-fr-row-wrap${item.pinned ? " is-pinned" : ""}`}>
+            <div className={`m-fr-row-wrap is-stream${item.pinned ? " is-pinned" : ""}`}>
               <button
                 type="button"
                 className="m-fr-row-main-btn"
@@ -165,12 +148,12 @@ export function MobileChatsStream({
                 onTouchMove={clearLongPress}
                 onTouchCancel={clearLongPress}
               >
-                {item.kind === "group" && item.group ? (
+                {item.kind === "group" && item.group && !item.isDirect ? (
                   <GroupAvatarPair group={item.group} />
                 ) : (
                   <HumanAvatar
-                    name={item.displayName}
-                    avatar={item.friend?.avatar}
+                    name={item.name}
+                    avatar={item.friend?.avatar || item.peerAvatar}
                     size={38}
                     fallbackInitial="?"
                     badge={
@@ -183,8 +166,8 @@ export function MobileChatsStream({
                 <span className="m-bs-row-main">
                   <span className="m-bs-row-title-line">
                     {item.pinned && <Pin size={11.5} className="m-fr-pin-ico" aria-label={L("已置顶", "Pinned")} />}
-                    <span className="m-bs-row-title">{item.displayName}</span>
-                    {item.kind === "group" && <span className="m-fr-tag">{L("群", "Group")}</span>}
+                    <span className="m-bs-row-title">{item.name}</span>
+                    {item.kind === "group" && !item.isDirect && <span className="m-fr-tag">{L("群", "Group")}</span>}
                     {item.isWorking && (
                       <span className="m-fr-tag is-working">
                         <WorkingIndicator size={10} />
@@ -197,14 +180,6 @@ export function MobileChatsStream({
                   {timeLabel && <span className="m-fr-time">{timeLabel}</span>}
                   {renderConversationBadge(item)}
                 </span>
-              </button>
-              <button
-                type="button"
-                className="m-fr-tail-btn"
-                aria-label={L(`更多操作：${item.displayName}`, `Actions for ${item.displayName}`)}
-                onClick={() => onOpenActions(item)}
-              >
-                <MoreHorizontal size={16} />
               </button>
             </div>
           </div>
@@ -417,5 +392,95 @@ export function MobileFriendsDirectory({
         </div>
       )}
     </>
+  );
+}
+
+export function MobileConversationActionSheet({
+  item,
+  busy,
+  onClose,
+  onTogglePin,
+  onToggleRead,
+  onOpenSettings,
+}: {
+  item: MobileSocialConversationItem | null;
+  busy: boolean;
+  onClose: () => void;
+  onTogglePin: (item: MobileSocialConversationItem) => void;
+  onToggleRead: (item: MobileSocialConversationItem) => void;
+  onOpenSettings: (item: MobileSocialConversationItem) => void;
+}) {
+  const { L } = useI18n();
+  const canPinOrRead = Boolean(item?.topicId);
+  const hasSettings = Boolean(item?.group || item?.friend);
+  return (
+    <MobileBottomSheet
+      open={Boolean(item)}
+      onClose={onClose}
+      expandable={false}
+      ariaLabel={L("会话操作", "Conversation actions")}
+      header={
+        <>
+          <h3>{item?.name ?? ""}</h3>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label={L("关闭", "Close")}>
+            <X size={16} />
+          </button>
+        </>
+      }
+    >
+      {item && (
+        <div className="m-bs-group">
+          {canPinOrRead && (
+            <>
+              <button type="button" className="m-bs-row" disabled={busy} onClick={() => onTogglePin(item)}>
+                <span className="m-bs-row-ico">
+                  {item.pinned ? <PinOff size={15} /> : <Pin size={15} />}
+                </span>
+                <span className="m-bs-row-main">
+                  <span className="m-bs-row-title">
+                    {item.pinned ? L("取消置顶", "Unpin conversation") : L("置顶对话", "Pin to top")}
+                  </span>
+                  <span className="m-bs-row-sub">
+                    {item.pinned
+                      ? L("恢复按最近消息活跃度自动排序", "Return to sorting by recent activity")
+                      : L("固定在猫友会话列表最上方", "Keep anchored at the top of Friends chats")}
+                  </span>
+                </span>
+              </button>
+              <div className="m-bs-div" />
+              <button type="button" className="m-bs-row" disabled={busy} onClick={() => onToggleRead(item)}>
+                <span className="m-bs-row-ico">
+                  {item.unread > 0 ? <MailOpen size={15} /> : <Mail size={15} />}
+                </span>
+                <span className="m-bs-row-main">
+                  <span className="m-bs-row-title">
+                    {item.unread > 0 ? L("标为已读", "Mark as read") : L("标为未读", "Mark as unread")}
+                  </span>
+                </span>
+              </button>
+            </>
+          )}
+          {hasSettings && (
+            <>
+              {canPinOrRead && <div className="m-bs-div" />}
+              <button type="button" className="m-bs-row" disabled={busy} onClick={() => onOpenSettings(item)}>
+                <span className="m-bs-row-ico">
+                  <SlidersHorizontal size={15} />
+                </span>
+                <span className="m-bs-row-main">
+                  <span className="m-bs-row-title">
+                    {item.kind === "group" && !item.isDirect
+                      ? L("猫猫群成员与设置", "Group members & settings")
+                      : item.kind === "group"
+                        ? L("对话信息与猫", "Chat info & cats")
+                        : L("好友权限与开放猫", "Friend permissions & cats")}
+                  </span>
+                </span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </MobileBottomSheet>
   );
 }

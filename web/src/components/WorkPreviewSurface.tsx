@@ -1,5 +1,5 @@
 import { ChevronLeft, FileText, Music } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   workHTMLPreviewUrl,
@@ -10,6 +10,7 @@ import {
   type WorkVersion,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { interceptRemoteDownloadClick } from "../lib/desktopDownload";
 import { openExternalLink } from "../lib/openRouter";
 import { isOfficeDocument } from "../lib/workFileKind";
 import { resolveWorkOpenExternalUrl } from "../lib/workPreviewFit";
@@ -31,6 +32,7 @@ import { WorkGallery } from "./works/WorkGallery";
 import { WorkPreviewHeader } from "./works/WorkPreviewHeader";
 import { workQuote } from "../lib/works";
 import { SelectionQuotePopover } from "../ui/SelectionQuotePopover";
+import { ViewerFindBar, ViewerFindButton, useViewerFind } from "../ui/ViewerFindBar";
 import type { WorkShareContextProps } from "./works/WorkSharePopover";
 
 export {
@@ -157,7 +159,14 @@ function WorkPreviewUnsupportedDoc({
           {L("打开预览插件设置", "Preview plugin settings")}
         </button>
       )}
-      <a className="work-act-btn" href={downloadUrl} download={activeVer.fileName}>
+      <a
+        className="work-act-btn"
+        href={downloadUrl}
+        download={activeVer.fileName}
+        onClick={(e) => {
+          interceptRemoteDownloadClick(e, downloadUrl, activeVer.fileName);
+        }}
+      >
         {L("下载文件", "Download")}
       </a>
     </div>
@@ -469,11 +478,16 @@ interface WorkPreviewSurfaceFrameProps {
 function WorkPreviewSurfaceFrame(p: WorkPreviewSurfaceFrameProps) {
   const { L } = useI18n();
   const { work, activeVer, versions, rawUrl, htmlMode, imageZoomOpen, allowWindowFullscreen, data, fit, meta } = p;
-  const canSelectionQuote = Boolean(
-    p.onQuoteSelection &&
-      ((data.docKind === "markdown" || data.docKind === "text") && !data.textLoading ||
-        (meta.activeKind === "html" && htmlMode === "source" && !data.textLoading)),
-  );
+  const surfaceRef = useRef<HTMLElement>(null);
+  const isGallery = (activeVer.items?.length ?? 0) > 1;
+  const isDirectTextSurface =
+    !isGallery &&
+    !data.textLoading &&
+    (data.docKind === "markdown" ||
+      data.docKind === "text" ||
+      (meta.activeKind === "html" && htmlMode === "source"));
+  const canSelectionQuote = Boolean(p.onQuoteSelection && isDirectTextSurface);
+  const find = useViewerFind(isDirectTextSurface, surfaceRef, fit.stageRef);
   const workQuoteToken = useMemo(() => workQuote(work, activeVer.version), [work, activeVer.version]);
   const resolveWorkQuoteSource = useCallback(
     () => ({ kind: "work" as const, workToken: workQuoteToken }),
@@ -481,6 +495,7 @@ function WorkPreviewSurfaceFrame(p: WorkPreviewSurfaceFrameProps) {
   );
   return (
     <section
+      ref={surfaceRef}
       className={meta.surfaceClassName}
       style={fit.windowExpanded ? { top: fit.desktopTopInset } : undefined}
       role={fit.windowExpanded ? "dialog" : undefined}
@@ -510,6 +525,7 @@ function WorkPreviewSurfaceFrame(p: WorkPreviewSurfaceFrameProps) {
         fitMenuOpen={fit.fitMenuOpen}
         fitButtonLabel={meta.fitButtonLabel}
         onToggleFitMenu={() => fit.setFitMenuOpen((v) => !v)}
+        findButton={<ViewerFindButton find={find} label={L("查找作品内容", "Find in work")} className="icon-btn" iconSize={14} />}
         onBack={p.onBack}
         onJumpToTopic={p.onJumpToTopic}
         onQuoteWork={p.onQuoteWork}
@@ -525,6 +541,7 @@ function WorkPreviewSurfaceFrame(p: WorkPreviewSurfaceFrameProps) {
         authorName={meta.authorName}
         shareContext={p.shareContext}
       />
+      {find.open && <ViewerFindBar find={find} />}
       <div className="work-detail-stage-wrap">
         <div ref={fit.stageRef} className={`work-detail-stage${meta.isHtmlPreview && fit.htmlFit.scaled ? " is-fit-canvas" : ""}`}>
           <WorkPreviewStageContent

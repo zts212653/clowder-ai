@@ -4,6 +4,7 @@ import {
   hasInteractiveMenuCue,
   loginAutoOpenKey,
   shouldAutoExpandLoginOutput,
+  terminalLoginCommandForAdapter,
 } from "../src/lib/loginFlowView.ts";
 
 test("hasInteractiveMenuCue detects real Devin TUI login menu output", () => {
@@ -45,4 +46,15 @@ test("loginAutoOpenKey deduplicates active OAuth URLs and skips native-launched 
   assert.equal(loginAutoOpenKey({ flowId: "login-1", status: "waiting", authUrl: url, browserLaunched: true }, ""), null);
   assert.equal(loginAutoOpenKey({ flowId: "login-1", status: "succeeded", authUrl: url, browserLaunched: false }, ""), null);
   assert.equal(loginAutoOpenKey({ flowId: "login-1", status: "waiting", authUrl: "   ", browserLaunched: false }, ""), null);
+});
+
+test("terminalLoginCommandForAdapter prefers declared method command over adapter fallback", () => {
+  const methods = [
+    { id: "oauth", label: "Browser", command: "codearts auth login" },
+    { id: "device", label: "Device", command: "codearts auth login --device" },
+  ];
+  assert.equal(terminalLoginCommandForAdapter("codearts", "codearts", methods, "device"), "codearts auth login --device");
+  assert.equal(terminalLoginCommandForAdapter("codearts", "codearts", methods), "codearts auth login");
+  assert.equal(terminalLoginCommandForAdapter("customcli", "mybin"), "mybin login");
+  assert.equal(terminalLoginCommandForAdapter("devin"), "devin auth login");
 });

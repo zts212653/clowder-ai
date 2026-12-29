@@ -1,9 +1,9 @@
 import type { Agent, Locale, ProviderFocus } from "../../lib/api";
 import { tr } from "../../lib/i18n";
-import { fmtDuration, formatLedgerTimingDetail } from "../../lib/usageTrend";
+import { fmtDateRange, fmtDuration, formatLedgerTimingDetail } from "../../lib/usageTrend";
 import { VIEW_CACHE_KEYS } from "../../lib/viewCache";
 
-export { fmtDuration, formatLedgerTimingDetail };
+export { fmtDateRange, fmtDuration, formatLedgerTimingDetail };
 
 export type UsageTab = "overview" | "requests" | "topics";
 export type PeriodPreset = "today" | "24h" | "7d" | "30d" | "all" | "custom";

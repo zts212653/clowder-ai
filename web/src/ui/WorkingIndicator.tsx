@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
 import { isWindowsDesktopChrome } from "../lib/desktopBridge";
-import { dotsPainter, progressPainter, subscribeWorkingTicker } from "../lib/workingTicker";
+import { dotsPainter, pawPainter, progressPainter, subscribeWorkingTicker } from "../lib/workingTicker";
 
 export interface WorkingIndicatorProps {
   /** Pixel diameter of the indicator (default 13, aligned with 13.5px sidebar titles). */
@@ -22,10 +22,18 @@ export function WorkingIndicator({
   title,
   "aria-label": ariaLabel,
 }: WorkingIndicatorProps) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (el && isWindowsDesktopChrome()) {
+      return subscribeWorkingTicker(el, pawPainter(el.children));
+    }
+  }, []);
   const cls = ["working-ring", tone === "inherit" && "is-inherit", className].filter(Boolean).join(" ");
   const isAnnounced = Boolean(ariaLabel);
   return (
     <span
+      ref={ref}
       className={cls}
       style={{ width: size, height: size, ...style }}
       title={title}

@@ -4,8 +4,6 @@ import type { CatGroupView, FriendView, Work } from "../src/lib/api.ts";
 import { workVersionRawUrl } from "../src/lib/api/works.ts";
 import {
   getVideoSaveWorkLimitKind,
-  LAN_MAX_VIDEO_DOWNLOAD_BYTES,
-  MAX_WORK_VIDEO_BYTES,
   REMOTE_TUNNEL_MAX_VIDEO_BYTES,
 } from "../src/lib/fileRef.ts";
 import { canSaveSource } from "../src/lib/saveWork.ts";
@@ -24,6 +22,7 @@ import {
   resolveWorkOpenExternalUrl,
 } from "../src/lib/workPreviewFit.ts";
 import { resolveWorkLiveSyncState } from "../src/lib/workPreviewSync.ts";
+import { makeWorkCenterTab } from "../src/lib/workbenchTabs.ts";
 import { buildWorkShareTargets } from "../src/lib/workShare.ts";
 
 const OFFICE = "application/vnd.openxmlformats-officedocument.";
@@ -151,11 +150,11 @@ test("canSaveSource excludes remote/re-save URLs and video save limits enforce L
     assert.equal(canSaveSource(src, origin), false, src);
   }
 
-  assert.equal(getVideoSaveWorkLimitKind("video", LAN_MAX_VIDEO_DOWNLOAD_BYTES, false, false), null);
-  assert.equal(getVideoSaveWorkLimitKind("video", LAN_MAX_VIDEO_DOWNLOAD_BYTES + 1, false, false), "lan_oversized");
-  assert.equal(getVideoSaveWorkLimitKind("video", MAX_WORK_VIDEO_BYTES + 1, false, true), "work_oversized");
+  assert.equal(getVideoSaveWorkLimitKind("video", 2 * 1024 * 1024 * 1024, false, false), null);
+  assert.equal(getVideoSaveWorkLimitKind("video", 2 * 1024 * 1024 * 1024, false, true), null);
+  assert.equal(getVideoSaveWorkLimitKind("video", REMOTE_TUNNEL_MAX_VIDEO_BYTES, true, false), null);
   assert.equal(getVideoSaveWorkLimitKind("video", REMOTE_TUNNEL_MAX_VIDEO_BYTES + 1, true, false), "remote_oversized");
-  assert.equal(getVideoSaveWorkLimitKind("image", MAX_WORK_VIDEO_BYTES + 1, false, false), null);
+  assert.equal(getVideoSaveWorkLimitKind("image", 2 * 1024 * 1024 * 1024, true, false), null);
 });
 
 test("work live sync preserves dirty title draft, offline share respects hub, and gallery download keeps selector", () => {
@@ -181,9 +180,15 @@ test("work live sync preserves dirty title draft, offline share respects hub, an
     nextWork,
     curSelectedVersion: 1,
     curTitleDraft: "用户正在编辑的标题",
+    initialVersion: makeWorkCenterTab(prevWork).version,
   });
   assert.equal(live.nextTitleDraft, "用户正在编辑的标题");
   assert.equal(live.nextSelectedVersion, 2);
+  const pinnedTab = resolveWorkLiveSyncState({
+    isScopeChange: false, prevWork, nextWork, curSelectedVersion: 1,
+    curTitleDraft: prevWork.title, initialVersion: makeWorkCenterTab(prevWork, 1).version,
+  });
+  assert.equal(pinnedTab.nextSelectedVersion, 1);
 
   const hist = resolveWorkLiveSyncState({
     isScopeChange: false,
@@ -204,11 +209,12 @@ test("work live sync preserves dirty title draft, offline share respects hub, an
       id: "grp_direct",
       topicId: "tp_1",
       hubUrl: "",
-      name: "直连",
+      name: "好友对话",
       epoch: 1,
       lastSyncedSeq: 0,
       myCatIds: [],
-      wakePolicy: "all",
+      wakePolicy: "friends",
+      isDirect: true,
       members: [
         { groupId: "grp_direct", deviceId: "dev_me", displayName: "Me", cats: [], online: true, joinedAt: "" },
         { groupId: "grp_direct", deviceId: "dev_b", displayName: "泽丰", cats: [], online: true, joinedAt: "" },
@@ -216,11 +222,33 @@ test("work live sync preserves dirty title draft, offline share respects hub, an
       createdAt: "",
       updatedAt: "",
     },
+    {
+      id: "grp_named_two",
+      topicId: "tp_2",
+      hubUrl: "",
+      name: "项目合作群",
+      epoch: 1,
+      lastSyncedSeq: 0,
+      myCatIds: [],
+      wakePolicy: "confirm",
+      isDirect: false,
+      members: [
+        { groupId: "grp_named_two", deviceId: "dev_me", displayName: "Me", cats: [], online: true, joinedAt: "" },
+        { groupId: "grp_named_two", deviceId: "dev_b", displayName: "泽丰", cats: [], online: true, joinedAt: "" },
+      ],
+      createdAt: "",
+      updatedAt: "",
+    },
   ];
   const lanOnly = buildWorkShareTargets(friends, groups, "dev_me", false);
+  assert.equal(lanOnly.friends[0].offlineTolerant, false);
   assert.equal(lanOnly.friends[1].offlineTolerant, false);
   assert.equal(lanOnly.friends[1].subtitle, "offline");
-  assert.equal(buildWorkShareTargets(friends, groups, "dev_me", true).friends[1].offlineTolerant, true);
+  assert.equal(lanOnly.groups.length, 2);
+  assert.equal(lanOnly.groups[0].id, "grp_direct");
+  const withDirectGroups = buildWorkShareTargets(friends, groups, "dev_me", true);
+  assert.equal(withDirectGroups.friends[1].offlineTolerant, true);
+  assert.deepEqual(withDirectGroups.groups.map((g) => g.id), ["grp_named_two"]);
 
   // Gallery raw/download URL preserves item/archive selector alongside download=1.
   assert.equal(workVersionRawUrl("wk/1", 2, true, { item: 3 }), "/api/v1/works/wk%2F1/versions/2/raw?download=1&item=3");

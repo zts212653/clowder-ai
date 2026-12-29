@@ -223,7 +223,14 @@ func TestRecoverPlannedRestartTurnsSkipsAndResumes(t *testing.T) {
 	// 4. Topic with newer reply after interrupted message -> must skip.
 	tpNewer := mustTopicTitle(t, st, "已有新消息话题")
 	msgOld := mkInterrupted(tpNewer.ID, "claude")
-	_, _ = st.CreateMessage(ctx, store.Message{TopicID: tpNewer.ID, SenderType: store.SenderUser, Content: "用户已经手动发了新指令", Status: store.StatusComplete})
+	if _, err := st.CreateMessage(ctx, store.Message{TopicID: tpEligible.ID, SenderType: store.SenderSystem, Content: "子话题回传", Status: store.StatusComplete}); err != nil {
+		t.Fatal(err)
+	}
+	tpDone := mustTopicTitle(t, st, "快照后完成")
+	done, err := st.CreateMessage(ctx, store.Message{TopicID: tpDone.ID, SenderType: store.SenderAgent, AgentID: "claude", Status: store.StatusComplete})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// 5. Topic with pending persisted queue entry for claude -> must skip.
 	tpQueued := mustTopicTitle(t, st, "已有排队话题")
@@ -248,9 +255,17 @@ func TestRecoverPlannedRestartTurnsSkipsAndResumes(t *testing.T) {
 			{TopicID: tpArchived.ID, AgentID: "claude", InterruptedMessageID: msgArch.ID},
 			{TopicID: tpEndless.ID, AgentID: "claude", InterruptedMessageID: msgEnd.ID},
 			{TopicID: tpNewer.ID, AgentID: "claude", InterruptedMessageID: msgOld.ID},
+			{TopicID: tpDone.ID, AgentID: "claude", InterruptedMessageID: done.ID},
 			{TopicID: tpQueued.ID, AgentID: "claude", InterruptedMessageID: msgQ.ID},
 			{TopicID: tpUnavail.ID, AgentID: "offline-bot", InterruptedMessageID: msgUnavail.ID},
 		},
+	}
+
+	if _, err := st.UpdateTopicStatus(ctx, tpNewer.ID, store.TopicWorking, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateMessage(ctx, store.Message{TopicID: tpNewer.ID, SenderType: store.SenderUser, Content: "用户已经手动发了新指令", Status: store.StatusComplete}); err != nil {
+		t.Fatal(err)
 	}
 
 	raw, err := json.Marshal(manifest)
@@ -266,6 +281,9 @@ func TestRecoverPlannedRestartTurnsSkipsAndResumes(t *testing.T) {
 	}
 	eng.RecoverPlannedRestartTurns(ctx, legacy, []string{tpEndless.ID})
 	eng.Wait()
+	if tp, err := st.GetTopic(ctx, tpNewer.ID); err != nil || tp.Status != store.TopicIdle {
+		t.Fatalf("superseded topic: %v %v", tp.Status, err)
+	}
 
 	mu.Lock()
 	calls := append([]runtime.RunRequest(nil), resumedCalls...)
@@ -329,7 +347,7 @@ func TestPlannedRestartPreservesThenReturnChain(t *testing.T) {
 	trigMsg, _ := st.CreateMessage(ctx, store.Message{
 		TopicID: tp.ID, SenderType: store.SenderAgent, AgentID: "claude", Content: "请 codex 完成修改", Status: store.StatusComplete,
 	})
-	if err := eng1.dispatchTargetsWithOptions(tp.ID, []string{"codex"}, ModeExecute, trigMsg, false, "完成修改", "", "", 1, "claude", nil); err != nil {
+	if err := eng1.dispatch(dispatchRequest{topicID: tp.ID, targets: []string{"codex"}, mode: ModeExecute, trigger: trigMsg, handoffGoal: "完成修改", hopDepth: 1, thenNotify: "claude"}); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
 	waitSignal(t, codexRunning, "timed out waiting for codex to start")
@@ -411,7 +429,7 @@ func TestPlannedRestartParallel(t *testing.T) {
 			if scenario == "human" {
 				then = "human"
 			}
-			if err := old.dispatchTargets(tp.ID, targets, ModeIdeate, trigger, false, "review", "", 2, then); err != nil {
+			if err := old.dispatch(dispatchRequest{topicID: tp.ID, targets: targets, mode: ModeIdeate, trigger: trigger, handoffGoal: "review", hopDepth: 2, thenNotify: then}); err != nil {
 				t.Fatal(err)
 			}
 			for range targets {
@@ -439,7 +457,13 @@ func TestPlannedRestartParallel(t *testing.T) {
 					}
 					return true
 				}, "progress persisted before approval")
-				card, err := old.CreateApproval(ctx, CreateApprovalInput{TopicID: tp.ID, FromAgentID: "codex", Title: "review?"})
+				in := CreateApprovalInput{TopicID: tp.ID, FromAgentID: "codex", Title: "review?"}
+				if scenario == "resolved" {
+					old.RegisterApprovalHandler(stubApprovalActionHandler{actionType: "test.review", wakePolicy: store.ApprovalWakeAlways})
+					in.Kind = store.ApprovalKindAction
+					in.ActionType = "test.review"
+				}
+				card, err := old.CreateApproval(ctx, in)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -447,7 +471,7 @@ func TestPlannedRestartParallel(t *testing.T) {
 					finishCodex()
 				}
 				if scenario == "resolved" {
-					if _, err := old.ResolveApproval(ctx, ResolveApprovalInput{ApprovalID: card.ID, Decision: "choose", Option: card.Options[0].ID}); err != nil {
+					if _, err := old.ResolveApproval(ctx, ResolveApprovalInput{ApprovalID: card.ID, Decision: "approve"}); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -612,9 +636,14 @@ func TestPlannedRestartParallel(t *testing.T) {
 					t.Fatalf("queue=%+v err=%v", qs, err)
 				}
 			}
-			if scenario == "ping" {
+			if scenario == "ping" || scenario == "approval" || scenario == "approvalFinished" {
 				if cur := mustGetTopic(t, st, tp.ID); cur.Status != store.TopicNeedsReply || cur.NeedsReplyNote == "" {
-					t.Errorf("ping lost: status=%s", cur.Status)
+					t.Errorf("%s lost needs_reply: status=%s", scenario, cur.Status)
+				}
+				if scenario != "ping" {
+					if pending, err := st.ListApprovals(ctx, store.ApprovalFilter{TopicID: tp.ID, Status: "pending"}); err != nil || len(pending) != 1 || pending[0].CardMessageID == "" {
+						t.Errorf("%s expected 1 published pending card, got %+v err=%v", scenario, pending, err)
+					}
 				}
 			}
 			if scenario == "missing" || scenario == "invalid" {
@@ -674,49 +703,77 @@ func TestPlannedRestartTTLExpiryResetsActiveAndCancelReason(t *testing.T) {
 
 func TestPlannedRestartCancelActiveReversibleByClearAndTTLButHardShutdownIrreversible(t *testing.T) {
 	t.Parallel()
+	ctx := context.Background()
+	started := make(chan struct{}, 1)
 	var calls atomic.Int32
-	eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-		calls.Add(1)
+	eng, st := setupTestEngine(t, func(ctx context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+		if calls.Add(1)%2 == 1 {
+			started <- struct{}{}
+			<-ctx.Done()
+			return
+		}
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "恢复后正常完成"})
 	})
-
-	ctx := context.Background()
 	tp := mustTopicTitle(t, st, "取消活跃回合后可恢复")
-
-	if _, err := eng.PreparePlannedRestart(ctx, "cli restart"); err != nil {
-		t.Fatalf("PreparePlannedRestart: %v", err)
+	for i, expire := range []bool{false, true} {
+		mustPost(t, eng, tp.ID, "@claude 开始")
+		waitSignal(t, started, "waiting for active turn")
+		if expire {
+			eng.SetPlannedRestartTTL(100 * time.Millisecond)
+		}
+		manifest, err := eng.PreparePlannedRestart(ctx, "restart")
+		if err != nil {
+			t.Fatal(err)
+		}
+		eng.CancelAllForPlannedRestart("restart")
+		eng.Wait()
+		if !eng.isShuttingDownOrPlannedRestart() {
+			t.Fatal("expected planned restart shutdown active")
+		}
+		if expire {
+			time.Sleep(time.Until(manifest.ExpiresAt) + time.Millisecond)
+		} else if err := eng.ClearPlannedRestart(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if eng.isShuttingDownOrPlannedRestart() {
+			t.Fatal("restart still active")
+		}
+		if got := mustGetTopic(t, st, tp.ID); got.Status != store.TopicIdle {
+			t.Fatalf("expire %v: %s", expire, got.Status)
+		}
+		mustPostWait(t, eng, tp.ID, "@claude 继续")
+		if calls.Load() != int32(2*(i+1)) {
+			t.Fatal("expected a new turn after restart was abandoned")
+		}
 	}
-	eng.CancelAllForPlannedRestart("cli restart")
-	if !eng.isShuttingDownOrPlannedRestart() {
-		t.Fatal("expected planned restart shutdown active")
-	}
-	if err := eng.ClearPlannedRestart(ctx); err != nil {
-		t.Fatalf("ClearPlannedRestart: %v", err)
-	}
-	if eng.isShuttingDownOrPlannedRestart() {
-		t.Fatal("expected planned restart shutdown cleared")
-	}
-	mustPostWait(t, eng, tp.ID, "@claude 显式清理后继续")
-	if calls.Load() != 1 {
-		t.Fatalf("expected 1 turn executed after ClearPlannedRestart, got %d", calls.Load())
-	}
-
-	eng.SetPlannedRestartTTL(30 * time.Millisecond)
-	if _, err := eng.PreparePlannedRestart(ctx, "cli restart abandoned"); err != nil {
-		t.Fatalf("PreparePlannedRestart 2: %v", err)
-	}
-	eng.CancelAllForPlannedRestart("cli restart abandoned")
-	time.Sleep(50 * time.Millisecond)
-	mustPostWait(t, eng, tp.ID, "@claude TTL 过期后继续")
-	if calls.Load() != 2 {
-		t.Fatalf("expected 2 turns executed after TTL recovery, got %d", calls.Load())
-	}
-
 	eng.CancelAll()
 	if err := eng.ClearPlannedRestart(ctx); err != nil {
-		t.Fatalf("ClearPlannedRestart after hard shutdown: %v", err)
+		t.Fatal(err)
 	}
 	if !eng.isShuttingDownOrPlannedRestart() {
 		t.Fatal("hard shutdown must remain active after ClearPlannedRestart")
 	}
+}
+
+func TestEnqueueFailureSettlesPostAndRetry(t *testing.T) {
+	t.Parallel()
+	eng, st := setupTestEngine(t, func(context.Context, runtime.RunRequest, func(runtime.Event)) {})
+	ctx := context.Background()
+	tp := mustTopicTitle(t, st, "停机时发消息")
+	eng.CancelAll()
+	_, err := eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude 继续"})
+	if err == nil || len(mustMessages(t, st, tp.ID)) == 0 {
+		t.Fatal("expected rejected dispatch with persisted user message")
+	}
+	check := func() {
+		t.Helper()
+		if got, err := st.GetTopic(ctx, tp.ID); err != nil || got.Status != store.TopicIdle {
+			t.Fatalf("topic after failure: %s %v", got.Status, err)
+		}
+	}
+	check()
+	if err := eng.RetryAgent(ctx, tp.ID, "claude"); err == nil {
+		t.Fatal("retry accepted during shutdown")
+	}
+	check()
 }

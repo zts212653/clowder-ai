@@ -1,5 +1,4 @@
 import {
-  ArrowUpRight,
   Bell,
   CornerUpLeft,
   FileCode2,
@@ -22,8 +21,10 @@ import {
   type HighlightKind,
   type HighlightSegment,
 } from "../../lib/composerHighlight";
+import { isGroupHumanAgent } from "../../lib/groupMentions";
 import { tr } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
+import { HumanAvatar } from "../../ui/HumanAvatar";
 
 export interface PillHost {
   id: string;
@@ -31,9 +32,8 @@ export interface PillHost {
   seg: HighlightSegment;
 }
 
-const PILL_CLASS_BY_KIND: Record<Exclude<HighlightKind, "plain">, string> = {
+const PILL_CLASS_BY_KIND: Record<Exclude<HighlightKind, "plain" | "emote">, string> = {
   mention: "composer-pill is-mention",
-  friend: "composer-pill is-friend",
   group: "composer-pill is-group",
   mode: "composer-pill is-mode",
   file: "composer-pill is-file",
@@ -59,27 +59,19 @@ function renderWorkPillIcon(work?: Work) {
 
 export function renderPillInner(seg: HighlightSegment) {
   if (seg.kind === "mention" && seg.agent) {
+    const label = seg.agent.displayName || seg.agent.name;
+    if (isGroupHumanAgent(seg.agent)) {
+      return (
+        <>
+          <HumanAvatar name={label} avatar={seg.agent.avatar} size={AVATAR_SIZE.inline} />
+          <span className="composer-pill-label">{label}</span>
+        </>
+      );
+    }
     return (
       <>
         <AgentAvatar agent={seg.agent} size={AVATAR_SIZE.inline} />
-        <span className="composer-pill-label">{seg.agent.displayName || seg.agent.name}</span>
-      </>
-    );
-  }
-  if (seg.kind === "friend" && seg.friendTarget) {
-    const ft = seg.friendTarget;
-    const avatarAgent = {
-      displayName: ft.catName || ft.friendName,
-      name: ft.catName || ft.friendName,
-      avatar: ft.avatar,
-      color: ft.color,
-      adapter: ft.adapter,
-    };
-    return (
-      <>
-        <ArrowUpRight size={11.5} className="composer-pill-ico" />
-        <AgentAvatar agent={avatarAgent} size={AVATAR_SIZE.inline} />
-        <span className="composer-pill-label">{ft.displayLabel}</span>
+        <span className="composer-pill-label">{label}</span>
       </>
     );
   }
@@ -153,12 +145,6 @@ export function pillTitle(seg: HighlightSegment): string {
       `@${seg.agent.name} (Backspace to remove)`,
     );
   }
-  if (seg.kind === "friend" && seg.friendTarget) {
-    return tr(
-      `本条直传给 ${seg.friendTarget.displayLabel}（Backspace 整颗删除）`,
-      `Direct-send this message to ${seg.friendTarget.displayLabel} (Backspace to remove)`,
-    );
-  }
   if (seg.kind === "file" && seg.fileRef) return seg.fileRef.raw;
   if (seg.kind === "work" && seg.workRef) {
     const ver = seg.workRef.version ? ` v${seg.workRef.version}` : "";
@@ -212,10 +198,11 @@ export function refreshPillHostsMetadata(
   prev: PillHost[],
   chipSegments: HighlightSegment[],
 ): PillHost[] {
-  if (prev.length !== chipSegments.length) return prev;
+  const portalSegments = chipSegments.filter((s) => s.kind !== "emote");
+  if (prev.length !== portalSegments.length) return prev;
   let changed = false;
   const updated = prev.map((host, idx) => {
-    const nextSeg = chipSegments[idx];
+    const nextSeg = portalSegments[idx];
     if (
       host.seg.workLabel === nextSeg.workLabel &&
       host.seg.work?.kind === nextSeg.work?.kind &&
@@ -224,8 +211,6 @@ export function refreshPillHostsMetadata(
       host.seg.loopLabel === nextSeg.loopLabel &&
       host.seg.agent?.displayName === nextSeg.agent?.displayName &&
       host.seg.agent?.avatar === nextSeg.agent?.avatar &&
-      host.seg.friendTarget?.displayLabel === nextSeg.friendTarget?.displayLabel &&
-      host.seg.friendTarget?.avatar === nextSeg.friendTarget?.avatar &&
       host.el.title === pillTitle(nextSeg)
     ) {
       return host;
@@ -253,9 +238,22 @@ export function buildRichEditorFragment(
       }
       continue;
     }
+    if (seg.kind === "emote" && seg.emote) {
+      // Render emotes as native inline <img> instead of contentEditable="false" inline-flex spans:
+      // WebKit/WKWebView disables insertText after a lone non-editable inline-flex element.
+      const img = document.createElement("img");
+      img.className = "composer-emote-img";
+      img.src = seg.emote.url;
+      img.alt = seg.emote.code;
+      img.title = seg.emote.code;
+      img.draggable = false;
+      img.setAttribute("data-token", seg.text);
+      frag.appendChild(img);
+      continue;
+    }
     const span = document.createElement("span");
     span.contentEditable = "false";
-    span.className = PILL_CLASS_BY_KIND[seg.kind];
+    span.className = PILL_CLASS_BY_KIND[seg.kind as Exclude<HighlightKind, "plain" | "emote">];
     span.setAttribute("data-token", seg.text);
     span.title = pillTitle(seg);
     if (seg.color) {

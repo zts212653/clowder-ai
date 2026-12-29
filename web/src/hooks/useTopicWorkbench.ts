@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { InboxFeedback } from "../components/ApprovalWorks";
-import { makeWorkCenterTab } from "../components/CenterTabViewer";
+import { makeWorkCenterTab } from "../lib/workbenchTabs";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { api, type Approval, type CompanionSnapshot, type Topic, type Work } from "../lib/api";
 import {
@@ -357,7 +357,7 @@ function useSceneExpandedEffects(params: {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
-      if (document.querySelector(".modal-backdrop, .md-lightbox-backdrop")) return;
+      if (document.querySelector(".modal-backdrop, .md-lightbox-backdrop, .vf-bar")) return;
       setSceneExpanded(false);
     };
     window.addEventListener("keydown", onKey);

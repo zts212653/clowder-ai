@@ -11,7 +11,7 @@ import {
   formatLocalPathInsertText,
   tokenizeComposerHighlights,
 } from "../src/lib/composerHighlight.ts";
-import { formatWorkToken, parseWorkTokenRef, workQuote } from "../src/lib/works.ts";
+import { formatWorkToken, parseWorkTokenRef, pickRsiBoard, workQuote } from "../src/lib/works.ts";
 
 test("URL ranges preserve UTF-16 offsets, balanced parentheses and code boundaries", () => {
   const text = "🐱看（HTTPS://a.test/Foo_(bar)）。http://b:8080/p?q=%20#f, \n" +
@@ -302,32 +302,31 @@ test("formatInlineTokensInsertText and appendInlineTokensToDraftText maintain cl
   );
 });
 
-test("findInlineTokensInText: resolves friend direct-send tokens alongside local mentions", () => {
-  const table = buildMentionAliasTable(AGENTS, PRESETS, { includeUnavailable: true });
-  const friendTargets = [
-    {
-      id: "xiaoju",
-      friendDeviceId: "dev-azhe",
-      friendName: "阿哲",
-      catName: "小橘",
-      handle: "阿哲·小橘",
-      displayLabel: "阿哲 · 小橘",
-      color: "#d97724",
-      avatar: "",
-      adapter: "claude",
-    },
-  ];
-  const text = "@阿哲·小橘 帮我看下日志，同时同步 @宪宪（忽略 a@阿哲·小橘.com）";
-  const hits = findInlineTokensInText(text, table, { friendTargets });
+test("tokenizeComposerHighlights: folds known cat emotes immediately while ignoring code, URLs, and unknown brackets", () => {
+  const text = "表情包也[撒花] `[捂脸]` https://a.test/[猫笑] [不存在] @宪宪[比心]";
+  // Caret immediately after [撒花] (index 8) still folds [撒花] right away.
+  const segs = tokenizeComposerHighlights(text, AGENTS, PRESETS, 8);
+  assert.equal(segs.map((s) => s.text).join(""), text);
+  const emotes = segs.filter((s) => s.kind === "emote");
   assert.deepEqual(
-    hits.map((h) => ({
-      raw: text.slice(h.start, h.end),
-      kind: h.kind,
-      label: h.friendTarget?.displayLabel ?? h.agent?.displayName,
-    })),
+    emotes.map((s) => ({ code: s.text, id: s.emote?.id })),
     [
-      { raw: "@阿哲·小橘", kind: "friend", label: "阿哲 · 小橘" },
-      { raw: "@宪宪", kind: "mention", label: "宪宪" },
+      { code: "[撒花]", id: "confetti" },
+      { code: "[比心]", id: "heart" },
     ],
   );
+  // Caret inside `[撒|花]` (index 6) keeps it editable plain text.
+  const editingInside = tokenizeComposerHighlights("表情包也[撒花]", AGENTS, PRESETS, 6);
+  assert.equal(editingInside.some((s) => s.kind === "emote"), false);
+});
+
+test("pickRsiBoard prefers newest rsi-radar HTML, falls back to newest HTML, else null", () => {
+  const w = (id: string, slug: string, kind: Work["kind"], updatedAt: string): Work =>
+    ({ id, slug, title: id, kind, latestVersion: 1, versions: [], createdAt: updatedAt, updatedAt });
+  assert.equal(pickRsiBoard([w("doc", "rsi-radar-doc", "doc", "2026-12-04T00:00:00Z")]), null);
+  const olderRadar = w("r1", "rsi-radar-main", "html", "2026-12-01T00:00:00Z");
+  const newerRadar = w("r2", "rsi-radar-v2", "html", "2026-12-02T00:00:00Z");
+  const newestHtml = w("h1", "other-board", "html", "2026-12-03T00:00:00Z");
+  assert.equal(pickRsiBoard([newestHtml, olderRadar, newerRadar])?.id, "r2");
+  assert.equal(pickRsiBoard([newestHtml, w("d1", "notes", "doc", "2026-12-04T00:00:00Z")])?.id, "h1");
 });

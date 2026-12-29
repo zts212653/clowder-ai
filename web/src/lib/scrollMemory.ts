@@ -143,27 +143,35 @@ function decodeStoredSelection(raw: string | null | undefined): TopicSelection |
   return { activeTopicId: saved, creatingNewTopic: false };
 }
 
-export function readInitialTopicSelection(): TopicSelection {
+function activeTopicStorageKey(hostScope?: string): string {
+  const clean = hostScope?.trim();
+  return clean ? `${ACTIVE_TOPIC_STORAGE_KEY}:${clean}` : ACTIVE_TOPIC_STORAGE_KEY;
+}
+
+export function readInitialTopicSelection(hostScope?: string): TopicSelection {
   if (typeof window === "undefined") {
     return { activeTopicId: null, creatingNewTopic: false };
   }
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const fromUrl = params.get("topic")?.trim();
-    if (fromUrl) {
-      return { activeTopicId: fromUrl, creatingNewTopic: false };
+  const key = activeTopicStorageKey(hostScope);
+  if (!hostScope?.trim()) {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const fromUrl = params.get("topic")?.trim();
+      if (fromUrl) {
+        return { activeTopicId: fromUrl, creatingNewTopic: false };
+      }
+    } catch {
+      // ignore URL parse errors
     }
-  } catch {
-    // ignore URL parse errors
   }
   try {
-    const fromSession = decodeStoredSelection(getStorage("session")?.getItem(ACTIVE_TOPIC_STORAGE_KEY));
+    const fromSession = decodeStoredSelection(getStorage("session")?.getItem(key));
     if (fromSession) return fromSession;
   } catch {
     // ignore storage errors
   }
   try {
-    const fromLocal = decodeStoredSelection(getStorage("local")?.getItem(ACTIVE_TOPIC_STORAGE_KEY));
+    const fromLocal = decodeStoredSelection(getStorage("local")?.getItem(key));
     if (fromLocal) return fromLocal;
   } catch {
     // ignore storage errors
@@ -171,12 +179,13 @@ export function readInitialTopicSelection(): TopicSelection {
   return { activeTopicId: null, creatingNewTopic: false };
 }
 
-export function readInitialActiveTopicId(): string | null {
-  return readInitialTopicSelection().activeTopicId;
+export function readInitialActiveTopicId(hostScope?: string): string | null {
+  return readInitialTopicSelection(hostScope).activeTopicId;
 }
 
-export function persistTopicSelection(selection: TopicSelection): void {
+export function persistTopicSelection(selection: TopicSelection, hostScope?: string): void {
   if (typeof window === "undefined") return;
+  const key = activeTopicStorageKey(hostScope);
   const encoded = selection.creatingNewTopic
     ? NEW_TOPIC_SENTINEL
     : selection.activeTopicId?.trim() || "";
@@ -186,15 +195,16 @@ export function persistTopicSelection(selection: TopicSelection): void {
       const storage = getStorage(kind);
       if (!storage) continue;
       if (encoded) {
-        storage.setItem(ACTIVE_TOPIC_STORAGE_KEY, encoded);
+        storage.setItem(key, encoded);
       } else {
-        storage.removeItem(ACTIVE_TOPIC_STORAGE_KEY);
+        storage.removeItem(key);
       }
     } catch {
       // ignore storage errors
     }
   }
 
+  if (hostScope?.trim()) return;
   try {
     const url = new URL(window.location.href);
     const current = url.searchParams.get("topic");

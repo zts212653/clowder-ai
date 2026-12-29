@@ -1,13 +1,15 @@
 import {
   Archive,
   ArchiveRestore,
+  ChevronRight,
   Clock,
   Infinity as InfinityIcon,
   MoreHorizontal,
   Pin,
 } from "lucide-react";
 import { useState, type MutableRefObject, type RefObject } from "react";
-import { STATUS_META, type Project, type Topic } from "../../lib/api";
+import { STATUS_META, type FriendView, type Project, type Topic } from "../../lib/api";
+import { isFriendThreadTopic } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import {
@@ -21,7 +23,8 @@ import {
 } from "../../lib/sidebarView";
 import { movePinnedUnit } from "../../lib/topicFilter";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
-import type { SidebarTopUnit } from "../../lib/topicTree";
+import type { SidebarTopUnit, SidebarTreeRow } from "../../lib/topicTree";
+import { FriendThreadAvatar } from "../../ui/HumanAvatar";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import type { DragStateSnapshot, StartZoneDragOptions } from "./useSidebarDrag";
 
@@ -46,6 +49,7 @@ export interface SidebarRowContext {
   ctxMenuTopicId: string | null;
   activeScheduleTopicIds?: Set<string>;
   topicPendingCounts?: Map<string, number>;
+  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   renamingTopicId: string | null;
   renameDraft: string;
   renameInputRef: RefObject<HTMLInputElement | null>;
@@ -77,7 +81,7 @@ export interface SidebarRowContext {
   ) => void;
   onTogglePin: (t: Topic) => void;
   onUnarchiveTopic?: (t: Topic) => void;
-  onToggleParentCollapsed: (parentId: string) => void;
+  onToggleParentCollapsed: (parentId: string, defaultCollapsed?: boolean) => void;
 }
 
 type LocalizeFn = (zh: string, en: string) => string;
@@ -101,7 +105,7 @@ export function handleTopicRowKeyDown(
   e: React.KeyboardEvent<HTMLElement>,
   topic: Topic,
   ctx: SidebarRowContext,
-  opts?: { hasChildren?: boolean; collapsed?: boolean; onLeavePreview?: () => void },
+  opts?: { hasChildren?: boolean; collapsed?: boolean; defaultCollapsed?: boolean; onLeavePreview?: () => void },
 ) {
   if (isImeComposing(e)) return;
   const rowEl = e.currentTarget;
@@ -138,7 +142,7 @@ export function handleTopicRowKeyDown(
       return;
     case "expand":
     case "collapse":
-      ctx.onToggleParentCollapsed(topic.id);
+      ctx.onToggleParentCollapsed(topic.id, opts?.defaultCollapsed);
       return;
     case "context-menu": {
       opts?.onLeavePreview?.();
@@ -398,7 +402,16 @@ function UrgentTopicRow({
       }}
     >
       <div className="topic-row-top">
-        <span className="dot" style={{ background: st.color }} />
+        {isFriendThreadTopic(t) ? (
+          <FriendThreadAvatar
+            topic={t}
+            friendsByDeviceId={ctx.friendsByDeviceId}
+            statusColor={st.color}
+            statusLabel={st.label}
+          />
+        ) : (
+          <span className="dot" style={{ background: st.color }} />
+        )}
         <TopicTitleContent topic={t} ctx={ctx} L={L} />
         <MultiProjBadge topic={t} count={extraProjectCount} L={L} />
         {pinnedOrigin?.showDuplicateTag && (
@@ -427,8 +440,136 @@ function UrgentTopicRow({
   );
 }
 
+function TreeCollapsedBadges({
+  row,
+  isWorking,
+  onExpand,
+  L,
+}: {
+  row: SidebarTreeRow;
+  isWorking: boolean;
+  onExpand: () => void;
+  L: LocalizeFn;
+}) {
+  if (!row.collapsed || row.descendantCount <= 0) return null;
+  const showUrgentCount = isWorking && row.descendantUrgent;
+  const n = row.descendantCount;
+  const tag =
+    row.descendantUrgent && row.descendantWorking
+      ? L("（含待回复/出错与干活中）", " (awaiting reply/error & working)")
+      : row.descendantUrgent
+        ? L("（含待回复或出错）", " (awaiting reply or error)")
+        : row.descendantWorking
+          ? L("（含干活中）", " (working)")
+          : "";
+  const countTitle = L(`包含 ${n} 个子话题${tag}，点击展开`, `${n} subtopics${tag}, click to expand`);
+  return (
+    <button
+      type="button"
+      className={`sb-tree-sub-count${showUrgentCount ? " is-urgent" : row.descendantWorking ? " is-working" : ""}`}
+      title={countTitle}
+      aria-label={countTitle}
+      onClick={(e) => {
+        e.stopPropagation();
+        onExpand();
+      }}
+    >
+      {n}
+    </button>
+  );
+}
+
+function TopicRowTrailingMeta({
+  topic: t,
+  hasActiveSchedule,
+  hidePin,
+  pendingCount,
+  ownUnreadCount,
+  collapsedDescUnread,
+  L,
+}: {
+  topic: Topic;
+  hasActiveSchedule: boolean;
+  hidePin: boolean;
+  pendingCount: number;
+  ownUnreadCount: number;
+  collapsedDescUnread: number;
+  L: LocalizeFn;
+}) {
+  const totalUnreadCount = ownUnreadCount + collapsedDescUnread;
+  const unreadTitle =
+    ownUnreadCount > 0 && collapsedDescUnread > 0
+      ? L(
+          `本话题 ${ownUnreadCount} 条 · 子话题 ${collapsedDescUnread} 条未读`,
+          `${ownUnreadCount} unread here · ${collapsedDescUnread} in subtopics`,
+        )
+      : collapsedDescUnread > 0
+        ? L(
+            `子话题共 ${collapsedDescUnread} 条未读消息`,
+            `${collapsedDescUnread} unread in subtopics`,
+          )
+        : L(`${ownUnreadCount} 条未读消息`, `${ownUnreadCount} unread messages`);
+  return (
+    <>
+      {t.endlessMode && !t.archived && (
+        <InfinityIcon
+          size={12}
+          className="topic-row-endless"
+          aria-label={L("RSI 模式持续推进中", "RSI mode active")}
+        />
+      )}
+      {hasActiveSchedule && (
+        <Clock size={11} className="topic-row-clock" aria-label={L("已开启定时任务", "Scheduled task active")} />
+      )}
+      {t.archived && (
+        <Archive size={11} className="topic-row-archived-ico" aria-label={L("已归档", "Archived")} />
+      )}
+      {t.pinned && !t.archived && !hidePin && (
+        <Pin size={11} fill="currentColor" className="topic-row-pin" aria-label={L("已置顶", "Pinned")} />
+      )}
+      {!t.archived && pendingCount > 0 && (
+        <span
+          className="topic-row-pending"
+          title={L(`${pendingCount} 项待审批/拍板`, `${pendingCount} pending approvals/decisions`)}
+        >
+          {pendingCount}
+        </span>
+      )}
+      {totalUnreadCount > 0 && (
+        <span className="topic-row-unread" title={unreadTitle}>
+          {totalUnreadCount > 99 ? "99+" : totalUnreadCount}
+        </span>
+      )}
+    </>
+  );
+}
+
+function renderLeadingIndicator(
+  t: Topic,
+  st: (typeof STATUS_META)[keyof typeof STATUS_META],
+  flags: { working: boolean; urgent: boolean; collapsedWorking: boolean; collapsedUrgent: boolean; statusHint: string },
+  friendsByDeviceId: ReadonlyMap<string, FriendView> | undefined,
+) {
+  if (flags.working || flags.collapsedWorking) {
+    return <WorkingIndicator size={13} title={flags.statusHint} aria-label={flags.statusHint} />;
+  }
+  if (isFriendThreadTopic(t)) {
+    const statusColor = flags.urgent ? st.color : flags.collapsedUrgent ? "var(--amber)" : undefined;
+    const statusLabel = flags.urgent ? st.label : flags.collapsedUrgent ? flags.statusHint : undefined;
+    return <FriendThreadAvatar topic={t} friendsByDeviceId={friendsByDeviceId} statusColor={statusColor} statusLabel={statusLabel} />;
+  }
+  if (flags.urgent) {
+    return <span className="dot" style={{ background: st.color }} title={st.label} aria-label={st.label} />;
+  }
+  if (flags.collapsedUrgent) {
+    return <span className="dot" style={{ background: "var(--amber)" }} title={flags.statusHint} aria-label={flags.statusHint} />;
+  }
+  return null;
+}
+
 export function SidebarTopicRow({
   topic: t,
+  treeRow,
   urgentStyle,
   unitDrag,
   showMultiProjectHint = false,
@@ -436,6 +577,7 @@ export function SidebarTopicRow({
   ctx,
 }: {
   topic: Topic;
+  treeRow?: SidebarTreeRow;
   urgentStyle: boolean;
   unitDrag?: UnitDragMeta;
   showMultiProjectHint?: boolean;
@@ -445,19 +587,25 @@ export function SidebarTopicRow({
   const { L } = useI18n();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const renderTopicTitleContent = (topic: Topic) => (
-    <TopicTitleContent topic={topic} ctx={ctx} L={L} />
-  );
   const st = STATUS_META[t.status] ?? (urgentStyle ? STATUS_META.needs_reply : STATUS_META.idle);
   const isSelected = ctx.isTopicSelectionAllowed && t.id === ctx.activeTopicId;
-  const unread =
-    (!isSelected || t.id === ctx.manuallyUnreadTopicId) && !t.archived && (t.unreadCount ?? 0) > 0;
+  const ownUnreadCount =
+    !treeRow?.quiet &&
+    (!isSelected || t.id === ctx.manuallyUnreadTopicId) &&
+    !t.archived &&
+    (t.unreadCount ?? 0) > 0
+      ? (t.unreadCount ?? 0)
+      : 0;
+  const collapsedDescUnread = treeRow?.collapsed ? treeRow.descendantUnread : 0;
+  const totalUnreadCount = ownUnreadCount + collapsedDescUnread;
+  const unread = totalUnreadCount > 0;
   const isCtxOpen = ctx.ctxMenuTopicId === t.id;
   const isWorking = t.status === "working";
   const isUrgentStatus = t.status === "needs_reply" || t.status === "error";
   const hasActiveSchedule = Boolean(ctx.activeScheduleTopicIds?.has(t.id));
 
   const isDraggable = Boolean(unitDrag);
+  const rowOwnDrag = !treeRow && isDraggable;
   const { isDragging, showDropBefore, showDropAfter, onPointerDown } = buildTopicDragProps(
     unitDrag,
     t,
@@ -466,7 +614,7 @@ export function SidebarTopicRow({
   const showRowMultiProj = showMultiProjectHint && !pinnedOrigin && t.projects.length > 1;
   const extraProjectCount = showRowMultiProj ? t.projects.length - 1 : 0;
 
-  if (urgentStyle && isUrgentStatus) {
+  if (!treeRow && urgentStyle && isUrgentStatus) {
     return (
       <UrgentTopicRow
         topic={t}
@@ -485,13 +633,34 @@ export function SidebarTopicRow({
 
   const isRenaming = ctx.renamingTopicId === t.id;
   const showActions = !isRenaming && (hovered || focused || isSelected || isCtxOpen);
+  const hasActiveCollapsed = Boolean(
+    treeRow?.collapsed && ctx.isTopicSelectionAllowed && treeRow.descendantActive && !isSelected,
+  );
+  const guides: number[] = [];
+  if (treeRow) {
+    for (let g = 1; g <= treeRow.visualDepth; g++) guides.push(8 + (g - 1) * 14 + 5);
+  }
+  const collapsedUrgent = Boolean(treeRow?.collapsed && treeRow.descendantUrgent);
+  const collapsedWorking = Boolean(treeRow?.collapsed && treeRow.descendantWorking);
+  const statusHint = isWorking
+    ? collapsedWorking
+      ? L("干活中（含干活中子话题）", "Working (with working subtopics)")
+      : L("干活中", "Working")
+    : collapsedUrgent
+      ? L("包含待回复或出错的子话题", "Contains subtopics awaiting reply or with errors")
+      : collapsedWorking
+        ? L("包含干活中子话题", "Contains working subtopics")
+        : "";
+  const toggleBranch = () => ctx.onToggleParentCollapsed(t.id, treeRow?.defaultCollapsed);
+
   return (
     <div
       data-topic-id={t.id}
-      data-drag-zone={isDraggable ? unitDrag!.zoneId : undefined}
+      data-drag-zone={rowOwnDrag ? unitDrag!.zoneId : undefined}
       tabIndex={isRenaming ? -1 : 0}
       aria-current={isSelected ? "true" : undefined}
-      className={`topic-row is-compact${isSelected ? " is-selected" : ""}${isCtxOpen ? " is-ctx-open" : ""}${isRenaming ? " is-renaming" : ""}${unread ? " is-unread" : ""}${t.archived ? " is-archived" : ""}${isDragging ? " is-dragging" : ""}${showDropBefore ? " is-drop-before" : ""}${showDropAfter ? " is-drop-after" : ""}`}
+      className={`topic-row is-compact${treeRow ? " sb-tree-topic-row" : ""}${treeRow && treeRow.depth > 0 ? " is-subtopic" : ""}${isSelected ? " is-selected" : ""}${isCtxOpen ? " is-ctx-open" : ""}${isRenaming ? " is-renaming" : ""}${hasActiveCollapsed ? " has-active-collapsed" : ""}${unread ? " is-unread" : ""}${t.archived ? " is-archived" : ""}${rowOwnDrag && isDragging ? " is-dragging" : ""}${rowOwnDrag && showDropBefore ? " is-drop-before" : ""}${rowOwnDrag && showDropAfter ? " is-drop-after" : ""}`}
+      style={treeRow ? { paddingLeft: `${8 + treeRow.visualDepth * 14}px` } : undefined}
       onMouseEnter={(e) => {
         setHovered(true);
         if (
@@ -515,7 +684,12 @@ export function SidebarTopicRow({
         }
       }}
       onKeyDown={(e) =>
-        handleTopicRowKeyDown(e, t, ctx, { onLeavePreview: pinnedOrigin?.onLeave })
+        handleTopicRowKeyDown(e, t, ctx, {
+          hasChildren: treeRow?.hasChildren,
+          collapsed: treeRow?.collapsed,
+          defaultCollapsed: treeRow?.defaultCollapsed,
+          onLeavePreview: pinnedOrigin?.onLeave,
+        })
       }
       onPointerDown={(e) => {
         pinnedOrigin?.onLeave?.();
@@ -534,49 +708,52 @@ export function SidebarTopicRow({
         ctx.onOpenContextMenu(e, t);
       }}
     >
+      {guides.map((left) => (
+        <span
+          key={left}
+          className="sb-tree-guide"
+          style={{ left: `${left}px` }}
+          aria-hidden="true"
+        />
+      ))}
       <div className="topic-row-top">
-        {isWorking && <WorkingIndicator size={13} title={L("干活中", "Working")} />}
-        {!isWorking && isUrgentStatus && (
-          <span className="dot" style={{ background: st.color }} title={st.label} aria-label={st.label} />
+        {treeRow?.hasChildren && (
+          <button
+            type="button"
+            className={`sb-tree-twisty${treeRow.collapsed ? "" : " is-open"}`}
+            aria-expanded={!treeRow.collapsed}
+            title={treeRow.collapsed ? L("展开子话题", "Expand subtopics") : L("折叠子话题", "Collapse subtopics")}
+            aria-label={treeRow.collapsed ? L("展开子话题", "Expand subtopics") : L("折叠子话题", "Collapse subtopics")}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleBranch();
+            }}
+          >
+            <ChevronRight size={11} />
+          </button>
         )}
-        {renderTopicTitleContent(t)}
+        {renderLeadingIndicator(
+          t,
+          st,
+          { working: isWorking, urgent: isUrgentStatus, collapsedWorking, collapsedUrgent, statusHint },
+          ctx.friendsByDeviceId,
+        )}
+        <TopicTitleContent topic={t} ctx={ctx} L={L} />
         <MultiProjBadge topic={t} count={extraProjectCount} L={L} />
         {pinnedOrigin?.showDuplicateTag && (
           <span className="topic-row-dup-origin">{pinnedOrigin.shortLabel}</span>
         )}
-        {t.endlessMode && !t.archived && (
-          <InfinityIcon
-            size={12}
-            className="topic-row-endless"
-            aria-label={L("RSI 模式持续推进中", "RSI mode active")}
-          />
-        )}
-        {hasActiveSchedule && (
-          <Clock size={11} className="topic-row-clock" aria-label={L("已开启定时任务", "Scheduled task active")} />
-        )}
-        {t.archived && (
-          <Archive size={11} className="topic-row-archived-ico" aria-label={L("已归档", "Archived")} />
-        )}
-        {t.pinned && !t.archived && !pinnedOrigin && (
-          <Pin size={11} fill="currentColor" className="topic-row-pin" aria-label={L("已置顶", "Pinned")} />
-        )}
-        {!t.archived && (ctx.topicPendingCounts?.get(t.id) ?? 0) > 0 && (
-          <span
-            className="topic-row-pending"
-            title={L(
-              `${ctx.topicPendingCounts?.get(t.id)} 项待审批/拍板`,
-              `${ctx.topicPendingCounts?.get(t.id)} pending approvals/decisions`,
-            )}
-          >
-            {ctx.topicPendingCounts?.get(t.id)}
-          </span>
-        )}
-        {unread && (
-          <span className="topic-row-unread" title={L(`${t.unreadCount} 条未读消息`, `${t.unreadCount} unread messages`)}>
-            {t.unreadCount > 99 ? "99+" : t.unreadCount}
-          </span>
-        )}
+        <TopicRowTrailingMeta
+          topic={t}
+          hasActiveSchedule={hasActiveSchedule}
+          hidePin={Boolean(pinnedOrigin)}
+          pendingCount={ctx.topicPendingCounts?.get(t.id) ?? 0}
+          ownUnreadCount={ownUnreadCount}
+          collapsedDescUnread={collapsedDescUnread}
+          L={L}
+        />
         {showActions && <CompactTopicRowActions topic={t} ctx={ctx} L={L} />}
+        {treeRow && <TreeCollapsedBadges row={treeRow} isWorking={isWorking} onExpand={toggleBranch} L={L} />}
       </div>
     </div>
   );

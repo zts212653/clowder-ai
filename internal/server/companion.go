@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
+	"github.com/meow-club/clowder-ai-air/internal/browser"
 	"github.com/meow-club/clowder-ai-air/internal/companion"
 	"github.com/meow-club/clowder-ai-air/internal/library"
 )
@@ -26,10 +28,18 @@ func librarySyncerFor(lib *library.Manager) companion.LibrarySyncer {
 	}
 }
 
+var errCompanionNotConfigured = errors.New("companion manager not configured: set a companion manager or configure engine data path")
+
 func (s *Server) SetCompanionManager(mgr *companion.Manager) {
 	if mgr == nil {
 		return
 	}
+	s.companionMu.Lock()
+	defer s.companionMu.Unlock()
+	s.setCompanionManagerLocked(mgr)
+}
+
+func (s *Server) setCompanionManagerLocked(mgr *companion.Manager) {
 	s.companion = mgr
 	mgr.SetAgentReadinessResolver(s.EvaluateAgentsReadiness)
 	if s.libraryState.mgr != nil {
@@ -38,22 +48,62 @@ func (s *Server) SetCompanionManager(mgr *companion.Manager) {
 	if s.engine != nil {
 		s.engine.SetCompanionPromptResolver(mgr.BuildPromptContext)
 	}
+	if s.browserState.relay != nil {
+		s.browserState.relay.SetCaptureHandler(func(ctx context.Context, payload browser.CapturePayload) (browser.CaptureResult, error) {
+			capItem, dedup, err := mgr.AddCapture(ctx, companion.CreateCaptureInput{
+				Kind:      payload.Kind,
+				Source:    payload.Source,
+				URL:       payload.URL,
+				Title:     payload.Title,
+				Selection: payload.Selection,
+				Excerpt:   payload.Excerpt,
+				Note:      payload.Note,
+			})
+			if err != nil {
+				return browser.CaptureResult{}, err
+			}
+			return browser.CaptureResult{ID: capItem.ID, Deduplicated: dedup}, nil
+		})
+	}
 }
 
-func (s *Server) companionMgr() *companion.Manager {
-	if s.companion == nil {
-		dir := companion.DefaultDirForDB("")
-		if s.engine != nil && s.engine.DataPath() != "" {
-			dir = companion.DefaultDirForDB(s.engine.DataPath())
-		}
-		mgr := companion.NewManager(dir, s.store, s.engine, s.runners)
-		s.SetCompanionManager(mgr)
-	}
+func (s *Server) loadedCompanionMgr() *companion.Manager {
+	s.companionMu.Lock()
+	defer s.companionMu.Unlock()
 	return s.companion
 }
 
-func (s *Server) handleGetCompanion(w http.ResponseWriter, r *http.Request) {
-	snap, err := s.companionMgr().EnsureReady(r.Context())
+func (s *Server) companionMgr() (*companion.Manager, error) {
+	s.companionMu.Lock()
+	defer s.companionMu.Unlock()
+	if s.companion != nil {
+		return s.companion, nil
+	}
+	var dataPath string
+	if s.engine != nil {
+		dataPath = s.engine.DataPath()
+	}
+	if strings.TrimSpace(dataPath) == "" {
+		return nil, errCompanionNotConfigured
+	}
+	mgr := companion.NewManager(companion.DefaultDirForDB(dataPath), s.store, s.engine, s.runners)
+	s.setCompanionManagerLocked(mgr)
+	return s.companion, nil
+}
+
+func (s *Server) withCompanion(fn func(http.ResponseWriter, *http.Request, *companion.Manager)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		mgr, err := s.companionMgr()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		fn(w, r, mgr)
+	}
+}
+
+func (s *Server) handleGetCompanion(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
+	snap, err := mgr.EnsureReady(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -61,13 +111,16 @@ func (s *Server) handleGetCompanion(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, snap)
 }
 
-func (s *Server) handlePatchCompanionConfig(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePatchCompanionConfig(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
+	if s.rejectAgentOrCLIRequest(w, r, "修改主猫配置仅限用户本人操作") {
+		return
+	}
 	var in companion.UpdateConfigInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	snap, err := s.companionMgr().UpdateConfig(r.Context(), in)
+	snap, err := mgr.UpdateConfig(r.Context(), in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -89,8 +142,7 @@ func writeMainAgentNotReadyErr(w http.ResponseWriter, err error) bool {
 	return true
 }
 
-func (s *Server) handleOrganizeCompanion(w http.ResponseWriter, r *http.Request) {
-	mgr := s.companionMgr()
+func (s *Server) handleOrganizeCompanion(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
 	if _, err := mgr.EnsureReady(r.Context()); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -120,7 +172,7 @@ func (s *Server) handleOrganizeCompanion(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (s *Server) handleCreateCompanionMemory(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleCreateCompanionMemory(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
 	if isAgentOrCLIRequest(r) {
 		writeCompanionMemoryErr(w, companion.ErrMemoryLocked)
 		return
@@ -130,7 +182,7 @@ func (s *Server) handleCreateCompanionMemory(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	mem, err := s.companionMgr().CreateMemory(r.Context(), in)
+	mem, err := mgr.CreateMemory(r.Context(), in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -161,7 +213,7 @@ func writeCompanionMemoryErr(w http.ResponseWriter, err error) {
 	}
 }
 
-func (s *Server) handlePatchCompanionMemory(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePatchCompanionMemory(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	var payload struct {
 		companion.UpdateMemoryInput
@@ -176,7 +228,7 @@ func (s *Server) handlePatchCompanionMemory(w http.ResponseWriter, r *http.Reque
 		writeCompanionMemoryErr(w, companion.ErrMemoryLocked)
 		return
 	}
-	mem, err := s.companionMgr().UpdateMemory(r.Context(), id, in)
+	mem, err := mgr.UpdateMemory(r.Context(), id, in)
 	if err != nil {
 		writeCompanionMemoryErr(w, err)
 		return
@@ -184,9 +236,9 @@ func (s *Server) handlePatchCompanionMemory(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, mem)
 }
 
-func (s *Server) handleGetCompanionMemoryHistory(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleGetCompanionMemoryHistory(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
 	id := strings.TrimSpace(r.PathValue("id"))
-	view, err := s.companionMgr().GetMemoryHistory(r.Context(), id)
+	view, err := mgr.GetMemoryHistory(r.Context(), id)
 	if err != nil {
 		writeCompanionMemoryErr(w, err)
 		return
@@ -194,7 +246,7 @@ func (s *Server) handleGetCompanionMemoryHistory(w http.ResponseWriter, r *http.
 	writeJSON(w, http.StatusOK, view)
 }
 
-func (s *Server) handleRestoreCompanionMemory(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleRestoreCompanionMemory(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	var payload struct {
 		companion.RestoreMemoryInput
@@ -210,7 +262,7 @@ func (s *Server) handleRestoreCompanionMemory(w http.ResponseWriter, r *http.Req
 	}
 	in := payload.RestoreMemoryInput
 	in.ByAgent = in.ByAgent || isAgentOrCLIRequest(r)
-	mem, err := s.companionMgr().RestoreMemory(r.Context(), id, in)
+	mem, err := mgr.RestoreMemory(r.Context(), id, in)
 	if err != nil {
 		writeCompanionMemoryErr(w, err)
 		return
@@ -218,26 +270,26 @@ func (s *Server) handleRestoreCompanionMemory(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, mem)
 }
 
-func (s *Server) handleDeleteCompanionMemory(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleDeleteCompanionMemory(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	if isAgentOrCLIRequest(r) {
 		writeCompanionMemoryErr(w, companion.ErrMemoryLocked)
 		return
 	}
-	if err := s.companionMgr().DeleteMemoryByActor(r.Context(), id, false); err != nil {
+	if err := mgr.DeleteMemoryByActor(r.Context(), id, false); err != nil {
 		writeCompanionMemoryErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
-func (s *Server) handleCreateCompanionLoop(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleCreateCompanionLoop(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
 	var in companion.CreateLoopInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	lp, err := s.companionMgr().CreateLoop(r.Context(), in)
+	lp, err := mgr.CreateLoop(r.Context(), in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -245,14 +297,14 @@ func (s *Server) handleCreateCompanionLoop(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusCreated, lp)
 }
 
-func (s *Server) handlePatchCompanionLoop(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePatchCompanionLoop(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	var in companion.UpdateLoopInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	lp, err := s.companionMgr().UpdateLoop(r.Context(), id, in)
+	lp, err := mgr.UpdateLoop(r.Context(), id, in)
 	if err != nil {
 		if errors.Is(err, companion.ErrLoopNotFound) {
 			writeErr(w, http.StatusNotFound, err)
@@ -264,9 +316,9 @@ func (s *Server) handlePatchCompanionLoop(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, lp)
 }
 
-func (s *Server) handleDeleteCompanionLoop(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleDeleteCompanionLoop(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
 	id := strings.TrimSpace(r.PathValue("id"))
-	if err := s.companionMgr().DeleteLoop(r.Context(), id); err != nil {
+	if err := mgr.DeleteLoop(r.Context(), id); err != nil {
 		if errors.Is(err, companion.ErrLoopNotFound) {
 			writeErr(w, http.StatusNotFound, err)
 			return
@@ -277,7 +329,7 @@ func (s *Server) handleDeleteCompanionLoop(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
-func (s *Server) handleCompanionSay(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleCompanionSay(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
 	var req struct {
 		Content string `json:"content"`
 		Cue     string `json:"cue,omitempty"`
@@ -286,7 +338,7 @@ func (s *Server) handleCompanionSay(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	res, err := s.companionMgr().PostProactiveMessage(r.Context(), req.Content, req.Cue)
+	res, err := mgr.PostProactiveMessage(r.Context(), req.Content, req.Cue)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -294,7 +346,7 @@ func (s *Server) handleCompanionSay(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (s *Server) handleSetCompanionGreeting(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleSetCompanionGreeting(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
 	var in companion.SetGreetingInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -303,7 +355,7 @@ func (s *Server) handleSetCompanionGreeting(w http.ResponseWriter, r *http.Reque
 	if strings.TrimSpace(in.AgentID) == "" {
 		in.AgentID = strings.TrimSpace(r.Header.Get("X-Clowder-Agent-ID"))
 	}
-	snap, err := s.companionMgr().SetGreeting(r.Context(), in)
+	snap, err := mgr.SetGreeting(r.Context(), in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -311,11 +363,71 @@ func (s *Server) handleSetCompanionGreeting(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, snap)
 }
 
-func (s *Server) handleClearCompanionGreeting(w http.ResponseWriter, r *http.Request) {
-	snap, err := s.companionMgr().ClearGreeting(r.Context())
+func (s *Server) handleClearCompanionGreeting(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
+	snap, err := mgr.ClearGreeting(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleListCompanionCaptures(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
+	status := strings.TrimSpace(r.URL.Query().Get("status"))
+	limit := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			limit = n
+		}
+	}
+	items, err := mgr.ListCaptures(r.Context(), status, limit)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"captures": items})
+}
+
+func (s *Server) handleCreateCompanionCapture(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
+	if s.rejectAgentOrCLIRequest(w, r, "新增见闻仅限用户本人或浏览器扩展提交") {
+		return
+	}
+	var in companion.CreateCaptureInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	item, deduplicated, err := mgr.AddCapture(r.Context(), in)
+	if err != nil {
+		if errors.Is(err, companion.ErrCaptureQueueFull) {
+			writeErr(w, http.StatusConflict, err)
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	code := http.StatusCreated
+	if deduplicated {
+		code = http.StatusOK
+	}
+	writeJSON(w, code, map[string]any{
+		"capture":      item,
+		"deduplicated": deduplicated,
+	})
+}
+
+func (s *Server) handleDeleteCompanionCapture(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
+	if s.rejectAgentOrCLIRequest(w, r, "删除见闻仅限用户本人操作") {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if err := mgr.DeleteCapture(r.Context(), id); err != nil {
+		if errors.Is(err, companion.ErrCaptureNotFound) {
+			writeErr(w, http.StatusNotFound, err)
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }

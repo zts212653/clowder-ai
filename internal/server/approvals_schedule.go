@@ -29,6 +29,7 @@ type scheduleCreatePayload struct {
 	TopicMode       store.ScheduleTopicMode `json:"topicMode,omitempty"`
 	TopicID         string                  `json:"topicId,omitempty"`
 	FreshSession    *bool                   `json:"freshSession,omitempty"`
+	Silent          *bool                   `json:"silent,omitempty"`
 	Enabled         *bool                   `json:"enabled,omitempty"`
 }
 
@@ -136,6 +137,8 @@ func normalizeScheduleCreatePayload(topic store.Topic, raw json.RawMessage) (sch
 	p.Enabled = &enabled
 	fresh := p.FreshSession == nil || *p.FreshSession
 	p.FreshSession = &fresh
+	silent := p.Silent != nil && *p.Silent
+	p.Silent = &silent
 	return p, nil
 }
 
@@ -234,6 +237,12 @@ func buildScheduleCreatePreview(p scheduleCreatePayload, topicDesc string) []sto
 			Value: fmt.Sprintf("超时 %ds · 退出码 0 唤醒并附输出 / 1 跳过 / 其他报错", checkTimeout),
 		})
 	}
+	if p.Silent != nil && *p.Silent {
+		preview = append(preview, store.ApprovalPreviewRow{
+			Label: "完工提醒",
+			Value: "静默完工（出错或 @你 仍提醒）",
+		})
+	}
 	return append(preview,
 		store.ApprovalPreviewRow{Label: "执行指令", Value: promptClip},
 		store.ApprovalPreviewRow{Label: "副作用范围", Value: effect},
@@ -269,6 +278,7 @@ func (h *scheduleCreateApprovalHandler) Execute(ctx context.Context, a store.App
 	p.ProjectPaths = cleanPaths
 	enabled := p.Enabled == nil || *p.Enabled
 	fresh := p.FreshSession == nil || *p.FreshSession
+	silent := p.Silent != nil && *p.Silent
 	var nextPtr *time.Time
 	next, err := scheduler.ComputeNextRun(p.CronExpr, p.Timezone, time.Now().UTC())
 	if err != nil {
@@ -297,6 +307,7 @@ func (h *scheduleCreateApprovalHandler) Execute(ctx context.Context, a store.App
 		TopicMode:       p.TopicMode,
 		TopicID:         p.TopicID,
 		FreshSession:    fresh,
+		Silent:          silent,
 		Enabled:         enabled,
 		NextRunAt:       nextPtr,
 	})
@@ -384,6 +395,7 @@ type scheduleUpdatePayload struct {
 	TopicMode       *store.ScheduleTopicMode `json:"topicMode,omitempty"`
 	TopicID         *string                  `json:"topicId,omitempty"`
 	FreshSession    *bool                    `json:"freshSession,omitempty"`
+	Silent          *bool                    `json:"silent,omitempty"`
 }
 
 type scheduleUpdateApprovalHandler struct {
@@ -489,6 +501,9 @@ func (h *scheduleUpdateApprovalHandler) applyUpdate(ctx context.Context, cur sto
 	if p.FreshSession != nil {
 		cur.FreshSession = *p.FreshSession
 	}
+	if p.Silent != nil {
+		cur.Silent = *p.Silent
+	}
 	if cur.Enabled {
 		next, err := scheduler.ComputeNextRun(cur.CronExpr, cur.Timezone, time.Now().UTC())
 		if err != nil {
@@ -563,6 +578,13 @@ func describeScheduleFreshSession(fresh bool) string {
 	return "延续会话上下文"
 }
 
+func describeScheduleSilent(silent bool) string {
+	if silent {
+		return "静默完工"
+	}
+	return "默认提醒"
+}
+
 func buildScheduleUpdatePreview(ctx context.Context, s *Server, cur, next store.Schedule) []store.ApprovalPreviewRow {
 	preview := []store.ApprovalPreviewRow{
 		{Label: "目标任务", Value: fmt.Sprintf("%s (%s)", cur.Name, cur.ID)},
@@ -596,6 +618,12 @@ func buildScheduleUpdatePreview(ctx context.Context, s *Server, cur, next store.
 		preview = append(preview, store.ApprovalPreviewRow{
 			Label: "会话策略",
 			Value: fmt.Sprintf("%s → %s", describeScheduleFreshSession(cur.FreshSession), describeScheduleFreshSession(next.FreshSession)),
+		})
+	}
+	if next.Silent != cur.Silent {
+		preview = append(preview, store.ApprovalPreviewRow{
+			Label: "完工提醒",
+			Value: fmt.Sprintf("%s → %s", describeScheduleSilent(cur.Silent), describeScheduleSilent(next.Silent)),
 		})
 	}
 	if next.Prompt != cur.Prompt {

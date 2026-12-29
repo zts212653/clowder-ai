@@ -91,9 +91,10 @@ func TestHostExtensionManifestValidation(t *testing.T) {
 	}
 }
 
-func TestBundledPluginsLoadToggleOverrideAndProtectRemove(t *testing.T) {
+func TestBundledPluginsSeedToggleRemoveAndReinstall(t *testing.T) {
 	bundledDir := t.TempDir()
 	userDir := t.TempDir()
+	reinstallSrc := t.TempDir()
 
 	writeExt := func(root, id, ver string) {
 		pdir := filepath.Join(root, id)
@@ -122,47 +123,53 @@ func TestBundledPluginsLoadToggleOverrideAndProtectRemove(t *testing.T) {
 	}
 
 	writeExt(bundledDir, "corp-host", "1.0.0")
+	// Seed metadata in bundled-plugins/registry.json gives seeded plugins full update provenance.
+	seedMeta := `{"version":1,"plugins":{"corp-host":{"id":"corp-host","sourceType":"git","source":"https://git.example.com/org/plugins.git","subpath":"plugins/corp-host","commit":"abcdef1234567890"}}}`
+	if err := os.WriteFile(filepath.Join(bundledDir, RegistryFileName), []byte(seedMeta), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	mgr := NewManager(userDir, nil)
 	mgr.SetBundledDirs(bundledDir)
 	list := mgr.Reload()
-	if len(list) != 1 || list[0].ID != "corp-host" || !list[0].Bundled || list[0].SourceType != "bundled" {
-		t.Fatalf("unexpected bundled plugin list: %+v", list)
+	if len(list) != 1 || list[0].ID != "corp-host" || list[0].SourceType != "git" || list[0].Source != "https://git.example.com/org/plugins.git" {
+		t.Fatalf("unexpected seeded plugin list: %+v", list)
 	}
 	if prov, ok := mgr.ActiveFeedbackProvider(); !ok || prov.Spec.Provider != "GitForge" {
-		t.Fatalf("expected active feedback provider from bundled plugin, got ok=%v prov=%+v", ok, prov)
-	}
-	if err := mgr.Remove("corp-host"); err == nil {
-		t.Fatal("expected Remove on bundled-only plugin to fail")
+		t.Fatalf("expected active feedback provider from seeded plugin, got ok=%v prov=%+v", ok, prov)
 	}
 
-	// Disabling bundled plugin persists in registry.json and clears ActiveFeedbackProvider.
+	// Disabling seeded plugin persists and clears ActiveFeedbackProvider.
 	if _, err := mgr.SetEnabled("corp-host", false); err != nil {
 		t.Fatalf("SetEnabled(false) failed: %v", err)
 	}
 	if _, ok := mgr.ActiveFeedbackProvider(); ok {
-		t.Fatal("expected disabled bundled plugin to deactivate feedback provider")
+		t.Fatal("expected disabled plugin to deactivate feedback provider")
 	}
 	if _, err := mgr.SetEnabled("corp-host", true); err != nil {
 		t.Fatalf("SetEnabled(true) failed: %v", err)
 	}
 
-	// User-installed plugin with same ID overrides bundled version; removing it falls back to bundled.
-	writeExt(userDir, "corp-host", "2.0.0")
-	list = mgr.Reload()
-	if len(list) != 1 || list[0].Version != "2.0.0" || list[0].Bundled {
-		t.Fatalf("expected user plugin to override bundled plugin, got %+v", list)
-	}
+	// Removing a seeded plugin really uninstalls it and prevents re-seeding on subsequent Reload.
 	if err := mgr.Remove("corp-host"); err != nil {
-		t.Fatalf("expected removing user override to succeed: %v", err)
+		t.Fatalf("expected removing seeded plugin to succeed: %v", err)
 	}
-	list = mgr.List()
-	if len(list) != 1 || list[0].Version != "1.0.0" || !list[0].Bundled {
-		t.Fatalf("expected fallback to bundled plugin after removing user override, got %+v", list)
+	if got := mgr.Reload(); len(got) != 0 {
+		t.Fatalf("expected dismissed bundled plugin not to resurrect on Reload, got %+v", got)
+	}
+
+	// Explicitly installing clears the dismissed marker.
+	writeExt(reinstallSrc, "corp-host", "1.1.0")
+	res, err := mgr.Install(context.Background(), InstallRequest{Source: filepath.Join(reinstallSrc, "corp-host")})
+	if err != nil || len(res.Installed) != 1 || res.Installed[0].Version != "1.1.0" {
+		t.Fatalf("reinstall failed: res=%+v err=%v", res, err)
+	}
+	if reg := mgr.readRegistryLocked(); reg.DismissedBundled["corp-host"] {
+		t.Fatal("expected explicit Install to clear dismissedBundled marker")
 	}
 }
 
-func TestNewerBundledPluginWinsOverStaleUserCopy(t *testing.T) {
+func TestNewerBundledSeedUpgradesStaleUserCopy(t *testing.T) {
 	bundledDir := t.TempDir()
 	userDir := t.TempDir()
 	localUpgradeSrc := t.TempDir()
@@ -193,8 +200,7 @@ func TestNewerBundledPluginWinsOverStaleUserCopy(t *testing.T) {
 		}
 	}
 
-	// Simulate an older user-installed plugin (v1.6.5) with git provenance and settings,
-	// while the app ships a newer bundled plugin (v1.6.7).
+	// Simulate an older user-installed plugin (v1.6.5) with git provenance, while the app ships a newer seed (v1.6.7).
 	writeExt(bundledDir, "corp-host", "1.6.7", "BundledProvider")
 	writeExt(userDir, "corp-host", "1.6.5", "StaleUserProvider")
 	regRaw := `{
@@ -214,87 +220,51 @@ func TestNewerBundledPluginWinsOverStaleUserCopy(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(userDir, RegistryFileName), []byte(regRaw), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	settingsPath := filepath.Join(userDir, ".settings", "corp-host.json")
-	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(settingsPath, []byte(`{"values":{"token":"keep-me"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
 	mgr := NewManager(userDir, nil)
 	mgr.SetBundledDirs(bundledDir)
 	list := mgr.Reload()
-	if len(list) != 1 {
-		t.Fatalf("expected 1 plugin, got %+v", list)
-	}
-	got := list[0]
-	if !got.Bundled || got.Version != "1.6.7" || got.SourceType != "bundled" || got.Source != "" || got.Commit != "" {
-		t.Fatalf("expected newer bundled plugin with clean bundled provenance, got %+v", got)
+	if len(list) != 1 || list[0].Version != "1.6.7" || list[0].SourceType != "git" || list[0].Source != "https://git.example.com/org/plugins.git" || list[0].Commit != "" {
+		t.Fatalf("expected newer seed to upgrade user copy while preserving git source (cleared stale commit), got %+v", list)
 	}
 	if prov, ok := mgr.ActiveFeedbackProvider(); !ok || prov.Spec.Provider != "BundledProvider" {
-		t.Fatalf("expected active provider from newer bundled plugin, got ok=%v prov=%+v", ok, prov)
-	}
-
-	// CheckUpdates must not treat the shadowed stale user copy as an updatable git plugin.
-	checks := mgr.CheckUpdates(context.Background(), "corp-host")
-	if len(checks) != 1 || checks[0].Checkable {
-		t.Fatalf("expected bundled plugin to be non-checkable against stale user provenance, got %+v", checks)
-	}
-
-	// Remove must refuse while bundled is active and must not wipe persisted settings.
-	if err := mgr.Remove("corp-host"); err == nil {
-		t.Fatal("expected Remove to fail when bundled version is active over stale user copy")
-	}
-	if _, err := os.Stat(settingsPath); err != nil {
-		t.Fatalf("expected settings file to survive rejected Remove: %v", err)
-	}
-
-	// Disabling persists even when bundled wins over stale user copy.
-	if info, err := mgr.SetEnabled("corp-host", false); err != nil || info.Enabled || !info.Bundled {
-		t.Fatalf("expected SetEnabled(false) on active bundled plugin to persist, got info=%+v err=%v", info, err)
-	}
-	if info, err := mgr.SetEnabled("corp-host", true); err != nil || !info.Enabled || !info.Bundled {
-		t.Fatalf("expected SetEnabled(true) on active bundled plugin to restore, got info=%+v err=%v", info, err)
+		t.Fatalf("expected active provider from upgraded seed, got ok=%v prov=%+v", ok, prov)
 	}
 
 	// Prerelease precedence: stable 1.6.7 > 1.6.7-beta.1, and beta.10 > beta.2.
 	writeExt(userDir, "corp-host", "1.6.7-beta.1", "StalePre")
 	list = mgr.Reload()
-	if len(list) != 1 || !list[0].Bundled || list[0].Version != "1.6.7" {
-		t.Fatalf("expected stable bundled 1.6.7 to beat prerelease user 1.6.7-beta.1, got %+v", list)
+	if len(list) != 1 || list[0].Version != "1.6.7" {
+		t.Fatalf("expected stable seed 1.6.7 to upgrade prerelease user 1.6.7-beta.1, got %+v", list)
 	}
 	writeExt(bundledDir, "corp-host", "1.6.7-beta.10", "BundledBeta10")
 	writeExt(userDir, "corp-host", "1.6.7-beta.2", "UserBeta2")
 	list = mgr.Reload()
-	if len(list) != 1 || !list[0].Bundled || list[0].Version != "1.6.7-beta.10" {
-		t.Fatalf("expected bundled 1.6.7-beta.10 to beat user 1.6.7-beta.2, got %+v", list)
+	if len(list) != 1 || list[0].Version != "1.6.7-beta.10" {
+		t.Fatalf("expected seed 1.6.7-beta.10 to upgrade user 1.6.7-beta.2, got %+v", list)
 	}
 
-	// Restore bundled to 1.6.7: equal version, non-semver local dev version, and newer user version still win.
+	// Equal version, non-semver local dev version, and newer user version are never overwritten by seed.
 	writeExt(bundledDir, "corp-host", "1.6.7", "BundledProvider")
 	writeExt(userDir, "corp-host", "1.6.7", "SameVersionUser")
 	list = mgr.Reload()
-	if len(list) != 1 || list[0].Bundled || list[0].Version != "1.6.7" {
-		t.Fatalf("expected equal user version to override bundled plugin, got %+v", list)
+	if prov, ok := mgr.ActiveFeedbackProvider(); !ok || prov.Spec.Provider != "SameVersionUser" || len(list) != 1 {
+		t.Fatalf("expected equal user version to stay untouched, got prov=%+v list=%+v", prov, list)
 	}
 
 	writeExt(userDir, "corp-host", "dev", "DevUser")
 	list = mgr.Reload()
-	if len(list) != 1 || list[0].Bundled || list[0].Version != "dev" {
-		t.Fatalf("expected non-semver local dev user override to stay active, got %+v", list)
+	if len(list) != 1 || list[0].Version != "dev" {
+		t.Fatalf("expected non-semver local dev user copy to stay untouched, got %+v", list)
 	}
 
-	// Installing a newer version (1.6.8) via Install switches cleanly back to user-managed copy.
+	// Installing a newer version (1.6.8) via Install upgrades cleanly.
 	writeExt(userDir, "corp-host", "1.6.5", "StaleUserProvider")
 	mgr.Reload()
 	writeExt(localUpgradeSrc, "corp-host", "1.6.8", "UpgradedUserProvider")
 	res, err := mgr.Install(context.Background(), InstallRequest{Source: filepath.Join(localUpgradeSrc, "corp-host")})
-	if err != nil {
-		t.Fatalf("Install upgrade failed: %v", err)
-	}
-	if len(res.Installed) != 1 || res.Installed[0].Bundled || res.Installed[0].Version != "1.6.8" {
-		t.Fatalf("expected installed 1.6.8 to become active over bundled 1.6.7, got %+v", res.Installed)
+	if err != nil || len(res.Installed) != 1 || res.Installed[0].Version != "1.6.8" {
+		t.Fatalf("Install upgrade failed: res=%+v err=%v", res, err)
 	}
 	if prov, ok := mgr.ActiveFeedbackProvider(); !ok || prov.Spec.Provider != "UpgradedUserProvider" {
 		t.Fatalf("expected active provider from installed 1.6.8, got ok=%v prov=%+v", ok, prov)
@@ -699,8 +669,9 @@ func TestHostExtensionRelayPolicyAggregationAndToggle(t *testing.T) {
 
 	writePlugin("corp-remote", &HostRelaySpec{DisableRemoteDevices: true})
 	writePlugin("corp-public-relay", &HostRelaySpec{
-		DisablePublicRelay: true,
-		DefaultRelayURL:    "HTTPS://Relay.Intranet.Example:8443/",
+		DisablePublicRelay:      true,
+		DefaultRelayURL:         "HTTPS://Relay.Intranet.Example:8443/",
+		PreferDirectFriendTopic: true,
 	})
 	writePlugin("corp-secondary-relay", &HostRelaySpec{
 		DefaultRelayURL: "http://10.0.0.9:8787",
@@ -728,7 +699,7 @@ func TestHostExtensionRelayPolicyAggregationAndToggle(t *testing.T) {
 	}
 
 	policy := mgr.EffectiveHostRelayPolicy()
-	if !policy.DisableRemoteDevices || !policy.DisablePublicRelay || policy.DefaultRelayURL != "https://relay.intranet.example:8443" {
+	if !policy.DisableRemoteDevices || !policy.DisablePublicRelay || !policy.PreferDirectFriendTopic || policy.DefaultRelayURL != "https://relay.intranet.example:8443" {
 		t.Fatalf("expected aggregated relay policy with normalized defaultRelayUrl, got %+v", policy)
 	}
 
@@ -736,15 +707,15 @@ func TestHostExtensionRelayPolicyAggregationAndToggle(t *testing.T) {
 		t.Fatalf("disable corp-remote: %v", err)
 	}
 	policy = mgr.EffectiveHostRelayPolicy()
-	if policy.DisableRemoteDevices || !policy.DisablePublicRelay || policy.DefaultRelayURL != "https://relay.intranet.example:8443" {
-		t.Fatalf("expected only DisablePublicRelay + defaultRelayUrl after disabling corp-remote, got %+v", policy)
+	if policy.DisableRemoteDevices || !policy.DisablePublicRelay || !policy.PreferDirectFriendTopic || policy.DefaultRelayURL != "https://relay.intranet.example:8443" {
+		t.Fatalf("expected only DisablePublicRelay + PreferDirectFriendTopic + defaultRelayUrl after disabling corp-remote, got %+v", policy)
 	}
 
 	if _, err := mgr.SetEnabled("corp-public-relay", false); err != nil {
 		t.Fatalf("disable corp-public-relay: %v", err)
 	}
 	policy = mgr.EffectiveHostRelayPolicy()
-	if policy.DisableRemoteDevices || policy.DisablePublicRelay || policy.DefaultRelayURL != "http://10.0.0.9:8787" {
+	if policy.DisableRemoteDevices || policy.DisablePublicRelay || policy.PreferDirectFriendTopic || policy.DefaultRelayURL != "http://10.0.0.9:8787" {
 		t.Fatalf("expected fallback to secondary plugin defaultRelayUrl, got %+v", policy)
 	}
 
@@ -752,7 +723,7 @@ func TestHostExtensionRelayPolicyAggregationAndToggle(t *testing.T) {
 		t.Fatalf("disable corp-secondary-relay: %v", err)
 	}
 	policy = mgr.EffectiveHostRelayPolicy()
-	if policy.DisableRemoteDevices || policy.DisablePublicRelay || policy.DefaultRelayURL != "" {
+	if policy.DisableRemoteDevices || policy.DisablePublicRelay || policy.PreferDirectFriendTopic || policy.DefaultRelayURL != "" {
 		t.Fatalf("expected empty policy after disabling all plugins, got %+v", policy)
 	}
 

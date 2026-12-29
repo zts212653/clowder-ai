@@ -509,9 +509,11 @@ function AddAccountPlatformBody({
             {addCap.tokenLabel || L("令牌 / 配置", "Token / Config")}
           </button>
         )}
-        <button type="button" className={`seg-btn${addMode === "import" ? " is-active" : ""}`} onClick={() => onSwitchMode("import")}>
-          {L("Magpie 导入", "Magpie Import")}
-        </button>
+        {addCap?.source !== "plugin" && (
+          <button type="button" className={`seg-btn${addMode === "import" ? " is-active" : ""}`} onClick={() => onSwitchMode("import")}>
+            {L("Magpie 导入", "Magpie Import")}
+          </button>
+        )}
       </div>
 
       {addMode !== "import" && (
@@ -553,7 +555,7 @@ function AddAccountEntitySwitch({
   return (
     <div className="seg seg-full">
       <button type="button" className={`seg-btn${addEntityKind === "account" ? " is-active" : ""}`} onClick={onSelectAccount}>
-        {L("平台账号 (OAuth)", "Platform Account (OAuth)")}
+        {L("平台账号", "Platform account")}
       </button>
       <button type="button" className={`seg-btn${addEntityKind === "provider" ? " is-active" : ""}`} onClick={onSelectProvider}>
         {L("API 服务商 / 密钥", "API Provider / Key")}

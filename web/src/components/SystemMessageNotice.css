@@ -1,0 +1,200 @@
+/* Unified desktop & mobile system notices and delayed approval receipts (Plan A) */
+
+.sys-short {
+  align-self: center;
+  font-size: 0.85714rem;
+  line-height: 1.45;
+  color: var(--ink-3);
+  text-align: center;
+  padding: 1px 6px;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
+.sys-anchor {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 0;
+  font-size: 0.89286rem;
+  line-height: 1.48;
+  color: var(--ink-3);
+}
+
+.sys-anchor::before,
+.sys-anchor::after {
+  content: "";
+  flex: 1 1 20px;
+  min-width: 12px;
+  height: 1px;
+  background: var(--hairline);
+}
+
+.sys-anchor-inner {
+  display: inline-flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6px;
+  max-width: 86%;
+  min-width: 0;
+  text-align: center;
+}
+
+.sys-anchor.is-mobile,
+.sys-anchor.is-multiline {
+  gap: 0;
+  padding: 2px 4px;
+}
+
+.sys-anchor.is-mobile::before,
+.sys-anchor.is-mobile::after,
+.sys-anchor.is-multiline::before,
+.sys-anchor.is-multiline::after {
+  display: none;
+}
+
+.sys-anchor.is-mobile .sys-anchor-inner,
+.sys-anchor.is-multiline .sys-anchor-inner {
+  max-width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.sys-anchor.is-multiline .sys-anchor-text {
+  white-space: pre-wrap;
+}
+
+.sys-ico {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.sys-ico.is-ok {
+  color: var(--green);
+}
+
+.sys-ico.is-err {
+  color: var(--danger);
+}
+
+.sys-ico.is-muted {
+  color: var(--ink-3);
+}
+
+.sys-anchor-text {
+  min-width: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
+.sys-anchor-verb {
+  color: var(--ink-2);
+}
+
+.sys-anchor-primary {
+  font-weight: 550;
+  color: var(--ink-strong);
+}
+
+.sys-anchor-sub {
+  color: var(--ink-3);
+}
+
+.sys-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.85714rem;
+  color: var(--ink-2);
+  padding: 0 5px;
+  margin-left: 4px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  vertical-align: baseline;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.sys-jump-btn:hover {
+  color: var(--blue);
+  background: var(--hover);
+}
+
+.sys-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--subtle);
+  font-size: 0.89286rem;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.sys-notice-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
+.sys-notice-title {
+  color: var(--ink-strong);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.sys-notice-status {
+  color: var(--danger);
+  font-weight: 550;
+}
+
+.sys-notice-err {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.sys-notice-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
+@media (max-width: 520px) {
+  .sys-anchor {
+    gap: 0;
+    padding: 2px 4px;
+  }
+
+  .sys-anchor::before,
+  .sys-anchor::after {
+    display: none;
+  }
+
+  .sys-anchor-inner {
+    max-width: 100%;
+    justify-content: flex-start;
+    text-align: left;
+  }
+}

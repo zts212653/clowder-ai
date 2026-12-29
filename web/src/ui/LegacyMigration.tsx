@@ -2,7 +2,6 @@ import { X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, isAgentReady, type Agent, type LegacyDetectResponse, type Topic } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { fetchCached, getCached, setCached, VIEW_CACHE_KEYS } from "../lib/viewCache";
 import { AgentAvatar, AVATAR_SIZE } from "./AgentAvatar";
 import { SelectField } from "./SelectField";
 import { buildLegacySummaryLines, type LegacySummaryLines } from "./legacyMigrationSummary";
@@ -10,31 +9,26 @@ import "./LegacyMigration.css";
 
 interface Props {
   autoFocusPath?: boolean;
-  variant?: "banner" | "settings";
   agents: Agent[];
-  hideWhenNoReadyAgents?: boolean;
-  configureLabel?: string;
   onConfigure?: () => void;
   onOpenTopic?: (topicId: string) => void;
   onStarted: (topic: Topic) => void;
 }
 
-type LegacyBusy = "scan" | "pick" | "start" | "dismiss" | null;
+type LegacyBusy = "scan" | "pick" | "start" | null;
 type SummaryLines = LegacySummaryLines;
 
 function useLegacyMigrationState(agents: Agent[], onStarted: (topic: Topic) => void) {
   const { L } = useI18n();
   const readyAgents = useMemo(() => agents.filter(isAgentReady), [agents]);
-  const initialCached = getCached<LegacyDetectResponse>(VIEW_CACHE_KEYS.legacyMigrationDetect);
-  const initialRoot = initialCached?.found ? (initialCached.activeSource?.rootDir ?? "") : "";
 
-  const [path, setPath] = useState(initialRoot);
-  const [appliedPath, setAppliedPath] = useState(initialRoot);
-  const [scan, setScan] = useState<{ path: string; force?: boolean; seq: number }>({ path: "", force: false, seq: 0 });
-  const [result, setResult] = useState<LegacyDetectResponse | undefined>(initialCached);
+  const [path, setPath] = useState("");
+  const [appliedPath, setAppliedPath] = useState("");
+  const [scan, setScan] = useState<{ path: string; seq: number }>({ path: "", seq: 0 });
+  const [result, setResult] = useState<LegacyDetectResponse | undefined>(undefined);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [selectedLeadId, setSelectedLeadId] = useState("");
-  const [busy, setBusy] = useState<LegacyBusy>(() => (initialCached ? null : "scan"));
+  const [busy, setBusy] = useState<LegacyBusy>("scan");
   const [error, setError] = useState("");
   const [needsAgent, setNeedsAgent] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -42,29 +36,11 @@ function useLegacyMigrationState(agents: Agent[], onStarted: (topic: Topic) => v
   useEffect(() => {
     let active = true;
     const isDefault = scan.path === "";
-    if (isDefault && !scan.force) {
-      const cached = getCached<LegacyDetectResponse>(VIEW_CACHE_KEYS.legacyMigrationDetect);
-      if (cached) {
-        const autoRoot = cached.found ? (cached.activeSource?.rootDir ?? "") : "";
-        setResult(cached);
-        setSelectedIdx(0);
-        setPath(autoRoot);
-        setAppliedPath(autoRoot);
-        setError("");
-        setBusy(null);
-        return () => { active = false; };
-      }
-    }
     setBusy("scan");
     setResult(undefined);
     setSelectedIdx(0);
     setError("");
-    const req = isDefault
-      ? fetchCached(VIEW_CACHE_KEYS.legacyMigrationDetect, () => api.detectLegacyMigration(""), {
-          force: Boolean(scan.force),
-        })
-      : api.detectLegacyMigration(scan.path);
-    req.then(
+    api.detectLegacyMigration(scan.path).then(
       (data) => {
         if (!active) return;
         setResult(data);
@@ -98,7 +74,7 @@ function useLegacyMigrationState(agents: Agent[], onStarted: (topic: Topic) => v
   const lastTopicId = result?.lastTopicId?.trim() || "";
 
   function triggerRescan(nextPath: string) {
-    setScan((prev) => ({ path: nextPath.trim(), force: true, seq: prev.seq + 1 }));
+    setScan((prev) => ({ path: nextPath.trim(), seq: prev.seq + 1 }));
   }
 
   function selectCandidate(idx: number) {
@@ -117,7 +93,7 @@ function useLegacyMigrationState(agents: Agent[], onStarted: (topic: Topic) => v
     inputRef.current?.focus();
   }
 
-  async function act(action: "pick" | "start" | "dismiss") {
+  async function act(action: "pick" | "start") {
     setBusy(action);
     setError("");
     try {
@@ -128,20 +104,11 @@ function useLegacyMigrationState(agents: Agent[], onStarted: (topic: Topic) => v
           setPath(picked.path);
           triggerRescan(picked.path);
         }
-      } else if (action === "dismiss") {
-        await api.dismissLegacyMigration();
-        const cached = getCached<LegacyDetectResponse>(VIEW_CACHE_KEYS.legacyMigrationDetect);
-        if (cached) setCached(VIEW_CACHE_KEYS.legacyMigrationDetect, { ...cached, dismissed: true });
-        setResult((prev) => (prev ? { ...prev, dismissed: true } : undefined));
       } else if (source) {
         const { topic } = await api.startLegacyMigration({
           sourceDir: source.rootDir,
           leadAgentId: selectedLeadId || undefined,
         });
-        const cached = getCached<LegacyDetectResponse>(VIEW_CACHE_KEYS.legacyMigrationDetect);
-        if (cached) {
-          setCached(VIEW_CACHE_KEYS.legacyMigrationDetect, { ...cached, dismissed: true, lastTopicId: topic.id });
-        }
         setResult((prev) => (prev ? { ...prev, dismissed: true, lastTopicId: topic.id } : undefined));
         onStarted(topic);
       }
@@ -197,11 +164,10 @@ function LegacyLeadPicker({
 }
 
 function LegacyMigrationResultRow({
-  state, summary, configureLabel, onConfigure, onOpenTopic,
+  state, summary, onConfigure, onOpenTopic,
 }: {
   state: ReturnType<typeof useLegacyMigrationState>;
   summary: SummaryLines;
-  configureLabel?: string;
   onConfigure?: () => void;
   onOpenTopic?: (topicId: string) => void;
 }) {
@@ -313,7 +279,7 @@ function LegacyMigrationResultRow({
           onConfigure && (
             <div className="legacy-actions">
               <button type="button" className="btn btn-sm" onClick={onConfigure}>
-                {configureLabel || L("成员设置", "Members")}
+                {L("成员设置", "Members")}
               </button>
             </div>
           )
@@ -323,17 +289,26 @@ function LegacyMigrationResultRow({
   );
 }
 
-function LegacyMigrationSettingsView({
-  state, summary, configureLabel, onConfigure, onOpenTopic,
-}: {
-  state: ReturnType<typeof useLegacyMigrationState>;
-  summary: SummaryLines;
-  configureLabel?: string;
-  onConfigure?: () => void;
-  onOpenTopic?: (topicId: string) => void;
-}) {
+export function LegacyMigration({
+  autoFocusPath,
+  agents,
+  onConfigure,
+  onOpenTopic,
+  onStarted,
+}: Props) {
   const { L } = useI18n();
-  const { path, setPath, triggerRescan, selectedIdx, selectCandidate, clearPath, inputRef, busy, setError, candidates, act } = state;
+  const state = useLegacyMigrationState(agents, onStarted);
+
+  const focused = useRef(false);
+  const { inputRef, busy, path, setPath, triggerRescan, selectedIdx, selectCandidate, clearPath, setError, candidates, act } = state;
+  useEffect(() => {
+    if (!autoFocusPath || focused.current || busy || !inputRef.current) return;
+    focused.current = true;
+    inputRef.current.focus({ preventScroll: true });
+    inputRef.current.scrollIntoView({ block: "nearest" });
+  }, [autoFocusPath, busy, inputRef]);
+
+  const summary = buildLegacySummaryLines(state.source?.counts, L);
 
   return (
     <div className="inset-group legacy-migration-group" aria-busy={!!busy}>
@@ -410,95 +385,8 @@ function LegacyMigrationSettingsView({
       <div className="inset-div" />
       <LegacyMigrationResultRow
         state={state} summary={summary}
-        configureLabel={configureLabel} onConfigure={onConfigure} onOpenTopic={onOpenTopic}
+        onConfigure={onConfigure} onOpenTopic={onOpenTopic}
       />
-    </div>
-  );
-}
-
-export function LegacyMigration({
-  variant = "banner",
-  autoFocusPath,
-  agents,
-  hideWhenNoReadyAgents = false,
-  configureLabel,
-  onConfigure,
-  onOpenTopic,
-  onStarted,
-}: Props) {
-  const { L } = useI18n();
-  const isSettings = variant === "settings";
-  const state = useLegacyMigrationState(agents, onStarted);
-
-  const focused = useRef(false);
-  const { inputRef, busy } = state;
-  useEffect(() => {
-    if (!autoFocusPath || focused.current || busy || !inputRef.current) return;
-    focused.current = true;
-    inputRef.current.focus({ preventScroll: true });
-    inputRef.current.scrollIntoView({ block: "nearest" });
-  }, [autoFocusPath, busy, inputRef]);
-
-  if (!isSettings) {
-    if (hideWhenNoReadyAgents && state.readyAgents.length === 0) return null;
-    if (!state.source || state.result?.dismissed || state.lastTopicId) return null;
-  }
-
-  const summary = buildLegacySummaryLines(state.source?.counts, L);
-  if (isSettings) {
-    return (
-      <LegacyMigrationSettingsView
-        state={state} summary={summary}
-        configureLabel={configureLabel} onConfigure={onConfigure} onOpenTopic={onOpenTopic}
-      />
-    );
-  }
-
-  const ctaLabel = summary.showReviewOptionsCTA
-    ? L("查看可选项", "Review options")
-    : L("开始搬家", "Start move");
-
-  return (
-    <div className="legacy-migration-banner" aria-busy={!!state.busy}>
-      <div className="legacy-copy" role="status">
-        <strong>{L("发现旧版 Clowder AI 数据", "Clowder AI data found")}</strong>
-        {summary.primary && (
-          <div className={`legacy-summary${summary.isZeroRecommended ? " is-muted" : ""}`}>
-            {summary.primary}
-          </div>
-        )}
-        {summary.secondary && (
-          <div className="legacy-secondary-line">{summary.secondary}</div>
-        )}
-        {!state.canRun && (
-          <div className="legacy-summary">
-            {L("搬家需要至少一位就绪成员。", "Set up a ready member to start the move.")}
-          </div>
-        )}
-      </div>
-      <div className="legacy-result-ctrl">
-        <LegacyLeadPicker
-          canRun={state.canRun} readyAgents={state.readyAgents}
-          selectedLeadId={state.selectedLeadId} busy={state.busy} onSelect={state.setSelectedLeadId}
-        />
-        <div className="legacy-actions">
-          {state.canRun ? (
-            <button type="button" className="btn btn-sm primary" disabled={!!state.busy} onClick={() => state.act("start")}>
-              {state.busy === "start" ? L("创建话题中…", "Creating topic…") : ctaLabel}
-            </button>
-          ) : (
-            onConfigure && (
-              <button type="button" className="btn btn-sm" onClick={onConfigure}>
-                {configureLabel || L("成员设置", "Members")}
-              </button>
-            )
-          )}
-          <button type="button" className="btn btn-sm ghost" disabled={!!state.busy} onClick={() => state.act("dismiss")}>
-            {L("暂不", "Not now")}
-          </button>
-        </div>
-      </div>
-      {state.error && <div className="legacy-error" role="alert">{state.error}</div>}
     </div>
   );
 }

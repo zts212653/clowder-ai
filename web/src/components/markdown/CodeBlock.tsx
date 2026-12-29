@@ -1,33 +1,17 @@
-import DOMPurify from "dompurify";
-import hljs from "highlight.js/lib/common";
-import cmakeLang from "highlight.js/lib/languages/cmake";
-import dartLang from "highlight.js/lib/languages/dart";
-import dockerfileLang from "highlight.js/lib/languages/dockerfile";
-import elixirLang from "highlight.js/lib/languages/elixir";
-import httpLang from "highlight.js/lib/languages/http";
-import latexLang from "highlight.js/lib/languages/latex";
-import nginxLang from "highlight.js/lib/languages/nginx";
-import nixLang from "highlight.js/lib/languages/nix";
-import powershellLang from "highlight.js/lib/languages/powershell";
-import protobufLang from "highlight.js/lib/languages/protobuf";
+import type DOMPurifyNS from "dompurify";
 import { Check, ChevronDown, ChevronUp, Code2, Copy, Download, Eye, Maximize2 } from "lucide-react";
 import { memo, useEffect, useMemo, useState } from "react";
+import {
+  ensureHighlightLanguage,
+  highlightCodeSync,
+  isHighlightLanguageLoaded,
+  resolveHighlightLanguage,
+} from "../../lib/codeHighlight";
 import { useI18n } from "../../lib/i18n";
 import { HtmlVisualFrame } from "./HtmlVisualFrame";
 import { SvgInlineFrame, SvgZoomLightbox, downloadSvgFile } from "./MediaLightbox";
 import { MermaidBlock } from "./MermaidBlock";
 import { prepareSvgForCanvas } from "./svgNormalize";
-
-hljs.registerLanguage("cmake", cmakeLang);
-hljs.registerLanguage("dart", dartLang);
-hljs.registerLanguage("dockerfile", dockerfileLang);
-hljs.registerLanguage("elixir", elixirLang);
-hljs.registerLanguage("http", httpLang);
-hljs.registerLanguage("latex", latexLang);
-hljs.registerLanguage("nginx", nginxLang);
-hljs.registerLanguage("nix", nixLang);
-hljs.registerLanguage("powershell", powershellLang);
-hljs.registerLanguage("protobuf", protobufLang);
 
 interface CodeBlockProps {
   className?: string;
@@ -57,20 +41,6 @@ function parseLanguage(className?: string, meta?: string): { lang: string; isPre
       ? "html"
       : rawLang;
   return { lang, isPreviewHint };
-}
-
-function highlightCode(code: string, lang: string): string {
-  try {
-    if (lang && hljs.getLanguage(lang)) {
-      return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
-    }
-  } catch {
-    // fall through to escaped plain text
-  }
-  return code
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
 }
 
 function SvgBlockHeader({
@@ -140,19 +110,54 @@ function SvgBlockHeader({
   );
 }
 
+let domPurifyCache: typeof DOMPurifyNS | null = null;
+let domPurifyPromise: Promise<typeof DOMPurifyNS> | null = null;
+
+function loadDOMPurify(): Promise<typeof DOMPurifyNS> {
+  if (domPurifyCache) return Promise.resolve(domPurifyCache);
+  if (!domPurifyPromise) {
+    domPurifyPromise = import("dompurify")
+      .then((mod) => {
+        domPurifyCache = mod.default;
+        return domPurifyCache;
+      })
+      .catch((err) => {
+        domPurifyPromise = null;
+        throw err;
+      });
+  }
+  return domPurifyPromise;
+}
+
 function SvgBlock({ code, streaming }: { code: string; streaming?: boolean }) {
   const { L } = useI18n();
   const [mode, setMode] = useState<"preview" | "source">("preview");
   const [copied, setCopied] = useState(false);
   const [zoomOpen, setZoomOpen] = useState(false);
+  const [purify, setPurify] = useState<typeof DOMPurifyNS | null>(() => domPurifyCache);
+
+  useEffect(() => {
+    if (streaming || !code.trim() || purify) return;
+    let active = true;
+    void loadDOMPurify()
+      .then((dp) => {
+        if (active) setPurify(() => dp);
+      })
+      .catch(() => {
+        // fallback stays in source view
+      });
+    return () => {
+      active = false;
+    };
+  }, [code, streaming, purify]);
 
   const sanitizedSvg = useMemo(() => {
-    if (streaming || !code.trim()) return "";
-    return DOMPurify.sanitize(code, {
+    if (streaming || !code.trim() || !purify) return "";
+    return purify.sanitize(code, {
       USE_PROFILES: { svg: true, svgFilters: true },
       FORBID_TAGS: ["script", "foreignObject"],
     });
-  }, [code, streaming]);
+  }, [code, streaming, purify]);
 
   const inlineSvg = useMemo(() => prepareSvgForCanvas(sanitizedSvg), [sanitizedSvg]);
   const zoomSvg = useMemo(
@@ -417,9 +422,22 @@ export const CodeBlock = memo(function CodeBlock({
 
   // Keep all hooks above early returns so streaming language changes (e.g. ``` -> ```mermaid)
   // and HTML preview/source toggles never violate React's Rules of Hooks (#300 / #310).
+  const canonicalLang = isSpecialBlock ? null : resolveHighlightLanguage(lang);
+  const [highlightTick, setHighlightTick] = useState(0);
+  useEffect(() => {
+    if (!canonicalLang || isHighlightLanguageLoaded(canonicalLang)) return;
+    let active = true;
+    void ensureHighlightLanguage(canonicalLang).then((loaded) => {
+      if (active && loaded) setHighlightTick((n) => n + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, [canonicalLang]);
+
   const highlighted = useMemo(
-    () => (isSpecialBlock ? "" : highlightCode(normalized, lang)),
-    [isSpecialBlock, normalized, lang],
+    () => (isSpecialBlock ? "" : highlightCodeSync(normalized, canonicalLang ?? undefined)),
+    [isSpecialBlock, normalized, canonicalLang, highlightTick],
   );
 
   if (lang === "mermaid") return <MermaidBlock code={normalized} streaming={streaming} />;

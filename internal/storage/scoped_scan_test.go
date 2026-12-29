@@ -8,35 +8,20 @@ import (
 	"time"
 )
 
-func TestDefaultFastScanSkipsCLIAndKeepsUnmeasuredInventory(t *testing.T) {
+func TestDefaultScanPublishesBeforeGit(t *testing.T) {
 	t.Parallel()
-	dataDir := t.TempDir()
-	dataPath := filepath.Join(dataDir, "clowder.db")
-	if err := os.WriteFile(dataPath, []byte("db"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	src := Sources{DataPath: dataPath}
-	snap, err := src.Scan(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("Scan failed: %v", err)
-	}
-	var cliCount int
-	for _, e := range snap.Entries {
-		if e.Group == "cli" {
-			cliCount++
-			if e.SizeState != SizeUnmeasured {
-				t.Fatalf("expected default fast scan CLI entry %s to be unmeasured, got %s", e.Path, e.SizeState)
-			}
-			if e.Bytes != 0 {
-				t.Fatalf("expected unmeasured CLI entry %s bytes=0, got %d", e.Path, e.Bytes)
-			}
+	db := filepath.Join(t.TempDir(), "db")
+	file(t, db)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	src := Sources{DataPath: db, Worktrees: func(ctx context.Context) ([]Entry, error) { <-ctx.Done(); return nil, ctx.Err() }}
+	_, err := src.Scan(ctx, func(p Snapshot) {
+		if p.Status == "done" && p.Current == ScopeClowder && p.Bytes >= 3 {
+			cancel()
 		}
-	}
-	if cliCount == 0 {
-		t.Fatal("expected CLI inventory entries to remain present for parity")
-	}
-	if snap.Truncated {
-		t.Fatalf("unmeasured CLI entries must not trigger Truncated=true (reason=%s)", snap.TruncatedReason)
+	})
+	if err != context.Canceled {
+		t.Fatal(err)
 	}
 }
 

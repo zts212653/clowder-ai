@@ -27,8 +27,8 @@ func (s *Server) SetLibraryManager(mgr *library.Manager) {
 		if s.engine != nil {
 			s.engine.SetFallbackInstructionsResolver(mgr.FallbackInstructionsForRuntime)
 		}
-		if s.companion != nil {
-			s.companion.SetLibrarySyncer(librarySyncerFor(mgr))
+		if cmp := s.loadedCompanionMgr(); cmp != nil {
+			cmp.SetLibrarySyncer(librarySyncerFor(mgr))
 		}
 		s.attachPluginLibrarySyncer()
 		_ = s.routerSvc()

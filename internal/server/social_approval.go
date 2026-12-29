@@ -146,6 +146,7 @@ func (h socialPublishProfileHandler) Execute(ctx context.Context, a store.Approv
 	if err := json.Unmarshal([]byte(a.PayloadJSON), &in); err != nil {
 		return nil, "", err
 	}
+	h.s.fillSocialProfileAvatar(ctx, &in)
 	prof, localWarn, err := h.s.remoteState.social.PublishProfile(ctx, in)
 	if err != nil {
 		return nil, "", err
@@ -245,7 +246,7 @@ func (h socialKnockHandler) Validate(_ context.Context, _ store.Topic, raw json.
 		target = friends.FormatFriendID(in.DeviceID)
 	}
 	res.Title = fmt.Sprintf("向「%s」发送敲门申请", target)
-	res.Summary = "将通过现有端到端加密好友握手信箱发送，对方同意后自动建立 2 人猫群。"
+	res.Summary = "将通过现有端到端加密好友握手信箱发送，对方同意后即可建立端到端加密好友连接并开启 1 对 1 对话。"
 	res.Preview = []store.ApprovalPreviewRow{
 		{Label: "目标同好", Value: target},
 		{Label: "敲门来意", Value: in.Intro},

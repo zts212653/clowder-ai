@@ -8,7 +8,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	restoreHome := procutil.IsolateTestHome()
+	restoreHome := procutil.IsolateTestHomeUnless("CLOWDER_TEST_HOOK_ENV_HELPER", "CLOWDER_TEST_RESOLVE_LAUNCH_HOOK")
 	code := m.Run()
 	restoreHome()
 	os.Exit(code)

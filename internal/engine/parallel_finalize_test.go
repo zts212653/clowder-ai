@@ -113,8 +113,8 @@ func (f *parallelFailureFixture) runGroup(t *testing.T, thenNotify string) *para
 	}
 	f.eng.mu.Lock()
 	f.eng.slotCoord.pendingParallelFinals[f.sub.ID]++
+	f.eng.trackTaskLocked()
 	f.eng.mu.Unlock()
-	f.eng.wg.Add(1)
 	f.eng.finishParallelGroup(g)
 	return g
 }
@@ -346,5 +346,25 @@ func TestReleaseParallelTopicEntryReleasesOnce(t *testing.T) {
 	success, failure := f.sourceReceipts(t)
 	if success != 1 || failure != 0 {
 		t.Fatalf("expected single success return receipt, got success=%d failure=%d", success, failure)
+	}
+}
+
+func TestParallelGroupDrainsEndlessReturnBeforeIdle(t *testing.T) {
+	t.Parallel()
+	runner := newControlledSteerRunner(nil)
+	eng, st := setupControlledReturnEngine(t, runner, "")
+	defer runner.Release()
+	tp := mustTopic(t, st, store.Topic{Title: "并行收口", LeadAgentID: "claude", Status: store.TopicWorking, EndlessMode: true})
+	defer st.SetTopicEndlessMode(context.Background(), tp.ID, false)
+	sysEntry(t, st, tp.ID, "回传", "目标", "claude", 0)
+	events, cancel := eng.Broker().Subscribe(tp.ID)
+	defer cancel()
+	f := parallelFailureFixture{eng: eng, sub: tp}
+	f.runGroup(t, "")
+	waitSignal(t, runner.started, "queued return did not start")
+	for len(events) > 0 {
+		if ev := <-events; ev.Type == "topic_updated" && ev.Data.(store.Topic).Status == store.TopicIdle {
+			t.Fatal("parallel completion published idle before the queued return started")
+		}
 	}
 }

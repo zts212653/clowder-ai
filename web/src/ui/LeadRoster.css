@@ -142,6 +142,10 @@
   max-width: 260px;
 }
 
+.lead-pill.is-endless {
+  max-width: 340px;
+}
+
 .lead-pill-av {
   position: relative;
   display: inline-flex;
@@ -562,11 +566,21 @@
 }
 
 @container chat-topbar (max-width: 440px) {
+  .lead-board-prefix {
+    display: none;
+  }
+
   .lead-pill + .lead-avatar-stack {
     display: none;
   }
 
   .lead-avatar-stack:not(:hover):not(:focus-within) .lead-av-btn:not(:first-child) {
     margin-left: -8px;
+  }
+}
+
+@container chat-topbar (max-width: 300px) {
+  .lead-board-btn {
+    display: none;
   }
 }

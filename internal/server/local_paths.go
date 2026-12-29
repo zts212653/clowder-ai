@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"os/exec"
-	"path/filepath"
 	goruntime "runtime"
 	"strings"
 	"time"
@@ -108,44 +106,14 @@ func (s *Server) handlePickFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func inspectLocalPaths(rawPaths []string) []LocalPathItem {
-	items := make([]LocalPathItem, 0, len(rawPaths))
-	seen := make(map[string]bool, len(rawPaths))
-	for _, raw := range rawPaths {
-		if len(items) >= maxLocalPathsPerOp {
-			break
-		}
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || strings.ContainsRune(trimmed, 0) || procutil.IsUNCOrDevicePath(trimmed) {
-			continue
-		}
-		clean := filepath.Clean(trimmed)
-		if procutil.IsUNCOrDevicePath(clean) {
-			continue
-		}
-		if abs, err := filepath.Abs(clean); err == nil {
-			clean = abs
-		}
-		if procutil.IsUNCOrDevicePath(clean) {
-			continue
-		}
-		key := procutil.PathKey(clean)
-		if seen[key] {
-			continue
-		}
-		info, err := os.Stat(clean)
-		if err != nil {
-			continue
-		}
-		seen[key] = true
-		var size int64
-		if !info.IsDir() {
-			size = info.Size()
-		}
+	inspected := procutil.InspectLocalPaths(rawPaths, maxLocalPathsPerOp)
+	items := make([]LocalPathItem, 0, len(inspected))
+	for _, info := range inspected {
 		items = append(items, LocalPathItem{
-			Path:  clean,
-			Name:  filepath.Base(clean),
-			IsDir: info.IsDir(),
-			Size:  size,
+			Path:  info.Path,
+			Name:  info.Name,
+			IsDir: info.IsDir,
+			Size:  info.Size,
 		})
 	}
 	return items

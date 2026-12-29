@@ -60,11 +60,15 @@ func TestExtractACPExecutorErrorAndWarningBuffer(t *testing.T) {
 		{name: "natural chinese warning ignored", in: "⚠ 注意：不要直接修改 main 分支", want: ""},
 		{name: "chinese doc mentioning http 404 ignored", in: "⚠ HTTP 404 处理建议", want: ""},
 		{name: "plain short http reply without warning ignored", in: "HTTP 404 Not Found", want: ""},
+		{name: "warning-prefixed cursor intercept", in: "⚠ Upgrade your plan to continue", want: "Upgrade your plan to continue"},
 	}
 	for _, tc := range cases {
 		if got := extractACPExecutorError(tc.in); got != tc.want {
 			t.Errorf("%s: extractACPExecutorError(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
 		}
+	}
+	if !acpIsAuthError(errors.New("Please sign in to continue")) {
+		t.Fatalf("expected cursor sign-in notice to classify as ACP auth error")
 	}
 }
 
@@ -138,11 +142,56 @@ func TestACPParserWarningLineBuffer(t *testing.T) {
 	if want := "⚠ 注意：先备份\n再执行迁移\n⚠ 准备检查\n⚠ 最后一行普通提示"; text3.String() != want {
 		t.Fatalf("flushed text = %q, want %q", text3.String(), want)
 	}
+
+	// 4. Standalone plain-text ACP intercepts (e.g. Cursor ACP) suppress reply text only when whole-turn.
+	thoughtEv := json.RawMessage(`{"sessionId":"s1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"translating..."}}}`)
+	toolEv := json.RawMessage(`{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"read_file"}}`)
+	imgEv := json.RawMessage(`{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"image","data":"AAAA","mimeType":"image/png"}}}`)
+	usageEv := json.RawMessage(`{"sessionId":"s1","update":{"sessionUpdate":"usage_update","inputTokens":10,"outputTokens":5}}`)
+	for _, tc := range []struct {
+		name              string
+		updates           []json.RawMessage
+		wantErr, wantText string
+	}{
+		{"cursor upgrade single chunk", []json.RawMessage{makeChunk("Upgrade your plan to continue")}, "Upgrade your plan to continue", ""},
+		{"cursor upgrade split + period + usage", []json.RawMessage{makeChunk("Upgrade "), makeChunk("your plan "), makeChunk("to continue.\n"), usageEv}, "Upgrade your plan to continue.", ""},
+		{"cursor payment method", []json.RawMessage{makeChunk("Add a payment method to continue")}, "Add a payment method to continue", ""},
+		{"cursor sign in + leading whitespace", []json.RawMessage{makeChunk("\n "), makeChunk("Please sign in to continue")}, "Please sign in to continue", ""},
+		{"leading whitespace before warning error", []json.RawMessage{makeChunk("  "), makeChunk("⚠ NOT_FOUND (code 404): Requested entity was not found.")}, "NOT_FOUND (code 404): Requested entity was not found.", ""},
+		{"prose continuing after intercept phrase", []json.RawMessage{makeChunk("Upgrade your plan to continue"), makeChunk(" is what Cursor returns.")}, "", "Upgrade your plan to continue is what Cursor returns."},
+		{"multiline reply quoting phrase on last line", []json.RawMessage{makeChunk("Cursor says:\nUpgrade your plan to continue")}, "", "Cursor says:\nUpgrade your plan to continue"},
+		{"backtick quoted phrase", []json.RawMessage{makeChunk("`Upgrade your plan to continue`")}, "", "`Upgrade your plan to continue`"},
+		{"preceded by thinking stays normal", []json.RawMessage{thoughtEv, makeChunk("Upgrade your plan to continue")}, "", "Upgrade your plan to continue"},
+		{"preceded by tool call stays normal", []json.RawMessage{toolEv, makeChunk("Upgrade your plan to continue")}, "", "Upgrade your plan to continue"},
+		{"prefix flushed before tool call", []json.RawMessage{makeChunk("Upgrade "), toolEv, makeChunk("your plan to continue")}, "", "Upgrade your plan to continue"},
+		{"reply image flushes buffered phrase", []json.RawMessage{makeChunk("Upgrade your plan to continue"), imgEv}, "", "Upgrade your plan to continue"},
+		{"incomplete prefix flushes at turn end", []json.RawMessage{makeChunk("Please")}, "", "Please"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &acpEventParser{}
+			var gotText strings.Builder
+			emit := func(ev Event) {
+				if ev.Kind == EventTextDelta {
+					gotText.WriteString(ev.Text)
+				}
+			}
+			for _, u := range tc.updates {
+				p.HandleUpdate(u, "s1", emit)
+			}
+			if gotErr := p.finishTurn(emit); gotErr != tc.wantErr {
+				t.Fatalf("finishTurn = %q, want %q", gotErr, tc.wantErr)
+			}
+			if gotText.String() != tc.wantText {
+				t.Fatalf("emitted text = %q, want %q", gotText.String(), tc.wantText)
+			}
+		})
+	}
 }
 
 func TestHelperACPWarningErrorProcess(t *testing.T) {
 	t.Parallel()
-	if os.Getenv("CLOWDER_TEST_ACP_WARN_HELPER") != "1" {
+	mode := os.Getenv("CLOWDER_TEST_ACP_WARN_HELPER")
+	if mode != "1" && mode != "cursor-intercept" {
 		return
 	}
 	sc := bufio.NewScanner(os.Stdin)
@@ -160,6 +209,11 @@ func TestHelperACPWarningErrorProcess(t *testing.T) {
 		case "session/new":
 			fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"agy-err-1","configOptions":[]}}`+"\n", req.ID)
 		case "session/prompt":
+			if mode == "cursor-intercept" {
+				fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Upgrade your plan to continue"}}}}`)
+				fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", req.ID)
+				continue
+			}
 			fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"inspecting..."}}}}`)
 			fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","title":"read_file"}}}`)
 			fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1","status":"completed","rawOutput":"ok"}}}`)
@@ -172,35 +226,44 @@ func TestHelperACPWarningErrorProcess(t *testing.T) {
 
 func TestAntigravityACPWarningErrorEndToEnd(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	runner := &ACPRunner{
-		AllowConcurrentPromptSteer: true,
-		Binary:                     os.Args[0],
-		Args:                       []string{"-test.run=^TestHelperACPWarningErrorProcess$"},
-	}
-	handle, err := runner.Run(ctx, RunRequest{
-		Prompt: "check pr #155",
-		Env:    map[string]string{"CLOWDER_TEST_ACP_WARN_HELPER": "1"},
-	})
-	if err != nil {
-		t.Fatalf("run failed: %v", err)
-	}
-	var text strings.Builder
-	var gotErr string
-	for ev := range handle.Events() {
-		switch ev.Kind {
-		case EventTextDelta:
-			text.WriteString(ev.Text)
-		case EventError:
-			gotErr = ev.Err
-		}
-	}
-	if text.Len() != 0 {
-		t.Fatalf("expected warning 404 error suppressed from text deltas, got %q", text.String())
-	}
-	if gotErr != "NOT_FOUND (code 404): Requested entity was not found." {
-		t.Fatalf("expected EventError with 404 message, got %q", gotErr)
+	for _, tc := range []struct {
+		mode, wantErr string
+	}{
+		{"1", "NOT_FOUND (code 404): Requested entity was not found."},
+		{"cursor-intercept", "Upgrade your plan to continue"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			runner := &ACPRunner{
+				AllowConcurrentPromptSteer: true,
+				Binary:                     os.Args[0],
+				Args:                       []string{"-test.run=^TestHelperACPWarningErrorProcess$"},
+			}
+			handle, err := runner.Run(ctx, RunRequest{
+				Prompt: "check pr #155",
+				Env:    map[string]string{"CLOWDER_TEST_ACP_WARN_HELPER": tc.mode},
+			})
+			if err != nil {
+				t.Fatalf("run failed: %v", err)
+			}
+			var text strings.Builder
+			var gotErr string
+			for ev := range handle.Events() {
+				switch ev.Kind {
+				case EventTextDelta:
+					text.WriteString(ev.Text)
+				case EventError:
+					gotErr = ev.Err
+				}
+			}
+			if text.Len() != 0 {
+				t.Fatalf("expected error text suppressed from text deltas, got %q", text.String())
+			}
+			if gotErr != tc.wantErr {
+				t.Fatalf("EventError = %q, want %q", gotErr, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -424,6 +487,89 @@ provider = "moonshot"
 	}
 	if !kimiConfigHasAPIKey("[providers.moonshot]\napi_key = 'sk-nested'\n") {
 		t.Fatalf("nested provider api_key should be detected")
+	}
+}
+
+func TestKimiConfigProbeEffortMetadata(t *testing.T) {
+	t.Parallel()
+	tomlDoc := `
+default_model = "native/new-model"
+[thinking]
+enabled = true
+effort = "medium"
+[models."native/old-model"]
+model = "k3"
+support_efforts = ["low", "high", "max"]
+default_effort = "max"
+overrides = { default_effort = "low" }
+[models."native/new-model"]
+model = "k3.1-pro"
+support_efforts = ["low", "medium", "high"]
+default_effort = "high"
+[models."native/default-only"]
+support_efforts = ["low", "high"]
+default_effort = "high"
+[models."native/no-tiers"]
+model = "gemini-3.1-pro"
+[providers.native]
+api_key = "private-sentinel"
+`
+	res, ok := parseKimiConfigToml(tomlDoc)
+	if !ok {
+		t.Fatalf("expected kimi config with declared effort metadata to parse")
+	}
+	if res.DefaultModel != "native/new-model" || strings.Join(res.DefaultEffortLevels, ",") != "low,medium,high" || res.DefaultEffort != "medium" {
+		t.Fatalf("unexpected kimi default effort metadata: %+v", res)
+	}
+	byID := map[string]ModelOption{}
+	for _, opt := range res.Options {
+		byID[opt.ID] = opt
+	}
+	if got := strings.Join(byID["native/old-model"].EffortLevels, ","); got != "low,high,max" || byID["native/old-model"].DefaultEffort != "low" {
+		t.Fatalf("expected overrides.default_effort to beat default_effort, got %+v", byID["native/old-model"])
+	}
+	if got := strings.Join(byID["native/default-only"].EffortLevels, ","); got != "low,high" || byID["native/default-only"].DefaultEffort != "high" {
+		t.Fatalf("expected default_effort fallback when thinking.effort is not supported, got %+v", byID["native/default-only"])
+	}
+	if len(byID["native/no-tiers"].EffortLevels) != 0 || byID["native/no-tiers"].DefaultEffort != "" {
+		t.Fatalf("must not invent tier levels for models without support_efforts: %+v", byID["native/no-tiers"])
+	}
+	if strings.Contains(fmt.Sprintf("%+v", res), "private-sentinel") {
+		t.Fatalf("credential fields must not leak into probed metadata: %+v", res)
+	}
+
+	disabledDoc := `
+default_model = "native/k3.1"
+[thinking]
+enabled = false
+effort = "high"
+[models."native/k3.1"]
+support_efforts = ["low", "high", "max"]
+default_effort = "high"
+[providers.native]
+api_key = "private-sentinel"
+`
+	res, ok = parseKimiConfigToml(disabledDoc)
+	if !ok || len(res.Options) != 1 {
+		t.Fatalf("expected disabled-thinking kimi config to parse: ok=%v res=%+v", ok, res)
+	}
+	if strings.Join(res.DefaultEffortLevels, ",") != "low,high,max" || res.DefaultEffort != "" {
+		t.Fatalf("thinking.enabled=false must not guess a default effort: %+v", res)
+	}
+	if res.Options[0].DefaultEffort != "" || strings.Join(res.Options[0].EffortLevels, ",") != "low,high,max" {
+		t.Fatalf("thinking.enabled=false must keep declared tiers but clear default effort: %+v", res.Options[0])
+	}
+
+	defaultThinkingDoc := `
+default_thinking = false
+default_model = "native/k3.1"
+[models."native/k3.1"]
+support_efforts = ["low", "high", "max"]
+default_effort = "high"
+`
+	res, ok = parseKimiConfigToml(defaultThinkingDoc)
+	if !ok || res.DefaultEffort != "" || res.Options[0].DefaultEffort != "" {
+		t.Fatalf("default_thinking=false must not guess a default effort: ok=%v res=%+v", ok, res)
 	}
 }
 
@@ -704,19 +850,60 @@ func TestFormatJSONRPCErrorPreservesDataDetail(t *testing.T) {
 	}
 }
 
-func TestGeminiParserResultAndTopLevelErrors(t *testing.T) {
+func TestGeminiRunnerACPAndQuotaModelUsage(t *testing.T) {
 	t.Parallel()
-	var got []Event
-	emit := func(ev Event) { got = append(got, ev) }
-
-	parseGeminiLine([]byte(`{"type":"error","message":"NOT_FOUND (code 404): Requested entity was not found."}`), emit)
-	parseGeminiLine([]byte(`{"type":"result","status":"error","error":{"message":"503 Service Unavailable"}}`), emit)
-
-	if len(got) != 2 || got[0].Kind != EventError || !strings.Contains(got[0].Err, "Requested entity was not found") {
-		t.Fatalf("unexpected first gemini error event: %+v", got)
+	// 1. Verify _meta.quota.model_usage resolves the real routed model when top-level model is omitted (e.g. `auto`).
+	var usageEv Event
+	emitACPPromptResultUsage(json.RawMessage(`{
+		"stopReason":"end_turn",
+		"usage":{"inputTokens":120,"outputTokens":45,"cachedReadTokens":30,"thoughtTokens":12},
+		"_meta":{"quota":{"model_usage":[{"model":"gemini-3.1-pro-preview","token_count":{"input_tokens":120,"output_tokens":45}}]}}
+	}`), "auto", func(ev Event) { usageEv = ev })
+	if usageEv.Kind != EventUsage || usageEv.Model != "gemini-3.1-pro-preview" || usageEv.InputTokens != 120 || usageEv.OutputTokens != 45 || usageEv.CacheReadTokens != 30 || usageEv.ReasoningTokens != 12 {
+		t.Fatalf("unexpected gemini ACP usage event: %+v", usageEv)
 	}
-	if got[1].Kind != EventError || !strings.Contains(got[1].Err, "503 Service Unavailable") {
-		t.Fatalf("unexpected second gemini error event: %+v", got)
+	if !acpIsAuthError(errors.New("Gemini API key is missing or not configured.")) {
+		t.Fatalf("expected Gemini missing API key error to classify as auth error")
+	}
+
+	// 2. Cross-platform end-to-end check against `gemini --acp --yolo` helper: probe, session/load replay suppression, usage.
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	argvPath := filepath.Join(dir, "argv.txt")
+	env := map[string]string{"GO_PARITY_HELPER": "gemini-acp", "PARITY_FILE": argvPath}
+	probed, ok := probeGeminiModels(withProbeEnv(context.Background(), ProbeEnvOverrides{ExtraEnv: env}), bin)
+	if !ok || probed.DefaultModel != "auto" || len(probed.Options) != 2 {
+		t.Fatalf("probeGeminiModels ACP failed: ok=%v %+v", ok, probed)
+	}
+	if raw, _ := os.ReadFile(argvPath); string(raw) != "--acp --yolo" {
+		t.Fatalf("gemini args = %q, want %q", string(raw), "--acp --yolo")
+	}
+
+	r := &GeminiRunner{Binary: bin}
+	h, err := r.Run(context.Background(), RunRequest{Cwd: dir, SessionID: "gem-sess-1", Prompt: "hi", Env: env})
+	if err != nil {
+		t.Fatalf("GeminiRunner.Run(session/load): %v", err)
+	}
+	var text strings.Builder
+	var gotUsage Event
+	for ev := range h.Events() {
+		switch ev.Kind {
+		case EventTextDelta:
+			text.WriteString(ev.Text)
+		case EventUsage:
+			gotUsage = ev
+		case EventError:
+			t.Fatalf("unexpected error: %s", ev.Err)
+		}
+	}
+	if text.String() != "hello acp" {
+		t.Fatalf("got text %q, want %q (history replay must be suppressed)", text.String(), "hello acp")
+	}
+	if gotUsage.Model != "gemini-3.8-flash" || gotUsage.InputTokens != 50 || gotUsage.OutputTokens != 10 {
+		t.Fatalf("unexpected usage: %+v", gotUsage)
 	}
 }
 

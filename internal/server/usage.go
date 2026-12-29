@@ -11,13 +11,59 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/accounts"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/usage"
 )
+
+func (s *Server) resolveCanonicalModel(adapter, model string) string {
+	adapter = strings.TrimSpace(adapter)
+	model = strings.TrimSpace(model)
+	if adapter == "" || model == "" {
+		return model
+	}
+	s.harnessState.mu.Lock()
+	cached := s.harnessState.cache
+	s.harnessState.mu.Unlock()
+	if _, res, ok := runtime.ResolveEffectiveModel(cached, adapter, model); ok && res.CanonicalID != "" {
+		return res.CanonicalID
+	}
+	return model
+}
+
+func (s *Server) usageContext(ctx context.Context) context.Context {
+	s.harnessState.mu.Lock()
+	cached, ch := s.harnessState.cache, s.harnessState.inFlight
+	s.harnessState.mu.Unlock()
+	if len(cached) == 0 && ch != nil {
+		timer := time.NewTimer(2 * time.Second)
+		select {
+		case <-ch:
+			s.harnessState.mu.Lock()
+			cached = s.harnessState.cache
+			s.harnessState.mu.Unlock()
+		case <-ctx.Done():
+		case <-timer.C:
+		}
+		timer.Stop()
+	}
+	byAdapter := make(map[string][]runtime.ModelOption, len(cached))
+	for _, h := range cached {
+		if id := strings.ToLower(strings.TrimSpace(h.ID)); id != "" && len(h.ModelOptions) > 0 {
+			byAdapter[id] = h.ModelOptions
+		}
+	}
+	if len(byAdapter) == 0 {
+		return ctx
+	}
+	return usage.WithModelResolver(ctx, func(adapter, model string) string {
+		return runtime.ResolveCanonicalModel(byAdapter[strings.ToLower(strings.TrimSpace(adapter))], model)
+	})
+}
 
 func (s *Server) handleUsageSummary(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	loc := usage.ParseLocation(q.Get("tz"))
-	res, err := usage.BuildSummary(r.Context(), s.store, q.Get("period"), q.Get("from"), q.Get("to"), loc, time.Now())
+	res, err := usage.BuildSummary(s.usageContext(r.Context()), s.store, q.Get("period"), q.Get("from"), q.Get("to"), loc, time.Now())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -34,7 +80,7 @@ func (s *Server) handleUsageRequests(w http.ResponseWriter, r *http.Request) {
 		limit = 50
 	}
 	f := usageFilterFromQuery(r, loc)
-	res, err := usage.BuildLedger(r.Context(), s.store, q.Get("period"), q.Get("from"), q.Get("to"), f, offset, limit, time.Now())
+	res, err := usage.BuildLedger(s.usageContext(r.Context()), s.store, q.Get("period"), q.Get("from"), q.Get("to"), f, offset, limit, time.Now())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -76,7 +122,7 @@ func (s *Server) handleUsageRequestsCSV(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="clowder-usage-%s-%s.csv"`, stamp, now.In(loc).Format("2006-01-02")))
-	if err := usage.WriteCSV(r.Context(), s.store, w, q.Get("period"), q.Get("from"), q.Get("to"), f, now); err != nil {
+	if err := usage.WriteCSV(s.usageContext(r.Context()), s.store, w, q.Get("period"), q.Get("from"), q.Get("to"), f, now); err != nil {
 		// Headers may already be sent; log silently if partial.
 		return
 	}
@@ -85,7 +131,7 @@ func (s *Server) handleUsageRequestsCSV(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleUsageHeatmap(w http.ResponseWriter, r *http.Request) {
 	loc := usage.ParseLocation(r.URL.Query().Get("tz"))
 	f := usageFilterFromQuery(r, loc)
-	res, err := usage.BuildHeatmap(r.Context(), s.store, f, time.Now())
+	res, err := usage.BuildHeatmap(s.usageContext(r.Context()), s.store, f, time.Now())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -93,25 +139,8 @@ func (s *Server) handleUsageHeatmap(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func normalizeUsageProviderQuery(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", "all":
-		return ""
-	case accounts.AdapterAntigravity, "agy":
-		return "agy"
-	case "opencode-go", "opencode_go", "opencodego":
-		return "opencode-go"
-	case "dsh", accounts.AdapterDeepSeek:
-		return "deepseek"
-	case accounts.AdapterPi, "google_ai_ultra", "google-ai-ultra":
-		return "google-ai-ultra"
-	default:
-		return strings.ToLower(strings.TrimSpace(raw))
-	}
-}
-
 func filterQuotaCards(cards []usage.QuotaCard, providerQuery, accountID string) []usage.QuotaCard {
-	provNorm := normalizeUsageProviderQuery(providerQuery)
+	provNorm := usage.CanonicalQuotaProvider(providerQuery)
 	accID := strings.TrimSpace(accountID)
 	if provNorm == "" && accID == "" {
 		return cards
@@ -121,7 +150,7 @@ func filterQuotaCards(cards []usage.QuotaCard, providerQuery, accountID string) 
 		if accID != "" && c.AccountID != accID {
 			continue
 		}
-		if provNorm != "" && normalizeUsageProviderQuery(c.Provider) != provNorm {
+		if provNorm != "" && usage.CanonicalQuotaProvider(c.Provider) != provNorm {
 			continue
 		}
 		out = append(out, c)
@@ -170,59 +199,28 @@ func (s *Server) quotaResponse(ctx context.Context, force bool, provider, id str
 	return usage.LocalizeQuotasResponse(res, s.store.GetResolvedLocale(ctx))
 }
 
-func adapterToUsageProvider(adapter string) string {
-	switch strings.ToLower(strings.TrimSpace(adapter)) {
-	case accounts.AdapterAntigravity:
-		return "agy"
-	case accounts.AdapterCodex:
-		return "codex"
-	case accounts.AdapterClaude:
-		return "claude"
-	case accounts.AdapterDevin:
-		return "devin"
-	case accounts.AdapterGrok:
-		return "grok"
-	case accounts.AdapterKimi:
-		return "kimi"
-	case accounts.AdapterDeepSeek:
-		return "deepseek"
-	case accounts.AdapterGemini:
-		return "gemini"
-	case accounts.AdapterPi:
-		return "google-ai-ultra"
-	default:
-		return strings.ToLower(strings.TrimSpace(adapter))
-	}
-}
-
 func usageProviderDisplayName(provider, fallback string) string {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "codex":
 		return "Codex · ChatGPT"
 	case "agy":
 		return "Antigravity"
-	case "claude":
-		return "Claude Code"
-	case "devin":
-		return "Devin"
-	case "grok":
-		return "Grok"
-	case "kimi":
-		return "Kimi Code"
 	case "opencode-go":
 		return "OpenCode Go"
 	case "deepseek":
 		return "DeepSeek"
-	case "gemini":
-		return "Gemini CLI"
+	case "copilot":
+		return "GitHub Copilot"
 	case "google-ai-ultra":
 		return "Google AI Ultra"
-	default:
-		if fallback != "" {
-			return fallback
-		}
-		return provider
 	}
+	if spec, ok := runtime.FindSpec(provider); ok && strings.TrimSpace(spec.Label) != "" {
+		return spec.Label
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return provider
 }
 
 func accountEligibleForUsageQuota(acc accounts.AccountView, caps map[string]accounts.AdapterCapability) bool {
@@ -233,13 +231,11 @@ func accountEligibleForUsageQuota(acc accounts.AccountView, caps map[string]acco
 	// Pi BYOK profiles (e.g. openai-codex / zai-coding-cn) are not subscription quota cards
 	// unless backed by Google AI Ultra OAuth.
 	if acc.Adapter == accounts.AdapterPi {
-		if strings.EqualFold(strings.TrimSpace(acc.Plan), "Ultra") {
-			return true
+		qPlan := ""
+		if acc.Quota != nil {
+			qPlan = acc.Quota.Plan
 		}
-		if acc.Quota != nil && strings.EqualFold(strings.TrimSpace(acc.Quota.Plan), "Ultra") {
-			return true
-		}
-		return strings.Contains(strings.ToLower(acc.User), "google-ai-ultra")
+		return accounts.IsPiGoogleAIUltraAccount(acc.Plan, qPlan, acc.User)
 	}
 	return true
 }
@@ -316,7 +312,7 @@ func (a accountQuotaSource) AccountQuotaCards() []usage.QuotaCard {
 	cards := make([]usage.QuotaCard, 0, len(snap.Accounts))
 	for _, acc := range snap.Accounts {
 		if accountEligibleForUsageQuota(acc, caps) {
-			cards = append(cards, accountViewToQuotaCard(acc, adapterToUsageProvider(acc.Adapter), caps[acc.Adapter].Label))
+			cards = append(cards, accountViewToQuotaCard(acc, usage.AdapterQuotaProvider(acc.Adapter), caps[acc.Adapter].Label))
 		}
 	}
 	return cards
@@ -333,13 +329,13 @@ func quotaCapabilities(snap accounts.ListSnapshot) map[string]accounts.AdapterCa
 func (a accountQuotaSource) RefreshAccountQuotas(ctx context.Context, provider, accountID string, force bool, ttl time.Duration, activeOnly bool) {
 	snap := a.mgr.List(ctx)
 	caps := quotaCapabilities(snap)
-	provider = normalizeUsageProviderQuery(provider)
+	provider = usage.CanonicalQuotaProvider(provider)
 	var ids []string
 	for _, acc := range snap.Accounts {
 		if (acc.Lapsed != "" && !(force && (acc.Active || accountID != ""))) || (activeOnly && !acc.Active) || !accountEligibleForUsageQuota(acc, caps) {
 			continue
 		}
-		if provider != "" && provider != adapterToUsageProvider(acc.Adapter) || accountID != "" && accountID != acc.ID {
+		if provider != "" && provider != usage.AdapterQuotaProvider(acc.Adapter) || accountID != "" && accountID != acc.ID {
 			continue
 		}
 		ids = append(ids, acc.ID)

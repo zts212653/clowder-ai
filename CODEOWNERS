@@ -12,7 +12,9 @@
 /internal/store/schema_guard_test.go @liu-zhengdong @whutzefengxie-ops
 /internal/memory/schema.go @liu-zhengdong @whutzefengxie-ops
 /internal/memory/schema_guard_test.go @liu-zhengdong @whutzefengxie-ops
-/scripts/health/ratchet.json @liu-zhengdong @whutzefengxie-ops
+/.catscoop.json @liu-zhengdong @whutzefengxie-ops
+/.catscoop.ratchet.json @liu-zhengdong @whutzefengxie-ops
+/scripts/catscoop.mjs @liu-zhengdong @whutzefengxie-ops
 /.github/ @liu-zhengdong @whutzefengxie-ops
 
 # Ownership and contribution rules, including all supported CODEOWNERS locations.

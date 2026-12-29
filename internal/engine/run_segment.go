@@ -9,6 +9,32 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
+type steerState uint8
+
+const (
+	steerPending steerState = iota
+	steerCommitted
+	steerCanceled
+)
+
+type steerRecord struct {
+	tok        uint64
+	msgID      string
+	meta       *store.EventMeta
+	state      steerState
+	bound      bool
+	deferSplit bool
+}
+
+type segTrack struct {
+	msgID           string
+	triggerID       string
+	tentative       bool
+	candidateToks   []uint64
+	fallbackTrigger string
+	fallbackMeta    *store.EventMeta
+}
+
 // runSegment coordinates chronological segment sealing and continuation for a single
 // agent execution so pre-interjection output stays anchored in place while post-interjection
 // output continues in a new message appended after the interjection.
@@ -30,13 +56,11 @@ type runSegment struct {
 	hasProgress            bool
 	didSplit               bool
 	closed                 bool
-	pendingSteerSeq        uint64
-	pendingSteerMsgID      string
-	pendingSteerEventMeta  *store.EventMeta
-	hasPendingSteerMeta    bool
+	committedSteerTok      uint64
+	steers                 []steerRecord
+	tracks                 []segTrack
 	activeEventMeta        *store.EventMeta
 	unansweredSteerIDs     []string
-	allMsgIDs              []string
 	toolUseIDs             map[string]bool
 	lastFlushedContentRev  int64
 	lastFlushedThinkingRev int64
@@ -68,9 +92,12 @@ func newRunSegment(eng *Engine, slot *agentSlot, task queuedTask, msg store.Mess
 		initialSeq:        msg.Seq,
 		activeEventMeta:   cloneEventMeta(msg.EventMeta),
 		sb:                sb,
-		allMsgIDs:         []string{msg.ID},
-		toolUseIDs:        map[string]bool{},
-		flushCh:           sb.flushCh,
+		tracks: []segTrack{{
+			msgID:     msg.ID,
+			triggerID: msg.TriggerMessageID,
+		}},
+		toolUseIDs: map[string]bool{},
+		flushCh:    sb.flushCh,
 	}
 }
 
@@ -79,6 +106,10 @@ func (seg *runSegment) currentMsgID() string {
 	id := seg.msg.ID
 	seg.mu.Unlock()
 	return id
+}
+
+func (seg *runSegment) currentTrackLocked() *segTrack {
+	return &seg.tracks[len(seg.tracks)-1]
 }
 
 func (seg *runSegment) promoteIfEmptyLocked() {
@@ -98,7 +129,7 @@ func (seg *runSegment) applyEventMetaToCurrentLocked(meta *store.EventMeta) {
 	seg.eng.broker.Publish(seg.topicID, SSEEvent{Type: "message_updated", Data: seg.msg})
 }
 
-func (seg *runSegment) rotateLocked(triggerMsgID string) {
+func (seg *runSegment) rotateLocked(triggerMsgID string, meta *store.EventMeta, hasMeta bool) bool {
 	oldMsg := seg.msg
 	rawContent, thinking, tools, _ := seg.sb.snapshot()
 	oldMsg.Content = strings.TrimSpace(rawContent)
@@ -108,14 +139,12 @@ func (seg *runSegment) rotateLocked(triggerMsgID string) {
 	oldMsg.Usage = runtimeMetaUsage(oldMsg.Usage)
 	sealed, err := seg.eng.store.SealMessageSegment(context.Background(), oldMsg)
 	if err != nil {
-		return
+		return false
 	}
 
 	nextMeta := seg.activeEventMeta
-	if seg.hasPendingSteerMeta {
-		nextMeta = seg.pendingSteerEventMeta
-		seg.pendingSteerEventMeta = nil
-		seg.hasPendingSteerMeta = false
+	if hasMeta {
+		nextMeta = meta
 	}
 	newRec := store.Message{
 		TopicID:          seg.topicID,
@@ -138,7 +167,7 @@ func (seg *runSegment) rotateLocked(triggerMsgID string) {
 	}
 	newMsg, cErr := seg.eng.store.CreateMessage(context.Background(), newRec)
 	if cErr != nil {
-		return
+		return false
 	}
 
 	seg.eng.unregisterStream(oldMsg.ID)
@@ -153,7 +182,10 @@ func (seg *runSegment) rotateLocked(triggerMsgID string) {
 	seg.lastFlushedContentRev = 0
 	seg.lastFlushedThinkingRev = 0
 	seg.lastFlushedToolsRev = 0
-	seg.allMsgIDs = append(seg.allMsgIDs, newMsg.ID)
+	seg.tracks = append(seg.tracks, segTrack{
+		msgID:     newMsg.ID,
+		triggerID: newMsg.TriggerMessageID,
+	})
 	seg.toolUseIDs = map[string]bool{}
 
 	var startedAt, lastEventAt time.Time
@@ -179,30 +211,122 @@ func (seg *runSegment) rotateLocked(triggerMsgID string) {
 		Type: "agent_status",
 		Data: statusData,
 	})
+	return true
+}
+
+func (seg *runSegment) applyTrackAttributionLocked(t *segTrack, triggerID string, meta *store.EventMeta) {
+	isCurrent := t.msgID == seg.msg.ID
+	if triggerID != t.triggerID {
+		if err := seg.eng.store.RetargetStreamingMessage(context.Background(), t.msgID, triggerID); err == nil {
+			t.triggerID = triggerID
+			if isCurrent {
+				seg.msg.TriggerMessageID = triggerID
+			}
+		}
+	}
+	t.tentative = false
+	if isCurrent {
+		if meta != nil || seg.activeEventMeta != nil {
+			seg.applyEventMetaToCurrentLocked(meta)
+		}
+		return
+	}
+	if meta != nil {
+		_ = seg.eng.store.UpdateMessageEventMeta(context.Background(), t.msgID, cloneEventMeta(meta))
+		if updated, err := seg.eng.store.GetMessage(context.Background(), t.msgID); err == nil {
+			seg.eng.broker.Publish(seg.topicID, SSEEvent{Type: "message_updated", Data: updated})
+		}
+	}
+}
+
+func (seg *runSegment) findSteerLocked(tok uint64) *steerRecord {
+	if tok == 0 || int(tok) > len(seg.steers) {
+		return nil
+	}
+	return &seg.steers[tok-1]
+}
+
+func (seg *runSegment) unboundPendingSteersLocked() []uint64 {
+	var toks []uint64
+	for _, s := range seg.steers[seg.committedSteerTok:] {
+		if s.state == steerPending && !s.bound && !s.deferSplit {
+			toks = append(toks, s.tok)
+		}
+	}
+	return toks
+}
+
+func (seg *runSegment) bindCandidatesLocked(t *segTrack, candidates []uint64, parent string, meta *store.EventMeta) {
+	t.tentative = true
+	t.candidateToks = candidates
+	t.fallbackTrigger = parent
+	t.fallbackMeta = cloneEventMeta(meta)
+	for _, tok := range candidates {
+		seg.steers[tok-1].bound = true
+	}
+}
+
+// resolveTentativeSegmentsLocked attaches each tentative segment to its highest
+// non-canceled candidate steer once no newer candidate remains pending, or rolls
+// it back to its pre-detach trigger if every candidate steer failed before EOF.
+func (seg *runSegment) resolveTentativeSegmentsLocked() (resolvedSealed bool) {
+	for i := range seg.tracks {
+		t := &seg.tracks[i]
+		if !t.tentative {
+			continue
+		}
+		var winner *steerRecord
+		blockedByPending := false
+		for j := len(t.candidateToks) - 1; j >= 0; j-- {
+			rec := seg.findSteerLocked(t.candidateToks[j])
+			if rec == nil || rec.state == steerCanceled {
+				continue
+			}
+			if rec.state == steerPending {
+				blockedByPending = true
+				break
+			}
+			winner = rec
+			break
+		}
+		if blockedByPending {
+			continue
+		}
+		if winner != nil {
+			seg.applyTrackAttributionLocked(t, winner.msgID, winner.meta)
+		} else {
+			seg.applyTrackAttributionLocked(t, t.fallbackTrigger, t.fallbackMeta)
+		}
+		if t.msgID != seg.msg.ID {
+			resolvedSealed = true
+		}
+	}
+	return resolvedSealed
 }
 
 func (seg *runSegment) prepareForOutputLocked() {
 	if seg.channel == store.ChannelPublic {
+		candidates := seg.unboundPendingSteersLocked()
 		if !seg.hasProgress {
+			// Determine potential steer parents independently of timeline placement: a prior
+			// commit may already have moved this empty row past a still-pending steer.
+			if len(candidates) > 0 {
+				cur := seg.currentTrackLocked()
+				parent, meta := cur.triggerID, seg.activeEventMeta
+				seg.applyTrackAttributionLocked(cur, "", nil)
+				seg.bindCandidatesLocked(cur, candidates, parent, meta)
+			}
 			if seg.eng.store.LatestVisiblePublicSeq(seg.topicID) > seg.msg.Seq {
 				seg.promoteIfEmptyLocked()
-				seg.pendingSteerMsgID = ""
 			}
-			if seg.hasPendingSteerMeta {
-				meta := seg.pendingSteerEventMeta
-				seg.pendingSteerEventMeta = nil
-				seg.hasPendingSteerMeta = false
-				if meta != nil {
-					seg.applyEventMetaToCurrentLocked(meta)
-				}
+		} else if len(candidates) > 0 {
+			prevID, prevMeta := seg.msg.ID, seg.activeEventMeta
+			// Open detached (trigger="") so earlier sealed or EOF segments cannot leak to the old source.
+			if seg.rotateLocked("", nil, true) {
+				seg.bindCandidatesLocked(seg.currentTrackLocked(), candidates, prevID, prevMeta)
 			}
 		} else if seg.eng.store.LatestPublicInterjectionSeq(seg.topicID) > seg.msg.Seq {
-			trigID := seg.msg.ID
-			if seg.pendingSteerMsgID != "" {
-				trigID = seg.pendingSteerMsgID
-				seg.pendingSteerMsgID = ""
-			}
-			seg.rotateLocked(trigID)
+			seg.rotateLocked(seg.msg.ID, nil, false)
 		}
 	}
 	seg.hasProgress = true
@@ -212,11 +336,7 @@ func (seg *runSegment) prepareForOutputLocked() {
 	}
 }
 
-func (seg *runSegment) beginSteer(steerMsgID string) uint64 {
-	return seg.beginSteerWithMeta(steerMsgID, nil)
-}
-
-func (seg *runSegment) beginSteerWithMeta(steerMsgID string, meta *store.EventMeta) uint64 {
+func (seg *runSegment) beginSteerWithMeta(steerMsgID string, meta *store.EventMeta, deferSplit bool) uint64 {
 	if seg == nil || strings.TrimSpace(steerMsgID) == "" {
 		return 0
 	}
@@ -225,78 +345,110 @@ func (seg *runSegment) beginSteerWithMeta(steerMsgID string, meta *store.EventMe
 	if seg.closed || seg.channel != store.ChannelPublic {
 		return 0
 	}
-	seg.pendingSteerSeq++
-	seg.pendingSteerMsgID = steerMsgID
-	seg.pendingSteerEventMeta = cloneEventMeta(meta)
-	seg.hasPendingSteerMeta = true
-	return seg.pendingSteerSeq
+	tok := uint64(len(seg.steers) + 1)
+	seg.steers = append(seg.steers, steerRecord{
+		tok:        tok,
+		msgID:      steerMsgID,
+		meta:       cloneEventMeta(meta),
+		state:      steerPending,
+		deferSplit: deferSplit,
+	})
+	return tok
 }
 
 func (seg *runSegment) cancelSteer(tok uint64) {
 	if seg == nil || tok == 0 {
 		return
 	}
+	resolvedSealed := false
+	defer func() {
+		if resolvedSealed {
+			seg.eng.recordIngressReplies(seg.topicID)
+		}
+	}()
 	seg.mu.Lock()
-	if seg.pendingSteerSeq == tok {
-		seg.pendingSteerMsgID = ""
-		seg.pendingSteerEventMeta = nil
-		seg.hasPendingSteerMeta = false
-	}
-	seg.mu.Unlock()
-}
-
-func (seg *runSegment) commitSteer(tok uint64, steerMsgID string) {
-	seg.commitSteerWithMeta(tok, steerMsgID, nil)
-}
-
-func (seg *runSegment) commitSteerWithMeta(tok uint64, steerMsgID string, meta *store.EventMeta) {
-	if seg == nil || strings.TrimSpace(steerMsgID) == "" {
+	defer seg.mu.Unlock()
+	if seg.closed {
 		return
 	}
+	if rec := seg.findSteerLocked(tok); rec != nil && rec.state == steerPending {
+		rec.state = steerCanceled
+		resolvedSealed = seg.resolveTentativeSegmentsLocked()
+	}
+}
+
+func (seg *runSegment) commitSteerWithMeta(tok uint64, steerMsgID string, meta *store.EventMeta) bool {
+	if seg == nil || strings.TrimSpace(steerMsgID) == "" {
+		return true
+	}
+	var steerSeq int64
+	if tok == 0 {
+		if m, err := seg.eng.store.GetMessage(context.Background(), steerMsgID); err == nil {
+			steerSeq = m.Seq
+		}
+	}
+	resolvedSealed := false
+	defer func() {
+		if resolvedSealed {
+			seg.eng.recordIngressReplies(seg.topicID)
+		}
+	}()
 	seg.mu.Lock()
 	defer seg.mu.Unlock()
 	if seg.closed || seg.channel != store.ChannelPublic {
-		return
+		return false
 	}
-	// If runtime already emitted post-steer output while h.Steer was in flight,
-	// prepareForOutputLocked already consumed pendingSteerMsgID and rotated cleanly.
-	if tok != 0 && (seg.pendingSteerSeq != tok || seg.pendingSteerMsgID == "") {
-		return
+	clonedMeta := cloneEventMeta(meta)
+	var rec *steerRecord
+	if tok != 0 {
+		rec = seg.findSteerLocked(tok)
+		if rec == nil || rec.state != steerPending {
+			return true
+		}
+		rec.state = steerCommitted
+		rec.meta = clonedMeta
 	}
-	seg.pendingSteerMsgID = ""
-	seg.pendingSteerEventMeta = cloneEventMeta(meta)
-	seg.hasPendingSteerMeta = true
+
+	if tok != 0 && rec.bound {
+		resolvedSealed = seg.resolveTentativeSegmentsLocked()
+		if tok > seg.committedSteerTok {
+			seg.committedSteerTok = tok
+		}
+		return true
+	}
+
+	newest := tok == 0 || tok > seg.committedSteerTok
+	cur := seg.currentTrackLocked()
 	if !seg.hasProgress {
 		seg.unansweredSteerIDs = append(seg.unansweredSteerIDs, steerMsgID)
-		if seg.eng.store.LatestVisiblePublicSeq(seg.topicID) > seg.msg.Seq {
-			seg.promoteIfEmptyLocked()
-		}
-		if seg.hasPendingSteerMeta {
-			m := seg.pendingSteerEventMeta
-			seg.pendingSteerEventMeta = nil
-			seg.hasPendingSteerMeta = false
-			if m != nil {
-				seg.applyEventMetaToCurrentLocked(m)
+		if newest {
+			seg.applyTrackAttributionLocked(cur, steerMsgID, clonedMeta)
+			if tok != 0 {
+				seg.committedSteerTok = tok
+			}
+			if seg.eng.store.LatestVisiblePublicSeq(seg.topicID) > seg.msg.Seq {
+				seg.promoteIfEmptyLocked()
 			}
 		}
-		return
+		return true
 	}
-	// If the active segment was already promoted after steerMsg (e.g. runtime emitted
-	// post-steer output before remote/async commitSteer ran), it already belongs after
-	// the interjection — do not split it into a spurious empty trailing segment.
-	if steerMsg, err := seg.eng.store.GetMessage(context.Background(), steerMsgID); err == nil && seg.msg.Seq > steerMsg.Seq {
-		if seg.hasPendingSteerMeta {
-			m := seg.pendingSteerEventMeta
-			seg.pendingSteerEventMeta = nil
-			seg.hasPendingSteerMeta = false
-			if m != nil {
-				seg.applyEventMetaToCurrentLocked(m)
-			}
+	if !newest {
+		return true
+	}
+
+	// Async queue steering is materialized after successful delivery.
+	if tok == 0 && steerSeq > 0 && seg.msg.Seq > steerSeq {
+		if clonedMeta != nil {
+			seg.applyEventMetaToCurrentLocked(clonedMeta)
 		}
-		return
+		return true
+	}
+	if tok != 0 {
+		seg.committedSteerTok = tok
 	}
 	seg.unansweredSteerIDs = append(seg.unansweredSteerIDs, steerMsgID)
-	seg.rotateLocked(steerMsgID)
+	seg.rotateLocked(steerMsgID, clonedMeta, true)
+	return true
 }
 
 func (seg *runSegment) appendTextDelta(text string, maxTailRunes int) (msgID string, sepRev, rev int64, tail string) {
@@ -333,23 +485,23 @@ func (seg *runSegment) appendToolUse(ev store.ToolEvent) (msgID string, rev int6
 	return seg.msg.ID, rev, stamped
 }
 
-func (seg *runSegment) updateToolProgress(toolID, chunk string, replace bool) (msgID string, rev int64, preview string, updated bool) {
+func (seg *runSegment) updateToolProgress(toolID, input, chunk string, replace bool) (msgID string, rev int64, nextInput, preview string, updated bool) {
 	seg.mu.Lock()
 	defer seg.mu.Unlock()
 	if seg.closed || seg.sb == nil {
-		return "", 0, "", false
+		return "", 0, "", "", false
 	}
-	rev, preview, updated = seg.sb.updateToolProgress(toolID, chunk, replace)
-	return seg.msg.ID, rev, preview, updated
+	rev, nextInput, preview, updated = seg.sb.updateToolProgress(toolID, input, chunk, replace)
+	return seg.msg.ID, rev, nextInput, preview, updated
 }
 
 func (seg *runSegment) appendToolResult(ev store.ToolEvent) (msgID string, rev int64, stamped store.ToolEvent) {
 	seg.mu.Lock()
 	defer seg.mu.Unlock()
-	if ev.ID == "" || !seg.toolUseIDs[ev.ID] {
-		if !seg.hasProgress && seg.channel == store.ChannelPublic && seg.eng.store.LatestVisiblePublicSeq(seg.topicID) > seg.msg.Seq {
-			seg.promoteIfEmptyLocked()
-		}
+	// A late tool_result completes an earlier tool_use and must never consume or
+	// retarget to an in-flight steer token (e.g. an unconfirmed approval receipt).
+	if (ev.ID == "" || !seg.toolUseIDs[ev.ID]) && !seg.hasProgress && seg.channel == store.ChannelPublic && seg.eng.store.LatestVisiblePublicSeq(seg.topicID) > seg.msg.Seq {
+		seg.promoteIfEmptyLocked()
 	}
 	seg.hasProgress = true
 	seg.unansweredSteerIDs = nil
@@ -446,7 +598,10 @@ func (seg *runSegment) finish() (msg store.Message, initialSeq int64, content, t
 	defer seg.mu.Unlock()
 	seg.closed = true
 	content, thinking, tools, _ = seg.sb.snapshot()
-	ids := append([]string(nil), seg.allMsgIDs...)
+	ids := make([]string, len(seg.tracks))
+	for i := range seg.tracks {
+		ids[i] = seg.tracks[i].msgID
+	}
 	steers := append([]string(nil), seg.unansweredSteerIDs...)
 	return seg.msg, seg.initialSeq, content, thinking, tools, seg.hasProgress, seg.didSplit, ids, steers
 }

@@ -44,9 +44,42 @@
   max-width: min(calc(76% + 47px), 667px);
 }
 
-.msg-user-main > .msg-user {
+.msg-user-main > .msg-user,
+.msg-user-col > .msg-user {
   align-self: auto;
   max-width: none;
+}
+
+.msg-user-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.msg-peer-mention-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: opacity 0.12s ease;
+}
+
+.msg-peer-mention-btn:hover {
+  opacity: 0.82;
+}
+
+.msg-sender-btn {
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.msg-sender-btn:hover {
+  color: var(--blue);
 }
 
 .msg-user-avatar,
@@ -155,33 +188,39 @@
   max-width: 100%;
 }
 
-.msg-att-img-copy {
+.msg-att-img-acts {
   position: absolute;
   top: 6px;
   right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.msg-att-img-wrap:hover .msg-att-img-acts,
+.msg-att-img-wrap:focus-within .msg-att-img-acts,
+.msg-att-img-acts.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.msg-att-img-act {
   width: 24px;
   height: 24px;
   border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: color-mix(in srgb, var(--paper) 90%, transparent);
-  backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--paper) 94%, transparent);
   color: var(--ink-2);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14), 0 0 0 1px var(--hairline);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+  transition: color 0.12s ease, background-color 0.12s ease;
 }
 
-.msg-att-img-wrap:hover .msg-att-img-copy,
-.msg-att-img-wrap:focus-within .msg-att-img-copy,
-.msg-att-img-copy.is-copied {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.msg-att-img-copy:hover {
+.msg-att-img-act:hover {
   background: var(--paper);
   color: var(--ink-strong);
 }
@@ -189,6 +228,11 @@
 .msg-att-img-copy.is-copied {
   background: var(--paper);
   color: var(--green);
+}
+
+.msg-att-img-fav.is-saved {
+  background: var(--paper);
+  color: var(--danger);
 }
 
 .msg-att-chip-copy {
@@ -448,11 +492,6 @@
   color: var(--danger);
 }
 
-.msg-icon-btn.is-direct-continue:hover {
-  color: var(--blue);
-  background: var(--blue-tint);
-}
-
 /* Dedicated friend topic glass-box row (flat, quiet, zero fold/usage/retry chrome) */
 .friend-glass-row {
   display: flex;
@@ -534,8 +573,38 @@
   word-break: break-word;
 }
 
-.dm-peer-topic.is-removed {
-  color: var(--ink-3);
-  background: var(--selected);
-  cursor: default;
+.dm-peer-topic.is-device {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: none;
+  padding: 2px 8px;
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 9%, transparent);
+}
+
+.dm-peer-topic.is-device svg {
+  flex-shrink: 0;
+}
+
+.dm-device-label {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dm-device-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  padding-left: 5px;
+  margin-left: 2px;
+  border-left: 1px solid color-mix(in srgb, var(--blue) 22%, transparent);
+  font-weight: 600;
+}
+
+button.dm-peer-topic.is-device:hover {
+  background: color-mix(in srgb, var(--blue) 15%, transparent);
 }

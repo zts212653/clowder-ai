@@ -4,6 +4,7 @@ import { type Agent, type Work, type WorkKind, type WorkVersion } from "../lib/a
 import { useI18n } from "../lib/i18n";
 import { relayClient } from "../lib/relayClient";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
+import { PageHeader, PageHeaderTabs } from "../ui/PageHeader";
 import { SearchField } from "../ui/SearchField";
 import { SelectField } from "../ui/SelectField";
 import { WorkCard, WorkExtra } from "./WorkCard";
@@ -36,107 +37,51 @@ const KIND_FILTER_KEYS: readonly ("all" | WorkKind)[] = [
   "media",
 ];
 
-function WorksLibraryTopbar({
-  filteredCount,
-  query,
-  viewMode,
-  onQueryChange,
-  onViewModeChange,
-}: {
-  filteredCount: number;
-  query: string;
-  viewMode: "grid" | "list";
-  onQueryChange: (q: string) => void;
-  onViewModeChange: (mode: "grid" | "list") => void;
-}) {
-  const { L } = useI18n();
-  return (
-    <header className="works-topbar">
-      <div className="works-topbar-left">
-        <span className="works-topbar-title">{L("作品", "Works")}</span>
-        <span className="works-topbar-count">
-          {L(`${filteredCount} 件`, filteredCount === 1 ? "1 item" : `${filteredCount} items`)}
-        </span>
-      </div>
-
-      <div className="works-topbar-right">
-        <SearchField
-          variant="subtle"
-          size="sm"
-          className="works-search"
-          value={query}
-          onChange={onQueryChange}
-          placeholder={L("搜标题、话题、项目…", "Search title, topic, project…")}
-          ariaLabel={L("搜索作品", "Search works")}
-        />
-
-        <div className="seg seg-sm" role="tablist" aria-label={L("切换画廊或清单视图", "Switch grid or list view")}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === "grid"}
-            className={`seg-btn${viewMode === "grid" ? " is-active" : ""}`}
-            onClick={() => onViewModeChange("grid")}
-            title={L("画廊视图", "Grid view")}
-            aria-label={L("画廊视图", "Grid view")}
-          >
-            <LayoutGrid size={14} />
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === "list"}
-            className={`seg-btn${viewMode === "list" ? " is-active" : ""}`}
-            onClick={() => onViewModeChange("list")}
-            title={L("清单视图", "List view")}
-            aria-label={L("清单视图", "List view")}
-          >
-            <List size={14} />
-          </button>
-        </div>
-      </div>
-    </header>
-  );
-}
-
-function WorksLibraryToolbar({
+function WorksLibraryHeader({
   kindFilter,
   counts,
   projectNames,
   projectFilter,
+  query,
+  viewMode,
   onKindFilterChange,
   onProjectFilterChange,
+  onQueryChange,
+  onViewModeChange,
 }: {
   kindFilter: "all" | WorkKind;
   counts: Record<"all" | WorkKind, number>;
   projectNames: string[];
   projectFilter: string;
+  query: string;
+  viewMode: "grid" | "list";
   onKindFilterChange: (k: "all" | WorkKind) => void;
   onProjectFilterChange: (p: string) => void;
+  onQueryChange: (q: string) => void;
+  onViewModeChange: (mode: "grid" | "list") => void;
 }) {
   const { L, resolvedLocale } = useI18n();
   return (
-    <div className="works-toolbar">
-      <div className="works-filter-pills" role="tablist" aria-label={L("按类型筛选", "Filter by type")}>
-        {KIND_FILTER_KEYS.map((key) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={kindFilter === key}
-            className={`works-pill${kindFilter === key ? " is-active" : ""}`}
-            onClick={() => onKindFilterChange(key)}
-          >
-            <span>{key === "all" ? L("全部", "All") : getWorkKindLabel(key, resolvedLocale)}</span>
-            <span className="works-pill-cnt">{counts[key]}</span>
-          </button>
-        ))}
-      </div>
-
+    <PageHeader
+      title={L("作品", "Works")}
+      tabs={
+        <PageHeaderTabs
+          ariaLabel={L("按类型筛选", "Filter by type")}
+          items={KIND_FILTER_KEYS.map((key) => ({
+            id: key,
+            label: key === "all" ? L("全部", "All") : getWorkKindLabel(key, resolvedLocale),
+            count: counts[key],
+          }))}
+          value={kindFilter}
+          onChange={onKindFilterChange}
+        />
+      }
+    >
       {projectNames.length > 1 && (
         <SelectField
           variant="filter"
           align="right"
+          className="works-project-filter"
           defaultValue="all"
           ariaLabel={L("按项目筛选", "Filter by project")}
           value={projectFilter}
@@ -147,7 +92,42 @@ function WorksLibraryToolbar({
           onChange={onProjectFilterChange}
         />
       )}
-    </div>
+      <div className="works-search-slot">
+        <SearchField
+          variant="subtle"
+          size="sm"
+          className={`works-search${query ? " has-query" : ""}`}
+          value={query}
+          onChange={onQueryChange}
+          placeholder={L("搜标题、话题、项目…", "Search title, topic, project…")}
+          ariaLabel={L("搜索作品", "Search works")}
+        />
+      </div>
+      <div className="seg seg-sm" role="tablist" aria-label={L("切换画廊或清单视图", "Switch grid or list view")}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={viewMode === "grid"}
+          className={`seg-btn${viewMode === "grid" ? " is-active" : ""}`}
+          onClick={() => onViewModeChange("grid")}
+          title={L("画廊视图", "Grid view")}
+          aria-label={L("画廊视图", "Grid view")}
+        >
+          <LayoutGrid size={14} />
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={viewMode === "list"}
+          className={`seg-btn${viewMode === "list" ? " is-active" : ""}`}
+          onClick={() => onViewModeChange("list")}
+          title={L("清单视图", "List view")}
+          aria-label={L("清单视图", "List view")}
+        >
+          <List size={14} />
+        </button>
+      </div>
+    </PageHeader>
   );
 }
 
@@ -274,16 +254,9 @@ function useFilteredWorks(works: Work[], kindFilter: "all" | WorkKind, projectFi
     return Array.from(set).sort();
   }, [works]);
 
-  const counts = useMemo(() => {
-    const c: Record<"all" | WorkKind, number> = { all: works.length, html: 0, image: 0, doc: 0, media: 0 };
-    for (const w of works) if (w.kind in c) c[w.kind] += 1;
-    return c;
-  }, [works]);
-
-  const filtered = useMemo(() => {
+  const matched = useMemo(() => {
     const q = query.trim().toLowerCase();
     return works.filter((w) => {
-      if (kindFilter !== "all" && w.kind !== kindFilter) return false;
       if (projectFilter !== "all" && w.projectName !== projectFilter) return false;
       if (!q) return true;
       return (
@@ -294,7 +267,19 @@ function useFilteredWorks(works: Work[], kindFilter: "all" | WorkKind, projectFi
         (w.agentName ?? "").toLowerCase().includes(q)
       );
     });
-  }, [works, kindFilter, projectFilter, query]);
+  }, [works, projectFilter, query]);
+
+  // Type counts follow the project and search filters, so they read as result counts.
+  const counts = useMemo(() => {
+    const c: Record<"all" | WorkKind, number> = { all: matched.length, html: 0, image: 0, doc: 0, media: 0 };
+    for (const w of matched) if (w.kind in c) c[w.kind] += 1;
+    return c;
+  }, [matched]);
+
+  const filtered = useMemo(
+    () => (kindFilter === "all" ? matched : matched.filter((w) => w.kind === kindFilter)),
+    [matched, kindFilter],
+  );
 
   return { projectNames, counts, filtered };
 }
@@ -320,7 +305,7 @@ export function WorksLibrary({
 
   const canShare = Boolean(
     shareContext &&
-      !relayClient.isRemoteMode() &&
+      !relayClient.isRestrictedRemoteMode() &&
       ((shareContext.friends?.length ?? 0) > 0 || (shareContext.catGroups?.length ?? 0) > 0),
   );
   const toggleCardShare = (work: Work, anchor: HTMLElement) => {
@@ -355,14 +340,17 @@ export function WorksLibrary({
 
   return (
     <section className="works-island">
-      <WorksLibraryTopbar filteredCount={filtered.length} query={query} viewMode={viewMode} onQueryChange={setQuery} onViewModeChange={setViewMode} />
-      <WorksLibraryToolbar
+      <WorksLibraryHeader
         kindFilter={kindFilter}
         counts={counts}
         projectNames={projectNames}
         projectFilter={projectFilter}
+        query={query}
+        viewMode={viewMode}
         onKindFilterChange={setKindFilter}
         onProjectFilterChange={setProjectFilter}
+        onQueryChange={setQuery}
+        onViewModeChange={setViewMode}
       />
       <div className="works-body">
         {works.length === 0 || filtered.length === 0 ? (

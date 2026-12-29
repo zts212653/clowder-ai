@@ -3,12 +3,14 @@ package accounts
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
+	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/usage"
 )
 
@@ -20,11 +22,13 @@ type quotaFlight struct {
 
 type quotaJob struct {
 	*quotaFlight
-	acc    Account
-	active bool
-	drv    AccountDriver
-	q      AccountQuota
-	lapsed bool
+	acc      Account
+	origAuth json.RawMessage
+	active   bool
+	drv      AccountDriver
+	q        AccountQuota
+	lapsed   bool
+	stale    bool
 }
 
 func (m *Manager) SetDirectQuotaObserver(fn func(usage.QuotaCard)) {
@@ -67,9 +71,9 @@ func (m *Manager) probeAccounts(ctx context.Context, ids []string, force bool, t
 	}
 	results := m.probeAllDriversLive(ctx)
 
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	if m.closed {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		return AccountView{}, context.Canceled
 	}
 	v := m.readVaultLocked()
@@ -107,12 +111,12 @@ func (m *Manager) probeAccounts(ctx context.Context, ids []string, force bool, t
 		}
 		f := &quotaFlight{done: make(chan struct{})}
 		m.probeInFlight[acc.ID] = f
-		jobs = append(jobs, &quotaJob{quotaFlight: f, acc: acc, active: active, drv: drv})
+		jobs = append(jobs, &quotaJob{quotaFlight: f, acc: acc, origAuth: cloneRaw(acc.Auth), active: active, drv: drv})
 	}
 	if len(jobs) > 0 {
 		m.bgWG.Add(1)
 	}
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	m.notifySwitchEvents(switchEvents)
 	if len(jobs) > 0 {
 		for _, j := range jobs {
@@ -146,7 +150,7 @@ func (m *Manager) runQuotaJobs(parent context.Context, jobs []*quotaJob) {
 	}
 	wg.Wait()
 
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	if m.closed || ctx.Err() != nil {
 		abortErr := ctx.Err()
 		if abortErr == nil {
@@ -157,39 +161,41 @@ func (m *Manager) runQuotaJobs(parent context.Context, jobs []*quotaJob) {
 			delete(m.probeInFlight, j.acc.ID)
 			close(j.done)
 		}
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		return
 	}
 	v := m.readVaultLocked()
+	m.mu.Lock()
 	applied := 0
 	for _, j := range jobs {
 		m.applyQuotaJobResultLocked(&v, j)
-		if j.err == nil {
+		if j.err == nil && !j.stale {
 			applied++
 		}
 	}
+	m.mu.Unlock()
 	var writeErr error
 	if applied > 0 {
 		writeErr = m.writeVaultLocked(v)
 	}
+	m.mu.Lock()
 	observe := m.quotaObserver
 	for _, j := range jobs {
-		if j.err == nil {
+		if j.err == nil && !j.stale {
 			j.err = writeErr
 		}
 		delete(m.probeInFlight, j.acc.ID)
 	}
 	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	var committed []AccountView
 	for _, j := range jobs {
-		if j.err != nil {
+		if j.err != nil || j.stale {
 			continue
 		}
 		if len(j.q.UpdatedAuth) > 0 && j.active {
-			if _, cur := j.drv.ReadLive(ctx, m); cur == j.acc.ID {
-				_ = j.drv.WriteLive(ctx, m, j.acc)
-			}
+			_, _ = m.syncHostCredentialIfActive(ctx, j.drv, j.acc, j.origAuth, false)
 		}
 		raw := j.view
 		raw.Quota = j.acc.LastQuota
@@ -207,6 +213,15 @@ func (m *Manager) applyQuotaJobResultLocked(v *VaultFile, j *quotaJob) {
 	i := findAccountIndex(v.Accounts, j.acc.ID, "")
 	if i < 0 {
 		j.err = fmt.Errorf("未找到账号 %q", j.acc.ID)
+		return
+	}
+	// If the account's credential changed while this probe was in flight (e.g. concurrent
+	// re-login or token rotation), discard the stale probe result instead of overwriting vault/host.
+	if !jsonRawEqual(v.Accounts[i].Auth, j.acc.Auth) {
+		j.stale = true
+		j.q.UpdatedAuth = nil
+		j.acc = v.Accounts[i]
+		j.view = toAccountView(j.acc, j.active, m.quotas[j.acc.ID])
 		return
 	}
 	acc, q, markLapsed := j.acc, j.q, j.lapsed
@@ -227,6 +242,8 @@ func (m *Manager) applyQuotaJobResultLocked(v *VaultFile, j *quotaJob) {
 	}
 	if markLapsed {
 		v.Accounts[i].Lapsed = q.Error
+	} else if q.Renewable {
+		v.Accounts[i].Lapsed = ""
 	} else if q.Error == "" {
 		v.Accounts[i].Lapsed = ""
 		if q.Plan != "" {
@@ -286,29 +303,28 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 	if _, ok := m.Driver(adp); !ok {
 		return nil, false
 	}
+	effectiveModel := ResolveQuotaModel(adp, modelHint)
 
 	m.mu.Lock()
 	if m.closed {
-		m.mu.Unlock()
-		return nil, false
-	}
-	v := m.readVaultLocked()
-	if !v.AutoSwitch[adp] {
 		m.mu.Unlock()
 		return nil, false
 	}
 	m.mu.Unlock()
+	if !m.readVault().AutoSwitch[adp] {
+		return nil, false
+	}
 
 	results := m.probeAllDriversLive(ctx)
 
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	if m.closed {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		return nil, false
 	}
-	v = m.readVaultLocked()
+	v := m.readVaultLocked()
 	if !v.AutoSwitch[adp] {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		return nil, false
 	}
 	liveIDs, switchEvents, changed := m.applyLiveProbeLocked(&v, results)
@@ -317,12 +333,12 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 	}
 	activeID := liveIDs[adp]
 	if activeID == "" {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		m.notifySwitchEvents(switchEvents)
 		return nil, false
 	}
 	activeQuota := m.quotas[activeID]
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	m.notifySwitchEvents(switchEvents)
 
 	now := time.Now().UTC()
@@ -332,7 +348,7 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 				activeQuota = *refreshed.Quota
 			}
 		}
-		if !isQuotaExhaustedForModel(activeQuota, now, modelHint) {
+		if !isQuotaExhaustedForModel(activeQuota, now, effectiveModel) {
 			return nil, false
 		}
 	} else {
@@ -350,7 +366,7 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 				q = probed.Quota
 			}
 		}
-		if q != nil && !isQuotaExhaustedForModel(*q, now, modelHint) && q.Error == "" {
+		if q != nil && !isQuotaExhaustedForModel(*q, now, effectiveModel) && q.Error == "" {
 			if target, err := m.Switch(ctx, cand.ID); err == nil {
 				applog.Warn("accounts", "autoswitch.ok", "adapter", adp, "from", applog.ShortID(activeID), "to", target.Alias)
 				return &target, true
@@ -361,15 +377,52 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 }
 
 // AgentQuotaStatus summarizes cached quota exhaustion for one agent without performing network I/O.
+// ConfirmedHeadroom is true only when a non-error probe contains measurable numeric window(s)
+// covering the agent's quota pool (never for display-only cards, probe errors, or partial pools).
 type AgentQuotaStatus struct {
-	Exhausted bool
-	ResetAt   *time.Time
-	ReadAt    *time.Time
+	Exhausted         bool
+	ConfirmedHeadroom bool
+	ResetAt           *time.Time
+	ReadAt            *time.Time
+}
+
+func selectTargetAccount(matching []Account, accountID, liveID string) (Account, bool) {
+	wantID := accountID
+	if wantID == "" {
+		wantID = liveID
+	}
+	if wantID != "" {
+		for _, acc := range matching {
+			if acc.ID == wantID {
+				return acc, true
+			}
+		}
+		return Account{}, false
+	}
+	var sole Account
+	n := 0
+	for _, acc := range matching {
+		if strings.TrimSpace(acc.Lapsed) == "" {
+			sole, n = acc, n+1
+		}
+	}
+	return sole, n == 1
 }
 
 // CheckAgentQuotaStatus evaluates cached account quota for an agent (bound or active default)
 // scoped to the agent's model group. It never performs network or live-credential disk probes.
 func (m *Manager) CheckAgentQuotaStatus(adapter, accountID, model string, now time.Time) AgentQuotaStatus {
+	adp := strings.ToLower(strings.TrimSpace(adapter))
+	if adp == "" {
+		return AgentQuotaStatus{}
+	}
+	effectiveModel := ResolveQuotaModel(adp, model)
+	return m.CheckAgentQuotaGroupStatus(adp, accountID, QuotaModelGroupKey(effectiveModel), now)
+}
+
+// CheckAgentQuotaGroupStatus evaluates cached account quota for an already-resolved modelGroup
+// (empty string means unscoped across all quota pools for adapter).
+func (m *Manager) CheckAgentQuotaGroupStatus(adapter, accountID, modelGroup string, now time.Time) AgentQuotaStatus {
 	if m == nil {
 		return AgentQuotaStatus{}
 	}
@@ -384,12 +437,12 @@ func (m *Manager) CheckAgentQuotaStatus(adapter, accountID, model string, now ti
 		}
 	}
 
+	v := m.readVault()
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return AgentQuotaStatus{}
 	}
-	v := m.readVaultLocked()
 	autoSwitch := v.AutoSwitch[adp]
 	liveID := m.cachedLiveIDs[adp]
 	var matching []Account
@@ -409,64 +462,102 @@ func (m *Manager) CheckAgentQuotaStatus(adapter, accountID, model string, now ti
 	}
 	m.mu.Unlock()
 
-	if len(matching) == 0 {
-		return AgentQuotaStatus{}
-	}
-
-	if accID != "" {
-		q, ok := quotas[accID]
-		if !ok {
-			return AgentQuotaStatus{}
-		}
-		exhausted, resetAt := quotaExhaustionForModel(q, now, model)
-		return AgentQuotaStatus{Exhausted: exhausted, ResetAt: resetAt, ReadAt: q.ReadAt}
-	}
-
-	activeID := liveID
-	if activeID == "" {
-		var nonLapsed []Account
-		for _, acc := range matching {
-			if strings.TrimSpace(acc.Lapsed) == "" {
-				nonLapsed = append(nonLapsed, acc)
-			}
-		}
-		if len(nonLapsed) == 1 {
-			activeID = nonLapsed[0].ID
-		}
-	}
-	if activeID == "" {
-		return AgentQuotaStatus{}
-	}
-	activeQ, ok := quotas[activeID]
+	target, ok := selectTargetAccount(matching, accID, liveID)
 	if !ok {
 		return AgentQuotaStatus{}
 	}
-	exhausted, resetAt := quotaExhaustionForModel(activeQ, now, model)
-	if !exhausted {
-		return AgentQuotaStatus{ReadAt: activeQ.ReadAt}
+	q, hasQ := quotas[target.ID]
+	if !hasQ {
+		return AgentQuotaStatus{}
+	}
+	exhausted, resetAt, confirmed := assessQuotaForGroup(adp, q, now, modelGroup)
+	if accID != "" || !exhausted {
+		return AgentQuotaStatus{Exhausted: exhausted, ConfirmedHeadroom: confirmed, ResetAt: resetAt, ReadAt: q.ReadAt}
 	}
 	// If auto-switch is enabled and another healthy in-pool account has headroom (or unknown quota),
 	// the agent will automatically rotate before running and should not be flagged exhausted.
 	if autoSwitch {
 		for _, cand := range matching {
-			if cand.ID == activeID || !cand.InPool || strings.TrimSpace(cand.Lapsed) != "" {
+			if cand.ID == target.ID || !cand.InPool || strings.TrimSpace(cand.Lapsed) != "" {
 				continue
 			}
-			candQ, hasQ := quotas[cand.ID]
-			if !hasQ {
+			candQ, hasCandQ := quotas[cand.ID]
+			if !hasCandQ {
 				return AgentQuotaStatus{}
 			}
-			candEx, _ := quotaExhaustionForModel(candQ, now, model)
+			candEx, _, candConf := assessQuotaForGroup(adp, candQ, now, modelGroup)
 			if !candEx && candQ.Error == "" {
-				return AgentQuotaStatus{}
+				return AgentQuotaStatus{ConfirmedHeadroom: candConf, ReadAt: candQ.ReadAt}
 			}
 		}
 	}
-	return AgentQuotaStatus{Exhausted: true, ResetAt: resetAt, ReadAt: activeQ.ReadAt}
+	return AgentQuotaStatus{Exhausted: true, ResetAt: resetAt, ReadAt: q.ReadAt}
 }
 
-// QuotaModelGroupKey normalizes a model string into its shared quota bucket key when an adapter
-// partitions subscription quotas across model families (e.g. Antigravity Gemini vs Claude/GPT).
+// IsPiGoogleAIUltraAccount reports whether a Pi account represents a Google AI Ultra
+// OAuth subscription (which has an authoritative quota endpoint, unlike Pi BYOK profiles).
+func IsPiGoogleAIUltraAccount(plan, quotaPlan, user string) bool {
+	return strings.EqualFold(strings.TrimSpace(plan), "Ultra") ||
+		strings.EqualFold(strings.TrimSpace(quotaPlan), "Ultra") ||
+		strings.Contains(strings.ToLower(strings.TrimSpace(user)), "google-ai-ultra")
+}
+
+// AccountHasAuthoritativeQuota reports whether (adapter, accountID) has an authoritative
+// subscription quota probe (provider keys and non-Ultra Pi BYOK profiles return false).
+func (m *Manager) AccountHasAuthoritativeQuota(adapter, accountID string) bool {
+	adp, accID := strings.ToLower(strings.TrimSpace(adapter)), strings.TrimSpace(accountID)
+	if adp == "" {
+		return false
+	}
+	if _, _, isProv := parseProviderBindingID(accID); isProv {
+		return false
+	}
+	if adp == AdapterPi {
+		if m == nil {
+			return false
+		}
+		var piAccs []Account
+		for _, acc := range m.readVault().Accounts {
+			if acc.Adapter == AdapterPi {
+				piAccs = append(piAccs, acc)
+			}
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		target, ok := selectTargetAccount(piAccs, accID, m.cachedLiveIDs[AdapterPi])
+		if !ok {
+			return false
+		}
+		qPlan := ""
+		if q, exists := m.quotas[target.ID]; exists {
+			qPlan = q.Plan
+		} else if target.LastQuota != nil {
+			qPlan = target.LastQuota.Plan
+		}
+		return IsPiGoogleAIUltraAccount(target.Plan, qPlan, target.User)
+	}
+	if m != nil {
+		if drv, ok := m.Driver(adp); ok {
+			if spec, specOK := clowderruntime.FindSpec(adp); specOK {
+				return drv.Capability(spec, true).SupportsQuota
+			}
+		}
+	}
+	return usage.SupportsDirectQuota(adp)
+}
+
+// ResolveQuotaModel returns model when explicitly configured, or falls back to the
+// adapter's primary fallback model from runtime.FindSpec so multi-pool adapters
+// (e.g. Antigravity) scope default-model quota checks to the pool their default model runs on.
+func ResolveQuotaModel(adapter, model string) string {
+	if m := strings.TrimSpace(model); m != "" {
+		return m
+	}
+	return clowderruntime.FallbackDefaultModel(adapter)
+}
+
+// QuotaModelGroupKey normalizes a model or quota window group name into its shared quota bucket key
+// when an adapter partitions subscription quotas across model families (e.g. Antigravity Gemini vs Claude/GPT).
 func QuotaModelGroupKey(model string) string {
 	m := strings.ToLower(strings.TrimSpace(model))
 	if m == "" {
@@ -475,40 +566,44 @@ func QuotaModelGroupKey(model string) string {
 	if strings.Contains(m, "gemini") {
 		return "gemini"
 	}
-	if strings.Contains(m, "claude") || strings.Contains(m, "opus") || strings.Contains(m, "sonnet") || strings.Contains(m, "gpt") {
+	if strings.Contains(m, "claude") || strings.Contains(m, "opus") || strings.Contains(m, "sonnet") || strings.Contains(m, "haiku") || strings.Contains(m, "gpt") {
 		return "claude_gpt"
 	}
 	return ""
 }
 
 func isQuotaExhaustedForModel(q AccountQuota, now time.Time, modelHint string) bool {
-	exhausted, _ := quotaExhaustionForModel(q, now, modelHint)
+	exhausted, _, _ := assessQuotaForGroup("", q, now, QuotaModelGroupKey(modelHint))
 	return exhausted
 }
 
-func quotaExhaustionForModel(q AccountQuota, now time.Time, modelHint string) (bool, *time.Time) {
-	hint := strings.ToLower(strings.TrimSpace(modelHint))
+func assessQuotaForGroup(adapter string, q AccountQuota, now time.Time, modelGroup string) (exhausted bool, latestReset *time.Time, confirmedHeadroom bool) {
 	matchedAnyGroup := false
-	if hint != "" {
+	if modelGroup != "" {
 		for _, w := range q.Windows {
-			if quotaWindowMatchesModelGroup(w.Group, hint) {
+			if QuotaModelGroupKey(w.Group) == modelGroup {
 				matchedAnyGroup = true
 				break
 			}
 		}
 	}
-	exhausted := q.Held
-	var latestReset *time.Time
+	exhausted = q.Held
+	measurableInScope, sawStaleExhausted := 0, false
 	for _, w := range q.Windows {
-		if matchedAnyGroup && !quotaWindowMatchesModelGroup(w.Group, hint) {
+		winGroup := QuotaModelGroupKey(w.Group)
+		if modelGroup != "" && winGroup != modelGroup && (winGroup != "" || (matchedAnyGroup && strings.TrimSpace(w.Group) != "")) {
 			continue
 		}
 		if w.Display != "" && w.UsedPercent == 0 {
 			continue
 		}
 		if w.ResetsAt != nil && !w.ResetsAt.After(now) {
+			if w.UsedPercent >= 99.5 {
+				sawStaleExhausted = true
+			}
 			continue
 		}
+		measurableInScope++
 		if w.UsedPercent >= 99.5 {
 			exhausted = true
 			if w.ResetsAt != nil {
@@ -519,19 +614,7 @@ func quotaExhaustionForModel(q AccountQuota, now time.Time, modelHint string) (b
 			}
 		}
 	}
-	return exhausted, latestReset
-}
-
-func quotaWindowMatchesModelGroup(group, modelLower string) bool {
-	g := strings.ToLower(strings.TrimSpace(group))
-	if g == "" || modelLower == "" {
-		return false
-	}
-	if strings.Contains(modelLower, "gemini") {
-		return strings.Contains(g, "gemini")
-	}
-	if strings.Contains(modelLower, "claude") || strings.Contains(modelLower, "opus") || strings.Contains(modelLower, "sonnet") || strings.Contains(modelLower, "gpt") {
-		return strings.Contains(g, "claude") || strings.Contains(g, "gpt")
-	}
-	return false
+	confirmedHeadroom = !exhausted && !sawStaleExhausted && q.ReadAt != nil && strings.TrimSpace(q.Error) == "" &&
+		(measurableInScope > 0 || (adapter == AdapterDeepSeek && strings.TrimSpace(q.Balance) != ""))
+	return exhausted, latestReset, confirmedHeadroom
 }

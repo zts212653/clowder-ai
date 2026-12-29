@@ -22,7 +22,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(12px + var(--safe-bottom, 0px));
   will-change: transform;
   animation: mSheetUp 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -137,6 +137,8 @@
   overflow: hidden;
   flex-shrink: 0;
 }
+
+.m-bs-group.m-related-topics { max-height: 30dvh; overflow-x: hidden; overflow-y: auto; }
 
 .m-bs-div {
   height: 1px;

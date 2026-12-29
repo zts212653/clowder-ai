@@ -20,8 +20,13 @@ func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	groups, err := s.store.ListUnassignedTopicGroups(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
 	clipProjectsForRead(projects)
-	writeJSON(w, http.StatusOK, map[string]any{"projects": projects})
+	writeJSON(w, http.StatusOK, map[string]any{"projects": projects, "unassignedTopicGroups": groups})
 }
 
 func (s *Server) publishProjectsChanged(ctx context.Context, deletedProjectID string) {
@@ -101,7 +106,7 @@ func (s *Server) validateRemoteProjectIDs(ctx context.Context, projectIDs []stri
 }
 
 func (s *Server) resolveTopicProjectIDs(ctx context.Context, projectIDs, projectPaths []string) ([]string, error) {
-	if relay.IsRemoteTunnel(ctx) {
+	if relay.IsRestrictedRemoteTunnel(ctx) {
 		if len(projectPaths) > 0 {
 			return nil, errRemoteProjectPathForbidden
 		}
@@ -122,7 +127,7 @@ func (s *Server) resolveTopicProjectIDs(ctx context.Context, projectIDs, project
 }
 
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
-	if relay.IsRemoteTunnel(r.Context()) {
+	if relay.IsRestrictedRemoteTunnel(r.Context()) {
 		writePermissionDenied(w, errRemoteProjectPathForbidden.Error())
 		return
 	}
@@ -267,7 +272,7 @@ func (s *Server) handleCreateTopic(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if relay.IsRemoteTunnel(r.Context()) && (body.EndlessMode || strings.TrimSpace(body.EndlessGoal) != "") {
+	if relay.IsRestrictedRemoteTunnel(r.Context()) && (body.EndlessMode || strings.TrimSpace(body.EndlessGoal) != "") {
 		writePermissionDenied(w, "remote tunnel is not allowed to enable RSI/endless mode or set its goal")
 		return
 	}
@@ -394,7 +399,7 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	leadCleared := body.LeadAgentID != nil && strings.TrimSpace(*body.LeadAgentID) == ""
-	if relay.IsRemoteTunnel(r.Context()) && (body.EndlessMode != nil || body.EndlessGoal != nil || (wasEndless && leadCleared)) {
+	if relay.IsRestrictedRemoteTunnel(r.Context()) && (body.EndlessMode != nil || body.EndlessGoal != nil || (wasEndless && leadCleared)) {
 		writePermissionDenied(w, "remote tunnel is not allowed to change RSI/endless control fields")
 		return
 	}
@@ -470,7 +475,8 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, updated)
 		return
 	}
-	if body.Archived != nil && !*body.Archived {
+	restoring := body.Archived != nil && !*body.Archived && existing.Archived
+	if restoring {
 		existing.Archived = false
 		existing.ArchivedAt = nil
 	}
@@ -486,6 +492,9 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
+		if targetMode {
+			s.revokeElevateTopic(id)
+		}
 	}
 	if goalChanged {
 		updated, err = s.store.SetTopicEndlessGoalManual(r.Context(), id, nextGoal)
@@ -494,10 +503,13 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ev := engine.SSEEvent{Type: "topic_updated", Data: updated}
-	s.engine.Broker().Publish(updated.ID, ev)
-	s.engine.Broker().Publish(engine.GlobalTopicKey, ev)
-
+	if restoring {
+		s.engine.PublishArchiveChange(r.Context(), updated)
+	} else {
+		ev := engine.SSEEvent{Type: "topic_updated", Data: updated}
+		s.engine.Broker().Publish(updated.ID, ev)
+		s.engine.Broker().Publish(engine.GlobalTopicKey, ev)
+	}
 	updated = s.applyTopicEndlessTransition(r.Context(), wasEndless, prevLeadID, updated)
 	writeJSON(w, http.StatusOK, updated)
 }
@@ -660,12 +672,20 @@ func (s *Server) handleDeleteTopic(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("主猫日常话题受保护，不能彻底删除"))
 		return
 	}
+	var boundGroup *store.CatGroup
 	if groupID := store.GroupIDFromExternalKey(tp.ExternalKey); groupID != "" {
-		if _, gErr := s.store.GetCatGroup(r.Context(), groupID); gErr == nil {
-			writeErr(w, http.StatusBadRequest, errors.New("该话题已绑定活跃猫猫群，不能直接删除，请先退出猫猫群"))
+		if g, gErr := s.store.GetCatGroup(r.Context(), groupID); gErr == nil {
+			boundGroup = &g
+		}
+	} else if g, gErr := s.store.GetCatGroupByTopicID(r.Context(), tp.ID); gErr == nil {
+		boundGroup = &g
+	}
+	if boundGroup != nil {
+		members, _ := s.store.ListCatGroupMembers(r.Context(), boundGroup.ID)
+		if _, isDirect := s.resolveGroupDisplayContext(r.Context(), *boundGroup, members); isDirect {
+			writeErr(w, http.StatusBadRequest, errors.New("该话题已绑定活跃的好友对话，不能直接删除，请先在右侧「对话信息」中退出对话"))
 			return
 		}
-	} else if _, gErr := s.store.GetCatGroupByTopicID(r.Context(), tp.ID); gErr == nil {
 		writeErr(w, http.StatusBadRequest, errors.New("该话题已绑定活跃猫猫群，不能直接删除，请先退出猫猫群"))
 		return
 	}

@@ -62,10 +62,10 @@ func (s *Server) SetAccountsManager(mgr *accounts.Manager) {
 	s.wireAccountQuotaObservers(mgr)
 	if s.engine != nil {
 		s.engine.SetBeforeRunHook(func(ctx context.Context, agent store.Agent) (engine.TurnAccountBinding, error) {
-			return prepareTurnAccountBinding(ctx, mgr, agent)
+			return s.prepareTurnAccountBinding(ctx, mgr, agent)
 		})
 		s.engine.SetOnQuotaExhaustedHook(func(ctx context.Context, agent store.Agent) (engine.TurnAccountBinding, bool) {
-			return handleTurnQuotaExhausted(ctx, mgr, agent)
+			return s.handleTurnQuotaExhausted(ctx, mgr, agent)
 		})
 	}
 }
@@ -82,14 +82,14 @@ func (s *Server) wireAccountQuotaObservers(mgr *accounts.Manager) {
 	mgr.SetQuotaObserver(func(ctx context.Context, views []accounts.AccountView) {
 		cards := make([]usage.QuotaCard, 0, len(views))
 		for _, view := range views {
-			cards = append(cards, accountViewToQuotaCard(view, adapterToUsageProvider(view.Adapter), ""))
+			cards = append(cards, accountViewToQuotaCard(view, usage.AdapterQuotaProvider(view.Adapter), ""))
 		}
 		s.quotas.RecordAccountCards(ctx, cards)
 		s.ReconcileQuotaObserverUpdates(ctx, views)
 	})
 }
 
-func prepareTurnAccountBinding(ctx context.Context, mgr *accounts.Manager, agent store.Agent) (engine.TurnAccountBinding, error) {
+func (s *Server) prepareTurnAccountBinding(ctx context.Context, mgr *accounts.Manager, agent store.Agent) (engine.TurnAccountBinding, error) {
 	if strings.TrimSpace(agent.AccountID) != "" {
 		prep, err := mgr.PrepareAccountRuntime(ctx, agent.Adapter, agent.AccountID)
 		if err != nil {
@@ -108,7 +108,7 @@ func prepareTurnAccountBinding(ctx context.Context, mgr *accounts.Manager, agent
 	}
 	var preferredID, accountLabel string
 	var stripAPIKeyEnv, switchedNow bool
-	if switched, ok := mgr.MaybeAutoSwitchForModel(ctx, agent.Adapter, agent.Model, false); ok && switched != nil {
+	if switched, ok := mgr.MaybeAutoSwitchForModel(ctx, agent.Adapter, s.resolveAgentQuotaModel(agent), false); ok && switched != nil {
 		preferredID, accountLabel, stripAPIKeyEnv, switchedNow = switched.ID, switched.Alias, true, true
 	} else if active, ok := mgr.ActiveAccount(ctx, agent.Adapter); ok {
 		preferredID, accountLabel = active.ID, active.Alias
@@ -141,12 +141,12 @@ func followsCodexProvider(agent store.Agent) bool {
 	return ok
 }
 
-func handleTurnQuotaExhausted(ctx context.Context, mgr *accounts.Manager, agent store.Agent) (engine.TurnAccountBinding, bool) {
+func (s *Server) handleTurnQuotaExhausted(ctx context.Context, mgr *accounts.Manager, agent store.Agent) (engine.TurnAccountBinding, bool) {
 	// Only auto-switch unbound agents (dedicated account_id bindings stay pinned).
 	if strings.TrimSpace(agent.AccountID) != "" || followsCodexProvider(agent) {
 		return engine.TurnAccountBinding{}, false
 	}
-	switched, ok := mgr.MaybeAutoSwitchForModel(ctx, agent.Adapter, agent.Model, true)
+	switched, ok := mgr.MaybeAutoSwitchForModel(ctx, agent.Adapter, s.resolveAgentQuotaModel(agent), true)
 	if !ok || switched == nil {
 		return engine.TurnAccountBinding{}, false
 	}

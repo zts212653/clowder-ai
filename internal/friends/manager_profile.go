@@ -15,8 +15,14 @@ import (
 // dormant until the user enters a cross-machine workflow; legacy friends.json files with
 // existing friends, requests, threads, or non-default preferences activate automatically.
 func (st FileState) IsActivated() bool {
-	if len(st.Friends) > 0 || len(st.IncomingRequests) > 0 || len(st.OutgoingRequests) > 0 || len(st.Threads) > 0 {
+	if len(st.Friends) > 0 || len(st.IncomingRequests) > 0 || len(st.OutgoingRequests) > 0 {
 		return true
+	}
+	// Owned-device routes share the thread cache but never activate friends.
+	for _, tr := range st.Threads {
+		if !strings.HasPrefix(tr.FriendDeviceID, deviceThreadPrefix) {
+			return true
+		}
 	}
 	if st.Activated != nil {
 		return *st.Activated
@@ -149,7 +155,7 @@ func (m *Manager) UpdateProfile(ctx context.Context, displayName *string, defaul
 		alreadyListening := !closed && m.lanSrv != nil && m.lanPort == *lanPort
 		m.mu.RUnlock()
 		if !closed && !alreadyListening {
-			srv, err := startLANServer(*lanPort, m.handleLANPacket)
+			srv, err := m.startLANListener(*lanPort)
 			if err != nil {
 				return SnapshotView{}, fmt.Errorf("直连端口 %d 已被占用，请更换其他端口（或设为 0 自动分配）", *lanPort)
 			}

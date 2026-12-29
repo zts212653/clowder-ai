@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bucketTime, bucketTotal, labelIndices, trendSeries, trendTicks } from "../src/lib/usageTrend.ts";
+import { bucketTime, bucketTotal, fmtDateRange, labelIndices, trendSeries, trendTicks } from "../src/lib/usageTrend.ts";
 
 const data = Array.from({ length: 10 }, (_, i) => ({
   key: String(i), label: String(i), tokens: i, total: i, calls: 10 - i, costUsd: i % 2,
@@ -41,4 +41,11 @@ test("bucket time and authoritative totals", () => {
   assert.equal(bucketTime("2026-12-20"), "2026-12-20");
   const bucket = { totalTokens: 100, costUsd: 0.03, calls: 0 };
   assert.deepEqual((["tokens", "cost", "calls"] as const).map(m => bucketTotal(bucket, m)), [100, 0.03, 0]);
+});
+
+test("custom range label repeats a year only when the reader needs it", () => {
+  assert.equal(fmtDateRange("2026-12-16", "2026-12-29", 2026), "12-16 → 12-29");
+  assert.equal(fmtDateRange("2025-12-16", "2026-01-02", 2026), "2025-12-16 → 01-02");
+  assert.equal(fmtDateRange("2024-12-16", "2026-01-02", 2026), "2024-12-16 → 2026-01-02");
+  assert.equal(fmtDateRange("", "2026-12-29", 2026), "");
 });

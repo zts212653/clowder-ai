@@ -16,10 +16,11 @@ import (
 )
 
 type evolutionDraft struct {
-	TargetType, TargetID, Field, AfterText string
-	BaseVersion                            int64
-	Delete                                 bool
-	Sources, Evidences                     []string
+	TargetType, TargetID, AfterText string
+	Changes                         map[string]string
+	BaseVersion                     int64
+	Delete                          bool
+	Sources, Evidences              []string
 }
 
 func evolutionProposalEnv() string { return strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")) }
@@ -30,11 +31,14 @@ func createEvolutionProposal(apiBase string, d evolutionDraft) (store.Approval, 
 		return store.Approval{}, fmt.Errorf("Agent 写入必须携带 CLOWDER_TOPIC_ID 以提交 evolution.apply 提案")
 	}
 	payload := map[string]any{"targetType": d.TargetType, "targetId": d.TargetID, "baseVersion": d.BaseVersion}
-	if d.Field != "" {
-		payload["field"] = d.Field
-	}
 	if d.Delete {
 		payload["delete"] = true
+	} else if len(d.Changes) > 1 {
+		payload["changes"] = d.Changes
+	} else if len(d.Changes) == 1 {
+		for k, v := range d.Changes {
+			payload["field"], payload["afterText"] = k, v
+		}
 	} else {
 		payload["afterText"] = d.AfterText
 	}
@@ -70,7 +74,7 @@ func submitEvolutionDraft(apiBase string, d evolutionDraft, out io.Writer, asJSO
 			if asJSON {
 				enc := json.NewEncoder(out)
 				enc.SetIndent("", "  ")
-				_ = enc.Encode(map[string]any{"skipped": true, "status": status, "message": err.Error()})
+				return store.Approval{}, enc.Encode(map[string]any{"skipped": true, "status": status, "message": err.Error()})
 			} else {
 				fmt.Fprintln(out, formatEvolutionSkippedResult(status, err))
 			}
@@ -142,20 +146,6 @@ func formatApprovalProposalResult(created store.Approval) string {
 	}
 	return fmt.Sprintf("未应用（id=%s, action=%s, status=%s）：%s", created.ID, created.ActionType, created.Status, created.Title)
 }
-func fetchAgentByID(apiBase, id string) (store.Agent, error) {
-	var resp struct {
-		Agents []store.Agent `json:"agents"`
-	}
-	if err := companionDoJSON("GET", apiBase+"/api/v1/agents", nil, nil, &resp); err != nil {
-		return store.Agent{}, err
-	}
-	for _, a := range resp.Agents {
-		if a.ID == id {
-			return a, nil
-		}
-	}
-	return store.Agent{}, fmt.Errorf("agent %q not found", id)
-}
 func fetchCompanionMemory(apiBase, id string) (companion.Memory, error) {
 	var snap companion.Snapshot
 	if err := companionDoJSON("GET", apiBase+"/api/v1/companion", nil, nil, &snap); err != nil {
@@ -169,7 +159,7 @@ func fetchCompanionMemory(apiBase, id string) (companion.Memory, error) {
 	return companion.Memory{}, fmt.Errorf("memory %q not found", id)
 }
 func approvedAfterVersion(created store.Approval) int64 {
-	if created.Status != store.ApprovalApproved {
+	if created.Status != store.ApprovalApproved || created.ExecStatus != store.ApprovalExecSucceeded {
 		return 0
 	}
 	var result struct {
@@ -188,72 +178,49 @@ func submitAgentProfileProposals(apiBase, agentID string, current store.Agent, p
 	if patch.Sources != nil {
 		sources = *patch.Sources
 	}
-	type fieldPair struct {
-		name string
-		val  *string
-	}
-	fields := []fieldPair{
-		{"summary", patch.Summary}, {"strengths", patch.Strengths}, {"cautions", patch.Cautions},
-		{"personality", patch.Personality}, {"moments", patch.Moments},
-	}
-	nonEmpty := fields[:0]
-	for _, f := range fields {
-		if f.val != nil {
-			nonEmpty = append(nonEmpty, f)
+	open, protected := map[string]string{}, map[string]string{}
+	for k, v := range map[string]*string{"summary": patch.Summary, "strengths": patch.Strengths, "cautions": patch.Cautions, "personality": patch.Personality, "moments": patch.Moments} {
+		old := store.ProfileFieldValue(current.Profile, k)
+		if patch.Clear {
+			v = new(string)
+		}
+		if v == nil {
+			continue
+		}
+		val, err := store.ValidateProfileFieldValue(k, *v)
+		if err != nil {
+			return err
+		}
+		if old == val {
+			continue
+		}
+		if current.Profile.ProtectedField(k) {
+			protected[k] = val
+		} else {
+			open[k] = val
 		}
 	}
-	if len(nonEmpty) == 0 {
-		return fmt.Errorf("Agent 更新画像至少需要指定一个可进化字段")
+	if len(open)+len(protected) == 0 {
+		message := fmt.Sprintf("%s 的猫猫画像无需修改", current.DisplayName)
+		if asJSON {
+			return json.NewEncoder(out).Encode(map[string]any{"skipped": true, "message": message})
+		}
+		_, err := fmt.Fprintln(out, message)
+		return err
 	}
-	for _, f := range nonEmpty {
-		created, err := submitEvolutionDraft(apiBase, evolutionDraft{
-			TargetType: "profile", TargetID: agentID, Field: f.name, AfterText: *f.val,
-			BaseVersion: baseVersion, Sources: sources, Evidences: evidences,
-		}, out, asJSON)
+	for _, changes := range []map[string]string{open, protected} {
+		if len(changes) == 0 {
+			continue
+		}
+		created, err := submitEvolutionDraft(apiBase, evolutionDraft{TargetType: "profile", TargetID: agentID, Changes: changes, BaseVersion: baseVersion, Sources: sources, Evidences: evidences}, out, asJSON)
 		if err != nil {
 			return err
 		}
 		if v := approvedAfterVersion(created); v > 0 {
 			baseVersion = v
+		} else if created.Status != store.ApprovalPending {
+			break
 		}
-	}
-	return nil
-}
-
-func submitAgentProfileClearProposals(apiBase, agentID string, current store.Agent, expectedVersion *int64, evidences []string, asJSON bool, out io.Writer) error {
-	baseVersion := current.Profile.Version
-	if expectedVersion != nil {
-		baseVersion = *expectedVersion
-	}
-	fields := []struct{ name, val string }{
-		{"summary", current.Profile.Summary}, {"strengths", current.Profile.Strengths},
-		{"cautions", current.Profile.Cautions}, {"personality", current.Profile.Personality},
-		{"moments", current.Profile.Moments},
-	}
-	nonEmpty := make([]struct{ name, val string }, 0, len(fields))
-	for _, f := range fields {
-		if strings.TrimSpace(f.val) != "" {
-			nonEmpty = append(nonEmpty, f)
-		}
-	}
-	if len(nonEmpty) == 0 {
-		fmt.Fprintf(out, "%s 的猫猫画像已为空\n", current.DisplayName)
-		return nil
-	}
-	for _, f := range nonEmpty {
-		created, err := submitEvolutionDraft(apiBase, evolutionDraft{
-			TargetType: "profile", TargetID: agentID, Field: f.name, AfterText: "",
-			BaseVersion: baseVersion, Evidences: evidences,
-		}, out, asJSON)
-		if err != nil {
-			return err
-		}
-		if v := approvedAfterVersion(created); v > 0 {
-			baseVersion = v
-		}
-	}
-	if !asJSON && len(nonEmpty) > 1 {
-		fmt.Fprintf(out, "本次已逐项处理 %d 项独立字段更新。\n", len(nonEmpty))
 	}
 	return nil
 }

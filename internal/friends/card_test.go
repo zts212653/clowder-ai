@@ -87,6 +87,21 @@ func TestPermanentFriendIDAndCardParsing(t *testing.T) {
 	if parsed.DeviceID != devID || parsed.SignPub != relay.B64U(pub65) || parsed.Name != "政东 · Mac Mini" || len(parsed.LANAddrs) != 1 {
 		t.Fatalf("unexpected parsed card: %+v", parsed)
 	}
+
+	// Many LAN addresses are capped so offline card QR stays compact on multi-NIC hosts.
+	cappedCard, err := EncodePermanentCard(CardPayload{
+		DeviceID: devID,
+		SignPub:  relay.B64U(pub65),
+		Name:     "WinMultiNIC",
+		LANAddrs: []string{"192.168.1.2:18991", "10.0.0.2:18991", "100.64.0.2:18991", "172.17.0.1:18991", "172.24.0.1:18991"},
+	})
+	if err != nil {
+		t.Fatalf("encode multi-NIC card: %v", err)
+	}
+	parsedCapped, err := ParsePermanentCard(cappedCard)
+	if err != nil || len(parsedCapped.LANAddrs) != 3 {
+		t.Fatalf("expected capped 3 LANAddrs in offline card, got %+v err=%v", parsedCapped.LANAddrs, err)
+	}
 }
 
 func TestPermanentIDApprovalRejectMutualDisableOfflineSyncAndAntiSpoof(t *testing.T) {

@@ -1,9 +1,52 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Approval, ApprovalOption, EvolutionExecResult, WorkCardRef } from "./api";
+import type {
+  Approval,
+  ApprovalOption,
+  EvolutionExecResult,
+  WindowsElevateExecResult,
+  WorkCardRef,
+} from "./api";
 import { relayClient } from "./relayClient.ts";
 
 export const EVOLUTION_APPLY_ACTION = "evolution.apply";
 export const EVOLUTION_AUTO_DECIDER = "system:evolution-auto";
+export const WINDOWS_ELEVATE_ACTION = "windows.elevate";
+export const ELEVATE_SESSION_AUTO_DECIDER = "system:elevate-session";
+
+export type ProfileRow = { approval: Approval; target: string; fields: string[]; version: number };
+
+// Work backwards so earlier receipts for the same member never split a new round.
+export function profileRounds(items: readonly import("./messagePresentation").TimelineItem[], lookup: (id: string) => Approval | undefined) {
+  const rounds = new Map<string, ProfileRow[]>();
+  let source = "";
+  let rows: ProfileRow[] = [];
+  const seen = new Set<string>();
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    const msg = item.kind === "message" ? item.message : undefined;
+    const a = msg?.approvalId && lookup(msg.approvalId);
+    if (!a || !msg || msg.senderType !== "system" || msg.content || a.actionType !== EVOLUTION_APPLY_ACTION || a.kind !== "action" || a.status === "canceled" ||
+        !a.sourceMessageId || !a.agentId || a.cardMessageId !== msg.id || a.topicId !== msg.topicId) continue;
+    let p;
+    try { p = JSON.parse(a.payloadJson || "{}"); } catch { continue; }
+    const fields = p?.field ? [p.field] : p?.fields;
+    if (p?.targetType !== "profile" || !p.targetId || !Array.isArray(fields) || !fields.length) continue;
+    const key = JSON.stringify([a.topicId, a.sourceMessageId, a.agentId]);
+    if (source !== key || seen.has(p.targetId)) {
+      seen.clear();
+      source = key;
+      rows = [];
+      rounds.set(msg.id, rows);
+    } else rounds.set(msg.id, []);
+    seen.add(p.targetId);
+    rows.push({ approval: a, target: p.targetId, fields, version: p.baseVersion });
+  }
+  for (const [id, group] of rounds) {
+    if (group.length === 1 && group[0].fields.length === 1) rounds.delete(id);
+    else group.reverse();
+  }
+  return rounds;
+}
 
 export function stripLegacyRecSuffix(label: string) {
   return label.replace(/\s*[（(](推荐|recommended)[）)]$/i, "") || label;
@@ -11,11 +54,21 @@ export function stripLegacyRecSuffix(label: string) {
 
 export function classifyApprovalRisk(a: Pick<Approval, "preview" | "actionType">) {
   return a.preview?.some(row => row.tone === "risk") ||
-    ["friend.send", "group.send", "schedule.delete", "agent.delete"].includes(a.actionType);
+    ["friend.send", "group.send", "schedule.delete", "agent.delete", WINDOWS_ELEVATE_ACTION].includes(a.actionType);
 }
 
 export function partitionApprovalPreview(rows: NonNullable<Approval["preview"]>) {
   return { risks: rows.filter(r => r.tone === "risk"), rest: rows.filter(r => r.tone !== "risk") };
+}
+
+export function hasDecisionArchiveDetails(
+  approval: Pick<Approval, "summary" | "options" | "preview">,
+): boolean {
+  return Boolean(
+    approval.summary?.trim() ||
+      (approval.options && approval.options.length > 0) ||
+      (approval.preview && approval.preview.length > 0),
+  );
 }
 
 // One mounted card only. No observation means unknown, including submissions before the first intersection.
@@ -73,6 +126,19 @@ export function parseEvolutionExecResult(raw?: string): EvolutionExecResult | nu
   try {
     const parsed = JSON.parse(raw) as EvolutionExecResult;
     return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function parseWindowsElevateExecResult(raw?: string): WindowsElevateExecResult | null {
+  if (!raw || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as WindowsElevateExecResult;
+    if (!parsed || typeof parsed !== "object" || typeof parsed.exitCode !== "number") {
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -143,7 +209,9 @@ export type DecisionSubmission =
   | { decision: "steer"; reason: string }
   | { decision: "skip" };
 
-export const DECISION_NOTE_MAX_RUNES = 500;
+// Aligned with backend store.MaxSummaryRunes (internal/store/text_limits.go).
+export const DECISION_NOTE_MAX_RUNES = 2000;
+export const DECISION_NOTE_WARN_REMAINING = 200;
 
 export function countNoteRunes(text: string) {
   return Array.from(text).length;
@@ -163,16 +231,17 @@ export function resolvePickedOptionId(
 export function resolveDecisionForm(state: DecisionFormState) {
   const reason = state.allowNote ? state.customNote.trim() : "";
   const count = countNoteRunes(reason);
+  const excess = count - DECISION_NOTE_MAX_RUNES;
   const picked = state.options.find((o) => o.id === state.pickedOptId);
   let submission: DecisionSubmission | null = null;
-  if (count <= DECISION_NOTE_MAX_RUNES) {
+  if (excess <= 0) {
     if (picked) {
       submission = { decision: "choose", option: picked.id, ...(reason && { reason }) };
     } else if (reason) {
       submission = { decision: "steer", reason };
     }
   }
-  return { picked, count, canSubmit: !!submission, submission };
+  return { picked, count, excess, canSubmit: !!submission, submission };
 }
 
 export function buildDecisionSkipSubmission(): DecisionSubmission {

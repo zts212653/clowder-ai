@@ -5,11 +5,11 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -48,6 +48,9 @@ func (s *Server) SetFriendsManager(mgr *friends.Manager) {
 	}
 	if s.engine != nil {
 		mgr.SetIncomingHandler(func(ctx context.Context, msg friends.IncomingMessage) (friends.IncomingResult, error) {
+			if msg.DirectChat {
+				return s.handleIncomingFriendDirectMessage(ctx, mgr, msg)
+			}
 			var matchedTopicID string
 			var matchedAgentID string
 			var matchedOrigin bool
@@ -98,6 +101,7 @@ func (s *Server) SetFriendsManager(mgr *friends.Manager) {
 				Data: snap,
 			})
 		})
+		s.wireDeviceHooks(mgr)
 		s.engine.SetFriendsPromptResolver(func(loc i18n.Locale) string {
 			if !mgr.HasFriends() {
 				return ""
@@ -110,12 +114,23 @@ func (s *Server) SetFriendsManager(mgr *friends.Manager) {
 			}
 			return ""
 		})
+		s.engine.SetFriendDirectHooks(
+			func(topicID string, loc i18n.Locale) string {
+				return s.resolveFriendDirectPrompt(topicID, loc)
+			},
+			func(ctx context.Context, topicID string, agent store.Agent, replyTo string, msg store.Message) {
+				s.handleFriendDirectCatReply(ctx, topicID, agent, replyTo, msg)
+			},
+		)
 	}
 }
 
 // PauseFriendsLAN releases the isolated LAN direct listener and pauses group/friend background
 // writes before hot handover transfers directory ownership to the successor.
 func (s *Server) PauseFriendsLAN() {
+	if s.remoteState.relay != nil {
+		s.remoteState.relay.Close()
+	}
 	if s.remoteState.groups != nil {
 		s.remoteState.groups.Close()
 	}
@@ -126,6 +141,9 @@ func (s *Server) PauseFriendsLAN() {
 
 // ResumeFriendsLAN restarts friends and groups background loops if a hot handover rolls back.
 func (s *Server) ResumeFriendsLAN() {
+	if s.remoteState.relay != nil {
+		s.remoteState.relay.Start()
+	}
 	if fm := s.friendsManager(); fm != nil {
 		fm.Start()
 	}
@@ -223,6 +241,9 @@ func (s *Server) handlePatchFriendsProfile(w http.ResponseWriter, r *http.Reques
 		snap.Profile.Avatar = resolved.Avatar
 		s.publishUserProfileUpdated(resolved)
 		s.broadcastGroupProfileAsync()
+		if cleanAvatarPtr != nil {
+			s.syncPublishedSocialAvatarAsync(resolved.Avatar)
+		}
 	}
 	writeJSON(w, http.StatusOK, snap)
 }
@@ -270,7 +291,7 @@ func (s *Server) handleAddFriend(w http.ResponseWriter, r *http.Request) {
 	res, err := fm.AddByInput(r.Context(), body.Code, body.Alias, body.Note)
 	if err != nil {
 		status := http.StatusBadRequest
-		if errors.Is(err, friends.ErrFriendOffline) {
+		if errors.Is(err, friends.ErrFriendOffline) || errors.Is(err, relay.ErrRelayDisconnected) {
 			status = http.StatusBadGateway
 		} else if errors.Is(err, friends.ErrRequestsDisabled) {
 			status = http.StatusForbidden
@@ -481,7 +502,7 @@ func (s *Server) handleEnsureFriendTopic(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusNotFound, friends.ErrFriendNotFound)
 		return
 	}
-	if s.remoteState.groups != nil && s.remoteState.groups.HasHub() {
+	if s.remoteState.groups != nil && s.remoteState.groups.UseDirectFriendGroup() {
 		tp, statusCode, err := s.ensureDirectFriendGroupTopic(r.Context(), f)
 		if err != nil {
 			writeErr(w, statusCode, err)
@@ -490,133 +511,12 @@ func (s *Server) handleEnsureFriendTopic(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusOK, tp)
 		return
 	}
-	_, defCatID := fm.ExposedCatsForFriend(r.Context(), f.DeviceID)
-	tp, err := s.engine.EnsureFriendTopic(r.Context(), f.DeviceID, f.Name, defCatID)
+	tp, err := s.engine.EnsureFriendTopic(r.Context(), f.DeviceID, f.Name, "")
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, tp)
-}
-
-// ensureDirectFriendGroupTopic unifies 1-on-1 friend conversations onto the standard Cat Group
-// room model (a normal 2-person cat group). It performs a fail-closed hub sync before checking
-// existing memberships so an expanded 3+ person group is never mistaken for a 2-person chat,
-// builds the invite directly from the exact friend record without exposing local aliases, and
-// honors per-friend exposed-cat privacy boundaries strictly.
-func (s *Server) ensureDirectFriendGroupTopic(ctx context.Context, f friends.Friend) (store.Topic, int, error) {
-	s.remoteState.directGroupMu.Lock()
-	defer s.remoteState.directGroupMu.Unlock()
-
-	if fm := s.friendsManager(); fm != nil {
-		if fresh, ok := fm.GetFriend(f.DeviceID); ok {
-			f = fresh
-		}
-	}
-	myID := strings.TrimSpace(s.groupMyDeviceID())
-	peerID := strings.TrimSpace(f.DeviceID)
-	if myID == "" || peerID == "" {
-		return store.Topic{}, http.StatusServiceUnavailable, errors.New("relay identity unavailable")
-	}
-	if strings.TrimSpace(f.SignPub) == "" {
-		return store.Topic{}, http.StatusBadRequest, errors.New("缺少好友设备公钥信息，无法创建群聊")
-	}
-
-	// Always refresh authoritative room memberships and pending invites from the hub first
-	// so we neither reuse a room that a peer expanded to 3+ members nor create duplicates.
-	syncCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	activeRoomMembers, err := s.remoteState.groups.SyncRoomsStrict(syncCtx)
-	cancel()
-	if err != nil {
-		return store.Topic{}, http.StatusBadGateway, err
-	}
-
-	// Re-verify friend trust and exposed-cat policy atomically AFTER the hub sync so a friend
-	// removed while sync was in flight is rejected immediately and never falls back to global cats.
-	fm := s.friendsManager()
-	if fm == nil {
-		return store.Topic{}, http.StatusServiceUnavailable, errors.New("friends manager unavailable")
-	}
-	confirmedFriend, myCats, ok := fm.ExposedCatsForConfirmedFriend(ctx, peerID)
-	if !ok {
-		return store.Topic{}, http.StatusNotFound, friends.ErrFriendNotFound
-	}
-	if strings.TrimSpace(confirmedFriend.SignPub) == "" {
-		return store.Topic{}, http.StatusBadRequest, errors.New("缺少好友设备公钥信息，无法创建群聊")
-	}
-
-	if g, ok := s.findExistingDirectFriendGroup(ctx, myID, peerID, activeRoomMembers); ok {
-		tp, err := s.engine.EnsureGroupTopic(ctx, g.ID, g.Name)
-		if err != nil {
-			return store.Topic{}, http.StatusInternalServerError, err
-		}
-		return tp, http.StatusOK, nil
-	}
-
-	// Always pass a non-nil slice so an empty exposed-cat intersection stays empty (0 cats)
-	// and never falls back to leaking a hidden local cat.
-	myCatIDs := make([]string, 0, len(myCats))
-	for _, c := range myCats {
-		if cid := strings.TrimSpace(c.ID); cid != "" {
-			myCatIDs = append(myCatIDs, cid)
-		}
-	}
-
-	groupName := s.defaultDirectFriendGroupName(ctx)
-	created, err := s.remoteState.groups.CreateGroup(ctx, groupName, myCatIDs, []friends.InviteTarget{friendToInviteTarget(confirmedFriend)}, "")
-	if err != nil {
-		return store.Topic{}, http.StatusBadGateway, err
-	}
-	tp, err := s.engine.EnsureGroupTopic(ctx, created.ID, created.Name)
-	if err != nil {
-		return store.Topic{}, http.StatusInternalServerError, err
-	}
-	return tp, http.StatusOK, nil
-}
-
-func (s *Server) findExistingDirectFriendGroup(ctx context.Context, myID, peerID string, activeRoomMembers map[string][]string) (store.CatGroup, bool) {
-	if s.store == nil {
-		return store.CatGroup{}, false
-	}
-	groups, err := s.store.ListCatGroups(ctx)
-	if err != nil {
-		return store.CatGroup{}, false
-	}
-	for _, g := range groups {
-		memberIDs, alive := activeRoomMembers[g.ID]
-		if !alive {
-			continue
-		}
-		if isExactDirectPairMembers(memberIDs, myID, peerID) {
-			return g, true
-		}
-	}
-	return store.CatGroup{}, false
-}
-
-func isExactDirectPairMembers(memberIDs []string, myID, peerID string) bool {
-	seen := make(map[string]struct{}, len(memberIDs))
-	for _, id := range memberIDs {
-		if trimmed := strings.TrimSpace(id); trimmed != "" {
-			seen[trimmed] = struct{}{}
-		}
-	}
-	if len(seen) != 2 {
-		return false
-	}
-	_, hasMe := seen[myID]
-	_, hasPeer := seen[peerID]
-	return hasMe && hasPeer
-}
-
-// defaultDirectFriendGroupName derives a shared room title exclusively from our own public
-// display name so local-only friend aliases are never leaked to remote peers.
-func (s *Server) defaultDirectFriendGroupName(ctx context.Context) string {
-	myName := strings.TrimSpace(s.resolveUserProfile(ctx).Name)
-	if myName != "" && myName != "我的猫咖" {
-		return myName + " 的好友对话"
-	}
-	return "好友对话"
 }
 
 func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request) {
@@ -644,34 +544,24 @@ func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	rawFiles := make([]string, 0, len(body.FilePaths))
-	for _, fp := range body.FilePaths {
-		if trimmed := strings.TrimSpace(fp); trimmed != "" {
-			rawFiles = append(rawFiles, trimmed)
-		}
-	}
-	rawWorks := make([]string, 0, len(body.WorkRefs))
-	for _, wr := range body.WorkRefs {
-		if trimmed := strings.TrimSpace(wr); trimmed != "" {
-			rawWorks = append(rawWorks, trimmed)
-		}
-	}
-	if len(rawFiles) > friends.MaxFriendFilesPerMessage {
-		writeErr(w, http.StatusBadRequest, friends.ErrTooManyFriendFiles)
-		return
-	}
-	if strings.TrimSpace(body.Text) == "" && len(rawFiles) == 0 && len(rawWorks) == 0 {
-		writeErr(w, http.StatusBadRequest, errors.New("消息内容和附件不能同时为空"))
+	rawFiles, rawWorks, err := parseCrossHostSendMedia(body.FilePaths, body.WorkRefs, body.Text)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 
 	isFriendTopic := false
 	topicFriendDeviceID := ""
+	topicThreadFriendID := ""
+	topicThreadID := ""
 	if strings.TrimSpace(body.TopicID) != "" && s.store != nil {
 		if tp, terr := s.store.GetTopic(r.Context(), body.TopicID); terr == nil {
 			isFriendTopic = store.IsFriendTopicExternalKey(tp.ExternalKey)
 			if isFriendTopic {
-				topicFriendDeviceID = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(tp.ExternalKey), store.FriendTopicExternalKeyPrefix))
+				topicFriendDeviceID = store.FriendDeviceIDFromExternalKey(tp.ExternalKey)
+			} else if dev, tid, ok := store.ParseFriendThreadExternalKey(tp.ExternalKey); ok {
+				topicThreadFriendID = dev
+				topicThreadID = tid
 			}
 		}
 	}
@@ -737,6 +627,8 @@ func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request)
 		boundFriend := strings.TrimSpace(body.BoundFriendDeviceID)
 		if boundThread != "" && boundFriend != "" && boundFriend == f.DeviceID && friends.IsSafeIdentifier(boundThread) {
 			resolvedThreadID = boundThread
+		} else if topicThreadID != "" && topicThreadFriendID == f.DeviceID && friends.IsSafeIdentifier(topicThreadID) {
+			resolvedThreadID = topicThreadID
 		} else if s.engine != nil && topicID != "" && strings.TrimSpace(body.AgentID) != "" {
 			if activeFriendID, activeThreadID := s.engine.ActiveFriendTurnBinding(topicID, strings.TrimSpace(body.AgentID)); activeFriendID == f.DeviceID && activeThreadID != "" {
 				resolvedThreadID = activeThreadID
@@ -758,6 +650,10 @@ func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		if errors.Is(err, friends.ErrFriendOffline) {
 			writeJSON(w, http.StatusConflict, res)
+			return
+		}
+		if errors.Is(err, relay.ErrRelayDisconnected) {
+			writeErr(w, http.StatusBadGateway, err)
 			return
 		}
 		if errors.Is(err, friends.ErrFriendNotFound) {

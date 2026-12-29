@@ -30,6 +30,14 @@ func clipTopicForRead(t *store.Topic) {
 		t.NeedsReplyNote = v
 		t.Truncated = true
 	}
+	if v, ok := store.ClipRunes(t.LastMessagePreview, store.MaxSummaryRunes); ok {
+		t.LastMessagePreview = v
+		t.Truncated = true
+	}
+	if v, ok := store.ClipRunes(t.LastMessageSender, store.MaxTitleRunes); ok {
+		t.LastMessageSender = v
+		t.Truncated = true
+	}
 	if v, ok := store.ClipRunes(t.EndlessGoal, store.MaxSummaryRunes); ok {
 		t.EndlessGoal = v
 		t.Truncated = true

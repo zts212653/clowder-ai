@@ -17,25 +17,29 @@ import (
 // Manager coordinates friend identity, LAN direct thin listener, blind relay fallback,
 // reachability probing, and synchronous message exchange.
 type Manager struct {
-	store     *fileStore
-	relayMgr  *relay.Manager
-	agentsFn  AgentProvider
-	onMessage IncomingHandler
+	store           *fileStore
+	relayMgr        *relay.Manager
+	agentsFn        AgentProvider
+	onMessage       IncomingHandler
+	onDeviceMessage DeviceIncomingHandler
 
 	lifeMu sync.Mutex
 	bg     bgGroup
 
-	mu              sync.RWMutex
-	lanSrv          *lanServer
-	lanPort         int
-	lanErr          string
-	lanGen          uint64
-	reservedPorts   map[int]struct{}
-	live            map[string]LivePeerState
-	outgoingProbing map[string]struct{}
-	localRetryStop  chan struct{}
-	onUpdatedFn     func(SnapshotView)
-	hasGroupsFn     func() bool
+	mu                 sync.RWMutex
+	lanSrv             *lanServer
+	lanPort            int
+	lanErr             string
+	lanGen             uint64
+	reservedPorts      map[int]struct{}
+	live               map[string]LivePeerState
+	deviceCats         map[string][]FriendCat
+	outgoingProbing    map[string]struct{}
+	localRetryStop     chan struct{}
+	onUpdatedFn        func(SnapshotView)
+	onDevicesUpdatedFn func(OwnedNodesSnapshot)
+	hasGroupsFn        func() bool
+	onGroupLANFileFn   func(ctx context.Context, senderDeviceID, groupID string, ref PeerFileRef, stream *lanBundleStream) error
 
 	mailboxMu      sync.Mutex
 	mailboxSyncing bool
@@ -70,6 +74,7 @@ func NewManager(configPath string, relayMgr *relay.Manager, agentsFn AgentProvid
 		relayMgr:        relayMgr,
 		agentsFn:        agentsFn,
 		live:            make(map[string]LivePeerState),
+		deviceCats:      make(map[string][]FriendCat),
 		outgoingProbing: make(map[string]struct{}),
 		recentReplies:   make(map[string]dedupEntry),
 		inFlight:        make(map[string]*dedupFlight),
@@ -78,10 +83,7 @@ func NewManager(configPath string, relayMgr *relay.Manager, agentsFn AgentProvid
 		msgRateWindow:   defaultFriendMsgRateWindow,
 		dataDir:         baseDir,
 	}
-	if relayMgr != nil {
-		relayMgr.SetPeerHandlers(m.handleRelayPacket, m.handleRelayPeerStatus)
-		relayMgr.SetPeerMailboxHandler(m.triggerMailboxSync, m.handleRelayConnected)
-	}
+	m.bindRelay()
 	return m, nil
 }
 
@@ -89,6 +91,13 @@ func NewManager(configPath string, relayMgr *relay.Manager, agentsFn AgentProvid
 func (m *Manager) SetIncomingHandler(fn IncomingHandler) {
 	m.mu.Lock()
 	m.onMessage = fn
+	m.mu.Unlock()
+}
+
+// SetGroupLANFileHandler registers the Cat Groups receiver for direct LAN group file pushes.
+func (m *Manager) SetGroupLANFileHandler(fn func(ctx context.Context, senderDeviceID, groupID string, ref PeerFileRef, stream *lanBundleStream) error) {
+	m.mu.Lock()
+	m.onGroupLANFileFn = fn
 	m.mu.Unlock()
 }
 
@@ -196,8 +205,13 @@ func (m *Manager) identity() (*relay.IdentityKey, error) {
 }
 
 func (m *Manager) reconcileLANListener() {
+	m.reconcileLANListenerWithForce(false)
+}
+
+func (m *Manager) reconcileLANListenerWithForce(forceForPairing bool) {
 	st := m.store.snapshot()
-	active := m.isActivated(st)
+	active := m.isActivated(st) || (m.relayMgr != nil && m.relayMgr.CheckRemoteAccess() == nil &&
+		(forceForPairing || m.relayMgr.HasActivePairing() || len(m.relayMgr.ListNodes()) > 0))
 	m.mu.Lock()
 	if m.bg.isClosed() {
 		m.mu.Unlock()
@@ -241,7 +255,7 @@ func (m *Manager) reconcileLANListener() {
 	}
 
 	if reservedConflict {
-		srv, err := startLANServer(0, m.handleLANPacket)
+		srv, err := m.startLANListener(0)
 		if err != nil {
 			m.installLANServer(gen, nil, fmt.Sprintf("直连端口 %d 与当前主服务端口冲突，且自动分配端口失败: %v", wantPort, err))
 			return
@@ -251,7 +265,7 @@ func (m *Manager) reconcileLANListener() {
 		return
 	}
 
-	srv, err := startLANServer(wantPort, m.handleLANPacket)
+	srv, err := m.startLANListener(wantPort)
 	if err == nil {
 		m.installLANServer(gen, srv, "")
 		return
@@ -289,7 +303,7 @@ func (m *Manager) retryFixedLANPort(ctx context.Context, gen uint64, wantPort in
 		if reserved {
 			break
 		}
-		srv, err := startLANServer(wantPort, m.handleLANPacket)
+		srv, err := m.startLANListener(wantPort)
 		if err == nil {
 			m.installLANServer(gen, srv, "")
 			m.notifyUpdated()
@@ -309,7 +323,7 @@ func (m *Manager) retryFixedLANPort(ctx context.Context, gen uint64, wantPort in
 	if stale {
 		return
 	}
-	srv, err := startLANServer(0, m.handleLANPacket)
+	srv, err := m.startLANListener(0)
 	if err != nil {
 		errText := err.Error()
 		if lastErr != nil {
@@ -369,14 +383,18 @@ func (m *Manager) reconcileRelayDemand() {
 
 	st := m.store.snapshot()
 	hasGroups := m.hasGroups()
+	var ownedNodes []relay.OwnedNode
+	if m.relayMgr.CheckRemoteAccess() == nil {
+		ownedNodes = m.relayMgr.ListNodes()
+	}
 	if bgCtx.Err() != nil || m.bg.isClosed() {
 		return
 	}
 	needRelay := hasGroups || (st.IsActivated() && (len(st.Friends) > 0 || st.Profile.AcceptsRequests() || len(st.IncomingRequests) > 0 || len(st.OutgoingRequests) > 0))
 	m.relayMgr.SetDemandPeerRelay(needRelay)
 
-	seen := make(map[string]struct{}, len(st.Friends)+len(st.OutgoingRequests))
-	ids := make([]string, 0, len(st.Friends)+len(st.OutgoingRequests))
+	seen := make(map[string]struct{}, len(st.Friends)+len(st.OutgoingRequests)+len(ownedNodes))
+	ids := make([]string, 0, len(st.Friends)+len(st.OutgoingRequests)+len(ownedNodes))
 	for _, f := range st.Friends {
 		if _, dup := seen[f.DeviceID]; !dup {
 			seen[f.DeviceID] = struct{}{}
@@ -387,6 +405,12 @@ func (m *Manager) reconcileRelayDemand() {
 		if _, dup := seen[r.DeviceID]; !dup {
 			seen[r.DeviceID] = struct{}{}
 			ids = append(ids, r.DeviceID)
+		}
+	}
+	for _, n := range ownedNodes {
+		if _, dup := seen[n.DeviceID]; !dup {
+			seen[n.DeviceID] = struct{}{}
+			ids = append(ids, n.DeviceID)
 		}
 	}
 	m.relayMgr.WatchPeers(ids)

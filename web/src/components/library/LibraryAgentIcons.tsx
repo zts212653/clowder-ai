@@ -40,6 +40,24 @@ const AGENT_BRAND_ICONS: Record<string, BrandSpec> = {
   cursor: { src: cursorIcon, mono: true },
 };
 
+/** Collapse agent IDs sharing a brand icon or twin mapping so shared rows never paint duplicates. */
+export function dedupeBrandIconIds(
+  ids: string[],
+  targetById: Map<string, LibraryTargetInfo>,
+): string[] {
+  const seen = new Set<string>();
+  return ids.filter((id) => {
+    const target = targetById.get(id);
+    const src = AGENT_BRAND_ICONS[id]?.src ?? target?.iconUrl ?? getHarnessInfo(id).iconUrl;
+    const key = src ? `src:${src}` : `id:${id}`;
+    if (seen.has(`agent:${id}`) || seen.has(key)) return false;
+    seen.add(`agent:${id}`);
+    seen.add(key);
+    for (const twin of target?.sameAs ?? []) seen.add(`agent:${twin}`);
+    return true;
+  });
+}
+
 export function AgentBrandIcon({
   id,
   name,
@@ -53,7 +71,7 @@ export function AgentBrandIcon({
   size?: number;
   className?: string;
 }) {
-  if (id === "kimi" || id === "opencode") {
+  if (id === "kimi" || id === "opencode" || id === "copilot" || id === "qwen" || id === "trae") {
     return (
       <span
         className={`lib-ic ${className}`}

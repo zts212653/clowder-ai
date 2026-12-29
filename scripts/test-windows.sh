@@ -623,8 +623,13 @@ print(base64.b64encode(ps.encode("utf-16le")).decode("ascii"))
 PY
 )"
 
+# Stream the base64 PowerShell payload over stdin instead of passing it directly on the SSH
+# command line, because Windows OpenSSH defaults to cmd.exe (8191-char command-line limit).
+LOADER_ENC="$(python3 -c 'import base64; s="& ([scriptblock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()))))"; print(base64.b64encode(s.encode("utf-16le")).decode("ascii"))')"
+
 set +e
-ssh "${SSH_ARGS[@]}" "${WIN_HOST}" "powershell -NoProfile -OutputFormat Text -EncodedCommand ${ENC_PS}"
+printf '%s\n' "${ENC_PS}" \
+  | ssh "${SSH_ARGS[@]}" "${WIN_HOST}" "powershell -NoProfile -OutputFormat Text -EncodedCommand ${LOADER_ENC}"
 STATUS=$?
 set -e
 

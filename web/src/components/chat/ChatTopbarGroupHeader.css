@@ -72,8 +72,50 @@
   white-space: nowrap;
 }
 
-@container chat-topbar (max-width: 640px) {
+@container chat-topbar (max-width: 860px) {
+  .chat-topbar:has(.grp-topbar-working, .grp-topbar-warn, .grp-topbar-stack) .crumb-repo-name,
+  .chat-topbar:has(.grp-topbar-working, .grp-topbar-warn, .grp-topbar-stack) .crumb-sep {
+    display: none;
+  }
+
+  .chat-topbar:has(.grp-topbar-working, .grp-topbar-warn, .grp-topbar-stack) .chat-topbar-right {
+    gap: 5px;
+  }
+
   .grp-topbar-working {
-    max-width: 150px;
+    max-width: 124px;
+  }
+}
+
+@container chat-topbar (max-width: 680px) {
+  .chat-topbar:has(.grp-topbar-working, .grp-topbar-warn, .grp-topbar-stack) .chat-topbar-left,
+  .chat-topbar:has(.grp-topbar-working, .grp-topbar-warn, .grp-topbar-stack) .chat-topbar-right {
+    gap: 4px;
+  }
+
+  .chat-topbar:has(.grp-topbar-working, .grp-topbar-warn, .grp-topbar-stack) .topbar-divider {
+    display: none;
+  }
+
+  .grp-topbar-warn {
+    padding: 0 6px;
+  }
+
+  .grp-topbar-warn > span {
+    display: none;
+  }
+
+  .grp-topbar-working {
+    padding: 0 7px;
+  }
+
+  .grp-topbar-working-text {
+    display: none;
+  }
+}
+
+@container chat-topbar (max-width: 500px) {
+  .grp-topbar-stack {
+    display: none;
   }
 }

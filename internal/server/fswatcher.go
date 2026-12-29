@@ -87,7 +87,7 @@ func readTreeListing(target string, includeHidden bool) (treeListing, error) {
 		items = append(items, treeEntry{
 			Name:    name,
 			Path:    filepath.Join(clean, name),
-			IsDir:   entry.IsDir(),
+			IsDir:   procutil.DirEntryIsDir(clean, entry),
 			Hidden:  isHiddenTreeEntry(name),
 			ModTime: modMs,
 		})

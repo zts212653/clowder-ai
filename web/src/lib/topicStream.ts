@@ -29,6 +29,7 @@ export type TopicStreamEvent =
         messageId: string;
         agentId: string;
         toolUseId: string;
+        input?: string;
         output: string;
         rev?: number;
         timestamp?: string;
@@ -161,7 +162,7 @@ function applyToolProgressEvent(
     if (targetIdx < 0) return m;
     changed = true;
     const nextEvents = existing.map((te, idx) =>
-      idx === targetIdx ? { ...te, output: d.output } : te,
+      idx === targetIdx ? { ...te, output: d.output, ...(d.input ? { input: d.input } : {}) } : te,
     );
     return {
       ...m,

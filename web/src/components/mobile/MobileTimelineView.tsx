@@ -5,6 +5,7 @@ import {
   QrCode,
   RefreshCw,
 } from "lucide-react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
 import type {
   ActiveAgentState,
@@ -14,11 +15,20 @@ import type {
   CatGroupMember,
   DeliveryMode,
   DetectedHarness,
+  Message,
+  MessageQuote,
   Topic,
   TopicQueueSnapshot,
   Work,
 } from "../../lib/api";
+import { setTopicDraftQuote } from "../../lib/draftStore";
+import { useI18n } from "../../lib/i18n";
+import { ProfileApprovalGroup } from "../InlineApprovalCard";
+import { profileRounds } from "../../lib/approvalCard";
 import type { TimelineItem } from "../../lib/messagePresentation";
+import { buildQuoteFromMessage } from "../../lib/messageQuote";
+import { annotateMobileTimelineItems } from "../../lib/mobileTimeline";
+import { useUserProfile } from "../../lib/uiStyle";
 import type { RelayHostState } from "../../lib/relayClient";
 import type { LightboxOpenRequest } from "../../lib/topicImages";
 import { MobileComposer } from "./MobileComposer";
@@ -27,6 +37,7 @@ import {
   MobileMessageItem,
   type AgentRuntimeBadgeMeta,
 } from "./MobileMessageItem";
+import { useMobileSwipeTimePeek } from "./MobileMessagePopover";
 
 export interface MobileTimelineViewProps {
   activeHost: RelayHostState | undefined;
@@ -34,7 +45,12 @@ export interface MobileTimelineViewProps {
   agents: Agent[];
   mentionAgents?: Agent[];
   composerAgents?: Agent[];
+  isCatGroup?: boolean;
   groupMembers?: readonly CatGroupMember[];
+  myDeviceId?: string;
+  groupWakePolicy?: string;
+  groupIsDirect?: boolean;
+  onTightenGroupPolicy?: () => Promise<void>;
   harnesses: DetectedHarness[];
   agentById: Map<string, Agent>;
   worksById: Map<string, Work>;
@@ -56,7 +72,7 @@ export interface MobileTimelineViewProps {
   recentResponderId: string;
   isWorking: boolean;
   topicQueue: TopicQueueSnapshot | null;
-  externalFillRequest: { id: number; text: string } | null;
+  externalFillRequest: { id: number; text: string; files?: File[] } | null;
   timelineRef: React.RefObject<HTMLElement | null>;
   timelineInnerRef: React.RefCallback<HTMLDivElement>;
   topSentinelRef: React.RefObject<HTMLDivElement | null>;
@@ -69,7 +85,6 @@ export interface MobileTimelineViewProps {
   onOpenNewTopic: () => void;
   onRetryConnection: () => void;
   onSelectTopic: (tid: string) => void;
-  onSelectFriendTopic: (topic: Topic) => void;
   onResolveApproval: (
     approvalId: string,
     body: { decision: ApprovalResolveDecision; option?: string; reason?: string },
@@ -77,6 +92,7 @@ export interface MobileTimelineViewProps {
   onOpenFile: (rawRef: string) => void;
   onFillComposer: (text: string) => void;
   onOpenLightbox: (req: LightboxOpenRequest) => void;
+  onJumpToMessage?: (targetId: string) => void;
   onToast: (msg: string) => void;
   onChangeAgentEfforts: (next: Record<string, string>) => Promise<void>;
   onQueueChange: (q: TopicQueueSnapshot | null) => void;
@@ -84,6 +100,7 @@ export interface MobileTimelineViewProps {
     content: string,
     attachmentIds: string[],
     delivery?: DeliveryMode,
+    quote?: MessageQuote,
   ) => Promise<{ queued: boolean }>;
   onCancel: (keepQueue?: boolean, agentId?: string) => Promise<void>;
   onComposerFocusChange: (focused: boolean) => void;
@@ -199,24 +216,32 @@ interface MobileTimelineMessagesProps {
   agents: Agent[];
   mentionAgents?: Agent[];
   groupMembers?: readonly CatGroupMember[];
+  groupWakePolicy?: string;
+  groupIsDirect?: boolean;
+  onTightenGroupPolicy?: () => Promise<void>;
   agentById: Map<string, Agent>;
   worksById: Map<string, Work>;
   agentRuntimeMetaById: Map<string, AgentRuntimeBadgeMeta>;
   activeAgentStates: Record<string, ActiveAgentState>;
   topicApprovals: Record<string, Approval>;
   timelineItems: TimelineItem[];
+  orderedMessages: readonly Message[];
+  activeActionMsgId: string | null;
   hasMoreMessages: boolean;
   loadingOlder: boolean;
   timelineInnerRef: React.RefCallback<HTMLDivElement>;
   topSentinelRef: React.RefObject<HTMLDivElement | null>;
   L: (zh: string, en: string) => string;
+  onToggleAction: (msgId: string) => void;
+  onCloseAction: () => void;
   onLoadOlder: () => void;
   onSelectTopic: (tid: string) => void;
-  onSelectFriendTopic: (topic: Topic) => void;
   onResolveApproval: MobileTimelineViewProps["onResolveApproval"];
   onOpenFile: (rawRef: string) => void;
   onFillComposer: (text: string) => void;
+  onQuoteMessage?: (msg: Message) => void;
   onOpenLightbox: (req: LightboxOpenRequest) => void;
+  onJumpToMessage?: (targetId: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -225,26 +250,47 @@ function MobileTimelineMessages({
   agents,
   mentionAgents,
   groupMembers,
+  groupWakePolicy,
+  groupIsDirect,
+  onTightenGroupPolicy,
   agentById,
   worksById,
   agentRuntimeMetaById,
   activeAgentStates,
   topicApprovals,
   timelineItems,
+  orderedMessages,
+  activeActionMsgId,
   hasMoreMessages,
   loadingOlder,
   timelineInnerRef,
   topSentinelRef,
   L,
+  onToggleAction,
+  onCloseAction,
   onLoadOlder,
   onSelectTopic,
-  onSelectFriendTopic,
   onResolveApproval,
   onOpenFile,
   onFillComposer,
+  onQuoteMessage,
   onOpenLightbox,
+  onJumpToMessage,
   onToast,
 }: MobileTimelineMessagesProps) {
+  const { resolvedLocale } = useI18n();
+  const rounds = useMemo(() => profileRounds(timelineItems, id => topicApprovals[id]), [timelineItems, topicApprovals]);
+  const annotatedItems = useMemo(
+    () =>
+      annotateMobileTimelineItems(timelineItems, {
+        agentMap: agentById,
+        topicExternalKey: activeTopic.externalKey,
+        groupMembers,
+        locale: resolvedLocale,
+      }),
+    [timelineItems, agentById, activeTopic.externalKey, groupMembers, resolvedLocale],
+  );
+
   return (
     <div className="m-timeline-inner" ref={timelineInnerRef}>
       {hasMoreMessages && (
@@ -257,7 +303,7 @@ function MobileTimelineMessages({
         </div>
       )}
 
-      {timelineItems.length === 0 && (
+      {annotatedItems.length === 0 && (
         <div className="m-empty-topic-hint">
           {L(
             "直接输入需求，或点左下角头像呼叫成员开始对话。",
@@ -266,50 +312,75 @@ function MobileTimelineMessages({
         </div>
       )}
 
-      {timelineItems.map((item) => {
-        if (item.kind === "dm_group") {
-          return (
-            <MobileDmGroupRow
-              key={item.id}
-              messages={item.messages}
-              topicId={activeTopic.id}
-              agents={mentionAgents ?? agents}
-              agentById={agentById}
-              onOpenFile={onOpenFile}
-              onOpenLightbox={onOpenLightbox}
-              onFillComposer={onFillComposer}
-              onSelectTopic={onSelectTopic}
-              onSelectFriendTopic={onSelectFriendTopic}
-            />
-          );
-        }
-        const msg = item.message;
-        const ag = msg.agentId ? agentById.get(msg.agentId) : undefined;
-        const isLead = Boolean(
-          msg.agentId && activeTopic.leadAgentId && msg.agentId === activeTopic.leadAgentId,
-        );
+      {annotatedItems.map((entry) => {
+        const { item, dividerTime, groupPosition, showSenderHeader, tightFollow } = entry;
+        const itemKey = item.kind === "dm_group" ? item.id : item.message.id;
+        const rows = rounds.get(itemKey);
+        if (rows) return rows.length ? (
+          <ProfileApprovalGroup key={itemKey} rows={rows} agents={agentById} onResolve={onResolveApproval} />
+        ) : null;
         return (
-          <MobileMessageItem
-            key={msg.id}
-            msg={msg}
-            agent={ag}
-            isLead={isLead}
-            runtimeMeta={msg.agentId ? agentRuntimeMetaById.get(msg.agentId) : undefined}
-            agentRuntimeState={msg.agentId ? activeAgentStates[msg.agentId] : undefined}
-            topicId={activeTopic.id}
-            topicExternalKey={activeTopic.externalKey}
-            groupMembers={groupMembers}
-            agents={agents}
-            mentionAgents={mentionAgents}
-            agentById={agentById}
-            worksById={worksById}
-            approval={msg.approvalId ? topicApprovals[msg.approvalId] : undefined}
-            onResolveApproval={onResolveApproval}
-            onOpenFile={onOpenFile}
-            onFillComposer={onFillComposer}
-            onOpenLightbox={onOpenLightbox}
-            onToast={onToast}
-          />
+          <Fragment key={itemKey}>
+            {dividerTime && (
+              <div className="m-time-divider" role="separator" aria-label={dividerTime}>
+                {dividerTime}
+              </div>
+            )}
+            {item.kind === "dm_group" ? (
+              <MobileDmGroupRow
+                messages={item.messages}
+                topicId={activeTopic.id}
+                agents={mentionAgents ?? agents}
+                agentById={agentById}
+                onOpenFile={onOpenFile}
+                onOpenLightbox={onOpenLightbox}
+                onFillComposer={onFillComposer}
+                onSelectTopic={onSelectTopic}
+              />
+            ) : (
+              (() => {
+                const msg = item.message;
+                const ag = msg.agentId ? agentById.get(msg.agentId) : undefined;
+                const isLead = Boolean(
+                  msg.agentId && activeTopic.leadAgentId && msg.agentId === activeTopic.leadAgentId,
+                );
+                return (
+                  <MobileMessageItem
+                    msg={msg}
+                    agent={ag}
+                    isLead={isLead}
+                    runtimeMeta={msg.agentId ? agentRuntimeMetaById.get(msg.agentId) : undefined}
+                    agentRuntimeState={msg.agentId ? activeAgentStates[msg.agentId] : undefined}
+                    topicId={activeTopic.id}
+                    topicExternalKey={activeTopic.externalKey}
+                    groupMembers={groupMembers}
+                    groupWakePolicy={groupWakePolicy}
+                    groupIsDirect={groupIsDirect}
+                    onTightenGroupPolicy={onTightenGroupPolicy}
+                    groupPosition={groupPosition}
+                    showSenderHeader={showSenderHeader}
+                    tightFollow={tightFollow}
+                    isActionOpen={activeActionMsgId === msg.id}
+                    onToggleAction={onToggleAction}
+                    onCloseAction={onCloseAction}
+                    agents={agents}
+                    mentionAgents={mentionAgents}
+                    orderedMessages={orderedMessages}
+                    agentById={agentById}
+                    worksById={worksById}
+                    approval={msg.approvalId ? topicApprovals[msg.approvalId] : undefined}
+                    onResolveApproval={onResolveApproval}
+                    onOpenFile={onOpenFile}
+                    onFillComposer={onFillComposer}
+                    onQuoteMessage={onQuoteMessage}
+                    onOpenLightbox={onOpenLightbox}
+                    onJumpToMessage={onJumpToMessage}
+                    onToast={onToast}
+                  />
+                );
+              })()
+            )}
+          </Fragment>
         );
       })}
     </div>
@@ -322,6 +393,9 @@ type MobileTimelineFooterProps = Pick<
   | "activeTopic"
   | "agents"
   | "composerAgents"
+  | "isCatGroup"
+  | "groupIsDirect"
+  | "groupMembers"
   | "harnesses"
   | "effectiveActiveAgents"
   | "recentResponderId"
@@ -349,6 +423,9 @@ function MobileTimelineFooter(props: MobileTimelineFooterProps) {
         leadAgentId={activeTopic.leadAgentId}
         fallbackAgentId={props.recentResponderId}
         agents={props.composerAgents ?? props.agents}
+        isCatGroup={props.isCatGroup}
+        isDirectFriendChat={props.groupIsDirect}
+        groupMembers={props.groupMembers}
         harnesses={props.harnesses}
         agentEfforts={activeTopic.agentEfforts ?? {}}
         onChangeAgentEfforts={props.onChangeAgentEfforts}
@@ -398,6 +475,65 @@ function MobileJumpToBottomButton({
 }
 
 export function MobileTimelineView(props: MobileTimelineViewProps) {
+  const { resolvedLocale } = useI18n();
+  const { userProfile } = useUserProfile();
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
+  const closeAction = useCallback(() => setActiveActionMsgId(null), []);
+  const toggleAction = useCallback(
+    (msgId: string) => setActiveActionMsgId((prev) => (prev === msgId ? null : msgId)),
+    [],
+  );
+  const orderedMessages = useMemo(
+    () =>
+      props.timelineItems.flatMap((it) =>
+        it.kind === "dm_group" ? it.messages : [it.message],
+      ),
+    [props.timelineItems],
+  );
+  const draftKey =
+    props.activeHost?.deviceId && props.activeTopic?.id
+      ? `mobile:${props.activeHost.deviceId}:${props.activeTopic.id}`
+      : "";
+  const handleQuoteMessage = useCallback(
+    (msg: Message) => {
+      if (!draftKey || !props.activeTopic) return;
+      const quote = buildQuoteFromMessage(msg, {
+        agentMap: props.agentById,
+        groupMembers: props.groupMembers,
+        myDeviceId: props.myDeviceId,
+        selfName: userProfile.name,
+        topicExternalKey: props.activeTopic.externalKey,
+        locale: resolvedLocale,
+      });
+      setTopicDraftQuote(draftKey, quote);
+    },
+    [
+      draftKey,
+      props.activeTopic,
+      props.agentById,
+      props.groupMembers,
+      props.myDeviceId,
+      userProfile.name,
+      resolvedLocale,
+    ],
+  );
+
+  useEffect(() => {
+    setActiveActionMsgId(null);
+  }, [props.activeTopic?.id]);
+
+  useEffect(() => {
+    if (!activeActionMsgId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setActiveActionMsgId(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeActionMsgId]);
+
+  useMobileSwipeTimePeek(props.timelineRef, stageRef, closeAction);
+
   const docked = props.composerFocused && props.activeHost?.online && props.activeTopic;
   const jump = (props.showJumpToBottom || props.hasUnreadBelow) && (
     <MobileJumpToBottomButton
@@ -413,7 +549,7 @@ export function MobileTimelineView(props: MobileTimelineViewProps) {
 
   return (
     <>
-      <div className="m-timeline-stage">
+      <div className="m-timeline-stage" ref={stageRef}>
         <main
           className="m-timeline"
           ref={props.timelineRef}
@@ -421,6 +557,9 @@ export function MobileTimelineView(props: MobileTimelineViewProps) {
           onWheel={props.onUserScrollIntent}
           onTouchStart={props.onUserScrollIntent}
           onPointerDown={props.onUserScrollIntent}
+          onClick={() => {
+            if (activeActionMsgId) setActiveActionMsgId(null);
+          }}
         >
           {showEmpty ? (
             <MobileTimelineEmptyState
@@ -435,17 +574,27 @@ export function MobileTimelineView(props: MobileTimelineViewProps) {
             <MobileTimelineMessages
               activeTopic={props.activeTopic!} agents={props.agents}
               mentionAgents={props.mentionAgents} groupMembers={props.groupMembers}
+              groupWakePolicy={props.groupWakePolicy}
+              groupIsDirect={props.groupIsDirect}
+              onTightenGroupPolicy={props.onTightenGroupPolicy}
               agentById={props.agentById}
               worksById={props.worksById} agentRuntimeMetaById={props.agentRuntimeMetaById}
               activeAgentStates={props.activeAgentStates} topicApprovals={props.topicApprovals}
-              timelineItems={props.timelineItems} hasMoreMessages={props.hasMoreMessages}
+              timelineItems={props.timelineItems}
+              orderedMessages={orderedMessages}
+              activeActionMsgId={activeActionMsgId}
+              hasMoreMessages={props.hasMoreMessages}
               loadingOlder={props.loadingOlder} timelineInnerRef={props.timelineInnerRef}
-              topSentinelRef={props.topSentinelRef} L={props.L} onLoadOlder={props.onLoadOlder}
+              topSentinelRef={props.topSentinelRef} L={props.L}
+              onToggleAction={toggleAction} onCloseAction={closeAction}
+              onLoadOlder={props.onLoadOlder}
               onSelectTopic={props.onSelectTopic}
-              onSelectFriendTopic={props.onSelectFriendTopic}
               onResolveApproval={props.onResolveApproval}
               onOpenFile={props.onOpenFile}
-              onFillComposer={props.onFillComposer} onOpenLightbox={props.onOpenLightbox}
+              onFillComposer={props.onFillComposer}
+              onQuoteMessage={draftKey ? handleQuoteMessage : undefined}
+              onOpenLightbox={props.onOpenLightbox}
+              onJumpToMessage={props.onJumpToMessage}
               onToast={props.onToast}
             />
           )}
@@ -458,6 +607,9 @@ export function MobileTimelineView(props: MobileTimelineViewProps) {
         jumpBottomSlot={docked && jump}
         activeHost={props.activeHost} activeTopic={props.activeTopic}
         agents={props.agents} composerAgents={props.composerAgents}
+        isCatGroup={props.isCatGroup}
+        groupIsDirect={props.groupIsDirect}
+        groupMembers={props.groupMembers}
         harnesses={props.harnesses}
         effectiveActiveAgents={props.effectiveActiveAgents}
         recentResponderId={props.recentResponderId} isWorking={props.isWorking}

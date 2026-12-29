@@ -136,6 +136,38 @@ var (
 			DelegatedNote:       "OpenCode 是多供应商 BYOK CLI，无独立官方配额接口；具体模型额度归属其配置的上游供应商（OpenCode Go/Claude/Codex/DeepSeek/Kimi 等）",
 			InvalidateProviders: []string{"claude", "codex", "deepseek", "kimi", "zai", "opencode-go"},
 		},
+		{
+			SpecID:        "copilot",
+			Mode:          QuotaModeDelegated,
+			DelegatedNote: "GitHub Copilot CLI 暂未开放公开实时配额接口，请在 GitHub 账单页或 CLI 内查看剩余高级请求额度",
+		},
+		{
+			SpecID:        "cursor",
+			Mode:          QuotaModeDelegated,
+			DelegatedNote: "Cursor Agent CLI 暂未开放公开配额接口，请在 Cursor 控制台查看用量与剩余额度",
+		},
+		{
+			SpecID:        "qwen",
+			Mode:          QuotaModeDelegated,
+			DelegatedNote: "Qwen Code 支持百炼 / Qwen OAuth / OpenAI 兼容多上游，无统一实时配额接口；额度请以对应平台控制台为准",
+		},
+		{
+			SpecID:        "codebuddy",
+			Mode:          QuotaModeDelegated,
+			DelegatedNote: "CodeBuddy Code 暂未开放公开配额接口，请在 CodeBuddy 控制台或 CLI 内查看额度",
+		},
+		{
+			SpecID:        "trae",
+			Mode:          QuotaModeDelegated,
+			DelegatedNote: "TRAE CLI 暂未开放公开实时配额接口，请在 TRAE 控制台或 CLI 内查看额度",
+		},
+		{
+			SpecID:              "codearts",
+			ProviderID:          "codearts",
+			Mode:                QuotaModeDirect,
+			InvalidateProviders: []string{"codearts"},
+			AccountBacked:       true,
+		},
 	}
 )
 
@@ -221,6 +253,41 @@ func findDirectQuotaSpec(providerOrAlias string) (QuotaSpec, bool) {
 		}
 	}
 	return QuotaSpec{}, false
+}
+
+// AdapterQuotaProvider maps a runtime adapter ID (built-in or plugin) to its
+// QuotaCard.Provider key using AllQuotaSpecs() as the single source of truth.
+func AdapterQuotaProvider(adapter string) string {
+	key := strings.ToLower(strings.TrimSpace(adapter))
+	if key == "" {
+		return ""
+	}
+	if key == "pi" {
+		return "google-ai-ultra"
+	}
+	for _, sp := range AllQuotaSpecs() {
+		if sp.SpecID != "" && strings.EqualFold(sp.SpecID, key) && sp.ProviderID != "" {
+			return sp.ProviderID
+		}
+	}
+	return key
+}
+
+// CanonicalQuotaProvider normalizes a provider filter or adapter alias
+// (e.g. "antigravity" -> "agy", "dsh" -> "deepseek", "pi"/"google_ai_ultra" -> "google-ai-ultra")
+// using AllQuotaSpecs().
+func CanonicalQuotaProvider(raw string) string {
+	key := strings.ToLower(strings.TrimSpace(raw))
+	if key == "" || key == "all" {
+		return ""
+	}
+	if key == "pi" {
+		return "google-ai-ultra"
+	}
+	if sp, ok := findDirectQuotaSpec(key); ok && sp.ProviderID != "" {
+		return sp.ProviderID
+	}
+	return key
 }
 
 // SupportsDirectQuota reports whether adapter exposes an authoritative direct quota probe

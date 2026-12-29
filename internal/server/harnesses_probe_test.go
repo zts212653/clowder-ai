@@ -316,6 +316,9 @@ func runManagedProbeCLIHelper(cli string) int {
 		}
 		if len(args) >= 1 && args[0] == "app-server" {
 			return serveFakeJSONRPC(func(method string) string {
+				if method == "config/read" {
+					return `"result":{"config":{}}`
+				}
 				if method != "model/list" {
 					return ""
 				}
@@ -425,6 +428,7 @@ if [ "$1" = "app-server" ]; then
     case "$line" in
       *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id" ;;
       *'"model/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"data":[{"id":"%s","model":"%s","displayName":"%s","isDefault":true}]}}\n' "$id" "$mid" "$mid" "$mid" ;;
+      *'"config/read"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"config":{}}}\n' "$id" ;;
     esac
   done
   exit 0

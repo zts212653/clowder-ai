@@ -525,6 +525,14 @@ func TestImportFromMagpieAndTakeover(t *testing.T) {
 	if dry.SetsImported != 2 || dry.MCPImported != 1 || dry.SkillsImported != 1 {
 		t.Fatalf("unexpected dry run result: %+v", dry)
 	}
+	viewBefore, err := mgr.View()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !viewBefore.MagpieDetected || viewBefore.MagpieImported {
+		t.Fatalf("dry-run should keep magpieDetected=true magpieImported=false, got detected=%v imported=%v",
+			viewBefore.MagpieDetected, viewBefore.MagpieImported)
+	}
 
 	// Full import with takeover
 	res, err := mgr.ImportFromMagpie(magpieDir, false, true)
@@ -533,6 +541,14 @@ func TestImportFromMagpieAndTakeover(t *testing.T) {
 	}
 	if len(res.Sync.Problems) > 0 {
 		t.Fatalf("unexpected sync problems: %+v", res.Sync.Problems)
+	}
+	viewAfter, err := mgr.View()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !viewAfter.MagpieDetected || !viewAfter.MagpieImported {
+		t.Fatalf("after import want magpieDetected=true magpieImported=true, got detected=%v imported=%v",
+			viewAfter.MagpieDetected, viewAfter.MagpieImported)
 	}
 
 	// Verify codex AGENTS.md has Clowder block with both sets
@@ -549,6 +565,18 @@ func TestImportFromMagpieAndTakeover(t *testing.T) {
 	dshDesk, _ := os.ReadFile(filepath.Join(home, ".dsh", "profiles", "desktop", "cordis.patch.yml"))
 	if strings.Contains(string(dshDesk), "magpie-mcp-obscura") || !strings.Contains(string(dshDesk), "clowder-mcp-obscura") {
 		t.Fatalf("dsh did not take over obscura:\n%s", string(dshDesk))
+	}
+	// Subsequent writes (cloneLibrary/metaCache) and fresh reloads from library.json must preserve magpieImported.
+	if _, err := mgr.SetSkillMode("copy"); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := NewManager(mgr.dir, Options{HomeDir: home, MagpieDir: magpieDir, DisablePATH: true})
+	viewReloaded, err := reloaded.View()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !viewReloaded.MagpieImported {
+		t.Fatalf("reloaded library view lost magpieImported=true")
 	}
 }
 

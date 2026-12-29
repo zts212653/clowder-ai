@@ -62,19 +62,41 @@ func (s *Server) SetPluginsManager(pm *plugins.Manager) {
 	})
 }
 
+// WarmPluginDiscovery preloads the plugin discovery cache on the server lifecycle
+// background wait group so Close cancels the warm delay and reaps it before returning.
+func (s *Server) WarmPluginDiscovery() {
+	pm := s.plugins
+	if pm == nil {
+		return
+	}
+	s.lifecycle.mu.Lock()
+	ctx := s.lifecycle.ctx
+	if s.lifecycle.closed || ctx == nil || ctx.Err() != nil {
+		s.lifecycle.mu.Unlock()
+		return
+	}
+	s.lifecycle.bgWG.Add(1)
+	s.lifecycle.mu.Unlock()
+	go func() {
+		defer s.lifecycle.bgWG.Done()
+		pm.WarmDiscoverCache(ctx)
+	}()
+}
+
 func (s *Server) attachPluginLibrarySyncer() {
 	if s.plugins == nil || s.libraryState.mgr == nil {
 		return
 	}
 	lib := s.libraryState.mgr
 	s.plugins.SetLibrarySyncer(func(bundled plugins.BundledLibrary) {
-		if _, err := lib.SyncPluginResources(mapBundledLibraryResources(bundled)); err != nil {
+		if _, err := lib.SyncPluginResources(MapBundledLibraryResources(bundled)); err != nil {
 			log.Printf("warn: sync plugin bundled library resources failed: %v", err)
 		}
 	})
 }
 
-func mapBundledLibraryResources(bundled plugins.BundledLibrary) library.PluginBundledResources {
+// MapBundledLibraryResources converts plugin bundled skills/MCP descriptors into library sync inputs.
+func MapBundledLibraryResources(bundled plugins.BundledLibrary) library.PluginBundledResources {
 	skills := make([]library.PluginBundledSkill, 0, len(bundled.Skills))
 	for _, sk := range bundled.Skills {
 		skills = append(skills, library.PluginBundledSkill{

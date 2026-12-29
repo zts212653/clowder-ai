@@ -94,8 +94,8 @@ export function TopicProjectForm({
   onConfirm: () => void;
 }) {
   const { L } = useI18n();
-  // Relay clients can list projects, but cannot register folders or change a topic's projects.
-  if (relayClient.isRemoteMode()) return null;
+  // Restricted relay clients (mobile) can list projects, but cannot register folders or change a topic's projects.
+  if (relayClient.isRestrictedRemoteMode()) return null;
   const primary = topic.projects[0];
   const label = primary ? L("更换主项目", "Change primary project") : L("关联项目", "Link project");
   const options = projects.filter((p) => p.id !== primary?.id).map((p) => ({

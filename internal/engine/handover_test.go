@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -606,4 +608,253 @@ func TestStopRunningPredecessor(t *testing.T) {
 	waitUntil(t, 3*time.Second, func() bool {
 		return len(old.ActiveSlots()) == 0 && len(next.RunningTopics()) == 0 && mustGetTopic(t, st, tp.ID).Status == store.TopicIdle
 	}, "stop predecessor")
+}
+
+func TestHandoverDeferredDecisionAndReceiptRecovery(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"chain", "empty", "preCancel", "queued", "then", "remoteEOF"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			db := filepath.Join(t.TempDir(), "handover-apr.db")
+			st, a, ma := newSharedMockNode(t, db)
+			_, b, mb := newSharedMockNode(t, db)
+			_, c, _ := newSharedMockNode(t, db)
+			cleanupEngine(t, a)
+			cleanupEngine(t, b)
+			cleanupEngine(t, c)
+			seedAgents(t, st, defaultTestAgents()...)
+			tp := mustTopicTitle(t, st, "handover-"+mode)
+
+			release := make(chan struct{})
+			var resumed atomic.Int32
+			ma.SteerHandler = func(runCtx context.Context, _ runtime.RunRequest, _ <-chan string, emit func(runtime.Event)) {
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "original"})
+				select {
+				case <-release:
+				case <-runCtx.Done():
+					return
+				}
+				if mode != "empty" && mode != "remoteEOF" {
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: " complete"})
+				}
+			}
+			mb.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+				resumed.Add(1)
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "later turn"})
+			}
+			ch, unsub := a.Broker().Subscribe(tp.ID)
+			defer unsub()
+			if mode == "then" {
+				trig, err := st.CreateMessage(ctx, store.Message{
+					TopicID: tp.ID, SenderType: store.SenderAgent, AgentID: "claude", Status: store.StatusComplete,
+					Content: "handoff", Action: &store.ActionIntent{Action: "handoff", Targets: []string{"codex"}, ThenNotify: "claude"},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := a.dispatch(dispatchRequest{topicID: tp.ID, targets: []string{"codex"}, mode: ModeExecute, trigger: trig, thenNotify: "claude"}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				mustPost(t, a, tp.ID, "@codex hi")
+			}
+			waitForAgentSSE(t, ch, "delta", "codex")
+
+			in := CreateApprovalInput{TopicID: tp.ID, FromAgentID: "codex", Title: "ask?"}
+			var card store.Approval
+			var err error
+			if mode == "preCancel" {
+				card, err = a.CreateApproval(ctx, in)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			dir := newBridgeSockDir(t, "hapr-*")
+			brA := startBridge(t, filepath.Join(dir, "a"), a, true)
+			defer brA.Close()
+			locA, upA := a.SnapshotHandover()
+			bCtx, bCancel := context.WithCancel(ctx)
+			defer bCancel()
+			b.AttachUpstreams(bCtx, handoff.Meta{BridgeSock: brA.SockPath(), ActiveSlots: locA, Upstreams: upA}.AllBridges())
+
+			if mode == "queued" {
+				trig, _ := st.CreateMessage(ctx, store.Message{TopicID: tp.ID, SenderType: store.SenderSystem, Content: "queued", Status: store.StatusComplete})
+				if err := b.dispatch(dispatchRequest{topicID: tp.ID, targets: []string{"codex"}, mode: ModeExecute, trigger: trig}); err != nil {
+					t.Fatal(err)
+				}
+				waitUntil(t, 2*time.Second, func() bool {
+					b.mu.Lock()
+					defer b.mu.Unlock()
+					s := b.slots[slotKey{topicID: tp.ID, agentID: "codex"}]
+					return s != nil && s.active != nil
+				}, "waiting local slot")
+			}
+
+			switch mode {
+			case "preCancel":
+				if _, err = b.CancelApproval(ctx, card.ID, "withdraw"); err != nil {
+					t.Fatalf("cross-handover cancel failed: %v", err)
+				}
+			case "remoteEOF":
+				b.RegisterApprovalHandler(stubApprovalActionHandler{actionType: "test.reof", wakePolicy: store.ApprovalWakeAlways})
+				in.ActionType = "test.reof"
+				card, err = b.CreateApproval(ctx, in)
+				if err == nil {
+					_, err = b.ResolveApproval(ctx, ResolveApprovalInput{ApprovalID: card.ID, Decision: "approve"})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			default:
+				card, err = b.CreateApproval(ctx, in)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			last := b
+			if mode == "chain" {
+				brB := startBridge(t, filepath.Join(dir, "b"), b, true)
+				locB, upB := b.SnapshotHandover()
+				c.AttachUpstreams(ctx, handoff.Meta{BridgeSock: brB.SockPath(), ActiveSlots: locB, Upstreams: upB}.AllBridges())
+				bCancel()
+				brB.Close()
+				last = c
+			}
+			if mode == "empty" {
+				mustPost(t, b, tp.ID, "please continue")
+			}
+
+			close(release)
+			a.Wait()
+			waitUntil(t, 2*time.Second, func() bool { return len(last.ActiveAgents(tp.ID)) == 0 }, "drained")
+			brA.Close()
+			last.Wait()
+
+			got, getErr := st.GetApproval(ctx, card.ID)
+			var firstAgentMsgID string
+			for _, m := range mustMessages(t, st, tp.ID) {
+				if m.SenderType == store.SenderAgent && m.AgentID == "codex" {
+					firstAgentMsgID = m.ID
+					break
+				}
+			}
+			switch mode {
+			case "remoteEOF":
+				if resumed.Load() != 1 {
+					t.Fatalf("expected remote EOF recovery on successor, resumed=%d", resumed.Load())
+				}
+			case "preCancel":
+				if getErr != nil || got.Status != store.ApprovalCanceled || got.CardMessageID != "" {
+					t.Fatalf("expected canceled pre-handover card, got=%+v err=%v", got, getErr)
+				}
+			case "then":
+				if getErr != nil || got.Status != store.ApprovalPending || got.CardMessageID == "" || resumed.Load() != 0 {
+					t.Fatalf("expected deferred card to suppress --then return: got=%+v resumed=%d err=%v", got, resumed.Load(), getErr)
+				}
+			default:
+				if getErr != nil || got.Status != store.ApprovalPending || got.CardMessageID == "" || got.SourceMessageID != firstAgentMsgID {
+					t.Fatalf("expected published card bound to first agent reply %s: got=%+v err=%v", firstAgentMsgID, got, getErr)
+				}
+			}
+		})
+	}
+}
+
+func TestEngineWaitSynchronizesWithBridgeEventsAndShutdown(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, eng, mock := newSharedMockNode(t, filepath.Join(t.TempDir(), "wait-bridge-race.db"))
+	cleanupEngine(t, eng)
+	seedAgents(t, st, defaultTestAgents()...)
+	tp := mustTopicTitle(t, st, "bridge-wait-sync")
+
+	var delegatedTurns atomic.Int32
+	mock.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+		delegatedTurns.Add(1)
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+	}
+	msg, err := st.CreateMessage(ctx, store.Message{
+		TopicID: tp.ID, SenderType: store.SenderAgent, AgentID: "codex", Status: store.StatusComplete, Content: "done",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Hammer Engine.Wait concurrently with bridge slot_drained/scheduleDrainTopic/delegate transitions
+	// across 0->1 active-task boundaries (previously raced on sync.WaitGroup).
+	stopWaiters := make(chan struct{})
+	var waiterWG sync.WaitGroup
+	for range 4 {
+		waiterWG.Add(1)
+		go func() {
+			defer waiterWG.Done()
+			for {
+				eng.Wait()
+				select {
+				case <-stopWaiters:
+					return
+				default:
+				}
+			}
+		}()
+	}
+	for i := range 30 {
+		eng.AttachUpstreams(ctx, []handoff.UpstreamBridge{{
+			ActiveSlots: []handoff.ActiveSlot{{TopicID: tp.ID, AgentID: "codex", MessageID: msg.ID}},
+		}})
+		eng.mu.Lock()
+		up := eng.handover.upstreams[len(eng.handover.upstreams)-1]
+		eng.mu.Unlock()
+		eng.handleBridgeEvent(up, handoff.BridgeEvent{Kind: "slot_drained", TopicID: tp.ID, AgentID: "codex", MessageID: msg.ID})
+		eng.finishUpstreamDrain(up)
+		if i%5 == 0 {
+			eng.handleBridgeEvent(up, handoff.BridgeEvent{Kind: "delegate", TopicID: tp.ID, SpeakerID: "codex", ReplyMsgID: msg.ID})
+		}
+	}
+	close(stopWaiters)
+	waiterWG.Wait()
+	eng.Wait()
+
+	// WaitContext must honor deadline while a task is active and unblock once finished.
+	if !eng.startTask() {
+		t.Fatal("expected startTask to succeed before CancelAll")
+	}
+	shortCtx, shortCancel := context.WithTimeout(ctx, 15*time.Millisecond)
+	err = eng.WaitContext(shortCtx)
+	shortCancel()
+	if err == nil {
+		t.Fatal("expected WaitContext to time out while task is active")
+	}
+	eng.finishTask()
+	if err := eng.WaitContext(ctx); err != nil {
+		t.Fatalf("expected WaitContext to return nil once idle: %v", err)
+	}
+
+	// Hard CancelAll must cancel attached upstream subscriptions and ignore late delegate events.
+	bs := startBridge(t, filepath.Join(newBridgeSockDir(t, "cancel-up-*"), "b"), eng, false)
+	defer bs.Close()
+	eng.AttachUpstreams(ctx, []handoff.UpstreamBridge{{BridgeSock: bs.SockPath()}})
+	eng.CancelAll()
+	eng.Wait()
+	waitUntil(t, 2*time.Second, func() bool {
+		eng.mu.Lock()
+		defer eng.mu.Unlock()
+		return len(eng.handover.upstreams) == 0
+	}, "CancelAll detaches upstream bridge")
+	before := delegatedTurns.Load()
+	lateUser, err := st.CreateMessage(ctx, store.Message{
+		TopicID: tp.ID, SenderType: store.SenderUser, Content: "late steer", Status: store.StatusComplete,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.handleBridgeEvent(nil, handoff.BridgeEvent{Kind: "delegate", TopicID: tp.ID, SpeakerID: "codex", ReplyMsgID: lateUser.ID})
+	eng.Wait()
+	if delegatedTurns.Load() != before {
+		t.Fatalf("late delegate after CancelAll must not spawn turns: before=%d after=%d", before, delegatedTurns.Load())
+	}
 }

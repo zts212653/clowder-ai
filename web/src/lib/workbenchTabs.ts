@@ -1,4 +1,4 @@
-import type { Project, Work, WorkCardRef, WorkKind } from "./api.ts";
+import type { GitDiffScope, Project, Work, WorkCardRef, WorkKind } from "./api.ts";
 import { basenameOfPath, canonicalizeFileRef, parseLocalFileRef } from "./fileRef.ts";
 import { tr } from "./i18n.ts";
 import { SCENE_WIDTH_SPEC, clampPaneWidth, type StorageLike } from "./paneWidth.ts";
@@ -71,6 +71,9 @@ export type WorkbenchTab =
       repoName: string;
       relPath: string;
       status: string;
+      branch?: string;
+      dirName?: string;
+      diffScope?: GitDiffScope;
       pinned?: boolean;
     };
 
@@ -107,6 +110,9 @@ export function makeDiffCenterTab(params: {
   repoName: string;
   relPath: string;
   status: string;
+  branch?: string;
+  dirName?: string;
+  diffScope?: GitDiffScope;
 }): DocumentTab {
   const title = basenameOfPath(params.relPath) || params.relPath;
   return {
@@ -125,13 +131,13 @@ export function makeWorkCenterTab(
   const workId = typeof work === "string" ? work : work.id;
   const tab = { id: `work:${workId}`, kind: "work" as const, workId, ...(approvalPin && { approvalPin }) };
   return typeof work === "string"
-    ? { ...tab, title: tr("作品预览", "Work preview"), version }
+    ? { ...tab, title: tr("作品预览", "Work preview"), ...(version !== undefined ? { version } : {}) }
     : {
         ...tab,
         title: work.title,
         slug: work.slug,
         kindTag: work.kind,
-        version: version ?? work.latestVersion,
+        ...(version !== undefined ? { version } : {}),
       };
 }
 
@@ -180,28 +186,37 @@ function sanitizeTab(raw: unknown): WorkbenchTab | null {
   const pinned = raw.pinned === true ? { pinned: true } : {};
   if (kind === "work") {
     const { workId, version, slug, kindTag } = raw;
+    const hasApprovalPin = "approvalPin" in raw;
+    const resolvedVersion =
+      version === undefined
+        ? undefined
+        : typeof version === "number" && Number.isSafeInteger(version) && version >= 1
+          ? version
+          : null;
     if (
       !isNonEmptyString(workId) ||
       id !== `work:${workId}` ||
-      (!isNonEmptyString(slug) && !("approvalPin" in raw && (slug === undefined || slug === ""))) ||
-      typeof version !== "number" ||
-      !Number.isSafeInteger(version) ||
-      version < 1 ||
+      (!isNonEmptyString(slug) && !(hasApprovalPin && (slug === undefined || slug === ""))) ||
+      resolvedVersion === null ||
+      (resolvedVersion === undefined && hasApprovalPin) ||
       (kindTag !== "doc" && kindTag !== "html" && kindTag !== "image" && kindTag !== "media")
     ) {
       return null;
     }
-    const tab = { id, kind, workId, title, version, slug, kindTag, ...pinned } as const;
-    if (!("approvalPin" in raw)) return tab;
+    const tab = {
+      id, kind, workId, title, ...(resolvedVersion !== undefined ? { version: resolvedVersion } : {}), slug, kindTag, ...pinned,
+    } as const;
+    if (!hasApprovalPin) return tab;
+    if (resolvedVersion === undefined) return null;
     const pin = raw.approvalPin;
     if (!isRecord(pin) || !isNonEmptyString(pin.approvalId) || !isRecord(pin.ref)) return null;
     const ref = pin.ref;
-    if (ref.workId !== workId || ref.version !== version || ref.kind !== kindTag ||
+    if (ref.workId !== workId || ref.version !== resolvedVersion || ref.kind !== kindTag ||
         !isNonEmptyString(ref.title) || (ref.agentName != null && typeof ref.agentName !== "string") ||
         (ref.slug != null && typeof ref.slug !== "string") ||
         (ref.fileName != null && typeof ref.fileName !== "string")) return null;
     return { ...tab, approvalPin: { approvalId: pin.approvalId, ref: {
-      workId, version, kind: kindTag, title: ref.title, slug: ref.slug ?? "", fileName: ref.fileName ?? "",
+      workId, version: resolvedVersion, kind: kindTag, title: ref.title, slug: ref.slug ?? "", fileName: ref.fileName ?? "",
       ...(typeof ref.agentName === "string" && { agentName: ref.agentName }),
     } } };
   }
@@ -237,6 +252,7 @@ function sanitizeTab(raw: unknown): WorkbenchTab | null {
     ) {
       return null;
     }
+    const diffScope = raw.diffScope === "branch" || raw.diffScope === "working" ? raw.diffScope : undefined;
     return {
       id,
       kind,
@@ -245,6 +261,9 @@ function sanitizeTab(raw: unknown): WorkbenchTab | null {
       repoName: raw.repoName,
       relPath: raw.relPath,
       status: raw.status,
+      ...(isNonEmptyString(raw.branch) ? { branch: raw.branch } : {}),
+      ...(isNonEmptyString(raw.dirName) ? { dirName: raw.dirName } : {}),
+      ...(diffScope ? { diffScope } : {}),
       ...pinned,
     };
   }

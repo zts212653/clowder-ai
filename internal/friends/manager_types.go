@@ -14,24 +14,48 @@ import (
 )
 
 var (
-	ErrFriendNotFound      = errors.New("friend not found")
-	ErrAmbiguousFriend     = errors.New("ambiguous friend query")
-	ErrFriendOffline       = errors.New("friend is offline")
-	ErrSelfFriend          = errors.New("cannot add this device as a friend")
-	ErrRelayNotReady       = errors.New("relay manager unavailable")
-	ErrInvalidReply        = errors.New("unauthenticated or invalid peer reply")
-	ErrRequestNotFound     = errors.New("friend request not found")
-	ErrAmbiguousRequest    = errors.New("ambiguous friend request query")
-	ErrRequestCancelled    = errors.New("对方已撤回该好友申请")
-	ErrRequestsDisabled    = errors.New("对方暂未开启接收好友申请")
-	ErrNoExposedCat        = errors.New("no exposed cat available for this friend")
-	ErrTargetCatNotExposed = errors.New("requested cat is not exposed to this friend")
-	ErrRateLimited         = errors.New("friend message rate limit exceeded")
-	ErrTooManyFriendFiles  = errors.New("单条好友消息最多发送 8 个附件")
-	ErrFriendFileNotFound  = errors.New("好友文件不存在或已过期")
-	ErrFriendFileForbidden = errors.New("无权访问该好友文件")
-	ErrManagerClosed       = errors.New("friends manager closed")
+	ErrFriendNotFound            = errors.New("friend not found")
+	ErrAmbiguousFriend           = errors.New("ambiguous friend query")
+	ErrFriendOffline             = errors.New("friend is offline")
+	ErrSelfFriend                = errors.New("cannot add this device as a friend")
+	ErrRelayNotReady             = errors.New("relay manager unavailable")
+	ErrInvalidReply              = errors.New("unauthenticated or invalid peer reply")
+	ErrRequestNotFound           = errors.New("friend request not found")
+	ErrAmbiguousRequest          = errors.New("ambiguous friend request query")
+	ErrRequestCancelled          = errors.New("对方已撤回该好友申请")
+	ErrRequestsDisabled          = errors.New("对方暂未开启接收好友申请")
+	ErrNoExposedCat              = errors.New("no exposed cat available for this friend")
+	ErrTargetCatNotExposed       = errors.New("requested cat is not exposed to this friend")
+	ErrRateLimited               = errors.New("friend message rate limit exceeded")
+	ErrPeerDirectChatUnsupported = errors.New("对方猫咖版本较旧，暂不支持点对点直接聊天，请对方更新至最新版本后再试")
+	ErrTooManyFriendFiles        = errors.New("单条好友消息最多发送 8 个附件")
+	ErrFriendFileNotFound        = errors.New("好友文件不存在或已过期")
+	ErrFriendFileForbidden       = errors.New("无权访问该好友文件")
+	ErrManagerClosed             = errors.New("friends manager closed")
 )
+
+type relayDisconnectedError struct {
+	detail string
+}
+
+func (e relayDisconnectedError) Error() string {
+	if e.detail != "" {
+		return fmt.Sprintf("本机尚未连接中继服务器（%s），请检查网络或代理设置", e.detail)
+	}
+	return "本机尚未连接中继服务器，请检查网络或代理设置"
+}
+
+func (e relayDisconnectedError) Unwrap() error {
+	return relay.ErrRelayDisconnected
+}
+
+func (m *Manager) relayDisconnectedErr() error {
+	var detail string
+	if m.relayMgr != nil {
+		detail = sanitizeDisplayLabel(m.relayMgr.Status().LastError, 120)
+	}
+	return relayDisconnectedError{detail: detail}
+}
 
 const (
 	MaxFriendFilesPerMessage     = 8
@@ -144,23 +168,30 @@ type PeerFileRef struct {
 	SHA256     string `json:"sha256"`
 	FileKeyB64 string `json:"fileKey"`
 	NonceB64   string `json:"nonce"`
+	IsSticker  bool   `json:"isSticker,omitempty"`
 }
 
-// SendRequest describes a local request to send a text and/or file message to a friend's cat.
+// SendRequest describes a local request to send a text and/or file message to a friend.
 type SendRequest struct {
-	FileNames      []string `json:"-"`
-	ApprovedSHA256 []string `json:"-"`
-	FriendDeviceID string   `json:"-"`
-	FriendQuery    string   `json:"friend"`
-	TargetCat      string   `json:"cat,omitempty"`
-	Text           string   `json:"text"`
-	FilePaths      []string `json:"filePaths,omitempty"`
-	ThreadID       string   `json:"threadId,omitempty"`
-	LocalTopicID   string   `json:"topicId,omitempty"`
-	LocalAgentID   string   `json:"agentId,omitempty"`
-	LocalCatName   string   `json:"catName,omitempty"`
-	IsFriendTopic  bool     `json:"isFriendTopic,omitempty"`
-	DirectHuman    bool     `json:"directHuman,omitempty"`
+	FileNames      []string            `json:"-"`
+	ApprovedSHA256 []string            `json:"-"`
+	FriendDeviceID string              `json:"-"`
+	FriendQuery    string              `json:"friend"`
+	TargetCat      string              `json:"cat,omitempty"`
+	Text           string              `json:"text"`
+	FilePaths      []string            `json:"filePaths,omitempty"`
+	ThreadID       string              `json:"threadId,omitempty"`
+	LocalTopicID   string              `json:"topicId,omitempty"`
+	LocalAgentID   string              `json:"agentId,omitempty"`
+	LocalCatName   string              `json:"catName,omitempty"`
+	CatColor       string              `json:"catColor,omitempty"`
+	CatAdapter     string              `json:"catAdapter,omitempty"`
+	ReplyTo        string              `json:"replyTo,omitempty"`
+	Quote          *store.MessageQuote `json:"quote,omitempty"`
+	Mentions       []GroupMention      `json:"mentions,omitempty"`
+	IsFriendTopic  bool                `json:"isFriendTopic,omitempty"`
+	DirectHuman    bool                `json:"directHuman,omitempty"`
+	DirectChat     bool                `json:"directChat,omitempty"`
 }
 
 // SentFile deliberately omits private decryption material from CLI and approval receipts.
@@ -188,7 +219,14 @@ type SendResult struct {
 // IncomingMessage is delivered to the engine when an authenticated friend message arrives.
 type IncomingMessage struct {
 	Friend             Friend
+	DirectChat         bool
+	FromCatID          string
 	FromCatName        string
+	CatColor           string
+	CatAdapter         string
+	ReplyTo            string
+	Quote              *store.MessageQuote
+	Mentions           []GroupMention
 	FromHuman          bool
 	TargetCatID        string
 	TargetCatName      string
@@ -271,18 +309,24 @@ type pingPayload struct {
 }
 
 type messagePayload struct {
-	ReqID          string        `json:"reqId"`
-	ThreadID       string        `json:"threadId"`
-	Hop            int           `json:"hop"`
-	FromCatName    string        `json:"fromCatName,omitempty"`
-	FromHuman      bool          `json:"fromHuman,omitempty"`
-	ToCatName      string        `json:"toCatName,omitempty"`
-	Text           string        `json:"text"`
-	Files          []PeerFileRef `json:"files,omitempty"`
-	SenderName     string        `json:"senderName,omitempty"`
-	SenderAvatar   string        `json:"senderAvatar,omitempty"`
-	SenderLANAddrs []string      `json:"senderLanAddrs,omitempty"`
-	SenderCats     []FriendCat   `json:"senderCats"`
+	ReqID          string              `json:"reqId"`
+	ThreadID       string              `json:"threadId"`
+	Hop            int                 `json:"hop"`
+	FromCatID      string              `json:"fromCatId,omitempty"`
+	FromCatName    string              `json:"fromCatName,omitempty"`
+	CatColor       string              `json:"catColor,omitempty"`
+	CatAdapter     string              `json:"catAdapter,omitempty"`
+	ReplyTo        string              `json:"replyTo,omitempty"`
+	Quote          *store.MessageQuote `json:"quote,omitempty"`
+	Mentions       []GroupMention      `json:"mentions,omitempty"`
+	FromHuman      bool                `json:"fromHuman,omitempty"`
+	ToCatName      string              `json:"toCatName,omitempty"`
+	Text           string              `json:"text"`
+	Files          []PeerFileRef       `json:"files,omitempty"`
+	SenderName     string              `json:"senderName,omitempty"`
+	SenderAvatar   string              `json:"senderAvatar,omitempty"`
+	SenderLANAddrs []string            `json:"senderLanAddrs,omitempty"`
+	SenderCats     []FriendCat         `json:"senderCats"`
 }
 
 type messageAckPayload struct {

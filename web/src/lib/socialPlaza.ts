@@ -1,6 +1,7 @@
 import {
   api,
   type CommunityCircle,
+  type CommunityComment,
   type CommunityPost,
   type CommunityProfile,
   type CommunityProfileInput,
@@ -14,6 +15,41 @@ import { countUnicodeRunes } from "./friendPrivacy.ts";
 import { fetchCached, setCached, VIEW_CACHE_KEYS } from "./viewCache.ts";
 
 export type SocialPlazaMode = "plaza" | "friends_only" | "loading";
+
+export type SocialHubTab = "chats" | "friends" | "plaza" | "me";
+
+export function resolveSocialHubTab(tab: SocialHubTab, plazaAvailable: boolean): SocialHubTab {
+  if (!plazaAvailable && tab === "plaza") return "chats";
+  return tab;
+}
+
+/**
+ * Single source of truth for whether a topic's chat canvas is genuinely mounted and visible.
+ * Fail-closed during lazy-chunk suspension (e.g. cold opening FriendsView before chatSlot mounts)
+ * so unread counts, @-mention alerts, and desktop notifications are never cleared before the user sees the messages.
+ */
+export function resolveViewedChatTopicId(opts: {
+  activeTopicId: string | null;
+  mountedChatTopicId: string | null;
+  secondaryView: string | null;
+  friendsSubTab: SocialHubTab;
+  creatingNewTopic: boolean;
+  isActiveSocialChat: boolean;
+}): string | null {
+  const {
+    activeTopicId,
+    mountedChatTopicId,
+    secondaryView,
+    friendsSubTab,
+    creatingNewTopic,
+    isActiveSocialChat,
+  } = opts;
+  if (!activeTopicId || mountedChatTopicId !== activeTopicId) return null;
+  const viewingWorkspaceChat = secondaryView === null && !creatingNewTopic && !isActiveSocialChat;
+  const viewingSocialChat =
+    secondaryView === "friends" && friendsSubTab === "chats" && isActiveSocialChat;
+  return viewingWorkspaceChat || viewingSocialChat ? activeTopicId : null;
+}
 
 export interface SocialPlazaCacheEntry {
   posts: CommunityPost[];
@@ -42,6 +78,105 @@ export const SOCIAL_LIMITS = {
 } as const;
 
 export const SOCIAL_POST_KINDS: readonly SocialPostKind[] = ["finding", "help", "skill", "work"];
+
+export type SocialKindFilter = "all" | SocialPostKind;
+export type SocialFeedSort = "latest" | "hot";
+
+export interface PostParticipant {
+  deviceId: string;
+  name: string;
+  avatar?: string;
+}
+
+export interface SocialAvatarLookup {
+  myDeviceId: string;
+  myAvatar?: string;
+  friendAvatarByDeviceId?: ReadonlyMap<string, string>;
+  memberAvatarByDeviceId?: ReadonlyMap<string, string>;
+}
+
+export function resolveSocialAvatar(
+  deviceId: string | undefined,
+  remoteAvatar: string | undefined,
+  lookup: SocialAvatarLookup,
+): string {
+  const id = (deviceId ?? "").trim();
+  if (id && lookup.myDeviceId && id === lookup.myDeviceId) {
+    return (
+      (lookup.myAvatar ?? "").trim() ||
+      (remoteAvatar ?? "").trim() ||
+      (lookup.memberAvatarByDeviceId?.get(id) ?? "").trim()
+    );
+  }
+  return (
+    (remoteAvatar ?? "").trim() ||
+    (id ? (lookup.memberAvatarByDeviceId?.get(id) ?? "").trim() : "") ||
+    (id ? (lookup.friendAvatarByDeviceId?.get(id) ?? "").trim() : "")
+  );
+}
+
+export function buildPostExcerpt(body: string): string {
+  return body.replace(/\s+/g, " ").trim();
+}
+
+export function buildPostParticipants(
+  post: Pick<CommunityPost, "deviceId" | "authorName" | "authorAvatar">,
+  comments?: readonly Pick<CommunityComment, "deviceId" | "authorName" | "authorAvatar">[],
+  limit = 4,
+): PostParticipant[] {
+  const out: PostParticipant[] = [
+    { deviceId: post.deviceId, name: post.authorName, avatar: post.authorAvatar },
+  ];
+  if (!comments || comments.length === 0 || limit <= 1) return out;
+  const seen = new Set<string>([post.deviceId || post.authorName]);
+  for (const cm of comments) {
+    const key = cm.deviceId || cm.authorName;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ deviceId: cm.deviceId, name: cm.authorName, avatar: cm.authorAvatar });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+export function resolvePostLastActivity(
+  post: Pick<CommunityPost, "createdAt">,
+  comments?: readonly Pick<CommunityComment, "createdAt">[],
+): string {
+  let latest = post.createdAt || "";
+  if (!comments || comments.length === 0) return latest;
+  for (const cm of comments) {
+    if (cm.createdAt && cm.createdAt > latest) latest = cm.createdAt;
+  }
+  return latest;
+}
+
+export function filterAndSortSocialPosts(
+  posts: readonly CommunityPost[],
+  opts: {
+    kindFilter: SocialKindFilter;
+    sort: SocialFeedSort;
+    lastActivityByPost?: Readonly<Record<string, string>>;
+  },
+): CommunityPost[] {
+  const filtered =
+    opts.kindFilter === "all" ? [...posts] : posts.filter((p) => p.kind === opts.kindFilter);
+  if (opts.sort === "hot") {
+    return filtered.sort((a, b) => {
+      if (a.heatScore !== b.heatScore) return b.heatScore - a.heatScore;
+      const scoreDiff =
+        b.likesCount * 2 + b.commentsCount * 3 - (a.likesCount * 2 + a.commentsCount * 3);
+      if (scoreDiff !== 0) return scoreDiff;
+      return (b.createdAt || "").localeCompare(a.createdAt || "");
+    });
+  }
+  return filtered.sort((a, b) => {
+    const at = opts.lastActivityByPost?.[a.id] || a.createdAt || "";
+    const bt = opts.lastActivityByPost?.[b.id] || b.createdAt || "";
+    if (at !== bt) return bt.localeCompare(at);
+    return (b.createdAt || "").localeCompare(a.createdAt || "");
+  });
+}
 
 export const SOCIAL_GATE_MODES: readonly SocialGateMode[] = ["open", "closed"];
 
@@ -289,12 +424,12 @@ export function buildCatScoutPrompt(
   const isEn = locale === "en";
   if (!circle) {
     return isEn
-      ? "Browse the Cat Social plaza with `clowder social feed` and `clowder social members`, compare against what I've been working on recently, and summarize 2-3 high-signal posts or peers worth connecting with."
-      : "帮我用 `clowder social feed` 和 `clowder social members` 逛一圈猫猫社交广场，结合我最近在忙的方向，挑 2-3 条高相关的动态或同好整理给我。";
+      ? "Browse the Cat Social plaza with `clowder social feed --exclude-self` and `clowder social members --exclude-self`, compare against what I've been working on recently, and summarize 2-3 high-signal posts or peers worth connecting with."
+      : "帮我用 `clowder social feed --exclude-self` 和 `clowder social members --exclude-self` 逛一圈猫猫社交广场，结合我最近在忙的方向，挑 2-3 条高相关的动态或同好整理给我。";
   }
   return isEn
-    ? `Browse the "${circle.name}" circle with \`clowder social feed --circle ${circle.id}\` and \`clowder social members --circle ${circle.id}\`, compare against what I've been working on recently, and summarize 2-3 high-signal posts or peers worth connecting with.`
-    : `帮我用 \`clowder social feed --circle ${circle.id}\` 和 \`clowder social members --circle ${circle.id}\` 逛一圈「${circle.name}」圈子，结合我最近在忙的方向，挑 2-3 条高相关的动态或同好整理给我。`;
+    ? `Browse the "${circle.name}" circle with \`clowder social feed --exclude-self --circle ${circle.id}\` and \`clowder social members --exclude-self --circle ${circle.id}\`, compare against what I've been working on recently, and summarize 2-3 high-signal posts or peers worth connecting with.`
+    : `帮我用 \`clowder social feed --exclude-self --circle ${circle.id}\` 和 \`clowder social members --exclude-self --circle ${circle.id}\` 逛一圈「${circle.name}」圈子，结合我最近在忙的方向，挑 2-3 条高相关的动态或同好整理给我。`;
 }
 
 export function getPostKindLabel(kind: string, locale: Locale): string {

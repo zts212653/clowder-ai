@@ -20,9 +20,12 @@ import (
 )
 
 var (
-	ErrInvalidGroupIdentifier = errors.New("invalid group or file identifier")
-	ErrUnsafeHubURL           = errors.New("unsafe or untrusted group hub url")
-	ErrSensitiveUploadPath    = errors.New("uploading files from sensitive directory is not allowed")
+	ErrInvalidGroupIdentifier      = errors.New("invalid group or file identifier")
+	ErrUnsafeHubURL                = errors.New("unsafe or untrusted group hub url")
+	ErrSensitiveUploadPath         = errors.New("uploading files from sensitive directory is not allowed")
+	ErrDirectChatNoInvite          = errors.New("1 对 1 好友对话不支持拉入第三方，如需多人协作请新建猫猫群")
+	ErrDirectChatNoRename          = errors.New("1 对 1 好友对话不支持修改名称")
+	ErrDirectChatInvalidWakePolicy = errors.New("1 对 1 好友对话不支持设为「所有人」唤醒策略")
 
 	reSafeGroupIdentifier = regexp.MustCompile(`^[A-Za-z0-9_-]{4,64}$`)
 )
@@ -30,6 +33,95 @@ var (
 // IsSafeGroupIdentifier verifies that a roomID or fileID consists solely of 4..64 safe ASCII chars.
 func IsSafeGroupIdentifier(s string) bool {
 	return reSafeGroupIdentifier.MatchString(strings.TrimSpace(s))
+}
+
+// AllRemoteMembersAreFriends queries the authoritative room roster from the hub (fail-closed)
+// and reports true only when at least one remote member is present and every remote member is
+// currently a confirmed local friend.
+func (m *GroupManager) AllRemoteMembersAreFriends(ctx context.Context, groupID string) bool {
+	_, ok := m.VerifyAllRemoteMembersAreFriends(ctx, groupID)
+	return ok
+}
+
+func (m *GroupManager) fetchHubRoomMembers(ctx context.Context, groupID string) ([]relay.RoomMemberRecord, bool) {
+	if !IsSafeGroupIdentifier(groupID) {
+		return nil, false
+	}
+	g, err := m.store.GetCatGroup(ctx, groupID)
+	if err != nil {
+		return nil, false
+	}
+	var resp struct {
+		Members []relay.RoomMemberRecord `json:"members"`
+	}
+	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := m.doHubJSON(qctx, g.HubURL, http.MethodGet, "/relay/rooms/"+url.PathEscape(g.ID)+"/members", nil, &resp); err != nil {
+		return nil, false
+	}
+	return resp.Members, true
+}
+
+// VerifyRoomMembersSubset queries the authoritative hub roster (fail-closed) and reports true
+// only when at least one remote member is present and every live room member is in allowedDeviceIDs.
+func (m *GroupManager) VerifyRoomMembersSubset(ctx context.Context, groupID string, allowedDeviceIDs []string) bool {
+	members, ok := m.fetchHubRoomMembers(ctx, groupID)
+	if !ok {
+		return false
+	}
+	allowedSet := make(map[string]struct{}, len(allowedDeviceIDs))
+	for _, id := range allowedDeviceIDs {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			allowedSet[trimmed] = struct{}{}
+		}
+	}
+	myID := strings.TrimSpace(m.myDeviceID())
+	remoteCount := 0
+	for _, mem := range members {
+		devID := strings.TrimSpace(mem.DeviceID)
+		if devID == "" {
+			return false
+		}
+		if _, ok := allowedSet[devID]; !ok {
+			return false
+		}
+		if myID == "" || devID != myID {
+			remoteCount++
+		}
+	}
+	return remoteCount > 0
+}
+
+// VerifyAllRemoteMembersAreFriends is like AllRemoteMembersAreFriends and additionally returns
+// the exact verified member device IDs (including self) so outbound broadcasts can be bound to
+// that recipient roster against concurrent room joins.
+func (m *GroupManager) VerifyAllRemoteMembersAreFriends(ctx context.Context, groupID string) ([]string, bool) {
+	members, ok := m.fetchHubRoomMembers(ctx, groupID)
+	if !ok {
+		return nil, false
+	}
+	myID := strings.TrimSpace(m.myDeviceID())
+	allowed := make([]string, 0, len(members))
+	remoteCount := 0
+	for _, mem := range members {
+		devID := strings.TrimSpace(mem.DeviceID)
+		if devID == "" {
+			return nil, false
+		}
+		if myID != "" && devID == myID {
+			allowed = append(allowed, devID)
+			continue
+		}
+		remoteCount++
+		if !m.IsFriend(devID) {
+			return nil, false
+		}
+		allowed = append(allowed, devID)
+	}
+	if remoteCount == 0 {
+		return nil, false
+	}
+	return allowed, true
 }
 
 var safeGroupImageMIMEs = map[string]bool{
@@ -159,6 +251,18 @@ func (m *GroupManager) HasHub() bool {
 	return m.defaultHubURL() != ""
 }
 
+// PreferDirectFriendTopic reports whether the active host policy keeps 1-on-1 friend
+// conversations on dedicated friend topics (`clowder:friend:*`) even when a relay hub is available.
+func (m *GroupManager) PreferDirectFriendTopic() bool {
+	return m.relayMgr != nil && m.relayMgr.Policy().PreferDirectFriendTopic
+}
+
+// UseDirectFriendGroup reports whether 1-on-1 friend conversations should unify onto a
+// 2-person Cat Group room.
+func (m *GroupManager) UseDirectFriendGroup() bool {
+	return m.HasHub() && !m.PreferDirectFriendTopic()
+}
+
 // PublicRelayDisabled reports whether the active host plugin policy disables the official public relay.
 func (m *GroupManager) PublicRelayDisabled() bool {
 	return m.relayMgr != nil && m.relayMgr.Policy().DisablePublicRelay
@@ -228,14 +332,8 @@ func newRelayHubHTTPClient(relayMgr *relay.Manager, targetBase string, timeout t
 	}
 	defaultHub := defaultRelayHubURL(relayMgr)
 	trustedSameOrigin := defaultHub != "" && sameOriginURL(targetBase, defaultHub)
-	noRedirect := func(req *http.Request, via []*http.Request) error {
-		return errors.New("redirects are not allowed for hub requests")
-	}
 	if trustedSameOrigin {
-		return &http.Client{
-			Timeout:       timeout,
-			CheckRedirect: noRedirect,
-		}
+		return relay.NewDirectFirstHTTPClient(timeout)
 	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	transport := &http.Transport{
@@ -290,7 +388,7 @@ func newRelayHubHTTPClient(relayMgr *relay.Manager, targetBase string, timeout t
 	return &http.Client{
 		Timeout:       timeout,
 		Transport:     transport,
-		CheckRedirect: noRedirect,
+		CheckRedirect: relay.NoRelayRedirect,
 	}
 }
 

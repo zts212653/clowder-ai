@@ -75,6 +75,10 @@
   text-align: left;
 }
 
+.m-fr-row-wrap.is-stream .m-fr-row-main-btn {
+  padding: 9px 13px;
+}
+
 .m-fr-row-main-btn:active {
   background: var(--hover);
 }
@@ -199,6 +203,10 @@
 .m-fr-tag.is-working {
   background: var(--blue-tint);
   color: var(--blue);
+}
+
+.m-dot.is-unread {
+  background: var(--blue-solid);
 }
 
 .m-fr-pin-ico {

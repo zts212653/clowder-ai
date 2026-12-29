@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -24,65 +23,12 @@ type grokDriver struct{}
 func (grokDriver) ID() string { return AdapterGrok }
 
 func (grokDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) AdapterCapability {
-	methods := methodsOf(spec)
-	return AdapterCapability{
-		ID:                 spec.ID,
-		Label:              spec.Label,
-		Installed:          installed,
-		Supported:          true,
-		AccountKind:        AccountKindAccount,
-		CanOAuthAdd:        len(methods) > 0,
-		LoginMethods:       methods,
-		CanTokenAdd:        true,
-		TokenLabel:         "API Key",
-		TokenPlaceholder:   "xai-...",
-		TokenHint:          "粘贴 xAI API Key（或使用上方官方 OAuth / 设备码登录）。",
-		SupportsQuota:      true,
-		SupportsAutoSwitch: true,
-	}
-}
-
-func parseGrokAuthRaw(raw []byte) (email string, expired bool, ok bool) {
-	type entry struct {
-		Key         string `json:"key"`
-		AccessToken string `json:"access_token"`
-		Token       string `json:"token"`
-		Email       string `json:"email"`
-		ExpiresAt   string `json:"expires_at"`
-	}
-	check := func(e entry) (string, bool, bool) {
-		tok := firstNonEmptyStr(e.Key, e.AccessToken, e.Token)
-		if tok == "" {
-			return "", false, false
-		}
-		exp := false
-		if e.ExpiresAt != "" {
-			if t, err := time.Parse(time.RFC3339, e.ExpiresAt); err == nil && time.Now().After(t) {
-				exp = true
-			}
-		}
-		return strings.TrimSpace(e.Email), exp, true
-	}
-	var flat entry
-	if json.Unmarshal(raw, &flat) == nil {
-		if em, exp, valid := check(flat); valid {
-			return em, exp, true
-		}
-	}
-	var nested map[string]entry
-	if json.Unmarshal(raw, &nested) == nil {
-		keys := make([]string, 0, len(nested))
-		for k := range nested {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			if em, exp, valid := check(nested[k]); valid {
-				return em, exp, true
-			}
-		}
-	}
-	return "", false, false
+	cap := platformAccountCapability(spec, installed)
+	cap.CanTokenAdd = true
+	cap.TokenLabel = "API Key"
+	cap.TokenPlaceholder = "xai-..."
+	cap.TokenHint = "粘贴 xAI API Key（或使用上方官方 OAuth / 设备码登录）。"
+	return cap
 }
 
 func (grokDriver) ReadLive(_ context.Context, m *Manager) ([]Account, string) {
@@ -94,16 +40,17 @@ func (grokDriver) ReadLive(_ context.Context, m *Manager) ([]Account, string) {
 	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
 		return nil, ""
 	}
-	email, expired, ok := parseGrokAuthRaw(raw)
+	cred, ok := clowderruntime.ParseGrokAuthJSON(raw)
 	if !ok {
 		return nil, ""
 	}
+	email := cred.Email
 	user := email
 	if user == "" {
 		user = "grok-" + shortHash(raw)
 	}
 	lapsed := ""
-	if expired {
+	if cred.ExpiresAt != nil && time.Now().After(*cred.ExpiresAt) {
 		lapsed = "登录已过期，请重新登录"
 	}
 	accID := stableAccountID(AdapterGrok, user)
@@ -142,10 +89,11 @@ func (grokDriver) ImportFromIsolatedDir(_ context.Context, _ *Manager, dir, alia
 	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
 		return Account{}, errors.New("未检测到 Grok 登录凭证")
 	}
-	email, _, ok := parseGrokAuthRaw(raw)
+	cred, ok := clowderruntime.ParseGrokAuthJSON(raw)
 	if !ok {
 		return Account{}, errors.New("无法解析 Grok 凭证")
 	}
+	email := cred.Email
 	user := email
 	if user == "" {
 		user = "grok-" + shortHash(raw)
@@ -189,11 +137,11 @@ func (grokDriver) ImportMagpieEntry(e magpieSavedLogin) (Account, bool) {
 	if e.Agent != AdapterGrok && e.Agent != "plugin:grok" {
 		return Account{}, false
 	}
-	email, _, ok := parseGrokAuthRaw(e.Auth)
+	cred, ok := clowderruntime.ParseGrokAuthJSON(e.Auth)
 	if !ok {
 		return Account{}, false
 	}
-	user := firstNonEmptyStr(email, strings.TrimSpace(e.User), "grok-"+shortHash(e.Auth))
+	user := firstNonEmptyStr(cred.Email, strings.TrimSpace(e.User), "grok-"+shortHash(e.Auth))
 	return Account{
 		ID:       stableAccountID(AdapterGrok, user),
 		Adapter:  AdapterGrok,
@@ -209,6 +157,18 @@ func (grokDriver) ImportMagpieEntry(e magpieSavedLogin) (Account, bool) {
 	}, true
 }
 
+func isolatedGrokProbe(acc Account) (string, []string) {
+	dir, extra, strip, err := (grokDriver{}).PrepareIsolatedLogin(nil)
+	if err != nil {
+		return "", nil
+	}
+	if err := writeFileAtomic(filepath.Join(dir, "auth.json"), acc.Auth, 0600); err != nil {
+		_ = procutil.RemoveAll(dir)
+		return "", nil
+	}
+	return dir, clowderruntime.ApplyExtraEnv(os.Environ(), extra, strip...)
+}
+
 func refreshGrokAccountAuth(ctx context.Context, m *Manager, acc Account, isActive bool) (clowderruntime.GrokCredential, []byte, bool) {
 	bin, ok := clowderruntime.ResolveCLIBinary("grok")
 	if !ok {
@@ -219,19 +179,13 @@ func refreshGrokAccountAuth(ctx context.Context, m *Manager, acc Account, isActi
 	if isActive {
 		targetDir = m.grokHomeFn()
 		if targetDir != "" {
-			env = envWithOverrides(map[string]string{"GROK_HOME": targetDir})
+			env = clowderruntime.ApplyExtraEnv(os.Environ(), map[string]string{"GROK_HOME": targetDir})
 		}
 	} else {
-		tmp, err := os.MkdirTemp("", "clowder-grok-probe-*")
-		if err != nil {
-			return clowderruntime.GrokCredential{}, nil, false
+		targetDir, env = isolatedGrokProbe(acc)
+		if targetDir != "" {
+			defer procutil.RemoveAll(targetDir)
 		}
-		defer procutil.RemoveAll(tmp)
-		if err := writeFileAtomic(filepath.Join(tmp, "auth.json"), acc.Auth, 0o600); err != nil {
-			return clowderruntime.GrokCredential{}, nil, false
-		}
-		targetDir = tmp
-		env = envWithOverrides(map[string]string{"GROK_HOME": tmp})
 	}
 	if targetDir == "" {
 		return clowderruntime.GrokCredential{}, nil, false
@@ -319,11 +273,12 @@ func probeGrokUsageCLI(ctx context.Context, m *Manager, acc Account, isActive bo
 	}
 	var env []string
 	if !isActive {
-		if tmp, err := os.MkdirTemp("", "clowder-grok-probe-*"); err == nil {
-			defer procutil.RemoveAll(tmp)
-			_ = writeFileAtomic(filepath.Join(tmp, "auth.json"), acc.Auth, 0o600)
-			env = envWithOverrides(map[string]string{"GROK_HOME": tmp})
+		var tmp string
+		tmp, env = isolatedGrokProbe(acc)
+		if tmp == "" {
+			return AccountQuota{}, false
 		}
+		defer procutil.RemoveAll(tmp)
 	}
 	tctx, tcancel := context.WithTimeout(ctx, 8*time.Second)
 	defer tcancel()
@@ -355,4 +310,36 @@ func probeGrokUsageCLI(ctx context.Context, m *Manager, acc Account, isActive bo
 		})
 	}
 	return q, true
+}
+
+func (grokDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, profileDir string) (
+	map[string]string, []string, func(context.Context) (json.RawMessage, json.RawMessage, bool), error,
+) {
+	rawAuth := bytes.TrimSpace(acc.Auth)
+	if len(rawAuth) == 0 {
+		return nil, nil, nil, errors.New("缺少 Grok 凭证")
+	}
+	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		return nil, nil, nil, err
+	}
+	symlinkHostItems(m.grokHomeFn(), profileDir, "AGENTS.md", "GROK.md", "config.toml", "config.json", "settings.json", "mcp.json", "skills")
+
+	authPath := filepath.Join(profileDir, "auth.json")
+	if err := writeProfileAuth(m, profileDir, authPath, append(rawAuth, '\n')); err != nil {
+		return nil, nil, nil, err
+	}
+
+	origAuth := cloneRaw(rawAuth)
+	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
+		latest, ok := readFileTrimmed(authPath)
+		if !ok || rawEqual(latest, origAuth) {
+			return nil, nil, false
+		}
+		return latest, nil, true
+	}
+
+	return map[string]string{"GROK_HOME": profileDir},
+		[]string{"XAI_API_KEY"},
+		syncBack,
+		nil
 }

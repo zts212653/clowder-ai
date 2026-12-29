@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -33,19 +34,7 @@ type devinStoredAuth struct {
 func (devinDriver) ID() string { return AdapterDevin }
 
 func (devinDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) AdapterCapability {
-	methods := methodsOf(spec)
-	return AdapterCapability{
-		ID:                 spec.ID,
-		Label:              spec.Label,
-		Installed:          installed,
-		Supported:          true,
-		AccountKind:        AccountKindAccount,
-		CanOAuthAdd:        len(methods) > 0,
-		LoginMethods:       methods,
-		CanTokenAdd:        false,
-		SupportsQuota:      true,
-		SupportsAutoSwitch: true,
-	}
+	return platformAccountCapability(spec, installed)
 }
 
 func wrapDevinCredentialsTOML(raw []byte, hintEmail, hintTier string) (Account, bool) {
@@ -277,7 +266,9 @@ func (devinDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, isAc
 
 func probeDevinStatusCLI(ctx context.Context, m *Manager, stored devinStoredAuth, isActive bool, now time.Time) (AccountQuota, bool) {
 	bin, ok := clowderruntime.ResolveCLIBinary("devin")
-	if !ok {
+	// Windows Devin ignores XDG_DATA_HOME and APPDATA. Only the per-account
+	// API above is safe there for inactive accounts.
+	if !ok || (!isActive && m.usesDevinLiveSwap()) {
 		return AccountQuota{Windows: []QuotaWindow{{Name: "状态", Display: "凭证已保存"}}, ReadAt: &now}, false
 	}
 	var env []string
@@ -290,8 +281,10 @@ func probeDevinStatusCLI(ctx context.Context, m *Manager, stored devinStoredAuth
 			return AccountQuota{Error: err.Error(), ReadAt: &now}, false
 		}
 		defer procutil.RemoveAll(tmp)
-		_ = writeFileAtomic(filepath.Join(tmp, "devin", "credentials.toml"), []byte(stored.CredentialsTOML), 0o600)
-		env = envWithOverrides(map[string]string{"XDG_DATA_HOME": tmp, "APPDATA": tmp})
+		if err := writeFileAtomic(filepath.Join(tmp, "devin", "credentials.toml"), []byte(stored.CredentialsTOML), 0600); err != nil {
+			return AccountQuota{Error: err.Error(), ReadAt: &now}, false
+		}
+		env = clowderruntime.ApplyExtraEnv(os.Environ(), map[string]string{"XDG_DATA_HOME": tmp, "APPDATA": tmp})
 	}
 	tctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
@@ -319,4 +312,40 @@ func probeDevinStatusCLI(ctx context.Context, m *Manager, stored devinStoredAuth
 		Windows: []QuotaWindow{{Name: "账户状态", Display: disp}},
 		ReadAt:  &now,
 	}, false
+}
+
+func (devinDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, profileDir string) (
+	map[string]string, []string, func(context.Context) (json.RawMessage, json.RawMessage, bool), error,
+) {
+	var stored devinStoredAuth
+	if err := json.Unmarshal(acc.Auth, &stored); err != nil || strings.TrimSpace(stored.CredentialsTOML) == "" {
+		return nil, nil, nil, errors.New("无效的 Devin 凭证数据")
+	}
+	devinDir := filepath.Join(profileDir, "devin")
+	if err := os.MkdirAll(devinDir, 0o700); err != nil {
+		return nil, nil, nil, err
+	}
+	credPath := filepath.Join(devinDir, "credentials.toml")
+	if err := writeProfileAuth(m, profileDir, credPath, []byte(stored.CredentialsTOML)); err != nil {
+		return nil, nil, nil, err
+	}
+
+	origTOML := strings.TrimSpace(stored.CredentialsTOML)
+	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
+		raw, ok := readFileTrimmed(credPath)
+		if !ok || string(raw) == origTOML {
+			return nil, nil, false
+		}
+		updated, err := json.Marshal(devinStoredAuth{CredentialsTOML: string(raw) + "\n"})
+		if err != nil {
+			return nil, nil, false
+		}
+		return updated, nil, true
+	}
+
+	env := map[string]string{"XDG_DATA_HOME": profileDir}
+	if runtime.GOOS == "windows" {
+		env["APPDATA"] = profileDir
+	}
+	return env, nil, syncBack, nil
 }

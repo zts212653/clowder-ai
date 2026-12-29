@@ -16,6 +16,7 @@ import (
 )
 
 type scheduleInput struct {
+	ClearError      *bool                    `json:"clearError"`
 	Name            *string                  `json:"name"`
 	CronExpr        *string                  `json:"cronExpr"`
 	Timezone        *string                  `json:"timezone"`
@@ -27,6 +28,7 @@ type scheduleInput struct {
 	TopicMode       *store.ScheduleTopicMode `json:"topicMode"`
 	TopicID         *string                  `json:"topicId"`
 	FreshSession    *bool                    `json:"freshSession"`
+	Silent          *bool                    `json:"silent"`
 	Enabled         *bool                    `json:"enabled"`
 }
 
@@ -41,7 +43,7 @@ func (s *Server) publishSchedulesChanged() {
 }
 
 func (s *Server) validateRemoteScheduleInput(ctx context.Context, in scheduleInput, existingCheckCmd string) error {
-	if !relay.IsRemoteTunnel(ctx) {
+	if !relay.IsRestrictedRemoteTunnel(ctx) {
 		return nil
 	}
 	if in.CheckCmd != nil && strings.TrimSpace(*in.CheckCmd) != strings.TrimSpace(existingCheckCmd) {
@@ -277,6 +279,10 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 	if in.FreshSession != nil {
 		freshSession = *in.FreshSession
 	}
+	silent := false
+	if in.Silent != nil {
+		silent = *in.Silent
+	}
 	topicMode := store.ScheduleTopicReuse
 	if in.TopicMode != nil {
 		parsedMode, mErr := parseScheduleTopicMode(*in.TopicMode)
@@ -350,6 +356,7 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		TopicMode:       topicMode,
 		TopicID:         topicID,
 		FreshSession:    freshSession,
+		Silent:          silent,
 		Enabled:         enabled,
 		NextRunAt:       nextPtr,
 	})
@@ -373,6 +380,22 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	var in scheduleInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if in.ClearError != nil && *in.ClearError {
+		if cur.LastStatus != "running" && (cur.LastStatus == "error" || cur.LastCheckStatus == scheduler.CheckStatusError) {
+			updated, err := s.store.ClearScheduleError(r.Context(), id)
+			if err != nil {
+				writeStoreErr(w, err)
+				return
+			}
+			if updated.LastStatus != "running" {
+				s.clearScheduleFailure(r.Context(), cur)
+				s.publishSchedulesChanged()
+			}
+			cur = updated
+		}
+		writeJSON(w, http.StatusOK, cur)
 		return
 	}
 	if err := s.validateRemoteScheduleInput(r.Context(), in, cur.CheckCmd); err != nil {
@@ -427,6 +450,16 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, updated)
 }
 
+func (s *Server) clearScheduleFailure(ctx context.Context, sched store.Schedule) {
+	if s.engine != nil && sched.TopicMode == store.ScheduleTopicReuse {
+		topicID := sched.TopicID
+		if topicID == "" {
+			topicID = sched.LastTopicID
+		}
+		s.engine.ClearScheduleFailureStatus(ctx, topicID, sched)
+	}
+}
+
 func applySchedulePatch(cur *store.Schedule, in scheduleInput) (bool, error) {
 	recomputeNext := false
 	if in.Name != nil {
@@ -469,13 +502,7 @@ func applySchedulePatch(cur *store.Schedule, in scheduleInput) (bool, error) {
 		if err := store.CheckMaxBytes("checkCmd", nextCheck, store.MaxCheckCmdBytes); err != nil {
 			return false, err
 		}
-		if nextCheck != cur.CheckCmd {
-			cur.CheckCmd = nextCheck
-			if nextCheck == "" {
-				cur.LastCheckStatus = ""
-				cur.LastCheckSummary = ""
-			}
-		}
+		cur.CheckCmd = nextCheck
 	}
 	if in.CheckTimeoutSec != nil {
 		cur.CheckTimeoutSec = scheduler.NormalizeCheckTimeout(*in.CheckTimeoutSec)
@@ -502,6 +529,9 @@ func applySchedulePatch(cur *store.Schedule, in scheduleInput) (bool, error) {
 	}
 	if in.FreshSession != nil {
 		cur.FreshSession = *in.FreshSession
+	}
+	if in.Silent != nil {
+		cur.Silent = *in.Silent
 	}
 	if in.Enabled != nil {
 		if *in.Enabled && !cur.Enabled {
@@ -640,14 +670,8 @@ func (s *Server) handleTestScheduleCheck(w http.ResponseWriter, r *http.Request)
 	res := scheduler.RunCheckWithState(r.Context(), target, statePath)
 	if id != "" && !hasOverride {
 		_ = s.store.UpdateScheduleCheckState(r.Context(), id, time.Now().UTC(), res.Status, res.Summary)
-		if res.Status != scheduler.CheckStatusError && prevCheckStatus == scheduler.CheckStatusError && s.engine != nil {
-			topicID := strings.TrimSpace(target.TopicID)
-			if topicID == "" {
-				topicID = strings.TrimSpace(target.LastTopicID)
-			}
-			if target.TopicMode == store.ScheduleTopicReuse && topicID != "" {
-				s.engine.ClearScheduleFailureStatus(r.Context(), topicID, target)
-			}
+		if res.Status != scheduler.CheckStatusError && prevCheckStatus == scheduler.CheckStatusError {
+			s.clearScheduleFailure(r.Context(), target)
 		}
 		s.publishSchedulesChanged()
 	}

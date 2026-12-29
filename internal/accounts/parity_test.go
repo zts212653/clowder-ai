@@ -104,6 +104,13 @@ func TestAllExtraDriversRoundTripSwitch(t *testing.T) {
 	m.dshHomeFn = func() string { return filepath.Join(tmp, "dsh") }
 	m.opencodeAuthPathFn = func() string { return filepath.Join(tmp, "opencode", "auth.json") }
 	m.piAgentDirFn = func() string { return filepath.Join(tmp, "pi") }
+	m.copilotHomeFn = func() string { return filepath.Join(tmp, "copilot") }
+	m.cursorConfigDirFn = func() string { return filepath.Join(tmp, "cursor") }
+	m.qwenHomeFn = func() string { return filepath.Join(tmp, "qwen") }
+	m.codebuddyConfigDirFn = func() string { return filepath.Join(tmp, "codebuddy") }
+	m.traeHomeFn = func() string { return filepath.Join(tmp, "trae") }
+	m.traeCLIHomeFn = func() string { return filepath.Join(tmp, "trae", "cli") }
+	m.codeartsConfigDirFn = func() string { return filepath.Join(tmp, "codearts") }
 	m.magpieLoginsPathFn = func() string { return filepath.Join(tmp, "magpie-logins.json") }
 
 	// 1. Antigravity: live token + isolated import + switch
@@ -245,11 +252,19 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 	m.dshHomeFn = func() string { return filepath.Join(tmp, "dsh") }
 	m.opencodeAuthPathFn = func() string { return filepath.Join(tmp, "opencode", "auth.json") }
 	m.piAgentDirFn = func() string { return filepath.Join(tmp, "pi") }
+	m.copilotHomeFn = func() string { return filepath.Join(tmp, "copilot") }
+	m.cursorConfigDirFn = func() string { return filepath.Join(tmp, "cursor") }
+	m.qwenHomeFn = func() string { return filepath.Join(tmp, "qwen") }
+	m.codebuddyConfigDirFn = func() string { return filepath.Join(tmp, "codebuddy") }
+	m.traeHomeFn = func() string { return filepath.Join(tmp, "trae") }
+	m.traeCLIHomeFn = func() string { return filepath.Join(tmp, "trae", "cli") }
+	m.codeartsConfigDirFn = func() string { return filepath.Join(tmp, "codearts") }
 	m.magpieLoginsPathFn = func() string { return filepath.Join(tmp, "magpie-logins.json") }
 
 	// Seed host configs to verify they are preserved in isolated profiles.
 	_ = writeFileAtomic(filepath.Join(m.codexHomeFn(), "config.toml"), []byte("cli_auth_credentials_store = \"keyring\"\nmodel = \"gpt-5.3-codex\"\n"), 0o600)
 	_ = os.MkdirAll(filepath.Join(m.codexHomeFn(), "skills"), 0o755)
+	_ = writeFileAtomic(filepath.Join(m.traeHomeFn(), "traecli.toml"), []byte("cli_auth_credentials_store = \"keyring\"\nmodel = \"glm-5.4\"\n"), 0o600)
 	_ = writeFileAtomic(m.claudeProfilePathFn(), []byte(`{"mcpServers":{"demo":{"command":"echo"}},"oauthAccount":{"emailAddress":"host@example.com"}}`), 0o600)
 
 	// Seed 10 vault accounts (one per built-in CLI) + a 2nd Codex account to verify concurrent isolation.
@@ -302,20 +317,45 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 		ID: "pi-a", Adapter: AdapterPi, User: "pi@test", Alias: "Pi A", InPool: true,
 		Auth: json.RawMessage(`{"openai":{"apiKey":"pi-tok-a"}}`),
 	}
+	copilotAcc := Account{
+		ID: "copilot-a", Adapter: AdapterCopilot, User: "octocat", Alias: "Copilot A", InPool: true,
+		Auth: json.RawMessage(`{"logged_in_user":"octocat","oauth_token":"gho_test_a"}`),
+	}
+	cursorAcc := Account{
+		ID: "cursor-a", Adapter: AdapterCursor, User: "cur@test", Alias: "Cursor A", InPool: true,
+		Auth: json.RawMessage(`{"apiKey":"key_cursor_test_a"}`),
+	}
+	qwenAcc := Account{
+		ID: "qwen-a", Adapter: AdapterQwen, User: "qwen@test", Alias: "Qwen A", InPool: true,
+		Auth: json.RawMessage(`{"access_token":"qwen-tok-a","refresh_token":"qwen-ref-a"}`),
+	}
+	codebuddyAcc := Account{
+		ID: "codebuddy-a", Adapter: AdapterCodeBuddy, User: "cb@test", Alias: "CodeBuddy A", InPool: true,
+		Auth: json.RawMessage(`{"apiKey":"cb_test_a","internetEnvironment":"internal"}`),
+	}
+	traeAcc := Account{
+		ID: "trae-a", Adapter: AdapterTrae, User: "trae@test", Email: "trae@test", Alias: "TRAE A", InPool: true,
+		Auth: json.RawMessage(`{"auth_mode":"trae","trae":{"access_token":"trae-tok-a","user_email":"trae@test","user_id":"u1"}}`),
+	}
+	codeartsAcc := Account{
+		ID: "codearts-a", Adapter: AdapterCodeArts, User: "ca-user", Alias: "CodeArts A", InPool: true,
+		Auth: json.RawMessage(`{"inferhub-provider":{"type":"oauth","access":"{\"access_key_id\":\"AK\",\"secret_access_key\":\"SK\"}","refresh":"REF","accountId":"{\"user_name\":\"ca-user\"}"}}`),
+	}
 	lapsedAcc := Account{
 		ID: "codex-lapsed", Adapter: AdapterCodex, User: "old@codex.test", Alias: "Expired", Lapsed: "401 expired",
 		Auth: json.RawMessage(`{"tokens":{"access_token":"dead"}}`),
 	}
 
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	_ = m.writeVaultLocked(VaultFile{
 		Version: 1,
 		Accounts: []Account{
 			codexA, codexB, claudeOAuth, claudeSetup, dshKey, agyAcc, grokAcc,
-			devinAcc, kimiAcc, geminiAcc, opencodeAcc, piAcc, lapsedAcc,
+			devinAcc, kimiAcc, geminiAcc, opencodeAcc, piAcc,
+			copilotAcc, cursorAcc, qwenAcc, codebuddyAcc, traeAcc, codeartsAcc, lapsedAcc,
 		},
 	})
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	// Verify EVERY built-in CLI in runtime.BuiltinSpecs() can materialize an isolated runtime.
 	byAdapter := map[string]Account{
@@ -329,6 +369,12 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 		AdapterGrok:        grokAcc,
 		AdapterDevin:       devinAcc,
 		AdapterGemini:      geminiAcc,
+		AdapterCopilot:     copilotAcc,
+		AdapterCursor:      cursorAcc,
+		AdapterQwen:        qwenAcc,
+		AdapterCodeBuddy:   codebuddyAcc,
+		AdapterTrae:        traeAcc,
+		AdapterCodeArts:    codeartsAcc,
 	}
 	for _, sp := range clowderruntime.BuiltinSpecs() {
 		acc, ok := byAdapter[sp.ID]
@@ -380,9 +426,9 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 	prepA.Cleanup()
 	prepB.Cleanup()
 
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	vAfter := m.readVaultLocked()
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	idxA := findAccountIndex(vAfter.Accounts, codexA.ID, AdapterCodex)
 	if !strings.Contains(string(vAfter.Accounts[idxA].Auth), "codex-tok-a-ROTATED") {
 		t.Fatalf("Cleanup() did not sync rotated token back to vault: %s", string(vAfter.Accounts[idxA].Auth))
@@ -408,11 +454,88 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 		t.Fatalf("unexpected CLAUDE_CODE_OAUTH_TOKEN: %+v", prepTok.ExtraEnv)
 	}
 
+	// Verify TRAE profile forces file-backed credentials and overrides both TRAE_HOME and TRAECLI_HOME.
+	prepTrae, err := m.PrepareAccountRuntime(ctx, AdapterTrae, traeAcc.ID)
+	if err != nil {
+		t.Fatalf("trae prepare: %v", err)
+	}
+	if prepTrae.ExtraEnv["TRAE_HOME"] == "" || prepTrae.ExtraEnv["TRAECLI_HOME"] != filepath.Join(prepTrae.ExtraEnv["TRAE_HOME"], "cli") {
+		t.Fatalf("unexpected TRAE env isolation: %+v", prepTrae.ExtraEnv)
+	}
+	traeCfg, _ := os.ReadFile(filepath.Join(prepTrae.ExtraEnv["TRAE_HOME"], "traecli.toml"))
+	if !strings.Contains(string(traeCfg), `cli_auth_credentials_store = "file"`) || !strings.Contains(string(traeCfg), `model = "glm-5.4"`) {
+		t.Fatalf("trae profile traecli.toml did not preserve settings or force file store: %s", string(traeCfg))
+	}
+	if traeAuth, _ := os.ReadFile(filepath.Join(prepTrae.ExtraEnv["TRAECLI_HOME"], "auth.json")); !strings.Contains(string(traeAuth), "trae-tok-a") {
+		t.Fatalf("trae profile cli/auth.json missing token: %s", string(traeAuth))
+	}
+	prepTrae.Cleanup()
+
 	// Verify lapsed or missing account fails loudly instead of silently falling back to host.
 	if _, err := m.PrepareAccountRuntime(ctx, AdapterCodex, lapsedAcc.ID); err == nil {
 		t.Fatal("expected error for lapsed bound account")
 	}
 	if _, err := m.PrepareAccountRuntime(ctx, AdapterCodex, "nonexistent"); err == nil {
 		t.Fatal("expected error for nonexistent bound account")
+	}
+}
+
+func TestCopilotJSONCConfigLifecycle(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := t.TempDir()
+	vaultPath := filepath.Join(tmp, "accounts.json")
+	copilotHome := filepath.Join(tmp, "copilot")
+	m := NewManager(vaultPath)
+	m.allowKeychain = false
+	m.copilotHomeFn = func() string { return copilotHome }
+
+	liveJSONC := "// GitHub Copilot CLI config\n{\n  \"loggedInUsers\": [{\"host\": \"https://github.com\", \"login\": \"old\"}, {\"host\": \"https://github.com\", \"login\": \"wayno9386\"}],\n  \"lastLoggedInUser\": {\"host\": \"https://github.com\", \"login\": \"wayno9386\",},\n}\n"
+	if err := writeFileAtomic(filepath.Join(copilotHome, "config.json"), []byte(liveJSONC), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Live discovery parses JSONC camelCase config and persists valid JSON to vault.
+	liveAcc, ok := m.ActiveAccount(ctx, AdapterCopilot)
+	if !ok || liveAcc.User != "wayno9386" {
+		t.Fatalf("expected active live copilot account wayno9386, got ok=%v acc=%+v", ok, liveAcc)
+	}
+	if vaultRaw, err := os.ReadFile(vaultPath); err != nil || !json.Valid(vaultRaw) || strings.Contains(string(vaultRaw), "// GitHub") {
+		t.Fatalf("expected valid comment-free accounts.json vault, err=%v raw=%s", err, string(vaultRaw))
+	}
+
+	// 2. PrepareAccountRuntime + Cleanup normalizes CLI-rewritten JSONC comments on sync-back.
+	prep, err := m.PrepareAccountRuntime(ctx, AdapterCopilot, liveAcc.ID)
+	if err != nil {
+		t.Fatalf("PrepareAccountRuntime: %v", err)
+	}
+	updatedJSONC := "// Copilot rewrote header on startup\n{\n  \"loggedInUsers\": [{\"host\": \"https://github.com\", \"login\": \"wayno9386\"}],\n  \"lastLoggedInUser\": {\"host\": \"https://github.com\", \"login\": \"wayno9386\"},\n  \"trustedFolders\": [\"C:\\\\work\"]\n}\n"
+	if err := writeFileAtomic(filepath.Join(prep.ExtraEnv["COPILOT_HOME"], "config.json"), []byte(updatedJSONC), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prep.Cleanup()
+	if vaultRaw, err := os.ReadFile(vaultPath); err != nil || !json.Valid(vaultRaw) || !strings.Contains(string(vaultRaw), "trustedFolders") || strings.Contains(string(vaultRaw), "// Copilot") {
+		t.Fatalf("expected sync-back to persist comment-free updated JSON, err=%v raw=%s", err, string(vaultRaw))
+	}
+
+	// 3. ImportFromIsolatedDir rejects empty seed config and accepts JSONC login output.
+	isoDir := t.TempDir()
+	_ = writeFileAtomic(filepath.Join(isoDir, "config.json"), []byte("// empty\n{\"storeTokenPlaintext\":true,\"loggedInUsers\":[]}\n"), 0o600)
+	if _, err := m.ImportFromIsolatedDir(ctx, AdapterCopilot, isoDir, "Empty"); err == nil {
+		t.Fatal("expected unauthenticated config.json import to fail")
+	}
+	_ = writeFileAtomic(filepath.Join(isoDir, "config.json"), []byte("// iso\n{\"lastLoggedInUser\":{\"host\":\"https://github.com\",\"login\":\"iso-user\"}}\n"), 0o600)
+	if imp, err := m.ImportFromIsolatedDir(ctx, AdapterCopilot, isoDir, "Work"); err != nil || imp.User != "iso-user" || imp.Alias != "Work" {
+		t.Fatalf("ImportFromIsolatedDir jsonc failed: acc=%+v err=%v", imp, err)
+	}
+
+	// 4. AddTokenAccount parses pasted JSONC config directly and keeps raw PATs as api_key.
+	pasted, err := m.AddTokenAccount(ctx, AdapterCopilot, "// pasted\n{\"loggedInUsers\":[{\"login\":\"pasted-user\"}]}\n", "Pasted")
+	if err != nil || pasted.User != "pasted-user" || pasted.AuthKind != AuthKindOAuth {
+		t.Fatalf("AddTokenAccount jsonc = (%+v, %v), want user=pasted-user oauth", pasted, err)
+	}
+	pat, err := m.AddTokenAccount(ctx, AdapterCopilot, "github_pat_1234567890", "PAT")
+	if err != nil || pat.AuthKind != AuthKindAPIKey {
+		t.Fatalf("AddTokenAccount PAT = (%+v, %v), want api_key", pat, err)
 	}
 }

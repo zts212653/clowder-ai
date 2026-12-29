@@ -1,7 +1,6 @@
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowUpRight,
   Bell,
   CornerUpLeft,
   FileText,
@@ -31,11 +30,11 @@ import React, {
   type VideoHTMLAttributes,
 } from "react";
 import type { Work } from "../../lib/api";
+import { decorateCatEmotesInText } from "./catEmoteDecorator";
 import {
   findInlineTokensInText,
   GROUP_DISPLAY_LABELS,
   MODE_DISPLAY_LABELS,
-  type FriendChipTarget,
   type MentionAliasEntry,
 } from "../../lib/composerHighlight";
 import {
@@ -59,10 +58,12 @@ import {
   parseTopicDeepLink,
 } from "../../lib/topicLink";
 import { parseWorkTokenRef } from "../../lib/works";
+import { isGroupHumanAgent, isGroupSelfHumanAgent } from "../../lib/groupMentions";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
+import { HumanAvatar } from "../../ui/HumanAvatar";
 import type { FileActionsContextValue } from "../../ui/FileContextMenu";
 import type { OpenWork } from "../../ui/MessageWorkCard";
-import { RelayImage } from "../../ui/RelayImage";
+import { RelayImage, RelayVideo } from "../../ui/RelayImage";
 import {
   findAnchorTargetInRoot,
   isMediaOnlyHastElement,
@@ -80,7 +81,6 @@ export interface MarkdownRenderContext {
   isEn: boolean;
   L: <T = string>(zh: T, en: T) => T;
   mentionAliasTable: readonly MentionAliasEntry[];
-  friendTargets?: readonly FriendChipTarget[];
   worksBySlug: Map<string, Work>;
   topicTitles: ReadonlyMap<string, string>;
   onSelectTopic?: (topicId: string, messageId?: string) => void;
@@ -302,26 +302,19 @@ export function decorateMentions(
   ctx: MarkdownRenderContext,
   insideLink = false,
 ): ReactNode {
-  if (ctx.disableMentions) return node;
   return Children.map(node, (child, idx) => {
-    if (
-      typeof child !== "string" ||
-      (!child.includes("@") &&
-        !child.includes("#") &&
-        !child.toLowerCase().includes("clowder://topic/") &&
-        !child.toLowerCase().includes("clowder://loop/"))
-    ) {
-      return child;
-    }
-    const matches = findInlineTokensInText(child, ctx.mentionAliasTable, {
-      friendTargets: ctx.friendTargets,
-    });
-    if (matches.length === 0) return child;
+    if (typeof child !== "string") return child;
+    const hasMention =
+      !ctx.disableMentions &&
+      (child.includes("@") || child.includes("#") || child.toLowerCase().includes("clowder://topic/") || child.toLowerCase().includes("clowder://loop/"));
+    if (!hasMention) return decorateCatEmotesInText(child, `em-${idx}`);
+    const matches = findInlineTokensInText(child, ctx.mentionAliasTable);
+    if (matches.length === 0) return decorateCatEmotesInText(child, `em-${idx}`);
 
     const parts: ReactNode[] = [];
     let lastIndex = 0;
     for (const m of matches) {
-      if (m.start > lastIndex) parts.push(child.slice(lastIndex, m.start));
+      if (m.start > lastIndex) parts.push(decorateCatEmotesInText(child.slice(lastIndex, m.start), `em-${idx}-${lastIndex}`));
       const rawToken = child.slice(m.start, m.end);
       if (m.kind === "topic" && m.topicRef) {
         parts.push(
@@ -341,40 +334,34 @@ export function decorateMentions(
             ? rawToken
             : renderLoopRefChip(m.loopRef.loopId, m.loopRef.label, ctx, `lp-${idx}-${m.start}`),
         );
-      } else if (m.kind === "friend" && m.friendTarget) {
-        const ft = m.friendTarget;
-        const avatarAgent = {
-          displayName: ft.catName || ft.friendName,
-          name: ft.catName || ft.friendName,
-          avatar: ft.avatar,
-          color: ft.color,
-          adapter: ft.adapter,
-        };
-        parts.push(
-          <span
-            key={`f-${idx}-${m.start}`}
-            className="md-mention-chip is-friend"
-            title={rawToken}
-          >
-            <ArrowUpRight size={11.5} className="md-mention-ico" />
-            <AgentAvatar agent={avatarAgent} size={AVATAR_SIZE.text} />
-            <span>{ft.displayLabel}</span>
-          </span>,
-        );
       } else if (m.kind === "mention" && m.agent) {
+        const isHuman = isGroupHumanAgent(m.agent);
+        const isSelf = isHuman && isGroupSelfHumanAgent(m.agent);
+        const label = m.agent.displayName || m.agent.name;
+        const chipClass = [
+          "md-mention-chip",
+          isHuman ? "is-human" : "",
+          isSelf ? "is-mention-me" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
         parts.push(
           <span
             key={`m-${idx}-${m.start}`}
-            className="md-mention-chip"
+            className={chipClass}
             title={rawToken}
             style={
-              m.agent.color
+              !isHuman && m.agent.color
                 ? ({ "--mention-color": m.agent.color } as React.CSSProperties)
                 : undefined
             }
           >
-            <AgentAvatar agent={m.agent} size={AVATAR_SIZE.text} />
-            <span>{m.agent.displayName || m.agent.name}</span>
+            {isHuman ? (
+              <HumanAvatar name={label} avatar={m.agent.avatar} size={AVATAR_SIZE.text} />
+            ) : (
+              <AgentAvatar agent={m.agent} size={AVATAR_SIZE.text} />
+            )}
+            <span>{label}</span>
           </span>,
         );
       } else if (m.kind === "group") {
@@ -384,7 +371,9 @@ export function decorateMentions(
           ? ctx.isEn
             ? zhLabel === GROUP_DISPLAY_LABELS.all
               ? "Everyone"
-              : "This topic"
+              : zhLabel === GROUP_DISPLAY_LABELS.所有人
+                ? "Everyone"
+                : "This topic"
             : zhLabel
           : rawToken;
         parts.push(
@@ -412,7 +401,9 @@ export function decorateMentions(
       }
       lastIndex = m.end;
     }
-    if (lastIndex < child.length) parts.push(child.slice(lastIndex));
+    if (lastIndex < child.length) {
+      parts.push(decorateCatEmotesInText(child.slice(lastIndex), `em-${idx}-${lastIndex}`));
+    }
     return parts;
   });
 }
@@ -724,12 +715,12 @@ export function renderVideoNode(
     ? resolveMarkdownImageSrc(poster, ctx.topicId, ctx.basePath, mediaOpts)?.url
     : undefined;
   return (
-    <video
+    <RelayVideo
       {...rest}
       src={resolvedSrc.url}
       poster={resolvedPoster}
-      controls={controls ?? true}
-      playsInline={playsInline ?? true}
+      controls={controls}
+      playsInline={playsInline}
       preload="metadata"
       className={className ? `md-video ${className}` : "md-video"}
     />

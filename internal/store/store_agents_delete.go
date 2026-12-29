@@ -360,7 +360,7 @@ func cleanupApprovalsForDeletedAgentTx(ctx context.Context, tx *sql.Tx, id, now 
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, topic_id
 		FROM approvals
-		WHERE agent_id = ? AND status = 'pending'`, id)
+		WHERE agent_id = ? AND status IN ('pending', 'deferred')`, id)
 	if err != nil {
 		return err
 	}
@@ -389,7 +389,7 @@ func cleanupApprovalsForDeletedAgentTx(ctx context.Context, tx *sql.Tx, id, now 
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE approvals
 		SET status = 'canceled', decision_reason = ?, decided_at = ?, updated_at = ?
-		WHERE agent_id = ? AND status = 'pending'`,
+		WHERE agent_id = ? AND status IN ('pending', 'deferred')`,
 		ApprovalDeletedAgentCancelReason, now, now, id,
 	); err != nil {
 		return err

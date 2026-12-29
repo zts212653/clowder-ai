@@ -17,7 +17,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore, type KeyboardEvent, type RefObject } from "react";
 import type { Project, Topic } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { getBatchCloseCounts, isTabPinned, type CloseScope, type WorkbenchTab } from "../../lib/workbenchTabs";
@@ -64,7 +64,12 @@ function getWorkbenchTabTooltip(tab: WorkbenchTab, L: ReturnType<typeof useI18n>
     return base;
   }
   if (tab.kind === "diff") {
-    return L(`${tab.repoName}/${tab.relPath}（Git 更改）`, `${tab.repoName}/${tab.relPath} (Git changes)`);
+    const prefix = tab.dirName || tab.repoName;
+    const branchSuffix = tab.branch ? ` · ${tab.branch}` : "";
+    return L(
+      `${prefix}/${tab.relPath}${branchSuffix}（Git 更改）`,
+      `${prefix}/${tab.relPath}${branchSuffix} (Git changes)`,
+    );
   }
   if (tab.kind === "file") return tab.fileRef;
   if (tab.kind === "terminal") return L(`终端 · ${tab.cwd || "~"}`, `Terminal · ${tab.cwd || "~"}`);
@@ -194,6 +199,10 @@ function WorkbenchPanelNav({
   compact: boolean;
 }) {
   const { L } = useI18n();
+  const isRestrictedRemote = useSyncExternalStore(
+    (cb) => relayClient.subscribe(cb),
+    () => relayClient.isRestrictedRemoteMode(),
+  );
   const attachLabel = !hasProjects
     ? L("挂载工作目录", "Attach workspace folder")
     : L("附挂参考目录", "Attach reference folder");
@@ -207,7 +216,7 @@ function WorkbenchPanelNav({
     <div className={compact ? "scene-nav-compact" : "scene-tabs no-scrollbar"}
       ref={sceneTabsRef} role="tablist" aria-label={L("工作台面板", "Workbench panels")}>
       {panels.map(([tab, Icon, label, count]) => {
-        if (tab === "running" && relayClient.isRemoteMode()) return null;
+        if (tab === "running" && isRestrictedRemote) return null;
         const title = count ? L(`${label}（${count}）`, `${label} (${count})`) : label;
         return (
           <button key={tab} type="button" role="tab" aria-selected={activeTab === tab}
@@ -219,7 +228,11 @@ function WorkbenchPanelNav({
             }}>
             <Icon size={14} strokeWidth={1.8} />
             {!compact && <span>{label}</span>}
-            {count > 0 && <span className={compact ? "scene-nav-badge" : "scene-tab-count"}>{count}</span>}
+            {count > 0 && (
+              <span className={compact ? "scene-nav-badge" : "scene-tab-count"}>
+                {count > 999 ? "999+" : count}
+              </span>
+            )}
           </button>
         );
       })}

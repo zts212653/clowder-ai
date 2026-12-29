@@ -145,7 +145,7 @@ func (m *Manager) discoverMCPState(lib *Library, targets []*Target) ([]Discovere
 		}
 		allPaths := append([]string{t.MCPPath}, t.MCPAlso...)
 		for _, p := range allPaths {
-			found := m.readAgentMCPServersCached(p, t.MCPFormat)
+			found := m.readTargetMCPServersCached(t, p)
 			for _, item := range found {
 				srv := m.bindContextBuiltin(item.Server)
 				if strings.EqualFold(srv.Name, RouterEntryName) {
@@ -675,20 +675,39 @@ func rejectRedactedPlaceholders(srv MCPServer) error {
 	return nil
 }
 
-func (m *Manager) readAgentMCPServersCached(path string, format mcpFormat) []parsedMCPServer {
-	if m.mcpFileCache == nil {
-		return readAgentMCPServersParsed(path, format)
+func targetMCPCacheKey(t *Target, path string) string {
+	if t == nil {
+		return "\x00" + procutil.PathKey(path)
 	}
-	key := string(format) + "\x00" + procutil.PathKey(path)
+	var b strings.Builder
+	b.WriteString(string(t.MCPFormat))
+	if len(t.MCPKeyPath) > 0 {
+		b.WriteByte('\x00')
+		b.WriteString(strings.Join(t.MCPKeyPath, "."))
+	}
+	if t.ReadMCPHook != nil {
+		b.WriteString("\x00hook:")
+		b.WriteString(t.ID)
+	}
+	b.WriteByte('\x00')
+	b.WriteString(procutil.PathKey(path))
+	return b.String()
+}
+
+func (m *Manager) readTargetMCPServersCached(t *Target, path string) []parsedMCPServer {
+	if m.mcpFileCache == nil {
+		return readTargetMCPServersParsed(t, path)
+	}
+	key := targetMCPCacheKey(t, path)
 	srvs, _ := m.mcpFileCache.getOrLoad(key, path, func() ([]parsedMCPServer, bool) {
-		return readAgentMCPServersParsed(path, format), true
+		return readTargetMCPServersParsed(t, path), true
 	})
 	return srvs
 }
 
-func (m *Manager) invalidateMCPFileCache(path string, format mcpFormat) {
+func (m *Manager) invalidateTargetMCPFileCache(t *Target, path string) {
 	if m.mcpFileCache == nil {
 		return
 	}
-	m.mcpFileCache.delete(string(format) + "\x00" + procutil.PathKey(path))
+	m.mcpFileCache.delete(targetMCPCacheKey(t, path))
 }

@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useLayoutEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useLayoutEffect, useRef } from "react";
 import { NavRail } from "../NavRail";
 import { NewTopicDraft } from "../NewTopicDraft";
 import { PaneResizer } from "../../ui/PaneResizer";
@@ -24,20 +24,24 @@ const SchedulesView = lazy(() =>
   import("../SchedulesView").then((m) => ({ default: m.SchedulesView })),
 );
 import { AppModals } from "./AppModals";
-import { GroupCreateModal } from "../groups/GroupCreateModal";
 import { TopicWorkbenchPane } from "./TopicWorkbenchPane";
 import type { useAppModals } from "../../hooks/useAppModals";
 import type { useAppPreferences } from "../../hooks/useAppPreferences";
 import type { useCompanionAndExtras } from "../../hooks/useCompanionAndExtras";
+import type { DesktopMultiHostState } from "../../hooks/useDesktopMultiHost";
 import type { useDesktopWindowAndBadges } from "../../hooks/useDesktopWindowAndBadges";
 import type { useTopicActions } from "../../hooks/useTopicActions";
 import type { useTopicStream } from "../../hooks/useTopicStream";
 import type { useTopicWorkbench } from "../../hooks/useTopicWorkbench";
 import type { useTopicWorktrees } from "../../hooks/useTopicWorktrees";
 import type { useWorkspaceData } from "../../hooks/useWorkspaceData";
-import { api, type Approval, type Topic, type Work } from "../../lib/api";
-import { NEW_TOPIC_DRAFT_KEY, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure, updateTopicDraft } from "../../lib/draftStore";
+import { api, isSocialChatTopic, type Approval, type Topic, type Work } from "../../lib/api";
+import { toast } from "../../lib/toast";
+import { newTopicDraftKey, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure, updateTopicDraft } from "../../lib/draftStore";
+import { relayClient } from "../../lib/relayClient";
 import { SIDEBAR_WIDTH_SPEC, writeSavedPaneWidth } from "../../lib/paneWidth";
+import type { SidebarSocialItem } from "../../lib/sidebarCatGroups";
+import type { SocialHubTab } from "../../lib/socialPlaza";
 import { mergeTopicSnapshot } from "../../lib/topicFilter";
 import { buildTopicDeepLink } from "../../lib/topicLink";
 
@@ -52,6 +56,11 @@ export interface AppWorkspaceShellProps {
     dataOpen: boolean;
     schedulesOpen: boolean;
     friendsOpen: boolean;
+    friendsSubTab: SocialHubTab;
+    setFriendsSubTab: (tab: SocialHubTab) => void;
+    friendsUnreadCount: number;
+    friendsHasAttention: boolean;
+    socialItems: SidebarSocialItem[];
     activeSidebarSlot: { key: string; pluginId: string; entry: string; title: string } | null;
     clearPluginNav: () => void;
     inboxOpen: boolean;
@@ -64,6 +73,7 @@ export interface AppWorkspaceShellProps {
     setActiveWork: (id: string | null, version?: number | null) => void;
     activeTopicId: string | null;
     setActiveTopicId: (id: string | null) => void;
+    reportChatCanvasMounted: (topicId: string | null, expectedPrevId?: string) => void;
     setCreatingNewTopic: (v: boolean) => void;
     newTopicFocusTick: number;
     newTopicPresetProject: { projectId: string | null; tick: number } | null;
@@ -71,7 +81,7 @@ export interface AppWorkspaceShellProps {
     showDraftCanvas: boolean;
     cliUpdatableCount: number;
     customDesktopTitlebar: boolean;
-    openTopicById: (id: string) => void;
+    openTopicById: (id: string, topicHint?: Pick<Topic, "externalKey"> | null) => void;
     openWorkLibrary: (workId?: string | null, version?: number | null) => void;
     openLibraryView: () => void;
     openUsageView: () => void;
@@ -98,12 +108,18 @@ export interface AppWorkspaceShellProps {
   worktrees: ReturnType<typeof useTopicWorktrees>;
   actions: ReturnType<typeof useTopicActions>;
   windowState: ReturnType<typeof useDesktopWindowAndBadges>;
+  multiHost: DesktopMultiHostState;
+  inboxPendingCount: number;
+  topHostSwitcher?: React.ReactNode;
 }
 
 type SidebarSlotProps = Pick<
   AppWorkspaceShellProps,
-  "nav" | "workspace" | "prefs" | "modals" | "extras" | "actions" | "windowState"
->;
+  "nav" | "workspace" | "prefs" | "modals" | "extras" | "actions" | "windowState" | "inboxPendingCount" | "topHostSwitcher"
+> & {
+  onTogglePin: (t: Topic) => Promise<void>;
+  locateTopicRef: React.MutableRefObject<((topic: Topic) => void) | null>;
+};
 
 function buildSidebarHandlers(props: Pick<SidebarSlotProps, "nav" | "workspace" | "extras">) {
   const { nav, workspace, extras } = props;
@@ -125,11 +141,6 @@ function buildSidebarHandlers(props: Pick<SidebarSlotProps, "nav" | "workspace" 
         nav.openTopicById(tid);
       })();
     },
-    onTogglePin: async (t: Topic) => {
-      const updated = await api.updateTopic(t.id, { pinned: !t.pinned });
-      workspace.updateKnownTopic(updated);
-      await workspace.refreshTopics();
-    },
     onRenameTopic: async (t: Topic, nextTitle: string) => {
       const trimmed = nextTitle.trim();
       if (!trimmed) return;
@@ -148,7 +159,7 @@ function buildSidebarHandlers(props: Pick<SidebarSlotProps, "nav" | "workspace" 
       }
     },
     onInsertTopicRef: (t: Topic) => {
-      const targetDraftKey = nav.showDraftCanvas ? NEW_TOPIC_DRAFT_KEY : nav.activeTopicId;
+      const targetDraftKey = nav.showDraftCanvas ? newTopicDraftKey(relayClient.getActiveHostId()) : nav.activeTopicId;
       if (targetDraftKey) insertDraftInlineTokens(targetDraftKey, [buildTopicDeepLink(t.id)]);
     },
   };
@@ -162,15 +173,15 @@ function AppSidebarSlot({
   extras,
   actions,
   windowState,
+  inboxPendingCount,
+  topHostSwitcher,
+  onTogglePin,
+  locateTopicRef,
 }: SidebarSlotProps) {
   const handlers = buildSidebarHandlers({ nav, workspace, extras });
-  const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const companionTopic = extras.companion?.config.topicId
     ? workspace.topics.find((t) => t.id === extras.companion?.config.topicId) ?? null
     : null;
-  const catGroupsHubAvailable = extras.groupsSnapshot
-    ? extras.groupsSnapshot.hubAvailable !== false
-    : !(extras.friendsSnapshot?.publicRelayDisabled && !extras.friendsSnapshot?.relayUrl);
 
   return (
     <>
@@ -180,6 +191,7 @@ function AppSidebarSlot({
         onSetPrimaryProject={actions.handleSetTopicPrimaryProject}
         onRegisterProjectPath={actions.handleRegisterProjectPath}
         projects={workspace.projects}
+        unassignedTopicGroups={workspace.unassignedTopicGroups}
         width={prefs.effectiveSidebarWidth}
         topics={workspace.topics}
         archivedTopics={workspace.archivedTopics}
@@ -191,27 +203,24 @@ function AppSidebarSlot({
         chatViewActive={nav.chatViewActive}
         newTopicActive={nav.showDraftCanvas}
         inboxActive={nav.inboxOpen}
-        inboxPendingCount={windowState.inboxPendingCount}
+        inboxPendingCount={inboxPendingCount}
         inboxButtonRef={nav.inboxButtonRef}
         companion={extras.companion}
         companionTopic={companionTopic}
         onOpenCompanion={handlers.onOpenCompanion}
-        catGroups={extras.groupsSnapshot?.groups ?? []}
-        catGroupsHubAvailable={catGroupsHubAvailable}
         friends={extras.friendsSnapshot?.friends ?? []}
-        onOpenCreateGroup={() => {
-          if (catGroupsHubAvailable) setCreateGroupOpen(true);
-        }}
         topicPendingCounts={windowState.topicPendingCounts}
         activeScheduleTopicIds={workspace.activeScheduleTopicIds}
         notificationsMuted={prefs.notificationPrefs.muted}
         onToggleMute={() => prefs.setNotificationPrefs((prev) => ({ ...prev, muted: !prev.muted }))}
         hideTopSearchBar={nav.customDesktopTitlebar}
+        topHostSwitcher={topHostSwitcher}
         newTopicButtonPosition={prefs.newTopicButtonPosition}
         onSelectTopic={nav.openTopicById}
         onToggleInbox={nav.toggleInboxDrawer}
         onNewTopic={() => nav.startNewTopic()}
-        onTogglePin={handlers.onTogglePin}
+        onTogglePin={onTogglePin}
+        locateTopicRef={locateTopicRef}
         onRenameTopic={handlers.onRenameTopic}
         onInsertTopicRef={handlers.onInsertTopicRef}
         onMarkTopicUnread={(t) => void workspace.handleMarkTopicUnread(t)}
@@ -245,19 +254,6 @@ function AppSidebarSlot({
         onCommit={(finalWidth) => prefs.setSidebarWidthPref(writeSavedPaneWidth(SIDEBAR_WIDTH_SPEC, finalWidth))}
         onReset={() => prefs.setSidebarWidthPref(writeSavedPaneWidth(SIDEBAR_WIDTH_SPEC, SIDEBAR_WIDTH_SPEC.defaultWidth))}
       />
-      {createGroupOpen && (
-        <GroupCreateModal
-          mode="create"
-          friends={extras.friendsSnapshot?.friends ?? []}
-          agents={workspace.agents}
-          onClose={() => setCreateGroupOpen(false)}
-          onCreated={(created) => {
-            void extras.refreshGroups();
-            void workspace.refreshTopics();
-            if (created.topicId) nav.openTopicById(created.topicId);
-          }}
-        />
-      )}
     </>
   );
 }
@@ -265,7 +261,10 @@ function AppSidebarSlot({
 type SecondaryViewProps = Pick<
   AppWorkspaceShellProps,
   "nav" | "workspace" | "modals" | "extras" | "workbench" | "actions"
->;
+> & {
+  socialChatSlot: React.ReactNode;
+  onTogglePin: (t: Topic) => Promise<void>;
+};
 
 function AppKnowledgeSecondaryView({
   nav,
@@ -274,7 +273,9 @@ function AppKnowledgeSecondaryView({
   extras,
   actions,
   jumpToTopic,
-}: Omit<SecondaryViewProps, "workbench"> & { jumpToTopic: (topicId: string, msgId?: string) => void }) {
+}: Omit<SecondaryViewProps, "workbench" | "socialChatSlot" | "onTogglePin"> & {
+  jumpToTopic: (topicId: string, msgId?: string) => void;
+}) {
   if (nav.dataOpen) {
     return (
       <DataView
@@ -333,6 +334,7 @@ function AppKnowledgeSecondaryView({
   const catGroupsHubAvailable = extras.groupsSnapshot
     ? extras.groupsSnapshot.hubAvailable !== false
     : !(extras.friendsSnapshot?.publicRelayDisabled && !extras.friendsSnapshot?.relayUrl);
+  const directFriendUsesGroup = catGroupsHubAvailable && !extras.groupsSnapshot?.preferDirectFriendTopic;
   return (
     <WorksLibrary
       works={workspace.works}
@@ -349,7 +351,7 @@ function AppKnowledgeSecondaryView({
         friends: extras.friendsSnapshot?.friends ?? [],
         catGroups: extras.groupsSnapshot?.groups ?? [],
         myDeviceId: extras.groupsSnapshot?.myDeviceId ?? extras.friendsSnapshot?.deviceId ?? "",
-        catGroupsHubAvailable,
+        catGroupsHubAvailable: directFriendUsesGroup,
         onJumpToTopic: jumpToTopic,
       }}
     />
@@ -357,7 +359,7 @@ function AppKnowledgeSecondaryView({
 }
 
 function AppSecondaryView(props: SecondaryViewProps) {
-  const { nav, workspace, extras, workbench } = props;
+  const { nav, workspace, extras, workbench, actions, socialChatSlot, onTogglePin } = props;
   const jumpToTopic = (topicId: string, msgId?: string) => {
     nav.openTopicById(topicId);
     workbench.setSceneExpanded(false);
@@ -376,16 +378,39 @@ function AppSecondaryView(props: SecondaryViewProps) {
     );
   }
   if (nav.friendsOpen) {
+    const catGroupsHubAvailable = extras.groupsSnapshot
+      ? extras.groupsSnapshot.hubAvailable !== false
+      : !(extras.friendsSnapshot?.publicRelayDisabled && !extras.friendsSnapshot?.relayUrl);
     return (
       <Suspense fallback={null}>
         <FriendsView
           agents={workspace.agents}
           snapshot={extras.friendsSnapshot}
           onSnapshotChange={extras.setFriendsSnapshot}
+          activeTab={nav.friendsSubTab}
+          onActiveTabChange={nav.setFriendsSubTab}
+          socialItems={nav.socialItems}
+          chatsUnreadCount={nav.friendsUnreadCount}
+          activeChatTopicId={nav.activeTopicId}
+          manuallyUnreadTopicId={workspace.manuallyUnreadTopicId}
+          hubAvailable={catGroupsHubAvailable}
+          chatSlot={socialChatSlot}
+          onSelectChatTopic={(tid) => nav.openTopicById(tid)}
+          onGroupCreated={(tid) => {
+            void extras.refreshGroups();
+            void workspace.refreshTopics();
+            nav.openTopicById(tid, { externalKey: "clowder:group:" });
+          }}
+          onTogglePinTopic={onTogglePin}
+          onMarkTopicUnread={(t) => void workspace.handleMarkTopicUnread(t)}
+          onMarkTopicRead={(t) => void workspace.handleMarkTopicRead(t)}
+          onArchiveTopic={(t) => void actions.handleArchiveTopic(t)}
+          onDeleteTopic={(t) => void actions.handleDeleteTopicPermanently(t.id)}
           onOpenFriendTopic={async (deviceId) => {
             const tp = await api.ensureFriendTopic(deviceId);
+            workspace.updateKnownTopic(tp);
             await Promise.all([workspace.refreshTopics(), extras.refreshGroups()]);
-            nav.openTopicById(tp.id);
+            nav.openTopicById(tp.id, tp);
           }}
           onScoutInCompanion={async (promptText) => {
             let snap = extras.companion;
@@ -435,12 +460,16 @@ function AppNavRailSlot({
   workspace,
   modals,
   extras,
-  windowState,
-}: Pick<AppWorkspaceShellProps, "nav" | "workspace" | "modals" | "extras" | "windowState">) {
+  multiHost,
+  inboxPendingCount,
+}: Pick<AppWorkspaceShellProps, "nav" | "workspace" | "modals" | "extras" | "multiHost" | "inboxPendingCount">) {
+  const toggleView = (active: boolean, open: () => void) =>
+    active ? nav.returnToChatView() : open();
+
   return (
     <NavRail
-      chatActive={nav.chatViewActive}
-      chatUnreadCount={windowState.unreadBadgeCount}
+      workspaceActive={nav.chatViewActive}
+      workspaceAttentionCount={inboxPendingCount}
       worksActive={nav.worksOpen}
       worksCount={workspace.works.length}
       libraryActive={nav.libraryOpen}
@@ -457,18 +486,28 @@ function AppNavRailSlot({
       friendsCount={extras.friendsSnapshot?.friends.length ?? 0}
       friendsOnlineCount={extras.friendsOnlineCount}
       friendsPendingCount={extras.friendsSnapshot?.incomingRequests?.length ?? 0}
+      friendsUnreadCount={nav.friendsUnreadCount}
+      friendsHasAttention={nav.friendsHasAttention}
       activePluginKey={nav.activeSidebarSlot?.key ?? null}
       settingsOpen={modals.settingsOpen}
-      cliUpdatableCount={nav.cliUpdatableCount}
-      onOpenChat={nav.returnToChatView}
-      onOpenWorks={() => nav.openWorkLibrary(null, null)}
-      onOpenLibrary={nav.openLibraryView}
-      onOpenUsage={nav.openUsageView}
-      onOpenData={nav.openDataView}
-      onOpenSchedules={nav.openSchedulesView}
+      cliUpdatableCount={multiHost.isRestrictedRemote ? 0 : nav.cliUpdatableCount}
+      onOpenWorkspace={nav.returnToChatView}
+      onOpenWorks={() => toggleView(nav.worksOpen, () => nav.openWorkLibrary(null, null))}
+      onOpenLibrary={
+        multiHost.isRestrictedRemote ? undefined : () => toggleView(nav.libraryOpen, nav.openLibraryView)
+      }
+      onOpenUsage={() => toggleView(nav.usageOpen, nav.openUsageView)}
+      onOpenData={() => toggleView(nav.dataOpen, nav.openDataView)}
+      onOpenSchedules={() => toggleView(nav.schedulesOpen, nav.openSchedulesView)}
       onOpenFriends={nav.openFriendsView}
-      onOpenPluginSlot={(slot) => nav.openPluginSlot(slot.key)}
+      onOpenPluginSlot={(slot) =>
+        toggleView(nav.activeSidebarSlot?.key === slot.key, () => nav.openPluginSlot(slot.key))
+      }
       onOpenSettings={() => {
+        if (multiHost.isRestrictedRemote) {
+          multiHost.openLocalDevicesSettings(() => modals.openSettingsTab("devices"));
+          return;
+        }
         modals.setSettingsFocusMemberAdd(false);
         modals.setSettingsInitialTab("general");
         modals.setSettingsOpen(true);
@@ -479,14 +518,13 @@ function AppNavRailSlot({
 
 function AppNewTopicDraftSlot({
   nav,
-  onMigrationStarted,
   workspace,
   modals,
   extras,
   actions,
 }: Pick<
   AppWorkspaceShellProps,
-  "nav" | "onMigrationStarted" | "workspace" | "modals" | "extras" | "actions"
+  "nav" | "workspace" | "modals" | "extras" | "actions"
 >) {
   const mounted = useRef(false);
   useLayoutEffect(() => {
@@ -495,7 +533,6 @@ function AppNewTopicDraftSlot({
   }, []);
   return (
     <NewTopicDraft
-      onMigrationStarted={onMigrationStarted}
       projects={workspace.projects}
       agents={workspace.agents}
       harnesses={extras.harnesses}
@@ -550,11 +587,63 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
   const {
     nav, activeTopic, activeTopicWorks, approvalsById, onMigrationStarted, onOpenTopic,
     workspace, prefs, modals, extras, workbench, stream, worktrees, actions, windowState,
+    multiHost, inboxPendingCount, topHostSwitcher,
   } = props;
   const hasSecondaryView = Boolean(
     nav.activeSidebarSlot || nav.friendsOpen || nav.schedulesOpen ||
     nav.dataOpen || nav.usageOpen || nav.libraryOpen || nav.worksOpen,
   );
+  const sidebarLocateRef = useRef<((topic: Topic) => void) | null>(null);
+  const { L } = prefs.i18nCtxValue;
+  const handleTogglePin = async (t: Topic) => {
+    try {
+      const updated = await api.updateTopic(t.id, { pinned: !t.pinned });
+      workspace.updateKnownTopic(updated);
+      await workspace.refreshTopics();
+      const isSocialChat = isSocialChatTopic(updated);
+      const title = updated.pinned ? L("已置顶", "Pinned") : L("已取消置顶", "Unpinned");
+      const label = updated.pinned && !isSocialChat ? L("去置顶区", "Go to Pinned") : L("定位", "Locate");
+      toast.dismiss("sidebar:pin-toggle");
+      toast.success(title, {
+        id: "sidebar:pin-toggle",
+        placement: "below-topbar",
+        durationMs: isSocialChat ? 2600 : 5200,
+        action: isSocialChat ? undefined : { label, onClick: () => sidebarLocateRef.current?.(updated) },
+      });
+    } catch {
+      toast.dismiss("sidebar:pin-toggle");
+      toast.error(L("置顶操作失败，请重试", "Failed to update pin. Retry."), {
+        id: "sidebar:pin-toggle",
+        placement: "below-topbar",
+      });
+    }
+  };
+
+  const renderTopicPane = (topic: Topic) => (
+    <TopicWorkbenchPane
+      activeTopic={topic}
+      activeTopicWorks={activeTopicWorks}
+      approvalsById={approvalsById}
+      workspace={workspace}
+      prefs={prefs}
+      modals={modals}
+      extras={extras}
+      workbench={workbench}
+      stream={stream}
+      worktrees={worktrees}
+      actions={actions}
+      openTopicById={nav.openTopicById}
+      openWorkLibrary={nav.openWorkLibrary}
+      onOpenTopic={onOpenTopic}
+      onTogglePin={handleTogglePin}
+      onChatCanvasMounted={nav.reportChatCanvasMounted}
+    />
+  );
+
+  const socialChatSlot =
+    nav.friendsOpen && nav.friendsSubTab === "chats" && activeTopic && isSocialChatTopic(activeTopic)
+      ? renderTopicPane(activeTopic)
+      : null;
 
   return (
     <div className="app-shell">
@@ -563,18 +652,25 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
         workspace={workspace}
         modals={modals}
         extras={extras}
-        windowState={windowState}
+        multiHost={multiHost}
+        inboxPendingCount={inboxPendingCount}
       />
 
-      <AppSidebarSlot
-        nav={nav}
-        workspace={workspace}
-        prefs={prefs}
-        modals={modals}
-        extras={extras}
-        actions={actions}
-        windowState={windowState}
-      />
+      {!nav.friendsOpen && (
+        <AppSidebarSlot
+          nav={nav}
+          workspace={workspace}
+          prefs={prefs}
+          modals={modals}
+          extras={extras}
+          actions={actions}
+          windowState={windowState}
+          inboxPendingCount={inboxPendingCount}
+          topHostSwitcher={topHostSwitcher}
+          onTogglePin={handleTogglePin}
+          locateTopicRef={sidebarLocateRef}
+        />
+      )}
 
       <main
         className="main-island"
@@ -588,29 +684,14 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
             extras={extras}
             workbench={workbench}
             actions={actions}
+            socialChatSlot={socialChatSlot}
+            onTogglePin={handleTogglePin}
           />
-        ) : nav.resolvingTopic ? null : !nav.showDraftCanvas && activeTopic ? (
-          <TopicWorkbenchPane
-            activeTopic={activeTopic}
-            activeTopicWorks={activeTopicWorks}
-            approvalsById={approvalsById}
-            workspace={workspace}
-            prefs={prefs}
-            modals={modals}
-            extras={extras}
-            workbench={workbench}
-            stream={stream}
-            worktrees={worktrees}
-            actions={actions}
-            openTopicById={nav.openTopicById}
-            openWorkLibrary={nav.openWorkLibrary}
-            onMigrationStarted={onMigrationStarted}
-            onOpenTopic={onOpenTopic}
-          />
+        ) : nav.resolvingTopic ? null : !nav.showDraftCanvas && activeTopic && !isSocialChatTopic(activeTopic) ? (
+          renderTopicPane(activeTopic)
         ) : (
           <AppNewTopicDraftSlot
             nav={nav}
-            onMigrationStarted={onMigrationStarted}
             workspace={workspace}
             modals={modals}
             extras={extras}
@@ -638,6 +719,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
         workbench={workbench}
         actions={actions}
         windowState={windowState}
+        multiHost={multiHost}
       />
     </div>
   );

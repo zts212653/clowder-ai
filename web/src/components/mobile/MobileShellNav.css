@@ -9,8 +9,8 @@
 }
 
 .m-page-header {
-  min-height: 50px;
-  padding: 10px 14px 8px 16px;
+  min-height: calc(50px + var(--safe-top, 0px));
+  padding: calc(10px + var(--safe-top, 0px)) 14px 8px 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -34,6 +34,7 @@
 }
 
 .m-host-pill {
+  position: relative;
   height: 30px;
   padding: 0 10px;
   border-radius: 999px;
@@ -46,6 +47,17 @@
   align-items: center;
   gap: 6px;
   max-width: 170px;
+}
+
+.m-host-pill-update-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--blue-solid);
+  box-shadow: 0 0 0 1.5px var(--canvas);
 }
 
 .m-host-pill-name {
@@ -90,8 +102,8 @@
 }
 
 .m-sub-header {
-  min-height: 50px;
-  padding: 6px 12px;
+  min-height: calc(50px + var(--safe-top, 0px));
+  padding: calc(6px + var(--safe-top, 0px)) 12px 6px;
   background: var(--canvas);
   border-bottom: 1px solid var(--hairline);
   display: flex;
@@ -232,8 +244,9 @@
 }
 
 .m-tabbar {
+  margin-top: auto;
   min-height: 54px;
-  padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
+  padding: 4px 4px calc(4px + var(--safe-bottom, 0px));
   background: var(--paper);
   border-top: 1px solid var(--hairline);
   display: grid;

@@ -19,8 +19,8 @@
     ::-webkit-scrollbar-thumb:hover, *::-webkit-scrollbar-thumb:hover { background-color: rgba(55, 53, 47, 0.30); border-width: 1px; }
     body {
       margin: 0;
-      width: 264px;
-      padding: 14px;
+      width: 296px;
+      padding: 12px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", sans-serif;
       background: #f7f7f5;
       color: #171715;
@@ -69,9 +69,63 @@
     .dot.on {
       background: #0f7b6c;
     }
-    .meta {
+    .capture-box {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding-top: 2px;
+    }
+    .page-title {
       font-size: 12px;
-      color: rgba(55, 53, 47, 0.68);
+      color: rgba(55, 53, 47, 0.72);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sel-preview {
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: #37352f;
+      background: #f7f7f5;
+      border-radius: 6px;
+      padding: 6px 8px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .note-input {
+      width: 100%;
+      height: 32px;
+      padding: 0 9px;
+      border-radius: 7px;
+      border: 0;
+      font: inherit;
+      font-size: 12.5px;
+      background: #f7f7f5;
+      color: #171715;
+      box-shadow: inset 0 0 0 1px rgba(55, 53, 47, 0.12);
+      outline: none;
+    }
+    .note-input:focus {
+      background: #ffffff;
+      box-shadow: inset 0 0 0 1.5px rgba(23, 23, 21, 0.45);
+    }
+    .feedback {
+      font-size: 11.5px;
+      line-height: 1.4;
+      color: #0f7b6c;
+    }
+    .feedback.err {
+      color: #d94343;
+    }
+    .divider {
+      height: 1px;
+      background: rgba(55, 53, 47, 0.08);
+    }
+    .meta {
+      font-size: 11.5px;
+      color: rgba(55, 53, 47, 0.62);
       line-height: 1.5;
     }
     .actions {
@@ -124,9 +178,17 @@
         <span id="statusText">检测中…</span>
       </div>
     </div>
+    <div id="captureBox" class="capture-box">
+      <div id="pageTitle" class="page-title hidden"></div>
+      <div id="selPreview" class="sel-preview hidden"></div>
+      <input id="noteInput" class="note-input" type="text" maxlength="500" placeholder="顺嘴记一句（可选，回车收进见闻）…" />
+      <button id="captureBtn" class="primary" disabled>收进猫咖见闻</button>
+      <div id="feedback" class="feedback hidden"></div>
+    </div>
+    <div class="divider"></div>
     <div id="meta" class="meta">正在连接本机猫咖服务…</div>
     <div class="actions">
-      <button id="keepBtn" class="primary hidden">保留当前页（不自动关闭）</button>
+      <button id="keepBtn" class="hidden">保留当前页（不自动关闭）</button>
       <button id="cleanBtn" class="danger" disabled>清空全部 Agent 标签页</button>
       <button id="reconnectBtn" class="hidden">重新连接猫咖</button>
     </div>

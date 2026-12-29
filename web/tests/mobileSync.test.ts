@@ -7,9 +7,9 @@ import type { TopicQueueSnapshot } from "../src/lib/api/topicsTypes.ts";
 import { loadMobileHostAppearance } from "../src/lib/mobileHostAppearance.ts";
 import {
   buildSafeDownloadHref,
-  isLocalGroupFile,
   isRelayTunneledMediaPath,
   isStalePostSendEcho,
+  resolveImageDownloadName,
 } from "../src/lib/mobileSheet.ts";
 import { MobileStartupStream } from "../src/lib/mobileStartupStream.ts";
 import {
@@ -134,7 +134,7 @@ test("SSE-over-slow-HTTP reconciliation preserves newer agents, queue, approvals
   assert.equal(topicsOut[0].status, "idle");
 });
 
-test("mobile relay media URL safety, local group file isolation, and IME post-send echo guard", () => {
+test("mobile relay media URL safety, group file previews, and IME post-send echo guard", () => {
   assert.equal(isRelayTunneledMediaPath("/api/v1/attachments/abc"), true);
   assert.equal(isRelayTunneledMediaPath("blob:https://clowder.example/123"), false);
   assert.equal(isRelayTunneledMediaPath("data:image/png;base64,abc"), false);
@@ -144,9 +144,12 @@ test("mobile relay media URL safety, local group file isolation, and IME post-se
   assert.equal(buildSafeDownloadHref("blob:https://clowder.example/uuid-1"), "blob:https://clowder.example/uuid-1");
   assert.equal(buildSafeDownloadHref("data:image/png;base64,AAAA"), "data:image/png;base64,AAAA");
 
-  assert.equal(isLocalGroupFile("/api/v1/groups/g/files/p?download=1"), true);
-  assert.equal(isLocalGroupFile("/api/v1/topics/t/attachments/p"), false);
-  assert.equal(isLocalGroupFile(undefined), false);
+  const url = "/api/v1/groups/g/files/p";
+  assert.equal(isRelayTunneledMediaPath(url), true);
+  assert.equal(resolveImageDownloadName("original.png", "image/jpeg", true), "original-preview.jpg");
+  assert.equal(resolveImageDownloadName("photo.jpg", "image/jpeg", true), "photo-preview.jpg");
+  assert.equal(resolveImageDownloadName("original.png", "image/png", false), "original.png");
+  assert.equal(resolveImageDownloadName("clip", "image/webp", false), "clip.webp");
 
   // Voice dictation trailing punctuation rebound vs genuine follow-up edits.
   assert.equal(isStalePostSendEcho("手机端发送还是有一个问题。", "手机端发送还是有一个问题", 1400, 1900), true);
@@ -194,8 +197,9 @@ test("mobile search deep jump uses bounded range pages and survives cache, resyn
   const restore = dom.install();
 
   const pageUrls: string[] = [];
+  const readUpToSeqs: number[] = [];
   let customMsgHandler: ((url: URL) => Promise<Response> | Response | null) | null = null;
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost");
     if (url.pathname.endsWith("/messages")) {
       const override = customMsgHandler ? await customMsgHandler(url) : null;
@@ -209,6 +213,10 @@ test("mobile search deep jump uses bounded range pages and survives cache, resyn
       const lo = Math.max(after + 1, hi - limit + 1);
       const msgs = Array.from({ length: Math.max(0, hi - lo + 1) }, (_, i) => seqMsg(lo + i, { topicId: tid }));
       return Response.json({ messages: msgs, hasMore: lo > after + 1, oldestSeq: msgs[0]?.seq ?? 0, activeAgents: [] });
+    }
+    if (url.pathname.endsWith("/read")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { upToSeq?: number };
+      if (typeof body.upToSeq === "number") readUpToSeqs.push(body.upToSeq);
     }
     if (url.pathname.endsWith("/approvals")) return Response.json({ approvals: [] });
     if (url.pathname.endsWith("/works")) return Response.json({ works: [] });
@@ -363,6 +371,24 @@ test("mobile search deep jump uses bounded range pages and survives cache, resyn
         await act(async () => { root.render(React.createElement(MobileHarness, { focusId: "m-legacy-missing", focusSeq: 6 })); });
         await drain();
         assert.equal(legacyCalls, 1, "legacy non-search focus must stop after 1 failed page instead of looping");
+
+        // 5. Snapshot with earlier streaming placeholder + higher completed sibling marks read at max completed seq (not streaming seq).
+        readUpToSeqs.length = 0;
+        customMsgHandler = (url) => {
+          if (!url.pathname.includes("/tp-1/") || url.searchParams.get("beforeSeq")) return null;
+          return Response.json({
+            messages: [
+              seqMsg(1, { topicId: "tp-1", senderType: "user" }),
+              seqMsg(2, { topicId: "tp-1", status: "streaming", content: "" }),
+              seqMsg(3, { topicId: "tp-1", status: "complete", content: "sibling done" }),
+              seqMsg(4, { topicId: "tp-1", senderType: "system", status: "complete", content: "return" }),
+            ],
+            hasMore: false, oldestSeq: 1, activeAgents: ["claude"],
+          });
+        };
+        await act(async () => { latestSession.selectTopic("tp-1"); });
+        await drain(() => readUpToSeqs.length > 0);
+        assert.equal(readUpToSeqs.at(-1), 4);
       } finally {
         await act(async () => { root.unmount(); });
       }
@@ -372,11 +398,12 @@ test("mobile search deep jump uses bounded range pages and survives cache, resyn
   }
 });
 
-test("mobile composer requests a newline key, omits restrictive accept filter and enforces direct vs remote upload size limits", async () => {
+test("mobile composer supports newline, separate camera modes, unrestricted file selection and upload limits", async () => {
   const dom = createMinimalReactDom();
   const restore = dom.install();
   try {
     await withViteSSR(async (vite) => {
+      const { MobileAttachmentPicker } = (await vite.ssrLoadModule("/src/components/mobile/MobileAttachmentPicker.tsx")) as typeof import("../src/components/mobile/MobileAttachmentPicker.tsx");
       const { MobileComposer } = (await vite.ssrLoadModule("/src/components/mobile/MobileComposer.tsx")) as typeof import("../src/components/mobile/MobileComposer.tsx");
       const { useMobileComposerAttachments } = (await vite.ssrLoadModule("/src/components/mobile/useMobileComposerAttachments.ts")) as typeof import("../src/components/mobile/useMobileComposerAttachments.ts");
       const { relayClient } = (await vite.ssrLoadModule("/src/lib/relayClient.ts")) as typeof import("../src/lib/relayClient.ts");
@@ -385,9 +412,13 @@ test("mobile composer requests a newline key, omits restrictive accept filter an
       const toasts: string[] = [];
       const uploaded: string[] = [];
       const origUpload = api.uploadAttachment;
+      const origDelete = api.deleteAttachment;
+      const origHost = relayClient.getActiveHostId;
       const origIsRemote = relayClient.isRemoteMode;
-      let remoteMode = false;
-      relayClient.isRemoteMode = () => remoteMode;
+      const origIsRelayOnly = relayClient.isRelayOnlyMode;
+      let relayOnlyMode = false;
+      relayClient.isRemoteMode = () => relayOnlyMode;
+      relayClient.isRelayOnlyMode = () => relayOnlyMode;
       api.uploadAttachment = async (file: File) => {
         uploaded.push(file.name);
         return { id: "att-1", name: file.name, mimeType: file.type || "video/mp4", size: file.size, isImage: false, isText: false, url: "/api/v1/attachments/att-1" };
@@ -416,36 +447,243 @@ test("mobile composer requests a newline key, omits restrictive accept filter an
           onFocusChange: () => {}, onToast: () => {}, onOpenLightbox: () => {},
         }));
         assert.match(html, /<textarea[^>]*enterkeyhint="enter"/i, "mobile keyboards should offer a newline");
-        const fileInputTag = html.match(/<input[^>]*type="file"[^>]*>/i)?.[0] ?? "";
-        assert.ok(fileInputTag, "expected hidden file input in MobileComposer");
-        assert.equal(/\baccept=/i.test(fileInputTag), false, "mobile file input must not block video via accept whitelist");
+        const inputs = html.match(/<input[^>]*type="file"[^>]*>/gi) ?? [];
+        const multi = inputs.find((tag) => /\bmultiple\b/i.test(tag));
+        assert.ok(multi, "keep multi-file uploads");
+        assert.doesNotMatch(multi, /\b(?:capture|accept)=/i, "the general picker must stay unrestricted");
+        for (const media of ["image", "video"]) {
+          const capture = inputs.find((tag) => tag.includes(`accept="${media}/*"`));
+          assert.ok(capture, `missing ${media} capture input`);
+          assert.match(capture, /\bcapture="environment"/);
+          assert.doesNotMatch(capture, /\bmultiple\b/);
+        }
+        const directPickerHtml = renderToStaticMarkup(
+          React.createElement(MobileAttachmentPicker, { open: true, onClose: () => {}, onChange: () => {} }),
+        );
+        assert.doesNotMatch(directPickerHtml, /Infinity/i, "direct mode picker must not render Infinity MB");
+        assert.match(directPickerHtml, /不限制单个文件大小/);
+        relayOnlyMode = true;
+        const relayPickerHtml = renderToStaticMarkup(
+          React.createElement(MobileAttachmentPicker, { open: true, onClose: () => {}, onChange: () => {} }),
+        );
+        assert.match(relayPickerHtml, /8 MB/);
+        relayOnlyMode = false;
 
         await act(async () => { root.render(React.createElement(Harness)); });
 
-        // Remote mode: 9 MB video rejected with 8 MB / 32 MB hint; 4 MB video accepted.
-        remoteMode = true;
+        const input = { files: [] as File[], value: "" };
+        const pick = () => handler.handleFileInputChange({ target: input } as never);
+        await act(async () => { pick(); });
+        assert.deepEqual(uploaded, [], "cancelling capture leaves the draft unchanged");
+        assert.equal(draftRef.current.attachments.length, 0);
+        input.files = [makeSizedFile("camera.jpg", "image/jpeg", 4096)];
+        for (let i = 0; i < 2; i++) {
+          input.value = "camera.jpg";
+          await act(async () => { pick(); });
+          assert.equal(input.value, "", "allow repeat captures with the same name");
+        }
+        assert.deepEqual(uploaded.splice(0), ["camera.jpg", "camera.jpg"]);
+
+        // Public relay mode: 9 MB video rejected with 8 MB hint; 4 MB video accepted.
+        relayOnlyMode = true;
         await act(async () => {
           handler.handleFileInputChange({ target: { files: [makeSizedFile("big.mov", "video/quicktime", 9 * 1024 * 1024)], value: "" } } as never);
           handler.handleFileInputChange({ target: { files: [makeSizedFile("short.mp4", "video/mp4", 4 * 1024 * 1024)], value: "" } } as never);
         });
         assert.deepEqual(uploaded, ["short.mp4"]);
-        assert.match(toasts[0] ?? "", /8 MB.*32 MB/);
+        assert.match(toasts[0] ?? "", /8 MB.*无限制/);
 
-        // Direct mode: 9 MB video accepted; 33 MB video rejected with 32 MB hint.
-        remoteMode = false;
+        // Direct LAN / localhost mode: no artificial 8 MB or 32 MB upload ceiling.
+        relayOnlyMode = false;
         await act(async () => {
           handler.handleFileInputChange({ target: { files: [makeSizedFile("lan.mov", "video/quicktime", 9 * 1024 * 1024)], value: "" } } as never);
-          handler.handleFileInputChange({ target: { files: [makeSizedFile("huge.mp4", "video/mp4", 33 * 1024 * 1024)], value: "" } } as never);
+          handler.handleFileInputChange({ target: { files: [makeSizedFile("huge.mp4", "video/mp4", 512 * 1024 * 1024)], value: "" } } as never);
         });
-        assert.deepEqual(uploaded, ["short.mp4", "lan.mov"]);
-        assert.match(toasts[1] ?? "", /32 MB/);
+        assert.deepEqual(uploaded, ["short.mp4", "lan.mov", "huge.mp4"]);
+
+        const late = Promise.withResolvers<Awaited<ReturnType<typeof api.uploadAttachment>>>();
+        const removed: unknown[] = [];
+        api.uploadAttachment = (_file, topicId, hostId) => {
+          assert.equal(topicId, "tp-1");
+          assert.equal(hostId, "original-host");
+          return late.promise;
+        };
+        api.deleteAttachment = async (...args) => { removed.push(args); };
+        relayOnlyMode = true;
+        relayClient.getActiveHostId = () => "original-host";
+        pick();
+        handler.removeDraftAttachment(draftRef.current.attachments.at(-1)!);
+        const remaining = draftRef.current.attachments.length;
+        relayClient.getActiveHostId = () => "other-host";
+        await act(async () => {
+          late.resolve({ id: "late", name: "camera.jpg", size: 4096, mimeType: "image/jpeg", isImage: true, isText: false, url: "/late" });
+        });
+        assert.equal(draftRef.current.attachments.length, remaining);
+        assert.deepEqual(removed, [["late", "tp-1", "original-host"]]);
       } finally {
         api.uploadAttachment = origUpload;
+        api.deleteAttachment = origDelete;
+        relayClient.getActiveHostId = origHost;
         relayClient.isRemoteMode = origIsRemote;
+        relayClient.isRelayOnlyMode = origIsRelayOnly;
         await act(async () => { root.unmount(); });
       }
     });
   } finally {
     restore();
   }
+});
+
+test("mobile group attachments render image previews and open pathless group documents via preview route", async () => {
+  const restore = createMinimalReactDom().install();
+  try {
+    await withViteSSR(async (vite) => {
+      const { MobileMessageAttachments } = await vite.ssrLoadModule("/src/components/mobile/MobileMessageParts.tsx");
+      const { useMobileFilePreview } = await vite.ssrLoadModule("/src/components/mobile/MobileFilePreviewSheet.tsx");
+      const { api } = await vite.ssrLoadModule("/src/lib/api.ts");
+      const { collectTopicImages, resolveLightboxGallery } = await vite.ssrLoadModule("/src/lib/topicImages.ts");
+      const attachments = [
+        { id: "a.png", name: "a.png", size: 24, isImage: true, mimeType: "image/png", url: "/api/v1/groups/g/files/0" },
+        { id: "b.png", name: "b.png", size: 24, isImage: true, mimeType: "image/png", url: "/api/v1/groups/g/files/1" },
+        { id: "c.pdf", name: "c.pdf", size: 24, isImage: false, mimeType: "application/pdf", url: "/api/v1/groups/g/files/2" },
+        { id: "d.html", name: "auto.html", size: 42, isImage: false, mimeType: "text/html", path: "/host/att/auto.html", url: "/api/v1/groups/g/files/3" },
+      ];
+      const html = renderToStaticMarkup(React.createElement(MobileMessageAttachments, {
+        attachments, onOpenLightbox() {}, onOpenFile() {}, onCopyText() {},
+      }));
+      assert.equal(html.match(/m-user-att-img-btn/g)?.length, 2);
+      assert.match(html, /class="m-user-att-chip"/);
+      assert.doesNotMatch(html, /<button(?=[^>]*m-user-att-chip)[^>]*disabled/);
+      assert.match(html, /c\.pdf/);
+      assert.match(html, /24 B/);
+
+      // Clicking a pathless OR auto-downloaded (path+url) group attachment routes through previewGroupFile, never local getTopicFile.
+      const calls: string[] = [];
+      const origPreview = api.previewGroupFile;
+      api.previewGroupFile = async (gid: string, fid: string) => {
+        calls.push(`${gid}/${fid}`);
+        return { path: "", relPath: "c.pdf", name: "c.pdf", size: 24, isBinary: true, previewKind: "binary" };
+      };
+      const chipClicks: Array<() => void> = [];
+      const collectChipClicks = (node: unknown): void => {
+        if (!node || typeof node !== "object") return;
+        if (Array.isArray(node)) { node.forEach(collectChipClicks); return; }
+        const el = node as { props?: { className?: string; onClick?: () => void; children?: unknown } };
+        if (el.props?.className === "m-user-att-chip" && typeof el.props.onClick === "function") {
+          chipClicks.push(el.props.onClick);
+        }
+        collectChipClicks(el.props?.children);
+      };
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      function Harness() {
+        const { handleOpenFilePreview } = useMobileFilePreview("tp-1", (zh: string) => zh, () => {});
+        chipClicks.length = 0;
+        collectChipClicks(MobileMessageAttachments({
+          attachments,
+          onOpenLightbox() {},
+          onOpenFile: handleOpenFilePreview,
+          onCopyText() {},
+        }));
+        return null;
+      }
+      try {
+        await act(async () => { root.render(React.createElement(Harness)); });
+        assert.equal(chipClicks.length, 2);
+        await act(async () => { chipClicks[0](); chipClicks[1](); });
+        assert.deepEqual(calls, ["g/2", "g/3"]);
+      } finally {
+        api.previewGroupFile = origPreview;
+        await act(async () => { root.unmount(); });
+      }
+
+      const pool = collectTopicImages([makeMessage({ attachments })]);
+      const gallery = resolveLightboxGallery({ src: attachments[1].url }, pool);
+      assert.equal(gallery.items.length, 2);
+      assert.equal(gallery.initialIndex, 1);
+    });
+  } finally {
+    restore();
+  }
+});
+
+test("mobile primary tabs render loading copy instead of false empty states while hostDataLoading is true", async () => {
+  const host = {
+    deviceId: "dev-1",
+    deviceName: "Mac Mini",
+    relayUrl: "wss://relay.example",
+    online: true,
+    statusKnown: true,
+    sessionReady: true,
+    fingerprint: "AA:BB",
+    pairedAt: "2026-01-01T00:00:00Z",
+  };
+  const L = (zh: string) => zh;
+  await withViteSSR(async (vite) => {
+    const [{ MobileChatsTab }, { MobileInboxTab }] = await Promise.all([
+      vite.ssrLoadModule("/src/components/mobile/MobileChatsTab.tsx"),
+      vite.ssrLoadModule("/src/components/mobile/MobileInboxSheet.tsx"),
+    ]);
+    const chatsLoading = renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      activeHost: host, activeTopic: undefined, topics: [], projects: [], agentById: new Map(),
+      hostConnecting: false, hostDataLoading: true, hostConfirmedOffline: false, hostLoadError: "",
+      L, onSelectTopic() {}, onOpenNewTopic() {}, onOpenDevices() {}, onRetryConnection() {},
+    }));
+    assert.match(chatsLoading, /正在加载话题…/);
+    assert.doesNotMatch(chatsLoading, /当前筛选下暂无话题/);
+
+    const chatsEmpty = renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      activeHost: host, activeTopic: undefined, topics: [], projects: [], agentById: new Map(),
+      hostConnecting: false, hostDataLoading: false, hostConfirmedOffline: false, hostLoadError: "",
+      L, onSelectTopic() {}, onOpenNewTopic() {}, onOpenDevices() {}, onRetryConnection() {},
+    }));
+    assert.match(chatsEmpty, /当前筛选下暂无话题/);
+
+    const chatsFiltered = renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      activeHost: host,
+      activeTopic: undefined,
+      topicPendingCounts: new Map(),
+      topics: [
+        makeTopic({ id: "t-work", title: "常规项目话题" }),
+        makeTopic({ id: "t-group", title: "猫咖核心群", externalKey: "clowder:group:g1" }),
+        makeTopic({ id: "t-direct", title: "好友 · Felix", externalKey: "clowder:friend:dev-felix" }),
+        makeTopic({ id: "t-matter", title: "好友来信协作事项", externalKey: "clowder:friend-thread:dev-felix:ft1" }),
+      ],
+      projects: [],
+      agentById: new Map(),
+      hostConnecting: false,
+      hostDataLoading: false,
+      hostConfirmedOffline: false,
+      hostLoadError: "",
+      L,
+      onSelectTopic() {},
+      onOpenNewTopic() {},
+      onOpenDevices() {},
+      onRetryConnection() {},
+    }));
+    assert.match(chatsFiltered, /常规项目话题/);
+    assert.match(chatsFiltered, /好友来信协作事项/);
+    assert.match(chatsFiltered, /class="m-topic-friend"[^>]*title="好友来信"><span class="human-avatar-wrap"[^>]*width:16px/);
+    assert.ok(chatsFiltered.indexOf("m-topic-friend") < chatsFiltered.indexOf("好友来信协作事项"));
+    assert.doesNotMatch(chatsFiltered, /好友事项/);
+    assert.doesNotMatch(chatsFiltered, /好友与群聊/);
+    assert.doesNotMatch(chatsFiltered, /猫咖核心群/);
+    assert.doesNotMatch(chatsFiltered, /Felix/);
+
+    const inboxLoading = renderToStaticMarkup(React.createElement(MobileInboxTab, {
+      hosts: [host], activeHost: host, agents: [], pendingByHost: {}, handledApprovals: [],
+      hostDataLoading: true, L, onSelectTopic() {}, setTopicApprovals() {},
+      refreshAllHostsInbox: async () => {}, showToast() {}, onOpenEvolution() {},
+    }));
+    assert.match(inboxLoading, /正在加载待办…/);
+    assert.doesNotMatch(inboxLoading, /全部待办已清空/);
+
+    const inboxEmpty = renderToStaticMarkup(React.createElement(MobileInboxTab, {
+      hosts: [host], activeHost: host, agents: [], pendingByHost: {}, handledApprovals: [],
+      hostDataLoading: false, L, onSelectTopic() {}, setTopicApprovals() {},
+      refreshAllHostsInbox: async () => {}, showToast() {}, onOpenEvolution() {},
+    }));
+    assert.match(inboxEmpty, /全部待办已清空/);
+  });
 });

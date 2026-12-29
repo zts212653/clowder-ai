@@ -5,6 +5,7 @@ import {
   type CLIUpdateStatus,
   type CLIWorkingTopicRef,
 } from "./api.ts";
+import { relayClient } from "./relayClient.ts";
 
 export interface CLIUpdateViewState {
   snapshot: CLIUpdateSnapshot;
@@ -116,6 +117,7 @@ let monitorRefs = 0;
 let stopMonitorFn: (() => void) | null = null;
 let lastFetchAtMs = 0;
 let latestRevision = 0;
+let monitorHostId = "";
 
 function emit(): void {
   for (const fn of [...listeners]) fn();
@@ -301,6 +303,7 @@ export async function dismissCLIUpdateNotice(): Promise<void> {
 export function resetCLIUpdateForTest(): void {
   lastFetchAtMs = 0;
   latestRevision = 0;
+  monitorHostId = "";
   pendingDismissed = {};
   state = {
     snapshot: DEFAULT_SNAPSHOT,
@@ -322,6 +325,22 @@ export function startCLIUpdateMonitor(): () => void {
         stopMonitorFn = null;
       }
     };
+  }
+
+  const nextHostId = relayClient.getActiveHostId();
+  if (monitorHostId !== nextHostId) {
+    monitorHostId = nextHostId;
+    lastFetchAtMs = 0;
+    latestRevision = 0;
+    pendingDismissed = {};
+    state = {
+      snapshot: DEFAULT_SNAPSHOT,
+      loaded: false,
+      dismissed: false,
+      noticeableCLIs: [],
+      actionError: "",
+    };
+    emit();
   }
 
   void fetchCLIUpdatesOnce();

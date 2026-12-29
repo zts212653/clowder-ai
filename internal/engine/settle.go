@@ -86,31 +86,77 @@ func (e *Engine) reportDeliveryFailure(topicID, what string, err error, excludeA
 	}
 }
 
-func (e *Engine) dispatchHandoffReturn(topicID, returnTo, senderName, returnGoal string, reply store.Message, hop int) error {
-	paused, qErr := e.store.IsTopicQueuePaused(context.Background(), topicID)
+// deliverOrQueueTargets routes each target to the persistent queue when the topic
+// queue is paused or the target is busy, and dispatches remaining idle targets directly.
+// Busy targets are persisted first so partial failures never duplicate already-dispatched work.
+func (e *Engine) deliverOrQueueTargets(
+	ctx context.Context,
+	topicID string,
+	targetIDs []string,
+	entry store.QueueEntry,
+	req dispatchRequest,
+	enqueueErrLabel string,
+	dispatchErrLabel string,
+) error {
+	paused, qErr := e.store.IsTopicQueuePaused(ctx, topicID)
 	if qErr != nil {
 		return fmt.Errorf("read topic queue state: %w", qErr)
 	}
-	if e.isAgentActive(topicID, returnTo) || paused {
-		if _, err := e.enqueuePersistentEntry(context.Background(), store.QueueEntry{
-			TopicID:         topicID,
-			SourceType:      store.QueueSourceHandoff,
-			SourceMessageID: reply.ID,
-			SenderName:      senderName,
-			Content:         returnGoal,
-			PendingTargets:  []string{returnTo},
-			Mode:            string(ModeExecute),
-			HandoffGoal:     returnGoal,
-			HopDepth:        hop,
-		}); err != nil {
-			return fmt.Errorf("enqueue handoff return to %s: %w", returnTo, err)
+	var idleIDs, busyIDs []string
+	for _, id := range targetIDs {
+		if paused || e.isAgentActive(topicID, id) {
+			busyIDs = append(busyIDs, id)
+		} else {
+			idleIDs = append(idleIDs, id)
 		}
-		return nil
 	}
-	if err := e.dispatchTargets(topicID, []string{returnTo}, ModeExecute, reply, false, returnGoal, "", hop, ""); err != nil {
-		return fmt.Errorf("dispatch handoff return to %s: %w", returnTo, err)
+	var enqErr error
+	if len(busyIDs) > 0 {
+		entry.TopicID = topicID
+		entry.PendingTargets = busyIDs
+		if entry.SourceMessageID == "" {
+			entry.SourceMessageID = req.trigger.ID
+		}
+		if entry.Mode == "" {
+			entry.Mode = string(req.mode)
+		}
+		if entry.HandoffGoal == "" {
+			entry.HandoffGoal = req.handoffGoal
+		}
+		if entry.RoutingNote == "" {
+			entry.RoutingNote = req.routingNote
+		}
+		if entry.HopDepth == 0 {
+			entry.HopDepth = req.hopDepth
+		}
+		if _, err := e.enqueuePersistentEntry(ctx, entry); err != nil {
+			enqErr = fmt.Errorf("%s: %w", enqueueErrLabel, err)
+		}
 	}
-	return nil
+	if len(idleIDs) > 0 {
+		req.topicID = topicID
+		req.targets = idleIDs
+		if err := e.dispatch(req); err != nil && enqErr == nil {
+			if dispatchErrLabel != "" {
+				enqErr = fmt.Errorf("%s: %w", dispatchErrLabel, err)
+			} else {
+				enqErr = err
+			}
+		}
+	}
+	return enqErr
+}
+
+func (e *Engine) dispatchHandoffReturn(topicID, returnTo, senderName, returnGoal string, reply store.Message, hop int) error {
+	return e.deliverOrQueueTargets(
+		context.Background(),
+		topicID,
+		[]string{returnTo},
+		store.QueueEntry{SourceType: store.QueueSourceHandoff, SenderName: senderName, Content: returnGoal},
+		dispatchRequest{mode: ModeExecute, trigger: reply, handoffGoal: returnGoal, hopDepth: hop},
+		fmt.Sprintf("enqueue handoff return to %s", returnTo),
+		fmt.Sprintf("dispatch handoff return to %s", returnTo),
+	)
 }
 
 func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Agent, reply store.Message, agents []store.Agent, returnToAgentID string, suppressReturn bool) {
@@ -119,7 +165,7 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 		switch reply.Action.Action {
 		case "handoff":
 			if len(reply.Action.Targets) == 0 {
-				e.settleTopicWhenIdleWithReply(topicID, speaker.ID, "", &reply, true)
+				e.settleTopicWhenIdleWithReply(topicID, speaker.ID, "", &reply)
 				return
 			}
 			if e.isDraining() {
@@ -131,38 +177,32 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 			applog.Info("engine", "handoff", "topic", applog.ShortID(topicID), "from", speaker.ID, "to", reply.Action.Targets[0], "mode", "handoff", "hop", reply.HopDepth+1)
 			e.resetEndlessNoToolStreak(topicID)
 			handoffTarget := reply.Action.Targets[0]
-			paused, qErr := e.store.IsTopicQueuePaused(context.Background(), topicID)
-			if qErr != nil {
-				e.reportDeliveryFailure(topicID, fmt.Sprintf("交接 @%s 失败", handoffTarget), fmt.Errorf("read topic queue state: %w", qErr), speaker.ID)
-				return
+			summary := strings.TrimSpace(reply.Action.Goal)
+			if summary == "" {
+				summary = summarizeSteerPreview(reply.Content, nil)
 			}
-			if e.isAgentActive(topicID, handoffTarget) || paused {
-				summary := strings.TrimSpace(reply.Action.Goal)
-				if summary == "" {
-					summary = summarizeSteerPreview(reply.Content, nil)
-				}
-				if _, err := e.enqueuePersistentEntry(context.Background(), store.QueueEntry{
-					TopicID:         topicID,
-					SourceType:      store.QueueSourceHandoff,
-					SourceMessageID: reply.ID,
-					SenderName:      speaker.DisplayName,
-					Content:         summary,
-					PendingTargets:  []string{handoffTarget},
-					Mode:            string(ModeExecute),
-					HandoffGoal:     reply.Action.Goal,
-					HopDepth:        reply.HopDepth + 1,
-				}); err != nil {
-					e.reportDeliveryFailure(topicID, fmt.Sprintf("交接 @%s 失败", handoffTarget), fmt.Errorf("enqueue handoff to %s: %w", handoffTarget, err), speaker.ID)
-				}
-				return
-			}
-			if err := e.dispatchTargetsWithOptions(topicID, reply.Action.Targets[:1], ModeExecute, reply, false, reply.Action.Goal, reply.Action.Effort, "", reply.HopDepth+1, reply.Action.ThenNotify, nil); err != nil {
+			if err := e.deliverOrQueueTargets(
+				context.Background(),
+				topicID,
+				reply.Action.Targets[:1],
+				store.QueueEntry{SourceType: store.QueueSourceHandoff, SenderName: speaker.DisplayName, Content: summary},
+				dispatchRequest{
+					mode:           ModeExecute,
+					trigger:        reply,
+					handoffGoal:    reply.Action.Goal,
+					effortOverride: reply.Action.Effort,
+					hopDepth:       reply.HopDepth + 1,
+					thenNotify:     reply.Action.ThenNotify,
+				},
+				fmt.Sprintf("enqueue handoff to %s", handoffTarget),
+				"",
+			); err != nil {
 				e.reportDeliveryFailure(topicID, fmt.Sprintf("交接 @%s 失败", handoffTarget), err, speaker.ID)
 			}
 			return
 		case "parallel":
 			if len(reply.Action.Targets) == 0 {
-				e.settleTopicWhenIdleWithReply(topicID, speaker.ID, "", &reply, true)
+				e.settleTopicWhenIdleWithReply(topicID, speaker.ID, "", &reply)
 				return
 			}
 			if e.isDraining() {
@@ -177,7 +217,17 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 			}
 			applog.Info("engine", "handoff", "topic", applog.ShortID(topicID), "from", speaker.ID, "to", strings.Join(reply.Action.Targets, ","), "mode", "parallel", "then", then, "hop", reply.HopDepth+1)
 			e.resetEndlessNoToolStreak(topicID)
-			_ = e.dispatchTargetsWithDispatches(topicID, reply.Action.Targets, ModeIdeate, reply, false, reply.Action.Goal, reply.Action.Effort, "", reply.HopDepth+1, then, nil, reply.Action.Dispatches)
+			_ = e.dispatch(dispatchRequest{
+				topicID:        topicID,
+				targets:        reply.Action.Targets,
+				mode:           ModeIdeate,
+				trigger:        reply,
+				handoffGoal:    reply.Action.Goal,
+				effortOverride: reply.Action.Effort,
+				hopDepth:       reply.HopDepth + 1,
+				thenNotify:     then,
+				dispatches:     reply.Action.Dispatches,
+			})
 			return
 		}
 	}
@@ -191,7 +241,7 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 	if e.continueEndlessIfActive(topicID, speaker.ID, &reply) {
 		return
 	}
-	e.settleTopicWhenIdleWithReply(topicID, speaker.ID, "", &reply, true)
+	e.settleTopicWhenIdleWithReply(topicID, speaker.ID, "", &reply)
 }
 
 func (e *Engine) topicHasBusyLocked(topicID, excludeAgentID string) bool {
@@ -228,6 +278,12 @@ func (e *Engine) topicHasBusyLocked(topicID, excludeAgentID string) bool {
 // (preventing a parallel sibling race where both slots see each other busy before
 // returning to drainSlot). It only transitions if the topic is still in `working`.
 func (e *Engine) settleWorkingTopicIfIdle(topicID string) {
+	e.settleWorkingTopicIfIdleExcluding(topicID, "")
+}
+
+// settleWorkingTopicIfIdleExcluding settles a `working` topic once no slot other than
+// excludeAgentID remains busy (also used when a concurrent quiet DM outlives a public turn).
+func (e *Engine) settleWorkingTopicIfIdleExcluding(topicID, excludeAgentID string) {
 	ctx := context.Background()
 	tp, err := e.store.GetTopic(ctx, topicID)
 	if err != nil || tp.Archived || tp.Status != store.TopicWorking {
@@ -235,12 +291,12 @@ func (e *Engine) settleWorkingTopicIfIdle(topicID string) {
 	}
 	e.mu.Lock()
 	_, timerPending := e.endless.timers[topicID]
-	stillBusy := e.topicHasBusyLocked(topicID, "") || timerPending
+	stillBusy := e.topicHasBusyLocked(topicID, excludeAgentID) || timerPending
 	e.mu.Unlock()
 	if stillBusy {
 		return
 	}
-	if e.continueEndlessIfActive(topicID, "", nil) {
+	if e.continueEndlessIfActive(topicID, excludeAgentID, nil) {
 		return
 	}
 	if tp.NeedsReplyNote != "" {
@@ -250,7 +306,7 @@ func (e *Engine) settleWorkingTopicIfIdle(topicID string) {
 	} else {
 		if updated, err := e.store.UpdateTopicStatus(ctx, topicID, store.TopicIdle, "", ""); err == nil {
 			e.publishTopicUpdated(updated)
-			e.maybeNotifySpawnReturnOnIdle(ctx, updated, "", nil)
+			e.maybeNotifySpawnReturnOnIdle(ctx, updated, excludeAgentID, nil)
 		}
 	}
 }
@@ -260,14 +316,10 @@ func (e *Engine) settleWorkingTopicIfIdle(topicID string) {
 // it lands on `needs_reply` so parallel siblings never overwrite a peer's `@human` ping.
 // Otherwise it lands quietly on `idle` while preserving any `error` state.
 func (e *Engine) settleTopicWhenIdle(topicID, finishingAgentID, fallbackNote string) {
-	e.settleTopicWhenIdleWithReply(topicID, finishingAgentID, fallbackNote, nil, true)
+	e.settleTopicWhenIdleWithReply(topicID, finishingAgentID, fallbackNote, nil)
 }
 
-func (e *Engine) settleDMTopicWhenIdle(topicID, finishingAgentID string) {
-	e.settleTopicWhenIdleWithReply(topicID, finishingAgentID, "", nil, false)
-}
-
-func (e *Engine) settleTopicWhenIdleWithReply(topicID, finishingAgentID, fallbackNote string, replyHint *store.Message, allowSpawnReturn bool) {
+func (e *Engine) settleTopicWhenIdleWithReply(topicID, finishingAgentID, fallbackNote string, replyHint *store.Message) {
 	e.mu.Lock()
 	otherBusy := e.topicHasBusyLocked(topicID, finishingAgentID)
 	e.mu.Unlock()
@@ -289,9 +341,7 @@ func (e *Engine) settleTopicWhenIdleWithReply(topicID, finishingAgentID, fallbac
 	} else if tp.Status != store.TopicError {
 		if updated, err := e.store.UpdateTopicStatus(ctx, topicID, store.TopicIdle, fallbackNote, ""); err == nil {
 			e.publishTopicUpdated(updated)
-			if allowSpawnReturn {
-				e.maybeNotifySpawnReturnOnIdle(ctx, updated, finishingAgentID, replyHint)
-			}
+			e.maybeNotifySpawnReturnOnIdle(ctx, updated, finishingAgentID, replyHint)
 		}
 	}
 }

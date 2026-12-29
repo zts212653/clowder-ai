@@ -21,6 +21,7 @@ import type {
   DetectedHarness,
   DispatchQueueResult,
   DispatchTargetAction,
+  ElevateSessionResponse,
   EventMode,
   EvolutionDetailResponse,
   EvolutionUndoResult,
@@ -31,14 +32,13 @@ import type {
   LocalePref,
   LoginFlowSnapshot,
   Message,
+  MessageQuote,
   Project,
   QueueEntry,
   RoutingDecision,
   SearchResult,
   SpawnSubtopicRequest,
   SpawnSubtopicResult,
-  SuggestOptions,
-  SuggestTask,
   Topic,
   TopicAutoPinConfig,
   TopicAutoArchiveStatus,
@@ -54,6 +54,34 @@ import type {
 } from "./topicsTypes.ts";
 
 export * from "./topicsTypes.ts";
+
+export type SuggestOptions = {
+  agentId: string;
+  scope: "all" | "ungrouped";
+  mode: "existing_only" | "prefer_existing";
+  granularity: "auto" | "compact" | "detailed";
+  resume?: boolean;
+};
+
+export type SuggestTask = {
+  runId: string;
+  projectId: string;
+  agentId: string;
+  status: "running" | "partial_error" | "error" | "done" | "idle" | "canceled";
+  stage: string;
+  totalTopics: number;
+  processedTopics: number;
+  totalBatches: number;
+  completedBatches: number;
+  elapsedMs: number;
+  estimatedRemainingMs: number | null;
+  errorCode?: string;
+  errorDetail?: string;
+  errorMessage?: string;
+  otherGroup: string;
+  options: SuggestOptions;
+  assignments: { topicId: string; groupName: string; expectedGroupName: string }[];
+};
 
 const suggestPath = (id: string) =>
   "/api/v1/projects/" + encodeURIComponent(id) + "/topic-groups/suggest/";
@@ -128,20 +156,20 @@ export const topicsApi = {
         body: JSON.stringify(adapters && adapters.length > 0 ? { adapters } : {}),
       },
     ),
-  updateAgent: (id: string, a: Partial<Agent> & { resetDefaultName?: boolean }) =>
-    req<Agent>(`/api/v1/agents/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(a) }),
-  updateAgentProfile: (id: string, patch: AgentProfilePatch) =>
+  updateAgent: (id: string, a: Partial<Agent> & { resetDefaultName?: boolean }, hostId?: string) =>
+    req<Agent>(`/api/v1/agents/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(a) }, hostId),
+  updateAgentProfile: (id: string, patch: AgentProfilePatch, hostId?: string) =>
     req<Agent>(`/api/v1/agents/${encodeURIComponent(id)}/profile`, {
       method: "PATCH",
       body: JSON.stringify(patch),
-    }),
+    }, hostId),
   getAgentProfileHistory: (id: string) =>
     req<AgentProfileHistoryView>(`/api/v1/agents/${encodeURIComponent(id)}/profile/history`),
-  restoreAgentProfile: (id: string, body: AgentProfileRestoreInput) =>
+  restoreAgentProfile: (id: string, body: AgentProfileRestoreInput, hostId?: string) =>
     req<Agent>(`/api/v1/agents/${encodeURIComponent(id)}/profile/restore`, {
       method: "POST",
       body: JSON.stringify(body),
-    }),
+    }, hostId),
   reorderAgents: (ids: string[]) =>
     req<{ agents: Agent[] }>("/api/v1/agents/order", {
       method: "PUT",
@@ -164,7 +192,7 @@ export const topicsApi = {
     req<GroupResult | Project>("/api/v1/projects/"+encodeURIComponent(id)+"/topic-groups"+(method==="apply"?"/apply":""), {
       method: method==="apply"?"POST":method, body: JSON.stringify(body)
     }),
-  listProjects: () => req<{ projects: Project[] }>("/api/v1/projects").then((r) => r.projects),
+  listProjects: () => req<{ projects: Project[]; unassignedTopicGroups?: string[] }>("/api/v1/projects"),
   createProject: (p: { name?: string; path: string }) =>
     req<Project>("/api/v1/projects", { method: "POST", body: JSON.stringify(p) }),
   deleteProject: (id: string) =>
@@ -306,10 +334,18 @@ export const topicsApi = {
   postMessage: (
     topicId: string,
     content: string,
-    opts?: string | { senderName?: string; attachmentIds?: string[]; delivery?: DeliveryMode },
+    opts?:
+      | string
+      | {
+          senderName?: string;
+          attachmentIds?: string[];
+          quote?: MessageQuote;
+          delivery?: DeliveryMode;
+        },
   ) => {
     const senderName = typeof opts === "string" ? opts : opts?.senderName ?? "";
     const attachmentIds = typeof opts === "string" ? undefined : opts?.attachmentIds;
+    const quote = typeof opts === "string" ? undefined : opts?.quote;
     const delivery = typeof opts === "string" ? undefined : opts?.delivery;
     return req<{
       message: Message;
@@ -325,14 +361,16 @@ export const topicsApi = {
           content,
           senderName,
           ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}),
+          ...(quote ? { quote } : {}),
           ...(delivery ? { delivery } : {}),
         }),
       },
     );
   },
-  uploadAttachment: async (file: File, topicId?: string): Promise<Attachment> => {
-    const isRemote = relayClient.isRemoteMode();
-    if (isRemote && file.size > RELAY_MAX_RAW_UPLOAD_BYTES) {
+  uploadAttachment: async (file: File, topicId?: string, hostId?: string): Promise<Attachment> => {
+    const isRemote = hostId !== undefined ? hostId !== "" : relayClient.isRemoteMode();
+    const targetHostId = hostId !== undefined && hostId !== "" ? hostId : undefined;
+    if (isRemote && relayClient.isRelayOnlyMode(targetHostId) && file.size > RELAY_MAX_RAW_UPLOAD_BYTES) {
       throw new Error(formatRemoteUploadTooLargeMessage(file.name));
     }
     const form = new FormData();
@@ -342,7 +380,7 @@ export const topicsApi = {
       ? await relayClient.request("/api/v1/attachments", {
           method: "POST",
           body: form,
-        })
+        }, targetHostId)
       : await fetch("/api/v1/attachments", {
           method: "POST",
           body: form,
@@ -359,11 +397,9 @@ export const topicsApi = {
     }
     return (await res.json()) as Attachment;
   },
-  deleteAttachment: (attId: string, topicId?: string) => {
+  deleteAttachment: (attId: string, topicId?: string, hostId?: string) => {
     const qs = topicId ? `?topicId=${encodeURIComponent(topicId)}` : "";
-    return req<void>(`/api/v1/attachments/${encodeURIComponent(attId)}${qs}`, {
-      method: "DELETE",
-    });
+    return req<void>(`/api/v1/attachments/${encodeURIComponent(attId)}${qs}`, { method: "DELETE" }, hostId);
   },
   searchTopicFiles: (topicId: string, q: string, limit = 16) => {
     const qs = new URLSearchParams();
@@ -566,6 +602,18 @@ export const topicsApi = {
       method: "POST",
       body: JSON.stringify({ reason: reason ?? "" }),
     }),
+
+  getElevateSession: (topicId?: string) => {
+    const qs = topicId ? `?topicId=${encodeURIComponent(topicId)}` : "";
+    return req<ElevateSessionResponse>(`/api/v1/elevate/session${qs}`);
+  },
+
+  revokeElevateSession: (topicId?: string) => {
+    const qs = topicId ? `?topicId=${encodeURIComponent(topicId)}` : "";
+    return req<{ revoked: boolean; count: number }>(`/api/v1/elevate/session${qs}`, {
+      method: "DELETE",
+    });
+  },
 
   retryTopicAgent: (topicId: string, agentId: string) =>
     req<{ ok: boolean }>(`/api/v1/topics/${encodeURIComponent(topicId)}/retry`, {

@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
@@ -99,6 +98,7 @@ func (m *Manager) tick(ctx context.Context) {
 	m.mu.Lock()
 	cfg := m.cfg
 	loops := append([]OpenLoop{}, m.loops...)
+	pendingCaptures := countPendingCaptures(m.captures)
 	startedAt := m.startedAt
 	busy := m.organizing || now.Before(m.retryAfter)
 	hasBacklog := m.hasPendingBacklog
@@ -143,21 +143,26 @@ func (m *Manager) tick(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	if pendingCount == 0 && !dueLoop {
+	hasExternalCLI := false
+	if pendingCount == 0 && !dueLoop && pendingCaptures == 0 && (intervalDue || hasBacklog) && cfg.ScanExternalCLIEnabled() {
+		hasExternalCLI = m.hasNewExternalCLISessions(ctx, cfg, now)
+	}
+	if pendingCount == 0 && !dueLoop && pendingCaptures == 0 && !hasExternalCLI {
 		if hasBacklog {
 			m.mu.Lock()
 			m.hasPendingBacklog = false
 			m.mu.Unlock()
 		}
-		// Zero-cost skip when there is no newly finalized public message and no due open loop.
+		// Zero-cost skip when there is no new public message, no due open loop, and no pending external input.
 		return
 	}
 	if !intervalDue {
 		dueTriggered := dueLoop && cooldownOK
+		captureTriggered := pendingCaptures > 0 && cooldownOK
 		backlogTriggered := pendingCount >= backlogTriggerMsgs && cooldownOK
-		continueBacklog := hasBacklog && pendingCount > 0
+		continueBacklog := hasBacklog && (pendingCount > 0 || pendingCaptures > 0 || hasExternalCLI)
 		restartTriggered := restarted && cooldownOK && pendingCount > 0 && slices.ContainsFunc(loops, func(lp OpenLoop) bool { return lp.Status != "done" })
-		if !restartTriggered && !dueTriggered && !backlogTriggered && !continueBacklog {
+		if !restartTriggered && !dueTriggered && !captureTriggered && !backlogTriggered && !continueBacklog {
 			if !cooldownOK || pendingCount == 0 || !m.hasSettledLoopSourceTopic(ctx, loops, since, now) {
 				return
 			}
@@ -225,6 +230,7 @@ type organizeRunState struct {
 	cfg       Config
 	mems      []Memory
 	loops     []OpenLoop
+	captures  []Capture
 }
 
 // OrganizeNow runs one delta-triggered (with full-history searchable) organize pass via the Main Cat.
@@ -253,9 +259,14 @@ func (m *Manager) OrganizeNow(ctx context.Context, manual bool) (res OrganizeRes
 	loc := m.resolvedLocale(ctx)
 	m.publishUpdated(ctx)
 
-	var scannedAt string
+	var (
+		scannedAt             string
+		digestedCaptureIDs    []string
+		extCLIScannedAt       string
+		organizerCLISessionID string
+	)
 	defer func() {
-		m.finishOrganizeRun(ctx, manual, loc, st.start, scannedAt, &res, &runErr)
+		m.finishOrganizeRun(ctx, manual, loc, st.start, scannedAt, digestedCaptureIDs, extCLIScannedAt, organizerCLISessionID, &res, &runErr)
 	}()
 
 	deltaMsgs, since, usedManualFallback, err := m.loadOrganizeDelta(ctx, st.cfg, manual)
@@ -263,32 +274,50 @@ func (m *Manager) OrganizeNow(ctx context.Context, manual bool) (res OrganizeRes
 		runErr = err
 		return OrganizeResult{}, err
 	}
-	if len(deltaMsgs) == 0 && !hasDuePendingLoop(st.loops, m.nowFn()) {
-		res = OrganizeResult{Skipped: true, SkipReason: i18n.Pick(loc, "暂无新对话或到期挂念", "No new conversations or due follow-ups")}
+	pendingCaptures, hasMoreCaptures := selectPendingCaptureBatch(st.captures, CaptureBatchLimit)
+	extSessions, latestExtAt, hasMoreExtCLI := m.collectExternalCLISessions(ctx, st.cfg, st.start, MaxExternalCLISessionsPerRun)
+	if len(deltaMsgs) == 0 && !hasDuePendingLoop(st.loops, m.nowFn()) && len(pendingCaptures) == 0 && len(extSessions) == 0 {
+		res = OrganizeResult{Skipped: true, SkipReason: i18n.Pick(loc, "暂无新对话、到期挂念或待消化线索", "No new conversations, due follow-ups, or pending inputs")}
 		return res, nil
 	}
 
 	loopTopicMsgs := m.collectLoopTopicMessages(ctx, st.loops)
-	scannedTopics, latestEffective := summarizeOrganizeInputs(deltaMsgs, loopTopicMsgs)
+	scannedTopics, latestDelta := summarizeOrganizeInputs(deltaMsgs, loopTopicMsgs)
 	res.Ran = true
 	res.ScannedTopics = scannedTopics
 	res.ScannedMsgs = len(deltaMsgs)
+	res.ScannedExternalCLI = len(extSessions)
 
-	if err := m.runOrganizerTurn(ctx, loc, st, mainAgent, deltaMsgs, loopTopicMsgs, since); err != nil {
+	cliSessionID, err := m.runOrganizerTurn(ctx, loc, st, mainAgent, deltaMsgs, loopTopicMsgs, pendingCaptures, extSessions, since)
+	organizerCLISessionID = cliSessionID
+	if err != nil {
 		runErr = err
 		return OrganizeResult{}, err
 	}
 
+	if len(pendingCaptures) > 0 {
+		digestedCaptureIDs = make([]string, len(pendingCaptures))
+		for i, c := range pendingCaptures {
+			digestedCaptureIDs[i] = c.ID
+		}
+	}
+	if !latestExtAt.IsZero() {
+		extCLIScannedAt = latestExtAt.UTC().Format(time.RFC3339Nano)
+	}
+	if hasMoreCaptures || hasMoreExtCLI {
+		res.HasMore = true
+	}
+
 	newWatermark := since
-	if !latestEffective.IsZero() && latestEffective.After(since) {
-		newWatermark = latestEffective
+	if len(deltaMsgs) > 0 && !latestDelta.IsZero() && latestDelta.After(since) {
+		newWatermark = latestDelta
 	}
 	if !usedManualFallback && !since.IsZero() && len(deltaMsgs) >= maxDeltaMsgs && !newWatermark.IsZero() {
 		if rem, rErr := m.store.CountCompletedPublicMessagesSince(ctx, newWatermark); rErr == nil && rem > 0 {
 			res.HasMore = true
 		}
 	}
-	if !newWatermark.IsZero() && newWatermark.After(since) {
+	if len(deltaMsgs) > 0 && !newWatermark.IsZero() && newWatermark.After(since) {
 		scannedAt = newWatermark.UTC().Format(time.RFC3339Nano)
 	}
 	return res, nil
@@ -317,10 +346,11 @@ func (m *Manager) beginOrganizeRun(manual bool) (organizeRunState, OrganizeResul
 		cfg:       m.cfg,
 		mems:      append([]Memory{}, m.memories...),
 		loops:     append([]OpenLoop{}, m.loops...),
+		captures:  append([]Capture{}, m.captures...),
 	}, OrganizeResult{}, true
 }
 
-func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.Locale, start time.Time, scannedAt string, res *OrganizeResult, runErr *error) {
+func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.Locale, start time.Time, scannedAt string, digestedCaptureIDs []string, extCLIScannedAt, organizerCLISessionID string, res *OrganizeResult, runErr *error) {
 	now := m.nowFn()
 	m.mu.Lock()
 	updated := sortedMapKeys(m.runUpdatedID)
@@ -336,6 +366,9 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 	m.runLoopsUpdated = nil
 	m.runLoopsClosed = nil
 	m.runSentSay = false
+	if organizerCLISessionID != "" {
+		m.cfg.IgnoredExternalCLISessionIDs = recordIgnoredExternalSessionID(m.cfg.IgnoredExternalCLISessionIDs, organizerCLISessionID)
+	}
 	interrupted := ctx.Err()
 	var logDetail string
 	switch {
@@ -356,26 +389,78 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 			*runErr = errors.New(friendlyMsg)
 		}
 	case !res.Skipped:
+		var (
+			nextCaptures  []Capture
+			digestedCount int
+		)
+		if len(digestedCaptureIDs) > 0 {
+			nextCaptures, digestedCount = m.prepareDigestedCapturesLocked(digestedCaptureIDs, now)
+			if digestedCount > 0 {
+				if err := atomicWriteJSON(m.capturesPath(), nextCaptures); err != nil {
+					persistErr := fmt.Errorf("保存见闻消化状态失败: %w", err)
+					friendlyMsg, detail := formatOrganizeFailure(loc, persistErr)
+					m.cfg.LastOrganizeError = friendlyMsg
+					m.cfg.LastOrganizeErrorDetail = detail
+					m.retryAfter = now.Add(earlyOrganizeCooldown)
+					logDetail = detail
+					if logDetail == "" {
+						logDetail = friendlyMsg
+					}
+					*runErr = persistErr
+					*res = OrganizeResult{}
+					_ = m.saveConfigLocked()
+					break
+				}
+			}
+		}
+		nextCfg := m.cfg
+		if scannedAt != "" {
+			nextCfg.LastScannedCreatedAt = scannedAt
+		}
+		if extCLIScannedAt != "" {
+			nextCfg.LastExternalCLIScannedAt = extCLIScannedAt
+		}
+		nextCfg.LastOrganizedAt = now.UTC().Format(time.RFC3339)
+		nextCfg.LastOrganizeError = ""
+		nextCfg.LastOrganizeErrorDetail = ""
+		nextCfg.RecentlyUpdatedIDs = updated
+		summary := formatOrganizeSummary(loc, res.ScannedTopics, digestedCount, res.ScannedExternalCLI, len(updated), len(updatedProfiles), loopsAdded, loopsUpdated, loopsClosed, sentSay)
+		nextCfg.LastOrganizeSummary = summary
+		if err := atomicWriteJSON(m.configPath(), nextCfg); err != nil {
+			persistErr := fmt.Errorf("保存主猫整理状态失败: %w", err)
+			friendlyMsg, detail := formatOrganizeFailure(loc, persistErr)
+			m.cfg.LastOrganizeError = friendlyMsg
+			m.cfg.LastOrganizeErrorDetail = detail
+			m.retryAfter = now.Add(earlyOrganizeCooldown)
+			logDetail = detail
+			if logDetail == "" {
+				logDetail = friendlyMsg
+			}
+			// Roll back captures disk state if config save failed while captures succeeded?
+			// Keeping captures pending in memory avoids silently dropping progress; attempt restore.
+			if digestedCount > 0 {
+				_ = atomicWriteJSON(m.capturesPath(), m.captures)
+			}
+			*runErr = persistErr
+			*res = OrganizeResult{}
+			break
+		}
+		if digestedCount > 0 {
+			m.captures = nextCaptures
+		}
+		m.cfg = nextCfg
 		m.retryAfter = time.Time{}
 		m.hasPendingBacklog = res.HasMore
-		if scannedAt != "" {
-			m.cfg.LastScannedCreatedAt = scannedAt
-		}
-		m.cfg.LastOrganizedAt = now.UTC().Format(time.RFC3339)
-		m.cfg.LastOrganizeError = ""
-		m.cfg.LastOrganizeErrorDetail = ""
-		m.cfg.RecentlyUpdatedIDs = updated
+		res.DigestedCaptures = digestedCount
 		res.UpdatedIDs = updated
 		res.UpdatedProfileIDs = updatedProfiles
 		res.LoopsAdded = loopsAdded
 		res.LoopsUpdated = loopsUpdated
 		res.LoopsClosed = loopsClosed
 		res.ProactiveSent = sentSay
-		summary := formatOrganizeSummary(loc, res.ScannedTopics, len(updated), len(updatedProfiles), loopsAdded, loopsUpdated, loopsClosed, sentSay)
-		m.cfg.LastOrganizeSummary = summary
 		res.Summary = summary
 	}
-	if interrupted == nil && !res.Skipped {
+	if interrupted == nil && (*runErr != nil || (res.Skipped && organizerCLISessionID != "")) {
 		_ = m.saveConfigLocked()
 	}
 	m.mu.Unlock()
@@ -533,17 +618,17 @@ func summarizeOrganizeInputs(deltaMsgs []store.RecentCrossTopicMessage, loopTopi
 	return len(topicSeen), latestEffective
 }
 
-func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st organizeRunState, agent store.Agent, deltaMsgs []store.RecentCrossTopicMessage, loopTopicMsgs map[string][]store.RecentCrossTopicMessage, since time.Time) error {
+func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st organizeRunState, agent store.Agent, deltaMsgs []store.RecentCrossTopicMessage, loopTopicMsgs map[string][]store.RecentCrossTopicMessage, pendingCaptures []Capture, extSessions []ExternalCLISessionSummary, since time.Time) (string, error) {
 	if agent.ID == "" {
 		var err error
 		agent, err = m.store.GetAgent(ctx, st.cfg.MainAgentID)
 		if err != nil {
-			return fmt.Errorf("未找到主猫 %q: %w", st.cfg.MainAgentID, err)
+			return "", fmt.Errorf("未找到主猫 %q: %w", st.cfg.MainAgentID, err)
 		}
 	}
 	runner, rErr := m.runners.Get(agent.Adapter)
 	if rErr != nil {
-		return fmt.Errorf("主猫适配器 %q 不可用: %w", agent.Adapter, rErr)
+		return "", fmt.Errorf("主猫适配器 %q 不可用: %w", agent.Adapter, rErr)
 	}
 
 	allAgents, _ := m.store.ListResolvedAgents(ctx)
@@ -551,7 +636,7 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 	// Redact source titles that belong to friend/group topics before building prompts
 	// (pending lists, closed-loop context and per-loop sections all render stored titles).
 	promptLoops := m.promptSafeLoops(ctx, st.loops, st.cfg.LastOrganizedAt)
-	sysPrompt, userPrompt := buildOrganizerPrompts(m.nowFn(), loc, st.cfg, st.mems, promptLoops, allAgents, deltaMsgs, loopTopicMsgs, lessonsSnap)
+	sysPrompt, userPrompt := buildOrganizerPrompts(m.nowFn(), loc, st.cfg, st.mems, promptLoops, allAgents, deltaMsgs, loopTopicMsgs, pendingCaptures, extSessions, lessonsSnap)
 	m.mu.Lock()
 	socialHook := m.socialPromptFn
 	m.mu.Unlock()
@@ -566,13 +651,13 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 	defer cancel()
 
 	var cliEnv map[string]string
-	stripEnv := []string{engine.FriendThreadIDEnv, engine.FriendDeviceIDEnv}
+	stripEnv := []string{engine.FriendThreadIDEnv, engine.FriendDeviceIDEnv, engine.DeviceThreadIDEnv, engine.DeviceIDEnv}
 	var cleanup func()
 	if m.engine != nil {
 		cliEnv = m.engine.BuildCLISubprocessEnv(st.cfg.TopicID, agent.ID)
 		binding, err := m.engine.ResolveTurnAccountBinding(runCtx, agent)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if binding != nil {
 			if cliEnv == nil {
@@ -630,26 +715,28 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 		cwd = home
 	}
 	handle, err := runner.Run(runCtx, runtime.RunRequest{
-		AgentID:      agent.ID,
-		Model:        agent.Model,
-		SystemPrompt: sysPrompt,
-		Prompt:       userPrompt,
-		Cwd:          cwd,
-		Env:          cliEnv,
-		StripEnv:     stripEnv,
+		AgentID:         agent.ID,
+		Model:           agent.Model,
+		ReasoningEffort: organizerReasoningEffort(agent.ReasoningEffort),
+		SystemPrompt:    sysPrompt,
+		Prompt:          userPrompt,
+		Cwd:             cwd,
+		Env:             cliEnv,
+		StripEnv:        stripEnv,
 	})
 	if err != nil {
 		m.reportOrganizerAuthFailure(agent, err)
-		return err
+		return "", err
 	}
-	if err := organizerResult(runCtx, handle.Events()); err != nil {
+	cliSessionID, err := organizerResult(runCtx, handle.Events())
+	if err != nil {
 		m.reportOrganizerAuthFailure(agent, err)
-		return err
+		return cliSessionID, err
 	}
 	if m.engine != nil {
 		m.engine.ReportTurnSuccess(agent)
 	}
-	return nil
+	return cliSessionID, nil
 }
 
 func (m *Manager) reportOrganizerAuthFailure(agent store.Agent, err error) {
@@ -660,125 +747,4 @@ func (m *Manager) reportOrganizerAuthFailure(agent store.Agent, err error) {
 	if cls.Kind == engine.ErrorKindAuth {
 		m.engine.ReportAuthFailure(agent, cls.Summary)
 	}
-}
-
-func effectiveMessageTime(dm store.RecentCrossTopicMessage) time.Time {
-	if !dm.EffectiveAt.IsZero() {
-		return dm.EffectiveAt
-	}
-	if !dm.UpdatedAt.IsZero() {
-		return dm.UpdatedAt
-	}
-	return dm.CreatedAt
-}
-
-func pluralEn(n int, singular, plural string) string {
-	if n == 1 {
-		return singular
-	}
-	return plural
-}
-
-func formatOrganizeSummary(loc i18n.Locale, scannedTopics, updatedMemories, updatedProfiles, loopsAdded, loopsUpdated, loopsClosed int, proactiveSent bool) string {
-	if i18n.IsEnglish(loc) {
-		parts := []string{
-			fmt.Sprintf("Scanned %d %s", scannedTopics, pluralEn(scannedTopics, "topic", "topics")),
-			fmt.Sprintf("updated %d %s", updatedMemories, pluralEn(updatedMemories, "memory", "memories")),
-		}
-		if updatedProfiles > 0 {
-			parts = append(parts, fmt.Sprintf("updated %d %s", updatedProfiles, pluralEn(updatedProfiles, "profile", "profiles")))
-		}
-		if loopsClosed > 0 {
-			parts = append(parts, fmt.Sprintf("closed %d %s", loopsClosed, pluralEn(loopsClosed, "follow-up", "follow-ups")))
-		}
-		if loopsUpdated > 0 {
-			parts = append(parts, fmt.Sprintf("updated %d %s", loopsUpdated, pluralEn(loopsUpdated, "follow-up", "follow-ups")))
-		}
-		if loopsAdded > 0 {
-			parts = append(parts, fmt.Sprintf("added %d %s", loopsAdded, pluralEn(loopsAdded, "follow-up", "follow-ups")))
-		}
-		if proactiveSent {
-			parts = append(parts, "1 proactive check-in")
-		}
-		return strings.Join(parts, " · ")
-	}
-	parts := []string{
-		fmt.Sprintf("扫描 %d 个话题", scannedTopics),
-		fmt.Sprintf("更新 %d 条记忆", updatedMemories),
-	}
-	if updatedProfiles > 0 {
-		parts = append(parts, fmt.Sprintf("更新 %d 份画像", updatedProfiles))
-	}
-	if loopsClosed > 0 {
-		parts = append(parts, fmt.Sprintf("闭环 %d 条挂念", loopsClosed))
-	}
-	if loopsUpdated > 0 {
-		parts = append(parts, fmt.Sprintf("更新 %d 条挂念", loopsUpdated))
-	}
-	if loopsAdded > 0 {
-		parts = append(parts, fmt.Sprintf("新增 %d 条挂念", loopsAdded))
-	}
-	if proactiveSent {
-		parts = append(parts, "主动开口 1 次")
-	}
-	return strings.Join(parts, " · ")
-}
-
-func organizerSnippet(s string) string {
-	s = strings.TrimSpace(strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(s))
-	n := utf8.RuneCountInString(s)
-	if n <= maxMsgSnippetRunes {
-		return s
-	}
-	const head = maxMsgSnippetRunes / 3
-	var pos, end int
-	for i := range s {
-		if pos == head {
-			end = i
-		}
-		if pos == n-(maxMsgSnippetRunes-head-1) {
-			return strings.TrimSpace(s[:end]) + "…" + strings.TrimSpace(s[i:])
-		}
-		pos++
-	}
-	return s
-}
-
-func organizerContext(loc i18n.Locale, version string, startedAt time.Time, last string, loops []OpenLoop) string {
-	var b strings.Builder
-	label := func(zh, en string) string {
-		if i18n.IsEnglish(loc) {
-			return en
-		}
-		return zh
-	}
-	if version != "" {
-		fmt.Fprintln(&b, label("本机版本", "Local version"), version)
-	}
-	if !startedAt.IsZero() {
-		fmt.Fprintln(&b, label("服务启动时间（不代表已部署或验证）", "Service started (does not prove deployment or verification)"), startedAt.Format(time.RFC3339))
-	}
-	if closed := recentClosedLoops(loops, last); len(closed) > 0 {
-		fmt.Fprintln(&b, label("近期已关闭，除非明确提出新要求，否则不要重建", "Recently closed. Do not recreate without an explicit new request."))
-		for _, lp := range closed {
-			fmt.Fprintf(&b, "- %s [%s %s] %s\n", lp.ID, lp.SourceTopicID, lp.SourceTopicTitle, lp.Title)
-		}
-	}
-	return b.String()
-}
-
-func organizerResult(ctx context.Context, events <-chan runtime.Event) error {
-	var runErr error
-	for ev := range events {
-		if ev.Kind == runtime.EventError && ev.Err != "" {
-			runErr = errors.New(ev.Err)
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		if runErr != nil {
-			return fmt.Errorf("%s: %w", runErr.Error(), err)
-		}
-		return err
-	}
-	return runErr
 }

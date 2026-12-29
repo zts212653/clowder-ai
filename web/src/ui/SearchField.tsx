@@ -124,6 +124,7 @@ export function SearchField({
           title={clearLabel}
           aria-label={clearLabel}
           disabled={disabled}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             onChange("");
             onClear?.();

@@ -1,3 +1,4 @@
+import { isHiddenSubtopic } from "./topicFilter.ts";
 import type { Topic, Work } from "./api";
 import {
   getBrandIconSrc,
@@ -76,6 +77,8 @@ export interface FocusContext {
 export interface DetectTopicOptions {
   /** True when this client recently invoked cancel/stop on this topic. */
   suppressedStop?: boolean;
+  /** True when completion (`done`) alerts are silenced (e.g. a silent recurring schedule). */
+  suppressedDone?: boolean;
   /** Previously emitted ping note for this topic, to prevent duplicate ping when settling from working -> needs_reply. */
   lastPingNote?: string;
 }
@@ -261,7 +264,7 @@ export function detectTopicAlert(
   next: Topic,
   opts: DetectTopicOptions = {},
 ): DetectedAlert | null {
-  if (next.archived) return null;
+  if (next.archived || isHiddenSubtopic(next)) return null;
 
   const topicTitle = getTopicDisplayTitle(next.title);
   const prevNote = (prev?.needsReplyNote || "").trim();
@@ -311,7 +314,7 @@ export function detectTopicAlert(
 
   // 3. Background round completed (working -> idle).
   if (prev && prev.status === "working" && next.status === "idle") {
-    if (opts.suppressedStop) return null;
+    if (opts.suppressedStop || opts.suppressedDone) return null;
     if (nextStatusNote === "已暂停自动接力" || nextStatusNote === "Auto-handoff paused") return null;
     if (nextNote !== "") return null;
     return {
@@ -421,21 +424,35 @@ function getAudioContext(): AudioContext | null {
   return sharedAudioCtx;
 }
 
+/** Chimes end within 0.5s; the rest leaves room for Bluetooth output latency. */
+const AUDIO_IDLE_RELEASE_MS = 1500;
+let audioReleaseTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Resumes the shared context, runs `play`, then suspends it once idle. A running context keeps the
+ * output device open even in silence, which holds Bluetooth headsets active and blocks idle sleep.
+ */
+async function withAudioOutput(play?: (ctx: AudioContext) => void): Promise<boolean> {
+  const ctx = getAudioContext();
+  if (!ctx) return false;
+  clearTimeout(audioReleaseTimer);
+  // Resume even when state reads "running": an idle suspend() may still be in flight.
+  await ctx.resume();
+  play?.(ctx);
+  clearTimeout(audioReleaseTimer);
+  audioReleaseTimer = setTimeout(() => void ctx.suspend().catch(() => {}), AUDIO_IDLE_RELEASE_MS);
+  return ctx.state === "running";
+}
+
 /** Silently unlocks Web Audio on the first user gesture so background alerts can play cleanly. */
 export function installAudioUnlocker(): () => void {
   if (typeof window === "undefined") return () => {};
   let unlocked = false;
   const unlock = () => {
     if (unlocked) return;
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    if (ctx.state === "suspended") {
-      void ctx.resume().then(() => {
-        unlocked = ctx.state === "running";
-      }).catch(() => {});
-    } else if (ctx.state === "running") {
-      unlocked = true;
-    }
+    void withAudioOutput().then((running) => {
+      unlocked = running;
+    }).catch(() => {});
   };
   window.addEventListener("pointerdown", unlock, { passive: true });
   window.addEventListener("keydown", unlock, { passive: true });
@@ -469,10 +486,7 @@ function scheduleTone(
 }
 
 export function playAlertSound(kind: NotificationKind, volume: SoundVolume = "medium"): void {
-  const ctx = getAudioContext();
-  if (!ctx) return;
-
-  const fire = () => {
+  void withAudioOutput((ctx) => {
     const t = ctx.currentTime + 0.01;
     const base = VOLUME_GAINS[volume] ?? VOLUME_GAINS.medium;
 
@@ -500,13 +514,7 @@ export function playAlertSound(kind: NotificationKind, volume: SoundVolume = "me
         scheduleTone(ctx, 1046.5, t + 0.085, 0.24, base * 0.72, "sine");
         break;
     }
-  };
-
-  if (ctx.state === "suspended") {
-    void ctx.resume().then(fire).catch(() => {});
-  } else {
-    fire();
-  }
+  }).catch(() => {});
 }
 
 /**
@@ -660,7 +668,7 @@ export function summarizeBrowserAttention(topics: Topic[]): {
   let urgentCount = 0;
   let hasError = false;
   for (const t of topics) {
-    if (t.archived) continue;
+    if (t.archived || isHiddenSubtopic(t)) continue;
     if (t.status === "needs_reply" || t.status === "error") {
       urgentCount++;
       if (t.status === "error") hasError = true;

@@ -226,6 +226,9 @@ func (p targetProbe) detectAgentCLITargets() []*Target {
 	piDir := p.envDir("PI_CODING_AGENT_DIR", filepath.Join(p.homeDir, ".pi", "agent"))
 	kimiDir := p.resolveKimiDir()
 	grokDir := p.envDir("GROK_HOME", filepath.Join(p.homeDir, ".grok"))
+	copilotDir := p.envDir("COPILOT_HOME", filepath.Join(p.homeDir, ".copilot"))
+	qwenDir := p.envDir("QWEN_HOME", filepath.Join(p.homeDir, ".qwen"))
+	traeDir := p.envDir("TRAE_HOME", p.envDir("TRAEX_HOME", filepath.Join(p.homeDir, ".trae")))
 
 	return []*Target{
 		{
@@ -278,6 +281,33 @@ func (p targetProbe) detectAgentCLITargets() []*Target {
 			MCPFormat:        fmtGrok,
 			SkillsDir:        filepath.Join(grokDir, "skills"),
 		},
+		{
+			ID:               "copilot",
+			Name:             "GitHub Copilot",
+			Installed:        p.installed(p.hasRuntimeAdapter("copilot"), p.hasDir(copilotDir)),
+			InstructionsPath: filepath.Join(copilotDir, "copilot-instructions.md"),
+			MCPPath:          filepath.Join(copilotDir, "mcp-config.json"),
+			MCPFormat:        fmtCopilot,
+			SkillsDir:        filepath.Join(copilotDir, "skills"),
+		},
+		{
+			ID:               "qwen",
+			Name:             "Qwen Code",
+			Installed:        p.installed(p.hasRuntimeAdapter("qwen"), p.hasDir(qwenDir)),
+			InstructionsPath: filepath.Join(qwenDir, "QWEN.md"),
+			MCPPath:          filepath.Join(qwenDir, "settings.json"),
+			MCPFormat:        fmtQwen,
+			SkillsDir:        filepath.Join(qwenDir, "skills"),
+		},
+		{
+			ID:               "trae",
+			Name:             "TRAE CLI",
+			Installed:        p.installed(p.hasRuntimeAdapter("trae"), p.hasDir(traeDir)),
+			InstructionsPath: filepath.Join(traeDir, "AGENTS.md"),
+			MCPPath:          filepath.Join(traeDir, "traecli.toml"),
+			MCPFormat:        fmtCodex,
+			SkillsDir:        filepath.Join(traeDir, "skills"),
+		},
 	}
 }
 
@@ -298,8 +328,9 @@ func (p targetProbe) detectIDETargets() []*Target {
 	zcodeDir := filepath.Join(p.homeDir, ".zcode")
 	codebuddyDir := p.envDir("CODEBUDDY_CONFIG_DIR", filepath.Join(p.homeDir, ".codebuddy"))
 	workbuddyDir := p.envDir("WORKBUDDY_CONFIG_DIR", filepath.Join(p.homeDir, ".workbuddy"))
-	cursorDir := filepath.Join(p.homeDir, ".cursor")
+	cursorDir := p.envDir("CURSOR_CONFIG_DIR", filepath.Join(p.homeDir, ".cursor"))
 	opencodeDir := filepath.Join(p.homeDir, ".config", "opencode")
+	codeartsDir := p.envDir("KERNEL_CONFIG_DIR", filepath.Join(p.homeDir, ".codeartsdoer"))
 
 	return []*Target{
 		{
@@ -321,7 +352,7 @@ func (p targetProbe) detectIDETargets() []*Target {
 			ID:   "codebuddy",
 			Name: "CodeBuddy",
 			Installed: p.installed(
-				p.hasBin("codebuddy") || p.hasDesktopApp(
+				p.hasRuntimeAdapter("codebuddy") || p.hasDesktopApp(
 					[]string{"CodeBuddy.app", "CodeBuddy IDE.app"},
 					[]string{
 						"Programs/CodeBuddy/CodeBuddy.exe",
@@ -356,7 +387,7 @@ func (p targetProbe) detectIDETargets() []*Target {
 			ID:   "cursor",
 			Name: "Cursor",
 			Installed: p.installed(
-				p.hasBin("cursor") || p.hasDesktopApp(
+				p.hasRuntimeAdapter("cursor") || p.hasBin("cursor") || p.hasDesktopApp(
 					[]string{"Cursor.app"},
 					[]string{"Programs/cursor/Cursor.exe", "cursor/Cursor.exe"},
 				),
@@ -376,6 +407,15 @@ func (p targetProbe) detectIDETargets() []*Target {
 			MCPPath:          filepath.Join(opencodeDir, "opencode.json"),
 			MCPFormat:        fmtOpenCode,
 			SkillsDir:        filepath.Join(opencodeDir, "skills"),
+		},
+		{
+			ID:               "codearts",
+			Name:             "CodeArts",
+			Installed:        p.installed(p.hasRuntimeAdapter("codearts"), p.hasDir(codeartsDir)),
+			InstructionsPath: filepath.Join(codeartsDir, "AGENTS.md"),
+			MCPPath:          filepath.Join(codeartsDir, "codearts_cli.json"),
+			MCPFormat:        fmtOpenCode,
+			SkillsDir:        filepath.Join(codeartsDir, "skills"),
 		},
 	}
 }
@@ -413,6 +453,7 @@ func (p targetProbe) detectOnePluginTarget(sp PluginTargetSpec) *Target {
 		mcpRaw = sp.MCPPathWhenEnv
 	}
 	instrPath := resolvePluginTargetPath(p.homeDir, dir, sp.InstructionsPath, p.usePATH)
+	overridePath := resolvePluginTargetPath(p.homeDir, dir, sp.OverridePath, p.usePATH)
 	mcpPath := resolvePluginTargetPath(p.homeDir, dir, mcpRaw, p.usePATH)
 	skillsDir := resolvePluginTargetPath(p.homeDir, dir, sp.SkillsDir, p.usePATH)
 	liveInstalled := false
@@ -429,11 +470,21 @@ func (p targetProbe) detectOnePluginTarget(sp PluginTargetSpec) *Target {
 	installed := p.installed(liveInstalled, (dir != "" && p.hasDir(dir)) || (mcpPath != "" && p.hasFile(mcpPath)))
 	fmtKind := mcpFormat(strings.TrimSpace(sp.MCPFormat))
 	if fmtKind == "" && mcpPath != "" {
-		fmtKind = fmtClaude
+		if sp.SyncMCPHook != nil || sp.ReadMCPHook != nil {
+			fmtKind = fmtCustom
+		} else {
+			fmtKind = fmtClaude
+		}
 	}
 	name := strings.TrimSpace(sp.Name)
 	if name == "" {
 		name = sp.ID
+	}
+	var sameAs []string
+	for _, s := range sp.SameAs {
+		if id := strings.ToLower(strings.TrimSpace(s)); id != "" && id != sp.ID {
+			sameAs = append(sameAs, id)
+		}
 	}
 	return &Target{
 		ID:               sp.ID,
@@ -441,8 +492,15 @@ func (p targetProbe) detectOnePluginTarget(sp PluginTargetSpec) *Target {
 		IconURL:          sp.IconURL,
 		Installed:        installed,
 		InstructionsPath: instrPath,
+		OverridePath:     overridePath,
+		InstructionsJSON: strings.TrimSpace(sp.InstructionsJSON),
+		Frontmatter:      sp.Frontmatter,
 		MCPPath:          mcpPath,
 		MCPFormat:        fmtKind,
+		MCPKeyPath:       append([]string(nil), sp.MCPKeyPath...),
+		ReadMCPHook:      sp.ReadMCPHook,
+		SyncMCPHook:      sp.SyncMCPHook,
 		SkillsDir:        skillsDir,
+		SameAs:           sameAs,
 	}
 }

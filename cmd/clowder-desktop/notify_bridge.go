@@ -12,8 +12,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -22,7 +20,6 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/opener"
-	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
@@ -247,6 +244,9 @@ type desktopBridge struct {
 	downloadMu   sync.RWMutex
 	downloadCtrl desktopDownloadHandler
 
+	droppedMu     sync.Mutex
+	droppedTokens map[string]droppedFileGrant
+
 	mu             sync.Mutex
 	onUIReady      func()
 	clients        map[chan bridgeSSEEvent]struct{}
@@ -255,10 +255,11 @@ type desktopBridge struct {
 }
 
 type desktopDroppedPathItem struct {
-	Path  string `json:"path"`
-	Name  string `json:"name"`
-	IsDir bool   `json:"isDir"`
-	Size  int64  `json:"size,omitempty"`
+	Path      string `json:"path"`
+	Name      string `json:"name"`
+	IsDir     bool   `json:"isDir"`
+	Size      int64  `json:"size,omitempty"`
+	ReadToken string `json:"readToken,omitempty"`
 }
 
 type desktopFilesDroppedEvent struct {
@@ -367,6 +368,7 @@ func startDesktopBridge(backendURL string, notifier nativeNotifier, onFocus func
 	b.registerSystemRoutes(mux)
 	b.registerPluginAuthRoutes(mux)
 	b.registerDownloadRoutes(mux)
+	b.registerDroppedFileRoutes(mux)
 	mux.HandleFunc("/events", b.handleEvents)
 
 	b.server = &http.Server{
@@ -411,6 +413,21 @@ func (b *desktopBridge) WindowURL(backendURL string) string {
 	}
 	u.Fragment = desktopBridgeHashPrefix + base64.RawURLEncoding.EncodeToString(payload)
 	return u.String()
+}
+
+// ReloadWindowURL attaches a monotonic cache-busting query token alongside the
+// desktop bridge bootstrap fragment so reloading the thin shell always forces a
+// full document navigation (never a same-document hash scroll) and re-seeds the
+// bridge after an error page or cleared sessionStorage.
+func (b *desktopBridge) ReloadWindowURL(backendURL string, seq uint64) string {
+	u, err := url.Parse(backendURL)
+	if err != nil {
+		return b.WindowURL(backendURL)
+	}
+	q := u.Query()
+	q.Set("_desktop_reload", strconv.FormatUint(seq, 10))
+	u.RawQuery = q.Encode()
+	return b.WindowURL(u.String())
 }
 
 func (b *desktopBridge) SetAllowedOrigin(backendURL string) error {
@@ -504,52 +521,6 @@ func (b *desktopBridge) SetUIReadyHandler(fn func()) {
 
 func (b *desktopBridge) EmitWindowState(st desktopWindowState) {
 	b.emitSSE("window_state", st)
-}
-
-func (b *desktopBridge) EmitFilesDropped(ev desktopFilesDroppedEvent) {
-	if len(ev.Items) == 0 {
-		return
-	}
-	b.emitSSE("files_dropped", ev)
-}
-
-func buildDesktopFilesDroppedEvent(rawPaths []string, details *application.DropTargetDetails) desktopFilesDroppedEvent {
-	items := make([]desktopDroppedPathItem, 0, len(rawPaths))
-	seen := make(map[string]bool, len(rawPaths))
-	for _, raw := range rawPaths {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || strings.ContainsRune(trimmed, 0) {
-			continue
-		}
-		clean := filepath.Clean(trimmed)
-		if abs, err := filepath.Abs(clean); err == nil {
-			clean = abs
-		}
-		key := procutil.PathKey(clean)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		item := desktopDroppedPathItem{
-			Path: clean,
-			Name: filepath.Base(clean),
-		}
-		if info, err := os.Stat(clean); err == nil {
-			item.IsDir = info.IsDir()
-			if !info.IsDir() {
-				item.Size = info.Size()
-			}
-		}
-		items = append(items, item)
-	}
-	ev := desktopFilesDroppedEvent{Items: items}
-	if details != nil {
-		ev.TargetID = strings.TrimSpace(details.ElementID)
-		if details.Attributes != nil {
-			ev.Target = strings.TrimSpace(details.Attributes["data-file-drop-target"])
-		}
-	}
-	return ev
 }
 
 func (b *desktopBridge) emitSSE(name string, data any) {

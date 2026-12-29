@@ -24,6 +24,7 @@ import {
   SOCIAL_POST_KINDS,
   validateProfileInput,
 } from "../../lib/socialPlaza";
+import { useUserProfile } from "../../lib/uiStyle";
 import { formatRelativeWorkTime } from "../../lib/workFormat";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 import type { MemberPeekTarget } from "./SocialPlazaPane";
@@ -88,7 +89,7 @@ export function SocialMemberKnockModal({
       <div className="friends-modal" role="dialog" aria-modal="true" aria-label={target.displayName}>
         <div className="modal-head friends-modal-head">
           <div className="social-author-static">
-            <HumanAvatar name={target.displayName} size={32} fallbackInitial="?" />
+            <HumanAvatar name={target.displayName} avatar={target.avatar} size={32} fallbackInitial="?" />
             <div className="social-author-meta">
               <h3 className="modal-title">{target.displayName}</h3>
               {target.bio && <div className="social-author-time">{target.bio}</div>}
@@ -527,6 +528,7 @@ export function SocialProfileEditModal({
   onFlashNotice: (text: string, isError?: boolean) => void;
 }) {
   const { L, resolvedLocale } = useI18n();
+  const { userProfile } = useUserProfile();
   const base = socialState.config.published && socialState.remoteProfile
     ? socialState.remoteProfile
     : socialState.config.draft;
@@ -546,6 +548,7 @@ export function SocialProfileEditModal({
 
   const formInput: CommunityProfileInput = {
     displayName: displayName.trim(),
+    avatar: userProfile.avatar || base.avatar || "",
     bio: bio.trim(),
     nowText: nowText.trim(),
     lookingFor: lookingFor.trim(),

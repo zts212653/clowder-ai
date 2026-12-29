@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Folder, MessageSquare, Upload, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { shouldShowDraftCollabGuide } from "../lib/agentTemplates";
 import {
   isAgentReady,
@@ -13,7 +13,9 @@ import {
 } from "../lib/api";
 import { msUntilGreetingExpiry, resolveActiveDraftGreeting } from "../lib/companionGreeting";
 import { subscribeDesktopFilesDropped, supportsDesktopFileDrop } from "../lib/desktopBridge";
-import { NEW_TOPIC_DRAFT_KEY, useTopicDraft, type TopicDraft } from "../lib/draftStore";
+import { handleComposerFileDrop, uploadRemoteDroppedItems } from "../lib/composerDrag";
+import { relayClient } from "../lib/relayClient";
+import { newTopicDraftKey, useTopicDraft, type TopicDraft } from "../lib/draftStore";
 import { useI18n } from "../lib/i18n";
 import {
   resolveEffectiveNewTopicProjectId,
@@ -26,20 +28,16 @@ import {
 import { getStyleCopy, useUIStyle } from "../lib/uiStyle";
 import { formatRelativeWorkTime } from "../lib/workFormat";
 import { pickRecentWorks } from "../lib/works";
-import { Composer, extractDroppedFiles, type ComposerHandle } from "./Composer";
+import { Composer, type ComposerHandle } from "./Composer";
 import { DraftNoAgentsBanner } from "./DraftNoAgentsBanner";
 import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 import { FolderPickerPopover, shortenHomePath } from "../ui/FolderPickerPopover";
 import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
 import { LeadRoster } from "../ui/LeadRoster";
-const LegacyMigration = lazy(() =>
-  import("../ui/LegacyMigration").then((m) => ({ default: m.LegacyMigration })),
-);
 import { WorkCard } from "./WorkCard";
 import "./NewTopicDraft.css";
 
 interface NewTopicDraftProps {
-  onMigrationStarted: (topic: Topic) => void;
   projects: Project[];
   agents: Agent[];
   harnesses?: DetectedHarness[];
@@ -144,7 +142,7 @@ function DraftDirectoryPicker({
         title={
           selectedProject
             ? L(`主工作目录：${selectedProject.path}`, `Primary folder: ${selectedProject.path}`)
-            : L("纯对话（不关联本地目录）", "Chat only (no local folder)")
+            : L("自由话题（不关联目录）", "Free Topics (no folder)")
         }
         onClick={() => setPickerOpen((v) => !v)}
       >
@@ -158,7 +156,7 @@ function DraftDirectoryPicker({
             {selectedProject ? L("工作目录", "Folder") : L("模式", "Mode")}
           </span>
           <span className="draft-dir-name">
-            {selectedProject ? selectedProject.name : L("纯对话（不关联目录）", "Chat only (no folder)")}
+            {selectedProject ? selectedProject.name : L("自由话题（不关联目录）", "Free Topics (no folder)")}
           </span>
           {selectedProject && (
             <span className="draft-dir-path">{shortenHomePath(selectedProject.path)}</span>
@@ -199,10 +197,14 @@ function useDraftFileDrop(composerRef: RefObject<ComposerHandle | null>) {
       dragDepthRef.current = 0;
       setDragActive(false);
       setDropNotice("");
+      if (relayClient.isRemoteMode()) {
+        uploadRemoteDroppedItems(ev.items, composerRef.current, setDropNotice, L);
+        return;
+      }
       composerRef.current?.insertLocalPaths(ev.items);
       window.requestAnimationFrame(() => composerRef.current?.focus());
     });
-  }, [composerRef]);
+  }, [composerRef, L]);
 
   const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
 
@@ -228,17 +230,15 @@ function useDraftFileDrop(composerRef: RefObject<ComposerHandle | null>) {
       e.preventDefault();
       dragDepthRef.current = 0;
       setDragActive(false);
-      if (supportsDesktopFileDrop()) return;
-      const { files, skippedDirs } = extractDroppedFiles(e.dataTransfer);
-      if (skippedDirs > 0) {
-        setDropNotice(
-          L(
-            "浏览器无法读取拖入的文件夹路径，请复制文件夹后粘贴，或使用桌面端直接拖入",
-            "Browsers cannot read dropped folder paths. Copy and paste the folder, or drag it in the desktop app.",
-          ),
-        );
-      }
-      if (files.length > 0) composerRef.current?.addFiles(files);
+      handleComposerFileDrop({
+        dataTransfer: e.dataTransfer,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        target: "draft",
+        composer: composerRef.current,
+        setNotice: setDropNotice,
+        L,
+      });
     },
   };
 
@@ -310,7 +310,7 @@ function DraftBottomDock(d: DraftBottomDockProps) {
         <Composer
           ref={d.composerRef}
           variant="draft"
-          draftKey={NEW_TOPIC_DRAFT_KEY}
+          draftKey={newTopicDraftKey(relayClient.getActiveHostId())}
           autoFocus
           leadAgentId={d.leadAgentId}
           agents={d.agents}
@@ -352,15 +352,15 @@ function useNewTopicDraftSelection({
   const [agentEfforts, setAgentEfforts] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (!presetProject || presetProject.tick <= 0) return;
-    userPickedProjectRef.current = true;
-    setSelectedProjectId(presetProject.projectId);
+    userPickedProjectRef.current = Boolean(presetProject);
+    if (presetProject) setSelectedProjectId(presetProject.projectId);
   }, [presetProject]);
   useEffect(() => {
     if (!userPickedProjectRef.current) {
       setSelectedProjectId(resolveInitialNewTopicProjectId({ projects, topics }));
     }
-  }, [projects, topics]);
+  }, [projects, topics, presetProject]);
+
   useEffect(() => {
     if (!userPickedLeadRef.current) {
       setLeadAgentId(resolveInitialNewTopicLeadAgentId({ agents, topics }));
@@ -411,7 +411,7 @@ function DraftDropOverlay() {
       <div className="drop-overlay-card">
         <Upload size={22} />
         <span>
-          {supportsDesktopFileDrop()
+          {supportsDesktopFileDrop() && !relayClient.isRemoteMode()
             ? L("松手插入文件路径到输入框", "Drop to insert file paths")
             : L("松手添加图片或文件到首条消息", "Drop to attach images or files")}
         </span>
@@ -583,7 +583,6 @@ function DraftStageContent({
   works,
   recentWorks,
   agentMap,
-  onMigrationStarted,
   onOpenMemberSettings,
   onOpenMemberTemplates,
   onArrangeRoles,
@@ -606,7 +605,6 @@ function DraftStageContent({
   works: Work[];
   recentWorks: Work[];
   agentMap: Map<string, Agent>;
-  onMigrationStarted: (topic: Topic) => void;
   onOpenMemberSettings?: () => void;
   onOpenMemberTemplates?: () => void;
   onArrangeRoles: () => void;
@@ -626,15 +624,6 @@ function DraftStageContent({
           agentMap={agentMap}
           onClearGreeting={onClearGreeting}
         />
-        <Suspense fallback={null}>
-          <LegacyMigration
-            variant="banner"
-            agents={agents}
-            hideWhenNoReadyAgents
-            onStarted={onMigrationStarted}
-            onConfigure={onOpenMemberSettings}
-          />
-        </Suspense>
         {readyAgentsCount === 0 && (
           <DraftNoAgentsBanner
             agents={agents}
@@ -700,7 +689,7 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
   const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const recentWorks = useMemo(() => pickRecentWorks(works, 3), [works]);
   const [leadExplicitlyCleared, setLeadExplicitlyCleared] = useState(false);
-  const [draft] = useTopicDraft(NEW_TOPIC_DRAFT_KEY);
+  const [draft] = useTopicDraft(newTopicDraftKey(relayClient.getActiveHostId()));
   const hasDraft = draft.text.trim().length > 0 || draft.attachments.length > 0;
   const [starterDismissed, setStarterDismissed] = useState(false);
   const showStarterTemplates = !starterDismissed && !hasDraft && shouldShowDraftCollabGuide(agents);
@@ -736,7 +725,6 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
         works={works}
         recentWorks={recentWorks}
         agentMap={agentMap}
-        onMigrationStarted={props.onMigrationStarted}
         onOpenMemberSettings={props.onOpenMemberSettings}
         onOpenMemberTemplates={() => {
           if (props.onOpenMemberTemplates) {

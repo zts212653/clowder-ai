@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 )
 
 type parsedMCPServer struct {
@@ -16,7 +17,34 @@ type parsedMCPServer struct {
 	ParseIncomplete bool
 }
 
+func readTargetMCPServersParsed(t *Target, path string) []parsedMCPServer {
+	if t == nil {
+		return nil
+	}
+	if t.ReadMCPHook != nil {
+		if srvs, handled, err := t.ReadMCPHook(path); handled {
+			if err != nil {
+				return nil
+			}
+			out := make([]parsedMCPServer, 0, len(srvs))
+			for _, srv := range srvs {
+				if strings.TrimSpace(srv.Name) == "" {
+					continue
+				}
+				srv.Transport = normalizeTransport(srv)
+				out = append(out, parsedMCPServer{Server: srv})
+			}
+			return out
+		}
+	}
+	return readAgentMCPServersParsedWithKeyPath(path, t.MCPFormat, t.MCPKeyPath)
+}
+
 func readAgentMCPServersParsed(path string, format mcpFormat) []parsedMCPServer {
+	return readAgentMCPServersParsedWithKeyPath(path, format, nil)
+}
+
+func readAgentMCPServersParsedWithKeyPath(path string, format mcpFormat, keyPath []string) []parsedMCPServer {
 	raw, err := os.ReadFile(path)
 	if err != nil || len(raw) == 0 {
 		return nil
@@ -27,17 +55,17 @@ func readAgentMCPServersParsed(path string, format mcpFormat) []parsedMCPServer 
 	case fmtDsh:
 		return readDshMCPServersParsed(string(raw))
 	default:
-		return readJSONMCPServersParsed(raw, format)
+		return readJSONMCPServersParsed(raw, format, keyPath)
 	}
 }
 
-func readJSONMCPServersParsed(raw []byte, format mcpFormat) []parsedMCPServer {
+func readJSONMCPServersParsed(raw []byte, format mcpFormat, keyPathOverride []string) []parsedMCPServer {
 	var root map[string]any
-	if err := json.Unmarshal(stripJSONComments(raw), &root); err != nil {
+	if err := json.Unmarshal(runtime.StripJSONC(raw), &root); err != nil {
 		return nil
 	}
 	var cur any = root
-	for _, k := range jsonMCPKeyPath(format) {
+	for _, k := range jsonMCPKeyPathFor(format, keyPathOverride) {
 		mp, ok := cur.(map[string]any)
 		if !ok {
 			return nil
@@ -67,7 +95,7 @@ func parseJSONMCPServerEntry(name string, val any, format mcpFormat) (parsedMCPS
 	if u := firstString(mp, "serverUrl", "httpUrl", "url"); u != "" {
 		srv.URL = u
 		t := strings.ToLower(firstString(mp, "type", "transport"))
-		if t == "sse" || (format == fmtGemini && mp["httpUrl"] == nil && mp["url"] != nil && t != "http") {
+		if t == "sse" || ((format == fmtGemini || format == fmtQwen) && mp["httpUrl"] == nil && mp["url"] != nil && t != "http") {
 			srv.Transport = "sse"
 		} else {
 			srv.Transport = "http"

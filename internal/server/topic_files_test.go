@@ -74,8 +74,8 @@ func TestTopicVisualsAndFilePreviewEndpoints(t *testing.T) {
 	doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/visuals/huge.html", nil, http.StatusRequestEntityTooLarge, nil)
 	doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/visuals/bad.txt", nil, http.StatusUnsupportedMediaType, nil)
 	doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/visuals/.hidden.html", nil, http.StatusBadRequest, nil)
-	if pngRec := doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/visuals/thumb.png", nil, http.StatusOK, nil); pngRec.Header().Get("Content-Type") != "image/png" {
-		t.Fatalf("expected image/png, got %q", pngRec.Header().Get("Content-Type"))
+	if pngRec := doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/visuals/thumb.png", nil, http.StatusOK, nil, withRemoteTunnel); pngRec.Header().Get("Content-Type") != "image/png" || strings.Contains(strings.ToLower(pngRec.Header().Get("Cache-Control")), "immutable") {
+		t.Fatalf("expected mutable image/png, got ct=%q cc=%q", pngRec.Header().Get("Content-Type"), pngRec.Header().Get("Cache-Control"))
 	}
 
 	// 2. Relative path + line range, outside absolute/relative/percent-encoded paths, project-less topic
@@ -119,6 +119,11 @@ func TestTopicVisualsAndFilePreviewEndpoints(t *testing.T) {
 	_ = os.WriteFile(outsideImg, test1x1PNG, 0o644)
 	if r := doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/file?path="+url.QueryEscape(outsideImg)+"&raw=1", nil, http.StatusOK, nil); r.Header().Get("Content-Type") != "image/png" {
 		t.Fatalf("expected image/png for outside raw image, got %q", r.Header().Get("Content-Type"))
+	}
+	repoImg := filepath.Join(repoDir, "shot.png")
+	_ = os.WriteFile(repoImg, test1x1PNG, 0o644)
+	if r := doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/file?path=shot.png&raw=1", nil, http.StatusOK, nil, withRemoteTunnel); r.Header().Get("Content-Type") != "image/png" || strings.Contains(strings.ToLower(r.Header().Get("Cache-Control")), "immutable") {
+		t.Fatalf("expected mutable image/png for remote raw workspace image, got ct=%q cc=%q", r.Header().Get("Content-Type"), r.Header().Get("Cache-Control"))
 	}
 
 	spacedDir := filepath.Join(outsideDir, "Obsidian笔记")
@@ -365,12 +370,12 @@ func TestTopicFilePreviewLargeVideoLocalAndRemote(t *testing.T) {
 	largeImage := filepath.Join(dir, "big.png")
 	largeHTML := filepath.Join(dir, "big.html")
 
-	createSizedFile(t, largeVideo, maxRichMediaBytes+1024*1024)
-	createSizedFile(t, largeWebM, maxRichMediaBytes+1024*1024)
+	createSizedFile(t, largeVideo, 65*1024*1024)
+	createSizedFile(t, largeWebM, 65*1024*1024)
 	createSizedFile(t, lanVideo, relay.MaxTunnelRawMediaBytes+1024*1024)
 	createSizedFile(t, smallVideo, 1024)
-	createSizedFile(t, largeImage, maxRawFileBytes+1024)
-	createSizedFile(t, largeHTML, maxHTMLFilePreviewBytes+1024)
+	createSizedFile(t, largeImage, 17*1024*1024)
+	createSizedFile(t, largeHTML, 21*1024*1024)
 
 	getFile := func(path, query string, want int, opts ...func(*http.Request)) http.Header {
 		t.Helper()
@@ -390,14 +395,18 @@ func TestTopicFilePreviewLargeVideoLocalAndRemote(t *testing.T) {
 		t.Fatalf("missing Content-Disposition on large video download")
 	}
 
-	// Non-relay LAN keeps 64 MiB cap; local non-video limits remain enforced.
+	// Localhost and direct LAN requests have no artificial size cap for video, images, or HTML.
 	lanOpt := withRemoteAddr("192.168.1.20:54321")
+	directTunnelOpt := func(r *http.Request) {
+		*r = *r.WithContext(relay.WithDirectTunnel(relay.WithRemoteTunnel(r.Context())))
+	}
 	getFile(lanVideo, "&raw=1", http.StatusPartialContent, lanOpt, withHeader("Range", "bytes=0-15"))
-	getFile(largeVideo, "&raw=1", http.StatusRequestEntityTooLarge, lanOpt, withHeader("Range", "bytes=0-15"))
-	getFile(largeImage, "&raw=1", http.StatusRequestEntityTooLarge, withLocal)
-	getFile(largeHTML, "&raw=1&sandbox=1", http.StatusRequestEntityTooLarge, withLocal)
+	getFile(largeVideo, "&raw=1", http.StatusPartialContent, lanOpt, withHeader("Range", "bytes=0-15"))
+	getFile(largeVideo, "&raw=1", http.StatusPartialContent, withLocal, directTunnelOpt, withHeader("Range", "bytes=0-15"))
+	getFile(largeImage, "&raw=1", http.StatusOK, withLocal)
+	getFile(largeHTML, "&raw=1&sandbox=1", http.StatusOK, withLocal)
 
-	// Remote tunnel rejects oversized MP4/WebM with remote_video_too_large, allows small video.
+	// Public relay tunnel rejects oversized MP4/WebM with remote_video_too_large, allows small video.
 	for _, vp := range []string{largeVideo, largeWebM} {
 		for _, q := range []string{"&raw=1", "&download=1"} {
 			var payload map[string]any

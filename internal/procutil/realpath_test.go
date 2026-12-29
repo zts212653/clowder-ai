@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -91,6 +92,124 @@ func TestEvalPathBasic(t *testing.T) {
 		}
 		if !SamePath(gotLink, gotTarget) {
 			t.Fatalf("EvalPath(symlink) = %q, want %q", gotLink, gotTarget)
+		}
+	}
+}
+
+func TestResolveWindowsVolumePath(t *testing.T) {
+	t.Parallel()
+
+	const (
+		vol1 = `\Device\Volume{11111111-1111-1111-1111-111111111111}`
+		vol2 = `\Device\Volume{22222222-2222-2222-2222-222222222222}`
+		vol3 = `\Device\Volume{33333333-3333-3333-3333-333333333333}`
+		vol4 = `\Device\Volume{44444444-4444-4444-4444-444444444444}`
+	)
+	dosMap := map[string]string{
+		`c:\`:             `C:\`,
+		`c:\users`:        `C:\Users`,
+		`c:\users\alice`:  `C:\Users\Alice`,
+		`c:\users\a~1`:    `C:\Users\Alice`,
+		`c:\proj`:         `C:\Proj`,
+		`c:\other`:        `C:\Other`,
+		`c:\proj\outlink`: `C:\Other`,
+	}
+	reparseMap := map[string]string{
+		`c:\users\alice\mnt`:   `C:\Users\Alice\Mnt`,
+		`c:\users\alice\mnt~1`: `C:\Users\Alice\Mnt`,
+		`c:\proj\mnt`:          `C:\Proj\Mnt`,
+		`c:\proj\sneaky`:       `C:\Proj\Sneaky`,
+		`c:\proj\rel`:          `C:\Proj\Rel`,
+		`c:\proj\juncz`:        `C:\Proj\JuncZ`,
+		`c:\proj\evilunc`:      `C:\Proj\EvilUNC`,
+		`c:\proj\empty`:        `C:\Proj\Empty`,
+		`c:\proj\nonlink`:      `C:\Proj\NonLink`,
+		`c:\proj\unknown`:      `C:\Proj\Unknown`,
+		`c:\proj\loop1`:        `C:\Proj\Loop1`,
+		`c:\proj\loop2`:        `C:\Proj\Loop2`,
+		`c:\other\mnt`:         `C:\Other\Mnt`,
+	}
+	linkMap := map[string]string{
+		`c:\users\alice\mnt`: vol1 + `\`,
+		`c:\proj\mnt`:        `\\?\Volume{22222222-2222-2222-2222-222222222222}\`,
+		`c:\other\mnt`:       vol3 + `\`,
+		`c:\proj\sneaky`:     `C:\Other\Mnt`,
+		`c:\proj\rel`:        `..\Other\Mnt`,
+		`c:\proj\juncz`:      `Z:\Secret`,
+		`c:\proj\evilunc`:    `\\attacker\share\dir`,
+		`c:\proj\empty`:      ``,
+		`c:\proj\unknown`:    `\Device\UnknownDev\`,
+		`c:\proj\loop1`:      `C:\Proj\Loop2`,
+		`c:\proj\loop2`:      `C:\Proj\Loop1`,
+	}
+	ntMap := map[string]string{
+		`c:\users\alice\mnt`: vol1 + `\`,
+		`c:\proj\mnt`:        vol2 + `\`,
+		`c:\other\mnt`:       vol3 + `\`,
+		`z:\`:                vol4 + `\`,
+		`y:\`:                `\Device\Mup\server\share`,
+	}
+	ops := winVolumeOps{
+		evalDOS: func(p string) (string, bool, error) {
+			if v, ok := dosMap[strings.ToLower(p)]; ok {
+				return v, false, nil
+			}
+			return "", true, errors.New("ERROR_UNRECOGNIZED_VOLUME")
+		},
+		evalReparseDOS: func(p string) (string, error) {
+			if v, ok := reparseMap[strings.ToLower(p)]; ok {
+				return v, nil
+			}
+			return "", os.ErrNotExist
+		},
+		finalPathNT: func(p string) (string, error) {
+			if v, ok := ntMap[strings.ToLower(p)]; ok {
+				return v, nil
+			}
+			return "", os.ErrNotExist
+		},
+		readLink: func(p string) (string, bool) {
+			v, ok := linkMap[strings.ToLower(p)]
+			return v, ok
+		},
+	}
+
+	cases := []struct {
+		name     string
+		abs      string
+		targetNT string
+		want     string
+		wantErr  error
+	}{
+		{"winfsp dir mount root", `c:\users\a~1\mnt~1`, vol1 + `\`, `C:\Users\Alice\Mnt`, nil},
+		{"winfsp file + inner symlink", `c:\users\a~1\mnt\link.go.`, vol1 + `\src\Real.go`, `C:\Users\Alice\Mnt\src\Real.go`, nil},
+		{"preserves trailing U+3000 and U+00A0", `C:\Proj\Mnt\报告.md` + "\u3000", vol2 + `\报告.md` + "\u3000", `C:\Proj\Mnt\报告.md` + "\u3000", nil},
+		{"preserves trailing NBSP", `C:\Proj\Mnt\报告.md` + "\u00a0", vol2 + `\报告.md` + "\u00a0", `C:\Proj\Mnt\报告.md` + "\u00a0", nil},
+		{"drive root unregistered volume", `z:\repo\README.md`, vol4 + `\Repo\README.md`, `Z:\Repo\README.md`, nil},
+		{"drive root itself", `z:\`, vol4 + `\`, `Z:\`, nil},
+		{"junction to outside mount exposes real path", `C:\Proj\Sneaky\secret.txt`, vol3 + `\secret.txt`, `C:\Other\Mnt\secret.txt`, nil},
+		{"relative symlink to outside mount exposes real path", `C:\Proj\Rel\secret.txt`, vol3 + `\secret.txt`, `C:\Other\Mnt\secret.txt`, nil},
+		{"junction parent to outside mount exposes real path", `C:\Proj\OutLink\Mnt\secret.txt`, vol3 + `\secret.txt`, `C:\Other\Mnt\secret.txt`, nil},
+		{"junction to unregistered drive exposes real path", `C:\Proj\JuncZ\a.txt`, vol4 + `\Secret\a.txt`, `Z:\Secret\a.txt`, nil},
+		{"cross-volume jump inside mount rejected", `C:\Users\Alice\Mnt\jump.txt`, vol3 + `\secret.txt`, "", os.ErrPermission},
+		{"non-link / readlink failure rejected", `C:\Proj\NonLink\a.txt`, vol1 + `\a.txt`, "", os.ErrPermission},
+		{"unknown device target rejected", `C:\Proj\Unknown\a.txt`, `\Device\UnknownDev\a.txt`, "", os.ErrPermission},
+		{"network redirector target rejected", `Y:\secret.txt`, `\Device\Mup\server\share\secret.txt`, "", os.ErrPermission},
+		{"unc link target rejected", `C:\Proj\EvilUNC\a.txt`, vol1 + `\a.txt`, "", os.ErrPermission},
+		{"empty link target rejected", `C:\Proj\Empty\a.txt`, vol1 + `\a.txt`, "", os.ErrPermission},
+		{"symlink loop rejected", `C:\Proj\Loop1\a.txt`, vol1 + `\a.txt`, "", os.ErrPermission},
+		{"dotdot in NT tail rejected", `C:\Users\Alice\Mnt\a.txt`, vol1 + `\..\escape.txt`, "", os.ErrPermission},
+	}
+	for _, tc := range cases {
+		got, err := resolveWindowsVolumePath(tc.abs, tc.targetNT, 0, ops)
+		if tc.wantErr != nil {
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("%s: got (%q, %v), want err %v", tc.name, got, err, tc.wantErr)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got (%q, %v), want (%q, nil)", tc.name, got, err, tc.want)
 		}
 	}
 }

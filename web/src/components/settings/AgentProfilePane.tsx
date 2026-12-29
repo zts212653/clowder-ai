@@ -8,6 +8,7 @@ import {
   type CompanionSnapshot,
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import { relayClient } from "../../lib/relayClient";
 import {
   formatAgentProfilePromptPreview,
   formatCompanionCadence,
@@ -222,6 +223,7 @@ function useAgentProfileController({
 
   const serverSig = JSON.stringify(normalizeAgentProfile(agent.profile));
   const syncedSigRef = useRef(serverSig);
+  const boundHostIdRef = useRef(relayClient.getActiveHostId());
   useEffect(() => {
     if (serverSig === syncedSigRef.current || blocked) return;
     syncedSigRef.current = serverSig;
@@ -264,7 +266,7 @@ function useAgentProfileController({
         history.refreshIfOpen();
         onFeedbackRef.current?.({ saving: false, notice, error: "" });
       }
-      await onProfileSavedRef.current(updated);
+      if (relayClient.getActiveHostId() === boundHostIdRef.current) await onProfileSavedRef.current(updated);
       return true;
     } catch (e) {
       const c = parseProfileConflict(e);
@@ -286,7 +288,7 @@ function useAgentProfileController({
       moments: patch.moments ?? draft.moments,
     }, resolvedLocale);
     return runWrite(
-      () => api.updateAgentProfile(agent.id, { ...patch, expectedVersion }),
+      () => api.updateAgentProfile(agent.id, { ...patch, expectedVersion }, boundHostIdRef.current),
       notice,
       (payload) => ({ kind: "patch", payload, patch, targetText: describeProfilePatchTarget(patch, fallback, resolvedLocale) }),
       patch.clear ? () => { setEditingEmpty(false); setPreviewOpen(false); } : undefined,
@@ -308,7 +310,7 @@ function useAgentProfileController({
 
   const handleRestore = (item: HistorySnapshotItem, expectedVersion = version) =>
     runWrite(
-      () => api.restoreAgentProfile(agent.id, { snapshotVersion: item.version, expectedVersion }),
+      () => api.restoreAgentProfile(agent.id, { snapshotVersion: item.version, expectedVersion }, boundHostIdRef.current),
       L(`已恢复至 v${item.version}`, `Restored v${item.version}`),
       (payload) => ({ kind: "restore", payload, snapshotVersion: item.version, targetText: item.preview }),
       undefined,
@@ -501,7 +503,7 @@ export function AgentProfilePane(props: AgentProfilePaneProps) {
       {c.previewOpen && filled && (
         <div className="inset-group agent-profile-preview-card">
           <div className="agent-profile-preview-label">{L("协作提示词实际注入片段", "Injected collaboration prompt snippet")}</div>
-          <pre className="agent-profile-preview-code">{formatAgentProfilePromptPreview(agent, currentProfile)}</pre>
+          <pre className="agent-profile-preview-code">{formatAgentProfilePromptPreview(agent, currentProfile, resolvedLocale)}</pre>
         </div>
       )}
 

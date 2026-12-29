@@ -169,6 +169,21 @@ func builtinSpecDefs() map[string]Spec {
 			InstallHint: "npm install -g @google/gemini-cli",
 			InstallURL:  "https://github.com/google-gemini/gemini-cli",
 		},
+		"copilot": copilotSpecDef(),
+		"cursor":  cursorSpecDef(),
+		"qwen": {
+			NPM:         []string{"@qwen-code/qwen-code"},
+			Brew:        []string{"qwen-code"},
+			InstallHint: "npm install -g @qwen-code/qwen-code",
+			InstallURL:  "https://github.com/QwenLM/qwen-code",
+		},
+		"codebuddy": {
+			NPM:         []string{"@tencent-ai/codebuddy-code"},
+			InstallHint: "npm install -g @tencent-ai/codebuddy-code",
+			InstallURL:  "https://www.codebuddy.ai/cli",
+		},
+		"trae":     traeSpecDef(),
+		"codearts": codeartsSpecDef(),
 	}
 	return defs
 }
@@ -231,6 +246,30 @@ func codexSpecDef() Spec {
 			}
 			return nil
 		},
+	}
+}
+
+func codeartsSpecDef() Spec {
+	const (
+		unixScript = `sh -c "$(curl -L https://cnnorth4-cloudide-marketplace.obs.cn-north-4.myhuaweicloud.com/codearts/cli_tui/install_script/install.sh)"`
+		winScript  = `irm https://cnnorth4-cloudide-marketplace.obs.cn-north-4.myhuaweicloud.com/codearts/cli_tui/install_script/install.ps1 | iex`
+	)
+	return Spec{
+		InstallHint: unixScript,
+		InstallURL:  "https://www.huaweicloud.com/product/codearts.html",
+		InstallScript: &InstallScript{
+			Unix:    unixScript,
+			Windows: winScript,
+			Source:  "huaweicloud.com",
+		},
+		SelfCmd: func(bin, realSlash string) []string {
+			lower := strings.ToLower(realSlash)
+			if strings.Contains(lower, "/.codeartsdoer/") || strings.Contains(lower, "/codearts") {
+				return []string{bin, "upgrade"}
+			}
+			return nil
+		},
+		LatestFunc: fetchCodeArtsLatest,
 	}
 }
 
@@ -376,6 +415,78 @@ func devinSpecDef() Spec {
 			}
 			return nil
 		},
+	}
+}
+
+func copilotSpecDef() Spec {
+	return Spec{
+		NPM:         []string{"@github/copilot"},
+		Brew:        []string{"copilot-cli"},
+		WinGet:      []string{"GitHub.Copilot"},
+		InstallHint: "npm install -g @github/copilot",
+		InstallURL:  "https://docs.github.com/en/copilot/how-tos/copilot-cli",
+		InstallScript: &InstallScript{
+			Unix:    "curl -fsSL https://gh.io/copilot-install | bash",
+			Windows: "winget install GitHub.Copilot",
+			Source:  "gh.io",
+		},
+		SelfCmd: func(bin, realSlash string) []string {
+			lower := strings.ToLower(realSlash)
+			if strings.HasSuffix(lower, "/.local/bin/copilot") || strings.Contains(lower, "/.copilot/") {
+				return []string{bin, "update"}
+			}
+			return nil
+		},
+	}
+}
+
+func cursorSpecDef() Spec {
+	return Spec{
+		InstallHint: "curl https://cursor.com/install -fsS | bash",
+		InstallURL:  "https://cursor.com/docs/cli/overview",
+		InstallScript: &InstallScript{
+			Unix:    "curl https://cursor.com/install -fsS | bash",
+			Windows: "irm 'https://cursor.com/install?win32=true' | iex",
+			Source:  "cursor.com",
+		},
+		SelfCmd: func(bin, realSlash string) []string {
+			lower := strings.ToLower(realSlash)
+			if strings.Contains(lower, "/.local/share/cursor-agent/") ||
+				strings.HasSuffix(lower, "/.local/bin/cursor-agent") ||
+				strings.Contains(lower, "/appdata/local/cursor-agent/") {
+				return []string{bin, "update"}
+			}
+			return nil
+		},
+		LatestFunc: fetchCursorLatest,
+	}
+}
+
+func traeSpecDef() Spec {
+	return Spec{
+		InstallHint: `sh -c "$(curl -fsSL https://trae.cn/trae-cli/install.sh)"`,
+		InstallURL:  "https://trae.cn",
+		InstallScript: &InstallScript{
+			Unix:    `sh -c "$(curl -fsSL https://trae.cn/trae-cli/install.sh)"`,
+			Windows: "irm https://trae.cn/trae-cli/install.ps1 | iex",
+			Source:  "trae.cn",
+		},
+		SelfCmd: func(bin, realSlash string) []string {
+			for _, p := range []string{strings.ToLower(realSlash), strings.ToLower(filepath.ToSlash(bin))} {
+				if strings.Contains(p, "/traecli/") ||
+					strings.Contains(p, "/.local/share/traex/") ||
+					strings.HasSuffix(p, "/.local/bin/traecli") ||
+					strings.HasSuffix(p, "/.local/bin/trae-cli") ||
+					strings.HasSuffix(p, "/.local/bin/traex") ||
+					strings.Contains(p, "/programs/traecli/") ||
+					strings.Contains(p, "/programs/traex/") ||
+					strings.Contains(p, "/.trae/cli/packages/") {
+					return []string{bin, "update"}
+				}
+			}
+			return nil
+		},
+		LatestFunc: fetchTraeLatest,
 	}
 }
 

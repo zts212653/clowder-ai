@@ -144,6 +144,34 @@ func (opencodeDriver) ProbeQuota(_ context.Context, _ *Manager, acc Account, _ b
 	return AccountQuota{Windows: []QuotaWindow{{Name: "已配提供商", Display: provs}}, ReadAt: &now}, false
 }
 
+func (opencodeDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, profileDir string) (
+	map[string]string, []string, func(context.Context) (json.RawMessage, json.RawMessage, bool), error,
+) {
+	rawAuth := bytes.TrimSpace(acc.Auth)
+	if len(rawAuth) == 0 {
+		return nil, nil, nil, errors.New("缺少 OpenCode auth.json")
+	}
+	ocDir := filepath.Join(profileDir, "opencode")
+	if err := os.MkdirAll(ocDir, 0o700); err != nil {
+		return nil, nil, nil, err
+	}
+	authPath := filepath.Join(ocDir, "auth.json")
+	if err := writeProfileAuth(m, profileDir, authPath, append(rawAuth, '\n')); err != nil {
+		return nil, nil, nil, err
+	}
+
+	origAuth := cloneRaw(rawAuth)
+	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
+		latest, ok := readFileTrimmed(authPath)
+		if !ok || rawEqual(latest, origAuth) {
+			return nil, nil, false
+		}
+		return latest, nil, true
+	}
+
+	return map[string]string{"XDG_DATA_HOME": profileDir}, nil, syncBack, nil
+}
+
 // =========================================================================
 // Pi (`pi`) — PI_CODING_AGENT_DIR/auth.json profile swap
 // =========================================================================
@@ -153,22 +181,13 @@ type piDriver struct{}
 func (piDriver) ID() string { return AdapterPi }
 
 func (piDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) AdapterCapability {
-	return AdapterCapability{
-		ID:                  spec.ID,
-		Label:               spec.Label,
-		Installed:           installed,
-		Supported:           true,
-		AccountKind:         AccountKindBYOK,
-		AcceptsAPIProviders: true,
-		CanOAuthAdd:         false,
-		CanTokenAdd:         true,
-		TokenLabel:          "auth.json",
-		TokenPlaceholder:    `{"zhipu":{"key":"..."},"openai":{"apiKey":"..."}}`,
-		TokenHint:           "在终端运行 pi 并执行 /login google-ai-ultra 登录后刷新账号，或粘贴一套 Pi auth.json 凭据配置集保存多套配置。",
-		SupportsQuota:       true,
-		SupportsAutoSwitch:  false,
-		ManualAddHint:       "在终端运行 pi，执行 /login google-ai-ultra 登录后刷新账号，或粘贴 auth.json。",
-	}
+	return byokAccountCapability(
+		spec, installed,
+		"auth.json",
+		`{"zhipu":{"key":"..."},"openai":{"apiKey":"..."}}`,
+		"在终端运行 pi 并执行 /login google-ai-ultra 登录后刷新账号，或粘贴一套 Pi auth.json 凭据配置集保存多套配置。",
+		"在终端运行 pi，执行 /login google-ai-ultra 登录后刷新账号，或粘贴 auth.json。",
+	)
 }
 
 func (piDriver) ReadLive(_ context.Context, m *Manager) ([]Account, string) {
@@ -339,6 +358,7 @@ func (piDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ bool,
 		const forbiddenHint = "Google 拒绝了额度查询（403），请确认账号已订阅 Google AI Ultra，或在终端运行 pi 并执行 /login google-ai-ultra 重新授权。"
 		if cred.Access == "" || (cred.ExpiresAt != nil && !cred.ExpiresAt.After(now)) {
 			card.Error = expiredHint
+			card.Renewable = cred.HasRefresh
 			return card, false
 		}
 		reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -348,6 +368,7 @@ func (piDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ bool,
 			switch status {
 			case http.StatusUnauthorized:
 				card.Error = expiredHint
+				card.Renewable = cred.HasRefresh
 			case http.StatusForbidden:
 				card.Error = forbiddenHint
 			default:
@@ -366,4 +387,33 @@ func (piDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ bool,
 		provs = "已保存"
 	}
 	return AccountQuota{Windows: []QuotaWindow{{Name: "已配提供商", Display: provs}}, ReadAt: &now}, false
+}
+
+func (piDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, profileDir string) (
+	map[string]string, []string, func(context.Context) (json.RawMessage, json.RawMessage, bool), error,
+) {
+	rawAuth := bytes.TrimSpace(acc.Auth)
+	if len(rawAuth) == 0 {
+		return nil, nil, nil, errors.New("缺少 Pi auth.json")
+	}
+	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		return nil, nil, nil, err
+	}
+	symlinkHostItems(m.piAgentDirFn(), profileDir, "settings.json", "models.json", "mcp.json", "extensions", "skills", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "prompts")
+
+	authPath := filepath.Join(profileDir, "auth.json")
+	if err := writeProfileAuth(m, profileDir, authPath, append(rawAuth, '\n')); err != nil {
+		return nil, nil, nil, err
+	}
+
+	origAuth := cloneRaw(rawAuth)
+	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
+		latest, ok := readFileTrimmed(authPath)
+		if !ok || rawEqual(latest, origAuth) {
+			return nil, nil, false
+		}
+		return latest, nil, true
+	}
+
+	return map[string]string{"PI_CODING_AGENT_DIR": profileDir}, nil, syncBack, nil
 }

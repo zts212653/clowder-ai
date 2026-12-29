@@ -9,6 +9,17 @@ import {
   formatRelayFrameTooLargeMessage,
   formatRemoteUploadTooLargeMessage,
 } from "../src/lib/relayClientHelpers.ts";
+import {
+  STREAM_FLAG_DATA,
+  StreamBlobAccumulator,
+  buildLanStreamWSURL,
+  responseToBlob,
+  shouldUseDirectLanStream,
+} from "../src/lib/relayLanStream.ts";
+import { downloadFileFromHref } from "../src/lib/desktopDownload.ts";
+import { saveRelayWork } from "../src/lib/saveWork.ts";
+import { fetchAttachment } from "../src/lib/api/client.ts";
+import { BrowserSessionCipher, generateEphemeralECDH } from "../src/lib/relayCrypto.ts";
 import { relayClient } from "../src/lib/relayClient.ts";
 
 const te = new TextEncoder();
@@ -214,11 +225,12 @@ test("encodeTunnelRequestPayload rejects oversized body before reading/encoding"
   assert.equal(small.method, "POST");
 });
 
-test("remote upload preflight rejects oversize before relay request while direct upload stays unchanged", async () => {
+test("remote upload preflight rejects oversize on public relay while direct LAN and localhost stay unlimited", async () => {
   const limit = RELAY_MAX_RAW_UPLOAD_BYTES;
   assert.equal(limit, 8 * 1024 * 1024);
   assert.equal(limit, getAttachmentUploadLimitBytes(true));
-  assert.equal(formatRemoteUploadTooLargeMessage("big.bin"), "big.bin 超过远程中继 8 MB 上限（局域网/本机直连支持 32 MB）");
+  assert.equal(getAttachmentUploadLimitBytes(false), Number.POSITIVE_INFINITY);
+  assert.equal(formatRemoteUploadTooLargeMessage("big.bin"), "big.bin 超过公网中继 8 MB 上限（局域网/本机直连无限制）");
   const att: Attachment = {
     id: "att-1",
     name: "edge.bin",
@@ -229,12 +241,14 @@ test("remote upload preflight rejects oversize before relay request while direct
     url: "/api/v1/attachments/att-1",
   };
   const origIsRemote = relayClient.isRemoteMode;
+  const origIsRelayOnly = relayClient.isRelayOnlyMode;
   const origRequest = relayClient.request;
   const origFetch = globalThis.fetch;
   let relayRequestCalls = 0;
   let fetchCalls = 0;
   try {
     relayClient.isRemoteMode = () => true;
+    relayClient.isRelayOnlyMode = () => true;
     relayClient.request = async () => {
       relayRequestCalls++;
       return {
@@ -257,12 +271,18 @@ test("remote upload preflight rejects oversize before relay request while direct
         return true;
       },
     );
-    assert.equal(relayRequestCalls, 0, "oversized remote attachment must be rejected before encoding/request");
+    assert.equal(relayRequestCalls, 0, "oversized public-relay attachment must be rejected before encoding/request");
 
     const edgeFile = new File([new Uint8Array(limit)], "edge.bin");
     const uploaded = await api.uploadAttachment(edgeFile, "t1");
     assert.equal(relayRequestCalls, 1);
     assert.equal(uploaded.id, att.id);
+
+    // Direct LAN remote session bypasses the 8 MiB public-relay preflight and routes through relayClient.request.
+    relayClient.isRelayOnlyMode = () => false;
+    const lanBigAtt = await api.uploadAttachment(overFile, "t1");
+    assert.equal(relayRequestCalls, 2);
+    assert.equal(lanBigAtt.id, att.id);
 
     relayClient.isRemoteMode = () => false;
     const directFile = new File([new Uint8Array(limit + 1)], "direct.bin");
@@ -274,11 +294,100 @@ test("remote upload preflight rejects oversize before relay request while direct
     }) as typeof fetch;
     const directAtt = await api.uploadAttachment(directFile, "t1");
     assert.equal(fetchCalls, 1);
-    assert.equal(relayRequestCalls, 1, "direct upload must not go through relay request/preflight");
+    assert.equal(relayRequestCalls, 2, "localhost upload must use fetch directly");
     assert.equal(directAtt.id, att.id);
   } finally {
     relayClient.isRemoteMode = origIsRemote;
+    relayClient.isRelayOnlyMode = origIsRelayOnly;
     relayClient.request = origRequest;
     globalThis.fetch = origFetch;
+  }
+});
+
+test("direct LAN stream helpers and BrowserStreamCipher key derivation", async () => {
+  assert.equal(buildLanStreamWSURL("192.168.1.9:18991", "http:"), "ws://192.168.1.9:18991/friends/v1/tunnel/stream");
+  assert.equal(buildLanStreamWSURL("192.168.1.9:18991", "https:"), null);
+  assert.equal(shouldUseDirectLanStream({ method: "GET" }), false);
+  assert.equal(shouldUseDirectLanStream({ method: "GET", stream: true }), true);
+  assert.equal(shouldUseDirectLanStream({ method: "POST", body: new FormData() }), true);
+
+  const clientEph = await generateEphemeralECDH();
+  const peerKp = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+  const peerPub = new Uint8Array(await crypto.subtle.exportKey("raw", peerKp.publicKey));
+  const cipher = await BrowserSessionCipher.derive("s-1", clientEph.privateKey, peerPub, te.encode("clowder-relay-v1:resp|test"));
+  const streamCipher = await cipher.deriveStreamCipher("1-st_test");
+  const frame = await streamCipher.sealBinaryFrame(STREAM_FLAG_DATA, te.encode("hello-stream"));
+  assert.equal(frame[0], STREAM_FLAG_DATA);
+  assert.ok(frame.byteLength > 9 + 16);
+
+  // StreamBlobAccumulator folds chunks every threshold so raw Uint8Array memory stays bounded.
+  const acc = new StreamBlobAccumulator(true, 1024);
+  const parts = [new Uint8Array(600).fill(1), new Uint8Array(600).fill(2), new Uint8Array(300).fill(3)];
+  for (const p of parts) acc.push(p);
+  assert.equal(acc.pendingChunkCount, 1);
+  assert.equal(acc.pendingByteLength, 300);
+  acc.finalize("video/mp4");
+  assert.equal(acc.pendingChunkCount, 0);
+  const blob = acc.toBlob("video/mp4");
+  assert.equal(blob.size, 1500);
+  assert.equal(blob.type, "video/mp4");
+  const got = new Uint8Array(await blob.arrayBuffer());
+  assert.equal(got[0], 1);
+  assert.equal(got[600], 2);
+  assert.equal(got[1200], 3);
+});
+
+test("remote download entry points route through streaming binary channel", async () => {
+  const origIsRemote = relayClient.isRemoteMode;
+  const origRequest = relayClient.request;
+  const seen: Array<{ path: string; stream: boolean | undefined; hostId?: string }> = [];
+  try {
+    relayClient.isRemoteMode = () => true;
+    relayClient.request = async (
+      path: string,
+      init?: RequestInit & { stream?: boolean },
+      deviceId?: string,
+    ) => {
+      seen.push({ path, stream: init?.stream, hostId: deviceId });
+      const payload = new Uint8Array([9, 8, 7, 6]);
+      return {
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        headers: { "Content-Type": "application/octet-stream" },
+        bytes: payload,
+        toBlob: (mime?: string) => new Blob([payload], { type: mime || "application/octet-stream" }),
+        text: () => "",
+        json: () => ({}),
+      };
+    };
+
+    const att = await fetchAttachment("/api/v1/topics/t1/attachments/a1");
+    assert.equal(att.ok, true);
+    assert.equal((await att.blob()).size, 4);
+
+    // downloadFileFromHref & saveRelayWork in headless node (no document) still call relayClient.request with stream: true.
+    await downloadFileFromHref("/api/v1/topics/t1/attachments/a2?download=1", "big.mp4");
+    await saveRelayWork("/api/v1/works/w1/versions/1/raw?download=1", "clip.mp4", "host-1");
+
+    assert.deepEqual(seen, [
+      { path: "/api/v1/topics/t1/attachments/a1", stream: true, hostId: undefined },
+      { path: "/api/v1/topics/t1/attachments/a2?download=1", stream: true, hostId: undefined },
+      { path: "/api/v1/works/w1/versions/1/raw?download=1", stream: true, hostId: "host-1" },
+    ]);
+
+    const fallbackBlob = responseToBlob({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      headers: {},
+      bytes: new Uint8Array([1, 2]),
+      text: () => "",
+      json: () => ({}),
+    });
+    assert.equal(fallbackBlob.size, 2);
+  } finally {
+    relayClient.isRemoteMode = origIsRemote;
+    relayClient.request = origRequest;
   }
 });

@@ -260,3 +260,274 @@ test("req() in remote mode preserves relay error message instead of desktop loca
     (relayClient as unknown as Record<string, unknown>).request = origRequest;
   }
 });
+
+test("empty owned-device snapshot forgets linked hosts but preserves manual pairings", async () => {
+  const { relayClient } = await import("../src/lib/relayClient.ts");
+  const { loadPairedHosts } = await import("../src/lib/relayCrypto.ts");
+  const { hosts } = relayClient as unknown as { hosts: Map<string, object> };
+  hosts.set("manual", { deviceId: "manual", relayUrl: "", pairedAt: new Date().toISOString() });
+  const node = {
+    deviceId: "linked", name: "Laptop", fingerprint: "fp", signPub: "pub",
+    addedAt: "2026-12-20T00:00:00Z", status: "offline" as const, lanAddrs: [], manualLanAddrs: [],
+  };
+  try {
+    await relayClient.syncOwnedNodes([node]);
+    await relayClient.renameHost("linked", "Renamed");
+    const saved = (await loadPairedHosts()).find((h) => h.deviceId === "linked");
+    assert.ok(saved);
+    hosts.set("linked", saved);
+    await relayClient.syncOwnedNodes([]);
+    assert.deepEqual([...hosts.keys()], ["manual"]);
+    assert.ok(!(await loadPairedHosts()).some((h) => h.deviceId === "linked"));
+  } finally {
+    await relayClient.removeHost("manual");
+    await relayClient.removeHost("linked");
+  }
+});
+
+test("timed-out direct request probes and resets only the direct session", async (t) => {
+  const { relayClient } = await import("../src/lib/relayClient.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const mgr = relayClient as unknown as Record<string, Map<string, unknown>>;
+  const direct = { readyState: 1, send: t.mock.fn(), close: t.mock.fn() };
+  const relay = { ...direct, close: t.mock.fn() };
+  const deviceId = "direct-test";
+  const sess = {
+    deviceId, sessionId: "sid", directWs: direct, sendChain: Promise.resolve(),
+    pendingHttp: new Map(), sseStreams: new Map(), cipher: { sealBytes: async () => ({ seq: 1, ctB64: "x" }) },
+  };
+  mgr.hosts.set(deviceId, { deviceId, relayUrl: "https://test" });
+  mgr.sessions.set(deviceId, sess);
+  mgr.sessionById.set("sid", sess);
+  mgr.sockets.set("https://test|", relay);
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+  try {
+    const timeout = assert.rejects(relayClient.request("/api/v1/health", { timeoutMs: 10 }, deviceId), /超时|timed out/);
+    await flush();
+    t.mock.timers.tick(10);
+    await timeout;
+    await flush();
+    assert.equal(direct.send.mock.callCount(), 2);
+    t.mock.timers.tick(4000);
+    await flush();
+    assert.equal(relay.close.mock.callCount(), 0);
+    assert.equal(direct.close.mock.callCount(), 1);
+    assert.equal(mgr.sessions.has(deviceId), false);
+  } finally {
+    mgr.sockets.delete("https://test|");
+    await relayClient.removeHost(deviceId);
+  }
+});
+
+test("desktop relay handshake signs via local daemon endpoint without WebCrypto identity storage", async () => {
+  const { relayClient } = await import("../src/lib/relayClient.ts");
+  const { buildHandshakeInitBundle } = await import("../src/lib/relayClientHelpers.ts");
+  const { signLocalDeviceHandshake } = await import("../src/lib/relayLanTunnel.ts");
+  const mgr = relayClient as unknown as { relayShell: boolean; identity: unknown };
+  const origFetch = globalThis.fetch;
+  const origShell = mgr.relayShell;
+  const origId = mgr.identity;
+  mgr.relayShell = false;
+  mgr.identity = null;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    assert.equal(String(input), "/api/v1/devices/handshake-sign");
+    const body = JSON.parse(String(init?.body ?? "{}")) as { deviceId: string; clientEphPub: string; clientNonce: string };
+    assert.equal(body.deviceId, "36df64e93f8b57fa");
+    assert.equal(b64uDecode(body.clientEphPub).length, 65);
+    assert.equal(b64uDecode(body.clientNonce).length, 16);
+    return new Response(JSON.stringify({
+      clientId: "a1b2c3d4e5f60718", clientSignPub: "B" + "A".repeat(86), sig: "S".repeat(86),
+    }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const bundle = await buildHandshakeInitBundle(
+      signLocalDeviceHandshake,
+      "36df64e93f8b57fa",
+      new Uint8Array(32).fill(9),
+      { clientName: "MacMini", clientKind: "desktop" },
+    );
+    assert.equal(bundle.clientId, "a1b2c3d4e5f60718");
+    assert.equal(bundle.payload.sig, "S".repeat(86));
+    assert.ok(bundle.payload.pairProof);
+    assert.equal(mgr.identity, null);
+  } finally {
+    globalThis.fetch = origFetch;
+    mgr.relayShell = origShell;
+    mgr.identity = origId;
+  }
+});
+
+test("relayClient fullControl tiering separates owned desktop hosts from legacy hosts and mobile shell", async () => {
+  const { relayClient } = await import("../src/lib/relayClient.ts");
+  const mgr = relayClient as unknown as {
+    relayShell: boolean;
+    activeHostId: string;
+    hosts: Map<string, Record<string, unknown>>;
+    sessions: Map<string, Record<string, unknown>>;
+  };
+  const origShell = mgr.relayShell;
+  const origActive = mgr.activeHostId;
+  try {
+    // Local mode -> full control, not restricted.
+    mgr.relayShell = false;
+    mgr.activeHostId = "";
+    assert.equal(relayClient.isFullControlMode(), true);
+    assert.equal(relayClient.isRestrictedRemoteMode(), false);
+
+    // Owned desktop host with server-confirmed fullControl=true -> full control.
+    mgr.hosts.set("owned-mac", { deviceId: "owned-mac", fullControl: true });
+    mgr.activeHostId = "owned-mac";
+    assert.equal(relayClient.isFullControlMode(), true);
+    assert.equal(relayClient.isRestrictedRemoteMode(), false);
+
+    // Legacy / unconfirmed host -> restricted remote.
+    mgr.hosts.set("legacy-mac", { deviceId: "legacy-mac", fullControl: false });
+    mgr.activeHostId = "legacy-mac";
+    assert.equal(relayClient.isFullControlMode(), false);
+    assert.equal(relayClient.isRestrictedRemoteMode(), true);
+
+    // Mobile relay shell -> always restricted even if host has fullControl flag.
+    mgr.relayShell = true;
+    mgr.activeHostId = "owned-mac";
+    assert.equal(relayClient.isFullControlMode(), false);
+    assert.equal(relayClient.isRestrictedRemoteMode(), true);
+  } finally {
+    mgr.hosts.delete("owned-mac");
+    mgr.hosts.delete("legacy-mac");
+    mgr.sessions.delete("owned-mac");
+    mgr.sessions.delete("legacy-mac");
+    mgr.relayShell = origShell;
+    mgr.activeHostId = origActive;
+  }
+});
+
+test("routeDecryptedTunnelFrame delivers binary and text ws_msg frames and cleans up on ws_close", async () => {
+  const { routeDecryptedTunnelFrame } = await import("../src/lib/relayClientHelpers.ts");
+  const { b64StdEncode } = await import("../src/lib/relayCrypto.ts");
+  const received: Array<string | Uint8Array> = [];
+  let closedReason: string | undefined;
+  const wsStreams = new Map([
+    [
+      "ws-1",
+      {
+        id: "ws-1",
+        path: "/api/v1/terminals/t1/ws",
+        onMessage: (data: string | Uint8Array) => received.push(data),
+        onClose: (reason?: string) => { closedReason = reason ?? ""; },
+      },
+    ],
+  ]);
+  const sess = {
+    pendingHttp: new Map(),
+    sseStreams: new Map(),
+    wsStreams,
+  } as unknown as Parameters<typeof routeDecryptedTunnelFrame>[0];
+
+  await routeDecryptedTunnelFrame(sess, {
+    t: "ws_msg",
+    id: "ws-1",
+    bin: true,
+    bodyB64: b64StdEncode(new Uint8Array([1, 2, 3])),
+  });
+  await routeDecryptedTunnelFrame(sess, {
+    t: "ws_msg",
+    id: "ws-1",
+    bin: false,
+    bodyB64: b64StdEncode(new TextEncoder().encode("hello")),
+  });
+  await routeDecryptedTunnelFrame(sess, {
+    t: "ws_close",
+    id: "ws-1",
+    error: "eof",
+  });
+
+  assert.equal(received.length, 2);
+  assert.ok(received[0] instanceof Uint8Array);
+  assert.deepEqual(Array.from(received[0] as Uint8Array), [1, 2, 3]);
+  assert.equal(received[1], "hello");
+  assert.equal(closedReason, "eof");
+  assert.equal(wsStreams.size, 0);
+});
+
+test("resolveRelayOrigin keeps relay PWA mode and preserves identity during transient 502/offline boots", async () => {
+  const { resolveRelayOrigin } = await import("../src/lib/relayClientHelpers.ts");
+  const { loadOrCreateClientIdentity } = await import("../src/lib/relayCrypto.ts");
+  const { relayClient } = await import("../src/lib/relayClient.ts");
+  const mgr = relayClient as unknown as {
+    relayShell: boolean;
+    activeHostId: string;
+    wakeInstalled: boolean;
+  };
+  const origWindow = globalThis.window;
+  const origFetch = globalThis.fetch;
+  const origShell = mgr.relayShell;
+  const origActive = mgr.activeHostId;
+  const origWake = mgr.wakeInstalled;
+
+  const setHost = (hostname: string, hash = "") => {
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        location: { hostname, pathname: "/", search: "", hash },
+        history: { replaceState: () => {} },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+      configurable: true,
+      writable: true,
+    });
+  };
+
+  try {
+    // 1. Remote relay domain returning 502 while restarting must stay relayShell and NOT wipe identity.
+    setHost("clowder.shrc.babelgo.cn");
+    const idBefore = await loadOrCreateClientIdentity();
+    Object.defineProperty(globalThis, "fetch", {
+      value: async () => new Response("Bad Gateway", { status: 502 }),
+      configurable: true,
+      writable: true,
+    });
+    assert.deepEqual(await resolveRelayOrigin(false), { isRelay: true, confirmedLocal: false });
+    const boot502 = await relayClient.bootstrap();
+    assert.equal(boot502.relayShell, true);
+    assert.equal((await loadOrCreateClientIdentity()).clientId, idBefore.clientId);
+
+    // 2. Malformed #pair= link surfaces an explicit pairError instead of silently succeeding.
+    setHost("clowder.shrc.babelgo.cn", "#pair=!!!not-valid-base64!!!");
+    const bootBadPair = await relayClient.bootstrap();
+    assert.equal(bootBadPair.relayShell, true);
+    assert.ok(bootBadPair.pairError && bootBadPair.pairError.length > 0);
+
+    // 3. Confirmed local desktop daemon (/api/v1/health 200 status=ok without mode=relay) -> confirmedLocal=true.
+    setHost("127.0.0.1");
+    Object.defineProperty(globalThis, "fetch", {
+      value: async () => new Response(JSON.stringify({ status: "ok", adapters: [] }), { status: 200 }),
+      configurable: true,
+      writable: true,
+    });
+    assert.deepEqual(await resolveRelayOrigin(false), { isRelay: false, confirmedLocal: true });
+
+    // 4. Loopback network error -> confirmedLocal=false (never wipes identity speculatively).
+    Object.defineProperty(globalThis, "fetch", {
+      value: async () => { throw new Error("ECONNREFUSED"); },
+      configurable: true,
+      writable: true,
+    });
+    assert.deepEqual(await resolveRelayOrigin(false), { isRelay: false, confirmedLocal: false });
+  } finally {
+    mgr.relayShell = origShell;
+    mgr.activeHostId = origActive;
+    mgr.wakeInstalled = origWake;
+    Object.defineProperty(globalThis, "window", { value: origWindow, configurable: true, writable: true });
+    Object.defineProperty(globalThis, "fetch", { value: origFetch, configurable: true, writable: true });
+  }
+});
+
+test("shouldOpenDevicesSheetOnBoot opens devices sheet when initialPairError is present even with paired hosts", async () => {
+  const { shouldOpenDevicesSheetOnBoot } = await import("../src/lib/relayClientHelpers.ts");
+  assert.equal(shouldOpenDevicesSheetOnBoot(0), true);
+  assert.equal(shouldOpenDevicesSheetOnBoot(2), false);
+  assert.equal(shouldOpenDevicesSheetOnBoot(2, "   "), false);
+  assert.equal(shouldOpenDevicesSheetOnBoot(2, "pairing code expired"), true);
+});

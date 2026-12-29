@@ -1,0 +1,3 @@
+# Monotonic 3-way merge driver for CatScoop anti-rot ratchet baseline.
+# Run `make health-setup-merge` once locally to enable automatic zero-conflict merges.
+/.catscoop.ratchet.json merge=catscoop-ratchet

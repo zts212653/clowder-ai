@@ -121,11 +121,7 @@
 
 .tpl-confirm-check {
   display: flex;
-  align-items: center;
-  gap: 7px;
   font-size: calc(var(--font-size-ui) - 1.5px);
-  color: var(--ink);
-  cursor: pointer;
 }
 
 .tpl-actions {

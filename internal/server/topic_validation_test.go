@@ -103,12 +103,15 @@ func TestTopicAgentEffortsValidation(t *testing.T) {
 		store.Agent{ID: "mock1", Name: "Mock1", DisplayName: "Mock1", Adapter: "mock", Available: true},
 	)
 	srv.harnessState.cache = []runtime.DetectedHarness{{
-		ID: "claude", ModelsSource: "live", DefaultEffortLevels: []string{"low", "medium", "high", "max"},
+		ID: "claude", ModelsSource: "live", DefaultModel: "fast-no-effort", DefaultEffortLevels: []string{"low", "medium", "high", "max"},
 		ModelOptions: []runtime.ModelOption{
 			{ID: "pro-persist", EffortLevels: []string{"low", "high", "persistent"}},
-			{ID: "fast-no-effort", EffortLevels: nil},
+			{ID: "fast-no-effort", IsDefault: true, EffortLevels: nil},
 		},
 	}}
+	if got := resolveHarnessEffortLevels(srv.harnessState.cache, "claude", ""); len(got) != 0 {
+		t.Fatalf("empty default fast-no-effort must match explicit model (nil), got %v", got)
+	}
 	h := srv.Handler()
 
 	// 1. POST rejects invalid effort levels, unknown agents, empty keys, and non-supporting adapters/models.
@@ -344,7 +347,7 @@ func TestModelOptionLooseLookupAndExactPriority(t *testing.T) {
 	t.Parallel()
 	srv := &Server{}
 	srv.harnessState.cache = []runtime.DetectedHarness{
-		{ID: "custom-bare", DefaultEffort: "medium", ModelOptions: []runtime.ModelOption{{ID: "alpha-pro-v1", EffortLevels: []string{"low", "high"}, DefaultEffort: "high"}}},
+		{ID: "custom-bare", DefaultModel: "alpha-pro-v1", DefaultEffort: "medium", ModelOptions: []runtime.ModelOption{{ID: "alpha-pro-v1", EffortLevels: []string{"low", "high"}, DefaultEffort: "high"}}},
 		{ID: "custom-prefixed", DefaultEffort: "medium", ModelOptions: []runtime.ModelOption{{ID: "vendor/alpha-pro-v1", EffortLevels: []string{"low", "xhigh"}, DefaultEffort: "xhigh"}}},
 		{ID: "custom-both", DefaultEffort: "medium", ModelOptions: []runtime.ModelOption{
 			{ID: "alpha-pro-v1", EffortLevels: []string{"low", "medium"}, DefaultEffort: "low"},
@@ -356,6 +359,7 @@ func TestModelOptionLooseLookupAndExactPriority(t *testing.T) {
 		adapter, model, wantDefault string
 		wantLevels                  []string
 	}{
+		{"custom-bare", "", "high", []string{"low", "high"}},
 		{"custom-bare", "vendor/alpha-pro-v1", "high", []string{"low", "high"}},
 		{"custom-prefixed", "alpha-pro-v1", "xhigh", []string{"low", "xhigh"}},
 		{"custom-both", "vendor/alpha-pro-v1", "high", []string{"low", "high"}},

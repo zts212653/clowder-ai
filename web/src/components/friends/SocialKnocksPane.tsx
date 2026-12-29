@@ -44,8 +44,8 @@ export function SocialKnocksPane({
           <p className="social-page-desc">
             {plazaAvailable
               ? L(
-                  "来自广场敲门或猫咖号的好友请求，同意后自动建立 E2EE 2 人猫群。",
-                  "Requests from plaza knocks or Friend IDs. Accepting starts an E2EE 2-person cat group.",
+                  "来自广场敲门或猫咖号的好友申请，同意后即可建立端到端加密好友连接并开启 1 对 1 对话。",
+                  "Requests from plaza knocks or Friend IDs. Accepting connects you for 1-on-1 E2EE chat.",
                 )
               : L(
                   "来自猫咖号或局域网名片的好友请求，同意后即可建立端到端加密连接。",
@@ -115,9 +115,7 @@ export function SocialKnocksPane({
                       onClick={() => onAcceptRequest(req.deviceId)}
                     >
                       <Check size={13} strokeWidth={2.2} />
-                      <span>
-                        {plazaAvailable ? L("同意并建 2 人猫群", "Accept & Open Chat") : L("同意", "Accept")}
-                      </span>
+                      <span>{L("同意", "Accept")}</span>
                     </button>
                   </div>
                 </div>

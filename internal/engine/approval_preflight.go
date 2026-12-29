@@ -12,6 +12,7 @@ const ActionEvolutionApply = "evolution.apply"
 
 type ApprovalPreflightRequest struct {
 	ExpectedVersion *int64
+	Option          string
 }
 type ApprovalPreflightHandler interface {
 	Preflight(ctx context.Context, approval store.Approval, req ApprovalPreflightRequest) error
@@ -19,6 +20,7 @@ type ApprovalPreflightHandler interface {
 type ApprovalPreflightError struct {
 	Code, Message, TargetType, TargetID, Field, CurrentContent string
 	ExpectedVersion, CurrentVersion                            int64
+	RefreshRequired                                            bool // The conflict is known but the latest target could not be read.
 }
 
 func (e *ApprovalPreflightError) Error() string {
@@ -36,6 +38,7 @@ type approvalResolveOptionsKey struct{}
 func withApprovalResolveOptions(ctx context.Context, in ResolveApprovalInput) context.Context {
 	return context.WithValue(ctx, approvalResolveOptionsKey{}, ApprovalPreflightRequest{
 		ExpectedVersion: in.ExpectedVersion,
+		Option:          strings.TrimSpace(in.Option),
 	})
 }
 func ResolveOptionsFromContext(ctx context.Context) ApprovalPreflightRequest {
@@ -48,7 +51,7 @@ func SanitizeApprovalForPublic(a store.Approval) store.Approval {
 	switch a.ActionType {
 	case ActionEvolutionApply:
 		a.ExecError = ""
-		a.PayloadJSON = filterJSONFields(a.PayloadJSON, "targetType", "targetId", "field", "baseVersion")
+		a.PayloadJSON = filterJSONFields(a.PayloadJSON, "targetType", "targetId", "field", "fields", "baseVersion")
 		if strings.TrimSpace(a.ExecResultJSON) != "" {
 			a.ExecResultJSON = filterJSONFields(a.ExecResultJSON, "targetType", "targetId", "field",
 				"beforeSnapshotVersion", "afterVersion", "beforeEmpty", "deleted", "undone", "undoVersion")

@@ -130,6 +130,74 @@ func TestResolveOrStartBackendSpawnsCompanionServeWhenNoneRunning(t *testing.T) 
 	}
 }
 
+func TestResolveOrStartBackendRecordedServerGraceWait(t *testing.T) {
+	t.Parallel()
+
+	t.Run("proceeds to spawn after outgoing PID exits during grace", func(t *testing.T) {
+		t.Parallel()
+		dbPath := filepath.Join(t.TempDir(), "clowder.db")
+		writeDesktopServerStateWithMode(t, dbPath, "127.0.0.1:45555", true)
+		st, err := handoff.ReadState(dbPath)
+		if err != nil {
+			t.Fatalf("read state: %v", err)
+		}
+		var aliveChecks atomic.Int32
+		target, err := attachOrWaitRecordedServerWithOps(dbPath, st, recordedServerOps{
+			queryHealth:    func(string) (handoff.HealthSnapshot, bool) { return handoff.HealthSnapshot{}, false },
+			isProcessAlive: func(int) bool { return aliveChecks.Add(1) <= 2 },
+			graceTimeout:   80 * time.Millisecond,
+			pollInterval:   5 * time.Millisecond,
+		})
+		if err != nil || target != nil {
+			t.Fatalf("expected (nil, nil) after outgoing PID exits, got target=%+v err=%v", target, err)
+		}
+	})
+
+	t.Run("reattaches when stalled PID recovers health during grace", func(t *testing.T) {
+		t.Parallel()
+		dbPath := filepath.Join(t.TempDir(), "clowder.db")
+		writeDesktopServerStateWithMode(t, dbPath, "127.0.0.1:45557", true)
+		st, err := handoff.ReadState(dbPath)
+		if err != nil {
+			t.Fatalf("read state: %v", err)
+		}
+		var healthChecks atomic.Int32
+		target, err := attachOrWaitRecordedServerWithOps(dbPath, st, recordedServerOps{
+			queryHealth: func(string) (handoff.HealthSnapshot, bool) {
+				if healthChecks.Add(1) >= 3 {
+					return handoff.HealthSnapshot{Version: "v2.1.3"}, true
+				}
+				return handoff.HealthSnapshot{}, false
+			},
+			isProcessAlive: func(int) bool { return true },
+			graceTimeout:   80 * time.Millisecond,
+			pollInterval:   5 * time.Millisecond,
+		})
+		if err != nil || target == nil || target.URL != "http://127.0.0.1:45557" || target.Attached {
+			t.Fatalf("expected managed reattach after health recovery, got target=%+v err=%v", target, err)
+		}
+	})
+
+	t.Run("fails closed when unhealthy PID stays alive past grace", func(t *testing.T) {
+		t.Parallel()
+		dbPath := filepath.Join(t.TempDir(), "clowder.db")
+		writeDesktopServerStateWithMode(t, dbPath, "127.0.0.1:45558", true)
+		st, err := handoff.ReadState(dbPath)
+		if err != nil {
+			t.Fatalf("read state: %v", err)
+		}
+		target, err := attachOrWaitRecordedServerWithOps(dbPath, st, recordedServerOps{
+			queryHealth:    func(string) (handoff.HealthSnapshot, bool) { return handoff.HealthSnapshot{}, false },
+			isProcessAlive: func(int) bool { return true },
+			graceTimeout:   40 * time.Millisecond,
+			pollInterval:   5 * time.Millisecond,
+		})
+		if target != nil || err == nil || !strings.Contains(err.Error(), "existing clowder server") {
+			t.Fatalf("expected fail-closed error, got target=%+v err=%v", target, err)
+		}
+	})
+}
+
 func forbiddenDesktopTestPort(port int) bool {
 	return port == 3003 || port == 3004 || port == 3030 || port == 6399
 }
@@ -390,9 +458,15 @@ func TestDesktopNeverBindsDeadWindowRuntimeReady(t *testing.T) {
 			t.Fatalf("parse %s: %v", name, err)
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "WindowRuntimeReady" {
-				pos := fset.Position(sel.Pos())
-				t.Errorf("%s:%d references dead Wails event WindowRuntimeReady (external backend URL never loads /wails/runtime.js; reuse desktopBridge GET /events instead)", pos.Filename, pos.Line)
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				switch sel.Sel.Name {
+				case "WindowRuntimeReady":
+					pos := fset.Position(sel.Pos())
+					t.Errorf("%s:%d references dead Wails event WindowRuntimeReady (external backend URL never loads /wails/runtime.js; reuse desktopBridge GET /events instead)", pos.Filename, pos.Line)
+				case "WindowFilesDropped":
+					pos := fset.Position(sel.Pos())
+					t.Errorf("%s:%d references dead Wails event WindowFilesDropped (external backend URL never serves /wails/runtime; handle drops via window._wails.handlePlatformFileDrop + desktopBridge POST /dropped-files instead)", pos.Filename, pos.Line)
+				}
 			}
 			return true
 		})

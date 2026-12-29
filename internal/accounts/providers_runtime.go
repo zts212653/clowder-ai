@@ -8,34 +8,51 @@ import (
 	"strings"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
 )
 
-// prepareProviderKeyRuntime materializes an isolated runtime environment when a member
-// is independently bound to a specific API provider key (`accountId = "provkey:<providerId>:<keyId>"`).
-func (m *Manager) prepareProviderKeyRuntime(adapter, providerID, keyID string) (PreparedRuntime, error) {
-	m.mu.Lock()
-	v := m.readVaultLocked()
-	m.seedProvidersFromHostLocked(&v)
-	var prov APIProvider
-	var key APIProviderKey
-	found := false
+// Remove ambient credentials before the runner applies the member's explicit
+// key. DSH also accepts per-provider environment references from its config.
+func providerKeyStripEnv() []string {
+	keys := append(clowderruntime.ProviderKeyEnvVars(),
+		"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "GOOGLE_API_KEY", "KIMI_API_KEY", "MOONSHOT_API_KEY", "ZAI_API_KEY", "ZHIPU_API_KEY",
+		"OPENCODE_API_KEY", "OPENCODE_GO_API_KEY", "OPENCODE_AUTH_CONTENT", "OPENCODE_CONFIG_CONTENT")
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		upper := strings.ToUpper(k)
+		if strings.HasPrefix(upper, "CLOWDER_PROV_") && strings.HasSuffix(upper, "_KEY") {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+func (m *Manager) lookupProviderKey(providerID, keyID string) (VaultFile, APIProvider, APIProviderKey, bool) {
+	v := m.readProviders()
 	for _, p := range v.Providers {
 		if p.ID != providerID {
 			continue
 		}
 		for _, k := range p.Keys {
 			if k.ID == keyID {
-				prov = p
-				key = k
-				found = true
-				break
+				return v, p, k, true
 			}
 		}
 	}
-	m.mu.Unlock()
+	return v, APIProvider{}, APIProviderKey{}, false
+}
+
+// prepareProviderKeyRuntime materializes an isolated runtime environment when a member
+// is independently bound to a specific API provider key (`accountId = "provkey:<providerId>:<keyId>"`).
+func (m *Manager) prepareProviderKeyRuntime(adapter, providerID, keyID string) (PreparedRuntime, error) {
+	profileDir := m.accountProfileDir(adapter, "provkey-"+providerID+"-"+keyID)
+	pmu := m.profileLock(profileDir)
+	pmu.Lock()
+	defer pmu.Unlock()
+	_, prov, key, found := m.lookupProviderKey(providerID, keyID)
 
 	if !found || strings.TrimSpace(key.APIKey) == "" {
-		return PreparedRuntime{}, fmt.Errorf("成员绑定的 API 密钥 (%s) 不存在或已移除，请在「设置 → 店里的猫」重新选择", providerBindingID(providerID, keyID))
+		return PreparedRuntime{}, fmt.Errorf("成员绑定的 API 密钥 (%s) 不存在或已移除，请在「设置 → 猫猫」重新选择", providerBindingID(providerID, keyID))
 	}
 
 	alias := prov.Name
@@ -43,19 +60,21 @@ func (m *Manager) prepareProviderKeyRuntime(adapter, providerID, keyID string) (
 		alias = prov.Name + " · " + key.Alias
 	}
 	bindingID := providerBindingID(providerID, keyID)
-	profileDir := m.accountProfileDir(adapter, "provkey-"+providerID+"-"+keyID)
 
 	switch adapter {
 	case AdapterDeepSeek:
 		return PreparedRuntime{
 			AccountID:    bindingID,
 			AccountAlias: alias,
+			StripEnv:     providerKeyStripEnv(),
 			ExtraEnv:     map[string]string{dshEnvKeyForProvider(prov): key.APIKey},
 		}, nil
 	case AdapterPi:
 		return m.preparePiProviderKeyRuntime(prov, key, bindingID, alias, profileDir)
 	case AdapterOpenCode:
 		return m.prepareOpenCodeProviderKeyRuntime(prov, key, bindingID, alias, profileDir)
+	case AdapterCodeArts:
+		return m.prepareCodeArtsProviderKeyRuntime(prov, key, bindingID, alias, profileDir)
 	default:
 		if ps, ok := snapshotPluginProviderSyncers()[strings.ToLower(strings.TrimSpace(adapter))]; ok && ps.PrepareProviderKeyRuntime != nil {
 			env, strip, err := ps.PrepareProviderKeyRuntime(prov, key, profileDir)
@@ -128,6 +147,7 @@ func (m *Manager) preparePiProviderKeyRuntime(prov APIProvider, key APIProviderK
 		AccountID:    bindingID,
 		AccountAlias: alias,
 		ProfileDir:   profileDir,
+		StripEnv:     providerKeyStripEnv(),
 		ExtraEnv:     map[string]string{"PI_CODING_AGENT_DIR": profileDir},
 	}, nil
 }
@@ -156,6 +176,7 @@ func (m *Manager) prepareOpenCodeProviderKeyRuntime(prov APIProvider, key APIPro
 		AccountID:    bindingID,
 		AccountAlias: alias,
 		ProfileDir:   profileDir,
+		StripEnv:     providerKeyStripEnv(),
 		ExtraEnv:     map[string]string{"XDG_DATA_HOME": profileDir},
 	}, nil
 }
@@ -164,11 +185,16 @@ func (m *Manager) removeProviderKeyProfileDirs(providerID, keyID string) {
 	if m == nil || m.vaultPath == "" || providerID == "" || keyID == "" {
 		return
 	}
-	sub := "provkey-" + providerID + "-" + keyID
-	for _, adp := range []string{AdapterPi, AdapterOpenCode, AdapterDeepSeek} {
-		_ = procutil.RemoveAll(m.accountProfileDir(adp, sub))
-	}
-	for adp := range snapshotPluginProviderSyncers() {
-		_ = procutil.RemoveAll(m.accountProfileDir(adp, sub))
+	m.forgetProviderProbe(providerID, keyID)
+	for adp := range allProviderTargetSyncers() {
+		dir := m.accountProfileDir(adp, "provkey-"+providerID+"-"+keyID)
+		pmu := m.profileLock(dir)
+		pmu.Lock()
+		// A preparation that started before the commit has now finished.
+		// Never purge a binding recreated since that commit.
+		if _, _, _, exists := m.lookupProviderKey(providerID, keyID); !exists {
+			m.removeProfile(dir)
+		}
+		pmu.Unlock()
 	}
 }

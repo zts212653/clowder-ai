@@ -1,4 +1,4 @@
-import { ArrowUpRight, Check, Clock, Play, Plus } from "lucide-react";
+import { ArrowUpRight, Check, Clock, Play, Plus, X } from "lucide-react";
 import { useMemo } from "react";
 import {
   isAgentReady,
@@ -9,6 +9,7 @@ import {
   type Topic,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { PageHeader } from "../ui/PageHeader";
 import { WorkingIndicator } from "../ui/WorkingIndicator";
 import { ScheduleCheckCard } from "./schedules/ScheduleCheckCard";
 import { ScheduleRail } from "./schedules/ScheduleRail";
@@ -45,27 +46,22 @@ function SchedulesTopbar({
 }) {
   const { L } = useI18n();
   return (
-    <header className="sched-topbar">
-      <div className="sched-topbar-left">
-        <span className="sched-topbar-title">{L("定时任务", "Schedules")}</span>
-        <span className="sched-topbar-sub">
-          {schedulesCount > 0 ? L(`${activeCount} / ${schedulesCount} 项启用中`, `${activeCount} / ${schedulesCount} active`) : L("共 0 项", "0 schedules")}
-        </span>
-      </div>
-      <div className="sched-topbar-actions">
-        {saveState === "saving" && <span className="sched-save-pill">{L("保存中…", "Saving…")}</span>}
-        {saveState === "saved" && <span className="sched-save-pill is-ok"><Check size={12} /><span>{L("已自动保存", "Saved")}</span></span>}
-        {saveState === "error" && <span className="sched-save-pill is-error">{saveError}</span>}
-        {unimportedPaseoCount > 0 && (
-          <button type="button" className="btn btn-sm" disabled={importing} onClick={onImportPaseo}>
-            {L(`导入 Paseo (${unimportedPaseoCount})`, `Import Paseo (${unimportedPaseoCount})`)}
-          </button>
-        )}
-        <button type="button" className="btn primary btn-sm" onClick={onStartNew}>
-          <Plus size={14} /><span>{L("新建定时任务", "New Schedule")}</span>
+    <PageHeader
+      title={L("定时任务", "Schedules")}
+      meta={schedulesCount > 0 ? L(`${activeCount} / ${schedulesCount} 项启用中`, `${activeCount} / ${schedulesCount} active`) : L("共 0 项", "0 schedules")}
+    >
+      {saveState === "saving" && <span className="sched-save-pill">{L("保存中…", "Saving…")}</span>}
+      {saveState === "saved" && <span className="sched-save-pill is-ok"><Check size={12} /><span>{L("已自动保存", "Saved")}</span></span>}
+      {saveState === "error" && <span className="sched-save-pill is-error" title={saveError}>{saveError}</span>}
+      {unimportedPaseoCount > 0 && (
+        <button type="button" className="btn btn-sm" disabled={importing} onClick={onImportPaseo}>
+          {L(`导入 Paseo (${unimportedPaseoCount})`, `Import Paseo (${unimportedPaseoCount})`)}
         </button>
-      </div>
-    </header>
+      )}
+      <button type="button" className="btn primary btn-sm" onClick={onStartNew}>
+        <Plus size={14} /><span>{L("新建定时任务", "New Schedule")}</span>
+      </button>
+    </PageHeader>
   );
 }
 
@@ -79,6 +75,7 @@ function ScheduleDetailHeader({
   editor: ReturnType<typeof useScheduleEditor>;
 }) {
   const { L } = useI18n();
+  const dismissLabel = L("知道了，关闭此提示", "Dismiss error notice");
   return (
     <div className="sched-detail-head">
       <div className="sched-title-col">
@@ -93,7 +90,15 @@ function ScheduleDetailHeader({
             onBlur={editor.handleFlushText}
           />
         </div>
-        <div className={`sched-subtitle${subtitleIsError ? " is-error" : ""}`}>{subtitleText}</div>
+        <div className={`sched-subtitle${subtitleIsError ? " is-error" : ""}`}>
+          <span className="sched-subtitle-text">{subtitleText}</span>
+          {subtitleIsError && (
+            <button type="button" className="sched-path-del sched-error-dismiss" title={dismissLabel} aria-label={dismissLabel}
+              disabled={editor.dismissingError} onClick={editor.handleDismissError}>
+              <X size={13} />
+            </button>
+          )}
+        </div>
       </div>
       <div className="sched-head-actions">
         {!draft.isNew && (
@@ -197,7 +202,7 @@ export function SchedulesView({
 
   const { draft, selectedSchedule } = editor;
   const boundTopicTitle = draft?.topicId ? topicMap.get(draft.topicId)?.title || L("绑定话题", "Bound topic") : "";
-  const subtitleIsError = Boolean(!draft?.isNew && (selectedSchedule?.lastStatus === "error" || selectedSchedule?.lastCheckStatus === "error"));
+  const subtitleIsError = Boolean(!draft?.isNew && selectedSchedule?.lastStatus !== "running" && (selectedSchedule?.lastStatus === "error" || selectedSchedule?.lastCheckStatus === "error"));
   const subtitleText = useMemo(() => buildScheduleSubtitle(draft, selectedSchedule, L, resolvedLocale), [draft, selectedSchedule, L, resolvedLocale]);
 
   return (

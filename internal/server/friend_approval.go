@@ -13,7 +13,6 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
-	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -81,7 +80,7 @@ func (h friendSendHandler) Validate(ctx context.Context, tp store.Topic, raw jso
 		FriendDeviceID: f.DeviceID,
 		ThreadID:       p.ThreadID,
 		LocalTopicID:   tp.ID,
-		IsFriendTopic:  store.IsFriendTopicExternalKey(tp.ExternalKey),
+		IsFriendTopic:  store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsFriendThreadTopicExternalKey(tp.ExternalKey),
 	})
 	if err != nil {
 		return result, err
@@ -141,13 +140,10 @@ func hashApprovalFile(realPath string) (string, int64, error) {
 		return "", 0, err
 	}
 	digest := sha256.New()
-	size, err := io.Copy(digest, io.LimitReader(src, relay.DefaultMaxRoomFileBytes+1))
+	size, err := io.Copy(digest, src)
 	_ = src.Close()
 	if err != nil {
 		return "", 0, err
-	}
-	if size > relay.DefaultMaxRoomFileBytes {
-		return "", 0, relay.ErrRoomFileTooLarge
 	}
 	return fmt.Sprintf("%x", digest.Sum(nil)), size, nil
 }

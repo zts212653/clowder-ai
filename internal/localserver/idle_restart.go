@@ -2,6 +2,7 @@ package localserver
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"os/exec"
@@ -36,7 +37,9 @@ func (inst *Instance) ActiveTopicTitles(ctx context.Context) []string {
 }
 
 func (inst *Instance) handleColdRestart(_ context.Context, reason string) error {
-	return inst.spawnDeferredColdRestart(server.DeferRestartRequest{
+	inst.idleRestartMu.Lock()
+	defer inst.idleRestartMu.Unlock()
+	return inst.startColdRestartLocked(server.DeferRestartRequest{
 		TargetVersion: inst.version,
 		Reason:        reason,
 	})
@@ -74,6 +77,17 @@ func (inst *Instance) handleDeferRestart(ctx context.Context, req server.DeferRe
 	working := inst.activeTopicTitles(ctx)
 
 	inst.idleRestartMu.Lock()
+	defer inst.idleRestartMu.Unlock()
+	if req.Immediate {
+		if err := inst.startColdRestartLocked(req); err != nil {
+			return server.DeferRestartResult{}, err
+		}
+		if inst.idleRestartCancel != nil {
+			inst.idleRestartCancel()
+			inst.idleRestartCancel = nil
+		}
+		return server.DeferRestartResult{Armed: true, Mode: "immediate", WorkingTopics: working}, nil
+	}
 	if inst.idleRestartCancel != nil {
 		inst.idleRestartCancel()
 	}
@@ -87,11 +101,6 @@ func (inst *Instance) handleDeferRestart(ctx context.Context, req server.DeferRe
 	if stableTicks <= 0 {
 		stableTicks = defaultIdleRestartStableTicks
 	}
-	execFn := inst.idleRestartExecFn
-	if execFn == nil {
-		execFn = inst.spawnDeferredColdRestart
-	}
-	inst.idleRestartMu.Unlock()
 
 	log.Printf("deferred idle restart armed (target=%s, working=%d, reason=%s)",
 		strings.TrimSpace(req.TargetVersion), len(working), strings.TrimSpace(req.Reason))
@@ -119,7 +128,12 @@ func (inst *Instance) handleDeferRestart(ctx context.Context, req server.DeferRe
 					continue
 				}
 				log.Printf("all topics idle; executing deferred restart into %s", strings.TrimSpace(req.TargetVersion))
-				if err := execFn(req); err != nil {
+				inst.idleRestartMu.Lock()
+				defer inst.idleRestartMu.Unlock()
+				if watchCtx.Err() != nil {
+					return
+				}
+				if err := inst.startColdRestartLocked(req); err != nil {
 					log.Printf("warn: deferred idle restart failed: %v", err)
 				}
 				return
@@ -135,7 +149,22 @@ func (inst *Instance) handleDeferRestart(ctx context.Context, req server.DeferRe
 	}, nil
 }
 
-func (inst *Instance) spawnDeferredColdRestart(req server.DeferRestartRequest) error {
+// ColdRestartCommand prevents a host-launched helper from inheriting agent identity or turn overrides.
+func ColdRestartCommand(exe, data string) *exec.Cmd {
+	cmd := procutil.Command(exe, "restart", "--data", data, "--force", "--cold")
+	cmd.Env = procutil.CleanDaemonEnv(os.Environ())
+	return cmd
+}
+
+func (inst *Instance) startColdRestartLocked(req server.DeferRestartRequest) error {
+	if inst.restartRunning {
+		return errors.New("已有冷重启正在执行")
+	}
+	if inst.idleRestartExecFn != nil {
+		err := inst.idleRestartExecFn(req)
+		inst.restartRunning = err == nil
+		return err
+	}
 	exe := strings.TrimSpace(req.CLIBinPath)
 	if exe == "" {
 		resolved, err := ResolveExecutablePath()
@@ -144,19 +173,18 @@ func (inst *Instance) spawnDeferredColdRestart(req server.DeferRestartRequest) e
 		}
 		exe = strings.TrimSuffix(resolved, " (deleted)")
 	}
-	args := []string{"restart", "--data", inst.dataPath, "--force", "--cold"}
-	if strings.TrimSpace(inst.addr) != "" {
-		args = append(args, "--addr", inst.addr)
+	cmd := ColdRestartCommand(exe, inst.dataPath)
+	if addr := strings.TrimSpace(req.Addr); addr != "" {
+		cmd.Args = append(cmd.Args, "--addr", addr)
+	} else if strings.TrimSpace(inst.addr) != "" {
+		cmd.Args = append(cmd.Args, "--addr", inst.addr)
 	}
 	if bkp := strings.TrimSpace(req.BackupBinPath); bkp != "" {
-		args = append(args, "--verify-backup", bkp)
+		cmd.Args = append(cmd.Args, "--verify-backup", bkp)
 	}
 	if req.RestartDesktop && strings.TrimSpace(req.DesktopPath) != "" {
-		args = append(args, "--restart-desktop", strings.TrimSpace(req.DesktopPath))
+		cmd.Args = append(cmd.Args, "--restart-desktop", strings.TrimSpace(req.DesktopPath))
 	}
-	cmd := exec.Command(exe, args...)
-	procutil.HideWindow(cmd)
-	cmd.Stdin = nil
 	if logFile, err := os.OpenFile(LogPath(inst.dataPath), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		cmd.Stdout = logFile
 		cmd.Stderr = logFile
@@ -165,6 +193,15 @@ func (inst *Instance) spawnDeferredColdRestart(req server.DeferRestartRequest) e
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	_ = cmd.Process.Release()
+	inst.restartRunning = true
+	go func() {
+		err := cmd.Wait()
+		inst.idleRestartMu.Lock()
+		inst.restartRunning = false
+		inst.idleRestartMu.Unlock()
+		if err != nil {
+			log.Printf("cold restart helper failed: %v", err)
+		}
+	}()
 	return nil
 }

@@ -1,5 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isFriendTopic, isGroupTopic, type Agent, type Project, type Topic } from "../../lib/api";
+import { useCallback, useMemo, useState } from "react";
+import {
+  isCompanionDailyTopic,
+  isSocialChatTopic,
+  type Agent,
+  type Project,
+  type Topic,
+} from "../../lib/api";
 import {
   readSidebarSectionCollapsed,
   writeSidebarSectionCollapsed,
@@ -13,9 +19,9 @@ import {
   computeNextFolderDisplayLimit,
   findActiveFolderEntry,
   revealSelection,
+  sidebarLocateTarget,
   FOLDER_TOPIC_INITIAL_LIMIT,
   getPrimaryProjectId,
-  NO_PROJECT_GROUP_ID,
   readCollapsedProjectIds,
   readSidebarProjectOrder,
   readSidebarViewPrefs,
@@ -34,132 +40,89 @@ import {
   EMPTY_TOPIC_FILTER,
   filterTopics,
   hasActiveTopicFilter,
+  isHiddenSubtopic,
+  matchesTopicQuery,
   type TopicFilterState,
   type TopicSortBy,
   type TopicStatusFilter,
 } from "../../lib/topicFilter";
 import {
+  sidebarAnchorId,
   ancestorTopicIdsForTopic,
   buildSidebarTreeRows,
+  collectAttachedHiddenSubtopicIds,
+  indexHiddenSubtopics,
+  resolveHiddenSubtopicAttachment,
   type SidebarTopUnit,
   type SidebarTreeRow,
 } from "../../lib/topicTree";
 
-function useActiveTopicExpansion({
-  activeTopicId,
-  topics,
-  archivedTopics,
-  useProjectGroups,
-  projectGroups,
-  setCollapsedProjectIds,
-  setCollapsedParentIds,
-  setFolderDisplayLimits,
-}: {
-  activeTopicId: string | null;
-  topics: Topic[];
-  archivedTopics: Topic[];
-  useProjectGroups: boolean;
-  projectGroups: SidebarProjectGroup[];
-  setCollapsedProjectIds: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
-  setCollapsedParentIds: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
-  setFolderDisplayLimits: React.Dispatch<React.SetStateAction<Record<string, number>>>;
-}) {
-  const lastSelection = useRef<string | null>(null);
-  const lastRevealedRef = useRef("");
-  const activeMeta = useMemo(() => {
-    if (!activeTopicId) {
-      return { pinned: false, projectId: "", groupName: "", ancestorsKey: "" };
-    }
-    const active =
-      topics.find((t) => t.id === activeTopicId) ??
-      archivedTopics.find((t) => t.id === activeTopicId);
-    if (!active) {
-      return { pinned: false, projectId: "", groupName: "", ancestorsKey: "" };
-    }
-    const ancestors = active.sourceTopicId ? ancestorTopicIdsForTopic(active, topics) : [];
-    return {
-      pinned: Boolean(active.pinned && !active.archived),
-      projectId: getPrimaryProjectId(active),
-      groupName: active.groupName ?? "",
-      ancestorsKey: ancestors.join(","),
-    };
-  }, [activeTopicId, topics, archivedTopics]);
+const COLLAPSED_PARENTS_KEY = "clowder.collapsedParentIds.v1";
+const EXPANDED_HIDDEN_PARENTS_KEY = "clowder.expandedHiddenParentIds.v1";
 
-  const activeFolderEntry = useMemo(
-    () => (useProjectGroups && !activeMeta.pinned ? findActiveFolderEntry(projectGroups, activeTopicId) : null),
-    [useProjectGroups, activeMeta.pinned, projectGroups, activeTopicId],
-  );
+function readBoolRecord(key: string): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
 
-  useEffect(() => {
-    const previous = lastSelection.current;
-    lastSelection.current = useProjectGroups && !activeMeta.pinned && activeMeta.projectId ? activeTopicId : null;
-    if (!activeTopicId || activeMeta.pinned || !activeMeta.projectId) return;
+function writeBoolRecord(key: string, map: Record<string, boolean>): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
-    if (useProjectGroups) {
-      const pid = activeMeta.projectId;
-      setCollapsedProjectIds((prev) => {
-        const next = revealSelection(prev, previous, activeTopicId, pid, activeMeta.groupName);
-        if (next !== prev) writeCollapsedProjectIds(next);
-        return next;
-      });
-    }
-
-    if (!activeMeta.ancestorsKey) return;
-    const toExpand = activeMeta.ancestorsKey.split(",").filter(Boolean);
-    if (toExpand.length === 0) return;
-    setCollapsedParentIds((prev) => {
+function revealTopic(
+  target: Topic,
+  topics: Topic[],
+  pending: ReadonlyMap<string, number> | undefined,
+  prefs: ReturnType<typeof useSidebarPrefs>,
+  projectGroups: SidebarProjectGroup[],
+  attachedInTree: boolean,
+) {
+  if (isSocialChatTopic(target)) {
+    return;
+  }
+  const attached = attachedInTree ? resolveHiddenSubtopicAttachment(target, topics, pending) : null;
+  const owner = attached?.owner ?? target;
+  const toExpand = attached
+    ? attached.ancestorsTopDown
+    : target.sourceTopicId && !target.pinned
+      ? ancestorTopicIdsForTopic(target, topics)
+      : [];
+  if (toExpand.length > 0) {
+    prefs.setCollapsedParentIds((prev) => {
       let changed = false;
       const next = { ...prev };
       for (const id of toExpand) {
         if (next[id]) {
-          next[id] = false;
+          delete next[id];
           changed = true;
         }
       }
       if (!changed) return prev;
-      try {
-        window.localStorage.setItem("clowder.collapsedParentIds.v1", JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      writeBoolRecord(COLLAPSED_PARENTS_KEY, next);
       return next;
     });
-  }, [
-    activeTopicId,
-    activeMeta.pinned,
-    activeMeta.projectId,
-    activeMeta.groupName,
-    activeMeta.ancestorsKey,
-    useProjectGroups,
-    setCollapsedProjectIds,
-    setCollapsedParentIds,
-  ]);
-
-  useEffect(() => {
-    if (!useProjectGroups || !activeTopicId || activeMeta.pinned) {
-      lastRevealedRef.current = "";
-      return;
+  }
+  if (owner.pinned && !owner.archived) {
+    prefs.expandSection("pinned");
+    return "pinned";
+  }
+  if (projectGroups.length) {
+    prefs.expandProjectSection(getPrimaryProjectId(owner), owner.groupName ?? "");
+    const entry = findActiveFolderEntry(projectGroups, target.id);
+    if (entry && entry.index >= FOLDER_TOPIC_INITIAL_LIMIT) {
+      prefs.setFolderDisplayLimits((prev) =>
+        (prev[entry.folderKey] ?? 0) > entry.index ? prev : { ...prev, [entry.folderKey]: entry.index + 1 },
+      );
     }
-    if (!activeFolderEntry) return;
-    const sig = `${activeTopicId}::${activeFolderEntry.folderKey}`;
-    if (lastRevealedRef.current === sig) return;
-    lastRevealedRef.current = sig;
-    const needed = activeFolderEntry.index + 1;
-    if (needed <= FOLDER_TOPIC_INITIAL_LIMIT) return;
-    setFolderDisplayLimits((prev) => {
-      const cur = prev[activeFolderEntry.folderKey] ?? FOLDER_TOPIC_INITIAL_LIMIT;
-      if (cur >= needed) return prev;
-      return { ...prev, [activeFolderEntry.folderKey]: needed };
-    });
-  }, [
-    useProjectGroups,
-    activeTopicId,
-    activeMeta.pinned,
-    activeFolderEntry,
-    setFolderDisplayLimits,
-  ]);
-
-  return activeMeta.pinned;
+  }
 }
 
 function useSidebarPrefs() {
@@ -169,14 +132,12 @@ function useSidebarPrefs() {
     readCollapsedProjectIds(),
   );
   const [folderDisplayLimits, setFolderDisplayLimits] = useState<Record<string, number>>({});
-  const [collapsedParentIds, setCollapsedParentIds] = useState<Record<string, boolean>>(() => {
-    try {
-      const raw = window.localStorage.getItem("clowder.collapsedParentIds.v1");
-      return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
-    } catch {
-      return {};
-    }
-  });
+  const [collapsedParentIds, setCollapsedParentIds] = useState<Record<string, boolean>>(() =>
+    readBoolRecord(COLLAPSED_PARENTS_KEY),
+  );
+  const [expandedHiddenParentIds, setExpandedHiddenParentIds] = useState<Record<string, boolean>>(() =>
+    readBoolRecord(EXPANDED_HIDDEN_PARENTS_KEY),
+  );
   const [sectionCollapsed, setSectionCollapsed] = useState<SidebarSectionCollapsedState>(() =>
     readSidebarSectionCollapsed(),
   );
@@ -194,6 +155,14 @@ function useSidebarPrefs() {
     setViewPrefs((prev) => {
       if (prev.sortBy === sortBy) return prev;
       const next = { ...prev, sortBy };
+      writeSidebarViewPrefs(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleShowHiddenSubtopics = useCallback(() => {
+    setViewPrefs((prev) => {
+      const next = { ...prev, showHiddenSubtopics: !prev.showHiddenSubtopics };
       writeSidebarViewPrefs(next);
       return next;
     });
@@ -226,20 +195,20 @@ function useSidebarPrefs() {
 
   const expandProjectSection = useCallback((projectId: string, sectionName: string) => {
     setCollapsedProjectIds((prev) => {
-      const next = { ...prev, [projectId]: false, [projectId + "::" + sectionName]: false };
-      writeCollapsedProjectIds(next);
+      const next = revealSelection(prev, projectId, sectionName);
+      if (next !== prev) writeCollapsedProjectIds(next);
       return next;
     });
   }, []);
 
-  const toggleParentCollapsed = useCallback((parentId: string) => {
-    setCollapsedParentIds((prev) => {
-      const next = { ...prev, [parentId]: !prev[parentId] };
-      try {
-        window.localStorage.setItem("clowder.collapsedParentIds.v1", JSON.stringify(next));
-      } catch {
-        // ignore storage quota errors
-      }
+  const toggleParentCollapsed = useCallback((parentId: string, defaultCollapsed = false) => {
+    const setMap = defaultCollapsed ? setExpandedHiddenParentIds : setCollapsedParentIds;
+    const key = defaultCollapsed ? EXPANDED_HIDDEN_PARENTS_KEY : COLLAPSED_PARENTS_KEY;
+    setMap((prev) => {
+      const next = { ...prev };
+      if (next[parentId]) delete next[parentId];
+      else next[parentId] = true;
+      writeBoolRecord(key, next);
       return next;
     });
   }, []);
@@ -278,11 +247,13 @@ function useSidebarPrefs() {
     setFolderDisplayLimits,
     collapsedParentIds,
     setCollapsedParentIds,
+    expandedHiddenParentIds,
     sectionCollapsed,
     toggleSectionCollapsed,
     expandSection,
     handleChangeGroupBy,
     handleChangeSortBy,
+    handleToggleShowHiddenSubtopics,
     toggleProjectCollapsed,
     expandFolderDisplayLimit,
     collapseFolderDisplayLimit,
@@ -345,10 +316,12 @@ function useSidebarLookupMeta(
   archivedTopicsCount: number | undefined,
   agents: Agent[],
   pool: Topic[],
+  pending?: ReadonlyMap<string, number>,
+  showHiddenSubtopics = false,
 ) {
   const statusCounts = useMemo(
-    () => computeTopicStatusCounts(topics, archivedTopics, archivedTopicsCount),
-    [topics, archivedTopics, archivedTopicsCount],
+    () => computeTopicStatusCounts(topics, archivedTopics, archivedTopicsCount, pending, showHiddenSubtopics),
+    [topics, archivedTopics, archivedTopicsCount, pending, showHiddenSubtopics],
   );
   const { projects: filterProjects, unassignedCount } = useMemo(
     () => collectFilterProjects(pool),
@@ -373,6 +346,7 @@ function useSidebarLookupMeta(
 }
 
 function useSidebarDerivedViews({
+  topicPendingCounts,
   projects,
   topics,
   archivedTopics,
@@ -389,6 +363,7 @@ function useSidebarDerivedViews({
   projectOrder,
   collapsedProjectIds,
   collapsedParentIds,
+  expandedHiddenParentIds,
 }: {
   projects: Project[];
   topics: Topic[];
@@ -402,18 +377,36 @@ function useSidebarDerivedViews({
   archivedOnly: boolean;
   pinnedOnly: boolean;
   dragGuard: { filterActive: boolean; query: string; archivedOnly: boolean };
+  topicPendingCounts?: ReadonlyMap<string, number>;
   viewPrefs: SidebarViewPrefs;
   projectOrder: string[];
   collapsedProjectIds: Record<string, boolean>;
   collapsedParentIds: Record<string, boolean>;
+  expandedHiddenParentIds: Record<string, boolean>;
 }) {
   const nonGroupTopics = useMemo(
-    () => topics.filter((t) => !isGroupTopic(t) && !isFriendTopic(t)),
+    () => topics.filter((t) => !isSocialChatTopic(t)),
     [topics],
   );
+  const hiddenSubtopics = useMemo(
+    () =>
+      nonGroupTopics.filter(
+        (t) => !isCompanionDailyTopic(t, companionTopicId) && isHiddenSubtopic(t, topicPendingCounts),
+      ),
+    [nonGroupTopics, companionTopicId, topicPendingCounts],
+  );
   const { pool, items: filteredItems } = useMemo(
-    () => filterTopics(nonGroupTopics, archivedTopics, query, filter, companionTopicId),
-    [nonGroupTopics, archivedTopics, query, filter, companionTopicId],
+    () =>
+      filterTopics(
+        nonGroupTopics,
+        archivedTopics,
+        query,
+        filter,
+        companionTopicId,
+        topicPendingCounts,
+        viewPrefs.showHiddenSubtopics,
+      ),
+    [nonGroupTopics, archivedTopics, query, filter, companionTopicId, topicPendingCounts, viewPrefs.showHiddenSubtopics],
   );
 
   const mainList = useMemo(
@@ -428,33 +421,71 @@ function useSidebarDerivedViews({
     return splitPinnedTopics(mainList, viewPrefs.sortBy, { alreadySorted: true });
   }, [archivedOnly, mainList, viewPrefs.sortBy]);
 
+  const attachHidden = !archivedOnly && !filterActive && !query.trim() && hiddenSubtopics.length > 0;
+  const hiddenIndex = useMemo(
+    () => (attachHidden ? indexHiddenSubtopics(hiddenSubtopics) : undefined),
+    [attachHidden, hiddenSubtopics],
+  );
+  const defaultCollapsedHidden = !viewPrefs.showHiddenSubtopics;
+
+  const { regularTreeRoots, regularVisibleCount } = useMemo(() => {
+    if (!hiddenIndex || !viewPrefs.showHiddenSubtopics) {
+      return { regularTreeRoots: regularItems, regularVisibleCount: regularItems.length };
+    }
+    const visibleAnchors = mainList.filter((t) => !isHiddenSubtopic(t, topicPendingCounts));
+    const attachedIds = collectAttachedHiddenSubtopicIds(visibleAnchors, hiddenIndex);
+    const pinnedAttachedIds = collectAttachedHiddenSubtopicIds(pinnedItems, hiddenIndex);
+    return {
+      regularTreeRoots: regularItems.filter((t) => !attachedIds.has(t.id)),
+      regularVisibleCount: regularItems.filter((t) => !pinnedAttachedIds.has(t.id)).length,
+    };
+  }, [hiddenIndex, viewPrefs.showHiddenSubtopics, mainList, pinnedItems, regularItems, topicPendingCounts]);
+
+  const sharedTreeOpts = useMemo(
+    () => ({
+      sortBy: viewPrefs.sortBy,
+      unreadExcludeTopicId,
+      hiddenSubtopics: hiddenIndex,
+      defaultCollapsedHidden,
+      expandedHiddenParentIds,
+    }),
+    [viewPrefs.sortBy, unreadExcludeTopicId, hiddenIndex, defaultCollapsedHidden, expandedHiddenParentIds],
+  );
+
+  const pinnedTree = useMemo(
+    () =>
+      buildSidebarTreeRows(pinnedItems, collapsedParentIds, activeTopicId, {
+        ...sharedTreeOpts,
+        flatRoots: true,
+      }),
+    [pinnedItems, collapsedParentIds, activeTopicId, sharedTreeOpts],
+  );
+
   const useProjectGroups = viewPrefs.groupBy === "project" && !pinnedOnly && !archivedOnly;
   const projectGroups = useMemo(() => {
     if (!useProjectGroups) return [];
-    return buildSidebarProjectGroups(regularItems, {
+    return buildSidebarProjectGroups(regularTreeRoots, {
+      ...sharedTreeOpts,
       projects,
       pinnedTopics: pinnedItems,
       hideEmpty: filterActive || !!query.trim(),
-      sortBy: viewPrefs.sortBy,
       projectOrder,
       collapsedProjectIds,
       collapsedParentIds,
       activeTopicId,
-      unreadExcludeTopicId,
     });
   }, [
     useProjectGroups,
+    regularTreeRoots,
+    sharedTreeOpts,
     projects,
     pinnedItems,
     filterActive,
     query,
-    regularItems,
-    viewPrefs.sortBy,
     projectOrder,
     collapsedProjectIds,
     collapsedParentIds,
     activeTopicId,
-    unreadExcludeTopicId,
   ]);
 
   const useTopicTree =
@@ -467,23 +498,13 @@ function useSidebarDerivedViews({
         rows: [] as SidebarTreeRow[],
       };
     }
-    return buildSidebarTreeRows(regularItems, collapsedParentIds, activeTopicId, {
-      sortBy: viewPrefs.sortBy,
-      unreadExcludeTopicId,
-    });
-  }, [
-    useTopicTree,
-    regularItems,
-    collapsedParentIds,
-    activeTopicId,
-    viewPrefs.sortBy,
-    unreadExcludeTopicId,
-  ]);
+    return buildSidebarTreeRows(regularTreeRoots, collapsedParentIds, activeTopicId, sharedTreeOpts);
+  }, [useTopicTree, regularTreeRoots, collapsedParentIds, activeTopicId, sharedTreeOpts]);
 
   const draggableProjectIds = useMemo(
     () =>
       canDragProjectGroups(viewPrefs, dragGuard)
-        ? projectGroups.filter((g) => g.id !== NO_PROJECT_GROUP_ID).map((g) => g.id)
+        ? projectGroups.map((g) => g.id)
         : [],
     [viewPrefs, dragGuard, projectGroups],
   );
@@ -492,7 +513,10 @@ function useSidebarDerivedViews({
     pool,
     mainList,
     pinnedItems,
+    pinnedTree,
     regularItems,
+    regularVisibleCount,
+    hiddenSubtopicsCount: hiddenSubtopics.length,
     useProjectGroups,
     projectGroups,
     useTopicTree,
@@ -508,7 +532,8 @@ export function useSidebarState({
   archivedTopics,
   archivedTopicsCount,
   agents,
-  activeTopicId,
+  topicPendingCounts,
+  activeTopicId: selectedId,
   isTopicSelectionAllowed = true,
   manuallyUnreadTopicId = null,
   companionTopicId,
@@ -518,6 +543,7 @@ export function useSidebarState({
   archivedTopics: Topic[];
   archivedTopicsCount?: number;
   agents: Agent[];
+  topicPendingCounts?: ReadonlyMap<string, number>;
   activeTopicId: string | null;
   isTopicSelectionAllowed?: boolean;
   manuallyUnreadTopicId?: string | null;
@@ -525,15 +551,30 @@ export function useSidebarState({
 }) {
   const prefs = useSidebarPrefs();
   const filterState = useSidebarFilter();
+  const anchorOpts = useMemo(
+    () => ({
+      showHiddenSubtopics: prefs.viewPrefs.showHiddenSubtopics,
+      expandedHiddenParentIds: prefs.expandedHiddenParentIds,
+    }),
+    [prefs.viewPrefs.showHiddenSubtopics, prefs.expandedHiddenParentIds],
+  );
+  const anchorTopicId = useMemo(
+    () =>
+      filterState.query.trim()
+        ? selectedId
+        : sidebarAnchorId(selectedId, topics, topicPendingCounts, anchorOpts),
+    [filterState.query, selectedId, topics, topicPendingCounts, anchorOpts],
+  );
   const unreadExcludeTopicId =
-    isTopicSelectionAllowed && activeTopicId && activeTopicId !== manuallyUnreadTopicId
-      ? activeTopicId
+    isTopicSelectionAllowed && selectedId && selectedId !== manuallyUnreadTopicId
+      ? selectedId
       : null;
   const derived = useSidebarDerivedViews({
+    topicPendingCounts,
     projects,
     topics,
     archivedTopics,
-    activeTopicId,
+    activeTopicId: selectedId,
     unreadExcludeTopicId,
     companionTopicId,
     query: filterState.query,
@@ -546,22 +587,65 @@ export function useSidebarState({
     projectOrder: prefs.projectOrder,
     collapsedProjectIds: prefs.collapsedProjectIds,
     collapsedParentIds: prefs.collapsedParentIds,
+    expandedHiddenParentIds: prefs.expandedHiddenParentIds,
   });
 
-  const activePinned = useActiveTopicExpansion({
-    activeTopicId,
+  const [locateTargetId, setLocateTargetId] = useState<string | null>(null);
+  const requestLocateTopic = (topic: Topic) => {
+    const target = sidebarLocateTarget(topic.id, topics, topicPendingCounts, anchorOpts);
+    if (!target) return;
+    if (!isSocialChatTopic(target)) {
+      const { query, filter, filterActive } = filterState;
+      if (query.trim() && !matchesTopicQuery(target, query)) filterState.setQuery("");
+      if (
+        filterActive &&
+        !filterTopics(
+          [target],
+          [],
+          "",
+          filter,
+          companionTopicId,
+          topicPendingCounts,
+          prefs.viewPrefs.showHiddenSubtopics,
+        ).items.length
+      ) {
+        filterState.resetFilters();
+      }
+    }
+    setLocateTargetId(target.id);
+  };
+  const targetId = locateTargetId ?? anchorTopicId;
+  const target = useMemo(() => topics.find((t) => t.id === targetId && !t.archived)
+    ?? (!locateTargetId ? archivedTopics.find((t) => t.id === targetId) : undefined),
+    [topics, archivedTopics, targetId, locateTargetId],
+  );
+
+  const lookup = useSidebarLookupMeta(
     topics,
     archivedTopics,
-    useProjectGroups: derived.useProjectGroups,
-    projectGroups: derived.projectGroups,
-    setCollapsedProjectIds: prefs.setCollapsedProjectIds,
-    setCollapsedParentIds: prefs.setCollapsedParentIds,
-    setFolderDisplayLimits: prefs.setFolderDisplayLimits,
-  });
-
-  const lookup = useSidebarLookupMeta(topics, archivedTopics, archivedTopicsCount, agents, derived.pool);
+    archivedTopicsCount,
+    agents,
+    derived.pool,
+    topicPendingCounts,
+    prefs.viewPrefs.showHiddenSubtopics,
+  );
 
   return {
+    selectedTopicId: selectedId,
+    activeTopicId: selectedId,
+    locateTargetId,
+    setLocateTargetId,
+    requestLocateTopic,
+    target,
+    revealTopic: (topic: Topic) =>
+      revealTopic(
+        topic,
+        topics,
+        topicPendingCounts,
+        prefs,
+        derived.projectGroups,
+        !filterState.archivedOnly && !filterState.filterActive && !filterState.query.trim(),
+      ),
     query: filterState.query,
     setQuery: filterState.setQuery,
     filter: filterState.filter,
@@ -581,6 +665,7 @@ export function useSidebarState({
     expandSection: prefs.expandSection,
     handleChangeGroupBy: prefs.handleChangeGroupBy,
     handleChangeSortBy: prefs.handleChangeSortBy,
+    handleToggleShowHiddenSubtopics: prefs.handleToggleShowHiddenSubtopics,
     toggleProjectCollapsed: prefs.toggleProjectCollapsed,
     expandFolderDisplayLimit: prefs.expandFolderDisplayLimit,
     collapseFolderDisplayLimit: prefs.collapseFolderDisplayLimit,
@@ -589,8 +674,10 @@ export function useSidebarState({
     pool: derived.pool,
     mainList: derived.mainList,
     pinnedItems: derived.pinnedItems,
+    pinnedTree: derived.pinnedTree,
     regularItems: derived.regularItems,
-    activePinned,
+    regularVisibleCount: derived.regularVisibleCount,
+    hiddenSubtopicsCount: derived.hiddenSubtopicsCount,
     useProjectGroups: derived.useProjectGroups,
     projectGroups: derived.projectGroups,
     useTopicTree: derived.useTopicTree,

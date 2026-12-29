@@ -1,4 +1,5 @@
 import { relayClient } from "../relayClient.ts";
+import { responseToBlob } from "../relayLanStream.ts";
 import { tr } from "../i18n.ts";
 
 export class ApiError extends Error {
@@ -133,7 +134,9 @@ function toRequestTransportError(err: unknown, isRemote: boolean, timedOut: bool
 
 export async function req<T>(path: string, init?: ReqOptions, hostId?: string): Promise<T> {
   const { timeoutMs, signal: callerSignal, ...fetchInit } = init ?? {};
-  const isRemote = relayClient.isRemoteMode();
+  // hostId semantics: undefined -> current active host; "" -> explicitly bound to localhost; non-empty -> bound remote host.
+  const isRemote = hostId !== undefined ? hostId !== "" : relayClient.isRemoteMode();
+  const targetHostId = hostId !== undefined && hostId !== "" ? hostId : undefined;
   let controller: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let timedOut = false;
@@ -170,7 +173,7 @@ export async function req<T>(path: string, init?: ReqOptions, hostId?: string): 
           "Content-Type": "application/json",
           ...fetchInit.headers,
         },
-      }, hostId);
+      }, targetHostId);
     } else {
       res = await fetch(path, {
         ...fetchInit,
@@ -225,19 +228,9 @@ export async function fetchAttachment(
   if (!relayClient.isRemoteMode()) {
     return fetch(url);
   }
-  const res = await relayClient.request(url, { method: "GET" });
+  const res = await relayClient.request(url, { method: "GET", stream: true });
   return {
     ok: res.ok,
-    blob: async () => {
-      const mime =
-        res.headers["Content-Type"] ||
-        res.headers["content-type"] ||
-        "application/octet-stream";
-      const ab = res.bytes.buffer.slice(
-        res.bytes.byteOffset,
-        res.bytes.byteOffset + res.bytes.byteLength,
-      ) as ArrayBuffer;
-      return new Blob([ab], { type: mime });
-    },
+    blob: async () => responseToBlob(res),
   };
 }

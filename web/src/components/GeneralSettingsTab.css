@@ -637,21 +637,12 @@
 
 .general-event-check {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
   flex: 1;
   min-width: 0;
 }
 
-.general-event-check input[type="checkbox"] {
-  margin: 0;
-  accent-color: var(--ink);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
 .general-event-title {
+  display: block;
   font-size: 0.89286rem;
   font-weight: 500;
   color: var(--ink-strong);

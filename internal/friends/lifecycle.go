@@ -106,6 +106,15 @@ func sleepWithContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
+func (m *Manager) bindRelay() {
+	if m.relayMgr != nil {
+		m.relayMgr.SetPeerHandlers(m.handleRelayPacket, m.handleRelayPeerStatus)
+		m.relayMgr.SetPeerMailboxHandler(m.triggerMailboxSync, m.handleRelayConnected)
+		m.relayMgr.SetLANAddrsProvider(m.ensureLANReadyForPairing, m.localLANAddrs)
+		m.relayMgr.SetNodesObserver(m.handleOwnedNodesChanged)
+	}
+}
+
 // Start brings up the isolated LAN packet listener (if enabled) and subscribes peer status on the relay.
 func (m *Manager) Start() {
 	m.lifeMu.Lock()
@@ -114,10 +123,7 @@ func (m *Manager) Start() {
 	m.store.setClosed(false)
 	m.bg.reopen()
 
-	if m.relayMgr != nil {
-		m.relayMgr.SetPeerHandlers(m.handleRelayPacket, m.handleRelayPeerStatus)
-		m.relayMgr.SetPeerMailboxHandler(m.triggerMailboxSync, m.handleRelayConnected)
-	}
+	m.bindRelay()
 	m.reconcileLANListener()
 	m.reconcileRelayDemand()
 	m.reconcileLocalRetryLoop()
@@ -142,6 +148,8 @@ func (m *Manager) Close() {
 	m.mu.Unlock()
 
 	if m.relayMgr != nil {
+		m.relayMgr.SetLANAddrsProvider(nil, nil)
+		m.relayMgr.SetNodesObserver(nil)
 		m.relayMgr.SetPeerHandlers(nil, nil)
 		m.relayMgr.SetPeerMailboxHandler(nil, nil)
 	}

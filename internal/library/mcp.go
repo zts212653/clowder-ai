@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 )
 
 var (
@@ -46,6 +47,8 @@ type mcpFileGroup struct {
 type mcpSyncOpts struct {
 	allowOverwriteUnmanaged bool
 	backupFn                func(path string) error
+	keyPath                 []string
+	syncHook                func(path string, desired map[string]MCPServer, owned []string, allowOverwriteUnmanaged bool) (written []string, changed bool, conflicts []string, err error)
 }
 
 func (m *Manager) runMCPBackup(path string, opts mcpSyncOpts) error {
@@ -163,8 +166,12 @@ func (m *Manager) syncMCPGroup(lib *Library, g *mcpFileGroup, res *SyncResult) {
 
 	var writtenNames []string
 	wroteOK := true
+	syncOpt := mcpSyncOpts{
+		keyPath:  t.MCPKeyPath,
+		syncHook: t.SyncMCPHook,
+	}
 	for i, p := range allPaths {
-		fileRes, err := m.syncMCPFile(p, t.MCPFormat, effectiveDesired, ownedSet, t.ID == "claude")
+		fileRes, err := m.syncMCPFile(p, t.MCPFormat, effectiveDesired, ownedSet, t.ID == "claude", syncOpt)
 		if err != nil {
 			wroteOK = false
 			res.Problems = append(res.Problems, Problem{Scope: t.ID, Kind: "mcp", Item: p, Error: err.Error()})
@@ -175,7 +182,7 @@ func (m *Manager) syncMCPGroup(lib *Library, g *mcpFileGroup, res *SyncResult) {
 		}
 		if fileRes.changed {
 			res.Changed++
-			m.invalidateMCPFileCache(p, t.MCPFormat)
+			m.invalidateTargetMCPFileCache(t, p)
 		}
 		if i == 0 {
 			writtenNames = fileRes.written
@@ -266,6 +273,10 @@ func (m *Manager) syncMCPFile(path string, format mcpFormat, desired map[string]
 		opt = opts[0]
 	}
 
+	if opt.syncHook != nil {
+		return m.syncHookMCPFile(path, desired, owned, opt)
+	}
+
 	switch format {
 	case fmtCodex, fmtGrok:
 		return m.syncTOMLMCPFile(path, format, desired, owned, opt)
@@ -274,6 +285,30 @@ func (m *Manager) syncMCPFile(path string, format mcpFormat, desired map[string]
 	default:
 		return m.syncJSONMCPFile(path, format, desired, owned, opt)
 	}
+}
+
+func (m *Manager) syncHookMCPFile(path string, desired map[string]MCPServer, owned map[string]bool, opts mcpSyncOpts) (mcpFileSyncResult, error) {
+	if _, err := os.Stat(path); err == nil && (len(desired) > 0 || len(owned) > 0) {
+		if berr := m.runMCPBackup(path, opts); berr != nil {
+			return mcpFileSyncResult{}, berr
+		}
+	}
+	ownedList := make([]string, 0, len(owned))
+	for name := range owned {
+		ownedList = append(ownedList, name)
+	}
+	sort.Strings(ownedList)
+	written, changed, conflictNames, err := opts.syncHook(path, desired, ownedList, opts.allowOverwriteUnmanaged)
+	if err != nil {
+		return mcpFileSyncResult{}, err
+	}
+	var conflicts []unmanagedMCPConflict
+	for _, name := range conflictNames {
+		if n := strings.TrimSpace(name); n != "" {
+			conflicts = append(conflicts, unmanagedMCPConflict{name: n, path: path})
+		}
+	}
+	return mcpFileSyncResult{written: written, changed: changed, conflicts: conflicts}, nil
 }
 
 // ============================================================================
@@ -291,6 +326,13 @@ func jsonMCPKeyPath(format mcpFormat) []string {
 	}
 }
 
+func jsonMCPKeyPathFor(format mcpFormat, override []string) []string {
+	if len(override) > 0 {
+		return override
+	}
+	return jsonMCPKeyPath(format)
+}
+
 func (m *Manager) syncJSONMCPFile(path string, format mcpFormat, desired map[string]MCPServer, owned map[string]bool, opts mcpSyncOpts) (mcpFileSyncResult, error) {
 	raw, err := os.ReadFile(path)
 	existed := err == nil
@@ -303,7 +345,7 @@ func (m *Manager) syncJSONMCPFile(path string, format mcpFormat, desired map[str
 
 	root := map[string]any{}
 	if existed && len(strings.TrimSpace(string(raw))) > 0 {
-		cleaned := stripJSONComments(raw)
+		cleaned := runtime.StripJSONC(raw)
 		if err := json.Unmarshal(cleaned, &root); err != nil {
 			return mcpFileSyncResult{}, fmt.Errorf("parse %s: %w", path, err)
 		}
@@ -312,7 +354,7 @@ func (m *Manager) syncJSONMCPFile(path string, format mcpFormat, desired map[str
 		}
 	}
 
-	keyPath := jsonMCPKeyPath(format)
+	keyPath := jsonMCPKeyPathFor(format, opts.keyPath)
 	servers := ensureNestedMap(root, keyPath)
 
 	didChange := false
@@ -417,6 +459,13 @@ func populateCommonJSONMCPEntry(e map[string]any, format mcpFormat, s MCPServer,
 	switch format {
 	case fmtClaude, fmtZCode:
 		e["type"] = normalizeTransport(s)
+	case fmtCopilot:
+		if s.Remote() {
+			e["type"] = normalizeTransport(s)
+		} else {
+			e["type"] = "local"
+		}
+		e["tools"] = []string{"*"}
 	case fmtDevin, fmtKimi:
 		e["transport"] = normalizeTransport(s)
 	}
@@ -426,6 +475,13 @@ func populateCommonJSONMCPEntry(e map[string]any, format mcpFormat, s MCPServer,
 			if s.Transport == "http" {
 				e["httpUrl"] = s.URL
 			} else {
+				e["url"] = s.URL
+			}
+		case fmtQwen:
+			if s.Transport == "http" {
+				e["httpUrl"] = s.URL
+			} else {
+				e["type"] = "sse"
 				e["url"] = s.URL
 			}
 		case fmtAntigravity:
@@ -454,7 +510,7 @@ func populateCommonJSONMCPEntry(e map[string]any, format mcpFormat, s MCPServer,
 	}
 	if s.CallTimeout > 0 {
 		switch format {
-		case fmtClaude, fmtGemini:
+		case fmtClaude, fmtGemini, fmtQwen:
 			e["timeout"] = s.CallTimeout * 1000
 		case fmtKimi:
 			e["toolTimeoutMs"] = s.CallTimeout * 1000
@@ -464,8 +520,10 @@ func populateCommonJSONMCPEntry(e map[string]any, format mcpFormat, s MCPServer,
 
 func ownedJSONKeys(format mcpFormat) []string {
 	switch format {
-	case fmtGemini:
+	case fmtGemini, fmtQwen:
 		return []string{"type", "httpUrl", "url", "headers", "command", "args", "env"}
+	case fmtCopilot:
+		return []string{"type", "url", "headers", "command", "args", "env", "tools"}
 	case fmtAntigravity:
 		return []string{"type", "serverUrl", "url", "headers", "command", "args", "env"}
 	case fmtOpenCode:
@@ -661,54 +719,6 @@ func firstString(m map[string]any, keys ...string) string {
 		}
 	}
 	return ""
-}
-
-// stripJSONComments strips // and /* */ comments while preserving string literals (for JSONC like Gemini settings.json).
-func stripJSONComments(src []byte) []byte {
-	var out []byte
-	inStr := false
-	escaped := false
-	for i := 0; i < len(src); i++ {
-		c := src[i]
-		if inStr {
-			out = append(out, c)
-			if escaped {
-				escaped = false
-			} else if c == '\\' {
-				escaped = true
-			} else if c == '"' {
-				inStr = false
-			}
-			continue
-		}
-		if c == '"' {
-			inStr = true
-			out = append(out, c)
-			continue
-		}
-		if c == '/' && i+1 < len(src) {
-			if src[i+1] == '/' {
-				i += 2
-				for i < len(src) && src[i] != '\n' {
-					i++
-				}
-				if i < len(src) {
-					out = append(out, '\n')
-				}
-				continue
-			}
-			if src[i+1] == '*' {
-				i += 2
-				for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
-					i++
-				}
-				i++
-				continue
-			}
-		}
-		out = append(out, c)
-	}
-	return out
 }
 
 // acquireMkdirLock implements proper-lockfile-compatible mkdir locking (e.g. for ~/.claude.json).

@@ -9,6 +9,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -577,8 +578,11 @@ func TestSharedWorkspacePromptAndEnv(t *testing.T) {
 		t.Fatalf("RunCommons: %v", err)
 	}
 	_, req := runInProject("profile-check", "schema", "claude")
-	if !strings.Contains(req.SystemPrompt, "当前已有表") || !strings.Contains(req.SystemPrompt, "- `user_profile`(key, value)") {
-		t.Fatalf("expected shared workspace schema in system prompt, got:\n%s", req.SystemPrompt)
+	if !strings.Contains(req.Prompt, "<environment>") || !strings.Contains(req.Prompt, "共享库已有表") || !strings.Contains(req.Prompt, "- `user_profile`(key, value)") {
+		t.Fatalf("expected shared workspace schema in initial environment prompt, got:\n%s", req.Prompt)
+	}
+	if strings.Contains(req.SystemPrompt, "user_profile") {
+		t.Fatalf("volatile shared workspace schema must not mutate L0 system prompt:\n%s", req.SystemPrompt)
 	}
 }
 
@@ -1303,8 +1307,8 @@ func TestAutoTopicTitleLifecycleAndManualLock(t *testing.T) {
 	if !strings.Contains(gotPrompts[0], "（自动占位）") {
 		t.Fatalf("expected turn 1 prompt to contain auto placeholder hint, got:\n%s", gotPrompts[0])
 	}
-	if !strings.Contains(gotPrompts[1], "当前标题为「排查登录接口报错」") || strings.Contains(gotPrompts[1], "（自动占位）") {
-		t.Fatalf("expected turn 2 prompt to contain light refresh hint, got:\n%s", gotPrompts[1])
+	if strings.Contains(gotPrompts[1], "[话题标题]") {
+		t.Fatalf("expected turn 2 prompt to omit topic title hint once already named, got:\n%s", gotPrompts[1])
 	}
 	if strings.Contains(gotPrompts[2], "[话题标题]") || strings.Contains(gotPrompts[3], "[话题标题]") {
 		t.Fatalf("expected DM/locked prompts to omit topic title hint:\nDM=%s\nLocked=%s", gotPrompts[2], gotPrompts[3])
@@ -2150,5 +2154,54 @@ func TestSteerEmptySplitTailRecoversUnansweredHumanSteer(t *testing.T) {
 	}
 	if agentReplies[1].Seq <= steer2.Message.Seq {
 		t.Fatalf("expected recovery reply seq(%d) > steer2 seq(%d)", agentReplies[1].Seq, steer2.Message.Seq)
+	}
+}
+
+func TestEmptySplitTailDiscardPreservesHandoffReturnAndHooks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	emitted, release := make(chan struct{}), make(chan struct{})
+	var claudeReturned atomic.Bool
+	var successCount atomic.Int32
+
+	eng, st := setupSteerTestEngine(t, func(_ context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
+		if req.AgentID == "claude" {
+			claudeReturned.Store(true)
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "已验收"})
+			return
+		}
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "codex已完成。"})
+		close(emitted)
+		<-steerCh
+		<-release
+	})
+	eng.SetPublicTurnCompletedObserver(func(string) { successCount.Add(1) })
+
+	tp := mustTopic(t, st, store.Topic{Title: "空尾丢弃保留回传", LeadAgentID: "claude"})
+	evCh, unsub := eng.Broker().Subscribe(tp.ID)
+	defer unsub()
+	trig, err := st.CreateMessage(ctx, store.Message{TopicID: tp.ID, SenderType: store.SenderAgent, AgentID: "claude", Content: "请codex处理", Status: store.StatusComplete})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.dispatch(dispatchRequest{topicID: tp.ID, targets: []string{"codex"}, mode: ModeExecute, trigger: trig, handoffGoal: "处理", thenNotify: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	<-emitted
+	waitForAgentSSE(t, evCh, "delta", "codex")
+
+	// A non-human event steer right at EOF opens an empty split tail that must be discarded
+	// without dropping turn-success hooks or the single-handoff --then return to claude.
+	if _, err := eng.IngestEvent(ctx, EventInput{SourceID: "ci", TopicID: tp.ID, Targets: []string{"codex"}, Body: "ci-ping", Mode: store.EventModeWake}); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	eng.Wait()
+
+	if !claudeReturned.Load() {
+		t.Fatal("expected single-handoff --then return to claude after empty split tail discard")
+	}
+	if successCount.Load() != 2 {
+		t.Fatalf("expected turn success hook for both codex (discarded empty tail) and claude, got %d", successCount.Load())
 	}
 }

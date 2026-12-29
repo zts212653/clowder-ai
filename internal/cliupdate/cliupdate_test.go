@@ -60,6 +60,20 @@ func TestAllBuiltinHarnessesCLIUpdateParity(t *testing.T) {
 	}
 }
 
+func TestCodeArtsManifestVersion(t *testing.T) {
+	t.Parallel()
+	manifest := `[
+		{"os":"darwin","arch":"arm64","url":"https://obs.example/codearts-install-26.12.8.5-darwin-arm64.tar.gz"},
+		{"os":"win32","arch":"x64","url":"https://obs.example/codearts-install-26.12.8.5-win32-x64.zip"}
+	]`
+	if v, ok := parseCodeArtsManifestVersion([]byte(manifest), "darwin", []string{"arm64"}); !ok || v != "26.12.8" {
+		t.Fatalf("darwin/arm64 = (%q, %v), want 26.12.8", v, ok)
+	}
+	if v, ok := parseCodeArtsManifestVersion([]byte(manifest), "win32", []string{"x64", "x64-baseline"}); !ok || v != "26.12.8" {
+		t.Fatalf("win32/x64 = (%q, %v), want 26.12.8", v, ok)
+	}
+}
+
 func TestVersionComparisonAndParsing(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -198,6 +212,63 @@ func TestDetectInstallPlan(t *testing.T) {
 	_, claudeWGPlan := DetectInstallPlan(context.Background(), defs["claude"], claudeWG, "2.1.334")
 	if claudeWGPlan == nil || claudeWGPlan.Via != "winget" || claudeWGPlan.Pkg != "Anthropic.ClaudeCode" || !strings.Contains(claudeWGPlan.CommandString(), "winget upgrade --id Anthropic.ClaudeCode") {
 		t.Fatalf("claude winget plan = %#v", claudeWGPlan)
+	}
+
+	// 8b. T0 built-in CLIs (copilot self/winget, cursor unix/windows self, qwen/codebuddy npm)
+	copilotUnix := filepath.Join(tmp, ".local", "bin", "copilot")
+	mustWriteFile(t, copilotUnix, "#!/bin/sh\n")
+	_, copilotPlan := DetectInstallPlan(context.Background(), defs["copilot"], copilotUnix, "1.0.129")
+	if copilotPlan == nil || copilotPlan.Via != "self" || copilotPlan.Pkg != "@github/copilot" || copilotPlan.CommandString() != "copilot update" {
+		t.Fatalf("copilot unix self plan = %#v", copilotPlan)
+	}
+	copilotWG := filepath.Join(tmp, "AppData", "Local", "Microsoft", "WinGet", "Packages", "GitHub.Copilot_8wekyb3d8bbwe", "copilot.exe")
+	mustWriteFile(t, copilotWG, "bin")
+	_, copilotWGPlan := DetectInstallPlan(context.Background(), defs["copilot"], copilotWG, "1.0.129")
+	if copilotWGPlan == nil || copilotWGPlan.Via != "winget" || copilotWGPlan.Pkg != "GitHub.Copilot" {
+		t.Fatalf("copilot winget plan = %#v", copilotWGPlan)
+	}
+	for _, tc := range []struct {
+		path    string
+		wantCmd string
+	}{
+		{filepath.Join(tmp, ".local", "bin", "cursor-agent"), "cursor-agent update"},
+		{filepath.Join(tmp, "AppData", "Local", "cursor-agent", "cursor-agent.exe"), "cursor-agent.exe update"},
+	} {
+		mustWriteFile(t, tc.path, "bin")
+		_, plan := DetectInstallPlan(context.Background(), defs["cursor"], tc.path, "2026.12.23")
+		if plan == nil || plan.Via != "self" || plan.LatestFn == nil || plan.CommandString() != tc.wantCmd {
+			t.Fatalf("cursor plan for %s = %#v, want self %q with LatestFn", tc.path, plan, tc.wantCmd)
+		}
+	}
+	for _, tc := range []struct {
+		path    string
+		wantCmd string
+	}{
+		{filepath.Join(tmp, ".local", "bin", "traecli"), "traecli update"},
+		{filepath.Join(tmp, ".local", "share", "traecli", "releases", "0.226.0", "traex"), "traex update"},
+		{filepath.Join(tmp, "AppData", "Local", "Programs", "TraeCLI", "bin", "traex.exe"), "traex.exe update"},
+	} {
+		mustWriteFile(t, tc.path, "bin")
+		_, plan := DetectInstallPlan(context.Background(), defs["trae"], tc.path, "0.226.0")
+		if plan == nil || plan.Via != "self" || plan.LatestFn == nil || plan.CommandString() != tc.wantCmd {
+			t.Fatalf("trae plan for %s = %#v, want self %q with LatestFn", tc.path, plan, tc.wantCmd)
+		}
+	}
+	for _, tc := range []struct {
+		id, pkg, entry string
+	}{
+		{"qwen", "@qwen-code/qwen-code", filepath.Join(nodePrefix, "lib", "node_modules", "@qwen-code", "qwen-code", "dist", "cli.js")},
+		{"codebuddy", "@tencent-ai/codebuddy-code", filepath.Join(nodePrefix, "lib", "node_modules", "@tencent-ai", "codebuddy-code", "cli.js")},
+	} {
+		mustWriteFile(t, tc.entry, "#!/usr/bin/env node\n")
+		mustWriteFile(t, filepath.Join(nodePrefix, "lib", "node_modules", filepath.FromSlash(tc.pkg), "package.json"), `{"version":"1.2.3"}`)
+		_, plan := DetectInstallPlan(context.Background(), defs[tc.id], tc.entry, "1.2.3")
+		if goruntime.GOOS != "windows" && (plan == nil || plan.Via != "npm" || plan.Pkg != tc.pkg) {
+			t.Fatalf("%s npm plan = %#v", tc.id, plan)
+		}
+		if v := npmPackageVersion(tc.entry, defs[tc.id].NPM); v != "1.2.3" {
+			t.Fatalf("%s npmPackageVersion = %q, want 1.2.3", tc.id, v)
+		}
 	}
 
 	// 9. Windows mise unwrapped npm shim (bin = mise/shims/pi.exe, real = mise/installs/node/24.21.0/pi)
@@ -685,6 +756,67 @@ func TestRegistryFetchers(t *testing.T) {
 	v, err = fetchGrokLatest(context.Background(), srv.Client())
 	if err != nil || v != "1.0.115" {
 		t.Fatalf("fetchGrokLatest = %q, %v", v, err)
+	}
+}
+
+// serial: overrides package-level acpRegistryURL.
+func TestFetchCursorLatest(t *testing.T) {
+	orig := acpRegistryURL
+	t.Cleanup(func() { acpRegistryURL = orig })
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   string
+		ok     bool
+	}{
+		{http.StatusOK, `{"agents":[{"id":"other","version":"1.0.0"},{"id":"cursor","version":"2026.12.23"}]}`, "2026.12.23", true},
+		{http.StatusOK, `{"agents":[{"id":"cursor","version":""}]}`, "", false},
+		{http.StatusOK, `{"agents":[]}`, "", false},
+		{http.StatusServiceUnavailable, `down`, "", false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		acpRegistryURL = srv.URL
+		got, err := fetchCursorLatest(context.Background(), srv.Client())
+		srv.Close()
+		if tc.ok && (err != nil || got != tc.want) {
+			t.Fatalf("fetchCursorLatest(%q) = %q, %v; want %q", tc.body, got, err, tc.want)
+		}
+		if !tc.ok && err == nil {
+			t.Fatalf("fetchCursorLatest(%q) = %q, want error", tc.body, got)
+		}
+	}
+}
+
+// serial: overrides package-level traeLatestURL.
+func TestFetchTraeLatest(t *testing.T) {
+	orig := traeLatestURL
+	t.Cleanup(func() { traeLatestURL = orig })
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   string
+		ok     bool
+	}{
+		{http.StatusOK, `{"product":"traecli","version":"0.226.0"}`, "0.226.0", true},
+		{http.StatusOK, `{"version":""}`, "", false},
+		{http.StatusServiceUnavailable, `down`, "", false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		traeLatestURL = srv.URL
+		got, err := fetchTraeLatest(context.Background(), srv.Client())
+		srv.Close()
+		if tc.ok && (err != nil || got != tc.want) {
+			t.Fatalf("fetchTraeLatest(%q) = %q, %v; want %q", tc.body, got, err, tc.want)
+		}
+		if !tc.ok && err == nil {
+			t.Fatalf("fetchTraeLatest(%q) = %q, want error", tc.body, got)
+		}
 	}
 }
 

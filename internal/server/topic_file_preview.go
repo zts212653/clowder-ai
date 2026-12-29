@@ -76,23 +76,40 @@ func (s *Server) handleGetTopicFile(w http.ResponseWriter, r *http.Request) {
 	isImage := mediaKind == "image"
 	isVideo := mediaKind == "video"
 	isHTML := ext == ".html" || ext == ".htm"
+	isExternalPeerTopic := store.IsExternalPeerTopicKey(tp.ExternalKey)
 	isLocal := localStorageRequest(r)
 	isRemoteTunnel := relay.IsRemoteTunnel(r.Context())
+	isRelayOnly := relay.IsRelayOnlyTunnel(r.Context())
+	// Remote tunnels (phone / remote web) cannot load sandboxed iframes over the E2EE WS tunnel and
+	// must render HTML as plain source text; local desktop preserves strict visualHTMLCSP sandbox.
+	allowHTMLSandbox := isHTML && !isRemoteTunnel
 
 	if isDownloadMode {
-		serveTopicFileDownload(w, r, cleanPath, resolved, displayName, ext, mediaMIME, info, isLocal, isRemoteTunnel, isVideo)
+		serveTopicFileDownload(w, r, cleanPath, resolved, displayName, ext, mediaMIME, info, isRelayOnly, isVideo)
 		return
 	}
 	if isRawMode {
-		serveTopicFileRaw(w, r, cleanPath, resolved, displayName, mediaMIME, info, isSandboxMode, isHTML, isPreviewMedia, isImage, isLocal, isRemoteTunnel, isVideo)
+		serveTopicFileRaw(w, r, cleanPath, resolved, displayName, mediaMIME, info, isSandboxMode, allowHTMLSandbox, isPreviewMedia, isImage, isRelayOnly, isVideo)
 		return
 	}
 
-	rawURL := fmt.Sprintf("/api/v1/topics/%s/file?path=%s&raw=1", url.PathEscape(topicID), url.QueryEscape(resolved))
-	downloadURL := fmt.Sprintf("/api/v1/topics/%s/file?path=%s&download=1", url.PathEscape(topicID), url.QueryEscape(resolved))
+	respPath := resolved
+	urlPathArg := resolved
+	if isRemoteTunnel && isExternalPeerTopic {
+		// External group/friend topics must never leak host absolute paths over the remote tunnel.
+		respPath = ""
+		if adir, aErr := s.engine.TopicAttachmentsDir(topicID); aErr == nil && adir != "" {
+			if adirEval, eErr := procutil.EvalPath(adir); eErr == nil && isPathWithin(resolved, adirEval) {
+				urlPathArg = filepath.Base(resolved)
+			}
+		}
+	}
+	rawURL := fmt.Sprintf("/api/v1/topics/%s/file?path=%s&raw=1", url.PathEscape(topicID), url.QueryEscape(urlPathArg))
+	downloadURL := fmt.Sprintf("/api/v1/topics/%s/file?path=%s&download=1", url.PathEscape(topicID), url.QueryEscape(urlPathArg))
+	canPublish := isLocal && !isExternalPeerTopic
 	if isPreviewMedia {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"path":            resolved,
+			"path":            respPath,
 			"relPath":         relPath,
 			"name":            displayName,
 			"size":            info.Size(),
@@ -102,11 +119,11 @@ func (s *Server) handleGetTopicFile(w http.ResponseWriter, r *http.Request) {
 			"mimeType":        mediaMIME,
 			"rawUrl":          rawURL,
 			"downloadUrl":     downloadURL,
-			"canPublishLocal": isLocal,
+			"canPublishLocal": canPublish,
 		})
 		return
 	}
-	serveTopicTextPreview(w, cleanPath, resolved, relPath, displayName, rawURL, downloadURL, info, startLine, endLine, isHTML, isLocal)
+	serveTextPreviewJSON(w, cleanPath, resolved, respPath, relPath, displayName, rawURL, downloadURL, info, startLine, endLine, allowHTMLSandbox, canPublish)
 }
 
 func (s *Server) resolveAndStatTopicFile(
@@ -237,17 +254,17 @@ func serveTopicFileDownload(
 	r *http.Request,
 	cleanPath, resolved, displayName, ext, mediaMIME string,
 	info os.FileInfo,
-	isLocal, isRemoteTunnel, isVideo bool,
+	isRelayOnly, isVideo bool,
 ) {
-	if isVideo && isRemoteTunnel && info.Size() > relay.MaxTunnelRawMediaBytes {
-		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
-			"error": "video too large for remote tunnel",
-			"code":  "remote_video_too_large",
-		})
-		return
-	}
-	if !(isVideo && isLocal) && info.Size() > maxRichMediaBytes {
-		writeErr(w, http.StatusRequestEntityTooLarge, errors.New("file too large"))
+	if isRelayOnly && info.Size() > relay.MaxTunnelRawMediaBytes {
+		if isVideo {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
+				"error": "video too large for remote tunnel",
+				"code":  "remote_video_too_large",
+			})
+			return
+		}
+		writeRemoteFileTooLarge(w, "文件超过 8 MB 远程传输上限，请在电脑端查看或下载")
 		return
 	}
 	f, openErr := os.Open(resolved)
@@ -279,13 +296,9 @@ func serveTopicFileRaw(
 	r *http.Request,
 	cleanPath, resolved, displayName, mediaMIME string,
 	info os.FileInfo,
-	isSandboxMode, isHTML, isPreviewMedia, isImage, isLocal, isRemoteTunnel, isVideo bool,
+	isSandboxMode, isHTML, isPreviewMedia, isImage, isRelayOnly, isVideo bool,
 ) {
 	if isSandboxMode && isHTML {
-		if info.Size() > maxHTMLFilePreviewBytes {
-			writeErr(w, http.StatusRequestEntityTooLarge, errors.New("HTML file exceeds 20 MB preview limit"))
-			return
-		}
 		f, openErr := os.Open(resolved)
 		if openErr != nil {
 			writeOpenFileError(w, cleanPath, openErr)
@@ -303,22 +316,12 @@ func serveTopicFileRaw(
 		writeErr(w, http.StatusUnsupportedMediaType, errors.New("raw mode only supports previewable media files"))
 		return
 	}
-	if isVideo && isRemoteTunnel && info.Size() > relay.MaxTunnelRawMediaBytes {
+	if isVideo && isRelayOnly && info.Size() > relay.MaxTunnelRawMediaBytes {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 			"error": "video too large for remote tunnel",
 			"code":  "remote_video_too_large",
 		})
 		return
-	}
-	if !(isVideo && isLocal) {
-		sizeLimit := int64(maxRichMediaBytes)
-		if isImage {
-			sizeLimit = maxRawFileBytes
-		}
-		if info.Size() > sizeLimit {
-			writeErr(w, http.StatusRequestEntityTooLarge, errors.New("file too large"))
-			return
-		}
 	}
 	f, openErr := os.Open(resolved)
 	if openErr != nil {
@@ -331,15 +334,16 @@ func serveTopicFileRaw(
 	if isImage {
 		w.Header().Set("Content-Security-Policy", attachmentImageSandboxCSP)
 	}
-	http.ServeContent(w, r, displayName, info.ModTime(), f)
+	isSafeRasterImage := isImage && mediaMIME != "image/svg+xml"
+	serveFileOrRemotePreview(w, r, f, info, displayName, isSafeRasterImage, false)
 }
 
-func serveTopicTextPreview(
+func serveTextPreviewJSON(
 	w http.ResponseWriter,
-	cleanPath, resolved, relPath, displayName, rawURL, downloadURL string,
+	cleanPath, resolved, respPath, relPath, displayName, rawURL, downloadURL string,
 	info os.FileInfo,
 	startLine, endLine int,
-	isHTML, isLocal bool,
+	allowHTMLSandbox, isLocal bool,
 ) {
 	f, err := os.Open(resolved)
 	if err != nil {
@@ -364,7 +368,7 @@ func serveTopicTextPreview(
 	}
 	if bytes.IndexByte(data[:sampleLen], 0) >= 0 {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"path":            resolved,
+			"path":            respPath,
 			"relPath":         relPath,
 			"name":            displayName,
 			"size":            info.Size(),
@@ -384,7 +388,7 @@ func serveTopicTextPreview(
 	content := strings.Join(lines[sliceStart-1:sliceEnd], "\n")
 	previewKind := "text"
 	resp := map[string]any{
-		"path":            resolved,
+		"path":            respPath,
 		"relPath":         relPath,
 		"name":            displayName,
 		"size":            info.Size(),
@@ -401,7 +405,7 @@ func serveTopicTextPreview(
 		"downloadUrl":     downloadURL,
 		"canPublishLocal": isLocal,
 	}
-	if isHTML && info.Size() <= maxHTMLFilePreviewBytes {
+	if allowHTMLSandbox {
 		previewKind = "html"
 		resp["sandboxUrl"] = rawURL + "&sandbox=1"
 	}

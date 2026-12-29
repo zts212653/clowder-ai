@@ -23,7 +23,7 @@ export interface AccountCardProps {
   onCloseManage: () => void;
   onSwitch: (id: string) => void;
   onRefreshOne: (id: string) => void;
-  onReauth: (acc: AccountView, mode: AddTabMode) => void;
+  onReauth?: (acc: AccountView, mode: AddTabMode) => void;
   onOpenTrend?: (id: string) => void;
   onCommitAlias: (acc: AccountView, nextAlias: string) => Promise<boolean>;
   onToggleInPool: (acc: AccountView) => Promise<void>;
@@ -83,7 +83,7 @@ function AccountCardActions({
   busySwitchId: string;
   refreshing: boolean;
   expanded: boolean;
-  onReauth: (acc: AccountView, mode: AddTabMode) => void;
+  onReauth?: (acc: AccountView, mode: AddTabMode) => void;
   onSwitch: (id: string) => void;
   onRefreshOne: (id: string) => void;
   onToggleManage: () => void;
@@ -113,7 +113,7 @@ function AccountCardActions({
           </span>
         </span>
       )}
-      {acc.lapsed ? (
+      {acc.lapsed && onReauth ? (
         <button
           type="button"
           className="btn primary btn-sm"
@@ -121,7 +121,7 @@ function AccountCardActions({
         >
           {L("重登", "Re-auth")}
         </button>
-      ) : !acc.active ? (
+      ) : !acc.lapsed && !acc.active ? (
         <button type="button" className="btn primary btn-sm" disabled={busySwitchId !== ""} onClick={() => onSwitch(acc.id)}>
           {busySwitchId === acc.id ? L("切换中...", "Switching...") : L("设为当前", "Set active")}
         </button>
@@ -200,7 +200,7 @@ function AccountCardQuotaSection({
               <>
                 {canFold && (
                   <span title={acc.quota.error}>
-                    {L("网络异常，保留旧值", "Refresh failed, showing previous values")}
+                    {L("刷新失败，保留旧值", "Refresh failed, showing previous values")}
                   </span>
                 )}
                 <button type="button" onClick={() => onRefreshOne(acc.id)}>

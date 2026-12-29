@@ -1,4 +1,4 @@
-.PHONY: test test-fmt test-web test-windows-compile test-windows test-windows-changed build build-web install run dev desktop-macos install-desktop-macos desktop-windows desktop-windows-binaries desktop-linux release-local verify-release deploy-relay telemetry health-check health-hotspots health-ratchet health-report bench bench-compare bench-runtime bench-web bench-web-compare bench-record
+.PHONY: test test-fmt test-web test-windows-compile test-windows test-windows-changed build build-web install run dev desktop-macos install-desktop-macos desktop-windows desktop-windows-binaries desktop-linux android-sync-web android-test android-apk android-install release-local verify-release deploy-relay telemetry health-check health-hotspots health-ratchet health-setup-merge health-report bench bench-compare bench-runtime bench-web bench-web-compare bench-record
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 APP_VERSION ?= $(shell echo "$(VERSION)" | grep -Eo '^[vV]?[0-9]+\.[0-9]+\.[0-9]+' | sed 's/^[vV]//' | grep . || echo 2.0.0)
@@ -18,7 +18,7 @@ LINUX_ARCH ?= amd64
 
 test: health-check test-fmt test-web test-windows-compile
 	bash scripts/test-build.sh
-	node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/check.test.mjs scripts/health/rsi_probe.test.mjs scripts/bench/contract.test.mjs scripts/gen-changelog.test.mjs scripts/test-windows.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
+	node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/bench/contract.test.mjs scripts/gen-changelog.test.mjs scripts/health/health_scripts.test.mjs scripts/test-windows.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
 	node --test scripts/verify-public-release.test.mjs
 	go vet ./cmd/clowder ./internal/...
 	node scripts/test-budget.mjs go --profile local $(if $(filter 1 true yes,$(TEST_BUDGET_ENFORCE)),--enforce) -- -trimpath -race -parallel 4 ./...
@@ -207,6 +207,44 @@ desktop-linux: $(WEB_BUILD_DEP)
 	$(WAILS3) tool package -format rpm -name "Clowder-AI-linux-$(LINUX_ARCH)" -config bin/linux/nfpm.yaml -out bin
 	@echo "Built bin/Clowder-AI-linux-$(LINUX_ARCH).tar.gz, .deb and .rpm"
 
+ANDROID_JAVA_HOME ?= $(firstword $(wildcard $(JAVA_HOME) $(shell mise where java@temurin-17 2>/dev/null) /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home /usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home))
+ANDROID_SDK_DIR ?= $(firstword $(wildcard $(ANDROID_SDK_ROOT) $(ANDROID_HOME) /opt/homebrew/share/android-commandlinetools $(HOME)/Library/Android/sdk))
+ANDROID_GRADLE ?= $(if $(wildcard android/gradlew),./gradlew,$(firstword $(wildcard $(shell mise where gradle@8.11.1 2>/dev/null)/bin/gradle $(shell mise where gradle@8.11.1 2>/dev/null)/gradle-*/bin/gradle) gradle))
+ANDROID_SIGNING_ENV ?= $(HOME)/.config/clowder/android-signing.env
+ANDROID_VARIANT ?= debug
+ANDROID_VERSION_NAME ?=
+ANDROID_REQUIRE_SIGNING ?= 0
+
+android-sync-web: $(WEB_BUILD_DEP)
+	@test -f web/dist/index.html || (echo "missing web/dist/index.html (run build-web first)" >&2; exit 1)
+	rm -rf android/app/src/main/assets/web
+	mkdir -p android/app/src/main/assets/web
+	cp -R web/dist/. android/app/src/main/assets/web/
+
+android-test:
+	@test -n "$(ANDROID_SDK_DIR)" || (echo "Android SDK not found; set ANDROID_SDK_ROOT or install android-commandlinetools" >&2; exit 1)
+	cd android && JAVA_HOME="$(ANDROID_JAVA_HOME)" ANDROID_SDK_ROOT="$(ANDROID_SDK_DIR)" ANDROID_HOME="$(ANDROID_SDK_DIR)" \
+		$(ANDROID_GRADLE) --no-daemon testDebugUnitTest
+
+android-apk: android-sync-web
+	@test -n "$(ANDROID_SDK_DIR)" || (echo "Android SDK not found; set ANDROID_SDK_ROOT or install android-commandlinetools" >&2; exit 1)
+	@set -euo pipefail; \
+	if [ -z "$${CLOWDER_ANDROID_KEYSTORE:-}" ] && [ -f "$(ANDROID_SIGNING_ENV)" ]; then \
+		set -a; . "$(ANDROID_SIGNING_ENV)"; set +a; \
+	fi; \
+	extra_props=""; \
+	if [ -n "$(ANDROID_VERSION_NAME)" ]; then extra_props="$$extra_props -PclowderVersionName=$(ANDROID_VERSION_NAME)"; fi; \
+	if [ "$(ANDROID_REQUIRE_SIGNING)" = "1" ]; then extra_props="$$extra_props -PclowderRequireReleaseSigning=true"; fi; \
+	(cd android && JAVA_HOME="$(ANDROID_JAVA_HOME)" ANDROID_SDK_ROOT="$(ANDROID_SDK_DIR)" ANDROID_HOME="$(ANDROID_SDK_DIR)" \
+		$(ANDROID_GRADLE) --no-daemon $$extra_props $(if $(filter release,$(ANDROID_VARIANT)),assembleRelease,assembleDebug))
+	mkdir -p bin
+	@src=$$(if [ "$(ANDROID_VARIANT)" = "release" ]; then echo "android/app/build/outputs/apk/release/app-release.apk"; else echo "android/app/build/outputs/apk/debug/app-debug.apk"; fi); \
+	out="bin/Clowder-AI-android-$(ANDROID_VARIANT).apk"; \
+	cp "$$src" "$$out" && echo "Built $$out ($$(du -h "$$out" | cut -f1))"
+
+android-install: android-apk
+	adb install -r "bin/Clowder-AI-android-$(ANDROID_VARIANT).apk"
+
 # Fast single-machine local multi-platform release (macOS + Windows + Linux + 6 CLI binaries -> GitHub Release).
 # Reads release notes from changelog.json automatically. Tags with '-' suffix (e.g. v2.1.0-beta.1) publish as Pre-release.
 # Usage: make release-local TAG=v2.1.0 | TAG=v2.1.0-beta.1 [FLAGS="--win-smoke-host windows-host --win-smoke-jump relay-host"]
@@ -237,22 +275,27 @@ telemetry:
 	@test -n "$(RELAY_HOST)" || (echo "Set RELAY_HOST to the relay SSH host" >&2; exit 1)
 	ssh "$(RELAY_HOST)" 'sudo env CLOWDER_LOCALE=$(or $(CLOWDER_LOCALE),zh) TZ=$(or $(TZ),Asia/Shanghai) /usr/local/bin/clowder relay telemetry --dir /var/lib/clowder-relay/telemetry --health-url http://127.0.0.1:8787/relay/health $(FLAGS)'
 
-# Run fast (~60ms) anti-rot ratchet guard against current workspace (hard-fail on new bloat/regression).
+# Run fast AST anti-rot ratchet guard via CatScoop (hard-fail on new bloat/regression).
 health-check:
-	node scripts/health/check.mjs
+	node scripts/catscoop.mjs check
+	@node scripts/health/review_warn.mjs
 
-# Print Top N AI complexity hotspots, monoliths, and package hubs for refactoring discovery.
-# Usage: make health-hotspots [TOP=15] [DIR=internal/engine] [FLAGS="--json"]
+# Print Top N AST complexity hotspots, monoliths, and package hubs for refactoring discovery.
+# Usage: make health-hotspots [TOP=15] [FLAGS="--lang go --json"]
 health-hotspots:
-	node scripts/health/check.mjs --hotspots $(if $(TOP),$(TOP),15) $(if $(DIR),--dir "$(DIR)") $(FLAGS)
+	node scripts/catscoop.mjs hotspots --top $(if $(TOP),$(TOP),15) $(FLAGS)
 
-# Strictly one-way tighten scripts/health/ratchet.json downward after refactoring slim-downs.
+# Strictly one-way tighten .catscoop.ratchet.json downward (ordinary PRs keep it read-only; main CI auto-tightens).
 health-ratchet:
-	node scripts/health/check.mjs --ratchet
+	node scripts/catscoop.mjs ratchet
 
-# Generate local anti-rot health monitor page (with real Git history, CI timings & bench history) into dist/health/.
+# Enable local zero-conflict Git 3-way monotonic merge driver for .catscoop.ratchet.json.
+health-setup-merge:
+	node scripts/catscoop.mjs ratchet install-driver
+
+# Export sliced static anti-rot dashboard (Git history, CI timings & bench history) into dist/health/.
 health-report:
-	node scripts/health/collect.mjs --inline --out dist/health --ci-cache "$(HOME)/.cache/clowder-health/ci-cache.json" --bench-history "$(HOME)/.cache/clowder-health/bench-history.json"
+	node scripts/catscoop.mjs export . --out dist/health --name clowder-ai --limit 240 --bench-file "$(HOME)/.cache/clowder-health/bench-history.json" --ci-cache "$(HOME)/.cache/clowder-health/ci-cache.json"
 
 # Run Go hot-path benchmarks (CPU/op, B/op, allocs/op) across core packages.
 # Usage: make bench [COUNT=5] [BENCH=.] [BENCHTIME=500ms] [SAVE=before.txt]

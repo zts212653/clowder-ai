@@ -190,6 +190,55 @@ func TestSocialProfileProposalApprovalAndPostFlow(t *testing.T) {
 		t.Fatalf("human post status=%d, want 201", hpResp.StatusCode)
 	}
 
+	// A second device with the same display name must remain discoverable.
+	dir := t.TempDir()
+	peer, err := relay.NewManager(filepath.Join(dir, "relay.json"), srv.Handler(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	url := srv.remoteState.social.State(t.Context(), false).RelayURL
+	if _, err := peer.UpdateConfig(nil, &url, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	other, err := friends.NewSocialManager(filepath.Join(dir, "social.json"), peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, _, err := other.PublishProfile(t.Context(), relay.CommunityProfileInput{
+		DisplayName: live.DisplayName, Bio: "Go", NowText: "RSI", Circles: []string{"rsi"}, GateMode: "open",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.CreatePost(t.Context(), relay.CommunityPostInput{
+		CircleID: "rsi", Kind: "finding", Title: "RSI", Body: "Go",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for endpoint, key := range map[string]string{"members": "members", "feed": "posts"} {
+		for suffix, want := range map[string]int{
+			"": 2, "&excludeSelf=false": 2, "&excludeSelf=true": 1,
+			"&excludeSelf=+1+": 1, "&excludeSelf=+TrUe+": 1,
+		} {
+			resp, err := http.Get(apiTS.URL + "/api/v1/social/" + endpoint + "?circle=rsi" + suffix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var data map[string][]struct {
+				DeviceID string `json:"deviceId"`
+			}
+			err = json.NewDecoder(resp.Body).Decode(&data)
+			resp.Body.Close()
+			if err != nil || resp.StatusCode != http.StatusOK || len(data[key]) != want {
+				t.Fatalf("%s%s: status=%d count=%d want=%d err=%v", endpoint, suffix, resp.StatusCode, len(data[key]), want, err)
+			}
+			if want == 1 && data[key][0].DeviceID != profile.DeviceID {
+				t.Fatalf("%s dropped same-name peer", endpoint)
+			}
+		}
+	}
+
 	// 4. Knock with policy=off rejects agent; policy=ask returns 202 approval card.
 	if _, err := srv.remoteState.social.UpdateConfig(friends.SocialConfigPatch{
 		Policy: &friends.SocialSemiAutoPolicy{
@@ -370,5 +419,95 @@ func TestSocialAgentLikeAndCommentPolicies(t *testing.T) {
 	_ = lOffResp.Body.Close()
 	if lOffResp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 when cardLike=off, got %d", lOffResp.StatusCode)
+	}
+}
+
+func TestSocialProfileCarriesAndSyncsLocalUserAvatar(t *testing.T) {
+	t.Parallel()
+	srv, apiTS, _, _, cleanup := setupSocialTestEnv(t)
+	defer cleanup()
+
+	// 1. Set local user avatar before publishing: unpublished profile must stay unpublished.
+	putAvatar := func(av string) {
+		t.Helper()
+		b, _ := json.Marshal(map[string]string{"name": "无限", "avatar": av})
+		req, _ := http.NewRequest(http.MethodPut, apiTS.URL+"/api/v1/user-profile", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("put user-profile: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("put user-profile status=%d", resp.StatusCode)
+		}
+	}
+
+	putAvatar("emoji:🐾")
+	if srv.remoteState.social.Config().Published {
+		t.Fatalf("updating local avatar must never auto-publish an unpublished plaza card")
+	}
+
+	// 2. Publishing without explicit avatar auto-fills local user avatar on relay.
+	pubBody, _ := json.Marshal(relay.CommunityProfileInput{
+		DisplayName: "无限",
+		Bio:         "AI 探索者",
+		Circles:     []string{"rsi"},
+		GateMode:    "open",
+	})
+	pubReq, _ := http.NewRequest(http.MethodPut, apiTS.URL+"/api/v1/social/profile", bytes.NewReader(pubBody))
+	pubReq.Header.Set("Content-Type", "application/json")
+	pubResp, err := http.DefaultClient.Do(pubReq)
+	if err != nil {
+		t.Fatalf("publish profile: %v", err)
+	}
+	var pubOut struct {
+		Profile relay.CommunityProfile `json:"profile"`
+	}
+	_ = json.NewDecoder(pubResp.Body).Decode(&pubOut)
+	_ = pubResp.Body.Close()
+	if pubResp.StatusCode != http.StatusOK || pubOut.Profile.Avatar != "emoji:🐾" {
+		t.Fatalf("expected published profile to auto-fill local avatar, status=%d prof=%+v", pubResp.StatusCode, pubOut.Profile)
+	}
+
+	// 3. Updating local avatar after publish asynchronously syncs to relay.
+	putAvatar("mono:sage")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		live := srv.remoteState.social.State(context.Background(), true).RemoteProfile
+		if live != nil && live.Avatar == "mono:sage" {
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	live := srv.remoteState.social.State(context.Background(), true).RemoteProfile
+	t.Fatalf("expected published plaza profile avatar to sync to mono:sage, got %+v", live)
+}
+
+func TestSocialFeedHTMLInterceptionReturnsReadable502(t *testing.T) {
+	t.Parallel()
+	srv, apiTS, _, _, cleanup := setupSocialTestEnv(t)
+	defer cleanup()
+
+	htmlRelay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<!DOCTYPE html><html><body>proxy risk page</body></html>"))
+	}))
+	defer htmlRelay.Close()
+	htmlURL := htmlRelay.URL
+	if _, err := srv.remoteState.relay.UpdateConfig(nil, &htmlURL, nil, nil); err != nil {
+		t.Fatalf("switch relay to html mock: %v", err)
+	}
+	resp, err := http.Get(apiTS.URL + "/api/v1/social/feed")
+	if err != nil {
+		t.Fatalf("get social feed: %v", err)
+	}
+	defer resp.Body.Close()
+	var errBody struct {
+		Error string `json:"error"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&errBody)
+	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(errBody.Error, "HTML 页面") || strings.Contains(errBody.Error, "invalid character") {
+		t.Fatalf("expected 502 with readable HTML interception error, got status=%d body=%+v", resp.StatusCode, errBody)
 	}
 }

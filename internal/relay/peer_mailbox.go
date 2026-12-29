@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -564,6 +563,8 @@ func (h *Hub) handlePeerMailboxAck(w http.ResponseWriter, r *http.Request) {
 	writeRoomJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+var signedRelayHTTPClient = NewDirectFirstHTTPClient(peerMailboxHTTPTimeout)
+
 func (m *Manager) doSignedRelayJSON(ctx context.Context, method, reqPath string, bodyObj any, out any) (int, string, error) {
 	base := m.EffectiveRelayURL()
 	if base == "" {
@@ -607,22 +608,31 @@ func (m *Manager) doSignedRelayJSON(ctx context.Context, method, reqPath string,
 	if err := SignRoomRequest(req, id, bodyHash); err != nil {
 		return 0, "", err
 	}
-	resp, err := (&http.Client{Timeout: peerMailboxHTTPTimeout}).Do(req)
+	resp, err := signedRelayHTTPClient.Do(req)
 	if err != nil {
 		return 0, "", err
 	}
 	defer resp.Body.Close()
-	respRaw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	msg := strings.TrimSpace(string(respRaw))
-	if resp.StatusCode >= 300 {
-		return resp.StatusCode, msg, fmt.Errorf("relay %s %s (%d): %s", method, reqPath, resp.StatusCode, msg)
-	}
-	if out != nil && len(bytes.TrimSpace(respRaw)) > 0 {
-		if err := json.Unmarshal(respRaw, out); err != nil {
-			return resp.StatusCode, msg, err
+	respRaw, err := ReadRelayJSONResponse(method, reqPath, resp, 1<<20, out)
+	if err != nil {
+		if respRaw == nil {
+			return 0, "", err
 		}
+		return resp.StatusCode, strings.TrimSpace(string(respRaw)), err
 	}
-	return resp.StatusCode, msg, nil
+	return resp.StatusCode, strings.TrimSpace(string(respRaw)), nil
+}
+
+func mapMailboxStatusErr(status int, err error) error {
+	if errors.Is(err, ErrRelayInvalidResponse) {
+		return err
+	}
+	switch status {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return ErrMailboxUnsupported
+	default:
+		return err
+	}
 }
 
 // LookupPeerKey queries the relay directory for a peer's registered P-256 public key and
@@ -635,17 +645,10 @@ func (m *Manager) LookupPeerKey(ctx context.Context, targetDeviceID string) (Pee
 	var entry PeerDirectoryEntry
 	status, msg, err := m.doSignedRelayJSON(ctx, http.MethodGet, "/relay/peers/"+targetID+"/key", nil, &entry)
 	if err != nil {
-		switch status {
-		case http.StatusNotFound:
-			if strings.Contains(strings.ToLower(msg), "not found on relay") {
-				return PeerDirectoryEntry{}, ErrPeerKeyNotFound
-			}
-			return PeerDirectoryEntry{}, ErrMailboxUnsupported
-		case http.StatusMethodNotAllowed, http.StatusNotImplemented:
-			return PeerDirectoryEntry{}, ErrMailboxUnsupported
-		default:
-			return PeerDirectoryEntry{}, err
+		if !errors.Is(err, ErrRelayInvalidResponse) && status == http.StatusNotFound && strings.Contains(strings.ToLower(msg), "not found on relay") {
+			return PeerDirectoryEntry{}, ErrPeerKeyNotFound
 		}
+		return PeerDirectoryEntry{}, mapMailboxStatusErr(status, err)
 	}
 	pubRaw, derr := DecodeB64U(entry.SignPub)
 	if derr != nil || len(pubRaw) != 65 || KeyIDFromPublicBytes(pubRaw) != targetID {
@@ -668,16 +671,15 @@ func (m *Manager) EnqueuePeerMailbox(ctx context.Context, toDeviceID, kind strin
 		"payload":    payload,
 	}, &resp)
 	if err != nil {
-		switch status {
-		case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
-			return PeerMailboxItem{}, ErrMailboxUnsupported
-		case http.StatusConflict:
-			return PeerMailboxItem{}, ErrPeerMailboxFull
-		case http.StatusTooManyRequests:
-			return PeerMailboxItem{}, ErrPeerMailboxRateLimited
-		default:
-			return PeerMailboxItem{}, err
+		if !errors.Is(err, ErrRelayInvalidResponse) {
+			switch status {
+			case http.StatusConflict:
+				return PeerMailboxItem{}, ErrPeerMailboxFull
+			case http.StatusTooManyRequests:
+				return PeerMailboxItem{}, ErrPeerMailboxRateLimited
+			}
 		}
+		return PeerMailboxItem{}, mapMailboxStatusErr(status, err)
 	}
 	return PeerMailboxItem{
 		ID:         resp.ID,
@@ -694,12 +696,7 @@ func (m *Manager) FetchPeerMailbox(ctx context.Context) ([]PeerMailboxItem, erro
 	}
 	status, _, err := m.doSignedRelayJSON(ctx, http.MethodGet, "/relay/peers/mailbox", nil, &resp)
 	if err != nil {
-		switch status {
-		case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
-			return nil, ErrMailboxUnsupported
-		default:
-			return nil, err
-		}
+		return nil, mapMailboxStatusErr(status, err)
 	}
 	return resp.Items, nil
 }
@@ -713,12 +710,7 @@ func (m *Manager) AckPeerMailbox(ctx context.Context, ids []string) error {
 		"ids": ids,
 	}, nil)
 	if err != nil {
-		switch status {
-		case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
-			return ErrMailboxUnsupported
-		default:
-			return err
-		}
+		return mapMailboxStatusErr(status, err)
 	}
 	return nil
 }

@@ -8,7 +8,7 @@ import { AVATAR_SIZE, AgentAvatar, HarnessGlyph } from "../../ui/AgentAvatar";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { AccountCard } from "./AccountCard";
 import { AccountReorderRow } from "./AccountReorderRow";
-import type { AddTabMode } from "./accountUtils";
+import { canAddAccount, type AddTabMode } from "./accountUtils";
 
 export interface PlatformAccountsWorkspaceProps {
   snap: AccountsSnapshot | null;
@@ -72,10 +72,12 @@ function PlatformAccountsHeader({
             {allOpen ? L("全部收起", "Collapse all") : L("全部展开", "Expand all")}
           </button>
         )}
-        <button type="button" className="btn btn-sm" onClick={onOpenAdd}>
-          <Plus size={12} />
-          <span>{L("添加账号", "Add account")}</span>
-        </button>
+        {canAddAccount(cap) && (
+          <button type="button" className="btn btn-sm" onClick={onOpenAdd}>
+            <Plus size={12} />
+            <span>{L("添加账号", "Add account")}</span>
+          </button>
+        )}
       </div>
 
       {accountCount > 0 && (
@@ -146,6 +148,8 @@ function PlatformAccountsEmpty({
 }) {
   const { L } = useI18n();
   const hasDismissed = (snap?.dismissedLive?.[cap.id] ?? 0) > 0;
+  const tokenOnly = cap.canTokenAdd && !cap.canOAuthAdd;
+  const pluginHint = cap.source === "plugin" && cap.manualAddHint;
   return (
     <div className="empty-stage">
       <div className="empty-stage-ico">
@@ -154,15 +158,17 @@ function PlatformAccountsEmpty({
       <div className="empty-stage-title">
         {hasDismissed
           ? L(`${cap.label} 暂未在猫咖启用`, `${cap.label} is not enabled in Clowder`)
-          : L(`${cap.label} 尚未登录`, `${cap.label} is not signed in`)}
+          : tokenOnly
+            ? L(`${cap.label} 尚未添加账号`, `No ${cap.label} accounts added`)
+            : L(`${cap.label} 尚未登录`, `${cap.label} is not signed in`)}
       </div>
       <div className="empty-stage-desc">
         {hasDismissed
           ? L(
-              "检测到本机已有登录凭据（此前已从猫咖移除），可随时一键重新导入，或添加其他账号。",
-              "Local credentials were detected (previously removed from Clowder). Re-import them in one click or add another account.",
+              "检测到本机已有凭据（此前已从猫咖移除），可以重新导入。",
+              "Local credentials were detected (previously removed from Clowder). You can re-import them here.",
             )
-          : L(
+          : pluginHint || L(
               "添加账号后，猫咖将记住凭据，支持多号额度比对与单持有者原子切号。",
               "Add accounts to store credentials, compare quotas, and switch accounts atomically.",
             )}
@@ -174,11 +180,13 @@ function PlatformAccountsEmpty({
             <span>{L("重新导入本机账号", "Re-import local account")}</span>
           </button>
         )}
-        <button type="button" className={hasDismissed ? "btn" : "btn primary"} onClick={onOpenAdd}>
-          <Plus size={13} />
-          <span>{L(`添加 ${cap.label} 账号`, `Add ${cap.label} account`)}</span>
-        </button>
-        {snap?.magpieAvailable && (
+        {canAddAccount(cap) && (
+          <button type="button" className={hasDismissed ? "btn" : "btn primary"} onClick={onOpenAdd}>
+            <Plus size={13} />
+            <span>{L(`添加 ${cap.label} 账号`, `Add ${cap.label} account`)}</span>
+          </button>
+        )}
+        {cap.source !== "plugin" && snap?.magpieAvailable && (
           <button type="button" className="btn" disabled={busyImport} onClick={onImportMagpie}>
             <Download size={13} />
             <span>{L("从 Magpie 导入", "Import from Magpie")}</span>
@@ -291,7 +299,7 @@ function PlatformAccountsListBody({
                 onCloseManage={onCloseManage}
                 onSwitch={onSwitch}
                 onRefreshOne={onRefreshOne}
-                onReauth={(account, mode) => onOpenAdd(account.adapter, mode, account.alias)}
+                onReauth={canAddAccount(cap) ? (account, mode) => onOpenAdd(account.adapter, mode, account.alias) : undefined}
                 onOpenTrend={onOpenTrend}
                 onCommitAlias={onCommitAlias}
                 onToggleInPool={onToggleInPool}

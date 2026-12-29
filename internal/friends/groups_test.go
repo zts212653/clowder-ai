@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -958,5 +959,262 @@ func TestGroupChatOmitsSenderCatsAndAdaptiveSyncHandlesOversizedPage(t *testing.
 	muB.Unlock()
 	if gotBig != burstCount {
 		t.Fatalf("received %d burst messages, want %d", gotBig, burstCount)
+	}
+}
+
+func TestGroupDirectLANUnlimitedFileTransfer(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	hub := relay.NewHub("", nil, "test-group-lan-file")
+	if err := hub.EnableRooms(t.TempDir()); err != nil {
+		t.Fatalf("enable rooms: %v", err)
+	}
+	defer hub.Close()
+	hubSrv := httptest.NewServer(hub.Handler())
+	defer hubSrv.Close()
+
+	catsA := []store.Agent{{ID: "c1", Name: "斑斑", DisplayName: "斑斑", Available: true}}
+	catsB := []store.Agent{{ID: "c2", Name: "砚砚", DisplayName: "砚砚", Available: true}}
+	rmA, fmA := setupTestHost(t, hubSrv.URL, "Alice", true, catsA)
+	rmB, fmB := setupTestHost(t, hubSrv.URL, "Bob", true, catsB)
+	connectFriendsPair(t, fmA, fmB, rmA, rmB)
+
+	bAddr := fmt.Sprintf("127.0.0.1:%d", fmB.Snapshot(ctx).EffectivePort)
+	manualLAN := []string{bAddr}
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &manualLAN, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	makeGroupPeer := func(rm *relay.Manager, fm *Manager, name string) (*GroupManager, *store.Store) {
+		st, err := store.Open(filepath.Join(t.TempDir(), "clowder.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		gm := NewGroupManager(st, rm, filepath.Join(t.TempDir(), "att"))
+		gm.SetProviders(
+			func(context.Context) (string, string, []store.CatGroupCat, error) { return name, "", nil, nil },
+			func(devID string) bool { _, ok := fm.GetFriend(devID); return ok },
+			func(ctx context.Context, groupID, title string) (store.Topic, error) {
+				key := store.GroupTopicExternalKey(groupID)
+				if existing, err := st.GetTopicByExternalKey(ctx, key); err == nil && existing.ID != "" {
+					return existing, nil
+				}
+				return st.CreateTopic(ctx, store.Topic{Title: title, ExternalKey: key, Status: store.TopicIdle}, nil)
+			},
+			nil, nil,
+			func(context.Context, IncomingMessageEvent) error { return nil },
+		)
+		gm.SetFriendSignPubProvider(func(devID string) (string, bool) {
+			f, ok := fm.GetFriend(devID)
+			return f.SignPub, ok
+		})
+		gm.AttachLANManager(fm)
+		t.Cleanup(gm.Close)
+		return gm, st
+	}
+
+	gmA, _ := makeGroupPeer(rmA, fmA, "Alice")
+	gmB, _ := makeGroupPeer(rmB, fmB, "Bob")
+
+	viewA, err := gmA.CreateGroup(ctx, "1v1 好友对话", nil, []InviteTarget{{
+		DeviceID:    rmB.Identity().DeviceID(),
+		SignPub:     relay.B64U(rmB.Identity().PublicBytes()),
+		DisplayName: "Bob",
+	}}, "")
+	if err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatalf("gmB SyncAll: %v", err)
+	}
+
+	// 1) 25 MiB (> 20 MiB relay cap) streams directly over LAN into Bob's local group cache.
+	const overRelaySize = relay.DefaultMaxRoomFileBytes + 5<<20
+	bigPath := filepath.Join(t.TempDir(), "video25m.bin")
+	if err := os.WriteFile(bigPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(bigPath, overRelaySize); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := gmA.UploadGroupFile(ctx, viewA.ID, bigPath, "video25m.bin", "application/octet-stream")
+	if err != nil {
+		t.Fatalf("25 MiB group LAN upload failed: %v", err)
+	}
+	if ref.Transport != PeerFileTransportLAN || ref.Size != overRelaySize {
+		t.Fatalf("unexpected ref: %+v", ref)
+	}
+	if _, _, err := gmA.SendHumanMessage(ctx, viewA.ID, "大文件直传", []GroupFileRef{ref}); err != nil {
+		t.Fatalf("SendHumanMessage: %v", err)
+	}
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatalf("gmB SyncAll after send: %v", err)
+	}
+	attB, err := gmB.DownloadGroupFile(ctx, viewA.ID, ref.FileID)
+	if err != nil {
+		t.Fatalf("Bob DownloadGroupFile (expected instant local cache hit): %v", err)
+	}
+	if attB.Size != overRelaySize {
+		t.Fatalf("Bob file size = %d, want %d", attB.Size, overRelaySize)
+	}
+	attA, err := gmA.DownloadGroupFile(ctx, viewA.ID, ref.FileID)
+	if err != nil || attA.Size != overRelaySize {
+		t.Fatalf("Alice DownloadGroupFile (expected local sender cache hit): att=%+v err=%v", attA, err)
+	}
+
+	// 2) When LAN is unreachable, >20 MiB must fail cleanly with ErrDirectLANRequired (never hit relay).
+	noLAN := []string{}
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &noLAN, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gmA.UploadGroupFile(ctx, viewA.ID, bigPath, "video25m.bin", "application/octet-stream"); !errors.Is(err, ErrDirectLANRequired) {
+		t.Fatalf("expected ErrDirectLANRequired without LAN, got %v", err)
+	}
+
+	// 3) A friend who is NOT a member of this group must be rejected when pushing group files over LAN.
+	rmC, fmC := setupTestHost(t, hubSrv.URL, "Charlie", true, catsA)
+	connectFriendsPair(t, fmC, fmB, rmC, rmB)
+	connectFriendsPair(t, fmA, fmC, rmA, rmC)
+	if _, err := fmC.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &manualLAN, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	smallPath := filepath.Join(t.TempDir(), "evil.txt")
+	_ = os.WriteFile(smallPath, []byte("uninvited"), 0o600)
+	if _, err := fmC.PushGroupFileOverLAN(ctx, []string{rmB.Identity().DeviceID()}, viewA.ID, "gl_uninvited", smallPath, "evil.txt", ""); err == nil {
+		t.Fatal("expected non-member friend group LAN file push to be rejected")
+	}
+
+	// 4) Member roster change after approval must abort UploadGroupFile BEFORE pushing bytes over LAN.
+	cAddr := fmt.Sprintf("127.0.0.1:%d", fmC.Snapshot(ctx).EffectivePort)
+	manualLANC := []string{cAddr}
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &manualLAN, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmA.UpdateFriendFields(ctx, rmC.Identity().DeviceID(), nil, &manualLANC, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	gmC, _ := makeGroupPeer(rmC, fmC, "Charlie")
+	if err := gmA.InviteMember(ctx, viewA.ID, InviteTarget{
+		DeviceID:    rmC.Identity().DeviceID(),
+		SignPub:     relay.B64U(rmC.Identity().PublicBytes()),
+		DisplayName: "Charlie",
+	}); err != nil {
+		t.Fatalf("InviteMember Charlie: %v", err)
+	}
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatalf("gmC SyncAll: %v", err)
+	}
+	secretPath := filepath.Join(t.TempDir(), "approved-only-bob.bin")
+	_ = os.WriteFile(secretPath, bytes.Repeat([]byte("S"), 4096), 0o600)
+	if _, err := gmA.UploadGroupFile(ctx, viewA.ID, secretPath, "approved-only-bob.bin", "application/octet-stream", rmA.Identity().DeviceID(), rmB.Identity().DeviceID()); !errors.Is(err, relay.ErrRoomMembersChanged) {
+		t.Fatalf("expected ErrRoomMembersChanged when Charlie joined outside allowedMembers, got %v", err)
+	}
+	// Verify Charlie received ZERO files into its group attachment cache.
+	if matches, _ := filepath.Glob(filepath.Join(gmC.attachmentsDir, "*", "gf_*")); len(matches) != 0 {
+		t.Fatalf("Charlie unexpectedly received LAN-pushed file despite ErrRoomMembersChanged: %v", matches)
+	}
+}
+
+func TestGroupHumanMentionsAndQuoteWireCompat(t *testing.T) {
+	t.Parallel()
+	members := []store.CatGroupMember{
+		{
+			DeviceID:    "dev_a",
+			DisplayName: "刘政东",
+			Cats: []store.CatGroupCat{
+				{ID: "banban", Name: "斑斑"},
+				{ID: "xiaohei", Name: "小黑"},
+			},
+		},
+		{
+			DeviceID:    "dev_b",
+			DisplayName: "小黑",
+			Cats:        []store.CatGroupCat{{ID: "xiaoju", Name: "小橘"}},
+		},
+		{
+			DeviceID:    "dev_c",
+			DisplayName: "Bob Jones",
+		},
+	}
+
+	// 1. Human mention, @所有人, spaced human, and collision: bare @小黑 resolves ONLY to human dev_b,
+	// while @刘政东/小黑 resolves ONLY to dev_a's cat without matching human @刘政东.
+	mentions := ParseGroupMentionsForRoom("@小黑 @刘政东/小黑 @Bob-Jones @所有人 看下", members, false)
+	if !IsHumanMentioned(mentions, "dev_b", false) {
+		t.Fatalf("expected human dev_b to be mentioned: %+v", mentions)
+	}
+	if !IsHumanMentioned(mentions, "dev_c", false) {
+		t.Fatalf("expected spaced human dev_c to be mentioned: %+v", mentions)
+	}
+	if IsHumanMentioned(mentions, "dev_a", false) {
+		t.Fatalf("@刘政东/小黑 must NOT falsely mention human dev_a: %+v", mentions)
+	}
+	if !IsHumanMentioned(mentions, "dev_a", true) {
+		t.Fatalf("expected @所有人 to match dev_a when includeAll=true: %+v", mentions)
+	}
+	var catHits []GroupMention
+	for _, mn := range mentions {
+		if mn.Kind == "" || mn.Kind == GroupMentionKindCat {
+			catHits = append(catHits, mn)
+		}
+	}
+	if len(catHits) != 1 || catHits[0].DeviceID != "dev_a" || catHits[0].CatID != "xiaohei" {
+		t.Fatalf("expected only dev_a/xiaohei cat mention, got %+v", catHits)
+	}
+
+	// 2. Direct 1:1 chat disables @所有人/@all AND reserves broadcast keywords so a cat named
+	//    "所有人" cannot be woken by bare @所有人 (only qualified @Owner/所有人 matches it).
+	directMembers := []store.CatGroupMember{
+		members[0],
+		{DeviceID: "dev_b", DisplayName: "Lee", Cats: []store.CatGroupCat{{ID: "kitty", Name: "所有人"}}},
+	}
+	directMentions := ParseGroupMentionsForRoom("@所有人 @all ping", directMembers, true)
+	if IsHumanMentioned(directMentions, "dev_a", true) || len(directMentions) != 0 {
+		t.Fatalf("expected 1:1 direct chat to ignore bare @all/@所有人 even for cat named 所有人, got %+v", directMentions)
+	}
+	qualifiedDirect := ParseGroupMentionsForRoom("@Lee/所有人 ping", directMembers, true)
+	if len(qualifiedDirect) != 1 || qualifiedDirect[0].CatID != "kitty" {
+		t.Fatalf("expected qualified @Lee/所有人 to match cat in 1:1 direct chat, got %+v", qualifiedDirect)
+	}
+
+	// 3. Wire quote strips local MessageID and preserves v2 E2EE signature verification.
+	id, err := relay.GenerateIdentityKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := WireMessage{
+		Version:    1,
+		Kind:       "chat",
+		SenderKind: "human",
+		SenderName: "刘政东",
+		Text:       "赞同这个方案",
+		Mentions:   mentions,
+		Quote: store.StripLocalQuoteID(&store.MessageQuote{
+			MessageID:      "local-secret-uuid",
+			GroupMsgID:     "gm_orig_1",
+			Seq:            7,
+			SenderKind:     "human",
+			SenderDeviceID: "dev_b",
+			SenderName:     "小黑",
+			Snippet:        "原消息摘要",
+		}),
+	}
+	signed, err := SignGroupWireMessage(id, "rg_q", 1, "gm_reply_2", wire)
+	if err != nil {
+		t.Fatalf("SignGroupWireMessage: %v", err)
+	}
+	_, _, opened, err := OpenGroupWirePayload("rg_q", 1, "gm_reply_2", signed, "", "", func(devID string) ([]byte, bool) {
+		if devID == id.DeviceID() {
+			return id.PublicBytes(), true
+		}
+		return nil, false
+	})
+	if err != nil {
+		t.Fatalf("OpenGroupWirePayload: %v", err)
+	}
+	if opened.Quote == nil || opened.Quote.MessageID != "" || opened.Quote.GroupMsgID != "gm_orig_1" || opened.Quote.Seq != 7 {
+		t.Fatalf("unexpected roundtripped wire quote: %+v", opened.Quote)
 	}
 }

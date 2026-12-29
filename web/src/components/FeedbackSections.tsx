@@ -1,13 +1,18 @@
-import { WorkingIndicator } from "../ui/WorkingIndicator";
+import { RefreshSpinner, WorkingIndicator } from "../ui/WorkingIndicator";
 import {
   AlertCircle,
   Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  CircleDot,
   Copy,
   ExternalLink,
   Github,
   MessageSquarePlus,
   Sparkles,
   Users,
+  X,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { Agent } from "../lib/api";
@@ -15,6 +20,7 @@ import { useI18n } from "../lib/i18n";
 import { openExternalLink } from "../lib/openRouter";
 import {
   feedbackTypeLabel,
+  partitionFeedbackRecords,
   type FeedbackDraft,
   type FeedbackRecord,
   type FeedbackType,
@@ -436,58 +442,167 @@ export function FeedbackAnalysisCard({
 interface FeedbackRecordsCardProps {
   records: FeedbackRecord[];
   isGitHub?: boolean;
+  syncing?: boolean;
+  removing?: boolean;
   onOpenTopic: (topicId: string) => void;
+  onSync?: () => void;
+  onRemoveRecord?: (url: string) => void;
+  onClearClosed?: () => void;
 }
 
-export function FeedbackRecordsCard({ records, isGitHub = true, onOpenTopic }: FeedbackRecordsCardProps) {
+function FeedbackRecordRow({
+  rec,
+  removing,
+  onOpenTopic,
+  onRemoveRecord,
+}: {
+  rec: FeedbackRecord;
+  removing?: boolean;
+  onOpenTopic: (topicId: string) => void;
+  onRemoveRecord?: (url: string) => void;
+}) {
   const { L } = useI18n();
+  const isClosed = rec.state === "closed";
+  return (
+    <div className={`feedback-record-row${isClosed ? " is-closed" : ""}`}>
+      <div className="feedback-record-main">
+        <span className="feedback-record-title" title={rec.title}>{rec.title}</span>
+        <div className="feedback-record-meta">
+          <span className={`feedback-record-type ${TYPE_TONE_CLASS[rec.type] ?? "is-tone-bug"}`}>
+            {feedbackTypeLabel(rec.type)}
+          </span>
+          {rec.state === "open" && (
+            <span className="feedback-record-state is-open">
+              <CircleDot size={11} aria-hidden="true" />
+              <span>{L("处理中", "Open")}</span>
+            </span>
+          )}
+          {isClosed && (
+            <span className="feedback-record-state is-closed">
+              <CheckCircle2 size={11} aria-hidden="true" />
+              <span>{L("已关闭", "Closed")}</span>
+            </span>
+          )}
+          <IssueLink
+            rec={rec}
+            className="feedback-record-number"
+            label={`#${rec.number}`}
+            ariaLabel={L(`在浏览器打开 #${rec.number}`, `Open #${rec.number} in browser`)}
+          />
+          <span className="feedback-record-time">{formatRecordTime(rec.createdAt)}</span>
+        </div>
+      </div>
+      <div className="feedback-record-actions">
+        {rec.analysisTopicId && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            title={rec.analysisTopicTitle || L("打开关联分析话题", "Open linked analysis topic")}
+            onClick={() => onOpenTopic(rec.analysisTopicId!)}
+          >
+            <MessageSquarePlus size={12} aria-hidden="true" />
+            <span>{L("分析话题", "Analysis topic")}</span>
+          </button>
+        )}
+        {onRemoveRecord && (
+          <button
+            type="button"
+            className="feedback-record-remove"
+            disabled={Boolean(removing)}
+            title={L("从本地列表移除（不影响远端 Issue）", "Remove from local list (does not affect remote issue)")}
+            aria-label={L(`移除本地记录 #${rec.number}`, `Remove local record #${rec.number}`)}
+            onClick={() => onRemoveRecord(rec.url)}
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function FeedbackRecordsCard({
+  records,
+  isGitHub = true,
+  syncing = false,
+  removing = false,
+  onOpenTopic,
+  onSync,
+  onRemoveRecord,
+  onClearClosed,
+}: FeedbackRecordsCardProps) {
+  const { L } = useI18n();
+  const [closedExpandedOverride, setClosedExpandedOverride] = useState<boolean | null>(null);
+  const { active, closed } = partitionFeedbackRecords(records);
+  const closedExpanded = closedExpandedOverride ?? active.length === 0;
+  const renderRows = (list: FeedbackRecord[]) => (
+    <div className="feedback-records">
+      {list.map((rec) => (
+        <FeedbackRecordRow
+          key={`${rec.number}-${rec.url}-${rec.createdAt}`}
+          rec={rec}
+          removing={removing}
+          onOpenTopic={onOpenTopic}
+          onRemoveRecord={onRemoveRecord}
+        />
+      ))}
+    </div>
+  );
+
   return (
     <div className="inset-group feedback-card" aria-label={L("提交记录", "Submitted history")}>
-      <div className="feedback-section-title">
-        {isGitHub ? (
-          <Github size={14} aria-hidden="true" />
-        ) : (
-          <MessageSquarePlus size={14} aria-hidden="true" />
+      <div className="feedback-records-header">
+        <div className="feedback-section-title">
+          {isGitHub ? <Github size={14} aria-hidden="true" /> : <MessageSquarePlus size={14} aria-hidden="true" />}
+          <span>{L("提交记录", "Submitted history")}</span>
+        </div>
+        {onSync && active.length > 0 && (
+          <button
+            type="button"
+            className="feedback-link-btn feedback-records-sync-btn"
+            disabled={syncing || removing}
+            onClick={onSync}
+          >
+            <RefreshSpinner active={syncing} size={11} />
+            <span>{syncing ? L("同步中…", "Syncing…") : L("刷新状态", "Refresh status")}</span>
+          </button>
         )}
-        <span>{L("提交记录", "Submitted history")}</span>
       </div>
       {records.length === 0 ? (
         <div className="feedback-empty">{L("暂无提交记录", "No submissions yet")}</div>
       ) : (
-        <div className="feedback-records">
-          {records.map((rec) => (
-            <div className="feedback-record-row" key={`${rec.number}-${rec.url}-${rec.createdAt}`}>
-              <div className="feedback-record-main">
-                <span className="feedback-record-title" title={rec.title}>{rec.title}</span>
-                <div className="feedback-record-meta">
-                  <span className={`feedback-record-type ${TYPE_TONE_CLASS[rec.type] ?? "is-tone-bug"}`}>
-                    {feedbackTypeLabel(rec.type)}
-                  </span>
-                  <IssueLink
-                    rec={rec}
-                    className="feedback-record-number"
-                    label={`#${rec.number}`}
-                    ariaLabel={L(`在浏览器打开 #${rec.number}`, `Open #${rec.number} in browser`)}
-                  />
-                  <span className="feedback-record-time">{formatRecordTime(rec.createdAt)}</span>
-                </div>
-              </div>
-              {rec.analysisTopicId && (
-                <div className="feedback-record-actions">
+        <>
+          {active.length > 0 ? renderRows(active) : (
+            <div className="feedback-empty">{L("进行中的反馈已全部关闭", "All submitted issues are closed")}</div>
+          )}
+          {closed.length > 0 && (
+            <div className="feedback-archived">
+              <div className="feedback-archived-bar">
+                <button
+                  type="button"
+                  className="feedback-archived-toggle"
+                  aria-expanded={closedExpanded}
+                  onClick={() => setClosedExpandedOverride(!closedExpanded)}
+                >
+                  {closedExpanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+                  <span>{L(`已归档 · 已关闭 (${closed.length})`, `Archived · Closed (${closed.length})`)}</span>
+                </button>
+                {onClearClosed && (
                   <button
                     type="button"
-                    className="btn btn-sm"
-                    title={rec.analysisTopicTitle || L("打开关联分析话题", "Open linked analysis topic")}
-                    onClick={() => onOpenTopic(rec.analysisTopicId!)}
+                    className="feedback-link-btn feedback-archived-clear"
+                    disabled={removing}
+                    title={L("清空已关闭的本地记录（30 天后也会自动清理）", "Clear closed local records (auto-cleaned after 30 days)")}
+                    onClick={onClearClosed}
                   >
-                    <MessageSquarePlus size={12} aria-hidden="true" />
-                    <span>{L("分析话题", "Analysis topic")}</span>
+                    {L("清空已关闭", "Clear closed")}
                   </button>
-                </div>
-              )}
+                )}
+              </div>
+              {closedExpanded && renderRows(closed)}
             </div>
-          ))}
-        </div>
+          )}
+        </>
       )}
     </div>
   );

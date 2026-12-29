@@ -10,8 +10,13 @@ import {
   supportsDesktopSystemControls,
   type DesktopSystemState,
 } from "./desktopBridge.ts";
+import { relayClient } from "./relayClient.ts";
 
 export type { DesktopSystemState };
+
+function shouldUseLocalDesktopSystem(): boolean {
+  return supportsDesktopSystemControls() && !relayClient.isRemoteMode();
+}
 
 async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
   try {
@@ -26,7 +31,7 @@ async function parseErrorMessage(res: Response, fallback: string): Promise<strin
 }
 
 export async function fetchDesktopSystemState(): Promise<DesktopSystemState | null> {
-  if (!supportsDesktopSystemControls()) return null;
+  if (!shouldUseLocalDesktopSystem()) return null;
   const res = await desktopBridgeFetch("/system/state", { method: "GET" });
   if (!res || !res.ok) return null;
   try {
@@ -64,7 +69,7 @@ export async function requestSystemRestart(
   mode: SystemRestartMode = "auto",
   reason = "settings restart",
 ): Promise<SystemRestartResult> {
-  if (supportsDesktopSystemControls()) {
+  if (shouldUseLocalDesktopSystem()) {
     const res = await desktopBridgeFetch("/system/restart", {
       method: "POST",
       body: { mode, reason },
@@ -81,7 +86,7 @@ export async function requestSystemRestart(
 }
 
 export async function openLocalSystemPath(target: SystemOpenTarget): Promise<SystemOpenResult> {
-  if (supportsDesktopSystemControls()) {
+  if (shouldUseLocalDesktopSystem()) {
     const res = await desktopBridgeFetch("/system/open", {
       method: "POST",
       body: { target },

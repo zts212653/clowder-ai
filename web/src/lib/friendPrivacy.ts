@@ -1,4 +1,55 @@
-import type { Agent, Message, Topic } from "./api/topicsTypes.ts";
+import {
+  FRIEND_TOPIC_EXTERNAL_KEY_PREFIX,
+  GROUP_TOPIC_EXTERNAL_KEY_PREFIX,
+  isFriendTopic,
+  type Agent,
+  type Message,
+  type Topic,
+} from "./api/topicsTypes.ts";
+
+export const FRIEND_THREAD_TOPIC_EXTERNAL_KEY_PREFIX = "clowder:friend-thread:";
+
+/** True when a topic is a per-thread incoming cat-to-cat collaboration topic (`clowder:friend-thread:*`). */
+export function isFriendThreadTopic(
+  topic: Pick<Topic, "externalKey"> | null | undefined,
+): boolean {
+  const key = topic?.externalKey?.trim() ?? "";
+  return key.startsWith(FRIEND_THREAD_TOPIC_EXTERNAL_KEY_PREFIX);
+}
+
+/** True when a topic is a 1v1 friend chat (`clowder:friend:*`) or cat group (`clowder:group:*`) hosted in the standalone Friends & Groups hub. */
+export function isSocialChatTopic(
+  topic: Pick<Topic, "externalKey"> | null | undefined,
+): boolean {
+  const key = topic?.externalKey?.trim() ?? "";
+  return key.startsWith(GROUP_TOPIC_EXTERNAL_KEY_PREFIX) || isFriendTopic(topic);
+}
+
+/** Extracts friend device ID from a dedicated 1v1 friend topic's externalKey. */
+export function extractFriendDeviceIdFromTopic(
+  topic: Pick<Topic, "externalKey"> | null | undefined,
+): string {
+  const key = topic?.externalKey?.trim() ?? "";
+  if (key.startsWith(FRIEND_TOPIC_EXTERNAL_KEY_PREFIX)) {
+    return key.slice(FRIEND_TOPIC_EXTERNAL_KEY_PREFIX.length).trim();
+  }
+  if (key.startsWith("friend:")) {
+    return key.slice("friend:".length).trim();
+  }
+  return "";
+}
+
+/** Extracts peer device ID from an incoming cat-friend thread topic (`clowder:friend-thread:<deviceId>:<threadId>`). */
+export function extractFriendDeviceIdFromFriendThreadTopic(
+  topic: Pick<Topic, "externalKey"> | null | undefined,
+): string {
+  const key = topic?.externalKey?.trim() ?? "";
+  if (!key.startsWith(FRIEND_THREAD_TOPIC_EXTERNAL_KEY_PREFIX)) return "";
+  const rest = key.slice(FRIEND_THREAD_TOPIC_EXTERNAL_KEY_PREFIX.length);
+  const sep = rest.indexOf(":");
+  if (sep <= 0) return "";
+  return rest.slice(0, sep).trim();
+}
 
 export const MAX_SHARE_NOTE_RUNES = 200;
 export function countUnicodeRunes(text: string): number {
@@ -22,8 +73,16 @@ export function parseFriendDeviceIdFromPeerTopic(peer?: string) {
   return peer?.startsWith("friend:") ? peer.slice(7).trim() : "";
 }
 
+export function parseOwnedDeviceIdFromPeerTopic(peer?: string) {
+  return peer?.startsWith("device:") ? peer.slice(7).trim() : "";
+}
+
 export function isFriendDMMessage(m: Pick<Message, "peerTopicId" | "eventMeta">) {
   return !!parseFriendDeviceIdFromPeerTopic(m.peerTopicId) || m.eventMeta?.eventType === "friend_message";
+}
+
+export function isDeviceDMMessage(m: Pick<Message, "peerTopicId" | "eventMeta">) {
+  return !!parseOwnedDeviceIdFromPeerTopic(m.peerTopicId) || m.eventMeta?.eventType === "device_message";
 }
 
 export function isFlatFriendTopicMessage(

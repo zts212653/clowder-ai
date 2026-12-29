@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -438,10 +439,82 @@ func TestQREncoderVariousLengths(t *testing.T) {
 		if !strings.HasPrefix(svg, "<svg ") || !strings.Contains(svg, "<path ") {
 			t.Fatalf("invalid svg output")
 		}
+		if strings.Contains(svg, "crispEdges") {
+			t.Fatalf("RenderQRSVG must not emit crispEdges (corrupts fractional WebKit scaling)")
+		}
+		if !strings.Contains(svg, "h7v1h-7z") {
+			t.Fatalf("expected horizontal run-merged SVG path (finder top edge h7v1h-7z)")
+		}
 		txt, err := RenderQRUnicode(tc)
 		if err != nil || len(txt) < 20 {
 			t.Fatalf("RenderQRUnicode failed: %v", err)
 		}
+	}
+}
+
+func TestCreatePairingCompactMultiNICAndPrioritizesLANOverBridges(t *testing.T) {
+	t.Parallel()
+	cfgPath := filepath.Join(t.TempDir(), "relay.json")
+	mgr, err := NewManager(cfgPath, http.NotFoundHandler(), "test-1.0")
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	defer mgr.Close()
+
+	enabled := true
+	longName := "我的超长主力开发机名称-Windows11-Workstation-2026"
+	if _, err := mgr.UpdateConfig(&enabled, nil, nil, &longName); err != nil {
+		t.Fatalf("update config: %v", err)
+	}
+	mgr.SetLANAddrsProvider(nil, func() []string {
+		return []string{
+			"172.17.0.1:18991",    // Docker bridge
+			"172.24.80.1:18991",   // WSL2 bridge
+			"192.168.3.53:18991",  // primary LAN
+			"100.93.97.106:18991", // Tailscale mesh
+			"192.168.3.53:18991",  // duplicate
+			"172.28.144.1:18991",  // Hyper-V bridge
+		}
+	})
+
+	pair, err := mgr.CreatePairing()
+	if err != nil {
+		t.Fatalf("CreatePairing: %v", err)
+	}
+	if len(pair.URL) > 458 {
+		t.Fatalf("pairing URL too long for QR v14 budget: %d bytes (%s)", len(pair.URL), pair.URL)
+	}
+	if strings.Contains(pair.QRSVG, "crispEdges") {
+		t.Fatalf("pairing QR SVG must not contain crispEdges")
+	}
+
+	frag := strings.SplitN(pair.URL, "#pair=", 2)[1]
+	raw, err := DecodeB64U(frag)
+	if err != nil {
+		t.Fatalf("decode fragment: %v", err)
+	}
+	var payload PairingPayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	wantLAN := []string{"192.168.3.53:18991", "100.93.97.106:18991"}
+	if !reflect.DeepEqual(payload.LANAddrs, wantLAN) {
+		t.Fatalf("expected prioritized capped LANAddrs %v, got %v", wantLAN, payload.LANAddrs)
+	}
+	if len(payload.DeviceName) > maxPairingNameBytes || !utf8.ValidString(payload.DeviceName) {
+		t.Fatalf("expected valid UTF-8 payload deviceName <= %d bytes, got %q (%d bytes)", maxPairingNameBytes, payload.DeviceName, len(payload.DeviceName))
+	}
+	secretRaw, err := DecodeB64U(payload.PairSecret)
+	if err != nil || len(secretRaw) != pairingSecretBytes {
+		t.Fatalf("expected %d-byte pairSecret, got len=%d err=%v", pairingSecretBytes, len(secretRaw), err)
+	}
+	// Verify the compact secret still completes AuthenticateClient cleanly.
+	phone := newTestPhoneClient(t, "Phone")
+	t1 := BuildHandshakeInitTranscript(payload.DeviceID, phone.id.DeviceID(), "eph", "nonce")
+	proof := ComputePairProof(secretRaw, t1)
+	newlyPaired, err := mgr.store.AuthenticateClient(phone.id.DeviceID(), B64U(phone.id.PublicBytes()), "V2463A", "mobile", t1, proof)
+	if err != nil || !newlyPaired {
+		t.Fatalf("AuthenticateClient with compact pairSecret failed: newlyPaired=%v err=%v", newlyPaired, err)
 	}
 }
 
@@ -1145,9 +1218,12 @@ func TestConfigStoreUpdateValidationAndSaveFailureNoMemoryPollution(t *testing.T
 	}
 	transcript := []byte("pair-transcript-1")
 	proof := ComputePairProof(cs.ticket.secret, transcript)
-	newlyPaired, err := cs.AuthenticateClient("client-1", "pub-1", "My Phone", transcript, proof)
+	newlyPaired, err := cs.AuthenticateClient("client-1", "pub-1", "My Phone", "desktop", transcript, proof)
 	if err != nil || !newlyPaired {
 		t.Fatalf("AuthenticateClient initial pair: newlyPaired=%v err=%v", newlyPaired, err)
+	}
+	if snap, _ := cs.snapshot(); len(snap.Clients) != 1 || snap.Clients[0].ClientKind != "desktop" {
+		t.Fatalf("expected desktop clientKind to persist, got %+v", snap.Clients)
 	}
 
 	// 3. Simulate disk persistence failure by pointing cs.path beneath a regular file (portable across Unix & Windows).
@@ -1178,7 +1254,7 @@ func TestConfigStoreUpdateValidationAndSaveFailureNoMemoryPollution(t *testing.T
 	}
 	transcript2 := []byte("pair-transcript-2")
 	proof2 := ComputePairProof(cs.ticket.secret, transcript2)
-	if paired, err := cs.AuthenticateClient("client-2", "pub-2", "Ghost Phone", transcript2, proof2); err == nil || paired {
+	if paired, err := cs.AuthenticateClient("client-2", "pub-2", "Ghost Phone", "unknown-kind", transcript2, proof2); err == nil || paired {
 		t.Fatalf("expected AuthenticateClient to fail when save fails, got paired=%v err=%v", paired, err)
 	}
 	if got, _ := cs.snapshot(); !reflect.DeepEqual(got, beforeDiskFail) {
@@ -1197,10 +1273,35 @@ func TestConfigStoreUpdateValidationAndSaveFailureNoMemoryPollution(t *testing.T
 	}
 
 	// 3d. RevokeClient save failure must not remove client from memory.
-	if err := cs.RevokeClient("client-1"); err == nil {
+	if _, err := cs.revoke("", "client-1"); err == nil {
 		t.Fatalf("expected RevokeClient to fail when save fails")
 	}
 	if got, _ := cs.snapshot(); !reflect.DeepEqual(got, beforeDiskFail) {
 		t.Fatalf("RevokeClient save failure polluted memory: got %+v, want %+v", got, beforeDiskFail)
+	}
+}
+
+func TestEncodeTunnelHTTPResponseForwardsResizedHeader(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	rec.Header().Set("Content-Type", "image/jpeg")
+	rec.Header().Set("X-Clowder-Resized", "1")
+	rec.WriteHeader(http.StatusOK)
+	_, _ = rec.Write([]byte("jpeg-bytes"))
+
+	frame := encodeTunnelHTTPResponse("req-1", rec, false)
+	if frame.Headers["Content-Type"] != "image/jpeg" {
+		t.Fatalf("Content-Type = %q, want image/jpeg", frame.Headers["Content-Type"])
+	}
+	if frame.Headers["X-Clowder-Resized"] != "1" {
+		t.Fatalf("X-Clowder-Resized = %q, want 1", frame.Headers["X-Clowder-Resized"])
+	}
+
+	plainRec := httptest.NewRecorder()
+	plainRec.Header().Set("Content-Type", "image/png")
+	plainRec.WriteHeader(http.StatusOK)
+	plainFrame := encodeTunnelHTTPResponse("req-2", plainRec, false)
+	if _, ok := plainFrame.Headers["X-Clowder-Resized"]; ok {
+		t.Fatalf("unexpected X-Clowder-Resized header on non-resized response: %+v", plainFrame.Headers)
 	}
 }

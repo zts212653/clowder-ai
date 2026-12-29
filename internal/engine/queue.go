@@ -84,8 +84,9 @@ type DispatchQueueResult struct {
 }
 
 type RecalledDraft struct {
-	Content     string             `json:"content"`
-	Attachments []store.Attachment `json:"attachments,omitempty"`
+	Content     string              `json:"content"`
+	Attachments []store.Attachment  `json:"attachments,omitempty"`
+	Quote       *store.MessageQuote `json:"quote,omitempty"`
 }
 
 type DeleteQueueResult struct {
@@ -177,10 +178,14 @@ func (e *Engine) DeleteTopicQueueEntry(ctx context.Context, topicID, entryID str
 		recalled = &RecalledDraft{
 			Content:     entry.Content,
 			Attachments: entry.Attachments,
+			Quote:       entry.Quote,
 		}
 	}
 	e.publishQueueUpdated(topicID)
 	e.scheduleDrainTopic(topicID)
+	// Removing a queued target may leave an ingress chain with no remaining hop, so the
+	// external subscriber must be told instead of waiting for a reply that never comes.
+	e.recordIngressReplies(topicID)
 	snap, err := e.buildQueueSnapshot(ctx, topicID)
 	if err != nil {
 		return DeleteQueueResult{}, err
@@ -202,6 +207,9 @@ func (e *Engine) ClearTopicQueue(ctx context.Context, topicID string) (TopicQueu
 	// If queue was paused and is now empty, clear pause state so future entries behave cleanly.
 	_, _ = e.store.SetTopicQueuePaused(ctx, topicID, false, "")
 	e.publishQueueUpdated(topicID)
+	// Clearing the queue drops every pending hop at once; re-evaluate ingress roots here
+	// rather than relying on a periodic heartbeat sweep.
+	e.recordIngressReplies(topicID)
 	return e.buildQueueSnapshot(ctx, topicID)
 }
 
@@ -260,13 +268,13 @@ func (e *Engine) scheduleDrainTopic(topicID string) {
 		}
 		return
 	}
-	e.wg.Add(1)
+	e.trackTaskLocked()
 	e.mu.Unlock()
 	if expired {
 		e.deleteExpiredPlannedRestartSetting()
 	}
 	go func() {
-		defer e.wg.Done()
+		defer e.finishTask()
 		e.tryDrainTopic(topicID)
 	}()
 }
@@ -307,6 +315,7 @@ func (e *Engine) materializeQueueMessage(ctx context.Context, entry store.QueueE
 		SenderName:  strings.TrimSpace(entry.SenderName),
 		Content:     entry.Content,
 		Attachments: entry.Attachments,
+		Quote:       entry.Quote,
 		RoutingNote: entry.RoutingNote,
 		Status:      store.StatusComplete,
 		HopDepth:    entry.HopDepth,
@@ -565,6 +574,25 @@ func handoffMetaFromTrigger(sourceType store.QueueSourceType, trigger store.Mess
 		}
 	}
 	return effortOverride, returnTo
+}
+
+func (e *Engine) buildQuotedSteerArgsForLocale(
+	ctx context.Context,
+	topicID, senderLabel, content string,
+	attachments []store.Attachment,
+	quote *store.MessageQuote,
+	loc i18n.Locale,
+	referencedTopics ...ReferencedTopicHint,
+) (string, []runtime.Attachment) {
+	steerContent := content
+	if qBlock := e.formatLocalQuoteBlock(ctx, topicID, quote, loc); qBlock != "" {
+		if steerContent != "" {
+			steerContent = qBlock + "\n\n" + steerContent
+		} else {
+			steerContent = qBlock
+		}
+	}
+	return buildSteerArgsForLocale(senderLabel, steerContent, attachments, loc, referencedTopics...)
 }
 
 func buildSteerArgsForLocale(senderLabel, content string, attachments []store.Attachment, loc i18n.Locale, referencedTopics ...ReferencedTopicHint) (string, []runtime.Attachment) {

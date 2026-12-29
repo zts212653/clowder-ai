@@ -74,6 +74,7 @@ export interface UseMobileTimelineScrollOptions {
   focusMessageId?: string | null;
   focusTargetSeq?: number;
   focusMessageSeq?: number;
+  redirects?: ReadonlyMap<string, string>;
   onFocusMessageHandled?: (seq?: number) => void;
 }
 
@@ -213,7 +214,7 @@ function useMobileFocusMessage(p: UseMobileTimelineScrollOptions & {
     timelineRef, prevViewportRef, isPinnedBottomRef, activeTopicId, messagesTopicId,
     initialSyncPending = false, messages, hasMoreMessages, loadingOlder, onLoadOlder,
     onLoadMessagesToSeq, onSearchHit, focusMessageId, focusTargetSeq,
-    focusMessageSeq = 0, onFocusMessageHandled,
+    focusMessageSeq = 0, redirects, onFocusMessageHandled,
   } = p;
   const highlightRef = useRef<{ el: HTMLElement | null; timer: number | null }>({ el: null, timer: null });
   const activeTopicIdRef = useRef(activeTopicId);
@@ -287,7 +288,8 @@ function useMobileFocusMessage(p: UseMobileTimelineScrollOptions & {
     let cancelled = false;
     const raf = window.requestAnimationFrame(() => {
       if (cancelled) return;
-      const el = document.getElementById(`msg-${focusMessageId}`);
+      const resolvedFocusId = redirects?.get(focusMessageId) ?? focusMessageId;
+      const el = document.getElementById(`msg-${resolvedFocusId}`);
       if (!el) return;
       const parentDetails = el.closest("details");
       if (parentDetails && !parentDetails.open) parentDetails.open = true;
@@ -314,7 +316,7 @@ function useMobileFocusMessage(p: UseMobileTimelineScrollOptions & {
   }, [
     focusMessageId, focusTargetSeq, focusMessageSeq, focusToken, jumpRetryTick, activeTopicId,
     messagesTopicId, initialSyncPending, messages, hasMoreMessages, loadingOlder, onLoadOlder,
-    onLoadMessagesToSeq, onSearchHit, onFocusMessageHandled, timelineRef, prevViewportRef, isPinnedBottomRef,
+    onLoadMessagesToSeq, onSearchHit, redirects, onFocusMessageHandled, timelineRef, prevViewportRef, isPinnedBottomRef,
   ]);
 }
 
@@ -331,6 +333,7 @@ export function useMobileTimelineScroll({
   focusMessageId,
   focusTargetSeq,
   focusMessageSeq,
+  redirects,
   onFocusMessageHandled,
 }: UseMobileTimelineScrollOptions) {
   const timelineRef = useRef<HTMLElement | null>(null);
@@ -436,7 +439,7 @@ export function useMobileTimelineScroll({
   useMobileFocusMessage({
     timelineRef, prevViewportRef, isPinnedBottomRef, activeTopicId, messagesTopicId, initialSyncPending,
     messages, hasMoreMessages, loadingOlder, onLoadOlder, onLoadMessagesToSeq, onSearchHit,
-    focusMessageId, focusTargetSeq, focusMessageSeq, onFocusMessageHandled,
+    focusMessageId, focusTargetSeq, focusMessageSeq, redirects, onFocusMessageHandled,
   });
 
   return {

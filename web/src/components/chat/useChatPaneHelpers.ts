@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import type { DeliveryMode } from "../../lib/api";
+import type { DeliveryMode, MessageQuote } from "../../lib/api";
+import type { TopicDraft } from "../Composer";
 
 export function useSceneOverlayInset(
   chatColRef: RefObject<HTMLElement | null>,
@@ -51,7 +52,12 @@ export function useSceneOverlayInset(
 export function useChatSendCallbacks(
   props: {
     onOpenFileTab: (fileRef: string) => void;
-    onSend: (content: string, attachmentIds: string[], delivery?: DeliveryMode) => Promise<void>;
+    onSend: (
+      content: string,
+      attachmentIds: string[],
+      delivery?: DeliveryMode,
+      quote?: MessageQuote,
+    ) => Promise<void>;
   },
   pinBottomForSend: () => void,
 ) {
@@ -69,9 +75,14 @@ export function useChatSendCallbacks(
   }, []);
 
   const handleSendWithScroll = useCallback(
-    async (content: string, attachmentIds: string[], delivery?: DeliveryMode) => {
+    async (
+      content: string,
+      attachmentIds: string[],
+      delivery?: DeliveryMode,
+      snapshot?: TopicDraft,
+    ) => {
       pinBottomForSend();
-      await callbacksRef.current.onSend(content, attachmentIds, delivery);
+      await callbacksRef.current.onSend(content, attachmentIds, delivery, snapshot?.quote);
     },
     [pinBottomForSend],
   );

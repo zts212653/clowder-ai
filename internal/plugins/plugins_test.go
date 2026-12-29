@@ -127,6 +127,9 @@ func TestDeclarativePluginFullPipelineAndAssetSafety(t *testing.T) {
 	if _, err := runners.Get("demoacp"); err != nil {
 		t.Fatalf("runner not registered: %v", err)
 	}
+	if _, _, _, requireModel := buildPluginACPOptions(&ACPConfig{Mode: "bypass", RequireModelOptionSuccess: true}); !requireModel {
+		t.Fatalf("expected buildPluginACPOptions to preserve requireModelOptionSuccess")
+	}
 	if len(synced) != 1 || synced[0].ID != "demoacp" || synced[0].AvatarURL != "/api/v1/plugins/demoacp/assets/cat.jpg" {
 		t.Fatalf("unexpected synced active CLI plugins: %+v", synced)
 	}
@@ -621,48 +624,46 @@ func TestLocalContentAndUnsupportedUpdates(t *testing.T) {
 	}
 }
 
-func TestBundledPluginCheckAndUpdate(t *testing.T) {
+func TestBundledSeedWithSourceCheckAndUpdate(t *testing.T) {
 	ctx := context.Background()
 	pluginsDir := t.TempDir()
 	bundledRoot := t.TempDir()
-	bundledDir := filepath.Join(bundledRoot, "app-bundled")
-	if err := os.MkdirAll(bundledDir, 0755); err != nil {
-		t.Fatal(err)
+	remoteSrc := t.TempDir()
+
+	writeManifest := func(dir, ver string) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		raw := fmt.Sprintf(`{"schemaVersion":2,"id":"app-bundled","name":"App Bundled","version":%q,"kind":"extension"}`, ver)
+		if err := os.WriteFile(filepath.Join(dir, ManifestFileName), []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(bundledDir, ManifestFileName), []byte(`{
-		"schemaVersion": 1,
-		"id": "app-bundled",
-		"name": "App Bundled",
-		"version": "1.2.0",
-		"kind": "extension"
-	}`), 0644); err != nil {
+	writeManifest(filepath.Join(bundledRoot, "app-bundled"), "1.2.0")
+	writeManifest(filepath.Join(remoteSrc, "app-bundled"), "1.3.0")
+
+	seedReg := RegistryFile{
+		Version: 1,
+		Plugins: map[string]RegistryEntry{
+			"app-bundled": {ID: "app-bundled", SourceType: "local", Source: filepath.Join(remoteSrc, "app-bundled")},
+		},
+	}
+	rawReg, _ := json.Marshal(seedReg)
+	if err := os.WriteFile(filepath.Join(bundledRoot, RegistryFileName), rawReg, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	mgr := NewManager(pluginsDir, nil)
 	mgr.SetBundledDirs(bundledRoot)
-	// Even if a stale registry entry exists from a removed override, bundled still wins as sourceType=bundled.
-	if err := mgr.writeRegistryLocked(RegistryFile{
-		Plugins: map[string]RegistryEntry{
-			"app-bundled": {ID: "app-bundled", Enabled: true, SourceType: "git", Source: "https://example.invalid/repo.git"},
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
 	mgr.Reload()
 
 	got := mgr.CheckUpdates(ctx, "")
-	if len(got) != 1 || got[0].ID != "app-bundled" || got[0].SourceType != "bundled" || got[0].Checkable || got[0].UpdateAvailable || got[0].Error != "" {
-		t.Fatalf("unexpected bundled check result: %+v", got)
+	if len(got) != 1 || got[0].ID != "app-bundled" || !got[0].Checkable || !got[0].UpdateAvailable || got[0].LatestVersion != "1.3.0" {
+		t.Fatalf("expected seeded plugin with provenance to check updates normally, got %+v", got)
 	}
-
-	updated, errs, results := mgr.UpdateAll(ctx)
-	if len(updated) != 0 || len(errs) != 0 || len(results) != 0 {
-		t.Fatalf("expected UpdateAll to skip bundled silently, got updated=%+v errs=%v results=%+v", updated, errs, results)
-	}
-
-	if _, _, err := mgr.Update(ctx, "app-bundled"); err == nil || !strings.Contains(err.Error(), "随安装包更新") || strings.Contains(err.Error(), "重新安装") {
-		t.Fatalf("expected bundled update error to explain app-bundled update, got: %v", err)
+	info, res, err := mgr.Update(ctx, "app-bundled")
+	if err != nil || info.Version != "1.3.0" || res.Status != "updated" {
+		t.Fatalf("expected seeded plugin update to succeed: info=%+v res=%+v err=%v", info, res, err)
 	}
 }
 
@@ -912,5 +913,76 @@ func TestLegacyLocalhostFileURIRegistryCheckAndUpdate(t *testing.T) {
 	badChecks := mgr.CheckUpdates(context.Background(), "legacyfile")
 	if len(badChecks) != 1 || badChecks[0].Error == "" {
 		t.Fatalf("expected CheckUpdates to reject remote file:// URI in registry, got %+v", badChecks)
+	}
+}
+
+func TestManifestUnifiedConfigDirAndValidation(t *testing.T) {
+	t.Parallel()
+	mf := Manifest{
+		ID:        "cfgtest",
+		Name:      "Cfg Test",
+		ConfigDir: &ConfigDirSpec{Env: "CFGTEST_HOME", Unix: "~/.cfgtest", Windows: "%APPDATA%/cfgtest"},
+		Binary:    BinarySpec{Name: "cfgtest"},
+		Runtime:   RuntimeSpec{Protocol: "acp", SystemPromptMode: "native_mutable"},
+		Library:   &LibrarySpec{Instructions: "AGENTS.md", MCPKeyPath: []string{"context_servers"}},
+		Accounts:  &AccountsSpec{Kind: "account"},
+	}
+	if err := mf.Validate(); err != nil {
+		t.Fatalf("expected valid manifest: %v", err)
+	}
+	if got := mf.EffectiveLibraryConfigDir(); got.Env != "CFGTEST_HOME" || got.Unix != "~/.cfgtest" {
+		t.Fatalf("library configDir did not inherit top-level configDir: %+v", got)
+	}
+	if got := mf.EffectiveAccountsConfigDir(); got.Env != "CFGTEST_HOME" || got.Unix != "~/.cfgtest" {
+		t.Fatalf("accounts configDir did not inherit top-level configDir: %+v", got)
+	}
+
+	for _, bad := range []Manifest{
+		{ID: "badmode", Name: "Bad", Binary: BinarySpec{Name: "b"}, Runtime: RuntimeSpec{SystemPromptMode: "invalid"}},
+		{ID: "badkp", Name: "Bad", Binary: BinarySpec{Name: "b"}, Library: &LibrarySpec{MCPKeyPath: []string{"mcp", " "}}},
+		{ID: "badpkp", Name: "Bad", Binary: BinarySpec{Name: "b"}, Library: &LibrarySpec{Project: &ProjectLibrarySpec{MCPKeyPath: []string{""}}}},
+	} {
+		if err := bad.Validate(); err == nil {
+			t.Errorf("expected Validate() error for %+v", bad)
+		}
+	}
+}
+
+// serial: mutates global plugin registries via resetPluginRegistries.
+func TestSupersededLegacyPluginGracefulTransition(t *testing.T) {
+	pluginsDir := t.TempDir()
+	legacyDir := filepath.Join(pluginsDir, "codearts")
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"schemaVersion":1,"id":"codearts","version":"1.1.1","name":"CodeArts","kind":"cli-harness","binary":{"name":"codearts"},"runtime":{"protocol":"acp"}}`
+	if err := os.WriteFile(filepath.Join(legacyDir, ManifestFileName), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runners := runtime.NewDefaultRegistry()
+	resetPluginRegistries(t, runners)
+	mgr := NewManager(pluginsDir, runners)
+	mgr.Reload()
+
+	list := mgr.List()
+	if len(list) != 1 {
+		t.Fatalf("expected 1 plugin entry, got %d", len(list))
+	}
+	got := list[0]
+	if !got.SupersededByBuiltin || got.Status != "builtin" || got.Enabled || got.Error != "" {
+		t.Fatalf("expected graceful superseded builtin status without error, got %+v", got)
+	}
+	if _, err := mgr.SetEnabled("codearts", true); err == nil {
+		t.Fatal("expected enabling a superseded plugin to fail")
+	}
+	// Built-in runner must remain intact and never shadowed by legacy plugin.
+	if len(runtime.PluginSpecs()) != 0 {
+		t.Fatalf("superseded plugin must not register runtime specs: %+v", runtime.PluginSpecs())
+	}
+	if err := mgr.Remove("codearts"); err != nil {
+		t.Fatalf("Remove legacy superseded plugin failed: %v", err)
+	}
+	if len(mgr.List()) != 0 {
+		t.Fatalf("expected legacy plugin removed, got %+v", mgr.List())
 	}
 }

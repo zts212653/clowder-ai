@@ -18,14 +18,15 @@ import (
 
 // RegistryFile persists plugin installation provenance and enabled flags under <dataDir>/plugins/registry.json.
 type RegistryFile struct {
-	Version int                      `json:"version"`
-	Plugins map[string]RegistryEntry `json:"plugins"`
+	Version          int                      `json:"version"`
+	Plugins          map[string]RegistryEntry `json:"plugins"`
+	DismissedBundled map[string]bool          `json:"dismissedBundled,omitempty"`
 }
 
 type RegistryEntry struct {
 	ID               string `json:"id"`
 	Enabled          bool   `json:"enabled"`
-	SourceType       string `json:"sourceType"` // "git" | "archive" | "local" | "manual" | "bundled"
+	SourceType       string `json:"sourceType"` // "git" | "archive" | "local" | "manual"
 	Source           string `json:"source,omitempty"`
 	Subpath          string `json:"subpath,omitempty"`
 	Ref              string `json:"ref,omitempty"`
@@ -37,48 +38,48 @@ type RegistryEntry struct {
 
 // PluginInfo is the public status view returned by HTTP APIs and `clowder plugin list`.
 type PluginInfo struct {
-	ID                 string                `json:"id"`
-	Name               string                `json:"name"`
-	Version            string                `json:"version"`
-	Description        string                `json:"description,omitempty"`
-	Author             string                `json:"author,omitempty"`
-	Homepage           string                `json:"homepage,omitempty"`
-	Kind               string                `json:"kind"`
-	Color              string                `json:"color,omitempty"`
-	IconURL            string                `json:"iconUrl,omitempty"`
-	AvatarURL          string                `json:"avatarUrl,omitempty"`
-	Enabled            bool                  `json:"enabled"`
-	Status             string                `json:"status"` // "active" | "disabled" | "error"
-	Error              string                `json:"error,omitempty"`
-	SourceType         string                `json:"sourceType"`
-	Bundled            bool                  `json:"bundled,omitempty"`
-	Source             string                `json:"source,omitempty"`
-	Subpath            string                `json:"subpath,omitempty"`
-	Ref                string                `json:"ref,omitempty"`
-	Commit             string                `json:"commit,omitempty"`
-	InstalledAt        string                `json:"installedAt,omitempty"`
-	UpdatedAt          string                `json:"updatedAt,omitempty"`
-	Dir                string                `json:"dir"`
-	HasHook            bool                  `json:"hasHook"`
-	HookActions        []string              `json:"hookActions,omitempty"`
-	Capabilities       []string              `json:"capabilities,omitempty"`
-	Settings           []SettingFieldSpec    `json:"settings,omitempty"`
-	SettingsConfigured *bool                 `json:"settingsConfigured,omitempty"`
-	SettingsMissing    []string              `json:"settingsMissing,omitempty"`
-	CanTestSettings    bool                  `json:"canTestSettings,omitempty"`
-	UiSlots            []UISlotSpec          `json:"uiSlots,omitempty"`
-	ContentProviders   []ContentProviderSpec `json:"contentProviders,omitempty"`
+	ID                  string                `json:"id"`
+	Name                string                `json:"name"`
+	Version             string                `json:"version"`
+	Description         string                `json:"description,omitempty"`
+	Author              string                `json:"author,omitempty"`
+	Homepage            string                `json:"homepage,omitempty"`
+	Kind                string                `json:"kind"`
+	Color               string                `json:"color,omitempty"`
+	IconURL             string                `json:"iconUrl,omitempty"`
+	AvatarURL           string                `json:"avatarUrl,omitempty"`
+	Enabled             bool                  `json:"enabled"`
+	Status              string                `json:"status"` // "active" | "disabled" | "builtin" | "error"
+	SupersededByBuiltin bool                  `json:"supersededByBuiltin,omitempty"`
+	Error               string                `json:"error,omitempty"`
+	SourceType          string                `json:"sourceType"`
+	Source              string                `json:"source,omitempty"`
+	Subpath             string                `json:"subpath,omitempty"`
+	Ref                 string                `json:"ref,omitempty"`
+	Commit              string                `json:"commit,omitempty"`
+	InstalledAt         string                `json:"installedAt,omitempty"`
+	UpdatedAt           string                `json:"updatedAt,omitempty"`
+	Dir                 string                `json:"dir"`
+	HasHook             bool                  `json:"hasHook"`
+	HookActions         []string              `json:"hookActions,omitempty"`
+	Capabilities        []string              `json:"capabilities,omitempty"`
+	Settings            []SettingFieldSpec    `json:"settings,omitempty"`
+	SettingsConfigured  *bool                 `json:"settingsConfigured,omitempty"`
+	SettingsMissing     []string              `json:"settingsMissing,omitempty"`
+	CanTestSettings     bool                  `json:"canTestSettings,omitempty"`
+	UiSlots             []UISlotSpec          `json:"uiSlots,omitempty"`
+	ContentProviders    []ContentProviderSpec `json:"contentProviders,omitempty"`
 }
 
 type loadedPlugin struct {
-	ID       string
-	Dir      string
-	Manifest Manifest
-	Entry    RegistryEntry
-	Enabled  bool
-	Bundled  bool
-	Err      string
-	Settings storedSettingsFile
+	ID         string
+	Dir        string
+	Manifest   Manifest
+	Entry      RegistryEntry
+	Enabled    bool
+	Superseded bool
+	Err        string
+	Settings   storedSettingsFile
 }
 
 // Manager owns external plugin discovery, lifecycle, asset serving, and synchronization
@@ -185,7 +186,8 @@ func (m *Manager) Reload() []PluginInfo {
 
 	m.mu.Lock()
 	reg := m.readRegistryLocked()
-	nextLoaded, order, bundle := scanInstalledPlugins(m.dir, m.bundledDirs, reg)
+	m.seedBundledPluginsLocked(&reg)
+	nextLoaded, order, bundle := scanInstalledPlugins(m.dir, reg)
 	m.loaded = nextLoaded
 	m.order = order
 	m.rev++
@@ -239,9 +241,10 @@ func effectiveSystemCAModeLocked(loaded map[string]*loadedPlugin, order []string
 // HostRelayPolicy summarizes the effective host-level relay/remote-device restrictions
 // and optional default relay URL declared by enabled extension plugins.
 type HostRelayPolicy struct {
-	DisableRemoteDevices bool
-	DisablePublicRelay   bool
-	DefaultRelayURL      string
+	DisableRemoteDevices    bool
+	DisablePublicRelay      bool
+	DefaultRelayURL         string
+	PreferDirectFriendTopic bool
 }
 
 // EffectiveHostRelayPolicy returns the aggregated relay policy from enabled host extensions.
@@ -263,53 +266,28 @@ func (m *Manager) EffectiveHostRelayPolicy() HostRelayPolicy {
 		if policy.DefaultRelayURL == "" && lp.Manifest.Host.Relay.DefaultRelayURL != "" {
 			policy.DefaultRelayURL = lp.Manifest.Host.Relay.DefaultRelayURL
 		}
+		if lp.Manifest.Host.Relay.PreferDirectFriendTopic {
+			policy.PreferDirectFriendTopic = true
+		}
 	}
 	return policy
 }
 
-type scannedPluginCandidates struct {
-	bundledPaths []string
-	userPath     string
-}
-
-func scanInstalledPlugins(dir string, bundledDirs []string, reg RegistryFile) (map[string]*loadedPlugin, []string, pluginRegistryBundle) {
+func scanInstalledPlugins(dir string, reg RegistryFile) (map[string]*loadedPlugin, []string, pluginRegistryBundle) {
 	builtins := builtinIDSet()
-	discovered := map[string]*scannedPluginCandidates{}
-	ensureCand := func(id string) *scannedPluginCandidates {
-		c := discovered[id]
-		if c == nil {
-			c = &scannedPluginCandidates{}
-			discovered[id] = c
-		}
-		return c
-	}
-	scanDir := func(root string, bundled bool) {
-		if strings.TrimSpace(root) == "" {
-			return
-		}
-		entries, err := os.ReadDir(root)
-		if err != nil {
-			return
-		}
-		for _, e := range entries {
-			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-				continue
-			}
-			if id := strings.ToLower(strings.TrimSpace(e.Name())); id != "" {
-				c := ensureCand(id)
-				p := filepath.Join(root, e.Name())
-				if bundled {
-					c.bundledPaths = append(c.bundledPaths, p)
-				} else {
-					c.userPath = p
+	discovered := map[string]string{}
+	if strings.TrimSpace(dir) != "" {
+		if entries, err := os.ReadDir(dir); err == nil {
+			for _, e := range entries {
+				if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+					continue
+				}
+				if id := strings.ToLower(strings.TrimSpace(e.Name())); id != "" {
+					discovered[id] = filepath.Join(dir, e.Name())
 				}
 			}
 		}
 	}
-	for _, bd := range bundledDirs {
-		scanDir(bd, true)
-	}
-	scanDir(dir, false)
 
 	ids := make([]string, 0, len(discovered))
 	for id := range discovered {
@@ -322,14 +300,13 @@ func scanInstalledPlugins(dir string, bundledDirs []string, reg RegistryFile) (m
 	bundle := pluginRegistryBundle{}
 
 	for _, dirID := range ids {
-		cand := discovered[dirID]
-		lp := selectBestInstalledPlugin(dirID, cand, reg, builtins)
-		if lp.Err == "" && len(lp.Manifest.Settings) > 0 {
+		lp := loadSingleInstalledPlugin(dirID, discovered[dirID], reg, builtins)
+		if lp.Err == "" && !lp.Superseded && len(lp.Manifest.Settings) > 0 {
 			lp.Settings = readStoredSettingsFromDir(dir, dirID)
 		}
 		nextLoaded[dirID] = lp
 		order = append(order, dirID)
-		if lp.Err != "" || !lp.Enabled {
+		if lp.Err != "" || lp.Superseded || !lp.Enabled {
 			continue
 		}
 		if len(lp.Manifest.Skills) > 0 {
@@ -347,20 +324,18 @@ func scanInstalledPlugins(dir string, bundledDirs []string, reg RegistryFile) (m
 	return nextLoaded, order, bundle
 }
 
-func loadSingleInstalledPlugin(dirID, dirPath string, bundled bool, reg RegistryFile, builtins map[string]bool) *loadedPlugin {
+func loadSingleInstalledPlugin(dirID, dirPath string, reg RegistryFile, builtins map[string]bool) *loadedPlugin {
 	entry, hasEntry := reg.Plugins[dirID]
 	enabled := true
 	if hasEntry {
 		enabled = entry.Enabled
-	}
-	if bundled {
-		// Keep only the persisted enabled toggle for bundled plugins so stale provenance
-		// (source/commit/sourceType) from a shadowed older user copy never leaks into updates/UI.
-		entry = RegistryEntry{ID: dirID, Enabled: enabled, SourceType: "bundled"}
-	} else if !hasEntry {
+		if entry.SourceType == "bundled" && entry.Source == "" {
+			entry.SourceType = "manual"
+		}
+	} else {
 		entry = RegistryEntry{ID: dirID, Enabled: true, SourceType: "manual"}
 	}
-	lp := &loadedPlugin{ID: dirID, Dir: dirPath, Entry: entry, Enabled: enabled, Bundled: bundled}
+	lp := &loadedPlugin{ID: dirID, Dir: dirPath, Entry: entry, Enabled: enabled}
 	mf, err := ParseManifest(dirPath)
 	switch {
 	case err != nil:
@@ -370,7 +345,8 @@ func loadSingleInstalledPlugin(dirID, dirPath string, bundled bool, reg Registry
 		lp.Err = fmt.Sprintf("目录名 %q 与清单 id %q 不一致", dirID, mf.ID)
 	case builtins[mf.ID]:
 		lp.Manifest = mf
-		lp.Err = fmt.Sprintf("插件 id %q 与内置 CLI 冲突，已禁用加载", mf.ID)
+		lp.Superseded = true
+		lp.Enabled = false
 	default:
 		lp.Manifest = mf
 	}
@@ -423,6 +399,9 @@ func (m *Manager) SetEnabledContext(ctx context.Context, id string, enabled bool
 	m.mu.RUnlock()
 	if !exists || lp == nil {
 		return PluginInfo{}, fmt.Errorf("未找到插件 %q", id)
+	}
+	if lp.Superseded {
+		return PluginInfo{}, fmt.Errorf("插件 %q 对应的 CLI 已升级为原生内置支持，可直接卸载旧插件", id)
 	}
 	if err := m.invokeToggleHook(ctx, lp, enabled); err != nil {
 		return PluginInfo{}, err
@@ -628,6 +607,8 @@ func (lp *loadedPlugin) toInfoWithSettings(stored storedSettingsFile) PluginInfo
 	status := "active"
 	if lp.Err != "" {
 		status = "error"
+	} else if lp.Superseded {
+		status = "builtin"
 	} else if !lp.Enabled {
 		status = "disabled"
 	}
@@ -644,31 +625,31 @@ func (lp *loadedPlugin) toInfoWithSettings(stored storedSettingsFile) PluginInfo
 		hookActions = append([]string(nil), mf.Hook.Actions...)
 	}
 	info := PluginInfo{
-		ID:           lp.ID,
-		Name:         name,
-		Version:      ver,
-		Description:  mf.Description,
-		Author:       mf.Author,
-		Homepage:     mf.Homepage,
-		Kind:         firstNonEmpty(mf.Kind, "cli-harness"),
-		Color:        mf.Color,
-		IconURL:      lp.iconURL(),
-		AvatarURL:    lp.avatarURL(),
-		Enabled:      lp.Enabled,
-		Status:       status,
-		Error:        lp.Err,
-		SourceType:   firstNonEmpty(lp.Entry.SourceType, "manual"),
-		Bundled:      lp.Bundled,
-		Source:       lp.Entry.Source,
-		Subpath:      lp.Entry.Subpath,
-		Ref:          lp.Entry.Ref,
-		Commit:       shortCommit(lp.Entry.Commit),
-		InstalledAt:  lp.Entry.InstalledAt,
-		UpdatedAt:    lp.Entry.UpdatedAt,
-		Dir:          lp.Dir,
-		HasHook:      hasHook,
-		HookActions:  hookActions,
-		Capabilities: caps,
+		ID:                  lp.ID,
+		Name:                name,
+		Version:             ver,
+		Description:         mf.Description,
+		Author:              mf.Author,
+		Homepage:            mf.Homepage,
+		Kind:                firstNonEmpty(mf.Kind, "cli-harness"),
+		Color:               mf.Color,
+		IconURL:             lp.iconURL(),
+		AvatarURL:           lp.avatarURL(),
+		Enabled:             lp.Enabled,
+		Status:              status,
+		SupersededByBuiltin: lp.Superseded,
+		Error:               lp.Err,
+		SourceType:          firstNonEmpty(lp.Entry.SourceType, "manual"),
+		Source:              lp.Entry.Source,
+		Subpath:             lp.Entry.Subpath,
+		Ref:                 lp.Entry.Ref,
+		Commit:              shortCommit(lp.Entry.Commit),
+		InstalledAt:         lp.Entry.InstalledAt,
+		UpdatedAt:           lp.Entry.UpdatedAt,
+		Dir:                 lp.Dir,
+		HasHook:             hasHook,
+		HookActions:         hookActions,
+		Capabilities:        caps,
 	}
 	if len(mf.Settings) > 0 && lp.Err == "" {
 		eff := effectiveSettingsValues(mf.Settings, stored.Values)
@@ -686,11 +667,18 @@ func (lp *loadedPlugin) toInfoWithSettings(stored storedSettingsFile) PluginInfo
 }
 
 func (m *Manager) readRegistryLocked() RegistryFile {
+	return readRegistryFile(m.dir)
+}
+
+func readRegistryFile(dir string) RegistryFile {
 	reg := RegistryFile{
 		Version: 1,
 		Plugins: map[string]RegistryEntry{},
 	}
-	p := filepath.Join(m.dir, RegistryFileName)
+	if strings.TrimSpace(dir) == "" {
+		return reg
+	}
+	p := filepath.Join(dir, RegistryFileName)
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		return reg

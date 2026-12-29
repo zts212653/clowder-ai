@@ -233,6 +233,7 @@ func TestCompanionLoopAndMemoryRemoveCLIRespectsLockedMemory(t *testing.T) {
 	reg := runtime.NewDefaultRegistry()
 	eng := engine.New(st, reg)
 	srv := server.New(st, eng, reg)
+	srv.SetCompanionManager(companion.NewManager(filepath.Join(dir, "companion"), st, eng, reg))
 	defer srv.Close()
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()

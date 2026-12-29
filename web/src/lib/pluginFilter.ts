@@ -41,7 +41,7 @@ export function formatPluginKindLabel(kind: string): string {
 
 export function installedPluginOrigin(p: PluginInfo): Exclude<PluginOriginFilter, "all"> {
   const srcType = (p.sourceType ?? "").toLowerCase();
-  if (p.bundled || srcType === "bundled" || srcType === "local" || srcType === "manual" || !p.source) {
+  if (srcType === "local" || srcType === "manual" || !p.source) {
     return "local";
   }
   if (p.source.toLowerCase().includes(OFFICIAL_REPO_SUBSTR)) {

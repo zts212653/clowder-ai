@@ -1,6 +1,7 @@
 import { AlertTriangle, Shield } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "../../lib/i18n";
+import { Checkbox } from "../../ui/Checkbox";
 import type { ReplyPolicyTransition } from "./friendsUtils";
 
 function FriendConfirmDialog({
@@ -176,10 +177,16 @@ export function FriendPolicyConfirmModal({
             <li>{L("通过 CLI 代发本地文件或作品时也会跳过审批，直接加密传出。", "Files and works relayed via CLI will also skip approval and transmit immediately.")}</li>
             <li>{L("你本人直接发送的消息本来就无需确认；此设置仅影响本机猫代发。", "Direct messages you send never require confirmation; this only affects local cat relays.")}</li>
           </ul>
-          <label className="safety-modal-ack">
-            <input type="checkbox" checked={acked} disabled={busy} onChange={(e) => setAcked(e.target.checked)} />
-            <span>{L("我已了解隐私外泄风险，允许本机猫无需我确认直接向该好友代发消息和文件", "I understand the privacy risks and allow my cats to relay messages and files without confirmation")}</span>
-          </label>
+          <Checkbox
+            className="safety-modal-ack"
+            tone="danger"
+            align="top"
+            checked={acked}
+            disabled={busy}
+            onChange={setAcked}
+          >
+            {L("我已了解隐私外泄风险，允许本机猫无需我确认直接向该好友代发消息和文件", "I understand the privacy risks and allow my cats to relay messages and files without confirmation")}
+          </Checkbox>
         </>
       )}
     </FriendConfirmDialog>
@@ -210,8 +217,8 @@ export function RemoveFriendConfirmModal({
       icon={<span className="safety-modal-icon" aria-hidden="true"><AlertTriangle size={17} strokeWidth={2.1} /></span>}
       title={L(`移除好友「${labelTarget}」？`, `Remove "${labelTarget}"?`)}
       subtitle={L(
-        "移除好友不会自动退出已有双人对话群或共同群聊。",
-        "Removing a friend does not automatically leave existing 2-person chat groups or shared cat groups.",
+        "移除好友不会自动退出已有 1 对 1 好友对话或共同群聊。",
+        "Removing a friend does not automatically leave existing 1-on-1 chats or shared cat groups.",
       )}
       errorMessage={errorMessage}
       cancelLabel={L("取消", "Cancel")}
@@ -222,7 +229,7 @@ export function RemoveFriendConfirmModal({
     >
       <ul className="safety-modal-list">
         <li>{L("对方公钥将立即作废，无法再与你互发点对点好友消息。", "Their public key is revoked immediately, blocking further direct peer messages.")}</li>
-        <li>{L("如需停止群内联系，请前往对应对话或共同群聊右上角的「群设置」手动退出群聊。", "To stop group contact, open the chat or shared group and leave it from Group Settings.")}</li>
+        <li>{L("如需停止对话或群内联系，请前往对应对话或共同群聊右上角手动退出。", "To stop contact, open the chat or shared group and leave it from the top-right panel.")}</li>
         <li>{L("若已有群聊的唤醒策略为「仅我的猫咖好友」，移除后原好友将无法直接 @ 唤醒本机猫。", "If a shared group uses \"Only my Cat Friends\" wake policy, this former friend can no longer auto-wake your local cats.")}</li>
       </ul>
     </FriendConfirmDialog>

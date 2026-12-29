@@ -18,12 +18,9 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-// Image gallery publication bounds (PR 1: server/API only).
+// Image gallery publication bounds.
 const (
 	maxWorkGalleryItems = 100
-	maxWorkGalleryBytes = 64 * 1024 * 1024 // 64 MiB for the whole gallery
-	// multipart overhead margin on top of the 64 MiB gallery payload.
-	workGalleryMultipartSlack = 4 * 1024 * 1024
 )
 
 // workGalleryImageMIMEs maps the regular bitmap extensions accepted as gallery members.
@@ -60,8 +57,8 @@ func galleryItemFileName(index int, name string) string {
 }
 
 // stageWorkGalleryItem stages one uploaded gallery member to a temp file after verifying
-// its extension and real file signature, enforcing the per-item 32 MiB limit.
-func stageWorkGalleryItem(worksRoot, rawName string, file io.Reader) (tmpPath string, item store.WorkImageItem, status int, err error) {
+// its extension and real file signature. maxBytes <= 0 disables per-item size caps (localhost/direct LAN).
+func stageWorkGalleryItem(worksRoot, rawName string, file io.Reader, maxBytes int64) (tmpPath string, item store.WorkImageItem, status int, err error) {
 	name := sanitizeWorkFileName(rawName)
 	if name == "" || name == "work.bin" {
 		return "", store.WorkImageItem{}, http.StatusBadRequest, fmt.Errorf("invalid gallery file name %q", rawName)
@@ -100,13 +97,17 @@ func stageWorkGalleryItem(worksRoot, rawName string, file io.Reader) (tmpPath st
 		status, safeErr := sanitizeStorageWriteError(err, "failed to stage uploaded work file")
 		return "", store.WorkImageItem{}, status, safeErr
 	}
-	writtenTail, err := io.Copy(tmpFile, io.LimitReader(file, maxWorkFileBytes-int64(writtenHead)+1))
+	var src io.Reader = file
+	if maxBytes > 0 {
+		src = io.LimitReader(file, maxBytes-int64(writtenHead)+1)
+	}
+	writtenTail, err := io.Copy(tmpFile, src)
 	if err != nil {
 		cleanup()
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			return "", store.WorkImageItem{}, http.StatusRequestEntityTooLarge,
-				fmt.Errorf("gallery member %q exceeds limit of %d MB for images", name, maxWorkFileBytes/(1024*1024))
+				fmt.Errorf("gallery member %q exceeds limit of %d MB for images", name, maxBytes/(1024*1024))
 		}
 		if hasHostPathError(err) {
 			status, safeErr := sanitizeStorageWriteError(err, "failed to stage uploaded work file")
@@ -120,10 +121,10 @@ func stageWorkGalleryItem(worksRoot, rawName string, file io.Reader) (tmpPath st
 		return "", store.WorkImageItem{}, status, safeErr
 	}
 	totalSize := int64(writtenHead) + writtenTail
-	if totalSize > maxWorkFileBytes {
+	if maxBytes > 0 && totalSize > maxBytes {
 		_ = procutil.Remove(tmpPath)
 		return "", store.WorkImageItem{}, http.StatusRequestEntityTooLarge,
-			fmt.Errorf("gallery member %q exceeds limit of %d MB for images", name, maxWorkFileBytes/(1024*1024))
+			fmt.Errorf("gallery member %q exceeds limit of %d MB for images", name, maxBytes/(1024*1024))
 	}
 	return tmpPath, store.WorkImageItem{Name: name, Mime: mimeType, Size: totalSize}, 0, nil
 }
@@ -163,9 +164,13 @@ func (s *Server) publishWorkGallery(ctx context.Context, in workPublishInput) (w
 		}
 	}()
 
+	var maxBytes int64
+	if relay.IsRelayOnlyTunnel(ctx) {
+		maxBytes = relay.MaxTunnelRawMediaBytes
+	}
 	var totalSize int64
 	for i, f := range files {
-		tmpPath, item, stStatus, stErr := stageWorkGalleryItem(in.Root, f.FileName, f.File)
+		tmpPath, item, stStatus, stErr := stageWorkGalleryItem(in.Root, f.FileName, f.File, maxBytes)
 		if stErr != nil {
 			return workPublication{}, stStatus, stErr
 		}
@@ -175,9 +180,9 @@ func (s *Server) publishWorkGallery(ctx context.Context, in workPublishInput) (w
 			item:     item,
 			fileName: galleryItemFileName(i, item.Name),
 		})
-		if totalSize > maxWorkGalleryBytes {
+		if maxBytes > 0 && totalSize > maxBytes {
 			return workPublication{}, http.StatusRequestEntityTooLarge,
-				fmt.Errorf("gallery exceeds total limit of %d MB", maxWorkGalleryBytes/(1024*1024))
+				fmt.Errorf("gallery exceeds total limit of %d MB", maxBytes/(1024*1024))
 		}
 	}
 

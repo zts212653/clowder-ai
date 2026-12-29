@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -176,5 +177,29 @@ func TestHTTPTopicFSCreateBlocksWindowsJunctionEscape(t *testing.T) {
 	// 10. Remote tunnel sandbox must also reject reads through outside junction.
 	if _, _, err := resolveTopicFileRemote([]string{proj}, []string{proj}, filepath.Join(juncOut, "outside_secret.txt")); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("resolveTopicFileRemote through outside junction: got %v, want os.ErrPermission", err)
+	}
+
+	// 11. Local file tree and dir browser must keep ordinary NTFS junctions non-following
+	// (only confirmed volume mount points are expanded as dirs).
+	var listing treeListing
+	getJSON(t, ts.Config.Handler, "/api/v1/fs/tree?path="+url.QueryEscape(proj), &listing)
+	entryDir := map[string]bool{}
+	for _, e := range listing.Entries {
+		entryDir[e.Name] = e.IsDir
+	}
+	if !entryDir["real_inside"] || entryDir["junc_in"] || entryDir["junc_out"] || entryDir["junc_dangling"] {
+		t.Fatalf("fs/tree isDir flags = %+v, want real_inside=true and ordinary junctions=false", entryDir)
+	}
+
+	var dirsOut struct {
+		Dirs []struct {
+			Name string `json:"name"`
+		} `json:"dirs"`
+	}
+	getJSON(t, ts.Config.Handler, "/api/v1/fs/dirs?path="+url.QueryEscape(proj), &dirsOut)
+	for _, d := range dirsOut.Dirs {
+		if d.Name == "junc_in" || d.Name == "junc_out" || d.Name == "junc_dangling" {
+			t.Fatalf("fs/dirs unexpectedly included ordinary junction %q: %+v", d.Name, dirsOut.Dirs)
+		}
 	}
 }

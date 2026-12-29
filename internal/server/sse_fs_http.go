@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -430,12 +429,6 @@ func (s *Server) handleLocalPlannedRestart(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if req.CancelActive {
-		s.engine.CancelAllForPlannedRestart(req.Reason)
-		waitCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		_ = s.engine.WaitContext(waitCtx)
-		cancel()
-	}
 	topicSeen := make(map[string]struct{}, len(manifest.Turns))
 	topicIDs := make([]string, 0, len(manifest.Turns))
 	for _, t := range manifest.Turns {
@@ -474,7 +467,7 @@ func (s *Server) handleLocalClearPlannedRestart(w http.ResponseWriter, r *http.R
 // --- Filesystem directory browser ---
 
 func (s *Server) handleListDirs(w http.ResponseWriter, r *http.Request) {
-	if relay.IsRemoteTunnel(r.Context()) {
+	if relay.IsRestrictedRemoteTunnel(r.Context()) {
 		writeErr(w, http.StatusForbidden, errors.New("filesystem browsing is blocked over remote tunnel"))
 		return
 	}
@@ -507,7 +500,7 @@ func (s *Server) handleListDirs(w http.ResponseWriter, r *http.Request) {
 	}
 	dirs := []dirItem{}
 	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+		if strings.HasPrefix(entry.Name(), ".") || !procutil.DirEntryIsDir(clean, entry) {
 			continue
 		}
 		dirs = append(dirs, dirItem{
@@ -527,7 +520,7 @@ func (s *Server) handleListDirs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListTree(w http.ResponseWriter, r *http.Request) {
-	if relay.IsRemoteTunnel(r.Context()) {
+	if relay.IsRestrictedRemoteTunnel(r.Context()) {
 		writeErr(w, http.StatusForbidden, errors.New("filesystem browsing is blocked over remote tunnel"))
 		return
 	}

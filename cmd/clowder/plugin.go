@@ -17,6 +17,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/localserver"
 	"github.com/meow-club/clowder-ai-air/internal/netproxy"
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
+	"github.com/meow-club/clowder-ai-air/internal/server"
 )
 
 func runPluginCLI(args []string, defaultDB string, out io.Writer) error {
@@ -144,35 +145,7 @@ func newOfflinePluginManager(dataPath string) *plugins.Manager {
 	lib := library.NewManager(library.DefaultDirForDB(dataPath))
 	lib.SetLocaleResolver(i18n.DetectCLILocale)
 	pm.SetLibrarySyncer(func(bundled plugins.BundledLibrary) {
-		skills := make([]library.PluginBundledSkill, 0, len(bundled.Skills))
-		for _, sk := range bundled.Skills {
-			skills = append(skills, library.PluginBundledSkill{
-				PluginID: sk.PluginID,
-				Name:     sk.Name,
-				Dir:      sk.Dir,
-			})
-		}
-		mcps := make([]library.PluginBundledMCP, 0, len(bundled.MCPServers))
-		for _, srv := range bundled.MCPServers {
-			mcps = append(mcps, library.PluginBundledMCP{
-				PluginID:       srv.PluginID,
-				Name:           srv.Name,
-				Transport:      srv.Transport,
-				Command:        srv.Command,
-				Args:           srv.Args,
-				Env:            srv.Env,
-				URL:            srv.URL,
-				Headers:        srv.Headers,
-				StartupTimeout: srv.StartupTimeout,
-				CallTimeout:    srv.CallTimeout,
-				RouteMode:      srv.RouteMode,
-				Note:           srv.Note,
-			})
-		}
-		_, _ = lib.SyncPluginResources(library.PluginBundledResources{
-			Skills:     skills,
-			MCPServers: mcps,
-		})
+		_, _ = lib.SyncPluginResources(server.MapBundledLibraryResources(bundled))
 	})
 	return pm
 }
@@ -234,10 +207,10 @@ func runPluginInstallCLI(args []string, defaultDB string, out io.Writer) error {
 	ref := fs.String("ref", "", "git branch, tag, or commit")
 	onlyRaw := fs.String("only", "", "comma-separated plugin IDs to install from a collection repo")
 	asJSON := fs.Bool("json", false, "output JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(args, flagPairSet("data", "path", "ref", "only"), flagPairSet("json"))); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return errors.New("用法: clowder plugin install <source> [--path <subdir>] [--ref <ref>] [--only id1,id2]")
 	}
 	var only []string
@@ -317,8 +290,6 @@ func runPluginCheckCLI(args []string, defaultDB string, out io.Writer) error {
 		state := "已是最新"
 		if it.Error != "" {
 			state = "检查失败: " + it.Error
-		} else if it.SourceType == "bundled" {
-			state = "随安装包更新"
 		} else if !it.Checkable {
 			state = "无法自动检查，请重新安装"
 		} else if it.ChangeType == "content" {
@@ -352,10 +323,7 @@ func runPluginUpdateCLI(args []string, defaultDB string, out io.Writer) error {
 	dataPath := fs.String("data", defaultDB, "SQLite database path")
 	all := fs.Bool("all", false, "update all installed plugins")
 	asJSON := fs.Bool("json", false, "output JSON")
-	if len(args) > 1 && !strings.HasPrefix(args[0], "-") {
-		args = append(args[1:], args[0])
-	}
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(args, flagPairSet("data"), flagPairSet("all", "json"))); err != nil {
 		return err
 	}
 	if !*all && fs.NArg() == 0 {
@@ -426,10 +394,10 @@ func runPluginUpdateCLI(args []string, defaultDB string, out io.Writer) error {
 func runPluginToggleCLI(args []string, defaultDB string, enabled bool, out io.Writer) error {
 	fs := flag.NewFlagSet("plugin toggle", flag.ContinueOnError)
 	dataPath := fs.String("data", defaultDB, "SQLite database path")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(args, flagPairSet("data"), nil)); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return errors.New("请指定插件 ID")
 	}
 	id := fs.Arg(0)
@@ -455,10 +423,10 @@ func runPluginToggleCLI(args []string, defaultDB string, enabled bool, out io.Wr
 func runPluginRemoveCLI(args []string, defaultDB string, out io.Writer) error {
 	fs := flag.NewFlagSet("plugin remove", flag.ContinueOnError)
 	dataPath := fs.String("data", defaultDB, "SQLite database path")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(args, flagPairSet("data"), nil)); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return errors.New("用法: clowder plugin remove <id>")
 	}
 	id := fs.Arg(0)
@@ -562,11 +530,18 @@ func runPluginDiscoverCLI(args []string, defaultDB string, out io.Writer) error 
 		if p.Official {
 			badge = "官方"
 		}
+		installedVer := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(p.InstalledVersion), "v"), "V")
+		catalogVer := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(p.Version), "v"), "V")
 		state := ""
-		if p.Installed {
+		switch {
+		case p.UpdateAvailable():
+			state = fmt.Sprintf(" [可更新 v%s → v%s]", installedVer, catalogVer)
+		case p.Installed && installedVer != "":
+			state = fmt.Sprintf(" [已安装 v%s]", installedVer)
+		case p.Installed:
 			state = " [已安装]"
 		}
-		fmt.Fprintf(out, "%-14s v%-8s [%-2s ★%-4d] %-16s %s%s\n", p.ID, p.Version, badge, p.Stars, p.Name, p.Repo, state)
+		fmt.Fprintf(out, "%-14s v%-8s [%-2s ★%-4d] %-16s %s%s\n", p.ID, catalogVer, badge, p.Stars, p.Name, p.Repo, state)
 	}
 	return nil
 }

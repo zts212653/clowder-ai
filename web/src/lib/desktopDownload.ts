@@ -1,3 +1,4 @@
+import { isAndroidApp, saveAndroidDownloadBlob } from "./androidBridge.ts";
 import {
   revealDesktopDownload,
   saveDesktopDownloadBlob,
@@ -6,6 +7,8 @@ import {
   type DesktopDownloadSaveResult,
 } from "./desktopBridge.ts";
 import { tr } from "./i18n.ts";
+import { relayClient } from "./relayClient.ts";
+import { responseToBlob } from "./relayLanStream.ts";
 import { toast } from "./toast.ts";
 
 function extractSameOriginApiPath(href: string, currentOrigin?: string): string | null {
@@ -88,6 +91,18 @@ function presentDesktopDownloadResult(res: DesktopDownloadSaveResult, fallbackNa
  * standard object-URL anchor click in regular browsers.
  */
 export async function downloadBlobFile(blob: Blob, filename: string): Promise<boolean> {
+  if (isAndroidApp()) {
+    const res = await saveAndroidDownloadBlob(blob, filename);
+    if (res.saved) {
+      const label = filename.trim() || tr("文件", "file");
+      toast.success(tr(`已保存 ${label}`, `Saved ${label}`), { detail: res.path });
+      return true;
+    }
+    toast.error(tr("下载失败", "Download failed"), {
+      detail: res.error || tr("请稍后重试", "Please try again"),
+    });
+    return false;
+  }
   if (supportsDesktopDownload()) {
     const res = await saveDesktopDownloadBlob(blob, filename);
     return presentDesktopDownloadResult(res, filename);
@@ -108,6 +123,30 @@ export async function downloadBlobFile(blob: Blob, filename: string): Promise<bo
 export async function downloadFileFromHref(href: string, suggestedName?: string): Promise<boolean> {
   const trimmed = href.trim();
   if (!trimmed || /\p{Cc}/u.test(trimmed)) return false;
+
+  if (relayClient.isRemoteMode() && trimmed.startsWith("/api/v1/")) {
+    try {
+      const res = await relayClient.request(trimmed, { method: "GET", stream: true });
+      if (!res.ok) {
+        let detail = tr(`下载失败（HTTP ${res.status}）`, `Download failed (HTTP ${res.status})`);
+        try {
+          const parsed = JSON.parse(res.text()) as { error?: string };
+          if (parsed?.error) detail = parsed.error;
+        } catch {
+          // keep fallback detail
+        }
+        toast.error(tr("下载失败", "Download failed"), { detail });
+        return false;
+      }
+      return downloadBlobFile(responseToBlob(res), suggestedName ?? "");
+    } catch (err) {
+      const detail = err instanceof Error && err.message.trim()
+        ? err.message.trim()
+        : tr("无法读取要下载的文件", "Failed to read file for download");
+      toast.error(tr("下载失败", "Download failed"), { detail });
+      return false;
+    }
+  }
 
   if (!supportsDesktopDownload()) {
     return triggerBrowserAnchorDownload(trimmed, suggestedName ?? "");
@@ -137,4 +176,18 @@ export async function downloadFileFromHref(href: string, suggestedName?: string)
       : tr("无法读取要下载的文件", "Failed to read file for download");
     return presentDesktopDownloadResult({ error: detail }, suggestedName);
   }
+}
+
+/** Intercepts an `<a download>` click when viewing a remote host so `/api/v1/` (or blob) downloads tunnel cleanly. */
+export function interceptRemoteDownloadClick(
+  e: { preventDefault: () => void },
+  href: string,
+  suggestedName?: string,
+  apiOnly = true,
+): boolean {
+  if (!relayClient.isRemoteMode()) return false;
+  if (apiOnly && !href.startsWith("/api/v1/")) return false;
+  e.preventDefault();
+  void downloadFileFromHref(href, suggestedName);
+  return true;
 }

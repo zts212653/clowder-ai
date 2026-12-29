@@ -1,3 +1,4 @@
+import { isHiddenSubtopic, selectionAfterDelete } from "../lib/topicFilter";
 import { useCallback, useEffect, useRef } from "react";
 import type { useAppPreferences } from "./useAppPreferences";
 import type { useCompanionAndExtras } from "./useCompanionAndExtras";
@@ -14,6 +15,7 @@ import {
   type FocusContext,
 } from "../lib/notifications";
 import { deleteTopicScrollSnapshot } from "../lib/scrollMemory";
+import { isSilentScheduleTopic } from "../lib/scheduleTopics";
 import { prefetchSocialState } from "../lib/socialPlaza";
 import {
   mergeTopicsReorder,
@@ -32,6 +34,7 @@ export interface UseGlobalEventStreamOptions {
   setSceneExpanded: (v: boolean) => void;
   setActiveTopicId: React.Dispatch<React.SetStateAction<string | null>>;
   getCurrentFocusContext: () => FocusContext;
+  isInSocialSpace?: () => boolean;
   workspace: ReturnType<typeof useWorkspaceData>;
   prefs: ReturnType<typeof useAppPreferences>;
   extras: ReturnType<typeof useCompanionAndExtras>;
@@ -120,7 +123,9 @@ export function handleTopicUpdatedEvent(
       | "suppressedStopUntilRef"
       | "lastPingNoteByTopicRef"
       | "updateKnownTopic"
-    >;
+    > & {
+      schedulesRef?: ReturnType<typeof useWorkspaceData>["schedulesRef"];
+    };
     prefs: Pick<ReturnType<typeof useAppPreferences>, "notificationPrefsRef">;
     worktrees: Pick<ReturnType<typeof useTopicWorktrees>, "worktreeTopicRef" | "scheduleWorktreeRefresh">;
     dispatcherRef: React.RefObject<Pick<NotificationDispatcher, "dispatch"> | null>;
@@ -137,6 +142,7 @@ export function handleTopicUpdatedEvent(
     if (!suppressedStop && stopUntil > 0) workspace.suppressedStopUntilRef.current.delete(resolved.id);
     const alert = detectTopicAlert(prev, resolved, {
       suppressedStop,
+      suppressedDone: isSilentScheduleTopic(resolved, workspace.schedulesRef?.current ?? []),
       lastPingNote: workspace.lastPingNoteByTopicRef.current.get(resolved.id),
     });
     const trimmedPingNote = (resolved.needsReplyNote ?? "").trim();
@@ -162,8 +168,9 @@ function buildGlobalEventHandlers(params: {
   onWorkOpenRef: React.RefObject<((ev: WorkOpenEvent) => void) | undefined>;
   setActiveTopicId: React.Dispatch<React.SetStateAction<string | null>>;
   getCurrentFocusContext: () => FocusContext;
+  isInSocialSpace?: () => boolean;
 }) {
-  const { workspace, prefs, extras, worktrees, dispatcherRef, onCommonsChangedRef, onWorkOpenRef, setActiveTopicId, getCurrentFocusContext } = params;
+  const { workspace, prefs, extras, worktrees, dispatcherRef, onCommonsChangedRef, onWorkOpenRef, setActiveTopicId, getCurrentFocusContext, isInSocialSpace } = params;
   let sawDisconnectBeforeFirstReady = false;
   const syncAfterReconnect = () => {
     void prefs.refreshUIStyle();
@@ -236,19 +243,21 @@ function buildGlobalEventHandlers(params: {
       workspace.setTopics((prev) => mergeTopicsReorder(prev, reordered));
     },
     onTopicDeleted: ({ topicId }: { topicId: string }) => {
+      const topics = workspace.topicsRef.current;
       workspace.removeKnownTopic(topicId);
       deleteTopicScrollSnapshot(topicId);
       deleteTopicDraft(topicId);
       workspace.removeTopicApprovals(topicId);
       setActiveTopicId((curr) =>
-        curr === topicId ? (workspace.topicsRef.current.find((t) => t.id !== topicId)?.id ?? null) : curr,
+        curr === topicId ? selectionAfterDelete(topics, topicId, isInSocialSpace?.()) : curr,
       );
     },
     onWorkPublished: (work: Parameters<typeof workspace.upsertWork>[0]) => {
       workspace.upsertWork(work);
       if (workspace.initialTopicsSeededRef.current) {
-        const topicTitle = work.topicId ? workspace.knownTopicsRef.current.get(work.topicId)?.title : undefined;
-        const alert = detectWorkAlert(work, topicTitle);
+        const topic = work.topicId ? workspace.knownTopicsRef.current.get(work.topicId) : undefined;
+        if (topic && isHiddenSubtopic(topic)) return;
+        const alert = detectWorkAlert(work, topic?.title);
         dispatcherRef.current?.dispatch(alert, prefs.notificationPrefsRef.current, getCurrentFocusContext());
       }
     },
@@ -277,6 +286,7 @@ export function useGlobalEventStream({
   setSceneExpanded,
   setActiveTopicId,
   getCurrentFocusContext,
+  isInSocialSpace,
   workspace,
   prefs,
   extras,
@@ -321,8 +331,8 @@ export function useGlobalEventStream({
     extras.refreshCompanion,
   ]);
 
-  const latestRef = useRef({ workspace, prefs, extras, worktrees, setActiveTopicId, getCurrentFocusContext });
-  latestRef.current = { workspace, prefs, extras, worktrees, setActiveTopicId, getCurrentFocusContext };
+  const latestRef = useRef({ workspace, prefs, extras, worktrees, setActiveTopicId, getCurrentFocusContext, isInSocialSpace });
+  latestRef.current = { workspace, prefs, extras, worktrees, setActiveTopicId, getCurrentFocusContext, isInSocialSpace };
 
   useEffect(() => {
     const cur = latestRef.current;

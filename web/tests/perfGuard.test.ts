@@ -25,7 +25,6 @@ const IFRAME_COMPONENT_ALLOWLIST = new Set([
 
 // Explicit allowlist for CSS files using backdrop-filter (expensive compositor layer on WebView2).
 const BACKDROP_FILTER_CSS_ALLOWLIST = new Set([
-  "components/ChatTimelineRow.css", // hover-only image copy button (.msg-att-img-copy)
   "components/LibraryView.css",
   "components/markdown/ImageLightbox.css",
   "styles/markdown.css",
@@ -312,15 +311,6 @@ test("web/src restricts backdrop-filter usage and keeps chat timeline message ro
     seenFiles.add(rel);
     if (!BACKDROP_FILTER_CSS_ALLOWLIST.has(rel)) {
       violations.push(`${rel}: unapproved backdrop-filter (avoid compositor blur in frequently repainted UI)`);
-      continue;
-    }
-    if (rel === "components/ChatTimelineRow.css") {
-      for (const rule of cssText.matchAll(/([^{}]+)\{([^{}]*backdrop-filter[^{}]*)\}/g)) {
-        const selector = rule[1].trim();
-        if (selector !== ".msg-att-img-copy") {
-          violations.push(`${rel}: backdrop-filter only allowed on .msg-att-img-copy, found on "${selector}"`);
-        }
-      }
     }
   }
   assert.deepEqual(violations, [], violations.join("\n"));

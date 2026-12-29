@@ -36,7 +36,13 @@ type Manager struct {
 	directQuotaObserver func(usage.QuotaCard)
 	goKeyFlights        map[string]*goKeyFlight
 
-	mu                     sync.Mutex
+	// vaultMu serializes read-modify-replace, quota jobs and Close. Read-only
+	// routing takes an atomic file snapshot without waiting for a writer.
+	// Updates to shared quotas, live IDs and closed hold both locks in that order.
+	// Never wait for a profile, provider or vault lock while holding mu.
+	vaultMu                sync.Mutex
+	providerMu             sync.Mutex // host configuration sync, before vaultMu
+	mu                     sync.Mutex // in-memory state only
 	switchMu               sync.Mutex // serializes Switch live-credential handoffs without blocking m.mu
 	lifeCtx                context.Context
 	lifeCancel             context.CancelFunc
@@ -45,7 +51,7 @@ type Manager struct {
 	quotas                 map[string]AccountQuota
 	providerProbes         map[string]APIProviderKeyProbe
 	profileMu              sync.Mutex
-	profileActiveCount     map[string]int
+	profileBatches         map[string]*profileBatch
 	profileLocks           map[string]*sync.Mutex
 	onSwitchFns            []func(SwitchEvent)
 	liveSyncTTL            time.Duration
@@ -77,6 +83,8 @@ type Manager struct {
 	geminiBaseURL        string
 	googleAIUltraBaseURL string
 	agyCodeAssistBaseURL string
+	codeartsInferHubURL  string
+	codeartsOpenGWURL    string
 	codexHomeFn          func() string
 	claudeDirFn          func() string
 	claudeProfilePathFn  func() string
@@ -90,11 +98,20 @@ type Manager struct {
 	onProviderChange     func(string)
 	opencodeAuthPathFn   func() string
 	piAgentDirFn         func() string
+	copilotHomeFn        func() string
+	cursorConfigDirFn    func() string
+	qwenHomeFn           func() string
+	codebuddyConfigDirFn func() string
+	traeHomeFn           func() string
+	traeCLIHomeFn        func() string
+	codeartsConfigDirFn  func() string
 	magpieLoginsPathFn   func() string
 	allowKeychain        bool
 	devinLiveSwapForTest bool
 	keyringReadFn        func(ctx context.Context, service, account string) ([]byte, bool)
 	keyringWriteFn       func(ctx context.Context, service, account string, raw []byte) error
+	writeVaultFn         func(string, []byte, os.FileMode) error
+	removeProfileFn      func(string) error
 	runCmdFn             func(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, []byte, error)
 }
 
@@ -173,8 +190,17 @@ func NewManager(vaultPath string) *Manager {
 		dshHomeFn:            defaultDSHHome,
 		opencodeAuthPathFn:   defaultOpenCodeAuthPath,
 		piAgentDirFn:         defaultPiAgentDir,
+		copilotHomeFn:        defaultCopilotHome,
+		cursorConfigDirFn:    defaultCursorConfigDir,
+		qwenHomeFn:           defaultQwenHome,
+		codebuddyConfigDirFn: defaultCodeBuddyConfigDir,
+		traeHomeFn:           defaultTraeHome,
+		traeCLIHomeFn:        defaultTraeCLIHome,
+		codeartsConfigDirFn:  defaultCodeArtsConfigDir,
 		magpieLoginsPathFn:   defaultMagpieLoginsPath,
 		allowKeychain:        flag.Lookup("test.v") == nil,
+		writeVaultFn:         writeFileAtomic,
+		removeProfileFn:      procutil.RemoveAll,
 		runCmdFn:             runCmdDefault,
 	}
 	m.claudeProfilePathFn = func() string {
@@ -189,10 +215,12 @@ func (m *Manager) Close() {
 	if m == nil {
 		return
 	}
+	m.vaultMu.Lock()
 	m.mu.Lock()
 	m.closed = true
 	cancel := m.lifeCancel
 	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
@@ -395,18 +423,12 @@ func (m *Manager) notifySwitchEvents(events []SwitchEvent) {
 	}
 }
 
-func cloneStringMap(src map[string]string) map[string]string {
-	if len(src) == 0 {
-		return map[string]string{}
-	}
-	dst := make(map[string]string, len(src))
-	for k, v := range src {
-		dst[k] = v
-	}
-	return dst
+func (m *Manager) readVault() VaultFile {
+	v, _ := m.loadVault()
+	return v
 }
 
-func (m *Manager) readVaultLocked() VaultFile {
+func (m *Manager) loadVault() (VaultFile, error) {
 	v := VaultFile{
 		Version:    1,
 		AutoSwitch: map[string]bool{},
@@ -415,12 +437,15 @@ func (m *Manager) readVaultLocked() VaultFile {
 	for _, sp := range clowderruntime.AllSpecs() {
 		v.AutoSwitch[sp.ID] = false
 	}
-	raw, err := os.ReadFile(m.vaultPath)
-	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
-		return v
+	raw, err := procutil.ReadFile(m.vaultPath)
+	if os.IsNotExist(err) || (err == nil && len(bytes.TrimSpace(raw)) == 0) {
+		return v, nil
+	}
+	if err != nil {
+		return v, err
 	}
 	if err := json.Unmarshal(raw, &v); err != nil {
-		v = VaultFile{Version: 1, AutoSwitch: map[string]bool{}, Accounts: []Account{}}
+		return VaultFile{Version: 1, AutoSwitch: map[string]bool{}, Accounts: []Account{}}, err
 	}
 	if v.Version == 0 {
 		v.Version = 1
@@ -433,6 +458,15 @@ func (m *Manager) readVaultLocked() VaultFile {
 			v.AutoSwitch[sp.ID] = false
 		}
 	}
+	return v, nil
+}
+
+// Only a serialized read can populate the cache. A stale reader must never
+// restore the quota of an account that has since been removed.
+func (m *Manager) readVaultLocked() VaultFile {
+	v := m.readVault()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, a := range v.Accounts {
 		if a.LastQuota != nil {
 			if _, exists := m.quotas[a.ID]; !exists {
@@ -446,19 +480,21 @@ func (m *Manager) readVaultLocked() VaultFile {
 }
 
 func (m *Manager) writeVaultLocked(v VaultFile) error {
-	m.invalidateLiveCacheLocked()
 	if m.vaultPath == "" {
 		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(m.vaultPath), 0o700); err != nil {
-		return err
 	}
 	out, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
 	out = append(out, '\n')
-	return writeFileAtomic(m.vaultPath, out, 0o600)
+	if err := m.writeVaultFn(m.vaultPath, out, 0o600); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.invalidateLiveCacheLocked()
+	m.mu.Unlock()
+	return nil
 }
 
 func stableAccountID(adapter, user string) string {

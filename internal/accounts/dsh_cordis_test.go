@@ -218,3 +218,55 @@ func TestDSHSettingsAndPiModelsPreserveMetadataOnSync(t *testing.T) {
 		t.Fatalf("DSH settings.yaml merge wrong: %+v", dgw)
 	}
 }
+
+func TestReconcileDSHProvidersHealsLegacyMigration(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	m, _ := newIsolatedProviderManager(t)
+	dshDir := m.dshHomeFn()
+	legacyPath := filepath.Join(dshDir, "settings.yaml")
+	if err := writeFileAtomic(legacyPath, []byte("llm-pi-ai:\n  providers:\n    magpie:\n      displayName: Magpie\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateProvider(ctx, CreateAPIProviderRequest{
+		Preset: "opencode-go", Name: "OpenCode Go", Protocol: ProviderProtocolOpenAI,
+		BaseURL: "https://opencode.ai/inference/go/openai/v1", Models: []string{"deepseek-v4.1-flash"},
+		APIKey: "oc_sk_test_12345678", Targets: map[string]bool{AdapterDeepSeek: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate DSH upgrading to Cordis: legacy settings.yaml is moved away and profiles/ appears.
+	if err := os.Rename(legacyPath, legacyPath+".imported"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dshDir, "profiles", "acp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	patchPath := filepath.Join(dshDir, "cordis.patch.yml")
+	if _, err := os.Stat(patchPath); !os.IsNotExist(err) {
+		t.Fatalf("expected cordis.patch.yml absent before reconcile, err=%v", err)
+	}
+
+	if err := m.ReconcileDSHProviders(); err != nil {
+		t.Fatalf("ReconcileDSHProviders: %v", err)
+	}
+	got, err := os.ReadFile(patchPath)
+	if err != nil || !strings.Contains(string(got), "clowder-opencode-go") || !strings.Contains(string(got), "deepseek-v4.1-flash") {
+		t.Fatalf("expected reconciled cordis.patch.yml, err=%v content:\n%s", err, got)
+	}
+	// Second reconcile must be a clean no-op without rewriting existing user entries.
+	info1, err := os.Stat(patchPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ReconcileDSHProviders(); err != nil {
+		t.Fatalf("second ReconcileDSHProviders: %v", err)
+	}
+	info2, err := os.Stat(patchPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info1.ModTime().Equal(info2.ModTime()) {
+		t.Fatalf("expected idempotent reconcile without rewriting cordis.patch.yml")
+	}
+}

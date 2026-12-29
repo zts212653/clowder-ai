@@ -11,8 +11,9 @@ import {
   Minimize2,
   WrapText,
 } from "lucide-react";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { topicFileDownloadUrl, type TopicFilePreview } from "../lib/api";
+import { interceptRemoteDownloadClick } from "../lib/desktopDownload";
 import {
   describeFilePreviewError,
   getVideoSaveWorkLimitKind,
@@ -60,6 +61,7 @@ interface FileTabToolbarProps {
   canWindowFullscreen?: boolean;
   windowExpanded?: boolean;
   onToggleWindowExpanded?: () => void;
+  findButton?: ReactNode;
   onRichModeChange: (mode: "render" | "source") => void;
   onToggleWrap: () => void;
   onQuoteFile: (refText: string) => void;
@@ -118,6 +120,7 @@ function FileTabSystemActionButtons({ actionPath }: { actionPath: string }) {
   const fileActions = useFileActions();
   if (!fileActions) return null;
   const canRevealInTree = fileActions.canRevealInFileTree(actionPath);
+  const isRemote = relayClient.isRemoteMode();
   return (
     <>
       {canRevealInTree && (
@@ -131,24 +134,28 @@ function FileTabSystemActionButtons({ actionPath }: { actionPath: string }) {
           <FolderSearch size={13.5} />
         </button>
       )}
-      <button
-        type="button"
-        className="center-viewer-icon-btn"
-        onClick={() => void fileActions.revealInFileManager(actionPath)}
-        title={fileActions.revealLabel}
-        aria-label={fileActions.revealLabel}
-      >
-        <FolderOpen size={13.5} />
-      </button>
-      <button
-        type="button"
-        className="center-viewer-icon-btn"
-        onClick={() => void fileActions.openInDefaultApp(actionPath)}
-        title={L("用默认应用打开", "Open in default app")}
-        aria-label={L("用默认应用打开", "Open in default app")}
-      >
-        <ExternalLink size={13.5} />
-      </button>
+      {!isRemote && (
+        <>
+          <button
+            type="button"
+            className="center-viewer-icon-btn"
+            onClick={() => void fileActions.revealInFileManager(actionPath)}
+            title={fileActions.revealLabel}
+            aria-label={fileActions.revealLabel}
+          >
+            <FolderOpen size={13.5} />
+          </button>
+          <button
+            type="button"
+            className="center-viewer-icon-btn"
+            onClick={() => void fileActions.openInDefaultApp(actionPath)}
+            title={L("用默认应用打开", "Open in default app")}
+            aria-label={L("用默认应用打开", "Open in default app")}
+          >
+            <ExternalLink size={13.5} />
+          </button>
+        </>
+      )}
     </>
   );
 }
@@ -157,7 +164,7 @@ function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPa
   const { L } = useI18n();
   const { topicId, tab, data, previewKind, actionPath, displayRef, downloadHref, isMd, isHtmlPreviewable, isCodeView, richMode, softWrap, selStart, quoteLabel, copied } = props;
   const videoLimitKind = data
-    ? getVideoSaveWorkLimitKind(previewKind, data.size, relayClient.isRemoteMode(), data.canPublishLocal)
+    ? getVideoSaveWorkLimitKind(previewKind, data.size, relayClient.isRelayOnlyMode(), data.canPublishLocal)
     : null;
   const isRemoteOversizedVideo = videoLimitKind === "remote_oversized";
   const showDownloadBtn = Boolean(
@@ -183,20 +190,10 @@ function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPa
   const saveWorkDisabledReason =
     videoLimitKind === "remote_oversized"
       ? L(
-          "当前远程连接暂不支持处理大视频，请在本机打开。",
-          "This remote connection cannot handle large videos right now. Open it on the host machine.",
+          "当前公网中继连接暂不支持处理大视频，请在局域网直连或本机打开。",
+          "Public relay connections cannot handle large videos. Open it over direct LAN or on the host machine.",
         )
-      : videoLimitKind === "lan_oversized"
-        ? L(
-            "当前非本机连接暂不支持保存超过 64 MiB 的视频，请在本机打开。",
-            "Non-local connections cannot save videos larger than 64 MiB. Open it on the host machine.",
-          )
-        : videoLimitKind === "work_oversized"
-          ? L(
-              "视频超过 1 GiB 作品上限，仍可本机播放和下载。",
-              "Videos larger than 1 GiB cannot be saved as works. Local playback and download remain available.",
-            )
-          : undefined;
+      : undefined;
 
   return (
     <div className="center-viewer-actions">
@@ -211,7 +208,7 @@ function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPa
             name: data.name,
             localPath: data.canPublishLocal === true ? data.path : undefined,
             onRevealFolder:
-              fileActions && parentDirOfPath(data.path)
+              !relayClient.isRemoteMode() && fileActions && parentDirOfPath(data.path)
                 ? () => void fileActions.openInDefaultApp(parentDirOfPath(data.path))
                 : undefined,
           }}
@@ -271,9 +268,18 @@ function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPa
           <WrapText size={13.5} />
         </button>
       )}
+      {props.findButton}
       <FileTabSystemActionButtons actionPath={actionPath} />
       {showDownloadBtn && downloadHref && (
-        <a href={downloadHref} download={data?.name || tab.title} className="center-viewer-btn" title={L("下载文件", "Download file")}>
+        <a
+          href={downloadHref}
+          download={data?.name || tab.title}
+          className="center-viewer-btn"
+          title={L("下载文件", "Download file")}
+          onClick={(e) => {
+            interceptRemoteDownloadClick(e, downloadHref, data?.name || tab.title);
+          }}
+        >
           <Download size={12.5} />
           <span>{L("下载", "Download")}</span>
         </a>
@@ -332,7 +338,7 @@ export function FileTabErrorView({
       <div className="center-viewer-fallback-title">{title}</div>
       <div className="center-viewer-fallback-sub">{subtitle}</div>
       <div className="center-viewer-fallback-path">{errorInfo.path || fallbackPath}</div>
-      {fileActions && errorInfo.code === "permission_denied" && (
+      {fileActions && !relayClient.isRemoteMode() && errorInfo.code === "permission_denied" && (
         <div className="center-viewer-fallback-actions">
           <button
             type="button"
@@ -439,7 +445,7 @@ export function FileTabBinaryView({
         )}
       </div>
       <div className="center-viewer-fallback-actions">
-        {fileActions && (
+        {fileActions && !relayClient.isRemoteMode() && (
           <>
             <button
               type="button"
@@ -460,7 +466,14 @@ export function FileTabBinaryView({
           </>
         )}
         {downloadHref && (
-          <a href={downloadHref} download={data.name || tabTitle} className="center-viewer-action-pill">
+          <a
+            href={downloadHref}
+            download={data.name || tabTitle}
+            className="center-viewer-action-pill"
+            onClick={(e) => {
+              interceptRemoteDownloadClick(e, downloadHref, data.name || tabTitle);
+            }}
+          >
             <Download size={13.5} />
             <span>{L("下载文件", "Download")}</span>
           </a>

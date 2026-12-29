@@ -12,6 +12,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type DirListing, type Project } from "../lib/api";
 import { isImeComposing } from "../lib/ime";
 import { useI18n } from "../lib/i18n";
+import { relayClient } from "../lib/relayClient";
 import "./FolderPickerPopover.css";
 
 export function shortenHomePath(p: string): string {
@@ -289,7 +290,7 @@ function FolderPickerNoneRow({
       >
         <MessageSquare size={14} className={noneSelected ? "fp-ico-accent" : "fp-ico"} />
         <span className="fp-item-text">
-          <span className="fp-item-name">{L("纯对话（不关联目录）", "Chat only (no folder)")}</span>
+          <span className="fp-item-name">{L("自由话题（不关联目录）", "Free Topics (no folder)")}</span>
           <span className="fp-item-sub">{L("自由问答", "General Q&A")}</span>
         </span>
         {noneSelected && (
@@ -446,6 +447,10 @@ function useFolderPickerActions({
     setPicking(true);
     setErrMsg("");
     try {
+      if (relayClient.isRemoteMode()) {
+        await openFallbackBrowser();
+        return;
+      }
       const res = await api.pickFolder();
       if (res.unsupported) {
         await openFallbackBrowser();
@@ -559,16 +564,23 @@ function FolderPickerFooter({
   onPick: () => void;
 }) {
   const { L } = useI18n();
+  const isRemote = relayClient.isRemoteMode();
   return (
     <div className="fp-foot">
       <button type="button" className="fp-finder-action" disabled={picking} onClick={onPick}>
         <FolderOpen size={13} />
         <span>
           {picking
-            ? L("正在打开目录选择器…", "Opening folder picker…")
-            : showNoneRow
-              ? L("添加其他本地目录…", "Add another local folder…")
-              : L("选择本地目录…", "Choose local folder…")}
+            ? isRemote
+              ? L("正在读取远端目录…", "Loading remote folders…")
+              : L("正在打开目录选择器…", "Opening folder picker…")
+            : isRemote
+              ? showNoneRow
+                ? L("浏览其他远端目录…", "Browse another remote folder…")
+                : L("浏览远端目录…", "Browse remote folder…")
+              : showNoneRow
+                ? L("添加其他本地目录…", "Add another local folder…")
+                : L("选择本地目录…", "Choose local folder…")}
         </span>
       </button>
     </div>
@@ -610,7 +622,7 @@ function createFolderSearchKeyHandler(
 /**
  * Layered folder picker popover:
  * - Top: quiet filter input with ↑↓ ↵ keyboard navigation
- * - Middle: optional "纯对话（不关联目录）" row + "最近常用" / "全部已挂目录" grouping + right-aligned paths
+ * - Middle: optional "自由话题（不关联目录）" row + "最近常用" / "全部已挂目录" grouping + right-aligned paths
  * - Bottom: full-width native OS folder picker (gracefully falls back to 2-view dir browser if unsupported)
  */
 export function FolderPickerPopover(props: FolderPickerPopoverProps) {

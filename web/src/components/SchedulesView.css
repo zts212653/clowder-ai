@@ -18,48 +18,6 @@
   background: var(--paper);
 }
 
-.sched-topbar {
-  height: 46px;
-  flex-shrink: 0;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--hairline);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.sched-topbar-left {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-  min-width: 0;
-}
-
-.sched-topbar-title {
-  font-size: 1.03571rem;
-  font-weight: 600;
-  color: var(--ink-strong);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.sched-topbar-sub {
-  font-size: 0.85714rem;
-  color: var(--ink-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-variant-numeric: tabular-nums;
-}
-
-.sched-topbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
 .sched-save-pill {
   font-size: 0.85714rem;
   color: var(--ink-3);
@@ -76,6 +34,12 @@
 
 .sched-save-pill.is-error {
   color: var(--danger);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.35;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 /* Left Rail (clean directory without duplicate switches) */
@@ -144,6 +108,13 @@
 }
 
 .sched-rail-item.is-paused .sched-rail-name {
+  color: var(--ink-3);
+}
+
+.sched-rail-silent {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
   color: var(--ink-3);
 }
 
@@ -265,6 +236,11 @@
 }
 
 .sched-subtitle {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
   font-size: 0.85714rem;
   color: var(--ink-3);
   padding-left: 15px;
@@ -273,6 +249,18 @@
 .sched-subtitle.is-error {
   color: var(--danger);
 }
+
+.sched-subtitle-text { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.sched-error-dismiss {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  justify-content: center;
+  border-radius: 5px;
+}
+.sched-error-dismiss:hover:not(:disabled) { color: var(--danger); background: var(--danger-tint); }
+.sched-error-dismiss:focus-visible { outline: 1.5px solid var(--blue); }
+.sched-error-dismiss:disabled { opacity: 0.45; }
 
 .sched-head-actions {
   display: flex;
@@ -900,25 +888,6 @@
 }
 
 @media (max-width: 640px) {
-  .sched-topbar {
-    height: auto;
-    min-height: 46px;
-    padding: 8px 12px;
-    flex-wrap: wrap;
-    row-gap: 6px;
-  }
-
-  .sched-topbar-actions {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    max-width: 100%;
-  }
-
-  .sched-save-pill {
-    max-width: 100%;
-    white-space: normal;
-  }
-
   .sched-layout {
     flex-direction: column;
   }
@@ -947,6 +916,15 @@
   .sched-detail {
     padding: 14px 12px 22px;
   }
+
+  .sched-detail-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .sched-title-col { width: 100%; }
+  .sched-head-actions { padding-left: 15px; flex-wrap: wrap; }
 
   .sched-inset-row {
     flex-direction: column;

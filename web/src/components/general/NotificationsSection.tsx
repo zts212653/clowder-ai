@@ -9,6 +9,7 @@ import {
   type SoundVolume,
 } from "../../lib/notifications";
 import { useDesktopNotifications } from "./useDesktopNotifications";
+import { Checkbox } from "../../ui/Checkbox";
 
 export interface NotificationsSectionProps {
   notificationPrefs: NotificationPrefs;
@@ -312,14 +313,14 @@ function NotificationEventsBlock({
       <div className="general-events-grid">
         {eventRows.map((row) => (
           <div key={row.kind} className="general-event-cell">
-            <label className="general-event-check" title={row.desc}>
-              <input
-                type="checkbox"
-                checked={notificationPrefs.events[row.kind]}
-                onChange={(e) => onToggleEvent(row.kind, e.target.checked)}
-              />
+            <Checkbox
+              className="general-event-check"
+              title={row.desc}
+              checked={notificationPrefs.events[row.kind]}
+              onChange={(checked) => onToggleEvent(row.kind, checked)}
+            >
               <span className="general-event-title">{row.title}</span>
-            </label>
+            </Checkbox>
             <button
               type="button"
               className="icon-btn notify-preview-btn"

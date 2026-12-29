@@ -2,7 +2,7 @@ import { WorkingIndicator } from "../ui/WorkingIndicator";
 import {
   AlertCircle, ArrowUp, Bell, BellOff, CheckCircle2, FileText, Globe, RefreshCw, Search,
 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import {
   applyAppUpdate, getAppUpdateState, openUpdateModal, subscribeAppUpdateState,
 } from "../lib/appUpdate";
@@ -29,6 +29,7 @@ interface DesktopTitlebarProps {
   onToggleMute: () => void;
   onOpenSearch: () => void;
   onOpenQuickBrowser?: () => void;
+  hostSwitcher?: ReactNode;
 }
 
 const INTERACTIVE_SELECTOR = "button, a, input, textarea, select, [data-no-drag='true']";
@@ -230,6 +231,7 @@ function DesktopTitlebarRightActions({
   notificationsMuted,
   isWindows,
   maximised,
+  hostSwitcher,
   onHandleUpdate,
   onOpenQuickBrowser,
   onToggleMute,
@@ -239,6 +241,7 @@ function DesktopTitlebarRightActions({
   notificationsMuted: boolean;
   isWindows: boolean;
   maximised: boolean;
+  hostSwitcher?: ReactNode;
   onHandleUpdate: () => void;
   onOpenQuickBrowser?: () => void;
   onToggleMute: () => void;
@@ -260,6 +263,8 @@ function DesktopTitlebarRightActions({
           <Globe size={14} />
         </button>
       )}
+
+      {hostSwitcher}
 
       <button
         type="button"
@@ -288,6 +293,7 @@ export function DesktopTitlebar({
   onToggleMute,
   onOpenSearch,
   onOpenQuickBrowser,
+  hostSwitcher,
 }: DesktopTitlebarProps) {
   const { L } = useI18n();
   const isMac = platform === "darwin";
@@ -398,6 +404,7 @@ export function DesktopTitlebar({
           notificationsMuted={notificationsMuted}
           isWindows={isWindows}
           maximised={winState.maximised}
+          hostSwitcher={hostSwitcher}
           onHandleUpdate={handleUpdate}
           onOpenQuickBrowser={onOpenQuickBrowser}
           onToggleMute={onToggleMute}

@@ -14,9 +14,55 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 
 	"github.com/coder/websocket"
 )
+
+type remoteTunnelCtxKey struct{}
+type directTunnelCtxKey struct{}
+type remoteClientIDCtxKey struct{}
+
+// IsRemoteTunnel reports whether an HTTP request arrived via an authenticated E2EE tunnel
+// (either blind relay or direct LAN). Security/permission boundaries always consult this.
+func IsRemoteTunnel(ctx context.Context) bool {
+	v, _ := ctx.Value(remoteTunnelCtxKey{}).(bool)
+	return v
+}
+
+// WithRemoteTunnel marks ctx as originating from an authenticated E2EE tunnel.
+func WithRemoteTunnel(ctx context.Context) context.Context {
+	return context.WithValue(ctx, remoteTunnelCtxKey{}, true)
+}
+
+// IsDirectTunnel reports whether an HTTP request arrived via a direct LAN E2EE tunnel
+// (not relayed through a public hub).
+func IsDirectTunnel(ctx context.Context) bool {
+	v, _ := ctx.Value(directTunnelCtxKey{}).(bool)
+	return v
+}
+
+// WithDirectTunnel marks ctx as originating from a direct LAN E2EE tunnel.
+func WithDirectTunnel(ctx context.Context) context.Context {
+	return context.WithValue(ctx, directTunnelCtxKey{}, true)
+}
+
+// IsRelayOnlyTunnel reports whether an HTTP request is traversing a public/blind relay tunnel
+// subject to relay frame-size and bandwidth caps (false for localhost and direct LAN tunnels).
+func IsRelayOnlyTunnel(ctx context.Context) bool {
+	return IsRemoteTunnel(ctx) && !IsDirectTunnel(ctx)
+}
+
+// RemoteClientID returns the authenticated E2EE client ID attached to a tunneled HTTP request context.
+func RemoteClientID(ctx context.Context) string {
+	v, _ := ctx.Value(remoteClientIDCtxKey{}).(string)
+	return v
+}
+
+// WithRemoteClientID attaches the authenticated E2EE tunnel client ID to ctx.
+func WithRemoteClientID(ctx context.Context, clientID string) context.Context {
+	return context.WithValue(ctx, remoteClientIDCtxKey{}, strings.TrimSpace(clientID))
+}
 
 var errFrameTooLarge = errors.New("encrypted relay frame exceeds safe limit")
 
@@ -27,17 +73,17 @@ type tunnelSSEWriter struct {
 	onErr     func()
 }
 
-func (m *Manager) handleHandshakeInit(ctx context.Context, conn *websocket.Conn, cfg Config, id *IdentityKey, env Envelope) {
+func (m *Manager) handleHandshakeInitOn(ctx context.Context, conn *websocket.Conn, writeMu *sync.Mutex, isDirect bool, id *IdentityKey, env Envelope) {
 	if env.SessionID == "" || len(env.Payload) == 0 {
 		return
 	}
-	if m.Policy().DisableRemoteDevices {
-		m.sendSessionError(ctx, conn, env.SessionID, "remote_devices_disabled")
+	if ctx.Err() != nil || m.CheckRemoteAccess() != nil {
+		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, "remote_devices_disabled")
 		return
 	}
 	initMsg, t1, errMsg := verifyHandshakeInit(id.DeviceID(), env.Payload)
 	if errMsg != "" {
-		m.sendSessionError(ctx, conn, env.SessionID, errMsg)
+		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, errMsg)
 		return
 	}
 
@@ -45,38 +91,65 @@ func (m *Manager) handleHandshakeInit(ctx context.Context, conn *websocket.Conn,
 	if initMsg.PairProof != "" {
 		pairProof, _ = DecodeB64U(initMsg.PairProof)
 	}
-	newlyPaired, authErr := m.store.AuthenticateClient(initMsg.ClientID, initMsg.ClientSignPub, initMsg.ClientName, t1, pairProof)
+	newlyPaired, authErr := m.store.AuthenticateClient(initMsg.ClientID, initMsg.ClientSignPub, initMsg.ClientName, initMsg.ClientKind, t1, pairProof)
+	if authErr != nil && initMsg.Voucher != nil && authErr.Error() == "client not paired" {
+		newlyPaired, authErr = m.store.AuthenticateClientWithVoucher(
+			id.DeviceID(), initMsg.ClientID, initMsg.ClientSignPub, initMsg.ClientName, initMsg.ClientKind, initMsg.Voucher,
+		)
+	}
 	if authErr != nil {
-		m.sendSessionError(ctx, conn, env.SessionID, authErr.Error())
+		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, authErr.Error())
 		return
 	}
 
-	respRaw, cipherObj, errMsg := m.buildHandshakeResponse(id, env.SessionID, initMsg, newlyPaired)
+	preCfg, _ := m.store.snapshot()
+	isOwnedNode := preCfg.isAuthorizedOwnedNode(initMsg.ClientID, initMsg.ClientSignPub)
+	respRaw, cipherObj, errMsg := m.buildHandshakeResponse(id, env.SessionID, initMsg, newlyPaired, isOwnedNode)
 	if errMsg != "" {
-		m.sendSessionError(ctx, conn, env.SessionID, errMsg)
+		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, errMsg)
 		return
 	}
 
 	sess := &daemonSession{
-		sessionID: env.SessionID,
-		clientID:  initMsg.ClientID,
-		cipher:    cipherObj,
-		sseCancel: make(map[string]context.CancelFunc),
+		sessionID:   env.SessionID,
+		clientID:    initMsg.ClientID,
+		cipher:      cipherObj,
+		conn:        conn,
+		writeMu:     writeMu,
+		isDirect:    isDirect,
+		isOwnedNode: isOwnedNode,
+		sseCancel:   make(map[string]context.CancelFunc),
+		wsConns:     make(map[string]*tunnelWSConn),
 	}
 	m.mu.Lock()
+	// Authentication and key derivation run outside the session lock. Recheck
+	// the live grant here so Close/revoke cannot miss a half-built session.
+	cfg, _ := m.store.snapshot()
+	if ctx.Err() != nil || m.closed || m.policy.DisableRemoteDevices || !cfg.Enabled || (!isDirect && m.activeConn != conn) ||
+		!cfg.isAuthorizedClient(sess.clientID, initMsg.ClientSignPub) ||
+		(sess.isOwnedNode && !cfg.isAuthorizedOwnedNode(sess.clientID, initMsg.ClientSignPub)) {
+		m.mu.Unlock()
+		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, "remote_devices_disabled")
+		return
+	}
 	if prev := m.sessions[env.SessionID]; prev != nil {
+		if prev.conn != conn {
+			m.mu.Unlock()
+			m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, "session_id_conflict")
+			return
+		}
 		prev.closeAllSSE()
 	}
 	m.sessions[env.SessionID] = sess
 	m.mu.Unlock()
 
-	if err := writeEnvelope(ctx, conn, &m.writeMu, Envelope{
+	if err := writeEnvelope(ctx, conn, writeMu, Envelope{
 		Op:        "hs_resp",
 		DeviceID:  id.DeviceID(),
 		SessionID: env.SessionID,
 		Payload:   respRaw,
 	}); err != nil {
-		m.closeSession(env.SessionID)
+		m.closeSession(conn, env.SessionID)
 		return
 	}
 
@@ -84,6 +157,17 @@ func (m *Manager) handleHandshakeInit(ctx context.Context, conn *websocket.Conn,
 		m.notifyNewlyPairedClient(initMsg.ClientID)
 	}
 	m.notifyStatus()
+}
+
+func (m *Manager) sendSessionErrorWithMu(ctx context.Context, conn *websocket.Conn, writeMu *sync.Mutex, sessionID, msg string) {
+	if writeMu == nil {
+		writeMu = &m.writeMu
+	}
+	_ = writeEnvelope(ctx, conn, writeMu, Envelope{
+		Op:        "error",
+		SessionID: sessionID,
+		Error:     msg,
+	})
 }
 
 func verifyHandshakeInit(devID string, payload json.RawMessage) (HandshakeInit, []byte, string) {
@@ -109,7 +193,7 @@ func verifyHandshakeInit(devID string, payload json.RawMessage) (HandshakeInit, 
 	return initMsg, t1, ""
 }
 
-func (m *Manager) buildHandshakeResponse(id *IdentityKey, sessionID string, initMsg HandshakeInit, newlyPaired bool) ([]byte, *SessionCipher, string) {
+func (m *Manager) buildHandshakeResponse(id *IdentityKey, sessionID string, initMsg HandshakeInit, newlyPaired, isOwnedNode bool) ([]byte, *SessionCipher, string) {
 	clientEphRaw, err := DecodeB64U(initMsg.ClientEphPub)
 	if err != nil {
 		return nil, nil, "invalid ephemeral key"
@@ -142,6 +226,7 @@ func (m *Manager) buildHandshakeResponse(id *IdentityKey, sessionID string, init
 		DaemonEphPub:  daemonEphB64,
 		DaemonNonce:   daemonNonceB64,
 		Paired:        newlyPaired,
+		FullControl:   isOwnedNode,
 		Sig:           B64U(respSig),
 	})
 	return respRaw, cipherObj, ""
@@ -174,10 +259,14 @@ func (m *Manager) sendEncryptedFrame(ctx context.Context, conn *websocket.Conn, 
 	if (len(pt)+64)*4/3+256 > wsMaxSendEnvelope {
 		return errFrameTooLarge
 	}
-	// Hold m.writeMu across Seal + WebSocket write so monotonic cipher seqs strictly
+	// Hold the connection write mutex across Seal + WebSocket write so monotonic cipher seqs strictly
 	// match wire order even when HTTP and SSE goroutines send concurrently.
-	m.writeMu.Lock()
-	defer m.writeMu.Unlock()
+	wmu := sess.writeMu
+	if wmu == nil {
+		wmu = &m.writeMu
+	}
+	wmu.Lock()
+	defer wmu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -196,24 +285,28 @@ func (m *Manager) sendEncryptedFrame(ctx context.Context, conn *websocket.Conn, 
 	return conn.Write(wctx, websocket.MessageText, raw)
 }
 
-func (m *Manager) handleEncryptedFrame(ctx context.Context, conn *websocket.Conn, env Envelope) {
+func (m *Manager) handleEncryptedFrame(ctx context.Context, conn *websocket.Conn, env Envelope, work *sync.WaitGroup) {
 	m.mu.RLock()
 	sess := m.sessions[env.SessionID]
 	m.mu.RUnlock()
-	if sess == nil {
+	if sess == nil || (sess.conn != nil && sess.conn != conn) {
 		return
 	}
 	ct, err := base64.StdEncoding.DecodeString(env.Ct)
 	if err != nil {
-		m.closeSession(env.SessionID)
+		m.closeSession(conn, env.SessionID)
 		return
 	}
 	pt, err := sess.cipher.Open(env.Seq, ct)
 	if err != nil {
 		log.Printf("relay: session %s closed: decrypt frame seq=%d failed: %v", env.SessionID, env.Seq, err)
 		// Replay or tampered ciphertext — terminate session immediately.
-		m.closeSession(env.SessionID)
-		_ = writeEnvelope(ctx, conn, &m.writeMu, Envelope{
+		wmu := sess.writeMu
+		if wmu == nil {
+			wmu = &m.writeMu
+		}
+		m.closeSession(conn, env.SessionID)
+		_ = writeEnvelope(ctx, conn, wmu, Envelope{
 			Op:        "session_close",
 			SessionID: env.SessionID,
 			Error:     "decryption_failed",
@@ -227,13 +320,13 @@ func (m *Manager) handleEncryptedFrame(ctx context.Context, conn *websocket.Conn
 
 	switch tf.Type {
 	case "ping":
-		go func() {
+		work.Go(func() {
 			_ = m.sendEncryptedFrame(ctx, conn, sess, TunnelFrame{Type: "pong", ID: tf.ID})
-		}()
+		})
 	case "http_req":
-		go m.dispatchHTTP(ctx, conn, sess, tf)
+		work.Go(func() { m.dispatchHTTP(ctx, conn, sess, tf) })
 	case "sse_open":
-		go m.dispatchSSE(ctx, conn, sess, tf)
+		work.Go(func() { m.dispatchSSE(ctx, conn, sess, tf) })
 	case "sse_close":
 		sess.mu.Lock()
 		cancel := sess.sseCancel[tf.ID]
@@ -242,6 +335,12 @@ func (m *Manager) handleEncryptedFrame(ctx context.Context, conn *websocket.Conn
 		if cancel != nil {
 			cancel()
 		}
+	case "ws_open":
+		m.dispatchWS(ctx, conn, sess, tf, work)
+	case "ws_msg":
+		m.handleWSMsg(sess, tf)
+	case "ws_close":
+		m.handleWSClose(sess, tf)
 	}
 }
 
@@ -256,7 +355,7 @@ func (m *Manager) dispatchHTTP(ctx context.Context, conn *websocket.Conn, sess *
 	if method == "" {
 		method = http.MethodGet
 	}
-	if !isAllowedRemotePath(method, tf.Path) {
+	if !isAllowedTunnelRequest(sess.isOwnedNode, method, tf.Path) {
 		_ = m.sendEncryptedFrame(ctx, conn, sess, TunnelFrame{
 			Type: "http_res", ID: tf.ID, Status: http.StatusForbidden,
 			Headers: map[string]string{"Content-Type": "application/json"},
@@ -264,7 +363,7 @@ func (m *Manager) dispatchHTTP(ctx context.Context, conn *websocket.Conn, sess *
 		})
 		return
 	}
-	req, acceptGzip, errMsg := buildTunnelHTTPRequest(ctx, method, tf)
+	req, acceptGzip, errMsg := buildTunnelHTTPRequest(ctx, sess.clientID, sess.isDirect, sess.isOwnedNode, method, tf)
 	if errMsg != "" {
 		_ = m.sendEncryptedFrame(ctx, conn, sess, TunnelFrame{
 			Type: "http_res", ID: tf.ID, Status: http.StatusBadRequest, Error: errMsg,
@@ -286,7 +385,7 @@ func (m *Manager) dispatchHTTP(ctx context.Context, conn *websocket.Conn, sess *
 	}
 }
 
-func buildTunnelHTTPRequest(ctx context.Context, method string, tf TunnelFrame) (*http.Request, bool, string) {
+func buildTunnelHTTPRequest(ctx context.Context, clientID string, isDirect, isOwnedNode bool, method string, tf TunnelFrame) (*http.Request, bool, string) {
 	var body io.Reader
 	if tf.BodyB64 != "" {
 		raw, err := base64.StdEncoding.DecodeString(tf.BodyB64)
@@ -298,7 +397,14 @@ func buildTunnelHTTPRequest(ctx context.Context, method string, tf TunnelFrame) 
 	if !strings.HasPrefix(tf.Path, "/") || strings.HasPrefix(tf.Path, "//") || strings.ContainsAny(tf.Path, "\r\n\x00") {
 		return nil, false, "invalid request path"
 	}
-	req, err := http.NewRequestWithContext(WithRemoteTunnel(ctx), method, "http://127.0.0.1"+tf.Path, body)
+	reqCtx := WithRemoteClientID(WithRemoteTunnel(ctx), clientID)
+	if isDirect {
+		reqCtx = WithDirectTunnel(reqCtx)
+	}
+	if isOwnedNode {
+		reqCtx = WithOwnedNodeTunnel(reqCtx)
+	}
+	req, err := http.NewRequestWithContext(reqCtx, method, "http://127.0.0.1"+tf.Path, body)
 	if err != nil {
 		return nil, false, err.Error()
 	}
@@ -321,7 +427,7 @@ func buildTunnelHTTPRequest(ctx context.Context, method string, tf TunnelFrame) 
 
 func encodeTunnelHTTPResponse(id string, rec *httptest.ResponseRecorder, acceptGzip bool) TunnelFrame {
 	respHeaders := make(map[string]string)
-	for _, k := range []string{"Content-Type", "Cache-Control", "ETag"} {
+	for _, k := range []string{"Content-Type", "Cache-Control", "ETag", "X-Clowder-Resized"} {
 		if v := rec.Header().Get(k); v != "" {
 			respHeaders[k] = v
 		}
@@ -350,7 +456,14 @@ func (m *Manager) dispatchSSE(ctx context.Context, conn *websocket.Conn, sess *d
 		_ = m.sendEncryptedFrame(ctx, conn, sess, TunnelFrame{Type: "sse_close", ID: tf.ID, Error: "forbidden"})
 		return
 	}
-	sseCtx, sseCancel := context.WithCancel(WithRemoteTunnel(ctx))
+	baseCtx := WithRemoteClientID(WithRemoteTunnel(ctx), sess.clientID)
+	if sess.isDirect {
+		baseCtx = WithDirectTunnel(baseCtx)
+	}
+	if sess.isOwnedNode {
+		baseCtx = WithOwnedNodeTunnel(baseCtx)
+	}
+	sseCtx, sseCancel := context.WithCancel(baseCtx)
 	sess.mu.Lock()
 	if sess.closed {
 		sess.mu.Unlock()

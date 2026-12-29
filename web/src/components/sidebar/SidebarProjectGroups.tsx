@@ -1,10 +1,9 @@
-import { ChevronDown, ChevronRight, ChevronUp, Folder, Inbox, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, Folder, MessageSquare, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Project, Topic } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import {
   canDragCrossGroupInProject,
-  canDragUnitInZone,
   computeFolderVisibleWindow,
   FOLDER_TOPIC_INITIAL_LIMIT,
   mergeReorderedProjectOrder,
@@ -16,13 +15,9 @@ import {
   type SidebarProjectGroup,
 } from "../../lib/sidebarView";
 import { movePinnedUnit } from "../../lib/topicFilter";
-import type { SidebarTopUnit } from "../../lib/topicTree";
 import type { SectionDragConfig } from "./TopicGroups";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
-import {
-  SidebarTopicRow,
-  type SidebarRowContext,
-} from "./SidebarTopicRows";
+import type { SidebarRowContext } from "./SidebarTopicRows";
 import { SidebarUnitsList } from "./SidebarUnitsList";
 import "./SidebarProjectGroups.css";
 
@@ -44,23 +39,6 @@ interface ManualGroupRenderer {
     dragCfg?: SectionDragConfig,
     indicators?: FolderTopicIndicators,
   ) => ReactNode;
-}
-
-function buildSectionTopicUnits(topics: Topic[]): SidebarTopUnit[] {
-  return topics.map((t) => ({
-    kind: "topic" as const,
-    key: t.id,
-    pinned: Boolean(t.pinned && !t.archived),
-    topic: t,
-    rows: [],
-    allTopicIds: [t.id],
-    pinTopicIds: t.pinned ? [t.id] : [],
-    pinSortOrder: t.sortOrder ?? 0,
-    manualSortOrder: t.sortOrder ?? 0,
-    latestCreatedAt: t.createdAt ?? "",
-    latestActivity: t.lastActivityAt ?? "",
-    tieBreakId: t.id,
-  }));
 }
 
 function FolderMoreRow({
@@ -267,22 +245,19 @@ function ProjectGroupBody({
     !filterActive;
   const fullGroupOrder = group.project?.topicGroups ?? [];
   const fullGroupIdxMap = new Map(fullGroupOrder.map((n, i) => [n, i]));
-  const canReorderTopicsInGroup =
-    canDragUnitInZone(false, rowCtx.viewPrefs, rowCtx.dragGuard) &&
-    Boolean(rowCtx.onReorderTopics);
   const canCrossGroup = canDragSections && Boolean(rowCtx.onMoveTopicToGroup);
 
   return (
     <div className="sb-proj-group-body">
       {group.sections.map((section) => {
-        const { name, topics, pinnedCount, firstPinnedTopicId } = section;
+        const { name, topics, tree: sectionTree, pinnedCount, firstPinnedTopicId } = section;
         const key = `${group.id}::${name}`;
         const secLimitKey = sectionFolderLimitKey(group.id, name);
-        const visibleSection = computeFolderVisibleWindow(topics, {
+        const visibleSection = computeFolderVisibleWindow(sectionTree.units, {
           disabled: limitDisabled,
           expandedLimit: folderDisplayLimits[secLimitKey],
+          countItem: (u) => u.allTopicIds.length,
         });
-        const sectionUnits = buildSectionTopicUnits(visibleSection.items);
         const fullIdx = fullGroupIdxMap.get(name) ?? -1;
         const dragCfg: SectionDragConfig | undefined =
           canDragSections && group.project && fullIdx >= 0
@@ -311,33 +286,18 @@ function ProjectGroupBody({
           !!collapsedProjectIds[key],
           () => onToggleProjectCollapsed(key),
           <>
-            {visibleSection.items.map((t, idx) => (
-              <SidebarTopicRow
-                key={t.id}
-                topic={t}
-                urgentStyle={filterActive}
-                unitDrag={
-                  canDragSections && group.project
-                    ? {
-                        zoneId: `unit:${group.id}:g:${name}`,
-                        key: `${group.id}::g:${name}::${t.id}`,
-                        index: idx,
-                        zoneUnits: sectionUnits,
-                        pinnedZone: false,
-                        projectId: group.id,
-                        sourceGroup: name,
-                        canReorderInZone: canReorderTopicsInGroup,
-                        allowCrossGroup: canCrossGroup,
-                        onCrossGroupDrop: canCrossGroup
-                          ? (targetGroup, topic) => rowCtx.onMoveTopicToGroup?.(group.project!, topic, targetGroup)
-                          : undefined,
-                        onReorderBlocked: !canReorderTopicsInGroup ? rowCtx.onNotifyManualSortNeeded : undefined,
-                      }
-                    : undefined
-                }
-                ctx={rowCtx}
-              />
-            ))}
+            <SidebarUnitsList
+              units={visibleSection.items}
+              hasTreeBranches={sectionTree.hasTreeBranches}
+              groupId={group.id}
+              project={group.project}
+              sourceGroup={name}
+              allowCrossGroup={canCrossGroup}
+              disableDrag={!canDragSections || !group.project}
+              urgentStyle={filterActive}
+              showMultiProjectHint={false}
+              ctx={rowCtx}
+            />
             <FolderMoreRow
               hiddenTopicCount={visibleSection.hiddenTopicCount}
               nextStepCount={visibleSection.nextStepCount}
@@ -455,7 +415,7 @@ function ProjectGroupHeaderRow({
         <ChevronRight size={11} />
       </button>
       {isUnassigned ? (
-        <Inbox size={13} className="sb-proj-group-ico" />
+        <MessageSquare size={13} className="sb-proj-group-ico" />
       ) : (
         <Folder size={13} className="sb-proj-group-ico" />
       )}
@@ -487,7 +447,7 @@ function ProjectGroupHeaderRow({
             className="icon-btn is-sm"
             title={
               isUnassigned
-                ? L("新建无项目话题", "New topic without project")
+                ? L("新建自由话题", "New free topic")
                 : L(`在「${group.name}」下新建话题`, `New topic under "${group.name}"`)
             }
             aria-label={L("在此项目下新建话题", "New topic in this project")}
@@ -638,7 +598,7 @@ export function SidebarProjectGroups({
       {projectGroups.map((group) => {
         const isUnassigned = group.id === NO_PROJECT_GROUP_ID;
         const projDragIdx =
-          canDragProjectsNow && !isUnassigned ? (projDragIdxMap.get(group.id) ?? -1) : -1;
+          canDragProjectsNow ? (projDragIdxMap.get(group.id) ?? -1) : -1;
         return (
           <SidebarProjectGroupItem
             key={group.id}

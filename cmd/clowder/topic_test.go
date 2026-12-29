@@ -319,3 +319,153 @@ func TestTopicCLISpawnRelationsAndTags(t *testing.T) {
 
 	eng.Wait()
 }
+
+func TestTopicCLIProjects(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "topic-projects-cli.db"))
+	must(err)
+	defer st.Close()
+
+	ctx := context.Background()
+	reg := runtime.NewDefaultRegistry()
+	ts := newTestProjectServer(t, st, engine.New(st, reg), reg)
+	defer ts.Close()
+
+	ensureProj := func(name string) store.Project {
+		t.Helper()
+		p, err := st.EnsureProject(ctx, name, t.TempDir())
+		must(err)
+		return p
+	}
+	projA, projB, projDash := ensureProj("alpha"), ensureProj("beta"), ensureProj("-dash")
+	ensureProj("same")
+	ensureProj("same")
+
+	parent, err := st.CreateTopic(ctx, store.Topic{Title: "父话题"}, []string{projA.ID})
+	must(err)
+	worker, err := st.CreateTopic(ctx, store.Topic{
+		Title: "跨项目工位", SourceTopicID: parent.ID, SpawnDepth: 1,
+		ReturnTopicID: parent.ID, ReturnAgentID: "claude",
+	}, []string{projA.ID})
+	must(err)
+	_, err = st.CreateMessage(ctx, store.Message{
+		TopicID: worker.ID, SenderType: store.SenderUser, SenderName: "User",
+		Content: "preserved history", Status: store.StatusComplete,
+	})
+	must(err)
+	setGroup := func(add bool) {
+		t.Helper()
+		gc := store.GroupChanges{Assignments: []store.Assignment{{TopicID: worker.ID, GroupName: "核心"}}}
+		if add {
+			gc.Add = []string{"核心"}
+		}
+		_, err := st.ChangeGroups(ctx, projA.ID, store.GroupOperation{GroupChanges: gc})
+		must(err)
+	}
+	setGroup(true)
+	coordB, err := st.CreateTopic(ctx, store.Topic{Title: "B 项目协调"}, []string{projB.ID})
+	must(err)
+
+	t.Setenv("CLOWDER_API_URL", ts.URL)
+	t.Setenv("CLOWDER_TOPIC_ID", worker.ID)
+
+	peerListSame := func() string {
+		t.Helper()
+		var b bytes.Buffer
+		must(runPeerCLI([]string{"list", "--same-project", "--current-topic", coordB.ID}, "", nil, &b))
+		return b.String()
+	}
+	assertProjects := func(wantIDs ...string) store.Topic {
+		t.Helper()
+		got, err := st.GetTopic(ctx, worker.ID)
+		must(err)
+		if len(got.Projects) != len(wantIDs) {
+			t.Fatalf("projects=%+v, want %v", got.Projects, wantIDs)
+		}
+		for i, id := range wantIDs {
+			if got.Projects[i].ID != id {
+				t.Fatalf("project[%d]=%s, want %s", i, got.Projects[i].ID, id)
+			}
+		}
+		return got
+	}
+
+	// Issue #2834 repro: worker under projA is invisible to peer list --same-project from projB until migrated.
+	if got := peerListSame(); strings.Contains(got, worker.ID) {
+		t.Fatalf("expected worker hidden from projB before move, got: %s", got)
+	}
+
+	// 1. Move to projB via alias + --project (case-insensitive name), preserving history & lineage while clearing old group.
+	var out bytes.Buffer
+	must(runTopicCLI([]string{"move", "--topic", worker.ID, "--project", "BETA"}, "", nil, &out))
+	if !strings.Contains(out.String(), "beta") {
+		t.Fatalf("unexpected move output: %s", out.String())
+	}
+	moved := assertProjects(projB.ID)
+	if moved.SourceTopicID != parent.ID || moved.SpawnDepth != 1 || moved.ReturnTopicID != parent.ID || moved.ReturnAgentID != "claude" || moved.GroupName != "" {
+		t.Fatalf("lineage/group mismatch after move: %+v", moved)
+	}
+	if msgs, err := st.ListMessages(ctx, worker.ID, 0); err != nil || len(msgs) != 1 || msgs[0].Content != "preserved history" {
+		t.Fatalf("messages mutated after move: %+v err=%v", msgs, err)
+	}
+	if got := peerListSame(); !strings.Contains(got, worker.ID) {
+		t.Fatalf("expected migrated worker visible under projB, got: %s", got)
+	}
+
+	// 2. M:N order & dedup (path + ID + duplicate name) via --json, then verify invalid inputs never mutate [projA, projB] or group.
+	out.Reset()
+	must(runTopicCLI([]string{"projects", projA.Path, projB.ID, "alpha", "--json"}, "", nil, &out))
+	var decoded store.Topic
+	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil || len(decoded.Projects) != 2 || decoded.Projects[0].ID != projA.ID || decoded.Projects[1].ID != projB.ID {
+		t.Fatalf("unexpected M:N json output: %s (err=%v)", out.String(), err)
+	}
+	setGroup(false)
+	for _, args := range [][]string{
+		{"projects"},
+		{"projects", "--clear", "alpha"},
+		{"projects", "--clear", "--project", "alpha"},
+		{"projects", "--clear", "--project", ""},
+		{"move", worker.ID, "--project", "alpha"},
+		{"projects", "--project", "", "--project", "beta"},
+		{"projects", "--project", ",beta"},
+		{"projects", "--project", "alpha,"},
+		{"projects", "--project", " , "},
+		{"projects", "beta", "--project"},
+		{"projects", "", "beta"},
+		{"projects", "same"},
+		{"projects", "alpha", "does-not-exist"},
+		{"projects", "--topic", "no-such-topic", "alpha"},
+		{"projects", "--topic", "", "alpha"},
+		{"projects", "--bogus", "alpha"},
+	} {
+		if err := runTopicCLI(args, "", nil, io.Discard); err == nil {
+			t.Fatalf("expected error for %v", args)
+		}
+		if cur := assertProjects(projA.ID, projB.ID); cur.GroupName != "核心" {
+			t.Fatalf("args %v mutated group_name to %q", args, cur.GroupName)
+		}
+	}
+
+	// 3. Comma-separated reorder (mv alias), cwd "." (project alias), dash-leading selector after "--", and --clear.
+	must(runTopicCLI([]string{"mv", "--project", projB.ID + ",alpha"}, "", nil, io.Discard))
+	assertProjects(projB.ID, projA.ID)
+	t.Chdir(projA.Path)
+	must(runTopicCLI([]string{"project", "."}, "", nil, io.Discard))
+	assertProjects(projA.ID)
+	must(runTopicCLI([]string{"projects", "--", "-dash"}, "", nil, io.Discard))
+	assertProjects(projDash.ID)
+	out.Reset()
+	must(runTopicCLI([]string{"projects", "--clear"}, "", nil, &out))
+	if !strings.Contains(out.String(), "已清空") {
+		t.Fatalf("unexpected clear output: %s", out.String())
+	}
+	cleared := assertProjects()
+	if cleared.SourceTopicID != parent.ID || cleared.SpawnDepth != 1 {
+		t.Fatalf("lineage lost after clear: %+v", cleared)
+	}
+}

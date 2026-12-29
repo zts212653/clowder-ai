@@ -3,11 +3,14 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -454,6 +457,16 @@ func TestDiscoverSingleflightCoalescesColdStartFailuresAndCallerCancel(t *testin
 	if got := hits.Load(); got != 2 {
 		t.Fatalf("expected singleflight to coalesce failing refreshes (2 HTTP hits total), got %d", got)
 	}
+	// 3. Cancelling the last waiter must settle the flight before returning.
+	mgr.InvalidateDiscoverCache()
+	failMode.Store(false)
+	soleCtx, cancelSole := context.WithCancel(context.Background())
+	go func() { time.Sleep(30 * time.Millisecond); cancelSole() }()
+	soleResp := mgr.Discover(soleCtx, DiscoverOptions{Refresh: true})
+	freshResp := mgr.Discover(context.Background(), DiscoverOptions{Refresh: true})
+	if soleResp.Error == "" || freshResp.Error != "" || len(freshResp.Plugins) != 1 {
+		t.Fatalf("expected settled canceled flight and fresh result, got sole=%+v fresh=%+v", soleResp, freshResp)
+	}
 }
 
 func TestDiscoverAuthRequiredCachesAndReusesGitHubAfterSignIn(t *testing.T) {
@@ -742,5 +755,58 @@ func TestPluginSourcesFingerprintReflectsSharedPrimaryAuthChanges(t *testing.T) 
 	fpAfterClear := pluginSourcesFingerprint([]ActivePluginSource{src})
 	if fpAfterClear != fpBefore {
 		t.Fatalf("expected fingerprint after clear to match initial missing state: got %q, want %q", fpAfterClear, fpBefore)
+	}
+}
+
+func TestFormatDiscoverFetchErrorSanitizesProxy407AndRawURL(t *testing.T) {
+	t.Parallel()
+	proxy407 := &url.Error{
+		Op:  "Get",
+		URL: "https://api.github.com/search/repositories?order=desc&page=1&per_page=100&q=topic%3Aclowder-plugin",
+		Err: errors.New("proxyconnect tcp: Proxy Authentication Required"),
+	}
+	msg := formatDiscoverFetchError(proxy407)
+	if !strings.Contains(msg, "HTTP 407") {
+		t.Fatalf("expected friendly HTTP 407 guidance, got %q", msg)
+	}
+	if strings.Contains(msg, "api.github.com") || strings.Contains(msg, "search/repositories") {
+		t.Fatalf("raw query URL must not leak into user-facing error: %q", msg)
+	}
+
+	timeoutErr := &url.Error{
+		Op:  "Get",
+		URL: "https://api.github.com/search/repositories?q=test",
+		Err: context.DeadlineExceeded,
+	}
+	if got := formatDiscoverFetchError(timeoutErr); !strings.Contains(got, "超时") || strings.Contains(got, "search/repositories") {
+		t.Fatalf("expected friendly timeout message without URL, got %q", got)
+	}
+}
+
+func TestDiscoveredPluginUpdateAvailable(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		item DiscoveredPlugin
+		want bool
+	}{
+		{"not installed", DiscoveredPlugin{Version: "1.6.10"}, false},
+		{"installed older", DiscoveredPlugin{Installed: true, InstalledVersion: "1.6.8", Version: "1.6.10"}, true},
+		{"installed equal", DiscoveredPlugin{Installed: true, InstalledVersion: "1.6.10", Version: "1.6.10"}, false},
+		{"installed newer", DiscoveredPlugin{Installed: true, InstalledVersion: "1.6.11", Version: "1.6.10"}, false},
+		{"v prefix", DiscoveredPlugin{Installed: true, InstalledVersion: "v1.6.8", Version: "v1.6.10"}, true},
+		{"prerelease older than release", DiscoveredPlugin{Installed: true, InstalledVersion: "1.6.10-rc.1", Version: "1.6.10"}, true},
+		{"release newer than prerelease", DiscoveredPlugin{Installed: true, InstalledVersion: "1.6.10", Version: "1.6.10-rc.1"}, false},
+		{"missing installed version", DiscoveredPlugin{Installed: true, Version: "1.6.10"}, false},
+		{"missing catalog version", DiscoveredPlugin{Installed: true, InstalledVersion: "1.6.8"}, false},
+		{"non semver installed", DiscoveredPlugin{Installed: true, InstalledVersion: "dev", Version: "1.6.10"}, false},
+		{"non semver catalog", DiscoveredPlugin{Installed: true, InstalledVersion: "1.6.8", Version: "nightly"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.item.UpdateAvailable(); got != tc.want {
+				t.Fatalf("UpdateAvailable() = %v, want %v (item %+v)", got, tc.want, tc.item)
+			}
+		})
 	}
 }

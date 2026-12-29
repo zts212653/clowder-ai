@@ -1,0 +1,209 @@
+/* Unified Checkbox — Direction A: quiet recessed paper box + brand solid fill (sibling of SelectField / NumberField) */
+
+.cb {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+  user-select: none;
+  color: var(--ink);
+  font-size: 0.89286rem;
+  line-height: 1.48;
+}
+
+.cb.is-sm {
+  gap: 6px;
+  font-size: 0.85714rem;
+}
+
+.cb.is-top {
+  align-items: flex-start;
+}
+
+.cb.is-top > .cb-ctrl {
+  margin-top: 2px;
+}
+
+.cb.is-disabled,
+.cb-ctrl.is-disabled {
+  opacity: 0.46;
+  cursor: not-allowed;
+}
+
+.cb-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cb-ctrl {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+.cb.is-sm > .cb-ctrl,
+.cb-ctrl.is-sm {
+  width: 14px;
+  height: 14px;
+}
+
+.cb.is-disabled > .cb-ctrl,
+.cb-ctrl.is-disabled {
+  cursor: not-allowed;
+}
+
+/* Visually hidden native checkbox preserves keyboard, screen-reader, form & label semantics. */
+.cb-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  opacity: 0;
+  outline: none;
+  cursor: inherit;
+}
+
+.cb-box {
+  flex: none;
+  width: 100%;
+  height: 100%;
+  border-radius: 5px;
+  background: var(--paper);
+  border: 1px solid color-mix(in srgb, var(--ink) 28%, transparent);
+  box-shadow: inset 0 1px 1.5px rgba(15, 15, 15, 0.045);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  transition:
+    background 110ms ease,
+    border-color 110ms ease,
+    box-shadow 110ms ease,
+    transform 75ms ease-out;
+}
+
+.cb.is-sm .cb-box,
+.cb-ctrl.is-sm .cb-box {
+  border-radius: 4px;
+}
+
+.cb:hover:not(.is-disabled) .cb-input:not(:checked):not(:indeterminate) ~ .cb-box,
+.cb-ctrl:hover:not(.is-disabled) .cb-input:not(:checked):not(:indeterminate) ~ .cb-box,
+label:hover:not(.is-disabled) > .cb-ctrl:not(.is-disabled) .cb-input:not(:checked):not(:indeterminate) ~ .cb-box {
+  border-color: color-mix(in srgb, var(--ink) 48%, transparent);
+  background: var(--elevated);
+}
+
+.cb:active:not(.is-disabled) .cb-box,
+.cb-ctrl:active:not(.is-disabled) .cb-box,
+label:active:not(.is-disabled) > .cb-ctrl:not(.is-disabled) .cb-box {
+  transform: scale(0.91);
+}
+
+.cb-input:disabled:not(:checked):not(:indeterminate) ~ .cb-box {
+  background: var(--subtle);
+  box-shadow: none;
+}
+
+.cb-input:checked ~ .cb-box,
+.cb-input:indeterminate ~ .cb-box {
+  background: var(--blue-solid);
+  border-color: var(--blue-solid);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--blue-solid) 28%, transparent);
+}
+
+.cb:hover:not(.is-disabled) .cb-input:checked ~ .cb-box,
+.cb:hover:not(.is-disabled) .cb-input:indeterminate ~ .cb-box,
+.cb-ctrl:hover:not(.is-disabled) .cb-input:checked ~ .cb-box,
+.cb-ctrl:hover:not(.is-disabled) .cb-input:indeterminate ~ .cb-box,
+label:hover:not(.is-disabled) > .cb-ctrl:not(.is-disabled) .cb-input:checked ~ .cb-box,
+label:hover:not(.is-disabled) > .cb-ctrl:not(.is-disabled) .cb-input:indeterminate ~ .cb-box {
+  background: var(--blue-solid-hover);
+  border-color: var(--blue-solid-hover);
+}
+
+.cb.is-danger .cb-input:checked ~ .cb-box,
+.cb.is-danger .cb-input:indeterminate ~ .cb-box,
+.cb-ctrl.is-danger .cb-input:checked ~ .cb-box,
+.cb-ctrl.is-danger .cb-input:indeterminate ~ .cb-box {
+  background: var(--danger-solid);
+  border-color: var(--danger-solid);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--danger-solid) 28%, transparent);
+}
+
+.cb.is-danger:hover:not(.is-disabled) .cb-input:checked ~ .cb-box,
+.cb.is-danger:hover:not(.is-disabled) .cb-input:indeterminate ~ .cb-box,
+.cb-ctrl.is-danger:hover:not(.is-disabled) .cb-input:checked ~ .cb-box,
+.cb-ctrl.is-danger:hover:not(.is-disabled) .cb-input:indeterminate ~ .cb-box {
+  background: var(--danger-solid-hover);
+  border-color: var(--danger-solid-hover);
+}
+
+.cb-input:focus-visible ~ .cb-box {
+  box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--blue);
+}
+
+.cb.is-danger .cb-input:focus-visible ~ .cb-box,
+.cb-ctrl.is-danger .cb-input:focus-visible ~ .cb-box {
+  box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--danger);
+}
+
+.cb-glyph {
+  width: 11px;
+  height: 11px;
+  display: block;
+  overflow: visible;
+}
+
+.cb.is-sm .cb-glyph,
+.cb-ctrl.is-sm .cb-glyph {
+  width: 9.5px;
+  height: 9.5px;
+}
+
+.cb-check-path,
+.cb-dash-path {
+  fill: none;
+  stroke: var(--blue-on-solid);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+}
+
+.cb-check-path {
+  stroke-dasharray: 18;
+  stroke-dashoffset: 18;
+  transition: stroke-dashoffset 120ms cubic-bezier(0.2, 0.9, 0.3, 1), opacity 60ms ease;
+}
+
+.cb-input:checked ~ .cb-box .cb-check-path {
+  opacity: 1;
+  stroke-dashoffset: 0;
+}
+
+.cb-input:indeterminate ~ .cb-box .cb-check-path {
+  opacity: 0;
+}
+
+.cb-input:indeterminate ~ .cb-box .cb-dash-path {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cb-box,
+  .cb-check-path,
+  .cb-dash-path {
+    transition: none;
+  }
+}

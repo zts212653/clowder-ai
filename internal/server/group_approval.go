@@ -11,6 +11,7 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -27,22 +28,6 @@ type groupWakePayload struct {
 	WakeAgentIDs   []string `json:"wakeAgentIds"`
 	SenderName     string   `json:"senderName,omitempty"`
 	SenderDeviceID string   `json:"senderDeviceId,omitempty"`
-}
-
-func parseGroupEventTitleFields(rawTitle string) (owner, dev string) {
-	for _, part := range strings.Split(rawTitle, "|") {
-		k, v, ok := strings.Cut(part, "=")
-		if !ok {
-			continue
-		}
-		switch strings.TrimSpace(k) {
-		case "owner":
-			owner = strings.TrimSpace(v)
-		case "dev":
-			dev = strings.TrimSpace(v)
-		}
-	}
-	return owner, dev
 }
 
 func truncateApprovalPreviewRunes(raw string, maxRunes int) string {
@@ -109,7 +94,7 @@ func (s *Server) filterCurrentGroupWakeTargets(ctx context.Context, g store.CatG
 type groupWakeHandler struct{ s *Server }
 
 func (groupWakeHandler) ActionType() string  { return groupWakeAction }
-func (groupWakeHandler) ActionLabel() string { return "允许群内 @ 唤醒本机猫" }
+func (groupWakeHandler) ActionLabel() string { return "跨机对话 @ 唤醒本机猫" }
 func (groupWakeHandler) DefaultWakePolicy() store.ApprovalWakePolicy {
 	return store.ApprovalWakeNever
 }
@@ -143,7 +128,7 @@ func (h groupWakeHandler) Validate(ctx context.Context, tp store.Topic, raw json
 		strings.TrimSpace(srcMsg.EventMeta.SourceID) != "group:"+g.ID {
 		return result, errors.New("触发消息不是该猫猫群的外部来信")
 	}
-	authorOwner, authorDev := parseGroupEventTitleFields(srcMsg.EventMeta.Title)
+	_, authorOwner, _, authorDev := parseGroupTitleMeta(srcMsg.EventMeta.Title)
 	myID := h.s.groupMyDeviceID()
 	if authorDev == "" || (myID != "" && authorDev == myID) {
 		return result, errors.New("触发消息缺少合法的外部发送者身份")
@@ -157,7 +142,8 @@ func (h groupWakeHandler) Validate(ctx context.Context, tp store.Topic, raw json
 	} else {
 		members, _ = h.s.store.ListCatGroupMembers(ctx, g.ID)
 	}
-	mentions := friends.ParseGroupMentions(srcMsg.Content, members)
+	_, isDirect := store.ResolveDirectChatPeer(g, members, myID)
+	mentions := friends.ParseGroupMentionsForRoom(srcMsg.Content, members, isDirect)
 	actualMentioned := resolveLocalGroupWakeTargets(friends.IncomingMessageEvent{
 		Group:   g,
 		Members: members,
@@ -190,22 +176,45 @@ func (h groupWakeHandler) Validate(ctx context.Context, tp store.Topic, raw json
 	p.WakeAgentIDs = validIDs
 
 	// Derive authoritative sender display name from persisted message metadata, never from untrusted payload fields.
+	displayLabel, isDirect := h.s.resolveGroupDisplayContext(ctx, g, members)
 	sender := authorOwner
 	if sender == "" {
 		sender = strings.TrimSpace(srcMsg.SenderName)
 	}
 	if sender == "" {
-		sender = "群友"
+		if isDirect {
+			sender = "好友"
+		} else {
+			sender = "群友"
+		}
 	}
 	p.SenderName = sender
 	p.SenderDeviceID = authorDev
 	catList := strings.Join(targetNames, "、")
 
-	result.Title = fmt.Sprintf("允许「%s」在群内 @ 唤醒 %s", sender, catList)
-	result.Summary = "当前群设为「每次先提示再运行」，批准后将唤醒所选本机猫并将回复发回该群。"
+	effectivePolicy := store.EffectiveGroupWakePolicy(g, isDirect)
+	if isDirect {
+		result.Title = fmt.Sprintf("允许「%s」在对话中 @ 唤醒 %s", sender, catList)
+		if effectivePolicy == store.GroupWakeFriends {
+			result.Summary = "发信人不在你的猫咖好友列表中（当前对话设为「允许好友直唤」），批准后将唤醒所选本机猫并将回复发回该对话。"
+		} else {
+			result.Summary = "当前好友对话设为「每次先提示再运行」，批准后将唤醒所选本机猫并将回复发回该对话。"
+		}
+	} else {
+		result.Title = fmt.Sprintf("允许「%s」在群内 @ 唤醒 %s", sender, catList)
+		if effectivePolicy == store.GroupWakeFriends {
+			result.Summary = "发信人不在你的猫咖好友列表中（当前群设为「仅好友直唤」），批准后将唤醒所选本机猫并将回复发回该群。"
+		} else {
+			result.Summary = "当前群设为「每次先提示再运行」，批准后将唤醒所选本机猫并将回复发回该群。"
+		}
+	}
 	result.OverrideMetadata = true
+	targetRowLabel := "目标群聊"
+	if isDirect {
+		targetRowLabel = "好友对话"
+	}
 	preview := []store.ApprovalPreviewRow{
-		{Label: "目标群聊", Value: g.Name},
+		{Label: targetRowLabel, Value: displayLabel},
 		{Label: "发起成员", Value: sender},
 		{Label: "唤醒本机猫", Value: catList},
 	}
@@ -305,7 +314,7 @@ type groupSendPayload struct {
 type groupSendHandler struct{ s *Server }
 
 func (groupSendHandler) ActionType() string  { return groupSendAction }
-func (groupSendHandler) ActionLabel() string { return "发送猫猫群消息" }
+func (groupSendHandler) ActionLabel() string { return "发送跨机对话消息" }
 func (groupSendHandler) DefaultWakePolicy() store.ApprovalWakePolicy {
 	return store.ApprovalWakeOnReject
 }
@@ -360,17 +369,30 @@ func (h groupSendHandler) Validate(ctx context.Context, _ store.Topic, raw json.
 		}
 	}
 
+	var members []store.CatGroupMember
+	if mgr := h.s.remoteState.groups; mgr != nil {
+		members = mgr.ResolvedMembers(ctx, g)
+	} else {
+		members, _ = h.s.store.ListCatGroupMembers(ctx, g.ID)
+	}
+	displayLabel, isDirect := h.s.resolveGroupDisplayContext(ctx, g, members)
+	targetKindLabel := "猫猫群"
+	targetRowLabel := "目标群聊"
+	if isDirect {
+		targetKindLabel = "好友对话"
+		targetRowLabel = "好友对话"
+	}
 	switch {
 	case len(fileLabels) > 0 && p.Text == "":
-		result.Title = fmt.Sprintf("发送 %d 个附件到猫猫群「%s」", len(fileLabels), g.Name)
+		result.Title = fmt.Sprintf("发送 %d 个附件到%s「%s」", len(fileLabels), targetKindLabel, displayLabel)
 	case len(fileLabels) > 0:
-		result.Title = fmt.Sprintf("发送消息及 %d 个附件到猫猫群「%s」", len(fileLabels), g.Name)
+		result.Title = fmt.Sprintf("发送消息及 %d 个附件到%s「%s」", len(fileLabels), targetKindLabel, displayLabel)
 	default:
-		result.Title = fmt.Sprintf("发送消息到猫猫群「%s」", g.Name)
+		result.Title = fmt.Sprintf("发送消息到%s「%s」", targetKindLabel, displayLabel)
 	}
 	result.OverrideMetadata = true
 	preview := []store.ApprovalPreviewRow{
-		{Label: "目标群聊", Value: g.Name},
+		{Label: targetRowLabel, Value: displayLabel},
 	}
 	if p.Text != "" {
 		preview = append(preview, store.ApprovalPreviewRow{Label: "待发正文", Value: p.Text, Mono: true})
@@ -422,11 +444,19 @@ func (h groupSendHandler) Execute(ctx context.Context, a store.Approval) (any, s
 			})
 		}
 	}
-	seq, _, serr := h.s.sendStagedFilesToGroupWithOpts(ctx, g, p.Text, staged, a.AgentID, true)
+	isDirect := h.s.remoteState.groups != nil && h.s.remoteState.groups.IsDirectChat(ctx, g)
+	seq, _, serr := h.s.sendStagedFilesToGroupWithOpts(ctx, g, p.Text, staged, a.AgentID, groupSendOpts{approved: true})
 	if serr != nil {
+		if errors.Is(serr, relay.ErrRoomMembersChanged) {
+			return nil, "", errors.New("该对话已拉入新成员，不再是 1 对 1 好友私聊，已取消发送以防泄露")
+		}
 		return nil, "", serr
 	}
-	return map[string]any{"ok": true, "seq": seq, "groupId": g.ID, "files": len(staged)}, "群消息已发送", nil
+	summary := "群消息已发送"
+	if isDirect {
+		summary = "好友对话消息已发送"
+	}
+	return map[string]any{"ok": true, "seq": seq, "groupId": g.ID, "files": len(staged), "isDirect": isDirect}, summary, nil
 }
 
 func (s *Server) proposeGroupWakeApproval(ctx context.Context, topicID, msgID, groupID, senderName, senderDeviceID string, wakeIDs []string) {
@@ -534,9 +564,107 @@ func (s *Server) requestGroupSendApprovalWithCleanup(
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	isDirect := s.remoteState.groups != nil && s.remoteState.groups.IsDirectChat(ctx, g)
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":     "pending_approval",
 		"approvalId": a.ID,
 		"delivered":  false,
+		"isDirect":   isDirect,
 	})
+}
+
+// resolveGroupDisplayContext determines whether g is a 1:1 direct friend conversation and
+// returns its human-friendly local display label (peer friend remark / display name for 1:1,
+// room name for multi-person cat groups).
+func (s *Server) resolveGroupDisplayContext(ctx context.Context, g store.CatGroup, members []store.CatGroupMember) (string, bool) {
+	myID := strings.TrimSpace(s.groupMyDeviceID())
+	peerID, isDirect := store.ResolveDirectChatPeer(g, members, myID)
+	if !isDirect {
+		return g.Name, false
+	}
+	fm := s.friendsManager()
+	if peerID != "" {
+		if fm != nil {
+			if f, ok := fm.GetFriend(peerID); ok && strings.TrimSpace(f.Name) != "" {
+				return strings.TrimSpace(f.Name), true
+			}
+		}
+		for _, m := range members {
+			if strings.TrimSpace(m.DeviceID) != peerID {
+				continue
+			}
+			pub := strings.TrimSpace(m.DisplayName)
+			if pub != "" && pub != "我的猫咖" && pub != "My Clowder" {
+				return pub, true
+			}
+		}
+		if len(peerID) >= 8 {
+			return peerID[:8], true
+		}
+		return peerID, true
+	}
+	return g.Name, true
+}
+
+func friendToInviteTarget(f friends.Friend) friends.InviteTarget {
+	cats := make([]store.CatGroupCat, 0, len(f.Cats))
+	for _, c := range f.Cats {
+		cats = append(cats, store.CatGroupCat{
+			ID:      c.ID,
+			Name:    c.Name,
+			Color:   c.Color,
+			Avatar:  c.Avatar,
+			Adapter: c.Adapter,
+		})
+	}
+	// Never propagate local-only friend alias (f.Name) into remote group invites or system notices;
+	// the invited peer publishes its own public DisplayName via profile sync upon joining.
+	return friends.InviteTarget{
+		DeviceID: f.DeviceID,
+		SignPub:  f.SignPub,
+		Avatar:   f.Avatar,
+		Cats:     cats,
+	}
+}
+
+func (s *Server) resolveFriendInviteTargets(ctx context.Context, queries []string) []friends.InviteTarget {
+	fm := s.friendsManager()
+	if fm == nil || len(queries) == 0 {
+		return nil
+	}
+	allFriends := fm.FriendsWithPubKeys()
+	out := make([]friends.InviteTarget, 0, len(queries))
+	seen := make(map[string]struct{})
+	for _, q := range queries {
+		q = strings.TrimSpace(q)
+		if q == "" {
+			continue
+		}
+		var matched *friends.Friend
+		// Always resolve exact DeviceID first so a friend whose local alias matches another
+		// friend's DeviceID can never hijack the invite target.
+		for i := range allFriends {
+			if allFriends[i].DeviceID == q {
+				matched = &allFriends[i]
+				break
+			}
+		}
+		if matched == nil {
+			for i := range allFriends {
+				if strings.EqualFold(allFriends[i].Name, q) {
+					matched = &allFriends[i]
+					break
+				}
+			}
+		}
+		if matched == nil {
+			continue
+		}
+		if _, dup := seen[matched.DeviceID]; dup {
+			continue
+		}
+		seen[matched.DeviceID] = struct{}{}
+		out = append(out, friendToInviteTarget(*matched))
+	}
+	return out
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,13 +49,24 @@ func (s *Server) requireSocialManager(w http.ResponseWriter) (*friends.SocialMan
 	return s.remoteState.social, true
 }
 
+func socialQueryEnabled(value string) bool {
+	value = strings.TrimSpace(value)
+	return value == "1" || strings.EqualFold(value, "true")
+}
+
+func socialSelfToExclude(r *http.Request, mgr *friends.SocialManager) string {
+	if socialQueryEnabled(r.URL.Query().Get("excludeSelf")) {
+		return mgr.State(r.Context(), false).DeviceID
+	}
+	return ""
+}
+
 func (s *Server) handleGetSocialState(w http.ResponseWriter, r *http.Request) {
 	mgr, ok := s.requireSocialManager(w)
 	if !ok {
 		return
 	}
-	fetchRemote := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("remote")), "1") ||
-		strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("remote")), "true")
+	fetchRemote := socialQueryEnabled(r.URL.Query().Get("remote"))
 	writeJSON(w, http.StatusOK, mgr.State(r.Context(), fetchRemote))
 }
 
@@ -86,6 +98,7 @@ func (s *Server) handlePublishSocialProfile(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.fillSocialProfileAvatar(r.Context(), &in)
 	prof, localWarn, err := mgr.PublishProfile(r.Context(), in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -102,6 +115,41 @@ func (s *Server) handlePublishSocialProfile(w http.ResponseWriter, r *http.Reque
 		"state":            st,
 		"localSyncWarning": localWarn,
 	})
+}
+
+// fillSocialProfileAvatar attaches the user's unified local human avatar when the
+// caller omitted it (e.g. approving a cat-drafted profile or saving text-only edits).
+func (s *Server) fillSocialProfileAvatar(ctx context.Context, in *relay.CommunityProfileInput) {
+	if in == nil || strings.TrimSpace(in.Avatar) != "" {
+		return
+	}
+	in.Avatar = s.resolveUserProfile(ctx).Avatar
+}
+
+// syncPublishedSocialAvatarAsync keeps an already-published public plaza card in sync
+// when the human explicitly updates their avatar in Settings or My Card.
+// It never auto-publishes an unpublished card.
+func (s *Server) syncPublishedSocialAvatarAsync(avatar string) {
+	mgr := s.remoteState.social
+	if mgr == nil {
+		return
+	}
+	cfg := mgr.Config()
+	if !cfg.Published || strings.TrimSpace(cfg.Draft.DisplayName) == "" {
+		return
+	}
+	next := cfg.Draft
+	next.Avatar = store.SanitizeUserAvatarLenient(avatar)
+	if next.Avatar == cfg.Draft.Avatar {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, _, err := mgr.PublishProfile(ctx, next); err == nil && s.engine != nil {
+			s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{Type: "social_updated", Data: map[string]any{"published": true}})
+		}
+	}()
 }
 
 func (s *Server) handleUnpublishSocialProfile(w http.ResponseWriter, r *http.Request) {
@@ -140,8 +188,8 @@ func (s *Server) resolveSocialApprovalTopic(ctx context.Context, requestedTopicI
 			return tid, nil
 		}
 	}
-	if s.companion != nil {
-		if snap, err := s.companion.EnsureReady(ctx); err == nil && snap.Config.TopicID != "" {
+	if mgr := s.loadedCompanionMgr(); mgr != nil {
+		if snap, err := mgr.EnsureReady(ctx); err == nil && snap.Config.TopicID != "" {
 			return snap.Config.TopicID, nil
 		}
 	}
@@ -190,8 +238,10 @@ func (s *Server) handleProposeSocialProfile(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	fromAgent := strings.TrimSpace(req.FromAgentID)
-	if fromAgent == "" && s.companion != nil {
-		fromAgent = s.companion.MainAgentID(r.Context())
+	if fromAgent == "" {
+		if mgr := s.loadedCompanionMgr(); mgr != nil {
+			fromAgent = mgr.MainAgentID(r.Context())
+		}
 	}
 	apr, err := s.engine.CreateApproval(r.Context(), engine.CreateApprovalInput{
 		TopicID:     topicID,
@@ -236,6 +286,11 @@ func (s *Server) handleListSocialFeed(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	if self := socialSelfToExclude(r, mgr); self != "" {
+		posts = slices.DeleteFunc(posts, func(item relay.CommunityPost) bool {
+			return item.DeviceID == self
+		})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"posts": posts})
 }
 
@@ -249,6 +304,11 @@ func (s *Server) handleListSocialMembers(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
+	}
+	if self := socialSelfToExclude(r, mgr); self != "" {
+		members = slices.DeleteFunc(members, func(item relay.CommunityProfile) bool {
+			return item.DeviceID == self
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"members": members})
 }

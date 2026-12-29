@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -21,15 +23,36 @@ import (
 
 func TestFriendFileStreamBoundaries(t *testing.T) {
 	t.Parallel()
-	for _, size := range []int{0, 1, fileChunkPlainBytes - 1, fileChunkPlainBytes, fileChunkPlainBytes + 1, 2 * fileChunkPlainBytes} {
+	sizes := []int{
+		0, 1,
+		cgf2BlockDataCap - 1, cgf2BlockDataCap, cgf2BlockDataCap + 1,
+		fileChunkPlainBytes - 1, fileChunkPlainBytes, fileChunkPlainBytes + 1,
+		2 * fileChunkPlainBytes,
+	}
+	for _, size := range sizes {
 		src := bytes.Repeat([]byte("a"), size)
-		var enc, out bytes.Buffer
-		res, err := EncryptFileStream(bytes.NewReader(src), &enc)
+		var encV2, outV2 bytes.Buffer
+		resV2, err := EncryptFileStream(bytes.NewReader(src), &encV2)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = DecryptFileStream(&enc, &out, res.FileKeyB64, res.NonceB64, res.PlainSHA256); err != nil || !bytes.Equal(src, out.Bytes()) {
-			t.Errorf("size=%d: %v, output=%d", size, err, out.Len())
+		if want := CGF2CipherSize(int64(size)); resV2.CipherSize != want {
+			t.Errorf("size=%d: CGF2CipherSize=%d, actual=%d", size, want, resV2.CipherSize)
+		}
+		if _, err = DecryptFileStream(&encV2, &outV2, resV2.FileKeyB64, resV2.NonceB64, resV2.PlainSHA256); err != nil || !bytes.Equal(src, outV2.Bytes()) {
+			t.Errorf("v2 size=%d: %v, output=%d", size, err, outV2.Len())
+		}
+
+		var encV1, outV1 bytes.Buffer
+		resV1, err := EncryptFileStreamV1(bytes.NewReader(src), &encV1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := CGF1CipherSize(int64(size)); resV1.CipherSize != want {
+			t.Errorf("size=%d: CGF1CipherSize=%d, actual=%d", size, want, resV1.CipherSize)
+		}
+		if _, err = DecryptFileStream(&encV1, &outV1, resV1.FileKeyB64, resV1.NonceB64, resV1.PlainSHA256); err != nil || !bytes.Equal(src, outV1.Bytes()) {
+			t.Errorf("v1 size=%d: %v, output=%d", size, err, outV1.Len())
 		}
 	}
 }
@@ -95,13 +118,14 @@ func TestFriendSendFilesLAN20MiBAndFullBatch(t *testing.T) {
 		return IncomingResult{LocalTopicID: "topic-b", LocalAgentID: msg.TargetCatID, TargetCat: msg.TargetCatName}, nil
 	})
 
-	// 1) Exact 20 MiB + exact 64 KiB boundary files in one LAN streaming bundle.
+	// 1) Over-20 MiB (25 MiB) + exact 64 KiB boundary files streamed directly over LAN with no 20 MiB cap.
+	const overRelaySize = relay.DefaultMaxRoomFileBytes + 5<<20 // 25 MiB
 	srcDir := t.TempDir()
-	bigPath := filepath.Join(srcDir, "max20m.bin")
+	bigPath := filepath.Join(srcDir, "over25m.bin")
 	if err := os.WriteFile(bigPath, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(bigPath, relay.DefaultMaxRoomFileBytes); err != nil {
+	if err := os.Truncate(bigPath, overRelaySize); err != nil {
 		t.Fatal(err)
 	}
 	exactChunk := bytes.Repeat([]byte{0x5a}, fileChunkPlainBytes)
@@ -112,19 +136,35 @@ func TestFriendSendFilesLAN20MiBAndFullBatch(t *testing.T) {
 
 	resBig, err := fmA.SendMessage(ctx, SendRequest{
 		FriendDeviceID: rmB.Identity().DeviceID(),
-		ThreadID:       "ft_max20m",
+		ThreadID:       "ft_over25m",
 		FilePaths:      []string{bigPath, chunkPath},
 	})
 	if err != nil || !resBig.Delivered || resBig.Via != ViaLAN || len(resBig.Files) != 2 || len(lastSaved) != 2 {
-		t.Fatalf("20MiB+64KiB LAN bundle failed: res=%+v saved=%d err=%v", resBig, len(lastSaved), err)
+		t.Fatalf("25MiB+64KiB LAN bundle failed: res=%+v saved=%d err=%v", resBig, len(lastSaved), err)
 	}
 	info, err := os.Stat(lastSaved[0])
-	if err != nil || info.Size() != relay.DefaultMaxRoomFileBytes {
-		t.Fatalf("20MiB size mismatch: err=%v size=%d", err, info.Size())
+	if err != nil || info.Size() != overRelaySize {
+		t.Fatalf("25MiB size mismatch: err=%v size=%d", err, info.Size())
 	}
 	gotChunk, err := os.ReadFile(lastSaved[1])
 	if err != nil || !bytes.Equal(gotChunk, exactChunk) {
 		t.Fatalf("64KiB content mismatch: err=%v len=%d", err, len(gotChunk))
+	}
+
+	// 1b) >20 MiB file must NOT silently upload to relay when LAN is disabled/unreachable.
+	noLAN := []string{}
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &noLAN, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmA.SendMessage(ctx, SendRequest{
+		FriendDeviceID: rmB.Identity().DeviceID(),
+		ThreadID:       "ft_over25m_relay_reject",
+		FilePaths:      []string{bigPath},
+	}); !errors.Is(err, ErrDirectLANRequired) {
+		t.Fatalf("expected ErrDirectLANRequired when LAN unreachable for >20MiB file, got %v", err)
+	}
+	if _, err := fmA.UpdateFriendFields(ctx, rmB.Identity().DeviceID(), nil, &manualLAN, nil, nil, nil); err != nil {
+		t.Fatal(err)
 	}
 
 	// 2) Full 8-file batch streamed in a single LAN bundle request with zero staging caps.
@@ -204,5 +244,82 @@ func TestFriendLANAddressSources(t *testing.T) {
 	got := candidateLANAddrs(f)
 	if len(got) != 3 || got[0] != "127.0.0.1:2345" || got[1] != "192.168.1.10:1234" || got[2] != "100.65.1.2:443" {
 		t.Fatalf("unexpected LAN targets: %v", got)
+	}
+}
+
+func TestIdleDeadlineConnRefreshesReadDuringLongWrite(t *testing.T) {
+	t.Parallel()
+	const (
+		chunks    = 36
+		chunkSize = 1024
+		idle      = 400 * time.Millisecond
+		pace      = 25 * time.Millisecond
+	)
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	serverDone := make(chan error, 1)
+	go func() {
+		conn, aerr := ln.Accept()
+		if aerr != nil {
+			serverDone <- aerr
+			return
+		}
+		defer conn.Close()
+		buf := make([]byte, chunkSize)
+		var total int
+		for total < chunks*chunkSize {
+			n, rerr := conn.Read(buf)
+			total += n
+			if rerr != nil {
+				serverDone <- rerr
+				return
+			}
+		}
+		_, werr := conn.Write([]byte("OK"))
+		serverDone <- werr
+	}()
+
+	raw, err := net.Dial("tcp4", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ic := &idleDeadlineConn{Conn: raw, idle: idle}
+	defer ic.Close()
+
+	// Block a concurrent Read (like net/http Transport.readLoop) while streaming writes
+	// for ~900ms (> 2x idle). Active writes must keep extending the shared deadline.
+	readRes := make(chan error, 1)
+	go func() {
+		var ack [2]byte
+		_, rerr := io.ReadFull(ic, ack[:])
+		if rerr != nil {
+			readRes <- rerr
+			return
+		}
+		if string(ack[:]) != "OK" {
+			readRes <- fmt.Errorf("bad ack %q", string(ack[:]))
+			return
+		}
+		readRes <- nil
+	}()
+
+	chunk := bytes.Repeat([]byte("A"), chunkSize)
+	for i := 0; i < chunks; i++ {
+		if _, werr := ic.Write(chunk); werr != nil {
+			t.Fatalf("write %d failed: %v", i, werr)
+		}
+		if i+1 < chunks {
+			time.Sleep(pace)
+		}
+	}
+	if err := <-serverDone; err != nil {
+		t.Fatalf("server failed: %v", err)
+	}
+	if err := <-readRes; err != nil {
+		t.Fatalf("concurrent Read timed out despite active Writes: %v", err)
 	}
 }

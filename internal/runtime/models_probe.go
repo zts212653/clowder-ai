@@ -107,7 +107,7 @@ func probeEnvForContext(ctx context.Context) []string {
 	env := append(procutil.WithNonInteractiveProbeEnv(nil), "NO_COLOR=1", "TERM=dumb")
 	ov := probeEnvOverrides(ctx)
 	if len(ov.ExtraEnv) > 0 || len(ov.StripEnv) > 0 {
-		env = procutil.WithNonInteractiveProbeEnv(applyExtraEnv(env, ov.ExtraEnv, ov.StripEnv...))
+		env = procutil.WithNonInteractiveProbeEnv(ApplyExtraEnv(env, ov.ExtraEnv, ov.StripEnv...))
 	}
 	return env
 }
@@ -151,41 +151,16 @@ func ProbeACPModels(ctx context.Context, binPath string, args []string, initTime
 	if json.Unmarshal(raw, &meta) != nil || meta.Models == nil || len(meta.Models.AvailableModels) == 0 {
 		return ProbedModelsResult{}, false
 	}
-	cur := strings.TrimSpace(meta.Models.CurrentModelID)
 	var res ProbedModelsResult
-	seen := map[string]bool{}
-	for _, m := range meta.Models.AvailableModels {
-		id := strings.TrimSpace(m.ModelID)
-		if id == "" {
-			id = strings.TrimSpace(m.ID)
-		}
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		label := strings.TrimSpace(m.Name)
-		if label == "" {
-			label = id
-		}
-		isDef := cur != "" && id == cur
-		res.Options = append(res.Options, ModelOption{
-			ID:          id,
-			Label:       label,
-			Description: strings.TrimSpace(m.Description),
-			IsDefault:   isDef,
-		})
-		if isDef {
-			res.DefaultModel = id
-			res.DefaultModelLabel = label
-		}
-	}
+	appendACPFlatModelOptions(&res, meta.Models, nil, "")
 	return res, len(res.Options) > 0
 }
 
 // startProbeCmd launches a short-lived CLI probe in its own process group so
 // cancelling/cleaning up never leaks orphaned child processes.
 func startProbeCmd(ctx context.Context, binPath string, args ...string) (*exec.Cmd, func()) {
-	cmd := exec.CommandContext(ctx, binPath, args...)
+	execBin, execArgs := ResolveProbeCommand(binPath, args...)
+	cmd := exec.CommandContext(ctx, execBin, execArgs...)
 	cmd.Env = WithAgyAutoUpdateDisabledIfAgy(binPath, probeEnvForContext(ctx))
 	configureProcessGroup(cmd)
 	cleanup := func() {
@@ -428,9 +403,136 @@ func modelIDsFromOptions(opts []ModelOption) []string {
 	return out
 }
 
+// ResolvedHarnessModel holds the authoritative resolution of an agent's effective
+// model ID, canonical (de-aliased) model ID, and matched ModelOption.
+type ResolvedHarnessModel struct {
+	ModelID     string
+	CanonicalID string
+	Option      *ModelOption
+}
+
+// FallbackDefaultModel returns the adapter's primary fallback model ID from FindSpec.
+func FallbackDefaultModel(adapter string) string {
+	if spec, ok := FindSpec(adapter); ok && len(spec.FallbackModels) > 0 {
+		return strings.TrimSpace(spec.FallbackModels[0])
+	}
+	return ""
+}
+
+// ResolveEffectiveModel resolves explicitModel (or this harness's live default /
+// spec fallback when empty) together with its canonical ResolvedModel and ModelOption.
+func (h DetectedHarness) ResolveEffectiveModel(explicitModel string) ResolvedHarnessModel {
+	if modelID := strings.TrimSpace(explicitModel); modelID != "" {
+		return ResolvedHarnessModel{
+			ModelID:     modelID,
+			CanonicalID: ResolveCanonicalModel(h.ModelOptions, modelID),
+			Option:      ResolveModelOption(h.ModelOptions, modelID),
+		}
+	}
+	modelID := strings.TrimSpace(h.DefaultModel)
+	opt := ResolveModelOption(h.ModelOptions, modelID)
+	if opt == nil {
+		for i := range h.ModelOptions {
+			if h.ModelOptions[i].IsDefault {
+				opt = &h.ModelOptions[i]
+				if modelID == "" {
+					modelID = strings.TrimSpace(opt.ID)
+				}
+				break
+			}
+		}
+	}
+	if modelID == "" {
+		modelID = FallbackDefaultModel(h.ID)
+		opt = ResolveModelOption(h.ModelOptions, modelID)
+	}
+	canonical := modelID
+	if opt != nil && strings.TrimSpace(opt.ResolvedModel) != "" {
+		canonical = strings.TrimSpace(opt.ResolvedModel)
+	}
+	return ResolvedHarnessModel{ModelID: modelID, CanonicalID: canonical, Option: opt}
+}
+
+// ResolveEffectiveModel looks up adapter (case-insensitively) in cached harnesses
+// and resolves explicitModel (or the adapter's effective default) to its canonical model & option.
+func ResolveEffectiveModel(cached []DetectedHarness, adapter, explicitModel string) (DetectedHarness, ResolvedHarnessModel, bool) {
+	adp := strings.TrimSpace(adapter)
+	for _, h := range cached {
+		if adp != "" && strings.EqualFold(strings.TrimSpace(h.ID), adp) {
+			return h, h.ResolveEffectiveModel(explicitModel), true
+		}
+	}
+	modelID := strings.TrimSpace(explicitModel)
+	if modelID == "" {
+		modelID = FallbackDefaultModel(adp)
+	}
+	return DetectedHarness{}, ResolvedHarnessModel{ModelID: modelID, CanonicalID: modelID}, false
+}
+
+// matchUniqueModelOptionBySlug finds the unique option whose normalized ID slug
+// (or ResolvedModel slug when includeResolved is true) matches raw's slug with
+// compatible provider prefixes. Multi-provider collisions return nil.
+func matchUniqueModelOptionBySlug(options []ModelOption, raw string, includeResolved bool) *ModelOption {
+	queryPrefix, slug := splitModelProviderAndSlug(raw)
+	if slug == "" {
+		return nil
+	}
+	findUnique := func(field func(ModelOption) string) *ModelOption {
+		var match *ModelOption
+		for i := range options {
+			candPrefix, candSlug := splitModelProviderAndSlug(field(options[i]))
+			if candSlug != slug || (queryPrefix != "" && candPrefix != "" && queryPrefix != candPrefix) {
+				continue
+			}
+			if match != nil {
+				return nil
+			}
+			match = &options[i]
+		}
+		return match
+	}
+	if m := findUnique(func(o ModelOption) string { return o.ID }); m != nil || !includeResolved {
+		return m
+	}
+	return findUnique(func(o ModelOption) string { return o.ResolvedModel })
+}
+
+// ResolveCanonicalModel maps a configured model ID / alias (such as a profile hash or
+// shortcut, including uniquely matching provider-prefixed slugs) to its underlying
+// ResolvedModel when declared by a probed ModelOption.
+func ResolveCanonicalModel(options []ModelOption, modelID string) string {
+	clean := strings.TrimSpace(modelID)
+	if clean == "" || len(options) == 0 {
+		return clean
+	}
+	resolve := func(opt ModelOption) string {
+		if rm := strings.TrimSpace(opt.ResolvedModel); rm != "" {
+			return rm
+		}
+		return clean
+	}
+	for i := range options {
+		if strings.TrimSpace(options[i].ID) == clean {
+			return resolve(options[i])
+		}
+	}
+	lower := strings.ToLower(clean)
+	base := stripModelContextSuffix(lower)
+	for i := range options {
+		optID := strings.ToLower(strings.TrimSpace(options[i].ID))
+		if optID == lower || (base != lower && stripModelContextSuffix(optID) == base) {
+			return resolve(options[i])
+		}
+	}
+	if opt := matchUniqueModelOptionBySlug(options, clean, false); opt != nil {
+		return resolve(*opt)
+	}
+	return clean
+}
+
 // ResolveModelOption finds the best matching ModelOption for modelID, preferring exact
 // and case-insensitive ID matches before falling back to context-suffix-stripped,
-// ResolvedModel, and provider-agnostic slug matches (e.g. "provider/model" vs "model").
+// ResolvedModel, and unambiguous provider-agnostic slug matches (e.g. "provider/model" vs "model").
 func ResolveModelOption(options []ModelOption, modelID string) *ModelOption {
 	clean := strings.TrimSpace(modelID)
 	if clean == "" || len(options) == 0 {
@@ -462,21 +564,7 @@ func ResolveModelOption(options []ModelOption, modelID string) *ModelOption {
 			return &options[i]
 		}
 	}
-	slug := normalizeModelOptionSlug(clean)
-	if slug == "" {
-		return nil
-	}
-	for i := range options {
-		if normalizeModelOptionSlug(options[i].ID) == slug {
-			return &options[i]
-		}
-	}
-	for i := range options {
-		if rm := strings.TrimSpace(options[i].ResolvedModel); rm != "" && normalizeModelOptionSlug(rm) == slug {
-			return &options[i]
-		}
-	}
-	return nil
+	return matchUniqueModelOptionBySlug(options, clean, true)
 }
 
 func stripModelContextSuffix(lower string) string {
@@ -500,16 +588,16 @@ func stripModelContextSuffix(lower string) string {
 	return lower[:open]
 }
 
-func normalizeModelOptionSlug(raw string) string {
+func splitModelProviderAndSlug(raw string) (provider, slug string) {
 	s := strings.TrimSpace(raw)
 	if strings.HasPrefix(s, "[") {
 		var tuple []string
 		if json.Unmarshal([]byte(s), &tuple) == nil && len(tuple) == 2 {
-			s = strings.TrimSpace(tuple[1])
+			return strings.ToLower(strings.TrimSpace(tuple[0])), stripModelContextSuffix(strings.ToLower(strings.TrimSpace(tuple[1])))
 		}
 	}
 	if slash := strings.LastIndexByte(s, '/'); slash >= 0 {
-		s = s[slash+1:]
+		return strings.ToLower(strings.TrimSpace(s[:slash])), stripModelContextSuffix(strings.ToLower(strings.TrimSpace(s[slash+1:])))
 	}
-	return stripModelContextSuffix(strings.ToLower(s))
+	return "", stripModelContextSuffix(strings.ToLower(s))
 }

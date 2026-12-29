@@ -1,17 +1,24 @@
 import {
+  ArrowRight,
   Check,
   ChevronRight,
   Copy,
   Laptop,
+  Link2,
   Lock,
+  Monitor,
   Pencil,
   QrCode,
   Smartphone,
   Trash2,
 } from "lucide-react";
 import type React from "react";
+import { useState } from "react";
 import type { Locale, RelayActivePairing, RelayStatusView } from "../lib/api";
 import { formatLocaleTag, useI18n } from "../lib/i18n";
+import { relayClient, type RelayHostState } from "../lib/relayClient";
+import { pairLocalOwnedDevice, removeLocalOwnedDevice } from "../lib/relayLanTunnel";
+import { toast } from "../lib/toast";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
 
 export type DevicesView = "overview" | "relay";
@@ -295,7 +302,7 @@ export function DevicesPairingCard({
       </div>
       <div className="devices-pair-info">
         <div className="devices-pair-title">
-          <span>{L("手机扫码配对", "Scan with your phone")}</span>
+          <span>{L("扫码或复制链接配对新设备", "Scan QR or copy link to pair")}</span>
           <span className={`devices-pair-timer${remainingSec === 0 ? " is-expired" : ""}`}>
             {remainingSec > 0
               ? `${String(Math.floor(remainingSec / 60)).padStart(2, "0")}:${String(remainingSec % 60).padStart(2, "0")}`
@@ -303,9 +310,9 @@ export function DevicesPairingCard({
           </span>
         </div>
         <p className="devices-pair-desc">
-          {L("配对密钥仅留在链接", "The pairing key stays inside the")} <code>#pair=</code>{" "}
-          {L("锚点内，中继服务器全程不可见。", "URL fragment and is never sent to the relay.")}{" "}
-          {remainingSec > 0 ? L("扫码后自动生效。", "Connects automatically once scanned.") : L("请点刷新重新生成。", "Click Refresh to generate a new code.")}
+          {L("手机扫码即可直连，或复制链接到另一台猫咖的「我的设备」粘贴接入。配对密钥仅留在", "Scan from your phone, or paste the link into My Devices on another computer. The secret stays in the")} <code>#pair=</code>{" "}
+          {L("锚点内，中继全程不可见。", "URL fragment and never reaches the relay.")}{" "}
+          {remainingSec > 0 ? L("5 分钟内有效。", "Valid for 5 minutes.") : L("请点刷新重新生成。", "Click Refresh to generate a new code.")}
         </p>
         <div className="devices-pair-btns">
           <button type="button" className="btn btn-sm" onClick={onCopyUrl} data-pair-url={pairing.url ? "1" : undefined}>
@@ -319,6 +326,190 @@ export function DevicesPairingCard({
         </div>
       </div>
     </div>
+  );
+}
+
+export function DevicesConnectedHostsSection({
+  hosts,
+  localDeviceId,
+  localDeviceName,
+  onSwitchHost,
+}: {
+  hosts: RelayHostState[];
+  localDeviceId?: string;
+  localDeviceName?: string;
+  onSwitchHost: (deviceId: string) => void;
+}) {
+  const { L } = useI18n();
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkInput, setLinkInput] = useState("");
+  const [linking, setLinking] = useState(false);
+  const [linkError, setLinkError] = useState("");
+
+  const handleSubmitLink = async () => {
+    const raw = linkInput.trim();
+    if (!raw || linking) return;
+    setLinking(true);
+    setLinkError("");
+    try {
+      let deviceName = "";
+      try {
+        const node = await pairLocalOwnedDevice({
+          pairingUrl: raw,
+          clientName: localDeviceName?.trim() || undefined,
+        });
+        await relayClient.refreshOwnedNodes();
+        void relayClient.ensureSession(node.deviceId).catch(() => {});
+        deviceName = node.name || node.deviceId;
+      } catch (pairErr) {
+        const msg = pairErr instanceof Error ? pairErr.message : String(pairErr);
+        // Backwards-compatible fallback when pairing against an older Phase 1 host without node_pair.
+        if (!/unsupported packet kind|node_pair/i.test(msg)) {
+          throw pairErr;
+        }
+        const paired = await relayClient.pairFromPayload(raw, {
+          clientName: localDeviceName?.trim() || undefined,
+          clientKind: "desktop",
+          activate: false,
+          localDeviceId: localDeviceId || undefined,
+        });
+        deviceName = paired.deviceName;
+      }
+      setLinkInput("");
+      setLinkOpen(false);
+      toast.success(L(`已双向连接电脑：${deviceName}`, `Bidirectionally linked computer: ${deviceName}`));
+    } catch (err) {
+      setLinkError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLinking(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="devices-sec-head">
+        <span>{L("已连接的其他电脑", "Linked Computers")}</span>
+        <div className="devices-sec-actions">
+          {hosts.length > 0 && (
+            <span className="devices-sec-meta">{L(`${hosts.length} 台`, `${hosts.length}`)}</span>
+          )}
+          <button
+            type="button"
+            className="devices-inline-btn"
+            onClick={() => {
+              setLinkError("");
+              setLinkOpen((v) => !v);
+            }}
+          >
+            <Link2 size={12} />
+            <span>{linkOpen ? L("收起", "Close") : L("连接其他电脑", "Link computer")}</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="inset-group">
+        {linkOpen && (
+          <>
+            <div className="devices-link-form">
+              <div className="devices-link-row">
+                <input
+                  type="text"
+                  className="devices-link-input"
+                  value={linkInput}
+                  disabled={linking}
+                  placeholder={L("粘贴另一台电脑的配对链接（含 #pair=…）", "Paste pairing link from another computer (#pair=…)")}
+                  onChange={(e) => {
+                    setLinkError("");
+                    setLinkInput(e.target.value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && linkInput.trim() && !linking) {
+                      e.preventDefault();
+                      void handleSubmitLink();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn primary btn-sm"
+                  disabled={linking || !linkInput.trim()}
+                  onClick={() => void handleSubmitLink()}
+                >
+                  {linking ? L("配对中…", "Linking…") : L("连接", "Link")}
+                </button>
+              </div>
+              {linkError && <div className="devices-link-error">{linkError}</div>}
+            </div>
+            {hosts.length > 0 && <div className="inset-div" />}
+          </>
+        )}
+
+        {hosts.length === 0 ? (
+          !linkOpen && (
+            <div className="devices-link-empty">
+              <span>{L("将你的 Mac、Windows 或 NAS 上的猫咖配对成自有宿主机，顶栏即可一键切屏与汇总收件箱。", "Link your other Mac, Windows, or NAS hosts to switch workspaces from the titlebar and unify Inbox.")}</span>
+            </div>
+          )
+        ) : (
+          hosts.map((h, idx) => {
+            const offline = h.statusKnown && !h.online;
+            const statusText = h.online
+              ? h.via === "lan"
+                ? h.latencyMs
+                  ? L(`局域网直连 · ${h.latencyMs}ms`, `LAN direct · ${h.latencyMs}ms`)
+                  : L("局域网直连 · E2EE", "LAN direct · E2EE")
+                : L("中继在线 · E2EE", "Relay online · E2EE")
+              : h.statusKnown
+                ? L("离线", "Offline")
+                : L("检测中…", "Checking…");
+            return (
+              <div key={h.deviceId}>
+                {idx > 0 && <div className="inset-div" />}
+                <div className="devices-client-row">
+                  <div className="devices-client-left">
+                    <span className="devices-client-ico"><Monitor size={14} /></span>
+                    <div className="devices-client-text">
+                      <span className="devices-linked-name">
+                        <span>{h.deviceName}</span>
+                        <span className={`devices-linked-dot${h.online ? " is-online" : ""}`} aria-hidden="true" />
+                      </span>
+                      <span className="devices-client-meta">
+                        {h.fingerprint} · {statusText}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="devices-client-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={offline}
+                      title={offline ? L("目标电脑离线", "Target computer is offline") : L("切屏操控此电脑", "Switch workspace to this host")}
+                      onClick={() => onSwitchHost(h.deviceId)}
+                    >
+                      <span>{L("切屏操控", "Switch")}</span>
+                      <ArrowRight size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn devices-revoke-btn"
+                      title={L("移除此电脑", "Remove computer")}
+                      aria-label={L(`移除 ${h.deviceName}`, `Remove ${h.deviceName}`)}
+                      onClick={() => {
+                        void removeLocalOwnedDevice(h.deviceId)
+                          .then(() => relayClient.removeHost(h.deviceId))
+                          .catch((err) => toast.error(String(err)));
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </>
   );
 }
 
@@ -345,20 +536,23 @@ export function DevicesPairedClientsList({
   return (
     <>
       <div className="devices-sec-head">
-        <span>{L("已配对手机", "Paired Phones")}</span>
+        <span>{L("已接入本机的设备", "Connected Clients")}</span>
         <span className="devices-sec-meta">{L(`${clients.length} 台`, `${clients.length}`)}</span>
       </div>
       <div className="inset-group">
         {clients.map((c, idx) => {
           const isEditing = editingClientId === c.clientId;
           const isBusy = renamingClientId === c.clientId || revokingId === c.clientId;
-          const displayName = c.name || L("手机浏览器", "Mobile browser");
+          const isDesktop = c.clientKind === "desktop";
+          const displayName = c.name || (isDesktop ? L("桌面端", "Desktop") : L("手机浏览器", "Mobile browser"));
           return (
             <div key={c.clientId}>
               {idx > 0 && <div className="inset-div" />}
               <div className="devices-client-row">
                 <div className="devices-client-left">
-                  <span className="devices-client-ico"><Smartphone size={14} /></span>
+                  <span className="devices-client-ico">
+                    {isDesktop ? <Laptop size={14} /> : <Smartphone size={14} />}
+                  </span>
                   <div className="devices-client-text">
                     <input
                       ref={(el) => { clientInputRefs.current[c.clientId] = el; }}
@@ -420,9 +614,9 @@ export function DevicesEmptyStage({ pairingBusy, onStartPair }: { pairingBusy: b
   return (
     <div className="empty-stage">
       <span className="empty-stage-ico"><Smartphone size={18} /></span>
-      <div className="empty-stage-title">{L("用手机远程接管本机猫咖", "Control Clowder remotely from your phone")}</div>
+      <div className="empty-stage-title">{L("让手机或其他电脑远程接管本机", "Access this computer from your phone or other computers")}</div>
       <div className="empty-stage-desc">
-        {L("点击下方生成一次性配对二维码，手机扫码即可经官方中继端到端加密直连这台电脑，无需额外配置。", "Generate a one-time pairing QR code below to connect your phone directly over an end-to-end encrypted relay with zero setup.")}
+        {L("生成一次性配对二维码或链接，手机扫码或另一台猫咖粘贴即可经端到端加密直连，彻底无需加好友。", "Generate a one-time QR code or link to connect your phone or another Clowder computer over E2EE.")}
       </div>
       <div className="empty-stage-actions">
         <button type="button" className="btn primary" disabled={pairingBusy} onClick={onStartPair}>

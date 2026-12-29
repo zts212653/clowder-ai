@@ -227,6 +227,15 @@ func formatExternalEventPromptForLocaleWithOpts(m store.Message, loc i18n.Locale
 		}
 		return formatFriendMessagePrompt(m, friendID, friendName, fromCat, via, threadID, m.Channel == store.ChannelDM, src == "human", loc, shareNote)
 	}
+	if m.EventMeta != nil && m.EventMeta.EventType == DeviceEventType {
+		deviceID := strings.TrimPrefix(strings.TrimSpace(m.EventMeta.SourceID), "device:")
+		threadID, via, fromCat, _, _ := parseFriendEventTopicKeyFull(m.EventMeta.TopicKey)
+		deviceName := strings.TrimSpace(m.EventMeta.SourceName)
+		if fromCat != "" && strings.HasSuffix(deviceName, " · "+fromCat) {
+			deviceName = strings.TrimSuffix(deviceName, " · "+fromCat)
+		}
+		return formatDeviceMessagePrompt(m, deviceID, deviceName, fromCat, via, threadID, m.Channel == store.ChannelDM, loc)
+	}
 	if m.EventMeta != nil && m.EventMeta.EventType == GroupEventType {
 		return formatGroupMessagePrompt(m, groupName, loc)
 	}
@@ -248,7 +257,7 @@ func formatExternalEventPromptForLocaleWithOpts(m store.Message, loc i18n.Locale
 }
 
 func formatEndlessGoalPrefixForTurn(topic store.Topic, self store.Agent, isDM bool, loc i18n.Locale) string {
-	if !topic.EndlessMode || isDM {
+	if !topic.EndlessMode {
 		return ""
 	}
 	c := turnCopyForLocale(loc)
@@ -260,6 +269,9 @@ func formatEndlessGoalPrefixForTurn(topic store.Topic, self store.Agent, isDM bo
 		}
 		return fmt.Sprintf(c.goalSetFmt, lockNote, goal)
 	}
+	if isDM {
+		return ""
+	}
 	if strings.TrimSpace(topic.LeadAgentID) != "" && self.ID == topic.LeadAgentID {
 		cliCmd := cliCommandForOS(goruntime.GOOS)
 		return fmt.Sprintf(c.goalDraftFmt, cliCmd)
@@ -268,44 +280,66 @@ func formatEndlessGoalPrefixForTurn(topic store.Topic, self store.Agent, isDM bo
 }
 
 func formatTopicTitleHintForTurn(topic store.Topic, isDM bool, loc i18n.Locale) string {
-	if isDM || topic.TitleSource == store.TitleSourceManual {
+	if isDM || topic.TitleSource == store.TitleSourceManual || !isPlaceholderOrAutoTitle(topic) {
 		return ""
 	}
 	c := turnCopyForLocale(loc)
-	cliCmd := cliCommandForOS(goruntime.GOOS)
 	title := strings.TrimSpace(topic.Title)
-	if isPlaceholderOrAutoTitle(topic) {
-		if title == "" {
-			title = c.newTopicFallback
-		}
-		return fmt.Sprintf(c.titleAutoFmt, title, cliCmd)
-	}
 	if title == "" {
-		return ""
+		title = c.newTopicFallback
 	}
-	return fmt.Sprintf(c.titleNamedFmt, title, cliCmd)
+	return fmt.Sprintf(c.titleAutoFmt, title, cliCommandForOS(goruntime.GOOS))
 }
 
-func formatEndlessContinuationHint(round int, freshSession bool, hasGoal bool, loc i18n.Locale) string {
+func formatParentGoalPrefix(rels []store.TopicRelation, loc i18n.Locale) string {
+	for _, rel := range rels {
+		if rel.Role == store.TopicRelParent && rel.Topic.EndlessMode && strings.TrimSpace(rel.Topic.EndlessGoal) != "" {
+			label := "[父级 RSI 终极目标与权限基线 · 只读遵循] 历史分工以本次派生任务范围为准。Clean-Sheet 仅隔离前序实现草稿，避免结构锁死。动手前先读任务指定资料中的环境常驻事实与生效死路边界，禁止盲目重推已证伪方向。"
+			if i18n.IsEnglish(loc) {
+				label = "[Parent RSI end goal and permissions · read-only] Follow these limits. The current subtask scope supersedes historical assignments. Clean-Sheet isolates only prior implementation drafts to avoid structural lock-in. First read the enduring environment facts and active dead ends in the assigned references. Do not blindly retry disproven approaches."
+			}
+			return label + "\n" + rel.Topic.EndlessGoal + "\n\n"
+		}
+	}
+	return ""
+}
+
+func formatEndlessContinuationHint(round int, freshSession, hasGoal, review bool, loc i18n.Locale) string {
+	var check string
+	if review {
+		persist := zhPersistPriors
+		check = "实际派活前按 `rsi-evolution` 只读运行 --review，对照实时 <environment> 核对临时顶班与旧分工是否过期。无活可派或外部阻塞时回复不调用工具，保留连续空轮自动暂停。"
+		if i18n.IsEnglish(loc) {
+			persist = enPersistPriors
+			check = "Before dispatch, run read-only --review per `rsi-evolution` and check temporary cover and old assignments against live <environment>. If idle or externally blocked, reply without tools to preserve automatic pause after consecutive idle rounds."
+		}
+		if hasGoal {
+			check += persist
+		}
+		if round == 0 {
+			return check
+		}
+		check = "\n" + check
+	}
 	var eb strings.Builder
 	if i18n.IsEnglish(loc) {
 		fmt.Fprintf(&eb, "[RSI Mode · Auto-continue Round %d] Previous round settled; advance the scientific inner/outer loop per the `rsi-evolution` skill (no decision/help cards, no empty rounds).", round)
 		if freshSession {
-			eb.WriteString("\n[Auto Fresh Session] A fresh CLI session has been opened to avoid context decay; resume seamlessly from the history above and on-disk / shared-DB state.")
+			eb.WriteString("\n[Auto Fresh Session] Chat history has been truncated. Resume from the visible history, rsi/evolution.md (## 约束锁尺, ## 先验与线索, ## 死路) and shared DB. Restore any missing leads.")
 			if hasGoal {
 				eb.WriteString("\n[Periodic Alignment Check] Compare recent work against the latest human public corrections, the initial task baseline, and red lines; if drifting into side tangents, pivot back to the main goal immediately.")
 			}
 		}
-		return eb.String()
+		return eb.String() + check
 	}
 	fmt.Fprintf(&eb, "[RSI 模式 · 第 %d 轮自动续推] 上一轮已收口，请按 `rsi-evolution` 技能推进科学内外环（禁发决策/求助卡，禁空轮干烧）。", round)
 	if freshSession {
-		eb.WriteString("\n[系统自动换气] 为防止超长会话窗口衰减，本轮已自动开启全新 CLI 会话，请基于上方历史记录与磁盘/共享库状态无缝接续。")
+		eb.WriteString("\n[系统自动换气] 旧会话历史已滑窗截断。请从上方历史、磁盘 rsi/evolution.md（## 约束锁尺、## 先验与线索、## 死路）与共享库恢复，补齐漏录线索。")
 		if hasGoal {
 			eb.WriteString("\n[周期偏航自检] 请先对照最新人类公屏纠偏、初始任务基线与红线，审视最近阶段是否滑向局部工程或偏离主线；若已偏航请直接止损切回主线。")
 		}
 	}
-	return eb.String()
+	return eb.String() + check
 }
 
 // AwaitTopicTitle skips generated attachment labels until a meaningful title arrives.

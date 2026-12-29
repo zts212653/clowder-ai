@@ -9,6 +9,7 @@ import {
   FEEDBACK_DRAFT_STORAGE_KEY,
   findLatestCompleteAgentReply,
   loadFeedbackDraft,
+  partitionFeedbackRecords,
   resolveFeedbackChannel,
   saveFeedbackDraft,
 } from "../src/lib/feedback.ts";
@@ -265,4 +266,14 @@ test("analysis reply selection picks latest completed public agent reply and ado
   assert.ok(adopted.includes(draft) && adopted.includes("[REDACTED]") && adopted.includes("[本地路径]"));
   assert.equal(adopted.includes("REPLYSECRET") || adopted.includes("reply.txt"), false);
   assert.equal(appendAdoptedAnalysis(adopted, latest!.content), adopted);
+});
+
+test("partitionFeedbackRecords separates active/unknown records from closed archived records", () => {
+  const { active, closed } = partitionFeedbackRecords([
+    { number: 3, url: "https://github.com/zts212653/clowder-ai/issues/3", title: "open", type: "bug", createdAt: "2026-12-29T00:00:00Z", state: "open" },
+    { number: 2, url: "https://github.com/zts212653/clowder-ai/issues/2", title: "closed", type: "feature", createdAt: "2026-12-28T00:00:00Z", state: "closed" },
+    { number: 1, url: "https://github.com/zts212653/clowder-ai/issues/1", title: "legacy", type: "ux", createdAt: "2026-12-27T00:00:00Z" },
+  ]);
+  assert.deepEqual(active.map((r) => r.number), [3, 1]);
+  assert.deepEqual(closed.map((r) => r.number), [2]);
 });

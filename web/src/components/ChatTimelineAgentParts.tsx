@@ -18,7 +18,6 @@ import type {
   Work,
   WorkCardRef,
 } from "../lib/api";
-import type { FriendChipTarget } from "../lib/composerHighlight";
 import { isProactiveRoutingNote, parseProactiveRoutingNote } from "../lib/companionDisplay";
 import { useI18n } from "../lib/i18n";
 import { parseFriendEventTopicKey } from "../lib/friendDm";
@@ -33,7 +32,9 @@ import {
 } from "../lib/messageTimeline";
 import { AgentRuntimeBadges, getHarnessInfo, type resolveMessageRuntime } from "../ui/AgentAvatar";
 import {
+  formatFullTime,
   formatTime,
+  MessageTime,
   SpawnedTopicLinks,
 } from "./ChatTimelineRowParts";
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
@@ -47,6 +48,7 @@ import { MessageWorkCard, type OpenWork } from "../ui/MessageWorkCard";
 import { useTopicLinkContext } from "../ui/TopicLinkContext";
 import { ProcessSteps } from "./ProcessSteps";
 import { isRichSystemMessageContent, RichSystemNotice } from "./RichSystemNotice";
+import { SystemMessageNotice } from "./SystemMessageNotice";
 
 export function AgentMessageHeader({
   m,
@@ -85,7 +87,7 @@ export function AgentMessageHeader({
         </span>
         <AgentRuntimeBadges msgRuntime={msgRuntime} />
         {autoAllowBadge}
-        <span className="msg-meta">{formatTime(m.createdAt)}</span>
+        <MessageTime iso={m.createdAt} className="msg-meta" />
         {m.status === "streaming" &&
           !isWaitingFirstToken &&
           !hasLiveTrailingSteps &&
@@ -153,7 +155,6 @@ interface AgentTimelineBlocksProps {
   timelineBlocks: MessageTimelineBlock[];
   topicId: string;
   agents: Agent[];
-  friendTargets?: readonly FriendChipTarget[];
   works?: readonly Work[];
   drawerModelLine: string;
   silentHint?: string;
@@ -210,7 +211,6 @@ function AgentTimelineBlockItem({
         content={block.text}
         topicId={props.topicId}
         agents={props.agents}
-        friendTargets={props.friendTargets}
         works={props.works}
         streaming={showCaret}
         onOpenFile={props.onOpenFile}
@@ -538,7 +538,6 @@ export function EventMessageRow({
   m,
   topicId,
   agents,
-  friendTargets,
   works,
   isHighlighted,
   onOpenFile,
@@ -548,7 +547,6 @@ export function EventMessageRow({
   m: Message;
   topicId: string;
   agents: Agent[];
-  friendTargets?: readonly FriendChipTarget[];
   works?: readonly Work[];
   isHighlighted: boolean;
   onOpenFile: (fileRef: string) => void;
@@ -605,7 +603,7 @@ export function EventMessageRow({
             <ExternalLink size={11} />
           </a>
         )}
-        <span className="msg-event-time">{formatTime(m.createdAt)}</span>
+        <MessageTime iso={m.createdAt} className="msg-event-time" />
       </div>
       {m.content && (
         <div className="msg-event-body">
@@ -613,7 +611,6 @@ export function EventMessageRow({
             content={m.content}
             topicId={topicId}
             agents={agents}
-            friendTargets={friendTargets}
             works={works}
             compact
             untrusted={!m.eventMeta?.local}
@@ -671,7 +668,7 @@ export function ScheduleMessageRow({
           </span>
         )}
         {m.scheduleMeta?.manual && <span className="msg-event-tag">{L("手动触发", "Manual")}</span>}
-        <span className="msg-event-time">{formatTime(m.createdAt)}</span>
+        <MessageTime iso={m.createdAt} className="msg-event-time" />
       </div>
       {m.content && (
         <div className="msg-event-body">
@@ -717,6 +714,7 @@ export function SystemMessageRow({
   onFillComposer,
   onOpenWork,
   onOpenLightbox,
+  onJumpToMessage,
   approval,
   onResolveApproval,
 }: {
@@ -733,10 +731,11 @@ export function SystemMessageRow({
   onFillComposer: (text: string) => void;
   onOpenWork: OpenWork;
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
+  onJumpToMessage?: (targetId: string) => void;
   approval?: Approval;
   onResolveApproval?: ApprovalResolver;
 }) {
-  const { L } = useI18n();
+  const { L, resolvedLocale } = useI18n();
   const publisherName =
     (m.agentId ? agentMap.get(m.agentId)?.displayName : undefined) || m.senderName || "";
   return (
@@ -750,7 +749,9 @@ export function SystemMessageRow({
           <RichSystemNotice
             content={m.content}
             label={m.senderName || L("系统通知", "System")}
-            timeText={formatTime(m.createdAt)}
+            timeText={formatTime(m.createdAt, new Date(), resolvedLocale)}
+            timeTitle={formatFullTime(m.createdAt, resolvedLocale)}
+            timeIso={m.createdAt}
             topicId={topicId}
             agents={mentionAgents ?? agents}
             works={works}
@@ -759,7 +760,11 @@ export function SystemMessageRow({
             onOpenLightbox={onOpenLightbox}
           />
         ) : (
-          <div className="msg-system">{m.content}</div>
+          <SystemMessageNotice
+            content={m.content}
+            triggerMessageId={m.triggerMessageId}
+            onJumpToMessage={onJumpToMessage}
+          />
         ))}
       {workRefs.length > 0 && (
         <div className="msg-work-list">

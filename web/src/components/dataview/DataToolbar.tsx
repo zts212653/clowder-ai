@@ -1,12 +1,10 @@
 import { Check, ChevronDown, Columns3, PanelLeft } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CommonsColumn, CommonsOverview, CommonsTableSummary } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { SearchField } from "../../ui/SearchField";
-import { RefreshSpinner } from "../../ui/WorkingIndicator";
 
 export interface DataToolbarProps {
-  scopeTabs: ReactNode;
   overview: CommonsOverview;
   selectedTable: string;
   activeTableSummary: CommonsTableSummary | null;
@@ -17,9 +15,6 @@ export interface DataToolbarProps {
   orderedColumns: CommonsColumn[];
   displayedColumns: CommonsColumn[];
   visibleColSet: Set<string>;
-  livePillText: string;
-  livePillActive: boolean;
-  manualSpinning: boolean;
   onToggleRail: () => void;
   onSelectTable: (name: string) => void;
   onChangeMode: (mode: "data" | "schema") => void;
@@ -29,7 +24,6 @@ export interface DataToolbarProps {
   onToggleColumn: (colName: string) => void;
   onResetDefaultCols: () => void;
   onSelectAllCols: () => void;
-  onManualRefresh: () => void;
 }
 
 function DataColumnVisibilityMenu({
@@ -125,11 +119,11 @@ function DataTablePickerMenu({
 }
 
 export function DataToolbar({
-  scopeTabs, overview, selectedTable, activeTableSummary, railOpen, mode,
+  overview, selectedTable, activeTableSummary, railOpen, mode,
   searchInput, wrapRows, orderedColumns, displayedColumns, visibleColSet,
-  livePillText, livePillActive, manualSpinning, onToggleRail, onSelectTable,
+  onToggleRail, onSelectTable,
   onChangeMode, onChangeSearch, onClearSearch, onChangeWrapRows,
-  onToggleColumn, onResetDefaultCols, onSelectAllCols, onManualRefresh,
+  onToggleColumn, onResetDefaultCols, onSelectAllCols,
 }: DataToolbarProps) {
   const { L } = useI18n();
   const [tableMenuOpen, setTableMenuOpen] = useState(false);
@@ -158,9 +152,8 @@ export function DataToolbar({
   }, [colsMenuOpen, tableMenuOpen]);
 
   return (
-    <div className="data-topbar">
-      <div className="data-topbar-left">
-        {scopeTabs}
+    <div className="data-toolbar">
+      <div className="data-toolbar-left">
         <button
           type="button" className={`icon-btn${railOpen ? " is-on" : ""}`}
           title={railOpen ? L("收起数据表目录", "Hide tables sidebar") : L("展开数据表目录", "Show tables sidebar")}
@@ -184,35 +177,27 @@ export function DataToolbar({
           <span className="data-meta">{activeTableSummary.rowCount >= 0 ? L(`${activeTableSummary.rowCount} 行`, `${activeTableSummary.rowCount} rows`) : L("异常", "Error")}</span>
         )}
 
-        <div className="seg seg-sm" role="tablist" aria-label={L("视图模式", "View mode")}>
+        <div className="seg seg-sm seg-quiet" role="tablist" aria-label={L("视图模式", "View mode")}>
           <button type="button" role="tab" aria-selected={mode === "data"} className={`seg-btn${mode === "data" ? " is-active" : ""}`} onClick={() => onChangeMode("data")}>{L("数据", "Data")}</button>
           <button type="button" role="tab" aria-selected={mode === "schema"} className={`seg-btn${mode === "schema" ? " is-active" : ""}`} onClick={() => onChangeMode("schema")}>{L("结构", "Schema")}</button>
         </div>
       </div>
 
-      <div className="data-topbar-right">
-        {mode === "data" && (
-          <>
-            <SearchField variant="subtle" size="sm" className="data-row-search" value={searchInput} onChange={onChangeSearch} onClear={onClearSearch} placeholder={L("搜本表内容...", "Search rows…")} ariaLabel={L("搜本表内容", "Search rows")} />
-            <div className="seg seg-sm" role="group" aria-label={L("行高显示", "Row density")}>
-              <button type="button" className={`seg-btn${!wrapRows ? " is-active" : ""}`} onClick={() => onChangeWrapRows(false)} title={L("单行紧凑显示", "Single-line compact view")}>{L("紧凑", "Compact")}</button>
-              <button type="button" className={`seg-btn${wrapRows ? " is-active" : ""}`} onClick={() => onChangeWrapRows(true)} title={L("长文本双行折行显示", "Wrap long text across two lines")}>{L("双行折行", "Wrap")}</button>
-            </div>
-            <DataColumnVisibilityMenu
-              anchorRef={colsAnchorRef} open={colsMenuOpen} orderedColumns={orderedColumns}
-              displayedColumns={displayedColumns} visibleColSet={visibleColSet}
-              onToggleOpen={() => setColsMenuOpen((v) => !v)} onToggleColumn={onToggleColumn}
-              onResetDefaultCols={onResetDefaultCols} onSelectAllCols={onSelectAllCols}
-            />
-          </>
-        )}
-        <span className={`data-live-pill${livePillActive ? " is-updated" : ""}`} title={L("监听 workspace.db 变更自动刷新", "Watches workspace.db for live updates")}>
-          <span className="data-live-dot" /><span>{livePillText}</span>
-        </span>
-        <button type="button" className="icon-btn data-refresh-btn" title={L("立即刷新", "Refresh now")} aria-label={L("立即刷新", "Refresh now")} onClick={onManualRefresh}>
-          <RefreshSpinner active={manualSpinning} size={14} />
-        </button>
-      </div>
+      {mode === "data" && (
+        <div className="data-toolbar-right">
+          <SearchField variant="subtle" size="sm" className="data-row-search" value={searchInput} onChange={onChangeSearch} onClear={onClearSearch} placeholder={L("搜本表内容...", "Search rows…")} ariaLabel={L("搜本表内容", "Search rows")} />
+          <div className="seg seg-sm seg-quiet" role="group" aria-label={L("行高显示", "Row density")}>
+            <button type="button" className={`seg-btn${!wrapRows ? " is-active" : ""}`} onClick={() => onChangeWrapRows(false)} title={L("单行紧凑显示", "Single-line compact view")}>{L("紧凑", "Compact")}</button>
+            <button type="button" className={`seg-btn${wrapRows ? " is-active" : ""}`} onClick={() => onChangeWrapRows(true)} title={L("长文本双行折行显示", "Wrap long text across two lines")}>{L("双行折行", "Wrap")}</button>
+          </div>
+          <DataColumnVisibilityMenu
+            anchorRef={colsAnchorRef} open={colsMenuOpen} orderedColumns={orderedColumns}
+            displayedColumns={displayedColumns} visibleColSet={visibleColSet}
+            onToggleOpen={() => setColsMenuOpen((v) => !v)} onToggleColumn={onToggleColumn}
+            onResetDefaultCols={onResetDefaultCols} onSelectAllCols={onSelectAllCols}
+          />
+        </div>
+      )}
     </div>
   );
 }

@@ -264,6 +264,32 @@ func TestCodexKeychainRespectsAllowKeychainFlag(t *testing.T) {
 	if !strings.Contains(joined, "security add-generic-password -U -s Codex Auth -a "+wantAcct+" -w") {
 		t.Fatalf("expected add-generic-password call for %s, got:\n%s", wantAcct, joined)
 	}
+
+	// In "auto" mode, fresher Keychain token must beat a stale leftover auth.json, while a newer auth.json wins.
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("cli_auth_credentials_store = \"auto\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	staleFile := `{"tokens":{"access_token":"file-old","account_id":"acct"},"last_refresh":"2026-12-20T00:00:00Z"}`
+	freshKC := `{"tokens":{"access_token":"kc-fresh","account_id":"acct"},"last_refresh":"2026-12-28T00:00:00Z"}`
+	newerFile := `{"tokens":{"access_token":"file-newest","account_id":"acct"},"last_refresh":"2026-12-29T00:00:00Z"}`
+	m.runCmdFn = func(_ context.Context, _ string, _ []string, name string, args ...string) ([]byte, []byte, error) {
+		if name == "security" && len(args) > 0 && args[0] == "find-generic-password" {
+			return []byte(freshKC), nil, nil
+		}
+		return nil, nil, nil
+	}
+	if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte(staleFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if raw, ok := m.readCodexLiveRaw(ctx, home); !ok || !strings.Contains(string(raw), "kc-fresh") {
+		t.Fatalf("auto mode must prefer fresher keychain over stale auth.json, got ok=%v raw=%q", ok, string(raw))
+	}
+	if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte(newerFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if raw, ok := m.readCodexLiveRaw(ctx, home); !ok || !strings.Contains(string(raw), "file-newest") {
+		t.Fatalf("auto mode must prefer strictly newer auth.json over older keychain, got ok=%v raw=%q", ok, string(raw))
+	}
 }
 
 func TestDefaultCodexProviderEnv(t *testing.T) {
@@ -315,4 +341,146 @@ func TestCodexNestedDotEnvExcluded(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "sub", "ok.txt")); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestCredentialFreshnessAndWriteBackGuards(t *testing.T) {
+	t.Parallel()
+	t.Run("codex auto compares same timestamp scale", func(t *testing.T) {
+		file := []byte(`{"tokens":{"access_token":"h.eyJleHAiOjE4OTM0NTYwMDB9.s","account_id":"A"}}`)
+		kc := []byte(`{"tokens":{"access_token":"h.eyJleHAiOjE5MjQ5OTIwMDB9.s","account_id":"A"},"last_refresh":"2026-12-29T00:00:00Z"}`)
+		if got := selectPreferredCodexAuth(file, kc); !jsonRawEqual(got, kc) {
+			t.Fatalf("selectPreferredCodexAuth expected later-exp keychain credential, got %s", string(got))
+		}
+		if runtime.GOOS != "darwin" {
+			return
+		}
+		m, home, _, _ := newIsolatedTestManager(t)
+		m.allowKeychain = true
+		writeTestFile(t, filepath.Join(home, "config.toml"), []byte("cli_auth_credentials_store = \"auto\"\n"))
+		writeTestFile(t, filepath.Join(home, "auth.json"), file)
+		m.runCmdFn = func(context.Context, string, []string, string, ...string) ([]byte, []byte, error) {
+			return kc, nil, nil
+		}
+		got, _ := m.readCodexLiveRaw(context.Background(), home)
+		if !jsonRawEqual(got, kc) {
+			t.Fatalf("readCodexLiveRaw expected later-exp keychain credential, got %s", string(got))
+		}
+	})
+
+	t.Run("codex default cleanup keeps manual host switch", func(t *testing.T) {
+		m, home, _, _ := newIsolatedTestManager(t)
+		ctx := context.Background()
+		live := filepath.Join(home, "auth.json")
+		writeTestFile(t, live, makeCodexAuthJSON("a@example.org", "pro", "A", "v1", "r1"))
+		prep, err := m.PrepareDefaultCodexRuntime(ctx, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(prep.ProfileDir, "auth.json"), makeCodexAuthJSON("a@example.org", "pro", "A", "v2", "r2"))
+		other := makeCodexAuthJSON("b@example.org", "pro", "B", "v3", "r3")
+		writeTestFile(t, live, other)
+		prep.Cleanup()
+		if got, err := os.ReadFile(live); err != nil || !jsonRawEqual(got, other) {
+			t.Fatalf("default cleanup reverted manual host switch: err=%v raw=%s", err, string(got))
+		}
+	})
+
+	t.Run("claude syncBack preserves file-only same-expiry rotation and rejects rewind", func(t *testing.T) {
+		m, _, _, _ := newIsolatedTestManager(t)
+		ctx := context.Background()
+		m.allowKeychain = true
+		orig := []byte(`{"claudeAiOauth":{"accessToken":"before","refreshToken":"r1","expiresAt":1893456000000}}`)
+		fresh := []byte(`{"claudeAiOauth":{"accessToken":"after","refreshToken":"r2","expiresAt":1893456000000}}`)
+		m.runCmdFn = func(context.Context, string, []string, string, ...string) ([]byte, []byte, error) {
+			return orig, nil, nil
+		}
+		dir := t.TempDir()
+		_, _, syncBack, err := (claudeDriver{}).PrepareRuntime(ctx, m, Account{Auth: orig}, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(dir, ".credentials.json"), fresh)
+		auth, _, updated := syncBack(ctx)
+		if !updated || !jsonRawEqual(auth, fresh) {
+			t.Fatalf("expected file-only rotation to sync back: updated=%v auth=%s", updated, string(auth))
+		}
+		m.allowKeychain = false
+		for _, bad := range []string{`{"claudeAiOauth":{"accessToken":"old","expiresAt":1700000000000}}`, `{}`} {
+			writeTestFile(t, filepath.Join(dir, ".credentials.json"), []byte(bad))
+			if _, _, ok := syncBack(ctx); ok {
+				t.Fatalf("expected rewind/invalid candidate %s to be rejected", bad)
+			}
+		}
+	})
+
+	t.Run("shared profile concurrent rotation and relogin isolation", func(t *testing.T) {
+		for _, mode := range []string{"double-rotation", "relogin-during-turn", "default-apikey-host-change"} {
+			t.Run(mode, func(t *testing.T) {
+				m, home, _, _ := newIsolatedTestManager(t)
+				ctx, live := context.Background(), filepath.Join(home, "auth.json")
+				if mode == "default-apikey-host-change" {
+					k1, k2 := []byte(`{"auth_mode":"apikey","OPENAI_API_KEY":"sk-key-1"}`), []byte(`{"auth_mode":"apikey","OPENAI_API_KEY":"sk-key-2"}`)
+					writeTestFile(t, live, k1)
+					a, err := m.PrepareDefaultCodexRuntime(ctx, "", false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					writeTestFile(t, live, k2)
+					b, err := m.PrepareDefaultCodexRuntime(ctx, "", false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					bDisk, _ := os.ReadFile(filepath.Join(b.ProfileDir, "auth.json"))
+					b.Cleanup()
+					a.Cleanup()
+					if hostRaw, _ := os.ReadFile(live); !jsonRawEqual(bDisk, k2) || !jsonRawEqual(hostRaw, k2) {
+						t.Fatalf("apikey host change regressed: bDisk=%s host=%s", string(bDisk), string(hostRaw))
+					}
+					return
+				}
+				v1 := makeCodexAuthJSON("a@example.org", "pro", "A", "v1", "r1")
+				v2 := makeCodexAuthJSON("a@example.org", "pro", "A", "v2", "r2")
+				v3 := makeCodexAuthJSON("a@example.org", "pro", "A", "v3", "r3")
+				writeTestFile(t, live, v1)
+				id := m.ListFresh(ctx).Accounts[0].ID
+				start := func() PreparedRuntime {
+					p, err := m.PrepareAccountRuntime(ctx, AdapterCodex, id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return p
+				}
+				a := start()
+				profAuth, want := filepath.Join(a.ProfileDir, "auth.json"), v2
+				if mode == "double-rotation" {
+					writeTestFile(t, profAuth, v2)
+					b := start()
+					a.Cleanup()
+					writeTestFile(t, profAuth, v3)
+					b.Cleanup()
+					want = v3
+				} else {
+					iso := t.TempDir()
+					writeTestFile(t, filepath.Join(iso, "auth.json"), v2)
+					if _, err := m.ImportFromIsolatedDir(ctx, AdapterCodex, iso, ""); err != nil {
+						t.Fatal(err)
+					}
+					b := start()
+					if bDisk, _ := os.ReadFile(profAuth); !jsonRawEqual(bDisk, v2) {
+						t.Fatalf("second turn after relogin read stale credential: %s", string(bDisk))
+					}
+					b.Cleanup()
+					a.Cleanup()
+				}
+				hostRaw, _ := os.ReadFile(live)
+				vaultRaw := m.readVault().Accounts[0].Auth
+				next := start()
+				nextDisk, _ := os.ReadFile(profAuth)
+				next.Cleanup()
+				if !jsonRawEqual(want, hostRaw) || !jsonRawEqual(want, vaultRaw) || !jsonRawEqual(want, nextDisk) {
+					t.Fatalf("mismatch: want=%s host=%s vault=%s next=%s", string(want), string(hostRaw), string(vaultRaw), string(nextDisk))
+				}
+			})
+		}
+	})
 }

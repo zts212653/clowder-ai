@@ -1,6 +1,20 @@
 import { parseLoopDeepLink } from "./loopLink.ts";
 import { parseTopicDeepLink } from "./topicLink.ts";
 
+export const COMPANION_DONE_LOOPS_PAGE = 10;
+
+export function sortDoneLoops<T extends { updatedAt?: string; createdAt?: string }>(loops: readonly T[]): T[] {
+  return [...loops].sort((a, b) => {
+    const left = a.updatedAt || a.createdAt || "";
+    const right = b.updatedAt || b.createdAt || "";
+    return left === right ? 0 : left > right ? -1 : 1;
+  });
+}
+
+export function visibleDoneLoopCount(limit: number, focusIndex: number, total: number): number {
+  return Math.min(total, Math.max(limit, focusIndex + 1));
+}
+
 function normalizeInlineLabel(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }

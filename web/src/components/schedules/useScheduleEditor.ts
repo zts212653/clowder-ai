@@ -63,37 +63,37 @@ function useScheduleRuns(selectedId: string, isNewDraft: boolean, refreshRevisio
   return { runs, loadRuns };
 }
 
-function buildUpdateSchedulePayload(d: DraftState) {
+function buildBaseSchedulePayload(d: DraftState) {
   return {
     name: d.name.trim(),
     cronExpr: d.cronExpr.trim(),
     timezone: d.timezone.trim(),
     prompt: d.prompt.trim(),
-    checkCmd: d.checkCmd.trim(),
-    checkTimeoutSec: d.checkTimeoutSec || 30,
     agentIds: d.agentIds,
     projectPaths: d.projectPaths,
     topicMode: d.topicMode,
-    topicId: d.topicMode === "reuse" ? d.topicId : "",
     freshSession: d.freshSession,
+    silent: d.silent,
     enabled: d.enabled,
   };
 }
 
-function buildCreateSchedulePayload(d: DraftState) {
+function buildUpdateSchedulePayload(d: DraftState) {
   return {
-    name: d.name.trim(),
-    cronExpr: d.cronExpr.trim(),
-    timezone: d.timezone.trim(),
-    prompt: d.prompt.trim(),
-    checkCmd: d.checkCmd.trim() || undefined,
-    checkTimeoutSec: d.checkCmd.trim() ? d.checkTimeoutSec || 30 : undefined,
-    agentIds: d.agentIds,
-    projectPaths: d.projectPaths,
-    topicMode: d.topicMode,
+    ...buildBaseSchedulePayload(d),
+    checkCmd: d.checkCmd.trim(),
+    checkTimeoutSec: d.checkTimeoutSec || 30,
+    topicId: d.topicMode === "reuse" ? d.topicId : "",
+  };
+}
+
+function buildCreateSchedulePayload(d: DraftState) {
+  const checkCmd = d.checkCmd.trim();
+  return {
+    ...buildBaseSchedulePayload(d),
+    checkCmd: checkCmd || undefined,
+    checkTimeoutSec: checkCmd ? d.checkTimeoutSec || 30 : undefined,
     topicId: d.topicMode === "reuse" && d.topicId ? d.topicId : undefined,
-    freshSession: d.freshSession,
-    enabled: d.enabled,
   };
 }
 
@@ -377,6 +377,8 @@ function useScheduleManagementActions(params: {
 }
 
 function useScheduleActions(params: {
+  saveError: string;
+  selectedSchedule: Schedule | null;
   draft: DraftState | null;
   setDraft: React.Dispatch<React.SetStateAction<DraftState | null>>;
   schedules: Schedule[];
@@ -401,6 +403,23 @@ function useScheduleActions(params: {
   const { L } = useI18n();
   const [testingCheck, setTestingCheck] = useState(false);
   const [runningNow, setRunningNow] = useState(false);
+
+  const [dismissingError, setDismissingError] = useState(false);
+  const handleDismissError = async () => {
+    if (!draft || draft.isNew || dismissingError || params.selectedSchedule?.lastStatus === "running") return;
+    const failure = L("关闭提示失败，请重试", "Failed to dismiss error. Try again.");
+    if (params.saveError === failure) setSaveState("idle");
+    setDismissingError(true);
+    try {
+      await api.updateSchedule(draft.id, { clearError: true });
+      await onRefresh();
+    } catch {
+      setSaveState("error");
+      setSaveError(failure);
+    } finally {
+      setDismissingError(false);
+    }
+  };
 
   const mgmt = useScheduleManagementActions(params);
 
@@ -460,7 +479,7 @@ function useScheduleActions(params: {
     }
   }, [draft, runningNow, handleFlushText, onRefresh, loadRuns, flashSaved, L, setSaveState, setSaveError, setTestResult, setTestResultFromRun, setDraft, setCheckSectionOpen]);
 
-  return { testingCheck, runningNow, handleTestCheck, handleRunNow, ...mgmt };
+  return { dismissingError, handleDismissError, testingCheck, runningNow, handleTestCheck, handleRunNow, ...mgmt };
 }
 
 export function useScheduleEditor({ agents, projects, schedules, refreshRevision, onRefresh }: UseScheduleEditorArgs) {
@@ -555,6 +574,7 @@ export function useScheduleEditor({ agents, projects, schedules, refreshRevision
   }, [draft, persistPatch, debounceRef, setSaveState, setSaveError]);
 
   const actions = useScheduleActions({
+    selectedSchedule, saveError: persist.saveError,
     draft, setDraft, schedules, setSelectedId, setCheckSectionOpen, setTestResult, setTestResultFromRun,
     setSaveState, setSaveError, confirmDelete, setConfirmDelete,
     handleFlushText: persist.handleFlushText, updateDraftImmediate: persist.updateDraftImmediate,

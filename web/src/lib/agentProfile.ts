@@ -131,36 +131,44 @@ export function resolveCompanionMainAgentName(
 export function formatAgentProfilePromptPreview(
   agent: Pick<Agent, "id" | "displayName" | "adapter" | "model" | "reasoningEffort">,
   profile: AgentProfile,
+  locale?: Locale,
 ): string {
-  const summary = profile.summary.trim();
-  const strengths = profile.strengths.trim().replace(/\n+/g, " ");
-  const cautions = profile.cautions.trim().replace(/\n+/g, " ");
+  const summary = profile.summary.trim().replace(/\s+/g, " ");
+  const strengths = profile.strengths.trim().replace(/\s+/g, " ");
+  const cautions = profile.cautions.trim().replace(/\s+/g, " ");
   const personality = profile.personality.trim().replace(/\n+/g, " ");
   const moments = profile.moments
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
 
-  let spec = agent.model ? `${agent.adapter} × ${agent.model}` : agent.adapter;
-  if (agent.reasoningEffort?.trim()) {
+  const adapter = agent.adapter.trim();
+  const model = agent.model.trim();
+  let spec = adapter && model ? `${adapter} × ${model}` : adapter || model;
+  if (spec && agent.reasoningEffort?.trim()) {
     spec = `${spec} (${agent.reasoningEffort.trim()})`;
   }
+  const rosterBase = spec
+    ? `- \`${agent.id}\` **${agent.displayName}** · \`${spec}\``
+    : `- \`${agent.id}\` **${agent.displayName}**`;
   if (!summary && !strengths && !cautions && !personality && moments.length === 0) {
     return tr(
-      `| \`${agent.id}\` | ${agent.displayName} | \`${spec}\` |\n（画像为空，不额外占用提示词空间）`,
-      `| \`${agent.id}\` | ${agent.displayName} | \`${spec}\` |\n(Empty profile — takes no extra prompt tokens)`,
+      `${rosterBase}\n（画像为空，不额外占用提示词空间）`,
+      `${rosterBase}\n(Empty profile — takes no extra prompt tokens)`,
+      locale,
     );
   }
 
   const lines: string[] = [];
   if (personality || moments.length > 0) {
-    lines.push(tr("【仅注入给自己】", "[Self-only]"));
-    if (personality) lines.push(tr(`- 你的性格与口吻：${personality}`, `- Your personality & voice: ${personality}`));
+    lines.push(tr("【仅注入给自己】", "[Self-only]", locale));
+    if (personality) lines.push(tr(`- 你的性格与口吻：${personality}`, `- Your personality & tone: ${personality}`, locale));
     if (moments.length > 0) {
       lines.push(
         tr(
-          "- 你和主人的相处片段与共同梗（自然承接，不要像背规则一样生硬复述）：",
-          "- Shared moments & inside jokes with the user (carry naturally, never recite like rules):",
+          "- 你和主人的相处片段与共同梗（自然承接，不要生硬复述）：",
+          "- Shared moments & running jokes with the user (carry naturally; never recite like rules):",
+          locale,
         ),
       );
       for (const m of moments) {
@@ -171,19 +179,17 @@ export function formatAgentProfilePromptPreview(
 
   if (summary || strengths || cautions) {
     if (lines.length > 0) lines.push("");
-    lines.push(tr("【自己可见，也列入所有队友的名册】", "[Shown to self and in all teammates’ rosters]"));
-    lines.push(
-      `| \`${agent.id}\` | ${agent.displayName} | \`${spec}\` | ${summary ? summary.replace(/\|/g, "\\|") : "—"} |`,
-    );
+    lines.push(tr("【自己可见，也列入所有队友的名册】", "[Shown to self and in all teammates’ rosters]", locale));
+    lines.push(summary ? `${rosterBase}｜${summary}` : rosterBase);
     if (strengths || cautions) {
       lines.push("");
       lines.push(tr(
-        "【自己和话题统筹可见】没有可调用的统筹时，所有队友都能看到。其他成员可用 clowder agent list 查询。",
-        "[Self and topic lead] All teammates receive details when no lead is available. Others can use clowder agent list.",
+        "【仅自己和有效话题统筹可见】无统筹话题或非统筹成员默认只看一句话分工，需要时可用 clowder agent list 查询。",
+        "[Self and active topic lead only] Without an active lead (or for non-leads), teammates only see the one-line role; query details on demand with clowder agent list.",
+        locale,
       ));
-      lines.push(tr(`- **${agent.displayName}**（\`${agent.id}\`）：`, `- **${agent.displayName}** (\`${agent.id}\`):`));
-      if (strengths) lines.push(tr(`  - 擅长：${strengths}`, `  - Strengths: ${strengths}`));
-      if (cautions) lines.push(tr(`  - 注意：${cautions}`, `  - Watch-outs: ${cautions}`));
+      if (strengths) lines.push(tr(`  - 擅长：${strengths}`, `  - Strengths: ${strengths}`, locale));
+      if (cautions) lines.push(tr(`  - 注意：${cautions}`, `  - Cautions: ${cautions}`, locale));
     }
   }
   return lines.join("\n");

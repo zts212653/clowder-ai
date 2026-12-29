@@ -1,5 +1,6 @@
 import { CornerUpLeft } from "lucide-react";
 import type { ComponentProps } from "react";
+import { isApprovalReceiptContent } from "../lib/systemMessage";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 
 type MarkdownPassthrough = Pick<
@@ -8,15 +9,16 @@ type MarkdownPassthrough = Pick<
 >;
 
 export function isRichSystemMessageContent(content?: string): boolean {
-  return Boolean(
-    content && (content.includes("\n") || content.toLowerCase().includes("clowder://topic/")),
-  );
+  if (!content || isApprovalReceiptContent(content)) return false;
+  return content.includes("\n") || content.toLowerCase().includes("clowder://topic/");
 }
 
 interface RichSystemNoticeProps extends MarkdownPassthrough {
   content: string;
   label: string;
   timeText: string;
+  timeTitle?: string;
+  timeIso?: string;
   mobile?: boolean;
 }
 
@@ -24,6 +26,8 @@ export function RichSystemNotice({
   content,
   label,
   timeText,
+  timeTitle,
+  timeIso,
   topicId,
   agents,
   works,
@@ -40,7 +44,13 @@ export function RichSystemNotice({
           <CornerUpLeft size={mobile ? 11.5 : 12} />
           <span>{label}</span>
         </span>
-        <span className={mobile ? "m-msg-agent-time" : "msg-event-time"}>{timeText}</span>
+        <time
+          className={mobile ? "m-msg-agent-time" : "msg-event-time"}
+          dateTime={timeIso}
+          title={timeTitle || undefined}
+        >
+          {timeText}
+        </time>
       </div>
       <div className={mobile ? "m-msg-body" : "msg-event-body"}>
         <MarkdownContent

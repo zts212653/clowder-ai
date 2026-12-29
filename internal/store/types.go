@@ -89,10 +89,14 @@ const (
 	// CompanionTopicExternalKey uniquely identifies the singleton main-cat daily companion topic.
 	CompanionTopicExternalKey = "clowder:companion:daily"
 
-	// FriendTopicExternalKeyPrefix namespaces per-friend dedicated conversation topics.
+	// FriendTopicExternalKeyPrefix namespaces per-friend dedicated 1v1 direct chat topics.
 	FriendTopicExternalKeyPrefix = "clowder:friend:"
+	// FriendThreadTopicExternalKeyPrefix namespaces per-thread incoming cat-to-cat collaboration topics.
+	FriendThreadTopicExternalKeyPrefix = "clowder:friend-thread:"
 	// GroupTopicExternalKeyPrefix namespaces per-group conversation topics.
 	GroupTopicExternalKeyPrefix = "clowder:group:"
+	// DeviceTopicExternalKeyPrefix namespaces same-sovereignty owned-device dispatch topics.
+	DeviceTopicExternalKeyPrefix = "clowder:device:"
 )
 
 type TopicRelationRole string
@@ -119,6 +123,8 @@ type Topic struct {
 	Status              TopicStatus       `json:"status"`
 	StatusNote          string            `json:"statusNote"`
 	NeedsReplyNote      string            `json:"needsReplyNote,omitempty"`
+	LastMessagePreview  string            `json:"lastMessagePreview,omitempty"`
+	LastMessageSender   string            `json:"lastMessageSender,omitempty"`
 	AttentionMessageID  string            `json:"attentionMessageId,omitempty"`
 	AttentionAgentID    string            `json:"attentionAgentId,omitempty"`
 	AttentionAt         *time.Time        `json:"attentionAt,omitempty"`
@@ -130,6 +136,7 @@ type Topic struct {
 	EndlessGoal         string            `json:"endlessGoal,omitempty"`
 	EndlessGoalSource   string            `json:"endlessGoalSource,omitempty"`
 	Projects            []Project         `json:"projects"`
+	IsSubtopic          bool              `json:"isSubtopic,omitempty"`
 	SourceTopicID       string            `json:"sourceTopicId,omitempty"`
 	SourceMessageID     string            `json:"sourceMessageId,omitempty"`
 	SpawnDepth          int               `json:"spawnDepth,omitempty"`
@@ -169,6 +176,7 @@ type QueueEntry struct {
 	SenderName      string          `json:"senderName,omitempty"`
 	Content         string          `json:"content"`
 	Attachments     []Attachment    `json:"attachments,omitempty"`
+	Quote           *MessageQuote   `json:"quote,omitempty"`
 	PendingTargets  []string        `json:"pendingTargets"`
 	Mode            string          `json:"mode,omitempty"`
 	Critique        bool            `json:"critique,omitempty"`
@@ -215,15 +223,98 @@ type ToolEvent struct {
 
 // Attachment represents a file or image attached to a message.
 type Attachment struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	MimeType string `json:"mimeType"`
-	Size     int64  `json:"size"`
-	Path     string `json:"path,omitempty"`
-	IsImage  bool   `json:"isImage,omitempty"`
-	IsText   bool   `json:"isText,omitempty"`
-	Lines    int    `json:"lines,omitempty"`
-	URL      string `json:"url,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	MimeType  string `json:"mimeType"`
+	Size      int64  `json:"size"`
+	Path      string `json:"path,omitempty"`
+	IsImage   bool   `json:"isImage,omitempty"`
+	IsSticker bool   `json:"isSticker,omitempty"`
+	IsText    bool   `json:"isText,omitempty"`
+	Lines     int    `json:"lines,omitempty"`
+	URL       string `json:"url,omitempty"`
+}
+
+// MessageQuote captures a lightweight, cross-host-safe reference to a quoted message.
+type MessageQuote struct {
+	MessageID      string `json:"messageId,omitempty"`      // local message ID (normal topics / resolved local jump target)
+	GroupMsgID     string `json:"groupMsgId,omitempty"`     // global E2EE room msgId ("gm_...")
+	Seq            int64  `json:"seq,omitempty"`            // local topic seq or group hub seq
+	SenderKind     string `json:"senderKind,omitempty"`     // "human" | "cat" | "agent" | "system" | "event" | "schedule"
+	SenderDeviceID string `json:"senderDeviceId,omitempty"` // group peer deviceId for live name/avatar lookup
+	SenderName     string `json:"senderName,omitempty"`     // speaker or owner display name
+	CatName        string `json:"catName,omitempty"`        // cat name when senderKind == "cat"
+	Snippet        string `json:"snippet,omitempty"`        // compact preview (<= 240 runes)
+	AttKind        string `json:"attKind,omitempty"`        // "image" | "sticker" | "file"
+}
+
+func trimQuoteField(s string, maxRunes int) string {
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == '\t' {
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s))
+	if s == "" || maxRunes <= 0 {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return strings.TrimSpace(string(runes[:maxRunes])) + "…"
+}
+
+// SanitizeMessageQuote bounds and normalizes a MessageQuote so untrusted peers or malformed
+// clients cannot bloat SQLite rows or inject control characters. Returns nil if empty.
+func SanitizeMessageQuote(q *MessageQuote) *MessageQuote {
+	if q == nil {
+		return nil
+	}
+	out := &MessageQuote{
+		MessageID:      trimQuoteField(q.MessageID, 128),
+		GroupMsgID:     trimQuoteField(q.GroupMsgID, 64),
+		Seq:            q.Seq,
+		SenderKind:     strings.ToLower(trimQuoteField(q.SenderKind, 16)),
+		SenderDeviceID: trimQuoteField(q.SenderDeviceID, 64),
+		SenderName:     trimQuoteField(q.SenderName, 48),
+		CatName:        trimQuoteField(q.CatName, 48),
+		Snippet:        trimQuoteField(q.Snippet, 240),
+		AttKind:        strings.ToLower(trimQuoteField(q.AttKind, 16)),
+	}
+	if out.Seq < 0 {
+		out.Seq = 0
+	}
+	switch out.SenderKind {
+	case "", "human", "cat", "agent", "system", "event", "schedule":
+	default:
+		out.SenderKind = ""
+	}
+	switch out.AttKind {
+	case "", "image", "sticker", "file":
+	default:
+		out.AttKind = ""
+	}
+	if out.MessageID == "" && out.GroupMsgID == "" && out.Seq == 0 && out.Snippet == "" && out.AttKind == "" {
+		return nil
+	}
+	return out
+}
+
+// StripLocalQuoteID returns a sanitized copy safe for cross-host wire transmission (no local UUID).
+func StripLocalQuoteID(q *MessageQuote) *MessageQuote {
+	clean := SanitizeMessageQuote(q)
+	if clean == nil {
+		return nil
+	}
+	clean.MessageID = ""
+	if clean.GroupMsgID == "" && clean.Seq == 0 && clean.Snippet == "" && clean.AttKind == "" {
+		return nil
+	}
+	return clean
 }
 
 type Message struct {
@@ -240,6 +331,7 @@ type Message struct {
 	PeerDirection     PeerDirection   `json:"peerDirection,omitempty"`
 	Content           string          `json:"content"`
 	Attachments       []Attachment    `json:"attachments,omitempty"`
+	Quote             *MessageQuote   `json:"quote,omitempty"`
 	Thinking          string          `json:"thinking,omitempty"`
 	ToolEvents        []ToolEvent     `json:"toolEvents,omitempty"`
 	ToolEventsSlimmed bool            `json:"toolEventsSlimmed,omitempty"` // read-only HTTP hint when step payloads are omitted for lazy expansion
@@ -272,14 +364,49 @@ type AgentSession struct {
 	UpdatedAt       time.Time `json:"updatedAt"`
 }
 
-// FriendTopicExternalKey returns the canonical external key for a friend's dedicated topic.
+// FriendTopicExternalKey returns the canonical external key for a friend's dedicated 1v1 direct chat topic.
 func FriendTopicExternalKey(deviceID string) string {
 	return FriendTopicExternalKeyPrefix + strings.TrimSpace(deviceID)
 }
 
-// IsFriendTopicExternalKey reports whether externalKey belongs to a cat-friend dedicated topic.
+// IsFriendTopicExternalKey reports whether externalKey belongs to a friend's 1v1 direct chat topic.
 func IsFriendTopicExternalKey(externalKey string) bool {
 	return strings.HasPrefix(strings.TrimSpace(externalKey), FriendTopicExternalKeyPrefix)
+}
+
+// FriendDeviceIDFromExternalKey extracts the peer device ID from a friend 1v1 direct chat externalKey.
+func FriendDeviceIDFromExternalKey(externalKey string) string {
+	k := strings.TrimSpace(externalKey)
+	if !strings.HasPrefix(k, FriendTopicExternalKeyPrefix) {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(k, FriendTopicExternalKeyPrefix))
+}
+
+// FriendThreadTopicExternalKey returns the canonical external key for an incoming cat-to-cat thread topic.
+func FriendThreadTopicExternalKey(deviceID, threadID string) string {
+	return FriendThreadTopicExternalKeyPrefix + strings.TrimSpace(deviceID) + ":" + strings.TrimSpace(threadID)
+}
+
+// IsFriendThreadTopicExternalKey reports whether externalKey belongs to an incoming cat-to-cat thread topic.
+func IsFriendThreadTopicExternalKey(externalKey string) bool {
+	return strings.HasPrefix(strings.TrimSpace(externalKey), FriendThreadTopicExternalKeyPrefix)
+}
+
+// ParseFriendThreadExternalKey extracts (deviceID, threadID) from a friend-thread topic externalKey.
+func ParseFriendThreadExternalKey(externalKey string) (deviceID, threadID string, ok bool) {
+	k := strings.TrimSpace(externalKey)
+	if !strings.HasPrefix(k, FriendThreadTopicExternalKeyPrefix) {
+		return "", "", false
+	}
+	rest := strings.TrimPrefix(k, FriendThreadTopicExternalKeyPrefix)
+	dev, tid, found := strings.Cut(rest, ":")
+	dev = strings.TrimSpace(dev)
+	tid = strings.TrimSpace(tid)
+	if !found || dev == "" || tid == "" {
+		return "", "", false
+	}
+	return dev, tid, true
 }
 
 // GroupTopicExternalKey returns the canonical external key for a cat group's conversation topic.
@@ -290,6 +417,22 @@ func GroupTopicExternalKey(groupID string) string {
 // IsGroupTopicExternalKey reports whether externalKey belongs to a cat-group topic.
 func IsGroupTopicExternalKey(externalKey string) bool {
 	return strings.HasPrefix(strings.TrimSpace(externalKey), GroupTopicExternalKeyPrefix)
+}
+
+// DeviceTopicExternalKey returns the canonical external key for a same-sovereignty owned-device topic.
+func DeviceTopicExternalKey(deviceID string) string {
+	return DeviceTopicExternalKeyPrefix + strings.TrimSpace(deviceID)
+}
+
+// IsDeviceTopicExternalKey reports whether externalKey belongs to an owned-device dispatch topic.
+func IsDeviceTopicExternalKey(externalKey string) bool {
+	return strings.HasPrefix(strings.TrimSpace(externalKey), DeviceTopicExternalKeyPrefix)
+}
+
+// IsExternalPeerTopicKey reports whether externalKey belongs to a cross-machine
+// cat-friend, cat-friend thread, or cat-group topic that receives external peer input.
+func IsExternalPeerTopicKey(externalKey string) bool {
+	return IsFriendTopicExternalKey(externalKey) || IsFriendThreadTopicExternalKey(externalKey) || IsGroupTopicExternalKey(externalKey)
 }
 
 // GroupIDFromExternalKey extracts the group ID from a group topic's externalKey.

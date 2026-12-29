@@ -336,6 +336,7 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		SenderName    string              `json:"senderName"`
 		Content       string              `json:"content"`
 		AttachmentIDs []string            `json:"attachmentIds"`
+		Quote         *store.MessageQuote `json:"quote,omitempty"`
 		Delivery      engine.DeliveryMode `json:"delivery"`
 	}
 	if err := decodeJSONWithLimit(r, &body, largeJSONBodyLimitBytes); err != nil {
@@ -364,8 +365,13 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	quote := s.resolveOutboundQuote(r.Context(), topicID, tp, tpErr == nil, body.Quote)
 	if tpErr == nil && store.IsGroupTopicExternalKey(tp.ExternalKey) {
-		s.handlePostGroupTopicMessage(w, r, tp, body.SenderName, body.Content, attachments)
+		s.handlePostGroupTopicMessage(w, r, tp, body.SenderName, body.Content, attachments, quote)
+		return
+	}
+	if tpErr == nil && store.IsFriendTopicExternalKey(tp.ExternalKey) {
+		s.handlePostFriendDirectMessage(w, r, tp, body.SenderName, body.Content, attachments, quote)
 		return
 	}
 	senderName := strings.TrimSpace(body.SenderName)
@@ -377,6 +383,7 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		SenderName:  senderName,
 		Content:     body.Content,
 		Attachments: attachments,
+		Quote:       quote,
 		Delivery:    body.Delivery,
 	})
 	if errors.Is(err, store.ErrNotFound) {
@@ -558,7 +565,7 @@ func (s *Server) handleSetTopicTitle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSetTopicEndlessGoal(w http.ResponseWriter, r *http.Request) {
-	if relay.IsRemoteTunnel(r.Context()) {
+	if relay.IsRestrictedRemoteTunnel(r.Context()) {
 		writePermissionDenied(w, "remote tunnel is not allowed to change the RSI goal")
 		return
 	}
@@ -652,9 +659,15 @@ func (s *Server) handlePreviewRouting(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if tp, err := s.store.GetTopic(r.Context(), topicID); err == nil && store.IsGroupTopicExternalKey(tp.ExternalKey) {
-		writeJSON(w, http.StatusOK, s.previewGroupRouting(r.Context(), tp, body.Content))
-		return
+	if tp, err := s.store.GetTopic(r.Context(), topicID); err == nil {
+		if store.IsGroupTopicExternalKey(tp.ExternalKey) {
+			writeJSON(w, http.StatusOK, s.previewGroupRouting(r.Context(), tp, body.Content))
+			return
+		}
+		if store.IsFriendTopicExternalKey(tp.ExternalKey) {
+			writeJSON(w, http.StatusOK, s.previewFriendDirectRouting(r.Context(), tp, body.Content))
+			return
+		}
 	}
 	dec, err := s.engine.PreviewRouting(r.Context(), topicID, body.Content)
 	if err != nil {

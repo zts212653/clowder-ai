@@ -9,10 +9,16 @@
   color: var(--ink);
   font-size: var(--font-size-content);
   line-height: 1.68;
+  text-autospace: normal;
   min-width: 0;
   user-select: text;
   -webkit-user-select: text;
   cursor: auto;
+}
+
+.md-root :is(pre, code, kbd, .md-inline-code, .md-code-pre, .md-diff-body, .md-file-ref, .md-block-lang, .katex),
+.md-file-lines {
+  text-autospace: no-autospace;
 }
 
 .md-root.is-compact {
@@ -62,17 +68,19 @@
   font-weight: 600;
   line-height: 1.38;
   margin: 1.15em 0 0.45em;
-  letter-spacing: -0.01em;
+  text-wrap: balance;
 }
 
 .md-root h1 {
   font-size: 1.3em;
+  letter-spacing: -0.01em;
   padding-bottom: 0.28em;
   border-bottom: 1px solid var(--hairline);
 }
 
 .md-root h2 {
   font-size: 1.16em;
+  letter-spacing: -0.01em;
   padding-bottom: 0.22em;
   border-bottom: 1px solid var(--hairline);
 }
@@ -91,6 +99,15 @@
 /* Paragraphs & emphasis */
 .md-root p {
   margin: 0.55em 0;
+}
+
+.md-root :is(p, li, blockquote) {
+  text-wrap: pretty;
+}
+
+/* Keep streaming prose on default greedy wrap to avoid mid-sentence reflow jitter and WebKit re-layout cost. */
+.is-streaming .md-root :is(h1, h2, h3, h4, h5, h6, p, li, blockquote) {
+  text-wrap: wrap;
 }
 
 .md-root.is-compact p {
@@ -234,12 +251,15 @@
 
 .md-root li.task-list-item > input[type="checkbox"],
 .md-root li.task-list-item > p:first-child > input[type="checkbox"] {
-  position: absolute;
-  left: -1.45em;
-  top: 0.34em;
-  margin: 0;
-  accent-color: var(--blue);
-  pointer-events: none;
+  position: absolute; left: -1.45em; top: 0.28em; margin: 0; width: 15px; height: 15px;
+  appearance: none; -webkit-appearance: none; border-radius: 4.5px; pointer-events: none;
+  background: var(--paper); border: 1px solid color-mix(in srgb, var(--ink) 28%, transparent);
+  box-shadow: inset 0 1px 1.5px rgba(15, 15, 15, 0.045);
+}
+.md-root li.task-list-item > input[type="checkbox"]:checked,
+.md-root li.task-list-item > p:first-child > input[type="checkbox"]:checked {
+  border-color: var(--blue-solid); box-shadow: none;
+  background: var(--blue-solid) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' d='M2.6 7.3 5.5 10.2 11.4 4.1'/%3E%3C/svg%3E") center / 10px no-repeat;
 }
 
 /* Definition lists (<dl>/<dt>/<dd>) */
@@ -682,24 +702,27 @@ button.md-loop-ref:hover {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--mention-color, var(--blue)) 32%, transparent);
 }
 
-.md-mention-chip.is-group,
-.md-mention-chip.is-friend {
+.md-mention-chip.is-human {
+  color: var(--ink-strong);
+  background-color: var(--subtle);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.md-mention-chip.is-mention-me {
+  color: var(--blue);
+  background-color: var(--blue-tint);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 28%, transparent);
+}
+
+.md-mention-chip.is-group {
   padding-left: 5.5px;
   color: var(--blue);
   background-color: var(--blue-tint);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 24%, transparent);
 }
 
-.md-mention-chip.is-friend {
-  padding-left: 4.5px;
-}
-
-:root[data-theme="dark"] .md-mention-chip.is-friend {
-  background-color: color-mix(in srgb, var(--blue) 22%, rgba(255, 255, 255, 0.06));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 36%, transparent);
-}
-
 .md-mention-chip > .agent-avatar-wrap,
+.md-mention-chip > .human-avatar,
 .md-mention-ico {
   align-self: center;
   flex-shrink: 0;
@@ -727,6 +750,19 @@ button.md-loop-ref:hover {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Inline Clowder cat emoticons rendered from [猫笑] shortcodes in plain text (never inside code blocks) */
+.md-cat-emote {
+  display: inline-block;
+  width: 1.44em;
+  height: 1.44em;
+  vertical-align: -0.32em;
+  margin: 0 1.5px;
+  object-fit: contain;
+  cursor: auto;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* Images: inline-block by default (GitHub parity for badges, <p align="center">, and explicit width/height) */

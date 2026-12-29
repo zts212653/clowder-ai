@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	goruntime "runtime"
 	"strings"
 	"time"
@@ -29,6 +30,12 @@ var (
 	pypiBaseURL             = "https://pypi.org/pypi"
 	kimiLatestURL           = "https://code.kimi.com/kimi-code/latest"
 	antigravityManifestBase = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests"
+	acpRegistryURL          = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json"
+	traeLatestURL           = "https://lf-cdn.trae.com.cn/obj/trae-com-cn/trae-cli/v2/public/stable/latest.json"
+	codeartsVersionInfoURLs = []string{
+		"https://cnnorth4-cloudide-marketplace.obs.cn-north-4.myhuaweicloud.com/codearts/cli_tui/install_script/codearts_cli_versioninfo_v1.0.json",
+		"https://apsoutheast1-cloudide-marketplace.obs.ap-southeast-1.myhuaweicloud.com/codearts/cli_tui/install_script/codearts_cli_versioninfo_v1.0.json",
+	}
 )
 
 func fetchNPMLatest(ctx context.Context, client *http.Client, pkg string) (string, error) {
@@ -325,6 +332,77 @@ func fetchAntigravityLatest(ctx context.Context, client *http.Client) (string, e
 	return v, nil
 }
 
+func fetchCursorLatest(ctx context.Context, client *http.Client) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, acpRegistryURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "clowder-ai")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("acp registry returned %s", resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	if err != nil {
+		return "", err
+	}
+	var payload struct {
+		Agents []struct {
+			ID      string `json:"id"`
+			Version string `json:"version"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", err
+	}
+	for _, a := range payload.Agents {
+		if a.ID == "cursor" {
+			if v := ParseVersion(" " + strings.TrimSpace(a.Version)); v != "" {
+				return v, nil
+			}
+			return "", errors.New("cursor entry in acp registry missing version")
+		}
+	}
+	return "", errors.New("cursor entry missing from acp registry")
+}
+
+func fetchTraeLatest(ctx context.Context, client *http.Client) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, traeLatestURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "clowder-ai")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("trae manifest returned %s", resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
+	if err != nil {
+		return "", err
+	}
+	var payload struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", err
+	}
+	v := ParseVersion(" " + strings.TrimSpace(payload.Version))
+	if v == "" {
+		return "", errors.New("trae manifest missing version")
+	}
+	return v, nil
+}
+
 func readGrokChannel() string {
 	dir := strings.TrimSpace(os.Getenv("GROK_HOME"))
 	if dir == "" {
@@ -512,4 +590,89 @@ func lastNonEmptyLines(out string, n int) string {
 		}
 	}
 	return strings.Join(keep, "\n")
+}
+
+func fetchCodeArtsLatest(ctx context.Context, client *http.Client) (string, error) {
+	osName := goruntime.GOOS
+	if osName == "windows" {
+		osName = "win32"
+	}
+	archCandidates := []string{"x64", "x64-baseline"}
+	if goruntime.GOARCH == "arm64" {
+		archCandidates = []string{"arm64"}
+	}
+	var lastErr error
+	for _, endpoint := range codeartsVersionInfoURLs {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", "clowder-ai")
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+		resp.Body.Close()
+		if readErr != nil {
+			lastErr = readErr
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("codearts manifest returned %s", resp.Status)
+			continue
+		}
+		if v, ok := parseCodeArtsManifestVersion(body, osName, archCandidates); ok {
+			return v, nil
+		}
+		lastErr = fmt.Errorf("codearts manifest missing entry for %s/%s", osName, archCandidates[0])
+	}
+	if lastErr == nil {
+		lastErr = errors.New("codearts version manifest unavailable")
+	}
+	return "", lastErr
+}
+
+var codeartsURLVersionRe = regexp.MustCompile(`(?i)codearts-install-([0-9]+(?:\.[0-9]+)+)`)
+var codeartsFallbackVerRe = regexp.MustCompile(`(\d+\.\d+\.\d+(?:\.\d+)?)`)
+
+func parseCodeArtsManifestVersion(body []byte, osName string, archCandidates []string) (string, bool) {
+	var entries []struct {
+		OS   string `json:"os"`
+		Arch string `json:"arch"`
+		URL  string `json:"url"`
+	}
+	if json.Unmarshal(body, &entries) != nil {
+		return "", false
+	}
+	for _, targetArch := range archCandidates {
+		for _, item := range entries {
+			if !strings.EqualFold(strings.TrimSpace(item.OS), osName) {
+				continue
+			}
+			if !strings.EqualFold(strings.TrimSpace(item.Arch), targetArch) {
+				continue
+			}
+			if m := codeartsURLVersionRe.FindStringSubmatch(item.URL); len(m) >= 2 {
+				return normalizeCodeArtsVersion(m[1]), true
+			}
+			if m := codeartsFallbackVerRe.FindStringSubmatch(item.URL); len(m) >= 2 {
+				return normalizeCodeArtsVersion(m[1]), true
+			}
+		}
+	}
+	return "", false
+}
+
+// normalizeCodeArtsVersion mirrors CodeArts CLI's own formatVersion():
+// `codearts --version` strips the 4th build segment (`26.12.8.5` -> `26.12.8`).
+func normalizeCodeArtsVersion(v string) string {
+	parts := strings.Split(strings.TrimSpace(v), ".")
+	if len(parts) == 4 {
+		return strings.Join(parts[:3], ".")
+	}
+	return strings.TrimSpace(v)
 }

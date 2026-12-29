@@ -13,8 +13,10 @@ import {
   X,
 } from "lucide-react";
 import { useRef, type TouchEvent as ReactTouchEvent } from "react";
+import { interceptRemoteDownloadClick } from "../../lib/desktopDownload";
 import { useI18n } from "../../lib/i18n";
 import { openExternalLink } from "../../lib/openRouter";
+import { relayClient } from "../../lib/relayClient";
 import type { LightboxImageItem } from "../../lib/topicImages";
 import type { useFileActions } from "../../ui/FileContextMenu";
 import { SaveWorkButton } from "../../ui/SaveWork";
@@ -135,7 +137,7 @@ function ImageLightboxFileButtons({
   const { L } = useI18n();
   return (
     <>
-      {activeFileRef && fileActions && (
+      {activeFileRef && fileActions && !relayClient.isRemoteMode() && (
         <>
           <button
             type="button"
@@ -196,6 +198,8 @@ export interface ImageLightboxTopBarProps {
   isAtFit: boolean;
   copied: boolean;
   downloadHref: string;
+  downloadName?: string;
+  isResizedPreview?: boolean;
   activeItem: LightboxImageItem;
   activeFileRef?: string;
   hideSaveWork?: boolean;
@@ -219,6 +223,8 @@ export function ImageLightboxTopBar({
   isAtFit,
   copied,
   downloadHref,
+  downloadName,
+  isResizedPreview,
   activeItem,
   activeFileRef,
   hideSaveWork,
@@ -238,6 +244,14 @@ export function ImageLightboxTopBar({
         <span className="img-lb-name" title={displayTitle}>
           {displayTitle}
         </span>
+        {isResizedPreview && (
+          <span
+            className="img-lb-counter"
+            title={L("原图超过 8 MB 远程上限，当前展示缩略预览图；获取无损原图请在电脑端下载", "Original exceeds the 8 MB remote limit; showing a resized preview. Download the lossless original on desktop.")}
+          >
+            {L("预览图", "Preview")}
+          </span>
+        )}
         {isMulti && (
           <span className="img-lb-counter">
             {safeIndex + 1} / {totalCount}
@@ -260,6 +274,7 @@ export function ImageLightboxTopBar({
           <button
             type="button"
             className={`img-lb-btn${copied ? " is-copied" : ""}`}
+            disabled={!downloadHref}
             onClick={onCopyImage}
             title={copied ? L("已复制图片", "Image copied") : L("复制图片", "Copy image")}
             aria-label={copied ? L("已复制图片", "Image copied") : L("复制图片", "Copy image")}
@@ -267,15 +282,38 @@ export function ImageLightboxTopBar({
             {copied ? <Check size={14} /> : <Copy size={14} />}
           </button>
         )}
-        <a
-          href={downloadHref}
-          download={activeItem.alt || "image"}
-          className="img-lb-btn"
-          title={L("下载图片", "Download image")}
-          aria-label={L("下载图片", "Download image")}
-        >
-          <Download size={14} />
-        </a>
+        {downloadHref ? (
+          <a
+            href={downloadHref}
+            download={downloadName || activeItem.alt || "image"}
+            className="img-lb-btn"
+            onClick={(e) => {
+              interceptRemoteDownloadClick(e, downloadHref, downloadName || activeItem.alt || "image", false);
+            }}
+            title={
+              isResizedPreview
+                ? L("保存预览图 (JPG)（原图超 8 MB 请在电脑端下载）", "Save preview (JPG) — original exceeds 8 MB, download on desktop")
+                : L("下载图片", "Download image")
+            }
+            aria-label={
+              isResizedPreview
+                ? L("保存预览图", "Save preview image")
+                : L("下载图片", "Download image")
+            }
+          >
+            <Download size={14} />
+          </a>
+        ) : (
+          <button
+            type="button"
+            className="img-lb-btn"
+            disabled
+            title={L("图片加载中…", "Loading image…")}
+            aria-label={L("下载图片", "Download image")}
+          >
+            <Download size={14} />
+          </button>
+        )}
         {!hideSaveWork && (
           <SaveWorkButton
             className="img-lb-btn"
@@ -357,6 +395,8 @@ export interface ImageLightboxStageProps {
   stage: ReturnType<typeof useZoomPanStage>;
   imgRef: React.RefObject<HTMLImageElement | null>;
   effectiveSrc: string;
+  mediaLoading?: boolean;
+  mediaFailed?: boolean;
   activeItem: LightboxImageItem;
   activeFileRef?: string;
   fileActions: ReturnType<typeof useFileActions>;
@@ -401,6 +441,8 @@ export function ImageLightboxStage({
   stage,
   imgRef,
   effectiveSrc,
+  mediaLoading,
+  mediaFailed,
   activeItem,
   activeFileRef,
   fileActions,
@@ -408,6 +450,7 @@ export function ImageLightboxStage({
   onNext,
   onNaturalSize,
 }: ImageLightboxStageProps) {
+  const { L } = useI18n();
   const swipeHandlers = useLightboxSwipeNav({
     enabled: isMulti && !stage.canPan,
     onPrev,
@@ -435,33 +478,41 @@ export function ImageLightboxStage({
                 : undefined
             }
           >
-            <img
-              ref={imgRef}
-              key={effectiveSrc}
-              src={effectiveSrc}
-              alt={activeItem.alt || ""}
-              draggable={false}
-              className={`img-lb-img${stage.scaledWidth && stage.scaledHeight ? " is-sized" : ""}`}
-              onClick={(e) => e.stopPropagation()}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                stage.handleToggleFitOrActual();
-              }}
-              onLoad={(e) => {
-                const img = e.currentTarget;
-                if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                  onNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
-                }
-              }}
-              onContextMenu={(e) => {
-                if (!activeFileRef || !fileActions) return;
-                fileActions.openContextMenu(e, {
-                  fileRef: activeFileRef,
-                  label: activeItem.alt,
-                  imageSrc: activeItem.src,
-                });
-              }}
-            />
+            {effectiveSrc ? (
+              <img
+                ref={imgRef}
+                key={effectiveSrc}
+                src={effectiveSrc}
+                alt={activeItem.alt || ""}
+                draggable={false}
+                className={`img-lb-img${stage.scaledWidth && stage.scaledHeight ? " is-sized" : ""}`}
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  stage.handleToggleFitOrActual();
+                }}
+                onLoad={(e) => {
+                  const img = e.currentTarget;
+                  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                    onNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
+                  }
+                }}
+                onContextMenu={(e) => {
+                  if (!activeFileRef || !fileActions) return;
+                  fileActions.openContextMenu(e, {
+                    fileRef: activeFileRef,
+                    label: activeItem.alt,
+                    imageSrc: activeItem.src,
+                  });
+                }}
+              />
+            ) : mediaFailed ? (
+              <span className="m-img-fallback" role="img" aria-label={activeItem.alt || L("图片加载失败", "Failed to load image")}>
+                {L("图片加载失败", "Failed to load image")}
+              </span>
+            ) : (
+              <span className="m-img-skeleton" aria-busy={mediaLoading || undefined} aria-hidden="true" />
+            )}
           </div>
         </div>
       </div>

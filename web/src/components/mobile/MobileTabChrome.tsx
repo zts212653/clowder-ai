@@ -1,5 +1,29 @@
 import { ChevronDown, Lock, RefreshCw } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  getAndroidUpdateState,
+  hasAndroidUpdateReady,
+  subscribeAndroidEvents,
+  supportsAndroidSelfUpdate,
+  type AndroidUpdateState,
+} from "../../lib/androidBridge";
 import type { RelayHostState } from "../../lib/relayClient";
+
+export function useAndroidUpdateState(): AndroidUpdateState | null {
+  const [state, setState] = useState<AndroidUpdateState | null>(() =>
+    supportsAndroidSelfUpdate() ? getAndroidUpdateState() : null,
+  );
+
+  useEffect(() => {
+    if (!supportsAndroidSelfUpdate()) return;
+    setState(getAndroidUpdateState());
+    return subscribeAndroidEvents((ev) => {
+      if (ev.type === "update_state") setState(ev.state);
+    });
+  }, []);
+
+  return state;
+}
 
 export function MobileHostPill({
   activeHost,
@@ -12,12 +36,18 @@ export function MobileHostPill({
   L: (zh: string, en: string) => string;
   onOpenDevices: () => void;
 }) {
+  const updateState = useAndroidUpdateState();
+  const hasUpdate = hasAndroidUpdateReady(updateState);
   return (
     <button
       type="button"
       className="m-host-pill"
       onClick={onOpenDevices}
-      aria-label={L("切换电脑或管理设备", "Switch computer or manage devices")}
+      aria-label={
+        hasUpdate
+          ? L("切换电脑、管理设备或更新客户端", "Switch computer, manage devices, or update app")
+          : L("切换电脑或管理设备", "Switch computer or manage devices")
+      }
     >
       <span
         className={`m-dot ${
@@ -28,6 +58,7 @@ export function MobileHostPill({
         {activeHost?.deviceName ?? L("未配对电脑", "No computer")}
       </span>
       <ChevronDown size={13} />
+      {hasUpdate && <span className="m-host-pill-update-dot" aria-hidden="true" />}
     </button>
   );
 }
@@ -51,6 +82,25 @@ export function MobileUnpairedEmpty({
       <button type="button" className="btn primary" onClick={onOpenDevices}>
         {L("立即配对电脑", "Pair computer")}
       </button>
+    </div>
+  );
+}
+
+export function MobileTabLoadingFallback({
+  title,
+  label,
+}: {
+  title: string;
+  label: string;
+}) {
+  return (
+    <div className="m-tab-page">
+      <header className="m-page-header">
+        <h1 className="m-page-title">{title}</h1>
+      </header>
+      <div className="m-empty-center">
+        <p>{label}</p>
+      </div>
     </div>
   );
 }

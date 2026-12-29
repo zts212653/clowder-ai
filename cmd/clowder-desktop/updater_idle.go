@@ -120,7 +120,8 @@ func (u *desktopUpdater) markQuietRestartForIdle() {
 	if dataPath == "" {
 		return
 	}
-	hidden := win != nil && (!win.IsVisible() || win.IsMinimised())
+	// Cocoa also considers a fully occluded window invisible.
+	hidden := (u.trayHidden != nil && u.trayHidden()) || (win != nil && win.IsMinimised())
 	if err := updater.MarkQuietRestart(filepath.Dir(dataPath), hidden); err != nil {
 		log.Printf("warn: mark quiet restart: %v", err)
 	}

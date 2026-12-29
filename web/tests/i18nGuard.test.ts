@@ -7,16 +7,16 @@ import ts from "typescript";
 const CJK_RE = /[\u4e00-\u9fff]/;
 
 // Dictionaries where bilingual zh/en literals are intentionally defined.
-const DICTIONARY_FILES = new Set(["lib/i18n.ts", "lib/uiStyle.tsx", "lib/avatarCatalog.ts"]);
+const DICTIONARY_FILES = new Set(["lib/i18n.ts", "lib/uiStyle.tsx", "lib/avatarCatalog.ts", "lib/catEmotes.ts"]);
 
 // Explicit narrow allowlist of non-UI protocol/backend matcher literals.
 // Never add display copy here — wrap UI copy in t(...), L(zh, en), or tr(zh, en).
 const PROTOCOL_CJK_ALLOWLIST: Record<string, ReadonlySet<string>> = {
   "components/chat/ChatPane.tsx": new Set(["自动重试"]),
-  "components/mobile/MobileComposer.tsx": new Set(["全体"]),
   "lib/changelogView.ts": new Set(["新功能", "改进", "优化", "修复"]),
-  "lib/composerHighlight.ts": new Set(["全体", "本帖", "本话题"]),
+  "lib/composerHighlight.ts": new Set(["全体", "所有人", "本帖", "本话题"]),
   "lib/notifications.ts": new Set(["外部事件提醒：", "已暂停自动接力"]),
+  "lib/sidebarCatGroups.ts": new Set(["好友对话", "的好友对话", "我的猫咖"]),
   "lib/routingPreview.ts": new Set([
     "本帖",
     "本话题",

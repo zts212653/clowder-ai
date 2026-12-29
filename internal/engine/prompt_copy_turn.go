@@ -51,8 +51,10 @@ type turnPromptCopy struct {
 	goalDraftFmt               string
 	newTopicFallback           string
 	titleAutoFmt               string
-	titleNamedFmt              string
 }
+
+const zhPersistPriors = "\n自动换气会滑窗截断历史。统筹须当轮将人类提供的参考资料、外部经验、跨话题引用和工作区事实文档提炼进 rsi/evolution.md，约束入 ## 约束锁尺，事实、经验与高价值待验方向入 ## 先验与线索，禁止只留在聊天中。"
+const enPersistPriors = "\nAutomatic session resets truncate chat history. In the same turn, the lead must distill human references, external experience, cross-topic citations and workspace documents into rsi/evolution.md. Put constraints under ## 约束锁尺 and facts, lessons and promising hypotheses under ## 先验与线索. Never rely on chat alone."
 
 var zhTurnCopy = turnPromptCopy{
 	exhaustedPeersHead:         "[同伴额度提醒] 以下同伴当前额度已耗尽，请勿向其交接（handoff）、派单（topic spawn --to）或私聊（peer send），优先改派其他可用同伴或自行处理：\n",
@@ -102,10 +104,9 @@ var zhTurnCopy = turnPromptCopy{
 	goalLockRound1:             "初始任务基线（冲突时以人类最新公屏原话与 evolution.md 约束锁尺为准）",
 	goalLockManual:             "人类锁定目标（仅人类可修改，Agent 只读遵循）",
 	goalSetFmt:                 "[RSI 模式 · %s]\n%s",
-	goalDraftFmt:               "[RSI 模式 · 首次起草初始任务基线]\n当前尚未设定持久目标。请结合上下文调用 `%s topic goal \"目标文本\"`（多行可用 stdin 传 `-`，建议 3–6 行精炼写清：目标、禁止滑向的红线、检验标准）。提交后作为初始任务基线注入，冲突时以人类最新公屏原话与 evolution.md 约束锁尺为准。",
+	goalDraftFmt:               "[RSI 模式 · 首次起草初始任务基线]\n当前尚未设定持久目标。请结合上下文调用 `%s topic goal \"目标文本\"`（多行可用 stdin 传 `-`，建议 3–6 行精炼）：仅锚定不可变的外部终极目标、硬验收容差与安全边界，严禁写入具体成员分工、临时顶班安排或局部实验配方（动态分工随实时 <environment> 自主调整）。提交后作为初始任务基线注入，冲突时以人类最新公屏原话与 evolution.md 约束锁尺为准。" + zhPersistPriors,
 	newTopicFallback:           "新话题",
 	titleAutoFmt:               "[话题标题] 当前标题为「%s」（自动占位）。请在本轮调用 `%s topic title \"简短准确标题\"`（建议 4–16 字）为其命名。",
-	titleNamedFmt:              "[话题标题] 当前标题为「%s」（仅当讨论重心已明显切换时，调用 `%s topic title \"新标题\"` 刷新；否则无需调用）。",
 }
 
 var enTurnCopy = turnPromptCopy{
@@ -156,8 +157,7 @@ var enTurnCopy = turnPromptCopy{
 	goalLockRound1:             "initial task baseline (latest human public corrections and evolution.md locked constraints prevail on conflict)",
 	goalLockManual:             "human-locked target (human-editable only; read-only for agents)",
 	goalSetFmt:                 "[RSI Mode · %s]\n%s",
-	goalDraftFmt:               "[RSI Mode · Draft Initial Task Baseline]\nNo persistent goal is set yet. Call `%s topic goal \"goal text\"` (or pipe via stdin `-`) with 3–6 crisp lines covering the objective, non-negotiable red lines, and verification criteria. Once submitted it is injected as the initial task baseline; on conflict, latest human public corrections and evolution.md locked constraints prevail.",
+	goalDraftFmt:               "[RSI Mode · Draft Initial Task Baseline]\nNo persistent goal is set yet. Call `%s topic goal \"goal text\"` (or pipe via stdin `-`) with 3–6 crisp lines: anchor only the immutable external end goal, hard acceptance tolerances, and safety boundaries—never member assignments, temporary staffing, or local experiment recipes (dynamic staffing adapts from live <environment>). Once submitted it is injected as the initial task baseline; on conflict, latest human public corrections and evolution.md locked constraints prevail." + enPersistPriors,
 	newTopicFallback:           "New Topic",
 	titleAutoFmt:               "[Topic Title] Current title is \"%s\" (auto placeholder). Call `%s topic title \"Short Accurate Title\"` (3–8 words) in this turn to name it.",
-	titleNamedFmt:              "[Topic Title] Current title is \"%s\" (call `%s topic title \"New Title\"` only if the topic focus has clearly shifted; otherwise no need).",
 }

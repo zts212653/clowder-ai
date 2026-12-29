@@ -54,6 +54,8 @@ type Manager struct {
 	cfg                 Config
 	memories            []Memory
 	loops               []OpenLoop
+	captures            []Capture
+	sessionDirs         *runtime.SessionScanDirs
 	organizing          bool
 	organizeScopeMsgIDs map[string]bool
 	organizeScopeSince  time.Time
@@ -184,6 +186,7 @@ func (m *Manager) Dir() string { return m.dir }
 func (m *Manager) configPath() string   { return filepath.Join(m.dir, "config.json") }
 func (m *Manager) memoriesPath() string { return filepath.Join(m.dir, "memories.json") }
 func (m *Manager) loopsPath() string    { return filepath.Join(m.dir, "loops.json") }
+func (m *Manager) capturesPath() string { return filepath.Join(m.dir, "captures.json") }
 
 func (m *Manager) loadLocked() error {
 	if m.loaded {
@@ -220,6 +223,12 @@ func (m *Manager) loadLocked() error {
 	for i := range m.loops {
 		if m.loops[i].Status != "done" {
 			m.loops[i].Status = "pending"
+		}
+	}
+	m.captures = loadCapturesFile(m.capturesPath())
+	for i := range m.captures {
+		if m.captures[i].Status != "digested" {
+			m.captures[i].Status = "pending"
 		}
 	}
 	m.loaded = true
@@ -629,10 +638,11 @@ func (m *Manager) Snapshot(ctx context.Context) (Snapshot, error) {
 		loops[i] = lp
 	}
 	return Snapshot{
-		Config:     cfg,
-		Organizing: m.organizing,
-		Memories:   mems,
-		Loops:      loops,
+		Config:          cfg,
+		Organizing:      m.organizing,
+		Memories:        mems,
+		Loops:           loops,
+		PendingCaptures: countPendingCaptures(m.captures),
 	}, nil
 }
 
@@ -682,6 +692,10 @@ func (m *Manager) UpdateConfig(ctx context.Context, in UpdateConfigInput) (Snaps
 	}
 	if in.AutoOrganize != nil {
 		m.cfg.AutoOrganize = *in.AutoOrganize
+	}
+	if in.ScanExternalCLI != nil {
+		v := *in.ScanExternalCLI
+		m.cfg.ScanExternalCLI = &v
 	}
 	if in.IntervalHours != nil {
 		v := *in.IntervalHours

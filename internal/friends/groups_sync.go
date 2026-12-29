@@ -19,37 +19,6 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-func sanitizeGroupCats(cats []store.CatGroupCat) []store.CatGroupCat {
-	return sanitizeGroupCatsWithBudget(cats, true)
-}
-
-func sanitizeGroupCatsWithBudget(cats []store.CatGroupCat, enforceTotal bool) []store.CatGroupCat {
-	if len(cats) == 0 {
-		return []store.CatGroupCat{}
-	}
-	out := make([]store.CatGroupCat, 0, len(cats))
-	usedBytes := 0
-	for _, c := range cats {
-		name := sanitizeDisplayLabel(c.Name, 48)
-		if name == "" {
-			continue
-		}
-		avatar := sanitizeFriendCatAvatar(c.Avatar)
-		if enforceTotal {
-			avatar = applyCatAvatarBudget(avatar, &usedBytes)
-		}
-		out = append(out, store.CatGroupCat{
-			ID:      strings.TrimSpace(c.ID),
-			Name:    name,
-			Color:   sanitizeDisplayLabel(c.Color, 24),
-			Avatar:  avatar,
-			Adapter: sanitizeDisplayLabel(c.Adapter, 32),
-			Model:   sanitizeDisplayLabel(c.Model, 64),
-		})
-	}
-	return out
-}
-
 // BroadcastLocalProfileAsync schedules BroadcastLocalProfile inside the GroupManager lifecycle
 // so Close/SetDraining cancels and drains in-flight profile writes before returning.
 func (m *GroupManager) BroadcastLocalProfileAsync() {
@@ -262,15 +231,28 @@ func (m *GroupManager) acceptSealedInvite(ctx context.Context, sealedB64 string)
 		}
 		topicID = tp.ID
 	}
+	directPeerID := store.CatGroupModeMulti
+	switch strings.ToLower(strings.TrimSpace(inv.RoomKind)) {
+	case "direct":
+		directPeerID = strings.TrimSpace(fromDeviceID)
+	case "group":
+		directPeerID = store.CatGroupModeMulti
+	default:
+		// Legacy peer invite without roomKind: only recognize default direct-chat titles with <=2 members.
+		if store.IsDefaultDirectRoomName(inv.Name) && len(inv.Members) <= 2 {
+			directPeerID = strings.TrimSpace(fromDeviceID)
+		}
+	}
 	g, err := m.store.UpsertCatGroup(ctx, store.CatGroup{
-		ID:         inv.RoomID,
-		TopicID:    topicID,
-		HubURL:     hubURL,
-		Name:       cleanGroupName(inv.Name),
-		RoomKeyB64: inv.RoomKeyB64,
-		Epoch:      inv.Epoch,
-		MyCatIDs:   myCatIDs,
-		WakePolicy: store.GroupWakeConfirm,
+		ID:           inv.RoomID,
+		TopicID:      topicID,
+		HubURL:       hubURL,
+		Name:         cleanGroupName(inv.Name),
+		RoomKeyB64:   inv.RoomKeyB64,
+		Epoch:        inv.Epoch,
+		MyCatIDs:     myCatIDs,
+		WakePolicy:   store.GroupWakeConfirm,
+		DirectPeerID: directPeerID,
 	})
 	if err != nil {
 		return err
@@ -340,6 +322,9 @@ func (m *GroupManager) syncGroupLocked(ctx context.Context, groupID string) erro
 		if len(resp.Members) > 0 {
 			if err := m.reconcileRoster(ctx, g.ID, resp.Members); err != nil {
 				return err
+			}
+			if fresh, ferr := m.store.GetCatGroup(ctx, g.ID); ferr == nil {
+				g = fresh
 			}
 		}
 		prevSeq := g.LastSyncedSeq
@@ -425,6 +410,7 @@ func (m *GroupManager) reconcileRoster(ctx context.Context, groupID string, memb
 	if err := m.store.ReplaceCatGroupMembers(ctx, groupID, roster); err != nil {
 		return err
 	}
+	m.reconcileDirectRoomState(ctx, groupID, roster, myID)
 	m.clearWorkingRemovedMembers(groupID, members)
 	return nil
 }
@@ -462,18 +448,30 @@ func (m *GroupManager) processIncomingRecordState(ctx context.Context, g *store.
 			return err
 		}
 	}
-	if wire.Kind == "rename" && strings.TrimSpace(wire.GroupName) != "" {
-		nextName := cleanGroupName(wire.GroupName)
-		if nextName != g.Name {
-			g.Name = nextName
-			if _, err := m.store.UpsertCatGroup(ctx, *g); err != nil {
+	if wire.Kind == "rename" {
+		if m.IsDirectChat(ctx, *g) {
+			if err := m.store.UpdateCatGroupSyncSeq(ctx, g.ID, rec.Seq); err != nil {
 				return err
 			}
-			m.mu.RLock()
-			renameFn := m.renameTopicFn
-			m.mu.RUnlock()
-			if renameFn != nil && g.TopicID != "" {
-				_ = renameFn(ctx, g.TopicID, nextName)
+			if rec.Seq > g.LastSyncedSeq {
+				g.LastSyncedSeq = rec.Seq
+			}
+			m.notifyUpdated(ctx)
+			return nil
+		}
+		if strings.TrimSpace(wire.GroupName) != "" {
+			nextName := cleanGroupName(wire.GroupName)
+			if nextName != g.Name {
+				g.Name = nextName
+				if _, err := m.store.UpsertCatGroup(ctx, *g); err != nil {
+					return err
+				}
+				m.mu.RLock()
+				renameFn := m.renameTopicFn
+				m.mu.RUnlock()
+				if renameFn != nil && g.TopicID != "" {
+					_ = renameFn(ctx, g.TopicID, nextName)
+				}
 			}
 		}
 	}
@@ -630,29 +628,7 @@ func (m *GroupManager) handleRelayRoomEvent(op string, payload json.RawMessage) 
 
 // localFilePath returns the sandboxed local attachment file path for a downloaded group file.
 func (m *GroupManager) localFilePath(topicID, fileID, name string) (string, error) {
-	base := strings.TrimSpace(m.attachmentsDir)
-	topicID = strings.TrimSpace(topicID)
-	fileID = strings.TrimSpace(fileID)
-	if base == "" {
-		return "", errors.New("attachments directory unavailable")
-	}
-	if !IsSafeIdentifier(topicID) || !IsSafeGroupIdentifier(fileID) {
-		return "", ErrInvalidGroupIdentifier
-	}
-	baseAbs, err := filepath.Abs(base)
-	if err != nil {
-		return "", err
-	}
-	baseClean := filepath.Clean(baseAbs)
-	topicDir := filepath.Clean(filepath.Join(baseClean, topicID))
-	if !procutil.HasPathPrefix(topicDir, baseClean) || procutil.SamePath(topicDir, baseClean) {
-		return "", ErrInvalidGroupIdentifier
-	}
-	full := filepath.Clean(filepath.Join(topicDir, "gf_"+fileID+"_"+SanitizeFileName(name)))
-	if !procutil.HasPathPrefix(full, topicDir) || procutil.SamePath(full, topicDir) || !procutil.HasPathPrefix(full, baseClean) {
-		return "", ErrInvalidGroupIdentifier
-	}
-	return full, nil
+	return GroupFileLocalPath(m.attachmentsDir, topicID, fileID, name)
 }
 
 func (m *GroupManager) fileIndexPath(topicID string) (string, error) {

@@ -2,6 +2,10 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -221,7 +225,7 @@ func TestSameProjectConcurrentHintAndPeerTopicOrdering(t *testing.T) {
 		mustPost(t, eng, tc.topicID, tc.msg)
 		p := waitSignalTimeout(t, promptCh, 2*time.Second, "timed out waiting for prompt ("+tc.topicID+")")
 		hasHint := strings.Contains(p, "[同项目并发提醒]")
-		if tc.wantHint && (!hasHint || !strings.Contains(p, topicB.ID) || !strings.Contains(p, "go test")) {
+		if tc.wantHint && (!hasHint || !strings.Contains(p, topicB.ID)) {
 			t.Fatalf("expected same-project concurrent hint in prompt, got:\n%s", p)
 		}
 		if !tc.wantHint && hasHint {
@@ -231,6 +235,44 @@ func TestSameProjectConcurrentHintAndPeerTopicOrdering(t *testing.T) {
 
 	close(gateB.release)
 	eng.Wait()
+}
+
+func TestSameProjectActivePeersWorktreeLabelAndStableActivity(t *testing.T) {
+	t.Parallel()
+	eng, st := setupTestEngine(t, nil)
+	ctx := context.Background()
+	mainRoot, wtRoot, plainDir := t.TempDir(), t.TempDir(), t.TempDir()
+	mustNoErr(t, os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: "+filepath.Join(mainRoot, ".git")+"\n"), 0o600))
+	proj, _ := st.EnsureProject(ctx, "repo-main", mainRoot)
+	topicA, topicB := mustTopic(t, st, store.Topic{Title: "A-当前"}, proj.ID), mustTopic(t, st, store.Topic{Title: "B-隔壁"}, proj.ID)
+	key := slotKey{topicID: topicB.ID, agentID: "codex"}
+	eng.mu.Lock()
+	eng.slots[key] = &agentSlot{busy: true, activeChannel: store.ChannelPublic, lastActivity: "Bash: grep transient-1",
+		recentPaths: []string{filepath.Join(wtRoot, "internal", "engine", "x.go"), filepath.Join(plainDir, "y.go")}}
+	eng.mu.Unlock()
+	defer func() { eng.mu.Lock(); delete(eng.slots, key); eng.mu.Unlock() }()
+	first := eng.SameProjectActivePeers(ctx, topicA, nil)
+	if len(first) != 1 || len(first[0].ActiveAgents) != 1 || first[0].ActiveAgents[0].Activity != "独立 worktree ("+filepath.Base(wtRoot)+")" {
+		t.Fatalf("expected stable worktree label, got %+v", first)
+	}
+	firstHash := BuildEnvironmentSnapshot(environmentInput{topic: topicA, concurrentPeers: first}).hash
+	eng.mu.Lock()
+	eng.slots[key].lastActivity = "Bash: grep transient-2"
+	eng.mu.Unlock()
+	if second := eng.SameProjectActivePeers(ctx, topicA, nil); second[0].ActiveAgents[0].Activity != first[0].ActiveAgents[0].Activity || BuildEnvironmentSnapshot(environmentInput{topic: topicA, concurrentPeers: second}).hash != firstHash {
+		t.Fatalf("transient lastActivity must not alter hint activity or hash: %+v", second)
+	}
+	eng.mu.Lock()
+	eng.slots[key].recentPaths = []string{filepath.Join(mainRoot, "a.go"), filepath.Join(plainDir, "b.go")}
+	eng.mu.Unlock()
+	if got := eng.SameProjectActivePeers(ctx, topicA, nil)[0].ActiveAgents[0].Activity; got != "" {
+		t.Fatalf("main repo/plain path must not be labeled: %q", got)
+	}
+	peek, err := eng.PeekTopic(ctx, topicB.ID, "claude", topicA.ID, 8)
+	list, err2 := eng.ListPeerTopics(ctx, ListPeerTopicsOptions{CurrentTopicID: topicA.ID})
+	if err != nil || err2 != nil || len(peek.ActiveAgents) != 1 || len(list) != 1 || peek.ActiveAgents[0].Activity != "Bash: grep transient-2" || list[0].ActiveAgents[0].Activity != "Bash: grep transient-2" {
+		t.Fatalf("PeekTopic/ListPeerTopics must keep live activity: %+v %+v err=%v/%v", peek.ActiveAgents, list, err, err2)
+	}
 }
 
 func TestCrossTopicPeerDMUnboundedHops(t *testing.T) {
@@ -243,7 +285,7 @@ func TestCrossTopicPeerDMUnboundedHops(t *testing.T) {
 	// Simulate sender slot in Topic A already at a high hopDepth; cross-topic DM must still succeed.
 	key := slotKey{topicID: topicA.ID, agentID: "claude"}
 	h.eng.mu.Lock()
-	h.eng.slots[key] = &agentSlot{busy: true, hopDepth: 10}
+	h.eng.slots[key] = &agentSlot{busy: true, slotTurnState: slotTurnState{hopDepth: 10}}
 	h.eng.mu.Unlock()
 	defer func() { h.eng.mu.Lock(); delete(h.eng.slots, key); h.eng.mu.Unlock() }()
 
@@ -702,7 +744,7 @@ func TestPublicSteerEntriesDoNotInjectIntoQuietDM(t *testing.T) {
 	}
 	schedMsg, err := f.st.CreateMessage(ctx, store.Message{TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderSchedule, SenderName: "sched", Content: "scheduled prompt", Status: store.StatusComplete})
 	mustNoErr(t, err)
-	gotSched, err := f.eng.deliverScheduleMessage(ctx, tp, schedMsg, "sched", "scheduled prompt", "", []string{"codex"}, agents, false, false, i18n.LocaleZhCN)
+	gotSched, err := f.eng.deliverScheduleMessage(ctx, tp, schedMsg, "sched", "scheduled prompt", "", []string{"codex"}, agents, false, false, "", i18n.LocaleZhCN)
 	if err != nil || strings.Contains(gotSched.RoutingNote, "实时注入") {
 		t.Fatalf("scheduled task must not claim live steer into DM: note=%q err=%v", gotSched.RoutingNote, err)
 	}
@@ -744,5 +786,257 @@ func TestPublicInterruptStillBreaksQuietDM(t *testing.T) {
 	f.eng.Wait()
 	if !f.canceled.Load() {
 		t.Fatalf("expected DM turn to be interrupted")
+	}
+}
+
+func TestStartingDMSlotReportsDMChannelAndIsolatesPublicAttention(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newQuietDMFixture(t)
+	tp := mustTopic(t, f.st, store.Topic{Title: "DM Slot Lifecycle Isolation", LeadAgentID: "claude", EndlessMode: true})
+
+	// Cover both pre-dequeue (enqueue -> dequeueSlotTask) and post-reset (resetSlotAfterTurn -> exit) windows.
+	key := slotKey{topicID: tp.ID, agentID: "codex"}
+	s := &agentSlot{busy: true, queue: []queuedTask{{topicID: tp.ID, agentID: "codex", replyChannel: store.ChannelDM}}}
+	f.eng.mu.Lock()
+	f.eng.slots[key] = s
+	f.eng.mu.Unlock()
+	defer func() {
+		f.eng.mu.Lock()
+		delete(f.eng.slots, key)
+		f.eng.mu.Unlock()
+	}()
+
+	assertDMChannel := func(phase string) {
+		t.Helper()
+		if _, ch, active := f.eng.ActiveTurnInfo(tp.ID, "codex"); !active || ch != store.ChannelDM {
+			t.Fatalf("%s: ActiveTurnInfo=%v/%s, want active/dm", phase, active, ch)
+		}
+		if pub := f.eng.ActivePublicAgents(tp.ID); len(pub) != 0 {
+			t.Fatalf("%s: quiet DM leaked into ActivePublicAgents: %v", phase, pub)
+		}
+		if !f.eng.isAgentInActiveDMTurn(tp.ID, "codex") {
+			t.Fatalf("%s: expected isAgentInActiveDMTurn=true", phase)
+		}
+		if ok, err := f.eng.steerPublic(tp.ID, "codex", "hello", ""); ok || !errors.Is(err, errSteerNotPublicTurn) {
+			t.Fatalf("%s: steerPublic got ok=%v err=%v, want errSteerNotPublicTurn", phase, ok, err)
+		}
+	}
+	assertDMChannel("pre-dequeue")
+
+	task, _, cancel, ok := f.eng.dequeueSlotTask(key, s)
+	if !ok {
+		t.Fatal("dequeueSlotTask returned false")
+	}
+	cancel()
+	f.eng.resetSlotAfterTurn(s, task, store.StatusComplete, false)
+	assertDMChannel("post-reset")
+	mustNoErr(t, f.eng.StopRunning(tp.ID, "codex"))
+	if !mustGetTopic(t, f.st, tp.ID).EndlessMode {
+		t.Fatal("stopping quiet DM between reset and dequeue must not disable public RSI")
+	}
+	_, err := f.st.SetTopicEndlessMode(ctx, tp.ID, false)
+	mustNoErr(t, err)
+	_, err = f.eng.PingHuman(ctx, PingHumanInput{TopicID: tp.ID, FromAgentID: "claude", Reason: "需要确认"})
+	mustNoErr(t, err)
+	if cur := mustGetTopic(t, f.st, tp.ID); cur.Status != store.TopicNeedsReply {
+		t.Fatalf("PingHuman during quiet DM must surface TopicNeedsReply, got %s", cur.Status)
+	}
+}
+
+func TestQuietDMOutlivingPublicTurnPreservesSubtopicReturnAndEndless(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	newOverlapEngine := func(t *testing.T, onPublic func(req runtime.RunRequest, emit func(runtime.Event))) (*Engine, *store.Store, chan struct{}, chan struct{}) {
+		t.Helper()
+		dmStarted, releaseDM := make(chan struct{}), make(chan struct{})
+		eng, st := setupTestEngine(t, func(rctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			if req.AgentID == "codex" && strings.Contains(req.Prompt, "dm-hold") {
+				close(dmStarted)
+				select {
+				case <-releaseDM:
+				case <-rctx.Done():
+					return
+				}
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "dm-ok"})
+				return
+			}
+			onPublic(req, emit)
+		})
+		return eng, st, dmStarted, releaseDM
+	}
+
+	t.Run("subtopic_return", func(t *testing.T) {
+		t.Parallel()
+		pubDone := make(chan struct{})
+		eng, st, dmStarted, releaseDM := newOverlapEngine(t, func(req runtime.RunRequest, emit func(runtime.Event)) {
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "public-finished"})
+			if req.AgentID == "claude" && strings.Contains(req.Prompt, "work-in-sub") {
+				close(pubDone)
+			}
+		})
+		parent := mustTopicTitle(t, st, "parent-return")
+		sub := mustTopic(t, st, store.Topic{
+			Title: "sub-dm-overlap", IsSubtopic: true, SourceTopicID: parent.ID,
+			ReturnTopicID: parent.ID, ReturnAgentID: "claude",
+		})
+		_, err := eng.SendPeerDM(ctx, PeerDMInput{TopicID: sub.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "dm-hold"})
+		mustNoErr(t, err)
+		waitSignal(t, dmStarted, "dm started")
+		mustPost(t, eng, sub.ID, "@claude work-in-sub")
+		waitSignal(t, pubDone, "public turn finished")
+		waitUntil(t, 3*time.Second, func() bool { return !eng.isAgentActive(sub.ID, "claude") }, "claude slot drained")
+		close(releaseDM)
+		eng.Wait()
+
+		if got := mustGetTopic(t, st, sub.ID); got.Status != store.TopicIdle || got.ReturnTopicID != "" {
+			t.Fatalf("subtopic should settle idle and consume return hook, got status=%s returnTopic=%q", got.Status, got.ReturnTopicID)
+		}
+		var foundReturn bool
+		for _, m := range mustMessages(t, st, parent.ID) {
+			if strings.Contains(m.Content, "public-finished") {
+				foundReturn = true
+			}
+		}
+		if !foundReturn {
+			t.Fatal("expected subtopic return delivered to parent after concurrent DM finished")
+		}
+	})
+
+	for _, noToolPause := range []bool{false, true} {
+		name := "endless_with_tools_continues"
+		if noToolPause {
+			name = "endless_third_no_tool_pauses"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var leadRuns atomic.Int32
+			round2Seen, round3Ready, releaseR3 := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			eng, st, dmStarted, releaseDM := newOverlapEngine(t, func(req runtime.RunRequest, emit func(runtime.Event)) {
+				n := leadRuns.Add(1)
+				if !noToolPause {
+					emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t1", ToolName: "bash"})
+					emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "t1", ToolName: "bash", ToolOutput: "ok"})
+				} else if n == 3 {
+					close(round3Ready)
+					<-releaseR3
+				}
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "round-ok"})
+				if !noToolPause && n == 2 {
+					close(round2Seen)
+				}
+			})
+			eng.SetEndlessTuningForTest(nil, time.Millisecond, time.Millisecond, 15)
+			tp := mustTopic(t, st, store.Topic{Title: name, LeadAgentID: "claude", EndlessMode: true})
+			if noToolPause {
+				mustPost(t, eng, tp.ID, "@claude start-rsi")
+				waitSignal(t, round3Ready, "round 3")
+				_, err := eng.SendPeerDM(ctx, PeerDMInput{TopicID: tp.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "dm-hold"})
+				mustNoErr(t, err)
+				waitSignal(t, dmStarted, "dm started")
+				close(releaseR3)
+				waitUntil(t, 3*time.Second, func() bool { return !eng.isAgentActive(tp.ID, "claude") }, "round 3 drained")
+				close(releaseDM)
+				eng.Wait()
+				if got := mustGetTopic(t, st, tp.ID); got.EndlessMode || leadRuns.Load() != 3 || got.Status != store.TopicNeedsReply {
+					t.Fatalf("expected RSI paused at round 3, got runs=%d status=%s endless=%v", leadRuns.Load(), got.Status, got.EndlessMode)
+				}
+				return
+			}
+			_, err := eng.SendPeerDM(ctx, PeerDMInput{TopicID: tp.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "dm-hold"})
+			mustNoErr(t, err)
+			waitSignal(t, dmStarted, "dm started")
+			mustPost(t, eng, tp.ID, "@claude start-rsi")
+			waitUntil(t, 3*time.Second, func() bool { return leadRuns.Load() >= 1 && !eng.isAgentActive(tp.ID, "claude") }, "round 1 finished")
+			close(releaseDM)
+			waitSignalTimeout(t, round2Seen, 5*time.Second, "expected RSI round 2 to start after concurrent DM finished")
+			eng.Cancel(tp.ID, "")
+			eng.Wait()
+		})
+	}
+
+	t.Run("idle_subtopic_dm_does_not_return", func(t *testing.T) {
+		t.Parallel()
+		eng, st := setupTestEngine(t, staticReplyHandler("dm-only"))
+		parent := mustTopicTitle(t, st, "parent-idle-dm")
+		sub := mustTopic(t, st, store.Topic{
+			Title: "sub-idle-dm", IsSubtopic: true, SourceTopicID: parent.ID,
+			ReturnTopicID: parent.ID, ReturnAgentID: "claude",
+		})
+		_, err := st.CreateMessage(ctx, store.Message{TopicID: sub.ID, Channel: store.ChannelPublic, SenderType: store.SenderAgent, AgentID: "claude", Content: "prior", Status: store.StatusComplete})
+		mustNoErr(t, err)
+		_, err = eng.SendPeerDM(ctx, PeerDMInput{TopicID: sub.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "quiet ping"})
+		mustNoErr(t, err)
+		eng.Wait()
+		if got := mustGetTopic(t, st, sub.ID); got.ReturnTopicID != parent.ID {
+			t.Fatalf("idle subtopic DM must not consume return hook, got %+v", got)
+		}
+	})
+}
+
+func TestSummarizeToolActivity(t *testing.T) {
+	t.Parallel()
+	longScript := "node -e '\nconst { spawn } = require(\"child_process\");\nconst p = spawn(\"/Applications/App/dsh\", [\"--profile\", \"acp\"]);\nconsole.log(p.pid);\n'"
+	cases := []struct {
+		name      string
+		toolName  string
+		rawInput  string
+		wantExact string
+		wantHas   string
+		wantNo    string
+	}{
+		{
+			name:     "dedupe multiline command",
+			toolName: longScript,
+			rawInput: `{"CommandLine": ` + fmt.Sprintf("%q", longScript) + `}`,
+			wantHas:  "node -e ' const { spawn }",
+			wantNo:   ": node -e",
+		},
+		{
+			name:     "dedupe long file path keeping basename",
+			toolName: "File ../clowder-ai-win-elevate/internal/elevate/win_platform_windows.go",
+			rawInput: `{"path": "../clowder-ai-win-elevate/internal/elevate/win_platform_windows.go"}`,
+			wantHas:  "win_platform_windows.go",
+			wantNo:   ": win_platform_windows.go",
+		},
+		{
+			name:      "standard read tool",
+			toolName:  "Read",
+			rawInput:  `{"file_path": "/repo/internal/server/server.go"}`,
+			wantExact: "Read: server.go",
+		},
+		{
+			name:      "standard shell tool",
+			toolName:  "run_command",
+			rawInput:  `{"CommandLine": "go test ./internal/engine"}`,
+			wantExact: "run_command: go test ./internal/engine",
+		},
+		{
+			name:      "subagent role",
+			toolName:  "invoke_subagent",
+			rawInput:  `{"Role": "Code Reviewer"}`,
+			wantExact: "子代理: Code Reviewer",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := summarizeToolActivity(tc.toolName, tc.rawInput)
+			if strings.ContainsAny(got, "\r\n") {
+				t.Fatalf("activity must be single-line, got %q", got)
+			}
+			if n := len([]rune(got)); n > maxToolActivityRunes {
+				t.Fatalf("activity rune length %d > %d: %q", n, maxToolActivityRunes, got)
+			}
+			if tc.wantExact != "" && got != tc.wantExact {
+				t.Fatalf("got %q, want %q", got, tc.wantExact)
+			}
+			if tc.wantHas != "" && !strings.Contains(got, tc.wantHas) {
+				t.Fatalf("got %q, missing %q", got, tc.wantHas)
+			}
+			if tc.wantNo != "" && strings.Contains(got, tc.wantNo) {
+				t.Fatalf("got %q, must not contain %q", got, tc.wantNo)
+			}
+		})
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -32,58 +33,60 @@ func summarizeSteerPreview(content string, attachments []store.Attachment) strin
 
 var errSteerNotPublicTurn = errors.New("steer target is running a non-public turn")
 
-// trySteerActive attempts a live mid-turn Steer() on an active agent run (local or
+type steerRequest struct {
+	topicID      string
+	agentID      string
+	text         string
+	seenMsgID    string
+	attachments  []runtime.Attachment
+	publicOnly   bool
+	splitSegment bool
+	deferSplit   bool
+	localOnly    bool
+	eventMeta    *store.EventMeta
+	allowSlot    func(*agentSlot) bool
+}
+
+// steerPublic steers only into an active public-channel turn with segment splitting.
+// Busy DM turns return errSteerNotPublicTurn.
+func (e *Engine) steerPublic(topicID, agentID, text, seenMsgID string, attachments ...runtime.Attachment) (bool, error) {
+	return e.steerActive(steerRequest{
+		topicID: topicID, agentID: agentID, text: text, seenMsgID: seenMsgID,
+		attachments: attachments, publicOnly: true, splitSegment: true,
+	})
+}
+
+// steerActive attempts a live mid-turn Steer() on an active agent run (local or
 // draining remotely in a predecessor instance) without holding e.mu across I/O.
 // On success, it marks ONLY the steered message ID as seen so concurrent peer messages are never skipped.
-func (e *Engine) trySteerActive(topicID, agentID, steerText, seenMsgID string, splitSegment bool, attachments ...runtime.Attachment) (bool, error) {
-	return e.trySteerActiveWithEventMeta(topicID, agentID, steerText, seenMsgID, splitSegment, nil, attachments...)
-}
-
-func (e *Engine) trySteerActiveWithEventMeta(topicID, agentID, steerText, seenMsgID string, splitSegment bool, eventMeta *store.EventMeta, attachments ...runtime.Attachment) (bool, error) {
-	if e.hasRemoteSlot(topicID, agentID) {
-		return e.trySteerRemote(topicID, agentID, steerText, seenMsgID, splitSegment, false, attachments...)
-	}
-	return e.trySteerLocalWithGuardAndMeta(topicID, agentID, steerText, seenMsgID, splitSegment, nil, eventMeta, attachments...)
-}
-
-// trySteerPublicActive steers only into a public-channel turn; busy DM turns return errSteerNotPublicTurn.
-func (e *Engine) trySteerPublicActive(topicID, agentID, steerText, seenMsgID string, splitSegment bool, attachments ...runtime.Attachment) (bool, error) {
-	return e.trySteerPublicActiveWithEventMeta(topicID, agentID, steerText, seenMsgID, splitSegment, nil, attachments...)
-}
-
-func (e *Engine) trySteerPublicActiveWithEventMeta(topicID, agentID, steerText, seenMsgID string, splitSegment bool, eventMeta *store.EventMeta, attachments ...runtime.Attachment) (bool, error) {
-	if e.hasRemoteSlot(topicID, agentID) {
-		return e.trySteerRemote(topicID, agentID, steerText, seenMsgID, splitSegment, true, attachments...)
-	}
-	return e.trySteerLocalPublic(topicID, agentID, steerText, seenMsgID, splitSegment, eventMeta, attachments...)
-}
-
-func (e *Engine) trySteerLocalPublic(topicID, agentID, steerText, seenMsgID string, splitSegment bool, eventMeta *store.EventMeta, attachments ...runtime.Attachment) (bool, error) {
-	notPublic := false
-	allowLocked := func(s *agentSlot) bool {
-		if normalizeChannel(s.activeChannel) != store.ChannelPublic {
-			notPublic = true
-			return false
+func (e *Engine) steerActive(req steerRequest) (bool, error) {
+	if e.hasRemoteSlot(req.topicID, req.agentID) {
+		if req.localOnly {
+			return false, runtime.ErrSteerClosed
 		}
-		return true
+		ok, err := e.steerRemote(req)
+		if ok || !errors.Is(err, runtime.ErrSteerClosed) || e.hasRemoteSlot(req.topicID, req.agentID) {
+			return ok, err
+		}
 	}
-	ok, err := e.trySteerLocalWithGuardAndMeta(topicID, agentID, steerText, seenMsgID, splitSegment, allowLocked, eventMeta, attachments...)
-	if !ok && notPublic && (err == nil || errors.Is(err, runtime.ErrSteerClosed)) {
-		return false, errSteerNotPublicTurn
+	return e.steerLocal(req)
+}
+
+func (e *Engine) steerLocal(req steerRequest) (bool, error) {
+	key := slotKey{topicID: req.topicID, agentID: req.agentID}
+	matchSlot := func(s *agentSlot) (allowed, notPublic bool) {
+		if s == nil || !s.busy {
+			return false, false
+		}
+		if req.publicOnly && s.effectiveChannel() != store.ChannelPublic {
+			return false, true
+		}
+		if req.allowSlot != nil && !req.allowSlot(s) {
+			return false, false
+		}
+		return true, false
 	}
-	return ok, err
-}
 
-func (e *Engine) trySteerLocal(topicID, agentID, steerText, seenMsgID string, splitSegment bool, attachments ...runtime.Attachment) (bool, error) {
-	return e.trySteerLocalWithGuardAndMeta(topicID, agentID, steerText, seenMsgID, splitSegment, nil, nil, attachments...)
-}
-
-func (e *Engine) trySteerLocalWithGuard(topicID, agentID, steerText, seenMsgID string, splitSegment bool, allowLocked func(*agentSlot) bool, attachments ...runtime.Attachment) (bool, error) {
-	return e.trySteerLocalWithGuardAndMeta(topicID, agentID, steerText, seenMsgID, splitSegment, allowLocked, nil, attachments...)
-}
-
-func (e *Engine) trySteerLocalWithGuardAndMeta(topicID, agentID, steerText, seenMsgID string, splitSegment bool, allowLocked func(*agentSlot) bool, eventMeta *store.EventMeta, attachments ...runtime.Attachment) (bool, error) {
-	key := slotKey{topicID: topicID, agentID: agentID}
 	e.mu.Lock()
 	expired := e.expirePlannedRestartLocked(time.Now().UTC())
 	if e.handover.shuttingDown {
@@ -97,14 +100,8 @@ func (e *Engine) trySteerLocalWithGuardAndMeta(topicID, agentID, steerText, seen
 	var h runtime.RunHandle
 	var seg *runSegment
 	var readyCh <-chan struct{}
-	if s != nil && s.busy {
-		if allowLocked != nil && !allowLocked(s) {
-			e.mu.Unlock()
-			if expired {
-				e.deleteExpiredPlannedRestartSetting()
-			}
-			return false, nil
-		}
+	allowed, notPublic := matchSlot(s)
+	if allowed {
 		h = s.handle
 		seg = s.activeSeg
 		readyCh = s.handleReady
@@ -112,6 +109,12 @@ func (e *Engine) trySteerLocalWithGuardAndMeta(topicID, agentID, steerText, seen
 	e.mu.Unlock()
 	if expired {
 		e.deleteExpiredPlannedRestartSetting()
+	}
+	if !allowed {
+		if notPublic {
+			return false, errSteerNotPublicTurn
+		}
+		return false, runtime.ErrSteerClosed
 	}
 
 	if h == nil && readyCh != nil {
@@ -121,7 +124,8 @@ func (e *Engine) trySteerLocalWithGuardAndMeta(topicID, agentID, steerText, seen
 			waitTimer.Stop()
 			e.mu.Lock()
 			if s := e.slots[key]; s != nil && s.busy {
-				if allowLocked == nil || allowLocked(s) {
+				allowed, notPublic = matchSlot(s)
+				if allowed {
 					h = s.handle
 					seg = s.activeSeg
 				}
@@ -132,32 +136,37 @@ func (e *Engine) trySteerLocalWithGuardAndMeta(topicID, agentID, steerText, seen
 	}
 
 	if h == nil {
+		if notPublic {
+			return false, errSteerNotPublicTurn
+		}
 		return false, runtime.ErrSteerClosed
 	}
 
 	var steerTok uint64
-	if splitSegment && seg != nil {
-		steerTok = seg.beginSteerWithMeta(seenMsgID, eventMeta)
+	if req.splitSegment && seg != nil {
+		steerTok = seg.beginSteerWithMeta(req.seenMsgID, req.eventMeta, req.deferSplit)
 	}
 	steerCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	if err := h.Steer(steerCtx, steerText, attachments...); err != nil {
+	if err := h.Steer(steerCtx, req.text, req.attachments...); err != nil {
 		if steerTok != 0 {
 			seg.cancelSteer(steerTok)
 		}
 		if errors.Is(err, runtime.ErrSteerUnsupported) {
-			applog.Debug("engine", "steer.unsupported", "topic", applog.ShortID(topicID), "agent", agentID)
+			applog.Debug("engine", "steer.unsupported", "topic", applog.ShortID(req.topicID), "agent", req.agentID)
 		} else {
-			applog.Warn("engine", "steer.fail", "topic", applog.ShortID(topicID), "agent", agentID, "err", err)
+			applog.Warn("engine", "steer.fail", "topic", applog.ShortID(req.topicID), "agent", req.agentID, "err", err)
 		}
 		return false, err
 	}
-	applog.Info("engine", "steer.sent", "topic", applog.ShortID(topicID), "agent", agentID)
-	if strings.TrimSpace(seenMsgID) != "" {
-		_ = e.store.MarkMessagesSeen(context.Background(), topicID, agentID, []string{seenMsgID})
+	if req.splitSegment && seg != nil {
+		if !seg.commitSteerWithMeta(steerTok, req.seenMsgID, req.eventMeta) {
+			return false, runtime.ErrSteerClosed
+		}
 	}
-	if splitSegment && seg != nil {
-		seg.commitSteerWithMeta(steerTok, seenMsgID, eventMeta)
+	applog.Info("engine", "steer.sent", "topic", applog.ShortID(req.topicID), "agent", req.agentID)
+	if strings.TrimSpace(req.seenMsgID) != "" {
+		_ = e.store.MarkMessagesSeen(context.Background(), req.topicID, req.agentID, []string{req.seenMsgID})
 	}
 	return true, nil
 }
@@ -172,7 +181,81 @@ func (e *Engine) commitSteerSegment(topicID, agentID, msgID string) {
 		seg = s.activeSeg
 	}
 	e.mu.Unlock()
-	seg.commitSteer(0, msgID)
+	seg.commitSteerWithMeta(0, msgID, nil)
+}
+
+func (tr *turnRunner) tryRecoverUnansweredHumanSteer(tailMsg store.Message, unansweredSteerIDs []string, sig turnSlotSignals) bool {
+	if tr.channel != store.ChannelPublic || sig.act != nil || sig.pingReason != "" {
+		return false
+	}
+	e := tr.e
+	e.mu.Lock()
+	draining := e.handover.draining
+	stopping := e.handover.shuttingDown || e.handover.resetPending
+	e.mu.Unlock()
+	if stopping {
+		return false
+	}
+	task := tr.task
+	ctx := context.Background()
+
+	candidates := append([]string(nil), unansweredSteerIDs...)
+	if tid := strings.TrimSpace(tailMsg.TriggerMessageID); tid != "" && !slices.Contains(candidates, tid) {
+		candidates = append(candidates, tid)
+	}
+	var steerMsg store.Message
+	var unmarkIDs []string
+	for _, id := range candidates {
+		id = strings.TrimSpace(id)
+		if id == "" || id == task.trigger.ID {
+			continue
+		}
+		m, err := e.store.GetMessage(ctx, id)
+		if err != nil || m.TopicID != task.topicID || m.Channel != store.ChannelPublic {
+			continue
+		}
+		if !((!sig.proposedApproval && m.SenderType == store.SenderUser) || isWakeableApprovalReceipt(ctx, e.store, m)) {
+			continue
+		}
+		unmarkIDs = append(unmarkIDs, m.ID)
+		if steerMsg.ID == "" || m.Seq >= steerMsg.Seq {
+			steerMsg = m
+		}
+	}
+	if steerMsg.ID == "" {
+		return false
+	}
+	if tp, tErr := e.store.GetTopic(ctx, task.topicID); tErr != nil || tp.Archived {
+		return false
+	}
+	_ = e.store.UnmarkMessagesSeen(ctx, task.topicID, tr.agent.ID, unmarkIDs)
+	if draining {
+		if onDel := e.getOnDelegate(); onDel != nil {
+			onDel(task.topicID, tr.agent.ID, steerMsg.ID)
+			return true
+		}
+		return false
+	}
+	note := i18n.Pick(tr.turnLocale, "插话发生在回合收尾，自动续跑回复", "Steer arrived at turn end; continuing in a new turn")
+	if err := e.dispatch(dispatchRequest{
+		topicID:       task.topicID,
+		targets:       []string{tr.agent.ID},
+		mode:          ModeExecute,
+		trigger:       steerMsg,
+		critique:      hasTag(steerMsg.Content, "critique"),
+		routingNote:   note,
+		thenNotify:    task.returnToAgentID,
+		prioritizeIDs: map[string]bool{tr.agent.ID: true},
+	}); err != nil {
+		return false
+	}
+	applog.Info("engine", "steer.empty_tail_recover",
+		"topic", applog.ShortID(task.topicID),
+		"agent", tr.agent.ID,
+		"steerMsg", applog.ShortID(steerMsg.ID),
+		"unmarked", len(unmarkIDs),
+	)
+	return true
 }
 
 func toRuntimeAttachments(atts []store.Attachment) []runtime.Attachment {
@@ -275,10 +358,7 @@ func (e *Engine) OnAgentDeleted(ctx context.Context, agentID string, cleanup sto
 				canceledTopics = append(canceledTopics, k.topicID)
 			}
 		}
-		for _, pending := range s.queue {
-			e.finishLocked(pending, store.StatusInterrupted, false)
-		}
-		s.queue = nil
+		e.interruptQueueLocked(s)
 		if s.active != nil {
 			s.active()
 		}
@@ -362,13 +442,10 @@ func (e *Engine) CancelForDrainTimeout(topicID, agentID string, timeout time.Dur
 		if agentID != "" && k.agentID != agentID {
 			continue
 		}
-		if normalizeChannel(s.activeChannel) != store.ChannelDM {
+		if s.effectiveChannel() != store.ChannelDM {
 			hasPublic = true
 		}
-		for _, pending := range s.queue {
-			e.finishLocked(pending, store.StatusInterrupted, false)
-		}
-		s.queue = nil
+		e.interruptQueueLocked(s)
 		s.cancelReason = msgReason
 		s.cancelTopicNote = topicNote
 		if s.active != nil {

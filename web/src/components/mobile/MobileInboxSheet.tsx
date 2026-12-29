@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
 import { api, type Agent, type Approval, type ApprovalResolveBody } from "../../lib/api";
 import { EVOLUTION_APPLY_ACTION, classifyApprovalState } from "../../lib/approvalCard";
-import { relayClient, type RelayHostState } from "../../lib/relayClient";
+import type { RelayHostState } from "../../lib/relayClient";
 import { ApprovalHistoryWorks } from "../ApprovalWorks";
-import { type EvolutionDetailOpenOptions } from "../EvolutionDetailModal";
+import { type EvolutionDetailOpenOptions } from "../EvolutionApprovalParts";
 import { InlineApprovalCard } from "../InlineApprovalCard";
 import type { MultiHostInboxEntry } from "./mobileTypes";
 
@@ -13,6 +13,7 @@ export interface MobileInboxTabProps {
   agents: Agent[];
   pendingByHost: Record<string, MultiHostInboxEntry[]>;
   handledApprovals: Approval[];
+  hostDataLoading?: boolean;
   L: (zh: string, en: string) => string;
   onSelectTopic: (tid: string, hostId?: string, focusMessageId?: string) => void;
   setTopicApprovals: React.Dispatch<React.SetStateAction<Record<string, Approval>>>;
@@ -56,38 +57,11 @@ function formatResolveToast(
   return L("已拒绝", "Rejected");
 }
 
-async function resolveRemoteApproval(
-  hostId: string,
-  approvalId: string,
-  payload: ApprovalResolveBody & { decidedBy: string },
-): Promise<Approval | undefined> {
-  const res = await relayClient.request(
-    `/api/v1/approvals/${encodeURIComponent(approvalId)}/resolve`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    },
-    hostId,
-  );
-  if (res.ok) {
-    try {
-      return res.json<Approval>();
-    } catch {
-      return undefined;
-    }
-  }
-  let message: string | undefined;
-  try {
-    message = res.json<{ error?: string }>()?.error;
-  } catch {
-    // A relay failure may have a non-JSON response.
-  }
-  throw new Error(message || `HTTP ${res.status}`);
-}
+
 
 function MobileInboxPendingList({
   entries,
+  loading,
   activeHostId,
   agents,
   L,
@@ -95,6 +69,7 @@ function MobileInboxPendingList({
   onResolve,
 }: {
   entries: MultiHostInboxEntry[];
+  loading?: boolean;
   activeHostId: string | undefined;
   agents: Agent[];
   L: (zh: string, en: string) => string;
@@ -102,7 +77,11 @@ function MobileInboxPendingList({
   onResolve: (entry: MultiHostInboxEntry, body: ApprovalResolveBody) => Promise<void>;
 }) {
   if (entries.length === 0) {
-    return <div className="m-bs-empty">{L("全部待办已清空", "All caught up")}</div>;
+    return (
+      <div className="m-bs-empty">
+        {loading ? L("正在加载待办…", "Loading inbox…") : L("全部待办已清空", "All caught up")}
+      </div>
+    );
   }
   return (
     <>
@@ -148,6 +127,7 @@ function MobileInboxPendingList({
 
 function MobileInboxHistoryList({
   handledApprovals,
+  loading,
   agents,
   activeHostId,
   L,
@@ -155,6 +135,7 @@ function MobileInboxHistoryList({
   onOpenEvolution,
 }: {
   handledApprovals: Approval[];
+  loading?: boolean;
   agents: Agent[];
   activeHostId: string | undefined;
   L: (zh: string, en: string) => string;
@@ -162,7 +143,13 @@ function MobileInboxHistoryList({
   onOpenEvolution: (apr: Approval) => void;
 }) {
   if (handledApprovals.length === 0) {
-    return <div className="m-bs-empty">{L("暂无历史记录（自动更新与审批都会留档）", "No history yet (auto-updates and approvals appear here)")}</div>;
+    return (
+      <div className="m-bs-empty">
+        {loading
+          ? L("正在加载历史记录…", "Loading history…")
+          : L("暂无历史记录（自动更新与审批都会留档）", "No history yet (auto-updates and approvals appear here)")}
+      </div>
+    );
   }
   return (
     <div className="m-bs-group">
@@ -277,6 +264,7 @@ export function MobileInboxTab({
   agents,
   pendingByHost,
   handledApprovals,
+  hostDataLoading,
   L,
   onSelectTopic,
   setTopicApprovals,
@@ -308,7 +296,7 @@ export function MobileInboxTab({
         settled = await api.resolveApproval(apr.id, payload);
         setTopicApprovals((prev) => ({ ...prev, [settled!.id]: settled! }));
       } else {
-        settled = await resolveRemoteApproval(entry.hostId, apr.id, payload);
+        settled = await api.resolveApproval(apr.id, payload, entry.hostId);
       }
       showToast(formatResolveToast(apr, body, L, settled));
       void refreshAllHostsInbox().catch(() => {});
@@ -335,6 +323,7 @@ export function MobileInboxTab({
         {inboxTab === "pending" ? (
           <MobileInboxPendingList
             entries={visibleInboxEntries}
+            loading={hostDataLoading}
             activeHostId={activeHost?.deviceId}
             agents={agents}
             L={L}
@@ -344,6 +333,7 @@ export function MobileInboxTab({
         ) : (
           <MobileInboxHistoryList
             handledApprovals={handledApprovals}
+            loading={hostDataLoading}
             agents={agents}
             activeHostId={activeHost?.deviceId}
             L={L}

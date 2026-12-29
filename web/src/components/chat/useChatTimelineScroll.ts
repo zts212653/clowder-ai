@@ -369,13 +369,14 @@ function useScrollObserversAndWindow(
   useEffect(() => {
     const persist = () => {
       const el = rt.timelineRef.current;
-      if (el && rt.restoredTopicId === topicId) {
-        setTopicScrollSnapshot(
-          topicId,
-          captureTimelineSnapshot(el, rt.timelineInnerRef.current, hasHiddenTimelineTail(rt)),
-          true,
-        );
-      }
+      if (!el || rt.restoredTopicId !== topicId) return;
+      const pinnedBottom = rt.machine.state.mode === "pinned-bottom";
+      if (!pinnedBottom && el.clientHeight <= 0) return;
+      setTopicScrollSnapshot(
+        topicId,
+        captureTimelineSnapshot(el, rt.timelineInnerRef.current, hasHiddenTimelineTail(rt), pinnedBottom),
+        true,
+      );
     };
     const onVis = () => { if (document.visibilityState === "hidden") persist(); };
     window.addEventListener("pagehide", persist);
@@ -688,7 +689,7 @@ export function useChatTimelineScroll({
     if (rt.persistScrollTimer !== null) window.clearTimeout(rt.persistScrollTimer);
   }, [rt]);
 
-  useEffect(() => { setShowJumpToBottom(false); setHasUnreadBelow(false); }, [topicId]);
+  useLayoutEffect(() => { setShowJumpToBottom(false); setHasUnreadBelow(false); }, [topicId]);
 
   const actions = useScrollActions(rt, topicId, topicIdRef);
   useScrollObserversAndWindow(

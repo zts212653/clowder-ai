@@ -25,8 +25,9 @@
 .dt-left {
   display: flex;
   align-items: center;
+  gap: 8px;
   min-width: 0;
-  flex-shrink: 0;
+  flex-shrink: 1;
 }
 
 .dt-mac-traffic-spacer {
@@ -47,7 +48,6 @@
   font-size: min(0.89286rem, 14px);
   font-weight: 600;
   color: var(--ink-2);
-  letter-spacing: -0.01em;
   transition: opacity 140ms ease;
 }
 
@@ -202,8 +202,8 @@
   transition: background 120ms ease, color 120ms ease;
 }
 
-.desktop-titlebar.is-win .dt-tool-btn {
-  margin-right: 4px;
+.desktop-titlebar.is-win .dt-win-controls {
+  margin-left: 4px;
 }
 
 .dt-tool-btn:hover {

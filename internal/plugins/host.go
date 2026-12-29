@@ -32,9 +32,10 @@ type HostSpec struct {
 // HostRelaySpec declares optional host-level policy restrictions and default relay
 // server configuration for remote device access and peer/group relay features.
 type HostRelaySpec struct {
-	DisableRemoteDevices bool   `json:"disableRemoteDevices,omitempty"`
-	DisablePublicRelay   bool   `json:"disablePublicRelay,omitempty"`
-	DefaultRelayURL      string `json:"defaultRelayUrl,omitempty"`
+	DisableRemoteDevices    bool   `json:"disableRemoteDevices,omitempty"`
+	DisablePublicRelay      bool   `json:"disablePublicRelay,omitempty"`
+	DefaultRelayURL         string `json:"defaultRelayUrl,omitempty"`
+	PreferDirectFriendTopic bool   `json:"preferDirectFriendTopic,omitempty"`
 }
 
 // HostAppUpdateSpec declares a custom application release/update source provided by a host extension plugin.
@@ -109,6 +110,14 @@ type FeedbackStatusResult struct {
 	UpdatedCredentials *AppUpdateAuthSession `json:"updatedCredentials,omitempty"`
 }
 
+// FeedbackRecordSyncResult is returned by a plugin's `feedback_sync` hook.
+type FeedbackRecordSyncResult struct {
+	States             map[string]string     `json:"states,omitempty"`
+	AuthExpired        bool                  `json:"authExpired,omitempty"`
+	AuthMessage        string                `json:"authMessage,omitempty"`
+	UpdatedCredentials *AppUpdateAuthSession `json:"updatedCredentials,omitempty"`
+}
+
 // ActiveFeedbackProvider binds an enabled host extension's feedback spec and hook.
 type ActiveFeedbackProvider struct {
 	PluginID   string
@@ -126,6 +135,11 @@ func (p ActiveFeedbackProvider) HasStatusHook() bool {
 // HasSubmitHook reports whether this provider supports direct issue creation via CLI/API.
 func (p ActiveFeedbackProvider) HasSubmitHook() bool {
 	return p.Hook.SupportsAction("feedback_submit")
+}
+
+// HasSyncHook reports whether this provider supports querying remote issue states.
+func (p ActiveFeedbackProvider) HasSyncHook() bool {
+	return p.Hook.SupportsAction("feedback_sync")
 }
 
 // ProbeStatus invokes the plugin's `feedback_status` hook to detect CLI/auth state.
@@ -221,6 +235,53 @@ func (p ActiveFeedbackProvider) Submit(ctx context.Context, req FeedbackCreateRe
 	}
 	res.URL = strings.TrimSpace(res.URL)
 	return res, nil
+}
+
+// SyncRecordStates invokes the plugin's `feedback_sync` hook to fetch open/closed states for issue numbers.
+func (p ActiveFeedbackProvider) SyncRecordStates(ctx context.Context, numbers []int) (map[int]string, FeedbackRecordSyncResult, error) {
+	if !p.HasSyncHook() || len(numbers) == 0 {
+		return nil, FeedbackRecordSyncResult{}, nil
+	}
+	payload := map[string]any{
+		"provider":    p.Spec.Provider,
+		"repo":        p.Spec.Repo,
+		"repoUrl":     p.Spec.RepoURL,
+		"issuesUrl":   p.Spec.IssuesURL,
+		"newIssueUrl": p.Spec.NewIssueURL,
+		"numbers":     numbers,
+	}
+	if creds, _ := p.LoadAuthSession(); creds != nil && !creds.IsEmpty() {
+		payload["credentials"] = creds
+	}
+	raw, err := invokeHook(ctx, p.PluginDir, p.PluginID, p.Hook, HookRequest{
+		Action:  "feedback_sync",
+		Payload: payload,
+	})
+	if err != nil {
+		return nil, FeedbackRecordSyncResult{}, err
+	}
+	var res FeedbackRecordSyncResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, FeedbackRecordSyncResult{}, fmt.Errorf("解析 feedback_sync 返回失败: %w", err)
+	}
+	res.AuthMessage = strings.TrimSpace(res.AuthMessage)
+	if res.UpdatedCredentials != nil && !res.UpdatedCredentials.IsEmpty() {
+		_ = p.SaveAuthSession(res.UpdatedCredentials)
+	}
+	states := make(map[int]string, len(res.States))
+	for rawKey, rawState := range res.States {
+		var n int
+		if _, err := fmt.Sscanf(strings.TrimSpace(rawKey), "%d", &n); err != nil || n <= 0 {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(rawState)) {
+		case "open", "opened":
+			states[n] = "open"
+		case "closed":
+			states[n] = "closed"
+		}
+	}
+	return states, res, nil
 }
 
 // ActivePluginSource binds an enabled host extension's custom plugin discovery source.
@@ -612,7 +673,7 @@ func hostCapabilities(h *HostSpec) []string {
 	if h.SystemCA == "all" {
 		caps = append(caps, "系统证书信任")
 	}
-	if h.Relay != nil && (h.Relay.DisableRemoteDevices || h.Relay.DisablePublicRelay || h.Relay.DefaultRelayURL != "") {
+	if h.Relay != nil && (h.Relay.DisableRemoteDevices || h.Relay.DisablePublicRelay || h.Relay.DefaultRelayURL != "" || h.Relay.PreferDirectFriendTopic) {
 		caps = append(caps, "中继与远程策略")
 	}
 	return caps

@@ -85,8 +85,8 @@ func autoCandidates(ctx context.Context, q queryRunner, id string, ids []string)
 	for _, tid := range ids {
 		args = append(args, tid)
 	}
-	rows, err := q.QueryContext(ctx, `SELECT id,title,title_source FROM topics WHERE id IN (`+placeholders(len(ids))+`)
-AND archived_at='' AND group_name='' AND external_key='' AND schedule_id='' AND `+primaryProject+"=?", append(args, id)...)
+	rows, err := q.QueryContext(ctx, `SELECT id,title,title_source FROM topics t WHERE id IN (`+placeholders(len(ids))+`)
+AND archived_at='' AND group_name='' AND external_key='' AND schedule_id='' AND NOT `+subtopicPredicateSQL+` AND `+primaryProject+"=?", append(args, id)...)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func (s *Store) ApplyAutoGroups(ctx context.Context, id string, assignments []As
 		out.Updated = append(out.Updated, Assignment{TopicID: a.TopicID, GroupName: a.GroupName})
 		out.Previous.Assignments = append(out.Previous.Assignments, Assignment{TopicID: a.TopicID, Expected: &a.GroupName})
 	}
-	if err := persistGroupChangesTx(ctx, tx, id, groups, groups, out.Updated); err != nil {
+	if err := s.persistGroupChangesTx(ctx, tx, id, groups, groups, out.Updated); err != nil {
 		return out, err
 	}
 	return out, tx.Commit()

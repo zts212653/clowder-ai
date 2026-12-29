@@ -18,15 +18,19 @@ export interface PairingPayload {
   deviceName: string;
   signPub: string;
   pairSecret: string;
+  lanAddrs?: string[];
 }
 
 export interface PairedHost {
+  ownedNode?: boolean;
+  vouchedByHostId?: string;
   deviceId: string;
   deviceName: string;
   relayUrl: string;
   token?: string;
   signPubB64: string;
   fingerprint: string;
+  lanAddrs?: string[];
   pairedAt: string;
   lastConnectedAt?: string;
 }
@@ -223,17 +227,115 @@ function makeFrameAAD(sessionId: string, dir: number, seq: number): Uint8Array {
   return aad;
 }
 
-export class BrowserSessionCipher {
+function makeStreamFrameAAD(
+  sessionId: string,
+  streamId: string,
+  dir: number,
+  flag: number,
+  seq: number,
+): Uint8Array {
+  const sidBytes = te.encode(sessionId);
+  const stBytes = te.encode(streamId);
+  const aad = new Uint8Array(sidBytes.length + 1 + stBytes.length + 2 + 8);
+  aad.set(sidBytes, 0);
+  aad[sidBytes.length] = 0x7c; // '|'
+  aad.set(stBytes, sidBytes.length + 1);
+  const off = sidBytes.length + 1 + stBytes.length;
+  aad[off] = dir;
+  aad[off + 1] = flag;
+  const view = new DataView(aad.buffer);
+  const hi = Math.floor(seq / 0x100000000);
+  const lo = seq >>> 0;
+  view.setUint32(off + 2, hi, false);
+  view.setUint32(off + 6, lo, false);
+  return aad;
+}
+
+export class BrowserStreamCipher {
   private readonly sessionId: string;
+  private readonly streamId: string;
   private readonly sendKey: CryptoKey;
   private readonly recvKey: CryptoKey;
   private sendSeq = 0;
   private recvSeq = 0;
 
-  constructor(sessionId: string, sendKey: CryptoKey, recvKey: CryptoKey) {
+  constructor(sessionId: string, streamId: string, sendKey: CryptoKey, recvKey: CryptoKey) {
+    this.sessionId = sessionId;
+    this.streamId = streamId;
+    this.sendKey = sendKey;
+    this.recvKey = recvKey;
+  }
+
+  async sealCiphertext(flag: number, pt: Uint8Array): Promise<{ seq: number; ct: Uint8Array }> {
+    const seq = ++this.sendSeq;
+    const iv = makeFrameNonce(DIR_CLIENT_TO_DAEMON, seq);
+    const aad = makeStreamFrameAAD(this.sessionId, this.streamId, DIR_CLIENT_TO_DAEMON, flag, seq);
+    const ct = new Uint8Array(
+      await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv: toArrayBuffer(iv), additionalData: toArrayBuffer(aad) },
+        this.sendKey,
+        toArrayBuffer(pt),
+      ),
+    );
+    return { seq, ct };
+  }
+
+  async sealBinaryFrame(flag: number, pt: Uint8Array): Promise<Uint8Array> {
+    const { seq, ct } = await this.sealCiphertext(flag, pt);
+    const frame = new Uint8Array(9 + ct.byteLength);
+    frame[0] = flag;
+    const view = new DataView(frame.buffer);
+    view.setUint32(1, Math.floor(seq / 0x100000000), false);
+    view.setUint32(5, seq >>> 0, false);
+    frame.set(ct, 9);
+    return frame;
+  }
+
+  async openBinaryFrame(frame: Uint8Array): Promise<{ flag: number; pt: Uint8Array }> {
+    if (frame.byteLength < 9 + 16) {
+      throw new Error("truncated stream frame");
+    }
+    const flag = frame[0];
+    const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+    const hi = view.getUint32(1, false);
+    const lo = view.getUint32(5, false);
+    const seq = hi * 0x100000000 + lo;
+    if (!Number.isSafeInteger(seq) || seq <= 0 || seq <= this.recvSeq) {
+      throw new Error("replayed or out-of-order stream frame");
+    }
+    const iv = makeFrameNonce(DIR_DAEMON_TO_CLIENT, seq);
+    const aad = makeStreamFrameAAD(this.sessionId, this.streamId, DIR_DAEMON_TO_CLIENT, flag, seq);
+    const ct = frame.subarray(9);
+    const pt = new Uint8Array(
+      await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: toArrayBuffer(iv), additionalData: toArrayBuffer(aad) },
+        this.recvKey,
+        toArrayBuffer(ct),
+      ),
+    );
+    this.recvSeq = seq;
+    return { flag, pt };
+  }
+}
+
+export class BrowserSessionCipher {
+  private readonly sessionId: string;
+  private readonly sendKey: CryptoKey;
+  private readonly recvKey: CryptoKey;
+  private readonly streamRootKey: CryptoKey | null;
+  private sendSeq = 0;
+  private recvSeq = 0;
+
+  constructor(
+    sessionId: string,
+    sendKey: CryptoKey,
+    recvKey: CryptoKey,
+    streamRootKey: CryptoKey | null = null,
+  ) {
     this.sessionId = sessionId;
     this.sendKey = sendKey;
     this.recvKey = recvKey;
+    this.streamRootKey = streamRootKey;
   }
 
   static async derive(
@@ -254,7 +356,13 @@ export class BrowserSessionCipher {
       myEphPriv,
       256,
     );
-    const hkdfKey = await crypto.subtle.importKey("raw", sharedBits, "HKDF", false, ["deriveKey"]);
+    const hkdfKey = await crypto.subtle.importKey(
+      "raw",
+      sharedBits,
+      "HKDF",
+      false,
+      ["deriveBits", "deriveKey"],
+    );
     const salt = await crypto.subtle.digest("SHA-256", toArrayBuffer(transcript2));
     const sendKey = await crypto.subtle.deriveKey(
       { name: "HKDF", hash: "SHA-256", salt, info: te.encode("clowder-relay-v1:c2d") },
@@ -270,7 +378,45 @@ export class BrowserSessionCipher {
       false,
       ["decrypt"],
     );
-    return new BrowserSessionCipher(sessionId, sendKey, recvKey);
+    const streamRootBits = await crypto.subtle.deriveBits(
+      { name: "HKDF", hash: "SHA-256", salt, info: te.encode("clowder-relay-v1:stream") },
+      hkdfKey,
+      256,
+    );
+    const streamRootKey = await crypto.subtle.importKey(
+      "raw",
+      streamRootBits,
+      "HKDF",
+      false,
+      ["deriveKey"],
+    );
+    return new BrowserSessionCipher(sessionId, sendKey, recvKey, streamRootKey);
+  }
+
+  async deriveStreamCipher(streamId: string): Promise<BrowserStreamCipher> {
+    if (!this.streamRootKey) {
+      throw new Error("stream key unavailable");
+    }
+    const sid = streamId.trim();
+    const subSalt = await crypto.subtle.digest(
+      "SHA-256",
+      toArrayBuffer(te.encode(`clowder-relay-v1:stream-salt|${this.sessionId}|${sid}`)),
+    );
+    const sendKey = await crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: subSalt, info: te.encode("c2d") },
+      this.streamRootKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt"],
+    );
+    const recvKey = await crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: subSalt, info: te.encode("d2c") },
+      this.streamRootKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["decrypt"],
+    );
+    return new BrowserStreamCipher(this.sessionId, sid, sendKey, recvKey);
   }
 
   async sealJson(obj: unknown): Promise<{ seq: number; ctB64: string }> {
@@ -343,6 +489,9 @@ export function parsePairingInput(raw: string): PairingPayload | null {
           : tr("我的电脑", "My Computer"),
       signPub: parsed.signPub,
       pairSecret: parsed.pairSecret,
+      lanAddrs: Array.isArray(parsed.lanAddrs)
+        ? parsed.lanAddrs.filter((a): a is string => typeof a === "string" && a.trim().length > 0)
+        : undefined,
     };
   } catch {
     return null;
@@ -426,6 +575,22 @@ export async function loadOrCreateClientIdentity(): Promise<ClientIdentity> {
     });
   }
   return created;
+}
+
+export async function clearStoredClientIdentity(): Promise<void> {
+  memIdentity = null;
+  const db = await openVaultDB();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_IDENTITY, "readwrite");
+      tx.objectStore(STORE_IDENTITY).delete("self");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
 }
 
 export async function loadPairedHosts(): Promise<PairedHost[]> {

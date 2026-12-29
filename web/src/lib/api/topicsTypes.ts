@@ -107,7 +107,7 @@ export interface Agent {
   customName?: boolean;
   avatar: string;
   color: string;
-  adapter: "claude" | "codex" | "antigravity" | "pi" | "kimi" | "opencode" | "deepseek" | "grok" | "devin" | "gemini" | "mock" | string;
+  adapter: "claude" | "codex" | "antigravity" | "pi" | "kimi" | "opencode" | "deepseek" | "grok" | "devin" | "gemini" | "copilot" | "cursor" | "qwen" | "codebuddy" | "trae" | "codearts" | "mock" | string;
   accountId?: string;
   model: string;
   reasoningEffort: string;
@@ -168,6 +168,8 @@ export interface Topic {
   status: TopicStatus;
   statusNote: string;
   needsReplyNote?: string;
+  lastMessagePreview?: string;
+  lastMessageSender?: string;
   attentionMessageId?: string;
   attentionAgentId?: string;
   attentionAt?: string;
@@ -179,6 +181,7 @@ export interface Topic {
   endlessGoal?: string;
   endlessGoalSource?: "agent" | "manual" | "";
   projects: Project[];
+  isSubtopic?: boolean;
   sourceTopicId?: string;
   sourceMessageId?: string;
   spawnDepth?: number;
@@ -312,6 +315,7 @@ export interface Attachment {
   size: number;
   path?: string;
   isImage?: boolean;
+  isSticker?: boolean;
   isText?: boolean;
   lines?: number;
   url?: string;
@@ -355,6 +359,18 @@ export interface IngressSource {
   updatedAt: string;
 }
 
+export interface MessageQuote {
+  messageId?: string;
+  groupMsgId?: string;
+  seq?: number;
+  senderKind?: "human" | "cat" | "agent" | "system" | "event" | "schedule" | "";
+  senderDeviceId?: string;
+  senderName?: string;
+  catName?: string;
+  snippet?: string;
+  attKind?: "image" | "sticker" | "file" | "";
+}
+
 export interface Message {
   id: string;
   topicId: string;
@@ -369,6 +385,7 @@ export interface Message {
   peerDirection?: "in" | "out" | "";
   content: string;
   attachments?: Attachment[];
+  quote?: MessageQuote;
   thinking?: string;
   toolEvents?: ToolEvent[];
   toolEventsSlimmed?: boolean;
@@ -450,7 +467,44 @@ export interface InboxSnapshot {
   attentionTopics: Topic[];
 }
 
+export interface ElevateSessionInfo {
+  topicId: string;
+  grantedBy: string;
+  grantedAt: string;
+  expiresAt: string;
+  remainingSec: number;
+  commandCount: number;
+}
+
+export interface ElevateSessionResponse {
+  supported: boolean;
+  active: boolean;
+  session?: ElevateSessionInfo;
+  sessions?: ElevateSessionInfo[];
+}
+
+export interface ElevateSessionEvent {
+  topicId: string;
+  active: boolean;
+  session?: ElevateSessionInfo;
+}
+
+export interface WindowsElevateExecResult {
+  exitCode: number;
+  stdout?: string;
+  stderr?: string;
+  stdoutTruncated?: boolean;
+  stderrTruncated?: boolean;
+  durationMs: number;
+  sessionGranted?: boolean;
+  sessionReused?: boolean;
+  sessionExpiresAt?: string;
+}
+
 export interface EvolutionPayload {
+  fields?: string[];
+  changes?: Record<string, string>;
+  bases?: Record<string, string>;
   targetType: "memory" | "profile" | string;
   targetId: string;
   field?: string;
@@ -484,6 +538,8 @@ export interface EvolutionEvidenceDetail {
   missing?: boolean;
 }
 export interface EvolutionDetailResponse {
+  currentFields?: Record<string, string>;
+  profileConflict?: boolean;
   approval: Approval;
   payload: EvolutionPayload;
   targetLabel?: string;
@@ -542,6 +598,7 @@ export interface ModelOption {
 export interface AuthMethodSpec {
   id: string;
   label: string;
+  command?: string;
 }
 
 export interface LoginFlowSnapshot {
@@ -668,6 +725,7 @@ export interface QueueEntry {
   senderName?: string;
   content: string;
   attachments?: Attachment[];
+  quote?: MessageQuote;
   pendingTargets: string[];
   mode?: string;
   critique?: boolean;
@@ -710,33 +768,6 @@ export interface DeleteQueueResult {
   recalled?: {
     content: string;
     attachments?: Attachment[];
+    quote?: MessageQuote;
   };
 }
-
-export type SuggestOptions = {
-  agentId: string;
-  scope: "all" | "ungrouped";
-  mode: "existing_only" | "prefer_existing";
-  granularity: "auto" | "compact" | "detailed";
-  resume?: boolean;
-};
-
-export type SuggestTask = {
-  runId: string;
-  projectId: string;
-  agentId: string;
-  status: "running" | "partial_error" | "error" | "done" | "idle" | "canceled";
-  stage: string;
-  totalTopics: number;
-  processedTopics: number;
-  totalBatches: number;
-  completedBatches: number;
-  elapsedMs: number;
-  estimatedRemainingMs: number | null;
-  errorCode?: string;
-  errorDetail?: string;
-  errorMessage?: string;
-  otherGroup: string;
-  options: SuggestOptions;
-  assignments: { topicId: string; groupName: string; expectedGroupName: string }[];
-};

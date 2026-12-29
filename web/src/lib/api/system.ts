@@ -1,10 +1,13 @@
 import type { ChangelogResponse, UpdateChannel, UpdateStatus } from "../desktopBridge.ts";
 import type {
+  FeedbackRecordsRemoveResponse,
+  FeedbackRecordsSyncResponse,
   FeedbackStatus,
   FeedbackSubmitRequest,
   FeedbackSubmitResponse,
 } from "../feedback.ts";
 import { tr } from "../i18n.ts";
+import { relayClient } from "../relayClient.ts";
 import { req } from "./client.ts";
 import type {
   CLIUpdateSnapshot,
@@ -13,6 +16,7 @@ import type {
   CommonsOverview,
   CommonsRowDetail,
   CommonsRowsPage,
+  CompanionCapture,
   CompanionMemory,
   CompanionMemoryHistoryView,
   CompanionMemoryRestoreInput,
@@ -36,7 +40,6 @@ import type {
   SchedulePreviewRequest,
   SchedulePreviewResponse,
   ScheduleRunSummary,
-  ScheduleTopicMode,
   StartLegacyMigrationResponse,
   StorageEntry,
   StorageScanScope,
@@ -70,7 +73,7 @@ export const systemApi = {
   revealStorage: (path: string, openFolder = false) => req<void>("/api/v1/storage/reveal", {
     method: "POST", body: JSON.stringify({ path, openFolder }),
   }),
-  cleanWorktrees: (entries: StorageEntry[], confirmed: boolean) => req<{ freedBytes: number; results: WorktreeCleanupResult[] }>("/api/v1/storage/clean-worktrees", {
+  cleanWorktrees: (entries: StorageEntry[], confirmed: boolean) => req<{ freeDelta?: Record<string, number>; results: WorktreeCleanupResult[] }>("/api/v1/storage/clean-worktrees", {
     method: "POST", body: JSON.stringify({ confirmed, targets: entries.map(e => ({
       kind: e.cleanKind, path: e.path, projectId: e.projectId,
     })) }),
@@ -82,8 +85,6 @@ export const systemApi = {
   }),
   detectLegacyMigration: (path?: string) =>
     req<LegacyDetectResponse>("/api/v1/migration/legacy-detect" + (path ? "?path=" + encodeURIComponent(path) : "")),
-  dismissLegacyMigration: () =>
-    req<{ dismissed: boolean }>("/api/v1/migration/dismiss", { method: "POST" }),
   startLegacyMigration: (opts: { sourceDir?: string; leadAgentId?: string }) =>
     req<StartLegacyMigrationResponse>("/api/v1/migration/start", { method: "POST", body: JSON.stringify(opts) }),
 
@@ -124,6 +125,18 @@ export const systemApi = {
       method: "POST",
       body: JSON.stringify(body),
       timeoutMs: 60_000,
+    }),
+  syncFeedbackRecords: (opts?: { force?: boolean; timeoutMs?: number }) =>
+    req<FeedbackRecordsSyncResponse>("/api/v1/feedback/records/sync", {
+      method: "POST",
+      body: JSON.stringify({ force: Boolean(opts?.force) }),
+      timeoutMs: opts?.timeoutMs ?? 12_000,
+    }),
+  removeFeedbackRecords: (body: { url?: string; closedOnly?: boolean }) =>
+    req<FeedbackRecordsRemoveResponse>("/api/v1/feedback/records/remove", {
+      method: "POST",
+      body: JSON.stringify(body),
+      timeoutMs: 8_000,
     }),
   getUpdateStatus: () => req<UpdateStatus>("/api/v1/update/status"),
   getChangelog: (
@@ -171,11 +184,15 @@ export const systemApi = {
       method: "POST",
     }),
   upgradeCLI: async (id: string, force = false): Promise<CLIUpgradeResult> => {
-    const res = await fetch(`/api/v1/cli-updates/${encodeURIComponent(id)}/upgrade`, {
+    const path = `/api/v1/cli-updates/${encodeURIComponent(id)}/upgrade`;
+    const init = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ force }),
-    });
+    };
+    const res = relayClient.isRemoteMode()
+      ? await relayClient.request(path, init)
+      : await fetch(path, init);
     const text = await res.text();
     let parsed: Record<string, unknown> = {};
     if (text) {
@@ -272,6 +289,7 @@ export const systemApi = {
   updateCompanionConfig: (body: {
     mainAgentId?: string;
     autoOrganize?: boolean;
+    scanExternalCli?: boolean;
     intervalHours?: number;
     maxProactivePerDay?: number;
     proactiveCooldownHours?: number;
@@ -365,6 +383,29 @@ export const systemApi = {
       `/api/v1/companion/loops/${encodeURIComponent(id)}`,
       { method: "DELETE" },
     ),
+  listCompanionCaptures: (status?: "pending" | "digested", limit = 100) => {
+    const qs = new URLSearchParams();
+    if (status) qs.set("status", status);
+    if (limit > 0) qs.set("limit", String(limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<{ captures: CompanionCapture[] }>(`/api/v1/companion/captures${suffix}`);
+  },
+  createCompanionCapture: (body: {
+    url?: string;
+    title?: string;
+    selection?: string;
+    excerpt?: string;
+    note?: string;
+  }) =>
+    req<{ capture: CompanionCapture; deduplicated: boolean }>("/api/v1/companion/captures", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteCompanionCapture: (id: string) =>
+    req<{ deleted: boolean; id: string }>(
+      `/api/v1/companion/captures/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
   clearCompanionGreeting: () =>
     req<CompanionSnapshot>("/api/v1/companion/greeting", { method: "DELETE" }),
 
@@ -391,40 +432,48 @@ export const systemApi = {
   // Recurring Schedules
   listSchedules: () =>
     req<{ schedules: Schedule[]; paseoAvailable: PaseoSchedulePreview[] }>("/api/v1/schedules"),
-  createSchedule: (body: {
-    name: string;
-    cronExpr: string;
-    timezone?: string;
-    prompt: string;
-    checkCmd?: string;
-    checkTimeoutSec?: number;
-    agentIds?: string[];
-    projectPaths?: string[];
-    topicMode?: ScheduleTopicMode;
-    topicId?: string;
-    freshSession?: boolean;
-    enabled?: boolean;
-  }) =>
+  createSchedule: (
+    body: Pick<Schedule, "name" | "cronExpr" | "prompt"> &
+      Partial<
+        Pick<
+          Schedule,
+          | "timezone"
+          | "checkCmd"
+          | "checkTimeoutSec"
+          | "agentIds"
+          | "projectPaths"
+          | "topicMode"
+          | "topicId"
+          | "freshSession"
+          | "silent"
+          | "enabled"
+        >
+      >,
+  ) =>
     req<Schedule>("/api/v1/schedules", {
       method: "POST",
       body: JSON.stringify(body),
     }),
   updateSchedule: (
     id: string,
-    body: Partial<{
-      name: string;
-      cronExpr: string;
-      timezone: string;
-      prompt: string;
-      checkCmd: string;
-      checkTimeoutSec: number;
-      agentIds: string[];
-      projectPaths: string[];
-      topicMode: ScheduleTopicMode;
-      topicId: string;
-      freshSession: boolean;
-      enabled: boolean;
-    }>,
+    body: Partial<
+      Pick<
+        Schedule,
+        | "name"
+        | "cronExpr"
+        | "timezone"
+        | "prompt"
+        | "checkCmd"
+        | "checkTimeoutSec"
+        | "agentIds"
+        | "projectPaths"
+        | "topicMode"
+        | "topicId"
+        | "freshSession"
+        | "silent"
+        | "enabled"
+      > & { clearError: boolean }
+    >,
   ) =>
     req<Schedule>(`/api/v1/schedules/${encodeURIComponent(id)}`, {
       method: "PATCH",

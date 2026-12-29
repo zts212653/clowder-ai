@@ -13,7 +13,7 @@ import (
 const scheduleSelectCols = `
 	id, name, cron_expr, timezone, prompt, check_cmd, check_timeout_sec,
 	agent_ids_json, project_paths_json,
-	topic_mode, topic_id, fresh_session, enabled, last_run_at, last_status, last_error,
+	topic_mode, topic_id, fresh_session, silent, enabled, last_run_at, last_status, last_error,
 	last_topic_id, last_check_at, last_check_status, last_check_summary,
 	next_run_at, created_at, updated_at`
 
@@ -105,13 +105,13 @@ const scheduleRunsSummaryQuery = `
 func scanSchedule(r scanner) (Schedule, error) {
 	var s Schedule
 	var agentIDsRaw, projectPathsRaw, topicModeRaw string
-	var freshInt, enabledInt int
+	var freshInt, silentInt, enabledInt int
 	var lastRunRaw, lastCheckRaw, nextRunRaw, createdRaw, updatedRaw string
 
 	err := r.Scan(
 		&s.ID, &s.Name, &s.CronExpr, &s.Timezone, &s.Prompt, &s.CheckCmd, &s.CheckTimeoutSec,
 		&agentIDsRaw, &projectPathsRaw,
-		&topicModeRaw, &s.TopicID, &freshInt, &enabledInt, &lastRunRaw, &s.LastStatus, &s.LastError,
+		&topicModeRaw, &s.TopicID, &freshInt, &silentInt, &enabledInt, &lastRunRaw, &s.LastStatus, &s.LastError,
 		&s.LastTopicID, &lastCheckRaw, &s.LastCheckStatus, &s.LastCheckSummary,
 		&nextRunRaw, &createdRaw, &updatedRaw,
 	)
@@ -131,6 +131,7 @@ func scanSchedule(r scanner) (Schedule, error) {
 		s.CheckTimeoutSec = 30
 	}
 	s.FreshSession = freshInt != 0
+	s.Silent = silentInt != 0
 	s.Enabled = enabledInt != 0
 	if lastRunRaw != "" {
 		if t, pErr := time.Parse(time.RFC3339Nano, lastRunRaw); pErr == nil {
@@ -213,14 +214,14 @@ func (s *Store) CreateSchedule(ctx context.Context, sched Schedule) (Schedule, e
 		INSERT INTO schedules (
 			id, name, cron_expr, timezone, prompt, check_cmd, check_timeout_sec,
 			agent_ids_json, project_paths_json,
-			topic_mode, topic_id, fresh_session, enabled, last_run_at, last_status, last_error,
+			topic_mode, topic_id, fresh_session, silent, enabled, last_run_at, last_status, last_error,
 			last_topic_id, last_check_at, last_check_status, last_check_summary,
 			next_run_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sched.ID, strings.TrimSpace(sched.Name), strings.TrimSpace(sched.CronExpr), strings.TrimSpace(sched.Timezone),
 		sched.Prompt, sched.CheckCmd, sched.CheckTimeoutSec,
 		marshalJSON(sched.AgentIDs, "[]"), marshalJSON(sched.ProjectPaths, "[]"),
-		string(sched.TopicMode), strings.TrimSpace(sched.TopicID), boolToInt(sched.FreshSession), boolToInt(sched.Enabled),
+		string(sched.TopicMode), strings.TrimSpace(sched.TopicID), boolToInt(sched.FreshSession), boolToInt(sched.Silent), boolToInt(sched.Enabled),
 		formatOptTime(sched.LastRunAt), sched.LastStatus, sched.LastError, strings.TrimSpace(sched.LastTopicID),
 		formatOptTime(sched.LastCheckAt), sched.LastCheckStatus, sched.LastCheckSummary,
 		formatOptTime(sched.NextRunAt), formatSortableTimestamp(now), formatSortableTimestamp(now),
@@ -262,35 +263,44 @@ func (s *Store) UpdateSchedule(ctx context.Context, sched Schedule) (Schedule, e
 	if err := validateScheduleFields(sched); err != nil {
 		return Schedule{}, err
 	}
-	existing, err := s.GetSchedule(ctx, sched.ID)
-	if err != nil {
-		return Schedule{}, err
-	}
 	normalizeScheduleDefaults(&sched)
-	sched.CreatedAt = existing.CreatedAt
 	sched.UpdatedAt = s.nowUTC()
 
-	_, err = s.db.ExecContext(ctx, `
+	_, err := s.db.ExecContext(ctx, `
 		UPDATE schedules SET
 			name = ?, cron_expr = ?, timezone = ?, prompt = ?, check_cmd = ?, check_timeout_sec = ?,
 			agent_ids_json = ?, project_paths_json = ?,
-			topic_mode = ?, topic_id = ?, fresh_session = ?, enabled = ?,
-			last_run_at = ?, last_status = ?, last_error = ?, last_topic_id = ?,
-			last_check_at = ?, last_check_status = ?, last_check_summary = ?,
+			topic_mode = ?, topic_id = ?, fresh_session = ?, silent = ?, enabled = ?,
+			last_check_status = CASE WHEN check_cmd != '' AND ? = '' THEN '' ELSE last_check_status END,
+			last_check_summary = CASE WHEN check_cmd != '' AND ? = '' THEN '' ELSE last_check_summary END,
 			next_run_at = ?, updated_at = ?
 		WHERE id = ?`,
 		strings.TrimSpace(sched.Name), strings.TrimSpace(sched.CronExpr), strings.TrimSpace(sched.Timezone),
 		sched.Prompt, sched.CheckCmd, sched.CheckTimeoutSec,
 		marshalJSON(sched.AgentIDs, "[]"), marshalJSON(sched.ProjectPaths, "[]"),
-		string(sched.TopicMode), strings.TrimSpace(sched.TopicID), boolToInt(sched.FreshSession), boolToInt(sched.Enabled),
-		formatOptTime(sched.LastRunAt), sched.LastStatus, sched.LastError, strings.TrimSpace(sched.LastTopicID),
-		formatOptTime(sched.LastCheckAt), sched.LastCheckStatus, sched.LastCheckSummary,
-		formatOptTime(sched.NextRunAt), formatSortableTimestamp(sched.UpdatedAt), sched.ID,
+		string(sched.TopicMode), strings.TrimSpace(sched.TopicID), boolToInt(sched.FreshSession), boolToInt(sched.Silent), boolToInt(sched.Enabled),
+		sched.CheckCmd, sched.CheckCmd, formatOptTime(sched.NextRunAt), formatSortableTimestamp(sched.UpdatedAt), sched.ID,
 	)
 	if err != nil {
 		return Schedule{}, err
 	}
 	return s.GetSchedule(ctx, sched.ID)
+}
+
+func (s *Store) ClearScheduleError(ctx context.Context, id string) (Schedule, error) {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE schedules SET
+			last_status = CASE WHEN last_status = 'error' THEN '' ELSE last_status END,
+			last_error = CASE WHEN last_status = 'error' THEN '' ELSE last_error END,
+			last_check_status = CASE WHEN last_check_status = 'error' THEN '' ELSE last_check_status END,
+			last_check_summary = CASE WHEN last_check_status = 'error' THEN '' ELSE last_check_summary END,
+			updated_at = ?
+		WHERE id = ? AND last_status != 'running' AND (last_status = 'error' OR last_check_status = 'error')`,
+		formatSortableTimestamp(s.nowUTC()), id)
+	if err != nil {
+		return Schedule{}, err
+	}
+	return s.GetSchedule(ctx, id)
 }
 
 // ClaimScheduleTick atomically advances next_run_at from prevNextRun to newNextRun

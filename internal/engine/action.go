@@ -51,21 +51,32 @@ func resolveHandoffTargets(rawTargets []string, speakerAgentID string, agents []
 	return resolved, nil
 }
 
-func findExhaustedAgents(targetIDs []string, agents []store.Agent) []store.Agent {
+// splitExhausted partitions targetIDs (order preserved) into healthy IDs and known quota-exhausted agents.
+func splitExhausted(targetIDs []string, agents []store.Agent) ([]string, []store.Agent) {
 	byID := make(map[string]store.Agent, len(agents))
 	for _, a := range agents {
 		byID[a.ID] = a
 	}
-	var out []store.Agent
+	healthy := make([]string, 0, len(targetIDs))
+	var exhausted []store.Agent
 	for _, id := range targetIDs {
 		if a, ok := byID[id]; ok && a.QuotaExhausted {
-			out = append(out, a)
+			exhausted = append(exhausted, a)
+			continue
 		}
+		healthy = append(healthy, id)
 	}
-	return out
+	return healthy, exhausted
 }
 
-func quotaExhaustedDelegationError(exhausted []store.Agent, loc i18n.Locale) error {
+func quotaExhaustedReason(a store.Agent, loc i18n.Locale) string {
+	if reason := strings.TrimSpace(a.QuotaExhaustedReason); reason != "" {
+		return reason
+	}
+	return i18n.Pick(loc, "额度已耗尽", "Quota exhausted")
+}
+
+func exhaustedAgentLabels(exhausted []store.Agent, loc i18n.Locale) []string {
 	parts := make([]string, 0, len(exhausted))
 	for _, a := range exhausted {
 		name := strings.TrimSpace(a.DisplayName)
@@ -75,12 +86,36 @@ func quotaExhaustedDelegationError(exhausted []store.Agent, loc i18n.Locale) err
 		if name == "" {
 			name = a.ID
 		}
-		reason := strings.TrimSpace(a.QuotaExhaustedReason)
-		if reason == "" {
-			reason = i18n.Pick(loc, "额度已耗尽", "Quota exhausted")
-		}
-		parts = append(parts, fmt.Sprintf("%s（%s）：%s", name, a.ID, reason))
+		parts = append(parts, fmt.Sprintf("%s（%s）：%s", name, a.ID, quotaExhaustedReason(a, loc)))
 	}
+	return parts
+}
+
+// quotaSkipWakeNote explains in a routing note / system notice that automatic wakes skipped exhausted members.
+func quotaSkipWakeNote(exhausted []store.Agent, loc i18n.Locale) string {
+	parts := make([]string, 0, len(exhausted))
+	for _, a := range exhausted {
+		parts = append(parts, i18n.Pick(loc,
+			fmt.Sprintf("%s 当前%s，已跳过自动唤醒", a.DisplayName, quotaExhaustedReason(a, loc)),
+			fmt.Sprintf("%s is currently out of quota (%s); auto-wake skipped", a.DisplayName, quotaExhaustedReason(a, loc)),
+		))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// joinNotes joins non-empty routing-note fragments with the shared " · " separator.
+func joinNotes(parts ...string) string {
+	kept := parts[:0:0]
+	for _, p := range parts {
+		if p != "" {
+			kept = append(kept, p)
+		}
+	}
+	return strings.Join(kept, " · ")
+}
+
+func quotaExhaustedDelegationError(exhausted []store.Agent, loc i18n.Locale) error {
+	parts := exhaustedAgentLabels(exhausted, loc)
 	if i18n.IsEnglish(loc) {
 		return fmt.Errorf("cannot delegate to quota-exhausted member(s): %s; choose another available teammate or handle it yourself", strings.Join(parts, "; "))
 	}

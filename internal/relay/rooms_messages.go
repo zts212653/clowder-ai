@@ -13,7 +13,9 @@ const defaultRoomMsgDedupTTL = 24 * time.Hour
 // AppendMessage verifies membership, deduplicates by msgID (including recently burned messages),
 // assigns the next monotonic seq, and applies rolling retention. When hideSender is true AND every
 // current member supports protocol v2+, sender_device_id is omitted from storage and broadcasts.
-func (rs *RoomStore) AppendMessage(ctx context.Context, roomID, senderDeviceID, msgID string, epoch int, ciphertext string, hideSender bool) (RoomMessageRecord, []RoomMemberRecord, bool, error) {
+// When allowedMembers is non-empty, the append fails closed with ErrRoomMembersChanged if any
+// current room member is outside the allowed set inside the same transaction.
+func (rs *RoomStore) AppendMessage(ctx context.Context, roomID, senderDeviceID, msgID string, epoch int, ciphertext string, hideSender bool, allowedMembers ...string) (RoomMessageRecord, []RoomMemberRecord, bool, error) {
 	if err := validateRoomID(roomID); err != nil {
 		return RoomMessageRecord{}, nil, false, err
 	}
@@ -40,6 +42,25 @@ func (rs *RoomStore) AppendMessage(ctx context.Context, roomID, senderDeviceID, 
 
 	if _, err := rs.ensureMemberTx(ctx, tx, roomID, senderDeviceID); err != nil {
 		return RoomMessageRecord{}, nil, false, err
+	}
+
+	if len(allowedMembers) > 0 {
+		allowedSet := make(map[string]struct{}, len(allowedMembers)+1)
+		allowedSet[senderDeviceID] = struct{}{}
+		for _, id := range allowedMembers {
+			if trimmed := strings.TrimSpace(id); trimmed != "" {
+				allowedSet[trimmed] = struct{}{}
+			}
+		}
+		currentMembers, merr := rs.listMembersTx(ctx, tx, roomID)
+		if merr != nil {
+			return RoomMessageRecord{}, nil, false, merr
+		}
+		for _, cm := range currentMembers {
+			if _, ok := allowedSet[cm.DeviceID]; !ok {
+				return RoomMessageRecord{}, nil, false, ErrRoomMembersChanged
+			}
+		}
 	}
 
 	// Idempotent deduplication by (room_id, msg_id) against active messages.
@@ -170,6 +191,14 @@ func (rs *RoomStore) SyncMessages(ctx context.Context, roomID, requesterDeviceID
 	if _, err := rs.ensureMemberTx(ctx, tx, roomID, requesterDeviceID); err != nil {
 		return nil, nil, err
 	}
+	var joinedSeq int64
+	if err := tx.QueryRowContext(ctx, `SELECT joined_seq FROM room_members WHERE room_id = ? AND device_id = ?`, roomID, requesterDeviceID).Scan(&joinedSeq); err != nil {
+		return nil, nil, err
+	}
+	effectiveAfter := afterSeq
+	if joinedSeq > effectiveAfter {
+		effectiveAfter = joinedSeq
+	}
 
 	rows, err := tx.QueryContext(ctx, `
 		SELECT room_id, seq, msg_id, sender_device_id, epoch, ciphertext, created_at
@@ -177,7 +206,7 @@ func (rs *RoomStore) SyncMessages(ctx context.Context, roomID, requesterDeviceID
 		WHERE room_id = ? AND seq > ?
 		ORDER BY seq ASC
 		LIMIT ?
-	`, roomID, afterSeq, limit)
+	`, roomID, effectiveAfter, limit)
 	if err != nil {
 		return nil, nil, err
 	}

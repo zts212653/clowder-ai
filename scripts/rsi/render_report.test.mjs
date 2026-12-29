@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -112,4 +112,269 @@ test("escapes XSS, strips BOM, colors negative verdicts non-green, and writes at
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("only a real gain ends a stalled tail across layers and epochs", () => {
+  const same = { layer: "同层调参", result: "回退", epoch: "e1" };
+  const arch = { layer: "换架构", result: "未晋级", epoch: "e1" };
+  const scale = { layer: "升尺子", result: "基线", epoch: "e1" };
+  const tail = [arch, scale, arch, scale];
+  const tone = (...rounds) => detectDriftAlert(rounds).tone;
+  assert.equal(tone(same, same, { ...same, result: "基线" }), "warn");
+  assert.equal(tone(same, same, same, arch), "ok");
+  assert.equal(tone(...tail), "ok");
+  assert.equal(tone(...tail, arch), "warn");
+  for (const result of ["新冠军回退", "无新冠军", "晋级待独立复验", "无净收益", "未取得净收益", "没有净收益", "不晋级"]) {
+    assert.equal(tone(...tail, { ...arch, result }), "warn");
+  }
+  assert.equal(tone(arch, { ...scale, epoch: "" }), "ok");
+  assert.equal(tone(arch, { ...scale, epoch: "e2" }), "warn");
+  for (const result of ["晋级", "净收益", "新冠军"]) {
+    assert.equal(tone(...tail, arch, { ...scale, epoch: "e2", result }), "ok");
+  }
+  const bloated = parseEvolutionMarkdown(`---\ntitle: 定长热窗\n---\n## 轮次\n| id | layer | result |\n| --- | --- | --- |\n| R1 | 换架构 | 晋级 |\n${"\n".repeat(255)}`);
+  assert.equal(bloated.driftAlert.tone, "warn");
+  assert.match(bloated.driftAlert.title, /账本膨胀/);
+});
+
+test("empty rounds stay unknown alongside verification and the 200-line warning", () => {
+  assert.equal(parseEvolutionMarkdown("---\nlast_progress: PR #42 reviewed\n---\n").lastProgress, "PR #42 reviewed");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-review-"));
+  const md = path.join(tmp, "evolution.md"), out = path.join(tmp, "report.html");
+  try {
+    const render = (src) => {
+      fs.writeFileSync(md, src);
+      const run = spawnSync(process.execPath, [RENDER, md, "-o", out], { encoding: "utf8" });
+      assert.equal(run.status, 0);
+      assert.match(run.stdout, /^rendered /);
+      return run.stderr;
+    };
+    const rounds = "## 轮次\n| id | result |\n| --- | --- |\n";
+    const ok = rounds + "| R1 | 晋级 |\n" + "x\n".repeat(196);
+    assert.equal(render(ok.replaceAll("\n", "\r\n")), "");
+    assert.equal(render(ok.trimEnd()), "");
+    assert.match(render(ok + "x"), /201/);
+    assert.match(render(rounds), /未知/);
+    const warnings = render("## 复验\n| state | detail |\n| --- | --- |\n| 待复验 | 冷启动重测 |\n" + "\n".repeat(197));
+    assert.match(warnings, /未知/);
+    assert.match(warnings, /201/);
+    assert.match(fs.readFileSync(out, "utf8"), /冷启动重测/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("review reads only the selected topic ledger, without rendering or renewing it", (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-pr-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const md = path.join(cwd, "review notes.md");
+  const review = (header, topic = "A", body = "") => {
+    const src = `\uFEFF---  \n${header}\n---  \n${body}`.replaceAll("\n", "\r\n");
+    if (header) fs.writeFileSync(md, src);
+    const run = spawnSync(process.execPath, [RENDER, "--review", md], {
+      cwd, encoding: "utf8", env: { ...process.env, CLOWDER_TOPIC_ID: topic },
+    });
+    assert.equal(run.status, 0);
+    assert.equal(run.stderr, "");
+    if (header) assert.equal(fs.readFileSync(md, "utf8"), src);
+    return run.stdout.trim();
+  };
+  assert.equal(review(""), "");
+  const pr = `last_progress: PR #2659 待复验
+topic_id: "A" # owner
+evidence_at: 2025-01-01T08:00:00+08:00
+evidence_ref: #2659
+review_at: 2025-01-01T01:00:00Z`;
+  const empty = "topic_id: A\nevidence_at:\nreview_at: 2025-01-01T01:00:00Z";
+  assert.equal(review(pr, ""), "");
+  assert.equal(review(empty, "B"), "");
+  assert.equal(review(pr.replace("topic_id:", "other:")), "");
+  for (const owner of ["A", "B"]) assert.equal(review(pr + "\nTopic_ID: " + owner), "");
+  assert.match(review(pr), /^实证 .*\+08:00.*#2659.*PR #2659 待复验.*01:00:00Z.*到期.*核因.*反馈不代表达标$/);
+  assert.match(review(empty), /暂无有效实证.*到期.*核因/);
+  for (const at of ["", "2025-02-30T00:00:00Z", "2025-01-01T08:00:00", "2999-01-01T00:00:00Z"]) {
+    assert.match(review(pr.replace("2025-01-01T08:00:00+08:00", at)), /暂无有效实证.*到期/);
+  }
+  assert.match(review(pr.replace("2025-01-01T01", "2999-01-01T01")), /未到期/);
+  assert.match(review(pr.replace("01:00:00Z", "00:00:00Z")), /请核对/);
+  const signals = (body) => review(pr, "A", body).split(/\r?\n/).slice(1).map((line) => line.split(" ")[0]);
+  const repair = "[账本自修信号]", stop = "[外环熔断信号]";
+  const rounds = "## 轮次\n| id | result |\n| --- | --- |\n| R1 | 晋级 |\n";
+  const deltas = rounds.replace("result |", "result | proxy_delta | truth_delta |")
+    .replace("--- | --- |", "--- | --- | --- | --- |").replace("晋级 |", "晋级 | +1% | +2% |");
+  assert.equal(review(pr + "\nbaseline: 0\ncurrent: 2\ntarget: 4", "A", deltas), review(pr, "A", rounds));
+  const emptyDead = "## 死路\n| title | reason |\n| --- | --- |\n";
+  const dead = emptyDead + "| 预热 | 启动变慢 |\n";
+  const ratchet = "## 棘轮\n### e1\n| 候选 | 裁决 |\n| --- | --- |\n| R1 | 当前冠军 |\n";
+  const verify = "## 复验\n| state | detail |\n| --- | --- |\n";
+  const three = "| 未晋级 | |\n| 已复验 | 未刷新新冠军 |\n| 未刷新 | |\n";
+  const four = three + "| 已复验 | 保留旧基线 |\n";
+  const pending = "| 待复验 | 上轮未晋级，本轮重测 |";
+  assert.deepEqual(signals(rounds + ratchet + emptyDead), []);
+  assert.deepEqual(signals(rounds + ratchet), [repair]);
+  assert.deepEqual(signals(rounds + ratchet + "| 回退方案 | 当前冠军 |\n" + emptyDead), []);
+  assert.deepEqual(signals(rounds + ratchet + "| R2 | 失败 |\n" + emptyDead), [repair]);
+  assert.deepEqual(signals(rounds + "| R2 | 未晋级 |\n" + ratchet + emptyDead), [repair]);
+  assert.deepEqual(signals(rounds + emptyDead + verify + "| 已复验·驳回 | |"), [repair]);
+  assert.deepEqual(signals(rounds + emptyDead + verify + pending), []);
+  assert.deepEqual(signals(dead + ratchet), [repair]);
+  assert.deepEqual(signals(rounds + verify + three), [repair]);
+  assert.deepEqual(signals(rounds + dead + ratchet + "\n".repeat(200)), [repair]);
+  assert.deepEqual(signals(OP_MD.slice(OP_MD.indexOf("## 约束锁尺"))), [stop]);
+  const complete = rounds + dead + verify;
+  for (const key of ["EndlessGoal: 旧目标", "endlessgoal:", "endlessgoal: A\nEndlessGoal: B", "endless_goal: A"]) {
+    const output = review(pr + "\n" + key, "A", complete);
+    assert.match(output, /^\[账本自修信号\].*endlessgoal.*顶栏/m);
+  }
+  const combined = review(pr + "\nendlessgoal: A", "A", rounds + "\n".repeat(200));
+  assert.equal(combined.split(repair).length, 2);
+  assert.match(combined, /^\[账本自修信号\].*死路.*endlessgoal/m);
+  assert.deepEqual(signals(complete + three), []);
+  assert.deepEqual(signals(complete + four), [stop]);
+  const selfLock = "离线收紧假想敌导致解空间自锁";
+  const roundRows = (rows) => "## 轮次\n| id | layer | result |\n| --- | --- | --- |\n" + rows.map(([layer, result], i) => `| R${i + 1} | ${layer} | ${result} |\n`).join("");
+  const mixed = roundRows([["升尺子", "未晋级"], ["换架构", "离线未晋级"], ["升尺子", "无解"], ["换架构", "NO-GO"], ["升尺子", "回退"]]);
+  assert.ok(!review(pr, "A", roundRows(Array(4).fill(["升尺子", "未晋级"]))).includes(selfLock));
+  assert.match(review(pr, "A", mixed), /^\[外环熔断信号\].*分桶探测真实权重。警惕离线收紧假想敌导致解空间自锁：/m);
+  assert.ok(!review(pr, "A", roundRows([["升尺子", "未晋级"], ["同层调参", "离线未晋级"], ["同层调参", "回退"], ["同层调参", "回退"], ["同层调参", "回退"]])).includes(selfLock));
+  assert.ok(review(pr, "A", roundRows([["升尺子", "未晋级"], ["同层调参", "离线失败"], ["同层调参", "NO-GO"], ["同层调参", "回退"], ["同层调参", "回退"]])).includes(selfLock));
+  assert.ok(!review(pr, "A", mixed + "| R6 | 换架构 | 晋级 |\n").includes(selfLock));
+  const sameLayer = roundRows([["升尺子", "无解"], ["同层调参", "NO-GO"], ["同层调参", "离线驳回"], ["同层调参", "回退"], ["同层调参", "离线未晋级"]]);
+  assert.match(parseEvolutionMarkdown(sameLayer).driftAlert.title, /同层内卷/);
+  assert.ok(review(pr, "A", sameLayer).includes(selfLock));
+  assert.ok(!review(pr, "A", complete + four).includes(selfLock));
+  const withPrior = pr + "\nprior_refs: docs/priors.md#shared, docs/more.md";
+  assert.match(review(withPrior), / \| 先验 docs\/priors\.md#shared, docs\/more\.md \| 反馈不代表达标$/);
+  for (const prior of ["", "prior_refs:", "prior_refs:   ", "prior_refs: a\nprior_refs: b"]) {
+    assert.equal(review(prior ? pr + "\n" + prior : pr), review(pr));
+  }
+  assert.match(review(withPrior, "A", complete + four), /\[外环熔断信号\].*零权重微簇.*prior_refs.*分桶/);
+  const states = ["常驻事实", "待实测", "验证中", "已吸收", "已证伪"];
+  const header = "## 先验与线索\n| id | source | state | tone | summary | ref |\n| --- | --- | --- | --- | --- | --- |\n";
+  const entries = states.map((state, i) =>
+    `| P${i} | 资料 | ${state} | | <script> | docs/${"a".repeat(120)} |\n`);
+  const priors = header + entries.join("");
+  const render = (body) => renderEvolutionHtml(parseEvolutionMarkdown(body));
+  assert.doesNotMatch(render(OP_MD), /先验与外部线索/);
+  assert.match(render(`---\n${withPrior}\n---\n`).replaceAll("<wbr>", ""), /docs\/priors\.md#shared/);
+  const html = render(`---\n${withPrior}\n---\n${priors}`);
+  assertCleanHtml(html);
+  assert.match(html, /已结案 2\/4/);
+  assert.match(html, /&lt;script&gt;/);
+  for (const state of states) assert.ok(html.includes(state));
+  assert.deepEqual(signals(priors), []);
+  assert.deepEqual(signals(rounds + ratchet + emptyDead + priors), []);
+  const summary = review(withPrior, "A", priors + entries[0].replace("P0", "P5"));
+  assert.match(summary, /常驻事实 P0 \(docs\/a+…\)、P5 \(docs\/a+…\) \| 待实测 P1 \| 验证中 P2 \| 先验 docs\/priors\.md#shared, docs\/more\.md \| 反馈不代表达标$/);
+  assert.doesNotMatch(summary, /P3|P4/);
+  assert.match(review(pr, "A", priors + ["P5", "P6", "P7"].map((id) => entries[0].replace("P0", id)).join("")), /常驻事实 P0、P5、P6、P7 \| 待实测 P1/);
+  assert.equal(review(withPrior, "A", header + entries.slice(3).join("")), review(withPrior));
+  assert.match(review(pr, "A", priors), /待实测 P1.*验证中 P2/);
+  assert.match(review(withPrior, "A", complete + four), /\[外环熔断信号\].*未测主干先验.*权重失配.*全局隐性退化/);
+  assert.deepEqual(signals(verify + four), [repair, stop]);
+  const rows = ["晋级新基线", "通过，保留 baseline-3", "通过，保留 #3", "通过，保留 v1", "保留旧版本"];
+  const dated = rows.map((state, i) => "| " + state + " | 2026-01-01T10:0" + i + ":00Z |\n");
+  assert.deepEqual(signals(complete + dated.join("")), [stop]);
+  const byTime = complete.replace("detail", "time");
+  const descending = dated.toReversed().join("");
+  assert.deepEqual(signals(complete + descending), [stop]);
+  assert.deepEqual(signals(byTime + descending), [stop]);
+  for (const format of ["10:0D", "9:0D", "2026-01-01 9:0D:00", "2026/01/0D", "2026/1/D"]) {
+    const table = rows.map((state, i) => "| " + state + " | " + format.replace("D", i + 1) + " |\n");
+    assert.deepEqual(signals(byTime + table.reverse().join("")), [stop], format);
+  }
+  assert.deepEqual(signals(byTime + "| 刷新基线 | 2026-01-01T10:05:00Z |\n" + descending), []);
+  assert.deepEqual(signals(complete + rows.map((s) => "| " + s + " | |\n").join("")), [stop]);
+  const history = "基于 2026-01-01 基线";
+  const explicit = rounds + dead + "## 复验\n| state | time | detail |\n| --- | --- | --- |\n";
+  for (const [header, first, last] of [
+    [byTime, "2026-02-29", "2026-02-28"],
+    [byTime, "2026-01-01T08:00:00+08:00", "2026-01-01T01:00:00Z"],
+    [complete, history, "10:05"], [byTime, "2026-01-01", "10:05"],
+    [explicit, " | " + history, "10:05 | "], [explicit, "10:01 | " + history, "10:05 | "],
+    [explicit, " | " + history, "2025-12-31 | "], [byTime, "2026-01-01", "2026-01-01 1:00"],
+  ]) {
+    const cells = [first, ...Array(rows.length - 2).fill(header === explicit ? " | " : ""), last];
+    const table = (states) => header + states.map((state, i) => "| " + state + " | " + cells[i] + " |\n").join("");
+    assert.deepEqual(signals(table(rows)), [stop], first);
+    assert.deepEqual(signals(table(rows.toReversed())), [], first);
+  }
+  const rejected = "| 已复验·驳回 | |\n| 已复验 | 破底线 |\n| 回退 | |\n| 未通过 | |\n";
+  assert.deepEqual(signals(complete + rejected), [stop]);
+  for (const row of ["| 晋级 | 原方案未晋级 |", "| 待复验 | |", pending, "| 待独立盲评 | 上轮失败 |"]) {
+    assert.deepEqual(signals(complete + four + row + "\n" + three), []);
+  }
+  assert.deepEqual(fs.readdirSync(cwd), [path.basename(md)]);
+});
+
+test("missing rounds warn with sliding-window hint only when records exist", () => {
+  const hint = "主账本缺少 ## 轮次 滑动窗口记录：归档旧代际时请保留最近 10～15 轮记录以维持停滞检测";
+  for (const [name, md, expect] of [
+    ["ratchet", "## 棘轮\n### e2\n| 候选 | 裁决 |\n| --- | --- |\n| R1 | 当前冠军 |\n", true],
+    ["verification", "## 复验\n| state | detail |\n| --- | --- |\n| 待复验 | 冷启动重测 |\n", true],
+    ["empty epoch", "## 棘轮\n### e1\n| 候选 | 裁决 |\n| --- | --- |\n", false],
+  ]) assert.equal(parseEvolutionMarkdown(md).driftAlert.body.includes(hint), expect, name);
+});
+
+const board = md => renderEvolutionHtml(parseEvolutionMarkdown(md));
+
+test("ratchet checks whole columns, including a numeric last column and mixed prose", () => {
+  const prose = "在相同条件下独立复验。".repeat(25);
+  const html = board(`## 棘轮
+### 分组
+| 方案 | 说明 | 排名 | status | 吞吐 |
+| --- | --- | --- | --- | --- |
+| 主线 | 1.0× | 12 / 300 | 1 | +3.2% |
+| 分支 | ${prose} | — | 2 | 6/6 |
+| 对照 | 暂缓 | 第12名 | 3 | N/A |
+### e1 已封存
+| 候选 | 裁决 |
+| --- | --- |
+| A | 未晋级 |`);
+  assert.match(html, /overflow-x:\s*auto/);
+  assert.match(html, /class="col-long">1\.0×</);
+  assert.ok(html.includes(prose));
+  assert.match(html, /class="n">12 \/ 300</);
+  assert.match(html, /class="n">6\/6</);
+  assert.doesNotMatch(html, /class="n">1</);
+  assert.match(html, /<details><summary>e1 已封存/);
+});
+
+test("progress respects units, zero and descending targets, no inferred aggregate", () => {
+  const render = (a, b, c) => board(`---\nmetric: <script>\nbaseline: ${a}\ncurrent: ${b}\ntarget: ${c}\n---\n`);
+  const html = render("0%", "20%", "80%");
+  assertCleanHtml(html);
+  assert.match(html, /累计净变化 \+20 个百分点/);
+  assert.match(html, /aria-valuenow="25\.0"/);
+  assert.match(render("10ms", "7ms", "4ms"), /aria-valuenow="50\.0"/);
+  assert.match(render("1×", "3×", "2×"), /aria-valuenow="100\.0"/);
+  for (const target of ["", "1×", "3%", "NaN"]) {
+    assert.doesNotMatch(render("1×", "2×", target), /role="meter"|<svg/);
+  }
+  assert.doesNotMatch(board(OP_MD), /role="meter"/);
+});
+
+test("old notes stay unattributed, explicit deltas and verdicts drive the same visible journey", () => {
+  assert.match(board(OP_MD), /<mark>1\.015198×<\/mark>/);
+  const head = "## 轮次\n| id | epoch | layer | result | note | proxy_delta | truth_delta |\n| --- | --- | --- | --- | --- | --- | --- |\n";
+  const gain = "| R1 | e1 | 换架构 | 新冠军 | 合并 | +3% | +2% |\n";
+  const html = board(head + gain + `| R2 | e1 | 调参 | 未晋级 | 拆分 | +4% | -1% |
+| R3 | e1 | 调参 | 证伪 | 重排 | 0 | -2% |
+| R4 | e1 | 调参 | 晋级待复验<script> | 重测 | <script> | 未测 |`);
+  assertCleanHtml(html);
+  assert.doesNotMatch(html, /https?:\/\/|<details[^>]* open/);
+  assert.match(html, /<title>R4 · 晋级待复验&lt;script&gt;/);
+  assert.match(html, /晋级 1 次 · 尾部连续 3 轮未晋级/);
+  assert.match(html, /is-green">新冠军/);
+  assert.match(html, /\+4%<.*-1%<[\s\S]*?is-amber">本地改善，真实未进 · 未晋级/);
+  assert.match(html, /is-danger">证伪/);
+  assert.match(html, /is-blue">晋级待复验/);
+  assert.equal(board(head + gain).match(/<circle/g).length, 1);
+  const comparison = board(head + "| R8 | e1 | 调参 | 未晋级 | 拆分 | +3% | 0% |\n| R9 | e1 | 调参 | 未晋级 | 重排 | 0% | 0% |");
+  assert.deepEqual([...comparison.matchAll(/<circle class="([^"]+)"/g)].map(m => m[1]), ["is-amber is-diverged", "is-amber"]);
+  const stalled = board(head + gain + "| R | e1 | 调参 | 未晋级 | 重排 | +1% | 0 |\n".repeat(15));
+  assert.equal(stalled.match(/<circle/g).length, 15);
+  assert.match(stalled, /<rect /);
+  assert.match(stalled, /最近 15 轮 · 晋级 0 次 · 尾部连续 15 轮未晋级/);
+  assert.match(stalled, /<details><summary>更早 8 轮/);
 });

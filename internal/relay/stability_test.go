@@ -431,3 +431,75 @@ func TestHubCloseSendsGoingAwayAndDaemonClearsLastError(t *testing.T) {
 		t.Fatal("timed out waiting for daemon GoingAway disconnect notification")
 	}
 }
+
+func TestReconnectPolicyBackoffCapAndDisconnectLogThrottle(t *testing.T) {
+	t.Parallel()
+	var rp reconnectPolicy
+
+	// Exponential ramp must cap at relayMaxBackoff (2m) with jitter within [0.75, 1.25].
+	first := rp.nextDelay()
+	if first < relayMinBackoff*3/4 || first > relayMinBackoff*5/4 {
+		t.Fatalf("first delay = %s, want around %s", first, relayMinBackoff)
+	}
+	for i := 0; i < 15; i++ {
+		d := rp.nextDelay()
+		if d > relayMaxBackoff*5/4 {
+			t.Fatalf("delay %s exceeded jittered cap %s", d, relayMaxBackoff*5/4)
+		}
+	}
+	if rp.backoff != relayMaxBackoff {
+		t.Fatalf("backoff = %s, want cap %s", rp.backoff, relayMaxBackoff)
+	}
+
+	// Disconnect log throttling: first logs immediately, repeats within 5m suppressed, summary after 5m, reset after recovery.
+	t0 := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	if ok, sup := rp.shouldLogDisconnect(t0); !ok || sup != 0 {
+		t.Fatalf("first disconnect: ok=%v sup=%d, want true, 0", ok, sup)
+	}
+	for i := 1; i <= 3; i++ {
+		if ok, sup := rp.shouldLogDisconnect(t0.Add(time.Duration(i) * time.Minute)); ok || sup != 0 {
+			t.Fatalf("throttled #%d: ok=%v sup=%d, want false, 0", i, ok, sup)
+		}
+	}
+	if ok, sup := rp.shouldLogDisconnect(t0.Add(relayDisconnectLogWait)); !ok || sup != 3 {
+		t.Fatalf("after window: ok=%v sup=%d, want true, 3", ok, sup)
+	}
+
+	// Recovery resets backoff and log throttle immediately.
+	rp.reset()
+	if afterReset := rp.nextDelay(); afterReset > relayMinBackoff*5/4 {
+		t.Fatalf("delay after reset = %s, want around %s", afterReset, relayMinBackoff)
+	}
+	if ok, sup := rp.shouldLogDisconnect(t0.Add(relayDisconnectLogWait + time.Second)); !ok || sup != 0 {
+		t.Fatalf("first disconnect after reset: ok=%v sup=%d, want true, 0", ok, sup)
+	}
+
+	// WS dial hitting 302 redirect, 200 HTML, or 200 text/plain BOM+HTML fails fast with ErrRelayInvalidResponse.
+	for _, tc := range []struct {
+		status int
+		ct     string
+		loc    string
+		body   []byte
+	}{
+		{http.StatusFound, "", "https://portal.corp.local/block", nil},
+		{http.StatusOK, "text/html; charset=utf-8", "", nil},
+		{http.StatusOK, "text/plain", "", append([]byte{0xEF, 0xBB, 0xBF}, []byte("<html>proxy</html>")...)},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if tc.loc != "" {
+				w.Header().Set("Location", tc.loc)
+			}
+			if tc.ct != "" {
+				w.Header().Set("Content-Type", tc.ct)
+			}
+			w.WriteHeader(tc.status)
+			_, _ = w.Write(tc.body)
+		}))
+		wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/relay/daemon"
+		_, err := dialRelayWebSocket(context.Background(), Config{}, wsURL, true)
+		srv.Close()
+		if !errors.Is(err, ErrRelayInvalidResponse) {
+			t.Fatalf("ws dial status=%d ct=%q: want ErrRelayInvalidResponse, got %v", tc.status, tc.ct, err)
+		}
+	}
+}
