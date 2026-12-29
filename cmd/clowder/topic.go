@@ -46,7 +46,7 @@ func runTopicCLI(args []string, defaultDB string, stdin io.Reader, out io.Writer
 func printTopicUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage:")
 	fmt.Fprintln(w, "  clowder topic spawn <title> [--project <id|name|path>] [--standalone] [--to <agentIds>] [--then <agentId>] [--lead <agentId>] [--prompt <text|->] [--source-topic <id>] [--json]")
-	fmt.Fprintln(w, "    defaults to a child subtopic; pass --standalone (with --project if needed) to open an independent topic")
+	fmt.Fprintln(w, "    defaults to a child subtopic for splitting current work; pass --standalone (with --project if needed) when the user asks for a new topic / new session / another session")
 	fmt.Fprintln(w, "    --prompt - reads a non-empty UTF-8 prompt from stdin")
 	fmt.Fprintln(w, "  clowder topic relations [--topic <id>] [--json]")
 	fmt.Fprintln(w, "  clowder topic detach [--topic <id>] [--parent <id>] [--json]")
@@ -77,7 +77,7 @@ func runTopicSpawnCLI(args []string, defaultDB string, stdin io.Reader, out io.W
 	sourceMsg := fs.String("source-message", os.Getenv("CLOWDER_MESSAGE_ID"), "Optional source message ID")
 	var projects, targets multiStringFlag
 	fs.Var(&projects, "project", "Target project ID, name, or directory path (repeatable or comma-separated; pass explicitly with --standalone to attach a project)")
-	standalone := fs.Bool("standalone", false, "Open an independent topic (use for user-requested new topics; does not inherit projects, lineage, or lead—pass --project as needed; default creates a child subtopic)")
+	standalone := fs.Bool("standalone", false, "Open an independent topic (use when the user asks for a new topic, new session, or another session; does not inherit projects, lineage, or lead—pass --project as needed; default creates a child subtopic for splitting current work)")
 	fs.Var(&targets, "to", "Agent ID(s) to wake in the spawned topic")
 	thenFlag := fs.String("then", "", "After the spawned topic settles, report back to source topic and wake <agentId>")
 	leadFlag := fs.String("lead", "", "Optional lead agent ID for the new topic")

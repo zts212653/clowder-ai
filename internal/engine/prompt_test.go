@@ -959,12 +959,12 @@ func TestBuildSystemPromptReasonableBudgetAndNoLegacyVars(t *testing.T) {
 	if !strings.Contains(en, "`clowder docs`") {
 		t.Fatalf("expected on-demand clowder docs hint in en prompt:\n%s", en)
 	}
-	for _, want := range []string{"类型/lint/回归单测", "companion memory set", "agent profile set", "--expected-version", "授权卡", "未锁定且未固定", "不把 `lessons` 全量注入 L0", "拆分当前任务用默认子话题", "用户要新开独立话题加 `--standalone` 并按需 `--project`"} {
+	for _, want := range []string{"类型/lint/回归单测", "companion memory set", "agent profile set", "--expected-version", "授权卡", "未锁定且未固定", "不把 `lessons` 全量注入 L0", "拆分当前任务用默认子话题", "用户要新话题 / 新 session / 另一个会话时加 `--standalone` 开独立话题并按需 `--project`"} {
 		if !strings.Contains(zh, want) {
 			t.Errorf("zh prompt missing zero-bloat three-tier ladder contract %q", want)
 		}
 	}
-	for _, want := range []string{"structural gates", "companion memory set", "agent profile set", "--expected-version", "authorization card", "locked or pinned", "never inject the full `lessons` table into L0", "defaults to a child subtopic for splitting current work", "for a user-requested new standalone topic add `--standalone` and `--project` as needed"} {
+	for _, want := range []string{"structural gates", "companion memory set", "agent profile set", "--expected-version", "authorization card", "locked or pinned", "never inject the full `lessons` table into L0", "defaults to a child subtopic for splitting current work", "when the user asks for a new topic / new session / another session, add `--standalone` and `--project` as needed"} {
 		if !strings.Contains(en, want) {
 			t.Errorf("en prompt missing zero-bloat three-tier ladder contract %q", want)
 		}
