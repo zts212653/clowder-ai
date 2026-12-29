@@ -38,9 +38,16 @@ evidence_at: 2026-01-10T14:00:00+08:00
 review_at: 2026-01-10T15:30:00+08:00
 evidence_ref: reports/R7.md
 prior_refs: docs/priors.md
+metric: P99 延迟
+baseline: 120ms
+current: 98ms
+target: 80ms
 last_progress: R7 冷启动复测无改善，待独立复验
 ---
 ```
+
+可选填同一指标的 `metric`（名称）、`baseline`（起点）、`current`（现役冠军）、`target`（目标）。
+三值用纯数或相同单位后缀，目标可低于起点。多子目标没有统一指标时留空，分别在棘轮表展示。
 
 统筹在本任务实际使用的唯一账本头部填写完整 `topic_id`，先核实归属，不覆盖其他任务。用带时区的 RFC3339 写实证时间与约定的复查时间，出处和结论各写一行短句。暂无实证时留空实证三项，仍可约定复查时间。仅有新实证时更新，重刷看板或重复回交不得改写时间或续期。`prior_refs` 为可选先验锚点，填工作区内已沉淀的领域事实表、前人尸检汇编或跨任务先验库路径（逗号分隔多个），归档旧代际时严禁抹除。
 
@@ -57,6 +64,7 @@ node "<rsi-evolution 技能目录>/scripts/render_report.mjs" --review "<本任�
 7 个二级章节（兼容缺第 7 节的旧账本，归档遵循科学双环第 6 条）：
 1. `## 约束锁尺`：`seq | source | state | tone | quote | effect`（`state` 含 `已锁`/`已升代`/`已焊` 且不含 `待` 才计入「已锁尺」）。
 2. `## 轮次`：`id | epoch | layer | result | note`（`layer`：`同层调参|换架构|升尺子|改势场`；`result` 负向词优先，仅首轮初始基线豁免，实质晋级写 `净收益|晋级|新冠军`）。
+   可在末尾追加 `proxy_delta | truth_delta`，分别记录本地代理和真实目标的损益，如 `+8% | -0.3%`。正值表示改善，未测留空，兼容旧五列。
 3. `## 棘轮`：按 `### e2（当前生效）` / `### e1（已封存）` 分块，可选 `> 尺子：...`，表格末列 `裁决`（可附 `role` 标记 `champ`/`rejected`）。
 4. `## 谱系`：`id | parent | label | state | tone`。
 5. `## 死路`：`title | badge | tone | reason | reopen`。
@@ -73,11 +81,11 @@ node "<rsi-evolution 技能目录>/scripts/render_report.mjs" --review "<本任�
    ```bash
    clowder work publish rsi/index.html --slug "rsi-radar-<topic-short-id>" --title "RSI 演化看板" --silent --note "第 N 轮 ..."
    ```
-   建议阶段里程碑正式发布；若需逐轮叠版请务必带 `--silent --note "第 N 轮 ..."` 避免刷屏时间线。
+   每次新轮次或复验实证写入 `rsi/evolution.md` 并重绘 `rsi/index.html` 后，即使未晋级也立即执行上面的命令静默叠版。无新实证不得续写 `evidence_at`。
 3. **脱离猫咖纯 CLI** 运行时，直接用浏览器双击打开离线 `rsi/index.html`。
 
 ## 四、通用经验
 
 1. **非 Git 伞形目录**：先定位实际改动的子仓根，在子仓的独立分支 / 独立 worktree 做实验与物理回退，严禁在伞形父目录直接覆盖或就地回退。
-2. **单任务单看板**：同一任务只维护唯一看板 slug（不同任务用话题/题目短标识隔离）；仅阶段里程碑用 `clowder work publish rsi/index.html --slug "<唯一 slug>" --title "RSI 演化看板" --silent --note "..."` 叠版，停更旧门户防双写。
+2. **单任务单看板**：同一任务只维护唯一看板 slug（不同任务用话题/题目短标识隔离）；每次新轮次或复验实证落盘并重绘后，即使未晋级也按第三节第 2 条执行 `clowder work publish rsi/index.html --slug "rsi-radar-<topic-short-id>" --title "RSI 演化看板" --silent --note "第 N 轮 ..."` 静默叠版，停更旧门户防双写。
 3. **多子题 / 多算子分块立尺**：`## 棘轮` 下按「子题 + 代际」分别分块（每块独立尺子说明与表格），严禁混表跨代比指标。

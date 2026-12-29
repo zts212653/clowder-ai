@@ -200,6 +200,9 @@ review_at: 2025-01-01T01:00:00Z`;
   const signals = (body) => review(pr, "A", body).split(/\r?\n/).slice(1).map((line) => line.split(" ")[0]);
   const repair = "[账本自修信号]", stop = "[外环熔断信号]";
   const rounds = "## 轮次\n| id | result |\n| --- | --- |\n| R1 | 晋级 |\n";
+  const deltas = rounds.replace("result |", "result | proxy_delta | truth_delta |")
+    .replace("--- | --- |", "--- | --- | --- | --- |").replace("晋级 |", "晋级 | +1% | +2% |");
+  assert.equal(review(pr + "\nbaseline: 0\ncurrent: 2\ntarget: 4", "A", deltas), review(pr, "A", rounds));
   const emptyDead = "## 死路\n| title | reason |\n| --- | --- |\n";
   const dead = emptyDead + "| 预热 | 启动变慢 |\n";
   const ratchet = "## 棘轮\n### e1\n| 候选 | 裁决 |\n| --- | --- |\n| R1 | 当前冠军 |\n";
@@ -292,4 +295,67 @@ test("missing rounds warn with sliding-window hint only when records exist", () 
     ["verification", "## 复验\n| state | detail |\n| --- | --- |\n| 待复验 | 冷启动重测 |\n", true],
     ["empty epoch", "## 棘轮\n### e1\n| 候选 | 裁决 |\n| --- | --- |\n", false],
   ]) assert.equal(parseEvolutionMarkdown(md).driftAlert.body.includes(hint), expect, name);
+});
+
+const board = md => renderEvolutionHtml(parseEvolutionMarkdown(md));
+
+test("ratchet checks whole columns, including a numeric last column and mixed prose", () => {
+  const prose = "在相同条件下独立复验。".repeat(25);
+  const html = board(`## 棘轮
+### 分组
+| 方案 | 说明 | 排名 | status | 吞吐 |
+| --- | --- | --- | --- | --- |
+| 主线 | 1.0× | 12 / 300 | 1 | +3.2% |
+| 分支 | ${prose} | — | 2 | 6/6 |
+| 对照 | 暂缓 | 第12名 | 3 | N/A |
+### e1 已封存
+| 候选 | 裁决 |
+| --- | --- |
+| A | 未晋级 |`);
+  assert.match(html, /overflow-x:\s*auto/);
+  assert.match(html, /class="col-long">1\.0×</);
+  assert.ok(html.includes(prose));
+  assert.match(html, /class="n">12 \/ 300</);
+  assert.match(html, /class="n">6\/6</);
+  assert.doesNotMatch(html, /class="n">1</);
+  assert.match(html, /<details><summary>e1 已封存/);
+});
+
+test("progress respects units, zero and descending targets, no inferred aggregate", () => {
+  const render = (a, b, c) => board(`---\nmetric: <script>\nbaseline: ${a}\ncurrent: ${b}\ntarget: ${c}\n---\n`);
+  const html = render("0%", "20%", "80%");
+  assertCleanHtml(html);
+  assert.match(html, /累计净变化 \+20 个百分点/);
+  assert.match(html, /aria-valuenow="25\.0"/);
+  assert.match(render("10ms", "7ms", "4ms"), /aria-valuenow="50\.0"/);
+  assert.match(render("1×", "3×", "2×"), /aria-valuenow="100\.0"/);
+  for (const target of ["", "1×", "3%", "NaN"]) {
+    assert.doesNotMatch(render("1×", "2×", target), /role="meter"|<svg/);
+  }
+  assert.doesNotMatch(board(OP_MD), /role="meter"/);
+});
+
+test("old notes stay unattributed, explicit deltas and verdicts drive the same visible journey", () => {
+  assert.match(board(OP_MD), /<mark>1\.015198×<\/mark>/);
+  const head = "## 轮次\n| id | epoch | layer | result | note | proxy_delta | truth_delta |\n| --- | --- | --- | --- | --- | --- | --- |\n";
+  const gain = "| R1 | e1 | 换架构 | 新冠军 | 合并 | +3% | +2% |\n";
+  const html = board(head + gain + `| R2 | e1 | 调参 | 未晋级 | 拆分 | +4% | -1% |
+| R3 | e1 | 调参 | 证伪 | 重排 | 0 | -2% |
+| R4 | e1 | 调参 | 晋级待复验<script> | 重测 | <script> | 未测 |`);
+  assertCleanHtml(html);
+  assert.doesNotMatch(html, /https?:\/\/|<details[^>]* open/);
+  assert.match(html, /<title>R4 · 晋级待复验&lt;script&gt;/);
+  assert.match(html, /晋级 1 次 · 尾部连续 3 轮未晋级/);
+  assert.match(html, /is-green">新冠军/);
+  assert.match(html, /\+4%<.*-1%<[\s\S]*?is-amber">本地改善，真实未进 · 未晋级/);
+  assert.match(html, /is-danger">证伪/);
+  assert.match(html, /is-blue">晋级待复验/);
+  assert.equal(board(head + gain).match(/<circle/g).length, 1);
+  const comparison = board(head + "| R8 | e1 | 调参 | 未晋级 | 拆分 | +3% | 0% |\n| R9 | e1 | 调参 | 未晋级 | 重排 | 0% | 0% |");
+  assert.deepEqual([...comparison.matchAll(/<circle class="([^"]+)"/g)].map(m => m[1]), ["is-amber is-diverged", "is-amber"]);
+  const stalled = board(head + gain + "| R | e1 | 调参 | 未晋级 | 重排 | +1% | 0 |\n".repeat(15));
+  assert.equal(stalled.match(/<circle/g).length, 15);
+  assert.match(stalled, /<rect /);
+  assert.match(stalled, /最近 15 轮 · 晋级 0 次 · 尾部连续 15 轮未晋级/);
+  assert.match(stalled, /<details><summary>更早 8 轮/);
 });
