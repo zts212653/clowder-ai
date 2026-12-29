@@ -795,8 +795,7 @@ body.is-dragging-topic * {
   .topic-row-clock,
   .topic-row-endless,
   .topic-row-dup-origin,
-  .topic-row-multi-proj,
-  .sb-tree-sub-count
+  .topic-row-multi-proj
 ) {
   display: none;
 }
@@ -1083,7 +1082,7 @@ body.is-dragging-topic * {
 }
 
 .sb-tree-sub-count.is-urgent {
-  color: var(--amber);
+  color: color-mix(in srgb, var(--amber) 65%, var(--ink-strong));
   background: var(--amber-tint);
   font-weight: 500;
 }

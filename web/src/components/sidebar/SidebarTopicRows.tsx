@@ -444,9 +444,9 @@ function TreeCollapsedBadges({
   const n = row.descendantCount;
   const tag =
     row.descendantUrgent && row.descendantWorking
-      ? L("（含待回复与干活中）", " (awaiting reply & working)")
+      ? L("（含待回复/出错与干活中）", " (awaiting reply/error & working)")
       : row.descendantUrgent
-        ? L("（含待回复）", " (awaiting reply)")
+        ? L("（含待回复或出错）", " (awaiting reply or error)")
         : row.descendantWorking
           ? L("（含干活中）", " (working)")
           : "";
@@ -621,6 +621,15 @@ export function SidebarTopicRow({
   }
   const collapsedUrgent = Boolean(treeRow?.collapsed && treeRow.descendantUrgent);
   const collapsedWorking = Boolean(treeRow?.collapsed && treeRow.descendantWorking);
+  const statusHint = isWorking
+    ? collapsedWorking
+      ? L("干活中（含干活中子话题）", "Working (with working subtopics)")
+      : L("干活中", "Working")
+    : collapsedUrgent
+      ? L("包含待回复或出错的子话题", "Contains subtopics awaiting reply or with errors")
+      : collapsedWorking
+        ? L("包含干活中子话题", "Contains working subtopics")
+        : "";
   const toggleBranch = () => ctx.onToggleParentCollapsed(t.id, treeRow?.defaultCollapsed);
 
   return (
@@ -703,13 +712,13 @@ export function SidebarTopicRow({
           </button>
         )}
         {isWorking ? (
-          <WorkingIndicator size={13} title={collapsedWorking ? L("干活中（含干活中子话题）", "Working (with working subtopics)") : L("干活中", "Working")} />
+          <WorkingIndicator size={13} title={statusHint} aria-label={statusHint} />
         ) : isUrgentStatus ? (
           <span className="dot" style={{ background: st.color }} title={st.label} aria-label={st.label} />
         ) : collapsedUrgent ? (
-          <span className="dot" style={{ background: "var(--amber)" }} title={L("包含待回复子话题", "Contains subtopics awaiting reply")} aria-label={L("包含待回复子话题", "Contains subtopics awaiting reply")} />
+          <span className="dot" style={{ background: "var(--amber)" }} title={statusHint} aria-label={statusHint} />
         ) : collapsedWorking ? (
-          <WorkingIndicator size={13} title={L("包含干活中子话题", "Contains working subtopics")} />
+          <WorkingIndicator size={13} title={statusHint} aria-label={statusHint} />
         ) : null}
         <TopicTitleContent topic={t} ctx={ctx} L={L} />
         <MultiProjBadge topic={t} count={extraProjectCount} L={L} />
