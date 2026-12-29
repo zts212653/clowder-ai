@@ -305,5 +305,8 @@ func TestDeviceAccessGates(t *testing.T) {
 			t.Errorf("disabled (policy=%t) opened pairing listener", policy)
 		}
 		rm.SetPolicy(relay.Policy{})
+		if got := rm.EffectiveRelayURL(); got != hub.URL {
+			t.Fatalf("relay URL drifted after policy reset: got %q, want %q", got, hub.URL)
+		}
 	}
 }
