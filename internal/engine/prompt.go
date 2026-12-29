@@ -126,7 +126,7 @@ func buildSystemPromptForOSLocale(self store.Agent, topic store.Topic, allAgents
 	leadAgent, teammates := resolveLeadAndTeammates(self, topic, allAgents)
 	var b strings.Builder
 	if cliEnabled {
-		b.Grow(8192)
+		b.Grow(10240)
 	} else {
 		b.Grow(2048)
 	}

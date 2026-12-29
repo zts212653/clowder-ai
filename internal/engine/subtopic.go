@@ -145,8 +145,9 @@ func (e *Engine) SetTopicParent(ctx context.Context, topicID, parentTopicID stri
 // enforces agent spawn guardrails, broadcasts SSE updates, and optionally triggers an initial
 // prompt on target agent(s).
 //
-// When spawned from the daily companion topic, across different projects, or with Standalone=true,
-// it opens a standalone topic cleanly under its target project group.
+// When spawned with Standalone=true (or from a keyed topic such as the daily companion
+// topic), it opens an independent topic (IsSubtopic=false). Cross-project spawns from a
+// regular topic without Standalone=true remain child subtopics (with SpawnDepth=0).
 func (e *Engine) SpawnSubtopic(ctx context.Context, req SpawnSubtopicRequest) (SpawnSubtopicResult, error) {
 	srcID := strings.TrimSpace(req.SourceTopicID)
 	if srcID == "" {

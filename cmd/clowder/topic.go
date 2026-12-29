@@ -46,6 +46,7 @@ func runTopicCLI(args []string, defaultDB string, stdin io.Reader, out io.Writer
 func printTopicUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage:")
 	fmt.Fprintln(w, "  clowder topic spawn <title> [--project <id|name|path>] [--standalone] [--to <agentIds>] [--then <agentId>] [--lead <agentId>] [--prompt <text|->] [--source-topic <id>] [--json]")
+	fmt.Fprintln(w, "    defaults to a child subtopic; pass --standalone (with --project if needed) to open an independent topic")
 	fmt.Fprintln(w, "    --prompt - reads a non-empty UTF-8 prompt from stdin")
 	fmt.Fprintln(w, "  clowder topic relations [--topic <id>] [--json]")
 	fmt.Fprintln(w, "  clowder topic detach [--topic <id>] [--parent <id>] [--json]")
@@ -75,8 +76,8 @@ func runTopicSpawnCLI(args []string, defaultDB string, stdin io.Reader, out io.W
 	sourceTopic := fs.String("source-topic", envTopicID, "Source topic ID")
 	sourceMsg := fs.String("source-message", os.Getenv("CLOWDER_MESSAGE_ID"), "Optional source message ID")
 	var projects, targets multiStringFlag
-	fs.Var(&projects, "project", "Target project ID, name, or directory path (repeatable or comma-separated)")
-	standalone := fs.Bool("standalone", false, "Create an independent topic without inheriting source lineage or lead")
+	fs.Var(&projects, "project", "Target project ID, name, or directory path (repeatable or comma-separated; pass explicitly with --standalone to attach a project)")
+	standalone := fs.Bool("standalone", false, "Open an independent topic (use for user-requested new topics; does not inherit projects, lineage, or lead—pass --project as needed; default creates a child subtopic)")
 	fs.Var(&targets, "to", "Agent ID(s) to wake in the spawned topic")
 	thenFlag := fs.String("then", "", "After the spawned topic settles, report back to source topic and wake <agentId>")
 	leadFlag := fs.String("lead", "", "Optional lead agent ID for the new topic")
@@ -147,10 +148,10 @@ func runTopicSpawnCLI(args []string, defaultDB string, stdin io.Reader, out io.W
 	if lead := strings.TrimSpace(*leadFlag); lead != "" {
 		payload.LeadAgentID = &lead
 	}
-	return postTopicSpawn(apiURL, srcID, payload, *standalone || len(projects) > 0, *asJSON, out)
+	return postTopicSpawn(apiURL, srcID, payload, *asJSON, out)
 }
 
-func postTopicSpawn(apiURL, srcID string, payload engine.SpawnSubtopicRequest, isIndependent, asJSON bool, out io.Writer) error {
+func postTopicSpawn(apiURL, srcID string, payload engine.SpawnSubtopicRequest, asJSON bool, out io.Writer) error {
 	raw, _ := json.Marshal(payload)
 	resp, err := (&http.Client{Timeout: 15 * time.Second}).Post(apiURL+"/api/v1/topics/"+url.PathEscape(srcID)+"/spawn", "application/json", bytes.NewReader(raw))
 	if err != nil {
@@ -169,10 +170,10 @@ func postTopicSpawn(apiURL, srcID string, payload engine.SpawnSubtopicRequest, i
 	if err := json.Unmarshal(body, &res); err != nil {
 		return err
 	}
-	if isIndependent {
-		fmt.Fprintf(out, "已创建新话题：「%s」 (id: %s)\n", res.Topic.Title, res.Topic.ID)
-	} else {
+	if res.Topic.IsSubtopic {
 		fmt.Fprintf(out, "已创建子话题：「%s」 (id: %s)\n", res.Topic.Title, res.Topic.ID)
+	} else {
+		fmt.Fprintf(out, "已创建新话题：「%s」 (id: %s)\n", res.Topic.Title, res.Topic.ID)
 	}
 	if len(res.Topic.Projects) > 0 {
 		names := make([]string, 0, len(res.Topic.Projects))
