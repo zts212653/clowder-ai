@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -374,4 +375,389 @@ func TestDesktopBridgeRichBadgeAndPrivacyEvent(t *testing.T) {
 	if gotName != "小满" {
 		t.Fatalf("expected popover item name 小满, got %q", gotName)
 	}
+}
+
+func TestWailsBadgeControllerOutOfOrderAndCloseSafety(t *testing.T) {
+	t.Parallel()
+	avatarB64 := base64.StdEncoding.EncodeToString(makeTestAvatarPNG(t, color.NRGBA{40, 160, 120, 255}))
+	unreadReq := badgeUpdateRequest{
+		Count: 1,
+		Social: &traySocialAlertPayload{
+			Mode: traySocialModeAvatar, TotalUnread: 2, FlashKey: "k-1",
+			Items: []traySocialAlertItem{{TopicID: "t-1", Name: "小满", Preview: "hi", Unread: 2, Kind: "friend", IconPNG: avatarB64}},
+		},
+	}
+	clearReq := badgeUpdateRequest{Count: 0, Social: &traySocialAlertPayload{Mode: traySocialModeAvatar}}
+
+	newBlockedCtrl := func() (ctrl *wailsBadgeController, plat *fakePlatformDockBadge, tray *fakeTrayBadgeTarget, pop *fakeTrayPopover, started, release chan struct{}, icons *[][]byte, iconMu *sync.Mutex) {
+		started, release = make(chan struct{}), make(chan struct{})
+		plat, tray, pop = &fakePlatformDockBadge{}, &fakeTrayBadgeTarget{}, &fakeTrayPopover{}
+		icons, iconMu = new([][]byte), new(sync.Mutex)
+		ctrl = &wailsBadgeController{
+			goos: "darwin", tray: tray, platform: plat, popover: pop, flashStepDelay: 10 * time.Millisecond,
+			applyIconFn: func(b []byte) {
+				iconMu.Lock()
+				*icons = append(*icons, append([]byte(nil), b...))
+				iconMu.Unlock()
+			},
+			renderAvatarFn: func(b []byte, dark bool) ([]byte, error) {
+				close(started)
+				<-release
+				return renderTrayAvatarBadgePNG(b, dark)
+			},
+		}
+		return
+	}
+
+	// 1) Slow unread render overtaken by a newer clear must not resurrect stale unread state or flash.
+	ctrl, plat, tray, pop, started, release, icons, iconMu := newBlockedCtrl()
+	done := make(chan error, 1)
+	go func() { done <- ctrl.Update(unreadReq) }()
+	<-started
+	if err := ctrl.Update(clearReq); err != nil {
+		t.Fatalf("Update(clear): %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("slow Update(unread): %v", err)
+	}
+	time.Sleep(35 * time.Millisecond)
+
+	iconMu.Lock()
+	iconCount, lastIsBase := len(*icons), len(*icons) > 0 && bytes.Equal((*icons)[len(*icons)-1], trayIcon)
+	iconMu.Unlock()
+	ctrl.mu.Lock()
+	steadyIsBase, flashing := bytes.Equal(ctrl.steadyIcon, trayIcon), ctrl.flashing
+	ctrl.mu.Unlock()
+	pop.mu.Lock()
+	popLen := len(pop.states[len(pop.states)-1].Items)
+	pop.mu.Unlock()
+	if iconCount != 1 || !lastIsBase || !steadyIsBase || flashing || popLen != 0 ||
+		plat.labels[len(plat.labels)-1] != "" || tray.labels[len(tray.labels)-1] != "" {
+		t.Fatalf("stale render corrupted cleared state: icons=%d lastBase=%v steadyBase=%v flashing=%v popItems=%d plat=%v tray=%v",
+			iconCount, lastIsBase, steadyIsBase, flashing, popLen, plat.labels, tray.labels)
+	}
+	ctrl.Close()
+
+	// 2) Close racing with an in-flight render must never write to closed popover/platform/icon.
+	ctrl2, plat2, _, pop2, cStarted, cRelease, icons2, _ := newBlockedCtrl()
+	done2 := make(chan error, 1)
+	go func() { done2 <- ctrl2.Update(unreadReq) }()
+	<-cStarted
+	ctrl2.Close()
+	close(cRelease)
+	<-done2
+	if len(*icons2) != 0 || len(pop2.states) != 0 || len(plat2.labels) != 0 {
+		t.Fatalf("in-flight Update wrote after Close: icons=%d pop=%d plat=%d", len(*icons2), len(pop2.states), len(plat2.labels))
+	}
+
+	// 3) Concurrent -race stress across all mutators + Close.
+	stressCtrl := &wailsBadgeController{
+		goos: "darwin", tray: &fakeTrayBadgeTarget{}, platform: &fakePlatformDockBadge{},
+		popover: &fakeTrayPopover{}, flashStepDelay: 2 * time.Millisecond, applyIconFn: func([]byte) {},
+	}
+	var wg sync.WaitGroup
+	for i := range 6 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for j := range 20 {
+				if (id+j)%2 == 0 {
+					_ = stressCtrl.Update(unreadReq)
+				} else {
+					_ = stressCtrl.Update(clearReq)
+				}
+				stressCtrl.SetDarkMode(j%2 == 0)
+				stressCtrl.TogglePrivacy()
+				stressCtrl.Reapply()
+				stressCtrl.RefreshLocale()
+				stressCtrl.HidePopover()
+			}
+		}(i)
+	}
+	time.Sleep(5 * time.Millisecond)
+	stressCtrl.Close()
+	wg.Wait()
+}
+
+type blockingTrayTarget struct {
+	mu          sync.Mutex
+	blockOn     string // "label", "tooltip", or "icon"
+	blockOnce   sync.Once
+	entered     chan struct{}
+	release     chan struct{}
+	labels      []string
+	tooltips    []string
+	icons       [][]byte
+	onCallCheck func(op string)
+}
+
+func (b *blockingTrayTarget) maybeBlock(op string) {
+	if b.onCallCheck != nil {
+		b.onCallCheck(op)
+	}
+	if b.blockOn == op && b.entered != nil && b.release != nil {
+		b.blockOnce.Do(func() {
+			close(b.entered)
+			<-b.release
+		})
+	}
+}
+
+func (b *blockingTrayTarget) SetLabel(label string) {
+	b.maybeBlock("label")
+	b.mu.Lock()
+	b.labels = append(b.labels, label)
+	b.mu.Unlock()
+}
+
+func (b *blockingTrayTarget) SetTooltip(tooltip string) {
+	b.maybeBlock("tooltip")
+	b.mu.Lock()
+	b.tooltips = append(b.tooltips, tooltip)
+	b.mu.Unlock()
+}
+
+func (b *blockingTrayTarget) SetIcon(icon []byte) *application.SystemTray {
+	b.maybeBlock("icon")
+	b.mu.Lock()
+	b.icons = append(b.icons, append([]byte(nil), icon...))
+	b.mu.Unlock()
+	return nil
+}
+
+func waitDone(t *testing.T, ch <-chan struct{}, msg string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(time.Second):
+		t.Fatal(msg)
+	}
+}
+
+func TestWailsBadgeControllerNoMainThreadDeadlock(t *testing.T) {
+	t.Parallel()
+	avatar := makeTestAvatarPNG(t, color.NRGBA{40, 160, 120, 255})
+	avatarB64 := base64.StdEncoding.EncodeToString(avatar)
+	darkAvatar, err := renderTrayAvatarBadgePNG(avatar, true)
+	if err != nil {
+		t.Fatalf("render dark avatar: %v", err)
+	}
+	socialReq := badgeUpdateRequest{
+		Count: 3,
+		Social: &traySocialAlertPayload{
+			Mode: traySocialModeAvatar, TotalUnread: 2,
+			Items: []traySocialAlertItem{{TopicID: "t-1", Name: "小满", Preview: "hi", Unread: 2, IconPNG: avatarB64}},
+		},
+	}
+
+	// 1) Simulate Wails InvokeSync blocking on UI main thread inside SetLabel/SetTooltip/SetIcon
+	// while the UI main thread re-enters Reapply/HidePopover/RefreshLocale/SetDarkMode/TogglePrivacy.
+	for _, tc := range []struct{ name, goos, blockOn string }{
+		{"darwin_SetLabel", "darwin", "label"},
+		{"darwin_SetTooltip", "darwin", "tooltip"},
+		{"darwin_SetIcon", "darwin", "icon"},
+		{"windows_SetTooltip", "windows", "tooltip"},
+		{"windows_SetIcon", "windows", "icon"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			tray := &blockingTrayTarget{blockOn: tc.blockOn, entered: entered, release: release}
+			pop := &fakeTrayPopover{}
+			ctrl := &wailsBadgeController{goos: tc.goos, tray: tray, platform: &fakePlatformDockBadge{}, popover: pop}
+			defer ctrl.Close()
+
+			bgDone := make(chan struct{})
+			go func() { _ = ctrl.Update(socialReq); close(bgDone) }()
+			waitDone(t, entered, "background Update never entered tray."+tc.blockOn)
+
+			reenterDone := make(chan struct{})
+			go func() {
+				ctrl.HidePopover()
+				ctrl.Reapply()
+				ctrl.RefreshLocale()
+				ctrl.SetDarkMode(true)
+				ctrl.TogglePrivacy()
+				close(reenterDone)
+			}()
+			select {
+			case <-reenterDone:
+			case <-time.After(time.Second):
+				close(release)
+				t.Fatalf("deadlock: main-thread callbacks blocked while tray.%s waited for UI thread", tc.blockOn)
+			}
+
+			close(release)
+			waitDone(t, bgDone, "background Update did not finish after releasing tray."+tc.blockOn)
+			pop.mu.Lock()
+			hides, lastPop := pop.hides, pop.states[len(pop.states)-1]
+			pop.mu.Unlock()
+			tray.mu.Lock()
+			lastIcon := tray.icons[len(tray.icons)-1]
+			tray.mu.Unlock()
+			if hides == 0 || !lastPop.HidePreview || !lastPop.Dark || !bytes.Equal(lastIcon, darkAvatar) {
+				t.Fatalf("coalesced state mismatch: hides=%d lastPop=%+v darkIconMatch=%v", hides, lastPop, bytes.Equal(lastIcon, darkAvatar))
+			}
+		})
+	}
+
+	// 2) OnShutdown -> Close() on the UI main thread must never deadlock against a blocked InvokeSync,
+	// and subsequent tray steps from the in-flight batch must be skipped after Close.
+	t.Run("close_during_blocked_invoke_sync", func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		tray := &blockingTrayTarget{blockOn: "label", entered: entered, release: release}
+		plat, pop := &fakePlatformDockBadge{}, &fakeTrayPopover{}
+		ctrl := &wailsBadgeController{goos: "darwin", tray: tray, platform: plat, popover: pop}
+
+		bgDone := make(chan struct{})
+		go func() { _ = ctrl.Update(socialReq); close(bgDone) }()
+		waitDone(t, entered, "Update never entered tray.SetLabel")
+
+		closeDone := make(chan struct{})
+		go func() { ctrl.Close(); close(closeDone) }()
+		select {
+		case <-closeDone:
+		case <-time.After(time.Second):
+			close(release)
+			t.Fatal("deadlock: Close() blocked while tray.SetLabel waited for UI thread")
+		}
+		close(release)
+		waitDone(t, bgDone, "background Update did not exit after Close")
+
+		tray.mu.Lock()
+		tooltips, icons := len(tray.tooltips), len(tray.icons)
+		tray.mu.Unlock()
+		if tooltips != 0 || icons != 0 || !plat.closed || !pop.closed {
+			t.Fatalf("post-Close tray writes or unclosed targets: tooltips=%d icons=%d platClosed=%v popClosed=%v",
+				tooltips, icons, plat.closed, pop.closed)
+		}
+	})
+
+	// 3) Production-shaped async UI loop (dispatchTrayFn = InvokeAsync): tray calls stay on UI loop,
+	// concurrent main-thread callbacks never deadlock, and Close stops queued drains and flash timers.
+	t.Run("async_ui_loop_and_close", func(t *testing.T) {
+		uiCh := make(chan func(), 128)
+		stopUI, uiDone := make(chan struct{}), make(chan struct{})
+		var onUI, closedOnUI, offUIThread atomic.Bool
+		var postCloseCalls atomic.Int32
+		runUI := func(fn func()) { onUI.Store(true); fn(); onUI.Store(false) }
+		go func() {
+			defer close(uiDone)
+			for {
+				select {
+				case fn := <-uiCh:
+					runUI(fn)
+				case <-stopUI:
+					for {
+						select {
+						case fn := <-uiCh:
+							runUI(fn)
+						default:
+							return
+						}
+					}
+				}
+			}
+		}()
+		dispatch := func(fn func()) {
+			select {
+			case uiCh <- fn:
+			case <-stopUI:
+			}
+		}
+
+		tray := &blockingTrayTarget{onCallCheck: func(_ string) {
+			if !onUI.Load() {
+				offUIThread.Store(true)
+			}
+			if closedOnUI.Load() {
+				postCloseCalls.Add(1)
+			}
+		}}
+		ctrl := &wailsBadgeController{
+			goos: "darwin", tray: tray, platform: &fakePlatformDockBadge{}, popover: &fakeTrayPopover{},
+			flashStepDelay: 4 * time.Millisecond, dispatchTrayFn: dispatch,
+		}
+
+		var wg sync.WaitGroup
+		for i := range 4 {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				for j := range 15 {
+					s := *socialReq.Social
+					s.FlashKey = "k-" + string(rune('a'+(j%3)))
+					_ = ctrl.Update(badgeUpdateRequest{Count: (id + j) % 5, Social: &s})
+					ctrl.SetDarkMode(j%2 == 0)
+					ctrl.TogglePrivacy()
+				}
+			}(i)
+		}
+		for range 12 {
+			reenter := make(chan struct{})
+			dispatch(func() { ctrl.Reapply(); ctrl.RefreshLocale(); ctrl.HidePopover(); close(reenter) })
+			waitDone(t, reenter, "deadlock in UI loop main-thread callbacks")
+		}
+
+		wg.Wait()
+		closedDone := make(chan struct{})
+		dispatch(func() { ctrl.Close(); closedOnUI.Store(true); close(closedDone) })
+		waitDone(t, closedDone, "Close on UI loop timed out")
+		time.Sleep(15 * time.Millisecond)
+		close(stopUI)
+		waitDone(t, uiDone, "UI loop did not drain cleanly")
+		if offUIThread.Load() || postCloseCalls.Load() != 0 {
+			t.Fatalf("async UI loop violation: offUIThread=%v postCloseCalls=%d", offUIThread.Load(), postCloseCalls.Load())
+		}
+	})
+
+	// 4) TogglePrivacy refreshes only popover without re-rendering PNG or touching platform/tray,
+	// and is not reverted by a concurrent slow render.
+	t.Run("toggle_privacy_lightweight_and_race_safe", func(t *testing.T) {
+		var renders, iconCount atomic.Int32
+		plat, tray, pop := &fakePlatformDockBadge{}, &fakeTrayBadgeTarget{}, &fakeTrayPopover{}
+		ctrl := &wailsBadgeController{
+			goos: "darwin", tray: tray, platform: plat, popover: pop,
+			applyIconFn: func([]byte) { iconCount.Add(1) },
+			renderAvatarFn: func(b []byte, dark bool) ([]byte, error) {
+				renders.Add(1)
+				return renderTrayAvatarBadgePNG(b, dark)
+			},
+		}
+		defer ctrl.Close()
+
+		if err := ctrl.Update(socialReq); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		platN, labelN, tipN, iconN := len(plat.labels), len(tray.labels), len(tray.tooltips), iconCount.Load()
+		ctrl.TogglePrivacy()
+		pop.mu.Lock()
+		lastHide := pop.states[len(pop.states)-1].HidePreview
+		pop.mu.Unlock()
+		if !lastHide || renders.Load() != 1 || len(plat.labels) != platN || len(tray.labels) != labelN || len(tray.tooltips) != tipN || iconCount.Load() != iconN {
+			t.Fatalf("TogglePrivacy extra work: hide=%v renders=%d plat=%d->%d label=%d->%d tip=%d->%d icon=%d->%d",
+				lastHide, renders.Load(), platN, len(plat.labels), labelN, len(tray.labels), tipN, len(tray.tooltips), iconN, iconCount.Load())
+		}
+
+		started, release := make(chan struct{}), make(chan struct{})
+		ctrl.renderAvatarFn = func(b []byte, dark bool) ([]byte, error) {
+			close(started)
+			<-release
+			return renderTrayAvatarBadgePNG(b, dark)
+		}
+		done := make(chan error, 1)
+		go func() { done <- ctrl.Update(socialReq) }()
+		<-started
+		ctrl.TogglePrivacy() // flips socialReq's HidePreview (false) -> true while slow render is in flight
+		close(release)
+		if err := <-done; err != nil {
+			t.Fatalf("slow Update: %v", err)
+		}
+		pop.mu.Lock()
+		afterSlow := pop.states[len(pop.states)-1].HidePreview
+		pop.mu.Unlock()
+		if !afterSlow {
+			t.Fatal("in-flight slow Update reverted concurrent TogglePrivacy state")
+		}
+	})
 }

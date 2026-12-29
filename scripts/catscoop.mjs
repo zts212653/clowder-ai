@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { scanOversizedKotlinFiles, formatOversizedKotlinFindings } from "./health/review_warn.mjs";
+import { scanOversizedNativeFiles, formatOversizedNativeFindings } from "./health/review_warn.mjs";
 
 const VERSION = "v0.5.0";
 const REPO = "liu-zhengdong/catscoop";
@@ -116,16 +116,20 @@ if (cliArgs[0] === "check") {
   };
   const valFlags = new Set(["--base", "--format", "--summary-file", "--push", "--ratchet-file"]);
   const posDir = args.find((a, i) => !a.startsWith("-") && !valFlags.has(args[i - 1]));
-  const violations = scanOversizedKotlinFiles(posDir ? path.resolve(posDir) : process.cwd());
+  const ratchetFlag = flag("--ratchet-file");
+  const violations = scanOversizedNativeFiles(
+    posDir ? path.resolve(posDir) : process.cwd(),
+    { ratchetFile: ratchetFlag ? path.resolve(ratchetFlag) : undefined },
+  );
   if (violations.length > 0) {
-    const msg = formatOversizedKotlinFindings(violations);
-    console.error(`[kotlin-guard] FAIL · ${msg}`);
+    const msg = formatOversizedNativeFindings(violations);
+    console.error(`[native-guard] FAIL · ${msg}`);
     if (flag("--format") === "github") {
-      console.error(`::error title=Kotlin 单文件体积红线::${msg.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}`);
+      console.error(`::error title=原生生产源码单文件体积红线::${msg.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}`);
     }
     const summaryFile = flag("--summary-file");
     if (summaryFile) {
-      try { fs.appendFileSync(summaryFile, `\n### Kotlin 单文件体积红线\n\n- FAIL: ${msg}\n`); } catch {}
+      try { fs.appendFileSync(summaryFile, `\n### 原生生产源码单文件体积红线\n\n- FAIL: ${msg}\n`); } catch {}
     }
     process.exit(1);
   }

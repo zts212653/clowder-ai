@@ -145,6 +145,7 @@ type windowsTrayPopover struct {
 	hoverRow    int
 	hoverPriv   bool
 	scrollY     int
+	wheelRem    int
 	privacyRect trayRect
 	visibleRows []winVisibleRow
 	popupRect   trayRect
@@ -497,6 +498,7 @@ func (p *windowsTrayPopover) onShow(hwnd uintptr) {
 
 	p.dpi = p.readDPI(hwnd)
 	p.scrollY = 0
+	p.wheelRem = 0
 	p.hoverRow = -1
 	p.hoverPriv = false
 	p.leftAt = time.Time{}
@@ -542,6 +544,7 @@ func (p *windowsTrayPopover) hideUI(hwnd uintptr) {
 	p.visible = false
 	p.hoverRow = -1
 	p.hoverPriv = false
+	p.wheelRem = 0
 	p.leftAt = time.Time{}
 	procPopKillTimer.Call(hwnd, trayHoverTimerID)
 	procPopShowWindow.Call(hwnd, winSwHide)
@@ -639,16 +642,30 @@ func (p *windowsTrayPopover) onClick(hwnd uintptr, x, y int) {
 }
 
 func (p *windowsTrayPopover) onWheel(hwnd uintptr, delta int) {
+	if delta == 0 {
+		return
+	}
 	st := p.snapshotState()
 	prev := p.scrollY
-	rowH := p.scale(trayPopoverRowHeightDIP)
-	p.scrollY += -delta / 120 * (rowH / 2)
+	step := max(1, p.scale(trayPopoverRowHeightDIP)/2)
+	if (delta > 0 && p.wheelRem > 0) || (delta < 0 && p.wheelRem < 0) {
+		p.wheelRem = 0
+	}
+	num := -delta*step + p.wheelRem
+	dy := num / 120
+	p.wheelRem = num % 120
+	if dy == 0 {
+		return
+	}
+	p.scrollY += dy
 	p.clampScroll(len(st.Items))
-	if p.scrollY != prev {
-		p.hoverRow = -1
-		if hwnd != 0 {
-			procPopInvalidateRect.Call(hwnd, 0, 0)
-		}
+	if p.scrollY == prev {
+		p.wheelRem = 0
+		return
+	}
+	p.hoverRow = -1
+	if hwnd != 0 {
+		procPopInvalidateRect.Call(hwnd, 0, 0)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -65,9 +66,10 @@ func supportsTrayTextBadgeForOS(goos string) bool {
 
 type wailsBadgeController struct {
 	mu             sync.Mutex
+	seq            uint64
 	count          int
 	hasState       bool
-	closed         bool
+	closed         atomic.Bool
 	dark           bool
 	hasSocial      bool
 	social         normalizedTraySocial
@@ -77,12 +79,31 @@ type wailsBadgeController struct {
 	steadyIcon     []byte
 	iconApplied    []byte
 
+	// Pending single-flight projections drained outside c.mu so holding c.mu
+	// never blocks on OS UI main-thread InvokeSync or external callbacks.
+	effectsFlushing  bool
+	platDirty        bool
+	platLabel        string
+	platSeq          uint64
+	popHasState      bool
+	popState         trayPopoverState
+	popHide          bool
+	trayFlushing     bool
+	trayLabelDirty   bool
+	trayLabel        string
+	trayTooltipDirty bool
+	trayTooltip      string
+	trayIconDirty    bool
+	trayIcon         []byte
+
 	goos            string
 	tray            trayBadgeTarget
 	platform        platformDockBadge
 	popover         platformTrayPopover
 	onPrivacyChange func(hidePreview bool)
+	dispatchTrayFn  func(fn func())
 	applyIconFn     func(icon []byte)
+	renderAvatarFn  func(avatarBytes []byte, dark bool) ([]byte, error)
 	flashStepDelay  time.Duration
 }
 
@@ -95,14 +116,10 @@ func newWailsBadgeController(win *application.WebviewWindow, tray *application.S
 		popover:  newPlatformTrayPopover(),
 	}
 	if tray != nil {
-		c.applyIconFn = func(icon []byte) {
-			if len(icon) == 0 {
-				return
-			}
-			application.InvokeAsync(func() {
-				tray.SetIcon(icon)
-			})
-		}
+		// SystemTray.SetLabel/SetTooltip/SetIcon call application.InvokeSync internally;
+		// dispatch all tray mutations asynchronously onto the UI main thread so background
+		// callers never block on or deadlock against main-thread badge callbacks.
+		c.dispatchTrayFn = application.InvokeAsync
 	}
 	return c
 }
@@ -113,6 +130,10 @@ func (c *wailsBadgeController) AttachPopover(
 	onPrivacyChange func(hidePreview bool),
 ) {
 	c.mu.Lock()
+	if c.closed.Load() {
+		c.mu.Unlock()
+		return
+	}
 	popover := c.popover
 	c.onPrivacyChange = onPrivacyChange
 	c.mu.Unlock()
@@ -137,7 +158,7 @@ func (c *wailsBadgeController) Update(req badgeUpdateRequest) error {
 	count := max(0, req.Count)
 
 	c.mu.Lock()
-	if c.closed {
+	if c.closed.Load() {
 		c.mu.Unlock()
 		return nil
 	}
@@ -155,20 +176,12 @@ func (c *wailsBadgeController) Update(req badgeUpdateRequest) error {
 	snap := c.captureApplySnapshotLocked()
 	c.mu.Unlock()
 
-	err := c.applySnapshot(snap)
-	if err != nil {
-		c.mu.Lock()
-		if c.count == count && !c.hasSocial {
-			c.hasState = false
-		}
-		c.mu.Unlock()
-	}
-	return err
+	return c.applySnapshot(snap)
 }
 
 func (c *wailsBadgeController) SetDarkMode(dark bool) {
 	c.mu.Lock()
-	if c.closed {
+	if c.closed.Load() {
 		c.mu.Unlock()
 		return
 	}
@@ -184,19 +197,28 @@ func (c *wailsBadgeController) SetDarkMode(dark bool) {
 
 func (c *wailsBadgeController) TogglePrivacy() {
 	c.mu.Lock()
-	if c.closed || !c.hasSocial {
+	if c.closed.Load() || !c.hasSocial {
 		c.mu.Unlock()
 		return
 	}
 	c.social.hidePreview = !c.social.hidePreview
 	nextHide := c.social.hidePreview
 	cb := c.onPrivacyChange
-	popover := c.popover
-	state := c.buildPopoverStateLocked()
+	popoverActive := c.social.mode != traySocialModeOff && len(c.social.items) > 0
+	var runEffects bool
+	if c.popover != nil {
+		c.popState = c.buildPopoverStateLocked()
+		c.popHasState = true
+		c.popHide = !popoverActive
+		runEffects = !c.effectsFlushing
+		if runEffects {
+			c.effectsFlushing = true
+		}
+	}
 	c.mu.Unlock()
 
-	if popover != nil {
-		popover.Update(state)
+	if runEffects {
+		_ = c.drainEffects()
 	}
 	if cb != nil {
 		cb(nextHide)
@@ -205,10 +227,19 @@ func (c *wailsBadgeController) TogglePrivacy() {
 
 func (c *wailsBadgeController) HidePopover() {
 	c.mu.Lock()
-	popover := c.popover
+	if c.closed.Load() || c.popover == nil {
+		c.mu.Unlock()
+		return
+	}
+	c.popHide = true
+	runEffects := !c.effectsFlushing
+	if runEffects {
+		c.effectsFlushing = true
+	}
 	c.mu.Unlock()
-	if popover != nil {
-		popover.Hide()
+
+	if runEffects {
+		_ = c.drainEffects()
 	}
 }
 
@@ -216,7 +247,7 @@ func (c *wailsBadgeController) HidePopover() {
 // main window is restored from hidden/tray state so taskbar overlays refresh).
 func (c *wailsBadgeController) Reapply() {
 	c.mu.Lock()
-	if c.closed || !c.hasState || (c.count <= 0 && len(c.social.items) == 0) {
+	if c.closed.Load() || !c.hasState || (c.count <= 0 && len(c.social.items) == 0) {
 		c.mu.Unlock()
 		return
 	}
@@ -230,7 +261,7 @@ func (c *wailsBadgeController) Reapply() {
 // after the active desktop locale changes.
 func (c *wailsBadgeController) RefreshLocale() {
 	c.mu.Lock()
-	if c.closed || (!c.hasState && !c.hasSocial) {
+	if c.closed.Load() || (!c.hasState && !c.hasSocial) {
 		c.mu.Unlock()
 		return
 	}
@@ -242,14 +273,17 @@ func (c *wailsBadgeController) RefreshLocale() {
 
 func (c *wailsBadgeController) Close() {
 	c.mu.Lock()
-	if c.closed {
+	if c.closed.Load() {
 		c.mu.Unlock()
 		return
 	}
-	c.closed = true
+	c.closed.Store(true)
 	c.count = 0
+	c.seq++
 	c.flashGen++
 	c.flashing = false
+	c.platDirty, c.popHasState, c.popHide = false, false, false
+	c.trayLabelDirty, c.trayTooltipDirty, c.trayIconDirty = false, false, false
 	platform := c.platform
 	popover := c.popover
 	c.mu.Unlock()
@@ -263,18 +297,14 @@ func (c *wailsBadgeController) Close() {
 }
 
 type badgeApplySnapshot struct {
+	seq            uint64
 	count          int
 	dark           bool
 	hasSocial      bool
 	social         normalizedTraySocial
-	popoverState   trayPopoverState
 	goos           string
-	tray           trayBadgeTarget
-	platform       platformDockBadge
-	popover        platformTrayPopover
-	shouldFlash    bool
-	flashGen       uint64
 	flashStepDelay time.Duration
+	renderAvatarFn func(avatarBytes []byte, dark bool) ([]byte, error)
 }
 
 func (c *wailsBadgeController) buildPopoverStateLocked() trayPopoverState {
@@ -297,174 +327,271 @@ func (c *wailsBadgeController) buildPopoverStateLocked() trayPopoverState {
 }
 
 func (c *wailsBadgeController) captureApplySnapshotLocked() badgeApplySnapshot {
-	popoverActive := c.hasSocial && c.social.mode != traySocialModeOff && len(c.social.items) > 0
-	shouldFlash := false
-	if popoverActive {
-		if c.social.flashKey != "" && c.social.flashKey != c.lastFlashedKey {
-			c.lastFlashedKey = c.social.flashKey
-			c.flashGen++
-			c.flashing = true
-			shouldFlash = true
-		}
-	} else {
-		if c.flashing || c.lastFlashedKey != "" {
-			c.flashGen++
-			c.flashing = false
-			c.lastFlashedKey = ""
-		}
-	}
+	c.seq++
 	delay := c.flashStepDelay
 	if delay <= 0 {
 		delay = trayFlashStepInterval
 	}
 	return badgeApplySnapshot{
+		seq:            c.seq,
 		count:          c.count,
 		dark:           c.dark,
 		hasSocial:      c.hasSocial,
 		social:         c.social,
-		popoverState:   c.buildPopoverStateLocked(),
 		goos:           c.goos,
-		tray:           c.tray,
-		platform:       c.platform,
-		popover:        c.popover,
-		shouldFlash:    shouldFlash,
-		flashGen:       c.flashGen,
 		flashStepDelay: delay,
+		renderAvatarFn: c.renderAvatarFn,
 	}
+}
+
+func renderTraySocialIcons(snap badgeApplySnapshot, popoverActive bool) (baseIcon, steadyIcon, flashPrimary []byte) {
+	baseIcon = trayIconForTheme(snap.dark)
+	if !popoverActive {
+		return baseIcon, baseIcon, baseIcon
+	}
+	renderAvatar := snap.renderAvatarFn
+	if renderAvatar == nil {
+		renderAvatar = renderTrayAvatarBadgePNG
+	}
+	if snap.social.mode == traySocialModeAvatar && len(snap.social.items) > 0 && len(snap.social.items[0].IconPNG) > 0 {
+		if rendered, renderErr := renderAvatar(snap.social.items[0].IconPNG, snap.dark); renderErr == nil && len(rendered) > 0 {
+			return baseIcon, rendered, rendered
+		}
+	}
+	if rendered, renderErr := renderTrayDotBadgePNG(baseIcon, snap.dark, false); renderErr == nil {
+		steadyIcon = rendered
+	} else {
+		steadyIcon = baseIcon
+	}
+	if snap.social.mode == traySocialModeDot {
+		if pulsed, pulseErr := renderTrayDotBadgePNG(baseIcon, snap.dark, true); pulseErr == nil {
+			flashPrimary = pulsed
+		}
+	}
+	if len(flashPrimary) == 0 {
+		flashPrimary = steadyIcon
+	}
+	return baseIcon, steadyIcon, flashPrimary
 }
 
 func (c *wailsBadgeController) applySnapshot(snap badgeApplySnapshot) error {
 	popoverActive := snap.hasSocial && snap.social.mode != traySocialModeOff && len(snap.social.items) > 0
-	var err error
-	if snap.platform != nil {
-		err = snap.platform.SetLabel(formatBadgeLabel(snap.count))
+	var baseIcon, steadyIcon, flashPrimary []byte
+	if snap.hasSocial {
+		baseIcon, steadyIcon, flashPrimary = renderTraySocialIcons(snap, popoverActive)
+	} else {
+		baseIcon = trayIconForTheme(snap.dark)
 	}
-	if snap.tray != nil {
+
+	c.mu.Lock()
+	if c.closed.Load() || c.seq != snap.seq {
+		c.mu.Unlock()
+		return nil
+	}
+
+	label := formatBadgeLabel(snap.count)
+	if c.platform != nil {
+		c.platLabel = label
+		c.platSeq = snap.seq
+		c.platDirty = true
+	}
+	if c.popover != nil {
+		c.popState = c.buildPopoverStateLocked()
+		c.popHasState = true
+		c.popHide = !popoverActive
+	}
+	runEffects := (c.platDirty || c.popHasState || c.popHide) && !c.effectsFlushing
+	if runEffects {
+		c.effectsFlushing = true
+	}
+
+	if c.tray != nil {
 		if supportsTrayTextBadgeForOS(snap.goos) {
-			snap.tray.SetLabel(formatBadgeLabel(snap.count))
+			c.trayLabel = label
+			c.trayLabelDirty = true
 		}
 		if popoverActive && snap.goos == "windows" {
 			// Suppress standard single-line Windows tooltip while the rich unread popover owns hover.
-			snap.tray.SetTooltip("")
+			c.trayTooltip = ""
 		} else if popoverActive {
-			snap.tray.SetTooltip(formatTraySocialTooltip(snap.count, snap.social.totalUnread))
+			c.trayTooltip = formatTraySocialTooltip(snap.count, snap.social.totalUnread)
 		} else {
-			snap.tray.SetTooltip(formatTrayTooltip(snap.count))
+			c.trayTooltip = formatTrayTooltip(snap.count)
 		}
+		c.trayTooltipDirty = true
 	}
-	if snap.popover != nil {
-		snap.popover.Update(snap.popoverState)
+
+	var startFlash bool
+	var flashGen uint64
+	if !snap.hasSocial {
+		if c.tray != nil {
+			// Theme toggle before any social state arrives still refreshes the base icon cleanly.
+			c.queueTrayIconLocked(baseIcon)
+		}
+	} else {
+		c.steadyIcon = steadyIcon
 		if !popoverActive {
-			snap.popover.Hide()
+			if c.flashing || c.lastFlashedKey != "" {
+				c.flashGen++
+				c.flashing = false
+				c.lastFlashedKey = ""
+			}
+			c.queueTrayIconLocked(baseIcon)
+		} else if snap.social.flashKey != "" && snap.social.flashKey != c.lastFlashedKey {
+			c.lastFlashedKey = snap.social.flashKey
+			c.flashGen++
+			c.flashing = true
+			flashGen = c.flashGen
+			startFlash = true
+			c.queueTrayIconLocked(flashPrimary)
+		} else if !c.flashing {
+			c.queueTrayIconLocked(steadyIcon)
 		}
 	}
-	if snap.hasSocial {
-		c.applyTraySocialIcons(snap, popoverActive)
-	} else if snap.tray != nil {
-		// Theme toggle before any social state arrives still refreshes the base icon cleanly.
-		c.setTrayIconIfChanged(trayIconForTheme(snap.dark))
+	runTray := c.claimTrayFlushLocked()
+	c.mu.Unlock()
+
+	var err error
+	if runEffects {
+		err = c.drainEffects()
+	}
+	if runTray {
+		c.dispatchTray()
+	}
+	if startFlash {
+		go c.runTrayFlashSequence(flashGen, snap.flashStepDelay, flashPrimary, baseIcon)
 	}
 	return err
 }
 
-func (c *wailsBadgeController) applyTraySocialIcons(snap badgeApplySnapshot, popoverActive bool) {
-	baseIcon := trayIconForTheme(snap.dark)
-	if !popoverActive {
+func (c *wailsBadgeController) drainEffects() error {
+	var lastErr error
+	for {
 		c.mu.Lock()
-		c.steadyIcon = baseIcon
+		if c.closed.Load() || (!c.platDirty && !c.popHasState && !c.popHide) {
+			c.platDirty, c.popHasState, c.popHide = false, false, false
+			c.effectsFlushing = false
+			c.mu.Unlock()
+			return lastErr
+		}
+		plat, pop := c.platform, c.popover
+		doPlat, platLabel, platSeq := c.platDirty && plat != nil, c.platLabel, c.platSeq
+		doPopUpdate, popState, doPopHide := c.popHasState && pop != nil, c.popState, c.popHide && pop != nil
+		c.platDirty, c.popHasState, c.popHide = false, false, false
 		c.mu.Unlock()
-		c.setTrayIconIfChanged(baseIcon)
-		return
-	}
 
-	var steadyIcon, flashPrimary []byte
-	if snap.social.mode == traySocialModeAvatar && len(snap.social.items) > 0 && len(snap.social.items[0].IconPNG) > 0 {
-		if rendered, renderErr := renderTrayAvatarBadgePNG(snap.social.items[0].IconPNG, snap.dark); renderErr == nil {
-			steadyIcon = rendered
-			flashPrimary = rendered
-		}
-	}
-	if len(steadyIcon) == 0 {
-		if rendered, renderErr := renderTrayDotBadgePNG(baseIcon, snap.dark, false); renderErr == nil {
-			steadyIcon = rendered
-		} else {
-			steadyIcon = baseIcon
-		}
-		if snap.social.mode == traySocialModeDot {
-			if pulsed, pulseErr := renderTrayDotBadgePNG(baseIcon, snap.dark, true); pulseErr == nil {
-				flashPrimary = pulsed
+		if doPlat {
+			if err := plat.SetLabel(platLabel); err != nil {
+				lastErr = err
+				c.mu.Lock()
+				if !c.closed.Load() && c.seq == platSeq && !c.hasSocial {
+					c.hasState = false
+				}
+				c.mu.Unlock()
 			}
 		}
-		if len(flashPrimary) == 0 {
-			flashPrimary = steadyIcon
+		if c.closed.Load() {
+			continue
+		}
+		if doPopUpdate {
+			pop.Update(popState)
+		}
+		if doPopHide && !c.closed.Load() {
+			pop.Hide()
 		}
 	}
+}
 
-	c.mu.Lock()
-	c.steadyIcon = steadyIcon
-	isFlashing := c.flashing
-	currentGen := c.flashGen
-	c.mu.Unlock()
-
-	if snap.shouldFlash && snap.flashGen == currentGen {
-		c.setTrayIconIfChanged(flashPrimary)
-		go c.runTrayFlashSequence(snap.flashGen, snap.flashStepDelay, flashPrimary, baseIcon)
+func (c *wailsBadgeController) queueTrayIconLocked(icon []byte) {
+	if len(icon) == 0 || (c.tray == nil && c.applyIconFn == nil) {
 		return
 	}
-	if !isFlashing {
-		c.setTrayIconIfChanged(steadyIcon)
+	if !c.trayIconDirty && bytes.Equal(c.iconApplied, icon) {
+		return
+	}
+	c.trayIcon = icon
+	c.trayIconDirty = true
+}
+
+func (c *wailsBadgeController) claimTrayFlushLocked() bool {
+	if c.trayFlushing || (c.tray == nil && c.applyIconFn == nil) {
+		return false
+	}
+	if !c.trayLabelDirty && !c.trayTooltipDirty && !c.trayIconDirty {
+		return false
+	}
+	c.trayFlushing = true
+	return true
+}
+
+func (c *wailsBadgeController) dispatchTray() {
+	if c.dispatchTrayFn != nil {
+		c.dispatchTrayFn(c.drainTray)
+		return
+	}
+	c.drainTray()
+}
+
+func (c *wailsBadgeController) drainTray() {
+	for {
+		c.mu.Lock()
+		if c.closed.Load() || (c.tray == nil && c.applyIconFn == nil) ||
+			(!c.trayLabelDirty && !c.trayTooltipDirty && !c.trayIconDirty) {
+			c.trayLabelDirty, c.trayTooltipDirty, c.trayIconDirty = false, false, false
+			c.trayFlushing = false
+			c.mu.Unlock()
+			return
+		}
+		tray, applyIconFn := c.tray, c.applyIconFn
+		setLabel, label := c.trayLabelDirty && tray != nil, c.trayLabel
+		setTooltip, tooltip := c.trayTooltipDirty && tray != nil, c.trayTooltip
+		var icon []byte
+		if c.trayIconDirty && len(c.trayIcon) > 0 && !bytes.Equal(c.iconApplied, c.trayIcon) {
+			icon = c.trayIcon
+			c.iconApplied = icon
+		}
+		c.trayLabelDirty, c.trayTooltipDirty, c.trayIconDirty = false, false, false
+		c.mu.Unlock()
+
+		if setLabel {
+			tray.SetLabel(label)
+		}
+		if c.closed.Load() {
+			continue
+		}
+		if setTooltip {
+			tray.SetTooltip(tooltip)
+		}
+		if len(icon) > 0 && !c.closed.Load() {
+			if applyIconFn != nil {
+				applyIconFn(icon)
+			} else if target, ok := tray.(trayIconTarget); ok && target != nil {
+				target.SetIcon(icon)
+			}
+		}
 	}
 }
 
 func (c *wailsBadgeController) runTrayFlashSequence(gen uint64, stepDelay time.Duration, primaryIcon, altIcon []byte) {
-	// Flash twice: primary (already shown at t=0) -> alt -> primary -> alt -> steady.
-	frames := [][]byte{altIcon, primaryIcon, altIcon}
-	for _, frame := range frames {
+	// Flash twice: primary (already shown at t=0) -> alt -> primary -> alt -> steady (nil marks final steady frame).
+	for _, frame := range [][]byte{altIcon, primaryIcon, altIcon, nil} {
 		timer := time.NewTimer(stepDelay)
 		<-timer.C
 		c.mu.Lock()
-		stillValid := !c.closed && c.flashGen == gen
-		c.mu.Unlock()
-		if !stillValid {
+		if c.closed.Load() || c.flashGen != gen {
+			c.mu.Unlock()
 			return
 		}
-		c.setTrayIconIfChanged(frame)
-	}
-	timer := time.NewTimer(stepDelay)
-	<-timer.C
-	c.mu.Lock()
-	if c.closed || c.flashGen != gen {
+		if frame == nil {
+			c.flashing = false
+			frame = c.steadyIcon
+		}
+		c.queueTrayIconLocked(frame)
+		runTray := c.claimTrayFlushLocked()
 		c.mu.Unlock()
-		return
-	}
-	c.flashing = false
-	finalIcon := c.steadyIcon
-	c.mu.Unlock()
-	if len(finalIcon) > 0 {
-		c.setTrayIconIfChanged(finalIcon)
-	}
-}
-
-func (c *wailsBadgeController) setTrayIconIfChanged(icon []byte) {
-	if len(icon) == 0 {
-		return
-	}
-	c.mu.Lock()
-	if bytes.Equal(c.iconApplied, icon) {
-		c.mu.Unlock()
-		return
-	}
-	c.iconApplied = icon
-	fn := c.applyIconFn
-	tray := c.tray
-	c.mu.Unlock()
-
-	if fn != nil {
-		fn(icon)
-		return
-	}
-	if target, ok := tray.(trayIconTarget); ok && target != nil {
-		target.SetIcon(icon)
+		if runTray {
+			c.dispatchTray()
+		}
 	}
 }
 

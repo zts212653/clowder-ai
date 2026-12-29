@@ -3,7 +3,6 @@
 package main
 
 /*
-#cgo CFLAGS: -x objective-c
 #cgo LDFLAGS: -framework Cocoa
 
 #include <stdint.h>
@@ -19,8 +18,8 @@ import "C"
 import (
 	"encoding/base64"
 	"encoding/json"
-	"runtime/cgo"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -36,52 +35,99 @@ type darwinTrayPopoverPayload struct {
 }
 
 type darwinTrayPopoverItemRecord struct {
-	TopicID   string `json:"topicId"`
-	Name      string `json:"name"`
-	Preview   string `json:"preview"`
-	Time      string `json:"time"`
-	Unread    string `json:"unread"`
-	IconB64   string `json:"iconB64,omitempty"`
-	IsInitial bool   `json:"isInitial,omitempty"`
+	TopicID string `json:"topicId"`
+	Name    string `json:"name"`
+	Preview string `json:"preview"`
+	Time    string `json:"time"`
+	Unread  string `json:"unread"`
+	IconB64 string `json:"iconB64,omitempty"`
+}
+
+type darwinTrayPopoverNativeOps struct {
+	create func(handleID uintptr) unsafe.Pointer
+	update func(native unsafe.Pointer, payload []byte)
+	hide   func(native unsafe.Pointer)
+	close  func(native unsafe.Pointer)
+}
+
+var defaultDarwinTrayPopoverOps = darwinTrayPopoverNativeOps{
+	create: func(handleID uintptr) unsafe.Pointer {
+		return C.clowderTrayPopoverCreate(C.uintptr_t(handleID))
+	},
+	update: func(native unsafe.Pointer, payload []byte) {
+		cStr := C.CString(string(payload))
+		C.clowderTrayPopoverUpdate(native, cStr)
+		C.free(unsafe.Pointer(cStr))
+	},
+	hide:  func(native unsafe.Pointer) { C.clowderTrayPopoverHide(native) },
+	close: func(native unsafe.Pointer) { C.clowderTrayPopoverClose(native) },
+}
+
+var (
+	darwinTrayPopoverSeq atomic.Uintptr
+	darwinTrayPopoverMu  sync.RWMutex
+	darwinTrayPopoverReg = make(map[uintptr]*darwinTrayPopover)
+)
+
+func lookupDarwinTrayPopover(id uintptr) *darwinTrayPopover {
+	darwinTrayPopoverMu.RLock()
+	p := darwinTrayPopoverReg[id]
+	darwinTrayPopoverMu.RUnlock()
+	return p
 }
 
 type darwinTrayPopover struct {
-	mu     sync.Mutex
-	hooks  trayPopoverHooks
-	handle cgo.Handle
-	native unsafe.Pointer
-	closed bool
+	mu        sync.Mutex
+	hooks     trayPopoverHooks
+	handleID  uintptr
+	native    unsafe.Pointer
+	updateSeq uint64
+	closed    bool
+	ops       darwinTrayPopoverNativeOps
 }
 
 func newPlatformTrayPopover() platformTrayPopover {
-	return &darwinTrayPopover{}
+	return &darwinTrayPopover{ops: defaultDarwinTrayPopoverOps}
 }
 
 func (p *darwinTrayPopover) Attach(_ *application.SystemTray, hooks trayPopoverHooks) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.closed {
-		p.mu.Unlock()
 		return
 	}
 	p.hooks = hooks
 	if p.native != nil {
-		p.mu.Unlock()
 		return
 	}
-	h := cgo.NewHandle(p)
-	p.handle = h
-	p.native = C.clowderTrayPopoverCreate(C.uintptr_t(h))
-	p.mu.Unlock()
+	if p.ops.create == nil {
+		p.ops = defaultDarwinTrayPopoverOps
+	}
+	id := darwinTrayPopoverSeq.Add(1)
+	darwinTrayPopoverMu.Lock()
+	darwinTrayPopoverReg[id] = p
+	darwinTrayPopoverMu.Unlock()
+
+	native := p.ops.create(id)
+	if native == nil {
+		darwinTrayPopoverMu.Lock()
+		delete(darwinTrayPopoverReg, id)
+		darwinTrayPopoverMu.Unlock()
+		return
+	}
+	p.handleID = id
+	p.native = native
 }
 
 func (p *darwinTrayPopover) Update(state trayPopoverState) {
 	p.mu.Lock()
-	native := p.native
-	closed := p.closed
-	p.mu.Unlock()
-	if closed || native == nil {
+	if p.closed || p.native == nil {
+		p.mu.Unlock()
 		return
 	}
+	p.updateSeq++
+	seq := p.updateSeq
+	p.mu.Unlock()
 
 	title, totalLabel, privacyLabel := formatTrayPopoverCopy(state)
 	items := make([]darwinTrayPopoverItemRecord, 0, len(state.Items))
@@ -109,71 +155,67 @@ func (p *darwinTrayPopover) Update(state trayPopoverState) {
 	if err != nil {
 		return
 	}
-	cStr := C.CString(string(raw))
-	C.clowderTrayPopoverUpdate(native, cStr)
-	C.free(unsafe.Pointer(cStr))
+
+	p.mu.Lock()
+	if !p.closed && p.native != nil && p.updateSeq == seq {
+		p.ops.update(p.native, raw)
+	}
+	p.mu.Unlock()
 }
 
 func (p *darwinTrayPopover) Hide() {
 	p.mu.Lock()
-	native := p.native
-	closed := p.closed
-	p.mu.Unlock()
-	if closed || native == nil {
-		return
+	if !p.closed && p.native != nil {
+		p.ops.hide(p.native)
 	}
-	C.clowderTrayPopoverHide(native)
+	p.mu.Unlock()
 }
 
 func (p *darwinTrayPopover) Close() {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.closed {
-		p.mu.Unlock()
 		return
 	}
 	p.closed = true
+	p.updateSeq++
 	native := p.native
-	h := p.handle
+	id := p.handleID
 	p.native = nil
-	p.handle = 0
-	p.mu.Unlock()
-
-	if native != nil {
-		C.clowderTrayPopoverClose(native)
+	p.handleID = 0
+	if id != 0 {
+		darwinTrayPopoverMu.Lock()
+		delete(darwinTrayPopoverReg, id)
+		darwinTrayPopoverMu.Unlock()
 	}
-	if h != 0 {
-		h.Delete()
+	if native != nil {
+		p.ops.close(native)
 	}
 }
 
-//export clowderDarwinTrayPopoverSelect
-func clowderDarwinTrayPopoverSelect(handleID C.uintptr_t, topicIDC *C.char) {
-	if handleID == 0 || topicIDC == nil {
+func dispatchDarwinTrayPopoverSelect(handleID uintptr, topicID string) {
+	if handleID == 0 || topicID == "" {
 		return
 	}
-	topicID := C.GoString(topicIDC)
-	h := cgo.Handle(handleID)
-	p, ok := h.Value().(*darwinTrayPopover)
-	if !ok || p == nil {
+	p := lookupDarwinTrayPopover(handleID)
+	if p == nil {
 		return
 	}
 	p.mu.Lock()
 	cb := p.hooks.OnSelectTopic
 	closed := p.closed
 	p.mu.Unlock()
-	if !closed && cb != nil && topicID != "" {
+	if !closed && cb != nil {
 		go cb(topicID)
 	}
 }
 
-//export clowderDarwinTrayPopoverTogglePrivacy
-func clowderDarwinTrayPopoverTogglePrivacy(handleID C.uintptr_t) {
+func dispatchDarwinTrayPopoverTogglePrivacy(handleID uintptr) {
 	if handleID == 0 {
 		return
 	}
-	h := cgo.Handle(handleID)
-	p, ok := h.Value().(*darwinTrayPopover)
-	if !ok || p == nil {
+	p := lookupDarwinTrayPopover(handleID)
+	if p == nil {
 		return
 	}
 	p.mu.Lock()
@@ -183,4 +225,17 @@ func clowderDarwinTrayPopoverTogglePrivacy(handleID C.uintptr_t) {
 	if !closed && cb != nil {
 		go cb()
 	}
+}
+
+//export clowderDarwinTrayPopoverSelect
+func clowderDarwinTrayPopoverSelect(handleID C.uintptr_t, topicIDC *C.char) {
+	if topicIDC == nil {
+		return
+	}
+	dispatchDarwinTrayPopoverSelect(uintptr(handleID), C.GoString(topicIDC))
+}
+
+//export clowderDarwinTrayPopoverTogglePrivacy
+func clowderDarwinTrayPopoverTogglePrivacy(handleID C.uintptr_t) {
+	dispatchDarwinTrayPopoverTogglePrivacy(uintptr(handleID))
 }

@@ -8,8 +8,9 @@ import {
   isNonTestSource,
   scanSemanticReviewDelta,
   evaluateSemanticReviewWarning,
-  scanOversizedKotlinFiles,
-  formatOversizedKotlinFindings,
+  scanOversizedNativeFiles,
+  formatOversizedNativeFindings,
+  SENSITIVE_BOUNDARY_SUBSYSTEMS,
 } from "./review_warn.mjs";
 import { measureEntryBundle, evaluateBundleBudget } from "./bundle_budget.mjs";
 
@@ -102,8 +103,9 @@ test("scanSemanticReviewDelta detects routes, SQLite tables, Android main/test, 
   writeFiles(dir, {
     "internal/server/routes.go": 'package server\nfunc r() { _ = "GET /api/v1/health"; _ = "POST /api/v1/a"; _ = "DELETE /api/v1/b" }\n',
     "internal/store/schema.go": "package store\nconst s = `-- CREATE TABLE fake_comment (id TEXT);\nCREATE TABLE topics (id TEXT);\nCREATE TABLE IF NOT EXISTS items (id TEXT);`\n",
-    "internal/relay/ext.go": "package relay\n" + "// line\n".repeat(620),
+    "internal/relay/ext.go": "package relay\n" + "// line\n".repeat(440),
     "android/app/src/main/java/A.kt": "class A {\n" + "  val x = 1\n".repeat(160) + "}\n",
+    "cmd/clowder-desktop/tray_popover_darwin.m": "// m\n".repeat(160),
     "android/app/src/test/java/ATest.kt": "class ATest {\n" + "  fun t() {}\n".repeat(30) + "}\n",
     "docs/ADR.md": "# ADR\n",
   });
@@ -114,11 +116,26 @@ test("scanSemanticReviewDelta detects routes, SQLite tables, Android main/test, 
   assert.deepEqual(delta.addedTables, ["items"]);
   assert.deepEqual(delta.adrDocs, ["docs/ADR.md"]);
   assert.equal(delta.testNetLoc, 32);
-  assert.ok(delta.sensitiveSubsystems.some((s) => s.name === "internal/relay" && s.net >= 620));
+  assert.ok(delta.sensitiveSubsystems.some((s) => s.name === "internal/relay" && s.net >= 440));
   assert.ok(delta.sensitiveSubsystems.some((s) => s.name === "android" && s.net >= 160));
+  assert.ok(delta.sensitiveSubsystems.some((s) => s.name === "cmd/clowder-desktop" && s.net >= 160));
+  assert.ok(SENSITIVE_BOUNDARY_SUBSYSTEMS.has("cmd/clowder-desktop"));
   const warn = evaluateSemanticReviewWarning(delta);
   assert.ok(warn);
   assert.ok(warn.details.hardBlocks.includes("near-cap-split"));
+
+  // Sensitive desktop shell change alone stays a soft advisory (no hardBlocks).
+  const desktopOnly = evaluateSemanticReviewWarning({
+    baseRef: "main", baseCommit: "abc", changedFileCount: 1,
+    addedBizLoc: 160, deletedBizLoc: 0, netBizLoc: 160, testAdd: 0, testNetLoc: 0,
+    addedRoutes: [], addedTables: [], adrDocs: [],
+    topSubsystems: [{ name: "cmd/clowder-desktop", net: 160 }],
+    sensitiveSubsystems: [{ name: "cmd/clowder-desktop", net: 160 }],
+    topTestFiles: [], recentNearCap: [], oversizedNativeFiles: [],
+  });
+  assert.ok(desktopOnly);
+  assert.deepEqual(desktopOnly.details.hardBlocks, []);
+  assert.match(desktopOnly.message, /cmd\/clowder-desktop \+160/);
 });
 
 test("bundle_budget measures entry assets and enforces JS/CSS gzip limits", (t) => {
@@ -138,42 +155,52 @@ test("bundle_budget measures entry assets and enforces JS/CSS gzip limits", (t) 
   assert.equal(evaluateBundleBudget({ entryFiles: [], entryJsGzipKB: 0, entryCssGzipKB: 0 }, {}).passed, false);
 });
 
-test("scanOversizedKotlinFiles enforces 800 LOC and 32 KB limits across all Android production Kotlin dirs", (t) => {
+test("scanOversizedNativeFiles enforces 800 LOC and 32 KB limits across all repo native production sources", (t) => {
   const { dir, git } = initTempGitRepo(t, {
     ".catscoop.ratchet.json": JSON.stringify({ limits: { newFileMaxLoc: 800, newFileMaxKB: 32 } }),
     "android/app/src/main/java/ai/clowder/app/Ok.kt": "class Ok\n".repeat(800),
+    "cmd/clowder-desktop/ok_darwin.m": "// ok\n".repeat(800),
     "android/app/src/test/java/ai/clowder/app/BigTest.kt": "// test\n".repeat(950),
     "android/app/src/androidTest/java/ai/clowder/app/UiTest.kt": "// androidTest\n".repeat(950),
+    "cmd/clowder-desktop/tray_popover_darwin_test.m": "// native test\n".repeat(950),
     "android/app/build/generated/Gen.kt": "// gen\n".repeat(950),
+    "vendor/lib/big.c": "// vendor\n".repeat(950),
+    "ios/DerivedData/Gen.swift": "// derived\n".repeat(950),
   });
-  assert.deepEqual(scanOversizedKotlinFiles(dir), []);
+  assert.deepEqual(scanOversizedNativeFiles(dir), []);
 
-  // Exceeding 800 LOC or 32 KB in main, flavor/buildType, or extra module sources is flagged.
+  // Exceeding 800 LOC or 32 KB in any production native language (.kt/.java/.m/.mm/.c/.cc/.cpp/.h/.hpp/.swift) is flagged.
   writeFiles(dir, {
     "android/app/src/main/java/ai/clowder/app/TooLong.kt": "// line\n".repeat(801),
-    "android/app/src/main/kotlin/ai/clowder/app/TooWide.kt": `const val S = "${"a".repeat(33 * 1024)}"\n`,
-    "android/app/src/release/java/ai/clowder/app/Release.kt": "// rel\n".repeat(801),
-    "android/extra/src/main/kotlin/Extra.kt": "// extra\n".repeat(801),
+    "android/app/src/main/java/ai/clowder/app/TooLong.java": "// line\n".repeat(801),
+    "cmd/clowder-desktop/tray_popover_darwin.m": "// line\n".repeat(801),
+    "cmd/clowder-desktop/helper_darwin.h": `static const char *S = "${"a".repeat(33 * 1024)}";\n`,
+    "native/bridge.mm": "// line\n".repeat(801),
+    "native/core.cpp": "// line\n".repeat(801),
+    "ios/App/Tray.swift": "// line\n".repeat(801),
   });
-  const wsViolations = scanOversizedKotlinFiles(dir);
+  const wsViolations = scanOversizedNativeFiles(dir);
   assert.deepEqual(wsViolations.map((v) => v.file), [
+    "android/app/src/main/java/ai/clowder/app/TooLong.java",
     "android/app/src/main/java/ai/clowder/app/TooLong.kt",
-    "android/app/src/main/kotlin/ai/clowder/app/TooWide.kt",
-    "android/app/src/release/java/ai/clowder/app/Release.kt",
-    "android/extra/src/main/kotlin/Extra.kt",
+    "cmd/clowder-desktop/helper_darwin.h",
+    "cmd/clowder-desktop/tray_popover_darwin.m",
+    "ios/App/Tray.swift",
+    "native/bridge.mm",
+    "native/core.cpp",
   ]);
-  assert.match(formatOversizedKotlinFindings(wsViolations), /TooLong\.kt \(801\/800 LOC/);
-  assert.match(formatOversizedKotlinFindings(wsViolations), /TooWide\.kt .*33\.0\/32 KB/);
+  assert.match(formatOversizedNativeFindings(wsViolations), /tray_popover_darwin\.m \(801\/800 LOC/);
+  assert.match(formatOversizedNativeFindings(wsViolations), /helper_darwin\.h .*33\.0\/32 KB/);
 
   // Historical commit scan catches committed monoliths and surfaces in semantic review warnings.
   git("checkout", "-b", "feat/monolith");
   git("add", ".");
-  git("commit", "-m", "add oversized kotlin");
+  git("commit", "-m", "add oversized native sources");
   const headSha = git("rev-parse", "HEAD").trim();
-  assert.equal(scanOversizedKotlinFiles(dir, { commit: headSha }).length, 4);
+  assert.equal(scanOversizedNativeFiles(dir, { commit: headSha }).length, 7);
   const delta = scanSemanticReviewDelta(dir, { baseRef: "main", headRef: headSha });
-  assert.equal(delta.oversizedKotlinFiles.length, 4);
+  assert.equal(delta.oversizedNativeFiles.length, 7);
   const warn = evaluateSemanticReviewWarning(delta);
   assert.ok(warn);
-  assert.match(warn.message, /TooLong\.kt/);
+  assert.match(warn.message, /tray_popover_darwin\.m/);
 });
