@@ -104,14 +104,16 @@ func (s *Server) storageWorktrees(ctx context.Context) ([]storage.Entry, error) 
 			entries = append(entries, e)
 		}
 	}
-	return append(entries, untrackedEntries(inspection.repos)...), err
+	return append(entries, untrackedEntries(inspection.repos, projects)...), err
 }
 
-func untrackedEntries(repos []discoveredRepo) (out []storage.Entry) {
+func untrackedEntries(repos []discoveredRepo, projects []store.Project) (out []storage.Entry) {
 	containers := map[string]bool{}
 	registered := map[string]bool{}
+	for _, p := range projects {
+		registered[removalPathKey(p.Path)] = true
+	}
 	for _, r := range repos {
-		registered[removalPathKey(r.project.Path)] = true
 		if r.container != "" {
 			containers[r.container] = true
 			registered[removalPathKey(r.container)] = true

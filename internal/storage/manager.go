@@ -223,7 +223,9 @@ func mergeSnapshot(prev, next Snapshot, scope string, now time.Time) Snapshot {
 		}
 		return next
 	}
-	// Single-group incremental merge.
+	// A worktree refresh also replaces the unregistered folders measured with it.
+	_, hasDerived := next.Groups[ScopeUntracked]
+	replace := func(g string) bool { return g == scope || scope == ScopeWorktrees && hasDerived && g == ScopeUntracked }
 	out := prev
 	out.Status = "done"
 	out.Error = ""
@@ -231,14 +233,14 @@ func mergeSnapshot(prev, next Snapshot, scope string, now time.Time) Snapshot {
 	newKeys := make(map[string]bool, len(next.Entries))
 	var replacement []Entry
 	for _, e := range next.Entries {
-		if e.Group == scope {
+		if replace(e.Group) {
 			newKeys[procutil.PathKey(e.Path)] = true
 			replacement = append(replacement, e)
 		}
 	}
 	mergedEntries := make([]Entry, 0, len(prev.Entries)+len(replacement))
 	for _, e := range prev.Entries {
-		if e.Group == scope {
+		if replace(e.Group) {
 			continue
 		}
 		// Revoke any cross-group conflict (e.g. a path that moved between worktrees and untracked).
@@ -274,10 +276,8 @@ func mergeSnapshot(prev, next Snapshot, scope string, now time.Time) Snapshot {
 	}
 	out.Volumes = vols
 
-	// Update only the target group's metadata; keep other groups' metadata intact.
-	out.Groups = computeGroupMeta(out.Entries, next.Truncated, next.TruncatedReason, prev.Groups, func(g string) bool {
-		return g == scope
-	}, now)
+	// Preserve metadata for groups outside this refresh.
+	out.Groups = computeGroupMeta(out.Entries, next.Truncated, next.TruncatedReason, prev.Groups, replace, now)
 	recomputeTotals(&out)
 	return out
 }
@@ -511,7 +511,6 @@ func (m *Manager) cleanTargets(ctx context.Context, s Sources, targets []Target,
 		if vol, err := volume(old.dir); err == nil && vol.Name == name {
 			delta := int64(vol.Free) - int64(old.free)
 			result.FreeDelta[name] = delta
-			result.FreedBytes += delta
 			for j, item := range v.Volumes {
 				if item.Name == name {
 					v.Volumes[j] = vol
@@ -677,6 +676,7 @@ func (s Sources) RemoveBatch(ctx, runCtx context.Context, items []Entry, remove 
 			p.Skipped++
 		} else {
 			r.Removed = true
+			result.FreedBytes += e.Bytes
 			p.Removed++
 		}
 		r.Path = e.Path

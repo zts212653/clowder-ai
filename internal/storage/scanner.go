@@ -106,7 +106,7 @@ func (s Sources) Scan(ctx context.Context, progress func(Snapshot)) (Snapshot, e
 		return Snapshot{}, errors.New("missing database path")
 	}
 	all := s.Scope == "" || s.Scope == ScopeAll
-	want := func(g string) bool { return all || s.Scope == g }
+	want := func(g string) bool { return all || s.Scope == g || s.Scope == ScopeWorktrees && g == ScopeUntracked }
 	var result Snapshot
 	data, err := s.dataEntries(ctx)
 	if err != nil && want(ScopeClowder) {
@@ -125,7 +125,13 @@ func (s Sources) Scan(ctx context.Context, progress func(Snapshot)) (Snapshot, e
 		if !want(group) || ctx.Err() != nil {
 			return
 		}
-		v := scanRootsWithVerify(ctx, s, entries, known, 0, done, progress)
+		walkCtx := ctx
+		if !s.Full {
+			var cancel context.CancelFunc
+			walkCtx, cancel = context.WithTimeout(ctx, 120*time.Second)
+			defer cancel()
+		}
+		v := scanRootsWithVerify(walkCtx, s, entries, known, 2_000_000, done, progress)
 		if ctx.Err() != nil {
 			return
 		}
@@ -392,6 +398,7 @@ func Untracked(parent string, registered map[string]bool) (out []Entry) {
 
 // Derived inventories direct non-repository children, optionally matching a sibling prefix.
 func Derived(dir, prefix string, registered map[string]bool) (out []Entry) {
+	dir = anchored(dir)
 	items, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
@@ -503,7 +510,7 @@ func BuildCaches(ctx context.Context, containers []string) (out []Entry) {
 	if err != nil {
 		return nil
 	}
-	shared := strings.TrimSpace(string(raw))
+	shared := anchored(strings.TrimSpace(string(raw)))
 	add := func(p string) bool {
 		if !filepath.IsAbs(p) || procutil.IsUNCOrDevicePath(p) || !goCache(p) {
 			return false
@@ -537,9 +544,9 @@ func BuildCaches(ctx context.Context, containers []string) (out []Entry) {
 			}
 		}
 	}
-	visit(os.TempDir(), 1)
+	visit(anchored(os.TempDir()), 1)
 	for _, p := range containers {
-		visit(p, 2)
+		visit(anchored(p), 2)
 	}
 	return out
 }

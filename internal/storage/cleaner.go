@@ -73,7 +73,13 @@ func (s Sources) cleanWithResult(ctx context.Context, e Entry, branch *BranchRes
 			cmd.Env = procutil.SetEnv(cmd.Env, "GOFLAGS", "")
 			cmd.Env = procutil.SetEnv(cmd.Env, "GOENV", "off")
 			cleanupPhase(ctx, "removing")
-			return cmd.Run()
+			cmd.Env = procutil.SetEnv(cmd.Env, "GOCACHEPROG", "")
+			cmd.Env = procutil.SetEnv(cmd.Env, "GOTOOLCHAIN", "local")
+			cmd.Dir = filepath.Dir(e.Path)
+			if err := cmd.Run(); err != nil {
+				return DiagnoseRemoval(ctx, e.Path, err)
+			}
+			return nil
 		}
 		return ErrUnsafe
 	}

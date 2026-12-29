@@ -6,7 +6,7 @@ import { ApiError, api, subscribeGlobalEvents, type Agent, type StorageEntry, ty
 import { useI18n } from "../lib/i18n";
 import { relayClient } from "../lib/relayClient";
 import { StorageCleanupDialog, WorktreePaths } from "./StorageCleanupDialog";
-import { worktreeLabel, activeCleanableStorageCount, applyStorageScanEvent, buildCleanupReceipt, cleanupReason, reviewStorageCount, isCleanableEntry, isEntryCached, isStorageErrorVisible, shellCleanupCounts, storageErrorKey, storageUpdate, groupSize, aggregateStorage, canRevealStorage, storageRepos, canPrioritize, needsConfirmation, storageRows, storageSize as size } from "../lib/storage";
+import { worktreeLabel, activeCleanableStorageCount, applyStorageScanEvent, buildCleanupReceipt, cleanupReason, reviewStorageCount, isCleanableEntry, isEntryCached, isStorageErrorVisible, shellCleanupCounts, storageErrorKey, storageUpdate, groupSize, aggregateStorage, canRevealStorage, storageRepos, canPrioritize, needsConfirmation, isOpenPRWorktree, storageRows, storageSize as size } from "../lib/storage";
 import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 import { FolderPickerPopover } from "../ui/FolderPickerPopover";
 import { SearchField } from "../ui/SearchField";
@@ -425,8 +425,8 @@ function StorageGroupSection({
   const completeCount = items.filter(e => e.sizeState === "complete").length;
   const allUnmeasured = items.every(e => e.sizeState === "unmeasured");
   const groupAgo = formatScannedAgo(groupMeta?.scannedAt, L);
-  const eligible = (e: StorageEntry) => e.cleanKind && !isEntryCached(e, snapshot) && (e.group !== "build" || e.cleanKind === "go_cache");
-  const scanBtnLabel = g.value === "worktrees" ? L("重新扫描全部", "Rescan all") : groupCached
+  const eligible = (e: StorageEntry) => e.cleanKind && !isOpenPRWorktree(e) && !isEntryCached(e, snapshot) && (e.group !== "build" || e.cleanKind === "go_cache");
+  const scanBtnLabel = groupCached
     ? L("扫描核验", "Rescan to verify")
     : g.value === "cli" && allUnmeasured
       ? L("扫描 CLI 占用", "Scan CLI")
@@ -438,7 +438,7 @@ function StorageGroupSection({
     <section id={"storage-group-" + g.value}>
       <div className="storage-line storage-group-head">
         <div className="storage-group-title">
-          <StorageCheck rows={items.filter(eligible)} disabled={busy} label={g.label} />
+          <StorageCheck rows={items.filter(e => eligible(e) && (g.value !== "worktrees" || !needsConfirmation(e)))} disabled={busy} label={g.label} />
           <h4>{g.label} · {items.length}</h4>
           <small className="storage-group-meta">{metaText}</small>
         </div>
@@ -522,7 +522,8 @@ export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onC
   ].map(g => {
     const items = entries.filter(e => e.group === g.value || (g.value === "worktrees" && e.group === "untracked"));
     const bytes = items.reduce((sum, e) => sum + e.bytes, 0);
-    return { ...g, bytes, display: groupSize(items, bytes, L("未统计", "Unknown")) };
+    return { ...g, bytes, display: snapshot?.status === "scanning" && !items.length && !snapshot.groups?.[g.value]?.scannedAt
+      ? L("待统计", "Pending") : groupSize(items, bytes, L("未统计", "Unknown")) };
   });
   const activeCleanableCount = activeCleanableStorageCount(entries, snapshot);
   const reviewCount = reviewStorageCount(entries, snapshot);
@@ -622,7 +623,7 @@ export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onC
             agents={agents} reveal={reveal} reasons={reasons} labels={labels} L={L}
             onPickProject={() => setPicking(true)} onSetTargets={setTargets}
             onScan={path => triggerScan(path)}
-            onScanGroup={scope => triggerScan(undefined, scope === "worktrees" ? "all" : scope, true)}
+            onScanGroup={scope => triggerScan(undefined, scope, true)}
             onToggleExpand={toggleExpand} onReveal={path => void run(() => api.revealStorage(path))}
             onTopic={onTopic} onWorks={onWorks} onPlugins={onPlugins}
           />

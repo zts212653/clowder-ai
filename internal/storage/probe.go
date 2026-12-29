@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// DiagnoseRemoval only runs after Git failed. Never infer occupancy from a generic permission error.
+// DiagnoseRemoval only runs after removal failed. Never infer occupancy from a generic permission error.
 func DiagnoseRemoval(ctx context.Context, root string, cause error) error {
 	if errors.Is(cause, context.DeadlineExceeded) {
 		return &WorktreeError{WorktreeResult: WorktreeResult{Reason: "remove_timeout"}, Err: cause}

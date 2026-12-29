@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/storage"
@@ -152,7 +153,10 @@ func mergedTarget(t *testing.T, s *Server) storage.Entry {
 
 func TestStorageDerivedBatch(t *testing.T) {
 	t.Parallel()
-	parent := t.TempDir()
+	parent, err := procutil.EvalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	repo := filepath.Join(parent, "project")
 	if err := os.Mkdir(repo, 0700); err != nil {
 		t.Fatal(err)
@@ -175,7 +179,7 @@ func TestStorageDerivedBatch(t *testing.T) {
 		}
 		targets = append(targets, storage.Target{Kind: storage.Directory, Path: p})
 	}
-	s.storage.StartScanWithOptions(storage.ScanOptions{Scope: storage.ScopeUntracked}, true)
+	s.storage.StartScanWithOptions(storage.ScanOptions{Scope: storage.ScopeWorktrees}, true)
 	for deadline := time.Now().Add(15 * time.Second); s.storage.Snapshot().Status == "scanning" && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -189,7 +193,7 @@ func TestStorageDerivedBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := s.storage.CleanWorktrees(t.Context(), s.storageSources(), targets, true)
-	if err != nil || len(result.Results) != 2 || !result.Results[0].Removed || result.Results[1].Removed {
+	if err != nil || len(result.Results) != 2 || !result.Results[0].Removed || result.Results[1].Removed || result.FreedBytes != 4 {
 		t.Fatal(result, err)
 	}
 	if _, err := os.Stat(targets[0].Path); !os.IsNotExist(err) {

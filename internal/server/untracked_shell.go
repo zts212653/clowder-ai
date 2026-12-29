@@ -21,8 +21,9 @@ func (s *Server) storageRemoveUntrackedShell(ctx context.Context, e storage.Entr
 	if err != nil || inspection.signalErr != nil {
 		return storage.ErrUnsafe
 	}
+	root := canonicalPath(e.Path)
 	for _, p := range projects {
-		if procutil.HasPathPrefix(p.Path, e.Path) {
+		if isPathWithin(canonicalPath(p.Path), root) {
 			return storage.ErrUnsafe
 		}
 	}
@@ -34,7 +35,7 @@ func (s *Server) storageRemoveUntrackedShell(ctx context.Context, e storage.Entr
 		for _, sig := range signals {
 			if sig.Working {
 				for _, p := range sig.Paths {
-					if procutil.HasPathPrefix(p, e.Path) {
+					if isPathWithin(canonicalPath(p), root) {
 						return storage.ErrUnsafe
 					}
 				}
@@ -42,7 +43,7 @@ func (s *Server) storageRemoveUntrackedShell(ctx context.Context, e storage.Entr
 		}
 	}
 	found := false
-	for _, item := range untrackedEntries(inspection.repos) {
+	for _, item := range untrackedEntries(inspection.repos, projects) {
 		if procutil.SamePath(item.Path, e.Path) {
 			found = true
 			break
@@ -58,7 +59,10 @@ func (s *Server) storageRemoveUntrackedShell(ctx context.Context, e storage.Entr
 		if !storage.SameFileIdentity(e) || ctx.Err() != nil {
 			return storage.ErrUnsafe
 		}
-		return procutil.RemoveAll(e.Path)
+		if err := procutil.RemoveAll(e.Path); err != nil {
+			return storage.DiagnoseRemoval(ctx, e.Path, err)
+		}
+		return nil
 	}
 	if e.CleanKind != storage.CleanKindUntrackedShell || e.Category != storage.UntrackedEmptyDir && e.Category != storage.UntrackedLinkShell {
 		return storage.ErrUnsafe
