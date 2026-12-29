@@ -30,7 +30,7 @@ func dshFileURL(path string) string {
 	return (&url.URL{Scheme: "file", Path: p}).String()
 }
 
-func writeDSHPatch(dir string, overlay []any) (string, error) {
+func writeDSHPatch(dir string, overlay []any, acpConfig map[string]string) (string, error) {
 	dir = filepath.Join(dir, fmt.Sprintf("%x", sha256.Sum256(dshBridge)))
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
@@ -39,9 +39,17 @@ func writeDSHPatch(dir string, overlay []any) (string, error) {
 	if err := cacheDSHFile(module, dshBridge); err != nil {
 		return "", err
 	}
+	turnEntry := map[string]any{
+		"id":     "clowder-dsh-turn",
+		"name":   dshFileURL(module),
+		"inject": []string{"acpAppStartup", "permissionPresets", "sandboxPolicy"},
+	}
+	if len(acpConfig) > 0 {
+		turnEntry["config"] = acpConfig
+	}
 	entries := []any{
 		map[string]any{"id": "acp", "disabled": true},
-		map[string]any{"insert": []any{map[string]any{"id": "clowder-dsh-turn", "name": dshFileURL(module), "inject": []string{"acpAppStartup", "permissionPresets", "sandboxPolicy"}}}},
+		map[string]any{"insert": []any{turnEntry}},
 	}
 	entries = append(entries, overlay...)
 	return cacheDSHPatch(dir, entries)
@@ -138,13 +146,13 @@ func runDSH(ctx context.Context, req RunRequest, base *ACPRunner, plan dshLaunch
 	root, err := os.UserCacheDir()
 	var patch string
 	if err == nil {
-		patch, err = writeDSHPatch(filepath.Join(root, "clowder", "dsh-bridge"), plan.overlay)
+		patch, err = writeDSHPatch(filepath.Join(root, "clowder", "dsh-bridge"), plan.overlay, plan.acpConfig)
 	}
 	if err != nil {
 		dir, tempErr := os.MkdirTemp("", "clowder-dsh-*")
 		if tempErr == nil {
 			defer procutil.RemoveAll(dir)
-			patch, err = writeDSHPatch(dir, plan.overlay)
+			patch, err = writeDSHPatch(dir, plan.overlay, plan.acpConfig)
 		} else {
 			err = errors.Join(err, tempErr)
 		}

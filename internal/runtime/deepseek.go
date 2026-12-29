@@ -30,6 +30,7 @@ type dshLaunchPlan struct {
 	Env         map[string]string
 	IsDesktop   bool
 	overlay     []any
+	acpConfig   map[string]string
 }
 
 const dshPermissionKey = "DSH_PERMISSION_MODE"
@@ -523,10 +524,10 @@ func probeDSHModels(ctx context.Context, binPath string) (probedModelsResult, bo
 	_, before := os.Stat(legacy)
 	for attempt := 0; attempt < 2; attempt++ {
 		routes := loadDSHRoutes(ov.ExtraEnv, ov.StripEnv)
-		// DSH rc.4 adds its obsolete ACP default to the advertised choices.
-		routes.overlay = append(routes.overlay, map[string]any{
-			"id": "acp", "config": map[string]string{"provider": "deepseek-official", "model": "deepseek-flash"},
-		})
+		// DSH rc.4 adds its obsolete ACP default unless the active ACP route is seeded.
+		if cfg := routes.probeACPConfig(); cfg != nil {
+			routes.overlay = append(routes.overlay, map[string]any{"id": "acp", "config": cfg})
+		}
 		launch, err := routes.withOverlay(plan)
 		if err != nil {
 			return res, false
