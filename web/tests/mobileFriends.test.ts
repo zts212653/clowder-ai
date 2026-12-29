@@ -3,12 +3,20 @@ import test from "node:test";
 import type { CatGroupSnapshot, CatGroupView, FriendView } from "../src/lib/api.ts";
 import {
   applyGroupWorkingUpdate,
-  buildMobileSocialConversations,
+  buildMobileFriendSections,
   computeMobileFriendsBadge,
   filterMobileConversations,
   filterMobileFriends,
+  formatSocialConversationSubtitle,
   formatWeChatTime,
+  reconcileSocialQueryOnFocus,
 } from "../src/lib/mobileFriends.ts";
+import {
+  buildFriendsNavTitle,
+  buildWorkspaceNavTitle,
+  getFriendsNavBadgeCount,
+  shouldShowFriendsNavDot,
+} from "../src/lib/navRail.ts";
 import { makeTopic } from "./_helpers.ts";
 
 function makeFriend(overrides: Partial<FriendView> = {}): FriendView {
@@ -53,7 +61,7 @@ function makeGroup(overrides: Partial<CatGroupView> = {}): CatGroupView {
   };
 }
 
-test("buildMobileSocialConversations anchors pinned items and floats active chats to the top", () => {
+test("buildMobileFriendSections separates groups/1v1 chats from friend-thread matters and anchors pinned items", () => {
   const g1 = makeGroup({ id: "g1", topicId: "tp-g1", name: "猫猫观察局" });
   const g2 = makeGroup({ id: "g2", topicId: "tp-g2", name: "猫猫临时群" });
   const f1 = makeFriend({ deviceId: "dev-felix", name: "Felix 备注" });
@@ -97,7 +105,7 @@ test("buildMobileSocialConversations anchors pinned items and floats active chat
     }),
   ];
 
-  const list = buildMobileSocialConversations({
+  const { conversations: list } = buildMobileFriendSections({
     groups: [g1, g2],
     topics,
     friends: [f1, f2],
@@ -109,17 +117,16 @@ test("buildMobileSocialConversations anchors pinned items and floats active chat
     list.map((x) => x.topicId),
     ["tp-g1", "tp-f1", "tp-g2"],
   );
-  // Friend display name prefers latest friend alias without redundant prefix.
-  assert.equal(list[1].displayName, "Felix 备注");
+  assert.equal(list[1].name, "Felix 备注");
   assert.equal(list[1].friendDeviceId, "dev-felix");
   assert.equal(list[2].pendingApprovals, 1);
   assert.equal(list[2].hasAttention, true);
 
-  // Simulate new activity in tp-g2: it immediately floats above tp-f1 while pinned tp-g1 stays on top.
+  // Activity bump floats tp-g2 above tp-f1 while pinned tp-g1 stays on top.
   const bumpedTopics = topics.map((t) =>
     t.id === "tp-g2" ? { ...t, lastActivityAt: "2026-12-27T14:00:00Z", unreadCount: 1 } : t,
   );
-  const afterActivity = buildMobileSocialConversations({
+  const { conversations: afterActivity } = buildMobileFriendSections({
     groups: [g1, g2],
     topics: bumpedTopics,
     friends: [f1, f2],
@@ -129,7 +136,7 @@ test("buildMobileSocialConversations anchors pinned items and floats active chat
     ["tp-g1", "tp-g2", "tp-f1"],
   );
 
-  // Direct 1:1 E2EE rooms resolve to pure peer displayName and attach friend metadata.
+  // Direct 1:1 E2EE rooms resolve to peer remark and attach friend metadata.
   const gDirect = makeGroup({
     id: "g-direct",
     topicId: "tp-direct",
@@ -140,7 +147,7 @@ test("buildMobileSocialConversations anchors pinned items and floats active chat
       { groupId: "g-direct", deviceId: "dev-felix", displayName: "Felix", cats: [], online: true, joinedAt: "" },
     ],
   });
-  const directConvs = buildMobileSocialConversations({
+  const { conversations: directConvs } = buildMobileFriendSections({
     groups: [gDirect, g1],
     topics: [
       ...topics,
@@ -151,12 +158,11 @@ test("buildMobileSocialConversations anchors pinned items and floats active chat
   });
   const directItem = directConvs.find((c) => c.topicId === "tp-direct");
   assert.equal(directItem?.isDirect, true);
-  assert.equal(directItem?.displayName, "Felix 备注");
+  assert.equal(directItem?.name, "Felix 备注");
   assert.equal(directItem?.friendDeviceId, "dev-felix");
   assert.equal(directItem?.friend?.name, "Felix 备注");
 
-  // Unassigned incoming friend-thread mails float in the unified WeChat stream and count toward badge;
-  // mails bound to a local project automatically leave the Friends stream.
+  // Mixed input: friend-thread topics stay in workspace topics, never in mobile Friends hub conversations.
   const mailUnassigned = makeTopic({
     id: "tp-mail-1",
     externalKey: "clowder:friend-thread:dev-felix:ft_abc",
@@ -172,24 +178,16 @@ test("buildMobileSocialConversations anchors pinned items and floats active chat
     lastActivityAt: "2026-12-27T17:00:00Z",
     projects: [{ id: "p-1", name: "clowder-ai", path: "/repo", createdAt: "" }],
   });
-  const withMails = buildMobileSocialConversations({
+  const mixed = buildMobileFriendSections({
     groups: [g1],
     topics: [...topics, mailUnassigned, mailBound],
     friends: [f1, f2],
   });
-  assert.deepEqual(
-    withMails.map((x) => x.topicId),
-    ["tp-g1", "tp-mail-1", "tp-f1"],
-  );
-  assert.equal(withMails[1].kind, "mail");
-  assert.equal(withMails[1].displayName, "PR #2741 移动拍照录像复核");
-  assert.equal(withMails[1].friendDeviceId, "dev-felix");
-  assert.equal(withMails[1].friend?.name, "Felix 备注");
-  assert.equal(filterMobileConversations(withMails, "Felix 备注").some((c) => c.topicId === "tp-mail-1"), true);
-  assert.equal(computeMobileFriendsBadge(withMails, 0).unreadMessages, 5);
+  assert.deepEqual(mixed.conversations.map((x) => x.topicId), ["tp-g1", "tp-f1"]);
+  assert.equal(computeMobileFriendsBadge(mixed.conversations, 0).unreadMessages, 3);
 });
 
-test("computeMobileFriendsBadge aggregates unread chats and incoming requests safely", () => {
+test("computeMobileFriendsBadge aggregates unread chats and incoming requests without inflating pending-only items", () => {
   const badge = computeMobileFriendsBadge(
     [
       { unread: 3, hasAttention: false },
@@ -204,7 +202,13 @@ test("computeMobileFriendsBadge aggregates unread chats and incoming requests sa
     incomingRequests: 2,
     hasAttention: true,
   });
-
+  // Pending approval with zero unread keeps total=0 while flagging hasAttention=true.
+  assert.deepEqual(computeMobileFriendsBadge([{ unread: 0, hasAttention: true }], 0), {
+    total: 0,
+    unreadMessages: 0,
+    incomingRequests: 0,
+    hasAttention: true,
+  });
   assert.deepEqual(computeMobileFriendsBadge([], 0), {
     total: 0,
     unreadMessages: 0,
@@ -243,7 +247,7 @@ test("filterMobileConversations and filterMobileFriends match names, cats, and a
     replyPolicy: "ask_before_send",
     cats: [{ id: "c2", name: "Codex" }],
   });
-  const convs = buildMobileSocialConversations({
+  const { conversations: convs } = buildMobileFriendSections({
     groups: [g1],
     topics: [
       makeTopic({ id: "tp-g1", externalKey: "clowder:group:g1", title: "猫猫观察局" }),
@@ -279,4 +283,87 @@ test("applyGroupWorkingUpdate updates only the target group and handles null sna
   assert.ok(next);
   assert.equal(next.groups[0].working?.length, 1);
   assert.equal(next.groups[1].working, undefined);
+});
+
+test("social conversation subtitles, search reconciliation, and NavRail badge helpers align hub contracts", () => {
+  const f1 = makeFriend({ deviceId: "dev-f1", name: "Felix", status: "lan" });
+  const gMulti = makeGroup({
+    id: "g-multi",
+    topicId: "tp-multi",
+    name: "核心群",
+    members: [
+      { groupId: "g-multi", deviceId: "dev-me", displayName: "我", cats: [{ id: "c1", name: "斑斑" }], online: true, joinedAt: "" },
+      { groupId: "g-multi", deviceId: "dev-f1", displayName: "Felix", cats: [{ id: "c2", name: "海盐" }], online: true, joinedAt: "" },
+      { groupId: "g-multi", deviceId: "dev-f2", displayName: "Landy", cats: [], online: false, joinedAt: "" },
+    ],
+  });
+  const gDirect = makeGroup({
+    id: "g-direct",
+    topicId: "tp-direct",
+    name: "好友对话",
+    isDirect: true,
+    members: [
+      { groupId: "g-direct", deviceId: "dev-me", displayName: "我", cats: [], online: true, joinedAt: "" },
+      { groupId: "g-direct", deviceId: "dev-f1", displayName: "Felix", cats: [], online: true, joinedAt: "" },
+    ],
+  });
+  const { conversations } = buildMobileFriendSections({
+    groups: [gMulti, gDirect],
+    topics: [
+      makeTopic({ id: "tp-multi", externalKey: "clowder:group:g-multi", unreadCount: 2, statusNote: "审 diff" }),
+      makeTopic({ id: "tp-direct", externalKey: "clowder:group:g-direct", unreadCount: 0 }),
+    ],
+    friends: [f1],
+    myDeviceId: "dev-me",
+  });
+
+  assert.equal(
+    formatSocialConversationSubtitle(conversations.find((c) => c.topicId === "tp-multi")!, (zh) => zh),
+    "3 人 · 审 diff",
+  );
+
+  // Real last-message previews take priority over member-count fallback and search matches them too.
+  const { conversations: withPreviews } = buildMobileFriendSections({
+    groups: [gMulti, gDirect],
+    topics: [
+      makeTopic({
+        id: "tp-multi",
+        externalKey: "clowder:group:g-multi",
+        lastMessageSender: "Felix",
+        lastMessagePreview: "把 240 行补丁删了",
+      }),
+      makeTopic({
+        id: "tp-direct",
+        externalKey: "clowder:group:g-direct",
+        lastMessageSender: "Felix",
+        lastMessagePreview: "明早看真机结果",
+      }),
+    ],
+    friends: [f1],
+    myDeviceId: "dev-me",
+  });
+  assert.equal(
+    formatSocialConversationSubtitle(withPreviews.find((c) => c.topicId === "tp-multi")!, (zh) => zh),
+    "Felix：把 240 行补丁删了",
+  );
+  // 1:1 direct chat omits redundant peer name prefix when sender equals peer label.
+  assert.equal(
+    formatSocialConversationSubtitle(withPreviews.find((c) => c.topicId === "tp-direct")!, (zh) => zh),
+    "明早看真机结果",
+  );
+  assert.deepEqual(
+    filterMobileConversations(withPreviews, "240 行").map((x) => x.topicId),
+    ["tp-multi"],
+  );
+
+  // External focus into a conversation hidden by an active search query clears the query; matching queries stay intact.
+  assert.equal(reconcileSocialQueryOnFocus(withPreviews, "tp-direct", "核心群"), "");
+  assert.equal(reconcileSocialQueryOnFocus(withPreviews, "tp-multi", "核心群"), "核心群");
+
+  assert.equal(getFriendsNavBadgeCount({ friendsUnreadCount: 3, friendsPendingCount: 2 }), 5);
+  assert.equal(shouldShowFriendsNavDot({ friendsUnreadCount: 0, friendsPendingCount: 0, friendsHasAttention: true }), true);
+  assert.equal(shouldShowFriendsNavDot({ friendsUnreadCount: 0, friendsPendingCount: 0, friendsOnlineCount: 4 }), false);
+  assert.match(buildFriendsNavTitle({ friendsUnreadCount: 2, friendsPendingCount: 1 }, false), /2 条未读 · 1 条待同意申请/);
+  assert.match(buildWorkspaceNavTitle(3, false), /3 项待处理/);
+  assert.match(buildWorkspaceNavTitle(0, true), /Workspace/);
 });

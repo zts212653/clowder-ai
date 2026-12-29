@@ -147,7 +147,9 @@ test("buildMobileQuoteDraft and shouldIgnoreBubbleTap enforce selection and inte
 test("MobileTimelineView renders Scheme A silent bubbles, merged peer headers, popovers, and cat footer", async () => {
   await withViteSSR(async (vite) => {
     const { MobileTimelineView } = (await vite.ssrLoadModule("/src/components/mobile/MobileTimelineView.tsx")) as typeof import("../src/components/mobile/MobileTimelineView.tsx");
-    const { MobileMessageItem } = (await vite.ssrLoadModule("/src/components/mobile/MobileMessageItem.tsx")) as typeof import("../src/components/mobile/MobileMessageItem.tsx");
+    const { MobileDmGroupRow, MobileMessageItem } = (await vite.ssrLoadModule("/src/components/mobile/MobileMessageItem.tsx")) as typeof import("../src/components/mobile/MobileMessageItem.tsx");
+    const { TimelineDmGroupRow } = (await vite.ssrLoadModule("/src/components/ChatTimelineDmGroup.tsx")) as typeof import("../src/components/ChatTimelineDmGroup.tsx");
+    const { ChatTimelineProvider } = (await vite.ssrLoadModule("/src/components/ChatTimelineContext.tsx")) as typeof import("../src/components/ChatTimelineContext.tsx");
     const now = new Date();
     const atMin = (offsetMin: number) => new Date(now.getTime() + offsetMin * 60_000).toISOString();
 
@@ -218,7 +220,6 @@ test("MobileTimelineView renders Scheme A silent bubbles, merged peer headers, p
         onOpenNewTopic: () => {},
         onRetryConnection: () => {},
         onSelectTopic: () => {},
-        onSelectFriendTopic: () => {},
         onResolveApproval: async () => {},
         onOpenFile: () => {},
         onFillComposer: () => {},
@@ -276,5 +277,139 @@ test("MobileTimelineView renders Scheme A silent bubbles, merged peer headers, p
     assert.match(peerPopHtml, /点名|Mention/);
     assert.match(peerPopHtml, /引用|Quote/);
     assert.equal(peerPopHtml.includes("重编"), false);
+
+    // 6. Friend relay and non-switchable device DM chips render as static spans (never fake topic-jump buttons),
+    // while local cross-topic DM chips stay clickable buttons on both desktop and mobile.
+    const friendDm = makeMessage({
+      id: "dm-friend",
+      channel: "dm",
+      senderType: "agent",
+      agentId: "banban",
+      peerTopicId: "friend:dev-peer",
+      peerTopicTitle: "久梦未觉 · 斑斑 (腾讯云中继 · 40ms)",
+      peerDirection: "out",
+      content: "帮我看一眼",
+      eventMeta: { sourceId: "friend:dev-peer", eventType: "friend_message", topicKey: "ft_1|via=relay" },
+    });
+    const deviceDm = makeMessage({
+      id: "dm-device",
+      channel: "dm",
+      senderType: "agent",
+      agentId: "banban",
+      peerTopicId: "device:dev-win",
+      peerTopicTitle: "Windows 主机",
+      peerDirection: "out",
+      content: "跑一下测试",
+      eventMeta: { sourceId: "device:dev-win", eventType: "device_message" },
+    });
+    const localDm = makeMessage({
+      id: "dm-local",
+      channel: "dm",
+      senderType: "agent",
+      agentId: "banban",
+      peerTopicId: "tp-other",
+      peerTopicTitle: "关联工作话题",
+      peerDirection: "out",
+      content: "同步一下结论",
+    });
+
+    const mobileDmHtml = renderToStaticMarkup(
+      React.createElement(MobileDmGroupRow, {
+        messages: [friendDm, deviceDm, localDm],
+        topicId: "tp-g",
+        agents: [catAgent],
+        agentById,
+        onOpenFile: () => {},
+        onOpenLightbox: () => {},
+        onFillComposer: () => {},
+        onSelectTopic: () => {},
+      }),
+    );
+    assert.match(mobileDmHtml, /<span class="m-dm-peer-btn"[^>]*>久梦未觉 · 斑斑 \(腾讯云中继 · 40ms\)<\/span>/);
+    assert.match(mobileDmHtml, /<span class="m-dm-peer-btn is-device">/);
+    assert.match(mobileDmHtml, /<button type="button" class="m-dm-peer-btn">关联工作话题<\/button>/);
+    assert.equal(mobileDmHtml.includes("打开与"), false);
+
+    const desktopDmHtml = renderToStaticMarkup(
+      React.createElement(
+        ChatTimelineProvider,
+        {
+          actions: {
+            onToggleBody: () => {},
+            onOpenFile: () => {},
+            onFillComposer: () => {},
+            onSendFromVisual: () => {},
+            onCopyContent: () => {},
+            onCopyUserMessage: () => {},
+            onReuseUserMessage: () => {},
+            onJumpToMessage: () => {},
+            onOpenWork: () => {},
+            onOpenLightbox: () => {},
+            onSelectTopic: () => {},
+          },
+          env: {
+            topicId: "tp-g",
+            replyFoldMode: "none",
+            agents: [catAgent],
+            mentionAgents: [catAgent],
+            agentMap: agentById,
+            works: [],
+            worksById: new Map(),
+            canQuoteMessage: false,
+            canMentionGroupMember: false,
+            canResolveApproval: false,
+            canRequestLogin: false,
+            canSpawnFromMessage: false,
+            canSelectTopic: true,
+            canTightenFriendPolicy: false,
+            canTightenGroupWakePolicy: false,
+            canOpenGroupSafetySettings: false,
+          },
+        },
+        React.createElement(TimelineDmGroupRow, {
+          groupId: "g-dm",
+          messages: [friendDm, localDm],
+          highlightedDmId: null,
+        }),
+      ),
+    );
+    assert.match(desktopDmHtml, /<span class="dm-peer-topic"[^>]*>久梦未觉 · 斑斑 \(腾讯云中继 · 40ms\)<\/span>/);
+    assert.match(desktopDmHtml, /<button type="button" class="dm-peer-topic"[^>]*>关联工作话题<\/button>/);
+    assert.equal(desktopDmHtml.includes("打开与"), false);
+
+    // Offline 1v1 P2P direct user message must surface errorText + red "!" + resend action on mobile.
+    const { MobileUserMessage } = (await vite.ssrLoadModule("/src/components/mobile/MobileUserMessage.tsx")) as {
+      MobileUserMessage: React.ComponentType<Record<string, unknown>>;
+    };
+    const offlineMsg = makeMessage({
+      id: "m-offline-direct",
+      topicId: "tp-friend",
+      seq: 3,
+      senderType: "user",
+      peerTopicId: "friend:peer-b",
+      peerDirection: "out",
+      content: "Review message",
+      eventMeta: { sourceId: "friend:peer-b", sourceName: "B", eventType: "friend_direct", topicKey: "|via=offline|cat=|src=human" },
+      errorText: "B 当前离线，消息未送达",
+    });
+    const offlineHtml = renderToStaticMarkup(
+      React.createElement(MobileUserMessage, {
+        msg: offlineMsg,
+        topicId: "tp-friend",
+        agents: [],
+        copied: false,
+        workPreview: null,
+        openWork: () => {},
+        onOpenFile: () => {},
+        onFillComposer: () => {},
+        onOpenLightbox: () => {},
+        onCopyText: () => {},
+        onCopyUserMsg: () => {},
+        orderedMessages: [offlineMsg],
+      }),
+    );
+    assert.ok(offlineHtml.includes("msg-send-fail-btn"));
+    assert.ok(offlineHtml.includes("B 当前离线，消息未送达"));
+    assert.ok(offlineHtml.includes("m-direct-resend-btn"));
   });
 });

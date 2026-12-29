@@ -2,8 +2,10 @@ import "./WorkCard.css";
 import { workCardHoverOrigin, workCardSecondaryLabel, workDocPreview } from "../lib/workFileKind";
 import { FileText, Film, Globe, MessageSquare, Music, Play, Send } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { workVersionRawUrl, worksApi, type Agent, type Work, type WorkCover } from "../lib/api";
+import { workVersionRawUrl, worksApi, type Agent, type Work, type WorkCover, type WorkVersion } from "../lib/api";
+import { openContextMenuFromEvent } from "../lib/contextMenu";
 import { useI18n } from "../lib/i18n";
+import { buildWorkContextMenuItems } from "../lib/works";
 import { relayClient } from "../lib/relayClient";
 import {
   VIDEO_THUMB_OBSERVER_ROOT_MARGIN,
@@ -360,6 +362,7 @@ interface WorkCardProps {
   work: Work;
   agent?: Agent;
   onClick: () => void;
+  onQuoteWork?: (work: Work, version: WorkVersion) => void;
   onJumpToTopic?: (topicId: string) => void;
   onShareClick?: (anchor: HTMLElement) => void;
   shareOpen?: boolean;
@@ -370,6 +373,7 @@ export function WorkCard({
   work,
   agent,
   onClick,
+  onQuoteWork,
   onJumpToTopic,
   onShareClick,
   shareOpen,
@@ -390,7 +394,33 @@ export function WorkCard({
   const hasActions = canJumpTopic || Boolean(onShareClick);
 
   const cardEl = (
-    <button type="button" className="work-card" onClick={onClick}>
+    <button
+      type="button"
+      className="work-card"
+      onClick={onClick}
+      onContextMenu={(e) => {
+        openContextMenuFromEvent(
+          e,
+          buildWorkContextMenuItems({
+            workId: work.id,
+            title: work.title,
+            slug: work.slug,
+            version: work.latestVersion,
+            topicId: work.topicId,
+            sourcePath: work.latest?.sourcePath,
+            sourceStatus: work.latest?.sourceStatus,
+            locale: resolvedLocale,
+            onOpen: onClick,
+            onQuote:
+              onQuoteWork && work.latest
+                ? () => onQuoteWork(work, work.latest!)
+                : undefined,
+            onJumpToTopic,
+          }),
+          { ariaLabel: L("作品操作菜单", "Work actions") },
+        );
+      }}
+    >
       <div className="work-card-thumb">
         <WorkCardThumbnail work={work} />
       </div>

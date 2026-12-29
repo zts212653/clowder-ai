@@ -68,7 +68,7 @@ func newTestGroupHub(t *testing.T, roomsDir string, wrap func(http.Handler) http
 	return ts.URL
 }
 
-func seedFriendsState(t *testing.T, srv *Server, st *store.Store, rm *relay.Manager, state friends.FileState) {
+func seedFriendsState(t *testing.T, srv *Server, st *store.Store, rm *relay.Manager, state friends.FileState) string {
 	t.Helper()
 	cfgPath := filepath.Join(t.TempDir(), "friends.json")
 	raw, err := json.Marshal(state)
@@ -84,11 +84,12 @@ func seedFriendsState(t *testing.T, srv *Server, st *store.Store, rm *relay.Mana
 	}
 	t.Cleanup(fm.Close)
 	srv.SetFriendsManager(fm)
+	return cfgPath
 }
 
-func seedTrustedFriendOnServer(t *testing.T, srv *Server, st *store.Store, rm, peerRM *relay.Manager, peerName string) {
+func seedTrustedFriendOnServer(t *testing.T, srv *Server, st *store.Store, rm, peerRM *relay.Manager, peerName string) string {
 	t.Helper()
-	seedFriendsState(t, srv, st, rm, friends.FileState{
+	return seedFriendsState(t, srv, st, rm, friends.FileState{
 		Friends: []friends.Friend{{
 			DeviceID: peerRM.Identity().DeviceID(),
 			SignPub:  relay.B64U(peerRM.Identity().PublicBytes()),
@@ -163,18 +164,89 @@ func TestServerCatGroupsHTTPAndEncryptedFileFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fileURL string
+	var fileURL, fileID string
 	for _, m := range msgsB {
 		if len(m.Attachments) > 0 {
 			fileURL = m.Attachments[0].URL
+			fileID = m.Attachments[0].ID
 		}
 	}
-	if fileURL == "" {
+	if fileURL == "" || fileID == "" {
 		t.Fatalf("expected lazy file attachment on B timeline, msgs=%+v", msgsB)
+	}
+
+	// 4a. GET /api/v1/groups/{id}/files reports undownloaded before materialize, ignores >4 MiB text history,
+	// omits fake group fileId on web-uploaded local attachments, and reflects live disk cache deletion.
+	bigText := strings.Repeat("长消息正文用于压测4MiB响应上限-", 900)
+	for i := 0; i < 160; i++ {
+		if _, err := stB.CreateMessage(context.Background(), store.Message{
+			TopicID: snapB.Groups[0].TopicID, SenderType: store.SenderEvent, SenderName: "压测成员",
+			Content: bigText, Status: store.StatusComplete,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	localWebFile := filepath.Join(t.TempDir(), "local-web.txt")
+	if err := os.WriteFile(localWebFile, []byte("web-upload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stB.CreateMessage(context.Background(), store.Message{
+		TopicID: snapB.Groups[0].TopicID, SenderType: store.SenderUser, SenderName: "老王", Content: "",
+		Attachments: []store.Attachment{{
+			ID: "local-att-uuid", Name: "local-web.txt", MimeType: "text/plain", Size: 10, Path: localWebFile,
+			URL: "/api/v1/topics/" + snapB.Groups[0].TopicID + "/attachments/local-att-uuid",
+		}},
+		Status: store.StatusComplete,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var listBefore struct {
+		Files []groupFileListItem `json:"files"`
+	}
+	// Resolve by group name (not only raw ID), verifying compact payload (<8KB) despite >4 MiB text history.
+	recList := doJSON(t, srvB.Handler(), http.MethodGet, "/api/v1/groups/"+url.PathEscape(created.Name)+"/files", nil, http.StatusOK, &listBefore)
+	if recList.Body.Len() > 8192 || len(listBefore.Files) != 2 {
+		t.Fatalf("expected compact file list (2 entries, <8KB), got %d bytes / %+v", recList.Body.Len(), listBefore.Files)
+	}
+	if listBefore.Files[0].FileID != fileID || listBefore.Files[0].Downloaded {
+		t.Fatalf("expected lazy file undownloaded before materialize: %+v", listBefore.Files[0])
+	}
+	if listBefore.Files[1].FileID != "" || !listBefore.Files[1].Downloaded || listBefore.Files[1].Path != localWebFile {
+		t.Fatalf("expected web-uploaded attachment to omit fake group fileId: %+v", listBefore.Files[1])
+	}
+
+	var materialized store.Attachment
+	postJSON(t, srvB.Handler(), "/api/v1/groups/"+url.PathEscape(created.Name)+"/files/"+fileID+"/materialize", "{}", http.StatusOK, &materialized)
+	if materialized.Path == "" {
+		t.Fatalf("expected materialized local path: %+v", materialized)
+	}
+	var listAfter struct {
+		Files []groupFileListItem `json:"files"`
+	}
+	doJSON(t, srvB.Handler(), http.MethodGet, "/api/v1/groups/"+created.ID+"/files", nil, http.StatusOK, &listAfter)
+	if !listAfter.Files[0].Downloaded || listAfter.Files[0].Path != materialized.Path {
+		t.Fatalf("expected live disk detection after materialize: %+v", listAfter.Files[0])
+	}
+	if err := os.Remove(materialized.Path); err != nil {
+		t.Fatal(err)
+	}
+	var listEvicted struct {
+		Files []groupFileListItem `json:"files"`
+	}
+	doJSON(t, srvB.Handler(), http.MethodGet, "/api/v1/groups/"+created.ID+"/files", nil, http.StatusOK, &listEvicted)
+	if listEvicted.Files[0].Downloaded || listEvicted.Files[0].Path != "" {
+		t.Fatalf("expected deleted cache to immediately report undownloaded: %+v", listEvicted.Files[0])
 	}
 	recFile := doJSON(t, srvB.Handler(), http.MethodGet, fileURL, nil, http.StatusOK, nil)
 	if !bytes.Equal(recFile.Body.Bytes(), wantBytes) {
 		t.Fatalf("GET group file got=%q want=%q", recFile.Body.String(), string(wantBytes))
+	}
+	// Duplicate group name resolution must error explicitly listing both candidate group IDs.
+	_, _ = stB.UpsertCatGroup(context.Background(), store.CatGroup{ID: "rg_dup_a", Name: "同名测试群", DirectPeerID: store.CatGroupModeMulti})
+	_, _ = stB.UpsertCatGroup(context.Background(), store.CatGroup{ID: "rg_dup_b", Name: "同名测试群", DirectPeerID: store.CatGroupModeMulti})
+	ambigRec := doJSON(t, srvB.Handler(), http.MethodGet, "/api/v1/groups/"+url.PathEscape("同名测试群")+"/files", nil, http.StatusNotFound, nil)
+	if !strings.Contains(ambigRec.Body.String(), "rg_dup_a") || !strings.Contains(ambigRec.Body.String(), "rg_dup_b") {
+		t.Fatalf("expected ambiguous group name error to list both IDs, got: %s", ambigRec.Body.String())
 	}
 
 	// 5. Verify A's topic has the sent message too.
@@ -1003,9 +1075,17 @@ func TestDirectChatSecurityHardeningAndLegacyInterop(t *testing.T) {
 	}
 
 	// 3) Legacy default-named 2-person room with WakePolicy=all tightens on snapshot/authorize/reopen,
+	// even when the local profile/hostname is at max length (so default direct suffix must not be truncated),
 	// and legacy peer rename wire frames are ignored on 1:1 rooms.
+	longName := "sjc20-cw711-e46dd770-95b6-4967-8aa9-a47719a58b15"
+	if _, err := stA.SetUserProfile(ctx, &longName, nil); err != nil {
+		t.Fatal(err)
+	}
 	var tpAB3 store.Topic
 	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tpAB3)
+	if !store.IsDefaultDirectRoomName(tpAB3.Title) || len([]rune(tpAB3.Title)) > friends.MaxGroupNameRunes {
+		t.Fatalf("expected bounded default direct room title preserving suffix, got %q", tpAB3.Title)
+	}
 	gidAB3 := store.GroupIDFromExternalKey(tpAB3.ExternalKey)
 	if err := gmB.SyncAll(ctx); err != nil {
 		t.Fatal(err)
@@ -2230,6 +2310,422 @@ func TestGroupHumanMentionAndCrossHostQuoteEndToEnd(t *testing.T) {
 	for _, it := range inboxTopics {
 		if it.ID == gB.TopicID {
 			t.Fatalf("group topic @mention must stay out of inbox (ADR 021), found in ListAttentionTopics")
+		}
+	}
+}
+
+func TestGroupSendDoesNotMisrouteToDirectFriendAlias(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	hubURL := newTestGroupHub(t, "", nil)
+
+	srvA, stA, rmA, gmA := setupGroupServerNode(t, hubURL, "banban", "斑斑")
+	srvB, stB, rmB, gmB := setupGroupServerNode(t, hubURL, "catb", "猫B")
+	srvC, stC, rmC, gmC := setupGroupServerNode(t, hubURL, "catc", "猫C")
+	devA, devB, devC := rmA.Identity().DeviceID(), rmB.Identity().DeviceID(), rmC.Identity().DeviceID()
+
+	seedFriendsState(t, srvA, stA, rmA, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "A", ExposedCatIDs: []string{"banban"}},
+		Friends: []friends.Friend{
+			{DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), Name: "qa"},
+			{DeviceID: devC, SignPub: relay.B64U(rmC.Identity().PublicBytes()), Name: "成员C"},
+		},
+	})
+	seedFriendsState(t, srvB, stB, rmB, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "B", ExposedCatIDs: []string{"catb"}},
+		Friends: []friends.Friend{{DeviceID: devA, SignPub: relay.B64U(rmA.Identity().PublicBytes()), Name: "A"}},
+	})
+	seedFriendsState(t, srvC, stC, rmC, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "C", ExposedCatIDs: []string{"catc"}},
+		Friends: []friends.Friend{{DeviceID: devA, SignPub: relay.B64U(rmA.Identity().PublicBytes()), Name: "A"}},
+	})
+
+	// Multi-person group "QA" contains only A and C; B is an outside friend remarked "qa" with a 1:1 room.
+	groupQA, err := gmA.CreateGroup(ctx, "QA", []string{"banban"}, []friends.InviteTarget{{
+		DeviceID: devC, SignPub: relay.B64U(rmC.Identity().PublicBytes()), DisplayName: "成员C",
+	}}, hubURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directB, err := gmA.CreateDirectChat(ctx, "好友对话", []string{"banban"}, friends.InviteTarget{
+		DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), DisplayName: "qa",
+	}, hubURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Enable auto-send policy for friends on both rooms to reproduce real send path.
+	wp := store.GroupWakeFriends
+	if _, err := gmA.UpdateGroupSettings(ctx, groupQA.ID, nil, nil, &wp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gmA.UpdateGroupSettings(ctx, directB.ID, nil, nil, &wp); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sending to "qa" must route to group "QA" (member C), NEVER to outside direct friend B ("qa").
+	var sendResp struct {
+		GroupID  string `json:"groupId"`
+		IsDirect bool   `json:"isDirect"`
+	}
+	postJSON(t, srvA.Handler(), "/api/v1/groups/qa/messages", map[string]any{
+		"text":    "only-for-qa-group",
+		"agentId": "banban",
+	}, http.StatusCreated, &sendResp)
+	if sendResp.GroupID != groupQA.ID || sendResp.IsDirect {
+		t.Fatalf("group send qa misrouted: got groupId=%q isDirect=%v, want %q", sendResp.GroupID, sendResp.IsDirect, groupQA.ID)
+	}
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range mustServerTopicMsgs(t, stB, gmB.Snapshot(ctx).Groups[0].TopicID) {
+		if strings.Contains(m.Content, "only-for-qa-group") {
+			t.Fatalf("outside friend B received message meant for group QA: %+v", m)
+		}
+	}
+	foundOnC := false
+	for _, m := range mustServerTopicMsgs(t, stC, gmC.Snapshot(ctx).Groups[0].TopicID) {
+		if strings.Contains(m.Content, "only-for-qa-group") {
+			foundOnC = true
+		}
+	}
+	if !foundOnC {
+		t.Fatal("group QA member C did not receive message sent to qa")
+	}
+
+	// Read-only file listing prefers real group "QA" over friend remark "qa", while unique friend
+	// remark still resolves its 1:1 room when no real group shares the name.
+	var listQA struct {
+		GroupID string `json:"groupId"`
+	}
+	doJSON(t, srvA.Handler(), http.MethodGet, "/api/v1/groups/qa/files", nil, http.StatusOK, &listQA)
+	if listQA.GroupID != groupQA.ID {
+		t.Fatalf("group files qa resolved to %q, want real group %q", listQA.GroupID, groupQA.ID)
+	}
+	// Rename B's remark to a unique name with no matching group and verify read-only resolution still works.
+	seedFriendsState(t, srvA, stA, rmA, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "A", ExposedCatIDs: []string{"banban"}},
+		Friends: []friends.Friend{
+			{DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), Name: "小王专属"},
+			{DeviceID: devC, SignPub: relay.B64U(rmC.Identity().PublicBytes()), Name: "成员C"},
+		},
+	})
+	var listDirect struct {
+		GroupID  string `json:"groupId"`
+		IsDirect bool   `json:"isDirect"`
+	}
+	doJSON(t, srvA.Handler(), http.MethodGet, "/api/v1/groups/"+url.PathEscape("小王专属")+"/files", nil, http.StatusOK, &listDirect)
+	if listDirect.GroupID != directB.ID || !listDirect.IsDirect {
+		t.Fatalf("group files 小王专属 resolved to %+v, want direct room %q", listDirect, directB.ID)
+	}
+}
+
+func TestGroupOwnerKickTransferInheritAndAutoDetach(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	hubURL := newTestGroupHub(t, "", nil)
+
+	srvA, stA, rmA, gmA := setupGroupServerNode(t, hubURL, "banban", "斑斑")
+	srvB, stB, rmB, gmB := setupGroupServerNode(t, hubURL, "catb", "猫B")
+	srvC, stC, rmC, gmC := setupGroupServerNode(t, hubURL, "catc", "猫C")
+	devA, devB, devC := rmA.Identity().DeviceID(), rmB.Identity().DeviceID(), rmC.Identity().DeviceID()
+
+	// A remarks C locally as "绝密本地备注" — kick system notice must NEVER leak local friend remark.
+	seedFriendsState(t, srvA, stA, rmA, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "主A", ExposedCatIDs: []string{"banban"}},
+		Friends: []friends.Friend{
+			{DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), Name: "本地备注B"},
+			{DeviceID: devC, SignPub: relay.B64U(rmC.Identity().PublicBytes()), Name: "绝密本地备注"},
+		},
+	})
+	seedFriendsState(t, srvB, stB, rmB, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "公开B", ExposedCatIDs: []string{"catb"}},
+		Friends: []friends.Friend{{DeviceID: devA, SignPub: relay.B64U(rmA.Identity().PublicBytes()), Name: "A"}},
+	})
+	seedFriendsState(t, srvC, stC, rmC, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "公开C", ExposedCatIDs: []string{"catc"}},
+		Friends: []friends.Friend{{DeviceID: devA, SignPub: relay.B64U(rmA.Identity().PublicBytes()), Name: "A"}},
+	})
+
+	created, err := gmA.CreateGroup(ctx, "群主测试群", []string{"banban"}, []friends.InviteTarget{
+		{DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), DisplayName: "公开B"},
+		{DeviceID: devC, SignPub: relay.B64U(rmC.Identity().PublicBytes()), DisplayName: "公开C"},
+	}, hubURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.OwnerDeviceID != devA {
+		t.Fatalf("expected creator A (%s) as owner, got %q", devA, created.OwnerDeviceID)
+	}
+	directB, err := gmA.CreateDirectChat(ctx, "好友对话", []string{"banban"}, friends.InviteTarget{
+		DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), DisplayName: "公开B",
+	}, hubURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if directB.OwnerDeviceID != "" {
+		t.Fatalf("1v1 direct chat must hide ownerDeviceId, got %q", directB.OwnerDeviceID)
+	}
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Agent header blocked (403); non-owner B blocked (403); 1v1 direct chat blocked (400).
+	reqAgent := httptest.NewRequest(http.MethodDelete, "/api/v1/groups/"+created.ID+"/members/"+devC, nil)
+	reqAgent.Header.Set("X-Clowder-Agent-Id", "banban")
+	recAgent := httptest.NewRecorder()
+	srvA.Handler().ServeHTTP(recAgent, reqAgent)
+	if recAgent.Code != http.StatusForbidden {
+		t.Fatalf("agent kick expected 403, got %d %s", recAgent.Code, recAgent.Body.String())
+	}
+	doJSON(t, srvB.Handler(), http.MethodDelete, "/api/v1/groups/"+created.ID+"/members/"+devC, nil, http.StatusForbidden, nil)
+	doJSON(t, srvA.Handler(), http.MethodDelete, "/api/v1/groups/"+directB.ID+"/members/"+devB, nil, http.StatusBadRequest, nil)
+
+	// 2. Owner A kicks C -> succeeds, broadcasts public name (never local alias), C auto-detaches on sync.
+	var snapA friends.GroupSnapshotView
+	doJSON(t, srvA.Handler(), http.MethodDelete, "/api/v1/groups/"+created.ID+"/members/"+devC, nil, http.StatusOK, &snapA)
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var topicB string
+	for _, g := range gmB.Snapshot(ctx).Groups {
+		if g.ID == created.ID {
+			topicB = g.TopicID
+			if len(g.Members) != 2 {
+				t.Fatalf("expected 2 members on B after kick, got %d", len(g.Members))
+			}
+		}
+	}
+	sawKickNotice := false
+	for _, m := range mustServerTopicMsgs(t, stB, topicB) {
+		if strings.Contains(m.Content, "绝密本地备注") {
+			t.Fatalf("kick system notice leaked local friend alias: %q", m.Content)
+		}
+		if strings.Contains(m.Content, "移出了群聊") && strings.Contains(m.Content, "公开C") {
+			sawKickNotice = true
+		}
+	}
+	if !sawKickNotice {
+		t.Fatal("expected B to receive kick system message with public display name")
+	}
+
+	// Kicked member C syncs -> receives authoritative 403 and cleans up local group & topic.
+	cTopicBefore := gmC.Snapshot(ctx).Groups[0].TopicID
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(gmC.Snapshot(ctx).Groups) != 0 {
+		t.Fatalf("expected kicked member C to remove local group, still has %+v", gmC.Snapshot(ctx).Groups)
+	}
+	if _, err := stC.GetTopic(ctx, cTopicBefore); err == nil {
+		t.Fatalf("expected kicked member C local topic %s to be deleted", cTopicBefore)
+	}
+
+	// 3. A transfers ownership to B -> B becomes owner; B leaves -> ownership inherits back to A.
+	postJSON(t, srvA.Handler(), "/api/v1/groups/"+created.ID+"/owner", map[string]string{"deviceId": devB}, http.StatusOK, &snapA)
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range gmB.Snapshot(ctx).Groups {
+		if g.ID == created.ID && g.OwnerDeviceID != devB {
+			t.Fatalf("expected B to see self as owner after transfer, got %q", g.OwnerDeviceID)
+		}
+	}
+	postJSON(t, srvB.Handler(), "/api/v1/groups/"+created.ID+"/leave", "{}", http.StatusOK, nil)
+	if err := gmA.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range gmA.Snapshot(ctx).Groups {
+		if g.ID == created.ID && g.OwnerDeviceID != devA {
+			t.Fatalf("expected ownership to inherit back to A after B leaves, got %q", g.OwnerDeviceID)
+		}
+	}
+}
+
+func TestGroupOwnerFailureBoundariesAndCleanupResilience(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	primaryHub := relay.NewHub("", nil, "test-primary")
+	if err := primaryHub.EnableRooms(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	defer primaryHub.Close()
+	emptyHub := relay.NewHub("", nil, "test-empty")
+	if err := emptyHub.EnableRooms(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	defer emptyHub.Close()
+
+	var (
+		modeMu      sync.RWMutex
+		hubMode     = "primary" // "primary" | "empty" | "503"
+		hangRoomID  = ""
+		primaryHdlr = primaryHub.Handler()
+		emptyHdlr   = emptyHub.Handler()
+	)
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		modeMu.RLock()
+		mode, hangID := hubMode, hangRoomID
+		modeMu.RUnlock()
+		if hangID != "" && strings.Contains(r.URL.Path, "/relay/rooms/"+hangID+"/messages") {
+			<-r.Context().Done()
+			return
+		}
+		switch mode {
+		case "503":
+			http.Error(w, "temporary relay outage", http.StatusServiceUnavailable)
+		case "empty":
+			emptyHdlr.ServeHTTP(w, r)
+		default:
+			primaryHdlr.ServeHTTP(w, r)
+		}
+	}))
+	defer proxySrv.Close()
+	hubURL := proxySrv.URL
+
+	srvA, stA, rmA, gmA := setupGroupServerNode(t, hubURL, "banban", "斑斑")
+	srvB, stB, rmB, gmB := setupGroupServerNode(t, hubURL, "catb", "猫B")
+	srvC, stC, rmC, gmC := setupGroupServerNode(t, hubURL, "catc", "猫C")
+	devA, devB, devC := rmA.Identity().DeviceID(), rmB.Identity().DeviceID(), rmC.Identity().DeviceID()
+
+	seedFriendsState(t, srvA, stA, rmA, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "A", ExposedCatIDs: []string{"banban"}},
+		Friends: []friends.Friend{
+			{DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), Name: "B"},
+			{DeviceID: devC, SignPub: relay.B64U(rmC.Identity().PublicBytes()), Name: "C"},
+		},
+	})
+	seedFriendsState(t, srvB, stB, rmB, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "B", ExposedCatIDs: []string{"catb"}},
+		Friends: []friends.Friend{{DeviceID: devA, SignPub: relay.B64U(rmA.Identity().PublicBytes()), Name: "A"}},
+	})
+	seedFriendsState(t, srvC, stC, rmC, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "C", ExposedCatIDs: []string{"catc"}},
+		Friends: []friends.Friend{{DeviceID: devA, SignPub: relay.B64U(rmA.Identity().PublicBytes()), Name: "A"}},
+	})
+
+	group1, err := gmA.CreateGroup(ctx, "群一", []string{"banban"}, []friends.InviteTarget{
+		{DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), DisplayName: "B"},
+		{DeviceID: devC, SignPub: relay.B64U(rmC.Identity().PublicBytes()), DisplayName: "C"},
+	}, hubURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gmA.CreateGroup(ctx, "群二", []string{"banban"}, []friends.InviteTarget{
+		{DeviceID: devC, SignPub: relay.B64U(rmC.Identity().PublicBytes()), DisplayName: "C"},
+	}, hubURL); err != nil {
+		t.Fatal(err)
+	}
+	directAB, err := gmA.CreateDirectChat(ctx, "好友对话", []string{"banban"}, friends.InviteTarget{
+		DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), DisplayName: "B",
+	}, hubURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := gmA.SendHumanMessage(ctx, group1.ID, "保留历史暗号-群一", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := gmA.SendHumanMessage(ctx, directAB.ID, "保留历史暗号-私聊", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Regression 1 (P1): 404 room not found (e.g. relay DB migration to empty store) must NEVER delete local history.
+	modeMu.Lock()
+	hubMode = "empty"
+	modeMu.Unlock()
+	_ = gmB.SyncAll(ctx)
+	if got := len(gmB.Snapshot(ctx).Groups); got != 2 {
+		t.Fatalf("404 empty relay deleted local groups: got %d want 2", got)
+	}
+	modeMu.Lock()
+	hubMode = "primary"
+	modeMu.Unlock()
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(gmB.Snapshot(ctx).Groups); got != 2 {
+		t.Fatalf("after relay restored, expected 2 groups on B, got %d", got)
+	}
+
+	// Regression 2 (P1): Kicked first group cleanup must survive later group sync timing out ctx (no orphan topic/messages/dir).
+	cGroupsBefore, err := stC.ListCatGroups(ctx)
+	if err != nil || len(cGroupsBefore) != 2 {
+		t.Fatalf("expected 2 groups on C before kick, err=%v len=%d", err, len(cGroupsBefore))
+	}
+	kickedGroupID, kickedTopicID := cGroupsBefore[0].ID, cGroupsBefore[0].TopicID
+	hungGroupID := cGroupsBefore[1].ID
+	if _, _, err := gmA.SendHumanMessage(ctx, kickedGroupID, "移出清理验证暗号-unique99", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cAttDir := filepath.Join(gmC.AttachmentsDir(), kickedTopicID)
+	if err := os.MkdirAll(cAttDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cAttDir, "note.txt"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doJSON(t, srvA.Handler(), http.MethodDelete, "/api/v1/groups/"+kickedGroupID+"/members/"+devC, nil, http.StatusOK, nil)
+	modeMu.Lock()
+	hangRoomID = hungGroupID
+	modeMu.Unlock()
+	timeoutCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	_ = gmC.SyncAll(timeoutCtx)
+	cancel()
+	modeMu.Lock()
+	hangRoomID = ""
+	modeMu.Unlock()
+	if _, err := stC.GetCatGroup(ctx, kickedGroupID); err == nil {
+		t.Fatal("expected kicked group row removed on C despite later group timeout")
+	}
+	if _, err := stC.GetTopic(ctx, kickedTopicID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expected kicked group topic deleted on C despite later group timeout, got err=%v", err)
+	}
+	if _, err := os.Stat(cAttDir); !os.IsNotExist(err) {
+		t.Fatalf("expected kicked group attachment dir removed on C, stat err=%v", err)
+	}
+	if sr, serr := stC.Search(ctx, store.SearchOptions{Query: "移出清理验证暗号-unique99", Limit: 10}); serr != nil || len(sr.Topics) != 0 || len(sr.Messages) != 0 {
+		t.Fatalf("expected search clean after kicked group cleanup, err=%v sr=%+v", serr, sr)
+	}
+
+	// Regression 3 (P1): Owner leave fails closed on relay 503 (keeps local group); succeeds on retry and hands over to B.
+	modeMu.Lock()
+	hubMode = "503"
+	modeMu.Unlock()
+	postJSON(t, srvA.Handler(), "/api/v1/groups/"+group1.ID+"/leave", "{}", http.StatusBadGateway, nil)
+	if _, err := stA.GetCatGroup(ctx, group1.ID); err != nil {
+		t.Fatalf("owner leave on 503 must preserve local group1, got err=%v", err)
+	}
+	modeMu.Lock()
+	hubMode = "primary"
+	modeMu.Unlock()
+	postJSON(t, srvA.Handler(), "/api/v1/groups/"+group1.ID+"/leave", "{}", http.StatusOK, nil)
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range gmB.Snapshot(ctx).Groups {
+		if g.ID == group1.ID && g.OwnerDeviceID != devB {
+			t.Fatalf("expected B to inherit ownership after owner A retried leave, got %q", g.OwnerDeviceID)
 		}
 	}
 }

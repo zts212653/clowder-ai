@@ -380,6 +380,7 @@ type topicUpdatePayload struct {
 	PreferredAgentIDs []string           `json:"preferredAgentIds"`
 	AgentEfforts      map[string]string  `json:"agentEfforts"`
 	Pinned            *bool              `json:"pinned"`
+	Muted             *bool              `json:"muted"`
 	Archived          *bool              `json:"archived"`
 }
 
@@ -460,10 +461,16 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if body.Archived != nil && *body.Archived && !existing.Archived {
-		if body.Title != nil || body.LeadAgentID != nil || body.PreferredAgentIDs != nil || body.AgentEfforts != nil {
+		if body.Title != nil || body.LeadAgentID != nil || body.PreferredAgentIDs != nil || body.AgentEfforts != nil || body.Muted != nil {
 			if _, err := s.store.UpdateTopic(r.Context(), existing); err != nil {
 				writeErr(w, http.StatusInternalServerError, err)
 				return
+			}
+			if body.Muted != nil {
+				if err := s.syncTopicMutedWithFriend(r.Context(), existing); err != nil {
+					writeErr(w, http.StatusInternalServerError, err)
+					return
+				}
 			}
 		}
 		updated, err := s.engine.ArchiveTopic(r.Context(), id)
@@ -500,6 +507,12 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		updated, err = s.store.SetTopicEndlessGoalManual(r.Context(), id, nextGoal)
 		if err != nil {
 			writeStoreErr(w, err)
+			return
+		}
+	}
+	if body.Muted != nil {
+		if err := s.syncTopicMutedWithFriend(r.Context(), updated); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
 	}
@@ -555,6 +568,9 @@ func applyTopicUpdatePatch(existing *store.Topic, body topicUpdatePayload) error
 	}
 	if body.Pinned != nil {
 		existing.Pinned = *body.Pinned
+	}
+	if body.Muted != nil {
+		existing.Muted = *body.Muted
 	}
 	return nil
 }
@@ -646,6 +662,7 @@ func (s *Server) deleteTopicAndCleanup(ctx context.Context, tp store.Topic) erro
 	}
 	s.forgetTopic(id)
 	if s.engine != nil {
+		s.engine.CleanupTopicScratch(ctx, tp)
 		s.engine.CleanupTopicDirs(id)
 		ev := engine.SSEEvent{Type: "topic_deleted", Data: map[string]string{"topicId": id}}
 		s.engine.Broker().Publish(id, ev)

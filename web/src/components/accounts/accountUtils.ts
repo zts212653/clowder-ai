@@ -5,7 +5,7 @@ import type {
   AccountsSnapshot,
   AdapterAccountCapability,
 } from "../../lib/api";
-import { tr } from "../../lib/i18n";
+import { tr } from "../../lib/i18n.ts";
 
 export type AddTabMode = "oauth" | "token" | "import";
 export type AddEntityKind = "account" | "provider";
@@ -108,16 +108,45 @@ export function defaultAddModeFor(cap?: AdapterAccountCapability): AddTabMode {
   return "import";
 }
 
+export function canAddAccount(cap: AdapterAccountCapability): boolean {
+  return cap.canOAuthAdd || cap.canTokenAdd;
+}
+
+function hasAccountWorkspace(
+  cap: AdapterAccountCapability,
+  accounts: AccountView[],
+  dismissedLive?: AccountsSnapshot["dismissedLive"],
+) {
+  if (!cap.supported) return false;
+  // Built-in BYOK profiles live under API providers. Plugins may also manage their own keys.
+  if (cap.accountKind === "byok" && cap.source !== "plugin") {
+    return accounts.some((account) => account.adapter === cap.id && account.authKind === "oauth");
+  }
+  return (
+    canAddAccount(cap) ||
+    (dismissedLive?.[cap.id] ?? 0) > 0 ||
+    accounts.some((account) => account.adapter === cap.id)
+  );
+}
+
 export function platformAdapters(
   adapters: AccountsSnapshot["adapters"],
   accounts: AccountsSnapshot["accounts"],
+  dismissedLive?: AccountsSnapshot["dismissedLive"],
 ) {
-  return adapters.filter(
-    (a) =>
-      a.supported &&
-      (a.accountKind !== "byok" ||
-        accounts.some((account) => account.adapter === a.id && account.authKind === "oauth")),
+  return adapters.filter((cap) => hasAccountWorkspace(cap, accounts, dismissedLive));
+}
+
+export function memberAccountOptions(data: AccountsSnapshot | null, adapter: string, boundId: string) {
+  const cap = data?.adapters.find((a) => a.id === adapter);
+  const isBYOK = Boolean(cap?.acceptsApiProviders);
+  const accounts = data?.accounts ?? [];
+  const providerProfiles = isBYOK && cap?.source !== "plugin";
+  const adapterAccounts = accounts.filter(
+    (a) => a.adapter === adapter && (!providerProfiles || a.authKind === "oauth" || a.id === boundId),
   );
+  const canManage = isBYOK || (!!cap && hasAccountWorkspace(cap, accounts, data?.dismissedLive));
+  return { adapterAccounts, canManage, isBYOK };
 }
 
 export function resolveRailSelection(
@@ -125,7 +154,7 @@ export function resolveRailSelection(
   prev: RailSelection,
   preferAdapter?: string,
 ): RailSelection {
-  const accountAdapters = platformAdapters(data.adapters, data.accounts);
+  const accountAdapters = platformAdapters(data.adapters, data.accounts, data.dismissedLive);
   const provs = data.providers ?? [];
   const withAccounts = new Set(data.accounts.map((a) => a.adapter));
 

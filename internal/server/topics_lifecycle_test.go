@@ -448,3 +448,64 @@ func TestRetryAgentHTTPArchivedAndLifecycle(t *testing.T) {
 		t.Fatalf("topic should stay active after unarchived retry: %+v err=%v", gotTopic, err)
 	}
 }
+
+func TestTopicMuteToggleRemoteAndInboxFilter(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	srv, st, eng, _ := newTestServer(t)
+	h := srv.Handler()
+
+	tpWait, err := st.CreateTopic(ctx, store.Topic{Title: "待回复话题", Status: store.TopicNeedsReply, NeedsReplyNote: "请确认"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpErr, err := st.CreateTopic(ctx, store.Topic{Title: "报错话题", Status: store.TopicError, StatusNote: "boom"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateApproval(ctx, store.Approval{
+		TopicID: tpWait.ID, Kind: "decision", ActionType: "decision", Title: "保留审批卡", Status: "pending",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	subCh, unsub := eng.Broker().Subscribe(engine.GlobalTopicKey)
+	defer unsub()
+
+	// Toggle mute via restricted remote tunnel (mobile E2EE) preserves lastActivityAt and emits SSE.
+	var mutedTP store.Topic
+	doJSON(t, h, http.MethodPatch, "/api/v1/topics/"+tpWait.ID, map[string]bool{"muted": true}, http.StatusOK, &mutedTP, withRemoteTunnel)
+	if !mutedTP.Muted || !mutedTP.LastActivityAt.Equal(tpWait.LastActivityAt) {
+		t.Fatalf("expected muted=true with unchanged lastActivityAt, got %+v (orig=%v)", mutedTP, tpWait.LastActivityAt)
+	}
+	select {
+	case ev := <-subCh:
+		if ev.Type != "topic_updated" || !ev.Data.(store.Topic).Muted {
+			t.Fatalf("unexpected SSE event: %+v", ev)
+		}
+	default:
+		t.Fatal("expected topic_updated SSE event on mute toggle")
+	}
+
+	patchJSON(t, h, "/api/v1/topics/"+tpErr.ID, map[string]bool{"muted": true}, nil)
+
+	// Inbox excludes muted topics from attentionTopics while keeping pendingApprovals intact.
+	var inbox struct {
+		PendingApprovals []store.Approval `json:"pendingApprovals"`
+		AttentionTopics  []store.Topic    `json:"attentionTopics"`
+	}
+	getJSON(t, h, "/api/v1/inbox", &inbox)
+	if len(inbox.AttentionTopics) != 0 {
+		t.Fatalf("expected muted topics excluded from attentionTopics, got %+v", inbox.AttentionTopics)
+	}
+	if len(inbox.PendingApprovals) != 1 || inbox.PendingApprovals[0].TopicID != tpWait.ID || !inbox.PendingApprovals[0].TopicMuted {
+		t.Fatalf("expected pending approval retained with TopicMuted=true, got %+v", inbox.PendingApprovals)
+	}
+
+	// Unmuting restores attentionTopics.
+	patchJSON(t, h, "/api/v1/topics/"+tpErr.ID, map[string]bool{"muted": false}, nil)
+	getJSON(t, h, "/api/v1/inbox", &inbox)
+	if len(inbox.AttentionTopics) != 1 || inbox.AttentionTopics[0].ID != tpErr.ID {
+		t.Fatalf("expected unmuted error topic restored in attentionTopics, got %+v", inbox.AttentionTopics)
+	}
+}

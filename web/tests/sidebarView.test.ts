@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { FriendView } from "../src/lib/api.ts";
+import {
+  computeFlatSidebarWindow,
+  findFlatListTopicIndex,
+  FLAT_TOPIC_EXPAND_STEP,
+  FLAT_TOPIC_INITIAL_LIMIT,
+} from "../src/lib/sidebarFolderWindow.ts";
 import {
   applyProjectGroupToTopics,
   freeTopicProject,
@@ -9,6 +18,8 @@ import {
   canDragUnitInZone,
   collectReorderedTopicIdsForZone,
   createReorderRollbackTracker,
+  DEFAULT_SIDEBAR_VIEW_PREFS,
+  findActiveFolderEntry,
   findFolderUnreadSummary,
   getPrimaryProjectId,
   mergeReorderedProjectOrder,
@@ -23,8 +34,8 @@ import {
   splitPinnedTopics,
 } from "../src/lib/sidebarView.ts";
 import { applyManualTopicOrder, compareTopicsBySort } from "../src/lib/topicFilter.ts";
-import { buildSidebarTreeRows, sidebarAnchorId } from "../src/lib/topicTree.ts";
-import { makeTopic } from "./_helpers.ts";
+import { buildSidebarTreeRows, collectAttachedHiddenSubtopicIds, sidebarAnchorId } from "../src/lib/topicTree.ts";
+import { makeTopic, withViteSSR } from "./_helpers.ts";
 
 const P_A = { id: "p-clowder", name: "clowder-ai-air", path: "/repos/clowder", createdAt: "" };
 const P_B = { id: "p-heinote", name: "heinote", path: "/repos/heinote", createdAt: "" };
@@ -398,15 +409,27 @@ test("reorder rollback tracker reverts consecutive failures to last confirmed or
   );
 });
 
-test("native parent-child tree degrades cleanly when parent or child is extracted as pinned", () => {
+test("pinned parent owns its hidden subtopics exclusively while independently visible children stay partitioned", () => {
   const parent = makeTopic({ id: "parent", projects: [P_A], pinned: true, sortOrder: 1 });
-  const child = makeTopic({ id: "child", projects: [P_A], sourceTopicId: "parent", pinned: false });
-  const { regularItems: afterParentPin } = splitPinnedTopics([parent, child], "activity");
-  const treeWithPinnedParent = buildSidebarTreeRows(afterParentPin, {}, null, { sortBy: "activity" });
-  assert.deepEqual(treeWithPinnedParent.rows.map((r) => [r.topic.id, r.hasChildren]), [["child", false]]);
+  const hiddenChild = makeTopic({ id: "child", projects: [P_A], sourceTopicId: "parent", isSubtopic: true, pinned: false });
+  const { pinnedItems, regularItems } = splitPinnedTopics([parent, hiddenChild], "activity");
+  const attachedIds = collectAttachedHiddenSubtopicIds(pinnedItems, [hiddenChild]);
+  const pinTree = buildSidebarTreeRows(pinnedItems, {}, "child", {
+    flatRoots: true,
+    hiddenSubtopics: [hiddenChild],
+    defaultCollapsedHidden: false,
+  });
+  const mainTree = buildSidebarTreeRows(
+    regularItems.filter((t) => !attachedIds.has(t.id)),
+    {},
+    "child",
+    { hiddenSubtopics: [hiddenChild], defaultCollapsedHidden: false },
+  );
+  assert.deepEqual(pinTree.rows.map((r) => [r.topic.id, r.depth]), [["parent", 0], ["child", 1]]);
+  assert.deepEqual(mainTree.rows, []);
 
   const parent2 = makeTopic({ id: "parent2", projects: [P_A], pinned: false });
-  const child2 = makeTopic({ id: "child2", projects: [P_A], sourceTopicId: "parent2", pinned: true, sortOrder: 1 });
+  const child2 = makeTopic({ id: "child2", projects: [P_A], sourceTopicId: "parent2", isSubtopic: true, pinned: true, sortOrder: 1 });
   const { regularItems: afterChildPin } = splitPinnedTopics([parent2, child2], "activity");
   const treeWithPinnedChild = buildSidebarTreeRows(afterChildPin, {}, null, { sortBy: "activity" });
   assert.deepEqual(treeWithPinnedChild.rows.map((r) => [r.topic.id, r.hasChildren]), [["parent2", false]]);
@@ -587,9 +610,231 @@ test("shouldAutoRevealSelection skips pin/anchor churn on same topic and trigger
   );
 });
 
-test("locating an unpinned hidden child uses its pinned parent's section", () => {
-  const parent = makeTopic({ id: "root", pinned: true });
-  const child = makeTopic({ id: "child", sourceTopicId: parent.id, isSubtopic: true, pinned: false });
-  assert.equal(sidebarLocateTarget(child.id, [parent, child]), parent);
-  assert.equal(sidebarLocateTarget(child.id, [child]), undefined);
+test("locating hidden and pinned/pending subtopics stops at the nearest independently visible row", () => {
+  const pinParent = makeTopic({ id: "root", pinned: true });
+  const quietChild = makeTopic({ id: "child", sourceTopicId: pinParent.id, isSubtopic: true, pinned: false });
+  assert.equal(sidebarLocateTarget(quietChild.id, [pinParent, quietChild]), pinParent);
+  assert.equal(sidebarLocateTarget(quietChild.id, [pinParent, quietChild], undefined, { expandedHiddenParentIds: { root: true } }), quietChild);
+  assert.equal(sidebarLocateTarget(quietChild.id, [pinParent, quietChild], undefined, { showHiddenSubtopics: true }), quietChild);
+  assert.equal(sidebarLocateTarget(quietChild.id, [quietChild]), undefined);
+
+  // Pending-approval unpinned child under pinned parent locates itself; pinned child under regular parent locates itself and owns its quiet child.
+  const pending = new Map([[quietChild.id, 1]]);
+  assert.equal(sidebarLocateTarget(quietChild.id, [pinParent, quietChild], pending), quietChild);
+
+  const regParent = makeTopic({ id: "reg", pinned: false });
+  const pinChild = makeTopic({ id: "pin-c", sourceTopicId: regParent.id, isSubtopic: true, pinned: true });
+  const grandQuiet = makeTopic({ id: "grand-q", sourceTopicId: pinChild.id, isSubtopic: true, pinned: false });
+  const nested = [regParent, pinChild, grandQuiet];
+  assert.equal(sidebarLocateTarget(pinChild.id, nested), pinChild);
+  assert.equal(sidebarLocateTarget(grandQuiet.id, nested), pinChild);
+  assert.equal(sidebarLocateTarget(grandQuiet.id, nested, undefined, { expandedHiddenParentIds: { "pin-c": true } }), grandQuiet);
+});
+
+test("project groups attach hidden subtopics under both manual sections and ungrouped parents", () => {
+  assert.equal(DEFAULT_SIDEBAR_VIEW_PREFS.showHiddenSubtopics, false);
+  const project = { ...P_A, topicGroups: ["Core"] };
+  const secParent = makeTopic({ id: "sec-p", projects: [project], groupName: "Core" });
+  const secSub = makeTopic({
+    id: "sec-sub",
+    projects: [project],
+    sourceTopicId: "sec-p",
+    isSubtopic: true,
+    status: "working",
+    unreadCount: 3,
+  });
+  const ungroupedParent = makeTopic({ id: "ug-p", projects: [project] });
+  const ungroupedSub = makeTopic({
+    id: "ug-sub",
+    projects: [project],
+    sourceTopicId: "ug-p",
+    isSubtopic: true,
+  });
+  const baseOpts = {
+    projects: [project],
+    sortBy: "activity" as const,
+    projectOrder: [],
+    collapsedParentIds: {},
+    hiddenSubtopics: [secSub, ungroupedSub],
+    activeTopicId: "sec-sub",
+  };
+
+  // Quiet collapsed mode: parents show collapsed subtopic count without leaking unread or inflating group count.
+  const [quietGroup] = buildSidebarProjectGroups([secParent, ungroupedParent], {
+    ...baseOpts,
+    collapsedProjectIds: { [project.id]: true },
+    defaultCollapsedHidden: true,
+  });
+  assert.equal(quietGroup.count, 2);
+  assert.equal(quietGroup.unreadCount, 0);
+  assert.equal(quietGroup.hasActiveTopic, true);
+  assert.equal(quietGroup.sections[0].tree.rows[0].collapsed, true);
+  assert.equal(quietGroup.sections[0].tree.rows[0].descendantCount, 1);
+  assert.equal(quietGroup.sections[0].tree.rows[0].descendantWorking, true);
+  assert.equal(quietGroup.tree.rows[0].collapsed, true);
+  assert.equal(quietGroup.tree.rows[0].descendantCount, 1);
+  assert.deepEqual(findActiveFolderEntry([quietGroup], "sec-sub"), {
+    folderKey: `section:${project.id}::Core`,
+    index: 0,
+  });
+
+  // Show-hidden mode: expands both trees and includes attached subtopics in folder/section counts.
+  const [shownGroup] = buildSidebarProjectGroups([secParent, ungroupedParent], {
+    ...baseOpts,
+    collapsedProjectIds: {},
+    defaultCollapsedHidden: false,
+  });
+  assert.equal(shownGroup.count, 4);
+  assert.equal(shownGroup.sections[0].topics.length, 2);
+  assert.deepEqual(shownGroup.sections[0].tree.rows.map((r) => r.topic.id), ["sec-p", "sec-sub"]);
+  assert.deepEqual(shownGroup.tree.rows.map((r) => r.topic.id), ["ug-p", "ug-sub"]);
+});
+
+test("friend threads merge into free topics or bound projects and render right-side friend badge", async () => {
+  const freeRegular = makeTopic({ id: "t-free", title: "日常随手聊", lastActivityAt: "2026-12-28T10:00:00Z" });
+  const friendFree = makeTopic({
+    id: "t-mail-free",
+    title: "Felix来信：减法体检",
+    externalKey: "clowder:friend-thread:dev-felix:ft_1",
+    lastActivityAt: "2026-12-28T12:00:00Z",
+  });
+  const friendBound = makeTopic({
+    id: "t-mail-proj",
+    title: "讨论 #2634 方案",
+    externalKey: "clowder:friend-thread:dev-felix:ft_2",
+    projects: [P_A],
+    lastActivityAt: "2026-12-28T11:00:00Z",
+  });
+
+  const groups = buildSidebarProjectGroups([freeRegular, friendFree, friendBound], {
+    sortBy: "activity",
+    projectOrder: [],
+    collapsedProjectIds: {},
+    collapsedParentIds: {},
+  });
+  // Unassigned friend thread lands inside Free Topics (ranked first by latest activity); bound thread lands in P_A.
+  assert.deepEqual(groups.map((g) => g.id), [NO_PROJECT_GROUP_ID, P_A.id]);
+  assert.deepEqual(groups[0].tree.rows.map((r) => r.topic.id), ["t-mail-free", "t-free"]);
+  assert.deepEqual(groups[1].tree.rows.map((r) => r.topic.id), ["t-mail-proj"]);
+
+  await withViteSSR(async (vite) => {
+    const { SidebarTopicRow } = await vite.ssrLoadModule("/src/components/sidebar/SidebarTopicRows.tsx");
+    const ctx = {
+      activeTopicId: null,
+      isTopicSelectionAllowed: true,
+      manuallyUnreadTopicId: null,
+      ctxMenuTopicId: null,
+      friendsByDeviceId: new Map([["dev-felix", { deviceId: "dev-felix", name: "Felix" } as FriendView]]),
+      renamingTopicId: null,
+      renameDraft: "",
+      renameInputRef: { current: null },
+      onRenameDraftChange() {},
+      onCommitRename() {},
+      onCancelRename() {},
+      draggingKey: null,
+      draggingZone: null,
+      draggingProjectId: null,
+      draggingSourceGroup: null,
+      dropSlot: null,
+      dropTargetGroup: null,
+      dragStateRef: { current: null },
+      suppressClickRef: { current: false },
+      startZonePointerDrag() {},
+      onReorderTopicsRef: { current: undefined },
+      viewPrefs: DEFAULT_SIDEBAR_VIEW_PREFS,
+      dragGuard: { filterActive: false, query: "", archivedOnly: false },
+      onSelectTopic() {},
+      onOpenContextMenu() {},
+      onOpenContextMenuAt() {},
+      onTogglePin() {},
+      onToggleParentCollapsed() {},
+    };
+
+    const friendHtml = renderToStaticMarkup(
+      React.createElement(SidebarTopicRow, { topic: friendFree, urgentStyle: false, ctx }),
+    );
+    assert.match(friendHtml, /class="topic-row-friend"[^>]*title="好友来信 · 来自 Felix"><span class="human-avatar-wrap"[^>]*width:16px/);
+    assert.match(friendHtml, /border-radius:50%[^>]*><span>F<\/span>/);
+    assert.ok(friendHtml.indexOf("topic-row-friend") < friendHtml.indexOf("topic-row-title"));
+
+    const urgentFriendHtml = renderToStaticMarkup(
+      React.createElement(SidebarTopicRow, {
+        topic: { ...friendFree, status: "needs_reply" },
+        urgentStyle: false,
+        ctx,
+      }),
+    );
+    assert.match(urgentFriendHtml, /class="topic-row-friend-dot"/);
+
+    const regularHtml = renderToStaticMarkup(
+      React.createElement(SidebarTopicRow, { topic: freeRegular, urgentStyle: false, ctx }),
+    );
+    assert.doesNotMatch(regularHtml, /topic-row-friend/);
+
+    // One trailing badge per row: unread count wins, pending approvals only tint it amber;
+    // muted rows degrade plain unread to a quiet grey dot while still surfacing pending approval count.
+    const badgeCases: [unread: number, pending: number, archived: boolean, muted: boolean, expected: string[]][] = [
+      [0, 0, false, false, []],
+      [3, 0, false, false, ['topic-row-unread" title="3 条未读消息">3']],
+      [0, 2, false, false, ['topic-row-unread is-attention" title="2 项待审批/拍板">2']],
+      [3, 1, false, false, ['topic-row-unread is-attention" title="1 项待审批/拍板 · 3 条未读消息">3']],
+      [0, 2, true, false, []],
+      [4, 0, false, true, ['muted-unread-dot" title="4 条未读消息" aria-label="4 条未读消息">']],
+      [4, 1, false, true, ['topic-row-unread is-attention" title="1 项待审批/拍板 · 4 条未读消息">1']],
+    ];
+    for (const [unreadCount, pending, archived, muted, expected] of badgeCases) {
+      // urgentStyle: the two-line "needs reply" row used while filtering follows the same rule.
+      for (const urgentStyle of [false, true]) {
+        const html = renderToStaticMarkup(
+          React.createElement(SidebarTopicRow, {
+            topic: { ...freeRegular, unreadCount, archived, muted, status: "needs_reply" },
+            urgentStyle,
+            ctx: { ...ctx, topicPendingCounts: new Map([[freeRegular.id, pending]]) },
+          }),
+        );
+        assert.equal(html.includes("topic-row-sub"), urgentStyle);
+        assert.equal(html.includes("muted-ico"), muted && !archived);
+        if (muted) assert.doesNotMatch(html, /is-unread/);
+        const badges = [...html.matchAll(/<span class="((?:topic-row-(?:unread|pending)|muted-unread-dot)[^<]*)</g)].map((m) => m[1]);
+        assert.deepEqual(badges, expected, JSON.stringify({ unreadCount, pending, archived, muted, urgentStyle }));
+      }
+    }
+  });
+});
+
+test("flat sidebar windowing keeps active/shifted topics visible and releases auto-expansion on return", () => {
+  const topics = Array.from({ length: 120 }, (_, i) => makeTopic({ id: `t-${i}` }));
+  const base = computeFlatSidebarWindow(topics, { activeIndex: 0 });
+  assert.equal(base.items.length, FLAT_TOPIC_INITIAL_LIMIT);
+  assert.equal(base.hiddenTopicCount, 120 - FLAT_TOPIC_INITIAL_LIMIT);
+  assert.equal(base.nextStepCount, FLAT_TOPIC_EXPAND_STEP);
+  assert.equal(base.canCollapse, false);
+
+  // Active topic beyond initial limit stays visible without mutating manual expand state,
+  // follows rank shifts (84 -> 85), and collapses back to 40 when switching back to topic 0.
+  const at84 = computeFlatSidebarWindow(topics, { activeIndex: 83 });
+  assert.equal(at84.items.length, 84);
+  assert.equal(at84.canCollapse, false);
+  const shifted85 = computeFlatSidebarWindow(topics, { activeIndex: 84 });
+  assert.equal(shifted85.items.length, 85);
+  const backToTop = computeFlatSidebarWindow(topics, { activeIndex: 0 });
+  assert.equal(backToTop.items.length, FLAT_TOPIC_INITIAL_LIMIT);
+
+  // Manual expand beyond active topic enables collapse back to effectiveBaseLimit.
+  const manualFrom85 = computeFlatSidebarWindow(topics, {
+    activeIndex: 84,
+    manualLimit: shifted85.effectiveBaseLimit + FLAT_TOPIC_EXPAND_STEP,
+  });
+  assert.equal(manualFrom85.items.length, 120);
+  assert.equal(manualFrom85.canCollapse, true);
+  assert.equal(computeFlatSidebarWindow(topics, { disabled: true, manualLimit: 100 }).canCollapse, false);
+  assert.equal(computeFlatSidebarWindow(topics.slice(0, 20), { manualLimit: 100 }).canCollapse, false);
+
+  const units = [
+    { allTopicIds: ["parent-0", "child-0"] },
+    { allTopicIds: ["parent-1"] },
+  ];
+  assert.equal(findFlatListTopicIndex(units, topics, true, "child-0"), 0);
+  assert.equal(findFlatListTopicIndex(units, topics, true, "missing"), -1);
+  assert.equal(findFlatListTopicIndex(units, topics, false, "t-75"), 75);
 });

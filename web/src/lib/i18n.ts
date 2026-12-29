@@ -167,6 +167,7 @@ export const MESSAGES_ZH = {
   "general.update.checking": "检查中…",
 
   // Core navigation & sidebar
+  "nav.workspace": "工作台",
   "nav.newTopic": "新话题",
   "nav.search": "搜索",
   "nav.inbox": "收件箱",
@@ -174,7 +175,7 @@ export const MESSAGES_ZH = {
   "nav.library": "资源库",
   "nav.usage": "用量",
   "nav.schedules": "定时任务",
-  "nav.friends": "猫猫好友",
+  "nav.friends": "好友与群聊",
   "nav.data": "共享库",
   "nav.settings": "设置",
   "nav.myTopics": "我的话题",
@@ -277,6 +278,7 @@ export const MESSAGES_EN: Record<MessageKey, string> = {
   "general.update.checking": "Checking…",
 
   // Core navigation & sidebar
+  "nav.workspace": "Workspace",
   "nav.newTopic": "New Topic",
   "nav.search": "Search",
   "nav.inbox": "Inbox",
@@ -284,7 +286,7 @@ export const MESSAGES_EN: Record<MessageKey, string> = {
   "nav.library": "Library",
   "nav.usage": "Usage",
   "nav.schedules": "Schedules",
-  "nav.friends": "Cat Friends",
+  "nav.friends": "Friends & Groups",
   "nav.data": "Shared DB",
   "nav.settings": "Settings",
   "nav.myTopics": "My Topics",

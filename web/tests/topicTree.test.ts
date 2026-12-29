@@ -9,7 +9,9 @@ import {
   buildSidebarTreeRows,
   computeTopicRelations,
   MAX_VISUAL_TREE_DEPTH,
+  resolveHiddenSubtopicAttachment,
   resolveLineageSpawnTarget,
+  sidebarAnchorId,
 } from "../src/lib/topicTree.ts";
 import { makeTopic } from "./_helpers.ts";
 
@@ -192,4 +194,123 @@ test("resolveLineageSpawnTarget degrades to current-topic child when parent is t
   });
 
   assert.deepEqual(resolveLineageSpawnTarget(null), { mode: "child" });
+});
+
+test("hidden subtopics attach default-collapsed, stay quiet, sort when expanded, and respect flatRoots/showAll", () => {
+  const solo = makeTopic({ id: "solo", lastActivityAt: "2026-12-20T10:05:00Z" });
+  const parent = makeTopic({ id: "p1", lastActivityAt: "2026-12-20T10:00:00Z" });
+  const sOld = makeTopic({
+    id: "s-old",
+    sourceTopicId: "p1",
+    isSubtopic: true,
+    status: "error",
+    unreadCount: 4,
+    lastActivityAt: "2026-12-20T10:01:00Z",
+  });
+  const sNew = makeTopic({
+    id: "s-new",
+    sourceTopicId: "p1",
+    isSubtopic: true,
+    status: "working",
+    unreadCount: 2,
+    lastActivityAt: "2026-12-20T10:10:00Z",
+  });
+  const grand = makeTopic({
+    id: "s-grand",
+    sourceTopicId: "s-new",
+    isSubtopic: true,
+    lastActivityAt: "2026-12-20T10:12:00Z",
+  });
+  const hidden = [sOld, sNew, grand];
+
+  // Default mode: parent stays below solo (quiet child activity doesn't float parent),
+  // defaults to collapsed, reports count/working/active, and suppresses quiet unread/urgent.
+  const collapsed = buildSidebarTreeRows([parent, solo], {}, "s-grand", {
+    hiddenSubtopics: hidden,
+    defaultCollapsedHidden: true,
+  });
+  assert.deepEqual(collapsed.units.map((u) => u.key), ["topic::solo", "branch:p1"]);
+  const pRow = collapsed.rows.find((r) => r.topic.id === "p1")!;
+  assert.equal(pRow.collapsed, true);
+  assert.equal(pRow.defaultCollapsed, true);
+  assert.equal(pRow.descendantCount, 3);
+  assert.equal(pRow.descendantWorking, true);
+  assert.equal(pRow.descendantActive, true);
+  assert.equal(pRow.descendantUrgent, false);
+  assert.equal(pRow.descendantUnread, 0);
+
+  // Expanding parent sorts hidden children by activity (s-new before s-old), keeps grandchild collapsed.
+  const expanded = buildSidebarTreeRows([parent, solo], {}, "s-grand", {
+    hiddenSubtopics: hidden,
+    defaultCollapsedHidden: true,
+    expandedHiddenParentIds: { p1: true },
+  });
+  assert.deepEqual(
+    expanded.rows.map((r) => [r.topic.id, r.depth, r.collapsed, r.quiet]),
+    [
+      ["solo", 0, false, false],
+      ["p1", 0, false, false],
+      ["s-new", 1, true, true],
+      ["s-old", 1, false, true],
+    ],
+  );
+  assert.equal(expanded.rows[2].descendantActive, true);
+
+  // sidebarAnchorId stops at nearest collapsed ancestor and resolves to self once expanded or shown all.
+  const all = [parent, solo, ...hidden];
+  assert.equal(sidebarAnchorId("s-grand", all), "p1");
+  assert.equal(sidebarAnchorId("s-grand", all, undefined, { expandedHiddenParentIds: { p1: true } }), "s-new");
+  assert.equal(sidebarAnchorId("s-grand", all, undefined, { expandedHiddenParentIds: { p1: true, "s-new": true } }), "s-grand");
+  assert.equal(sidebarAnchorId("s-grand", all, undefined, { showHiddenSubtopics: true }), "s-grand");
+
+  // Show-all mode expands by default and honors explicit collapsedParentIds.
+  const shownAll = buildSidebarTreeRows([parent], { "s-new": true }, "s-grand", {
+    hiddenSubtopics: hidden,
+    defaultCollapsedHidden: false,
+  });
+  assert.deepEqual(shownAll.rows.map((r) => [r.topic.id, r.collapsed]), [["p1", false], ["s-new", true], ["s-old", false]]);
+
+  // flatRoots keeps pinned parent + pinned child independent while attaching unpinned hidden sibling to parent.
+  const pinParent = makeTopic({ id: "pp", pinned: true, sortOrder: 1 });
+  const pinChild = makeTopic({ id: "pc", sourceTopicId: "pp", isSubtopic: true, pinned: true, sortOrder: 2 });
+  const hiddenSibling = makeTopic({ id: "hs", sourceTopicId: "pp", isSubtopic: true, pinned: false });
+  const pinTree = buildSidebarTreeRows([pinParent, pinChild], {}, "hs", {
+    flatRoots: true,
+    hiddenSubtopics: [hiddenSibling],
+    defaultCollapsedHidden: true,
+  });
+  assert.deepEqual(pinTree.units.map((u) => u.key), ["branch:pp", "topic::pc"]);
+  assert.deepEqual(pinTree.units[0].pinTopicIds, ["pp"]);
+  assert.equal(pinTree.rows[0].descendantCount, 1);
+  assert.equal(pinTree.rows[0].descendantActive, true);
+
+  // Pending-approval subtopic stays independently visible without auto-expanding quiet siblings.
+  const pendingSub = makeTopic({ id: "s-pending", sourceTopicId: "p1", isSubtopic: true, lastActivityAt: "2026-12-20T10:08:00Z" });
+  const mixedQuiet = buildSidebarTreeRows([parent, pendingSub], {}, null, {
+    hiddenSubtopics: [sOld],
+    defaultCollapsedHidden: true,
+  });
+  assert.deepEqual(mixedQuiet.rows.map((r) => [r.topic.id, r.collapsed, r.descendantCount]), [
+    ["s-pending", false, 0],
+    ["p1", true, 1],
+  ]);
+  const mixedShown = buildSidebarTreeRows([parent, pendingSub], {}, null, {
+    hiddenSubtopics: [sOld],
+    defaultCollapsedHidden: false,
+  });
+  assert.deepEqual(mixedShown.rows.map((r) => [r.topic.id, r.depth]), [
+    ["p1", 0],
+    ["s-pending", 1],
+    ["s-old", 1],
+  ]);
+
+  // Attachment chain stops at nearest independently visible ancestor (e.g. pinned child B under regular A).
+  const regA = makeTopic({ id: "reg-a" });
+  const pinB = makeTopic({ id: "pin-b", sourceTopicId: "reg-a", isSubtopic: true, pinned: true });
+  const quietC = makeTopic({ id: "quiet-c", sourceTopicId: "pin-b", isSubtopic: true });
+  const chainAll = [regA, pinB, quietC];
+  assert.equal(resolveHiddenSubtopicAttachment(pinB, chainAll), null);
+  assert.equal(resolveHiddenSubtopicAttachment(quietC, chainAll)?.owner.id, "pin-b");
+  assert.equal(sidebarAnchorId("quiet-c", chainAll), "pin-b");
+  assert.equal(sidebarAnchorId("quiet-c", chainAll, undefined, { expandedHiddenParentIds: { "pin-b": true } }), "quiet-c");
 });

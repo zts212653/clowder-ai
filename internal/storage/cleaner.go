@@ -25,7 +25,7 @@ func unchanged(e Entry) bool {
 	if e.original == nil {
 		return false
 	}
-	p, err := resolveRoot(e.Path)
+	p, err := procutil.EvalPath(e.Path)
 	if err != nil || !procutil.SamePath(p, e.Path) {
 		return false
 	}
@@ -38,7 +38,7 @@ func (s Sources) clean(ctx context.Context, e Entry) error {
 	return s.cleanWithResult(ctx, e, &BranchResult{})
 }
 func (s Sources) cleanWithResult(ctx context.Context, e Entry, branch *BranchResult) error {
-	s.DataPath = anchored(s.DataPath)
+	s.DataPath = procutil.ResolveParent(s.DataPath)
 	shell := e.Group == "untracked" && e.CleanKind == CleanKindUntrackedShell && s.RemoveUntrackedShell != nil
 	if (shell && !SameFileIdentity(e)) || (!shell && !unchanged(e)) || procutil.HasPathPrefix(s.DataPath, e.Path) {
 		return ErrUnsafe
@@ -48,10 +48,50 @@ func (s Sources) cleanWithResult(ctx context.Context, e Entry, branch *BranchRes
 		if !filepath.IsAbs(cli.Path) {
 			continue
 		}
-		p, err := resolveRoot(cli.Path)
+		p, err := procutil.EvalPath(cli.Path)
 		if err == nil && (procutil.HasPathPrefix(p, e.Path) || procutil.HasPathPrefix(e.Path, p)) {
 			return ErrUnsafe
 		}
+	}
+	if (e.Group == ScopeBuild || e.Group == ScopeUntracked) && procutil.HasPathPrefix(e.Path, filepath.Dir(s.DataPath)) {
+		return ErrUnsafe
+	}
+	if e.Group == ScopeBuild {
+		if !goCache(e.Path) || s.BuildRoots == nil || e.CleanKind != "go_cache" && e.CleanKind != "shared_go_cache" {
+			return ErrUnsafe
+		}
+		for _, live := range s.BuildRoots(ctx) {
+			if !procutil.SamePath(live.Path, e.Path) {
+				continue
+			}
+			v := scanRoots(ctx, s, []Entry{live}, 0, nil)
+			if ctx.Err() != nil || len(v.Entries) != 1 || v.Entries[0].CleanKind != e.CleanKind || !unchanged(e) {
+				return ErrUnsafe
+			}
+			cmd := procutil.CommandContextTree(ctx, "go", "clean", "-cache")
+			cmd.Env = procutil.SetEnv(os.Environ(), "GOCACHE", e.Path)
+			cmd.Env = procutil.SetEnv(cmd.Env, "GOFLAGS", "")
+			cmd.Env = procutil.SetEnv(cmd.Env, "GOENV", "off")
+			cleanupPhase(ctx, "removing")
+			cmd.Env = procutil.SetEnv(cmd.Env, "GOCACHEPROG", "")
+			cmd.Env = procutil.SetEnv(cmd.Env, "GOTOOLCHAIN", "local")
+			cmd.Dir = filepath.Dir(e.Path)
+			if err := cmd.Run(); err != nil {
+				return DiagnoseRemoval(ctx, e.Path, err)
+			}
+			return nil
+		}
+		return ErrUnsafe
+	}
+	if e.CleanKind == Directory || s.SnapshotScannedAt != nil && e.Group == ScopeWorktrees {
+		v := scanRoots(ctx, s, []Entry{{Group: e.Group, Path: e.Path}}, 0, nil)
+		if len(v.Entries) != 1 || v.Entries[0].SkippedCount != v.Entries[0].links || v.Entries[0].Counts != e.Counts || v.Entries[0].ModTime != e.ModTime || ctx.Err() != nil {
+			return ErrUnsafe
+		}
+	}
+	if e.CleanKind == Directory && e.Group == ScopeUntracked && s.RemoveUntrackedShell != nil {
+		cleanupPhase(ctx, "removing")
+		return s.RemoveUntrackedShell(ctx, e)
 	}
 	if shell {
 		if e.Category != UntrackedEmptyDir && e.Category != UntrackedLinkShell {

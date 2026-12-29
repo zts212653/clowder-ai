@@ -1,9 +1,11 @@
-import { Copy, Database, HardDrive, RefreshCw } from "lucide-react";
+import { Copy, Database, HardDrive } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { Agent, CommonsColumn, CommonsOverview, CommonsRow, Project } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { MemoryView } from "./MemoryView";
+import { PageHeader, PageHeaderTabs } from "../ui/PageHeader";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
 import { DataRowDrawer } from "./dataview/DataRowDrawer";
 import { DataRowsGrid } from "./dataview/DataRowsGrid";
@@ -19,6 +21,7 @@ import {
 } from "./dataview/dataCellRenderers";
 import { useCommonsData } from "./dataview/useCommonsData";
 import {
+  describeReadFailure,
   identifyKeyColumns,
   orderColumnsForDisplay,
   pickDefaultVisibleCols,
@@ -29,7 +32,6 @@ import "./DataView.css";
 interface DataViewProps {
   onOpenStorage: () => void;
   refreshRevision: number;
-  justUpdated: boolean;
   onTableCountChange?: (count: number) => void;
   agents?: Agent[];
   projects?: Project[];
@@ -40,70 +42,11 @@ interface DataViewProps {
   onOpenMemberSettings?: () => void;
 }
 
-type DataScope = "commons" | "memory";
-
-function DataScopeTabs({ tab, onChange }: { tab: DataScope; onChange: (tab: DataScope) => void }) {
-  const { L } = useI18n();
-  const DATA_SCOPE_TABS: { id: DataScope; label: string }[] = [
-    { id: "commons", label: L("共享库", "Shared DB") },
-    { id: "memory", label: L("长尾记忆", "Long-tail memory") },
-  ];
-  const handleKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-    e.preventDefault();
-    const idx = DATA_SCOPE_TABS.findIndex((item) => item.id === tab);
-    const len = DATA_SCOPE_TABS.length;
-    const nextIdx =
-      e.key === "Home"
-        ? 0
-        : e.key === "End"
-          ? len - 1
-          : (idx + (e.key === "ArrowRight" ? 1 : -1) + len) % len;
-    const next = DATA_SCOPE_TABS[nextIdx];
-    onChange(next.id);
-    document.getElementById(`data-tab-${next.id}`)?.focus();
-  };
-  return (
-    <>
-      <span className="data-title data-scope-title">{L("数据", "Data")}</span>
-      <div
-        className="seg seg-sm data-scope-tabs"
-        role="tablist"
-        aria-label={L("数据页签", "Data tabs")}
-        onKeyDown={handleKeyDown}
-      >
-        {DATA_SCOPE_TABS.map((item) => (
-          <button
-            key={item.id}
-            id={`data-tab-${item.id}`}
-            type="button"
-            title={
-              item.id === "memory"
-                ? L(
-                    "伙伴固定主题记忆默认注入上下文，长尾记忆通过 MCP 或 CLI 按需检索，平时不占上下文。",
-                    "Companion living memories load by default. Long-tail memories use context only when retrieved via MCP or CLI.",
-                  )
-                : undefined
-            }
-            role="tab"
-            aria-selected={tab === item.id}
-            aria-controls={`data-panel-${item.id}`}
-            tabIndex={tab === item.id ? 0 : -1}
-            className={`seg-btn${tab === item.id ? " is-active" : ""}`}
-            onClick={() => onChange(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-    </>
-  );
-}
+type DataTab = "commons" | "memory" | "dreams";
 
 export function DataView({
   onOpenStorage,
   refreshRevision,
-  justUpdated,
   onTableCountChange,
   agents = [],
   projects = [],
@@ -113,14 +56,21 @@ export function DataView({
   onMemoryFocusConsumed,
   onOpenMemberSettings,
 }: DataViewProps) {
-  const [tab, setTab] = useState<DataScope>(() => (memoryFocusTick > 0 ? "memory" : "commons"));
+  const { L } = useI18n();
+  const [tab, setTab] = useState<DataTab>(() => (memoryFocusTick > 0 ? "memory" : "commons"));
+  // One header stays mounted across tabs; each panel portals its own actions into it.
+  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (memoryFocusTick > 0) {
       setTab("memory");
       onMemoryFocusConsumed?.();
     }
   }, [memoryFocusTick, onMemoryFocusConsumed]);
-  const { L } = useI18n();
+
+  const memoryHint = L(
+    "伙伴固定主题记忆默认注入上下文，长尾记忆通过 MCP 或 CLI 按需检索，平时不占上下文。",
+    "Companion living memories load by default. Long-tail memories use context only when retrieved via MCP or CLI.",
+  );
   const storageButton = (
     <button
       className="icon-btn"
@@ -131,32 +81,48 @@ export function DataView({
       <HardDrive size={15} />
     </button>
   );
-  const scopeTabs = (
-    <>
-      <DataScopeTabs tab={tab} onChange={setTab} />
-      {storageButton}
-    </>
-  );
-  if (tab === "memory") {
-    return (
-      <MemoryView
-        memorySettingsTick={memorySettingsTick}
-        onMemorySettingsConsumed={onMemorySettingsConsumed}
-        agents={agents}
-        projects={projects}
-        scopeTabs={scopeTabs}
-        onOpenMemberSettings={onOpenMemberSettings}
-      />
-    );
-  }
+
   return (
-    <div id="data-panel-commons" role="tabpanel" aria-labelledby="data-tab-commons" className="data-tabpanel">
-      <CommonsDataView
-        refreshRevision={refreshRevision}
-        justUpdated={justUpdated}
-        onTableCountChange={onTableCountChange}
-        scopeTabs={scopeTabs}
+    <div className="data-island">
+      <PageHeader
+        title={L("数据", "Data")}
+        tabs={
+          <PageHeaderTabs
+            ariaLabel={L("数据页签", "Data tabs")}
+            idPrefix="data"
+            items={[
+              { id: "commons", label: L("共享库", "Shared DB") },
+              { id: "memory", label: L("长尾记忆", "Long-tail memory"), title: memoryHint },
+              { id: "dreams", label: L("做梦日志", "Dream log") },
+            ]}
+            value={tab}
+            onChange={setTab}
+          />
+        }
+        actionsRef={setActionsSlot}
       />
+      {tab === "commons" ? (
+        <div id="data-panel-commons" role="tabpanel" aria-labelledby="data-tab-commons" className="data-tabpanel">
+          <CommonsDataView
+            refreshRevision={refreshRevision}
+            onTableCountChange={onTableCountChange}
+            actionsSlot={actionsSlot}
+            storageButton={storageButton}
+          />
+        </div>
+      ) : (
+        <MemoryView
+          memorySettingsTick={memorySettingsTick}
+          onMemorySettingsConsumed={onMemorySettingsConsumed}
+          agents={agents}
+          projects={projects}
+          view={tab === "dreams" ? "dreams" : "items"}
+          onOpenDreams={() => setTab("dreams")}
+          actionsSlot={actionsSlot}
+          storageButton={storageButton}
+          onOpenMemberSettings={onOpenMemberSettings}
+        />
+      )}
     </div>
   );
 }
@@ -227,82 +193,38 @@ function useCommonsColumnVisibility(selectedTable: string, rawColumns: CommonsCo
 }
 
 interface CommonsEmptyOrErrorViewProps {
-  scopeTabs: ReactNode;
   overview: CommonsOverview | null;
   overviewLoading: boolean;
   overviewErr: string | null;
-  livePillText: string;
-  livePillActive: boolean;
-  manualSpinning: boolean;
   copiedKey: string | null;
-  onRetry: () => void;
-  onManualRefresh: () => void;
   onCopy: (key: string, text: string) => void;
 }
 
 function CommonsEmptyOrErrorView(p: CommonsEmptyOrErrorViewProps) {
   const { L } = useI18n();
-  if (p.overviewLoading && !p.overview) {
-    return (
-      <div className="data-island">
-        <div className="data-topbar">
-          <div className="data-topbar-left">
-            {p.scopeTabs}
-            <span className="data-meta">{L("正在读取共享 SQLite…", "Loading shared SQLite…")}</span>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  if (p.overviewLoading && !p.overview) return null;
   if (p.overviewErr && !p.overview) {
     return (
-      <div className="data-island">
-        <div className="data-topbar">
-          <div className="data-topbar-left">{p.scopeTabs}</div>
-          <div className="data-topbar-right">
-            <button type="button" className="icon-btn" title={L("重试", "Retry")} onClick={p.onRetry}>
-              <RefreshCw size={14} />
-            </button>
-          </div>
-        </div>
-        <div className="data-error-banner">
-          {L(`读取共享库失败：${p.overviewErr}`, `Failed to load Shared DB: ${p.overviewErr}`)}
-        </div>
+      <div className="data-error-banner">
+        {L(`读取共享库失败：${p.overviewErr}`, `Failed to load Shared DB: ${p.overviewErr}`)}
       </div>
     );
   }
   const displayPath = tildePath(p.overview?.path) || "~/.clowder-l/clowder.db.commons/workspace.db";
   return (
-    <div className="data-island">
-      <div className="data-topbar">
-        <div className="data-topbar-left">
-          {p.scopeTabs}
-          <span className="data-meta">{L("共享 SQLite · 只读", "Shared SQLite · Read-only")}</span>
-        </div>
-        <div className="data-topbar-right">
-          <span className={`data-live-pill${p.livePillActive ? " is-updated" : ""}`} title={L("自动监听共享库文件变化", "Automatically watches Shared DB file changes")}>
-            <span className="data-live-dot" />
-            <span>{p.livePillText}</span>
-          </span>
-          <button type="button" className="icon-btn data-refresh-btn" title={L("立即刷新", "Refresh now")} aria-label={L("立即刷新", "Refresh now")} onClick={p.onManualRefresh}>
-            <RefreshSpinner active={p.manualSpinning} size={14} />
-          </button>
-        </div>
-      </div>
-      <div className="empty-stage">
-        <div className="empty-stage-ico"><Database size={20} strokeWidth={1.8} /></div>
-        <h3 className="empty-stage-title">{L("猫猫们还没有写入共享数据", "No shared data yet")}</h3>
-        <p className="empty-stage-desc">
-          {L("这是所有项目与成员共用的空白 SQLite 空间。只要有成员通过 ", "A shared SQLite workspace for all projects and members. Tables and rows created via ")}
-          <code>clowder db</code>
-          {L(" 建表或写入记录，这里会自动同步出现。", " will appear here automatically.")}
-        </p>
-        <button type="button" className="data-empty-path" title={L("点击复制数据库文件路径", "Click to copy database file path")} onClick={() => p.onCopy("db-path", p.overview?.path || displayPath)}>
-          <span>{displayPath}</span>
-          <Copy size={12} />
-          {p.copiedKey === "db-path" && <span style={{ color: "var(--green)" }}>{L("已复制", "Copied")}</span>}
-        </button>
-      </div>
+    <div className="empty-stage">
+      <div className="empty-stage-ico"><Database size={20} strokeWidth={1.8} /></div>
+      <h3 className="empty-stage-title">{L("猫猫们还没有写入共享数据", "No shared data yet")}</h3>
+      <p className="empty-stage-desc">
+        {L("这是所有项目与成员共用的空白 SQLite 空间。只要有成员通过 ", "A shared SQLite workspace for all projects and members. Tables and rows created via ")}
+        <code>clowder db</code>
+        {L(" 建表或写入记录，这里会自动同步出现。", " will appear here automatically.")}
+      </p>
+      <button type="button" className="data-empty-path" title={L("点击复制数据库文件路径", "Click to copy database file path")} onClick={() => p.onCopy("db-path", p.overview?.path || displayPath)}>
+        <span>{displayPath}</span>
+        <Copy size={12} />
+        {p.copiedKey === "db-path" && <span style={{ color: "var(--green)" }}>{L("已复制", "Copied")}</span>}
+      </button>
     </div>
   );
 }
@@ -338,10 +260,10 @@ function useCommonsUiPrefs() {
     };
   }, []);
 
-  const flashLabel = useCallback((text: string) => {
+  const flashLabel = useCallback((text: string | null) => {
     setLocalUpdatedLabel(text);
     if (labelTimerRef.current !== null) window.clearTimeout(labelTimerRef.current);
-    labelTimerRef.current = window.setTimeout(() => setLocalUpdatedLabel(null), 2400);
+    if (text !== null) labelTimerRef.current = window.setTimeout(() => setLocalUpdatedLabel(null), 2400);
   }, []);
 
   const handleCopy = (key: string, text: string) => {
@@ -381,7 +303,7 @@ function CommonsDataContentArea({
   if (mode === "schema" && activeTableSummary) {
     return <DataSchemaPanel tableSummary={activeTableSummary} copiedKey={copiedKey} onCopy={onCopy} />;
   }
-  if (data.rowsErr) {
+  if (data.rowsErr && !data.rowsPage) {
     return (
       <div className="data-error-banner">
         {L(
@@ -431,7 +353,7 @@ function CommonsDataContentArea({
   );
 }
 
-function useCommonsViewDerived(data: ReturnType<typeof useCommonsData>, mode: "data" | "schema", flashLabel: (t: string) => void) {
+function useCommonsViewDerived(data: ReturnType<typeof useCommonsData>) {
   const { L } = useI18n();
   const [manualSpinning, setManualSpinning] = useState(false);
 
@@ -456,9 +378,7 @@ function useCommonsViewDerived(data: ReturnType<typeof useCommonsData>, mode: "d
   const handleManualRefresh = async () => {
     setManualSpinning(true);
     try {
-      await data.loadOverview(true, true);
-      if (data.selectedTable && mode === "data") await data.loadRows(data.selectedTable, true);
-      flashLabel(L("已同步最新", "Up to date"));
+      await data.refresh(L("已同步最新", "Up to date"));
     } finally {
       window.setTimeout(() => setManualSpinning(false), 320);
     }
@@ -469,52 +389,80 @@ function useCommonsViewDerived(data: ReturnType<typeof useCommonsData>, mode: "d
 
 function CommonsDataView({
   refreshRevision,
-  justUpdated,
   onTableCountChange,
-  scopeTabs,
-}: Omit<DataViewProps, "onOpenStorage"> & { scopeTabs: ReactNode }) {
+  actionsSlot,
+  storageButton,
+}: Pick<DataViewProps, "refreshRevision" | "onTableCountChange"> & {
+  actionsSlot: HTMLElement | null;
+  storageButton: ReactNode;
+}) {
   const { L } = useI18n();
   const [mode, setMode] = useState<"data" | "schema">("data");
   const prefs = useCommonsUiPrefs();
   const data = useCommonsData({ mode, refreshRevision, onTableCountChange, onFlashLabel: prefs.flashLabel });
-  const view = useCommonsViewDerived(data, mode, prefs.flashLabel);
+  const view = useCommonsViewDerived(data);
 
-  const livePillText = prefs.localUpdatedLabel ?? (justUpdated ? L("刚更新", "Updated") : L("自动同步中", "Live sync"));
-  const livePillActive = Boolean(prefs.localUpdatedLabel || justUpdated);
+  const loading = data.overviewLoading && !data.overview;
+  const { stale, blank } = describeReadFailure({
+    mode, selectedTable: data.selectedTable,
+    hasOverview: Boolean(data.overview), overviewErr: data.overviewErr,
+    hasRows: Boolean(data.rowsPage), rowsErr: data.rowsErr,
+  });
+  // Once a failure has shown, an earlier success must not light up again when the error clears midway.
+  const { flashLabel } = prefs;
+  useEffect(() => { if (stale || blank) flashLabel(null); }, [stale, blank, flashLabel]);
+  const livePill = stale
+    ? {
+        tone: " is-stale",
+        dot: " is-warn",
+        text: <>{L("刷新失败", "Refresh failed")}<span className="data-live-kept">{L("（保留旧值）", " (cached)")}</span></>,
+        title: L(`刷新失败（保留旧值）：${stale}`, `Refresh failed (cached): ${stale}`),
+      }
+    : {
+        tone: prefs.localUpdatedLabel ? " is-updated" : "",
+        dot: loading ? " is-idle" : "",
+        text: loading ? L("正在读取…", "Loading…") : prefs.localUpdatedLabel ?? L("自动同步中", "Live sync"),
+        title: L("共享 SQLite · 只读，监听 workspace.db 变更自动刷新", "Shared SQLite, read-only. Watches workspace.db for live updates"),
+      };
+  const headerActions = actionsSlot && createPortal(
+    <>
+      {!blank && (
+        <span className={`data-live-pill${livePill.tone}`} title={livePill.title}>
+          <span className={`data-live-dot${livePill.dot}`} /><span>{livePill.text}</span>
+        </span>
+      )}
+      <button type="button" className="icon-btn data-refresh-btn" title={L("立即刷新", "Refresh now")} aria-label={L("立即刷新", "Refresh now")} onClick={() => void view.handleManualRefresh()}>
+        <RefreshSpinner active={view.manualSpinning} size={14} />
+      </button>
+      {storageButton}
+    </>,
+    actionsSlot,
+  );
 
-  if (
-    (data.overviewLoading && !data.overview) ||
-    (data.overviewErr && !data.overview) ||
-    !data.overview ||
-    !data.overview.exists ||
-    data.overview.tables.length === 0
-  ) {
+  if (!data.overview?.exists || data.overview.tables.length === 0) {
     return (
-      <CommonsEmptyOrErrorView
-        scopeTabs={scopeTabs}
-        overview={data.overview}
-        overviewLoading={data.overviewLoading}
-        overviewErr={data.overviewErr}
-        livePillText={livePillText}
-        livePillActive={livePillActive}
-        manualSpinning={view.manualSpinning}
-        copiedKey={prefs.copiedKey}
-        onRetry={() => void data.loadOverview(false)}
-        onManualRefresh={() => void view.handleManualRefresh()}
-        onCopy={prefs.handleCopy}
-      />
+      <>
+        {headerActions}
+        <CommonsEmptyOrErrorView
+          overview={data.overview}
+          overviewLoading={data.overviewLoading}
+          overviewErr={data.overviewErr}
+          copiedKey={prefs.copiedKey}
+          onCopy={prefs.handleCopy}
+        />
+      </>
     );
   }
 
   return (
-    <div className="data-island">
+    <>
+      {headerActions}
       <div className="data-layout">
         {prefs.railOpen && (
           <DataTablesRail overview={data.overview} selectedTable={data.selectedTable} onSelectTable={data.selectTable} />
         )}
         <section className="data-main" aria-label={L("数据内容", "Table content")}>
           <DataToolbar
-            scopeTabs={scopeTabs}
             overview={data.overview}
             selectedTable={data.selectedTable}
             activeTableSummary={view.activeTableSummary}
@@ -525,9 +473,6 @@ function CommonsDataView({
             orderedColumns={view.cols.orderedColumns}
             displayedColumns={view.cols.displayedColumns}
             visibleColSet={view.cols.visibleColSet}
-            livePillText={livePillText}
-            livePillActive={livePillActive}
-            manualSpinning={view.manualSpinning}
             onToggleRail={() => prefs.setRailOpen((v) => !v)}
             onSelectTable={data.selectTable}
             onChangeMode={setMode}
@@ -540,7 +485,6 @@ function CommonsDataView({
             onToggleColumn={view.cols.handleToggleColumn}
             onResetDefaultCols={view.cols.handleResetDefaultCols}
             onSelectAllCols={view.cols.handleSelectAllCols}
-            onManualRefresh={() => void view.handleManualRefresh()}
           />
           <CommonsDataContentArea
             mode={mode}
@@ -555,6 +499,6 @@ function CommonsDataView({
           />
         </section>
       </div>
-    </div>
+    </>
   );
 }

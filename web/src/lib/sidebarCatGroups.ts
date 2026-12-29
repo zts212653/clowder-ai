@@ -1,7 +1,6 @@
-import { isAgentReady, type Agent, type CatGroupView, type FriendView, type Topic } from "./api.ts";
+import { isAgentReady, isFriendTopic, type Agent, type CatGroupView, type FriendView, type Topic } from "./api.ts";
 import {
   effectiveReplyPolicy,
-  extractFriendDeviceIdFromFriendThreadTopic,
   extractFriendDeviceIdFromTopic,
 } from "./friendPrivacy.ts";
 import { tr } from "./i18n.ts";
@@ -214,21 +213,15 @@ export function resolveCatGroupDisplayName(
   return `${friendPrefix}${peer.label}`;
 }
 
-export const SOCIAL_INITIAL_LIMIT = 3;
-export const SOCIAL_EXPAND_STEP = 10;
-export const SOCIAL_TAIL_GRACE = 1;
-
-export type SidebarCollapsibleSection = "groups" | "pinned";
+export type SidebarCollapsibleSection = "pinned";
 
 export interface SidebarSectionCollapsedState {
-  groups: boolean;
   pinned: boolean;
 }
 
 const SECTION_COLLAPSE_STORAGE_KEY = "clowder.sidebarSectionCollapsed.v1";
 
 const DEFAULT_SECTION_COLLAPSED: SidebarSectionCollapsedState = {
-  groups: false,
   pinned: false,
 };
 
@@ -238,7 +231,6 @@ export function readSidebarSectionCollapsed(): SidebarSectionCollapsedState {
     if (!raw) return DEFAULT_SECTION_COLLAPSED;
     const parsed = JSON.parse(raw) as Partial<SidebarSectionCollapsedState>;
     return {
-      groups: Boolean(parsed.groups),
       pinned: Boolean(parsed.pinned),
     };
   } catch {
@@ -256,16 +248,17 @@ export function writeSidebarSectionCollapsed(state: SidebarSectionCollapsedState
 
 export interface SidebarSocialItem {
   key: string;
-  kind: "group" | "friend" | "mail";
+  kind: "group" | "friend";
   isDirect?: boolean;
   topicId: string;
   topic?: Topic;
   group?: CatGroupView;
   friend?: FriendView;
-  friendDeviceId?: string;
+  friendDeviceId: string;
   peerAvatar?: string;
   name: string;
   pinned: boolean;
+  muted: boolean;
   unread: number;
   pendingApprovals: number;
   isError: boolean;
@@ -286,66 +279,73 @@ export interface SidebarSectionSummary {
   hasActive: boolean;
 }
 
-export interface SocialVisibleWindow {
-  visibleItems: SidebarSocialItem[];
-  hiddenCount: number;
-  nextStepCount: number;
-  canCollapse: boolean;
+export interface SidebarSocialBuckets {
+  socialItems: SidebarSocialItem[];
 }
 
-export function isPrioritySocialItem(item: SidebarSocialItem): boolean {
-  return (
-    item.pinned ||
-    item.unread > 0 ||
-    item.hasAttention ||
-    item.isWorking ||
-    item.isSelected
-  );
+function sortSidebarSocialItems(items: SidebarSocialItem[]): SidebarSocialItem[] {
+  items.sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    const timeCmp = compareActivityTimestampsDesc(a.activityAt, b.activityAt);
+    if (timeCmp !== 0) return timeCmp;
+    const nameCmp = a.name.localeCompare(b.name);
+    if (nameCmp !== 0) return nameCmp;
+    return a.key.localeCompare(b.key);
+  });
+  return items;
 }
 
 /**
- * Merges cat groups, non-duplicate legacy 1:1 friend topics, and unassigned incoming
- * cat-friend mail topics into a single unified list sorted by pinned first, then most
- * recent activity descending.
+ * Builds the sorted list of Friends & Groups conversations (cat groups + deduplicated 1:1 friend chats).
  */
-export function buildSidebarSocialItems(args: {
+export function buildSidebarSocialBuckets(args: {
   groups: readonly CatGroupView[];
-  friendTopics: readonly Topic[];
-  friendMailTopics?: readonly Topic[];
+  topics: readonly Topic[];
   myDeviceId?: string;
   friendPrefix?: string;
   friendsByDeviceId?: ReadonlyMap<string, FriendView>;
-  topicsById: ReadonlyMap<string, Topic>;
   topicPendingCounts?: ReadonlyMap<string, number>;
   activeTopicId: string | null;
+  activeViewedTopicId?: string | null;
   isTopicSelectionAllowed: boolean;
-}): SidebarSocialItem[] {
+  manuallyUnreadTopicId?: string | null;
+}): SidebarSocialBuckets {
   const {
     groups,
-    friendTopics,
-    friendMailTopics = [],
+    topics,
     myDeviceId,
     friendPrefix = "",
     friendsByDeviceId,
-    topicsById,
     topicPendingCounts,
     activeTopicId,
+    activeViewedTopicId = null,
     isTopicSelectionAllowed,
+    manuallyUnreadTopicId = null,
   } = args;
+
+  const topicsById = new Map<string, Topic>();
+  for (const tp of topics) {
+    if (!tp.archived && !topicsById.has(tp.id)) topicsById.set(tp.id, tp);
+  }
 
   const groupTopicIds = new Set<string>();
   const directGroupPeerIds = new Set<string>();
-  const items: SidebarSocialItem[] = [];
+  const socialItems: SidebarSocialItem[] = [];
 
   const buildTopicState = (
     tp: Topic | undefined,
     topicId: string,
     extraWorking = false,
   ) => {
-    const unread = tp?.unreadCount ?? 0;
+    const isManualUnread = Boolean(manuallyUnreadTopicId && topicId && topicId === manuallyUnreadTopicId);
+    const isActivelyViewed = Boolean(
+      !isManualUnread && activeViewedTopicId && topicId && topicId === activeViewedTopicId,
+    );
+    const rawUnread = tp?.unreadCount ?? 0;
+    const unread = isManualUnread ? Math.max(1, rawUnread) : isActivelyViewed ? 0 : rawUnread;
     const pendingApprovals = topicId ? (topicPendingCounts?.get(topicId) ?? 0) : 0;
     const isError = tp?.status === "error";
-    const isNeedsReply = tp?.status === "needs_reply";
+    const isNeedsReply = !isActivelyViewed && tp?.status === "needs_reply";
     return {
       unread,
       pendingApprovals,
@@ -369,7 +369,7 @@ export function buildSidebarSocialItems(args: {
     if (isDirect && directPeer?.deviceId) {
       directGroupPeerIds.add(directPeer.deviceId);
     }
-    items.push({
+    socialItems.push({
       key: `group:${g.id}`,
       kind: "group",
       isDirect,
@@ -380,177 +380,50 @@ export function buildSidebarSocialItems(args: {
       friendDeviceId: directPeer?.deviceId || "",
       peerAvatar: directPeer?.friend?.avatar || directPeer?.member?.avatar || "",
       name: resolveCatGroupDisplayName(g, myDeviceId, friendsByDeviceId, friendPrefix),
+      muted: Boolean(tp ? tp.muted : (isDirect && directPeer?.friend?.muted)),
       ...state,
       activityAt,
     });
   }
 
-  for (const tp of friendTopics) {
+  for (const tp of topicsById.values()) {
     if (groupTopicIds.has(tp.id)) continue;
-    const state = buildTopicState(tp, tp.id);
-    const friendDeviceId = extractFriendDeviceIdFromTopic(tp);
-    // Avoid duplicating a peer in the sidebar when a 2-person direct room already exists,
-    // unless this legacy P2P topic is actively selected or has unread/attention signals.
-    if (
-      friendDeviceId &&
-      directGroupPeerIds.has(friendDeviceId) &&
-      !state.isSelected &&
-      state.unread === 0 &&
-      !state.hasAttention &&
-      !state.isWorking
-    ) {
-      continue;
+    if (isFriendTopic(tp)) {
+      const state = buildTopicState(tp, tp.id);
+      const friendDeviceId = extractFriendDeviceIdFromTopic(tp);
+      // Avoid duplicating a peer when a 2-person direct room already exists,
+      // unless this legacy P2P topic is actively selected or has unread/attention signals.
+      if (
+        friendDeviceId &&
+        directGroupPeerIds.has(friendDeviceId) &&
+        !state.isSelected &&
+        state.unread === 0 &&
+        !state.hasAttention &&
+        !state.isWorking
+      ) {
+        continue;
+      }
+      const friend = friendDeviceId ? friendsByDeviceId?.get(friendDeviceId) : undefined;
+      const baseName = friend?.name?.trim() || stripFriendTitlePrefix(tp.title);
+      socialItems.push({
+        key: `friend:${tp.id}`,
+        kind: "friend",
+        isDirect: true,
+        topicId: tp.id,
+        topic: tp,
+        friend,
+        friendDeviceId,
+        peerAvatar: friend?.avatar || "",
+        name: friendPrefix ? `${friendPrefix}${baseName}` : baseName,
+        muted: Boolean(tp.muted || friend?.muted),
+        ...state,
+        activityAt: getTopicActivityTimestamp(tp),
+      });
     }
-    const friend = friendDeviceId ? friendsByDeviceId?.get(friendDeviceId) : undefined;
-    const baseName = friend?.name?.trim() || stripFriendTitlePrefix(tp.title);
-
-    items.push({
-      key: `friend:${tp.id}`,
-      kind: "friend",
-      isDirect: true,
-      topicId: tp.id,
-      topic: tp,
-      friend,
-      friendDeviceId,
-      peerAvatar: friend?.avatar || "",
-      name: friendPrefix ? `${friendPrefix}${baseName}` : baseName,
-      ...state,
-      activityAt: getTopicActivityTimestamp(tp),
-    });
-  }
-
-  for (const tp of friendMailTopics) {
-    if (tp.archived || groupTopicIds.has(tp.id) || (tp.projects?.length ?? 0) > 0) continue;
-    const friendDeviceId = extractFriendDeviceIdFromFriendThreadTopic(tp);
-    const friend = friendDeviceId ? friendsByDeviceId?.get(friendDeviceId) : undefined;
-
-    items.push({
-      key: `mail:${tp.id}`,
-      kind: "mail",
-      isDirect: false,
-      topicId: tp.id,
-      topic: tp,
-      friend,
-      friendDeviceId,
-      peerAvatar: friend?.avatar || "",
-      name: tp.title,
-      ...buildTopicState(tp, tp.id),
-      activityAt: getTopicActivityTimestamp(tp),
-    });
-  }
-
-  items.sort((a, b) => {
-    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-    const timeCmp = compareActivityTimestampsDesc(a.activityAt, b.activityAt);
-    if (timeCmp !== 0) return timeCmp;
-    const nameCmp = a.name.localeCompare(b.name);
-    if (nameCmp !== 0) return nameCmp;
-    return a.key.localeCompare(b.key);
-  });
-
-  return items;
-}
-
-/**
- * Slices the unified Friends & Groups list to a bounded visible window when folded:
- * - Always keeps pinned, unread, attention, working, and selected items visible.
- * - Also includes the top `initialLimit` items in sorted order.
- * - Absorbs tiny remainders (<= `tailGrace`) so a single extra item never hides behind a button.
- */
-export function computeSocialVisibleWindow(
-  items: readonly SidebarSocialItem[],
-  opts?: {
-    expanded?: boolean;
-    visibleLimit?: number;
-    initialLimit?: number;
-    expandStep?: number;
-    tailGrace?: number;
-  },
-): SocialVisibleWindow {
-  const initialLimit = Math.max(1, opts?.initialLimit ?? SOCIAL_INITIAL_LIMIT);
-  const expandStep = Math.max(1, opts?.expandStep ?? SOCIAL_EXPAND_STEP);
-  const tailGrace = Math.max(0, opts?.tailGrace ?? SOCIAL_TAIL_GRACE);
-
-  const foldedVisible = items.filter(
-    (item, idx) => idx < initialLimit || isPrioritySocialItem(item),
-  );
-  const foldedHiddenCount = items.length - foldedVisible.length;
-  const canFold = foldedHiddenCount > tailGrace;
-
-  if (!canFold) {
-    return {
-      visibleItems: [...items],
-      hiddenCount: 0,
-      nextStepCount: 0,
-      canCollapse: false,
-    };
-  }
-
-  if (opts?.expanded) {
-    return {
-      visibleItems: [...items],
-      hiddenCount: 0,
-      nextStepCount: 0,
-      canCollapse: true,
-    };
-  }
-
-  const effectiveLimit = Math.max(initialLimit, opts?.visibleLimit ?? initialLimit);
-  const visibleItems = items.filter(
-    (item, idx) => idx < effectiveLimit || isPrioritySocialItem(item),
-  );
-  const hiddenCount = items.length - visibleItems.length;
-  if (hiddenCount <= tailGrace) {
-    return {
-      visibleItems: [...items],
-      hiddenCount: 0,
-      nextStepCount: 0,
-      canCollapse: effectiveLimit > initialLimit,
-    };
-  }
-
-  const nextLimit = effectiveLimit + expandStep;
-  const nextVisible = items.filter(
-    (item, idx) => idx < nextLimit || isPrioritySocialItem(item),
-  );
-  const nextRemaining = items.length - nextVisible.length;
-  const nextTotalVisible = nextRemaining <= tailGrace ? items.length : nextVisible.length;
-
-  return {
-    visibleItems,
-    hiddenCount,
-    nextStepCount: Math.max(0, nextTotalVisible - visibleItems.length),
-    canCollapse: effectiveLimit > initialLimit,
-  };
-}
-
-export function summarizeSocialSection(
-  items: readonly SidebarSocialItem[],
-): SidebarSectionSummary {
-  let totalUnread = 0;
-  let pendingApprovals = 0;
-  let hasError = false;
-  let hasNeedsReply = false;
-  let hasWorking = false;
-  let hasActive = false;
-
-  for (const item of items) {
-    totalUnread += item.unread;
-    pendingApprovals += item.pendingApprovals;
-    if (item.isError) hasError = true;
-    if (item.isNeedsReply) hasNeedsReply = true;
-    if (item.isWorking) hasWorking = true;
-    if (item.isSelected) hasActive = true;
   }
 
   return {
-    totalUnread,
-    pendingApprovals,
-    hasError,
-    hasNeedsReply,
-    hasAttention: hasError || hasNeedsReply || pendingApprovals > 0,
-    hasWorking,
-    hasActive,
+    socialItems: sortSidebarSocialItems(socialItems),
   };
 }
 
@@ -571,10 +444,10 @@ export function summarizePinnedSection(args: {
   for (const tp of pinnedItems) {
     const isSelected = Boolean(isTopicSelectionAllowed && activeTopicId === tp.id);
     if (isSelected) hasActive = true;
-    if (!isSelected) totalUnread += tp.unreadCount ?? 0;
+    if (!isSelected && !tp.muted) totalUnread += tp.unreadCount ?? 0;
     pendingApprovals += topicPendingCounts?.get(tp.id) ?? 0;
-    if (tp.status === "error") hasError = true;
-    if (tp.status === "needs_reply") hasNeedsReply = true;
+    if (!tp.muted && tp.status === "error") hasError = true;
+    if (!tp.muted && tp.status === "needs_reply") hasNeedsReply = true;
     if (tp.status === "working") hasWorking = true;
   }
 

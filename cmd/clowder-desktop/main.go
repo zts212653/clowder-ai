@@ -66,6 +66,7 @@ type desktopShell struct {
 	keepBackendOnQuit atomic.Bool
 	uiReady           atomic.Bool
 	navCompleted      atomic.Bool
+	reloadSeq         atomic.Uint64
 	dataPath          string
 	startHidden       bool
 
@@ -124,7 +125,7 @@ func main() {
 		}
 	}
 
-	backend, err := resolveOrStartBackend(addr, dataPath, version)
+	backend, err := resolveOrStartBackendWithGrace(addr, dataPath, version, startupExistingServerGrace)
 	if err != nil {
 		applog.Error("desktop", "startup.failed", "err", err)
 		log.Fatalf("clowder desktop startup failed: %v", err)
@@ -260,7 +261,13 @@ func (s *desktopShell) cleanup() {
 	}
 }
 
-func resolveOrStartBackend(addr, dataPath, _ string) (*backendTarget, error) {
+const startupExistingServerGrace = 8 * time.Second
+
+func resolveOrStartBackend(addr, dataPath, ver string) (*backendTarget, error) {
+	return resolveOrStartBackendWithGrace(addr, dataPath, ver, 0)
+}
+
+func resolveOrStartBackendWithGrace(addr, dataPath, _ string, existingGrace time.Duration) (*backendTarget, error) {
 	// 0. If a predecessor (including legacy v2.1.0 embedded desktop) is actively
 	//    offering a hot handover socket, spawn the companion CLI immediately so it
 	//    takes over the listening FD instead of re-attaching to the exiting predecessor.
@@ -273,54 +280,113 @@ func resolveOrStartBackend(addr, dataPath, _ string) (*backendTarget, error) {
 	//    server stays alive and is re-attached here with Attached=false so active
 	//    agents keep running and explicit quit still cleans it up.
 	if st, err := handoff.ReadState(dataPath); err == nil && st != nil {
-		if strings.TrimSpace(st.Addr) != "" {
-			if _, ok := handoff.QueryHealth(st.Addr); ok {
-				managed := st.ManagedByDesktop
-				pid := st.PID
-				rtCtx, rtCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-				if rt, rtErr := handoff.QueryRuntime(rtCtx, st.Addr); rtErr == nil {
-					managed = rt.ManagedByDesktop && runtimeMatchesDataDir(rt, dataPath)
-					if rt.PID > 0 {
-						pid = rt.PID
-					}
-				}
-				rtCancel()
-				return &backendTarget{
-					URL:      handoff.NormalizeLoopbackURL(st.Addr),
-					Attached: !managed,
-					PID:      pid,
-				}, nil
-			}
+		ops := defaultRecordedServerOps()
+		ops.graceTimeout = existingGrace
+		target, err := attachOrWaitRecordedServerWithOps(dataPath, st, ops)
+		if err != nil {
+			return nil, err
 		}
-		// Never launch a second engine against the same database while the recorded
-		// server process is still alive (e.g. transiently stalled under heavy load).
-		if st.PID > 0 && handoff.IsProcessAlive(st.PID) {
-			return nil, fmt.Errorf("existing clowder server (pid=%d) is still running for %s but did not answer /api/v1/health", st.PID, dataPath)
+		if target != nil {
+			return target, nil
+		}
+		if handoff.HasHandoverOffer(dataPath) {
+			return spawnCompanionBackend(addr, dataPath)
 		}
 	}
 	// 2. Non-Windows may reuse an independent server listening on the requested address.
 	//    Windows only trusts the server.json identity record above.
-	//    Never claim desktop-managed ownership over a server whose DataDir belongs to
-	//    a different data directory.
 	if runtime.GOOS != "windows" {
-		if _, ok := handoff.QueryHealth(addr); ok {
-			managed := false
-			pid := 0
-			rtCtx, rtCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-			if rt, rtErr := handoff.QueryRuntime(rtCtx, addr); rtErr == nil {
-				managed = rt.ManagedByDesktop && runtimeMatchesDataDir(rt, dataPath)
-				pid = rt.PID
-			}
-			rtCancel()
-			return &backendTarget{
-				URL:      handoff.NormalizeLoopbackURL(addr),
-				Attached: !managed,
-				PID:      pid,
-			}, nil
+		if target := attachHealthyServer(dataPath, addr, false, 0, handoff.QueryHealth); target != nil {
+			return target, nil
 		}
 	}
 
 	return spawnCompanionBackend(addr, dataPath)
+}
+
+type recordedServerOps struct {
+	queryHealth    func(string) (handoff.HealthSnapshot, bool)
+	isProcessAlive func(int) bool
+	graceTimeout   time.Duration
+	pollInterval   time.Duration
+}
+
+func defaultRecordedServerOps() recordedServerOps {
+	return recordedServerOps{
+		queryHealth:    handoff.QueryHealth,
+		isProcessAlive: handoff.IsProcessAlive,
+		pollInterval:   200 * time.Millisecond,
+	}
+}
+
+func attachHealthyServer(dataPath, addr string, defaultManaged bool, defaultPID int, queryHealth func(string) (handoff.HealthSnapshot, bool)) *backendTarget {
+	if strings.TrimSpace(addr) == "" {
+		return nil
+	}
+	if _, ok := queryHealth(addr); !ok {
+		return nil
+	}
+	managed, pid := defaultManaged, defaultPID
+	rtCtx, rtCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	if rt, rtErr := handoff.QueryRuntime(rtCtx, addr); rtErr == nil {
+		managed = rt.ManagedByDesktop && runtimeMatchesDataDir(rt, dataPath)
+		if rt.PID > 0 {
+			pid = rt.PID
+		}
+	}
+	rtCancel()
+	return &backendTarget{
+		URL:      handoff.NormalizeLoopbackURL(addr),
+		Attached: !managed,
+		PID:      pid,
+	}
+}
+
+// attachOrWaitRecordedServerWithOps attaches to a healthy server recorded in server.json,
+// or waits briefly when the recorded PID is still alive without answering /health
+// (for example, an outgoing companion server finishing graceful shutdown after a
+// Windows update watchdog exit). It never spawns a duplicate engine while the
+// recorded PID remains alive.
+func attachOrWaitRecordedServerWithOps(dataPath string, initial *handoff.State, ops recordedServerOps) (*backendTarget, error) {
+	if initial != nil {
+		if target := attachHealthyServer(dataPath, initial.Addr, initial.ManagedByDesktop, initial.PID, ops.queryHealth); target != nil {
+			return target, nil
+		}
+	}
+	trackedPID := initial.PID
+	if trackedPID <= 0 || !ops.isProcessAlive(trackedPID) {
+		return nil, nil
+	}
+
+	poll := ops.pollInterval
+	if poll <= 0 {
+		poll = 50 * time.Millisecond
+	}
+	deadline := time.Now().Add(ops.graceTimeout)
+	for time.Now().Before(deadline) {
+		sleepFor := poll
+		if rem := time.Until(deadline); rem < sleepFor {
+			sleepFor = rem
+		}
+		if sleepFor > 0 {
+			time.Sleep(sleepFor)
+		}
+		if handoff.HasHandoverOffer(dataPath) {
+			return nil, nil
+		}
+		if cur, err := handoff.ReadState(dataPath); err == nil && cur != nil {
+			if target := attachHealthyServer(dataPath, cur.Addr, cur.ManagedByDesktop, cur.PID, ops.queryHealth); target != nil {
+				return target, nil
+			}
+			if cur.PID > 0 {
+				trackedPID = cur.PID
+			}
+		}
+		if trackedPID <= 0 || !ops.isProcessAlive(trackedPID) {
+			return nil, nil
+		}
+	}
+	return nil, fmt.Errorf("existing clowder server (pid=%d) is still running for %s but did not answer /api/v1/health", trackedPID, dataPath)
 }
 
 func spawnCompanionBackend(addr, dataPath string) (*backendTarget, error) {

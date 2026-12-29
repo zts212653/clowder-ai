@@ -42,6 +42,9 @@ func clearReadOnlyTree(root string) {
 			return nil
 		}
 		if IsLink(p) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
 			return nil
 		}
 		if fi, statErr := os.Lstat(p); statErr == nil && fi.Mode().Perm()&0o200 == 0 {

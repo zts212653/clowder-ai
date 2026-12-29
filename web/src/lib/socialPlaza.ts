@@ -16,6 +16,41 @@ import { fetchCached, setCached, VIEW_CACHE_KEYS } from "./viewCache.ts";
 
 export type SocialPlazaMode = "plaza" | "friends_only" | "loading";
 
+export type SocialHubTab = "chats" | "friends" | "plaza" | "me";
+
+export function resolveSocialHubTab(tab: SocialHubTab, plazaAvailable: boolean): SocialHubTab {
+  if (!plazaAvailable && tab === "plaza") return "chats";
+  return tab;
+}
+
+/**
+ * Single source of truth for whether a topic's chat canvas is genuinely mounted and visible.
+ * Fail-closed during lazy-chunk suspension (e.g. cold opening FriendsView before chatSlot mounts)
+ * so unread counts, @-mention alerts, and desktop notifications are never cleared before the user sees the messages.
+ */
+export function resolveViewedChatTopicId(opts: {
+  activeTopicId: string | null;
+  mountedChatTopicId: string | null;
+  secondaryView: string | null;
+  friendsSubTab: SocialHubTab;
+  creatingNewTopic: boolean;
+  isActiveSocialChat: boolean;
+}): string | null {
+  const {
+    activeTopicId,
+    mountedChatTopicId,
+    secondaryView,
+    friendsSubTab,
+    creatingNewTopic,
+    isActiveSocialChat,
+  } = opts;
+  if (!activeTopicId || mountedChatTopicId !== activeTopicId) return null;
+  const viewingWorkspaceChat = secondaryView === null && !creatingNewTopic && !isActiveSocialChat;
+  const viewingSocialChat =
+    secondaryView === "friends" && friendsSubTab === "chats" && isActiveSocialChat;
+  return viewingWorkspaceChat || viewingSocialChat ? activeTopicId : null;
+}
+
 export interface SocialPlazaCacheEntry {
   posts: CommunityPost[];
   members: CommunityProfile[];

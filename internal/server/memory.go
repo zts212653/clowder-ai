@@ -20,7 +20,7 @@ import (
 
 const memoryCompleterTimeout = memory.DefaultExtractTimeout
 
-var memoryStripEnv = []string{"CLOWDER_TOPIC_ID", "CLOWDER_MESSAGE_ID", "CLOWDER_AGENT_ID", "CLOWDER_FRIEND_THREAD_ID", "CLOWDER_FRIEND_DEVICE_ID", "CLOWDER_VISUAL_DIR", "CLOWDER_API_URL", "CLOWDER_DATA_PATH", "CLOWDER_BIN"}
+var memoryStripEnv = []string{"CLOWDER_TOPIC_ID", "CLOWDER_MESSAGE_ID", "CLOWDER_AGENT_ID", "CLOWDER_FRIEND_THREAD_ID", "CLOWDER_FRIEND_DEVICE_ID", "CLOWDER_VISUAL_DIR", "CLOWDER_SCRATCH_DIR", "CLOWDER_API_URL", "CLOWDER_DATA_PATH", "CLOWDER_BIN"}
 
 // SetMemoryDir overrides the directory used for the independent memory.db.
 func (s *Server) SetMemoryDir(dir string) {

@@ -5,7 +5,10 @@ import { buildGroupComposerAgents, buildGroupTimelineMentionAgents } from "../..
 import { I18nContext } from "../../lib/i18n";
 import { resolveTopicAttentionTargets } from "../../lib/inbox";
 import { groupTimelineItems } from "../../lib/messagePresentation";
-import { buildMobileSocialConversations, computeMobileFriendsBadge } from "../../lib/mobileFriends";
+import {
+  buildMobileFriendSections,
+  computeMobileFriendsBadge,
+} from "../../lib/mobileFriends";
 import {
   buildVirtualDirectFriendGroup,
   isDirectFriendGroup,
@@ -13,6 +16,7 @@ import {
   resolveDirectFriendPeer,
 } from "../../lib/sidebarCatGroups";
 import { relayClient } from "../../lib/relayClient";
+import { shouldOpenDevicesSheetOnBoot } from "../../lib/relayClientHelpers";
 import { resolveAgentRuntimeDisplay } from "../../lib/topicEffort";
 import { collectTopicImages, resolveLightboxGallery, type LightboxOpenRequest } from "../../lib/topicImages";
 import { UIStyleContext } from "../../lib/uiStyle";
@@ -229,19 +233,32 @@ function useMobileRelayDerived(
     }
     return counts;
   }, [host.pendingByHost, host.activeHostId]);
-  const friendsBadge = useMemo(() => {
-    const convs = buildMobileSocialConversations({
-      groups: host.groupsSnapshot?.groups ?? [],
-      topics: host.topics,
-      friends: host.friendsSnapshot?.friends ?? [],
-      myDeviceId: host.groupsSnapshot?.myDeviceId ?? host.friendsSnapshot?.deviceId ?? "",
-      topicPendingCounts,
-    });
-    return computeMobileFriendsBadge(convs, host.friendsSnapshot?.incomingRequests.length ?? 0);
-  }, [host.groupsSnapshot, host.topics, host.friendsSnapshot, topicPendingCounts]);
+  const friendsByDeviceId = useMemo(
+    () => new Map((host.friendsSnapshot?.friends ?? []).map((f) => [f.deviceId, f])),
+    [host.friendsSnapshot?.friends],
+  );
+  const friendSections = useMemo(
+    () =>
+      buildMobileFriendSections({
+        groups: host.groupsSnapshot?.groups ?? [],
+        topics: host.topics,
+        friends: host.friendsSnapshot?.friends ?? [],
+        myDeviceId: host.groupsSnapshot?.myDeviceId ?? host.friendsSnapshot?.deviceId ?? "",
+        topicPendingCounts,
+      }),
+    [host.groupsSnapshot, host.topics, host.friendsSnapshot, topicPendingCounts],
+  );
+  const friendsBadge = useMemo(
+    () =>
+      computeMobileFriendsBadge(
+        friendSections.conversations,
+        host.friendsSnapshot?.incomingRequests.length ?? 0,
+      ),
+    [friendSections, host.friendsSnapshot?.incomingRequests.length],
+  );
   return {
     resolvedLightbox, leadAgent, agentRuntimeMetaById, timelineItems, status,
-    topicPendingCounts, friendsBadge,
+    topicPendingCounts, friendsByDeviceId, friendSections, friendsBadge,
   };
 }
 
@@ -337,7 +354,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
             if (!host.topics.some((t) => t.id === tid)) void host.loadActiveHostData();
             p.onOpenTopic(tid);
           }}
-          onSelectFriendTopic={p.onOpenFriendTopic} onResolveApproval={session.handleResolveApproval}
+          onResolveApproval={session.handleResolveApproval}
           onOpenFile={p.onOpenFilePreview} onFillComposer={p.onFillComposer}
           onOpenLightbox={p.onOpenLightbox}
           onJumpToMessage={
@@ -359,6 +376,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
         topicPendingCounts={p.topicPendingCounts}
         activeHost={host.activeHost} activeTopic={session.activeTopic}
         topics={host.topics} projects={host.projects} agentById={host.agentById}
+        friendsByDeviceId={derived.friendsByDeviceId}
         hostConnecting={derived.status.hostConnecting} hostDataLoading={host.hostDataLoading}
         hostConfirmedOffline={derived.status.hostConfirmedOffline}
         hostLoadError={host.hostLoadError} L={L}
@@ -397,6 +415,7 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
           topics={host.topics}
           friendsSnapshot={host.friendsSnapshot}
           groupsSnapshot={host.groupsSnapshot}
+          friendSections={derived.friendSections}
           topicPendingCounts={p.topicPendingCounts}
           onFriendsSnapshotChange={host.setFriendsSnapshot}
           onGroupsSnapshotChange={host.setGroupsSnapshot}
@@ -505,7 +524,9 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   const [inTopicView, setInTopicView] = useState(false);
   const [workbenchSection, setWorkbenchSection] = useState<MobileWorkbenchSection>("home");
   const [sheet, setSheet] = useState<MobileSheet>(() =>
-    relayClient.getSnapshot().hosts.length === 0 ? "devices" : "none",
+    shouldOpenDevicesSheetOnBoot(relayClient.getSnapshot().hosts.length, initialPairError)
+      ? "devices"
+      : "none",
   );
   const [composerFocused, setComposerFocused] = useState(false);
   const [externalFillRequest, setExternalFillRequest] = useState<{

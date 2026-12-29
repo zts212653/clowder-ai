@@ -74,6 +74,7 @@ func TestBuildSystemPromptOSCLISyntax(t *testing.T) {
 		`& "$env:CLOWDER_BIN" peer send`,
 		`& "$env:CLOWDER_BIN" work publish`,
 		`$env:CLOWDER_VISUAL_DIR`,
+		`$env:CLOWDER_SCRATCH_DIR`,
 		`"clowder:$($env:CLOWDER_TOPIC_ID)"`,
 	} {
 		if !strings.Contains(winPrompt, want) {
@@ -87,6 +88,7 @@ func TestBuildSystemPromptOSCLISyntax(t *testing.T) {
 		`"$CLOWDER_BIN" handoff`,
 		`"$CLOWDER_BIN" db`,
 		`$CLOWDER_VISUAL_DIR`,
+		`$CLOWDER_SCRATCH_DIR`,
 		`"clowder:$CLOWDER_TOPIC_ID"`,
 	} {
 		if !strings.Contains(unixPrompt, want) {
@@ -440,16 +442,37 @@ func TestBuildSystemPromptInjectsAgentProfilesOnlyWhenPresent(t *testing.T) {
 		"  - 擅长：快速产出可交互原型并端到端实现",
 		"  - 注意：注意发版不更本机",
 		"- `codex` **砚砚** · `codex × gpt-6.3-astra`｜严谨审校与实验纠偏",
-		"  - 擅长：擅长找边界条件漏洞和复核实验数据",
-		"  - 注意：不要让它负责极简重构第一刀",
 		"- `devin` **丁丁** · `devin`",
 	} {
 		if !strings.Contains(withProfEnv, want) {
 			t.Errorf("environment with profiles missing %q:\n%s", want, withProfEnv)
 		}
 	}
-	if strings.Contains(withProfEnv, "私密梗不应泄漏给队友") || strings.Contains(withProfEnv, "嘴硬心软的毒舌审校猫") {
-		t.Errorf("expected peer personality/moments not leaked into teammate roster:\n%s", withProfEnv)
+	for _, omit := range []string{
+		"擅长找边界条件漏洞和复核实验数据",
+		"不要让它负责极简重构第一刀",
+		"私密梗不应泄漏给队友",
+		"嘴硬心软的毒舌审校猫",
+	} {
+		if strings.Contains(withProfEnv, omit) {
+			t.Errorf("leadless environment must not include teammate detail/private field %q:\n%s", omit, withProfEnv)
+		}
+	}
+
+	// Setting self as effective topic lead expands teammates' strengths & cautions while still hiding private fields.
+	leadTopic := topic
+	leadTopic.LeadAgentID = selfPop.ID
+	leadEnv := BuildEnvironmentSnapshot(environmentInput{self: selfPop, topic: leadTopic, allAgents: []store.Agent{selfPop, peerPop, peerSilent}, loc: i18n.LocaleZhCN}).forInitialTurn(i18n.LocaleZhCN)
+	for _, want := range []string{
+		"  - 擅长：擅长找边界条件漏洞和复核实验数据",
+		"  - 注意：不要让它负责极简重构第一刀",
+	} {
+		if !strings.Contains(leadEnv, want) {
+			t.Errorf("lead environment missing teammate detail %q:\n%s", want, leadEnv)
+		}
+	}
+	if strings.Contains(leadEnv, "私密梗不应泄漏给队友") || strings.Contains(leadEnv, "嘴硬心软的毒舌审校猫") {
+		t.Errorf("expected peer personality/moments not leaked to lead:\n%s", leadEnv)
 	}
 }
 
@@ -457,19 +480,22 @@ func TestTeammateProfileVisibility(t *testing.T) {
 	t.Parallel()
 	for _, loc := range []i18n.Locale{i18n.LocaleZhCN, i18n.LocaleEn} {
 		for _, tc := range []struct {
-			self, lead        string
-			disabled, details bool
+			self, lead, extKey string
+			disabled, details  bool
 		}{
-			{"pm", "pm", false, true}, {"rd", "pm", false, false}, {"se", "pm", false, false},
-			{"rsi-astra", "pm", false, false}, {"rd", "", false, true}, {"rd", "missing", false, true},
-			{"rd", "pm", true, true},
+			{"pm", "pm", "", false, true},
+			{"pm", "pm", "clowder:friend:peer1", false, false},
+			{"rd", "pm", "", false, false},
+			{"rd", "", "", false, false},
+			{"rd", "missing", "", false, false},
+			{"rd", "pm", "", true, false},
 		} {
 			self := store.Agent{ID: tc.self, Available: true, Profile: store.AgentProfile{Summary: "own-summary", Strengths: "own-strength", Cautions: "own-caution", Personality: "own-personality", Moments: "own-memory"}}
 			agents := []store.Agent{self, {ID: "peer", DisplayName: "Peer", Available: true, Adapter: "codex", Model: "model-x", Profile: store.AgentProfile{Summary: "peer-summary", Strengths: "peer-strength", Cautions: "peer-caution", Moments: "peer-memory"}}}
 			if tc.self != "pm" {
 				agents = append(agents, store.Agent{ID: "pm", DisplayName: "Planner", Available: true, RuntimeUnavailable: tc.disabled})
 			}
-			tp := store.Topic{LeadAgentID: tc.lead}
+			tp := store.Topic{LeadAgentID: tc.lead, ExternalKey: tc.extKey}
 			gotSys := buildSystemPromptForOSLocale(self, tp, agents, true, TopicLineageContext{}, "windows", loc)
 			gotEnv := BuildEnvironmentSnapshot(environmentInput{self: self, topic: tp, allAgents: agents, loc: loc}).forInitialTurn(loc)
 			got := gotSys + "\n" + gotEnv
@@ -486,8 +512,10 @@ func TestTeammateProfileVisibility(t *testing.T) {
 			if strings.Contains(got, "peer-memory") {
 				t.Error("shared private teammate memory")
 			}
-			if !tc.details && !strings.Contains(gotEnv, "Planner（统筹）") && !strings.Contains(gotEnv, "Planner (Lead)") {
-				t.Errorf("%v %+v missing lead marker in env:\n%s", loc, tc, gotEnv)
+			hasOtherLead := tc.lead == "pm" && tc.self != "pm" && !tc.disabled
+			hasLeadMarker := strings.Contains(gotEnv, "Planner（统筹）") || strings.Contains(gotEnv, "Planner (Lead)")
+			if hasLeadMarker != hasOtherLead {
+				t.Errorf("%v %+v lead marker=%v want %v in env:\n%s", loc, tc, hasLeadMarker, hasOtherLead, gotEnv)
 			}
 		}
 	}
@@ -931,12 +959,12 @@ func TestBuildSystemPromptReasonableBudgetAndNoLegacyVars(t *testing.T) {
 	if !strings.Contains(en, "`clowder docs`") {
 		t.Fatalf("expected on-demand clowder docs hint in en prompt:\n%s", en)
 	}
-	for _, want := range []string{"类型/lint/回归单测", "companion memory set", "agent profile set", "--expected-version", "授权卡", "未锁定且未固定", "不把 `lessons` 全量注入 L0"} {
+	for _, want := range []string{"类型/lint/回归单测", "companion memory set", "agent profile set", "--expected-version", "授权卡", "未锁定且未固定", "不把 `lessons` 全量注入 L0", "拆分当前任务用默认子话题", "用户要新话题 / 新 session / 另一个会话时加 `--standalone` 开独立话题并按需 `--project`"} {
 		if !strings.Contains(zh, want) {
 			t.Errorf("zh prompt missing zero-bloat three-tier ladder contract %q", want)
 		}
 	}
-	for _, want := range []string{"structural gates", "companion memory set", "agent profile set", "--expected-version", "authorization card", "locked or pinned", "never inject the full `lessons` table into L0"} {
+	for _, want := range []string{"structural gates", "companion memory set", "agent profile set", "--expected-version", "authorization card", "locked or pinned", "never inject the full `lessons` table into L0", "defaults to a child subtopic for splitting current work", "when the user asks for a new topic / new session / another session, add `--standalone` and `--project` as needed"} {
 		if !strings.Contains(en, want) {
 			t.Errorf("en prompt missing zero-bloat three-tier ladder contract %q", want)
 		}
@@ -1294,18 +1322,92 @@ func TestEngineHotResumeSeesOutOfBandProactiveMessageOnce(t *testing.T) {
 func TestExternalPeerTopicL0OmitsPrivateManuals(t *testing.T) {
 	t.Parallel()
 	self := store.Agent{ID: "antigravity", Name: "斑斑", DisplayName: "斑斑", Adapter: "antigravity", Available: true}
-	for _, extKey := range []string{store.GroupTopicExternalKey("rg_demo"), store.FriendTopicExternalKey("dev_peer")} {
+	forbidden := []string{"session search", "session read", "memory search", "companion memory set", "topic spawn", "clowder db"}
+	for _, extKey := range []string{
+		store.GroupTopicExternalKey("rg_demo"),
+		store.FriendTopicExternalKey("dev_peer"),
+		store.FriendThreadTopicExternalKey("dev_peer", "thr_1"),
+	} {
 		tp := store.Topic{ID: "tp-ext", Title: "群聊", ExternalKey: extKey}
 		for _, loc := range []i18n.Locale{i18n.LocaleZhCN, i18n.LocaleEn} {
 			got := buildSystemPromptForOSLocale(self, tp, []store.Agent{self}, true, TopicLineageContext{}, "darwin", loc)
-			for _, forbidden := range []string{"session search", "memory search", "companion memory set", "topic spawn", "clowder db"} {
-				if strings.Contains(got, forbidden) {
-					t.Errorf("external topic (%s, %s) L0 must omit private CLI manual %q", extKey, loc, forbidden)
+			for _, f := range forbidden {
+				if strings.Contains(got, f) {
+					t.Errorf("external topic (%s, %s) L0 must omit private CLI manual %q", extKey, loc, f)
 				}
 			}
 			if !strings.Contains(got, "peer list") {
 				t.Errorf("external topic (%s, %s) L0 should retain peer coordination reference", extKey, loc)
 			}
 		}
+	}
+	for _, isDirect := range []bool{false, true} {
+		for _, loc := range []i18n.Locale{i18n.LocaleZhCN, i18n.LocaleEn} {
+			gp := BuildGroupSystemPrompt("测试群", nil, isDirect, loc)
+			if !strings.Contains(gp, "group files") || !strings.Contains(gp, "group pull") {
+				t.Errorf("BuildGroupSystemPrompt(direct=%v, %s) missing group files/pull hint:\n%s", isDirect, loc, gp)
+			}
+			for _, f := range forbidden {
+				if strings.Contains(gp, f) {
+					t.Errorf("BuildGroupSystemPrompt(direct=%v, %s) leaked %q", isDirect, loc, f)
+				}
+			}
+		}
+	}
+}
+
+func TestPromptAttachmentFileIDAndSessionHints(t *testing.T) {
+	t.Parallel()
+	atts := []store.Attachment{
+		{ID: "rf_lazy01", Name: "spec.pdf", MimeType: "application/pdf", Size: 2048},
+		{ID: "rf_local2", Name: "shot.png", MimeType: "image/png", Size: 1024, Path: "/tmp/shot.png"},
+	}
+	zhBrief := formatAttachmentBriefForLocale(atts, i18n.LocaleZhCN)
+	if !strings.Contains(zhBrief, "spec.pdf (application/pdf, 2.0KB, 未下载, fileId: rf_lazy01)") || !strings.Contains(zhBrief, "path: /tmp/shot.png") {
+		t.Fatalf("unexpected zh attachment brief: %s", zhBrief)
+	}
+	enBrief := formatAttachmentBriefForLocale(atts, i18n.LocaleEn)
+	if !strings.Contains(enBrief, "spec.pdf (application/pdf, 2.0KB, not downloaded, fileId: rf_lazy01)") {
+		t.Fatalf("unexpected en attachment brief: %s", enBrief)
+	}
+	self := store.Agent{ID: "antigravity", Name: "斑斑", DisplayName: "斑斑", Adapter: "antigravity", Available: true}
+	tp := store.Topic{ID: "tp-work", Title: "工作"}
+	for _, loc := range []i18n.Locale{i18n.LocaleZhCN, i18n.LocaleEn} {
+		got := buildSystemPromptForOSLocale(self, tp, []store.Agent{self}, true, TopicLineageContext{}, "darwin", loc)
+		for _, want := range []string{"--kind all|topic|friend|group|device", "friend:", "group:", "device:", "group files", "group pull"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("normal L0 (%s) missing %q", loc, want)
+			}
+		}
+	}
+}
+
+func TestParallelPromptDefersCompletedPeerUntilNextTurn(t *testing.T) {
+	t.Parallel()
+	e, st := setupTestEngine(t, nil)
+	tp := mustTopicTitle(t, st, "parallel")
+	add := func(m store.Message) store.Message {
+		m.TopicID = tp.ID
+		got, err := st.CreateMessage(t.Context(), m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	trigger := add(store.Message{SenderType: store.SenderUser, Content: "review"})
+	peer := add(store.Message{SenderType: store.SenderAgent, AgentID: "codex", TriggerMessageID: trigger.ID, Content: "peer-verdict"})
+	add(store.Message{SenderType: store.SenderAgent, AgentID: "gemini", TriggerMessageID: trigger.ID, Status: store.StatusStreaming})
+	group := &parallelGroup{triggerID: trigger.ID, targets: []string{"claude", "codex", "gemini"}}
+	tr := turnRunner{e: e, ctx: t.Context(), tp: tp, agent: store.Agent{ID: "claude"}, channel: store.ChannelPublic,
+		task: queuedTask{topicID: tp.ID, trigger: trigger, parallel: group}}
+	for _, session := range []string{"resume", ""} {
+		got, seq := tr.preparePrompt(session)
+		if strings.Contains(got.Prompt, peer.Content) || containsID(got.DeliveredMessageIDs, peer.ID) || seq != trigger.Seq || len(got.ActivePeers) != 1 {
+			t.Fatalf("session %q: seq=%d prompt=%+v", session, seq, got)
+		}
+	}
+	tr.task = queuedTask{topicID: tp.ID, trigger: add(store.Message{SenderType: store.SenderUser, Content: "compare"})}
+	if got, _ := tr.preparePrompt("resume"); !strings.Contains(got.Prompt, peer.Content) || !containsID(got.DeliveredMessageIDs, peer.ID) {
+		t.Fatalf("missing deferred reply: %+v", got)
 	}
 }

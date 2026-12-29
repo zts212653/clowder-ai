@@ -530,7 +530,7 @@ export function MemoryDreamsPanel({
   const s = useDreamDetailState({ dreams, dreamsVersion, onRollback, onNotice });
 
   return (
-    <div id="mem-panel-dreams" role="tabpanel" aria-labelledby="mem-tab-dreams" className="mem-panel">
+    <div id="data-panel-dreams" role="tabpanel" aria-labelledby="data-tab-dreams" className="mem-panel">
       {dreamsLoading && dreams.length === 0 ? (
         <MemoryStateBox>
           <WorkingIndicator tone="inherit" size={17} />

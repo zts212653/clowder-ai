@@ -168,6 +168,8 @@ export interface Topic {
   status: TopicStatus;
   statusNote: string;
   needsReplyNote?: string;
+  lastMessagePreview?: string;
+  lastMessageSender?: string;
   attentionMessageId?: string;
   attentionAgentId?: string;
   attentionAt?: string;
@@ -190,6 +192,7 @@ export interface Topic {
   participantAgentIds?: string[];
   activeAgentIds?: string[];
   pinned: boolean;
+  muted?: boolean;
   sortOrder?: number;
   archived: boolean;
   archivedAt?: string;
@@ -432,6 +435,7 @@ export interface Approval {
   id: string;
   topicId: string;
   topicTitle?: string;
+  topicMuted?: boolean;
   sourceMessageId?: string;
   cardMessageId?: string;
   agentId?: string;
@@ -769,31 +773,3 @@ export interface DeleteQueueResult {
     quote?: MessageQuote;
   };
 }
-
-export type SuggestOptions = {
-  agentId: string;
-  scope: "all" | "ungrouped";
-  mode: "existing_only" | "prefer_existing";
-  granularity: "auto" | "compact" | "detailed";
-  resume?: boolean;
-};
-
-export type SuggestTask = {
-  runId: string;
-  projectId: string;
-  agentId: string;
-  status: "running" | "partial_error" | "error" | "done" | "idle" | "canceled";
-  stage: string;
-  totalTopics: number;
-  processedTopics: number;
-  totalBatches: number;
-  completedBatches: number;
-  elapsedMs: number;
-  estimatedRemainingMs: number | null;
-  errorCode?: string;
-  errorDetail?: string;
-  errorMessage?: string;
-  otherGroup: string;
-  options: SuggestOptions;
-  assignments: { topicId: string; groupName: string; expectedGroupName: string }[];
-};

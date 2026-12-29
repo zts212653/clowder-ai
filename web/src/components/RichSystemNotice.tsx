@@ -17,6 +17,8 @@ interface RichSystemNoticeProps extends MarkdownPassthrough {
   content: string;
   label: string;
   timeText: string;
+  timeTitle?: string;
+  timeIso?: string;
   mobile?: boolean;
 }
 
@@ -24,6 +26,8 @@ export function RichSystemNotice({
   content,
   label,
   timeText,
+  timeTitle,
+  timeIso,
   topicId,
   agents,
   works,
@@ -40,7 +44,13 @@ export function RichSystemNotice({
           <CornerUpLeft size={mobile ? 11.5 : 12} />
           <span>{label}</span>
         </span>
-        <span className={mobile ? "m-msg-agent-time" : "msg-event-time"}>{timeText}</span>
+        <time
+          className={mobile ? "m-msg-agent-time" : "msg-event-time"}
+          dateTime={timeIso}
+          title={timeTitle || undefined}
+        >
+          {timeText}
+        </time>
       </div>
       <div className={mobile ? "m-msg-body" : "msg-event-body"}>
         <MarkdownContent

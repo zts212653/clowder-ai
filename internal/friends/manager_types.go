@@ -34,6 +34,29 @@ var (
 	ErrManagerClosed             = errors.New("friends manager closed")
 )
 
+type relayDisconnectedError struct {
+	detail string
+}
+
+func (e relayDisconnectedError) Error() string {
+	if e.detail != "" {
+		return fmt.Sprintf("本机尚未连接中继服务器（%s），请检查网络或代理设置", e.detail)
+	}
+	return "本机尚未连接中继服务器，请检查网络或代理设置"
+}
+
+func (e relayDisconnectedError) Unwrap() error {
+	return relay.ErrRelayDisconnected
+}
+
+func (m *Manager) relayDisconnectedErr() error {
+	var detail string
+	if m.relayMgr != nil {
+		detail = sanitizeDisplayLabel(m.relayMgr.Status().LastError, 120)
+	}
+	return relayDisconnectedError{detail: detail}
+}
+
 const (
 	MaxFriendFilesPerMessage     = 8
 	PeerFileTransportLAN         = "lan"
@@ -47,6 +70,7 @@ const (
 	lanRebindInterval            = 40 * time.Millisecond
 	relayConnectWaitTimeout      = 3 * time.Second
 	defaultSendOfflineRetryDelay = 1800 * time.Millisecond
+	lanFailCooldown              = 5 * time.Minute
 )
 
 var reSafeIdentifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -67,6 +91,9 @@ type LivePeerState struct {
 	LatencyMS   int64        `json:"latencyMs,omitempty"`
 	ActiveAddr  string       `json:"activeAddr,omitempty"`
 	CheckedAt   string       `json:"checkedAt,omitempty"`
+
+	lanFailSig   string
+	lanFailUntil time.Time
 }
 
 // FriendView is the public view returned to the UI and CLI.
@@ -77,6 +104,7 @@ type FriendView struct {
 	Fingerprint    string       `json:"fingerprint"`
 	ShareNote      string       `json:"shareNote,omitempty"`
 	ExposedCatIDs  []string     `json:"exposedCatIds"`
+	Muted          bool         `json:"muted"`
 	Name           string       `json:"name"`
 	Avatar         string       `json:"avatar,omitempty"`
 	DeviceName     string       `json:"deviceName,omitempty"`
@@ -534,4 +562,75 @@ func lookupByQueryLayered(n int, at func(i int) lookupCandidate, query string, n
 		return -1, formatAmbiguous(fallback)
 	}
 	return -1, notFoundErr
+}
+
+func lanCooldownSig(peerAddrs, localAddrs []string) string {
+	return strings.Join(peerAddrs, ",") + "|" + strings.Join(localAddrs, ",")
+}
+
+func (m *Manager) shouldSkipLANCooldown(deviceID, sig string, now time.Time) bool {
+	if deviceID == "" || sig == "" {
+		return false
+	}
+	m.mu.RLock()
+	cur := m.live[deviceID]
+	m.mu.RUnlock()
+	return cur.RelayOnline && cur.lanFailSig == sig && now.Before(cur.lanFailUntil)
+}
+
+func (m *Manager) recordLANCooldown(deviceID, sig string, now time.Time) {
+	if deviceID == "" || sig == "" {
+		return
+	}
+	m.mu.Lock()
+	cur := m.live[deviceID]
+	cur.RelayOnline = true
+	cur.lanFailSig = sig
+	cur.lanFailUntil = now.Add(lanFailCooldown)
+	m.live[deviceID] = cur
+	m.mu.Unlock()
+}
+
+func (m *Manager) clearLANCooldown(deviceID string) {
+	if deviceID == "" {
+		return
+	}
+	m.mu.Lock()
+	if cur, ok := m.live[deviceID]; ok && (cur.lanFailSig != "" || !cur.lanFailUntil.IsZero()) {
+		cur.lanFailSig = ""
+		cur.lanFailUntil = time.Time{}
+		m.live[deviceID] = cur
+	}
+	m.mu.Unlock()
+}
+
+func (m *Manager) recordLiveState(deviceID string, via TransportVia, latency time.Duration, activeAddr string, relayOnline bool) {
+	m.mu.Lock()
+	cur := m.live[deviceID]
+	cur.Status = via
+	cur.LatencyMS = latency.Milliseconds()
+	cur.ActiveAddr = activeAddr
+	if via == ViaLAN || via == ViaOffline {
+		cur.lanFailSig = ""
+		cur.lanFailUntil = time.Time{}
+	}
+	if relayOnline {
+		cur.RelayOnline = true
+	} else if via == ViaOffline {
+		cur.RelayOnline = false
+	}
+	cur.CheckedAt = time.Now().UTC().Format(time.RFC3339)
+	m.live[deviceID] = cur
+	m.mu.Unlock()
+}
+
+func (m *Manager) canRetryRelayDelivery() bool {
+	return m.relayMgr != nil && m.relayMgr.EffectiveRelayURL() != ""
+}
+
+func (m *Manager) sendRetryDelay() time.Duration {
+	if m.sendOfflineRetryDelay > 0 {
+		return m.sendOfflineRetryDelay
+	}
+	return defaultSendOfflineRetryDelay
 }

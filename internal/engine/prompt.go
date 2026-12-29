@@ -73,19 +73,22 @@ func cliCommandForOS(goos string) string {
 }
 
 type systemPromptShellVars struct {
-	cliCmd       string
-	visualDirVar string
-	selfTopicRef string
-	winShellNote string
+	cliCmd        string
+	visualDirVar  string
+	scratchDirVar string
+	selfTopicRef  string
+	winShellNote  string
 }
 
 func newSystemPromptShellVars(goos string, english bool) systemPromptShellVars {
 	v := systemPromptShellVars{
-		cliCmd:       cliCommandForOS(goos),
-		visualDirVar: "$CLOWDER_VISUAL_DIR",
-		selfTopicRef: `"clowder:$CLOWDER_TOPIC_ID"`,
+		cliCmd:        cliCommandForOS(goos),
+		visualDirVar:  "$CLOWDER_VISUAL_DIR",
+		scratchDirVar: "$CLOWDER_SCRATCH_DIR",
+		selfTopicRef:  `"clowder:$CLOWDER_TOPIC_ID"`,
 	}
 	if goos == "windows" {
+		v.scratchDirVar = "$env:CLOWDER_SCRATCH_DIR"
 		v.visualDirVar = "$env:CLOWDER_VISUAL_DIR"
 		v.selfTopicRef = `"clowder:$($env:CLOWDER_TOPIC_ID)"`
 		if english {
@@ -117,10 +120,7 @@ func resolveLeadAndTeammates(self store.Agent, topic store.Topic, allAgents []st
 }
 
 func shouldShowTeammateDetails(self store.Agent, topic store.Topic, leadAgent *store.Agent) bool {
-	if store.IsExternalPeerTopicKey(topic.ExternalKey) {
-		return false
-	}
-	return leadAgent == nil || self.ID == leadAgent.ID
+	return !store.IsExternalPeerTopicKey(topic.ExternalKey) && leadAgent != nil && self.ID == leadAgent.ID
 }
 
 func buildSystemPromptForOSLocale(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, lineage TopicLineageContext, goos string, loc i18n.Locale) string {
@@ -129,7 +129,7 @@ func buildSystemPromptForOSLocale(self store.Agent, topic store.Topic, allAgents
 	leadAgent, teammates := resolveLeadAndTeammates(self, topic, allAgents)
 	var b strings.Builder
 	if cliEnabled {
-		b.Grow(8192)
+		b.Grow(10240)
 	} else {
 		b.Grow(2048)
 	}
@@ -276,7 +276,7 @@ func writeSystemProjectsAndLineage(b *strings.Builder, topic store.Topic, lineag
 		}
 		b.WriteString(c.returnHookGuide)
 	}
-	if hasOrigin && cliEnabled {
+	if hasOrigin && cliEnabled && !lineage.IsRSIChild {
 		fmt.Fprintf(b, c.onDemandSyncFmt, sv.cliCmd, sv.cliCmd, sv.cliCmd)
 	}
 }
@@ -376,6 +376,7 @@ func writeSystemOutputAndWorks(b *strings.Builder, cliEnabled bool, sv systemPro
 	if !cliEnabled {
 		return
 	}
+	fmt.Fprintf(b, c.scratchFmt, sv.scratchDirVar)
 	fmt.Fprintf(b, c.richInlineFmt, sv.visualDirVar)
 	fmt.Fprintf(b, c.worksPublishFmt, sv.cliCmd)
 	fmt.Fprintf(b, c.worksRulesFmt, sv.cliCmd)
@@ -453,6 +454,8 @@ func formatAttachmentBriefForLocale(atts []store.Attachment, loc i18n.Locale) st
 		}
 		if a.Path != "" {
 			parts = append(parts, fmt.Sprintf("%s (%s, path: %s)", a.Name, meta, a.Path))
+		} else if fid := strings.TrimSpace(a.ID); fid != "" {
+			parts = append(parts, fmt.Sprintf("%s (%s, %s, fileId: %s)", a.Name, meta, i18n.Pick(loc, "未下载", "not downloaded"), fid))
 		} else {
 			parts = append(parts, fmt.Sprintf("%s (%s)", a.Name, meta))
 		}
@@ -490,6 +493,8 @@ func formatAttachmentBlockForLocale(atts []store.Attachment, loc i18n.Locale) st
 		}
 		if a.Path != "" {
 			fmt.Fprintf(&b, "- [%s] %s%s -> `%s`\n", kind, a.Name, meta, a.Path)
+		} else if fid := strings.TrimSpace(a.ID); fid != "" {
+			fmt.Fprintf(&b, "- [%s] %s%s (%s, fileId: `%s`)\n", kind, a.Name, meta, i18n.Pick(loc, "未下载", "not downloaded"), fid)
 		} else {
 			fmt.Fprintf(&b, "- [%s] %s%s\n", kind, a.Name, meta)
 		}

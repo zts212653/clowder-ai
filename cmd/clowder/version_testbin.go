@@ -9,6 +9,9 @@ import (
 )
 
 func init() {
+	if _, hasFlag := os.LookupEnv("CLOWDER_TELEMETRY"); !hasFlag && strings.TrimSpace(os.Getenv("CLOWDER_TELEMETRY_URL")) == "" {
+		_ = os.Setenv("CLOWDER_TELEMETRY", "0")
+	}
 	if v := strings.TrimSpace(os.Getenv("CLOWDER_TEST_VERSION")); v != "" {
 		version = v
 		return

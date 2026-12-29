@@ -345,4 +345,17 @@ process.stdin.on("end", () => {
 	if updRes.Status != "updated" || info.Version != "1.1.0" || !strings.HasPrefix(info.Commit, "2222222") {
 		t.Fatalf("unexpected update result: info=%+v res=%+v", info, updRes)
 	}
+
+	// 5. Clear credentials -> UpdateAll preserves ErrPluginSourceAuthRequired on failed result.
+	if err := sources[0].ClearAuthSession(); err != nil {
+		t.Fatal(err)
+	}
+	updated, _, results := mgr.UpdateAll(context.Background(), "demo-tool")
+	if len(updated) != 0 || len(results) != 1 || results[0].Status != "failed" {
+		t.Fatalf("expected UpdateAll auth failure, got updated=%+v results=%+v", updated, results)
+	}
+	var batchAuthErr *ErrPluginSourceAuthRequired
+	if !errors.As(results[0].Err, &batchAuthErr) || batchAuthErr.SourceID != "corp-forge" || !batchAuthErr.CanBrowserAuth {
+		t.Fatalf("expected ErrPluginSourceAuthRequired on UpdateAll result, got: %v", results[0].Err)
+	}
 }

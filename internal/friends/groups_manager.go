@@ -23,12 +23,15 @@ import (
 const (
 	defaultWorkingTTL   = 2 * time.Minute
 	httpRequestTimeout  = 15 * time.Second
-	maxGroupNameRunes   = 48
+	MaxGroupNameRunes   = 48
 	syncPageLimit       = 200
 	maxHubResponseBytes = 4 << 20
 )
 
-var errHubResponseTooLarge = errors.New("群服响应体超过读取上限")
+var (
+	errHubResponseTooLarge = errors.New("群服响应体超过读取上限")
+	errHubRouteUnsupported = errors.New("hub route unsupported")
+)
 
 // InviteTarget describes a remote friend peer to invite into a group.
 type InviteTarget struct {
@@ -94,6 +97,7 @@ type GroupManager struct {
 	onUpdatedFn         func(GroupSnapshotView)
 	onWorkingFn         func(groupID string, working []WorkingPayload)
 	onActivatedFn       func()
+	applyTopicMutedFn   func(ctx context.Context, topicID string, muted bool)
 	lanMgr              *Manager
 	workingTTL          time.Duration
 	workingByGroup      map[string]map[string]workingEntry // groupID -> "deviceId|catKey" -> entry
@@ -143,6 +147,39 @@ func (m *GroupManager) AttachLANManager(fm *Manager) {
 	m.mu.Unlock()
 	if fm != nil {
 		fm.SetGroupLANFileHandler(m.receiveLANGroupFile)
+	}
+}
+
+// SetApplyTopicMutedHook registers a host callback to set and broadcast a topic's muted state.
+func (m *GroupManager) SetApplyTopicMutedHook(fn func(ctx context.Context, topicID string, muted bool)) {
+	m.mu.Lock()
+	m.applyTopicMutedFn = fn
+	m.mu.Unlock()
+}
+
+func (m *GroupManager) applyInitialDirectMute(ctx context.Context, directPeerID, topicID string) {
+	peerID := strings.TrimSpace(directPeerID)
+	tid := strings.TrimSpace(topicID)
+	if peerID == "" || peerID == store.CatGroupModeMulti || tid == "" {
+		return
+	}
+	m.mu.RLock()
+	fm := m.lanMgr
+	applyFn := m.applyTopicMutedFn
+	m.mu.RUnlock()
+	if fm == nil {
+		return
+	}
+	f, ok := fm.GetFriend(peerID)
+	if !ok || !f.Muted {
+		return
+	}
+	if applyFn != nil {
+		applyFn(ctx, tid, true)
+		return
+	}
+	if m.store != nil {
+		_, _ = m.store.SetTopicMuted(ctx, tid, true)
 	}
 }
 
@@ -350,10 +387,7 @@ func (m *GroupManager) doHubJSON(ctx context.Context, hubURL, method, reqPath st
 		return errHubResponseTooLarge
 	}
 	if err := relay.DecodeRelayJSONResponse(method, reqPath, resp, raw, out); err != nil {
-		if resp.StatusCode == http.StatusConflict && !errors.Is(err, relay.ErrRelayInvalidResponse) && strings.Contains(err.Error(), relay.ErrRoomMembersChanged.Error()) {
-			return fmt.Errorf("%w: %s", relay.ErrRoomMembersChanged, strings.TrimSpace(string(raw)))
-		}
-		return err
+		return classifyHubError(resp.StatusCode, raw, err)
 	}
 	return nil
 }
@@ -413,6 +447,10 @@ func (m *GroupManager) Snapshot(ctx context.Context) GroupSnapshotView {
 	for _, g := range groups {
 		members := m.resolvedMembers(ctx, g)
 		isDirect := m.IsDirectChatWithMembers(g, members)
+		ownerID := ""
+		if !isDirect {
+			ownerID = strings.TrimSpace(g.OwnerDeviceID)
+		}
 		views = append(views, GroupView{
 			ID:            g.ID,
 			TopicID:       g.TopicID,
@@ -423,6 +461,7 @@ func (m *GroupManager) Snapshot(ctx context.Context) GroupSnapshotView {
 			MyCatIDs:      g.MyCatIDs,
 			WakePolicy:    store.EffectiveGroupWakePolicy(g, isDirect),
 			IsDirect:      isDirect,
+			OwnerDeviceID: ownerID,
 			Members:       members,
 			Working:       m.activeWorking(g.ID),
 			CreatedAt:     g.CreatedAt.UTC().Format(time.RFC3339),
@@ -461,8 +500,8 @@ func cleanGroupName(raw string) string {
 		return "猫猫临时群"
 	}
 	r := []rune(s)
-	if len(r) > maxGroupNameRunes {
-		return string(r[:maxGroupNameRunes])
+	if len(r) > MaxGroupNameRunes {
+		return string(r[:MaxGroupNameRunes])
 	}
 	return s
 }
@@ -521,19 +560,21 @@ func (m *GroupManager) createRoom(ctx context.Context, name string, myCatIDs []s
 		directPeerID = strings.TrimSpace(targets[0].DeviceID)
 	}
 	g, err := m.store.UpsertCatGroup(ctx, store.CatGroup{
-		ID:           created.RoomID,
-		TopicID:      topicID,
-		HubURL:       hub,
-		Name:         name,
-		RoomKeyB64:   roomKey,
-		Epoch:        created.Epoch,
-		MyCatIDs:     myCatIDs,
-		WakePolicy:   store.GroupWakeConfirm,
-		DirectPeerID: directPeerID,
+		ID:            created.RoomID,
+		TopicID:       topicID,
+		HubURL:        hub,
+		Name:          name,
+		RoomKeyB64:    roomKey,
+		Epoch:         created.Epoch,
+		MyCatIDs:      myCatIDs,
+		WakePolicy:    store.GroupWakeConfirm,
+		DirectPeerID:  directPeerID,
+		OwnerDeviceID: strings.TrimSpace(created.OwnerDeviceID),
 	})
 	if err != nil {
 		return GroupView{}, err
 	}
+	m.applyInitialDirectMute(ctx, directPeerID, topicID)
 	myID := m.myDeviceID()
 	myPub := relay.B64U(m.relayMgr.Identity().PublicBytes())
 	_ = m.store.UpsertCatGroupMember(ctx, store.CatGroupMember{
@@ -590,7 +631,7 @@ func (m *GroupManager) createRoom(ctx context.Context, name string, myCatIDs []s
 			SenderAvatar: myAvatar,
 			GroupName:    name,
 			SenderCats:   m.filterMyCats(ctx, myCatIDs),
-			Text:         fmt.Sprintf("%s 创建了猫猫群「%s」（无群主平等群，全员退群自动解散）", myName, name),
+			Text:         fmt.Sprintf("%s 创建了猫猫群「%s」（全员退群自动解散）", myName, name),
 		})
 	}
 

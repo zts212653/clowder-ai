@@ -68,6 +68,17 @@ func TestClassifyRuntimeError(t *testing.T) {
 			wantRetryable: true,
 		},
 		{
+			name:          "agy FetchAvailableModels empty model catalog without stderr is transient",
+			errText:       `acp model catalog: FetchAvailableModels failed: empty model catalog`,
+			wantKind:      ErrorKindTransient,
+			wantRetryable: true,
+		},
+		{
+			name:     "agy FetchAvailableModels empty model catalog with auth stderr stays fatal auth",
+			errText:  `acp model catalog: You are not logged into Antigravity.: FetchAvailableModels failed: empty model catalog`,
+			wantKind: ErrorKindAuth,
+		},
+		{
 			name:     "agy FetchAvailableModels not logged in cascading into unknown model key stays fatal auth",
 			errText:  `failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found: 2026/12/19 16:49:46 FetchAvailableModels failed: error getting token source: You are not logged into Antigravity.`,
 			wantKind: ErrorKindAuth,
@@ -737,6 +748,122 @@ func TestEmptyReplyStatelessWhitespaceRetriesFresh(t *testing.T) {
 	msgs := mustMessages(t, st, tp.ID)
 	if last := msgs[len(msgs)-1]; last.Status != store.StatusComplete || last.Content != "无会话重试成功" {
 		t.Fatalf("expected clean reply, got status=%q content=%q err=%q", last.Status, last.Content, last.ErrorText)
+	}
+}
+
+func TestResumedBrokenSessionRebuildsFreshAfterRepeatedPrematureExits(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name            string
+		errText         string
+		emitProgress    bool
+		freshSucceeds   bool
+		wantCalls       int32
+		wantStatus      store.MessageStatus
+		wantSessID      string
+		wantRebuildStep bool
+	}{
+		{
+			name:            "premature exit exhausts retries then rebuilds fresh session once",
+			errText:         "ACP 子进程未返回回合结束信号即提前退出 (stream closed): upstream closed",
+			freshSucceeds:   true,
+			wantCalls:       4,
+			wantStatus:      store.StatusComplete,
+			wantSessID:      "sess-fresh",
+			wantRebuildStep: true,
+		},
+		{
+			name:            "fresh session failure after rebuild stops without looping",
+			errText:         "ACP 子进程未返回回合结束信号即提前退出 (stream closed): upstream closed",
+			freshSucceeds:   false,
+			wantCalls:       4,
+			wantStatus:      store.StatusError,
+			wantSessID:      "",
+			wantRebuildStep: true,
+		},
+		{
+			name:            "generic 503 outage preserves existing session without rebuild",
+			errText:         "HTTP 503 Service Unavailable",
+			freshSucceeds:   true,
+			wantCalls:       3,
+			wantStatus:      store.StatusError,
+			wantSessID:      "sess-broken",
+			wantRebuildStep: false,
+		},
+		{
+			name:            "mid-turn progress does not wipe resumed session",
+			errText:         "ACP 子进程未返回回合结束信号即提前退出 (stream closed): upstream closed",
+			emitProgress:    true,
+			freshSucceeds:   true,
+			wantCalls:       3,
+			wantStatus:      store.StatusError,
+			wantSessID:      "sess-broken",
+			wantRebuildStep: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var calls atomic.Int32
+			var mu sync.Mutex
+			var seenSessIDs []string
+
+			eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+				n := calls.Add(1)
+				mu.Lock()
+				seenSessIDs = append(seenSessIDs, req.SessionID)
+				mu.Unlock()
+				if req.SessionID == "" && tc.freshSucceeds {
+					emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-fresh"})
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "新会话恢复成功"})
+					return
+				}
+				if tc.emitProgress && n == 1 {
+					emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: req.SessionID})
+					emit(runtime.Event{Kind: runtime.EventThinkingDelta, Text: "分析中"})
+				}
+				emit(runtime.Event{Kind: runtime.EventError, Err: tc.errText})
+			})
+			eng.SetTransientRetryDelays([]time.Duration{5 * time.Millisecond, 5 * time.Millisecond})
+
+			tp := mustTopicTitle(t, st, tc.name)
+			if err := st.UpsertAgentSession(context.Background(), store.AgentSession{
+				TopicID:      tp.ID,
+				AgentID:      "claude",
+				CLISessionID: "sess-broken",
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			mustPostWait(t, eng, tp.ID, "@claude 继续")
+
+			if got := calls.Load(); got != tc.wantCalls {
+				t.Fatalf("expected %d attempts, got %d (sessions=%v)", tc.wantCalls, got, seenSessIDs)
+			}
+			msgs := mustMessages(t, st, tp.ID)
+			last := msgs[len(msgs)-1]
+			if last.Status != tc.wantStatus {
+				t.Fatalf("expected status=%q, got %q (err=%q)", tc.wantStatus, last.Status, last.ErrorText)
+			}
+			var sawRebuild bool
+			for _, ev := range last.ToolEvents {
+				if ev.ToolName == "会话重建" {
+					sawRebuild = true
+					break
+				}
+			}
+			if sawRebuild != tc.wantRebuildStep {
+				t.Fatalf("rebuild step=%v, want %v (events=%+v)", sawRebuild, tc.wantRebuildStep, last.ToolEvents)
+			}
+			sess, err := st.GetAgentSession(context.Background(), tp.ID, "claude")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sess.CLISessionID != tc.wantSessID {
+				t.Fatalf("persisted session=%q, want %q", sess.CLISessionID, tc.wantSessID)
+			}
+		})
 	}
 }
 

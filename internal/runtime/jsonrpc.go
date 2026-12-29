@@ -167,10 +167,13 @@ func (c *jsonrpcConn) writeJSON(v any) error {
 
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	if c.closed.Load() || c.stdin == nil {
+	if c.closed.Load() || c.stdin == nil || c.proc.isRootExited() {
 		return ErrSteerClosed
 	}
 	_, err = c.stdin.Write(b)
+	if err != nil && c.proc.isRootExited() {
+		return ErrSteerClosed
+	}
 	return err
 }
 

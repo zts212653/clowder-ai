@@ -1,5 +1,5 @@
 import { SceneRunning } from "../scene/SceneRunning";
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { InboxFeedback } from "../ApprovalWorks";
 import { FeedbackDraftOpenerContext } from "../FeedbackDraftApproval";
 import { EvolutionDetailOpenerContext } from "../EvolutionApprovalParts";
@@ -27,13 +27,23 @@ import {
   isFriendTopic,
   isGroupTopic,
   type Approval,
+  type Attachment,
   type CatGroupView,
   type DeliveryMode,
+  type MessageQuote,
   type Topic,
   type Work,
 } from "../../lib/api";
 import { supportsEmbeddedBrowser } from "../../lib/desktopBridge";
 import { extractFriendDeviceIdFromTopic } from "../../lib/friendPrivacy";
+import { maxPositiveSeq } from "../../lib/historyWindow";
+import {
+  buildOptimisticScopeKey,
+  mergeOptimisticMessages,
+  sendOptimisticMessage,
+  useOptimisticMessages,
+} from "../../lib/optimisticMessages";
+import { relayClient } from "../../lib/relayClient";
 import {
   buildVirtualDirectFriendGroup,
   isDirectFriendGroup,
@@ -77,9 +87,10 @@ export interface TopicWorkbenchPaneProps {
   actions: ReturnType<typeof useTopicActions>;
   openTopicById: (id: string) => void;
   openWorkLibrary: (workId?: string | null, version?: number | null) => void;
-  onMigrationStarted: (topic: Topic) => void;
   onOpenTopic: (topicId: string) => void;
   onTogglePin: (topic: Topic) => Promise<void>;
+  onToggleMute: (topic: Topic) => Promise<void>;
+  onChatCanvasMounted?: (topicId: string | null, expectedPrevId?: string) => void;
 }
 
 type TopicChatSlotProps = Omit<
@@ -87,8 +98,12 @@ type TopicChatSlotProps = Omit<
   "openWorkLibrary" | "onOpenTopic"
 >;
 
-function buildTopicChatHandlers(props: TopicChatSlotProps) {
-  const { activeTopic, workspace, modals, extras, workbench, stream, worktrees } = props;
+function buildTopicChatHandlers(
+  props: TopicChatSlotProps,
+  resolvedMessagesRef: React.RefObject<readonly import("../../lib/api").Message[]>,
+  activeTopicIdRef: React.RefObject<string>,
+) {
+  const { activeTopic, workspace, prefs, modals, extras, workbench, stream, worktrees } = props;
   return {
     onToggleScene: () => {
       if (workbench.showCompanion) {
@@ -123,10 +138,46 @@ function buildTopicChatHandlers(props: TopicChatSlotProps) {
     onSetAgentEfforts: async (agentEfforts: Record<string, string>) => {
       workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, { agentEfforts }));
     },
-    onSend: async (content: string, attachmentIds?: string[], delivery?: DeliveryMode, quote?: Parameters<typeof api.postMessage>[2] extends infer O ? O extends { quote?: infer Q } ? Q : never : never) => {
+    onSend: async (
+      content: string,
+      attachmentIds?: string[],
+      delivery?: DeliveryMode,
+      quote?: MessageQuote,
+      attachments?: Attachment[],
+    ) => {
       const targetTopicId = activeTopic.id;
-      const res = await api.postMessage(targetTopicId, content, { attachmentIds, quote, delivery });
-      stream.applySentResult(targetTopicId, res);
+      const attIds = attachmentIds ?? [];
+      if (delivery === "queue") {
+        const res = await api.postMessage(targetTopicId, content, { attachmentIds: attIds, quote, delivery });
+        stream.applySentResult(targetTopicId, res);
+        return;
+      }
+      const targetHostId = relayClient.getActiveHostId();
+      const scopeKey = buildOptimisticScopeKey(targetHostId, targetTopicId);
+      const getTargetConfirmed = () =>
+        activeTopicIdRef.current === targetTopicId && relayClient.getActiveHostId() === targetHostId
+          ? resolvedMessagesRef.current
+          : [];
+      const afterMaxSeq = maxPositiveSeq(getTargetConfirmed());
+      sendOptimisticMessage({
+        scopeKey,
+        topicId: targetTopicId,
+        afterMaxSeq,
+        getCurrentMaxSeq: () => maxPositiveSeq(getTargetConfirmed()),
+        getConfirmedMessages: getTargetConfirmed,
+        verifyUnsent: async () =>
+          (await api.listMessages(targetTopicId, { compact: true, afterSeq: afterMaxSeq, limit: 20 })).messages ?? [],
+        senderName: prefs.userProfile.name,
+        content,
+        attachments,
+        attachmentIds: attIds,
+        delivery,
+        quote,
+        post: () => api.postMessage(targetTopicId, content, { attachmentIds: attIds, quote, delivery }),
+        onSettled: (res) => stream.applySentResult(targetTopicId, res),
+        onSavedError: (err) => toast.error(err.message),
+        onFailure: (msg) => toast.error(msg),
+      });
     },
     onCancel: async (keepQueue = false, agentId?: string) => {
       const targetAgentId = (agentId ?? "").trim();
@@ -169,14 +220,24 @@ function TopicChatSlot(
 ) {
   const {
     activeTopic, activeTopicWorks, approvalsById, workspace, prefs, modals, extras, workbench, stream, worktrees,
-    actions, openTopicById, onMigrationStarted, activeGroup, onOpenGroupInvite,
+    actions, openTopicById, activeGroup, onOpenGroupInvite,
     onOpenGroupSafetySettings, onTightenGroupWakePolicy, onTightenFriendPolicy,
   } = props;
   const rsiBoardWork = activeTopic.endlessMode ? pickRsiBoard(activeTopicWorks) : null;
   const rsiBoard = rsiBoardWork
     ? { version: rsiBoardWork.latestVersion, title: rsiBoardWork.title, open: () => workbench.openWorkView(rsiBoardWork.id) }
     : null;
-  const h = buildTopicChatHandlers(props);
+  const resolvedMessagesRef = useRef(stream.resolvedTopicMessages);
+  resolvedMessagesRef.current = stream.resolvedTopicMessages;
+  const activeTopicIdRef = useRef(activeTopic.id);
+  activeTopicIdRef.current = activeTopic.id;
+  const optimisticScopeKey = buildOptimisticScopeKey(relayClient.getActiveHostId(), activeTopic.id);
+  const pendingOutgoing = useOptimisticMessages(optimisticScopeKey);
+  const displayedMessages = useMemo(
+    () => mergeOptimisticMessages(stream.resolvedTopicMessages, pendingOutgoing),
+    [stream.resolvedTopicMessages, pendingOutgoing],
+  );
+  const h = buildTopicChatHandlers(props, resolvedMessagesRef, activeTopicIdRef);
   const isCompanionActiveTopic = isCompanionDailyTopic(
     activeTopic,
     extras.companion?.config.topicId,
@@ -229,8 +290,10 @@ function TopicChatSlot(
       focusComposerTick={workbench.focusComposerTick}
       topic={activeTopic}
       projects={workspace.projects}
-      messages={stream.resolvedTopicMessages}
+      messages={displayedMessages}
       messagesLoaded={stream.resolvedTopicMessagesLoaded}
+      messagesLoadError={stream.resolvedTopicMessagesLoadError}
+      onRetryLoadMessages={stream.retryLoadMessages}
       messagesAuthoritative={stream.resolvedTopicMessagesAuthoritative}
       messagesSyncEpoch={stream.resolvedTopicMessagesSyncEpoch}
       hasMoreMessages={stream.resolvedHasMoreMessages}
@@ -274,7 +337,6 @@ function TopicChatSlot(
       onDismissStatus={async () => {
         workspace.updateKnownTopic(await api.dismissNeedsReply(activeTopic.id));
       }}
-      onMigrationStarted={onMigrationStarted}
       onOpenMemberSettings={h.onOpenMemberSettings}
       onUnarchiveTopic={async () => actions.handleUnarchiveTopic(activeTopic.id)}
       onDeleteTopicPermanently={async () => actions.handleDeleteTopicPermanently(activeTopic.id)}
@@ -383,7 +445,7 @@ function TopicSceneSlot({
   actions,
   openTopicById,
   openWorkLibrary,
-}: Omit<TopicWorkbenchPaneProps, "approvalsById" | "onMigrationStarted" | "onOpenTopic">) {
+}: Omit<TopicWorkbenchPaneProps, "approvalsById" | "onOpenTopic">) {
   return (
     <ScenePanel
       runningPanel={<SceneRunning topics={workspace.topics} agents={workspace.agents}
@@ -480,10 +542,17 @@ function TopicSceneSlot({
 }
 
 export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
-  const { activeTopic, workspace, prefs, modals, extras, workbench, openWorkLibrary, onOpenTopic } = props;
+  const { activeTopic, workspace, prefs, modals, extras, workbench, openWorkLibrary, onOpenTopic, onChatCanvasMounted } = props;
   const { L } = prefs.i18nCtxValue;
   const [groupInviteOpen, setGroupInviteOpen] = useState(false);
   const [groupFocusSafetyTick, setGroupFocusSafetyTick] = useState(0);
+
+  useLayoutEffect(() => {
+    onChatCanvasMounted?.(activeTopic.id);
+    return () => {
+      onChatCanvasMounted?.(null, activeTopic.id);
+    };
+  }, [activeTopic.id, onChatCanvasMounted]);
 
   const activeGroupId = isGroupTopic(activeTopic) ? groupIdFromTopic(activeTopic) : "";
   const activeGroup = activeGroupId
@@ -621,10 +690,12 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
                 myDeviceId={extras.groupsSnapshot?.myDeviceId ?? ""}
                 agents={workspace.agents}
                 friends={extras.friendsSnapshot?.friends ?? []}
+                muted={Boolean(activeTopic.muted)}
                 focusSafetyTick={groupFocusSafetyTick}
                 onClose={() => {
                   workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(curr, false));
                 }}
+                onToggleMute={() => props.onToggleMute(activeTopic)}
                 onSnapshotChange={extras.setGroupsSnapshot}
                 onGroupUpdated={(nextGroup) => {
                   extras.setGroupsSnapshot((prev) =>

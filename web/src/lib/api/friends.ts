@@ -1,4 +1,4 @@
-import { req } from "./client.ts";
+import { assertMutePersisted, req } from "./client.ts";
 import type { Topic } from "./topics.ts";
 
 export interface RelayPairedClient {
@@ -46,6 +46,7 @@ export interface FriendView {
   replyPolicy?: string;
   shareNote?: string;
   exposedCatIds?: string[];
+  muted?: boolean;
   cats: FriendCat[];
   addedAt: string;
   lastContactAt?: string;
@@ -221,14 +222,19 @@ export const friendsApi = {
       `/api/v1/friends/requests/${encodeURIComponent(deviceId)}`,
       { method: "DELETE" },
     ),
-  updateFriend: (
+  updateFriend: async (
     deviceId: string,
-    patch: { replyPolicy?: "auto" | "ask_before_send"; name?: string; manualLanAddrs?: string[]; shareNote?: string; exposedCatIds?: string[] },
-  ) =>
-    req<FriendsSnapshot>(`/api/v1/friends/${encodeURIComponent(deviceId)}`, {
+    patch: { replyPolicy?: "auto" | "ask_before_send"; name?: string; manualLanAddrs?: string[]; shareNote?: string; exposedCatIds?: string[]; muted?: boolean },
+  ) => {
+    const snap = await req<FriendsSnapshot>(`/api/v1/friends/${encodeURIComponent(deviceId)}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
-    }),
+    });
+    if (typeof patch.muted === "boolean") {
+      assertMutePersisted(snap.friends.find((f) => f.deviceId === deviceId)?.muted, patch.muted);
+    }
+    return snap;
+  },
   removeFriend: (deviceId: string) =>
     req<FriendsSnapshot>(`/api/v1/friends/${encodeURIComponent(deviceId)}`, {
       method: "DELETE",

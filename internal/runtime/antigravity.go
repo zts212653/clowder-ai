@@ -85,6 +85,7 @@ func (r *AntigravityRunner) Run(ctx context.Context, req RunRequest) (RunHandle,
 	req.Env = cleanEnv
 	acp := &ACPRunner{
 		AllowConcurrentPromptSteer: true,
+		RequireModelCatalog:        true,
 		Binary:                     bin,
 		BuildArgs:                  func(_ RunRequest) []string { return buildAntigravityArgs(origReq) },
 		EnvStrip:                   antigravityParentEnvStrip,

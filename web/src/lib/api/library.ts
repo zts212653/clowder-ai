@@ -426,6 +426,7 @@ export interface LibraryViewData {
   projects: LibraryProject[];
   magpieDir?: string;
   magpieDetected: boolean;
+  magpieImported?: boolean;
   problems?: LibraryProblem[];
 }
 

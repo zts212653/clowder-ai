@@ -1,0 +1,68 @@
+/* PageHeader — one 46px row for every full-page view: title, primary switch, right-side actions.
+ * It is a query container (content width = panel width - 36px), so pages fold their own
+ * actions with `@container page-head (...)` instead of wrapping onto a second row. */
+
+.page-head {
+  container: page-head / inline-size;
+  height: 46px;
+  flex-shrink: 0;
+  min-width: 0;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--paper);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.page-head-title {
+  font-size: 1.03571rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.page-head-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85714rem;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Full-size pills in a 28px track, level with the 28px actions on the right.
+ * Last resort in very narrow windows: the switch scrolls so the actions stay reachable. */
+.page-head-tabs {
+  padding: 1px;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.page-head-tabs .seg-btn {
+  flex-shrink: 0;
+}
+
+.page-head-count {
+  font-size: 0.78571rem;
+  font-weight: 400;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.page-head-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 1000;
+}
+
+/* A resting filter is 26px plus its 1px outer ring; the filtered state has no ring. */
+.page-head-actions .sf-trigger.is-filtered {
+  min-height: 28px;
+}

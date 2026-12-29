@@ -122,6 +122,7 @@ type Friend struct {
 	// Local-only privacy policy. Never populated from remote handshake payloads.
 	ShareNote     string   `json:"shareNote,omitempty"`
 	ExposedCatIDs []string `json:"exposedCatIds,omitempty"`
+	Muted         bool     `json:"muted,omitempty"`
 }
 
 // FriendRequest represents a pending incoming or outgoing friend request persisted in friends.json.
@@ -352,12 +353,7 @@ func (fs *fileStore) snapshot() FileState {
 	cp.Profile.ExposedCatIDs = append([]string(nil), fs.state.Profile.ExposedCatIDs...)
 	cp.Profile.ExtraLANAddrs = append([]string(nil), fs.state.Profile.ExtraLANAddrs...)
 	for i, f := range fs.state.Friends {
-		fc := f
-		fc.LANAddrs = append([]string(nil), f.LANAddrs...)
-		fc.ManualLANAddrs = append([]string(nil), f.ManualLANAddrs...)
-		fc.Cats = append([]FriendCat(nil), f.Cats...)
-		fc.ExposedCatIDs = append([]string(nil), f.ExposedCatIDs...)
-		cp.Friends[i] = fc
+		cp.Friends[i] = cloneFriend(f)
 	}
 	for i, r := range fs.state.IncomingRequests {
 		cp.IncomingRequests[i] = cloneFriendRequest(r)
@@ -443,6 +439,7 @@ func (fs *fileStore) upsertFriend(f Friend) error {
 			f.ReplyPolicy = existing.ReplyPolicy
 			f.ShareNote = existing.ShareNote
 			f.ExposedCatIDs = append([]string(nil), existing.ExposedCatIDs...)
+			f.Muted = existing.Muted
 			fs.state.Friends[i] = f
 			return fs.saveLocked()
 		}
@@ -455,7 +452,7 @@ func (fs *fileStore) upsertFriend(f Friend) error {
 	return fs.saveLocked()
 }
 
-func (fs *fileStore) updateFriendMeta(deviceID string, name *string, manualLANAddrs *[]string, replyPolicy, shareNote *string, exposedCatIDs *[]string) (Friend, bool, error) {
+func (fs *fileStore) updateFriendMeta(deviceID string, name *string, manualLANAddrs *[]string, replyPolicy, shareNote *string, exposedCatIDs *[]string, muted *bool) (Friend, bool, error) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 	if fs.closed {
@@ -465,6 +462,7 @@ func (fs *fileStore) updateFriendMeta(deviceID string, name *string, manualLANAd
 		if fs.state.Friends[i].DeviceID != deviceID {
 			continue
 		}
+		prev := cloneFriend(fs.state.Friends[i])
 		if name != nil {
 			trimmed := strings.TrimSpace(*name)
 			if trimmed != "" {
@@ -483,8 +481,14 @@ func (fs *fileStore) updateFriendMeta(deviceID string, name *string, manualLANAd
 		if exposedCatIDs != nil {
 			fs.state.Friends[i].ExposedCatIDs = *exposedCatIDs
 		}
-		out := fs.state.Friends[i]
-		return out, true, fs.saveLocked()
+		if muted != nil {
+			fs.state.Friends[i].Muted = *muted
+		}
+		if err := fs.saveLocked(); err != nil {
+			fs.state.Friends[i] = prev
+			return Friend{}, false, err
+		}
+		return cloneFriend(fs.state.Friends[i]), true, nil
 	}
 	return Friend{}, false, nil
 }

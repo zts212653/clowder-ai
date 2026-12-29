@@ -123,6 +123,8 @@ type Topic struct {
 	Status              TopicStatus       `json:"status"`
 	StatusNote          string            `json:"statusNote"`
 	NeedsReplyNote      string            `json:"needsReplyNote,omitempty"`
+	LastMessagePreview  string            `json:"lastMessagePreview,omitempty"`
+	LastMessageSender   string            `json:"lastMessageSender,omitempty"`
 	AttentionMessageID  string            `json:"attentionMessageId,omitempty"`
 	AttentionAgentID    string            `json:"attentionAgentId,omitempty"`
 	AttentionAt         *time.Time        `json:"attentionAt,omitempty"`
@@ -145,6 +147,7 @@ type Topic struct {
 	ParticipantAgentIDs []string          `json:"participantAgentIds"`
 	ActiveAgentIDs      []string          `json:"activeAgentIds,omitempty"`
 	Pinned              bool              `json:"pinned"`
+	Muted               bool              `json:"muted"`
 	SortOrder           int64             `json:"sortOrder"`
 	Archived            bool              `json:"archived"`
 	ArchivedAt          *time.Time        `json:"archivedAt,omitempty"`

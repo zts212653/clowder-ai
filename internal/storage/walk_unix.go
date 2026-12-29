@@ -8,10 +8,9 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"golang.org/x/sys/unix"
 )
-
-func resolveRoot(p string) (string, error) { return filepath.EvalSymlinks(p) }
 
 func link(fi os.FileInfo) bool { return fi.Mode()&os.ModeSymlink != 0 }
 
@@ -62,4 +61,12 @@ func volume(p string) (Volume, error) {
 		p = parent
 	}
 	return Volume{p, uint64(s.Blocks) * uint64(s.Bsize), uint64(s.Bavail) * uint64(s.Bsize)}, nil
+}
+
+func inspectRoot(p string, info *os.FileInfo) (string, error) {
+	path, err := procutil.EvalPath(p)
+	if err == nil {
+		*info, err = os.Lstat(path)
+	}
+	return path, err
 }

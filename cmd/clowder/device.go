@@ -53,7 +53,7 @@ func parseDeviceSubFlags(name string, args []string, defaultDB string) (apiURL s
 	fs.SetOutput(io.Discard)
 	apiFlag := fs.String("api", "", "Clowder server API URL")
 	jsonFlag := fs.Bool("json", false, "output raw JSON")
-	if err = fs.Parse(args); err != nil {
+	if err = parseFlags(fs, args); err != nil {
 		return "", false, nil, err
 	}
 	apiURL = resolvePeerAPIURL(*apiFlag, defaultDB)

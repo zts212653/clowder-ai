@@ -54,6 +54,12 @@ func TestAllBuiltinHarnessesUsageParity(t *testing.T) {
 			if strings.TrimSpace(qsp.ProviderID) == "" || (!qsp.AccountBacked && qsp.Probe == nil) {
 				t.Errorf("CLI %q 声明 QuotaModeDirect，但缺少 ProviderID 或 Probe 函数", sp.ID)
 			}
+			if got := AdapterQuotaProvider(sp.ID); got != qsp.ProviderID {
+				t.Errorf("AdapterQuotaProvider(%q) = %q, want %q", sp.ID, got, qsp.ProviderID)
+			}
+			if got := CanonicalQuotaProvider(sp.ID); got != qsp.ProviderID {
+				t.Errorf("CanonicalQuotaProvider(%q) = %q, want %q", sp.ID, got, qsp.ProviderID)
+			}
 		case QuotaModeDelegated:
 			if strings.TrimSpace(qsp.DelegatedNote) == "" {
 				t.Errorf("CLI %q 声明 QuotaModeDelegated，但缺少 DelegatedNote 说明", sp.ID)
@@ -61,6 +67,9 @@ func TestAllBuiltinHarnessesUsageParity(t *testing.T) {
 		default:
 			t.Errorf("CLI %q 的 QuotaSpec Mode=%q 非法", sp.ID, qsp.Mode)
 		}
+	}
+	if AdapterQuotaProvider("pi") != "google-ai-ultra" || CanonicalQuotaProvider("dsh") != "deepseek" || CanonicalQuotaProvider("all") != "" {
+		t.Errorf("unexpected alias mappings: pi=%q dsh=%q all=%q", AdapterQuotaProvider("pi"), CanonicalQuotaProvider("dsh"), CanonicalQuotaProvider("all"))
 	}
 
 	// Ensure no orphan SpecID exists outside runtime.BuiltinSpecs().

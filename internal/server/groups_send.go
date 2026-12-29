@@ -278,3 +278,45 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 	}
 	return rec.Seq, g.TopicID, nil
 }
+
+func (s *Server) handleRemoveGroupMember(w http.ResponseWriter, r *http.Request) {
+	if s.rejectAgentOrCLIRequest(w, r, "仅主人本人可移出群成员") {
+		return
+	}
+	if s.remoteState.groups == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("cat groups unavailable"))
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	deviceID := strings.TrimSpace(r.PathValue("deviceId"))
+	snap, err := s.remoteState.groups.RemoveMember(r.Context(), id, deviceID)
+	if err != nil {
+		writeGroupErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleTransferGroupOwner(w http.ResponseWriter, r *http.Request) {
+	if s.rejectAgentOrCLIRequest(w, r, "仅主人本人可转让群主") {
+		return
+	}
+	if s.remoteState.groups == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("cat groups unavailable"))
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	var body struct {
+		DeviceID string `json:"deviceId"`
+	}
+	if err := decodeJSONWithLimit(r, &body, defaultJSONBodyLimitBytes); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	snap, err := s.remoteState.groups.TransferOwner(r.Context(), id, body.DeviceID)
+	if err != nil {
+		writeGroupErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}

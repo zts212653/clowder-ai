@@ -23,7 +23,7 @@ func newLastEventHarness(t *testing.T) *lastEventHarness {
 	t.Cleanup(unsub)
 
 	eng := &Engine{broker: broker}
-	slot := &agentSlot{startedAt: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)}
+	slot := &agentSlot{slotTurnState: slotTurnState{startedAt: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)}}
 	sb := newStreamBuffer("topic-last-event", "msg-1")
 	sb.appendToolEvent(store.ToolEvent{ID: "t1", Type: "tool_use", ToolName: "bash", Status: "pending", Timestamp: time.Now().UTC()})
 	sb.appendToolEvent(store.ToolEvent{ID: "t2", Type: "tool_use", ToolName: "bash", Status: "pending", Timestamp: time.Now().UTC()})

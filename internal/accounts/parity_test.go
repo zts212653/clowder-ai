@@ -346,7 +346,7 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 		Auth: json.RawMessage(`{"tokens":{"access_token":"dead"}}`),
 	}
 
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	_ = m.writeVaultLocked(VaultFile{
 		Version: 1,
 		Accounts: []Account{
@@ -355,7 +355,7 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 			copilotAcc, cursorAcc, qwenAcc, codebuddyAcc, traeAcc, codeartsAcc, lapsedAcc,
 		},
 	})
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	// Verify EVERY built-in CLI in runtime.BuiltinSpecs() can materialize an isolated runtime.
 	byAdapter := map[string]Account{
@@ -426,9 +426,9 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 	prepA.Cleanup()
 	prepB.Cleanup()
 
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	vAfter := m.readVaultLocked()
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	idxA := findAccountIndex(vAfter.Accounts, codexA.ID, AdapterCodex)
 	if !strings.Contains(string(vAfter.Accounts[idxA].Auth), "codex-tok-a-ROTATED") {
 		t.Fatalf("Cleanup() did not sync rotated token back to vault: %s", string(vAfter.Accounts[idxA].Auth))
@@ -477,5 +477,65 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 	}
 	if _, err := m.PrepareAccountRuntime(ctx, AdapterCodex, "nonexistent"); err == nil {
 		t.Fatal("expected error for nonexistent bound account")
+	}
+}
+
+func TestCopilotJSONCConfigLifecycle(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := t.TempDir()
+	vaultPath := filepath.Join(tmp, "accounts.json")
+	copilotHome := filepath.Join(tmp, "copilot")
+	m := NewManager(vaultPath)
+	m.allowKeychain = false
+	m.copilotHomeFn = func() string { return copilotHome }
+
+	liveJSONC := "// GitHub Copilot CLI config\n{\n  \"loggedInUsers\": [{\"host\": \"https://github.com\", \"login\": \"old\"}, {\"host\": \"https://github.com\", \"login\": \"wayno9386\"}],\n  \"lastLoggedInUser\": {\"host\": \"https://github.com\", \"login\": \"wayno9386\",},\n}\n"
+	if err := writeFileAtomic(filepath.Join(copilotHome, "config.json"), []byte(liveJSONC), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Live discovery parses JSONC camelCase config and persists valid JSON to vault.
+	liveAcc, ok := m.ActiveAccount(ctx, AdapterCopilot)
+	if !ok || liveAcc.User != "wayno9386" {
+		t.Fatalf("expected active live copilot account wayno9386, got ok=%v acc=%+v", ok, liveAcc)
+	}
+	if vaultRaw, err := os.ReadFile(vaultPath); err != nil || !json.Valid(vaultRaw) || strings.Contains(string(vaultRaw), "// GitHub") {
+		t.Fatalf("expected valid comment-free accounts.json vault, err=%v raw=%s", err, string(vaultRaw))
+	}
+
+	// 2. PrepareAccountRuntime + Cleanup normalizes CLI-rewritten JSONC comments on sync-back.
+	prep, err := m.PrepareAccountRuntime(ctx, AdapterCopilot, liveAcc.ID)
+	if err != nil {
+		t.Fatalf("PrepareAccountRuntime: %v", err)
+	}
+	updatedJSONC := "// Copilot rewrote header on startup\n{\n  \"loggedInUsers\": [{\"host\": \"https://github.com\", \"login\": \"wayno9386\"}],\n  \"lastLoggedInUser\": {\"host\": \"https://github.com\", \"login\": \"wayno9386\"},\n  \"trustedFolders\": [\"C:\\\\work\"]\n}\n"
+	if err := writeFileAtomic(filepath.Join(prep.ExtraEnv["COPILOT_HOME"], "config.json"), []byte(updatedJSONC), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prep.Cleanup()
+	if vaultRaw, err := os.ReadFile(vaultPath); err != nil || !json.Valid(vaultRaw) || !strings.Contains(string(vaultRaw), "trustedFolders") || strings.Contains(string(vaultRaw), "// Copilot") {
+		t.Fatalf("expected sync-back to persist comment-free updated JSON, err=%v raw=%s", err, string(vaultRaw))
+	}
+
+	// 3. ImportFromIsolatedDir rejects empty seed config and accepts JSONC login output.
+	isoDir := t.TempDir()
+	_ = writeFileAtomic(filepath.Join(isoDir, "config.json"), []byte("// empty\n{\"storeTokenPlaintext\":true,\"loggedInUsers\":[]}\n"), 0o600)
+	if _, err := m.ImportFromIsolatedDir(ctx, AdapterCopilot, isoDir, "Empty"); err == nil {
+		t.Fatal("expected unauthenticated config.json import to fail")
+	}
+	_ = writeFileAtomic(filepath.Join(isoDir, "config.json"), []byte("// iso\n{\"lastLoggedInUser\":{\"host\":\"https://github.com\",\"login\":\"iso-user\"}}\n"), 0o600)
+	if imp, err := m.ImportFromIsolatedDir(ctx, AdapterCopilot, isoDir, "Work"); err != nil || imp.User != "iso-user" || imp.Alias != "Work" {
+		t.Fatalf("ImportFromIsolatedDir jsonc failed: acc=%+v err=%v", imp, err)
+	}
+
+	// 4. AddTokenAccount parses pasted JSONC config directly and keeps raw PATs as api_key.
+	pasted, err := m.AddTokenAccount(ctx, AdapterCopilot, "// pasted\n{\"loggedInUsers\":[{\"login\":\"pasted-user\"}]}\n", "Pasted")
+	if err != nil || pasted.User != "pasted-user" || pasted.AuthKind != AuthKindOAuth {
+		t.Fatalf("AddTokenAccount jsonc = (%+v, %v), want user=pasted-user oauth", pasted, err)
+	}
+	pat, err := m.AddTokenAccount(ctx, AdapterCopilot, "github_pat_1234567890", "PAT")
+	if err != nil || pat.AuthKind != AuthKindAPIKey {
+		t.Fatalf("AddTokenAccount PAT = (%+v, %v), want api_key", pat, err)
 	}
 }

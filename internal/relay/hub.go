@@ -47,6 +47,7 @@ type Hub struct {
 	roomMsgDevLimit      *rateCounterLimiter
 	fileUploadCountLimit *rateCounterLimiter
 	fileUploadBytesLimit *rateCounterLimiter
+	conns                *connLimiter
 
 	roomReplayMu sync.Mutex
 	roomReplays  map[string]time.Time
@@ -158,6 +159,7 @@ func NewHub(token string, webFS fs.FS, version string) *Hub {
 		roomMsgDevLimit:      newRateCounterLimiter(DefaultRoomMsgMaxPerDevMin, time.Minute),
 		fileUploadCountLimit: newRateCounterLimiter(DefaultFileUploadMaxPerIPMin, time.Minute),
 		fileUploadBytesLimit: newRateCounterLimiter(DefaultFileUploadBytesPerIPDay, 24*time.Hour),
+		conns:                &connLimiter{perIP: make(map[string]int), maxPerIP: DefaultMaxConnsPerIP, maxTotal: maxRelayConns},
 	}
 }
 
@@ -297,8 +299,8 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("GET /relay/protocol", h.handleProtocolDoc)
 	mux.HandleFunc("GET /relay/protocol.md", h.handleProtocolDoc)
 	mux.HandleFunc("GET /llms.txt", h.handleProtocolDoc)
-	mux.HandleFunc("GET /relay/daemon", h.handleDaemonWS)
-	mux.HandleFunc("GET /relay/client", h.handleClientWS)
+	mux.HandleFunc("GET /relay/daemon", h.limitConns(h.handleDaemonWS))
+	mux.HandleFunc("GET /relay/client", h.limitConns(h.handleClientWS))
 	mux.HandleFunc("PUT /relay/invites/{id}", h.handlePutBlindInvite)
 	mux.HandleFunc("GET /relay/invites/{id}", h.handleGetBlindInvite)
 	mux.HandleFunc("DELETE /relay/invites/{id}", h.handleDeleteBlindInvite)

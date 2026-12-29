@@ -50,10 +50,29 @@
         walk(root,0)
         return result(lines.join('\n').slice(0,limit))
       }
-      case 'browser_click':
-        el.scrollIntoView({block:'center'}); el.click()
-        if (a.Double) {el.click(); el.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,detail:2}))}
+      case 'browser_click': {
+        if (el) {
+          el.scrollIntoView({block:'center'}); el.click()
+          if (a.Double) {el.click(); el.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,detail:2}))}
+        } else if (typeof a.X === 'number' && typeof a.Y === 'number') {
+          const target = document.elementFromPoint(a.X, a.Y)
+          if (!target) throw Error('UNACTIONABLE: no element at coordinates ('+a.X+', '+a.Y+')')
+          if (target.tagName === 'IFRAME' || target.tagName === 'FRAME') {
+            throw Error('UNSUPPORTED: WKWebView cannot coordinate-click inside an iframe. Connect the external Chrome extension and use browser_tabs(action=use, browser=Chrome)')
+          }
+          const ev = {bubbles:true, cancelable:true, view:window, clientX:a.X, clientY:a.Y, button:0, buttons:1}
+          const clicks = a.Double ? 2 : 1
+          for (let i = 1; i <= clicks; i++) {
+            target.dispatchEvent(new MouseEvent('mousedown', {...ev, detail:i}))
+            target.dispatchEvent(new MouseEvent('mouseup', {...ev, buttons:0, detail:i}))
+            target.dispatchEvent(new MouseEvent('click', {...ev, buttons:0, detail:i}))
+          }
+          if (a.Double) target.dispatchEvent(new MouseEvent('dblclick', {...ev, buttons:0, detail:2}))
+        } else {
+          throw Error('BAD_ARGS: provide either ref or x and y coordinates')
+        }
         break
+      }
       case 'browser_type': {
         el.focus()
         if (el.disabled || el.readOnly) throw Error('Element is not editable')

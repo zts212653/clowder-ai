@@ -30,6 +30,7 @@ function ScheduleEditor({
   const [cronExpr, setCronExpr] = useState(schedule?.cronExpr ?? "0 9 * * *");
   const [prompt, setPrompt] = useState(schedule?.prompt ?? "");
   const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
+  const [silent, setSilent] = useState(schedule?.silent ?? false);
   const [agentIds, setAgentIds] = useState<string[]>(schedule?.agentIds ?? []);
   const [saving, setSaving] = useState(false);
 
@@ -45,23 +46,19 @@ function ScheduleEditor({
     }
     setSaving(true);
     try {
+      const payload = {
+        name: name.trim(),
+        cronExpr: cronExpr.trim(),
+        prompt: prompt.trim(),
+        enabled,
+        silent,
+        agentIds,
+      };
       if (schedule) {
-        await api.updateSchedule(schedule.id, {
-          name: name.trim(),
-          cronExpr: cronExpr.trim(),
-          prompt: prompt.trim(),
-          enabled,
-          agentIds,
-        });
+        await api.updateSchedule(schedule.id, payload);
         showToast(L("定时任务已更新", "Schedule updated"));
       } else {
-        await api.createSchedule({
-          name: name.trim(),
-          cronExpr: cronExpr.trim(),
-          prompt: prompt.trim(),
-          enabled,
-          agentIds,
-        });
+        await api.createSchedule(payload);
         showToast(L("已创建定时任务", "Schedule created"));
       }
       onSaved();
@@ -144,15 +141,15 @@ function ScheduleEditor({
           </div>
         )}
 
-        <div className="m-wb-toggle-row">
-          <span>{L("启用该定时任务", "Enable schedule")}</span>
-          <button
-            type="button"
-            className={`m-wb-switch${enabled ? " is-on" : ""}`}
-            onClick={() => setEnabled((v) => !v)}
-            aria-label={L("切换启用", "Toggle enabled")}
-          />
-        </div>
+        {[
+          { label: L("启用该定时任务", "Enable schedule"), aria: L("切换启用", "Toggle enabled"), value: enabled, toggle: () => setEnabled((v) => !v) },
+          { label: L("静默完工（出错或 @你 仍提醒）", "Silent on completion"), aria: L("切换静默完工", "Toggle silent on completion"), value: silent, toggle: () => setSilent((v) => !v) },
+        ].map((row) => (
+          <div key={row.aria} className="m-wb-toggle-row">
+            <span>{row.label}</span>
+            <button type="button" className={`m-wb-switch${row.value ? " is-on" : ""}`} onClick={row.toggle} aria-label={row.aria} />
+          </div>
+        ))}
 
         {schedule?.checkCmd && (
           <div className="m-wb-sub">

@@ -1,10 +1,13 @@
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from "react";
 import { api, type ProjectWorktrees, type Topic } from "../../lib/api";
+import { openContextMenuFromEvent, readClipboardPlainText } from "../../lib/contextMenu";
 import { useI18n } from "../../lib/i18n";
+import { writeTextToClipboard } from "../../lib/messageCopy";
 import { relayClient } from "../../lib/relayClient";
+import { toast } from "../../lib/toast";
 import type { TerminalTab } from "../../lib/workbenchTabs";
 import {
   extractTerminalQuote,
@@ -25,7 +28,7 @@ interface TerminalTabViewProps {
 }
 
 const TERM_FONT_FAMILY =
-  '"Noto Sans Mono Variable", "Noto Sans Mono", ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "Noto Sans SC", monospace';
+  '"Noto Sans Mono Variable", "Noto Sans Mono", ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "PingFang SC", "Noto Sans SC", "DengXian", monospace';
 
 function buildDirOptions(
   topic: Topic,
@@ -127,6 +130,82 @@ function useXtermMount(
   return { termRef, fitRef };
 }
 
+function openTerminalContextMenu(
+  e: ReactMouseEvent<HTMLDivElement>,
+  deps: {
+    term: Terminal | null;
+    ws: TerminalSocket | null;
+    onSendToChat: () => void;
+    onClear: () => void;
+    L: (zh: string, en: string) => string;
+  },
+) {
+  const { term, ws, onSendToChat, onClear, L } = deps;
+  const selected = term?.hasSelection() ? term.getSelection() : "";
+  const canPaste = Boolean(term && ws?.isOpen());
+  openContextMenuFromEvent(
+    e,
+    [
+      {
+        kind: "item",
+        id: "term-copy",
+        label: L("复制", "Copy"),
+        icon: "copy",
+        disabled: !selected,
+        onSelect: async () => {
+          if (!selected) return;
+          const ok = await writeTextToClipboard(selected);
+          if (ok) toast.success(L("已复制", "Copied"));
+          else toast.error(L("复制失败", "Copy failed"));
+        },
+      },
+      {
+        kind: "item",
+        id: "term-paste",
+        label: L("粘贴", "Paste"),
+        icon: "clipboard",
+        disabled: !canPaste,
+        onSelect: async () => {
+          const text = await readClipboardPlainText();
+          if (text === null) {
+            toast.info(L("浏览器限制剪贴板读取，请用快捷键粘贴", "Clipboard read blocked — use keyboard paste"));
+            return;
+          }
+          if (text && term && ws?.isOpen()) {
+            term.focus();
+            term.paste(text);
+          } else {
+            term?.focus();
+          }
+        },
+      },
+      {
+        kind: "item",
+        id: "term-quote",
+        label: selected
+          ? L("引用选中内容到对话", "Quote selection to chat")
+          : L("引用终端输出到对话", "Quote output to chat"),
+        icon: "quote",
+        disabled: !term,
+        onSelect: onSendToChat,
+      },
+      { kind: "separator" },
+      {
+        kind: "item",
+        id: "term-clear",
+        label: L("清屏", "Clear"),
+        icon: "eraser",
+        disabled: !term,
+        onSelect: onClear,
+      },
+    ],
+    {
+      ariaLabel: L("终端菜单", "Terminal menu"),
+      returnFocusEl: term?.textarea ?? null,
+    },
+  );
+}
+
 export function TerminalTabView({
   tab,
   topic,
@@ -224,6 +303,19 @@ export function TerminalTabView({
     });
   }, []);
 
+  const handleTerminalContextMenu = useCallback(
+    (e: ReactMouseEvent<HTMLDivElement>) => {
+      openTerminalContextMenu(e, {
+        term: termRef.current,
+        ws: wsRef.current,
+        onSendToChat: handleSendToChat,
+        onClear: handleClear,
+        L,
+      });
+    },
+    [termRef, wsRef, handleSendToChat, handleClear, L],
+  );
+
   if (disabled) {
     return (
       <div className="term-view term-view-empty">
@@ -247,7 +339,12 @@ export function TerminalTabView({
         onClear={handleClear}
         onRestart={() => handleRestart()}
       />
-      <div className="term-canvas-wrap" style={{ background: surfaceMeta.theme.background }} onClick={() => termRef.current?.focus()}>
+      <div
+        className="term-canvas-wrap"
+        style={{ background: surfaceMeta.theme.background }}
+        onClick={() => termRef.current?.focus()}
+        onContextMenu={handleTerminalContextMenu}
+      >
         <div className="term-xterm-host" ref={mountRef} />
       </div>
       {(exitCode !== null || connError) && (

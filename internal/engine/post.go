@@ -145,7 +145,13 @@ func (e *Engine) PostUserMessage(ctx context.Context, in PostInput) (PostResult,
 	if in.SystemGenerated {
 		trigger := userMsg
 		trigger.SenderType = store.SenderSystem
-		return PostResult{Message: userMsg, Routing: routing}, e.dispatchTargets(in.TopicID, routing.TargetAgentIDs, routing.Mode, trigger, routing.Critique, "", "", 0, "")
+		return PostResult{Message: userMsg, Routing: routing}, e.dispatch(dispatchRequest{
+			topicID:  in.TopicID,
+			targets:  routing.TargetAgentIDs,
+			mode:     routing.Mode,
+			trigger:  trigger,
+			critique: routing.Critique,
+		})
 	}
 	return e.deliverUserMessageToTargets(ctx, in, content, delivery, loc, agents, userMsg, routing)
 }
@@ -340,7 +346,14 @@ func (e *Engine) deliverUserMessageToTargets(
 
 	res := PostResult{Message: userMsg, Routing: routing, QueuedEntry: queuedEntry}
 	if len(plan.immediateTargets) > 0 {
-		if err := e.dispatchTargetsWithPriority(in.TopicID, plan.immediateTargets, routing.Mode, userMsg, routing.Critique, "", "", 0, "", plan.prioritizeTargets); err != nil {
+		if err := e.dispatch(dispatchRequest{
+			topicID:       in.TopicID,
+			targets:       plan.immediateTargets,
+			mode:          routing.Mode,
+			trigger:       userMsg,
+			critique:      routing.Critique,
+			prioritizeIDs: plan.prioritizeTargets,
+		}); err != nil {
 			return res, err
 		}
 	}
@@ -379,7 +392,7 @@ func (e *Engine) planUserMessageDelivery(
 			case DeliverySteer:
 				// Explicit steer never silently escalates to a destructive interrupt;
 				// unsupported adapters fall back cleanly into the visible persistent queue.
-				ok, steerErr := e.trySteerPublicActive(topicID, targetID, steerPayload, userMsgID, true, rtAttachments...)
+				ok, steerErr := e.steerPublic(topicID, targetID, steerPayload, userMsgID, rtAttachments...)
 				if ok {
 					plan.steeredIDs = append(plan.steeredIDs, targetID)
 					continue
@@ -390,7 +403,7 @@ func (e *Engine) planUserMessageDelivery(
 				plan.persistentQueueTargets = append(plan.persistentQueueTargets, targetID)
 				continue
 			default: // DeliveryAuto
-				ok, steerErr := e.trySteerPublicActive(topicID, targetID, steerPayload, userMsgID, true, rtAttachments...)
+				ok, steerErr := e.steerPublic(topicID, targetID, steerPayload, userMsgID, rtAttachments...)
 				if ok {
 					plan.steeredIDs = append(plan.steeredIDs, targetID)
 					continue
@@ -538,7 +551,7 @@ func (e *Engine) PingHuman(ctx context.Context, in PingHumanInput) (PingHumanRes
 	}
 
 	tp.NeedsReplyNote = note
-	if len(e.ActiveAgents(in.TopicID)) == 0 {
+	if len(e.ActivePublicAgents(in.TopicID)) == 0 {
 		tp.Status = store.TopicNeedsReply
 		tp.StatusNote = note
 	}

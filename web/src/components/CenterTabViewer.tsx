@@ -37,6 +37,7 @@ import { REMOTE_TUNNEL_MAX_VIDEO_BYTES } from "../lib/fileRef";
 import { PluginViewFrame, useContentProvider } from "../ui/PluginViewFrame";
 import { RelayImage, useRelayMediaUrl } from "../ui/RelayImage";
 import { SelectionQuotePopover } from "../ui/SelectionQuotePopover";
+import { ViewerFindBar, ViewerFindButton, useViewerFind } from "../ui/ViewerFindBar";
 import "./CenterTabViewer.css";
 
 export { makeDiffCenterTab, makeFileCenterTab, makeWorkCenterTab, type CenterTab } from "../lib/workbenchTabs";
@@ -505,10 +506,19 @@ function readCodeLineNumber(node: Node): number | null {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
+function formatFileFindScopeNotice(data: TopicFilePreview | null, L: ReturnType<typeof useI18n>["L"]): string | null {
+  if (!data?.truncated) return null;
+  if (data.startLine && data.endLine && data.totalLines) {
+    return L(`仅查找当前已加载范围（第 ${data.startLine}–${data.endLine} 行，共 ${data.totalLines} 行）`, `Searching loaded range only (lines ${data.startLine}–${data.endLine} of ${data.totalLines})`);
+  }
+  return L("仅查找当前已加载范围（大文件已截断）", "Searching loaded range only (file truncated)");
+}
+
 function FileTabContent(props: FileTabContentProps) {
   const { topicId, tab, softWrap, onToggleWrap, onOpenFile, onQuoteFile, onQuoteSelection, onOpenWork } = props;
   const { L } = useI18n();
   const focusRowRef = useRef<HTMLDivElement>(null);
+  const viewerRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const state = useFileTabData(topicId, tab.fileRef);
   const { data, loading, errorInfo, richMode, setRichMode, lightboxOpen, setLightboxOpen } = state;
@@ -600,8 +610,11 @@ function FileTabContent(props: FileTabContentProps) {
     [modes.isCodeView, modes.showRenderedMd, baseFileRef],
   );
 
+  const find = useViewerFind(Boolean(!loading && !errorInfo && data && !provider && (modes.isCodeView || modes.showRenderedMd)), viewerRef, bodyRef);
+
   const viewerNode = (
     <div
+      ref={viewerRef}
       className={`center-viewer${fs.windowExpanded ? " is-window-fullscreen" : ""}`}
       style={fs.windowExpanded ? { top: fs.desktopTopInset } : undefined}
       role={fs.windowExpanded ? "dialog" : undefined}
@@ -627,11 +640,13 @@ function FileTabContent(props: FileTabContentProps) {
         canWindowFullscreen={canWindowFullscreen}
         windowExpanded={fs.windowExpanded}
         onToggleWindowExpanded={fs.toggleWindowExpanded}
+        findButton={<ViewerFindButton find={find} label={L("查找内容", "Find in file")} />}
         onRichModeChange={setRichMode}
         onToggleWrap={onToggleWrap}
         onQuoteFile={onQuoteFile}
         onCopyPath={ix.handleCopyPath}
       />
+      {find.open && <ViewerFindBar find={find} scopeNotice={formatFileFindScopeNotice(data, L)} />}
       <div ref={bodyRef} className={`center-viewer-body${modes.showRenderedMd ? " is-doc" : ""}`}>
         <FileTabPreviewBody
           topicId={topicId}

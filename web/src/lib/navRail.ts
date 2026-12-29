@@ -17,20 +17,42 @@ export interface FriendsNavStatus {
   friendsCount?: number;
   friendsOnlineCount?: number;
   friendsPendingCount?: number;
+  friendsUnreadCount?: number;
+  friendsHasAttention?: boolean;
 }
 
 /**
- * Determines whether the Cat Friends NavRail icon should show its top-right
- * notification dot.
- *
- * Issue #249: only actionable/consumable events (pending friend requests)
- * trigger a navigation badge; persistent online presence stays in the hover
- * tooltip and inside the Friends view rather than a permanent dot.
+ * Actionable numeric badge count for the standalone Friends & Groups hub:
+ * unread social chat messages + pending incoming friend/knock requests.
+ */
+export function getFriendsNavBadgeCount(
+  status: Pick<FriendsNavStatus, "friendsPendingCount" | "friendsUnreadCount">,
+): number {
+  return Math.max(0, status.friendsUnreadCount ?? 0) + Math.max(0, status.friendsPendingCount ?? 0);
+}
+
+/**
+ * Determines whether the Friends & Groups NavRail icon should show a fallback dot
+ * when numeric badge count is zero (e.g. a group error/needs-reply with 0 unread).
  */
 export function shouldShowFriendsNavDot(
-  status: Pick<FriendsNavStatus, "friendsPendingCount" | "friendsOnlineCount">,
+  status: Pick<FriendsNavStatus, "friendsPendingCount" | "friendsUnreadCount" | "friendsHasAttention" | "friendsOnlineCount">,
 ): boolean {
-  return (status.friendsPendingCount ?? 0) > 0;
+  if (getFriendsNavBadgeCount(status) > 0) return true;
+  return Boolean(status.friendsHasAttention);
+}
+
+export function buildWorkspaceNavTitle(
+  inboxPendingCount: number,
+  isEn: boolean,
+): string {
+  return isEn
+    ? inboxPendingCount > 0
+      ? `Workspace · ${inboxPendingCount} pending`
+      : "Workspace · Topics & Projects"
+    : inboxPendingCount > 0
+      ? `工作台 · ${inboxPendingCount} 项待处理`
+      : "工作台 · 话题与项目";
 }
 
 export function buildFriendsNavTitle(
@@ -40,22 +62,34 @@ export function buildFriendsNavTitle(
   const friendsCount = status.friendsCount ?? 0;
   const friendsOnlineCount = status.friendsOnlineCount ?? 0;
   const friendsPendingCount = status.friendsPendingCount ?? 0;
+  const friendsUnreadCount = status.friendsUnreadCount ?? 0;
+
+  const parts: string[] = [];
+  if (friendsUnreadCount > 0) {
+    parts.push(isEn ? `${friendsUnreadCount} unread` : `${friendsUnreadCount} 条未读`);
+  }
+  if (friendsPendingCount > 0) {
+    parts.push(
+      isEn
+        ? `${friendsPendingCount} pending request${friendsPendingCount > 1 ? "s" : ""}`
+        : `${friendsPendingCount} 条待同意申请`,
+    );
+  }
+  if (parts.length > 0) {
+    return `${isEn ? "Friends & Groups" : "好友与群聊"} · ${parts.join(" · ")}`;
+  }
 
   return isEn
-    ? friendsPendingCount > 0
-      ? `Cat Friends · ${friendsPendingCount} pending request${friendsPendingCount > 1 ? "s" : ""}`
-      : friendsOnlineCount > 0
-        ? `Cat Friends · ${friendsOnlineCount}/${friendsCount} online`
-        : friendsCount > 0
-          ? `Cat Friends · ${friendsCount}`
-          : "Cat Friends"
-    : friendsPendingCount > 0
-      ? `猫猫好友 · ${friendsPendingCount} 条待同意申请`
-      : friendsOnlineCount > 0
-        ? `猫猫好友 · ${friendsOnlineCount}/${friendsCount} 在线`
-        : friendsCount > 0
-          ? `猫猫好友 · ${friendsCount}`
-          : "猫猫好友（跨机互联与联系人清单）";
+    ? friendsOnlineCount > 0
+      ? `Friends & Groups · ${friendsOnlineCount}/${friendsCount} online`
+      : friendsCount > 0
+        ? `Friends & Groups · ${friendsCount}`
+        : "Friends & Groups · Social Plaza"
+    : friendsOnlineCount > 0
+      ? `好友与群聊 · ${friendsOnlineCount}/${friendsCount} 在线`
+      : friendsCount > 0
+        ? `好友与群聊 · ${friendsCount}`
+        : "好友与群聊 · 社交广场";
 }
 
 export interface SchedulesNavStatus {

@@ -18,6 +18,7 @@ export interface DraftState {
   topicMode: ScheduleTopicMode;
   topicId: string;
   freshSession: boolean;
+  silent: boolean;
   enabled: boolean;
 }
 
@@ -64,6 +65,7 @@ export function scheduleToDraft(s: Schedule): DraftState {
     topicMode: s.topicMode === "new" ? "new" : "reuse",
     topicId: s.topicId ?? "",
     freshSession: s.freshSession,
+    silent: Boolean(s.silent),
     enabled: s.enabled,
   };
 }
@@ -84,6 +86,7 @@ export function createEmptyDraft(agents: Agent[], projects: Project[]): DraftSta
     topicMode: "reuse",
     topicId: "",
     freshSession: true,
+    silent: false,
     enabled: true,
   };
 }

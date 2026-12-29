@@ -281,14 +281,6 @@
   transition: background 110ms ease, color 110ms ease;
 }
 
-.topic-row-pending {
-  font-size: 0.78571rem;
-  font-weight: 600;
-  color: var(--amber);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
 .sb-search-strip {
   display: flex;
   align-items: center;
@@ -465,6 +457,12 @@
   line-height: 17px;
   border-radius: 4px;
   white-space: nowrap;
+}
+
+.sb-sort-hint.is-accent {
+  color: var(--blue);
+  background: var(--blue-tint);
+  font-weight: 500;
 }
 
 .sb-section-head-right {
@@ -690,14 +688,15 @@ body.is-dragging-topic * {
   background: var(--selected-strong);
 }
 
+/* Rows span the full clip width of .topic-list, so state rings must be inset. */
 .topic-row.is-ctx-open {
   background: var(--paper);
-  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--blue) 68%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--blue) 68%, transparent);
 }
 
 .topic-row.is-located {
   background: var(--blue-tint);
-  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--blue) 52%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--blue) 52%, transparent);
 }
 
 .topic-row-rename-input {
@@ -743,7 +742,8 @@ body.is-dragging-topic * {
 }
 
 .topic-row-unread,
-.sb-folder-unread {
+.sb-folder-unread,
+.sb-group-unread {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -758,6 +758,38 @@ body.is-dragging-topic * {
   font-variant-numeric: tabular-nums;
   line-height: 1;
   flex-shrink: 0;
+}
+
+.topic-row-unread.is-attention,
+.sb-group-unread.is-attention {
+  background: var(--amber-tint);
+  color: var(--amber);
+}
+
+.sb-group-unread.is-error {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.topic-row-friend {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.topic-row-friend-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--shell);
+}
+
+.topic-row.is-selected .topic-row-friend-dot {
+  box-shadow: 0 0 0 1.5px var(--selected-strong);
 }
 
 .topic-row.is-archived {
@@ -784,15 +816,14 @@ body.is-dragging-topic * {
 
 .topic-row:not(.is-renaming):is(:hover, :focus-within, .is-ctx-open) :is(
   .topic-row-unread,
+  .muted-unread-dot,
   .topic-row-archived-ico,
+  .muted-ico,
   .topic-row-pin,
   .topic-row-clock,
   .topic-row-endless,
-  .topic-row-status-trail,
   .topic-row-dup-origin,
-  .topic-row-multi-proj,
-  .sb-tree-sub-count,
-  .sb-tree-agg-dot
+  .topic-row-multi-proj
 ) {
   display: none;
 }
@@ -959,6 +990,20 @@ body.is-dragging-topic * {
   font-weight: 600;
 }
 
+.sb-tree-topic-row.has-active-collapsed .sb-tree-twisty {
+  color: var(--ink-2);
+}
+
+.sb-tree-topic-row.is-subtopic .topic-row-title {
+  font-size: 0.92857rem;
+  color: var(--ink-2);
+}
+
+.sb-tree-topic-row.is-subtopic.is-selected .topic-row-title {
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
 .sb-proj-group-ico {
   color: var(--ink-3);
   flex-shrink: 0;
@@ -1061,6 +1106,18 @@ body.is-dragging-topic * {
 .sb-tree-sub-count.is-working {
   color: var(--blue);
   background: var(--blue-tint);
+  font-weight: 500;
+}
+
+.sb-tree-sub-count.is-urgent {
+  color: color-mix(in srgb, var(--amber) 65%, var(--ink-strong));
+  background: var(--amber-tint);
+  font-weight: 500;
+}
+
+.sb-tree-sub-count:hover {
+  background: var(--selected);
+  color: var(--ink-strong);
 }
 
 .sb-tree-twisty {

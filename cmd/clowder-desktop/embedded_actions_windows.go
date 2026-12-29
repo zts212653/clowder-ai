@@ -22,7 +22,13 @@ func (t *browserTab) execute(ctx context.Context, r browserRequest, created bool
 		}
 		out["fullSnapshot"] = true
 	case "browser_click":
-		err = e.Click(ctx, a.Ref, a.Button, a.Double, a.Modifiers)
+		if a.Ref != "" {
+			err = e.Click(ctx, a.Ref, a.Button, a.Double, a.Modifiers)
+		} else if a.X != nil && a.Y != nil {
+			err = e.ClickAt(ctx, *a.X, *a.Y, a.Button, a.Double, a.Modifiers)
+		} else {
+			err = errors.New("BAD_ARGS: provide either ref or x and y coordinates")
+		}
 	case "browser_type":
 		err = e.Type(ctx, a.Ref, a.Text, a.Clear == nil || *a.Clear, a.Slowly, a.Submit)
 	case "browser_press":

@@ -1,4 +1,4 @@
-import { Archive, Check, Compass, Folder, Infinity as InfinityIcon, Pin, Plus, X } from "lucide-react";
+import { Archive, BellOff, Check, Compass, Folder, Infinity as InfinityIcon, Pin, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, isGroupTopic, type Agent, type DetectedHarness, type Project, type Topic } from "../../lib/api";
 import { resolveEffectiveNewTopicProjectId } from "../../lib/newTopicPrefs";
@@ -358,6 +358,7 @@ function TopicManageSection({
   onChangeTitle,
   onSaveTitle,
   onTogglePin,
+  onToggleMute,
   onArchive,
 }: {
   activeTopic: Topic;
@@ -367,6 +368,7 @@ function TopicManageSection({
   onChangeTitle: (v: string) => void;
   onSaveTitle: () => void;
   onTogglePin: () => void;
+  onToggleMute: () => void;
   onArchive: () => void;
 }) {
   return (
@@ -401,6 +403,28 @@ function TopicManageSection({
             </span>
           </span>
         </button>
+        <div className="m-bs-div" />
+        <div className="m-dev-row">
+          <BellOff size={14} className="muted-ico" aria-hidden="true" />
+          <div className="m-bs-row-main">
+            <span className="m-bs-row-title">{L("消息免打扰", "Mute notifications")}</span>
+            <span className="m-bs-row-sub">
+              {L(
+                "不弹窗响铃、不计入总红数，待审批与 @ 我仍安静可见",
+                "Silence alerts & global badges; approvals and @mentions stay visible",
+              )}
+            </span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(activeTopic.muted)}
+            aria-label={L("消息免打扰", "Mute notifications")}
+            className={`toggle-switch${activeTopic.muted ? " is-on" : ""}`}
+            disabled={busy}
+            onClick={onToggleMute}
+          />
+        </div>
         <div className="m-bs-div" />
         <button
           type="button"
@@ -544,6 +568,14 @@ function useTopicSettingsActions({
         L("操作失败", "Action failed"),
       );
     },
+    onToggleMute: () => {
+      if (!activeTopic) return;
+      patchTopic(
+        { muted: !activeTopic.muted },
+        (u) => (u.muted ? L("已开启消息免打扰", "Notifications muted") : L("已恢复消息提醒", "Notifications unmuted")),
+        L("操作失败", "Action failed"),
+      );
+    },
     onArchive: () => {
       if (!activeTopic) return;
       patchTopic(
@@ -629,7 +661,7 @@ export function MobileTopicSettingsSheet({
             activeTopic={activeTopic} titleDraft={titleDraft}
             busy={actions.busy} L={L} onChangeTitle={setTitleDraft}
             onSaveTitle={actions.onSaveTitle} onTogglePin={actions.onTogglePin}
-            onArchive={actions.onArchive}
+            onToggleMute={actions.onToggleMute} onArchive={actions.onArchive}
           />
         </>
       )}

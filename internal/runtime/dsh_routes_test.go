@@ -84,7 +84,7 @@ func TestDSHLocalRoutes(t *testing.T) {
 		t.Fatalf("unexpected overlay: %s", data)
 	}
 	// Combined turn-bridge patch must append overlay entries directly (not wrapped in insert).
-	bridgePatch, err := writeDSHPatch(t.TempDir(), plan.overlay)
+	bridgePatch, err := writeDSHPatch(t.TempDir(), plan.overlay, plan.acpConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,5 +195,122 @@ func TestDSHOverlayMergesACPAndLiftsProviderRows(t *testing.T) {
 		if entries[1].Config.Providers[want] == nil {
 			t.Fatalf("missing provider %q in merged overlay: %+v", want, entries[1].Config.Providers)
 		}
+	}
+}
+
+func TestDSHACPDefaultModelResolution(t *testing.T) {
+	tests := []struct {
+		name      string
+		files     map[string]string
+		env       map[string]string
+		wantACP   map[string]string
+		wantProbe map[string]string
+	}{
+		{
+			name:      "vanilla defaults to deepseek-official flash",
+			wantACP:   map[string]string{"provider": "deepseek-official", "model": "deepseek-flash"},
+			wantProbe: map[string]string{"provider": "deepseek-official", "model": "deepseek-flash"},
+		},
+		{
+			name: "follows agent-default-model when llm-deepseek models cleared",
+			files: map[string]string{
+				"profiles/acp/cordis.patch.yml": "- id: llm-deepseek\n  config:\n    models: []\n- id: llm-pi-ai\n  config:\n    providers:\n      custom-gw:\n        apiKeyEnv: TEST_CUSTOM_KEY\n        baseURL: http://127.0.0.1:1/v1\n        models: [{id: my-flash}]\n- id: agent-default-model\n  config:\n    provider: custom-gw\n    model: my-flash\n",
+			},
+			env:       map[string]string{"TEST_CUSTOM_KEY": "sk-test"},
+			wantACP:   map[string]string{"provider": "custom-gw", "model": "my-flash"},
+			wantProbe: map[string]string{"provider": "custom-gw", "model": "my-flash"},
+		},
+		{
+			name: "home cordis.patch.yml overrides profile agent-default-model",
+			files: map[string]string{
+				"profiles/acp/cordis.patch.yml": "- id: agent-default-model\n  config: {provider: p1, model: m1}\n",
+				"cordis.patch.yml":              "- id: agent-default-model\n  config: {provider: p2, model: m2}\n",
+			},
+			wantACP:   map[string]string{"provider": "p2", "model": "m2"},
+			wantProbe: map[string]string{"provider": "p2", "model": "m2"},
+		},
+		{
+			name: "explicit acp entry skips probe override and seeds bridge",
+			files: map[string]string{
+				"profiles/acp/cordis.patch.yml": "- id: acp\n  config: {provider: custom-gw, model: explicit-m}\n",
+			},
+			wantACP:   map[string]string{"provider": "custom-gw", "model": "explicit-m"},
+			wantProbe: nil,
+		},
+		{
+			name: "cleared llm-deepseek without agent-default-model falls back to active provider",
+			files: map[string]string{
+				"profiles/acp/cordis.patch.yml": "- id: llm-deepseek\n  config:\n    models: []\n- id: llm-pi-ai\n  config:\n    providers:\n      custom-gw:\n        baseURL: http://127.0.0.1:1/v1\n        models: [{id: local-m}]\n",
+			},
+			wantACP:   map[string]string{"provider": "custom-gw", "model": "local-m"},
+			wantProbe: map[string]string{"provider": "custom-gw", "model": "local-m"},
+		},
+		{
+			name: "disabled llm-deepseek ignores stale desktop deepseek-official default",
+			files: map[string]string{
+				"profiles/acp/cordis.patch.yml":     "- id: llm-deepseek\n  disabled: true\n",
+				"profiles/desktop/cordis.patch.yml": "- id: agent-default-model\n  config: {provider: deepseek-official, model: deepseek-flash}\n- id: llm-pi-ai\n  config:\n    providers:\n      desk-gw:\n        baseURL: http://127.0.0.1:1/v1\n        models: [{id: desk-m}]\n",
+			},
+			wantACP:   map[string]string{"provider": "desk-gw", "model": "desk-m"},
+			wantProbe: map[string]string{"provider": "desk-gw", "model": "desk-m"},
+		},
+		{
+			name: "custom non-empty llm-deepseek models uses listed model",
+			files: map[string]string{
+				"profiles/acp/cordis.patch.yml": "- id: llm-deepseek\n  config:\n    models: [{id: deepseek-v4-pro}]\n",
+			},
+			wantACP:   map[string]string{"provider": "deepseek-official", "model": "deepseek-v4-pro"},
+			wantProbe: map[string]string{"provider": "deepseek-official", "model": "deepseek-v4-pro"},
+		},
+		{
+			name: "unauthenticated desktop default provider is not seeded into acp",
+			files: map[string]string{
+				"profiles/desktop/cordis.patch.yml": "- id: agent-default-model\n  config: {provider: dead-gw, model: ghost}\n- id: llm-pi-ai\n  config:\n    providers:\n      dead-gw:\n        apiKeyEnv: MISSING_KEY_XYZ\n        baseURL: http://127.0.0.1:1/v1\n        models: [{id: ghost}]\n",
+			},
+			wantACP:   map[string]string{"provider": "deepseek-official", "model": "deepseek-flash"},
+			wantProbe: map[string]string{"provider": "deepseek-official", "model": "deepseek-flash"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("DSH_HOME", home)
+			t.Setenv("DEEPSEEK_API_KEY", "")
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			for rel, body := range tc.files {
+				p := filepath.Join(home, rel)
+				if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(body), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			routes := loadDSHRoutes(nil, nil)
+			if got := routes.acpConfig(); got["provider"] != tc.wantACP["provider"] || got["model"] != tc.wantACP["model"] {
+				t.Fatalf("acpConfig() = %v, want %v", got, tc.wantACP)
+			}
+			gotProbe := routes.probeACPConfig()
+			if tc.wantProbe == nil {
+				if gotProbe != nil {
+					t.Fatalf("probeACPConfig() = %v, want nil", gotProbe)
+				}
+			} else if gotProbe["provider"] != tc.wantProbe["provider"] || gotProbe["model"] != tc.wantProbe["model"] {
+				t.Fatalf("probeACPConfig() = %v, want %v", gotProbe, tc.wantProbe)
+			}
+			bridgePatch, err := writeDSHPatch(t.TempDir(), nil, routes.acpConfig())
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(bridgePatch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(raw), `"provider":"`+tc.wantACP["provider"]+`"`) || !strings.Contains(string(raw), `"model":"`+tc.wantACP["model"]+`"`) {
+				t.Fatalf("bridge patch missing expected acp config %v: %s", tc.wantACP, raw)
+			}
+		})
 	}
 }

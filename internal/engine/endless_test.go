@@ -476,12 +476,49 @@ func TestRSITurnDispatchAndParentScope(t *testing.T) {
 		if strings.Count(got.Prompt, "## 先验与线索") != tc.reviews || strings.Count(got.Prompt, "## 约束锁尺") != tc.reviews {
 			t.Errorf("unexpected ledger instructions: %s", got.Prompt)
 		}
-		if want := tc.tp.ID == child.ID && tc.goals == 1; strings.Contains(got.Prompt, "Clean-Sheet") != want ||
-			want && !(strings.Contains(got.Prompt, "常驻事实") && strings.Contains(got.Prompt, "死路") || strings.Contains(got.Prompt, "environment facts") && strings.Contains(got.Prompt, "dead ends")) {
-			t.Errorf("unexpected prior boundary: %s", got.Prompt)
+		if want := tc.tp.ID == child.ID && tc.goals == 1; want && !(strings.Contains(got.Prompt, "死路仅在交付/提交前查重") || strings.Contains(got.Prompt, "check dead ends only before final submission")) {
+			t.Errorf("unexpected parent goal boundary: %s", got.Prompt)
 		}
 		if strings.Count(got.Prompt, "--review") != tc.reviews || strings.Count(got.Prompt, "HTTP_LIMIT") != tc.goals {
 			t.Errorf("topic=%s agent=%s session=%s reply=%s round=%d: %s", tc.tp.Title, tc.agent, tc.session, tc.reply, tc.round, got.Prompt)
 		}
 	}
+}
+
+func TestEndlessGoalResumeChanges(t *testing.T) {
+	t.Parallel()
+	eng, st, _ := newRSIPlainEngine(t)
+	tp := mustTopic(t, st, store.Topic{Title: "HTTP", LeadAgentID: "claude", EndlessMode: true, EndlessGoal: "HTTP_LIMIT", EndlessGoalSource: store.EndlessGoalSourceAgent})
+	tr := turnRunner{e: eng, ctx: t.Context(), tp: tp, turnLocale: i18n.LocaleZhCN, channel: store.ChannelPublic,
+		agent: store.Agent{ID: "codex"}, task: queuedTask{topicID: tp.ID}}
+	check := func(session, prefix, goal string) {
+		t.Helper()
+		want := 0
+		if prefix != "" {
+			want = 1
+		}
+		got, _ := tr.preparePrompt(session)
+		tr.sessLastContextHash = tr.env.hash
+		if strings.Contains(got.Prompt, "<environment_update>") || strings.Count(got.Prompt, "HTTP_") != want ||
+			(prefix != "" && (!strings.HasPrefix(got.Prompt, "[RSI 模式 · "+prefix) || !strings.Contains(got.Prompt, goal))) {
+			t.Fatalf("want %q %q, got %s", prefix, goal, got.Prompt)
+		}
+	}
+	check("", "初始任务基线", "HTTP_LIMIT")
+	check("resume", "", "")
+	before, tail, _ := strings.Cut(tr.env.hash, ";goal=")
+	_, after, _ := strings.Cut(tail, ";")
+	tr.sessLastContextHash = before + ";" + after
+	check("resume", "", "")
+	for _, goal := range []string{"HTTP_LIMIT", "HTTP_NEW"} {
+		if _, err := st.SetTopicEndlessGoalManual(t.Context(), tp.ID, goal); err != nil {
+			t.Fatal(err)
+		}
+		check("resume", "人类锁定目标", goal)
+		check("resume", "", "")
+	}
+	if _, err := st.SetTopicEndlessMode(t.Context(), tp.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	check("resume", "", "")
 }

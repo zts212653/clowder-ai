@@ -163,6 +163,7 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, subKey, ready
 		pending      bytes.Buffer
 		flushCh      <-chan time.Time
 		seenDeltaKey = make(map[deltaFirstKey]struct{}, 8)
+		isOwner      = isOwnerControlRequest(r)
 	)
 	flushPending := func() bool {
 		if flushCh != nil {
@@ -206,10 +207,14 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, subKey, ready
 			}
 			flusher.Flush()
 		case ev := <-ch:
-			if ev.Type == "storage_scan_updated" && !localStorageRequest(r) {
+			if ev.Type == "storage_scan_updated" && !isOwner {
 				continue
 			}
-			payload, err := json.Marshal(ev.Data)
+			evData := ev.Data
+			if !isOwner {
+				evData = sanitizeWorkSSEData(ev.Type, evData)
+			}
+			payload, err := json.Marshal(evData)
 			if err != nil {
 				continue
 			}

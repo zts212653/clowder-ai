@@ -6,37 +6,24 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
-func TestDefaultFastScanSkipsCLIAndKeepsUnmeasuredInventory(t *testing.T) {
+func TestDefaultScanPublishesBeforeGit(t *testing.T) {
 	t.Parallel()
-	dataDir := t.TempDir()
-	dataPath := filepath.Join(dataDir, "clowder.db")
-	if err := os.WriteFile(dataPath, []byte("db"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	src := Sources{DataPath: dataPath}
-	snap, err := src.Scan(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("Scan failed: %v", err)
-	}
-	var cliCount int
-	for _, e := range snap.Entries {
-		if e.Group == "cli" {
-			cliCount++
-			if e.SizeState != SizeUnmeasured {
-				t.Fatalf("expected default fast scan CLI entry %s to be unmeasured, got %s", e.Path, e.SizeState)
-			}
-			if e.Bytes != 0 {
-				t.Fatalf("expected unmeasured CLI entry %s bytes=0, got %d", e.Path, e.Bytes)
-			}
+	db := filepath.Join(t.TempDir(), "db")
+	file(t, db)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	src := Sources{DataPath: db, Worktrees: func(ctx context.Context) ([]Entry, error) { <-ctx.Done(); return nil, ctx.Err() }}
+	_, err := src.Scan(ctx, func(p Snapshot) {
+		if p.Status == "done" && p.Current == ScopeClowder && p.Bytes >= 3 {
+			cancel()
 		}
-	}
-	if cliCount == 0 {
-		t.Fatal("expected CLI inventory entries to remain present for parity")
-	}
-	if snap.Truncated {
-		t.Fatalf("unmeasured CLI entries must not trigger Truncated=true (reason=%s)", snap.TruncatedReason)
+	})
+	if err != context.Canceled {
+		t.Fatal(err)
 	}
 }
 
@@ -187,5 +174,69 @@ func TestClassifyUntrackedReadErrorStaysReadOnly(t *testing.T) {
 	}
 	if got := ClassifyUntrackedCtx(context.Background(), empty, fi); got != UntrackedNormal {
 		t.Fatalf("read error must fall back to %s, got %s", UntrackedNormal, got)
+	}
+}
+
+func TestScratchAndWorktreeContainerScan(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "repo-worktrees")
+	for _, name := range []string{"old/node_modules/stale", "active/.git", "check.log"} {
+		file(t, filepath.Join(dir, name))
+	}
+	scratch := filepath.Join(t.TempDir(), "instance")
+	file(t, filepath.Join(scratch, "topic", "log"))
+	data := filepath.Join(t.TempDir(), "db")
+	file(t, data+".scratch/log")
+	dataAlias := filepath.Join(t.TempDir(), "data-alias")
+	directoryLink(t, filepath.Dir(data), dataAlias)
+	aliasedScratch := filepath.Join(dataAlias, "db.scratch")
+	src := Sources{DataPath: data, ScratchRoots: func(context.Context) []string { return []string{scratch, aliasedScratch} }, Worktrees: func(context.Context) ([]Entry, error) {
+		return Derived(parent, "repo-", nil, map[string]bool{RootKey(dir): true}), nil
+	}}
+	rawEntries, err := src.dataEntries(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedLocalScratch := procutil.ResolveParent(data + ".scratch")
+	rawScratchCount := 0
+	for _, e := range rawEntries {
+		if procutil.SamePath(procutil.ResolveParent(e.Path), resolvedLocalScratch) {
+			rawScratchCount++
+			if e.Name != "db.scratch" {
+				t.Fatalf("dataEntries registered instance scratch with raw name %q", e.Name)
+			}
+		}
+	}
+	if rawScratchCount != 1 {
+		t.Fatalf("expected 1 local scratch entry from dataEntries, got %d", rawScratchCount)
+	}
+	snap, err := src.Scan(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{}
+	for _, p := range []string{scratch, data + ".scratch", filepath.Join(dir, "old"), filepath.Join(dir, "check.log")} {
+		want[procutil.PathKey(procutil.ResolveParent(p))] = true
+	}
+	resolvedDir := procutil.ResolveParent(dir)
+	resolvedActive := procutil.ResolveParent(filepath.Join(dir, "active"))
+	localScratchCount := 0
+	for _, e := range snap.Entries {
+		if procutil.SamePath(e.Path, resolvedDir) || procutil.SamePath(e.Path, resolvedActive) {
+			t.Fatal(e)
+		}
+		if procutil.SamePath(e.Path, resolvedLocalScratch) {
+			localScratchCount++
+			if e.Name != "db.scratch" {
+				t.Fatalf("instance scratch registered with raw name %q", e.Name)
+			}
+		}
+		if e.Bytes > 0 {
+			delete(want, procutil.PathKey(e.Path))
+		}
+	}
+	if localScratchCount != 1 || len(want) > 0 {
+		t.Fatalf("localScratchCount=%d want=%v", localScratchCount, want)
 	}
 }

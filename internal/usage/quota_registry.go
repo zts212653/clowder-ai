@@ -255,6 +255,41 @@ func findDirectQuotaSpec(providerOrAlias string) (QuotaSpec, bool) {
 	return QuotaSpec{}, false
 }
 
+// AdapterQuotaProvider maps a runtime adapter ID (built-in or plugin) to its
+// QuotaCard.Provider key using AllQuotaSpecs() as the single source of truth.
+func AdapterQuotaProvider(adapter string) string {
+	key := strings.ToLower(strings.TrimSpace(adapter))
+	if key == "" {
+		return ""
+	}
+	if key == "pi" {
+		return "google-ai-ultra"
+	}
+	for _, sp := range AllQuotaSpecs() {
+		if sp.SpecID != "" && strings.EqualFold(sp.SpecID, key) && sp.ProviderID != "" {
+			return sp.ProviderID
+		}
+	}
+	return key
+}
+
+// CanonicalQuotaProvider normalizes a provider filter or adapter alias
+// (e.g. "antigravity" -> "agy", "dsh" -> "deepseek", "pi"/"google_ai_ultra" -> "google-ai-ultra")
+// using AllQuotaSpecs().
+func CanonicalQuotaProvider(raw string) string {
+	key := strings.ToLower(strings.TrimSpace(raw))
+	if key == "" || key == "all" {
+		return ""
+	}
+	if key == "pi" {
+		return "google-ai-ultra"
+	}
+	if sp, ok := findDirectQuotaSpec(key); ok && sp.ProviderID != "" {
+		return sp.ProviderID
+	}
+	return key
+}
+
 // SupportsDirectQuota reports whether adapter exposes an authoritative direct quota probe
 // capable of verifying exhaustion and clearing runtime cooldowns automatically.
 func SupportsDirectQuota(adapter string) bool {

@@ -1,5 +1,6 @@
 import { isHiddenSubtopic } from "../../lib/topicFilter";
 import {
+  BellOff,
   Folder,
   Infinity as InfinityIcon,
   Pin,
@@ -9,9 +10,11 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
+  isFriendThreadTopic,
   isFriendTopic,
-  isSocialSidebarTopic,
+  isSocialChatTopic,
   type Agent,
+  type FriendView,
   type MessageSearchHit,
   type Project,
   type Topic,
@@ -21,6 +24,7 @@ import { stripFriendTitlePrefix } from "../../lib/sidebarCatGroups";
 import { splitPinnedTopics } from "../../lib/sidebarView";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
+import { FriendThreadAvatar } from "../../ui/HumanAvatar";
 import { SearchField } from "../../ui/SearchField";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { MobileHostPill, MobileOfflineBanner, MobileUnpairedEmpty } from "./MobileTabChrome";
@@ -33,6 +37,7 @@ export interface MobileChatsTabProps {
   topics: Topic[];
   projects: Project[];
   agentById: Map<string, Agent>;
+  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   hostConnecting: boolean;
   hostDataLoading?: boolean;
   hostConfirmedOffline: boolean;
@@ -66,8 +71,10 @@ function filterTopicsBySelection(
         t.projects.some((p) => p.name.toLowerCase().includes(q)),
     );
   }
+  // Friend 1v1 chats and cat groups live in the dedicated mobile Friends bottom tab.
+  list = list.filter((t) => !isSocialChatTopic(t));
   if (projectFilter === GENERAL_PROJECT_ID) {
-    list = list.filter((t) => t.projects.length === 0 && !isSocialSidebarTopic(t));
+    list = list.filter((t) => t.projects.length === 0 && !isSocialChatTopic(t));
   } else if (projectFilter) {
     list = list.filter((t) => t.projects.some((p) => p.id === projectFilter));
   }
@@ -84,6 +91,7 @@ function ChatTopicRow({
   index,
   isSelected,
   agentById,
+  friendsByDeviceId,
   L,
   onSelectTopic,
 }: {
@@ -91,16 +99,18 @@ function ChatTopicRow({
   index: number;
   isSelected: boolean;
   agentById: Map<string, Agent>;
+  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   L: (zh: string, en: string) => string;
   onSelectTopic: (tid: string) => void;
 }) {
   const topicLead = t.leadAgentId ? agentById.get(t.leadAgentId) : undefined;
   const primaryProj = t.projects[0];
+  const isFriendThread = isFriendThreadTopic(t);
   const subText = primaryProj
     ? `${primaryProj.name}${t.needsReplyNote || t.statusNote ? ` · ${t.needsReplyNote || t.statusNote}` : ""}`
     : t.needsReplyNote ||
       t.statusNote ||
-      (isSocialSidebarTopic(t)
+      (isSocialChatTopic(t)
         ? L("好友与群聊", "Friends & Groups")
         : L("纯讨论", "General"));
 
@@ -109,7 +119,7 @@ function ChatTopicRow({
       {index > 0 && <div className="m-bs-div" />}
       <button
         type="button"
-        className={`m-bs-row${isSelected ? " is-selected" : ""}${t.unreadCount > 0 ? " is-unread" : ""}`}
+        className={`m-bs-row${isSelected ? " is-selected" : ""}${!t.muted && t.unreadCount > 0 ? " is-unread" : ""}`}
         onClick={() => onSelectTopic(t.id)}
       >
         {topicLead ? (
@@ -126,15 +136,28 @@ function ChatTopicRow({
         <span className="m-bs-row-main">
           <span className="m-bs-row-title-line">
             {t.pinned && <Pin size={11} className="m-topic-pin-ico" />}
+            {isFriendThread && (
+              <FriendThreadAvatar
+                topic={t}
+                friendsByDeviceId={friendsByDeviceId}
+                className="m-topic-friend"
+              />
+            )}
             <span className="m-bs-row-title">
               {isFriendTopic(t) ? stripFriendTitlePrefix(getTopicDisplayTitle(t.title, L)) : getTopicDisplayTitle(t.title, L)}
             </span>
+            {t.muted && <BellOff size={11.5} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
             {t.endlessMode && <InfinityIcon size={12} className="m-topic-endless-ico" />}
           </span>
           <span className={`m-bs-row-sub${t.status === "error" ? " is-err" : ""}`}>{subText}</span>
         </span>
         {t.unreadCount > 0 ? (
-          <span className="m-topic-unread">{t.unreadCount}</span>
+          <span
+            className={t.muted ? "muted-unread-dot" : "m-topic-unread"}
+            aria-label={t.muted ? L(`${t.unreadCount} 条未读消息（已免打扰）`, `${t.unreadCount} unread (muted)`) : undefined}
+          >
+            {t.muted ? null : t.unreadCount}
+          </span>
         ) : t.status === "working" ? (
           <WorkingIndicator size={12} />
         ) : (
@@ -150,6 +173,7 @@ function ChatTopicSection({
   topics,
   activeTopicId,
   agentById,
+  friendsByDeviceId,
   L,
   onSelectTopic,
 }: {
@@ -157,10 +181,12 @@ function ChatTopicSection({
   topics: Topic[];
   activeTopicId: string | undefined;
   agentById: Map<string, Agent>;
+  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   L: (zh: string, en: string) => string;
   onSelectTopic: (tid: string) => void;
 }) {
   if (topics.length === 0) return null;
+
   return (
     <>
       {title && (
@@ -177,6 +203,7 @@ function ChatTopicSection({
             index={idx}
             isSelected={t.id === activeTopicId}
             agentById={agentById}
+            friendsByDeviceId={friendsByDeviceId}
             L={L}
             onSelectTopic={onSelectTopic}
           />
@@ -308,28 +335,28 @@ function MobileChatsListBody({
   trimmedQuery,
   filteredTopics,
   pinnedTopics,
-  regularWorkspaceTopics,
-  friendAndGroupTopics,
+  regularTopics,
   msgHits,
   searching,
   hostConnecting,
   hostDataLoading,
   activeTopicId,
   agentById,
+  friendsByDeviceId,
   L,
   onSelectTopic,
 }: {
   trimmedQuery: string;
   filteredTopics: Topic[];
   pinnedTopics: Topic[];
-  regularWorkspaceTopics: Topic[];
-  friendAndGroupTopics: Topic[];
+  regularTopics: Topic[];
   msgHits: MessageSearchHit[];
   searching: boolean;
   hostConnecting: boolean;
   hostDataLoading?: boolean;
   activeTopicId: string | undefined;
   agentById: Map<string, Agent>;
+  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   L: (zh: string, en: string) => string;
   onSelectTopic: (tid: string, focusMessageId?: string, focusTargetSeq?: number) => void;
 }) {
@@ -341,6 +368,7 @@ function MobileChatsListBody({
           topics={filteredTopics}
           activeTopicId={activeTopicId}
           agentById={agentById}
+          friendsByDeviceId={friendsByDeviceId}
           L={L}
           onSelectTopic={(tid) => onSelectTopic(tid)}
         />
@@ -375,26 +403,16 @@ function MobileChatsListBody({
         topics={pinnedTopics}
         activeTopicId={activeTopicId}
         agentById={agentById}
+        friendsByDeviceId={friendsByDeviceId}
         L={L}
         onSelectTopic={(tid) => onSelectTopic(tid)}
       />
       <ChatTopicSection
-        title={
-          pinnedTopics.length > 0 || friendAndGroupTopics.length > 0
-            ? L("话题", "Topics")
-            : undefined
-        }
-        topics={regularWorkspaceTopics}
+        title={pinnedTopics.length > 0 ? L("话题", "Topics") : undefined}
+        topics={regularTopics}
         activeTopicId={activeTopicId}
         agentById={agentById}
-        L={L}
-        onSelectTopic={(tid) => onSelectTopic(tid)}
-      />
-      <ChatTopicSection
-        title={L("好友与群聊", "Friends & Groups")}
-        topics={friendAndGroupTopics}
-        activeTopicId={activeTopicId}
-        agentById={agentById}
+        friendsByDeviceId={friendsByDeviceId}
         L={L}
         onSelectTopic={(tid) => onSelectTopic(tid)}
       />
@@ -409,6 +427,7 @@ export function MobileChatsTab({
   topics,
   projects,
   agentById,
+  friendsByDeviceId,
   hostConnecting,
   hostDataLoading,
   hostConfirmedOffline,
@@ -461,14 +480,6 @@ export function MobileChatsTab({
   const { pinnedItems: pinnedTopics, regularItems: regularTopics } = useMemo(
     () => splitPinnedTopics(filteredTopics, "activity"),
     [filteredTopics],
-  );
-  const friendAndGroupTopics = useMemo(
-    () => regularTopics.filter((t) => isSocialSidebarTopic(t)),
-    [regularTopics],
-  );
-  const regularWorkspaceTopics = useMemo(
-    () => regularTopics.filter((t) => !isSocialSidebarTopic(t)),
-    [regularTopics],
   );
 
   return (
@@ -571,14 +582,14 @@ export function MobileChatsTab({
               trimmedQuery={trimmedQuery}
               filteredTopics={filteredTopics}
               pinnedTopics={pinnedTopics}
-              regularWorkspaceTopics={regularWorkspaceTopics}
-              friendAndGroupTopics={friendAndGroupTopics}
+              regularTopics={regularTopics}
               msgHits={msgHits}
               searching={searching}
               hostConnecting={hostConnecting}
               hostDataLoading={hostDataLoading}
               activeTopicId={activeTopic?.id}
               agentById={agentById}
+              friendsByDeviceId={friendsByDeviceId}
               L={L}
               onSelectTopic={onSelectTopic}
             />

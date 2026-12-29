@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/storage"
@@ -150,6 +151,99 @@ func mergedTarget(t *testing.T, s *Server) storage.Entry {
 	return storage.Entry{}
 }
 
+func seedStorageBatch(t *testing.T, s *Server) ([]storage.Target, func()) {
+	t.Helper()
+	parent, err := procutil.EvalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(parent, "project")
+	if err := os.Mkdir(repo, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mustRunGit(t, repo, "init", "-b", "main")
+	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "initial")
+	s.SetCommonsDataPath(filepath.Join(t.TempDir(), "clowder.db"))
+	if _, err := s.store.EnsureProject(t.Context(), "repo", repo); err != nil {
+		t.Fatal(err)
+	}
+	var targets []storage.Target
+	for _, name := range []string{"project-a", "project-b"} {
+		p := filepath.Join(parent, name)
+		if err := os.Mkdir(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, "sample"), []byte("work"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		targets = append(targets, storage.Target{Kind: storage.Directory, Path: p})
+	}
+	scan := func() {
+		s.storage.StartScanWithOptions(storage.ScanOptions{Scope: storage.ScopeWorktrees}, true)
+		for deadline := time.Now().Add(15 * time.Second); s.storage.Snapshot().Status == "scanning" && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	scan()
+	return targets, scan
+}
+
+func TestStorageDerivedBatch(t *testing.T) {
+	t.Parallel()
+	s, st, _, _ := newTestServer(t, store.Agent{ID: "mock-cat", Name: "mock-cat", Adapter: "mock", Model: "mock-v1", Available: true})
+	tp, err := st.CreateTopic(t.Context(), store.Topic{Title: "storage"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	targets, scan := seedStorageBatch(t, s)
+	parent := filepath.Dir(targets[0].Path)
+	h := s.Handler()
+	submit := func(items []storage.Target, want int) string {
+		var card store.Approval
+		postJSON(t, h, "/api/v1/approvals", map[string]any{"topicId": tp.ID, "fromAgentId": "mock-cat", "kind": store.ApprovalKindAction, "actionType": "storage.clean", "title": "fake", "payload": map[string]any{"targets": items, "snapshotScannedAt": s.storage.Snapshot().ScannedAt}}, want, &card, withLocal)
+		if want == 201 && (card.Title == "fake" || len(card.Preview) != len(items) || !strings.Contains(card.Preview[0].Value, items[0].Path)) {
+			t.Fatal(card)
+		}
+		return "/api/v1/approvals/" + card.ID + "/resolve"
+	}
+	submit(make([]storage.Target, 101), 400)
+	submit([]storage.Target{targets[0], targets[0]}, 400)
+	resolve := submit(targets, 201)
+	approve := map[string]string{"decision": "approve"}
+	for _, path := range []string{resolve, "/api/v1/storage/clean", "/api/v1/storage/clean-worktrees"} {
+		postJSON(t, h, path, approve, 403, nil, withLocal, withActor("agent"))
+	}
+	scan()
+	var stale store.Approval
+	postJSON(t, h, resolve, approve, 200, &stale, withLocal)
+	if stale.ExecStatus != store.ApprovalExecFailed {
+		t.Fatal(stale)
+	}
+	resolve = submit(targets, 201)
+	if _, err := s.storage.CleanWorktrees(t.Context(), s.storageSources(), targets, false); !errors.Is(err, storage.ErrInvalidTargets) {
+		t.Fatal(err)
+	}
+	if err := os.Rename(targets[1].Path, filepath.Join(parent, "saved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(targets[1].Path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var done store.Approval
+	postJSON(t, h, resolve, approve, 200, &done, withLocal)
+	var result storage.BatchResult
+	if err := json.Unmarshal([]byte(done.ExecResultJSON), &result); err != nil || len(result.Results) != 2 || !result.Results[0].Removed || result.Results[1].Removed || result.FreedBytes != 4 {
+		t.Fatal(done, err)
+	}
+	if _, err := os.Stat(targets[0].Path); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(targets[1].Path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStorageRechecksGitBeforeRemoval(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -280,7 +374,7 @@ func TestStorageTierRemoval(t *testing.T) {
 			if mode == "keep" {
 				want = storage.KeepBranchWorktree
 			}
-			if target.CleanKind != want || !target.SingleOnly || snap.CleanBytes != 0 || target.Detached != (mode == "detached") {
+			if target.CleanKind != want || snap.CleanBytes != target.Bytes || target.Detached != (mode == "detached") {
 				t.Fatal(snap)
 			}
 			remove := s.storageRemover()
@@ -305,5 +399,82 @@ func TestStorageTierRemoval(t *testing.T) {
 			}
 			mustRunGit(t, repo, "show-ref", "--verify", "refs/heads/feature")
 		})
+	}
+}
+
+func TestStorageLinkedParentScratchParity(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	base := t.TempDir()
+	for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME"} {
+		t.Setenv(key, base)
+	}
+	realDir, outside := filepath.Join(base, "real"), filepath.Join(base, "outside")
+	for _, d := range []string{realDir, outside} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	aliasDir := filepath.Join(base, "alias")
+	if err := procutil.LinkDir(realDir, aliasDir); err != nil {
+		t.Fatal(err)
+	}
+	realDB, aliasDB := filepath.Join(realDir, "clowder.db"), filepath.Join(aliasDir, "clowder.db")
+	for p, body := range map[string]string{
+		realDB: "db",
+		filepath.Join(realDB+".scratch", "t", "log"): "payload",
+		filepath.Join(outside, "secret"):             "keep",
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Server{store: st}
+	s.SetCommonsDataPath(aliasDB)
+	src := s.storageSources()
+	src.Scope = storage.ScopeClowder
+	snap, err := src.Scan(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantScratch := procutil.ResolveParent(realDB + ".scratch")
+	matches := 0
+	for _, e := range snap.Entries {
+		if procutil.SamePath(e.Path, wantScratch) || strings.HasSuffix(e.Name, "clowder.db.scratch") {
+			matches++
+			if e.Name != "clowder.db.scratch" || !procutil.SamePath(e.Path, wantScratch) || e.Bytes != 7 {
+				t.Fatalf("unexpected scratch entry: %+v", e)
+			}
+		}
+	}
+	if matches != 1 {
+		t.Fatalf("expected 1 deduplicated instance scratch entry, got %d (%+v)", matches, snap.Entries)
+	}
+
+	// Replacing .scratch itself with a link must still be rejected without dereferencing.
+	if err := os.RemoveAll(realDB + ".scratch"); err != nil {
+		t.Fatal(err)
+	}
+	if err := procutil.LinkDir(outside, realDB+".scratch"); err != nil {
+		t.Fatal(err)
+	}
+	if roots := src.ScratchRoots(ctx); len(roots) != 0 {
+		t.Fatalf("SafeScratchRoot accepted linked scratch root: %v", roots)
+	}
+	snap, err = src.Scan(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range snap.Entries {
+		if procutil.SamePath(e.Path, wantScratch) && (e.Bytes != 0 || e.SkippedCount == 0) {
+			t.Fatalf("linked .scratch should be skipped without reading target: %+v", e)
+		}
 	}
 }

@@ -421,6 +421,9 @@ function ComposerBoxContent(c: ComposerBoxContentProps) {
           c.justEndedCompositionRef.current = justEnded;
         }}
         onPasteFilesOrLongText={attachments.handlePasteFilesOrLongText}
+        onPasteClipboardPayload={(payload, explicitRange) =>
+          attachments.handlePasteClipboardPayload(payload, { explicitRange })
+        }
         onKeyDown={(e) =>
           handleComposerEditorKeyDown(e, {
             composing: c.composingRef.current,
@@ -735,11 +738,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       onSendSticker={async (sticker) => {
         const att = await stickersApi.attachSticker(sticker.id, topicId);
         const quote = ctrl.draft.quote;
+        const stickerAtt: DraftAttachment = {
+          localId: att.id,
+          name: att.name,
+          size: att.size,
+          mimeType: att.mimeType,
+          isImage: Boolean(att.isImage),
+          isText: Boolean(att.isText),
+          status: "ready",
+          server: att,
+        };
         await props.onSend(
           "",
           [att.id],
           ctrl.queueAwareBusy ? "queue" : "auto",
-          quote ? { ...EMPTY_DRAFT, quote } : EMPTY_DRAFT,
+          quote ? { text: "", attachments: [stickerAtt], quote } : { text: "", attachments: [stickerAtt] },
         );
         if (quote) ctrl.clearQuote();
       }}

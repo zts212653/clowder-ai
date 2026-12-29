@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func normalizeWakePolicy(p CatGroupWakePolicy) CatGroupWakePolicy {
@@ -28,10 +29,36 @@ func EffectiveGroupWakePolicy(g CatGroup, isDirect bool) CatGroupWakePolicy {
 	return p
 }
 
+// DefaultDirectRoomNameSuffix marks legacy and default 1:1 direct friend room titles.
+const DefaultDirectRoomNameSuffix = " 的好友对话"
+
 // IsDefaultDirectRoomName reports whether a room title matches the legacy default 1:1 friend chat title.
 func IsDefaultDirectRoomName(name string) bool {
 	trimmed := strings.TrimSpace(name)
-	return trimmed == "好友对话" || strings.HasSuffix(trimmed, " 的好友对话")
+	return trimmed == "好友对话" || strings.HasSuffix(trimmed, DefaultDirectRoomNameSuffix)
+}
+
+// DefaultDirectRoomName constructs the default 1:1 friend room title while preserving
+// DefaultDirectRoomNameSuffix within maxRunes so long hostnames or display names never lose
+// the suffix when downstream group name truncation runs.
+func DefaultDirectRoomName(ownerName string, maxRunes int) string {
+	name := strings.TrimSpace(ownerName)
+	if name == "" || name == "我的猫咖" {
+		return "好友对话"
+	}
+	if maxRunes > 0 {
+		maxPrefix := maxRunes - utf8.RuneCountInString(DefaultDirectRoomNameSuffix)
+		if maxPrefix <= 0 {
+			return "好友对话"
+		}
+		if r := []rune(name); len(r) > maxPrefix {
+			name = strings.TrimSpace(string(r[:maxPrefix]))
+			if name == "" {
+				return "好友对话"
+			}
+		}
+	}
+	return name + DefaultDirectRoomNameSuffix
 }
 
 // ResolveDirectChatPeer is the single backend source of truth deciding whether g is a 1:1 direct
@@ -108,11 +135,12 @@ func scanCatGroup(scan func(dest ...any) error) (CatGroup, error) {
 		g                      CatGroup
 		myCatsRaw, wakeRaw     string
 		directPeerRaw          string
+		ownerRaw               string
 		createdRaw, updatedRaw string
 	)
 	if err := scan(
 		&g.ID, &g.TopicID, &g.HubURL, &g.Name, &g.RoomKeyB64, &g.Epoch,
-		&g.LastSyncedSeq, &myCatsRaw, &wakeRaw, &directPeerRaw, &createdRaw, &updatedRaw,
+		&g.LastSyncedSeq, &myCatsRaw, &wakeRaw, &directPeerRaw, &ownerRaw, &createdRaw, &updatedRaw,
 	); err != nil {
 		return CatGroup{}, err
 	}
@@ -120,6 +148,7 @@ func scanCatGroup(scan func(dest ...any) error) (CatGroup, error) {
 	unmarshalJSON(myCatsRaw, &g.MyCatIDs)
 	g.WakePolicy = normalizeWakePolicy(CatGroupWakePolicy(wakeRaw))
 	g.DirectPeerID = strings.TrimSpace(directPeerRaw)
+	g.OwnerDeviceID = strings.TrimSpace(ownerRaw)
 	g.CreatedAt = parseStoreTime(createdRaw)
 	g.UpdatedAt = parseStoreTime(updatedRaw)
 	return g, nil
@@ -147,8 +176,8 @@ func (s *Store) UpsertCatGroup(ctx context.Context, g CatGroup) (CatGroup, error
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO cat_groups (
 			id, topic_id, hub_url, name, room_key_b64, epoch,
-			last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, owner_device_id, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			topic_id = CASE WHEN excluded.topic_id != '' THEN excluded.topic_id ELSE cat_groups.topic_id END,
 			hub_url = CASE WHEN excluded.hub_url != '' THEN excluded.hub_url ELSE cat_groups.hub_url END,
@@ -159,11 +188,13 @@ func (s *Store) UpsertCatGroup(ctx context.Context, g CatGroup) (CatGroup, error
 			my_cat_ids_json = excluded.my_cat_ids_json,
 			wake_policy = excluded.wake_policy,
 			direct_peer_id = CASE WHEN excluded.direct_peer_id != '' THEN excluded.direct_peer_id ELSE cat_groups.direct_peer_id END,
+			owner_device_id = CASE WHEN excluded.owner_device_id != '' THEN excluded.owner_device_id ELSE cat_groups.owner_device_id END,
 			updated_at = excluded.updated_at
 	`,
 		g.ID, strings.TrimSpace(g.TopicID), strings.TrimSpace(g.HubURL), strings.TrimSpace(g.Name),
 		strings.TrimSpace(g.RoomKeyB64), g.Epoch, g.LastSyncedSeq,
 		marshalJSON(g.MyCatIDs, "[]"), string(g.WakePolicy), strings.TrimSpace(g.DirectPeerID),
+		strings.TrimSpace(g.OwnerDeviceID),
 		formatSortableTimestamp(g.CreatedAt), formatSortableTimestamp(g.UpdatedAt),
 	)
 	if err != nil {
@@ -176,7 +207,7 @@ func (s *Store) UpsertCatGroup(ctx context.Context, g CatGroup) (CatGroup, error
 func (s *Store) GetCatGroup(ctx context.Context, id string) (CatGroup, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, topic_id, hub_url, name, room_key_b64, epoch,
-		       last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, created_at, updated_at
+		       last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, owner_device_id, created_at, updated_at
 		FROM cat_groups WHERE id = ?
 	`, strings.TrimSpace(id))
 	return scanCatGroup(row.Scan)
@@ -186,7 +217,7 @@ func (s *Store) GetCatGroup(ctx context.Context, id string) (CatGroup, error) {
 func (s *Store) GetCatGroupByTopicID(ctx context.Context, topicID string) (CatGroup, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, topic_id, hub_url, name, room_key_b64, epoch,
-		       last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, created_at, updated_at
+		       last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, owner_device_id, created_at, updated_at
 		FROM cat_groups WHERE topic_id = ?
 	`, strings.TrimSpace(topicID))
 	return scanCatGroup(row.Scan)
@@ -196,7 +227,7 @@ func (s *Store) GetCatGroupByTopicID(ctx context.Context, topicID string) (CatGr
 func (s *Store) ListCatGroups(ctx context.Context) ([]CatGroup, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, topic_id, hub_url, name, room_key_b64, epoch,
-		       last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, created_at, updated_at
+		       last_synced_seq, my_cat_ids_json, wake_policy, direct_peer_id, owner_device_id, created_at, updated_at
 		FROM cat_groups ORDER BY updated_at DESC
 	`)
 	if err != nil {
@@ -212,6 +243,20 @@ func (s *Store) ListCatGroups(ctx context.Context) ([]CatGroup, error) {
 		out = append(out, g)
 	}
 	return out, rows.Err()
+}
+
+// UpdateCatGroupOwner updates the cached owner device ID synced from the hub.
+func (s *Store) UpdateCatGroupOwner(ctx context.Context, groupID, ownerDeviceID string) error {
+	ownerDeviceID = strings.TrimSpace(ownerDeviceID)
+	if ownerDeviceID == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE cat_groups
+		SET owner_device_id = ?, updated_at = ?
+		WHERE id = ? AND owner_device_id != ?
+	`, ownerDeviceID, formatSortableTimestamp(time.Now().UTC()), strings.TrimSpace(groupID), ownerDeviceID)
+	return err
 }
 
 // UpdateCatGroupSyncSeq monotonically advances the synced sequence cursor for a group.
@@ -321,14 +366,10 @@ func (s *Store) ReplaceCatGroupMembers(ctx context.Context, groupID string, rost
 	return tx.Commit()
 }
 
-// ListCatGroupMembers returns all members for a given group.
-func (s *Store) ListCatGroupMembers(ctx context.Context, groupID string) ([]CatGroupMember, error) {
+func (s *Store) queryCatGroupMembers(ctx context.Context, where string, args ...any) ([]CatGroupMember, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT group_id, device_id, sign_pub, display_name, avatar, cats_json, online, joined_at
-		FROM cat_group_members
-		WHERE group_id = ?
-		ORDER BY joined_at ASC
-	`, strings.TrimSpace(groupID))
+		FROM cat_group_members `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -351,6 +392,24 @@ func (s *Store) ListCatGroupMembers(ctx context.Context, groupID string) ([]CatG
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// ListAllCatGroupMembers loads members for all cat groups in a single query, keyed by group_id.
+func (s *Store) ListAllCatGroupMembers(ctx context.Context) (map[string][]CatGroupMember, error) {
+	all, err := s.queryCatGroupMembers(ctx, `ORDER BY group_id ASC, joined_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]CatGroupMember)
+	for _, m := range all {
+		out[m.GroupID] = append(out[m.GroupID], m)
+	}
+	return out, nil
+}
+
+// ListCatGroupMembers returns all members for a given group.
+func (s *Store) ListCatGroupMembers(ctx context.Context, groupID string) ([]CatGroupMember, error) {
+	return s.queryCatGroupMembers(ctx, `WHERE group_id = ? ORDER BY joined_at ASC`, strings.TrimSpace(groupID))
 }
 
 // UpdateCatGroupMemberOnline updates the online bit for a device across all joined groups.

@@ -640,6 +640,37 @@ test("mobile primary tabs render loading copy instead of false empty states whil
     }));
     assert.match(chatsEmpty, /当前筛选下暂无话题/);
 
+    const chatsFiltered = renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      activeHost: host,
+      activeTopic: undefined,
+      topicPendingCounts: new Map(),
+      topics: [
+        makeTopic({ id: "t-work", title: "常规项目话题" }),
+        makeTopic({ id: "t-group", title: "猫咖核心群", externalKey: "clowder:group:g1" }),
+        makeTopic({ id: "t-direct", title: "好友 · Felix", externalKey: "clowder:friend:dev-felix" }),
+        makeTopic({ id: "t-matter", title: "好友来信协作事项", externalKey: "clowder:friend-thread:dev-felix:ft1" }),
+      ],
+      projects: [],
+      agentById: new Map(),
+      hostConnecting: false,
+      hostDataLoading: false,
+      hostConfirmedOffline: false,
+      hostLoadError: "",
+      L,
+      onSelectTopic() {},
+      onOpenNewTopic() {},
+      onOpenDevices() {},
+      onRetryConnection() {},
+    }));
+    assert.match(chatsFiltered, /常规项目话题/);
+    assert.match(chatsFiltered, /好友来信协作事项/);
+    assert.match(chatsFiltered, /class="m-topic-friend"[^>]*title="好友来信"><span class="human-avatar-wrap"[^>]*width:16px/);
+    assert.ok(chatsFiltered.indexOf("m-topic-friend") < chatsFiltered.indexOf("好友来信协作事项"));
+    assert.doesNotMatch(chatsFiltered, /好友事项/);
+    assert.doesNotMatch(chatsFiltered, /好友与群聊/);
+    assert.doesNotMatch(chatsFiltered, /猫咖核心群/);
+    assert.doesNotMatch(chatsFiltered, /Felix/);
+
     const inboxLoading = renderToStaticMarkup(React.createElement(MobileInboxTab, {
       hosts: [host], activeHost: host, agents: [], pendingByHost: {}, handledApprovals: [],
       hostDataLoading: true, L, onSelectTopic() {}, setTopicApprovals() {},
@@ -655,4 +686,131 @@ test("mobile primary tabs render loading copy instead of false empty states whil
     }));
     assert.match(inboxEmpty, /全部待办已清空/);
   });
+});
+
+test("mobile topic session echoes sent messages and preserves live view & cache across relay disconnect", async (t) => {
+  FakeEventSource.reset();
+  const dom = createMinimalReactDom();
+  const restore = dom.install();
+  let listHandler: ((url: URL) => Promise<Response> | Response) = (url) => {
+    const tid = url.pathname.split("/")[4];
+    if (tid === "tp-2") {
+      return Response.json({ messages: [seqMsg(1, { topicId: "tp-2", content: "other" })], hasMore: false, oldestSeq: 1, activeAgents: [] });
+    }
+    return Response.json({
+      messages: [seqMsg(2, { content: "m2" }), seqMsg(3, { content: "m3" })],
+      hasMore: true, oldestSeq: 2, activeAgents: [],
+    });
+  };
+  let postSeq = 4;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname.endsWith("/messages") && init?.method === "POST") {
+      const tid = url.pathname.split("/")[4];
+      const body = JSON.parse(String(init.body ?? "{}")) as { content?: string };
+      const msg = seqMsg(postSeq++, { topicId: tid, senderType: "user", content: body.content ?? "" });
+      return Response.json({ message: msg, routing: { mode: "auto", targets: [] } }, { status: 201 });
+    }
+    if (url.pathname.endsWith("/messages")) return listHandler(url);
+    if (url.pathname.endsWith("/approvals")) return Response.json({ approvals: [] });
+    if (url.pathname.endsWith("/works")) return Response.json({ works: [] });
+    return Response.json({});
+  });
+
+  try {
+    await withViteSSR(async (vite) => {
+      const { useMobileTopicSession } = (await vite.ssrLoadModule("/src/components/mobile/useMobileTopicSession.ts")) as typeof import("../src/components/mobile/useMobileTopicSession.ts");
+      const topics = [makeTopic({ id: "tp-1" }), makeTopic({ id: "tp-2" })];
+      let session!: ReturnType<typeof useMobileTopicSession>;
+      const noop = () => {};
+      const noopAsync = async () => {};
+
+      function Harness({ ready }: { ready: boolean }) {
+        session = useMobileTopicSession({
+          activeHostId: "host-1", activeHostSessionReady: ready, topics,
+          setTopics: noop, refreshAllHostsInbox: noopAsync, showToast: noop,
+          L: (zh) => zh, onCapturePrependAnchor: noop, onClearPrependAnchor: noop,
+          onPinToBottomNext: noop, onResetScrollForTopic: noop, onCloseSheet: noop,
+        });
+        return null;
+      }
+
+      const root = createRoot(dom.container as unknown as Element);
+      const drain = async (pred?: () => boolean) => {
+        for (let i = 0; i < 30; i += 1) {
+          await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+          if (pred?.()) return;
+        }
+      };
+
+      try {
+        // 1. Initial load + prepend older page #1, then send #4 (without SSE echo) and stream reply #5.
+        await act(async () => { root.render(React.createElement(Harness, { ready: true })); });
+        await drain(() => session.messages.length === 2);
+        listHandler = (url) => {
+          if (url.searchParams.get("beforeSeq") === "2") {
+            return Response.json({ messages: [seqMsg(1, { content: "older-1" })], hasMore: false, oldestSeq: 1, activeAgents: [] });
+          }
+          return Response.json({
+            messages: [seqMsg(2, { content: "m2" }), seqMsg(3, { content: "m3" }), seqMsg(4, { senderType: "user", content: "刚发的话" }), seqMsg(5, { content: "最终回复", status: "complete" })],
+            hasMore: true, oldestSeq: 2, activeAgents: [],
+          });
+        };
+        await act(async () => { await session.handleLoadOlderMessages(); });
+        assert.deepEqual(session.messages.map((m) => m.seq), [1, 2, 3]);
+
+        await act(async () => { await session.handleSendMessage("刚发的话", []); });
+        assert.deepEqual(session.messages.map((m) => m.seq), [1, 2, 3, 4], "POST echo renders sent message immediately");
+        const es = FakeEventSource.instances.at(-1)!;
+        await act(async () => {
+          es.emit("message_created", seqMsg(4, { senderType: "user", content: "刚发的话" }));
+          es.emit("message_created", seqMsg(5, { content: "", status: "streaming", agentId: "claude" }));
+          es.emit("delta", { messageId: "m-5", agentId: "claude", kind: "text", text: "半截回复", rev: 1 });
+        });
+        assert.deepEqual(session.messages.map((m) => m.seq), [1, 2, 3, 4, 5], "SSE echo deduplicates sent message");
+
+        // 2. Relay disconnects (activeHostSessionReady -> false): sent message & streamed reply must NOT disappear.
+        await act(async () => { root.render(React.createElement(Harness, { ready: false })); });
+        await drain();
+        assert.deepEqual(session.messages.map((m) => m.seq), [1, 2, 3, 4, 5]);
+        assert.equal(session.messages.find((m) => m.seq === 4)?.content, "刚发的话");
+        assert.equal(session.messages.find((m) => m.seq === 5)?.content, "半截回复");
+        assert.equal(session.messagesLoading, false);
+
+        // 3. Reconnect (activeHostSessionReady -> true): preserves older page #1 and completes #5 without losing #4.
+        await act(async () => { root.render(React.createElement(Harness, { ready: true })); });
+        await drain(() => session.messages.find((m) => m.seq === 5)?.status === "complete");
+        assert.deepEqual(session.messages.map((m) => m.seq), [1, 2, 3, 4, 5]);
+        assert.equal(session.messages.find((m) => m.seq === 5)?.content, "最终回复");
+
+        // 4. Send #6, disconnect, switch away to tp-2 and back to tp-1 while STILL offline -> cache retains #6.
+        postSeq = 6;
+        await act(async () => { await session.handleSendMessage("离线前发的话", []); });
+        await act(async () => { root.render(React.createElement(Harness, { ready: false })); });
+        await act(async () => { session.selectTopic("tp-2"); });
+        await act(async () => { session.selectTopic("tp-1"); });
+        assert.equal(session.messages.some((m) => m.seq === 6 && m.content === "离线前发的话"), true);
+        assert.equal(session.messagesLoading, false);
+
+        // 5. Slow-GET snapshot resolving with stale history must not wipe a POST message sent mid-sync.
+        const slowSnap = Promise.withResolvers<Response>();
+        listHandler = () => slowSnap.promise;
+        await act(async () => { root.render(React.createElement(Harness, { ready: true })); });
+        await act(async () => { await session.handleSendMessage("同步中发的话", []); });
+        assert.equal(session.messages.some((m) => m.seq === 7 && m.content === "同步中发的话"), true);
+        await act(async () => {
+          slowSnap.resolve(Response.json({
+            messages: [seqMsg(5, { content: "最终回复" }), seqMsg(6, { senderType: "user", content: "离线前发的话" })],
+            hasMore: true, oldestSeq: 5, activeAgents: [],
+          }));
+        });
+        await drain(() => !session.initialSyncPending);
+        assert.equal(session.messages.some((m) => m.seq === 7 && m.content === "同步中发的话"), true);
+      } finally {
+        await act(async () => { root.unmount(); });
+      }
+    });
+  } finally {
+    restore();
+  }
 });

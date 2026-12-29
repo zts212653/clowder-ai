@@ -1,9 +1,49 @@
 package procutil
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 )
+
+// ResolveParent resolves symlinks, NTFS directory junctions, and Windows 8.3
+// short names in p's parent directory (or the longest existing ancestor when
+// intermediate directories do not exist yet), without ever resolving p's final
+// path element itself. Relative, UNC, and device paths are returned unchanged.
+func ResolveParent(p string) string {
+	if !filepath.IsAbs(p) || IsUNCOrDevicePath(p) {
+		return p
+	}
+	p = filepath.Clean(p)
+	cur := filepath.Dir(p)
+	if cur == p {
+		return p
+	}
+	tail := []string{filepath.Base(p)}
+	for {
+		if resolved, err := EvalPath(cur); err == nil && !IsUNCOrDevicePath(resolved) {
+			parts := make([]string, 0, len(tail)+1)
+			parts = append(parts, resolved)
+			for i := len(tail) - 1; i >= 0; i-- {
+				parts = append(parts, tail[i])
+			}
+			return filepath.Join(parts...)
+		} else if err == nil || !errors.Is(err, os.ErrNotExist) {
+			return p
+		}
+		// Never skip past an existing path (such as a dangling symlink).
+		if _, lerr := os.Lstat(cur); !errors.Is(lerr, os.ErrNotExist) {
+			return p
+		}
+		next := filepath.Dir(cur)
+		if next == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = next
+	}
+}
 
 // EvalPath resolves p to its canonical existing filesystem path, following
 // symbolic links and (on Windows) NTFS directory junctions and mount points,

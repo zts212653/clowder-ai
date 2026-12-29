@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -46,6 +49,7 @@ type PeerMessageSummary struct {
 	PeerTopicTitle   string               `json:"peerTopicTitle,omitempty"`
 	PeerDirection    store.PeerDirection  `json:"peerDirection,omitempty"`
 	Content          string               `json:"content"`
+	Attachments      []store.Attachment   `json:"attachments,omitempty"`
 	Status           store.MessageStatus  `json:"status"`
 	CreatedAt        time.Time            `json:"createdAt"`
 }
@@ -101,6 +105,7 @@ type slotActivitySnapshot struct {
 	channel     store.MessageChannel
 	activity    string
 	recentTools []string
+	recentPaths []string
 	liveTail    string
 	startedAt   time.Time
 	lastEventAt time.Time
@@ -148,15 +153,12 @@ func (e *Engine) snapshotActiveByTopic() map[string][]slotActivitySnapshot {
 		if len(s.recentTools) > 0 {
 			toolsCopy = append([]string(nil), s.recentTools...)
 		}
-		ch := s.activeChannel
-		if ch == "" {
-			ch = store.ChannelPublic
-		}
 		byTopic[k.topicID] = append(byTopic[k.topicID], slotActivitySnapshot{
 			agentID:     k.agentID,
-			channel:     ch,
+			channel:     s.effectiveChannel(),
 			activity:    s.lastActivity,
 			recentTools: toolsCopy,
+			recentPaths: append([]string(nil), s.recentPaths...),
 			liveTail:    s.liveTail,
 			startedAt:   s.startedAt,
 			lastEventAt: s.lastEventAt,
@@ -222,10 +224,14 @@ func (e *Engine) ListPeerTopics(ctx context.Context, opts ListPeerTopicsOptions)
 	}
 
 	currentPaths := collectTopicProjectPaths(topics, opts.CurrentTopicID)
+	rsiParentID := findRSISiblingParentID(topics, opts.CurrentTopicID)
 	activeByTopic := e.snapshotActiveByTopic()
 
 	summaries := make([]PeerTopicSummary, 0, len(topics))
 	for _, t := range topics {
+		if rsiParentID != "" && t.ID != opts.CurrentTopicID && t.SourceTopicID == rsiParentID {
+			continue
+		}
 		if summary, ok := e.buildPeerTopicSummary(t, opts, currentPaths, activeByTopic, agentNames, latestMsgs); ok {
 			summaries = append(summaries, summary)
 		}
@@ -251,6 +257,29 @@ func (e *Engine) ListPeerTopics(ctx context.Context, opts ListPeerTopicsOptions)
 		summaries = summaries[:limit]
 	}
 	return summaries, nil
+}
+
+func findRSISiblingParentID(topics []store.Topic, currentTopicID string) string {
+	curID := strings.TrimSpace(currentTopicID)
+	if curID == "" {
+		return ""
+	}
+	var srcID string
+	for _, t := range topics {
+		if t.ID == curID {
+			srcID = strings.TrimSpace(t.SourceTopicID)
+			break
+		}
+	}
+	if srcID == "" {
+		return ""
+	}
+	for _, t := range topics {
+		if t.ID == srcID && t.EndlessMode {
+			return t.ID
+		}
+	}
+	return ""
 }
 
 func collectTopicProjectPaths(topics []store.Topic, currentTopicID string) map[string]struct{} {
@@ -378,10 +407,10 @@ func (e *Engine) PeekTopic(ctx context.Context, topicID, viewerAgentID, viewerTo
 
 	visible := make([]PeerMessageSummary, 0, limit)
 	for _, m := range rawMsgs {
-		if m.Status == store.StatusStreaming && strings.TrimSpace(m.Content) == "" {
+		if m.Status == store.StatusStreaming && strings.TrimSpace(m.Content) == "" && len(m.Attachments) == 0 {
 			continue
 		}
-		if strings.TrimSpace(m.Content) == "" {
+		if strings.TrimSpace(m.Content) == "" && len(m.Attachments) == 0 {
 			continue
 		}
 		if m.Channel == store.ChannelDM && !dmVisibleToPeerViewer(m, viewerAgentID, viewerTopicID) {
@@ -461,6 +490,18 @@ func (e *Engine) SameProjectActivePeers(ctx context.Context, currentTopic store.
 	hideRSISiblings := false
 	siblingsChecked := false
 	currentParentID := strings.TrimSpace(currentTopic.SourceTopicID)
+	worktreeActivity := func(paths []string) string {
+		for _, p := range slices.Backward(paths) {
+			if !slices.ContainsFunc(currentTopic.Projects, func(proj store.Project) bool { return procutil.HasPathPrefix(p, proj.Path) }) {
+				for dir, n := filepath.Clean(p), 0; n < 5; n, dir = n+1, filepath.Dir(dir) {
+					if info, err := os.Stat(filepath.Join(dir, ".git")); err == nil && !info.IsDir() {
+						return fmt.Sprintf("%s (%s)", i18n.Pick(e.resolvedLocale(ctx), "独立 worktree", "isolated worktree"), filepath.Base(dir))
+					}
+				}
+			}
+		}
+		return ""
+	}
 	for _, tid := range otherActiveIDs {
 		tp, err := e.store.GetTopic(ctx, tid)
 		if err != nil || tp.Archived {
@@ -486,6 +527,9 @@ func (e *Engine) SameProjectActivePeers(ctx context.Context, currentTopic store.
 		}
 		if hideRSISiblings && strings.TrimSpace(tp.SourceTopicID) == currentParentID {
 			continue
+		}
+		for i := range activeByTopic[tid] {
+			activeByTopic[tid][i].activity = worktreeActivity(activeByTopic[tid][i].recentPaths)
 		}
 		hints = append(hints, ConcurrentPeerHint{
 			TopicID:      tp.ID,
@@ -565,6 +609,7 @@ func summarizePeerMessage(m store.Message, agentNames map[string]string, maxRune
 		PeerTopicTitle:   m.PeerTopicTitle,
 		PeerDirection:    m.PeerDirection,
 		Content:          truncateHeadTail(strings.TrimSpace(m.Content), maxRunes),
+		Attachments:      m.Attachments,
 		Status:           m.Status,
 		CreatedAt:        m.CreatedAt,
 	}

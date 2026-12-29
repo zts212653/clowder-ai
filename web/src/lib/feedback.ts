@@ -3,6 +3,7 @@ import type { Agent, CatCafePreset } from "./api.ts";
 import { tr } from "./i18n.ts";
 
 export type FeedbackType = "bug" | "feature" | "ux";
+export type FeedbackRecordState = "open" | "closed";
 
 export interface FeedbackRecord {
   number: number;
@@ -10,8 +11,20 @@ export interface FeedbackRecord {
   title: string;
   type: FeedbackType;
   createdAt: string;
+  state?: FeedbackRecordState;
+  stateUpdatedAt?: string;
   analysisTopicId?: string;
   analysisTopicTitle?: string;
+}
+
+export interface FeedbackRecordsSyncResponse {
+  records: FeedbackRecord[];
+  synced: number;
+}
+
+export interface FeedbackRecordsRemoveResponse {
+  records: FeedbackRecord[];
+  removed: number;
 }
 
 export interface FeedbackStatus {
@@ -180,6 +193,19 @@ const EMPTY_FEEDBACK_DRAFT: FeedbackDraft = {
   analysisTopicTitle: "",
   adoptedMessageId: "",
 };
+
+export function partitionFeedbackRecords(records: readonly FeedbackRecord[]): {
+  active: FeedbackRecord[];
+  closed: FeedbackRecord[];
+} {
+  const active: FeedbackRecord[] = [];
+  const closed: FeedbackRecord[] = [];
+  for (const rec of records) {
+    if (rec.state === "closed") closed.push(rec);
+    else active.push(rec);
+  }
+  return { active, closed };
+}
 
 export function feedbackTypeLabel(raw: string): string {
   const value = (raw || "").trim().toLowerCase();

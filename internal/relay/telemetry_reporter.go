@@ -12,16 +12,18 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const (
-	TelemetryDefaultMinInterval   = 24 * time.Hour
-	TelemetryDefaultCheckInterval = time.Hour
-	TelemetryDefaultHTTPTimeout   = 3 * time.Second
-	telemetryJitterMin            = 30 * time.Second
-	telemetryJitterSpan           = 60 * time.Second
-	telemetryFirstRunDelay        = 10 * time.Minute
+	TelemetryDefaultMinInterval        = 24 * time.Hour
+	TelemetryDefaultCheckInterval      = time.Hour
+	TelemetryDefaultHTTPTimeout        = 3 * time.Second
+	telemetryJitterMin                 = 30 * time.Second
+	telemetryJitterSpan                = 60 * time.Second
+	telemetryFirstRunDelay             = 10 * time.Minute
+	telemetryDefaultActivationDebounce = 2 * time.Minute
 )
 
 // TelemetryStoreAdapter bridges local SQLite settings and aggregated counters to TelemetryReporter.
@@ -34,34 +36,39 @@ type TelemetryStoreAdapter interface {
 
 // TelemetryOptions configures a background anonymous telemetry reporter.
 type TelemetryOptions struct {
-	Store          TelemetryStoreAdapter
-	Endpoint       string // defaults to CLOWDER_TELEMETRY_URL or official relay endpoint
-	Version        string
-	Mode           string // "desktop" | "cli"
-	PolicyDisabled func() bool
-	HTTPClient     *http.Client
-	InitialDelay   time.Duration // <=0 uses random 30..90s jitter
-	CheckInterval  time.Duration // <=0 defaults to 1h
-	MinInterval    time.Duration // <=0 defaults to 24h
-	Now            func() time.Time
+	Store              TelemetryStoreAdapter
+	Endpoint           string // defaults to CLOWDER_TELEMETRY_URL or official relay endpoint
+	Version            string
+	Mode               string // "desktop" | "cli"
+	PolicyDisabled     func() bool
+	HTTPClient         *http.Client
+	InitialDelay       time.Duration // <=0 uses random 30..90s jitter
+	CheckInterval      time.Duration // <=0 defaults to 1h
+	MinInterval        time.Duration // <=0 defaults to 24h
+	ActivationDebounce time.Duration // <=0 defaults to 2m
+	Now                func() time.Time
 }
 
 // TelemetryReporter periodically emits at most one lightweight anonymous heartbeat every 24h.
 type TelemetryReporter struct {
-	store          TelemetryStoreAdapter
-	endpoint       string
-	policyDisabled func() bool
-	httpClient     *http.Client
-	initialDelay   time.Duration
-	checkInterval  time.Duration
-	minInterval    time.Duration
-	nowFn          func() time.Time
+	store              TelemetryStoreAdapter
+	endpoint           string
+	policyDisabled     func() bool
+	httpClient         *http.Client
+	initialDelay       time.Duration
+	checkInterval      time.Duration
+	minInterval        time.Duration
+	activationDebounce time.Duration
+	nowFn              func() time.Time
 
 	metaMu  sync.RWMutex
 	version string
 	mode    string
 
 	sendMu sync.Mutex
+
+	awaitingActivation atomic.Bool
+	activityCh         chan struct{}
 
 	mu      sync.Mutex
 	started bool
@@ -78,7 +85,7 @@ func NewTelemetryReporter(opts TelemetryOptions) *TelemetryReporter {
 	}
 	client := opts.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: TelemetryDefaultHTTPTimeout, CheckRedirect: NoRelayRedirect}
+		client = NewDirectFirstHTTPClient(TelemetryDefaultHTTPTimeout)
 	}
 	checkEvery := opts.CheckInterval
 	if checkEvery <= 0 {
@@ -87,6 +94,10 @@ func NewTelemetryReporter(opts TelemetryOptions) *TelemetryReporter {
 	minInterval := opts.MinInterval
 	if minInterval <= 0 {
 		minInterval = TelemetryDefaultMinInterval
+	}
+	activationDebounce := opts.ActivationDebounce
+	if activationDebounce <= 0 {
+		activationDebounce = telemetryDefaultActivationDebounce
 	}
 	nowFn := opts.Now
 	if nowFn == nil {
@@ -97,16 +108,18 @@ func NewTelemetryReporter(opts TelemetryOptions) *TelemetryReporter {
 		mode = "cli"
 	}
 	return &TelemetryReporter{
-		store:          opts.Store,
-		endpoint:       ep,
-		version:        strings.TrimSpace(opts.Version),
-		mode:           mode,
-		policyDisabled: opts.PolicyDisabled,
-		httpClient:     client,
-		initialDelay:   opts.InitialDelay,
-		checkInterval:  checkEvery,
-		minInterval:    minInterval,
-		nowFn:          nowFn,
+		store:              opts.Store,
+		endpoint:           ep,
+		version:            strings.TrimSpace(opts.Version),
+		mode:               mode,
+		policyDisabled:     opts.PolicyDisabled,
+		httpClient:         client,
+		initialDelay:       opts.InitialDelay,
+		checkInterval:      checkEvery,
+		minInterval:        minInterval,
+		activationDebounce: activationDebounce,
+		nowFn:              nowFn,
+		activityCh:         make(chan struct{}, 1),
 	}
 }
 
@@ -164,17 +177,25 @@ func (r *TelemetryReporter) Start() {
 	r.cancel = cancel
 	r.mu.Unlock()
 
+	r.refreshAwaitingActivation(loopCtx)
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
+
 		initTimer := time.NewTimer(r.initialDelayForStart(loopCtx))
 		select {
 		case <-stopCh:
 			initTimer.Stop()
 			return
 		case <-initTimer.C:
+			r.SendIfDue(loopCtx)
+		case <-r.activityCh:
+			initTimer.Stop()
+			if !r.waitActivationDebounce(stopCh) {
+				return
+			}
+			r.SendIfDue(loopCtx)
 		}
-		r.SendIfDue(loopCtx)
 
 		ticker := time.NewTicker(r.checkInterval)
 		defer ticker.Stop()
@@ -184,9 +205,55 @@ func (r *TelemetryReporter) Start() {
 				return
 			case <-ticker.C:
 				r.SendIfDue(loopCtx)
+			case <-r.activityCh:
+				if !r.awaitingActivation.Load() {
+					continue
+				}
+				if !r.waitActivationDebounce(stopCh) {
+					return
+				}
+				r.SendIfDue(loopCtx)
 			}
 		}
 	}()
+}
+
+// NotifyActivity signals that the user initiated a conversation so a fresh install
+// whose first heartbeat was empty (or still pending its 10m first-run delay) can
+// flush one accurate activated snapshot after a short debounce window.
+// Once an activated heartbeat has been sent, this is a lock-free no-op.
+func (r *TelemetryReporter) NotifyActivity() {
+	if r == nil || !r.awaitingActivation.Load() {
+		return
+	}
+	select {
+	case r.activityCh <- struct{}{}:
+	default:
+	}
+}
+
+func (r *TelemetryReporter) refreshAwaitingActivation(ctx context.Context) {
+	lastSent, err := r.store.GetSetting(ctx, TelemetrySettingLastSentAt)
+	if err != nil {
+		return
+	}
+	lastAct, _ := r.store.GetSetting(ctx, TelemetrySettingLastSentActivated)
+	r.awaitingActivation.Store(strings.TrimSpace(lastSent) == "" || strings.TrimSpace(lastAct) == "0")
+}
+
+func (r *TelemetryReporter) waitActivationDebounce(stopCh <-chan struct{}) bool {
+	t := time.NewTimer(r.activationDebounce)
+	defer t.Stop()
+	select {
+	case <-stopCh:
+		return false
+	case <-t.C:
+		select {
+		case <-r.activityCh:
+		default:
+		}
+		return true
+	}
 }
 
 // Stop halts background telemetry checks immediately (called on handover drain or shutdown).
@@ -319,12 +386,19 @@ func (r *TelemetryReporter) SendIfDue(ctx context.Context) bool {
 	}
 
 	now := r.nowFn()
+	withinCooldown := false
 	if st.LastSentAt != "" {
 		if last, parseErr := time.Parse(time.RFC3339, st.LastSentAt); parseErr == nil {
-			if now.Sub(last) < r.minInterval {
-				return false
-			}
+			withinCooldown = now.Sub(last) < r.minInterval
 		}
+	}
+	activationRefresh := false
+	if withinCooldown {
+		lastAct, _ := r.store.GetSetting(ctx, TelemetrySettingLastSentActivated)
+		if strings.TrimSpace(lastAct) != "0" {
+			return false
+		}
+		activationRefresh = true
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -332,6 +406,13 @@ func (r *TelemetryReporter) SendIfDue(ctx context.Context) bool {
 
 	payload, err := r.BuildPayload(reqCtx)
 	if err != nil {
+		return false
+	}
+	if !TelemetryAllowDevEnv() && IsTestTelemetryRecord(payload.Version, payload.EnabledCLIs) {
+		return false
+	}
+	activated := IsTelemetryActivated(payload.Stats)
+	if activationRefresh && !activated {
 		return false
 	}
 	body, err := json.Marshal(payload)
@@ -357,6 +438,12 @@ func (r *TelemetryReporter) SendIfDue(ctx context.Context) bool {
 		return false
 	}
 	_ = r.store.SetSetting(ctx, TelemetrySettingLastSentAt, now.UTC().Format(time.RFC3339))
+	actFlag := "0"
+	if activated {
+		actFlag = "1"
+	}
+	_ = r.store.SetSetting(ctx, TelemetrySettingLastSentActivated, actFlag)
+	r.awaitingActivation.Store(!activated)
 	return true
 }
 

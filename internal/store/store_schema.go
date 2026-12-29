@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS topics (
 	preferred_agent_ids_json TEXT NOT NULL DEFAULT '[]',
 	agent_efforts_json TEXT NOT NULL DEFAULT '{}',
 	pinned INTEGER NOT NULL DEFAULT 0,
+	muted INTEGER NOT NULL DEFAULT 0,
 	sort_order INTEGER NOT NULL DEFAULT 0,
 	archived_at TEXT NOT NULL DEFAULT '',
 	queue_paused INTEGER NOT NULL DEFAULT 0,
@@ -240,6 +241,7 @@ CREATE TABLE IF NOT EXISTS schedules (
 	topic_mode TEXT NOT NULL DEFAULT 'reuse',
 	topic_id TEXT NOT NULL DEFAULT '',
 	fresh_session INTEGER NOT NULL DEFAULT 1,
+	silent INTEGER NOT NULL DEFAULT 0,
 	enabled INTEGER NOT NULL DEFAULT 1,
 	last_run_at TEXT NOT NULL DEFAULT '',
 	last_status TEXT NOT NULL DEFAULT '',
@@ -321,6 +323,7 @@ CREATE TABLE IF NOT EXISTS cat_groups (
 	my_cat_ids_json TEXT NOT NULL DEFAULT '[]',
 	wake_policy TEXT NOT NULL DEFAULT 'confirm',
 	direct_peer_id TEXT NOT NULL DEFAULT '',
+	owner_device_id TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );

@@ -472,7 +472,7 @@ test("CSS guard: disallow duplicate button or segmented control selector familie
   const FORBIDDEN_BTN_RE =
     /\.(?:btn\.xs|btn\.danger-ghost|lib-btn|friends-btn|sched-btn|cli-btn-soft|agent-profile-empty-btn|[a-z0-9-]+-btn-(?:primary|ghost))(?=$|[^a-zA-Z0-9_-])/;
   const FORBIDDEN_SEG_RE =
-    /\.(?:theme-seg(?:-btn)?|plg-seg(?:-btn)?|devices-seg(?:-btn)?|data-mode-seg|inbox-seg(?:-btn)?|works-seg|sched-seg|ws-seg(?:-btn)?|m-seg(?:-btn)?|center-viewer-seg(?:-btn)?|acct-seg(?:-btn)?|comp-seg(?:-btn)?|[a-z0-9-]+-seg-btn)(?=$|[^a-zA-Z0-9_-])/;
+    /\.(?:theme-seg(?:-btn)?|plg-seg(?:-btn)?|devices-seg(?:-btn)?|data-mode-seg|inbox-seg(?:-btn)?|works-seg|sched-seg|ws-seg(?:-btn)?|m-seg(?:-btn)?|center-viewer-seg(?:-btn)?|acct-seg(?:-btn)?|comp-seg(?:-btn)?|lib-tabs?|works-pill|[a-z0-9-]+-seg-btn)(?=$|[^a-zA-Z0-9_-])/;
   const styleViolations: string[] = [];
   for (const file of walkFiles(SRC_DIR, [".css"])) {
     const rel = relSrc(file);

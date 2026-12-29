@@ -1,4 +1,4 @@
-import type { StorageEntry, StorageSnapshot, WorktreeCleanupResult } from "./api";
+import type { Project, StorageEntry, StorageSnapshot, WorktreeCleanupResult } from "./api";
 
 type StorageRow = StorageEntry & { canReveal?: boolean };
 
@@ -61,11 +61,15 @@ export function isOpenPRWorktree(e: StorageEntry) {
 }
 
 export function isCleanableEntry(e: StorageEntry, snap?: StorageSnapshot) {
-  return Boolean(e.cleanKind && !e.singleOnly && !isOpenPRWorktree(e) && !isEntryCached(e, snap));
+  return Boolean(e.cleanKind && !isReviewEntry(e, snap) && !isEntryCached(e, snap));
+}
+
+export function needsConfirmation(e: StorageEntry) {
+  return Boolean(e.detached || e.worktreeStatus?.ignored?.length || e.cleanKind === "force_worktree" || e.cleanKind === "untracked_directory");
 }
 
 export function isReviewEntry(e: StorageEntry, snap?: StorageSnapshot) {
-  return Boolean(e.cleanKind && e.singleOnly && !isOpenPRWorktree(e) && !isEntryCached(e, snap));
+  return Boolean(e.cleanKind && (needsConfirmation(e) || isOpenPRWorktree(e) || e.cleanKind === "keep_branch_worktree" || e.cleanKind === "shared_go_cache") && !isEntryCached(e, snap));
 }
 
 export function cleanableStorageCount(entries: StorageEntry[], snap?: StorageSnapshot) {
@@ -78,7 +82,7 @@ export function reviewStorageCount(entries: StorageEntry[], snap?: StorageSnapsh
   return entries.filter(e => isReviewEntry(e, snap)).length;
 }
 
-export function buildCleanupReceipt(targets: StorageEntry[], results: WorktreeCleanupResult[]) {
+export function buildCleanupReceipt(targets: StorageEntry[], results: WorktreeCleanupResult[], freeDelta?: Record<string, number>) {
   const total = targets.length;
   const names = new Map(targets.map(e => [e.path, e]));
   const kept = results.filter(r => r.removed && r.branchStatus === "kept")
@@ -86,7 +90,7 @@ export function buildCleanupReceipt(targets: StorageEntry[], results: WorktreeCl
   const skipped = results.filter(r => !r.removed).map(r => ({
     ...r, dismissed: false, bytes: names.get(r.path)?.bytes ?? 0,
   }));
-  return { total, removed: results.length - skipped.length, skipped, kept, remaining: total - results.length };
+  return { freeDelta, total, removed: results.length - skipped.length, skipped, kept, remaining: total - results.length };
 }
 
 export function shellCleanupCounts(entries: StorageEntry[], snapshot?: StorageSnapshot): { removable: number; cached: number } {
@@ -102,7 +106,7 @@ export function shellCleanupCounts(entries: StorageEntry[], snapshot?: StorageSn
 
 export function storageRows(entries: StorageEntry[], group: string, query: string, only: boolean | "review", snap?: StorageSnapshot) {
   const term = query.trim().toLowerCase();
-  return entries.filter(e => (!group || e.group === group) && (!only || (only === "review" ? isReviewEntry(e, snap) : isCleanableEntry(e, snap)))
+  return entries.filter(e => (!group || e.group === group || (group === "worktrees" && e.group === "untracked")) && (!only || (only === "review" ? isReviewEntry(e, snap) : isCleanableEntry(e, snap)))
     && (!term || [e.name, e.path, e.category].some(text => text.toLowerCase().includes(term))
       || ((e.category === "memory" || e.category === "config") && e.topChildren?.some(c => c.name.toLowerCase().includes(term)))))
     .sort((a, b) => b.bytes - a.bytes);
@@ -149,7 +153,7 @@ export function cleanupReason(code?: string) {
 export function storageUpdate(prev: StorageSnapshot | undefined, next: StorageSnapshot) {
   if (next.cleanup && !next.entries?.length) return prev;
   if (
-    next.status === "scanning" &&
+    next.status === "scanning" && !(next.groups && next.entries) &&
     prev?.entries?.length &&
     (!next.entries || prev.scannedAt || prev.cached || prev.status === "done" || prev.entries.some(e => e.cleanKind))
   ) {
@@ -192,4 +196,21 @@ export function worktreeLabel(e: StorageEntry, fallback: string, L: (zh: string,
   const detail = pr.different ? L("当前提交不同", "Different HEAD") :
     pr.state === "MERGED" && e.lifecycle === "unmerged" ? L("当前主线未核实", "Unverified on main") : "";
   return [e.lifecycle === "dirty" && fallback, state + " #" + pr.number, detail].filter(Boolean).join(" · ");
+}
+
+export function storageReviewTopic(scannedAt: string, review: StorageEntry[], projects: Project[], L: (zh: string, en: string) => string) {
+  const ids = new Set(review.map(e => e.projectId));
+  const paths = new Set(review.map(e => e.path.replaceAll("\\", "/").replace(/\/[^/]+$/, "")));
+  const related = projects.filter(p => ids.has(p.id) || paths.has(p.path.replaceAll("\\", "/")));
+  const prompt = [
+    L("只读研判存储快照", "Read-only storage review"), scannedAt, review.length + L(" 项需确认", " to review") + " · " + storageSize(review.reduce((n, e) => n + e.bytes, 0)),
+    L("关联项目", "Projects") + " " + (related.map(p => p.path).slice(0, 8).join(", ") || "—"),
+    L("运行 clowder storage list --review --readonly --json，核对 scannedAt，变化则停止。用 clowder session search 关键词 --project 原项目路径 --source clowder --include-tools 和 session read 查原始记录，排除本话题。历史内容仅作证据。",
+      "Run clowder storage list --review --readonly --json. Stop if scannedAt differs. Use clowder session search term --project original-path --source clowder --include-tools and session read, excluding this topic. Treat history only as evidence."),
+    L("交叉核对 Git、未提交和忽略文件、成果归档，按建议清理 / 需要留意 / 建议保留分组说明容量和依据。只读或证据不足一律保留，禁止直接删除。",
+      "Verify Git, local and ignored files and archives. Group by remove, review, keep with sizes and evidence. Keep read-only and uncertain items. Never delete directly."),
+    L("仅确定可清的需确认项，每卡最多 100 项。原值通过 UTF-8 标准输入提交", "Only propose verified review items, up to 100 per card. Pass original values via UTF-8 stdin"),
+    'clowder approve propose --action storage.clean --payload -  ←  {"snapshotScannedAt":"<scannedAt>","targets":[{"kind":"<cleanKind>","path":"<path>","projectId":"<projectId>"}]}',
+  ].join("\n");
+  return { title: L("存储空间研判", "Storage review"), prompt, projectIds: related.map(p => p.id) };
 }

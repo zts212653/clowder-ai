@@ -11,9 +11,6 @@ importers:
       '@fontsource-variable/noto-sans-mono':
         specifier: ^5.3.1
         version: 5.3.1
-      '@fontsource-variable/noto-sans-sc':
-        specifier: ^5.2.5
-        version: 5.3.2
       '@xterm/addon-fit':
         specifier: ^0.11.0
         version: 0.11.0
@@ -352,9 +349,6 @@ packages:
 
   '@fontsource-variable/noto-sans-mono@5.3.1':
     resolution: {integrity: sha512-RgJzbamLkmJQSLK5WrDpmX9H58ceFSk+HOm7f8LBBao9aRCt6LZWrAmgR4or9Rm0ceMOJjZuCLlW3j8izIAyYw==}
-
-  '@fontsource-variable/noto-sans-sc@5.3.2':
-    resolution: {integrity: sha512-mb8U97YKhpQdxfVJMRQr0jVWtP5yXObNSHzKTQ4NzwOd/A20pi0cOl1UFX1ZffqQ+HkBu/WplAZtMN/yjh4P8A==}
 
   '@iconify/types@2.0.0':
     resolution: {integrity: sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg==}
@@ -1930,8 +1924,6 @@ snapshots:
     optional: true
 
   '@fontsource-variable/noto-sans-mono@5.3.1': {}
-
-  '@fontsource-variable/noto-sans-sc@5.3.2': {}
 
   '@iconify/types@2.0.0': {}
 

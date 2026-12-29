@@ -267,9 +267,18 @@ func matchRemoteGroupRoute(method string, rest []string) bool {
 		if rest[1] == "sync" {
 			return false
 		}
-		return method == http.MethodPost && (rest[2] == "invite" || rest[2] == "leave" || rest[2] == "messages")
+		return method == http.MethodPost && (rest[2] == "invite" || rest[2] == "leave" || rest[2] == "messages" || rest[2] == "owner")
 	case 4:
-		return rest[1] != "sync" && rest[2] == "files" && method == http.MethodGet
+		if rest[1] == "sync" {
+			return false
+		}
+		if rest[2] == "files" {
+			return method == http.MethodGet
+		}
+		if rest[2] == "members" {
+			return method == http.MethodDelete
+		}
+		return false
 	default:
 		return false
 	}

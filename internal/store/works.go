@@ -38,10 +38,12 @@ type PublishWorkParams struct {
 
 // ListWorksFilter constrains ListWorks queries.
 type ListWorksFilter struct {
-	TopicID string
-	Kind    WorkKind
-	Query   string
-	Limit   int
+	TopicID         string
+	ProjectID       string
+	Kind            WorkKind
+	Query           string
+	Limit           int
+	IncludeVersions bool
 }
 
 // NormalizeWorkSlug turns a user/agent supplied slug or fallback filename into a clean,
@@ -357,6 +359,10 @@ func (s *Store) ListWorks(ctx context.Context, f ListWorksFilter) ([]Work, error
 		conds = append(conds, `w.topic_id = ?`)
 		args = append(args, tid)
 	}
+	if pid := strings.TrimSpace(f.ProjectID); pid != "" {
+		conds = append(conds, `EXISTS (SELECT 1 FROM topic_projects tp WHERE tp.topic_id = w.topic_id AND tp.project_id = ?)`)
+		args = append(args, pid)
+	}
 	if f.Kind != "" {
 		conds = append(conds, `w.kind = ?`)
 		args = append(args, string(f.Kind))
@@ -434,7 +440,78 @@ func (s *Store) ListWorks(ctx context.Context, f ListWorksFilter) ([]Work, error
 		}
 		out = append(out, w)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if f.IncludeVersions && len(out) > 0 {
+		if err := s.attachWorkVersions(ctx, out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+const workVersionSelectCols = `id, work_id, version, file_name, mime_type, size_bytes, note, excerpt,
+       source_path, storage_rel_path, message_id, agent_id, agent_name, created_at,
+       image_items_json`
+
+func scanWorkVersion(scan func(dest ...any) error) (WorkVersion, error) {
+	var v WorkVersion
+	var createdRaw, itemsRaw string
+	if err := scan(
+		&v.ID, &v.WorkID, &v.Version, &v.FileName, &v.MimeType, &v.SizeBytes,
+		&v.Note, &v.Excerpt, &v.SourcePath, &v.StorageRelPath, &v.MessageID,
+		&v.AgentID, &v.AgentName, &createdRaw, &itemsRaw,
+	); err != nil {
+		return WorkVersion{}, err
+	}
+	v.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdRaw)
+	if items := decodeWorkImageItems(itemsRaw); len(items) > 0 {
+		v.Items = items
+		v.ItemCount = len(items)
+	}
+	return v, nil
+}
+
+func (s *Store) attachWorkVersions(ctx context.Context, works []Work) error {
+	idxByID := make(map[string]int, len(works))
+	args := make([]any, 0, len(works))
+	for i, w := range works {
+		idxByID[w.ID] = i
+		args = append(args, w.ID)
+	}
+	// List projections carry only the gallery member count, never the full items array.
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, work_id, version, file_name, mime_type, size_bytes, note, excerpt,
+		       source_path, storage_rel_path, message_id, agent_id, agent_name, created_at,
+		       CASE WHEN image_items_json IS NULL OR image_items_json = '' THEN NULL ELSE json_array_length(image_items_json) END
+		FROM work_versions
+		WHERE work_id IN (`+placeholders(len(args))+`)
+		ORDER BY work_id, version DESC`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v WorkVersion
+		var createdRaw string
+		var itemCount sql.NullInt64
+		if err := rows.Scan(
+			&v.ID, &v.WorkID, &v.Version, &v.FileName, &v.MimeType, &v.SizeBytes,
+			&v.Note, &v.Excerpt, &v.SourcePath, &v.StorageRelPath, &v.MessageID,
+			&v.AgentID, &v.AgentName, &createdRaw, &itemCount,
+		); err != nil {
+			return err
+		}
+		v.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdRaw)
+		if itemCount.Valid && itemCount.Int64 > 0 {
+			v.ItemCount = int(itemCount.Int64)
+		}
+		if idx, ok := idxByID[v.WorkID]; ok {
+			works[idx].Versions = append(works[idx].Versions, v)
+		}
+	}
+	return rows.Err()
 }
 
 // GetWork fetches a work by ID or slug along with all versions (newest first).
@@ -476,13 +553,7 @@ func (s *Store) GetWork(ctx context.Context, idOrSlug string) (Work, error) {
 
 // ListWorkVersions lists all versions of a work ordered from newest to oldest.
 func (s *Store) ListWorkVersions(ctx context.Context, workID string) ([]WorkVersion, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, work_id, version, file_name, mime_type, size_bytes, note, excerpt,
-		       source_path, storage_rel_path, message_id, agent_id, agent_name, created_at,
-		       image_items_json
-		FROM work_versions
-		WHERE work_id = ?
-		ORDER BY version DESC`, workID)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+workVersionSelectCols+` FROM work_versions WHERE work_id = ? ORDER BY version DESC`, workID)
 	if err != nil {
 		return nil, err
 	}
@@ -490,19 +561,9 @@ func (s *Store) ListWorkVersions(ctx context.Context, workID string) ([]WorkVers
 
 	out := []WorkVersion{}
 	for rows.Next() {
-		var v WorkVersion
-		var createdRaw, itemsRaw string
-		if err := rows.Scan(
-			&v.ID, &v.WorkID, &v.Version, &v.FileName, &v.MimeType, &v.SizeBytes,
-			&v.Note, &v.Excerpt, &v.SourcePath, &v.StorageRelPath, &v.MessageID,
-			&v.AgentID, &v.AgentName, &createdRaw, &itemsRaw,
-		); err != nil {
+		v, err := scanWorkVersion(rows.Scan)
+		if err != nil {
 			return nil, err
-		}
-		v.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdRaw)
-		if items := decodeWorkImageItems(itemsRaw); len(items) > 0 {
-			v.Items = items
-			v.ItemCount = len(items)
 		}
 		out = append(out, v)
 	}
@@ -511,31 +572,11 @@ func (s *Store) ListWorkVersions(ctx context.Context, workID string) ([]WorkVers
 
 // GetWorkVersion fetches a specific version record of a work.
 func (s *Store) GetWorkVersion(ctx context.Context, workID string, version int) (WorkVersion, error) {
-	var v WorkVersion
-	var createdRaw, itemsRaw string
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id, work_id, version, file_name, mime_type, size_bytes, note, excerpt,
-		       source_path, storage_rel_path, message_id, agent_id, agent_name, created_at,
-		       image_items_json
-		FROM work_versions
-		WHERE work_id = ? AND version = ?`, workID, version,
-	).Scan(
-		&v.ID, &v.WorkID, &v.Version, &v.FileName, &v.MimeType, &v.SizeBytes,
-		&v.Note, &v.Excerpt, &v.SourcePath, &v.StorageRelPath, &v.MessageID,
-		&v.AgentID, &v.AgentName, &createdRaw, &itemsRaw,
-	)
+	v, err := scanWorkVersion(s.db.QueryRowContext(ctx, `SELECT `+workVersionSelectCols+` FROM work_versions WHERE work_id = ? AND version = ?`, workID, version).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return WorkVersion{}, ErrNotFound
 	}
-	if err != nil {
-		return WorkVersion{}, err
-	}
-	v.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdRaw)
-	if items := decodeWorkImageItems(itemsRaw); len(items) > 0 {
-		v.Items = items
-		v.ItemCount = len(items)
-	}
-	return v, nil
+	return v, err
 }
 
 // UpdateWorkTitle renames a work without changing its version history.

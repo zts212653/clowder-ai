@@ -19,24 +19,27 @@ type SearchOptions struct {
 	AgentID         string
 	IncludeSpeakers bool
 
-	Query         string
-	ProjectID     string
-	ProjectPath   string
-	TopicID       string
-	Channel       string // optional: "public" | "dm"
-	Archived      string // optional: "" (all) | "only" | "exclude"
-	ViewerAgentID string // non-empty restricts DM rows to sender/recipient == ViewerAgentID
-	Since         time.Time
-	Limit         int
-	Offset        int  // optional zero-based message pagination offset
-	PerTopic      int  // 0 = flat (legacy default), 1..5 = cap hits per topic (ignored when TopicID != "")
-	IncludeWorks  bool // true = include up to 5 matched works in SearchResult.Works
+	Query                   string
+	ProjectID               string
+	ProjectPath             string
+	TopicID                 string
+	TopicKind               string   // optional: ""|"all"|"topic"|"friend"|"friend_thread"|"group"|"device"
+	DirectGroupExternalKeys []string // optional: clowder:group:<id> keys that are 1v1 direct rooms (not multi-person groups)
+	Channel                 string   // optional: "public" | "dm"
+	Archived                string   // optional: "" (all) | "only" | "exclude"
+	ViewerAgentID           string   // non-empty restricts DM rows to sender/recipient == ViewerAgentID
+	Since                   time.Time
+	Limit                   int
+	Offset                  int  // optional zero-based message pagination offset
+	PerTopic                int  // 0 = flat (legacy default), 1..5 = cap hits per topic (ignored when TopicID != "")
+	IncludeWorks            bool // true = include up to 5 matched works in SearchResult.Works
 }
 
 // TopicSearchHit represents a topic matched by its title.
 type TopicSearchHit struct {
 	TopicID         string    `json:"topicId"`
 	Title           string    `json:"title"`
+	ExternalKey     string    `json:"externalKey,omitempty"`
 	MatchedOldTitle string    `json:"matchedOldTitle,omitempty"`
 	Status          string    `json:"status"`
 	Archived        bool      `json:"archived,omitempty"`
@@ -48,6 +51,7 @@ type TopicSearchHit struct {
 type MessageSearchHit struct {
 	TopicID          string         `json:"topicId"`
 	TopicTitle       string         `json:"topicTitle"`
+	ExternalKey      string         `json:"externalKey,omitempty"`
 	Archived         bool           `json:"archived,omitempty"`
 	Projects         []Project      `json:"projects,omitempty"`
 	MessageID        string         `json:"messageId"`
@@ -57,6 +61,7 @@ type MessageSearchHit struct {
 	SenderName       string         `json:"senderName,omitempty"`
 	AgentID          string         `json:"agentId,omitempty"`
 	RecipientAgentID string         `json:"recipientAgentId,omitempty"`
+	PeerTopicID      string         `json:"peerTopicId,omitempty"`
 	Snippet          string         `json:"snippet"`
 	TopicHitCount    int            `json:"topicHitCount,omitempty"`
 	CreatedAt        time.Time      `json:"createdAt"`
@@ -417,12 +422,13 @@ func (s *Store) searchTopics(ctx context.Context, terms []string, opts SearchOpt
 			where = append(where, `t.archived_at = ''`)
 		}
 	}
+	where, args = appendTopicKindPredicate(where, args, opts.TopicKind, opts.DirectGroupExternalKeys, false)
 
 	archivedSelect := `''`
 	if hasArchived {
 		archivedSelect = `t.archived_at`
 	}
-	sqlQuery := `SELECT t.id, t.title, t.group_name, ` + historySelect + `, t.status, ` + archivedSelect + `, t.updated_at FROM topics t WHERE ` +
+	sqlQuery := `SELECT t.id, t.title, t.external_key, t.group_name, ` + historySelect + `, t.status, ` + archivedSelect + `, t.updated_at FROM topics t WHERE ` +
 		strings.Join(where, " AND ") + ` ORDER BY t.updated_at DESC`
 
 	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
@@ -435,7 +441,7 @@ func (s *Store) searchTopics(ctx context.Context, terms []string, opts SearchOpt
 	for rows.Next() {
 		var h TopicSearchHit
 		var groupName, historyRaw, archivedRaw, updated string
-		if err := rows.Scan(&h.TopicID, &h.Title, &groupName, &historyRaw, &h.Status, &archivedRaw, &updated); err != nil {
+		if err := rows.Scan(&h.TopicID, &h.Title, &h.ExternalKey, &groupName, &historyRaw, &h.Status, &archivedRaw, &updated); err != nil {
 			return nil, err
 		}
 		if hasHistory && !termsMatchText(h.Title+"\n"+groupName, terms) {
@@ -635,6 +641,7 @@ func (s *Store) appendMessageSearchFilters(ctx context.Context, where []string, 
 			where = append(where, `t.archived_at = ''`)
 		}
 	}
+	where, args = appendTopicKindPredicate(where, args, opts.TopicKind, opts.DirectGroupExternalKeys, true)
 	return where, args
 }
 
@@ -644,8 +651,8 @@ func scanMessageSearchHits(rows *sql.Rows, terms []string) ([]MessageSearchHit, 
 		var h MessageSearchHit
 		var archivedRaw, ch, st, content, attRaw, created string
 		if err := rows.Scan(
-			&h.TopicID, &h.TopicTitle, &archivedRaw, &h.MessageID, &h.Seq, &ch, &st, &h.SenderName,
-			&h.AgentID, &h.RecipientAgentID, &content, &attRaw, &created, &h.TopicHitCount,
+			&h.TopicID, &h.TopicTitle, &h.ExternalKey, &archivedRaw, &h.MessageID, &h.Seq, &ch, &st, &h.SenderName,
+			&h.AgentID, &h.RecipientAgentID, &h.PeerTopicID, &content, &attRaw, &created, &h.TopicHitCount,
 		); err != nil {
 			return nil, err
 		}

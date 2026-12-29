@@ -59,6 +59,9 @@ function compareTimelineMessages(a: Message, b: Message): number {
   const aWait = isEmptyStreaming(a) ? 1 : 0;
   const bWait = isEmptyStreaming(b) ? 1 : 0;
   if (aWait !== bWait) return aWait - bWait;
+  const aUnassigned = a.seq <= 0 ? 1 : 0;
+  const bUnassigned = b.seq <= 0 ? 1 : 0;
+  if (aUnassigned !== bUnassigned) return aUnassigned - bUnassigned;
   return a.seq - b.seq;
 }
 

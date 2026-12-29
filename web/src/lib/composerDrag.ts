@@ -20,9 +20,9 @@ export interface ComposerHandle {
 
 /**
  * Reads dropped local desktop files via the authenticated desktop bridge so they can
- * be uploaded to a remote host as attachments instead of inserting unreachable local paths.
+ * be uploaded as attachments instead of inserting paths the agents cannot reach.
  */
-export async function loadRemoteDroppedFiles(
+export async function loadDroppedFiles(
   items: readonly DesktopDroppedPathItem[],
 ): Promise<{ files: File[]; skippedDirs: number; failedCount: number }> {
   const files: File[] = [];
@@ -40,14 +40,14 @@ export async function loadRemoteDroppedFiles(
   return { files, skippedDirs, failedCount };
 }
 
-export function uploadRemoteDroppedItems(
+export function uploadDroppedItems(
   items: readonly DesktopDroppedPathItem[],
   composer: ComposerHandle | null,
   setNotice: (msg: string) => void,
   L: (zh: string, en: string) => string,
 ): void {
   const originHostId = relayClient.getActiveHostId();
-  void loadRemoteDroppedFiles(items).then(({ files, skippedDirs, failedCount }) => {
+  void loadDroppedFiles(items).then(({ files, skippedDirs, failedCount }) => {
     // Discard drop if user switched hosts while reading local files from disk.
     if (relayClient.getActiveHostId() !== originHostId) return;
     if (skippedDirs > 0) {
@@ -60,14 +60,34 @@ export function uploadRemoteDroppedItems(
     } else if (failedCount > 0 && files.length === 0) {
       setNotice(
         L(
-          "无法读取拖入的本地文件，请点击回形针重新选择",
-          "Failed to read dropped file — click the paperclip button to select it",
+          "无法读取拖入的文件，请重新拖入，或点击回形针选择",
+          "Failed to read dropped file — drop it again, or click the paperclip button to select it",
         ),
       );
     }
     if (files.length > 0) composer?.addFiles(files, originHostId);
     window.requestAnimationFrame(() => composer?.focus());
   });
+}
+
+/**
+ * Applies a desktop drop: agents on this computer get the path, while remote hosts and
+ * transient files (macOS screenshot thumbnails) get the bytes as attachments.
+ */
+export function applyDesktopDroppedItems(
+  items: readonly DesktopDroppedPathItem[],
+  composer: ComposerHandle | null,
+  setNotice: (msg: string) => void,
+  L: (zh: string, en: string) => string,
+): void {
+  const needsUpload = (item: DesktopDroppedPathItem) => relayClient.isRemoteMode() || Boolean(item.transient);
+  const uploads = items.filter(needsUpload);
+  const paths = items.filter((item) => !needsUpload(item));
+  if (paths.length > 0) {
+    composer?.insertLocalPaths(paths);
+    window.requestAnimationFrame(() => composer?.focus());
+  }
+  if (uploads.length > 0) uploadDroppedItems(uploads, composer, setNotice, L);
 }
 
 export function extractDroppedFiles(dt: DataTransfer): {

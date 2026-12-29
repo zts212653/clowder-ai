@@ -4,7 +4,7 @@ import {
   formatRemoteUploadTooLargeMessage,
 } from "../relayClientHelpers.ts";
 import { tr } from "../i18n.ts";
-import { ApiError, req } from "./client.ts";
+import { ApiError, assertMutePersisted, req } from "./client.ts";
 import type {
   ActiveAgentState,
   Agent,
@@ -39,8 +39,6 @@ import type {
   SearchResult,
   SpawnSubtopicRequest,
   SpawnSubtopicResult,
-  SuggestOptions,
-  SuggestTask,
   Topic,
   TopicAutoPinConfig,
   TopicAutoArchiveStatus,
@@ -56,6 +54,34 @@ import type {
 } from "./topicsTypes.ts";
 
 export * from "./topicsTypes.ts";
+
+export type SuggestOptions = {
+  agentId: string;
+  scope: "all" | "ungrouped";
+  mode: "existing_only" | "prefer_existing";
+  granularity: "auto" | "compact" | "detailed";
+  resume?: boolean;
+};
+
+export type SuggestTask = {
+  runId: string;
+  projectId: string;
+  agentId: string;
+  status: "running" | "partial_error" | "error" | "done" | "idle" | "canceled";
+  stage: string;
+  totalTopics: number;
+  processedTopics: number;
+  totalBatches: number;
+  completedBatches: number;
+  elapsedMs: number;
+  estimatedRemainingMs: number | null;
+  errorCode?: string;
+  errorDetail?: string;
+  errorMessage?: string;
+  otherGroup: string;
+  options: SuggestOptions;
+  assignments: { topicId: string; groupName: string; expectedGroupName: string }[];
+};
 
 const suggestPath = (id: string) =>
   "/api/v1/projects/" + encodeURIComponent(id) + "/topic-groups/suggest/";
@@ -203,8 +229,14 @@ export const topicsApi = {
     preferredAgentIds?: string[];
     agentEfforts?: Record<string, string>;
   }) => req<Topic>("/api/v1/topics", { method: "POST", body: JSON.stringify(t) }),
-  updateTopic: (id: string, patch: Partial<Topic>) =>
-    req<Topic>(`/api/v1/topics/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  updateTopic: async (id: string, patch: Partial<Topic>) => {
+    const updated = await req<Topic>(`/api/v1/topics/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+    assertMutePersisted(updated.muted, patch.muted);
+    return updated;
+  },
   setTopicParent: (id: string, parentTopicId: string) =>
     req<Topic>(`/api/v1/topics/${encodeURIComponent(id)}/parent`, {
       method: "PUT",
@@ -279,7 +311,7 @@ export const topicsApi = {
   // Messages, Decisions & Routing
   listMessages: (
     topicId: string,
-    opts?: { compact?: boolean; limit?: number; beforeSeq?: number; afterSeq?: number; steps?: "summary" },
+    opts?: { compact?: boolean; limit?: number; beforeSeq?: number; afterSeq?: number; steps?: "summary"; timeoutMs?: number; signal?: AbortSignal },
   ) => {
     const qs = new URLSearchParams();
     if (opts?.compact) qs.set("compact", "1");
@@ -295,7 +327,10 @@ export const topicsApi = {
       queue?: TopicQueueSnapshot;
       hasMore?: boolean;
       oldestSeq?: number;
-    }>(`/api/v1/topics/${encodeURIComponent(topicId)}/messages${suffix}`);
+    }>(`/api/v1/topics/${encodeURIComponent(topicId)}/messages${suffix}`, {
+      timeoutMs: opts?.timeoutMs,
+      signal: opts?.signal,
+    });
   },
   getMessageSteps: (topicId: string, messageId: string) =>
     req<{
@@ -321,6 +356,7 @@ export const topicsApi = {
     const attachmentIds = typeof opts === "string" ? undefined : opts?.attachmentIds;
     const quote = typeof opts === "string" ? undefined : opts?.quote;
     const delivery = typeof opts === "string" ? undefined : opts?.delivery;
+    const hasAttachments = Boolean(attachmentIds && attachmentIds.length > 0);
     return req<{
       message: Message;
       routing: RoutingDecision;
@@ -331,6 +367,7 @@ export const topicsApi = {
       `/api/v1/topics/${encodeURIComponent(topicId)}/messages`,
       {
         method: "POST",
+        timeoutMs: hasAttachments ? (relayClient.isRemoteMode() ? 65_000 : undefined) : 25_000,
         body: JSON.stringify({
           content,
           senderName,

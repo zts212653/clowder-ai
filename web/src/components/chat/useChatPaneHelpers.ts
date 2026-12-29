@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import type { DeliveryMode, MessageQuote } from "../../lib/api";
+import type { Attachment, DeliveryMode, MessageQuote } from "../../lib/api";
 import type { TopicDraft } from "../Composer";
 
 export function useSceneOverlayInset(
@@ -57,6 +57,7 @@ export function useChatSendCallbacks(
       attachmentIds: string[],
       delivery?: DeliveryMode,
       quote?: MessageQuote,
+      attachments?: Attachment[],
     ) => Promise<void>;
   },
   pinBottomForSend: () => void,
@@ -82,7 +83,16 @@ export function useChatSendCallbacks(
       snapshot?: TopicDraft,
     ) => {
       pinBottomForSend();
-      await callbacksRef.current.onSend(content, attachmentIds, delivery, snapshot?.quote);
+      const readyAttachments = snapshot?.attachments
+        .filter((a) => a.status === "ready" && a.server)
+        .map((a) => a.server!);
+      await callbacksRef.current.onSend(
+        content,
+        attachmentIds,
+        delivery,
+        snapshot?.quote,
+        readyAttachments && readyAttachments.length > 0 ? readyAttachments : undefined,
+      );
     },
     [pinBottomForSend],
   );

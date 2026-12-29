@@ -14,6 +14,7 @@ import {
   type ActiveAgentState,
   type Agent,
   type Approval,
+  type Attachment,
   type CompanionSnapshot,
   type DeliveryMode,
   type DetectedHarness,
@@ -28,6 +29,7 @@ import {
 } from "../../lib/api";
 import { supportsDesktopFileDrop } from "../../lib/desktopBridge";
 import { setTopicDraftQuote } from "../../lib/draftStore";
+import { registerFindTarget } from "../../lib/findShortcut";
 import { relayClient } from "../../lib/relayClient";
 import {
   buildGroupComposerAgents,
@@ -83,6 +85,8 @@ interface ChatPaneProps extends ChatTopbarTopicActions {
   projects: Project[];
   messages: Message[];
   messagesLoaded: boolean;
+  messagesLoadError?: boolean;
+  onRetryLoadMessages?: () => void;
   messagesAuthoritative?: boolean;
   messagesSyncEpoch?: number;
   hasMoreMessages?: boolean;
@@ -105,6 +109,7 @@ interface ChatPaneProps extends ChatTopbarTopicActions {
     attachmentIds: string[],
     delivery?: DeliveryMode,
     quote?: MessageQuote,
+    attachments?: Attachment[],
   ) => Promise<void>;
   approvalsById?: Map<string, Approval>;
   pendingApprovals?: readonly Approval[];
@@ -138,7 +143,6 @@ interface ChatPaneProps extends ChatTopbarTopicActions {
   onTightenFriendPolicy?: (deviceId: string) => Promise<void>;
   groupCtx?: ChatGroupContext | null;
   onSwitchCompanionMainCat?: (agentId: string) => Promise<void>;
-  onMigrationStarted?: (topic: Topic) => void;
   onOpenMemberSettings?: (tab?: "members" | "cli") => void;
 }
 
@@ -483,12 +487,14 @@ function ChatPaneTimelineSlot({
   scroll,
   dragCopy,
   cbs,
-  harnesses,
   works,
   entryReadState,
   searchId,
+  composerRef,
   onOpenLightbox,
-}: Omit<ChatPaneSectionProps, "chatRightInset" | "attentionCount" | "onJumpAttention">) {
+}: Omit<ChatPaneSectionProps, "chatRightInset" | "attentionCount" | "onJumpAttention" | "harnesses"> & {
+  composerRef: React.RefObject<ComposerHandle | null>;
+}) {
   const { topic, messages, messagesLoaded, agents } = props;
   const { resolvedLocale } = useI18n();
   const { userProfile } = useUserProfile();
@@ -515,6 +521,7 @@ function ChatPaneTimelineSlot({
         selectedText,
       });
       setTopicDraftQuote(topic.id, quote);
+      window.requestAnimationFrame(() => composerRef.current?.focus());
     },
     [
       derived.agentMap,
@@ -524,6 +531,7 @@ function ChatPaneTimelineSlot({
       topic.externalKey,
       topic.id,
       resolvedLocale,
+      composerRef,
     ],
   );
   const handleMentionGroupMember = useCallback(
@@ -543,7 +551,7 @@ function ChatPaneTimelineSlot({
     onCopyUserMessage: dragCopy.handleCopyUserMessage,
     onReuseUserMessage: dragCopy.handleReuseUserMessage,
     onQuoteMessage: handleQuoteMessage,
-    onMentionGroupMember: props.groupCtx ? handleMentionGroupMember : undefined,
+    onMentionGroupMember: handleMentionGroupMember,
     onJumpToMessage: scroll.handleJumpToMessage,
     onResolveApproval: props.onResolveApproval,
     onOpenWork: props.onOpenWork,
@@ -563,18 +571,18 @@ function ChatPaneTimelineSlot({
       topic={topic}
       messagesCount={messages.length}
       messagesLoaded={messagesLoaded}
+      messagesLoadError={props.messagesLoadError}
+      onRetryLoadMessages={props.onRetryLoadMessages}
       agents={agents}
       mentionAgents={timelineMentionAgents}
       agentMap={derived.agentMap}
       agentRuntimeMetaById={derived.agentRuntimeMetaById}
-      harnesses={harnesses}
       activeAgentStates={props.activeAgentStates}
       works={works}
       worksById={derived.worksById}
       messageById={derived.messageById}
       approvalsById={props.approvalsById}
       spawnedByMessage={derived.spawnedByMessage}
-      isCompanionTopic={derived.isCompanionTopic}
       isFriendTopic={derived.isFriendTopicView}
       groupMembers={props.groupCtx?.group.members}
       activeGroup={props.groupCtx?.group ?? null}
@@ -605,8 +613,6 @@ function ChatPaneTimelineSlot({
       onJumpToBottom={scroll.handleJumpToBottom}
       onQuoteSelection={dragCopy.handleQuoteBlock}
       timelineActions={timelineActions}
-      onMigrationStarted={props.onMigrationStarted}
-      onOpenMemberSettings={props.onOpenMemberSettings}
     />
   );
 }
@@ -634,6 +640,7 @@ export function ChatPane(props: ChatPaneProps) {
   } = props;
   const [lightboxImg, setLightboxImg] = useState<LightboxOpenRequest | null>(null);
   const [finderOpen, setFinderOpen] = useState(false);
+  const [finderFocusTick, setFinderFocusTick] = useState(0);
   const chatColRef = useRef<HTMLElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
   const topicIdRef = useRef(topic.id);
@@ -642,6 +649,18 @@ export function ChatPane(props: ChatPaneProps) {
   useEffect(() => {
     setFinderOpen(false);
   }, [topic.id]);
+
+  useEffect(() => {
+    return registerFindTarget({
+      id: "chat:topic-finder",
+      kind: "chat",
+      getContainer: () => chatColRef.current,
+      onActivate: () => {
+        setFinderOpen(true);
+        setFinderFocusTick((t) => t + 1);
+      },
+    });
+  }, []);
 
   useEffect(() => {
     if (props.focusComposerTick) composerRef.current?.focus();
@@ -723,6 +742,7 @@ export function ChatPane(props: ChatPaneProps) {
           topicId={topic.id}
           leadAgentId={topic.leadAgentId}
           agents={agents}
+          focusTick={finderFocusTick}
           onJump={props.onSearchHit}
           onClose={() => setFinderOpen(false)}
         />
@@ -733,10 +753,10 @@ export function ChatPane(props: ChatPaneProps) {
         scroll={scroll}
         dragCopy={dragCopy}
         cbs={cbs}
-        harnesses={harnesses}
         works={works}
         entryReadState={entryReadState}
         searchId={searchId}
+        composerRef={composerRef}
         onOpenLightbox={setLightboxImg}
       />
       <ChatComposerAndOverlays

@@ -23,6 +23,7 @@ type browserRequest struct {
 		Interactive, Double, Submit, Slowly, Screenshot, FullPage, PNG, Mobile, Front    bool
 		Clear, Accept                                                                    *bool
 		MaxChars, Limit, Amount, Width, Height                                           int
+		X, Y                                                                             *float64
 		Scale, Seconds, Timeout                                                          float64
 		Modifiers, Values, Paths                                                         []string
 	}

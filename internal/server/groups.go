@@ -110,6 +110,11 @@ func (s *Server) SetGroupsManager(mgr *friends.GroupManager) {
 
 	s.bindGroupFriendProviders(mgr)
 	s.wireFriendsGroupHooks()
+	if s.engine != nil {
+		mgr.SetApplyTopicMutedHook(func(ctx context.Context, topicID string, muted bool) {
+			_, _ = s.engine.SetTopicMuted(ctx, topicID, muted)
+		})
+	}
 
 	mgr.SetObservers(
 		func(snap friends.GroupSnapshotView) {
@@ -531,11 +536,18 @@ func (s *Server) handleGetGroups(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeGroupErr(w http.ResponseWriter, err error) {
-	if errors.Is(err, relay.ErrPublicRelayDisabled) {
+	switch {
+	case errors.Is(err, relay.ErrPublicRelayDisabled), errors.Is(err, friends.ErrGroupOwnerOnly):
 		writeErr(w, http.StatusForbidden, err)
-		return
+	case errors.Is(err, friends.ErrGroupMemberNotFound):
+		writeErr(w, http.StatusNotFound, err)
+	case errors.Is(err, friends.ErrHubOwnerUnsupported):
+		writeErr(w, http.StatusNotImplemented, err)
+	case errors.Is(err, friends.ErrGroupOwnerLeaveHubFailed):
+		writeErr(w, http.StatusBadGateway, err)
+	default:
+		writeErr(w, http.StatusBadRequest, err)
 	}
-	writeErr(w, http.StatusBadRequest, err)
 }
 
 func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
@@ -624,7 +636,7 @@ func (s *Server) handleLeaveGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	dissolved, err := s.remoteState.groups.LeaveGroup(r.Context(), id)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeGroupErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

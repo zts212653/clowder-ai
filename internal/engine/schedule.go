@@ -134,6 +134,19 @@ func (e *Engine) triggerScheduleInternal(
 	}
 
 	targetIDs := resolveNamedTargets(sched.AgentIDs, agents)
+	// Automatic runs skip members already known to be out of quota (same policy as other auto-routing
+	// entry points); a manual "run now" keeps explicit-@ semantics so humans can probe early recovery.
+	var quotaNote string
+	if !manual {
+		healthy, exhausted := splitExhausted(targetIDs, agents)
+		if len(exhausted) > 0 && len(healthy) == 0 {
+			return store.Topic{}, store.Message{}, errors.New(i18n.Pick(loc,
+				"定时任务的目标成员当前额度均已耗尽，本次未唤醒："+strings.Join(exhaustedAgentLabels(exhausted, loc), "；"),
+				"all scheduled target members are out of quota; skipped this run: "+strings.Join(exhaustedAgentLabels(exhausted, loc), "; "),
+			))
+		}
+		targetIDs, quotaNote = healthy, quotaSkipWakeNote(exhausted, loc)
+	}
 	tp, err := e.resolveScheduleTopic(ctx, sched, name, triggerAt, targetIDs)
 	if err != nil {
 		return store.Topic{}, store.Message{}, err
@@ -175,7 +188,7 @@ func (e *Engine) triggerScheduleInternal(
 	e.publishTopicUpdated(tp)
 	e.broker.Publish(tp.ID, SSEEvent{Type: "message_created", Data: schedMsg})
 
-	schedMsg, err = e.deliverScheduleMessage(ctx, tp, schedMsg, name, prompt, attachedCheckOut, targetIDs, agents, manual, isRepair, loc)
+	schedMsg, err = e.deliverScheduleMessage(ctx, tp, schedMsg, name, prompt, attachedCheckOut, targetIDs, agents, manual, isRepair, quotaNote, loc)
 	if fresh, fErr := e.store.GetTopic(ctx, tp.ID); fErr == nil {
 		tp = fresh
 	}
@@ -313,6 +326,7 @@ func (e *Engine) deliverScheduleMessage(
 	agents []store.Agent,
 	manual bool,
 	isRepair bool,
+	quotaNote string,
 	loc i18n.Locale,
 ) (store.Message, error) {
 	agentNames := make(map[string]string, len(agents))
@@ -328,7 +342,7 @@ func (e *Engine) deliverScheduleMessage(
 	var steeredIDs, queuedIDs []string
 	for _, id := range targetIDs {
 		if e.isAgentActive(tp.ID, id) {
-			if ok, _ := e.trySteerPublicActive(tp.ID, id, steerPayload, schedMsg.ID, true); ok {
+			if ok, _ := e.steerPublic(tp.ID, id, steerPayload, schedMsg.ID); ok {
 				steeredIDs = append(steeredIDs, id)
 				continue
 			}
@@ -363,6 +377,7 @@ func (e *Engine) deliverScheduleMessage(
 	default:
 		routingNote = fmt.Sprintf("定时唤醒 %s", strings.Join(names, "、"))
 	}
+	routingNote = joinNotes(routingNote, quotaNote)
 	schedMsg.RoutingNote = routingNote
 	_ = e.store.UpdateMessage(context.Background(), schedMsg)
 	e.broker.Publish(tp.ID, SSEEvent{Type: "message_done", Data: schedMsg})
@@ -382,42 +397,15 @@ func (e *Engine) dispatchScheduleQueuedTargets(
 	routingNote string,
 	queuedIDs []string,
 ) error {
-	var idleIDs, busyIDs []string
-	paused, qErr := e.store.IsTopicQueuePaused(ctx, topicID)
-	if qErr != nil {
-		return fmt.Errorf("read topic queue state: %w", qErr)
-	}
-	for _, id := range queuedIDs {
-		if paused || e.isAgentActive(topicID, id) {
-			busyIDs = append(busyIDs, id)
-		} else {
-			idleIDs = append(idleIDs, id)
-		}
-	}
-	// Persist busy targets first; a partial failure returns the raw error without
-	// retrying the whole batch, so delivery order and already-received work stay intact.
-	var enqErr error
-	if len(busyIDs) > 0 {
-		if _, err := e.enqueuePersistentEntry(ctx, store.QueueEntry{
-			TopicID:         topicID,
-			SourceType:      store.QueueSourceSchedule,
-			SourceMessageID: schedMsg.ID,
-			SenderName:      "定时任务 · " + name,
-			Content:         fmt.Sprintf("[%s] %s", name, prompt),
-			PendingTargets:  busyIDs,
-			Mode:            string(routingMode),
-			RoutingNote:     routingNote,
-			Priority:        0,
-		}); err != nil {
-			enqErr = fmt.Errorf("enqueue scheduled targets: %w", err)
-		}
-	}
-	if len(idleIDs) > 0 {
-		if err := e.dispatchTargets(topicID, idleIDs, routingMode, schedMsg, false, "", routingNote, 0, ""); err != nil && enqErr == nil {
-			enqErr = err
-		}
-	}
-	return enqErr
+	return e.deliverOrQueueTargets(
+		ctx,
+		topicID,
+		queuedIDs,
+		store.QueueEntry{SourceType: store.QueueSourceSchedule, SenderName: "定时任务 · " + name, Content: fmt.Sprintf("[%s] %s", name, prompt)},
+		dispatchRequest{mode: routingMode, trigger: schedMsg, routingNote: routingNote},
+		"enqueue scheduled targets",
+		"",
+	)
 }
 
 // ScheduleFailureStage categorizes where a scheduled run failed before or during trigger.

@@ -288,19 +288,24 @@ func (e *Engine) DeliverDeviceIncoming(ctx context.Context, in DeviceIncomingDel
 func (e *Engine) steerOrEnqueueDeviceMessage(topicID, agentID string, msg store.Message, steerPrompt, routingNote string) {
 	incomingDevID, incomingThreadID := extractDeviceTriggerContext(msg)
 	rtAtts := toRuntimeAttachments(msg.Attachments)
-	if !e.hasRemoteSlot(topicID, agentID) {
-		allowLocked := func(s *agentSlot) bool {
-			if normalizeChannel(s.activeChannel) != store.ChannelPublic {
-				return false
-			}
-			if s.activeDeviceThreadID == "" {
-				return true
-			}
-			return incomingThreadID != "" && s.activeDeviceThreadID == incomingThreadID && s.activeDeviceID == incomingDevID
+	allowLocked := func(s *agentSlot) bool {
+		if s.activeDeviceThreadID == "" {
+			return true
 		}
-		if ok, _ := e.trySteerLocalWithGuard(topicID, agentID, steerPrompt, msg.ID, true, allowLocked, rtAtts...); ok {
-			return
-		}
+		return incomingThreadID != "" && s.activeDeviceThreadID == incomingThreadID && s.activeDeviceID == incomingDevID
+	}
+	if ok, _ := e.steerActive(steerRequest{
+		topicID:      topicID,
+		agentID:      agentID,
+		text:         steerPrompt,
+		seenMsgID:    msg.ID,
+		attachments:  rtAtts,
+		publicOnly:   true,
+		splitSegment: true,
+		localOnly:    true,
+		allowSlot:    allowLocked,
+	}); ok {
+		return
 	}
 	_ = e.enqueue(queuedTask{
 		topicID:     topicID,

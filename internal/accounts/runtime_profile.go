@@ -12,8 +12,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
+
+type profileBatch struct {
+	count    int
+	auth     json.RawMessage
+	preserve bool
+}
 
 // PreparedRuntime holds the isolated environment overrides, stripped host env keys,
 // and post-turn credential sync-back hook for running an agent bound to a specific account.
@@ -51,7 +58,7 @@ func (m *Manager) GetAccountView(ctx context.Context, accountID string) (Account
 		}, true
 	}
 	results := m.probeAllDriversLive(ctx)
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
 	liveIDs, switchEvents, changed := m.applyLiveProbeLocked(&v, results)
 	if changed {
@@ -59,13 +66,13 @@ func (m *Manager) GetAccountView(ctx context.Context, accountID string) (Account
 	}
 	idx := findAccountIndex(v.Accounts, accountID, "")
 	if idx < 0 {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		m.notifySwitchEvents(switchEvents)
 		return AccountView{}, false
 	}
 	acc := v.Accounts[idx]
 	view := toAccountView(acc, liveIDs[acc.Adapter] == acc.ID, m.quotas[acc.ID])
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	m.notifySwitchEvents(switchEvents)
 	return view, true
 }
@@ -123,35 +130,42 @@ func (m *Manager) PrepareAccountRuntime(ctx context.Context, adapter, accountID 
 var errAccountUnavailable = errors.New("account removed or lapsed")
 
 func (m *Manager) prepareAccountRuntimeForAccount(ctx context.Context, drv AccountDriver, adp string, acc Account, profileDir string) (PreparedRuntime, error) {
-	// Lock order shared with Remove: profileLock(profileDir) -> m.mu.
+	// Lock order shared with Remove: profileLock(profileDir) before vault access.
 	// Re-verify the account still exists and is non-lapsed inside the profile lock
 	// so a concurrent Remove cannot have its deleted token files resurrected.
 	pmu := m.profileLock(profileDir)
 	pmu.Lock()
-	m.mu.Lock()
-	v := m.readVaultLocked()
+	v := m.readVault()
 	idx := findAccountIndex(v.Accounts, acc.ID, adp)
 	if idx < 0 || strings.TrimSpace(v.Accounts[idx].Lapsed) != "" {
-		m.mu.Unlock()
 		pmu.Unlock()
 		return PreparedRuntime{}, fmt.Errorf("%w: %s", errAccountUnavailable, acc.DisplayAlias())
 	}
 	acc = v.Accounts[idx]
-	m.mu.Unlock()
 
-	m.acquireProfileTurn(profileDir)
-	extraEnv, stripEnv, syncBack, err := drv.PrepareRuntime(ctx, m, acc, profileDir)
+	var (
+		extraEnv map[string]string
+		stripEnv []string
+		syncBack func(context.Context) (json.RawMessage, json.RawMessage, bool)
+	)
+	batch, err := m.runProfilePrepare(profileDir, acc.Auth, true, func(bool) error {
+		var perr error
+		extraEnv, stripEnv, syncBack, perr = drv.PrepareRuntime(ctx, m, acc, profileDir)
+		return perr
+	})
+	pmu.Unlock()
 	if err != nil {
-		m.releaseProfileTurn(profileDir)
-		pmu.Unlock()
 		return PreparedRuntime{}, fmt.Errorf("准备账号「%s」运行环境失败: %w", acc.DisplayAlias(), err)
 	}
-	pmu.Unlock()
 
-	var releaseOnce sync.Once
+	var cleanupOnce sync.Once
 	cleanup := func() {
-		defer releaseOnce.Do(func() { m.releaseProfileTurn(profileDir) })
-		m.syncBackRuntimeAccount(drv, adp, acc.ID, syncBack)
+		cleanupOnce.Do(func() {
+			pmu.Lock()
+			defer pmu.Unlock()
+			defer m.releaseProfileBatch(profileDir, batch)
+			m.syncBackRuntimeAccount(drv, adp, acc.ID, profileDir, batch, syncBack)
+		})
 	}
 	return PreparedRuntime{
 		AccountID: acc.ID, AccountAlias: acc.DisplayAlias(), ProfileDir: profileDir,
@@ -161,7 +175,7 @@ func (m *Manager) prepareAccountRuntimeForAccount(ctx context.Context, drv Accou
 
 func (m *Manager) resolveRuntimeAccount(ctx context.Context, adp, accountID string) (Account, string, error) {
 	results := m.probeAllDriversLive(ctx)
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := m.readVaultLocked()
 	_, switchEvents, changed := m.applyLiveProbeLocked(&v, results)
 	if changed {
@@ -169,23 +183,23 @@ func (m *Manager) resolveRuntimeAccount(ctx context.Context, adp, accountID stri
 	}
 	idx := findAccountIndex(v.Accounts, accountID, adp)
 	if idx < 0 {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		m.notifySwitchEvents(switchEvents)
 		return Account{}, "", fmt.Errorf("成员绑定的账号 %q 不存在或已移除，请在「设置 → 团队成员」重新选择账号", accountID)
 	}
 	acc := v.Accounts[idx]
 	if acc.Lapsed != "" {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		m.notifySwitchEvents(switchEvents)
 		return Account{}, "", fmt.Errorf("成员绑定的账号「%s」已失效（%s），请先在「设置 → 账号」重新登录", acc.DisplayAlias(), acc.Lapsed)
 	}
 	profileDir := m.accountProfileDir(adp, acc.ID)
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 	m.notifySwitchEvents(switchEvents)
 	return acc, profileDir, nil
 }
 
-func (m *Manager) syncBackRuntimeAccount(drv AccountDriver, adp, accID string, syncBack func(context.Context) (json.RawMessage, json.RawMessage, bool)) {
+func (m *Manager) syncBackRuntimeAccount(drv AccountDriver, adp, accID, profileDir string, batch *profileBatch, syncBack func(context.Context) (json.RawMessage, json.RawMessage, bool)) {
 	if syncBack == nil {
 		return
 	}
@@ -195,11 +209,16 @@ func (m *Manager) syncBackRuntimeAccount(drv AccountDriver, adp, accID string, s
 	if !updated || len(bytes.TrimSpace(newAuth)) == 0 {
 		return
 	}
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v2 := m.readVaultLocked()
 	j := findAccountIndex(v2.Accounts, accID, adp)
-	if j < 0 {
-		m.mu.Unlock()
+	batchAuth, active := m.activeProfileBatchAuth(profileDir, batch)
+	if j < 0 || !active || !jsonRawEqual(v2.Accounts[j].Auth, batchAuth) {
+		m.vaultMu.Unlock()
+		return
+	}
+	if jsonRawEqual(newAuth, v2.Accounts[j].Auth) && (len(bytes.TrimSpace(newProf)) == 0 || jsonRawEqual(newProf, v2.Accounts[j].Profile)) {
+		m.vaultMu.Unlock()
 		return
 	}
 	v2.Accounts[j].Auth = cloneRaw(newAuth)
@@ -207,15 +226,12 @@ func (m *Manager) syncBackRuntimeAccount(drv AccountDriver, adp, accID string, s
 		v2.Accounts[j].Profile = cloneRaw(newProf)
 	}
 	v2.Accounts[j].UpdatedAt = time.Now().UTC()
-	_ = m.writeVaultLocked(v2)
-	// Re-verify whether this account is STILL the host's currently active account
-	// right now (avoid reverting a manual host switch performed while this turn ran).
-	latest := v2.Accounts[j]
-	m.mu.Unlock()
-	_, curLiveID := drv.ReadLive(syncCtx, m)
-	if curLiveID == accID {
-		_ = drv.WriteLive(syncCtx, m, latest)
+	if m.writeVaultLocked(v2) == nil {
+		m.updateProfileBatchAuth(profileDir, batch, newAuth)
 	}
+	latest := v2.Accounts[j]
+	m.vaultMu.Unlock()
+	_, _ = m.syncHostCredentialIfActive(syncCtx, drv, latest, batchAuth, false)
 }
 
 // PrepareDefaultCodexRuntime materializes an isolated CODEX_HOME for Codex turns
@@ -242,33 +258,48 @@ func (m *Manager) PrepareDefaultCodexRuntime(ctx context.Context, preferredAccou
 
 	pmu := m.profileLock(profileDir)
 	pmu.Lock()
-	m.acquireProfileTurn(profileDir)
 	hostHome := m.codexHomeFn()
-	hostAuth, hasHostAuth := m.readCodexLiveRaw(ctx, hostHome)
-	authPath, err := prepareCodexProfileDir(hostHome, profileDir, hostAuth, m.isProfileTurnConcurrent(profileDir))
+	hostAuth, _ := m.readCodexLiveRaw(ctx, hostHome)
+	_, _, origOAuth := parseCodexAuth(hostAuth)
+	var authPath string
+	batch, err := m.runProfilePrepare(profileDir, hostAuth, origOAuth, func(preserve bool) error {
+		var perr error
+		authPath, perr = prepareCodexProfileDir(hostHome, profileDir, hostAuth, preserve)
+		return perr
+	})
+	pmu.Unlock()
 	if err != nil {
-		m.releaseProfileTurn(profileDir)
-		pmu.Unlock()
 		return PreparedRuntime{}, fmt.Errorf("准备 Codex 默认隔离环境失败: %w", err)
 	}
-	pmu.Unlock()
 
-	origAuth := cloneRaw(hostAuth)
-	var releaseOnce sync.Once
+	var cleanupOnce sync.Once
 	cleanup := func() {
-		defer releaseOnce.Do(func() {
-			m.releaseProfileTurn(profileDir)
+		cleanupOnce.Do(func() {
+			pmu.Lock()
+			defer pmu.Unlock()
+			defer m.releaseProfileBatch(profileDir, batch)
+			if !origOAuth {
+				return
+			}
+			batchAuth, active := m.activeProfileBatchAuth(profileDir, batch)
+			latest, ok := readFileTrimmed(authPath)
+			if !active || !ok || jsonRawEqual(latest, batchAuth) || !json.Valid(latest) {
+				return
+			}
+			if _, _, validOAuth := parseCodexAuth(latest); !validOAuth {
+				return
+			}
+			syncCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			m.switchMu.Lock()
+			defer m.switchMu.Unlock()
+			if curHost, hasCur := m.readCodexLiveRaw(syncCtx, hostHome); !hasCur || !jsonRawEqual(curHost, batchAuth) {
+				return
+			}
+			if m.writeCodexLiveRaw(syncCtx, hostHome, latest) == nil {
+				m.updateProfileBatchAuth(profileDir, batch, latest)
+			}
 		})
-		latest, ok := readFileTrimmed(authPath)
-		if !ok || rawEqual(latest, origAuth) || !json.Valid(latest) {
-			return
-		}
-		if _, _, validOAuth := parseCodexAuth(latest); !validOAuth && !hasHostAuth {
-			return
-		}
-		syncCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = m.writeCodexLiveRaw(syncCtx, hostHome, latest)
 	}
 
 	return PreparedRuntime{
@@ -296,32 +327,75 @@ func (m *Manager) profileLock(profileDir string) *sync.Mutex {
 	return mu
 }
 
-func (m *Manager) acquireProfileTurn(profileDir string) {
+// runProfilePrepare runs fn under the caller's profileLock, preserving on-disk
+// rotated credentials only when joining an active same-auth batch. Pointer
+// identity on *profileBatch tracks batch lineage without a separate generation counter.
+func (m *Manager) runProfilePrepare(profileDir string, auth json.RawMessage, allowPreserve bool, fn func(preserve bool) error) (*profileBatch, error) {
 	if m == nil || profileDir == "" {
-		return
+		return nil, fn(false)
 	}
+	k := procutil.PathKey(profileDir)
+	m.profileMu.Lock()
+	cur := m.profileBatches[k]
+	preserve := allowPreserve && cur != nil && cur.count > 0 && (len(auth) == 0 || jsonRawEqual(auth, cur.auth))
+	if cur != nil {
+		cur.preserve = preserve
+	}
+	m.profileMu.Unlock()
+
+	err := fn(preserve)
+
 	m.profileMu.Lock()
 	defer m.profileMu.Unlock()
-	if m.profileActiveCount == nil {
-		m.profileActiveCount = map[string]int{}
+	if cur != nil {
+		cur.preserve = false
 	}
-	m.profileActiveCount[procutil.PathKey(profileDir)]++
+	if err != nil {
+		return nil, err
+	}
+	if preserve && cur != nil && m.profileBatches[k] == cur && cur.count > 0 {
+		cur.count++
+		return cur, nil
+	}
+	if m.profileBatches == nil {
+		m.profileBatches = map[string]*profileBatch{}
+	}
+	next := &profileBatch{count: 1, auth: cloneRaw(auth)}
+	m.profileBatches[k] = next
+	return next, nil
 }
 
-func (m *Manager) releaseProfileTurn(profileDir string) {
-	if m == nil || profileDir == "" {
-		return
-	}
+func (m *Manager) activeProfileBatchAuth(profileDir string, batch *profileBatch) (json.RawMessage, bool) {
 	m.profileMu.Lock()
 	defer m.profileMu.Unlock()
-	if m.profileActiveCount == nil {
+	if batch == nil || m.profileBatches[procutil.PathKey(profileDir)] != batch {
+		return nil, false
+	}
+	return cloneRaw(batch.auth), true
+}
+
+func (m *Manager) updateProfileBatchAuth(profileDir string, batch *profileBatch, auth json.RawMessage) {
+	m.profileMu.Lock()
+	defer m.profileMu.Unlock()
+	if batch != nil && m.profileBatches[procutil.PathKey(profileDir)] == batch {
+		batch.auth = cloneRaw(auth)
+	}
+}
+
+func (m *Manager) releaseProfileBatch(profileDir string, batch *profileBatch) {
+	if m == nil || profileDir == "" || batch == nil {
 		return
 	}
 	k := procutil.PathKey(profileDir)
-	if n := m.profileActiveCount[k]; n <= 1 {
-		delete(m.profileActiveCount, k)
+	m.profileMu.Lock()
+	defer m.profileMu.Unlock()
+	if m.profileBatches[k] != batch {
+		return
+	}
+	if batch.count <= 1 {
+		delete(m.profileBatches, k)
 	} else {
-		m.profileActiveCount[k] = n - 1
+		batch.count--
 	}
 }
 
@@ -331,10 +405,8 @@ func (m *Manager) isProfileTurnConcurrent(profileDir string) bool {
 	}
 	m.profileMu.Lock()
 	defer m.profileMu.Unlock()
-	if m.profileActiveCount == nil {
-		return false
-	}
-	return m.profileActiveCount[procutil.PathKey(profileDir)] > 1
+	b := m.profileBatches[procutil.PathKey(profileDir)]
+	return b != nil && b.preserve
 }
 
 // writeProfileAuth writes auth bytes to path unless another concurrent turn is
@@ -372,4 +444,12 @@ func readFileTrimmed(path string) ([]byte, bool) {
 		return nil, false
 	}
 	return raw, true
+}
+
+// Called under the same per-directory lock as runtime preparation. The vault
+// commit already succeeded, so a busy file must not prevent agent unbinding.
+func (m *Manager) removeProfile(dir string) {
+	if err := m.removeProfileFn(dir); err != nil {
+		applog.Warn("accounts", "profile.cleanup_failed", "err", err)
+	}
 }

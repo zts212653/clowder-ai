@@ -12,7 +12,7 @@
 - **Version**: `{{VERSION}}`
 - **Access Token Required**: `{{TOKEN_REQUIRED}}`
 - **Group Rooms Enabled**: `{{ROOMS_ENABLED}}`
-- **Limits**: WS read `{{WS_READ_LIMIT_MIB}} MiB` · WS ping `{{WS_PING_INTERVAL_SEC}}s` · register timeout `{{REGISTER_TIMEOUT_SEC}}s` · signed JSON body `{{ROOM_JSON_LIMIT_KIB}} KiB` · offline mailbox packet `{{MAILBOX_MAX_PACKET_KIB}} KiB` (`{{MAILBOX_MAX_PER_RECIPIENT}}` items/recipient, `{{MAILBOX_TTL_DAYS}}d` TTL) · room `{{MAX_ROOM_MEMBERS}}` members / `{{MAX_ROOM_FILE_MIB}} MiB` per file / `{{MAX_ROOM_BLOB_QUOTA_MIB}} MiB` quota
+- **Limits**: concurrent WS connections are capped per source IP (HTTP `429`) and relay-wide (HTTP `503`), so back off before retrying · WS read `{{WS_READ_LIMIT_MIB}} MiB` · WS ping `{{WS_PING_INTERVAL_SEC}}s` · register timeout `{{REGISTER_TIMEOUT_SEC}}s` · signed JSON body `{{ROOM_JSON_LIMIT_KIB}} KiB` · offline mailbox packet `{{MAILBOX_MAX_PACKET_KIB}} KiB` (`{{MAILBOX_MAX_PER_RECIPIENT}}` items/recipient, `{{MAILBOX_TTL_DAYS}}d` TTL) · room `{{MAX_ROOM_MEMBERS}}` members / `{{MAX_ROOM_FILE_MIB}} MiB` per file / `{{MAX_ROOM_BLOB_QUOTA_MIB}} MiB` quota
 
 Two ways to use this relay:
 - **Mode A — Transport-Only (Custom Protocol)**: Use self-certifying P-256 identity + WS (`peer_send`/`peer_recv`) and/or ownerless Rooms (`/relay/rooms/*`) with your own E2EE payload format.
@@ -118,17 +118,19 @@ clowder-room-v1|<UPPER_METHOD>|<URL_PATH>|<TS>|<BODY_SHA256>
 - `POST /relay/peers/mailbox/ack`
   Delete processed packets: `{"ids":["mb_..."]}`.
 
-### 4.3 Ownerless E2EE Group Rooms
-Any room member has equal rights; when the last member leaves, the room, messages, and blobs are immediately destroyed.
+### 4.3 Single-Owner E2EE Group Rooms
+Any room member may invite friends and post messages; the single room owner (creator by default, auto-backfilled to earliest member for legacy rooms, and auto-inherited on leave) can remove other members or transfer ownership. When the last member leaves, the room, messages, and blobs are immediately destroyed.
 
-- `POST /relay/rooms` — Body `{}` or `{"roomId":"<4..64 chars [A-Za-z0-9_-]>"}` → `201 RoomSummary`
-- `GET /relay/rooms/mine` → `{"rooms":[RoomSummary]}` (includes pending `sealedInvite` for offline auto-join)
-- `GET /relay/rooms/{id}/members` → `{"roomId","members":[{"deviceId","signPub","joinedAt"}]}`
+- `POST /relay/rooms` — Body `{}` or `{"roomId":"<4..64 chars [A-Za-z0-9_-]>"}` → `201 RoomSummary` (includes `ownerDeviceId`)
+- `GET /relay/rooms/mine` → `{"rooms":[RoomSummary]}` (includes `ownerDeviceId` and pending `sealedInvite` for offline auto-join)
+- `GET /relay/rooms/{id}/members` → `{"roomId","ownerDeviceId","members":[{"deviceId","signPub","joinedAt"}]}`
 - `POST /relay/rooms/{id}/members` — Body `{"deviceId","signPub","sealedInvite"}` → `{"roomId","added","members":[...]}`
 - `POST /relay/rooms/{id}/invite/ack` — Body `{}` (clears stored `sealedInvite` after decrypting)
-- `DELETE /relay/rooms/{id}/members/me` → `{"roomId","dissolved":false,"remaining":1}`
+- `DELETE /relay/rooms/{id}/members/me` → `{"roomId","dissolved":false,"remaining":1,"ownerDeviceId":"..."}`
+- `DELETE /relay/rooms/{id}/members/{deviceId}` (owner only; cannot remove self) → `{"roomId","removed","ownerDeviceId","members":[...]}` (immediately prunes now-all-acked messages)
+- `POST /relay/rooms/{id}/owner` (owner only) — Body `{"deviceId":"<memberDeviceId>"}` → `{"roomId","ownerDeviceId","members":[...]}`
 - `POST /relay/rooms/{id}/messages` — Body `{"msgId":"<unique id>","epoch":1,"ct":"<b64u ciphertext>","hideSender":true}` (idempotent by `msgId` even after burn via 24h `room_msg_dedup`; when `hideSender:true` and all room members advertise `X-Clowder-Proto: 2`, relay omits `sender_device_id` and receivers verify the embedded flat E2EE P-256 signature) → `RoomMessageRecord`
-- `GET /relay/rooms/{id}/messages?afterSeq=0&limit=200` → `{"roomId","messages":[...],"members":[...]}` (strictly read-only; does not prune messages)
+- `GET /relay/rooms/{id}/messages?afterSeq=0&limit=200` → `{"roomId","ownerDeviceId","messages":[...],"members":[...]}` (strictly read-only; does not prune messages)
 - `POST /relay/rooms/{id}/ack` — Body `{"seq":<N>}` (advances caller's sync watermark after durable local persistence and prunes all-members-synced ciphertexts while preserving monotonic `rooms.last_seq`)
 - `POST /relay/rooms/{id}/working` — Body `{"ct":"<b64u transient ciphertext>"}` (ephemeral WS broadcast only, not stored)
 

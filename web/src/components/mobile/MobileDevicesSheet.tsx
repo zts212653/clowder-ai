@@ -1,16 +1,22 @@
-import { Check, Laptop, Monitor, QrCode, Server, Trash2, X } from "lucide-react";
+import { Check, Laptop, Monitor, QrCode, RefreshCw, Server, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  checkAndroidUpdate,
   getAndroidHostInfo,
   isAndroidApp,
   openAndroidBatterySettings,
   requestAndroidNotificationPermission,
   requestAndroidQrScan,
   setAndroidKeepAlive,
+  setAndroidUpdateChannel,
+  startAndroidUpdateInstall,
   subscribeAndroidEvents,
+  supportsAndroidSelfUpdate,
+  type AndroidUpdateState,
 } from "../../lib/androidBridge";
 import { relayClient, type RelayHostState } from "../../lib/relayClient";
 import { MobileBottomSheet } from "./MobileBottomSheet";
+import { useAndroidUpdateState } from "./MobileTabChrome";
 import type { ThemeChoice } from "./mobileTypes";
 
 function pickHostIcon(name: string) {
@@ -224,6 +230,177 @@ function MobilePairedHostsList({
   );
 }
 
+function formatApkSize(bytes?: number): string {
+  if (!bytes || bytes <= 0) return "";
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function computeDownloadPct(state: AndroidUpdateState | null): number | null {
+  if (!state || state.status !== "downloading") return null;
+  if (!state.totalBytes || state.totalBytes <= 0 || !state.downloadedBytes) return null;
+  return Math.min(100, Math.round((state.downloadedBytes * 100) / state.totalBytes));
+}
+
+function formatUpdateSubtitle(
+  appVersion: string,
+  state: AndroidUpdateState | null,
+  pct: number | null,
+  L: (zh: string, en: string) => string,
+): { text: string; isError?: boolean } {
+  if (!state) return { text: `v${appVersion}` };
+  const cur = `v${state.currentVersion || appVersion}`;
+  const latest = state.latestVersion ? `v${state.latestVersion}` : "";
+  const size = formatApkSize(state.totalBytes);
+  switch (state.status) {
+    case "checking":
+      return { text: L(`${cur} · 正在检查更新…`, `${cur} · Checking for updates…`) };
+    case "up_to_date":
+      return { text: L(`${cur} · 已是最新版本`, `${cur} · Up to date`) };
+    case "available":
+      return {
+        text: L(
+          `${cur} → 发现新版 ${latest}${size ? ` (${size})` : ""}`,
+          `${cur} → ${latest} available${size ? ` (${size})` : ""}`,
+        ),
+      };
+    case "downloading": {
+      const dl = formatApkSize(state.downloadedBytes);
+      return {
+        text: L(
+          `正在下载 ${latest}${pct !== null ? ` · ${pct}%` : ""}${dl && size ? ` (${dl}/${size})` : ""}`,
+          `Downloading ${latest}${pct !== null ? ` · ${pct}%` : ""}${dl && size ? ` (${dl}/${size})` : ""}`,
+        ),
+      };
+    }
+    case "ready":
+      return { text: L(`${latest} 已校验就绪，覆盖安装保留配对与密钥`, `${latest} verified · keeps paired hosts & keys`) };
+    case "awaiting_permission":
+      return {
+        text: L(
+          "请在系统设置中允许安装未知应用，返回后自动继续",
+          "Allow unknown app installs in Settings, then return to continue",
+        ),
+      };
+    case "error":
+      return { text: state.error || L("更新失败，请稍后重试", "Update failed"), isError: true };
+    default:
+      return { text: cur };
+  }
+}
+
+function MobileAndroidUpdateRows({
+  appVersion,
+  L,
+}: {
+  appVersion: string;
+  L: (zh: string, en: string) => string;
+}) {
+  const canSelfUpdate = supportsAndroidSelfUpdate();
+  const updateState = useAndroidUpdateState();
+
+  if (!canSelfUpdate) {
+    return (
+      <div className="m-dev-row">
+        <span className="m-dev-label">{L("安卓客户端版本", "Android app")}</span>
+        <span className="m-dev-fp">v{appVersion}</span>
+      </div>
+    );
+  }
+
+  const status = updateState?.status ?? "idle";
+  const channel = updateState?.channel ?? "stable";
+  const busy = status === "checking" || status === "downloading";
+  const canInstall =
+    Boolean(updateState?.latestVersion) &&
+    (status === "available" || status === "ready" || status === "awaiting_permission" || status === "error");
+  const pct = computeDownloadPct(updateState);
+  const subtitle = formatUpdateSubtitle(appVersion, updateState, pct, L);
+  const highlights = updateState?.highlights ?? [];
+
+  const actionLabel =
+    status === "checking"
+      ? L("检查中…", "Checking…")
+      : status === "downloading"
+        ? pct !== null
+          ? `${pct}%`
+          : L("下载中…", "Downloading…")
+        : status === "ready"
+          ? L("立即安装", "Install")
+          : status === "awaiting_permission"
+            ? L("继续安装", "Continue")
+            : status === "available"
+              ? L("更新", "Update")
+              : status === "error"
+                ? L("重试", "Retry")
+                : L("检查更新", "Check");
+
+  return (
+    <>
+      <div className="m-dev-row">
+        <span className="m-bs-row-main">
+          <span className="m-dev-label">{L("安卓客户端版本", "Android app")}</span>
+          <span className={`m-dev-fp${subtitle.isError ? " is-err" : ""}`}>{subtitle.text}</span>
+        </span>
+        <span className="m-dev-rm-confirm">
+          {canInstall && !busy && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={L("重新检查更新", "Re-check for updates")}
+              title={L("重新检查更新", "Re-check for updates")}
+              onClick={() => checkAndroidUpdate(true)}
+            >
+              <RefreshCw size={13} />
+            </button>
+          )}
+          <button
+            type="button"
+            className={`btn btn-sm ${canInstall && status !== "error" ? "primary" : "subtle"}`}
+            disabled={busy}
+            onClick={() => (canInstall ? startAndroidUpdateInstall() : checkAndroidUpdate(true))}
+          >
+            {actionLabel}
+          </button>
+        </span>
+      </div>
+      {pct !== null && (
+        <div className="m-dev-update-progress" aria-hidden="true">
+          <div className="m-dev-update-progress-bar" style={{ width: `${pct}%` }} />
+        </div>
+      )}
+      {highlights.length > 0 && status !== "idle" && status !== "up_to_date" && (
+        <ul className="m-dev-update-notes">
+          {highlights.map((line, i) => (
+            <li key={i}>{line}</li>
+          ))}
+        </ul>
+      )}
+      <div className="m-bs-div" />
+      <div className="m-dev-row">
+        <span className="m-dev-label">{L("更新通道", "Update channel")}</span>
+        <span className="seg">
+          <button
+            type="button"
+            className={`seg-btn${channel === "stable" ? " is-active" : ""}`}
+            disabled={busy}
+            onClick={() => setAndroidUpdateChannel("stable")}
+          >
+            {L("正式版", "Stable")}
+          </button>
+          <button
+            type="button"
+            className={`seg-btn${channel === "beta" ? " is-active" : ""}`}
+            disabled={busy}
+            onClick={() => setAndroidUpdateChannel("beta")}
+          >
+            {L("测试版", "Beta")}
+          </button>
+        </span>
+      </div>
+    </>
+  );
+}
+
 function MobileAndroidBackgroundSection({
   L,
 }: {
@@ -317,10 +494,7 @@ function MobileAndroidBackgroundSection({
           </button>
         </div>
         <div className="m-bs-div" />
-        <div className="m-dev-row">
-          <span className="m-dev-label">{L("安卓客户端版本", "Android app")}</span>
-          <span className="m-dev-fp">v{info.appVersion}</span>
-        </div>
+        <MobileAndroidUpdateRows appVersion={info.appVersion} L={L} />
       </div>
     </>
   );
@@ -461,6 +635,7 @@ function useMobileDevicePairing({
   const handleClose = useCallback(() => {
     stopScanRef.current();
     setConfirmRemoveHostId("");
+    setPairError("");
     onClose();
   }, [onClose]);
 

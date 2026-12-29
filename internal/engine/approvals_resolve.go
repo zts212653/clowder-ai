@@ -208,6 +208,17 @@ func (e *Engine) executeApprovedAction(ctx context.Context, settled store.Approv
 		return updated, nil
 	}
 	resVal, execSummary, execErr := handler.Execute(ctx, settled)
+	// Evolution version checks fail before any target mutation. Keep the original
+	// task pending and use ResolveApproval's error path (SSE, no receipt or wake).
+	var conflict *ApprovalPreflightError
+	if settled.DecidedAt != nil && settled.ActionType == ActionEvolutionApply && errors.As(execErr, &conflict) &&
+		(conflict.Code == "profile_version_conflict" || conflict.Code == "memory_version_conflict") {
+		pending, err := e.store.RevertApprovalToPendingCAS(persistCtx, settled.ID)
+		if err != nil {
+			return settled, fmt.Errorf("恢复待审批状态失败: %w", err)
+		}
+		return pending, conflict
+	}
 	resJSON := ""
 	if resVal != nil {
 		if raw, mErr := json.Marshal(resVal); mErr == nil {
@@ -338,8 +349,17 @@ func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMs
 		}
 	}
 	// 1. If the proposing agent is actively running a public turn in this topic right now,
-	// push via Steer with segment splitting so post-decision output lands below the receipt.
-	if ok, _ := e.trySteerPublicActive(settled.TopicID, targetAgent, receiptText, receiptMsg.ID, true); ok {
+	// push via Steer with deferred segment splitting so unconfirmed receipts do not split
+	// pre-receipt tail output while confirmed receipts still open a bubble below the receipt.
+	if ok, _ := e.steerActive(steerRequest{
+		topicID:      settled.TopicID,
+		agentID:      targetAgent,
+		text:         receiptText,
+		seenMsgID:    receiptMsg.ID,
+		publicOnly:   true,
+		splitSegment: true,
+		deferSplit:   true,
+	}); ok {
 		return
 	}
 	// 2. Otherwise wake according to wakePolicy.
@@ -361,7 +381,13 @@ func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMs
 	} else if settled.ExecStatus == store.ApprovalExecFailed {
 		note = i18n.Pick(loc, "人类已批准你的提案，但服务端执行失败，请根据回执中的失败原因处理", "The user approved your proposal, but server-side execution failed—check the receipt and handle the error.")
 	}
-	_ = e.dispatchTargets(settled.TopicID, []string{targetAgent}, ModeExecute, receiptMsg, false, note, "", 0, "")
+	_ = e.dispatch(dispatchRequest{
+		topicID:     settled.TopicID,
+		targets:     []string{targetAgent},
+		mode:        ModeExecute,
+		trigger:     receiptMsg,
+		handoffGoal: note,
+	})
 }
 
 func approvalShouldWake(settled store.Approval) bool {

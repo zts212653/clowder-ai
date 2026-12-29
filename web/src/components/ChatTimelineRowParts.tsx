@@ -6,10 +6,10 @@ import {
   CornerUpLeft,
   GitBranch,
   Reply,
+  X,
 } from "lucide-react";
 import { useState } from "react";
 import {
-  api,
   STATUS_META,
   type Agent,
   type Attachment,
@@ -20,16 +20,24 @@ import {
 } from "../lib/api";
 import { isStickerOnlyMessage } from "../lib/catEmotes";
 import {
+  resendHumanDirectMessage,
   resolveHumanDirectOutboundInfo,
   type HumanDirectOutboundInfo,
 } from "../lib/friendDm";
-import { formatLocaleTag, tr, useI18n } from "../lib/i18n";
+import { tr, useI18n } from "../lib/i18n";
 import { getUserPrimaryCopyMode } from "../lib/messageCopy";
 import { resolveQuoteJumpTargetId } from "../lib/messageQuote";
+import { formatMessageFullTime, formatMessageTime } from "../lib/messageTime";
+import {
+  dismissOptimisticMessage,
+  isOptimisticMessageId,
+  useOptimisticEntry,
+} from "../lib/optimisticMessages";
 import { useUserProfile } from "../lib/uiStyle";
 import { AVATAR_SIZE } from "../ui/AgentAvatar";
 import { HumanAvatar } from "../ui/HumanAvatar";
 import { MessageQuoteBar } from "../ui/MessageQuoteBar";
+import { OutgoingSendStatus } from "../ui/OutgoingSendStatus";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { RefreshSpinner, WorkingIndicator } from "../ui/WorkingIndicator";
@@ -37,23 +45,27 @@ import { formatAttSize, MessageAttachmentsStrip } from "./MessageAttachmentsStri
 
 export { formatAttSize, MessageAttachmentsStrip };
 
-export function formatTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleTimeString(formatLocaleTag(), { hour: "2-digit", minute: "2-digit" });
-}
+export {
+  formatMessageFullTime as formatFullTime,
+  formatMessageTime as formatTime,
+};
 
-export function formatFullTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString(formatLocaleTag(), {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+export function MessageTime({
+  iso,
+  className,
+}: {
+  iso: string;
+  className?: string;
+}) {
+  const { resolvedLocale } = useI18n();
+  const timeText = formatMessageTime(iso, new Date(), resolvedLocale);
+  if (!timeText) return null;
+  const fullTime = formatMessageFullTime(iso, resolvedLocale);
+  return (
+    <time className={className} dateTime={iso} title={fullTime || undefined}>
+      {timeText}
+    </time>
+  );
 }
 
 export function summarizeDMPreview(text: string): string {
@@ -148,7 +160,7 @@ export function resolveReplyRefInfo(
   const replyRefLabel = replyRefSnippet
     ? L(`${replyRefPrefix}「${replyRefSnippet}」`, `${replyRefPrefix} "${replyRefSnippet}"`)
     : isSelfContinuation
-      ? L(`接续 ${formatTime(triggerMsg.createdAt)} 的执行`, `Continuing run from ${formatTime(triggerMsg.createdAt)}`)
+      ? L(`接续 ${formatMessageTime(triggerMsg.createdAt)} 的执行`, `Continuing run from ${formatMessageTime(triggerMsg.createdAt)}`)
       : replyRefPrefix;
   return { showReplyRef: true, replyRefLabel };
 }
@@ -239,6 +251,7 @@ function UserMessageEar({
   onReuseUserMessage,
   onQuoteMessage,
   onSpawnFromMessage,
+  onDismissFailed,
 }: {
   m: Message;
   copyMode: ReturnType<typeof getUserPrimaryCopyMode>;
@@ -250,28 +263,21 @@ function UserMessageEar({
   onReuseUserMessage?: (message: Message) => void;
   onQuoteMessage?: (message: Message) => void;
   onSpawnFromMessage?: (message: Message) => void;
+  onDismissFailed?: () => void;
 }) {
-  const { L } = useI18n();
-  const timeText = formatTime(m.createdAt);
-  const fullTime = timeText ? formatFullTime(m.createdAt) : "";
+  const { L, resolvedLocale } = useI18n();
+  const hasTime = Boolean(formatMessageTime(m.createdAt, new Date(), resolvedLocale));
   const hasActions =
     copyMode !== "none" ||
     Boolean(onQuoteMessage) ||
     (hasAttachments && Boolean(onReuseUserMessage)) ||
-    Boolean(onSpawnFromMessage);
-  if (!timeText && !hasActions) return null;
+    Boolean(onSpawnFromMessage) ||
+    Boolean(onDismissFailed);
+  if (!hasTime && !hasActions) return null;
 
   return (
     <div className={`msg-user-ear${isCopied ? " is-copied" : ""}`}>
-      {timeText && (
-        <time
-          className="msg-user-time"
-          dateTime={m.createdAt}
-          title={fullTime || undefined}
-        >
-          {timeText}
-        </time>
-      )}
+      <MessageTime iso={m.createdAt} className="msg-user-time" />
       {hasActions && (
         <div className="msg-user-actions">
           <MessageQuoteAndSpawnButtons
@@ -307,6 +313,17 @@ function UserMessageEar({
               {isCopied ? <Check size={13} /> : <Copy size={13} />}
             </button>
           )}
+          {onDismissFailed && (
+            <button
+              type="button"
+              className="icon-btn is-sm msg-icon-btn"
+              title={L("移除未发消息", "Remove unsent message")}
+              aria-label={L("移除未发消息", "Remove unsent message")}
+              onClick={onDismissFailed}
+            >
+              <X size={13} />
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -338,43 +355,12 @@ function HumanDirectOutboundNote({
     if (resendState === "sending" || isResent || !canResend) return;
     setResendState("sending");
     setResendError("");
-    try {
-      if (info.isDirectChat) {
-        const res = await api.postMessage(
-          topicId,
-          info.text,
-          attachmentIds.length > 0 ? { attachmentIds } : undefined,
-        );
-        if (!res.message?.errorText) {
-          setResendState("sent");
-        } else {
-          setResendState("idle");
-          setResendError(res.message.errorText || L("对方当前仍离线，消息未送达", "Friend is still offline"));
-        }
-        return;
-      }
-      const res = await api.sendFriendMessage({
-        friend: info.friendDeviceId,
-        cat: info.targetCat || undefined,
-        text: info.text,
-        displayContent: info.text,
-        threadId: info.threadId,
-        topicId,
-        directHuman: true,
-      });
-      if (res.delivered) {
-        setResendState("sent");
-      } else {
-        setResendState("idle");
-        setResendError(res.error || L("对方当前仍离线，消息未送达", "Friend is still offline"));
-      }
-    } catch (err) {
+    const res = await resendHumanDirectMessage(topicId, m, info);
+    if (res.ok) {
+      setResendState("sent");
+    } else {
       setResendState("idle");
-      setResendError(
-        err instanceof Error && err.message.trim()
-          ? err.message.trim()
-          : L("重发失败，请稍后重试", "Resend failed, please try again"),
-      );
+      setResendError(res.error);
     }
   };
 
@@ -461,6 +447,10 @@ export function UserMessageRow(props: UserMessageRowProps) {
     .join(" ");
 
   const selfName = userProfile.name.trim() || (m.senderName ?? "").trim() || L("我", "Me");
+  const optimistic = isOptimisticMessageId(m.id);
+  const optEntry = useOptimisticEntry(m.id);
+  const isOptSending = optimistic && optEntry?.status !== "failed";
+  const isOptFailed = optimistic && optEntry?.status === "failed";
   const quoteTargetId = m.quote
     ? resolveQuoteJumpTargetId(m.quote, props.messageById, props.orderedMessages)
     : null;
@@ -472,18 +462,21 @@ export function UserMessageRow(props: UserMessageRowProps) {
       data-scroll-anchor={m.id}
     >
       <div className="msg-user-row">
-        <UserMessageEar
-          m={m}
-          copyMode={copyMode}
-          hasAttachments={atts.length > 0}
-          isCopied={isCopied}
-          primaryCopyTitle={primaryCopyTitle}
-          onCopyContent={props.onCopyContent}
-          onCopyUserMessage={props.onCopyUserMessage}
-          onReuseUserMessage={props.onReuseUserMessage}
-          onQuoteMessage={props.onQuoteMessage}
-          onSpawnFromMessage={props.onSpawnFromMessage}
-        />
+        {!isOptSending && (
+          <UserMessageEar
+            m={m}
+            copyMode={copyMode}
+            hasAttachments={!optimistic && atts.length > 0}
+            isCopied={isCopied}
+            primaryCopyTitle={primaryCopyTitle}
+            onCopyContent={props.onCopyContent}
+            onCopyUserMessage={props.onCopyUserMessage}
+            onReuseUserMessage={optimistic ? undefined : props.onReuseUserMessage}
+            onQuoteMessage={optimistic ? undefined : props.onQuoteMessage}
+            onSpawnFromMessage={optimistic ? undefined : props.onSpawnFromMessage}
+            onDismissFailed={isOptFailed ? () => dismissOptimisticMessage(m.id) : undefined}
+          />
+        )}
         <div className="msg-user-main">
           <div className="msg-user-col">
             {m.quote && (
@@ -499,24 +492,27 @@ export function UserMessageRow(props: UserMessageRowProps) {
                 }
               />
             )}
-            <div className={bubbleClass}>
-              <MessageAttachmentsStrip
-                attachments={atts}
-                onOpenFile={props.onOpenFile}
-                onOpenLightbox={props.onOpenLightbox}
-              />
-              {m.content && (
-                <MarkdownContent
-                  content={m.content}
-                  topicId={topicId}
-                  agents={agents}
-                  works={works}
-                  compact
+            <div className="msg-user-bubble-line">
+              {optimistic && <OutgoingSendStatus messageId={m.id} />}
+              <div className={bubbleClass}>
+                <MessageAttachmentsStrip
+                  attachments={atts}
                   onOpenFile={props.onOpenFile}
-                  onOpenWork={props.onOpenWork}
                   onOpenLightbox={props.onOpenLightbox}
                 />
-              )}
+                {m.content && (
+                  <MarkdownContent
+                    content={m.content}
+                    topicId={topicId}
+                    agents={agents}
+                    works={works}
+                    compact
+                    onOpenFile={props.onOpenFile}
+                    onOpenWork={props.onOpenWork}
+                    onOpenLightbox={props.onOpenLightbox}
+                  />
+                )}
+              </div>
             </div>
           </div>
           <HumanAvatar

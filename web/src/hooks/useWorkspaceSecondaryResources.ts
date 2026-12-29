@@ -17,6 +17,8 @@ export function useWorkspaceSecondaryResources(
   pendingApprovalsRef.current = pendingApprovals;
   const [handledApprovals, setHandledApprovals] = useState<Approval[]>([]);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
+  const schedulesRef = useRef<Schedule[]>(schedules);
+  schedulesRef.current = schedules;
   const [paseoAvailable, setPaseoAvailable] = useState<PaseoSchedulePreview[]>([]);
   const [schedulesRevision, setSchedulesRevision] = useState(0);
 
@@ -85,7 +87,7 @@ export function useWorkspaceSecondaryResources(
   return {
     works, refreshWorks, upsertWork, removeWork,
     pendingApprovals, pendingApprovalsRef, handledApprovals, refreshInbox, upsertApproval, removeTopicApprovals,
-    schedules, paseoAvailable, schedulesRevision, setSchedulesRevision,
+    schedules, schedulesRef, paseoAvailable, schedulesRevision, setSchedulesRevision,
     refreshSchedules, schedulesActiveCount, schedulesRunning, schedulesErrorCount, activeScheduleTopicIds,
   };
 }

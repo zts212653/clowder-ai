@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -99,6 +100,42 @@ func TestBuildMainWindowOptionsForOS(t *testing.T) {
 	}
 	if !supportsCustomTitlebarForOS("darwin") || !supportsCustomTitlebarForOS("windows") || supportsCustomTitlebarForOS("linux") {
 		t.Fatalf("unexpected custom titlebar support matrix")
+	}
+
+	reloaded := 0
+	optsWithReload := buildMainWindowOptionsForOS("windows", "http://127.0.0.1:4321", func() { reloaded++ })
+	optsWithReload.KeyBindings["CmdOrCtrl+R"](nil)
+	if reloaded != 1 {
+		t.Fatalf("expected CmdOrCtrl+R keybinding to delegate to custom reload callback, got %d", reloaded)
+	}
+}
+
+func TestDesktopReloadWindowURLRestoresBootstrapAndBustsCache(t *testing.T) {
+	t.Parallel()
+	br := &desktopBridge{baseURL: "http://127.0.0.1:54321", token: "tok-reload"}
+	shell := &desktopShell{bridge: br}
+	shell.backendCtrl = newDesktopBackendController(
+		&backendTarget{URL: "http://127.0.0.1:4200", Attached: false},
+		"127.0.0.1:4200",
+		"",
+		"v2.1.3",
+		&shell.quitting,
+	)
+
+	first := shell.reloadMainWindowURL()
+	second := shell.reloadMainWindowURL()
+	if first == "" || second == "" || first == second {
+		t.Fatalf("expected distinct non-empty reload URLs, got first=%q second=%q", first, second)
+	}
+	u, err := url.Parse(first)
+	if err != nil {
+		t.Fatalf("parse reload URL: %v", err)
+	}
+	if u.Query().Get("_desktop_reload") != "1" {
+		t.Fatalf("expected _desktop_reload=1, got %q", u.RawQuery)
+	}
+	if !strings.HasPrefix(u.Fragment, desktopBridgeHashPrefix) {
+		t.Fatalf("expected desktop bridge bootstrap fragment, got %q", u.Fragment)
 	}
 }
 

@@ -450,3 +450,84 @@ test("routeDecryptedTunnelFrame delivers binary and text ws_msg frames and clean
   assert.equal(closedReason, "eof");
   assert.equal(wsStreams.size, 0);
 });
+
+test("resolveRelayOrigin keeps relay PWA mode and preserves identity during transient 502/offline boots", async () => {
+  const { resolveRelayOrigin } = await import("../src/lib/relayClientHelpers.ts");
+  const { loadOrCreateClientIdentity } = await import("../src/lib/relayCrypto.ts");
+  const { relayClient } = await import("../src/lib/relayClient.ts");
+  const mgr = relayClient as unknown as {
+    relayShell: boolean;
+    activeHostId: string;
+    wakeInstalled: boolean;
+  };
+  const origWindow = globalThis.window;
+  const origFetch = globalThis.fetch;
+  const origShell = mgr.relayShell;
+  const origActive = mgr.activeHostId;
+  const origWake = mgr.wakeInstalled;
+
+  const setHost = (hostname: string, hash = "") => {
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        location: { hostname, pathname: "/", search: "", hash },
+        history: { replaceState: () => {} },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+      configurable: true,
+      writable: true,
+    });
+  };
+
+  try {
+    // 1. Remote relay domain returning 502 while restarting must stay relayShell and NOT wipe identity.
+    setHost("clowder.shrc.babelgo.cn");
+    const idBefore = await loadOrCreateClientIdentity();
+    Object.defineProperty(globalThis, "fetch", {
+      value: async () => new Response("Bad Gateway", { status: 502 }),
+      configurable: true,
+      writable: true,
+    });
+    assert.deepEqual(await resolveRelayOrigin(false), { isRelay: true, confirmedLocal: false });
+    const boot502 = await relayClient.bootstrap();
+    assert.equal(boot502.relayShell, true);
+    assert.equal((await loadOrCreateClientIdentity()).clientId, idBefore.clientId);
+
+    // 2. Malformed #pair= link surfaces an explicit pairError instead of silently succeeding.
+    setHost("clowder.shrc.babelgo.cn", "#pair=!!!not-valid-base64!!!");
+    const bootBadPair = await relayClient.bootstrap();
+    assert.equal(bootBadPair.relayShell, true);
+    assert.ok(bootBadPair.pairError && bootBadPair.pairError.length > 0);
+
+    // 3. Confirmed local desktop daemon (/api/v1/health 200 status=ok without mode=relay) -> confirmedLocal=true.
+    setHost("127.0.0.1");
+    Object.defineProperty(globalThis, "fetch", {
+      value: async () => new Response(JSON.stringify({ status: "ok", adapters: [] }), { status: 200 }),
+      configurable: true,
+      writable: true,
+    });
+    assert.deepEqual(await resolveRelayOrigin(false), { isRelay: false, confirmedLocal: true });
+
+    // 4. Loopback network error -> confirmedLocal=false (never wipes identity speculatively).
+    Object.defineProperty(globalThis, "fetch", {
+      value: async () => { throw new Error("ECONNREFUSED"); },
+      configurable: true,
+      writable: true,
+    });
+    assert.deepEqual(await resolveRelayOrigin(false), { isRelay: false, confirmedLocal: false });
+  } finally {
+    mgr.relayShell = origShell;
+    mgr.activeHostId = origActive;
+    mgr.wakeInstalled = origWake;
+    Object.defineProperty(globalThis, "window", { value: origWindow, configurable: true, writable: true });
+    Object.defineProperty(globalThis, "fetch", { value: origFetch, configurable: true, writable: true });
+  }
+});
+
+test("shouldOpenDevicesSheetOnBoot opens devices sheet when initialPairError is present even with paired hosts", async () => {
+  const { shouldOpenDevicesSheetOnBoot } = await import("../src/lib/relayClientHelpers.ts");
+  assert.equal(shouldOpenDevicesSheetOnBoot(0), true);
+  assert.equal(shouldOpenDevicesSheetOnBoot(2), false);
+  assert.equal(shouldOpenDevicesSheetOnBoot(2, "   "), false);
+  assert.equal(shouldOpenDevicesSheetOnBoot(2, "pairing code expired"), true);
+});

@@ -1,0 +1,41 @@
+.msg-send-pending {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--ink-3);
+  line-height: 1;
+}
+
+.msg-send-fail-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--danger-solid);
+  color: #fff;
+  font-size: 0.85714rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 120ms ease, transform 100ms ease;
+}
+
+.msg-send-fail-btn.is-compact {
+  width: 20px;
+  height: 20px;
+  font-size: 0.89286rem;
+}
+
+.msg-send-fail-btn:hover {
+  background: var(--danger-solid-hover);
+}
+
+.msg-send-fail-btn:active {
+  transform: scale(0.92);
+}

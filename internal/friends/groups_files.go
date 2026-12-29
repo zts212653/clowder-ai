@@ -343,3 +343,134 @@ func BuildLazyAttachment(groupID string, ref GroupFileRef) store.Attachment {
 		URL:       fmt.Sprintf("/api/v1/groups/%s/files/%s", url.PathEscape(strings.TrimSpace(groupID)), url.PathEscape(strings.TrimSpace(ref.FileID))),
 	}
 }
+
+// GroupFileLocalPath returns the sandboxed local attachment file path for a downloaded group file.
+func GroupFileLocalPath(attachmentsDir, topicID, fileID, name string) (string, error) {
+	base := strings.TrimSpace(attachmentsDir)
+	topicID = strings.TrimSpace(topicID)
+	fileID = strings.TrimSpace(fileID)
+	if base == "" {
+		return "", errors.New("attachments directory unavailable")
+	}
+	if !IsSafeIdentifier(topicID) || !IsSafeGroupIdentifier(fileID) {
+		return "", ErrInvalidGroupIdentifier
+	}
+	baseAbs, err := filepath.Abs(base)
+	if err != nil {
+		return "", err
+	}
+	baseClean := filepath.Clean(baseAbs)
+	topicDir := filepath.Clean(filepath.Join(baseClean, topicID))
+	if !procutil.HasPathPrefix(topicDir, baseClean) || procutil.SamePath(topicDir, baseClean) {
+		return "", ErrInvalidGroupIdentifier
+	}
+	full := filepath.Clean(filepath.Join(topicDir, "gf_"+fileID+"_"+SanitizeFileName(name)))
+	if !procutil.HasPathPrefix(full, topicDir) || procutil.SamePath(full, topicDir) || !procutil.HasPathPrefix(full, baseClean) {
+		return "", ErrInvalidGroupIdentifier
+	}
+	return full, nil
+}
+
+// ParseGroupFileURL extracts validated (groupID, fileID) from an attachment URL of the form
+// "/api/v1/groups/{groupId}/files/{fileId}". Returns ("", "") for local topic/upload URLs.
+func ParseGroupFileURL(rawURL string) (groupID, fileID string) {
+	s := strings.TrimSpace(rawURL)
+	if idx := strings.IndexByte(s, '?'); idx >= 0 {
+		s = s[:idx]
+	}
+	const prefix = "/api/v1/groups/"
+	if !strings.HasPrefix(s, prefix) {
+		return "", ""
+	}
+	gidRaw, after, ok := strings.Cut(strings.TrimPrefix(s, prefix), "/files/")
+	if !ok {
+		return "", ""
+	}
+	fidRaw, _, _ := strings.Cut(after, "/")
+	gid, err1 := url.PathUnescape(gidRaw)
+	fid, err2 := url.PathUnescape(fidRaw)
+	if err1 != nil || err2 != nil {
+		return "", ""
+	}
+	gid, fid = strings.TrimSpace(gid), strings.TrimSpace(fid)
+	if !IsSafeGroupIdentifier(gid) || !IsSafeGroupIdentifier(fid) {
+		return "", ""
+	}
+	return gid, fid
+}
+
+// NamedTarget is a lightweight candidate descriptor for layered ID/name resolution.
+type NamedTarget struct {
+	ID          string
+	DisplayName string
+	ExactIDs    []string
+	Names       []string
+	AltNames    []string
+}
+
+func anyTargetStrMatch(list []string, target string, fold bool) bool {
+	for _, s := range list {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		if (!fold && s == target) || (fold && strings.EqualFold(s, target)) {
+			return true
+		}
+	}
+	return false
+}
+
+// MatchNamedTarget resolves rawQuery against targets in four strict layers:
+// exact ID/alias -> case-sensitive name -> case-insensitive name -> ID prefix / alt name.
+// Returns a clear ambiguity error listing candidate IDs when a layer yields multiple matches.
+func MatchNamedTarget(kind, rawQuery string, targets []NamedTarget, strictIDOnly bool) (NamedTarget, error) {
+	q := strings.TrimSpace(rawQuery)
+	if q == "" {
+		return NamedTarget{}, fmt.Errorf("%s selector is required", kind)
+	}
+	normID := q
+	if kind == "friend" {
+		if devID, _, ok := NormalizeFriendID(q); ok {
+			normID = devID
+		}
+	}
+	qLower := strings.ToLower(q)
+	passes := []func(NamedTarget) bool{
+		func(t NamedTarget) bool {
+			return strings.EqualFold(t.ID, q) || strings.EqualFold(t.ID, normID) ||
+				anyTargetStrMatch(t.ExactIDs, q, true) || anyTargetStrMatch(t.ExactIDs, normID, true)
+		},
+	}
+	if !strictIDOnly {
+		passes = append(passes,
+			func(t NamedTarget) bool { return anyTargetStrMatch(t.Names, q, false) },
+			func(t NamedTarget) bool { return anyTargetStrMatch(t.Names, q, true) },
+			func(t NamedTarget) bool {
+				return strings.HasPrefix(strings.ToLower(t.ID), qLower) || anyTargetStrMatch(t.AltNames, q, true)
+			},
+		)
+	}
+	for _, match := range passes {
+		var hits []NamedTarget
+		for _, t := range targets {
+			if match(t) {
+				hits = append(hits, t)
+			}
+		}
+		if len(hits) == 1 {
+			return hits[0], nil
+		}
+		if len(hits) > 1 {
+			parts := make([]string, len(hits))
+			for i, h := range hits {
+				if h.DisplayName != "" && h.DisplayName != h.ID {
+					parts[i] = fmt.Sprintf("%s (%s)", h.ID, h.DisplayName)
+				} else {
+					parts[i] = h.ID
+				}
+			}
+			return NamedTarget{}, fmt.Errorf("%s %q matches multiple %ss: %s (specify exact ID)", kind, q, kind, strings.Join(parts, ", "))
+		}
+	}
+	return NamedTarget{}, fmt.Errorf("%s %q not found", kind, q)
+}

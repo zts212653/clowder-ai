@@ -78,8 +78,9 @@ func TestWorksGalleryPublishListRawItemsAndZip(t *testing.T) {
 	var listPayload struct {
 		Works []store.Work `json:"works"`
 	}
-	getJSON(t, h, "/api/v1/works?kind=image", &listPayload)
-	if len(listPayload.Works) != 1 || listPayload.Works[0].Latest == nil || listPayload.Works[0].Latest.ItemCount != 3 || len(listPayload.Works[0].Latest.Items) != 0 {
+	getJSON(t, h, "/api/v1/works?kind=image&includeVersions=1", &listPayload)
+	if len(listPayload.Works) != 1 || listPayload.Works[0].Latest == nil || listPayload.Works[0].Latest.ItemCount != 3 || len(listPayload.Works[0].Latest.Items) != 0 ||
+		len(listPayload.Works[0].Versions) != 1 || listPayload.Works[0].Versions[0].ItemCount != 3 || len(listPayload.Works[0].Versions[0].Items) != 0 {
 		t.Fatalf("list projection mismatch: %+v", listPayload.Works)
 	}
 	var detail store.Work

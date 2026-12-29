@@ -12,6 +12,7 @@ import {
   extractPastedTopicLinks,
   extractReferencedTopicIdsFromText,
   parseTopicDeepLink,
+  stabilizeStringMap,
 } from "../src/lib/topicLink.ts";
 import {
   appendInlineTokensToDraftText,
@@ -186,4 +187,14 @@ test("loopLink builds, parses, folds composer pills, and validates clowder://loo
   assert.equal(markdownUrlTransform("clowder://loop/loop_42"), "clowder://loop/loop_42");
   assert.equal(markdownUrlTransform("clowder://evil/abc"), "");
   assert.deepEqual(classifyMarkdownHref("clowder://loop/loop_42"), { kind: "loop", loopId: "loop_42" });
+});
+
+test("stabilizeStringMap preserves map identity when entries are unchanged", () => {
+  const prev = new Map([["a", "Alpha"], ["b", "Beta"]]);
+  const same = new Map([["a", "Alpha"], ["b", "Beta"]]);
+  const changedVal = new Map([["a", "Alpha"], ["b", "Beta 2"]]);
+  const changedSize = new Map([["a", "Alpha"]]);
+  assert.equal(stabilizeStringMap(prev, same), prev);
+  assert.equal(stabilizeStringMap(prev, changedVal), changedVal);
+  assert.equal(stabilizeStringMap(prev, changedSize), changedSize);
 });

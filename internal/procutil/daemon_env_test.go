@@ -27,7 +27,7 @@ func TestCleanDaemonEnv(t *testing.T) {
 			"HTTPS_PROXY=http://127.0.0.1:7890",
 			"CLOWDER_LOG_LEVEL=debug",
 			"CLOWDER_AGENT_ID=antigravity",
-			"CLOWDER_TOPIC_ID=topic-1",
+			"CLOWDER_TOPIC_ID=topic-1", "CLOWDER_SCRATCH_DIR=scratch",
 			"CLOWDER_MESSAGE_ID=msg-1",
 			"CLOWDER_API_URL=http://127.0.0.1:3030",
 			"CLOWDER_DATA_PATH=/Users/alice/.clowder-l/clowder.db",
@@ -43,7 +43,7 @@ func TestCleanDaemonEnv(t *testing.T) {
 		}
 		got := envToMap(CleanDaemonEnv(in))
 		for _, wantDrop := range []string{
-			"CLOWDER_AGENT_ID", "CLOWDER_TOPIC_ID", "CLOWDER_MESSAGE_ID",
+			"CLOWDER_AGENT_ID", "CLOWDER_TOPIC_ID", "CLOWDER_MESSAGE_ID", "CLOWDER_SCRATCH_DIR",
 			"CLOWDER_API_URL", "CLOWDER_DATA_PATH", "CLOWDER_LOCALE", "CLOWDER_AGY_GEMINI_DIR",
 			"AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_GEMINI_DIR",
 			"JETSKI_APP_DATA_DIR", "CLAUDECODE", "CODEX_HOME",

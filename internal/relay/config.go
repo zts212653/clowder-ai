@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -25,8 +27,11 @@ var (
 )
 
 const (
-	pairingTTL         = 5 * time.Minute
-	pairingMaxFailures = 5
+	pairingTTL          = 5 * time.Minute
+	pairingMaxFailures  = 5
+	pairingSecretBytes  = 16 // 128-bit single-use HMAC secret (5m TTL, 5-try lockout)
+	maxPairingLANAddrs  = 2  // cap embedded LAN hints so multi-NIC hosts keep QR compact
+	maxPairingNameBytes = 18 // UTF-8 byte cap in QR payload; full name is sent in HandshakeResp
 )
 
 // PairedClient represents an authorized remote browser/phone or peer desktop identity.
@@ -280,6 +285,63 @@ func (cs *configStore) CreatePairingWithPolicy(p Policy) (ActivePairing, error) 
 	return cs.CreatePairingWithPolicyAndLAN(p, nil)
 }
 
+func pairingLANAddrPriority(addr string) int {
+	ap, err := netip.ParseAddrPort(addr)
+	if err != nil || !ap.Addr().Is4() {
+		return 4
+	}
+	b := ap.Addr().As4()
+	switch {
+	case b[0] == 192 && b[1] == 168:
+		return 0
+	case b[0] == 10:
+		return 1
+	case b[0] == 100 && b[1] >= 64 && b[1] <= 127:
+		return 2 // Tailscale / CGNAT mesh beats Docker/WSL 172.16-31 bridges
+	case b[0] == 172 && b[1] >= 16 && b[1] <= 31:
+		return 3
+	default:
+		return 4
+	}
+}
+
+// selectPairingLANAddrs deduplicates, prioritizes real LAN / Tailscale subnets over
+// virtual bridges (172.16-31.*), and caps embedded hints to keep QR density low.
+func selectPairingLANAddrs(raw []string, limit int) []string {
+	if len(raw) == 0 || limit <= 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, s := range raw {
+		if a := strings.TrimSpace(s); a != "" && !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b string) int {
+		return pairingLANAddrPriority(a) - pairingLANAddrPriority(b)
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	s = strings.TrimSpace(s)
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	end := 0
+	for i, r := range s {
+		if n := i + utf8.RuneLen(r); n <= maxBytes {
+			end = n
+		} else {
+			break
+		}
+	}
+	return s[:end]
+}
+
 // CreatePairingWithPolicyAndLAN generates a pairing ticket embedding optional local LAN addresses
 // for instant 1ms same-network pairing and direct E2EE tunneling.
 func (cs *configStore) CreatePairingWithPolicyAndLAN(p Policy, lanAddrs []string) (ActivePairing, error) {
@@ -299,7 +361,7 @@ func (cs *configStore) CreatePairingWithPolicyAndLAN(p Policy, lanAddrs []string
 		}
 		return ActivePairing{}, fmt.Errorf("请先配置中继服务器地址")
 	}
-	secret, err := RandomBytes(32)
+	secret, err := RandomBytes(pairingSecretBytes)
 	if err != nil {
 		return ActivePairing{}, err
 	}
@@ -309,16 +371,13 @@ func (cs *configStore) CreatePairingWithPolicyAndLAN(p Policy, lanAddrs []string
 	if isCustomRelayURLWithPolicy(cs.cfg.RelayURL, p) {
 		pairToken = cs.cfg.Token
 	}
-	var cleanLAN []string
-	if len(lanAddrs) > 0 {
-		cleanLAN = append([]string(nil), lanAddrs...)
-	}
+	cleanLAN := selectPairingLANAddrs(lanAddrs, maxPairingLANAddrs)
 	payload := PairingPayload{
 		Version:    1,
 		Relay:      effURL,
 		Token:      pairToken,
 		DeviceID:   devID,
-		DeviceName: cs.cfg.DeviceName,
+		DeviceName: truncateUTF8(cs.cfg.DeviceName, maxPairingNameBytes),
 		SignPub:    B64U(cs.identity.PublicBytes()),
 		PairSecret: B64U(secret),
 		LANAddrs:   cleanLAN,

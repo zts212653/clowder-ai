@@ -163,6 +163,7 @@ func (d *pluginAccountDriver) Capability(spec clowderruntime.AdapterSpec, instal
 	methods := methodsOf(spec)
 	return AdapterCapability{
 		ID:                  spec.ID,
+		Source:              spec.Source,
 		Label:               spec.Label,
 		Installed:           installed,
 		Supported:           true,

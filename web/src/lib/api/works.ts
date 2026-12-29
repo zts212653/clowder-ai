@@ -38,6 +38,7 @@ export interface WorkVersion {
   note?: string;
   excerpt?: string;
   sourcePath?: string;
+  sourceStatus?: "present" | "missing";
   messageId?: string;
   agentId?: string;
   agentName?: string;
@@ -115,17 +116,24 @@ export function workHTMLPreviewUrl(workId: string, version: number): string {
 
 export const worksApi = {
   // Works (global versioned deliverable library)
-  listWorks: (opts?: { topicId?: string; kind?: WorkKind | ""; q?: string; limit?: number }) => {
+  listWorks: (opts?: { topicId?: string; projectId?: string; kind?: WorkKind | ""; q?: string; limit?: number; includeVersions?: boolean }) => {
     const qs = new URLSearchParams();
     if (opts?.topicId) qs.set("topicId", opts.topicId);
+    if (opts?.projectId) qs.set("projectId", opts.projectId);
     if (opts?.kind) qs.set("kind", opts.kind);
     if (opts?.q) qs.set("q", opts.q);
+    if (opts?.includeVersions) qs.set("includeVersions", "1");
     if (opts?.limit && opts.limit > 0) qs.set("limit", String(opts.limit));
     const tail = qs.toString() ? `?${qs.toString()}` : "";
     return req<{ works: Work[] }>(`/api/v1/works${tail}`);
   },
   getWork: (idOrSlug: string, hostId?: string) =>
     req<Work>(`/api/v1/works/${encodeURIComponent(idOrSlug)}`, undefined, hostId),
+  revealWorkSource: (workId: string, version: number) =>
+    req<{ ok: boolean; path: string; os: string }>(
+      `/api/v1/works/${encodeURIComponent(workId)}/versions/${version}/reveal`,
+      { method: "POST" },
+    ),
   getWorkVersionCover: (workId: string, version: number, hostId?: string) =>
     req<WorkCover>(workVersionCoverUrl(workId, version), undefined, hostId),
   updateWorkTitle: (id: string, title: string) =>

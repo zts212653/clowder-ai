@@ -167,6 +167,7 @@ interface MobileHostGlobalEventsParams {
   setFriendsSnapshot: React.Dispatch<React.SetStateAction<FriendsSnapshot | null>>;
   setGroupsSnapshot: React.Dispatch<React.SetStateAction<CatGroupSnapshot | null>>;
   setLoadedHostId: React.Dispatch<React.SetStateAction<string>>;
+  setPendingByHost: React.Dispatch<React.SetStateAction<Record<string, MultiHostInboxEntry[]>>>;
   applyHostStyleSnapshot: (styleSnap: UIStyleSnapshot, hostId: string) => void;
   refreshAllHostsInbox: () => Promise<void>;
 }
@@ -178,7 +179,7 @@ function buildMobileHostGlobalHandlers(
 ): Parameters<typeof subscribeGlobalEvents>[0] {
   const {
     subscribedHostId, setTopics, setProjects, setAgents, setHarnesses,
-    setCatPresets, setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId, applyHostStyleSnapshot, refreshAllHostsInbox,
+    setCatPresets, setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId, setPendingByHost, applyHostStyleSnapshot, refreshAllHostsInbox,
   } = params;
   let hostSyncToken = 0;
   let activeSync: ActiveHostGlobalSync | null = null;
@@ -231,6 +232,30 @@ function buildMobileHostGlobalHandlers(
         }
       }
       setTopics((prev) => upsertActiveTopic(prev, updated));
+      setPendingByHost((prev) => {
+        const list = prev[subscribedHostId];
+        if (!list || !list.some((e) => e.topicId === updated.id)) return prev;
+        const nextMuted = Boolean(updated.muted);
+        let changed = false;
+        const nextList: MultiHostInboxEntry[] = [];
+        for (const e of list) {
+          if (e.topicId !== updated.id) {
+            nextList.push(e);
+            continue;
+          }
+          if (!e.approval && nextMuted) {
+            changed = true;
+            continue;
+          }
+          if (Boolean(e.topicMuted) !== nextMuted) {
+            changed = true;
+            nextList.push({ ...e, topicMuted: nextMuted });
+          } else {
+            nextList.push(e);
+          }
+        }
+        return changed ? { ...prev, [subscribedHostId]: nextList } : prev;
+      });
     },
     onTopicDeleted: ({ topicId }) => {
       if (!isCurrentHost()) return;
@@ -319,7 +344,7 @@ function useMobileHostGlobalEvents(params: MobileHostGlobalEventsParams) {
   const {
     subscribedHostId, sessionReady, activeHostIdRef, setTopics, setProjects,
     setAgents, setHarnesses, setCatPresets, setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId,
-    applyHostStyleSnapshot, refreshAllHostsInbox,
+    setPendingByHost, applyHostStyleSnapshot, refreshAllHostsInbox,
   } = params;
   useEffect(() => {
     if (!subscribedHostId || !sessionReady) return;
@@ -331,7 +356,7 @@ function useMobileHostGlobalEvents(params: MobileHostGlobalEventsParams) {
         {
           subscribedHostId, activeHostIdRef, setTopics, setProjects, setAgents,
           setHarnesses, setCatPresets, setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId,
-          applyHostStyleSnapshot, refreshAllHostsInbox,
+          setPendingByHost, applyHostStyleSnapshot, refreshAllHostsInbox,
         },
         isCurrentHost, stream,
       ),
@@ -344,7 +369,7 @@ function useMobileHostGlobalEvents(params: MobileHostGlobalEventsParams) {
   }, [
     subscribedHostId, sessionReady, activeHostIdRef, setTopics, setProjects,
     setAgents, setHarnesses, setCatPresets, setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId,
-    applyHostStyleSnapshot, refreshAllHostsInbox,
+    setPendingByHost, applyHostStyleSnapshot, refreshAllHostsInbox,
   ]);
   return streamRef;
 }
@@ -635,7 +660,7 @@ export function useMobileHostSync({
   const streamRef = useMobileHostGlobalEvents({
     subscribedHostId: activeHostId, sessionReady: activeHostSessionReady, activeHostIdRef,
     setTopics, setProjects, setAgents, setHarnesses, setCatPresets: appearance.setCatPresets,
-    setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId, applyHostStyleSnapshot: appearance.applyHostStyleSnapshot, refreshAllHostsInbox,
+    setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId, setPendingByHost, applyHostStyleSnapshot: appearance.applyHostStyleSnapshot, refreshAllHostsInbox,
   });
 
   const loadActiveHostData = useActiveHostLoader({

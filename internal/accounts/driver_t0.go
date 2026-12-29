@@ -225,11 +225,9 @@ func (d fileBackedDriver) AddToken(_ context.Context, _ *Manager, token, alias s
 	if len(raw) == 0 {
 		return Account{}, errors.New("凭证内容不能为空")
 	}
-	if json.Valid(raw) {
-		if acc, ok := d.parseCredentialJSON(raw, alias); ok {
-			acc.Source = "api-key"
-			return acc, nil
-		}
+	if acc, ok := d.parseCredentialJSON(raw, alias); ok {
+		acc.Source = "api-key"
+		return acc, nil
 	}
 	payload, err := json.Marshal(map[string]string{"apiKey": string(raw)})
 	if err != nil {
@@ -314,10 +312,14 @@ func (d fileBackedDriver) PrepareRuntime(_ context.Context, m *Manager, acc Acco
 	origAuth := cloneRaw(rawAuth)
 	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
 		latest, ok := readFileTrimmed(credPath)
-		if !ok || rawEqual(latest, origAuth) {
+		if !ok {
 			return nil, nil, false
 		}
-		return latest, nil, true
+		cleaned := bytes.TrimSpace(clowderruntime.StripJSONC(latest))
+		if !json.Valid(cleaned) || jsonRawEqual(cleaned, origAuth) {
+			return nil, nil, false
+		}
+		return cleaned, nil, true
 	}
 	return d.dirEnv(profileDir),
 		append([]string(nil), d.stripEnv...),
@@ -326,15 +328,22 @@ func (d fileBackedDriver) PrepareRuntime(_ context.Context, m *Manager, acc Acco
 }
 
 func (d fileBackedDriver) parseCredentialJSON(raw []byte, alias string) (Account, bool) {
+	cleaned := bytes.TrimSpace(clowderruntime.StripJSONC(raw))
 	var obj map[string]any
-	if json.Unmarshal(raw, &obj) != nil || len(obj) == 0 {
+	if json.Unmarshal(cleaned, &obj) != nil || len(obj) == 0 {
 		return Account{}, false
 	}
-	hasSecret := false
-	for _, k := range []string{"apiKey", "api_key", "OPENAI_API_KEY", "accessToken", "access_token", "refresh_token", "oauth_token", "token", "github_token", "logged_in_user"} {
-		if s, ok := obj[k].(string); ok && strings.TrimSpace(s) != "" {
-			hasSecret = true
-			break
+	copilotUser, copilotAuth := "", false
+	if d.id == AdapterCopilot {
+		copilotUser, copilotAuth = clowderruntime.ParseCopilotConfigAuth(obj)
+	}
+	hasSecret := copilotAuth
+	if !hasSecret {
+		for _, k := range []string{"apiKey", "api_key", "OPENAI_API_KEY", "accessToken", "access_token", "refresh_token", "oauth_token", "token", "github_token"} {
+			if s, ok := obj[k].(string); ok && strings.TrimSpace(s) != "" {
+				hasSecret = true
+				break
+			}
 		}
 	}
 	nestedTrae, _ := obj["trae"].(map[string]any)
@@ -350,17 +359,15 @@ func (d fileBackedDriver) parseCredentialJSON(raw []byte, alias string) (Account
 		}
 	}
 	if !hasSecret {
-		if users, ok := obj["logged_in_users"].([]any); ok && len(users) > 0 {
-			hasSecret = true
-		}
-	}
-	if !hasSecret {
 		return Account{}, false
 	}
-	user := ""
+	user := copilotUser
 	email := ""
+	if strings.Contains(user, "@") {
+		email = user
+	}
 	for _, src := range []map[string]any{obj, nestedTrae} {
-		for _, k := range []string{"user_email", "email", "logged_in_user", "login", "user_name", "username", "user", "user_id", "account"} {
+		for _, k := range []string{"user_email", "email", "login", "user_name", "username", "user", "user_id", "account"} {
 			if s, ok := src[k].(string); ok && strings.TrimSpace(s) != "" {
 				if (k == "email" || k == "user_email") && email == "" {
 					email = strings.TrimSpace(s)
@@ -372,22 +379,7 @@ func (d fileBackedDriver) parseCredentialJSON(raw []byte, alias string) (Account
 		}
 	}
 	if user == "" {
-		if users, ok := obj["logged_in_users"].([]any); ok && len(users) > 0 {
-			if first, ok := users[0].(map[string]any); ok {
-				for _, k := range []string{"login", "username", "email", "user"} {
-					if s, ok := first[k].(string); ok && strings.TrimSpace(s) != "" {
-						user = strings.TrimSpace(s)
-						if k == "email" && email == "" {
-							email = user
-						}
-						break
-					}
-				}
-			}
-		}
-	}
-	if user == "" {
-		user = d.id + "-" + shortHash(raw)
+		user = d.id + "-" + shortHash(cleaned)
 	}
 	lbl := strings.TrimSpace(alias)
 	if lbl == "" {
@@ -411,6 +403,6 @@ func (d fileBackedDriver) parseCredentialJSON(raw []byte, alias string) (Account
 		InPool:    true,
 		SeenAt:    now,
 		UpdatedAt: now,
-		Auth:      json.RawMessage(append([]byte(nil), raw...)),
+		Auth:      json.RawMessage(append([]byte(nil), cleaned...)),
 	}, true
 }

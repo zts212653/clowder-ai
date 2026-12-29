@@ -260,6 +260,9 @@ type desktopDroppedPathItem struct {
 	IsDir     bool   `json:"isDir"`
 	Size      int64  `json:"size,omitempty"`
 	ReadToken string `json:"readToken,omitempty"`
+	// Transient marks files only this process may read, so the web UI must upload the bytes
+	// instead of handing agents the path.
+	Transient bool `json:"transient,omitempty"`
 }
 
 type desktopFilesDroppedEvent struct {
@@ -413,6 +416,21 @@ func (b *desktopBridge) WindowURL(backendURL string) string {
 	}
 	u.Fragment = desktopBridgeHashPrefix + base64.RawURLEncoding.EncodeToString(payload)
 	return u.String()
+}
+
+// ReloadWindowURL attaches a monotonic cache-busting query token alongside the
+// desktop bridge bootstrap fragment so reloading the thin shell always forces a
+// full document navigation (never a same-document hash scroll) and re-seeds the
+// bridge after an error page or cleared sessionStorage.
+func (b *desktopBridge) ReloadWindowURL(backendURL string, seq uint64) string {
+	u, err := url.Parse(backendURL)
+	if err != nil {
+		return b.WindowURL(backendURL)
+	}
+	q := u.Query()
+	q.Set("_desktop_reload", strconv.FormatUint(seq, 10))
+	u.RawQuery = q.Encode()
+	return b.WindowURL(u.String())
 }
 
 func (b *desktopBridge) SetAllowedOrigin(backendURL string) error {

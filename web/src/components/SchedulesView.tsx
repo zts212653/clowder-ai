@@ -1,6 +1,7 @@
 import { ArrowUpRight, Check, Clock, Play, Plus, X } from "lucide-react";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import {
+  api,
   isAgentReady,
   type Agent,
   type PaseoSchedulePreview,
@@ -9,6 +10,8 @@ import {
   type Topic,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { toast } from "../lib/toast";
+import { PageHeader } from "../ui/PageHeader";
 import { WorkingIndicator } from "../ui/WorkingIndicator";
 import { ScheduleCheckCard } from "./schedules/ScheduleCheckCard";
 import { ScheduleRail } from "./schedules/ScheduleRail";
@@ -45,27 +48,22 @@ function SchedulesTopbar({
 }) {
   const { L } = useI18n();
   return (
-    <header className="sched-topbar">
-      <div className="sched-topbar-left">
-        <span className="sched-topbar-title">{L("定时任务", "Schedules")}</span>
-        <span className="sched-topbar-sub">
-          {schedulesCount > 0 ? L(`${activeCount} / ${schedulesCount} 项启用中`, `${activeCount} / ${schedulesCount} active`) : L("共 0 项", "0 schedules")}
-        </span>
-      </div>
-      <div className="sched-topbar-actions">
-        {saveState === "saving" && <span className="sched-save-pill">{L("保存中…", "Saving…")}</span>}
-        {saveState === "saved" && <span className="sched-save-pill is-ok"><Check size={12} /><span>{L("已自动保存", "Saved")}</span></span>}
-        {saveState === "error" && <span className="sched-save-pill is-error">{saveError}</span>}
-        {unimportedPaseoCount > 0 && (
-          <button type="button" className="btn btn-sm" disabled={importing} onClick={onImportPaseo}>
-            {L(`导入 Paseo (${unimportedPaseoCount})`, `Import Paseo (${unimportedPaseoCount})`)}
-          </button>
-        )}
-        <button type="button" className="btn primary btn-sm" onClick={onStartNew}>
-          <Plus size={14} /><span>{L("新建定时任务", "New Schedule")}</span>
+    <PageHeader
+      title={L("定时任务", "Schedules")}
+      meta={schedulesCount > 0 ? L(`${activeCount} / ${schedulesCount} 项启用中`, `${activeCount} / ${schedulesCount} active`) : L("共 0 项", "0 schedules")}
+    >
+      {saveState === "saving" && <span className="sched-save-pill">{L("保存中…", "Saving…")}</span>}
+      {saveState === "saved" && <span className="sched-save-pill is-ok"><Check size={12} /><span>{L("已自动保存", "Saved")}</span></span>}
+      {saveState === "error" && <span className="sched-save-pill is-error" title={saveError}>{saveError}</span>}
+      {unimportedPaseoCount > 0 && (
+        <button type="button" className="btn btn-sm" disabled={importing} onClick={onImportPaseo}>
+          {L(`导入 Paseo (${unimportedPaseoCount})`, `Import Paseo (${unimportedPaseoCount})`)}
         </button>
-      </div>
-    </header>
+      )}
+      <button type="button" className="btn primary btn-sm" onClick={onStartNew}>
+        <Plus size={14} /><span>{L("新建定时任务", "New Schedule")}</span>
+      </button>
+    </PageHeader>
   );
 }
 
@@ -209,6 +207,46 @@ export function SchedulesView({
   const subtitleIsError = Boolean(!draft?.isNew && selectedSchedule?.lastStatus !== "running" && (selectedSchedule?.lastStatus === "error" || selectedSchedule?.lastCheckStatus === "error"));
   const subtitleText = useMemo(() => buildScheduleSubtitle(draft, selectedSchedule, L, resolvedLocale), [draft, selectedSchedule, L, resolvedLocale]);
 
+  const handleToggleScheduleEnabled = useCallback(
+    (s: Schedule) => {
+      if (draft && !draft.isNew && draft.id === s.id) {
+        editor.updateDraftImmediate((prev) => ({ ...prev, enabled: !prev.enabled }));
+        return;
+      }
+      void api
+        .updateSchedule(s.id, { enabled: !s.enabled })
+        .then(() => onRefresh())
+        .then(() => {
+          toast.success(
+            s.enabled ? L("已暂停定时任务", "Schedule paused") : L("已启用定时任务", "Schedule enabled"),
+          );
+        })
+        .catch((err) => {
+          toast.error(err instanceof Error ? err.message : L("更新失败", "Update failed"));
+        });
+    },
+    [draft, editor, onRefresh, L],
+  );
+
+  const handleRunScheduleNow = useCallback(
+    (s: Schedule) => {
+      if (draft && !draft.isNew && draft.id === s.id) {
+        void editor.handleRunNow(false);
+        return;
+      }
+      void api
+        .runScheduleNow(s.id, { skipCheck: false })
+        .then(() => onRefresh())
+        .then(() => {
+          toast.success(L("已触发定时任务", "Schedule triggered"));
+        })
+        .catch((err) => {
+          toast.error(err instanceof Error ? err.message : L("触发失败", "Run failed"));
+        });
+    },
+    [draft, editor, onRefresh, L],
+  );
+
   return (
     <section className="sched-island" aria-label={L("定时任务", "Schedules")}>
       <SchedulesTopbar
@@ -217,7 +255,16 @@ export function SchedulesView({
         importing={editor.importing} onImportPaseo={() => void editor.handleImportPaseo()} onStartNew={editor.handleStartNew}
       />
       <div className="sched-layout">
-        <ScheduleRail draft={draft} schedules={schedules} selectedId={editor.selectedId} agentMap={agentMap} onSelect={editor.handleSelect} />
+        <ScheduleRail
+          draft={draft}
+          schedules={schedules}
+          selectedId={editor.selectedId}
+          agentMap={agentMap}
+          onSelect={editor.handleSelect}
+          onRunScheduleNow={handleRunScheduleNow}
+          onToggleScheduleEnabled={handleToggleScheduleEnabled}
+          onJumpToTopic={onJumpToTopic}
+        />
         <div className="sched-detail">
           {!draft ? (
             <SchedulesEmptyDetail

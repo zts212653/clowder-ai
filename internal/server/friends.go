@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -112,6 +114,12 @@ func (s *Server) SetFriendsManager(mgr *friends.Manager) {
 				return f.ShareNote
 			}
 			return ""
+		})
+		s.engine.SetFriendMutedResolver(func(deviceID string) bool {
+			if f, ok := mgr.GetFriend(deviceID); ok {
+				return f.Muted
+			}
+			return false
 		})
 		s.engine.SetFriendDirectHooks(
 			func(topicID string, loc i18n.Locale) string {
@@ -290,7 +298,7 @@ func (s *Server) handleAddFriend(w http.ResponseWriter, r *http.Request) {
 	res, err := fm.AddByInput(r.Context(), body.Code, body.Alias, body.Note)
 	if err != nil {
 		status := http.StatusBadRequest
-		if errors.Is(err, friends.ErrFriendOffline) {
+		if errors.Is(err, friends.ErrFriendOffline) || errors.Is(err, relay.ErrRelayDisconnected) {
 			status = http.StatusBadGateway
 		} else if errors.Is(err, friends.ErrRequestsDisabled) {
 			status = http.StatusForbidden
@@ -404,6 +412,7 @@ func (s *Server) handleUpdateFriend(w http.ResponseWriter, r *http.Request) {
 		ReplyPolicy    *string   `json:"replyPolicy"`
 		ShareNote      *string   `json:"shareNote"`
 		ExposedCatIDs  *[]string `json:"exposedCatIds"`
+		Muted          *bool     `json:"muted"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeDecodeErr(w, err, "invalid json body")
@@ -415,10 +424,22 @@ func (s *Server) handleUpdateFriend(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	snap, err := fm.UpdateFriendFields(r.Context(), id, body.Name, body.ManualLANAddrs, body.ReplyPolicy, body.ShareNote, body.ExposedCatIDs)
+	snap, err := fm.UpdateFriend(r.Context(), id, friends.FriendFieldsPatch{
+		Name:           body.Name,
+		ManualLANAddrs: body.ManualLANAddrs,
+		ReplyPolicy:    body.ReplyPolicy,
+		ShareNote:      body.ShareNote,
+		ExposedCatIDs:  body.ExposedCatIDs,
+		Muted:          body.Muted,
+	})
 	if err != nil {
 		if errors.Is(err, friends.ErrFriendNotFound) {
 			writeErr(w, http.StatusNotFound, err)
+			return
+		}
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) || errors.Is(err, os.ErrPermission) {
+			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
 		writeErr(w, http.StatusBadRequest, err)
@@ -428,7 +449,114 @@ func (s *Server) handleUpdateFriend(w http.ResponseWriter, r *http.Request) {
 	if body.Name != nil && strings.TrimSpace(*body.Name) != "" {
 		s.syncFriendTopicTitle(r.Context(), id, *body.Name)
 	}
+	if body.Muted != nil {
+		if err := s.syncFriendMutedTopics(r.Context(), id, *body.Muted); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) directPeerOfGroup(ctx context.Context, g store.CatGroup) (string, bool) {
+	var members []store.CatGroupMember
+	if gm := s.remoteState.groups; gm != nil {
+		members = gm.ResolvedMembers(ctx, g)
+	} else if s.store != nil {
+		members, _ = s.store.ListCatGroupMembers(ctx, g.ID)
+	}
+	return store.ResolveDirectChatPeer(g, members, s.groupMyDeviceID())
+}
+
+func (s *Server) resolveDirectFriendDeviceIDForTopic(ctx context.Context, tp store.Topic) (string, error) {
+	if peerID := store.FriendDeviceIDFromExternalKey(tp.ExternalKey); peerID != "" {
+		return peerID, nil
+	}
+	groupID := store.GroupIDFromExternalKey(tp.ExternalKey)
+	if groupID == "" || s.store == nil {
+		return "", nil
+	}
+	g, err := s.store.GetCatGroup(ctx, groupID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	if peerID, isDirect := s.directPeerOfGroup(ctx, g); isDirect {
+		return peerID, nil
+	}
+	return "", nil
+}
+
+func (s *Server) syncFriendMutedTopics(ctx context.Context, deviceID string, muted bool) error {
+	peerID := strings.TrimSpace(deviceID)
+	if peerID == "" || s.store == nil {
+		return nil
+	}
+	var firstErr error
+	recordErr := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	apply := func(tp store.Topic) {
+		if tp.ID == "" || tp.Muted == muted {
+			return
+		}
+		var err error
+		if s.engine != nil {
+			_, err = s.engine.SetTopicMuted(ctx, tp.ID, muted)
+		} else {
+			_, err = s.store.SetTopicMuted(ctx, tp.ID, muted)
+		}
+		recordErr(err)
+	}
+	if tp, err := s.store.GetTopicByExternalKey(ctx, store.FriendTopicExternalKey(peerID)); err == nil {
+		apply(tp)
+	} else if !errors.Is(err, store.ErrNotFound) {
+		recordErr(err)
+	}
+	groups, err := s.store.ListCatGroups(ctx)
+	if err != nil {
+		recordErr(err)
+		return firstErr
+	}
+	for _, g := range groups {
+		if directPeer, isDirect := s.directPeerOfGroup(ctx, g); !isDirect || directPeer != peerID {
+			continue
+		}
+		var tp store.Topic
+		var terr error
+		if strings.TrimSpace(g.TopicID) != "" {
+			tp, terr = s.store.GetTopic(ctx, g.TopicID)
+		} else {
+			tp, terr = s.store.GetTopicByExternalKey(ctx, store.GroupTopicExternalKey(g.ID))
+		}
+		if terr == nil {
+			apply(tp)
+		} else if !errors.Is(terr, store.ErrNotFound) {
+			recordErr(terr)
+		}
+	}
+	return firstErr
+}
+
+func (s *Server) syncTopicMutedWithFriend(ctx context.Context, tp store.Topic) error {
+	peerID, err := s.resolveDirectFriendDeviceIDForTopic(ctx, tp)
+	if err != nil || peerID == "" {
+		return err
+	}
+	var firstErr error
+	if fm := s.friendsManager(); fm != nil {
+		if _, ferr := fm.SetFriendMuted(ctx, peerID, tp.Muted); ferr != nil {
+			firstErr = ferr
+		}
+	}
+	if serr := s.syncFriendMutedTopics(ctx, peerID, tp.Muted); serr != nil && firstErr == nil {
+		firstErr = serr
+	}
+	return firstErr
 }
 
 func (s *Server) syncFriendTopicTitle(ctx context.Context, deviceID, name string) {
@@ -649,6 +777,10 @@ func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		if errors.Is(err, friends.ErrFriendOffline) {
 			writeJSON(w, http.StatusConflict, res)
+			return
+		}
+		if errors.Is(err, relay.ErrRelayDisconnected) {
+			writeErr(w, http.StatusBadGateway, err)
 			return
 		}
 		if errors.Is(err, friends.ErrFriendNotFound) {

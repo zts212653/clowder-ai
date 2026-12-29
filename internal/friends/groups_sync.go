@@ -97,12 +97,13 @@ func (m *GroupManager) SyncRoomsStrict(ctx context.Context) (map[string][]string
 
 func (m *GroupManager) syncRooms(ctx context.Context, onlyRoom string, strict bool) (map[string][]string, error) {
 	m.syncMu.Lock()
-	defer m.syncMu.Unlock()
+	var detached []detachedGroup
 
 	hub := m.defaultHubURL()
 	if strict {
 		validated, err := m.validateHubURL(hub)
 		if err != nil {
+			m.syncMu.Unlock()
 			return nil, err
 		}
 		hub = validated
@@ -115,6 +116,7 @@ func (m *GroupManager) syncRooms(ctx context.Context, onlyRoom string, strict bo
 		err := m.doHubJSON(ctx, hub, http.MethodGet, "/relay/rooms/mine", nil, &mine)
 		if err != nil {
 			if strict {
+				m.syncMu.Unlock()
 				return nil, err
 			}
 		} else {
@@ -133,9 +135,12 @@ func (m *GroupManager) syncRooms(ctx context.Context, onlyRoom string, strict bo
 						}
 					}
 					activeRoomMembers[rm.RoomID] = memberIDs
-					if len(rm.Members) > 0 {
-						if _, gerr := m.store.GetCatGroup(ctx, rm.RoomID); gerr == nil {
-							m.reconcileRoster(ctx, rm.RoomID, rm.Members)
+					if _, gerr := m.store.GetCatGroup(ctx, rm.RoomID); gerr == nil {
+						if ownerID := strings.TrimSpace(rm.OwnerDeviceID); ownerID != "" {
+							_ = m.store.UpdateCatGroupOwner(ctx, rm.RoomID, ownerID)
+						}
+						if len(rm.Members) > 0 {
+							_ = m.reconcileRoster(ctx, rm.RoomID, rm.Members)
 						}
 					}
 				}
@@ -145,6 +150,7 @@ func (m *GroupManager) syncRooms(ctx context.Context, onlyRoom string, strict bo
 
 	groups, err := m.store.ListCatGroups(ctx)
 	if err != nil {
+		m.syncMu.Unlock()
 		return nil, err
 	}
 	for _, g := range groups {
@@ -156,10 +162,21 @@ func (m *GroupManager) syncRooms(ctx context.Context, onlyRoom string, strict bo
 				continue
 			}
 		}
-		_ = m.syncGroupLocked(ctx, g.ID)
+		if item, isDetached, _ := m.syncGroupLocked(ctx, g.ID); isDetached {
+			detached = append(detached, item)
+		}
 	}
-	m.reconcileRelayWatch(ctx)
-	m.notifyUpdated(ctx)
+	m.syncMu.Unlock()
+
+	m.cleanupDetachedGroups(ctx, detached)
+	postCtx := ctx
+	if len(detached) > 0 && ctx.Err() != nil {
+		var cancel context.CancelFunc
+		postCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+	}
+	m.reconcileRelayWatch(postCtx)
+	m.notifyUpdated(postCtx)
 	return activeRoomMembers, nil
 }
 
@@ -257,6 +274,7 @@ func (m *GroupManager) acceptSealedInvite(ctx context.Context, sealedB64 string)
 	if err != nil {
 		return err
 	}
+	m.applyInitialDirectMute(ctx, directPeerID, topicID)
 	for _, hint := range inv.Members {
 		_ = m.store.UpsertCatGroupMember(ctx, store.CatGroupMember{
 			GroupID:     g.ID,
@@ -294,22 +312,23 @@ func (m *GroupManager) acceptSealedInvite(ctx context.Context, sealedB64 string)
 
 var errMalformedGroupRecord = errors.New("malformed group record")
 
-func (m *GroupManager) syncGroupLocked(ctx context.Context, groupID string) error {
+func (m *GroupManager) syncGroupLocked(ctx context.Context, groupID string) (detachedGroup, bool, error) {
 	if !IsSafeGroupIdentifier(groupID) {
-		return ErrInvalidGroupIdentifier
+		return detachedGroup{}, false, ErrInvalidGroupIdentifier
 	}
 	g, err := m.store.GetCatGroup(ctx, groupID)
 	if err != nil {
-		return err
+		return detachedGroup{}, false, err
 	}
 	if !IsSafeGroupIdentifier(g.ID) {
-		return ErrInvalidGroupIdentifier
+		return detachedGroup{}, false, ErrInvalidGroupIdentifier
 	}
 	pageLimit := syncPageLimit
 	for {
 		var resp struct {
-			Messages []relay.RoomMessageRecord `json:"messages"`
-			Members  []relay.RoomMemberRecord  `json:"members"`
+			OwnerDeviceID string                    `json:"ownerDeviceId"`
+			Messages      []relay.RoomMessageRecord `json:"messages"`
+			Members       []relay.RoomMemberRecord  `json:"members"`
 		}
 		reqPath := fmt.Sprintf("/relay/rooms/%s/messages?afterSeq=%d&limit=%d", url.PathEscape(g.ID), g.LastSyncedSeq, pageLimit)
 		if err := m.doHubJSON(ctx, g.HubURL, http.MethodGet, reqPath, nil, &resp); err != nil {
@@ -317,11 +336,21 @@ func (m *GroupManager) syncGroupLocked(ctx context.Context, groupID string) erro
 				pageLimit /= 2
 				continue
 			}
-			return err
+			// Only authoritative 403 ErrRoomForbidden (room exists, this device is no longer a member)
+			// triggers local cleanup. Never delete local history on 404 ErrRoomNotFound (e.g. relay DB migration).
+			if errors.Is(err, relay.ErrRoomForbidden) {
+				return detachedGroup{groupID: g.ID, topicID: g.TopicID}, true, nil
+			}
+			return detachedGroup{}, false, err
+		}
+		if ownerID := strings.TrimSpace(resp.OwnerDeviceID); ownerID != "" && ownerID != g.OwnerDeviceID {
+			if uerr := m.store.UpdateCatGroupOwner(ctx, g.ID, ownerID); uerr == nil {
+				g.OwnerDeviceID = ownerID
+			}
 		}
 		if len(resp.Members) > 0 {
 			if err := m.reconcileRoster(ctx, g.ID, resp.Members); err != nil {
-				return err
+				return detachedGroup{}, false, err
 			}
 			if fresh, ferr := m.store.GetCatGroup(ctx, g.ID); ferr == nil {
 				g = fresh
@@ -334,7 +363,7 @@ func (m *GroupManager) syncGroupLocked(ctx context.Context, groupID string) erro
 					// Poison/corrupt ciphertext or JSON can never recover on retry:
 					// advance past this single record so subsequent messages are not permanently blocked.
 					if uerr := m.store.UpdateCatGroupSyncSeq(ctx, g.ID, rec.Seq); uerr != nil {
-						return uerr
+						return detachedGroup{}, false, uerr
 					}
 					if rec.Seq > g.LastSyncedSeq {
 						g.LastSyncedSeq = rec.Seq
@@ -343,14 +372,14 @@ func (m *GroupManager) syncGroupLocked(ctx context.Context, groupID string) erro
 				}
 				// Transient local persistence failure: keep LastSyncedSeq before this record
 				// so the next sync replays and persists it without losing messages.
-				return err
+				return detachedGroup{}, false, err
 			}
 		}
 		if len(resp.Messages) < pageLimit || g.LastSyncedSeq <= prevSeq {
 			if g.LastSyncedSeq > prevSeq {
 				m.ackGroupSyncSeq(ctx, g.HubURL, g.ID, g.LastSyncedSeq)
 			}
-			return nil
+			return detachedGroup{}, false, nil
 		}
 	}
 }
@@ -569,13 +598,15 @@ func (m *GroupManager) handleRelayRoomEvent(op string, payload json.RawMessage) 
 	case "room_msg":
 		var rec relay.RoomMessageRecord
 		if json.Unmarshal(payload, &rec) == nil && IsSafeGroupIdentifier(rec.RoomID) {
+			var detachedItem detachedGroup
+			var detached bool
 			m.syncMu.Lock()
 			if g, err := m.store.GetCatGroup(ctx, rec.RoomID); err == nil {
 				switch {
 				case rec.Seq <= g.LastSyncedSeq:
 					// Already synced.
 				case rec.Seq > g.LastSyncedSeq+1:
-					_ = m.syncGroupLocked(ctx, g.ID)
+					detachedItem, detached, _ = m.syncGroupLocked(ctx, g.ID)
 				default:
 					if perr := m.processIncomingRecordState(ctx, &g, rec, nil); errors.Is(perr, errMalformedGroupRecord) {
 						_ = m.store.UpdateCatGroupSyncSeq(ctx, g.ID, rec.Seq)
@@ -586,6 +617,11 @@ func (m *GroupManager) handleRelayRoomEvent(op string, payload json.RawMessage) 
 				}
 			}
 			m.syncMu.Unlock()
+			if detached {
+				m.cleanupDetachedGroups(ctx, []detachedGroup{detachedItem})
+				m.reconcileRelayWatch(ctx)
+				m.notifyUpdated(ctx)
+			}
 		}
 	case "room_member":
 		var ev struct {
@@ -593,8 +629,11 @@ func (m *GroupManager) handleRelayRoomEvent(op string, payload json.RawMessage) 
 		}
 		if json.Unmarshal(payload, &ev) == nil && IsSafeGroupIdentifier(ev.RoomID) {
 			m.syncMu.Lock()
-			err := m.syncGroupLocked(ctx, ev.RoomID)
+			detachedItem, detached, err := m.syncGroupLocked(ctx, ev.RoomID)
 			m.syncMu.Unlock()
+			if detached {
+				m.cleanupDetachedGroups(ctx, []detachedGroup{detachedItem})
+			}
 			if err == nil {
 				m.reconcileRelayWatch(ctx)
 				m.notifyUpdated(ctx)
@@ -628,29 +667,7 @@ func (m *GroupManager) handleRelayRoomEvent(op string, payload json.RawMessage) 
 
 // localFilePath returns the sandboxed local attachment file path for a downloaded group file.
 func (m *GroupManager) localFilePath(topicID, fileID, name string) (string, error) {
-	base := strings.TrimSpace(m.attachmentsDir)
-	topicID = strings.TrimSpace(topicID)
-	fileID = strings.TrimSpace(fileID)
-	if base == "" {
-		return "", errors.New("attachments directory unavailable")
-	}
-	if !IsSafeIdentifier(topicID) || !IsSafeGroupIdentifier(fileID) {
-		return "", ErrInvalidGroupIdentifier
-	}
-	baseAbs, err := filepath.Abs(base)
-	if err != nil {
-		return "", err
-	}
-	baseClean := filepath.Clean(baseAbs)
-	topicDir := filepath.Clean(filepath.Join(baseClean, topicID))
-	if !procutil.HasPathPrefix(topicDir, baseClean) || procutil.SamePath(topicDir, baseClean) {
-		return "", ErrInvalidGroupIdentifier
-	}
-	full := filepath.Clean(filepath.Join(topicDir, "gf_"+fileID+"_"+SanitizeFileName(name)))
-	if !procutil.HasPathPrefix(full, topicDir) || procutil.SamePath(full, topicDir) || !procutil.HasPathPrefix(full, baseClean) {
-		return "", ErrInvalidGroupIdentifier
-	}
-	return full, nil
+	return GroupFileLocalPath(m.attachmentsDir, topicID, fileID, name)
 }
 
 func (m *GroupManager) fileIndexPath(topicID string) (string, error) {

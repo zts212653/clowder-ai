@@ -49,7 +49,7 @@ func TestGroupMessageBoundaryTagEscaping(t *testing.T) {
 
 	// Keep the slot busy so it cannot drain the queue. A nil handle prevents steering.
 	eng.mu.Lock()
-	eng.slots[slotKey{topicID: tp.ID, agentID: "cat1"}] = &agentSlot{busy: true, active: func() {}}
+	eng.slots[slotKey{topicID: tp.ID, agentID: "cat1"}] = &agentSlot{busy: true, slotTurnState: slotTurnState{active: func() {}}}
 	eng.mu.Unlock()
 
 	srcMsg := store.Message{

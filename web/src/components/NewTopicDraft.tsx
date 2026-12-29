@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Folder, MessageSquare, Upload, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { shouldShowDraftCollabGuide } from "../lib/agentTemplates";
 import {
   isAgentReady,
@@ -13,7 +13,7 @@ import {
 } from "../lib/api";
 import { msUntilGreetingExpiry, resolveActiveDraftGreeting } from "../lib/companionGreeting";
 import { subscribeDesktopFilesDropped, supportsDesktopFileDrop } from "../lib/desktopBridge";
-import { handleComposerFileDrop, uploadRemoteDroppedItems } from "../lib/composerDrag";
+import { applyDesktopDroppedItems, handleComposerFileDrop } from "../lib/composerDrag";
 import { relayClient } from "../lib/relayClient";
 import { newTopicDraftKey, useTopicDraft, type TopicDraft } from "../lib/draftStore";
 import { useI18n } from "../lib/i18n";
@@ -34,14 +34,10 @@ import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 import { FolderPickerPopover, shortenHomePath } from "../ui/FolderPickerPopover";
 import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
 import { LeadRoster } from "../ui/LeadRoster";
-const LegacyMigration = lazy(() =>
-  import("../ui/LegacyMigration").then((m) => ({ default: m.LegacyMigration })),
-);
 import { WorkCard } from "./WorkCard";
 import "./NewTopicDraft.css";
 
 interface NewTopicDraftProps {
-  onMigrationStarted: (topic: Topic) => void;
   projects: Project[];
   agents: Agent[];
   harnesses?: DetectedHarness[];
@@ -201,12 +197,7 @@ function useDraftFileDrop(composerRef: RefObject<ComposerHandle | null>) {
       dragDepthRef.current = 0;
       setDragActive(false);
       setDropNotice("");
-      if (relayClient.isRemoteMode()) {
-        uploadRemoteDroppedItems(ev.items, composerRef.current, setDropNotice, L);
-        return;
-      }
-      composerRef.current?.insertLocalPaths(ev.items);
-      window.requestAnimationFrame(() => composerRef.current?.focus());
+      applyDesktopDroppedItems(ev.items, composerRef.current, setDropNotice, L);
     });
   }, [composerRef, L]);
 
@@ -587,7 +578,6 @@ function DraftStageContent({
   works,
   recentWorks,
   agentMap,
-  onMigrationStarted,
   onOpenMemberSettings,
   onOpenMemberTemplates,
   onArrangeRoles,
@@ -610,7 +600,6 @@ function DraftStageContent({
   works: Work[];
   recentWorks: Work[];
   agentMap: Map<string, Agent>;
-  onMigrationStarted: (topic: Topic) => void;
   onOpenMemberSettings?: () => void;
   onOpenMemberTemplates?: () => void;
   onArrangeRoles: () => void;
@@ -630,15 +619,6 @@ function DraftStageContent({
           agentMap={agentMap}
           onClearGreeting={onClearGreeting}
         />
-        <Suspense fallback={null}>
-          <LegacyMigration
-            variant="banner"
-            agents={agents}
-            hideWhenNoReadyAgents
-            onStarted={onMigrationStarted}
-            onConfigure={onOpenMemberSettings}
-          />
-        </Suspense>
         {readyAgentsCount === 0 && (
           <DraftNoAgentsBanner
             agents={agents}
@@ -740,7 +720,6 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
         works={works}
         recentWorks={recentWorks}
         agentMap={agentMap}
-        onMigrationStarted={props.onMigrationStarted}
         onOpenMemberSettings={props.onOpenMemberSettings}
         onOpenMemberTemplates={() => {
           if (props.onOpenMemberTemplates) {

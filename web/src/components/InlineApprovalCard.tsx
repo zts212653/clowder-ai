@@ -9,7 +9,6 @@ import {
 } from "react";
 import type { Agent, Approval, ApprovalResolveBody, ApprovalResolveDecision, WorkCardRef } from "../lib/api";
 import {
-  DECISION_NOTE_MAX_RUNES,
   EVOLUTION_APPLY_ACTION,
   type ProfileRow,
   WINDOWS_ELEVATE_ACTION,
@@ -267,6 +266,7 @@ function useApprovalCardController({
   hostId,
 }: Pick<Props, "approval" | "agents" | "onResolve"> & { hostId?: string }) {
   const { L } = useI18n();
+  const openEvolution = useContext(EvolutionDetailOpenerContext);
   const attention = useApprovalAttention(approval.status === "pending");
   const [preview, setPreview] = useState<WorkCardRef | null>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -336,7 +336,12 @@ function useApprovalCardController({
       clearDraft();
       return { ok: true, approval: settled ?? undefined };
     } catch (e) {
-      setErrMsg(e instanceof Error ? e.message : String(e));
+      if (openEvolution && body.decision === "approve" && approval.actionType === EVOLUTION_APPLY_ACTION &&
+          e instanceof ApiError && e.status === 409 && e.code?.endsWith("_version_conflict")) {
+        openEvolution(approval, hostId ? { hostId } : undefined);
+      } else {
+        setErrMsg(e instanceof Error ? e.message : String(e));
+      }
       return { ok: false };
     } finally {
       setSubmittingAction(null);
@@ -468,7 +473,6 @@ function ApprovalCard({
     pickedOptId: ctrl.pickedOptId,
     customNote: ctrl.customNote,
   });
-  const excess = decisionForm.count - DECISION_NOTE_MAX_RUNES;
   const label =
     approval.actionType === FEEDBACK_DRAFT_ACTION
       ? L("问题反馈", "Feedback")
@@ -513,7 +517,6 @@ function ApprovalCard({
           risks={risks}
           rest={rest}
           decisionForm={decisionForm}
-          excess={excess}
           pickedOptId={ctrl.pickedOptId}
           setPickedOptId={ctrl.setPickedOptId}
           customNote={ctrl.customNote}

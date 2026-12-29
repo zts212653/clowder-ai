@@ -199,7 +199,8 @@ func gitErrorStderr(err error) string {
 	return strings.TrimSpace(string(exitErr.Stderr))
 }
 
-func unlinkJunctions(ctx context.Context, path string) error {
+func unlinkJunctions(ctx context.Context, path string) error { return unlinkTree(ctx, path, true) }
+func unlinkTree(ctx context.Context, path string, git bool) error {
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return err
@@ -217,6 +218,9 @@ func unlinkJunctions(ctx context.Context, path string) error {
 		if err != nil {
 			return removalFailure("junction_blocked", name, err)
 		}
+		if !git && storage.ProtectedName(d.Name()) {
+			return storage.ErrUnsafe
+		}
 		if procutil.IsLinkInfo(fi) {
 			if target, ok := procutil.ReadLink(filepath.Join(path, name)); !ok || target == "" || procutil.IsUNCOrDevicePath(target) {
 				return removalFailure("junction_blocked", name, storage.ErrUnsafe)
@@ -231,8 +235,10 @@ func unlinkJunctions(ctx context.Context, path string) error {
 	if err != nil || len(links) == 0 {
 		return err
 	}
-	if err := checkIgnored(ctx, path, links); err != nil {
-		return err
+	if git {
+		if err := checkIgnored(ctx, path, links); err != nil {
+			return err
+		}
 	}
 	for _, name := range links {
 		if err := removeLink(ctx, root, name); err != nil {

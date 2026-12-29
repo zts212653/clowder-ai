@@ -1,11 +1,8 @@
-import { Cat, Inbox, Plus } from "lucide-react";
+import { BellOff, Cat, Inbox, Plus } from "lucide-react";
 import { type MutableRefObject, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   isAgentReady,
-  isFriendTopic,
-  isSocialFriendMailTopic,
   type Agent,
-  type CatGroupView,
   type CompanionSnapshot,
   type FriendView,
   type GroupResult,
@@ -26,7 +23,6 @@ import { getTopicDisplayTitle } from "../lib/topicTitle";
 import { getStyleCopy, useUIStyle } from "../lib/uiStyle";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { SidebarSearchStrip } from "./sidebar/SidebarFilterChips";
-import { SidebarCatGroupsSection } from "./sidebar/SidebarCatGroups";
 import { restoreTopicProjectFocus, TopicProjectDialog } from "./sidebar/TopicProjectDialog";
 import type { SidebarRowContext } from "./sidebar/SidebarTopicRows";
 import { useSidebarDrag } from "./sidebar/useSidebarDrag";
@@ -66,11 +62,7 @@ interface SidebarProps {
   companion?: CompanionSnapshot | null;
   companionTopic?: Topic | null;
   onOpenCompanion?: () => void;
-  catGroups?: CatGroupView[];
-  catGroupsMyDeviceId?: string;
-  catGroupsHubAvailable?: boolean;
   friends?: FriendView[];
-  onOpenCreateGroup?: () => void;
   topicPendingCounts?: Map<string, number>;
   activeScheduleTopicIds?: Set<string>;
   notificationsMuted?: boolean;
@@ -79,6 +71,7 @@ interface SidebarProps {
   onToggleInbox: () => void;
   onNewTopic: () => void;
   onTogglePin: (t: Topic) => void | Promise<void>;
+  onToggleMuteTopic?: (t: Topic) => void | Promise<void>;
   locateTopicRef?: MutableRefObject<((topic: Topic) => void) | null>;
   onRenameTopic?: (t: Topic, nextTitle: string) => void | Promise<void>;
   onInsertTopicRef?: (t: Topic) => void;
@@ -148,6 +141,7 @@ function SidebarTopNav({
   );
   const companionUnreadCount = companionActive ? 0 : (companionTopic?.unreadCount ?? 0);
   const companionUnread = companionUnreadCount > 0;
+  const companionMuted = Boolean(companionTopic?.muted);
   const companionWorking = companionTopic?.status === "working";
   const companionMainUnavailable = Boolean(companionMainAgent && !isAgentReady(companionMainAgent));
   const companionStatusText = buildCompanionSidebarStatus({
@@ -170,7 +164,7 @@ function SidebarTopNav({
         (companionMainAgent ? (
           <button
             type="button"
-            className={`sb-partner-card${companionActive ? " is-selected" : ""}${companionUnread ? " is-unread" : ""}`}
+            className={`sb-partner-card${companionActive ? " is-selected" : ""}${companionUnread && !companionMuted ? " is-unread" : ""}`}
             onClick={onOpenCompanion}
             title={companionTooltip}
           >
@@ -202,18 +196,16 @@ function SidebarTopNav({
                 {companionStatusText}
               </span>
             </span>
-            {(companionWorking || companionUnread) && (
+            {(companionWorking || companionUnread || companionMuted) && (
               <span className="sb-partner-right">
                 {companionWorking && <WorkingIndicator size={11} />}
+                {companionMuted && <BellOff size={11} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
                 {companionUnread && (
                   <span
-                    className="sb-inbox-badge"
-                    aria-label={L(
-                      `${companionUnreadCount} 条未读消息`,
-                      `${companionUnreadCount} unread`,
-                    )}
+                    className={companionMuted ? "muted-unread-dot" : "sb-inbox-badge"}
+                    aria-label={L(`${companionUnreadCount} 条未读消息`, `${companionUnreadCount} unread`)}
                   >
-                    {companionUnreadCount > 99 ? "99+" : companionUnreadCount}
+                    {companionMuted ? null : companionUnreadCount > 99 ? "99+" : companionUnreadCount}
                   </span>
                 )}
               </span>
@@ -336,6 +328,7 @@ type SidebarRowContextCallbacks = Pick<
   | "ctxMenuTopicId"
   | "activeScheduleTopicIds"
   | "topicPendingCounts"
+  | "friendsByDeviceId"
   | "onReorderTopics"
   | "onReorderTopicsRef"
   | "onSelectTopic"
@@ -386,6 +379,10 @@ function useSidebarController(props: SidebarProps) {
   );
   const archivedTopics = props.archivedTopics ?? [];
   const agents = props.agents ?? [];
+  const friendsByDeviceId = useMemo(
+    () => new Map((props.friends ?? []).map((f) => [f.deviceId, f])),
+    [props.friends],
+  );
   const chatViewActive = props.chatViewActive ?? true;
   const newTopicActive = props.newTopicActive ?? false;
   const manuallyUnreadTopicId = props.manuallyUnreadTopicId ?? null;
@@ -492,6 +489,7 @@ function useSidebarController(props: SidebarProps) {
     ctxMenuTopicId: ctxMenu?.topic.id ?? null,
     activeScheduleTopicIds: props.activeScheduleTopicIds,
     topicPendingCounts: props.topicPendingCounts,
+    friendsByDeviceId,
     rename,
     drag,
     onReorderTopics: props.onReorderTopics ? feedback.handleReorderSafe : undefined,
@@ -571,19 +569,6 @@ export function Sidebar(props: SidebarProps) {
   useEffect(() => {
     if (projectTarget && (!projectTopic || projectTopic.archived)) setProjectTarget(null);
   }, [projectTarget, projectTopic]);
-  const catGroups = props.catGroups ?? [];
-  const friendTopics = useMemo(
-    () => props.topics.filter((tp) => !tp.archived && isFriendTopic(tp)),
-    [props.topics],
-  );
-  const friendMailTopics = useMemo(
-    () => props.topics.filter((tp) => !tp.archived && isSocialFriendMailTopic(tp)),
-    [props.topics],
-  );
-  const friendsByDeviceId = useMemo(
-    () => new Map((props.friends ?? []).map((f) => [f.deviceId, f])),
-    [props.friends],
-  );
 
   const onSearchQueryChange = props.onSearchQueryChange;
   useEffect(() => {
@@ -632,28 +617,6 @@ export function Sidebar(props: SidebarProps) {
         L={L}
       />
       <SidebarTopicListArea
-        catGroupsSection={
-          props.onOpenCreateGroup ? (
-            <SidebarCatGroupsSection
-              groups={catGroups}
-              myDeviceId={props.catGroupsMyDeviceId}
-              hubAvailable={props.catGroupsHubAvailable ?? true}
-              friendTopics={friendTopics}
-              friendMailTopics={friendMailTopics}
-              friendsByDeviceId={friendsByDeviceId}
-              topicsById={topicsById}
-              topicPendingCounts={props.topicPendingCounts}
-              activeTopicId={props.activeTopicId}
-              isTopicSelectionAllowed={ctrl.isTopicSelectionAllowed}
-              collapsed={ctrl.state.sectionCollapsed.groups}
-              onToggleCollapsed={() => ctrl.state.toggleSectionCollapsed("groups")}
-              onSelectTopic={props.onSelectTopic}
-              onOpenTopicContextMenu={ctrl.rowCtx.onOpenContextMenu}
-              onOpenCreateGroup={props.onOpenCreateGroup}
-              revealTopicId={ctrl.state.locateTargetId}
-            />
-          ) : null
-        }
         state={ctrl.state}
         topicsCount={props.topics.length}
         archivedTopicsCount={props.archivedTopicsCount ?? archivedTopics.length}
@@ -716,6 +679,7 @@ export function Sidebar(props: SidebarProps) {
         onInsertTopicRef={props.onInsertTopicRef}
         onCloseContextMenu={ctrl.closeTopicContextMenu}
         onTogglePin={ctrl.feedback.handleTogglePinSafe}
+        onToggleMute={props.onToggleMuteTopic}
         onStartRename={ctrl.rename.startRenameTopic}
         onSpawnSubtopic={props.onSpawnSubtopic}
         onDetachTopic={props.onDetachTopic}

@@ -357,7 +357,7 @@ jobs:
               $env:CLOWDER_TEST_PREBUILT_BIN = $prebuilt
               $restPkgs = @(go list ./cmd/clowder ./cmd/clowder-desktop ./internal/... | Where-Object { $_ -notmatch '/internal/(server|accounts|library|cliupdate|localserver|engine|runtime|plugins|friends)$' })
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 @restPkgs
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -p 2 -parallel 4 @restPkgs
               $testExit = $LASTEXITCODE
               Remove-Item $prebuilt -Force -ErrorAction SilentlyContinue
               if ($testExit -ne 0) { exit $testExit }
@@ -550,7 +550,9 @@ jobs:
             const [added, deleted, ...path] = record.split('\t')
             const rel = path.join('\t')
             if (/(^|\/)[^/]*_darwin[^/]*$/.test(rel) ||
-                /^internal\/(library|procutil)\//.test(rel) ||
+                /^internal\/(library|procutil|storage)\//.test(rel) ||
+                /^internal\/engine\/(visuals|attachments|project_path_guard).*\.go$/.test(rel) ||
+                /^internal\/server\/(storage|worktree|untracked_shell|visuals).*\.go$/.test(rel) ||
                 /^build\/desktop\/darwin\//.test(rel) ||
                 /^cmd\/clowder-desktop\/.*\.(m|h)$/.test(rel) ||
                 (/^cmd\/clowder-desktop\/[^/]*\.go$/.test(rel) && !rel.includes('_windows'))) {
@@ -728,5 +730,5 @@ jobs:
         run: |
           go vet ./cmd/clowder ./cmd/clowder-desktop ./internal/...
           go build ./cmd/clowder ./cmd/clowder-desktop
-          go test -race ./internal/library ./internal/procutil
-          go test -parallel 4 ./cmd/clowder-desktop ./internal/accounts ./internal/browser ./internal/handoff ./internal/i18n ./internal/netproxy ./internal/updater
+          go test -race ./internal/library ./internal/procutil ./internal/storage
+          go test -parallel 4 ./cmd/clowder-desktop ./internal/accounts ./internal/browser ./internal/engine ./internal/handoff ./internal/i18n ./internal/netproxy ./internal/server ./internal/updater

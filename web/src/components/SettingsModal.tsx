@@ -101,6 +101,7 @@ interface SettingsModalProps {
   onOpenWorks: () => void;
   onFeedbackOpenTopic: (topicId: string) => void;
   onFeedbackCreateAnalysisTopic: (input: {
+    projectIds?: string[];
     agentId: string;
     title: string;
     prompt: string;
@@ -477,7 +478,9 @@ function SettingsTabContent(c: SettingsTabContentProps) {
   if (tab === "storage") {
     return (
       <StorageSettingsTab
-        hasProjects={projects.length > 0}
+        projects={projects}
+        onAnalyze={props.onFeedbackCreateAnalysisTopic}
+        onMembers={() => handleSelectTab("members")}
         agents={props.agents}
         onRegisterProject={props.onRegisterProject}
         onClose={handleCloseModal}

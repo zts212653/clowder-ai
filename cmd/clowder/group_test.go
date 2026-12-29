@@ -165,3 +165,149 @@ func TestWorkShareCLIAndFriendSendWorkFlag(t *testing.T) {
 		t.Fatalf("expected approval notice on 202, got %q", out.String())
 	}
 }
+
+func TestGroupFilesAndPullCLI(t *testing.T) {
+	materializeCalls := 0
+	var pulledPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/groups/后端联调群/files":
+			_, _ = w.Write([]byte(`{"groupId":"rg_backend","groupName":"后端联调群","topicId":"tp_backend","isDirect":false,"files":[
+				{"seq":1,"messageId":"m1","sender":"老王","timestamp":"2026-12-29T10:00:00Z","fileId":"rf_lazy01","name":"design.pdf","mimeType":"application/pdf","size":10240,"downloaded":false},
+				{"seq":2,"messageId":"m2","sender":"你","timestamp":"2026-12-29T10:05:00Z","fileId":"","name":"shot.png","mimeType":"image/png","size":2048,"downloaded":true,"path":"/tmp/shot.png"}
+			]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/groups/泽丰/files":
+			_, _ = w.Write([]byte(`{"groupId":"rg_direct1","groupName":"泽丰","topicId":"tp_direct1","isDirect":true,"files":[
+				{"seq":1,"messageId":"dm1","sender":"泽丰","timestamp":"2026-12-29T11:00:00Z","fileId":"rf_dir01","name":"contract.md","mimeType":"text/markdown","size":512,"downloaded":false}
+			]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/groups/重名群/files":
+			http.Error(w, `{"error":"群 \"重名群\" 匹配到多个会话：rg_dup1 (重名群), rg_dup2 (重名群)（请指定群 ID）"}`, http.StatusNotFound)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/materialize"):
+			materializeCalls++
+			pulledPaths = append(pulledPaths, r.URL.Path)
+			_, _ = w.Write([]byte(`{"id":"rf_lazy01","name":"design.pdf","mimeType":"application/pdf","size":10240,"path":"/sandbox/.attachments/tp_backend/gf_rf_lazy01_design.pdf"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("CLOWDER_API_URL", srv.URL)
+	t.Setenv("CLOWDER_DATA_PATH", "")
+
+	// 1. group files lists lazy + downloaded files without triggering materialize.
+	var out bytes.Buffer
+	if err := runGroupCLI([]string{"files", "后端联调群"}, "", &out); err != nil {
+		t.Fatalf("group files failed: %v", err)
+	}
+	txt := out.String()
+	for _, want := range []string{"design.pdf", "fileId=rf_lazy01", "clowder group pull rg_backend rf_lazy01", "shot.png", "/tmp/shot.png"} {
+		if !strings.Contains(txt, want) {
+			t.Fatalf("group files missing %q:\n%s", want, txt)
+		}
+	}
+	if materializeCalls != 0 {
+		t.Fatalf("group files auto-materialized (calls=%d)", materializeCalls)
+	}
+
+	// 2. group files supports 1v1 room matched by friend remark name + --json.
+	out.Reset()
+	if err := runGroupCLI([]string{"files", "泽丰", "--json"}, "", &out); err != nil {
+		t.Fatalf("group files by friend remark failed: %v", err)
+	}
+	var listed struct {
+		GroupID  string           `json:"groupId"`
+		IsDirect bool             `json:"isDirect"`
+		Files    []groupFileEntry `json:"files"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &listed); err != nil || listed.GroupID != "rg_direct1" || !listed.IsDirect || len(listed.Files) != 1 || listed.Files[0].FileID != "rf_dir01" {
+		t.Fatalf("unexpected direct group files json: err=%v raw=%s", err, out.String())
+	}
+
+	// 3. group pull sends group name / 1v1 friend name directly to server materialize endpoint.
+	out.Reset()
+	if err := runGroupCLI([]string{"pull", "后端联调群", "rf_lazy01"}, "", &out); err != nil {
+		t.Fatalf("group pull failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "/sandbox/.attachments/tp_backend/gf_rf_lazy01_design.pdf") {
+		t.Fatalf("unexpected group pull output: %s", out.String())
+	}
+	out.Reset()
+	if err := runGroupCLI([]string{"pull", "--json", "泽丰", "rf_dir01"}, "", &out); err != nil {
+		t.Fatalf("group pull 1v1 failed: %v", err)
+	}
+	if materializeCalls != 2 || pulledPaths[0] != "/api/v1/groups/后端联调群/files/rf_lazy01/materialize" || pulledPaths[1] != "/api/v1/groups/泽丰/files/rf_dir01/materialize" {
+		t.Fatalf("unexpected materialize calls (%d): %v", materializeCalls, pulledPaths)
+	}
+
+	// 4. Ambiguous group name surfaces server error with candidate IDs; invalid fileId is rejected upfront.
+	if err := runGroupCLI([]string{"files", "重名群"}, "", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "rg_dup1") || !strings.Contains(err.Error(), "rg_dup2") {
+		t.Fatalf("expected ambiguity error with both IDs, got: %v", err)
+	}
+	if err := runGroupCLI([]string{"pull", "后端联调群", "../escape"}, "", &bytes.Buffer{}); err == nil {
+		t.Fatal("expected invalid fileId error")
+	}
+}
+
+func TestGroupOwnerKickAndTransferCLI(t *testing.T) {
+	var calls []string
+	var sawAgentHeader string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/groups" && r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{
+				"myDeviceId":"dev_owner_1111",
+				"groups":[{
+					"id":"rg_team1","name":"猫咖大群","ownerDeviceId":"dev_owner_1111",
+					"members":[
+						{"deviceId":"dev_owner_1111","displayName":"主人","online":true,"cats":[{"name":"斑斑"}]},
+						{"deviceId":"dev_zombie_aaa1","displayName":"僵尸号","online":false,"cats":[]},
+						{"deviceId":"dev_zombie_bbb2","displayName":"僵尸号","online":false,"cats":[]}
+					]
+				}]
+			}`))
+			return
+		}
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		sawAgentHeader = r.Header.Get("X-Clowder-Agent-Id")
+		_, _ = w.Write([]byte(`{"groups":[]}`))
+	}))
+	defer srv.Close()
+
+	t.Setenv("CLOWDER_API_URL", srv.URL)
+	t.Setenv("CLOWDER_AGENT_ID", "")
+	t.Setenv("CLOWDER_TOPIC_ID", "")
+
+	// list shows [群主] and short device IDs.
+	var out bytes.Buffer
+	if err := runGroupCLI([]string{"list"}, "", &out); err != nil {
+		t.Fatalf("group list failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "[群主]") || !strings.Contains(out.String(), "dev_zomb") {
+		t.Fatalf("expected owner tag and short ID in list output:\n%s", out.String())
+	}
+
+	// Ambiguous member display name refuses to guess and prints candidate IDs.
+	if err := runGroupCLI([]string{"kick", "猫咖大群", "僵尸号"}, "", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "dev_zombie_aaa1") || !strings.Contains(err.Error(), "dev_zombie_bbb2") {
+		t.Fatalf("expected ambiguous member error, got: %v", err)
+	}
+
+	// Unique device ID prefix resolves accurately for kick and owner transfer.
+	out.Reset()
+	if err := runGroupCLI([]string{"kick", "猫咖大群", "dev_zombie_aaa1"}, "", &out); err != nil {
+		t.Fatalf("group kick failed: %v", err)
+	}
+	out.Reset()
+	if err := runGroupCLI([]string{"owner", "rg_team1", "dev_zombie_bbb2"}, "", &out); err != nil {
+		t.Fatalf("group owner failed: %v", err)
+	}
+	if len(calls) != 2 || calls[0] != "DELETE /api/v1/groups/rg_team1/members/dev_zombie_aaa1" || calls[1] != "POST /api/v1/groups/rg_team1/owner" {
+		t.Fatalf("unexpected CLI calls: %+v", calls)
+	}
+
+	// Agent env propagates X-Clowder-Agent-Id so server blocks agent kick/transfer.
+	t.Setenv("CLOWDER_AGENT_ID", "banban")
+	_ = runGroupCLI([]string{"kick", "rg_team1", "dev_zombie_aaa1"}, "", &bytes.Buffer{})
+	if sawAgentHeader != "banban" {
+		t.Fatalf("expected X-Clowder-Agent-Id=banban forwarded, got %q", sawAgentHeader)
+	}
+}

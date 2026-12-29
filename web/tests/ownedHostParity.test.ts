@@ -44,7 +44,7 @@ test("owned-host parity P1 regressions: host-bound member flush, drop/draft/stic
     await withViteSSR(async (vite) => {
       const { relayClient } = (await vite.ssrLoadModule("/src/lib/relayClient.ts")) as typeof import("../src/lib/relayClient.ts");
       const { useMembersDraft } = (await vite.ssrLoadModule("/src/components/settings/useMembersDraft.ts")) as typeof import("../src/components/settings/useMembersDraft.ts");
-      const { uploadRemoteDroppedItems } = (await vite.ssrLoadModule("/src/lib/composerDrag.ts")) as typeof import("../src/lib/composerDrag.ts");
+      const { uploadDroppedItems } = (await vite.ssrLoadModule("/src/lib/composerDrag.ts")) as typeof import("../src/lib/composerDrag.ts");
       const { useComposerAttachments } = (await vite.ssrLoadModule("/src/components/composer/useComposerAttachments.ts")) as typeof import("../src/components/composer/useComposerAttachments.ts");
       const { newTopicDraftKey, updateTopicDraft, getTopicDraft, resetDraftStoreForTest } = (await vite.ssrLoadModule("/src/lib/draftStore.ts")) as typeof import("../src/lib/draftStore.ts");
       const { stickersApi } = (await vite.ssrLoadModule("/src/lib/api/stickers.ts")) as typeof import("../src/lib/api/stickers.ts");
@@ -145,7 +145,7 @@ test("owned-host parity P1 regressions: host-bound member flush, drop/draft/stic
         mgr.activeHostId = "host-A";
         let addedOnB = 0;
         const fakeComposer = { addFiles: () => { addedOnB += 1; }, insertLocalPaths: () => {}, insertInlineTokens: () => {}, replaceText: () => {}, focus: () => {} };
-        uploadRemoteDroppedItems([{ path: "/tmp/a.png", name: "a.png", isDir: false, readToken: "tok-a" }], fakeComposer, () => {}, (zh) => zh);
+        uploadDroppedItems([{ path: "/tmp/a.png", name: "a.png", isDir: false, readToken: "tok-a" }], fakeComposer, () => {}, (zh) => zh);
         mgr.activeHostId = "host-B";
         resolveDeferredBridge?.(new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "Content-Type": "image/png" } }));
         await drain();

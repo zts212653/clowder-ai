@@ -12,6 +12,7 @@ const (
 	ScopeUntracked = "untracked"
 	ScopeClowder   = "clowder"
 	ScopeCLI       = "cli"
+	ScopeBuild     = "build"
 )
 
 const (
@@ -30,7 +31,7 @@ const CleanKindUntrackedShell = "untracked_shell"
 
 func ValidScope(scope string) bool {
 	switch scope {
-	case "", ScopeAll, ScopeWorktrees, ScopeUntracked, ScopeClowder, ScopeCLI:
+	case "", ScopeAll, ScopeWorktrees, ScopeUntracked, ScopeClowder, ScopeCLI, ScopeBuild:
 		return true
 	default:
 		return false
@@ -120,7 +121,8 @@ type Entry struct {
 	MainBranch   string          `json:"-"`
 	Head         string          `json:"-"`
 	Detached     bool            `json:"detached,omitempty"`
-	SingleOnly   bool            `json:"singleOnly,omitempty"`
+	ModTime      int64           `json:"modTime,omitempty"`
+	Unreferenced string          `json:"unreferenced,omitempty"`
 	Status       *WorktreeStatus `json:"worktreeStatus,omitempty"`
 	PR           *PRFact         `json:"pr,omitempty"`
 	PathExists   *bool           `json:"pathExists,omitempty"`
@@ -145,6 +147,7 @@ type Entry struct {
 	AgentIDs  []string `json:"agentIds"`
 	Counts
 	original os.FileInfo
+	links    int
 }
 
 type Target struct {
@@ -191,11 +194,14 @@ type BranchResult struct {
 	BranchReason string `json:"branchReason,omitempty"`
 }
 type Sources struct {
+	SnapshotScannedAt    *time.Time
 	Verify               func(context.Context, []PRKey) Verification
 	PriorityPath         string
 	Scope                string
 	Full                 bool
 	DataPath             string
+	ScratchRoots         func(context.Context) []string
+	BuildRoots           func(context.Context) []Entry
 	Worktrees            func(context.Context) ([]Entry, error)
 	RemoveWorktree       func(context.Context, Entry, *BranchResult) error
 	RemoveUntrackedShell func(context.Context, Entry) error
@@ -211,9 +217,13 @@ const (
 func worktreeKind(kind string) bool {
 	return kind == "merged_worktree" || kind == KeepBranchWorktree || kind == ForceWorktree
 }
-func (e Entry) cleanBytes() int64 {
-	if e.SingleOnly {
-		return 0
-	}
-	return e.Bytes
+
+const Directory = "untracked_directory"
+
+func (e Entry) NeedsReview() bool {
+	return !e.Cached && e.CleanKind != "" && (e.Detached || e.Status != nil && len(e.Status.Ignored) > 0 || e.PR != nil && e.PR.State == "OPEN" || e.CleanKind == Directory || e.CleanKind == ForceWorktree || e.CleanKind == KeepBranchWorktree || e.CleanKind == "shared_go_cache")
+}
+
+func (v Snapshot) MatchesScan(at time.Time) bool {
+	return !at.IsZero() && !v.Cached && v.Status == "done" && v.ScannedAt != nil && at.Equal(*v.ScannedAt)
 }

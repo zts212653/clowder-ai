@@ -84,3 +84,5 @@ node scripts/verify-public-release.mjs
 ```bash
 make deploy-relay RELAY_HOST=relay-host
 ```
+
+中继前面的 Nginx / Caddy 须把真实来源 IP 写进 `X-Forwarded-For`（追加或覆盖均可）；否则单来源连接上限（`--max-conns-per-ip`）会失准：代理在本机时不生效，只剩全中继总上限；代理在另一台机器或容器时，所有人会共用同一份名额。每条长连接占 Nginx 两个 `worker_connections`（1024 时单进程实测约 500 条就满），所有 worker 合计宜不低于 16384，并同步放宽 `worker_rlimit_nofile`，否则 Nginx 会先于中继满员。

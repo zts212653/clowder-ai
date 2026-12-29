@@ -271,8 +271,11 @@ func (m *Manager) Discover(ctx context.Context, opts DiscoverOptions) DiscoverRe
 			shouldCancel := flight.waiters == 0
 			cancelFn := flight.cancel
 			st.mu.Unlock()
-			if shouldCancel && cancelFn != nil {
-				cancelFn()
+			if shouldCancel {
+				if cancelFn != nil {
+					cancelFn()
+				}
+				<-flight.done
 			}
 			if !opts.Refresh {
 				if resp, ok := m.tryCachedDiscover(st, time.Now().UTC(), fp); ok {
@@ -289,29 +292,31 @@ func (m *Manager) Discover(ctx context.Context, opts DiscoverOptions) DiscoverRe
 	return DiscoverResponse{Topic: DiscoverTopic, Source: "github", Plugins: []DiscoveredPlugin{}}
 }
 
-// WarmDiscoverCache preloads the plugin discovery cache in the background shortly after startup
-// when no fresh cache is available, so opening the Discover tab feels instant.
+// WarmDiscoverCache preloads the plugin discovery cache shortly after startup when no fresh
+// cache is available. Callers own the goroutine and must pass a lifecycle context so shutdown
+// cancels the delay and fetch before the cache directory can be recreated.
 func (m *Manager) WarmDiscoverCache(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	go func() {
-		timer := time.NewTimer(1500 * time.Millisecond)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-		}
-		st := m.ensureDiscoverState()
-		fp := pluginSourcesFingerprint(m.ActivePluginSources())
-		if resp, ok := m.tryCachedDiscover(st, time.Now().UTC(), fp); ok && !resp.Stale {
-			return
-		}
-		wctx, cancel := context.WithTimeout(ctx, 35*time.Second)
-		defer cancel()
-		m.Discover(wctx, DiscoverOptions{Refresh: true})
-	}()
+	timer := time.NewTimer(1500 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	st := m.ensureDiscoverState()
+	fp := pluginSourcesFingerprint(m.ActivePluginSources())
+	if resp, ok := m.tryCachedDiscover(st, time.Now().UTC(), fp); ok && !resp.Stale {
+		return
+	}
+	wctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	m.Discover(wctx, DiscoverOptions{Refresh: true})
 }
 
 // InvalidateDiscoverCache clears in-memory and on-disk plugin discovery caches.

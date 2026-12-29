@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 )
 
 var (
@@ -344,7 +345,7 @@ func (m *Manager) syncJSONMCPFile(path string, format mcpFormat, desired map[str
 
 	root := map[string]any{}
 	if existed && len(strings.TrimSpace(string(raw))) > 0 {
-		cleaned := stripJSONComments(raw)
+		cleaned := runtime.StripJSONC(raw)
 		if err := json.Unmarshal(cleaned, &root); err != nil {
 			return mcpFileSyncResult{}, fmt.Errorf("parse %s: %w", path, err)
 		}
@@ -718,54 +719,6 @@ func firstString(m map[string]any, keys ...string) string {
 		}
 	}
 	return ""
-}
-
-// stripJSONComments strips // and /* */ comments while preserving string literals (for JSONC like Gemini settings.json).
-func stripJSONComments(src []byte) []byte {
-	var out []byte
-	inStr := false
-	escaped := false
-	for i := 0; i < len(src); i++ {
-		c := src[i]
-		if inStr {
-			out = append(out, c)
-			if escaped {
-				escaped = false
-			} else if c == '\\' {
-				escaped = true
-			} else if c == '"' {
-				inStr = false
-			}
-			continue
-		}
-		if c == '"' {
-			inStr = true
-			out = append(out, c)
-			continue
-		}
-		if c == '/' && i+1 < len(src) {
-			if src[i+1] == '/' {
-				i += 2
-				for i < len(src) && src[i] != '\n' {
-					i++
-				}
-				if i < len(src) {
-					out = append(out, '\n')
-				}
-				continue
-			}
-			if src[i+1] == '*' {
-				i += 2
-				for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
-					i++
-				}
-				i++
-				continue
-			}
-		}
-		out = append(out, c)
-	}
-	return out
 }
 
 // acquireMkdirLock implements proper-lockfile-compatible mkdir locking (e.g. for ~/.claude.json).

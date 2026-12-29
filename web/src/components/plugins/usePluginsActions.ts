@@ -17,6 +17,9 @@ import {
   availablePluginIds,
   checkNotice,
   discoverInstallNotice,
+  indexDiscoveredPluginsByID,
+  isCheckablePlugin,
+  mergePluginUpdatesWithDiscover,
   shouldApplyPluginRevision,
   updateNotice,
   type DiscoverInstallBatch,
@@ -153,11 +156,51 @@ function applyUpdateResults(
         currentVersion: r.currentVersion,
         error: r.error,
       };
+    } else if (r.status === "unchanged") {
+      next[r.id] = {
+        id: r.id,
+        currentVersion: r.currentVersion,
+        latestVersion: r.latestVersion || r.currentVersion,
+        sourceType: plugins.find((p) => p.id === r.id)?.sourceType ?? "",
+        checkable: true,
+        updateAvailable: false,
+        changeType: "none",
+      };
     } else {
       delete next[r.id];
     }
   }
   return next;
+}
+
+async function installDiscoveredUpdate(
+  plugin: PluginInfo,
+  item: DiscoveredPlugin,
+  onAuthRecovered: () => void,
+  fallbackError: string,
+): Promise<{ plugins?: PluginInfo[]; revision?: number; result: PluginUpdateResult }> {
+  const base = { id: plugin.id, name: plugin.name, changeType: "version", currentVersion: plugin.version } as const;
+  try {
+    const res = await pluginSourceAuth.runWithRetry(
+      () => api.installPlugin({ source: item.source, subpath: item.subpath || undefined, only: [item.id] }),
+      { onAuthRecovered },
+    );
+    const updated = res.installed?.find((p) => p.id === plugin.id) ?? res.plugins?.find((p) => p.id === plugin.id);
+    return {
+      plugins: res.plugins,
+      revision: res.revision,
+      result: { ...base, status: "updated", latestVersion: updated?.version || item.version },
+    };
+  } catch (err) {
+    return {
+      result: {
+        ...base,
+        status: "failed",
+        latestVersion: item.version,
+        error: err instanceof Error ? err.message : fallbackError,
+      },
+    };
+  }
 }
 
 function usePluginCatalogLoaders(
@@ -265,18 +308,24 @@ function usePluginCatalogLoaders(
 }
 
 interface UsePluginUpdateActionsArgs {
+  plugins: PluginInfo[];
+  discoverByID: ReadonlyMap<string, DiscoveredPlugin>;
   applyPlugins: (list: PluginInfo[], revision?: number) => void;
   setUpdates: Dispatch<SetStateAction<Record<string, PluginUpdateCheckItem>>>;
   updatableIds: string[];
+  discoverInstallBusy: boolean;
   onAuthRecovered: () => void;
   onNotice: (notice: PluginNotice | null) => void;
   onChanged?: () => void;
 }
 
 function usePluginUpdateActions({
+  plugins,
+  discoverByID,
   applyPlugins,
   setUpdates,
   updatableIds,
+  discoverInstallBusy,
   onAuthRecovered,
   onNotice,
   onChanged,
@@ -288,7 +337,7 @@ function usePluginUpdateActions({
 
   const handleRefreshInstalled = useCallback(
     async (id?: string) => {
-      if (updateBusy) return;
+      if (updateBusy || discoverInstallBusy) return;
       setChecking(true);
       onNotice(null);
       try {
@@ -311,21 +360,57 @@ function usePluginUpdateActions({
         setChecking(false);
       }
     },
-    [L, applyPlugins, onNotice, setUpdates, updateBusy],
+    [L, applyPlugins, discoverInstallBusy, onNotice, setUpdates, updateBusy],
   );
 
   const handleUpdate = useCallback(
     async (id?: string) => {
-      if (updateBusy) return;
+      if (updateBusy || discoverInstallBusy) return;
+      const targetIds = id ? [id] : updatableIds;
+      if (targetIds.length === 0) return;
       setUpdatingId(id ?? "__all__");
       onNotice(null);
       try {
-        const res = id
-          ? await pluginSourceAuth.runWithRetry(() => api.updatePlugin(id), { onAuthRecovered })
-          : await api.updateAllPlugins(updatableIds);
-        applyPlugins(res.plugins, res.revision);
-        const results = "result" in res ? [res.result] : res.results;
-        setUpdates((prev) => applyUpdateResults(prev, results, res.plugins));
+        const pluginsByID = new Map(plugins.map((p) => [p.id, p]));
+        const viaUpdate: string[] = [];
+        const viaInstall: Array<{ plugin: PluginInfo; item: DiscoveredPlugin }> = [];
+        for (const targetId of targetIds) {
+          const plugin = pluginsByID.get(targetId);
+          const discovered = discoverByID.get(targetId);
+          if (plugin && !isCheckablePlugin(plugin) && discovered) {
+            viaInstall.push({ plugin, item: discovered });
+          } else {
+            viaUpdate.push(targetId);
+          }
+        }
+
+        const results: PluginUpdateResult[] = [];
+        let latestPlugins = plugins;
+        if (viaUpdate.length > 0) {
+          const res =
+            id && viaUpdate.length === 1
+              ? await pluginSourceAuth.runWithRetry(() => api.updatePlugin(id), { onAuthRecovered })
+              : await pluginSourceAuth.runWithRetry(() => api.updateAllPlugins(viaUpdate), { onAuthRecovered });
+          applyPlugins(res.plugins, res.revision);
+          latestPlugins = res.plugins;
+          results.push(...("result" in res ? [res.result] : res.results));
+        }
+
+        for (const { plugin, item } of viaInstall) {
+          const step = await installDiscoveredUpdate(
+            plugin,
+            item,
+            onAuthRecovered,
+            L("更新失败", "Update failed"),
+          );
+          if (step.plugins) {
+            applyPlugins(step.plugins, step.revision);
+            latestPlugins = step.plugins;
+          }
+          results.push(step.result);
+        }
+
+        setUpdates((prev) => applyUpdateResults(prev, results, latestPlugins));
         onNotice(updateNotice(results, L));
         if (results.some((r) => r.status === "updated")) onChanged?.();
       } catch (err) {
@@ -334,7 +419,7 @@ function usePluginUpdateActions({
         setUpdatingId(null);
       }
     },
-    [L, applyPlugins, onAuthRecovered, onChanged, onNotice, setUpdates, updatableIds, updateBusy],
+    [L, applyPlugins, discoverByID, discoverInstallBusy, onAuthRecovered, onChanged, onNotice, plugins, setUpdates, updatableIds, updateBusy],
   );
 
   return { checking, updatingId, updateBusy, handleRefreshInstalled, handleUpdate };
@@ -453,7 +538,7 @@ export function usePluginsActions({
 }: UsePluginsActionsArgs) {
   const { L } = useI18n();
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
-  const [updates, setUpdates] = useState<Record<string, PluginUpdateCheckItem>>({});
+  const [checkedUpdates, setCheckedUpdates] = useState<Record<string, PluginUpdateCheckItem>>({});
   const [authenticatingSourceId, setAuthenticatingSourceId] = useState<string | null>(null);
   const pluginsRevRef = useRef(0);
   const installedIDsRef = useRef<ReadonlySet<string>>(new Set());
@@ -475,7 +560,7 @@ export function usePluginsActions({
   }, []);
 
   const clearInstalledUpdates = useCallback((installed: PluginInfo[]) => {
-    setUpdates((prev) => {
+    setCheckedUpdates((prev) => {
       const next = { ...prev };
       for (const p of installed) delete next[p.id];
       return next;
@@ -493,15 +578,31 @@ export function usePluginsActions({
     }
     return map;
   }, [catalog.discoverData?.sources]);
+  const discoverByID = useMemo(
+    () => indexDiscoveredPluginsByID(catalog.discoverData?.plugins),
+    [catalog.discoverData?.plugins],
+  );
+  const updates = useMemo(
+    () => mergePluginUpdatesWithDiscover(plugins, discoverByID, checkedUpdates),
+    [plugins, discoverByID, checkedUpdates],
+  );
   const { installingDiscover, discoverInstallErrors, handleInstallDiscovered } = useDiscoverInstall({
     mountedRef, installedIDsRef, authSourcesByID, applyPlugins, clearInstalledUpdates, onAuthRecovered, onNotice, onChanged,
   });
-  const updatableIds = useMemo(() => availablePluginIds(updates), [updates]);
+  const updatableIds = useMemo(() => availablePluginIds(updates, plugins), [updates, plugins]);
   const upd = usePluginUpdateActions({
-    applyPlugins, setUpdates, updatableIds, onAuthRecovered, onNotice, onChanged,
+    plugins,
+    discoverByID,
+    applyPlugins,
+    setUpdates: setCheckedUpdates,
+    updatableIds,
+    discoverInstallBusy: installingDiscover.size > 0,
+    onAuthRecovered,
+    onNotice,
+    onChanged,
   });
   const lifecycle = usePluginInstallAndToggle({
-    applyPlugins, clearInstalledUpdates, setUpdates, onAuthRecovered, onNotice, onChanged, onAfterInstall, onAfterRemove,
+    applyPlugins, clearInstalledUpdates, setUpdates: setCheckedUpdates, onAuthRecovered, onNotice, onChanged, onAfterInstall, onAfterRemove,
   });
 
   const handleAuthenticateSource = useCallback(

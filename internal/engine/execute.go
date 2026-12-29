@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -268,9 +269,7 @@ func (tr *turnRunner) prepare() bool {
 
 	tr.promptRes, tr.seenAtStart = tr.preparePrompt(tr.requestedSessID)
 
-	if len(tp.Projects) == 0 {
-		tr.cwd, tr.cwdErr = ensureChatSandboxDir(dataPath)
-	} else {
+	if len(tp.Projects) > 0 {
 		validCwd, cwdErr := store.ValidateProjectPath(tp.Projects[0].Path)
 		if cwdErr != nil {
 			tr.cwdErr = fmt.Errorf("项目工作目录无效（%s）：%w", tp.Projects[0].Path, cwdErr)
@@ -283,6 +282,10 @@ func (tr *turnRunner) prepare() bool {
 				tr.additionalDirs = append(tr.additionalDirs, validAdd)
 			}
 		}
+	}
+	tr.slot.scratchDir, err = TopicScratchDir(dataPath, tr.cwd, task.topicID)
+	if len(tp.Projects) == 0 {
+		tr.cwd, tr.cwdErr = tr.slot.scratchDir, err
 	}
 	return true
 }
@@ -342,8 +345,16 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 	e := tr.e
 	ctx := tr.ctx
 	task := tr.task
-
 	allMsgs, _ := e.store.ListMessages(ctx, task.topicID, 0)
+	// Defer parallel verdicts before computing both the prompt and its read watermark.
+	if g := task.parallel; g != nil && tr.channel != store.ChannelDM {
+		triggerID := firstNonEmpty(g.triggerID, task.trigger.ID)
+		allMsgs = slices.DeleteFunc(allMsgs, func(m store.Message) bool {
+			return triggerID != "" && m.TriggerMessageID == triggerID && m.Status != store.StatusStreaming &&
+				m.Channel != store.ChannelDM && m.SenderType == store.SenderAgent &&
+				m.AgentID != "" && m.AgentID != tr.agent.ID && slices.Contains(g.targets, m.AgentID)
+		})
+	}
 	if store.IsFriendTopicExternalKey(tr.tp.ExternalKey) || store.IsFriendThreadTopicExternalKey(tr.tp.ExternalKey) {
 		if trigFriendID, trigThreadID := extractFriendTriggerContext(task.trigger); trigThreadID != "" {
 			filteredMsgs := make([]store.Message, 0, len(allMsgs))
@@ -438,7 +449,7 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 		if !latestTP.EndlessMode && cliSessID == "" {
 			res.Prompt = formatParentGoalPrefix(tr.lineage.Relations, tr.turnLocale) + res.Prompt
 		}
-		if goalPrefix := formatEndlessGoalPrefixForTurn(latestTP, tr.agent, isDMTurn, tr.turnLocale); goalPrefix != "" && (cliSessID == "" || strings.TrimSpace(latestTP.EndlessGoal) == "" || isDMTurn) {
+		if goalPrefix := formatEndlessGoalPrefixForTurn(latestTP, tr.agent, isDMTurn, tr.turnLocale); goalPrefix != "" && (cliSessID == "" || strings.TrimSpace(latestTP.EndlessGoal) == "" || isDMTurn || tr.env.endlessGoalChanged(tr.sessLastContextHash)) {
 			if strings.TrimSpace(res.Prompt) != "" {
 				res.Prompt = goalPrefix + "\n\n" + res.Prompt
 			} else {
@@ -500,19 +511,15 @@ func (tr *turnRunner) createMessageAndPrepareEnv() (store.Message, bool) {
 	tr.publishAgentStatus(workingData)
 	e.broker.Publish(task.topicID, SSEEvent{Type: "message_created", Data: msg})
 
-	apiURL, binPath, dataPath := tr.apiURL, tr.binPath, tr.dataPath
-	if apiURL != "" {
-		if binPath == "" {
-			binPath = "clowder"
+	tr.runEnv = buildCLISubprocessEnvWith(tr.apiURL, tr.binPath, tr.dataPath, task.topicID, tr.agent.ID, msg.ID, tr.turnLocale)
+	dataPath := tr.dataPath
+	if dir := tr.slot.scratchDir; dir != "" {
+		if tr.runEnv == nil {
+			tr.runEnv = map[string]string{}
 		}
-		tr.runEnv = map[string]string{
-			"CLOWDER_API_URL":    apiURL,
-			"CLOWDER_TOPIC_ID":   task.topicID,
-			"CLOWDER_MESSAGE_ID": msg.ID,
-			"CLOWDER_AGENT_ID":   tr.agent.ID,
-			"CLOWDER_BIN":        binPath,
-			"CLOWDER_DATA_PATH":  dataPath,
-			"CLOWDER_LOCALE":     string(tr.turnLocale),
+		tr.runEnv["CLOWDER_SCRATCH_DIR"] = dir
+		if !procutil.SamePath(dir, tr.cwd) {
+			tr.additionalDirs = append(tr.additionalDirs, dir)
 		}
 	}
 	if friendDeviceID, friendThreadID := extractFriendTriggerContext(task.trigger); friendDeviceID != "" && friendThreadID != "" {
@@ -758,7 +765,10 @@ func (tr *turnRunner) runAttempts() {
 		}
 
 		cls := ClassifyRuntimeError(nil, tr.errText)
-		if tr.tryQuotaFailover(cls) || tr.trySessionRebuild(runReqSessID, cls, "stream", tr.errText) || tr.tryTransientErrorRetry(runReqSessID, cls) {
+		if tr.tryQuotaFailover(cls) ||
+			tr.trySessionRebuild(runReqSessID, cls, "stream", tr.errText) ||
+			tr.tryTransientErrorRetry(runReqSessID, cls) ||
+			tr.tryBrokenSessionRebuild(runReqSessID, cls, tr.errText) {
 			tr.attempt++
 			continue
 		}
@@ -772,13 +782,7 @@ func (tr *turnRunner) runAttempts() {
 func (tr *turnRunner) bindActiveHandle(handle runtime.RunHandle) {
 	tr.e.mu.Lock()
 	tr.slot.handle = handle
-	if tr.slot.handleReady != nil {
-		select {
-		case <-tr.slot.handleReady:
-		default:
-			close(tr.slot.handleReady)
-		}
-	}
+	tr.slot.closeHandleReadyLocked()
 	tr.e.mu.Unlock()
 }
 

@@ -97,7 +97,7 @@ func runSearchCLI(args []string, defaultDB string, out io.Writer) error {
 	asJSON := fs.Bool("json", false, "Print raw JSON")
 	apiURL := fs.String("api", "", "Clowder server base URL")
 	dataPath := fs.String("data", defaultDB, "SQLite database path")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	query := strings.TrimSpace(strings.Join(fs.Args(), " "))

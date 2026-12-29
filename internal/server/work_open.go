@@ -47,6 +47,10 @@ func (s *Server) handleOpenWork(w http.ResponseWriter, r *http.Request) {
 		topicID = work.TopicID
 	}
 	s.decorateWork(&work)
+	decorateWorkSource(&work, true, map[string]string{})
 	ev := s.publishWorkOpenEvent(work, ver, topicID)
+	if !isOwnerControlRequest(r) {
+		ev.Work = cloneWorkWithoutSource(ev.Work)
+	}
 	writeJSON(w, http.StatusOK, ev)
 }

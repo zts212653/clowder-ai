@@ -10,6 +10,7 @@ import {
 import { newTopicDraftKey, deleteTopicDraft, insertDraftInlineTokens } from "../lib/draftStore";
 import { relayClient } from "../lib/relayClient";
 import { tr } from "../lib/i18n";
+import { purgeOptimisticMessagesForTopic } from "../lib/optimisticMessages";
 import { deleteTopicScrollSnapshot } from "../lib/scrollMemory";
 import {
   beginReorderAttempt,
@@ -138,6 +139,7 @@ export function purgeDeletedTopicLocalCaches(topicId: string) {
   deleteCached(`${VIEW_CACHE_KEYS.topicRoutingPreviewPrefix}${topicId}`);
   deleteTopicScrollSnapshot(topicId);
   deleteTopicDraft(topicId);
+  purgeOptimisticMessagesForTopic(topicId);
 }
 
 function useTopicLifecycleActions(params: TopicLifecycleActionsParams) {
@@ -278,8 +280,8 @@ function useTopicFeedbackAndQuoteActions({
   );
 
   const handleFeedbackCreateAnalysisTopic = useCallback(
-    async ({ agentId, title, prompt }: { agentId: string; title: string; prompt: string }) => {
-      const created = await api.createTopic({ title, pinned: false, leadAgentId: agentId, preferredAgentIds: [agentId] });
+    async ({ agentId, title, prompt, projectIds }: { agentId: string; title: string; prompt: string; projectIds?: string[] }) => {
+      const created = await api.createTopic({ title, projectIds, pinned: false, leadAgentId: agentId, preferredAgentIds: [agentId] });
       try {
         await api.postMessage(created.id, prompt);
       } catch (e) {

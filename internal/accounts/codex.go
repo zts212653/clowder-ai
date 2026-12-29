@@ -31,6 +31,7 @@ type codexAuthPayload struct {
 		RefreshToken string `json:"refresh_token,omitempty"`
 		AccountID    string `json:"account_id,omitempty"`
 	} `json:"tokens"`
+	LastRefresh  string `json:"last_refresh,omitempty"`
 	OpenAIAPIKey string `json:"OPENAI_API_KEY,omitempty"`
 }
 
@@ -149,39 +150,77 @@ func normalizeCodexPlan(s string) string {
 	}
 }
 
+func codexAuthTimestamps(raw []byte) (expMs, refreshMs int64, valid bool) {
+	var p codexAuthPayload
+	if json.Unmarshal(bytes.TrimSpace(raw), &p) != nil || (strings.TrimSpace(p.Tokens.AccessToken) == "" && strings.TrimSpace(p.OpenAIAPIKey) == "") {
+		return 0, 0, false
+	}
+	if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(p.LastRefresh)); err == nil {
+		refreshMs = t.UnixMilli()
+	}
+	if exp := int64(anyFloatVal(decodeJWTClaims(p.Tokens.AccessToken)["exp"])); exp > 0 {
+		if exp < 1e12 {
+			exp *= 1000
+		}
+		expMs = exp
+	}
+	return expMs, refreshMs, true
+}
+
+// selectPreferredCodexAuth compares fileRaw and kcRaw on the same timestamp scale
+// (JWT exp, falling back to last_refresh) and prefers Keychain on ties.
+func selectPreferredCodexAuth(fileRaw, kcRaw []byte) []byte {
+	fileRaw, kcRaw = bytes.TrimSpace(fileRaw), bytes.TrimSpace(kcRaw)
+	if len(fileRaw) == 0 {
+		return kcRaw
+	}
+	if len(kcRaw) == 0 {
+		return fileRaw
+	}
+	fExp, fRef, fOK := codexAuthTimestamps(fileRaw)
+	kExp, kRef, kOK := codexAuthTimestamps(kcRaw)
+	if fOK != kOK {
+		if fOK {
+			return fileRaw
+		}
+		return kcRaw
+	}
+	if !fOK {
+		return fileRaw
+	}
+	if fExp > 0 && kExp > 0 && fExp != kExp {
+		if fExp > kExp {
+			return fileRaw
+		}
+		return kcRaw
+	}
+	if fRef > 0 && kRef > 0 && fRef > kRef {
+		return fileRaw
+	}
+	return kcRaw
+}
+
 func (m *Manager) readCodexLiveRaw(ctx context.Context, home string) ([]byte, bool) {
 	if home == "" {
 		return nil, false
 	}
-	readKeychain := func() ([]byte, bool) {
-		if !m.allowKeychain || !codexConfigUsesKeychain(home) {
-			return nil, false
+	var fileRaw, kcRaw []byte
+	if raw, err := os.ReadFile(filepath.Join(home, "auth.json")); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+		fileRaw = bytes.TrimSpace(raw)
+	}
+	if m.allowKeychain && codexConfigUsesKeychain(home) {
+		if acct := codexKeychainAccount(home); acct != "" {
+			if stdout, _, err := m.runDarwinSecurity(ctx, 4*time.Second, "find-generic-password", "-s", "Codex Auth", "-a", acct, "-w"); err == nil && len(bytes.TrimSpace(stdout)) > 0 {
+				kcRaw = bytes.TrimSpace(stdout)
+			}
 		}
-		acct := codexKeychainAccount(home)
-		if acct == "" {
-			return nil, false
-		}
-		stdout, _, err := m.runDarwinSecurity(ctx, 4*time.Second, "find-generic-password", "-s", "Codex Auth", "-a", acct, "-w")
-		if err == nil && len(bytes.TrimSpace(stdout)) > 0 {
-			return bytes.TrimSpace(stdout), true
-		}
-		return nil, false
 	}
 	// When config.toml explicitly selects "keyring", prefer Keychain over any leftover auth.json.
-	if codexCredStoreMode(home) == "keyring" {
-		if raw, ok := readKeychain(); ok {
-			return raw, true
-		}
+	if codexCredStoreMode(home) == "keyring" && len(kcRaw) > 0 {
+		return kcRaw, true
 	}
-	if raw, err := os.ReadFile(filepath.Join(home, "auth.json")); err == nil && len(bytes.TrimSpace(raw)) > 0 {
-		return bytes.TrimSpace(raw), true
-	}
-	if codexCredStoreMode(home) != "keyring" {
-		if raw, ok := readKeychain(); ok {
-			return raw, true
-		}
-	}
-	return nil, false
+	chosen := selectPreferredCodexAuth(fileRaw, kcRaw)
+	return chosen, len(chosen) > 0
 }
 
 func (m *Manager) writeCodexLiveRaw(ctx context.Context, home string, raw []byte) error {

@@ -74,6 +74,12 @@ func (s *Server) SetDesktopEmbedded(desktop bool) {
 	}
 }
 
+func (s *Server) notifyTelemetryActivity() {
+	if s.diagnostics.telemetry != nil {
+		s.diagnostics.telemetry.NotifyActivity()
+	}
+}
+
 func (s *Server) handleGetTelemetry(w http.ResponseWriter, r *http.Request) {
 	if s.diagnostics.telemetry == nil {
 		writeJSON(w, http.StatusOK, relay.TelemetryStatus{})

@@ -227,7 +227,7 @@ func (geminiDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ b
 	if err != nil {
 		if status == http.StatusUnauthorized || status == http.StatusForbidden {
 			if strings.TrimSpace(strField(mCred, "refresh_token")) != "" {
-				return AccountQuota{Plan: acc.Plan, Error: "OAuth 访问令牌已过期，下次运行时将自动刷新", ReadAt: &now}, false
+				return AccountQuota{Plan: acc.Plan, Error: "OAuth 访问令牌已过期，下次运行时将自动刷新", ReadAt: &now, Renewable: true}, false
 			}
 			return AccountQuota{Error: "OAuth 凭据已过期，请运行 gemini 重新登录", ReadAt: &now}, true
 		}

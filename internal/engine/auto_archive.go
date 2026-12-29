@@ -14,7 +14,7 @@ type AutoArchiveSweepResult struct {
 	ArchivedIDs   []string `json:"archivedIds"`
 }
 
-func (e *Engine) protectedScheduleSets(ctx context.Context) (map[string]bool, map[string]bool, error) {
+func (e *Engine) protectedScheduleSets(ctx context.Context, reuseOnly bool) (map[string]bool, map[string]bool, error) {
 	schedules, err := e.store.ListSchedules(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -22,7 +22,7 @@ func (e *Engine) protectedScheduleSets(ctx context.Context) (map[string]bool, ma
 	protectedTopicIDs := make(map[string]bool)
 	protectedScheduleIDs := make(map[string]bool)
 	for _, sched := range schedules {
-		if !sched.Enabled || sched.TopicMode != store.ScheduleTopicReuse {
+		if !sched.Enabled || reuseOnly && sched.TopicMode != store.ScheduleTopicReuse {
 			continue
 		}
 		protectedScheduleIDs[sched.ID] = true
@@ -74,7 +74,7 @@ func (e *Engine) ListAutoArchiveCandidates(ctx context.Context, days int, now ti
 	if err != nil {
 		return nil, err
 	}
-	protectedTopicIDs, protectedScheduleIDs, err := e.protectedScheduleSets(ctx)
+	protectedTopicIDs, protectedScheduleIDs, err := e.protectedScheduleSets(ctx, true)
 	if err != nil {
 		return nil, err
 	}

@@ -25,6 +25,7 @@ import type { TimelineActions, TimelineEnv } from "./ChatTimelineContext";
 import {
   formatTime,
   MessageAttachmentsStrip,
+  MessageTime,
   MessageQuoteAndSpawnButtons,
   SpawnedTopicLinks,
 } from "./ChatTimelineRowParts";
@@ -181,10 +182,7 @@ export function GroupSpeakerRow({
   const senderLabel = isCat ? group.catName : group.ownerName;
   const showGroupAutoBadge = group.kind === "cat" && isAutoAuthorizedGroupReply(m);
   const groupAlreadyTightened = env.activeGroup?.wakePolicy === "confirm";
-  const metaText =
-    group.kind === "cat"
-      ? `${formatGroupCatByline(group, resolvedLocale)} · ${formatTime(m.createdAt)}`
-      : formatTime(m.createdAt);
+  const hasTime = Boolean(formatTime(m.createdAt));
   const canMentionPeerHuman = Boolean(
     group.kind === "human" &&
       env.canMentionGroupMember &&
@@ -282,7 +280,19 @@ export function GroupSpeakerRow({
                 }
               />
             )}
-            <span className="msg-meta">{metaText}</span>
+            {group.kind === "cat" ? (
+              <span className="msg-meta">
+                {formatGroupCatByline(group, resolvedLocale)}
+                {hasTime && (
+                  <>
+                    {" · "}
+                    <MessageTime iso={m.createdAt} />
+                  </>
+                )}
+              </span>
+            ) : (
+              <MessageTime iso={m.createdAt} className="msg-meta" />
+            )}
           </div>
         </div>
         {isCat ? (

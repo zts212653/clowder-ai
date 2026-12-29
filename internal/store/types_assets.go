@@ -96,6 +96,7 @@ type WorkVersion struct {
 	Note           string          `json:"note,omitempty"`
 	Excerpt        string          `json:"excerpt,omitempty"`
 	SourcePath     string          `json:"sourcePath,omitempty"`
+	SourceStatus   string          `json:"sourceStatus,omitempty"`
 	StorageRelPath string          `json:"-"`
 	MessageID      string          `json:"messageId,omitempty"`
 	AgentID        string          `json:"agentId,omitempty"`
@@ -184,6 +185,7 @@ type Approval struct {
 	ID              string               `json:"id"`
 	TopicID         string               `json:"topicId"`
 	TopicTitle      string               `json:"topicTitle,omitempty"`
+	TopicMuted      bool                 `json:"topicMuted,omitempty"`
 	SourceMessageID string               `json:"sourceMessageId,omitempty"`
 	CardMessageID   string               `json:"cardMessageId,omitempty"`
 	AgentID         string               `json:"agentId,omitempty"`

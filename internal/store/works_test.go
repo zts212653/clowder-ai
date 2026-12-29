@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"testing"
 )
 
@@ -15,13 +16,31 @@ func TestPublishAndVersionWorks(t *testing.T) {
 	}
 	defer st.Close()
 	ctx := context.Background()
+	dirA, dirB := t.TempDir(), t.TempDir()
+	projA, err := st.EnsureProject(ctx, "clowder-ai", dirA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projB, err := st.EnsureProject(ctx, "heinote", dirB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp1, err := st.CreateTopic(ctx, Topic{Title: "压测讨论"}, []string{projA.ID, projB.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp2, err := st.CreateTopic(ctx, Topic{Title: "架构梳理"}, []string{projB.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srcV1 := filepath.Join(dirA, "perf.html")
 
 	// Publish v1
 	w1, v1, err := st.PublishWork(ctx, PublishWorkParams{
 		Slug:        "perf-dashboard",
 		Title:       "吞吐监控面板",
 		Kind:        WorkKindHTML,
-		TopicID:     "topic-1",
+		TopicID:     tp1.ID,
 		TopicTitle:  "压测讨论",
 		ProjectName: "clowder-ai",
 		AgentID:     "codex",
@@ -29,6 +48,7 @@ func TestPublishAndVersionWorks(t *testing.T) {
 		FileName:    "perf.html",
 		MimeType:    "text/html; charset=utf-8",
 		Note:        "初版基准",
+		SourcePath:  srcV1,
 	}, func(workID string, version int) (string, int64, error) {
 		return fmt.Sprintf("%s/v%d/perf.html", workID, version), 1234, nil
 	})
@@ -44,7 +64,7 @@ func TestPublishAndVersionWorks(t *testing.T) {
 		Slug:        "perf-dashboard",
 		Title:       "吞吐监控面板（含延迟分位）",
 		Kind:        WorkKindHTML,
-		TopicID:     "topic-1",
+		TopicID:     tp1.ID,
 		TopicTitle:  "压测讨论",
 		ProjectName: "clowder-ai",
 		AgentID:     "claude",
@@ -93,7 +113,7 @@ func TestPublishAndVersionWorks(t *testing.T) {
 		Slug:        "arch-design",
 		Title:       "架构设计书",
 		Kind:        WorkKindDoc,
-		TopicID:     "topic-2",
+		TopicID:     tp2.ID,
 		TopicTitle:  "架构梳理",
 		ProjectName: "heinote",
 		FileName:    "design.md",
@@ -110,13 +130,23 @@ func TestPublishAndVersionWorks(t *testing.T) {
 	if err != nil || len(all) != 2 {
 		t.Fatalf("list all works: len=%d err=%v", len(all), err)
 	}
-	onlyTopic1, err := st.ListWorks(ctx, ListWorksFilter{TopicID: "topic-1"})
+	onlyTopic1, err := st.ListWorks(ctx, ListWorksFilter{TopicID: tp1.ID})
 	if err != nil || len(onlyTopic1) != 1 || onlyTopic1[0].ID != w1.ID {
 		t.Fatalf("filter by topic: %+v err=%v", onlyTopic1, err)
 	}
 	onlyDoc, err := st.ListWorks(ctx, ListWorksFilter{Kind: WorkKindDoc, Query: "设计"})
 	if err != nil || len(onlyDoc) != 1 || onlyDoc[0].Slug != "arch-design" {
 		t.Fatalf("filter by kind+query: %+v err=%v", onlyDoc, err)
+	}
+
+	// Project filter (M:N topic_projects) + batch IncludeVersions
+	listA, err := st.ListWorks(ctx, ListWorksFilter{ProjectID: projA.ID, IncludeVersions: true})
+	if err != nil || len(listA) != 1 || listA[0].ID != w1.ID || len(listA[0].Versions) != 2 || listA[0].Versions[1].SourcePath != srcV1 {
+		t.Fatalf("projectA list with versions mismatch: %+v err=%v", listA, err)
+	}
+	listB, err := st.ListWorks(ctx, ListWorksFilter{ProjectID: projB.ID})
+	if err != nil || len(listB) != 2 || len(listB[0].Versions) != 0 {
+		t.Fatalf("projectB list mismatch: %+v err=%v", listB, err)
 	}
 
 	// Rename & delete

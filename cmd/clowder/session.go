@@ -21,6 +21,8 @@ import (
 
 type unifiedSessionHit struct {
 	Source    string    `json:"source"`
+	Kind      string    `json:"kind,omitempty"`
+	KindLabel string    `json:"kindLabel,omitempty"`
 	Ref       string    `json:"ref"`
 	Title     string    `json:"title,omitempty"`
 	Cwd       string    `json:"cwd,omitempty"`
@@ -58,8 +60,9 @@ func runSessionCLIWithDirs(args []string, defaultDB string, dirs runtime.Session
 
 func printSessionUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage:")
-	fmt.Fprintln(w, "  clowder session search [QUERY...] [--source all|clowder|claude|codex|agy|gemini] [--project PATH] [--since 7d] [--limit 20] [--include-tools] [--json]")
+	fmt.Fprintln(w, "  clowder session search [QUERY...] [--kind all|topic|friend|friend_thread|group|device] [--source all|clowder|claude|codex|agy|gemini] [--project PATH] [--since 7d] [--limit 20] [--include-tools] [--json]")
 	fmt.Fprintln(w, "  clowder session read <ref> [--turns 10-15] [--max-chars 8000] [--signals] [--include-tools] [--json]")
+	fmt.Fprintln(w, "    ref: clowder:<topicId> | friend:<nameOrId> | group:<nameOrId> | device:<nameOrId> | claude|codex|agy|gemini:<sessionId>")
 }
 
 func runSessionSearchCLI(args []string, defaultDB string, dirs runtime.SessionScanDirs, out io.Writer) error {
@@ -67,6 +70,7 @@ func runSessionSearchCLI(args []string, defaultDB string, dirs runtime.SessionSc
 	fs.SetOutput(out)
 	dataPath := fs.String("data", defaultDB, "Clowder SQLite database path")
 	sourceFlag := fs.String("source", "all", "source filter: all|clowder|claude|codex|agy|gemini")
+	kindFlag := fs.String("kind", sessionKindAll, "session kind filter: all|topic|friend|friend_thread|group|device")
 	projectFlag := fs.String("project", "", "optional project directory filter (default searches all local sessions)")
 	sinceFlag := fs.String("since", "", "optional time window (e.g. 24h, 7d, 2026-12-01)")
 	limitFlag := fs.Int("limit", 20, "maximum hits to return")
@@ -74,7 +78,7 @@ func runSessionSearchCLI(args []string, defaultDB string, dirs runtime.SessionSc
 	asJSON := fs.Bool("json", false, "output JSON")
 
 	reordered := reorderFlagsFirst(args, map[string]bool{
-		"-data": true, "--data": true, "-source": true, "--source": true,
+		"-data": true, "--data": true, "-source": true, "--source": true, "-kind": true, "--kind": true,
 		"-project": true, "--project": true, "-since": true, "--since": true, "-limit": true, "--limit": true,
 	}, map[string]bool{
 		"-include-tools": true, "--include-tools": true, "-json": true, "--json": true, "-h": true, "--help": true,
@@ -85,6 +89,10 @@ func runSessionSearchCLI(args []string, defaultDB string, dirs runtime.SessionSc
 
 	query := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	source := runtime.NormalizeSessionSource(*sourceFlag)
+	kind, err := normalizeSessionKindFilter(*kindFlag)
+	if err != nil {
+		return err
+	}
 	limit := min(max(*limitFlag, 1), 100)
 	if *limitFlag <= 0 {
 		limit = 20
@@ -98,7 +106,7 @@ func runSessionSearchCLI(args []string, defaultDB string, dirs runtime.SessionSc
 		since = parsed
 	}
 
-	hits, err := collectSessionSearchHits(context.Background(), *dataPath, query, source, *projectFlag, since, limit, *includeTools, dirs)
+	hits, err := collectSessionSearchHits(context.Background(), *dataPath, query, source, kind, *projectFlag, since, limit, *includeTools, dirs)
 	if err != nil {
 		return err
 	}
@@ -107,7 +115,7 @@ func runSessionSearchCLI(args []string, defaultDB string, dirs runtime.SessionSc
 
 func collectSessionSearchHits(
 	ctx context.Context,
-	dataPath, query, source, projectPath string,
+	dataPath, query, source, kind, projectPath string,
 	since time.Time,
 	limit int,
 	includeTools bool,
@@ -123,12 +131,13 @@ func collectSessionSearchHits(
 			excludeSessionIDs = sids
 		}
 		if source == "all" || source == "clowder" {
-			if clowderHits, err := searchClowderForSessionCLI(ctx, ro, query, projectPath, viewerAgentID, since, limit); err == nil {
+			cat := loadSessionCatalog(ctx, ro, dataPath)
+			if clowderHits, err := searchClowderForSessionCLI(ctx, ro, cat, query, kind, projectPath, viewerAgentID, since, limit); err == nil {
 				hits = append(hits, clowderHits...)
 			}
 		}
 	}
-	if source != "clowder" {
+	if source != "clowder" && kind == sessionKindAll {
 		nativeHits, err := runtime.SearchNativeSessions(ctx, runtime.SessionSearchOptions{
 			Query: query, Source: source, ProjectPath: projectPath, Since: since,
 			Limit: limit, IncludeTools: includeTools, ExcludeSessionIDs: excludeSessionIDs, Dirs: dirs,
@@ -165,6 +174,10 @@ func writeSessionSearchHits(query string, hits []unifiedSessionHit, asJSON bool,
 		if !h.Timestamp.IsZero() {
 			ts = h.Timestamp.Local().Format("2006-01-02 15:04")
 		}
+		sourceTag := h.Source
+		if h.KindLabel != "" {
+			sourceTag = h.Source + " · " + h.KindLabel
+		}
 		meta := h.Title
 		if meta == "" {
 			meta = h.Cwd
@@ -174,9 +187,9 @@ func writeSessionSearchHits(query string, hits []unifiedSessionHit, asJSON bool,
 			archivedTag = " [已归档]"
 		}
 		if meta != "" {
-			fmt.Fprintf(out, "%d. [%s] %s | %s | turn #%d (%s) | %s%s\n", i+1, h.Source, h.Ref, ts, h.TurnIndex, h.Role, meta, archivedTag)
+			fmt.Fprintf(out, "%d. [%s] %s | %s | turn #%d (%s) | %s%s\n", i+1, sourceTag, h.Ref, ts, h.TurnIndex, h.Role, meta, archivedTag)
 		} else {
-			fmt.Fprintf(out, "%d. [%s] %s | %s | turn #%d (%s)%s\n", i+1, h.Source, h.Ref, ts, h.TurnIndex, h.Role, archivedTag)
+			fmt.Fprintf(out, "%d. [%s] %s | %s | turn #%d (%s)%s\n", i+1, sourceTag, h.Ref, ts, h.TurnIndex, h.Role, archivedTag)
 		}
 		if h.Snippet != "" {
 			fmt.Fprintf(out, "   %s\n", h.Snippet)
@@ -188,15 +201,22 @@ func writeSessionSearchHits(query string, hits []unifiedSessionHit, asJSON bool,
 func searchClowderForSessionCLI(
 	ctx context.Context,
 	ro *store.Store,
-	query, projectPath, viewerAgentID string,
+	cat *sessionCatalog,
+	query, kind, projectPath, viewerAgentID string,
 	since time.Time,
 	limit int,
 ) ([]unifiedSessionHit, error) {
 	if query == "" {
-		return listRecentClowderSessionHits(ctx, ro, projectPath, since, limit)
+		return listRecentClowderSessionHits(ctx, ro, cat, kind, projectPath, viewerAgentID, since, limit)
 	}
 	res, err := ro.Search(ctx, store.SearchOptions{
-		Query: query, ProjectPath: projectPath, ViewerAgentID: viewerAgentID, Since: since, Limit: limit,
+		Query:                   query,
+		ProjectPath:             projectPath,
+		TopicKind:               kind,
+		DirectGroupExternalKeys: cat.directGroupKeys,
+		ViewerAgentID:           viewerAgentID,
+		Since:                   since,
+		Limit:                   limit,
 	})
 	if err != nil {
 		return nil, err
@@ -204,14 +224,16 @@ func searchClowderForSessionCLI(
 	seenTopics := make(map[string]bool)
 	var out []unifiedSessionHit
 	for _, m := range res.Messages {
+		hitKind, _ := cat.classifyMessageHit(m.ExternalKey, m.PeerTopicID)
+		if !sessionKindMatchesFilter(hitKind, kind) {
+			continue
+		}
 		seenTopics[m.TopicID] = true
 		cwd := firstProjectPath(m.Projects)
-		role := string(m.SenderType)
-		if m.SenderName != "" {
-			role = m.SenderName
-		}
+		role := firstNonEmpty(m.SenderName, m.AgentID, string(m.SenderType))
 		out = append(out, unifiedSessionHit{
-			Source: "clowder", Ref: "clowder:" + m.TopicID, Title: m.TopicTitle, Cwd: cwd,
+			Source: "clowder", Kind: hitKind, KindLabel: sessionKindLabel(hitKind),
+			Ref: "clowder:" + m.TopicID, Title: cat.displayTitle(m.ExternalKey, m.TopicTitle), Cwd: cwd,
 			TurnIndex: int(m.Seq), Role: role, Snippet: m.Snippet, Archived: m.Archived, Timestamp: m.CreatedAt,
 		})
 	}
@@ -219,33 +241,80 @@ func searchClowderForSessionCLI(
 		if seenTopics[t.TopicID] {
 			continue
 		}
+		hitKind, _ := cat.classifyExternalKey(t.ExternalKey)
+		if !sessionKindMatchesFilter(hitKind, kind) {
+			continue
+		}
+		seenTopics[t.TopicID] = true
+		display := cat.displayTitle(t.ExternalKey, t.Title)
 		out = append(out, unifiedSessionHit{
-			Source: "clowder", Ref: "clowder:" + t.TopicID, Title: t.Title, Cwd: firstProjectPath(t.Projects),
-			TurnIndex: 0, Role: "topic", Snippet: "[标题命中] " + t.Title, Archived: t.Archived, Timestamp: t.UpdatedAt,
+			Source: "clowder", Kind: hitKind, KindLabel: sessionKindLabel(hitKind),
+			Ref: "clowder:" + t.TopicID, Title: display, Cwd: firstProjectPath(t.Projects),
+			TurnIndex: 0, Role: "topic", Snippet: "[标题命中] " + display, Archived: t.Archived, Timestamp: t.UpdatedAt,
 		})
+	}
+	// Match local friend remark names / device names whose underlying SQLite title is generic (e.g. "好友对话").
+	if kind == sessionKindAll || kind == sessionKindFriend || kind == sessionKindFriendThread || kind == sessionKindDevice {
+		out = cat.appendDisplayNameMatches(ctx, ro, query, kind, projectPath, since, seenTopics, out)
 	}
 	return out, nil
 }
 
-func listRecentClowderSessionHits(ctx context.Context, ro *store.Store, projectPath string, since time.Time, limit int) ([]unifiedSessionHit, error) {
-	topics, err := ro.ListAllTopics(ctx)
+func listRecentClowderSessionHits(ctx context.Context, ro *store.Store, cat *sessionCatalog, kind, projectPath, viewerAgentID string, since time.Time, limit int) ([]unifiedSessionHit, error) {
+	keyedOnly := kind != sessionKindAll && kind != sessionKindTopic && projectPath == ""
+	var topics []store.Topic
+	var err error
+	if keyedOnly {
+		topics, err = ro.ListKeyedTopics(ctx, "")
+	} else {
+		topics, err = ro.ListAllTopics(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
+	seen := map[string]bool{}
 	var out []unifiedSessionHit
+	appendHit := func(t store.Topic, hitKind string) {
+		seen[t.ID] = true
+		out = append(out, unifiedSessionHit{
+			Source: "clowder", Kind: hitKind, KindLabel: sessionKindLabel(hitKind),
+			Ref: "clowder:" + t.ID, Title: cat.displayTitle(t.ExternalKey, t.Title), Cwd: firstProjectPath(t.Projects),
+			TurnIndex: 0, Role: "topic", Snippet: t.StatusNote, Archived: t.Archived, Timestamp: t.UpdatedAt,
+		})
+	}
 	for _, t := range topics {
-		if !since.IsZero() && t.UpdatedAt.Before(since) {
+		hitKind, _ := cat.classifyExternalKey(t.ExternalKey)
+		if !sessionKindMatchesFilter(hitKind, kind) || (!since.IsZero() && t.UpdatedAt.Before(since)) {
 			continue
 		}
 		if projectPath != "" && !topicMatchesProjectPath(t.Projects, projectPath) {
 			continue
 		}
-		out = append(out, unifiedSessionHit{
-			Source: "clowder", Ref: "clowder:" + t.ID, Title: t.Title, Cwd: firstProjectPath(t.Projects),
-			TurnIndex: 0, Role: "topic", Snippet: t.StatusNote, Archived: t.Archived, Timestamp: t.UpdatedAt,
-		})
-		if len(out) >= limit {
+		appendHit(t, hitKind)
+		if !keyedOnly && len(out) >= limit {
 			break
+		}
+	}
+	if keyedOnly {
+		peerPrefix, fallbackKind := "", ""
+		switch kind {
+		case sessionKindFriend, sessionKindFriendThread:
+			peerPrefix, fallbackKind = "friend:", sessionKindFriendThread
+		case sessionKindDevice:
+			peerPrefix, fallbackKind = "device:", sessionKindDevice
+		}
+		if peerPrefix != "" {
+			if peerTopics, perr := ro.ListTopicsByPeerTopic(ctx, peerPrefix, false, viewerAgentID, since, limit); perr == nil {
+				for _, t := range peerTopics {
+					if !seen[t.ID] {
+						appendHit(t, fallbackKind)
+					}
+				}
+			}
+		}
+		sortUnifiedHits(out)
+		if len(out) > limit {
+			out = out[:limit]
 		}
 	}
 	return out, nil
@@ -286,12 +355,12 @@ func runSessionReadCLI(args []string, defaultDB string, dirs runtime.SessionScan
 		return err
 	}
 	if fs.NArg() != 1 {
-		return errors.New("usage: clowder session read <source>:<id> [--turns 10-15] [--max-chars 8000]")
+		return errors.New("usage: clowder session read <ref> [--turns 10-15] [--max-chars 8000]")
 	}
 	ref := strings.TrimSpace(fs.Arg(0))
 	source, id, ok := strings.Cut(ref, ":")
 	if !ok || strings.TrimSpace(source) == "" || strings.TrimSpace(id) == "" {
-		return fmt.Errorf("invalid ref %q (expected <source>:<id>, e.g. clowder:<topicId> or claude:<sessionId>)", ref)
+		return fmt.Errorf("invalid ref %q (expected <source>:<id>, e.g. clowder:<topicId>, friend:<name>, group:<name>, device:<name>, or claude:<sessionId>)", ref)
 	}
 	source = runtime.NormalizeSessionSource(source)
 
@@ -305,12 +374,14 @@ func runSessionReadCLI(args []string, defaultDB string, dirs runtime.SessionScan
 
 	ctx := context.Background()
 	var result runtime.SessionReadResult
-	var title string
-	if source == "clowder" {
-		result, title, err = readClowderSessionTurns(ctx, *dataPath, id, fromTurn, toTurn, *includeTools, *signals)
-	} else if *signals {
-		return errors.New("--signals requires clowder:<topicId>")
-	} else {
+	var meta sessionReadMeta
+	switch source {
+	case "clowder", "friend", "group", "device":
+		result, meta, err = readClowderSessionTurns(ctx, *dataPath, source, id, fromTurn, toTurn, *includeTools, *signals)
+	default:
+		if *signals {
+			return errors.New("--signals requires a Clowder ref (clowder/friend/group/device)")
+		}
 		result, err = runtime.ReadNativeSession(ctx, source, id, fromTurn, toTurn, *includeTools, dirs)
 	}
 	if err != nil {
@@ -336,34 +407,36 @@ func runSessionReadCLI(args []string, defaultDB string, dirs runtime.SessionScan
 			}
 		})
 	}
-	return writeSessionReadOutput(result, title, *maxChars, *asJSON, out)
+	return writeSessionReadOutput(result, meta, *maxChars, *asJSON, out)
 }
 
-func readClowderSessionTurns(ctx context.Context, dataPath, id string, fromTurn, toTurn int, includeTools, signals bool) (runtime.SessionReadResult, string, error) {
+func readClowderSessionTurns(ctx context.Context, dataPath, source, selector string, fromTurn, toTurn int, includeTools, signals bool) (runtime.SessionReadResult, sessionReadMeta, error) {
 	ro, err := store.OpenReadOnly(dataPath)
 	if err != nil {
-		return runtime.SessionReadResult{}, "", fmt.Errorf("open clowder db: %w", err)
+		return runtime.SessionReadResult{}, sessionReadMeta{}, fmt.Errorf("open clowder db: %w", err)
 	}
 	defer ro.Close()
-	topic, err := ro.GetTopic(ctx, id)
+	viewer := strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID"))
+	cat := loadSessionCatalog(ctx, ro, dataPath)
+	topic, related, err := cat.resolveReadTarget(ctx, ro, source, selector, viewer)
 	if err != nil {
-		return runtime.SessionReadResult{}, "", fmt.Errorf("topic not found: %s", id)
+		return runtime.SessionReadResult{}, sessionReadMeta{}, err
 	}
 	msgs, err := ro.ListMessages(ctx, topic.ID, 0)
 	if err != nil {
-		return runtime.SessionReadResult{}, "", err
+		return runtime.SessionReadResult{}, sessionReadMeta{}, err
 	}
-	viewer := strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID"))
 	cards := map[string]store.Approval{}
 	if signals || includeTools {
 		approvals, e := ro.ListApprovals(ctx, store.ApprovalFilter{TopicID: topic.ID, Limit: len(msgs) + 1})
 		if e != nil {
-			return runtime.SessionReadResult{}, "", fmt.Errorf("list approvals: %w", e)
+			return runtime.SessionReadResult{}, sessionReadMeta{}, fmt.Errorf("list approvals: %w", e)
 		}
 		for _, a := range approvals {
 			cards[a.ID] = engine.SanitizeApprovalForPublic(a)
 		}
 	}
+	kind, groupID := cat.classifyExternalKey(topic.ExternalKey)
 	var turns []runtime.SessionTurn
 	seq := map[string]int64{}
 	publicCards := map[string]store.Approval{}
@@ -380,45 +453,58 @@ func readClowderSessionTurns(ctx context.Context, dataPath, id string, fromTurn,
 				publicCards[m.ID] = a
 			}
 		}
-		text, tools := sessionEvidence(m, publicCards, seq, includeTools, signals)
-		if text == "" {
+		text, tools, keep := sessionEvidence(m, publicCards, seq, includeTools, signals)
+		if !keep {
 			continue
 		}
 		role := string(m.SenderType)
 		if m.SenderName != "" {
 			role = m.SenderName
+		} else if m.AgentID != "" {
+			role = m.AgentID
 		}
 		if m.Channel == store.ChannelDM {
 			role = role + " (dm)"
 		}
-		turns = append(turns, runtime.SessionTurn{Index: int(m.Seq), Role: role, Text: text, Tools: tools, Timestamp: m.CreatedAt})
+		atts := normalizeSessionAttachments(dataPath, topic.ID, groupID, m.Attachments)
+		turns = append(turns, runtime.SessionTurn{
+			Index: int(m.Seq), Role: role, Text: text, Tools: tools, Attachments: atts, Timestamp: m.CreatedAt,
+		})
 	}
 	if signals && fromTurn == 0 && toTurn == 0 {
 		fromTurn = 1
 	}
 	sliced, fIdx, tIdx := sliceTurnsByRange(turns, fromTurn, toTurn, true)
+	meta := sessionReadMeta{
+		Title:     cat.displayTitle(topic.ExternalKey, topic.Title),
+		Kind:      kind,
+		KindLabel: sessionKindLabel(kind),
+		GroupID:   groupID,
+		Related:   related,
+	}
 	return runtime.SessionReadResult{
 		Source: "clowder", SessionID: topic.ID, Ref: "clowder:" + topic.ID,
 		Cwd: firstProjectPath(topic.Projects), TotalTurns: len(turns),
 		FromTurn: fIdx, ToTurn: tIdx, Turns: sliced,
-	}, topic.Title, nil
+	}, meta, nil
 }
 
-func sessionEvidence(m store.Message, cards map[string]store.Approval, seq map[string]int64, includeTools, signals bool) (string, []runtime.SessionTool) {
+func sessionEvidence(m store.Message, cards map[string]store.Approval, seq map[string]int64, includeTools, signals bool) (string, []runtime.SessionTool, bool) {
 	text := strings.TrimSpace(m.Content)
 	failed := m.Status == store.StatusError || m.Status == store.StatusInterrupted || m.ErrorText != ""
+	hasAtts := len(m.Attachments) > 0
 	empty := text == ""
-	if empty && !failed && len(m.ToolEvents) == 0 && m.Action == nil && m.ApprovalID == "" && m.PingReason == "" {
-		return "", nil
+	if empty && !hasAtts && !failed && len(m.ToolEvents) == 0 && m.Action == nil && m.ApprovalID == "" && m.PingReason == "" {
+		return "", nil, false
 	}
-	if empty {
+	if empty && !hasAtts {
 		text = "（无输出正文）"
 	}
-	if !empty && !signals && !includeTools {
-		return text, nil
+	if (!empty || hasAtts) && !failed && !signals && !includeTools {
+		return text, nil, true
 	}
 	var notes []string
-	if empty || failed {
+	if (empty && !hasAtts) || failed {
 		notes = append(notes, "status="+string(m.Status))
 	}
 	if m.ErrorText != "" {
@@ -457,15 +543,19 @@ func sessionEvidence(m store.Message, cards map[string]store.Approval, seq map[s
 	}
 	tools := sessionTools(m.ToolEvents, includeTools, signals)
 	if signals && m.SenderType != store.SenderUser && !failed && m.Action == nil && m.PingReason == "" && m.ApprovalID == "" && seq[m.TriggerMessageID] == 0 && len(tools) == 0 {
-		return "", nil
+		return "", nil, false
 	}
 	if signals && m.SenderType == store.SenderAgent {
 		text, _ = store.ClipRunes(text, 180)
 	}
 	if len(notes) > 0 {
-		text = strings.Join(notes, " | ") + "\n" + text
+		if text != "" {
+			text = strings.Join(notes, " | ") + "\n" + text
+		} else {
+			text = strings.Join(notes, " | ")
+		}
 	}
-	return text, tools
+	return text, tools, true
 }
 
 func sessionTools(events []store.ToolEvent, all, signals bool) []runtime.SessionTool {
@@ -504,71 +594,6 @@ func sessionTools(events []store.ToolEvent, all, signals bool) []runtime.Session
 		tools = append(tools, tool)
 	}
 	return tools
-}
-
-func writeSessionReadOutput(result runtime.SessionReadResult, title string, maxChars int, asJSON bool, out io.Writer) error {
-	if asJSON {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(map[string]any{
-			"ref": result.Ref, "source": result.Source, "sessionId": result.SessionID,
-			"title": title, "cwd": result.Cwd, "totalTurns": result.TotalTurns,
-			"fromTurn": result.FromTurn, "toTurn": result.ToTurn, "turns": result.Turns,
-		})
-	}
-
-	header := fmt.Sprintf("# %s (turns %d-%d of %d)", result.Ref, result.FromTurn, result.ToTurn, result.TotalTurns)
-	if title != "" {
-		header += " | " + title
-	}
-	if result.Cwd != "" {
-		header += " | cwd: " + result.Cwd
-	}
-	fmt.Fprintln(out, header)
-	if len(result.Turns) == 0 {
-		fmt.Fprintln(out, "(empty)")
-		return nil
-	}
-
-	remaining := maxChars
-	for _, t := range result.Turns {
-		if remaining <= 0 {
-			fmt.Fprintln(out, "...(truncated by --max-chars; narrow with --turns)")
-			break
-		}
-		ts := ""
-		if !t.Timestamp.IsZero() {
-			ts = " " + t.Timestamp.Local().Format("2006-01-02 15:04")
-		}
-		text := t.Text
-		if len(t.Tools) > 0 {
-			var lines strings.Builder
-			for _, tool := range t.Tools {
-				fmt.Fprintf(&lines, "%s [%s]", tool.Name, tool.Status)
-				if tool.ExitCode != nil {
-					fmt.Fprintf(&lines, " exit=%d", *tool.ExitCode)
-				}
-				if tool.DurationMS > 0 {
-					fmt.Fprintf(&lines, " %dms", tool.DurationMS)
-				}
-				if tool.Error != "" {
-					fmt.Fprintf(&lines, " %s", tool.Error)
-				}
-				lines.WriteByte('\n')
-			}
-			text = lines.String() + text
-		}
-		runeLen := utf8.RuneCountInString(text)
-		if runeLen > remaining {
-			r := []rune(text)
-			text = string(r[:remaining]) + "…(truncated)"
-			remaining = 0
-		} else {
-			remaining -= runeLen
-		}
-		fmt.Fprintf(out, "\n[turn #%d | %s%s]\n%s\n", t.Index, t.Role, ts, text)
-	}
-	return nil
 }
 
 func sliceTurnsByRange(turns []runtime.SessionTurn, from, to int, matchByIndex bool) ([]runtime.SessionTurn, int, int) {
@@ -678,6 +703,21 @@ func looksLikeFlagToken(s string) bool {
 	return !isDashWhitespaceText(s)
 }
 
+// parseFlags parses fs after hoisting any registered flags placed after positional
+// arguments. Flag kinds are derived directly from fs so callers cannot drift out of sync.
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	valueFlags := map[string]bool{}
+	boolFlags := map[string]bool{}
+	fs.VisitAll(func(f *flag.Flag) {
+		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+			boolFlags["-"+f.Name], boolFlags["--"+f.Name] = true, true
+		} else {
+			valueFlags["-"+f.Name], valueFlags["--"+f.Name] = true, true
+		}
+	})
+	return fs.Parse(reorderFlagsFirst(args, valueFlags, boolFlags))
+}
+
 // reorderFlagsFirst allows callers (and Agents) to place flags either before or after positional arguments.
 // When "--" appears, it is preserved between hoisted flags and positional arguments so flag.FlagSet.Parse
 // treats everything after "--" as positional args (even if starting with "-" or "--help"), while still
@@ -701,8 +741,11 @@ func reorderFlagsFirst(args []string, valueFlags, boolFlags map[string]bool) []s
 			if i+1 < len(args) {
 				i++
 				flags = append(flags, args[i])
+				continue
 			}
-			continue
+			// Keep a trailing value flag at the end without positional args after it
+			// so flag.FlagSet reports a missing argument instead of swallowing pos[0].
+			return flags
 		}
 		if eq := strings.IndexByte(a, '='); eq > 0 && (valueFlags[a[:eq]] || boolFlags[a[:eq]]) {
 			flags = append(flags, a)

@@ -546,70 +546,21 @@ func resolveFriendTargets(list []friends.FriendView, queries []string) ([]friend
 }
 
 func resolveFriendTarget(list []friends.FriendView, raw string) (friends.FriendView, error) {
-	q := strings.TrimSpace(raw)
-	if q == "" {
-		return friends.FriendView{}, errors.New("friend selector is required")
-	}
-	normDevID, _, hasNorm := friends.NormalizeFriendID(q)
-	// Pass 1: exact unique identity match only (deviceId, normalized friendId, fingerprint).
+	byID := make(map[string]friends.FriendView, len(list))
+	targets := make([]friends.NamedTarget, 0, len(list))
 	for _, f := range list {
-		if strings.EqualFold(f.DeviceID, q) ||
-			(hasNorm && strings.EqualFold(f.DeviceID, normDevID)) ||
-			strings.EqualFold(f.Fingerprint, q) {
-			return f, nil
-		}
+		byID[f.DeviceID] = f
+		targets = append(targets, friends.NamedTarget{
+			ID:          f.DeviceID,
+			DisplayName: f.Name,
+			ExactIDs:    []string{f.Fingerprint},
+			Names:       []string{f.Name},
+			AltNames:    []string{f.DeviceName},
+		})
 	}
-	// If the selector itself is a standalone Friend/Device ID literal, never fall back to name.
-	if friends.IsExactFriendIDSyntax(q) {
-		return friends.FriendView{}, fmt.Errorf("friend %q not found", q)
+	chosen, err := friends.MatchNamedTarget("friend", raw, targets, friends.IsExactFriendIDSyntax(strings.TrimSpace(raw)))
+	if err != nil {
+		return friends.FriendView{}, err
 	}
-	// Pass 2: exact Name match (case-sensitive first, then case-insensitive).
-	var exactName, foldName []friends.FriendView
-	for _, f := range list {
-		name := strings.TrimSpace(f.Name)
-		if name == "" {
-			continue
-		}
-		if name == q {
-			exactName = append(exactName, f)
-		} else if strings.EqualFold(name, q) {
-			foldName = append(foldName, f)
-		}
-	}
-	if len(exactName) == 1 {
-		return exactName[0], nil
-	}
-	if len(exactName) > 1 {
-		return friends.FriendView{}, ambiguousFriendError(q, exactName)
-	}
-	if len(foldName) == 1 {
-		return foldName[0], nil
-	}
-	if len(foldName) > 1 {
-		return friends.FriendView{}, ambiguousFriendError(q, foldName)
-	}
-	// Pass 3: exact DeviceName or DeviceID prefix match.
-	qLower := strings.ToLower(q)
-	var fallback []friends.FriendView
-	for _, f := range list {
-		devName := strings.TrimSpace(f.DeviceName)
-		if strings.HasPrefix(strings.ToLower(f.DeviceID), qLower) || (devName != "" && strings.EqualFold(devName, q)) {
-			fallback = append(fallback, f)
-		}
-	}
-	if len(fallback) == 1 {
-		return fallback[0], nil
-	}
-	if len(fallback) > 1 {
-		return friends.FriendView{}, ambiguousFriendError(q, fallback)
-	}
-	return friends.FriendView{}, fmt.Errorf("friend %q not found", q)
-}
-
-func ambiguousFriendError(query string, matches []friends.FriendView) error {
-	parts := make([]string, 0, len(matches))
-	for _, f := range matches {
-		parts = append(parts, fmt.Sprintf("%s (%s)", f.DeviceID, f.Name))
-	}
-	return fmt.Errorf("friend %q matches multiple friends: %s (specify device ID)", query, strings.Join(parts, ", "))
+	return byID[chosen.ID], nil
 }

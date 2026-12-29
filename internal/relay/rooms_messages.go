@@ -169,11 +169,11 @@ func (rs *RoomStore) AppendMessage(ctx context.Context, roomID, senderDeviceID, 
 	return rec, members, true, nil
 }
 
-// SyncMessages is strictly read-only: it returns messages after afterSeq for an authenticated member
-// without mutating sync watermarks or deleting messages (deletion requires explicit AckMessages).
-func (rs *RoomStore) SyncMessages(ctx context.Context, roomID, requesterDeviceID string, afterSeq int64, limit int) ([]RoomMessageRecord, []RoomMemberRecord, error) {
+// SyncMessages is strictly read-only: it returns messages after afterSeq, current members,
+// and the room owner for an authenticated member without mutating sync watermarks or deleting messages.
+func (rs *RoomStore) SyncMessages(ctx context.Context, roomID, requesterDeviceID string, afterSeq int64, limit int) ([]RoomMessageRecord, []RoomMemberRecord, string, error) {
 	if err := validateRoomID(roomID); err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	if limit <= 0 || limit > 500 {
 		limit = 200
@@ -184,16 +184,16 @@ func (rs *RoomStore) SyncMessages(ctx context.Context, roomID, requesterDeviceID
 
 	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err := rs.ensureMemberTx(ctx, tx, roomID, requesterDeviceID); err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	var joinedSeq int64
 	if err := tx.QueryRowContext(ctx, `SELECT joined_seq FROM room_members WHERE room_id = ? AND device_id = ?`, roomID, requesterDeviceID).Scan(&joinedSeq); err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	effectiveAfter := afterSeq
 	if joinedSeq > effectiveAfter {
@@ -208,7 +208,7 @@ func (rs *RoomStore) SyncMessages(ctx context.Context, roomID, requesterDeviceID
 		LIMIT ?
 	`, roomID, effectiveAfter, limit)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	defer rows.Close()
 
@@ -216,18 +216,22 @@ func (rs *RoomStore) SyncMessages(ctx context.Context, roomID, requesterDeviceID
 	for rows.Next() {
 		var m RoomMessageRecord
 		if err := rows.Scan(&m.RoomID, &m.Seq, &m.MsgID, &m.SenderDeviceID, &m.Epoch, &m.Ciphertext, &m.CreatedAt); err != nil {
-			return nil, nil, err
+			return nil, nil, "", err
 		}
 		msgs = append(msgs, m)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	members, err := rs.listMembersTx(ctx, tx, roomID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
-	return msgs, members, nil
+	owner, err := rs.resolveRoomOwnerTx(ctx, tx, roomID, false)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return msgs, members, owner, nil
 }
 
 // AckMessages records that requesterDeviceID has durably persisted messages up to seq,

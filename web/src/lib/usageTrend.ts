@@ -33,6 +33,14 @@ export function bucketTime(key: string) {
   return key.includes("T") ? key.replace("T", " ") + ":00" : key;
 }
 
+/** Compact label for a custom range: "12-16 → 12-29", or "2025-12-16 → 01-02" when it starts in another year. */
+export function fmtDateRange(from: string, to: string, thisYear = new Date().getFullYear()): string {
+  if (!from || !to) return "";
+  // Within a year the end date reads on from the start, so only longer spans repeat the year.
+  const withinYear = to >= from && to < `${Number(from.slice(0, 4)) + 1}${from.slice(4)}`;
+  return `${from.startsWith(`${thisYear}-`) ? from.slice(5) : from} → ${withinYear ? to.slice(5) : to}`;
+}
+
 export function fmtDuration(ms: number): string {
   if (!ms || ms <= 0) return "—";
   if (ms < 1000) return `${ms}ms`;

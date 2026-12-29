@@ -286,6 +286,10 @@ func TestRFC3339NanoTrailingZeroOrdering(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Clear the marker written at first open so the reopen exercises the migration as a legacy DB.
+	if err := st.DeleteSetting(ctx, settingSortableTimestampsMigrated); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -296,6 +300,9 @@ func TestRFC3339NanoTrailingZeroOrdering(t *testing.T) {
 		t.Fatalf("reopen store: %v", err)
 	}
 	defer st.Close()
+	if got, err := st.GetSetting(ctx, settingSortableTimestampsMigrated); err != nil || got != "1" {
+		t.Fatalf("expected migration marker '1', got %q err=%v", got, err)
+	}
 
 	wantStored := map[string]string{
 		m0.ID: "2026-12-19T12:03:30.000000000Z",
@@ -332,9 +339,22 @@ func TestRFC3339NanoTrailingZeroOrdering(t *testing.T) {
 		t.Fatalf("expected [u1] after .59Z, got %+v err=%v", gotMsgs, err)
 	}
 
-	// Verify second migration pass is a no-op / idempotent.
-	if err := st.migrateSortableTimestamps(ctx); err != nil {
-		t.Fatalf("idempotent second migration failed: %v", err)
+	// A marked DB must skip normalization entirely on subsequent opens.
+	const legacyShortTS = "2026-12-19T12:03:30Z"
+	if _, err := st.db.ExecContext(ctx, `UPDATE messages SET created_at = ? WHERE id = ?`, legacyShortTS, m0.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("reopen marked store: %v", err)
+	}
+	defer reopened.Close()
+	var kept string
+	if err := reopened.db.QueryRowContext(ctx, `SELECT created_at FROM messages WHERE id = ?`, m0.ID).Scan(&kept); err != nil || kept != legacyShortTS {
+		t.Fatalf("expected marker to skip normalization, got %q err=%v want %q", kept, err, legacyShortTS)
 	}
 }
 

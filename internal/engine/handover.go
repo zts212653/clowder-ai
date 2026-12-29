@@ -49,15 +49,11 @@ func (e *Engine) localActiveSlotsLocked() []handoff.ActiveSlot {
 	out := make([]handoff.ActiveSlot, 0, len(e.slots))
 	for k, s := range e.slots {
 		if s != nil && s.busy {
-			channel := s.activeChannel
-			if s.active == nil && len(s.queue) > 0 {
-				channel = s.queue[0].replyChannel
-			}
 			out = append(out, handoff.ActiveSlot{
 				TopicID:   k.topicID,
 				AgentID:   k.agentID,
 				MessageID: s.activeMsgID,
-				Channel:   string(normalizeChannel(channel)),
+				Channel:   string(s.effectiveChannel()),
 			})
 		}
 	}
@@ -260,13 +256,22 @@ func (h engineBridgeHandler) Steer(_ context.Context, req handoff.SteerRequest) 
 		})
 	}
 	splitSegment := req.SplitSegment || strings.TrimSpace(req.SteerPreview) != "" || strings.TrimSpace(req.SteerSender) != ""
-	var ok bool
-	var err error
-	if req.PublicOnly {
-		ok, err = h.eng.trySteerLocalPublic(req.TopicID, req.AgentID, req.Text, req.SeenMsgID, splitSegment, nil, atts...)
-	} else {
-		ok, err = h.eng.trySteerLocal(req.TopicID, req.AgentID, req.Text, req.SeenMsgID, splitSegment, atts...)
+	deferSplit := false
+	if splitSegment && strings.TrimSpace(req.SeenMsgID) != "" {
+		if m, gErr := h.eng.store.GetMessage(context.Background(), req.SeenMsgID); gErr == nil {
+			deferSplit = m.SenderType == store.SenderSystem
+		}
 	}
+	ok, err := h.eng.steerLocal(steerRequest{
+		topicID:      req.TopicID,
+		agentID:      req.AgentID,
+		text:         req.Text,
+		seenMsgID:    req.SeenMsgID,
+		attachments:  atts,
+		publicOnly:   req.PublicOnly,
+		splitSegment: splitSegment,
+		deferSplit:   deferSplit,
+	})
 	if ok {
 		return handoff.SteerResponse{OK: true}
 	}

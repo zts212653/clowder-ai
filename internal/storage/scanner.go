@@ -3,11 +3,13 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	goruntime "runtime"
-	"sort"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
@@ -15,28 +17,16 @@ import (
 
 var rotated = regexp.MustCompile(`^server\.log\.[0-9]+$`)
 
-// Resolve the configured parent, never a cleanup target itself.
-func anchored(p string) string {
-	if !filepath.IsAbs(p) {
-		return p
-	}
-	dir, err := resolveRoot(filepath.Dir(p))
-	if err != nil {
-		return p
-	}
-	return filepath.Join(dir, filepath.Base(p))
-}
-
 func cacheDir() string {
 	p, err := os.UserCacheDir()
 	if err != nil {
 		return ""
 	}
-	return anchored(filepath.Join(p, "clowder", "dsh-bridge"))
+	return procutil.ResolveParent(filepath.Join(p, "clowder", "dsh-bridge"))
 }
 
 func (s Sources) dataEntries(ctx context.Context) ([]Entry, error) {
-	s.DataPath = anchored(s.DataPath)
+	s.DataPath = procutil.ResolveParent(s.DataPath)
 	db := filepath.Base(s.DataPath)
 	dir := filepath.Dir(s.DataPath)
 	items, err := os.ReadDir(dir)
@@ -78,6 +68,18 @@ func (s Sources) dataEntries(ctx context.Context) ([]Entry, error) {
 			out[len(out)-1].Name = name
 		}
 	}
+	if s.ScratchRoots != nil {
+		localScratch := s.DataPath + ".scratch"
+		localScratchName := db + ".scratch"
+		for _, root := range s.ScratchRoots(ctx) {
+			if procutil.SamePath(root, localScratch) ||
+				(procutil.SamePath(filepath.Base(root), localScratchName) && procutil.SamePath(procutil.ResolveParent(root), localScratch)) {
+				continue
+			}
+			add("other", root, "")
+			out[len(out)-1].Name = root
+		}
+	}
 	add("backups", filepath.Join(dir, "library", "backups"), "library_backup")
 	home := procutil.HostHomeDir()
 	add("sessions", filepath.Join(home, ".clowder", "pi-sessions"), "")
@@ -103,128 +105,88 @@ func (s Sources) Scan(ctx context.Context, progress func(Snapshot)) (Snapshot, e
 	if !filepath.IsAbs(s.DataPath) {
 		return Snapshot{}, errors.New("missing database path")
 	}
-	scope := s.Scope
-	defaultFast := scope == ""
-	wantClowder := defaultFast || scope == ScopeAll || scope == ScopeClowder
-	wantWorktrees := defaultFast || scope == ScopeAll || scope == ScopeWorktrees
-	wantUntracked := defaultFast || scope == ScopeAll || scope == ScopeUntracked
-	wantCLI := scope == ScopeAll || scope == ScopeCLI
-
-	var entries []Entry
-	var knownOnly []Entry
-	var err error
-	if wantClowder {
-		entries, err = s.dataEntries(ctx)
-		if err != nil {
-			return Snapshot{}, err
-		}
-	} else {
-		if data, derr := s.dataEntries(ctx); derr == nil {
-			knownOnly = append(knownOnly, data...)
-		}
+	all := s.Scope == "" || s.Scope == ScopeAll
+	want := func(g string) bool { return all || s.Scope == g || s.Scope == ScopeWorktrees && g == ScopeUntracked }
+	var result Snapshot
+	data, err := s.dataEntries(ctx)
+	if err != nil && want(ScopeClowder) {
+		return result, err
 	}
-
-	var worktreeErr error
-	var trees []Entry
-	var untracked []Entry
-	if (wantWorktrees || wantUntracked) && s.Worktrees != nil {
-		if progress != nil {
-			progress(Snapshot{Status: "scanning", Current: "worktrees", Scan: &ScanProgress{Current: "worktrees", Scope: scope, Full: s.Full}})
-		}
-		var all []Entry
-		all, worktreeErr = s.Worktrees(ctx)
-		for _, e := range all {
-			if e.Group == "untracked" {
-				if wantUntracked {
-					untracked = append(untracked, e)
-				} else {
-					knownOnly = append(knownOnly, e)
-				}
-			} else {
-				if wantWorktrees {
-					trees = append(trees, e)
-				} else {
-					knownOnly = append(knownOnly, e)
-				}
-			}
-		}
-	}
-
 	cli := cliEntries()
-	var unmeasuredCLI []Entry
-	if wantCLI {
-		entries = append(entries, cli...)
+	var trees, build []Entry
+	var treeErr error
+	ready := make(chan struct{})
+	if (want(ScopeWorktrees) || want(ScopeUntracked)) && s.Worktrees != nil {
+		go func() { defer close(ready); trees, treeErr = s.Worktrees(ctx) }()
 	} else {
-		knownOnly = append(knownOnly, cli...)
-		if defaultFast {
-			for _, e := range cli {
-				if !filepath.IsAbs(e.Path) {
+		close(ready)
+	}
+	scan := func(group string, entries, known []Entry, done chan Verification) {
+		if !want(group) || ctx.Err() != nil {
+			return
+		}
+		walkCtx := ctx
+		if !s.Full {
+			var cancel context.CancelFunc
+			walkCtx, cancel = context.WithTimeout(ctx, 120*time.Second)
+			defer cancel()
+		}
+		v := scanRootsWithVerify(walkCtx, s, entries, known, 2_000_000, done, progress)
+		if ctx.Err() != nil {
+			return
+		}
+		v.Current = group
+		if group == ScopeWorktrees || group == ScopeUntracked {
+			v.WorktreeCheckFailed = treeErr != nil
+		}
+		if group == ScopeUntracked && !v.WorktreeCheckFailed {
+			for i := range v.Entries {
+				e := &v.Entries[i]
+				if e.SizeState != SizeComplete || e.original == nil || e.UnreadableCount > 0 {
 					continue
 				}
-				e.SizeState = SizeUnmeasured
-				unmeasuredCLI = append(unmeasuredCLI, e)
+				e.Category = ClassifyUntrackedCtx(ctx, e.Path, e.original)
+				if e.Category == UntrackedEmptyDir && e.SkippedCount == 0 || e.Category == UntrackedLinkShell {
+					e.CleanKind = CleanKindUntrackedShell
+				} else if e.original.IsDir() && e.SkippedCount == e.links {
+					e.CleanKind = Directory
+				}
 			}
 		}
+		result = mergeSnapshot(result, v, group, time.Now().UTC())
+		if progress != nil && all {
+			progress(v)
+		}
 	}
-
+	scan(ScopeClowder, data, cli, nil)
+	if ctx.Err() == nil && s.BuildRoots != nil && (want(ScopeBuild) || want(ScopeUntracked) || want(ScopeWorktrees)) {
+		build = s.BuildRoots(ctx)
+	}
+	known := slices.Concat(data, cli)
+	scan(ScopeBuild, build, known, nil)
+	<-ready
 	var keys []PRKey
-	if wantWorktrees {
-		for _, e := range trees {
-			if e.PRKey.Owner != "" {
-				keys = append(keys, e.PRKey)
-			}
+	var registered, other []Entry
+	for _, e := range trees {
+		if e.Group == ScopeUntracked {
+			other = append(other, e)
+			continue
+		}
+		registered = append(registered, e)
+		if e.PRKey.Owner != "" {
+			keys = append(keys, e.PRKey)
 		}
 	}
 	var done chan Verification
-	if len(keys) > 0 && s.Verify != nil {
+	if want(ScopeWorktrees) && len(keys) > 0 && s.Verify != nil {
 		done = make(chan Verification, 1)
 		go func() { done <- s.Verify(ctx, keys) }()
 	}
-
-	toScan := make([]Entry, 0, len(entries)+len(trees)+len(untracked))
-	toScan = append(toScan, entries...)
-	toScan = append(toScan, trees...)
-	toScan = append(toScan, untracked...)
-
-	result := scanRootsWithVerify(ctx, s, toScan, knownOnly, 500000, done, progress)
-	result.WorktreeCheckFailed = worktreeErr != nil
-
-	// Post-process untracked entries strictly by structure and live verification.
-	// Only inspect complete entries while not canceled; incomplete items stay read-only.
-	for i := range result.Entries {
-		e := &result.Entries[i]
-		if e.Group != "untracked" {
-			continue
-		}
-		if e.CleanKind == CleanKindUntrackedShell {
-			result.CleanBytes -= e.Bytes
-			e.CleanKind = ""
-		}
-		if result.WorktreeCheckFailed || e.SizeState != SizeComplete || e.original == nil || e.UnreadableCount > 0 || ctx.Err() != nil {
-			if e.Category == "" {
-				e.Category = UntrackedNormal
-			}
-			continue
-		}
-		e.Category = ClassifyUntrackedCtx(ctx, e.Path, e.original)
-		if e.Category == UntrackedEmptyDir && e.SkippedCount == 0 || e.Category == UntrackedLinkShell {
-			e.CleanKind = CleanKindUntrackedShell
-			result.grantCleanup(e)
-		}
-	}
-
-	if len(unmeasuredCLI) > 0 {
-		result.Entries = append(result.Entries, unmeasuredCLI...)
-	}
-
-	now := time.Now().UTC()
-	result.Groups = computeGroupMeta(result.Entries, result.Truncated, result.TruncatedReason, nil, func(g string) bool {
-		if g == "cli" {
-			return wantCLI
-		}
-		return (g == "clowder" && wantClowder) || (g == "worktrees" && wantWorktrees) || (g == "untracked" && wantUntracked)
-	}, now)
-	return result, nil
+	known = append(known, build...)
+	scan(ScopeWorktrees, registered, known, done)
+	scan(ScopeUntracked, other, append(known, registered...), nil)
+	scan(ScopeCLI, cli, slices.Concat(data, build, trees), nil)
+	return result, ctx.Err()
 }
 
 // RootKey resolves aliases for matching only. Never add a caller-supplied path to the inventory.
@@ -236,7 +198,7 @@ func RootKey(p string) string {
 	if err != nil || (!fi.IsDir() && !fi.Mode().IsRegular()) {
 		return ""
 	}
-	resolved, err := resolveRoot(p)
+	resolved, err := procutil.EvalPath(p)
 	if err != nil {
 		return ""
 	}
@@ -262,24 +224,28 @@ func prepareScanRoots(ctx context.Context, w *walker, entries []Entry) []Entry {
 				continue
 			}
 			if link(fi) {
+				// Force Windows to load the link identity while the scan still owns it.
+				if !os.SameFile(fi, fi) {
+					continue
+				}
 				e.original = fi
 				e.Category = UntrackedLinkShell
 				e.SizeState = SizeComplete
 				w.finish(e)
 				continue
 			}
-			if !fi.IsDir() {
+			if !fi.IsDir() && !fi.Mode().IsRegular() {
 				continue
 			}
 		}
-		if e.Group == "clowder" {
+		if e.Group == "clowder" || e.Group == ScopeBuild {
 			if fi, err := os.Lstat(e.Path); err == nil && link(fi) {
 				e.SkippedCount++
 				w.finish(e)
 				continue
 			}
 		}
-		p, err := resolveRoot(e.Path)
+		p, err := inspectRoot(e.Path, &e.original)
 		if err != nil {
 			if !os.IsNotExist(err) {
 				e.UnreadableCount++
@@ -287,7 +253,7 @@ func prepareScanRoots(ctx context.Context, w *walker, entries []Entry) []Entry {
 			}
 			continue
 		}
-		if (e.Category == "backups" || e.Group == "untracked") && !procutil.SamePath(p, e.Path) {
+		if (e.Category == "backups" || e.Group == "untracked" || e.Group == ScopeBuild) && !procutil.SamePath(p, e.Path) {
 			e.SkippedCount++
 			w.finish(e)
 			continue
@@ -305,13 +271,7 @@ func prepareScanRoots(ctx context.Context, w *walker, entries []Entry) []Entry {
 		}
 		w.roots[key] = true
 		e.Path = p
-		fi, err := os.Lstat(e.Path)
-		if err != nil {
-			e.UnreadableCount++
-			w.finish(e)
-			continue
-		}
-		e.original = fi
+		fi := e.original
 		if e.CleanKind == "rotated_log" && !fi.Mode().IsRegular() || e.CleanKind != "rotated_log" && !fi.IsDir() {
 			e.CleanKind = ""
 		}
@@ -328,7 +288,7 @@ func scanRootsWithVerify(ctx context.Context, s Sources, entries []Entry, knownO
 		if !filepath.IsAbs(e.Path) {
 			continue
 		}
-		if p, err := resolveRoot(e.Path); err == nil {
+		if p, err := procutil.EvalPath(e.Path); err == nil {
 			w.roots[procutil.PathKey(p)] = true
 		} else {
 			w.roots[procutil.PathKey(e.Path)] = true
@@ -336,86 +296,15 @@ func scanRootsWithVerify(ctx context.Context, s Sources, entries []Entry, knownO
 	}
 	roots := prepareScanRoots(ctx, &w, entries)
 	priority := RootKey(s.PriorityPath)
-	verifiedMerged := map[PRKey]Proof{}
-	rank := func(e Entry) int {
-		if priority != "" && procutil.PathKey(e.Path) == priority {
-			return 0
-		}
-		if e.Group == "worktrees" && e.CleanKind == "merged_worktree" {
-			return 1
-		}
-		if e.Group == "clowder" && e.CleanKind != "" {
-			return 1
-		}
-		if e.Group == "worktrees" {
-			if proof, ok := verifiedMerged[e.PRKey]; ok && proof.Number > 0 && proof.MergeOID != "" {
-				return 2
-			}
-			return 3
-		}
-		if e.Group == "cli" {
-			return 5
-		}
-		// Read-only clowder items (including browser caches) and untracked run after worktrees.
-		return 4
-	}
-	sort.SliceStable(roots, func(i, j int) bool { return rank(roots[i]) < rank(roots[j]) })
-	if progress != nil {
-		progress(Snapshot{Status: "scanning", Entries: append(append([]Entry{}, w.result.Entries...), roots...)})
-	}
-	walkCtx := ctx
-	var cancel context.CancelFunc
-	if !s.Full {
-		walkCtx, cancel = context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-	}
-	w.ctx = walkCtx
-
-	var verification *Verification
-	applyProofs := func(v Verification) {
-		verification = &v
-		w.result.PRHint = v.PRHint
-		for k, proof := range v.Proofs {
-			if proof.Number > 0 && proof.MergeOID != "" {
-				verifiedMerged[k] = proof
+	if priority != "" {
+		for i, e := range roots {
+			if procutil.PathKey(e.Path) == priority {
+				roots[0], roots[i] = roots[i], roots[0]
+				break
 			}
 		}
 	}
-
-	joinedBeforeWorktrees := false
-	for idx := 0; idx < len(roots); idx++ {
-		e := roots[idx]
-		// Before measuring unverified worktrees, briefly wait for in-flight PR verification
-		// so confirmed-merged worktrees can move ahead of unmerged ones.
-		if done != nil && !w.stop() {
-			if !joinedBeforeWorktrees && e.Group == "worktrees" && rank(e) >= 3 {
-				joinedBeforeWorktrees = true
-				timer := time.NewTimer(2 * time.Second)
-				select {
-				case v := <-done:
-					timer.Stop()
-					done = nil
-					applyProofs(v)
-					rem := roots[idx:]
-					sort.SliceStable(rem, func(i, j int) bool { return rank(rem[i]) < rank(rem[j]) })
-					e = roots[idx]
-				case <-timer.C:
-				case <-walkCtx.Done():
-					timer.Stop()
-				}
-			} else if joinedBeforeWorktrees {
-				// Consume late proofs non-blockingly at subsequent root boundaries.
-				select {
-				case v := <-done:
-					done = nil
-					applyProofs(v)
-					rem := roots[idx:]
-					sort.SliceStable(rem, func(i, j int) bool { return rank(rem[i]) < rank(rem[j]) })
-					e = roots[idx]
-				default:
-				}
-			}
-		}
+	for _, e := range roots {
 		if w.stop() {
 			w.finish(e)
 			continue
@@ -432,18 +321,18 @@ func scanRootsWithVerify(ctx context.Context, s Sources, entries []Entry, knownO
 		w.seen = map[uint64]bool{}
 		w.measure(e)
 	}
+	var verification Verification
 	if done != nil {
-		if ctx.Err() == nil {
-			v := <-done
-			applyProofs(v)
+		select {
+		case verification = <-done:
+			w.result.PRHint = verification.PRHint
+		case <-ctx.Done():
 		}
 	}
 	for i := range w.result.Entries {
 		e := &w.result.Entries[i]
-		if verification != nil {
-			e.PR = verification.Facts[e.PRKey]
-		}
-		if proof, ok := verifiedMerged[e.PRKey]; ok && proof.Number > 0 && proof.MergeOID != "" && e.Lifecycle == "unmerged" {
+		e.PR = verification.Facts[e.PRKey]
+		if proof, ok := verification.Proofs[e.PRKey]; ok && proof.Number > 0 && proof.MergeOID != "" && e.Lifecycle == "unmerged" {
 			e.Lifecycle = "merged"
 			e.PRNumber = proof.Number
 			e.MergeOID = proof.MergeOID
@@ -452,7 +341,6 @@ func scanRootsWithVerify(ctx context.Context, s Sources, entries []Entry, knownO
 				w.result.grantCleanup(e)
 			}
 		} else if e.CleanKind == KeepBranchWorktree || e.CleanKind == ForceWorktree {
-			e.SingleOnly = e.CleanKind == ForceWorktree || e.PR == nil || e.PR.Different || (e.PR.State != "MERGED" && e.PR.State != "CLOSED")
 			w.result.grantCleanup(e)
 		}
 	}
@@ -462,6 +350,9 @@ func scanRootsWithVerify(ctx context.Context, s Sources, entries []Entry, knownO
 
 func (w *walker) measure(e Entry) {
 	w.walk(&e, e.Path, e.original, 0)
+	if e.CleanKind == "go_cache" && time.Since(time.UnixMilli(e.ModTime)) < 24*time.Hour {
+		e.CleanKind = "shared_go_cache"
+	}
 	e.SizeState = SizeComplete
 	if w.result.Truncated {
 		e.SizeState = SizePartial
@@ -486,13 +377,13 @@ func (w *walker) finish(e Entry) {
 }
 
 func (s *Snapshot) grantCleanup(e *Entry) {
-	s.CleanBytes += e.cleanBytes()
+	s.CleanBytes += e.Bytes
 }
 
 // Untracked inventories direct children without resolving a link to its target.
 func Untracked(parent string, registered map[string]bool) (out []Entry) {
-	dir := anchored(filepath.Join(parent, "worktrees"))
-	if _, err := os.Lstat(filepath.Join(parent, ".git")); !os.IsNotExist(err) {
+	dir := procutil.ResolveParent(filepath.Join(parent, "worktrees"))
+	if _, err := os.Lstat(filepath.Join(filepath.Dir(dir), ".git")); !os.IsNotExist(err) {
 		return nil
 	}
 	fi, err := os.Lstat(dir)
@@ -502,23 +393,40 @@ func Untracked(parent string, registered map[string]bool) (out []Entry) {
 	if _, err := os.Lstat(filepath.Join(dir, ".git")); !os.IsNotExist(err) {
 		return nil
 	}
+	return Derived(dir, "", registered, nil)
+}
+
+// Derived inventories direct non-repository children, optionally matching a sibling prefix.
+func Derived(dir, prefix string, registered, worktrees map[string]bool) (out []Entry) {
+	dir = procutil.ResolveParent(dir)
+	inContainer := worktrees == nil && strings.HasSuffix(strings.ToLower(filepath.Base(dir)), "-worktrees")
 	items, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
 	for _, item := range items {
+		if ProtectedName(item.Name()) || (!strings.HasPrefix(item.Name(), prefix) && !strings.EqualFold(item.Name(), prefix+"worktrees")) || strings.EqualFold(item.Name(), "worktrees") {
+			continue
+		}
 		p := filepath.Join(dir, item.Name())
-		if registered[procutil.PathKey(p)] {
+		key := procutil.PathKey(p)
+		if registered[key] {
 			continue
 		}
 		fi, err := item.Info()
-		if err != nil || (!fi.IsDir() && !link(fi)) {
+		if err != nil || (!fi.IsDir() && !link(fi) && !(inContainer && fi.Mode().IsRegular())) {
 			continue
 		}
-		if !link(fi) {
+		if fi.IsDir() && !link(fi) {
 			if _, err := os.Lstat(filepath.Join(p, ".git")); !os.IsNotExist(err) {
 				continue
 			}
+		}
+		if i := strings.LastIndexByte(key, '-'); i >= 0 && strings.EqualFold(key[i:], "-worktrees") && worktrees[key[:i]+"-worktrees"] {
+			if fi.IsDir() && !link(fi) && (prefix == "" || strings.EqualFold(item.Name(), prefix+"worktrees")) {
+				out = append(out, Derived(p, "", registered, nil)...)
+			}
+			continue
 		}
 		out = append(out, Entry{Path: p, Name: item.Name(), Group: "untracked", Category: "untracked"})
 	}
@@ -547,7 +455,7 @@ func computeGroupMeta(entries []Entry, truncated bool, truncatedReason string, p
 	for g := range counts {
 		allGroups[g] = true
 	}
-	for _, g := range []string{ScopeClowder, ScopeWorktrees, ScopeUntracked, ScopeCLI} {
+	for _, g := range []string{ScopeClowder, ScopeWorktrees, ScopeUntracked, ScopeCLI, ScopeBuild} {
 		allGroups[g] = true
 	}
 	for g := range allGroups {
@@ -577,4 +485,94 @@ func computeGroupMeta(entries []Entry, truncated bool, truncatedReason string, p
 		}
 	}
 	return groups
+}
+
+// ProtectedName excludes Git metadata and private application data from directory removal.
+func ProtectedName(name string) bool {
+	switch strings.ToLower(name) {
+	case ".git", ".clowder-scratch", "clowder.db", "memory.db", "account-profiles":
+		return true
+	}
+	return false
+}
+
+// Go stores executable outputs in a hash-d directory, ordinary outputs as files.
+func cacheItem(depth int, name string, fi os.FileInfo) bool {
+	switch depth {
+	case 0:
+		return fi.IsDir() && bucket.MatchString(name) || fi.Mode().IsRegular() && (name == "README" || name == "trim.txt" || name == "testexpire.txt")
+	case 1:
+		return artifact.MatchString(name) && (fi.Mode().IsRegular() || fi.IsDir() && strings.HasSuffix(name, "-d"))
+	case 2:
+		return fi.Mode().IsRegular() && (goruntime.GOOS != "windows" && fi.Mode()&0111 != 0 || strings.HasSuffix(strings.ToLower(name), ".exe"))
+	}
+	return false
+}
+
+var bucket = regexp.MustCompile("^[0-9a-f]{2}$")
+var artifact = regexp.MustCompile("^[0-9a-f]{64}-[ad]$")
+
+// BuildCaches inspects only direct children of Temp and two levels of project containers.
+func BuildCaches(ctx context.Context, containers []string) (out []Entry) {
+	raw, err := procutil.CommandContext(ctx, "go", "env", "GOCACHE").Output()
+	if err != nil {
+		return nil
+	}
+	shared := procutil.ResolveParent(strings.TrimSpace(string(raw)))
+	add := func(p string) bool {
+		if !filepath.IsAbs(p) || procutil.IsUNCOrDevicePath(p) || !goCache(p) {
+			return false
+		}
+		kind := "go_cache"
+		if procutil.SamePath(p, shared) {
+			kind = "shared_go_cache"
+		}
+		out = append(out, Entry{Group: ScopeBuild, Name: filepath.Base(p), Category: "go", Path: p, CleanKind: kind})
+		return true
+	}
+	add(shared)
+	var visit func(string, int)
+	visit = func(dir string, depth int) {
+		entries, _ := os.ReadDir(dir)
+		for _, d := range entries {
+			if ctx.Err() != nil {
+				return
+			}
+			if !d.IsDir() {
+				continue
+			}
+			p := filepath.Join(dir, d.Name())
+			if fi, err := d.Info(); err != nil || link(fi) {
+				continue
+			}
+			if !add(p) && depth > 1 {
+				if _, err := os.Lstat(filepath.Join(p, ".git")); os.IsNotExist(err) {
+					visit(p, depth-1)
+				}
+			}
+		}
+	}
+	visit(procutil.ResolveParent(os.TempDir()), 1)
+	for _, p := range containers {
+		visit(procutil.ResolveParent(p), 2)
+	}
+	return out
+}
+
+func goCache(p string) bool {
+	if fi, err := os.Lstat(p); err != nil || link(fi) || !fi.IsDir() {
+		return false
+	}
+	for i := range 256 {
+		fi, err := os.Lstat(filepath.Join(p, fmt.Sprintf("%02x", i)))
+		if err != nil || link(fi) || !fi.IsDir() {
+			return false
+		}
+	}
+	readme := filepath.Join(p, "README")
+	if fi, err := os.Lstat(readme); err != nil || link(fi) || !fi.Mode().IsRegular() || fi.Size() > 1024 {
+		return false
+	}
+	b, err := os.ReadFile(readme)
+	return err == nil && strings.HasPrefix(string(b), "This directory holds cached build artifacts from the Go build system.\n") && strings.Contains(string(b), "go clean -cache")
 }

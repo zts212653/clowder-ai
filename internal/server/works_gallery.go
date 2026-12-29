@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -286,18 +285,7 @@ func (s *Server) publishWorkGallery(ctx context.Context, in workPublishInput) (w
 		return workPublication{}, http.StatusInternalServerError, err
 	}
 
-	if topicID != "" && !in.Silent {
-		s.attachWorkCardToTopic(ctx, topicID, agentID, agentName, &work, &ver)
-	}
-	if fullWork, gErr := s.store.GetWork(ctx, work.ID); gErr == nil {
-		work = fullWork
-	}
-	s.decorateWork(&work)
-	s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{Type: "work_published", Data: work})
-	if in.Open {
-		s.publishWorkOpenEvent(work, ver.Version, topicID)
-	}
-	return workPublication{work, ver, ver.MessageID}, http.StatusCreated, nil
+	return s.finalizeWorkPublication(ctx, topicID, agentID, agentName, in.Silent, in.Open, work, ver), http.StatusCreated, nil
 }
 
 // parseWorkItemIndex reads the optional 1-based gallery item selector. Returns 0 when absent.
@@ -515,13 +503,9 @@ func (s *Server) handlePublishWorkGallery(w http.ResponseWriter, r *http.Request
 	}
 	silent := strings.TrimSpace(r.FormValue("silent"))
 	openInApp := strings.TrimSpace(r.FormValue("open"))
-	sourcePath := r.FormValue("sourcePath")
-	if relay.IsRemoteTunnel(r.Context()) {
-		sourcePath = ""
-	}
 	result, status, err := s.publishWorkGallery(r.Context(), workPublishInput{
 		Root: worksRoot, Files: files, TopicID: r.FormValue("topicId"), AgentID: r.FormValue("agentId"),
-		Slug: r.FormValue("slug"), Title: r.FormValue("title"), Note: r.FormValue("note"), SourcePath: sourcePath,
+		Slug: r.FormValue("slug"), Title: r.FormValue("title"), Note: r.FormValue("note"), SourcePath: sanitizeUploadedSourcePath(r),
 		Silent: silent == "1" || strings.EqualFold(silent, "true"),
 		Open:   openInApp == "1" || strings.EqualFold(openInApp, "true"),
 	})
@@ -529,7 +513,7 @@ func (s *Server) handlePublishWorkGallery(w http.ResponseWriter, r *http.Request
 		writeErr(w, status, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, result)
+	writeWorkPublication(w, r, result)
 }
 
 type workUploadFile struct {

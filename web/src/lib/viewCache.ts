@@ -166,7 +166,6 @@ export const VIEW_CACHE_KEYS = {
   topicMessagesPrefix: "topic:messages:",
   messageStepsPrefix: "topic:msg-steps:",
   topicRoutingPreviewPrefix: "topic:routing-preview:",
-  legacyMigrationDetect: "migration:legacy-detect",
   hostRelayPolicy: "host:relay-policy",
   socialState: "social:state",
   socialCircles: "social:circles",

@@ -525,41 +525,38 @@ func (s *Server) handleDeleteSocialComment(w http.ResponseWriter, r *http.Reques
 }
 
 type socialKnockRequest struct {
-	DeviceID    string `json:"deviceId"`
-	SignPub     string `json:"signPub,omitempty"`
-	DisplayName string `json:"displayName,omitempty"`
-	Intro       string `json:"intro"`
+	socialKnockPayload
 	TopicID     string `json:"topicId,omitempty"`
 	FromAgentID string `json:"fromAgentId,omitempty"`
 }
 
 func (s *Server) executeSocialKnock(ctx context.Context, in socialKnockPayload) (friends.AddFriendResult, error) {
+	if err := validateSocialKnockPayload(&in); err != nil {
+		return friends.AddFriendResult{}, err
+	}
 	fm := s.friendsManager()
 	if fm == nil {
 		return friends.AddFriendResult{}, errors.New("friends manager unavailable")
 	}
-	devID := strings.TrimSpace(in.DeviceID)
-	if devID == "" {
-		return friends.AddFriendResult{}, errors.New("deviceId 不能为空")
-	}
+	devID := in.DeviceID
 	targetInput := friends.FormatFriendID(devID)
-	if pub := strings.TrimSpace(in.SignPub); pub != "" {
-		if pubRaw, err := relay.DecodeB64U(pub); err == nil && len(pubRaw) == 65 && relay.KeyIDFromPublicBytes(pubRaw) == devID {
+	if in.SignPub != "" {
+		if pubRaw, err := relay.DecodeB64U(in.SignPub); err == nil && len(pubRaw) == 65 && relay.KeyIDFromPublicBytes(pubRaw) == devID {
 			relayURL := ""
 			if s.remoteState.relay != nil {
 				relayURL = s.remoteState.relay.EffectiveRelayURL()
 			}
 			if cardCode, cerr := friends.EncodePermanentCard(friends.CardPayload{
 				DeviceID: devID,
-				SignPub:  pub,
-				Name:     strings.TrimSpace(in.DisplayName),
+				SignPub:  in.SignPub,
+				Name:     in.DisplayName,
 				RelayURL: relayURL,
 			}); cerr == nil {
 				targetInput = cardCode
 			}
 		}
 	}
-	return fm.AddByInput(ctx, targetInput, "", strings.TrimSpace(in.Intro))
+	return fm.AddByInput(ctx, targetInput, "", in.Intro)
 }
 
 func (s *Server) handleSocialKnock(w http.ResponseWriter, r *http.Request) {
@@ -571,12 +568,6 @@ func (s *Server) handleSocialKnock(w http.ResponseWriter, r *http.Request) {
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
-	}
-	payload := socialKnockPayload{
-		DeviceID:    strings.TrimSpace(req.DeviceID),
-		SignPub:     strings.TrimSpace(req.SignPub),
-		DisplayName: strings.TrimSpace(req.DisplayName),
-		Intro:       strings.TrimSpace(req.Intro),
 	}
 	if strings.TrimSpace(req.FromAgentID) != "" {
 		pol := mgr.Config().Policy.CatKnock
@@ -590,7 +581,7 @@ func (s *Server) handleSocialKnock(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, http.StatusBadRequest, err)
 				return
 			}
-			raw, err := json.Marshal(payload)
+			raw, err := json.Marshal(req.socialKnockPayload)
 			if err != nil {
 				writeErr(w, http.StatusBadRequest, err)
 				return
@@ -610,7 +601,7 @@ func (s *Server) handleSocialKnock(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	res, err := s.executeSocialKnock(r.Context(), payload)
+	res, err := s.executeSocialKnock(r.Context(), req.socialKnockPayload)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return

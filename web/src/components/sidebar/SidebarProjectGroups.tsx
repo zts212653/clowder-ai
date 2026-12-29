@@ -4,7 +4,6 @@ import type { Project, Topic } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import {
   canDragCrossGroupInProject,
-  canDragUnitInZone,
   computeFolderVisibleWindow,
   FOLDER_TOPIC_INITIAL_LIMIT,
   mergeReorderedProjectOrder,
@@ -16,13 +15,9 @@ import {
   type SidebarProjectGroup,
 } from "../../lib/sidebarView";
 import { movePinnedUnit } from "../../lib/topicFilter";
-import type { SidebarTopUnit } from "../../lib/topicTree";
 import type { SectionDragConfig } from "./TopicGroups";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
-import {
-  SidebarTopicRow,
-  type SidebarRowContext,
-} from "./SidebarTopicRows";
+import { focusAdjacentTopicRow, type SidebarRowContext } from "./SidebarTopicRows";
 import { SidebarUnitsList } from "./SidebarUnitsList";
 import "./SidebarProjectGroups.css";
 
@@ -46,38 +41,31 @@ interface ManualGroupRenderer {
   ) => ReactNode;
 }
 
-function buildSectionTopicUnits(topics: Topic[]): SidebarTopUnit[] {
-  return topics.map((t) => ({
-    kind: "topic" as const,
-    key: t.id,
-    pinned: Boolean(t.pinned && !t.archived),
-    topic: t,
-    rows: [],
-    allTopicIds: [t.id],
-    pinTopicIds: t.pinned ? [t.id] : [],
-    pinSortOrder: t.sortOrder ?? 0,
-    manualSortOrder: t.sortOrder ?? 0,
-    latestCreatedAt: t.createdAt ?? "",
-    latestActivity: t.lastActivityAt ?? "",
-    tieBreakId: t.id,
-  }));
-}
-
-function FolderMoreRow({
+export function FolderMoreRow({
   hiddenTopicCount,
   nextStepCount,
   canCollapse,
+  initialLimit = FOLDER_TOPIC_INITIAL_LIMIT,
   onExpandMore,
   onCollapse,
 }: {
   hiddenTopicCount: number;
   nextStepCount: number;
   canCollapse: boolean;
+  initialLimit?: number;
   onExpandMore: () => void;
   onCollapse: () => void;
 }) {
   const { L } = useI18n();
   if (hiddenTopicCount <= 0 && !canCollapse) return null;
+
+  const onMoreKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      focusAdjacentTopicRow(e.currentTarget, e.key);
+    }
+  };
 
   if (hiddenTopicCount <= 0) {
     return (
@@ -86,10 +74,11 @@ function FolderMoreRow({
           type="button"
           className="sb-folder-more-btn"
           title={L(
-            `只显示最近 ${FOLDER_TOPIC_INITIAL_LIMIT} 条`,
-            `Show latest ${FOLDER_TOPIC_INITIAL_LIMIT} only`,
+            `只显示最近 ${initialLimit} 条`,
+            `Show latest ${initialLimit} only`,
           )}
           onClick={onCollapse}
+          onKeyDown={onMoreKeyDown}
         >
           <ChevronUp size={12} className="sb-folder-more-ico" />
           <span className="sb-folder-more-label">{L("收起", "Show less")}</span>
@@ -113,6 +102,7 @@ function FolderMoreRow({
         className="sb-folder-more-btn"
         title={expandTitle}
         onClick={onExpandMore}
+        onKeyDown={onMoreKeyDown}
       >
         <ChevronDown size={12} className="sb-folder-more-ico" />
         <span className="sb-folder-more-label">
@@ -124,8 +114,8 @@ function FolderMoreRow({
           type="button"
           className="sb-folder-collapse-btn"
           title={L(
-            `只显示最近 ${FOLDER_TOPIC_INITIAL_LIMIT} 条`,
-            `Show latest ${FOLDER_TOPIC_INITIAL_LIMIT} only`,
+            `只显示最近 ${initialLimit} 条`,
+            `Show latest ${initialLimit} only`,
           )}
           onClick={onCollapse}
         >
@@ -267,22 +257,19 @@ function ProjectGroupBody({
     !filterActive;
   const fullGroupOrder = group.project?.topicGroups ?? [];
   const fullGroupIdxMap = new Map(fullGroupOrder.map((n, i) => [n, i]));
-  const canReorderTopicsInGroup =
-    canDragUnitInZone(false, rowCtx.viewPrefs, rowCtx.dragGuard) &&
-    Boolean(rowCtx.onReorderTopics);
   const canCrossGroup = canDragSections && Boolean(rowCtx.onMoveTopicToGroup);
 
   return (
     <div className="sb-proj-group-body">
       {group.sections.map((section) => {
-        const { name, topics, pinnedCount, firstPinnedTopicId } = section;
+        const { name, topics, tree: sectionTree, pinnedCount, firstPinnedTopicId } = section;
         const key = `${group.id}::${name}`;
         const secLimitKey = sectionFolderLimitKey(group.id, name);
-        const visibleSection = computeFolderVisibleWindow(topics, {
+        const visibleSection = computeFolderVisibleWindow(sectionTree.units, {
           disabled: limitDisabled,
           expandedLimit: folderDisplayLimits[secLimitKey],
+          countItem: (u) => u.allTopicIds.length,
         });
-        const sectionUnits = buildSectionTopicUnits(visibleSection.items);
         const fullIdx = fullGroupIdxMap.get(name) ?? -1;
         const dragCfg: SectionDragConfig | undefined =
           canDragSections && group.project && fullIdx >= 0
@@ -311,33 +298,18 @@ function ProjectGroupBody({
           !!collapsedProjectIds[key],
           () => onToggleProjectCollapsed(key),
           <>
-            {visibleSection.items.map((t, idx) => (
-              <SidebarTopicRow
-                key={t.id}
-                topic={t}
-                urgentStyle={filterActive}
-                unitDrag={
-                  canDragSections && group.project
-                    ? {
-                        zoneId: `unit:${group.id}:g:${name}`,
-                        key: `${group.id}::g:${name}::${t.id}`,
-                        index: idx,
-                        zoneUnits: sectionUnits,
-                        pinnedZone: false,
-                        projectId: group.id,
-                        sourceGroup: name,
-                        canReorderInZone: canReorderTopicsInGroup,
-                        allowCrossGroup: canCrossGroup,
-                        onCrossGroupDrop: canCrossGroup
-                          ? (targetGroup, topic) => rowCtx.onMoveTopicToGroup?.(group.project!, topic, targetGroup)
-                          : undefined,
-                        onReorderBlocked: !canReorderTopicsInGroup ? rowCtx.onNotifyManualSortNeeded : undefined,
-                      }
-                    : undefined
-                }
-                ctx={rowCtx}
-              />
-            ))}
+            <SidebarUnitsList
+              units={visibleSection.items}
+              hasTreeBranches={sectionTree.hasTreeBranches}
+              groupId={group.id}
+              project={group.project}
+              sourceGroup={name}
+              allowCrossGroup={canCrossGroup}
+              disableDrag={!canDragSections || !group.project}
+              urgentStyle={filterActive}
+              showMultiProjectHint={false}
+              ctx={rowCtx}
+            />
             <FolderMoreRow
               hiddenTopicCount={visibleSection.hiddenTopicCount}
               nextStepCount={visibleSection.nextStepCount}

@@ -176,9 +176,9 @@ func TestReorderAccountsPersistenceAndListOrder(t *testing.T) {
 
 	// Reload from disk and verify slot isolation (g1 stays at index 1 in raw vault).
 	reloaded := NewManager(path)
-	reloaded.mu.Lock()
+	reloaded.vaultMu.Lock()
 	rv := reloaded.readVaultLocked()
-	reloaded.mu.Unlock()
+	reloaded.vaultMu.Unlock()
 	if rv.Accounts[1].ID != "g1" {
 		t.Fatalf("expected unrelated adapter g1 to stay at slot 1, got %s", rv.Accounts[1].ID)
 	}
@@ -257,7 +257,7 @@ func TestMaybeAutoSwitchFollowsManualOrderAndSkipsLapsed(t *testing.T) {
 	}
 
 	now := time.Now().UTC()
-	m.mu.Lock()
+	m.vaultMu.Lock()
 	v := VaultFile{
 		AutoSwitch: map[string]bool{AdapterCodex: true},
 		Accounts: []Account{
@@ -268,7 +268,7 @@ func TestMaybeAutoSwitchFollowsManualOrderAndSkipsLapsed(t *testing.T) {
 		},
 	}
 	if err := m.writeVaultLocked(v); err != nil {
-		m.mu.Unlock()
+		m.vaultMu.Unlock()
 		t.Fatal(err)
 	}
 	m.quotas["a-active"] = AccountQuota{
@@ -283,7 +283,7 @@ func TestMaybeAutoSwitchFollowsManualOrderAndSkipsLapsed(t *testing.T) {
 		ReadAt:  &now,
 		Windows: []QuotaWindow{{Name: "5h", UsedPercent: 20}},
 	}
-	m.mu.Unlock()
+	m.vaultMu.Unlock()
 
 	activeAcc := v.Accounts[0]
 	drv := stubReorderDriver{

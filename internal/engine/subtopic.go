@@ -28,6 +28,7 @@ type TopicLineageContext struct {
 	SourceAuthor     string
 	SourceMessage    string
 	Relations        []store.TopicRelation
+	IsRSIChild       bool
 }
 
 // SpawnSubtopicRequest describes creating a child topic from an existing source topic,
@@ -63,6 +64,7 @@ type ArchiveSubtreeResult struct {
 func (e *Engine) buildTopicLineage(ctx context.Context, tp store.Topic) TopicLineageContext {
 	var out TopicLineageContext
 	rels, err := e.store.ListRelatedTopics(ctx, tp)
+	isRSIChild := err == nil && hasEndlessParent(rels)
 	if err == nil && len(rels) > 0 {
 		rels = filterRSISiblingRelations(tp, rels)
 		if len(rels) > maxLineageRelations {
@@ -73,9 +75,11 @@ func (e *Engine) buildTopicLineage(ctx context.Context, tp store.Topic) TopicLin
 	if strings.TrimSpace(tp.SourceTopicID) != "" {
 		if src, sErr := e.store.GetTopic(ctx, tp.SourceTopicID); sErr == nil {
 			out.SourceTopicTitle = src.Title
+			isRSIChild = isRSIChild || src.EndlessMode
 		}
 	}
-	if strings.TrimSpace(tp.SourceMessageID) != "" {
+	out.IsRSIChild = isRSIChild
+	if strings.TrimSpace(tp.SourceMessageID) != "" && !isRSIChild {
 		if srcMsg, mErr := e.store.GetMessage(ctx, tp.SourceMessageID); mErr == nil {
 			out.SourceAuthor = strings.TrimSpace(srcMsg.SenderName)
 			if out.SourceAuthor == "" && srcMsg.SenderType == store.SenderUser {
@@ -104,21 +108,20 @@ func (e *Engine) ListSubtopicRelations(ctx context.Context, topicID string) ([]s
 	return filterRSISiblingRelations(tp, rels), nil
 }
 
+func hasEndlessParent(rels []store.TopicRelation) bool {
+	for _, rel := range rels {
+		if rel.Role == store.TopicRelParent && rel.Topic.EndlessMode {
+			return true
+		}
+	}
+	return false
+}
+
 // filterRSISiblingRelations hides parallel sibling subtopics from a subtopic whose direct
 // parent is in RSI (Endless) mode, preventing cross-branch copying. Root/parent views and
 // non-RSI families remain untouched.
 func filterRSISiblingRelations(tp store.Topic, rels []store.TopicRelation) []store.TopicRelation {
-	if strings.TrimSpace(tp.SourceTopicID) == "" {
-		return rels
-	}
-	parentEndless := false
-	for _, rel := range rels {
-		if rel.Role == store.TopicRelParent && rel.Topic.EndlessMode {
-			parentEndless = true
-			break
-		}
-	}
-	if !parentEndless {
+	if strings.TrimSpace(tp.SourceTopicID) == "" || !hasEndlessParent(rels) {
 		return rels
 	}
 	out := make([]store.TopicRelation, 0, len(rels))
@@ -145,8 +148,9 @@ func (e *Engine) SetTopicParent(ctx context.Context, topicID, parentTopicID stri
 // enforces agent spawn guardrails, broadcasts SSE updates, and optionally triggers an initial
 // prompt on target agent(s).
 //
-// When spawned from the daily companion topic, across different projects, or with Standalone=true,
-// it opens a standalone topic cleanly under its target project group.
+// When spawned with Standalone=true (or from a keyed topic such as the daily companion
+// topic), it opens an independent topic (IsSubtopic=false). Cross-project spawns from a
+// regular topic without Standalone=true remain child subtopics (with SpawnDepth=0).
 func (e *Engine) SpawnSubtopic(ctx context.Context, req SpawnSubtopicRequest) (SpawnSubtopicResult, error) {
 	srcID := strings.TrimSpace(req.SourceTopicID)
 	if srcID == "" {
@@ -434,7 +438,13 @@ func (e *Engine) triggerSpawnedTopicPrompt(
 			triggerMsg.SenderType = store.SenderSystem
 		}
 	}
-	_ = e.dispatchTargets(created.ID, resolvedTargets, mode, triggerMsg, false, "", routingNote, 0, "")
+	_ = e.dispatch(dispatchRequest{
+		topicID:     created.ID,
+		targets:     resolvedTargets,
+		mode:        mode,
+		trigger:     triggerMsg,
+		routingNote: routingNote,
+	})
 	if refreshed, gErr := e.store.GetTopic(ctx, created.ID); gErr == nil {
 		created = refreshed
 		e.publishTopicUpdated(refreshed)
@@ -622,7 +632,7 @@ func (e *Engine) resolveSpawnTargets(ctx context.Context, rawTargets []string, t
 	}
 	if len(out) > 0 {
 		if fromAgent {
-			if exhausted := findExhaustedAgents(out, allAgents); len(exhausted) > 0 {
+			if _, exhausted := splitExhausted(out, allAgents); len(exhausted) > 0 {
 				return nil, quotaExhaustedDelegationError(exhausted, e.resolvedLocale(ctx))
 			}
 		}
@@ -692,6 +702,7 @@ func (e *Engine) ArchiveTopicSubtree(ctx context.Context, rootTopicID string) (A
 		for _, apr := range canceledApprovals {
 			e.publishApprovalUpdated(apr)
 		}
+		e.CleanupTopicScratch(ctx, updated)
 		e.publishTopicUpdated(updated)
 		archived = append(archived, updated.ID)
 	}

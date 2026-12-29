@@ -209,7 +209,9 @@ export type DecisionSubmission =
   | { decision: "steer"; reason: string }
   | { decision: "skip" };
 
-export const DECISION_NOTE_MAX_RUNES = 500;
+// Aligned with backend store.MaxSummaryRunes (internal/store/text_limits.go).
+export const DECISION_NOTE_MAX_RUNES = 2000;
+export const DECISION_NOTE_WARN_REMAINING = 200;
 
 export function countNoteRunes(text: string) {
   return Array.from(text).length;
@@ -229,16 +231,17 @@ export function resolvePickedOptionId(
 export function resolveDecisionForm(state: DecisionFormState) {
   const reason = state.allowNote ? state.customNote.trim() : "";
   const count = countNoteRunes(reason);
+  const excess = count - DECISION_NOTE_MAX_RUNES;
   const picked = state.options.find((o) => o.id === state.pickedOptId);
   let submission: DecisionSubmission | null = null;
-  if (count <= DECISION_NOTE_MAX_RUNES) {
+  if (excess <= 0) {
     if (picked) {
       submission = { decision: "choose", option: picked.id, ...(reason && { reason }) };
     } else if (reason) {
       submission = { decision: "steer", reason };
     }
   }
-  return { picked, count, canSubmit: !!submission, submission };
+  return { picked, count, excess, canSubmit: !!submission, submission };
 }
 
 export function buildDecisionSkipSubmission(): DecisionSubmission {

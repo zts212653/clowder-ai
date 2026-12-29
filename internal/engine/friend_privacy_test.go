@@ -100,6 +100,8 @@ func TestFriendDedicatedTopicSkipsCompanionLivingMemory(t *testing.T) {
 		{name: "friend", topic: friendTopic},
 		{name: "group", topic: groupTopic, group: true},
 	} {
+		// Even if an external topic has a lead set, teammate details must never leak.
+		tc.topic.LeadAgentID = agent.ID
 		prompt, schema, compCtx, fallback, lineage := tr.buildTurnSystemPrompt(agent, tc.topic, agents, "http://127.0.0.1:1", dataPath, i18n.LocaleZhCN)
 		envText := BuildEnvironmentSnapshot(environmentInput{
 			self: agent, topic: tc.topic, allAgents: agents, lineage: lineage,
@@ -126,9 +128,24 @@ func TestFriendDedicatedTopicSkipsCompanionLivingMemory(t *testing.T) {
 	if !strings.Contains(workPrompt, "正文 `@某人` 不会唤醒同伴") {
 		t.Fatalf("normal work topic L0 missing non-wake @mention line")
 	}
-	for _, want := range []string{"OWNER_LIVING_MEMORY_SECRET", "secret_research", "PRIVATE_TEAMMATE_STRENGTH"} {
+	for _, want := range []string{"OWNER_LIVING_MEMORY_SECRET", "secret_research", "队友分工"} {
 		if !strings.Contains(workEnv, want) {
 			t.Fatalf("normal work topic environment missing %q:\n%s", want, workEnv)
+		}
+	}
+	for _, omit := range []string{"PRIVATE_TEAMMATE_STRENGTH", "PRIVATE_TEAMMATE_CAUTION"} {
+		if strings.Contains(workEnv, omit) {
+			t.Fatalf("leadless work topic must omit teammate detail %q:\n%s", omit, workEnv)
+		}
+	}
+	workTopic.LeadAgentID = agent.ID
+	leadWorkEnv := BuildEnvironmentSnapshot(environmentInput{
+		self: agent, topic: workTopic, allAgents: agents, lineage: workLineage,
+		commonsSchema: workSchema, companionMemory: workCompCtx, fallbackInstructions: workFallback, loc: i18n.LocaleZhCN,
+	}).forInitialTurn(i18n.LocaleZhCN)
+	for _, want := range []string{"PRIVATE_TEAMMATE_STRENGTH", "PRIVATE_TEAMMATE_CAUTION"} {
+		if !strings.Contains(leadWorkEnv, want) {
+			t.Fatalf("lead work topic environment missing %q:\n%s", want, leadWorkEnv)
 		}
 	}
 	if strings.TrimSpace(workCompCtx) == "" {

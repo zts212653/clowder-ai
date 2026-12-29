@@ -13,7 +13,6 @@
     opacity 110ms ease,
     transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
     visibility 0ms linear 110ms;
-  will-change: transform, opacity;
 }
 
 .clowder-tooltip.clowder-tooltip-visible {

@@ -1,4 +1,3 @@
-import "@fontsource-variable/noto-sans-sc";
 import "@fontsource-variable/noto-sans-mono";
 import { StrictMode, Suspense, lazy, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -12,7 +11,9 @@ import "./styles/markdown.css";
 import "./styles/hljs.css";
 import "./styles/works.css";
 import "./styles/staticStatus.css";
+import "./styles/mute.css";
 import { installGlobalErrorHandlers } from "./lib/clientError";
+import { installImeKeyGate } from "./lib/ime";
 import { readCachedLocale, syncDocumentLang, tr } from "./lib/i18n";
 import { relayClient } from "./lib/relayClient";
 import { initFonts } from "./lib/fontPrefs";
@@ -75,6 +76,7 @@ async function bootstrap() {
   document.documentElement.dataset.uiStyle = readCachedUIStyle();
   syncDocumentLang(readCachedLocale("local").resolvedLocale);
   installGlobalErrorHandlers();
+  installImeKeyGate();
   if (
     import.meta.env.DEV ||
     window.location.search.includes("layout-audit") ||

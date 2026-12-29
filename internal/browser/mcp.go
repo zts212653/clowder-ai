@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 
@@ -25,7 +27,7 @@ const mcpServerInstructions = `Clowder Browser supports the embedded Clowder bro
 Guidelines:
 - Start with browser_tabs (action: "new", url: ...) or browser_navigate. Tabs you open live in an isolated "Clowder" tab group behind the user's tabs and are automatically closed when your session ends or goes idle.
 - Explicitly referenced embedded user tabs can be operated directly unless paused. External user tabs are copied with shared login cookies. Never close user tabs.
-- browser_snapshot returns a compact accessibility tree with short refs like e12. Pass ref to browser_click, browser_type, browser_select, etc.
+- browser_snapshot returns a compact accessibility tree with short refs like e12. Pass ref to browser_click, browser_type, browser_select, etc. For canvas or non-accessible targets, browser_click also accepts viewport x/y coordinates (and button: "right" for context menus).
 - Most actions automatically return incremental page changes (+ / -) since your last snapshot; call browser_snapshot whenever you want the full tree again.
 - Ask the user before submitting irreversible actions (payments, posts, deletes) or when a page requires CAPTCHA/2FA.`
 
@@ -82,13 +84,15 @@ func Tools() []map[string]any {
 			"ref":         refArg("Scope snapshot to this element subtree"),
 			"maxChars":    num("Maximum characters to return (default 60000)"),
 		}),
-		toolSchema("browser_click", "Click", "Click an element by ref.", false, map[string]any{
-			"ref":        refArg("Element to click"),
+		toolSchema("browser_click", "Click", "Click an element by ref, or click at viewport coordinates (x, y) for canvas or non-accessible targets.", false, map[string]any{
+			"ref":        refArg("Element to click (provide either ref or both x and y)"),
+			"x":          num("Viewport X coordinate in CSS pixels (required with y when ref is omitted)"),
+			"y":          num("Viewport Y coordinate in CSS pixels (required with x when ref is omitted)"),
 			"double":     boolean("Double-click"),
 			"button":     enum("Mouse button", "left", "right", "middle"),
 			"modifiers":  strs("Modifier keys held while clicking (Alt, Control, Meta, Shift)"),
 			"screenshot": boolean("Include a viewport screenshot after clicking"),
-		}, "ref"),
+		}),
 		toolSchema("browser_type", "Type", "Type text into an input or contenteditable element.", false, map[string]any{
 			"ref":        refArg("Input element"),
 			"text":       str("Text to type"),
@@ -249,4 +253,46 @@ func formatMCPContent(raw json.RawMessage) []map[string]any {
 		blocks = append(blocks, map[string]any{"type": "text", "text": "ok"})
 	}
 	return blocks
+}
+
+func validateClickArgs(args map[string]any) error {
+	ref, _ := args["ref"].(string)
+	ref = strings.TrimSpace(ref)
+	rawX, hasX := args["x"]
+	rawY, hasY := args["y"]
+	hasCoords := (hasX && rawX != nil) || (hasY && rawY != nil)
+	if ref != "" && hasCoords {
+		return errors.New("BAD_ARGS: provide either ref or x/y coordinates, not both")
+	}
+	if ref == "" {
+		x, okX := parseCoord(rawX)
+		y, okY := parseCoord(rawY)
+		if !hasX || !hasY || !okX || !okY || x < 0 || y < 0 {
+			return errors.New("BAD_ARGS: provide either ref or non-negative viewport coordinates x and y")
+		}
+	}
+	if btn, ok := args["button"].(string); ok && btn != "" {
+		switch btn {
+		case "left", "right", "middle":
+		default:
+			return fmt.Errorf("BAD_ARGS: invalid button %q (expected left, right, or middle)", btn)
+		}
+	}
+	return nil
+}
+
+func parseCoord(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
+	default:
+		return 0, false
+	}
 }

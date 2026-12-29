@@ -179,3 +179,75 @@ func TestQuotaExhaustedObserverAndHandoffThenSkip(t *testing.T) {
 		return observedAgentID == "feng"
 	}, "QuotaExhaustedObserver called for feng")
 }
+
+func TestAutoScheduleAndEventWakesSkipQuotaExhaustedTargets(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	runs := map[string]int{}
+	eng, st := setupEngineWithSelf(t, func(_ *Engine, _ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		mu.Lock()
+		runs[req.AgentID]++
+		mu.Unlock()
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+		emit(runtime.Event{Kind: runtime.EventDone})
+	},
+		store.Agent{ID: "feng", Name: "feng", DisplayName: "斑斑·丰", Adapter: "mock", Available: true},
+		store.Agent{ID: "banban", Name: "banban", DisplayName: "斑斑", Adapter: "mock", Available: true},
+	)
+	eng.SetAgentReadinessResolver(func(_ context.Context, agents []store.Agent) []store.Agent {
+		for i := range agents {
+			if agents[i].ID == "feng" {
+				agents[i].QuotaExhausted, agents[i].QuotaExhaustedReason = true, "额度已耗尽（预计 14:30 恢复）"
+			}
+		}
+		return agents
+	})
+	ctx := context.Background()
+	snapshot := func() (int, int) {
+		eng.Wait()
+		mu.Lock()
+		defer mu.Unlock()
+		return runs["feng"], runs["banban"]
+	}
+	tp := mustTopic(t, st, store.Topic{Title: "定时额度感知"})
+	sched := func(manual bool, mode store.ScheduleTopicMode, ids ...string) (store.Topic, store.Message, error) {
+		return eng.TriggerSchedule(ctx, store.Schedule{ID: "s1", Name: "巡检", Prompt: "定时巡检", AgentIDs: ids, TopicMode: mode, TopicID: tp.ID}, manual, time.Now(), "")
+	}
+
+	// Partial exhaustion: wake only the healthy member and explain the skip on the trigger message.
+	if _, msg, err := sched(false, store.ScheduleTopicReuse, "feng", "banban"); err != nil || !strings.Contains(msg.RoutingNote, "斑斑·丰 当前额度已耗尽（预计 14:30 恢复），已跳过自动唤醒") {
+		t.Fatalf("partial exhaustion: err=%v note=%q", err, msg.RoutingNote)
+	}
+	if f, b := snapshot(); f != 0 || b != 1 {
+		t.Fatalf("partial exhaustion must wake only banban, got feng=%d banban=%d", f, b)
+	}
+
+	// All exhausted on an automatic run: fail before creating a topic, message or process.
+	before, _ := st.ListTopics(ctx)
+	gotTP, _, err := sched(false, store.ScheduleTopicNew, "feng")
+	after, _ := st.ListTopics(ctx)
+	if err == nil || !strings.Contains(err.Error(), "额度均已耗尽") || !strings.Contains(err.Error(), "14:30") || gotTP.ID != "" || len(after) != len(before) {
+		t.Fatalf("all-exhausted auto run: err=%v topic=%q topics %d->%d", err, gotTP.ID, len(before), len(after))
+	}
+
+	// Manual "run now" keeps explicit-@ semantics so humans can probe early recovery.
+	if _, _, err := sched(true, store.ScheduleTopicReuse, "feng"); err != nil {
+		t.Fatalf("manual run must reach exhausted member: %v", err)
+	}
+	if f, _ := snapshot(); f != 1 {
+		t.Fatalf("manual run must wake feng once, got %d", f)
+	}
+
+	// External events are automatic wakes too: partial skip with note, all-exhausted records only.
+	res, err := eng.IngestEvent(ctx, EventInput{SourceID: "ci", SourceName: "CI", Title: "构建失败", Targets: []string{"feng", "banban"}, Mode: store.EventModeWake})
+	if err != nil || len(res.Targets) != 1 || res.Targets[0] != "banban" {
+		t.Fatalf("event partial exhaustion: err=%v res=%+v", err, res)
+	}
+	res, err = eng.IngestEvent(ctx, EventInput{SourceID: "ci", SourceName: "CI", Title: "又失败", Targets: []string{"feng"}, Mode: store.EventModeWake})
+	if err != nil || res.Action != "recorded" || !strings.Contains(res.Reason, "已跳过自动唤醒") {
+		t.Fatalf("event all exhausted must record only: err=%v res=%+v", err, res)
+	}
+	if f, b := snapshot(); f != 1 || b != 2 {
+		t.Fatalf("events must never wake exhausted feng, got feng=%d banban=%d", f, b)
+	}
+}

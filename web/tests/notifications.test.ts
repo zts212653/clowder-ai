@@ -4,6 +4,7 @@ import type { Topic, Work } from "../src/lib/api.ts";
 import {
   parseDesktopBridgeHash,
   setDesktopBridgeForTest,
+  stripDesktopReloadParam,
 } from "../src/lib/desktopBridge.ts";
 import {
   DEFAULT_NOTIFICATION_PREFS,
@@ -13,7 +14,9 @@ import {
   getBrandIconSrc,
   getDesktopPermissionState,
   getThemeDarkSnapshot,
+  installAudioUnlocker,
   normalizeNotificationPrefs,
+  playAlertSound,
   refreshDesktopPermissionState,
   requestDesktopPermission,
   resetBrowserAttentionBadgeForTest,
@@ -22,6 +25,7 @@ import {
   subscribeThemeDark,
   updateBrowserAttentionBadge,
 } from "../src/lib/notifications.ts";
+import { isSilentScheduleTopic } from "../src/lib/scheduleTopics.ts";
 
 function makeTopic(overrides: Partial<Topic> = {}): Topic {
   return {
@@ -168,6 +172,17 @@ test("detectTopicAlert: background round completion respects manual stop, pause,
 
   // Manual stop suppresses done alert.
   assert.equal(detectTopicAlert(working, idleDone, { suppressedStop: true }), null);
+
+  // Silent schedule suppresses done alert, while ping and error still fire.
+  assert.equal(detectTopicAlert(working, idleDone, { suppressedDone: true }), null);
+  assert.equal(
+    detectTopicAlert(working, makeTopic({ status: "error", statusNote: "boom" }), { suppressedDone: true })?.kind,
+    "error",
+  );
+  assert.equal(
+    detectTopicAlert(working, makeTopic({ status: "needs_reply", needsReplyNote: "请确认" }), { suppressedDone: true })?.kind,
+    "ping",
+  );
 
   // Explicit auto-relay pause does not alert as done.
   assert.equal(
@@ -331,6 +346,9 @@ test("parseDesktopBridgeHash: accepts valid loopback payload and rejects invalid
     parseDesktopBridgeHash(encode({ bridgeUrl: "http://127.0.0.1:54321", token: "" })),
     null,
   );
+  assert.equal(stripDesktopReloadParam("?_desktop_reload=1"), "");
+  assert.equal(stripDesktopReloadParam("?topic=abc&_desktop_reload=2&stress=long"), "?topic=abc&stress=long");
+  assert.equal(stripDesktopReloadParam("?topic=abc"), "?topic=abc");
 });
 
 test("desktop bridge permission flow bypasses browser Notification API", async () => {
@@ -430,4 +448,78 @@ test("setBrowserFaviconTheme switches light/dark favicon links and notifies subs
     resetBrowserAttentionBadgeForTest();
     (globalThis as unknown as { document: unknown }).document = origDoc;
   }
+});
+
+test("alert audio frees the output device once idle and still plays while a suspend is in flight", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
+  const startedIn: string[] = [];
+  let state = "suspended";
+  // Like real browsers, state only flips after the call returns.
+  const moveTo = async (next: string) => {
+    await Promise.resolve();
+    state = next;
+  };
+  class FakeAudioContext {
+    currentTime = 0;
+    destination = {};
+    get state() { return state; }
+    resume() { return moveTo("running"); }
+    suspend() { return moveTo("suspended"); }
+    createGain() { return { gain: param, connect() {} }; }
+    createOscillator() {
+      return { frequency: param, connect() {}, start: () => startedIn.push(state), stop() {} };
+    }
+  }
+  const win = Object.assign(new EventTarget(), { AudioContext: FakeAudioContext });
+  const origWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { value: win, configurable: true });
+  const uninstall = installAudioUnlocker();
+  t.after(() => {
+    uninstall();
+    if (origWindow) Object.defineProperty(globalThis, "window", origWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  });
+
+  win.dispatchEvent(new Event("pointerdown"));
+  await settle();
+  assert.equal(state, "running", "first gesture unlocks audio");
+  t.mock.timers.tick(1500);
+  await settle();
+  assert.equal(state, "suspended", "unlocking alone must not hold the device");
+
+  playAlertSound("done");
+  await settle();
+  t.mock.timers.tick(1000);
+  playAlertSound("ping");
+  await settle();
+  t.mock.timers.tick(1000);
+  await settle();
+  assert.equal(state, "running", "a newer chime postpones the release");
+
+  t.mock.timers.tick(500);
+  assert.equal(state, "running", "suspend is still in flight");
+  playAlertSound("error");
+  await settle();
+  assert.equal(state, "running");
+  assert.deepEqual(new Set(startedIn), new Set(["running"]));
+  assert.equal(startedIn.length, 8, "done, ping and error tones all start");
+
+  t.mock.timers.tick(1500);
+  await settle();
+  assert.equal(state, "suspended");
+});
+
+test("isSilentScheduleTopic matches new-mode scheduleId and reuse-mode bound topicId only when silent", () => {
+  const schedules = [
+    { id: "s-silent-new", silent: true, topicMode: "new" as const, topicId: "" },
+    { id: "s-silent-reuse", silent: true, topicMode: "reuse" as const, topicId: "t-reuse" },
+    { id: "s-loud-reuse", silent: false, topicMode: "reuse" as const, topicId: "t-loud" },
+  ];
+
+  assert.equal(isSilentScheduleTopic({ id: "t-new-1", scheduleId: "s-silent-new" }, schedules), true);
+  assert.equal(isSilentScheduleTopic({ id: "t-reuse", scheduleId: "" }, schedules), true);
+  assert.equal(isSilentScheduleTopic({ id: "t-loud", scheduleId: "s-loud-reuse" }, schedules), false);
+  assert.equal(isSilentScheduleTopic({ id: "t-manual", scheduleId: "" }, schedules), false);
 });

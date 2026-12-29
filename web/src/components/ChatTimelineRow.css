@@ -45,9 +45,20 @@
 }
 
 .msg-user-main > .msg-user,
-.msg-user-col > .msg-user {
+.msg-user-col > .msg-user,
+.msg-user-bubble-line > .msg-user {
   align-self: auto;
   max-width: none;
+  min-width: 0;
+}
+
+.msg-user-bubble-line {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .msg-user-col {
@@ -571,12 +582,6 @@
   color: var(--ink);
   min-width: 0;
   word-break: break-word;
-}
-
-.dm-peer-topic.is-removed {
-  color: var(--ink-3);
-  background: var(--selected);
-  cursor: default;
 }
 
 .dm-peer-topic.is-device {

@@ -181,11 +181,16 @@ func (e *Engine) ensureKeyedTopicWithSource(ctx context.Context, key, title, def
 	if strings.TrimSpace(defaultAgentID) != "" {
 		preferred = []string{strings.TrimSpace(defaultAgentID)}
 	}
+	initialMuted := false
+	if peerID := store.FriendDeviceIDFromExternalKey(key); peerID != "" {
+		initialMuted = e.isFriendMuted(peerID)
+	}
 	created, err := e.store.CreateTopic(ctx, store.Topic{
 		Title:             title,
 		TitleSource:       titleSource,
 		ExternalKey:       key,
 		Status:            store.TopicIdle,
+		Muted:             initialMuted,
 		PreferredAgentIDs: preferred,
 	}, nil)
 	if err != nil {
@@ -580,19 +585,9 @@ func (e *Engine) steerOrEnqueueFriendMessage(topicID, agentID string, isFriendTo
 }
 
 func (e *Engine) trySteerFriendActive(topicID, agentID string, isFriendTopic bool, friendDeviceID, threadID, promptText, seenMsgID string, attachments ...runtime.Attachment) bool {
-	if e.hasRemoteSlot(topicID, agentID) {
-		// In a dedicated friend topic we cannot verify the predecessor's active threadId,
-		// so enqueue locally and let waitForPredecessorSlots serialize after handover drains.
-		if isFriendTopic {
-			return false
-		}
-		ok, _ := e.trySteerRemote(topicID, agentID, promptText, seenMsgID, true, true, attachments...)
-		return ok
-	}
+	// In a dedicated friend topic we cannot verify the predecessor's active threadId,
+	// so steer locally only and let waitForPredecessorSlots serialize after handover drains.
 	allowLocked := func(s *agentSlot) bool {
-		if normalizeChannel(s.activeChannel) != store.ChannelPublic {
-			return false
-		}
 		if isFriendTopic {
 			return threadID != "" && s.activeFriendThreadID == threadID && s.activeFriendDeviceID == friendDeviceID
 		}
@@ -601,7 +596,17 @@ func (e *Engine) trySteerFriendActive(topicID, agentID string, isFriendTopic boo
 		}
 		return threadID != "" && s.activeFriendThreadID == threadID && s.activeFriendDeviceID == friendDeviceID
 	}
-	ok, _ := e.trySteerLocalWithGuard(topicID, agentID, promptText, seenMsgID, true, allowLocked, attachments...)
+	ok, _ := e.steerActive(steerRequest{
+		topicID:      topicID,
+		agentID:      agentID,
+		text:         promptText,
+		seenMsgID:    seenMsgID,
+		attachments:  attachments,
+		publicOnly:   true,
+		splitSegment: true,
+		localOnly:    isFriendTopic,
+		allowSlot:    allowLocked,
+	})
 	return ok
 }
 

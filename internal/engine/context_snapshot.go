@@ -38,6 +38,7 @@ type environmentSnapshot struct {
 type envPart struct {
 	key, group, zh, en, prefix, body string
 	inSystem                         bool // lives in SystemPrompt (skipped on initial <environment> and on NativeMutable resume)
+	hashOnly                         bool // delivered separately as a prompt prefix
 	liveRealtime                     bool // surfaced on legacy v1/v2 -> v3 migration turn when non-empty
 }
 
@@ -88,6 +89,7 @@ func BuildEnvironmentSnapshot(in environmentInput) environmentSnapshot {
 		parts = append(parts, envPart{key: "quota:" + id, group: "quota", zh: "同伴额度状态", en: "Teammate Quota"})
 	}
 	parts = append(parts,
+		envPart{key: "goal", hashOnly: true, body: formatEnvEndlessGoal(in.topic)},
 		envPart{key: "concurrent", group: "concurrent", zh: "同项目并发状态", en: "Same-Project Concurrent Activity", liveRealtime: true, body: formatConcurrentPeersNotice(in.concurrentPeers, in.loc)},
 	)
 
@@ -447,7 +449,7 @@ func (s environmentSnapshot) forInitialTurn(loc i18n.Locale) string {
 	total, prev := 0, ""
 	for i := range s.parts {
 		p := &s.parts[i]
-		if p.inSystem || (strings.TrimSpace(p.body) == "" && strings.TrimSpace(p.prefix) == "") {
+		if p.hashOnly || p.inSystem || (strings.TrimSpace(p.body) == "" && strings.TrimSpace(p.prefix) == "") {
 			continue
 		}
 		if p.group != prev {
@@ -467,7 +469,7 @@ func (s environmentSnapshot) forInitialTurn(loc i18n.Locale) string {
 	prev = ""
 	for i := range s.parts {
 		p := &s.parts[i]
-		if p.inSystem || (strings.TrimSpace(p.body) == "" && strings.TrimSpace(p.prefix) == "") {
+		if p.hashOnly || p.inSystem || (strings.TrimSpace(p.body) == "" && strings.TrimSpace(p.prefix) == "") {
 			continue
 		}
 		if p.group != prev {
@@ -522,7 +524,7 @@ func (s environmentSnapshot) forResumeTurn(previous string, loc i18n.Locale, mod
 			continue
 		}
 		part := s.parts[idx]
-		if part.inSystem && mode == runtime.SystemPromptNativeMutable {
+		if part.hashOnly || (part.inSystem && mode == runtime.SystemPromptNativeMutable) {
 			continue
 		}
 		prefix, body := part.prefix, part.body
@@ -540,6 +542,29 @@ func (s environmentSnapshot) forResumeTurn(previous string, loc i18n.Locale, mod
 		}
 	}
 	return col.render("environment_update")
+}
+
+func formatEnvEndlessGoal(topic store.Topic) string {
+	if goal := strings.TrimSpace(topic.EndlessGoal); topic.EndlessMode && goal != "" {
+		return strings.TrimSpace(topic.EndlessGoalSource) + "\n" + goal
+	}
+	return ""
+}
+
+func (s environmentSnapshot) endlessGoalChanged(previous string) bool {
+	goalHash := func(snapshot string) string {
+		rest, ok := strings.CutPrefix(snapshot, environmentSnapshotVersionPrefix)
+		for ok {
+			var entry string
+			entry, rest, ok = strings.Cut(rest, ";")
+			if value, found := strings.CutPrefix(entry, "goal="); found {
+				return value
+			}
+		}
+		return ""
+	}
+	old, cur := goalHash(previous), goalHash(s.hash)
+	return old != "" && cur != "" && old != cur
 }
 
 func clearedEnvNotice(key string, loc i18n.Locale) string {

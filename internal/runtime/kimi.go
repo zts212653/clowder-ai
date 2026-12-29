@@ -58,16 +58,8 @@ func ParseKimiCredentialJSON(raw []byte) (token, refresh, email string, revoked,
 	return token, refresh, email, false, token != "" || refresh != ""
 }
 
-// ResolveKimiCredential locates the active Kimi Code 2.x (`credentials/<name>.json`) or legacy 1.x
-// (`credentials.json` / `auth.json`) credential inside dir, skipping revoked 2.x records.
-// When config.toml explicitly binds [providers."managed:kimi-code".oauth].key, only that exact
-// credential file is inspected so a revoked/missing region never falls back to another region's token.
-func ResolveKimiCredential(dir string) (KimiCredential, bool) {
-	if strings.TrimSpace(dir) == "" {
-		return KimiCredential{}, false
-	}
-	var cfgRaw, storageName, region string
-	var managedOK bool
+func kimiCredentialCandidates(dir string) (candidates []string, cfgRaw, region string, managedOK bool) {
+	var storageName string
 	if b, err := os.ReadFile(filepath.Join(dir, "config.toml")); err == nil {
 		cfgRaw = string(b)
 		storageName, region, managedOK = parseKimiManagedProvider(cfgRaw)
@@ -79,11 +71,22 @@ func ResolveKimiCredential(dir string) (KimiCredential, bool) {
 			}
 		}
 	}
-
-	candidates := []string{"credentials/kimi-code.json", "credentials.json", "auth.json"}
+	candidates = []string{"credentials/kimi-code.json", "credentials.json", "auth.json"}
 	if storageName != "" {
 		candidates = []string{"credentials/" + storageName + ".json"}
 	}
+	return candidates, cfgRaw, region, managedOK
+}
+
+// ResolveKimiCredential locates the active Kimi Code 2.x (`credentials/<name>.json`) or legacy 1.x
+// (`credentials.json` / `auth.json`) credential inside dir, skipping revoked 2.x records.
+// When config.toml explicitly binds [providers."managed:kimi-code".oauth].key, only that exact
+// credential file is inspected so a revoked/missing region never falls back to another region's token.
+func ResolveKimiCredential(dir string) (KimiCredential, bool) {
+	if strings.TrimSpace(dir) == "" {
+		return KimiCredential{}, false
+	}
+	candidates, cfgRaw, region, managedOK := kimiCredentialCandidates(dir)
 	for _, rel := range candidates {
 		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
 		if err != nil || len(bytes.TrimSpace(raw)) == 0 {
@@ -108,6 +111,26 @@ func ResolveKimiCredential(dir string) (KimiCredential, bool) {
 		return cred, true
 	}
 	return KimiCredential{}, false
+}
+
+// HasRevokedKimiCredential reports whether dir contains an explicitly revoked Kimi 2.x
+// credential file and no active non-revoked credential.
+func HasRevokedKimiCredential(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	candidates, _, _, _ := kimiCredentialCandidates(dir)
+	sawRevoked := false
+	for _, rel := range candidates {
+		if raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel))); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+			_, _, _, revoked, ok := ParseKimiCredentialJSON(raw)
+			if ok {
+				return false
+			}
+			sawRevoked = sawRevoked || revoked
+		}
+	}
+	return sawRevoked
 }
 
 // MergeKimiManagedConfig updates only the [providers."managed:kimi-code"] provider
@@ -274,17 +297,72 @@ func probeKimiModels(ctx context.Context, _ string) (probedModelsResult, bool) {
 }
 
 func parseKimiConfigToml(src string) (probedModelsResult, bool) {
+	type kimiModelConfig struct {
+		SupportEfforts []string `toml:"support_efforts"`
+		DefaultEffort  string   `toml:"default_effort"`
+		Overrides      struct {
+			DefaultEffort string `toml:"default_effort"`
+		} `toml:"overrides"`
+	}
 	var doc struct {
-		DefaultModel string         `toml:"default_model"`
-		Models       map[string]any `toml:"models"`
+		DefaultModel    string `toml:"default_model"`
+		DefaultThinking *bool  `toml:"default_thinking"`
+		Thinking        struct {
+			Enabled *bool  `toml:"enabled"`
+			Effort  string `toml:"effort"`
+		} `toml:"thinking"`
+		Models map[string]kimiModelConfig `toml:"models"`
 	}
 	md, err := toml.Decode(normalizeTOMLInput(src), &doc)
 	if err != nil {
 		return probedModelsResult{}, false
 	}
+	type kimiEffortMeta struct {
+		levels    []string
+		defEffort string
+	}
+	thinkingEnabled := doc.Thinking.Enabled
+	if thinkingEnabled == nil {
+		thinkingEnabled = doc.DefaultThinking
+	}
+	thinkingDisabled := thinkingEnabled != nil && !*thinkingEnabled
+	metaByID := make(map[string]kimiEffortMeta, len(doc.Models))
+	for alias, cfg := range doc.Models {
+		id := strings.TrimSpace(alias)
+		if id == "" {
+			continue
+		}
+		levels := normalizeEffortLevels(cfg.SupportEfforts)
+		defEffort := ""
+		if !thinkingDisabled {
+			for _, candidate := range []string{doc.Thinking.Effort, cfg.Overrides.DefaultEffort, cfg.DefaultEffort} {
+				candidate = strings.TrimSpace(candidate)
+				if candidate == "" {
+					continue
+				}
+				for _, level := range levels {
+					if level == candidate {
+						defEffort = candidate
+						break
+					}
+				}
+				if defEffort != "" {
+					break
+				}
+			}
+		}
+		metaByID[id] = kimiEffortMeta{levels: levels, defEffort: defEffort}
+	}
+
 	var res probedModelsResult
 	res.DefaultModel = strings.TrimSpace(doc.DefaultModel)
 	res.DefaultModelLabel = res.DefaultModel
+	if meta, ok := metaByID[res.DefaultModel]; ok {
+		if len(meta.levels) > 0 {
+			res.DefaultEffortLevels = append([]string(nil), meta.levels...)
+		}
+		res.DefaultEffort = meta.defEffort
+	}
 	seen := map[string]bool{}
 	addModel := func(id string) {
 		id = strings.TrimSpace(id)
@@ -292,11 +370,18 @@ func parseKimiConfigToml(src string) (probedModelsResult, bool) {
 			return
 		}
 		seen[id] = true
-		res.Options = append(res.Options, ModelOption{
+		opt := ModelOption{
 			ID:        id,
 			Label:     id,
 			IsDefault: res.DefaultModel != "" && id == res.DefaultModel,
-		})
+		}
+		if meta, ok := metaByID[id]; ok {
+			if len(meta.levels) > 0 {
+				opt.EffortLevels = append([]string(nil), meta.levels...)
+			}
+			opt.DefaultEffort = meta.defEffort
+		}
+		res.Options = append(res.Options, opt)
 	}
 	if res.DefaultModel != "" {
 		addModel(res.DefaultModel)

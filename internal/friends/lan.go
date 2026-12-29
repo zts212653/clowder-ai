@@ -27,6 +27,7 @@ const (
 	lanTunnelStreamPath  = "/friends/v1/tunnel/stream"
 	lanHeaderMarker      = "X-Clowder-Friends"
 	lanDialTimeout       = 400 * time.Millisecond
+	lanProbeGrace        = 25 * time.Millisecond
 	lanRequestTimeout    = 3 * time.Second
 	lanBundleIdleTimeout = 60 * time.Second
 	lanIdleRefreshStep   = 2 * time.Second
@@ -203,10 +204,10 @@ func lanAddrPriority(hostPort string) int {
 		return 0
 	case ip[0] == 10:
 		return 1
-	case ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31:
-		return 2
 	case ip[0] == 100 && ip[1] >= 64 && ip[1] <= 127:
-		return 3 // Tailscale / CGNAT mesh
+		return 2 // Tailscale / CGNAT mesh beats Docker/WSL 172.16-31 virtual bridges
+	case ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31:
+		return 3
 	default:
 		return 4
 	}
@@ -640,6 +641,18 @@ func (e *lanHTTPError) Error() string { return e.msg }
 // rankReachableLANAddrs probes TCP reachability in parallel with a tight timeout
 // without sending any application payload, returning reachable addresses fastest-first.
 func rankReachableLANAddrs(ctx context.Context, addrs []string) []string {
+	return rankReachableLANAddrsWithDial(ctx, addrs, func(pctx context.Context, target string) error {
+		d := net.Dialer{Timeout: lanDialTimeout}
+		c, err := d.DialContext(pctx, "tcp4", target)
+		if err != nil {
+			return err
+		}
+		_ = c.Close()
+		return nil
+	})
+}
+
+func rankReachableLANAddrsWithDial(ctx context.Context, addrs []string, dial func(context.Context, string) error) []string {
 	if len(addrs) <= 1 {
 		return addrs
 	}
@@ -658,22 +671,34 @@ func rankReachableLANAddrs(ctx context.Context, addrs []string) []string {
 			continue
 		}
 		go func(target string) {
-			d := net.Dialer{Timeout: lanDialTimeout}
-			c, err := d.DialContext(probeCtx, "tcp4", target)
-			if err != nil {
+			if err := dial(probeCtx, target); err != nil {
 				ch <- probeRes{addr: target, ok: false}
 				return
 			}
-			_ = c.Close()
 			ch <- probeRes{addr: target, ok: true}
 		}(a)
 	}
 
 	var reachable []string
+	var graceTimer *time.Timer
+	var graceCh <-chan time.Time
+	defer func() {
+		if graceTimer != nil {
+			graceTimer.Stop()
+		}
+	}()
 	for i := 0; i < len(addrs); i++ {
-		res := <-ch
-		if res.ok {
-			reachable = append(reachable, res.addr)
+		select {
+		case res := <-ch:
+			if res.ok {
+				reachable = append(reachable, res.addr)
+				if graceTimer == nil && i+1 < len(addrs) {
+					graceTimer = time.NewTimer(lanProbeGrace)
+					graceCh = graceTimer.C
+				}
+			}
+		case <-graceCh:
+			return reachable
 		}
 	}
 	return reachable

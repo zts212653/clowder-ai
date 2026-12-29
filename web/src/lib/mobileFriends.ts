@@ -1,31 +1,21 @@
-import {
-  isFriendTopic,
-  isSocialFriendMailTopic,
-  type CatGroupSnapshot,
-  type CatGroupView,
-  type FriendView,
-  type GroupWorkingEvent,
-  type Locale,
-  type Topic,
+import type {
+  CatGroupSnapshot,
+  CatGroupView,
+  FriendView,
+  GroupWorkingEvent,
+  Locale,
+  Topic,
 } from "./api.ts";
-import {
-  effectiveReplyPolicy,
-  extractFriendDeviceIdFromFriendThreadTopic,
-  extractFriendDeviceIdFromTopic,
-} from "./friendPrivacy.ts";
+import { effectiveReplyPolicy } from "./friendPrivacy.ts";
 import { tr } from "./i18n.ts";
-import {
-  buildSidebarSocialItems,
-  resolveDirectFriendPeer,
-  stripFriendTitlePrefix,
-  type SidebarSocialItem,
-} from "./sidebarCatGroups.ts";
+import { buildSidebarSocialBuckets, type SidebarSocialItem } from "./sidebarCatGroups.ts";
 
 export type MobileFriendsSubTab = "chats" | "groups" | "friends" | "requests";
 
-export interface MobileSocialConversationItem extends SidebarSocialItem {
-  displayName: string;
-  friendDeviceId: string;
+export type MobileSocialConversationItem = SidebarSocialItem;
+
+export interface MobileFriendSections {
+  conversations: MobileSocialConversationItem[];
 }
 
 export interface MobileFriendsBadgeSummary {
@@ -36,73 +26,41 @@ export interface MobileFriendsBadgeSummary {
 }
 
 /**
- * Builds the WeChat-style unified mobile conversation list for cat groups, 1:1 friend
- * chats, and unassigned incoming cat-friend mail threads, reusing `buildSidebarSocialItems`
- * so pinned items stay on top and active conversations float immediately to the top.
+ * Builds the sorted mobile Friends & Groups conversation list (cat groups + 1:1 friend chats).
  */
-export function buildMobileSocialConversations(args: {
+export function buildMobileFriendSections(args: {
   groups: readonly CatGroupView[];
   topics: readonly Topic[];
   friends: readonly FriendView[];
   myDeviceId?: string;
   topicPendingCounts?: ReadonlyMap<string, number>;
   activeTopicId?: string | null;
-}): MobileSocialConversationItem[] {
-  const activeTopics = args.topics.filter((t) => !t.archived);
-  const topicsById = new Map<string, Topic>(activeTopics.map((t) => [t.id, t]));
-  const friendTopics = activeTopics.filter((t) => isFriendTopic(t));
-  const friendMailTopics = activeTopics.filter((t) => isSocialFriendMailTopic(t));
+}): MobileFriendSections {
   const friendsByDeviceId = new Map<string, FriendView>(
     args.friends.map((f) => [f.deviceId, f]),
   );
-
-  const items = buildSidebarSocialItems({
+  const { socialItems } = buildSidebarSocialBuckets({
     groups: args.groups,
-    friendTopics,
-    friendMailTopics,
+    topics: args.topics,
     myDeviceId: args.myDeviceId,
-    friendPrefix: "",
     friendsByDeviceId,
-    topicsById,
     topicPendingCounts: args.topicPendingCounts,
     activeTopicId: args.activeTopicId ?? null,
     isTopicSelectionAllowed: Boolean(args.activeTopicId),
   });
-
-  return items.map((item) => {
-    const directPeer =
-      item.kind === "group" && item.group && item.isDirect
-        ? resolveDirectFriendPeer(item.group, args.myDeviceId, friendsByDeviceId)
-        : null;
-    const friendDeviceId =
-      item.friendDeviceId ||
-      (item.kind === "friend"
-        ? (item.friend?.deviceId ?? (item.topic ? extractFriendDeviceIdFromTopic(item.topic) : ""))
-        : item.kind === "mail"
-          ? (item.friend?.deviceId ?? (item.topic ? extractFriendDeviceIdFromFriendThreadTopic(item.topic) : ""))
-          : (directPeer?.deviceId ?? ""));
-    const displayName =
-      item.kind === "friend"
-        ? item.friend?.name?.trim() || stripFriendTitlePrefix(item.name)
-        : item.kind === "mail"
-          ? item.name
-          : directPeer?.label || item.name;
-    return {
-      ...item,
-      friend: item.friend ?? directPeer?.friend,
-      displayName,
-      friendDeviceId,
-    };
-  });
+  return { conversations: socialItems };
 }
 
 export function computeMobileFriendsBadge(
-  conversations: readonly Pick<MobileSocialConversationItem, "unread" | "hasAttention">[],
+  conversations: readonly (Pick<MobileSocialConversationItem, "unread" | "hasAttention"> & {
+    muted?: boolean;
+  })[],
   incomingRequests: number,
 ): MobileFriendsBadgeSummary {
   let unreadMessages = 0;
   let hasAttention = incomingRequests > 0;
   for (const item of conversations) {
+    if (item.muted) continue;
     unreadMessages += Math.max(0, item.unread || 0);
     if (item.hasAttention) hasAttention = true;
   }
@@ -154,11 +112,13 @@ export function filterMobileConversations(
   const q = query.trim().toLowerCase();
   if (!q) return [...items];
   return items.filter((item) => {
-    if (item.displayName.toLowerCase().includes(q) || item.name.toLowerCase().includes(q)) {
+    if (item.name.toLowerCase().includes(q)) {
       return true;
     }
     if ((item.topic?.statusNote ?? "").toLowerCase().includes(q)) return true;
     if ((item.topic?.needsReplyNote ?? "").toLowerCase().includes(q)) return true;
+    if ((item.topic?.lastMessagePreview ?? "").toLowerCase().includes(q)) return true;
+    if ((item.topic?.lastMessageSender ?? "").toLowerCase().includes(q)) return true;
     if (item.group) {
       return item.group.members.some(
         (m) =>
@@ -189,6 +149,66 @@ export function filterMobileFriends(
       f.cats.some((c) => c.name.toLowerCase().includes(q))
     );
   });
+}
+
+/**
+ * Clears the local search query only when an externally focused conversation
+ * exists in `items` but is currently hidden by `query`.
+ */
+export function reconcileSocialQueryOnFocus(
+  items: readonly MobileSocialConversationItem[],
+  activeTopicId: string | null,
+  query: string,
+): string {
+  if (!activeTopicId || !query.trim()) return query;
+  if (!items.some((it) => it.topicId === activeTopicId)) return query;
+  if (filterMobileConversations(items, query).some((it) => it.topicId === activeTopicId)) {
+    return query;
+  }
+  return "";
+}
+
+export function formatSocialConversationSubtitle(
+  item: MobileSocialConversationItem,
+  L: (zh: string, en: string) => string,
+): string {
+  const note = (item.topic?.needsReplyNote || item.topic?.statusNote || "").trim();
+  const preview = (item.topic?.lastMessagePreview ?? "").trim();
+  const previewSender = (item.topic?.lastMessageSender ?? "").trim();
+  const sep = L("：", ": ");
+
+  if (item.kind === "group" && item.group && !item.isDirect) {
+    if (item.isError && item.topic?.statusNote?.trim()) return item.topic.statusNote.trim();
+    if (preview) {
+      return previewSender ? `${previewSender}${sep}${preview}` : preview;
+    }
+    const base = L(`${item.group.members.length} 人`, `${item.group.members.length} members`);
+    if (note) return `${base} · ${note}`;
+    const catNames = item.group.members
+      .flatMap((m) => m.cats.map((c) => c.name))
+      .slice(0, 3)
+      .join("、");
+    return catNames ? `${base} · ${catNames}` : base;
+  }
+  if (item.isError && item.topic?.statusNote?.trim()) return item.topic.statusNote.trim();
+  if (preview) {
+    const showSender = previewSender && previewSender !== item.name.trim();
+    return showSender ? `${previewSender}${sep}${preview}` : preview;
+  }
+  if (note) return note;
+  if (item.friend) {
+    const status = item.friend.status === "offline" ? L("离线", "Offline") : L("在线", "Online");
+    const cats = item.friend.cats.map((c) => c.name).slice(0, 2).join("、");
+    return cats ? `${status} · ${L("开放", "Open")} ${cats}` : status;
+  }
+  if (item.group) {
+    const catNames = item.group.members
+      .flatMap((m) => m.cats.map((c) => c.name))
+      .slice(0, 2)
+      .join("、");
+    if (catNames) return catNames;
+  }
+  return L("1 对 1 好友对话", "Direct friend chat");
 }
 
 export function applyGroupWorkingUpdate(

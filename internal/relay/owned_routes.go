@@ -79,7 +79,7 @@ func isOwnedNodeExplicitlyDenied(method string, rest []string) bool {
 		}
 		return len(rest) == 4 && rest[2] == "file" && (rest[3] == "reveal" || rest[3] == "open")
 	case "works":
-		return len(rest) == 3 && rest[2] == "open"
+		return (len(rest) == 3 && rest[2] == "open") || (len(rest) == 5 && rest[2] == "versions" && rest[4] == "reveal")
 	case "friends":
 		return len(rest) == 2 && (rest[1] == "profile" || rest[1] == "requests")
 	case "groups":
@@ -113,6 +113,8 @@ var ownedNodeAllowPatterns = compileOwnedNodePatterns([]string{
 	"GET feedback/status",
 	"GET feedback/log-summary",
 	"POST feedback/submit",
+	"POST feedback/records/sync",
+	"POST feedback/records/remove",
 	"GET telemetry",
 	"PUT telemetry",
 	"GET telemetry/preview",
@@ -185,6 +187,7 @@ var ownedNodeAllowPatterns = compileOwnedNodePatterns([]string{
 	"DELETE friends/{id}",
 	"DELETE friends/requests/{id}",
 	"POST friends/{id}/probe",
+	"GET groups/{id}/files",
 	"POST groups/{id}/files/{fileId}/materialize",
 	"GET social/state",
 	"GET social/circles",

@@ -409,6 +409,98 @@ func TestIsTestTelemetryVersion(t *testing.T) {
 			t.Errorf("expected IsTestTelemetryVersion(%q)=false", v)
 		}
 	}
+	if !IsTestTelemetryRecord("v2.1.2", []string{"mock"}) || !IsTestTelemetryRecord("v3.0.0", []string{"codex", "mock"}) {
+		t.Errorf("expected mock adapter records to be classified as test")
+	}
+	if IsTestTelemetryRecord("v2.1.1-publicfix1", []string{"codex", "deepseek"}) {
+		t.Errorf("expected custom non-mock release suffix not to be misclassified as test")
+	}
+}
+
+func TestTelemetryReporterActivationRefreshAndMockGuard(t *testing.T) {
+	t.Setenv("DO_NOT_TRACK", "")
+	t.Setenv("CLOWDER_TELEMETRY", "")
+	t.Setenv("CLOWDER_TELEMETRY_URL", "")
+	t.Setenv("CLOWDER_TELEMETRY_ALLOW_DEV", "")
+
+	var hits atomic.Int32
+	var lastMu sync.Mutex
+	var last TelemetryPayload
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var p TelemetryPayload
+		_ = json.Unmarshal(body, &p)
+		lastMu.Lock()
+		last = p
+		lastMu.Unlock()
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	st := newFakeTelemetryStore()
+	st.clis = []string{"mock"}
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	rep := NewTelemetryReporter(TelemetryOptions{
+		Store:              st,
+		Endpoint:           srv.URL,
+		Version:            "v2.1.2",
+		Mode:               "desktop",
+		MinInterval:        24 * time.Hour,
+		InitialDelay:       time.Hour,
+		CheckInterval:      time.Hour,
+		ActivationDebounce: 15 * time.Millisecond,
+		Now:                func() time.Time { return now },
+	})
+
+	// Mock adapter instances are suppressed even on release version tags.
+	if rep.SendIfDue(context.Background()) || hits.Load() != 0 {
+		t.Fatalf("expected mock adapter payload to be suppressed, hits=%d", hits.Load())
+	}
+
+	// Real install sends an initial empty heartbeat (0 messages, 0 tokens).
+	st.mu.Lock()
+	st.clis = []string{"codex"}
+	st.stats = TelemetryStats{TopicsTotal: 1, AgentsTotal: 1}
+	st.mu.Unlock()
+	if !rep.SendIfDue(context.Background()) || hits.Load() != 1 {
+		t.Fatalf("expected initial empty heartbeat to send once, hits=%d", hits.Load())
+	}
+
+	// Within 24h cooldown, still-empty stats must NOT send a duplicate empty heartbeat.
+	now = now.Add(10 * time.Minute)
+	if rep.SendIfDue(context.Background()) || hits.Load() != 1 {
+		t.Fatalf("expected no duplicate empty heartbeat within cooldown, hits=%d", hits.Load())
+	}
+
+	// Once real activity occurs, NotifyActivity triggers one debounced activation refresh within 24h.
+	rep.Start()
+	defer rep.Stop()
+	st.mu.Lock()
+	st.stats = TelemetryStats{TopicsTotal: 1, AgentsTotal: 1, MessagesTotal: 2, AgentTurns24h: 1, TokensTotal: 1500, Tokens24h: 1500}
+	st.mu.Unlock()
+	rep.NotifyActivity()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for hits.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("expected activation refresh heartbeat after NotifyActivity, hits=%d", hits.Load())
+	}
+	lastMu.Lock()
+	gotMsgs := last.Stats.MessagesTotal
+	lastMu.Unlock()
+	if gotMsgs != 2 {
+		t.Fatalf("expected refreshed payload with MessagesTotal=2, got %d", gotMsgs)
+	}
+
+	// After the one-time activation refresh, normal 24h cooldown applies strictly.
+	now = now.Add(time.Hour)
+	rep.NotifyActivity()
+	if rep.SendIfDue(context.Background()) || hits.Load() != 2 {
+		t.Fatalf("expected strict 24h cooldown after activation refresh, hits=%d", hits.Load())
+	}
 }
 
 func TestTelemetryQuerySummaryAndPrune(t *testing.T) {
@@ -429,6 +521,8 @@ func TestTelemetryQuerySummaryAndPrune(t *testing.T) {
 	idReal1, _ := NewTelemetryInstallID()
 	idReal2, _ := NewTelemetryInstallID()
 	idStale, _ := NewTelemetryInstallID()
+	idIdle24h, _ := NewTelemetryInstallID()
+	idMock, _ := NewTelemetryInstallID()
 	idTest, _ := NewTelemetryInstallID()
 
 	tStale := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
@@ -506,6 +600,30 @@ func TestTelemetryQuerySummaryAndPrune(t *testing.T) {
 		t.Fatalf("Record stale: %v", err)
 	}
 	if err := ts.Record(ctx, TelemetryPayload{
+		InstallID:   idIdle24h,
+		Version:     "v2.1.2",
+		OS:          "windows",
+		Arch:        "amd64",
+		Mode:        "desktop",
+		Locale:      "zh-CN",
+		EnabledCLIs: []string{"codex"},
+		Stats:       TelemetryStats{TopicsTotal: 1, AgentsTotal: 1},
+	}, t2); err != nil {
+		t.Fatalf("Record idle24h: %v", err)
+	}
+	if err := ts.Record(ctx, TelemetryPayload{
+		InstallID:   idMock,
+		Version:     "v2.1.2",
+		OS:          "darwin",
+		Arch:        "arm64",
+		Mode:        "cli",
+		Locale:      "zh-CN",
+		EnabledCLIs: []string{"mock"},
+		Stats:       TelemetryStats{TopicsTotal: 2, MessagesTotal: 2, AgentTurns24h: 1},
+	}, t2); err != nil {
+		t.Fatalf("Record mock: %v", err)
+	}
+	if err := ts.Record(ctx, TelemetryPayload{
 		InstallID:   idTest,
 		Version:     "v2.9.9-test",
 		OS:          "darwin",
@@ -528,11 +646,12 @@ func TestTelemetryQuerySummaryAndPrune(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QuerySummary: %v", err)
 	}
-	if sum.Overview.TotalInstalls != 3 || sum.ExcludedTestCount != 1 {
+	if sum.Overview.TotalInstalls != 4 || sum.ExcludedTestCount != 2 {
 		t.Fatalf("unexpected counts: total=%d excluded=%d", sum.Overview.TotalInstalls, sum.ExcludedTestCount)
 	}
-	// Stale install (>24h old) counts toward lifetime TokensTotal, but NOT rolling 24h metrics or ByCLITokens24h.
-	if sum.Overview.Active1d != 2 || sum.Overview.TokensTotal != 600000 || sum.Overview.Tokens24hLatest != 210000 || sum.Overview.AgentTurnsLatest != 42 || sum.Overview.ActiveTopicsLatest != 5 || sum.Overview.CacheReadLatest != 160000 {
+	// Stale install (>24h old) counts toward lifetime TokensTotal, not rolling 24h metrics.
+	// idIdle24h counts in Active1d (3) but NOT ActiveChatters1d (2).
+	if sum.Overview.Active1d != 3 || sum.Overview.ActiveChatters1d != 2 || sum.Overview.TokensTotal != 600000 || sum.Overview.Tokens24hLatest != 210000 || sum.Overview.AgentTurnsLatest != 42 || sum.Overview.ActiveTopicsLatest != 5 || sum.Overview.CacheReadLatest != 160000 {
 		t.Fatalf("unexpected overview: %+v", sum.Overview)
 	}
 	if len(sum.Daily) != 3 || sum.Daily[0].Day != "2026-12-24" || sum.Daily[1].Day != "2026-12-23" {
@@ -546,7 +665,7 @@ func TestTelemetryQuerySummaryAndPrune(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QuerySummary includeTest: %v", err)
 	}
-	if sumAll.Overview.TotalInstalls != 4 || sumAll.ExcludedTestCount != 0 {
+	if sumAll.Overview.TotalInstalls != 6 || sumAll.ExcludedTestCount != 0 {
 		t.Fatalf("unexpected includeTest counts: total=%d excluded=%d", sumAll.Overview.TotalInstalls, sumAll.ExcludedTestCount)
 	}
 
@@ -554,7 +673,8 @@ func TestTelemetryQuerySummaryAndPrune(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PruneTestVersions: %v", err)
 	}
-	if pruned.DeletedInstalls != 1 || pruned.DeletedDaily != 1 || len(pruned.PrunedVersions) != 1 || pruned.PrunedVersions[0] != "v2.9.9-test" {
+	// Pruning removes both v2.9.9-test and the v2.1.2 mock row WITHOUT harming real v2.1.2 idIdle24h.
+	if pruned.DeletedInstalls != 2 || pruned.DeletedDaily != 2 || len(pruned.PrunedVersions) != 2 {
 		t.Fatalf("unexpected prune result: %+v", pruned)
 	}
 
@@ -562,8 +682,8 @@ func TestTelemetryQuerySummaryAndPrune(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QuerySummary after prune: %v", err)
 	}
-	if after.Overview.TotalInstalls != 3 {
-		t.Fatalf("expected 3 installs remaining after prune, got %d", after.Overview.TotalInstalls)
+	if after.Overview.TotalInstalls != 4 {
+		t.Fatalf("expected 4 real installs remaining after prune (including real v2.1.2), got %d", after.Overview.TotalInstalls)
 	}
 
 	// Cohort maturity: install first seen <24h before now must not inflate D1 denominator.

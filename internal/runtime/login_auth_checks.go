@@ -13,49 +13,9 @@ import (
 	"time"
 )
 
-type grokAuthEntry struct {
-	Key         string `json:"key"`
-	AccessToken string `json:"access_token"`
-	Token       string `json:"token"`
-	Email       string `json:"email"`
-	ExpiresAt   string `json:"expires_at"`
-}
-
 var (
 	agySignedInRe = regexp.MustCompile(`(?i)signed in as\s+([^\s(]+)`)
 )
-
-// parseGrokAuthJSON supports both Grok Build CLI's nested map schema
-// (`{"https://accounts.x.ai": {"key": "...", "email": "...", "expires_at": "..."}}`)
-// and flat credential objects.
-func parseGrokAuthJSON(raw []byte) (grokAuthEntry, bool, bool) {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 {
-		return grokAuthEntry{}, false, true
-	}
-	var flat grokAuthEntry
-	if err := json.Unmarshal(raw, &flat); err != nil {
-		return grokAuthEntry{}, false, false
-	}
-	if strings.TrimSpace(flat.Key) != "" || strings.TrimSpace(flat.AccessToken) != "" || strings.TrimSpace(flat.Token) != "" {
-		return flat, true, true
-	}
-	var nested map[string]grokAuthEntry
-	if err := json.Unmarshal(raw, &nested); err == nil && len(nested) > 0 {
-		keys := make([]string, 0, len(nested))
-		for k := range nested {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			c := nested[k]
-			if strings.TrimSpace(c.Key) != "" || strings.TrimSpace(c.AccessToken) != "" || strings.TrimSpace(c.Token) != "" {
-				return c, true, true
-			}
-		}
-	}
-	return grokAuthEntry{}, false, true
-}
 
 func checkGrokAuth(ctx context.Context, _ string) AuthStatus {
 	getenv := probeGetenv(ctx)
@@ -73,19 +33,21 @@ func checkGrokAuth(ctx context.Context, _ string) AuthStatus {
 		}
 		return AuthStatus{State: AuthStateUnknown}
 	}
-	cred, found, validJSON := parseGrokAuthJSON(raw)
-	if !validJSON {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return AuthStatus{State: AuthStateLoggedOut, Detail: "未登录"}
+	}
+	if !json.Valid(trimmed) {
 		return AuthStatus{State: AuthStateLoggedOut, Detail: "凭证格式无效"}
 	}
+	cred, found := ParseGrokAuthJSON(trimmed)
 	if !found {
 		return AuthStatus{State: AuthStateLoggedOut, Detail: "未登录"}
 	}
-	if exp := strings.TrimSpace(cred.ExpiresAt); exp != "" {
-		if t, err := time.Parse(time.RFC3339, exp); err == nil && time.Now().After(t) {
-			return AuthStatus{State: AuthStateLoggedOut, Account: cred.Email, Detail: "登录已过期"}
-		}
+	if cred.ExpiresAt != nil && time.Now().After(*cred.ExpiresAt) {
+		return AuthStatus{State: AuthStateLoggedOut, Account: cred.Email, Detail: "登录已过期"}
 	}
-	return AuthStatus{State: AuthStateLoggedIn, Account: strings.TrimSpace(cred.Email)}
+	return AuthStatus{State: AuthStateLoggedIn, Account: cred.Email}
 }
 
 func checkClaudeAuth(ctx context.Context, binPath string) AuthStatus {

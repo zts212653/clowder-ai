@@ -125,7 +125,7 @@ export function MemoryItemsPanel({
   };
 
   return (
-    <div id="mem-panel-items" role="tabpanel" aria-labelledby="mem-tab-items" className="mem-panel">
+    <div id="data-panel-memory" role="tabpanel" aria-labelledby="data-tab-memory" className="mem-panel">
       {creating && (
         <MemoryItemForm onOpenMemberSettings={onOpenMemberSettings} agents={agents} projects={projects} onSubmit={onCreate} onCancel={() => onSetCreating(false)} />
       )}

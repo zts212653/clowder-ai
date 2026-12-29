@@ -60,7 +60,7 @@ func (e *Engine) QueueHandoff(ctx context.Context, in QueueHandoffInput) (QueueH
 		)
 		return QueueHandoffResult{}, err
 	}
-	if exhausted := findExhaustedAgents(targets, agents); len(exhausted) > 0 {
+	if _, exhausted := splitExhausted(targets, agents); len(exhausted) > 0 {
 		return QueueHandoffResult{}, quotaExhaustedDelegationError(exhausted, loc)
 	}
 
@@ -113,7 +113,7 @@ func (e *Engine) QueueHandoff(ctx context.Context, in QueueHandoffInput) (QueueH
 		}
 		return QueueHandoffResult{}, errNotInActiveTurn
 	}
-	if s.activeChannel == store.ChannelDM && s.activeCrossTopicDM {
+	if s.effectiveChannel() == store.ChannelDM && s.activeCrossTopicDM {
 		e.mu.Unlock()
 		err := errors.New("跨话题私聊回合不能直接触发本话题公屏交接，请通过 peer send --topic <原话题ID> 回复对方")
 		if i18n.IsEnglish(loc) {
@@ -128,7 +128,7 @@ func (e *Engine) QueueHandoff(ctx context.Context, in QueueHandoffInput) (QueueH
 		)
 		return QueueHandoffResult{}, err
 	}
-	activeChannel := normalizeChannel(s.activeChannel)
+	activeChannel := s.effectiveChannel()
 	wasExisting := s.pendingAction != nil
 	merged, mergedThenExplicit, addedTargets, updatedTargets, mergeErr := mergePendingHandoff(
 		fromID, s.pendingAction, s.pendingThenExplicit, incoming, thenExplicit, loc,

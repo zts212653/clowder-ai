@@ -1,6 +1,8 @@
 import {
   Archive,
   ArchiveRestore,
+  Bell,
+  BellOff,
   ChevronRight,
   Copy,
   Eye,
@@ -19,13 +21,18 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { isSocialSidebarTopic, isCompanionDailyTopic, isFriendTopic, isGroupTopic, type Topic } from "../lib/api";
+import { isCompanionDailyTopic, isFriendTopic, isGroupTopic, type Topic } from "../lib/api";
+import {
+  notifyExternalContextMenuOpened,
+  subscribeExternalContextMenuClose,
+} from "../lib/contextMenu";
 import { recoverFocusAfterDisable } from "../lib/dialogFocus";
 import { relayClient } from "../lib/relayClient";
 import { computeVerticalFocusIndex } from "../lib/sidebarKeyboard";
 import { buildTopicDeepLink, buildTopicMarkdownLink } from "../lib/topicLink";
 import { getTopicDisplayTitle } from "../lib/topicTitle";
 import { useI18n } from "../lib/i18n";
+import { writeTextToClipboard } from "../lib/messageCopy";
 import "./TopicContextMenu.css";
 
 export interface TopicContextMenuState {
@@ -44,6 +51,7 @@ interface TopicContextMenuProps {
   isManuallyUnread?: boolean;
   onClose: () => void;
   onTogglePin: (t: Topic) => void;
+  onToggleMute?: (t: Topic) => void;
   onStartRename: (t: Topic) => void;
   onSpawnSubtopic?: (t: Topic) => void;
   onDetachTopic?: (t: Topic) => void;
@@ -54,32 +62,6 @@ interface TopicContextMenuProps {
   onUnarchiveTopic?: (t: Topic) => void;
   onDeleteTopic?: (t: Topic) => void;
   onNotify: (text: string, isError?: boolean) => void;
-}
-
-async function copyPlainText(text: string): Promise<boolean> {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // fall through to execCommand fallback
-    }
-  }
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "true");
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    ta.style.pointerEvents = "none";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(ta);
-    return ok;
-  } catch {
-    return false;
-  }
 }
 
 function clampMenuPosition(x: number, y: number, el: HTMLDivElement) {
@@ -189,6 +171,16 @@ function useTopicContextMenuState(
     setSubOpen(false);
     copyTriggerRef.current?.focus();
   }, [clearSubTimer]);
+
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const dismissExternalRef = useRef(() => onCloseRef.current());
+
+  useEffect(() => subscribeExternalContextMenuClose(dismissExternalRef.current), []);
+
+  useEffect(() => {
+    if (menu) notifyExternalContextMenuOpened(dismissExternalRef.current);
+  }, [menu]);
 
   useEffect(() => () => clearSubTimer(), [clearSubTimer]);
 
@@ -303,6 +295,7 @@ interface TopicContextPrimaryActionsProps {
   onClose: () => void;
   onGroup: (topic: Topic, organize: boolean) => void;
   onTogglePin: (t: Topic) => void;
+  onToggleMute?: (t: Topic) => void;
   onStartRename: (t: Topic) => void;
   onSpawnSubtopic?: (t: Topic) => void;
   onDetachTopic?: (t: Topic) => void;
@@ -316,6 +309,7 @@ export function TopicContextPrimaryActions({
   onChooseProject,
   onGroup,
   onTogglePin,
+  onToggleMute,
   onStartRename,
   onSpawnSubtopic,
   onDetachTopic,
@@ -338,7 +332,7 @@ export function TopicContextPrimaryActions({
           {busy && <span className="topic-ctx-count">{L("运行中", "Busy")}</span>}
         </button>
       )}
-      {!isSocialSidebarTopic(topic) && !isCompanionDailyTopic(topic) && [
+      {!isSocialTopic && !isCompanionDailyTopic(topic) && [
         { organize: false, label: L("移动到分组", "Move to group"), Icon: FolderInput },
         { organize: true, label: L("整理会话", "Organize topics"), Icon: ListTree },
       ].map(({ organize, label, Icon }) => (
@@ -349,27 +343,22 @@ export function TopicContextPrimaryActions({
         </button>
       ))}
       {canPinTopic && (
-        <button
-          type="button"
-          role="menuitem"
-          className="topic-ctx-item"
-          onMouseEnter={scheduleCloseSub}
-          onClick={() => { onClose(); onTogglePin(topic); }}
-        >
+        <button type="button" role="menuitem" className="topic-ctx-item"
+          onMouseEnter={scheduleCloseSub} onClick={() => { onClose(); onTogglePin(topic); }}>
           <Pin size={14} fill={topic.pinned ? "currentColor" : "none"} className="topic-ctx-ico" />
-          <span className="topic-ctx-label">
-            {topic.pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin")}
-          </span>
+          <span className="topic-ctx-label">{topic.pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin")}</span>
+        </button>
+      )}
+      {!topic.archived && onToggleMute && (
+        <button type="button" role="menuitem" className="topic-ctx-item"
+          onMouseEnter={scheduleCloseSub} onClick={() => { onClose(); onToggleMute(topic); }}>
+          {topic.muted ? <Bell size={14} className="topic-ctx-ico" /> : <BellOff size={14} className="topic-ctx-ico" />}
+          <span className="topic-ctx-label">{topic.muted ? L("取消免打扰", "Unmute notifications") : L("消息免打扰", "Mute notifications")}</span>
         </button>
       )}
       {!isSocialTopic && (
-        <button
-          type="button"
-          role="menuitem"
-          className="topic-ctx-item"
-          onMouseEnter={scheduleCloseSub}
-          onClick={() => { onClose(); onStartRename(topic); }}
-        >
+        <button type="button" role="menuitem" className="topic-ctx-item"
+          onMouseEnter={scheduleCloseSub} onClick={() => { onClose(); onStartRename(topic); }}>
           <Pencil size={14} className="topic-ctx-ico" />
           <span className="topic-ctx-label">{L("重命名", "Rename")}</span>
         </button>
@@ -700,7 +689,7 @@ export function TopicContextMenu(props: TopicContextMenuProps) {
 
   const handleCopy = (text: string, okLabel: string) => {
     onClose();
-    void copyPlainText(text).then((ok) => {
+    void writeTextToClipboard(text).then((ok) => {
       onNotify(ok ? okLabel : L("复制失败", "Copy failed"), !ok);
     });
   };
@@ -729,6 +718,7 @@ export function TopicContextMenu(props: TopicContextMenuProps) {
           onGroup={props.onGroup}
           onChooseProject={() => props.onChooseProject(menu)}
           onTogglePin={props.onTogglePin}
+          onToggleMute={props.onToggleMute}
           onStartRename={props.onStartRename}
           onSpawnSubtopic={props.onSpawnSubtopic}
           onDetachTopic={props.onDetachTopic}

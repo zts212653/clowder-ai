@@ -1,6 +1,11 @@
 import { Check } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { Project, Topic } from "../../lib/api";
+import {
+  notifyExternalContextMenuOpened,
+  subscribeExternalContextMenuClose,
+} from "../../lib/contextMenu";
 import { useI18n } from "../../lib/i18n";
 import { NO_PROJECT_GROUP_ID, type FolderUnreadSummary } from "../../lib/sidebarView";
 import { TopicGroupNameForm, type TopicGroupPanel } from "./TopicGroupsViews";
@@ -335,6 +340,15 @@ export function TopicGroupPopup({
   const { name, mode, topics = [] } = panel;
   const groupOrder = project?.topicGroups ?? [];
   const closeMenu = () => onOpen(undefined, true);
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
+  const dismissExternalRef = useRef(() => onOpenRef.current(undefined, false));
+
+  useEffect(() => subscribeExternalContextMenuClose(dismissExternalRef.current), []);
+
+  useEffect(() => {
+    notifyExternalContextMenuOpened(dismissExternalRef.current);
+  }, [panel]);
 
   return createPortal(
     <div

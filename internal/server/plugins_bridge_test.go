@@ -138,6 +138,10 @@ func TestAttachPluginRegistriesFullDomainBridge(t *testing.T) {
 	if !ok {
 		t.Fatalf("demoacp account driver not registered")
 	}
+	spec, ok := runtime.FindSpec("demoacp")
+	if !ok || drv.Capability(spec, true).Source != "plugin" {
+		t.Fatal("plugin account capability must retain the runtime source")
+	}
 	acc, err := drv.AddToken(context.Background(), accMgr, `{"email":"tester@demo.dev","token":"tok-1"}`, "测试账号")
 	if err != nil {
 		t.Fatalf("declarative AddToken failed: %v", err)

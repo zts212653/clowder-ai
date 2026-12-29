@@ -145,6 +145,7 @@ func (m *Manager) ImportFromMagpie(sourceDir string, dryRun, takeover bool) (Imp
 	m.importMagpieSkills(lib, magpieLibDir, &src, filterKnown, &res)
 	importMagpieProjects(lib, &src, filterKnown)
 	importMagpieApplied(lib, &src, knownTargets)
+	lib.MagpieImported = true
 
 	if err := m.saveLocked(lib); err != nil {
 		return res, err

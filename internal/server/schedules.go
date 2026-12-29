@@ -28,6 +28,7 @@ type scheduleInput struct {
 	TopicMode       *store.ScheduleTopicMode `json:"topicMode"`
 	TopicID         *string                  `json:"topicId"`
 	FreshSession    *bool                    `json:"freshSession"`
+	Silent          *bool                    `json:"silent"`
 	Enabled         *bool                    `json:"enabled"`
 }
 
@@ -278,6 +279,10 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 	if in.FreshSession != nil {
 		freshSession = *in.FreshSession
 	}
+	silent := false
+	if in.Silent != nil {
+		silent = *in.Silent
+	}
 	topicMode := store.ScheduleTopicReuse
 	if in.TopicMode != nil {
 		parsedMode, mErr := parseScheduleTopicMode(*in.TopicMode)
@@ -351,6 +356,7 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		TopicMode:       topicMode,
 		TopicID:         topicID,
 		FreshSession:    freshSession,
+		Silent:          silent,
 		Enabled:         enabled,
 		NextRunAt:       nextPtr,
 	})
@@ -523,6 +529,9 @@ func applySchedulePatch(cur *store.Schedule, in scheduleInput) (bool, error) {
 	}
 	if in.FreshSession != nil {
 		cur.FreshSession = *in.FreshSession
+	}
+	if in.Silent != nil {
+		cur.Silent = *in.Silent
 	}
 	if in.Enabled != nil {
 		if *in.Enabled && !cur.Enabled {

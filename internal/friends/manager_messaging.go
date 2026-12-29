@@ -269,26 +269,50 @@ func (m *Manager) dispatchPacket(
 ) ([]byte, TransportVia, time.Duration, string, error) {
 	st := m.store.snapshot()
 	var lanProtocolErr error
+	var lanCandidates []string
+	var lanSig string
+	lanFailed, skippedLAN := false, false
 	if st.Profile.LANEnabled && len(lanAddrs) > 0 {
-		filtered := filterLANAddrsExcluding(lanAddrs, m.localLANAddrs())
+		localAddrs := m.localLANAddrs()
+		filtered := filterLANAddrsExcluding(lanAddrs, localAddrs)
 		if len(filtered) > 0 {
-			resp, dur, addr, err := tryLANAddrs(ctx, filtered, rawPacket, verifyResp)
-			if err == nil {
-				return resp, ViaLAN, dur, addr, nil
-			}
-			var httpErr *lanHTTPError
-			if errors.As(err, &httpErr) && httpErr.isClowder {
-				if httpErr.status == http.StatusTooManyRequests {
-					return nil, ViaLAN, dur, addr, err
+			lanCandidates = filtered
+			hasRelay := m.relayMgr != nil && m.relayMgr.EffectiveRelayURL() != ""
+			lanSig = lanCooldownSig(filtered, localAddrs)
+			if hasRelay && m.relayMgr.Status().Connected && m.shouldSkipLANCooldown(targetDeviceID, lanSig, time.Now()) {
+				skippedLAN = true
+			} else {
+				resp, dur, addr, err := tryLANAddrs(ctx, filtered, rawPacket, verifyResp)
+				if err == nil {
+					m.clearLANCooldown(targetDeviceID)
+					return resp, ViaLAN, dur, addr, nil
 				}
-				if httpErr.status == http.StatusForbidden || httpErr.status == http.StatusBadRequest {
-					lanProtocolErr = err
+				var httpErr *lanHTTPError
+				if errors.As(err, &httpErr) && httpErr.isClowder {
+					if httpErr.status == http.StatusTooManyRequests {
+						return nil, ViaLAN, dur, addr, err
+					}
+					if httpErr.status == http.StatusForbidden || httpErr.status == http.StatusBadRequest {
+						lanProtocolErr = err
+					}
 				}
+				lanFailed = hasRelay && ctx.Err() == nil
 			}
 		}
 	}
 
-	return m.dispatchViaRelay(ctx, targetDeviceID, rawPacket, waitForRelay, lanProtocolErr, verifyResp)
+	resp, via, dur, addr, err := m.dispatchViaRelay(ctx, targetDeviceID, rawPacket, waitForRelay, lanProtocolErr, verifyResp)
+	if err == nil && via == ViaRelay && lanFailed && lanSig != "" {
+		m.recordLANCooldown(targetDeviceID, lanSig, time.Now())
+	} else if err != nil && skippedLAN && ctx.Err() == nil {
+		m.clearLANCooldown(targetDeviceID)
+		if lresp, ldur, laddr, lerr := tryLANAddrs(ctx, lanCandidates, rawPacket, verifyResp); lerr == nil {
+			return lresp, ViaLAN, ldur, laddr, nil
+		}
+	} else if errors.Is(err, ErrFriendOffline) {
+		m.clearLANCooldown(targetDeviceID)
+	}
+	return resp, via, dur, addr, err
 }
 
 func (m *Manager) dispatchViaRelay(
@@ -299,13 +323,14 @@ func (m *Manager) dispatchViaRelay(
 	lanProtocolErr error,
 	verifyResp func([]byte) error,
 ) ([]byte, TransportVia, time.Duration, string, error) {
-	if m.relayMgr == nil {
+	if m.relayMgr == nil || m.relayMgr.EffectiveRelayURL() == "" {
+		// LAN-only mode (no relay configured): preserve offline semantics after LAN fails.
 		if lanProtocolErr != nil {
 			return nil, ViaLAN, 0, "", lanProtocolErr
 		}
 		return nil, ViaOffline, 0, "", ErrFriendOffline
 	}
-	if waitForRelay && !m.relayMgr.Status().Connected && m.relayMgr.EffectiveRelayURL() != "" {
+	if waitForRelay && !m.relayMgr.Status().Connected {
 		waitDeadline := time.Now().Add(relayConnectWaitTimeout)
 		for time.Now().Before(waitDeadline) {
 			if m.relayMgr.Status().Connected {
@@ -327,11 +352,17 @@ func (m *Manager) dispatchViaRelay(
 	resp, err := m.relayMgr.SendPeer(rctx, targetDeviceID, json.RawMessage(rawPacket))
 	dur := time.Since(start)
 	if err != nil {
-		if errors.Is(err, relay.ErrPeerOffline) || errors.Is(err, relay.ErrRelayDisconnected) {
+		if errors.Is(err, relay.ErrPeerOffline) {
 			if lanProtocolErr != nil {
 				return nil, ViaLAN, 0, "", lanProtocolErr
 			}
 			return nil, ViaOffline, 0, "", ErrFriendOffline
+		}
+		if errors.Is(err, relay.ErrRelayDisconnected) {
+			if lanProtocolErr != nil {
+				return nil, ViaLAN, 0, "", lanProtocolErr
+			}
+			return nil, ViaOffline, 0, "", m.relayDisconnectedErr()
 		}
 		return nil, ViaRelay, dur, "", err
 	}
@@ -393,6 +424,10 @@ func (m *Manager) handleRelayPeerStatus(deviceID string, online bool, deviceName
 	}
 	cur := m.live[deviceID]
 	cur.RelayOnline = online
+	if !online {
+		cur.lanFailSig = ""
+		cur.lanFailUntil = time.Time{}
+	}
 	if !online && cur.Status == ViaRelay {
 		cur.Status = ViaOffline
 		cur.LatencyMS = 0
@@ -421,22 +456,6 @@ func (m *Manager) handleRelayPeerStatus(deviceID string, online bool, deviceName
 			m.notifyDevicesUpdated()
 		}
 	}
-}
-
-func (m *Manager) recordLiveState(deviceID string, via TransportVia, latency time.Duration, activeAddr string, relayOnline bool) {
-	m.mu.Lock()
-	cur := m.live[deviceID]
-	cur.Status = via
-	cur.LatencyMS = latency.Milliseconds()
-	cur.ActiveAddr = activeAddr
-	if relayOnline {
-		cur.RelayOnline = true
-	} else if via == ViaOffline {
-		cur.RelayOnline = false
-	}
-	cur.CheckedAt = time.Now().UTC().Format(time.RFC3339)
-	m.live[deviceID] = cur
-	m.mu.Unlock()
 }
 
 // Only successful deliveries can be shared. A concurrent retry can have a
@@ -774,15 +793,4 @@ func (m *Manager) processIncomingMessage(
 	}
 	m.saveIncomingThreadRoute(req.ThreadID, friend.DeviceID, localTopicID, localAgentID, fromCatClean, matched, matchedDirectHuman)
 	return m.sealIncomingMessageAck(ctx, id, friend, expectedPub, req.ReqID, targetCatName, via)
-}
-
-func (m *Manager) canRetryRelayDelivery() bool {
-	return m.relayMgr != nil && m.relayMgr.EffectiveRelayURL() != ""
-}
-
-func (m *Manager) sendRetryDelay() time.Duration {
-	if m.sendOfflineRetryDelay > 0 {
-		return m.sendOfflineRetryDelay
-	}
-	return defaultSendOfflineRetryDelay
 }

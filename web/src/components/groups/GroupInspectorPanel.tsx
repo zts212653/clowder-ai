@@ -1,4 +1,4 @@
-import { Check, LogOut, Plus, RefreshCw, X } from "lucide-react";
+import { BellOff, Check, Crown, LogOut, Plus, RefreshCw, UserMinus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   api,
@@ -30,29 +30,44 @@ interface GroupInspectorPanelProps {
   myDeviceId: string;
   agents: Agent[];
   friends: FriendView[];
+  muted?: boolean;
   focusSafetyTick?: number;
   onClose: () => void;
+  onToggleMute?: () => Promise<void>;
   onSnapshotChange: (snap: CatGroupSnapshot) => void;
   onGroupUpdated: (group: CatGroupView) => void;
   onMentionCat: (mentionText: string) => void;
   onLeftGroup: (groupId: string) => void;
 }
 
+type MemberActionTarget = {
+  kind: "kick" | "transfer";
+  deviceId: string;
+  label: string;
+};
+
 function GroupMembersSection({
   group,
   myDeviceId,
   isDirect,
+  isOwner,
+  busy,
   onOpenInvite,
   onMentionCat,
+  onRequestMemberAction,
 }: {
   group: CatGroupView;
   myDeviceId: string;
   isDirect: boolean;
+  isOwner: boolean;
+  busy: boolean;
   onOpenInvite: () => void;
   onMentionCat: (mentionText: string) => void;
+  onRequestMemberAction: (target: MemberActionTarget) => void;
 }) {
   const { L } = useI18n();
   const ownerTags = resolveGroupMemberOwnerTags(group.members);
+  const ownerId = !isDirect ? (group.ownerDeviceId?.trim() ?? "") : "";
   return (
     <div className="grp-scene-sec">
       <div className="grp-scene-sec-head">
@@ -67,6 +82,7 @@ function GroupMembersSection({
       <div className="grp-member-list">
         {group.members.map((m) => {
           const isMe = m.deviceId === myDeviceId;
+          const isMemberOwner = Boolean(ownerId && m.deviceId === ownerId);
           const displayName = m.displayName || m.deviceId.slice(0, 8);
           const ownerTag = ownerTags.get(m.deviceId.trim()) ?? displayName;
           const humanHandle = formatGroupHumanMentionHandle(ownerTag);
@@ -103,9 +119,50 @@ function GroupMembersSection({
                     </span>
                   </>
                 )}
-                <span className="grp-member-status">
-                  {m.online || isMe ? L("在线", "Online") : L("离线", "Offline")}
-                </span>
+                {isMemberOwner && (
+                  <span className="grp-owner-tag">{L("群主", "Owner")}</span>
+                )}
+                <div className="grp-member-tail">
+                  <span className="grp-member-status">
+                    {m.online || isMe ? L("在线", "Online") : L("离线", "Offline")}
+                  </span>
+                  {isOwner && !isMe && (
+                    <div className="grp-member-actions">
+                      <button
+                        type="button"
+                        className="grp-member-act-btn"
+                        disabled={busy}
+                        title={L("转让群主", "Transfer ownership")}
+                        aria-label={L(`将群主转让给 ${ownerTag}`, `Transfer ownership to ${ownerTag}`)}
+                        onClick={() =>
+                          onRequestMemberAction({
+                            kind: "transfer",
+                            deviceId: m.deviceId,
+                            label: ownerTag,
+                          })
+                        }
+                      >
+                        <Crown size={13} strokeWidth={1.9} />
+                      </button>
+                      <button
+                        type="button"
+                        className="grp-member-act-btn is-danger"
+                        disabled={busy}
+                        title={L("移出群聊", "Remove member")}
+                        aria-label={L(`将 ${ownerTag} 移出群聊`, `Remove ${ownerTag} from group`)}
+                        onClick={() =>
+                          onRequestMemberAction({
+                            kind: "kick",
+                            deviceId: m.deviceId,
+                            label: ownerTag,
+                          })
+                        }
+                      >
+                        <UserMinus size={13} strokeWidth={1.9} />
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
               <div className="grp-member-cats">
                 {m.cats.length > 0 ? (
@@ -133,18 +190,90 @@ function GroupMembersSection({
   );
 }
 
+function GroupMemberActionModal({
+  target,
+  displayName,
+  busy,
+  error,
+  onClose,
+  onConfirm,
+}: {
+  target: MemberActionTarget;
+  displayName: string;
+  busy: boolean;
+  error: string;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const { L } = useI18n();
+  const isKick = target.kind === "kick";
+  return (
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+    >
+      <div className="modal grp-modal-card">
+        <h3 className="modal-title">
+          {isKick
+            ? L(`将「${target.label}」移出「${displayName}」？`, `Remove "${target.label}" from "${displayName}"?`)
+            : L(`将群主转让给「${target.label}」？`, `Transfer ownership to "${target.label}"?`)}
+        </h3>
+        <p className="grp-modal-desc">
+          {isKick
+            ? L(
+                "移出后对方将不再接收新消息和群内 @，并自动释放群消息清理水线；如需重新加入，后续可再次邀请。",
+                "They will stop receiving new messages or @-wakes and no longer block message pruning. You can invite them again later.",
+              )
+            : L(
+                `转让后「${target.label}」将成为「${displayName}」的群主并拥有成员管理权限，你将变为普通成员。`,
+                `"${target.label}" will become the owner of "${displayName}" with member management permissions, and you will become a regular member.`,
+              )}
+        </p>
+        {error && <p className="grp-modal-err">{error}</p>}
+        <div className="grp-modal-foot">
+          <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>
+            {L("取消", "Cancel")}
+          </button>
+          <button
+            type="button"
+            className={`btn primary${isKick ? " grp-danger-solid" : ""}`}
+            disabled={busy}
+            onClick={onConfirm}
+          >
+            {busy
+              ? isKick
+                ? L("移出中…", "Removing…")
+                : L("转让中…", "Transferring…")
+              : isKick
+                ? L("确认移出", "Remove")
+                : L("确认转让", "Transfer")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function GroupLeaveConfirmModal({
   group,
   displayName,
   isDirect,
+  isOwner,
   busy,
+  error,
   onClose,
   onConfirm,
 }: {
   group: CatGroupView;
   displayName: string;
   isDirect: boolean;
+  isOwner: boolean;
   busy: boolean;
+  error: string;
   onClose: () => void;
   onConfirm: () => void;
 }) {
@@ -180,11 +309,17 @@ function GroupLeaveConfirmModal({
                   "你是最后一位成员，退出后该群及中心服上的加密消息和暂存文件将立即自动解散销毁。",
                   "You are the last member. Leaving permanently dissolves the room and destroys hub messages and files.",
                 )
-              : L(
-                  "退出后不再接收新消息，也不再响应群内 @；其余成员可继续聊天，直到全员退群后自动解散。",
-                  "You will stop receiving messages or @-wakes; remaining members keep chatting until everyone leaves.",
-                )}
+              : isOwner
+                ? L(
+                    "你是当前群主，退出后群主将自动顺延给最早加入的下一位成员；其余成员可继续聊天，直到全员退群后自动解散。",
+                    "You are the current owner. Leaving automatically passes ownership to the earliest remaining member until everyone leaves.",
+                  )
+                : L(
+                    "退出后不再接收新消息，也不再响应群内 @；其余成员可继续聊天，直到全员退群后自动解散。",
+                    "You will stop receiving messages or @-wakes; remaining members keep chatting until everyone leaves.",
+                  )}
         </p>
+        {error && <p className="grp-modal-err">{error}</p>}
         <div className="grp-modal-foot">
           <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>
             {L("留着", "Stay")}
@@ -301,41 +436,56 @@ function GroupMyCatsSection({
   );
 }
 
-export function GroupInspectorPanel({
+function GroupMuteSection({ muted, busy, onToggle }: { muted: boolean; busy: boolean; onToggle: () => Promise<void> }) {
+  const { L } = useI18n();
+  const [toggling, setToggling] = useState(false);
+  return (
+    <div className="grp-scene-sec">
+      <div className="mute-toggle-row">
+        <div className="mute-toggle-meta">
+          <span className="mute-toggle-title">
+            <BellOff size={13} strokeWidth={1.85} className="muted-ico" aria-hidden="true" />
+            <span>{L("消息免打扰", "Mute notifications")}</span>
+          </span>
+          <span className="mute-toggle-desc">{L("不弹窗响铃，不计入全局红数", "Silence alerts & global badges")}</span>
+        </div>
+        <button
+          type="button" role="switch" aria-checked={muted} aria-label={L("消息免打扰", "Mute notifications")}
+          className={`toggle-switch${muted ? " is-on" : ""}`} disabled={busy || toggling}
+          onClick={() => {
+            setToggling(true);
+            void onToggle().finally(() => setToggling(false));
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function useGroupInspectorActions({
   group,
-  myDeviceId,
-  agents,
-  friends,
-  focusSafetyTick,
-  onClose,
   onSnapshotChange,
   onGroupUpdated,
-  onMentionCat,
   onLeftGroup,
-}: GroupInspectorPanelProps) {
-  const { L } = useI18n();
-  const isDirect = isDirectFriendGroup(group, myDeviceId);
-  const directPeer = isDirect ? resolveDirectFriendPeer(group, myDeviceId, friends) : null;
-  const displayName = isDirect
-    ? (directPeer?.label || resolveCatGroupDisplayName(group, myDeviceId, friends))
-    : resolveCatGroupDisplayName(group, myDeviceId, friends);
-  const [inviteOpen, setInviteOpen] = useState(false);
-  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
-  const [pendingPolicy, setPendingPolicy] = useState<"friends" | "all" | null>(null);
-  const [safetyFlash, setSafetyFlash] = useState(false);
+  L,
+}: {
+  group: CatGroupView;
+  onSnapshotChange: (snap: CatGroupSnapshot) => void;
+  onGroupUpdated: (group: CatGroupView) => void;
+  onLeftGroup: (groupId: string) => void;
+  L: (zh: string, en: string) => string;
+}) {
+  const [memberAction, setMemberAction] = useState<MemberActionTarget | null>(null);
+  const [memberActionErr, setMemberActionErr] = useState("");
+  const [leaveErr, setLeaveErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const safetySecRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!focusSafetyTick) return;
-    safetySecRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    setSafetyFlash(true);
-    const timer = window.setTimeout(() => setSafetyFlash(false), 1400);
-    return () => window.clearTimeout(timer);
-  }, [focusSafetyTick]);
-
-  const availableAgents = agents.filter((a) => a.available);
+    setMemberAction(null);
+    setMemberActionErr("");
+    setLeaveErr("");
+  }, [group.id]);
 
   const toggleMyCat = async (agentId: string) => {
     const next = group.myCatIds.includes(agentId)
@@ -368,17 +518,119 @@ export function GroupInspectorPanel({
     }
   };
 
-  const handleLeave = async () => {
+  const handleConfirmMemberAction = async () => {
+    if (!memberAction || busy) return;
     setBusy(true);
+    setMemberActionErr("");
     try {
-      const res = await api.leaveGroup(group.id);
-      onSnapshotChange(res.snapshot);
-      setLeaveConfirmOpen(false);
-      onLeftGroup(group.id);
+      const snap =
+        memberAction.kind === "kick"
+          ? await api.removeGroupMember(group.id, memberAction.deviceId)
+          : await api.transferGroupOwner(group.id, memberAction.deviceId);
+      onSnapshotChange(snap);
+      setMemberAction(null);
+    } catch (err) {
+      setMemberActionErr(
+        err instanceof Error
+          ? err.message
+          : memberAction.kind === "kick"
+            ? L("移出成员失败", "Failed to remove member")
+            : L("转让群主失败", "Failed to transfer ownership"),
+      );
     } finally {
       setBusy(false);
     }
   };
+
+  const handleLeave = async (onClosed: () => void) => {
+    setBusy(true);
+    setLeaveErr("");
+    try {
+      const res = await api.leaveGroup(group.id);
+      onSnapshotChange(res.snapshot);
+      onClosed();
+      onLeftGroup(group.id);
+    } catch (err) {
+      setLeaveErr(err instanceof Error ? err.message : L("退群失败，请稍后重试", "Failed to leave group"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return {
+    busy,
+    syncing,
+    memberAction,
+    memberActionErr,
+    leaveErr,
+    clearLeaveErr: () => setLeaveErr(""),
+    openMemberAction: (target: MemberActionTarget) => {
+      setMemberActionErr("");
+      setMemberAction(target);
+    },
+    closeMemberAction: () => {
+      setMemberAction(null);
+      setMemberActionErr("");
+    },
+    toggleMyCat,
+    setWakePolicy,
+    handleSync,
+    handleConfirmMemberAction,
+    handleLeave,
+  };
+}
+
+export function GroupInspectorPanel({
+  group,
+  myDeviceId,
+  agents,
+  friends,
+  muted = false,
+  focusSafetyTick,
+  onClose,
+  onToggleMute,
+  onSnapshotChange,
+  onGroupUpdated,
+  onMentionCat,
+  onLeftGroup,
+}: GroupInspectorPanelProps) {
+  const { L } = useI18n();
+  const isDirect = isDirectFriendGroup(group, myDeviceId);
+  const isOwner = !isDirect && Boolean(group.ownerDeviceId && group.ownerDeviceId === myDeviceId);
+  const directPeer = isDirect ? resolveDirectFriendPeer(group, myDeviceId, friends) : null;
+  const displayName = isDirect
+    ? (directPeer?.label || resolveCatGroupDisplayName(group, myDeviceId, friends))
+    : resolveCatGroupDisplayName(group, myDeviceId, friends);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [pendingPolicy, setPendingPolicy] = useState<"friends" | "all" | null>(null);
+  const [safetyFlash, setSafetyFlash] = useState(false);
+  const safetySecRef = useRef<HTMLDivElement>(null);
+  const {
+    busy,
+    syncing,
+    memberAction,
+    memberActionErr,
+    leaveErr,
+    clearLeaveErr,
+    openMemberAction,
+    closeMemberAction,
+    toggleMyCat,
+    setWakePolicy,
+    handleSync,
+    handleConfirmMemberAction,
+    handleLeave,
+  } = useGroupInspectorActions({ group, onSnapshotChange, onGroupUpdated, onLeftGroup, L });
+
+  useEffect(() => {
+    if (!focusSafetyTick) return;
+    safetySecRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    setSafetyFlash(true);
+    const timer = window.setTimeout(() => setSafetyFlash(false), 1400);
+    return () => window.clearTimeout(timer);
+  }, [focusSafetyTick]);
+
+  const availableAgents = agents.filter((a) => a.available);
 
   return (
     <>
@@ -409,8 +661,11 @@ export function GroupInspectorPanel({
             group={group}
             myDeviceId={myDeviceId}
             isDirect={isDirect}
+            isOwner={isOwner}
+            busy={busy}
             onOpenInvite={() => setInviteOpen(true)}
             onMentionCat={onMentionCat}
+            onRequestMemberAction={openMemberAction}
           />
 
           <GroupMyCatsSection
@@ -437,6 +692,8 @@ export function GroupInspectorPanel({
             }}
           />
 
+          {onToggleMute && <GroupMuteSection muted={muted} busy={busy} onToggle={onToggleMute} />}
+
           <div className="grp-scene-sec">
             <p className="grp-foot-note">
               {isDirect
@@ -445,11 +702,19 @@ export function GroupInspectorPanel({
                     "1-on-1 E2EE friend chat storing only pure dialogue on the relay. Destroys automatically once both sides leave.",
                   )
                 : L(
-                    "无群主平等群，端到端加密存入中心群服（仅存对话，不上传本机工具过程）；全员退群后房间自动解散销毁。",
-                    "Ownerless E2EE group storing only pure dialogue on the hub. Automatically dissolves once everyone leaves.",
+                    "端到端加密猫猫群（仅存对话，不上传本机工具过程）；群主可移出或转让管理，全员退群后房间自动解散销毁。",
+                    "E2EE cat group storing only pure dialogue on the hub. The owner can manage members; dissolves once everyone leaves.",
                   )}
             </p>
-            <button type="button" className="grp-leave-btn" disabled={busy} onClick={() => setLeaveConfirmOpen(true)}>
+            <button
+              type="button"
+              className="grp-leave-btn"
+              disabled={busy}
+              onClick={() => {
+                clearLeaveErr();
+                setLeaveConfirmOpen(true);
+              }}
+            >
               <LogOut size={14} strokeWidth={1.85} />
               <span>{isDirect ? L("退出这段对话", "Leave Chat") : L("退出该猫猫群", "Leave Cat Group")}</span>
             </button>
@@ -473,9 +738,25 @@ export function GroupInspectorPanel({
           group={group}
           displayName={displayName}
           isDirect={isDirect}
+          isOwner={isOwner}
           busy={busy}
-          onClose={() => setLeaveConfirmOpen(false)}
-          onConfirm={() => void handleLeave()}
+          error={leaveErr}
+          onClose={() => {
+            clearLeaveErr();
+            setLeaveConfirmOpen(false);
+          }}
+          onConfirm={() => void handleLeave(() => setLeaveConfirmOpen(false))}
+        />
+      )}
+
+      {!isDirect && memberAction && (
+        <GroupMemberActionModal
+          target={memberAction}
+          displayName={displayName}
+          busy={busy}
+          error={memberActionErr}
+          onClose={closeMemberAction}
+          onConfirm={() => void handleConfirmMemberAction()}
         />
       )}
 

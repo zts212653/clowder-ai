@@ -15,6 +15,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"gopkg.in/yaml.v3"
 )
 
@@ -484,7 +485,7 @@ func removeJSONMCPServerEntry(path string, format mcpFormat, keyPath []string, n
 		return false, nil
 	}
 	var root map[string]any
-	if err := json.Unmarshal(stripJSONComments(raw), &root); err != nil {
+	if err := json.Unmarshal(runtime.StripJSONC(raw), &root); err != nil {
 		return false, fmt.Errorf("parse %s: %w", path, err)
 	}
 	var cur any = root

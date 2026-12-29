@@ -1,9 +1,12 @@
 import { Layers, LayoutGrid, List, Send } from "lucide-react";
 import { useMemo, useState } from "react";
 import { type Agent, type Work, type WorkKind, type WorkVersion } from "../lib/api";
+import { openContextMenuFromEvent } from "../lib/contextMenu";
 import { useI18n } from "../lib/i18n";
 import { relayClient } from "../lib/relayClient";
+import { buildWorkContextMenuItems, formatCompactSourcePath } from "../lib/works";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
+import { PageHeader, PageHeaderTabs } from "../ui/PageHeader";
 import { SearchField } from "../ui/SearchField";
 import { SelectField } from "../ui/SelectField";
 import { WorkCard, WorkExtra } from "./WorkCard";
@@ -36,107 +39,51 @@ const KIND_FILTER_KEYS: readonly ("all" | WorkKind)[] = [
   "media",
 ];
 
-function WorksLibraryTopbar({
-  filteredCount,
-  query,
-  viewMode,
-  onQueryChange,
-  onViewModeChange,
-}: {
-  filteredCount: number;
-  query: string;
-  viewMode: "grid" | "list";
-  onQueryChange: (q: string) => void;
-  onViewModeChange: (mode: "grid" | "list") => void;
-}) {
-  const { L } = useI18n();
-  return (
-    <header className="works-topbar">
-      <div className="works-topbar-left">
-        <span className="works-topbar-title">{L("作品", "Works")}</span>
-        <span className="works-topbar-count">
-          {L(`${filteredCount} 件`, filteredCount === 1 ? "1 item" : `${filteredCount} items`)}
-        </span>
-      </div>
-
-      <div className="works-topbar-right">
-        <SearchField
-          variant="subtle"
-          size="sm"
-          className="works-search"
-          value={query}
-          onChange={onQueryChange}
-          placeholder={L("搜标题、话题、项目…", "Search title, topic, project…")}
-          ariaLabel={L("搜索作品", "Search works")}
-        />
-
-        <div className="seg seg-sm" role="tablist" aria-label={L("切换画廊或清单视图", "Switch grid or list view")}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === "grid"}
-            className={`seg-btn${viewMode === "grid" ? " is-active" : ""}`}
-            onClick={() => onViewModeChange("grid")}
-            title={L("画廊视图", "Grid view")}
-            aria-label={L("画廊视图", "Grid view")}
-          >
-            <LayoutGrid size={14} />
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === "list"}
-            className={`seg-btn${viewMode === "list" ? " is-active" : ""}`}
-            onClick={() => onViewModeChange("list")}
-            title={L("清单视图", "List view")}
-            aria-label={L("清单视图", "List view")}
-          >
-            <List size={14} />
-          </button>
-        </div>
-      </div>
-    </header>
-  );
-}
-
-function WorksLibraryToolbar({
+function WorksLibraryHeader({
   kindFilter,
   counts,
   projectNames,
   projectFilter,
+  query,
+  viewMode,
   onKindFilterChange,
   onProjectFilterChange,
+  onQueryChange,
+  onViewModeChange,
 }: {
   kindFilter: "all" | WorkKind;
   counts: Record<"all" | WorkKind, number>;
   projectNames: string[];
   projectFilter: string;
+  query: string;
+  viewMode: "grid" | "list";
   onKindFilterChange: (k: "all" | WorkKind) => void;
   onProjectFilterChange: (p: string) => void;
+  onQueryChange: (q: string) => void;
+  onViewModeChange: (mode: "grid" | "list") => void;
 }) {
   const { L, resolvedLocale } = useI18n();
   return (
-    <div className="works-toolbar">
-      <div className="works-filter-pills" role="tablist" aria-label={L("按类型筛选", "Filter by type")}>
-        {KIND_FILTER_KEYS.map((key) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={kindFilter === key}
-            className={`works-pill${kindFilter === key ? " is-active" : ""}`}
-            onClick={() => onKindFilterChange(key)}
-          >
-            <span>{key === "all" ? L("全部", "All") : getWorkKindLabel(key, resolvedLocale)}</span>
-            <span className="works-pill-cnt">{counts[key]}</span>
-          </button>
-        ))}
-      </div>
-
+    <PageHeader
+      title={L("作品", "Works")}
+      tabs={
+        <PageHeaderTabs
+          ariaLabel={L("按类型筛选", "Filter by type")}
+          items={KIND_FILTER_KEYS.map((key) => ({
+            id: key,
+            label: key === "all" ? L("全部", "All") : getWorkKindLabel(key, resolvedLocale),
+            count: counts[key],
+          }))}
+          value={kindFilter}
+          onChange={onKindFilterChange}
+        />
+      }
+    >
       {projectNames.length > 1 && (
         <SelectField
           variant="filter"
           align="right"
+          className="works-project-filter"
           defaultValue="all"
           ariaLabel={L("按项目筛选", "Filter by project")}
           value={projectFilter}
@@ -147,7 +94,42 @@ function WorksLibraryToolbar({
           onChange={onProjectFilterChange}
         />
       )}
-    </div>
+      <div className="works-search-slot">
+        <SearchField
+          variant="subtle"
+          size="sm"
+          className={`works-search${query ? " has-query" : ""}`}
+          value={query}
+          onChange={onQueryChange}
+          placeholder={L("搜标题、话题、项目…", "Search title, topic, project…")}
+          ariaLabel={L("搜索作品", "Search works")}
+        />
+      </div>
+      <div className="seg seg-sm" role="tablist" aria-label={L("切换画廊或清单视图", "Switch grid or list view")}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={viewMode === "grid"}
+          className={`seg-btn${viewMode === "grid" ? " is-active" : ""}`}
+          onClick={() => onViewModeChange("grid")}
+          title={L("画廊视图", "Grid view")}
+          aria-label={L("画廊视图", "Grid view")}
+        >
+          <LayoutGrid size={14} />
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={viewMode === "list"}
+          className={`seg-btn${viewMode === "list" ? " is-active" : ""}`}
+          onClick={() => onViewModeChange("list")}
+          title={L("清单视图", "List view")}
+          aria-label={L("清单视图", "List view")}
+        >
+          <List size={14} />
+        </button>
+      </div>
+    </PageHeader>
   );
 }
 
@@ -209,12 +191,16 @@ export function WorksLibraryListView({
   works,
   agentMap,
   onSelectWork,
+  onQuoteWork,
+  onJumpToTopic,
   onShareWork,
   activeShareWorkId,
 }: {
   works: Work[];
   agentMap: Map<string, Agent>;
   onSelectWork: (workId: string, version: number) => void;
+  onQuoteWork?: (work: Work, version: WorkVersion) => void;
+  onJumpToTopic?: (topicId: string) => void;
   onShareWork?: (work: Work, anchor: HTMLElement) => void;
   activeShareWorkId?: string | null;
 }) {
@@ -229,6 +215,26 @@ export function WorksLibraryListView({
             type="button"
             className="works-list-row"
             onClick={() => onSelectWork(w.id, w.latestVersion)}
+            onContextMenu={(e) => {
+              openContextMenuFromEvent(
+                e,
+                buildWorkContextMenuItems({
+                  workId: w.id,
+                  title: w.title,
+                  slug: w.slug,
+                  version: w.latestVersion,
+                  topicId: w.topicId,
+                  sourcePath: w.latest?.sourcePath,
+                  sourceStatus: w.latest?.sourceStatus,
+                  locale: resolvedLocale,
+                  onOpen: () => onSelectWork(w.id, w.latestVersion),
+                  onQuote:
+                    onQuoteWork && w.latest ? () => onQuoteWork(w, w.latest!) : undefined,
+                  onJumpToTopic,
+                }),
+                { ariaLabel: L("作品操作菜单", "Work actions") },
+              );
+            }}
           >
             <span className={`work-kind-badge work-kind-${w.kind}`}>
               {getWorkKindLabel(w.kind, resolvedLocale)}
@@ -236,6 +242,27 @@ export function WorksLibraryListView({
             <span className="works-list-title">{w.title}</span>
             <WorkExtra count={w.latest?.itemCount} />
             {w.latestVersion > 1 && <span className="work-ver-pill">v{w.latestVersion}</span>}
+            {w.latest?.sourcePath && (
+              <span
+                className={`works-list-source${w.latest.sourceStatus === "missing" ? " is-missing" : ""}`}
+                title={
+                  w.latest.sourceStatus === "missing"
+                    ? L(`源文件已移走：${w.latest.sourcePath}`, `Source missing: ${w.latest.sourcePath}`)
+                    : w.latest.sourceStatus !== "present"
+                      ? L(`无法确认源文件状态：${w.latest.sourcePath}`, `Source status unverified: ${w.latest.sourcePath}`)
+                      : w.latest.sourcePath
+                }
+              >
+                <span
+                  className={`work-source-dot${w.latest.sourceStatus === "missing" ? " is-missing" : w.latest.sourceStatus !== "present" ? " is-unverified" : ""}`}
+                  aria-hidden="true"
+                />
+                <span className="works-list-source-path">{formatCompactSourcePath(w.latest.sourcePath)}</span>
+                {w.latest.sourceStatus === "missing" && (
+                  <span className="works-list-source-missing">{L("已移走", "Missing")}</span>
+                )}
+              </span>
+            )}
             <span className="works-list-topic">{w.topicTitle || w.projectName || w.slug}</span>
             <AgentAvatar agent={ag} size={AVATAR_SIZE.compact} />
             <span className="works-list-time">
@@ -274,16 +301,9 @@ function useFilteredWorks(works: Work[], kindFilter: "all" | WorkKind, projectFi
     return Array.from(set).sort();
   }, [works]);
 
-  const counts = useMemo(() => {
-    const c: Record<"all" | WorkKind, number> = { all: works.length, html: 0, image: 0, doc: 0, media: 0 };
-    for (const w of works) if (w.kind in c) c[w.kind] += 1;
-    return c;
-  }, [works]);
-
-  const filtered = useMemo(() => {
+  const matched = useMemo(() => {
     const q = query.trim().toLowerCase();
     return works.filter((w) => {
-      if (kindFilter !== "all" && w.kind !== kindFilter) return false;
       if (projectFilter !== "all" && w.projectName !== projectFilter) return false;
       if (!q) return true;
       return (
@@ -291,10 +311,23 @@ function useFilteredWorks(works: Work[], kindFilter: "all" | WorkKind, projectFi
         w.slug.toLowerCase().includes(q) ||
         (w.topicTitle ?? "").toLowerCase().includes(q) ||
         (w.projectName ?? "").toLowerCase().includes(q) ||
-        (w.agentName ?? "").toLowerCase().includes(q)
+        (w.agentName ?? "").toLowerCase().includes(q) ||
+        (w.latest?.sourcePath ?? "").toLowerCase().includes(q)
       );
     });
-  }, [works, kindFilter, projectFilter, query]);
+  }, [works, projectFilter, query]);
+
+  // Type counts follow the project and search filters, so they read as result counts.
+  const counts = useMemo(() => {
+    const c: Record<"all" | WorkKind, number> = { all: matched.length, html: 0, image: 0, doc: 0, media: 0 };
+    for (const w of matched) if (w.kind in c) c[w.kind] += 1;
+    return c;
+  }, [matched]);
+
+  const filtered = useMemo(
+    () => (kindFilter === "all" ? matched : matched.filter((w) => w.kind === kindFilter)),
+    [matched, kindFilter],
+  );
 
   return { projectNames, counts, filtered };
 }
@@ -338,6 +371,7 @@ export function WorksLibrary({
         initialWork={initialWork}
         initialVersion={activeWorkVersion}
         agents={agents}
+        onVersionChange={(version) => onSelectWork(activeWorkId, version)}
         onBack={() => onSelectWork(null, null)}
         onJumpToTopic={onJumpToTopic}
         onOpenPreviewPlugins={onOpenPreviewPlugins}
@@ -355,14 +389,17 @@ export function WorksLibrary({
 
   return (
     <section className="works-island">
-      <WorksLibraryTopbar filteredCount={filtered.length} query={query} viewMode={viewMode} onQueryChange={setQuery} onViewModeChange={setViewMode} />
-      <WorksLibraryToolbar
+      <WorksLibraryHeader
         kindFilter={kindFilter}
         counts={counts}
         projectNames={projectNames}
         projectFilter={projectFilter}
+        query={query}
+        viewMode={viewMode}
         onKindFilterChange={setKindFilter}
         onProjectFilterChange={setProjectFilter}
+        onQueryChange={setQuery}
+        onViewModeChange={setViewMode}
       />
       <div className="works-body">
         {works.length === 0 || filtered.length === 0 ? (
@@ -375,6 +412,7 @@ export function WorksLibrary({
                 work={w}
                 agent={w.agentId ? agentMap.get(w.agentId) : undefined}
                 onClick={() => onSelectWork(w.id, w.latestVersion)}
+                onQuoteWork={onQuoteWork}
                 onJumpToTopic={onJumpToTopic}
                 onShareClick={canShare ? (anchor) => toggleCardShare(w, anchor) : undefined}
                 shareOpen={cardShare?.work.id === w.id}
@@ -386,6 +424,8 @@ export function WorksLibrary({
             works={filtered}
             agentMap={agentMap}
             onSelectWork={onSelectWork}
+            onQuoteWork={onQuoteWork}
+            onJumpToTopic={onJumpToTopic}
             onShareWork={canShare ? toggleCardShare : undefined}
             activeShareWorkId={cardShare?.work.id ?? null}
           />

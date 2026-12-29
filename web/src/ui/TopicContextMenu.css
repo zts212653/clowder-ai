@@ -3,7 +3,7 @@
 .topic-ctx-menu,
 .topic-ctx-submenu {
   position: fixed;
-  z-index: 265;
+  z-index: 320;
   min-width: 192px;
   max-width: 256px;
   padding: 5px;
@@ -16,7 +16,7 @@
 }
 
 .topic-ctx-submenu {
-  z-index: 266;
+  z-index: 321;
   min-width: 184px;
 }
 

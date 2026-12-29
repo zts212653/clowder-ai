@@ -143,6 +143,35 @@ test("formatEffortShort maps off, minimal, persistent and preserves unknown valu
   assert.equal(formatEffortShort("custom"), "custom");
 });
 
+test("boolean enabled/disabled effort values render as on/off without leaking provider-native strings", () => {
+  assert.equal(formatEffortShort("enabled"), "开");
+  assert.equal(formatEffortShort(" ENABLED "), "开");
+  assert.equal(formatEffortShort("disabled"), "关闭");
+  assert.equal(formatEffortBadge("enabled"), "开");
+  assert.equal(formatEffortBadge("disabled"), "");
+  assert.equal(isOffEffort("disabled"), true);
+  assert.equal(isOffEffort("enabled"), false);
+  assert.equal(resolveEffortTier("enabled"), 2);
+  assert.equal(resolveEffortTier("disabled"), 0);
+  assert.equal(formatEffortTooltip("enabled", true), "思考强度：默认（开）");
+  assert.equal(formatEffortTooltip("enabled", false), "思考强度：开");
+  assert.equal(formatEffortTooltip("disabled", true), "思考强度：默认（关闭）");
+  assert.equal(formatEffortTooltip("disabled", false), "思考强度：关闭");
+  assert.equal(formatEffortDefaultTag("enabled"), "默认·开");
+  assert.equal(formatEffortDefaultTag("disabled"), "默认");
+
+  const prevLocale = getActiveLocale();
+  try {
+    setActiveLocale("en");
+    assert.equal(formatEffortShort("enabled"), "On");
+    assert.equal(formatEffortShort("disabled"), "Off");
+    assert.equal(formatEffortBadge("disabled"), "");
+    assert.equal(formatEffortTooltip("enabled", false), "Reasoning effort: On");
+  } finally {
+    setActiveLocale(prevLocale);
+  }
+});
+
 test("resolveEffortTier keeps consistent semantic heat tiers across 3-to-7-level harnesses and interpolates unknown labels", () => {
   assert.equal(resolveEffortTier(""), null);
   assert.equal(resolveEffortTier("off"), 0);

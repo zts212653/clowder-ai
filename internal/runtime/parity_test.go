@@ -207,8 +207,20 @@ func runParityHelper(mode string) {
 				fmt.Printf(`{"jsonrpc":"2.0","id":%d,"error":{"code":-32002,"message":"Failed to read session; load it with session/load"}}`+"\n", q.ID)
 				continue
 			}
+			if mode == "agy" {
+				reply(q.ID, `{"sessionId":"test","models":{"currentModelId":"gemini-helium","availableModels":[{"modelId":"gemini-helium","name":"Gemini Helium"}]}}`)
+				continue
+			}
+			if mode == "agy-empty" {
+				fmt.Fprintln(os.Stderr, "loadCodeAssist: EOF")
+			}
 			reply(q.ID, `{"sessionId":"test"}`)
+		case "session/set_model":
+			fmt.Printf(`{"jsonrpc":"2.0","id":%d,"error":{"code":-32602,"message":"Unknown model ID"}}`+"\n", q.ID)
 		case "session/prompt":
+			if mode == "agy-empty" {
+				os.Exit(7)
+			}
 			if mode == "legacy" || mode == "load" || mode == "kimi" {
 				reply(q.ID, `{"stopReason":"end_turn"}`)
 				continue
@@ -240,12 +252,22 @@ func runParityHelper(mode string) {
 func TestACPParity(t *testing.T) {
 	t.Parallel()
 	bin, _ := os.Executable()
-	for mode, r := range map[string]Runner{"agy": &AntigravityRunner{Binary: bin}, "opencode": &OpenCodeRunner{Binary: bin}, "kimi": &KimiRunner{Binary: bin}, "old": &KimiRunner{Binary: bin}} {
+	for mode, r := range map[string]Runner{"agy": &AntigravityRunner{Binary: bin}, "agy-empty": &AntigravityRunner{Binary: bin}, "opencode": &OpenCodeRunner{Binary: bin}, "kimi": &KimiRunner{Binary: bin}, "old": &KimiRunner{Binary: bin}} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			dir := t.TempDir()
-			h, err := r.Run(ctx, RunRequest{Cwd: dir, AdditionalDirs: []string{dir, dir}, Env: map[string]string{"GO_PARITY_HELPER": mode}, SessionID: "test", Prompt: "PRIVATE_TEXT", SystemPrompt: "PRIVATE_SYS"})
+			req := RunRequest{Cwd: dir, AdditionalDirs: []string{dir, dir}, Env: map[string]string{"GO_PARITY_HELPER": mode}, SessionID: "test", Prompt: "PRIVATE_TEXT", SystemPrompt: "PRIVATE_SYS"}
+			if mode == "agy" {
+				req.Model = "gemini-4-preview"
+			}
+			h, err := r.Run(ctx, req)
+			if mode == "agy-empty" {
+				if err == nil || errors.Is(err, ErrSessionExpired) || !strings.Contains(err.Error(), "FetchAvailableModels failed") || !strings.Contains(err.Error(), "loadCodeAssist: EOF") {
+					t.Fatal(err)
+				}
+				return
+			}
 			if mode == "old" {
 				if err == nil || strings.Contains(err.Error(), ErrSteerClosed.Error()) || !strings.Contains(err.Error(), "unknown command acp") {
 					t.Fatal(err)

@@ -99,7 +99,7 @@ func TestResolveApprovalSenderUsesActiveSegment(t *testing.T) {
 	t.Parallel()
 	eng, st, tp, _ := setupApprovalEngineTest(t)
 	seedAgents(t, st, defaultTestAgents()...)
-	eng.slots[slotKey{topicID: tp.ID, agentID: "codex"}] = &agentSlot{busy: true, activeMsgID: "active"}
+	eng.slots[slotKey{topicID: tp.ID, agentID: "codex"}] = &agentSlot{busy: true, slotTurnState: slotTurnState{activeMsgID: "active"}}
 	created, err := eng.CreateApproval(context.Background(), CreateApprovalInput{
 		TopicID: tp.ID, Kind: store.ApprovalKindDecision, Title: "继续", FromAgentID: "codex", SourceMessageID: "stale",
 	})

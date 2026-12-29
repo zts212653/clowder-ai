@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -666,5 +667,109 @@ func TestFriendsLazyStartServerAPIAndExistingGroups(t *testing.T) {
 	waitRelayConnected(t, rm2)
 	if !rm2.Status().Connected {
 		t.Fatalf("existing cat group must connect relay on startup")
+	}
+}
+
+func TestFriendsMuteSyncAcrossUnchattedDirectAndP2P(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	hubURL := newTestGroupHub(t, "", nil)
+
+	srvA, stA, rmA, gmA := setupGroupServerNode(t, hubURL, "banban", "斑斑")
+	srvB, stB, rmB, _ := setupGroupServerNode(t, hubURL, "yanyan", "砚砚")
+	friendsCfgA := seedTrustedFriendOnServer(t, srvA, stA, rmA, rmB, "泽丰")
+	seedTrustedFriendOnServer(t, srvB, stB, rmB, rmA, "政东")
+	devB := rmB.Identity().DeviceID()
+
+	// 1) Mute unchatted friend B via remote tunnel: persists without creating a blank topic.
+	var snap friends.SnapshotView
+	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/friends/"+devB, map[string]bool{"muted": true}, http.StatusOK, &snap, withRemoteTunnel)
+	if len(snap.Friends) != 1 || !snap.Friends[0].Muted {
+		t.Fatalf("expected friend B muted in snapshot, got %+v", snap.Friends)
+	}
+	if topics, err := stA.ListTopics(ctx); err != nil || len(topics) != 0 {
+		t.Fatalf("muting unchatted friend must not create blank topic, got %+v err=%v", topics, err)
+	}
+
+	// 2) Opening 1:1 direct chat and creating legacy P2P topic both inherit friend's muted=true.
+	var directTP store.Topic
+	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &directTP)
+	if !directTP.Muted {
+		t.Fatalf("expected newly created 1:1 direct group topic to inherit muted=true, got %+v", directTP)
+	}
+	p2pTP, err := srvA.engine.EnsureFriendTopic(ctx, devB, "泽丰", "")
+	if err != nil || !p2pTP.Muted {
+		t.Fatalf("expected newly created P2P friend topic to inherit muted=true, got %+v err=%v", p2pTP, err)
+	}
+
+	// 3) Unmuting the direct group topic syncs Friend.Muted AND coexisting legacy P2P topic.
+	patchJSON(t, srvA.Handler(), "/api/v1/topics/"+directTP.ID, map[string]bool{"muted": false}, nil)
+	getJSON(t, srvA.Handler(), "/api/v1/friends", &snap)
+	if snap.Friends[0].Muted {
+		t.Fatalf("expected friend B unmuted after unmuting direct topic")
+	}
+	if gotP2P, err := stA.GetTopic(ctx, p2pTP.ID); err != nil || gotP2P.Muted {
+		t.Fatalf("expected coexisting P2P topic unmuted in sync, got %+v err=%v", gotP2P, err)
+	}
+
+	// 4) Re-muting via PATCH /friends/{id} syncs both coexisting 1:1 topics back to muted=true.
+	patchJSON(t, srvA.Handler(), "/api/v1/friends/"+devB, map[string]bool{"muted": true}, &snap)
+	if gotDirect, err := stA.GetTopic(ctx, directTP.ID); err != nil || !gotDirect.Muted {
+		t.Fatalf("expected direct topic re-muted, got %+v err=%v", gotDirect, err)
+	}
+	if gotP2P, err := stA.GetTopic(ctx, p2pTP.ID); err != nil || !gotP2P.Muted {
+		t.Fatalf("expected P2P topic re-muted, got %+v err=%v", gotP2P, err)
+	}
+
+	// 5) Muting/unmuting a multi-person cat group does NOT affect Friend.Muted.
+	multiGroup, err := gmA.CreateGroup(ctx, "多人群", []string{"banban"}, nil, "")
+	if err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	patchJSON(t, srvA.Handler(), "/api/v1/topics/"+multiGroup.TopicID, map[string]bool{"muted": false}, nil)
+	getJSON(t, srvA.Handler(), "/api/v1/friends", &snap)
+	if !snap.Friends[0].Muted {
+		t.Fatalf("multi-person group mute toggle must not change friend B muted state")
+	}
+
+	// 6) Disk write errors during mute sync return 500 without polluting memory, and retrying after recovery persists to disk.
+	friendsDir := filepath.Dir(friendsCfgA)
+	backupDir := friendsDir + ".offline"
+	if err := os.Rename(friendsDir, backupDir); err != nil {
+		t.Fatalf("rename friends dir: %v", err)
+	}
+	if err := os.WriteFile(friendsDir, []byte("block-dir"), 0o600); err != nil {
+		t.Fatalf("write blocker file: %v", err)
+	}
+	restoreFriendsDir := func() {
+		_ = os.Remove(friendsDir)
+		_ = os.Rename(backupDir, friendsDir)
+	}
+	t.Cleanup(restoreFriendsDir)
+	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/topics/"+directTP.ID, map[string]bool{"muted": false}, http.StatusInternalServerError, nil)
+	getJSON(t, srvA.Handler(), "/api/v1/friends", &snap)
+	if !snap.Friends[0].Muted {
+		t.Fatalf("failed saveLocked must roll back in-memory friend mute state, got %+v", snap.Friends[0])
+	}
+	doJSON(t, srvA.Handler(), http.MethodPatch, "/api/v1/friends/"+devB, map[string]bool{"muted": false}, http.StatusInternalServerError, nil)
+	if err := os.Remove(friendsDir); err != nil {
+		t.Fatalf("remove blocker file: %v", err)
+	}
+	if err := os.Rename(backupDir, friendsDir); err != nil {
+		t.Fatalf("restore friends dir: %v", err)
+	}
+	// Retrying the exact same topic PATCH after storage recovers writes friends.json cleanly.
+	patchJSON(t, srvA.Handler(), "/api/v1/topics/"+directTP.ID, map[string]bool{"muted": false}, nil)
+	getJSON(t, srvA.Handler(), "/api/v1/friends", &snap)
+	if snap.Friends[0].Muted {
+		t.Fatalf("expected friend B unmuted after retry, got %+v", snap.Friends[0])
+	}
+	rawCfg, err := os.ReadFile(friendsCfgA)
+	if err != nil {
+		t.Fatalf("read friends.json: %v", err)
+	}
+	var persisted friends.FileState
+	if err := json.Unmarshal(rawCfg, &persisted); err != nil || len(persisted.Friends) != 1 || persisted.Friends[0].Muted {
+		t.Fatalf("expected friends.json persisted muted=false after retry, got %+v err=%v", persisted.Friends, err)
 	}
 }

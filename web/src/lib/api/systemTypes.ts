@@ -69,6 +69,7 @@ export interface Schedule {
   topicMode: ScheduleTopicMode;
   topicId?: string;
   freshSession: boolean;
+  silent: boolean;
   enabled: boolean;
   lastRunAt?: string;
   lastStatus?: string; // "" | "running" | "ok" | "interrupted" | "error"
@@ -556,7 +557,7 @@ export interface WorktreeCleanupResult extends BranchResult {
 }
 
 export type StorageSizeState = "complete" | "partial" | "unmeasured";
-export type StorageScanScope = "" | "worktrees" | "untracked" | "clowder" | "cli" | "all";
+export type StorageScanScope = "" | "worktrees" | "untracked" | "build" | "clowder" | "cli" | "all";
 export type StorageTruncatedReason = "file_limit" | "timeout" | "";
 
 export interface StorageGroupMeta {
@@ -578,7 +579,7 @@ export interface StorageEntry {
   cached?: boolean;
   repoName?: string;
   repoPath?: string;
-  group: "clowder" | "worktrees" | "cli" | "untracked";
+  group: "clowder" | "build" | "worktrees" | "cli" | "untracked";
   path: string;
   category: string;
   name: string;
@@ -588,7 +589,8 @@ export interface StorageEntry {
   unreadableCount: number;
   skippedCount: number;
   cleanKind: string;
-  singleOnly?: boolean;
+  modTime?: number;
+  unreferenced?: string;
   detached?: boolean;
   projectId: string;
   lifecycle: string;
