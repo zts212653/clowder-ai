@@ -91,6 +91,13 @@
   }
 }
 
+/* Let the full search give up width before the type switch has to scroll. */
+@container page-head (width > 704px) {
+  .works-island .page-head-actions {
+    min-width: 0;
+  }
+}
+
 /* Icon-only search: the input stays on top of the icon, so click or Tab opens it in place.
  * While open it takes the project filter's room; that filter stays focusable for Shift+Tab. */
 @container page-head (max-width: 704px) {

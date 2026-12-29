@@ -7,7 +7,7 @@
   .mem-settings-btn > span { display: none; }
   .mem-status-text { max-width: 100px; }
 }
-@container page-head (max-width: 720px) {
+@container page-head (max-width: 730px) {
   :lang(en) .mem-status-text { display: none; }
 }
 @container page-head (max-width: 600px) {
