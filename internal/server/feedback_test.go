@@ -30,7 +30,12 @@ func TestMain(m *testing.M) {
 	if cli := os.Getenv("GO_WANT_MANAGED_PROBE_CLI"); cli != "" {
 		os.Exit(runManagedProbeCLIHelper(cli))
 	}
-	restoreHome := procutil.IsolateTestHome()
+	restoreHome := procutil.IsolateTestHomeUnless(
+		"CLOWDER_PLUGIN_HOOK_HELPER",
+		"CLOWDER_TEST_CLI_HOOK",
+		"CLOWDER_TEST_EXT_HOOKS",
+		"CLOWDER_FEEDBACK_HOOK_HELPER",
+	)
 	restore := i18n.SetHostLocaleForTest(i18n.LocaleZhCN)
 	code := m.Run()
 	restore()

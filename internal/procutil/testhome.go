@@ -78,3 +78,15 @@ func IsolateTestHome() func() {
 		_ = RemoveAll(home)
 	}
 }
+
+// IsolateTestHomeUnless skips IsolateTestHome when any helperEnv is "1".
+// Subprocess test helpers that os.Exit before m.Run finishes must skip
+// isolation so they do not leak clowder-test-home-* directories on every run.
+func IsolateTestHomeUnless(helperEnv ...string) func() {
+	for _, key := range helperEnv {
+		if os.Getenv(key) == "1" {
+			return func() {}
+		}
+	}
+	return IsolateTestHome()
+}
