@@ -246,6 +246,12 @@
   user-select: none;
 }
 
+.sf-footer {
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--hairline);
+  flex-shrink: 0;
+}
+
 .sf-search {
   height: 34px;
   padding: 0 9px;

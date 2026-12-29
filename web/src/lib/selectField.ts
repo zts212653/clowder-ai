@@ -7,6 +7,8 @@ export interface SelectOption<T extends string = string> {
   count?: number | string;
   /** Disabled options are visible but skipped by keyboard navigation and clicks. */
   disabled?: boolean;
+  /** Keeps the menu open after picking and moves focus into the footer controls it reveals. */
+  keepOpen?: boolean;
   /** Optional extra search keywords. */
   keywords?: string;
 }

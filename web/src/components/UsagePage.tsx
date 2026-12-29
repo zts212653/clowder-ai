@@ -2,17 +2,55 @@ import { useEffect, useMemo, useState } from "react";
 import { usageRequestsCsvUrl, type Agent, type UsageModelGroup } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { drillUsageDay, resolveQuotaLocateAction, selectUsageTab, toggleQuotaDisplay, useQuotaDisplay } from "../lib/quotaDisplay";
+import { PageHeader, PageHeaderTabs } from "../ui/PageHeader";
+import { SelectField } from "../ui/SelectField";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
 import { ModelPriceModal } from "./usage/ModelPriceModal";
 import { OverviewTab } from "./usage/OverviewTab";
 import { RequestsTab } from "./usage/RequestsTab";
 import { TopicsTab } from "./usage/TopicsTab";
-import { fmtMoney, type UsagePageProps, type UsageTab } from "./usage/usageFormat";
+import { fmtDateRange, fmtMoney, type UsagePageProps, type UsageTab } from "./usage/usageFormat";
 import { useUsageData } from "./usage/useUsageData";
 import { useUsageFilters } from "./usage/useUsageFilters";
 import "./UsagePage.css";
 import "./UsageQuotas.css";
 import "./UsagePriceModal.css";
+
+function UsageRangeSelect({ filterState }: { filterState: ReturnType<typeof useUsageFilters> }) {
+  const { L } = useI18n();
+  const { period, customFrom, customTo } = filterState;
+  const isCustom = period === "custom";
+  return (
+    <SelectField
+      align="right"
+      ariaLabel={L("时间范围", "Date range")}
+      value={period}
+      options={[
+        { value: "today", label: L("今天", "Today") },
+        { value: "24h", label: "24h" },
+        { value: "7d", label: L("7 天", "7d") },
+        { value: "30d", label: L("30 天", "30d") },
+        { value: "all", label: L("全部", "All") },
+        { value: "custom", label: L("自定义", "Custom"), keepOpen: true },
+      ]}
+      onChange={filterState.selectPeriod}
+      notifyReselect
+      triggerLabel={isCustom ? fmtDateRange(customFrom, customTo) || undefined : undefined}
+      footer={isCustom && (
+        <div className="usage-range-custom">
+          <label>
+            <span>{L("开始", "From")}</span>
+            <input type="date" className="usage-date-input" value={customFrom} onChange={(e) => filterState.setCustomFrom(e.target.value)} />
+          </label>
+          <label>
+            <span>{L("结束", "To")}</span>
+            <input type="date" className="usage-date-input" value={customTo} onChange={(e) => filterState.setCustomTo(e.target.value)} />
+          </label>
+        </div>
+      )}
+    />
+  );
+}
 
 function UsageTopbar({
   tab,
@@ -35,43 +73,33 @@ function UsageTopbar({
 }) {
   const { L } = useI18n();
   return (
-    <header className="usage-topbar">
-      <div className="seg" role="tablist" aria-label={L("用量视图", "Usage views")}>
-        {([["overview", L("概览", "Overview")], ["requests", L("明细", "Requests")], ["topics", L("话题", "Topics")]] as const).map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} className={`seg-btn${tab === id ? " is-active" : ""}`} onClick={() => onChangeTab(id)}>
-            {label}
-          </button>
-        ))}
+    <PageHeader
+      title={L("用量", "Usage")}
+      tabs={
+        <PageHeaderTabs
+          ariaLabel={L("用量视图", "Usage views")}
+          items={[
+            { id: "overview", label: L("概览", "Overview") },
+            { id: "requests", label: L("明细", "Requests") },
+            { id: "topics", label: L("话题", "Topics") },
+          ]}
+          value={tab}
+          onChange={onChangeTab}
+        />
+      }
+    >
+      <div className="usage-cost-hero" title={L("按官方标价及自定义单价估算", "Estimated from list and custom token prices")}>
+        <span className="usage-cost-val">≈ {heroCost}</span>
+        <span className="usage-cost-note">{L("标价", "Est.")}</span>
       </div>
-      <div className="seg" role="group" aria-label={L("时间范围", "Date range")}>
-        {([["today", L("今天", "Today")], ["24h", "24h"], ["7d", L("7 天", "7d")], ["30d", L("30 天", "30d")], ["all", L("全部", "All")], ["custom", L("自定义", "Custom")]] as const).map(([id, label]) => (
-          <button key={id} type="button" className={`seg-btn${filterState.period === id ? " is-active" : ""}`} onClick={() => filterState.selectPeriod(id)}>
-            {label}
-          </button>
-        ))}
-      </div>
-      {filterState.period === "custom" && (
-        <div className="usage-range-custom">
-          <input type="date" className="usage-date-input" value={filterState.customFrom} onChange={(e) => filterState.setCustomFrom(e.target.value)} aria-label={L("开始日期", "Start date")} />
-          <span>→</span>
-          <input type="date" className="usage-date-input" value={filterState.customTo} onChange={(e) => filterState.setCustomTo(e.target.value)} aria-label={L("结束日期", "End date")} />
-        </div>
-      )}
-      <div className="usage-spacer" />
-      <div className="usage-topbar-right">
-        <button type="button" className="usage-pill-btn" onClick={onToggleCurrency} title={L("切换显示币种（USD / CNY）", "Switch currency (USD / CNY)")}>
-          {currency === "USD" ? "$ USD" : "¥ CNY"}
-        </button>
-        <button type="button" className="usage-pill-btn" onClick={onRefreshAll} disabled={refreshing} title={L("刷新用量与本机额度", "Refresh usage and local quotas")}>
-          <RefreshSpinner active={refreshing} size={12.5} />
-          <span>{L("刷新", "Refresh")}</span>
-        </button>
-        <div className="usage-cost-hero" title={L("按官方标价及自定义单价估算", "Estimated from list and custom token prices")}>
-          <span className="usage-cost-val">≈ {heroCost}</span>
-          <span className="usage-cost-note">{L("标价", "Est.")}</span>
-        </div>
-      </div>
-    </header>
+      <button type="button" className="usage-pill-btn" onClick={onToggleCurrency} title={L("切换显示币种（USD / CNY）", "Switch currency (USD / CNY)")}>
+        {currency === "USD" ? "$ USD" : "¥ CNY"}
+      </button>
+      <UsageRangeSelect filterState={filterState} />
+      <button type="button" className="icon-btn" onClick={onRefreshAll} disabled={refreshing} title={L("刷新用量与本机额度", "Refresh usage and local quotas")} aria-label={L("刷新用量与本机额度", "Refresh usage and local quotas")}>
+        <RefreshSpinner active={refreshing} size={14} />
+      </button>
+    </PageHeader>
   );
 }
 

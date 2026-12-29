@@ -66,112 +66,68 @@
   overflow: hidden;
 }
 
-.works-topbar {
-  height: 46px;
-  flex-shrink: 0;
-  padding: 0 18px;
-  border-bottom: 1px solid var(--hairline);
+/* Header actions fold in steps so the page header stays on one row (see PageHeader.css). */
+/* Sized by width, not flex-basis: WebKit ignores the basis when it sizes the actions around it. */
+.works-search-slot {
+  position: relative;
+  width: 170px;
+  min-width: 96px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.works-topbar-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.works-topbar-title {
-  font-size: 1.03571rem;
-  font-weight: 600;
-  color: var(--ink-strong);
-  white-space: nowrap;
-}
-
-.works-topbar-count {
-  font-size: 0.89286rem;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.works-topbar-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
 }
 
 .works-search {
-  width: 210px;
+  flex: 1;
 }
 
-@media (max-width: 480px) {
-  .works-topbar {
-    height: auto;
-    flex-wrap: wrap;
-    padding: 10px 12px;
-    gap: 8px;
+@container page-head (max-width: 864px) {
+  .works-project-filter.sf-trigger {
+    max-width: 128px;
   }
+}
 
-  .works-topbar-right {
-    width: 100%;
+@container page-head (max-width: 784px) {
+  .works-island .page-head-count {
+    display: none;
   }
+}
 
-  .works-search {
-    flex: 1;
+/* Icon-only search: the input stays on top of the icon, so click or Tab opens it in place.
+ * While open it takes the project filter's room; that filter stays focusable for Shift+Tab. */
+@container page-head (max-width: 704px) {
+  .works-search-slot {
+    flex-shrink: 0;
+    width: 28px;
     min-width: 0;
   }
-}
 
-/* Filter Bar */
-.works-toolbar {
-  padding: 10px 18px;
-  border-bottom: 1px solid var(--hairline);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
+  .works-search-slot:focus-within {
+    width: 164px;
+  }
 
-.works-filter-pills {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex-wrap: wrap;
-}
+  .works-project-filter:has(+ .works-search-slot:focus-within) {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
 
-.works-pill {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 7px;
-  font-size: 0.89286rem;
-  color: var(--ink-2);
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-}
+  .works-search:not(:focus-within) .srch-input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
 
-.works-pill:hover {
-  background: var(--hover);
-  color: var(--ink-strong);
-}
+  .works-search:not(:focus-within) .srch-clear {
+    display: none;
+  }
 
-.works-pill.is-active {
-  background: var(--selected);
-  color: var(--ink-strong);
-  font-weight: 600;
-}
+  :root .srch-field.works-search.has-query:not(:focus-within) {
+    background: var(--blue-tint);
+  }
 
-.works-pill-cnt {
-  font-size: 0.78571rem;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
+  .works-search.has-query:not(:focus-within) .srch-ic {
+    color: var(--blue);
+  }
 }
 
 /* Gallery & List Body */
@@ -180,7 +136,7 @@
   min-height: 0;
   overflow-x: hidden;
   overflow-y: scroll;
-  padding: 18px 12px 36px 20px;
+  padding: 18px 10px 36px 18px;
 }
 
 .works-grid {

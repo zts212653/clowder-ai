@@ -519,6 +519,18 @@
   gap: 4px;
 }
 
+/* Quiet variant for content toolbars right under a page header, so only the header reads as navigation.
+ * `:root` keeps it above the dark-theme `.seg` track. */
+:root .seg.seg-quiet {
+  padding: 0;
+  background: transparent;
+}
+
+.seg.seg-quiet .seg-btn.is-active {
+  background: var(--selected);
+  box-shadow: none;
+}
+
 .seg.seg-full {
   display: flex;
   width: 100%;

@@ -38,6 +38,12 @@ export interface SelectFieldProps<T extends string = string> {
   defaultLabel?: string;
   icon?: React.ReactNode;
   placeholder?: string;
+  /** Overrides the trigger text while the menu keeps showing the option label. */
+  triggerLabel?: string;
+  /** Also report picking the current value again, for callers that reset related state. */
+  notifyReselect?: boolean;
+  /** Extra controls under the options, e.g. date inputs for a "custom" choice. */
+  footer?: React.ReactNode;
   align?: "left" | "right";
   searchable?: boolean;
   searchPlaceholder?: string;
@@ -57,6 +63,7 @@ const POP_EST_HEIGHT = 220;
 interface SelectPopoverEventsArgs<T extends string> {
   open: boolean;
   showSearch: boolean;
+  hasFooter: boolean;
   filteredOptions: SelectOption<T>[];
   value: T;
   kbIndex: number;
@@ -120,7 +127,7 @@ function dispatchSelectKeyDown<T extends string>(
 function useSelectPopoverEvents<T extends string>(a: SelectPopoverEventsArgs<T>) {
   useLayoutEffect(() => {
     if (a.open) a.syncPosition();
-  }, [a.open, a.filteredOptions.length, a.syncPosition]);
+  }, [a.open, a.filteredOptions.length, a.hasFooter, a.syncPosition]);
 
   useEffect(() => {
     if (!a.open || !a.showSearch) return;
@@ -150,8 +157,18 @@ function useSelectPopoverEvents<T extends string>(a: SelectPopoverEventsArgs<T>)
       a.setOpen(false);
       a.setQuery("");
     };
-    const onKeyDown = (e: KeyboardEvent) =>
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" && e.target instanceof Element && e.target.closest(".sf-footer")) {
+        // Footer controls keep their own keys; tabbing past the last one closes the menu.
+        if (e.key === "Tab") {
+          requestAnimationFrame(() => {
+            if (!a.popRef.current?.contains(document.activeElement)) a.closeAndFocus(true);
+          });
+        }
+        return;
+      }
       dispatchSelectKeyDown(e, a.filteredOptions, a.kbIndex, a.searchRef.current, a.setKbIndex, a.closeAndFocus, a.selectOption);
+    };
     const onScroll = (e: Event) => {
       if (a.popRef.current && e.target instanceof Node && a.popRef.current.contains(e.target)) return;
       a.syncPosition();
@@ -184,6 +201,7 @@ interface SelectFieldPopoverProps<T extends string> {
   variant: "filter" | "inset" | "field" | "action";
   value: T;
   kbIndex: number;
+  footer?: React.ReactNode;
   onQueryChange: (next: string) => void;
   onHoverIndex: (idx: number) => void;
   onSelectOption: (opt: SelectOption<T>) => void;
@@ -293,6 +311,7 @@ function SelectFieldPopover<T extends string>(p: SelectFieldPopoverProps<T>) {
           })
         )}
       </div>
+      {p.footer && <div className="sf-footer">{p.footer}</div>}
     </div>,
     document.body,
   );
@@ -391,6 +410,8 @@ interface SelectControllerArgs<T extends string> {
   variant: "filter" | "inset" | "field" | "action";
   align?: "left" | "right";
   searchable?: boolean;
+  notifyReselect?: boolean;
+  hasFooter: boolean;
 }
 
 function useSelectController<T extends string>(a: SelectControllerArgs<T>) {
@@ -435,14 +456,18 @@ function useSelectController<T extends string>(a: SelectControllerArgs<T>) {
   const selectOption = useCallback(
     (opt: SelectOption<T>) => {
       if (opt.disabled) return;
-      if (a.variant === "action" || opt.value !== a.value) a.onChange(opt.value);
+      if (a.variant === "action" || a.notifyReselect || opt.value !== a.value) a.onChange(opt.value);
+      if (opt.keepOpen) {
+        requestAnimationFrame(() => popRef.current?.querySelector<HTMLElement>(".sf-footer input")?.focus());
+        return;
+      }
       closeAndFocus(true);
     },
-    [closeAndFocus, a.onChange, a.value, a.variant],
+    [closeAndFocus, a.onChange, a.notifyReselect, a.value, a.variant],
   );
 
   useSelectPopoverEvents({
-    open, showSearch, filteredOptions, value: a.value, kbIndex,
+    open, showSearch, hasFooter: a.hasFooter, filteredOptions, value: a.value, kbIndex,
     triggerRef, popRef, listRef, searchRef, setOpen, setQuery, setKbIndex,
     syncPosition, closeAndFocus, selectOption,
   });
@@ -469,6 +494,8 @@ export function SelectField<T extends string = string>(props: SelectFieldProps<T
     variant,
     align: props.align,
     searchable: props.searchable,
+    notifyReselect: props.notifyReselect,
+    hasFooter: Boolean(props.footer),
   });
 
   const isAtDefault = props.defaultValue !== undefined && props.value === props.defaultValue;
@@ -499,7 +526,7 @@ export function SelectField<T extends string = string>(props: SelectFieldProps<T
         title={props.title}
         className={props.className}
         icon={props.icon}
-        displayLabel={displayLabel}
+        displayLabel={props.triggerLabel ?? displayLabel}
         selectedSub={ctrl.selectedOption?.sub}
         onClick={() => {
           if (disabled) return;
@@ -539,6 +566,7 @@ export function SelectField<T extends string = string>(props: SelectFieldProps<T
           variant={variant}
           value={props.value}
           kbIndex={ctrl.kbIndex}
+          footer={props.footer}
           onQueryChange={(next) => {
             ctrl.setQuery(next);
             ctrl.setKbIndex(0);

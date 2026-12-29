@@ -1,5 +1,6 @@
 import { AlertTriangle, Plus, SlidersHorizontal, Sparkles } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { Agent, MemoryCreateRequest, MemoryScope, Project } from "../lib/api";
 import { tr, useI18n } from "../lib/i18n";
 import { toast } from "../lib/toast";
@@ -21,36 +22,35 @@ import { MemoryItemsPanel } from "./memory/MemoryItemsPanel";
 import { useMemoryData } from "./memory/useMemoryData";
 import "./MemoryView.css";
 
+type MemoryPanel = "items" | "dreams";
+
 interface MemoryViewProps {
   memorySettingsTick?: number;
   onMemorySettingsConsumed?: () => void;
   agents: Agent[];
   projects: Project[];
-  scopeTabs: ReactNode;
+  view: MemoryPanel;
+  onOpenDreams: () => void;
+  /** Right side of the shared data header; actions are portaled there so the header never remounts. */
+  actionsSlot: HTMLElement | null;
+  storageButton: ReactNode;
   onOpenMemberSettings?: () => void;
 }
 
-function MemoryTopbars({
-  scopeTabs, config, boundAgentUnavailable, data, summary, staleError,
-  settingsOpen, onOpenSettings, view, onSelectView, onTabKeyDown,
-  query, onQueryChange, scopeFilter, onScopeFilterChange, creating, onToggleCreating,
+function MemoryHeaderActions({
+  config, boundAgentUnavailable, data, summary, staleError, storageButton,
+  settingsOpen, onOpenSettings, view, creating, onToggleCreating,
   readyAgent, readyAgentsCount, onDream,
 }: {
-  scopeTabs: ReactNode;
   config?: { enabled?: boolean; agentId?: string };
   boundAgentUnavailable: boolean;
   data: ReturnType<typeof useMemoryData>;
   summary: ReturnType<typeof memorySummary>;
   staleError: string | false | null;
+  storageButton: ReactNode;
   settingsOpen: boolean;
   onOpenSettings: () => void;
-  view: "items" | "dreams";
-  onSelectView: (next: "items" | "dreams") => void;
-  onTabKeyDown: (e: ReactKeyboardEvent<HTMLDivElement>) => void;
-  query: string;
-  onQueryChange: (v: string) => void;
-  scopeFilter: MemoryScope | "";
-  onScopeFilterChange: (v: MemoryScope | "") => void;
+  view: MemoryPanel;
   creating: boolean;
   onToggleCreating: () => void;
   readyAgent: Agent | undefined;
@@ -58,61 +58,53 @@ function MemoryTopbars({
   onDream: () => void;
 }) {
   const { L } = useI18n();
+  const statusText = data.statusErr ? L("记忆状态异常", "Status unavailable") : summary.label;
+  const statusHint = config?.enabled && boundAgentUnavailable
+    ? L("原负责整理的猫猫已不可用，当前仅本机手动管理记忆", "The selected cat is unavailable. Only manual local management is available.")
+    : L("「伙伴」的固定主题记忆默认注入上下文。长尾记忆平时不占上下文，可通过 MCP 或 CLI 按需检索。", "Companion’s fixed living memory topics are included in context by default. Long-tail memories use context only when retrieved via MCP or CLI.");
   return (
     <>
-      <div className="data-topbar">
-        <div className="data-topbar-left">{scopeTabs}</div>
-        <div className="data-topbar-right">
-          <span
-            className="data-live-pill"
-            title={
-              config?.enabled && boundAgentUnavailable
-                ? L("原负责整理的猫猫已不可用，当前仅本机手动管理记忆", "The selected cat is unavailable. Only manual local management is available.")
-                : L("「伙伴」的固定主题记忆默认注入上下文。长尾记忆平时不占上下文，可通过 MCP 或 CLI 按需检索。", "Companion’s fixed living memory topics are included in context by default. Long-tail memories use context only when retrieved via MCP or CLI.")
-            }
-          >
-            <span className={`data-live-dot ${data.statusErr || staleError || summary.state === "unavailable" ? "is-warn" : summary.state !== "on" ? "is-idle" : ""}`} />
-            {!data.statusErr && summary.agent && <AgentAvatar agent={summary.agent} size={AVATAR_SIZE.chip} />}
-            <span>{data.statusErr ? L("记忆状态异常", "Status unavailable") : summary.label}</span>
-          </span>
-          <button type="button" className="icon-btn data-refresh-btn" title={L("立即刷新", "Refresh")} aria-label={L("立即刷新", "Refresh")} onClick={() => void data.refreshAll()}>
-            <RefreshSpinner active={data.refreshing} size={14} />
-          </button>
-          <button type="button" className="btn btn-sm subtle" aria-expanded={settingsOpen} aria-controls="memory-settings-drawer" onClick={onOpenSettings}>
-            <SlidersHorizontal size={13} /><span>{L("设置", "Settings")}</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="data-topbar mem-toolbar">
-        <div className="seg seg-sm" role="tablist" aria-label={L("长尾记忆内容", "Long-tail memory content")} onKeyDown={onTabKeyDown}>
-          {(["items", "dreams"] as const).map((tab) => (
-            <button key={tab} id={`mem-tab-${tab}`} type="button" role="tab" aria-selected={view === tab} aria-controls={`mem-panel-${tab}`} tabIndex={view === tab ? 0 : -1} className={`seg-btn${view === tab ? " is-active" : ""}`} onClick={() => onSelectView(tab)}>
-              {tab === "items" ? L("记忆条目", "Memories") : L("做梦日志", "Dream log")}
-            </button>
-          ))}
-        </div>
-        {view === "items" ? (
-          <div className="mem-toolbar-right">
-            <SearchField variant="subtle" size="sm" className="mem-search" value={query} onChange={onQueryChange} placeholder={L("搜索记忆…", "Search memories…")} ariaLabel={L("搜索长尾记忆", "Search long-tail memories")} />
-            <SelectField variant="filter" defaultValue="" ariaLabel={L("按范围筛选", "Filter by scope")} value={scopeFilter} onChange={onScopeFilterChange} options={[{ value: "", label: L("全部范围", "All scopes") }, ...MEMORY_SCOPES]} />
-            <button type="button" className="btn btn-sm primary" aria-expanded={creating} onClick={onToggleCreating}>
-              <Plus size={13} /><span>{L("新建", "New")}</span>
-            </button>
-          </div>
-        ) : (
-          <div className="mem-toolbar-right">
-            <button
-              type="button" className="btn btn-sm primary" disabled={data.runningDream}
-              title={readyAgent ? undefined : readyAgentsCount === 0 ? L("还没有可用团队成员，请先前往 设置 → 团队成员", "No team member is ready. Open Settings → Team members.") : L("先选择一只可用的猫猫负责整理记忆", "Choose a ready cat to organize memories")}
-              onClick={onDream}
-            >
-              <Sparkles size={13} /><span>{data.runningDream ? L("整理中…", "Organizing…") : L("立即整理", "Organize now")}</span>
-            </button>
-          </div>
-        )}
-      </div>
+      <span className="data-live-pill" title={L(`${statusText}。${statusHint}`, `${statusText}. ${statusHint}`)}>
+        <span className={`data-live-dot ${data.statusErr || staleError || summary.state === "unavailable" ? "is-warn" : summary.state !== "on" ? "is-idle" : ""}`} />
+        {!data.statusErr && summary.agent && <AgentAvatar agent={summary.agent} size={AVATAR_SIZE.chip} />}
+        <span className="mem-status-text">{statusText}</span>
+      </span>
+      <button type="button" className="icon-btn data-refresh-btn" title={L("立即刷新", "Refresh")} aria-label={L("立即刷新", "Refresh")} onClick={() => void data.refreshAll()}>
+        <RefreshSpinner active={data.refreshing} size={14} />
+      </button>
+      {storageButton}
+      <button type="button" className="btn btn-sm subtle mem-settings-btn" title={L("长尾记忆设置", "Long-tail memory settings")} aria-label={L("长尾记忆设置", "Long-tail memory settings")} aria-expanded={settingsOpen} aria-controls="memory-settings-drawer" onClick={onOpenSettings}>
+        <SlidersHorizontal size={13} /><span>{L("设置", "Settings")}</span>
+      </button>
+      {view === "items" ? (
+        <button type="button" className="btn btn-sm primary" aria-expanded={creating} onClick={onToggleCreating}>
+          <Plus size={13} /><span>{L("新建", "New")}</span>
+        </button>
+      ) : (
+        <button
+          type="button" className="btn btn-sm primary" disabled={data.runningDream}
+          title={readyAgent ? undefined : readyAgentsCount === 0 ? L("还没有可用团队成员，请先前往 设置 → 团队成员", "No team member is ready. Open Settings → Team members.") : L("先选择一只可用的猫猫负责整理记忆", "Choose a ready cat to organize memories")}
+          onClick={onDream}
+        >
+          <Sparkles size={13} /><span>{data.runningDream ? L("整理中…", "Organizing…") : L("立即整理", "Organize now")}</span>
+        </button>
+      )}
     </>
+  );
+}
+
+function MemoryListFilters({ query, onQueryChange, scopeFilter, onScopeFilterChange }: {
+  query: string;
+  onQueryChange: (v: string) => void;
+  scopeFilter: MemoryScope | "";
+  onScopeFilterChange: (v: MemoryScope | "") => void;
+}) {
+  const { L } = useI18n();
+  return (
+    <div className="mem-filters">
+      <SearchField variant="subtle" size="sm" className="mem-search" value={query} onChange={onQueryChange} placeholder={L("搜索记忆…", "Search memories…")} ariaLabel={L("搜索长尾记忆", "Search long-tail memories")} />
+      <SelectField variant="filter" align="right" defaultValue="" ariaLabel={L("按范围筛选", "Filter by scope")} value={scopeFilter} onChange={onScopeFilterChange} options={[{ value: "", label: L("全部范围", "All scopes") }, ...MEMORY_SCOPES]} />
+    </div>
   );
 }
 
@@ -121,7 +113,7 @@ const DREAM_BUSY_ID = "memory-dream-busy";
 export function reportDreamError(
   err: unknown,
   viewRef: { readonly current: "items" | "dreams" | null },
-  selectView: (view: "dreams") => void,
+  openDreams: () => void,
   loadDreams: () => Promise<void>,
 ) {
   const notice = memoryDreamErrorNotice(err);
@@ -138,7 +130,7 @@ export function reportDreamError(
       onClick: () => {
         // Switching tabs already loads the log via useMemoryData.
         if (viewRef.current === "dreams") void loadDreams();
-        else if (viewRef.current === "items") selectView("dreams");
+        else if (viewRef.current === "items") openDreams();
       },
     },
   });
@@ -151,7 +143,7 @@ function MemoryStatusBanners({
   data: ReturnType<typeof useMemoryData>;
   summary: ReturnType<typeof memorySummary>;
   staleError: string | false | null;
-  view: "items" | "dreams";
+  view: MemoryPanel;
   debounced: string;
   scopeFilter: MemoryScope | "";
   readyAgentsCount: number;
@@ -191,9 +183,9 @@ function MemoryViewBody({
   view, data, summary, staleError, debounced, scopeFilter,
   agents, projects, agentMap, projectMap, readyAgent, readyAgents, creating,
   onOpenSettings, onOpenMemberSettings, onSetCreating,
-  onClearFilters, onCreate, onNotice,
+  filters, onClearFilters, onCreate, onNotice,
 }: {
-  view: "items" | "dreams";
+  view: MemoryPanel;
   data: ReturnType<typeof useMemoryData>;
   summary: ReturnType<typeof memorySummary>;
   staleError: string | null | false;
@@ -209,6 +201,7 @@ function MemoryViewBody({
   onOpenSettings: () => void;
   onOpenMemberSettings?: () => void;
   onSetCreating: (v: boolean) => void;
+  filters: ReactNode;
   onClearFilters: () => void;
   onCreate: (body: MemoryCreateRequest) => Promise<void>;
   onNotice: (n: { kind: "ok" | "err"; text: string } | null) => void;
@@ -221,6 +214,7 @@ function MemoryViewBody({
         readyAgentsCount={readyAgents.length} onOpenSettings={onOpenSettings}
         onOpenMemberSettings={onOpenMemberSettings}
       />
+      {view === "items" && filters}
       {view === "items" && (
         <MemoryItemsPanel
           items={data.items} itemsLoading={data.itemsLoading} itemsErr={data.itemsErr}
@@ -247,13 +241,12 @@ function MemoryViewBody({
 }
 
 export function MemoryView({
-  memorySettingsTick = 0, onMemorySettingsConsumed, agents, projects, scopeTabs, onOpenMemberSettings,
+  memorySettingsTick = 0, onMemorySettingsConsumed, agents, projects, view, onOpenDreams, actionsSlot, storageButton, onOpenMemberSettings,
 }: MemoryViewProps) {
   const { L } = useI18n();
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
   const [scopeFilter, setScopeFilter] = useState<MemoryScope | "">("");
-  const [view, setView] = useState<"items" | "dreams">("items");
   const [creating, setCreating] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -310,37 +303,32 @@ export function MemoryView({
       if (viewRef.current) toast.dismiss(DREAM_BUSY_ID);
       reportNotice({ kind: "ok", text: L("已整理记忆", "Memories organized") });
     } catch (e) {
-      reportDreamError(e, viewRef, setView, data.loadDreams);
+      reportDreamError(e, viewRef, onOpenDreams, data.loadDreams);
     }
-  };
-  const selectView = (next: "items" | "dreams") => { setView(next); };
-  const onTabKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    e.preventDefault();
-    const next = view === "items" ? "dreams" : "items";
-    selectView(next);
-    window.setTimeout(() => document.getElementById(`mem-tab-${next}`)?.focus(), 0);
   };
   const staleError = view === "items" ? data.itemsErr : data.dreams.length > 0 && data.dreamsErr;
 
   return (
-    <div className="data-island mem-island" id="data-panel-memory" role="tabpanel" aria-labelledby="data-tab-memory">
-      <MemoryTopbars
-        scopeTabs={scopeTabs} config={config} boundAgentUnavailable={boundAgentUnavailable}
-        data={data} summary={summary} staleError={staleError} settingsOpen={settingsOpen}
-        onOpenSettings={() => setSettingsOpen(true)} view={view} onSelectView={selectView}
-        onTabKeyDown={onTabKeyDown} query={query} onQueryChange={setQuery}
-        scopeFilter={scopeFilter} onScopeFilterChange={setScopeFilter} creating={creating}
-        onToggleCreating={() => setCreating((v) => !v)} readyAgent={readyAgent}
-        readyAgentsCount={readyAgents.length} onDream={() => void handleDream()}
-      />
+    <div className="data-island mem-island">
+      {actionsSlot && createPortal(
+        <MemoryHeaderActions
+          config={config} boundAgentUnavailable={boundAgentUnavailable}
+          data={data} summary={summary} staleError={staleError} storageButton={storageButton}
+          settingsOpen={settingsOpen} onOpenSettings={() => setSettingsOpen(true)}
+          view={view} creating={creating} onToggleCreating={() => setCreating((v) => !v)}
+          readyAgent={readyAgent} readyAgentsCount={readyAgents.length} onDream={() => void handleDream()}
+        />,
+        actionsSlot,
+      )}
       <MemoryViewBody
         view={view} data={data} summary={summary} staleError={staleError}
         debounced={debounced} scopeFilter={scopeFilter} agents={agents} projects={projects}
         agentMap={agentMap} projectMap={projectMap} readyAgent={readyAgent} readyAgents={readyAgents}
         creating={creating}
         onOpenSettings={() => setSettingsOpen(true)} onOpenMemberSettings={onOpenMemberSettings}
-        onSetCreating={setCreating} onClearFilters={() => { setQuery(""); setScopeFilter(""); }}
+        onSetCreating={setCreating}
+        filters={<MemoryListFilters query={query} onQueryChange={setQuery} scopeFilter={scopeFilter} onScopeFilterChange={setScopeFilter} />}
+        onClearFilters={() => { setQuery(""); setScopeFilter(""); }}
         onCreate={handleCreate} onNotice={reportNotice}
       />
       <MemorySettingsDrawer
