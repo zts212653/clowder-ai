@@ -95,6 +95,12 @@ test("Windows WebView2 drop resolves local paths via Wails bridge and blocks unh
 
   setDesktopBridgeForTest({ bridgeUrl: "http://127.0.0.1:49991", token: "desk-secret", platform: "windows", canOpenSettings: true, supportsFileDrop: true });
   assert.deepEqual(postedMsgs, ["wails:runtime:ready"]);
+  const wails = fakeWindow._wails as {
+    handlePlatformFileDrop: (filenames: unknown, x: number, y: number) => void;
+    setResizable?: (resizable: boolean) => void;
+  };
+  assert.equal(typeof wails.setResizable, "function");
+  assert.doesNotThrow(() => wails.setResizable?.(true));
 
   const delivered: DesktopFilesDroppedEvent[] = [];
   t.after(subscribeDesktopFilesDropped((ev) => delivered.push(ev)));
@@ -106,7 +112,6 @@ test("Windows WebView2 drop resolves local paths via Wails bridge and blocks unh
 
   assert.equal(postedAdditional.length, 1);
   assert.equal(postedAdditional[0].message, "file:drop:413:289");
-  const wails = fakeWindow._wails as { handlePlatformFileDrop: (filenames: unknown, x: number, y: number) => void };
   wails.handlePlatformFileDrop(["C:\\Users\\demo\\答题.png"], 413, 289);
   await new Promise((r) => setTimeout(r, 20));
 
@@ -120,6 +125,9 @@ test("Windows WebView2 drop resolves local paths via Wails bridge and blocks unh
     fn({ type: "drop", defaultPrevented: false, dataTransfer: { types: ["Files"], dropEffect: "copy" }, preventDefault: () => { prevented = true; } } as unknown as Event);
   }
   assert.equal(prevented, true);
+
+  setDesktopBridgeForTest(null);
+  assert.equal(wails.setResizable, undefined);
 });
 
 test("Windows WebView2 virtual drop falls back to captured File and remote mode uploads directly", (t) => {

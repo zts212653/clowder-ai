@@ -24,6 +24,7 @@ interface WailsDropWindow {
     handleDragOver?: (x: number, y: number) => void;
     handleDragLeave?: () => void;
     handlePlatformFileDrop?: (filenames: unknown, x: number, y: number) => void;
+    setResizable?: (resizable: boolean) => void;
   };
   chrome?: {
     webview?: { postMessageWithAdditionalObjects?: (message: string, objects: unknown[]) => void };
@@ -179,6 +180,13 @@ export function installWailsFileDropBridge(opts: {
   };
 
   Object.assign(wails, { handleDragEnter, handleDragOver, handleDragLeave, handlePlatformFileDrop });
+  // Wails Windows calls window._wails.setResizable(...) unconditionally upon wails:runtime:ready;
+  // external backend URLs do not load @wailsio/runtime, so provide a no-op fallback if absent.
+  const hadSetResizable = typeof wails.setResizable === "function";
+  const noopSetResizable = () => {};
+  if (!hadSetResizable) {
+    wails.setResizable = noopSetResizable;
+  }
 
   // Prevent WebView2 from navigating away to file:/// when files are dropped outside a drop target.
   const preventUnhandledFileNav = (e: Event) => {
@@ -206,5 +214,6 @@ export function installWailsFileDropBridge(opts: {
     if (wails.handleDragOver === handleDragOver) delete wails.handleDragOver;
     if (wails.handleDragLeave === handleDragLeave) delete wails.handleDragLeave;
     if (wails.handlePlatformFileDrop === handlePlatformFileDrop) delete wails.handlePlatformFileDrop;
+    if (!hadSetResizable && wails.setResizable === noopSetResizable) delete wails.setResizable;
   };
 }

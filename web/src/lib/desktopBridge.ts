@@ -167,6 +167,18 @@ function normalizePermissionState(raw: unknown): NativePermissionState {
   return "unsupported";
 }
 
+export function stripDesktopReloadParam(search: string): string {
+  if (!search || !search.includes("_desktop_reload")) return search;
+  try {
+    const params = new URLSearchParams(search);
+    params.delete("_desktop_reload");
+    const next = params.toString();
+    return next ? `?${next}` : "";
+  } catch {
+    return search;
+  }
+}
+
 function loadDesktopBridgeInfo(): DesktopBridgeInfo | null {
   if (typeof window === "undefined") return null;
 
@@ -178,7 +190,7 @@ function loadDesktopBridgeInfo(): DesktopBridgeInfo | null {
       // ignore storage errors
     }
     try {
-      const cleanUrl = `${window.location.pathname}${window.location.search}`;
+      const cleanUrl = `${window.location.pathname}${stripDesktopReloadParam(window.location.search)}`;
       window.history.replaceState(null, "", cleanUrl);
     } catch {
       // ignore history errors
