@@ -23,7 +23,7 @@ const topicSelectCols = `
 		   AND m.seq > t.last_read_seq),
 		CASE WHEN t.manual_unread != 0 THEN 1 ELSE 0 END
 	) AS unread_count,
-	t.lead_agent_id, t.endless_mode, t.endless_rounds, t.endless_goal, t.endless_goal_source, t.source_topic_id, ` + subtopicPredicateSQL + ` AS is_subtopic, t.source_message_id, t.spawn_depth, t.return_topic_id, t.return_agent_id, t.preferred_agent_ids_json, t.agent_efforts_json, t.pinned, t.sort_order, t.archived_at, t.created_at, t.updated_at, t.last_activity_at`
+	t.lead_agent_id, t.endless_mode, t.endless_rounds, t.endless_goal, t.endless_goal_source, t.source_topic_id, ` + subtopicPredicateSQL + ` AS is_subtopic, t.source_message_id, t.spawn_depth, t.return_topic_id, t.return_agent_id, t.preferred_agent_ids_json, t.agent_efforts_json, t.pinned, t.muted, t.sort_order, t.archived_at, t.created_at, t.updated_at, t.last_activity_at`
 
 // topicActiveOrderClause keeps pinned topics anchored at the top in user-defined sort_order,
 // while unpinned topics automatically float by most recent real public interaction (last_activity_at).
@@ -56,7 +56,7 @@ func (s *Store) ListTopics(ctx context.Context) ([]Topic, error) {
 func (s *Store) ListAttentionTopics(ctx context.Context) ([]Topic, error) {
 	return s.listTopicsQuery(
 		ctx,
-		`WHERE t.archived_at = '' AND (t.pinned = 1 OR NOT `+subtopicPredicateSQL+`) AND t.status IN ('needs_reply', 'error') AND t.external_key NOT LIKE ? AND t.external_key NOT LIKE ?`,
+		`WHERE t.archived_at = '' AND t.muted = 0 AND (t.pinned = 1 OR NOT `+subtopicPredicateSQL+`) AND t.status IN ('needs_reply', 'error') AND t.external_key NOT LIKE ? AND t.external_key NOT LIKE ?`,
 		topicActiveOrderClause,
 		TopicListOptions{},
 		topicAttentionPrefetchCap,
@@ -484,10 +484,10 @@ func (s *Store) CreateTopic(ctx context.Context, t Topic, projectIDs []string) (
 
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO topics (
-			id, title, title_source, external_key, schedule_id, status, status_note, needs_reply_note, last_read_seq, lead_agent_id, endless_mode, endless_rounds, endless_goal, endless_goal_source, source_topic_id, source_message_id, spawn_depth, return_topic_id, return_agent_id, preferred_agent_ids_json, agent_efforts_json, pinned, sort_order, archived_at, created_at, updated_at, last_activity_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, title, title_source, external_key, schedule_id, status, status_note, needs_reply_note, last_read_seq, lead_agent_id, endless_mode, endless_rounds, endless_goal, endless_goal_source, source_topic_id, source_message_id, spawn_depth, return_topic_id, return_agent_id, preferred_agent_ids_json, agent_efforts_json, pinned, muted, sort_order, archived_at, created_at, updated_at, last_activity_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.Title, strings.TrimSpace(t.TitleSource), strings.TrimSpace(t.ExternalKey), strings.TrimSpace(t.ScheduleID), string(t.Status), t.StatusNote, t.NeedsReplyNote, t.LastReadSeq, t.LeadAgentID, boolToInt(t.EndlessMode), t.EndlessRounds, strings.TrimSpace(t.EndlessGoal), strings.TrimSpace(t.EndlessGoalSource), strings.TrimSpace(t.SourceTopicID), strings.TrimSpace(t.SourceMessageID), max(0, t.SpawnDepth), strings.TrimSpace(t.ReturnTopicID), strings.TrimSpace(t.ReturnAgentID), marshalJSON(t.PreferredAgentIDs, "[]"), marshalJSON(t.AgentEfforts, "{}"),
-		boolToInt(t.Pinned), t.SortOrder, archivedAtRaw, formatSortableTimestamp(now), formatSortableTimestamp(now), formatSortableTimestamp(t.LastActivityAt),
+		boolToInt(t.Pinned), boolToInt(t.Muted), t.SortOrder, archivedAtRaw, formatSortableTimestamp(now), formatSortableTimestamp(now), formatSortableTimestamp(t.LastActivityAt),
 	)
 	if err != nil {
 		return Topic{}, err
@@ -573,11 +573,11 @@ func (s *Store) UpdateTopic(ctx context.Context, t Topic) (Topic, error) {
 	archivedAtRaw := resolveArchivedAtRaw(t, existing)
 	setSQL := `title = ?, title_source = ?, external_key = ?, schedule_id = ?, status = ?, status_note = ?, needs_reply_note = ?, last_read_seq = ?,
 		lead_agent_id = ?, source_topic_id = ?, source_message_id = ?, spawn_depth = ?, preferred_agent_ids_json = ?, agent_efforts_json = ?,
-		pinned = ?, sort_order = ?, archived_at = ?, updated_at = ?, last_activity_at = ?`
+		pinned = ?, muted = ?, sort_order = ?, archived_at = ?, updated_at = ?, last_activity_at = ?`
 	args := []any{
 		t.Title, strings.TrimSpace(t.TitleSource), strings.TrimSpace(t.ExternalKey), strings.TrimSpace(t.ScheduleID), string(t.Status), t.StatusNote, t.NeedsReplyNote, t.LastReadSeq,
 		t.LeadAgentID, strings.TrimSpace(t.SourceTopicID), strings.TrimSpace(t.SourceMessageID), max(0, t.SpawnDepth), marshalJSON(t.PreferredAgentIDs, "[]"), marshalJSON(t.AgentEfforts, "{}"),
-		boolToInt(t.Pinned), t.SortOrder, archivedAtRaw, formatSortableTimestamp(t.UpdatedAt), formatSortableTimestamp(t.LastActivityAt),
+		boolToInt(t.Pinned), boolToInt(t.Muted), t.SortOrder, archivedAtRaw, formatSortableTimestamp(t.UpdatedAt), formatSortableTimestamp(t.LastActivityAt),
 	}
 	if s.hasTitleHistoryCol.Load() && flattenTitle(existing.Title) != flattenTitle(t.Title) {
 		tx, err := s.db.BeginTx(ctx, nil)
@@ -603,6 +603,21 @@ func (s *Store) UpdateTopic(ctx context.Context, t Topic) (Topic, error) {
 		return Topic{}, err
 	}
 	return s.GetTopic(ctx, t.ID)
+}
+
+// SetTopicMuted atomically updates only muted and updated_at without bumping last_activity_at.
+func (s *Store) SetTopicMuted(ctx context.Context, topicID string, muted bool) (Topic, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE topics SET muted = ?, updated_at = ? WHERE id = ?`,
+		boolToInt(muted), formatSortableTimestamp(s.nowUTC()), topicID,
+	)
+	if err != nil {
+		return Topic{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Topic{}, ErrNotFound
+	}
+	return s.GetTopic(ctx, topicID)
 }
 
 func (s *Store) DeleteTopic(ctx context.Context, id string) error {
@@ -665,10 +680,10 @@ func scanTopic(r scanner) (Topic, error) {
 func scanTopicPtr(r scanner) (*Topic, error) {
 	t := &Topic{}
 	var statusRaw, prefRaw, effortsRaw, archivedRaw, createdRaw, updatedRaw, lastActivityRaw string
-	var endlessMode, pinned int
+	var endlessMode, pinned, muted int
 	err := r.Scan(
 		&t.GroupName, &t.ID, &t.Title, &t.TitleSource, &t.ExternalKey, &t.ScheduleID, &statusRaw, &t.StatusNote, &t.NeedsReplyNote, &t.LastReadSeq, &t.UnreadCount,
-		&t.LeadAgentID, &endlessMode, &t.EndlessRounds, &t.EndlessGoal, &t.EndlessGoalSource, &t.SourceTopicID, &t.IsSubtopic, &t.SourceMessageID, &t.SpawnDepth, &t.ReturnTopicID, &t.ReturnAgentID, &prefRaw, &effortsRaw, &pinned, &t.SortOrder, &archivedRaw, &createdRaw, &updatedRaw, &lastActivityRaw,
+		&t.LeadAgentID, &endlessMode, &t.EndlessRounds, &t.EndlessGoal, &t.EndlessGoalSource, &t.SourceTopicID, &t.IsSubtopic, &t.SourceMessageID, &t.SpawnDepth, &t.ReturnTopicID, &t.ReturnAgentID, &prefRaw, &effortsRaw, &pinned, &muted, &t.SortOrder, &archivedRaw, &createdRaw, &updatedRaw, &lastActivityRaw,
 	)
 	if err != nil {
 		return nil, err
@@ -682,6 +697,7 @@ func scanTopicPtr(r scanner) (*Topic, error) {
 	unmarshalJSON(effortsRaw, &t.AgentEfforts)
 	t.AgentEfforts = normalizeAgentEfforts(t.AgentEfforts)
 	t.Pinned = pinned != 0
+	t.Muted = muted != 0
 	if strings.TrimSpace(archivedRaw) != "" {
 		t.Archived = true
 		if parsed, pErr := time.Parse(time.RFC3339Nano, archivedRaw); pErr == nil {

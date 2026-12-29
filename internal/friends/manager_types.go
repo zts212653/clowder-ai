@@ -104,6 +104,7 @@ type FriendView struct {
 	Fingerprint    string       `json:"fingerprint"`
 	ShareNote      string       `json:"shareNote,omitempty"`
 	ExposedCatIDs  []string     `json:"exposedCatIds"`
+	Muted          bool         `json:"muted"`
 	Name           string       `json:"name"`
 	Avatar         string       `json:"avatar,omitempty"`
 	DeviceName     string       `json:"deviceName,omitempty"`

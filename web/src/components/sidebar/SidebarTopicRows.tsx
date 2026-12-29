@@ -1,6 +1,7 @@
 import {
   Archive,
   ArchiveRestore,
+  BellOff,
   ChevronRight,
   Clock,
   Infinity as InfinityIcon,
@@ -337,11 +338,13 @@ function TopicRowBadge({
   pendingCount,
   ownUnreadCount,
   collapsedDescUnread = 0,
+  muted = false,
   L,
 }: {
   pendingCount: number;
   ownUnreadCount: number;
   collapsedDescUnread?: number;
+  muted?: boolean;
   L: LocalizeFn;
 }) {
   const totalUnreadCount = ownUnreadCount + collapsedDescUnread;
@@ -358,13 +361,26 @@ function TopicRowBadge({
           )
         : L(`${ownUnreadCount} 条未读消息`, `${ownUnreadCount} unread messages`);
   const needsDecision = pendingCount > 0;
-  const badgeCount = totalUnreadCount || pendingCount;
   const badgeTitle = [
     needsDecision ? L(`${pendingCount} 项待审批/拍板`, `${pendingCount} pending approvals/decisions`) : "",
     totalUnreadCount > 0 ? unreadTitle : "",
   ]
     .filter(Boolean)
     .join(" · ");
+  if (muted) {
+    if (needsDecision) {
+      return (
+        <span className="topic-row-unread is-attention" title={badgeTitle}>
+          {pendingCount > 99 ? "99+" : pendingCount}
+        </span>
+      );
+    }
+    if (totalUnreadCount > 0) {
+      return <span className="muted-unread-dot" title={unreadTitle} aria-label={unreadTitle} />;
+    }
+    return null;
+  }
+  const badgeCount = totalUnreadCount || pendingCount;
   if (badgeCount <= 0) return null;
   return (
     <span className={`topic-row-unread${needsDecision ? " is-attention" : ""}`} title={badgeTitle}>
@@ -465,10 +481,13 @@ function UrgentTopicRow({
         {hasActiveSchedule && (
           <Clock size={11} className="topic-row-clock" aria-label={L("已开启定时任务", "Scheduled task active")} />
         )}
+        {t.muted && !t.archived && (
+          <BellOff size={11} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />
+        )}
         {t.pinned && !pinnedOrigin && (
           <Pin size={11} fill="currentColor" className="topic-row-pin" aria-label={L("已置顶", "Pinned")} />
         )}
-        <TopicRowBadge pendingCount={pendingCount} ownUnreadCount={ownUnreadCount} L={L} />
+        <TopicRowBadge pendingCount={pendingCount} ownUnreadCount={ownUnreadCount} muted={Boolean(t.muted)} L={L} />
         {showActions && <CompactTopicRowActions topic={t} ctx={ctx} L={L} />}
       </div>
       <div className={`topic-row-sub${t.status === "error" ? " is-error" : " is-urgent"}`}>
@@ -542,6 +561,9 @@ function TopicRowTrailingMeta({
       )}
       {t.archived && (
         <Archive size={11} className="topic-row-archived-ico" aria-label={L("已归档", "Archived")} />
+      )}
+      {t.muted && !t.archived && (
+        <BellOff size={11} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />
       )}
       {t.pinned && !t.archived && !hidePin && (
         <Pin size={11} fill="currentColor" className="topic-row-pin" aria-label={L("已置顶", "Pinned")} />
@@ -666,7 +688,7 @@ export function SidebarTopicRow({
       data-drag-zone={rowOwnDrag ? unitDrag!.zoneId : undefined}
       tabIndex={isRenaming ? -1 : 0}
       aria-current={isSelected ? "true" : undefined}
-      className={`topic-row is-compact${treeRow ? " sb-tree-topic-row" : ""}${treeRow && treeRow.depth > 0 ? " is-subtopic" : ""}${isSelected ? " is-selected" : ""}${isCtxOpen ? " is-ctx-open" : ""}${isRenaming ? " is-renaming" : ""}${hasActiveCollapsed ? " has-active-collapsed" : ""}${unread ? " is-unread" : ""}${t.archived ? " is-archived" : ""}${rowOwnDrag && isDragging ? " is-dragging" : ""}${rowOwnDrag && showDropBefore ? " is-drop-before" : ""}${rowOwnDrag && showDropAfter ? " is-drop-after" : ""}`}
+      className={`topic-row is-compact${treeRow ? " sb-tree-topic-row" : ""}${treeRow && treeRow.depth > 0 ? " is-subtopic" : ""}${isSelected ? " is-selected" : ""}${isCtxOpen ? " is-ctx-open" : ""}${isRenaming ? " is-renaming" : ""}${hasActiveCollapsed ? " has-active-collapsed" : ""}${unread && !t.muted ? " is-unread" : ""}${t.archived ? " is-archived" : ""}${rowOwnDrag && isDragging ? " is-dragging" : ""}${rowOwnDrag && showDropBefore ? " is-drop-before" : ""}${rowOwnDrag && showDropAfter ? " is-drop-after" : ""}`}
       style={treeRow ? { paddingLeft: `${8 + treeRow.visualDepth * 14}px` } : undefined}
       onMouseEnter={(e) => {
         setHovered(true);
@@ -761,6 +783,7 @@ export function SidebarTopicRow({
           pendingCount={pendingCount}
           ownUnreadCount={ownUnreadCount}
           collapsedDescUnread={collapsedDescUnread}
+          muted={Boolean(t.muted)}
           L={L}
         />
         {showActions && <CompactTopicRowActions topic={t} ctx={ctx} L={L} />}

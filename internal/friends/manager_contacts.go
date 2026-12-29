@@ -11,9 +11,32 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 )
 
+// FriendFieldsPatch selectively updates a friend's local metadata, privacy policy, and mute state.
+type FriendFieldsPatch struct {
+	Name           *string
+	ManualLANAddrs *[]string
+	ReplyPolicy    *string
+	ShareNote      *string
+	ExposedCatIDs  *[]string
+	Muted          *bool
+}
+
 // UpdateFriendFields validates and updates a friend's local metadata and privacy
 // policy in one atomic write and one update broadcast.
 func (m *Manager) UpdateFriendFields(ctx context.Context, deviceID string, name *string, manualLANAddrs *[]string, replyPolicy, shareNote *string, exposedCatIDs *[]string) (SnapshotView, error) {
+	return m.UpdateFriend(ctx, deviceID, FriendFieldsPatch{
+		Name:           name,
+		ManualLANAddrs: manualLANAddrs,
+		ReplyPolicy:    replyPolicy,
+		ShareNote:      shareNote,
+		ExposedCatIDs:  exposedCatIDs,
+	})
+}
+
+// UpdateFriend validates and applies patch atomically in a single write and broadcast.
+func (m *Manager) UpdateFriend(ctx context.Context, deviceID string, patch FriendFieldsPatch) (SnapshotView, error) {
+	name, manualLANAddrs, replyPolicy, shareNote, exposedCatIDs, muted :=
+		patch.Name, patch.ManualLANAddrs, patch.ReplyPolicy, patch.ShareNote, patch.ExposedCatIDs, patch.Muted
 	cleanID := strings.TrimSpace(deviceID)
 	if _, ok := m.store.getFriend(cleanID); !ok {
 		return SnapshotView{}, ErrFriendNotFound
@@ -66,7 +89,7 @@ func (m *Manager) UpdateFriendFields(ctx context.Context, deviceID string, name 
 		nextExposed = &clean
 	}
 
-	_, ok, err := m.store.updateFriendMeta(cleanID, cleanName, manualLANAddrs, replyPolicy, nextNote, nextExposed)
+	_, ok, err := m.store.updateFriendMeta(cleanID, cleanName, manualLANAddrs, replyPolicy, nextNote, nextExposed, muted)
 	if err != nil {
 		return SnapshotView{}, err
 	}
@@ -76,6 +99,21 @@ func (m *Manager) UpdateFriendFields(ctx context.Context, deviceID string, name 
 	snap := m.Snapshot(ctx)
 	m.notifyUpdated()
 	return snap, nil
+}
+
+// SetFriendMuted updates only a friend's muted preference if it differs from the current state.
+// Returns changed=true when a write & broadcast occurred.
+func (m *Manager) SetFriendMuted(ctx context.Context, deviceID string, muted bool) (bool, error) {
+	cleanID := strings.TrimSpace(deviceID)
+	existing, ok := m.store.getFriend(cleanID)
+	if !ok || existing.Muted == muted {
+		return false, nil
+	}
+	if _, found, err := m.store.updateFriendMeta(cleanID, nil, nil, nil, nil, nil, &muted); err != nil || !found {
+		return false, err
+	}
+	m.notifyUpdated()
+	return true, nil
 }
 
 // RemoveFriend removes a friend locally, immediately invalidating their public key for future packets.

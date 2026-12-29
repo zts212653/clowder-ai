@@ -262,4 +262,56 @@ test("workspace/social routing separates friend/group chats from regular topics 
   assert.equal(unfocusedGroup[0].unread, 2);
   assert.equal(unfocusedGroup[0].isNeedsReply, true);
   assert.equal(computeMobileFriendsBadge(unfocusedGroup, 0).total, 2);
+
+  // Muted social chats exclude unread/attention from global Friends badge while keeping per-row signals & requests.
+  const mutedGroupTopic = makeTopic({
+    id: "t-grp-muted",
+    externalKey: "clowder:group:g-muted",
+    status: "needs_reply",
+    unreadCount: 5,
+    muted: true,
+  });
+  const unmutedFriendTopic = makeTopic({
+    id: "t-f-ok",
+    externalKey: "clowder:friend:dev-ok",
+    unreadCount: 2,
+  });
+  const { socialItems: mixedMuted } = buildSidebarSocialBuckets({
+    groups: [makeGroup({ id: "g-muted", topicId: "t-grp-muted" })],
+    topics: [mutedGroupTopic, unmutedFriendTopic],
+    topicPendingCounts: new Map([["t-grp-muted", 1]]),
+    activeTopicId: null,
+    isTopicSelectionAllowed: false,
+  });
+  const mutedRow = mixedMuted.find((i) => i.topicId === "t-grp-muted")!;
+  assert.equal(mutedRow.muted, true);
+  assert.equal(mutedRow.isNeedsReply, true);
+  assert.equal(mutedRow.pendingApprovals, 1);
+  assert.deepEqual(computeMobileFriendsBadge(mixedMuted, 1), {
+    total: 3,
+    unreadMessages: 2,
+    incomingRequests: 1,
+    hasAttention: true,
+  });
+  assert.deepEqual(computeMobileFriendsBadge([mutedRow], 0), {
+    total: 0,
+    unreadMessages: 0,
+    incomingRequests: 0,
+    hasAttention: false,
+  });
+
+  // Collapsed pinned summary ignores muted unread/error/needs_reply while keeping pending approvals & working.
+  const pinSummary = summarizePinnedSection({
+    pinnedItems: [
+      makeTopic({ id: "p-muted", pinned: true, muted: true, unreadCount: 7, status: "error" }),
+      makeTopic({ id: "p-ok", pinned: true, unreadCount: 1, status: "working" }),
+    ],
+    activeTopicId: null,
+    isTopicSelectionAllowed: false,
+    topicPendingCounts: new Map([["p-muted", 1]]),
+  });
+  assert.equal(pinSummary.totalUnread, 1);
+  assert.equal(pinSummary.hasError, false);
+  assert.equal(pinSummary.pendingApprovals, 1);
+  assert.equal(pinSummary.hasWorking, true);
 });

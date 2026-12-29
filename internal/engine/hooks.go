@@ -22,6 +22,7 @@ type promptHooks struct {
 	groupPrompt          func(topicID string, loc i18n.Locale) string
 	friendDirectPrompt   func(topicID string, loc i18n.Locale) string
 	friendShareNote      func(deviceID string) string
+	friendMuted          func(deviceID string) bool
 }
 
 // turnHooks groups optional runtime, account-binding, and turn-lifecycle observers
@@ -253,6 +254,37 @@ func (e *Engine) notifyGroupTopicRebound(ctx context.Context, groupID, topicID s
 	if fn != nil {
 		fn(ctx, groupID, topicID)
 	}
+}
+
+// SetFriendMutedResolver registers an optional lookup for whether a friend's 1:1
+// conversations should default to muted when their local topic is lazily created.
+func (e *Engine) SetFriendMutedResolver(fn func(deviceID string) bool) {
+	e.hooks.mu.Lock()
+	e.hooks.prompts.friendMuted = fn
+	e.hooks.mu.Unlock()
+}
+
+func (e *Engine) isFriendMuted(deviceID string) bool {
+	dev := strings.TrimSpace(deviceID)
+	if dev == "" {
+		return false
+	}
+	e.hooks.mu.RLock()
+	fn := e.hooks.prompts.friendMuted
+	e.hooks.mu.RUnlock()
+	return fn != nil && fn(dev)
+}
+
+// SetTopicMuted persists a topic's muted state and broadcasts topic_updated over SSE.
+func (e *Engine) SetTopicMuted(ctx context.Context, topicID string, muted bool) (store.Topic, error) {
+	updated, err := e.store.SetTopicMuted(ctx, topicID, muted)
+	if err != nil {
+		return store.Topic{}, err
+	}
+	ev := SSEEvent{Type: "topic_updated", Data: updated}
+	e.broker.Publish(updated.ID, ev)
+	e.broker.Publish(GlobalTopicKey, ev)
+	return updated, nil
 }
 
 // SetFriendShareNoteResolver registers an optional callback returning the owner's

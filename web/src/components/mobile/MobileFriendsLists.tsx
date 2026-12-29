@@ -1,5 +1,7 @@
 import {
   AlertTriangle,
+  Bell,
+  BellOff,
   Mail,
   MailOpen,
   MessageSquare,
@@ -58,7 +60,13 @@ function GroupAvatarPair({ group }: { group: CatGroupView }) {
   );
 }
 
-function renderConversationBadge(item: MobileSocialConversationItem) {
+function renderConversationBadge(item: MobileSocialConversationItem, L: (zh: string, en: string) => string) {
+  if (item.muted) {
+    if (item.isNeedsReply) return <span className="muted-badge" aria-label={L("有人 @ 我（已免打扰）", "@Me (muted)")}>@</span>;
+    if (item.pendingApprovals > 0) return <span className="muted-badge is-pending">{item.pendingApprovals}</span>;
+    if (item.unread > 0 || item.isError) return <span className="muted-unread-dot" aria-label={L("有未读消息（已免打扰）", "Unread (muted)")} />;
+    return null;
+  }
   const unreadText = item.unread > 99 ? "99+" : String(item.unread);
   if (item.isError) return <span className="m-fr-badge is-error">{item.unread > 0 ? unreadText : "!"}</span>;
   if (item.isNeedsReply) return <span className="m-fr-badge is-attention">{item.unread > 0 ? `@ ${unreadText}` : "@"}</span>;
@@ -167,6 +175,7 @@ export function MobileChatsStream({
                   <span className="m-bs-row-title-line">
                     {item.pinned && <Pin size={11.5} className="m-fr-pin-ico" aria-label={L("已置顶", "Pinned")} />}
                     <span className="m-bs-row-title">{item.name}</span>
+                    {item.muted && <BellOff size={11.5} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
                     {item.kind === "group" && !item.isDirect && <span className="m-fr-tag">{L("群", "Group")}</span>}
                     {item.isWorking && (
                       <span className="m-fr-tag is-working">
@@ -178,7 +187,7 @@ export function MobileChatsStream({
                 </span>
                 <span className="m-fr-row-meta">
                   {timeLabel && <span className="m-fr-time">{timeLabel}</span>}
-                  {renderConversationBadge(item)}
+                  {renderConversationBadge(item, L)}
                 </span>
               </button>
             </div>
@@ -265,13 +274,14 @@ export function MobileGroupsList({
                   <span className="m-bs-row-title-line">
                     {conv?.pinned && <Pin size={11.5} className="m-fr-pin-ico" />}
                     <span className="m-bs-row-title">{g.name}</span>
+                    {conv?.muted && <BellOff size={11.5} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
                   </span>
                   <span className="m-bs-row-sub">
                     {L(`${g.members.length} 人`, `${g.members.length} members`)}
                     {catNames ? ` · ${catNames}` : ""}
                   </span>
                 </span>
-                {conv && renderConversationBadge(conv)}
+                {conv && renderConversationBadge(conv, L)}
               </button>
               <button
                 type="button"
@@ -364,6 +374,7 @@ export function MobileFriendsDirectory({
                     <span className="m-bs-row-main">
                       <span className="m-bs-row-title-line">
                         <span className="m-bs-row-title">{f.name}</span>
+                        {f.muted && <BellOff size={11.5} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
                         {isAuto && (
                           <span className="m-fr-auto-mark" aria-label={L("自动放行", "Automatic")}>
                             <AlertTriangle size={12.5} strokeWidth={2.05} />
@@ -400,6 +411,7 @@ export function MobileConversationActionSheet({
   busy,
   onClose,
   onTogglePin,
+  onToggleMute,
   onToggleRead,
   onOpenSettings,
 }: {
@@ -407,11 +419,13 @@ export function MobileConversationActionSheet({
   busy: boolean;
   onClose: () => void;
   onTogglePin: (item: MobileSocialConversationItem) => void;
+  onToggleMute: (item: MobileSocialConversationItem) => void;
   onToggleRead: (item: MobileSocialConversationItem) => void;
   onOpenSettings: (item: MobileSocialConversationItem) => void;
 }) {
   const { L } = useI18n();
   const canPinOrRead = Boolean(item?.topicId);
+  const canMute = Boolean(item?.topicId || item?.friendDeviceId);
   const hasSettings = Boolean(item?.group || item?.friend);
   return (
     <MobileBottomSheet
@@ -460,9 +474,29 @@ export function MobileConversationActionSheet({
               </button>
             </>
           )}
-          {hasSettings && (
+          {canMute && (
             <>
               {canPinOrRead && <div className="m-bs-div" />}
+              <button type="button" className="m-bs-row" disabled={busy} onClick={() => onToggleMute(item)}>
+                <span className="m-bs-row-ico">
+                  {item.muted ? <Bell size={15} /> : <BellOff size={15} />}
+                </span>
+                <span className="m-bs-row-main">
+                  <span className="m-bs-row-title">
+                    {item.muted ? L("取消消息免打扰", "Unmute notifications") : L("消息免打扰", "Mute notifications")}
+                  </span>
+                  <span className="m-bs-row-sub">
+                    {item.muted
+                      ? L("恢复未读红数与提醒", "Restore unread counts and alerts")
+                      : L("静音并隐藏全局红数，待审批与 @ 仍保留", "Hide alerts & global badges; keep approvals and @mentions")}
+                  </span>
+                </span>
+              </button>
+            </>
+          )}
+          {hasSettings && (
+            <>
+              {(canPinOrRead || canMute) && <div className="m-bs-div" />}
               <button type="button" className="m-bs-row" disabled={busy} onClick={() => onOpenSettings(item)}>
                 <span className="m-bs-row-ico">
                   <SlidersHorizontal size={15} />

@@ -1,5 +1,6 @@
 import { isHiddenSubtopic } from "../../lib/topicFilter";
 import {
+  BellOff,
   Folder,
   Infinity as InfinityIcon,
   Pin,
@@ -118,7 +119,7 @@ function ChatTopicRow({
       {index > 0 && <div className="m-bs-div" />}
       <button
         type="button"
-        className={`m-bs-row${isSelected ? " is-selected" : ""}${t.unreadCount > 0 ? " is-unread" : ""}`}
+        className={`m-bs-row${isSelected ? " is-selected" : ""}${!t.muted && t.unreadCount > 0 ? " is-unread" : ""}`}
         onClick={() => onSelectTopic(t.id)}
       >
         {topicLead ? (
@@ -145,12 +146,18 @@ function ChatTopicRow({
             <span className="m-bs-row-title">
               {isFriendTopic(t) ? stripFriendTitlePrefix(getTopicDisplayTitle(t.title, L)) : getTopicDisplayTitle(t.title, L)}
             </span>
+            {t.muted && <BellOff size={11.5} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
             {t.endlessMode && <InfinityIcon size={12} className="m-topic-endless-ico" />}
           </span>
           <span className={`m-bs-row-sub${t.status === "error" ? " is-err" : ""}`}>{subText}</span>
         </span>
         {t.unreadCount > 0 ? (
-          <span className="m-topic-unread">{t.unreadCount}</span>
+          <span
+            className={t.muted ? "muted-unread-dot" : "m-topic-unread"}
+            aria-label={t.muted ? L(`${t.unreadCount} 条未读消息（已免打扰）`, `${t.unreadCount} unread (muted)`) : undefined}
+          >
+            {t.muted ? null : t.unreadCount}
+          </span>
         ) : t.status === "working" ? (
           <WorkingIndicator size={12} />
         ) : (

@@ -167,6 +167,7 @@ interface MobileHostGlobalEventsParams {
   setFriendsSnapshot: React.Dispatch<React.SetStateAction<FriendsSnapshot | null>>;
   setGroupsSnapshot: React.Dispatch<React.SetStateAction<CatGroupSnapshot | null>>;
   setLoadedHostId: React.Dispatch<React.SetStateAction<string>>;
+  setPendingByHost: React.Dispatch<React.SetStateAction<Record<string, MultiHostInboxEntry[]>>>;
   applyHostStyleSnapshot: (styleSnap: UIStyleSnapshot, hostId: string) => void;
   refreshAllHostsInbox: () => Promise<void>;
 }
@@ -178,7 +179,7 @@ function buildMobileHostGlobalHandlers(
 ): Parameters<typeof subscribeGlobalEvents>[0] {
   const {
     subscribedHostId, setTopics, setProjects, setAgents, setHarnesses,
-    setCatPresets, setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId, applyHostStyleSnapshot, refreshAllHostsInbox,
+    setCatPresets, setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId, setPendingByHost, applyHostStyleSnapshot, refreshAllHostsInbox,
   } = params;
   let hostSyncToken = 0;
   let activeSync: ActiveHostGlobalSync | null = null;
@@ -231,6 +232,13 @@ function buildMobileHostGlobalHandlers(
         }
       }
       setTopics((prev) => upsertActiveTopic(prev, updated));
+      if (updated.muted) {
+        setPendingByHost((prev) => {
+          const list = prev[subscribedHostId];
+          if (!list || !list.some((e) => !e.approval && e.topicId === updated.id)) return prev;
+          return { ...prev, [subscribedHostId]: list.filter((e) => Boolean(e.approval) || e.topicId !== updated.id) };
+        });
+      }
     },
     onTopicDeleted: ({ topicId }) => {
       if (!isCurrentHost()) return;
@@ -319,7 +327,7 @@ function useMobileHostGlobalEvents(params: MobileHostGlobalEventsParams) {
   const {
     subscribedHostId, sessionReady, activeHostIdRef, setTopics, setProjects,
     setAgents, setHarnesses, setCatPresets, setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId,
-    applyHostStyleSnapshot, refreshAllHostsInbox,
+    setPendingByHost, applyHostStyleSnapshot, refreshAllHostsInbox,
   } = params;
   useEffect(() => {
     if (!subscribedHostId || !sessionReady) return;
@@ -331,7 +339,7 @@ function useMobileHostGlobalEvents(params: MobileHostGlobalEventsParams) {
         {
           subscribedHostId, activeHostIdRef, setTopics, setProjects, setAgents,
           setHarnesses, setCatPresets, setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId,
-          applyHostStyleSnapshot, refreshAllHostsInbox,
+          setPendingByHost, applyHostStyleSnapshot, refreshAllHostsInbox,
         },
         isCurrentHost, stream,
       ),
@@ -344,7 +352,7 @@ function useMobileHostGlobalEvents(params: MobileHostGlobalEventsParams) {
   }, [
     subscribedHostId, sessionReady, activeHostIdRef, setTopics, setProjects,
     setAgents, setHarnesses, setCatPresets, setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId,
-    applyHostStyleSnapshot, refreshAllHostsInbox,
+    setPendingByHost, applyHostStyleSnapshot, refreshAllHostsInbox,
   ]);
   return streamRef;
 }
@@ -635,7 +643,7 @@ export function useMobileHostSync({
   const streamRef = useMobileHostGlobalEvents({
     subscribedHostId: activeHostId, sessionReady: activeHostSessionReady, activeHostIdRef,
     setTopics, setProjects, setAgents, setHarnesses, setCatPresets: appearance.setCatPresets,
-    setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId, applyHostStyleSnapshot: appearance.applyHostStyleSnapshot, refreshAllHostsInbox,
+    setFriendsSnapshot, setGroupsSnapshot, setLoadedHostId, setPendingByHost, applyHostStyleSnapshot: appearance.applyHostStyleSnapshot, refreshAllHostsInbox,
   });
 
   const loadActiveHostData = useActiveHostLoader({

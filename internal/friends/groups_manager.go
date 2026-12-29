@@ -97,6 +97,7 @@ type GroupManager struct {
 	onUpdatedFn         func(GroupSnapshotView)
 	onWorkingFn         func(groupID string, working []WorkingPayload)
 	onActivatedFn       func()
+	applyTopicMutedFn   func(ctx context.Context, topicID string, muted bool)
 	lanMgr              *Manager
 	workingTTL          time.Duration
 	workingByGroup      map[string]map[string]workingEntry // groupID -> "deviceId|catKey" -> entry
@@ -146,6 +147,39 @@ func (m *GroupManager) AttachLANManager(fm *Manager) {
 	m.mu.Unlock()
 	if fm != nil {
 		fm.SetGroupLANFileHandler(m.receiveLANGroupFile)
+	}
+}
+
+// SetApplyTopicMutedHook registers a host callback to set and broadcast a topic's muted state.
+func (m *GroupManager) SetApplyTopicMutedHook(fn func(ctx context.Context, topicID string, muted bool)) {
+	m.mu.Lock()
+	m.applyTopicMutedFn = fn
+	m.mu.Unlock()
+}
+
+func (m *GroupManager) applyInitialDirectMute(ctx context.Context, directPeerID, topicID string) {
+	peerID := strings.TrimSpace(directPeerID)
+	tid := strings.TrimSpace(topicID)
+	if peerID == "" || peerID == store.CatGroupModeMulti || tid == "" {
+		return
+	}
+	m.mu.RLock()
+	fm := m.lanMgr
+	applyFn := m.applyTopicMutedFn
+	m.mu.RUnlock()
+	if fm == nil {
+		return
+	}
+	f, ok := fm.GetFriend(peerID)
+	if !ok || !f.Muted {
+		return
+	}
+	if applyFn != nil {
+		applyFn(ctx, tid, true)
+		return
+	}
+	if m.store != nil {
+		_, _ = m.store.SetTopicMuted(ctx, tid, true)
 	}
 }
 
@@ -540,6 +574,7 @@ func (m *GroupManager) createRoom(ctx context.Context, name string, myCatIDs []s
 	if err != nil {
 		return GroupView{}, err
 	}
+	m.applyInitialDirectMute(ctx, directPeerID, topicID)
 	myID := m.myDeviceID()
 	myPub := relay.B64U(m.relayMgr.Identity().PublicBytes())
 	_ = m.store.UpsertCatGroupMember(ctx, store.CatGroupMember{

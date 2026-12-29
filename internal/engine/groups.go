@@ -57,11 +57,18 @@ func (e *Engine) EnsureGroupTopic(ctx context.Context, groupID, groupName string
 	if title == "" {
 		title = "猫猫临时群"
 	}
+	initialMuted := false
+	if g, gerr := e.store.GetCatGroup(ctx, groupID); gerr == nil {
+		if peerID := strings.TrimSpace(g.DirectPeerID); peerID != "" && peerID != store.CatGroupModeMulti {
+			initialMuted = e.isFriendMuted(peerID)
+		}
+	}
 	created, err := e.store.CreateTopic(ctx, store.Topic{
 		Title:       title,
 		TitleSource: store.TitleSourceManual,
 		ExternalKey: key,
 		Status:      store.TopicIdle,
+		Muted:       initialMuted,
 	}, nil)
 	if err != nil {
 		if existing, gerr := e.store.GetTopicByExternalKey(ctx, key); gerr == nil && existing.ID != "" {

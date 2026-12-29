@@ -1,4 +1,4 @@
-import { AlertTriangle, Compass, Plus, QrCode, Sparkles, UserPlus, Users } from "lucide-react";
+import { AlertTriangle, BellOff, Compass, Plus, QrCode, Sparkles, UserPlus, Users } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import type { CommunityCircle, FriendsSnapshot, SocialStateView, Topic } from "../../lib/api";
 import { openContextMenuFromEvent, type ContextMenuEntry } from "../../lib/contextMenu";
@@ -238,6 +238,7 @@ function SocialRailFriendsSection({
                 badge={<span className={`friends-status-dot is-${friend.status}`} />}
               />
               <span className="social-rail-label">{friend.name}</span>
+              {friend.muted && <BellOff size={11.5} strokeWidth={1.9} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
               {isAuto && (
                 <span
                   className="social-rail-auto-mark"

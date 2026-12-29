@@ -12,6 +12,7 @@ import "./styles/markdown.css";
 import "./styles/hljs.css";
 import "./styles/works.css";
 import "./styles/staticStatus.css";
+import "./styles/mute.css";
 import { installGlobalErrorHandlers } from "./lib/clientError";
 import { installImeKeyGate } from "./lib/ime";
 import { readCachedLocale, syncDocumentLang, tr } from "./lib/i18n";

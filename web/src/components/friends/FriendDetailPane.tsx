@@ -1,4 +1,4 @@
-import { Check, EyeOff, Terminal } from "lucide-react";
+import { BellOff, Check, EyeOff, Terminal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Agent, type FriendsSnapshot, type FriendView } from "../../lib/api";
 import {
@@ -406,11 +406,14 @@ export function FriendDetailPane({
   }, [friend.deviceId]);
 
   const handleSavePrivacy = useCallback(
-    async (patch: Parameters<typeof api.updateFriend>[1]): Promise<{ ok: boolean; error?: string }> => {
+    async (
+      patch: Parameters<typeof api.updateFriend>[1],
+      okMessage?: string,
+    ): Promise<{ ok: boolean; error?: string }> => {
       setSavingPrivacy(true);
       try {
         onSnapshotChange(await api.updateFriend(friend.deviceId, patch));
-        onFlashNotice(L("好友隐私设置已保存", "Privacy settings saved"));
+        onFlashNotice(okMessage ?? L("好友隐私设置已保存", "Privacy settings saved"));
         return { ok: true };
       } catch (err) {
         const msg = err instanceof Error ? err.message : L("保存失败", "Save failed");
@@ -495,6 +498,38 @@ export function FriendDetailPane({
         saving={savingPrivacy}
         onSavePrivacy={handleSavePrivacy}
       />
+
+      <div className="friends-card">
+        <div className="mute-toggle-row">
+          <div className="mute-toggle-meta">
+            <div className="mute-toggle-title">
+              <BellOff size={13.5} strokeWidth={1.85} className="muted-ico" aria-hidden="true" />
+              <span>{L("消息免打扰", "Mute notifications")}</span>
+            </div>
+            <div className="mute-toggle-desc">
+              {L(
+                "静音与 TA 的 1 对 1 对话：不弹窗响铃、不计入全局红数，待审批与 @ 我仍安静可见",
+                "Silence 1-on-1 alerts and global badge counts; approvals and @mentions stay quietly visible",
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(friend.muted)}
+            aria-label={L("消息免打扰", "Mute notifications")}
+            className={`toggle-switch${friend.muted ? " is-on" : ""}`}
+            disabled={savingPrivacy}
+            onClick={() => {
+              const nextMuted = !friend.muted;
+              void handleSavePrivacy(
+                { muted: nextMuted },
+                nextMuted ? L("已开启消息免打扰", "Notifications muted") : L("已恢复消息提醒", "Notifications unmuted"),
+              );
+            }}
+          />
+        </div>
+      </div>
 
       {!remoteMode && (
         <>

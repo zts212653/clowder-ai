@@ -147,6 +147,7 @@ type Topic struct {
 	ParticipantAgentIDs []string          `json:"participantAgentIds"`
 	ActiveAgentIDs      []string          `json:"activeAgentIds,omitempty"`
 	Pinned              bool              `json:"pinned"`
+	Muted               bool              `json:"muted"`
 	SortOrder           int64             `json:"sortOrder"`
 	Archived            bool              `json:"archived"`
 	ArchivedAt          *time.Time        `json:"archivedAt,omitempty"`

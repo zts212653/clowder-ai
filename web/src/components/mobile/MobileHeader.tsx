@@ -1,4 +1,5 @@
 import {
+  BellOff,
   ChevronLeft,
   Compass,
   Infinity as InfinityIcon,
@@ -90,6 +91,7 @@ function MobileHeaderTitle({
             activeTopic?.title ||
             (hostLoadError ? L("连接异常", "Connection error") : L("暂无话题", "No topics"))}
         </span>
+        {activeTopic?.muted && <BellOff size={12} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
         {activeTopic?.endlessMode && <InfinityIcon size={13} className="m-head-endless-ico" />}
       </span>
       <span className="m-head-sub">

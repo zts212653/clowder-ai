@@ -118,6 +118,7 @@ type SidebarSlotProps = Pick<
   "nav" | "workspace" | "prefs" | "modals" | "extras" | "actions" | "windowState" | "inboxPendingCount" | "topHostSwitcher"
 > & {
   onTogglePin: (t: Topic) => Promise<void>;
+  onToggleMuteTopic: (t: Topic) => Promise<void>;
   locateTopicRef: React.MutableRefObject<((topic: Topic) => void) | null>;
 };
 
@@ -176,6 +177,7 @@ function AppSidebarSlot({
   inboxPendingCount,
   topHostSwitcher,
   onTogglePin,
+  onToggleMuteTopic,
   locateTopicRef,
 }: SidebarSlotProps) {
   const handlers = buildSidebarHandlers({ nav, workspace, extras });
@@ -220,6 +222,7 @@ function AppSidebarSlot({
         onToggleInbox={nav.toggleInboxDrawer}
         onNewTopic={() => nav.startNewTopic()}
         onTogglePin={onTogglePin}
+        onToggleMuteTopic={onToggleMuteTopic}
         locateTopicRef={locateTopicRef}
         onRenameTopic={handlers.onRenameTopic}
         onInsertTopicRef={handlers.onInsertTopicRef}
@@ -264,6 +267,7 @@ type SecondaryViewProps = Pick<
 > & {
   socialChatSlot: React.ReactNode;
   onTogglePin: (t: Topic) => Promise<void>;
+  onToggleMuteTopic: (t: Topic) => Promise<void>;
 };
 
 function AppKnowledgeSecondaryView({
@@ -273,7 +277,7 @@ function AppKnowledgeSecondaryView({
   extras,
   actions,
   jumpToTopic,
-}: Omit<SecondaryViewProps, "workbench" | "socialChatSlot" | "onTogglePin"> & {
+}: Omit<SecondaryViewProps, "workbench" | "socialChatSlot" | "onTogglePin" | "onToggleMuteTopic"> & {
   jumpToTopic: (topicId: string, msgId?: string) => void;
 }) {
   if (nav.dataOpen) {
@@ -358,7 +362,7 @@ function AppKnowledgeSecondaryView({
 }
 
 function AppSecondaryView(props: SecondaryViewProps) {
-  const { nav, workspace, extras, workbench, actions, socialChatSlot, onTogglePin } = props;
+  const { nav, workspace, extras, workbench, actions, socialChatSlot, onTogglePin, onToggleMuteTopic } = props;
   const jumpToTopic = (topicId: string, msgId?: string) => {
     nav.openTopicById(topicId);
     workbench.setSceneExpanded(false);
@@ -401,6 +405,7 @@ function AppSecondaryView(props: SecondaryViewProps) {
             nav.openTopicById(tid, { externalKey: "clowder:group:" });
           }}
           onTogglePinTopic={onTogglePin}
+          onToggleMuteTopic={onToggleMuteTopic}
           onMarkTopicUnread={(t) => void workspace.handleMarkTopicUnread(t)}
           onMarkTopicRead={(t) => void workspace.handleMarkTopicRead(t)}
           onArchiveTopic={(t) => void actions.handleArchiveTopic(t)}
@@ -617,6 +622,25 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       });
     }
   };
+  const handleToggleMuteTopic = async (t: Topic) => {
+    try {
+      const updated = await api.updateTopic(t.id, { muted: !t.muted });
+      workspace.updateKnownTopic(updated);
+      toast.dismiss("sidebar:mute-toggle");
+      toast.success(
+        updated.muted
+          ? L("已开启消息免打扰", "Notifications muted")
+          : L("已恢复消息提醒", "Notifications unmuted"),
+        { id: "sidebar:mute-toggle", placement: "below-topbar", durationMs: 2400 },
+      );
+    } catch {
+      toast.dismiss("sidebar:mute-toggle");
+      toast.error(L("免打扰设置失败，请重试", "Failed to update mute setting. Retry."), {
+        id: "sidebar:mute-toggle",
+        placement: "below-topbar",
+      });
+    }
+  };
 
   const renderTopicPane = (topic: Topic) => (
     <TopicWorkbenchPane
@@ -635,6 +659,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       openWorkLibrary={nav.openWorkLibrary}
       onOpenTopic={onOpenTopic}
       onTogglePin={handleTogglePin}
+      onToggleMute={handleToggleMuteTopic}
       onChatCanvasMounted={nav.reportChatCanvasMounted}
     />
   );
@@ -667,6 +692,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
           inboxPendingCount={inboxPendingCount}
           topHostSwitcher={topHostSwitcher}
           onTogglePin={handleTogglePin}
+          onToggleMuteTopic={handleToggleMuteTopic}
           locateTopicRef={sidebarLocateRef}
         />
       )}
@@ -685,6 +711,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
             actions={actions}
             socialChatSlot={socialChatSlot}
             onTogglePin={handleTogglePin}
+            onToggleMuteTopic={handleToggleMuteTopic}
           />
         ) : nav.resolvingTopic ? null : !nav.showDraftCanvas && activeTopic && !isSocialChatTopic(activeTopic) ? (
           renderTopicPane(activeTopic)

@@ -380,6 +380,7 @@ type topicUpdatePayload struct {
 	PreferredAgentIDs []string           `json:"preferredAgentIds"`
 	AgentEfforts      map[string]string  `json:"agentEfforts"`
 	Pinned            *bool              `json:"pinned"`
+	Muted             *bool              `json:"muted"`
 	Archived          *bool              `json:"archived"`
 }
 
@@ -460,10 +461,13 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if body.Archived != nil && *body.Archived && !existing.Archived {
-		if body.Title != nil || body.LeadAgentID != nil || body.PreferredAgentIDs != nil || body.AgentEfforts != nil {
+		if body.Title != nil || body.LeadAgentID != nil || body.PreferredAgentIDs != nil || body.AgentEfforts != nil || body.Muted != nil {
 			if _, err := s.store.UpdateTopic(r.Context(), existing); err != nil {
 				writeErr(w, http.StatusInternalServerError, err)
 				return
+			}
+			if body.Muted != nil {
+				s.syncTopicMutedWithFriend(r.Context(), existing)
 			}
 		}
 		updated, err := s.engine.ArchiveTopic(r.Context(), id)
@@ -511,6 +515,9 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		s.engine.Broker().Publish(engine.GlobalTopicKey, ev)
 	}
 	updated = s.applyTopicEndlessTransition(r.Context(), wasEndless, prevLeadID, updated)
+	if body.Muted != nil {
+		s.syncTopicMutedWithFriend(r.Context(), updated)
+	}
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -555,6 +562,9 @@ func applyTopicUpdatePatch(existing *store.Topic, body topicUpdatePayload) error
 	}
 	if body.Pinned != nil {
 		existing.Pinned = *body.Pinned
+	}
+	if body.Muted != nil {
+		existing.Muted = *body.Muted
 	}
 	return nil
 }

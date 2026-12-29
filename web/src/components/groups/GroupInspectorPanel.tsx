@@ -1,4 +1,4 @@
-import { Check, Crown, LogOut, Plus, RefreshCw, UserMinus, X } from "lucide-react";
+import { BellOff, Check, Crown, LogOut, Plus, RefreshCw, UserMinus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   api,
@@ -30,8 +30,10 @@ interface GroupInspectorPanelProps {
   myDeviceId: string;
   agents: Agent[];
   friends: FriendView[];
+  muted?: boolean;
   focusSafetyTick?: number;
   onClose: () => void;
+  onToggleMute?: () => Promise<void>;
   onSnapshotChange: (snap: CatGroupSnapshot) => void;
   onGroupUpdated: (group: CatGroupView) => void;
   onMentionCat: (mentionText: string) => void;
@@ -434,6 +436,32 @@ function GroupMyCatsSection({
   );
 }
 
+function GroupMuteSection({ muted, busy, onToggle }: { muted: boolean; busy: boolean; onToggle: () => Promise<void> }) {
+  const { L } = useI18n();
+  const [toggling, setToggling] = useState(false);
+  return (
+    <div className="grp-scene-sec">
+      <div className="mute-toggle-row">
+        <div className="mute-toggle-meta">
+          <span className="mute-toggle-title">
+            <BellOff size={13} strokeWidth={1.85} className="muted-ico" aria-hidden="true" />
+            <span>{L("消息免打扰", "Mute notifications")}</span>
+          </span>
+          <span className="mute-toggle-desc">{L("不弹窗响铃，不计入全局红数", "Silence alerts & global badges")}</span>
+        </div>
+        <button
+          type="button" role="switch" aria-checked={muted} aria-label={L("消息免打扰", "Mute notifications")}
+          className={`toggle-switch${muted ? " is-on" : ""}`} disabled={busy || toggling}
+          onClick={() => {
+            setToggling(true);
+            void onToggle().finally(() => setToggling(false));
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
 function useGroupInspectorActions({
   group,
   onSnapshotChange,
@@ -557,8 +585,10 @@ export function GroupInspectorPanel({
   myDeviceId,
   agents,
   friends,
+  muted = false,
   focusSafetyTick,
   onClose,
+  onToggleMute,
   onSnapshotChange,
   onGroupUpdated,
   onMentionCat,
@@ -661,6 +691,8 @@ export function GroupInspectorPanel({
               void setWakePolicy(val);
             }}
           />
+
+          {onToggleMute && <GroupMuteSection muted={muted} busy={busy} onToggle={onToggleMute} />}
 
           <div className="grp-scene-sec">
             <p className="grp-foot-note">
