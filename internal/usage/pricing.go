@@ -142,7 +142,7 @@ var (
 // Only the provider's own family outranks aggregators for bare IDs.
 var providerFamily = map[string]string{
 	"anthropic": "claude", "openai": "gpt|o1|o3|o4|codex", "google": "gemini|gemma",
-	"deepseek": "deepseek", "xai": "grok", "mistral": "mistral|codestral|devstral|ministral|pixtral",
+	"deepseek": "deepseek", "xai": "grok", "mistral": "mistral|codestral|devstral|ministral|pixtral|magistral|voxtral",
 	"zhipuai": "glm", "zai": "glm", "moonshotai": "kimi|moonshot", "moonshotai-cn": "kimi|moonshot",
 	"minimax": "minimax", "minimax-cn": "minimax", "alibaba": "qwen|qwq", "alibaba-cn": "qwen|qwq", "volcengine": "doubao",
 }

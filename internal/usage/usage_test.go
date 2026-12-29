@@ -954,12 +954,14 @@ func TestBuildSummaryAndLedgerMergeAliasedHistoricalModels(t *testing.T) {
 }
 
 func TestPricingChannelsAndAliases(t *testing.T) {
+	t.Parallel()
 	const tuple = `["magpie","opencode-go/deepseek-v4.1-flash"]`
 	p := NewPricer(nil)
 	for _, tc := range []struct {
 		model                string
 		in, out, read, write float64
 	}{
+		{"voxtral-small-2507", 0.10, 0.30, 0.01, 0},
 		{tuple, 0.15, 0.60, 0.003, 0},
 		{"deepseek-v4.1-flash", 0.12, 0.48, 0.0024, 0},
 		{"opencode/deepseek-v4.1-flash", 0.12, 0.48, 0.0024, 0},
@@ -1004,6 +1006,7 @@ func TestPricingChannelsAndAliases(t *testing.T) {
 }
 
 func TestSummaryPriceSourceOrder(t *testing.T) {
+	t.Parallel()
 	for _, firstNil := range []bool{true, false} {
 		st := openTestStore(t)
 		ctx := t.Context()
@@ -1019,7 +1022,7 @@ func TestSummaryPriceSourceOrder(t *testing.T) {
 			msg := store.Message{TopicID: topic.ID, SenderType: store.SenderAgent, SenderName: ag.DisplayName, AgentID: ag.ID, Content: "test", Status: store.StatusError}
 			if !empty {
 				msg.Status = store.StatusComplete
-				msg.Usage = &store.Usage{InputTokens: 1_000_000}
+				msg.Usage = &store.Usage{Model: `["openai","gpt-6.3-astra"]`, InputTokens: 1_000_000}
 			}
 			if _, err := st.CreateMessage(ctx, msg); err != nil {
 				t.Fatal(err)
@@ -1031,6 +1034,17 @@ func TestSummaryPriceSourceOrder(t *testing.T) {
 		}
 		if len(sum.ByModel) != 1 || sum.ByModel[0].PriceSource != "catalog" || sum.ByModel[0].Price == nil || sum.ByModel[0].Totals.Calls != 2 || sum.Totals.CostUSD != 8 {
 			t.Errorf("nil first %v: %+v", firstNil, sum.ByModel)
+		}
+
+		if _, err := SaveSettings(ctx, st, Settings{CustomPrices: map[string]ModelPrice{"openai/gpt-6.3-astra": {Input: 7}}}); err != nil {
+			t.Fatal(err)
+		}
+		sum, err = BuildSummary(ctx, st, "all", "", "", time.UTC, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(sum.ByModel) != 1 || sum.ByModel[0].PriceSource != "custom" || sum.ByModel[0].DisplayName != "GPT-6.3 Astra" || sum.Totals.CostUSD != 7 {
+			t.Errorf("custom, nil first %v: %+v", firstNil, sum.ByModel)
 		}
 	}
 }

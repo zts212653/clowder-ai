@@ -362,11 +362,16 @@ func (s *summaryAccumulator) addModelRow(r enrichedRow, pricer *Pricer) {
 		s.modelMap[mKey] = mg
 	}
 	source := r.priceSource
-	if mKey != "" && (mg.meta.Price == nil || r.raw.Usage == nil || priceRank[source] > priceRank[mg.meta.PriceSource]) {
-		if mp, ok := pricer.Lookup(r.priceKey); ok && priceRank[mp.Source] > priceRank[mg.meta.PriceSource] {
-			mg.meta.Price = &mp
-			mg.meta.DisplayName = mp.Display
-			source = mp.Source
+	if mKey != "" && (mg.meta.DisplayName == "" || r.raw.Usage == nil || priceRank[source] > priceRank[mg.meta.PriceSource]) {
+		if mp, ok := pricer.Lookup(r.priceKey); ok {
+			upgrade := priceRank[mp.Source] > priceRank[mg.meta.PriceSource]
+			if mp.Display != "" && (upgrade || mg.meta.DisplayName == "") {
+				mg.meta.DisplayName = mp.Display
+			}
+			if upgrade {
+				mg.meta.Price = &mp
+				source = mp.Source
+			}
 		}
 	}
 	if priceRank[source] > priceRank[mg.meta.PriceSource] {
