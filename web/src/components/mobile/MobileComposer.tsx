@@ -1,5 +1,5 @@
 import { Loader2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   stickersApi,
   type Agent,
@@ -493,7 +493,16 @@ function useMobileComposerController(props: MobileComposerProps) {
     [draftKey],
   );
 
-  const attachments = useMobileComposerAttachments({ topicId, draftRef, onDraftChange, onToast });
+  // Uploads finish against their own draft. Only the visible composer may show their toast.
+  const visibleDraft = useRef<string | null>(draftKey);
+  useLayoutEffect(() => {
+    visibleDraft.current = draftKey;
+    return () => { visibleDraft.current = null; };
+  }, [draftKey]);
+  const showAttachmentToast = useCallback((message: string) => {
+    if (visibleDraft.current === draftKey) onToast(message);
+  }, [draftKey, onToast]);
+  const attachments = useMobileComposerAttachments({ topicId, draftRef, onDraftChange, onToast: showAttachmentToast });
   const routing = useMobileComposerRouting({
     draftText: draft.text, agents, isCatGroup, isDirectFriendChat, activeAgents, isWorking, leadAgentId, fallbackAgentId,
     harnesses, agentEfforts, effortTabId, onDraftChange,
@@ -593,6 +602,7 @@ export function MobileComposer(props: MobileComposerProps) {
         <MobileComposerAttachmentStrip
           attachments={c.draft.attachments} uploadingSpinner={<Loader2 size={12} className="spin" />}
           onOpenLightbox={onOpenLightbox} onRemove={c.attachments.removeDraftAttachment}
+          onRetry={c.attachments.retryDraftAttachment}
         />
         <MobileComposerTextarea
           draftKey={draftKey} inputEpoch={c.inputEpoch} inputEpochRef={c.inputEpochRef}

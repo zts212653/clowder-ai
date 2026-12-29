@@ -214,3 +214,27 @@ test("sendDraft handles success, saved, uncertain, ordinary restore/merge, notic
     assert.equal(migrated.attachments[0].previewUrl, "/api/v1/topics/topic-99/attachments/img1");
   });
 });
+
+test("interrupted relay capture persists only a receipt hint, never a sendable attachment", () => {
+  const storage = makeStorage();
+  withWindow(storage, () => {
+    const key = "mobile:host:topic";
+    const capture = {
+      localId: "video-123", name: "v.mp4", size: 123, mimeType: "video/mp4", isImage: false,
+      isText: false, relayVideo: { hostId: "host", topicId: "topic" },
+    };
+    const quote = { messageId: "m", snippet: "original" };
+    for (const status of ["uploading", "error"] as const) {
+      updateTopicDraft(key, { text: "keep", quote, attachments: [{
+        ...capture, status, error: "private error", pastedText: "private text", previewUrl: "blob:video",
+      }] });
+      flushPersistedDrafts();
+      const expected = { text: "keep", quote, attachments: [{ ...capture, status: "error" }] };
+      assert.deepEqual(JSON.parse([...storage.data.values()][0]), expected);
+      resetDraftStoreForTest();
+      assert.deepEqual(getTopicDraft(key), expected);
+      deleteTopicDraft(key);
+      assert.equal(storage.data.size, 0);
+    }
+  });
+});

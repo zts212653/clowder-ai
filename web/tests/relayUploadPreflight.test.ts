@@ -249,7 +249,8 @@ test("remote upload preflight rejects oversize on public relay while direct LAN 
   try {
     relayClient.isRemoteMode = () => true;
     relayClient.isRelayOnlyMode = () => true;
-    relayClient.request = async () => {
+    relayClient.request = async (_path, init) => {
+      assert.equal(init?.timeoutMs, 90_000);
       relayRequestCalls++;
       return {
         ok: true,

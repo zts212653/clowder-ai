@@ -1,3 +1,4 @@
+import { forgetVideoDraft, pruneVideoDrafts } from "./videoDraftCache.ts";
 import { useCallback, useSyncExternalStore } from "react";
 import { tr } from "./i18n.ts";
 import { ApiError, isBackendReachabilityError } from "./api/client.ts";
@@ -21,6 +22,7 @@ export interface DraftAttachment {
   server?: Attachment;
   preserveOnRemove?: boolean;
   pastedText?: string;
+  relayVideo?: { hostId: string; topicId: string };
 }
 
 export interface TopicDraft {
@@ -75,14 +77,32 @@ function persistedAttachment({ pastedText: _omit, preserveOnRemove: _memory, ...
   return { ...rest, previewUrl };
 }
 
+// This localStorage entry only carries metadata for a manual receipt check.
+// The tab-scoped recording cache has a separate lifetime and contains no errors.
+function storedAttachments(items: DraftAttachment[]): DraftAttachment[] {
+  const saved: DraftAttachment[] = [];
+  for (const a of items) {
+    if (a?.status === "ready" && a.server?.id) {
+      saved.push(persistedAttachment(a));
+    } else if (a?.relayVideo && (a.status === "uploading" || a.status === "error") &&
+      typeof a.name === "string" && typeof a.mimeType === "string" && Number.isSafeInteger(a.size) &&
+      typeof a.localId === "string" && /^[a-zA-Z0-9_-]{8,64}$/.test(a.localId) &&
+      typeof a.relayVideo.hostId === "string" && a.relayVideo.hostId.trim() &&
+      typeof a.relayVideo.topicId === "string" && a.relayVideo.topicId.trim()) {
+      const { localId, name, size, mimeType, relayVideo: { hostId, topicId } } = a;
+      saved.push({ localId, name, size, mimeType, relayVideo: { hostId, topicId },
+        isImage: false, isText: false, status: "error" });
+    }
+  }
+  return saved;
+}
+
 function sanitizeDraft(raw: unknown): TopicDraft | null {
   if (!raw || typeof raw !== "object") return null;
   const val = raw as { text?: unknown; attachments?: unknown; quote?: unknown };
   const text = typeof val.text === "string" ? val.text : "";
   const attachments: DraftAttachment[] = Array.isArray(val.attachments)
-    ? (val.attachments as DraftAttachment[])
-        .filter((a) => a && a.status === "ready" && a.server?.id)
-        .map(persistedAttachment)
+    ? storedAttachments(val.attachments as DraftAttachment[])
     : [];
   const quote = sanitizeDraftQuote(val.quote);
   if (!text && attachments.length === 0 && !quote) return null;
@@ -91,9 +111,7 @@ function sanitizeDraft(raw: unknown): TopicDraft | null {
 
 function serializeDraft(draft: TopicDraft | undefined): TopicDraft | null {
   if (!draft) return null;
-  const attachments = draft.attachments
-    .filter((a) => a.status === "ready" && a.server?.id)
-    .map(persistedAttachment);
+  const attachments = storedAttachments(draft.attachments);
   const quote = sanitizeDraftQuote(draft.quote);
   if (!draft.text && attachments.length === 0 && !quote) return null;
   return quote ? { text: draft.text, attachments, quote } : { text: draft.text, attachments };
@@ -165,6 +183,7 @@ function onVisibilityChange(): void {
 function installWindowListeners(): void {
   if (typeof window === "undefined" || windowListenersInstalled) return;
   windowListenersInstalled = true;
+  void pruneVideoDrafts();
   window.addEventListener("pagehide", flushPersistedDrafts);
   if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -318,6 +337,7 @@ export function deleteTopicDraft(key: string): void {
   if (!key) return;
   ensureLegacyMigrated();
   const wasPending = pendingWrites.delete(key);
+  for (const att of getTopicDraft(key).attachments) if (att.relayVideo) forgetVideoDraft(att);
   const hadContent = draftCache.get(key) !== undefined && draftCache.get(key) !== EMPTY_DRAFT;
   draftCache.delete(key);
   removePersistedDraft(key);
