@@ -270,19 +270,29 @@ func (m *Manager) dispatchPacket(
 	st := m.store.snapshot()
 	var lanProtocolErr error
 	if st.Profile.LANEnabled && len(lanAddrs) > 0 {
-		filtered := filterLANAddrsExcluding(lanAddrs, m.localLANAddrs())
+		localAddrs := m.localLANAddrs()
+		filtered := filterLANAddrsExcluding(lanAddrs, localAddrs)
 		if len(filtered) > 0 {
-			resp, dur, addr, err := tryLANAddrs(ctx, filtered, rawPacket, verifyResp)
-			if err == nil {
-				return resp, ViaLAN, dur, addr, nil
-			}
-			var httpErr *lanHTTPError
-			if errors.As(err, &httpErr) && httpErr.isClowder {
-				if httpErr.status == http.StatusTooManyRequests {
-					return nil, ViaLAN, dur, addr, err
+			hasRelay := m.relayMgr != nil && m.relayMgr.EffectiveRelayURL() != ""
+			relayConnected := hasRelay && m.relayMgr.Status().Connected
+			sig := lanCooldownSig(filtered, localAddrs)
+			if !(relayConnected && m.shouldSkipLANCooldown(targetDeviceID, sig, time.Now())) {
+				resp, dur, addr, err := tryLANAddrs(ctx, filtered, rawPacket, verifyResp)
+				if err == nil {
+					m.clearLANCooldown(targetDeviceID)
+					return resp, ViaLAN, dur, addr, nil
 				}
-				if httpErr.status == http.StatusForbidden || httpErr.status == http.StatusBadRequest {
-					lanProtocolErr = err
+				var httpErr *lanHTTPError
+				if errors.As(err, &httpErr) && httpErr.isClowder {
+					if httpErr.status == http.StatusTooManyRequests {
+						return nil, ViaLAN, dur, addr, err
+					}
+					if httpErr.status == http.StatusForbidden || httpErr.status == http.StatusBadRequest {
+						lanProtocolErr = err
+					}
+				}
+				if hasRelay && ctx.Err() == nil {
+					m.recordLANCooldown(targetDeviceID, sig, time.Now())
 				}
 			}
 		}
@@ -428,22 +438,6 @@ func (m *Manager) handleRelayPeerStatus(deviceID string, online bool, deviceName
 			m.notifyDevicesUpdated()
 		}
 	}
-}
-
-func (m *Manager) recordLiveState(deviceID string, via TransportVia, latency time.Duration, activeAddr string, relayOnline bool) {
-	m.mu.Lock()
-	cur := m.live[deviceID]
-	cur.Status = via
-	cur.LatencyMS = latency.Milliseconds()
-	cur.ActiveAddr = activeAddr
-	if relayOnline {
-		cur.RelayOnline = true
-	} else if via == ViaOffline {
-		cur.RelayOnline = false
-	}
-	cur.CheckedAt = time.Now().UTC().Format(time.RFC3339)
-	m.live[deviceID] = cur
-	m.mu.Unlock()
 }
 
 // Only successful deliveries can be shared. A concurrent retry can have a

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1030,5 +1031,111 @@ func TestSendMessageDirectHumanAndThreadHopReset(t *testing.T) {
 	tr, ok := fmA.store.findThread(res1.ThreadID)
 	if !ok || tr.DirectHuman {
 		t.Fatalf("expected thread DirectHuman=false after local cat takes over, got ok=%v tr=%+v", ok, tr)
+	}
+}
+
+func TestLANCooldownSkipsDeadDialAndResetsOnProbeOrAddrChange(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	hub := relay.NewHub("", nil, "test-1.0")
+	hubSrv := httptest.NewServer(hub.Handler())
+	defer hubSrv.Close()
+
+	rmA, fmA := setupTestHost(t, hubSrv.URL, "政东", true, []store.Agent{
+		{ID: "banban", Name: "斑斑", DisplayName: "斑斑", Available: true},
+	})
+	rmB, fmB := setupTestHost(t, hubSrv.URL, "泽丰", false, []store.Agent{
+		{ID: "xiaoju", Name: "小橘", DisplayName: "小橘", Available: true},
+	})
+	waitConnected(t, rmA)
+	waitConnected(t, rmB)
+
+	cardB, err := fmB.GetCard(ctx)
+	if err != nil {
+		t.Fatalf("get card B: %v", err)
+	}
+	if _, err := fmA.AddByInput(ctx, cardB.FriendID, "泽丰", ""); err != nil {
+		t.Fatalf("add friend B: %v", err)
+	}
+	if _, synced, err := fmB.AcceptRequest(ctx, rmA.Identity().DeviceID(), "政东"); err != nil || !synced {
+		t.Fatalf("accept request: synced=%v err=%v", synced, err)
+	}
+
+	var lanHits atomic.Int32
+	deadLAN := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lanHits.Add(1)
+		http.Error(w, "wrong host", http.StatusNotFound)
+	}))
+	defer deadLAN.Close()
+	deadAddr := strings.TrimPrefix(deadLAN.URL, "http://")
+
+	if _, _, err := fmA.store.updateFriendMeta(rmB.Identity().DeviceID(), nil, &[]string{deadAddr}, nil, nil, nil); err != nil {
+		t.Fatalf("set manual lan addr: %v", err)
+	}
+
+	// 1) First send probes LAN once, falls back to relay, and records cooldown.
+	res1, err := fmA.SendMessage(ctx, SendRequest{FriendQuery: "泽丰", Text: "第一句", DirectHuman: true, DirectChat: true})
+	if err != nil || !res1.Delivered || res1.Via != ViaRelay {
+		t.Fatalf("send 1: res=%+v err=%v", res1, err)
+	}
+	if got := lanHits.Load(); got != 1 {
+		t.Fatalf("expected 1 LAN attempt on first send, got %d", got)
+	}
+
+	// 2) Second send with unchanged LAN addresses skips LAN and goes straight to relay.
+	res2, err := fmA.SendMessage(ctx, SendRequest{FriendQuery: "泽丰", Text: "第二句", DirectHuman: true, DirectChat: true})
+	if err != nil || !res2.Delivered || res2.Via != ViaRelay {
+		t.Fatalf("send 2: res=%+v err=%v", res2, err)
+	}
+	if got := lanHits.Load(); got != 1 {
+		t.Fatalf("expected cooldown to skip LAN on second send, got %d hits", got)
+	}
+
+	// 3) Explicit Probe clears cooldown and retries LAN.
+	if _, err := fmA.Probe(ctx, "泽丰"); err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if got := lanHits.Load(); got != 2 {
+		t.Fatalf("expected manual Probe to bypass cooldown, got %d hits", got)
+	}
+
+	// 4) Changed LAN address invalidates cooldown signature immediately.
+	var lanHits2 atomic.Int32
+	deadLAN2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lanHits2.Add(1)
+		http.Error(w, "wrong host 2", http.StatusNotFound)
+	}))
+	defer deadLAN2.Close()
+	deadAddr2 := strings.TrimPrefix(deadLAN2.URL, "http://")
+	if _, _, err := fmA.store.updateFriendMeta(rmB.Identity().DeviceID(), nil, &[]string{deadAddr2}, nil, nil, nil); err != nil {
+		t.Fatalf("update manual lan addr: %v", err)
+	}
+	if _, err := fmA.SendMessage(ctx, SendRequest{FriendQuery: "泽丰", Text: "新地址", DirectHuman: true, DirectChat: true}); err != nil {
+		t.Fatalf("send 3: %v", err)
+	}
+	if got := lanHits2.Load(); got != 1 {
+		t.Fatalf("expected new LAN addr to invalidate cooldown, got %d hits", got)
+	}
+}
+
+func TestRankReachableLANAddrsReturnsPromptlyOnFastPeer(t *testing.T) {
+	t.Parallel()
+	const fastAddr = "10.0.0.2:18991"
+	const slowAddr = "10.0.0.9:18991"
+
+	start := time.Now()
+	got := rankReachableLANAddrsWithDial(context.Background(), []string{fastAddr, slowAddr}, func(pctx context.Context, target string) error {
+		if target == fastAddr {
+			return nil
+		}
+		<-pctx.Done()
+		return pctx.Err()
+	})
+	elapsed := time.Since(start)
+	if len(got) != 1 || got[0] != fastAddr {
+		t.Fatalf("expected fast reachable addr %q, got %v", fastAddr, got)
+	}
+	if elapsed >= lanDialTimeout/2 {
+		t.Fatalf("expected rankReachableLANAddrs to return promptly after grace window, took %v", elapsed)
 	}
 }

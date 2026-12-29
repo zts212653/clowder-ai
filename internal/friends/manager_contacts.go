@@ -111,6 +111,7 @@ func (m *Manager) Probe(ctx context.Context, query string) (FriendView, error) {
 	if err != nil {
 		return FriendView{}, err
 	}
+	m.clearLANCooldown(f.DeviceID)
 	verifiedRep, via, latency, activeAddr, err := m.sendPingPacket(ctx, id, f.DeviceID, peerPubRaw, candidateLANAddrs(f))
 	if err != nil {
 		if errors.Is(err, ErrFriendOffline) {

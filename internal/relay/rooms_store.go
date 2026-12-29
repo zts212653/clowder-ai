@@ -135,7 +135,7 @@ func OpenRoomStore(dir string, opts ...RoomStoreOptions) (*RoomStore, error) {
 	}
 
 	dbPath := filepath.Join(dir, "rooms.db")
-	db, err := sqliteutil.OpenWAL("file:"+filepath.ToSlash(dbPath), "_pragma=foreign_keys(ON)")
+	db, err := sqliteutil.OpenWAL("file:"+filepath.ToSlash(dbPath), "_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, fmt.Errorf("open rooms db: %w", err)
 	}
@@ -749,8 +749,8 @@ func (rs *RoomStore) UpdateMemberProto(ctx context.Context, roomID, deviceID str
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	_, _ = rs.db.ExecContext(ctx,
-		`UPDATE room_members SET proto_ver = MAX(proto_ver, ?) WHERE room_id = ? AND device_id = ?`,
-		protoVer, roomID, deviceID,
+		`UPDATE room_members SET proto_ver = ? WHERE room_id = ? AND device_id = ? AND proto_ver < ?`,
+		protoVer, roomID, deviceID, protoVer,
 	)
 }
 
@@ -762,7 +762,7 @@ func (rs *RoomStore) UpdateDeviceProtoAcrossRooms(ctx context.Context, deviceID 
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	_, _ = rs.db.ExecContext(ctx,
-		`UPDATE room_members SET proto_ver = MAX(proto_ver, ?) WHERE device_id = ?`,
-		protoVer, deviceID,
+		`UPDATE room_members SET proto_ver = ? WHERE device_id = ? AND proto_ver < ?`,
+		protoVer, deviceID, protoVer,
 	)
 }
