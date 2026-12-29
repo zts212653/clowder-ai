@@ -102,6 +102,8 @@ type Memory struct {
 	Updated   int64  `json:"updated"`
 	Version   int64  `json:"version"`
 	Archived  string `json:"archived,omitempty"`
+	// Nil denotes a legacy record with no provenance annotation.
+	SourceVerified *bool `json:"sourceVerified,omitempty"`
 }
 type ItemView struct {
 	Version   int64  `json:"version"`
