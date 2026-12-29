@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 )
+
+const defaultRelayHealthProbeTimeout = 3 * time.Second
 
 // EmbeddedWebFS returns the embedded React PWA dist filesystem for reuse by `clowder relay`.
 func EmbeddedWebFS() (fs.FS, error) {
@@ -44,15 +48,118 @@ func (s *Server) currentHostRelayPolicy() relay.Policy {
 		return relay.Policy{}
 	}
 	hp := s.plugins.EffectiveHostRelayPolicy()
-	return relay.Policy{
+	p := relay.Policy{
 		DisableRemoteDevices:    hp.DisableRemoteDevices,
 		DisablePublicRelay:      hp.DisablePublicRelay,
 		DefaultRelayURL:         hp.DefaultRelayURL,
 		PreferDirectFriendTopic: hp.PreferDirectFriendTopic,
 	}
+	if hp.DisableWhenUnreachable {
+		if normURL := relay.NormalizeRelayHTTPBase(hp.DefaultRelayURL); normURL != "" {
+			s.remoteState.relayProbeMu.Lock()
+			reachable := s.remoteState.relayProbeURL == normURL && s.remoteState.relayProbeDone && s.remoteState.relayProbeReachable
+			s.remoteState.relayProbeMu.Unlock()
+			if !reachable {
+				p.DisableRemoteDevices = true
+				p.DisablePublicRelay = true
+				p.DefaultRelayURL = ""
+			}
+		}
+	}
+	return p
+}
+
+func (s *Server) resetDefaultRelayProbe() {
+	s.remoteState.relayProbeMu.Lock()
+	s.remoteState.relayProbeGen++
+	s.remoteState.relayProbeDone = false
+	s.remoteState.relayProbeReachable = false
+	s.remoteState.relayProbeInFlight = false
+	s.remoteState.relayProbeMu.Unlock()
+}
+
+func (s *Server) ensureDefaultRelayProbe() {
+	if s.plugins == nil {
+		return
+	}
+	hp := s.plugins.EffectiveHostRelayPolicy()
+	normURL := ""
+	if hp.DisableWhenUnreachable {
+		normURL = relay.NormalizeRelayHTTPBase(hp.DefaultRelayURL)
+	}
+	if normURL == "" {
+		s.remoteState.relayProbeMu.Lock()
+		if s.remoteState.relayProbeURL != "" || s.remoteState.relayProbeDone || s.remoteState.relayProbeInFlight {
+			s.remoteState.relayProbeGen++
+			s.remoteState.relayProbeURL = ""
+			s.remoteState.relayProbeDone = false
+			s.remoteState.relayProbeReachable = false
+			s.remoteState.relayProbeInFlight = false
+		}
+		s.remoteState.relayProbeMu.Unlock()
+		return
+	}
+
+	s.remoteState.relayProbeMu.Lock()
+	if s.remoteState.relayProbeURL == normURL && (s.remoteState.relayProbeDone || s.remoteState.relayProbeInFlight) {
+		s.remoteState.relayProbeMu.Unlock()
+		return
+	}
+	s.remoteState.relayProbeGen++
+	gen := s.remoteState.relayProbeGen
+	s.remoteState.relayProbeURL = normURL
+	s.remoteState.relayProbeDone = false
+	s.remoteState.relayProbeReachable = false
+	s.remoteState.relayProbeInFlight = true
+	probeFn := s.remoteState.relayProbeFn
+	s.remoteState.relayProbeMu.Unlock()
+
+	if probeFn == nil {
+		probeFn = func(ctx context.Context, baseURL string) bool {
+			return relay.ProbeRelayHealth(ctx, baseURL, defaultRelayHealthProbeTimeout)
+		}
+	}
+
+	s.lifecycle.mu.Lock()
+	ctx := s.lifecycle.ctx
+	if s.lifecycle.closed || ctx == nil || ctx.Err() != nil {
+		s.lifecycle.mu.Unlock()
+		s.remoteState.relayProbeMu.Lock()
+		if s.remoteState.relayProbeGen == gen {
+			s.remoteState.relayProbeInFlight = false
+		}
+		s.remoteState.relayProbeMu.Unlock()
+		return
+	}
+	s.lifecycle.bgWG.Add(1)
+	s.lifecycle.mu.Unlock()
+
+	go func() {
+		defer s.lifecycle.bgWG.Done()
+		ok := probeFn(ctx, normURL)
+		if ctx.Err() != nil {
+			return
+		}
+		s.remoteState.relayProbeMu.Lock()
+		stale := s.remoteState.relayProbeGen != gen || s.remoteState.relayProbeURL != normURL
+		if !stale {
+			s.remoteState.relayProbeDone = true
+			s.remoteState.relayProbeReachable = ok
+			s.remoteState.relayProbeInFlight = false
+		}
+		s.remoteState.relayProbeMu.Unlock()
+		if stale {
+			return
+		}
+		log.Printf("[relay] default relay reachability probe %s: reachable=%v", normURL, ok)
+		if ok {
+			s.syncHostRelayPolicy()
+		}
+	}()
 }
 
 func (s *Server) syncHostRelayPolicy() {
+	s.ensureDefaultRelayProbe()
 	policy := s.currentHostRelayPolicy()
 	if s.remoteState.relay != nil {
 		prev := s.remoteState.relay.Policy()

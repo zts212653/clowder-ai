@@ -28,6 +28,7 @@ func (s *Server) SetPluginsManager(pm *plugins.Manager) {
 	s.syncHostRelayPolicy()
 	pm.OnReload(func() {
 		syncHostFeedbackPrompt(pm)
+		s.resetDefaultRelayProbe()
 		s.syncHostRelayPolicy()
 		s.invalidateHarnessesCache()
 
