@@ -14,12 +14,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+type dshModelRef struct{ provider, model string }
+
 type dshRoutes struct {
 	names             map[string]string
 	overlay           []any
 	preferred         string
 	official, account bool
 	keyless           string
+	acpExplicit       bool
+	acpDefault        dshModelRef
 }
 
 func dshRead(path string) []byte {
@@ -45,6 +49,108 @@ type dshEntry struct {
 
 func dshMap(v any) map[string]any { m, _ := v.(map[string]any); return m }
 func dshText(v any) string        { s, _ := v.(string); return strings.TrimSpace(s) }
+func parseDSHModelIDs(v any) ([]string, bool) {
+	list, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	var ids []string
+	for _, item := range list {
+		if id := firstNonEmptyStr(dshText(item), dshText(dshMap(item)["id"])); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, true
+}
+
+type dshACPSeed struct {
+	explicit, acpDefault, fallback dshModelRef
+	officialExplicit               bool
+	officialModels                 []string
+	providerModels                 map[string]string
+}
+
+func (s *dshACPSeed) observe(layer int, e dshEntry) {
+	if layer < 2 && e.ID == "llm-deepseek" {
+		if e.Disabled {
+			s.officialExplicit, s.officialModels = true, nil
+		} else {
+			s.officialModels, s.officialExplicit = parseDSHModelIDs(e.Config["models"])
+		}
+	}
+	p, m := dshText(e.Config["provider"]), dshText(e.Config["model"])
+	if e.Disabled || p == "" || m == "" {
+		return
+	}
+	if layer < 2 && e.ID == "acp" {
+		s.explicit = dshModelRef{p, m}
+	}
+	if e.ID == "agent-default-model" {
+		if layer < 2 {
+			s.acpDefault = dshModelRef{p, m}
+		} else if s.fallback.provider == "" {
+			s.fallback = dshModelRef{p, m}
+		}
+	}
+}
+
+func (s *dshACPSeed) recordProvider(id string, cfg map[string]any) {
+	if s.providerModels[id] == "" {
+		if ids, ok := parseDSHModelIDs(cfg["models"]); ok && len(ids) > 0 {
+			s.providerModels[id] = ids[0]
+		}
+	}
+}
+
+func (s *dshACPSeed) apply(r *dshRoutes) {
+	pref := s.acpDefault
+	if pref.provider == "" {
+		pref = s.fallback
+	}
+	if pref.provider != "" && pref.model != "" {
+		b, _ := json.Marshal([]string{pref.provider, pref.model})
+		r.preferred = string(b)
+	}
+	defaultRef := dshModelRef{"deepseek-official", "deepseek-flash"}
+	officialAllows := func(m string) bool { return !s.officialExplicit || slices.Contains(s.officialModels, m) }
+	switch {
+	case s.explicit.provider != "":
+		r.acpExplicit, r.acpDefault = true, s.explicit
+	case s.acpDefault.provider != "" && (s.acpDefault.provider != "deepseek-official" || officialAllows(s.acpDefault.model)):
+		r.acpDefault = s.acpDefault
+	case s.fallback.provider != "" && ((s.fallback.provider == "deepseek-official" && officialAllows(s.fallback.model)) || (s.fallback.provider == "deepseek-account" && r.account) || r.names[s.fallback.provider] != ""):
+		r.acpDefault = s.fallback
+	case !s.officialExplicit:
+		r.acpDefault = defaultRef
+	case len(s.officialModels) > 0:
+		model := s.officialModels[0]
+		if slices.Contains(s.officialModels, defaultRef.model) {
+			model = defaultRef.model
+		}
+		r.acpDefault = dshModelRef{"deepseek-official", model}
+	default:
+		var anyRef dshModelRef
+		for _, id := range slices.Sorted(maps.Keys(s.providerModels)) {
+			if m := s.providerModels[id]; m != "" {
+				if r.names[id] != "" {
+					r.acpDefault = dshModelRef{id, m}
+					return
+				}
+				if anyRef.provider == "" {
+					anyRef = dshModelRef{id, m}
+				}
+			}
+		}
+		if anyRef.provider != "" {
+			r.acpDefault = anyRef
+		} else if r.account {
+			r.acpDefault = dshModelRef{"deepseek-account", defaultRef.model}
+		} else {
+			r.acpDefault = defaultRef
+		}
+	}
+}
+
 func loadDSHRoutes(env map[string]string, strip []string) dshRoutes {
 	r := dshRoutes{names: map[string]string{}}
 	home := resolveDSHHomeDir(env)
@@ -97,6 +203,7 @@ func loadDSHRoutes(env map[string]string, strip []string) dshRoutes {
 	disabled := map[string]bool{}
 	needOverlay := false
 	var local []map[string]any
+	seed := dshACPSeed{providerModels: map[string]string{}}
 	for i, file := range []string{"profiles/acp/cordis.patch.yml", "cordis.patch.yml", "profiles/desktop/cordis.patch.yml", "profiles/web/cordis.patch.yml", "profiles/headless/cordis.patch.yml", "settings.yaml"} {
 		var node yaml.Node
 		if yaml.Unmarshal(dshRead(filepath.Join(home, file)), &node) != nil || len(node.Content) == 0 {
@@ -117,6 +224,7 @@ func loadDSHRoutes(env map[string]string, strip []string) dshRoutes {
 		for len(entries) > 0 {
 			e := entries[0]
 			entries = entries[1:]
+			seed.observe(i, e)
 			if e.Disabled {
 				continue
 			}
@@ -125,10 +233,6 @@ func loadDSHRoutes(env map[string]string, strip []string) dshRoutes {
 			reserved[strings.ToUpper(dshText(c["apiKeyEnv"]))] = true
 			if e.ID == "llm-deepseek-api-key" && i < 2 {
 				r.official = r.official || has(dshText(c["apiKeyEnv"]))
-			}
-			if e.ID == "agent-default-model" && r.preferred == "" && dshText(c["provider"]) != "" && dshText(c["model"]) != "" {
-				b, _ := json.Marshal([]string{dshText(c["provider"]), dshText(c["model"])})
-				r.preferred = string(b)
 			}
 			var providers map[string]any
 			if e.ID == "llm-pi-ai" {
@@ -154,6 +258,7 @@ func loadDSHRoutes(env map[string]string, strip []string) dshRoutes {
 				if !has(dshText(ref)) && !stored && !keyless && (declared || !has(catalog[id])) {
 					if i < 2 && merged[id] == nil {
 						merged[id] = sanitizeDSHProvider(p)
+						seed.recordProvider(id, p)
 					}
 					continue
 				}
@@ -163,6 +268,7 @@ func loadDSHRoutes(env map[string]string, strip []string) dshRoutes {
 				}
 				seen[id] = true
 				r.names[id] = name
+				seed.recordProvider(id, p)
 				cfg := sanitizeDSHProvider(p)
 				// pi-ai requires a nonempty key even for unauthenticated OpenAI-compatible endpoints.
 				if keyless {
@@ -176,6 +282,7 @@ func loadDSHRoutes(env map[string]string, strip []string) dshRoutes {
 			}
 		}
 	}
+	seed.apply(&r)
 	if len(local) > 0 {
 		key := "CLOWDER_DSH_KEYLESS"
 		for n := 1; reserved[key] || has(key) || os.Getenv(key) != ""; n++ {
@@ -266,7 +373,22 @@ func (r dshRoutes) choose(current string, ids []string) string {
 	return official
 }
 
+func (r dshRoutes) acpConfig() map[string]string {
+	if r.acpDefault.provider == "" || r.acpDefault.model == "" {
+		return nil
+	}
+	return map[string]string{"provider": r.acpDefault.provider, "model": r.acpDefault.model}
+}
+
+func (r dshRoutes) probeACPConfig() map[string]string {
+	if r.acpExplicit {
+		return nil
+	}
+	return r.acpConfig()
+}
+
 func (r dshRoutes) withOverlay(plan dshLaunchPlan) (dshLaunchPlan, error) {
+	plan.acpConfig = r.acpConfig()
 	if len(r.overlay) == 0 {
 		return plan, nil
 	}
