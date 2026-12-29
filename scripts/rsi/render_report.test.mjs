@@ -394,8 +394,8 @@ test("old notes stay unattributed, explicit deltas and verdicts drive the same v
   assert.match(comparison, /class="round is-diverged"/);
   const stalled = board(head + gain + "| R | e1 | 调参 | 未晋级 | 重排 | +1% | 0 |\n".repeat(15));
   assert.equal(stalled.match(/<circle/g).length, 1);
-  assert.match(stalled, /<rect /);
-  assert.match(stalled, /静默 15 轮/);
+  assert.match(stalled, /class="chip is-amber">静默 15 轮/);
+  assert.match(stalled, /本地代理 Δ.*真实目标 Δ/);
   assert.match(stalled, /<details><summary>更早 8 轮/);
 });
 
@@ -422,7 +422,7 @@ test("daily ranks share dates, invert locally and preserve gaps, estimates and r
   assertCleanHtml(html);
   const charts = [...html.matchAll(/<svg[^>]*>[\s\S]*?<\/svg>/g)].map(m => m[0]);
   assert.equal(charts.length, 3);
-  assert.equal(charts.filter(c => c.includes("目标 3")).length, 1);
+  assert.equal(charts.filter(c => c.includes("目标 #3")).length, 1);
   const [[, x0, y0], [, x1, y1], [, x2]] = [...charts[0].matchAll(/<circle cx="([^"]+)" cy="([^"]+)"/g)];
   assert.ok(+y1 < +y0 && +x1 - +x0 < +x2 - +x1);
   const firstLabel = charts[0].match(/<text [^>]*y="([^"]+)">#6<\/text>/);
@@ -449,4 +449,35 @@ test("single metric trends cover latency, flat values, invalid dates and plain t
     const value = col === "裁决" ? "1" : "-";
     assert.doesNotMatch(board(`## 棘轮\n### e1\n| date | ${col} |\n|---|---|\n| d | ${value} |`), /<svg/);
   }
+});
+
+test("the daily summary precedes the log, compares adjacent readings and hides empty deltas", () => {
+  const html = board(`---
+champion_ref: git:a/b / snap:c
+status: 一段足够长的状态说明，避免和标题挤在同一行
+---
+## 棘轮
+### e1
+| 名称 | 分 |
+|---|---|
+| A | ~105 / 663 |
+### 每日排名
+> lower_is_better · 目标 #3
+| 日期 | A |
+|---|---|
+| 2026-12-24 | #89 |
+| 2026-12-28 | #106 |
+| 2026-12-29 | #90 |
+## 轮次
+| id | result |
+|---|---|
+| R1 | 未晋级 |`);
+  assertCleanHtml(html);
+  assert.match(html, /每日排名[\s\S]*排名越靠前越好[\s\S]*较前日 ↑16[\s\S]*逐轮损益[\s\S]*分代多维棘轮/);
+  assert.doesNotMatch(html, /lower_is_better|本地代理 Δ|真实目标 Δ|data-label="本地代理"/);
+  assert.match(html, /class="n">~105 \/ 663/);
+  assert.match(html, /git:a\/b<\/span><span[^>]*>snap:c/);
+  const latency = board("## 棘轮\n### P99\n> lower_is_better 目标 100ms\n| date | HTTP |\n|---|---|\n| 2026-12-29 | 120ms |");
+  assert.match(latency, /越低越好[\s\S]*<text [^>]*>目标 100ms<\/text>/);
+  assert.doesNotMatch(board("## 轮次"), /class="card trends"/);
 });
