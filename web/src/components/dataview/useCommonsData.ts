@@ -3,6 +3,7 @@ import { api, type CommonsOverview, type CommonsRowDetail, type CommonsRowsPage 
 import { useI18n } from "../../lib/i18n";
 import { fetchCached, getCached, setCached, VIEW_CACHE_KEYS } from "../../lib/viewCache";
 import { commonsRowsCacheKey, PAGE_SIZE } from "./dataCellRenderers";
+import { refreshSucceeded } from "./dataViewUtils";
 
 export interface UseCommonsDataArgs {
   mode: "data" | "schema";
@@ -61,23 +62,35 @@ function useCommonsRowsState(
   const [rowsLoading, setRowsLoading] = useState(false);
   const [rowsErr, setRowsErr] = useState<string | null>(null);
   const rowsReqSeqRef = useRef(0);
+  // Which request the page on screen answers. The row cache cannot tell: change events clear it before refreshing.
+  const shownKeyRef = useRef(initialRows ? commonsRowsCacheKey(initialRows.table, "", "", "asc", 0) : "");
 
-  const loadRows = useCallback(async (tableName: string, silent = false) => {
-    if (!tableName) { setRowsPage(null); return; }
+  /** Resolves to true only when this request succeeded and was not superseded. */
+  const loadRows = useCallback(async (tableName: string, silent = false): Promise<boolean> => {
+    if (!tableName) { setRowsPage(null); return false; }
     const seq = ++rowsReqSeqRef.current;
     const cacheKey = commonsRowsCacheKey(tableName, debouncedQuery, sortCol, sortCol ? sortDir : "asc", offset);
     const hit = getCached<CommonsRowsPage>(cacheKey);
-    if (hit) { setRowsPage(hit); setRowsErr(null); }
-    else if (!silent) setRowsLoading(true);
+    if (hit) {
+      shownKeyRef.current = cacheKey;
+      setRowsPage(hit);
+      if (!silent) setRowsErr(null);
+    } else if (!silent) setRowsLoading(true);
     try {
       const page = await api.getCommonsTableRows(tableName, {
         q: debouncedQuery || undefined, sort: sortCol || undefined, dir: sortCol ? sortDir : undefined, limit: PAGE_SIZE, offset,
       });
       setCached(cacheKey, page, { bucketPrefix: VIEW_CACHE_KEYS.commonsRowsPrefix, maxBucketEntries: 24 });
-      if (seq !== rowsReqSeqRef.current) return;
+      if (seq !== rowsReqSeqRef.current) return false;
+      shownKeyRef.current = cacheKey;
       setRowsPage(page); setRowsErr(null);
+      return true;
     } catch (e) {
-      if (seq === rowsReqSeqRef.current) setRowsErr(e instanceof Error ? e.message : String(e));
+      if (seq !== rowsReqSeqRef.current) return false;
+      setRowsErr(e instanceof Error ? e.message : String(e));
+      // Keep the page only if it answers this same request; another table or query would mislead.
+      if (shownKeyRef.current !== cacheKey) setRowsPage(null);
+      return false;
     } finally {
       if (!silent && seq === rowsReqSeqRef.current) setRowsLoading(false);
     }
@@ -116,13 +129,14 @@ export function useCommonsData({ mode, refreshRevision, onTableCountChange, onFl
     return () => window.clearTimeout(id);
   }, [searchInput]);
 
-  const loadOverview = useCallback(async (silent = false, force = false) => {
+  /** Resolves to the overview only when this request succeeded and was not superseded. */
+  const loadOverview = useCallback(async (silent = false, force = false): Promise<CommonsOverview | null> => {
     const seq = ++overviewReqSeqRef.current;
     const hasHit = Boolean(getCached<CommonsOverview>(VIEW_CACHE_KEYS.commonsOverview));
     if (!silent && !hasHit) setOverviewLoading(true);
     try {
       const res = await fetchCached(VIEW_CACHE_KEYS.commonsOverview, () => api.getCommonsOverview(), { force });
-      if (seq !== overviewReqSeqRef.current) return;
+      if (seq !== overviewReqSeqRef.current) return null;
       setOverview(res);
       setOverviewErr(null);
       onTableCountChange?.(res.tables.length);
@@ -131,8 +145,10 @@ export function useCommonsData({ mode, refreshRevision, onTableCountChange, onFl
       } else {
         setSelectedTable((curr) => (curr && res.tables.some((t) => t.name === curr) ? curr : (res.tables[0]?.name ?? "")));
       }
+      return res;
     } catch (e) {
       if (seq === overviewReqSeqRef.current) setOverviewErr(e instanceof Error ? e.message : String(e));
+      return null;
     } finally {
       if (seq === overviewReqSeqRef.current) setOverviewLoading(false);
     }
@@ -141,14 +157,24 @@ export function useCommonsData({ mode, refreshRevision, onTableCountChange, onFl
   useEffect(() => { void loadOverview(false); }, [loadOverview]);
   useEffect(() => { if (selectedTable && mode === "data") void loadRows(selectedTable, false); }, [selectedTable, mode, loadRows]);
 
+  // Shared by manual and automatic refresh. Failures surface through overviewErr / rowsErr.
+  const refreshSeqRef = useRef(0);
+  const refresh = useCallback(async (doneLabel: string) => {
+    const seq = ++refreshSeqRef.current;
+    const [res, rowsOk] = await Promise.all([
+      loadOverview(true, true),
+      mode === "data" && selectedTable ? loadRows(selectedTable, true) : true,
+    ]);
+    if (seq !== refreshSeqRef.current) return;
+    if (refreshSucceeded({ mode, selectedTable, overview: res, rowsOk })) onFlashLabel(doneLabel);
+  }, [loadOverview, loadRows, selectedTable, mode, onFlashLabel]);
+
   const prevRevRef = useRef(refreshRevision);
   useEffect(() => {
     if (refreshRevision === prevRevRef.current) return;
     prevRevRef.current = refreshRevision;
-    void loadOverview(true, true);
-    if (selectedTable && mode === "data") void loadRows(selectedTable, true);
-    onFlashLabel(L("刚更新", "Updated"));
-  }, [refreshRevision, loadOverview, loadRows, selectedTable, mode, onFlashLabel, L]);
+    void refresh(L("刚更新", "Updated"));
+  }, [refreshRevision, refresh, L]);
 
   const selectTable = useCallback((name: string) => {
     if (name === selectedTable) return;
@@ -167,7 +193,7 @@ export function useCommonsData({ mode, refreshRevision, onTableCountChange, onFl
     debouncedQuery, setDebouncedQuery, sortCol, sortDir, offset, setOffset,
     rowsPage, rowsLoading, rowsErr,
     selectedRowKey: detailState.selectedRowKey, rowDetail: detailState.rowDetail,
-    rowDetailLoading: detailState.rowDetailLoading, loadOverview, loadRows,
+    rowDetailLoading: detailState.rowDetailLoading, refresh,
     selectTable, toggleSort, selectRow: detailState.selectRow,
   };
 }

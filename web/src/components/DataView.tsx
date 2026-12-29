@@ -21,6 +21,7 @@ import {
 } from "./dataview/dataCellRenderers";
 import { useCommonsData } from "./dataview/useCommonsData";
 import {
+  describeReadFailure,
   identifyKeyColumns,
   orderColumnsForDisplay,
   pickDefaultVisibleCols,
@@ -31,7 +32,6 @@ import "./DataView.css";
 interface DataViewProps {
   onOpenStorage: () => void;
   refreshRevision: number;
-  justUpdated: boolean;
   onTableCountChange?: (count: number) => void;
   agents?: Agent[];
   projects?: Project[];
@@ -47,7 +47,6 @@ type DataTab = "commons" | "memory" | "dreams";
 export function DataView({
   onOpenStorage,
   refreshRevision,
-  justUpdated,
   onTableCountChange,
   agents = [],
   projects = [],
@@ -106,7 +105,6 @@ export function DataView({
         <div id="data-panel-commons" role="tabpanel" aria-labelledby="data-tab-commons" className="data-tabpanel">
           <CommonsDataView
             refreshRevision={refreshRevision}
-            justUpdated={justUpdated}
             onTableCountChange={onTableCountChange}
             actionsSlot={actionsSlot}
             storageButton={storageButton}
@@ -305,7 +303,7 @@ function CommonsDataContentArea({
   if (mode === "schema" && activeTableSummary) {
     return <DataSchemaPanel tableSummary={activeTableSummary} copiedKey={copiedKey} onCopy={onCopy} />;
   }
-  if (data.rowsErr) {
+  if (data.rowsErr && !data.rowsPage) {
     return (
       <div className="data-error-banner">
         {L(
@@ -355,7 +353,7 @@ function CommonsDataContentArea({
   );
 }
 
-function useCommonsViewDerived(data: ReturnType<typeof useCommonsData>, mode: "data" | "schema", flashLabel: (t: string) => void) {
+function useCommonsViewDerived(data: ReturnType<typeof useCommonsData>) {
   const { L } = useI18n();
   const [manualSpinning, setManualSpinning] = useState(false);
 
@@ -380,9 +378,7 @@ function useCommonsViewDerived(data: ReturnType<typeof useCommonsData>, mode: "d
   const handleManualRefresh = async () => {
     setManualSpinning(true);
     try {
-      await data.loadOverview(true, true);
-      if (data.selectedTable && mode === "data") await data.loadRows(data.selectedTable, true);
-      flashLabel(L("已同步最新", "Up to date"));
+      await data.refresh(L("已同步最新", "Up to date"));
     } finally {
       window.setTimeout(() => setManualSpinning(false), 320);
     }
@@ -393,11 +389,10 @@ function useCommonsViewDerived(data: ReturnType<typeof useCommonsData>, mode: "d
 
 function CommonsDataView({
   refreshRevision,
-  justUpdated,
   onTableCountChange,
   actionsSlot,
   storageButton,
-}: Pick<DataViewProps, "refreshRevision" | "justUpdated" | "onTableCountChange"> & {
+}: Pick<DataViewProps, "refreshRevision" | "onTableCountChange"> & {
   actionsSlot: HTMLElement | null;
   storageButton: ReactNode;
 }) {
@@ -405,18 +400,32 @@ function CommonsDataView({
   const [mode, setMode] = useState<"data" | "schema">("data");
   const prefs = useCommonsUiPrefs();
   const data = useCommonsData({ mode, refreshRevision, onTableCountChange, onFlashLabel: prefs.flashLabel });
-  const view = useCommonsViewDerived(data, mode, prefs.flashLabel);
+  const view = useCommonsViewDerived(data);
 
   const loading = data.overviewLoading && !data.overview;
-  const failed = Boolean(data.overviewErr && !data.overview);
-  const livePillText = loading
-    ? L("正在读取…", "Loading…")
-    : prefs.localUpdatedLabel ?? (justUpdated ? L("刚更新", "Updated") : L("自动同步中", "Live sync"));
+  const { stale, blank } = describeReadFailure({
+    mode, selectedTable: data.selectedTable,
+    hasOverview: Boolean(data.overview), overviewErr: data.overviewErr,
+    hasRows: Boolean(data.rowsPage), rowsErr: data.rowsErr,
+  });
+  const livePill = stale
+    ? {
+        tone: " is-stale",
+        dot: " is-warn",
+        text: <>{L("刷新失败", "Refresh failed")}<span className="data-live-kept">{L("（保留旧值）", " (cached)")}</span></>,
+        title: L(`刷新失败（保留旧值）：${stale}`, `Refresh failed (cached): ${stale}`),
+      }
+    : {
+        tone: prefs.localUpdatedLabel ? " is-updated" : "",
+        dot: loading ? " is-idle" : "",
+        text: loading ? L("正在读取…", "Loading…") : prefs.localUpdatedLabel ?? L("自动同步中", "Live sync"),
+        title: L("共享 SQLite · 只读，监听 workspace.db 变更自动刷新", "Shared SQLite, read-only. Watches workspace.db for live updates"),
+      };
   const headerActions = actionsSlot && createPortal(
     <>
-      {!failed && (
-        <span className={`data-live-pill${prefs.localUpdatedLabel || justUpdated ? " is-updated" : ""}`} title={L("共享 SQLite · 只读，监听 workspace.db 变更自动刷新", "Shared SQLite, read-only. Watches workspace.db for live updates")}>
-          <span className={`data-live-dot${loading ? " is-idle" : ""}`} /><span>{livePillText}</span>
+      {!blank && (
+        <span className={`data-live-pill${livePill.tone}`} title={livePill.title}>
+          <span className={`data-live-dot${livePill.dot}`} /><span>{livePill.text}</span>
         </span>
       )}
       <button type="button" className="icon-btn data-refresh-btn" title={L("立即刷新", "Refresh now")} aria-label={L("立即刷新", "Refresh now")} onClick={() => void view.handleManualRefresh()}>
