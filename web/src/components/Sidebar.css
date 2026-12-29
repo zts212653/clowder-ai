@@ -696,14 +696,15 @@ body.is-dragging-topic * {
   background: var(--selected-strong);
 }
 
+/* Rows span the full clip width of .topic-list, so state rings must be inset. */
 .topic-row.is-ctx-open {
   background: var(--paper);
-  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--blue) 68%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--blue) 68%, transparent);
 }
 
 .topic-row.is-located {
   background: var(--blue-tint);
-  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--blue) 52%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--blue) 52%, transparent);
 }
 
 .topic-row-rename-input {
