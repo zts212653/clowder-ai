@@ -129,3 +129,13 @@ func TestRSIGoalSteerRefresh(t *testing.T) {
 		t.Fatal("manual goal must stay read-only")
 	}
 }
+func TestRSIDefaultTopicSpawnPrompt(t *testing.T) {
+	t.Parallel()
+	for _, endless := range []bool{true, false} {
+		var b strings.Builder
+		writeSystemLeadSection(&b, store.Agent{ID: "claude"}, store.Topic{EndlessMode: endless}, &store.Agent{ID: "claude"}, true, systemPromptShellVars{cliCmd: "clowder"}, systemCopyForLocale("zh-CN"))
+		if got := strings.Contains(b.String(), "handoff --parallel` 混屏"); got != endless {
+			t.Fatalf("endless=%v: unexpected topic spawn rule presence (%v)", endless, got)
+		}
+	}
+}
