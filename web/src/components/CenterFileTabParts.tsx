@@ -11,7 +11,7 @@ import {
   Minimize2,
   WrapText,
 } from "lucide-react";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { topicFileDownloadUrl, type TopicFilePreview } from "../lib/api";
 import { interceptRemoteDownloadClick } from "../lib/desktopDownload";
 import {
@@ -61,6 +61,7 @@ interface FileTabToolbarProps {
   canWindowFullscreen?: boolean;
   windowExpanded?: boolean;
   onToggleWindowExpanded?: () => void;
+  findButton?: ReactNode;
   onRichModeChange: (mode: "render" | "source") => void;
   onToggleWrap: () => void;
   onQuoteFile: (refText: string) => void;
@@ -267,6 +268,7 @@ function FileTabToolbarActions(props: Omit<FileTabToolbarProps, "parsedDisplayPa
           <WrapText size={13.5} />
         </button>
       )}
+      {props.findButton}
       <FileTabSystemActionButtons actionPath={actionPath} />
       {showDownloadBtn && downloadHref && (
         <a

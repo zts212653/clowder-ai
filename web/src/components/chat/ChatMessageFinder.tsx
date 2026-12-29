@@ -2,6 +2,7 @@ import { dispatchByline } from "../../lib/messagePresentation";
 import { RotateCw, User, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Agent, MessageSearchHit } from "../../lib/api";
+import { shouldCloseFindOnEscape } from "../../lib/findShortcut";
 import { formatLocaleTag, useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import {
@@ -17,6 +18,7 @@ interface ChatMessageFinderProps {
   topicId: string;
   leadAgentId?: string;
   agents: readonly Agent[];
+  focusTick?: number;
   onJump: (messageId: string, seq: number) => void;
   onClose: () => void;
 }
@@ -39,18 +41,25 @@ function ChipTab({ chip, active, onClick, title, leadText }: { chip: FinderSende
   );
 }
 
-export function ChatMessageFinder({ topicId, leadAgentId, agents, onJump, onClose }: ChatMessageFinderProps) {
+export function ChatMessageFinder({ topicId, leadAgentId, agents, focusTick = 0, onJump, onClose }: ChatMessageFinderProps) {
   const { isEn, L } = useI18n();
   const localeTag = formatLocaleTag(isEn ? "en" : "zh-CN");
+  const panelRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const st = useFinderQueries(topicId, L);
 
-  useEffect(() => { inputRef.current?.focus(); }, []);
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus();
+    if (focusTick > 0) el.select();
+  }, [focusTick]);
 
   useEffect(() => {
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || isImeComposing(e)) return;
+      const scope = panelRef.current?.closest<HTMLElement>(".chat-col") ?? panelRef.current;
+      if (!shouldCloseFindOnEscape(e, scope, ".vf-bar")) return;
       e.preventDefault();
       onClose();
     };
@@ -98,7 +107,7 @@ export function ChatMessageFinder({ topicId, leadAgentId, agents, onJump, onClos
   const isFiltered = st.senderFilter.kind !== "all" || Boolean(st.query.trim());
 
   return (
-    <aside className="cmf-panel" role="region" aria-label={L("本话题查找消息", "Find messages in topic")} onKeyDown={onKeyDown}>
+    <aside ref={panelRef} className="cmf-panel" role="region" aria-label={L("本话题查找消息", "Find messages in topic")} onKeyDown={onKeyDown}>
       <div className="cmf-head">
         <SearchField value={st.query} onChange={st.setQuery} placeholder={L("关键词选填，可直接按发送者浏览", "Keyword optional — browse by sender")} ariaLabel={L("筛选关键词", "Filter keyword")} variant="subtle" size="sm" fullWidth clearOnEscape={false} inputRef={inputRef} />
         <button type="button" className="cmf-icon-btn" onClick={onClose} title={L("关闭查找（Esc）", "Close finder (Esc)")} aria-label={L("关闭查找", "Close finder")}><X size={15} strokeWidth={1.8} /></button>

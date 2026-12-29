@@ -19,6 +19,7 @@ import {
   type TopicRelation,
 } from "../../lib/api";
 import { buildCompanionTopbarTooltip } from "../../lib/companionDisplay";
+import { formatFindShortcutLabel } from "../../lib/findShortcut";
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import { relayClient } from "../../lib/relayClient";
@@ -531,8 +532,9 @@ function NormalTopbarRight({
 }
 
 function FinderToggleButton({ open, onToggle, L }: { open: boolean; onToggle: () => void; L: LocalizeFn }) {
+  const shortcut = formatFindShortcutLabel();
   return (
-    <button type="button" className={`icon-btn${open ? " is-active" : ""}`} title={L("查找本话题消息", "Find messages in topic")} aria-label={L("查找本话题消息", "Find messages in topic")} aria-pressed={open} onClick={onToggle}>
+    <button type="button" className={`icon-btn${open ? " is-active" : ""}`} title={L(`查找本话题消息（${shortcut}）`, `Find messages in topic (${shortcut})`)} aria-label={L("查找本话题消息", "Find messages in topic")} aria-pressed={open} onClick={onToggle}>
       <Search size={14} strokeWidth={1.8} />
     </button>
   );
