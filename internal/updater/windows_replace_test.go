@@ -2,13 +2,25 @@ package updater
 
 import (
 	"archive/zip"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
 func TestInstallDesktopFromZipWindowsLockRollbackAndRetry(t *testing.T) {
@@ -170,6 +182,204 @@ func TestNsisUpgradeContract(t *testing.T) {
 		t.Error("check write access before replacing files and disallow skipping")
 	}
 	if strings.Contains(strings.ToLower(src+tools), "taskkill") {
-		t.Error("installer must not force-stop running processes")
+		t.Error("installer must not unconditionally shell out to taskkill")
+	}
+	// Process closing must stay strictly opt-in behind interactive confirmation and never run in /S mode.
+	silentIdx := strings.Index(src, "IfSilent cancel")
+	promptIdx := strings.Index(src, `MessageBox MB_YESNO|MB_ICONEXCLAMATION "$(CloseRunningPrompt)" IDYES close_running`)
+	callIdx := strings.Index(src, "Call CloseRunningProcesses")
+	if silentIdx < 0 || promptIdx < 0 || callIdx < 0 || !(silentIdx < promptIdx && promptIdx < callIdx) {
+		t.Errorf("expected IfSilent cancel < user confirmation < CloseRunningProcesses, got indices (%d, %d, %d)", silentIdx, promptIdx, callIdx)
+	}
+	helper := read("close_running.ps1")
+	for _, want := range []string{"clowder-desktop.exe", "clowder.exe", "/system/quit", "/api/v1/local/shutdown", "Stop-Process"} {
+		if !strings.Contains(helper, want) {
+			t.Errorf("close_running.ps1 missing %q", want)
+		}
+	}
+}
+
+func TestNsisCloseRunningHelperProcess(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("GO_WANT_NSIS_CLOSE_HELPER") != "1" {
+		return
+	}
+	if stopFile := os.Getenv("GO_NSIS_HELPER_STOP_FILE"); stopFile != "" {
+		deadline := time.Now().Add(30 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(stopFile); err == nil {
+				os.Exit(0)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		os.Exit(0)
+	}
+	time.Sleep(30 * time.Second)
+	os.Exit(0)
+}
+
+func copyExeForNsisTest(t *testing.T, src, dst string) {
+	t.Helper()
+	in, err := os.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		t.Fatal(err)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func startNsisHelperExe(t *testing.T, exePath, stopFile string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(exePath, "-test.run=^TestNsisCloseRunningHelperProcess$")
+	procutil.HideWindow(cmd)
+	cmd.Env = append(os.Environ(), "GO_WANT_NSIS_CLOSE_HELPER=1")
+	if stopFile != "" {
+		cmd.Env = append(cmd.Env, "GO_NSIS_HELPER_STOP_FILE="+stopFile)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start helper %s: %v", exePath, err)
+	}
+	t.Cleanup(func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	return cmd
+}
+
+func TestNsisCloseRunningScriptGracefulAndScopedFallback(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "windows" {
+		t.Skip("windows-only NSIS helper test")
+	}
+	selfExe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scriptPath, err := filepath.Abs(filepath.Join("..", "..", "build", "desktop", "windows", "nsis", "close_running.ps1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	installDir := filepath.Join(t.TempDir(), "旧版 Clowder")
+	otherDir := filepath.Join(t.TempDir(), "other install")
+	dataDir := t.TempDir()
+	for _, dir := range []string{installDir, otherDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	desktopExe := filepath.Join(installDir, "clowder-desktop.exe")
+	cliExe := filepath.Join(installDir, "clowder.exe")
+	decoyExe := filepath.Join(otherDir, "clowder-desktop.exe")
+	copyExeForNsisTest(t, selfExe, desktopExe)
+	copyExeForNsisTest(t, selfExe, cliExe)
+	copyExeForNsisTest(t, selfExe, decoyExe)
+
+	desktopStopFile := filepath.Join(dataDir, "desktop-stop")
+	desktopProc := startNsisHelperExe(t, desktopExe, desktopStopFile)
+	cliProc := startNsisHelperExe(t, cliExe, "")
+	decoyProc := startNsisHelperExe(t, decoyExe, "")
+
+	var quitCalled, shutdownCalled atomic.Bool
+	const quitToken = "test-nsis-quit-token"
+	desktopSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/system/quit" && r.Header.Get("X-Clowder-Desktop-Token") == quitToken {
+			quitCalled.Store(true)
+			_ = os.WriteFile(desktopStopFile, []byte("stop"), 0o600)
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		http.Error(w, "unexpected", http.StatusBadRequest)
+	}))
+	defer desktopSrv.Close()
+
+	// Backend server intentionally ignores shutdown (returns 403) so the script must fall back
+	// to scoped Stop-Process for clowder.exe while keeping the decoy in otherDir untouched.
+	backendSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/local/shutdown" {
+			shutdownCalled.Store(true)
+			http.Error(w, "unmanaged", http.StatusForbidden)
+			return
+		}
+		http.Error(w, "unexpected", http.StatusBadRequest)
+	}))
+	defer backendSrv.Close()
+
+	desktopURL, err := url.Parse(desktopSrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlPort, err := strconv.Atoi(desktopURL.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	desktopState, _ := json.Marshal(map[string]any{
+		"pid":         desktopProc.Process.Pid,
+		"controlPort": controlPort,
+		"quitToken":   quitToken,
+	})
+	if err := os.WriteFile(filepath.Join(dataDir, "desktop.json"), desktopState, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	serverState, _ := json.Marshal(map[string]any{
+		"pid":  cliProc.Process.Pid,
+		"addr": backendSrv.URL,
+	})
+	if err := os.WriteFile(filepath.Join(dataDir, "server.json"), serverState, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Give helper processes a moment to finish spawning.
+	time.Sleep(200 * time.Millisecond)
+
+	ps := resolveWindowsPowerShell()
+	runCmd := exec.Command(ps, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-InstallDir", installDir, "-DataDir", dataDir)
+	procutil.HideWindow(runCmd)
+	if out, err := runCmd.CombinedOutput(); err != nil {
+		t.Fatalf("close_running.ps1 failed: %v\n%s", err, out)
+	}
+
+	if !quitCalled.Load() {
+		t.Error("expected graceful POST /system/quit to be attempted for matching desktop PID")
+	}
+	if !shutdownCalled.Load() {
+		t.Error("expected graceful POST /api/v1/local/shutdown to be attempted for matching CLI PID")
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "keep-backend-on-quit.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("keep-backend-on-quit.json should be cleaned up, stat err=%v", err)
+	}
+
+	// Both target files in installDir must now be writable.
+	for _, target := range []string{desktopExe, cliExe} {
+		f, err := os.OpenFile(target, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatalf("expected %s to be writable after close_running.ps1, got: %v", target, err)
+		}
+		_ = f.Close()
+	}
+
+	// Decoy process in another directory must remain alive.
+	if err := decoyProc.Process.Signal(syscall.Signal(0)); err != nil {
+		// On Windows Signal(0) is unsupported; check via tasklist /FI PID.
+		check := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", decoyProc.Process.Pid), "/NH")
+		procutil.HideWindow(check)
+		out, cerr := check.Output()
+		if cerr != nil || !strings.Contains(string(out), strconv.Itoa(decoyProc.Process.Pid)) {
+			t.Fatalf("decoy process in unrelated directory was unexpectedly stopped (pid=%d, out=%q, err=%v)", decoyProc.Process.Pid, string(out), cerr)
+		}
 	}
 }
