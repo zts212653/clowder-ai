@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -498,4 +500,67 @@ func TestLANOnlyOfflineCardQueuesLocallyAndFlushesWhenPeerReturns(t *testing.T) 
 		snap := fmA.Snapshot(ctx)
 		return len(snap.OutgoingRequests) == 1 && snap.OutgoingRequests[0].DeviceID == devB && snap.OutgoingRequests[0].Delivery == RequestDeliveryDelivered
 	})
+}
+
+func TestRelayDisconnectedDoesNotMasqueradeAsFriendOffline(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// Closed local port guarantees the configured relay is unreachable so local daemon stays disconnected.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadRelayURL := "http://" + ln.Addr().String()
+	_ = ln.Close()
+
+	rmA, fmA := startPersistentFriendHost(t, t.TempDir(), deadRelayURL, "Alice")
+	defer fmA.Close()
+	defer rmA.Close()
+
+	peerKey, err := relay.GenerateIdentityKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerID := peerKey.DeviceID()
+	cardCode, err := EncodePermanentCard(CardPayload{
+		DeviceID: peerID,
+		SignPub:  relay.B64U(peerKey.PublicBytes()),
+		Name:     "Bob",
+		RelayURL: deadRelayURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) Adding by Friend ID while local relay is disconnected must fail with ErrRelayDisconnected,
+	//    never silently queue locally as "peer offline".
+	if res, err := fmA.AddByInput(ctx, FormatFriendID(peerID), "Bob", "hi"); !errors.Is(err, relay.ErrRelayDisconnected) || errors.Is(err, ErrFriendOffline) {
+		t.Fatalf("AddByInput(FriendID) while relay disconnected: res=%+v err=%v", res, err)
+	} else if !strings.Contains(err.Error(), "本机尚未连接中继服务器") {
+		t.Fatalf("expected clear local relay disconnected message, got %q", err.Error())
+	}
+
+	// 2) Adding by offline card while relay is configured but disconnected must also report local relay error.
+	if res, err := fmA.AddByInput(ctx, cardCode, "", "hi"); !errors.Is(err, relay.ErrRelayDisconnected) || errors.Is(err, ErrFriendOffline) {
+		t.Fatalf("AddByInput(Card) while relay disconnected: res=%+v err=%v", res, err)
+	}
+	if got := len(fmA.Snapshot(ctx).OutgoingRequests); got != 0 {
+		t.Fatalf("expected no false local queued outgoing request when local relay is disconnected, got %d", got)
+	}
+
+	// 3) Sending a message to an existing friend when LAN is absent and local relay is disconnected
+	//    must report local relay disconnection instead of blaming the friend as offline.
+	if err := fmA.store.upsertFriend(Friend{
+		DeviceID: peerID,
+		SignPub:  relay.B64U(peerKey.PublicBytes()),
+		Name:     "Bob",
+		RelayURL: deadRelayURL,
+		AddedAt:  time.Now().UTC().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := fmA.SendMessage(ctx, SendRequest{FriendDeviceID: peerID, Text: "ping"}); !errors.Is(err, relay.ErrRelayDisconnected) || errors.Is(err, ErrFriendOffline) || res.Offline {
+		t.Fatalf("SendMessage while relay disconnected: res=%+v err=%v", res, err)
+	}
 }

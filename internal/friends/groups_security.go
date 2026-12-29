@@ -333,10 +333,7 @@ func newRelayHubHTTPClient(relayMgr *relay.Manager, targetBase string, timeout t
 	defaultHub := defaultRelayHubURL(relayMgr)
 	trustedSameOrigin := defaultHub != "" && sameOriginURL(targetBase, defaultHub)
 	if trustedSameOrigin {
-		return &http.Client{
-			Timeout:       timeout,
-			CheckRedirect: relay.NoRelayRedirect,
-		}
+		return relay.NewDirectFirstHTTPClient(timeout)
 	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	transport := &http.Transport{

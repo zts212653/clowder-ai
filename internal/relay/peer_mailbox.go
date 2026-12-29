@@ -563,10 +563,7 @@ func (h *Hub) handlePeerMailboxAck(w http.ResponseWriter, r *http.Request) {
 	writeRoomJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-var signedRelayHTTPClient = &http.Client{
-	Timeout:       peerMailboxHTTPTimeout,
-	CheckRedirect: NoRelayRedirect,
-}
+var signedRelayHTTPClient = NewDirectFirstHTTPClient(peerMailboxHTTPTimeout)
 
 func (m *Manager) doSignedRelayJSON(ctx context.Context, method, reqPath string, bodyObj any, out any) (int, string, error) {
 	base := m.EffectiveRelayURL()
