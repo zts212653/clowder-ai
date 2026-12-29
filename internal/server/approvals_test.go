@@ -597,8 +597,9 @@ func TestScheduleApprovalProjectPathsPreviewAndValidation(t *testing.T) {
 		"topicId":      otherTopic.ID,
 		"timezone":     "UTC",
 		"freshSession": !schedReuse.FreshSession,
+		"silent":       true,
 	}, http.StatusCreated)
-	var sawTopicSwitch, sawTZSwitch, sawSessionSwitch bool
+	var sawTopicSwitch, sawTZSwitch, sawSessionSwitch, sawSilentSwitch bool
 	for _, row := range changeProp.Preview {
 		if strings.Contains(row.Value, tp.ID) && strings.Contains(row.Value, otherTopic.ID) {
 			sawTopicSwitch = true
@@ -609,10 +610,13 @@ func TestScheduleApprovalProjectPathsPreviewAndValidation(t *testing.T) {
 		if row.Label == "会话策略" && strings.Contains(row.Value, "→") {
 			sawSessionSwitch = true
 		}
+		if row.Label == "完工提醒" && strings.Contains(row.Value, "→") {
+			sawSilentSwitch = true
+		}
 	}
-	if !sawTopicSwitch || !sawTZSwitch || !sawSessionSwitch {
-		t.Fatalf("schedule.update preview missing topic/tz/session change (topic=%v tz=%v session=%v): %+v",
-			sawTopicSwitch, sawTZSwitch, sawSessionSwitch, changeProp.Preview)
+	if !sawTopicSwitch || !sawTZSwitch || !sawSessionSwitch || !sawSilentSwitch {
+		t.Fatalf("schedule.update preview missing topic/tz/session/silent change (topic=%v tz=%v session=%v silent=%v): %+v",
+			sawTopicSwitch, sawTZSwitch, sawSessionSwitch, sawSilentSwitch, changeProp.Preview)
 	}
 
 	apToNew := proposeSched(tp.ID, "schedule.update", map[string]any{"scheduleId": schedReuse.ID, "topicMode": "new"}, http.StatusCreated)

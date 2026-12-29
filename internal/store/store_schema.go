@@ -240,6 +240,7 @@ CREATE TABLE IF NOT EXISTS schedules (
 	topic_mode TEXT NOT NULL DEFAULT 'reuse',
 	topic_id TEXT NOT NULL DEFAULT '',
 	fresh_session INTEGER NOT NULL DEFAULT 1,
+	silent INTEGER NOT NULL DEFAULT 0,
 	enabled INTEGER NOT NULL DEFAULT 1,
 	last_run_at TEXT NOT NULL DEFAULT '',
 	last_status TEXT NOT NULL DEFAULT '',

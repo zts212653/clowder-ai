@@ -15,6 +15,7 @@ import {
   type FocusContext,
 } from "../lib/notifications";
 import { deleteTopicScrollSnapshot } from "../lib/scrollMemory";
+import { isSilentScheduleTopic } from "../lib/scheduleTopics";
 import { prefetchSocialState } from "../lib/socialPlaza";
 import {
   mergeTopicsReorder,
@@ -121,7 +122,9 @@ export function handleTopicUpdatedEvent(
       | "suppressedStopUntilRef"
       | "lastPingNoteByTopicRef"
       | "updateKnownTopic"
-    >;
+    > & {
+      schedulesRef?: ReturnType<typeof useWorkspaceData>["schedulesRef"];
+    };
     prefs: Pick<ReturnType<typeof useAppPreferences>, "notificationPrefsRef">;
     worktrees: Pick<ReturnType<typeof useTopicWorktrees>, "worktreeTopicRef" | "scheduleWorktreeRefresh">;
     dispatcherRef: React.RefObject<Pick<NotificationDispatcher, "dispatch"> | null>;
@@ -138,6 +141,7 @@ export function handleTopicUpdatedEvent(
     if (!suppressedStop && stopUntil > 0) workspace.suppressedStopUntilRef.current.delete(resolved.id);
     const alert = detectTopicAlert(prev, resolved, {
       suppressedStop,
+      suppressedDone: isSilentScheduleTopic(resolved, workspace.schedulesRef?.current ?? []),
       lastPingNote: workspace.lastPingNoteByTopicRef.current.get(resolved.id),
     });
     const trimmedPingNote = (resolved.needsReplyNote ?? "").trim();

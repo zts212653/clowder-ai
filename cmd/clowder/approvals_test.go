@@ -84,7 +84,7 @@ func TestAskAndScheduleProposeCLI(t *testing.T) {
 	if err := runApproveCLI([]string{"audit", "--json"}, dbPath, &askOut); err != nil || strings.TrimSpace(askOut.String()) != "[]" {
 		t.Fatal(err, askOut.String())
 	}
-	// 2. clowder schedule propose --json
+	// 2. clowder schedule propose --silent --json
 	var schedOut bytes.Buffer
 	err = runScheduleCLI([]string{
 		"propose",
@@ -94,6 +94,7 @@ func TestAskAndScheduleProposeCLI(t *testing.T) {
 		"--name", "每日早报",
 		"--cron", "30 8 * * 1-5",
 		"--prompt", "拉取早报",
+		"--silent",
 		"--json",
 	}, dbPath, &schedOut)
 	if err != nil {
@@ -122,8 +123,8 @@ func TestAskAndScheduleProposeCLI(t *testing.T) {
 		t.Fatalf("runApproveCLI resolve failed: %v", err)
 	}
 	list, err := st.ListSchedules(ctx)
-	if err != nil || len(list) != 1 || list[0].Name != "每日早报" {
-		t.Fatalf("expected schedule created after CLI approve, got %+v (err=%v)", list, err)
+	if err != nil || len(list) != 1 || list[0].Name != "每日早报" || !list[0].Silent {
+		t.Fatalf("expected silent schedule created after CLI approve, got %+v (err=%v)", list, err)
 	}
 }
 

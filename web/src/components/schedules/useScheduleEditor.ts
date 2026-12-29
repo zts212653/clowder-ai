@@ -63,37 +63,37 @@ function useScheduleRuns(selectedId: string, isNewDraft: boolean, refreshRevisio
   return { runs, loadRuns };
 }
 
-function buildUpdateSchedulePayload(d: DraftState) {
+function buildBaseSchedulePayload(d: DraftState) {
   return {
     name: d.name.trim(),
     cronExpr: d.cronExpr.trim(),
     timezone: d.timezone.trim(),
     prompt: d.prompt.trim(),
-    checkCmd: d.checkCmd.trim(),
-    checkTimeoutSec: d.checkTimeoutSec || 30,
     agentIds: d.agentIds,
     projectPaths: d.projectPaths,
     topicMode: d.topicMode,
-    topicId: d.topicMode === "reuse" ? d.topicId : "",
     freshSession: d.freshSession,
+    silent: d.silent,
     enabled: d.enabled,
   };
 }
 
-function buildCreateSchedulePayload(d: DraftState) {
+function buildUpdateSchedulePayload(d: DraftState) {
   return {
-    name: d.name.trim(),
-    cronExpr: d.cronExpr.trim(),
-    timezone: d.timezone.trim(),
-    prompt: d.prompt.trim(),
-    checkCmd: d.checkCmd.trim() || undefined,
-    checkTimeoutSec: d.checkCmd.trim() ? d.checkTimeoutSec || 30 : undefined,
-    agentIds: d.agentIds,
-    projectPaths: d.projectPaths,
-    topicMode: d.topicMode,
+    ...buildBaseSchedulePayload(d),
+    checkCmd: d.checkCmd.trim(),
+    checkTimeoutSec: d.checkTimeoutSec || 30,
+    topicId: d.topicMode === "reuse" ? d.topicId : "",
+  };
+}
+
+function buildCreateSchedulePayload(d: DraftState) {
+  const checkCmd = d.checkCmd.trim();
+  return {
+    ...buildBaseSchedulePayload(d),
+    checkCmd: checkCmd || undefined,
+    checkTimeoutSec: checkCmd ? d.checkTimeoutSec || 30 : undefined,
     topicId: d.topicMode === "reuse" && d.topicId ? d.topicId : undefined,
-    freshSession: d.freshSession,
-    enabled: d.enabled,
   };
 }
 

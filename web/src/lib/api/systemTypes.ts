@@ -69,6 +69,7 @@ export interface Schedule {
   topicMode: ScheduleTopicMode;
   topicId?: string;
   freshSession: boolean;
+  silent: boolean;
   enabled: boolean;
   lastRunAt?: string;
   lastStatus?: string; // "" | "running" | "ok" | "interrupted" | "error"
