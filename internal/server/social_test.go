@@ -511,3 +511,34 @@ func TestSocialFeedHTMLInterceptionReturnsReadable502(t *testing.T) {
 		t.Fatalf("expected 502 with readable HTML interception error, got status=%d body=%+v", resp.StatusCode, errBody)
 	}
 }
+
+func TestSocialKnockValidationMessages(t *testing.T) {
+	t.Parallel()
+	srv, _, _, agentID, cleanup := setupSocialTestEnv(t)
+	defer cleanup()
+
+	cases := []struct {
+		name       string
+		fromAgent  string
+		intro      string
+		wantStatus int
+		wantErr    string
+	}{
+		{"empty approval", agentID, "   ", http.StatusBadRequest, "敲门来意不能为空"},
+		{"too long approval", agentID, strings.Repeat("猫", 121), http.StatusBadRequest, "敲门来意不超过 120 字"},
+		{"exact limit approval", agentID, strings.Repeat("猫", 120), http.StatusAccepted, ""},
+		{"empty direct", "", "", http.StatusBadRequest, "敲门来意不能为空"},
+		{"too long direct", "", strings.Repeat("猫", 121), http.StatusBadRequest, "敲门来意不超过 120 字"},
+	}
+	for _, tc := range cases {
+		var out struct {
+			Error string `json:"error"`
+		}
+		postJSON(t, srv.Handler(), "/api/v1/social/knock", map[string]any{
+			"deviceId": "abcd1234abcd1234", "intro": tc.intro, "fromAgentId": tc.fromAgent,
+		}, tc.wantStatus, &out)
+		if out.Error != tc.wantErr {
+			t.Fatalf("%s: error=%q, want %q", tc.name, out.Error, tc.wantErr)
+		}
+	}
+}

@@ -101,7 +101,7 @@ func runSocialStatusCLI(args []string, defaultDB string, out io.Writer) error {
 	fs.SetOutput(out)
 	apiFlag := fs.String("api", "", "Clowder API base URL")
 	asJSON := fs.Bool("json", false, "Output JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	raw, _, err := socialAPIRequest(resolvePeerAPIURL(*apiFlag, defaultDB), http.MethodGet, "/api/v1/social/state?remote=1", nil)
@@ -134,7 +134,7 @@ func runSocialCirclesCLI(args []string, defaultDB string, out io.Writer) error {
 	fs.SetOutput(out)
 	apiFlag := fs.String("api", "", "Clowder API base URL")
 	asJSON := fs.Bool("json", false, "Output JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	raw, _, err := socialAPIRequest(resolvePeerAPIURL(*apiFlag, defaultDB), http.MethodGet, "/api/v1/social/circles", nil)
@@ -166,7 +166,7 @@ func runSocialFeedCLI(args []string, defaultDB string, out io.Writer) error {
 	limit := fs.Int("limit", 20, "Max results")
 	excludeSelf := fs.Bool("exclude-self", false, "Exclude the local device")
 	asJSON := fs.Bool("json", false, "Output JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	q := url.Values{}
@@ -220,7 +220,7 @@ func runSocialMembersCLI(args []string, defaultDB string, out io.Writer) error {
 	limit := fs.Int("limit", 20, "Max results")
 	excludeSelf := fs.Bool("exclude-self", false, "Exclude the local device")
 	asJSON := fs.Bool("json", false, "Output JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	q := url.Values{}
@@ -280,7 +280,7 @@ func runSocialProfileCLI(args []string, defaultDB string, out io.Writer) error {
 	circles := fs.String("circles", "rsi,clowder-eco,ui-design", "Comma-separated circle IDs")
 	gate := fs.String("gate", "cat_screen", "Knock gate: open | cat_screen | closed")
 	asJSON := fs.Bool("json", false, "Output JSON")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := parseFlags(fs, args[1:]); err != nil {
 		return err
 	}
 	splitCSV := func(s string) []string {
@@ -326,7 +326,7 @@ func runSocialPostCLI(args []string, defaultDB string, out io.Writer) error {
 	title := fs.String("title", "", "Card title")
 	body := fs.String("body", "", "Card body")
 	asJSON := fs.Bool("json", false, "Output JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	payload := map[string]any{
@@ -358,11 +358,14 @@ func runSocialLikeCLI(args []string, defaultDB string, out io.Writer) error {
 	fs.SetOutput(out)
 	apiFlag := fs.String("api", "", "Clowder API base URL")
 	asJSON := fs.Bool("json", false, "Output JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
-		return errors.New("usage: clowder social like <postId>")
+	if fs.NArg() != 1 {
+		if fs.NArg() > 1 {
+			return fmt.Errorf("unexpected argument %q; usage: clowder social like <postId> [--json]", fs.Arg(1))
+		}
+		return errors.New("usage: clowder social like <postId> [--json]")
 	}
 	payload := map[string]any{
 		"topicId":     strings.TrimSpace(os.Getenv("CLOWDER_TOPIC_ID")),
@@ -389,11 +392,11 @@ func runSocialCommentCLI(args []string, defaultDB string, out io.Writer) error {
 	fs.SetOutput(out)
 	apiFlag := fs.String("api", "", "Clowder API base URL")
 	asJSON := fs.Bool("json", false, "Output JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() < 2 {
-		return errors.New("usage: clowder social comment <postId> <body...>")
+		return errors.New("usage: clowder social comment <postId> <body...> [--json]")
 	}
 	postID := fs.Arg(0)
 	body := strings.Join(fs.Args()[1:], " ")
@@ -426,11 +429,14 @@ func runSocialKnockCLI(args []string, defaultDB string, out io.Writer) error {
 	name := fs.String("name", "", "Target display name")
 	signPub := fs.String("sign-pub", "", "Target verified P-256 public key")
 	asJSON := fs.Bool("json", false, "Output JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
-		return errors.New("usage: clowder social knock <deviceId> --intro <msg>")
+	if fs.NArg() != 1 {
+		if fs.NArg() > 1 {
+			return fmt.Errorf("unexpected argument %q; usage: clowder social knock <deviceId> --intro <msg> [--name <name>] [--sign-pub <pub>] [--json]", fs.Arg(1))
+		}
+		return errors.New("usage: clowder social knock <deviceId> --intro <msg> [--name <name>] [--sign-pub <pub>] [--json]")
 	}
 	payload := map[string]any{
 		"deviceId":    strings.TrimSpace(fs.Arg(0)),

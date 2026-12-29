@@ -20,7 +20,29 @@ const (
 	socialCreateCommentAction  = "social.create_comment"
 	socialToggleLikeAction     = "social.toggle_like"
 	socialKnockAction          = "social.knock"
+	socialMaxKnockIntroRunes   = 120
 )
+
+func validateRequiredText(label, val string, maxRunes int) error {
+	if val == "" {
+		return fmt.Errorf("%s不能为空", label)
+	}
+	if utf8.RuneCountInString(val) > maxRunes {
+		return fmt.Errorf("%s不超过 %d 字", label, maxRunes)
+	}
+	return nil
+}
+
+func validateSocialKnockPayload(in *socialKnockPayload) error {
+	in.DeviceID = strings.TrimSpace(in.DeviceID)
+	in.SignPub = strings.TrimSpace(in.SignPub)
+	in.DisplayName = strings.TrimSpace(in.DisplayName)
+	in.Intro = strings.TrimSpace(in.Intro)
+	if in.DeviceID == "" {
+		return errors.New("目标 deviceId 不能为空")
+	}
+	return validateRequiredText("敲门来意", in.Intro, socialMaxKnockIntroRunes)
+}
 
 type socialCommentApprovalPayload struct {
 	PostID string `json:"postId"`
@@ -87,8 +109,8 @@ func (h socialPublishProfileHandler) Validate(_ context.Context, _ store.Topic, 
 	in.Bio = strings.TrimSpace(in.Bio)
 	in.NowText = strings.TrimSpace(in.NowText)
 	in.LookingFor = strings.TrimSpace(in.LookingFor)
-	if in.DisplayName == "" || utf8.RuneCountInString(in.DisplayName) > relay.CommunityMaxDisplayNameRunes {
-		return res, fmt.Errorf("展示名不能为空且不超过 %d 字", relay.CommunityMaxDisplayNameRunes)
+	if err := validateRequiredText("展示名", in.DisplayName, relay.CommunityMaxDisplayNameRunes); err != nil {
+		return res, err
 	}
 	if utf8.RuneCountInString(in.Bio) > relay.CommunityMaxBioRunes {
 		return res, fmt.Errorf("一句话定位不超过 %d 字", relay.CommunityMaxBioRunes)
@@ -179,8 +201,8 @@ func (h socialCreatePostHandler) Validate(_ context.Context, _ store.Topic, raw 
 	if in.CircleID == "" {
 		return res, errors.New("circleId 不能为空")
 	}
-	if in.Title == "" || utf8.RuneCountInString(in.Title) > relay.CommunityMaxPostTitleRunes {
-		return res, fmt.Errorf("标题不能为空且不超过 %d 字", relay.CommunityMaxPostTitleRunes)
+	if err := validateRequiredText("标题", in.Title, relay.CommunityMaxPostTitleRunes); err != nil {
+		return res, err
 	}
 	if utf8.RuneCountInString(in.Body) > relay.CommunityMaxPostBodyRunes {
 		return res, fmt.Errorf("正文不超过 %d 字", relay.CommunityMaxPostBodyRunes)
@@ -231,15 +253,8 @@ func (h socialKnockHandler) Validate(_ context.Context, _ store.Topic, raw json.
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return res, err
 	}
-	in.DeviceID = strings.TrimSpace(in.DeviceID)
-	in.SignPub = strings.TrimSpace(in.SignPub)
-	in.DisplayName = strings.TrimSpace(in.DisplayName)
-	in.Intro = strings.TrimSpace(in.Intro)
-	if in.DeviceID == "" {
-		return res, errors.New("目标 deviceId 不能为空")
-	}
-	if in.Intro == "" || utf8.RuneCountInString(in.Intro) > 120 {
-		return res, errors.New("敲门来意不能为空且不超过 120 字")
+	if err := validateSocialKnockPayload(&in); err != nil {
+		return res, err
 	}
 	target := in.DisplayName
 	if target == "" {
@@ -292,8 +307,8 @@ func (h socialCreateCommentHandler) Validate(_ context.Context, _ store.Topic, r
 	if in.PostID == "" {
 		return res, errors.New("postId 不能为空")
 	}
-	if in.Body == "" || utf8.RuneCountInString(in.Body) > relay.CommunityMaxCommentBodyRunes {
-		return res, fmt.Errorf("评论不能为空且不超过 %d 字", relay.CommunityMaxCommentBodyRunes)
+	if err := validateRequiredText("评论", in.Body, relay.CommunityMaxCommentBodyRunes); err != nil {
+		return res, err
 	}
 	res.Title = "在广场动态下发表公开评论"
 	res.Summary = "确认无敏感信息后将公开发布。"
