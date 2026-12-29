@@ -2,10 +2,7 @@ import { MessageSquare, Plus, Users } from "lucide-react";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { Agent, FriendsSnapshot, Topic } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import {
-  reconcileSocialChatFilterOnFocus,
-  type SocialChatFilter,
-} from "../lib/mobileFriends";
+import { reconcileSocialQueryOnFocus } from "../lib/mobileFriends";
 import type { SidebarSocialItem } from "../lib/sidebarCatGroups";
 import {
   isSocialPlazaAvailable,
@@ -367,7 +364,6 @@ export function FriendsView({
   const { resolvedLocale } = useI18n();
   const { userProfile } = useUserProfile();
   const [railQuery, setRailQuery] = useState("");
-  const [chatFilter, setChatFilter] = useState<SocialChatFilter>("all");
   const [ctxMenu, setCtxMenu] = useState<TopicContextMenuState | null>(null);
   const modals = useFriendsViewModalsState();
 
@@ -404,15 +400,9 @@ export function FriendsView({
     if (prev.tab === "chats" && prev.topicId === activeChatTopicId) return;
     if (!socialItems.some((it) => it.topicId === activeChatTopicId)) return;
     prevFocusRef.current = { tab: effectiveTab, topicId: activeChatTopicId };
-    const next = reconcileSocialChatFilterOnFocus({
-      items: socialItems,
-      activeTopicId: activeChatTopicId,
-      filter: chatFilter,
-      query: railQuery,
-    });
-    if (next.filter !== chatFilter) setChatFilter(next.filter);
-    if (next.query !== railQuery) setRailQuery(next.query);
-  }, [effectiveTab, activeChatTopicId, socialItems, chatFilter, railQuery]);
+    const nextQuery = reconcileSocialQueryOnFocus(socialItems, activeChatTopicId, railQuery);
+    if (nextQuery !== railQuery) setRailQuery(nextQuery);
+  }, [effectiveTab, activeChatTopicId, socialItems, railQuery]);
 
   const selectFriendRef = useRef<(id: string) => void>(() => {});
   const actions = useFriendsActions({
@@ -463,8 +453,6 @@ export function FriendsView({
         onActiveTabChange={handleTabChange}
         socialItems={socialItems}
         chatsUnreadCount={chatsUnreadCount}
-        chatFilter={chatFilter}
-        onChatFilterChange={setChatFilter}
         activeChatTopicId={activeChatTopicId}
         circles={resolvedCircles}
         selection={sel.socialSelection}
