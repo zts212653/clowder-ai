@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -265,7 +266,7 @@ func (s *Server) handleGetTopicVisual(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) collectTopicAllowedRoots(ctx context.Context, ownRoots []string) []string {
-	allowedRoots := ownRoots
+	allowedRoots := slices.Clone(ownRoots)
 	if allProjects, pErr := s.store.ListProjects(ctx); pErr == nil {
 		for _, p := range allProjects {
 			if filepath.IsAbs(p.Path) {

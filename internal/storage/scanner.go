@@ -402,23 +402,24 @@ func Untracked(parent string, registered map[string]bool) (out []Entry) {
 	if _, err := os.Lstat(filepath.Join(dir, ".git")); !os.IsNotExist(err) {
 		return nil
 	}
-	return Derived(dir, "", registered)
+	return Derived(dir, "", registered, nil)
 }
 
 // Derived inventories direct non-repository children, optionally matching a sibling prefix.
-func Derived(dir, prefix string, registered map[string]bool) (out []Entry) {
+func Derived(dir, prefix string, registered, worktrees map[string]bool) (out []Entry) {
 	dir = anchored(dir)
-	inContainer := strings.HasSuffix(filepath.Base(dir), "-worktrees")
+	inContainer := worktrees == nil && strings.HasSuffix(strings.ToLower(filepath.Base(dir)), "-worktrees")
 	items, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
 	for _, item := range items {
-		if ProtectedName(item.Name()) || !strings.HasPrefix(item.Name(), prefix) || strings.EqualFold(item.Name(), "worktrees") {
+		if ProtectedName(item.Name()) || (!strings.HasPrefix(item.Name(), prefix) && !strings.EqualFold(item.Name(), prefix+"worktrees")) || strings.EqualFold(item.Name(), "worktrees") {
 			continue
 		}
 		p := filepath.Join(dir, item.Name())
-		if registered[procutil.PathKey(p)] {
+		key := procutil.PathKey(p)
+		if registered[key] {
 			continue
 		}
 		fi, err := item.Info()
@@ -430,8 +431,10 @@ func Derived(dir, prefix string, registered map[string]bool) (out []Entry) {
 				continue
 			}
 		}
-		if prefix != "" && item.Name() == prefix+"worktrees" && fi.IsDir() && !link(fi) {
-			out = append(out, Derived(p, "", registered)...)
+		if i := strings.LastIndexByte(key, '-'); i >= 0 && strings.EqualFold(key[i:], "-worktrees") && worktrees[key[:i]+"-worktrees"] {
+			if fi.IsDir() && !link(fi) && (prefix == "" || strings.EqualFold(item.Name(), prefix+"worktrees")) {
+				out = append(out, Derived(p, "", registered, nil)...)
+			}
 			continue
 		}
 		out = append(out, Entry{Path: p, Name: item.Name(), Group: "untracked", Category: "untracked"})
@@ -496,7 +499,7 @@ func computeGroupMeta(entries []Entry, truncated bool, truncatedReason string, p
 // ProtectedName excludes Git metadata and private application data from directory removal.
 func ProtectedName(name string) bool {
 	switch strings.ToLower(name) {
-	case ".git", "clowder.db", "memory.db", "account-profiles":
+	case ".git", ".clowder-scratch", "clowder.db", "memory.db", "account-profiles":
 		return true
 	}
 	return false

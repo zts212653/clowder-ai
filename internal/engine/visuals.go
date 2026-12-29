@@ -34,9 +34,9 @@ func ScratchRoots(data string, projects []store.Project) []string {
 		}
 		for _, base := range []string{vol + string(os.PathSeparator), filepath.Dir(p.Path)} {
 			path := filepath.Join(base, ".clowder-scratch", key)
-			if !seen[path] {
+			if k := procutil.PathKey(path); !seen[k] {
 				roots = append(roots, path)
-				seen[path] = true
+				seen[k] = true
 			}
 		}
 	}
@@ -45,17 +45,12 @@ func ScratchRoots(data string, projects []store.Project) []string {
 
 // SafeScratchRoot rejects links at the managed root and its container.
 func SafeScratchRoot(root string) bool {
-	if filepath.VolumeName(root) != "" {
-		if real, err := procutil.EvalPath(filepath.Dir(root)); err == nil && !procutil.SamePath(real, filepath.Dir(root)) {
-			return false
-		}
+	parent := filepath.Dir(root)
+	if strings.EqualFold(filepath.Base(parent), ".clowder-scratch") && procutil.IsLink(parent) {
+		return false
 	}
-	for _, p := range []string{filepath.Dir(root), root} {
-		if fi, err := os.Lstat(p); !os.IsNotExist(err) && (err != nil || !fi.IsDir() || procutil.IsLinkInfo(fi)) {
-			return false
-		}
-	}
-	return true
+	fi, err := os.Lstat(root)
+	return os.IsNotExist(err) || err == nil && fi.IsDir() && !procutil.IsLink(root)
 }
 
 func TopicScratchDir(data, project, id string) (string, error) {

@@ -609,7 +609,7 @@ func (s *Server) handleRemoveTopicWorktrees(w http.ResponseWriter, r *http.Reque
 	if s.engine != nil && len(removed) > 0 && len(failed) == 0 && len(repos) > 0 && !slices.ContainsFunc(repos, func(repo projectWorktreesView) bool {
 		return repo.Error != "" || slices.ContainsFunc(repo.Worktrees, func(w worktreeEntryView) bool { return !w.IsMain })
 	}) {
-		s.engine.CleanupTopicScratch(tp)
+		s.engine.CleanupTopicScratch(requestCtx, tp)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"removed": removed, "failed": failed, "results": results, "repos": repos})
 }

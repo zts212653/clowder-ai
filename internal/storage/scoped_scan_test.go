@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
 func TestDefaultScanPublishesBeforeGit(t *testing.T) {
@@ -186,18 +188,23 @@ func TestScratchAndWorktreeContainerScan(t *testing.T) {
 	file(t, filepath.Join(scratch, "topic", "log"))
 	data := filepath.Join(t.TempDir(), "db")
 	file(t, data+".scratch/log")
-	src := Sources{DataPath: data, ScratchRoots: func(context.Context) []string { return []string{scratch, data + ".scratch"} }, Worktrees: func(context.Context) ([]Entry, error) { return Derived(parent, "repo-", nil), nil }}
+	src := Sources{DataPath: data, ScratchRoots: func(context.Context) []string { return []string{scratch, data + ".scratch"} }, Worktrees: func(context.Context) ([]Entry, error) {
+		return Derived(parent, "repo-", nil, map[string]bool{procutil.PathKey(dir): true}), nil
+	}}
 	snap, err := src.Scan(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{scratch: true, data + ".scratch": true, filepath.Join(dir, "old"): true, filepath.Join(dir, "check.log"): true}
+	want := map[string]bool{}
+	for _, p := range []string{scratch, data + ".scratch", filepath.Join(dir, "old"), filepath.Join(dir, "check.log")} {
+		want[procutil.PathKey(p)] = true
+	}
 	for _, e := range snap.Entries {
-		if e.Path == dir || e.Path == filepath.Join(dir, "active") {
+		if procutil.SamePath(e.Path, dir) || procutil.SamePath(e.Path, filepath.Join(dir, "active")) {
 			t.Fatal(e)
 		}
-		if want[e.Path] && e.Bytes > 0 {
-			delete(want, e.Path)
+		if e.Bytes > 0 {
+			delete(want, procutil.PathKey(e.Path))
 		}
 	}
 	if len(want) > 0 {

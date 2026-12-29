@@ -646,7 +646,7 @@ func (s *Server) deleteTopicAndCleanup(ctx context.Context, tp store.Topic) erro
 	}
 	s.forgetTopic(id)
 	if s.engine != nil {
-		s.engine.CleanupTopicScratch(tp)
+		s.engine.CleanupTopicScratch(ctx, tp)
 		s.engine.CleanupTopicDirs(id)
 		ev := engine.SSEEvent{Type: "topic_deleted", Data: map[string]string{"topicId": id}}
 		s.engine.Broker().Publish(id, ev)

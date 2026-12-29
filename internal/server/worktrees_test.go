@@ -514,3 +514,30 @@ func TestFinishBranchProtectsMainAndInUseBranches(t *testing.T) {
 		t.Fatalf("in-use feature ref changed: got %s want %s", got, head)
 	}
 }
+
+func TestRepoWorktreeContainerScan(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "demo")
+	mustRunGit(t, parent, "init", "-b", "main", repo)
+	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "base")
+	dir := repo + "-Worktrees"
+	mustRunGit(t, repo, "worktree", "add", "-b", "feature", filepath.Join(dir, "registered"))
+	if err := os.Mkdir(filepath.Join(dir, "left"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "run.log"), []byte("log"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, r := store.Project{ID: "parent", Path: parent}, store.Project{ID: "repo", Path: repo}
+	for _, projects := range [][]store.Project{{p}, {p, r}, {r, p}, {r}} {
+		repos, err := discoverRepos(t.Context(), projects)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := untrackedEntries(repos, projects)
+		if len(items) != 2 || !procutil.SamePath(items[0].Path, filepath.Join(dir, "left")) || !procutil.SamePath(items[1].Path, filepath.Join(dir, "run.log")) {
+			t.Fatalf("%v: %+v", projects, items)
+		}
+	}
+}

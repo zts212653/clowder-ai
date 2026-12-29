@@ -254,7 +254,7 @@ func TestScratchProjectTurn(t *testing.T) {
 			t.Error("missing scratch grant")
 			return
 		}
-		eng.CleanupTopicScratch(store.Topic{ID: filepath.Base(dir)})
+		eng.CleanupTopicScratch(ctx, store.Topic{ID: filepath.Base(dir)})
 		if err := os.WriteFile(filepath.Join(dir, "review.png"), nil, 0600); err != nil {
 			t.Error(err)
 		}
@@ -346,5 +346,49 @@ func TestScratchSweep(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(data+".scratch", tp.ID)); os.IsNotExist(err) != (tp.ID == idle.ID) {
 			t.Errorf("topic %s: %v", tp.ID, err)
 		}
+	}
+}
+
+func TestScratchLinkedAncestor(t *testing.T) {
+	t.Parallel()
+	eng, _ := setupTestEngine(t, nil)
+	base := t.TempDir()
+	alias := filepath.Join(base, "home")
+	if err := procutil.LinkDir(t.TempDir(), alias); err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join(alias, "data.db")
+	eng.SetCLIEnv("", "", data)
+	tp := store.Topic{ID: uuid.NewString()}
+	dir, err := TopicScratchDir(data, "", tp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	eng.CleanupTopicScratch(canceled, tp)
+	if _, err = os.Stat(dir); err != nil {
+		t.Fatal(err)
+	}
+	eng.CleanupTopicScratch(t.Context(), tp)
+	if _, err = os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("scratch survived", err)
+	}
+	outside := t.TempDir()
+	linked := filepath.Join(base, "linked.db")
+	if err := procutil.LinkDir(outside, linked+".scratch"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = TopicScratchDir(linked, "", tp.ID); err == nil {
+		t.Fatal("accepted linked root")
+	}
+	sentinel := filepath.Join(outside, tp.ID)
+	if err := os.Mkdir(sentinel, 0700); err != nil {
+		t.Fatal(err)
+	}
+	eng.SetCLIEnv("", "", linked)
+	eng.CleanupTopicScratch(t.Context(), tp)
+	if _, err := os.Stat(sentinel); err != nil {
+		t.Fatal(err)
 	}
 }
