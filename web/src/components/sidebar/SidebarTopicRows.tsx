@@ -334,12 +334,53 @@ export function CompactTopicRowActions({
   );
 }
 
+function TopicRowBadge({
+  pendingCount,
+  ownUnreadCount,
+  collapsedDescUnread = 0,
+  L,
+}: {
+  pendingCount: number;
+  ownUnreadCount: number;
+  collapsedDescUnread?: number;
+  L: LocalizeFn;
+}) {
+  const totalUnreadCount = ownUnreadCount + collapsedDescUnread;
+  const unreadTitle =
+    ownUnreadCount > 0 && collapsedDescUnread > 0
+      ? L(
+          `本话题 ${ownUnreadCount} 条 · 子话题 ${collapsedDescUnread} 条未读`,
+          `${ownUnreadCount} unread here · ${collapsedDescUnread} in subtopics`,
+        )
+      : collapsedDescUnread > 0
+        ? L(
+            `子话题共 ${collapsedDescUnread} 条未读消息`,
+            `${collapsedDescUnread} unread in subtopics`,
+          )
+        : L(`${ownUnreadCount} 条未读消息`, `${ownUnreadCount} unread messages`);
+  const needsDecision = pendingCount > 0;
+  const badgeCount = totalUnreadCount || pendingCount;
+  const badgeTitle = [
+    needsDecision ? L(`${pendingCount} 项待审批/拍板`, `${pendingCount} pending approvals/decisions`) : "",
+    totalUnreadCount > 0 ? unreadTitle : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (badgeCount <= 0) return null;
+  return (
+    <span className={`topic-row-unread${needsDecision ? " is-attention" : ""}`} title={badgeTitle}>
+      {badgeCount > 99 ? "99+" : badgeCount}
+    </span>
+  );
+}
+
 function UrgentTopicRow({
   topic: t,
   st,
   isSelected,
   isCtxOpen,
-  unread,
+  pendingCount,
+  ownUnreadCount,
   hasActiveSchedule,
   extraProjectCount,
   pinnedOrigin,
@@ -350,7 +391,8 @@ function UrgentTopicRow({
   st: (typeof STATUS_META)[keyof typeof STATUS_META];
   isSelected: boolean;
   isCtxOpen: boolean;
-  unread: boolean;
+  pendingCount: number;
+  ownUnreadCount: number;
   hasActiveSchedule: boolean;
   extraProjectCount: number;
   pinnedOrigin?: PinnedOriginMeta;
@@ -426,11 +468,7 @@ function UrgentTopicRow({
         {t.pinned && !pinnedOrigin && (
           <Pin size={11} fill="currentColor" className="topic-row-pin" aria-label={L("已置顶", "Pinned")} />
         )}
-        {unread && (
-          <span className="topic-row-unread" title={L(`${t.unreadCount} 条未读消息`, `${t.unreadCount} unread messages`)}>
-            {t.unreadCount > 99 ? "99+" : t.unreadCount}
-          </span>
-        )}
+        <TopicRowBadge pendingCount={pendingCount} ownUnreadCount={ownUnreadCount} L={L} />
         {showActions && <CompactTopicRowActions topic={t} ctx={ctx} L={L} />}
       </div>
       <div className={`topic-row-sub${t.status === "error" ? " is-error" : " is-urgent"}`}>
@@ -483,40 +521,13 @@ function TopicRowTrailingMeta({
   topic: t,
   hasActiveSchedule,
   hidePin,
-  pendingCount,
-  ownUnreadCount,
-  collapsedDescUnread,
   L,
 }: {
   topic: Topic;
   hasActiveSchedule: boolean;
   hidePin: boolean;
-  pendingCount: number;
-  ownUnreadCount: number;
-  collapsedDescUnread: number;
   L: LocalizeFn;
 }) {
-  const totalUnreadCount = ownUnreadCount + collapsedDescUnread;
-  const unreadTitle =
-    ownUnreadCount > 0 && collapsedDescUnread > 0
-      ? L(
-          `本话题 ${ownUnreadCount} 条 · 子话题 ${collapsedDescUnread} 条未读`,
-          `${ownUnreadCount} unread here · ${collapsedDescUnread} in subtopics`,
-        )
-      : collapsedDescUnread > 0
-        ? L(
-            `子话题共 ${collapsedDescUnread} 条未读消息`,
-            `${collapsedDescUnread} unread in subtopics`,
-          )
-        : L(`${ownUnreadCount} 条未读消息`, `${ownUnreadCount} unread messages`);
-  const needsDecision = !t.archived && pendingCount > 0;
-  const badgeCount = totalUnreadCount || (needsDecision ? pendingCount : 0);
-  const badgeTitle = [
-    needsDecision ? L(`${pendingCount} 项待审批/拍板`, `${pendingCount} pending approvals/decisions`) : "",
-    totalUnreadCount > 0 ? unreadTitle : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
   return (
     <>
       {t.endlessMode && !t.archived && (
@@ -534,11 +545,6 @@ function TopicRowTrailingMeta({
       )}
       {t.pinned && !t.archived && !hidePin && (
         <Pin size={11} fill="currentColor" className="topic-row-pin" aria-label={L("已置顶", "Pinned")} />
-      )}
-      {badgeCount > 0 && (
-        <span className={`topic-row-unread${needsDecision ? " is-attention" : ""}`} title={badgeTitle}>
-          {badgeCount > 99 ? "99+" : badgeCount}
-        </span>
       )}
     </>
   );
@@ -597,8 +603,8 @@ export function SidebarTopicRow({
       ? (t.unreadCount ?? 0)
       : 0;
   const collapsedDescUnread = treeRow?.collapsed ? treeRow.descendantUnread : 0;
-  const totalUnreadCount = ownUnreadCount + collapsedDescUnread;
-  const unread = totalUnreadCount > 0;
+  const unread = ownUnreadCount + collapsedDescUnread > 0;
+  const pendingCount = t.archived ? 0 : (ctx.topicPendingCounts?.get(t.id) ?? 0);
   const isCtxOpen = ctx.ctxMenuTopicId === t.id;
   const isWorking = t.status === "working";
   const isUrgentStatus = t.status === "needs_reply" || t.status === "error";
@@ -621,7 +627,8 @@ export function SidebarTopicRow({
         st={st}
         isSelected={isSelected}
         isCtxOpen={isCtxOpen}
-        unread={unread}
+        pendingCount={pendingCount}
+        ownUnreadCount={ownUnreadCount}
         hasActiveSchedule={hasActiveSchedule}
         extraProjectCount={extraProjectCount}
         pinnedOrigin={pinnedOrigin}
@@ -747,7 +754,10 @@ export function SidebarTopicRow({
           topic={t}
           hasActiveSchedule={hasActiveSchedule}
           hidePin={Boolean(pinnedOrigin)}
-          pendingCount={ctx.topicPendingCounts?.get(t.id) ?? 0}
+          L={L}
+        />
+        <TopicRowBadge
+          pendingCount={pendingCount}
           ownUnreadCount={ownUnreadCount}
           collapsedDescUnread={collapsedDescUnread}
           L={L}

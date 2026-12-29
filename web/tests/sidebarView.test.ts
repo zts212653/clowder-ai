@@ -774,15 +774,19 @@ test("friend threads merge into free topics or bound projects and render right-s
       [0, 2, true, []],
     ];
     for (const [unreadCount, pending, archived, expected] of badgeCases) {
-      const html = renderToStaticMarkup(
-        React.createElement(SidebarTopicRow, {
-          topic: { ...freeRegular, unreadCount, archived },
-          urgentStyle: false,
-          ctx: { ...ctx, topicPendingCounts: new Map([[freeRegular.id, pending]]) },
-        }),
-      );
-      const badges = [...html.matchAll(/<span class="(topic-row-(?:unread|pending)[^<]*)</g)].map((m) => m[1]);
-      assert.deepEqual(badges, expected, `unread=${unreadCount} pending=${pending} archived=${archived}`);
+      // urgentStyle: the two-line "needs reply" row used while filtering follows the same rule.
+      for (const urgentStyle of [false, true]) {
+        const html = renderToStaticMarkup(
+          React.createElement(SidebarTopicRow, {
+            topic: { ...freeRegular, unreadCount, archived, status: "needs_reply" },
+            urgentStyle,
+            ctx: { ...ctx, topicPendingCounts: new Map([[freeRegular.id, pending]]) },
+          }),
+        );
+        assert.equal(html.includes("topic-row-sub"), urgentStyle);
+        const badges = [...html.matchAll(/<span class="(topic-row-(?:unread|pending)[^<]*)</g)].map((m) => m[1]);
+        assert.deepEqual(badges, expected, JSON.stringify({ unreadCount, pending, archived, urgentStyle }));
+      }
     }
   });
 });
