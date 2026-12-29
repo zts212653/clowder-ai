@@ -6,7 +6,7 @@ description: 通用递归自进化（RSI）协议：算子/代码演进、工程
 > 判据：**换新会话后，下一只 Agent 能否凭磁盘基线、反例与规约避雷？** 会话是控制面，`rsi/evolution.md` 是唯一账本，`rsi/index.html` 是只读报告。
 
 ## 一、科学双环
-1. **内环与回退**：写可证伪假设，从干净 `champion_ref`（`git:<sha>`/worktree/文件快照 `snap:<id>`）在独立分支/worktree 分叉；跑输记 `## 死路` 后物理回退（禁覆脏区）。变异者≠评判者。统筹禁直改被测源码自编自审，复验见测试集专有名词或硬编码坐标直判失格。本地裁判默认锁 `eval/` 或 `judge/`，也可声明 `judge_ref: <目录>`（按 `champion_ref` 机检，变动须升代重测旧基线）。未复验标 `待独立复验`。
+1. **内环与回退**：写可证伪假设，从干净 `champion_ref`（`git:<sha>`/worktree/文件快照 `snap:<id>`）在独立分支/worktree 分叉；跑输记 `## 死路` 后物理回退（禁覆脏区）。变异者≠评判者。多成员时统筹禁直改被测源码自编自审，泛化考题复验见测试集硬编码直判失格。本地裁判默认锁 `eval/` 或 `judge/`，也可声明 `judge_ref: <目录>`（按 `champion_ref` 机检，变动须升代重测旧基线）。未复验标 `待独立复验`。
 2. **实质晋级**：仅 `champion_ref` 实质晋级清零连续未晋级（改 `layer`/重贴基线/升 `epoch` 不清零）。目标与战术解耦；仅数据集、目标或底线重构时升代 `e_k→e_{k+1}` 重测旧冠军与败例。
 3. **真值与上限**：开局先读外部真值规则/官方样例写 YAML `truth_ref`（禁未读盲撞）；落噪声底或主指标饱和禁续封新冠军；死路交付前查重，构思不受旧实现锚定。
 4. **修尺（L1）与授权边界**：代理改善而真实未进时停微调，在资源与授权允许下做最小 A/A 对照或对齐真分布（单次对照不外推跨题噪声分布）。外部真值出错才收紧边界，禁防御性焊门或冻结有效冠军；诊断探针豁免代理门槛但严守硬正确性与授权。
@@ -14,7 +14,7 @@ description: 通用递归自进化（RSI）协议：算子/代码演进、工程
 6. **外环重审**：遇 `--review` `[纠偏告警]`、刷分或新纠偏时重审 `## 死路` 前提并解封误杀方向。禁失真代理均值与批量 SHA 公证，复核成本 ≤ 单次真源评测。
 
 ## 二、`rsi/evolution.md` 契约
-路径：`rsi/evolution.md` → `rsi/index.html`（UTF-8，表格禁裸 `|`，YAML frontmatter）。`metric/baseline/current/target` 仅单指标可选，同代禁改写 `metric` 或 `target`，换指标须升代；时间用带时区 RFC3339，无实证留空实证三项；仅新实证更新 `evidence_at`，重刷禁续期；`prior_refs` 为可选先验路径（逗号分隔，归档禁删）；可选 `truth_ref`（逗号分隔）、`judge_ref`（仅本地裁判）；先核 `topic_id` 归属。
+路径：`rsi/evolution.md` → `rsi/index.html`（UTF-8，表格禁裸 `|`，YAML frontmatter）。`metric/baseline/current/target` 仅单指标可选，同代可收紧 `target`，改写 `metric`、放宽目标或更换单位须升代；时间用带时区 RFC3339，无实证留空实证三项；仅新实证更新 `evidence_at`，重刷禁续期；`prior_refs` 为可选先验路径（逗号分隔，归档禁删）；可选 `truth_ref`（逗号分隔）、`judge_ref`（仅本地裁判）；先核 `topic_id` 归属。
 ```yaml
 ---
 title: 任务标题

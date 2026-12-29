@@ -576,6 +576,7 @@ test("multiple judge scripts require scopes, unlike people or notes on one scrip
   const missing = (a, b) => parseEvolutionMarkdown(`## 轮次\n| id | result |\n|---|---|\n| R1 | 基线 |\n## 复验\n| judge |\n|---|\n| ${a} |\n| ${b} |`).driftAlert.missingScope;
   assert.equal(missing("eval/a.py (dev)", "eval/b.py（holdout）"), true);
   assert.equal(missing("eval/a.py (dev)", "eval/a.py（holdout）"), false);
+  for (const alias of ["./eval/run.py", "eval\\run.py", "EVAL/RUN.PY"]) assert.equal(missing("eval/run.py", alias), false);
   assert.equal(missing("Reviewer A", "Reviewer B"), false);
 });
 
@@ -588,8 +589,8 @@ test("review catches same-epoch rewrites and implicit judge changes against the 
     run("git", "-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "snapshot");
   };
   const write = (file, text) => fs.writeFileSync(path.join(cwd, file), text);
-  const ledger = (epoch, metric, target = 100, ref = "") => write("rsi/evolution.md",
-    `---\ntopic_id: A\nepoch: ${epoch}\nmetric: ${metric}\ntarget: ${target}\nchampion_ref: ${ref}\n---\n`);
+  const ledger = (epoch, metric, target = 100, ref = "", baseline = "") => write("rsi/evolution.md",
+    `---\ntopic_id: A\nepoch: ${epoch}\nmetric: ${metric}\nbaseline: ${baseline}\ntarget: ${target}\nchampion_ref: ${ref}\n---\n`);
   const review = () => run(process.execPath, RENDER, "--review", "rsi/evolution.md");
   for (const dir of ["rsi", "eval"]) fs.mkdirSync(path.join(cwd, dir));
   write("eval/check", "original");
@@ -609,4 +610,14 @@ test("review catches same-epoch rewrites and implicit judge changes against the 
   assert.match(review(), /裁判变更待复验/);
   commit();
   assert.match(review(), /裁判变更待复验/);
+  for (const [epoch, base, goal, tighter, easier] of [["e3", "0%", "50%", "60%", "40%"], ["e4", "200ms", "100ms", "80ms", "110ms"]]) {
+    ledger(epoch, "score", goal, "", base);
+    commit();
+    ledger(epoch, "score", tighter);
+    assert.doesNotMatch(review(), /修尺校准/);
+    for (const target of [easier, "90s"]) {
+      ledger(epoch, "score", target);
+      assert.match(review(), /修尺校准/);
+    }
+  }
 });

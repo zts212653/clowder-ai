@@ -73,7 +73,7 @@ function hasMultiTargetWithoutScope(rounds, epochs = [], verifications = []) {
   const scoped = rounds.filter((r) => String(r.scope || "").trim()).length;
   if (scoped > 0 && scoped < rounds.length) return true;
   if (scoped > 0) return false;
-  const judges = verifications.map(({ judge }) => judge.replace(/\s*[（(].*$/, "").trim()).filter((j) => /[./\\]/.test(j));
+  const judges = verifications.map(({ judge }) => judge.replace(/\s*[（(].*$/, "").trim().replaceAll("\\", "/").replace(/^\.\//, "").toLowerCase()).filter((j) => /[./]/.test(j));
   if (new Set(judges).size >= 2) return true;
   const activeEpochs = epochs.filter((e) => !/封存|归档|sealed|archive/i.test(e.name) && !extractTrend(e));
   for (const e of activeEpochs) {
@@ -639,11 +639,9 @@ function reviewLedger(input) {
   const repairHints = [], dir = path.dirname(path.resolve(input));
   const repoRoot = path.basename(dir) === "rsi" ? path.dirname(dir) : dir;
   const gitAt = (cwd) => (...args) => execFileSync("git", ["--no-optional-locks", "--literal-pathspecs", ...args], {
-    cwd, env: { ...process.env, LC_ALL: "C" }, encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+    cwd, env: { ...process.env, LC_ALL: "C" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
   }).trim();
-  const cur = report.meta;
-  const { truth_ref } = cur;
+  const cur = report.meta, { truth_ref } = cur;
   if (cur.epoch && (cur.metric || cur.target)) try {
     const git = gitAt(dir), base = path.basename(input);
     const history = git("log", "-n", "10", "-G", "^(epoch|metric|target):", "--format=%H", "--", base);
@@ -652,6 +650,11 @@ function reviewLedger(input) {
       try { prev = parseHeader(git("show", rev + ":./" + base)).meta; } catch { continue; }
       if (prev.epoch && prev.epoch !== cur.epoch) break;
       const key = ["metric", "target"].find((k) => prev[k] && cur[k] && prev[k] !== cur[k]);
+      if (key === "target") {
+        const p = measure(prev.target), c = measure(cur.target);
+        const base = [cur.baseline, prev.baseline, prev.current, cur.current].map(measure).find((m) => m && m.unit === p?.unit && m.n !== p.n);
+        if (p && c && p.unit === c.unit && (base && p.n < base.n ? c.n <= p.n : c.n >= p.n)) continue;
+      }
       if (prev.epoch === cur.epoch && key) {
         console.log(`[修尺校准] 主指标或目标在同一代际（${cur.epoch}）内被改写（${prev[key]} → ${cur[key]}）；请升代（e_k→e_{k+1}）并在新尺子上重测旧冠军。`);
         break;
