@@ -764,5 +764,29 @@ test("friend threads merge into free topics or bound projects and render right-s
       React.createElement(SidebarTopicRow, { topic: freeRegular, urgentStyle: false, ctx }),
     );
     assert.doesNotMatch(regularHtml, /topic-row-friend/);
+
+    // One trailing badge per row: unread count wins, pending approvals only tint it amber.
+    const badgeCases: [unread: number, pending: number, archived: boolean, expected: string[]][] = [
+      [0, 0, false, []],
+      [3, 0, false, ['topic-row-unread" title="3 条未读消息">3']],
+      [0, 2, false, ['topic-row-unread is-attention" title="2 项待审批/拍板">2']],
+      [3, 1, false, ['topic-row-unread is-attention" title="1 项待审批/拍板 · 3 条未读消息">3']],
+      [0, 2, true, []],
+    ];
+    for (const [unreadCount, pending, archived, expected] of badgeCases) {
+      // urgentStyle: the two-line "needs reply" row used while filtering follows the same rule.
+      for (const urgentStyle of [false, true]) {
+        const html = renderToStaticMarkup(
+          React.createElement(SidebarTopicRow, {
+            topic: { ...freeRegular, unreadCount, archived, status: "needs_reply" },
+            urgentStyle,
+            ctx: { ...ctx, topicPendingCounts: new Map([[freeRegular.id, pending]]) },
+          }),
+        );
+        assert.equal(html.includes("topic-row-sub"), urgentStyle);
+        const badges = [...html.matchAll(/<span class="(topic-row-(?:unread|pending)[^<]*)</g)].map((m) => m[1]);
+        assert.deepEqual(badges, expected, JSON.stringify({ unreadCount, pending, archived, urgentStyle }));
+      }
+    }
   });
 });
