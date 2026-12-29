@@ -104,10 +104,64 @@ export function shellCleanupCounts(entries: StorageEntry[], snapshot?: StorageSn
   return { removable, cached };
 }
 
+export type StorageCategoryKey = "worktrees" | "build" | "clowder" | "cli";
+export type StorageEntryTier = "review" | "rec" | "fixed";
+export type StorageSortKey = "bytes" | "mod" | "name";
+
+export function storageCategoryKey(e: Pick<StorageEntry, "group">): StorageCategoryKey {
+  return e.group === "untracked" ? "worktrees" : e.group;
+}
+
+export function storageEntryTier(e: StorageEntry, snap?: StorageSnapshot): StorageEntryTier {
+  if (isReviewEntry(e, snap)) return "review";
+  if (isCleanableEntry(e, snap)) return "rec";
+  return "fixed";
+}
+
+export function storageDisplayParts(e: Pick<StorageEntry, "group" | "lifecycle" | "repoName" | "name">): {
+  prefix?: string;
+  title: string;
+  fullTitle: string;
+} {
+  if (e.group === "worktrees" && e.repoName) {
+    if (e.lifecycle === "main") {
+      return { title: e.repoName, fullTitle: e.repoName };
+    }
+    if (e.repoName !== e.name) {
+      return { prefix: e.repoName, title: e.name, fullTitle: `${e.repoName} / ${e.name}` };
+    }
+  }
+  return { title: e.name, fullTitle: e.name };
+}
+
+export function sortStorageRows(
+  rows: StorageEntry[],
+  order: StorageSortKey,
+  desc: boolean,
+  localeTag?: string,
+): StorageEntry[] {
+  const dir = desc ? -1 : 1;
+  return [...rows].sort((a, b) => {
+    if (order === "name") {
+      const cmp = storageDisplayParts(a).fullTitle.localeCompare(storageDisplayParts(b).fullTitle, localeTag);
+      return cmp !== 0 ? dir * cmp : b.bytes - a.bytes;
+    }
+    if (order === "mod") {
+      const diff = (a.modTime ?? 0) - (b.modTime ?? 0);
+      return diff !== 0 ? dir * diff : b.bytes - a.bytes;
+    }
+    const aUnmeasured = a.sizeState === "unmeasured";
+    const bUnmeasured = b.sizeState === "unmeasured";
+    if (aUnmeasured !== bUnmeasured) return aUnmeasured ? 1 : -1;
+    const diff = a.bytes - b.bytes;
+    return diff !== 0 ? dir * diff : (b.modTime ?? 0) - (a.modTime ?? 0);
+  });
+}
+
 export function storageRows(entries: StorageEntry[], group: string, query: string, only: boolean | "review", snap?: StorageSnapshot) {
   const term = query.trim().toLowerCase();
   return entries.filter(e => (!group || e.group === group || (group === "worktrees" && e.group === "untracked")) && (!only || (only === "review" ? isReviewEntry(e, snap) : isCleanableEntry(e, snap)))
-    && (!term || [e.name, e.path, e.category].some(text => text.toLowerCase().includes(term))
+    && (!term || [e.name, e.path, e.category, e.repoName ?? ""].some(text => text.toLowerCase().includes(term))
       || ((e.category === "memory" || e.category === "config") && e.topChildren?.some(c => c.name.toLowerCase().includes(term)))))
     .sort((a, b) => b.bytes - a.bytes);
 }

@@ -1,71 +1,128 @@
 import { useState } from "react";
+import { X } from "lucide-react";
 import { api, type StorageEntry } from "../lib/api";
 import { relayClient } from "../lib/relayClient";
-import { storageSize as size, needsConfirmation } from "../lib/storage";
+import { needsConfirmation, storageDisplayParts, storageSize as size } from "../lib/storage";
 import { Checkbox } from "../ui/Checkbox";
 
 type BilingualFn = (zh: string, en: string) => string;
 
 function changeLabel(kind: string, L: BilingualFn) {
   const labels: Record<string, string> = {
-    conflict: L("未解决冲突", "Conflict"), U: L("未跟踪", "Untracked"), M: L("修改", "Modified"),
-    D: L("删除", "Deleted"), A: L("新增", "Added"), R: L("重命名", "Renamed"), C: L("复制", "Copied"),
+    conflict: L("未解决冲突", "Conflict"),
+    U: L("未跟踪", "Untracked"),
+    M: L("修改", "Modified"),
+    D: L("删除", "Deleted"),
+    A: L("新增", "Added"),
+    R: L("重命名", "Renamed"),
+    C: L("复制", "Copied"),
   };
   return labels[kind] ?? kind;
 }
 
-export function WorktreePaths({ status, L }: { status: StorageEntry["worktreeStatus"]; L: BilingualFn }) {
-  return <>
-    {!!status?.count && <div className="storage-paths">
-      {L("未提交改动", "Changes")} · {status.count} {L("项", "items")}
-      {status.noDiff && L(" · 未发现内容差异", " · No content differences found")}
-      {status.changes?.map(c => <div key={c.path}>{changeLabel(c.kind, L)} · {c.path}</div>)}
-      {status.count > 8 && L("仅展示前 8 项", "Showing the first 8 items")}
-    </div>}
-    {!!status?.ignored?.length && <details className="storage-paths">
-      <summary>{L("Git 忽略项", "Ignored by Git")} · {status.ignored.length} {L("项", "items")}</summary>
-      {status.ignored.map(path => <div key={path}>{path}</div>)}
-    </details>}
-  </>;
+export function WorktreePaths({
+  status,
+  L,
+  hideIgnored = false,
+}: {
+  status: StorageEntry["worktreeStatus"];
+  L: BilingualFn;
+  hideIgnored?: boolean;
+}) {
+  return (
+    <>
+      {!!status?.count && (
+        <div className="storage-paths">
+          <div className="storage-paths-head">
+            {L("未提交改动", "Changes")} · {status.count} {L("项", "items")}
+            {status.noDiff && L(" · 未发现内容差异", " · No content differences found")}
+          </div>
+          {status.changes?.map(c => (
+            <div className="storage-paths-row" key={c.path}>
+              <span>{changeLabel(c.kind, L)}</span>
+              <code>{c.path}</code>
+            </div>
+          ))}
+          {status.count > 8 && <small>{L("仅展示前 8 项", "Showing the first 8 items")}</small>}
+        </div>
+      )}
+      {!hideIgnored && !!status?.ignored?.length && (
+        <div className="storage-ignored">
+          <span>{L("将一并删除 Git 忽略项", "Will also delete Git-ignored items")}</span>
+          {status.ignored.map(path => <code key={path}>{path}</code>)}
+        </div>
+      )}
+    </>
+  );
 }
 
-function CleanupTargets({ targets, L, warnings }: { targets: StorageEntry[]; L: BilingualFn; warnings: Record<string, string> }) {
-  const [error, setError] = useState("");
-  const groups = new Map<string, StorageEntry[]>();
-  for (const e of [...targets].sort((a, b) => Number(needsConfirmation(b)) - Number(needsConfirmation(a)))) {
-    const label = e.cleanKind === "untracked_directory" ? L("永久移除未登记目录及全部内容", "Permanently delete unregistered folders and contents")
-      : e.group === "build" ? (e.cleanKind === "go_cache" ? L("闲置 Go 缓存", "Idle Go caches") : L("共享或近期使用的 Go 缓存", "Shared or recently used Go caches"))
-      : e.worktreeStatus?.count && e.detached ? L("永久删除未提交改动，独有提交可能失去引用", "Discard changes, unique commits may lose their reference")
-      : e.worktreeStatus?.count ? L("永久删除未提交改动，保留本地分支", "Discard uncommitted changes and keep the local branch")
-      : e.detached ? L("分离 HEAD · 独有提交可能失去引用", "Detached HEAD · Unique commits may lose their reference")
-      : e.cleanKind === "merged_worktree" ? L("复核后尝试删除已合并分支", "Try deleting verified merged branches")
-      : e.group === "worktrees" ? L("移除工作树，保留本地分支", "Remove worktree and keep branch")
-      : warnings[e.cleanKind] || e.name;
-    if (!groups.has(label)) groups.set(label, []);
-    groups.get(label)!.push(e);
+function targetRiskSummary(e: StorageEntry, warnings: Record<string, string>, L: BilingualFn): string {
+  if (e.cleanKind === "untracked_directory") {
+    return L("永久移除未登记目录及全部内容", "Permanently delete unregistered folder and all contents");
   }
-  return <>
-    <div className="storage-targets">
-    {Array.from(groups, ([label, entries]) => <details key={label} open={targets.length === 1 || entries.some(needsConfirmation)}>
-      <summary><strong>{label} · {entries.length} · <span>{size(entries.reduce((n, e) => n + e.bytes, 0))}</span></strong></summary>
-      {entries.map(e => <div key={e.path}>
-        <p>{targets.length > 1 && <strong>{e.name} · <span>{size(e.bytes)}</span><br /></strong>}{e.path}</p>
-        {!!e.worktreeStatus?.ignored?.length && <small>{L("以下 Git 忽略项随目录一起移除", "Ignored items below will be removed with the folder")}</small>}
-        {e.detached && <small>{L("无引用提交", "Unreferenced commits")} · {e.unreferenced ?? "?"}</small>}
-        {e.pr?.state === "OPEN" && <small>{L("仍在进行的 PR", "Open PR")} #{e.pr.number}</small>}
-        <WorktreePaths status={e.worktreeStatus} L={L} />
-        {!relayClient.isRemoteMode() && (
-          <button className="storage-link" onClick={() => void api.revealStorage(e.path, true).catch(err => setError(String(err)))}>{L("打开文件夹", "Open folder")}</button>
-        )}
-      </div>)}
-    </details>)}
-    {error && <p role="alert">{error}</p>}
-    </div>
-  </>;
+  if (e.group === "build") {
+    return e.cleanKind === "go_cache"
+      ? L("闲置 Go 构建缓存", "Idle Go build cache")
+      : L("共享或近期使用的 Go 缓存，清理后首次编译会变慢", "Shared or recently used Go cache; next build will be slower");
+  }
+  if (e.worktreeStatus?.count && e.detached) {
+    return L("永久删除未提交改动，独有提交可能失去引用", "Discard uncommitted changes; unique commits may lose their reference");
+  }
+  if (e.worktreeStatus?.count) {
+    return L("永久删除未提交改动，保留本地分支", "Discard uncommitted changes and keep the local branch");
+  }
+  if (e.detached) {
+    return L("分离 HEAD · 独有提交可能失去引用", "Detached HEAD · Unique commits may lose their reference");
+  }
+  if (e.cleanKind === "merged_worktree") {
+    return L("复核后尝试删除已合并分支", "Try deleting verified merged branch");
+  }
+  if (e.group === "worktrees") {
+    return L("移除工作树，保留本地分支", "Remove worktree and keep local branch");
+  }
+  return warnings[e.cleanKind] || L("清理后无法撤销", "Cannot be undone");
+}
+
+function riskAckCopy(highRiskTargets: StorageEntry[], L: BilingualFn): string {
+  const count = highRiskTargets.length;
+  const hasDetached = highRiskTargets.some(e => e.detached);
+  const hasChanges = highRiskTargets.some(e => Boolean(e.worktreeStatus?.count));
+  const hasIgnored = highRiskTargets.some(e => Boolean(e.worktreeStatus?.ignored?.length));
+  const hasUntrackedDir = highRiskTargets.some(e => e.cleanKind === "untracked_directory");
+  const hasContentLoss = hasChanges || hasUntrackedDir;
+  const base = hasContentLoss && hasIgnored
+    ? L(
+      `已核对 ${count} 项高风险目录，确认永久删除其中的目录内容、未提交改动与 Git 忽略项。`,
+      `Reviewed ${count} high-risk folder(s); permanently delete folder contents, uncommitted changes, and Git-ignored items.`,
+    )
+    : hasContentLoss
+      ? L(
+        `已核对 ${count} 项高风险目录，确认永久删除其中的目录内容与未提交改动。`,
+        `Reviewed ${count} high-risk folder(s); permanently delete folder contents and uncommitted changes.`,
+      )
+      : hasIgnored
+        ? L(
+          `已核对 ${count} 项高风险目录，确认永久删除其中的 Git 忽略项。`,
+          `Reviewed ${count} high-risk folder(s); permanently delete Git-ignored items.`,
+        )
+        : L(
+          `已核对 ${count} 项高风险目录，确认永久移除上述内容。`,
+          `Reviewed ${count} high-risk folder(s); permanently remove the selected items.`,
+        );
+  const detachedSuffix = hasDetached
+    ? L("分离提交可能失去引用。", " Detached commits may lose their references.")
+    : "";
+  return base + detachedSuffix;
 }
 
 export function StorageCleanupDialog({
-  dialog, targets, warnings, busy, L, onClose, onConfirm,
+  dialog,
+  targets,
+  warnings,
+  busy,
+  L,
+  onClose,
+  onConfirm,
 }: {
   dialog: React.RefObject<HTMLDialogElement | null>;
   targets: StorageEntry[];
@@ -77,28 +134,116 @@ export function StorageCleanupDialog({
 }) {
   const target = targets[0];
   const [confirmed, setConfirmed] = useState(false);
-  const review = targets.filter(needsConfirmation).length;
+  const [error, setError] = useState("");
+  const highRiskTargets = targets.filter(needsConfirmation);
+  const review = highRiskTargets.length;
   const lost = targets.reduce((n, e) => n + Number(e.unreferenced ?? 0), 0);
+  const sortedTargets = [...targets].sort(
+    (a, b) => Number(needsConfirmation(b)) - Number(needsConfirmation(a)) || b.bytes - a.bytes,
+  );
+  const totalBytes = targets.reduce((total, e) => total + e.bytes, 0);
   const title = L("确认清理", "Confirm cleanup");
+
   return (
-    <dialog className="storage-confirm" ref={dialog} onClose={onClose}
-      onKeyDown={e => e.stopPropagation()} aria-label={title}>
-      {target && <>
-        <h3>{title} · {targets.length === 1 ? target.name : L(targets.length + " 项", targets.length + " items")}</h3>
-        <strong>{L("所选文件大小", "Selected file size")} · <span>{size(targets.reduce((total, e) => total + e.bytes, 0))}</span></strong>
-        {lost > 0 && <p>{L("所选工位中无命名引用的提交数（按工位累加）", "Unreferenced commits summed across selected worktrees")} · {lost}</p>}
-        <CleanupTargets targets={targets} L={L} warnings={warnings} />
-        <b>{L("清理后无法撤销", "Cleanup cannot be undone")}</b>
-        {review > 0 && (
-          <Checkbox tone="danger" align="top" checked={confirmed} onChange={setConfirmed}>
-            {L("含 " + review + " 项高风险目录。确认永久删除其中的改动和忽略项，分离提交可能失去引用。", review + " high-risk folders. Permanently delete changes and ignored items. Detached commits may lose their references.")}
-          </Checkbox>
-        )}
-        <div className="storage-line">
-          <button className="btn" onClick={() => dialog.current?.close()}>{L("取消", "Cancel")}</button>
-          <button className="btn storage-clean" disabled={busy || (review > 0 && !confirmed)} onClick={() => onConfirm(confirmed)}>{title}</button>
+    <dialog
+      className="storage-confirm"
+      ref={dialog}
+      onClose={onClose}
+      onCancel={onClose}
+      onKeyDown={e => e.stopPropagation()}
+      onClick={e => {
+        if (e.target === e.currentTarget) dialog.current?.close();
+      }}
+      aria-label={title}
+    >
+      {target && (
+        <div className="storage-sheet">
+          <header className="storage-sheet-head">
+            <h2>{title}</h2>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={L("关闭", "Close")}
+              onClick={() => dialog.current?.close()}
+            >
+              <X size={16} />
+            </button>
+          </header>
+
+          <div className="storage-sheet-body">
+            <h3 className="storage-sheet-lead">
+              {L(`所选 ${targets.length} 项 · ${size(totalBytes)}`, `${targets.length} selected · ${size(totalBytes)}`)}
+            </h3>
+            {lost > 0 && (
+              <p className="storage-sheet-warn">
+                {L("所选工位中无命名引用的提交数（按工位累加）", "Unreferenced commits summed across selected worktrees")} · {lost}
+              </p>
+            )}
+
+            <div className="storage-target-list">
+              {sortedTargets.map(e => {
+                const { fullTitle } = storageDisplayParts(e);
+                const risky = needsConfirmation(e);
+                return (
+                  <div className="storage-target" key={e.path}>
+                    <div className="storage-target-head">
+                      <b>{fullTitle}</b>
+                      <strong>{size(e.bytes)}</strong>
+                    </div>
+                    <small className="storage-target-path">{e.path}</small>
+                    <div className={`storage-risk-text${risky ? " is-warn" : ""}`}>
+                      {targetRiskSummary(e, warnings, L)}
+                    </div>
+                    {e.detached && (
+                      <small>{L("无引用提交", "Unreferenced commits")} · {e.unreferenced ?? "?"}</small>
+                    )}
+                    {e.pr?.state === "OPEN" && (
+                      <small className="storage-target-warn-note">{L("仍在进行的 PR", "Open PR")} #{e.pr.number}</small>
+                    )}
+                    <WorktreePaths status={e.worktreeStatus} L={L} />
+                    {!relayClient.isRemoteMode() && (
+                      <button
+                        type="button"
+                        className="storage-link storage-target-open"
+                        onClick={() => void api.revealStorage(e.path, true).catch(err => setError(String(err)))}
+                      >
+                        {L("打开文件夹", "Open folder")}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {error && <p className="storage-dialog-err" role="alert">{error}</p>}
+          </div>
+
+          <div className="storage-sheet-ack">
+            {review > 0 && (
+              <Checkbox tone="danger" align="top" checked={confirmed} onChange={setConfirmed}>
+                {riskAckCopy(highRiskTargets, L)}
+              </Checkbox>
+            )}
+            <small>{L("清理后无法撤销。", "Cleanup cannot be undone.")}</small>
+          </div>
+
+          <footer className="storage-sheet-foot">
+            <button type="button" className="btn" onClick={() => dialog.current?.close()}>
+              {L("取消", "Cancel")}
+            </button>
+            <button
+              type="button"
+              className="btn danger-fill"
+              disabled={busy || (review > 0 && !confirmed)}
+              onClick={() => onConfirm(confirmed)}
+            >
+              {targets.length === 1
+                ? L("确认清理", "Clean item")
+                : L(`确认清理 ${targets.length} 项`, `Clean ${targets.length} items`)}
+            </button>
+          </footer>
         </div>
-      </>}
+      )}
     </dialog>
   );
 }

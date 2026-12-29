@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isOpenPRWorktree, buildCleanupReceipt, reviewStorageCount, worktreeLabel, activeCleanableStorageCount, applyStorageScanEvent, isEntryCached, isGroupCached, isStorageErrorVisible, shellCleanupCounts, storageErrorKey, storageUpdate, cleanableStorageCount, cleanupReason, groupSize, aggregateStorage, canRevealStorage, storageRepos, canPrioritize, mergedWorktrees, storageRows, storageSize } from "../src/lib/storage.ts";
+import { isOpenPRWorktree, buildCleanupReceipt, reviewStorageCount, worktreeLabel, activeCleanableStorageCount, applyStorageScanEvent, isEntryCached, isGroupCached, isStorageErrorVisible, shellCleanupCounts, storageErrorKey, storageUpdate, cleanableStorageCount, cleanupReason, groupSize, aggregateStorage, canRevealStorage, storageRepos, canPrioritize, mergedWorktrees, storageRows, storageSize, storageCategoryKey, storageEntryTier, storageDisplayParts, sortStorageRows } from "../src/lib/storage.ts";
 import { verifiedHeads, selectedRepository, canBrowseWorktree } from "../src/lib/worktree.ts";
 import type { WorktreeEntry, ProjectWorktrees, StorageSnapshot, StorageEntry } from "../src/lib/api.ts";
 
@@ -285,4 +285,46 @@ test("dirty open PR requires review", () => {
   assert.ok(isOpenPRWorktree(e));
   assert.equal(reviewStorageCount([e]), 1);
   assert.deepEqual(mergedWorktrees([e]), []);
+});
+
+test("ranked storage display parts, tiers, sorting, and repoName search work together", () => {
+  const mainRepo = {
+    group: "worktrees", lifecycle: "main", repoName: "heinote", name: "main",
+    path: "/repos/heinote", category: "", bytes: 800, modTime: 100, cleanKind: "",
+  } as StorageEntry;
+  const featureWt = {
+    group: "worktrees", lifecycle: "merged", repoName: "live-mind", name: "exp-v1",
+    path: "/repos/wt/exp-v1", category: "", bytes: 500, modTime: 300,
+    cleanKind: "merged_worktree", worktreeStatus: { count: 0, ignored: ["results/"] },
+  } as StorageEntry;
+  const unmeasuredCli = {
+    group: "cli", lifecycle: "", name: "Codex", path: "/home/.codex",
+    category: "codex", bytes: 0, sizeState: "unmeasured", modTime: 200, cleanKind: "",
+  } as StorageEntry;
+  const shell = {
+    group: "untracked", lifecycle: "", name: "empty-build", path: "/repos/empty-build",
+    category: "empty_dir", bytes: 0, sizeState: "complete", modTime: 50, cleanKind: "untracked_shell",
+  } as StorageEntry;
+
+  assert.deepEqual(storageDisplayParts(mainRepo), { title: "heinote", fullTitle: "heinote" });
+  assert.deepEqual(storageDisplayParts(featureWt), { prefix: "live-mind", title: "exp-v1", fullTitle: "live-mind / exp-v1" });
+  assert.equal(storageCategoryKey(shell), "worktrees");
+  assert.equal(storageEntryTier(mainRepo), "fixed");
+  assert.equal(storageEntryTier(featureWt), "review");
+  assert.equal(storageEntryTier(shell), "rec");
+
+  // Searching by repoName matches worktrees even when path omits the repo name.
+  assert.deepEqual(storageRows([mainRepo, featureWt], "", "live-mind", false), [featureWt]);
+
+  // Size sorting places unmeasured items last in both ascending and descending orders.
+  const bySizeDesc = sortStorageRows([unmeasuredCli, shell, featureWt, mainRepo], "bytes", true);
+  assert.deepEqual(bySizeDesc.map(e => e.name), ["main", "exp-v1", "empty-build", "Codex"]);
+  const bySizeAsc = sortStorageRows([unmeasuredCli, shell, featureWt, mainRepo], "bytes", false);
+  assert.deepEqual(bySizeAsc.map(e => e.name), ["empty-build", "exp-v1", "main", "Codex"]);
+
+  // ModTime and name sorting honor direction.
+  const byModDesc = sortStorageRows([mainRepo, featureWt, unmeasuredCli, shell], "mod", true);
+  assert.deepEqual(byModDesc.map(e => e.name), ["exp-v1", "Codex", "main", "empty-build"]);
+  const byNameAsc = sortStorageRows([mainRepo, featureWt, unmeasuredCli], "name", false, "en-US");
+  assert.deepEqual(byNameAsc.map(e => e.name), ["Codex", "main", "exp-v1"]);
 });
