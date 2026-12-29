@@ -5,7 +5,7 @@ import {
   detectCompletionTrigger,
   filterAndRankMentions,
 } from "../src/lib/composerCompletion.ts";
-import { isImeComposing } from "../src/lib/ime.ts";
+import { installImeKeyGate, isImeComposing } from "../src/lib/ime.ts";
 
 test("completion ignores URL paths, queries and fragments", () => {
   for (const text of ["HTTPS://a.test/@cla", "hTtP://a.test/?q=@all", "https://a/中文#ide"]) {
@@ -172,4 +172,28 @@ test("isImeComposing: handles native isComposing, keyCode 229, tracked state, an
   assert.equal(isImeComposing(makeEvt("Enter", false, 13), false, true), true);
   assert.equal(isImeComposing(makeEvt("ArrowDown", false, 40), false, true), false);
   assert.equal(isImeComposing(makeEvt("Enter", false, 13), false, false), false);
+});
+
+test("installImeKeyGate: IME confirm/cancel keys never reach page handlers, real keys and the terminal do", () => {
+  const installed: unknown[][] = [];
+  installImeKeyGate({ addEventListener: (...args: unknown[]) => { installed.push(args); } } as Pick<Window, "addEventListener">);
+  assert.equal(installed.length, 1);
+  const [type, gate, capture] = installed[0] as [string, (e: unknown) => void, unknown];
+  assert.deepEqual([type, capture], ["keydown", true], "must run at capture, ahead of React");
+
+  // The fake event has no preventDefault: the gate must leave default actions alone.
+  const reaches = (key: string, isComposing: boolean, keyCode: number, host = "") => {
+    let reached = true;
+    const target = { closest: (selector: string) => (selector === host ? {} : null) };
+    gate({ key, isComposing, keyCode, target, stopImmediatePropagation: () => { reached = false; } });
+    return reached;
+  };
+
+  assert.equal(reaches("Enter", false, 229), false, "WebKit: keydown arrives after compositionend");
+  assert.equal(reaches("Enter", true, 13), false, "standard: isComposing alone is enough");
+  assert.equal(reaches("Escape", false, 229), false, "WebKit: Escape cancels the candidate");
+  assert.equal(reaches("Enter", false, 13), true);
+  assert.equal(reaches("Escape", false, 27), true);
+  assert.equal(reaches("ArrowDown", true, 229), true, "only Enter / Escape are gated");
+  assert.equal(reaches("Enter", false, 229, ".xterm"), true, "xterm.js tracks compositions itself");
 });

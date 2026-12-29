@@ -15,3 +15,21 @@ export function isImeComposing(
   if (e.key === "Enter" && justEndedComposition) return true;
   return false;
 }
+
+/**
+ * Enter / Escape that only confirms or cancels an IME candidate is not a command for the page.
+ * Stop it at window capture, ahead of React and every shortcut listener, so individual fields do
+ * not each need the WebKit check above. Default actions are untouched.
+ * xterm.js tracks compositions from these same events, so the terminal is left alone.
+ */
+export function installImeKeyGate(win: Pick<Window, "addEventListener"> = window): void {
+  win.addEventListener(
+    "keydown",
+    (e) => {
+      if ((e.key !== "Enter" && e.key !== "Escape") || !isImeComposing(e)) return;
+      if ((e.target as Partial<Element> | null)?.closest?.(".xterm")) return;
+      e.stopImmediatePropagation();
+    },
+    true,
+  );
+}
