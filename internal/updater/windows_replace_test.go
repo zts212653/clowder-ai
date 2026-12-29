@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -238,7 +237,7 @@ func copyExeForNsisTest(t *testing.T, src, dst string) {
 	}
 }
 
-func startNsisHelperExe(t *testing.T, exePath, stopFile string) *exec.Cmd {
+func startNsisHelperExe(t *testing.T, exePath, stopFile string) (*exec.Cmd, <-chan error) {
 	t.Helper()
 	cmd := exec.Command(exePath, "-test.run=^TestNsisCloseRunningHelperProcess$")
 	procutil.HideWindow(cmd)
@@ -249,13 +248,15 @@ func startNsisHelperExe(t *testing.T, exePath, stopFile string) *exec.Cmd {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start helper %s: %v", exePath, err)
 	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
 	t.Cleanup(func() {
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
+			<-done
 		}
 	})
-	return cmd
+	return cmd, done
 }
 
 func TestNsisCloseRunningScriptGracefulAndScopedFallback(t *testing.T) {
@@ -289,9 +290,9 @@ func TestNsisCloseRunningScriptGracefulAndScopedFallback(t *testing.T) {
 	copyExeForNsisTest(t, selfExe, decoyExe)
 
 	desktopStopFile := filepath.Join(dataDir, "desktop-stop")
-	desktopProc := startNsisHelperExe(t, desktopExe, desktopStopFile)
-	cliProc := startNsisHelperExe(t, cliExe, "")
-	decoyProc := startNsisHelperExe(t, decoyExe, "")
+	desktopProc, _ := startNsisHelperExe(t, desktopExe, desktopStopFile)
+	cliProc, _ := startNsisHelperExe(t, cliExe, "")
+	decoyProc, decoyDone := startNsisHelperExe(t, decoyExe, "")
 
 	var quitCalled, shutdownCalled atomic.Bool
 	const quitToken = "test-nsis-quit-token"
@@ -373,13 +374,9 @@ func TestNsisCloseRunningScriptGracefulAndScopedFallback(t *testing.T) {
 	}
 
 	// Decoy process in another directory must remain alive.
-	if err := decoyProc.Process.Signal(syscall.Signal(0)); err != nil {
-		// On Windows Signal(0) is unsupported; check via tasklist /FI PID.
-		check := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", decoyProc.Process.Pid), "/NH")
-		procutil.HideWindow(check)
-		out, cerr := check.Output()
-		if cerr != nil || !strings.Contains(string(out), strconv.Itoa(decoyProc.Process.Pid)) {
-			t.Fatalf("decoy process in unrelated directory was unexpectedly stopped (pid=%d, out=%q, err=%v)", decoyProc.Process.Pid, string(out), cerr)
-		}
+	select {
+	case waitErr := <-decoyDone:
+		t.Fatalf("decoy process in unrelated directory was unexpectedly stopped (pid=%d, waitErr=%v)", decoyProc.Process.Pid, waitErr)
+	default:
 	}
 }

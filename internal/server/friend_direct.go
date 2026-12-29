@@ -732,9 +732,5 @@ func isExactDirectPairMembers(memberIDs []string, myID, peerID string) bool {
 }
 
 func (s *Server) defaultDirectFriendGroupName(ctx context.Context) string {
-	myName := strings.TrimSpace(s.resolveUserProfile(ctx).Name)
-	if myName != "" && myName != "我的猫咖" {
-		return myName + " 的好友对话"
-	}
-	return "好友对话"
+	return store.DefaultDirectRoomName(s.resolveUserProfile(ctx).Name, friends.MaxGroupNameRunes)
 }

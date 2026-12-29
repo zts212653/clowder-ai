@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func normalizeWakePolicy(p CatGroupWakePolicy) CatGroupWakePolicy {
@@ -28,10 +29,36 @@ func EffectiveGroupWakePolicy(g CatGroup, isDirect bool) CatGroupWakePolicy {
 	return p
 }
 
+// DefaultDirectRoomNameSuffix marks legacy and default 1:1 direct friend room titles.
+const DefaultDirectRoomNameSuffix = " 的好友对话"
+
 // IsDefaultDirectRoomName reports whether a room title matches the legacy default 1:1 friend chat title.
 func IsDefaultDirectRoomName(name string) bool {
 	trimmed := strings.TrimSpace(name)
-	return trimmed == "好友对话" || strings.HasSuffix(trimmed, " 的好友对话")
+	return trimmed == "好友对话" || strings.HasSuffix(trimmed, DefaultDirectRoomNameSuffix)
+}
+
+// DefaultDirectRoomName constructs the default 1:1 friend room title while preserving
+// DefaultDirectRoomNameSuffix within maxRunes so long hostnames or display names never lose
+// the suffix when downstream group name truncation runs.
+func DefaultDirectRoomName(ownerName string, maxRunes int) string {
+	name := strings.TrimSpace(ownerName)
+	if name == "" || name == "我的猫咖" {
+		return "好友对话"
+	}
+	if maxRunes > 0 {
+		maxPrefix := maxRunes - utf8.RuneCountInString(DefaultDirectRoomNameSuffix)
+		if maxPrefix <= 0 {
+			return "好友对话"
+		}
+		if r := []rune(name); len(r) > maxPrefix {
+			name = strings.TrimSpace(string(r[:maxPrefix]))
+			if name == "" {
+				return "好友对话"
+			}
+		}
+	}
+	return name + DefaultDirectRoomNameSuffix
 }
 
 // ResolveDirectChatPeer is the single backend source of truth deciding whether g is a 1:1 direct

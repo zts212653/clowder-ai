@@ -1075,9 +1075,17 @@ func TestDirectChatSecurityHardeningAndLegacyInterop(t *testing.T) {
 	}
 
 	// 3) Legacy default-named 2-person room with WakePolicy=all tightens on snapshot/authorize/reopen,
+	// even when the local profile/hostname is at max length (so default direct suffix must not be truncated),
 	// and legacy peer rename wire frames are ignored on 1:1 rooms.
+	longName := "sjc20-cw711-e46dd770-95b6-4967-8aa9-a47719a58b15"
+	if _, err := stA.SetUserProfile(ctx, &longName, nil); err != nil {
+		t.Fatal(err)
+	}
 	var tpAB3 store.Topic
 	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &tpAB3)
+	if !store.IsDefaultDirectRoomName(tpAB3.Title) || len([]rune(tpAB3.Title)) > friends.MaxGroupNameRunes {
+		t.Fatalf("expected bounded default direct room title preserving suffix, got %q", tpAB3.Title)
+	}
 	gidAB3 := store.GroupIDFromExternalKey(tpAB3.ExternalKey)
 	if err := gmB.SyncAll(ctx); err != nil {
 		t.Fatal(err)
