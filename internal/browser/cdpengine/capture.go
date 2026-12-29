@@ -24,8 +24,21 @@ func (e *Engine) box(ctx context.Context, ref string) ([]float64, error) {
 	}
 	return q, nil
 }
-func (e *Engine) Hover(ctx context.Context, ref string) error { return e.mouse(ctx, ref, "", 0, nil) }
+func (e *Engine) Hover(ctx context.Context, ref string) error {
+	q, err := e.box(ctx, ref)
+	if err != nil {
+		return err
+	}
+	return e.mouseAt(ctx, (q[0]+q[4])/2, (q[1]+q[5])/2, "", 0, nil)
+}
 func (e *Engine) Click(ctx context.Context, ref, button string, double bool, mods []string) error {
+	q, err := e.box(ctx, ref)
+	if err != nil {
+		return err
+	}
+	return e.ClickAt(ctx, (q[0]+q[4])/2, (q[1]+q[5])/2, button, double, mods)
+}
+func (e *Engine) ClickAt(ctx context.Context, x, y float64, button string, double bool, mods []string) error {
 	if button == "" {
 		button = "left"
 	}
@@ -33,25 +46,31 @@ func (e *Engine) Click(ctx context.Context, ref, button string, double bool, mod
 	if double {
 		count++
 	}
-	return e.mouse(ctx, ref, button, count, mods)
+	return e.mouseAt(ctx, x, y, button, count, mods)
 }
-func (e *Engine) mouse(ctx context.Context, ref, button string, count int, mods []string) error {
-	q, err := e.box(ctx, ref)
-	if err != nil {
+func (e *Engine) mouseAt(ctx context.Context, x, y float64, button string, count int, mods []string) error {
+	p := params{"x": x, "y": y, "type": "mouseMoved", "modifiers": modifiers(mods)}
+	if err := e.call(ctx, "Input.dispatchMouseEvent", p, nil); err != nil {
 		return err
 	}
-	p := params{"x": (q[0] + q[4]) / 2, "y": (q[1] + q[5]) / 2, "type": "mouseMoved", "modifiers": modifiers(mods)}
-	if err = e.call(ctx, "Input.dispatchMouseEvent", p, nil); err != nil {
-		return err
+	buttons := 1
+	if button == "right" {
+		buttons = 2
+	} else if button == "middle" {
+		buttons = 4
 	}
 	for i := 1; i <= count; i++ {
 		p["button"] = button
 		p["clickCount"] = i
-		for _, kind := range []string{"mousePressed", "mouseReleased"} {
-			p["type"] = kind
-			if err = e.call(ctx, "Input.dispatchMouseEvent", p, nil); err != nil {
-				return err
-			}
+		p["type"] = "mousePressed"
+		p["buttons"] = buttons
+		if err := e.call(ctx, "Input.dispatchMouseEvent", p, nil); err != nil {
+			return err
+		}
+		p["type"] = "mouseReleased"
+		p["buttons"] = 0
+		if err := e.call(ctx, "Input.dispatchMouseEvent", p, nil); err != nil {
+			return err
 		}
 	}
 	return nil

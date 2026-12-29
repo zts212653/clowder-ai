@@ -158,7 +158,8 @@ func (m *Manager) SyncPluginResources(desired PluginBundledResources) (SyncResul
 	mcpChanged := reconcilePluginMCPLocked(lib, desiredMCP)
 	if len(changedSkills) == 0 && !mcpChanged {
 		m.mu.Unlock()
-		return SyncResult{}, nil
+		_, backfillRes, backfillErr := m.SyncIfMissingForAllAgents()
+		return backfillRes, backfillErr
 	}
 	if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
 		m.mu.Unlock()
@@ -177,6 +178,12 @@ func (m *Manager) SyncPluginResources(desired PluginBundledResources) (SyncResul
 	m.mu.Unlock()
 	if mcpChanged {
 		m.notifyRouterChanged()
+	}
+	if _, backfillRes, backfillErr := m.SyncIfMissingForAllAgents(); backfillErr != nil {
+		return res, backfillErr
+	} else {
+		res.Changed += backfillRes.Changed
+		res.Problems = append(res.Problems, backfillRes.Problems...)
 	}
 	return res, nil
 }

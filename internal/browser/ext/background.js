@@ -515,12 +515,29 @@ async function executeTool(sessionId, tool, args = {}) {
     case "browser_click": {
       const tabId = await resolveSessionTab(sessionId, args.tab);
       await ensureAttached(tabId);
-      const refMeta = tabRefs.get(tabId)?.get(args.ref);
-      const target = await resolveRef(tabId, refMeta);
-      if (!target.box) {
-        throw Object.assign(new Error(`Element ${args.ref} has no visible bounding box.`), { code: "UNACTIONABLE" });
+      let cx;
+      let cy;
+      if (args.ref) {
+        if (args.x !== undefined || args.y !== undefined) {
+          throw Object.assign(new Error("Provide either ref or x/y coordinates, not both."), { code: "BAD_ARGS" });
+        }
+        const refMeta = tabRefs.get(tabId)?.get(args.ref);
+        const target = await resolveRef(tabId, refMeta);
+        if (!target.box) {
+          throw Object.assign(new Error(`Element ${args.ref} has no visible bounding box.`), { code: "UNACTIONABLE" });
+        }
+        cx = target.box.cx;
+        cy = target.box.cy;
+      } else if (
+        typeof args.x === "number" && Number.isFinite(args.x) && args.x >= 0 &&
+        typeof args.y === "number" && Number.isFinite(args.y) && args.y >= 0
+      ) {
+        cx = args.x;
+        cy = args.y;
+      } else {
+        throw Object.assign(new Error("Provide either ref or non-negative viewport coordinates x and y."), { code: "BAD_ARGS" });
       }
-      await dispatchMouseClick(tabId, target.box.cx, target.box.cy, {
+      await dispatchMouseClick(tabId, cx, cy, {
         double: Boolean(args.double),
         button: args.button || "left",
         modifiers: args.modifiers,

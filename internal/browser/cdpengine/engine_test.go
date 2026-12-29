@@ -129,3 +129,42 @@ func TestNavigationWaitAndLongPage(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClickAtDispatchesCoordinatesAndButtons(t *testing.T) {
+	t.Parallel()
+	var calls []params
+	e := Engine{Transport: send(func(_ context.Context, m string, p any) (json.RawMessage, error) {
+		if m != "Input.dispatchMouseEvent" {
+			t.Fatalf("unexpected CDP method %s", m)
+		}
+		cp := params{}
+		for k, v := range p.(params) {
+			cp[k] = v
+		}
+		calls = append(calls, cp)
+		return nil, nil
+	})}
+	if err := e.ClickAt(t.Context(), 120.5, 88, "right", false, []string{"Shift"}); err != nil {
+		t.Fatalf("ClickAt right: %v", err)
+	}
+	if len(calls) != 3 {
+		t.Fatalf("expected 3 mouse events (move/down/up), got %d: %+v", len(calls), calls)
+	}
+	if calls[0]["type"] != "mouseMoved" || calls[0]["x"] != 120.5 || calls[0]["y"] != 88.0 || calls[0]["modifiers"] != 8 {
+		t.Fatalf("unexpected move event: %+v", calls[0])
+	}
+	if calls[1]["type"] != "mousePressed" || calls[1]["button"] != "right" || calls[1]["buttons"] != 2 || calls[1]["clickCount"] != 1 {
+		t.Fatalf("unexpected press event: %+v", calls[1])
+	}
+	if calls[2]["type"] != "mouseReleased" || calls[2]["button"] != "right" || calls[2]["buttons"] != 0 || calls[2]["clickCount"] != 1 {
+		t.Fatalf("unexpected release event: %+v", calls[2])
+	}
+
+	calls = nil
+	if err := e.ClickAt(t.Context(), 0, 0, "", true, nil); err != nil {
+		t.Fatalf("ClickAt double: %v", err)
+	}
+	if len(calls) != 5 || calls[3]["clickCount"] != 2 || calls[3]["button"] != "left" || calls[3]["buttons"] != 1 {
+		t.Fatalf("unexpected double-click events: %+v", calls)
+	}
+}

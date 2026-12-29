@@ -103,3 +103,21 @@ func TestWKFilterConsoleAndIsolationContract(t *testing.T) {
 		t.Fatal("embedded_wk.js must not rely on page-world window.__clowderLogs")
 	}
 }
+
+func TestBrowserClickCoordDecodingAndWKGuard(t *testing.T) {
+	t.Parallel()
+	var req browserRequest
+	if err := json.Unmarshal([]byte(`{"tool":"browser_click","args":{"x":0,"y":125.5,"button":"right"}}`), &req); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if req.Args.X == nil || *req.Args.X != 0 || req.Args.Y == nil || *req.Args.Y != 125.5 || req.Args.Button != "right" {
+		t.Fatalf("unexpected decoded args: %+v", req.Args)
+	}
+	if err := wkCheck(req); err == nil || !strings.HasPrefix(err.Error(), "UNSUPPORTED:") {
+		t.Fatalf("expected WKWebView right-click rejection, got %v", err)
+	}
+	req.Args.Button = "left"
+	if err := wkCheck(req); err != nil {
+		t.Fatalf("expected WKWebView left coordinate click allowed by wkCheck, got %v", err)
+	}
+}
