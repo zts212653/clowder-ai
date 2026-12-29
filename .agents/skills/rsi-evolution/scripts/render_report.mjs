@@ -633,8 +633,6 @@ function reviewLedger(input) {
     if (anchors) active += ` | ${state} ${anchors.length <= 100 ? anchors : short(group.map((p) => p.id).join("、"))}`;
   }
   const { signal, truthHint } = report.driftAlert;
-  // 已锁定且注明来源的人工验收规则可沿用旧账本的约束锁尺。
-  const locked = report.lineCount <= MAX_HOT_LEDGER_LINES && countLockedSteers(report.steers.filter((s) => s.seq !== "#?" && s.source && s.quote));
   console.log(`${evidence} | 复查 ${review_at ? short(review_at) : "未填"} · ${schedule}${active}${prior_refs ? ` | 先验 ${short(prior_refs)}` : ""} | 反馈不代表达标`);
   const repairHints = [], dir = path.dirname(path.resolve(input));
   const repoRoot = path.basename(dir) === "rsi" ? path.dirname(dir) : dir;
@@ -675,7 +673,7 @@ function reviewLedger(input) {
     repairHints.push("请清理 YAML 头部非契约字段 endlessgoal，始终以宿主注入的顶栏最新目标为准，避免过期目标副本借尸还魂。");
   }
   if (repairHints.length) console.log("[账本自修信号] " + repairHints.join(" "));
-  if (signal || (truthHint && !locked)) console.log([signal, truthHint].filter(Boolean).join(" "));
+  if (signal || truthHint) console.log([signal, truthHint].filter(Boolean).join(" "));
 }
 
 export function runCli(args = process.argv.slice(2)) {

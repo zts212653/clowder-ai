@@ -269,7 +269,7 @@ review_at: 2025-01-01T01:00:00Z`;
   assert.deepEqual(signals(rounds + verify + three), [repair]);
   assert.deepEqual(signals(rounds + "| R2 | 未晋级 |\n"), [repair]);
   assert.deepEqual(signals(rounds + dead + ratchet + "\n".repeat(200)), [repair]);
-  assert.deepEqual(signals(OP_MD.slice(OP_MD.indexOf("## 约束锁尺"))), []);
+  assert.deepEqual(signals(OP_MD.slice(OP_MD.indexOf("## 约束锁尺"))), ["[先查真值规则]"]);
   const complete = rounds + dead + verify;
   for (const key of ["EndlessGoal: 旧目标", "endlessgoal:", "endlessgoal: A\nEndlessGoal: B", "endless_goal: A"]) {
     const output = review(pr + "\n" + key, "A", complete);
