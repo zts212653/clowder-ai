@@ -138,20 +138,44 @@ func (tr *turnRunner) tryQuotaFailover(cls ClassifiedError) bool {
 	return true
 }
 
+func (tr *turnRunner) rebuildSessionFresh(phase, stepInput, detail string) {
+	tr.clearSessionBinding()
+	tr.requestedSessID, tr.newSessID, tr.persistedSessID, tr.sessLastEffort = "", "", "", ""
+	tr.retriedFresh = true
+	tr.promptRes, tr.seenAtStart = tr.preparePrompt("")
+	tr.resetPrompt()
+	tr.recordRecoveryStep("session-rebuild-1", "会话重建", stepInput, detail, 0)
+	applog.Warn("engine", "session.rebuild", "topic", applog.ShortID(tr.task.topicID), "agent", tr.agent.ID, "adapter", tr.agent.Adapter, "phase", phase, "err", detail)
+}
+
 func (tr *turnRunner) trySessionRebuild(runReqSessID string, cls ClassifiedError, phase, detail string) bool {
 	if runReqSessID == "" || tr.retriedFresh || tr.hasModelProgress || (!cls.SessionExpired && cls.Kind != ErrorKindContextOverflow) {
 		return false
 	}
-	tr.clearSessionBinding()
-	tr.requestedSessID = ""
-	tr.newSessID = ""
-	tr.persistedSessID = ""
-	tr.sessLastEffort = ""
-	tr.retriedFresh = true
-	tr.promptRes, tr.seenAtStart = tr.preparePrompt("")
-	tr.resetPrompt()
-	tr.recordRecoveryStep("session-rebuild-1", "会话重建", "历史会话不可恢复，已使用有限的话题历史重建", detail, 0)
-	applog.Warn("engine", "session.rebuild", "topic", applog.ShortID(tr.task.topicID), "agent", tr.agent.ID, "adapter", tr.agent.Adapter, "phase", phase, "err", detail)
+	tr.rebuildSessionFresh(phase, "历史会话不可恢复，已使用有限的话题历史重建", detail)
+	return true
+}
+
+// tryBrokenSessionRebuild falls back once to a fresh session when a resumed
+// session exhausts bounded transient retries with repeated premature exits or
+// stream drops and zero model progress.
+func (tr *turnRunner) tryBrokenSessionRebuild(runReqSessID string, cls ClassifiedError, detail string) bool {
+	if runReqSessID == "" || tr.retriedFresh || tr.hasModelProgress || tr.transientRetries == 0 || cls.Kind != ErrorKindTransient {
+		return false
+	}
+	if !containsAny(strings.ToLower(strings.TrimSpace(detail)),
+		"未返回回合结束信号即提前退出",
+		"未返回结果事件即提前退出",
+		"stream closed",
+		"stream disconnected",
+		"stream ended before",
+		"stream ended without",
+		"response ended prematurely",
+		"unexpected eof",
+	) {
+		return false
+	}
+	tr.rebuildSessionFresh("stream_broken", "历史会话连续异常中断，已改用新会话并带话题历史重试", detail)
 	return true
 }
 

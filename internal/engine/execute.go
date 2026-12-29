@@ -754,7 +754,10 @@ func (tr *turnRunner) runAttempts() {
 		}
 
 		cls := ClassifyRuntimeError(nil, tr.errText)
-		if tr.tryQuotaFailover(cls) || tr.trySessionRebuild(runReqSessID, cls, "stream", tr.errText) || tr.tryTransientErrorRetry(runReqSessID, cls) {
+		if tr.tryQuotaFailover(cls) ||
+			tr.trySessionRebuild(runReqSessID, cls, "stream", tr.errText) ||
+			tr.tryTransientErrorRetry(runReqSessID, cls) ||
+			tr.tryBrokenSessionRebuild(runReqSessID, cls, tr.errText) {
 			tr.attempt++
 			continue
 		}

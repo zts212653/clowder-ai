@@ -73,14 +73,30 @@ func TestACPCancelHelperProcess(t *testing.T) {
 			})
 		case "session/prompt":
 			activePromptID = append(json.RawMessage(nil), req.ID...)
-			if mode == "ignore_cancel_with_grandchild" {
-				// Spawn a grandchild that inherits stdout/stderr; if cancel fails to kill
-				// the full process tree, stdout will never hit EOF.
+			if mode == "ignore_cancel_with_grandchild" || mode == "crash_with_grandchild" {
+				// Spawn a grandchild that inherits stdio; if teardown fails to kill
+				// the full process tree, stdout/stderr/stdin will never hit EOF.
 				child := exec.Command(os.Args[0], "-test.run=TestACPCancelHelperProcess")
 				child.Env = append(os.Environ(), "GO_WANT_ACP_CANCEL_HELPER=grandchild")
+				child.Stdin = os.Stdin
 				child.Stdout = os.Stdout
 				child.Stderr = os.Stderr
 				_ = child.Start()
+				if mode == "crash_with_grandchild" {
+					// Wait briefly for the grandchild PID marker, emit stderr diagnostics,
+					// and exit immediately without returning a JSON-RPC prompt response.
+					if pidFile := os.Getenv("ACP_HELPER_CHILD_PID_FILE"); pidFile != "" {
+						deadline := time.Now().Add(2 * time.Second)
+						for time.Now().Before(deadline) {
+							if _, err := os.Stat(pidFile); err == nil {
+								break
+							}
+							time.Sleep(15 * time.Millisecond)
+						}
+					}
+					_, _ = os.Stderr.WriteString("fatal stream abort: upstream closed unexpectedly\n")
+					os.Exit(1)
+				}
 			}
 			// Emit one chunk so the caller knows prompt is actively streaming.
 			writeMsg(map[string]any{
@@ -275,6 +291,77 @@ func TestACPRunnerCancelDuringHandshake(t *testing.T) {
 	}
 	if time.Since(start) > 4*time.Second {
 		t.Fatalf("handshake cancel took too long: %v", time.Since(start))
+	}
+}
+
+func TestACPRunnerDetectsRootExitWithOrphanGrandchild(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	childPIDFile := filepath.Join(tmpDir, "orphan.pid")
+
+	r := &ACPRunner{
+		Binary:                     os.Args[0],
+		Args:                       []string{"-test.run=TestACPCancelHelperProcess"},
+		AllowConcurrentPromptSteer: true,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	handle, err := r.Run(ctx, RunRequest{
+		Cwd:    tmpDir,
+		Prompt: "hello",
+		Env: map[string]string{
+			"GO_WANT_ACP_CANCEL_HELPER": "crash_with_grandchild",
+			"ACP_HELPER_CHILD_PID_FILE": childPIDFile,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	var errText string
+	var sawDone bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ev := range handle.Events() {
+			switch ev.Kind {
+			case EventError:
+				errText = ev.Err
+			case EventDone:
+				sawDone = true
+			}
+		}
+	}()
+
+	start := time.Now()
+	select {
+	case <-done:
+	case <-time.After(4 * time.Second):
+		t.Fatal("ACP turn hung after root exit while orphan grandchild held inherited stdio pipes")
+	}
+	if !sawDone {
+		t.Fatalf("expected EventDone after root crash (elapsed=%v)", time.Since(start))
+	}
+	if !strings.Contains(errText, "ACP 子进程未返回回合结束信号即提前退出 (stream closed)") || !strings.Contains(errText, "fatal stream abort") {
+		t.Fatalf("expected premature exit error with stderr tail, got %q", errText)
+	}
+	if steerErr := handle.Steer(ctx, "still alive?"); steerErr == nil {
+		t.Fatal("expected Steer after root exit to fail, got nil")
+	}
+
+	raw, err := os.ReadFile(childPIDFile)
+	if err != nil {
+		t.Fatalf("expected orphan grandchild pid file: %v", err)
+	}
+	if pid, convErr := strconv.Atoi(strings.TrimSpace(string(raw))); convErr == nil && pid > 0 {
+		time.Sleep(150 * time.Millisecond)
+		if err := probeProcessDead(pid); err != nil {
+			if proc, findErr := os.FindProcess(pid); findErr == nil {
+				_ = proc.Kill()
+			}
+			t.Fatalf("orphan grandchild pid %d survived root exit teardown: %v", pid, err)
+		}
 	}
 }
 

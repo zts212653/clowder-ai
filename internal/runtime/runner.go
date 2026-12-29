@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	goruntime "runtime"
 	"strings"
 	"sync"
@@ -494,128 +493,6 @@ func (t *tailBuffer) String() string {
 
 type lineHandler func(line []byte, emit func(Event))
 
-type managedProcess struct {
-	cmd        *exec.Cmd
-	guard      *processGuard
-	stdin      io.WriteCloser
-	stdout     io.ReadCloser
-	stderrTail *tailBuffer
-	doneProc   chan struct{}
-	cleanup    func()
-}
-
-type stderrCallbackWriter func(chunk string)
-
-func (fn stderrCallbackWriter) Write(p []byte) (int, error) {
-	if len(p) > 0 && fn != nil {
-		fn(string(p))
-	}
-	return len(p), nil
-}
-
-func startManagedProcess(
-	ctx context.Context,
-	binary string,
-	args []string,
-	cwd string,
-	env []string,
-	cleanup func(),
-) (*managedProcess, error) {
-	return startManagedProcessWithStderr(ctx, binary, args, cwd, env, cleanup, nil)
-}
-
-func startManagedProcessWithStderr(
-	ctx context.Context,
-	binary string,
-	args []string,
-	cwd string,
-	env []string,
-	cleanup func(),
-	onStderr func(chunk string),
-) (*managedProcess, error) {
-	if resolved, ok := ResolveCLIBinary(binary); ok {
-		binary = resolved
-	} else if _, err := exec.LookPath(binary); err != nil {
-		if cleanup != nil {
-			cleanup()
-		}
-		return nil, fmt.Errorf("CLI %q not found in PATH: %w", binary, err)
-	}
-
-	cmd := exec.Command(binary, args...)
-	if cwd != "" {
-		cmd.Dir = cwd
-	}
-	cmd.Env = WithAgyAutoUpdateDisabledIfAgy(binary, env)
-	configureProcessGroup(cmd)
-
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		if cleanup != nil {
-			cleanup()
-		}
-		return nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdin.Close()
-		if cleanup != nil {
-			cleanup()
-		}
-		return nil, err
-	}
-	stderrTail := &tailBuffer{capBytes: stderrTailCap}
-	if onStderr != nil {
-		cmd.Stderr = io.MultiWriter(stderrTail, stderrCallbackWriter(onStderr))
-	} else {
-		cmd.Stderr = stderrTail
-	}
-
-	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
-		_ = stdout.Close()
-		if cleanup != nil {
-			cleanup()
-		}
-		return nil, fmt.Errorf("start %s: %w", binary, err)
-	}
-
-	guard := attachProcessGuard(cmd)
-	doneProc := make(chan struct{})
-	// Watch context cancellation and tear down the child process tree cleanly.
-	go func() {
-		select {
-		case <-ctx.Done():
-			guard.Terminate(cmd, killGraceDelay, doneProc)
-		case <-doneProc:
-		}
-	}()
-
-	return &managedProcess{
-		cmd:        cmd,
-		guard:      guard,
-		stdin:      stdin,
-		stdout:     stdout,
-		stderrTail: stderrTail,
-		doneProc:   doneProc,
-		cleanup:    cleanup,
-	}, nil
-}
-
-func (p *managedProcess) snapshotTree() {
-	if p == nil {
-		return
-	}
-	p.guard.SnapshotTree(p.cmd)
-}
-
-func (p *managedProcess) killNow() {
-	if p == nil {
-		return
-	}
-	p.guard.KillNow(p.cmd)
-}
-
 // emitEventUnlessCanceled forwards streaming events while ctx is still live,
 // guaranteeing zero post-cancel event leakage (unlike an unguarded select).
 func emitEventUnlessCanceled(ctx context.Context, ch chan<- Event, ev Event) bool {
@@ -639,16 +516,6 @@ func emitTerminalEvent(ch chan<- Event, ev Event) {
 	case ch <- ev:
 	case <-timer.C:
 	}
-}
-
-func (p *managedProcess) waitAndFinish() error {
-	err := p.cmd.Wait()
-	p.guard.Close()
-	close(p.doneProc)
-	if p.cleanup != nil {
-		p.cleanup()
-	}
-	return err
 }
 
 // runStreamingCLI spawns a one-shot CLI command, feeds stdinPrompt on stdin and closes EOF,
