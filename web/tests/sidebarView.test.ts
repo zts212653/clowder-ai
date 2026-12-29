@@ -9,6 +9,8 @@ import {
   canDragUnitInZone,
   collectReorderedTopicIdsForZone,
   createReorderRollbackTracker,
+  DEFAULT_SIDEBAR_VIEW_PREFS,
+  findActiveFolderEntry,
   findFolderUnreadSummary,
   getPrimaryProjectId,
   mergeReorderedProjectOrder,
@@ -23,7 +25,7 @@ import {
   splitPinnedTopics,
 } from "../src/lib/sidebarView.ts";
 import { applyManualTopicOrder, compareTopicsBySort } from "../src/lib/topicFilter.ts";
-import { buildSidebarTreeRows, sidebarAnchorId } from "../src/lib/topicTree.ts";
+import { buildSidebarTreeRows, collectAttachedHiddenSubtopicIds, sidebarAnchorId } from "../src/lib/topicTree.ts";
 import { makeTopic } from "./_helpers.ts";
 
 const P_A = { id: "p-clowder", name: "clowder-ai-air", path: "/repos/clowder", createdAt: "" };
@@ -398,15 +400,27 @@ test("reorder rollback tracker reverts consecutive failures to last confirmed or
   );
 });
 
-test("native parent-child tree degrades cleanly when parent or child is extracted as pinned", () => {
+test("pinned parent owns its hidden subtopics exclusively while independently visible children stay partitioned", () => {
   const parent = makeTopic({ id: "parent", projects: [P_A], pinned: true, sortOrder: 1 });
-  const child = makeTopic({ id: "child", projects: [P_A], sourceTopicId: "parent", pinned: false });
-  const { regularItems: afterParentPin } = splitPinnedTopics([parent, child], "activity");
-  const treeWithPinnedParent = buildSidebarTreeRows(afterParentPin, {}, null, { sortBy: "activity" });
-  assert.deepEqual(treeWithPinnedParent.rows.map((r) => [r.topic.id, r.hasChildren]), [["child", false]]);
+  const hiddenChild = makeTopic({ id: "child", projects: [P_A], sourceTopicId: "parent", isSubtopic: true, pinned: false });
+  const { pinnedItems, regularItems } = splitPinnedTopics([parent, hiddenChild], "activity");
+  const attachedIds = collectAttachedHiddenSubtopicIds(pinnedItems, [hiddenChild]);
+  const pinTree = buildSidebarTreeRows(pinnedItems, {}, "child", {
+    flatRoots: true,
+    hiddenSubtopics: [hiddenChild],
+    defaultCollapsedHidden: false,
+  });
+  const mainTree = buildSidebarTreeRows(
+    regularItems.filter((t) => !attachedIds.has(t.id)),
+    {},
+    "child",
+    { hiddenSubtopics: [hiddenChild], defaultCollapsedHidden: false },
+  );
+  assert.deepEqual(pinTree.rows.map((r) => [r.topic.id, r.depth]), [["parent", 0], ["child", 1]]);
+  assert.deepEqual(mainTree.rows, []);
 
   const parent2 = makeTopic({ id: "parent2", projects: [P_A], pinned: false });
-  const child2 = makeTopic({ id: "child2", projects: [P_A], sourceTopicId: "parent2", pinned: true, sortOrder: 1 });
+  const child2 = makeTopic({ id: "child2", projects: [P_A], sourceTopicId: "parent2", isSubtopic: true, pinned: true, sortOrder: 1 });
   const { regularItems: afterChildPin } = splitPinnedTopics([parent2, child2], "activity");
   const treeWithPinnedChild = buildSidebarTreeRows(afterChildPin, {}, null, { sortBy: "activity" });
   assert.deepEqual(treeWithPinnedChild.rows.map((r) => [r.topic.id, r.hasChildren]), [["parent2", false]]);
@@ -587,9 +601,82 @@ test("shouldAutoRevealSelection skips pin/anchor churn on same topic and trigger
   );
 });
 
-test("locating an unpinned hidden child uses its pinned parent's section", () => {
-  const parent = makeTopic({ id: "root", pinned: true });
-  const child = makeTopic({ id: "child", sourceTopicId: parent.id, isSubtopic: true, pinned: false });
-  assert.equal(sidebarLocateTarget(child.id, [parent, child]), parent);
-  assert.equal(sidebarLocateTarget(child.id, [child]), undefined);
+test("locating hidden and pinned/pending subtopics stops at the nearest independently visible row", () => {
+  const pinParent = makeTopic({ id: "root", pinned: true });
+  const quietChild = makeTopic({ id: "child", sourceTopicId: pinParent.id, isSubtopic: true, pinned: false });
+  assert.equal(sidebarLocateTarget(quietChild.id, [pinParent, quietChild]), pinParent);
+  assert.equal(sidebarLocateTarget(quietChild.id, [pinParent, quietChild], undefined, { expandedHiddenParentIds: { root: true } }), quietChild);
+  assert.equal(sidebarLocateTarget(quietChild.id, [pinParent, quietChild], undefined, { showHiddenSubtopics: true }), quietChild);
+  assert.equal(sidebarLocateTarget(quietChild.id, [quietChild]), undefined);
+
+  // Pending-approval unpinned child under pinned parent locates itself; pinned child under regular parent locates itself and owns its quiet child.
+  const pending = new Map([[quietChild.id, 1]]);
+  assert.equal(sidebarLocateTarget(quietChild.id, [pinParent, quietChild], pending), quietChild);
+
+  const regParent = makeTopic({ id: "reg", pinned: false });
+  const pinChild = makeTopic({ id: "pin-c", sourceTopicId: regParent.id, isSubtopic: true, pinned: true });
+  const grandQuiet = makeTopic({ id: "grand-q", sourceTopicId: pinChild.id, isSubtopic: true, pinned: false });
+  const nested = [regParent, pinChild, grandQuiet];
+  assert.equal(sidebarLocateTarget(pinChild.id, nested), pinChild);
+  assert.equal(sidebarLocateTarget(grandQuiet.id, nested), pinChild);
+  assert.equal(sidebarLocateTarget(grandQuiet.id, nested, undefined, { expandedHiddenParentIds: { "pin-c": true } }), grandQuiet);
+});
+
+test("project groups attach hidden subtopics under both manual sections and ungrouped parents", () => {
+  assert.equal(DEFAULT_SIDEBAR_VIEW_PREFS.showHiddenSubtopics, false);
+  const project = { ...P_A, topicGroups: ["Core"] };
+  const secParent = makeTopic({ id: "sec-p", projects: [project], groupName: "Core" });
+  const secSub = makeTopic({
+    id: "sec-sub",
+    projects: [project],
+    sourceTopicId: "sec-p",
+    isSubtopic: true,
+    status: "working",
+    unreadCount: 3,
+  });
+  const ungroupedParent = makeTopic({ id: "ug-p", projects: [project] });
+  const ungroupedSub = makeTopic({
+    id: "ug-sub",
+    projects: [project],
+    sourceTopicId: "ug-p",
+    isSubtopic: true,
+  });
+  const baseOpts = {
+    projects: [project],
+    sortBy: "activity" as const,
+    projectOrder: [],
+    collapsedParentIds: {},
+    hiddenSubtopics: [secSub, ungroupedSub],
+    activeTopicId: "sec-sub",
+  };
+
+  // Quiet collapsed mode: parents show collapsed subtopic count without leaking unread or inflating group count.
+  const [quietGroup] = buildSidebarProjectGroups([secParent, ungroupedParent], {
+    ...baseOpts,
+    collapsedProjectIds: { [project.id]: true },
+    defaultCollapsedHidden: true,
+  });
+  assert.equal(quietGroup.count, 2);
+  assert.equal(quietGroup.unreadCount, 0);
+  assert.equal(quietGroup.hasActiveTopic, true);
+  assert.equal(quietGroup.sections[0].tree.rows[0].collapsed, true);
+  assert.equal(quietGroup.sections[0].tree.rows[0].descendantCount, 1);
+  assert.equal(quietGroup.sections[0].tree.rows[0].descendantWorking, true);
+  assert.equal(quietGroup.tree.rows[0].collapsed, true);
+  assert.equal(quietGroup.tree.rows[0].descendantCount, 1);
+  assert.deepEqual(findActiveFolderEntry([quietGroup], "sec-sub"), {
+    folderKey: `section:${project.id}::Core`,
+    index: 0,
+  });
+
+  // Show-hidden mode: expands both trees and includes attached subtopics in folder/section counts.
+  const [shownGroup] = buildSidebarProjectGroups([secParent, ungroupedParent], {
+    ...baseOpts,
+    collapsedProjectIds: {},
+    defaultCollapsedHidden: false,
+  });
+  assert.equal(shownGroup.count, 4);
+  assert.equal(shownGroup.sections[0].topics.length, 2);
+  assert.deepEqual(shownGroup.sections[0].tree.rows.map((r) => r.topic.id), ["sec-p", "sec-sub"]);
+  assert.deepEqual(shownGroup.tree.rows.map((r) => r.topic.id), ["ug-p", "ug-sub"]);
 });

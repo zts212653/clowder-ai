@@ -25,8 +25,10 @@ test("quiet descendants are searchable, keep approval cards and anchor to the ma
   const sub = makeTopic({ id: "sub", sourceTopicId: root.id, isSubtopic: true, title: "build", status: "error", unreadCount: 1 });
   const list = [sub, root];
   assert.deepEqual(filterTopics(list, [], "", EMPTY_TOPIC_FILTER).pool, [root]);
+  assert.deepEqual(filterTopics(list, [], "", EMPTY_TOPIC_FILTER, "", undefined, true).pool, list);
   assert.deepEqual(filterTopics(list, [], "build", EMPTY_TOPIC_FILTER).items, [sub]);
   assert.equal(computeTopicStatusCounts(list, []).unread, 0);
+  assert.equal(computeTopicStatusCounts(list, [], undefined, undefined, true).unread, 1);
   assert.equal(sidebarAnchorId(sub.id, list), root.id);
   assert.equal(selectionAfterDelete(list, sub.id), root.id);
   assert.equal(countUnreadBadgeTopics([], list), 0);

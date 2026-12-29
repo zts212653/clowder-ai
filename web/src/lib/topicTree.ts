@@ -16,6 +16,8 @@ export interface SidebarTreeRow {
   topic: Topic;
   hasChildren: boolean;
   collapsed: boolean;
+  defaultCollapsed?: boolean;
+  quiet?: boolean;
   descendantCount: number;
   descendantWorking: boolean;
   descendantUrgent: boolean;
@@ -38,10 +40,16 @@ export interface SidebarTopUnit {
   rows: SidebarTreeRow[];
 }
 
+export type HiddenSubtopicIndex = ReadonlyMap<string, Topic[]>;
+
 export interface BuildSidebarTreeOptions {
   sortBy?: TopicSortBy;
   maxVisualDepth?: number;
   unreadExcludeTopicId?: string | null;
+  hiddenSubtopics?: readonly Topic[] | HiddenSubtopicIndex;
+  defaultCollapsedHidden?: boolean;
+  expandedHiddenParentIds?: Readonly<Record<string, boolean>>;
+  flatRoots?: boolean;
 }
 
 export interface BuiltSidebarTree {
@@ -52,8 +60,10 @@ export interface BuiltSidebarTree {
 
 interface TreeNode {
   topic: Topic;
+  hidden: boolean;
+  hasVisibleChildren: boolean;
   children: TreeNode[];
-  subtreeTopics: Topic[];
+  subtreeNodes: TreeNode[];
 }
 
 interface TreeSortMeta {
@@ -86,11 +96,15 @@ function compareTreeSortMeta(
   return a.tieBreakId.localeCompare(b.tieBreakId);
 }
 
-function computeTreeNodeMeta(node: TreeNode, sortBy: TopicSortBy): TreeSortMeta {
+function computeTreeNodeMeta(node: TreeNode, sortBy: TopicSortBy, quietHidden: boolean): TreeSortMeta {
   const pinnedTopics: Topic[] = [];
+  const countedTopics: Topic[] = [];
   let latestActivity = "";
   let latestCreatedAt = "";
-  for (const tp of node.subtreeTopics) {
+  for (const n of node.subtreeNodes) {
+    if (quietHidden && !node.hidden && n.hidden) continue;
+    const tp = n.topic;
+    countedTopics.push(tp);
     if (tp.pinned) pinnedTopics.push(tp);
     const act = getTopicActivityTimestamp(tp);
     if (!latestActivity || compareActivityTimestampsDesc(act, latestActivity) < 0) latestActivity = act;
@@ -98,7 +112,7 @@ function computeTreeNodeMeta(node: TreeNode, sortBy: TopicSortBy): TreeSortMeta 
     if (!latestCreatedAt || compareActivityTimestampsDesc(cr, latestCreatedAt) < 0) latestCreatedAt = cr;
   }
   pinnedTopics.sort((a, b) => compareTopicsBySort(a, b, sortBy));
-  const orderedAll = [...node.subtreeTopics].sort((a, b) => compareTopicsBySort(a, b, "manual"));
+  const orderedAll = [...countedTopics].sort((a, b) => compareTopicsBySort(a, b, "manual"));
   const pinned = pinnedTopics.length > 0;
   return {
     pinned,
@@ -116,24 +130,82 @@ function computeDescendantAgg(
   node: TreeNode,
   activeTopicId?: string | null,
   unreadExcludeTopicId?: string | null,
+  quietHidden = false,
 ) {
   let count = 0;
   let working = false;
   let urgent = false;
   let active = false;
   let unread = 0;
-  for (let i = 1; i < node.subtreeTopics.length; i++) {
-    const tp = node.subtreeTopics[i];
+  for (let i = 1; i < node.subtreeNodes.length; i++) {
+    const child = node.subtreeNodes[i];
+    const tp = child.topic;
     count++;
     if (tp.status === "working") working = true;
-    if (tp.status === "needs_reply" || tp.status === "error") urgent = true;
     if (activeTopicId && tp.id === activeTopicId) active = true;
+    if (quietHidden && child.hidden) continue;
+    if (tp.status === "needs_reply" || tp.status === "error") urgent = true;
     if (!tp.archived && tp.id !== unreadExcludeTopicId) unread += tp.unreadCount ?? 0;
   }
   return { count, working, urgent, active, unread };
 }
 
-function buildTopicForest(topics: Topic[]): { roots: Topic[]; childrenMap: Map<string, Topic[]> } {
+export function indexHiddenSubtopics(
+  hiddenSubtopics?: readonly Topic[] | HiddenSubtopicIndex,
+): HiddenSubtopicIndex {
+  if (!hiddenSubtopics) return new Map();
+  if (!Array.isArray(hiddenSubtopics)) return hiddenSubtopics as HiddenSubtopicIndex;
+  const map = new Map<string, Topic[]>();
+  for (const t of hiddenSubtopics) {
+    const pid = t.sourceTopicId?.trim() || "";
+    if (!pid || pid === t.id) continue;
+    const list = map.get(pid);
+    if (list) list.push(t);
+    else map.set(pid, [t]);
+  }
+  return map;
+}
+
+function collectAttachedHiddenSubtopics(
+  anchors: readonly Topic[],
+  hiddenSubtopics?: readonly Topic[] | HiddenSubtopicIndex,
+): Topic[] {
+  const byParent = indexHiddenSubtopics(hiddenSubtopics);
+  if (!anchors.length || byParent.size === 0) return [];
+  const seen = new Set(anchors.map((t) => t.id));
+  const extra: Topic[] = [];
+  const queue = anchors.map((t) => t.id);
+  while (queue.length > 0) {
+    const pid = queue.pop()!;
+    for (const child of byParent.get(pid) ?? []) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      extra.push(child);
+      queue.push(child.id);
+    }
+  }
+  return extra;
+}
+
+export function collectAttachedHiddenSubtopicIds(
+  anchors: readonly Topic[],
+  hiddenSubtopics?: readonly Topic[] | HiddenSubtopicIndex,
+): Set<string> {
+  return new Set(collectAttachedHiddenSubtopics(anchors, hiddenSubtopics).map((t) => t.id));
+}
+
+export function appendAttachedHiddenSubtopics(
+  roots: Topic[],
+  hiddenSubtopics?: readonly Topic[] | HiddenSubtopicIndex,
+): Topic[] {
+  const extra = collectAttachedHiddenSubtopics(roots, hiddenSubtopics);
+  return extra.length === 0 ? roots : [...roots, ...extra];
+}
+
+function buildTopicForest(
+  topics: Topic[],
+  keepSubtopicsRoot = false,
+): { roots: Topic[]; childrenMap: Map<string, Topic[]> } {
   const byId = new Map<string, Topic>();
   for (const t of topics) byId.set(t.id, t);
 
@@ -151,7 +223,7 @@ function buildTopicForest(topics: Topic[]): { roots: Topic[]; childrenMap: Map<s
   const childrenMap = new Map<string, Topic[]>();
   const roots: Topic[] = [];
   for (const t of topics) {
-    const parentId = t.sourceTopicId?.trim() || "";
+    const parentId = keepSubtopicsRoot && t.isSubtopic ? "" : (t.sourceTopicId?.trim() || "");
     if (parentId && parentId !== t.id && byId.has(parentId) && !resolvesToCycle(t.id, parentId)) {
       const list = childrenMap.get(parentId);
       if (list) list.push(t);
@@ -182,20 +254,44 @@ export function buildSidebarTreeRows(
   const maxVisualDepth = options?.maxVisualDepth ?? MAX_VISUAL_TREE_DEPTH;
   const unreadExcludeTopicId =
     options?.unreadExcludeTopicId !== undefined ? options.unreadExcludeTopicId : activeTopicId;
-  const { roots, childrenMap } = buildTopicForest(topics);
+  const quietHidden = Boolean(options?.defaultCollapsedHidden);
+  const expandedHidden = options?.expandedHiddenParentIds;
+  const visibleIds = new Set(topics.map((t) => t.id));
+  const { roots, childrenMap } = options?.flatRoots
+    ? { roots: topics, childrenMap: new Map<string, Topic[]>() }
+    : buildTopicForest(topics, quietHidden);
+  const hiddenChildrenMap = indexHiddenSubtopics(options?.hiddenSubtopics);
 
-  const buildNode = (topic: Topic): TreeNode => {
-    const childNodes = (childrenMap.get(topic.id) ?? []).map(buildNode);
-    const subtreeTopics: Topic[] = [topic];
-    for (const c of childNodes) subtreeTopics.push(...c.subtreeTopics);
-    return { topic, children: childNodes, subtreeTopics };
+  const buildNode = (topic: Topic, hidden: boolean, ancestors: Set<string>): TreeNode => {
+    const nextAncestors = new Set(ancestors);
+    nextAncestors.add(topic.id);
+    const visibleKids = (childrenMap.get(topic.id) ?? [])
+      .filter((c) => !nextAncestors.has(c.id))
+      .map((c) => buildNode(c, false, nextAncestors));
+    const hiddenKids = (hiddenChildrenMap.get(topic.id) ?? [])
+      .filter((c) => !visibleIds.has(c.id) && !nextAncestors.has(c.id))
+      .map((c) => buildNode(c, true, nextAncestors));
+    const childNodes = [...visibleKids, ...hiddenKids];
+    const node: TreeNode = {
+      topic,
+      hidden,
+      hasVisibleChildren: visibleKids.length > 0,
+      children: childNodes,
+      subtreeNodes: [],
+    };
+    node.subtreeNodes.push(node);
+    for (const c of childNodes) node.subtreeNodes.push(...c.subtreeNodes);
+    return node;
   };
 
   const walkNode = (node: TreeNode, depth: number, targetRows: SidebarTreeRow[]) => {
     const hasChildren = node.children.length > 0;
-    const collapsed = hasChildren && Boolean(collapsedParentIds[node.topic.id]);
+    const defaultCollapsed = hasChildren && quietHidden && !node.hasVisibleChildren;
+    const collapsed =
+      hasChildren &&
+      (defaultCollapsed ? !expandedHidden?.[node.topic.id] : Boolean(collapsedParentIds[node.topic.id]));
     const agg = hasChildren
-      ? computeDescendantAgg(node, activeTopicId, unreadExcludeTopicId)
+      ? computeDescendantAgg(node, activeTopicId, unreadExcludeTopicId, quietHidden)
       : { count: 0, working: false, urgent: false, active: false, unread: 0 };
 
     targetRows.push({
@@ -205,6 +301,8 @@ export function buildSidebarTreeRows(
       topic: node.topic,
       hasChildren,
       collapsed,
+      defaultCollapsed,
+      quiet: quietHidden && node.hidden,
       descendantCount: agg.count,
       descendantWorking: agg.working,
       descendantUrgent: agg.urgent,
@@ -214,7 +312,11 @@ export function buildSidebarTreeRows(
 
     if (hasChildren && !collapsed) {
       const sortedKids = [...node.children].sort((a, b) =>
-        compareTreeSortMeta(computeTreeNodeMeta(a, sortBy), computeTreeNodeMeta(b, sortBy), sortBy),
+        compareTreeSortMeta(
+          computeTreeNodeMeta(a, sortBy, quietHidden),
+          computeTreeNodeMeta(b, sortBy, quietHidden),
+          sortBy,
+        ),
       );
       for (const kid of sortedKids) walkNode(kid, depth + 1, targetRows);
     }
@@ -223,8 +325,8 @@ export function buildSidebarTreeRows(
   let hasTreeBranches = false;
   const units: SidebarTopUnit[] = [];
   for (const r of roots) {
-    const node = buildNode(r);
-    const meta = computeTreeNodeMeta(node, sortBy);
+    const node = buildNode(r, false, new Set());
+    const meta = computeTreeNodeMeta(node, sortBy, quietHidden);
     const branchRows: SidebarTreeRow[] = [];
     walkNode(node, 0, branchRows);
     const isBranch = node.children.length > 0;
@@ -290,13 +392,52 @@ export function resolveLineageSpawnTarget(
  * Returns all ancestor topic IDs that need to be expanded in the sidebar tree so `topic`
  * becomes visible.
  */
-export function sidebarAnchorId(id: string | null, topics: Topic[], pending?: ReadonlyMap<string, number>) {
-  const active = topics.find((t) => t.id === id);
-  if (!active || !isHiddenSubtopic(active, pending)) return id;
-  return ancestorTopicIdsForTopic(active, topics, true).at(-1) ?? id;
+/**
+ * Walks up `sourceTopicId` from a hidden subtopic until the nearest independently visible topic
+ * (`!isHiddenSubtopic`, e.g., root, pinned subtopic, or pending-approval subtopic).
+ */
+export function resolveHiddenSubtopicAttachment(
+  topic: Topic,
+  topics: readonly Topic[],
+  pending?: ReadonlyMap<string, number>,
+): { owner: Topic; ancestorsTopDown: string[] } | null {
+  if (!isHiddenSubtopic(topic, pending)) return null;
+  const byId = new Map<string, Topic>();
+  for (const t of topics) byId.set(t.id, t);
+  const chain: string[] = [];
+  const seen = new Set<string>([topic.id]);
+  let parentId = topic.sourceTopicId?.trim() || "";
+  while (parentId && !seen.has(parentId)) {
+    seen.add(parentId);
+    const parent = byId.get(parentId);
+    if (!parent || parent.archived) break;
+    chain.push(parent.id);
+    if (!isHiddenSubtopic(parent, pending)) {
+      return { owner: parent, ancestorsTopDown: chain.reverse() };
+    }
+    parentId = parent.sourceTopicId?.trim() || "";
+  }
+  return null;
 }
 
-export function ancestorTopicIdsForTopic(topic: Topic, allTopics: Topic[], stopAtMain = false): string[] {
+export function sidebarAnchorId(
+  id: string | null,
+  topics: Topic[],
+  pending?: ReadonlyMap<string, number>,
+  opts?: { showHiddenSubtopics?: boolean; expandedHiddenParentIds?: Readonly<Record<string, boolean>> },
+) {
+  if (opts?.showHiddenSubtopics) return id;
+  const active = topics.find((t) => t.id === id);
+  if (!active) return id;
+  const attached = resolveHiddenSubtopicAttachment(active, topics, pending);
+  if (!attached) return isHiddenSubtopic(active, pending) ? null : id;
+  for (const ancestorId of attached.ancestorsTopDown) {
+    if (!opts?.expandedHiddenParentIds?.[ancestorId]) return ancestorId;
+  }
+  return id;
+}
+
+export function ancestorTopicIdsForTopic(topic: Topic, allTopics: Topic[]): string[] {
   const byId = new Map<string, Topic>();
   for (const t of allTopics) {
     byId.set(t.id, t);
@@ -307,9 +448,7 @@ export function ancestorTopicIdsForTopic(topic: Topic, allTopics: Topic[], stopA
   while (parentId && !seen.has(parentId)) {
     seen.add(parentId);
     out.push(parentId);
-    const parent = byId.get(parentId);
-    if (stopAtMain && !parent?.isSubtopic) break;
-    parentId = parent?.sourceTopicId?.trim() || "";
+    parentId = byId.get(parentId)?.sourceTopicId?.trim() || "";
   }
   return out;
 }

@@ -55,6 +55,8 @@ interface SidebarViewMenuProps {
   viewPrefs: SidebarViewPrefs;
   onChangeGroupBy: (next: TopicGroupBy) => void;
   onChangeSortBy: (next: TopicSortBy) => void;
+  hiddenSubtopicsCount: number;
+  onToggleShowHiddenSubtopics: () => void;
   filter: TopicFilterState;
   filterActive: boolean;
   matchedCount: number;
@@ -296,6 +298,7 @@ function SidebarFilterAgentSection({
 
 function SidebarViewMenuMainRows({
   viewPrefs,
+  hiddenSubtopicsCount,
   archivedOnly,
   archivedCount,
   openSub,
@@ -303,11 +306,13 @@ function SidebarViewMenuMainRows({
   setOpenSub,
   onChangeGroupBy,
   onChangeSortBy,
+  onToggleShowHiddenSubtopics,
   onToggleArchived,
   hasCustomProjectOrder = false,
   onResetProjectOrder,
 }: {
   viewPrefs: SidebarViewPrefs;
+  hiddenSubtopicsCount: number;
   archivedOnly: boolean;
   archivedCount: number;
   openSub: "group" | "sort" | null;
@@ -315,6 +320,7 @@ function SidebarViewMenuMainRows({
   setOpenSub: React.Dispatch<React.SetStateAction<"group" | "sort" | null>>;
   onChangeGroupBy: (next: TopicGroupBy) => void;
   onChangeSortBy: (next: TopicSortBy) => void;
+  onToggleShowHiddenSubtopics: () => void;
   onToggleArchived: () => void;
   hasCustomProjectOrder?: boolean;
   onResetProjectOrder?: () => void;
@@ -355,6 +361,24 @@ function SidebarViewMenuMainRows({
           setOpenSub(null);
         }}
       />
+
+      <button
+        type="button"
+        role="switch"
+        aria-checked={viewPrefs.showHiddenSubtopics}
+        className="sb-view-row"
+        onMouseEnter={() => setOpenSub(null)}
+        onClick={onToggleShowHiddenSubtopics}
+      >
+        <span>{L("显示隐藏子话题", "Show hidden subtopics")}</span>
+        <span className="sb-view-row-val">
+          {hiddenSubtopicsCount > 0 && <span className="sb-filter-cnt">{hiddenSubtopicsCount}</span>}
+          <span
+            className={`sb-view-switch${viewPrefs.showHiddenSubtopics ? " is-on" : ""}`}
+            aria-hidden="true"
+          />
+        </span>
+      </button>
 
       <button
         type="button"
@@ -463,6 +487,7 @@ export function SidebarViewMenu(props: SidebarViewMenuProps) {
     >
       <SidebarViewMenuMainRows
         viewPrefs={viewPrefs}
+        hiddenSubtopicsCount={props.hiddenSubtopicsCount}
         archivedOnly={filter.status === "archived"}
         archivedCount={statusCounts.archived}
         openSub={openSub}
@@ -470,6 +495,7 @@ export function SidebarViewMenu(props: SidebarViewMenuProps) {
         setOpenSub={setOpenSub}
         onChangeGroupBy={props.onChangeGroupBy}
         onChangeSortBy={props.onChangeSortBy}
+        onToggleShowHiddenSubtopics={props.onToggleShowHiddenSubtopics}
         onToggleArchived={() => props.onToggleStatus("archived")}
         hasCustomProjectOrder={props.hasCustomProjectOrder}
         onResetProjectOrder={props.onResetProjectOrder}
