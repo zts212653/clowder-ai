@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/library"
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
@@ -396,5 +398,34 @@ process.stdin.on("end", () => {
 	}), http.StatusOK, &testRes)
 	if !testRes.OK || !strings.Contains(testRes.Message, "中继连通正常") {
 		t.Fatalf("expected OK probe result using stored secret, got %+v", testRes)
+	}
+}
+
+func TestPluginDiscoveryWarmStopsOnClose(t *testing.T) {
+	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version":   1,
+			"topic":     plugins.DiscoverTopic,
+			"generated": time.Now().UTC().Format(time.RFC3339),
+			"plugins": []map[string]any{{
+				"id": "warm-demo", "name": "Warm Demo", "version": "1.0.0", "repo": "alice/warm-demo",
+			}},
+		})
+	}))
+	defer catalog.Close()
+	t.Setenv("CLOWDER_PLUGIN_CATALOG", catalog.URL)
+
+	srv, _, _, dbPath := newTestServer(t)
+	pluginsDir := filepath.Join(filepath.Dir(dbPath), "plugins")
+	srv.SetPluginsManager(plugins.NewManager(pluginsDir, srv.runners))
+
+	srv.WarmPluginDiscovery()
+	if err := srv.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	// Past the warm delay the cancelled background warm-up must not recreate the data dir.
+	time.Sleep(1800 * time.Millisecond)
+	if _, err := os.Stat(filepath.Join(pluginsDir, "discover-cache.json")); !os.IsNotExist(err) {
+		t.Fatalf("plugin discovery cache resurrected after Close: stat err=%v", err)
 	}
 }

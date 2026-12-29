@@ -62,6 +62,27 @@ func (s *Server) SetPluginsManager(pm *plugins.Manager) {
 	})
 }
 
+// WarmPluginDiscovery preloads the plugin discovery cache on the server lifecycle
+// background wait group so Close cancels the warm delay and reaps it before returning.
+func (s *Server) WarmPluginDiscovery() {
+	pm := s.plugins
+	if pm == nil {
+		return
+	}
+	s.lifecycle.mu.Lock()
+	ctx := s.lifecycle.ctx
+	if s.lifecycle.closed || ctx == nil || ctx.Err() != nil {
+		s.lifecycle.mu.Unlock()
+		return
+	}
+	s.lifecycle.bgWG.Add(1)
+	s.lifecycle.mu.Unlock()
+	go func() {
+		defer s.lifecycle.bgWG.Done()
+		pm.WarmDiscoverCache(ctx)
+	}()
+}
+
 func (s *Server) attachPluginLibrarySyncer() {
 	if s.plugins == nil || s.libraryState.mgr == nil {
 		return

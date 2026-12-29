@@ -48,3 +48,16 @@ func TestIsolateTestHomeRedirectsAndRestores(t *testing.T) {
 		t.Fatalf("expected isolated temp dir %q removed on cleanup, stat err=%v", isoHome, err)
 	}
 }
+
+func TestIsolateTestHomeUnlessSkipsForHelperEnv(t *testing.T) {
+	origHost := filepath.Join(t.TempDir(), "orig-host")
+	t.Setenv("HOME", origHost)
+	t.Setenv("USERPROFILE", origHost)
+	t.Setenv("CLOWDER_TEST_HELPER_PROBE", "1")
+
+	cleanup := IsolateTestHomeUnless("CLOWDER_TEST_HELPER_PROBE")
+	defer cleanup()
+	if got := HostHomeDir(); !SamePath(got, origHost) {
+		t.Fatalf("helper env must skip home isolation, got %q want %q", got, origHost)
+	}
+}
