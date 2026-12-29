@@ -145,6 +145,13 @@ function toRequestTransportError(err: unknown, isRemote: boolean, timedOut: bool
   return apiErr;
 }
 
+interface JsonResponse {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  json: () => Promise<unknown> | unknown;
+}
+
 export async function req<T>(path: string, init?: ReqOptions, hostId?: string): Promise<T> {
   const { timeoutMs, signal: callerSignal, ...fetchInit } = init ?? {};
   // hostId semantics: undefined -> current active host; "" -> explicitly bound to localhost; non-empty -> bound remote host.
@@ -171,12 +178,7 @@ export async function req<T>(path: string, init?: ReqOptions, hostId?: string): 
     }, timeoutMs);
   }
 
-  let res: {
-    ok: boolean;
-    status: number;
-    statusText: string;
-    json: () => Promise<unknown> | unknown;
-  };
+  let res: JsonResponse | undefined;
   try {
     if (isRemote) {
       res = await relayClient.request(path, {
@@ -197,10 +199,13 @@ export async function req<T>(path: string, init?: ReqOptions, hostId?: string): 
         },
       });
     }
+    // fetch resolves at headers. Keep the timeout and caller cancellation
+    // connected until the response body has also been consumed.
+    return await readJsonResponse<T>(res);
   } catch (err) {
-    if (callerSignal?.aborted) {
-      throw err;
-    }
+    if (callerSignal?.aborted) throw err;
+    // Preserve HTTP errors and malformed JSON instead of reporting an outage.
+    if (res && (!res.ok || !timedOut)) throw err;
     throw toRequestTransportError(err, isRemote, timedOut);
   } finally {
     if (timer !== null) clearTimeout(timer);
@@ -208,7 +213,9 @@ export async function req<T>(path: string, init?: ReqOptions, hostId?: string): 
       callerSignal.removeEventListener("abort", onCallerAbort);
     }
   }
+}
 
+async function readJsonResponse<T>(res: JsonResponse): Promise<T> {
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`;
     let code: string | undefined;

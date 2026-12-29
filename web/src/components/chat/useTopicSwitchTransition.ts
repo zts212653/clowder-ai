@@ -5,6 +5,7 @@ export type TopicSwitchPhase = "idle" | "exiting" | "entering";
 
 export const SWITCH_BEAM_DELAY_MS = 95;
 export const SWITCH_EXIT_MAX_WAIT_MS = 600;
+const SWITCH_RETRY_AFTER_MS = 4_000;
 export const SWITCH_ENTER_DURATION_MS = 230;
 
 export function compareTopicVerticalOrder(
@@ -68,6 +69,8 @@ export function useTopicSwitchTransition<TView>(params: {
   direction: TopicSwitchDirection;
   enterSeq: number;
   showBeam: boolean;
+  showRetry: boolean;
+  restartWait: () => void;
   onEnterAnimationEnd: () => void;
 } {
   const { topicId, messagesLoaded, loadFailed = false, currentView } = params;
@@ -85,7 +88,7 @@ export function useTopicSwitchTransition<TView>(params: {
     seq: number;
   }>({ topicId, active: false, seq: 0 });
   const [releasedTopicId, setReleasedTopicId] = useState<string | null>(null);
-  const [showBeam, setShowBeam] = useState(false);
+  const [progress, setProgress] = useState<{ topicId: string; slow: boolean } | null>(null);
 
   // Measure direction synchronously from current sidebar geometry when switching topics.
   if (committedTopicIdRef.current !== topicId) {
@@ -97,6 +100,7 @@ export function useTopicSwitchTransition<TView>(params: {
   }
 
   const isColdLoading = !messagesLoaded && !loadFailed;
+  const showRetry = isColdLoading && progress?.topicId === topicId && progress.slow;
   const isExitHolding =
     isColdLoading &&
     releasedTopicId !== topicId &&
@@ -150,13 +154,16 @@ export function useTopicSwitchTransition<TView>(params: {
   }, [isExitHolding, topicId]);
 
   useEffect(() => {
-    if (!isColdLoading) {
-      setShowBeam(false);
-      return;
-    }
-    const timer = setTimeout(() => setShowBeam(true), SWITCH_BEAM_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [isColdLoading, topicId]);
+    if (showRetry) return;
+    setProgress(null);
+    if (!isColdLoading) return;
+    const beam = setTimeout(() => setProgress({ topicId, slow: false }), SWITCH_BEAM_DELAY_MS);
+    const retry = setTimeout(() => setProgress({ topicId, slow: true }), SWITCH_RETRY_AFTER_MS);
+    return () => {
+      clearTimeout(beam);
+      clearTimeout(retry);
+    };
+  }, [isColdLoading, topicId, showRetry]);
 
   const onEnterAnimationEnd = () => {
     setEnterState((prev) => (prev.active ? { ...prev, active: false } : prev));
@@ -167,7 +174,9 @@ export function useTopicSwitchTransition<TView>(params: {
     phase: effectivePhase,
     direction: directionRef.current,
     enterSeq: resolvedSeq,
-    showBeam,
+    showBeam: isColdLoading && progress?.topicId === topicId && !progress.slow,
+    showRetry,
+    restartWait: () => setProgress(null),
     onEnterAnimationEnd,
   };
 }

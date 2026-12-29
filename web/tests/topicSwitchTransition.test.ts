@@ -61,11 +61,22 @@ test("useTopicSwitchTransition releases exit phase on timeout, load failure, and
         assert.equal(latest.displayView, "view-B-empty");
         assert.equal(latest.showBeam, true);
 
+        // A slow response should not leave the empty timeline with only a beam.
+        await act(async () => { t.mock.timers.tick(4_000); });
+        assert.equal(latest.showBeam, false);
+        assert.equal(latest.showRetry, true);
+        await act(async () => { latest.restartWait(); });
+        assert.equal(latest.showRetry, false);
+        assert.equal(latest.displayView, "view-B-empty");
+        await act(async () => { t.mock.timers.tick(4_000); });
+        assert.equal(latest.showRetry, true);
+
         // When B finally finishes loading, it still glides in cleanly and hides the beam
         await render({ topicId: "B", messagesLoaded: true, view: "view-B-loaded" });
         assert.equal(latest.phase, "entering");
         assert.equal(latest.displayView, "view-B-loaded");
         assert.equal(latest.showBeam, false);
+        assert.equal(latest.showRetry, false);
 
         // Switch to cold topic C and immediately fail: exit phase and beam clear at once
         await render({ topicId: "C", messagesLoaded: false, view: "view-C-empty" });
@@ -117,9 +128,22 @@ test("useTopicStream recovers cold topics from stalled SSE, transient fetch erro
 
       let listHandler: (url: URL) => Promise<{ status?: number; messages: Message[]; hasMore?: boolean }> =
         async () => ({ messages: [], hasMore: false });
-      t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+      const stalled: AbortSignal[] = [];
+      let lastSignal: AbortSignal | undefined;
+      t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input), "http://localhost");
+        if (url.pathname.endsWith("/partial/messages") && stalled.length < 2) {
+          const signal = init!.signal!;
+          stalled.push(signal);
+          return new Response(new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('{"messages":['));
+              signal.addEventListener("abort", () => controller.error(signal.reason), { once: true });
+            },
+          }));
+        }
         if (url.pathname.endsWith("/messages")) {
+          lastSignal = init?.signal ?? undefined;
           const res = await listHandler(url);
           return Response.json(res, { status: res.status ?? 200 });
         }
@@ -256,6 +280,45 @@ test("useTopicStream recovers cold topics from stalled SSE, transient fetch erro
         assert.equal(latest.resolvedTopicMessagesLoaded, true);
         assert.equal(latest.resolvedTopicMessagesLoadError, false);
         assert.equal(latest.resolvedTopicMessages[0]?.content, "after-retry");
+
+        // A 200 with a stalled body must still time out. Leaving during the
+        // next attempt cancels it and cannot poison the next visit.
+        const partial = makeTopic({ id: "partial" });
+        const ready = () => act(async () => { FakeEventSource.instances.at(-1)!.emit("ready", {}); });
+        const { SNAPSHOT_FETCH_TIMEOUT_MS } = await vite.ssrLoadModule("/src/hooks/topicStreamEcho.ts");
+        await render(partial, [partial]);
+        await ready();
+        await flushMicrotasks();
+        await act(async () => { t.mock.timers.tick(SNAPSHOT_FETCH_TIMEOUT_MS); });
+        assert.equal(stalled[0].aborted, true);
+        await act(async () => { t.mock.timers.tick(streamMod.COLD_SNAPSHOT_RETRY_DELAYS_MS[0]); });
+        await flushMicrotasks();
+        assert.equal(stalled.length, 2);
+        await render(tpFail, [tpFail, partial]);
+        assert.equal(stalled[1].aborted, true);
+        listHandler = async () => ({ messages: [makeMessage({ topicId: partial.id, content: "fresh" })] });
+        await render(partial, [tpFail, partial]);
+        await ready();
+        await flushMicrotasks();
+        assert.equal(latest.resolvedTopicMessages[0]?.content, "fresh");
+        assert.equal(latest.resolvedTopicMessagesLoadError, false);
+
+        // SSE ready supersedes the fallback even if its transport ignores abort.
+        const superseded = makeTopic({ id: "superseded" });
+        const fallback = Promise.withResolvers<{ status: number; messages: Message[] }>();
+        const current = Promise.withResolvers<{ messages: Message[] }>();
+        listHandler = () => fallback.promise;
+        await render(superseded, [superseded]);
+        await act(async () => { t.mock.timers.tick(streamMod.COLD_SSE_READY_FALLBACK_MS); });
+        const oldSignal = lastSignal;
+        listHandler = () => current.promise;
+        await ready();
+        assert.equal(oldSignal?.aborted, true);
+        assert.equal(lastSignal?.aborted, false);
+        await act(async () => { fallback.resolve({ status: 403, messages: [] }); });
+        assert.equal(latest.resolvedTopicMessagesLoadError, false);
+        await act(async () => { current.resolve({ messages: [] }); });
+        assert.equal(latest.resolvedTopicMessagesAuthoritative, true);
       } finally {
         await act(async () => {
           root.unmount();

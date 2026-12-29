@@ -564,12 +564,17 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
             if (e.target === e.currentTarget) transition.onEnterAnimationEnd();
           }}
         >
-          {!viewProps.messagesLoaded && viewProps.messagesLoadError && (
-            <div className="empty-state" role="alert">
-              <h2>{L("消息加载失败", "Failed to load messages")}</h2>
-              <p>{L("未能获取该会话的消息记录，请重试。", "Could not fetch messages for this conversation. Please retry.")}</p>
-              {viewProps.onRetryLoadMessages && (
-                <button type="button" className="btn subtle" onClick={viewProps.onRetryLoadMessages}>
+          {!props.messagesLoaded && (props.messagesLoadError || transition.showRetry) && (
+            <div className="empty-state" role={props.messagesLoadError ? "alert" : "status"}>
+              <h2>{props.messagesLoadError ? L("消息加载失败", "Failed to load messages") : L("消息加载较慢", "Messages are slow to load")}</h2>
+              <p>{props.messagesLoadError
+                ? L("未能获取该会话的消息记录，请重试。", "Could not fetch messages for this conversation. Please retry.")
+                : L("可以继续等待，或重试加载消息。", "You can keep waiting or retry.")}</p>
+              {props.onRetryLoadMessages && (
+                <button type="button" className="btn subtle" onClick={() => {
+                  transition.restartWait();
+                  props.onRetryLoadMessages?.();
+                }}>
                   {L("重试", "Retry")}
                 </button>
               )}
