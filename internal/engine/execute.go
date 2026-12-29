@@ -438,7 +438,7 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 		if !latestTP.EndlessMode && cliSessID == "" {
 			res.Prompt = formatParentGoalPrefix(tr.lineage.Relations, tr.turnLocale) + res.Prompt
 		}
-		if goalPrefix := formatEndlessGoalPrefixForTurn(latestTP, tr.agent, isDMTurn, tr.turnLocale); goalPrefix != "" && (cliSessID == "" || strings.TrimSpace(latestTP.EndlessGoal) == "" || isDMTurn) {
+		if goalPrefix := formatEndlessGoalPrefixForTurn(latestTP, tr.agent, isDMTurn, tr.turnLocale); goalPrefix != "" && (cliSessID == "" || strings.TrimSpace(latestTP.EndlessGoal) == "" || isDMTurn || tr.env.endlessGoalChanged(tr.sessLastContextHash)) {
 			if strings.TrimSpace(res.Prompt) != "" {
 				res.Prompt = goalPrefix + "\n\n" + res.Prompt
 			} else {

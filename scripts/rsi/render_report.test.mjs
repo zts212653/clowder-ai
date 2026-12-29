@@ -222,6 +222,13 @@ review_at: 2025-01-01T01:00:00Z`;
   assert.deepEqual(signals(rounds + dead + ratchet + "\n".repeat(200)), [repair]);
   assert.deepEqual(signals(OP_MD.slice(OP_MD.indexOf("## 约束锁尺"))), [stop]);
   const complete = rounds + dead + verify;
+  for (const key of ["EndlessGoal: 旧目标", "endlessgoal:", "endlessgoal: A\nEndlessGoal: B", "endless_goal: A"]) {
+    const output = review(pr + "\n" + key, "A", complete);
+    assert.match(output, /^\[账本自修信号\].*endlessgoal.*顶栏/m);
+  }
+  const combined = review(pr + "\nendlessgoal: A", "A", rounds + "\n".repeat(200));
+  assert.equal(combined.split(repair).length, 2);
+  assert.match(combined, /^\[账本自修信号\].*死路.*endlessgoal/m);
   assert.deepEqual(signals(complete + three), []);
   assert.deepEqual(signals(complete + four), [stop]);
   const selfLock = "离线收紧假想敌导致解空间自锁";
