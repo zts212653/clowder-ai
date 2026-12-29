@@ -536,8 +536,10 @@ func TestSpawnReturnEndlessParentSkipsSteerForRegularButNotError(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	runner := newControlledSteerRunner(nil)
-	t.Cleanup(runner.Release)
 	eng, st := setupControlledReturnEngine(t, runner, "子任务已完成")
+	t.Cleanup(runner.Release)
+	const delay = 50 * time.Millisecond
+	eng.SetEndlessTuningForTest(nil, delay, delay, 0)
 	src := mustTopic(t, st, store.Topic{Title: "RSI源话题", LeadAgentID: "claude", EndlessMode: true})
 	mustPost(t, eng, src.ID, "@claude 先跑长任务")
 	waitSignal(t, runner.started, "timed out waiting for claude public turn")
@@ -555,15 +557,31 @@ func TestSpawnReturnEndlessParentSkipsSteerForRegularButNotError(t *testing.T) {
 	if err != nil || runner.SteerCalls() != 1 || len(qs.Items) != 2 {
 		t.Fatalf("regular RSI returns must queue without steer: items=%d steer=%d err=%v", len(qs.Items), runner.SteerCalls(), err)
 	}
-	_, _ = st.SetTopicEndlessMode(ctx, src.ID, false)
+	before := mustGetTopic(t, st, src.ID).EndlessRounds
+	runner.release <- struct{}{}
+	waitSignal(t, runner.started, "batched return did not start")
+	mustTopic(t, st, store.Topic{Title: "待回传", SourceTopicID: src.ID, ReturnTopicID: src.ID, ReturnAgentID: "claude", Status: store.TopicWorking})
 	runner.Release()
-	waitUntil(t, 10*time.Second, func() bool {
-		qs, err := st.GetTopicQueueState(ctx, src.ID)
-		return err == nil && len(qs.Items) == 0 && runner.RunCalls() >= 2 && len(eng.ActiveAgents(src.ID)) == 0
-	}, "batched RSI returns drained")
-	eng.Wait()
+	drainQueue(t, eng, st, src.ID)
+	time.Sleep(2 * delay)
+	if got := mustGetTopic(t, st, src.ID).EndlessRounds; got != before+1 {
+		t.Fatalf("rounds %d -> %d, want one increment, runs=%d", before, got, runner.RunCalls())
+	}
 	if ps := runner.Prompts(); len(ps) != 2 || !strings.Contains(ps[1], "回传甲") || !strings.Contains(ps[1], "回传乙") {
 		t.Fatalf("expected one batched return turn, got %d prompts", len(ps))
+	}
+}
+
+func TestSettleWorkingTopicIfIdleAfterFailedQueueLaunch(t *testing.T) {
+	t.Parallel()
+	eng, st, _ := logEngine(t)
+	tp := mustTopic(t, st, store.Topic{Title: "回传未启动", LeadAgentID: "claude", EndlessMode: true, Status: store.TopicWorking})
+	defer eng.CancelEndlessTimer(tp.ID)
+	// A failed launch leaves the target on the queue with no active slot.
+	sysEntry(t, st, tp.ID, "回传", "目标", "claude", 0)
+	eng.settleWorkingTopicIfIdle(tp.ID)
+	if got := mustGetTopic(t, st, tp.ID); got.Status != store.TopicIdle || got.EndlessRounds != tp.EndlessRounds {
+		t.Fatalf("failed launch: status=%s rounds=%d", got.Status, got.EndlessRounds)
 	}
 }
 

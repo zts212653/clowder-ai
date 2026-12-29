@@ -342,6 +342,12 @@ func (e *Engine) continueEndlessIfActive(topicID, finishingAgentID string, reply
 		}
 		return true
 	}
+	if qs, qErr := e.store.GetTopicQueueState(ctx, topicID); qErr == nil && !qs.Paused && len(qs.Items) > 0 {
+		e.resetEndlessNoToolStreak(topicID)
+		// A finishing reply yields to the upcoming drain. The nil-reply safety
+		// net runs after a drain attempt and must settle if nothing launched.
+		return reply != nil
+	}
 	e.mu.Lock()
 	if e.endless.cancelEpoch[topicID] != startEpoch {
 		e.mu.Unlock()

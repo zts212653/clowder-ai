@@ -560,6 +560,10 @@ func (e *Engine) enqueue(task queuedTask) error {
 		e.mu.Unlock()
 		return ErrQueueFull
 	}
+	if task.requireStopEpoch && task.endlessRound == 0 && task.trigger.SenderType == store.SenderSystem &&
+		normalizeChannel(task.replyChannel) == store.ChannelPublic {
+		e.cancelEndlessTimerLocked(task.topicID)
+	}
 	if task.prioritize && len(s.queue) > 0 {
 		s.queue = append([]queuedTask{task}, s.queue...)
 	} else {
@@ -681,14 +685,14 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 		stillBusy := e.topicHasBusyLocked(key.topicID, "")
 		skipSettle := e.handover.draining || e.handover.shuttingDown || e.slotCoord.pendingParallelFinals[key.topicID] > 0
 		e.mu.Unlock()
-		if !stillBusy && !skipSettle {
-			e.settleWorkingTopicIfIdle(key.topicID)
-		}
 		if onDrained != nil {
 			onDrained(key.topicID, key.agentID, lastMsgID)
 		}
 		if !skipSettle {
 			e.tryDrainTopic(key.topicID)
+			if !stillBusy {
+				e.settleWorkingTopicIfIdle(key.topicID)
+			}
 		}
 		e.recordIngressReplies(key.topicID)
 		return queuedTask{}, nil, nil, false
