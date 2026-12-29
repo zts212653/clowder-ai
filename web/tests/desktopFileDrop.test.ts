@@ -218,7 +218,7 @@ test("macOS screenshot thumbnail is attached as an image while ordinary files st
   };
   stubGlobals(t, fakeWindow, { elementFromPoint: () => makeFakeDropTarget("chat") });
 
-  let readable = true;
+  let respond = () => new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "Content-Type": "image/png" } });
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     if (String(input).endsWith("/dropped-files")) {
       const items = [
@@ -228,9 +228,7 @@ test("macOS screenshot thumbnail is attached as an image while ordinary files st
       return new Response(JSON.stringify({ items, target: "chat" }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     assert.equal(String(input), "http://127.0.0.1:49995/dropped-file/tok-shot");
-    return readable
-      ? new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "Content-Type": "image/png" } })
-      : new Response("gone", { status: 404 });
+    return respond();
   }) as typeof fetch;
   setDesktopBridgeForTest({ bridgeUrl: "http://127.0.0.1:49995", token: "mac-secret", platform: "darwin", canOpenSettings: true, supportsFileDrop: true });
 
@@ -253,9 +251,12 @@ test("macOS screenshot thumbnail is attached as an image while ordinary files st
   assert.deepEqual(ok.notices, []);
 
   // An unreadable screenshot must say so instead of leaving a path the agents cannot open.
-  readable = false;
-  const failed = await drop();
-  assert.deepEqual(failed.paths, ["/Users/demo/notes.md"]);
-  assert.equal(failed.added.length, 0);
-  assert.equal(failed.notices.length, 1);
+  const cutOff = () => new Response(new ReadableStream({ pull: (c) => c.error(new Error("cut off")) }), { status: 200 });
+  for (const failure of [() => new Response("gone", { status: 404 }), cutOff]) {
+    respond = failure;
+    const failed = await drop();
+    assert.deepEqual(failed.paths, ["/Users/demo/notes.md"]);
+    assert.equal(failed.added.length, 0);
+    assert.equal(failed.notices.length, 1);
+  }
 });

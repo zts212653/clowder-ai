@@ -89,7 +89,7 @@ func TestResolveDroppedFilesEndpointAndAccessControl(t *testing.T) {
 	if len(got.Items) != 3 {
 		t.Fatalf("expected 3 items (file + dir + screenshot), got %+v", got.Items)
 	}
-	if got.Items[0].Transient || got.Items[1].Transient {
+	if got.Items[0].Transient || got.Items[1].Transient || isTransientDropPath("/tmp/TemporaryItems/NSIRD_notes.txt") {
 		t.Fatalf("ordinary paths must stay path references: %+v", got.Items[:2])
 	}
 	if shot := got.Items[2]; shot.Path != shotPath || !shot.Transient || shot.ReadToken == "" {
