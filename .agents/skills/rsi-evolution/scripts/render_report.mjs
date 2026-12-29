@@ -139,12 +139,13 @@ function parseHeader(markdown) {
   const src = String(markdown ?? "").replace(/^\uFEFF/, "");
   const fm = src.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
   const meta = Object.create(null);
+  const commentKeys = new Set(["status_tone", "topic_id", "evidence_at", "review_at", "baseline", "current", "target"]);
   if (fm) {
     for (const raw of fm[1].split(/\r?\n/)) {
       const m = raw.trim().match(/^([^:#]+):\s*(.*)$/);
       if (m) {
         const key = m[1].trim().toLowerCase();
-        const value = key === "last_progress" || key === "evidence_ref" || key === "prior_refs" ? m[2] : m[2].replace(/(?:^|\s+)#.*$/, "");
+        const value = commentKeys.has(key) ? m[2].replace(/(?:^|\s+)#.*$/, "") : m[2];
         meta[key] = key in meta ? null : value.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
       }
     }
