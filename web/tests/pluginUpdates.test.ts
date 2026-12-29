@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { DiscoveredPlugin, PluginInfo, PluginUpdateCheckItem } from "../src/lib/api/systemTypes.ts";
 import {
+  availablePluginIds,
   comparePluginSemver,
   discoverInstallNotice,
+  indexDiscoveredPluginsByID,
+  isCheckablePlugin,
+  mergePluginUpdatesWithDiscover,
   needsPluginReinstall,
   resolveDiscoveredPluginState,
 } from "../src/lib/pluginUpdates.ts";
@@ -49,6 +54,88 @@ test("resolveDiscoveredPluginState detects updatable, up-to-date, and non-downgr
   assert.deepEqual(
     resolveDiscoveredPluginState({ id: "fresh", version: "1.0.0", installed: true, installedVersion: "0.9.0" }, installed, true),
     { installed: false, updatable: false, currentVersion: "" },
+  );
+});
+
+test("mergePluginUpdatesWithDiscover surfaces catalog updates while preserving explicit checks", () => {
+  const makePlugin = (over: Partial<PluginInfo>): PluginInfo => ({
+    id: "demo",
+    name: "Demo",
+    version: "1.0.0",
+    kind: "cli",
+    enabled: true,
+    dir: "/plugins/demo",
+    sourceType: "git",
+    source: "https://github.com/org/plugins.git",
+    ...over,
+  });
+  const makeDiscover = (over: Partial<DiscoveredPlugin>): DiscoveredPlugin => ({
+    id: "demo",
+    name: "Demo",
+    version: "1.2.0",
+    kind: "cli",
+    repo: "org/plugins",
+    repoUrl: "https://github.com/org/plugins",
+    source: "https://github.com/org/plugins.git",
+    stars: 0,
+    ...over,
+  });
+
+  const plugins: PluginInfo[] = [
+    makePlugin({ id: "alpha", version: "1.0.0" }),
+    makePlugin({ id: "beta", version: "1.0.0", source: "", sourceType: "" }),
+    makePlugin({ id: "checked-clean", version: "1.0.0" }),
+    makePlugin({ id: "checked-content", version: "1.0.0" }),
+    makePlugin({ id: "legacy", version: "1.0.0", supersededByBuiltin: true }),
+    makePlugin({ id: "up-to-date", version: "2.0.0" }),
+  ];
+  const discover: DiscoveredPlugin[] = [
+    makeDiscover({ id: "alpha", version: "1.1.0" }),
+    makeDiscover({ id: "alpha", version: "1.3.0" }),
+    makeDiscover({ id: "beta", version: "1.0.5" }),
+    makeDiscover({ id: "checked-clean", version: "1.4.0" }),
+    makeDiscover({ id: "legacy", version: "2.0.0" }),
+    makeDiscover({ id: "up-to-date", version: "1.9.0" }),
+  ];
+  const checked: Record<string, PluginUpdateCheckItem> = {
+    "checked-clean": {
+      id: "checked-clean",
+      currentVersion: "1.0.0",
+      latestVersion: "1.0.0",
+      sourceType: "git",
+      checkable: true,
+      updateAvailable: false,
+      changeType: "none",
+    },
+    "checked-content": {
+      id: "checked-content",
+      currentVersion: "1.0.0",
+      latestVersion: "1.0.0",
+      sourceType: "git",
+      checkable: true,
+      updateAvailable: true,
+      changeType: "content",
+    },
+  };
+
+  const discoverByID = indexDiscoveredPluginsByID(discover);
+  assert.equal(discoverByID.get("alpha")?.version, "1.3.0");
+  assert.equal(isCheckablePlugin(plugins[0]), true);
+  assert.equal(isCheckablePlugin(plugins[1]), false);
+
+  const merged = mergePluginUpdatesWithDiscover(plugins, discoverByID, checked);
+  assert.equal(merged.alpha?.updateAvailable, true);
+  assert.equal(merged.alpha?.latestVersion, "1.3.0");
+  assert.equal(merged.beta?.updateAvailable, true);
+  assert.equal(merged.beta?.checkable, true);
+  assert.equal(merged["checked-clean"]?.updateAvailable, false);
+  assert.equal(merged["checked-content"]?.changeType, "content");
+  assert.equal(merged.legacy, undefined);
+  assert.equal(merged["up-to-date"], undefined);
+
+  assert.deepEqual(
+    availablePluginIds(merged, plugins).sort(),
+    ["alpha", "beta", "checked-content"],
   );
 });
 

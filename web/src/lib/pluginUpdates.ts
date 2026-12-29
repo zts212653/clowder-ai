@@ -72,8 +72,66 @@ export function resolveDiscoveredPluginState(
   return { installed: true, updatable: cmp !== null && cmp > 0, currentVersion };
 }
 
-export function availablePluginIds(updates: Record<string, PluginUpdateCheckItem>) {
-  return Object.values(updates).filter((item) => item.updateAvailable).map((item) => item.id);
+export function isCheckablePlugin(
+  plugin: Pick<PluginInfo, "source" | "sourceType">,
+): boolean {
+  return Boolean(plugin.source && (plugin.sourceType === "git" || plugin.sourceType === "local"));
+}
+
+export function indexDiscoveredPluginsByID(
+  discoverPlugins?: readonly DiscoveredPlugin[],
+): Map<string, DiscoveredPlugin> {
+  const byID = new Map<string, DiscoveredPlugin>();
+  for (const item of discoverPlugins ?? []) {
+    const prev = byID.get(item.id);
+    if (!prev) {
+      byID.set(item.id, item);
+      continue;
+    }
+    const cmp = comparePluginSemver(item.version, prev.version);
+    if (cmp !== null && cmp > 0) {
+      byID.set(item.id, item);
+    }
+  }
+  return byID;
+}
+
+export function mergePluginUpdatesWithDiscover(
+  plugins: readonly PluginInfo[],
+  discoverByID: ReadonlyMap<string, DiscoveredPlugin>,
+  checkedUpdates: Record<string, PluginUpdateCheckItem>,
+): Record<string, PluginUpdateCheckItem> {
+  const merged: Record<string, PluginUpdateCheckItem> = { ...checkedUpdates };
+  for (const p of plugins) {
+    if (p.supersededByBuiltin || merged[p.id]) continue;
+    const candidate = discoverByID.get(p.id);
+    const cmp = candidate ? comparePluginSemver(candidate.version, p.version) : null;
+    if (!candidate || cmp === null || cmp <= 0) continue;
+    merged[p.id] = {
+      id: p.id,
+      currentVersion: p.version,
+      latestVersion: candidate.version,
+      currentCommit: p.commit,
+      sourceType: p.sourceType ?? "",
+      source: p.source || candidate.source,
+      checkable: true,
+      updateAvailable: true,
+      changeType: "version",
+    };
+  }
+  return merged;
+}
+
+export function availablePluginIds(
+  updates: Record<string, PluginUpdateCheckItem>,
+  plugins?: readonly PluginInfo[],
+) {
+  const superseded = plugins
+    ? new Set(plugins.filter((p) => p.supersededByBuiltin).map((p) => p.id))
+    : null;
+  return Object.values(updates)
+    .filter((item) => item.updateAvailable && !superseded?.has(item.id))
+    .map((item) => item.id);
 }
 
 export function needsPluginReinstall(

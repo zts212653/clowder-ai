@@ -23,6 +23,7 @@ export interface DiscoverPluginsViewProps {
   installingDiscover: ReadonlyMap<string, string>;
   discoverInstallErrors: ReadonlyMap<string, string>;
   authenticatingSourceId: string | null;
+  updateBusy?: boolean;
   onQueryChange: (q: string) => void;
   onInstall: (item: DiscoveredPlugin) => void;
   onAuthenticateSource: (source: DiscoverSourceStatus) => void;
@@ -116,6 +117,7 @@ interface DiscoverPluginRowProps {
   isInstalling: boolean;
   needsSignIn: boolean;
   isSigningIn: boolean;
+  updateBusy?: boolean;
   installError?: string;
   onInstall: (item: DiscoveredPlugin) => void;
 }
@@ -128,11 +130,12 @@ function DiscoverPluginRow({
   isInstalling,
   needsSignIn,
   isSigningIn,
+  updateBusy,
   installError,
   onInstall,
 }: DiscoverPluginRowProps) {
   const { L } = useI18n();
-  const actionBusy = isInstalling || isSigningIn;
+  const actionBusy = isInstalling || isSigningIn || Boolean(updateBusy);
   const showActionBtn = !isInstalled || isUpdatable;
   return (
     <div className="plg-row-wrap">
@@ -334,6 +337,7 @@ export function DiscoverPluginsView({
   installingDiscover,
   discoverInstallErrors,
   authenticatingSourceId,
+  updateBusy,
   onQueryChange,
   onInstall,
   onAuthenticateSource,
@@ -505,6 +509,7 @@ export function DiscoverPluginsView({
                   isInstalling={installingDiscover.has(key) || installingIDSet.has(item.id)}
                   needsSignIn={needsSignIn}
                   isSigningIn={isSigningIn}
+                  updateBusy={updateBusy}
                   installError={discoverInstallErrors.get(key)}
                   onInstall={onInstall}
                 />

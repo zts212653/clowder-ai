@@ -24,6 +24,7 @@ type PluginUpdateResult struct {
 	CurrentCommit  string `json:"currentCommit,omitempty"`
 	LatestCommit   string `json:"latestCommit,omitempty"`
 	Error          string `json:"error,omitempty"`
+	Err            error  `json:"-"`
 }
 
 func pluginFiles(dir string) (map[string]string, error) {
@@ -306,7 +307,7 @@ func (c *updateCandidate) result() PluginUpdateResult {
 	return PluginUpdateResult{
 		ID: c.ID, Name: c.name, Status: status, ChangeType: c.ChangeType,
 		CurrentVersion: c.CurrentVersion, LatestVersion: c.LatestVersion,
-		CurrentCommit: c.CurrentCommit, LatestCommit: c.LatestCommit, Error: c.Error,
+		CurrentCommit: c.CurrentCommit, LatestCommit: c.LatestCommit, Error: c.Error, Err: c.failure,
 	}
 }
 
