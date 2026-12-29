@@ -68,11 +68,13 @@ function hasValidCheck(rows, afterIdx, targetIds, requireAblation) {
   return rows.slice(afterIdx + 1).some((c) => isVerifiedCheck(c, requireAblation) && testsRefs(c).some((ref) => wanted.has(ref)));
 }
 
-function hasMultiTargetWithoutScope(rounds, epochs = []) {
+function hasMultiTargetWithoutScope(rounds, epochs = [], verifications = []) {
   if (!rounds.length) return false;
   const scoped = rounds.filter((r) => String(r.scope || "").trim()).length;
   if (scoped > 0 && scoped < rounds.length) return true;
   if (scoped > 0) return false;
+  const judges = verifications.map(({ judge }) => judge.replace(/\s*[（(].*$/, "").trim()).filter((j) => /[./\\]/.test(j));
+  if (new Set(judges).size >= 2) return true;
   const activeEpochs = epochs.filter((e) => !/封存|归档|sealed|archive/i.test(e.name) && !extractTrend(e));
   for (const e of activeEpochs) {
     const col = e.cols.findIndex((c) => /^(题目|子目标|scope|target)$/i.test(c.trim()));
@@ -132,11 +134,11 @@ function evaluateScopeSignals(rounds, meta) {
   return alerts;
 }
 
-export function detectDriftAlert(rounds, lineCount = 0, hasRecords = false, epochs = [], meta) {
+export function detectDriftAlert(rounds, lineCount = 0, hasRecords = false, epochs = [], meta, verifications = []) {
   const bloatNote = lineCount > MAX_HOT_LEDGER_LINES
     ? `主账本已膨胀至 ${lineCount} 行（热窗上限 ${MAX_HOT_LEDGER_LINES} 行）：请将旧代际归档至 rsi/archive/。`
     : "";
-  if (hasMultiTargetWithoutScope(rounds, epochs)) {
+  if (hasMultiTargetWithoutScope(rounds, epochs, verifications)) {
     return { tone: "warn", stagnant: false, missingScope: true, signal: "", title: "多子目标缺 scope 列：暂停跨目标漂移判定", body: ["请为 ## 轮次 补齐 scope 列。", bloatNote].filter(Boolean).join(" ") };
   }
   const alerts = evaluateScopeSignals(rounds, meta);
@@ -254,7 +256,7 @@ export function parseEvolutionMarkdown(markdown) {
     lastProgress: meta.last_progress || (rounds.at(-1)?.id ?? "暂无轮次"),
     steers: tableObjs(sec(/约束|steer/i)).map((o) => ({ seq: o.seq || "#?", source: o.source || "本机人类发言", state: o.state || "待消化", tone: tone(o.tone, "green"), quote: o.quote || "", effect: o.effect || "" })),
     rounds,
-    driftAlert: detectDriftAlert(rounds, lineCount, hasRecords, epochs, meta),
+    driftAlert: detectDriftAlert(rounds, lineCount, hasRecords, epochs, meta, verifications),
     epochs,
     lineage: tableObjs(sec(/谱系|lineage/i)).map((o) => ({ id: o.id || "", parent: o.parent || "", label: o.label || o.id || "", state: o.state || "", tone: tone(o.tone) })),
     deadEnds: tableObjs(sec(/死路|dead/i)).map((o) => ({ title: o.title || "", badge: o.badge || "已记录", tone: tone(o.tone, "danger"), reason: o.reason || "", reopen: o.reopen || "" })),
@@ -636,12 +638,34 @@ function reviewLedger(input) {
   console.log(`${evidence} | 复查 ${review_at ? short(review_at) : "未填"} · ${schedule}${active}${prior_refs ? ` | 先验 ${short(prior_refs)}` : ""} | 反馈不代表达标`);
   const repairHints = [], dir = path.dirname(path.resolve(input));
   const repoRoot = path.basename(dir) === "rsi" ? path.dirname(dir) : dir;
-  const { truth_ref, judge_ref } = report.meta;
+  const gitAt = (cwd) => (...args) => execFileSync("git", ["--no-optional-locks", "--literal-pathspecs", ...args], {
+    cwd, env: { ...process.env, LC_ALL: "C" }, encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+  }).trim();
+  const cur = report.meta;
+  const { truth_ref } = cur;
+  if (cur.epoch && (cur.metric || cur.target)) try {
+    const git = gitAt(dir), base = path.basename(input);
+    const history = git("log", "-n", "10", "-G", "^(epoch|metric|target):", "--format=%H", "--", base);
+    for (const rev of new Set(["HEAD", ...history.split(/\s+/).filter(Boolean)])) {
+      let prev;
+      try { prev = parseHeader(git("show", rev + ":./" + base)).meta; } catch { continue; }
+      if (prev.epoch && prev.epoch !== cur.epoch) break;
+      const key = ["metric", "target"].find((k) => prev[k] && cur[k] && prev[k] !== cur[k]);
+      if (prev.epoch === cur.epoch && key) {
+        console.log(`[修尺校准] 主指标或目标在同一代际（${cur.epoch}）内被改写（${prev[key]} → ${cur[key]}）；请升代（e_k→e_{k+1}）并在新尺子上重测旧冠军。`);
+        break;
+      }
+    }
+  } catch { /* 非 Git 账本或尚无提交 */ }
   if ("truth_ref" in report.meta && (!truth_ref || truth_ref.split(",").some((s) => {
     const ref = s.trim();
     return !/^(https?:\/\/|#)/i.test(ref) && (!ref || ![dir, repoRoot].some((d) => fs.existsSync(path.resolve(d, ref.split("#")[0]))));
   }))) repairHints.push("truth_ref 为空或指向的外部真值规则文件不存在，请先核实真值口径并落盘。");
-  if ("judge_ref" in report.meta) {
+  const explicit = "judge_ref" in cur;
+  const champion = cur.champion_ref?.match(/git:([0-9a-f]{7,40})\b/i)?.[1];
+  const judge_ref = explicit ? cur.judge_ref : champion && ["eval", "judge"].find((d) => fs.statSync(path.join(repoRoot, d), { throwIfNoEntry: false })?.isDirectory());
+  if (explicit || judge_ref) {
     const raw = (judge_ref || "").replaceAll("\\", "/"), at = raw.lastIndexOf("@");
     const hash = at > raw.lastIndexOf("/") ? raw.slice(at + 1) : "";
     const file = hash ? raw.slice(0, at) : raw;
@@ -650,16 +674,15 @@ function reviewLedger(input) {
       repairHints.push("judge_ref 为空、路径无效或本地裁判不存在。");
     } else try {
       const judgeAbs = path.resolve(repoRoot, judge), base = path.basename(judgeAbs);
-      const git = (...args) => execFileSync("git", ["--no-optional-locks", "--literal-pathspecs", ...args], { cwd: path.dirname(judgeAbs), env: { ...process.env, LC_ALL: "C" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true }).trim();
+      const git = gitAt(path.dirname(judgeAbs));
       if (git("rev-parse", "--is-inside-work-tree") !== "true") throw new Error("not a git repository");
       const dirty = git("status", "--porcelain", "--untracked-files=normal", "--", base);
       const snapshot = (rev = "HEAD") => git("rev-parse", "--verify", rev + ":./" + base);
-      const champion = report.meta.champion_ref?.match(/git:([0-9a-f]{7,40})\b/i)?.[1];
       const changed = `[裁判变更待复验] 本地裁判 ${judge} 相对本代际锁定快照已变更（或存在未提交改动）；请升代重测旧基线后再判定晋级。`;
       if (dirty || (hash ? !snapshot().startsWith(hash.toLowerCase()) : champion && snapshot() !== snapshot(champion))) console.log(changed);
       if (!hash && !champion) repairHints.push(`请锁定 judge_ref: ${judge}@${snapshot().slice(0, 12)}`);
     } catch (err) {
-      repairHints.push(String(err.stderr || err.message).includes("not a git repository") ? "judge_ref 所在目录不在 Git 仓，无法核验快照。" : "judge_ref 无法读取裁判快照，请核实版本。");
+      if (explicit) repairHints.push(String(err.stderr || err.message).includes("not a git repository") ? "judge_ref 所在目录不在 Git 仓，无法核验快照。" : "judge_ref 无法读取裁判快照，请核实版本。");
     }
   }
   const missingDeadEnds = !report.hasDeadEndsSection || (report.hasFailures && !report.deadEnds.length);
