@@ -475,10 +475,12 @@ status: 一段足够长的状态说明，避免和标题挤在同一行
 | R1 | 未晋级 |`);
   assertCleanHtml(html);
   assert.match(html, /每日排名[\s\S]*排名越靠前越好[\s\S]*较前日 ↑16[\s\S]*逐轮损益[\s\S]*分代多维棘轮/);
-  assert.doesNotMatch(html, /lower_is_better|本地代理 Δ|真实目标 Δ|data-label="本地代理"/);
+  assert.match(html, /<svg[^>]*><title>每日排名 · A · 排名越靠前越好<\/title>/);
+  assert.doesNotMatch(html, /越低越好|lower_is_better|本地代理 Δ|真实目标 Δ|data-label="本地代理"/);
   assert.match(html, /class="n">~105 \/ 663/);
   assert.match(html, /git:a\/b<\/span><span[^>]*>snap:c/);
   const latency = board("## 棘轮\n### P99\n> lower_is_better 目标 100ms\n| date | HTTP |\n|---|---|\n| 2026-12-29 | 120ms |");
+  assert.match(latency, /<svg[^>]*><title>P99 · HTTP · 越低越好<\/title>/);
   assert.match(latency, /越低越好[\s\S]*<text [^>]*>目标 100ms<\/text>/);
   assert.doesNotMatch(board("## 轮次"), /class="card trends"/);
 });
