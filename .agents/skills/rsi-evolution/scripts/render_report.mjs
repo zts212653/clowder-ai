@@ -32,6 +32,7 @@ export const MAX_HOT_LEDGER_LINES = 200;
 const PENDING_RE = /待(?:独立)?(?:复验|盲评)/;
 const NEGATIVE_RE = /(?:[未无不]|没有)(?:能|获|取得)?(?:刷新)?(?:净收益|晋级|刷新|新冠军)|未通过|不通过|回退|退化|破底线|失败|驳回|淘汰|保留\s*(?:旧|原基线|#\d+|v\d+|baseline[-_ ]?\d+)/i;
 const NEGATIVE_G = new RegExp(NEGATIVE_RE.source, "gi");
+const OFFLINE_NEG_RE = /无解|NO-GO|离线(?:未晋级|失败|驳回|回退|未通过|不通过)/i;
 
 function isValidDay(day) { const d = new Date(day); return Number.isFinite(+d) && d.toISOString().startsWith(day); }
 
@@ -70,15 +71,16 @@ export function detectDriftAlert(rounds, lineCount = 0, hasRecords = false) {
     if (r.epoch?.trim()) epochs.add(r.epoch.trim());
     stalled++;
   }
+  const selfLocked = stalled >= 5 && rounds.slice(-5).filter((r) => /升尺子/.test(r.layer ?? "") || OFFLINE_NEG_RE.test(r.result ?? "")).length >= 3;
   const bloatNote = lineCount > MAX_HOT_LEDGER_LINES
     ? `主账本已膨胀至 ${lineCount} 行（热窗上限 ${MAX_HOT_LEDGER_LINES} 行）：请将旧代际归档至 rsi/archive/，剥离历史偶发约束防路径锁死。`
     : "";
   const body = ["先否决收益上限落在测量噪声底内或低于最小有效推进阈值的微调，扩域扫描代理尺子盲区，重审死路中的自设伪约束。", bloatNote].filter(Boolean).join(" ");
   if (ids.length >= 3) {
-    return { tone: "warn", stagnant: true, title: `同层内卷黄牌预警：${ids.reverse().join(" → ")} 连续 ${ids.length} 轮「同层调参」无推进`, body };
+    return { tone: "warn", stagnant: true, selfLocked, title: `同层内卷黄牌预警：${ids.reverse().join(" → ")} 连续 ${ids.length} 轮「同层调参」无推进`, body };
   }
   if (stalled >= 5 || epochs.size >= 2) {
-    return { tone: "warn", stagnant: true, title: `冠军停滞 / 伪升代偏航预警：连续 ${stalled} 轮未晋级`, body };
+    return { tone: "warn", stagnant: true, selfLocked, title: `冠军停滞 / 伪升代偏航预警：连续 ${stalled} 轮未晋级`, body };
   }
   if (!rounds.length) {
     const missingNote = hasRecords
@@ -437,7 +439,7 @@ function reviewLedger(input) {
   const newestFirst = dated.length >= 2 && first.scale === last.scale && first.value > last.value;
   const recent = newestFirst ? rows.slice(0, 4) : rows.slice(-4);
   if (report.driftAlert.stagnant || (recent.length === 4 && recent.every(isVerifyFailure))) {
-    console.log("[外环熔断信号] 立即停止同套路增量分支与零权重微簇空转，对照 prior_refs 回查未测主干先验，排查代理尺子权重失配与全局隐性退化，再切换主干机制或分桶探测真实权重。");
+    console.log(`[外环熔断信号] 立即停止同套路增量分支与零权重微簇空转，对照 prior_refs 回查未测主干先验，排查代理尺子权重失配与全局隐性退化，再切换主干机制或分桶探测真实权重。${report.driftAlert.selfLocked ? "警惕离线收紧假想敌导致解空间自锁：若外部标杆证明更优解存在，请立即推翻过窄的单策略前提与失真合成分布，改用全局权衡分域机制或发射合规外部诊断探针校准真实权重。" : ""}`);
   }
 }
 
