@@ -349,33 +349,28 @@ func (s *summaryAccumulator) addAgentRow(r enrichedRow) {
 	}
 }
 
+var priceRank = map[string]int{"unpriced": 1, "reported": 2, "catalog": 3, "custom": 4}
+
 func (s *summaryAccumulator) addModelRow(r enrichedRow, pricer *Pricer) {
 	mKey := r.model
 	mg := s.modelMap[mKey]
 	if mg == nil {
-		var mpPtr *ModelPrice
-		if mKey != "" {
-			if mp, ok := pricer.Lookup(r.priceKey); ok {
-				mpCopy := mp
-				mpPtr = &mpCopy
-			}
-		}
-		display := ""
+		mg = &summaryModelAcc{meta: ModelGroup{Model: mKey, Adapter: r.adapter}}
 		if mKey == "" {
-			display = "未记录模型"
-		} else if mpPtr != nil && mpPtr.Display != "" {
-			display = mpPtr.Display
-		}
-		mg = &summaryModelAcc{
-			meta: ModelGroup{
-				Model:       mKey,
-				DisplayName: display,
-				Adapter:     r.adapter,
-				Price:       mpPtr,
-				PriceSource: r.priceSource,
-			},
+			mg.meta.DisplayName = "未记录模型"
 		}
 		s.modelMap[mKey] = mg
+	}
+	source := r.priceSource
+	if mKey != "" && (mg.meta.Price == nil || r.raw.Usage == nil || priceRank[source] > priceRank[mg.meta.PriceSource]) {
+		if mp, ok := pricer.Lookup(r.priceKey); ok && priceRank[mp.Source] > priceRank[mg.meta.PriceSource] {
+			mg.meta.Price = &mp
+			mg.meta.DisplayName = mp.Display
+			source = mp.Source
+		}
+	}
+	if priceRank[source] > priceRank[mg.meta.PriceSource] {
+		mg.meta.PriceSource = source
 	}
 	mg.acc.add(r)
 	mg.outSum += r.out
