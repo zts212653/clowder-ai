@@ -11,6 +11,7 @@ import {
 } from "../lib/api";
 import { prefetchSocialState } from "../lib/socialPlaza";
 import { VIEW_CACHE_KEYS, fetchCached, subscribeCached } from "../lib/viewCache";
+import { stabilizeStringMap } from "../lib/topicLink";
 
 export interface UseCompanionAndExtrasOptions {
   activeTopicIdRef: React.RefObject<string | null>;
@@ -134,13 +135,16 @@ function useCompanionState({
     }
   }, []);
 
+  const prevLoopTitlesRef = useRef<Map<string, string>>(new Map());
   const loopTitles = useMemo(() => {
     const map = new Map<string, string>();
     for (const lp of companion?.loops ?? []) {
       const title = lp.title?.trim();
       if (title) map.set(lp.id, title);
     }
-    return map;
+    const stable = stabilizeStringMap(prevLoopTitlesRef.current, map);
+    prevLoopTitlesRef.current = stable;
+    return stable;
   }, [companion?.loops]);
 
   const handleSelectCompanionLoop = useCallback(

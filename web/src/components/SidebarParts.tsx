@@ -2,10 +2,18 @@ import { Plus, SlidersHorizontal } from "lucide-react";
 import type { ComponentProps, RefObject } from "react";
 import type { Agent, Topic } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import {
+  computeFlatSidebarWindow,
+  findFlatListTopicIndex,
+  FLAT_TOPIC_EXPAND_STEP,
+  FLAT_TOPIC_INITIAL_LIMIT,
+  flatListLimitKey,
+  type FlatVisibleWindow,
+} from "../lib/sidebarFolderWindow";
 import { canDragUnitInZone } from "../lib/sidebarView";
 import { SidebarFilterChips } from "./sidebar/SidebarFilterChips";
 import { SidebarPinnedSection } from "./sidebar/SidebarPinnedSection";
-import { SidebarProjectGroups } from "./sidebar/SidebarProjectGroups";
+import { FolderMoreRow, SidebarProjectGroups } from "./sidebar/SidebarProjectGroups";
 import { SidebarTopicRow, type SidebarRowContext } from "./sidebar/SidebarTopicRows";
 import { SidebarUnitsList } from "./sidebar/SidebarUnitsList";
 import type { useSidebarState } from "./sidebar/useSidebarState";
@@ -130,22 +138,75 @@ function SidebarMainBody({
     );
   }
 
+  const flatLimitKey = flatListLimitKey(state.archivedOnly);
+  const flatWindowDisabled =
+    Boolean(state.query.trim()) ||
+    state.filter.projectIds.length > 0 ||
+    state.filter.agentIds.length > 0 ||
+    (state.filter.status !== "" && state.filter.status !== "archived");
+  const activeTargetId =
+    state.locateTargetId || rowCtx.isTopicSelectionAllowed
+      ? (state.target?.id ?? state.activeTopicId)
+      : null;
+  const activeFlatIdx = activeTargetId
+    ? findFlatListTopicIndex(
+        state.builtTree.units,
+        state.regularItems,
+        state.useTopicTree,
+        activeTargetId,
+      )
+    : -1;
+  const renderFlatMoreRow = (win: FlatVisibleWindow<unknown>) => (
+    <FolderMoreRow
+      hiddenTopicCount={win.hiddenTopicCount}
+      nextStepCount={win.nextStepCount}
+      canCollapse={win.canCollapse}
+      initialLimit={win.effectiveBaseLimit}
+      onExpandMore={() =>
+        state.expandFolderDisplayLimit(
+          flatLimitKey,
+          win.effectiveBaseLimit,
+          FLAT_TOPIC_EXPAND_STEP,
+        )
+      }
+      onCollapse={() => state.collapseFolderDisplayLimit(flatLimitKey)}
+    />
+  );
+
   if (state.useTopicTree && state.builtTree.units.length > 0) {
+    const visibleWindow = computeFlatSidebarWindow(state.builtTree.units, {
+      disabled: flatWindowDisabled,
+      manualLimit: state.folderDisplayLimits[flatLimitKey],
+      activeIndex: activeFlatIdx,
+      countItem: (u) => u.allTopicIds.length,
+      initialLimit: FLAT_TOPIC_INITIAL_LIMIT,
+      expandStep: FLAT_TOPIC_EXPAND_STEP,
+    });
     return (
-      <SidebarUnitsList
-        units={state.builtTree.units}
-        hasTreeBranches={state.builtTree.hasTreeBranches}
-        groupId="__all__"
-        showMultiProjectHint={false}
-        ctx={rowCtx}
-      />
+      <>
+        <SidebarUnitsList
+          units={visibleWindow.items}
+          hasTreeBranches={state.builtTree.hasTreeBranches}
+          groupId="__all__"
+          showMultiProjectHint={false}
+          ctx={rowCtx}
+        />
+        {renderFlatMoreRow(visibleWindow)}
+      </>
     );
   }
 
   if (!state.useTopicTree && state.regularItems.length > 0) {
+    const visibleWindow = computeFlatSidebarWindow(state.regularItems, {
+      disabled: flatWindowDisabled,
+      manualLimit: state.folderDisplayLimits[flatLimitKey],
+      activeIndex: activeFlatIdx,
+      initialLimit: FLAT_TOPIC_INITIAL_LIMIT,
+      expandStep: FLAT_TOPIC_EXPAND_STEP,
+    });
     return (
       <>
-        {state.regularItems.map((topic) => (
+        {visibleWindow.items.map((topic) => (
           <SidebarTopicRow
             key={topic.id}
             topic={topic}
@@ -153,6 +214,7 @@ function SidebarMainBody({
             ctx={rowCtx}
           />
         ))}
+        {renderFlatMoreRow(visibleWindow)}
       </>
     );
   }

@@ -21,6 +21,7 @@ import {
   syncKnownTopicRead,
   syncPingNotesAfterRefresh,
 } from "../lib/topicFilter";
+import { stabilizeStringMap } from "../lib/topicLink";
 import { useArchivedTopicsCache } from "./useArchivedTopicsCache";
 import { useWorkspaceSecondaryResources } from "./useWorkspaceSecondaryResources";
 
@@ -192,13 +193,16 @@ function useExternalTopicAndTitles(params: {
     return () => { cancelled = true; };
   }, [activeTopicId, creatingNewTopic, topics, topicsLoaded, setActiveTopicId, setExternalTopic, applyFetchedTopic, externalTopicRef, topicsRef, isInSocialSpace]);
 
+  const prevTopicTitlesRef = useRef<Map<string, string>>(new Map());
   const topicTitles = useMemo(() => {
     const map = new Map<string, string>();
     for (const [id, title] of Object.entries(extraTopicTitles)) if (title) map.set(id, title);
     for (const t of archivedTopics) if (t.title) map.set(t.id, t.title);
     for (const t of topics) if (t.title) map.set(t.id, t.title);
     if (externalTopic?.title) map.set(externalTopic.id, externalTopic.title);
-    return map;
+    const stable = stabilizeStringMap(prevTopicTitlesRef.current, map);
+    prevTopicTitlesRef.current = stable;
+    return stable;
   }, [extraTopicTitles, archivedTopics, topics, externalTopic]);
 
   const ensureTopicTitles = useCallback((ids: readonly string[]) => {

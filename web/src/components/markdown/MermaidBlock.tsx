@@ -76,7 +76,7 @@ async function renderMermaidSvg(id: string, trimmedCode: string, theme: "dark" |
     securityLevel: "strict",
     theme: theme === "dark" ? "dark" : "neutral",
     fontFamily:
-      '"Noto Sans SC Variable", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif',
+      '-apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Noto Sans SC", "DengXian", sans-serif',
     themeVariables: theme === "dark" ? MERMAID_DARK_THEME_VARS : MERMAID_LIGHT_THEME_VARS,
   });
   const result = await mermaid.render(id, trimmedCode);

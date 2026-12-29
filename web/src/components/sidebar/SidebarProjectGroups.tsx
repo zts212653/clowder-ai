@@ -17,7 +17,7 @@ import {
 import { movePinnedUnit } from "../../lib/topicFilter";
 import type { SectionDragConfig } from "./TopicGroups";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
-import type { SidebarRowContext } from "./SidebarTopicRows";
+import { focusAdjacentTopicRow, type SidebarRowContext } from "./SidebarTopicRows";
 import { SidebarUnitsList } from "./SidebarUnitsList";
 import "./SidebarProjectGroups.css";
 
@@ -41,21 +41,31 @@ interface ManualGroupRenderer {
   ) => ReactNode;
 }
 
-function FolderMoreRow({
+export function FolderMoreRow({
   hiddenTopicCount,
   nextStepCount,
   canCollapse,
+  initialLimit = FOLDER_TOPIC_INITIAL_LIMIT,
   onExpandMore,
   onCollapse,
 }: {
   hiddenTopicCount: number;
   nextStepCount: number;
   canCollapse: boolean;
+  initialLimit?: number;
   onExpandMore: () => void;
   onCollapse: () => void;
 }) {
   const { L } = useI18n();
   if (hiddenTopicCount <= 0 && !canCollapse) return null;
+
+  const onMoreKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      focusAdjacentTopicRow(e.currentTarget, e.key);
+    }
+  };
 
   if (hiddenTopicCount <= 0) {
     return (
@@ -64,10 +74,11 @@ function FolderMoreRow({
           type="button"
           className="sb-folder-more-btn"
           title={L(
-            `只显示最近 ${FOLDER_TOPIC_INITIAL_LIMIT} 条`,
-            `Show latest ${FOLDER_TOPIC_INITIAL_LIMIT} only`,
+            `只显示最近 ${initialLimit} 条`,
+            `Show latest ${initialLimit} only`,
           )}
           onClick={onCollapse}
+          onKeyDown={onMoreKeyDown}
         >
           <ChevronUp size={12} className="sb-folder-more-ico" />
           <span className="sb-folder-more-label">{L("收起", "Show less")}</span>
@@ -91,6 +102,7 @@ function FolderMoreRow({
         className="sb-folder-more-btn"
         title={expandTitle}
         onClick={onExpandMore}
+        onKeyDown={onMoreKeyDown}
       >
         <ChevronDown size={12} className="sb-folder-more-ico" />
         <span className="sb-folder-more-label">
@@ -102,8 +114,8 @@ function FolderMoreRow({
           type="button"
           className="sb-folder-collapse-btn"
           title={L(
-            `只显示最近 ${FOLDER_TOPIC_INITIAL_LIMIT} 条`,
-            `Show latest ${FOLDER_TOPIC_INITIAL_LIMIT} only`,
+            `只显示最近 ${initialLimit} 条`,
+            `Show latest ${initialLimit} only`,
           )}
           onClick={onCollapse}
         >

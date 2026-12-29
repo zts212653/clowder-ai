@@ -37,7 +37,6 @@
   opacity: 0.9;
   transform-origin: center 68%;
   animation: workingPawPad 1.05s ease-in-out infinite 120ms;
-  will-change: transform, opacity;
 }
 
 .working-paw-toe {
@@ -46,7 +45,6 @@
   background: currentColor;
   opacity: 0.3;
   animation: workingPawToe 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  will-change: transform, opacity;
 }
 
 .working-paw-toe.is-toe-0 {

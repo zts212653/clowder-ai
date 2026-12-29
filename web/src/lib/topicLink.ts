@@ -185,3 +185,18 @@ export function extractReferencedTopicIdsFromText(text: string): string[] {
   }
   return out;
 }
+
+/**
+ * Returns `prev` when `next` has identical key/value pairs so downstream contexts
+ * (e.g. TopicLinkProvider -> MarkdownContent) keep referential stability across unrelated updates.
+ */
+export function stabilizeStringMap(
+  prev: Map<string, string>,
+  next: Map<string, string>,
+): Map<string, string> {
+  if (prev.size !== next.size) return next;
+  for (const [k, v] of next) {
+    if (prev.get(k) !== v) return next;
+  }
+  return prev;
+}

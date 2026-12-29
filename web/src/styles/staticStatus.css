@@ -27,8 +27,6 @@ html[data-desktop-chrome="windows"] {
     animation: none;
   }
 
-  .working-paw-pad,
-  .working-paw-toe { will-change: auto; }
   .working-paw-toe { opacity: 0.85; }
 
   .mention-steer-dot,
@@ -90,8 +88,6 @@ html[data-desktop-chrome="windows"] {
     animation: none;
   }
 
-  .working-paw-pad,
-  .working-paw-toe { will-change: auto; }
   .working-paw-toe { opacity: 0.85; }
 
   .timeline-switch-beam::after {

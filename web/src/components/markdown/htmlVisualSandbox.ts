@@ -35,8 +35,8 @@ const DARK_THEME_CSS = `:root {
   --amber-tint: rgba(230, 169, 68, 0.14);
   --danger: #ff7369;
   --danger-tint: rgba(255, 115, 105, 0.16);
-  --font-body: "Noto Sans SC Variable", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-code: "Noto Sans Mono Variable", "Noto Sans Mono", ui-monospace, "SF Mono", "SFMono-Regular", Menlo, "Cascadia Mono", Consolas, "Noto Sans SC Variable", "Noto Sans SC", monospace;
+  --font-body: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Noto Sans SC", "DengXian", sans-serif;
+  --font-code: "Noto Sans Mono Variable", "Noto Sans Mono", ui-monospace, "SF Mono", "SFMono-Regular", Menlo, "Cascadia Mono", Consolas, -apple-system, "PingFang SC", "Noto Sans SC", "DengXian", monospace;
 
   /* Orca & shadcn compatible aliases */
   --background: #1c1c1b;
@@ -91,8 +91,8 @@ const LIGHT_THEME_CSS = `:root {
   --amber-tint: rgba(196, 127, 23, 0.09);
   --danger: #d94343;
   --danger-tint: rgba(217, 67, 67, 0.1);
-  --font-body: "Noto Sans SC Variable", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-code: "Noto Sans Mono Variable", "Noto Sans Mono", ui-monospace, "SF Mono", "SFMono-Regular", Menlo, "Cascadia Mono", Consolas, "Noto Sans SC Variable", "Noto Sans SC", monospace;
+  --font-body: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Noto Sans SC", "DengXian", sans-serif;
+  --font-code: "Noto Sans Mono Variable", "Noto Sans Mono", ui-monospace, "SF Mono", "SFMono-Regular", Menlo, "Cascadia Mono", Consolas, -apple-system, "PingFang SC", "Noto Sans SC", "DengXian", monospace;
 
   /* Orca & shadcn compatible aliases */
   --background: #ffffff;

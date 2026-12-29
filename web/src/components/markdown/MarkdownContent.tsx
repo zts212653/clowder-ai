@@ -527,10 +527,7 @@ function MarkdownContentInner(props: MarkdownContentProps) {
     () => preprocessMarkdown(renderContent, streaming, { disableVisuals: untrusted }),
     [renderContent, streaming, untrusted],
   );
-  const needsKatex = useMemo(
-    () => preprocessed.segments.some((seg) => seg.kind === "markdown" && seg.text.includes("$")),
-    [preprocessed],
-  );
+  const needsKatex = preprocessed.hasMath;
   const [katexPlugins, setKatexPlugins] = useState<RehypePlugins | null>(() => rehypePluginsWithKatex);
   useEffect(() => {
     if (!needsKatex || katexPlugins) return;
