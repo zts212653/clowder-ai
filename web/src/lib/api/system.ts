@@ -40,7 +40,6 @@ import type {
   SchedulePreviewRequest,
   SchedulePreviewResponse,
   ScheduleRunSummary,
-  ScheduleTopicMode,
   StartLegacyMigrationResponse,
   StorageEntry,
   StorageScanScope,
@@ -435,41 +434,48 @@ export const systemApi = {
   // Recurring Schedules
   listSchedules: () =>
     req<{ schedules: Schedule[]; paseoAvailable: PaseoSchedulePreview[] }>("/api/v1/schedules"),
-  createSchedule: (body: {
-    name: string;
-    cronExpr: string;
-    timezone?: string;
-    prompt: string;
-    checkCmd?: string;
-    checkTimeoutSec?: number;
-    agentIds?: string[];
-    projectPaths?: string[];
-    topicMode?: ScheduleTopicMode;
-    topicId?: string;
-    freshSession?: boolean;
-    enabled?: boolean;
-  }) =>
+  createSchedule: (
+    body: Pick<Schedule, "name" | "cronExpr" | "prompt"> &
+      Partial<
+        Pick<
+          Schedule,
+          | "timezone"
+          | "checkCmd"
+          | "checkTimeoutSec"
+          | "agentIds"
+          | "projectPaths"
+          | "topicMode"
+          | "topicId"
+          | "freshSession"
+          | "silent"
+          | "enabled"
+        >
+      >,
+  ) =>
     req<Schedule>("/api/v1/schedules", {
       method: "POST",
       body: JSON.stringify(body),
     }),
   updateSchedule: (
     id: string,
-    body: Partial<{
-      clearError: boolean;
-      name: string;
-      cronExpr: string;
-      timezone: string;
-      prompt: string;
-      checkCmd: string;
-      checkTimeoutSec: number;
-      agentIds: string[];
-      projectPaths: string[];
-      topicMode: ScheduleTopicMode;
-      topicId: string;
-      freshSession: boolean;
-      enabled: boolean;
-    }>,
+    body: Partial<
+      Pick<
+        Schedule,
+        | "name"
+        | "cronExpr"
+        | "timezone"
+        | "prompt"
+        | "checkCmd"
+        | "checkTimeoutSec"
+        | "agentIds"
+        | "projectPaths"
+        | "topicMode"
+        | "topicId"
+        | "freshSession"
+        | "silent"
+        | "enabled"
+      > & { clearError: boolean }
+    >,
   ) =>
     req<Schedule>(`/api/v1/schedules/${encodeURIComponent(id)}`, {
       method: "PATCH",

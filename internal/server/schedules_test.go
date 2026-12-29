@@ -43,8 +43,8 @@ func TestSchedulesCRUDAndRunNow(t *testing.T) {
 
 	// Create valid schedule
 	var created, patched store.Schedule
-	postJSON(t, h, "/api/v1/schedules", `{"name":"每日测试","cronExpr":"0 3 * * *","timezone":"Asia/Shanghai","prompt":"跑一遍测试","agentIds":["mock"],"topicMode":"reuse","freshSession":true}`, http.StatusCreated, &created)
-	if created.ID == "" || created.NextRunAt == nil || !created.Enabled {
+	postJSON(t, h, "/api/v1/schedules", `{"name":"每日测试","cronExpr":"0 3 * * *","timezone":"Asia/Shanghai","prompt":"跑一遍测试","agentIds":["mock"],"topicMode":"reuse","freshSession":true,"silent":true}`, http.StatusCreated, &created)
+	if created.ID == "" || created.NextRunAt == nil || !created.Enabled || !created.Silent {
 		t.Fatalf("unexpected created schedule: %+v", created)
 	}
 
@@ -57,10 +57,10 @@ func TestSchedulesCRUDAndRunNow(t *testing.T) {
 		t.Fatalf("unexpected list: %+v", listPayload.Schedules)
 	}
 
-	// Patch schedule (pause)
-	patchJSON(t, h, "/api/v1/schedules/"+created.ID, `{"enabled":false}`, &patched)
-	if patched.Enabled || patched.NextRunAt != nil {
-		t.Fatalf("expected paused schedule with nil NextRunAt, got %+v", patched)
+	// Patch schedule (pause + toggle silent off)
+	patchJSON(t, h, "/api/v1/schedules/"+created.ID, `{"enabled":false,"silent":false}`, &patched)
+	if patched.Enabled || patched.NextRunAt != nil || patched.Silent {
+		t.Fatalf("expected paused non-silent schedule with nil NextRunAt, got %+v", patched)
 	}
 
 	// Run now

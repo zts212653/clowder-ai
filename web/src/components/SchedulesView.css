@@ -147,6 +147,13 @@
   color: var(--ink-3);
 }
 
+.sched-rail-silent {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--ink-3);
+}
+
 .sched-rail-meta {
   display: flex;
   align-items: center;

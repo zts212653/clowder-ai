@@ -1,3 +1,4 @@
+import { BellOff } from "lucide-react";
 import type { Agent, Schedule } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
@@ -58,6 +59,11 @@ export function ScheduleRail({
                   <span className={statusDotClass(s)} />
                 )}
                 <span className="sched-rail-name">{s.name}</span>
+                {s.silent && (
+                  <span className="sched-rail-silent" title={L("静默完工（出错或 @你 仍提醒）", "Silent on completion (errors & pings still alert)")}>
+                    <BellOff size={11} aria-hidden="true" />
+                  </span>
+                )}
               </div>
               <div className="sched-rail-meta">
                 <span>

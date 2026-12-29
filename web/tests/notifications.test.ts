@@ -25,6 +25,7 @@ import {
   subscribeThemeDark,
   updateBrowserAttentionBadge,
 } from "../src/lib/notifications.ts";
+import { isSilentScheduleTopic } from "../src/lib/scheduleTopics.ts";
 
 function makeTopic(overrides: Partial<Topic> = {}): Topic {
   return {
@@ -171,6 +172,17 @@ test("detectTopicAlert: background round completion respects manual stop, pause,
 
   // Manual stop suppresses done alert.
   assert.equal(detectTopicAlert(working, idleDone, { suppressedStop: true }), null);
+
+  // Silent schedule suppresses done alert, while ping and error still fire.
+  assert.equal(detectTopicAlert(working, idleDone, { suppressedDone: true }), null);
+  assert.equal(
+    detectTopicAlert(working, makeTopic({ status: "error", statusNote: "boom" }), { suppressedDone: true })?.kind,
+    "error",
+  );
+  assert.equal(
+    detectTopicAlert(working, makeTopic({ status: "needs_reply", needsReplyNote: "请确认" }), { suppressedDone: true })?.kind,
+    "ping",
+  );
 
   // Explicit auto-relay pause does not alert as done.
   assert.equal(
@@ -497,4 +509,17 @@ test("alert audio frees the output device once idle and still plays while a susp
   t.mock.timers.tick(1500);
   await settle();
   assert.equal(state, "suspended");
+});
+
+test("isSilentScheduleTopic matches new-mode scheduleId and reuse-mode bound topicId only when silent", () => {
+  const schedules = [
+    { id: "s-silent-new", silent: true, topicMode: "new" as const, topicId: "" },
+    { id: "s-silent-reuse", silent: true, topicMode: "reuse" as const, topicId: "t-reuse" },
+    { id: "s-loud-reuse", silent: false, topicMode: "reuse" as const, topicId: "t-loud" },
+  ];
+
+  assert.equal(isSilentScheduleTopic({ id: "t-new-1", scheduleId: "s-silent-new" }, schedules), true);
+  assert.equal(isSilentScheduleTopic({ id: "t-reuse", scheduleId: "" }, schedules), true);
+  assert.equal(isSilentScheduleTopic({ id: "t-loud", scheduleId: "s-loud-reuse" }, schedules), false);
+  assert.equal(isSilentScheduleTopic({ id: "t-manual", scheduleId: "" }, schedules), false);
 });

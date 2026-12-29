@@ -77,6 +77,8 @@ export interface FocusContext {
 export interface DetectTopicOptions {
   /** True when this client recently invoked cancel/stop on this topic. */
   suppressedStop?: boolean;
+  /** True when completion (`done`) alerts are silenced (e.g. a silent recurring schedule). */
+  suppressedDone?: boolean;
   /** Previously emitted ping note for this topic, to prevent duplicate ping when settling from working -> needs_reply. */
   lastPingNote?: string;
 }
@@ -312,7 +314,7 @@ export function detectTopicAlert(
 
   // 3. Background round completed (working -> idle).
   if (prev && prev.status === "working" && next.status === "idle") {
-    if (opts.suppressedStop) return null;
+    if (opts.suppressedStop || opts.suppressedDone) return null;
     if (nextStatusNote === "已暂停自动接力" || nextStatusNote === "Auto-handoff paused") return null;
     if (nextNote !== "") return null;
     return {

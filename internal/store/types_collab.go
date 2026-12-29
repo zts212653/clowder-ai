@@ -35,6 +35,7 @@ type Schedule struct {
 	TopicMode        ScheduleTopicMode `json:"topicMode"`
 	TopicID          string            `json:"topicId,omitempty"`
 	FreshSession     bool              `json:"freshSession"`
+	Silent           bool              `json:"silent"`
 	Enabled          bool              `json:"enabled"`
 	LastRunAt        *time.Time        `json:"lastRunAt,omitempty"`
 	LastStatus       string            `json:"lastStatus,omitempty"` // "" | "running" | "ok" | "error"
