@@ -139,6 +139,8 @@ test("only a real gain ends a stalled tail across layers and epochs", () => {
 
 test("empty rounds stay unknown alongside verification and the 200-line warning", () => {
   assert.equal(parseEvolutionMarkdown("---\nlast_progress: PR #42 reviewed\n---\n").lastProgress, "PR #42 reviewed");
+  const d = parseEvolutionMarkdown("---\nchampion_ref: RLSE #51\nsubtitle: Bessel #90\nstatus: RLSE #51 晋级\nstatus_tone: amber # green | amber\n---\n");
+  assert.deepEqual([d.championRef, d.subtitle, d.status, d.statusTone], ["RLSE #51", "Bessel #90", "RLSE #51 晋级", "amber"]);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-review-"));
   const md = path.join(tmp, "evolution.md"), out = path.join(tmp, "report.html");
   try {
