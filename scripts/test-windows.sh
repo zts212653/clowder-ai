@@ -335,7 +335,8 @@ emit_archive_files() {
   local specs=()
   local filter_web_non_public=0
   if [ "${RUN_GO}" -eq 0 ] && [ "${RUN_BUILD}" -eq 0 ] && [ "${RUN_WEB}" -eq 1 ]; then
-    specs=(web)
+    # Web tests also scan scripts for Windows compatibility and exercise the relay dashboard.
+    specs=(web scripts ':(glob)internal/**/*.html')
   else
     specs=(.)
     local dir

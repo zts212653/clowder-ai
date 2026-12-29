@@ -151,6 +151,8 @@ test("test-windows.sh archive uses exclusion list so new root dirs sync automati
   writeFile(dir, "cmd/clowder-desktop/assets/icon.png", "png\n");
   writeFile(dir, "web/public/logo.svg", "<svg/>\n");
   writeFile(dir, "web/src/app.ts", "export const ok = true;\n");
+  writeFile(dir, "internal/relay/telemetry_dashboard.html", "<html></html>");
+  writeFile(dir, "scripts/example.mjs", "export const ok = true;\n");
   writeFile(dir, "site/video.mp4", "heavy\n");
   writeFile(dir, "docs/guide.md", "# guide\n");
   writeFile(dir, "assets/hero.png", "png\n");
@@ -176,6 +178,8 @@ test("test-windows.sh archive uses exclusion list so new root dirs sync automati
   const webOnly = listArchivedFiles(dir, ["--no-go", "--web"]);
   assert.ok(webOnly.has("web/public/logo.svg"));
   assert.ok(webOnly.has("web/src/app.ts"));
+  assert.ok(webOnly.has("internal/relay/telemetry_dashboard.html"));
+  assert.ok(webOnly.has("scripts/example.mjs"));
   assert.ok(!webOnly.has("go.mod"));
 });
 
