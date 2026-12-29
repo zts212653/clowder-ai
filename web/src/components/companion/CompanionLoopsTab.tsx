@@ -1,7 +1,8 @@
-import { Check, ExternalLink, MessageCircle, Plus } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Check, ChevronRight, ExternalLink, MessageCircle, Plus } from "lucide-react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import type { Agent, CompanionOpenLoop, CompanionSnapshot } from "../../lib/api";
 import type { api } from "../../lib/api";
+import { COMPANION_DONE_LOOPS_PAGE, sortDoneLoops, visibleDoneLoopCount } from "../../lib/companionDisplay";
 import { useI18n } from "../../lib/i18n";
 import {
   buildLoopDueOptions,
@@ -180,6 +181,11 @@ function CompanionPendingLoopRow({
   );
 }
 
+// The panel can clear its focus request before its scheduled scroll runs.
+function scrollToDoneLoop(row: HTMLDivElement | null) {
+  row?.scrollIntoView({ block: "nearest" });
+}
+
 function CompanionDoneLoopRow({
   lp,
   highlighted,
@@ -193,7 +199,11 @@ function CompanionDoneLoopRow({
 }) {
   const { L } = useI18n();
   return (
-    <div data-loop-id={lp.id} className={`comp-loop-row is-done${highlighted ? " is-highlighted" : ""}`}>
+    <div
+      ref={highlighted ? scrollToDoneLoop : undefined}
+      data-loop-id={lp.id}
+      className={`comp-loop-row is-done${highlighted ? " is-highlighted" : ""}`}
+    >
       <button
         type="button"
         className="comp-loop-check"
@@ -259,6 +269,23 @@ export function CompanionLoopsTab(p: CompanionLoopsTabProps) {
   const [qlPreset, setQlPreset] = useState<LoopPresetKey>("tomorrow");
   const loopDueOptions = useMemo(() => buildLoopDueOptions(new Date(), resolvedLocale), [p.addingLoop, resolvedLocale]);
 
+  const [doneLimit, setDoneLimit] = useState(0);
+  const doneLoops = useMemo(() => sortDoneLoops(p.doneLoops), [p.doneLoops]);
+  const focusDoneIdx = p.highlightedLoopId ? doneLoops.findIndex((lp) => lp.id === p.highlightedLoopId) : -1;
+  const showDone = doneLimit > 0;
+  const visibleDoneCount = Math.min(doneLimit, doneLoops.length);
+  const hiddenDoneCount = doneLoops.length - visibleDoneCount;
+
+  useLayoutEffect(() => {
+    if (!doneLoops.length) setDoneLimit(0);
+    else if (focusDoneIdx >= 0) {
+      const count = visibleDoneLoopCount(COMPANION_DONE_LOOPS_PAGE, focusDoneIdx, doneLoops.length);
+      setDoneLimit((n) => Math.max(n, count));
+    }
+  }, [focusDoneIdx, doneLoops.length]);
+
+  const toggleDone = () => setDoneLimit(showDone ? 0 : COMPANION_DONE_LOOPS_PAGE);
+
   const handleCreate = async () => {
     const title = qlTitle.trim();
     if (!title) return;
@@ -310,10 +337,13 @@ export function CompanionLoopsTab(p: CompanionLoopsTabProps) {
             />
           ))
         )}
-        {p.doneLoops.length > 0 && (
+        {doneLoops.length > 0 && (
           <>
-            <div className="comp-done-head">{L(`已闭环 (${p.doneLoops.length})`, `Done (${p.doneLoops.length})`)}</div>
-            {p.doneLoops.map((lp) => (
+            <button type="button" className="comp-done-head" aria-expanded={showDone} onClick={toggleDone}>
+              <ChevronRight size={13} aria-hidden="true" />
+              <span>{L(`已闭环 (${doneLoops.length})`, `Done (${doneLoops.length})`)}</span>
+            </button>
+            {showDone && doneLoops.slice(0, visibleDoneCount).map((lp) => (
               <CompanionDoneLoopRow
                 key={lp.id}
                 lp={lp}
@@ -322,6 +352,17 @@ export function CompanionLoopsTab(p: CompanionLoopsTabProps) {
                 onOpenTopic={p.onOpenTopic}
               />
             ))}
+            {showDone && hiddenDoneCount > 0 && (
+              <div className="comp-done-more">
+                <button
+                  type="button"
+                  className="comp-tiny-btn"
+                  onClick={() => setDoneLimit(visibleDoneCount + COMPANION_DONE_LOOPS_PAGE)}
+                >
+                  {L(`加载更多（还有 ${hiddenDoneCount} 条）`, `Load more (${hiddenDoneCount} remaining)`)}
+                </button>
+              </div>
+            )}
           </>
         )}
       </div>
