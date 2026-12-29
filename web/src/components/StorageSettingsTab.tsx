@@ -425,7 +425,7 @@ function StorageGroupSection({
   const completeCount = items.filter(e => e.sizeState === "complete").length;
   const allUnmeasured = items.every(e => e.sizeState === "unmeasured");
   const groupAgo = formatScannedAgo(groupMeta?.scannedAt, L);
-  const eligible = (e: StorageEntry) => e.cleanKind && !isOpenPRWorktree(e) && !isEntryCached(e, snapshot) && (e.group !== "build" || e.cleanKind === "go_cache");
+  const eligible = (e: StorageEntry) => e.cleanKind && !needsConfirmation(e) && !isOpenPRWorktree(e) && !isEntryCached(e, snapshot) && (e.group !== "build" || e.cleanKind === "go_cache");
   const scanBtnLabel = groupCached
     ? L("扫描核验", "Rescan to verify")
     : g.value === "cli" && allUnmeasured
@@ -438,7 +438,7 @@ function StorageGroupSection({
     <section id={"storage-group-" + g.value}>
       <div className="storage-line storage-group-head">
         <div className="storage-group-title">
-          <StorageCheck rows={items.filter(e => eligible(e) && (g.value !== "worktrees" || !needsConfirmation(e)))} disabled={busy} label={g.label} />
+          <StorageCheck rows={items.filter(eligible)} disabled={busy} label={g.label} />
           <h4>{g.label} · {items.length}</h4>
           <small className="storage-group-meta">{metaText}</small>
         </div>

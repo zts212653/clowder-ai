@@ -22,6 +22,7 @@ func anchored(p string) string {
 	if !filepath.IsAbs(p) {
 		return p
 	}
+	p = filepath.Clean(p)
 	dir, err := resolveRoot(filepath.Dir(p))
 	if err != nil {
 		return p

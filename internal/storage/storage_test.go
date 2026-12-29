@@ -336,6 +336,9 @@ func TestCleanIsolatedGoCache(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
+	if got := anchored(root + string(filepath.Separator)); !procutil.SamePath(got, anchored(root)) {
+		t.Fatalf("trailing separator changed root %q to %q", root, got)
+	}
 	cache := filepath.Join(root, "cache")
 	src := filepath.Join(root, "hello.go")
 	if err := os.WriteFile(src, []byte("package hello"), 0600); err != nil {
