@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"net/http/httptest"
 	"path/filepath"
@@ -494,5 +495,29 @@ func TestTopicCLIProjects(t *testing.T) {
 	cleared := assertProjects()
 	if cleared.SourceTopicID != parent.ID || cleared.SpawnDepth != 1 {
 		t.Fatalf("lineage lost after clear: %+v", cleared)
+	}
+}
+
+func TestTopicCLISpawnHelpDistinguishesStandaloneAndSubtopic(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		wantErr error
+	}{
+		{name: "topic usage", args: []string{"--help"}},
+		{name: "topic spawn help", args: []string{"spawn", "--help"}, wantErr: flag.ErrHelp},
+	} {
+		var out bytes.Buffer
+		err := runTopicCLI(tc.args, "", nil, &out)
+		if !errors.Is(err, tc.wantErr) {
+			t.Fatalf("%s: err = %v, want %v", tc.name, err, tc.wantErr)
+		}
+		got := out.String()
+		for _, want := range []string{"--standalone", "splitting current work", "new topic", "new session", "another session", "--project"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s output missing %q:\n%s", tc.name, want, got)
+			}
+		}
 	}
 }
