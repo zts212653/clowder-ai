@@ -203,10 +203,10 @@ func lanAddrPriority(hostPort string) int {
 		return 0
 	case ip[0] == 10:
 		return 1
-	case ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31:
-		return 2
 	case ip[0] == 100 && ip[1] >= 64 && ip[1] <= 127:
-		return 3 // Tailscale / CGNAT mesh
+		return 2 // Tailscale / CGNAT mesh beats Docker/WSL 172.16-31 virtual bridges
+	case ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31:
+		return 3
 	default:
 		return 4
 	}

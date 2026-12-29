@@ -43,7 +43,7 @@ describe("mobile owned-device discovery and voucher fallback", () => {
       localDeviceName: "MacMini",
       fingerprint: "FP-MINI",
       effectivePort: 18991,
-      detectedLan: [],
+      detectedLan: ["192.168.3.53:18991", "100.93.97.106:18991"],
       lanListening: true,
       relayUrl: "https://relay.example.com",
       relayConnected: true,
@@ -63,6 +63,7 @@ describe("mobile owned-device discovery and voucher fallback", () => {
 
     const changed = await mergeMobileDiscoveredOwnedNodes(hosts, hosts.get("mac-mini")!, snap);
     assert.equal(changed, true);
+    assert.deepEqual(hosts.get("mac-mini")?.lanAddrs, ["192.168.3.53:18991", "100.93.97.106:18991"]);
     assert.equal(hosts.has("win-box"), true, "must not delete unrelated paired hosts");
     const air = hosts.get("mac-air");
     assert.ok(air);

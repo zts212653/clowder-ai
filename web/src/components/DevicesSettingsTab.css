@@ -290,11 +290,11 @@
 
 /* Inline QR pairing card */
 .devices-qr-box {
-  width: 120px;
-  height: 120px;
-  border-radius: 9px;
+  width: 196px;
+  height: 196px;
+  border-radius: 10px;
   background: #ffffff;
-  padding: 7px;
+  padding: 6px;
   flex-shrink: 0;
   box-shadow: var(--shadow-island);
 }

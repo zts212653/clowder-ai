@@ -299,6 +299,18 @@ export async function mergeMobileDiscoveredOwnedNodes(
   );
   const seenIds = new Set(validNodes.map((n) => n.deviceId));
 
+  // Refresh the source host's own live LAN addresses (keeps mobile direct LAN working even when
+  // the QR payload carried a compact subset or the computer's DHCP IP changed).
+  const detectedSourceLan = cleanLanAddrs(snap.detectedLan);
+  if (
+    detectedSourceLan.length > 0 &&
+    detectedSourceLan.join(",") !== (sourceHost.lanAddrs ?? []).join(",")
+  ) {
+    sourceHost.lanAddrs = detectedSourceLan;
+    writes.push(savePairedHost(toPairedHostRecord(sourceHost)));
+    changed = true;
+  }
+
   for (const h of Array.from(hosts.values())) {
     if (h.ownedNode && h.vouchedByHostId === sourceHost.deviceId && !seenIds.has(h.deviceId)) {
       if (remove) writes.push(remove(h.deviceId));

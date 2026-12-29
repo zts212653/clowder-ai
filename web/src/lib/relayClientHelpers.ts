@@ -398,19 +398,43 @@ export function writeStoredActiveHostId(deviceId: string): void {
   }
 }
 
-export async function detectRelayOrigin(hasHashPayload: boolean): Promise<boolean> {
-  if (isAndroidApp()) return true;
-  if (hasHashPayload || typeof fetch !== "function") return hasHashPayload;
-  try {
-    const res = await fetch("/api/v1/health", { cache: "no-store" });
-    if (res.ok) {
-      const data = (await res.json()) as { mode?: string };
-      return data.mode === "relay";
+function isLoopbackLocation(): boolean {
+  if (typeof window === "undefined" || !window.location?.hostname) return true;
+  const host = window.location.hostname.toLowerCase();
+  return host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1";
+}
+
+export async function resolveRelayOrigin(
+  hasHashPayload: boolean,
+): Promise<{ isRelay: boolean; confirmedLocal: boolean }> {
+  if (isAndroidApp() || hasHashPayload) return { isRelay: true, confirmedLocal: false };
+  if (typeof fetch === "function") {
+    try {
+      const res = await fetch("/api/v1/health", { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as { mode?: string; status?: string };
+        if (data.mode === "relay") return { isRelay: true, confirmedLocal: false };
+        if (data.status === "ok") return { isRelay: false, confirmedLocal: true };
+      }
+    } catch {
+      // Transient network error or relay 502/503 restart — do not confuse with confirmed local desktop.
     }
-  } catch {
-    // Ignore network errors on boot
   }
-  return false;
+  return {
+    isRelay: !isLoopbackLocation() || Boolean(readStoredActiveHostId()),
+    confirmedLocal: false,
+  };
+}
+
+export async function detectRelayOrigin(hasHashPayload: boolean): Promise<boolean> {
+  return (await resolveRelayOrigin(hasHashPayload)).isRelay;
+}
+
+export function shouldOpenDevicesSheetOnBoot(
+  hostCount: number,
+  initialPairError?: string,
+): boolean {
+  return Boolean(initialPairError?.trim()) || hostCount === 0;
 }
 
 export function shouldAttemptDirectLan(relayShell: boolean): boolean {

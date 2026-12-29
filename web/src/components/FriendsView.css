@@ -336,7 +336,7 @@
 }
 
 .friends-modal-pass {
-  width: 492px;
+  width: 516px;
 }
 
 .friends-modal-head {
@@ -388,7 +388,7 @@
   --pass-watermark: rgba(168, 92, 52, 0.06);
   --pass-stub-bg: #f7f6f2;
   display: grid;
-  grid-template-columns: 1fr 146px;
+  grid-template-columns: 1fr 166px;
   background: var(--card);
   border-radius: 12px;
   box-shadow: var(--card-shadow);
@@ -557,11 +557,11 @@
 
 .friends-pass-qr-box {
   position: relative;
-  width: 108px;
-  height: 108px;
+  width: 132px;
+  height: 132px;
   border-radius: 10px;
   background: #ffffff;
-  padding: 6px;
+  padding: 4px;
   box-shadow: 0 1px 3px rgba(15, 15, 15, 0.06), 0 0 0 1px rgba(25, 25, 23, 0.06);
   display: flex;
   align-items: center;

@@ -57,9 +57,9 @@ import {
   buildHostStateFromPaired,
   buildPendingHostStateFromPairing,
   buildRelaySnapshot,
-  detectRelayOrigin,
   formatRelayHandshakeError,
   readStoredActiveHostId,
+  resolveRelayOrigin,
   shouldAttemptDirectLan,
   shouldSkipHiddenIdleProbe,
   toPairedHostRecord,
@@ -237,13 +237,18 @@ class RelayClientManager {
   /** Called once at app boot. Detects relay shell vs local desktop and hydrates paired hosts lazily. */
   async bootstrap(): Promise<{ remoteMode: boolean; relayShell: boolean; pairError?: string }> {
     const rawHash = typeof window !== "undefined" ? window.location.hash : "";
-    const hashPayload = rawHash.includes("pair=") ? parsePairingInput(rawHash) : null;
-    const isRelayOrigin = await detectRelayOrigin(Boolean(hashPayload));
+    const hasPairHash = rawHash.includes("pair=");
+    const hashPayload = hasPairHash ? parsePairingInput(rawHash) : null;
+    const { isRelay: isRelayOrigin, confirmedLocal } = await resolveRelayOrigin(hasPairHash);
 
     if (!isRelayOrigin) {
       this.relayShell = false;
       this.activeHostId = "";
-      void clearStoredClientIdentity();
+      // Only wipe legacy browser WebCrypto identity when confirmed to be running on local desktop daemon;
+      // never destroy a phone/PWA identity on transient 502/offline boot failures.
+      if (confirmedLocal) {
+        void clearStoredClientIdentity();
+      }
       try {
         const saved = await this.hydrateSavedHosts(false);
         if (saved.length > 0) {
@@ -267,9 +272,13 @@ class RelayClientManager {
     this.emit();
 
     let pairError: string | undefined;
-    if (hashPayload) {
+    if (hasPairHash) {
       try { window.history.replaceState(null, "", window.location.pathname + window.location.search); } catch { /* ignore */ }
-      try { await this.pairFromPayload(rawHash); } catch (err) { pairError = err instanceof Error ? err.message : String(err); }
+      if (!hashPayload) {
+        pairError = tr("无效的配对链接或二维码内容", "Invalid pairing link or QR code");
+      } else {
+        try { await this.pairFromPayload(rawHash); } catch (err) { pairError = err instanceof Error ? err.message : String(err); }
+      }
     } else if (this.activeHostId) {
       void this.ensureSession(this.activeHostId).catch(() => {});
     }

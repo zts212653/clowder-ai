@@ -187,9 +187,13 @@ func EncodePermanentCard(p CardPayload) (string, error) {
 	if strings.EqualFold(relayURL, relay.DefaultRelayHTTPBase()) {
 		relayURL = ""
 	}
+	lanAddrs := cleanAddrList(p.LANAddrs)
+	if len(lanAddrs) > 3 {
+		lanAddrs = lanAddrs[:3]
+	}
 	w := permanentCardWire{
 		Pub33:    relay.B64U(pub33),
-		LANAddrs: cleanAddrList(p.LANAddrs),
+		LANAddrs: lanAddrs,
 		RelayURL: relayURL,
 		Name:     sanitizeDisplayLabel(p.Name, 24),
 	}

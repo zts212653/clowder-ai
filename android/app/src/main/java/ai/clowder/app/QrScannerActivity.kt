@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.util.Size
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -19,6 +20,8 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -29,10 +32,39 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+
+internal fun createQrReader(): MultiFormatReader = MultiFormatReader().apply {
+    setHints(
+        mapOf(
+            DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+            DecodeHintType.TRY_HARDER to true,
+        ),
+    )
+}
+
+internal fun decodeQrLuma(
+    reader: MultiFormatReader,
+    bytes: ByteArray,
+    rowStride: Int,
+    width: Int,
+    height: Int,
+): String? {
+    if (width <= 0 || height <= 0 || rowStride < width || bytes.size < rowStride * (height - 1) + width) {
+        return null
+    }
+    val source = PlanarYUVLuminanceSource(bytes, rowStride, height, 0, 0, width, height, false)
+    for (bitmap in listOf(BinaryBitmap(HybridBinarizer(source)), BinaryBitmap(GlobalHistogramBinarizer(source)))) {
+        val text = runCatching { reader.decodeWithState(bitmap) }.getOrNull()?.text?.trim()
+        reader.reset()
+        if (!text.isNullOrEmpty()) return text
+    }
+    return null
+}
 
 /**
  * Lightweight, 100% offline QR scanner built on CameraX + ZXing core.
@@ -49,15 +81,7 @@ class QrScannerActivity : AppCompatActivity() {
     private val finished = AtomicBoolean(false)
     private var camera: Camera? = null
     private var torchEnabled = false
-
-    private val reader = MultiFormatReader().apply {
-        setHints(
-            mapOf(
-                DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-                DecodeHintType.TRY_HARDER to true,
-            ),
-        )
-    }
+    private val reader = createQrReader()
 
     private val cameraPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -197,6 +221,16 @@ class QrScannerActivity : AppCompatActivity() {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
                 val analysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(
+                        ResolutionSelector.Builder()
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    Size(1280, 720),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                                ),
+                            )
+                            .build(),
+                    )
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                     .also {
@@ -232,22 +266,7 @@ class QrScannerActivity : AppCompatActivity() {
             val rowStride = yPlane.rowStride
             val width = proxy.width.coerceAtMost(rowStride)
             val height = proxy.height
-            if (width <= 0 || height <= 0 || bytes.size < rowStride * (height - 1) + width) return
-
-            val source = PlanarYUVLuminanceSource(
-                bytes,
-                rowStride,
-                height,
-                0,
-                0,
-                width,
-                height,
-                false,
-            )
-            val bitmap = BinaryBitmap(HybridBinarizer(source))
-            val result = runCatching { reader.decodeWithState(bitmap) }.getOrNull()
-            reader.reset()
-            val text = result?.text?.trim()
+            val text = decodeQrLuma(reader, bytes, rowStride, width, height)
             if (!text.isNullOrEmpty() && finished.compareAndSet(false, true)) {
                 runOnUiThread {
                     setResult(RESULT_OK, Intent().putExtra(EXTRA_QR_VALUE, text))
