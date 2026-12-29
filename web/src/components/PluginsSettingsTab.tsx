@@ -26,6 +26,7 @@ interface PluginsHeaderActionsProps {
   view: PluginsSubView;
   updatableCount: number;
   updateBusy: boolean;
+  discoverInstallBusy: boolean;
   updatingId: string | null;
   checking: boolean;
   discoverLoading: boolean;
@@ -40,6 +41,7 @@ function PluginsHeaderActions({
   view,
   updatableCount,
   updateBusy,
+  discoverInstallBusy,
   updatingId,
   checking,
   discoverLoading,
@@ -57,8 +59,13 @@ function PluginsHeaderActions({
 
   return (
     <>
-      {view === "installed" && updatableCount > 0 && (
-        <button type="button" className="btn primary btn-sm" disabled={updateBusy} onClick={onUpdateAll}>
+      {updatableCount > 0 && (
+        <button
+          type="button"
+          className="btn primary btn-sm"
+          disabled={updateBusy || discoverInstallBusy}
+          onClick={onUpdateAll}
+        >
           <ArrowUp size={13} />
           <span>
             {updatingId === "__all__"
@@ -209,6 +216,7 @@ function PluginsSettingsBody({
           installingDiscover={actions.installingDiscover}
           discoverInstallErrors={actions.discoverInstallErrors}
           authenticatingSourceId={actions.authenticatingSourceId}
+          updateBusy={actions.updateBusy}
           onQueryChange={setDiscoverQuery} onInstall={(item) => void actions.handleInstallDiscovered(item)}
           onAuthenticateSource={(src) => void actions.handleAuthenticateSource(src)}
           onRetry={() => void actions.loadDiscover({ refresh: true })}
@@ -329,6 +337,7 @@ export function PluginsSettingsTab({ initialPluginId, onClose, onChanged }: Plug
         actions={
           <PluginsHeaderActions
             view={view} updatableCount={actions.updatableIds.length} updateBusy={actions.updateBusy}
+            discoverInstallBusy={actions.installingDiscover.size > 0}
             updatingId={actions.updatingId} checking={actions.checking}
             discoverLoading={actions.discoverLoading || actions.discoverRefreshing}
             addOpen={addOpen} addBtnRef={addBtnRef} onUpdateAll={() => void actions.handleUpdate()}

@@ -280,6 +280,15 @@ func (s *Server) handleUpdateAllPlugins(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	updated, errs, results := pm.UpdateAll(r.Context(), body.IDs...)
+	if len(updated) == 0 {
+		for _, res := range results {
+			var authErr *plugins.ErrPluginSourceAuthRequired
+			if errors.As(res.Err, &authErr) {
+				writePluginActionError(w, authErr)
+				return
+			}
+		}
+	}
 	list, rev := pm.ListSnapshot()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"results":  results,
