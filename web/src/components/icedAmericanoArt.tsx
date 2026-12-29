@@ -12,7 +12,13 @@ export interface KehaoPrLine {
 const PR_BARCODE = buildPrBarcode(KEHAO_PR_NUMBERS);
 const RECEIPT_EDGE_PATH = `M0 1l${"4 4 4 -4 ".repeat(44)}V507l${"-4 -4 -4 4 ".repeat(44)}Z`;
 
-export function IceCubeSvg({
+export const ICE_CUBES: ReadonlyArray<readonly [x: number, y: number, deg: number]> = [
+  [202, 203, 16],
+  [226, 183, 12],
+  [178, 181, -15],
+];
+
+function IceCubeSvg({
   x,
   y,
   rotate,
@@ -124,9 +130,9 @@ export function IcedCatGroup({ animated = false }: { animated?: boolean }) {
           strokeWidth="3"
           d="M153 191Q206 176 252 191Q231 208 154 196Z"
         />
-        <IceCubeSvg x={202} y={203} rotate={16} cubeClass={animated ? "ia-ice-0" : undefined} />
-        <IceCubeSvg x={226} y={183} rotate={12} cubeClass={animated ? "ia-ice-1" : undefined} />
-        <IceCubeSvg x={178} y={181} rotate={-15} cubeClass={animated ? "ia-ice-2" : undefined} />
+        {ICE_CUBES.map(([x, y, rotate], i) => (
+          <IceCubeSvg key={i} x={x} y={y} rotate={rotate} cubeClass={animated ? `ia-ice-${i}` : undefined} />
+        ))}
         <path
           stroke="#7b4a2b"
           strokeWidth="2"
@@ -366,7 +372,7 @@ export function ReceiptSvg({
               <text x="31" y="182" letterSpacing={copy.isEn ? "1" : "3"}>
                 {copy.orderLabel}
               </text>
-              <text x="31" y="235" fontWeight="600">
+              <text x="31" y="235" fontSize={copy.isEn ? 13.5 : 15} fontWeight="600">
                 {copy.drinkName}
               </text>
               <text x="31" y="265">{copy.extraIceLabel}</text>
@@ -376,8 +382,8 @@ export function ReceiptSvg({
                 #{KEHAO_ORDER_NUMBER}
               </text>
               <g fontSize="16">
-                <text x="190" y="235">× 1</text>
-                <text x="190" y="265">× ∞</text>
+                <text x={copy.isEn ? 215 : 190} y="235">× 1</text>
+                <text x={copy.isEn ? 215 : 190} y="265">× ∞</text>
                 <g textAnchor="end">
                   <text x="322" y="235">¥ 0.00</text>
                   <text x="322" y="265">¥ 0.00</text>

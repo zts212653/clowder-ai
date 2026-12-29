@@ -8,6 +8,7 @@ import {
 } from "react";
 import { AppWorkspaceShell } from "./components/app/AppWorkspaceShell";
 import { DesktopTitlebar } from "./components/DesktopTitlebar";
+import { IcedAmericanoHost } from "./components/IcedAmericanoHost";
 import { HostSwitcher } from "./components/HostSwitcher";
 import { GlobalContextMenu } from "./ui/GlobalContextMenu";
 import { GlobalToast } from "./ui/GlobalToast";
@@ -559,6 +560,7 @@ export function App() {
           <GlobalToast hasDesktopTitlebar={customDesktopTitlebar} />
         </TopicLinkProvider>
       </UIStyleContext.Provider>
+      <IcedAmericanoHost />
     </I18nContext.Provider>
   );
 }

@@ -60,11 +60,11 @@ const CAT_EMOTE_SPECS: ReadonlyArray<
   ["sigh", "叹气", "Sigh"],
   ["shy", "害羞", "Shy"],
   ["ko", "阵亡", "Knocked Out"],
-  // Cat cafe work & daily life (7)
+  // Cat cafe work & daily life (8)
   ["fish", "摸鱼", "Slacking"],
   ["code", "敲代码", "Coding"],
-  ["coffee", "喝咖啡", "Coffee"],
-  ["iced-coffee", "冰美式", "Iced Americano", true],
+  [COFFEE_EMOTE_ID, "喝咖啡", "Coffee"],
+  [ICED_COFFEE_EMOTE_ID, "冰美式", "Iced Americano", true],
   ["idea", "灵感", "Eureka"],
   ["bug", "找Bug", "Bug Hunt"],
   ["surrender", "投降", "Surrender"],

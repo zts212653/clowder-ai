@@ -12,6 +12,7 @@ import {
 import { openExternalLink } from "../lib/openRouter";
 import { toast } from "../lib/toast";
 import {
+  ICE_CUBES,
   IceMachineGroup,
   IcedCatGroup,
   KEHAO_GITHUB_REPO,
@@ -27,12 +28,6 @@ interface IcedAmericanoEasterEggProps {
 }
 
 type StagePhase = "making" | "done";
-
-const ICE_CUBES: ReadonlyArray<readonly [x: number, y: number, deg: number]> = [
-  [202, 203, 16],
-  [226, 183, 12],
-  [178, 181, -15],
-];
 
 function prefersReducedMotion(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
@@ -159,7 +154,7 @@ async function runIceDroppingAnimation(
   await wait(773);
   if (isCancelled()) return;
   const glassEl = part("[data-anim='glass']");
-  for (let i = 0; i < 3; i += 1) {
+  for (let i = 0; i < ICE_CUBES.length; i += 1) {
     playIceClink(soundRef.current, i);
     animateEl(glassEl, [lift(0), lift(5), lift(0)], 155);
     await wait(306);
@@ -196,27 +191,27 @@ function useReceiptCopy(): ReceiptCopy {
   const { L, isEn } = useI18n();
   return useMemo(
     () => ({
-      stampLabel: L("永久免单", "FREE ∞"),
+      stampLabel: L("永久免单", "FREE"),
       orderLabel: L("取餐号", "ORDER"),
-      drinkName: L("柯昊冰美式", "Kehao Iced Americano"),
+      drinkName: L("柯昊冰美式", "Kehao’s Iced Americano"),
       extraIceLabel: L("加冰", "Extra Ice"),
-      sponsorPrefix: L("本店制冰设备由 ", "Ice machine proudly sponsored by "),
+      sponsorPrefix: L("本店制冰设备由 ", "Ice machine sponsored by "),
       sponsorSuffix: L(" 独家赞助", ""),
       thanksLine1: L("谢谢柯昊，让这间猫咖变得更好。", "Thank you, Kehao, for making Clowder better."),
       thanksLine2: L("以后来喝咖啡，永远免单。", "Coffee is on the house, forever."),
       signature: L("—— 政东和猫咖的猫猫们", "— Zhengdong & the Clowder cats"),
-      backSubtitle: L("加冰记录", "ICE LOG · 8 MERGED PRS"),
-      backClosing1: L("你修好的这些小事，", "Every small fix you crafted"),
-      backClosing2: L("我们每天都在用。", "brightens our day, every day."),
+      backSubtitle: L("加冰记录", "ICE LOG · 8 PRs"),
+      backClosing1: L("你修好的这些小事，", "Every day, we use"),
+      backClosing2: L("我们每天都在用。", "something you fixed."),
       prLines: [
-        { pr: 2699, label: L("上传前就能知道附件是否过大", "Checks attachment size before upload") },
+        { pr: 2699, label: L("上传前就能知道附件是否过大", "Checks file size before upload") },
         { pr: 2700, label: L("手机上按回车，可以安心换行", "Enter inserts a newline on mobile") },
-        { pr: 2709, label: L("手机群聊里，照片又能点开看了", "Restored mobile group photo preview") },
-        { pr: 2711, label: L("手机上点完 @ 提示，能接着打字", "Keeps focus after tapping @ mentions") },
-        { pr: 2724, label: L("设置齿轮不再藏到任务栏下面", "Keeps settings gear clear of taskbar") },
-        { pr: 2731, label: L("下次打开猫咖，窗口还在老地方", "Remembers window bounds across launches") },
-        { pr: 2739, label: L("逛广场时，不再给自己推荐自己", "Excludes your own card in plaza feed") },
-        { pr: 2906, label: L("初次打开等得太久，可以重试", "Lets slow cold loads retry cleanly") },
+        { pr: 2709, label: L("手机群聊里，照片又能点开看了", "Restores group photos on mobile") },
+        { pr: 2711, label: L("手机上点完 @ 提示，能接着打字", "Keeps focus after @mentions") },
+        { pr: 2724, label: L("设置齿轮不再藏到任务栏下面", "Keeps Settings above the taskbar") },
+        { pr: 2731, label: L("下次打开猫咖，窗口还在老地方", "Remembers your window position") },
+        { pr: 2739, label: L("逛广场时，不再给自己推荐自己", "Hides your own card in the feed") },
+        { pr: 2906, label: L("初次打开等得太久，可以重试", "Lets you retry a slow startup") },
       ],
       isEn,
     }),
@@ -346,7 +341,7 @@ function IcedAmericanoReceiptView({
         }
         onClick={handleFlip}
         onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
+          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
             e.preventDefault();
             handleFlip();
           }
@@ -364,11 +359,11 @@ function IcedAmericanoReceiptView({
         {reverse
           ? L(
               "点击任意 PR 号直达 GitHub · 点击票面翻回正面",
-              "Click any PR number to open on GitHub · Click receipt to flip back",
+              "Tap a PR for GitHub · Tap the paper to flip",
             )
           : L(
               "点击小票翻面，背面藏着 8 个加冰 PR",
-              "Click the receipt to flip for the 8 PR ice log",
+              "Flip the receipt to see all 8 PRs",
             )}
       </p>
 
@@ -388,7 +383,7 @@ function IcedAmericanoReceiptView({
         </button>
         <button type="button" className="ia-btn" onClick={onReplay}>
           <RotateCcw size={14} />
-          <span>{L("再来一杯", "Pour again")}</span>
+          <span>{L("再来一杯", "Replay")}</span>
         </button>
       </nav>
     </div>

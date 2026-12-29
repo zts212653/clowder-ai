@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useState, useSyncExternalStore } from "react";
 import type { Agent, Locale, LocalePref, Topic, UpdateChannel } from "../../lib/api";
 import {
   applyAppUpdate,
@@ -12,12 +12,7 @@ import {
   subscribeAppUpdateState,
 } from "../../lib/appUpdate";
 import { getDesktopPlatform, isDesktopApp, supportsDesktopSystemControls } from "../../lib/desktopBridge";
-import {
-  VERSION_ROW_TAPS,
-  VERSION_ROW_WINDOW_MS,
-  createTapStreak,
-  openIcedAmericanoEasterEgg,
-} from "../../lib/icedAmericanoEasterEgg";
+import { tapIcedAmericano } from "../../lib/icedAmericanoEasterEgg";
 import { relayClient } from "../../lib/relayClient";
 import { formatUpdateProgressHeadline } from "../../lib/updateProgress";
 import { useI18n } from "../../lib/i18n";
@@ -282,35 +277,6 @@ function getUpdateStatusCopy(
 function AppVersionRow({ updateState, desktopApp }: { updateState: AppUpdateState; desktopApp: boolean }) {
   const { t, L } = useI18n();
   const { title, hint, isStalled } = getUpdateStatusCopy(updateState, desktopApp, L);
-  const versionStreakRef = useRef(
-    createTapStreak({ target: VERSION_ROW_TAPS, windowMs: VERSION_ROW_WINDOW_MS }),
-  );
-  const nudgeTimerRef = useRef<number | null>(null);
-  const [versionNudge, setVersionNudge] = useState(false);
-  useEffect(() => {
-    return () => {
-      if (nudgeTimerRef.current !== null) window.clearTimeout(nudgeTimerRef.current);
-    };
-  }, []);
-  const handleVersionTap = () => {
-    const res = versionStreakRef.current.tap();
-    if (res.triggered) {
-      setVersionNudge(false);
-      openIcedAmericanoEasterEgg();
-      return;
-    }
-    if (res.count >= 3) {
-      setVersionNudge(false);
-      if (nudgeTimerRef.current !== null) window.clearTimeout(nudgeTimerRef.current);
-      nudgeTimerRef.current = window.setTimeout(() => {
-        setVersionNudge(true);
-        nudgeTimerRef.current = window.setTimeout(() => {
-          setVersionNudge(false);
-          nudgeTimerRef.current = null;
-        }, 180);
-      }, 0);
-    }
-  };
   const currentVersion = updateState.status.currentVersion;
   const versionLabel = currentVersion
     ? /^[vV]/.test(currentVersion)
@@ -345,10 +311,7 @@ function AppVersionRow({ updateState, desktopApp }: { updateState: AppUpdateStat
     <div className="general-inset-row">
       <div className="general-row-copy" title={title}>
         <div className="general-row-inline">
-          <span
-            className={`general-row-title${versionNudge ? " is-easter-nudge" : ""}`}
-            onClick={handleVersionTap}
-          >
+          <span className="general-row-title" onClick={(e) => tapIcedAmericano(e.currentTarget, "version")}>
             Clowder AI {versionLabel}
           </span>
           {isPrereleaseVersion(currentVersion) && <span className="general-beta-tag">Beta</span>}

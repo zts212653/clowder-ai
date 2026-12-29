@@ -1,9 +1,5 @@
 export const ICED_AMERICANO_UNLOCK_KEY = "clowder.easterEgg.icedAmericano.v1";
 
-export const COFFEE_EMOTE_TAPS = 3;
-export const COFFEE_EMOTE_WINDOW_MS = 1600;
-export const VERSION_ROW_TAPS = 5;
-export const VERSION_ROW_WINDOW_MS = 2200;
 export const KEHAO_PR_NUMBERS = [2699, 2700, 2709, 2711, 2724, 2731, 2739, 2906] as const;
 
 export interface BarcodeBar {
@@ -55,53 +51,23 @@ export function buildPrBarcode(prs: readonly number[]): {
   return { bars, totalWidth: Math.max(x, 1) };
 }
 
-export interface TapStreakOptions {
-  target: number;
-  windowMs: number;
-  now?: () => number;
-}
+// Count taps on the same rendered element, without mounting a timer or hook per emote.
+const streaks = new WeakMap<HTMLElement, { count: number; last: number }>();
 
-export interface TapStreakResult {
-  count: number;
-  triggered: boolean;
-}
-
-export interface TapStreakCounter {
-  tap: () => TapStreakResult;
-  reset: () => void;
-}
-
-/**
- * Counts consecutive taps within a sliding time window and fires once the target is reached.
- */
-export function createTapStreak({
-  target,
-  windowMs,
-  now = () => Date.now(),
-}: TapStreakOptions): TapStreakCounter {
-  let count = 0;
-  let lastTapAt = 0;
-
-  return {
-    tap() {
-      const ts = now();
-      if (count > 0 && ts - lastTapAt > windowMs) {
-        count = 0;
-      }
-      lastTapAt = ts;
-      count += 1;
-      if (count >= target) {
-        count = 0;
-        lastTapAt = 0;
-        return { count: target, triggered: true };
-      }
-      return { count, triggered: false };
-    },
-    reset() {
-      count = 0;
-      lastTapAt = 0;
-    },
-  };
+export function tapIcedAmericano(el: HTMLElement, source: "emote" | "version", now = Date.now()): void {
+  const version = source === "version";
+  const prev = streaks.get(el);
+  const count = prev && now - prev.last <= (version ? 2200 : 1600) ? prev.count + 1 : 1;
+  if (count === (version ? 5 : 3)) {
+    streaks.delete(el);
+    openIcedAmericanoEasterEgg();
+    return;
+  }
+  streaks.set(el, { count, last: now });
+  if (version && count < 3) return;
+  if (typeof window === "undefined" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const pop = version ? "scale(1.04)" : "scale(1.18) rotate(-7deg)";
+  el.animate?.({ transform: ["none", pop, "none"] }, { duration: 230, easing: "ease-out" });
 }
 
 export interface IcedAmericanoState {
