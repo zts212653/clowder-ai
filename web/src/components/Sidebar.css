@@ -784,6 +784,20 @@ body.is-dragging-topic * {
   flex-shrink: 0;
 }
 
+.topic-row-friend-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--shell);
+}
+
+.topic-row.is-selected .topic-row-friend-dot {
+  box-shadow: 0 0 0 1.5px var(--selected-strong);
+}
+
 .topic-row.is-archived {
   opacity: 0.74;
 }
@@ -813,8 +827,7 @@ body.is-dragging-topic * {
   .topic-row-clock,
   .topic-row-endless,
   .topic-row-dup-origin,
-  .topic-row-multi-proj,
-  .topic-row-friend
+  .topic-row-multi-proj
 ) {
   display: none;
 }

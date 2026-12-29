@@ -18,13 +18,12 @@ import {
   type Project,
   type Topic,
 } from "../../lib/api";
-import { extractFriendDeviceIdFromFriendThreadTopic } from "../../lib/friendPrivacy";
 import type { RelayHostState } from "../../lib/relayClient";
 import { stripFriendTitlePrefix } from "../../lib/sidebarCatGroups";
 import { splitPinnedTopics } from "../../lib/sidebarView";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
-import { HumanAvatar } from "../../ui/HumanAvatar";
+import { FriendThreadAvatar } from "../../ui/HumanAvatar";
 import { SearchField } from "../../ui/SearchField";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { MobileHostPill, MobileOfflineBanner, MobileUnpairedEmpty } from "./MobileTabChrome";
@@ -106,12 +105,6 @@ function ChatTopicRow({
   const topicLead = t.leadAgentId ? agentById.get(t.leadAgentId) : undefined;
   const primaryProj = t.projects[0];
   const isFriendThread = isFriendThreadTopic(t);
-  const friendDeviceId = isFriendThread ? extractFriendDeviceIdFromFriendThreadTopic(t) : "";
-  const friend = friendDeviceId ? friendsByDeviceId?.get(friendDeviceId) : undefined;
-  const friendName = friend?.name?.trim() || "";
-  const friendTitle = friendName
-    ? L(`好友来信 · 来自 ${friendName}`, `Friend thread · from ${friendName}`)
-    : L("好友来信", "Friend thread");
   const subText = primaryProj
     ? `${primaryProj.name}${t.needsReplyNote || t.statusNote ? ` · ${t.needsReplyNote || t.statusNote}` : ""}`
     : t.needsReplyNote ||
@@ -142,6 +135,13 @@ function ChatTopicRow({
         <span className="m-bs-row-main">
           <span className="m-bs-row-title-line">
             {t.pinned && <Pin size={11} className="m-topic-pin-ico" />}
+            {isFriendThread && (
+              <FriendThreadAvatar
+                topic={t}
+                friendsByDeviceId={friendsByDeviceId}
+                className="m-topic-friend"
+              />
+            )}
             <span className="m-bs-row-title">
               {isFriendTopic(t) ? stripFriendTitlePrefix(getTopicDisplayTitle(t.title, L)) : getTopicDisplayTitle(t.title, L)}
             </span>
@@ -149,16 +149,6 @@ function ChatTopicRow({
           </span>
           <span className={`m-bs-row-sub${t.status === "error" ? " is-err" : ""}`}>{subText}</span>
         </span>
-        {isFriendThread && (
-          <span className="m-topic-friend" title={friendTitle}>
-            <HumanAvatar
-              name={friendName || t.title}
-              avatar={friend?.avatar}
-              size={20}
-              fallbackInitial="?"
-            />
-          </span>
-        )}
         {t.unreadCount > 0 ? (
           <span className="m-topic-unread">{t.unreadCount}</span>
         ) : t.status === "working" ? (

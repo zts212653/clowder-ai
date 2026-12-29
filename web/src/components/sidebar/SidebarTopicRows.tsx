@@ -9,10 +9,7 @@ import {
 } from "lucide-react";
 import { useState, type MutableRefObject, type RefObject } from "react";
 import { STATUS_META, type FriendView, type Project, type Topic } from "../../lib/api";
-import {
-  extractFriendDeviceIdFromFriendThreadTopic,
-  isFriendThreadTopic,
-} from "../../lib/friendPrivacy";
+import { isFriendThreadTopic } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import {
@@ -27,7 +24,7 @@ import {
 import { movePinnedUnit } from "../../lib/topicFilter";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import type { SidebarTopUnit, SidebarTreeRow } from "../../lib/topicTree";
-import { HumanAvatar } from "../../ui/HumanAvatar";
+import { FriendThreadAvatar } from "../../ui/HumanAvatar";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import type { DragStateSnapshot, StartZoneDragOptions } from "./useSidebarDrag";
 
@@ -283,34 +280,6 @@ export function MultiProjBadge({
   );
 }
 
-function FriendThreadBadge({
-  topic,
-  friendsByDeviceId,
-  L,
-}: {
-  topic: Topic;
-  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
-  L: LocalizeFn;
-}) {
-  if (!isFriendThreadTopic(topic)) return null;
-  const deviceId = extractFriendDeviceIdFromFriendThreadTopic(topic);
-  const friend = deviceId ? friendsByDeviceId?.get(deviceId) : undefined;
-  const friendName = friend?.name?.trim() || "";
-  const title = friendName
-    ? L(`好友来信 · 来自 ${friendName}`, `Friend thread · from ${friendName}`)
-    : L("好友来信", "Friend thread");
-  return (
-    <span className="topic-row-friend" title={title}>
-      <HumanAvatar
-        name={friendName || topic.title}
-        avatar={friend?.avatar}
-        size={18}
-        fallbackInitial="?"
-      />
-    </span>
-  );
-}
-
 export function CompactTopicRowActions({
   topic: t,
   ctx,
@@ -433,13 +402,21 @@ function UrgentTopicRow({
       }}
     >
       <div className="topic-row-top">
-        <span className="dot" style={{ background: st.color }} />
+        {isFriendThreadTopic(t) ? (
+          <FriendThreadAvatar
+            topic={t}
+            friendsByDeviceId={ctx.friendsByDeviceId}
+            statusColor={st.color}
+            statusLabel={st.label}
+          />
+        ) : (
+          <span className="dot" style={{ background: st.color }} />
+        )}
         <TopicTitleContent topic={t} ctx={ctx} L={L} />
         <MultiProjBadge topic={t} count={extraProjectCount} L={L} />
         {pinnedOrigin?.showDuplicateTag && (
           <span className="topic-row-dup-origin">{pinnedOrigin.shortLabel}</span>
         )}
-        <FriendThreadBadge topic={t} friendsByDeviceId={ctx.friendsByDeviceId} L={L} />
         {t.endlessMode && !t.archived && (
           <InfinityIcon size={12} className="topic-row-endless" aria-label={L("RSI 模式", "RSI mode")} />
         )}
@@ -509,7 +486,6 @@ function TopicRowTrailingMeta({
   pendingCount,
   ownUnreadCount,
   collapsedDescUnread,
-  friendsByDeviceId,
   L,
 }: {
   topic: Topic;
@@ -518,7 +494,6 @@ function TopicRowTrailingMeta({
   pendingCount: number;
   ownUnreadCount: number;
   collapsedDescUnread: number;
-  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   L: LocalizeFn;
 }) {
   const totalUnreadCount = ownUnreadCount + collapsedDescUnread;
@@ -536,7 +511,6 @@ function TopicRowTrailingMeta({
         : L(`${ownUnreadCount} 条未读消息`, `${ownUnreadCount} unread messages`);
   return (
     <>
-      <FriendThreadBadge topic={t} friendsByDeviceId={friendsByDeviceId} L={L} />
       {t.endlessMode && !t.archived && (
         <InfinityIcon
           size={12}
@@ -568,6 +542,29 @@ function TopicRowTrailingMeta({
       )}
     </>
   );
+}
+
+function renderLeadingIndicator(
+  t: Topic,
+  st: (typeof STATUS_META)[keyof typeof STATUS_META],
+  flags: { working: boolean; urgent: boolean; collapsedWorking: boolean; collapsedUrgent: boolean; statusHint: string },
+  friendsByDeviceId: ReadonlyMap<string, FriendView> | undefined,
+) {
+  if (flags.working || flags.collapsedWorking) {
+    return <WorkingIndicator size={13} title={flags.statusHint} aria-label={flags.statusHint} />;
+  }
+  if (isFriendThreadTopic(t)) {
+    const statusColor = flags.urgent ? st.color : flags.collapsedUrgent ? "var(--amber)" : undefined;
+    const statusLabel = flags.urgent ? st.label : flags.collapsedUrgent ? flags.statusHint : undefined;
+    return <FriendThreadAvatar topic={t} friendsByDeviceId={friendsByDeviceId} statusColor={statusColor} statusLabel={statusLabel} />;
+  }
+  if (flags.urgent) {
+    return <span className="dot" style={{ background: st.color }} title={st.label} aria-label={st.label} />;
+  }
+  if (flags.collapsedUrgent) {
+    return <span className="dot" style={{ background: "var(--amber)" }} title={flags.statusHint} aria-label={flags.statusHint} />;
+  }
+  return null;
 }
 
 export function SidebarTopicRow({
@@ -735,15 +732,12 @@ export function SidebarTopicRow({
             <ChevronRight size={11} />
           </button>
         )}
-        {isWorking ? (
-          <WorkingIndicator size={13} title={statusHint} aria-label={statusHint} />
-        ) : isUrgentStatus ? (
-          <span className="dot" style={{ background: st.color }} title={st.label} aria-label={st.label} />
-        ) : collapsedUrgent ? (
-          <span className="dot" style={{ background: "var(--amber)" }} title={statusHint} aria-label={statusHint} />
-        ) : collapsedWorking ? (
-          <WorkingIndicator size={13} title={statusHint} aria-label={statusHint} />
-        ) : null}
+        {renderLeadingIndicator(
+          t,
+          st,
+          { working: isWorking, urgent: isUrgentStatus, collapsedWorking, collapsedUrgent, statusHint },
+          ctx.friendsByDeviceId,
+        )}
         <TopicTitleContent topic={t} ctx={ctx} L={L} />
         <MultiProjBadge topic={t} count={extraProjectCount} L={L} />
         {pinnedOrigin?.showDuplicateTag && (
@@ -756,7 +750,6 @@ export function SidebarTopicRow({
           pendingCount={ctx.topicPendingCounts?.get(t.id) ?? 0}
           ownUnreadCount={ownUnreadCount}
           collapsedDescUnread={collapsedDescUnread}
-          friendsByDeviceId={ctx.friendsByDeviceId}
           L={L}
         />
         {showActions && <CompactTopicRowActions topic={t} ctx={ctx} L={L} />}
