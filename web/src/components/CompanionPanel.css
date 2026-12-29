@@ -736,6 +736,11 @@
   gap: 4px;
 }
 
+.comp-loops-body {
+  padding-bottom: 64px;
+  scroll-padding-bottom: 64px;
+}
+
 .comp-loop-row.is-done.is-highlighted { opacity: 0.92; }
 
 .comp-done-head {
