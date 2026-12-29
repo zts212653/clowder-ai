@@ -433,7 +433,7 @@ func runPingCLI(args []string) error {
 	apiURL := fs.String("api", os.Getenv("CLOWDER_API_URL"), "Clowder API base URL")
 	topicID := fs.String("topic", os.Getenv("CLOWDER_TOPIC_ID"), "Topic ID")
 	fromAgent := fs.String("from", os.Getenv("CLOWDER_AGENT_ID"), "Sender agent ID")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 

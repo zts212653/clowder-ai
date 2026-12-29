@@ -158,7 +158,7 @@ func runDocsCLI(args []string, out io.Writer) error {
 	langFlag := fs.String("lang", "", "override language (zh or en)")
 	helpFlag := fs.Bool("help", false, "show help")
 	helpShort := fs.Bool("h", false, "show help")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if *helpFlag || *helpShort {

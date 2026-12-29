@@ -703,6 +703,21 @@ func looksLikeFlagToken(s string) bool {
 	return !isDashWhitespaceText(s)
 }
 
+// parseFlags parses fs after hoisting any registered flags placed after positional
+// arguments. Flag kinds are derived directly from fs so callers cannot drift out of sync.
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	valueFlags := map[string]bool{}
+	boolFlags := map[string]bool{}
+	fs.VisitAll(func(f *flag.Flag) {
+		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+			boolFlags["-"+f.Name], boolFlags["--"+f.Name] = true, true
+		} else {
+			valueFlags["-"+f.Name], valueFlags["--"+f.Name] = true, true
+		}
+	})
+	return fs.Parse(reorderFlagsFirst(args, valueFlags, boolFlags))
+}
+
 // reorderFlagsFirst allows callers (and Agents) to place flags either before or after positional arguments.
 // When "--" appears, it is preserved between hoisted flags and positional arguments so flag.FlagSet.Parse
 // treats everything after "--" as positional args (even if starting with "-" or "--help"), while still

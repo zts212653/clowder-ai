@@ -22,7 +22,7 @@ func runDBCLI(args []string, defaultDB string, in io.Reader, out io.Writer) erro
 		fmt.Fprintln(fs.Output(), "usage: clowder db [--data PATH] 'SQL' | - | --snapshot")
 		fs.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	var query string

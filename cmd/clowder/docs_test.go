@@ -47,12 +47,14 @@ func TestRunDocsCLI(t *testing.T) {
 		t.Fatalf("full zh docs missing core sections:\n%s", out.String())
 	}
 
-	out.Reset()
-	if err := runDocsCLI([]string{"--lang", "en", "guide"}, &out); err != nil {
-		t.Fatalf("en guide section: %v", err)
-	}
-	if !strings.Contains(out.String(), "Onboarding Guide Principles") || strings.Contains(out.String(), "## Multi-Agent Collaboration") {
-		t.Fatalf("en guide section mismatch:\n%s", out.String())
+	for _, args := range [][]string{{"--lang", "en", "guide"}, {"guide", "--lang", "en"}} {
+		out.Reset()
+		if err := runDocsCLI(args, &out); err != nil {
+			t.Fatalf("en guide section (%v): %v", args, err)
+		}
+		if !strings.Contains(out.String(), "Onboarding Guide Principles") || strings.Contains(out.String(), "## Multi-Agent Collaboration") {
+			t.Fatalf("en guide section (%v) mismatch:\n%s", args, out.String())
+		}
 	}
 
 	out.Reset()
