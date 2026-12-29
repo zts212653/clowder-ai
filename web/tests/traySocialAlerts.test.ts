@@ -213,12 +213,13 @@ test("advanceTraySocialFlashKey handles startup loading, mute, and >8 overflow p
   assert.equal(advanceTraySocialFlashKey(tracker, whileMuted, { ready: true, allowFlash: true }), "");
 
   // Genuine new arrival while unmuted triggers flash.
-  const k1 = advanceTraySocialFlashKey(
-    tracker,
-    [{ topicId: "f-new", unread: 1, activityAt: "2026-12-29T10:26:00Z" }, ...whileMuted],
-    { ready: true, allowFlash: true },
-  );
+  const incoming = [{ topicId: "f-new", unread: 1, activityAt: "2026-12-29T10:26:00Z" }, ...whileMuted];
+  const k1 = advanceTraySocialFlashKey(tracker, incoming);
   assert.notEqual(k1, "");
+
+  // Turning alerts back on must not replay a flash that the desktop has already shown.
+  advanceTraySocialFlashKey(tracker, incoming, { allowFlash: false });
+  assert.equal(advanceTraySocialFlashKey(tracker, incoming), "");
 
   // Popover payload still caps rendered rows at 8 while keeping full totalUnread.
   const payload = await buildDesktopTraySocialPayload({
