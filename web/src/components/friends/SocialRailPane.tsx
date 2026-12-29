@@ -1,8 +1,11 @@
 import { AlertTriangle, Compass, Plus, QrCode, Sparkles, UserPlus, Users } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import type { CommunityCircle, FriendsSnapshot, SocialStateView, Topic } from "../../lib/api";
+import { openContextMenuFromEvent, type ContextMenuEntry } from "../../lib/contextMenu";
 import { effectiveReplyPolicy } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
+import { writeTextToClipboard } from "../../lib/messageCopy";
+import { toast } from "../../lib/toast";
 import type { SidebarSocialItem } from "../../lib/sidebarCatGroups";
 import {
   filterCirclesByQuery,
@@ -36,6 +39,8 @@ export interface SocialRailPaneProps {
   onSelect: (next: SocialSelection) => void;
   onSelectChatTopic: (topicId: string) => void;
   onOpenTopicContextMenu?: (e: MouseEvent, topic: Topic) => void;
+  onOpenFriendTopic?: (deviceId: string) => void;
+  onProbeFriend?: (deviceId: string) => void;
   onOpenCard: () => void;
   onOpenAdd: () => void;
   onOpenCreateGroup?: () => void;
@@ -104,6 +109,8 @@ function SocialRailFriendsSection({
   selection,
   onToggleAutoOnly,
   onSelect,
+  onOpenFriendTopic,
+  onProbeFriend,
 }: {
   friends: NonNullable<FriendsSnapshot["friends"]>;
   visibleFriends: NonNullable<FriendsSnapshot["friends"]>;
@@ -118,6 +125,8 @@ function SocialRailFriendsSection({
   selection: SocialSelection;
   onToggleAutoOnly: () => void;
   onSelect: (next: SocialSelection) => void;
+  onOpenFriendTopic?: (deviceId: string) => void;
+  onProbeFriend?: (deviceId: string) => void;
 }) {
   const { L } = useI18n();
   return (
@@ -184,6 +193,42 @@ function SocialRailFriendsSection({
               className={`social-rail-row${active ? " is-selected" : ""}`}
               title={`${friend.name} · ${statusLabel}${isAuto ? ` · ${L("自动放行", "Automatic")}` : ""}`}
               onClick={() => onSelect({ kind: "friend", deviceId: friend.deviceId })}
+              onContextMenu={(e) => {
+                const items: ContextMenuEntry[] = [];
+                if (onOpenFriendTopic) {
+                  items.push({
+                    kind: "item",
+                    id: "friend-chat",
+                    label: L("发消息", "Open chat"),
+                    icon: "message",
+                    onSelect: () => onOpenFriendTopic(friend.deviceId),
+                  });
+                }
+                if (onProbeFriend) {
+                  items.push({
+                    kind: "item",
+                    id: "friend-probe",
+                    label: L("检测连通性", "Check connection"),
+                    icon: "refresh",
+                    onSelect: () => onProbeFriend(friend.deviceId),
+                  });
+                }
+                items.push({ kind: "separator" });
+                items.push({
+                  kind: "item",
+                  id: "friend-copy-name",
+                  label: L("复制好友名称", "Copy name"),
+                  icon: "copy",
+                  onSelect: async () => {
+                    const ok = await writeTextToClipboard(friend.name);
+                    if (ok) toast.success(L("已复制好友名称", "Friend name copied"));
+                    else toast.error(L("复制失败", "Copy failed"));
+                  },
+                });
+                openContextMenuFromEvent(e, items, {
+                  ariaLabel: L("好友操作菜单", "Friend actions"),
+                });
+              }}
             >
               <HumanAvatar
                 name={friend.name}
@@ -430,6 +475,8 @@ export function SocialRailPane({
   onSelect,
   onSelectChatTopic,
   onOpenTopicContextMenu,
+  onOpenFriendTopic,
+  onProbeFriend,
   onOpenCard,
   onOpenAdd,
   onOpenCreateGroup,
@@ -559,6 +606,8 @@ export function SocialRailPane({
             selection={selection}
             onToggleAutoOnly={() => setAutoOnly((prev) => !prev)}
             onSelect={onSelect}
+            onOpenFriendTopic={onOpenFriendTopic}
+            onProbeFriend={onProbeFriend}
           />
         </div>
       ) : activeTab === "plaza" && plazaAvailable ? (

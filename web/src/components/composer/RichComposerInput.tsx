@@ -10,6 +10,7 @@ import {
   type ClipboardEvent,
   type Dispatch,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
   type ReactNode,
   type RefObject,
@@ -18,8 +19,15 @@ import {
 import { createPortal } from "react-dom";
 import type { Agent, CatCafePreset, Work } from "../../lib/api";
 import { composerUrlRanges, tokenizeComposerHighlights } from "../../lib/composerHighlight";
+import {
+  buildStandardEditMenuEntries,
+  openContextMenuFromEvent,
+  readClipboardPayload,
+} from "../../lib/contextMenu";
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
+import { writeTextToClipboard } from "../../lib/messageCopy";
+import { toast } from "../../lib/toast";
 import {
   classifyInputEdit,
   matchHistoryShortcut,
@@ -272,6 +280,10 @@ interface RichEditorEventArgs {
   onFocusChange: (focused: boolean) => void;
   onCompositionStateChange: (composing: boolean, justEnded: boolean) => void;
   onPasteFilesOrLongText: (e: ClipboardEvent<HTMLDivElement>) => boolean;
+  onPasteClipboardPayload?: (
+    payload: { files?: readonly File[]; plain?: string },
+    explicitRange: { start: number; end: number },
+  ) => boolean;
   onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => void;
 }
 
@@ -457,6 +469,10 @@ interface RichComposerInputProps {
   onFocusChange: (focused: boolean) => void;
   onCompositionStateChange: (composing: boolean, justEnded: boolean) => void;
   onPasteFilesOrLongText: (e: ClipboardEvent<HTMLDivElement>) => boolean;
+  onPasteClipboardPayload?: (
+    payload: { files?: readonly File[]; plain?: string },
+    explicitRange: { start: number; end: number },
+  ) => boolean;
   onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => void;
 }
 
@@ -492,9 +508,9 @@ export const RichComposerInput = forwardRef<RichComposerHandle, RichComposerInpu
     const {
       historyKey, value, placeholder, placeholderContent, className, autoFocus = false,
       agents, presets, works = [], topicTitles, loopTitles, onChange, onSelectionChange,
-      onFocusChange, onCompositionStateChange, onPasteFilesOrLongText, onKeyDown,
+      onFocusChange, onCompositionStateChange, onPasteFilesOrLongText, onPasteClipboardPayload, onKeyDown,
     } = props;
-    const { resolvedLocale } = useI18n();
+    const { L, resolvedLocale } = useI18n();
     const urlHighlight = "composer-url-" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
     const [pillHosts, setPillHosts] = useState<PillHost[]>([]);
     const [caretTick, setCaretTick] = useState(0);
@@ -553,6 +569,76 @@ export const RichComposerInput = forwardRef<RichComposerHandle, RichComposerInpu
       replaceTextRange, history, ...selOps,
     });
 
+    const handleComposerContextMenu = useCallback(
+      (e: ReactMouseEvent<HTMLDivElement>) => {
+        const sel = selOps.readLiveSelection();
+        const curText = refs.valueRef.current;
+        const hasSelection = sel.end > sel.start;
+        const hasValue = curText.length > 0;
+
+        openContextMenuFromEvent(
+          e,
+          buildStandardEditMenuEntries({
+            labels: {
+              cut: L("剪切", "Cut"),
+              copy: L("复制", "Copy"),
+              paste: L("粘贴", "Paste"),
+              selectAll: L("全选", "Select all"),
+            },
+            canCut: hasSelection,
+            canCopy: hasSelection,
+            canPaste: true,
+            canSelectAll: hasValue,
+            onCut: async () => {
+              const slice = refs.valueRef.current.slice(sel.start, sel.end);
+              if (!slice) return;
+              const ok = await writeTextToClipboard(slice);
+              if (!ok) {
+                toast.error(L("剪切失败", "Cut failed"));
+                return;
+              }
+              replaceTextRange(sel.start, sel.end, "");
+            },
+            onCopy: async () => {
+              const slice = refs.valueRef.current.slice(sel.start, sel.end);
+              if (!slice) return;
+              const ok = await writeTextToClipboard(slice);
+              if (!ok) toast.error(L("复制失败", "Copy failed"));
+            },
+            onPaste: async () => {
+              const payload = await readClipboardPayload();
+              if (payload.blocked) {
+                toast.info(L("浏览器限制剪贴板读取，请用快捷键粘贴", "Clipboard read blocked — use keyboard paste"));
+                return;
+              }
+              if (payload.files.length === 0 && !payload.text) {
+                refs.editorRef.current?.focus();
+                return;
+              }
+              if (onPasteClipboardPayload?.({ files: payload.files, plain: payload.text }, sel)) {
+                return;
+              }
+              if (payload.text) {
+                replaceTextRange(sel.start, sel.end, payload.text.replace(/\r\n?/g, "\n"));
+              }
+            },
+            onSelectAll: () => {
+              const root = refs.editorRef.current;
+              if (!root) return;
+              const len = refs.valueRef.current.length;
+              root.focus();
+              refs.focusedRef.current = true;
+              setSelectionFromTextOffsets(root, 0, len);
+              refs.lastSelectionRef.current = { start: 0, end: len };
+              onSelectionChange({ start: 0, end: len });
+            },
+          }),
+          { ariaLabel: L("输入框菜单", "Composer menu") },
+        );
+      },
+      [selOps, refs, replaceTextRange, onSelectionChange, onPasteClipboardPayload, L],
+    );
+
     const hasRichPlaceholder = Boolean(placeholderContent);
 
     return (
@@ -569,6 +655,7 @@ export const RichComposerInput = forwardRef<RichComposerHandle, RichComposerInpu
             spellCheck
             className={`rich-composer-editor ${className}${hasRichPlaceholder ? " has-rich-placeholder" : ""}`}
             data-placeholder={placeholder}
+            onContextMenu={handleComposerContextMenu}
             {...handlers}
           />
           {hasRichPlaceholder && (

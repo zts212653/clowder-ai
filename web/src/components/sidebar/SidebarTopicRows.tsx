@@ -238,7 +238,6 @@ export function TopicTitleContent({
         aria-label={L("重命名话题", "Rename topic")}
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
-        onContextMenu={(e) => e.stopPropagation()}
         onChange={(e) => ctx.onRenameDraftChange(e.target.value)}
         onBlur={() => ctx.onCommitRename(topic)}
         onKeyDown={(e) => {
@@ -439,6 +438,7 @@ function UrgentTopicRow({
         ctx.onSelectTopic(t.id);
       }}
       onContextMenu={(e) => {
+        if (e.target instanceof Element && e.target.closest("input, textarea")) return;
         pinnedOrigin?.onLeave?.();
         ctx.onOpenContextMenu(e, t);
       }}
@@ -711,6 +711,7 @@ export function SidebarTopicRow({
         ctx.onSelectTopic(t.id);
       }}
       onContextMenu={(e) => {
+        if (e.target instanceof Element && e.target.closest("input, textarea")) return;
         pinnedOrigin?.onLeave?.();
         ctx.onOpenContextMenu(e, t);
       }}

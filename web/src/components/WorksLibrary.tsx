@@ -1,8 +1,10 @@
 import { Layers, LayoutGrid, List, Send } from "lucide-react";
 import { useMemo, useState } from "react";
 import { type Agent, type Work, type WorkKind, type WorkVersion } from "../lib/api";
+import { openContextMenuFromEvent } from "../lib/contextMenu";
 import { useI18n } from "../lib/i18n";
 import { relayClient } from "../lib/relayClient";
+import { buildWorkContextMenuItems } from "../lib/works";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { PageHeader, PageHeaderTabs } from "../ui/PageHeader";
 import { SearchField } from "../ui/SearchField";
@@ -189,12 +191,16 @@ export function WorksLibraryListView({
   works,
   agentMap,
   onSelectWork,
+  onQuoteWork,
+  onJumpToTopic,
   onShareWork,
   activeShareWorkId,
 }: {
   works: Work[];
   agentMap: Map<string, Agent>;
   onSelectWork: (workId: string, version: number) => void;
+  onQuoteWork?: (work: Work, version: WorkVersion) => void;
+  onJumpToTopic?: (topicId: string) => void;
   onShareWork?: (work: Work, anchor: HTMLElement) => void;
   activeShareWorkId?: string | null;
 }) {
@@ -209,6 +215,23 @@ export function WorksLibraryListView({
             type="button"
             className="works-list-row"
             onClick={() => onSelectWork(w.id, w.latestVersion)}
+            onContextMenu={(e) => {
+              openContextMenuFromEvent(
+                e,
+                buildWorkContextMenuItems({
+                  title: w.title,
+                  slug: w.slug,
+                  version: w.latestVersion,
+                  topicId: w.topicId,
+                  locale: resolvedLocale,
+                  onOpen: () => onSelectWork(w.id, w.latestVersion),
+                  onQuote:
+                    onQuoteWork && w.latest ? () => onQuoteWork(w, w.latest!) : undefined,
+                  onJumpToTopic,
+                }),
+                { ariaLabel: L("作品操作菜单", "Work actions") },
+              );
+            }}
           >
             <span className={`work-kind-badge work-kind-${w.kind}`}>
               {getWorkKindLabel(w.kind, resolvedLocale)}
@@ -363,6 +386,7 @@ export function WorksLibrary({
                 work={w}
                 agent={w.agentId ? agentMap.get(w.agentId) : undefined}
                 onClick={() => onSelectWork(w.id, w.latestVersion)}
+                onQuoteWork={onQuoteWork}
                 onJumpToTopic={onJumpToTopic}
                 onShareClick={canShare ? (anchor) => toggleCardShare(w, anchor) : undefined}
                 shareOpen={cardShare?.work.id === w.id}
@@ -374,6 +398,8 @@ export function WorksLibrary({
             works={filtered}
             agentMap={agentMap}
             onSelectWork={onSelectWork}
+            onQuoteWork={onQuoteWork}
+            onJumpToTopic={onJumpToTopic}
             onShareWork={canShare ? toggleCardShare : undefined}
             activeShareWorkId={cardShare?.work.id ?? null}
           />

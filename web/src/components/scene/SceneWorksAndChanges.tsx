@@ -2,10 +2,11 @@ import { ArrowUpRight, ChevronDown, ChevronRight, FolderOpen, MessageSquareQuote
 import { useEffect, useMemo, useState } from "react";
 import type { Agent, GitDiffScope, GitRepoStatus, Work } from "../../lib/api";
 import { CLOWDER_FILE_REF_MIME } from "../../lib/composerDrag";
+import { openContextMenuFromEvent } from "../../lib/contextMenu";
 import { useI18n } from "../../lib/i18n";
 import { makeDiffCenterTab, type CenterTab } from "../../lib/workbenchTabs";
 import { formatRelativeWorkTime, getWorkKindLabel } from "../../lib/workFormat";
-import { formatWorkToken } from "../../lib/works";
+import { buildWorkContextMenuItems, formatWorkToken } from "../../lib/works";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { useFileActions } from "../../ui/FileContextMenu";
 import { shortenHomePath } from "../../ui/FolderPickerPopover";
@@ -61,6 +62,20 @@ export function SceneWorksList({
             draggable={Boolean(workRefToken)}
             className="scene-work-row"
             onClick={() => onOpenWork(w.id, w.latestVersion)}
+            onContextMenu={(e) => {
+              openContextMenuFromEvent(
+                e,
+                buildWorkContextMenuItems({
+                  title: w.title,
+                  slug: w.slug,
+                  version: w.latestVersion,
+                  locale: resolvedLocale,
+                  onOpen: () => onOpenWork(w.id, w.latestVersion),
+                  onQuote: workRefToken ? () => onQuoteFile(workRefToken) : undefined,
+                }),
+                { ariaLabel: L("作品操作菜单", "Work actions") },
+              );
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();

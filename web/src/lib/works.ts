@@ -1,4 +1,8 @@
-import type { Message, Work, WorkCardRef } from "./api.ts";
+import type { Locale, Message, Work, WorkCardRef } from "./api.ts";
+import type { ContextMenuEntry } from "./contextMenu.ts";
+import { tr } from "./i18n.ts";
+import { writeTextToClipboard } from "./messageCopy.ts";
+import { toast } from "./toast.ts";
 
 export interface WorkTokenRef {
   raw: string;
@@ -25,6 +29,78 @@ export function parseWorkTokenRef(rawText: string): WorkTokenRef | null {
 
 export function workQuote(work: Pick<Work, "slug">, version?: number): string {
   return formatWorkToken(work.slug, version);
+}
+
+export interface BuildWorkContextMenuInput {
+  title: string;
+  slug?: string;
+  version?: number;
+  topicId?: string;
+  locale: Locale;
+  onOpen: () => void;
+  onQuote?: () => void;
+  onJumpToTopic?: (topicId: string) => void;
+}
+
+export function buildWorkContextMenuItems(
+  input: BuildWorkContextMenuInput,
+): ContextMenuEntry[] {
+  const L = (zh: string, en: string) => tr(zh, en, input.locale);
+  const workToken = input.slug ? formatWorkToken(input.slug, input.version) : "";
+  const items: ContextMenuEntry[] = [
+    {
+      kind: "item",
+      id: "work-open",
+      label: L("打开预览", "Open preview"),
+      icon: "eye",
+      onSelect: input.onOpen,
+    },
+  ];
+  if (input.onQuote) {
+    items.push({
+      kind: "item",
+      id: "work-quote",
+      label: L("引用到当前对话", "Quote in chat"),
+      icon: "quote",
+      onSelect: input.onQuote,
+    });
+  }
+  if (input.topicId && input.onJumpToTopic) {
+    const tid = input.topicId;
+    items.push({
+      kind: "item",
+      id: "work-jump-topic",
+      label: L("跳回来源话题", "Open source topic"),
+      icon: "message",
+      onSelect: () => input.onJumpToTopic?.(tid),
+    });
+  }
+  items.push({ kind: "separator" });
+  items.push({
+    kind: "item",
+    id: "work-copy-title",
+    label: L("复制作品标题", "Copy title"),
+    icon: "copy",
+    onSelect: async () => {
+      const ok = await writeTextToClipboard(input.title);
+      if (ok) toast.success(L("已复制作品标题", "Work title copied"));
+      else toast.error(L("复制失败", "Copy failed"));
+    },
+  });
+  if (workToken) {
+    items.push({
+      kind: "item",
+      id: "work-copy-token",
+      label: L("复制引用标记", "Copy work reference"),
+      icon: "copy",
+      onSelect: async () => {
+        const ok = await writeTextToClipboard(workToken);
+        if (ok) toast.success(L("已复制引用标记", "Work reference copied"));
+        else toast.error(L("复制失败", "Copy failed"));
+      },
+    });
+  }
+  return items;
 }
 
 function workTimestampMs(iso: string): number {

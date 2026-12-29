@@ -488,8 +488,11 @@ function ChatPaneTimelineSlot({
   works,
   entryReadState,
   searchId,
+  composerRef,
   onOpenLightbox,
-}: Omit<ChatPaneSectionProps, "chatRightInset" | "attentionCount" | "onJumpAttention" | "harnesses">) {
+}: Omit<ChatPaneSectionProps, "chatRightInset" | "attentionCount" | "onJumpAttention" | "harnesses"> & {
+  composerRef: React.RefObject<ComposerHandle | null>;
+}) {
   const { topic, messages, messagesLoaded, agents } = props;
   const { resolvedLocale } = useI18n();
   const { userProfile } = useUserProfile();
@@ -516,6 +519,7 @@ function ChatPaneTimelineSlot({
         selectedText,
       });
       setTopicDraftQuote(topic.id, quote);
+      window.requestAnimationFrame(() => composerRef.current?.focus());
     },
     [
       derived.agentMap,
@@ -525,6 +529,7 @@ function ChatPaneTimelineSlot({
       topic.externalKey,
       topic.id,
       resolvedLocale,
+      composerRef,
     ],
   );
   const handleMentionGroupMember = useCallback(
@@ -544,7 +549,7 @@ function ChatPaneTimelineSlot({
     onCopyUserMessage: dragCopy.handleCopyUserMessage,
     onReuseUserMessage: dragCopy.handleReuseUserMessage,
     onQuoteMessage: handleQuoteMessage,
-    onMentionGroupMember: props.groupCtx ? handleMentionGroupMember : undefined,
+    onMentionGroupMember: handleMentionGroupMember,
     onJumpToMessage: scroll.handleJumpToMessage,
     onResolveApproval: props.onResolveApproval,
     onOpenWork: props.onOpenWork,
@@ -747,6 +752,7 @@ export function ChatPane(props: ChatPaneProps) {
         works={works}
         entryReadState={entryReadState}
         searchId={searchId}
+        composerRef={composerRef}
         onOpenLightbox={setLightboxImg}
       />
       <ChatComposerAndOverlays
