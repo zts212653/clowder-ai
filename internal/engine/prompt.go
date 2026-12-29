@@ -117,10 +117,7 @@ func resolveLeadAndTeammates(self store.Agent, topic store.Topic, allAgents []st
 }
 
 func shouldShowTeammateDetails(self store.Agent, topic store.Topic, leadAgent *store.Agent) bool {
-	if store.IsExternalPeerTopicKey(topic.ExternalKey) {
-		return false
-	}
-	return leadAgent == nil || self.ID == leadAgent.ID
+	return !store.IsExternalPeerTopicKey(topic.ExternalKey) && leadAgent != nil && self.ID == leadAgent.ID
 }
 
 func buildSystemPromptForOSLocale(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, lineage TopicLineageContext, goos string, loc i18n.Locale) string {

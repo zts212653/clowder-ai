@@ -503,7 +503,7 @@ export function AgentProfilePane(props: AgentProfilePaneProps) {
       {c.previewOpen && filled && (
         <div className="inset-group agent-profile-preview-card">
           <div className="agent-profile-preview-label">{L("协作提示词实际注入片段", "Injected collaboration prompt snippet")}</div>
-          <pre className="agent-profile-preview-code">{formatAgentProfilePromptPreview(agent, currentProfile)}</pre>
+          <pre className="agent-profile-preview-code">{formatAgentProfilePromptPreview(agent, currentProfile, resolvedLocale)}</pre>
         </div>
       )}
 
