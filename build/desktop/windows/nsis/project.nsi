@@ -40,6 +40,7 @@ ManifestDPIAware true
 !insertmacro MUI_PAGE_WELCOME
 Var ExistingInstallFound
 Var DirTopText
+Var AutoCloseTried
 !define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPre
 !define MUI_DIRECTORYPAGE_TEXT_TOP "$DirTopText"
 !insertmacro MUI_PAGE_DIRECTORY
@@ -57,6 +58,10 @@ LangString NewDir ${LANG_SIMPCHINESE} "Clowder AI 将安装到下列文件夹。
 LangString NewDir ${LANG_ENGLISH} "Setup will install Clowder AI in the following folder. To choose a different folder, click Browse. Click Install to start the installation."
 LangString ^FileError_NoIgnore ${LANG_SIMPCHINESE} "无法写入文件：$0。若文件被占用，请从系统托盘退出 Clowder AI，并结束正在运行的 clowder 命令。单击“重试”继续，或单击“取消”中止安装。"
 LangString ^FileError_NoIgnore ${LANG_ENGLISH} "Cannot write to the file: $0. If the file is in use, exit Clowder AI from the system tray and stop any running clowder commands. Click Retry to continue or Cancel to stop installation."
+LangString CloseRunningPrompt ${LANG_SIMPCHINESE} "检测到文件正被占用：$0。继续安装将自动关闭正在运行的 Clowder AI，并可能中断正在进行的对话。$\r$\n$\r$\n是否自动关闭并继续覆盖安装？"
+LangString CloseRunningPrompt ${LANG_ENGLISH} "The file is currently in use: $0. Continuing will close Clowder AI and may interrupt active conversations.$\r$\n$\r$\nAutomatically close it and continue installing?"
+LangString ClosingRunning ${LANG_SIMPCHINESE} "正在关闭运行中的 Clowder AI…"
+LangString ClosingRunning ${LANG_ENGLISH} "Closing running Clowder AI…"
 
 Function DirectoryPre
     StrCpy $DirTopText "$(NewDir)"
@@ -114,7 +119,22 @@ FunctionEnd
     ${EndIf}
 !macroend
 
+Function CloseRunningProcesses
+    InitPluginsDir
+    File "/oname=$PLUGINSDIR\close_running.ps1" "close_running.ps1"
+    System::Call 'kernel32::SetEnvironmentVariable(t "CLOWDER_INSTDIR", t "$INSTDIR")'
+    ${If} ${FileExists} "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+        StrCpy $R1 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+    ${Else}
+        StrCpy $R1 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+    ${EndIf}
+    nsExec::Exec '"$R1" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$PLUGINSDIR\close_running.ps1"'
+    Pop $R2
+    System::Call 'kernel32::SetEnvironmentVariable(t "CLOWDER_INSTDIR", p 0)'
+FunctionEnd
+
 Section
+    StrCpy $AutoCloseTried 0
 retry:
     !insertmacro CheckWritable "${PRODUCT_EXECUTABLE}"
     !ifdef ARG_CLI_BINARY
@@ -123,10 +143,19 @@ retry:
     Goto install
 unavailable:
     IfSilent cancel
+    ${If} $AutoCloseTried == 0
+        MessageBox MB_YESNO|MB_ICONEXCLAMATION "$(CloseRunningPrompt)" IDYES close_running
+        Goto cancel
+    ${EndIf}
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(^FileError_NoIgnore)" IDRETRY retry
 cancel:
     SetErrorLevel 66
     Abort
+close_running:
+    StrCpy $AutoCloseTried 1
+    DetailPrint "$(ClosingRunning)"
+    Call CloseRunningProcesses
+    Goto retry
 install:
     !insertmacro wails.setShellContext
     !insertmacro wails.webview2runtime
