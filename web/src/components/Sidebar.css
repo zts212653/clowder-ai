@@ -780,15 +780,7 @@ body.is-dragging-topic * {
 .topic-row-friend {
   display: inline-flex;
   align-items: center;
-  height: 17px;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: var(--green-tint);
-  color: var(--green);
-  font-size: 0.75rem;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
+  justify-content: center;
   flex-shrink: 0;
 }
 
