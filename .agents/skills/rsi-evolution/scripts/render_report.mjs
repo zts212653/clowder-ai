@@ -32,66 +32,74 @@ export const MAX_HOT_LEDGER_LINES = 200;
 const PENDING_RE = /待(?:独立)?(?:复验|盲评)/;
 const NEGATIVE_RE = /(?:[未无不]|没有)(?:能|获|取得)?(?:刷新)?(?:净收益|晋级|刷新|新冠军)|未通过|不通过|回退|退化|破底线|失败|驳回|淘汰|保留\s*(?:旧|原基线|#\d+|v\d+|baseline[-_ ]?\d+)/i;
 const NEGATIVE_G = new RegExp(NEGATIVE_RE.source, "gi");
-const OFFLINE_NEG_RE = /无解|NO-GO|离线(?:未晋级|失败|驳回|回退|未通过|不通过)/i;
-
 function isValidDay(day) { const d = new Date(day); return Number.isFinite(+d) && d.toISOString().startsWith(day); }
-
-function verificationTime(row) {
-  const cells = "time" in row || "date" in row || "at" in row ? [row.time, row.date, row.at] : Object.values(row);
-  for (const cell of cells) {
-    const stamp = cell?.match(/\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[T ]\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?)?/i)?.[0];
-    if (stamp) {
-      const iso = stamp.replaceAll("/", "-").replace(" ", "T").replace(/([-T])(\d)(?!\d)/gi, (_, sep, digit) => sep + "0" + digit);
-      if (!isValidDay(iso.slice(0, 10))) continue;
-      const value = Date.parse(/(?:Z|[+-]\d\d:\d\d)$/i.test(iso) || !/T/i.test(iso) ? iso : iso + "Z");
-      if (Number.isFinite(value)) return { scale: "date", value };
-      continue;
-    }
-    const clock = cell?.match(/\b([01]?\d|2[0-3])(:[0-5]\d(?::[0-5]\d)?)\b/);
-    if (clock) return { scale: "clock", value: Date.parse("1970-01-01T" + clock[1].padStart(2, "0") + clock[2] + "Z") };
-  }
-  return null;
-}
-
 function isVerifyFailure(v) {
   const verdict = `${v.state} ${v.detail}`;
   if (PENDING_RE.test(verdict)) return false;
   const rest = verdict.replace(NEGATIVE_G, "");
   return rest !== verdict && !/晋级|刷新|新冠军/.test(rest);
 }
+const NON_EVAL_RE = /待(?:独立)?(?:复验|盲评)|待验|拒收|HTTP\s*4\d\d|\b400\b|中断|未获(?:得)?结果|未测|校准|A\/A|判别完成/i;
+const ABLATION_RE = /拆因|消融/;
+const isWin = (r) => !NEGATIVE_RE.test(r.result) && /净收益|晋级|新冠军/.test(r.result);
+const isEffective = (r) => !NON_EVAL_RE.test(r.result);
+
+function evaluateScopeSignals(rounds) {
+  const byScope = new Map();
+  for (const r of rounds) {
+    const key = (r.scope || "").trim();
+    if (!byScope.has(key)) byScope.set(key, []);
+    byScope.get(key).push(r);
+  }
+  const alerts = { ablate: [], ruler: [], drift: [] };
+  for (const [scope, rows] of byScope) {
+    const label = scope || "当前目标";
+    const effIdx = rows.map((r, i) => (isEffective(r) ? i : -1)).filter((i) => i >= 0);
+    if (!effIdx.length) continue;
+    const lastIdx = effIdx.at(-1), last = rows[lastIdx];
+    const isBase0 = effIdx.length === 1 && /基线/.test(last.result);
+    if (isWin(last) && !isBase0 && !ABLATION_RE.test(last.layer) && !/单变量/.test(`${last.note} ${last.result}`)
+      && !rows.slice(lastIdx + 1).some((r) => ABLATION_RE.test(r.layer))) {
+      alerts.ablate.push(`[赢后拆因] ${label} 最新有效轮 ${last.id} 实质晋级且未拆因；下轮限 1 轮本地低成本拆出最小增益主因（layer=拆因，tests=${last.id}）。`);
+    }
+    const tail3 = effIdx.slice(-3).map((i) => rows[i]).filter((r) => !isWin(r));
+    if (tail3.filter((r) => measure(r.proxy)?.n > 0 && measure(r.truth)?.n <= 0).length >= 2) {
+      alerts.ruler.push(`[修尺校准] ${label} 近 ${tail3.length} 条有效未晋级轮出现 >=2 次本地改善但真实未进；先在授权下做最小 A/A 校准或对齐真分布。`);
+    }
+    const streak = [];
+    for (let k = effIdx.length - 1; k >= 0; k--) {
+      const r = rows[effIdx[k]];
+      if (isWin(r) || (k === 0 && /基线/.test(r.result))) break;
+      streak.unshift(r);
+    }
+    if (streak.length >= 4) {
+      alerts.drift.push(`[纠偏告警] ${label} 连续 ${streak.length} 次有效评测未晋级（${streak[0].id} → ${streak.at(-1).id}）；先做最小 A/A 校准或推翻 1 条最高成本旧前提，下轮 tests 关联实际检验动作。`);
+    }
+  }
+  return alerts;
+}
 
 export function detectDriftAlert(rounds, lineCount = 0, hasRecords = false) {
-  let stalled = 0;
-  const ids = [], epochs = new Set();
-  for (let i = rounds.length - 1; i >= 0; i--) {
-    const r = rounds[i];
-    const negative = PENDING_RE.test(r.result) || NEGATIVE_RE.test(r.result);
-    if (!negative && (/净收益|晋级|新冠军/.test(r.result) || (i === 0 && /基线/.test(r.result)))) break;
-    if (ids.length === stalled && /同层调参/.test(r.layer)) ids.push(r.id);
-    if (r.epoch?.trim()) epochs.add(r.epoch.trim());
-    stalled++;
-  }
-  const selfLocked = stalled >= 5 && rounds.slice(-5).filter((r) => /升尺子/.test(r.layer ?? "") || OFFLINE_NEG_RE.test(r.result ?? "")).length >= 3;
+  const alerts = evaluateScopeSignals(rounds);
   const bloatNote = lineCount > MAX_HOT_LEDGER_LINES
-    ? `主账本已膨胀至 ${lineCount} 行（热窗上限 ${MAX_HOT_LEDGER_LINES} 行）：请将旧代际归档至 rsi/archive/，剥离历史偶发约束防路径锁死。`
+    ? `主账本已膨胀至 ${lineCount} 行（热窗上限 ${MAX_HOT_LEDGER_LINES} 行）：请将旧代际归档至 rsi/archive/。`
     : "";
-  const body = ["先否决收益上限落在测量噪声底内或低于最小有效推进阈值的微调，扩域扫描代理尺子盲区，重审死路中的自设伪约束。", bloatNote].filter(Boolean).join(" ");
-  if (ids.length >= 3) {
-    return { tone: "warn", stagnant: true, selfLocked, title: `同层内卷黄牌预警：${ids.reverse().join(" → ")} 连续 ${ids.length} 轮「同层调参」无推进`, body };
-  }
-  if (stalled >= 5 || epochs.size >= 2) {
-    return { tone: "warn", stagnant: true, selfLocked, title: `冠军停滞 / 伪升代偏航预警：连续 ${stalled} 轮未晋级`, body };
+  const signal = alerts.ablate[0] || alerts.ruler[0] || alerts.drift[0] || "";
+  if (signal) {
+    const stagnant = !alerts.ablate.length;
+    const [title, ...rest] = signal.split("；");
+    return { tone: "warn", stagnant, signal, title, body: [rest.join("；"), bloatNote].filter(Boolean).join(" ") };
   }
   if (!rounds.length) {
     const missingNote = hasRecords
       ? "主账本缺少 ## 轮次 滑动窗口记录：归档旧代际时请保留最近 10～15 轮记录以维持停滞检测"
       : "请核对轮次与独立复验。";
-    return { tone: "warn", title: "停滞情况未知：缺少轮次记录", body: [missingNote, bloatNote].filter(Boolean).join(" ") };
+    return { tone: "warn", stagnant: false, signal: "", title: "停滞情况未知：缺少轮次记录", body: [missingNote, bloatNote].filter(Boolean).join(" ") };
   }
   if (bloatNote) {
-    return { tone: "warn", title: `账本膨胀 / 路径锁死预警：主账本 ${lineCount} 行超定长热窗`, body: bloatNote };
+    return { tone: "warn", stagnant: false, signal: "", title: `账本膨胀 / 路径锁死预警：主账本 ${lineCount} 行超定长热窗`, body: bloatNote };
   }
-  return { tone: "ok", title: "当前未触发停滞预警", body: "请结合多维证据与独立复验判断实际进展。" };
+  return { tone: "ok", stagnant: false, signal: "", title: "当前未触发停滞预警", body: "请结合多维证据与独立复验判断实际进展。" };
 }
 
 function verdictTone(verdict) {
@@ -164,12 +172,13 @@ export function parseEvolutionMarkdown(markdown) {
   }
   const sec = (re) => sections.find((s) => re.test(s.title))?.lines ?? [];
   const rounds = tableObjs(sec(/轮次|round|spectrum/i)).map((o) => ({
-    id: o.id || "R?", epoch: o.epoch || meta.epoch || "e1", layer: o.layer || "同层调参", result: o.result || "", note: o.note || "",
+    id: o.id || "R?", epoch: o.epoch || meta.epoch || "e1", layer: o.layer || "调参", result: o.result || "", note: o.note || "",
+    scope: (o.scope || o.target || "").trim(), tests: (o.tests || "").trim(),
     proxy: o.proxy_delta || "", truth: o.truth_delta || "",
-    lvl: /换架构|基线/.test(o.layer) ? "arch" : /升尺子/.test(o.layer) ? "ruler" : /改势场|焊守卫|消融/.test(o.layer) ? "guard" : "tune",
+    lvl: /换架构|基线/.test(o.layer) ? "arch" : /升尺子/.test(o.layer) ? "ruler" : /拆因|消融|改势场|焊守卫/.test(o.layer) ? "guard" : "tune",
   }));
   const epochs = parseEpochs(sec(/棘轮|ratchet|epoch/i));
-  const verifications = tableObjs(sec(/复验|verify/i)).map((o) => ({ time: verificationTime(o), mutator: o.mutator || "未知变异者", judge: o.judge || "待指定复验者", state: o.state || "待独立复验", tone: tone(o.tone), detail: o.detail || "" }));
+  const verifications = tableObjs(sec(/复验|verify/i)).map((o) => ({ mutator: o.mutator || "未知变异者", judge: o.judge || "待指定复验者", state: o.state || "待独立复验", tone: tone(o.tone), detail: o.detail || "" }));
   const priorTones = new Map([["常驻事实", "purple"], ["待实测", "amber"], ["验证中", "amber"], ["已吸收", "green"], ["已证伪", "danger"]]);
   const priors = tableObjs(sec(/^先验与线索$/)).map((p) => ({ ...p, tone: tone(p.tone, priorTones.get(p.state)) }));
   const lineCount = src ? src.replace(/\r?\n$/, "").split(/\r?\n/).length : 0;
@@ -542,14 +551,7 @@ function reviewLedger(input) {
     repairHints.push("请清理 YAML 头部非契约字段 endlessgoal，始终以宿主注入的顶栏最新目标为准，避免过期目标副本借尸还魂。");
   }
   if (repairHints.length) console.log("[账本自修信号] " + repairHints.join(" "));
-  const rows = report.verifications;
-  const dated = rows.map((row) => row.time).filter(Boolean);
-  const first = dated[0], last = dated.at(-1);
-  const newestFirst = dated.length >= 2 && first.scale === last.scale && first.value > last.value;
-  const recent = newestFirst ? rows.slice(0, 4) : rows.slice(-4);
-  if (report.driftAlert.stagnant || (recent.length === 4 && recent.every(isVerifyFailure))) {
-    console.log(`[外环熔断信号] 立即停止同套路增量分支与零权重微簇空转，对照 prior_refs 回查未测主干先验，排查代理尺子权重失配与全局隐性退化，再切换主干机制或分桶探测真实权重。${report.driftAlert.selfLocked ? "警惕离线收紧假想敌导致解空间自锁：若外部标杆证明更优解存在，请立即推翻过窄的单策略前提与失真合成分布，改用全局权衡分域机制或发射合规外部诊断探针校准真实权重。" : ""}`);
-  }
+  if (report.driftAlert.signal) console.log(report.driftAlert.signal);
 }
 
 export function runCli(args = process.argv.slice(2)) {

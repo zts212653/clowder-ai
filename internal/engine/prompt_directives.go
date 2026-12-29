@@ -294,9 +294,9 @@ func formatTopicTitleHintForTurn(topic store.Topic, isDM bool, loc i18n.Locale) 
 func formatParentGoalPrefix(rels []store.TopicRelation, loc i18n.Locale) string {
 	for _, rel := range rels {
 		if rel.Role == store.TopicRelParent && rel.Topic.EndlessMode && strings.TrimSpace(rel.Topic.EndlessGoal) != "" {
-			label := "[父级 RSI 终极目标与权限基线 · 只读遵循] 历史分工以本次派生任务范围为准。Clean-Sheet 仅隔离前序实现草稿，避免结构锁死。动手前先读任务指定资料中的环境常驻事实与生效死路边界，禁止盲目重推已证伪方向。"
+			label := "[父级 RSI 终极目标与权限基线 · 只读遵循] 历史分工以本次派生任务范围为准，构思阶段不受旧实现锚定；死路仅在交付/提交前查重防重犯。"
 			if i18n.IsEnglish(loc) {
-				label = "[Parent RSI end goal and permissions · read-only] Follow these limits. The current subtask scope supersedes historical assignments. Clean-Sheet isolates only prior implementation drafts to avoid structural lock-in. First read the enduring environment facts and active dead ends in the assigned references. Do not blindly retry disproven approaches."
+				label = "[Parent RSI end goal and permissions · read-only] Follow these limits. The current subtask scope supersedes historical assignments. Do not anchor ideation on prior drafts; check dead ends only before final submission to avoid repeating disproven approaches."
 			}
 			return label + "\n" + rel.Topic.EndlessGoal + "\n\n"
 		}
@@ -308,10 +308,10 @@ func formatEndlessContinuationHint(round int, freshSession, hasGoal, review bool
 	var check string
 	if review {
 		persist := zhPersistPriors
-		check = "实际派活前按 `rsi-evolution` 只读运行 --review，对照实时 <environment> 核对临时顶班与旧分工是否过期。无活可派或外部阻塞时回复不调用工具，保留连续空轮自动暂停。"
+		check = "实际派活前先只读运行 --review，按其单动作信号（[赢后拆因]/[修尺校准]/[纠偏告警]）决策（禁与派单串同一命令），并对照实时 <environment> 核对旧分工。无活可派或外部阻塞时回复不调用工具，保留连续空轮自动暂停。"
 		if i18n.IsEnglish(loc) {
 			persist = enPersistPriors
-			check = "Before dispatch, run read-only --review per `rsi-evolution` and check temporary cover and old assignments against live <environment>. If idle or externally blocked, reply without tools to preserve automatic pause after consecutive idle rounds."
+			check = "Before dispatch, run read-only --review first (never chain with dispatch), act on its single signal ([赢后拆因]/[修尺校准]/[纠偏告警]), and check old assignments against live <environment>. If idle or externally blocked, reply without tools to preserve automatic pause after consecutive idle rounds."
 		}
 		if hasGoal {
 			check += persist

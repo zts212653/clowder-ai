@@ -237,6 +237,57 @@ func TestSameProjectConcurrentHintAndPeerTopicOrdering(t *testing.T) {
 	eng.Wait()
 }
 
+func TestListPeerTopicsHidesRSISiblingsAndLineage(t *testing.T) {
+	t.Parallel()
+	eng, st := setupTestEngine(t, nil)
+	ctx := context.Background()
+	parent := mustTopic(t, st, store.Topic{Title: "RSI父", EndlessMode: true, EndlessGoal: "END_GOAL"})
+	srcMsg, err := st.CreateMessage(ctx, store.Message{TopicID: parent.ID, SenderType: store.SenderUser, Content: "SECRET_PARENT_DRAFT"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibA := mustTopic(t, st, store.Topic{Title: "RSI子A", SourceTopicID: parent.ID, SourceMessageID: srcMsg.ID})
+	sibB := mustTopic(t, st, store.Topic{Title: "RSI子B", SourceTopicID: parent.ID})
+	other := mustTopic(t, st, store.Topic{Title: "普通话题"})
+	normalParent := mustTopic(t, st, store.Topic{Title: "非RSI父"})
+	normalChild := mustTopic(t, st, store.Topic{Title: "非RSI子", SourceTopicID: normalParent.ID, SourceMessageID: srcMsg.ID})
+	normalSib := mustTopic(t, st, store.Topic{Title: "非RSI兄弟", SourceTopicID: normalParent.ID})
+
+	gotA, err := eng.ListPeerTopics(ctx, ListPeerTopicsOptions{CurrentTopicID: sibA.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idsA := map[string]bool{}
+	for _, p := range gotA {
+		idsA[p.TopicID] = true
+	}
+	if idsA[sibB.ID] || !idsA[parent.ID] || !idsA[other.ID] {
+		t.Fatalf("RSI child peer list mismatch: %+v", gotA)
+	}
+	gotParent, _ := eng.ListPeerTopics(ctx, ListPeerTopicsOptions{CurrentTopicID: parent.ID})
+	idsP := map[string]bool{}
+	for _, p := range gotParent {
+		idsP[p.TopicID] = true
+	}
+	if !idsP[sibA.ID] || !idsP[sibB.ID] {
+		t.Fatalf("RSI parent must still see siblings: %+v", gotParent)
+	}
+	gotNormal, _ := eng.ListPeerTopics(ctx, ListPeerTopicsOptions{CurrentTopicID: normalChild.ID})
+	idsN := map[string]bool{}
+	for _, p := range gotNormal {
+		idsN[p.TopicID] = true
+	}
+	if !idsN[normalSib.ID] {
+		t.Fatalf("non-RSI child must still see sibling: %+v", gotNormal)
+	}
+	if lin := eng.buildTopicLineage(ctx, sibA); lin.SourceMessage != "" {
+		t.Fatalf("RSI child lineage must omit parent excerpt, got %q", lin.SourceMessage)
+	}
+	if lin := eng.buildTopicLineage(ctx, normalChild); lin.SourceMessage == "" {
+		t.Fatalf("non-RSI child lineage must keep parent excerpt")
+	}
+}
+
 func TestSameProjectActivePeersWorktreeLabelAndStableActivity(t *testing.T) {
 	t.Parallel()
 	eng, st := setupTestEngine(t, nil)

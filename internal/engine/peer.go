@@ -224,10 +224,14 @@ func (e *Engine) ListPeerTopics(ctx context.Context, opts ListPeerTopicsOptions)
 	}
 
 	currentPaths := collectTopicProjectPaths(topics, opts.CurrentTopicID)
+	rsiParentID := findRSISiblingParentID(topics, opts.CurrentTopicID)
 	activeByTopic := e.snapshotActiveByTopic()
 
 	summaries := make([]PeerTopicSummary, 0, len(topics))
 	for _, t := range topics {
+		if rsiParentID != "" && t.ID != opts.CurrentTopicID && t.SourceTopicID == rsiParentID {
+			continue
+		}
 		if summary, ok := e.buildPeerTopicSummary(t, opts, currentPaths, activeByTopic, agentNames, latestMsgs); ok {
 			summaries = append(summaries, summary)
 		}
@@ -253,6 +257,25 @@ func (e *Engine) ListPeerTopics(ctx context.Context, opts ListPeerTopicsOptions)
 		summaries = summaries[:limit]
 	}
 	return summaries, nil
+}
+
+func findRSISiblingParentID(topics []store.Topic, currentTopicID string) string {
+	curID := strings.TrimSpace(currentTopicID)
+	if curID == "" {
+		return ""
+	}
+	byID := make(map[string]store.Topic, len(topics))
+	for _, t := range topics {
+		byID[t.ID] = t
+	}
+	cur, ok := byID[curID]
+	if !ok || strings.TrimSpace(cur.SourceTopicID) == "" {
+		return ""
+	}
+	if parent, ok := byID[cur.SourceTopicID]; ok && parent.EndlessMode {
+		return parent.ID
+	}
+	return ""
 }
 
 func collectTopicProjectPaths(topics []store.Topic, currentTopicID string) map[string]struct{} {
