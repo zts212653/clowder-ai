@@ -194,6 +194,7 @@ type BranchResult struct {
 	BranchReason string `json:"branchReason,omitempty"`
 }
 type Sources struct {
+	SnapshotScannedAt    *time.Time
 	Verify               func(context.Context, []PRKey) Verification
 	PriorityPath         string
 	Scope                string
@@ -217,3 +218,11 @@ func worktreeKind(kind string) bool {
 }
 
 const Directory = "untracked_directory"
+
+func (e Entry) NeedsReview() bool {
+	return !e.Cached && e.CleanKind != "" && (e.Detached || e.Status != nil && len(e.Status.Ignored) > 0 || e.PR != nil && e.PR.State == "OPEN" || e.CleanKind == Directory || e.CleanKind == ForceWorktree || e.CleanKind == KeepBranchWorktree || e.CleanKind == "shared_go_cache")
+}
+
+func (v Snapshot) MatchesScan(at time.Time) bool {
+	return !at.IsZero() && !v.Cached && v.Status == "done" && v.ScannedAt != nil && at.Equal(*v.ScannedAt)
+}

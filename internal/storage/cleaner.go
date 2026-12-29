@@ -83,11 +83,13 @@ func (s Sources) cleanWithResult(ctx context.Context, e Entry, branch *BranchRes
 		}
 		return ErrUnsafe
 	}
-	if e.CleanKind == Directory && e.Group == ScopeUntracked && s.RemoveUntrackedShell != nil {
+	if e.CleanKind == Directory || s.SnapshotScannedAt != nil && e.Group == ScopeWorktrees {
 		v := scanRoots(ctx, s, []Entry{{Group: e.Group, Path: e.Path}}, 0, nil)
 		if len(v.Entries) != 1 || v.Entries[0].SkippedCount != v.Entries[0].links || v.Entries[0].Counts != e.Counts || v.Entries[0].ModTime != e.ModTime || ctx.Err() != nil {
 			return ErrUnsafe
 		}
+	}
+	if e.CleanKind == Directory && e.Group == ScopeUntracked && s.RemoveUntrackedShell != nil {
 		cleanupPhase(ctx, "removing")
 		return s.RemoveUntrackedShell(ctx, e)
 	}

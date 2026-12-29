@@ -11,9 +11,11 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/storage"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -205,7 +207,7 @@ func runApproveProposeCLI(args []string, defaultDB string, out io.Writer) error 
 	actionLabel := fs.String("label", "", "Short Chinese label for UI badge")
 	title := fs.String("title", "", "Approval title")
 	summary := fs.String("summary", "", "Approval summary")
-	payloadRaw := fs.String("payload", "{}", "JSON payload passed to server handler")
+	payloadRaw := fs.String("payload", "{}", "JSON payload or - for UTF-8 stdin")
 	wake := fs.String("wake", "", "Wake policy after resolve: always | on_reject | never")
 	asJSON := fs.Bool("json", false, "Output JSON")
 	var previewFlags stringSliceFlag
@@ -234,6 +236,13 @@ func runApproveProposeCLI(args []string, defaultDB string, out io.Writer) error 
 		return fmt.Errorf("missing --action")
 	}
 	payloadTrim := strings.TrimSpace(*payloadRaw)
+	if payloadTrim == "-" {
+		data, err := readFileOrStdin("-", os.Stdin)
+		if err != nil {
+			return err
+		}
+		payloadTrim = strings.TrimSpace(strings.TrimPrefix(data, "\uFEFF"))
+	}
 	if payloadTrim == "" {
 		payloadTrim = "{}"
 	}
@@ -472,4 +481,36 @@ func parseAPIError(status int, body []byte) error {
 		return &apiStatusError{Status: status, Code: strings.TrimSpace(errResp.Code), Message: errResp.Error}
 	}
 	return &apiStatusError{Status: status, Message: fmt.Sprintf("HTTP %d: %s", status, strings.TrimSpace(string(body)))}
+}
+
+func runStorageCLI(args []string, defaultDB string, out io.Writer) error {
+	fs := flag.NewFlagSet("storage list", flag.ContinueOnError)
+	fs.SetOutput(out)
+	review := fs.Bool("review", false, "Show entries requiring review")
+	readonly := fs.Bool("readonly", false, "Show read-only entries")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	if len(args) == 0 || args[0] != "list" || fs.Parse(args[1:]) != nil || fs.NArg() != 0 {
+		return fmt.Errorf("usage: clowder storage list [--review] [--readonly] [--json]")
+	}
+	endpoint := strings.TrimRight(resolvePeerAPIURL("", defaultDB), "/") + "/api/v1/storage/snapshot"
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get(endpoint)
+	body, err := readApprovalResponse(resp, err, 32<<20)
+	if err != nil {
+		return err
+	}
+	var snap storage.Snapshot
+	if err = json.Unmarshal(body, &snap); err != nil {
+		return err
+	}
+	snap.Entries = slices.DeleteFunc(snap.Entries, func(e storage.Entry) bool {
+		return (*review || *readonly) && !(*review && e.NeedsReview() || *readonly && e.CleanKind == "")
+	})
+	if *asJSON {
+		return json.NewEncoder(out).Encode(snap)
+	}
+	fmt.Fprintln(out, snap.Status, snap.ScannedAt)
+	for _, e := range snap.Entries {
+		fmt.Fprintf(out, "%s\t%d B\t%s\t%s\n", e.CleanKind, e.Bytes, e.ProjectID, e.Path)
+	}
+	return nil
 }

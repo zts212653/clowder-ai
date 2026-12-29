@@ -1,13 +1,17 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/opener"
@@ -278,6 +282,9 @@ func (s *Server) storageAction(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, storage.ErrUnsafe)
 		return
 	}
+	if r.URL.Path != "/api/v1/storage/reveal" && s.rejectNonHumanRequest(w, r, "仅限人类直接清理，Agent 请提交审批") {
+		return
+	}
 	if r.URL.Path == "/api/v1/storage/clean-worktrees" {
 		var req struct {
 			Confirmed bool             `json:"confirmed"`
@@ -391,4 +398,83 @@ func summarizeWorktreeStatus(ctx context.Context, path string, raw []byte, statu
 		return "dirty"
 	}
 	return ""
+}
+
+type storageApproval struct{ s *Server }
+type storageProposal struct {
+	ScannedAt time.Time        `json:"snapshotScannedAt"`
+	Targets   []storage.Target `json:"targets"`
+}
+
+func (storageApproval) ActionType() string                          { return "storage.clean" }
+func (storageApproval) ActionLabel() string                         { return "永久清理" }
+func (storageApproval) DefaultWakePolicy() store.ApprovalWakePolicy { return store.ApprovalWakeNever }
+
+func (h storageApproval) Validate(_ context.Context, _ store.Topic, raw json.RawMessage) (v engine.ApprovalValidation, err error) {
+	var p storageProposal
+	if err = json.Unmarshal(raw, &p); err != nil {
+		return v, err
+	}
+	if len(p.Targets) == 0 || len(p.Targets) > 100 {
+		return v, storage.ErrInvalidTargets
+	}
+	snap := h.s.storage.Snapshot()
+	if !snap.MatchesScan(p.ScannedAt) {
+		return v, errors.New("扫描已更新或不可用，请重新研判")
+	}
+	entries := map[storage.Target]storage.Entry{}
+	for _, e := range snap.Entries {
+		if e.NeedsReview() && e.SizeState == storage.SizeComplete {
+			entries[storage.Target{Kind: e.CleanKind, Path: e.Path, ProjectID: e.ProjectID}] = e
+		}
+	}
+	var total int64
+	for _, t := range p.Targets {
+		e, ok := entries[t]
+		if !ok {
+			return v, storage.ErrUnsafe
+		}
+		delete(entries, t)
+		total += e.Bytes
+		label := cmp.Or(map[string]string{storage.Directory: "未登记目录", "shared_go_cache": "共享构建缓存", storage.ForceWorktree: "强制移除工作树", storage.KeepBranchWorktree: "保留分支"}[t.Kind], "工作树")
+		if e.Detached {
+			label += " · 分离提交 " + e.Unreferenced
+		}
+		if e.Status != nil {
+			label += fmt.Sprintf(" · %d 项改动 / %d 项忽略", e.Status.Count, len(e.Status.Ignored))
+		}
+		if e.PR != nil && e.PR.State == "OPEN" {
+			label += " · PR 进行中"
+		}
+		v.Preview = append(v.Preview, store.ApprovalPreviewRow{Label: label, Value: fmt.Sprintf("%s · %.2f MiB", t.Path, float64(e.Bytes)/(1<<20))})
+	}
+	v.Title = fmt.Sprintf("永久清理 %d 项（%.2f MiB）", len(p.Targets), float64(total)/(1<<20))
+	v.Summary = fmt.Sprintf("扫描时间 %s。未提交改动、忽略文件和未登记目录内容将永久删除，分离提交可能丢失。", p.ScannedAt.Local().Format(time.DateTime))
+	v.OverrideMetadata = true
+	v.NormalizedPayload, err = json.Marshal(p)
+	return v, err
+}
+
+func (h storageApproval) Execute(ctx context.Context, a store.Approval) (any, string, error) {
+	var p storageProposal
+	if err := json.Unmarshal([]byte(a.PayloadJSON), &p); err != nil {
+		return nil, "", err
+	}
+	src := h.s.storageSources()
+	src.SnapshotScannedAt = &p.ScannedAt
+	result, err := h.s.storage.CleanWorktrees(context.WithoutCancel(ctx), src, p.Targets, true)
+	if err != nil {
+		return nil, "", fmt.Errorf("清理未执行，请重新扫描研判: %w", err)
+	}
+	n := 0
+	for _, r := range result.Results {
+		if r.Removed {
+			n++
+		}
+	}
+	summary := fmt.Sprintf("已清理 %d 项，跳过 %d 项", n, len(p.Targets)-n)
+	for vol, delta := range result.FreeDelta {
+		summary += fmt.Sprintf(" · %s 可用空间 %+.2f MiB", vol, float64(delta)/(1<<20))
+	}
+	return result, summary, nil
 }
