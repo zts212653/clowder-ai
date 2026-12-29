@@ -1,5 +1,5 @@
 import { SceneRunning } from "../scene/SceneRunning";
-import { Suspense, lazy, useLayoutEffect, useState } from "react";
+import { Suspense, lazy, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { InboxFeedback } from "../ApprovalWorks";
 import { FeedbackDraftOpenerContext } from "../FeedbackDraftApproval";
 import { EvolutionDetailOpenerContext } from "../EvolutionApprovalParts";
@@ -27,13 +27,23 @@ import {
   isFriendTopic,
   isGroupTopic,
   type Approval,
+  type Attachment,
   type CatGroupView,
   type DeliveryMode,
+  type MessageQuote,
   type Topic,
   type Work,
 } from "../../lib/api";
 import { supportsEmbeddedBrowser } from "../../lib/desktopBridge";
 import { extractFriendDeviceIdFromTopic } from "../../lib/friendPrivacy";
+import { maxPositiveSeq } from "../../lib/historyWindow";
+import {
+  buildOptimisticScopeKey,
+  mergeOptimisticMessages,
+  sendOptimisticMessage,
+  useOptimisticMessages,
+} from "../../lib/optimisticMessages";
+import { relayClient } from "../../lib/relayClient";
 import {
   buildVirtualDirectFriendGroup,
   isDirectFriendGroup,
@@ -87,8 +97,11 @@ type TopicChatSlotProps = Omit<
   "openWorkLibrary" | "onOpenTopic"
 >;
 
-function buildTopicChatHandlers(props: TopicChatSlotProps) {
-  const { activeTopic, workspace, modals, extras, workbench, stream, worktrees } = props;
+function buildTopicChatHandlers(
+  props: TopicChatSlotProps,
+  resolvedMessagesRef: React.RefObject<readonly import("../../lib/api").Message[]>,
+) {
+  const { activeTopic, workspace, prefs, modals, extras, workbench, stream, worktrees } = props;
   return {
     onToggleScene: () => {
       if (workbench.showCompanion) {
@@ -123,10 +136,37 @@ function buildTopicChatHandlers(props: TopicChatSlotProps) {
     onSetAgentEfforts: async (agentEfforts: Record<string, string>) => {
       workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, { agentEfforts }));
     },
-    onSend: async (content: string, attachmentIds?: string[], delivery?: DeliveryMode, quote?: Parameters<typeof api.postMessage>[2] extends infer O ? O extends { quote?: infer Q } ? Q : never : never) => {
+    onSend: async (
+      content: string,
+      attachmentIds?: string[],
+      delivery?: DeliveryMode,
+      quote?: MessageQuote,
+      attachments?: Attachment[],
+    ) => {
       const targetTopicId = activeTopic.id;
-      const res = await api.postMessage(targetTopicId, content, { attachmentIds, quote, delivery });
-      stream.applySentResult(targetTopicId, res);
+      const attIds = attachmentIds ?? [];
+      if (delivery === "queue") {
+        const res = await api.postMessage(targetTopicId, content, { attachmentIds: attIds, quote, delivery });
+        stream.applySentResult(targetTopicId, res);
+        return;
+      }
+      const scopeKey = buildOptimisticScopeKey(relayClient.getActiveHostId(), targetTopicId);
+      sendOptimisticMessage({
+        scopeKey,
+        topicId: targetTopicId,
+        afterMaxSeq: maxPositiveSeq(resolvedMessagesRef.current),
+        getCurrentMaxSeq: () => maxPositiveSeq(resolvedMessagesRef.current),
+        senderName: prefs.userProfile.name,
+        content,
+        attachments,
+        attachmentIds: attIds,
+        delivery,
+        quote,
+        post: () => api.postMessage(targetTopicId, content, { attachmentIds: attIds, quote, delivery }),
+        onSettled: (res) => stream.applySentResult(targetTopicId, res),
+        onSavedError: (err) => toast.error(err.message),
+        onFailure: (msg) => toast.error(msg),
+      });
     },
     onCancel: async (keepQueue = false, agentId?: string) => {
       const targetAgentId = (agentId ?? "").trim();
@@ -176,7 +216,15 @@ function TopicChatSlot(
   const rsiBoard = rsiBoardWork
     ? { version: rsiBoardWork.latestVersion, title: rsiBoardWork.title, open: () => workbench.openWorkView(rsiBoardWork.id) }
     : null;
-  const h = buildTopicChatHandlers(props);
+  const resolvedMessagesRef = useRef(stream.resolvedTopicMessages);
+  resolvedMessagesRef.current = stream.resolvedTopicMessages;
+  const optimisticScopeKey = buildOptimisticScopeKey(relayClient.getActiveHostId(), activeTopic.id);
+  const pendingOutgoing = useOptimisticMessages(optimisticScopeKey);
+  const displayedMessages = useMemo(
+    () => mergeOptimisticMessages(stream.resolvedTopicMessages, pendingOutgoing),
+    [stream.resolvedTopicMessages, pendingOutgoing],
+  );
+  const h = buildTopicChatHandlers(props, resolvedMessagesRef);
   const isCompanionActiveTopic = isCompanionDailyTopic(
     activeTopic,
     extras.companion?.config.topicId,
@@ -229,7 +277,7 @@ function TopicChatSlot(
       focusComposerTick={workbench.focusComposerTick}
       topic={activeTopic}
       projects={workspace.projects}
-      messages={stream.resolvedTopicMessages}
+      messages={displayedMessages}
       messagesLoaded={stream.resolvedTopicMessagesLoaded}
       messagesAuthoritative={stream.resolvedTopicMessagesAuthoritative}
       messagesSyncEpoch={stream.resolvedTopicMessagesSyncEpoch}

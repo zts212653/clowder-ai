@@ -1,4 +1,4 @@
-import { AtSign, Check, Copy, CornerUpLeft, Heart, Info, MessageSquare, Reply } from "lucide-react";
+import { AtSign, Check, Copy, CornerUpLeft, Heart, Info, MessageSquare, Reply, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { useI18n } from "../../lib/i18n";
 
@@ -71,6 +71,7 @@ export interface MobileMessageActionPopoverProps {
   onMention?: () => void;
   onQuote?: () => void;
   onSaveSticker?: () => void;
+  onDelete?: () => void;
   anchorRef: RefObject<HTMLElement | null>;
 }
 
@@ -89,6 +90,7 @@ export function MobileMessageActionPopover({
   onMention,
   onQuote,
   onSaveSticker,
+  onDelete,
   anchorRef,
 }: MobileMessageActionPopoverProps) {
   const { L } = useI18n();
@@ -132,7 +134,7 @@ export function MobileMessageActionPopover({
     observer.observe(row);
     observer.observe(pop);
     return () => observer.disconnect();
-  }, [align, anchorRef, canCopy, copied, onEdit, onMention, onQuote, onSaveSticker, timeLabel]);
+  }, [align, anchorRef, canCopy, copied, onDelete, onEdit, onMention, onQuote, onSaveSticker, timeLabel]);
 
   const actions: Array<{
     key: string;
@@ -181,6 +183,14 @@ export function MobileMessageActionPopover({
       label: L("收藏表情", "Save"),
       icon: <Heart size={13} />,
       onClick: onSaveSticker,
+    });
+  }
+  if (onDelete) {
+    actions.push({
+      key: "delete",
+      label: L("删除", "Delete"),
+      icon: <Trash2 size={13} />,
+      onClick: onDelete,
     });
   }
 

@@ -5,6 +5,7 @@ import {
   type ActiveAgentState,
   type Approval,
   type ApprovalResolveBody,
+  type Attachment,
   type DeliveryMode,
   type Message,
   type MessageQuote,
@@ -15,8 +16,15 @@ import {
 import {
   type SeqLoadResult,
   fetchMessagesToSeq,
+  maxPositiveSeq,
   mergePrependedMessages,
 } from "../../lib/historyWindow";
+import {
+  buildOptimisticScopeKey,
+  mergeOptimisticMessages,
+  sendOptimisticMessage,
+  useOptimisticMessages,
+} from "../../lib/optimisticMessages";
 import { relayClient } from "../../lib/relayClient";
 import { mergeTopicSnapshot } from "../../lib/topicFilter";
 import type { TopicStreamEvent } from "../../lib/topicStream";
@@ -361,10 +369,20 @@ export function useMobileTopicSession(opts: UseMobileTopicSessionOptions) {
   );
 
   const actions = useMobileTopicActions({
-    activeHostId, sessionStateRef, topicCache,
+    activeHostId, sessionStateRef, messagesRef, topicCache,
     activeTopic, setMessages, setMessagesTopicId, setTopics, setTopicQueue, setTopicApprovals,
     refreshAllHostsInbox, showToast, L, onPinToBottomNext,
   });
+  const optimisticScopeKey =
+    activeHostId && activeTopic?.id ? buildOptimisticScopeKey(activeHostId, activeTopic.id) : "";
+  const pendingOutgoing = useOptimisticMessages(optimisticScopeKey);
+  const displayedMessages = useMemo(
+    () =>
+      activeTopic?.id && messagesTopicId === activeTopic.id
+        ? mergeOptimisticMessages(messages, pendingOutgoing)
+        : messages,
+    [activeTopic?.id, messagesTopicId, messages, pendingOutgoing],
+  );
   const derived = useTopicSessionDerived(topicWorks, activeAgents, messages, activeTopic?.preferredAgentIds);
   const markTopicCreatedOpen = useCallback((tid: string) => {
     setMessagesTopicId(tid);
@@ -372,7 +390,7 @@ export function useMobileTopicSession(opts: UseMobileTopicSessionOptions) {
   }, []);
 
   return {
-    activeTopic, activeTopicId, setActiveTopicId, messages, messagesTopicId, activeAgentStates,
+    activeTopic, activeTopicId, setActiveTopicId, messages: displayedMessages, messagesTopicId, activeAgentStates,
     topicQueue, setTopicQueue, topicApprovals, setTopicApprovals, ...derived,
     hasMoreMessages: pageMeta.hasMore, loadingOlder: pageMeta.loadingOlder,
     messagesLoading: pageMeta.messagesLoading, initialSyncPending: pageMeta.initialSyncPending,
@@ -385,6 +403,7 @@ export function useMobileTopicSession(opts: UseMobileTopicSessionOptions) {
 interface UseMobileTopicActionsOptions {
   activeHostId: string;
   sessionStateRef: React.MutableRefObject<MobileSessionRuntimeRef>;
+  messagesRef: React.RefObject<Message[]>;
   topicCache: MobileTopicCacheStore;
   activeTopic: Topic | undefined;
   setMessages: React.Dispatch<React.SetStateAction<Message[]>>;
@@ -400,7 +419,7 @@ interface UseMobileTopicActionsOptions {
 
 function useMobileTopicActions(opts: UseMobileTopicActionsOptions) {
   const {
-    activeHostId, sessionStateRef, topicCache, activeTopic,
+    activeHostId, sessionStateRef, messagesRef, topicCache, activeTopic,
     setMessages, setMessagesTopicId, setTopics, setTopicQueue, setTopicApprovals,
     refreshAllHostsInbox, showToast, L, onPinToBottomNext,
   } = opts;
@@ -426,30 +445,63 @@ function useMobileTopicActions(opts: UseMobileTopicActionsOptions) {
   );
 
   const handleSendMessage = useCallback(
-    async (content: string, attachmentIds: string[], delivery?: DeliveryMode, quote?: MessageQuote) => {
+    async (
+      content: string,
+      attachmentIds: string[],
+      delivery?: DeliveryMode,
+      quote?: MessageQuote,
+      optimisticAttachments?: Attachment[],
+    ) => {
       if (!activeTopic) throw new Error(L("当前没有选中的话题", "No topic selected"));
       const targetTopicId = activeTopic.id;
       const targetCacheKey = activeHostId ? `${activeHostId}:${targetTopicId}` : "";
+      const settle = (res: { message?: Message; queued?: boolean; queue?: TopicQueueSnapshot }) => {
+        const isCurrent = Boolean(targetCacheKey && sessionStateRef.current.activeKey === targetCacheKey);
+        const activeDispatch =
+          sessionStateRef.current.dispatch?.cacheKey === targetCacheKey
+            ? sessionStateRef.current.dispatch.fn
+            : null;
+        applyMobileSentMessageResult({
+          targetTopicId, targetCacheKey, res, isCurrent, activeDispatch, topicCache,
+          setMessages, setMessagesTopicId, setTopicQueue,
+        });
+      };
+      const post = () =>
+        api.postMessage(targetTopicId, content, {
+          attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
+          quote,
+          delivery,
+        });
       onPinToBottomNext();
-      const res = await api.postMessage(targetTopicId, content, {
-        attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
-        quote,
+      if (delivery === "queue") {
+        const res = await post();
+        settle(res);
+        return { queued: Boolean(res.queued) };
+      }
+      setMessagesTopicId(targetTopicId);
+      sendOptimisticMessage({
+        scopeKey: targetCacheKey || buildOptimisticScopeKey("", targetTopicId),
+        topicId: targetTopicId,
+        afterMaxSeq: maxPositiveSeq(messagesRef.current),
+        getCurrentMaxSeq: () => maxPositiveSeq(messagesRef.current),
+        content,
+        attachments: optimisticAttachments,
+        attachmentIds,
         delivery,
+        quote,
+        post,
+        onSettled: (res) => {
+          settle(res);
+          if (res.queued) showToast(L("已排入队列", "Added to queue"));
+        },
+        onSavedError: (err) => showToast(err.message),
+        onFailure: (msg) => showToast(msg),
       });
-      const isCurrent = Boolean(targetCacheKey && sessionStateRef.current.activeKey === targetCacheKey);
-      const activeDispatch =
-        sessionStateRef.current.dispatch?.cacheKey === targetCacheKey
-          ? sessionStateRef.current.dispatch.fn
-          : null;
-      applyMobileSentMessageResult({
-        targetTopicId, targetCacheKey, res, isCurrent, activeDispatch, topicCache,
-        setMessages, setMessagesTopicId, setTopicQueue,
-      });
-      return { queued: Boolean(res.queued) };
+      return { queued: false };
     },
     [
-      activeTopic, activeHostId, sessionStateRef, topicCache,
-      setMessages, setMessagesTopicId, setTopicQueue, L, onPinToBottomNext,
+      activeTopic, activeHostId, sessionStateRef, messagesRef, topicCache,
+      setMessages, setMessagesTopicId, setTopicQueue, showToast, L, onPinToBottomNext,
     ],
   );
 

@@ -357,6 +357,7 @@ export const topicsApi = {
       `/api/v1/topics/${encodeURIComponent(topicId)}/messages`,
       {
         method: "POST",
+        timeoutMs: attachmentIds && attachmentIds.length > 0 ? 65_000 : 25_000,
         body: JSON.stringify({
           content,
           senderName,
