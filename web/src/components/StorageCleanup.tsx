@@ -1,13 +1,16 @@
+import { Checkbox } from "../ui/Checkbox";
 import { createContext, useContext } from "react";
 import { api, type CleanupProgress, type Agent, type StorageEntry, type WorktreeCleanupResult } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { branchReceipt } from "../ui/WorktreePRHint";
-import { canRevealStorage, type buildCleanupReceipt } from "../lib/storage";
+import { storageSize, canRevealStorage, type buildCleanupReceipt } from "../lib/storage";
 import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 
 export type Failure = WorktreeCleanupResult & { path: string; bytes: number };
 export type Receipt = ReturnType<typeof buildCleanupReceipt>;
 export const CleanupContext = createContext<{
+  selected: Set<string>;
+  select: (rows: StorageEntry[], checked: boolean) => void;
   progress?: CleanupProgress;
   failures: Map<string, Failure>;
   dismiss: (path?: string) => void;
@@ -15,6 +18,15 @@ export const CleanupContext = createContext<{
   scanUntracked?: () => void;
   error: (message: string) => void;
 }>(null!);
+
+export function selectionKey(e: StorageEntry) { return JSON.stringify([e.path, e.cleanKind, e.modTime]); }
+
+export function StorageCheck({ rows, label, disabled }: { rows: StorageEntry[]; label: string; disabled: boolean }) {
+  const { selected, select } = useContext(CleanupContext);
+  const count = rows.filter(e => selected.has(selectionKey(e))).length;
+  return rows.length ? <Checkbox ariaLabel={label} disabled={disabled} checked={count === rows.length}
+    indeterminate={count > 0 && count < rows.length} onChange={checked => select(rows, checked)} /> : null;
+}
 
 function locate(path?: string) {
   if (path) document.querySelector<HTMLElement>('[data-storage-path="' + CSS.escape(path) + '"]')?.scrollIntoView({ block: "center" });
@@ -70,6 +82,8 @@ export function CleanupBar({ receipt, busy, onLocate }: {
         <button className="storage-link" disabled={busy} onClick={scan}>{L("重新扫描", "Rescan")}</button>
         <button onClick={() => dismiss()}>{L("收起", "Dismiss")}</button>
       </div>
+      {receipt.freeDelta && <small>{L("磁盘可用空间变化", "Free space change")} {Object.entries(receipt.freeDelta).map(([disk, delta]) =>
+        disk + " " + (delta < 0 ? "−" : "+") + storageSize(Math.abs(delta))).join(" · ")}</small>}
       {receipt.kept.map((line, i) => <div key={i}>{line.name && line.name + " · "}{branchReceipt(line.result)}</div>)}
     </>}
   </div>;

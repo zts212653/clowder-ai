@@ -10,65 +10,57 @@ import (
 )
 
 func (s *Server) storageRemoveUntrackedShell(ctx context.Context, e storage.Entry) error {
-	if e.Group != "untracked" || e.CleanKind != storage.CleanKindUntrackedShell {
-		return storage.ErrUnsafe
-	}
-	if e.Category != storage.UntrackedEmptyDir && e.Category != storage.UntrackedLinkShell {
-		return storage.ErrUnsafe
-	}
-	if !filepath.IsAbs(e.Path) || !storage.SameFileIdentity(e) {
+	if e.Group != "untracked" || !filepath.IsAbs(e.Path) || !storage.SameFileIdentity(e) {
 		return storage.ErrUnsafe
 	}
 	projects, err := s.store.ListProjects(ctx)
 	if err != nil {
 		return err
 	}
-	repos, err := discoverRepos(ctx, projects)
-	if err != nil {
+	inspection, err := s.prepareRepos(ctx, projects, "")
+	if err != nil || inspection.signalErr != nil {
 		return storage.ErrUnsafe
 	}
-	targetKey := removalPathKey(e.Path)
-	parentDir := filepath.Dir(e.Path)
-	parentKey := removalPathKey(parentDir)
-	inContainer := false
-	registered := map[string]bool{}
 	for _, p := range projects {
-		pk := removalPathKey(p.Path)
-		if pk != "" && (procutil.HasPathPrefix(p.Path, e.Path) || procutil.HasPathPrefix(e.Path, p.Path)) {
-			// Allow target inside container's worktrees dir only (checked below).
-			if !procutil.HasPathPrefix(e.Path, filepath.Join(p.Path, "worktrees")) {
-				return storage.ErrUnsafe
+		if procutil.HasPathPrefix(p.Path, e.Path) {
+			return storage.ErrUnsafe
+		}
+	}
+	if inspection.signals != nil {
+		signals, err := inspection.signals()
+		if err != nil {
+			return err
+		}
+		for _, sig := range signals {
+			if sig.Working {
+				for _, p := range sig.Paths {
+					if procutil.HasPathPrefix(p, e.Path) {
+						return storage.ErrUnsafe
+					}
+				}
 			}
 		}
 	}
-	for _, r := range repos {
-		for _, w := range r.list {
-			registered[removalPathKey(w.Path)] = true
+	found := false
+	for _, item := range untrackedEntries(inspection.repos) {
+		if procutil.SamePath(item.Path, e.Path) {
+			found = true
+			break
 		}
-		if r.container == "" {
-			continue
-		}
-		wtDir := filepath.Join(r.container, "worktrees")
-		if removalPathKey(wtDir) != parentKey {
-			continue
-		}
-		if _, err := os.Lstat(filepath.Join(r.container, ".git")); !os.IsNotExist(err) {
-			return storage.ErrUnsafe
-		}
-		fi, err := os.Lstat(wtDir)
-		if err != nil || storage.IsLink(fi) || !fi.IsDir() {
-			return storage.ErrUnsafe
-		}
-		if _, err := os.Lstat(filepath.Join(wtDir, ".git")); !os.IsNotExist(err) {
-			return storage.ErrUnsafe
-		}
-		inContainer = true
 	}
-	if !inContainer || registered[targetKey] || registered[parentKey] {
+	if !found || !storage.SameFileIdentity(e) {
 		return storage.ErrUnsafe
 	}
-	dataPath := s.commonsDataPath()
-	if dataPath != "" && (procutil.HasPathPrefix(dataPath, e.Path) || procutil.HasPathPrefix(e.Path, dataPath)) {
+	if e.CleanKind == storage.Directory {
+		if err := unlinkTree(ctx, e.Path, false); err != nil {
+			return err
+		}
+		if !storage.SameFileIdentity(e) || ctx.Err() != nil {
+			return storage.ErrUnsafe
+		}
+		return procutil.RemoveAll(e.Path)
+	}
+	if e.CleanKind != storage.CleanKindUntrackedShell || e.Category != storage.UntrackedEmptyDir && e.Category != storage.UntrackedLinkShell {
 		return storage.ErrUnsafe
 	}
 	fi, err := os.Lstat(e.Path)

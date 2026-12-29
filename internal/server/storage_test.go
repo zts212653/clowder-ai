@@ -150,6 +150,56 @@ func mergedTarget(t *testing.T, s *Server) storage.Entry {
 	return storage.Entry{}
 }
 
+func TestStorageDerivedBatch(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "project")
+	if err := os.Mkdir(repo, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mustRunGit(t, repo, "init", "-b", "main")
+	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "initial")
+	s := storageRepo(t, repo)
+	s.SetCommonsDataPath(filepath.Join(t.TempDir(), "db"))
+	s.mux = http.NewServeMux()
+	s.registerStorage()
+	defer s.storage.Close()
+	var targets []storage.Target
+	for _, name := range []string{"project-a", "project-b"} {
+		p := filepath.Join(parent, name)
+		if err := os.Mkdir(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, "sample"), []byte("work"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		targets = append(targets, storage.Target{Kind: storage.Directory, Path: p})
+	}
+	s.storage.StartScanWithOptions(storage.ScanOptions{Scope: storage.ScopeUntracked}, true)
+	for deadline := time.Now().Add(15 * time.Second); s.storage.Snapshot().Status == "scanning" && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := s.storage.CleanWorktrees(t.Context(), s.storageSources(), targets, false); !errors.Is(err, storage.ErrInvalidTargets) {
+		t.Fatal(err)
+	}
+	if err := os.Rename(targets[1].Path, filepath.Join(parent, "saved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(targets[1].Path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.storage.CleanWorktrees(t.Context(), s.storageSources(), targets, true)
+	if err != nil || len(result.Results) != 2 || !result.Results[0].Removed || result.Results[1].Removed {
+		t.Fatal(result, err)
+	}
+	if _, err := os.Stat(targets[0].Path); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(targets[1].Path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStorageRechecksGitBeforeRemoval(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -280,7 +330,7 @@ func TestStorageTierRemoval(t *testing.T) {
 			if mode == "keep" {
 				want = storage.KeepBranchWorktree
 			}
-			if target.CleanKind != want || !target.SingleOnly || snap.CleanBytes != 0 || target.Detached != (mode == "detached") {
+			if target.CleanKind != want || snap.CleanBytes != target.Bytes || target.Detached != (mode == "detached") {
 				t.Fatal(snap)
 			}
 			remove := s.storageRemover()

@@ -302,7 +302,7 @@ func TestCleanWorktreesPartialSnapshot(t *testing.T) {
 		return nil
 	}}
 	result, err := m.CleanWorktrees(ctx, s, targets, false)
-	if err != nil || len(result.Results) != 2 || result.Results[0].Reason != "locked" || !result.Results[1].Removed || result.FreedBytes != v.Entries[1].Bytes {
+	if err != nil || len(result.Results) != 2 || result.Results[0].Reason != "locked" || !result.Results[1].Removed || len(result.FreeDelta) != 1 {
 		t.Fatal(result, err)
 	}
 	if len(published.Entries) != 1 || published.Entries[0].CleanKind != "" || published.Entries[0].Lifecycle != "locked" || published.CleanBytes != 0 || published.Entries[0].Path != v.Entries[0].Path || m.Snapshot().Bytes != v.Entries[0].Bytes || v.Entries[1].CleanKind == "" {
@@ -324,8 +324,54 @@ func TestAntigravityRoots(t *testing.T) {
 		}
 	}
 	v := scanRoots(t.Context(), Sources{}, entries, 100, nil)
+	if snap, err := (Sources{DataPath: filepath.Join(t.TempDir(), "db")}).Scan(t.Context(), nil); err != nil || snap.Groups[ScopeCLI].CompleteCount < 2 {
+		t.Fatal("default scan did not measure CLI", err)
+	}
 	if v.SkippedCount != 0 || v.Files != 1 {
 		t.Fatal(v)
+	}
+}
+
+func TestCleanIsolatedGoCache(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	cache := filepath.Join(root, "cache")
+	src := filepath.Join(root, "hello.go")
+	if err := os.WriteFile(src, []byte("package hello"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := procutil.CommandContext(ctx, "go", "build", src)
+	cmd.Env = procutil.SetEnv(os.Environ(), "GOCACHE", cache)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(string(out), err)
+	}
+	s := Sources{DataPath: filepath.Join(t.TempDir(), "db"), Scope: ScopeBuild, BuildRoots: func(ctx context.Context) []Entry {
+		for _, e := range BuildCaches(ctx, []string{root}) {
+			if procutil.SamePath(e.Path, cache) {
+				return []Entry{e}
+			}
+		}
+		return nil
+	}}
+	v, err := s.Scan(ctx, nil)
+	if err != nil || len(v.Entries) != 1 || v.Entries[0].CleanKind != "shared_go_cache" {
+		t.Fatal(v, err)
+	}
+	e := v.Entries[0]
+	foreign := filepath.Join(cache, "00", "notes.txt")
+	file(t, foreign)
+	if !errors.Is(s.clean(ctx, e), ErrUnsafe) {
+		t.Fatal("foreign file accepted")
+	}
+	if err := os.Remove(foreign); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.clean(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	if matches, err := filepath.Glob(filepath.Join(cache, "??", "*-a")); err != nil || len(matches) > 0 {
+		t.Fatal(matches, err)
 	}
 }
 
@@ -559,7 +605,7 @@ func TestStorageUntrackedLinkAndBudget(t *testing.T) {
 	roots = append(roots, Entry{Group: "worktrees", Path: target})
 	v = scanRoots(t.Context(), Sources{}, roots, 1, nil)
 	for _, e := range v.Entries {
-		if e.Name == "left" && e.SizeState != SizeUnmeasured {
+		if e.Name == "left" && (e.SizeState == SizeComplete || e.CleanKind != "") {
 			t.Fatal(v)
 		}
 	}
@@ -615,7 +661,7 @@ func TestWorktreeDirtySnapshotAndDisconnect(t *testing.T) {
 			r := <-done
 			<-closed
 			got := m.Snapshot()
-			if r.FreedBytes != 0 || !r.Results[0].PathExists || got.CleanBytes != 0 {
+			if !r.Results[0].PathExists || got.CleanBytes != 0 {
 				t.Fatal(r, got)
 			}
 			if reason == "junction_blocked" {
@@ -693,24 +739,17 @@ func TestTieredStorageCapabilities(t *testing.T) {
 	}
 	var targets []Target
 	var total int64
-	for i, e := range snap.Entries {
-		if e.CleanKind == "" || e.SingleOnly != (i >= 2) {
+	for _, e := range snap.Entries {
+		if e.CleanKind == "" {
 			t.Fatal(e)
 		}
-		if i < 2 {
-			total += e.Bytes
-		}
+		total += e.Bytes
 		targets = append(targets, Target{Kind: e.CleanKind, Path: e.Path, ProjectID: e.ProjectID})
 	}
 	if total == 0 || snap.CleanBytes != total {
 		t.Fatal(snap)
 	}
 	m := &Manager{last: snap, current: snap}
-	for _, i := range []int{2, 3, 4, 5} {
-		if _, err := m.CleanWorktrees(t.Context(), src, []Target{targets[0], targets[i]}, true); !errors.Is(err, ErrInvalidTargets) {
-			t.Fatal(err)
-		}
-	}
 	if _, err := m.CleanWorktrees(t.Context(), src, targets[5:], false); !errors.Is(err, ErrInvalidTargets) {
 		t.Fatal(err)
 	}
@@ -723,7 +762,7 @@ func TestTieredStorageCapabilities(t *testing.T) {
 		t.Fatal(err)
 	}
 	src.RemoveWorktree = func(context.Context, Entry, *BranchResult) error { return nil }
-	for _, batch := range [][]Target{targets[5:], targets[:2]} {
+	for _, batch := range [][]Target{targets[2:], targets[:2]} {
 		r, err := m.CleanWorktrees(t.Context(), src, batch, true)
 		if err != nil || !r.Results[0].Removed {
 			t.Fatal(r, err)

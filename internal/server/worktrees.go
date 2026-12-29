@@ -27,6 +27,7 @@ type worktreeAgentView struct {
 }
 
 type worktreeEntryView struct {
+	unreferenced   string
 	keepBranch     bool
 	mergeOID       string
 	status         *storage.WorktreeStatus
@@ -379,11 +380,18 @@ func buildWorktreeEntryView(
 		status = &storage.WorktreeStatus{}
 	}
 	lifecycle, removable := classifyWorktreeLifecycle(ctx, w, mainWT, hasWorking, signalErr, status)
+	var unreferenced string
+	if storageScan && w.Detached && !w.IsMain && gitOID.MatchString(w.Head) && lifecycle != "working" {
+		if raw, err := runGit(ctx, w.Path, "rev-list", "--count", w.Head, "--not", "--branches", "--tags", "--remotes"); err == nil {
+			unreferenced = strings.TrimSpace(string(raw))
+		}
+	}
 	return worktreeEntryView{
-		Path:    w.Path,
-		DirName: filepath.Base(w.Path),
-		Branch:  w.Branch,
-		Head:    w.Head, Detached: w.Detached,
+		unreferenced: unreferenced,
+		Path:         w.Path,
+		DirName:      filepath.Base(w.Path),
+		Branch:       w.Branch,
+		Head:         w.Head, Detached: w.Detached,
 		IsMain:         w.IsMain,
 		Lifecycle:      lifecycle,
 		status:         status,
