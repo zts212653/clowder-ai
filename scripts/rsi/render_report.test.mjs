@@ -413,6 +413,8 @@ test("daily ranks share dates, invert locally and preserve gaps, estimates and r
   assert.equal(charts.filter(c => c.includes("目标 3")).length, 1);
   const [[, x0, y0], [, x1, y1], [, x2]] = [...charts[0].matchAll(/<circle cx="([^"]+)" cy="([^"]+)"/g)];
   assert.ok(+y1 < +y0 && +x1 - +x0 < +x2 - +x1);
+  const firstLabel = charts[0].match(/<text [^>]*y="([^"]+)">#6<\/text>/);
+  assert.ok(+firstLabel[1] > +y0, "首段向上时，起点标签应在圆点下方");
   assert.match(charts[1], /<path [^>]*stroke-dasharray=.*<circle [^>]*stroke-dasharray=/s);
   assert.match(html, /~#105 · 80\.99/);
   assert.equal(charts[2].match(/<circle/g).length, 2);

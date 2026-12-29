@@ -262,6 +262,7 @@ function trendChart({ series, dates, natural, x, lower, target }, ep) {
       : (delta > 0 ? "+" : "") + delta + (end.unit === "%" ? " 个百分点" : end.unit);
     const latest = esc(format(end)) + (end.extra ? ` · ${esc(end.extra)}` : "");
     const diff = first.approx || end.approx ? "~" + change : change;
+    const labelY = y(first.n) + (points.length > 1 && y(points[1].n) < y(first.n) ? 15 : -7);
     const lines = points.slice(1).map(({ index, n }, j) => {
       const a = points[j];
       return `<path d="M${x(a.index)} ${y(a.n)} L${x(index)} ${y(n)}" stroke="currentColor" stroke-width="2"${index > a.index + 1 ? ' stroke-dasharray="4 4"' : ""}/>`;
@@ -274,7 +275,7 @@ function trendChart({ series, dates, natural, x, lower, target }, ep) {
 <svg viewBox="0 0 300 120" role="img" class="is-${color}"><title>${esc(ep.name)} · ${esc(name)} · ${lower ? "越低越好" : "越高越好"}</title>
 <path d="M32 18H268M32 50H268M32 82H268" stroke="var(--line)"/>
 ${goal ? `<path d="M32 ${y(target)}H268" stroke="var(--green)" stroke-dasharray="5 3"><title>目标 ${target}</title></path>` : ""}
-${lines}${dots}${points.length > 1 ? `<text x="${x(first.index)}" y="${y(first.n) - 7}">${esc(format(first))}</text>` : ""}${labels}</svg></div>`;
+${lines}${dots}${points.length > 1 ? `<text x="${x(first.index)}" y="${labelY}">${esc(format(first))}</text>` : ""}${labels}</svg></div>`;
   });
   return `<div class="sm-grid">${cards.join("")}</div>`;
 }
@@ -369,7 +370,7 @@ function trajectory(rounds) {
 <text x="${x}" y="${y + 23}">${esc(Array.from(r.id).slice(0, single ? 20 : 10).join(""))}</text>`;
   }).join("");
   return `<div><div class="row"><h2>突破轨迹</h2><span class="note">${summary}</span></div>
-<div style="overflow-x:auto"><svg viewBox="0 0 ${width} 128" style="min-width:${single ? 0 : width}px" role="img"><title>${weighted ? "累计真实变化幅度" : "按突破次序排列"}</title>
+<div style="display:flex;flex-direction:row-reverse;overflow-x:auto"><svg viewBox="0 0 ${width} 128" style="flex:none;min-width:${single ? 0 : width}px" role="img"><title>${weighted ? "累计真实变化幅度" : "按突破次序排列"}</title>
 ${tail >= 3 ? `<rect x="${right}" y="6" width="98" height="114" rx="6" fill="rgba(196,127,23,.1)" stroke="var(--amber)" stroke-dasharray="4 4"/><text x="${right + 49}" y="68" fill="var(--amber)">静默 ${tail} 轮</text>` : ""}
 <path d="${path}" fill="none" stroke="var(--green)" stroke-width="2"${single ? ' stroke-dasharray="4 4"' : ""}/>${dots}</svg></div></div>`;
 }
