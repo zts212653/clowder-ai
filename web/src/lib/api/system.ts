@@ -73,7 +73,7 @@ export const systemApi = {
   revealStorage: (path: string, openFolder = false) => req<void>("/api/v1/storage/reveal", {
     method: "POST", body: JSON.stringify({ path, openFolder }),
   }),
-  cleanWorktrees: (entries: StorageEntry[], confirmed: boolean) => req<{ freedBytes: number; results: WorktreeCleanupResult[] }>("/api/v1/storage/clean-worktrees", {
+  cleanWorktrees: (entries: StorageEntry[], confirmed: boolean) => req<{ freeDelta?: Record<string, number>; results: WorktreeCleanupResult[] }>("/api/v1/storage/clean-worktrees", {
     method: "POST", body: JSON.stringify({ confirmed, targets: entries.map(e => ({
       kind: e.cleanKind, path: e.path, projectId: e.projectId,
     })) }),

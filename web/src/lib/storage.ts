@@ -61,11 +61,15 @@ export function isOpenPRWorktree(e: StorageEntry) {
 }
 
 export function isCleanableEntry(e: StorageEntry, snap?: StorageSnapshot) {
-  return Boolean(e.cleanKind && !e.singleOnly && !isOpenPRWorktree(e) && !isEntryCached(e, snap));
+  return Boolean(e.cleanKind && !isReviewEntry(e, snap) && !isEntryCached(e, snap));
+}
+
+export function needsConfirmation(e: StorageEntry) {
+  return Boolean(e.detached || e.worktreeStatus?.ignored?.length || e.cleanKind === "force_worktree" || e.cleanKind === "untracked_directory");
 }
 
 export function isReviewEntry(e: StorageEntry, snap?: StorageSnapshot) {
-  return Boolean(e.cleanKind && e.singleOnly && !isOpenPRWorktree(e) && !isEntryCached(e, snap));
+  return Boolean(e.cleanKind && (needsConfirmation(e) || isOpenPRWorktree(e) || e.cleanKind === "keep_branch_worktree" || e.cleanKind === "shared_go_cache") && !isEntryCached(e, snap));
 }
 
 export function cleanableStorageCount(entries: StorageEntry[], snap?: StorageSnapshot) {
@@ -78,7 +82,7 @@ export function reviewStorageCount(entries: StorageEntry[], snap?: StorageSnapsh
   return entries.filter(e => isReviewEntry(e, snap)).length;
 }
 
-export function buildCleanupReceipt(targets: StorageEntry[], results: WorktreeCleanupResult[]) {
+export function buildCleanupReceipt(targets: StorageEntry[], results: WorktreeCleanupResult[], freeDelta?: Record<string, number>) {
   const total = targets.length;
   const names = new Map(targets.map(e => [e.path, e]));
   const kept = results.filter(r => r.removed && r.branchStatus === "kept")
@@ -86,7 +90,7 @@ export function buildCleanupReceipt(targets: StorageEntry[], results: WorktreeCl
   const skipped = results.filter(r => !r.removed).map(r => ({
     ...r, dismissed: false, bytes: names.get(r.path)?.bytes ?? 0,
   }));
-  return { total, removed: results.length - skipped.length, skipped, kept, remaining: total - results.length };
+  return { freeDelta, total, removed: results.length - skipped.length, skipped, kept, remaining: total - results.length };
 }
 
 export function shellCleanupCounts(entries: StorageEntry[], snapshot?: StorageSnapshot): { removable: number; cached: number } {
@@ -102,7 +106,7 @@ export function shellCleanupCounts(entries: StorageEntry[], snapshot?: StorageSn
 
 export function storageRows(entries: StorageEntry[], group: string, query: string, only: boolean | "review", snap?: StorageSnapshot) {
   const term = query.trim().toLowerCase();
-  return entries.filter(e => (!group || e.group === group) && (!only || (only === "review" ? isReviewEntry(e, snap) : isCleanableEntry(e, snap)))
+  return entries.filter(e => (!group || e.group === group || (group === "worktrees" && e.group === "untracked")) && (!only || (only === "review" ? isReviewEntry(e, snap) : isCleanableEntry(e, snap)))
     && (!term || [e.name, e.path, e.category].some(text => text.toLowerCase().includes(term))
       || ((e.category === "memory" || e.category === "config") && e.topChildren?.some(c => c.name.toLowerCase().includes(term)))))
     .sort((a, b) => b.bytes - a.bytes);
@@ -149,7 +153,7 @@ export function cleanupReason(code?: string) {
 export function storageUpdate(prev: StorageSnapshot | undefined, next: StorageSnapshot) {
   if (next.cleanup && !next.entries?.length) return prev;
   if (
-    next.status === "scanning" &&
+    next.status === "scanning" && !(next.groups && next.entries) &&
     prev?.entries?.length &&
     (!next.entries || prev.scannedAt || prev.cached || prev.status === "done" || prev.entries.some(e => e.cleanKind))
   ) {

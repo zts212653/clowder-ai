@@ -6,10 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/opener"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/storage"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -17,7 +19,23 @@ import (
 
 func (s *Server) storageSources() storage.Sources {
 	return storage.Sources{
-		Verify:               verifyPRs,
+		Verify: verifyPRs,
+		BuildRoots: func(ctx context.Context) []storage.Entry {
+			projects, err := s.store.ListProjects(ctx)
+			if err != nil {
+				return nil
+			}
+			var containers []string
+			for _, p := range projects {
+				if !filepath.IsAbs(p.Path) || procutil.IsFilesystemRoot(p.Path) || procutil.IsUNCOrDevicePath(p.Path) {
+					continue
+				}
+				if _, err := os.Lstat(filepath.Join(p.Path, ".git")); os.IsNotExist(err) {
+					containers = append(containers, p.Path)
+				}
+			}
+			return storage.BuildCaches(ctx, containers)
+		},
 		DataPath:             s.commonsDataPath(),
 		Worktrees:            s.storageWorktrees,
 		RemoveWorktree:       s.storageRemover(),
@@ -68,6 +86,7 @@ func (s *Server) storageWorktrees(ctx context.Context) ([]storage.Entry, error) 
 					e.AgentIDs = append(e.AgentIDs, ag.AgentID)
 				}
 			}
+			e.Unreferenced = wt.unreferenced
 			if !wt.IsMain && wt.Removable && !wt.Prunable {
 				e.CleanKind = "merged_worktree"
 			} else if !wt.IsMain && !wt.Prunable && gitOID.MatchString(wt.Head) {
@@ -85,21 +104,31 @@ func (s *Server) storageWorktrees(ctx context.Context) ([]storage.Entry, error) 
 			entries = append(entries, e)
 		}
 	}
-	return append(entries, untrackedEntries(inspection.repos)...), err
+	return append(entries, untrackedEntries(inspection.repos, projects)...), err
 }
 
-func untrackedEntries(repos []discoveredRepo) (out []storage.Entry) {
+func untrackedEntries(repos []discoveredRepo, projects []store.Project) (out []storage.Entry) {
 	containers := map[string]bool{}
 	registered := map[string]bool{}
+	for _, p := range projects {
+		registered[removalPathKey(p.Path)] = true
+	}
 	for _, r := range repos {
 		if r.container != "" {
 			containers[r.container] = true
+			registered[removalPathKey(r.container)] = true
 		}
 		for _, w := range r.list {
 			registered[removalPathKey(w.Path)] = true
 		}
 	}
+	for _, r := range repos {
+		if r.exact && procutil.SamePath(r.project.Path, r.path) {
+			out = append(out, storage.Derived(filepath.Dir(r.path), filepath.Base(r.path)+"-", registered)...)
+		}
+	}
 	for parent := range containers {
+		out = append(out, storage.Derived(parent, "", registered)...)
 		out = append(out, storage.Untracked(parent, registered)...)
 	}
 	return out

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"time"
 
@@ -74,10 +75,19 @@ func (w *walker) walk(e *Entry, p string, fi os.FileInfo, depth int) {
 		e.SkippedCount++
 		return
 	}
-	if depth > 0 && w.roots[procutil.PathKey(p)] {
+	if fi.ModTime().UnixMilli() > e.ModTime {
+		e.ModTime = fi.ModTime().UnixMilli()
+	}
+	if depth > 0 && w.roots[procutil.PathKeyForOS(p, runtime.GOOS)] {
+		if e.Group == ScopeUntracked {
+			e.SkippedCount++
+		}
 		return
 	}
 	if link(fi) || device(p, fi) != w.dev {
+		if link(fi) {
+			e.links++
+		}
 		e.SkippedCount++
 		return
 	}
@@ -114,10 +124,20 @@ func (w *walker) walk(e *Entry, p string, fi os.FileInfo, depth int) {
 				e.UnreadableCount++
 				continue
 			}
-			if depth == 0 && e.Group == "clowder" && e.CleanKind == "" && info.IsDir() && !link(info) && device(path, info) == w.dev && !w.roots[procutil.PathKey(path)] && w.orphan(e.Category, item.Name()) {
+			if depth == 0 && e.Group == "clowder" && e.CleanKind == "" && info.IsDir() && !link(info) && device(path, info) == w.dev && !w.roots[procutil.PathKeyForOS(path, runtime.GOOS)] && w.orphan(e.Category, item.Name()) {
 				child := Entry{Orphan: true, Group: "clowder", Category: e.Category, Path: path, CleanKind: "orphan_topic_dir", original: info}
-				w.measure(child)
+				if os.SameFile(info, info) {
+					w.measure(child)
+				} else {
+					e.UnreadableCount++
+				}
 				continue
+			}
+			if e.Group == ScopeBuild && !cacheItem(depth, item.Name(), info) {
+				e.CleanKind = ""
+			}
+			if e.Group == ScopeUntracked && (ProtectedName(item.Name()) || (item.Name() == "README" && goCache(p))) {
+				e.SkippedCount++
 			}
 			before := e.Bytes
 			w.walk(e, path, info, depth+1)

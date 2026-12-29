@@ -302,7 +302,7 @@ func TestWorktreeContainerVisibility(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		items := untrackedEntries(repos)
+		items := untrackedEntries(repos, projects)
 		if len(items) != n || n > 0 && items[0].Name != "left" {
 			t.Fatal(items)
 		}
@@ -314,6 +314,9 @@ func TestWorktreeContainerVisibility(t *testing.T) {
 	mustRunGit(t, repo, "worktree", "add", "-b", "feature", filepath.Join(dir, "registered"))
 	projects = append(projects, store.Project{ID: "exact", Path: repo})
 	check(1)
+	projects = append(projects, store.Project{ID: "plain", Path: filepath.Join(dir, "left")})
+	check(0)
+	projects = projects[:len(projects)-1]
 	mustRunGit(t, parent, "init", "-b", "main", dir)
 	check(0)
 }
