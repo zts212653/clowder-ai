@@ -299,13 +299,14 @@ func (m *Manager) dispatchViaRelay(
 	lanProtocolErr error,
 	verifyResp func([]byte) error,
 ) ([]byte, TransportVia, time.Duration, string, error) {
-	if m.relayMgr == nil {
+	if m.relayMgr == nil || m.relayMgr.EffectiveRelayURL() == "" {
+		// LAN-only mode (no relay configured): preserve offline semantics after LAN fails.
 		if lanProtocolErr != nil {
 			return nil, ViaLAN, 0, "", lanProtocolErr
 		}
 		return nil, ViaOffline, 0, "", ErrFriendOffline
 	}
-	if waitForRelay && !m.relayMgr.Status().Connected && m.relayMgr.EffectiveRelayURL() != "" {
+	if waitForRelay && !m.relayMgr.Status().Connected {
 		waitDeadline := time.Now().Add(relayConnectWaitTimeout)
 		for time.Now().Before(waitDeadline) {
 			if m.relayMgr.Status().Connected {
@@ -327,11 +328,17 @@ func (m *Manager) dispatchViaRelay(
 	resp, err := m.relayMgr.SendPeer(rctx, targetDeviceID, json.RawMessage(rawPacket))
 	dur := time.Since(start)
 	if err != nil {
-		if errors.Is(err, relay.ErrPeerOffline) || errors.Is(err, relay.ErrRelayDisconnected) {
+		if errors.Is(err, relay.ErrPeerOffline) {
 			if lanProtocolErr != nil {
 				return nil, ViaLAN, 0, "", lanProtocolErr
 			}
 			return nil, ViaOffline, 0, "", ErrFriendOffline
+		}
+		if errors.Is(err, relay.ErrRelayDisconnected) {
+			if lanProtocolErr != nil {
+				return nil, ViaLAN, 0, "", lanProtocolErr
+			}
+			return nil, ViaOffline, 0, "", m.relayDisconnectedErr()
 		}
 		return nil, ViaRelay, dur, "", err
 	}

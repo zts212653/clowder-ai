@@ -78,7 +78,7 @@ func NewTelemetryReporter(opts TelemetryOptions) *TelemetryReporter {
 	}
 	client := opts.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: TelemetryDefaultHTTPTimeout, CheckRedirect: NoRelayRedirect}
+		client = NewDirectFirstHTTPClient(TelemetryDefaultHTTPTimeout)
 	}
 	checkEvery := opts.CheckInterval
 	if checkEvery <= 0 {

@@ -175,6 +175,101 @@ func runPingLoop(
 	}
 }
 
+const (
+	relayDirectDialTimeout = 2500 * time.Millisecond
+)
+
+type directFirstTransport struct {
+	direct    *http.Transport
+	proxied   *http.Transport
+	proxyFunc func(*http.Request) (*url.URL, error)
+}
+
+func newDirectFirstTransport(proxyFunc func(*http.Request) (*url.URL, error)) *directFirstTransport {
+	if proxyFunc == nil {
+		proxyFunc = http.ProxyFromEnvironment
+	}
+	var direct, proxied *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		direct = base.Clone()
+		proxied = base.Clone()
+	} else {
+		direct = &http.Transport{}
+		proxied = &http.Transport{}
+	}
+	direct.Proxy = nil
+	direct.DialContext = (&net.Dialer{
+		Timeout:   relayDirectDialTimeout,
+		KeepAlive: 30 * time.Second,
+	}).DialContext
+	proxied.Proxy = proxyFunc
+	return &directFirstTransport{
+		direct:    direct,
+		proxied:   proxied,
+		proxyFunc: proxyFunc,
+	}
+}
+
+func (t *directFirstTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	proxyURL, err := t.proxyFunc(req)
+	if err != nil || proxyURL == nil {
+		return t.direct.RoundTrip(req)
+	}
+	// Non-replayable streaming bodies probe direct TCP reachability first so the stream is never partially consumed.
+	if req.Body != nil && req.GetBody == nil {
+		if t.canDialDirect(req.Context(), req.URL) {
+			return t.direct.RoundTrip(req)
+		}
+		return t.proxied.RoundTrip(req)
+	}
+	resp, derr := t.direct.RoundTrip(req.Clone(req.Context()))
+	if derr == nil || req.Context().Err() != nil {
+		return resp, derr
+	}
+	retryReq := req.Clone(req.Context())
+	if req.Body != nil {
+		body, gerr := req.GetBody()
+		if gerr != nil {
+			return nil, derr
+		}
+		retryReq.Body = body
+	}
+	return t.proxied.RoundTrip(retryReq)
+}
+
+func (t *directFirstTransport) canDialDirect(ctx context.Context, u *url.URL) bool {
+	if u == nil || u.Host == "" {
+		return false
+	}
+	addr := u.Host
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		port := "80"
+		if strings.EqualFold(u.Scheme, "https") {
+			port = "443"
+		}
+		addr = net.JoinHostPort(u.Hostname(), port)
+	}
+	conn, err := t.direct.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+var defaultRelayHTTPTransport = newDirectFirstTransport(nil)
+
+// NewDirectFirstHTTPClient returns an HTTP client for trusted relay endpoints that prefers a direct
+// connection when an environment proxy is configured (preventing corporate proxy interception on
+// intranet relays) and falls back to the environment proxy if direct egress fails.
+func NewDirectFirstHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:       timeout,
+		Transport:     defaultRelayHTTPTransport,
+		CheckRedirect: NoRelayRedirect,
+	}
+}
+
 func newRelayDialClient(useProxy bool) *http.Client {
 	tr := &http.Transport{
 		DialContext: (&net.Dialer{
@@ -244,12 +339,11 @@ func dialRelayWebSocket(ctx context.Context, cfg Config, wsURL string, isCustom 
 		}
 		return conn, err
 	}
-	// For the default relay (built-in official or plugin-provided), prefer a direct TCP connection
-	// when an environment proxy is configured so long-lived WebSocket tunnels are not periodically
-	// reset by proxy node switches (or blocked for intranet relays), falling back seamlessly to
-	// the environment proxy if direct egress is blocked.
-	if !isCustom && hasEnvProxyForURL(wsURL) {
-		if conn, err := dialWith(false, 6*time.Second); err == nil {
+	// Prefer a direct TCP connection when an environment proxy is configured so long-lived
+	// WebSocket tunnels are not periodically reset by proxy node switches (or blocked for
+	// intranet relays), falling back seamlessly to the environment proxy if direct egress fails.
+	if hasEnvProxyForURL(wsURL) {
+		if conn, err := dialWith(false, relayDirectDialTimeout); err == nil {
 			return conn, nil
 		}
 		return dialWith(true, 10*time.Second)

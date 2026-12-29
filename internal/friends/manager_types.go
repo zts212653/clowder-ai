@@ -34,6 +34,29 @@ var (
 	ErrManagerClosed             = errors.New("friends manager closed")
 )
 
+type relayDisconnectedError struct {
+	detail string
+}
+
+func (e relayDisconnectedError) Error() string {
+	if e.detail != "" {
+		return fmt.Sprintf("本机尚未连接中继服务器（%s），请检查网络或代理设置", e.detail)
+	}
+	return "本机尚未连接中继服务器，请检查网络或代理设置"
+}
+
+func (e relayDisconnectedError) Unwrap() error {
+	return relay.ErrRelayDisconnected
+}
+
+func (m *Manager) relayDisconnectedErr() error {
+	var detail string
+	if m.relayMgr != nil {
+		detail = sanitizeDisplayLabel(m.relayMgr.Status().LastError, 120)
+	}
+	return relayDisconnectedError{detail: detail}
+}
+
 const (
 	MaxFriendFilesPerMessage     = 8
 	PeerFileTransportLAN         = "lan"

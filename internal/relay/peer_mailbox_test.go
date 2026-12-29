@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -301,5 +303,123 @@ func TestRelayHTTPResponseValidation(t *testing.T) {
 	}
 	if _, err := rm.FetchPeerMailbox(ctx); !errors.Is(err, ErrRelayInvalidResponse) {
 		t.Fatalf("404 HTML FetchPeerMailbox want ErrRelayInvalidResponse, got %v", err)
+	}
+}
+
+func TestDirectFirstHTTPTransportBypassesBlockingProxyAndFallsBack(t *testing.T) {
+	t.Parallel()
+
+	// 1. Direct target reachable while corporate proxy returns 407 -> direct succeeds, proxy untouched.
+	var proxyHits atomic.Int32
+	blockingProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHits.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusProxyAuthRequired)
+		_, _ = w.Write([]byte("<html>407 Proxy Auth Required</html>"))
+	}))
+	defer blockingProxy.Close()
+
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"method":"` + r.Method + `","body":"` + string(body) + `"}`))
+	}))
+	defer target.Close()
+
+	blockURL, _ := url.Parse(blockingProxy.URL)
+	directClient := &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: newDirectFirstTransport(func(*http.Request) (*url.URL, error) { return blockURL, nil }),
+	}
+
+	for _, tc := range []struct {
+		name   string
+		method string
+		body   func() io.Reader
+		want   string
+	}{
+		{"get", http.MethodGet, func() io.Reader { return nil }, `{"method":"GET","body":""}`},
+		{"post_replayable", http.MethodPost, func() io.Reader { return bytes.NewReader([]byte("hello")) }, `{"method":"POST","body":"hello"}`},
+		{"post_stream", http.MethodPost, func() io.Reader { return io.NopCloser(strings.NewReader("stream")) }, `{"method":"POST","body":"stream"}`},
+	} {
+		req, err := http.NewRequest(tc.method, target.URL+"/relay/peers/mailbox", tc.body())
+		if err != nil {
+			t.Fatalf("%s new req: %v", tc.name, err)
+		}
+		resp, err := directClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s direct-first failed: %v", tc.name, err)
+		}
+		got, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || string(got) != tc.want {
+			t.Fatalf("%s unexpected resp status=%d body=%q", tc.name, resp.StatusCode, string(got))
+		}
+	}
+	if proxyHits.Load() != 0 {
+		t.Fatalf("expected direct-first to bypass blocking proxy, got %d proxy hits", proxyHits.Load())
+	}
+
+	// 2. Direct target unreachable (closed local port) -> seamlessly falls back to proxy with body intact.
+	closedLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadAddr := closedLn.Addr().String()
+	_ = closedLn.Close()
+
+	var fallbackHits atomic.Int32
+	workingProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fallbackHits.Add(1)
+		body, _ := io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("via-proxy:" + r.Method + ":" + string(body)))
+	}))
+	defer workingProxy.Close()
+
+	workURL, _ := url.Parse(workingProxy.URL)
+	fallbackClient := &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: newDirectFirstTransport(func(*http.Request) (*url.URL, error) { return workURL, nil }),
+	}
+
+	for _, tc := range []struct {
+		name   string
+		method string
+		body   func() io.Reader
+		want   string
+	}{
+		{"get", http.MethodGet, func() io.Reader { return nil }, "via-proxy:GET:"},
+		{"post_replayable", http.MethodPost, func() io.Reader { return bytes.NewReader([]byte("payload")) }, "via-proxy:POST:payload"},
+		{"post_stream", http.MethodPost, func() io.Reader { return io.NopCloser(strings.NewReader("stream-body")) }, "via-proxy:POST:stream-body"},
+	} {
+		req, err := http.NewRequest(tc.method, "http://"+deadAddr+"/relay/peers/mailbox", tc.body())
+		if err != nil {
+			t.Fatalf("fallback %s new req: %v", tc.name, err)
+		}
+		resp, err := fallbackClient.Do(req)
+		if err != nil {
+			t.Fatalf("fallback %s failed: %v", tc.name, err)
+		}
+		got, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || string(got) != tc.want {
+			t.Fatalf("fallback %s unexpected status=%d body=%q", tc.name, resp.StatusCode, string(got))
+		}
+	}
+	if fallbackHits.Load() != 3 {
+		t.Fatalf("expected 3 proxy fallback hits, got %d", fallbackHits.Load())
+	}
+
+	// 3. Canceled context must not fall back to proxy.
+	before := fallbackHits.Load()
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	creq, _ := http.NewRequestWithContext(cctx, http.MethodGet, "http://"+deadAddr+"/relay/peers/mailbox", nil)
+	if _, err := fallbackClient.Do(creq); err == nil {
+		t.Fatal("expected canceled context error")
+	}
+	if fallbackHits.Load() != before {
+		t.Fatalf("canceled request must not fall back to proxy")
 	}
 }

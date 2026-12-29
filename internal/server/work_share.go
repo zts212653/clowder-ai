@@ -505,6 +505,10 @@ func (s *Server) shareWorkToFriend(w http.ResponseWriter, r *http.Request, workI
 			writeJSON(w, http.StatusConflict, res)
 			return
 		}
+		if errors.Is(serr, relay.ErrRelayDisconnected) {
+			writeErr(w, http.StatusBadGateway, serr)
+			return
+		}
 		if errors.Is(serr, friends.ErrFriendNotFound) {
 			writeErr(w, http.StatusNotFound, serr)
 			return

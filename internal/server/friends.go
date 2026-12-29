@@ -9,6 +9,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -290,7 +291,7 @@ func (s *Server) handleAddFriend(w http.ResponseWriter, r *http.Request) {
 	res, err := fm.AddByInput(r.Context(), body.Code, body.Alias, body.Note)
 	if err != nil {
 		status := http.StatusBadRequest
-		if errors.Is(err, friends.ErrFriendOffline) {
+		if errors.Is(err, friends.ErrFriendOffline) || errors.Is(err, relay.ErrRelayDisconnected) {
 			status = http.StatusBadGateway
 		} else if errors.Is(err, friends.ErrRequestsDisabled) {
 			status = http.StatusForbidden
@@ -649,6 +650,10 @@ func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		if errors.Is(err, friends.ErrFriendOffline) {
 			writeJSON(w, http.StatusConflict, res)
+			return
+		}
+		if errors.Is(err, relay.ErrRelayDisconnected) {
+			writeErr(w, http.StatusBadGateway, err)
 			return
 		}
 		if errors.Is(err, friends.ErrFriendNotFound) {
