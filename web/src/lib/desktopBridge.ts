@@ -437,9 +437,13 @@ export async function clearDesktopNativeNotification(tag: string): Promise<void>
   if (tag) await bridgeFetch("/notify/clear", { method: "POST", body: { tag } });
 }
 
-export function setDesktopBadgeCount(count: number): Promise<boolean> {
+export function setDesktopBadgeCount(count: number, extra?: { workCount?: number; social?: unknown }): Promise<boolean> {
   const normalized = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
-  return bridgeOk("/badge", { count: normalized });
+  if (!extra) return bridgeOk("/badge", { count: normalized });
+  const body: Record<string, unknown> = { count: normalized };
+  if (extra.workCount !== undefined) body.workCount = Number.isFinite(extra.workCount) ? Math.max(0, Math.floor(extra.workCount)) : 0;
+  if (extra.social !== undefined) body.social = extra.social;
+  return bridgeOk("/badge", body);
 }
 
 export const openDesktopNotificationSettings = (): Promise<boolean> => bridgeOk("/settings");
@@ -587,6 +591,7 @@ interface DesktopBridgeSub extends BrowserEvents {
   onNotificationClick?: (ev: DesktopNotificationClickEvent) => void;
   onWindowState?: (st: DesktopWindowState) => void;
   onSystemState?: (st: DesktopSystemState) => void;
+  onTrayPrivacyChange?: (hidePreview: boolean) => void;
 }
 
 const desktopBridgeSubs = new Set<DesktopBridgeSub>();
@@ -708,6 +713,12 @@ function ensureSharedDesktopBridgeES(url: string): void {
     const parsed = parseDesktopJsonEvent<DesktopSystemState>(raw);
     if (parsed) emitDesktopBridge((sub) => sub.onSystemState?.(parsed));
   });
+  es.addEventListener("tray_privacy", (raw: Event) => {
+    const parsed = parseDesktopJsonEvent<{ hidePreview?: unknown }>(raw);
+    if (parsed && typeof parsed.hidePreview === "boolean") {
+      emitDesktopBridge((sub) => sub.onTrayPrivacyChange?.(parsed.hidePreview as boolean));
+    }
+  });
 }
 
 function subscribeDesktopBridge(sub: DesktopBridgeSub): () => void {
@@ -758,6 +769,9 @@ export function subscribeDesktopFilesDropped(
 
 export const subscribeDesktopSystemState = (onSystemState: (st: DesktopSystemState) => void) =>
   subscribeDesktopBridge({ onSystemState });
+
+export const subscribeDesktopTrayPrivacyChange = (onTrayPrivacyChange: (hidePreview: boolean) => void) =>
+  subscribeDesktopBridge({ onTrayPrivacyChange });
 
 // Eagerly capture & scrub `#__clowder_desktop=...` before React router or UI reads the URL.
 if (typeof window !== "undefined") {

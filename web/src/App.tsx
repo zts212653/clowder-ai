@@ -19,7 +19,7 @@ import { useSocialHubCoordination, useSocialSpaceRouter } from "./hooks/useSocia
 import { useAppPreferences } from "./hooks/useAppPreferences";
 import { useCompanionAndExtras } from "./hooks/useCompanionAndExtras";
 import { useDesktopMultiHost } from "./hooks/useDesktopMultiHost";
-import { useDesktopWindowAndBadges } from "./hooks/useDesktopWindowAndBadges";
+import { useDesktopWindowAndBadges, useDesktopWindowFocus } from "./hooks/useDesktopWindowAndBadges";
 import { useGlobalEventStream } from "./hooks/useGlobalEventStream";
 import { useTopicActions } from "./hooks/useTopicActions";
 import { useTopicStream } from "./hooks/useTopicStream";
@@ -219,17 +219,13 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
       isActiveSocialChat,
     }),
   );
-  const windowState = useDesktopWindowAndBadges({
-    topics: workspace.topics,
+  const focusState = useDesktopWindowFocus({
     pendingApprovals: workspace.pendingApprovals,
     activeTopicId: nav.activeTopicId,
     viewingActiveChat,
-    notificationPrefs: prefs.notificationPrefs,
-    uiStyle: prefs.uiStyle,
-    resolvedLocale: prefs.resolvedLocale,
     onToggleSearch: modals.toggleSearch,
   });
-  nav.windowFocusedRef.current = windowState.windowFocused;
+  nav.windowFocusedRef.current = focusState.windowFocused;
 
   const socialHub = useSocialHubCoordination({
     nav,
@@ -240,11 +236,33 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
     friends: extras.friendsSnapshot?.friends ?? [],
     friendsDeviceId: extras.friendsSnapshot?.deviceId ?? "",
     incomingRequestsCount: extras.friendsSnapshot?.incomingRequests?.length ?? 0,
-    topicPendingCounts: windowState.topicPendingCounts,
-    activeViewedTopicId: windowState.activeViewedTopicId,
+    topicPendingCounts: focusState.topicPendingCounts,
+    activeViewedTopicId: focusState.activeViewedTopicId,
     manuallyUnreadTopicId: workspace.manuallyUnreadTopicId,
     refreshFriends: extras.refreshFriends,
     refreshGroups: extras.refreshGroups,
+  });
+
+  const handleChangeTrayHidePreview = useCallback(
+    (hidePreview: boolean) => {
+      prefs.setNotificationPrefs((prev) =>
+        prev.trayFriendHidePreview === hidePreview ? prev : { ...prev, trayFriendHidePreview: hidePreview },
+      );
+    },
+    [prefs.setNotificationPrefs],
+  );
+
+  const windowState = useDesktopWindowAndBadges({
+    focusState,
+    topics: workspace.topics,
+    pendingApprovals: workspace.pendingApprovals,
+    socialItems: socialHub.socialItems,
+    friends: extras.friendsSnapshot?.friends ?? [],
+    catPresets: prefs.catPresets,
+    notificationPrefs: prefs.notificationPrefs,
+    onChangeTrayHidePreview: handleChangeTrayHidePreview,
+    uiStyle: prefs.uiStyle,
+    resolvedLocale: prefs.resolvedLocale,
   });
 
   const openLibraryMemory = useCallback(() => {

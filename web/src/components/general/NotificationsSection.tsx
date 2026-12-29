@@ -7,6 +7,7 @@ import {
   type NotificationKind,
   type NotificationPrefs,
   type SoundVolume,
+  type TrayFriendAlertStyle,
 } from "../../lib/notifications";
 import { useDesktopNotifications } from "./useDesktopNotifications";
 import { Checkbox } from "../../ui/Checkbox";
@@ -151,6 +152,52 @@ function DesktopBadgeRow({
                 onClick={() => onChangeNotificationPrefs({ ...notificationPrefs, desktopBadgeEnabled: enabled })}
               >
                 {enabled ? L("开启", "On") : L("关闭", "Off")}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="inset-div" />
+
+      <div className="general-inset-row">
+        <div
+          className="general-row-copy"
+          title={L(
+            "收到好友、群聊或跨设备新消息时，托盘图标闪动头像并支持悬停查看未读列表；工作话题继续用数字角标区分",
+            "Flashes the sender avatar in the tray on new friend, group, or device messages with a hover unread list; work topics keep numeric badges.",
+          )}
+        >
+          <div className="general-row-inline">
+            <span className="general-row-title">
+              {badgePlatform === "windows"
+                ? L("托盘好友消息提醒", "Tray friend alerts")
+                : L("菜单栏好友消息提醒", "Menu bar friend alerts")}
+            </span>
+            <span className="general-row-hint">
+              {L(
+                "悬停查看未读列表，与工作数字角标分开",
+                "Hover for unread list, separate from work counts",
+              )}
+            </span>
+          </div>
+        </div>
+        <div className="general-row-ctrl">
+          <div className="seg">
+            {(
+              [
+                { id: "avatar", label: L("头像闪动", "Avatar flash") },
+                { id: "dot", label: L("红点轻闪", "Red dot") },
+                { id: "off", label: L("关闭", "Off") },
+              ] as const
+            ).map((opt: { id: TrayFriendAlertStyle; label: string }) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={notificationPrefs.trayFriendStyle === opt.id}
+                className={notificationPrefs.trayFriendStyle === opt.id ? "seg-btn is-active" : "seg-btn"}
+                onClick={() => onChangeNotificationPrefs({ ...notificationPrefs, trayFriendStyle: opt.id })}
+              >
+                <span>{opt.label}</span>
               </button>
             ))}
           </div>

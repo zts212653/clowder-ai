@@ -359,9 +359,14 @@ func (s *desktopShell) applyThemeIcons(dark bool) {
 	s.lastThemeDark = dark
 	mainWin := s.mainWin
 	tray := s.tray
+	badgeCtrl := s.badgeCtrl
 	s.uiMu.Unlock()
 
 	applyPlatformAppIcon(mainWin, dark)
+	if badgeCtrl != nil {
+		badgeCtrl.SetDarkMode(dark)
+		return
+	}
 	if tray != nil {
 		iconBytes := trayIconForTheme(dark)
 		application.InvokeAsync(func() {
@@ -379,14 +384,24 @@ func (s *desktopShell) initTrayAndWatchers(app *application.App, backend *backen
 	newTray := app.SystemTray.New()
 	newTray.SetIcon(trayIconForTheme(initialDark))
 	newTray.SetTooltip("Clowder AI")
-	bindTrayClickHandlers(newTray, runtime.GOOS, s.showMainWindow)
-	newBadgeCtrl := newWailsBadgeController(mainWin, newTray)
+	newBadgeCtrl := newWailsBadgeController(mainWin, newTray, initialDark)
+	bindTrayClickHandlers(newTray, runtime.GOOS, func() {
+		newBadgeCtrl.HidePopover()
+		s.showMainWindow()
+	})
 	s.uiMu.Lock()
 	s.tray = newTray
 	s.badgeCtrl = newBadgeCtrl
 	s.uiMu.Unlock()
 	if br != nil {
 		br.SetBadgeController(newBadgeCtrl)
+		newBadgeCtrl.AttachPopover(
+			newTray,
+			func(topicID string) {
+				br.EmitNotificationClick(notificationClickEvent{Kind: "social", TopicID: topicID})
+			},
+			br.EmitTrayPrivacyChanged,
+		)
 	}
 	mainWin.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) { newBadgeCtrl.Reapply() })
 	mainWin.OnWindowEvent(events.Common.WindowRestore, func(*application.WindowEvent) { newBadgeCtrl.Reapply() })

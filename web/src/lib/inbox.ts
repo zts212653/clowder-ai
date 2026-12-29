@@ -174,6 +174,12 @@ export interface UnreadBadgeOptions {
    * pending items on that topic still count.
    */
   activeViewedTopicId?: string | null;
+  /**
+   * Optional set of topic IDs already surfaced via a separate indicator (such as
+   * the desktop tray friend/group avatar alert) that should be omitted from the
+   * numeric badge count.
+   */
+  excludeTopicIds?: ReadonlySet<string> | null;
 }
 
 export function topicNeedsReadSync(tp: Topic | null | undefined): boolean {
@@ -202,14 +208,17 @@ export function countUnreadBadgeTopics(
   for (const tp of topics) {
     if (tp.muted) mutedTopicIds.add(tp.id);
   }
+  const excluded = opts?.excludeTopicIds ?? null;
   const keys = new Set<string>();
   for (const entry of buildInboxPendingEntries(pendingApprovals, topics)) {
     if (entry.topicMuted || (entry.topicId && mutedTopicIds.has(entry.topicId))) continue;
+    if (excluded && entry.topicId && excluded.has(entry.topicId)) continue;
     keys.add(entry.topicId || entry.key);
   }
   const activeViewed = opts?.activeViewedTopicId ?? null;
   for (const tp of topics) {
     if (tp.archived || tp.muted || isHiddenSubtopic(tp)) continue;
+    if (excluded && excluded.has(tp.id)) continue;
     const hasUnread = (tp.unreadCount ?? 0) > 0;
     const hasGroupAttention =
       (isGroupTopic(tp) || isFriendTopic(tp)) && (tp.status === "needs_reply" || tp.status === "error");

@@ -31,6 +31,7 @@ import { getTopicDisplayTitle } from "./topicTitle.ts";
 export type NotificationKind = "ping" | "error" | "done" | "work";
 export type NotificationScope = "unfocused" | "always";
 export type SoundVolume = "low" | "medium" | "high";
+export type TrayFriendAlertStyle = "avatar" | "dot" | "off";
 export type DesktopPermissionState = "granted" | "denied" | "default" | "unsupported" | "insecure";
 
 export interface NotificationPrefs {
@@ -38,6 +39,10 @@ export interface NotificationPrefs {
   muted: boolean;
   /** Whether browser desktop notifications are enabled (requires browser permission). */
   desktopBadgeEnabled: boolean;
+  /** How desktop tray icons alert on unread friend/group/device chats. */
+  trayFriendStyle: TrayFriendAlertStyle;
+  /** Whether to mask message preview text inside the desktop tray hover popover. */
+  trayFriendHidePreview: boolean;
   desktopEnabled: boolean;
   /** Whether notification sounds are enabled. */
   soundEnabled: boolean;
@@ -89,6 +94,8 @@ const SYNC_CHANNEL_NAME = "clowder-notify-sync-v1";
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   muted: false,
   desktopBadgeEnabled: true,
+  trayFriendStyle: "avatar",
+  trayFriendHidePreview: false,
   desktopEnabled: true,
   soundEnabled: true,
   soundVolume: "medium",
@@ -111,10 +118,14 @@ export function normalizeNotificationPrefs(raw: unknown): NotificationPrefs {
   const scope: NotificationScope = obj.scope === "always" ? "always" : "unfocused";
   const soundVolume: SoundVolume =
     obj.soundVolume === "low" || obj.soundVolume === "high" ? obj.soundVolume : "medium";
+  const trayFriendStyle: TrayFriendAlertStyle =
+    obj.trayFriendStyle === "dot" || obj.trayFriendStyle === "off" ? obj.trayFriendStyle : "avatar";
 
   return {
     muted: typeof obj.muted === "boolean" ? obj.muted : DEFAULT_NOTIFICATION_PREFS.muted,
     desktopBadgeEnabled: obj.desktopBadgeEnabled !== false,
+    trayFriendStyle,
+    trayFriendHidePreview: obj.trayFriendHidePreview === true,
     desktopEnabled:
       typeof obj.desktopEnabled === "boolean"
         ? obj.desktopEnabled
@@ -518,7 +529,11 @@ export class NotificationDispatcher {
       void refreshDesktopPermissionState();
       this.unsubscribeDesktopClicks = subscribeDesktopNotificationClicks((ev) => {
         const kind: NotificationKind =
-          ev.kind === "error" || ev.kind === "done" || ev.kind === "work" ? ev.kind : "ping";
+          ev.kind === "error" || ev.kind === "done" || ev.kind === "work"
+            ? ev.kind
+            : ev.kind === "social"
+              ? "done"
+              : "ping";
         this.onNavigate({
           kind,
           topicId: ev.topicId || "",
