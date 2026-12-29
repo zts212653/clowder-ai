@@ -224,6 +224,18 @@ review_at: 2025-01-01T01:00:00Z`;
   const complete = rounds + dead + verify;
   assert.deepEqual(signals(complete + three), []);
   assert.deepEqual(signals(complete + four), [stop]);
+  const selfLock = "离线收紧假想敌导致解空间自锁";
+  const roundRows = (rows) => "## 轮次\n| id | layer | result |\n| --- | --- | --- |\n" + rows.map(([layer, result], i) => `| R${i + 1} | ${layer} | ${result} |\n`).join("");
+  const mixed = roundRows([["升尺子", "未晋级"], ["换架构", "离线未晋级"], ["升尺子", "无解"], ["换架构", "NO-GO"], ["升尺子", "回退"]]);
+  assert.ok(!review(pr, "A", roundRows(Array(4).fill(["升尺子", "未晋级"]))).includes(selfLock));
+  assert.match(review(pr, "A", mixed), /^\[外环熔断信号\].*分桶探测真实权重。警惕离线收紧假想敌导致解空间自锁：/m);
+  assert.ok(!review(pr, "A", roundRows([["升尺子", "未晋级"], ["同层调参", "离线未晋级"], ["同层调参", "回退"], ["同层调参", "回退"], ["同层调参", "回退"]])).includes(selfLock));
+  assert.ok(review(pr, "A", roundRows([["升尺子", "未晋级"], ["同层调参", "离线失败"], ["同层调参", "NO-GO"], ["同层调参", "回退"], ["同层调参", "回退"]])).includes(selfLock));
+  assert.ok(!review(pr, "A", mixed + "| R6 | 换架构 | 晋级 |\n").includes(selfLock));
+  const sameLayer = roundRows([["升尺子", "无解"], ["同层调参", "NO-GO"], ["同层调参", "离线驳回"], ["同层调参", "回退"], ["同层调参", "离线未晋级"]]);
+  assert.match(parseEvolutionMarkdown(sameLayer).driftAlert.title, /同层内卷/);
+  assert.ok(review(pr, "A", sameLayer).includes(selfLock));
+  assert.ok(!review(pr, "A", complete + four).includes(selfLock));
   const withPrior = pr + "\nprior_refs: docs/priors.md#shared, docs/more.md";
   assert.match(review(withPrior), / \| 先验 docs\/priors\.md#shared, docs\/more\.md \| 反馈不代表达标$/);
   for (const prior of ["", "prior_refs:", "prior_refs:   ", "prior_refs: a\nprior_refs: b"]) {
