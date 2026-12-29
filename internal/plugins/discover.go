@@ -271,8 +271,11 @@ func (m *Manager) Discover(ctx context.Context, opts DiscoverOptions) DiscoverRe
 			shouldCancel := flight.waiters == 0
 			cancelFn := flight.cancel
 			st.mu.Unlock()
-			if shouldCancel && cancelFn != nil {
-				cancelFn()
+			if shouldCancel {
+				if cancelFn != nil {
+					cancelFn()
+				}
+				<-flight.done
 			}
 			if !opts.Refresh {
 				if resp, ok := m.tryCachedDiscover(st, time.Now().UTC(), fp); ok {

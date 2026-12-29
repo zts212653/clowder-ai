@@ -457,6 +457,16 @@ func TestDiscoverSingleflightCoalescesColdStartFailuresAndCallerCancel(t *testin
 	if got := hits.Load(); got != 2 {
 		t.Fatalf("expected singleflight to coalesce failing refreshes (2 HTTP hits total), got %d", got)
 	}
+	// 3. Cancelling the last waiter must settle the flight before returning.
+	mgr.InvalidateDiscoverCache()
+	failMode.Store(false)
+	soleCtx, cancelSole := context.WithCancel(context.Background())
+	go func() { time.Sleep(30 * time.Millisecond); cancelSole() }()
+	soleResp := mgr.Discover(soleCtx, DiscoverOptions{Refresh: true})
+	freshResp := mgr.Discover(context.Background(), DiscoverOptions{Refresh: true})
+	if soleResp.Error == "" || freshResp.Error != "" || len(freshResp.Plugins) != 1 {
+		t.Fatalf("expected settled canceled flight and fresh result, got sole=%+v fresh=%+v", soleResp, freshResp)
+	}
 }
 
 func TestDiscoverAuthRequiredCachesAndReusesGitHubAfterSignIn(t *testing.T) {
