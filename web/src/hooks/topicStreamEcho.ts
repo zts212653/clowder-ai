@@ -276,13 +276,20 @@ function isSameActiveState(
 }
 
 interface ActiveDesktopSync {
-  token: number;
+  request?: AbortController;
   events: TopicStreamEvent[];
   agentEvents: MobileBufferedAgentEvent[];
 }
 
-function createEmptyDesktopSync(token: number): ActiveDesktopSync {
-  return { token, events: [], agentEvents: [] };
+function beginDesktopSync(previous: ActiveDesktopSync | null) {
+  // Only the first snapshot inherits events buffered before SSE readiness.
+  const initial = previous?.request ? null : previous;
+  previous?.request?.abort();
+  return {
+    request: new AbortController(),
+    events: initial?.events ?? [],
+    agentEvents: initial?.agentEvents ?? [],
+  };
 }
 
 function prependConfirmedHistory(
@@ -352,8 +359,7 @@ export function createTopicStreamController(params: {
     setTopicMessages, setTopicActive, setTopicQueue, setTopicApprovals,
     onSnapshotLoaded, onSnapshotError,
   } = params;
-  let syncToken = 0;
-  let activeSync: ActiveDesktopSync | null = createEmptyDesktopSync(0);
+  let activeSync: ActiveDesktopSync | null = { events: [], agentEvents: [] };
   // Confirmed continuous window for next snapshot overlap checks; never polluted by mid-sync SSE events.
   let confirmedBaseline = { items: initialBaseline.items, hasMore: initialBaseline.hasMore };
 
@@ -385,35 +391,26 @@ export function createTopicStreamController(params: {
         prev.topicId === topicId && prev.authoritative ? { ...prev, authoritative: false } : prev,
       );
     }
-    const token = ++syncToken;
-    const prior = activeSync && activeSync.token === 0 ? activeSync : null;
-    const sync = createEmptyDesktopSync(token);
-    if (prior) {
-      sync.events = prior.events;
-      sync.agentEvents = prior.agentEvents;
-    }
+    const sync = beginDesktopSync(activeSync);
+    const isCurrent = () => !sync.request.signal.aborted && !isCancelled() && activeTopicIdRef.current === topicId;
     activeSync = sync;
     try {
       const msgRes = await api.listMessages(topicId, {
         limit: DESKTOP_MESSAGES_PAGE_LIMIT,
         steps: "summary",
         timeoutMs: SNAPSHOT_FETCH_TIMEOUT_MS,
+        signal: sync.request.signal,
       });
-      if (isCancelled() || activeTopicIdRef.current !== topicId || token !== syncToken) {
-        return false;
-      }
-      const captured = activeSync && activeSync.token === token ? activeSync : null;
-      if (activeSync && activeSync.token === token) {
-        activeSync = null;
-        batcher.clearPending();
-      }
+      if (!isCurrent()) return false;
+      activeSync = null;
+      batcher.clearPending();
       const rawMsgs = msgRes.messages ?? [];
-      const latestItems = reconcileTopicMessagesSnapshot(rawMsgs, captured?.events ?? []);
+      const latestItems = reconcileTopicMessagesSnapshot(rawMsgs, sync.events);
       const latestHasMore = Boolean(msgRes.hasMore);
       const { activeAgents: nextAgents, activeStates: nextStates } = reconcileTopicActiveAgentsSnapshot(
         msgRes.activeAgents ?? [],
         msgRes.activeAgentStates ?? {},
-        captured?.agentEvents ?? [],
+        sync.agentEvents,
       );
       const prevOldest = minPositiveSeq(confirmedBaseline.items);
       const merged = reconcilePagedSnapshot(confirmedBaseline.items, confirmedBaseline.hasMore, latestItems, latestHasMore, {
@@ -482,10 +479,9 @@ export function createTopicStreamController(params: {
       });
       return true;
     } catch (err) {
-      if (activeSync && activeSync.token === token) activeSync = null;
-      if (!isCancelled() && activeTopicIdRef.current === topicId && token === syncToken) {
-        onSnapshotError?.({ retryable: isRetryableSnapshotError(err) });
-      }
+      if (!isCurrent()) return false;
+      activeSync = null;
+      onSnapshotError?.({ retryable: isRetryableSnapshotError(err) });
       return false;
     }
   };
@@ -526,6 +522,9 @@ export function createTopicStreamController(params: {
     dispatchStreamEvent,
     recordAgentStatus,
     updateConfirmedBaseline,
-    disposeStream: () => batcher.dispose(),
+    disposeStream: () => {
+      activeSync?.request?.abort();
+      batcher.dispose();
+    },
   };
 }
