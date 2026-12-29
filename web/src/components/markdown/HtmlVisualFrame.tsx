@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { topicFileRawUrl, topicVisualUrl } from "../../lib/api";
+import { getFonts, subscribeFonts } from "../../lib/fontPrefs";
 import { tr, useI18n } from "../../lib/i18n";
 import { openHtmlBlobInNewTab } from "../../lib/openRouter";
 import { relayClient } from "../../lib/relayClient";
@@ -19,11 +20,11 @@ import { SaveWorkButton } from "../../ui/SaveWork";
 import { parseVisualResourceNotice, type VisualResourceNotice } from "./htmlVisualFallback";
 import {
   buildSandboxedSrcDoc,
-  buildThemeCss,
   getResolvedTheme,
   HtmlVisualPendingSendBar,
   HtmlVisualSourceToggleBtn,
   INLINE_HEIGHT_LIMIT,
+  postThemeCssToIframe,
   VisualResourceNoticeBar,
 } from "./htmlVisualParts";
 import { rewriteLocalAssetUrls } from "./htmlVisualRewrite";
@@ -68,18 +69,32 @@ function useHtmlVisualBridge({
   const [resourceNotice, setResourceNotice] = useState<VisualResourceNotice | null>(null);
 
   useEffect(() => {
+    const pushTheme = (next: "dark" | "light") => {
+      postThemeCssToIframe(iframeRef.current, next);
+      postThemeCssToIframe(modalIframeRef.current, next);
+    };
     const observer = new MutationObserver(() => {
       const next = getResolvedTheme();
       setTheme(next);
-      const css = buildThemeCss(next);
-      iframeRef.current?.contentWindow?.postMessage({ __clowderTheme: true, css }, "*");
-      modalIframeRef.current?.contentWindow?.postMessage({ __clowderTheme: true, css }, "*");
+      pushTheme(next);
     });
     observer.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ["data-theme"],
     });
-    return () => observer.disconnect();
+    let lastBody = getFonts().bodyFamily;
+    let lastCode = getFonts().codeFamily;
+    const unsubFonts = subscribeFonts(() => {
+      const f = getFonts();
+      if (f.bodyFamily === lastBody && f.codeFamily === lastCode) return;
+      lastBody = f.bodyFamily;
+      lastCode = f.codeFamily;
+      pushTheme(getResolvedTheme());
+    });
+    return () => {
+      observer.disconnect();
+      unsubFonts();
+    };
   }, [iframeRef, modalIframeRef]);
 
   useEffect(() => {
@@ -424,6 +439,7 @@ function HtmlVisualFullscreenModal(props: HtmlVisualFullscreenModalProps) {
             allow="fullscreen *"
             srcDoc={srcDoc}
             title={displayTitle}
+            onLoad={(e) => postThemeCssToIframe(e.currentTarget)}
           />
         </div>
       )}
@@ -492,6 +508,7 @@ function HtmlVisualStageContent({
         sandbox="allow-scripts"
         srcDoc={srcDoc}
         title={displayTitle}
+        onLoad={(e) => postThemeCssToIframe(e.currentTarget)}
         style={{
           height: embedded ? "100%" : Math.min(height, expanded ? 2400 : INLINE_HEIGHT_LIMIT),
         }}

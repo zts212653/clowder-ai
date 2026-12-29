@@ -40,7 +40,19 @@ export interface DesktopBridgeInfo {
   supportsSystemControls?: boolean;
   supportsPluginAuth?: boolean;
   supportsDownload?: boolean;
+  supportsSystemFonts?: boolean;
   customTitlebar?: boolean;
+}
+
+export interface DesktopSystemFont {
+  family: string;
+  displayName?: string;
+  monospace?: boolean;
+}
+
+export interface DesktopSystemFontsResponse {
+  supported: boolean;
+  fonts: DesktopSystemFont[];
 }
 
 export interface DesktopSystemState {
@@ -114,6 +126,7 @@ const BRIDGE_BOOL_FLAGS = [
   "supportsSystemControls",
   "supportsPluginAuth",
   "supportsDownload",
+  "supportsSystemFonts",
   "customTitlebar",
 ] as const;
 
@@ -238,7 +251,11 @@ export const supportsDesktopFileDrop = (): boolean => Boolean(getDesktopBridgeIn
 export const supportsDesktopSystemControls = (): boolean => Boolean(getDesktopBridgeInfo()?.supportsSystemControls);
 export const supportsDesktopPluginAuth = (): boolean => Boolean(getDesktopBridgeInfo()?.supportsPluginAuth);
 export const supportsDesktopDownload = (): boolean => Boolean(getDesktopBridgeInfo()?.supportsDownload);
+export const supportsDesktopSystemFonts = (): boolean => Boolean(getDesktopBridgeInfo()?.supportsSystemFonts);
 export const getDesktopPlatform = (): string => getDesktopBridgeInfo()?.platform ?? "";
+
+export const fetchDesktopSystemFonts = (refresh = false): Promise<DesktopSystemFontsResponse | null> =>
+  bridgeJson<DesktopSystemFontsResponse>(refresh ? "/fonts?refresh=1" : "/fonts", { method: "GET" });
 
 export interface DesktopDownloadSaveResult {
   saved?: boolean;

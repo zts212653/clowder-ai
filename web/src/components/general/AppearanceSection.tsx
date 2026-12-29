@@ -1,16 +1,31 @@
 import { AlertCircle, Cat, Check, Monitor, Moon, Sun, Terminal, WifiOff, X } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { LocalePref, UIStyle } from "../../lib/api";
 import {
   getBackendConnectionState,
   retryBackendConnection,
   subscribeBackendConnection,
 } from "../../lib/backendConnection";
-import { defaultFonts, fontMax, fontMin, getFonts, setFonts, subscribeFonts } from "../../lib/fontPrefs";
+import {
+  loadBrowserLocalFontsOnDemand,
+  loadFontCatalog,
+  type FontCatalogSnapshot,
+} from "../../lib/fontCatalog";
+import {
+  defaultFonts,
+  fontMax,
+  fontMin,
+  getFonts,
+  hasCustomFontPrefs,
+  setFonts,
+  subscribeFonts,
+  type FontPrefs,
+} from "../../lib/fontPrefs";
 import { useI18n } from "../../lib/i18n";
 import type { NewTopicButtonPosition } from "../../lib/newTopicPrefs";
 import type { ThemePref } from "../../lib/settingsTypes";
 import { RefreshSpinner } from "../../ui/WorkingIndicator";
+import { FontFamilyPicker } from "./FontFamilyPicker";
 
 export interface AppearanceSectionProps {
   themePref: ThemePref;
@@ -291,9 +306,11 @@ function NewTopicPositionRow({
 function AppearanceSectionHeader({
   backendConn,
   fontsChanged,
+  familyChanged,
 }: {
   backendConn: ReturnType<typeof getBackendConnectionState>;
   fontsChanged: boolean;
+  familyChanged: boolean;
 }) {
   const { t, L } = useI18n();
   return (
@@ -328,7 +345,9 @@ function AppearanceSectionHeader({
       <span className="general-sec-right">
         {fontsChanged && (
           <button type="button" className="general-reset-link" onClick={() => setFonts(defaultFonts)}>
-            {L("恢复默认字号", "Reset font sizes")}
+            {familyChanged
+              ? L("恢复默认字体与字号", "Reset fonts & sizes")
+              : L("恢复默认字号", "Reset font sizes")}
           </button>
         )}
         <span className="general-sec-meta">{L("仅当前设备生效", "This device only")}</span>
@@ -350,7 +369,8 @@ export function AppearanceSection({
   onDismissUIStyleError,
 }: AppearanceSectionProps) {
   const fonts = useSyncExternalStore(subscribeFonts, getFonts, getFonts);
-  const fontsChanged = fonts.ui !== defaultFonts.ui || fonts.content !== defaultFonts.content;
+  const fontsChanged = hasCustomFontPrefs(fonts);
+  const familyChanged = Boolean(fonts.bodyFamily || fonts.codeFamily);
 
   const backendConn = useSyncExternalStore(
     subscribeBackendConnection,
@@ -373,7 +393,11 @@ export function AppearanceSection({
 
   return (
     <>
-      <AppearanceSectionHeader backendConn={backendConn} fontsChanged={fontsChanged} />
+      <AppearanceSectionHeader
+        backendConn={backendConn}
+        fontsChanged={fontsChanged}
+        familyChanged={familyChanged}
+      />
 
       <StyleLookGrid
         themePref={themePref}
@@ -490,8 +514,44 @@ function FontSliderRow({
   );
 }
 
-function FontSettingsGroup({ fonts }: { fonts: typeof defaultFonts }) {
+function FontSettingsGroup({ fonts }: { fonts: FontPrefs }) {
   const { L } = useI18n();
+  const [catalog, setCatalog] = useState<FontCatalogSnapshot | null>(null);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [localFontsNotice, setLocalFontsNotice] = useState<string | null>(null);
+
+  const runCatalogLoad = useCallback(
+    (task: () => Promise<FontCatalogSnapshot>, onError?: () => void) => {
+      if (loadingCatalog) return;
+      setLoadingCatalog(true);
+      setLocalFontsNotice(null);
+      void task()
+        .then((snap) => setCatalog(snap))
+        .catch(() => onError?.())
+        .finally(() => setLoadingCatalog(false));
+    },
+    [loadingCatalog],
+  );
+
+  const ensureCatalog = useCallback(() => {
+    if (!catalog) runCatalogLoad(() => loadFontCatalog());
+  }, [catalog, runCatalogLoad]);
+
+  const refreshCatalog = useCallback(() => {
+    runCatalogLoad(() => loadFontCatalog({ refresh: true }));
+  }, [runCatalogLoad]);
+
+  const handleLoadBrowserLocalFonts = useCallback(() => {
+    runCatalogLoad(loadBrowserLocalFontsOnDemand, () => {
+      setLocalFontsNotice(
+        L(
+          "未获得本机字体权限，可继续使用常用列表或直接输入字体名",
+          "Local font access was declined — use the common list or type any font name",
+        ),
+      );
+    });
+  }, [runCatalogLoad, L]);
+
   const rows: FontRowSpec[] = [
     {
       field: "ui",
@@ -529,6 +589,34 @@ function FontSettingsGroup({ fonts }: { fonts: typeof defaultFonts }) {
           />
         </div>
       ))}
+      <div className="inset-div" />
+      <FontFamilyPicker
+        mode="body"
+        value={fonts.bodyFamily}
+        title={L("界面与正文字体", "Interface & body font")}
+        hint={L("界面文字、消息正文与图表", "UI text, messages & diagrams")}
+        catalog={catalog}
+        loading={loadingCatalog}
+        localFontsNotice={localFontsNotice}
+        onEnsureCatalog={ensureCatalog}
+        onRefreshCatalog={refreshCatalog}
+        onLoadBrowserLocalFonts={handleLoadBrowserLocalFonts}
+        onChange={(bodyFamily) => setFonts({ ...fonts, bodyFamily })}
+      />
+      <div className="inset-div" />
+      <FontFamilyPicker
+        mode="code"
+        value={fonts.codeFamily}
+        title={L("代码与终端字体", "Code & terminal font")}
+        hint={L("代码块、路径与交互终端", "Code blocks, paths & terminal")}
+        catalog={catalog}
+        loading={loadingCatalog}
+        localFontsNotice={localFontsNotice}
+        onEnsureCatalog={ensureCatalog}
+        onRefreshCatalog={refreshCatalog}
+        onLoadBrowserLocalFonts={handleLoadBrowserLocalFonts}
+        onChange={(codeFamily) => setFonts({ ...fonts, codeFamily })}
+      />
     </>
   );
 }
