@@ -9,6 +9,7 @@ import {
 import { AppWorkspaceShell } from "./components/app/AppWorkspaceShell";
 import { DesktopTitlebar } from "./components/DesktopTitlebar";
 import { HostSwitcher } from "./components/HostSwitcher";
+import { GlobalContextMenu } from "./ui/GlobalContextMenu";
 import { GlobalToast } from "./ui/GlobalToast";
 import { GlobalTooltip } from "./ui/GlobalTooltip";
 import { TopicLinkProvider } from "./ui/TopicLinkContext";
@@ -527,6 +528,7 @@ export function App() {
           ) : (
             shellContent
           )}
+          <GlobalContextMenu />
           <GlobalTooltip />
           <GlobalToast hasDesktopTitlebar={customDesktopTitlebar} />
         </TopicLinkProvider>

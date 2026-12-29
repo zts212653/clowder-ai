@@ -169,6 +169,7 @@ function collectClipboardFiles(dt: DataTransfer): { files: File[]; hasFileItems:
 function handlePlainClipboardText({
   e,
   plain,
+  explicitRange,
   editorRef,
   pasteCounterRef,
   onDraftChange,
@@ -176,8 +177,9 @@ function handlePlainClipboardText({
   insertLocalPathsAtRange,
   insertInlineTokensAtRange,
 }: {
-  e: React.ClipboardEvent<HTMLDivElement>;
+  e?: React.ClipboardEvent<HTMLDivElement>;
   plain: string;
+  explicitRange?: { start: number; end: number };
   editorRef: RefObject<RichComposerHandle | null>;
   pasteCounterRef: MutableRefObject<number>;
   onDraftChange: UseComposerAttachmentsArgs["onDraftChange"];
@@ -193,8 +195,8 @@ function handlePlainClipboardText({
 }): boolean {
   const pastedMessage = resolvePastedUserMessage(plain);
   if (pastedMessage) {
-    e.preventDefault();
-    const savedSel = editorRef.current?.getSelection();
+    e?.preventDefault();
+    const savedSel = explicitRange ?? editorRef.current?.getSelection();
     if (pastedMessage.content) {
       if (editorRef.current) {
         editorRef.current.insertTextAtSelection(pastedMessage.content, savedSel);
@@ -216,21 +218,21 @@ function handlePlainClipboardText({
 
   const pastedTopicLinks = extractPastedTopicLinks(plain);
   if (pastedTopicLinks && pastedTopicLinks.length > 0) {
-    e.preventDefault();
-    insertInlineTokensAtRange(pastedTopicLinks, editorRef.current?.getSelection());
+    e?.preventDefault();
+    insertInlineTokensAtRange(pastedTopicLinks, explicitRange ?? editorRef.current?.getSelection());
     return true;
   }
 
   const pastedLoopLinks = extractPastedLoopLinks(plain);
   if (pastedLoopLinks && pastedLoopLinks.length > 0) {
-    e.preventDefault();
-    insertInlineTokensAtRange(pastedLoopLinks, editorRef.current?.getSelection());
+    e?.preventDefault();
+    insertInlineTokensAtRange(pastedLoopLinks, explicitRange ?? editorRef.current?.getSelection());
     return true;
   }
 
   const lineCount = plain.split(/\r?\n/).length;
   if (lineCount >= LONG_PASTE_LINE_THRESHOLD || plain.length >= LONG_PASTE_CHAR_THRESHOLD) {
-    e.preventDefault();
+    e?.preventDefault();
     pasteCounterRef.current += 1;
     const f = new File([plain], `pasted-${pasteCounterRef.current}.txt`, { type: "text/plain" });
     enqueueFiles([f], new Map<File, string>([[f, plain]]));
@@ -506,15 +508,20 @@ export function useComposerAttachments(args: UseComposerAttachmentsArgs) {
   const inserters = useComposerTextInserters(args);
   const mutations = useComposerAttachmentMutations({ ...args, boundHostIdRef });
 
-  const handlePasteFilesOrLongText = (e: React.ClipboardEvent<HTMLDivElement>): boolean => {
-    const dt = e.clipboardData;
-    if (!dt) return false;
-    const { files, hasFileItems } = collectClipboardFiles(dt);
-    const plain = dt.getData("text/plain");
+  const handlePasteClipboardPayload = (
+    payload: { files?: readonly File[]; hasFileItems?: boolean; plain?: string },
+    opts?: {
+      event?: React.ClipboardEvent<HTMLDivElement>;
+      explicitRange?: { start: number; end: number };
+    },
+  ): boolean => {
+    const files = payload.files ? Array.from(payload.files) : [];
+    const hasFileItems = Boolean(payload.hasFileItems || files.length > 0);
+    const plain = payload.plain ?? "";
 
     if (hasFileItems) {
-      e.preventDefault();
-      const savedSel = editorRef.current?.getSelection();
+      opts?.event?.preventDefault();
+      const savedSel = opts?.explicitRange ?? editorRef.current?.getSelection();
       const fallbackToFilesOrText = () => {
         if (files.length > 0) {
           enqueueFiles(files);
@@ -543,8 +550,9 @@ export function useComposerAttachments(args: UseComposerAttachmentsArgs) {
 
     if (plain) {
       return handlePlainClipboardText({
-        e,
+        e: opts?.event,
         plain,
+        explicitRange: opts?.explicitRange,
         editorRef,
         pasteCounterRef,
         onDraftChange,
@@ -556,10 +564,19 @@ export function useComposerAttachments(args: UseComposerAttachmentsArgs) {
     return false;
   };
 
+  const handlePasteFilesOrLongText = (e: React.ClipboardEvent<HTMLDivElement>): boolean => {
+    const dt = e.clipboardData;
+    if (!dt) return false;
+    const { files, hasFileItems } = collectClipboardFiles(dt);
+    const plain = dt.getData("text/plain");
+    return handlePasteClipboardPayload({ files, hasFileItems, plain }, { event: e });
+  };
+
   return {
     enqueueFiles,
     ...inserters,
     ...mutations,
     handlePasteFilesOrLongText,
+    handlePasteClipboardPayload,
   };
 }

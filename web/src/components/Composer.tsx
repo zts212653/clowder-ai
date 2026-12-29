@@ -421,6 +421,9 @@ function ComposerBoxContent(c: ComposerBoxContentProps) {
           c.justEndedCompositionRef.current = justEnded;
         }}
         onPasteFilesOrLongText={attachments.handlePasteFilesOrLongText}
+        onPasteClipboardPayload={(payload, explicitRange) =>
+          attachments.handlePasteClipboardPayload(payload, { explicitRange })
+        }
         onKeyDown={(e) =>
           handleComposerEditorKeyDown(e, {
             composing: c.composingRef.current,

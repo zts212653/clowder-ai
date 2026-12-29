@@ -20,12 +20,17 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { isCompanionDailyTopic, isFriendTopic, isGroupTopic, type Topic } from "../lib/api";
+import {
+  notifyExternalContextMenuOpened,
+  subscribeExternalContextMenuClose,
+} from "../lib/contextMenu";
 import { recoverFocusAfterDisable } from "../lib/dialogFocus";
 import { relayClient } from "../lib/relayClient";
 import { computeVerticalFocusIndex } from "../lib/sidebarKeyboard";
 import { buildTopicDeepLink, buildTopicMarkdownLink } from "../lib/topicLink";
 import { getTopicDisplayTitle } from "../lib/topicTitle";
 import { useI18n } from "../lib/i18n";
+import { writeTextToClipboard } from "../lib/messageCopy";
 import "./TopicContextMenu.css";
 
 export interface TopicContextMenuState {
@@ -54,32 +59,6 @@ interface TopicContextMenuProps {
   onUnarchiveTopic?: (t: Topic) => void;
   onDeleteTopic?: (t: Topic) => void;
   onNotify: (text: string, isError?: boolean) => void;
-}
-
-async function copyPlainText(text: string): Promise<boolean> {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // fall through to execCommand fallback
-    }
-  }
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "true");
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    ta.style.pointerEvents = "none";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(ta);
-    return ok;
-  } catch {
-    return false;
-  }
 }
 
 function clampMenuPosition(x: number, y: number, el: HTMLDivElement) {
@@ -189,6 +168,16 @@ function useTopicContextMenuState(
     setSubOpen(false);
     copyTriggerRef.current?.focus();
   }, [clearSubTimer]);
+
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const dismissExternalRef = useRef(() => onCloseRef.current());
+
+  useEffect(() => subscribeExternalContextMenuClose(dismissExternalRef.current), []);
+
+  useEffect(() => {
+    if (menu) notifyExternalContextMenuOpened(dismissExternalRef.current);
+  }, [menu]);
 
   useEffect(() => () => clearSubTimer(), [clearSubTimer]);
 
@@ -700,7 +689,7 @@ export function TopicContextMenu(props: TopicContextMenuProps) {
 
   const handleCopy = (text: string, okLabel: string) => {
     onClose();
-    void copyPlainText(text).then((ok) => {
+    void writeTextToClipboard(text).then((ok) => {
       onNotify(ok ? okLabel : L("复制失败", "Copy failed"), !ok);
     });
   };

@@ -20,6 +20,10 @@ import {
   type HostOSKind,
 } from "../lib/fileRef";
 import { tr, useI18n } from "../lib/i18n";
+import {
+  notifyExternalContextMenuOpened,
+  subscribeExternalContextMenuClose,
+} from "../lib/contextMenu";
 import { toast as globalToast } from "../lib/toast";
 import { openExternalLink, openTarget } from "../lib/openRouter";
 import { FileContextMenuView, LinkContextMenuView } from "./FileContextMenuViews";
@@ -365,18 +369,23 @@ export function FileActionProvider({
 
   const closeMenu = useCallback(() => setMenu(null), []);
   const menuPos = useFileMenuBehavior(topicId, menu, setMenu, menuRef);
+  const dismissExternalRef = useRef(() => setMenu(null));
+
+  useEffect(() => subscribeExternalContextMenuClose(dismissExternalRef.current), []);
 
   const openContextMenu = useCallback((e: React.MouseEvent, target: FileContextTarget) => {
-    if (!target.fileRef?.trim()) return;
+    if (!target.fileRef?.trim() || (e.altKey && e.shiftKey)) return;
     e.preventDefault();
     e.stopPropagation();
+    notifyExternalContextMenuOpened(dismissExternalRef.current);
     setMenu({ kind: "file", x: e.clientX, y: e.clientY, target });
   }, []);
 
   const openLinkContextMenu = useCallback((e: React.MouseEvent, target: LinkContextTarget) => {
-    if (!target.url?.trim()) return;
+    if (!target.url?.trim() || (e.altKey && e.shiftKey)) return;
     e.preventDefault();
     e.stopPropagation();
+    notifyExternalContextMenuOpened(dismissExternalRef.current);
     setMenu({ kind: "link", x: e.clientX, y: e.clientY, target });
   }, []);
 
@@ -396,8 +405,10 @@ export function FileActionProvider({
       hostOS,
       revealLabel,
       openActionMenu(e, group) {
+        if (e.type === "contextmenu" && e.altKey && e.shiftKey) return;
         e.preventDefault();
         e.stopPropagation();
+        notifyExternalContextMenuOpened(dismissExternalRef.current);
         const rect = e.currentTarget.getBoundingClientRect();
         const button = e.type === "click";
         setMenu({ kind: "actions", group, x: button ? rect.left : e.clientX, y: button ? rect.bottom : e.clientY });

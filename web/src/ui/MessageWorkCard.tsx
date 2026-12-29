@@ -2,7 +2,9 @@ import {
   ArrowUpRight, FileCode2, FileImage, FileSpreadsheet, FileText, Film, Music, Presentation,
 } from "lucide-react";
 import type { Locale, Work, WorkCardRef } from "../lib/api";
+import { openContextMenuFromEvent } from "../lib/contextMenu";
 import { getActiveLocale, tr, useI18n } from "../lib/i18n";
+import { buildWorkContextMenuItems } from "../lib/works";
 import "./MessageWorkCard.css";
 
 export type OpenWork = (workId: string, version?: number, ref?: WorkCardRef, approvalId?: string) => void;
@@ -49,6 +51,19 @@ export function MessageWorkCardButton({
         resolvedLocale,
       )}
       onClick={() => onOpenWork(workRef.workId, workRef.version, workRef)}
+      onContextMenu={(e) => {
+        openContextMenuFromEvent(
+          e,
+          buildWorkContextMenuItems({
+            title,
+            slug: work?.slug,
+            version: workRef.version,
+            locale: resolvedLocale,
+            onOpen: () => onOpenWork(workRef.workId, workRef.version, workRef),
+          }),
+          { ariaLabel: tr("作品操作菜单", "Work actions", resolvedLocale) },
+        );
+      }}
     >
       <span className="msg-work-icon" style={{ color: `var(--${tone})` }}>
         <Icon size={19} strokeWidth={1.8} aria-hidden />

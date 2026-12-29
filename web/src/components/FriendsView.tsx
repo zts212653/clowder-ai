@@ -462,6 +462,8 @@ export function FriendsView({
         onSelect={sel.setSocialSelection}
         onSelectChatTopic={(tid) => onSelectChatTopic?.(tid)}
         onOpenTopicContextMenu={handleOpenTopicContextMenu}
+        onOpenFriendTopic={(id) => void actions.handleOpenTopic(id)}
+        onProbeFriend={(id) => void actions.handleProbe(id)}
         onOpenCard={() => void actions.handleOpenCard()}
         onOpenAdd={() => modals.setAddModalOpen(true)}
         onOpenCreateGroup={hubAvailable ? () => modals.setCreateGroupOpen(true) : undefined}

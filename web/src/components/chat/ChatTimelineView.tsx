@@ -1,5 +1,5 @@
 import { ArrowDown } from "lucide-react";
-import { useCallback, useMemo, type RefObject } from "react";
+import { useCallback, useMemo, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
 import {
   isAgentReady,
   type ActiveAgentState,
@@ -17,12 +17,18 @@ import {
   resolveHumanDirectOutboundInfo,
 } from "../../lib/friendDm";
 import type { TimelineWindowRange } from "../../lib/historyWindow";
+import { openContextMenuFromEvent } from "../../lib/contextMenu";
 import { useI18n } from "../../lib/i18n";
+import { buildMessageContextMenuItems } from "../../lib/messageContextMenu";
+import { writeTextToClipboard } from "../../lib/messageCopy";
 import { isFirstUnreadView, type ReplyFoldMode } from "../../lib/messageFold";
+import { isOptimisticMessageId } from "../../lib/optimisticMessages";
 import {
+  formatSelectionQuote,
   resolveChatMessageSenderLabel,
   type QuoteSource,
 } from "../../lib/selectionQuote";
+import { toast } from "../../lib/toast";
 import { getStyleCopy, useUIStyle, useUserProfile } from "../../lib/uiStyle";
 import { SelectionQuotePopover } from "../../ui/SelectionQuotePopover";
 import {
@@ -343,6 +349,139 @@ function useChatTimelineEnv(viewProps: ChatTimelineViewProps): TimelineEnv {
   );
 }
 
+function useChatTimelineContextMenu(params: {
+  viewProps: ChatTimelineViewProps;
+  isPeerRoom: boolean;
+  selfName: string;
+  onQuoteSelection?: (quoteBlock: string) => void;
+  resolveChatQuoteSource: (range: Range) => QuoteSource | null;
+}) {
+  const { L, resolvedLocale } = useI18n();
+  const { viewProps, isPeerRoom, selfName, onQuoteSelection, resolveChatQuoteSource } = params;
+
+  return useCallback(
+    (e: ReactMouseEvent<HTMLDivElement>) => {
+      if (e.defaultPrevented) return;
+      const targetEl = e.target instanceof Element ? e.target : null;
+      if (!targetEl) return;
+      // Let editable controls inside interactive cards (e.g. approval reason inputs) use the global edit menu.
+      if (targetEl.closest("input, textarea")) {
+        return;
+      }
+      const msgHost =
+        targetEl.closest<HTMLElement>("[id^='msg-']") ??
+        targetEl.closest<HTMLElement>("[data-scroll-anchor]");
+      if (!msgHost) return;
+      const msgId = msgHost.id.startsWith("msg-")
+        ? msgHost.id.slice(4)
+        : msgHost.dataset.scrollAnchor;
+      if (!msgId) return;
+      const message = viewProps.messageById.get(msgId);
+      if (!message) return;
+
+      let selectedText = "";
+      let selectionQuoteBlock = "";
+      let selectionSpansMultipleMessages = false;
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        const container = e.currentTarget;
+        if (container.contains(range.startContainer) && container.contains(range.endContainer)) {
+          const rawSel = sel.toString();
+          if (rawSel.trim()) {
+            selectedText = rawSel;
+            const insideSameMessage =
+              msgHost.contains(range.startContainer) && msgHost.contains(range.endContainer);
+            selectionSpansMultipleMessages = !insideSameMessage;
+            const quoteSource = insideSameMessage
+              ? (resolveChatQuoteSource(range) ?? {
+                  kind: "message" as const,
+                  topicId: viewProps.topic.id,
+                  messageId: message.id,
+                  senderLabel: resolveChatMessageSenderLabel(message, viewProps.agentMap, selfName),
+                  seq: message.seq,
+                })
+              : ({ kind: "plain" } as const);
+            selectionQuoteBlock = formatSelectionQuote(rawSel, quoteSource);
+          }
+        }
+      }
+
+      const acts = viewProps.timelineActions;
+      const items = buildMessageContextMenuItems({
+        message,
+        topicExternalKey: viewProps.topic.externalKey,
+        locale: resolvedLocale,
+        agentMap: viewProps.agentMap,
+        mentionAgents: viewProps.mentionAgents ?? viewProps.agents,
+        groupMembers: viewProps.groupMembers,
+        activeGroup: viewProps.activeGroup,
+        myDeviceId: viewProps.myDeviceId,
+        isOptimistic: isOptimisticMessageId(message.id),
+        selectedText,
+        actions: {
+          onCopySelectedText: (text) => {
+            void writeTextToClipboard(text).then((ok) => {
+              if (ok) toast.success(L("已复制选中文字", "Selection copied"));
+              else toast.error(L("复制失败", "Copy failed"));
+            });
+          },
+          onQuoteSelectedText:
+            !selectionSpansMultipleMessages && isPeerRoom && acts.onQuoteMessage
+              ? (text) => {
+                  window.getSelection()?.removeAllRanges();
+                  acts.onQuoteMessage?.(message, text);
+                }
+              : onQuoteSelection && selectionQuoteBlock
+                ? () => {
+                    window.getSelection()?.removeAllRanges();
+                    onQuoteSelection(selectionQuoteBlock);
+                  }
+                : !selectionSpansMultipleMessages && acts.onQuoteMessage
+                  ? (text) => {
+                      window.getSelection()?.removeAllRanges();
+                      acts.onQuoteMessage?.(message, text);
+                    }
+                  : undefined,
+          onQuoteMessage: acts.onQuoteMessage
+            ? (m) => {
+                window.getSelection()?.removeAllRanges();
+                acts.onQuoteMessage?.(m);
+              }
+            : undefined,
+          onCopyContent: acts.onCopyContent,
+          onCopyUserMessage: acts.onCopyUserMessage,
+          onReuseUserMessage: acts.onReuseUserMessage,
+          onMention: acts.onMentionGroupMember,
+          onSpawnFromMessage: acts.onSpawnFromMessage,
+        },
+      });
+      if (items.length === 0) return;
+      openContextMenuFromEvent(e, items, {
+        ariaLabel: L("消息操作菜单", "Message actions"),
+      });
+    },
+    [
+      viewProps.messageById,
+      viewProps.topic.id,
+      viewProps.topic.externalKey,
+      viewProps.agentMap,
+      viewProps.mentionAgents,
+      viewProps.agents,
+      viewProps.groupMembers,
+      viewProps.activeGroup,
+      viewProps.myDeviceId,
+      viewProps.timelineActions,
+      resolvedLocale,
+      selfName,
+      isPeerRoom,
+      onQuoteSelection,
+      resolveChatQuoteSource,
+      L,
+    ],
+  );
+}
+
 export function ChatTimelineView(props: ChatTimelineViewProps) {
   const { L } = useI18n();
   const { userProfile } = useUserProfile();
@@ -386,6 +525,14 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
     [viewProps.topic.id, viewProps.messageById, viewProps.agentMap, userProfile.name],
   );
 
+  const handleTimelineContextMenu = useChatTimelineContextMenu({
+    viewProps,
+    isPeerRoom,
+    selfName: userProfile.name,
+    onQuoteSelection: props.onQuoteSelection,
+    resolveChatQuoteSource,
+  });
+
   const timelineEnv = useChatTimelineEnv(viewProps);
 
   const hiddenCount = viewProps.visibleRange.startIndex;
@@ -409,6 +556,7 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
         <div
           className={`timeline-inner${enterCls ? ` ${enterCls}` : ""}`}
           ref={props.timelineInnerRef}
+          onContextMenu={handleTimelineContextMenu}
           onAnimationEnd={(e) => {
             if (e.target === e.currentTarget) transition.onEnterAnimationEnd();
           }}
