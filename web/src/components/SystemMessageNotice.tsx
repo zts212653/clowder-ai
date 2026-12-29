@@ -83,9 +83,10 @@ export function SystemMessageNotice({
           : "";
     const secondaryText = parsed.detail ? `${detailPrefix}${parsed.detail}` : parsed.context;
     const isMuted = parsed.status === "skipped" || parsed.status === "rejected";
+    const isMultiline = parsed.primary.includes("\n") || Boolean(secondaryText?.includes("\n"));
 
     return (
-      <div className={`sys-anchor${mobile ? " is-mobile" : ""}`}>
+      <div className={`sys-anchor${mobile ? " is-mobile" : ""}${isMultiline ? " is-multiline" : ""}`}>
         <div className="sys-anchor-inner">
           {isMuted ? (
             <MinusCircle className="sys-ico is-muted" size={12.5} aria-hidden="true" />

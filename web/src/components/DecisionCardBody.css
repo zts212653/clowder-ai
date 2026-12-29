@@ -92,6 +92,12 @@
   cursor: auto;
 }
 
+.inline-apr-decision-val,
+.inline-apr-decision-note {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .inline-apr-decision-val {
   font-size: 0.96429rem;
   font-weight: 550;
@@ -102,7 +108,18 @@
 .inline-apr-decision-note {
   font-size: 0.89286rem;
   color: var(--ink-2);
-  line-height: 1.45;
+  line-height: 1.48;
+  white-space: pre-wrap;
+}
+
+.inline-apr-decision-note.is-block {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.inline-apr-decision-note.is-primary {
+  font-size: 0.92857rem;
+  color: var(--ink-strong);
 }
 
 .inline-apr-decision-archive {
@@ -343,7 +360,7 @@
 
 .inline-apr-decision-foot-row {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
 }
 
@@ -378,6 +395,7 @@
   display: flex;
   align-items: center;
   gap: 5px;
+  padding-bottom: 1px;
   flex-shrink: 0;
 }
 
@@ -452,7 +470,7 @@
   overflow-x: hidden;
   overflow-y: auto;
   min-height: 20px;
-  max-height: 112px;
+  max-height: 220px;
 }
 
 .inline-apr-note-input::placeholder {
@@ -483,5 +501,10 @@
   .inline-apr-decision-foot-btns {
     width: 100%;
     justify-content: flex-end;
+    padding-bottom: 0;
+  }
+
+  .inline-apr-note-input {
+    max-height: 160px;
   }
 }
