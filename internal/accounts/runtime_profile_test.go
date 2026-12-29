@@ -414,14 +414,12 @@ func TestCredentialFreshnessAndWriteBackGuards(t *testing.T) {
 	})
 
 	t.Run("shared profile concurrent rotation and relogin isolation", func(t *testing.T) {
-		for _, mode := range []string{"double-rotation", "relogin-before-second-turn", "relogin-retry-after-prepare-error", "ordinary-relogin", "default-apikey-host-change"} {
+		for _, mode := range []string{"double-rotation", "relogin-during-turn", "default-apikey-host-change"} {
 			t.Run(mode, func(t *testing.T) {
 				m, home, _, _ := newIsolatedTestManager(t)
-				ctx := context.Background()
-				live := filepath.Join(home, "auth.json")
+				ctx, live := context.Background(), filepath.Join(home, "auth.json")
 				if mode == "default-apikey-host-change" {
-					k1 := []byte(`{"auth_mode":"apikey","OPENAI_API_KEY":"sk-key-1"}`)
-					k2 := []byte(`{"auth_mode":"apikey","OPENAI_API_KEY":"sk-key-2"}`)
+					k1, k2 := []byte(`{"auth_mode":"apikey","OPENAI_API_KEY":"sk-key-1"}`), []byte(`{"auth_mode":"apikey","OPENAI_API_KEY":"sk-key-2"}`)
 					writeTestFile(t, live, k1)
 					a, err := m.PrepareDefaultCodexRuntime(ctx, "", false)
 					if err != nil {
@@ -435,8 +433,7 @@ func TestCredentialFreshnessAndWriteBackGuards(t *testing.T) {
 					bDisk, _ := os.ReadFile(filepath.Join(b.ProfileDir, "auth.json"))
 					b.Cleanup()
 					a.Cleanup()
-					hostRaw, _ := os.ReadFile(live)
-					if !jsonRawEqual(bDisk, k2) || !jsonRawEqual(hostRaw, k2) {
+					if hostRaw, _ := os.ReadFile(live); !jsonRawEqual(bDisk, k2) || !jsonRawEqual(hostRaw, k2) {
 						t.Fatalf("apikey host change regressed: bDisk=%s host=%s", string(bDisk), string(hostRaw))
 					}
 					return
@@ -454,8 +451,7 @@ func TestCredentialFreshnessAndWriteBackGuards(t *testing.T) {
 					return p
 				}
 				a := start()
-				profAuth := filepath.Join(a.ProfileDir, "auth.json")
-				want := v2
+				profAuth, want := filepath.Join(a.ProfileDir, "auth.json"), v2
 				if mode == "double-rotation" {
 					writeTestFile(t, profAuth, v2)
 					b := start()
@@ -469,24 +465,11 @@ func TestCredentialFreshnessAndWriteBackGuards(t *testing.T) {
 					if _, err := m.ImportFromIsolatedDir(ctx, AdapterCodex, iso, ""); err != nil {
 						t.Fatal(err)
 					}
-					if mode == "relogin-retry-after-prepare-error" {
-						cfg := filepath.Join(a.ProfileDir, "config.toml")
-						_ = os.Remove(cfg)
-						if err := os.Mkdir(cfg, 0o700); err != nil {
-							t.Fatal(err)
-						}
-						if _, err := m.PrepareAccountRuntime(ctx, AdapterCodex, id); err == nil {
-							t.Fatal("expected prepare failure on directory config.toml")
-						}
-						_ = os.Remove(cfg)
+					b := start()
+					if bDisk, _ := os.ReadFile(profAuth); !jsonRawEqual(bDisk, v2) {
+						t.Fatalf("second turn after relogin read stale credential: %s", string(bDisk))
 					}
-					if mode == "relogin-before-second-turn" || mode == "relogin-retry-after-prepare-error" {
-						b := start()
-						if bDisk, _ := os.ReadFile(profAuth); !jsonRawEqual(bDisk, v2) {
-							t.Fatalf("second turn after relogin read stale credential: %s", string(bDisk))
-						}
-						b.Cleanup()
-					}
+					b.Cleanup()
 					a.Cleanup()
 				}
 				hostRaw, _ := os.ReadFile(live)

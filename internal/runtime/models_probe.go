@@ -422,20 +422,15 @@ func FallbackDefaultModel(adapter string) string {
 // ResolveEffectiveModel resolves explicitModel (or this harness's live default /
 // spec fallback when empty) together with its canonical ResolvedModel and ModelOption.
 func (h DetectedHarness) ResolveEffectiveModel(explicitModel string) ResolvedHarnessModel {
-	modelID := strings.TrimSpace(explicitModel)
-	if modelID != "" {
+	if modelID := strings.TrimSpace(explicitModel); modelID != "" {
 		return ResolvedHarnessModel{
 			ModelID:     modelID,
 			CanonicalID: ResolveCanonicalModel(h.ModelOptions, modelID),
 			Option:      ResolveModelOption(h.ModelOptions, modelID),
 		}
 	}
-
-	var opt *ModelOption
-	if def := strings.TrimSpace(h.DefaultModel); def != "" {
-		modelID = def
-		opt = ResolveModelOption(h.ModelOptions, def)
-	}
+	modelID := strings.TrimSpace(h.DefaultModel)
+	opt := ResolveModelOption(h.ModelOptions, modelID)
 	if opt == nil {
 		for i := range h.ModelOptions {
 			if h.ModelOptions[i].IsDefault {
@@ -449,15 +444,11 @@ func (h DetectedHarness) ResolveEffectiveModel(explicitModel string) ResolvedHar
 	}
 	if modelID == "" {
 		modelID = FallbackDefaultModel(h.ID)
-		if modelID != "" && opt == nil {
-			opt = ResolveModelOption(h.ModelOptions, modelID)
-		}
+		opt = ResolveModelOption(h.ModelOptions, modelID)
 	}
 	canonical := modelID
-	if opt != nil {
-		if rm := strings.TrimSpace(opt.ResolvedModel); rm != "" {
-			canonical = rm
-		}
+	if opt != nil && strings.TrimSpace(opt.ResolvedModel) != "" {
+		canonical = strings.TrimSpace(opt.ResolvedModel)
 	}
 	return ResolvedHarnessModel{ModelID: modelID, CanonicalID: canonical, Option: opt}
 }
@@ -466,11 +457,9 @@ func (h DetectedHarness) ResolveEffectiveModel(explicitModel string) ResolvedHar
 // and resolves explicitModel (or the adapter's effective default) to its canonical model & option.
 func ResolveEffectiveModel(cached []DetectedHarness, adapter, explicitModel string) (DetectedHarness, ResolvedHarnessModel, bool) {
 	adp := strings.TrimSpace(adapter)
-	if adp != "" {
-		for _, h := range cached {
-			if strings.EqualFold(strings.TrimSpace(h.ID), adp) {
-				return h, h.ResolveEffectiveModel(explicitModel), true
-			}
+	for _, h := range cached {
+		if adp != "" && strings.EqualFold(strings.TrimSpace(h.ID), adp) {
+			return h, h.ResolveEffectiveModel(explicitModel), true
 		}
 	}
 	modelID := strings.TrimSpace(explicitModel)
@@ -481,43 +470,31 @@ func ResolveEffectiveModel(cached []DetectedHarness, adapter, explicitModel stri
 }
 
 // matchUniqueModelOptionBySlug finds the unique option whose normalized ID slug
-// (or, when includeResolved is true, ResolvedModel slug) equals raw's slug with
-// compatible provider prefixes (at least one side unprefixed, or identical prefix).
-// Ambiguous multi-provider collisions (e.g. A/fast vs B/fast) return nil instead of
-// picking an arbitrary slice-order winner.
+// (or ResolvedModel slug when includeResolved is true) matches raw's slug with
+// compatible provider prefixes. Multi-provider collisions return nil.
 func matchUniqueModelOptionBySlug(options []ModelOption, raw string, includeResolved bool) *ModelOption {
 	queryPrefix, slug := splitModelProviderAndSlug(raw)
 	if slug == "" {
 		return nil
 	}
-	compatible := func(candidate string) bool {
-		candPrefix, candSlug := splitModelProviderAndSlug(candidate)
-		if candSlug != slug {
-			return false
-		}
-		return queryPrefix == "" || candPrefix == "" || queryPrefix == candPrefix
-	}
-	var match *ModelOption
-	for i := range options {
-		if compatible(options[i].ID) {
+	findUnique := func(field func(ModelOption) string) *ModelOption {
+		var match *ModelOption
+		for i := range options {
+			candPrefix, candSlug := splitModelProviderAndSlug(field(options[i]))
+			if candSlug != slug || (queryPrefix != "" && candPrefix != "" && queryPrefix != candPrefix) {
+				continue
+			}
 			if match != nil {
 				return nil
 			}
 			match = &options[i]
 		}
-	}
-	if match != nil || !includeResolved {
 		return match
 	}
-	for i := range options {
-		if rm := strings.TrimSpace(options[i].ResolvedModel); rm != "" && compatible(rm) {
-			if match != nil {
-				return nil
-			}
-			match = &options[i]
-		}
+	if m := findUnique(func(o ModelOption) string { return o.ID }); m != nil || !includeResolved {
+		return m
 	}
-	return match
+	return findUnique(func(o ModelOption) string { return o.ResolvedModel })
 }
 
 // ResolveCanonicalModel maps a configured model ID / alias (such as a profile hash or

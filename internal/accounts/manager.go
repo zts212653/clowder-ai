@@ -52,7 +52,6 @@ type Manager struct {
 	providerProbes         map[string]APIProviderKeyProbe
 	profileMu              sync.Mutex
 	profileBatches         map[string]*profileBatch
-	nextProfileGen         uint64
 	profileLocks           map[string]*sync.Mutex
 	onSwitchFns            []func(SwitchEvent)
 	liveSyncTTL            time.Duration

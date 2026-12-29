@@ -416,13 +416,11 @@ func (m *Manager) CleanupIsolatedLoginDir(adapter, dir string) error {
 	return nil
 }
 
-// syncHostCredentialIfActive mirrors acc into the host CLI credential store when acc
-// is currently the active host account (or, when allowRevokedHeal is true, the host store
-// holds an explicitly revoked Kimi 2.x record for the last confirmed active account).
-// When expectedHostAuth is non-empty, write-back requires the live host credential to still
-// match expectedHostAuth so stale probes/cleanups never overwrite a manual terminal re-login.
-// Serialized by switchMu so background probes, turn cleanups, and re-logins never race Switch().
-func (m *Manager) syncHostCredentialIfActive(ctx context.Context, drv AccountDriver, acc Account, expectedHostAuth json.RawMessage, allowRevokedHeal bool) (active bool, err error) {
+// syncHostCredentialIfActive mirrors acc into the host CLI store when acc is the
+// active host account (or heals an explicitly revoked Kimi 2.x record for the last
+// confirmed active account when allowRevokedHeal is true). expectedHostAuth guards
+// stale probes/cleanups from overwriting concurrent re-logins.
+func (m *Manager) syncHostCredentialIfActive(ctx context.Context, drv AccountDriver, acc Account, expectedHostAuth json.RawMessage, allowRevokedHeal bool) (bool, error) {
 	if drv == nil || len(bytes.TrimSpace(acc.Auth)) == 0 {
 		return false, nil
 	}
@@ -430,23 +428,17 @@ func (m *Manager) syncHostCredentialIfActive(ctx context.Context, drv AccountDri
 	defer m.switchMu.Unlock()
 
 	found, curLiveID := drv.ReadLive(ctx, m)
-	needWrite := false
-	switch {
-	case curLiveID == acc.ID:
-		active = true
+	active, needWrite := curLiveID == acc.ID, false
+	if active {
 		for _, live := range found {
-			if live.ID != curLiveID {
-				continue
-			}
-			if len(bytes.TrimSpace(expectedHostAuth)) > 0 && !jsonRawEqual(live.Auth, expectedHostAuth) {
+			if live.ID == curLiveID {
+				if len(bytes.TrimSpace(expectedHostAuth)) == 0 || jsonRawEqual(live.Auth, expectedHostAuth) {
+					needWrite = !jsonRawEqual(live.Auth, acc.Auth) || !jsonRawEqual(live.Profile, acc.Profile)
+				}
 				break
 			}
-			if !jsonRawEqual(live.Auth, acc.Auth) || !jsonRawEqual(live.Profile, acc.Profile) {
-				needWrite = true
-			}
-			break
 		}
-	case allowRevokedHeal && curLiveID == "" && acc.Adapter == AdapterKimi && clowderruntime.HasRevokedKimiCredential(m.kimiHomeFn()):
+	} else if allowRevokedHeal && curLiveID == "" && acc.Adapter == AdapterKimi && clowderruntime.HasRevokedKimiCredential(m.kimiHomeFn()) {
 		m.mu.Lock()
 		needWrite = m.lastConfirmedActiveIDs[acc.Adapter] == acc.ID
 		m.mu.Unlock()
@@ -462,10 +454,10 @@ func (m *Manager) syncHostCredentialIfActive(ctx context.Context, drv AccountDri
 	if m.cachedLiveIDs == nil {
 		m.cachedLiveIDs = map[string]string{}
 	}
-	m.cachedLiveIDs[acc.Adapter] = acc.ID
 	if m.lastConfirmedActiveIDs == nil {
 		m.lastConfirmedActiveIDs = map[string]string{}
 	}
+	m.cachedLiveIDs[acc.Adapter] = acc.ID
 	m.lastConfirmedActiveIDs[acc.Adapter] = acc.ID
 	m.mu.Unlock()
 	return true, nil

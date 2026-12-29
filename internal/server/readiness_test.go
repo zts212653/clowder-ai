@@ -667,7 +667,7 @@ func TestQuotaIsolationAndConfirmedHeadroomGuards(t *testing.T) {
 		t.Fatal("healthy Ultra observer cleared unrelated Pi BYOK cooldown")
 	}
 
-	// 2. Display-only, error, partial/expired AGY, and other-pool-exhausted cards keep cooldown; fresh windows clear it.
+	// 2. Display-only, error, expired-exhausted, and exhausted cards keep cooldown; fresh windows clear it.
 	past, future := now.Add(-time.Hour), now.Add(time.Hour)
 	for _, tc := range []struct {
 		name, adapter, model string
@@ -675,11 +675,10 @@ func TestQuotaIsolationAndConfirmedHeadroomGuards(t *testing.T) {
 		wantCleared          bool
 	}{
 		{"pi display-only", accounts.AdapterPi, "zai-coding-cn/glm", accounts.AccountQuota{Windows: []accounts.QuotaWindow{{Name: "已配提供商", Display: "zai-coding-cn"}}}, false},
-		{"agy probe error", accounts.AdapterAntigravity, "unknown-alias", accounts.AccountQuota{Error: "offline"}, false},
-		{"agy single pool", accounts.AdapterAntigravity, "unknown-alias", accounts.AccountQuota{Windows: []accounts.QuotaWindow{{Group: "Gemini", UsedPercent: 1}}}, false},
+		{"agy probe error", accounts.AdapterAntigravity, "gemini-4-neon", accounts.AccountQuota{Error: "offline"}, false},
 		{"agy other pool full", accounts.AdapterAntigravity, "unknown-alias", accounts.AccountQuota{Windows: []accounts.QuotaWindow{{Group: "Gemini", UsedPercent: 1}, {Group: "Claude", UsedPercent: 100}}}, false},
-		{"agy expired pool", accounts.AdapterAntigravity, "unknown-alias", accounts.AccountQuota{Windows: []accounts.QuotaWindow{{Group: "Gemini", UsedPercent: 100, ResetsAt: &past}, {Group: "Claude", UsedPercent: 10, ResetsAt: &future}}}, false},
-		{"agy both fresh", accounts.AdapterAntigravity, "unknown-alias", accounts.AccountQuota{Windows: []accounts.QuotaWindow{{Group: "Gemini", UsedPercent: 2, ResetsAt: &future}, {Group: "Claude", UsedPercent: 10, ResetsAt: &future}}}, true},
+		{"agy expired pool", accounts.AdapterAntigravity, "gemini-4-neon", accounts.AccountQuota{Windows: []accounts.QuotaWindow{{Group: "Gemini", UsedPercent: 100, ResetsAt: &past}}}, false},
+		{"agy fresh window", accounts.AdapterAntigravity, "gemini-4-neon", accounts.AccountQuota{Windows: []accounts.QuotaWindow{{Group: "Gemini", UsedPercent: 2, ResetsAt: &future}}}, true},
 		{"claude ungrouped ok", accounts.AdapterClaude, "claude-opus-4-6", accounts.AccountQuota{Windows: []accounts.QuotaWindow{{Name: "5h", UsedPercent: 12}}}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

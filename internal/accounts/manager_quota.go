@@ -387,32 +387,26 @@ type AgentQuotaStatus struct {
 }
 
 func selectTargetAccount(matching []Account, accountID, liveID string) (Account, bool) {
-	if accountID != "" {
+	wantID := accountID
+	if wantID == "" {
+		wantID = liveID
+	}
+	if wantID != "" {
 		for _, acc := range matching {
-			if acc.ID == accountID {
+			if acc.ID == wantID {
 				return acc, true
 			}
 		}
 		return Account{}, false
 	}
-	if liveID != "" {
-		for _, acc := range matching {
-			if acc.ID == liveID {
-				return acc, true
-			}
-		}
-		return Account{}, false
-	}
-	var nonLapsed []Account
+	var sole Account
+	n := 0
 	for _, acc := range matching {
 		if strings.TrimSpace(acc.Lapsed) == "" {
-			nonLapsed = append(nonLapsed, acc)
+			sole, n = acc, n+1
 		}
 	}
-	if len(nonLapsed) == 1 {
-		return nonLapsed[0], true
-	}
-	return Account{}, false
+	return sole, n == 1
 }
 
 // CheckAgentQuotaStatus evaluates cached account quota for an agent (bound or active default)
@@ -509,11 +503,9 @@ func IsPiGoogleAIUltraAccount(plan, quotaPlan, user string) bool {
 }
 
 // AccountHasAuthoritativeQuota reports whether (adapter, accountID) has an authoritative
-// subscription quota probe that can verify exhaustion and clear runtime cooldowns.
-// Provider key bindings ("provkey:...") and non-Ultra Pi BYOK profiles return false.
+// subscription quota probe (provider keys and non-Ultra Pi BYOK profiles return false).
 func (m *Manager) AccountHasAuthoritativeQuota(adapter, accountID string) bool {
-	adp := strings.ToLower(strings.TrimSpace(adapter))
-	accID := strings.TrimSpace(accountID)
+	adp, accID := strings.ToLower(strings.TrimSpace(adapter)), strings.TrimSpace(accountID)
 	if adp == "" {
 		return false
 	}
@@ -521,7 +513,28 @@ func (m *Manager) AccountHasAuthoritativeQuota(adapter, accountID string) bool {
 		return false
 	}
 	if adp == AdapterPi {
-		return m.piAccountIsGoogleAIUltra(accID)
+		if m == nil {
+			return false
+		}
+		var piAccs []Account
+		for _, acc := range m.readVault().Accounts {
+			if acc.Adapter == AdapterPi {
+				piAccs = append(piAccs, acc)
+			}
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		target, ok := selectTargetAccount(piAccs, accID, m.cachedLiveIDs[AdapterPi])
+		if !ok {
+			return false
+		}
+		qPlan := ""
+		if q, exists := m.quotas[target.ID]; exists {
+			qPlan = q.Plan
+		} else if target.LastQuota != nil {
+			qPlan = target.LastQuota.Plan
+		}
+		return IsPiGoogleAIUltraAccount(target.Plan, qPlan, target.User)
 	}
 	if m != nil {
 		if drv, ok := m.Driver(adp); ok {
@@ -531,32 +544,6 @@ func (m *Manager) AccountHasAuthoritativeQuota(adapter, accountID string) bool {
 		}
 	}
 	return usage.SupportsDirectQuota(adp)
-}
-
-func (m *Manager) piAccountIsGoogleAIUltra(accountID string) bool {
-	if m == nil {
-		return false
-	}
-	v := m.readVault()
-	var piAccs []Account
-	for _, acc := range v.Accounts {
-		if acc.Adapter == AdapterPi {
-			piAccs = append(piAccs, acc)
-		}
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	target, ok := selectTargetAccount(piAccs, accountID, m.cachedLiveIDs[AdapterPi])
-	if !ok {
-		return false
-	}
-	qPlan := ""
-	if q, exists := m.quotas[target.ID]; exists {
-		qPlan = q.Plan
-	} else if target.LastQuota != nil {
-		qPlan = target.LastQuota.Plan
-	}
-	return IsPiGoogleAIUltraAccount(target.Plan, qPlan, target.User)
 }
 
 // ResolveQuotaModel returns model when explicitly configured, or falls back to the
@@ -601,14 +588,11 @@ func assessQuotaForGroup(adapter string, q AccountQuota, now time.Time, modelGro
 		}
 	}
 	exhausted = q.Held
-	measurableInScope := 0
-	var sawGemini, sawClaudeGPT, sawStaleExhausted bool
+	measurableInScope, sawStaleExhausted := 0, false
 	for _, w := range q.Windows {
 		winGroup := QuotaModelGroupKey(w.Group)
-		if modelGroup != "" {
-			if winGroup != modelGroup && (winGroup != "" || (matchedAnyGroup && strings.TrimSpace(w.Group) != "")) {
-				continue
-			}
+		if modelGroup != "" && winGroup != modelGroup && (winGroup != "" || (matchedAnyGroup && strings.TrimSpace(w.Group) != "")) {
+			continue
 		}
 		if w.Display != "" && w.UsedPercent == 0 {
 			continue
@@ -620,11 +604,6 @@ func assessQuotaForGroup(adapter string, q AccountQuota, now time.Time, modelGro
 			continue
 		}
 		measurableInScope++
-		if winGroup == "gemini" {
-			sawGemini = true
-		} else if winGroup == "claude_gpt" {
-			sawClaudeGPT = true
-		}
 		if w.UsedPercent >= 99.5 {
 			exhausted = true
 			if w.ResetsAt != nil {
@@ -635,15 +614,7 @@ func assessQuotaForGroup(adapter string, q AccountQuota, now time.Time, modelGro
 			}
 		}
 	}
-	if !exhausted && !sawStaleExhausted && q.ReadAt != nil && strings.TrimSpace(q.Error) == "" {
-		switch {
-		case adapter == AdapterAntigravity && modelGroup == "":
-			confirmedHeadroom = sawGemini && sawClaudeGPT
-		case adapter == AdapterDeepSeek && strings.TrimSpace(q.Balance) != "":
-			confirmedHeadroom = true
-		default:
-			confirmedHeadroom = measurableInScope > 0
-		}
-	}
+	confirmedHeadroom = !exhausted && !sawStaleExhausted && q.ReadAt != nil && strings.TrimSpace(q.Error) == "" &&
+		(measurableInScope > 0 || (adapter == AdapterDeepSeek && strings.TrimSpace(q.Balance) != ""))
 	return exhausted, latestReset, confirmedHeadroom
 }

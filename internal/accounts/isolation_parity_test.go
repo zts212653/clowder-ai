@@ -565,14 +565,19 @@ func TestAntigravityPrepareRuntimeMaterializesUnifiedAndLegacyLayouts(t *testing
 	if err := os.WriteFile(filepath.Join(cliDir, agyLegacyTokenFileName), []byte(`{"keep":"sibling"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	g1 := m.commitProfileTurn(profileDir, acc.Auth, false)
-	preserve := m.beginProfilePrepare(profileDir, acc.Auth, true)
-	if _, _, _, err := (antigravityDriver{}).PrepareRuntime(ctx, m, acc, profileDir); err != nil {
+	b1, err := m.runProfilePrepare(profileDir, acc.Auth, true, func(bool) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := m.runProfilePrepare(profileDir, acc.Auth, true, func(bool) error {
+		_, _, _, perr := (antigravityDriver{}).PrepareRuntime(ctx, m, acc, profileDir)
+		return perr
+	})
+	if err != nil {
 		t.Fatalf("PrepareRuntime(concurrent): %v", err)
 	}
-	g2 := m.commitProfileTurn(profileDir, acc.Auth, preserve)
-	m.releaseProfileBatchTurn(profileDir, g2)
-	m.releaseProfileBatchTurn(profileDir, g1)
+	m.releaseProfileBatch(profileDir, b2)
+	m.releaseProfileBatch(profileDir, b1)
 	gotConcurrent, err := os.ReadFile(filepath.Join(cliDir, agyUnifiedTokenFileName))
 	if err != nil || !strings.Contains(string(gotConcurrent), "uni-rotated") {
 		t.Fatalf("expected concurrent turn to preserve rotated token, got %q (err=%v)", string(gotConcurrent), err)

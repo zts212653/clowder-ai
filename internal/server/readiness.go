@@ -93,37 +93,39 @@ func (s *Server) resolveAgentQuotaModel(a store.Agent) string {
 	return resolveAgentQuotaModel(a.Adapter, a.Model, harnessMap)
 }
 
-func isExternalDSHProvider(provider string) bool {
-	p := strings.TrimSpace(provider)
-	return p != "" && p != "deepseek-official"
+func isExternalProvider(adapter, provider string) bool {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	if p == "" {
+		return false
+	}
+	return (adapter == accounts.AdapterDeepSeek && p != "deepseek-official") ||
+		(adapter == accounts.AdapterPi && p != "google-ai-ultra")
 }
 
-func piModelProvider(model string) string {
-	if prov, _, ok := strings.Cut(strings.TrimSpace(model), "/"); ok {
-		return strings.ToLower(strings.TrimSpace(prov))
+func externalModelProvider(adapter, effectiveModel string) string {
+	switch adapter {
+	case accounts.AdapterDeepSeek:
+		if p := runtime.DSHModelTupleProvider(effectiveModel); isExternalProvider(adapter, p) {
+			return strings.TrimSpace(p)
+		}
+	case accounts.AdapterPi:
+		if prov, _, ok := strings.Cut(strings.TrimSpace(effectiveModel), "/"); ok && isExternalProvider(adapter, prov) {
+			return strings.ToLower(strings.TrimSpace(prov))
+		}
 	}
 	return ""
 }
 
-func isExternalPiProvider(provider string) bool {
-	p := strings.ToLower(strings.TrimSpace(provider))
-	return p != "" && p != "google-ai-ultra"
-}
-
 func agentUsesNativeSubscriptionQuota(a store.Agent, effectiveModel string) bool {
-	if strings.HasPrefix(strings.TrimSpace(a.AccountID), accounts.ProviderKeyBindingPrefix) {
+	accID := strings.TrimSpace(a.AccountID)
+	if strings.HasPrefix(accID, accounts.ProviderKeyBindingPrefix) {
 		return false
 	}
 	adp := strings.ToLower(strings.TrimSpace(a.Adapter))
-	if adp == accounts.AdapterDeepSeek &&
-		strings.TrimSpace(a.AccountID) == "" &&
-		isExternalDSHProvider(runtime.DSHModelTupleProvider(effectiveModel)) {
-		return false
+	if adp == accounts.AdapterDeepSeek && accID != "" {
+		return true
 	}
-	if adp == accounts.AdapterPi && isExternalPiProvider(piModelProvider(effectiveModel)) {
-		return false
-	}
-	return true
+	return externalModelProvider(adp, effectiveModel) == ""
 }
 
 func memberQuotaFailureKey(a store.Agent) agentQuotaFailureKey {
@@ -139,14 +141,11 @@ func memberQuotaFailureKeyForModel(a store.Agent, effectiveModel string) agentQu
 	if adp == accounts.AdapterAntigravity {
 		k.modelGroup = accounts.QuotaModelGroupKey(effectiveModel)
 	}
-	if adp == "deepseek" && k.accountID == "" {
+	if adp == accounts.AdapterDeepSeek && k.accountID == "" {
 		k.memberID = a.ID
 		k.provider = runtime.DSHModelTupleProvider(effectiveModel)
-	}
-	if adp == accounts.AdapterPi {
-		if prov := piModelProvider(effectiveModel); isExternalPiProvider(prov) {
-			k.provider = prov
-		}
+	} else if adp == accounts.AdapterPi {
+		k.provider = externalModelProvider(adp, effectiveModel)
 	}
 	return k
 }
@@ -718,9 +717,7 @@ func (s *Server) ReconcileQuotaObserverUpdates(ctx context.Context, views []acco
 		if !refreshedAdapters[k.adapter] || s.accounts == nil {
 			continue
 		}
-		if strings.HasPrefix(k.accountID, accounts.ProviderKeyBindingPrefix) ||
-			(k.adapter == accounts.AdapterDeepSeek && isExternalDSHProvider(k.provider)) ||
-			(k.adapter == accounts.AdapterPi && isExternalPiProvider(k.provider)) {
+		if strings.HasPrefix(k.accountID, accounts.ProviderKeyBindingPrefix) || isExternalProvider(k.adapter, k.provider) {
 			continue
 		}
 		st := s.accounts.CheckAgentQuotaGroupStatus(k.adapter, k.accountID, k.modelGroup, now)
