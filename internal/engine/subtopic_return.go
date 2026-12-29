@@ -317,7 +317,7 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 	}
 
 	if urgent || !retTP.EndlessMode {
-		if ok, reason := e.tryDeliverSpawnReturnLiveSteer(ctx, returnTopicID, ag, senderName, content, goal, routingNote, loc); ok {
+		if ok, reason := e.tryDeliverSpawnReturnLiveSteer(ctx, returnTopicID, ag, senderName, content, goal, routingNote, loc, urgent); ok {
 			return retTP, nil
 		} else if reason != "" {
 			applog.Debug("engine", "subtopic.return_live_steer_skipped", "returnTopic", applog.ShortID(returnTopicID), "returnAgent", ag.ID, "reason", reason)
@@ -342,12 +342,13 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 }
 
 // tryDeliverSpawnReturnLiveSteer attempts one live mid-turn Steer when the target is
-// actively running a public turn locally, the queue is unpaused, and no earlier queued
-// entry targets the same agent. It never holds e.mu or topicDrainLock across the Steer
+// actively running a public turn locally, the queue is unpaused, and FIFO permits delivery.
+// Only urgent returns may bypass earlier system entries for the same agent.
+// It never holds e.mu or topicDrainLock across the Steer
 // I/O, never interrupts the running turn, and falls back to the persistent queue on any
 // non-delivery. The public system receipt is persisted only after Steer succeeds so a
 // fallback never leaves an orphan message or binds SourceMessageID prematurely.
-func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopicID string, ag store.Agent, senderName, content, goal, routingNote string, loc i18n.Locale) (bool, string) {
+func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopicID string, ag store.Agent, senderName, content, goal, routingNote string, loc i18n.Locale, urgent bool) (bool, string) {
 	if e.isStopping() {
 		return false, "stopping"
 	}
@@ -362,6 +363,9 @@ func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopic
 		return false, "queue_paused"
 	}
 	for _, item := range qs.Items {
+		if urgent && item.SourceType == store.QueueSourceSystem {
+			continue
+		}
 		for _, targetID := range item.PendingTargets {
 			if targetID == ag.ID {
 				return false, "earlier_pending"

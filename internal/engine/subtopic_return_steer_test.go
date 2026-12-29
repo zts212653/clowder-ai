@@ -543,19 +543,19 @@ func TestSpawnReturnEndlessParentSkipsSteerForRegularButNotError(t *testing.T) {
 	src := mustTopic(t, st, store.Topic{Title: "RSI源话题", LeadAgentID: "claude", EndlessMode: true})
 	mustPost(t, eng, src.ID, "@claude 先跑长任务")
 	waitSignal(t, runner.started, "timed out waiting for claude public turn")
-	sub := mustTopic(t, st, store.Topic{Title: "异常子任务", SourceTopicID: src.ID, ReturnTopicID: src.ID, ReturnAgentID: "claude"})
-	eng.maybeNotifySpawnReturnOnError(ctx, sub.ID, "codex", store.Message{SenderName: "Codex", ErrorText: "boom"}, "boom")
-	if runner.SteerCalls() != 1 || !strings.Contains(runner.SteerTexts()[0], sub.ID) {
-		t.Fatalf("error return must live-steer, calls=%d", runner.SteerCalls())
-	}
 	for _, n := range []string{"甲", "乙"} {
 		if _, err := eng.deliverSpawnReturn(ctx, src.ID, "claude", "回传"+n, "目标"+n, "收口"+n, false); err != nil {
 			t.Fatalf("deliverSpawnReturn: %v", err)
 		}
 	}
 	qs, err := st.GetTopicQueueState(ctx, src.ID)
-	if err != nil || runner.SteerCalls() != 1 || len(qs.Items) != 2 {
+	if err != nil || runner.SteerCalls() != 0 || len(qs.Items) != 2 {
 		t.Fatalf("regular RSI returns must queue without steer: items=%d steer=%d err=%v", len(qs.Items), runner.SteerCalls(), err)
+	}
+	sub := mustTopic(t, st, store.Topic{Title: "异常子任务", SourceTopicID: src.ID, ReturnTopicID: src.ID, ReturnAgentID: "claude"})
+	eng.maybeNotifySpawnReturnOnError(ctx, sub.ID, "codex", store.Message{SenderName: "Codex", ErrorText: "boom"}, "boom")
+	if runner.SteerCalls() != 1 || !strings.Contains(runner.SteerTexts()[0], sub.ID) {
+		t.Fatalf("error return must live-steer, calls=%d", runner.SteerCalls())
 	}
 	before := mustGetTopic(t, st, src.ID).EndlessRounds
 	runner.release <- struct{}{}
