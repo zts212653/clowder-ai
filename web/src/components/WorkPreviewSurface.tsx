@@ -537,6 +537,7 @@ function WorkPreviewSurfaceFrame(p: WorkPreviewSurfaceFrameProps) {
         downloadUrl={meta.downloadUrl}
         onOpenLibrary={p.onOpenLibrary}
         onDeleteWork={() => void data.deleteCurrentWork()}
+        onRefreshWork={data.triggerRetry}
         authorAgent={meta.authorAgent}
         authorName={meta.authorName}
         shareContext={p.shareContext}

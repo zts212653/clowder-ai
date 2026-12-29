@@ -1,13 +1,17 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/meow-club/clowder-ai-air/internal/opener"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
 const maxPublishFromLocalJSONBytes = 64 << 10
@@ -164,5 +168,148 @@ func (s *Server) handlePublishWorkFromLocal(w http.ResponseWriter, r *http.Reque
 		writeErrWithFields(w, finalStatus, pubErr, map[string]any{"code": errCode})
 		return
 	}
-	writeJSON(w, http.StatusCreated, result)
+	writeWorkPublication(w, r, result)
+}
+
+func isValidLocalWorkSourcePath(p string) bool {
+	return p != "" && !strings.ContainsRune(p, 0) && !procutil.IsUNCOrDevicePath(p) && filepath.IsAbs(p) && !opener.HasNTFSADS(p)
+}
+
+func inspectWorkSourceStatus(rawPath string, cache map[string]string) string {
+	p := strings.TrimSpace(rawPath)
+	if !isValidLocalWorkSourcePath(p) {
+		return ""
+	}
+	if status, ok := cache[p]; ok {
+		return status
+	}
+	status := "missing"
+	if _, err := os.Stat(p); err == nil {
+		status = "present"
+	}
+	if cache != nil {
+		cache[p] = status
+	}
+	return status
+}
+
+func decorateWorkVersionSource(v *store.WorkVersion, exposeSource bool, cache map[string]string) {
+	if v == nil {
+		return
+	}
+	if !exposeSource {
+		v.SourcePath, v.SourceStatus = "", ""
+		return
+	}
+	v.SourceStatus = inspectWorkSourceStatus(v.SourcePath, cache)
+}
+
+func decorateWorkSource(w *store.Work, exposeSource bool, cache map[string]string) {
+	if w == nil {
+		return
+	}
+	decorateWorkVersionSource(w.Latest, exposeSource, cache)
+	for i := range w.Versions {
+		decorateWorkVersionSource(&w.Versions[i], exposeSource, cache)
+	}
+}
+
+func cloneWorkWithoutSource(w store.Work) store.Work {
+	if w.Latest != nil {
+		v := *w.Latest
+		w.Latest = &v
+	}
+	if len(w.Versions) > 0 {
+		w.Versions = slices.Clone(w.Versions)
+	}
+	decorateWorkSource(&w, false, nil)
+	return w
+}
+
+func rawSSEBytes(data any) ([]byte, bool) {
+	switch raw := data.(type) {
+	case json.RawMessage:
+		return raw, true
+	case []byte:
+		return raw, true
+	}
+	return nil, false
+}
+
+func sanitizeWorkSSEData(eventType string, data any) any {
+	switch eventType {
+	case "work_published", "work_updated":
+		if w, ok := data.(store.Work); ok {
+			return cloneWorkWithoutSource(w)
+		}
+		if raw, ok := rawSSEBytes(data); ok {
+			var w store.Work
+			if json.Unmarshal(raw, &w) == nil {
+				return cloneWorkWithoutSource(w)
+			}
+		}
+	case "work_open":
+		if ev, ok := data.(workOpenEvent); ok {
+			ev.Work = cloneWorkWithoutSource(ev.Work)
+			return ev
+		}
+		if raw, ok := rawSSEBytes(data); ok {
+			var ev workOpenEvent
+			if json.Unmarshal(raw, &ev) == nil {
+				ev.Work = cloneWorkWithoutSource(ev.Work)
+				return ev
+			}
+		}
+	}
+	return data
+}
+
+func sanitizeUploadedSourcePath(r *http.Request) string {
+	if !isOwnerControlRequest(r) {
+		return ""
+	}
+	p := strings.TrimSpace(r.FormValue("sourcePath"))
+	if !isValidLocalWorkSourcePath(p) {
+		return ""
+	}
+	return p
+}
+
+func writeWorkPublication(w http.ResponseWriter, r *http.Request, pub workPublication) {
+	if !isOwnerControlRequest(r) {
+		pub.Work = cloneWorkWithoutSource(pub.Work)
+		pub.Version.SourcePath, pub.Version.SourceStatus = "", ""
+	}
+	writeJSON(w, http.StatusCreated, pub)
+}
+
+func (s *Server) handleRevealWorkSource(w http.ResponseWriter, r *http.Request) {
+	if !isLoopbackRequest(r) {
+		writeErr(w, http.StatusForbidden, errors.New("local file manager actions are only available on localhost"))
+		return
+	}
+	_, ver, status, err := s.resolveWorkVersion(r)
+	if err != nil {
+		writeErr(w, status, err)
+		return
+	}
+	rawPath := strings.TrimSpace(ver.SourcePath)
+	if rawPath == "" {
+		writeErrWithFields(w, http.StatusNotFound, errors.New("work version has no recorded source path"), map[string]any{"code": "no_source_path"})
+		return
+	}
+	if !isValidLocalWorkSourcePath(rawPath) {
+		writeErrWithFields(w, http.StatusForbidden, errors.New("permission denied"), map[string]any{"code": "permission_denied"})
+		return
+	}
+	clean := filepath.Clean(rawPath)
+	if _, err := os.Stat(clean); err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			writeErrWithFields(w, http.StatusForbidden, errors.New("permission denied"), map[string]any{"code": "permission_denied"})
+			return
+		}
+		writeErrWithFields(w, http.StatusNotFound, errors.New("source file not found"), map[string]any{"code": "not_found"})
+		return
+	}
+	s.writeRevealLocalFile(w, clean)
 }

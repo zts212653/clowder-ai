@@ -4,7 +4,7 @@ import { type Agent, type Work, type WorkKind, type WorkVersion } from "../lib/a
 import { openContextMenuFromEvent } from "../lib/contextMenu";
 import { useI18n } from "../lib/i18n";
 import { relayClient } from "../lib/relayClient";
-import { buildWorkContextMenuItems } from "../lib/works";
+import { buildWorkContextMenuItems, formatCompactSourcePath } from "../lib/works";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { PageHeader, PageHeaderTabs } from "../ui/PageHeader";
 import { SearchField } from "../ui/SearchField";
@@ -219,10 +219,13 @@ export function WorksLibraryListView({
               openContextMenuFromEvent(
                 e,
                 buildWorkContextMenuItems({
+                  workId: w.id,
                   title: w.title,
                   slug: w.slug,
                   version: w.latestVersion,
                   topicId: w.topicId,
+                  sourcePath: w.latest?.sourcePath,
+                  sourceStatus: w.latest?.sourceStatus,
                   locale: resolvedLocale,
                   onOpen: () => onSelectWork(w.id, w.latestVersion),
                   onQuote:
@@ -239,6 +242,27 @@ export function WorksLibraryListView({
             <span className="works-list-title">{w.title}</span>
             <WorkExtra count={w.latest?.itemCount} />
             {w.latestVersion > 1 && <span className="work-ver-pill">v{w.latestVersion}</span>}
+            {w.latest?.sourcePath && (
+              <span
+                className={`works-list-source${w.latest.sourceStatus === "missing" ? " is-missing" : ""}`}
+                title={
+                  w.latest.sourceStatus === "missing"
+                    ? L(`源文件已移走：${w.latest.sourcePath}`, `Source missing: ${w.latest.sourcePath}`)
+                    : w.latest.sourceStatus !== "present"
+                      ? L(`无法确认源文件状态：${w.latest.sourcePath}`, `Source status unverified: ${w.latest.sourcePath}`)
+                      : w.latest.sourcePath
+                }
+              >
+                <span
+                  className={`work-source-dot${w.latest.sourceStatus === "missing" ? " is-missing" : w.latest.sourceStatus !== "present" ? " is-unverified" : ""}`}
+                  aria-hidden="true"
+                />
+                <span className="works-list-source-path">{formatCompactSourcePath(w.latest.sourcePath)}</span>
+                {w.latest.sourceStatus === "missing" && (
+                  <span className="works-list-source-missing">{L("已移走", "Missing")}</span>
+                )}
+              </span>
+            )}
             <span className="works-list-topic">{w.topicTitle || w.projectName || w.slug}</span>
             <AgentAvatar agent={ag} size={AVATAR_SIZE.compact} />
             <span className="works-list-time">
@@ -287,7 +311,8 @@ function useFilteredWorks(works: Work[], kindFilter: "all" | WorkKind, projectFi
         w.slug.toLowerCase().includes(q) ||
         (w.topicTitle ?? "").toLowerCase().includes(q) ||
         (w.projectName ?? "").toLowerCase().includes(q) ||
-        (w.agentName ?? "").toLowerCase().includes(q)
+        (w.agentName ?? "").toLowerCase().includes(q) ||
+        (w.latest?.sourcePath ?? "").toLowerCase().includes(q)
       );
     });
   }, [works, projectFilter, query]);
@@ -346,6 +371,7 @@ export function WorksLibrary({
         initialWork={initialWork}
         initialVersion={activeWorkVersion}
         agents={agents}
+        onVersionChange={(version) => onSelectWork(activeWorkId, version)}
         onBack={() => onSelectWork(null, null)}
         onJumpToTopic={onJumpToTopic}
         onOpenPreviewPlugins={onOpenPreviewPlugins}

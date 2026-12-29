@@ -1,7 +1,9 @@
-import type { Locale, Message, Work, WorkCardRef } from "./api.ts";
+import { ApiError, worksApi, type Locale, type Message, type Work, type WorkCardRef } from "./api.ts";
 import type { ContextMenuEntry } from "./contextMenu.ts";
+import { getRevealActionLabel } from "./fileRef.ts";
 import { tr } from "./i18n.ts";
 import { writeTextToClipboard } from "./messageCopy.ts";
+import { relayClient } from "./relayClient.ts";
 import { toast } from "./toast.ts";
 
 export interface WorkTokenRef {
@@ -31,11 +33,61 @@ export function workQuote(work: Pick<Work, "slug">, version?: number): string {
   return formatWorkToken(work.slug, version);
 }
 
+export function formatCompactSourcePath(raw: string, tailSegments = 2): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const homeShort = trimmed
+    .replace(/^\/Users\/[^/]+/, "~")
+    .replace(/^\/home\/[^/]+/, "~")
+    .replace(/^[A-Za-z]:\\Users\\[^\\]+/i, "~");
+  const parts = homeShort.split(/[\\/]+/).filter(Boolean);
+  if (parts.length <= tailSegments + 1 && homeShort.length <= 36) return homeShort;
+  return `…/${parts.slice(-tailSegments).join("/")}`;
+}
+
+export async function copyWorkSourcePath(sourcePath: string, locale: Locale): Promise<void> {
+  const ok = await writeTextToClipboard(sourcePath);
+  if (ok) toast.success(tr("已复制源文件路径", "Source path copied", locale));
+  else toast.error(tr("复制失败", "Copy failed", locale));
+}
+
+export async function triggerWorkSourceAction(opts: {
+  workId: string;
+  version: number;
+  sourcePath: string;
+  sourceStatus?: "present" | "missing";
+  locale: Locale;
+  onRefresh?: () => void;
+}): Promise<void> {
+  const { workId, version, sourcePath, sourceStatus, locale, onRefresh } = opts;
+  if (relayClient.isRemoteMode() || sourceStatus !== "present") {
+    await copyWorkSourcePath(sourcePath, locale);
+    return;
+  }
+  try {
+    await worksApi.revealWorkSource(workId, version);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) {
+      onRefresh?.();
+      toast.error(tr("源文件已移走或删除", "Source file has been moved or deleted", locale));
+      return;
+    }
+    toast.error(
+      err instanceof Error && err.message
+        ? err.message
+        : tr("无法打开源文件位置", "Unable to reveal source file", locale),
+    );
+  }
+}
+
 export interface BuildWorkContextMenuInput {
+  workId?: string;
   title: string;
   slug?: string;
   version?: number;
   topicId?: string;
+  sourcePath?: string;
+  sourceStatus?: "present" | "missing";
   locale: Locale;
   onOpen: () => void;
   onQuote?: () => void;
@@ -75,7 +127,27 @@ export function buildWorkContextMenuItems(
       onSelect: () => input.onJumpToTopic?.(tid),
     });
   }
+  if (input.sourcePath && input.workId && input.version && !relayClient.isRemoteMode() && input.sourceStatus === "present") {
+    const { workId, version, sourcePath, sourceStatus, locale } = input;
+    items.push({
+      kind: "item",
+      id: "work-reveal-source",
+      label: getRevealActionLabel(),
+      icon: "external",
+      onSelect: () => triggerWorkSourceAction({ workId, version, sourcePath, sourceStatus, locale }),
+    });
+  }
   items.push({ kind: "separator" });
+  if (input.sourcePath) {
+    const src = input.sourcePath;
+    items.push({
+      kind: "item",
+      id: "work-copy-source",
+      label: L("复制源文件路径", "Copy source path"),
+      icon: "copy",
+      onSelect: () => copyWorkSourcePath(src, input.locale),
+    });
+  }
   items.push({
     kind: "item",
     id: "work-copy-title",

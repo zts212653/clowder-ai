@@ -325,6 +325,7 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"DELETE /api/v1/works/{id}":                              relayPolicyAllowed,
 	"GET /api/v1/works/{id}/versions/{ver}/raw":              relayPolicyAllowed,
 	"GET /api/v1/works/{id}/versions/{ver}/cover":            relayPolicyAllowed,
+	"POST /api/v1/works/{id}/versions/{ver}/reveal":          relayPolicyLocalOnly,
 	"GET /api/v1/commons/overview":                           relayPolicyAllowed,
 	"GET /api/v1/commons/tables/{name}/rows":                 relayPolicyAllowed,
 	"GET /api/v1/commons/tables/{name}/row":                  relayPolicyAllowed,

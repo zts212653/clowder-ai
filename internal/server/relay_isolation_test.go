@@ -111,7 +111,8 @@ func setupRelayIsolationServer(t *testing.T) relayIsoFixture {
 	}
 	pub, _, err := srv.publishWork(ctx, workPublishInput{
 		Root: worksRoot, File: strings.NewReader("<h1>demo work</h1>"),
-		FileName: "demo.html", TopicID: tp.ID, Title: "Demo Work", Silent: true,
+		FileName: "demo.html", TopicID: tp.ID, Title: "Demo Work",
+		SourcePath: filepath.Join(repoDir, "README.md"), Silent: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -503,6 +504,17 @@ func TestRemoteTunnelRejectsProjectPathsRegistration(t *testing.T) {
 	if pub.Version.SourcePath != "" {
 		t.Fatalf("expected remote POST /api/v1/works to strip sourcePath, got %q", pub.Version.SourcePath)
 	}
+	// 7. Restricted remote reads/updates of works strip host sourcePath & sourceStatus.
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/v1/works", ""},
+		{http.MethodGet, "/api/v1/works/" + f.workID, ""},
+		{http.MethodPatch, "/api/v1/works/" + f.workID, `{"title":"Demo Renamed"}`},
+	} {
+		st, body := send(tc.method, tc.path, tc.body)
+		if st != http.StatusOK || strings.Contains(string(body), f.repoDir) || strings.Contains(string(body), "sourcePath") || strings.Contains(string(body), "sourceStatus") {
+			t.Fatalf("restricted remote %s %s leaked source metadata (status=%d): %s", tc.method, tc.path, st, body)
+		}
+	}
 }
 
 func TestOwnedNodeTunnelFullControlAndLocalGuards(t *testing.T) {
@@ -537,10 +549,18 @@ func TestOwnedNodeTunnelFullControlAndLocalGuards(t *testing.T) {
 		{http.MethodGet, "/api/v1/cli-updates"},
 		{http.MethodGet, "/api/v1/feedback/status"},
 		{http.MethodGet, "/api/v1/system/runtime"},
+		{http.MethodGet, "/api/v1/works/" + f.workID},
 	} {
 		rec := doReq(tc.method, tc.path, "", withOwnedNode)
 		if rec.Code == http.StatusForbidden {
 			t.Fatalf("owned node must be allowed on %s %s, got 403: %s", tc.method, tc.path, rec.Body.String())
+		}
+		if tc.path == "/api/v1/works/"+f.workID {
+			var w store.Work
+			mustDecodeJSON(t, rec.Body.Bytes(), &w)
+			if w.Latest == nil || w.Latest.SourcePath == "" || w.Latest.SourceStatus != "present" {
+				t.Fatalf("owned node work detail missing source metadata: %+v", w.Latest)
+			}
 		}
 		if tc.path == "/api/v1/system/runtime" {
 			var rt struct {
@@ -567,6 +587,7 @@ func TestOwnedNodeTunnelFullControlAndLocalGuards(t *testing.T) {
 		{http.MethodPost, "/api/v1/topics/" + f.tp.ID + "/file/reveal", `{"path":"README.md"}`},
 		{http.MethodPost, "/api/v1/topics/" + f.tp.ID + "/file/open", `{"path":"README.md"}`},
 		{http.MethodPost, "/api/v1/works/" + f.workID + "/open", `{}`},
+		{http.MethodPost, "/api/v1/works/" + f.workID + "/versions/1/reveal", `{}`},
 		{http.MethodPost, "/api/v1/topics/" + f.tp.ID + "/ping", `{"message":"hi"}`},
 	} {
 		rec := doReq(tc.method, tc.path, tc.body, withOwnedNode)

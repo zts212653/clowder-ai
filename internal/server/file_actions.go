@@ -80,17 +80,21 @@ func (s *Server) handleRevealTopicFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.writeRevealLocalFile(w, resolved)
+}
+
+func (s *Server) writeRevealLocalFile(w http.ResponseWriter, clean string) {
 	fn := s.osHooks.revealFile
 	if fn == nil {
 		fn = opener.RevealPath
 	}
-	if err := fn(resolved); err != nil {
+	if err := fn(clean); err != nil {
 		writeErr(w, http.StatusInternalServerError, fmt.Errorf("failed to reveal in file manager: %w", err))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":   true,
-		"path": resolved,
+		"path": clean,
 		"os":   goruntime.GOOS,
 	})
 }

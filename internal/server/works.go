@@ -160,19 +160,25 @@ func (s *Server) handleListWorks(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
+	incVer := q.Get("includeVersions")
 	filter := store.ListWorksFilter{
-		TopicID: strings.TrimSpace(q.Get("topicId")),
-		Kind:    store.WorkKind(strings.TrimSpace(q.Get("kind"))),
-		Query:   strings.TrimSpace(q.Get("q")),
-		Limit:   limit,
+		TopicID:         strings.TrimSpace(q.Get("topicId")),
+		ProjectID:       strings.TrimSpace(q.Get("projectId")),
+		Kind:            store.WorkKind(strings.TrimSpace(q.Get("kind"))),
+		Query:           strings.TrimSpace(q.Get("q")),
+		Limit:           limit,
+		IncludeVersions: incVer == "1" || strings.EqualFold(incVer, "true"),
 	}
 	list, err := s.store.ListWorks(r.Context(), filter)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	exposeSource := isOwnerControlRequest(r)
+	statCache := map[string]string{}
 	for i := range list {
 		s.decorateWork(&list[i])
+		decorateWorkSource(&list[i], exposeSource, statCache)
 	}
 	clipWorksForRead(list)
 	writeJSON(w, http.StatusOK, map[string]any{"works": list})
@@ -186,6 +192,7 @@ func (s *Server) handleGetWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.decorateWork(&work)
+	decorateWorkSource(&work, isOwnerControlRequest(r), map[string]string{})
 	clipWorkForRead(&work)
 	writeJSON(w, http.StatusOK, work)
 }
@@ -235,13 +242,9 @@ func (s *Server) handlePublishWork(w http.ResponseWriter, r *http.Request) {
 
 	silent := strings.TrimSpace(r.FormValue("silent"))
 	openInApp := strings.TrimSpace(r.FormValue("open"))
-	sourcePath := r.FormValue("sourcePath")
-	if relay.IsRemoteTunnel(r.Context()) {
-		sourcePath = ""
-	}
 	result, status, err := s.publishWork(r.Context(), workPublishInput{
 		Root: worksRoot, File: file, FileName: header.Filename, TopicID: r.FormValue("topicId"), AgentID: r.FormValue("agentId"),
-		Slug: r.FormValue("slug"), Title: r.FormValue("title"), Note: r.FormValue("note"), SourcePath: sourcePath,
+		Slug: r.FormValue("slug"), Title: r.FormValue("title"), Note: r.FormValue("note"), SourcePath: sanitizeUploadedSourcePath(r),
 		Silent: silent == "1" || strings.EqualFold(silent, "true"),
 		Open:   openInApp == "1" || strings.EqualFold(openInApp, "true"),
 	})
@@ -249,7 +252,7 @@ func (s *Server) handlePublishWork(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, status, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, result)
+	writeWorkPublication(w, r, result)
 }
 
 type workPublishInput struct {
@@ -368,18 +371,25 @@ func (s *Server) publishWork(ctx context.Context, in workPublishInput) (workPubl
 		return workPublication{}, http.StatusInternalServerError, err
 	}
 
-	if topicID != "" && !in.Silent {
+	return s.finalizeWorkPublication(ctx, topicID, agentID, agentName, in.Silent, in.Open, work, ver), http.StatusCreated, nil
+}
+
+func (s *Server) finalizeWorkPublication(ctx context.Context, topicID, agentID, agentName string, silent, open bool, work store.Work, ver store.WorkVersion) workPublication {
+	if topicID != "" && !silent {
 		s.attachWorkCardToTopic(ctx, topicID, agentID, agentName, &work, &ver)
 	}
 	if fullWork, gErr := s.store.GetWork(ctx, work.ID); gErr == nil {
 		work = fullWork
 	}
 	s.decorateWork(&work)
+	cache := map[string]string{}
+	decorateWorkSource(&work, true, cache)
+	decorateWorkVersionSource(&ver, true, cache)
 	s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{Type: "work_published", Data: work})
-	if in.Open {
+	if open {
 		s.publishWorkOpenEvent(work, ver.Version, topicID)
 	}
-	return workPublication{work, ver, ver.MessageID}, http.StatusCreated, nil
+	return workPublication{work, ver, ver.MessageID}
 }
 
 func (s *Server) resolveWorkTopicMeta(ctx context.Context, rawTopicID string, allowMissing bool) (topicID, topicTitle, projectName string, status int, err error) {
@@ -502,11 +512,15 @@ func (s *Server) handleUpdateWork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.decorateWork(&updated)
+	decorateWorkSource(&updated, true, map[string]string{})
 	if s.engine != nil {
 		s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{
 			Type: "work_updated",
 			Data: updated,
 		})
+	}
+	if !isOwnerControlRequest(r) {
+		updated = cloneWorkWithoutSource(updated)
 	}
 	writeJSON(w, http.StatusOK, updated)
 }
