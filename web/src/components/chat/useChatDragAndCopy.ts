@@ -22,11 +22,10 @@ import {
 } from "../../lib/messageCopy";
 import {
   CLOWDER_FILE_REF_MIME,
+  applyDesktopDroppedItems,
   handleComposerFileDrop,
-  uploadRemoteDroppedItems,
   type ComposerHandle,
 } from "../../lib/composerDrag";
-import { relayClient } from "../../lib/relayClient";
 
 function detectDragMode(dt: DataTransfer): "none" | "files" | "ref" {
   const types = Array.from(dt.types);
@@ -168,14 +167,7 @@ function useChatFileDrag(
       dragDepthRef.current = 0;
       setDragMode("none");
       setDropNotice("");
-      if (relayClient.isRemoteMode()) {
-        uploadRemoteDroppedItems(ev.items, composerRef.current, setDropNotice, L);
-        return;
-      }
-      composerRef.current?.insertLocalPaths(ev.items);
-      window.requestAnimationFrame(() => {
-        composerRef.current?.focus();
-      });
+      applyDesktopDroppedItems(ev.items, composerRef.current, setDropNotice, L);
     });
   }, [composerRef, L]);
 

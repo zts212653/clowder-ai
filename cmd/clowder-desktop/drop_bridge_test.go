@@ -31,6 +31,14 @@ func TestResolveDroppedFilesEndpointAndAccessControl(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	missingPath := filepath.Join(dir, "missing.png")
+	// Same layout as the macOS floating screenshot thumbnail.
+	shotPath := filepath.Join(dir, "TemporaryItems", "NSIRD_screencaptureui_0ALt3C", "截屏.png")
+	if err := os.MkdirAll(filepath.Dir(shotPath), 0o700); err != nil {
+		t.Fatalf("mkdir screenshot dir: %v", err)
+	}
+	if err := os.WriteFile(shotPath, pngBytes, 0o600); err != nil {
+		t.Fatalf("write screenshot: %v", err)
+	}
 
 	postDropped := func(body any, withAuth bool) *http.Response {
 		t.Helper()
@@ -62,7 +70,7 @@ func TestResolveDroppedFilesEndpointAndAccessControl(t *testing.T) {
 
 	// Authenticated POST deduplicates, skips missing/UNC paths, stats dir vs file, and grants readToken only for regular files.
 	resp = postDropped(map[string]any{
-		"paths":    []string{imgPath, subDir, imgPath, missingPath, `\\server\share\x.png`},
+		"paths":    []string{imgPath, subDir, imgPath, missingPath, `\\server\share\x.png`, shotPath},
 		"target":   "chat",
 		"targetId": "chat-pane",
 	}, true)
@@ -78,8 +86,14 @@ func TestResolveDroppedFilesEndpointAndAccessControl(t *testing.T) {
 	if got.Target != "chat" || got.TargetID != "chat-pane" {
 		t.Fatalf("unexpected target metadata: %+v", got)
 	}
-	if len(got.Items) != 2 {
-		t.Fatalf("expected 2 items (file + dir), got %+v", got.Items)
+	if len(got.Items) != 3 {
+		t.Fatalf("expected 3 items (file + dir + screenshot), got %+v", got.Items)
+	}
+	if got.Items[0].Transient || got.Items[1].Transient {
+		t.Fatalf("ordinary paths must stay path references: %+v", got.Items[:2])
+	}
+	if shot := got.Items[2]; shot.Path != shotPath || !shot.Transient || shot.ReadToken == "" {
+		t.Fatalf("screenshot thumbnail must be transient and readable via token: %+v", shot)
 	}
 	if got.Items[0].Path != imgPath || got.Items[0].Name != "答题.png" || got.Items[0].IsDir || got.Items[0].Size != int64(len(pngBytes)) || got.Items[0].ReadToken == "" {
 		t.Fatalf("unexpected file item: %+v", got.Items[0])

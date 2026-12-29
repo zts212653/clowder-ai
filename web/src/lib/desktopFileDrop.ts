@@ -4,6 +4,8 @@ export interface DesktopDroppedPathItem {
   isDir: boolean;
   size?: number;
   readToken?: string;
+  /** Agents cannot open this path (macOS screenshot thumbnail); upload the bytes instead. */
+  transient?: boolean;
 }
 
 export interface DesktopFilesDroppedEvent {
@@ -72,6 +74,7 @@ export function normalizeFilesDroppedEvent(
       isDir: Boolean(item.isDir),
       size: typeof item.size === "number" ? item.size : undefined,
       readToken: typeof item.readToken === "string" && item.readToken ? item.readToken : undefined,
+      transient: item.transient === true ? true : undefined,
     }));
   if (items.length === 0) return null;
   return {

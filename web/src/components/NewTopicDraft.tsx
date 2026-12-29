@@ -13,7 +13,7 @@ import {
 } from "../lib/api";
 import { msUntilGreetingExpiry, resolveActiveDraftGreeting } from "../lib/companionGreeting";
 import { subscribeDesktopFilesDropped, supportsDesktopFileDrop } from "../lib/desktopBridge";
-import { handleComposerFileDrop, uploadRemoteDroppedItems } from "../lib/composerDrag";
+import { applyDesktopDroppedItems, handleComposerFileDrop } from "../lib/composerDrag";
 import { relayClient } from "../lib/relayClient";
 import { newTopicDraftKey, useTopicDraft, type TopicDraft } from "../lib/draftStore";
 import { useI18n } from "../lib/i18n";
@@ -197,12 +197,7 @@ function useDraftFileDrop(composerRef: RefObject<ComposerHandle | null>) {
       dragDepthRef.current = 0;
       setDragActive(false);
       setDropNotice("");
-      if (relayClient.isRemoteMode()) {
-        uploadRemoteDroppedItems(ev.items, composerRef.current, setDropNotice, L);
-        return;
-      }
-      composerRef.current?.insertLocalPaths(ev.items);
-      window.requestAnimationFrame(() => composerRef.current?.focus());
+      applyDesktopDroppedItems(ev.items, composerRef.current, setDropNotice, L);
     });
   }, [composerRef, L]);
 

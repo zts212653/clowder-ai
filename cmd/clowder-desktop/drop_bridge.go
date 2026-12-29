@@ -31,15 +31,22 @@ func (b *desktopBridge) registerDroppedFileRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/dropped-file/", b.handleReadDroppedFile)
 }
 
+// isTransientDropPath reports whether path is in the macOS drag temp folder, where the floating
+// screenshot thumbnail is written. macOS lets only the app that received the drop open it.
+func isTransientDropPath(path string) bool {
+	return strings.Contains(filepath.ToSlash(path), "/TemporaryItems/NSIRD_")
+}
+
 func buildDesktopFilesDroppedEvent(rawPaths []string, target, targetID string) desktopFilesDroppedEvent {
 	inspected := procutil.InspectLocalPaths(rawPaths, maxDroppedPathsPerOp)
 	items := make([]desktopDroppedPathItem, 0, len(inspected))
 	for _, info := range inspected {
 		items = append(items, desktopDroppedPathItem{
-			Path:  info.Path,
-			Name:  info.Name,
-			IsDir: info.IsDir,
-			Size:  info.Size,
+			Path:      info.Path,
+			Name:      info.Name,
+			IsDir:     info.IsDir,
+			Size:      info.Size,
+			Transient: !info.IsDir && isTransientDropPath(info.Path),
 		})
 	}
 	return desktopFilesDroppedEvent{

@@ -260,6 +260,9 @@ type desktopDroppedPathItem struct {
 	IsDir     bool   `json:"isDir"`
 	Size      int64  `json:"size,omitempty"`
 	ReadToken string `json:"readToken,omitempty"`
+	// Transient marks files only this process may read, so the web UI must upload the bytes
+	// instead of handing agents the path.
+	Transient bool `json:"transient,omitempty"`
 }
 
 type desktopFilesDroppedEvent struct {
