@@ -87,7 +87,8 @@ function storedAttachments(items: DraftAttachment[]): DraftAttachment[] {
     } else if (a?.relayVideo && (a.status === "uploading" || a.status === "error") &&
       typeof a.name === "string" && typeof a.mimeType === "string" && Number.isSafeInteger(a.size) &&
       typeof a.localId === "string" && /^[a-zA-Z0-9_-]{8,64}$/.test(a.localId) &&
-      typeof a.relayVideo.hostId === "string" && typeof a.relayVideo.topicId === "string") {
+      typeof a.relayVideo.hostId === "string" && a.relayVideo.hostId.trim() &&
+      typeof a.relayVideo.topicId === "string" && a.relayVideo.topicId.trim()) {
       const { localId, name, size, mimeType, relayVideo: { hostId, topicId } } = a;
       saved.push({ localId, name, size, mimeType, relayVideo: { hostId, topicId },
         isImage: false, isText: false, status: "error" });

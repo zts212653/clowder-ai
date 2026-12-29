@@ -359,6 +359,8 @@ export const topicsApi = {
     const res = isRemote
       ? await relayClient.request("/api/v1/attachments", {
           method: "POST",
+          // At 300 KB/s even the inner base64 payload for 8 MiB takes over 35s.
+          timeoutMs: 90_000,
           headers: draftUploadId ? { "X-Clowder-Draft-Upload": draftUploadId } : undefined,
           body: form,
         }, targetHostId)

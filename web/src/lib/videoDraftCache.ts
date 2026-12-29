@@ -10,8 +10,36 @@ function address(id: string) {
   return new URL("/.clowder-video/" + encodeURIComponent(id), location.origin).href;
 }
 
-function binding(a: DraftAttachment) {
-  return new TextEncoder().encode(JSON.stringify([a.relayVideo?.hostId, a.relayVideo?.topicId, a.localId, a.size]));
+// Use one atomic Cache entry. Pull one authenticated slice at a time so normal
+// uploads never require two extra recording-sized ArrayBuffers for recovery.
+const chunkBytes = 256 * 1024;
+const tagBytes = 16;
+
+async function transform(a: DraftAttachment, source: Blob, token: string, expires: number, op: "encrypt" | "decrypt") {
+  const raw = Uint8Array.from(JSON.parse(token));
+  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, [op]);
+  const stride = op === "encrypt" ? chunkBytes : chunkBytes + tagBytes;
+  const additionalData = new TextEncoder().encode(JSON.stringify([
+    a.relayVideo?.hostId, a.relayVideo?.topicId, a.localId, a.size, expires,
+  ]));
+  let offset = 0;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (sessionStorage.getItem(keyPrefix + a.localId) !== token || Date.now() >= expires) {
+        throw new Error("Recording draft expired or removed");
+      }
+      // Each save generates a fresh key. A unique IV per position also binds chunk order.
+      const iv = new Uint8Array(12);
+      new DataView(iv.buffer).setUint32(8, offset / stride);
+      const part = await source.slice(offset, offset + stride).arrayBuffer();
+      const result = await crypto.subtle[op]({ name: "AES-GCM", iv, additionalData }, key, part);
+      // Release consumed input now when supported, without detaching the original File.
+      if ("transfer" in part && typeof part.transfer === "function") part.transfer(0);
+      controller.enqueue(new Uint8Array(result));
+      offset += stride;
+      if (offset >= source.size) controller.close();
+    },
+  });
 }
 
 export async function pruneVideoDrafts() {
@@ -30,15 +58,13 @@ export async function pruneVideoDrafts() {
 export async function saveVideoDraft(a: DraftAttachment, file: File) {
   const id = keyPrefix + a.localId;
   try {
-    const raw = crypto.getRandomValues(new Uint8Array(32));
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const token = JSON.stringify([...raw, ...iv]);
+    const token = JSON.stringify([...crypto.getRandomValues(new Uint8Array(32))]);
+    const expires = Date.now() + lifetime;
     sessionStorage.setItem(id, token);
-    const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);
-    const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: binding(a) }, key, await file.arrayBuffer());
     const cache = await caches.open(VIDEO_DRAFT_CACHE);
     if (sessionStorage.getItem(id) !== token) return;
-    await cache.put(address(a.localId), new Response(data, { headers: { "X-Expires": String(Date.now() + lifetime) } }));
+    const body = await transform(a, file, token, expires, "encrypt");
+    await cache.put(address(a.localId), new Response(body, { headers: { "X-Expires": String(expires) } }));
     if (sessionStorage.getItem(id) !== token) await cache.delete(address(a.localId));
   } catch { forgetVideoDraft(a); }
 }
@@ -46,9 +72,10 @@ export async function saveVideoDraft(a: DraftAttachment, file: File) {
 export function forgetVideoDraft(a: DraftAttachment) {
   try {
     const key = keyPrefix + a.localId;
-    if (!sessionStorage.getItem(key)) return;
     sessionStorage.removeItem(key);
-    void caches.open(VIDEO_DRAFT_CACHE).then(c => c.delete(address(a.localId))).catch(() => {});
+    void caches.has(VIDEO_DRAFT_CACHE).then(async exists => {
+      if (exists) await (await caches.open(VIDEO_DRAFT_CACHE)).delete(address(a.localId));
+    }).catch(() => {});
   } catch { /* Best effort if the browser revoked storage. */ }
 }
 
@@ -57,15 +84,15 @@ export async function recoverVideoDraft(a: DraftAttachment): Promise<File | unde
     const token = sessionStorage.getItem(keyPrefix + a.localId);
     if (!token) return;
     const cached = await caches.match(address(a.localId), { cacheName: VIDEO_DRAFT_CACHE });
-    if (!cached || !(Number(cached.headers.get("X-Expires")) > Date.now())) {
+    const expires = Number(cached?.headers.get("X-Expires"));
+    if (!cached || !(expires > Date.now())) {
       forgetVideoDraft(a);
       return;
     }
-    const bytes = Uint8Array.from(JSON.parse(token));
-    const key = await crypto.subtle.importKey("raw", bytes.slice(0, 32), "AES-GCM", false, ["decrypt"]);
-    const data = await crypto.subtle.decrypt({
-      name: "AES-GCM", iv: bytes.slice(32), additionalData: binding(a),
-    }, key, await cached.arrayBuffer());
-    if (data.byteLength === a.size) return new File([data], a.name, { type: a.mimeType });
+    const encrypted = await cached.blob();
+    if (encrypted.size !== a.size + Math.ceil(a.size / chunkBytes) * tagBytes) return;
+    const body = await transform(a, encrypted, token, expires, "decrypt");
+    const data = await new Response(body).blob();
+    if (data.size === a.size) return new File([data], a.name, { type: a.mimeType });
   } catch { /* Missing key, evicted record, or mismatched draft. */ }
 }

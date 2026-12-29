@@ -16,9 +16,11 @@ test("only a confirmed miss may retry the same relay video, on the same host and
       const { relayClient } = await vite.ssrLoadModule("/src/lib/relayClient.ts") as typeof import("../src/lib/relayClient.ts");
       const draftRef = { current: { text: "keep", attachments: [] } as TopicDraft };
       let actions!: ReturnType<typeof useMobileComposerAttachments>;
+      let topicId = "t";
+      const notices: string[] = [];
       function Capture() {
         actions = useMobileComposerAttachments({
-          topicId: "t", draftRef, onToast: () => {},
+          topicId, draftRef, onToast: (msg) => notices.push(msg),
           onDraftChange: (v) => { draftRef.current = typeof v === "function" ? v(draftRef.current) : v; },
         });
         return null;
@@ -50,6 +52,21 @@ test("only a confirmed miss may retry the same relay video, on the same host and
           const attachment = mode === "wrong" ? { ...saved, url: "/api/v1/topics/other/attachments/att-video" } : saved;
           return { draftUploadId, attachment };
         };
+        await act(async () => root.render(React.createElement(Capture)));
+        const emptyInput = { files: [], accept: "video/*", hasAttribute: (k: string) => k === "capture", value: "" };
+        await act(async () => actions.handleFileInputChange({ target: emptyInput } as never));
+        assert.match(notices.at(-1)!, /未收到视频|No video returned/);
+        await act(async () => actions.uploadFiles([new File([], "empty.mp4", { type: "video/mp4" })]));
+        assert.equal(uploads.length, 0);
+        assert.equal(draftRef.current.attachments.length, 0);
+        assert.match(notices.at(-1)!, /空|empty/i);
+        for (topicId of ["", " "]) {
+          await act(async () => root.render(React.createElement(Capture)));
+          await act(async () => actions.uploadFiles([file]));
+          assert.equal(draftRef.current.attachments.pop()?.relayVideo, undefined);
+          assert.deepEqual(uploads.splice(0), [[file, topicId, "a", undefined]]);
+        }
+        topicId = "t";
         await act(async () => root.render(React.createElement(Capture)));
         const retry = async () => {
           const att = draftRef.current.attachments.at(-1)!;

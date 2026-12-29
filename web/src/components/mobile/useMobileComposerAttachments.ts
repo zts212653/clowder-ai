@@ -106,9 +106,13 @@ function uploadSingleAttachment(
     if (!claimed) return;
   } else {
     if (!file) return;
+    const video = file.type.startsWith("video/") || classifyFileRefMediaKind(file.name) === "video";
+    if (video && !file.size) {
+      onToast(L("收到的视频文件为空，请重新选择或重拍。", "The video file is empty. Select it again or record a new one."));
+      return;
+    }
     placeholder = createUploadPlaceholder(file, makeLocalAttachmentId());
-    if (hostId &&
-        (file.type.startsWith("video/") || classifyFileRefMediaKind(file.name) === "video")) {
+    if (video && hostId && topicId?.trim()) {
       placeholder.relayVideo = { hostId, topicId };
     }
     onDraftChange((prev) => ({ ...prev, attachments: [...prev.attachments, placeholder] }));
@@ -129,8 +133,8 @@ function uploadSingleAttachment(
       if (removedWhileUploading.has(placeholder)) return;
     }
     if (!file) throw new Error(L(
-      "主机未收到视频，页面已重载。请移除此项并从相册重新选择。",
-      "Video not received. The page reloaded. Remove this item and select the video again.",
+      "主机暂未收到视频，当前页面也找不到原片。请先查看相册，移除此项后重新选择或重拍。",
+      "No video on the host or this page. Check your gallery, then remove this item and select or record it again.",
     ));
     try {
       return await api.uploadAttachment(file, topicId, hostId, placeholder.relayVideo ? placeholder.localId : undefined);
@@ -287,7 +291,12 @@ export function useMobileComposerAttachments({
 
   const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
     const picked = e.target.files ? Array.from(e.target.files) : [];
-    if (picked.length > 0) uploadFiles(picked, e.target.accept === "video/*" && e.target.hasAttribute("capture"));
+    const recorded = e.target.accept === "video/*" && e.target.hasAttribute("capture");
+    if (picked.length > 0) {
+      uploadFiles(picked, recorded);
+    } else if (recorded) {
+      onToast(L("页面未收到视频。如果已经录完，请查看相册或重拍。", "No video returned. If you finished recording, check your gallery or record again."));
+    }
     e.target.value = "";
   };
 

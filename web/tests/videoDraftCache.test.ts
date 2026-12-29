@@ -10,7 +10,7 @@ test("recording recovery needs the same tab, host, topic, size and an unexpired 
   const cache = {
     match: async (r: Request | string) => entries.get(url(r))?.clone(),
     keys: async () => Array.from(entries.keys(), k => new Request(k)),
-    put: async (k: string, r: Response) => entries.set(k, r),
+    put: async (k: string, r: Response) => entries.set(k, new Response(await r.blob(), { headers: r.headers })),
     delete: async (r: Request | string) => entries.delete(url(r)),
   };
   const globals = {
@@ -47,6 +47,31 @@ test("recording recovery needs the same tab, host, topic, size and an unexpired 
     entries.get(id)!.headers.set("X-Expires", "1");
     await pruneVideoDrafts();
     assert.equal(keys.size + entries.size, 0);
+    // A full-file arrayBuffer() on the original is a regression, even on a fast link.
+    const size = 256 * 1024;
+    const bytes = new Uint8Array(size * 2 + 1);
+    bytes[size] = 1;
+    bytes[size * 2] = 2;
+    const clip = new File([bytes], file.name);
+    clip.arrayBuffer = () => Promise.reject(new Error("whole recording read"));
+    const large = { ...a, size: clip.size };
+    await saveVideoDraft(large, clip);
+    const saved = entries.get(id);
+    assert.ok(saved, "save should stream the file without a whole-file read");
+    const encrypted = await saved.clone().blob();
+    assert.equal(encrypted.size, bytes.length + 3 * 16);
+    const recovered = await recoverVideoDraft(large);
+    assert.ok(recovered);
+    assert.deepEqual(new Uint8Array(await recovered.arrayBuffer()), bytes);
+    const n = size + 16;
+    for (const altered of [
+      encrypted.slice(0, -1),
+      new Blob([encrypted.slice(n, 2 * n), encrypted.slice(0, n), encrypted.slice(2 * n)]),
+    ]) {
+      entries.set(id, new Response(altered, { headers: saved.headers }));
+      assert.equal(await recoverVideoDraft(large), undefined);
+    }
+    forgetVideoDraft(large);
     const saving = saveVideoDraft(a, file);
     forgetVideoDraft(a);
     await saving;
