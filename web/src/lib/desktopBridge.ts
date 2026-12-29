@@ -318,7 +318,8 @@ export async function readDesktopDroppedFile(item: DesktopDroppedPathItem): Prom
   if (item.isDir || !item.readToken) return null;
   const res = await bridgeFetch(`/dropped-file/${encodeURIComponent(item.readToken)}`, { method: "GET" });
   if (!res || !res.ok) return null;
-  const blob = await res.blob();
+  const blob = await res.blob().catch(() => null);
+  if (!blob) return null;
   const mimeType = (res.headers.get("Content-Type") || blob.type || "application/octet-stream")
     .split(";")[0]
     ?.trim() || "application/octet-stream";

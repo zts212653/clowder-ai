@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { handleComposerFileDrop, type ComposerHandle } from "../src/lib/composerDrag.ts";
+import { applyDesktopDroppedItems, handleComposerFileDrop, type ComposerHandle } from "../src/lib/composerDrag.ts";
 import {
   setDesktopBridgeForTest,
   subscribeDesktopFilesDropped,
@@ -21,14 +21,15 @@ function makeFakeDropTarget(target: string, id = "chat-pane") {
 
 function makeFakeComposer() {
   const added: Array<{ files: File[]; hostId?: string }> = [];
+  const paths: string[] = [];
   const handle: ComposerHandle = {
     replaceText: () => {},
     addFiles: (files, hostId) => { added.push({ files, hostId }); },
-    insertLocalPaths: () => {},
+    insertLocalPaths: (items) => { paths.push(...items.map((it) => (typeof it === "string" ? it : it.path))); },
     insertInlineTokens: () => {},
     focus: () => {},
   };
-  return { handle, added };
+  return { handle, added, paths };
 }
 
 function makeMutableDataTransfer(files: File[]) {
@@ -207,4 +208,55 @@ test("macOS native drop ignores points outside [data-file-drop-target] and toggl
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(fetchCount, 1);
   assert.equal(delivered[0].items[0].path, "/tmp/a.png");
+});
+
+test("macOS screenshot thumbnail is attached as an image while ordinary files stay path references", async (t) => {
+  const shot = "/var/folders/k0/T/TemporaryItems/NSIRD_screencaptureui_0ALt3C/截屏.png";
+  const fakeWindow: Record<string, unknown> = {
+    webkit: { messageHandlers: { external: { postMessage: () => {} } } },
+    requestAnimationFrame: (fn: () => void) => { fn(); return 0; },
+  };
+  stubGlobals(t, fakeWindow, { elementFromPoint: () => makeFakeDropTarget("chat") });
+
+  let respond = () => new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "Content-Type": "image/png" } });
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/dropped-files")) {
+      const items = [
+        { path: "/Users/demo/notes.md", name: "notes.md", isDir: false, readToken: "tok-notes" },
+        { path: shot, name: "截屏.png", isDir: false, readToken: "tok-shot", transient: true },
+      ];
+      return new Response(JSON.stringify({ items, target: "chat" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    assert.equal(String(input), "http://127.0.0.1:49995/dropped-file/tok-shot");
+    return respond();
+  }) as typeof fetch;
+  setDesktopBridgeForTest({ bridgeUrl: "http://127.0.0.1:49995", token: "mac-secret", platform: "darwin", canOpenSettings: true, supportsFileDrop: true });
+
+  const drop = async () => {
+    const composer = makeFakeComposer();
+    const notices: string[] = [];
+    const unsubscribe = subscribeDesktopFilesDropped((ev) => applyDesktopDroppedItems(ev.items, composer.handle, (msg) => notices.push(msg), (zh) => zh));
+    (fakeWindow._wails as { handlePlatformFileDrop: (f: unknown, x: number, y: number) => void }).handlePlatformFileDrop([shot], 250, 100);
+    await new Promise((r) => setTimeout(r, 20));
+    unsubscribe();
+    return { ...composer, notices };
+  };
+
+  const ok = await drop();
+  assert.deepEqual(ok.paths, ["/Users/demo/notes.md"]);
+  assert.equal(ok.added.length, 1);
+  assert.equal(ok.added[0].files[0].name, "截屏.png");
+  assert.equal(ok.added[0].files[0].type, "image/png");
+  assert.equal(ok.added[0].files[0].size, 4);
+  assert.deepEqual(ok.notices, []);
+
+  // An unreadable screenshot must say so instead of leaving a path the agents cannot open.
+  const cutOff = () => new Response(new ReadableStream({ pull: (c) => c.error(new Error("cut off")) }), { status: 200 });
+  for (const failure of [() => new Response("gone", { status: 404 }), cutOff]) {
+    respond = failure;
+    const failed = await drop();
+    assert.deepEqual(failed.paths, ["/Users/demo/notes.md"]);
+    assert.equal(failed.added.length, 0);
+    assert.equal(failed.notices.length, 1);
+  }
 });
