@@ -671,3 +671,38 @@ func TestRoomJoinSeqBlocksPreJoinHistoryPreservingOfflineSync(t *testing.T) {
 		t.Fatalf("new member C should receive post-join seq=2, got %+v", gotC)
 	}
 }
+
+func TestRoomStoreSynchronousNormalAndProtoUpdateMonotonic(t *testing.T) {
+	t.Parallel()
+	rs, err := OpenRoomStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("open room store: %v", err)
+	}
+	defer rs.Close()
+
+	var syncMode int
+	if err := rs.db.QueryRow(`PRAGMA synchronous`).Scan(&syncMode); err != nil {
+		t.Fatalf("query synchronous pragma: %v", err)
+	}
+	if syncMode != 1 {
+		t.Fatalf("expected PRAGMA synchronous=1 (NORMAL), got %d", syncMode)
+	}
+
+	idA, err := GenerateIdentityKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := rs.CreateRoomWithProto(context.Background(), "", idA.DeviceID(), B64U(idA.PublicBytes()), 1)
+	if err != nil {
+		t.Fatalf("create room: %v", err)
+	}
+	rs.UpdateMemberProto(context.Background(), sum.RoomID, idA.DeviceID(), 2)
+	rs.UpdateMemberProto(context.Background(), sum.RoomID, idA.DeviceID(), 2)
+	var protoVer int
+	if err := rs.db.QueryRow(`SELECT proto_ver FROM room_members WHERE room_id = ? AND device_id = ?`, sum.RoomID, idA.DeviceID()).Scan(&protoVer); err != nil {
+		t.Fatalf("query proto_ver: %v", err)
+	}
+	if protoVer != 2 {
+		t.Fatalf("expected proto_ver=2, got %d", protoVer)
+	}
+}
