@@ -4,6 +4,8 @@ import { tr } from "./i18n.ts";
 export const EFFORT_SHORT: Record<string, string> = {
   get off() { return tr("关闭", "Off"); },
   get none() { return tr("关闭", "Off"); },
+  get disabled() { return tr("关闭", "Off"); },
+  get enabled() { return tr("开", "On"); },
   get minimal() { return tr("最低", "Min"); },
   get low() { return tr("低", "Low"); },
   get medium() { return tr("中", "Med"); },
@@ -23,6 +25,8 @@ export type EffortTier = 0 | 1 | 2 | 3 | 4 | 5;
 const EFFORT_TIER_MAP: Record<string, EffortTier> = {
   off: 0,
   none: 0,
+  disabled: 0,
+  enabled: 2,
   minimal: 0,
   low: 1,
   medium: 2,
@@ -58,7 +62,7 @@ export function formatEffortShort(level: string): string {
 }
 export function isOffEffort(level: string): boolean {
   const key = level.trim().toLowerCase();
-  return key === "off" || key === "none";
+  return key === "off" || key === "none" || key === "disabled";
 }
 
 export function formatEffortBadge(level: string): string {
