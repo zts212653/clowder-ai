@@ -13,12 +13,11 @@ import { useI18n } from "../../lib/i18n";
 import {
   buildMobileFriendSections,
   filterMobileConversations,
-  reconcileMobileFriendsSubTab,
   type MobileFriendSections,
   type MobileFriendsSubTab,
   type MobileSocialConversationItem,
 } from "../../lib/mobileFriends";
-import { isDirectFriendGroup, summarizeSocialSection } from "../../lib/sidebarCatGroups";
+import { isDirectFriendGroup } from "../../lib/sidebarCatGroups";
 import type { RelayHostState } from "../../lib/relayClient";
 import { mergeTopicListByRead, upsertActiveTopic } from "../../lib/topicFilter";
 import { useUserProfile } from "../../lib/uiStyle";
@@ -164,24 +163,6 @@ function useMobileFriendsActions({
     [actionBusy, onTopicsChange, setDrawer, showToast, L],
   );
 
-  const archiveConversation = useCallback(
-    async (item: MobileSocialConversationItem) => {
-      if (!item.topicId || actionBusy) return;
-      setActionBusy(true);
-      try {
-        await api.updateTopic(item.topicId, { archived: true });
-        onTopicsChange((prev) => prev.filter((t) => t.id !== item.topicId));
-        setDrawer(null);
-        showToast(L("已归档好友事项", "Friend thread archived"));
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : L("操作失败", "Action failed"));
-      } finally {
-        setActionBusy(false);
-      }
-    },
-    [actionBusy, onTopicsChange, setDrawer, showToast, L],
-  );
-
   const saveProfile = useCallback(
     async (patch: Parameters<typeof api.updateFriendsProfile>[0], okText?: string): Promise<boolean> => {
       try {
@@ -238,7 +219,6 @@ function useMobileFriendsActions({
     openConversation,
     togglePin,
     toggleRead,
-    archiveConversation,
     saveProfile,
     acceptRequest,
     rejectRequest,
@@ -305,19 +285,9 @@ function MobileFriendsHeader({
   );
 }
 
-function matterAlertDotClass(items: readonly MobileSocialConversationItem[]): string | undefined {
-  const s = summarizeSocialSection(items);
-  if (s.hasError) return "is-error";
-  if (s.hasAttention) return "is-needs-reply";
-  if (s.hasWorking) return "is-working";
-  if (s.totalUnread > 0) return "is-unread";
-  return undefined;
-}
-
 function MobileFriendsSubTabs({
   subTab,
   counts,
-  mattersDotClass,
   hasIncoming,
   query,
   L,
@@ -325,8 +295,7 @@ function MobileFriendsSubTabs({
   onQueryChange,
 }: {
   subTab: MobileFriendsSubTab;
-  counts: { chats: number; matters: number; groups: number; friends: number; requests: number };
-  mattersDotClass?: string;
+  counts: { chats: number; groups: number; friends: number; requests: number };
   hasIncoming: boolean;
   query: string;
   L: (zh: string, en: string) => string;
@@ -335,9 +304,6 @@ function MobileFriendsSubTabs({
 }) {
   const tabs: [MobileFriendsSubTab, string, number, string | undefined][] = [
     ["chats", L("会话", "Chats"), counts.chats, undefined],
-    ...(counts.matters > 0
-      ? [["matters", L("好友事项", "Friend Threads"), counts.matters, mattersDotClass] as [MobileFriendsSubTab, string, number, string | undefined]]
-      : []),
     ["groups", L("猫群", "Groups"), counts.groups, undefined],
     ["friends", L("好友", "Friends"), counts.friends, undefined],
     ["requests", L("申请", "Requests"), counts.requests, hasIncoming ? "is-needs-reply" : undefined],
@@ -372,11 +338,9 @@ function MobileFriendsSubTabs({
             placeholder={
               subTab === "chats"
                 ? L("搜索猫群、好友对话或猫名…", "Search chats, groups, or cats…")
-                : subTab === "matters"
-                  ? L("搜索好友事项、发送好友或猫名…", "Search friend threads, friends, or cats…")
-                  : subTab === "groups"
-                    ? L("搜索猫猫群或成员…", "Search groups or members…")
-                    : L("搜索好友或开放猫…", "Search friends or exposed cats…")
+                : subTab === "groups"
+                  ? L("搜索猫猫群或成员…", "Search groups or members…")
+                  : L("搜索好友或开放猫…", "Search friends or exposed cats…")
             }
             ariaLabel={L("搜索猫友列表", "Search friends list")}
           />
@@ -446,7 +410,6 @@ function MobileFriendsDrawerHost({
         onClose={onClose}
         onTogglePin={(item) => void actions.togglePin(item)}
         onToggleRead={(item) => void actions.toggleRead(item)}
-        onArchive={(item) => void actions.archiveConversation(item)}
         onOpenSettings={(item) => {
           if (item.group) onSetDrawer({ kind: "group", groupId: item.group.id });
           else if (item.friend) onSetDrawer({ kind: "friend", deviceId: item.friend.deviceId });
@@ -577,20 +540,12 @@ function useMobileFriendsViewState(props: MobileFriendsSheetProps) {
   const friends = friendsSnapshot?.friends ?? [];
   const groups = groupsSnapshot?.groups ?? [];
   const myDeviceId = groupsSnapshot?.myDeviceId ?? friendsSnapshot?.deviceId ?? "";
-  const { conversations, matters } = useMemo(
+  const { conversations } = useMemo(
     () =>
       friendSections ??
       buildMobileFriendSections({ groups, topics, friends, myDeviceId, topicPendingCounts }),
     [friendSections, groups, topics, friends, myDeviceId, topicPendingCounts],
   );
-  const reconciled = reconcileMobileFriendsSubTab(subTab, query, matters.length);
-  const effectiveSubTab = reconciled.subTab;
-  const effectiveQuery = reconciled.query;
-
-  useEffect(() => {
-    if (reconciled.subTab !== subTab) setSubTab(reconciled.subTab);
-    if (reconciled.query !== query) setQuery(reconciled.query);
-  }, [reconciled.subTab, reconciled.query, subTab, query]);
 
   const selectSubTab = useCallback(
     (next: MobileFriendsSubTab) => {
@@ -602,11 +557,9 @@ function useMobileFriendsViewState(props: MobileFriendsSheetProps) {
   );
 
   const visibleStreamItems = useMemo(
-    () => filterMobileConversations(effectiveSubTab === "matters" ? matters : conversations, effectiveQuery),
-    [effectiveSubTab, matters, conversations, effectiveQuery],
+    () => filterMobileConversations(conversations, query),
+    [conversations, query],
   );
-  const allStreamItems = useMemo(() => [...conversations, ...matters], [conversations, matters]);
-  const mattersDotClass = useMemo(() => matterAlertDotClass(matters), [matters]);
   const conversationsByGroupId = useMemo(
     () => new Map(conversations.filter((c) => c.group).map((c) => [c.group!.id, c])),
     [conversations],
@@ -620,9 +573,9 @@ function useMobileFriendsViewState(props: MobileFriendsSheetProps) {
   }, [groups, conversations, myDeviceId]);
 
   return {
-    friends, groups, conversations, matters, effectiveSubTab, effectiveQuery,
+    friends, groups, conversations, subTab, query,
     setQuery, selectSubTab, autoOnly, setAutoOnly, visibleStreamItems,
-    allStreamItems, mattersDotClass, conversationsByGroupId, sortedGroups,
+    conversationsByGroupId, sortedGroups,
   };
 }
 
@@ -674,17 +627,15 @@ export default function MobileFriendsSheet(props: MobileFriendsSheetProps) {
       ) : (
         <>
           <MobileFriendsSubTabs
-            subTab={view.effectiveSubTab}
+            subTab={view.subTab}
             counts={{
               chats: view.conversations.length,
-              matters: view.matters.length,
               groups: view.sortedGroups.length,
               friends: view.friends.length,
               requests: requestsTotal,
             }}
-            mattersDotClass={view.mattersDotClass}
             hasIncoming={incomingCount > 0}
-            query={view.effectiveQuery}
+            query={view.query}
             L={L}
             onSelectSubTab={view.selectSubTab}
             onQueryChange={view.setQuery}
@@ -696,17 +647,17 @@ export default function MobileFriendsSheet(props: MobileFriendsSheetProps) {
             L={L}
             onRetryConnection={onRetryConnection}
           />
-          <div className="m-page-scroll" key={view.effectiveSubTab}>
+          <div className="m-page-scroll" key={view.subTab}>
             {hostDataLoading ? (
               <div className="m-bs-empty">
                 {hostConnecting ? L("正在连接电脑…", "Connecting…") : L("正在加载猫友…", "Loading friends…")}
               </div>
             ) : (
               <>
-                {(view.effectiveSubTab === "chats" || view.effectiveSubTab === "matters") && (
+                {view.subTab === "chats" && (
                   <MobileChatsStream
                     items={view.visibleStreamItems}
-                    query={view.effectiveQuery}
+                    query={view.query}
                     L={L}
                     resolvedLocale={resolvedLocale}
                     onOpenConversation={actions.openConversation}
@@ -714,22 +665,22 @@ export default function MobileFriendsSheet(props: MobileFriendsSheetProps) {
                     onOpenFriendsTab={() => view.selectSubTab("friends")}
                   />
                 )}
-                {view.effectiveSubTab === "groups" && (
+                {view.subTab === "groups" && (
                   <MobileGroupsList
                     groups={view.sortedGroups}
                     conversationsByGroupId={view.conversationsByGroupId}
                     hubAvailable={hubAvailable}
-                    query={view.effectiveQuery}
+                    query={view.query}
                     L={L}
                     onOpenGroupChat={onOpenTopic}
                     onOpenGroupDrawer={(groupId) => setDrawer({ kind: "group", groupId })}
                     onOpenCreateGroup={() => setDrawer({ kind: "createGroup" })}
                   />
                 )}
-                {view.effectiveSubTab === "friends" && (
+                {view.subTab === "friends" && (
                   <MobileFriendsDirectory
                     friends={view.friends}
-                    query={view.effectiveQuery}
+                    query={view.query}
                     autoOnly={view.autoOnly}
                     openingDeviceId={actions.openingDeviceId}
                     L={L}
@@ -738,7 +689,7 @@ export default function MobileFriendsSheet(props: MobileFriendsSheetProps) {
                     onOpenFriendChat={(deviceId) => void actions.openFriendChat(deviceId)}
                   />
                 )}
-                {view.effectiveSubTab === "requests" && (
+                {view.subTab === "requests" && (
                   <SocialKnocksPane
                     plazaAvailable={false}
                     remoteMode
@@ -759,7 +710,7 @@ export default function MobileFriendsSheet(props: MobileFriendsSheetProps) {
         agents={agents}
         friends={view.friends}
         groups={view.groups}
-        allStreamItems={view.allStreamItems}
+        allStreamItems={view.conversations}
         friendsSnapshot={friendsSnapshot}
         groupsSnapshot={groupsSnapshot}
         actions={actions}

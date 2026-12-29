@@ -1,6 +1,5 @@
 import {
   AlertTriangle,
-  Archive,
   Mail,
   MailOpen,
   MessageSquare,
@@ -153,7 +152,7 @@ export function MobileChatsStream({
                   <GroupAvatarPair group={item.group} />
                 ) : (
                   <HumanAvatar
-                    name={item.kind === "mail" ? (item.friend?.name || item.name) : item.name}
+                    name={item.name}
                     avatar={item.friend?.avatar || item.peerAvatar}
                     size={38}
                     fallbackInitial="?"
@@ -402,7 +401,6 @@ export function MobileConversationActionSheet({
   onClose,
   onTogglePin,
   onToggleRead,
-  onArchive,
   onOpenSettings,
 }: {
   item: MobileSocialConversationItem | null;
@@ -410,12 +408,10 @@ export function MobileConversationActionSheet({
   onClose: () => void;
   onTogglePin: (item: MobileSocialConversationItem) => void;
   onToggleRead: (item: MobileSocialConversationItem) => void;
-  onArchive?: (item: MobileSocialConversationItem) => void;
   onOpenSettings: (item: MobileSocialConversationItem) => void;
 }) {
   const { L } = useI18n();
   const canPinOrRead = Boolean(item?.topicId);
-  const canArchive = Boolean(item?.kind === "mail" && item.topicId && onArchive);
   const hasSettings = Boolean(item?.group || item?.friend);
   return (
     <MobileBottomSheet
@@ -447,9 +443,7 @@ export function MobileConversationActionSheet({
                   <span className="m-bs-row-sub">
                     {item.pinned
                       ? L("恢复按最近消息活跃度自动排序", "Return to sorting by recent activity")
-                      : item.kind === "mail"
-                        ? L("固定在好友事项列表最上方", "Keep anchored at the top of Friend Threads")
-                        : L("固定在猫友会话列表最上方", "Keep anchored at the top of Friends chats")}
+                      : L("固定在猫友会话列表最上方", "Keep anchored at the top of Friends chats")}
                   </span>
                 </span>
               </button>
@@ -466,22 +460,9 @@ export function MobileConversationActionSheet({
               </button>
             </>
           )}
-          {canArchive && onArchive && (
-            <>
-              {canPinOrRead && <div className="m-bs-div" />}
-              <button type="button" className="m-bs-row" disabled={busy} onClick={() => onArchive(item)}>
-                <span className="m-bs-row-ico">
-                  <Archive size={15} />
-                </span>
-                <span className="m-bs-row-main">
-                  <span className="m-bs-row-title">{L("归档事项", "Archive thread")}</span>
-                </span>
-              </button>
-            </>
-          )}
           {hasSettings && (
             <>
-              {(canPinOrRead || canArchive) && <div className="m-bs-div" />}
+              {canPinOrRead && <div className="m-bs-div" />}
               <button type="button" className="m-bs-row" disabled={busy} onClick={() => onOpenSettings(item)}>
                 <span className="m-bs-row-ico">
                   <SlidersHorizontal size={15} />

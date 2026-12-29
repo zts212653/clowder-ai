@@ -25,24 +25,6 @@ export function isSocialChatTopic(
   return key.startsWith(GROUP_TOPIC_EXTERNAL_KEY_PREFIX) || isFriendTopic(topic);
 }
 
-/**
- * True when an incoming cat-friend thread topic has no bound local project and therefore
- * surfaces in the dedicated "Friend Threads" ("好友事项") section rather than a project list.
- * Once attached to a local project, it automatically moves into that project's topic list.
- */
-export function isSocialFriendMailTopic(
-  topic: Pick<Topic, "externalKey" | "projects"> | null | undefined,
-): boolean {
-  return isFriendThreadTopic(topic) && (topic?.projects?.length ?? 0) === 0;
-}
-
-/** True when a topic belongs in dedicated social spaces (Friends & Groups hub or sidebar Friend Threads) rather than the main project list. */
-export function isSocialSidebarTopic(
-  topic: Pick<Topic, "externalKey" | "projects"> | null | undefined,
-): boolean {
-  return isSocialChatTopic(topic) || isSocialFriendMailTopic(topic);
-}
-
 /** Extracts friend device ID from a dedicated 1v1 friend topic's externalKey. */
 export function extractFriendDeviceIdFromTopic(
   topic: Pick<Topic, "externalKey"> | null | undefined,

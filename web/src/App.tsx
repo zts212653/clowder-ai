@@ -25,7 +25,7 @@ import { useTopicStream } from "./hooks/useTopicStream";
 import { useTopicWorkbench } from "./hooks/useTopicWorkbench";
 import { useTopicWorktrees } from "./hooks/useTopicWorktrees";
 import { useWorkspaceData } from "./hooks/useWorkspaceData";
-import { isCompanionDailyTopic, isSocialChatTopic, isSocialSidebarTopic, type Approval, type Topic } from "./lib/api";
+import { isCompanionDailyTopic, isSocialChatTopic, type Approval, type Topic } from "./lib/api";
 import {
   getCLIUpdateBadgeCount,
   getCLIUpdateState,
@@ -116,7 +116,7 @@ function useAppTopicCoordination(params: {
   }, [setSettingsOpen, setInboxOpen]);
 
   function startNewTopic(projectId?: string | null) {
-    if (projectId === undefined && activeTopic && !isCompanionDailyTopic(activeTopic) && !isSocialSidebarTopic(activeTopic)) {
+    if (projectId === undefined && activeTopic && !isCompanionDailyTopic(activeTopic) && !isSocialChatTopic(activeTopic)) {
       projectId = activeTopic.projects[0]?.id ?? null;
     }
     nav.startNewTopic(projectId);

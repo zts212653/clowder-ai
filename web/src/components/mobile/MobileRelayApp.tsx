@@ -247,7 +247,7 @@ function useMobileRelayDerived(
   const friendsBadge = useMemo(
     () =>
       computeMobileFriendsBadge(
-        [...friendSections.conversations, ...friendSections.matters],
+        friendSections.conversations,
         host.friendsSnapshot?.incomingRequests.length ?? 0,
       ),
     [friendSections, host.friendsSnapshot?.incomingRequests.length],

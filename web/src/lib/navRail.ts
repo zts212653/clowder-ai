@@ -49,10 +49,10 @@ export function buildWorkspaceNavTitle(
   return isEn
     ? inboxPendingCount > 0
       ? `Workspace · ${inboxPendingCount} pending`
-      : "Workspace · Topics & Friend Threads"
+      : "Workspace · Topics & Projects"
     : inboxPendingCount > 0
       ? `工作台 · ${inboxPendingCount} 项待处理`
-      : "工作台 · 话题与好友事项";
+      : "工作台 · 话题与项目";
 }
 
 export function buildFriendsNavTitle(

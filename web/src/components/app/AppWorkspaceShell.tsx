@@ -35,7 +35,7 @@ import type { useTopicStream } from "../../hooks/useTopicStream";
 import type { useTopicWorkbench } from "../../hooks/useTopicWorkbench";
 import type { useTopicWorktrees } from "../../hooks/useTopicWorktrees";
 import type { useWorkspaceData } from "../../hooks/useWorkspaceData";
-import { api, isSocialChatTopic, isSocialSidebarTopic, type Approval, type Topic, type Work } from "../../lib/api";
+import { api, isSocialChatTopic, type Approval, type Topic, type Work } from "../../lib/api";
 import { toast } from "../../lib/toast";
 import { newTopicDraftKey, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure, updateTopicDraft } from "../../lib/draftStore";
 import { relayClient } from "../../lib/relayClient";
@@ -200,7 +200,6 @@ function AppSidebarSlot({
         onEnsureArchivedTopics={workspace.ensureArchivedTopicsLoaded}
         agents={workspace.agents}
         activeTopicId={nav.activeTopicId}
-        activeViewedTopicId={windowState.activeViewedTopicId}
         chatViewActive={nav.chatViewActive}
         newTopicActive={nav.showDraftCanvas}
         inboxActive={nav.inboxOpen}
@@ -602,9 +601,8 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       workspace.updateKnownTopic(updated);
       await workspace.refreshTopics();
       const isSocialChat = isSocialChatTopic(updated);
-      const isSocial = isSocialSidebarTopic(updated);
       const title = updated.pinned ? L("已置顶", "Pinned") : L("已取消置顶", "Unpinned");
-      const label = updated.pinned && !isSocial ? L("去置顶区", "Go to Pinned") : L("定位", "Locate");
+      const label = updated.pinned && !isSocialChat ? L("去置顶区", "Go to Pinned") : L("定位", "Locate");
       toast.dismiss("sidebar:pin-toggle");
       toast.success(title, {
         id: "sidebar:pin-toggle",

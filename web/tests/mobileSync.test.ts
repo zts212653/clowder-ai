@@ -663,8 +663,9 @@ test("mobile primary tabs render loading copy instead of false empty states whil
       onRetryConnection() {},
     }));
     assert.match(chatsFiltered, /常规项目话题/);
-    assert.match(chatsFiltered, /好友事项/);
     assert.match(chatsFiltered, /好友来信协作事项/);
+    assert.match(chatsFiltered, /m-topic-friend">好友<\/span>/);
+    assert.doesNotMatch(chatsFiltered, /好友事项/);
     assert.doesNotMatch(chatsFiltered, /好友与群聊/);
     assert.doesNotMatch(chatsFiltered, /猫咖核心群/);
     assert.doesNotMatch(chatsFiltered, /Felix/);

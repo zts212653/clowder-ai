@@ -9,7 +9,6 @@ import {
   filterMobileFriends,
   formatSocialConversationSubtitle,
   formatWeChatTime,
-  reconcileMobileFriendsSubTab,
   reconcileSocialQueryOnFocus,
 } from "../src/lib/mobileFriends.ts";
 import {
@@ -163,7 +162,7 @@ test("buildMobileFriendSections separates groups/1v1 chats from friend-thread ma
   assert.equal(directItem?.friendDeviceId, "dev-felix");
   assert.equal(directItem?.friend?.name, "Felix 备注");
 
-  // Mixed input: unassigned friend-threads land exclusively in `matters`; bound & archived threads are dropped.
+  // Mixed input: friend-thread topics stay in workspace topics, never in mobile Friends hub conversations.
   const mailUnassigned = makeTopic({
     id: "tp-mail-1",
     externalKey: "clowder:friend-thread:dev-felix:ft_abc",
@@ -179,40 +178,13 @@ test("buildMobileFriendSections separates groups/1v1 chats from friend-thread ma
     lastActivityAt: "2026-12-27T17:00:00Z",
     projects: [{ id: "p-1", name: "clowder-ai", path: "/repo", createdAt: "" }],
   });
-  const mailArchived = makeTopic({
-    id: "tp-mail-3",
-    externalKey: "clowder:friend-thread:dev-felix:ft_ghi",
-    title: "已归档事项",
-    archived: true,
-  });
   const mixed = buildMobileFriendSections({
     groups: [g1],
-    topics: [...topics, mailUnassigned, mailBound, mailArchived],
+    topics: [...topics, mailUnassigned, mailBound],
     friends: [f1, f2],
   });
   assert.deepEqual(mixed.conversations.map((x) => x.topicId), ["tp-g1", "tp-f1"]);
-  assert.deepEqual(mixed.matters.map((x) => x.topicId), ["tp-mail-1"]);
-  assert.equal(mixed.matters[0].kind, "mail");
-  assert.equal(mixed.matters[0].name, "PR #2741 移动拍照录像复核");
-  assert.equal(mixed.matters[0].friendDeviceId, "dev-felix");
-  assert.equal(mixed.matters[0].friend?.name, "Felix 备注");
-  assert.equal(filterMobileConversations(mixed.matters, "Felix 备注").some((c) => c.topicId === "tp-mail-1"), true);
-  assert.equal(computeMobileFriendsBadge([...mixed.conversations, ...mixed.matters], 0).unreadMessages, 5);
-});
-
-test("reconcileMobileFriendsSubTab resets tab and query when last matter leaves so later mail cannot hijack", () => {
-  const afterEmpty = reconcileMobileFriendsSubTab("matters", "专案", 0);
-  assert.deepEqual(afterEmpty, { subTab: "chats", query: "" });
-  // Once settled on "chats", a newly arriving matter keeps user on "chats" instead of hijacking back.
-  assert.deepEqual(reconcileMobileFriendsSubTab(afterEmpty.subTab, afterEmpty.query, 1), {
-    subTab: "chats",
-    query: "",
-  });
-  // Active "matters" tab with remaining items preserves both tab and query.
-  assert.deepEqual(reconcileMobileFriendsSubTab("matters", "专案", 2), {
-    subTab: "matters",
-    query: "专案",
-  });
+  assert.equal(computeMobileFriendsBadge(mixed.conversations, 0).unreadMessages, 3);
 });
 
 test("computeMobileFriendsBadge aggregates unread chats and incoming requests without inflating pending-only items", () => {

@@ -23,7 +23,6 @@ import { getTopicDisplayTitle } from "../lib/topicTitle";
 import { getStyleCopy, useUIStyle } from "../lib/uiStyle";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { SidebarSearchStrip } from "./sidebar/SidebarFilterChips";
-import { SidebarCatGroupsSection } from "./sidebar/SidebarCatGroups";
 import { restoreTopicProjectFocus, TopicProjectDialog } from "./sidebar/TopicProjectDialog";
 import type { SidebarRowContext } from "./sidebar/SidebarTopicRows";
 import { useSidebarDrag } from "./sidebar/useSidebarDrag";
@@ -55,7 +54,6 @@ interface SidebarProps {
   onEnsureArchivedTopics?: () => void;
   agents?: Agent[];
   activeTopicId: string | null;
-  activeViewedTopicId?: string | null;
   chatViewActive?: boolean;
   newTopicActive?: boolean;
   inboxActive?: boolean;
@@ -330,6 +328,7 @@ type SidebarRowContextCallbacks = Pick<
   | "ctxMenuTopicId"
   | "activeScheduleTopicIds"
   | "topicPendingCounts"
+  | "friendsByDeviceId"
   | "onReorderTopics"
   | "onReorderTopicsRef"
   | "onSelectTopic"
@@ -380,6 +379,10 @@ function useSidebarController(props: SidebarProps) {
   );
   const archivedTopics = props.archivedTopics ?? [];
   const agents = props.agents ?? [];
+  const friendsByDeviceId = useMemo(
+    () => new Map((props.friends ?? []).map((f) => [f.deviceId, f])),
+    [props.friends],
+  );
   const chatViewActive = props.chatViewActive ?? true;
   const newTopicActive = props.newTopicActive ?? false;
   const manuallyUnreadTopicId = props.manuallyUnreadTopicId ?? null;
@@ -486,6 +489,7 @@ function useSidebarController(props: SidebarProps) {
     ctxMenuTopicId: ctxMenu?.topic.id ?? null,
     activeScheduleTopicIds: props.activeScheduleTopicIds,
     topicPendingCounts: props.topicPendingCounts,
+    friendsByDeviceId,
     rename,
     drag,
     onReorderTopics: props.onReorderTopics ? feedback.handleReorderSafe : undefined,
@@ -565,10 +569,6 @@ export function Sidebar(props: SidebarProps) {
   useEffect(() => {
     if (projectTarget && (!projectTopic || projectTopic.archived)) setProjectTarget(null);
   }, [projectTarget, projectTopic]);
-  const friendsByDeviceId = useMemo(
-    () => new Map((props.friends ?? []).map((f) => [f.deviceId, f])),
-    [props.friends],
-  );
 
   const onSearchQueryChange = props.onSearchQueryChange;
   useEffect(() => {
@@ -617,22 +617,6 @@ export function Sidebar(props: SidebarProps) {
         L={L}
       />
       <SidebarTopicListArea
-        catGroupsSection={
-          <SidebarCatGroupsSection
-            topics={props.topics}
-            friendsByDeviceId={friendsByDeviceId}
-            topicPendingCounts={props.topicPendingCounts}
-            activeTopicId={props.activeTopicId}
-            activeViewedTopicId={props.activeViewedTopicId}
-            manuallyUnreadTopicId={props.manuallyUnreadTopicId}
-            isTopicSelectionAllowed={ctrl.isTopicSelectionAllowed}
-            mattersCollapsed={ctrl.state.sectionCollapsed.matters}
-            onToggleMattersCollapsed={() => ctrl.state.toggleSectionCollapsed("matters")}
-            onSelectTopic={props.onSelectTopic}
-            onOpenTopicContextMenu={ctrl.rowCtx.onOpenContextMenu}
-            revealTopicId={ctrl.state.locateTargetId}
-          />
-        }
         state={ctrl.state}
         topicsCount={props.topics.length}
         archivedTopicsCount={props.archivedTopicsCount ?? archivedTopics.length}

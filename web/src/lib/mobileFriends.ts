@@ -10,13 +10,12 @@ import { effectiveReplyPolicy } from "./friendPrivacy.ts";
 import { tr } from "./i18n.ts";
 import { buildSidebarSocialBuckets, type SidebarSocialItem } from "./sidebarCatGroups.ts";
 
-export type MobileFriendsSubTab = "chats" | "matters" | "groups" | "friends" | "requests";
+export type MobileFriendsSubTab = "chats" | "groups" | "friends" | "requests";
 
 export type MobileSocialConversationItem = SidebarSocialItem;
 
 export interface MobileFriendSections {
   conversations: MobileSocialConversationItem[];
-  matters: MobileSocialConversationItem[];
 }
 
 export interface MobileFriendsBadgeSummary {
@@ -27,9 +26,7 @@ export interface MobileFriendsBadgeSummary {
 }
 
 /**
- * Single-pass builder for mobile Friends lists:
- * - `conversations`: cat groups + 1:1 friend chats
- * - `matters`: unarchived, unassigned incoming cat-to-cat thread topics
+ * Builds the sorted mobile Friends & Groups conversation list (cat groups + 1:1 friend chats).
  */
 export function buildMobileFriendSections(args: {
   groups: readonly CatGroupView[];
@@ -42,7 +39,7 @@ export function buildMobileFriendSections(args: {
   const friendsByDeviceId = new Map<string, FriendView>(
     args.friends.map((f) => [f.deviceId, f]),
   );
-  const { socialItems, matterItems } = buildSidebarSocialBuckets({
+  const { socialItems } = buildSidebarSocialBuckets({
     groups: args.groups,
     topics: args.topics,
     myDeviceId: args.myDeviceId,
@@ -51,22 +48,7 @@ export function buildMobileFriendSections(args: {
     activeTopicId: args.activeTopicId ?? null,
     isTopicSelectionAllowed: Boolean(args.activeTopicId),
   });
-  return { conversations: socialItems, matters: matterItems };
-}
-
-/**
- * Reconciles mobile Friends sub-tab + query state when the dynamic Friend Threads tab empties
- * or when switching sub-tabs so stale filters and auto-hijack back to "matters" never occur.
- */
-export function reconcileMobileFriendsSubTab(
-  subTab: MobileFriendsSubTab,
-  query: string,
-  mattersCount: number,
-): { subTab: MobileFriendsSubTab; query: string } {
-  if (subTab === "matters" && mattersCount === 0) {
-    return { subTab: "chats", query: "" };
-  }
-  return { subTab, query };
+  return { conversations: socialItems };
 }
 
 export function computeMobileFriendsBadge(
@@ -192,13 +174,6 @@ export function formatSocialConversationSubtitle(
   const previewSender = (item.topic?.lastMessageSender ?? "").trim();
   const sep = L("：", ": ");
 
-  if (item.kind === "mail") {
-    const sender = item.friend?.name?.trim() || "";
-    const body = note || preview;
-    if (sender && body) return `${sender} · ${body}`;
-    if (sender) return L(`来自 ${sender}`, `From ${sender}`);
-    return body || L("好友事项", "Friend thread");
-  }
   if (item.kind === "group" && item.group && !item.isDirect) {
     if (item.isError && item.topic?.statusNote?.trim()) return item.topic.statusNote.trim();
     if (preview) {

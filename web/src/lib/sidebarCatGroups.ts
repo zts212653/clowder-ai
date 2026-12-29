@@ -1,9 +1,7 @@
 import { isAgentReady, isFriendTopic, type Agent, type CatGroupView, type FriendView, type Topic } from "./api.ts";
 import {
   effectiveReplyPolicy,
-  extractFriendDeviceIdFromFriendThreadTopic,
   extractFriendDeviceIdFromTopic,
-  isSocialFriendMailTopic,
 } from "./friendPrivacy.ts";
 import { tr } from "./i18n.ts";
 import { compareActivityTimestampsDesc, getTopicActivityTimestamp } from "./topicFilter.ts";
@@ -215,21 +213,15 @@ export function resolveCatGroupDisplayName(
   return `${friendPrefix}${peer.label}`;
 }
 
-export const SOCIAL_INITIAL_LIMIT = 3;
-export const SOCIAL_EXPAND_STEP = 10;
-export const SOCIAL_TAIL_GRACE = 1;
-
-export type SidebarCollapsibleSection = "matters" | "pinned";
+export type SidebarCollapsibleSection = "pinned";
 
 export interface SidebarSectionCollapsedState {
-  matters: boolean;
   pinned: boolean;
 }
 
 const SECTION_COLLAPSE_STORAGE_KEY = "clowder.sidebarSectionCollapsed.v1";
 
 const DEFAULT_SECTION_COLLAPSED: SidebarSectionCollapsedState = {
-  matters: false,
   pinned: false,
 };
 
@@ -239,7 +231,6 @@ export function readSidebarSectionCollapsed(): SidebarSectionCollapsedState {
     if (!raw) return DEFAULT_SECTION_COLLAPSED;
     const parsed = JSON.parse(raw) as Partial<SidebarSectionCollapsedState>;
     return {
-      matters: Boolean(parsed.matters),
       pinned: Boolean(parsed.pinned),
     };
   } catch {
@@ -257,7 +248,7 @@ export function writeSidebarSectionCollapsed(state: SidebarSectionCollapsedState
 
 export interface SidebarSocialItem {
   key: string;
-  kind: "group" | "friend" | "mail";
+  kind: "group" | "friend";
   isDirect?: boolean;
   topicId: string;
   topic?: Topic;
@@ -287,29 +278,8 @@ export interface SidebarSectionSummary {
   hasActive: boolean;
 }
 
-export interface SocialVisibleWindow {
-  visibleItems: SidebarSocialItem[];
-  hiddenCount: number;
-  nextStepCount: number;
-  canCollapse: boolean;
-  hiddenSummary: SidebarSectionSummary;
-}
-
-const EMPTY_SECTION_SUMMARY = summarizeSocialSection([]);
-
-export function isPrioritySocialItem(item: SidebarSocialItem): boolean {
-  return (
-    item.pinned ||
-    item.unread > 0 ||
-    item.hasAttention ||
-    item.isWorking ||
-    item.isSelected
-  );
-}
-
 export interface SidebarSocialBuckets {
   socialItems: SidebarSocialItem[];
-  matterItems: SidebarSocialItem[];
 }
 
 function sortSidebarSocialItems(items: SidebarSocialItem[]): SidebarSocialItem[] {
@@ -325,9 +295,7 @@ function sortSidebarSocialItems(items: SidebarSocialItem[]): SidebarSocialItem[]
 }
 
 /**
- * Single-pass partition of groups and topics into two sorted sidebar buckets:
- * - `socialItems`: cat groups + deduplicated 1:1 friend chats ("Friends & Groups")
- * - `matterItems`: unarchived, unassigned cat-to-cat thread topics ("Friend Threads")
+ * Builds the sorted list of Friends & Groups conversations (cat groups + deduplicated 1:1 friend chats).
  */
 export function buildSidebarSocialBuckets(args: {
   groups: readonly CatGroupView[];
@@ -362,13 +330,11 @@ export function buildSidebarSocialBuckets(args: {
   const groupTopicIds = new Set<string>();
   const directGroupPeerIds = new Set<string>();
   const socialItems: SidebarSocialItem[] = [];
-  const matterItems: SidebarSocialItem[] = [];
 
   const buildTopicState = (
     tp: Topic | undefined,
     topicId: string,
     extraWorking = false,
-    isSocialChat = true,
   ) => {
     const isManualUnread = Boolean(manuallyUnreadTopicId && topicId && topicId === manuallyUnreadTopicId);
     const isActivelyViewed = Boolean(
@@ -378,7 +344,7 @@ export function buildSidebarSocialBuckets(args: {
     const unread = isManualUnread ? Math.max(1, rawUnread) : isActivelyViewed ? 0 : rawUnread;
     const pendingApprovals = topicId ? (topicPendingCounts?.get(topicId) ?? 0) : 0;
     const isError = tp?.status === "error";
-    const isNeedsReply = !(isActivelyViewed && isSocialChat) && tp?.status === "needs_reply";
+    const isNeedsReply = !isActivelyViewed && tp?.status === "needs_reply";
     return {
       unread,
       pendingApprovals,
@@ -450,132 +416,11 @@ export function buildSidebarSocialBuckets(args: {
         ...state,
         activityAt: getTopicActivityTimestamp(tp),
       });
-    } else if (isSocialFriendMailTopic(tp)) {
-      const friendDeviceId = extractFriendDeviceIdFromFriendThreadTopic(tp);
-      const friend = friendDeviceId ? friendsByDeviceId?.get(friendDeviceId) : undefined;
-      matterItems.push({
-        key: `mail:${tp.id}`,
-        kind: "mail",
-        isDirect: false,
-        topicId: tp.id,
-        topic: tp,
-        friend,
-        friendDeviceId,
-        peerAvatar: friend?.avatar || "",
-        name: tp.title,
-        ...buildTopicState(tp, tp.id, false, false),
-        activityAt: getTopicActivityTimestamp(tp),
-      });
     }
   }
 
   return {
     socialItems: sortSidebarSocialItems(socialItems),
-    matterItems: sortSidebarSocialItems(matterItems),
-  };
-}
-
-/**
- * Slices a social or friend-threads list to a bounded visible window when folded:
- * - When `pinUnread` is true (default, Friends & Groups), pinned, unread, attention, working,
- *   and selected items stay visible above the fold.
- * - When `pinUnread` is false (Friend Threads), only pinned and selected items bypass the limit
- *   so bursts of incoming unread threads cannot blow past the fold; hidden signals are returned
- *   in `hiddenSummary`.
- * - Absorbs tiny remainders (<= `tailGrace`) so a single extra item never hides behind a button.
- */
-export function computeSocialVisibleWindow(
-  items: readonly SidebarSocialItem[],
-  opts?: {
-    visibleLimit?: number;
-    initialLimit?: number;
-    expandStep?: number;
-    tailGrace?: number;
-    pinUnread?: boolean;
-  },
-): SocialVisibleWindow {
-  const initialLimit = Math.max(1, opts?.initialLimit ?? SOCIAL_INITIAL_LIMIT);
-  const expandStep = Math.max(1, opts?.expandStep ?? SOCIAL_EXPAND_STEP);
-  const tailGrace = Math.max(0, opts?.tailGrace ?? SOCIAL_TAIL_GRACE);
-  const pinUnread = opts?.pinUnread ?? true;
-  const isKept = (item: SidebarSocialItem) =>
-    pinUnread ? isPrioritySocialItem(item) : item.pinned || item.isSelected;
-
-  const foldedVisibleCount = items.reduce(
-    (count, item, idx) => count + (idx < initialLimit || isKept(item) ? 1 : 0),
-    0,
-  );
-  if (items.length - foldedVisibleCount <= tailGrace) {
-    return {
-      visibleItems: [...items],
-      hiddenCount: 0,
-      nextStepCount: 0,
-      canCollapse: false,
-      hiddenSummary: EMPTY_SECTION_SUMMARY,
-    };
-  }
-
-  const effectiveLimit = Math.max(initialLimit, opts?.visibleLimit ?? initialLimit);
-  const visibleItems: SidebarSocialItem[] = [];
-  const hiddenItems: SidebarSocialItem[] = [];
-  items.forEach((item, idx) => {
-    if (idx < effectiveLimit || isKept(item)) visibleItems.push(item);
-    else hiddenItems.push(item);
-  });
-
-  if (hiddenItems.length <= tailGrace) {
-    return {
-      visibleItems: [...items],
-      hiddenCount: 0,
-      nextStepCount: 0,
-      canCollapse: effectiveLimit > initialLimit,
-      hiddenSummary: EMPTY_SECTION_SUMMARY,
-    };
-  }
-
-  const nextLimit = effectiveLimit + expandStep;
-  const nextVisibleCount = items.reduce(
-    (count, item, idx) => count + (idx < nextLimit || isKept(item) ? 1 : 0),
-    0,
-  );
-  const nextTotalVisible = items.length - nextVisibleCount <= tailGrace ? items.length : nextVisibleCount;
-
-  return {
-    visibleItems,
-    hiddenCount: hiddenItems.length,
-    nextStepCount: Math.max(0, nextTotalVisible - visibleItems.length),
-    canCollapse: effectiveLimit > initialLimit,
-    hiddenSummary: summarizeSocialSection(hiddenItems),
-  };
-}
-
-export function summarizeSocialSection(
-  items: readonly SidebarSocialItem[],
-): SidebarSectionSummary {
-  let totalUnread = 0;
-  let pendingApprovals = 0;
-  let hasError = false;
-  let hasNeedsReply = false;
-  let hasWorking = false;
-  let hasActive = false;
-
-  for (const item of items) {
-    totalUnread += item.unread;
-    pendingApprovals += item.pendingApprovals;
-    if (item.isError) hasError = true;
-    if (item.isNeedsReply) hasNeedsReply = true;
-    if (item.isWorking) hasWorking = true;
-    if (item.isSelected) hasActive = true;
-  }
-
-  return {
-    totalUnread,
-    pendingApprovals,
-    hasError,
-    hasNeedsReply,
-    hasAttention: hasError || hasNeedsReply || pendingApprovals > 0,
-    hasWorking,
-    hasActive,
   };
 }
 

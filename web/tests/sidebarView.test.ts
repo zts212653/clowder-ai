@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { FriendView } from "../src/lib/api.ts";
 import {
   applyProjectGroupToTopics,
   freeTopicProject,
@@ -26,7 +29,7 @@ import {
 } from "../src/lib/sidebarView.ts";
 import { applyManualTopicOrder, compareTopicsBySort } from "../src/lib/topicFilter.ts";
 import { buildSidebarTreeRows, collectAttachedHiddenSubtopicIds, sidebarAnchorId } from "../src/lib/topicTree.ts";
-import { makeTopic } from "./_helpers.ts";
+import { makeTopic, withViteSSR } from "./_helpers.ts";
 
 const P_A = { id: "p-clowder", name: "clowder-ai-air", path: "/repos/clowder", createdAt: "" };
 const P_B = { id: "p-heinote", name: "heinote", path: "/repos/heinote", createdAt: "" };
@@ -679,4 +682,76 @@ test("project groups attach hidden subtopics under both manual sections and ungr
   assert.equal(shownGroup.sections[0].topics.length, 2);
   assert.deepEqual(shownGroup.sections[0].tree.rows.map((r) => r.topic.id), ["sec-p", "sec-sub"]);
   assert.deepEqual(shownGroup.tree.rows.map((r) => r.topic.id), ["ug-p", "ug-sub"]);
+});
+
+test("friend threads merge into free topics or bound projects and render right-side friend badge", async () => {
+  const freeRegular = makeTopic({ id: "t-free", title: "日常随手聊", lastActivityAt: "2026-12-28T10:00:00Z" });
+  const friendFree = makeTopic({
+    id: "t-mail-free",
+    title: "Felix来信：减法体检",
+    externalKey: "clowder:friend-thread:dev-felix:ft_1",
+    lastActivityAt: "2026-12-28T12:00:00Z",
+  });
+  const friendBound = makeTopic({
+    id: "t-mail-proj",
+    title: "讨论 #2634 方案",
+    externalKey: "clowder:friend-thread:dev-felix:ft_2",
+    projects: [P_A],
+    lastActivityAt: "2026-12-28T11:00:00Z",
+  });
+
+  const groups = buildSidebarProjectGroups([freeRegular, friendFree, friendBound], {
+    sortBy: "activity",
+    projectOrder: [],
+    collapsedProjectIds: {},
+    collapsedParentIds: {},
+  });
+  // Unassigned friend thread lands inside Free Topics (ranked first by latest activity); bound thread lands in P_A.
+  assert.deepEqual(groups.map((g) => g.id), [NO_PROJECT_GROUP_ID, P_A.id]);
+  assert.deepEqual(groups[0].tree.rows.map((r) => r.topic.id), ["t-mail-free", "t-free"]);
+  assert.deepEqual(groups[1].tree.rows.map((r) => r.topic.id), ["t-mail-proj"]);
+
+  await withViteSSR(async (vite) => {
+    const { SidebarTopicRow } = await vite.ssrLoadModule("/src/components/sidebar/SidebarTopicRows.tsx");
+    const ctx = {
+      activeTopicId: null,
+      isTopicSelectionAllowed: true,
+      manuallyUnreadTopicId: null,
+      ctxMenuTopicId: null,
+      friendsByDeviceId: new Map([["dev-felix", { deviceId: "dev-felix", name: "Felix" } as FriendView]]),
+      renamingTopicId: null,
+      renameDraft: "",
+      renameInputRef: { current: null },
+      onRenameDraftChange() {},
+      onCommitRename() {},
+      onCancelRename() {},
+      draggingKey: null,
+      draggingZone: null,
+      draggingProjectId: null,
+      draggingSourceGroup: null,
+      dropSlot: null,
+      dropTargetGroup: null,
+      dragStateRef: { current: null },
+      suppressClickRef: { current: false },
+      startZonePointerDrag() {},
+      onReorderTopicsRef: { current: undefined },
+      viewPrefs: DEFAULT_SIDEBAR_VIEW_PREFS,
+      dragGuard: { filterActive: false, query: "", archivedOnly: false },
+      onSelectTopic() {},
+      onOpenContextMenu() {},
+      onOpenContextMenuAt() {},
+      onTogglePin() {},
+      onToggleParentCollapsed() {},
+    };
+
+    const friendHtml = renderToStaticMarkup(
+      React.createElement(SidebarTopicRow, { topic: friendFree, urgentStyle: false, ctx }),
+    );
+    assert.match(friendHtml, /class="topic-row-friend"[^>]*title="好友来信 · 来自 Felix">好友<\/span>/);
+
+    const regularHtml = renderToStaticMarkup(
+      React.createElement(SidebarTopicRow, { topic: freeRegular, urgentStyle: false, ctx }),
+    );
+    assert.doesNotMatch(regularHtml, /topic-row-friend/);
+  });
 });
