@@ -347,8 +347,9 @@ func (m *Manager) Reveal(p string, fn func(string) error) error {
 	snap := m.Snapshot()
 	entries := snap.Entries
 	// Reveal the containing folder only. Even resolving a dangling shell is unsafe.
+	anchoredPath := procutil.ResolveParent(p)
 	for _, e := range entries {
-		if e.Group == "untracked" && e.original != nil && link(e.original) && procutil.SamePath(p, e.Path) {
+		if e.Group == "untracked" && e.original != nil && link(e.original) && procutil.SamePath(anchoredPath, procutil.ResolveParent(e.Path)) {
 			if e.Cached {
 				return ErrUnsafe
 			}

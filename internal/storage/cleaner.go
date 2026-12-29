@@ -25,7 +25,7 @@ func unchanged(e Entry) bool {
 	if e.original == nil {
 		return false
 	}
-	p, err := resolveRoot(e.Path)
+	p, err := procutil.EvalPath(e.Path)
 	if err != nil || !procutil.SamePath(p, e.Path) {
 		return false
 	}
@@ -38,7 +38,7 @@ func (s Sources) clean(ctx context.Context, e Entry) error {
 	return s.cleanWithResult(ctx, e, &BranchResult{})
 }
 func (s Sources) cleanWithResult(ctx context.Context, e Entry, branch *BranchResult) error {
-	s.DataPath = anchored(s.DataPath)
+	s.DataPath = procutil.ResolveParent(s.DataPath)
 	shell := e.Group == "untracked" && e.CleanKind == CleanKindUntrackedShell && s.RemoveUntrackedShell != nil
 	if (shell && !SameFileIdentity(e)) || (!shell && !unchanged(e)) || procutil.HasPathPrefix(s.DataPath, e.Path) {
 		return ErrUnsafe
@@ -48,7 +48,7 @@ func (s Sources) cleanWithResult(ctx context.Context, e Entry, branch *BranchRes
 		if !filepath.IsAbs(cli.Path) {
 			continue
 		}
-		p, err := resolveRoot(cli.Path)
+		p, err := procutil.EvalPath(cli.Path)
 		if err == nil && (procutil.HasPathPrefix(p, e.Path) || procutil.HasPathPrefix(e.Path, p)) {
 			return ErrUnsafe
 		}

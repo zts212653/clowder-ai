@@ -178,7 +178,7 @@ func TestFreeTopicWorkingDirectory(t *testing.T) {
 	var calls int
 	eng, st := setupTestEngine(t, func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		calls++
-		if filepath.Dir(req.Cwd) != data+".scratch" || req.Cwd != req.Env["CLOWDER_SCRATCH_DIR"] || strings.Contains(req.SystemPrompt, req.Cwd) {
+		if !procutil.SamePath(filepath.Dir(req.Cwd), procutil.ResolveParent(data)+".scratch") || req.Cwd != req.Env["CLOWDER_SCRATCH_DIR"] || strings.Contains(req.SystemPrompt, req.Cwd) {
 			t.Errorf("unexpected free topic cwd or prompt: %q", req.Cwd)
 		}
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
@@ -273,7 +273,7 @@ func TestScratchProjectTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	eng.Wait()
-	if _, err = os.Stat(filepath.Join(dir, "review.png")); err != nil || dir != filepath.Join(data+".scratch", tp.ID) {
+	if _, err = os.Stat(filepath.Join(dir, "review.png")); err != nil || !procutil.SamePath(dir, filepath.Join(procutil.ResolveParent(data)+".scratch", tp.ID)) {
 		t.Fatal(dir, err)
 	}
 	if _, err = os.Stat(filepath.Join(data+".visuals", tp.ID)); !os.IsNotExist(err) {
@@ -353,11 +353,20 @@ func TestScratchLinkedAncestor(t *testing.T) {
 	t.Parallel()
 	eng, _ := setupTestEngine(t, nil)
 	base := t.TempDir()
+	realDir := t.TempDir()
 	alias := filepath.Join(base, "home")
-	if err := procutil.LinkDir(t.TempDir(), alias); err != nil {
+	if err := procutil.LinkDir(realDir, alias); err != nil {
 		t.Fatal(err)
 	}
 	data := filepath.Join(alias, "data.db")
+	realData := filepath.Join(realDir, "data.db")
+	var cross []store.Project
+	if goruntime.GOOS == "windows" {
+		cross = []store.Project{{Path: `E:\repos\example`}}
+	}
+	if !slices.Equal(ScratchRoots(data, cross), ScratchRoots(realData, cross)) {
+		t.Fatalf("linked parent diverged ScratchRoots: alias=%v real=%v", ScratchRoots(data, cross), ScratchRoots(realData, cross))
+	}
 	eng.SetCLIEnv("", "", data)
 	tp := store.Topic{ID: uuid.NewString()}
 	dir, err := TopicScratchDir(data, "", tp.ID)

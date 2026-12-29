@@ -188,26 +188,55 @@ func TestScratchAndWorktreeContainerScan(t *testing.T) {
 	file(t, filepath.Join(scratch, "topic", "log"))
 	data := filepath.Join(t.TempDir(), "db")
 	file(t, data+".scratch/log")
-	src := Sources{DataPath: data, ScratchRoots: func(context.Context) []string { return []string{scratch, data + ".scratch"} }, Worktrees: func(context.Context) ([]Entry, error) {
-		return Derived(parent, "repo-", nil, map[string]bool{procutil.PathKey(dir): true}), nil
+	dataAlias := filepath.Join(t.TempDir(), "data-alias")
+	directoryLink(t, filepath.Dir(data), dataAlias)
+	aliasedScratch := filepath.Join(dataAlias, "db.scratch")
+	src := Sources{DataPath: data, ScratchRoots: func(context.Context) []string { return []string{scratch, aliasedScratch} }, Worktrees: func(context.Context) ([]Entry, error) {
+		return Derived(parent, "repo-", nil, map[string]bool{RootKey(dir): true}), nil
 	}}
+	rawEntries, err := src.dataEntries(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedLocalScratch := procutil.ResolveParent(data + ".scratch")
+	rawScratchCount := 0
+	for _, e := range rawEntries {
+		if procutil.SamePath(procutil.ResolveParent(e.Path), resolvedLocalScratch) {
+			rawScratchCount++
+			if e.Name != "db.scratch" {
+				t.Fatalf("dataEntries registered instance scratch with raw name %q", e.Name)
+			}
+		}
+	}
+	if rawScratchCount != 1 {
+		t.Fatalf("expected 1 local scratch entry from dataEntries, got %d", rawScratchCount)
+	}
 	snap, err := src.Scan(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]bool{}
 	for _, p := range []string{scratch, data + ".scratch", filepath.Join(dir, "old"), filepath.Join(dir, "check.log")} {
-		want[procutil.PathKey(p)] = true
+		want[procutil.PathKey(procutil.ResolveParent(p))] = true
 	}
+	resolvedDir := procutil.ResolveParent(dir)
+	resolvedActive := procutil.ResolveParent(filepath.Join(dir, "active"))
+	localScratchCount := 0
 	for _, e := range snap.Entries {
-		if procutil.SamePath(e.Path, dir) || procutil.SamePath(e.Path, filepath.Join(dir, "active")) {
+		if procutil.SamePath(e.Path, resolvedDir) || procutil.SamePath(e.Path, resolvedActive) {
 			t.Fatal(e)
+		}
+		if procutil.SamePath(e.Path, resolvedLocalScratch) {
+			localScratchCount++
+			if e.Name != "db.scratch" {
+				t.Fatalf("instance scratch registered with raw name %q", e.Name)
+			}
 		}
 		if e.Bytes > 0 {
 			delete(want, procutil.PathKey(e.Path))
 		}
 	}
-	if len(want) > 0 {
-		t.Fatal(want)
+	if localScratchCount != 1 || len(want) > 0 {
+		t.Fatalf("localScratchCount=%d want=%v", localScratchCount, want)
 	}
 }
