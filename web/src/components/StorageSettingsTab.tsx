@@ -2,11 +2,11 @@ import { selectionKey, StorageCheck, CleanupBar, CleanupContext, CleanupFailure,
 import { WorktreePRHint } from "../ui/WorktreePRHint";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { GitBranch, ChevronRight, FolderOpen, HardDrive, RefreshCw, X } from "lucide-react";
-import { ApiError, api, subscribeGlobalEvents, type Agent, type StorageEntry, type StorageScanScope, type StorageSnapshot } from "../lib/api";
+import { ApiError, api, isAgentReady, type Project, subscribeGlobalEvents, type Agent, type StorageEntry, type StorageScanScope, type StorageSnapshot } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { relayClient } from "../lib/relayClient";
 import { StorageCleanupDialog, WorktreePaths } from "./StorageCleanupDialog";
-import { worktreeLabel, activeCleanableStorageCount, applyStorageScanEvent, buildCleanupReceipt, cleanupReason, reviewStorageCount, isCleanableEntry, isEntryCached, isStorageErrorVisible, shellCleanupCounts, storageErrorKey, storageUpdate, groupSize, aggregateStorage, canRevealStorage, storageRepos, canPrioritize, needsConfirmation, isOpenPRWorktree, storageRows, storageSize as size } from "../lib/storage";
+import { worktreeLabel, activeCleanableStorageCount, applyStorageScanEvent, buildCleanupReceipt, cleanupReason, storageReviewTopic, isReviewEntry, isCleanableEntry, isEntryCached, isStorageErrorVisible, shellCleanupCounts, storageErrorKey, storageUpdate, groupSize, aggregateStorage, canRevealStorage, storageRepos, canPrioritize, needsConfirmation, isOpenPRWorktree, storageRows, storageSize as size } from "../lib/storage";
 import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 import { FolderPickerPopover } from "../ui/FolderPickerPopover";
 import { SearchField } from "../ui/SearchField";
@@ -481,7 +481,9 @@ function StorageGroupSection({
 }
 
 interface Props {
-  hasProjects: boolean;
+  projects: Project[];
+  onAnalyze: (input: { agentId: string; title: string; prompt: string; projectIds: string[] }) => Promise<{ id: string }>;
+  onMembers: () => void;
   agents: Agent[];
   onRegisterProject: (path: string) => Promise<unknown>;
   onClose: () => void;
@@ -490,7 +492,7 @@ interface Props {
   onTopic: (id: string) => void;
 }
 
-export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onClose, onWorks, onPlugins, onTopic }: Props) {
+export function StorageSettingsTab({ projects, onAnalyze, onMembers, agents, onRegisterProject, onClose, onWorks, onPlugins, onTopic }: Props) {
   const { L, t } = useI18n();
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState("");
@@ -526,7 +528,9 @@ export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onC
       ? L("待统计", "Pending") : groupSize(items, bytes, L("未统计", "Unknown")) };
   });
   const activeCleanableCount = activeCleanableStorageCount(entries, snapshot);
-  const reviewCount = reviewStorageCount(entries, snapshot);
+  const review = entries.filter(e => isReviewEntry(e, snapshot));
+  const reviewCount = review.length;
+  const agent = agents.find(a => isAgentReady(a));
   const [selected, setSelected] = useState(new Set<string>());
   const select = (items: StorageEntry[], checked: boolean) => setSelected(prev => {
     const next = new Set(prev);
@@ -563,6 +567,11 @@ export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onC
   </button>;
   const reveal = L("在文件夹中显示", "Show in folder");
   const toggleExpand = (path: string) => setExpanded(prev => prev.includes(path) ? prev.filter(p => p !== path) : [...prev, path]);
+  const analyze = () => void run(async () => {
+    if (!agent || !snapshot?.scannedAt) return;
+    const topic = await onAnalyze({ agentId: agent.id, ...storageReviewTopic(snapshot.scannedAt, review, projects, L) });
+    onTopic(topic.id);
+  });
   const cancelScan = () => void run(async () => { await api.cancelStorage(); await refresh(); });
 
   return <>
@@ -604,6 +613,12 @@ export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onC
         {!!recommended.length && <button className="btn btn-sm storage-recommend" disabled={busy} onClick={() => setSelected(new Set(recommended.map(selectionKey)))}>
           {L("勾选推荐清理", "Select recommended")} · {sum(recommended)}
         </button>}
+        {reviewCount > 0 && <div className="storage-line">
+          {reviewCount >= 10 && <span>{reviewCount} {L("项需确认，可结合历史会话判断", "items to review with session history")} · {sum(review)}</span>}
+          {agent ? <button className="btn btn-sm" disabled={busy || snapshot?.status !== "done" || !snapshot.scannedAt || snapshot.cached} onClick={analyze}>
+            {L("让猫猫帮我研判", "Review with an agent")}
+          </button> : <button className="storage-link" onClick={onMembers}>{L("配置可用成员以研判", "Set up an agent for review")}</button>}
+        </div>}
         <div className="storage-filter-bar">
           <SearchField variant="card" size="md" fullWidth className="storage-search"
             value={query} onChange={setQuery} placeholder={L("搜索名称或路径", "Search name or path")} />
@@ -619,7 +634,7 @@ export function StorageSettingsTab({ hasProjects, agents, onRegisterProject, onC
         {groups.map(g => (group && group !== g.value) ? null : (
           <StorageGroupSection
             key={g.value} groupInfo={g} items={rows.filter(e => e.group === g.value || (g.value === "worktrees" && e.group === "untracked"))} snapshot={snapshot!}
-            hasProjects={hasProjects} query={query} only={Boolean(only)} scanning={scanning} busy={busy} expanded={expanded}
+            hasProjects={projects.length > 0} query={query} only={Boolean(only)} scanning={scanning} busy={busy} expanded={expanded}
             agents={agents} reveal={reveal} reasons={reasons} labels={labels} L={L}
             onPickProject={() => setPicking(true)} onSetTargets={setTargets}
             onScan={path => triggerScan(path)}

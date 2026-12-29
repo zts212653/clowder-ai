@@ -151,8 +151,8 @@ func mergedTarget(t *testing.T, s *Server) storage.Entry {
 	return storage.Entry{}
 }
 
-func TestStorageDerivedBatch(t *testing.T) {
-	t.Parallel()
+func seedStorageBatch(t *testing.T, s *Server) ([]storage.Target, func()) {
+	t.Helper()
 	parent, err := procutil.EvalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -163,11 +163,10 @@ func TestStorageDerivedBatch(t *testing.T) {
 	}
 	mustRunGit(t, repo, "init", "-b", "main")
 	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "initial")
-	s := storageRepo(t, repo)
-	s.SetCommonsDataPath(filepath.Join(t.TempDir(), "db"))
-	s.mux = http.NewServeMux()
-	s.registerStorage()
-	defer s.storage.Close()
+	s.SetCommonsDataPath(filepath.Join(t.TempDir(), "clowder.db"))
+	if _, err := s.store.EnsureProject(t.Context(), "repo", repo); err != nil {
+		t.Fatal(err)
+	}
 	var targets []storage.Target
 	for _, name := range []string{"project-a", "project-b"} {
 		p := filepath.Join(parent, name)
@@ -179,10 +178,49 @@ func TestStorageDerivedBatch(t *testing.T) {
 		}
 		targets = append(targets, storage.Target{Kind: storage.Directory, Path: p})
 	}
-	s.storage.StartScanWithOptions(storage.ScanOptions{Scope: storage.ScopeWorktrees}, true)
-	for deadline := time.Now().Add(15 * time.Second); s.storage.Snapshot().Status == "scanning" && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
+	scan := func() {
+		s.storage.StartScanWithOptions(storage.ScanOptions{Scope: storage.ScopeWorktrees}, true)
+		for deadline := time.Now().Add(15 * time.Second); s.storage.Snapshot().Status == "scanning" && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
+	scan()
+	return targets, scan
+}
+
+func TestStorageDerivedBatch(t *testing.T) {
+	t.Parallel()
+	s, st, _, _ := newTestServer(t, store.Agent{ID: "mock-cat", Name: "mock-cat", Adapter: "mock", Model: "mock-v1", Available: true})
+	tp, err := st.CreateTopic(t.Context(), store.Topic{Title: "storage"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	targets, scan := seedStorageBatch(t, s)
+	parent := filepath.Dir(targets[0].Path)
+	h := s.Handler()
+	submit := func(items []storage.Target, want int) string {
+		var card store.Approval
+		postJSON(t, h, "/api/v1/approvals", map[string]any{"topicId": tp.ID, "fromAgentId": "mock-cat", "kind": store.ApprovalKindAction, "actionType": "storage.clean", "title": "fake", "payload": map[string]any{"targets": items, "snapshotScannedAt": s.storage.Snapshot().ScannedAt}}, want, &card, withLocal)
+		if want == 201 && (card.Title == "fake" || len(card.Preview) != len(items) || !strings.Contains(card.Preview[0].Value, items[0].Path)) {
+			t.Fatal(card)
+		}
+		return "/api/v1/approvals/" + card.ID + "/resolve"
+	}
+	submit(make([]storage.Target, 101), 400)
+	submit([]storage.Target{targets[0], targets[0]}, 400)
+	resolve := submit(targets, 201)
+	approve := map[string]string{"decision": "approve"}
+	for _, path := range []string{resolve, "/api/v1/storage/clean", "/api/v1/storage/clean-worktrees"} {
+		postJSON(t, h, path, approve, 403, nil, withLocal, withActor("agent"))
+	}
+	scan()
+	var stale store.Approval
+	postJSON(t, h, resolve, approve, 200, &stale, withLocal)
+	if stale.ExecStatus != store.ApprovalExecFailed {
+		t.Fatal(stale)
+	}
+	resolve = submit(targets, 201)
 	if _, err := s.storage.CleanWorktrees(t.Context(), s.storageSources(), targets, false); !errors.Is(err, storage.ErrInvalidTargets) {
 		t.Fatal(err)
 	}
@@ -192,9 +230,11 @@ func TestStorageDerivedBatch(t *testing.T) {
 	if err := os.Mkdir(targets[1].Path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	result, err := s.storage.CleanWorktrees(t.Context(), s.storageSources(), targets, true)
-	if err != nil || len(result.Results) != 2 || !result.Results[0].Removed || result.Results[1].Removed || result.FreedBytes != 4 {
-		t.Fatal(result, err)
+	var done store.Approval
+	postJSON(t, h, resolve, approve, 200, &done, withLocal)
+	var result storage.BatchResult
+	if err := json.Unmarshal([]byte(done.ExecResultJSON), &result); err != nil || len(result.Results) != 2 || !result.Results[0].Removed || result.Results[1].Removed || result.FreedBytes != 4 {
+		t.Fatal(done, err)
 	}
 	if _, err := os.Stat(targets[0].Path); !os.IsNotExist(err) {
 		t.Fatal(err)

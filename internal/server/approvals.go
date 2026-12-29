@@ -18,6 +18,7 @@ func (s *Server) registerBuiltinApprovalHandlers() {
 	if s.engine == nil {
 		return
 	}
+	s.engine.RegisterApprovalHandler(storageApproval{s})
 	s.engine.RegisterApprovalHandler(providerImport{s})
 	s.engine.RegisterApprovalHandler(friendSendHandler{s})
 	s.engine.RegisterApprovalHandler(friendWakeHandler{s})
@@ -226,6 +227,8 @@ func (s *Server) guardApprovalResolve(w http.ResponseWriter, r *http.Request, id
 		return true
 	}
 	switch approval.ActionType {
+	case "storage.clean":
+		return s.rejectNonHumanRequest(w, r, "仅限本机或已配对电脑上的人类审批清理")
 	case engine.ActionEvolutionApply:
 		if s.rejectAgentOrCLIRequest(w, r, "进化提案仅限人类界面审批，Agent/CLI 不能自行操作") {
 			return true

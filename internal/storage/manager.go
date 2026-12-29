@@ -464,10 +464,20 @@ func (m *Manager) cleanTargets(ctx context.Context, s Sources, targets []Target,
 	if err != nil {
 		return result, err
 	}
-	defer end()
+	refresh := false
+	defer func() {
+		end()
+		if refresh {
+			m.StartScanWithOptions(ScanOptions{Scope: ScopeUntracked}, true)
+		}
+	}()
 	m.mu.Lock()
 	v := m.last
+	invalid := s.SnapshotScannedAt != nil && !m.current.MatchesScan(*s.SnapshotScannedAt)
 	m.mu.Unlock()
+	if invalid {
+		return result, ErrUnsafe
+	}
 	v.Entries = slices.Clone(v.Entries)
 	entries := map[Target]*Entry{}
 	for i := range v.Entries {
@@ -539,6 +549,7 @@ func (m *Manager) cleanTargets(ctx context.Context, s Sources, targets []Target,
 			e.Lifecycle, e.TopicID, e.AgentIDs = r.Reason, r.TopicID, r.AgentIDs
 			continue
 		}
+		refresh = refresh || e.Group == ScopeBuild
 		removed[e.Path] = true
 	}
 	if changed {

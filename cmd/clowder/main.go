@@ -232,6 +232,8 @@ func dispatchCollabCommand(sub string, args []string, defaultDB string) (error, 
 		return runEmitCLI(args, defaultDB, os.Stdin, os.Stdout), true
 	case "ask":
 		return runAskCLI(args, defaultDB, os.Stdout), true
+	case "storage":
+		return runStorageCLI(args, defaultDB, os.Stdout), true
 	case "approve", "approval", "approvals":
 		return runApproveCLI(args, defaultDB, os.Stdout), true
 	case "elevate":

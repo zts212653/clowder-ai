@@ -144,7 +144,9 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 		expectLockedMetadata bool
 		wantPreviewContains  string
 	}
+	targets, _ := seedStorageBatch(t, srv)
 	fixtures := map[string]actionContractFixture{
+		"storage.clean": {payload: map[string]any{"targets": targets, "snapshotScannedAt": srv.storage.Snapshot().ScannedAt}, expectLockedMetadata: true, wantPreviewContains: "project-a"},
 		"agent.delete": {
 			payload:              map[string]any{"agentIds": []string{"mock-cat"}, "reason": "契约测试删除成员"},
 			expectLockedMetadata: true,

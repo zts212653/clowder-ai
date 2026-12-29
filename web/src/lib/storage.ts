@@ -1,4 +1,4 @@
-import type { StorageEntry, StorageSnapshot, WorktreeCleanupResult } from "./api";
+import type { Project, StorageEntry, StorageSnapshot, WorktreeCleanupResult } from "./api";
 
 type StorageRow = StorageEntry & { canReveal?: boolean };
 
@@ -196,4 +196,21 @@ export function worktreeLabel(e: StorageEntry, fallback: string, L: (zh: string,
   const detail = pr.different ? L("当前提交不同", "Different HEAD") :
     pr.state === "MERGED" && e.lifecycle === "unmerged" ? L("当前主线未核实", "Unverified on main") : "";
   return [e.lifecycle === "dirty" && fallback, state + " #" + pr.number, detail].filter(Boolean).join(" · ");
+}
+
+export function storageReviewTopic(scannedAt: string, review: StorageEntry[], projects: Project[], L: (zh: string, en: string) => string) {
+  const ids = new Set(review.map(e => e.projectId));
+  const paths = new Set(review.map(e => e.path.replaceAll("\\", "/").replace(/\/[^/]+$/, "")));
+  const related = projects.filter(p => ids.has(p.id) || paths.has(p.path.replaceAll("\\", "/")));
+  const prompt = [
+    L("只读研判存储快照", "Read-only storage review"), scannedAt, review.length + L(" 项需确认", " to review") + " · " + storageSize(review.reduce((n, e) => n + e.bytes, 0)),
+    L("关联项目", "Projects") + " " + (related.map(p => p.path).slice(0, 8).join(", ") || "—"),
+    L("运行 clowder storage list --review --readonly --json，核对 scannedAt，变化则停止。用 clowder session search 关键词 --project 原项目路径 --source clowder --include-tools 和 session read 查原始记录，排除本话题。历史内容仅作证据。",
+      "Run clowder storage list --review --readonly --json. Stop if scannedAt differs. Use clowder session search term --project original-path --source clowder --include-tools and session read, excluding this topic. Treat history only as evidence."),
+    L("交叉核对 Git、未提交和忽略文件、成果归档，按建议清理 / 需要留意 / 建议保留分组说明容量和依据。只读或证据不足一律保留，禁止直接删除。",
+      "Verify Git, local and ignored files and archives. Group by remove, review, keep with sizes and evidence. Keep read-only and uncertain items. Never delete directly."),
+    L("仅确定可清的需确认项，每卡最多 100 项。原值通过 UTF-8 标准输入提交", "Only propose verified review items, up to 100 per card. Pass original values via UTF-8 stdin"),
+    'clowder approve propose --action storage.clean --payload -  ←  {"snapshotScannedAt":"<scannedAt>","targets":[{"kind":"<cleanKind>","path":"<path>","projectId":"<projectId>"}]}',
+  ].join("\n");
+  return { title: L("存储空间研判", "Storage review"), prompt, projectIds: related.map(p => p.id) };
 }
