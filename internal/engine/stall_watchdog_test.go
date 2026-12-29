@@ -411,3 +411,58 @@ func waitForSSECondition(t *testing.T, ch <-chan SSEEvent, match func(SSEEvent) 
 		}
 	}
 }
+
+func TestTurnStallCoordinatorNotice(t *testing.T) {
+	for _, tc := range []string{"same", "child", "ordinary"} {
+		t.Run(tc, func(t *testing.T) {
+			var workers, notices atomic.Int32
+			var parent store.Topic
+			var db *store.Store
+			eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+				if req.AgentID == "claude" {
+					if workers.Add(1) == 1 {
+						<-ctx.Done()
+						return
+					}
+					if _, err := db.SetTopicEndlessMode(ctx, parent.ID, false); err != nil {
+						t.Error(err)
+					}
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "worker-finished"})
+					return
+				}
+				if req.Trigger != nil && req.Trigger.Channel == string(store.ChannelDM) {
+					notices.Add(1)
+				}
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "coordinator-reply"})
+			})
+			eng.SetTurnStallConfigForTest(100*time.Millisecond, time.Second, time.Second, time.Second, 10*time.Millisecond, nil)
+			db = st
+			parent = mustTopic(t, st, store.Topic{Title: "parent", LeadAgentID: "codex", EndlessMode: tc != "ordinary"})
+			worker := parent
+			peer := ""
+			if tc == "child" {
+				worker = mustTopic(t, st, store.Topic{Title: "sub", IsSubtopic: true, SourceTopicID: parent.ID, ReturnTopicID: parent.ID, ReturnAgentID: "codex"})
+				peer = worker.ID
+			}
+			mustPostWait(t, eng, worker.ID, "@claude run")
+			var sent, replies int
+			var finished bool
+			for _, m := range mustMessages(t, st, parent.ID) {
+				if m.Channel != store.ChannelDM {
+					finished = finished || strings.Contains(m.Content, "worker-finished")
+				} else if m.SenderType == store.SenderSystem && m.RecipientAgentID == "codex" && m.PeerTopicID == peer && (peer == "" || m.PeerDirection == store.PeerDirIn) {
+					sent++
+				} else if m.AgentID == "codex" && m.RecipientAgentID == "" && m.Content == "coordinator-reply" {
+					replies++
+				}
+			}
+			want := 1
+			if tc == "ordinary" {
+				want = 0
+			}
+			if !finished || workers.Load() != 2 || sent != want || replies != want || notices.Load() != int32(want) {
+				t.Fatalf("finished=%v workers=%d sent=%d replies=%d notices=%d", finished, workers.Load(), sent, replies, notices.Load())
+			}
+		})
+	}
+}

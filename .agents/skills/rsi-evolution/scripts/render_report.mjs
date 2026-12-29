@@ -3,6 +3,7 @@
  * 零依赖 RSI V4 离线纯透视看板渲染器（单套响应式 CSS，0 控件 / 0 脚本 / 0 网络）。
  * 用法：node <rsi-evolution 技能目录>/scripts/render_report.mjs [input.md] [-o|--output output.html]
  */
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,7 +49,7 @@ const testsRefs = (r) => String(r.tests || "").split(/[,;，；]+/).map((s) => s
 function classifyRound(r, isFirst = false) {
   const res = String(r.result || "").trim();
   if (!res || INVALID_EVAL_RE.test(res)) return "nonEval";
-  if (!NEGATIVE_RE.test(res) && /净收益|晋级|新冠军|刷新/.test(res)) return "win";
+  if (!NEGATIVE_RE.test(res) && /净收益|晋级|新冠军|刷新/.test(res)) return measure(r.truth)?.n === 0 ? "fail" : "win";
   if (DIAG_DONE_RE.test(res) || CAL_ONLY_RE.test(res)) return "nonEval";
   if (isFirst && /基线/.test(res)) return "base";
   return "fail";
@@ -80,14 +81,20 @@ function hasMultiTargetWithoutScope(rounds, epochs = []) {
   return false;
 }
 
-function evaluateScopeSignals(rounds) {
+function isMetricSaturated({ baseline, current, target }) {
+  const [a, b, c] = [baseline, current, target].map(measure);
+  if (!b || !c || b.unit !== c.unit || (baseline && a?.unit !== c.unit)) return false;
+  return !a || c.n === a.n ? b.n === c.n : c.n > a.n ? b.n >= c.n : b.n <= c.n;
+}
+
+function evaluateScopeSignals(rounds, meta) {
   const byScope = new Map();
   for (const r of rounds) {
     const key = String(r.scope || "").trim();
     if (!byScope.has(key)) byScope.set(key, []);
     byScope.get(key).push(r);
   }
-  const alerts = { ablate: [], ruler: [], drift: [] };
+  const alerts = { saturated: [], ablate: [], ruler: [], drift: [], truth: [] };
   for (const [scope, rawRows] of byScope) {
     const seen = new Set();
     const rows = rawRows.filter((r) => {
@@ -98,14 +105,24 @@ function evaluateScopeSignals(rounds) {
       return true;
     }).map((r, i) => ({ ...r, _cls: classifyRound(r, i === 0) }));
     const label = scope || "当前目标";
-    let winIdx = -1;
-    for (let i = rows.length - 1; i >= 0; i--) {
-      if (rows[i]._cls === "win") { winIdx = i; break; }
+    if (byScope.size === 1 && isMetricSaturated(meta ?? {})) {
+      let previousWin = false, repeated = false;
+      for (const r of rows) {
+        if (r._cls === "nonEval") continue;
+        const win = r._cls === "win";
+        if (win) repeated = !r.truth && previousWin;
+        if (win && repeated) r._cls = "fail";
+        if (measure(r.truth)?.n === 0 && classifyRound({ ...r, truth: "" }) === "win") repeated = true;
+        previousWin = win;
+      }
+      if (repeated) alerts.saturated.push({ text: `[修尺校准] ${label} 主指标已饱和（current 已达 target）或真值零推进却仍在原尺子续封冠军；请将已饱和指标降为防退化底线，切换未饱和的主目标。` });
     }
+    const winIdx = rows.findLastIndex((r) => r._cls === "win");
     if (winIdx >= 0 && !ABLATION_RE.test(rows[winIdx].layer || "") && !hasValidCheck(rows, winIdx, [rows[winIdx].id], true)) {
       alerts.ablate.push({ scope, text: `[赢后拆因] ${label} 最新有效轮 ${rows[winIdx].id} 实质晋级且未拆因；下轮限 1 轮本地低成本拆出最小增益主因（layer=拆因，tests=${rows[winIdx].id}）。` });
     }
     const fails = rows.map((r, idx) => ({ r, idx })).filter(({ r, idx }) => idx > winIdx && r._cls === "fail");
+    if (meta && !meta.truth_ref && fails.length >= 2) alerts.truth.push({ scope, text: `[先查真值规则] ${label} 已连续 ${fails.length} 轮未晋级且未声明 truth_ref；先读外部真值规则或官方样例并写入 YAML truth_ref 后再继续迭代。` });
     const tail3 = fails.slice(-3);
     const diverged = tail3.filter(({ r }) => measure(r.proxy)?.n > 0 && measure(r.truth)?.n <= 0);
     if (diverged.length >= 2 && !hasValidCheck(rows, tail3.at(-1).idx, diverged.map(({ r }) => r.id), false)) {
@@ -116,23 +133,24 @@ function evaluateScopeSignals(rounds) {
     }
   }
   const byLex = (a, b) => a.scope.localeCompare(b.scope);
+  alerts.truth.sort(byLex);
   alerts.ablate.sort(byLex);
   alerts.ruler.sort(byLex);
   alerts.drift.sort((a, b) => b.count - a.count || byLex(a, b));
   return alerts;
 }
 
-export function detectDriftAlert(rounds, lineCount = 0, hasRecords = false, epochs = []) {
+export function detectDriftAlert(rounds, lineCount = 0, hasRecords = false, epochs = [], meta) {
   const bloatNote = lineCount > MAX_HOT_LEDGER_LINES
     ? `主账本已膨胀至 ${lineCount} 行（热窗上限 ${MAX_HOT_LEDGER_LINES} 行）：请将旧代际归档至 rsi/archive/。`
     : "";
   if (hasMultiTargetWithoutScope(rounds, epochs)) {
     return { tone: "warn", stagnant: false, missingScope: true, signal: "", title: "多子目标缺 scope 列：暂停跨目标漂移判定", body: ["请为 ## 轮次 补齐 scope 列。", bloatNote].filter(Boolean).join(" ") };
   }
-  const alerts = evaluateScopeSignals(rounds);
-  const signal = alerts.ablate[0]?.text || alerts.ruler[0]?.text || alerts.drift[0]?.text || "";
+  const alerts = evaluateScopeSignals(rounds, meta);
+  const signal = alerts.saturated[0]?.text || alerts.ablate[0]?.text || alerts.ruler[0]?.text || alerts.drift[0]?.text || "";
   if (signal) {
-    const stagnant = !alerts.ablate.length;
+    const stagnant = !signal.startsWith("[赢后拆因]");
     const [title, ...rest] = signal.split("；");
     return { tone: "warn", stagnant, missingScope: false, signal, title, body: [rest.join("；"), bloatNote].filter(Boolean).join(" ") };
   }
@@ -145,7 +163,7 @@ export function detectDriftAlert(rounds, lineCount = 0, hasRecords = false, epoc
   if (bloatNote) {
     return { tone: "warn", stagnant: false, missingScope: false, signal: "", title: `账本膨胀 / 路径锁死预警：主账本 ${lineCount} 行超定长热窗`, body: bloatNote };
   }
-  return { tone: "ok", stagnant: false, missingScope: false, signal: "", title: "当前未触发停滞预警", body: "请结合多维证据与独立复验判断实际进展。" };
+  return { tone: "ok", stagnant: false, missingScope: false, signal: "", hint: alerts.truth[0]?.text, title: "当前未触发停滞预警", body: "请结合多维证据与独立复验判断实际进展。" };
 }
 
 function verdictTone(verdict) {
@@ -243,7 +261,7 @@ export function parseEvolutionMarkdown(markdown) {
     lastProgress: meta.last_progress || (rounds.at(-1)?.id ?? "暂无轮次"),
     steers: tableObjs(sec(/约束|steer/i)).map((o) => ({ seq: o.seq || "#?", source: o.source || "本机人类发言", state: o.state || "待消化", tone: tone(o.tone, "green"), quote: o.quote || "", effect: o.effect || "" })),
     rounds,
-    driftAlert: detectDriftAlert(rounds, lineCount, hasRecords, epochs),
+    driftAlert: detectDriftAlert(rounds, lineCount, hasRecords, epochs, meta),
     epochs,
     lineage: tableObjs(sec(/谱系|lineage/i)).map((o) => ({ id: o.id || "", parent: o.parent || "", label: o.label || o.id || "", state: o.state || "", tone: tone(o.tone) })),
     deadEnds: tableObjs(sec(/死路|dead/i)).map((o) => ({ title: o.title || "", badge: o.badge || "已记录", tone: tone(o.tone, "danger"), reason: o.reason || "", reopen: o.reopen || "" })),
@@ -621,8 +639,30 @@ function reviewLedger(input) {
     const anchors = group.map((p) => state === "常驻事实" && p.ref ? `${p.id} (${short(p.ref, 28)})` : p.id).join("、");
     if (anchors) active += ` | ${state} ${anchors.length <= 100 ? anchors : short(group.map((p) => p.id).join("、"))}`;
   }
-  console.log(`${evidence} | 复查 ${review_at ? short(review_at) : "未填"} · ${schedule}${active}${prior_refs ? ` | 先验 ${short(prior_refs)}` : ""} | 反馈不代表达标`);
-  const repairHints = [];
+  console.log(`${evidence} | 复查 ${review_at ? short(review_at) : "未填"} · ${schedule}${active}${prior_refs ? ` | 先验 ${short(prior_refs)}` : ""} | 反馈不代表达标${report.driftAlert.hint ? " | " + report.driftAlert.hint : ""}`);
+  const repairHints = [], dir = path.dirname(path.resolve(input));
+  const repoRoot = path.basename(dir) === "rsi" ? path.dirname(dir) : dir;
+  const { truth_ref, judge_ref } = report.meta;
+  if ("truth_ref" in report.meta && (!truth_ref || truth_ref.split(",").some((s) => {
+    const ref = s.trim();
+    return !/^(https?:\/\/|#)/i.test(ref) && (!ref || ![dir, repoRoot].some((d) => fs.existsSync(path.resolve(d, ref.split("#")[0]))));
+  }))) repairHints.push("truth_ref 为空或指向的外部真值规则文件不存在，请先核实真值口径并落盘。");
+  if ("judge_ref" in report.meta) {
+    const [file, hash] = (judge_ref || "").replaceAll("\\", "/").split("@");
+    const judge = file.replace(/\/+$/, "");
+    if (!judge || /^[-/:]|^[A-Za-z]:/.test(judge) || judge.split("/").includes("..") || !fs.existsSync(path.join(repoRoot, judge))) {
+      repairHints.push("judge_ref 为空、路径无效或本地裁判不存在。");
+    } else try {
+      const git = (...args) => execFileSync("git", ["--no-optional-locks", "--literal-pathspecs", ...args], { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true }).trim();
+      const dirty = git("status", "--porcelain", "--untracked-files=normal", "--", judge);
+      const snapshot = () => git("rev-parse", "--verify", "HEAD:" + judge);
+      const changed = `[裁判变更待复验] 本地裁判 ${judge} 相对本代际锁定快照已变更（或存在未提交改动）；请升代重测旧基线后再判定晋级。`;
+      if (dirty || (hash && !snapshot().startsWith(hash))) console.log(changed);
+      if (!hash) repairHints.push(`请锁定 judge_ref: ${judge}@${snapshot().slice(0, 12)}`);
+    } catch (err) {
+      if (!String(err.stderr).includes("not a git repository")) repairHints.push("judge_ref 无法读取 HEAD 快照，请先核实本地裁判。");
+    }
+  }
   const missingDeadEnds = !report.hasDeadEndsSection || (report.hasFailures && !report.deadEnds.length);
   if ((report.hasRecords && (!report.rounds.length || missingDeadEnds)) || report.lineCount > MAX_HOT_LEDGER_LINES) {
     repairHints.push("先补齐近 10～15 轮的 ## 轮次 滑动窗与仍生效的 ## 死路 公理，或将旧代归档至 rsi/archive/。");
