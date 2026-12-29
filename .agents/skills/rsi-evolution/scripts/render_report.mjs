@@ -198,6 +198,88 @@ export function parseEvolutionMarkdown(markdown) {
 
 const SHORT_VALUE = /^(?:#\d+|第\d+名|[+−-]?(?:\d+(?:\.\d+)?|\.\d+)\s*(?:%|‰|×|x|[μµunm]?s|[kmgt]?i?b(?:\/s)?|qps|tok\/s|\/\s*\d+)?)$/i;
 
+function parseTrendCell(raw) {
+  const m = raw?.trim().match(/^(~)?\s*([^()（）]+?)(?:\s*[(（]([^()（）]*)[)）])?$/);
+  if (!m) return null;
+  const rank = m[2].match(/^(?:#\s*(\d+)(?:\s*\/\s*\d+)?|第\s*(\d+)\s*名|(\d+)\s*\/\s*\d+)$/);
+  const value = measure(rank ? rank.slice(1).find(Boolean) : m[2]);
+  if (!value || (rank && value.n < 1)) return null;
+  return { ...value, rank: !!rank, approx: !!m[1], extra: m[3], raw };
+}
+
+function extractTrend(ep) {
+  if (ep.verdictIndex !== -1 || ep.cols.length < 2 || !/^(日期|date|day)$/i.test(ep.cols[0])) return;
+  const series = ep.cols.slice(1).map((name, i) => {
+    const points = ep.rows.flatMap(({ cells }, index) => {
+      const value = parseTrendCell(cells[i + 1]);
+      return value ? [{ ...value, index }] : [];
+    });
+    return { name, points };
+  }).filter(s => s.points.length);
+  if (!series.length) return;
+  const dates = ep.rows.map(r => r.cells[0]);
+  const days = dates.map(d => /^\d{4}-\d\d-\d\d$/.test(d) && isValidDay(d) ? Date.parse(d) : NaN);
+  const natural = days.every((d, i) => Number.isFinite(d) && (!i || d > days[i - 1]));
+  const x = i => dates.length === 1 ? 150 : 32 + 236 * (natural
+    ? (days[i] - days[0]) / (days.at(-1) - days[0]) : i / (dates.length - 1));
+  const description = ep.rule + " " + ep.name;
+  const direction = description.match(/越高越好|higher_is_better|越小越好|越低越好|lower_is_better/i)
+    || description.match(/排名|rank|延迟|latency/i);
+  const values = series.flatMap(s => s.points);
+  const lower = direction ? !/越高越好|higher_is_better/i.test(direction[0]) : values.filter(v => v.rank).length > values.length / 2;
+  const target = Number(ep.rule.match(/(?:目标|靶[分值]|target)\s*[:：=≤<≥>]*\s*#?(\d+(?:\.\d+)?)/i)?.[1]);
+  return { series, dates, natural, x, lower, target };
+}
+
+function trendChart({ series, dates, natural, x, lower, target }, ep) {
+  const shortDate = natural && dates[0].slice(0, 4) === dates.at(-1).slice(0, 4);
+  const spacing = shortDate ? 56 : 80;
+  let prev = -Infinity;
+  const labels = dates.map((day, i) => {
+    const last = i === dates.length - 1;
+    if (i && !last && (x(i) - prev < spacing || x(dates.length - 1) - x(i) < spacing)) return "";
+    prev = x(i);
+    const label = shortDate ? day.slice(5) : day.slice(0, 10);
+    return `<text x="${prev}" y="113">${esc(label)}</text>`;
+  }).join("");
+  const colors = ["blue", "purple", "amber", "green", "danger"];
+  const cards = series.map(({ name, points }, i) => {
+    const first = points[0], end = points.at(-1);
+    const rank = (points.some(p => p.rank) || /排名|rank/i.test(ep.name)) && points.every(p => !p.unit && p.n >= 1);
+    const color = colors[i % colors.length];
+    const nums = points.map(p => p.n);
+    let lo = Math.min(...nums), hi = Math.max(...nums);
+    const margin = Math.max(hi - lo, rank ? 6 : 0);
+    const goal = Number.isFinite(target) && (!rank || target >= 1) && (series.length === 1 || (target >= lo - margin && target <= hi + margin));
+    if (goal) { lo = Math.min(lo, target); hi = Math.max(hi, target); }
+    if (hi === lo) { lo -= 1; hi += 1; }
+    if (rank) lo = Math.max(1, lo);
+    const y = n => 18 + 64 * ((lower ? n - lo : hi - n) / (hi - lo));
+    const format = p => (p.approx ? "~" : "") + (rank ? "#" : "") + p.n + p.unit;
+    const delta = Number((end.n - first.n).toPrecision(10));
+    const better = lower ? delta < 0 : delta > 0;
+    const change = rank ? (delta < 0 ? "↑" : delta > 0 ? "↓" : "±") + Math.abs(delta)
+      : (delta > 0 ? "+" : "") + delta + (end.unit === "%" ? " 个百分点" : end.unit);
+    const latest = esc(format(end)) + (end.extra ? ` · ${esc(end.extra)}` : "");
+    const diff = first.approx || end.approx ? "~" + change : change;
+    const lines = points.slice(1).map(({ index, n }, j) => {
+      const a = points[j];
+      return `<path d="M${x(a.index)} ${y(a.n)} L${x(index)} ${y(n)}" stroke="currentColor" stroke-width="2"${index > a.index + 1 ? ' stroke-dasharray="4 4"' : ""}/>`;
+    }).join("");
+    const estimate = ' style="fill:var(--paper)" stroke="currentColor" stroke-dasharray="3 2"';
+    const dots = points.map(p => `<circle cx="${x(p.index)}" cy="${y(p.n)}" r="4"${p.approx ? estimate : ""}><title>${esc(dates[p.index])} · ${esc(p.raw)}</title></circle>`).join("");
+    return `<div class="item${better ? " improved" : ""}">
+<div class="row"><strong title="${esc(name)}"><span class="dot is-${color}"></span>${esc(name)}</strong>
+<span>${latest}${points.length > 1 ? ` <b class="${better ? "is-green" : "meta"}">${esc(diff)}</b>` : ""}</span></div>
+<svg viewBox="0 0 300 120" role="img" class="is-${color}"><title>${esc(ep.name)} · ${esc(name)} · ${lower ? "越低越好" : "越高越好"}</title>
+<path d="M32 18H268M32 50H268M32 82H268" stroke="var(--line)"/>
+${goal ? `<path d="M32 ${y(target)}H268" stroke="var(--green)" stroke-dasharray="5 3"><title>目标 ${target}</title></path>` : ""}
+${lines}${dots}${points.length > 1 ? `<text x="${x(first.index)}" y="${y(first.n) - 7}">${esc(format(first))}</text>` : ""}${labels}</svg></div>`;
+  });
+  return `<div class="sm-grid">${cards.join("")}</div>`;
+}
+
+
 function epochTable(ep) {
   const columns = ep.cols.map((_, i) => {
     const values = ep.rows.map(r => r.cells[i]).filter(v => v && !/^(?:—|–|-|N\/A)$/i.test(v));
@@ -214,8 +296,10 @@ function epochTable(ep) {
     });
     return `<tr class="${r.cls}">${cells.join("")}</tr>`;
   });
+  const trend = extractTrend(ep);
+  const rawTable = `<table><thead><tr>${headers}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
   const table = `<div class="epoch"><div class="epoch-h row"><strong>${esc(ep.name)}</strong><span class="meta">${esc(ep.rule)}</span></div>
-<table><thead><tr>${headers}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+${trend ? `${trendChart(trend, ep)}<details><summary>查看明细表 · ${rows.length} 天</summary>${rawTable}</details>` : rawTable}</div>`;
   return /封存|归档|sealed|archive/i.test(ep.name)
     ? `<details><summary>${esc(ep.name)} · ${rows.length} 条</summary>${table}</details>` : table;
 }
@@ -252,37 +336,50 @@ function roundVerdict(r, diverged) {
   return /基线/.test(r.result) ? "blue" : "amber";
 }
 
-function trajectory(rounds) {
-  const recent = rounds.slice(-15);
-  const n = recent.length;
-  if (!n) return "";
-  const wins = recent.filter(r => r.color === "green").length;
-  const tail = n - 1 - recent.findLastIndex(r => r.color === "green");
-  const x = i => n === 1 ? 240 : 24 + i * 440 / (n - 1);
-  let y = wins ? 96 : 56;
-  let path = `M8 ${y}`;
-  const dots = recent.map((r, i) => {
-    path += ` H${x(i)}`;
-    if (r.color === "green") {
-      y -= 80 / wins;
-      path += ` V${y}`;
-    }
-    const radius = r.color === "green" || r.diverged ? 5 : 4;
-    return `<circle class="is-${r.color}${r.diverged ? " is-diverged" : ""}" cx="${x(i)}" cy="${y}" r="${radius}"><title>${esc(r.id)} · ${esc(r.result)}${r.diverged ? " · 代理虚高" : ""}</title></circle>`;
-  });
-  const start = x(n - tail) - 12;
-  return `<div><div class="row"><h2>晋级轨迹</h2><span class="note">最近 ${n} 轮 · 晋级 ${wins} 次 · 尾部连续 ${tail} 轮未晋级</span></div>
-<svg viewBox="0 0 480 112" role="img"><title>窗口内累计晋级次数</title>
-${tail >= 3 ? `<rect x="${start}" y="2" width="${480 - start}" height="108" rx="6" fill="#fff6e4"/>` : ""}
-${n > 1 ? `<path d="${path}" fill="none" stroke="#85968e" stroke-width="2"/>` : ""}${dots.join("")}</svg>
-<div class="row note"><span>${esc(recent[0].id)}</span><span class="is-green">● 晋级</span><span class="is-amber">○ 代理虚高</span><span class="is-amber">● 未晋级</span><span class="is-danger">● 退化</span><span class="is-blue">● 待验 / 中断</span><span>${esc(recent.at(-1).id)}</span></div></div>`;
+function breakthroughTag(r) {
+  return Array.from(r.truth || r.result.replace(/Pass|通过|晋级|新冠军|净收益/gi, "").trim() || r.result).slice(0, 20).join("");
 }
+
+function trajectory(rounds) {
+  const n = rounds.length;
+  if (!n) return "";
+  const all = rounds.filter(r => r.color === "green");
+  const wins = all.slice(-12);
+  const tail = n - 1 - rounds.findLastIndex(r => r.color === "green");
+  const diverged = rounds.filter(r => r.diverged).length;
+  const summary = `共 ${n} 轮 · ${all.length} 次突破 · 已折叠 ${n - wins.length} 轮${diverged ? ` · 代理虚高 ${diverged} 轮` : ""}`;
+  if (!wins.length) return `<div><h2>突破轨迹</h2><div class="alert${tail >= 3 ? " is-warn" : ""}">${summary} · 连续 ${tail} 轮未突破</div></div>`;
+  const deltas = wins.map(r => measure(r.truth));
+  const weighted = deltas.every(d => d && d.unit === deltas[0].unit);
+  const steps = deltas.map(d => weighted ? Math.abs(d.n) : 1);
+  const total = steps.reduce((a, b) => a + b, 0);
+  const single = wins.length === 1;
+  const width = Math.max(460, wins.length * 166 + (tail >= 3 ? 100 : 0));
+  const right = width - (tail >= 3 ? 100 : 0);
+  let path = "", sum = 0;
+  const dots = wins.map((r, i) => {
+    sum += steps[i];
+    const x = right * (i + .5) / wins.length;
+    const y = single ? 58 : 94 - 62 * (total && Number.isFinite(total) ? sum / total : (i + 1) / wins.length);
+    path += i ? ` H${right * i / wins.length} V${y} H${x}` : `M12 ${y} H${x}`;
+    const tag = breakthroughTag(r);
+    const fit = tag.replace(/[^\x00-\x7f]/g, "xx").length > 19 && !single;
+    return `<circle class="is-green" cx="${x}" cy="${y}" r="6"><title>${esc(r.id)} · ${esc(r.result)}</title></circle>
+<text x="${x}" y="${y - 14}" fill="var(--green)"${fit ? ' textLength="150" lengthAdjust="spacingAndGlyphs"' : ""}>${esc(tag)}</text>
+<text x="${x}" y="${y + 23}">${esc(Array.from(r.id).slice(0, single ? 20 : 10).join(""))}</text>`;
+  }).join("");
+  return `<div><div class="row"><h2>突破轨迹</h2><span class="note">${summary}</span></div>
+<div style="overflow-x:auto"><svg viewBox="0 0 ${width} 128" style="min-width:${single ? 0 : width}px" role="img"><title>${weighted ? "累计真实变化幅度" : "按突破次序排列"}</title>
+${tail >= 3 ? `<rect x="${right}" y="6" width="98" height="114" rx="6" fill="rgba(196,127,23,.1)" stroke="var(--amber)" stroke-dasharray="4 4"/><text x="${right + 49}" y="68" fill="var(--amber)">静默 ${tail} 轮</text>` : ""}
+<path d="${path}" fill="none" stroke="var(--green)" stroke-width="2"${single ? ' stroke-dasharray="4 4"' : ""}/>${dots}</svg></div></div>`;
+}
+
 
 function roundRow(r) {
   let remaining = r.proxy || r.truth ? 0 : 2;
   const highlight = text => esc(text).replace(/[+−-]?\d+(?:\.\d+)?\s*(?:%|‰|×|x|[μµunm]?s|[GM]B\/s|tok\/s)/g,
     value => remaining-- > 0 ? `<mark>${value}</mark>` : value);
-  return `<div class="round"><div><strong>${esc(r.id)}</strong> · ${esc(r.epoch)} <span class="chip">${esc(r.layer)}</span></div>
+  return `<div class="round${r.diverged ? " is-diverged" : ""}"><div><strong>${esc(r.id)}</strong> · ${esc(r.epoch)} <span class="chip">${esc(r.layer)}</span></div>
 <div>${highlight(r.note)}</div><div data-label="本地代理">${esc(r.proxy || "—")}</div><div data-label="真实目标">${esc(r.truth || "—")}</div>
 <div><span class="chip is-${r.color}">${r.diverged ? "本地改善，真实未进 · " : ""}${highlight(r.result || "未记录")}</span></div></div>`;
 }
@@ -317,7 +414,12 @@ h1{margin:0;font-size:20px;color:var(--ink1)}h2{margin:0 0 8px;font-size:15px;co
 .values div:nth-child(2){text-align:center}.values div:last-child{text-align:right}
 .values b{display:block;color:var(--ink1);font-size:22px}.values div:nth-child(2) b{color:var(--green)}
 .track,.track div{height:6px;background:var(--line);border-radius:6px}.track div{background:var(--green)}
-svg{width:100%;height:auto;display:block}circle{fill:currentColor}circle.is-diverged{stroke:currentColor;stroke-width:2.5;fill:white}
+svg{width:100%;height:auto;display:block}circle{fill:currentColor}svg text{text-anchor:middle}svg text:not([fill]){fill:var(--ink2)}
+.sm-grid{display:grid;gap:10px;padding:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(260px,30%)),1fr))}
+.sm-grid .item{min-width:0;margin:0}.sm-grid .row{flex-wrap:nowrap}.sm-grid strong{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sm-grid .row>span{flex:none;max-width:70%}
+.sm-grid .improved{border-color:rgba(15,123,108,.35);background:rgba(15,123,108,.03)}
+.sm-grid svg{max-width:440px;margin:auto;font-size:12px}.sm-grid+details{padding:0 10px 10px}
 summary{cursor:pointer;font-weight:600}details:not(.card){margin-top:10px}summary:hover{color:var(--green)}
 .round{display:grid;grid-template-columns:18% 1fr 12% 12% 21%;gap:10px;align-items:center;padding:9px 0;font-size:13px}
 .round:not(.meta){border-top:1px solid var(--line)}.round>:nth-child(3),.round>:nth-child(4){text-align:right}
@@ -330,7 +432,7 @@ th:not(.n),td:not(.n),th:first-child,td:first-child{min-width:7em;box-sizing:con
 th.n,td.n{text-align:right;font-variant-numeric:tabular-nums}td.n{white-space:nowrap}
 tr.is-champ{background:rgba(15,123,108,.045)}tr.is-rejected{color:var(--ink2)}
 .tree{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:7px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:6px}
-@media(max-width:960px){.overview{grid-template-columns:1fr;gap:16px}}
+@media(max-width:960px){.overview{grid-template-columns:minmax(0,1fr);gap:16px}}
 @media(max-width:720px){
 .round{grid-template-columns:repeat(2,minmax(0,1fr))}.tree{grid-template-columns:1fr}
 .round.meta,thead{display:none}.round>:nth-child(2){grid-area:3/1/4/3}.round>:last-child{grid-area:1/2;text-align:right}

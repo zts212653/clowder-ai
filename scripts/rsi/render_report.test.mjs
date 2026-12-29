@@ -366,18 +366,73 @@ test("old notes stay unattributed, explicit deltas and verdicts drive the same v
 | R4 | e1 | 调参 | 晋级待复验<script> | 重测 | <script> | 未测 |`);
   assertCleanHtml(html);
   assert.doesNotMatch(html, /https?:\/\/|<details[^>]* open/);
-  assert.match(html, /<title>R4 · 晋级待复验&lt;script&gt;/);
-  assert.match(html, /晋级 1 次 · 尾部连续 3 轮未晋级/);
+  assert.match(html, /R4[\s\S]*?晋级待复验&lt;script&gt;/);
+  const win = board(head + gain.replace("新冠军", "新冠军<script>"));
+  assertCleanHtml(win);
+  assert.match(win, /<title>R1 · 新冠军&lt;script&gt;<\/title>/);
+  assert.match(html, /1 次突破 · 已折叠 3 轮/);
   assert.match(html, /is-green">新冠军/);
   assert.match(html, /\+4%<.*-1%<[\s\S]*?is-amber">本地改善，真实未进 · 未晋级/);
   assert.match(html, /is-danger">证伪/);
   assert.match(html, /is-blue">晋级待复验/);
   assert.equal(board(head + gain).match(/<circle/g).length, 1);
   const comparison = board(head + "| R8 | e1 | 调参 | 未晋级 | 拆分 | +3% | 0% |\n| R9 | e1 | 调参 | 未晋级 | 重排 | 0% | 0% |");
-  assert.deepEqual([...comparison.matchAll(/<circle class="([^"]+)"/g)].map(m => m[1]), ["is-amber is-diverged", "is-amber"]);
+  assert.doesNotMatch(comparison, /<svg|<circle|<path/);
+  assert.match(comparison, /0 次突破.*代理虚高 1 轮/);
+  assert.match(comparison, /class="round is-diverged"/);
   const stalled = board(head + gain + "| R | e1 | 调参 | 未晋级 | 重排 | +1% | 0 |\n".repeat(15));
-  assert.equal(stalled.match(/<circle/g).length, 15);
+  assert.equal(stalled.match(/<circle/g).length, 1);
   assert.match(stalled, /<rect /);
-  assert.match(stalled, /最近 15 轮 · 晋级 0 次 · 尾部连续 15 轮未晋级/);
+  assert.match(stalled, /静默 15 轮/);
   assert.match(stalled, /<details><summary>更早 8 轮/);
+});
+
+test("breakthrough window keeps the last twelve winners and handles mixed units", () => {
+  const rows = Array.from({ length: 13 }, (_, i) => `| R${i} | 新冠军 | +${i}ms |`).join("\n");
+  for (const data of [rows, rows.replace("12ms", "12%")]) {
+    const html = board("## 轮次\n| id | result | truth_delta |\n|---|---|---|\n" + data);
+    assertCleanHtml(html);
+    assert.equal(html.match(/<circle/g).length, 12);
+    assert.doesNotMatch(html, /<title>R0 ·|NaN/);
+    assert.match(html, /<title>R12 ·/);
+  }
+});
+
+test("daily ranks share dates, invert locally and preserve gaps, estimates and raw data", () => {
+  const html = board(`## 棘轮
+### 排名
+> 目标 #3
+| 日期 | A | B<script> | C |
+|---|---|---|---|
+| 2026-12-26 | 第6名 | #103 | — |
+| 2026-12-27 | #4 | N/A | #99 |
+| 2026-12-29 | #5 | ~105 / 663 (80.99) | #90 / 812 (79.75) |`);
+  assertCleanHtml(html);
+  const charts = [...html.matchAll(/<svg[^>]*>[\s\S]*?<\/svg>/g)].map(m => m[0]);
+  assert.equal(charts.length, 3);
+  assert.equal(charts.filter(c => c.includes("目标 3")).length, 1);
+  const [[, x0, y0], [, x1, y1], [, x2]] = [...charts[0].matchAll(/<circle cx="([^"]+)" cy="([^"]+)"/g)];
+  assert.ok(+y1 < +y0 && +x1 - +x0 < +x2 - +x1);
+  assert.match(charts[1], /<path [^>]*stroke-dasharray=.*<circle [^>]*stroke-dasharray=/s);
+  assert.match(html, /~#105 · 80\.99/);
+  assert.equal(charts[2].match(/<circle/g).length, 2);
+  assert.match(html, /<details><summary>查看明细表 · 3 天<\/summary><table>[\s\S]*~105 \/ 663 \(80\.99\)/);
+});
+
+test("single metric trends cover latency, flat values, invalid dates and plain table fallback", () => {
+  for (const [name, rows, expected] of [
+    ["P99 latency", "| 2026-12-28 | 120ms |\n| 2026-12-29 | 98ms |", /is-green">-22ms/],
+    ["通过率", "| bad | 98.5% |\n| 2026-02-30 | 98.5% |", /98\.5%/],
+    ["通过率", "| 2026-12-28 | 0% |", /查看明细表 · 1 天/],
+  ]) {
+    const html = board(`## 棘轮\n### ${name}\n| day | HTTP |\n|---|---|\n${rows}`);
+    assertCleanHtml(html);
+    assert.match(html, /<svg/);
+    assert.match(html, expected);
+    assert.doesNotMatch(html, /NaN|Infinity/);
+  }
+  for (const col of ["裁决", "HTTP"]) {
+    const value = col === "裁决" ? "1" : "-";
+    assert.doesNotMatch(board(`## 棘轮\n### e1\n| date | ${col} |\n|---|---|\n| d | ${value} |`), /<svg/);
+  }
 });
