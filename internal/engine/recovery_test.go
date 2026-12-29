@@ -75,7 +75,7 @@ func TestClassifyRuntimeError(t *testing.T) {
 		},
 		{
 			name:     "agy FetchAvailableModels empty model catalog with auth stderr stays fatal auth",
-			errText:  `acp model catalog: FetchAvailableModels failed: empty model catalog: You are not logged into Antigravity.`,
+			errText:  `acp model catalog: You are not logged into Antigravity.: FetchAvailableModels failed: empty model catalog`,
 			wantKind: ErrorKindAuth,
 		},
 		{

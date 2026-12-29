@@ -1695,10 +1695,10 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":%%s,"result":{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server","version":"%s"},"agentCapabilities":{"loadSession":true,"_meta":{"antigravity":{"systemPrompt":{"append":true}}}}}}\n' "$id"
       ;;
     *'"method":"session/new"'*)
-      printf '{"jsonrpc":"2.0","id":%%s,"result":{"sessionId":"conv-agy-1"}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"sessionId":"conv-agy-1","models":{"currentModelId":"gemini-helium","availableModels":[{"modelId":"gemini-helium"}]}}}\n' "$id"
       ;;
     *'"method":"session/load"'*)
-      printf '{"jsonrpc":"2.0","id":%%s,"result":{"sessionId":"conv-agy-1"}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"sessionId":"conv-agy-1","models":{"currentModelId":"gemini-helium","availableModels":[{"modelId":"gemini-helium"}]}}}\n' "$id"
       ;;
     *'"method":"session/prompt"'*)
       if [ ! -f %q ]; then

@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -372,6 +373,15 @@ func (r *ACPRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error) 
 	if err != nil {
 		sess.abortConn(conn)
 		return nil, err
+	}
+	if r.RequireModelCatalog {
+		hasFlat := meta.Models != nil && (len(meta.Models.AvailableModels) > 0 || strings.TrimSpace(meta.Models.CurrentModelID) != "")
+		modelOpt := findACPConfigOption(meta.ConfigOptions, "model")
+		hasOpt := modelOpt != nil && (len(modelOpt.flatChoices()) > 0 || strings.TrimSpace(modelOpt.CurrentValue) != "")
+		if !hasFlat && !hasOpt {
+			sess.abortConn(conn)
+			return nil, acpStartupError("model catalog", errors.New("FetchAvailableModels failed: empty model catalog"), conn.StderrTail())
+		}
 	}
 
 	// 3. Apply mode, config options, model & reasoning effort, and set up observers.
