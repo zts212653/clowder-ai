@@ -155,22 +155,133 @@ func checkCopilotAuth(ctx context.Context, _ string) AuthStatus {
 		return AuthStatus{State: AuthStateUnknown}
 	}
 	var doc map[string]any
-	if json.Unmarshal(bytes.TrimSpace(raw), &doc) != nil {
+	if json.Unmarshal(bytes.TrimSpace(StripJSONC(raw)), &doc) != nil {
 		return AuthStatus{State: AuthStateUnknown}
 	}
-	if u := extractStringField(doc, "logged_in_user", "login", "username", "email", "user"); u != "" {
-		return AuthStatus{State: AuthStateLoggedIn, Account: u}
-	}
-	if tok := extractStringField(doc, "oauth_token", "token", "github_token"); tok != "" {
-		return AuthStatus{State: AuthStateLoggedIn}
-	}
-	if users, ok := doc["logged_in_users"].([]any); ok && len(users) > 0 {
-		if first, ok := users[0].(map[string]any); ok {
-			return AuthStatus{State: AuthStateLoggedIn, Account: extractStringField(first, "login", "username", "email")}
-		}
-		return AuthStatus{State: AuthStateLoggedIn}
+	if account, ok := ParseCopilotConfigAuth(doc); ok {
+		return AuthStatus{State: AuthStateLoggedIn, Account: account}
 	}
 	return AuthStatus{State: AuthStateUnknown}
+}
+
+// StripJSONC strips an optional UTF-8 BOM, // and /* */ comments, and trailing
+// commas before } or ] while preserving string literals.
+func StripJSONC(src []byte) []byte {
+	src = bytes.TrimPrefix(src, []byte{0xEF, 0xBB, 0xBF})
+	out := make([]byte, 0, len(src))
+	inStr := false
+	escaped := false
+	for i := 0; i < len(src); i++ {
+		c := src[i]
+		if inStr {
+			out = append(out, c)
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inStr = false
+			}
+			continue
+		}
+		if c == '"' {
+			inStr = true
+			out = append(out, c)
+			continue
+		}
+		if c == '/' && i+1 < len(src) {
+			if src[i+1] == '/' {
+				i += 2
+				for i < len(src) && src[i] != '\n' {
+					i++
+				}
+				if i < len(src) {
+					out = append(out, '\n')
+				}
+				continue
+			}
+			if src[i+1] == '*' {
+				i += 2
+				for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
+					i++
+				}
+				i++
+				out = append(out, ' ')
+				continue
+			}
+		}
+		if c == '}' || c == ']' {
+			j := len(out) - 1
+			for j >= 0 && isJSONSpace(out[j]) {
+				j--
+			}
+			if j >= 0 && out[j] == ',' {
+				k := j - 1
+				for k >= 0 && isJSONSpace(out[k]) {
+					k--
+				}
+				if k >= 0 && out[k] != '[' && out[k] != '{' && out[k] != ',' {
+					out = append(out[:j], out[j+1:]...)
+				}
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func isJSONSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+// ParseCopilotConfigAuth extracts sign-in state and the active account identifier
+// from a decoded Copilot CLI config.json object (supporting both 1.0+ camelCase
+// and legacy snake_case schemas).
+func ParseCopilotConfigAuth(doc map[string]any) (account string, loggedIn bool) {
+	if len(doc) == 0 {
+		return "", false
+	}
+	for _, k := range []string{"lastLoggedInUser", "last_logged_in_user", "loggedInUser", "logged_in_user"} {
+		if u := extractUserIdentity(doc[k]); u != "" {
+			return u, true
+		}
+	}
+	if u := extractStringField(doc, "login", "username", "email", "user"); u != "" {
+		return u, true
+	}
+	for _, k := range []string{"loggedInUsers", "logged_in_users"} {
+		if users, ok := doc[k].([]any); ok {
+			for _, item := range users {
+				if u := extractUserIdentity(item); u != "" {
+					return u, true
+				}
+			}
+		}
+	}
+	if extractStringField(doc, "oauthToken", "oauth_token", "token", "githubToken", "github_token", "accessToken", "access_token") != "" {
+		return "", true
+	}
+	for _, k := range []string{"copilotTokens", "copilot_tokens"} {
+		if tokens, ok := doc[k].(map[string]any); ok {
+			for _, v := range tokens {
+				if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+					return "", true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+func extractUserIdentity(v any) string {
+	switch x := v.(type) {
+	case string:
+		return strings.TrimSpace(x)
+	case map[string]any:
+		return extractStringField(x, "login", "username", "email", "user")
+	default:
+		return ""
+	}
 }
 
 func checkCursorAuth(ctx context.Context, _ string) AuthStatus {

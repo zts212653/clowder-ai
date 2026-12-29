@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 )
 
 type parsedMCPServer struct {
@@ -60,7 +61,7 @@ func readAgentMCPServersParsedWithKeyPath(path string, format mcpFormat, keyPath
 
 func readJSONMCPServersParsed(raw []byte, format mcpFormat, keyPathOverride []string) []parsedMCPServer {
 	var root map[string]any
-	if err := json.Unmarshal(stripJSONComments(raw), &root); err != nil {
+	if err := json.Unmarshal(runtime.StripJSONC(raw), &root); err != nil {
 		return nil
 	}
 	var cur any = root

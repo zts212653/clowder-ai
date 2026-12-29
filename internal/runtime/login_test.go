@@ -680,3 +680,59 @@ func TestAntigravityProbeFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckCopilotAuthAndStripJSONC(t *testing.T) {
+	t.Parallel()
+	stripEnv := []string{"COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"}
+	cases := []struct {
+		name        string
+		env         map[string]string
+		config      string
+		noFile      bool
+		wantState   string
+		wantAccount string
+	}{
+		{name: "missing config", noFile: true, wantState: AuthStateLoggedOut},
+		{name: "env token", env: map[string]string{"COPILOT_GITHUB_TOKEN": "gho_env"}, noFile: true, wantState: AuthStateLoggedIn, wantAccount: "COPILOT_GITHUB_TOKEN"},
+		{
+			name: "1.0.129 jsonc bom comments trailing commas prefers lastLoggedInUser",
+			config: "\xef\xbb\xbf// GitHub Copilot CLI configuration\r\n" +
+				"/* block comment */\r\n" +
+				"{\r\n" +
+				"  \"loggedInUsers\": [\r\n" +
+				"    {\"host\": \"https://github.com\", \"login\": \"first-user\"}, // inline comment\r\n" +
+				"    {\"host\": \"https://github.com\", \"login\": \"wayno9386\",},\r\n" +
+				"  ],\r\n" +
+				"  \"lastLoggedInUser\": {\"host\": \"https://github.com\", \"login\": \"wayno9386\",},\r\n" +
+				"  \"trustedFolders\": [\"C:\\\\Users\\\\wayno\\\\\\\" // keep\"],\r\n" +
+				"}\r\n",
+			wantState: AuthStateLoggedIn, wantAccount: "wayno9386",
+		},
+		{name: "camelCase loggedInUsers only", config: "// hdr\n{\"lastLoggedInUser\": null, \"loggedInUsers\": [{\"host\": \"https://github.com\", \"login\": \"alice\"}]}", wantState: AuthStateLoggedIn, wantAccount: "alice"},
+		{name: "legacy snake_case last_logged_in_user object", config: `{"last_logged_in_user":{"host":"https://github.com","login":"octocat"}}`, wantState: AuthStateLoggedIn, wantAccount: "octocat"},
+		{name: "token with loggedInUsers keeps account", config: `{"oauth_token":"gho_1","loggedInUsers":[{"login":"bob"}]}`, wantState: AuthStateLoggedIn, wantAccount: "bob"},
+		{name: "plaintext copilot_tokens map", config: `{"copilot_tokens":{"https://github.com:octocat":"gho_1"}}`, wantState: AuthStateLoggedIn},
+		{name: "unauthenticated empty users", config: "// hdr\n{\"storeTokenPlaintext\": true, \"loggedInUsers\": [], \"lastLoggedInUser\": {}}", wantState: AuthStateUnknown},
+		{name: "malformed double comma", config: `{"loggedInUsers":[{"login":"a"},,]}`, wantState: AuthStateUnknown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if !tc.noFile {
+				if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(tc.config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			extra := map[string]string{"COPILOT_HOME": dir}
+			for k, v := range tc.env {
+				extra[k] = v
+			}
+			ctx := withProbeEnv(context.Background(), ProbeEnvOverrides{ExtraEnv: extra, StripEnv: stripEnv})
+			got := checkCopilotAuth(ctx, "")
+			if got.State != tc.wantState || got.Account != tc.wantAccount {
+				t.Fatalf("checkCopilotAuth = %+v, want state=%q account=%q", got, tc.wantState, tc.wantAccount)
+			}
+		})
+	}
+}
