@@ -253,6 +253,10 @@ export const supportsDesktopPluginAuth = (): boolean => Boolean(getDesktopBridge
 export const supportsDesktopDownload = (): boolean => Boolean(getDesktopBridgeInfo()?.supportsDownload);
 export const supportsDesktopSystemFonts = (): boolean => Boolean(getDesktopBridgeInfo()?.supportsSystemFonts);
 export const getDesktopPlatform = (): string => getDesktopBridgeInfo()?.platform ?? "";
+export const supportsDesktopTraySocial = (): boolean => {
+  const platform = getDesktopPlatform();
+  return isDesktopApp() && (platform === "darwin" || platform === "windows");
+};
 
 export const fetchDesktopSystemFonts = (refresh = false): Promise<DesktopSystemFontsResponse | null> =>
   bridgeJson<DesktopSystemFontsResponse>(refresh ? "/fonts?refresh=1" : "/fonts", { method: "GET" });
@@ -437,13 +441,10 @@ export async function clearDesktopNativeNotification(tag: string): Promise<void>
   if (tag) await bridgeFetch("/notify/clear", { method: "POST", body: { tag } });
 }
 
-export function setDesktopBadgeCount(count: number, extra?: { workCount?: number; social?: unknown }): Promise<boolean> {
+export function setDesktopBadgeCount(count: number, social?: unknown): Promise<boolean> {
   const normalized = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
-  if (!extra) return bridgeOk("/badge", { count: normalized });
-  const body: Record<string, unknown> = { count: normalized };
-  if (extra.workCount !== undefined) body.workCount = Number.isFinite(extra.workCount) ? Math.max(0, Math.floor(extra.workCount)) : 0;
-  if (extra.social !== undefined) body.social = extra.social;
-  return bridgeOk("/badge", body);
+  if (social === undefined) return bridgeOk("/badge", { count: normalized });
+  return bridgeOk("/badge", { count: normalized, social });
 }
 
 export const openDesktopNotificationSettings = (): Promise<boolean> => bridgeOk("/settings");

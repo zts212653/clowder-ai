@@ -212,7 +212,6 @@ export function countUnreadBadgeTopics(
   const keys = new Set<string>();
   for (const entry of buildInboxPendingEntries(pendingApprovals, topics)) {
     if (entry.topicMuted || (entry.topicId && mutedTopicIds.has(entry.topicId))) continue;
-    if (excluded && entry.topicId && excluded.has(entry.topicId)) continue;
     keys.add(entry.topicId || entry.key);
   }
   const activeViewed = opts?.activeViewedTopicId ?? null;

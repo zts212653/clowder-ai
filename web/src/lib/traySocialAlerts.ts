@@ -37,11 +37,6 @@ export interface DesktopTraySocialPayload {
   items?: DesktopTraySocialItem[];
 }
 
-export interface DesktopBadgeExtra {
-  workCount?: number;
-  social?: DesktopTraySocialPayload;
-}
-
 export const DEVICE_TOPIC_EXTERNAL_KEY_PREFIX = "clowder:device:";
 const MAX_TRAY_SOCIAL_ITEMS = 8;
 const TRAY_AVATAR_CACHE_LIMIT = 64;
@@ -189,18 +184,14 @@ export function buildTraySocialAlertDrafts(args: {
   const L = (zh: string, en: string) => tr(zh, en, resolvedLocale);
 
   const drafts: TraySocialAlertDraft[] = [];
-  const seenTopicIds = new Set<string>();
   const topicIds = new Set<string>();
 
   for (const item of socialItems) {
     if (!item.topicId || item.muted || item.topic?.archived) continue;
-    const isUnread = item.unread > 0 || item.hasAttention;
-    if (!isUnread) continue;
-    if (seenTopicIds.has(item.topicId)) continue;
-    seenTopicIds.add(item.topicId);
+    // Only count genuine unread messages — pending approvals stay on the numeric badge.
+    if (item.unread <= 0 || topicIds.has(item.topicId)) continue;
     topicIds.add(item.topicId);
 
-    const unreadCount = Math.max(1, item.unread || item.pendingApprovals || 1);
     const isDirect = item.kind === "friend" || Boolean(item.isDirect);
     const avatar: TrayAvatarSpec =
       isDirect || !item.group
@@ -215,7 +206,7 @@ export function buildTraySocialAlertDrafts(args: {
       name: item.name,
       preview: formatSocialConversationSubtitle(item, L),
       time: formatWeChatTime(item.activityAt, resolvedLocale, nowMs),
-      unread: unreadCount,
+      unread: item.unread,
       kind: isDirect ? "friend" : "group",
       activityAt: item.activityAt,
       avatar,
@@ -223,15 +214,14 @@ export function buildTraySocialAlertDrafts(args: {
   }
 
   for (const tp of topics) {
-    if (tp.archived || tp.muted || seenTopicIds.has(tp.id)) continue;
+    if (tp.archived || tp.muted || topicIds.has(tp.id)) continue;
     const isDevice = isOwnedDeviceTopic(tp);
     const isThread = isFriendThreadTopic(tp);
     if (!isDevice && !isThread) continue;
     if (activeViewedTopicId && tp.id === activeViewedTopicId) continue;
-    const hasUnread = (tp.unreadCount ?? 0) > 0 || tp.status === "needs_reply" || tp.status === "error";
-    if (!hasUnread) continue;
+    const unreadCount = tp.unreadCount ?? 0;
+    if (unreadCount <= 0) continue;
 
-    seenTopicIds.add(tp.id);
     topicIds.add(tp.id);
     const activityAt = getTopicActivityTimestamp(tp);
     if (isThread) {
@@ -243,7 +233,7 @@ export function buildTraySocialAlertDrafts(args: {
         name,
         preview: formatDeviceOrThreadPreview(tp, name, L),
         time: formatWeChatTime(activityAt, resolvedLocale, nowMs),
-        unread: Math.max(1, tp.unreadCount ?? 0),
+        unread: unreadCount,
         kind: "friend",
         activityAt,
         avatar: resolveHumanAvatarSpec(friend?.avatar, name, "?"),
@@ -255,7 +245,7 @@ export function buildTraySocialAlertDrafts(args: {
         name,
         preview: formatDeviceOrThreadPreview(tp, name, L),
         time: formatWeChatTime(activityAt, resolvedLocale, nowMs),
-        unread: Math.max(1, tp.unreadCount ?? 0),
+        unread: unreadCount,
         kind: "device",
         activityAt,
         avatar: { kind: "device", key: `dev:${extractHumanInitial(name, "D")}`, initial: extractHumanInitial(name, "D") },
@@ -272,8 +262,9 @@ export function buildTraySocialAlertDrafts(args: {
   let totalUnread = 0;
   for (const d of drafts) totalUnread += d.unread;
 
+  // Keep the full unread list so flash tracking sees conversations beyond the 8-row popover window.
   return {
-    items: drafts.slice(0, MAX_TRAY_SOCIAL_ITEMS),
+    items: drafts,
     totalUnread,
     topicIds,
   };
@@ -295,25 +286,37 @@ export function createTraySocialFlashTracker(): TraySocialFlashTracker {
   };
 }
 
+export interface AdvanceTrayFlashOptions {
+  /** False before the initial topic snapshot finishes loading so startup unread never flashes. */
+  ready?: boolean;
+  /** False when muted or alerts disabled: keeps tracking baseline without flashing. */
+  allowFlash?: boolean;
+}
+
 /**
- * Advances flashKey only when an unread social conversation arrives or grows
- * after the initial snapshot — reading/clearing items or toggling theme/privacy
- * will not spuriously re-trigger the tray flash animation.
+ * Advances flashKey only when an unread social conversation genuinely arrives or grows
+ * after the initial snapshot — reading/clearing items, muting, or overflow promotion
+ * beyond the 8-item popover window will not spuriously trigger a flash.
  */
 export function advanceTraySocialFlashKey(
   tracker: TraySocialFlashTracker,
-  items: readonly Pick<TraySocialAlertDraft, "topicId" | "unread" | "activityAt">[],
+  allItems: readonly Pick<TraySocialAlertDraft, "topicId" | "unread" | "activityAt">[],
+  opts: AdvanceTrayFlashOptions = {},
 ): string {
+  const ready = opts.ready !== false;
+  const allowFlash = opts.allowFlash !== false;
+  if (!ready) {
+    return tracker.lastKey;
+  }
+
   const nextMap = new Map<string, { unread: number; activityAt: string }>();
   let hasNewIncoming = false;
 
-  for (const it of items) {
+  for (const it of allItems) {
     nextMap.set(it.topicId, { unread: it.unread, activityAt: it.activityAt });
     if (!tracker.initialized) continue;
     const prev = tracker.byTopic.get(it.topicId);
-    if (!prev) {
-      hasNewIncoming = true;
-    } else if (it.unread > prev.unread) {
+    if (!prev || it.unread > prev.unread) {
       hasNewIncoming = true;
     } else if (it.activityAt && prev.activityAt && it.activityAt !== prev.activityAt) {
       const nextTs = Date.parse(it.activityAt);
@@ -329,13 +332,13 @@ export function advanceTraySocialFlashKey(
     tracker.initialized = true;
     return tracker.lastKey;
   }
-  if (items.length === 0) {
+  if (allItems.length === 0) {
     tracker.lastKey = "";
     return "";
   }
-  if (hasNewIncoming) {
+  if (hasNewIncoming && allowFlash) {
     tracker.seq += 1;
-    tracker.lastKey = `${tracker.seq}:${items[0].topicId}:${items[0].unread}`;
+    tracker.lastKey = `${tracker.seq}:${allItems[0].topicId}:${allItems[0].unread}`;
   }
   return tracker.lastKey;
 }
@@ -558,8 +561,9 @@ export async function buildDesktopTraySocialPayload(args: {
   if (mode === "off" || drafts.length === 0) {
     return { mode, hidePreview, dark, totalUnread: 0, items: [] };
   }
-  const icons = await Promise.all(drafts.map((d) => renderTrayAvatarPNG(d.avatar, dark)));
-  const items: DesktopTraySocialItem[] = drafts.map((d, idx) => ({
+  const visible = drafts.slice(0, MAX_TRAY_SOCIAL_ITEMS);
+  const icons = await Promise.all(visible.map((d) => renderTrayAvatarPNG(d.avatar, dark)));
+  const items: DesktopTraySocialItem[] = visible.map((d, idx) => ({
     topicId: d.topicId,
     name: d.name,
     preview: d.preview,

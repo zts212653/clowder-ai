@@ -6,6 +6,7 @@ import {
   setDesktopBadgeCount,
   subscribeDesktopTrayPrivacyChange,
   subscribeDesktopWindowState,
+  supportsDesktopTraySocial,
   supportsEmbeddedBrowser,
 } from "../lib/desktopBridge";
 import {
@@ -49,6 +50,7 @@ export interface DesktopWindowFocusState {
 export interface UseDesktopWindowAndBadgesOptions {
   focusState: DesktopWindowFocusState;
   topics: Topic[];
+  topicsLoaded: boolean;
   pendingApprovals: Approval[];
   socialItems: readonly SidebarSocialItem[];
   friends: readonly FriendView[];
@@ -164,19 +166,21 @@ export function useDesktopWindowFocus({
   return { windowFocused, windowFocusedRef, activeViewedTopicId, topicPendingCounts };
 }
 
-function serializeSocialSyncSignature(args: {
-  desktopBadgeCount: number;
-  workBadgeCount: number;
+interface DesktopBadgeSyncInput {
+  count: number;
+  socialSupported: boolean;
   mode: NotificationPrefs["trayFriendStyle"];
   hidePreview: boolean;
   dark: boolean;
   flashKey: string;
   totalUnread: number;
   drafts: readonly TraySocialAlertDraft[];
-}): string {
-  const head = `${args.desktopBadgeCount}|${args.workBadgeCount}|${args.mode}|${args.hidePreview ? 1 : 0}|${args.dark ? 1 : 0}|${args.flashKey}|${args.totalUnread}`;
-  if (args.mode === "off" || args.drafts.length === 0) return head;
-  const rows = args.drafts.map(
+}
+
+function serializeBadgeSyncKey(s: DesktopBadgeSyncInput): string {
+  const head = `${s.count}|${s.socialSupported ? 1 : 0}|${s.mode}|${s.hidePreview ? 1 : 0}|${s.dark ? 1 : 0}|${s.flashKey}|${s.totalUnread}`;
+  if (!s.socialSupported || s.mode === "off" || s.drafts.length === 0) return head;
+  const rows = s.drafts.slice(0, 8).map(
     (d) => `${d.topicId}\x1f${d.name}\x1f${d.preview}\x1f${d.time}\x1f${d.unread}\x1f${d.kind}\x1f${d.avatar.key}`,
   );
   return `${head}::${rows.join("\x1e")}`;
@@ -185,33 +189,12 @@ function serializeSocialSyncSignature(args: {
 function useBadgeSyncEffects(params: {
   topics: Topic[];
   unreadBadgeCount: number;
-  desktopBadgeCount: number;
-  workBadgeCount: number;
-  socialMode: NotificationPrefs["trayFriendStyle"];
-  socialHidePreview: boolean;
-  socialDark: boolean;
-  socialDrafts: readonly TraySocialAlertDraft[];
-  socialTotalUnread: number;
-  socialFlashKey: string;
+  syncInput: DesktopBadgeSyncInput;
   onChangeTrayHidePreview?: (hidePreview: boolean) => void;
   uiStyle: UIStyle;
   resolvedLocale: Locale;
 }) {
-  const {
-    topics,
-    unreadBadgeCount,
-    desktopBadgeCount,
-    workBadgeCount,
-    socialMode,
-    socialHidePreview,
-    socialDark,
-    socialDrafts,
-    socialTotalUnread,
-    socialFlashKey,
-    onChangeTrayHidePreview,
-    uiStyle,
-    resolvedLocale,
-  } = params;
+  const { topics, unreadBadgeCount, syncInput, onChangeTrayHidePreview, uiStyle, resolvedLocale } = params;
   const [badgeFailed, setBadgeFailed] = useState(false);
   const [badgeRetry, setBadgeRetry] = useState(0);
 
@@ -219,81 +202,40 @@ function useBadgeSyncEffects(params: {
   onChangeHideRef.current = onChangeTrayHidePreview;
 
   useEffect(() => {
-    if (!isDesktopApp()) return;
+    if (!supportsDesktopTraySocial()) return;
     return subscribeDesktopTrayPrivacyChange((hidePreview) => {
       onChangeHideRef.current?.(hidePreview);
     });
   }, []);
 
-  const syncSig = useMemo(
-    () =>
-      serializeSocialSyncSignature({
-        desktopBadgeCount,
-        workBadgeCount,
-        mode: socialMode,
-        hidePreview: socialHidePreview,
-        dark: socialDark,
-        flashKey: socialFlashKey,
-        totalUnread: socialTotalUnread,
-        drafts: socialDrafts,
-      }),
-    [
-      desktopBadgeCount,
-      workBadgeCount,
-      socialMode,
-      socialHidePreview,
-      socialDark,
-      socialFlashKey,
-      socialTotalUnread,
-      socialDrafts,
-    ],
-  );
-
-  const latestSyncInputsRef = useRef({
-    desktopBadgeCount,
-    workBadgeCount,
-    socialMode,
-    socialHidePreview,
-    socialDark,
-    socialDrafts,
-    socialTotalUnread,
-    socialFlashKey,
-  });
-  latestSyncInputsRef.current = {
-    desktopBadgeCount,
-    workBadgeCount,
-    socialMode,
-    socialHidePreview,
-    socialDark,
-    socialDrafts,
-    socialTotalUnread,
-    socialFlashKey,
-  };
+  const syncKey = serializeBadgeSyncKey(syncInput);
+  const latestSyncRef = useRef(syncInput);
+  latestSyncRef.current = syncInput;
 
   useEffect(() => {
     if (!isDesktopApp()) return;
     let current = true;
-    const snap = latestSyncInputsRef.current;
-    void buildDesktopTraySocialPayload({
-      mode: snap.socialMode,
-      hidePreview: snap.socialHidePreview,
-      dark: snap.socialDark,
-      drafts: snap.socialDrafts,
-      totalUnread: snap.socialTotalUnread,
-      flashKey: snap.socialFlashKey,
-    }).then((social) => {
+    const snap = latestSyncRef.current;
+    const send = async () => {
+      const social = snap.socialSupported
+        ? await buildDesktopTraySocialPayload({
+            mode: snap.mode,
+            hidePreview: snap.hidePreview,
+            dark: snap.dark,
+            drafts: snap.drafts,
+            totalUnread: snap.totalUnread,
+            flashKey: snap.flashKey,
+          })
+        : undefined;
       if (!current) return;
-      void setDesktopBadgeCount(snap.desktopBadgeCount, {
-        workCount: snap.workBadgeCount,
-        social,
-      }).then((ok) => {
-        if (current) setBadgeFailed(!ok);
-      });
-    });
+      const ok = await setDesktopBadgeCount(snap.count, social);
+      if (current) setBadgeFailed(!ok);
+    };
+    void send();
     return () => {
       current = false;
     };
-  }, [syncSig, badgeRetry]);
+  }, [syncKey, badgeRetry]);
 
   const brandTitle = getStyleCopy(uiStyle, resolvedLocale).brandTitle;
 
@@ -319,6 +261,7 @@ function useBadgeSyncEffects(params: {
 export function useDesktopWindowAndBadges({
   focusState,
   topics,
+  topicsLoaded,
   pendingApprovals,
   socialItems,
   friends,
@@ -330,6 +273,7 @@ export function useDesktopWindowAndBadges({
 }: UseDesktopWindowAndBadgesOptions) {
   const { windowFocused, windowFocusedRef, activeViewedTopicId, topicPendingCounts } = focusState;
   const isDark = useSyncExternalStore(subscribeThemeDark, getThemeDarkSnapshot, () => false);
+  const socialSupported = supportsDesktopTraySocial();
 
   const inboxPendingCount = useMemo(
     () => buildInboxPendingEntries(pendingApprovals, topics).length,
@@ -360,21 +304,23 @@ export function useDesktopWindowAndBadges({
     [socialItems, topics, friendsByDeviceId, activeViewedTopicId, resolvedLocale, presetAvatarByAdapter],
   );
 
+  const traySocialActive = socialSupported && notificationPrefs.trayFriendStyle !== "off";
   const flashTrackerRef = useRef(createTraySocialFlashTracker());
-  const socialFlashKey = useMemo(() => {
-    if (notificationPrefs.trayFriendStyle === "off") {
-      return advanceTraySocialFlashKey(flashTrackerRef.current, []);
-    }
-    return advanceTraySocialFlashKey(flashTrackerRef.current, socialBuild.items);
-  }, [notificationPrefs.trayFriendStyle, socialBuild.items]);
+  const socialFlashKey = useMemo(
+    () =>
+      advanceTraySocialFlashKey(flashTrackerRef.current, socialBuild.items, {
+        ready: topicsLoaded,
+        allowFlash: traySocialActive && !notificationPrefs.muted,
+      }),
+    [traySocialActive, notificationPrefs.muted, topicsLoaded, socialBuild.items],
+  );
 
   const unreadBadgeCount = useMemo(
     () => countUnreadBadgeTopics(pendingApprovals, topics, { activeViewedTopicId }),
     [pendingApprovals, topics, activeViewedTopicId],
   );
-  const splitSocialFromNumericBadge =
-    isDesktopApp() && notificationPrefs.trayFriendStyle !== "off" && socialBuild.topicIds.size > 0;
-  const workUnreadBadgeCount = useMemo(
+  const splitSocialFromNumericBadge = traySocialActive && socialBuild.topicIds.size > 0;
+  const numericBadgeCount = useMemo(
     () =>
       splitSocialFromNumericBadge
         ? countUnreadBadgeTopics(pendingApprovals, topics, {
@@ -385,19 +331,19 @@ export function useDesktopWindowAndBadges({
     [splitSocialFromNumericBadge, pendingApprovals, topics, activeViewedTopicId, socialBuild.topicIds, unreadBadgeCount],
   );
 
-  const desktopBadgeCount = notificationPrefs.desktopBadgeEnabled ? workUnreadBadgeCount : 0;
-
   const { badgeFailed, retryBadge } = useBadgeSyncEffects({
     topics,
     unreadBadgeCount,
-    desktopBadgeCount,
-    workBadgeCount: desktopBadgeCount,
-    socialMode: notificationPrefs.trayFriendStyle,
-    socialHidePreview: notificationPrefs.trayFriendHidePreview,
-    socialDark: isDark,
-    socialDrafts: socialBuild.items,
-    socialTotalUnread: socialBuild.totalUnread,
-    socialFlashKey,
+    syncInput: {
+      count: notificationPrefs.desktopBadgeEnabled ? numericBadgeCount : 0,
+      socialSupported,
+      mode: notificationPrefs.trayFriendStyle,
+      hidePreview: notificationPrefs.trayFriendHidePreview,
+      dark: isDark,
+      flashKey: socialFlashKey,
+      totalUnread: socialBuild.totalUnread,
+      drafts: socialBuild.items,
+    },
     onChangeTrayHidePreview,
     uiStyle,
     resolvedLocale,

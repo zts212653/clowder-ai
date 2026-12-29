@@ -60,6 +60,9 @@ var (
 	procPopSetBkMode        = modPopGdi32.NewProc("SetBkMode")
 	procPopSetTextColor     = modPopGdi32.NewProc("SetTextColor")
 	procPopCreateFontW      = modPopGdi32.NewProc("CreateFontW")
+	procPopSaveDC           = modPopGdi32.NewProc("SaveDC")
+	procPopRestoreDC        = modPopGdi32.NewProc("RestoreDC")
+	procPopIntersectClip    = modPopGdi32.NewProc("IntersectClipRect")
 	procPopAlphaBlend       = modPopMsimg32.NewProc("AlphaBlend")
 )
 
@@ -194,24 +197,13 @@ func (p *windowsTrayPopover) renderContent(dc uintptr, w, h int, st trayPopoverS
 
 	titleText, totalText, privText := formatTrayPopoverCopy(st)
 
-	titleRC := w32.RECT{
-		Left:   int32(pad + p.scale(10)),
-		Top:    int32(pad),
-		Right:  int32(pad + p.scale(110)),
-		Bottom: int32(pad + headerH),
-	}
-	drawWinText(dc, fontTitle, titleCol, titleText, titleRC, winDtLeft|winDtVCenter|winDtSingleLine|winDtNoPrefix)
+	drawWinText(dc, fontTitle, titleCol, titleText, winRectOf(pad+p.scale(10), pad, pad+p.scale(110), pad+headerH), winDtLeft|winDtVCenter|winDtSingleLine|winDtNoPrefix)
 
-	totalRC := w32.RECT{
-		Left:   int32(pad + p.scale(76)),
-		Top:    int32(pad),
-		Right:  int32(w - pad - p.scale(94)),
-		Bottom: int32(pad + headerH),
-	}
+	totalLeft := pad + p.scale(76)
 	if st.Locale == "en" {
-		totalRC.Left = int32(pad + p.scale(68))
+		totalLeft = pad + p.scale(68)
 	}
-	drawWinText(dc, fontSub, subCol, totalText, totalRC, winDtLeft|winDtVCenter|winDtSingleLine|winDtNoPrefix)
+	drawWinText(dc, fontSub, subCol, totalText, winRectOf(totalLeft, pad, w-pad-p.scale(94), pad+headerH), winDtLeft|winDtVCenter|winDtSingleLine|winDtNoPrefix)
 
 	privW := p.scale(84)
 	if st.Locale == "en" {
@@ -228,27 +220,32 @@ func (p *windowsTrayPopover) renderContent(dc uintptr, w, h int, st trayPopoverS
 		activePrivCol = privHoverCol
 	}
 	drawWinEyeIcon(dc, p.privacyRect.Left+p.scale(4), (p.privacyRect.Top+p.privacyRect.Bottom)/2, p.scale(14), activePrivCol, st.HidePreview)
-	privTextRC := w32.RECT{
-		Left:   int32(p.privacyRect.Left + p.scale(22)),
-		Top:    int32(p.privacyRect.Top),
-		Right:  int32(p.privacyRect.Right),
-		Bottom: int32(p.privacyRect.Bottom),
-	}
-	drawWinText(dc, fontSub, activePrivCol, privText, privTextRC, winDtLeft|winDtVCenter|winDtSingleLine|winDtNoPrefix)
+	drawWinText(dc, fontSub, activePrivCol, privText, winRectOf(p.privacyRect.Left+p.scale(22), p.privacyRect.Top, p.privacyRect.Right, p.privacyRect.Bottom), winDtLeft|winDtVCenter|winDtSingleLine|winDtNoPrefix)
 
-	listTop := pad + headerH
-	listBottom := h - pad
-	p.rowRects = p.rowRects[:0]
+	p.clampScroll(len(st.Items))
+	vp := p.listViewport(w, h)
+	p.visibleRows = p.visibleRows[:0]
 	avaSize := p.scale(38)
 	avaRadius := p.scale(10)
 
+	// Clip list rendering to the exact viewport used for hit-testing so scrolled rows never bleed into the header.
+	savedDC, _, _ := procPopSaveDC.Call(dc)
+	procPopIntersectClip.Call(dc, uintptr(vp.Left), uintptr(vp.Top), uintptr(vp.Right), uintptr(vp.Bottom))
+	defer func() {
+		if savedDC != 0 {
+			procPopRestoreDC.Call(dc, savedDC)
+		}
+	}()
+
 	for i, it := range st.Items {
-		ry := listTop + i*rowH - p.scrollY
-		rc := trayRect{Left: pad, Top: ry, Right: w - pad, Bottom: ry + rowH}
-		p.rowRects = append(p.rowRects, rc)
-		if rc.Bottom <= listTop || rc.Top >= listBottom {
+		ry := vp.Top + i*rowH - p.scrollY
+		rc := trayRect{Left: vp.Left, Top: ry, Right: vp.Right, Bottom: ry + rowH}
+		visRC, ok := intersectTrayRect(rc, vp)
+		if !ok {
 			continue
 		}
+		p.visibleRows = append(p.visibleRows, winVisibleRow{topicID: it.TopicID, index: i, rect: visRC})
+
 		if i == p.hoverRow {
 			fillRoundRect(dc, rc.Left, rc.Top, rc.Right, rc.Bottom, p.scale(10), hoverCol)
 		}
@@ -264,13 +261,7 @@ func (p *windowsTrayPopover) renderContent(dc uintptr, w, h int, st trayPopoverS
 		rightEdge := rc.Right - p.scale(10)
 		rightColW := p.scale(44)
 		if it.Time != "" {
-			tRC := w32.RECT{
-				Left:   int32(rightEdge - rightColW),
-				Top:    int32(rc.Top + p.scale(9)),
-				Right:  int32(rightEdge),
-				Bottom: int32(rc.Top + p.scale(25)),
-			}
-			drawWinText(dc, fontTime, timeCol, it.Time, tRC, winDtRight|winDtVCenter|winDtSingleLine|winDtNoPrefix)
+			drawWinText(dc, fontTime, timeCol, it.Time, winRectOf(rightEdge-rightColW, rc.Top+p.scale(9), rightEdge, rc.Top+p.scale(25)), winDtRight|winDtVCenter|winDtSingleLine|winDtNoPrefix)
 		}
 		unreadLabel := formatBadgeLabel(it.Unread)
 		if unreadLabel != "" {
@@ -279,34 +270,20 @@ func (p *windowsTrayPopover) renderContent(dc uintptr, w, h int, st trayPopoverS
 			pillLeft := rightEdge - pillW
 			pillTop := rc.Top + p.scale(30)
 			fillRoundRect(dc, pillLeft, pillTop, rightEdge, pillTop+pillH, pillH/2, redCol)
-			bRC := w32.RECT{
-				Left:   int32(pillLeft),
-				Top:    int32(pillTop),
-				Right:  int32(rightEdge),
-				Bottom: int32(pillTop + pillH),
-			}
-			drawWinText(dc, fontBadge, rgbColor(255, 255, 255), unreadLabel, bRC, winDtCenter|winDtVCenter|winDtSingleLine|winDtNoPrefix)
+			drawWinText(dc, fontBadge, rgbColor(255, 255, 255), unreadLabel, winRectOf(pillLeft, pillTop, rightEdge, pillTop+pillH), winDtCenter|winDtVCenter|winDtSingleLine|winDtNoPrefix)
 		}
 
 		textLeft := avaX + avaSize + p.scale(11)
 		textRight := rightEdge - rightColW - p.scale(8)
-		nameRC := w32.RECT{
-			Left:   int32(textLeft),
-			Top:    int32(rc.Top + p.scale(8)),
-			Right:  int32(textRight),
-			Bottom: int32(rc.Top + p.scale(28)),
-		}
-		drawWinText(dc, fontName, titleCol, it.Name, nameRC, winDtLeft|winDtVCenter|winDtSingleLine|winDtNoPrefix|winDtEndEllipsis)
+		drawWinText(dc, fontName, titleCol, it.Name, winRectOf(textLeft, rc.Top+p.scale(8), textRight, rc.Top+p.scale(28)), winDtLeft|winDtVCenter|winDtSingleLine|winDtNoPrefix|winDtEndEllipsis)
 
 		prevText := formatTrayPopoverItemPreview(it, st.HidePreview, st.Locale)
-		subRC := w32.RECT{
-			Left:   int32(textLeft),
-			Top:    int32(rc.Top + p.scale(29)),
-			Right:  int32(textRight),
-			Bottom: int32(rc.Top + p.scale(48)),
-		}
-		drawWinText(dc, fontSub, subCol, prevText, subRC, winDtLeft|winDtVCenter|winDtSingleLine|winDtNoPrefix|winDtEndEllipsis)
+		drawWinText(dc, fontSub, subCol, prevText, winRectOf(textLeft, rc.Top+p.scale(29), textRight, rc.Top+p.scale(48)), winDtLeft|winDtVCenter|winDtSingleLine|winDtNoPrefix|winDtEndEllipsis)
 	}
+}
+
+func winRectOf(left, top, right, bottom int) w32.RECT {
+	return w32.RECT{Left: int32(left), Top: int32(top), Right: int32(right), Bottom: int32(bottom)}
 }
 
 func rgbColor(r, g, b uint8) uint32 {

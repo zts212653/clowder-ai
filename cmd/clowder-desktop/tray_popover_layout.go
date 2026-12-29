@@ -22,6 +22,16 @@ func (r trayRect) Contains(x, y int) bool {
 	return x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom
 }
 
+func intersectTrayRect(a, b trayRect) (trayRect, bool) {
+	out := trayRect{
+		Left:   max(a.Left, b.Left),
+		Top:    max(a.Top, b.Top),
+		Right:  min(a.Right, b.Right),
+		Bottom: min(a.Bottom, b.Bottom),
+	}
+	return out, out.Right > out.Left && out.Bottom > out.Top
+}
+
 // trayPopoverContentHeightDIP returns the logical height of the popover for n rows.
 func trayPopoverContentHeightDIP(itemCount int) int {
 	if itemCount <= 0 {
