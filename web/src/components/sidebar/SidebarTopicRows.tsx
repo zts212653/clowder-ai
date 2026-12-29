@@ -469,25 +469,19 @@ function TreeCollapsedBadges({
 
 function TopicRowTrailingMeta({
   topic: t,
-  treeRow,
-  isWorking,
   hasActiveSchedule,
   hidePin,
   pendingCount,
   ownUnreadCount,
   collapsedDescUnread,
-  onExpand,
   L,
 }: {
   topic: Topic;
-  treeRow?: SidebarTreeRow;
-  isWorking: boolean;
   hasActiveSchedule: boolean;
   hidePin: boolean;
   pendingCount: number;
   ownUnreadCount: number;
   collapsedDescUnread: number;
-  onExpand: () => void;
   L: LocalizeFn;
 }) {
   const totalUnreadCount = ownUnreadCount + collapsedDescUnread;
@@ -505,14 +499,6 @@ function TopicRowTrailingMeta({
         : L(`${ownUnreadCount} 条未读消息`, `${ownUnreadCount} unread messages`);
   return (
     <>
-      {treeRow && (
-        <TreeCollapsedBadges
-          row={treeRow}
-          isWorking={isWorking}
-          onExpand={onExpand}
-          L={L}
-        />
-      )}
       {t.endlessMode && !t.archived && (
         <InfinityIcon
           size={12}
@@ -727,17 +713,15 @@ export function SidebarTopicRow({
         )}
         <TopicRowTrailingMeta
           topic={t}
-          treeRow={treeRow}
-          isWorking={isWorking}
           hasActiveSchedule={hasActiveSchedule}
           hidePin={Boolean(pinnedOrigin)}
           pendingCount={ctx.topicPendingCounts?.get(t.id) ?? 0}
           ownUnreadCount={ownUnreadCount}
           collapsedDescUnread={collapsedDescUnread}
-          onExpand={toggleBranch}
           L={L}
         />
         {showActions && <CompactTopicRowActions topic={t} ctx={ctx} L={L} />}
+        {treeRow && <TreeCollapsedBadges row={treeRow} isWorking={isWorking} onExpand={toggleBranch} L={L} />}
       </div>
     </div>
   );
