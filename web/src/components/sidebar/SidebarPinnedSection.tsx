@@ -9,9 +9,10 @@ import {
   formatPinnedOriginInfo,
 } from "../../lib/sidebarView";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
-import type { SidebarTopUnit } from "../../lib/topicTree";
+import type { BuiltSidebarTree } from "../../lib/topicTree";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
-import { SidebarTopicRow, type SidebarRowContext } from "./SidebarTopicRows";
+import type { SidebarRowContext } from "./SidebarTopicRows";
+import { SidebarUnitsList } from "./SidebarUnitsList";
 
 interface PinnedHoverPreview {
   title: string;
@@ -95,6 +96,7 @@ function SidebarPinnedHeader({
 
 export function SidebarPinnedSection({
   pinnedItems,
+  pinnedTree,
   urgentStyle,
   enableDrag,
   inFilter = false,
@@ -105,6 +107,7 @@ export function SidebarPinnedSection({
   rowCtx,
 }: {
   pinnedItems: Topic[];
+  pinnedTree: BuiltSidebarTree;
   urgentStyle: boolean;
   enableDrag: boolean;
   inFilter?: boolean;
@@ -177,35 +180,16 @@ export function SidebarPinnedSection({
     [pinnedItems],
   );
 
-  const pinnedZoneUnits = useMemo<SidebarTopUnit[]>(
-    () =>
-      pinnedItems.map((tp) => ({
-        key: `pin::${tp.id}`,
-        kind: "topic",
-        pinned: true,
-        pinSortOrder: tp.sortOrder ?? 0,
-        pinTopicIds: [tp.id],
-        manualSortOrder: tp.sortOrder ?? 0,
-        allTopicIds: [tp.id],
-        latestCreatedAt: tp.createdAt || "",
-        latestActivity: tp.lastActivityAt || tp.updatedAt || tp.createdAt || "",
-        tieBreakId: tp.id,
-        topic: tp,
-        rows: [],
-      })),
-    [pinnedItems],
-  );
-
-  const summary = useMemo(
-    () =>
-      summarizePinnedSection({
-        pinnedItems,
-        activeTopicId: rowCtx.activeTopicId,
-        isTopicSelectionAllowed: rowCtx.isTopicSelectionAllowed,
-        topicPendingCounts: rowCtx.topicPendingCounts,
-      }),
-    [pinnedItems, rowCtx.activeTopicId, rowCtx.isTopicSelectionAllowed, rowCtx.topicPendingCounts],
-  );
+  const summary = useMemo(() => {
+    const base = summarizePinnedSection({
+      pinnedItems,
+      activeTopicId: rowCtx.activeTopicId,
+      isTopicSelectionAllowed: rowCtx.isTopicSelectionAllowed,
+      topicPendingCounts: rowCtx.topicPendingCounts,
+    });
+    if (base.hasActive || !rowCtx.isTopicSelectionAllowed) return base;
+    return pinnedTree.rows.some((r) => r.descendantActive) ? { ...base, hasActive: true } : base;
+  }, [pinnedItems, pinnedTree.rows, rowCtx.activeTopicId, rowCtx.isTopicSelectionAllowed, rowCtx.topicPendingCounts]);
 
   if (pinnedItems.length === 0) return null;
 
@@ -213,33 +197,21 @@ export function SidebarPinnedSection({
   const isCollapsed = canCollapseSection && collapsed;
 
   const list = (
-    <div className="sb-unit-list">
-      {pinnedItems.map((topic, idx) => (
-        <SidebarTopicRow
-          key={topic.id}
-          topic={topic}
-          urgentStyle={urgentStyle}
-          pinnedOrigin={{
-            ...formatPinnedOriginInfo(topic),
-            showDuplicateTag: duplicateTitleIds.has(topic.id),
-            onHover: schedulePreview,
-            onLeave: clearPreview,
-          }}
-          unitDrag={
-            enableDrag
-              ? {
-                  zoneId: "unit:__global__:pin",
-                  key: `global::pin::${topic.id}`,
-                  index: idx,
-                  zoneUnits: pinnedZoneUnits,
-                  pinnedZone: true,
-                }
-              : undefined
-          }
-          ctx={rowCtx}
-        />
-      ))}
-    </div>
+    <SidebarUnitsList
+      units={pinnedTree.units}
+      hasTreeBranches={pinnedTree.hasTreeBranches}
+      groupId="__global__"
+      disableDrag={!enableDrag}
+      urgentStyle={urgentStyle}
+      showMultiProjectHint={false}
+      pinnedOriginFor={(topic) => ({
+        ...formatPinnedOriginInfo(topic),
+        showDuplicateTag: duplicateTitleIds.has(topic.id),
+        onHover: schedulePreview,
+        onLeave: clearPreview,
+      })}
+      ctx={rowCtx}
+    />
   );
 
   const popoverNode =

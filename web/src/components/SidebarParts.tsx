@@ -89,6 +89,7 @@ function SidebarMainBody({
     return state.pinnedItems.length > 0 ? (
       <SidebarPinnedSection
         pinnedItems={state.pinnedItems}
+        pinnedTree={state.pinnedTree}
         urgentStyle
         enableDrag={false}
         hideHeader
@@ -141,7 +142,7 @@ function SidebarMainBody({
     );
   }
 
-  if (state.regularItems.length > 0) {
+  if (!state.useTopicTree && state.regularItems.length > 0) {
     return (
       <>
         {state.regularItems.map((topic) => (
@@ -220,7 +221,7 @@ export function SidebarMainSection({
       ? "…"
       : state.filterActive
         ? `${state.mainList.length}/${state.pool.length}`
-        : `${state.regularItems.length}`;
+        : `${state.regularVisibleCount}`;
 
   return (
     <div className="sb-section">
@@ -232,6 +233,14 @@ export function SidebarMainSection({
             </span>
             <span className="sb-count">{mainSectionCount}</span>
           </span>
+          {state.viewPrefs.showHiddenSubtopics && !state.archivedOnly && (
+            <span
+              className="sb-sort-hint is-accent"
+              title={L("已显示全部隐藏子话题", "Showing all hidden subtopics")}
+            >
+              {L("含子话题", "Subtopics")}
+            </span>
+          )}
           {state.viewPrefs.sortBy !== "activity" && (
             <span className="sb-sort-hint" title={sortLabel}>
               {sortLabel}
@@ -242,7 +251,7 @@ export function SidebarMainSection({
           <button
             ref={filterBtnRef}
             type="button"
-            className={`icon-btn is-xs sb-filter-btn${filterOpen ? " is-open" : ""}${state.filterActive ? " has-filter" : ""}`}
+            className={`icon-btn is-xs sb-filter-btn${filterOpen ? " is-open" : ""}${state.filterActive || state.viewPrefs.showHiddenSubtopics ? " has-filter" : ""}`}
             title={filterOpen ? undefined : L("分组、排序与筛选", "Group, sort & filter")}
             aria-label={L("分组、排序与筛选", "Group, sort & filter")}
             aria-expanded={filterOpen}
@@ -269,6 +278,7 @@ export function SidebarMainSection({
       {state.filterActive && !state.archivedOnly && showPinnedSection && (
         <SidebarPinnedSection
           pinnedItems={state.pinnedItems}
+          pinnedTree={state.pinnedTree}
           urgentStyle
           enableDrag={false}
           inFilter
@@ -347,6 +357,7 @@ export function SidebarTopicListArea({
           {!state.filterActive && !state.archivedOnly && showPinnedSection && (
             <SidebarPinnedSection
               pinnedItems={state.pinnedItems}
+              pinnedTree={state.pinnedTree}
               urgentStyle={false}
               enableDrag={canDragGlobalPinned}
               collapsed={state.sectionCollapsed.pinned}
@@ -450,6 +461,8 @@ export function SidebarOverlays({
           viewPrefs={state.viewPrefs}
           onChangeGroupBy={state.handleChangeGroupBy}
           onChangeSortBy={state.handleChangeSortBy}
+          hiddenSubtopicsCount={state.hiddenSubtopicsCount}
+          onToggleShowHiddenSubtopics={state.handleToggleShowHiddenSubtopics}
           filter={state.filter}
           filterActive={state.filterActive}
           matchedCount={state.mainList.length}
