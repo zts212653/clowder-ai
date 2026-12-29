@@ -173,6 +173,8 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"POST /api/v1/groups":                                     relayPolicyAllowed,
 	"PATCH /api/v1/groups/{id}":                               relayPolicyAllowed,
 	"POST /api/v1/groups/{id}/invite":                         relayPolicyAllowed,
+	"DELETE /api/v1/groups/{id}/members/{deviceId}":           relayPolicyAllowed,
+	"POST /api/v1/groups/{id}/owner":                          relayPolicyAllowed,
 	"POST /api/v1/groups/{id}/leave":                          relayPolicyAllowed,
 	"POST /api/v1/groups/sync":                                relayPolicyAllowed,
 	"POST /api/v1/groups/{id}/messages":                       relayPolicyAllowed,

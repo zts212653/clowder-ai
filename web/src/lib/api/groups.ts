@@ -48,6 +48,7 @@ export interface CatGroupView {
   myCatIds: string[];
   wakePolicy: CatGroupWakePolicy;
   isDirect?: boolean;
+  ownerDeviceId?: string;
   members: CatGroupMember[];
   working?: CatGroupWorking[];
   failedInviteDeviceIds?: string[];
@@ -205,6 +206,16 @@ export const groupsApi = {
     req<CatGroupSnapshot>(`/api/v1/groups/${encodeURIComponent(groupId)}/invite`, {
       method: "POST",
       body: JSON.stringify({ friendDeviceIds }),
+    }),
+  removeGroupMember: (groupId: string, deviceId: string) =>
+    req<CatGroupSnapshot>(
+      `/api/v1/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(deviceId)}`,
+      { method: "DELETE" },
+    ),
+  transferGroupOwner: (groupId: string, deviceId: string) =>
+    req<CatGroupSnapshot>(`/api/v1/groups/${encodeURIComponent(groupId)}/owner`, {
+      method: "POST",
+      body: JSON.stringify({ deviceId }),
     }),
   leaveGroup: (groupId: string) =>
     req<{ ok: boolean; dissolved: boolean; snapshot: CatGroupSnapshot }>(

@@ -29,7 +29,7 @@ var allowedBusinessTables = map[string]string{
 	"agents":              "configured team members",
 	"approvals":           "unified structured decisions and gated side-effect approvals (ADR 017)",
 	"cat_group_members":   "per-group remote member devices, public keys and exposed cats",
-	"cat_groups":          "local metadata, E2EE key ring and sync cursor for ownerless cat groups",
+	"cat_groups":          "local metadata, owner, E2EE key ring and sync cursor for cat groups",
 	"event_receipts":      "idempotency & rate-limit receipts for external ingress (ADR 009)",
 	"ingress_sources":     "external webhook source registry (ADR 009)",
 	"messages":            "unified public/dm/event/schedule timeline (ADR 001/006/009)",

@@ -322,6 +322,7 @@ CREATE TABLE IF NOT EXISTS cat_groups (
 	my_cat_ids_json TEXT NOT NULL DEFAULT '[]',
 	wake_policy TEXT NOT NULL DEFAULT 'confirm',
 	direct_peer_id TEXT NOT NULL DEFAULT '',
+	owner_device_id TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );

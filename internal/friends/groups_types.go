@@ -141,6 +141,7 @@ type GroupView struct {
 	MyCatIDs              []string                 `json:"myCatIds"`
 	WakePolicy            store.CatGroupWakePolicy `json:"wakePolicy"`
 	IsDirect              bool                     `json:"isDirect,omitempty"`
+	OwnerDeviceID         string                   `json:"ownerDeviceId,omitempty"`
 	Members               []store.CatGroupMember   `json:"members"`
 	Working               []WorkingPayload         `json:"working,omitempty"`
 	FailedInviteDeviceIDs []string                 `json:"failedInviteDeviceIds,omitempty"`

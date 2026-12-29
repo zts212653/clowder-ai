@@ -26,6 +26,13 @@ var (
 	ErrDirectChatNoInvite          = errors.New("1 对 1 好友对话不支持拉入第三方，如需多人协作请新建猫猫群")
 	ErrDirectChatNoRename          = errors.New("1 对 1 好友对话不支持修改名称")
 	ErrDirectChatInvalidWakePolicy = errors.New("1 对 1 好友对话不支持设为「所有人」唤醒策略")
+	ErrDirectChatNoKick            = errors.New("1 对 1 好友对话不支持移出成员，请使用退出对话")
+	ErrDirectChatNoTransferOwner   = errors.New("1 对 1 好友对话不支持转让群主")
+	ErrGroupOwnerOnly              = errors.New("只有群主可以执行此操作")
+	ErrGroupCannotKickSelf         = errors.New("不能移出自己，如需退群请使用退出群聊")
+	ErrGroupMemberNotFound         = errors.New("该成员不在群聊中")
+	ErrHubOwnerUnsupported         = errors.New("当前群服版本暂不支持群主管理，请升级中继服务")
+	ErrGroupOwnerLeaveHubFailed    = errors.New("群服暂时不可用，无法完成群主交接，请稍后重试退出")
 
 	reSafeGroupIdentifier = regexp.MustCompile(`^[A-Za-z0-9_-]{4,64}$`)
 )
