@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type CommonsOverview, type CommonsRowDetail, type CommonsRowsPage } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import { fetchCached, getCached, setCached, VIEW_CACHE_KEYS } from "../../lib/viewCache";
+import { fetchCached, getCached, VIEW_CACHE_KEYS } from "../../lib/viewCache";
 import { commonsRowsCacheKey, PAGE_SIZE } from "./dataCellRenderers";
 import { refreshSucceeded } from "./dataViewUtils";
 
@@ -70,17 +70,13 @@ function useCommonsRowsState(
     if (!tableName) { setRowsPage(null); return false; }
     const seq = ++rowsReqSeqRef.current;
     const cacheKey = commonsRowsCacheKey(tableName, debouncedQuery, sortCol, sortCol ? sortDir : "asc", offset);
-    const hit = getCached<CommonsRowsPage>(cacheKey);
-    if (hit) {
-      shownKeyRef.current = cacheKey;
-      setRowsPage(hit);
-      if (!silent) setRowsErr(null);
-    } else if (!silent) setRowsLoading(true);
+    const hit = silent ? undefined : getCached<CommonsRowsPage>(cacheKey);
+    if (hit) { shownKeyRef.current = cacheKey; setRowsPage(hit); setRowsErr(null); }
+    else if (!silent) setRowsLoading(true);
     try {
-      const page = await api.getCommonsTableRows(tableName, {
+      const page = await fetchCached(cacheKey, () => api.getCommonsTableRows(tableName, {
         q: debouncedQuery || undefined, sort: sortCol || undefined, dir: sortCol ? sortDir : undefined, limit: PAGE_SIZE, offset,
-      });
-      setCached(cacheKey, page, { bucketPrefix: VIEW_CACHE_KEYS.commonsRowsPrefix, maxBucketEntries: 24 });
+      }), { force: true, bucketPrefix: VIEW_CACHE_KEYS.commonsRowsPrefix, maxBucketEntries: 24 });
       if (seq !== rowsReqSeqRef.current) return false;
       shownKeyRef.current = cacheKey;
       setRowsPage(page); setRowsErr(null);
@@ -155,10 +151,15 @@ export function useCommonsData({ mode, refreshRevision, onTableCountChange, onFl
   }, [onTableCountChange, detailState.selectRow, setRowsPage, setRowsErr]);
 
   useEffect(() => { void loadOverview(false); }, [loadOverview]);
-  useEffect(() => { if (selectedTable && mode === "data") void loadRows(selectedTable, false); }, [selectedTable, mode, loadRows]);
+
+  const refreshSeqRef = useRef(0);
+  useEffect(() => {
+    // The view changed, so a round still running can no longer vouch for what is on screen.
+    refreshSeqRef.current++;
+    if (selectedTable && mode === "data") void loadRows(selectedTable, false);
+  }, [selectedTable, mode, loadRows]);
 
   // Shared by manual and automatic refresh. Failures surface through overviewErr / rowsErr.
-  const refreshSeqRef = useRef(0);
   const refresh = useCallback(async (doneLabel: string) => {
     const seq = ++refreshSeqRef.current;
     const [res, rowsOk] = await Promise.all([

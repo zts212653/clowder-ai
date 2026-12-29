@@ -260,10 +260,10 @@ function useCommonsUiPrefs() {
     };
   }, []);
 
-  const flashLabel = useCallback((text: string) => {
+  const flashLabel = useCallback((text: string | null) => {
     setLocalUpdatedLabel(text);
     if (labelTimerRef.current !== null) window.clearTimeout(labelTimerRef.current);
-    labelTimerRef.current = window.setTimeout(() => setLocalUpdatedLabel(null), 2400);
+    if (text !== null) labelTimerRef.current = window.setTimeout(() => setLocalUpdatedLabel(null), 2400);
   }, []);
 
   const handleCopy = (key: string, text: string) => {
@@ -408,6 +408,9 @@ function CommonsDataView({
     hasOverview: Boolean(data.overview), overviewErr: data.overviewErr,
     hasRows: Boolean(data.rowsPage), rowsErr: data.rowsErr,
   });
+  // Once a failure has shown, an earlier success must not light up again when the error clears midway.
+  const { flashLabel } = prefs;
+  useEffect(() => { if (stale || blank) flashLabel(null); }, [stale, blank, flashLabel]);
   const livePill = stale
     ? {
         tone: " is-stale",
