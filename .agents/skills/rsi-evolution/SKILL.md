@@ -35,8 +35,8 @@ last_progress: 一行最新实证结论
 - `## 约束锁尺`（核心）：`seq | source | state | tone | quote | effect`（`state` 含 `已锁/已升代/已焊` 且不含 `待` 计已锁尺）。
 - `## 先验与线索`（核心）：`id | source | state | tone | summary | ref`（`state`：`常驻事实 | 待实测 | 验证中 | 已吸收 | 已证伪`）。
 - `## 死路`（核心）：`title | badge | tone | reason | reopen`。
-- `## 轮次`（核心）：`id | epoch | layer | result | note`（可选 `proxy_delta | truth_delta`；`layer`：`同层调参|换架构|升尺子|改势场`；`result` 负向词优先，首轮基线豁免，晋级写 `净收益|晋级|新冠军`）。
-- **可选三节**（缺省降级）：`## 棘轮`（`### eN` + 末列 `裁决`、可选 `role`）、`## 谱系`（`id|parent|label|state|tone`）、`## 复验`（`mutator|judge|state|tone|detail`，正序，`state`：`晋级新基线/未晋级/待独立复验`，有复验时按序记录保 4 连败熔断）。
+- `## 轮次`（核心）：`id | epoch | layer | result | note`（可选 `proxy_delta | truth_delta`；`layer`：`同层调参|换架构|升尺子|改势场`；`result` 负向词优先，首轮基线豁免，突破轨迹只显示最近 12 次晋级，优先标 `truth_delta`，晋级写 `净收益|晋级|新冠军`）。
+- **可选三节**（缺省降级）：`## 棘轮`（`### eN` + 末列 `裁决`、可选 `role`；另起 `###` 无裁决宽表，首列 `日期`（YYYY-MM-DD），每列一图，如 `~#105 (80.99)` 或 `120ms`，缺测留空，`> 越低越好 目标 100` 可标方向和目标）、`## 谱系`（`id|parent|label|state|tone`）、`## 复验`（`mutator|judge|state|tone|detail`，正序，`state`：`晋级新基线/未晋级/待独立复验`，有复验时按序记录保 4 连败熔断）。
 - **热窗软目标**：`≤120` 行（小任务 `≤50`），留近 10–15 轮 `## 轮次` + 生效 `## 死路` + `prior_refs` + 常驻/待实测/验证中；旧代归档 `rsi/archive/`（`render_report.mjs` 按 `200` 行报警，停高频裁档）。
 
 ## 三、渲染与发布
