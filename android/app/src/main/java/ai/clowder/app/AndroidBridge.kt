@@ -24,8 +24,7 @@ interface AndroidBridgeHost {
     fun onSetKeepAliveEnabled(enabled: Boolean)
     fun onRequestNotificationPermission()
     fun onOpenBatterySettings()
-    fun onInstallUpdateApk(apkFile: File)
-    fun onClearPendingUpdateInstall()
+    fun onInstallUpdateApk(install: ReadyInstall)
 }
 
 internal class PendingEvents {
@@ -68,8 +67,7 @@ class AndroidBridge(
         context = context,
         currentVersion = BuildConfig.VERSION_NAME,
         onStateChanged = { ev -> emitEvent(ev) },
-        onInstallReady = { apkFile -> mainHandler.post { host.onInstallUpdateApk(apkFile) } },
-        onResetPendingInstall = { mainHandler.post { host.onClearPendingUpdateInstall() } },
+        onInstallReady = { install -> mainHandler.post { host.onInstallUpdateApk(install) } },
     )
 
     @Volatile
@@ -166,7 +164,10 @@ class AndroidBridge(
         updater.shutdown()
     }
 
-    fun markUpdateAwaitingPermission() = updater.markAwaitingInstallPermission()
+    internal fun savePendingUpdateInstall(install: ReadyInstall, awaitingPermission: Boolean) =
+        updater.savePendingInstall(install, awaitingPermission)
+
+    fun resumePendingUpdateInstall(canInstall: Boolean) = updater.resumePendingInstall(canInstall)
 
     fun markUpdateInstallLaunched() = updater.markInstallLaunched()
 

@@ -8,6 +8,8 @@ import {
   isNonTestSource,
   scanSemanticReviewDelta,
   evaluateSemanticReviewWarning,
+  scanOversizedKotlinFiles,
+  formatOversizedKotlinFindings,
 } from "./review_warn.mjs";
 import { measureEntryBundle, evaluateBundleBudget } from "./bundle_budget.mjs";
 
@@ -134,4 +136,44 @@ test("bundle_budget measures entry assets and enforces JS/CSS gzip limits", (t) 
   assert.equal(over.passed, false);
   assert.equal(over.violations.length, 2);
   assert.equal(evaluateBundleBudget({ entryFiles: [], entryJsGzipKB: 0, entryCssGzipKB: 0 }, {}).passed, false);
+});
+
+test("scanOversizedKotlinFiles enforces 800 LOC and 32 KB limits across all Android production Kotlin dirs", (t) => {
+  const { dir, git } = initTempGitRepo(t, {
+    ".catscoop.ratchet.json": JSON.stringify({ limits: { newFileMaxLoc: 800, newFileMaxKB: 32 } }),
+    "android/app/src/main/java/ai/clowder/app/Ok.kt": "class Ok\n".repeat(800),
+    "android/app/src/test/java/ai/clowder/app/BigTest.kt": "// test\n".repeat(950),
+    "android/app/src/androidTest/java/ai/clowder/app/UiTest.kt": "// androidTest\n".repeat(950),
+    "android/app/build/generated/Gen.kt": "// gen\n".repeat(950),
+  });
+  assert.deepEqual(scanOversizedKotlinFiles(dir), []);
+
+  // Exceeding 800 LOC or 32 KB in main, flavor/buildType, or extra module sources is flagged.
+  writeFiles(dir, {
+    "android/app/src/main/java/ai/clowder/app/TooLong.kt": "// line\n".repeat(801),
+    "android/app/src/main/kotlin/ai/clowder/app/TooWide.kt": `const val S = "${"a".repeat(33 * 1024)}"\n`,
+    "android/app/src/release/java/ai/clowder/app/Release.kt": "// rel\n".repeat(801),
+    "android/extra/src/main/kotlin/Extra.kt": "// extra\n".repeat(801),
+  });
+  const wsViolations = scanOversizedKotlinFiles(dir);
+  assert.deepEqual(wsViolations.map((v) => v.file), [
+    "android/app/src/main/java/ai/clowder/app/TooLong.kt",
+    "android/app/src/main/kotlin/ai/clowder/app/TooWide.kt",
+    "android/app/src/release/java/ai/clowder/app/Release.kt",
+    "android/extra/src/main/kotlin/Extra.kt",
+  ]);
+  assert.match(formatOversizedKotlinFindings(wsViolations), /TooLong\.kt \(801\/800 LOC/);
+  assert.match(formatOversizedKotlinFindings(wsViolations), /TooWide\.kt .*33\.0\/32 KB/);
+
+  // Historical commit scan catches committed monoliths and surfaces in semantic review warnings.
+  git("checkout", "-b", "feat/monolith");
+  git("add", ".");
+  git("commit", "-m", "add oversized kotlin");
+  const headSha = git("rev-parse", "HEAD").trim();
+  assert.equal(scanOversizedKotlinFiles(dir, { commit: headSha }).length, 4);
+  const delta = scanSemanticReviewDelta(dir, { baseRef: "main", headRef: headSha });
+  assert.equal(delta.oversizedKotlinFiles.length, 4);
+  const warn = evaluateSemanticReviewWarning(delta);
+  assert.ok(warn);
+  assert.match(warn.message, /TooLong\.kt/);
 });

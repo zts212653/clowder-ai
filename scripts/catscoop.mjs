@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { scanOversizedKotlinFiles, formatOversizedKotlinFindings } from "./health/review_warn.mjs";
 
 const VERSION = "v0.5.0";
 const REPO = "liu-zhengdong/catscoop";
@@ -97,9 +98,36 @@ async function ensureBinary() {
 }
 
 const bin = await ensureBinary();
-const res = spawnSync(bin, process.argv.slice(2), { stdio: "inherit", windowsHide: true });
+const cliArgs = process.argv.slice(2);
+const res = spawnSync(bin, cliArgs, { stdio: "inherit", windowsHide: true });
 if (res.error) {
   console.error(`[catscoop] Failed to launch ${bin}: ${res.error.message}`);
   process.exit(1);
 }
-process.exit(res.status ?? 1);
+if ((res.status ?? 1) !== 0) process.exit(res.status ?? 1);
+
+if (cliArgs[0] === "check") {
+  const args = cliArgs.slice(1);
+  const flag = (name) => {
+    const eq = args.find((a) => a.startsWith(`${name}=`));
+    if (eq) return eq.slice(name.length + 1);
+    const idx = args.indexOf(name);
+    return idx >= 0 ? (args[idx + 1] ?? "") : "";
+  };
+  const valFlags = new Set(["--base", "--format", "--summary-file", "--push", "--ratchet-file"]);
+  const posDir = args.find((a, i) => !a.startsWith("-") && !valFlags.has(args[i - 1]));
+  const violations = scanOversizedKotlinFiles(posDir ? path.resolve(posDir) : process.cwd());
+  if (violations.length > 0) {
+    const msg = formatOversizedKotlinFindings(violations);
+    console.error(`[kotlin-guard] FAIL · ${msg}`);
+    if (flag("--format") === "github") {
+      console.error(`::error title=Kotlin 单文件体积红线::${msg.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}`);
+    }
+    const summaryFile = flag("--summary-file");
+    if (summaryFile) {
+      try { fs.appendFileSync(summaryFile, `\n### Kotlin 单文件体积红线\n\n- FAIL: ${msg}\n`); } catch {}
+    }
+    process.exit(1);
+  }
+}
+process.exit(0);
