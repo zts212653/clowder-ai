@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -342,8 +343,16 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 	e := tr.e
 	ctx := tr.ctx
 	task := tr.task
-
 	allMsgs, _ := e.store.ListMessages(ctx, task.topicID, 0)
+	// Defer parallel verdicts before computing both the prompt and its read watermark.
+	if g := task.parallel; g != nil && tr.channel != store.ChannelDM {
+		triggerID := firstNonEmpty(g.triggerID, task.trigger.ID)
+		allMsgs = slices.DeleteFunc(allMsgs, func(m store.Message) bool {
+			return triggerID != "" && m.TriggerMessageID == triggerID && m.Status != store.StatusStreaming &&
+				m.Channel != store.ChannelDM && m.SenderType == store.SenderAgent &&
+				m.AgentID != "" && m.AgentID != tr.agent.ID && slices.Contains(g.targets, m.AgentID)
+		})
+	}
 	if store.IsFriendTopicExternalKey(tr.tp.ExternalKey) || store.IsFriendThreadTopicExternalKey(tr.tp.ExternalKey) {
 		if trigFriendID, trigThreadID := extractFriendTriggerContext(task.trigger); trigThreadID != "" {
 			filteredMsgs := make([]store.Message, 0, len(allMsgs))
