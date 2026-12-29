@@ -53,6 +53,7 @@
 }
 
 .usage-cost-hero {
+  white-space: nowrap;
   display: inline-flex;
   align-items: baseline;
   gap: 5px;
@@ -72,6 +73,7 @@
 }
 
 .usage-pill-btn {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 5px;

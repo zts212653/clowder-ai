@@ -40,6 +40,8 @@ export interface SelectFieldProps<T extends string = string> {
   placeholder?: string;
   /** Overrides the trigger text while the menu keeps showing the option label. */
   triggerLabel?: string;
+  /** Also report picking the current value again, for callers that reset related state. */
+  notifyReselect?: boolean;
   /** Extra controls under the options, e.g. date inputs for a "custom" choice. */
   footer?: React.ReactNode;
   align?: "left" | "right";
@@ -156,7 +158,15 @@ function useSelectPopoverEvents<T extends string>(a: SelectPopoverEventsArgs<T>)
       a.setQuery("");
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" && e.target instanceof Element && e.target.closest(".sf-footer")) return;
+      if (e.key !== "Escape" && e.target instanceof Element && e.target.closest(".sf-footer")) {
+        // Footer controls keep their own keys; tabbing past the last one closes the menu.
+        if (e.key === "Tab") {
+          requestAnimationFrame(() => {
+            if (!a.popRef.current?.contains(document.activeElement)) a.closeAndFocus(true);
+          });
+        }
+        return;
+      }
       dispatchSelectKeyDown(e, a.filteredOptions, a.kbIndex, a.searchRef.current, a.setKbIndex, a.closeAndFocus, a.selectOption);
     };
     const onScroll = (e: Event) => {
@@ -400,6 +410,7 @@ interface SelectControllerArgs<T extends string> {
   variant: "filter" | "inset" | "field" | "action";
   align?: "left" | "right";
   searchable?: boolean;
+  notifyReselect?: boolean;
   hasFooter: boolean;
 }
 
@@ -445,14 +456,14 @@ function useSelectController<T extends string>(a: SelectControllerArgs<T>) {
   const selectOption = useCallback(
     (opt: SelectOption<T>) => {
       if (opt.disabled) return;
-      if (a.variant === "action" || opt.value !== a.value) a.onChange(opt.value);
+      if (a.variant === "action" || a.notifyReselect || opt.value !== a.value) a.onChange(opt.value);
       if (opt.keepOpen) {
         requestAnimationFrame(() => popRef.current?.querySelector<HTMLElement>(".sf-footer input")?.focus());
         return;
       }
       closeAndFocus(true);
     },
-    [closeAndFocus, a.onChange, a.value, a.variant],
+    [closeAndFocus, a.onChange, a.notifyReselect, a.value, a.variant],
   );
 
   useSelectPopoverEvents({
@@ -483,6 +494,7 @@ export function SelectField<T extends string = string>(props: SelectFieldProps<T
     variant,
     align: props.align,
     searchable: props.searchable,
+    notifyReselect: props.notifyReselect,
     hasFooter: Boolean(props.footer),
   });
 

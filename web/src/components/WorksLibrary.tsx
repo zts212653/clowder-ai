@@ -254,16 +254,9 @@ function useFilteredWorks(works: Work[], kindFilter: "all" | WorkKind, projectFi
     return Array.from(set).sort();
   }, [works]);
 
-  const counts = useMemo(() => {
-    const c: Record<"all" | WorkKind, number> = { all: works.length, html: 0, image: 0, doc: 0, media: 0 };
-    for (const w of works) if (w.kind in c) c[w.kind] += 1;
-    return c;
-  }, [works]);
-
-  const filtered = useMemo(() => {
+  const matched = useMemo(() => {
     const q = query.trim().toLowerCase();
     return works.filter((w) => {
-      if (kindFilter !== "all" && w.kind !== kindFilter) return false;
       if (projectFilter !== "all" && w.projectName !== projectFilter) return false;
       if (!q) return true;
       return (
@@ -274,7 +267,19 @@ function useFilteredWorks(works: Work[], kindFilter: "all" | WorkKind, projectFi
         (w.agentName ?? "").toLowerCase().includes(q)
       );
     });
-  }, [works, kindFilter, projectFilter, query]);
+  }, [works, projectFilter, query]);
+
+  // Type counts follow the project and search filters, so they read as result counts.
+  const counts = useMemo(() => {
+    const c: Record<"all" | WorkKind, number> = { all: matched.length, html: 0, image: 0, doc: 0, media: 0 };
+    for (const w of matched) if (w.kind in c) c[w.kind] += 1;
+    return c;
+  }, [matched]);
+
+  const filtered = useMemo(
+    () => (kindFilter === "all" ? matched : matched.filter((w) => w.kind === kindFilter)),
+    [matched, kindFilter],
+  );
 
   return { projectNames, counts, filtered };
 }

@@ -16,6 +16,7 @@
 }
 
 .data-island,
+.data-tabpanel,
 .data-main {
   flex-direction: column;
 }

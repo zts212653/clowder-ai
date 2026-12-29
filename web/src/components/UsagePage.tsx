@@ -34,6 +34,7 @@ function UsageRangeSelect({ filterState }: { filterState: ReturnType<typeof useU
         { value: "custom", label: L("自定义", "Custom"), keepOpen: true },
       ]}
       onChange={filterState.selectPeriod}
+      notifyReselect
       triggerLabel={isCustom ? fmtDateRange(customFrom, customTo) || undefined : undefined}
       footer={isCustom && (
         <div className="usage-range-custom">

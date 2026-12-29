@@ -43,8 +43,9 @@ test("bucket time and authoritative totals", () => {
   assert.deepEqual((["tokens", "cost", "calls"] as const).map(m => bucketTotal(bucket, m)), [100, 0.03, 0]);
 });
 
-test("custom range label drops the year only when both ends are in the current one", () => {
+test("custom range label repeats a year only when the reader needs it", () => {
   assert.equal(fmtDateRange("2026-12-16", "2026-12-29", 2026), "12-16 → 12-29");
-  assert.equal(fmtDateRange("2025-12-16", "2026-01-02", 2026), "2025-12-16 → 2026-01-02");
+  assert.equal(fmtDateRange("2025-12-16", "2026-01-02", 2026), "2025-12-16 → 01-02");
+  assert.equal(fmtDateRange("2024-12-16", "2026-01-02", 2026), "2024-12-16 → 2026-01-02");
   assert.equal(fmtDateRange("", "2026-12-29", 2026), "");
 });

@@ -62,6 +62,7 @@
   flex-shrink: 1000;
 }
 
-.page-head-actions .sf-trigger.is-filter {
+/* A resting filter is 26px plus its 1px outer ring; the filtered state has no ring. */
+.page-head-actions .sf-trigger.is-filtered {
   min-height: 28px;
 }
