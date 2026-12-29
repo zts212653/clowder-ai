@@ -403,7 +403,9 @@ function SkillListSection({
         <b>{totalSkills === 0 ? L("还没有技能", "No skills yet") : L("没有匹配的技能", "No matching skills")}</b>
         <p>
           {totalSkills === 0
-            ? L("点击上方「导入技能」添加本地或 GitHub 技能，或直接从 Magpie 导入。", "Click \"Import skill\" above to add local or GitHub skills, or import from Magpie.")
+            ? data.magpieDetected && !data.magpieImported
+              ? L("点击上方「导入技能」添加本地或 GitHub 技能，或直接从 Magpie 导入。", "Click \"Import skill\" above to add local or GitHub skills, or import from Magpie.")
+              : L("点击上方「导入技能」添加本地或 GitHub 技能。", "Click \"Import skill\" above to add local or GitHub skills.")
             : L("换个关键词或清空 Agent 筛选试试。", "Try another keyword or clear the agent filter.")}
         </p>
       </div>

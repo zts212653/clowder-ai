@@ -85,8 +85,6 @@ export const systemApi = {
   }),
   detectLegacyMigration: (path?: string) =>
     req<LegacyDetectResponse>("/api/v1/migration/legacy-detect" + (path ? "?path=" + encodeURIComponent(path) : "")),
-  dismissLegacyMigration: () =>
-    req<{ dismissed: boolean }>("/api/v1/migration/dismiss", { method: "POST" }),
   startLegacyMigration: (opts: { sourceDir?: string; leadAgentId?: string }) =>
     req<StartLegacyMigrationResponse>("/api/v1/migration/start", { method: "POST", body: JSON.stringify(opts) }),
 

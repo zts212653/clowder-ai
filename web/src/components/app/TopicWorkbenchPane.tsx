@@ -77,7 +77,6 @@ export interface TopicWorkbenchPaneProps {
   actions: ReturnType<typeof useTopicActions>;
   openTopicById: (id: string) => void;
   openWorkLibrary: (workId?: string | null, version?: number | null) => void;
-  onMigrationStarted: (topic: Topic) => void;
   onOpenTopic: (topicId: string) => void;
   onTogglePin: (topic: Topic) => Promise<void>;
   onChatCanvasMounted?: (topicId: string | null, expectedPrevId?: string) => void;
@@ -170,7 +169,7 @@ function TopicChatSlot(
 ) {
   const {
     activeTopic, activeTopicWorks, approvalsById, workspace, prefs, modals, extras, workbench, stream, worktrees,
-    actions, openTopicById, onMigrationStarted, activeGroup, onOpenGroupInvite,
+    actions, openTopicById, activeGroup, onOpenGroupInvite,
     onOpenGroupSafetySettings, onTightenGroupWakePolicy, onTightenFriendPolicy,
   } = props;
   const rsiBoardWork = activeTopic.endlessMode ? pickRsiBoard(activeTopicWorks) : null;
@@ -275,7 +274,6 @@ function TopicChatSlot(
       onDismissStatus={async () => {
         workspace.updateKnownTopic(await api.dismissNeedsReply(activeTopic.id));
       }}
-      onMigrationStarted={onMigrationStarted}
       onOpenMemberSettings={h.onOpenMemberSettings}
       onUnarchiveTopic={async () => actions.handleUnarchiveTopic(activeTopic.id)}
       onDeleteTopicPermanently={async () => actions.handleDeleteTopicPermanently(activeTopic.id)}
@@ -384,7 +382,7 @@ function TopicSceneSlot({
   actions,
   openTopicById,
   openWorkLibrary,
-}: Omit<TopicWorkbenchPaneProps, "approvalsById" | "onMigrationStarted" | "onOpenTopic">) {
+}: Omit<TopicWorkbenchPaneProps, "approvalsById" | "onOpenTopic">) {
   return (
     <ScenePanel
       runningPanel={<SceneRunning topics={workspace.topics} agents={workspace.agents}

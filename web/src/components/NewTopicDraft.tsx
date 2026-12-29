@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Folder, MessageSquare, Upload, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { shouldShowDraftCollabGuide } from "../lib/agentTemplates";
 import {
   isAgentReady,
@@ -34,14 +34,10 @@ import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 import { FolderPickerPopover, shortenHomePath } from "../ui/FolderPickerPopover";
 import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
 import { LeadRoster } from "../ui/LeadRoster";
-const LegacyMigration = lazy(() =>
-  import("../ui/LegacyMigration").then((m) => ({ default: m.LegacyMigration })),
-);
 import { WorkCard } from "./WorkCard";
 import "./NewTopicDraft.css";
 
 interface NewTopicDraftProps {
-  onMigrationStarted: (topic: Topic) => void;
   projects: Project[];
   agents: Agent[];
   harnesses?: DetectedHarness[];
@@ -587,7 +583,6 @@ function DraftStageContent({
   works,
   recentWorks,
   agentMap,
-  onMigrationStarted,
   onOpenMemberSettings,
   onOpenMemberTemplates,
   onArrangeRoles,
@@ -610,7 +605,6 @@ function DraftStageContent({
   works: Work[];
   recentWorks: Work[];
   agentMap: Map<string, Agent>;
-  onMigrationStarted: (topic: Topic) => void;
   onOpenMemberSettings?: () => void;
   onOpenMemberTemplates?: () => void;
   onArrangeRoles: () => void;
@@ -630,15 +624,6 @@ function DraftStageContent({
           agentMap={agentMap}
           onClearGreeting={onClearGreeting}
         />
-        <Suspense fallback={null}>
-          <LegacyMigration
-            variant="banner"
-            agents={agents}
-            hideWhenNoReadyAgents
-            onStarted={onMigrationStarted}
-            onConfigure={onOpenMemberSettings}
-          />
-        </Suspense>
         {readyAgentsCount === 0 && (
           <DraftNoAgentsBanner
             agents={agents}
@@ -740,7 +725,6 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
         works={works}
         recentWorks={recentWorks}
         agentMap={agentMap}
-        onMigrationStarted={props.onMigrationStarted}
         onOpenMemberSettings={props.onOpenMemberSettings}
         onOpenMemberTemplates={() => {
           if (props.onOpenMemberTemplates) {

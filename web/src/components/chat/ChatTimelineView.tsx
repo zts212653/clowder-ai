@@ -1,5 +1,5 @@
 import { ArrowDown } from "lucide-react";
-import { lazy, Suspense, useCallback, useMemo, type RefObject } from "react";
+import { useCallback, useMemo, type RefObject } from "react";
 import {
   isAgentReady,
   type ActiveAgentState,
@@ -7,7 +7,6 @@ import {
   type Approval,
   type CatGroupMember,
   type CatGroupView,
-  type DetectedHarness,
   type FriendView,
   type Message,
   type Topic,
@@ -31,9 +30,6 @@ import {
   TimelineMessageRow,
   type TimelineItem,
 } from "../ChatTimelineRow";
-const LegacyMigration = lazy(() =>
-  import("../../ui/LegacyMigration").then((m) => ({ default: m.LegacyMigration })),
-);
 import {
   ChatTimelineProvider,
   type AgentRuntimeMeta,
@@ -60,14 +56,12 @@ interface ChatTimelineViewProps {
   mentionAgents?: Agent[];
   agentMap: Map<string, Agent>;
   agentRuntimeMetaById: Map<string, AgentRuntimeMeta>;
-  harnesses: DetectedHarness[];
   activeAgentStates?: Record<string, ActiveAgentState>;
   works: readonly Work[];
   worksById: Map<string, Work>;
   messageById: Map<string, Message>;
   approvalsById?: Map<string, Approval>;
   spawnedByMessage: Map<string, Topic[]>;
-  isCompanionTopic: boolean;
   isFriendTopic: boolean;
   groupMembers?: readonly CatGroupMember[];
   activeGroup?: CatGroupView | null;
@@ -98,29 +92,18 @@ interface ChatTimelineViewProps {
   onJumpToBottom: () => void;
   onQuoteSelection?: (quoteBlock: string) => void;
   timelineActions: TimelineActionsInput;
-  onMigrationStarted?: (topic: Topic) => void;
-  onOpenMemberSettings?: (tab?: "members" | "cli") => void;
 }
 
 function TimelineEmptyState({
   agents,
-  harnesses,
-  isCompanionTopic,
   isFriendTopic,
-  onMigrationStarted,
-  onOpenMemberSettings,
 }: {
   agents: Agent[];
-  harnesses: DetectedHarness[];
-  isCompanionTopic: boolean;
   isFriendTopic: boolean;
-  onMigrationStarted?: (topic: Topic) => void;
-  onOpenMemberSettings?: (tab?: "members" | "cli") => void;
 }) {
   const { uiStyle } = useUIStyle();
   const { resolvedLocale, L } = useI18n();
   const styleCopy = getStyleCopy(uiStyle, resolvedLocale);
-  const hasInstalledCLI = harnesses.some((h) => h.installed) || agents.length > 0;
 
   if (isFriendTopic) {
     return (
@@ -157,21 +140,6 @@ function TimelineEmptyState({
           ))}{" "}
         {styleCopy.emptyTopicHintSuffix}
       </p>
-      {isCompanionTopic && onMigrationStarted && (
-        <Suspense fallback={null}>
-          <LegacyMigration
-            variant="banner"
-            agents={agents}
-            configureLabel={hasInstalledCLI ? L("成员设置", "Members") : L("CLI 工具", "CLI Tools")}
-            onStarted={onMigrationStarted}
-            onConfigure={
-              onOpenMemberSettings
-                ? () => onOpenMemberSettings(hasInstalledCLI ? "members" : "cli")
-                : undefined
-            }
-          />
-        </Suspense>
-      )}
     </div>
   );
 }
@@ -448,11 +416,7 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
           {viewProps.messagesLoaded && viewProps.messagesCount === 0 && (
             <TimelineEmptyState
               agents={viewProps.agents}
-              harnesses={viewProps.harnesses}
-              isCompanionTopic={viewProps.isCompanionTopic}
               isFriendTopic={viewProps.isFriendTopic}
-              onMigrationStarted={viewProps.onMigrationStarted}
-              onOpenMemberSettings={viewProps.onOpenMemberSettings}
             />
           )}
 

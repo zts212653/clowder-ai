@@ -519,14 +519,13 @@ function AppNavRailSlot({
 
 function AppNewTopicDraftSlot({
   nav,
-  onMigrationStarted,
   workspace,
   modals,
   extras,
   actions,
 }: Pick<
   AppWorkspaceShellProps,
-  "nav" | "onMigrationStarted" | "workspace" | "modals" | "extras" | "actions"
+  "nav" | "workspace" | "modals" | "extras" | "actions"
 >) {
   const mounted = useRef(false);
   useLayoutEffect(() => {
@@ -535,7 +534,6 @@ function AppNewTopicDraftSlot({
   }, []);
   return (
     <NewTopicDraft
-      onMigrationStarted={onMigrationStarted}
       projects={workspace.projects}
       agents={workspace.agents}
       harnesses={extras.harnesses}
@@ -638,7 +636,6 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       actions={actions}
       openTopicById={nav.openTopicById}
       openWorkLibrary={nav.openWorkLibrary}
-      onMigrationStarted={onMigrationStarted}
       onOpenTopic={onOpenTopic}
       onTogglePin={handleTogglePin}
       onChatCanvasMounted={nav.reportChatCanvasMounted}
@@ -697,7 +694,6 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
         ) : (
           <AppNewTopicDraftSlot
             nav={nav}
-            onMigrationStarted={onMigrationStarted}
             workspace={workspace}
             modals={modals}
             extras={extras}
