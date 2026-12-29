@@ -1,5 +1,6 @@
 import { touchActiveAgentEvent } from "../lib/agentSilence";
 import {
+  ApiError,
   api,
   type ActiveAgentState,
   type Approval,
@@ -34,11 +35,21 @@ export interface TopicMessagesState {
   topicId: string | null;
   items: Message[];
   loaded: boolean;
+  loadError?: boolean;
   authoritative?: boolean;
   hasMore: boolean;
   oldestSeq: number;
   loadingOlder: boolean;
   syncEpoch?: number;
+}
+
+export const SNAPSHOT_FETCH_TIMEOUT_MS = 15_000;
+
+function isRetryableSnapshotError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    return err.status === 0 || err.status === 408 || err.status === 429 || err.status >= 500;
+  }
+  return true;
 }
 
 export interface TopicActiveState {
@@ -295,6 +306,31 @@ function prependConfirmedHistory(
   return { baseline: hasMore ? baseline : { items: baseline.items, hasMore: false }, accepted };
 }
 
+function syncTopicApprovals(params: {
+  topicId: string;
+  shouldFetch: boolean;
+  isCancelled: () => boolean;
+  activeTopicIdRef: React.RefObject<string | null>;
+  setTopicApprovals: React.Dispatch<React.SetStateAction<Approval[]>>;
+}): void {
+  const { topicId, shouldFetch, isCancelled, activeTopicIdRef, setTopicApprovals } = params;
+  if (!shouldFetch) {
+    setTopicApprovals((prev) => (prev.length === 0 ? prev : []));
+    return;
+  }
+  void api
+    .listApprovals({ topicId })
+    .then((res) => {
+      if (!isCancelled() && activeTopicIdRef.current === topicId) {
+        const nextApprovals = res.approvals ?? [];
+        setTopicApprovals((prev) =>
+          prev.length === 0 && nextApprovals.length === 0 ? prev : nextApprovals,
+        );
+      }
+    })
+    .catch(() => {});
+}
+
 export function createTopicStreamController(params: {
   topicId: string;
   topicCacheKey: string;
@@ -307,11 +343,14 @@ export function createTopicStreamController(params: {
   setTopicActive: React.Dispatch<React.SetStateAction<TopicActiveState>>;
   setTopicQueue: React.Dispatch<React.SetStateAction<TopicQueueSnapshot | null>>;
   setTopicApprovals: React.Dispatch<React.SetStateAction<Approval[]>>;
+  onSnapshotLoaded?: () => void;
+  onSnapshotError?: (info: { retryable: boolean }) => void;
 }) {
   const {
     topicId, topicCacheKey, initialBaseline, isCancelled, activeTopicIdRef,
     paginationEpochRef, paginationLockRef,
     setTopicMessages, setTopicActive, setTopicQueue, setTopicApprovals,
+    onSnapshotLoaded, onSnapshotError,
   } = params;
   let syncToken = 0;
   let activeSync: ActiveDesktopSync | null = createEmptyDesktopSync(0);
@@ -358,6 +397,7 @@ export function createTopicStreamController(params: {
       const msgRes = await api.listMessages(topicId, {
         limit: DESKTOP_MESSAGES_PAGE_LIMIT,
         steps: "summary",
+        timeoutMs: SNAPSHOT_FETCH_TIMEOUT_MS,
       });
       if (isCancelled() || activeTopicIdRef.current !== topicId || token !== syncToken) {
         return false;
@@ -404,6 +444,7 @@ export function createTopicStreamController(params: {
         if (
           sameTopic &&
           prev.loaded &&
+          !prev.loadError &&
           Boolean(prev.authoritative) === nextAuthoritative &&
           prev.loadingOlder === nextLoadingOlder &&
           prev.items === stabilizedItems &&
@@ -417,6 +458,7 @@ export function createTopicStreamController(params: {
           topicId,
           items: stabilizedItems,
           loaded: true,
+          loadError: false,
           authoritative: nextAuthoritative,
           hasMore: merged.hasMore,
           oldestSeq: merged.oldestSeq,
@@ -424,30 +466,26 @@ export function createTopicStreamController(params: {
           syncEpoch: nextSyncEpoch,
         };
       });
+      onSnapshotLoaded?.();
       setTopicActive((prev) =>
         isSameActiveState(prev, topicId, nextAgents, nextStates)
           ? prev
           : { topicId, agents: nextAgents, states: nextStates },
       );
       if (msgRes.queue) setTopicQueue(msgRes.queue);
-      if (latestHasMore || latestItems.some((m) => Boolean(m.approvalId))) {
-        void api
-          .listApprovals({ topicId })
-          .then((res) => {
-            if (!isCancelled() && activeTopicIdRef.current === topicId) {
-              const nextApprovals = res.approvals ?? [];
-              setTopicApprovals((prev) =>
-                prev.length === 0 && nextApprovals.length === 0 ? prev : nextApprovals,
-              );
-            }
-          })
-          .catch(() => {});
-      } else {
-        setTopicApprovals((prev) => (prev.length === 0 ? prev : []));
-      }
+      syncTopicApprovals({
+        topicId,
+        shouldFetch: latestHasMore || latestItems.some((m) => Boolean(m.approvalId)),
+        isCancelled,
+        activeTopicIdRef,
+        setTopicApprovals,
+      });
       return true;
-    } catch {
+    } catch (err) {
       if (activeSync && activeSync.token === token) activeSync = null;
+      if (!isCancelled() && activeTopicIdRef.current === topicId && token === syncToken) {
+        onSnapshotError?.({ retryable: isRetryableSnapshotError(err) });
+      }
       return false;
     }
   };

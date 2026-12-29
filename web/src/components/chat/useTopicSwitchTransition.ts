@@ -4,6 +4,7 @@ export type TopicSwitchDirection = "down" | "up";
 export type TopicSwitchPhase = "idle" | "exiting" | "entering";
 
 export const SWITCH_BEAM_DELAY_MS = 95;
+export const SWITCH_EXIT_MAX_WAIT_MS = 600;
 export const SWITCH_ENTER_DURATION_MS = 230;
 
 export function compareTopicVerticalOrder(
@@ -17,7 +18,7 @@ export function compareTopicVerticalOrder(
 }
 
 function measureTopicRowTop(topicId: string): number | null {
-  if (typeof document === "undefined" || !topicId) return null;
+  if (typeof document === "undefined" || typeof document.querySelector !== "function" || !topicId) return null;
   const escaped =
     typeof CSS !== "undefined" && typeof CSS.escape === "function"
       ? CSS.escape(topicId)
@@ -59,6 +60,7 @@ export function resolveTopicSwitchExitClass(
 export function useTopicSwitchTransition<TView>(params: {
   topicId: string;
   messagesLoaded: boolean;
+  loadFailed?: boolean;
   currentView: TView;
 }): {
   displayView: TView;
@@ -68,7 +70,7 @@ export function useTopicSwitchTransition<TView>(params: {
   showBeam: boolean;
   onEnterAnimationEnd: () => void;
 } {
-  const { topicId, messagesLoaded, currentView } = params;
+  const { topicId, messagesLoaded, loadFailed = false, currentView } = params;
 
   const retainedRef = useRef<{ topicId: string; view: TView } | null>(
     messagesLoaded ? { topicId, view: currentView } : null,
@@ -82,6 +84,7 @@ export function useTopicSwitchTransition<TView>(params: {
     active: boolean;
     seq: number;
   }>({ topicId, active: false, seq: 0 });
+  const [releasedTopicId, setReleasedTopicId] = useState<string | null>(null);
   const [showBeam, setShowBeam] = useState(false);
 
   // Measure direction synchronously from current sidebar geometry when switching topics.
@@ -93,18 +96,22 @@ export function useTopicSwitchTransition<TView>(params: {
     committedTopicIdRef.current = topicId;
   }
 
-  const isColdWaiting =
-    !messagesLoaded &&
+  const isColdLoading = !messagesLoaded && !loadFailed;
+  const isExitHolding =
+    isColdLoading &&
+    releasedTopicId !== topicId &&
     retainedRef.current !== null &&
     retainedRef.current.topicId !== topicId;
 
   if (messagesLoaded) {
     retainedRef.current = { topicId, view: currentView };
+  } else if (loadFailed || releasedTopicId === topicId) {
+    retainedRef.current = null;
   }
 
   const needsEnter = messagesLoaded && enteredTopicIdRef.current !== topicId;
   const resolvedSeq = needsEnter ? enterState.seq + 1 : enterState.seq;
-  const effectivePhase: TopicSwitchPhase = isColdWaiting
+  const effectivePhase: TopicSwitchPhase = isExitHolding
     ? "exiting"
     : needsEnter || (enterState.active && enterState.topicId === topicId)
       ? "entering"
@@ -122,27 +129,41 @@ export function useTopicSwitchTransition<TView>(params: {
 
   useEffect(() => {
     if (effectivePhase !== "entering") return;
-    const timer = window.setTimeout(() => {
+    const timer = setTimeout(() => {
       setEnterState((prev) => (prev.active ? { ...prev, active: false } : prev));
     }, SWITCH_ENTER_DURATION_MS + 40);
-    return () => window.clearTimeout(timer);
+    return () => clearTimeout(timer);
   }, [effectivePhase, topicId, resolvedSeq]);
 
   useEffect(() => {
-    if (!isColdWaiting) {
+    if (releasedTopicId !== null && (releasedTopicId !== topicId || messagesLoaded)) {
+      setReleasedTopicId(null);
+    }
+  }, [releasedTopicId, topicId, messagesLoaded]);
+
+  useEffect(() => {
+    if (!isExitHolding) return;
+    const timer = setTimeout(() => {
+      setReleasedTopicId(topicId);
+    }, SWITCH_EXIT_MAX_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [isExitHolding, topicId]);
+
+  useEffect(() => {
+    if (!isColdLoading) {
       setShowBeam(false);
       return;
     }
-    const timer = window.setTimeout(() => setShowBeam(true), SWITCH_BEAM_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [isColdWaiting, topicId]);
+    const timer = setTimeout(() => setShowBeam(true), SWITCH_BEAM_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [isColdLoading, topicId]);
 
   const onEnterAnimationEnd = () => {
     setEnterState((prev) => (prev.active ? { ...prev, active: false } : prev));
   };
 
   return {
-    displayView: isColdWaiting && retainedRef.current ? retainedRef.current.view : currentView,
+    displayView: isExitHolding && retainedRef.current ? retainedRef.current.view : currentView,
     phase: effectivePhase,
     direction: directionRef.current,
     enterSeq: resolvedSeq,

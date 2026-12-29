@@ -58,6 +58,8 @@ interface ChatTimelineViewProps {
   topic: Topic;
   messagesCount: number;
   messagesLoaded: boolean;
+  messagesLoadError?: boolean;
+  onRetryLoadMessages?: () => void;
   agents: Agent[];
   mentionAgents?: Agent[];
   agentMap: Map<string, Agent>;
@@ -488,6 +490,7 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
   const transition = useTopicSwitchTransition({
     topicId: props.topic.id,
     messagesLoaded: props.messagesLoaded,
+    loadFailed: Boolean(props.messagesLoadError),
     currentView: props,
   });
   const viewProps = transition.displayView;
@@ -561,6 +564,18 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
             if (e.target === e.currentTarget) transition.onEnterAnimationEnd();
           }}
         >
+          {!viewProps.messagesLoaded && viewProps.messagesLoadError && (
+            <div className="empty-state" role="alert">
+              <h2>{L("消息加载失败", "Failed to load messages")}</h2>
+              <p>{L("未能获取该会话的消息记录，请重试。", "Could not fetch messages for this conversation. Please retry.")}</p>
+              {viewProps.onRetryLoadMessages && (
+                <button type="button" className="btn subtle" onClick={viewProps.onRetryLoadMessages}>
+                  {L("重试", "Retry")}
+                </button>
+              )}
+            </div>
+          )}
+
           {viewProps.messagesLoaded && viewProps.messagesCount === 0 && (
             <TimelineEmptyState
               agents={viewProps.agents}
