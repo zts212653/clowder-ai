@@ -84,7 +84,7 @@ func TestSyncLiveNotifiesOnCredentialChangesOnly(t *testing.T) {
 	log.want(t)
 
 	// Managed vault import and removal emit account-scoped credential_refresh so server refreshes harnesses without clearing sibling accounts.
-	imported, err := m.saveImportedAccount(ctx, Account{
+	_, imported, err := m.saveImportedAccount(ctx, Account{
 		Adapter: AdapterAntigravity, User: "vault@example.com", Source: "oauth",
 		AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(`{"access_token":"agy-tok","id_token_email":"vault@example.com"}`),
 	}, "vault")
@@ -116,7 +116,7 @@ func TestRemoveWaitsForInFlightPrepareProbeAndLeavesNoToken(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	m, _, _, _ := newIsolatedTestManager(t)
-	acc, err := m.saveImportedAccount(ctx, Account{
+	_, acc, err := m.saveImportedAccount(ctx, Account{
 		Adapter: AdapterAntigravity, User: "race@example.com", Source: "oauth",
 		AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(`{"access_token":"agy-race","id_token_email":"race@example.com"}`),
 	}, "")
@@ -398,7 +398,7 @@ func TestConcurrentSaveImportedAndSwitchDoNotShareLiveIDsMap(t *testing.T) {
 		}(i)
 		go func() {
 			defer wg.Done()
-			if _, err := m.saveImportedAccount(ctx, Account{
+			if _, _, err := m.saveImportedAccount(ctx, Account{
 				ID: idB, Adapter: AdapterCodex, User: "b@example.com", Email: "b@example.com",
 				Source: "manual", AuthKind: AuthKindOAuth, InPool: true, Auth: json.RawMessage(authB),
 			}, "work"); err == nil {

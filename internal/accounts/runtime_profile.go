@@ -16,6 +16,13 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
+type profileBatch struct {
+	count           int
+	gen             uint64
+	auth            json.RawMessage
+	preserveOnWrite bool
+}
+
 // PreparedRuntime holds the isolated environment overrides, stripped host env keys,
 // and post-turn credential sync-back hook for running an agent bound to a specific account.
 type PreparedRuntime struct {
@@ -137,19 +144,24 @@ func (m *Manager) prepareAccountRuntimeForAccount(ctx context.Context, drv Accou
 	}
 	acc = v.Accounts[idx]
 
-	m.acquireProfileTurn(profileDir)
+	preserve := m.beginProfilePrepare(profileDir, acc.Auth, true)
 	extraEnv, stripEnv, syncBack, err := drv.PrepareRuntime(ctx, m, acc, profileDir)
 	if err != nil {
-		m.releaseProfileTurn(profileDir)
+		m.abortProfilePrepare(profileDir)
 		pmu.Unlock()
 		return PreparedRuntime{}, fmt.Errorf("准备账号「%s」运行环境失败: %w", acc.DisplayAlias(), err)
 	}
+	turnGen := m.commitProfileTurn(profileDir, acc.Auth, preserve)
 	pmu.Unlock()
 
-	var releaseOnce sync.Once
+	var cleanupOnce sync.Once
 	cleanup := func() {
-		defer releaseOnce.Do(func() { m.releaseProfileTurn(profileDir) })
-		m.syncBackRuntimeAccount(drv, adp, acc.ID, syncBack)
+		cleanupOnce.Do(func() {
+			pmu.Lock()
+			defer pmu.Unlock()
+			defer m.releaseProfileBatchTurn(profileDir, turnGen)
+			m.syncBackRuntimeAccount(drv, adp, acc.ID, profileDir, turnGen, syncBack)
+		})
 	}
 	return PreparedRuntime{
 		AccountID: acc.ID, AccountAlias: acc.DisplayAlias(), ProfileDir: profileDir,
@@ -183,7 +195,7 @@ func (m *Manager) resolveRuntimeAccount(ctx context.Context, adp, accountID stri
 	return acc, profileDir, nil
 }
 
-func (m *Manager) syncBackRuntimeAccount(drv AccountDriver, adp, accID string, syncBack func(context.Context) (json.RawMessage, json.RawMessage, bool)) {
+func (m *Manager) syncBackRuntimeAccount(drv AccountDriver, adp, accID, profileDir string, turnGen uint64, syncBack func(context.Context) (json.RawMessage, json.RawMessage, bool)) {
 	if syncBack == nil {
 		return
 	}
@@ -193,6 +205,7 @@ func (m *Manager) syncBackRuntimeAccount(drv AccountDriver, adp, accID string, s
 	if !updated || len(bytes.TrimSpace(newAuth)) == 0 {
 		return
 	}
+	k := procutil.PathKey(profileDir)
 	m.vaultMu.Lock()
 	v2 := m.readVaultLocked()
 	j := findAccountIndex(v2.Accounts, accID, adp)
@@ -200,20 +213,38 @@ func (m *Manager) syncBackRuntimeAccount(drv AccountDriver, adp, accID string, s
 		m.vaultMu.Unlock()
 		return
 	}
+	m.profileMu.Lock()
+	b := m.profileBatches[k]
+	var batchAuth json.RawMessage
+	genMatch := b != nil && b.gen == turnGen
+	if genMatch {
+		batchAuth = cloneRaw(b.auth)
+	}
+	m.profileMu.Unlock()
+	if !genMatch || !jsonRawEqual(v2.Accounts[j].Auth, batchAuth) {
+		m.vaultMu.Unlock()
+		return
+	}
+	if jsonRawEqual(newAuth, v2.Accounts[j].Auth) && (len(bytes.TrimSpace(newProf)) == 0 || jsonRawEqual(newProf, v2.Accounts[j].Profile)) {
+		m.vaultMu.Unlock()
+		return
+	}
+	expectedAuth := batchAuth
 	v2.Accounts[j].Auth = cloneRaw(newAuth)
 	if len(bytes.TrimSpace(newProf)) > 0 {
 		v2.Accounts[j].Profile = cloneRaw(newProf)
 	}
 	v2.Accounts[j].UpdatedAt = time.Now().UTC()
-	_ = m.writeVaultLocked(v2)
-	// Re-verify whether this account is STILL the host's currently active account
-	// right now (avoid reverting a manual host switch performed while this turn ran).
+	if err := m.writeVaultLocked(v2); err == nil {
+		m.profileMu.Lock()
+		if cur := m.profileBatches[k]; cur != nil && cur.gen == turnGen {
+			cur.auth = cloneRaw(newAuth)
+		}
+		m.profileMu.Unlock()
+	}
 	latest := v2.Accounts[j]
 	m.vaultMu.Unlock()
-	_, curLiveID := drv.ReadLive(syncCtx, m)
-	if curLiveID == accID {
-		_ = drv.WriteLive(syncCtx, m, latest)
-	}
+	_, _ = m.syncHostCredentialIfActive(syncCtx, drv, latest, expectedAuth, false)
 }
 
 // PrepareDefaultCodexRuntime materializes an isolated CODEX_HOME for Codex turns
@@ -240,33 +271,76 @@ func (m *Manager) PrepareDefaultCodexRuntime(ctx context.Context, preferredAccou
 
 	pmu := m.profileLock(profileDir)
 	pmu.Lock()
-	m.acquireProfileTurn(profileDir)
 	hostHome := m.codexHomeFn()
-	hostAuth, hasHostAuth := m.readCodexLiveRaw(ctx, hostHome)
-	authPath, err := prepareCodexProfileDir(hostHome, profileDir, hostAuth, m.isProfileTurnConcurrent(profileDir))
+	hostAuth, _ := m.readCodexLiveRaw(ctx, hostHome)
+	origID, _, origOAuth := parseCodexAuth(hostAuth)
+	preserve := m.beginProfilePrepare(profileDir, hostAuth, origOAuth)
+	authPath, err := prepareCodexProfileDir(hostHome, profileDir, hostAuth, preserve)
 	if err != nil {
-		m.releaseProfileTurn(profileDir)
+		m.abortProfilePrepare(profileDir)
 		pmu.Unlock()
 		return PreparedRuntime{}, fmt.Errorf("准备 Codex 默认隔离环境失败: %w", err)
 	}
+	turnGen := m.commitProfileTurn(profileDir, hostAuth, preserve)
 	pmu.Unlock()
 
-	origAuth := cloneRaw(hostAuth)
-	var releaseOnce sync.Once
+	k := procutil.PathKey(profileDir)
+	var cleanupOnce sync.Once
 	cleanup := func() {
-		defer releaseOnce.Do(func() {
-			m.releaseProfileTurn(profileDir)
+		cleanupOnce.Do(func() {
+			pmu.Lock()
+			defer pmu.Unlock()
+			defer m.releaseProfileBatchTurn(profileDir, turnGen)
+			// Only OAuth sessions rotate refresh tokens; API-key / env-var modes never write back to host.
+			if !origOAuth {
+				return
+			}
+			m.profileMu.Lock()
+			b := m.profileBatches[k]
+			var batchAuth json.RawMessage
+			genMatch := b != nil && b.gen == turnGen
+			if genMatch {
+				batchAuth = cloneRaw(b.auth)
+			}
+			m.profileMu.Unlock()
+			if !genMatch {
+				return
+			}
+			latest, ok := readFileTrimmed(authPath)
+			if !ok || jsonRawEqual(latest, batchAuth) || !json.Valid(latest) {
+				return
+			}
+			if _, _, validOAuth := parseCodexAuth(latest); !validOAuth {
+				return
+			}
+			syncCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			m.switchMu.Lock()
+			defer m.switchMu.Unlock()
+			curHost, hasCur := m.readCodexLiveRaw(syncCtx, hostHome)
+			if !hasCur {
+				return
+			}
+			if !jsonRawEqual(curHost, batchAuth) {
+				// Host auth changed while this turn ran (e.g. manual switch to another account
+				// or API key). Only write back when the host still belongs to the same OAuth user
+				// and our rotated credential is strictly fresher.
+				curID, _, curOAuth := parseCodexAuth(curHost)
+				if !curOAuth || !strings.EqualFold(origID.User, curID.User) {
+					return
+				}
+				if jsonRawEqual(latest, curHost) || !jsonRawEqual(selectPreferredCodexAuth(latest, curHost), latest) {
+					return
+				}
+			}
+			if m.writeCodexLiveRaw(syncCtx, hostHome, latest) == nil {
+				m.profileMu.Lock()
+				if cur := m.profileBatches[k]; cur != nil && cur.gen == turnGen {
+					cur.auth = cloneRaw(latest)
+				}
+				m.profileMu.Unlock()
+			}
 		})
-		latest, ok := readFileTrimmed(authPath)
-		if !ok || rawEqual(latest, origAuth) || !json.Valid(latest) {
-			return
-		}
-		if _, _, validOAuth := parseCodexAuth(latest); !validOAuth && !hasHostAuth {
-			return
-		}
-		syncCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = m.writeCodexLiveRaw(syncCtx, hostHome, latest)
 	}
 
 	return PreparedRuntime{
@@ -294,32 +368,77 @@ func (m *Manager) profileLock(profileDir string) *sync.Mutex {
 	return mu
 }
 
-func (m *Manager) acquireProfileTurn(profileDir string) {
+// beginProfilePrepare decides whether an in-progress PrepareRuntime under pmu should
+// preserve existing on-disk rotated credentials (only when joining an active same-auth
+// generation). It never mutates committed generation state until commitProfileTurn.
+func (m *Manager) beginProfilePrepare(profileDir string, auth json.RawMessage, allowPreserve bool) bool {
 	if m == nil || profileDir == "" {
-		return
+		return false
 	}
+	k := procutil.PathKey(profileDir)
 	m.profileMu.Lock()
 	defer m.profileMu.Unlock()
-	if m.profileActiveCount == nil {
-		m.profileActiveCount = map[string]int{}
+	b := m.profileBatches[k]
+	if b == nil {
+		return false
 	}
-	m.profileActiveCount[procutil.PathKey(profileDir)]++
+	preserve := allowPreserve && b.count > 0 && (len(auth) == 0 || jsonRawEqual(auth, b.auth))
+	b.preserveOnWrite = preserve
+	return preserve
 }
 
-func (m *Manager) releaseProfileTurn(profileDir string) {
+func (m *Manager) abortProfilePrepare(profileDir string) {
 	if m == nil || profileDir == "" {
 		return
 	}
 	m.profileMu.Lock()
 	defer m.profileMu.Unlock()
-	if m.profileActiveCount == nil {
+	if b := m.profileBatches[procutil.PathKey(profileDir)]; b != nil {
+		b.preserveOnWrite = false
+	}
+}
+
+func (m *Manager) commitProfileTurn(profileDir string, auth json.RawMessage, preserve bool) uint64 {
+	if m == nil || profileDir == "" {
+		return 0
+	}
+	k := procutil.PathKey(profileDir)
+	m.profileMu.Lock()
+	defer m.profileMu.Unlock()
+	if m.profileBatches == nil {
+		m.profileBatches = map[string]*profileBatch{}
+	}
+	if preserve {
+		if b := m.profileBatches[k]; b != nil && b.count > 0 {
+			b.count++
+			b.preserveOnWrite = false
+			return b.gen
+		}
+	}
+	m.nextProfileGen++
+	m.profileBatches[k] = &profileBatch{
+		count: 1,
+		gen:   m.nextProfileGen,
+		auth:  cloneRaw(auth),
+	}
+	return m.nextProfileGen
+}
+
+func (m *Manager) releaseProfileBatchTurn(profileDir string, turnGen uint64) {
+	if m == nil || profileDir == "" {
 		return
 	}
 	k := procutil.PathKey(profileDir)
-	if n := m.profileActiveCount[k]; n <= 1 {
-		delete(m.profileActiveCount, k)
+	m.profileMu.Lock()
+	defer m.profileMu.Unlock()
+	b := m.profileBatches[k]
+	if b == nil || b.gen != turnGen {
+		return
+	}
+	if b.count <= 1 {
+		delete(m.profileBatches, k)
 	} else {
-		m.profileActiveCount[k] = n - 1
+		b.count--
 	}
 }
 
@@ -329,10 +448,8 @@ func (m *Manager) isProfileTurnConcurrent(profileDir string) bool {
 	}
 	m.profileMu.Lock()
 	defer m.profileMu.Unlock()
-	if m.profileActiveCount == nil {
-		return false
-	}
-	return m.profileActiveCount[procutil.PathKey(profileDir)] > 1
+	b := m.profileBatches[procutil.PathKey(profileDir)]
+	return b != nil && b.preserveOnWrite
 }
 
 // writeProfileAuth writes auth bytes to path unless another concurrent turn is

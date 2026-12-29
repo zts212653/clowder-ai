@@ -569,30 +569,22 @@ func (s *Server) handleListHarnesses(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) lookupDefaultEffort(_ context.Context, adapter, model string) string {
 	adapter = strings.TrimSpace(adapter)
-	model = strings.TrimSpace(model)
 	if adapter == "" || strings.EqualFold(adapter, "mock") {
 		return ""
 	}
 	s.harnessState.mu.Lock()
 	cached := s.harnessState.cache
 	s.harnessState.mu.Unlock()
-	for _, h := range cached {
-		if !strings.EqualFold(h.ID, adapter) {
-			continue
-		}
-		if model != "" {
-			if opt := runtime.ResolveModelOption(h.ModelOptions, model); opt != nil && strings.TrimSpace(opt.DefaultEffort) != "" {
-				return strings.TrimSpace(opt.DefaultEffort)
-			}
+	if h, res, ok := runtime.ResolveEffectiveModel(cached, adapter, model); ok {
+		if res.Option != nil && strings.TrimSpace(res.Option.DefaultEffort) != "" {
+			return strings.TrimSpace(res.Option.DefaultEffort)
 		}
 		if strings.TrimSpace(h.DefaultEffort) != "" {
 			return strings.TrimSpace(h.DefaultEffort)
 		}
 	}
-	for _, spec := range runtime.AllSpecs() {
-		if strings.EqualFold(spec.ID, adapter) {
-			return strings.TrimSpace(spec.DefaultEffort)
-		}
+	if spec, ok := runtime.FindSpec(adapter); ok {
+		return strings.TrimSpace(spec.DefaultEffort)
 	}
 	return ""
 }

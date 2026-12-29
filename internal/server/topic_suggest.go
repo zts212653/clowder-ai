@@ -342,18 +342,15 @@ func (s *Server) groupEffort(a store.Agent) string {
 		return a.ReasoningEffort
 	}
 	s.harnessState.mu.Lock()
-	defer s.harnessState.mu.Unlock()
-	for _, h := range s.harnessState.cache {
-		if h.ID == a.Adapter {
-			if opt := runtime.ResolveModelOption(h.ModelOptions, a.Model); opt != nil && opt.EffortLevels != nil {
-				for _, e := range []string{"low", "minimal"} {
-					if slices.Contains(opt.EffortLevels, e) {
-						return e
-					}
-				}
-				return a.ReasoningEffort
+	cached := s.harnessState.cache
+	s.harnessState.mu.Unlock()
+	if _, res, ok := runtime.ResolveEffectiveModel(cached, a.Adapter, a.Model); ok && res.Option != nil && res.Option.EffortLevels != nil {
+		for _, e := range []string{"low", "minimal"} {
+			if slices.Contains(res.Option.EffortLevels, e) {
+				return e
 			}
 		}
+		return a.ReasoningEffort
 	}
 	return "low"
 }

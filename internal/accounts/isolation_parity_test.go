@@ -565,13 +565,14 @@ func TestAntigravityPrepareRuntimeMaterializesUnifiedAndLegacyLayouts(t *testing
 	if err := os.WriteFile(filepath.Join(cliDir, agyLegacyTokenFileName), []byte(`{"keep":"sibling"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m.acquireProfileTurn(profileDir)
-	m.acquireProfileTurn(profileDir)
+	g1 := m.commitProfileTurn(profileDir, acc.Auth, false)
+	preserve := m.beginProfilePrepare(profileDir, acc.Auth, true)
 	if _, _, _, err := (antigravityDriver{}).PrepareRuntime(ctx, m, acc, profileDir); err != nil {
 		t.Fatalf("PrepareRuntime(concurrent): %v", err)
 	}
-	m.releaseProfileTurn(profileDir)
-	m.releaseProfileTurn(profileDir)
+	g2 := m.commitProfileTurn(profileDir, acc.Auth, preserve)
+	m.releaseProfileBatchTurn(profileDir, g2)
+	m.releaseProfileBatchTurn(profileDir, g1)
 	gotConcurrent, err := os.ReadFile(filepath.Join(cliDir, agyUnifiedTokenFileName))
 	if err != nil || !strings.Contains(string(gotConcurrent), "uni-rotated") {
 		t.Fatalf("expected concurrent turn to preserve rotated token, got %q (err=%v)", string(gotConcurrent), err)
@@ -887,7 +888,7 @@ func TestRemovalDoesNotBlockReadiness(t *testing.T) {
 			var remove func() error
 			if op == "account" || op == "keychain" || op == "vault" {
 				adapter = AdapterClaude
-				a, err := m.saveImportedAccount(ctx, Account{Adapter: adapter, User: "test", Auth: json.RawMessage(`{"claudeAiOauth":{"accessToken":"test"}}`)}, "")
+				_, a, err := m.saveImportedAccount(ctx, Account{Adapter: adapter, User: "test", Auth: json.RawMessage(`{"claudeAiOauth":{"accessToken":"test"}}`)}, "")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -983,5 +984,14 @@ func TestRemovalDoesNotBlockReadiness(t *testing.T) {
 				t.Fatal("deleted binding prepared")
 			}
 		})
+	}
+	// A transient vault read error must fail open (unknown) rather than falsely marking bound accounts removed.
+	badVaultDir := filepath.Join(t.TempDir(), "vault-as-dir")
+	if err := os.MkdirAll(badVaultDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mErr := NewManager(badVaultDir)
+	if st := mErr.CheckAgentAccountReadiness(AdapterAntigravity, "acc-1"); st.ExplicitlyInvalid {
+		t.Fatalf("unreadable vault must not report ExplicitlyInvalid, got %+v", st)
 	}
 }

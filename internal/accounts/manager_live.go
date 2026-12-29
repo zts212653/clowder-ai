@@ -151,7 +151,12 @@ func (m *Manager) CheckAgentAccountReadiness(adapter, accountID string) AgentAcc
 		return AgentAccountReadiness{}
 	}
 
-	v := m.readVault()
+	v, err := m.loadVault()
+	if err != nil {
+		// Fail open on transient vault read errors (e.g. concurrent Windows rename) instead
+		// of falsely declaring bound accounts removed.
+		return AgentAccountReadiness{}
+	}
 	probes := m.providerProbesSnapshot()
 
 	if accountID != "" {

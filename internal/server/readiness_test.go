@@ -239,23 +239,30 @@ func TestEvaluateAgentsQuotaExhaustionAwareness(t *testing.T) {
 		t.Fatalf("explicit Claude member on exhausted Claude/GPT pool must be exhausted with resetAt=%v, got %+v", claudeResetAt, evaluated[5])
 	}
 
-	// Live DetectedHarness.DefaultModel overrides fallback pool scoping for default ("") members.
+	// Live DetectedHarness.DefaultModel (including aliased ResolvedModel) overrides fallback pool scoping.
 	for _, tc := range []struct {
 		defaultModel string
+		model        string
+		opts         []runtime.ModelOption
 		wantEx       bool
 	}{
-		{"gemini-4-neon", false},
-		{"claude-opus-5-5", true},
-		{"gemini-4-neon", false},
+		{"gemini-4-neon", "", nil, false},
+		{"claude-opus-5-5", "", nil, true},
+		{"default-alias", "", []runtime.ModelOption{{ID: "default-alias", ResolvedModel: "claude-opus-5-5"}}, true},
+		{"default-alias", "", []runtime.ModelOption{{ID: "default-alias", ResolvedModel: "gemini-4-neon"}}, false},
+		{"gemini-4-neon", "opus-alias", []runtime.ModelOption{{ID: "opus-alias", ResolvedModel: "claude-opus-5-5"}}, true},
+		{"claude-opus-5-5", "gem-alias", []runtime.ModelOption{{ID: "gem-alias", ResolvedModel: "gemini-4-neon"}}, false},
 	} {
 		srv.harnessState.mu.Lock()
 		srv.harnessState.cache = []runtime.DetectedHarness{
-			{ID: "antigravity", Installed: true, AuthStatus: runtime.AuthStateLoggedIn, DefaultModel: tc.defaultModel},
+			{ID: "antigravity", Installed: true, AuthStatus: runtime.AuthStateLoggedIn, DefaultModel: tc.defaultModel, ModelOptions: tc.opts},
 		}
 		srv.harnessState.mu.Unlock()
-		got := srv.EvaluateAgentsReadiness(ctx, []store.Agent{banbanDefault})[0]
+		ag := banbanDefault
+		ag.Model = tc.model
+		got := srv.EvaluateAgentsReadiness(ctx, []store.Agent{ag})[0]
 		if got.QuotaExhausted != tc.wantEx {
-			t.Fatalf("defaultModel=%q: got QuotaExhausted=%v, want %v (%+v)", tc.defaultModel, got.QuotaExhausted, tc.wantEx, got)
+			t.Fatalf("defaultModel=%q model=%q: got QuotaExhausted=%v, want %v (%+v)", tc.defaultModel, tc.model, got.QuotaExhausted, tc.wantEx, got)
 		}
 	}
 
@@ -354,11 +361,40 @@ func TestProbeLessAdapterUsesShortProgressiveCooldownAndAutoExpires(t *testing.T
 
 	// Default schedule sanity check: probe-less adapter gets 60s provisional cooldown (not 30m),
 	// whereas probe-backed adapter keeps the standard 30m cooldown.
-	if srv.adapterSupportsQuotaProbe("delegated-plugin") {
+	if srv.agentSupportsQuotaProbe(delegated) {
 		t.Fatal("expected plugin delegated-plugin without SupportsQuota to report no quota probe")
 	}
-	if !srv.adapterSupportsQuotaProbe("antigravity") {
+	if !srv.agentSupportsQuotaProbe(agy) {
 		t.Fatal("expected built-in antigravity to report quota probe support")
+	}
+	// Provider-key bindings, Pi BYOK profiles, and third-party DSH routes have no native subscription probe.
+	for _, nonNative := range []store.Agent{
+		{ID: "prov", Adapter: accounts.AdapterDeepSeek, AccountID: accounts.ProviderKeyBindingPrefix + "openrouter:k1"},
+		{ID: "pi-byok", Adapter: accounts.AdapterPi},
+		{ID: "dsh-ext", Adapter: accounts.AdapterDeepSeek, Model: `["clowder-opencode-go","deepseek-v4.1-flash"]`},
+	} {
+		if srv.agentSupportsQuotaProbe(nonNative) {
+			t.Fatalf("expected agent %+v to use provisional cooldown (no native subscription probe)", nonNative)
+		}
+	}
+	// Third-party DSH route must not inherit official DeepSeek subscription exhaustion.
+	nowDSH := time.Now().UTC()
+	dshVault := filepath.Join(t.TempDir(), "dsh-accounts.json")
+	dshRaw, _ := json.Marshal(accounts.VaultFile{Accounts: []accounts.Account{{
+		ID: "dsh-official", Adapter: accounts.AdapterDeepSeek, User: "dsh-1", InPool: true,
+		LastQuota: &accounts.AccountQuota{ReadAt: &nowDSH, Held: true},
+	}}})
+	_ = os.WriteFile(dshVault, dshRaw, 0o600)
+	dshMgr := accounts.NewManager(dshVault)
+	defer dshMgr.Close()
+	dshSrv := &Server{accounts: dshMgr}
+	dshSrv.harnessState.cache = []runtime.DetectedHarness{{ID: accounts.AdapterDeepSeek, Installed: true, AuthStatus: runtime.AuthStateLoggedIn}}
+	dshEval := dshSrv.EvaluateAgentsReadiness(ctx, []store.Agent{
+		{ID: "dsh-official-member", Adapter: accounts.AdapterDeepSeek, Model: "deepseek-reasoner", Available: true},
+		{ID: "dsh-go-member", Adapter: accounts.AdapterDeepSeek, Model: `["clowder-opencode-go","deepseek-v4.1-flash"]`, Available: true},
+	})
+	if !dshEval[0].QuotaExhausted || dshEval[1].QuotaExhausted {
+		t.Fatalf("expected official DSH exhausted and external DSH route isolated, got official=%v external=%v", dshEval[0].QuotaExhausted, dshEval[1].QuotaExhausted)
 	}
 
 	srv.ReportAgentQuotaExhausted(agy, "quota exceeded")
@@ -580,5 +616,94 @@ func TestReconcileQuotaObserverRecoversUnavailableMember(t *testing.T) {
 		}
 	default:
 		t.Fatal("missing agents_changed broadcast on readiness recovery")
+	}
+}
+
+// serial: mutates process environment via isolateAccountsTestEnv
+func TestQuotaIsolationAndConfirmedHeadroomGuards(t *testing.T) {
+	isolateAccountsTestEnv(t)
+	now := time.Now().UTC()
+	ctx := context.Background()
+
+	// 1. DSH empty-default external tuple & Pi mixed Ultra+BYOK models must never inherit unrelated native exhaustion.
+	vaultPath := filepath.Join(t.TempDir(), "accounts.json")
+	raw, _ := json.Marshal(accounts.VaultFile{Accounts: []accounts.Account{
+		{ID: "ds", Adapter: accounts.AdapterDeepSeek, User: "dsh-official", LastQuota: &accounts.AccountQuota{ReadAt: &now, Held: true}},
+		{ID: "mix", Adapter: accounts.AdapterPi, User: "google-ai-ultra", Plan: "Ultra",
+			Auth:      json.RawMessage(`{"google-ai-ultra":{"type":"oauth","access":"x"},"zai-coding-cn":{"type":"api_key","key":"y"}}`),
+			LastQuota: &accounts.AccountQuota{ReadAt: &now, Plan: "Ultra", Windows: []accounts.QuotaWindow{{Name: "monthly", UsedPercent: 100}}}},
+	}})
+	if err := os.WriteFile(vaultPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mgr := accounts.NewManager(vaultPath)
+	defer mgr.Close()
+	srv := &Server{accounts: mgr}
+	ext := `["clowder-opencode-go","deepseek-v4.1-flash"]`
+	srv.harnessState.cache = []runtime.DetectedHarness{
+		{ID: accounts.AdapterDeepSeek, Installed: true, AuthStatus: runtime.AuthStateLoggedIn, DefaultModel: ext, ModelOptions: []runtime.ModelOption{{ID: ext, IsDefault: true}}},
+		{ID: accounts.AdapterPi, Installed: true, AuthStatus: runtime.AuthStateLoggedIn, DefaultModel: "zai-coding-cn/glm-5"},
+	}
+	for _, a := range []store.Agent{
+		{ID: "dsh-def", Adapter: accounts.AdapterDeepSeek},
+		{ID: "dsh-slash", Adapter: accounts.AdapterDeepSeek, Model: "clowder-opencode-go/deepseek-v4.1-flash"},
+		{ID: "dsh-bare", Adapter: accounts.AdapterDeepSeek, Model: "deepseek-v4.1-flash"},
+		{ID: "pi-byok", Adapter: accounts.AdapterPi, AccountID: "mix", Model: "zai-coding-cn/glm-5"},
+		{ID: "pi-def", Adapter: accounts.AdapterPi, AccountID: "mix"},
+	} {
+		if srv.EvaluateAgentsReadiness(ctx, []store.Agent{a})[0].QuotaExhausted || srv.agentSupportsQuotaProbe(a) {
+			t.Fatalf("%s leaked native subscription quota", a.ID)
+		}
+	}
+	// Healthy Ultra observer update must not clear a mixed Pi account's BYOK cooldown.
+	piBYOK := store.Agent{ID: "pi-byok", Adapter: accounts.AdapterPi, AccountID: "mix", Model: "zai-coding-cn/glm-5"}
+	piKey := memberQuotaFailureKeyForModel(piBYOK, "zai-coding-cn/glm-5")
+	srv.harnessState.quotaExhaustions = map[agentQuotaFailureKey]agentQuotaExhaustion{
+		piKey: {recordedAt: now.Add(-time.Second), expiresAt: now.Add(time.Minute), provisional: true},
+	}
+	healthyQ := accounts.AccountQuota{ReadAt: &now, Plan: "Ultra", Windows: []accounts.QuotaWindow{{Name: "monthly", UsedPercent: 10}}}
+	srv.ReconcileQuotaObserverUpdates(ctx, []accounts.AccountView{{ID: "mix", Adapter: accounts.AdapterPi, Quota: &healthyQ}})
+	if _, kept := srv.harnessState.quotaExhaustions[piKey]; !kept {
+		t.Fatal("healthy Ultra observer cleared unrelated Pi BYOK cooldown")
+	}
+
+	// 2. Display-only, error, partial/expired AGY, and other-pool-exhausted cards keep cooldown; fresh windows clear it.
+	past, future := now.Add(-time.Hour), now.Add(time.Hour)
+	for _, tc := range []struct {
+		name, adapter, model string
+		quota                accounts.AccountQuota
+		wantCleared          bool
+	}{
+		{"pi display-only", accounts.AdapterPi, "zai-coding-cn/glm", accounts.AccountQuota{Windows: []accounts.QuotaWindow{{Name: "已配提供商", Display: "zai-coding-cn"}}}, false},
+		{"agy probe error", accounts.AdapterAntigravity, "unknown-alias", accounts.AccountQuota{Error: "offline"}, false},
+		{"agy single pool", accounts.AdapterAntigravity, "unknown-alias", accounts.AccountQuota{Windows: []accounts.QuotaWindow{{Group: "Gemini", UsedPercent: 1}}}, false},
+		{"agy other pool full", accounts.AdapterAntigravity, "unknown-alias", accounts.AccountQuota{Windows: []accounts.QuotaWindow{{Group: "Gemini", UsedPercent: 1}, {Group: "Claude", UsedPercent: 100}}}, false},
+		{"agy expired pool", accounts.AdapterAntigravity, "unknown-alias", accounts.AccountQuota{Windows: []accounts.QuotaWindow{{Group: "Gemini", UsedPercent: 100, ResetsAt: &past}, {Group: "Claude", UsedPercent: 10, ResetsAt: &future}}}, false},
+		{"agy both fresh", accounts.AdapterAntigravity, "unknown-alias", accounts.AccountQuota{Windows: []accounts.QuotaWindow{{Group: "Gemini", UsedPercent: 2, ResetsAt: &future}, {Group: "Claude", UsedPercent: 10, ResetsAt: &future}}}, true},
+		{"claude ungrouped ok", accounts.AdapterClaude, "claude-opus-4-6", accounts.AccountQuota{Windows: []accounts.QuotaWindow{{Name: "5h", UsedPercent: 12}}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := tc.quota
+			q.ReadAt = &now
+			vp := filepath.Join(t.TempDir(), "a.json")
+			b, _ := json.Marshal(accounts.VaultFile{Accounts: []accounts.Account{{ID: "acc", Adapter: tc.adapter, User: "u", LastQuota: &q}}})
+			if err := os.WriteFile(vp, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			m := accounts.NewManager(vp)
+			defer m.Close()
+			s := &Server{accounts: m}
+			a := store.Agent{ID: "x", AccountID: "acc", Adapter: tc.adapter, Model: tc.model}
+			k := memberQuotaFailureKeyForModel(a, tc.model)
+			s.harnessState.quotaExhaustions = map[agentQuotaFailureKey]agentQuotaExhaustion{
+				k: {recordedAt: now.Add(-time.Second), expiresAt: now.Add(time.Minute)},
+			}
+			ex := s.EvaluateAgentsReadiness(ctx, []store.Agent{a})[0].QuotaExhausted
+			s.ReconcileQuotaObserverUpdates(ctx, []accounts.AccountView{{ID: "acc", Adapter: tc.adapter, Quota: &q}})
+			_, kept := s.harnessState.quotaExhaustions[k]
+			if ex == tc.wantCleared || kept == tc.wantCleared {
+				t.Fatalf("exhausted=%v kept=%v wantCleared=%v", ex, kept, tc.wantCleared)
+			}
+		})
 	}
 }

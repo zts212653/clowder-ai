@@ -28,20 +28,7 @@ func (s *Server) autoGroupEffort(ctx context.Context, a store.Agent) (string, er
 			return "", err
 		}
 	}
-	var levels []string
-	for _, h := range cached {
-		if h.ID != a.Adapter {
-			continue
-		}
-		levels = h.DefaultEffortLevels
-		if opt := runtime.ResolveModelOption(h.ModelOptions, a.Model); opt != nil && len(opt.EffortLevels) > 0 {
-			levels = opt.EffortLevels
-		}
-		break
-	}
-	if len(levels) == 0 {
-		levels = spec.DefaultEffortLevels
-	}
+	levels := resolveHarnessEffortLevels(cached, a.Adapter, a.Model)
 	for _, e := range light {
 		if slices.Contains(levels, e) {
 			return e, nil

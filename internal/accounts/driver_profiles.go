@@ -358,6 +358,7 @@ func (piDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ bool,
 		const forbiddenHint = "Google 拒绝了额度查询（403），请确认账号已订阅 Google AI Ultra，或在终端运行 pi 并执行 /login google-ai-ultra 重新授权。"
 		if cred.Access == "" || (cred.ExpiresAt != nil && !cred.ExpiresAt.After(now)) {
 			card.Error = expiredHint
+			card.Renewable = cred.HasRefresh
 			return card, false
 		}
 		reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -367,6 +368,7 @@ func (piDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ bool,
 			switch status {
 			case http.StatusUnauthorized:
 				card.Error = expiredHint
+				card.Renewable = cred.HasRefresh
 			case http.StatusForbidden:
 				card.Error = forbiddenHint
 			default:

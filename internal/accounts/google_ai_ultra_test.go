@@ -62,6 +62,8 @@ func TestGoogleAIUltraQuota(t *testing.T) {
 			}
 		} else if card.Error == "" {
 			t.Fatalf("missing error for %d", status)
+		} else if wantRenew := status == 0 || status == 401; card.Renewable != wantRenew {
+			t.Fatalf("status=%d Renewable=%v, want %v", status, card.Renewable, wantRenew)
 		}
 	}
 }

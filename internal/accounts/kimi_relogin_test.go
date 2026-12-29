@@ -112,4 +112,133 @@ func TestReloginOfActiveAccountUpdatesHostCredential(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("revoked kimi host healed on same-account relogin", func(t *testing.T) {
+		ctx := context.Background()
+		m, _, _, _ := newIsolatedTestManager(t)
+		live := filepath.Join(m.kimiHomeFn(), "credentials", "kimi-code.json")
+		writeTestFile(t, live, kimiTestCredential("v1", future, future))
+		m.ListFresh(ctx) // records lastConfirmedActiveIDs["kimi"]
+
+		// Kimi revokes the host file so ReadLive now returns empty.
+		writeTestFile(t, live, []byte(`{"access_token":"dead","revoked_reason_code":"logout"}`))
+		m.ListFresh(ctx)
+
+		iso := t.TempDir()
+		renewed := kimiTestCredential("v2", future, future)
+		writeTestFile(t, filepath.Join(iso, "credentials", "kimi-code.json"), renewed)
+		view, err := m.ImportFromIsolatedDir(ctx, AdapterKimi, iso, "")
+		if err != nil || !view.Active {
+			t.Fatalf("expected revoked active host to heal on relogin: err=%v view=%+v", err, view)
+		}
+		if got, err := os.ReadFile(live); err != nil || !jsonRawEqual(got, renewed) {
+			t.Fatalf("revoked host credential was not replaced: err=%v raw=%s", err, string(got))
+		}
+	})
+
+	t.Run("AddTokenAccount updates active host credential without rollback", func(t *testing.T) {
+		ctx := context.Background()
+		m, _, _, _ := newIsolatedTestManager(t)
+		idTok := "h." + base64.RawURLEncoding.EncodeToString([]byte(`{"email":"gem@example.com"}`)) + ".s"
+		stale := []byte(fmt.Sprintf(`{"access_token":"gem-old","refresh_token":"gem-ref","id_token":%q}`, idTok))
+		fresh := []byte(fmt.Sprintf(`{"access_token":"gem-new","refresh_token":"gem-ref","id_token":%q}`, idTok))
+		live := filepath.Join(m.geminiHomeFn(), "oauth_creds.json")
+		writeTestFile(t, live, stale)
+		m.ListFresh(ctx)
+
+		view, err := m.AddTokenAccount(ctx, AdapterGemini, string(fresh), "")
+		if err != nil || !view.Active {
+			t.Fatalf("AddTokenAccount active refresh: err=%v view=%+v", err, view)
+		}
+		if got, err := os.ReadFile(live); err != nil || !jsonRawEqual(got, fresh) {
+			t.Fatalf("active host oauth_creds.json not updated: err=%v raw=%s", err, string(got))
+		}
+	})
+
+	t.Run("gemini expired access with refresh token heals lapsed state", func(t *testing.T) {
+		ctx := context.Background()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		}))
+		defer srv.Close()
+		m, _, _, _ := newIsolatedTestManager(t)
+		m.geminiBaseURL = srv.URL
+		writeTestFile(t, filepath.Join(m.geminiHomeFn(), "oauth_creds.json"), []byte(`{"access_token":"expired","refresh_token":"valid-ref"}`))
+		id := m.ListFresh(ctx).Accounts[0].ID
+		m.vaultMu.Lock()
+		v := m.readVaultLocked()
+		v.Accounts[0].Lapsed = "stale lapsed"
+		_ = m.writeVaultLocked(v)
+		m.vaultMu.Unlock()
+
+		view, err := m.ProbeQuota(ctx, id)
+		if err != nil || view.Lapsed != "" {
+			t.Fatalf("expected renewable Gemini account to clear Lapsed, got err=%v lapsed=%q", err, view.Lapsed)
+		}
+	})
+
+	t.Run("codex manual api-key mode preserved on oauth re-import", func(t *testing.T) {
+		ctx := context.Background()
+		m, home, _, _ := newIsolatedTestManager(t)
+		live := filepath.Join(home, "auth.json")
+		writeTestFile(t, live, makeCodexAuthJSON("a@example.org", "pro", "A", "v1", "r1"))
+		m.ListFresh(ctx)
+		manual := []byte(`{"auth_mode":"apikey","OPENAI_API_KEY":"sk-manual"}`)
+		writeTestFile(t, live, manual)
+		m.ListFresh(ctx)
+
+		iso := t.TempDir()
+		writeTestFile(t, filepath.Join(iso, "auth.json"), makeCodexAuthJSON("a@example.org", "pro", "A", "v2", "r2"))
+		if _, err := m.ImportFromIsolatedDir(ctx, AdapterCodex, iso, ""); err != nil {
+			t.Fatalf("ImportFromIsolatedDir: %v", err)
+		}
+		if got, err := os.ReadFile(live); err != nil || !jsonRawEqual(got, manual) {
+			t.Fatalf("manual host API key was overwritten: err=%v raw=%s", err, string(got))
+		}
+	})
+
+	t.Run("late quota probe discarded after concurrent relogin", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		m, home, _, _ := newIsolatedTestManager(t)
+		started, release := make(chan struct{}, 1), make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/token" {
+				started <- struct{}{}
+				<-release
+				_, _ = w.Write([]byte(`{"access_token":"old-run-refresh","refresh_token":"old-run-ref"}`))
+				return
+			}
+			if r.Header.Get("Authorization") == "Bearer v1" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`{"plan_type":"pro"}`))
+		}))
+		defer srv.Close()
+		m.codexBaseURL, m.codexTokenURL = srv.URL, srv.URL+"/token"
+
+		live := filepath.Join(home, "auth.json")
+		writeTestFile(t, live, makeCodexAuthJSON("a@example.org", "pro", "A", "v1", "r1"))
+		id := m.ListFresh(ctx).Accounts[0].ID
+		done := make(chan error, 1)
+		go func() { _, err := m.ProbeQuota(ctx, id); done <- err }()
+		<-started
+
+		iso := t.TempDir()
+		fresh := makeCodexAuthJSON("a@example.org", "pro", "A", "v2", "r2")
+		writeTestFile(t, filepath.Join(iso, "auth.json"), fresh)
+		_, err := m.ImportFromIsolatedDir(ctx, AdapterCodex, iso, "")
+		close(release)
+		if err != nil {
+			t.Fatalf("ImportFromIsolatedDir: %v", err)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("ProbeQuota: %v", err)
+		}
+		got, _ := os.ReadFile(live)
+		if !jsonRawEqual(got, fresh) || !jsonRawEqual(m.readVault().Accounts[0].Auth, fresh) {
+			t.Fatalf("late probe clobbered fresh login: host=%s vault=%s", string(got), string(m.readVault().Accounts[0].Auth))
+		}
+	})
 }

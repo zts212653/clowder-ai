@@ -50,3 +50,20 @@ func RenameWithRetry(oldpath, newpath string) error {
 	}
 	return err
 }
+
+// ReadFile wraps os.ReadFile with short backoff retries on Windows so lock-free readers
+// never see transient ACCESS_DENIED / SHARING_VIOLATION while WriteFileAtomic renames path.
+func ReadFile(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if !isTransientWindowsRenameErr(err) {
+		return data, err
+	}
+	for _, d := range renameRetryDelays {
+		time.Sleep(d)
+		data, err = os.ReadFile(path)
+		if !isTransientWindowsRenameErr(err) {
+			return data, err
+		}
+	}
+	return data, err
+}
