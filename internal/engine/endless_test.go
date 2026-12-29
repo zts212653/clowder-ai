@@ -479,9 +479,6 @@ func TestRSITurnDispatchAndParentScope(t *testing.T) {
 		if want := tc.tp.ID == child.ID && tc.goals == 1; want && !(strings.Contains(got.Prompt, "死路仅在交付/提交前查重") || strings.Contains(got.Prompt, "check dead ends only before final submission")) {
 			t.Errorf("unexpected parent goal boundary: %s", got.Prompt)
 		}
-		if tc.tp.ID == child.ID && (strings.Contains(got.Prompt, "起草时引用的源消息") || strings.Contains(got.Prompt, "session read")) {
-			t.Errorf("RSI child must not receive parent excerpt or session read guide: %s", got.Prompt)
-		}
 		if strings.Count(got.Prompt, "--review") != tc.reviews || strings.Count(got.Prompt, "HTTP_LIMIT") != tc.goals {
 			t.Errorf("topic=%s agent=%s session=%s reply=%s round=%d: %s", tc.tp.Title, tc.agent, tc.session, tc.reply, tc.round, got.Prompt)
 		}

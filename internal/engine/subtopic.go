@@ -28,6 +28,7 @@ type TopicLineageContext struct {
 	SourceAuthor     string
 	SourceMessage    string
 	Relations        []store.TopicRelation
+	IsRSIChild       bool
 }
 
 // SpawnSubtopicRequest describes creating a child topic from an existing source topic,
@@ -77,6 +78,7 @@ func (e *Engine) buildTopicLineage(ctx context.Context, tp store.Topic) TopicLin
 			isRSIChild = isRSIChild || src.EndlessMode
 		}
 	}
+	out.IsRSIChild = isRSIChild
 	if strings.TrimSpace(tp.SourceMessageID) != "" && !isRSIChild {
 		if srcMsg, mErr := e.store.GetMessage(ctx, tp.SourceMessageID); mErr == nil {
 			out.SourceAuthor = strings.TrimSpace(srcMsg.SenderName)

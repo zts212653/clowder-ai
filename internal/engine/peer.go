@@ -264,16 +264,20 @@ func findRSISiblingParentID(topics []store.Topic, currentTopicID string) string 
 	if curID == "" {
 		return ""
 	}
-	byID := make(map[string]store.Topic, len(topics))
+	var srcID string
 	for _, t := range topics {
-		byID[t.ID] = t
+		if t.ID == curID {
+			srcID = strings.TrimSpace(t.SourceTopicID)
+			break
+		}
 	}
-	cur, ok := byID[curID]
-	if !ok || strings.TrimSpace(cur.SourceTopicID) == "" {
+	if srcID == "" {
 		return ""
 	}
-	if parent, ok := byID[cur.SourceTopicID]; ok && parent.EndlessMode {
-		return parent.ID
+	for _, t := range topics {
+		if t.ID == srcID && t.EndlessMode {
+			return t.ID
+		}
 	}
 	return ""
 }

@@ -253,38 +253,34 @@ func TestListPeerTopicsHidesRSISiblingsAndLineage(t *testing.T) {
 	normalChild := mustTopic(t, st, store.Topic{Title: "非RSI子", SourceTopicID: normalParent.ID, SourceMessageID: srcMsg.ID})
 	normalSib := mustTopic(t, st, store.Topic{Title: "非RSI兄弟", SourceTopicID: normalParent.ID})
 
-	gotA, err := eng.ListPeerTopics(ctx, ListPeerTopicsOptions{CurrentTopicID: sibA.ID})
-	if err != nil {
-		t.Fatal(err)
+	hasID := func(cur string, target string) bool {
+		got, err := eng.ListPeerTopics(ctx, ListPeerTopicsOptions{CurrentTopicID: cur})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range got {
+			if p.TopicID == target {
+				return true
+			}
+		}
+		return false
 	}
-	idsA := map[string]bool{}
-	for _, p := range gotA {
-		idsA[p.TopicID] = true
+	if hasID(sibA.ID, sibB.ID) || !hasID(sibA.ID, parent.ID) || !hasID(sibA.ID, other.ID) {
+		t.Fatalf("RSI child peer list isolation mismatch")
 	}
-	if idsA[sibB.ID] || !idsA[parent.ID] || !idsA[other.ID] {
-		t.Fatalf("RSI child peer list mismatch: %+v", gotA)
+	if !hasID(parent.ID, sibA.ID) || !hasID(normalChild.ID, normalSib.ID) {
+		t.Fatalf("parent and non-RSI views must keep siblings")
 	}
-	gotParent, _ := eng.ListPeerTopics(ctx, ListPeerTopicsOptions{CurrentTopicID: parent.ID})
-	idsP := map[string]bool{}
-	for _, p := range gotParent {
-		idsP[p.TopicID] = true
+	sysLineage := func(tp store.Topic) string {
+		var b strings.Builder
+		writeSystemProjectsAndLineage(&b, tp, eng.buildTopicLineage(ctx, tp), true, systemPromptShellVars{cliCmd: "clowder"}, systemCopyForLocale(i18n.LocaleZhCN))
+		return b.String()
 	}
-	if !idsP[sibA.ID] || !idsP[sibB.ID] {
-		t.Fatalf("RSI parent must still see siblings: %+v", gotParent)
+	if s := sysLineage(sibA); strings.Contains(s, "SECRET_PARENT_DRAFT") || strings.Contains(s, "session read") {
+		t.Fatalf("RSI child system prompt leaked parent excerpt/read guide: %s", s)
 	}
-	gotNormal, _ := eng.ListPeerTopics(ctx, ListPeerTopicsOptions{CurrentTopicID: normalChild.ID})
-	idsN := map[string]bool{}
-	for _, p := range gotNormal {
-		idsN[p.TopicID] = true
-	}
-	if !idsN[normalSib.ID] {
-		t.Fatalf("non-RSI child must still see sibling: %+v", gotNormal)
-	}
-	if lin := eng.buildTopicLineage(ctx, sibA); lin.SourceMessage != "" {
-		t.Fatalf("RSI child lineage must omit parent excerpt, got %q", lin.SourceMessage)
-	}
-	if lin := eng.buildTopicLineage(ctx, normalChild); lin.SourceMessage == "" {
-		t.Fatalf("non-RSI child lineage must keep parent excerpt")
+	if s := sysLineage(normalChild); !strings.Contains(s, "SECRET_PARENT_DRAFT") || !strings.Contains(s, "session read") {
+		t.Fatalf("non-RSI child system prompt lost parent excerpt/read guide: %s", s)
 	}
 }
 
