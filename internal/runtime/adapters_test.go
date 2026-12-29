@@ -490,6 +490,89 @@ provider = "moonshot"
 	}
 }
 
+func TestKimiConfigProbeEffortMetadata(t *testing.T) {
+	t.Parallel()
+	tomlDoc := `
+default_model = "native/new-model"
+[thinking]
+enabled = true
+effort = "medium"
+[models."native/old-model"]
+model = "k3"
+support_efforts = ["low", "high", "max"]
+default_effort = "max"
+overrides = { default_effort = "low" }
+[models."native/new-model"]
+model = "k3.1-pro"
+support_efforts = ["low", "medium", "high"]
+default_effort = "high"
+[models."native/default-only"]
+support_efforts = ["low", "high"]
+default_effort = "high"
+[models."native/no-tiers"]
+model = "gemini-3.1-pro"
+[providers.native]
+api_key = "private-sentinel"
+`
+	res, ok := parseKimiConfigToml(tomlDoc)
+	if !ok {
+		t.Fatalf("expected kimi config with declared effort metadata to parse")
+	}
+	if res.DefaultModel != "native/new-model" || strings.Join(res.DefaultEffortLevels, ",") != "low,medium,high" || res.DefaultEffort != "medium" {
+		t.Fatalf("unexpected kimi default effort metadata: %+v", res)
+	}
+	byID := map[string]ModelOption{}
+	for _, opt := range res.Options {
+		byID[opt.ID] = opt
+	}
+	if got := strings.Join(byID["native/old-model"].EffortLevels, ","); got != "low,high,max" || byID["native/old-model"].DefaultEffort != "low" {
+		t.Fatalf("expected overrides.default_effort to beat default_effort, got %+v", byID["native/old-model"])
+	}
+	if got := strings.Join(byID["native/default-only"].EffortLevels, ","); got != "low,high" || byID["native/default-only"].DefaultEffort != "high" {
+		t.Fatalf("expected default_effort fallback when thinking.effort is not supported, got %+v", byID["native/default-only"])
+	}
+	if len(byID["native/no-tiers"].EffortLevels) != 0 || byID["native/no-tiers"].DefaultEffort != "" {
+		t.Fatalf("must not invent tier levels for models without support_efforts: %+v", byID["native/no-tiers"])
+	}
+	if strings.Contains(fmt.Sprintf("%+v", res), "private-sentinel") {
+		t.Fatalf("credential fields must not leak into probed metadata: %+v", res)
+	}
+
+	disabledDoc := `
+default_model = "native/k3.1"
+[thinking]
+enabled = false
+effort = "high"
+[models."native/k3.1"]
+support_efforts = ["low", "high", "max"]
+default_effort = "high"
+[providers.native]
+api_key = "private-sentinel"
+`
+	res, ok = parseKimiConfigToml(disabledDoc)
+	if !ok || len(res.Options) != 1 {
+		t.Fatalf("expected disabled-thinking kimi config to parse: ok=%v res=%+v", ok, res)
+	}
+	if strings.Join(res.DefaultEffortLevels, ",") != "low,high,max" || res.DefaultEffort != "" {
+		t.Fatalf("thinking.enabled=false must not guess a default effort: %+v", res)
+	}
+	if res.Options[0].DefaultEffort != "" || strings.Join(res.Options[0].EffortLevels, ",") != "low,high,max" {
+		t.Fatalf("thinking.enabled=false must keep declared tiers but clear default effort: %+v", res.Options[0])
+	}
+
+	defaultThinkingDoc := `
+default_thinking = false
+default_model = "native/k3.1"
+[models."native/k3.1"]
+support_efforts = ["low", "high", "max"]
+default_effort = "high"
+`
+	res, ok = parseKimiConfigToml(defaultThinkingDoc)
+	if !ok || res.DefaultEffort != "" || res.Options[0].DefaultEffort != "" {
+		t.Fatalf("default_thinking=false must not guess a default effort: ok=%v res=%+v", ok, res)
+	}
+}
+
 func TestOpenCodeConfigAndSkipVersionProbe(t *testing.T) {
 	cfg := []byte(`{"model":"anthropic/claude-sonnet-4-6","provider":{"openrouter":{"name":"OpenRouter","models":{"deepseek/r1":{"name":"DeepSeek R1"}}}}}`)
 	res, ok := parseOpenCodeConfigJSON(cfg)

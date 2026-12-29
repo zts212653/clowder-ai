@@ -301,17 +301,72 @@ func probeKimiModels(ctx context.Context, _ string) (probedModelsResult, bool) {
 }
 
 func parseKimiConfigToml(src string) (probedModelsResult, bool) {
+	type kimiModelConfig struct {
+		SupportEfforts []string `toml:"support_efforts"`
+		DefaultEffort  string   `toml:"default_effort"`
+		Overrides      struct {
+			DefaultEffort string `toml:"default_effort"`
+		} `toml:"overrides"`
+	}
 	var doc struct {
-		DefaultModel string         `toml:"default_model"`
-		Models       map[string]any `toml:"models"`
+		DefaultModel    string `toml:"default_model"`
+		DefaultThinking *bool  `toml:"default_thinking"`
+		Thinking        struct {
+			Enabled *bool  `toml:"enabled"`
+			Effort  string `toml:"effort"`
+		} `toml:"thinking"`
+		Models map[string]kimiModelConfig `toml:"models"`
 	}
 	md, err := toml.Decode(normalizeTOMLInput(src), &doc)
 	if err != nil {
 		return probedModelsResult{}, false
 	}
+	type kimiEffortMeta struct {
+		levels    []string
+		defEffort string
+	}
+	thinkingEnabled := doc.Thinking.Enabled
+	if thinkingEnabled == nil {
+		thinkingEnabled = doc.DefaultThinking
+	}
+	thinkingDisabled := thinkingEnabled != nil && !*thinkingEnabled
+	metaByID := make(map[string]kimiEffortMeta, len(doc.Models))
+	for alias, cfg := range doc.Models {
+		id := strings.TrimSpace(alias)
+		if id == "" {
+			continue
+		}
+		levels := normalizeEffortLevels(cfg.SupportEfforts)
+		defEffort := ""
+		if !thinkingDisabled {
+			for _, candidate := range []string{doc.Thinking.Effort, cfg.Overrides.DefaultEffort, cfg.DefaultEffort} {
+				candidate = strings.TrimSpace(candidate)
+				if candidate == "" {
+					continue
+				}
+				for _, level := range levels {
+					if level == candidate {
+						defEffort = candidate
+						break
+					}
+				}
+				if defEffort != "" {
+					break
+				}
+			}
+		}
+		metaByID[id] = kimiEffortMeta{levels: levels, defEffort: defEffort}
+	}
+
 	var res probedModelsResult
 	res.DefaultModel = strings.TrimSpace(doc.DefaultModel)
 	res.DefaultModelLabel = res.DefaultModel
+	if meta, ok := metaByID[res.DefaultModel]; ok {
+		if len(meta.levels) > 0 {
+			res.DefaultEffortLevels = append([]string(nil), meta.levels...)
+		}
+		res.DefaultEffort = meta.defEffort
+	}
 	seen := map[string]bool{}
 	addModel := func(id string) {
 		id = strings.TrimSpace(id)
@@ -319,11 +374,18 @@ func parseKimiConfigToml(src string) (probedModelsResult, bool) {
 			return
 		}
 		seen[id] = true
-		res.Options = append(res.Options, ModelOption{
+		opt := ModelOption{
 			ID:        id,
 			Label:     id,
 			IsDefault: res.DefaultModel != "" && id == res.DefaultModel,
-		})
+		}
+		if meta, ok := metaByID[id]; ok {
+			if len(meta.levels) > 0 {
+				opt.EffortLevels = append([]string(nil), meta.levels...)
+			}
+			opt.DefaultEffort = meta.defEffort
+		}
+		res.Options = append(res.Options, opt)
 	}
 	if res.DefaultModel != "" {
 		addModel(res.DefaultModel)
