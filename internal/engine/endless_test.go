@@ -485,3 +485,41 @@ func TestRSITurnDispatchAndParentScope(t *testing.T) {
 		}
 	}
 }
+
+func TestEndlessGoalResumeChanges(t *testing.T) {
+	t.Parallel()
+	eng, st, _ := newRSIPlainEngine(t)
+	tp := mustTopic(t, st, store.Topic{Title: "HTTP", LeadAgentID: "claude", EndlessMode: true, EndlessGoal: "HTTP_LIMIT", EndlessGoalSource: store.EndlessGoalSourceAgent})
+	tr := turnRunner{e: eng, ctx: t.Context(), tp: tp, turnLocale: i18n.LocaleZhCN, channel: store.ChannelPublic,
+		agent: store.Agent{ID: "codex"}, task: queuedTask{topicID: tp.ID}}
+	check := func(session, prefix, goal string) {
+		t.Helper()
+		want := 0
+		if prefix != "" {
+			want = 1
+		}
+		got, _ := tr.preparePrompt(session)
+		tr.sessLastContextHash = tr.env.hash
+		if strings.Contains(got.Prompt, "<environment_update>") || strings.Count(got.Prompt, "HTTP_") != want ||
+			(prefix != "" && (!strings.HasPrefix(got.Prompt, "[RSI 模式 · "+prefix) || !strings.Contains(got.Prompt, goal))) {
+			t.Fatalf("want %q %q, got %s", prefix, goal, got.Prompt)
+		}
+	}
+	check("", "初始任务基线", "HTTP_LIMIT")
+	check("resume", "", "")
+	before, tail, _ := strings.Cut(tr.env.hash, ";goal=")
+	_, after, _ := strings.Cut(tail, ";")
+	tr.sessLastContextHash = before + ";" + after
+	check("resume", "", "")
+	for _, goal := range []string{"HTTP_LIMIT", "HTTP_NEW"} {
+		if _, err := st.SetTopicEndlessGoalManual(t.Context(), tp.ID, goal); err != nil {
+			t.Fatal(err)
+		}
+		check("resume", "人类锁定目标", goal)
+		check("resume", "", "")
+	}
+	if _, err := st.SetTopicEndlessMode(t.Context(), tp.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	check("resume", "", "")
+}
