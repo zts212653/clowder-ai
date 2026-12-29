@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { ApiError } from "../src/lib/api/client.ts";
+import { friendsApi } from "../src/lib/api/friends.ts";
+import { topicsApi } from "../src/lib/api/topics.ts";
 import {
   parseDesktopBridgeHash,
   setDesktopBadgeCount,
@@ -239,11 +242,42 @@ test("muted topics silence alerts/badges/attention while preserving pending appr
     hasError: false,
   });
 
-  // Inbox keeps structured approval cards on muted topics, skips muted plain ping/error.
+  // Inbox keeps structured approval cards on muted topics (annotated with topicMuted), skips muted plain ping/error.
   const entries = buildInboxPendingEntries([mutedApproval], [mutedWork, mutedErr, mutedGroup, active]);
-  assert.deepEqual(entries.map((e) => e.key), ["apr:apr-muted"]);
+  assert.deepEqual(entries.map((e) => [e.key, e.topicMuted]), [["apr:apr-muted", true]]);
+  const serverMutedApproval = makeApproval({ id: "apr-remote-muted", topicId: "t-unlisted", topicMuted: true, status: "pending" });
+  const remoteEntries = buildInboxPendingEntries([serverMutedApproval], []);
+  assert.deepEqual(remoteEntries.map((e) => [e.key, e.topicMuted]), [["apr:apr-remote-muted", true]]);
 
   // Global OS/titlebar unread badge excludes muted topics even with unread, @me, error, or approvals.
   assert.equal(countUnreadBadgeTopics([mutedApproval], [mutedWork, mutedErr, mutedGroup, active]), 1);
-  assert.equal(countUnreadBadgeTopics([mutedApproval], [mutedWork, mutedErr, mutedGroup]), 0);
+  assert.equal(countUnreadBadgeTopics([mutedApproval, serverMutedApproval], [mutedWork, mutedErr, mutedGroup]), 0);
+});
+
+test("updateTopic and updateFriend reject legacy HTTP 200 responses that ignore muted", async (t) => {
+  let responseBody: unknown = {};
+  t.mock.method(globalThis, "fetch", async () => Response.json(responseBody));
+
+  // Legacy host omits `muted` field on PATCH /topics/{id}: must throw MUTE_UNSUPPORTED instead of reporting success.
+  responseBody = { id: "t-1", title: "Legacy" };
+  await assert.rejects(
+    () => topicsApi.updateTopic("t-1", { muted: true }),
+    (err: unknown) => err instanceof ApiError && err.code === "MUTE_UNSUPPORTED",
+  );
+  // Non-mute patches on legacy host still succeed normally.
+  const renamed = await topicsApi.updateTopic("t-1", { title: "Legacy" });
+  assert.equal(renamed.id, "t-1");
+  // Updated host returning matching `muted` succeeds for both true and false.
+  responseBody = { id: "t-1", title: "Updated", muted: true };
+  assert.equal((await topicsApi.updateTopic("t-1", { muted: true })).muted, true);
+
+  // Legacy host omits `muted` on PATCH /friends/{id}: must throw MUTE_UNSUPPORTED.
+  responseBody = { friends: [{ deviceId: "dev-b", name: "Bob" }] };
+  await assert.rejects(
+    () => friendsApi.updateFriend("dev-b", { muted: true }),
+    (err: unknown) => err instanceof ApiError && err.code === "MUTE_UNSUPPORTED",
+  );
+  responseBody = { friends: [{ deviceId: "dev-b", name: "Bob", muted: true }] };
+  const snap = await friendsApi.updateFriend("dev-b", { muted: true });
+  assert.equal(snap.friends[0].muted, true);
 });

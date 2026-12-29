@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
 import {
   acceptAndroidVideo,
   checkAndroidUpdate,
@@ -28,6 +30,8 @@ import {
   shouldAttemptDirectLan,
   shouldSkipHiddenIdleProbe,
 } from "../src/lib/relayClientHelpers.ts";
+import { buildInboxPendingEntries } from "../src/lib/inbox.ts";
+import { createMinimalReactDom, makeApproval, makeTopic, withViteSSR } from "./_helpers.ts";
 
 type TestAndroidWindow = {
   __clowderAndroid?: ClowderAndroidNative;
@@ -263,5 +267,102 @@ describe("androidBridge", () => {
     assert.equal(events[0].type, "update_state");
     assert.equal(hasAndroidUpdateReady(events[0].state), false);
     unsub();
+  });
+
+  it("silences Android native notifications for muted topics and local/cross-host approvals", async () => {
+    const dom = createMinimalReactDom();
+    const sent: Array<{ tag: string; kind: string; hostId: string; topicId: string }> = [];
+    const { native } = installMockAndroidWindow({
+      showNotification: (raw) => sent.push(JSON.parse(raw)),
+    });
+    (dom.win as Record<string, unknown>).__clowderAndroid = native;
+    const restore = dom.install();
+    try {
+      await withViteSSR(async (vite) => {
+        const { useAndroidMobileShell } = (await vite.ssrLoadModule(
+          "/src/components/mobile/useAndroidMobileShell.ts",
+        )) as typeof import("../src/components/mobile/useAndroidMobileShell.ts");
+        const Harness = (props: { topics: ReturnType<typeof makeTopic>[]; pendingByHost: Record<string, any[]> }) => {
+          useAndroidMobileShell({
+            activeHost: { deviceId: "host-a", deviceName: "Mac", online: true, via: "lan", sessionReady: true } as any,
+            activeHostId: "host-a",
+            activeTopic: undefined,
+            topics: props.topics,
+            pendingByHost: props.pendingByHost,
+            inTopicView: false,
+            activeTab: "chats",
+            workbenchSection: "home",
+            sheet: "none",
+            hasLightbox: false,
+            hasEvoModal: false,
+            L: (zh) => zh,
+            closeLightbox: () => {},
+            closeEvoModal: () => {},
+            closeSheet: () => {},
+            exitTopic: () => {},
+            setActiveTab: () => {},
+            setWorkbenchSection: () => {},
+            openTopic: () => {},
+            applyComposerFill: () => {},
+            showToast: () => {},
+          });
+          return null;
+        };
+
+        const root = createRoot(dom.container as unknown as Element);
+        const baseTopics = [
+          makeTopic({ id: "grp-ok", externalKey: "clowder:group:g1", status: "idle" }),
+          makeTopic({ id: "grp-muted", externalKey: "clowder:group:g2", status: "idle", muted: true }),
+          makeTopic({ id: "err-ok", status: "idle" }),
+          makeTopic({ id: "err-muted", status: "idle", muted: true }),
+        ];
+        await act(async () => {
+          root.render(React.createElement(Harness, { topics: baseTopics, pendingByHost: {} }));
+        });
+        assert.equal(sent.length, 0);
+
+        const nextTopics = [
+          makeTopic({ id: "grp-ok", externalKey: "clowder:group:g1", status: "needs_reply", needsReplyNote: "@你" }),
+          makeTopic({ id: "grp-muted", externalKey: "clowder:group:g2", status: "needs_reply", needsReplyNote: "@你", muted: true }),
+          makeTopic({ id: "err-ok", status: "error", statusNote: "boom" }),
+          makeTopic({ id: "err-muted", status: "error", statusNote: "boom", muted: true }),
+        ];
+        const localApprovals = [
+          makeApproval({ id: "apr-local-ok", topicId: "err-ok", status: "pending" }),
+          makeApproval({ id: "apr-local-muted", topicId: "err-muted", status: "pending" }),
+        ];
+        const remoteTopics = [
+          makeTopic({ id: "rem-ok", status: "idle" }),
+          makeTopic({ id: "rem-muted", status: "idle", muted: true }),
+        ];
+        const remoteApprovals = [
+          makeApproval({ id: "apr-rem-ok", topicId: "rem-ok", status: "pending" }),
+          makeApproval({ id: "apr-rem-muted", topicId: "rem-muted", status: "pending" }),
+        ];
+        const pendingByHost = {
+          "host-a": buildInboxPendingEntries(localApprovals, nextTopics).map((e) => ({ ...e, hostId: "host-a", hostName: "Mac" })),
+          "host-b": buildInboxPendingEntries(remoteApprovals, remoteTopics).map((e) => ({ ...e, hostId: "host-b", hostName: "Win" })),
+        };
+        // Both muted approvals remain in Inbox entries, while Android notifications only fire for the 4 unmuted items.
+        assert.equal(pendingByHost["host-a"].some((e) => e.approval?.id === "apr-local-muted"), true);
+        assert.equal(pendingByHost["host-b"].some((e) => e.approval?.id === "apr-rem-muted"), true);
+
+        await act(async () => {
+          root.render(React.createElement(Harness, { topics: nextTopics, pendingByHost }));
+        });
+        assert.deepEqual(
+          sent.map((n) => `${n.hostId}:${n.tag}:${n.kind}`).sort(),
+          [
+            "host-a:approval:err-ok:approval",
+            "host-a:topic:err-ok:error",
+            "host-a:topic:grp-ok:ping",
+            "host-b:approval:rem-ok:approval",
+          ],
+        );
+        await act(async () => { root.unmount(); });
+      });
+    } finally {
+      restore();
+    }
   });
 });

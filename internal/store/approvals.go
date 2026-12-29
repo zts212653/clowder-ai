@@ -12,7 +12,7 @@ import (
 )
 
 const approvalSelectCols = `
-	a.id, a.topic_id, COALESCE(t.title, ''), a.source_message_id, a.card_message_id,
+	a.id, a.topic_id, COALESCE(t.title, ''), COALESCE(t.muted, 0), a.source_message_id, a.card_message_id,
 	a.agent_id, a.agent_name, a.kind, a.action_type, a.action_label,
 	a.title, a.summary, a.payload_json, a.preview_json, a.options_json,
 	a.allow_note, a.status, a.chosen_option, a.decision_reason,
@@ -560,9 +560,9 @@ func (s *Store) DeleteOrphanDeferredApprovals(ctx context.Context, keepSourceMsg
 func scanApproval(r scanner) (Approval, error) {
 	var a Approval
 	var kindRaw, statusRaw, execRaw, wakeRaw, previewRaw, optionsRaw, decidedRaw, createdRaw, updatedRaw string
-	var allowNote int
+	var topicMuted, allowNote int
 	err := r.Scan(
-		&a.ID, &a.TopicID, &a.TopicTitle, &a.SourceMessageID, &a.CardMessageID,
+		&a.ID, &a.TopicID, &a.TopicTitle, &topicMuted, &a.SourceMessageID, &a.CardMessageID,
 		&a.AgentID, &a.AgentName, &kindRaw, &a.ActionType, &a.ActionLabel,
 		&a.Title, &a.Summary, &a.PayloadJSON, &previewRaw, &optionsRaw,
 		&allowNote, &statusRaw, &a.ChosenOption, &a.DecisionReason,
@@ -572,6 +572,7 @@ func scanApproval(r scanner) (Approval, error) {
 	if err != nil {
 		return Approval{}, err
 	}
+	a.TopicMuted = topicMuted != 0
 	a.Kind = ApprovalKind(kindRaw)
 	a.Status = ApprovalStatus(statusRaw)
 	a.ExecStatus = ApprovalExecStatus(execRaw)
