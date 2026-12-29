@@ -7,7 +7,6 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.ConnectivityManager
@@ -44,7 +43,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import org.json.JSONObject
 import java.io.File
-import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity(), AndroidBridgeHost {
@@ -62,7 +60,6 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
     private var savedCameraState = false
     private var lastBackPressAt = 0L
     private var pendingEnableKeepAlive = false
-    private var pendingInstallApk: File? = null
     private var lastTransport: String? = null
     private var networkCallbackRegistered = false
 
@@ -326,7 +323,7 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
         webView.resumeTimers()
         RelayKeepAliveService.restore(this)
         bridge.emitStateChanged()
-        resumePendingApkInstall()
+        bridge.resumePendingUpdateInstall(packageManager.canRequestPackageInstalls())
     }
 
     override fun onPause() {
@@ -359,7 +356,6 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
         unregisterNetworkObserver()
         fileUploadCallback?.onReceiveValue(null)
         fileUploadCallback = null
-        pendingInstallApk = null
         shareExecutor.shutdownNow()
         bridge.shutdown()
         rootContainer.removeView(webView)
@@ -624,125 +620,31 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
         }
     }
 
-    override fun onClearPendingUpdateInstall() {
-        pendingInstallApk = null
-    }
-
-    override fun onInstallUpdateApk(apkFile: File) {
+    override fun onInstallUpdateApk(install: ReadyInstall) {
         if (isFinishing || isDestroyed) return
-        if (!apkFile.isFile) {
-            pendingInstallApk = null
-            bridge.markUpdateInstallFailed("Update package missing")
-            return
-        }
-        val verifyErr = verifyArchiveIdentity(apkFile)
-        if (verifyErr != null) {
-            pendingInstallApk = null
-            apkFile.delete()
-            bridge.markUpdateInstallFailed(verifyErr)
-            return
-        }
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            pendingInstallApk = apkFile
+            bridge.savePendingUpdateInstall(install, awaitingPermission = false)
             return
         }
         if (!packageManager.canRequestPackageInstalls()) {
-            pendingInstallApk = apkFile
-            bridge.markUpdateAwaitingPermission()
+            bridge.savePendingUpdateInstall(install, awaitingPermission = true)
             val intent = Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.parse("package:$packageName"),
             )
             runCatching { startActivity(intent) }.onFailure {
-                pendingInstallApk = null
                 bridge.markUpdateInstallFailed("Could not open install permission settings")
             }
             return
         }
-        launchApkInstaller(apkFile)
-    }
-
-    private fun resumePendingApkInstall() {
-        val file = pendingInstallApk ?: return
-        if (!file.isFile) {
-            pendingInstallApk = null
-            bridge.markUpdateInstallFailed("Update package missing")
-            return
-        }
-        if (packageManager.canRequestPackageInstalls()) {
-            pendingInstallApk = null
-            val verifyErr = verifyArchiveIdentity(file)
-            if (verifyErr != null) {
-                file.delete()
-                bridge.markUpdateInstallFailed(verifyErr)
-                return
-            }
-            launchApkInstaller(file)
-        }
-    }
-
-    private fun verifyArchiveIdentity(apkFile: File): String? {
-        val archive = readPackageArchiveInfo(apkFile.absolutePath)
-            ?: return "Invalid APK package"
-        if (archive.packageName != packageName) {
-            return "APK package ID mismatch"
-        }
-        val installed = readInstalledPackageInfo() ?: return null
-        val archiveSigners = extractSignerDigests(archive)
-        val installedSigners = extractSignerDigests(installed)
-        if (archiveSigners.isEmpty() || installedSigners.isEmpty()) {
-            return "Unable to verify APK signing certificate"
-        }
-        if (archiveSigners.intersect(installedSigners).isEmpty()) {
-            return "APK signing certificate does not match installed app"
-        }
-        return null
-    }
-
-    @Suppress("DEPRECATION")
-    private fun readPackageArchiveInfo(path: String): PackageInfo? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.getPackageArchiveInfo(
-                path,
-                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
-            )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            packageManager.getPackageArchiveInfo(path, PackageManager.GET_SIGNING_CERTIFICATES)
-        } else {
-            packageManager.getPackageArchiveInfo(path, PackageManager.GET_SIGNATURES)
-        }
-
-    @Suppress("DEPRECATION")
-    private fun readInstalledPackageInfo(): PackageInfo? = runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.getPackageInfo(
-                packageName,
-                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
-            )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-        } else {
-            packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
-        }
-    }.getOrNull()
-
-    @Suppress("DEPRECATION")
-    private fun extractSignerDigests(info: PackageInfo): Set<String> {
-        val rawSigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.signingInfo?.let { si ->
-                if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
-            }
-        } else {
-            info.signatures
-        } ?: return emptySet()
-        val digest = MessageDigest.getInstance("SHA-256")
-        return rawSigs.map { sig ->
-            digest.reset()
-            digest.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
-        }.toSet()
+        launchApkInstaller(install.file)
     }
 
     private fun launchApkInstaller(apkFile: File) {
+        if (!apkFile.isFile) {
+            bridge.markUpdateInstallFailed("Update package missing")
+            return
+        }
         runCatching {
             val uri = FileProvider.getUriForFile(this, "$packageName.camera", apkFile)
             val intent = Intent(Intent.ACTION_VIEW).apply {

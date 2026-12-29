@@ -16,10 +16,14 @@ const isTestSource = (p) => !!p && !GENERATED_PATH_RE.test(p) && !NON_SOURCE_EXT
 
 export function isNonTestSource(filePath) {
   if (!filePath || GENERATED_PATH_RE.test(filePath) || TEST_PATH_RE.test(filePath) || NON_SOURCE_EXT_RE.test(filePath)) return false;
-  return /^(?:internal|cmd|web\/src|scripts|android\/app\/src\/main\/(?:java|res\/xml))\//.test(filePath)
+  return /^(?:internal|cmd|web\/src|scripts|android\/app\/src\/main\/(?:java|kotlin|res\/xml))\//.test(filePath)
     || filePath === "android/app/src/main/AndroidManifest.xml"
     || (!filePath.includes("/") && filePath.endsWith(".go"));
 }
+
+const ANDROID_TEST_PATH_RE = /(?:^|\/)(?:tests?|androidTest|__tests__|testdata|fixtures)\//i;
+const isAndroidProdKotlin = (p) =>
+  p.startsWith("android/") && p.endsWith(".kt") && !GENERATED_PATH_RE.test(p) && !ANDROID_TEST_PATH_RE.test(p);
 
 function topModule(filePath) {
   const parts = filePath.split("/");
@@ -191,8 +195,54 @@ function parseChurnLog(log) {
 export const SEMANTIC_REVIEW_THRESHOLDS = Object.freeze({
   netBizLoc: 800, newHttpRoutes: 2, newStoreTables: 1, adrDocsChanged: 1,
   testNetLoc: 250, testToBizRatio: 3, nearCapBizLoc: 600, nearCapWindow: 10, nearCapMinRecent: 2,
-  sensitiveBoundaryNetLoc: 150,
+  sensitiveBoundaryNetLoc: 150, kotlinFileMaxLoc: 800, kotlinFileMaxKB: 32,
 });
+
+function readKotlinLimits(rootDir, { maxLoc, maxKB } = {}) {
+  let loc = maxLoc;
+  let kb = maxKB;
+  if (loc == null || kb == null) {
+    try {
+      const raw = fs.readFileSync(path.join(rootDir, ".catscoop.ratchet.json"), "utf8");
+      const limits = JSON.parse(raw)?.limits;
+      if (loc == null && Number.isFinite(limits?.newFileMaxLoc)) loc = limits.newFileMaxLoc;
+      if (kb == null && Number.isFinite(limits?.newFileMaxKB)) kb = limits.newFileMaxKB;
+    } catch { /* fallback to defaults */ }
+  }
+  return {
+    maxLoc: loc ?? SEMANTIC_REVIEW_THRESHOLDS.kotlinFileMaxLoc,
+    maxKB: kb ?? SEMANTIC_REVIEW_THRESHOLDS.kotlinFileMaxKB,
+  };
+}
+
+export function scanOversizedKotlinFiles(rootDir, { commit = null, maxLoc, maxKB, workspaceFiles = null } = {}) {
+  const limits = readKotlinLimits(rootDir, { maxLoc, maxKB });
+  const maxBytes = limits.maxKB * 1024;
+  const violations = [];
+  collectItems(rootDir, {
+    commit,
+    subdir: "android",
+    filter: isAndroidProdKotlin,
+    workspaceFiles,
+    extract: (rel, txt) => {
+      const bytes = Buffer.byteLength(txt, "utf8");
+      const loc = countLines(txt);
+      if (loc > limits.maxLoc || bytes > maxBytes) {
+        violations.push({
+          file: rel, loc, maxLoc: limits.maxLoc, bytes,
+          kb: Number((bytes / 1024).toFixed(1)), maxKB: limits.maxKB,
+        });
+      }
+    },
+  });
+  return violations.sort((a, b) => a.file.localeCompare(b.file));
+}
+
+export function formatOversizedKotlinFindings(violations) {
+  if (!violations || violations.length === 0) return "";
+  const items = violations.map((v) => `${v.file} (${v.loc}/${v.maxLoc} LOC, ${v.kb.toFixed(1)}/${v.maxKB} KB)`);
+  return `Android Kotlin 生产文件超过单文件红线：${items.join("; ")}`;
+}
 export const SENSITIVE_BOUNDARY_SUBSYSTEMS = new Set([
   "internal/relay", "internal/friends", "internal/accounts", "internal/handoff", "internal/plugins", "android",
 ]);
@@ -367,10 +417,12 @@ export function scanSemanticReviewDelta(
     recentNearCap = scanRecentNearCapCommits(rootDir, base.targetCommit || base.commit);
     if (recentNearCap === null) return null;
   }
+  const oversizedKotlinFiles = scanOversizedKotlinFiles(rootDir, { commit: base.headCommit, workspaceFiles });
   return {
     baseRef: base.ref, baseCommit: base.commit, ...(base.headCommit && { headCommit: base.headCommit }),
     changedFileCount: changedFiles.size, addedBizLoc, deletedBizLoc, netBizLoc, testAdd, testNetLoc,
-    addedRoutes, addedTables, adrDocs, topSubsystems, sensitiveSubsystems, topTestFiles: topByNet(testFiles, "file"), recentNearCap,
+    addedRoutes, addedTables, adrDocs, topSubsystems, sensitiveSubsystems, topTestFiles: topByNet(testFiles, "file"),
+    recentNearCap, oversizedKotlinFiles,
   };
 }
 
@@ -403,6 +455,10 @@ export function evaluateSemanticReviewWarning(delta, thresholds = SEMANTIC_REVIE
     const kind = sameSubNearCap.length ? `同子系统 ${topSub} 连续贴线` : `近 ${t.nearCapWindow} 笔已有 ${recentNearCap.length} 笔贴线`;
     reasons.push(`疑似短期连续贴线拆分（本次 +${delta.netBizLoc}，${kind}：${peers}；请合并复审或取得 rfc-approved 标签）`);
   }
+  const oversizedKotlin = delta.oversizedKotlinFiles || [];
+  if (oversizedKotlin.length) {
+    reasons.push(formatOversizedKotlinFindings(oversizedKotlin));
+  }
   if (!reasons.length) return null;
 
   const subNote = delta.topSubsystems.length ? `；主要增长：${delta.topSubsystems.map((s) => `${s.name} +${s.net}`).join(", ")}` : "";
@@ -411,7 +467,8 @@ export function evaluateSemanticReviewWarning(delta, thresholds = SEMANTIC_REVIE
     details: {
       baseRef: delta.baseRef, baseCommit: delta.baseCommit, netBizLoc: delta.netBizLoc, addedBizLoc: delta.addedBizLoc, deletedBizLoc: delta.deletedBizLoc,
       testAdd: delta.testAdd || 0, testNetLoc: delta.testNetLoc || 0, addedRoutes: delta.addedRoutes, addedTables: delta.addedTables, adrDocs: delta.adrDocs,
-      topSubsystems: delta.topSubsystems, sensitiveSubsystems: sensitiveHits, topTestFiles: delta.topTestFiles || [], recentNearCap, hardBlocks,
+      topSubsystems: delta.topSubsystems, sensitiveSubsystems: sensitiveHits, topTestFiles: delta.topTestFiles || [], recentNearCap,
+      oversizedKotlinFiles: oversizedKotlin, hardBlocks,
     },
     message: `相对 ${delta.baseRef} 触达语义审校阈值（${reasons.join("；")}${subNote}），建议做独立语义审校（核查补丁链、常驻复杂度与 ADR/安全边界）`,
   };
