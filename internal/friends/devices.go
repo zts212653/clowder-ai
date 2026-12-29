@@ -570,6 +570,7 @@ func (m *Manager) ProbeOwnedNode(ctx context.Context, query string) (OwnedNodeVi
 		return nil
 	}
 
+	m.clearLANCooldown(node.DeviceID)
 	_, via, latency, activeAddr, err := m.dispatchPacket(ctx, node.DeviceID, candidateNodeLANAddrs(node), packet, true, verifyResp)
 	if err != nil {
 		if errors.Is(err, ErrFriendOffline) {
