@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
 const (
@@ -122,10 +124,8 @@ func (tr *turnRunner) checkStallTick(wd *turnStallWatchdog, st *attemptStreamSta
 		if toolPending {
 			limit = wd.cfg.toolTimeout
 		}
-		if limit > 0 {
-			if silent := now.Sub(wd.lastActivityAt); silent >= limit {
-				stall = &turnStallInfo{toolPending: toolPending, toolName: toolName, silentFor: silent, threshold: limit}
-			}
+		if silent := now.Sub(wd.lastActivityAt); limit > 0 && silent >= limit {
+			stall = &turnStallInfo{toolPending: toolPending, toolName: toolName, silentFor: silent, threshold: limit}
 		}
 	}
 	if stall == nil {
@@ -182,6 +182,7 @@ func (tr *turnRunner) handleTurnStall(runReqSessID string, stall turnStallInfo) 
 		if !tr.recordRecoveryStep(fmt.Sprintf("stall-retry-%d", tr.stallRetries), "静默超时自动续跑", stepInput, reason, 0) {
 			return false
 		}
+		tr.notifyCoordinatorOnStallRetry(reason)
 		if resumeMidTurn {
 			tr.resumeWith(fmt.Sprintf("[系统自动恢复] 上一轮因%s被中止，请直接从中断处继续完成剩余工作，不要重复已完成的操作。", reason))
 			tr.seg.markSegSep()
@@ -205,7 +206,6 @@ func (tr *turnRunner) handleTurnStall(runReqSessID string, stall turnStallInfo) 
 func formatTurnStallError(stall turnStallInfo) string {
 	dur := formatStallDuration(stall.threshold)
 	name := strings.TrimSpace(stall.toolName)
-	var detail string
 	switch {
 	case stall.afterWake && stall.toolPending && name != "":
 		return fmt.Sprintf("系统休眠唤醒后工具无响应（%s，唤醒 %s 无新事件）", name, dur)
@@ -214,8 +214,7 @@ func formatTurnStallError(stall turnStallInfo) string {
 	case stall.afterWake:
 		return fmt.Sprintf("系统休眠唤醒后模型无响应（唤醒 %s 无新事件）", dur)
 	case stall.toolPending && name != "":
-		detail = name + "，连续 " + dur + " 无新事件"
-		return fmt.Sprintf("工具执行超时（%s）", detail)
+		return fmt.Sprintf("工具执行超时（%s，连续 %s 无新事件）", name, dur)
 	case stall.toolPending:
 		return fmt.Sprintf("工具执行超时（连续 %s 无新事件）", dur)
 	default:
@@ -231,4 +230,43 @@ func formatStallDuration(d time.Duration) string {
 		return fmt.Sprintf("%d 秒", int(d/time.Second))
 	}
 	return d.String()
+}
+
+func (tr *turnRunner) notifyCoordinatorOnStallRetry(reason string) {
+	e, ctx, tp := tr.e, tr.ctx, tr.tp
+	if tr.channel != store.ChannelPublic || ctx.Err() != nil || e.isDraining() || e.isStopping() {
+		return
+	}
+	dst, err := e.store.GetTopic(ctx, firstNonEmpty(tp.ReturnTopicID, tp.ID))
+	if tp.ReturnTopicID != "" && tp.ReturnTopicID != tp.ID && (err != nil || dst.Archived || !dst.EndlessMode) {
+		dst, err = e.store.GetTopic(ctx, tp.ID)
+	}
+	if err != nil || dst.Archived || !dst.EndlessMode {
+		return
+	}
+	id, msg := dst.LeadAgentID, store.Message{TopicID: dst.ID, Channel: store.ChannelDM, SenderType: store.SenderSystem, SenderName: i18n.Pick(tr.turnLocale, "系统", "System"), Status: store.StatusComplete}
+	if dst.ID != tp.ID {
+		id = firstNonEmpty(tp.ReturnAgentID, id)
+		msg.PeerTopicID, msg.PeerTopicTitle, msg.PeerDirection = tp.ID, tp.Title, store.PeerDirIn
+	}
+	if id == "" || (dst.ID == tp.ID && id == tr.agent.ID) {
+		return
+	}
+	if a, err := e.getResolvedAgent(ctx, id); err != nil || !a.IsCallable() || a.QuotaExhausted {
+		return
+	}
+	msg.RecipientAgentID, msg.Content = id, fmt.Sprintf(i18n.Pick(tr.turnLocale,
+		"@%s 因%s已自动续跑一次，任务未中止。请用 peer peek %s 核查，确认死循环后再用 peer send 纠偏。",
+		"@%s automatically retried once (%s). Work continues. Check peer peek %s and use peer send only for a confirmed loop."), tr.agent.ID, reason, tp.ID)
+	e.mu.Lock()
+	epoch := e.slotCoord.topicStopEpoch[dst.ID]
+	e.mu.Unlock()
+	msg, err = e.store.CreateMessage(ctx, msg)
+	if err == nil {
+		e.broker.Publish(dst.ID, SSEEvent{Type: "message_created", Data: msg})
+		_, err = e.dispatchPeerDMTask(queuedTask{topicID: dst.ID, agentID: id, trigger: msg, replyChannel: store.ChannelDM, requireStopEpoch: true, stopEpoch: epoch}, msg.Content, msg.ID)
+	}
+	if err != nil {
+		applog.Warn("engine", "turn.stall_notify_failed", "err", err)
+	}
 }

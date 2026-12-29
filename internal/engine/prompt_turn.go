@@ -576,14 +576,12 @@ func resolveTriggerSender(selfID string, agentNames map[string]string, trigger s
 func formatMessageSpeakerForLocale(m store.Message, selfID string, agentNames map[string]string, loc i18n.Locale) string {
 	c := turnCopyForLocale(loc)
 	if m.Channel == store.ChannelDM {
-		fromName := m.AgentID
-		if n, ok := agentNames[m.AgentID]; ok && n != "" {
-			fromName = n
+		fromName := firstNonEmpty(agentNames[m.AgentID], m.AgentID)
+		if fromName == "" && m.SenderType == store.SenderSystem {
+			fromName = c.systemLabel
 		}
-		toName := m.RecipientAgentID
-		if n, ok := agentNames[m.RecipientAgentID]; ok && n != "" {
-			toName = n
-		}
+		fromName = firstNonEmpty(fromName, m.SenderName)
+		toName := firstNonEmpty(agentNames[m.RecipientAgentID], m.RecipientAgentID)
 		peerLabel := strings.TrimSpace(m.PeerTopicTitle)
 		if peerLabel == "" {
 			peerLabel = m.PeerTopicID
