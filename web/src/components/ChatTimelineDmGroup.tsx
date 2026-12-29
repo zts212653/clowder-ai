@@ -13,7 +13,7 @@ import { useI18n } from "../lib/i18n";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
 import { useTimelineActions, useTimelineEnv } from "./ChatTimelineContext";
-import { formatTime, MessageAttachmentsStrip } from "./ChatTimelineRowParts";
+import { MessageAttachmentsStrip, MessageTime } from "./ChatTimelineRowParts";
 import { DevicePeerTopicChip, FriendPeerTopicChip, resolveDmGroupSummary } from "./FriendTimelineRows";
 import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
 import { MarkdownContent } from "./markdown/MarkdownContent";
@@ -207,7 +207,7 @@ function TimelineDmItem({
             }
           />
         )}
-        <span className="msg-meta">{formatTime(dm.createdAt)}</span>
+        <MessageTime iso={dm.createdAt} className="msg-meta" />
         {dm.status === "streaming" && (
           <span className="msg-meta" style={{ color: "var(--blue)" }}>
             {L("回复中…", "Replying…")}
