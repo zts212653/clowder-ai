@@ -1,4 +1,4 @@
-import type { CommonsCell, CommonsColumn } from "../../lib/api";
+import type { CommonsCell, CommonsColumn, CommonsOverview } from "../../lib/api";
 import { tr } from "../../lib/i18n.ts";
 
 export type StatusTone = "green" | "amber" | "danger" | "neutral";
@@ -283,4 +283,34 @@ export function classifyDrawerFields(
   });
 
   return { scalarFields, richFields };
+}
+
+/** Whether one refresh round may claim success: every request it needed came back and was applied. */
+export function refreshSucceeded(round: {
+  mode: "data" | "schema";
+  selectedTable: string;
+  overview: CommonsOverview | null;
+  rowsOk: boolean;
+}): boolean {
+  if (!round.overview || !round.rowsOk) return false;
+  const { tables } = round.overview;
+  // The selected table is gone (or none was picked yet): another table is loading its rows outside this round.
+  return round.mode === "schema" || tables.length === 0 || tables.some((t) => t.name === round.selectedTable);
+}
+
+/**
+ * How a read failure shows in the page header. `stale` is the reason to show next to content kept
+ * from the last successful read; `blank` means nothing could be kept and the panel explains it instead.
+ */
+export function describeReadFailure(state: {
+  mode: "data" | "schema";
+  selectedTable: string;
+  hasOverview: boolean;
+  overviewErr: string | null;
+  hasRows: boolean;
+  rowsErr: string | null;
+}): { stale: string | null; blank: boolean } {
+  const rowsErr = state.mode === "data" && state.selectedTable ? state.rowsErr : null;
+  const stale = state.hasOverview ? state.overviewErr ?? (state.hasRows ? rowsErr : null) : null;
+  return { stale, blank: !stale && Boolean(state.overviewErr ?? rowsErr) };
 }

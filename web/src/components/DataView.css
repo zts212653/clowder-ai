@@ -365,6 +365,12 @@
 .data-live-dot.is-warn { background: var(--amber); }
 
 .data-live-pill.is-updated { background: var(--green-tint); color: var(--green); }
+.data-live-pill.is-stale { background: var(--amber-tint); color: var(--amber); }
+
+/* English labels run longer: the note moves to the tooltip before the tabs have to scroll. */
+@container page-head (max-width: 580px) {
+  :lang(en) .data-live-kept { display: none; }
+}
 
 /* Data Grid (strictly NO zebra stripes) */
 .data-table-scroll {

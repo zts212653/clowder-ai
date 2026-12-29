@@ -284,7 +284,6 @@ function AppKnowledgeSecondaryView({
           modals.setSettingsOpen(true);
         }}
         refreshRevision={extras.commonsRevision}
-        justUpdated={extras.commonsJustUpdated}
         onTableCountChange={extras.setCommonsTableCount}
         agents={workspace.agents}
         projects={workspace.projects}
