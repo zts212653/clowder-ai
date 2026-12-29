@@ -40,7 +40,15 @@ func (s *Server) storageSources() storage.Sources {
 			}
 			return storage.BuildCaches(ctx, containers)
 		},
-		DataPath:             s.commonsDataPath(),
+		DataPath: s.commonsDataPath(),
+		ScratchRoots: func(ctx context.Context) []string {
+			projects, err := s.store.ListProjects(ctx)
+			if err != nil {
+				return nil
+			}
+			roots := engine.ScratchRoots(s.commonsDataPath(), projects)
+			return slices.DeleteFunc(roots, func(p string) bool { return !engine.SafeScratchRoot(p) })
+		},
 		Worktrees:            s.storageWorktrees,
 		RemoveWorktree:       s.storageRemover(),
 		RemoveUntrackedShell: s.storageRemoveUntrackedShell,
@@ -113,11 +121,13 @@ func (s *Server) storageWorktrees(ctx context.Context) ([]storage.Entry, error) 
 
 func untrackedEntries(repos []discoveredRepo, projects []store.Project) (out []storage.Entry) {
 	containers := map[string]bool{}
+	worktrees := map[string]bool{}
 	registered := map[string]bool{}
 	for _, p := range projects {
 		registered[removalPathKey(p.Path)] = true
 	}
 	for _, r := range repos {
+		worktrees[removalPathKey(r.path)+"-worktrees"] = true
 		if r.container != "" {
 			containers[r.container] = true
 			registered[removalPathKey(r.container)] = true
@@ -127,12 +137,12 @@ func untrackedEntries(repos []discoveredRepo, projects []store.Project) (out []s
 		}
 	}
 	for _, r := range repos {
-		if r.exact && procutil.SamePath(r.project.Path, r.path) {
-			out = append(out, storage.Derived(filepath.Dir(r.path), filepath.Base(r.path)+"-", registered)...)
+		if r.container == "" && r.exact && procutil.SamePath(r.project.Path, r.path) {
+			out = append(out, storage.Derived(filepath.Dir(r.path), filepath.Base(r.path)+"-", registered, worktrees)...)
 		}
 	}
 	for parent := range containers {
-		out = append(out, storage.Derived(parent, "", registered)...)
+		out = append(out, storage.Derived(parent, "", registered, worktrees)...)
 		out = append(out, storage.Untracked(parent, registered)...)
 	}
 	return out

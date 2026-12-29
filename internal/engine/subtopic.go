@@ -700,6 +700,7 @@ func (e *Engine) ArchiveTopicSubtree(ctx context.Context, rootTopicID string) (A
 		for _, apr := range canceledApprovals {
 			e.publishApprovalUpdated(apr)
 		}
+		e.CleanupTopicScratch(ctx, updated)
 		e.publishTopicUpdated(updated)
 		archived = append(archived, updated.ID)
 	}

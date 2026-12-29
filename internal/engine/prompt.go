@@ -73,19 +73,22 @@ func cliCommandForOS(goos string) string {
 }
 
 type systemPromptShellVars struct {
-	cliCmd       string
-	visualDirVar string
-	selfTopicRef string
-	winShellNote string
+	cliCmd        string
+	visualDirVar  string
+	scratchDirVar string
+	selfTopicRef  string
+	winShellNote  string
 }
 
 func newSystemPromptShellVars(goos string, english bool) systemPromptShellVars {
 	v := systemPromptShellVars{
-		cliCmd:       cliCommandForOS(goos),
-		visualDirVar: "$CLOWDER_VISUAL_DIR",
-		selfTopicRef: `"clowder:$CLOWDER_TOPIC_ID"`,
+		cliCmd:        cliCommandForOS(goos),
+		visualDirVar:  "$CLOWDER_VISUAL_DIR",
+		scratchDirVar: "$CLOWDER_SCRATCH_DIR",
+		selfTopicRef:  `"clowder:$CLOWDER_TOPIC_ID"`,
 	}
 	if goos == "windows" {
+		v.scratchDirVar = "$env:CLOWDER_SCRATCH_DIR"
 		v.visualDirVar = "$env:CLOWDER_VISUAL_DIR"
 		v.selfTopicRef = `"clowder:$($env:CLOWDER_TOPIC_ID)"`
 		if english {
@@ -373,6 +376,7 @@ func writeSystemOutputAndWorks(b *strings.Builder, cliEnabled bool, sv systemPro
 	if !cliEnabled {
 		return
 	}
+	fmt.Fprintf(b, c.scratchFmt, sv.scratchDirVar)
 	fmt.Fprintf(b, c.richInlineFmt, sv.visualDirVar)
 	fmt.Fprintf(b, c.worksPublishFmt, sv.cliCmd)
 	fmt.Fprintf(b, c.worksRulesFmt, sv.cliCmd)

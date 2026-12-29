@@ -122,6 +122,7 @@ type slotTurnState struct {
 }
 
 type agentSlot struct {
+	scratchDir  string
 	busy        bool
 	queue       []queuedTask
 	lastMsgID   string
@@ -597,6 +598,7 @@ func (e *Engine) drainSlot(key slotKey, s *agentSlot) {
 	for {
 		task, runCtx, cancel, ok := e.dequeueSlotTask(key, s)
 		if !ok {
+			e.removeEmptyTurnDirs(key.topicID, s.scratchDir)
 			return
 		}
 

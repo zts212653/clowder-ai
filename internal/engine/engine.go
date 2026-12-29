@@ -713,6 +713,7 @@ func (e *Engine) ArchiveTopic(ctx context.Context, topicID string) (store.Topic,
 	for _, apr := range canceledApprovals {
 		e.publishApprovalUpdated(apr)
 	}
+	e.CleanupTopicScratch(ctx, updated)
 	e.PublishArchiveChange(ctx, updated)
 	return updated, nil
 }

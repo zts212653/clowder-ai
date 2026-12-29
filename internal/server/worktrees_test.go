@@ -129,6 +129,11 @@ func TestTopicWorktreesDiscoveryAttributionAndRemove(t *testing.T) {
 
 	reg := runtime.NewDefaultRegistry()
 	eng := engine.New(st, reg)
+	eng.SetCLIEnv("", "", filepath.Join(base, "db"))
+	scratch, err := engine.TopicScratchDir(eng.DataPath(), mainRepo, tp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv := New(st, eng, reg)
 	defer srv.Close()
 	ts := httptest.NewServer(srv.Handler())
@@ -233,6 +238,22 @@ func TestTopicWorktreesDiscoveryAttributionAndRemove(t *testing.T) {
 	}
 	if len(rmPayload.Repos) != 1 || len(rmPayload.Repos[0].Worktrees) != 3 {
 		t.Fatalf("expected 3 remaining worktrees after removal, got %+v", rmPayload.Repos)
+	}
+	if _, err := os.Stat(scratch); err != nil {
+		t.Fatal("partial removal deleted scratch", err)
+	}
+	mustRunGit(t, mainRepo, "worktree", "remove", wtPending)
+	mustRunGit(t, wtDirty, "add", "draft.txt")
+	mustRunGit(t, wtDirty, "commit", "-m", "finish")
+	mustRunGit(t, mainRepo, "merge", "--ff-only", "feat/dirty-wip")
+	reqBody, _ = json.Marshal(map[string]any{"projectId": proj.ID, "paths": []string{wtDirty}})
+	last, err := http.Post(ts.URL+"/api/v1/topics/"+tp.ID+"/worktrees/remove", "application/json", bytes.NewReader(reqBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer last.Body.Close()
+	if _, err := os.Stat(scratch); last.StatusCode != http.StatusOK || !os.IsNotExist(err) {
+		t.Fatal("final removal left scratch", last.StatusCode, err)
 	}
 }
 
@@ -491,5 +512,32 @@ func TestFinishBranchProtectsMainAndInUseBranches(t *testing.T) {
 	}
 	if got := mustRunGitOutput(t, repo, "rev-parse", "--verify", "refs/heads/feature"); got != head {
 		t.Fatalf("in-use feature ref changed: got %s want %s", got, head)
+	}
+}
+
+func TestRepoWorktreeContainerScan(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "demo")
+	mustRunGit(t, parent, "init", "-b", "main", repo)
+	mustRunGit(t, repo, "commit", "--allow-empty", "-m", "base")
+	dir := repo + "-Worktrees"
+	mustRunGit(t, repo, "worktree", "add", "-b", "feature", filepath.Join(dir, "registered"))
+	if err := os.Mkdir(filepath.Join(dir, "left"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "run.log"), []byte("log"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, r := store.Project{ID: "parent", Path: parent}, store.Project{ID: "repo", Path: repo}
+	for _, projects := range [][]store.Project{{p}, {p, r}, {r, p}, {r}} {
+		repos, err := discoverRepos(t.Context(), projects)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := untrackedEntries(repos, projects)
+		if len(items) != 2 || !procutil.SamePath(items[0].Path, filepath.Join(dir, "left")) || !procutil.SamePath(items[1].Path, filepath.Join(dir, "run.log")) {
+			t.Fatalf("%v: %+v", projects, items)
+		}
 	}
 }

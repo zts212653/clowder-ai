@@ -81,6 +81,14 @@ func (s Sources) dataEntries(ctx context.Context) ([]Entry, error) {
 			out[len(out)-1].Name = name
 		}
 	}
+	if s.ScratchRoots != nil {
+		for _, root := range s.ScratchRoots(ctx) {
+			if !procutil.SamePath(root, s.DataPath+".scratch") {
+				add("other", root, "")
+				out[len(out)-1].Name = root
+			}
+		}
+	}
 	add("backups", filepath.Join(dir, "library", "backups"), "library_backup")
 	home := procutil.HostHomeDir()
 	add("sessions", filepath.Join(home, ".clowder", "pi-sessions"), "")
@@ -149,7 +157,7 @@ func (s Sources) Scan(ctx context.Context, progress func(Snapshot)) (Snapshot, e
 				e.Category = ClassifyUntrackedCtx(ctx, e.Path, e.original)
 				if e.Category == UntrackedEmptyDir && e.SkippedCount == 0 || e.Category == UntrackedLinkShell {
 					e.CleanKind = CleanKindUntrackedShell
-				} else if e.SkippedCount == e.links {
+				} else if e.original.IsDir() && e.SkippedCount == e.links {
 					e.CleanKind = Directory
 				}
 			}
@@ -235,7 +243,7 @@ func prepareScanRoots(ctx context.Context, w *walker, entries []Entry) []Entry {
 				w.finish(e)
 				continue
 			}
-			if !fi.IsDir() {
+			if !fi.IsDir() && !fi.Mode().IsRegular() {
 				continue
 			}
 		}
@@ -394,32 +402,40 @@ func Untracked(parent string, registered map[string]bool) (out []Entry) {
 	if _, err := os.Lstat(filepath.Join(dir, ".git")); !os.IsNotExist(err) {
 		return nil
 	}
-	return Derived(dir, "", registered)
+	return Derived(dir, "", registered, nil)
 }
 
 // Derived inventories direct non-repository children, optionally matching a sibling prefix.
-func Derived(dir, prefix string, registered map[string]bool) (out []Entry) {
+func Derived(dir, prefix string, registered, worktrees map[string]bool) (out []Entry) {
 	dir = anchored(dir)
+	inContainer := worktrees == nil && strings.HasSuffix(strings.ToLower(filepath.Base(dir)), "-worktrees")
 	items, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
 	for _, item := range items {
-		if ProtectedName(item.Name()) || !strings.HasPrefix(item.Name(), prefix) || strings.EqualFold(item.Name(), "worktrees") {
+		if ProtectedName(item.Name()) || (!strings.HasPrefix(item.Name(), prefix) && !strings.EqualFold(item.Name(), prefix+"worktrees")) || strings.EqualFold(item.Name(), "worktrees") {
 			continue
 		}
 		p := filepath.Join(dir, item.Name())
-		if registered[procutil.PathKey(p)] {
+		key := procutil.PathKey(p)
+		if registered[key] {
 			continue
 		}
 		fi, err := item.Info()
-		if err != nil || (!fi.IsDir() && !link(fi)) {
+		if err != nil || (!fi.IsDir() && !link(fi) && !(inContainer && fi.Mode().IsRegular())) {
 			continue
 		}
-		if !link(fi) {
+		if fi.IsDir() && !link(fi) {
 			if _, err := os.Lstat(filepath.Join(p, ".git")); !os.IsNotExist(err) {
 				continue
 			}
+		}
+		if i := strings.LastIndexByte(key, '-'); i >= 0 && strings.EqualFold(key[i:], "-worktrees") && worktrees[key[:i]+"-worktrees"] {
+			if fi.IsDir() && !link(fi) && (prefix == "" || strings.EqualFold(item.Name(), prefix+"worktrees")) {
+				out = append(out, Derived(p, "", registered, nil)...)
+			}
+			continue
 		}
 		out = append(out, Entry{Path: p, Name: item.Name(), Group: "untracked", Category: "untracked"})
 	}
@@ -483,7 +499,7 @@ func computeGroupMeta(entries []Entry, truncated bool, truncatedReason string, p
 // ProtectedName excludes Git metadata and private application data from directory removal.
 func ProtectedName(name string) bool {
 	switch strings.ToLower(name) {
-	case ".git", "clowder.db", "memory.db", "account-profiles":
+	case ".git", ".clowder-scratch", "clowder.db", "memory.db", "account-profiles":
 		return true
 	}
 	return false

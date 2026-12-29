@@ -74,6 +74,7 @@ func TestBuildSystemPromptOSCLISyntax(t *testing.T) {
 		`& "$env:CLOWDER_BIN" peer send`,
 		`& "$env:CLOWDER_BIN" work publish`,
 		`$env:CLOWDER_VISUAL_DIR`,
+		`$env:CLOWDER_SCRATCH_DIR`,
 		`"clowder:$($env:CLOWDER_TOPIC_ID)"`,
 	} {
 		if !strings.Contains(winPrompt, want) {
@@ -87,6 +88,7 @@ func TestBuildSystemPromptOSCLISyntax(t *testing.T) {
 		`"$CLOWDER_BIN" handoff`,
 		`"$CLOWDER_BIN" db`,
 		`$CLOWDER_VISUAL_DIR`,
+		`$CLOWDER_SCRATCH_DIR`,
 		`"clowder:$CLOWDER_TOPIC_ID"`,
 	} {
 		if !strings.Contains(unixPrompt, want) {

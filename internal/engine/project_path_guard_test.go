@@ -7,10 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -174,7 +178,7 @@ func TestFreeTopicWorkingDirectory(t *testing.T) {
 	var calls int
 	eng, st := setupTestEngine(t, func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		calls++
-		if req.Cwd != data+".scratch" || strings.Contains(req.SystemPrompt, req.Cwd) {
+		if filepath.Dir(req.Cwd) != data+".scratch" || req.Cwd != req.Env["CLOWDER_SCRATCH_DIR"] || strings.Contains(req.SystemPrompt, req.Cwd) {
 			t.Errorf("unexpected free topic cwd or prompt: %q", req.Cwd)
 		}
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
@@ -236,5 +240,155 @@ func TestIngestEventRejectsRelativeProjectPathWithoutSilentAbs(t *testing.T) {
 	})
 	if !errors.Is(err, store.ErrInvalidProjectPath) {
 		t.Fatalf("IngestEvent with relative ProjectPath err=%v want ErrInvalidProjectPath", err)
+	}
+}
+
+func TestScratchProjectTurn(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	data := filepath.Join(t.TempDir(), "test.db")
+	var dir string
+	eng, st := setupEngineWithSelf(t, func(eng *Engine, _ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		dir = req.Env["CLOWDER_SCRATCH_DIR"]
+		if dir == "" || !slices.Contains(req.AdditionalDirs, dir) {
+			t.Error("missing scratch grant")
+			return
+		}
+		eng.CleanupTopicScratch(ctx, store.Topic{ID: filepath.Base(dir)})
+		if err := os.WriteFile(filepath.Join(dir, "review.png"), nil, 0600); err != nil {
+			t.Error(err)
+		}
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+	})
+	eng.SetCLIEnv("", "", data)
+	p, err := st.EnsureProject(ctx, "project", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: "test"}, []string{p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = eng.PostUserMessage(ctx, PostInput{TopicID: tp.ID, Content: "@claude run"}); err != nil {
+		t.Fatal(err)
+	}
+	eng.Wait()
+	if _, err = os.Stat(filepath.Join(dir, "review.png")); err != nil || dir != filepath.Join(data+".scratch", tp.ID) {
+		t.Fatal(dir, err)
+	}
+	if _, err = os.Stat(filepath.Join(data+".visuals", tp.ID)); !os.IsNotExist(err) {
+		t.Fatal("empty visual dir survived", err)
+	}
+	if goruntime.GOOS == "windows" {
+		projects := []store.Project{{Path: `E:\repos\example`}}
+		a, b := ScratchRoots(`C:\a.db`, projects), ScratchRoots(`C:\b.db`, projects)
+		if len(a) != 3 || a[0] == b[0] || filepath.Dir(a[0]) != `E:\.clowder-scratch` || filepath.Dir(a[1]) != `E:\repos\.clowder-scratch` {
+			t.Fatal(a, b)
+		}
+	}
+}
+
+func TestScratchSweep(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	eng, st := setupTestEngine(t, nil)
+	data := filepath.Join(t.TempDir(), "db")
+	eng.SetCLIEnv("", "", data)
+	makeDir := func(id string) string {
+		dir, err := TopicScratchDir(data, "", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	topic := func(status store.TopicStatus) store.Topic {
+		tp, err := st.CreateTopic(ctx, store.Topic{Title: "test", Status: status}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		makeDir(tp.ID)
+		return tp
+	}
+	idle, scheduled, working, waiting := topic(store.TopicIdle), topic(store.TopicIdle), topic(store.TopicWorking), topic(store.TopicNeedsReply)
+	if _, err := st.CreateSchedule(ctx, store.Schedule{Name: "guard", CronExpr: "0 9 * * *", Prompt: "check", TopicMode: store.ScheduleTopicReuse, TopicID: scheduled.ID, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	orphan, repo, personal := makeDir(uuid.NewString()), makeDir(uuid.NewString()), makeDir("notes")
+	if err := os.MkdirAll(filepath.Join(repo, "nested", ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	external := t.TempDir()
+	sentinel := filepath.Join(external, "keep")
+	if err := os.WriteFile(sentinel, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := procutil.LinkDir(external, filepath.Join(orphan, "nested")); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(data+".scratch", uuid.NewString())
+	if err := procutil.LinkDir(external, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TopicScratchDir(data, "", filepath.Base(link)); err == nil {
+		t.Fatal("accepted linked scratch")
+	}
+	eng.CleanupStaleScratch(ctx, 72*time.Hour)
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Fatal("orphan retained", err)
+	}
+	for _, dir := range []string{repo, personal, link, sentinel, filepath.Join(data+".scratch", idle.ID)} {
+		if _, err := os.Lstat(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eng.CleanupStaleScratch(ctx, time.Nanosecond)
+	for _, tp := range []store.Topic{idle, scheduled, working, waiting} {
+		if _, err := os.Stat(filepath.Join(data+".scratch", tp.ID)); os.IsNotExist(err) != (tp.ID == idle.ID) {
+			t.Errorf("topic %s: %v", tp.ID, err)
+		}
+	}
+}
+
+func TestScratchLinkedAncestor(t *testing.T) {
+	t.Parallel()
+	eng, _ := setupTestEngine(t, nil)
+	base := t.TempDir()
+	alias := filepath.Join(base, "home")
+	if err := procutil.LinkDir(t.TempDir(), alias); err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join(alias, "data.db")
+	eng.SetCLIEnv("", "", data)
+	tp := store.Topic{ID: uuid.NewString()}
+	dir, err := TopicScratchDir(data, "", tp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	eng.CleanupTopicScratch(canceled, tp)
+	if _, err = os.Stat(dir); err != nil {
+		t.Fatal(err)
+	}
+	eng.CleanupTopicScratch(t.Context(), tp)
+	if _, err = os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("scratch survived", err)
+	}
+	outside := t.TempDir()
+	linked := filepath.Join(base, "linked.db")
+	if err := procutil.LinkDir(outside, linked+".scratch"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = TopicScratchDir(linked, "", tp.ID); err == nil {
+		t.Fatal("accepted linked root")
+	}
+	sentinel := filepath.Join(outside, tp.ID)
+	if err := os.Mkdir(sentinel, 0700); err != nil {
+		t.Fatal(err)
+	}
+	eng.SetCLIEnv("", "", linked)
+	eng.CleanupTopicScratch(t.Context(), tp)
+	if _, err := os.Stat(sentinel); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -200,6 +200,7 @@ type Sources struct {
 	Scope                string
 	Full                 bool
 	DataPath             string
+	ScratchRoots         func(context.Context) []string
 	BuildRoots           func(context.Context) []Entry
 	Worktrees            func(context.Context) ([]Entry, error)
 	RemoveWorktree       func(context.Context, Entry, *BranchResult) error

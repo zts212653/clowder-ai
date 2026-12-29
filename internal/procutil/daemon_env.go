@@ -25,7 +25,7 @@ func AntigravityParentEnvVars() []string { return slices.Clone(antigravityParent
 
 var (
 	daemonAlwaysStripKeys = upperKeySet(append([]string{
-		"CLOWDER_TOPIC_ID", "CLOWDER_AGENT_ID", "CLOWDER_MESSAGE_ID", "CLOWDER_VISUAL_DIR",
+		"CLOWDER_TOPIC_ID", "CLOWDER_AGENT_ID", "CLOWDER_MESSAGE_ID", "CLOWDER_VISUAL_DIR", "CLOWDER_SCRATCH_DIR",
 		"CLOWDER_DEVICE_ID", "CLOWDER_DEVICE_THREAD_ID", "CLOWDER_AGY_GEMINI_DIR",
 		"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
 	}, antigravityParentEnvVars...)...)

@@ -8,9 +8,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -263,37 +265,13 @@ func (s *Server) handleGetTopicVisual(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, name, info.ModTime(), f)
 }
 
-func (s *Server) collectTopicAllowedRoots(ctx context.Context, tp store.Topic) []string {
-	allowedRoots := make([]string, 0, len(tp.Projects)+4)
-	seenRoot := map[string]bool{}
-	addRoot := func(p string) {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			return
-		}
-		if abs, err := filepath.Abs(p); err == nil {
-			p = abs
-		}
-		if !seenRoot[p] {
-			seenRoot[p] = true
-			allowedRoots = append(allowedRoots, p)
-		}
-	}
-	for _, p := range tp.Projects {
-		addRoot(p.Path)
-	}
-	for _, wtRoot := range s.topicWorktreeRoots(ctx, tp) {
-		addRoot(wtRoot)
-	}
-	if vdir, vErr := s.engine.TopicVisualDir(tp.ID); vErr == nil && vdir != "" {
-		addRoot(vdir)
-	}
-	if adir, aErr := s.engine.TopicAttachmentsDir(tp.ID); aErr == nil && adir != "" {
-		addRoot(adir)
-	}
+func (s *Server) collectTopicAllowedRoots(ctx context.Context, ownRoots []string) []string {
+	allowedRoots := slices.Clone(ownRoots)
 	if allProjects, pErr := s.store.ListProjects(ctx); pErr == nil {
 		for _, p := range allProjects {
-			addRoot(p.Path)
+			if filepath.IsAbs(p.Path) {
+				allowedRoots = append(allowedRoots, p.Path)
+			}
 		}
 	}
 	return allowedRoots
@@ -378,6 +356,12 @@ func (s *Server) resolveTopicFileOnce(ctx context.Context, tp store.Topic, clean
 	ownRoots = append(ownRoots, topicRoots...)
 	if vdir, vErr := s.engine.TopicVisualDir(tp.ID); vErr == nil && vdir != "" {
 		ownRoots = append(ownRoots, vdir)
+		for _, root := range engine.ScratchRoots(s.engine.DataPath(), tp.Projects) {
+			dir := filepath.Join(root, tp.ID)
+			if engine.SafeScratchRoot(root) && engine.SafeScratchRoot(dir) {
+				ownRoots = append(ownRoots, dir)
+			}
+		}
 	}
 	if adir, aErr := s.engine.TopicAttachmentsDir(tp.ID); aErr == nil && adir != "" {
 		ownRoots = append(ownRoots, adir)
@@ -433,7 +417,7 @@ func (s *Server) resolveTopicFileOnce(ctx context.Context, tp store.Topic, clean
 
 	// 5. Finally allow exact root-relative matches in other known workspace roots.
 	if trimmed != ".." && !strings.HasPrefix(trimmed, "../") && !strings.HasPrefix(trimmed, `..\`) {
-		for _, root := range s.collectTopicAllowedRoots(ctx, tp) {
+		for _, root := range s.collectTopicAllowedRoots(ctx, ownRoots) {
 			joined := filepath.Join(root, trimmed)
 			res, rErr := resolveWithinRoot(joined, root)
 			if rErr == nil {

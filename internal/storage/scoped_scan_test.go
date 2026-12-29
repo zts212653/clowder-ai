@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
 func TestDefaultScanPublishesBeforeGit(t *testing.T) {
@@ -172,5 +174,40 @@ func TestClassifyUntrackedReadErrorStaysReadOnly(t *testing.T) {
 	}
 	if got := ClassifyUntrackedCtx(context.Background(), empty, fi); got != UntrackedNormal {
 		t.Fatalf("read error must fall back to %s, got %s", UntrackedNormal, got)
+	}
+}
+
+func TestScratchAndWorktreeContainerScan(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "repo-worktrees")
+	for _, name := range []string{"old/node_modules/stale", "active/.git", "check.log"} {
+		file(t, filepath.Join(dir, name))
+	}
+	scratch := filepath.Join(t.TempDir(), "instance")
+	file(t, filepath.Join(scratch, "topic", "log"))
+	data := filepath.Join(t.TempDir(), "db")
+	file(t, data+".scratch/log")
+	src := Sources{DataPath: data, ScratchRoots: func(context.Context) []string { return []string{scratch, data + ".scratch"} }, Worktrees: func(context.Context) ([]Entry, error) {
+		return Derived(parent, "repo-", nil, map[string]bool{procutil.PathKey(dir): true}), nil
+	}}
+	snap, err := src.Scan(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{}
+	for _, p := range []string{scratch, data + ".scratch", filepath.Join(dir, "old"), filepath.Join(dir, "check.log")} {
+		want[procutil.PathKey(p)] = true
+	}
+	for _, e := range snap.Entries {
+		if procutil.SamePath(e.Path, dir) || procutil.SamePath(e.Path, filepath.Join(dir, "active")) {
+			t.Fatal(e)
+		}
+		if e.Bytes > 0 {
+			delete(want, procutil.PathKey(e.Path))
+		}
+	}
+	if len(want) > 0 {
+		t.Fatal(want)
 	}
 }

@@ -3,7 +3,8 @@
 ## 协作流程与日常命令
 
 - **仓库与分支**：主分支 `main`（`zts212653/clowder-ai`，外部插件合集仓 `zts212653/clowder-ai-plugins`）。
-- **强制独立 worktree 与同步不合包**：常态化多 Agent 并行，任何修改（含小修与文档）一律从 `main` 起独立分支与 worktree（`git worktree add ../clowder-ai-<topic> -b <branch> main`），严禁直接在主工作区 `main` 改文件、切分支或留未提交改动；验证通过后合入 `main` 并清理 worktree 与已合入分支。向远端同步本地积累的多笔独立提交时，按主题拆 PR 或走 rebase/merge 保留独立 commit，禁把多件无关改动 squash 压成一笔巨石 `chore(sync/release)`（单主题 PR 仍可 squash）。
+- **独立工位**：任何修改（含文档）从 main 建分支与工位（`git worktree add ../clowder-ai-worktrees/<topic> -b <branch> main`）。主工位禁改文件、切分支或留脏。验证合入 main 后清工位和已合分支。多主题拆 PR 或 rebase/merge 保留独立提交，禁混合 squash，单主题可 squash。
+- 临时构建、UAT、截图和日志只放 `$env:CLOWDER_SCRATCH_DIR`（Unix 用 `$CLOWDER_SCRATCH_DIR`），回交前自清，合入后复核。
 - **本机更新 vs 发版**：
   - 日常前后端/CLI 改动合入 `main` 并清理 worktree 后，在主工作区运行 `clowder update --from-source` 原子更新本机二进制（干活中自动保护；纯文档改动可跳过）。
   - **发版**（`vX.Y.Z` / `vX.Y.Z-beta.N`、更新 `changelog.json`、`make release-local`、按需 `make deploy-relay`）按需阅读 [docs/RELEASE.md](docs/RELEASE.md)；**发版禁止更新或重启用户本机版本**。
