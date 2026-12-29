@@ -9,7 +9,6 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import {
-  api,
   STATUS_META,
   type Agent,
   type Attachment,
@@ -20,6 +19,7 @@ import {
 } from "../lib/api";
 import { isStickerOnlyMessage } from "../lib/catEmotes";
 import {
+  resendHumanDirectMessage,
   resolveHumanDirectOutboundInfo,
   type HumanDirectOutboundInfo,
 } from "../lib/friendDm";
@@ -334,43 +334,12 @@ function HumanDirectOutboundNote({
     if (resendState === "sending" || isResent || !canResend) return;
     setResendState("sending");
     setResendError("");
-    try {
-      if (info.isDirectChat) {
-        const res = await api.postMessage(
-          topicId,
-          info.text,
-          attachmentIds.length > 0 ? { attachmentIds } : undefined,
-        );
-        if (!res.message?.errorText) {
-          setResendState("sent");
-        } else {
-          setResendState("idle");
-          setResendError(res.message.errorText || L("对方当前仍离线，消息未送达", "Friend is still offline"));
-        }
-        return;
-      }
-      const res = await api.sendFriendMessage({
-        friend: info.friendDeviceId,
-        cat: info.targetCat || undefined,
-        text: info.text,
-        displayContent: info.text,
-        threadId: info.threadId,
-        topicId,
-        directHuman: true,
-      });
-      if (res.delivered) {
-        setResendState("sent");
-      } else {
-        setResendState("idle");
-        setResendError(res.error || L("对方当前仍离线，消息未送达", "Friend is still offline"));
-      }
-    } catch (err) {
+    const res = await resendHumanDirectMessage(topicId, m, info);
+    if (res.ok) {
+      setResendState("sent");
+    } else {
       setResendState("idle");
-      setResendError(
-        err instanceof Error && err.message.trim()
-          ? err.message.trim()
-          : L("重发失败，请稍后重试", "Resend failed, please try again"),
-      );
+      setResendError(res.error);
     }
   };
 
