@@ -42,11 +42,25 @@ type SessionSearchOptions struct {
 
 // SessionTurn is one normalized user/assistant turn from any supported CLI transcript.
 type SessionTurn struct {
-	Tools     []SessionTool `json:"tools,omitempty"`
-	Index     int           `json:"index"` // 1-based turn index within the session
-	Role      string        `json:"role"`  // "user" | "assistant"
-	Text      string        `json:"text"`
-	Timestamp time.Time     `json:"timestamp,omitempty"`
+	Tools       []SessionTool       `json:"tools,omitempty"`
+	Attachments []SessionAttachment `json:"attachments,omitempty"`
+	Index       int                 `json:"index"` // 1-based turn index within the session
+	Role        string              `json:"role"`  // "user" | "assistant"
+	Text        string              `json:"text"`
+	Timestamp   time.Time           `json:"timestamp,omitempty"`
+}
+
+// SessionAttachment describes a file or image attached to a Clowder turn.
+type SessionAttachment struct {
+	ID         string `json:"id,omitempty"`
+	Name       string `json:"name"`
+	MimeType   string `json:"mimeType,omitempty"`
+	Size       int64  `json:"size,omitempty"`
+	Lines      int    `json:"lines,omitempty"`
+	Path       string `json:"path,omitempty"`
+	Downloaded bool   `json:"downloaded"`
+	GroupID    string `json:"groupId,omitempty"`
+	FileID     string `json:"fileId,omitempty"`
 }
 
 // SessionTool omits raw arguments and output.

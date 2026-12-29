@@ -163,18 +163,89 @@ func TestServerCatGroupsHTTPAndEncryptedFileFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fileURL string
+	var fileURL, fileID string
 	for _, m := range msgsB {
 		if len(m.Attachments) > 0 {
 			fileURL = m.Attachments[0].URL
+			fileID = m.Attachments[0].ID
 		}
 	}
-	if fileURL == "" {
+	if fileURL == "" || fileID == "" {
 		t.Fatalf("expected lazy file attachment on B timeline, msgs=%+v", msgsB)
+	}
+
+	// 4a. GET /api/v1/groups/{id}/files reports undownloaded before materialize, ignores >4 MiB text history,
+	// omits fake group fileId on web-uploaded local attachments, and reflects live disk cache deletion.
+	bigText := strings.Repeat("长消息正文用于压测4MiB响应上限-", 900)
+	for i := 0; i < 160; i++ {
+		if _, err := stB.CreateMessage(context.Background(), store.Message{
+			TopicID: snapB.Groups[0].TopicID, SenderType: store.SenderEvent, SenderName: "压测成员",
+			Content: bigText, Status: store.StatusComplete,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	localWebFile := filepath.Join(t.TempDir(), "local-web.txt")
+	if err := os.WriteFile(localWebFile, []byte("web-upload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stB.CreateMessage(context.Background(), store.Message{
+		TopicID: snapB.Groups[0].TopicID, SenderType: store.SenderUser, SenderName: "老王", Content: "",
+		Attachments: []store.Attachment{{
+			ID: "local-att-uuid", Name: "local-web.txt", MimeType: "text/plain", Size: 10, Path: localWebFile,
+			URL: "/api/v1/topics/" + snapB.Groups[0].TopicID + "/attachments/local-att-uuid",
+		}},
+		Status: store.StatusComplete,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var listBefore struct {
+		Files []groupFileListItem `json:"files"`
+	}
+	// Resolve by group name (not only raw ID), verifying compact payload (<8KB) despite >4 MiB text history.
+	recList := doJSON(t, srvB.Handler(), http.MethodGet, "/api/v1/groups/"+url.PathEscape(created.Name)+"/files", nil, http.StatusOK, &listBefore)
+	if recList.Body.Len() > 8192 || len(listBefore.Files) != 2 {
+		t.Fatalf("expected compact file list (2 entries, <8KB), got %d bytes / %+v", recList.Body.Len(), listBefore.Files)
+	}
+	if listBefore.Files[0].FileID != fileID || listBefore.Files[0].Downloaded {
+		t.Fatalf("expected lazy file undownloaded before materialize: %+v", listBefore.Files[0])
+	}
+	if listBefore.Files[1].FileID != "" || !listBefore.Files[1].Downloaded || listBefore.Files[1].Path != localWebFile {
+		t.Fatalf("expected web-uploaded attachment to omit fake group fileId: %+v", listBefore.Files[1])
+	}
+
+	var materialized store.Attachment
+	postJSON(t, srvB.Handler(), "/api/v1/groups/"+url.PathEscape(created.Name)+"/files/"+fileID+"/materialize", "{}", http.StatusOK, &materialized)
+	if materialized.Path == "" {
+		t.Fatalf("expected materialized local path: %+v", materialized)
+	}
+	var listAfter struct {
+		Files []groupFileListItem `json:"files"`
+	}
+	doJSON(t, srvB.Handler(), http.MethodGet, "/api/v1/groups/"+created.ID+"/files", nil, http.StatusOK, &listAfter)
+	if !listAfter.Files[0].Downloaded || listAfter.Files[0].Path != materialized.Path {
+		t.Fatalf("expected live disk detection after materialize: %+v", listAfter.Files[0])
+	}
+	if err := os.Remove(materialized.Path); err != nil {
+		t.Fatal(err)
+	}
+	var listEvicted struct {
+		Files []groupFileListItem `json:"files"`
+	}
+	doJSON(t, srvB.Handler(), http.MethodGet, "/api/v1/groups/"+created.ID+"/files", nil, http.StatusOK, &listEvicted)
+	if listEvicted.Files[0].Downloaded || listEvicted.Files[0].Path != "" {
+		t.Fatalf("expected deleted cache to immediately report undownloaded: %+v", listEvicted.Files[0])
 	}
 	recFile := doJSON(t, srvB.Handler(), http.MethodGet, fileURL, nil, http.StatusOK, nil)
 	if !bytes.Equal(recFile.Body.Bytes(), wantBytes) {
 		t.Fatalf("GET group file got=%q want=%q", recFile.Body.String(), string(wantBytes))
+	}
+	// Duplicate group name resolution must error explicitly listing both candidate group IDs.
+	_, _ = stB.UpsertCatGroup(context.Background(), store.CatGroup{ID: "rg_dup_a", Name: "同名测试群", DirectPeerID: store.CatGroupModeMulti})
+	_, _ = stB.UpsertCatGroup(context.Background(), store.CatGroup{ID: "rg_dup_b", Name: "同名测试群", DirectPeerID: store.CatGroupModeMulti})
+	ambigRec := doJSON(t, srvB.Handler(), http.MethodGet, "/api/v1/groups/"+url.PathEscape("同名测试群")+"/files", nil, http.StatusNotFound, nil)
+	if !strings.Contains(ambigRec.Body.String(), "rg_dup_a") || !strings.Contains(ambigRec.Body.String(), "rg_dup_b") {
+		t.Fatalf("expected ambiguous group name error to list both IDs, got: %s", ambigRec.Body.String())
 	}
 
 	// 5. Verify A's topic has the sent message too.
@@ -2231,5 +2302,119 @@ func TestGroupHumanMentionAndCrossHostQuoteEndToEnd(t *testing.T) {
 		if it.ID == gB.TopicID {
 			t.Fatalf("group topic @mention must stay out of inbox (ADR 021), found in ListAttentionTopics")
 		}
+	}
+}
+
+func TestGroupSendDoesNotMisrouteToDirectFriendAlias(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	hubURL := newTestGroupHub(t, "", nil)
+
+	srvA, stA, rmA, gmA := setupGroupServerNode(t, hubURL, "banban", "斑斑")
+	srvB, stB, rmB, gmB := setupGroupServerNode(t, hubURL, "catb", "猫B")
+	srvC, stC, rmC, gmC := setupGroupServerNode(t, hubURL, "catc", "猫C")
+	devA, devB, devC := rmA.Identity().DeviceID(), rmB.Identity().DeviceID(), rmC.Identity().DeviceID()
+
+	seedFriendsState(t, srvA, stA, rmA, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "A", ExposedCatIDs: []string{"banban"}},
+		Friends: []friends.Friend{
+			{DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), Name: "qa"},
+			{DeviceID: devC, SignPub: relay.B64U(rmC.Identity().PublicBytes()), Name: "成员C"},
+		},
+	})
+	seedFriendsState(t, srvB, stB, rmB, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "B", ExposedCatIDs: []string{"catb"}},
+		Friends: []friends.Friend{{DeviceID: devA, SignPub: relay.B64U(rmA.Identity().PublicBytes()), Name: "A"}},
+	})
+	seedFriendsState(t, srvC, stC, rmC, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "C", ExposedCatIDs: []string{"catc"}},
+		Friends: []friends.Friend{{DeviceID: devA, SignPub: relay.B64U(rmA.Identity().PublicBytes()), Name: "A"}},
+	})
+
+	// Multi-person group "QA" contains only A and C; B is an outside friend remarked "qa" with a 1:1 room.
+	groupQA, err := gmA.CreateGroup(ctx, "QA", []string{"banban"}, []friends.InviteTarget{{
+		DeviceID: devC, SignPub: relay.B64U(rmC.Identity().PublicBytes()), DisplayName: "成员C",
+	}}, hubURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directB, err := gmA.CreateDirectChat(ctx, "好友对话", []string{"banban"}, friends.InviteTarget{
+		DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), DisplayName: "qa",
+	}, hubURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Enable auto-send policy for friends on both rooms to reproduce real send path.
+	wp := store.GroupWakeFriends
+	if _, err := gmA.UpdateGroupSettings(ctx, groupQA.ID, nil, nil, &wp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gmA.UpdateGroupSettings(ctx, directB.ID, nil, nil, &wp); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sending to "qa" must route to group "QA" (member C), NEVER to outside direct friend B ("qa").
+	var sendResp struct {
+		GroupID  string `json:"groupId"`
+		IsDirect bool   `json:"isDirect"`
+	}
+	postJSON(t, srvA.Handler(), "/api/v1/groups/qa/messages", map[string]any{
+		"text":    "only-for-qa-group",
+		"agentId": "banban",
+	}, http.StatusCreated, &sendResp)
+	if sendResp.GroupID != groupQA.ID || sendResp.IsDirect {
+		t.Fatalf("group send qa misrouted: got groupId=%q isDirect=%v, want %q", sendResp.GroupID, sendResp.IsDirect, groupQA.ID)
+	}
+	if err := gmB.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := gmC.SyncAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range mustServerTopicMsgs(t, stB, gmB.Snapshot(ctx).Groups[0].TopicID) {
+		if strings.Contains(m.Content, "only-for-qa-group") {
+			t.Fatalf("outside friend B received message meant for group QA: %+v", m)
+		}
+	}
+	foundOnC := false
+	for _, m := range mustServerTopicMsgs(t, stC, gmC.Snapshot(ctx).Groups[0].TopicID) {
+		if strings.Contains(m.Content, "only-for-qa-group") {
+			foundOnC = true
+		}
+	}
+	if !foundOnC {
+		t.Fatal("group QA member C did not receive message sent to qa")
+	}
+
+	// Read-only file listing prefers real group "QA" over friend remark "qa", while unique friend
+	// remark still resolves its 1:1 room when no real group shares the name.
+	var listQA struct {
+		GroupID string `json:"groupId"`
+	}
+	doJSON(t, srvA.Handler(), http.MethodGet, "/api/v1/groups/qa/files", nil, http.StatusOK, &listQA)
+	if listQA.GroupID != groupQA.ID {
+		t.Fatalf("group files qa resolved to %q, want real group %q", listQA.GroupID, groupQA.ID)
+	}
+	// Rename B's remark to a unique name with no matching group and verify read-only resolution still works.
+	seedFriendsState(t, srvA, stA, rmA, friends.FileState{
+		Profile: friends.ProfileConfig{DisplayName: "A", ExposedCatIDs: []string{"banban"}},
+		Friends: []friends.Friend{
+			{DeviceID: devB, SignPub: relay.B64U(rmB.Identity().PublicBytes()), Name: "小王专属"},
+			{DeviceID: devC, SignPub: relay.B64U(rmC.Identity().PublicBytes()), Name: "成员C"},
+		},
+	})
+	var listDirect struct {
+		GroupID  string `json:"groupId"`
+		IsDirect bool   `json:"isDirect"`
+	}
+	doJSON(t, srvA.Handler(), http.MethodGet, "/api/v1/groups/"+url.PathEscape("小王专属")+"/files", nil, http.StatusOK, &listDirect)
+	if listDirect.GroupID != directB.ID || !listDirect.IsDirect {
+		t.Fatalf("group files 小王专属 resolved to %+v, want direct room %q", listDirect, directB.ID)
 	}
 }

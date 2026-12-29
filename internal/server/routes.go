@@ -149,6 +149,7 @@ func (s *Server) registerAccountAndCollaborationRoutes() {
 	s.mux.HandleFunc("POST /api/v1/groups/{id}/leave", s.handleLeaveGroup)
 	s.mux.HandleFunc("POST /api/v1/groups/sync", s.handleSyncGroups)
 	s.mux.HandleFunc("POST /api/v1/groups/{id}/messages", s.handleSendGroupMessageCLI)
+	s.mux.HandleFunc("GET /api/v1/groups/{id}/files", s.handleListGroupFiles)
 	s.mux.HandleFunc("GET /api/v1/groups/{id}/files/{fileId}", s.handleGetGroupFile)
 	s.mux.HandleFunc("POST /api/v1/groups/{id}/files/{fileId}/materialize", s.handleMaterializeGroupFile)
 
