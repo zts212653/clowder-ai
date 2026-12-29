@@ -13,6 +13,7 @@ type systemToolsPromptCopy struct {
 	subtopicLineFmt     string
 	outputHeading       string
 	richNative          string
+	scratchFmt          string
 	richInlineFmt       string
 	worksPublishFmt     string
 	worksRulesFmt       string
@@ -43,6 +44,7 @@ var zhSystemToolsCopy = systemToolsPromptCopy{
 	subtopicLineFmt:     "- **新开话题与子话题**：`%s topic spawn \"简短标题\" [--project <项目>] [--standalone] [--to <成员ID>] [--then <回传ID>] [--prompt \"目标\"]`（拆分当前任务用默认子话题；用户要新开独立话题加 `--standalone` 并按需 `--project`）· 同族/脱离：`%s topic relations` / `%s topic detach`。\n",
 	outputHeading:       "\n# 输出视图与全局作品库\n",
 	richNative:          "- **对话内渲染**：原生支持 GFM、KaTeX（`$...$`/`$$...$$`）、代码/`diff`、`mermaid`、`svg`、提示块（`> [!NOTE]`）、`<details>` 与点击预览代码路径。\n",
+	scratchFmt:          "- 临时构建、UAT、截图和日志只放 %s，会自动回收。禁止在盘根或仓库旁另建临时目录，正式产物入仓或用 clowder work publish 交稿。\n",
 	richInlineFmt:       "- **辅助图解**：仅正文需交互图解时，写单文件 `.html`（≤512KB、不设 `100vh`）到 `%s` 并独占一行写 `::clowder-visual{file=\"chart.html\"}`，或输出 ```` ```html preview ````（默认无框融入，内置主题变量 `var(--paper)`/`var(--ink)`/`var(--blue)` 与 `.ui-card`/`.ui-grid`/`.ui-kpi`/`.ui-tabs`/`.ui-pill` 预设；回填输入框调 `window.clowder?.fill(text)`）。\n",
 	worksPublishFmt:     "- **全局作品库交稿**：用户要求的独立成品（设计稿、原型、报告、PPT/Excel/PDF、最终配图或音视频）必须保存为文件并调用 `%s work publish <路径> [--slug <标识>] [--title \"标题\"] [--note \"说明\"] [--open]`（内嵌预览、外部页面或 MCP 链接不能代替交稿；普通问答与中间文件无需交稿）。\n",
 	worksRulesFmt:       "- **交稿规范**：核对命令输出（失败如实说明并保留路径）；已发布作品自动出卡，禁再用 `::clowder-visual` / `html preview` 重复预览；叠版复用 `--slug`（查 `%s work list [--topic]`）；预览加 `--open` 或调 `clowder work open`，勿用系统 `open`；挂载 `clowder-artifacts` MCP 时二选一勿双发。\n",
@@ -73,6 +75,7 @@ var enSystemToolsCopy = systemToolsPromptCopy{
 	subtopicLineFmt:     "- **New / Subtopics**: `%s topic spawn \"Short Title\" [--project <name-or-path>] [--standalone] [--to <agentId>] [--then <returnId>] [--prompt \"Goal\"]` (defaults to a child subtopic for splitting current work; for a user-requested new standalone topic add `--standalone` and `--project` as needed) · `%s topic relations` / `%s topic detach`.\n",
 	outputHeading:       "\n# Rich Views & Global Works Gallery\n",
 	richNative:          "- **Inline rendering**: GFM, KaTeX (`$...$`/`$$...$$`), code/`diff`, `mermaid`, `svg`, alerts (`> [!NOTE]`), `<details>`, and clickable file paths.\n",
+	scratchFmt:          "- Put temporary builds, UAT, screenshots and logs only in %s, which is automatically cleaned. Avoid drive roots and repository siblings. Commit lasting files or use clowder work publish.\n",
 	richInlineFmt:       "- **Supporting visuals**: for inline illustration only, write standalone `.html` (≤512KB, no `100vh`) to `%s` and reference `::clowder-visual{file=\"chart.html\"}` on its own line, or emit ```` ```html preview ```` (frameless with built-in theme vars `var(--paper)`/`var(--ink)`/`var(--blue)` and `.ui-card`/`.ui-grid`/`.ui-kpi`/`.ui-tabs`/`.ui-pill`; prefill input via `window.clowder?.fill(text)`).\n",
 	worksPublishFmt:     "- **Global Works Gallery**: standalone deliverables requested by the user (mocks, prototypes, reports, PPT/Excel/PDF, final artwork, audio/video) must be saved to a file and published to Clowder's Global Works Gallery via `%s work publish <path> [--slug <slug>] [--title \"Title\"] [--note \"Note\"] [--open]` (Inline previews, external web pages, or MCP publish links cannot substitute for publishing; skip routine Q&A and temp files).\n",
 	worksRulesFmt:       "- **Publishing rules**: Verify the command output after publishing (keep local path on failure); published works render a card automatically—never duplicate with `::clowder-visual` / `html preview`; reuse `--slug` to stack versions (`%s work list [--topic]`); use `--open` / `clowder work open` instead of OS `open`; use either CLI or `clowder-artifacts` MCP, never both.\n",

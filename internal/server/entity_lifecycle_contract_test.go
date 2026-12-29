@@ -243,12 +243,40 @@ func TestEntityLifecycleArchiveAndDeleteTopic(t *testing.T) {
 		}
 	}
 
+	scratch, err := engine.TopicScratchDir(fix.eng.DataPath(), "", fix.topic.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	visual, _ := fix.eng.TopicVisualDir(fix.topic.ID)
+	attachment, _ := fix.eng.TopicAttachmentsDir(fix.topic.ID)
+	for _, dir := range []string{scratch, visual, attachment} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "check.png"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(scratch, "scratch-only.png"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if path, _, err := fix.srv.resolveTopicFile(ctx, fix.topic, "scratch-only.png"); err != nil || path == "" {
+		t.Fatal(path, err)
+	}
 	// === Phase 1: ARCHIVE Topic ===
 	rec := fix.do(http.MethodPatch, "/api/v1/topics/"+fix.topic.ID, `{"archived":true}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("archive topic: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
+	if _, err := os.Stat(scratch); !os.IsNotExist(err) {
+		t.Fatal("scratch survived archive", err)
+	}
+	for _, dir := range []string{visual, attachment} {
+		if _, err := os.Stat(filepath.Join(dir, "check.png")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// 1. All 201 pending approvals on the archived topic are auto-canceled with zero remainder.
 	remainingPending, err := fix.st.CountPendingApprovalsByTopic(ctx, fix.topic.ID)
 	if err != nil {
@@ -352,10 +380,16 @@ func TestEntityLifecycleArchiveAndDeleteTopic(t *testing.T) {
 		t.Fatalf("archived topic was unexpectedly unarchived by rejected operations")
 	}
 
+	if err := os.Mkdir(scratch, 0700); err != nil {
+		t.Fatal(err)
+	}
 	// === Phase 2: DELETE Topic ===
 	recDel := fix.do(http.MethodDelete, "/api/v1/topics/"+fix.topic.ID, "")
 	if recDel.Code != http.StatusNoContent {
 		t.Fatalf("DELETE topic: status=%d body=%s", recDel.Code, recDel.Body.String())
+	}
+	if _, err := os.Stat(scratch); !os.IsNotExist(err) {
+		t.Fatal("scratch survived deletion", err)
 	}
 	if _, err := fix.st.GetTopic(ctx, fix.topic.ID); err != store.ErrNotFound {
 		t.Fatalf("expected topic ErrNotFound after delete, got %v", err)

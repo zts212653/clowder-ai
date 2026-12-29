@@ -174,3 +174,33 @@ func TestClassifyUntrackedReadErrorStaysReadOnly(t *testing.T) {
 		t.Fatalf("read error must fall back to %s, got %s", UntrackedNormal, got)
 	}
 }
+
+func TestScratchAndWorktreeContainerScan(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "repo-worktrees")
+	for _, name := range []string{"old/node_modules/stale", "active/.git", "check.log"} {
+		file(t, filepath.Join(dir, name))
+	}
+	scratch := filepath.Join(t.TempDir(), "instance")
+	file(t, filepath.Join(scratch, "topic", "log"))
+	data := filepath.Join(t.TempDir(), "db")
+	file(t, data+".scratch/log")
+	src := Sources{DataPath: data, ScratchRoots: func(context.Context) []string { return []string{scratch, data + ".scratch"} }, Worktrees: func(context.Context) ([]Entry, error) { return Derived(parent, "repo-", nil), nil }}
+	snap, err := src.Scan(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{scratch: true, data + ".scratch": true, filepath.Join(dir, "old"): true, filepath.Join(dir, "check.log"): true}
+	for _, e := range snap.Entries {
+		if e.Path == dir || e.Path == filepath.Join(dir, "active") {
+			t.Fatal(e)
+		}
+		if want[e.Path] && e.Bytes > 0 {
+			delete(want, e.Path)
+		}
+	}
+	if len(want) > 0 {
+		t.Fatal(want)
+	}
+}

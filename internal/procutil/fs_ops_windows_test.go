@@ -43,6 +43,14 @@ func TestWindowsRemoveAllClearsReadOnlyGitStyleTreeAndPreservesJunctionTarget(t 
 		t.Fatalf("CreateWindowsJunction: %v", err)
 	}
 
+	if err := os.Chmod(sentinel, 0444); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(sentinel, 0644)
+	clearReadOnlyTree(tree)
+	if fi, err := os.Stat(sentinel); err != nil || fi.Mode().Perm()&0200 != 0 {
+		t.Fatal("junction target changed", err)
+	}
 	if err := RemoveAll(tree); err != nil {
 		t.Fatalf("RemoveAll(read-only tree with nested junction) failed: %v", err)
 	}

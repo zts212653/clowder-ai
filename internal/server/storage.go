@@ -40,7 +40,15 @@ func (s *Server) storageSources() storage.Sources {
 			}
 			return storage.BuildCaches(ctx, containers)
 		},
-		DataPath:             s.commonsDataPath(),
+		DataPath: s.commonsDataPath(),
+		ScratchRoots: func(ctx context.Context) []string {
+			projects, err := s.store.ListProjects(ctx)
+			if err != nil {
+				return nil
+			}
+			roots := engine.ScratchRoots(s.commonsDataPath(), projects)
+			return slices.DeleteFunc(roots, func(p string) bool { return !engine.SafeScratchRoot(p) })
+		},
 		Worktrees:            s.storageWorktrees,
 		RemoveWorktree:       s.storageRemover(),
 		RemoveUntrackedShell: s.storageRemoveUntrackedShell,

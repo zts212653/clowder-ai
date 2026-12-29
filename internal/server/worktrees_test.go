@@ -129,6 +129,11 @@ func TestTopicWorktreesDiscoveryAttributionAndRemove(t *testing.T) {
 
 	reg := runtime.NewDefaultRegistry()
 	eng := engine.New(st, reg)
+	eng.SetCLIEnv("", "", filepath.Join(base, "db"))
+	scratch, err := engine.TopicScratchDir(eng.DataPath(), mainRepo, tp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv := New(st, eng, reg)
 	defer srv.Close()
 	ts := httptest.NewServer(srv.Handler())
@@ -233,6 +238,22 @@ func TestTopicWorktreesDiscoveryAttributionAndRemove(t *testing.T) {
 	}
 	if len(rmPayload.Repos) != 1 || len(rmPayload.Repos[0].Worktrees) != 3 {
 		t.Fatalf("expected 3 remaining worktrees after removal, got %+v", rmPayload.Repos)
+	}
+	if _, err := os.Stat(scratch); err != nil {
+		t.Fatal("partial removal deleted scratch", err)
+	}
+	mustRunGit(t, mainRepo, "worktree", "remove", wtPending)
+	mustRunGit(t, wtDirty, "add", "draft.txt")
+	mustRunGit(t, wtDirty, "commit", "-m", "finish")
+	mustRunGit(t, mainRepo, "merge", "--ff-only", "feat/dirty-wip")
+	reqBody, _ = json.Marshal(map[string]any{"projectId": proj.ID, "paths": []string{wtDirty}})
+	last, err := http.Post(ts.URL+"/api/v1/topics/"+tp.ID+"/worktrees/remove", "application/json", bytes.NewReader(reqBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer last.Body.Close()
+	if _, err := os.Stat(scratch); last.StatusCode != http.StatusOK || !os.IsNotExist(err) {
+		t.Fatal("final removal left scratch", last.StatusCode, err)
 	}
 }
 

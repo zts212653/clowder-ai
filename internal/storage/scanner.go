@@ -81,6 +81,14 @@ func (s Sources) dataEntries(ctx context.Context) ([]Entry, error) {
 			out[len(out)-1].Name = name
 		}
 	}
+	if s.ScratchRoots != nil {
+		for _, root := range s.ScratchRoots(ctx) {
+			if !procutil.SamePath(root, s.DataPath+".scratch") {
+				add("other", root, "")
+				out[len(out)-1].Name = root
+			}
+		}
+	}
 	add("backups", filepath.Join(dir, "library", "backups"), "library_backup")
 	home := procutil.HostHomeDir()
 	add("sessions", filepath.Join(home, ".clowder", "pi-sessions"), "")
@@ -149,7 +157,7 @@ func (s Sources) Scan(ctx context.Context, progress func(Snapshot)) (Snapshot, e
 				e.Category = ClassifyUntrackedCtx(ctx, e.Path, e.original)
 				if e.Category == UntrackedEmptyDir && e.SkippedCount == 0 || e.Category == UntrackedLinkShell {
 					e.CleanKind = CleanKindUntrackedShell
-				} else if e.SkippedCount == e.links {
+				} else if e.original.IsDir() && e.SkippedCount == e.links {
 					e.CleanKind = Directory
 				}
 			}
@@ -235,7 +243,7 @@ func prepareScanRoots(ctx context.Context, w *walker, entries []Entry) []Entry {
 				w.finish(e)
 				continue
 			}
-			if !fi.IsDir() {
+			if !fi.IsDir() && !fi.Mode().IsRegular() {
 				continue
 			}
 		}
@@ -400,6 +408,7 @@ func Untracked(parent string, registered map[string]bool) (out []Entry) {
 // Derived inventories direct non-repository children, optionally matching a sibling prefix.
 func Derived(dir, prefix string, registered map[string]bool) (out []Entry) {
 	dir = anchored(dir)
+	inContainer := strings.HasSuffix(filepath.Base(dir), "-worktrees")
 	items, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
@@ -413,13 +422,17 @@ func Derived(dir, prefix string, registered map[string]bool) (out []Entry) {
 			continue
 		}
 		fi, err := item.Info()
-		if err != nil || (!fi.IsDir() && !link(fi)) {
+		if err != nil || (!fi.IsDir() && !link(fi) && !(inContainer && fi.Mode().IsRegular())) {
 			continue
 		}
-		if !link(fi) {
+		if fi.IsDir() && !link(fi) {
 			if _, err := os.Lstat(filepath.Join(p, ".git")); !os.IsNotExist(err) {
 				continue
 			}
+		}
+		if prefix != "" && item.Name() == prefix+"worktrees" && fi.IsDir() && !link(fi) {
+			out = append(out, Derived(p, "", registered)...)
+			continue
 		}
 		out = append(out, Entry{Path: p, Name: item.Name(), Group: "untracked", Category: "untracked"})
 	}

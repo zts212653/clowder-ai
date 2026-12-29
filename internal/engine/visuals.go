@@ -1,28 +1,78 @@
 package engine
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/meow-club/clowder-ai-air/internal/applog"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-// ChatSandboxDir keeps projectless turns outside the service cwd. It is shared
-// by the instance and does not restrict filesystem access.
-func ChatSandboxDir(dataPath string) (string, error) {
-	dataPath = strings.TrimSpace(dataPath)
-	if dataPath == "" {
-		return filepath.Join(os.TempDir(), "clowder-scratch"), nil
+// ScratchRoots orders project-volume locations before the instance fallback.
+// Separate instances must never classify each other's topics as orphans.
+func ScratchRoots(data string, projects []store.Project) []string {
+	if data == "" {
+		return []string{filepath.Join(os.TempDir(), "clowder-scratch")}
 	}
-	return filepath.Abs(dataPath + ".scratch")
+	db, err := filepath.Abs(data)
+	if err != nil {
+		return nil
+	}
+	local := db + ".scratch"
+	key := fmt.Sprintf("%.8x", sha256.Sum256([]byte(procutil.PathKey(db))))
+	var roots []string
+	seen := map[string]bool{}
+	for _, p := range projects {
+		vol := filepath.VolumeName(p.Path)
+		if vol == "" || strings.EqualFold(vol, filepath.VolumeName(local)) || procutil.IsUNCOrDevicePath(p.Path) || !filepath.IsAbs(p.Path) {
+			continue
+		}
+		for _, base := range []string{vol + string(os.PathSeparator), filepath.Dir(p.Path)} {
+			path := filepath.Join(base, ".clowder-scratch", key)
+			if !seen[path] {
+				roots = append(roots, path)
+				seen[path] = true
+			}
+		}
+	}
+	return append(roots, local)
 }
 
-func ensureChatSandboxDir(dataPath string) (string, error) {
-	dir, err := ChatSandboxDir(dataPath)
-	if err != nil {
-		return "", err
+// SafeScratchRoot rejects links at the managed root and its container.
+func SafeScratchRoot(root string) bool {
+	if filepath.VolumeName(root) != "" {
+		if real, err := procutil.EvalPath(filepath.Dir(root)); err == nil && !procutil.SamePath(real, filepath.Dir(root)) {
+			return false
+		}
 	}
-	return dir, os.MkdirAll(dir, 0700)
+	for _, p := range []string{filepath.Dir(root), root} {
+		if fi, err := os.Lstat(p); !os.IsNotExist(err) && (err != nil || !fi.IsDir() || procutil.IsLinkInfo(fi)) {
+			return false
+		}
+	}
+	return true
+}
+
+func TopicScratchDir(data, project, id string) (string, error) {
+	if !isSafeSingleSegment(id) {
+		return "", errors.New("invalid topic id")
+	}
+	err := errors.New("invalid scratch root")
+	for _, root := range ScratchRoots(data, []store.Project{{Path: project}}) {
+		dir := filepath.Join(root, id)
+		if !SafeScratchRoot(root) || !SafeScratchRoot(dir) {
+			err = fmt.Errorf("unsafe scratch path %s", dir)
+		} else if err = os.MkdirAll(dir, 0700); err == nil {
+			return dir, nil
+		}
+		applog.Warn("engine", "scratch.create_failed", "path", dir, "err", err)
+	}
+	return "", err
 }
 
 // TopicVisualDir returns the per-topic scratch directory used for inline HTML visuals

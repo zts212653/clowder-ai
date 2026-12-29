@@ -269,9 +269,7 @@ func (tr *turnRunner) prepare() bool {
 
 	tr.promptRes, tr.seenAtStart = tr.preparePrompt(tr.requestedSessID)
 
-	if len(tp.Projects) == 0 {
-		tr.cwd, tr.cwdErr = ensureChatSandboxDir(dataPath)
-	} else {
+	if len(tp.Projects) > 0 {
 		validCwd, cwdErr := store.ValidateProjectPath(tp.Projects[0].Path)
 		if cwdErr != nil {
 			tr.cwdErr = fmt.Errorf("项目工作目录无效（%s）：%w", tp.Projects[0].Path, cwdErr)
@@ -284,6 +282,10 @@ func (tr *turnRunner) prepare() bool {
 				tr.additionalDirs = append(tr.additionalDirs, validAdd)
 			}
 		}
+	}
+	tr.slot.scratchDir, err = TopicScratchDir(dataPath, tr.cwd, task.topicID)
+	if len(tp.Projects) == 0 {
+		tr.cwd, tr.cwdErr = tr.slot.scratchDir, err
 	}
 	return true
 }
@@ -511,6 +513,15 @@ func (tr *turnRunner) createMessageAndPrepareEnv() (store.Message, bool) {
 
 	tr.runEnv = buildCLISubprocessEnvWith(tr.apiURL, tr.binPath, tr.dataPath, task.topicID, tr.agent.ID, msg.ID, tr.turnLocale)
 	dataPath := tr.dataPath
+	if dir := tr.slot.scratchDir; dir != "" {
+		if tr.runEnv == nil {
+			tr.runEnv = map[string]string{}
+		}
+		tr.runEnv["CLOWDER_SCRATCH_DIR"] = dir
+		if !procutil.SamePath(dir, tr.cwd) {
+			tr.additionalDirs = append(tr.additionalDirs, dir)
+		}
+	}
 	if friendDeviceID, friendThreadID := extractFriendTriggerContext(task.trigger); friendDeviceID != "" && friendThreadID != "" {
 		if tr.runEnv == nil {
 			tr.runEnv = map[string]string{}

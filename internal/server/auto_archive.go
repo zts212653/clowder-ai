@@ -97,6 +97,7 @@ func (l *autoArchiveLoop) runOnce(parent context.Context) {
 		}
 		return
 	}
+	l.engine.CleanupStaleScratch(ctx, 72*time.Hour)
 	if res.ArchivedCount > 0 {
 		log.Printf("auto-archived %d inactive topic(s)", res.ArchivedCount)
 	}

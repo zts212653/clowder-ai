@@ -1,14 +1,18 @@
 package engine
 
 import (
+	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
 const stagingSubdir = "_staging"
@@ -98,6 +102,126 @@ func (e *Engine) CleanupStaleStaging(maxAge time.Duration) {
 		}
 		if info.ModTime().Before(cutoff) {
 			_ = procutil.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
+}
+
+func (e *Engine) removeEmptyTurnDirs(id, scratch string) {
+	if e.IsTopicBusy(id) {
+		return
+	}
+	visual, _ := e.TopicVisualDir(id)
+	for _, dir := range []string{scratch, visual} {
+		if dir != "" && SafeScratchRoot(filepath.Dir(dir)) {
+			if root, err := os.OpenRoot(filepath.Dir(dir)); err == nil {
+				name := filepath.Base(dir)
+				if fi, err := root.Lstat(name); err == nil && fi.IsDir() && !procutil.IsLinkInfo(fi) {
+					_ = root.Remove(name)
+				}
+				_ = root.Close()
+			}
+		}
+	}
+}
+
+func (e *Engine) CleanupTopicScratch(tp store.Topic) {
+	if data := e.DataPath(); data != "" {
+		for _, path := range ScratchRoots(data, tp.Projects) {
+			e.removeScratch(path, tp.ID)
+		}
+	}
+}
+
+func (e *Engine) removeScratch(path, id string) {
+	if u, err := uuid.Parse(id); err != nil || u.String() != id || !SafeScratchRoot(path) || e.IsTopicBusy(id) {
+		return
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	fi, err := root.Lstat(id)
+	if err != nil || !fi.IsDir() || procutil.IsLinkInfo(fi) {
+		return
+	}
+	err = fs.WalkDir(root.FS(), id, func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if strings.EqualFold(d.Name(), ".git") {
+			return fs.ErrExist
+		}
+		if d.IsDir() {
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			if procutil.IsLinkInfo(info) {
+				return fs.SkipDir
+			}
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, fs.ErrExist) {
+		applog.Warn("engine", "scratch.inspect_failed", "path", filepath.Join(path, id), "err", err)
+	}
+	if err == nil && !e.IsTopicBusy(id) {
+		if err = procutil.RemoveAllInRoot(root, id); err != nil {
+			applog.Warn("engine", "scratch.remove_failed", "path", filepath.Join(path, id), "err", err)
+		}
+	}
+}
+
+func (e *Engine) CleanupStaleScratch(ctx context.Context, age time.Duration) {
+	data := e.DataPath()
+	if data == "" || age <= 0 {
+		return
+	}
+	projects, err := e.store.ListProjects(ctx)
+	if err != nil {
+		return
+	}
+	dirs := map[string][]os.DirEntry{}
+	for _, root := range ScratchRoots(data, projects) {
+		if SafeScratchRoot(root) {
+			if entries, err := os.ReadDir(root); err == nil && len(entries) > 0 {
+				dirs[root] = entries
+			}
+		}
+	}
+	if len(dirs) == 0 {
+		return
+	}
+	topics, err := e.store.ListTopics(ctx)
+	if err != nil {
+		return
+	}
+	protected, schedules, err := e.protectedScheduleSets(ctx, false)
+	if err != nil {
+		return
+	}
+	active := map[string]store.Topic{}
+	for _, tp := range topics {
+		active[tp.ID] = tp
+	}
+	cutoff := time.Now().Add(-age)
+	for path, entries := range dirs {
+		for _, d := range entries {
+			if ctx.Err() != nil {
+				return
+			}
+			if !d.IsDir() {
+				continue
+			}
+			if tp, ok := active[d.Name()]; ok {
+				fi, err := d.Info()
+				tp.Pinned = false // Pinning protects the conversation, not temporary files.
+				if err != nil || fi.ModTime().After(cutoff) || !isAutoArchiveEligible(tp, cutoff, 0, protected, schedules) {
+					continue
+				}
+			}
+			e.removeScratch(path, d.Name())
 		}
 	}
 }
