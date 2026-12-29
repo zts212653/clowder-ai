@@ -211,6 +211,9 @@ func (c *desktopSystemController) ReloadUI() error {
 		c.reloadWindowFn()
 		return nil
 	}
+	if c.shell != nil {
+		return c.shell.reloadMainWindow()
+	}
 	if c.mainWin == nil {
 		return errors.New("main window is unavailable")
 	}

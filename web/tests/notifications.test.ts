@@ -4,6 +4,7 @@ import type { Topic, Work } from "../src/lib/api.ts";
 import {
   parseDesktopBridgeHash,
   setDesktopBridgeForTest,
+  stripDesktopReloadParam,
 } from "../src/lib/desktopBridge.ts";
 import {
   DEFAULT_NOTIFICATION_PREFS,
@@ -331,6 +332,9 @@ test("parseDesktopBridgeHash: accepts valid loopback payload and rejects invalid
     parseDesktopBridgeHash(encode({ bridgeUrl: "http://127.0.0.1:54321", token: "" })),
     null,
   );
+  assert.equal(stripDesktopReloadParam("?_desktop_reload=1"), "");
+  assert.equal(stripDesktopReloadParam("?topic=abc&_desktop_reload=2&stress=long"), "?topic=abc&stress=long");
+  assert.equal(stripDesktopReloadParam("?topic=abc"), "?topic=abc");
 });
 
 test("desktop bridge permission flow bypasses browser Notification API", async () => {

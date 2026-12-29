@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -50,6 +52,35 @@ func (s *desktopShell) resolvedBackendURL(fallback string) string {
 		}
 	}
 	return fallback
+}
+
+func (s *desktopShell) reloadMainWindowURL() string {
+	s.uiMu.Lock()
+	br := s.bridge
+	s.uiMu.Unlock()
+	curURL := s.resolvedBackendURL("")
+	if br == nil || strings.TrimSpace(curURL) == "" {
+		return ""
+	}
+	return br.ReloadWindowURL(curURL, s.reloadSeq.Add(1))
+}
+
+func (s *desktopShell) reloadMainWindow() error {
+	s.uiMu.Lock()
+	win := s.mainWin
+	s.uiMu.Unlock()
+	if win == nil {
+		return errors.New("main window is unavailable")
+	}
+	targetURL := s.reloadMainWindowURL()
+	application.InvokeAsync(func() {
+		if targetURL != "" {
+			win.SetURL(targetURL)
+			return
+		}
+		win.Reload()
+	})
+	return nil
 }
 
 func (s *desktopShell) markUIReady(fallbackURL string, startedAt time.Time) {
@@ -177,7 +208,9 @@ func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
 		windowURL = br.WindowURL(backendURL)
 	}
 
-	winOpts := buildMainWindowOptions(windowURL)
+	winOpts := buildMainWindowOptions(windowURL, func() {
+		_ = s.reloadMainWindow()
+	})
 	winOpts.Hidden = true // Apply geometry before mapping the native window.
 	startedAt := time.Now()
 	if br != nil {
