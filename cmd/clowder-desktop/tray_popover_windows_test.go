@@ -99,6 +99,34 @@ func TestWindowsTrayPopoverScrollClipHitTestAndClamp(t *testing.T) {
 		t.Fatal("expected visible row click to trigger OnSelectTopic")
 	}
 
+	// Precision touchpad / high-resolution wheel (|delta| < 120) must scroll smoothly instead of truncating to 0.
+	p.state = st
+	p.scrollY = 0
+	p.wheelRem = 0
+	p.onWheel(0, -30)
+	if p.scrollY != 7 {
+		t.Fatalf("high-res wheel delta=-30 scrollY = %d, want 7", p.scrollY)
+	}
+	for range 3 {
+		p.onWheel(0, -30)
+	}
+	if p.scrollY != 28 {
+		t.Fatalf("4x delta=-30 scrollY = %d, want 28 (exact half-row)", p.scrollY)
+	}
+	// Tiny sub-pixel wheel ticks accumulate cleanly across calls, and direction reversal resets remainder.
+	before := p.scrollY
+	for range 10 {
+		p.onWheel(0, -1)
+	}
+	if p.scrollY <= before {
+		t.Fatalf("accumulated tiny wheel ticks did not advance scrollY (before=%d after=%d)", before, p.scrollY)
+	}
+	afterDown := p.scrollY
+	p.onWheel(0, 30)
+	if p.scrollY >= afterDown {
+		t.Fatalf("upward high-res wheel did not scroll up (before=%d after=%d)", afterDown, p.scrollY)
+	}
+
 	// Shrinking list from 8 -> 1 clamps scrollY back to 0 so the remaining row stays visible & clickable.
 	shrink := trayPopoverState{Items: items[:1], TotalUnread: 1, Locale: "zh-CN"}
 	p.state = shrink
