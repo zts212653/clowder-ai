@@ -204,6 +204,13 @@ func formatOrganizeFailure(loc i18n.Locale, rawErr error) (userMsg string, detai
 			"Main Cat sign-in or authentication expired. Sign in again in Settings → Members or switch to a ready Main Cat.",
 		), detail
 	case engine.ErrorKindPermission:
+		if cls.Summary == "工作目录未获 CLI 信任" {
+			return i18n.Pick(
+				loc,
+				"主猫工作目录未获 CLI 信任，请确认该 CLI 已信任工作目录或升级到支持非交互信任的版本",
+				"Main Cat working directory is not trusted by the CLI. Trust the workspace in this CLI or update it to a version supporting non-interactive trust.",
+			), detail
+		}
 		return i18n.Pick(
 			loc,
 			"主猫运行环境不可用或权限受限，请检查 CLI 安装状态或切换已就绪主猫",

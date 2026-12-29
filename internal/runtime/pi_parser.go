@@ -298,7 +298,14 @@ func probePiModels(ctx context.Context, binPath string) (probedModelsResult, boo
 	tctx, cancel := context.WithTimeout(ctx, modelProbeTimeout)
 	defer cancel()
 
+	cwd, cleanupDir, err := newProbeWorkDir()
+	if err != nil {
+		return probedModelsResult{}, false
+	}
+	defer cleanupDir()
+
 	cmd, cleanup := startProbeCmd(tctx, binPath, "--mode", "rpc", "--no-session")
+	cmd.Dir = cwd
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return probedModelsResult{}, false

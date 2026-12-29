@@ -117,6 +117,9 @@ func TestClassifyRuntimeError(t *testing.T) {
 		{name: "billing 402 with concurrency wording remains fatal quota exhaustion", errText: `HTTP 402 Payment Required: concurrent request rejected due to zero balance`, wantKind: ErrorKindQuotaExhausted},
 		{name: "insufficient_quota with concurrency wording remains fatal quota exhaustion", errText: `insufficient_quota: concurrent billing limit hit`, wantKind: ErrorKindQuotaExhausted},
 		{name: "cli missing must not retry", errText: `CLI "agy" not found in PATH: exec: "agy": executable file not found in $PATH`, wantKind: ErrorKindPermission},
+		{name: "cursor workspace trust required is permission error", errText: `acp session/new: Invalid request: Workspace Trust Required: C:\Users\Administrator is not trusted. Run 'agent' in this folder interactively to decide, or start the ACP server with --trust, --yolo, or -f if you trust it.`, wantKind: ErrorKindPermission},
+		{name: "folder not trusted is permission error", errText: `acp session/new: folder is not trusted`, wantKind: ErrorKindPermission},
+		{name: "tls certificate not trusted must not misclassify as workspace trust", errText: `x509: certificate is not trusted`, wantKind: ErrorKindUnknown},
 		{name: "unknown error must not retry", errText: `exit status 1: unexpected panic in local script`, wantKind: ErrorKindUnknown},
 		{
 			name: "node tls warning with EPIPE must classify as transient not auth",
@@ -154,6 +157,9 @@ func TestClassifyRuntimeError(t *testing.T) {
 			}
 			if got.SessionExpired != tc.wantSessExpire {
 				t.Fatalf("SessionExpired = %v, want %v", got.SessionExpired, tc.wantSessExpire)
+			}
+			if tc.name == "cursor workspace trust required is permission error" && (!strings.Contains(got.Summary, "信任") || !strings.Contains(got.Hint, "信任")) {
+				t.Fatalf("workspace trust error must include readable trust summary/hint, got %+v", got)
 			}
 		})
 	}

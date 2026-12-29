@@ -13,6 +13,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -710,9 +711,14 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 		defer cleanup()
 	}
 
-	cwd := os.TempDir()
-	if home, hErr := os.UserHomeDir(); hErr == nil && home != "" {
-		cwd = home
+	rawCwd, err := os.MkdirTemp("", "clowder-companion-organize-*")
+	if err != nil {
+		return "", fmt.Errorf("companion organize workdir: %w", err)
+	}
+	defer func() { _ = procutil.RemoveAll(rawCwd) }()
+	cwd := rawCwd
+	if resolved, rerr := procutil.EvalPath(rawCwd); rerr == nil && resolved != "" {
+		cwd = resolved
 	}
 	handle, err := runner.Run(runCtx, runtime.RunRequest{
 		AgentID:         agent.ID,
