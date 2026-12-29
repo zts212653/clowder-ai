@@ -9,7 +9,7 @@ import {
   MessageSquareQuote,
   WrapText,
 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type GitDiffResult } from "../lib/api";
 import {
   buildSideBySideRows,
@@ -21,6 +21,7 @@ import { useI18n } from "../lib/i18n";
 import { relayClient } from "../lib/relayClient";
 import type { WorkbenchTab } from "../lib/workbenchTabs";
 import { useFileActions } from "../ui/FileContextMenu";
+import { ViewerFindBar, ViewerFindButton, useViewerFind } from "../ui/ViewerFindBar";
 
 type DiffCenterTab = Extract<WorkbenchTab, { kind: "diff" }>;
 
@@ -48,6 +49,7 @@ interface DiffTabToolbarProps {
   diffView: DiffViewMode;
   softWrap: boolean;
   copied: boolean;
+  findButton?: ReactNode;
   onDiffViewChange: (mode: DiffViewMode) => void;
   onToggleWrap: () => void;
   onOpenFile: (fileRef: string) => void;
@@ -183,6 +185,7 @@ function DiffTabToolbar(props: DiffTabToolbarProps) {
         >
           <WrapText size={13.5} />
         </button>
+        {props.findButton}
         {canOpenFull && data?.fullPath && (
           <DiffTabFileActionButtons fullPath={data.fullPath} onOpenFile={props.onOpenFile} />
         )}
@@ -307,6 +310,9 @@ export function DiffTabContent({
   onOpenFile,
   onQuoteFile,
 }: DiffTabContentProps) {
+  const { L } = useI18n();
+  const viewerRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<GitDiffResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -354,8 +360,20 @@ export function DiffTabContent({
     window.setTimeout(() => setCopied(false), 1200);
   };
 
+  const find = useViewerFind({
+    enabled: Boolean(!loading && !error && data && !data.isBinary && parsed.length > 0),
+    bodyRef,
+    rootRef: viewerRef,
+    scopeNotice: data?.truncated
+      ? L(
+          "仅查找当前已加载范围（差异超过 256 KB 已截断）",
+          "Searching loaded range only (diff truncated at 256 KB)",
+        )
+      : null,
+  });
+
   return (
-    <div className="center-viewer">
+    <div ref={viewerRef} className="center-viewer">
       <DiffTabToolbar
         tab={tab}
         data={data}
@@ -364,13 +382,16 @@ export function DiffTabContent({
         diffView={diffView}
         softWrap={softWrap}
         copied={copied}
+        findButton={<ViewerFindButton find={find} label={L("查找更改内容", "Find in diff")} />}
         onDiffViewChange={setDiffView}
         onToggleWrap={onToggleWrap}
         onOpenFile={onOpenFile}
         onQuoteFile={onQuoteFile}
         onCopyPath={handleCopyPath}
       />
-      <div className="center-viewer-body">
+      {find.open && <ViewerFindBar find={find} />}
+      <div ref={bodyRef} className="center-viewer-body">
+        {find.fallbackOverlay}
         <DiffTabBody
           loading={loading}
           error={error}

@@ -28,6 +28,7 @@ import {
 } from "../../lib/api";
 import { supportsDesktopFileDrop } from "../../lib/desktopBridge";
 import { setTopicDraftQuote } from "../../lib/draftStore";
+import { registerFindTarget } from "../../lib/findShortcut";
 import { relayClient } from "../../lib/relayClient";
 import {
   buildGroupComposerAgents,
@@ -634,6 +635,7 @@ export function ChatPane(props: ChatPaneProps) {
   } = props;
   const [lightboxImg, setLightboxImg] = useState<LightboxOpenRequest | null>(null);
   const [finderOpen, setFinderOpen] = useState(false);
+  const [finderFocusTick, setFinderFocusTick] = useState(0);
   const chatColRef = useRef<HTMLElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
   const topicIdRef = useRef(topic.id);
@@ -642,6 +644,18 @@ export function ChatPane(props: ChatPaneProps) {
   useEffect(() => {
     setFinderOpen(false);
   }, [topic.id]);
+
+  useEffect(() => {
+    return registerFindTarget({
+      id: "chat:topic-finder",
+      kind: "chat",
+      getContainer: () => chatColRef.current,
+      onActivate: () => {
+        setFinderOpen(true);
+        setFinderFocusTick((t) => t + 1);
+      },
+    });
+  }, []);
 
   useEffect(() => {
     if (props.focusComposerTick) composerRef.current?.focus();
@@ -723,6 +737,7 @@ export function ChatPane(props: ChatPaneProps) {
           topicId={topic.id}
           leadAgentId={topic.leadAgentId}
           agents={agents}
+          focusTick={finderFocusTick}
           onJump={props.onSearchHit}
           onClose={() => setFinderOpen(false)}
         />
