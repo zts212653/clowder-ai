@@ -20,6 +20,7 @@ try {
   if ($LASTEXITCODE) { throw 'Web dependencies failed' }
   & $Pnpm exec vite build --outDir $dist
   if ($LASTEXITCODE) { throw 'Vite build failed' }
+  Copy-Item -LiteralPath "$PSScriptRoot/../LICENSE" -Destination "$dist/../LICENSE.txt"
   $env:CLOWDER_WEB_DIST = $dist
   node --test "$PSScriptRoot/routes.test.mjs" "$PSScriptRoot/bridge.test.mjs"
   if ($LASTEXITCODE) { throw 'Asset check failed' }

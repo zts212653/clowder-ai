@@ -25,6 +25,7 @@ test('rawfile paths stay under the virtual origin', () => {
   for (const path of ['../x.js', 'assets/./x.js', '//x.js', '%2e%2e/x', 'x%2fy', 'x\\y', 'x\0y']) {
     assert.equal(assetPath(HOME + path), '');
   }
+  assert.equal(mimeType('assets/done.wav'), 'audio/wav');
   assert.equal(mimeType('unexpected.exe'), '');
 });
 

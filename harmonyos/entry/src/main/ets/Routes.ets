@@ -22,6 +22,7 @@ export function mimeType(path: string): string {
     case 'js': return 'application/javascript';
     case 'css': return 'text/css';
     case 'webmanifest': return 'application/manifest+json';
+    case 'wav': return 'audio/wav';
     case 'woff2': return 'font/woff2';
     case 'png': return 'image/png';
     case 'jpg': return 'image/jpeg';
