@@ -366,6 +366,7 @@ test("CSS guard: desktop default-deny text selection contract on root", () => {
 
   const rootMatch = tokensCss.match(/html,\s*body,\s*#root\s*\{([\s\S]*?)\}/);
   assert.ok(rootMatch, "tokens.css must define html, body, #root");
+  assert.match(rootMatch[1], /\boverflow\s*:\s*hidden\b/);
   assert.match(rootMatch[1], /\buser-select\s*:\s*none\b/);
   assert.match(rootMatch[1], /-webkit-user-select\s*:\s*none\b/);
   assert.match(rootMatch[1], /\bcursor\s*:\s*default\b/);

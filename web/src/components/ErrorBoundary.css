@@ -1,8 +1,8 @@
 .crash-shell {
-  min-height: 100dvh;
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
   display: flex;
-  align-items: center;
-  justify-content: center;
   padding: calc(24px + var(--safe-top, 0px)) 24px calc(24px + var(--safe-bottom, 0px));
   background: var(--shell);
   color: var(--ink);
@@ -11,6 +11,7 @@
 
 .crash-card {
   width: min(560px, 100%);
+  margin: auto;
   background: var(--paper);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-island);

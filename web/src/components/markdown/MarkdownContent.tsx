@@ -1,5 +1,6 @@
 import React, {
   Children,
+  createContext,
   isValidElement,
   memo,
   useContext,
@@ -43,7 +44,7 @@ import {
   type MarkdownRenderContext,
 } from "./markdownDecorators";
 import { REMARK_PLUGINS } from "./markdownPlugins";
-import { preprocessMarkdown } from "./preprocess";
+import { isTrailingUnclosedFence, preprocessMarkdown } from "./preprocess";
 import { TableBlock } from "./TableBlock";
 
 export interface MarkdownContentProps {
@@ -153,9 +154,20 @@ function loadKatexPlugins(): Promise<RehypePlugins | null> {
   return katexLoadPromise;
 }
 
+interface SegmentStreamState {
+  unclosedFence: boolean;
+  trimmedLength: number;
+}
+
+const DEFAULT_SEGMENT_STREAM: SegmentStreamState = {
+  unclosedFence: false,
+  trimmedLength: 0,
+};
+
+const SegmentStreamContext = createContext<SegmentStreamState>(DEFAULT_SEGMENT_STREAM);
+
 function createMarkdownComponents(
   ctxRef: MutableRefObject<MarkdownRenderContext>,
-  segmentUnclosedFence: boolean,
 ): Components {
   const MarkdownCode: NonNullable<Components["code"]> = function MarkdownCode({ node: _node, ...rest }) {
     const insideLink = useContext(InsideLinkContext);
@@ -195,28 +207,35 @@ function createMarkdownComponents(
     const insideLink = useContext(InsideLinkContext);
     return <del {...rest}>{decorateMentions(children, ctxRef.current, insideLink)}</del>;
   };
-  return {
-    pre({ children }) {
-      const ctx = ctxRef.current;
-      const child = Children.toArray(children)[0];
-      if (isValidElement<{ className?: string; children?: ReactNode }>(child)) {
-        const cls = child.props.className ?? "";
-        if (!cls.includes("math-display")) {
-          return (
-            <CodeBlock
-              className={cls}
-              code={extractText(child.props.children)}
-              topicId={ctx.topicId}
-              streaming={ctx.streaming && segmentUnclosedFence}
-              disableHtmlPreview={ctx.untrusted}
-              onFillComposer={ctx.onFillComposer}
-              onSendPrompt={ctx.onSendPrompt}
-            />
-          );
-        }
+  const MarkdownPre: NonNullable<Components["pre"]> = function MarkdownPre({ node, children }) {
+    const ctx = ctxRef.current;
+    const segStream = useContext(SegmentStreamContext);
+    const child = Children.toArray(children)[0];
+    if (isValidElement<{ className?: string; children?: ReactNode }>(child)) {
+      const cls = child.props.className ?? "";
+      if (!cls.includes("math-display")) {
+        const isTrailing = isTrailingUnclosedFence(
+          node?.position?.end?.offset,
+          segStream.trimmedLength,
+          segStream.unclosedFence,
+        );
+        return (
+          <CodeBlock
+            className={cls}
+            code={extractText(child.props.children)}
+            topicId={ctx.topicId}
+            streaming={ctx.streaming && isTrailing}
+            disableHtmlPreview={ctx.untrusted}
+            onFillComposer={ctx.onFillComposer}
+            onSendPrompt={ctx.onSendPrompt}
+          />
+        );
       }
-      return <pre className="md-code-pre">{children}</pre>;
-    },
+    }
+    return <pre className="md-code-pre">{children}</pre>;
+  };
+  return {
+    pre: MarkdownPre,
     code: MarkdownCode,
     p({ node: _node, children, ...rest }) {
       return <p {...rest}>{decorateMentions(children, ctxRef.current)}</p>;
@@ -408,37 +427,42 @@ function useMarkdownRenderContext({
     ],
   );
 
-  const components = useMemo(
-    () => ({
-      closed: createMarkdownComponents(ctxRef, false),
-      unclosed: createMarkdownComponents(ctxRef, true),
-    }),
-    [resolvedLocale],
-  );
+  const components = useMemo(() => createMarkdownComponents(ctxRef), [resolvedLocale]);
 
   return { components, renderContextToken };
 }
 
 const MemoizedMarkdownSegment = memo(function MarkdownSegment({
   text,
+  unclosedFence,
   components,
   rehypePlugins,
   renderContextToken: _renderContextToken,
 }: {
   text: string;
+  unclosedFence: boolean;
   components: Components;
   rehypePlugins: RehypePlugins;
   renderContextToken: object;
 }) {
+  const segmentStream = useMemo<SegmentStreamState>(
+    () =>
+      unclosedFence
+        ? { unclosedFence: true, trimmedLength: text.trimEnd().length }
+        : DEFAULT_SEGMENT_STREAM,
+    [unclosedFence, text],
+  );
   return (
-    <ReactMarkdown
-      remarkPlugins={REMARK_PLUGINS}
-      rehypePlugins={rehypePlugins}
-      urlTransform={markdownUrlTransform}
-      components={components}
-    >
-      {text}
-    </ReactMarkdown>
+    <SegmentStreamContext.Provider value={segmentStream}>
+      <ReactMarkdown
+        remarkPlugins={REMARK_PLUGINS}
+        rehypePlugins={rehypePlugins}
+        urlTransform={markdownUrlTransform}
+        components={components}
+      >
+        {text}
+      </ReactMarkdown>
+    </SegmentStreamContext.Provider>
   );
 });
 
@@ -575,7 +599,8 @@ function MarkdownContentInner(props: MarkdownContentProps) {
           <MemoizedMarkdownSegment
             key={`md-${idx}`}
             text={seg.text}
-            components={seg.unclosedFence ? components.unclosed : components.closed}
+            unclosedFence={Boolean(seg.unclosedFence)}
+            components={components}
             rehypePlugins={activeRehypePlugins}
             renderContextToken={renderContextToken}
           />
