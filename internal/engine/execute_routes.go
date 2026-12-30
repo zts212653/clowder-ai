@@ -1,0 +1,192 @@
+package engine
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/store"
+)
+
+func (tr *turnRunner) replaceActiveBindingCleanup(fn func()) {
+	if fn != nil && !tr.bindingCleanupRegistered {
+		tr.bindingCleanupRegistered = true
+		tr.addCleanup(func() { tr.replaceActiveBindingCleanup(nil) })
+	}
+	prev := tr.activeBindingCleanup
+	tr.activeBindingCleanup = fn
+	if prev != nil {
+		prev()
+	}
+}
+
+func (tr *turnRunner) recordTriedRoute(idx int) {
+	if !slices.Contains(tr.triedRouteIndices, idx) {
+		tr.triedRouteIndices = append(tr.triedRouteIndices, idx)
+	}
+}
+
+func (tr *turnRunner) setSlotActiveRoute(adapter, accountID string) {
+	if tr.e == nil || tr.slot == nil {
+		return
+	}
+	tr.e.mu.Lock()
+	tr.slot.activeAdapter = strings.ToLower(strings.TrimSpace(adapter))
+	tr.slot.activeAccountID = strings.TrimSpace(accountID)
+	tr.e.mu.Unlock()
+}
+
+// routeMatchesPersistedSession checks whether nextRoute can safely resume the
+// topic's persisted CLI session without crossing accounts or CLIs.
+func (tr *turnRunner) routeMatchesPersistedSession(next store.AgentRoute) bool {
+	if tr.sess.Route != nil {
+		if len(tr.primaryAgent.EffectiveRoutes()) <= 1 {
+			return next.SameIdentity(*tr.sess.Route)
+		}
+		return next.SameSlot(*tr.sess.Route)
+	}
+	// Unattributed legacy sessions (empty route_json) are only safe to reuse on
+	// single-route agents; multi-route agents must reset unless route_json proves ownership.
+	return len(tr.primaryAgent.EffectiveRoutes()) <= 1
+}
+
+func (tr *turnRunner) applyRouteBinding(binding TurnAccountBinding, isFailover bool) error {
+	e := tr.e
+	if tr.primaryAgent.ID == "" {
+		tr.primaryAgent = tr.agent
+		tr.activeRoute = tr.agent.PrimaryRoute()
+	}
+	prevRoute := tr.activeRoute
+	nextRoute := prevRoute
+	nextIdx := tr.activeRouteIdx
+	if binding.Route != nil {
+		nextRoute = store.NormalizeAgentRoute(*binding.Route)
+		nextIdx = binding.RouteIndex
+	}
+	if binding.Route != nil && e != nil && e.runners != nil {
+		nextRunner, err := e.runners.Get(nextRoute.Adapter)
+		if err != nil {
+			if binding.Cleanup != nil {
+				binding.Cleanup()
+			}
+			return err
+		}
+		tr.runner = nextRunner
+		tr.spec, _ = runtime.FindSpec(nextRoute.Adapter)
+	}
+
+	tr.replaceActiveBindingCleanup(binding.Cleanup)
+	adapterChanged := !strings.EqualFold(nextRoute.Adapter, prevRoute.Adapter)
+	routeChanged := nextRoute != prevRoute
+
+	tr.activeRoute = nextRoute
+	tr.activeRouteIdx = nextIdx
+	tr.agent = tr.primaryAgent.WithRoute(nextRoute)
+	if strings.TrimSpace(binding.AccountID) != "" {
+		tr.activeAccountID = strings.TrimSpace(binding.AccountID)
+	} else {
+		tr.activeAccountID = strings.TrimSpace(nextRoute.AccountID)
+	}
+	tr.executedAccount = strings.TrimSpace(binding.AccountLabel)
+	tr.recordTriedRoute(nextIdx)
+	tr.setSlotActiveRoute(nextRoute.Adapter, tr.activeAccountID)
+
+	if tr.baseRunEnv != nil {
+		tr.runEnv = maps.Clone(tr.baseRunEnv)
+	} else if len(binding.ExtraEnv) > 0 && tr.runEnv == nil {
+		tr.runEnv = map[string]string{}
+	}
+	if len(binding.ExtraEnv) > 0 {
+		if tr.runEnv == nil {
+			tr.runEnv = map[string]string{}
+		}
+		for k, v := range binding.ExtraEnv {
+			tr.runEnv[k] = v
+		}
+	}
+	tr.stripEnv = append([]string(nil), binding.StripEnv...)
+
+	if isFailover || routeChanged {
+		tr.observedModel = ""
+		tr.observedEffort = ""
+		tr.modelRerouted = false
+		tr.reroutedFromModel = ""
+		primary := tr.primaryAgent.PrimaryRoute()
+		if !strings.EqualFold(nextRoute.Adapter, primary.Adapter) || !strings.EqualFold(nextRoute.Model, primary.Model) {
+			orig := strings.TrimSpace(primary.Model)
+			if orig == "" {
+				orig = strings.TrimSpace(runtime.FallbackDefaultModel(primary.Adapter))
+			}
+			tr.requestedModel = orig
+		} else {
+			tr.requestedModel = strings.TrimSpace(nextRoute.Model)
+		}
+	}
+	promptChanged := adapterChanged ||
+		!strings.EqualFold(nextRoute.Model, prevRoute.Model) ||
+		!strings.EqualFold(nextRoute.ReasoningEffort, prevRoute.ReasoningEffort)
+	if promptChanged && e != nil {
+		tr.sysPrompt, tr.commonsSchema, tr.compCtx, tr.fallbackInstr, tr.lineage = tr.buildTurnSystemPrompt(
+			tr.agent, tr.tp, tr.allAgents, tr.apiURL, tr.dataPath, tr.turnLocale,
+		)
+	}
+
+	sessionMismatch := tr.requestedSessID != "" && !tr.routeMatchesPersistedSession(nextRoute)
+	resetSession := isFailover || binding.ResetSession || sessionMismatch
+	if !resetSession && tr.requestedSessID != "" && e != nil && e.store != nil {
+		latest, err := e.store.GetAgentSession(tr.ctx, tr.task.topicID, tr.agent.ID)
+		if err != nil {
+			return err
+		}
+		resetSession = latest.CLISessionID == ""
+	}
+	if isFailover || sessionMismatch || (binding.ResetSession && binding.Route != nil) {
+		if e != nil && e.store != nil {
+			_ = e.store.ClearAgentSession(context.Background(), tr.task.topicID, tr.agent.ID)
+		}
+	}
+	if resetSession {
+		tr.requestedSessID = ""
+		tr.newSessID = ""
+		tr.persistedSessID = ""
+		tr.sessLastEffort = ""
+		tr.sessLastContextHash = ""
+	}
+	if (resetSession || promptChanged) && e != nil && e.store != nil {
+		tr.promptRes, tr.seenAtStart = tr.preparePrompt(tr.requestedSessID)
+		if isFailover {
+			tr.resetPrompt()
+		}
+	}
+	return nil
+}
+
+func (tr *turnRunner) applyBeforeRunHook() {
+	e := tr.e
+	if tr.primaryAgent.ID == "" {
+		tr.primaryAgent = tr.agent
+		tr.activeRoute = tr.agent.PrimaryRoute()
+		tr.activeAccountID = strings.TrimSpace(tr.activeRoute.AccountID)
+	}
+	e.hooks.mu.RLock()
+	beforeHook := e.hooks.turns.beforeRun
+	e.hooks.mu.RUnlock()
+	if beforeHook == nil {
+		_ = tr.applyRouteBinding(TurnAccountBinding{}, false)
+		return
+	}
+	binding, bErr := beforeHook(tr.ctx, TurnBindingRequest{
+		TopicID:     tr.task.topicID,
+		Agent:       tr.primaryAgent,
+		StickyRoute: tr.sess.Route,
+	})
+	if bErr != nil {
+		tr.accountBindErr = bErr
+		return
+	}
+	if err := tr.applyRouteBinding(binding, false); err != nil {
+		tr.accountBindErr = err
+	}
+}

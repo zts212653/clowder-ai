@@ -385,7 +385,7 @@ func TestTopicGroupSuggestReadOnly(t *testing.T) {
 	}
 	run(`{"agentId":"tester"}`, "done")
 
-	srv.engine.SetBeforeRunHook(func(context.Context, store.Agent) (engine.TurnAccountBinding, error) {
+	srv.engine.SetBeforeRunHook(func(context.Context, engine.TurnBindingRequest) (engine.TurnAccountBinding, error) {
 		return engine.TurnAccountBinding{}, errors.New("account unavailable")
 	})
 	mock.Handler = func(context.Context, runtime.RunRequest, func(runtime.Event)) {
@@ -516,7 +516,7 @@ func TestSuggestBatches(t *testing.T) {
 		t.Fatal(afterApply)
 	}
 
-	srv.engine.SetBeforeRunHook(func(context.Context, store.Agent) (engine.TurnAccountBinding, error) {
+	srv.engine.SetBeforeRunHook(func(context.Context, engine.TurnBindingRequest) (engine.TurnAccountBinding, error) {
 		return engine.TurnAccountBinding{}, errors.New("binding failed token=secret123")
 	})
 	postJSON(t, h, suggestBase+"start", `{"agentId":"heavy"}`, http.StatusAccepted, nil)

@@ -100,6 +100,16 @@ export interface AgentProfilePatch {
   clear?: boolean;
 }
 
+export type AgentRoutePolicy = "" | "priority" | "balance";
+
+export interface AgentRoute {
+  adapter: string;
+  accountId?: string;
+  model?: string;
+  reasoningEffort?: string;
+  codexServiceTier?: "" | "default" | "priority";
+}
+
 export interface Agent {
   id: string;
   name: string;
@@ -112,6 +122,8 @@ export interface Agent {
   model: string;
   reasoningEffort: string;
   codexServiceTier?: "" | "default" | "priority";
+  routes?: AgentRoute[];
+  routePolicy?: AgentRoutePolicy;
   aliases: string[];
   profile?: AgentProfile;
   available: boolean;

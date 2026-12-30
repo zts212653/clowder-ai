@@ -356,13 +356,14 @@ type Message struct {
 }
 
 type AgentSession struct {
-	TopicID         string    `json:"topicId"`
-	AgentID         string    `json:"agentId"`
-	CLISessionID    string    `json:"cliSessionId"`
-	LastSeenSeq     int64     `json:"lastSeenSeq"`
-	LastContextHash string    `json:"lastContextHash,omitempty"`
-	LastEffort      string    `json:"lastEffort,omitempty"`
-	UpdatedAt       time.Time `json:"updatedAt"`
+	TopicID         string      `json:"topicId"`
+	AgentID         string      `json:"agentId"`
+	CLISessionID    string      `json:"cliSessionId"`
+	LastSeenSeq     int64       `json:"lastSeenSeq"`
+	LastContextHash string      `json:"lastContextHash,omitempty"`
+	LastEffort      string      `json:"lastEffort,omitempty"`
+	Route           *AgentRoute `json:"route,omitempty"`
+	UpdatedAt       time.Time   `json:"updatedAt"`
 }
 
 // FriendTopicExternalKey returns the canonical external key for a friend's dedicated 1v1 direct chat topic.

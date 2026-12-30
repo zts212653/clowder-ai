@@ -107,6 +107,7 @@ type serverHarnessState struct {
 	quotaExhaustions        map[agentQuotaFailureKey]agentQuotaExhaustion
 	quotaLastState          map[string]agentReadinessState
 	provisionalQuotaBackoff []time.Duration // optional test override for unverifiable runtime cooldowns
+	routeBalance            routeBalanceTracker
 }
 
 type serverSuggestState struct {
@@ -309,6 +310,12 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 		eng.SetAuthFailureObserver(s.ReportAgentAuthFailure)
 		eng.SetQuotaExhaustedObserver(s.ReportAgentQuotaExhausted)
 		eng.SetTurnSuccessObserver(s.onTurnSuccess)
+		eng.SetBeforeRunHook(func(ctx context.Context, req engine.TurnBindingRequest) (engine.TurnAccountBinding, error) {
+			return s.prepareTurnAccountBinding(ctx, s.accounts, req)
+		})
+		eng.SetOnQuotaExhaustedHook(func(ctx context.Context, req engine.TurnBindingRequest) (engine.TurnAccountBinding, bool) {
+			return s.handleTurnQuotaExhausted(ctx, s.accounts, req)
+		})
 		s.fsWatcher = newFSWatcher(func(topicID string, ev engine.SSEEvent) {
 			eng.Broker().Publish(topicID, ev)
 		})

@@ -5,16 +5,20 @@ import {
   applyAgentOrder,
   buildMemberSyncSignature,
   buildMemberUpdatePayload,
+  computeRouteQuotaHint,
   deriveMentionHandle,
   findDuplicateMemberName,
+  getEffectiveAgentRoutes,
   hasMemberChanges,
   parseMemberAliases,
+  pickNextDefaultRoute,
   pickUniqueMemberName,
   reorderAgentIds,
   resolveMemberDeleteError,
   resolvePostDeleteSelectedId,
   shouldRollbackFailedMemberDraft,
   supportsFast,
+  withUpdatedAgentRoutes,
   type MemberDeleteErrorState,
 } from "../src/lib/memberDraft.ts";
 
@@ -26,8 +30,12 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     avatar: overrides.avatar ?? "",
     color: overrides.color ?? "#d97706",
     adapter: overrides.adapter ?? "claude",
+    accountId: overrides.accountId,
     model: overrides.model ?? "",
     reasoningEffort: overrides.reasoningEffort ?? "",
+    codexServiceTier: overrides.codexServiceTier,
+    routes: overrides.routes,
+    routePolicy: overrides.routePolicy,
     aliases: overrides.aliases ?? [],
     available: overrides.available ?? true,
     createdAt: overrides.createdAt ?? "2026-12-15T00:00:00Z",
@@ -265,4 +273,145 @@ test("buildMemberUpdatePayload rejects pure-@ names and sync/rollback helpers tr
   assert.notEqual(buildMemberSyncSignature({ ...saved, customName: true }, "catcafe"), baseSig);
   assert.notEqual(buildMemberSyncSignature({ ...saved, model: "gpt-5" }, "catcafe"), baseSig);
   assert.notEqual(buildMemberSyncSignature({ ...saved, aliases: ["dd", "x"] }, "catcafe"), baseSig);
+});
+
+test("multi-route helpers sync primary route, pick spare accounts, compute bucket quota, and track payload diffs", () => {
+  const saved = makeAgent({
+    id: "agy",
+    adapter: "antigravity",
+    accountId: "agy-1",
+    model: "claude-opus-5-5",
+    reasoningEffort: "xhigh",
+  });
+  const baseRoutes = getEffectiveAgentRoutes(saved);
+  assert.equal(baseRoutes.length, 1);
+  assert.equal(baseRoutes[0].accountId, "agy-1");
+
+  const snap = {
+    adapters: [],
+    autoSwitch: {},
+    accounts: [
+      {
+        id: "agy-1",
+        adapter: "antigravity",
+        user: "u1",
+        alias: "号1",
+        authKind: "oauth",
+        active: true,
+        inPool: true,
+        seenAt: "",
+        updatedAt: "",
+        quota: {
+          windows: [
+            { group: "Claude / GPT", name: "5h", usedPercent: 90, resetsAt: "2099-01-01T00:00:00Z" },
+            { group: "Gemini", name: "5h", usedPercent: 25, resetsAt: "2099-01-01T00:00:00Z" },
+          ],
+        },
+      },
+      {
+        id: "agy-2",
+        adapter: "antigravity",
+        user: "u2",
+        alias: "号2",
+        authKind: "oauth",
+        active: false,
+        inPool: true,
+        seenAt: "",
+        updatedAt: "",
+      },
+    ],
+  };
+
+  const nextRoute = pickNextDefaultRoute(baseRoutes, snap);
+  assert.equal(nextRoute.accountId, "agy-2");
+  assert.equal(nextRoute.model, "claude-opus-5-5");
+
+  const multiDraft = withUpdatedAgentRoutes(saved, [nextRoute, baseRoutes[0]], "balance");
+  assert.equal(multiDraft.accountId, "agy-2");
+  assert.equal(multiDraft.routes?.length, 2);
+  assert.equal(multiDraft.routePolicy, "balance");
+
+  const built = buildMemberUpdatePayload(multiDraft, "", saved);
+  assert.equal(built.ok, true);
+  if (built.ok) {
+    assert.equal(hasMemberChanges(built.payload, saved), true);
+    assert.equal(built.payload.routes?.length, 2);
+    assert.equal(built.payload.routePolicy, "balance");
+  }
+
+  // Shrinking back to 1 route still emits routes so backend collapses routes_json.
+  const shrunk = withUpdatedAgentRoutes(multiDraft, [nextRoute], "priority");
+  assert.equal(shrunk.routes, undefined);
+  const shrunkBuilt = buildMemberUpdatePayload(shrunk, "", multiDraft);
+  assert.equal(shrunkBuilt.ok, true);
+  if (shrunkBuilt.ok) {
+    assert.equal(shrunkBuilt.payload.routes?.length, 1);
+    assert.equal(shrunkBuilt.payload.routePolicy, "priority");
+    assert.equal(hasMemberChanges(shrunkBuilt.payload, multiDraft), true);
+  }
+
+  const L = (zh: string, _en: string) => zh;
+  assert.deepEqual(
+    computeRouteQuotaHint({ adapter: "antigravity", accountId: "agy-1", model: "claude-opus-5-5" }, snap, undefined, L),
+    { text: "Claude 池 余 10%", tone: "warn" },
+  );
+  assert.deepEqual(
+    computeRouteQuotaHint({ adapter: "antigravity", accountId: "agy-1", model: "gemini-4-neon" }, snap, undefined, L),
+    { text: "Gemini 池 余 75%", tone: "muted" },
+  );
+
+  // Backend API provider key bindings use the "provkey:" prefix (not "prov:").
+  const snapWithProv = {
+    ...snap,
+    providers: [
+      {
+        id: "or-1",
+        name: "OpenRouter",
+        baseUrl: "https://openrouter.ai/api/v1",
+        protocol: "openai",
+        keys: [
+          {
+            id: "k1",
+            bindingId: "provkey:or-1:k1",
+            alias: "主Key",
+            maskedKey: "sk-***1",
+            active: true,
+            probe: { balance: "$18.40" },
+          },
+          {
+            id: "k2",
+            bindingId: "provkey:or-1:k2",
+            alias: "失效Key",
+            maskedKey: "sk-***2",
+            active: false,
+            probe: { invalid: true },
+          },
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(
+    computeRouteQuotaHint({ adapter: "pi", accountId: "provkey:or-1:k1", model: "openrouter/claude" }, snapWithProv, undefined, L),
+    { text: "$18.40", tone: "muted" },
+  );
+  assert.deepEqual(
+    computeRouteQuotaHint({ adapter: "pi", accountId: "provkey:or-1:k2", model: "openrouter/claude" }, snapWithProv, undefined, L),
+    { text: "密钥失效", tone: "danger" },
+  );
+  assert.deepEqual(
+    computeRouteQuotaHint({ adapter: "pi", accountId: "provkey:or-1:gone", model: "openrouter/claude" }, snapWithProv, undefined, L),
+    { text: "绑定密钥已失效", tone: "danger" },
+  );
+  // Pre-resolved boundProvKey is reused directly without rescanning providers.
+  assert.deepEqual(
+    computeRouteQuotaHint(
+      { adapter: "pi", accountId: "provkey:or-1:k1", model: "openrouter/claude" },
+      snap,
+      undefined,
+      L,
+      Date.now(),
+      { boundProvKey: { invalid: false, quotaDetail: "$9.99" } },
+    ),
+    { text: "$9.99", tone: "muted" },
+  );
 });

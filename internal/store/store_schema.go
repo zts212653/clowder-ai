@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS agents (
 	model TEXT NOT NULL DEFAULT '',
 	reasoning_effort TEXT NOT NULL DEFAULT '',
 	codex_service_tier TEXT NOT NULL DEFAULT '',
+	routes_json TEXT NOT NULL DEFAULT '',
+	route_policy TEXT NOT NULL DEFAULT '',
 	aliases_json TEXT NOT NULL DEFAULT '[]',
 	profile_json TEXT NOT NULL DEFAULT '',
 	available INTEGER NOT NULL DEFAULT 1,
@@ -119,6 +121,7 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
 	last_seen_seq INTEGER NOT NULL DEFAULT 0,
 	last_effort TEXT NOT NULL DEFAULT '',
 	last_context_hash TEXT NOT NULL DEFAULT '',
+	route_json TEXT NOT NULL DEFAULT '',
 	updated_at TEXT NOT NULL,
 	PRIMARY KEY (topic_id, agent_id)
 );

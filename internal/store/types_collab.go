@@ -167,11 +167,61 @@ type AgentProfilePatch struct {
 	ByAgent         bool      `json:"byAgent,omitempty"`
 }
 
+const (
+	RoutePolicyPriority = "priority"
+	RoutePolicyBalance  = "balance"
+	MaxAgentRoutes      = 12
+)
+
+// AgentRoute describes one ordered execution target (CLI, account/key, model, effort)
+// for a member under Plan B per-agent route chains.
+type AgentRoute struct {
+	Adapter          string `json:"adapter"`
+	AccountID        string `json:"accountId,omitempty"`
+	Model            string `json:"model,omitempty"`
+	ReasoningEffort  string `json:"reasoningEffort,omitempty"`
+	CodexServiceTier string `json:"codexServiceTier,omitempty"`
+}
+
+// NormalizeAgentRoute trims route fields without mutating adapter-specific flags
+// (API-layer validation handles adapter-specific tier normalization).
+func NormalizeAgentRoute(r AgentRoute) AgentRoute {
+	r.Adapter = strings.ToLower(strings.TrimSpace(r.Adapter))
+	r.AccountID = strings.TrimSpace(r.AccountID)
+	r.Model = strings.TrimSpace(r.Model)
+	r.ReasoningEffort = strings.TrimSpace(r.ReasoningEffort)
+	r.CodexServiceTier = strings.TrimSpace(r.CodexServiceTier)
+	return r
+}
+
+// NormalizeAgentRoutePolicy returns "" (priority default) or "balance" for valid values.
+func NormalizeAgentRoutePolicy(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", RoutePolicyPriority:
+		return ""
+	case RoutePolicyBalance:
+		return RoutePolicyBalance
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
+// SameSlot reports whether two routes target the same (adapter, accountId, model).
+func (r AgentRoute) SameSlot(other AgentRoute) bool {
+	a, b := NormalizeAgentRoute(r), NormalizeAgentRoute(other)
+	return a.Adapter == b.Adapter && a.AccountID == b.AccountID && strings.EqualFold(a.Model, b.Model)
+}
+
+// SameIdentity reports whether two routes target the same (adapter, accountId).
+func (r AgentRoute) SameIdentity(other AgentRoute) bool {
+	a, b := NormalizeAgentRoute(r), NormalizeAgentRoute(other)
+	return a.Adapter == b.Adapter && a.AccountID == b.AccountID
+}
+
 type Agent struct {
 	ID                       string       `json:"id"`
 	Name                     string       `json:"name"`
 	DisplayName              string       `json:"displayName"`
-	CustomName               bool         `json:"customName"`
 	Avatar                   string       `json:"avatar"`
 	Color                    string       `json:"color"`
 	Adapter                  string       `json:"adapter"` // claude | codex | antigravity | pi | kimi | opencode | deepseek | grok | devin | gemini | mock
@@ -179,18 +229,76 @@ type Agent struct {
 	Model                    string       `json:"model"`
 	ReasoningEffort          string       `json:"reasoningEffort"`
 	CodexServiceTier         string       `json:"codexServiceTier,omitempty"`
+	Routes                   []AgentRoute `json:"routes,omitempty"`
+	RoutePolicy              string       `json:"routePolicy,omitempty"`
 	Aliases                  []string     `json:"aliases"`
 	Profile                  AgentProfile `json:"profile"`
-	Available                bool         `json:"available"`
-	RuntimeUnavailable       bool         `json:"runtimeUnavailable,omitempty"`
 	RuntimeUnavailableReason string       `json:"runtimeUnavailableReason,omitempty"`
-	QuotaExhausted           bool         `json:"quotaExhausted,omitempty"`
 	QuotaResetAt             *time.Time   `json:"quotaResetAt,omitempty"`
 	QuotaExhaustedReason     string       `json:"quotaExhaustedReason,omitempty"`
 	SortOrder                int          `json:"sortOrder"`
-	Truncated                bool         `json:"truncated,omitempty"`
 	CreatedAt                time.Time    `json:"createdAt"`
 	UpdatedAt                time.Time    `json:"updatedAt"`
+	CustomName               bool         `json:"customName"`
+	Available                bool         `json:"available"`
+	RuntimeUnavailable       bool         `json:"runtimeUnavailable,omitempty"`
+	QuotaExhausted           bool         `json:"quotaExhausted,omitempty"`
+	Truncated                bool         `json:"truncated,omitempty"`
+}
+
+// PrimaryRoute constructs the route corresponding to the agent's top-level fields.
+func (a Agent) PrimaryRoute() AgentRoute {
+	return NormalizeAgentRoute(AgentRoute{
+		Adapter:          a.Adapter,
+		AccountID:        a.AccountID,
+		Model:            a.Model,
+		ReasoningEffort:  a.ReasoningEffort,
+		CodexServiceTier: a.CodexServiceTier,
+	})
+}
+
+// EffectiveRoutes always returns at least one normalized route. When Routes is empty,
+// it synthesizes a single route from the legacy top-level fields.
+func (a Agent) EffectiveRoutes() []AgentRoute {
+	if len(a.Routes) == 0 {
+		return []AgentRoute{a.PrimaryRoute()}
+	}
+	out := make([]AgentRoute, len(a.Routes))
+	for i, r := range a.Routes {
+		out[i] = NormalizeAgentRoute(r)
+	}
+	return out
+}
+
+// EffectiveRoutePolicy returns "balance" or "priority".
+func (a Agent) EffectiveRoutePolicy() string {
+	if NormalizeAgentRoutePolicy(a.RoutePolicy) == RoutePolicyBalance {
+		return RoutePolicyBalance
+	}
+	return RoutePolicyPriority
+}
+
+// WithRoute returns a shallow copy of the agent projected onto a single concrete route.
+func (a Agent) WithRoute(r AgentRoute) Agent {
+	nr := NormalizeAgentRoute(r)
+	a.Adapter = nr.Adapter
+	a.AccountID = nr.AccountID
+	a.Model = nr.Model
+	a.ReasoningEffort = nr.ReasoningEffort
+	a.CodexServiceTier = nr.CodexServiceTier
+	a.Routes = nil
+	return a
+}
+
+// SyncRoutes normalizes Routes and RoutePolicy and mirrors Routes[0] into the top-level
+// legacy fields so single-route agents remain 100% compatible with existing APIs.
+func (a *Agent) SyncRoutes() {
+	a.RoutePolicy = NormalizeAgentRoutePolicy(a.RoutePolicy)
+	routes := a.EffectiveRoutes()
+	*a = a.WithRoute(routes[0])
+	if len(routes) > 1 {
+		a.Routes = routes
+	}
 }
 
 // CatGroupWakePolicy governs who may directly @-wake local cats in a cat group.

@@ -168,12 +168,14 @@ func (tr *turnRunner) handleSessionInit(st *attemptStreamState, ev runtime.Event
 	if ev.SessionID != "" {
 		tr.newSessID = ev.SessionID
 		if ev.SessionID != tr.persistedSessID {
+			activeRoute := tr.activeRoute
 			if err := tr.e.store.UpsertAgentSession(context.Background(), store.AgentSession{
 				TopicID:      tr.task.topicID,
 				AgentID:      tr.agent.ID,
 				CLISessionID: ev.SessionID,
 				LastSeenSeq:  tr.sess.LastSeenSeq,
 				LastEffort:   tr.sessLastEffort,
+				Route:        &activeRoute,
 			}); err == nil {
 				tr.persistedSessID = ev.SessionID
 			}
@@ -651,6 +653,9 @@ func (tr *turnRunner) resolvedRequestedEffort(finalEffort string) string {
 
 func (tr *turnRunner) publishLiveUsage(liveAttempt *store.Usage) {
 	liveModel := strings.TrimSpace(tr.observedModel)
+	if liveModel == "" {
+		liveModel = strings.TrimSpace(tr.activeRoute.Model)
+	}
 	if liveModel == "" {
 		liveModel = tr.requestedModel
 	}

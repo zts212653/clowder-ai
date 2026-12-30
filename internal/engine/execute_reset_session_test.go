@@ -41,7 +41,7 @@ func TestPrepareBeforeRunResetsSessionWhenHookSignalsOrClearsDB(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	eng.SetBeforeRunHook(func(context.Context, store.Agent) (TurnAccountBinding, error) {
+	eng.SetBeforeRunHook(func(context.Context, TurnBindingRequest) (TurnAccountBinding, error) {
 		return TurnAccountBinding{ResetSession: true}, nil
 	})
 	tr1 := &turnRunner{
@@ -64,8 +64,8 @@ func TestPrepareBeforeRunResetsSessionWhenHookSignalsOrClearsDB(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	eng.SetBeforeRunHook(func(ctx context.Context, agent store.Agent) (TurnAccountBinding, error) {
-		if err := st.ClearAllAgentSessions(ctx, agent.ID); err != nil {
+	eng.SetBeforeRunHook(func(ctx context.Context, req TurnBindingRequest) (TurnAccountBinding, error) {
+		if err := st.ClearAllAgentSessions(ctx, req.Agent.ID); err != nil {
 			return TurnAccountBinding{}, err
 		}
 		return TurnAccountBinding{}, nil
@@ -118,7 +118,7 @@ func TestPrepareBeforeRunRunsCleanupOnSessionLookupError(t *testing.T) {
 	}
 
 	cleanupCalls := 0
-	eng.SetBeforeRunHook(func(context.Context, store.Agent) (TurnAccountBinding, error) {
+	eng.SetBeforeRunHook(func(context.Context, TurnBindingRequest) (TurnAccountBinding, error) {
 		return TurnAccountBinding{
 			Cleanup: func() { cleanupCalls++ },
 		}, nil

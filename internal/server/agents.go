@@ -61,6 +61,51 @@ func (s *Server) validateAgentNameUnique(ctx context.Context, candidate store.Ag
 	return existing, nil
 }
 
+func normalizeRouteTier(r *store.AgentRoute) error {
+	switch strings.TrimSpace(r.CodexServiceTier) {
+	case "", "default", "priority":
+	default:
+		return errors.New("invalid codexServiceTier")
+	}
+	if !strings.EqualFold(strings.TrimSpace(r.Adapter), "codex") {
+		r.CodexServiceTier = ""
+	}
+	return nil
+}
+
+func (s *Server) validateAgentRoutes(ctx context.Context, a *store.Agent) error {
+	if len(a.Routes) > 0 {
+		for i := range a.Routes {
+			a.Routes[i] = store.NormalizeAgentRoute(a.Routes[i])
+			if a.Routes[i].Adapter == "" {
+				return errors.New("route adapter is required")
+			}
+			if _, err := s.runners.Get(a.Routes[i].Adapter); err != nil {
+				return err
+			}
+			if err := normalizeRouteTier(&a.Routes[i]); err != nil {
+				return err
+			}
+			if err := s.validateAgentAccountBinding(ctx, a.Routes[i].Adapter, a.Routes[i].AccountID); err != nil {
+				return err
+			}
+		}
+		a.SyncRoutes()
+		return nil
+	}
+	if _, err := s.runners.Get(a.Adapter); err != nil {
+		return err
+	}
+	if err := normalizeAgentTier(a); err != nil {
+		return err
+	}
+	if err := s.validateAgentAccountBinding(ctx, a.Adapter, a.AccountID); err != nil {
+		return err
+	}
+	a.SyncRoutes()
+	return nil
+}
+
 func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	var in store.Agent
 	if err := decodeJSONWithLimit(r, &in, largeJSONBodyLimitBytes); err != nil {
@@ -92,7 +137,7 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if _, err := s.runners.Get(in.Adapter); err != nil {
+	if err := s.validateAgentRoutes(r.Context(), &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -100,14 +145,6 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 		if sp, ok := runtime.FindSpec(in.Adapter); ok && strings.TrimSpace(sp.Color) != "" {
 			in.Color = sp.Color
 		}
-	}
-	if err := normalizeAgentTier(&in); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	if err := s.validateAgentAccountBinding(r.Context(), in.Adapter, in.AccountID); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
 	}
 	// If the caller creates a default-following member (customName == false) with a built-in
 	// adapter, normalize the persisted canonical name to the adapter's minimal starter name.
@@ -261,19 +298,21 @@ func (s *Server) publishAgentsChanged(ctx context.Context, resolved []store.Agen
 }
 
 type agentUpdatePayload struct {
-	Name             *string   `json:"name"`
-	DisplayName      *string   `json:"displayName"`
-	CustomName       *bool     `json:"customName"`
-	Avatar           *string   `json:"avatar"`
-	Color            *string   `json:"color"`
-	Adapter          *string   `json:"adapter"`
-	AccountID        *string   `json:"accountId"`
-	Model            *string   `json:"model"`
-	ReasoningEffort  *string   `json:"reasoningEffort"`
-	CodexServiceTier *string   `json:"codexServiceTier"`
-	Aliases          *[]string `json:"aliases"`
-	Available        *bool     `json:"available"`
-	ResetDefaultName bool      `json:"resetDefaultName"`
+	Name             *string             `json:"name"`
+	DisplayName      *string             `json:"displayName"`
+	CustomName       *bool               `json:"customName"`
+	Avatar           *string             `json:"avatar"`
+	Color            *string             `json:"color"`
+	Adapter          *string             `json:"adapter"`
+	AccountID        *string             `json:"accountId"`
+	Model            *string             `json:"model"`
+	ReasoningEffort  *string             `json:"reasoningEffort"`
+	CodexServiceTier *string             `json:"codexServiceTier"`
+	Routes           *[]store.AgentRoute `json:"routes"`
+	RoutePolicy      *string             `json:"routePolicy"`
+	Aliases          *[]string           `json:"aliases"`
+	Available        *bool               `json:"available"`
+	ResetDefaultName bool                `json:"resetDefaultName"`
 }
 
 func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
@@ -331,9 +370,7 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	if updated.AccountID != existing.AccountID || updated.Adapter != existing.Adapter {
-		_ = s.store.ClearAllAgentSessions(r.Context(), updated.ID)
-	}
+	_ = s.store.PruneInvalidAgentSessions(r.Context(), updated.ID, existing, updated)
 	if updated.Name != existing.Name ||
 		updated.DisplayName != existing.DisplayName ||
 		updated.Avatar != existing.Avatar ||
@@ -378,26 +415,39 @@ func (s *Server) prepareAgentPatch(
 	if req.Color != nil && strings.TrimSpace(*req.Color) != "" {
 		patch.Color = strings.TrimSpace(*req.Color)
 	}
-	if req.Adapter != nil && strings.TrimSpace(*req.Adapter) != "" {
-		patch.Adapter = strings.TrimSpace(*req.Adapter)
+	if req.RoutePolicy != nil {
+		patch.RoutePolicy = *req.RoutePolicy
 	}
-	if _, err := s.runners.Get(patch.Adapter); err != nil {
-		return store.Agent{}, err
-	}
-	if req.AccountID != nil {
-		patch.AccountID = strings.TrimSpace(*req.AccountID)
-	}
-	if req.Model != nil {
-		patch.Model = *req.Model
-	}
-	if req.ReasoningEffort != nil {
-		patch.ReasoningEffort = *req.ReasoningEffort
-	}
-	if req.CodexServiceTier != nil {
-		patch.CodexServiceTier = *req.CodexServiceTier
-	}
-	if err := normalizeAgentTier(&patch); err != nil {
-		return store.Agent{}, err
+	if req.Routes != nil {
+		if len(*req.Routes) == 0 {
+			return store.Agent{}, errors.New("at least one route is required")
+		}
+		patch.Routes = append([]store.AgentRoute(nil), (*req.Routes)...)
+	} else {
+		if req.Adapter != nil && strings.TrimSpace(*req.Adapter) != "" {
+			patch.Adapter = strings.TrimSpace(*req.Adapter)
+		}
+		if req.AccountID != nil {
+			patch.AccountID = strings.TrimSpace(*req.AccountID)
+		}
+		if req.Model != nil {
+			patch.Model = *req.Model
+		}
+		if req.ReasoningEffort != nil {
+			patch.ReasoningEffort = *req.ReasoningEffort
+		}
+		if req.CodexServiceTier != nil {
+			patch.CodexServiceTier = *req.CodexServiceTier
+		}
+		// Switching harness clears any stale account binding unless the caller passed a valid account for the new adapter.
+		if patch.Adapter != existing.Adapter && strings.TrimSpace(patch.AccountID) == existing.AccountID {
+			patch.AccountID = ""
+		}
+		if len(patch.Routes) > 0 {
+			routesCopy := append([]store.AgentRoute(nil), patch.Routes...)
+			routesCopy[0] = patch.PrimaryRoute()
+			patch.Routes = routesCopy
+		}
 	}
 	if req.Aliases != nil {
 		if *req.Aliases == nil {
@@ -409,14 +459,10 @@ func (s *Server) prepareAgentPatch(
 	if req.Available != nil {
 		patch.Available = *req.Available
 	}
-	// Switching harness clears any stale account binding unless the caller passed a valid account for the new adapter.
-	if patch.Adapter != existing.Adapter && strings.TrimSpace(patch.AccountID) == existing.AccountID {
-		patch.AccountID = ""
-	}
-	if err := s.validateAgentAccountBinding(ctx, patch.Adapter, patch.AccountID); err != nil {
+	if err := store.ValidateAgentFields(&patch); err != nil {
 		return store.Agent{}, err
 	}
-	if err := store.ValidateAgentFields(&patch); err != nil {
+	if err := s.validateAgentRoutes(ctx, &patch); err != nil {
 		return store.Agent{}, err
 	}
 	return patch, nil

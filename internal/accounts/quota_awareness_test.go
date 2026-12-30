@@ -122,6 +122,10 @@ func TestCheckAgentQuotaStatus_ModelGroupResetAndAutoSwitch(t *testing.T) {
 	if stCodexHealthy.Exhausted {
 		t.Fatalf("expected auto-switch pool with healthy backup not to be flagged exhausted")
 	}
+	// Multi-route pinned evaluation ignores auto-switch pool headroom and checks only active host codex-a.
+	if stPinned := mgr.CheckPinnedAccountQuotaStatus(AdapterCodex, "", "gpt-6.3-astra", now); !stPinned.Exhausted {
+		t.Fatalf("expected pinned check to stay exhausted on active host codex-a despite healthy pool backup, got %+v", stPinned)
+	}
 
 	// Once backup codex-b is also exhausted -> unbound Codex becomes exhausted (explicit and default model "").
 	mgr.vaultMu.Lock()

@@ -28,8 +28,8 @@ type promptHooks struct {
 // turnHooks groups optional runtime, account-binding, and turn-lifecycle observers
 // registered by the composition root.
 type turnHooks struct {
-	beforeRun             func(ctx context.Context, agent store.Agent) (TurnAccountBinding, error)
-	onQuotaExhausted      func(ctx context.Context, agent store.Agent) (TurnAccountBinding, bool)
+	beforeRun             func(ctx context.Context, req TurnBindingRequest) (TurnAccountBinding, error)
+	onQuotaExhausted      func(ctx context.Context, req TurnBindingRequest) (TurnAccountBinding, bool)
 	defaultEffort         func(ctx context.Context, adapter, model string) string
 	modelCanonicalizer    func(adapter, model string) string
 	effortLevels          func(agent store.Agent) []string
@@ -48,17 +48,17 @@ type turnHooks struct {
 }
 
 // SetBeforeRunHook registers an optional callback invoked right before launching an agent turn
-// (used by the multi-account manager for per-member isolated accounts, opt-in auto-switch,
-// and account provenance tracking).
-func (e *Engine) SetBeforeRunHook(fn func(ctx context.Context, agent store.Agent) (TurnAccountBinding, error)) {
+// (used by the multi-account manager for per-member isolated accounts, route selection,
+// opt-in auto-switch, and account provenance tracking).
+func (e *Engine) SetBeforeRunHook(fn func(ctx context.Context, req TurnBindingRequest) (TurnAccountBinding, error)) {
 	e.hooks.mu.Lock()
 	e.hooks.turns.beforeRun = fn
 	e.hooks.mu.Unlock()
 }
 
 // SetOnQuotaExhaustedHook registers an optional reactive failover callback invoked when
-// a turn hits ErrorKindQuotaExhausted, allowing auto-switch to rotate to a healthy backup account.
-func (e *Engine) SetOnQuotaExhaustedHook(fn func(ctx context.Context, agent store.Agent) (TurnAccountBinding, bool)) {
+// a turn hits ErrorKindQuotaExhausted, allowing route chains or auto-switch to rotate to a healthy backup.
+func (e *Engine) SetOnQuotaExhaustedHook(fn func(ctx context.Context, req TurnBindingRequest) (TurnAccountBinding, bool)) {
 	e.hooks.mu.Lock()
 	e.hooks.turns.onQuotaExhausted = fn
 	e.hooks.mu.Unlock()
@@ -374,7 +374,7 @@ func (e *Engine) snapshotPromptHooks() promptHooks {
 }
 
 // ResolveTurnAccountBinding invokes the registered beforeRun hook if present so background
-// organizer turns honor the same per-member account isolation as normal turns.
+// organizer turns honor the same per-member account isolation and routing as normal turns.
 func (e *Engine) ResolveTurnAccountBinding(ctx context.Context, agent store.Agent) (*TurnAccountBinding, error) {
 	e.hooks.mu.RLock()
 	hook := e.hooks.turns.beforeRun
@@ -382,7 +382,7 @@ func (e *Engine) ResolveTurnAccountBinding(ctx context.Context, agent store.Agen
 	if hook == nil {
 		return nil, nil
 	}
-	b, err := hook(ctx, agent)
+	b, err := hook(ctx, TurnBindingRequest{Agent: agent})
 	if err != nil {
 		return nil, err
 	}

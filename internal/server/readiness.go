@@ -158,26 +158,24 @@ func isBuiltinAdapter(adapter string) bool {
 // EvaluateAgentsReadiness annotates resolved agents with runtime readiness metadata
 // (`RuntimeUnavailable` / `RuntimeUnavailableReason`).
 // Policy: conservatively keep `unknown` states callable (e.g. offline/probe timeout/unwarmed cache),
-// and mark an agent unavailable only when its CLI is confirmed missing, logged out / missing API key,
-// vault-lapsed, or hit a confirmed runtime auth failure.
+// and mark an agent unavailable only when all routes are confirmed missing, logged out / missing API key,
+// vault-lapsed, or hit a confirmed runtime auth failure. Multi-route agents stay callable whenever
+// at least one route is ready and not quota-exhausted.
 func (s *Server) EvaluateAgentsReadiness(ctx context.Context, agents []store.Agent) []store.Agent {
 	if s == nil || len(agents) == 0 {
 		return agents
 	}
-	loc := i18n.LocaleZhCN
-	if s.store != nil {
-		loc = s.store.GetResolvedLocale(ctx)
-	}
-	harnessMap, hostLoggedOut := s.snapshotHarnessesAndHostAuth()
-	failures := s.snapshotAuthFailures()
-	now := time.Now().UTC()
-	quotaExhaustions := s.snapshotQuotaExhaustions(now)
+	env := s.snapshotRouteEvalEnv(ctx, time.Now().UTC())
 
 	out := make([]store.Agent, len(agents))
 	for i, a := range agents {
-		evaluated := s.evaluateSingleAgentReadinessWithHostAuth(a, loc, harnessMap, hostLoggedOut, failures)
+		if routes := a.EffectiveRoutes(); len(routes) > 1 {
+			out[i] = s.evaluateMultiRouteReadiness(a, routes, env)
+			continue
+		}
+		evaluated := s.evaluateSingleAgentReadinessWithHostAuth(a, env.loc, env.harnessMap, env.hostLoggedOut, env.failures)
 		if !evaluated.RuntimeUnavailable {
-			evaluated = s.evaluateSingleAgentQuota(evaluated, loc, now, harnessMap, quotaExhaustions)
+			evaluated, _, _ = s.evaluateSingleAgentQuota(evaluated, env.loc, env.now, env.harnessMap, env.quotaExhaustions, true)
 		}
 		out[i] = evaluated
 	}
@@ -205,25 +203,30 @@ func (s *Server) evaluateSingleAgentQuota(
 	now time.Time,
 	harnessMap map[string]runtime.DetectedHarness,
 	runtimeExhaustions map[agentQuotaFailureKey]agentQuotaExhaustion,
-) store.Agent {
+	allowAutoSwitch bool,
+) (store.Agent, bool, float64) {
 	a.QuotaExhausted = false
 	a.QuotaResetAt = nil
 	a.QuotaExhaustedReason = ""
 
 	adapter := strings.ToLower(strings.TrimSpace(a.Adapter))
 	if !isBuiltinAdapter(adapter) {
-		return a
+		return a, false, 0
 	}
 	effectiveModel := resolveAgentQuotaModel(adapter, a.Model, harnessMap)
 
 	var accountStatus accounts.AgentQuotaStatus
 	if s.accounts != nil && agentUsesNativeSubscriptionQuota(a, effectiveModel) {
-		accountStatus = s.accounts.CheckAgentQuotaStatus(adapter, a.AccountID, effectiveModel, now)
+		if allowAutoSwitch {
+			accountStatus = s.accounts.CheckAgentQuotaStatus(adapter, a.AccountID, effectiveModel, now)
+		} else {
+			accountStatus = s.accounts.CheckPinnedAccountQuotaStatus(adapter, a.AccountID, effectiveModel, now)
+		}
 		if accountStatus.Exhausted {
 			a.QuotaExhausted = true
 			a.QuotaResetAt = accountStatus.ResetAt
 			a.QuotaExhaustedReason = formatQuotaExhaustedReason(loc, accountStatus.ResetAt, now)
-			return a
+			return a, accountStatus.HasUsedPercent, accountStatus.UsedPercent
 		}
 	}
 
@@ -231,7 +234,7 @@ func (s *Server) evaluateSingleAgentQuota(
 		// If a fresh account quota probe taken AFTER the runtime failure authoritatively confirms headroom,
 		// prefer the fresher authoritative probe over the stale cooldown record.
 		if accountStatus.ConfirmedHeadroom && accountStatus.ReadAt != nil && accountStatus.ReadAt.After(rec.recordedAt) {
-			return a
+			return a, accountStatus.HasUsedPercent, accountStatus.UsedPercent
 		}
 		a.QuotaExhausted = true
 		a.QuotaResetAt = rec.resetAt
@@ -242,8 +245,9 @@ func (s *Server) evaluateSingleAgentQuota(
 		} else {
 			a.QuotaExhaustedReason = formatQuotaExhaustedReason(loc, rec.resetAt, now)
 		}
+		return a, true, 100
 	}
-	return a
+	return a, accountStatus.HasUsedPercent, accountStatus.UsedPercent
 }
 
 func formatQuotaResetClock(resetAt time.Time, now time.Time) string {

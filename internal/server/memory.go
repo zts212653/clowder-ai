@@ -222,6 +222,12 @@ func (s *Server) isolatedCompletion(ctx context.Context, agent store.Agent, syst
 			return "", fmt.Errorf("%w: %w", errIsolatedAccount, err)
 		}
 		if binding != nil {
+			if binding.Route != nil {
+				agent = agent.WithRoute(*binding.Route)
+				if nextRunner, rErr := s.runners.Get(agent.Adapter); rErr == nil {
+					runner = nextRunner
+				}
+			}
 			env := make(map[string]string, len(extraEnv)+len(binding.ExtraEnv))
 			maps.Copy(env, extraEnv)
 			maps.Copy(env, binding.ExtraEnv)

@@ -1,5 +1,16 @@
-import type { Agent, ModelOption } from "./api";
+import type {
+  AccountView,
+  AccountsSnapshot,
+  Agent,
+  AgentRoute,
+  AgentRoutePolicy,
+  DetectedHarness,
+  ModelOption,
+} from "./api";
 import { tr } from "./i18n.ts";
+
+export const MAX_AGENT_ROUTES = 12;
+export const PROVIDER_KEY_BINDING_PREFIX = "provkey:";
 
 export interface MemberSavePayload {
   name?: string;
@@ -12,8 +23,218 @@ export interface MemberSavePayload {
   model: string;
   reasoningEffort: string;
   codexServiceTier: NonNullable<Agent["codexServiceTier"]>;
+  routes?: AgentRoute[];
+  routePolicy?: AgentRoutePolicy;
   aliases: string[];
   available: boolean;
+}
+
+export function normalizeAgentRoute(r: AgentRoute): AgentRoute {
+  const adapter = (r.adapter ?? "").trim();
+  const tier = adapter === "codex" ? (r.codexServiceTier ?? "") : "";
+  return {
+    adapter,
+    accountId: (r.accountId ?? "").trim(),
+    model: (r.model ?? "").trim(),
+    reasoningEffort: (r.reasoningEffort ?? "").trim(),
+    codexServiceTier: tier,
+  };
+}
+
+export function normalizeAgentRoutePolicy(raw?: string): "priority" | "balance" {
+  return (raw ?? "").trim().toLowerCase() === "balance" ? "balance" : "priority";
+}
+
+export function getEffectiveAgentRoutes(
+  agent: Pick<Agent, "adapter" | "accountId" | "model" | "reasoningEffort" | "codexServiceTier" | "routes">,
+): AgentRoute[] {
+  if (agent.routes && agent.routes.length > 0) {
+    return agent.routes.map(normalizeAgentRoute);
+  }
+  return [
+    normalizeAgentRoute({
+      adapter: agent.adapter,
+      accountId: agent.accountId ?? "",
+      model: agent.model ?? "",
+      reasoningEffort: agent.reasoningEffort ?? "",
+      codexServiceTier: agent.codexServiceTier ?? "",
+    }),
+  ];
+}
+
+export function withUpdatedAgentRoutes(
+  draft: Agent,
+  nextRoutes: readonly AgentRoute[],
+  nextPolicy?: AgentRoutePolicy,
+): Agent {
+  const normalized = (nextRoutes.length > 0 ? nextRoutes : getEffectiveAgentRoutes(draft)).map(
+    normalizeAgentRoute,
+  );
+  const primary = normalized[0];
+  const policy: AgentRoutePolicy =
+    nextPolicy !== undefined
+      ? normalizeAgentRoutePolicy(nextPolicy) === "balance"
+        ? "balance"
+        : ""
+      : normalizeAgentRoutePolicy(draft.routePolicy) === "balance"
+        ? "balance"
+        : "";
+  return {
+    ...draft,
+    adapter: primary.adapter,
+    accountId: primary.accountId ?? "",
+    model: primary.model ?? "",
+    reasoningEffort: primary.reasoningEffort ?? "",
+    codexServiceTier: primary.adapter === "codex" ? primary.codexServiceTier ?? "" : "",
+    routes: normalized.length > 1 ? normalized : undefined,
+    routePolicy: policy,
+  };
+}
+
+export function pickNextDefaultRoute(
+  existingRoutes: readonly AgentRoute[],
+  accountsSnap: AccountsSnapshot | null,
+): AgentRoute {
+  const primary = normalizeAgentRoute(
+    existingRoutes[0] ?? { adapter: "claude", accountId: "", model: "", reasoningEffort: "" },
+  );
+  const usedAccounts = new Set(
+    existingRoutes
+      .filter((r) => r.adapter === primary.adapter)
+      .map((r) => (r.accountId ?? "").trim()),
+  );
+  const spareAccount = (accountsSnap?.accounts ?? []).find(
+    (a) => a.adapter === primary.adapter && !a.lapsed && !usedAccounts.has(a.id),
+  );
+  if (spareAccount) {
+    return normalizeAgentRoute({
+      ...primary,
+      accountId: spareAccount.id,
+    });
+  }
+  return normalizeAgentRoute(existingRoutes[existingRoutes.length - 1] ?? primary);
+}
+
+function quotaModelGroupKey(model: string): "gemini" | "claude_gpt" | "" {
+  const m = model.trim().toLowerCase();
+  if (!m) return "";
+  if (m.includes("gemini")) return "gemini";
+  if (
+    m.includes("claude") ||
+    m.includes("opus") ||
+    m.includes("sonnet") ||
+    m.includes("haiku") ||
+    m.includes("gpt")
+  ) {
+    return "claude_gpt";
+  }
+  return "";
+}
+
+export interface RouteQuotaHint {
+  text: string;
+  tone: "muted" | "warn" | "danger";
+}
+
+export interface ResolvedRouteAccountRef {
+  boundAcc?: AccountView | null;
+  boundProvKey?: { invalid: boolean; quotaDetail?: string } | null;
+}
+
+export function computeRouteQuotaHint(
+  route: AgentRoute,
+  accountsSnap: AccountsSnapshot | null,
+  harness: DetectedHarness | undefined,
+  L: (zh: string, en: string) => string,
+  nowMs = Date.now(),
+  resolved?: ResolvedRouteAccountRef,
+): RouteQuotaHint | null {
+  if (harness && !harness.installed) return { text: L("CLI 未安装", "CLI not installed"), tone: "danger" };
+  if (!accountsSnap) return null;
+
+  const accId = (route.accountId ?? "").trim();
+  if (accId) {
+    let provKey = resolved?.boundProvKey;
+    if (provKey === undefined) {
+      for (const p of accountsSnap.providers ?? []) {
+        const k = p.keys.find((item) => item.bindingId === accId);
+        if (k) {
+          provKey = { invalid: Boolean(k.probe?.invalid), quotaDetail: k.probe?.balance || k.probe?.status || "" };
+          break;
+        }
+      }
+    }
+    if (provKey) {
+      return provKey.invalid
+        ? { text: L("密钥失效", "Invalid key"), tone: "danger" }
+        : { text: provKey.quotaDetail || L("按量 API 密钥", "Pay-as-you-go key"), tone: "muted" };
+    }
+    if (accId.startsWith(PROVIDER_KEY_BINDING_PREFIX)) {
+      return { text: L("绑定密钥已失效", "Bound key missing"), tone: "danger" };
+    }
+  }
+
+  const adapterAccounts = (accountsSnap.accounts ?? []).filter((a) => a.adapter === route.adapter);
+  const target = accId
+    ? resolved?.boundAcc !== undefined
+      ? resolved.boundAcc
+      : adapterAccounts.find((a) => a.id === accId) ?? null
+    : adapterAccounts.find((a) => a.active) ?? (adapterAccounts.length === 1 ? adapterAccounts[0] : null);
+  if (!target) {
+    return accId ? { text: L("绑定账号已失效", "Bound account missing"), tone: "danger" } : null;
+  }
+  if (target.lapsed) {
+    return { text: L("凭据已失效", "Expired"), tone: "danger" };
+  }
+  const q = target.quota;
+  if (!q) return null;
+  const effModel = (route.model || harness?.defaultModel || "").trim();
+  const groupKey = route.adapter === "antigravity" ? quotaModelGroupKey(effModel) : "";
+  const windows = q.windows ?? [];
+  const matchedAnyGroup = Boolean(
+    groupKey && windows.some((w) => quotaModelGroupKey(w.group ?? "") === groupKey),
+  );
+  let hasUsed = false;
+  let maxUsed = 0;
+  for (const w of windows) {
+    const wg = quotaModelGroupKey(w.group ?? "");
+    if (groupKey && wg !== groupKey && (wg !== "" || (matchedAnyGroup && (w.group ?? "").trim() !== ""))) {
+      continue;
+    }
+    if (w.display && w.usedPercent === 0) continue;
+    if (w.resetsAt) {
+      const resetMs = Date.parse(w.resetsAt);
+      if (!Number.isNaN(resetMs) && resetMs <= nowMs) continue;
+    }
+    if (!hasUsed || w.usedPercent > maxUsed) {
+      hasUsed = true;
+      maxUsed = w.usedPercent;
+    }
+  }
+  if (hasUsed) {
+    const remaining = Math.max(0, Math.round(100 - maxUsed));
+    const tone: RouteQuotaHint["tone"] = maxUsed >= 99.5 ? "danger" : maxUsed >= 80 ? "warn" : "muted";
+    if (groupKey === "gemini") {
+      return { text: L(`Gemini 池 余 ${remaining}%`, `Gemini ${remaining}% left`), tone };
+    }
+    if (groupKey === "claude_gpt") {
+      return { text: L(`Claude 池 余 ${remaining}%`, `Claude ${remaining}% left`), tone };
+    }
+    return { text: L(`余 ${remaining}%`, `${remaining}% left`), tone };
+  }
+  if (q.balance) {
+    return { text: L(`余额 ${q.balance}`, `Balance ${q.balance}`), tone: "muted" };
+  }
+  return null;
+}
+
+function serializeRoutesSig(routes: readonly AgentRoute[]): string {
+  return routes
+    .map((raw) => {
+      const r = normalizeAgentRoute(raw);
+      return `${r.adapter}\0${r.accountId ?? ""}\0${r.model ?? ""}\0${r.reasoningEffort ?? ""}\0${r.codexServiceTier ?? ""}`;
+    })
+    .join("\x1f");
 }
 
 export function deriveMentionHandle(displayName: string): string {
@@ -90,6 +311,7 @@ export function parseMemberAliases(aliasesText: string): string[] {
 }
 
 export function buildMemberSyncSignature(agent: Agent, uiStyle: string): string {
+  const routes = getEffectiveAgentRoutes(agent);
   return [
     agent.id,
     agent.displayName,
@@ -102,6 +324,8 @@ export function buildMemberSyncSignature(agent: Agent, uiStyle: string): string 
     agent.model,
     agent.reasoningEffort ?? "",
     agent.codexServiceTier ?? "",
+    serializeRoutesSig(routes),
+    normalizeAgentRoutePolicy(agent.routePolicy),
     agent.available ? "1" : "0",
     agent.aliases.join(","),
     uiStyle,
@@ -156,17 +380,29 @@ export function buildMemberUpdatePayload(
     }
   }
 
+  const effectiveRoutes = getEffectiveAgentRoutes(draft);
+  const primary = effectiveRoutes[0];
+  const hadMultiRoutes = (saved?.routes?.length ?? 0) > 1;
+  const normalizedPolicy = normalizeAgentRoutePolicy(draft.routePolicy);
+  const savedPolicy = normalizeAgentRoutePolicy(saved?.routePolicy);
+
   const basePayload: MemberSavePayload = {
     avatar: draft.avatar,
     color: draft.color,
-    adapter: draft.adapter,
-    accountId: (draft.accountId ?? "").trim(),
-    model: draft.model,
-    reasoningEffort: draft.reasoningEffort ?? "",
-    codexServiceTier: draft.adapter === "codex" ? draft.codexServiceTier ?? "" : "",
+    adapter: primary.adapter,
+    accountId: primary.accountId ?? "",
+    model: primary.model ?? "",
+    reasoningEffort: primary.reasoningEffort ?? "",
+    codexServiceTier: primary.adapter === "codex" ? primary.codexServiceTier ?? "" : "",
     aliases: parseMemberAliases(aliasesText),
     available: draft.available,
   };
+  if (effectiveRoutes.length > 1 || hadMultiRoutes) {
+    basePayload.routes = effectiveRoutes;
+  }
+  if (normalizedPolicy === "balance" || normalizedPolicy !== savedPolicy) {
+    basePayload.routePolicy = normalizedPolicy === "balance" ? "balance" : "priority";
+  }
 
   if (saved) {
     if (!saved.customName && !nameEdited) {
@@ -207,6 +443,15 @@ export function hasMemberChanges(payload: MemberSavePayload, saved: Agent): bool
     payload.codexServiceTier !== (saved.codexServiceTier ?? "") ||
     payload.reasoningEffort !== (saved.reasoningEffort ?? "") ||
     payload.available !== saved.available
+  ) {
+    return true;
+  }
+  if (payload.routes && serializeRoutesSig(payload.routes) !== serializeRoutesSig(getEffectiveAgentRoutes(saved))) {
+    return true;
+  }
+  if (
+    payload.routePolicy !== undefined &&
+    normalizeAgentRoutePolicy(payload.routePolicy) !== normalizeAgentRoutePolicy(saved.routePolicy)
   ) {
     return true;
   }

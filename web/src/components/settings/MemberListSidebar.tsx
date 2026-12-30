@@ -11,6 +11,7 @@ import {
   resolveFormattedAgentRuntime,
 } from "../../ui/AgentAvatar";
 import { RefreshSpinner } from "../../ui/WorkingIndicator";
+import "./MemberRoutes.css";
 import type { MemberPopover } from "./useMembersDraft";
 
 export interface MemberListSidebarProps {
@@ -84,6 +85,7 @@ function MemberListRow({
   const spec = resolveFormattedAgentRuntime(agent, harnesses);
   const modelText = display.modelShortLabel || L("默认模型", "Default model");
   const effortText = display.effortLabel;
+  const routeCount = agent.routes?.length ?? 1;
   const quotaHint = !agent.runtimeUnavailable && agent.quotaExhausted
     ? agent.quotaExhaustedReason || L("额度已耗尽", "Quota exhausted")
     : "";
@@ -134,6 +136,11 @@ function MemberListRow({
       <div className="member-list-txt">
         <div className="member-list-top">
           <span className="member-list-name">{agent.displayName}</span>
+          {routeCount > 1 && (
+            <span className="member-route-count">
+              {L(`${routeCount} 路由`, `${routeCount} routes`)}
+            </span>
+          )}
           {!agent.runtimeUnavailable && effortText && (
             <span className="member-row-effort" data-effort-tier={display.effortTier ?? undefined}>
               {effortText}
