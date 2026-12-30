@@ -100,6 +100,7 @@ export interface AppWorkspaceShellProps {
   onMigrationStarted: (topic: Topic) => void;
   onOpenTopic: (topicId: string) => void;
   workspace: ReturnType<typeof useWorkspaceData>;
+  displayTopics: Topic[];
   prefs: ReturnType<typeof useAppPreferences>;
   modals: ReturnType<typeof useAppModals>;
   extras: ReturnType<typeof useCompanionAndExtras>;
@@ -115,7 +116,7 @@ export interface AppWorkspaceShellProps {
 
 type SidebarSlotProps = Pick<
   AppWorkspaceShellProps,
-  "nav" | "workspace" | "prefs" | "modals" | "extras" | "actions" | "windowState" | "inboxPendingCount" | "topHostSwitcher"
+  "nav" | "workspace" | "displayTopics" | "prefs" | "modals" | "extras" | "actions" | "windowState" | "inboxPendingCount" | "topHostSwitcher"
 > & {
   onTogglePin: (t: Topic) => Promise<void>;
   onToggleMuteTopic: (t: Topic) => Promise<void>;
@@ -169,6 +170,7 @@ function buildSidebarHandlers(props: Pick<SidebarSlotProps, "nav" | "workspace" 
 function AppSidebarSlot({
   nav,
   workspace,
+  displayTopics,
   prefs,
   modals,
   extras,
@@ -195,7 +197,7 @@ function AppSidebarSlot({
         projects={workspace.projects}
         unassignedTopicGroups={workspace.unassignedTopicGroups}
         width={prefs.effectiveSidebarWidth}
-        topics={workspace.topics}
+        topics={displayTopics}
         archivedTopics={workspace.archivedTopics}
         archivedTopicsCount={workspace.archivedTopicsCount}
         archivedTopicsLoading={workspace.archivedTopicsLoading}
@@ -590,7 +592,7 @@ function AppNewTopicDraftSlot({
 export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
   const {
     nav, activeTopic, activeTopicWorks, approvalsById, onMigrationStarted, onOpenTopic,
-    workspace, prefs, modals, extras, workbench, stream, worktrees, actions, windowState,
+    workspace, displayTopics, prefs, modals, extras, workbench, stream, worktrees, actions, windowState,
     multiHost, inboxPendingCount, topHostSwitcher,
   } = props;
   const hasSecondaryView = Boolean(
@@ -689,6 +691,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
         <AppSidebarSlot
           nav={nav}
           workspace={workspace}
+          displayTopics={displayTopics}
           prefs={prefs}
           modals={modals}
           extras={extras}

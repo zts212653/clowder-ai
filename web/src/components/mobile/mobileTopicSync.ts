@@ -11,6 +11,7 @@ import {
   type Work,
 } from "../../lib/api";
 import { minPositiveSeq } from "../../lib/historyWindow";
+import { isAutoReadableIncomingMessage, resolveTopicReadWatermarks } from "../../lib/inbox";
 import {
   applyMobileAgentStatusChange,
   mergeMobileReconciledSnapshot,
@@ -168,7 +169,7 @@ export function createTopicStreamHandlers(
     onMessageCreated: (m) => {
       setters.setMessagesTopicId(tid);
       syncActions.dispatchStreamEvent({ type: "message_created", message: m });
-      if (m.status !== "streaming" && m.channel !== "dm" && m.senderType !== "user") {
+      if (isAutoReadableIncomingMessage(m)) {
         markVisibleRead(m.seq);
       }
     },
@@ -351,7 +352,7 @@ export function createMobileTopicSyncController(params: {
           });
           return { hasMore, oldestSeq, loadingOlder: false, messagesLoading: false, initialSyncPending: false };
         });
-        const lastSeq = reconciledLatest.reduce((max, m) => (m.status !== "streaming" && m.seq > max ? m.seq : max), 0);
+        const lastSeq = resolveTopicReadWatermarks(reconciledLatest).maxNonStreaming;
         if (lastSeq > 0) void api.markTopicRead(tid, lastSeq).catch(() => {});
         onSyncSuccess();
       })

@@ -68,13 +68,13 @@ func OpenTest(dbPath string) (*Store, error) {
 			return nil, fmt.Errorf("clone template db: %w", err)
 		}
 	}
-	db, err := sqliteutil.OpenWAL("file:"+dbPath, "_pragma=foreign_keys(ON)&_pragma=synchronous(OFF)")
+	s := &Store{path: dbPath}
+	s.rev.Store(initialTopicRev())
+	db, err := openSQLiteWithRev(sqliteutil.WALDSN("file:"+dbPath, "_pragma=foreign_keys(ON)&_pragma=synchronous(OFF)"), &s.rev)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	s := &Store{db: db, path: dbPath, readRev: initialReadRev()}
+	s.db = db
 	if fresh {
 		s.hasStreamRevCol = true
 		s.hasQuoteCol = true

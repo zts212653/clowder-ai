@@ -12,6 +12,7 @@ import {
   type HumanAvatarTone,
 } from "./humanAvatar.ts";
 import { tr } from "./i18n.ts";
+import { resolveEffectiveTopicForDisplay } from "./inbox.ts";
 import { formatSocialConversationSubtitle, formatWeChatTime } from "./mobileFriends.ts";
 import type { TrayFriendAlertStyle } from "./notifications.ts";
 import type { SidebarSocialItem } from "./sidebarCatGroups.ts";
@@ -168,6 +169,7 @@ export function buildTraySocialAlertDrafts(args: {
   topics: readonly Topic[];
   friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   activeViewedTopicId?: string | null;
+  manuallyUnreadTopicId?: string | null;
   resolvedLocale: Locale;
   presetAvatarByAdapter?: ReadonlyMap<string, string>;
   nowMs?: number;
@@ -177,6 +179,7 @@ export function buildTraySocialAlertDrafts(args: {
     topics,
     friendsByDeviceId,
     activeViewedTopicId = null,
+    manuallyUnreadTopicId = null,
     resolvedLocale,
     presetAvatarByAdapter,
     nowMs = Date.now(),
@@ -218,8 +221,8 @@ export function buildTraySocialAlertDrafts(args: {
     const isDevice = isOwnedDeviceTopic(tp);
     const isThread = isFriendThreadTopic(tp);
     if (!isDevice && !isThread) continue;
-    if (activeViewedTopicId && tp.id === activeViewedTopicId) continue;
-    const unreadCount = tp.unreadCount ?? 0;
+    const eff = resolveEffectiveTopicForDisplay(tp, { activeViewedTopicId, manuallyUnreadTopicId });
+    const unreadCount = eff.unreadCount ?? 0;
     if (unreadCount <= 0) continue;
 
     topicIds.add(tp.id);

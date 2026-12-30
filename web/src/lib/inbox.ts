@@ -166,20 +166,82 @@ export function resolveTopicPrimaryAttentionMessageId(
   return resolveTopicAttentionTargets(topic, pendingApprovals, messages)[0];
 }
 
-export interface UnreadBadgeOptions {
+export interface DisplayUnreadProjectionOptions {
   /**
-   * Currently visible & focused chat topic ID; plain unread messages on this
-   * topic are excluded while the user is actively viewing it (preventing brief
-   * badge flicker before `markTopicRead` completes), while explicit inbox
-   * pending items on that topic still count.
+   * Currently visible & focused chat topic ID; plain unread messages and social
+   * `@me` attention on this topic are suppressed while actively viewed (unless
+   * explicitly marked unread by the user).
    */
   activeViewedTopicId?: string | null;
+  /** Topic explicitly marked unread by the user; always retains unread >= 1. */
+  manuallyUnreadTopicId?: string | null;
+}
+
+export interface UnreadBadgeOptions extends DisplayUnreadProjectionOptions {
   /**
    * Optional set of topic IDs already surfaced via a separate indicator (such as
    * the desktop tray friend/group avatar alert) that should be omitted from the
    * numeric badge count.
    */
   excludeTopicIds?: ReadonlySet<string> | null;
+}
+
+/**
+ * Single upstream projection of effective display unread/attention state shared
+ * across sidebar rows, social chat lists, numeric badges, and desktop tray alerts.
+ */
+export function resolveEffectiveTopicForDisplay(
+  tp: Topic,
+  opts?: DisplayUnreadProjectionOptions,
+): Topic {
+  const isManual = Boolean(opts?.manuallyUnreadTopicId && tp.id === opts.manuallyUnreadTopicId);
+  if (isManual) {
+    return (tp.unreadCount ?? 0) >= 1 ? tp : { ...tp, unreadCount: 1 };
+  }
+  const isViewed = Boolean(opts?.activeViewedTopicId && tp.id === opts.activeViewedTopicId);
+  if (!isViewed) return tp;
+  const clearUnread = (tp.unreadCount ?? 0) > 0;
+  const clearSocialAttn = (isGroupTopic(tp) || isFriendTopic(tp)) && tp.status === "needs_reply";
+  if (!clearUnread && !clearSocialAttn) return tp;
+  return {
+    ...tp,
+    unreadCount: 0,
+    ...(clearSocialAttn ? { status: "idle" as const, needsReplyNote: "" } : {}),
+  };
+}
+
+export function projectTopicsForDisplay(
+  topics: readonly Topic[],
+  opts?: DisplayUnreadProjectionOptions,
+): Topic[] {
+  let changed = false;
+  const out = topics.map((tp) => {
+    const next = resolveEffectiveTopicForDisplay(tp, opts);
+    if (next !== tp) changed = true;
+    return next;
+  });
+  return changed ? out : (topics as Topic[]);
+}
+
+/** True when a settled message is an incoming public message that advances the read watermark. */
+export function isAutoReadableIncomingMessage(
+  m: Pick<Message, "seq" | "status" | "channel" | "senderType">,
+): boolean {
+  return m.seq > 0 && m.status !== "streaming" && m.channel !== "dm" && m.senderType !== "user";
+}
+
+/** Shared desktop/mobile read-watermark calculation over a topic's messages. */
+export function resolveTopicReadWatermarks(
+  messages: readonly Pick<Message, "seq" | "status" | "channel" | "senderType">[],
+): { maxNonStreaming: number; maxIncoming: number } {
+  let maxNonStreaming = 0;
+  let maxIncoming = 0;
+  for (const m of messages) {
+    if (m.status === "streaming" || m.seq <= 0) continue;
+    if (m.seq > maxNonStreaming) maxNonStreaming = m.seq;
+    if (isAutoReadableIncomingMessage(m) && m.seq > maxIncoming) maxIncoming = m.seq;
+  }
+  return { maxNonStreaming, maxIncoming };
 }
 
 export function topicNeedsReadSync(tp: Topic | null | undefined): boolean {
@@ -218,12 +280,13 @@ export function countUnreadBadgeTopics(
   for (const tp of topics) {
     if (tp.archived || tp.muted || isHiddenSubtopic(tp)) continue;
     if (excluded && excluded.has(tp.id)) continue;
-    const hasUnread = (tp.unreadCount ?? 0) > 0;
+    const eff = resolveEffectiveTopicForDisplay(tp, opts);
+    const hasUnread = (eff.unreadCount ?? 0) > 0;
     const hasGroupAttention =
-      (isGroupTopic(tp) || isFriendTopic(tp)) && (tp.status === "needs_reply" || tp.status === "error");
+      (isGroupTopic(eff) || isFriendTopic(eff)) &&
+      (eff.status === "needs_reply" || (eff.status === "error" && eff.id !== activeViewed));
     if (!hasUnread && !hasGroupAttention) continue;
-    if (activeViewed && tp.id === activeViewed) continue;
-    keys.add(tp.id);
+    keys.add(eff.id);
   }
   return keys.size;
 }

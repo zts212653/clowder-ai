@@ -161,40 +161,35 @@ func (s *Store) listTopicsQuery(ctx context.Context, whereClause, orderClause st
 		query += ` LIMIT -1 OFFSET ?`
 		args = append(args, opts.Offset)
 	}
-	var ptrs []*Topic
-	var rev int64
-	if err := func() error {
-		s.readRevMu.RLock()
-		defer s.readRevMu.RUnlock()
-		rev = s.readRev
-		rows, err := s.db.QueryContext(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	rev := s.rev.Load()
 
-		// Collect pointers while scanning, then copy into a single []Topic sized to
-		// the exact row count. Appending into []Topic with a fixed prefetch cap makes
-		// large Topic structs (552 B today) repeatedly regrow through doubling copies.
-		// Cap the pointer slice by prefetchCap or the requested page size, and grow it
-		// lazily on the first row so empty lists stay allocation-light.
-		capHint := prefetchCap
-		if opts.Limit > 0 && opts.Limit < capHint {
-			capHint = opts.Limit
+	// Collect pointers while scanning, then copy into a single []Topic sized to
+	// the exact row count. Appending into []Topic with a fixed prefetch cap makes
+	// large Topic structs (552 B today) repeatedly regrow through doubling copies.
+	// Cap the pointer slice by prefetchCap or the requested page size, and grow it
+	// lazily on the first row so empty lists stay allocation-light.
+	var ptrs []*Topic
+	capHint := prefetchCap
+	if opts.Limit > 0 && opts.Limit < capHint {
+		capHint = opts.Limit
+	}
+	for rows.Next() {
+		t, err := scanTopicPtr(rows)
+		if err != nil {
+			return nil, err
 		}
-		for rows.Next() {
-			t, err := scanTopicPtr(rows)
-			if err != nil {
-				return err
-			}
-			t.ReadRev = rev
-			if ptrs == nil {
-				ptrs = make([]*Topic, 0, capHint)
-			}
-			ptrs = append(ptrs, t)
+		t.Rev = rev
+		if ptrs == nil {
+			ptrs = make([]*Topic, 0, capHint)
 		}
-		return rows.Err()
-	}(); err != nil {
+		ptrs = append(ptrs, t)
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	topics := make([]Topic, len(ptrs))
@@ -210,40 +205,33 @@ func (s *Store) listTopicsQuery(ctx context.Context, whereClause, orderClause st
 
 func (s *Store) getTopicsByIDs(ctx context.Context, ids []string) ([]Topic, error) {
 	topics := make([]Topic, 0, len(ids))
-	if err := func() error {
-		s.readRevMu.RLock()
-		defer s.readRevMu.RUnlock()
-		rev := s.readRev
-		for start := 0; start < len(ids); start += topicBatchQueryChunkSize {
-			end := min(start+topicBatchQueryChunkSize, len(ids))
-			chunk := ids[start:end]
-			args := make([]any, len(chunk))
-			for i, id := range chunk {
-				args[i] = id
-			}
-			// perf:allow chunked IN-clause batch query (max topicBatchQueryChunkSize IDs per query)
-			rows, err := s.db.QueryContext(ctx, `SELECT `+topicSelectCols+` FROM topics t WHERE t.id IN (`+placeholders(len(chunk))+`)`, args...)
-			if err != nil {
-				return err
-			}
-			for rows.Next() {
-				tp, err := scanTopic(rows)
-				if err != nil {
-					_ = rows.Close()
-					return err
-				}
-				tp.ReadRev = rev
-				topics = append(topics, tp)
-			}
-			if err := rows.Err(); err != nil {
-				_ = rows.Close()
-				return err
-			}
-			_ = rows.Close()
+	for start := 0; start < len(ids); start += topicBatchQueryChunkSize {
+		end := min(start+topicBatchQueryChunkSize, len(ids))
+		chunk := ids[start:end]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
 		}
-		return nil
-	}(); err != nil {
-		return nil, err
+		// perf:allow chunked IN-clause batch query (max topicBatchQueryChunkSize IDs per query)
+		rows, err := s.db.QueryContext(ctx, `SELECT `+topicSelectCols+` FROM topics t WHERE t.id IN (`+placeholders(len(chunk))+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		rev := s.rev.Load()
+		for rows.Next() {
+			tp, err := scanTopic(rows)
+			if err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			tp.Rev = rev
+			topics = append(topics, tp)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
 	}
 	if err := s.hydrateTopicsMeta(ctx, topics); err != nil {
 		return nil, err
@@ -284,7 +272,7 @@ func (s *Store) hydrateTopicsMeta(ctx context.Context, topics []Topic) error {
 }
 
 func (s *Store) GetTopic(ctx context.Context, id string) (Topic, error) {
-	t, err := s.queryTopicWithReadRev(ctx, `SELECT `+topicSelectCols+` FROM topics t WHERE t.id = ?`, id)
+	t, err := s.queryTopicRow(ctx, `SELECT `+topicSelectCols+` FROM topics t WHERE t.id = ?`, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Topic{}, ErrNotFound
 	}

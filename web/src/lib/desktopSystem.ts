@@ -142,31 +142,27 @@ export async function requestFactoryReset(confirmPhrase: string, expectedDataDir
 }
 
 /**
- * Subscribes to native window state SSE updates and fetches the initial state
- * with a monotonic generation fence so a slow/stale GET /window/state response
- * can never overwrite a newer live SSE window_state event.
+ * Generic "initial/refresh GET + live SSE" synchronizer with a monotonic
+ * generation fence so a slow GET snapshot can never overwrite a fresher
+ * live SSE push or a later refresh.
  */
-export function subscribeSyncedDesktopWindowState(
-  onWindowState: (st: DesktopWindowState) => void,
-  deps?: {
-    fetchState?: () => Promise<DesktopWindowState | null>;
-    subscribeState?: (cb: (st: DesktopWindowState) => void) => () => void;
-  },
-): { refresh: () => void; unsubscribe: () => void } {
-  const fetchState = deps?.fetchState ?? fetchDesktopWindowState;
-  const subscribeState = deps?.subscribeState ?? subscribeDesktopWindowState;
+export function subscribeSyncedResource<T>(opts: {
+  fetch: () => Promise<T | null>;
+  subscribe: (onEvent: (value: T) => void) => () => void;
+  onData: (value: T, source: "fetch" | "stream") => void;
+}): { refresh: () => void; unsubscribe: () => void } {
   let active = true;
   let gen = 0;
-  const unsub = subscribeState((st) => {
+  const unsub = opts.subscribe((value) => {
     if (!active) return;
     gen += 1;
-    onWindowState(st);
+    opts.onData(value, "stream");
   });
   const refresh = () => {
     const reqGen = ++gen;
-    void fetchState().then((st) => {
-      if (!active || !st || reqGen !== gen) return;
-      onWindowState(st);
+    void opts.fetch().then((value) => {
+      if (!active || value === null || reqGen !== gen) return;
+      opts.onData(value, "fetch");
     });
   };
   refresh();
@@ -177,4 +173,18 @@ export function subscribeSyncedDesktopWindowState(
       unsub();
     },
   };
+}
+
+export function subscribeSyncedDesktopWindowState(
+  onWindowState: (st: DesktopWindowState) => void,
+  deps?: {
+    fetchState?: () => Promise<DesktopWindowState | null>;
+    subscribeState?: (cb: (st: DesktopWindowState) => void) => () => void;
+  },
+): { refresh: () => void; unsubscribe: () => void } {
+  return subscribeSyncedResource({
+    fetch: deps?.fetchState ?? fetchDesktopWindowState,
+    subscribe: deps?.subscribeState ?? subscribeDesktopWindowState,
+    onData: (st) => onWindowState(st),
+  });
 }

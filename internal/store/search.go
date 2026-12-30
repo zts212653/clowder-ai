@@ -89,7 +89,8 @@ func OpenReadOnly(dbPath string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	s := &Store{db: db, path: dbPath, readRev: initialReadRev()}
+	s := &Store{db: db, path: dbPath}
+	s.rev.Store(initialTopicRev())
 	s.initSchemaCapabilities()
 	return s, nil
 }

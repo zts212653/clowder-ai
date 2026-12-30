@@ -43,6 +43,7 @@ import {
   mergeCrossHostPendingEntries,
 } from "./lib/desktopHostSync";
 import { I18nContext } from "./lib/i18n";
+import { projectTopicsForDisplay } from "./lib/inbox";
 import { openQuickBrowserLink } from "./lib/openRouter";
 import { SCENE_OVERLAY_BREAKPOINT_PX } from "./lib/paneWidth";
 import { resolveViewedChatTopicId } from "./lib/socialPlaza";
@@ -83,7 +84,7 @@ function useAppTopicCoordination(params: {
     manuallyUnreadTopicId: workspace.manuallyUnreadTopicId,
     topics: workspace.topics,
     setActiveTopicId: nav.setActiveTopicId, setLoginRequest: modals.setLoginRequest,
-    markReadIfVisible: workspace.markReadIfVisible, refreshTopics: workspace.refreshTopics,
+    markReadIfVisible: workspace.markReadIfVisible,
     scheduleWorktreeRefresh: scheduleWorktreeRefreshProxy, onTopicUpdated: handleTopicUpdatedProxy,
     removeKnownTopic: workspace.removeKnownTopic, isInSocialSpace,
   });
@@ -228,9 +229,18 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
   });
   nav.windowFocusedRef.current = focusState.windowFocused;
 
+  const displayTopics = useMemo(
+    () =>
+      projectTopicsForDisplay(workspace.topics, {
+        activeViewedTopicId: focusState.activeViewedTopicId,
+        manuallyUnreadTopicId: workspace.manuallyUnreadTopicId,
+      }),
+    [workspace.topics, focusState.activeViewedTopicId, workspace.manuallyUnreadTopicId],
+  );
+
   const socialHub = useSocialHubCoordination({
     nav,
-    topics: workspace.topics,
+    topics: displayTopics,
     activeTopic,
     isActiveSocialChat,
     groupsSnapshot: extras.groupsSnapshot,
@@ -255,7 +265,8 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
 
   const windowState = useDesktopWindowAndBadges({
     focusState,
-    topics: workspace.topics,
+    topics: displayTopics,
+    manuallyUnreadTopicId: workspace.manuallyUnreadTopicId,
     pendingApprovals: workspace.pendingApprovals,
     socialItems: socialHub.socialItems,
     friends: extras.friendsSnapshot?.friends ?? [],
@@ -299,7 +310,7 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
   });
 
   return {
-    workspace, prefs, modals, extras, windowState, ...coord, ...socialHub,
+    workspace, displayTopics, prefs, modals, extras, windowState, ...coord, ...socialHub,
     activeTopic, isActiveSocialChat, openTopicById, openSchedulesView,
     openLibraryMemory, toggleInboxDrawer,
   };
@@ -512,6 +523,7 @@ export function App() {
         }
       }}
       workspace={rt.workspace}
+      displayTopics={rt.displayTopics}
       prefs={rt.prefs}
       modals={rt.modals}
       extras={rt.extras}

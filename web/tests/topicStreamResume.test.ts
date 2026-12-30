@@ -70,7 +70,6 @@ test("useTopicStream + useChatTimelineScroll lifecycle contracts and regression 
       });
 
       const noop = () => {};
-      const noopAsync = async () => {};
       const markRead = async (topicId: string, upToSeq?: number) => {
         readCalls.push({ topicId, upToSeq });
         return nextReadOk;
@@ -110,7 +109,7 @@ test("useTopicStream + useChatTimelineScroll lifecycle contracts and regression 
           creatingNewTopicRef: creatingRef, topicsRef, externalTopicRef: extRef,
           activeViewedTopicId: viewedId, topics,
           setActiveTopicId: noop, setLoginRequest: noop, markReadIfVisible: markRead,
-          refreshTopics: noopAsync, scheduleWorktreeRefresh: noop, onTopicUpdated: noop, removeKnownTopic: noop,
+          scheduleWorktreeRefresh: noop, onTopicUpdated: noop, removeKnownTopic: noop,
         });
         latestStream = stream;
         const tidRef = React.useRef(topic?.id ?? "");

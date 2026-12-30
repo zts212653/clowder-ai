@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"os"
@@ -14,7 +15,7 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
-	_ "modernc.org/sqlite"
+	sqlite "modernc.org/sqlite"
 )
 
 var (
@@ -42,40 +43,66 @@ type Store struct {
 	publicSeqMu          sync.Mutex
 	publicMaxSeq         map[string]int64
 	profileWriteMu       sync.Mutex
-	readRevMu            sync.RWMutex
-	readRev              int64
+	rev                  atomic.Int64
 }
 
-func initialReadRev() int64 {
-	if v := time.Now().UnixMicro(); v > 0 {
-		return v
+func initialTopicRev() int64 {
+	return max(int64(1), time.Now().UnixMicro())
+}
+
+// revConnector registers SQLite's commit hook on every physical connection opened
+// for a Store so every committed write (content, status, read/unread, quiet clear,
+// reorder, etc.) atomically advances Store.rev inside SQLite's own commit path.
+type revConnector struct {
+	driver.Connector
+	rev *atomic.Int64
+}
+
+func (c revConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return 1
-}
-
-// withReadRevLock runs a quiet topic mutation (one that intentionally preserves
-// updated_at/last_activity_at) while holding readRevMu so concurrent topic reads
-// cannot pair a pre-mutation SQLite row with a post-mutation ReadRev.
-func (s *Store) withReadRevLock(fn func() error) error {
-	s.readRevMu.Lock()
-	defer s.readRevMu.Unlock()
-	if err := fn(); err != nil {
-		return err
+	if hr, ok := conn.(sqlite.HookRegisterer); ok {
+		hr.RegisterCommitHook(func() int32 {
+			c.rev.Add(1)
+			return 0
+		})
 	}
-	s.readRev++
-	return nil
+	return conn, nil
 }
 
-// queryTopicWithReadRev captures readRev atomically with a single-row topic SELECT.
-func (s *Store) queryTopicWithReadRev(ctx context.Context, query string, args ...any) (Topic, error) {
-	s.readRevMu.RLock()
-	rev := s.readRev
-	t, err := scanTopic(s.db.QueryRowContext(ctx, query, args...))
-	s.readRevMu.RUnlock()
+func openSQLiteWithRev(dsn string, rev *atomic.Int64) (*sql.DB, error) {
+	base, err := sqlite.NewConnector(dsn)
+	if err != nil {
+		return nil, err
+	}
+	db := sql.OpenDB(revConnector{Connector: base, rev: rev})
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	return db, nil
+}
+
+// queryTopicRow scans a single topic row while capturing Store.rev before rows.Close()
+// releases the sole MaxOpenConns(1) connection, pairing the row with its exact commit rev.
+func (s *Store) queryTopicRow(ctx context.Context, query string, args ...any) (Topic, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return Topic{}, err
 	}
-	t.ReadRev = rev
+	defer rows.Close()
+	rev := s.rev.Load()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return Topic{}, err
+		}
+		return Topic{}, sql.ErrNoRows
+	}
+	t, err := scanTopic(rows)
+	if err != nil {
+		return Topic{}, err
+	}
+	t.Rev = rev
 	return t, nil
 }
 
@@ -139,23 +166,22 @@ type scanner interface {
 }
 
 func Open(dbPath string) (*Store, error) {
-	var db *sql.DB
-	var err error
+	s := &Store{path: dbPath}
+	s.rev.Store(initialTopicRev())
+	var dsn string
 	if dbPath == ":memory:" {
-		db, err = sqliteutil.OpenMemory()
+		dsn = sqliteutil.MemoryDSN()
 	} else {
 		if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 			return nil, fmt.Errorf("mkdir db dir: %w", err)
 		}
-		db, err = sqliteutil.OpenWAL("file:"+dbPath, "_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)")
+		dsn = sqliteutil.WALDSN("file:"+dbPath, "_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)")
 	}
+	db, err := openSQLiteWithRev(dsn, &s.rev)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-
-	s := &Store{db: db, path: dbPath, readRev: initialReadRev()}
+	s.db = db
 	if err := s.migrate(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, err

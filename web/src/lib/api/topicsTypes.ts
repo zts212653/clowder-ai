@@ -187,7 +187,7 @@ export interface Topic {
   attentionAt?: string;
   lastReadSeq: number;
   unreadCount: number;
-  readRev?: number;
+  rev?: number;
   leadAgentId: string;
   endlessMode?: boolean;
   endlessRounds?: number;

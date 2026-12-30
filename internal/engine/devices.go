@@ -271,6 +271,9 @@ func (e *Engine) DeliverDeviceIncoming(ctx context.Context, in DeviceIncomingDel
 		return FriendIncomingOutcome{}, err
 	}
 	e.broker.Publish(devTopic.ID, SSEEvent{Type: "message_created", Data: msg})
+	if updatedTopic, gerr := e.store.GetTopic(ctx, devTopic.ID); gerr == nil {
+		e.publishTopicUpdated(updatedTopic)
+	}
 	steerPrompt := e.formatExternalEventPromptForLocale(msg, loc)
 	if attBlock := formatAttachmentBlockForLocale(msg.Attachments, loc); attBlock != "" {
 		steerPrompt += "\n\n" + attBlock

@@ -446,7 +446,7 @@ test("topic cache lifecycle: archive/restore/refresh/delete/external/read/dual-S
     assert.equal(h.getDispatched().length, 0);
   }
 
-  // 7e. Equal-timestamp readRev prevents stale GET /topics or delayed Global SSE from resurrecting unread/attention.
+  // 7e. Monotonic topic rev prevents stale GET /topics or delayed Global SSE from resurrecting unread/attention.
   {
     const h = createHarness(handleTopicUpdatedEvent, buildTopicMetaEventHandlers);
     const ts = "2026-12-24T10:00:00.500000000Z";
@@ -456,14 +456,14 @@ test("topic cache lifecycle: archive/restore/refresh/delete/external/read/dual-S
       needsReplyNote: "有人@我",
       lastReadSeq: 14,
       unreadCount: 1,
-      readRev: 200,
+      rev: 200,
       updatedAt: ts,
     });
     h.updateKnownTopic(preRead);
     const beforeRefresh = h.snapshotKnown();
     syncKnownTopicRead(
       h.getKnownMap(),
-      { ...preRead, status: "idle", needsReplyNote: "", lastReadSeq: 15, unreadCount: 0, readRev: 202 },
+      { ...preRead, status: "idle", needsReplyNote: "", lastReadSeq: 15, unreadCount: 0, rev: 202 },
       h.getPingNotesMap(),
     );
     h.simulateActiveRefresh(beforeRefresh, [preRead], 0);

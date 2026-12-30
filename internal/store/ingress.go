@@ -45,7 +45,7 @@ func (s *Store) GetTopicByExternalKey(ctx context.Context, externalKey string) (
 	if externalKey == "" {
 		return Topic{}, ErrNotFound
 	}
-	t, err := s.queryTopicWithReadRev(ctx, `SELECT `+topicSelectCols+` FROM topics t WHERE t.external_key = ?`, externalKey)
+	t, err := s.queryTopicRow(ctx, `SELECT `+topicSelectCols+` FROM topics t WHERE t.external_key = ?`, externalKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Topic{}, ErrNotFound
 	}
