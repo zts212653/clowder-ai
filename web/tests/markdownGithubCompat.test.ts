@@ -214,16 +214,27 @@ test("preprocessMarkdown guards currency and env-var dollars while keeping real 
   assert.equal(mdText("预算 $100-$200 之间"), "预算 \\$100-\\$200 之间");
   assert.equal(mdText("检查 $HOME 和 $PATH 变量"), "检查 \\$HOME 和 \\$PATH 变量");
   assert.equal(mdText("路径 $HOME:$PATH"), "路径 \\$HOME:\\$PATH");
+  assert.equal(mdText("支持 $foo、$bar 和 $10、$20"), "支持 \\$foo、\\$bar 和 \\$10、\\$20");
 
-  // Mixed currency + real inline math on the same line
+  // Mixed currency + real inline math on the same line (including bold & pure ASCII)
   assert.equal(
     mdText("这套方案只要 $10，复杂度仍是 $O(n \\log n)$。"),
     "这套方案只要 \\$10，复杂度仍是 $O(n \\log n)$。",
   );
+  assert.equal(mdText("cost $10 and $x+1$ ok"), "cost \\$10 and $x+1$ ok");
+  assert.equal(mdText("cost **$10** and **$x+1$**"), "cost **\\$10** and **$x+1$**");
 
-  // Valid inline & display math untouched
+  // Valid inline & display math untouched (including CJK punctuation and prose inside math)
   assert.equal(mdText("设$x=1$，则$y=2x+1$。"), "设$x=1$，则$y=2x+1$。");
   assert.equal(mdText("公式 $\\text{总价} = 10$ 成立"), "公式 $\\text{总价} = 10$ 成立");
+  assert.equal(
+    mdText("最初你提出的 $x^2、x^3、x^n$，现在有了一种具体的解释路径。"),
+    "最初你提出的 $x^2、x^3、x^n$，现在有了一种具体的解释路径。",
+  );
+  assert.equal(
+    mdText("支持 $x_1，x_2$、$P(成功) = 1 - P(失败)$ 与 $W_{新} = W_{旧} + \\Delta W$"),
+    "支持 $x_1，x_2$、$P(成功) = 1 - P(失败)$ 与 $W_{新} = W_{旧} + \\Delta W$",
+  );
   assert.equal(mdText("反引号 `$10` 和 `$20` 不动"), "反引号 `$10` 和 `$20` 不动");
 });
 
