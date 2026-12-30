@@ -117,24 +117,68 @@ func TestCodexTurnCompletedAbnormalStatusEmitsError(t *testing.T) {
 
 func TestPiLengthTruncationPreservesTextAndEmitsError(t *testing.T) {
 	t.Parallel()
-	p := &piEventParser{}
-	var gotText strings.Builder
-	var gotErr string
-	line := []byte(`{"type":"message_end","message":{"role":"assistant","stopReason":"length","content":[{"type":"text","text":"被截断的前半句"}]}}`)
-	p.HandleEvent(line, func(ev Event) {
-		switch ev.Kind {
-		case EventTextDelta:
-			gotText.WriteString(ev.Text)
-		case EventError:
-			gotErr = ev.Err
+	t.Run("emits length error on settle when unrecovered", func(t *testing.T) {
+		t.Parallel()
+		p := &piEventParser{expectSettled: true}
+		var gotText strings.Builder
+		var gotErr string
+		emit := func(ev Event) {
+			switch ev.Kind {
+			case EventTextDelta:
+				gotText.WriteString(ev.Text)
+			case EventError:
+				gotErr = ev.Err
+			}
+		}
+		p.HandleEvent([]byte(`{"type":"message_end","message":{"role":"assistant","stopReason":"length","content":[{"type":"text","text":"被截断的前半句"}]}}`), emit)
+		if p.HandleEvent([]byte(`{"type":"agent_end","willRetry":false}`), emit) {
+			t.Fatal("modern Pi parser must wait for agent_settled")
+		}
+		if !p.HandleEvent([]byte(`{"type":"agent_settled"}`), emit) {
+			t.Fatal("expected agent_settled to settle turn")
+		}
+		if gotText.String() != "被截断的前半句" {
+			t.Fatalf("expected partial text flushed before truncation error, got %q", gotText.String())
+		}
+		if !strings.Contains(gotErr, "stopReason=length") {
+			t.Fatalf("expected stopReason=length EventError, got %q", gotErr)
 		}
 	})
-	if gotText.String() != "被截断的前半句" {
-		t.Fatalf("expected partial text flushed before truncation error, got %q", gotText.String())
-	}
-	if !strings.Contains(gotErr, "stopReason=length") {
-		t.Fatalf("expected stopReason=length EventError, got %q", gotErr)
-	}
+
+	t.Run("clears length error when compaction recovers and resumes", func(t *testing.T) {
+		t.Parallel()
+		p := &piEventParser{expectSettled: true}
+		var errs []string
+		var compactions []Event
+		emit := func(ev Event) {
+			if ev.Kind == EventError {
+				errs = append(errs, ev.Err)
+			} else if ev.Kind == EventCompaction {
+				compactions = append(compactions, ev)
+			}
+		}
+		lines := []string{
+			`{"type":"message_end","message":{"role":"assistant","stopReason":"length","content":[{"type":"text","text":"partial"}]}}`,
+			`{"type":"agent_end","willRetry":false}`,
+			`{"type":"compaction_start","reason":"overflow"}`,
+			`{"type":"compaction_end","reason":"overflow","result":{"summary":"kept","tokensBefore":120000,"estimatedTokensAfter":24000},"aborted":false,"willRetry":true}`,
+			`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"recovered"}]}}`,
+			`{"type":"agent_end","willRetry":false}`,
+			`{"type":"agent_settled"}`,
+		}
+		settled := false
+		for i, ln := range lines {
+			if p.HandleEvent([]byte(ln), emit) {
+				if i != len(lines)-1 {
+					t.Fatalf("settled prematurely at line %d: %s", i, ln)
+				}
+				settled = true
+			}
+		}
+		if !settled || len(errs) != 0 || len(compactions) != 2 {
+			t.Fatalf("settled=%v errs=%v compactions=%+v", settled, errs, compactions)
+		}
+	})
 }
 
 func TestClaudePrematureExitWithoutResultEmitsError(t *testing.T) {

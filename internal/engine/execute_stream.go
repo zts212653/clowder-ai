@@ -16,15 +16,20 @@ type activeToolSpan struct {
 }
 
 type attemptStreamState struct {
-	attempt               int
-	attemptUsage          *store.Usage
-	toolSpans             map[string]*activeToolSpan
-	toolUses              map[string]toolUseRecord
-	progressEmitter       *toolProgressEmitter
-	lastEmptyProgressEmit map[string]time.Time
-	activeCLIRetryID      string
-	activeCLIRetryStart   time.Time
-	cliRetrySeq           int
+	attempt                 int
+	attemptUsage            *store.Usage
+	toolSpans               map[string]*activeToolSpan
+	toolUses                map[string]toolUseRecord
+	progressEmitter         *toolProgressEmitter
+	lastEmptyProgressEmit   map[string]time.Time
+	activeCLIRetryID        string
+	activeCLIRetryStart     time.Time
+	cliRetrySeq             int
+	activeCompactionID      string
+	activeCompactionStart   time.Time
+	activeCompactionTrigger string
+	activeCompactionTokens  int
+	compactionSeq           int
 }
 
 func (st *attemptStreamState) markOpenToolsModelMoved() {
@@ -57,6 +62,9 @@ func (tr *turnRunner) dispatchAttemptEvent(st *attemptStreamState, ev runtime.Ev
 		return true
 	case runtime.EventRetry:
 		tr.handleRetryEvent(st, ev)
+		return true
+	case runtime.EventCompaction:
+		tr.handleCompactionEvent(st, ev)
 		return true
 	case runtime.EventUsage:
 		return tr.handleUsageEvent(st, ev)
@@ -124,38 +132,17 @@ loop:
 			tr.closeActiveCLIRetry(st, time.Now(), true, "重试结束")
 		}
 	}
+	if st.activeCompactionID != "" {
+		if stall != nil {
+			tr.closeActiveCompaction(st, time.Now(), 0, false, "", formatTurnStallError(*stall))
+		} else if tr.errText != "" {
+			tr.closeActiveCompaction(st, time.Now(), 0, false, "", tr.errText)
+		} else {
+			tr.closeActiveCompaction(st, time.Now(), 0, true, "", "压缩完成")
+		}
+	}
 	tr.seg.closeThinking(time.Now().UTC())
 	return st.attemptUsage, stall
-}
-
-func (tr *turnRunner) closeActiveCLIRetry(st *attemptStreamState, now time.Time, ok bool, detail string) {
-	if st.activeCLIRetryID == "" {
-		return
-	}
-	durMS := now.Sub(st.activeCLIRetryStart).Milliseconds()
-	if durMS < 0 {
-		durMS = 0
-	}
-	status := "ok"
-	if !ok {
-		status = "error"
-	}
-	resEv := store.ToolEvent{
-		ID:         st.activeCLIRetryID,
-		Type:       "tool_result",
-		ToolName:   "自动重试",
-		Output:     detail,
-		Status:     status,
-		DurationMS: durMS,
-		Timestamp:  now.UTC(),
-	}
-	resMsgID, resRev, stampedRes := tr.seg.appendToolResult(resEv)
-	tr.e.broker.Publish(tr.task.topicID, SSEEvent{
-		Type: "tool_event",
-		Data: map[string]any{"messageId": resMsgID, "agentId": tr.agent.ID, "event": stampedRes, "rev": resRev},
-	})
-	st.activeCLIRetryID = ""
-	st.activeCLIRetryStart = time.Time{}
 }
 
 func (tr *turnRunner) handleSessionInit(st *attemptStreamState, ev runtime.Event) {
@@ -244,6 +231,7 @@ func (tr *turnRunner) handleTextDelta(st *attemptStreamState, ev runtime.Event) 
 	now := time.Now()
 	nowUTC := now.UTC()
 	tr.closeActiveCLIRetry(st, now, true, "已恢复响应")
+	tr.closeActiveCompaction(st, now, 0, true, "", "压缩完成")
 	if ev.Text != "" {
 		st.markOpenToolsModelMoved()
 		if tr.firstContentAt.IsZero() {
@@ -276,6 +264,7 @@ func (tr *turnRunner) handleThinkingDelta(st *attemptStreamState, ev runtime.Eve
 	now := time.Now()
 	nowUTC := now.UTC()
 	tr.closeActiveCLIRetry(st, now, true, "已恢复响应")
+	tr.closeActiveCompaction(st, now, 0, true, "", "压缩完成")
 	if ev.Text != "" {
 		st.markOpenToolsModelMoved()
 		if tr.firstContentAt.IsZero() {
@@ -314,6 +303,7 @@ func (tr *turnRunner) handleToolUse(st *attemptStreamState, ev runtime.Event) {
 	now := time.Now()
 	nowUTC := now.UTC()
 	tr.closeActiveCLIRetry(st, now, true, "已恢复响应")
+	tr.closeActiveCompaction(st, now, 0, true, "", "压缩完成")
 	if tr.firstContentAt.IsZero() {
 		tr.firstContentAt = now
 	}
@@ -489,84 +479,6 @@ func (tr *turnRunner) handleToolResult(st *attemptStreamState, ev runtime.Event)
 	})
 }
 
-func (tr *turnRunner) handleRetryEvent(st *attemptStreamState, ev runtime.Event) {
-	now := time.Now()
-	nowUTC := now.UTC()
-	phase := strings.ToLower(strings.TrimSpace(ev.RetryPhase))
-	if phase == "end" {
-		detail := strings.TrimSpace(ev.Err)
-		if detail == "" {
-			if ev.RetrySuccess {
-				detail = "重试成功，继续执行"
-			} else {
-				detail = "自动重试未成功"
-			}
-		}
-		tr.closeActiveCLIRetry(st, now, ev.RetrySuccess, detail)
-		tr.e.mu.Lock()
-		tr.slot.lastEventAt = nowUTC
-		if ev.RetrySuccess {
-			tr.slot.lastActivity = "重试完成，继续执行"
-		} else {
-			tr.slot.lastActivity = "重试失败"
-		}
-		tr.e.mu.Unlock()
-		return
-	}
-
-	retryLabel := formatCLIRetrySummary(ev)
-	if st.activeCLIRetryID != "" && ev.RetryAttempt == 0 {
-		// Repeated status ticks (e.g. Codex "Reconnecting... 2/3"): update in place.
-		detail := strings.TrimSpace(ev.Text)
-		if detail == "" {
-			detail = retryLabel
-		}
-		tr.e.mu.Lock()
-		tr.slot.lastEventAt = nowUTC
-		tr.slot.lastActivity = retryLabel
-		tr.e.mu.Unlock()
-		if evMsgID, rev, _, preview, updated := tr.seg.updateToolProgress(st.activeCLIRetryID, "", detail, true); updated {
-			tr.e.broker.Publish(tr.task.topicID, SSEEvent{
-				Type: "tool_progress",
-				Data: map[string]any{
-					"messageId": evMsgID,
-					"agentId":   tr.agent.ID,
-					"toolUseId": st.activeCLIRetryID,
-					"output":    preview,
-					"rev":       rev,
-					"timestamp": nowUTC.Format(time.RFC3339Nano),
-				},
-			})
-		}
-		return
-	}
-
-	if st.activeCLIRetryID != "" {
-		tr.closeActiveCLIRetry(st, now, false, "开始下一轮重试")
-	}
-	st.cliRetrySeq++
-	st.activeCLIRetryID = fmt.Sprintf("cli-retry-%d-%d", st.attempt, st.cliRetrySeq)
-	st.activeCLIRetryStart = now
-	useEv := store.ToolEvent{
-		ID:        st.activeCLIRetryID,
-		Type:      "tool_use",
-		ToolName:  "自动重试",
-		Input:     retryLabel,
-		Output:    clipToolProgressTail(strings.TrimSpace(ev.Err), maxToolProgressPreviewBytes, maxToolProgressPreviewLines),
-		Status:    "pending",
-		Timestamp: nowUTC,
-	}
-	evMsgID, rev, stampedTE := tr.seg.appendToolUse(useEv)
-	tr.e.mu.Lock()
-	tr.slot.lastEventAt = nowUTC
-	tr.slot.lastActivity = retryLabel
-	tr.e.mu.Unlock()
-	tr.e.broker.Publish(tr.task.topicID, SSEEvent{
-		Type: "tool_event",
-		Data: map[string]any{"messageId": evMsgID, "agentId": tr.agent.ID, "event": stampedTE, "rev": rev},
-	})
-}
-
 func usageAdvanced(prev *store.Usage, ev runtime.Event) bool {
 	if prev == nil {
 		return ev.OutputTokens > 0 || ev.ReasoningTokens > 0 || ev.InputTokens > 0
@@ -699,27 +611,4 @@ func (tr *turnRunner) publishLiveUsage(liveAttempt *store.Usage) {
 	}
 	tr.lastPublishedUsage = live
 	tr.seg.setUsage(&live)
-}
-
-func formatCLIRetrySummary(ev runtime.Event) string {
-	var parts []string
-	switch {
-	case ev.RetryAttempt > 0 && ev.RetryMaxAttempts > 0:
-		parts = append(parts, fmt.Sprintf("第 %d/%d 次重试", ev.RetryAttempt, ev.RetryMaxAttempts))
-	case ev.RetryAttempt > 0:
-		parts = append(parts, fmt.Sprintf("第 %d 次重试", ev.RetryAttempt))
-	case strings.TrimSpace(ev.Text) != "":
-		parts = append(parts, strings.TrimSpace(ev.Text))
-	default:
-		parts = append(parts, "自动重试中")
-	}
-	if ev.RetryDelayMS > 0 {
-		sec := float64(ev.RetryDelayMS) / 1000.0
-		if sec >= 10 {
-			parts = append(parts, fmt.Sprintf("%.0fs 后", sec))
-		} else {
-			parts = append(parts, fmt.Sprintf("%.1fs 后", sec))
-		}
-	}
-	return strings.Join(parts, " · ")
 }

@@ -14,6 +14,8 @@ type piEventParser struct {
 	pendingErr       string
 	streamedText     string
 	streamedThinking string
+	expectSettled    bool
+	compacting       bool
 	modelMu          sync.RWMutex
 	model            string
 	accIn            int
@@ -46,6 +48,7 @@ type piAssistantMessage struct {
 
 type piEventEnvelope struct {
 	Type                  string          `json:"type"`
+	Reason                string          `json:"reason"`
 	WillRetry             *bool           `json:"willRetry"`
 	ToolCallID            string          `json:"toolCallId"`
 	ToolName              string          `json:"toolName"`
@@ -122,8 +125,11 @@ func (p *piEventParser) HandleEvent(line []byte, emit func(Event)) bool {
 	case "auto_retry_start", "auto_retry_end":
 		p.handleRetryEvent(&env, emit)
 
+	case "compaction_start", "compaction_end":
+		p.handleCompactionEvent(&env, emit)
+
 	case "agent_end":
-		if env.WillRetry != nil && *env.WillRetry {
+		if p.expectSettled || p.compacting || (env.WillRetry != nil && *env.WillRetry) {
 			return false
 		}
 		fallthrough
@@ -194,7 +200,7 @@ func (p *piEventParser) handleMessageEnd(msg *piAssistantMessage, emit func(Even
 	emitUnstreamedDelta(fullThinking.String(), p.streamedThinking, EventThinkingDelta, emit)
 	emitUnstreamedDelta(fullText.String(), p.streamedText, EventTextDelta, emit)
 	if strings.EqualFold(strings.TrimSpace(msg.StopReason), "length") {
-		emit(Event{Kind: EventError, Err: "模型输出达到单次上限被截断 (stopReason=length)"})
+		p.pendingErr = "模型输出达到单次上限被截断 (stopReason=length)"
 	}
 }
 
@@ -289,6 +295,46 @@ func (p *piEventParser) handleRetryEvent(env *piEventEnvelope, emit func(Event))
 		RetryAttempt: env.Attempt,
 		RetrySuccess: env.Success,
 		Err:          errMsg,
+	})
+}
+
+func (p *piEventParser) handleCompactionEvent(env *piEventEnvelope, emit func(Event)) {
+	reason := strings.TrimSpace(env.Reason)
+	if env.Type == "compaction_start" {
+		p.compacting = true
+		emit(Event{
+			Kind:              EventCompaction,
+			CompactionPhase:   "start",
+			CompactionTrigger: reason,
+		})
+		return
+	}
+	p.compacting = false
+	var res struct {
+		Summary              string `json:"summary"`
+		TokensBefore         int    `json:"tokensBefore"`
+		EstimatedTokensAfter int    `json:"estimatedTokensAfter"`
+	}
+	if len(bytes.TrimSpace(env.Result)) > 0 {
+		_ = json.Unmarshal(env.Result, &res)
+	}
+	errMsg := strings.TrimSpace(env.ErrorMessage)
+	ok := !env.Aborted && errMsg == ""
+	if env.Aborted && errMsg == "" {
+		errMsg = "压缩已取消"
+	}
+	if ok && env.WillRetry != nil && *env.WillRetry {
+		p.pendingErr = ""
+	}
+	emit(Event{
+		Kind:                   EventCompaction,
+		CompactionPhase:        "end",
+		CompactionTrigger:      reason,
+		CompactionTokensBefore: res.TokensBefore,
+		CompactionTokensAfter:  res.EstimatedTokensAfter,
+		CompactionSuccess:      ok,
+		Text:                   strings.TrimSpace(res.Summary),
+		Err:                    errMsg,
 	})
 }
 

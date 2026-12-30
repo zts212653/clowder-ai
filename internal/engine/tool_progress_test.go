@@ -371,3 +371,99 @@ func TestEngineToolEvents300LargeCallsBoundedInSQLite(t *testing.T) {
 		t.Fatalf("persisted tool_events_json invalid: len=%d cap=%d utf8=%v", len(rawToolEvents), store.MaxPersistedToolEventsBytes, utf8.ValidString(rawToolEvents))
 	}
 }
+
+func TestEngineCompactionProgressLifecycleAndWatchdog(t *testing.T) {
+	t.Parallel()
+
+	compacting := make(chan struct{})
+	releaseFinish := make(chan struct{})
+
+	eng, st := setupTestEngine(t, func(ctx context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-cmp"})
+		emit(runtime.Event{Kind: runtime.EventCompaction, CompactionPhase: "start", CompactionTrigger: "auto", CompactionTokensBefore: 150000})
+		close(compacting)
+
+		// Keep emitting compaction progress across multiple stall ticks to verify watchdog reset.
+		for i := 0; i < 3; i++ {
+			select {
+			case <-time.After(35 * time.Millisecond):
+				emit(runtime.Event{Kind: runtime.EventCompaction, CompactionPhase: "progress", Text: fmt.Sprintf("chunk %d ", i+1), ToolOutputReplace: false})
+			case <-ctx.Done():
+				return
+			}
+		}
+		select {
+		case <-releaseFinish:
+		case <-ctx.Done():
+			return
+		}
+		emit(runtime.Event{
+			Kind:                   runtime.EventCompaction,
+			CompactionPhase:        "end",
+			CompactionTrigger:      "auto",
+			CompactionTokensBefore: 150000,
+			CompactionTokensAfter:  32000,
+			CompactionSuccess:      true,
+			Text:                   "保留了核心决策",
+			DurationMS:             4200,
+		})
+		// Standalone end-only compaction (e.g. legacy compact_boundary / thread/compacted)
+		emit(runtime.Event{
+			Kind:                   runtime.EventCompaction,
+			CompactionPhase:        "end",
+			CompactionTrigger:      "manual",
+			CompactionTokensBefore: 60000,
+			CompactionSuccess:      true,
+		})
+		// Unclosed start auto-closes once model resumes prose output
+		emit(runtime.Event{Kind: runtime.EventCompaction, CompactionPhase: "start"})
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "继续完成任务。"})
+	})
+	// Tight modelTimeout (90ms): total compaction sleep (~105ms) would stall if compaction events did not reset watchdog.
+	eng.SetTurnStallConfigForTest(90*time.Millisecond, 500*time.Millisecond, 200*time.Millisecond, time.Second, 15*time.Millisecond, nil)
+
+	tp := mustTopicTitle(t, st, "上下文压缩感知与看门狗保活")
+	mustPost(t, eng, tp.ID, "@claude 继续分析")
+	<-compacting
+
+	waitUntil(t, 3*time.Second, func() bool {
+		if s, ok := eng.ActiveAgentStates(tp.ID)["claude"]; ok {
+			return s.Activity == "正在压缩上下文" && s.LastEventAt != nil
+		}
+		return false
+	}, "active agent activity reflects compaction")
+
+	close(releaseFinish)
+	eng.Wait()
+
+	finalMsg := persistedAgentMessage(t, st, tp.ID)
+	if finalMsg.Status != store.StatusComplete || !strings.Contains(finalMsg.Content, "继续完成任务") {
+		t.Fatalf("unexpected final msg: status=%q err=%q content=%q", finalMsg.Status, finalMsg.ErrorText, finalMsg.Content)
+	}
+	if finalMsg.Usage != nil && finalMsg.Usage.ToolCalls != 0 {
+		t.Fatalf("compaction must not inflate ToolCalls, got %d", finalMsg.Usage.ToolCalls)
+	}
+	var uses, results []store.ToolEvent
+	for _, ev := range finalMsg.ToolEvents {
+		if ev.ToolName != compactionStepToolName {
+			continue
+		}
+		if ev.Type == "tool_use" {
+			uses = append(uses, ev)
+		} else if ev.Type == "tool_result" {
+			results = append(results, ev)
+		}
+	}
+	if len(uses) != 3 || len(results) != 3 {
+		t.Fatalf("expected 3 paired compaction steps, got uses=%d results=%d: %+v", len(uses), len(results), finalMsg.ToolEvents)
+	}
+	if results[0].Status != "ok" || results[0].DurationMS != 4200 || !strings.Contains(results[0].Output, "150k → 32k tokens") || !strings.Contains(results[0].Output, "保留了核心决策") {
+		t.Fatalf("unexpected first compaction result: %+v", results[0])
+	}
+	if uses[1].Input != "手动压缩 · 压缩前 60k tokens" || results[1].Status != "ok" {
+		t.Fatalf("unexpected standalone end compaction: use=%+v res=%+v", uses[1], results[1])
+	}
+	if results[2].Status != "ok" || results[2].Output != "压缩完成" {
+		t.Fatalf("expected unclosed compaction to auto-close on prose: %+v", results[2])
+	}
+}

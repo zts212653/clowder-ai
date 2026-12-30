@@ -37,6 +37,7 @@ const (
 	EventToolProgress  EventKind = "tool_progress"
 	EventToolResult    EventKind = "tool_result"
 	EventRetry         EventKind = "retry"
+	EventCompaction    EventKind = "compaction"
 	EventUsage         EventKind = "usage"
 	EventError         EventKind = "error"
 	EventDone          EventKind = "done"
@@ -51,37 +52,42 @@ type ToolImage struct {
 }
 
 type Event struct {
-	Kind              EventKind
-	SessionID         string
-	Model             string
-	FromModel         string
-	ReasoningEffort   string
-	FromEffort        string
-	ServiceTier       *string // nil for notifications without a thread response
-	Text              string
-	ToolUseID         string
-	ToolName          string
-	ToolInput         string
-	ToolOutput        string
-	ToolOutputReplace bool   // true when EventToolProgress carries a cumulative snapshot instead of an append delta
-	ToolStatus        string // ok | error
-	ToolExitCode      *int
-	ToolImages        []ToolImage
-	ReplyImage        bool   // true when ToolImages came directly from assistant reply content (not a tool call)
-	RetryPhase        string // start | end (for EventRetry)
-	RetryAttempt      int
-	RetryMaxAttempts  int
-	RetryDelayMS      int64
-	RetrySuccess      bool
-	InputTokens       int
-	OutputTokens      int
-	CacheReadTokens   int
-	CacheWriteTokens  int
-	ReasoningTokens   int
-	DurationMS        int64
-	APIDurationMS     int64
-	CostUSD           float64
-	Err               string
+	Kind                   EventKind
+	SessionID              string
+	Model                  string
+	FromModel              string
+	ReasoningEffort        string
+	FromEffort             string
+	ServiceTier            *string // nil for notifications without a thread response
+	Text                   string
+	ToolUseID              string
+	ToolName               string
+	ToolInput              string
+	ToolOutput             string
+	ToolOutputReplace      bool   // true when EventToolProgress carries a cumulative snapshot instead of an append delta
+	ToolStatus             string // ok | error
+	ToolExitCode           *int
+	ToolImages             []ToolImage
+	ReplyImage             bool   // true when ToolImages came directly from assistant reply content (not a tool call)
+	RetryPhase             string // start | end (for EventRetry)
+	RetryAttempt           int
+	RetryMaxAttempts       int
+	RetryDelayMS           int64
+	RetrySuccess           bool
+	CompactionPhase        string // start | progress | end (for EventCompaction)
+	CompactionTrigger      string // auto | manual | threshold | overflow (optional)
+	CompactionTokensBefore int
+	CompactionTokensAfter  int
+	CompactionSuccess      bool
+	InputTokens            int
+	OutputTokens           int
+	CacheReadTokens        int
+	CacheWriteTokens       int
+	ReasoningTokens        int
+	DurationMS             int64
+	APIDurationMS          int64
+	CostUSD                float64
+	Err                    string
 }
 
 type Attachment struct {

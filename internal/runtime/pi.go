@@ -401,6 +401,7 @@ func (s *piRunSession) runReaderLoop() {
 
 		var env struct {
 			ID      string          `json:"id"`
+			Command string          `json:"command"`
 			Type    string          `json:"type"`
 			Success bool            `json:"success"`
 			Error   string          `json:"error"`
@@ -411,6 +412,20 @@ func (s *piRunSession) runReaderLoop() {
 		}
 
 		if env.Type == "response" && env.ID != "" {
+			handledPrompt := false
+			if env.Success && env.Command == "prompt" && len(bytes.TrimSpace(env.Data)) > 0 {
+				var pdata struct {
+					Disposition string `json:"disposition"`
+				}
+				if json.Unmarshal(env.Data, &pdata) == nil {
+					switch strings.ToLower(strings.TrimSpace(pdata.Disposition)) {
+					case "started", "queued":
+						s.parser.expectSettled = true
+					case "handled":
+						handledPrompt = true
+					}
+				}
+			}
 			s.handle.pendingMu.Lock()
 			ch, ok := s.handle.pending[env.ID]
 			if ok {
@@ -419,6 +434,12 @@ func (s *piRunSession) runReaderLoop() {
 			s.handle.pendingMu.Unlock()
 			if ok {
 				ch <- piRPCResponse{Success: env.Success, Error: env.Error, Data: env.Data}
+			}
+			if handledPrompt {
+				sawSettled = true
+				s.markSettled()
+				s.handle.closeStdin()
+				break
 			}
 			continue
 		}

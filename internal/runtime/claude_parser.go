@@ -7,26 +7,28 @@ import (
 )
 
 type claudeStreamParser struct {
-	currentMsgID          string
-	streamedMsgIDs        map[string]bool
-	streamedThinkIDs      map[string]bool
-	toolNames             map[string]string
-	activeParentTools     map[string]bool
-	subagentSteps         map[string][]string
-	model                 string
-	lastSyntheticAPIError string
-	emittedSessionInit    bool
-	lastResultIsError     bool
-	accInputTokens        int
-	accOutputTokens       int
-	accCacheReadTokens    int
-	accCacheWriteTokens   int
-	accReasoningTokens    int
-	maxDurationMS         int64
-	maxAPIDurationMS      int64
-	maxCostUSD            float64
-	onRateLimit           func(ClaudeRateLimitInfo)
-	onUserReplay          func(uuid string)
+	currentMsgID            string
+	streamedMsgIDs          map[string]bool
+	streamedThinkIDs        map[string]bool
+	toolNames               map[string]string
+	activeParentTools       map[string]bool
+	subagentSteps           map[string][]string
+	model                   string
+	lastSyntheticAPIError   string
+	emittedSessionInit      bool
+	lastResultIsError       bool
+	compacting              bool
+	awaitingCompactBoundary bool
+	accInputTokens          int
+	accOutputTokens         int
+	accCacheReadTokens      int
+	accCacheWriteTokens     int
+	accReasoningTokens      int
+	maxDurationMS           int64
+	maxAPIDurationMS        int64
+	maxCostUSD              float64
+	onRateLimit             func(ClaudeRateLimitInfo)
+	onUserReplay            func(uuid string)
 }
 
 type claudeStreamEnvelope struct {
@@ -64,6 +66,20 @@ type claudeStreamEnvelope struct {
 	Message                *claudeStreamMessage       `json:"message"`
 	ToolUseResult          json.RawMessage            `json:"tool_use_result"`
 	RateLimitInfo          *claudeStreamRateLimit     `json:"rate_limit_info"`
+	CompactMetadata        *claudeCompactMetadata     `json:"compact_metadata"`
+	CompactMetadataCamel   *claudeCompactMetadata     `json:"compactMetadata"`
+	CompactResult          string                     `json:"compact_result"`
+	CompactError           string                     `json:"compact_error"`
+}
+
+type claudeCompactMetadata struct {
+	Trigger         string `json:"trigger"`
+	PreTokens       int    `json:"pre_tokens"`
+	PreTokensCamel  int    `json:"preTokens"`
+	PostTokens      int    `json:"post_tokens"`
+	PostTokensCamel int    `json:"postTokens"`
+	DurationMS      int64  `json:"duration_ms"`
+	DurationMSCamel int64  `json:"durationMs"`
 }
 
 type claudeStreamUsage struct {
@@ -265,6 +281,113 @@ func (p *claudeStreamParser) handleSystemEvent(env *claudeStreamEnvelope, emit f
 				p.emitSubagentProgress(targetID, line, emit)
 			}
 		}
+	case "status":
+		st := strings.ToLower(strings.TrimSpace(env.Status))
+		if parentID := strings.TrimSpace(env.ParentToolUseID); parentID != "" {
+			if st == "compacting" {
+				p.emitSubagentProgress(parentID, "正在压缩上下文", emit)
+			}
+			return
+		}
+		if st == "compacting" {
+			if p.awaitingCompactBoundary {
+				p.flushPendingCompactionSuccess(emit)
+			}
+			if !p.compacting {
+				p.compacting = true
+				p.awaitingCompactBoundary = false
+				emit(Event{
+					Kind:            EventCompaction,
+					CompactionPhase: "start",
+				})
+			}
+		} else if st == "" && (p.compacting || env.CompactResult != "" || env.CompactError != "") {
+			res := strings.ToLower(strings.TrimSpace(env.CompactResult))
+			cerr := strings.TrimSpace(env.CompactError)
+			switch {
+			case res == "success":
+				// Modern Claude emits status:null + compact_result:success right before
+				// compact_boundary; wait for compact_boundary so a single compaction emits one end.
+				if p.compacting {
+					p.compacting = false
+					p.awaitingCompactBoundary = true
+				}
+			case res == "failed" || res == "error" || res == "cancelled" || res == "canceled" || res == "aborted" || cerr != "":
+				p.compacting = false
+				p.awaitingCompactBoundary = false
+				cancelled := res == "cancelled" || res == "canceled" || res == "aborted" || strings.EqualFold(cerr, "aborted")
+				errMsg := cerr
+				if errMsg == "" {
+					if cancelled {
+						errMsg = "压缩已取消"
+					} else {
+						errMsg = "上下文压缩失败"
+					}
+				}
+				emit(Event{
+					Kind:              EventCompaction,
+					CompactionPhase:   "end",
+					CompactionSuccess: false,
+					Err:               errMsg,
+				})
+			default:
+				if p.compacting {
+					p.compacting = false
+					p.awaitingCompactBoundary = false
+					emit(Event{
+						Kind:              EventCompaction,
+						CompactionPhase:   "end",
+						CompactionSuccess: true,
+					})
+				}
+			}
+		}
+	case "compact_progress":
+		detail := firstNonEmptyStr(env.Description, env.Summary, env.Status)
+		if parentID := strings.TrimSpace(env.ParentToolUseID); parentID != "" {
+			if detail != "" {
+				p.emitSubagentProgress(parentID, "压缩上下文 · "+detail, emit)
+			}
+			return
+		}
+		if !p.compacting {
+			p.compacting = true
+			p.awaitingCompactBoundary = false
+			emit(Event{
+				Kind:            EventCompaction,
+				CompactionPhase: "start",
+				Text:            detail,
+			})
+		} else if detail != "" {
+			emit(Event{
+				Kind:              EventCompaction,
+				CompactionPhase:   "progress",
+				Text:              detail,
+				ToolOutputReplace: true,
+			})
+		}
+	case "compact_boundary":
+		if strings.TrimSpace(env.ParentToolUseID) != "" {
+			return
+		}
+		p.compacting = false
+		p.awaitingCompactBoundary = false
+		meta := env.CompactMetadata
+		if meta == nil {
+			meta = env.CompactMetadataCamel
+		}
+		ev := Event{
+			Kind:              EventCompaction,
+			CompactionPhase:   "end",
+			CompactionSuccess: true,
+		}
+		if meta != nil {
+			ev.CompactionTrigger = strings.TrimSpace(meta.Trigger)
+			ev.CompactionTokensBefore = firstPositiveInt(meta.PreTokens, meta.PreTokensCamel)
+			ev.CompactionTokensAfter = firstPositiveInt(meta.PostTokens, meta.PostTokensCamel)
+			ev.DurationMS = firstPositiveInt64(meta.DurationMS, meta.DurationMSCamel)
+		}
+		emit(ev)
 	}
 }
 
@@ -296,10 +419,24 @@ func (p *claudeStreamParser) handleToolProgressEvent(env *claudeStreamEnvelope, 
 	})
 }
 
+func (p *claudeStreamParser) flushPendingCompactionSuccess(emit func(Event)) {
+	if !p.awaitingCompactBoundary {
+		return
+	}
+	p.compacting = false
+	p.awaitingCompactBoundary = false
+	emit(Event{
+		Kind:              EventCompaction,
+		CompactionPhase:   "end",
+		CompactionSuccess: true,
+	})
+}
+
 func (p *claudeStreamParser) handleStreamEvent(env *claudeStreamEnvelope, emit func(Event)) {
 	if strings.TrimSpace(env.ParentToolUseID) != "" || env.Event == nil {
 		return
 	}
+	p.flushPendingCompactionSuccess(emit)
 	switch env.Event.Type {
 	case "message_start":
 		if env.Event.Message != nil {
@@ -346,6 +483,7 @@ func (p *claudeStreamParser) handleAssistantEvent(env *claudeStreamEnvelope, emi
 		}
 		return
 	}
+	p.flushPendingCompactionSuccess(emit)
 	if model := normalizeStreamModel(env.Message.Model); model != "" && model != p.model {
 		p.model = model
 		emit(Event{Kind: EventModelUpdate, Model: model})
@@ -456,6 +594,7 @@ func (p *claudeStreamParser) handleUserEvent(env *claudeStreamEnvelope, emit fun
 }
 
 func (p *claudeStreamParser) handleResultEvent(env *claudeStreamEnvelope, emit func(Event)) {
+	p.flushPendingCompactionSuccess(emit)
 	p.lastResultIsError = env.IsError || (env.Subtype != "" && env.Subtype != "success")
 	if env.SessionID != "" && !p.emittedSessionInit {
 		p.emittedSessionInit = true

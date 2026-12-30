@@ -96,6 +96,13 @@ func (p *codexAppServerParser) handleItemStarted(params json.RawMessage, emit fu
 			buildCodexSubAgentActivityInput(it.AgentPath, it.Kind, it.Model, it.ReasoningEffort),
 			emit,
 		)
+	case "contextCompaction", "context_compaction":
+		p.activeCompactItemID = firstNonEmptyStr(it.ID, "codex-compaction")
+		p.compactedByItem = false
+		emit(Event{
+			Kind:            EventCompaction,
+			CompactionPhase: "start",
+		})
 	}
 }
 
@@ -170,6 +177,20 @@ func (p *codexAppServerParser) handleItemCompleted(params json.RawMessage, emit 
 		p.handleCompletedCollabAgentToolCall(it, emit)
 	case "subAgentActivity", "sub_agent_activity":
 		p.handleCompletedSubAgentActivity(it, emit)
+	case "contextCompaction", "context_compaction":
+		p.activeCompactItemID = ""
+		p.compactedByItem = true
+		ok := !strings.EqualFold(it.Status, "failed") && !strings.EqualFold(it.Status, "error")
+		errMsg := ""
+		if !ok {
+			errMsg = firstNonEmptyStr(compactJSONOrEmpty(it.Error), "上下文压缩失败")
+		}
+		emit(Event{
+			Kind:              EventCompaction,
+			CompactionPhase:   "end",
+			CompactionSuccess: ok,
+			Err:               errMsg,
+		})
 	case "agentMessage", "agent_message":
 		if it.Text != "" && !p.streamedItems[it.ID] {
 			txt := it.Text
