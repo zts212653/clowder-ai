@@ -521,3 +521,161 @@ func TestTopicCLISpawnHelpDistinguishesStandaloneAndSubtopic(t *testing.T) {
 		}
 	}
 }
+
+func TestTopicCLIArchiveAndUnarchive(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "topic-archive-cli.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	for _, a := range []store.Agent{
+		{ID: "claude", Name: "Claude", DisplayName: "Claude", Adapter: "mock", Available: true},
+		{ID: "codex", Name: "Codex", DisplayName: "Codex", Adapter: "mock", Available: true},
+	} {
+		if _, err := st.CreateAgent(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var apiURL string
+	busyStarted := make(chan struct{}, 2)
+	busyRelease := make(chan struct{})
+	reg := runtime.NewDefaultRegistry()
+	reg.Register("mock", &runtime.MockRunner{
+		Handler: func(runCtx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			if req.AgentID == "codex" {
+				busyStarted <- struct{}{}
+				select {
+				case <-busyRelease:
+				case <-runCtx.Done():
+				}
+				return
+			}
+			var out bytes.Buffer
+			err := runTopicCLI([]string{"archive", "--api", apiURL, "--json"}, "", nil, &out)
+			if err != nil {
+				t.Errorf("in-turn topic archive failed: %v", err)
+				return
+			}
+			var res engine.TopicArchiveResult
+			if uErr := json.Unmarshal(out.Bytes(), &res); uErr != nil || !res.Deferred || !res.Applied {
+				t.Errorf("in-turn archive json=%s err=%v", out.String(), uErr)
+			}
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "好的，已安排归档。"})
+		},
+	})
+	eng := engine.New(st, reg)
+	srv := server.New(st, eng, reg)
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	apiURL = ts.URL
+	eng.SetCLIEnv(ts.URL, "clowder", "")
+
+	t1, _ := st.CreateTopic(ctx, store.Topic{Title: "当前话题", LeadAgentID: "claude"}, nil)
+	t2, _ := st.CreateTopic(ctx, store.Topic{Title: "另一话题"}, nil)
+	child, _ := st.CreateTopic(ctx, store.Topic{Title: "子话题", SourceTopicID: t2.ID, SpawnDepth: 1}, nil)
+	daily, _ := st.CreateTopic(ctx, store.Topic{Title: "日常", ExternalKey: store.CompanionTopicExternalKey}, nil)
+
+	t.Setenv("CLOWDER_API_URL", ts.URL)
+	t.Setenv("CLOWDER_TOPIC_ID", t1.ID)
+	t.Setenv("CLOWDER_AGENT_ID", "")
+
+	// Help output exposes archive & unarchive.
+	var helpOut bytes.Buffer
+	if err := runTopicCLI([]string{"--help"}, "", nil, &helpOut); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(helpOut.String(), "topic archive") || !strings.Contains(helpOut.String(), "topic unarchive") {
+		t.Fatalf("topic help missing archive/unarchive:\n%s", helpOut.String())
+	}
+
+	// 1. Default CLOWDER_TOPIC_ID archive + idempotent repeat + restore alias + idempotent unarchive.
+	var out bytes.Buffer
+	if err := runTopicCLI([]string{"archive"}, "", nil, &out); err != nil {
+		t.Fatalf("archive default topic: %v", err)
+	}
+	if !strings.Contains(out.String(), "已归档话题「当前话题」") {
+		t.Fatalf("unexpected archive output: %s", out.String())
+	}
+	if tp, _ := st.GetTopic(ctx, t1.ID); !tp.Archived {
+		t.Fatalf("expected t1 archived")
+	}
+	out.Reset()
+	if err := runTopicCLI([]string{"archive"}, "", nil, &out); err != nil || !strings.Contains(out.String(), "已处于归档状态") {
+		t.Fatalf("idempotent archive out=%q err=%v", out.String(), err)
+	}
+	out.Reset()
+	if err := runTopicCLI([]string{"restore", "--json"}, "", nil, &out); err != nil {
+		t.Fatalf("restore default topic: %v", err)
+	}
+	var unarchRes engine.TopicArchiveResult
+	if err := json.Unmarshal(out.Bytes(), &unarchRes); err != nil || !unarchRes.Applied || unarchRes.Topic.Archived {
+		t.Fatalf("unexpected unarchive json: %s (err=%v)", out.String(), err)
+	}
+	out.Reset()
+	if err := runTopicCLI([]string{"unarchive"}, "", nil, &out); err != nil || !strings.Contains(out.String(), "无需恢复") {
+		t.Fatalf("idempotent unarchive out=%q err=%v", out.String(), err)
+	}
+
+	// 2. Positional target overrides CLOWDER_TOPIC_ID (never archives current topic by mistake) + --subtree.
+	out.Reset()
+	if err := runTopicCLI([]string{"archive", t2.ID, "--subtree"}, "", nil, &out); err != nil {
+		t.Fatalf("subtree archive positional: %v", err)
+	}
+	if !strings.Contains(out.String(), "1 个子话题") {
+		t.Fatalf("unexpected subtree output: %s", out.String())
+	}
+	if got1, _ := st.GetTopic(ctx, t1.ID); got1.Archived {
+		t.Fatalf("positional archive must not archive CLOWDER_TOPIC_ID")
+	}
+	if got2, _ := st.GetTopic(ctx, t2.ID); !got2.Archived {
+		t.Fatalf("expected t2 archived")
+	}
+	if gotChild, _ := st.GetTopic(ctx, child.ID); !gotChild.Archived {
+		t.Fatalf("expected child archived by --subtree")
+	}
+	if err := runTopicCLI([]string{"unarchive", "--topic", t2.ID}, "", nil, io.Discard); err != nil {
+		t.Fatalf("unarchive --topic t2: %v", err)
+	}
+
+	// 3. Invalid flag combinations and protected daily topic return errors.
+	for _, badArgs := range [][]string{
+		{"archive", "--topic", t1.ID, t2.ID},
+		{"archive", t1.ID, t2.ID},
+		{"archive", "--topic", ""},
+		{"archive", "--topic", daily.ID},
+		{"unarchive", "--force"},
+	} {
+		if err := runTopicCLI(badArgs, "", nil, io.Discard); err == nil {
+			t.Fatalf("expected error for args %v", badArgs)
+		}
+	}
+
+	// 4. Busy target rejected without --force and archived with --force.
+	if _, err := eng.PostUserMessage(ctx, engine.PostInput{TopicID: t2.ID, SenderName: "User", Content: "@codex 跑任务"}); err != nil {
+		t.Fatal(err)
+	}
+	<-busyStarted
+	if err := runTopicCLI([]string{"archive", "--topic", t2.ID}, "", nil, io.Discard); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("expected busy error hinting --force, got %v", err)
+	}
+	if err := runTopicCLI([]string{"archive", "--topic", t2.ID, "--force"}, "", nil, io.Discard); err != nil {
+		t.Fatalf("forced busy archive failed: %v", err)
+	}
+	close(busyRelease)
+	eng.Wait()
+
+	// 5. In-turn self-archive from active agent completes reply and archives cleanly via HTTP.
+	t.Setenv("CLOWDER_TOPIC_ID", t1.ID)
+	t.Setenv("CLOWDER_AGENT_ID", "claude")
+	if _, err := eng.PostUserMessage(ctx, engine.PostInput{TopicID: t1.ID, SenderName: "User", Content: "@claude 把这个话题归档吧"}); err != nil {
+		t.Fatal(err)
+	}
+	eng.Wait()
+	if got1, _ := st.GetTopic(ctx, t1.ID); !got1.Archived || got1.UnreadCount != 0 {
+		t.Fatalf("expected t1 archived with 0 unread after in-turn CLI archive, got %+v", got1)
+	}
+}

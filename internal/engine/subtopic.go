@@ -682,28 +682,27 @@ func (e *Engine) resolveSpawnTargets(ctx context.Context, rawTargets []string, t
 // ArchiveTopicSubtree archives rootTopicID together with all active descendant topics
 // using one shared ArchivedAt timestamp.
 func (e *Engine) ArchiveTopicSubtree(ctx context.Context, rootTopicID string) (ArchiveSubtreeResult, error) {
-	archiveIDs, err := e.store.ListSubtreeArchiveTargets(ctx, rootTopicID)
+	root, err := e.store.GetTopic(ctx, strings.TrimSpace(rootTopicID))
+	if err != nil {
+		return ArchiveSubtreeResult{}, err
+	}
+	if err := validateArchivableTopic(root); err != nil {
+		return ArchiveSubtreeResult{}, err
+	}
+	archiveIDs, err := e.store.ListSubtreeArchiveTargets(ctx, root.ID)
 	if err != nil {
 		return ArchiveSubtreeResult{}, err
 	}
 	now := time.Now().UTC()
 	archived := make([]string, 0, len(archiveIDs))
 	for _, id := range archiveIDs {
-		updated, canceledApprovals, aErr := e.store.ArchiveTopicTx(ctx, id, now, store.ApprovalArchivedTopicCancelReason)
+		updated, aErr := e.archiveOneTopic(ctx, id, now, false)
 		if errors.Is(aErr, store.ErrNotFound) {
 			continue
 		}
 		if aErr != nil {
 			return ArchiveSubtreeResult{ArchivedIDs: archived}, aErr
 		}
-		e.cancelSlots(id, "")
-		e.CancelEndlessTimer(id)
-		e.publishQueueUpdated(id)
-		for _, apr := range canceledApprovals {
-			e.publishApprovalUpdated(apr)
-		}
-		e.CleanupTopicScratch(ctx, updated)
-		e.publishTopicUpdated(updated)
 		archived = append(archived, updated.ID)
 	}
 	return ArchiveSubtreeResult{

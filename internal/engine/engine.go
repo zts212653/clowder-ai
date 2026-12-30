@@ -672,19 +672,14 @@ func (e *Engine) ActiveAgentStates(topicID string) map[string]ActiveAgentState {
 }
 
 func (e *Engine) ArchiveTopic(ctx context.Context, topicID string) (store.Topic, error) {
-	updated, canceledApprovals, err := e.store.ArchiveTopicTx(ctx, topicID, time.Now().UTC(), store.ApprovalArchivedTopicCancelReason)
+	tp, err := e.store.GetTopic(ctx, strings.TrimSpace(topicID))
 	if err != nil {
 		return store.Topic{}, err
 	}
-	e.cancelSlots(topicID, "")
-	e.CancelEndlessTimer(topicID)
-	e.publishQueueUpdated(topicID)
-	for _, apr := range canceledApprovals {
-		e.publishApprovalUpdated(apr)
+	if err := validateArchivableTopic(tp); err != nil {
+		return store.Topic{}, err
 	}
-	e.CleanupTopicScratch(ctx, updated)
-	e.PublishArchiveChange(ctx, updated)
-	return updated, nil
+	return e.archiveOneTopic(ctx, tp.ID, time.Now().UTC(), true)
 }
 
 // UnarchiveTopic restores an archived topic back to the active sidebar list.

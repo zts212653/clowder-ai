@@ -498,7 +498,7 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		}
 		updated, err := s.engine.ArchiveTopic(r.Context(), id)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
+			writeTopicArchiveErr(w, err)
 			return
 		}
 		s.forgetTopic(updated.ID)

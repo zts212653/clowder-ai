@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -85,6 +86,7 @@ func TestSpawnSubtopicInheritanceAutoTagAndGuardrails(t *testing.T) {
 		src.ID,
 		"topic spawn",
 		"topic detach",
+		"topic archive|unarchive",
 	} {
 		if !strings.Contains(sys, want) {
 			t.Fatalf("expected system prompt to contain %q\n---\n%s", want, sys)
@@ -400,4 +402,189 @@ func TestRSISubtopicBlindIsolationHidesParallelSiblings(t *testing.T) {
 	if len(hintsA) != 1 || hintsA[0].TopicID != pb.ID || len(eng.SameProjectActivePeers(ctx, pa, names)) != 2 {
 		t.Fatalf("concurrent hints wrong: A=%+v", hintsA)
 	}
+}
+
+func TestSetTopicArchiveLifecycleAndGuards(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	var eng *Engine
+	var st *store.Store
+	var mode string
+	release := make(chan struct{})
+	started := make(chan struct{}, 4)
+
+	eng, st = setupTestEngine(t, func(runCtx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		topicID := req.Env["CLOWDER_TOPIC_ID"]
+		agentID := req.Env["CLOWDER_AGENT_ID"]
+		switch mode {
+		case "self-archive":
+			res, err := eng.SetTopicArchive(ctx, TopicArchiveInput{TopicID: topicID, Archived: true, FromAgentID: agentID, FromTopicID: topicID})
+			if err != nil || !res.Deferred || !res.Applied {
+				t.Errorf("self-archive res=%+v err=%v", res, err)
+			}
+			// Must remain active until the turn completes cleanly.
+			if tp, _ := st.GetTopic(ctx, topicID); tp.Archived {
+				t.Errorf("topic archived prematurely mid-turn")
+			}
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "已帮你归档该话题。"})
+		case "cancel-and-handoff-conflict":
+			if _, err := eng.SetTopicArchive(ctx, TopicArchiveInput{TopicID: topicID, Archived: true, FromAgentID: agentID, FromTopicID: topicID}); err != nil {
+				t.Errorf("schedule archive: %v", err)
+			}
+			if _, err := eng.QueueHandoff(ctx, QueueHandoffInput{TopicID: topicID, FromAgentID: agentID, Targets: []string{"codex"}, Goal: "冲突测试"}); err == nil {
+				t.Errorf("expected handoff to conflict with scheduled archive")
+			}
+			res, err := eng.SetTopicArchive(ctx, TopicArchiveInput{TopicID: topicID, Archived: false, FromAgentID: agentID, FromTopicID: topicID})
+			if err != nil || !res.Applied || !res.Deferred {
+				t.Errorf("cancel deferred archive res=%+v err=%v", res, err)
+			}
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "好的，先不归档。"})
+		case "error-skips-archive":
+			if _, err := eng.SetTopicArchive(ctx, TopicArchiveInput{TopicID: topicID, Archived: true, FromAgentID: agentID, FromTopicID: topicID}); err != nil {
+				t.Errorf("schedule archive: %v", err)
+			}
+			emit(runtime.Event{Kind: runtime.EventError, Err: "boom"})
+		case "queued-skips-archive":
+			if agentID == "claude" {
+				if _, err := eng.SetTopicArchive(ctx, TopicArchiveInput{TopicID: topicID, Archived: true, FromAgentID: agentID, FromTopicID: topicID}); err != nil {
+					t.Errorf("schedule archive: %v", err)
+				}
+				if _, _, err := st.EnqueueTopicEntry(ctx, store.QueueEntry{
+					TopicID: topicID, SourceType: store.QueueSourceUser, SenderName: "User", Content: "等等还有件事", PendingTargets: []string{"codex"},
+				}); err != nil {
+					t.Errorf("enqueue follow-up: %v", err)
+				}
+			}
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "收到"})
+		case "block":
+			started <- struct{}{}
+			select {
+			case <-release:
+			case <-runCtx.Done():
+			}
+		}
+	})
+	eng.SetCLIEnv("http://127.0.0.1:0", "clowder", "")
+	defer eng.Wait()
+
+	// 1. Self-archiving during an active RSI turn completes the reply cleanly, then archives with 0 unread.
+	tpSelf, err := st.CreateTopic(ctx, store.Topic{Title: "自归档话题", LeadAgentID: "claude", EndlessMode: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode = "self-archive"
+	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tpSelf.ID, SenderName: "User", Content: "@claude 归档吧"}); err != nil {
+		t.Fatal(err)
+	}
+	eng.Wait()
+	gotSelf, err := st.GetTopic(ctx, tpSelf.ID)
+	if err != nil || !gotSelf.Archived || gotSelf.EndlessMode || gotSelf.Status != store.TopicIdle || gotSelf.UnreadCount != 0 {
+		t.Fatalf("expected clean archived idle topic with 0 unread, got %+v err=%v", gotSelf, err)
+	}
+	msgs, _ := st.ListMessages(ctx, tpSelf.ID, 0)
+	if len(msgs) != 2 || msgs[1].Status != store.StatusComplete || !strings.Contains(msgs[1].Content, "已帮你归档") {
+		t.Fatalf("expected complete farewell reply preserved, got %+v", msgs)
+	}
+
+	// 2. Same-turn handoff conflict + unarchive cancels deferred archive.
+	tpCancel, _ := st.CreateTopic(ctx, store.Topic{Title: "撤销待归档", LeadAgentID: "claude"}, nil)
+	mode = "cancel-and-handoff-conflict"
+	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tpCancel.ID, SenderName: "User", Content: "@claude 先别归档"}); err != nil {
+		t.Fatal(err)
+	}
+	eng.Wait()
+	if got, _ := st.GetTopic(ctx, tpCancel.ID); got.Archived {
+		t.Fatalf("expected canceled deferred archive to keep topic active")
+	}
+
+	// 3. Turn error does not archive topic.
+	tpErr, _ := st.CreateTopic(ctx, store.Topic{Title: "出错不归档", LeadAgentID: "claude"}, nil)
+	mode = "error-skips-archive"
+	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tpErr.ID, SenderName: "User", Content: "@claude 归档"}); err != nil {
+		t.Fatal(err)
+	}
+	eng.Wait()
+	if got, _ := st.GetTopic(ctx, tpErr.ID); got.Archived || got.Status != store.TopicError {
+		t.Fatalf("expected errored turn not archived, got %+v", got)
+	}
+
+	// 4. Pending queued follow-up cancels non-forced deferred archive instead of dropping it.
+	tpQueued, _ := st.CreateTopic(ctx, store.Topic{Title: "新队列取消归档", LeadAgentID: "claude"}, nil)
+	mode = "queued-skips-archive"
+	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tpQueued.ID, SenderName: "User", Content: "@claude 归档"}); err != nil {
+		t.Fatal(err)
+	}
+	eng.Wait()
+	if got, _ := st.GetTopic(ctx, tpQueued.ID); got.Archived {
+		t.Fatalf("expected pending queue entry to cancel non-forced deferred archive")
+	}
+
+	// 5. Busy guard rejects archiving active target or subtree without Force, and succeeds with Force.
+	tpParent, _ := st.CreateTopic(ctx, store.Topic{Title: "父话题"}, nil)
+	tpChild, _ := st.CreateTopic(ctx, store.Topic{Title: "忙碌子话题", SourceTopicID: tpParent.ID, SpawnDepth: 1}, nil)
+	mode = "block"
+	if _, err := eng.PostUserMessage(ctx, PostInput{TopicID: tpChild.ID, SenderName: "User", Content: "@codex 干活"}); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if _, err := eng.SetTopicArchive(ctx, TopicArchiveInput{TopicID: tpChild.ID, Archived: true}); !errors.Is(err, ErrTopicArchiveBusy) {
+		t.Fatalf("expected busy error on running child, got %v", err)
+	}
+	if _, err := eng.SetTopicArchive(ctx, TopicArchiveInput{TopicID: tpParent.ID, Archived: true, Subtree: true}); !errors.Is(err, ErrTopicArchiveBusy) {
+		t.Fatalf("expected busy error on subtree with running child, got %v", err)
+	}
+	// Single-topic archive of idle parent does not touch the busy child.
+	if res, err := eng.SetTopicArchive(ctx, TopicArchiveInput{TopicID: tpParent.ID, Archived: true}); err != nil || !res.Applied {
+		t.Fatalf("expected idle parent single archive to succeed, got res=%+v err=%v", res, err)
+	}
+	if _, err := eng.SetTopicArchive(ctx, TopicArchiveInput{TopicID: tpParent.ID, Archived: false}); err != nil {
+		t.Fatal(err)
+	}
+	// Forced subtree archive interrupts busy child and archives both.
+	forced, err := eng.SetTopicArchive(ctx, TopicArchiveInput{TopicID: tpParent.ID, Archived: true, Subtree: true, Force: true})
+	if err != nil || len(forced.ArchivedIDs) != 2 {
+		t.Fatalf("expected forced subtree archive to archive 2 topics, got %+v err=%v", forced, err)
+	}
+	close(release)
+	eng.Wait()
+
+	// 6. Protected topics (daily companion, cat group), external cross-topic isolation, and DM turn guard.
+	daily, _ := st.CreateTopic(ctx, store.Topic{Title: "日常", ExternalKey: store.CompanionTopicExternalKey}, nil)
+	group, _ := st.CreateTopic(ctx, store.Topic{Title: "猫群", ExternalKey: store.GroupTopicExternalKey("g1")}, nil)
+	friend, _ := st.CreateTopic(ctx, store.Topic{Title: "好友", ExternalKey: store.FriendTopicExternalKey("dev1")}, nil)
+	normal, _ := st.CreateTopic(ctx, store.Topic{Title: "普通话题"}, nil)
+	for _, protected := range []store.Topic{daily, group} {
+		if _, err := eng.SetTopicArchive(ctx, TopicArchiveInput{TopicID: protected.ID, Archived: true}); !errors.Is(err, ErrTopicArchiveNotAllowed) {
+			t.Fatalf("SetTopicArchive(%s) err=%v, want ErrTopicArchiveNotAllowed", protected.ExternalKey, err)
+		}
+		if _, err := eng.ArchiveTopic(ctx, protected.ID); !errors.Is(err, ErrTopicArchiveNotAllowed) {
+			t.Fatalf("ArchiveTopic(%s) err=%v, want ErrTopicArchiveNotAllowed", protected.ExternalKey, err)
+		}
+		if _, err := eng.ArchiveTopicSubtree(ctx, protected.ID); !errors.Is(err, ErrTopicArchiveNotAllowed) {
+			t.Fatalf("ArchiveTopicSubtree(%s) err=%v, want ErrTopicArchiveNotAllowed", protected.ExternalKey, err)
+		}
+		if isAutoArchiveEligible(protected, time.Now().UTC().Add(time.Hour), 0, nil, nil) {
+			t.Fatalf("protected topic %s must not be auto-archive eligible", protected.ExternalKey)
+		}
+	}
+	if _, err := eng.SetTopicArchive(ctx, TopicArchiveInput{
+		TopicID: normal.ID, Archived: true, FromAgentID: "claude", FromTopicID: friend.ID,
+	}); !errors.Is(err, ErrTopicArchiveNotAllowed) {
+		t.Fatalf("expected external peer cross-topic archive rejected, got %v", err)
+	}
+	eng.mu.Lock()
+	eng.slots[slotKey{topicID: normal.ID, agentID: "claude"}] = &agentSlot{
+		busy:          true,
+		slotTurnState: slotTurnState{active: func() {}, activeChannel: store.ChannelDM},
+	}
+	eng.mu.Unlock()
+	if _, err := eng.SetTopicArchive(ctx, TopicArchiveInput{
+		TopicID: normal.ID, Archived: true, FromAgentID: "claude", FromTopicID: normal.ID,
+	}); !errors.Is(err, ErrTopicArchiveNotAllowed) {
+		t.Fatalf("expected DM turn archive rejected, got %v", err)
+	}
+	eng.mu.Lock()
+	delete(eng.slots, slotKey{topicID: normal.ID, agentID: "claude"})
+	eng.mu.Unlock()
 }

@@ -129,6 +129,13 @@ func (e *Engine) QueueHandoff(ctx context.Context, in QueueHandoffInput) (QueueH
 		return QueueHandoffResult{}, err
 	}
 	activeChannel := s.effectiveChannel()
+	if s.pendingArchive != nil {
+		e.mu.Unlock()
+		return QueueHandoffResult{}, errors.New(i18n.Pick(loc,
+			"本轮已安排归档话题，不能再发起交接（如需取消归档请先运行 clowder topic unarchive）",
+			"this turn has scheduled topic archiving and cannot queue a handoff (run `clowder topic unarchive` first to cancel)",
+		))
+	}
 	wasExisting := s.pendingAction != nil
 	merged, mergedThenExplicit, addedTargets, updatedTargets, mergeErr := mergePendingHandoff(
 		fromID, s.pendingAction, s.pendingThenExplicit, incoming, thenExplicit, loc,

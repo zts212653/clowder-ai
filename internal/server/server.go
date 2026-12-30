@@ -280,6 +280,11 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 	}
 
 	if eng != nil {
+		eng.AddTopicUpdatedHook(func(tp store.Topic) {
+			if tp.Archived {
+				s.forgetTopic(tp.ID)
+			}
+		})
 		s.registerBuiltinApprovalHandlers()
 		s.bindElevateCallbacks()
 		s.quotas.SetOnUpdated(func(resp usage.QuotasResponse) {

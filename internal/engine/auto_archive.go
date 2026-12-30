@@ -43,7 +43,7 @@ func isAutoArchiveEligible(
 	protectedTopicIDs map[string]bool,
 	protectedScheduleIDs map[string]bool,
 ) bool {
-	if t.Archived || t.Pinned {
+	if t.Archived || t.Pinned || validateArchivableTopic(t) != nil {
 		return false
 	}
 	if t.Status == store.TopicWorking || t.Status == store.TopicNeedsReply {
