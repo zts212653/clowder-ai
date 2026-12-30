@@ -376,7 +376,6 @@ ${lines}${dots}${points.length > 1 ? `<text x="${x(first.index)}" y="${labelY}">
   return `<div class="sm-grid">${cards.join("")}</div>`;
 }
 
-
 function epochTable(ep, trend) {
   const columns = ep.cols.map((_, i) => {
     const values = ep.rows.map(r => r.cells[i]).filter(v => v && !/^(?:—|–|-|N\/A)$/i.test(v));
@@ -458,13 +457,12 @@ function trajectory(rounds, d, trendDays, scopeColors) {
   const allDated = items.every(e => e.day) && mono, daySet = allDated ? [...new Set([...trendDays, ...items.map(e => e.day)])].sort() : [], daySlots = [];
   for (let t = daySet.length ? Date.parse(daySet[0]) : 1, end = daySet.length ? Date.parse(daySet.at(-1)) : 0; t <= end; t += 86_400_000) daySlots.push(new Date(t).toISOString().slice(0, 10));
   const dateMode = allDated && daySlots.length > 0, W = 1000, yTop = 44, yBot = 140, byDay = daySlots.map(() => []);
-  let lastSlot = 0;
-  if (dateMode) for (const e of items) { const i = e.day ? daySlots.indexOf(e.day) : lastSlot; lastSlot = i >= 0 ? i : lastSlot; byDay[lastSlot].push(e); }
+  if (dateMode) for (const e of items) byDay[daySlots.indexOf(e.day)].push(e);
   const ordered = dateMode ? byDay.flat() : items, totalWins = ordered.filter(e => e.color === "green").length;
   const yOf = cum => totalWins ? yBot - (yBot - yTop) * (cum / totalWins) : 104, colW = dateMode ? W / daySlots.length : 0;
   const pos = dateMode
     ? byDay.flatMap((arr, di) => arr.map((e, k) => ({ e, di, x: di * colW + (arr.length === 1 ? colW / 2 : colW * .12 + colW * .76 * k / (arr.length - 1)) })))
-    : ordered.map((e, i) => ({ e, di: i, x: ordered.length === 1 ? 500 : 32 + 936 * i / (ordered.length - 1) }));
+    : ordered.map((e, i) => ({ e, di: i, x: (i + 0.5) * W / ordered.length }));
   let cum = 0, stepPath = `M0 ${yOf(0)}`, svgMarks = "", stallStart = null, stallCount = 0;
   const winNodes = [], stallSpans = [];
   const flushStall = (xEnd, isTail) => { if (stallStart !== null && (stallCount >= 3 || (isTail && stallCount >= 2))) stallSpans.push({ x0: stallStart, x1: xEnd, count: stallCount }); stallStart = null; stallCount = 0; };
@@ -491,8 +489,15 @@ function trajectory(rounds, d, trendDays, scopeColors) {
   const lastWin = winNodes.at(-1), tailRounds = totalWins ? pos.length - 1 - pos.findIndex(p => p.e === lastWin.e) : rounds.length;
   const daysSince = dateMode && lastWin?.e.day ? Math.round((Date.parse(daySlots.at(-1)) - Date.parse(lastWin.e.day)) / 86_400_000) : null;
   const stallBadge = !totalWins ? `尚无突破 · 已记录 ${rounds.length} 轮` : (!tailRounds && !daysSince ? "最新轮刚突破" : `${daysSince !== null ? `距上次突破 ${daysSince} 天 · ` : ""}此后已记录 ${tailRounds} 轮未突破`);
-  const maxDay = dateMode ? Math.max(1, ...byDay.map(a => a.length)) : 1, step = Math.ceil(daySlots.length / 10), lastDay = daySlots.length - 1;
-  const axisHtml = `<div class="traj-axis${dateMode ? " has-bars" : ""}" style="grid-template-columns:repeat(${dateMode ? daySlots.length : ordered.length},minmax(0,1fr))">${dateMode ? `<span class="traj-y traj-yl">轮次</span>` + daySlots.map((day, di) => { const n = byDay[di].length, show = step === 1 || di === lastDay || (di % step === 0 && lastDay - di >= step); return `<div class="${n ? "" : "is-empty"}" title="${esc(day)} · ${n ? `${n} 轮` : "无记录"}"><div class="traj-bar-box">${n ? `${show ? `<b>${n}轮</b>` : ""}<i style="height:${Math.max(3, Math.round(n / maxDay * 28))}px"></i>` : `${step === 1 ? "<b>无记录</b>" : ""}<s></s>`}</div><span>${show ? esc(day.slice(5)) : ""}</span></div>`; }).join("") : ordered.map(e => `<div><span>${esc(e.id.split(/\s+/)[0])}</span></div>`).join("")}</div>`;
+  const columns = dateMode ? daySlots : ordered, last = columns.length - 1, step = Math.ceil(columns.length / 10);
+  const maxDay = Math.max(1, ...byDay.map(a => a.length));
+  const axisHtml = `<div class="traj-axis${dateMode ? " has-bars" : ""}" style="--label-width:${step * 100}%;grid-template-columns:repeat(${columns.length},minmax(0,1fr))">
+    ${dateMode ? '<span class="traj-y traj-yl">轮次</span>' : ""}${columns.map((col, i) => {
+    const show = i === last || (i % step === 0 && last - i >= step);
+    if (!dateMode) return `<div title="${esc(col.id)}"><span>${show ? esc(col.id.split(/\s+/)[0]) : ""}</span></div>`;
+    const n = byDay[i].length, bar = n ? `${show ? `<b>${n}轮</b>` : ""}<i style="height:${Math.max(3, Math.round(n / maxDay * 28))}px"></i>` : `${step === 1 ? "<b>无记录</b>" : ""}<s></s>`;
+    return `<div class="${n ? "" : "is-empty"}" title="${esc(col)} · ${n ? `${n} 轮` : "无记录"}"><div class="traj-bar-box">${bar}</div><span>${show ? esc(col.slice(5)) : ""}</span></div>`;
+  }).join("")}</div>`;
   const eventsHtml = winNodes.length ? `<div class="traj-events">${winNodes.map(w => `<span class="traj-ev"><b class="is-${w.c}">${w.idx}</b><span class="dot is-${w.c}"></span>${w.e.day ? `<span class="meta">${esc(w.e.day.slice(5))}</span>` : ""}<strong>${esc(Array.from(w.e.id).length > 13 ? w.e.id.split(/\s+/)[0] : w.e.id)}</strong>${w.e.scope ? `<span class="meta">${esc(w.e.scope)}</span>` : ""}${w.e.truth || w.e.result ? `<b class="is-${w.c}">${esc(w.e.truth || w.e.result.replace(/Pass|通过|晋级|新冠军|净收益/gi, "").trim().slice(0, 18))}</b>` : ""}</span>`).join("")}</div>` : "";
   const divTotal = rounds.filter(r => r.diverged).length, mapped = winNodes.some(w => scopeColors.has(w.e.scope.toLowerCase()));
   return `<div class="traj"><div class="row"><h2>突破轨迹</h2><span class="note">共 ${rounds.length} 轮${histWins.length ? ` + ${histWins.length} 史` : ""} · ${totalWins} 次突破${divTotal ? ` · 代理虚高 ${divTotal} 轮` : ""} <span class="chip is-${tailRounds >= 3 || !totalWins ? "amber" : "green"}">${esc(stallBadge)}</span></span></div>
@@ -501,7 +506,6 @@ function trajectory(rounds, d, trendDays, scopeColors) {
 <path d="M0 ${yTop}H${W}M0 ${yBot}H${W}" stroke="var(--line)" vector-effect="non-scaling-stroke"/>${gridBg}${bands}<path d="${stepPath}" fill="none" stroke="var(--green)" stroke-width="2" vector-effect="non-scaling-stroke"${totalWins ? "" : ' stroke-dasharray="4 4"'}/><g>${svgMarks}</g>${svgStems}</svg>${overlay}</div>${axisHtml}</div>${eventsHtml}
 <div class="meta traj-foot">统计口径：仅基于当前账本已载入 ${rounds.length} 轮${histWins.length ? `与 ${histWins.length} 条历史突破` : ""}，未扫归档目录${dateMode ? "；无记录日不代表零实验" : ""}。</div></div>`;
 }
-
 
 function roundRow(r, deltas) {
   let remaining = r.proxy || r.truth ? 0 : 2;
@@ -539,6 +543,7 @@ h1{margin:0;font-size:22px;color:var(--ink1)}h2{margin:0 0 8px;font-size:16px;co
 .traj-y{left:-28px;width:24px;text-align:right;color:var(--ink2);transform:translateY(-50%)}.traj-yl{top:26px}.traj-lbl,.traj-stall{transform:translateX(-50%);color:var(--ink2)}.traj-stall,.traj-ring{color:var(--amber);font-weight:600}.traj-ring,.traj-win{transform:translate(-50%,-50%)}
 .traj-win i{display:block;width:11px;height:11px;border-radius:50%;background:currentColor;border:2px solid var(--paper)}.traj-win b{position:absolute;left:50%;bottom:13px;transform:translateX(-50%);font-weight:600}
 .traj-axis{position:relative;display:grid;padding-top:4px;text-align:center;font-size:12px;color:var(--ink2);line-height:1.35}.traj-axis>div{min-width:0}.traj-axis span,.traj-axis b{white-space:nowrap}.traj-axis b{display:block;font-weight:600;font-size:11.5px;color:var(--ink);font-variant-numeric:tabular-nums}.traj-axis .is-empty b{color:var(--ink3);font-weight:400}
+.traj-axis:not(.has-bars)>div>span{display:block;position:relative;left:50%;transform:translateX(-50%);width:calc(var(--label-width) - 2px);overflow:hidden;text-overflow:ellipsis} .traj-axis:not(.has-bars)>div:is(:first-child,:last-child)>span{max-width:calc(100% + 32px)}
 .traj-bar-box{height:44px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:2px;margin-bottom:4px;border-bottom:1px solid var(--line)}.traj-bar-box i{display:block;width:54%;max-width:42px;background:rgba(82,111,137,.22);border-top:2px solid var(--blue);border-radius:2px 2px 0 0}.traj-bar-box s{display:block;width:54%;max-width:42px;border-bottom:1.5px dashed var(--ink3);opacity:.65}
 .traj-events{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.traj-ev{padding:3px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);font-size:12.5px}.traj-foot{margin-top:6px;font-size:12px}
 .trends .epoch:first-child{margin-top:0}.trends .epoch-h{font-size:16px;padding:10px 12px}
@@ -636,7 +641,7 @@ ${longStatus ? `<div class="status-bar is-${d.statusTone}"><span class="dot"></s
 <div><div class="meta">只读约束</div><div class="kpi-v">${locked} 条已锁尺</div></div>
 <div><div class="meta">最近推进</div><div class="kpi-v">${esc(d.lastProgress)}</div></div></div>
 <div class="alert is-${d.driftAlert.tone}" style="margin:10px 0 0"><strong>${esc(d.driftAlert.title)}</strong><div>${esc(d.driftAlert.body)}</div></div></div>
-${trajectory(rounds, d, trendDays, scopeColors)}</div></section>
+${trajectory(rounds, d, [...new Set(trendDays)], scopeColors)}</div></section>
 ${trends.length ? `<section class="card trends">${trends.join("")}</section>` : ""}
 ${timeline(rounds)}
 ${tables.length ? `<section class="card"><h2>分代多维棘轮</h2>${tables.join("")}</section>` : ""}

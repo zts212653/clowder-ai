@@ -452,6 +452,23 @@ test("date timeline draws aligned daily round bars, isolates history wins and sh
   assert.match(html, /style="text-anchor:end"/);
 });
 
+test("short dates resolve by distinct natural day across trend tables", () => {
+  const trend = year => `| date | HTTP |\n|---|---|\n| ${year}-12-30 | 10 |\n`;
+  const render = year => board(`## 棘轮\n### A\n${trend(2026)}### B\n${trend(year)}## 轮次\n| id | date | result |\n|---|---|---|\n| R1 | 12-30 | 晋级 |`);
+  assert.match(render(2026), /class="traj-bar-box"/);
+  assert.doesNotMatch(render(2025), /class="traj-bar-box"/);
+});
+
+test("undated rounds center wins and sample labels without dropping cells", () => {
+  const render = n => board("## 轮次\n| id | result |\n|---|---|\n" + Array.from({ length: n }, (_, i) => `| R${i + 1} A&B | 晋级 |`).join("\n"));
+  assert.match(render(1), /class="traj-win [^"]+" style="left:50\.00%/);
+  assert.deepEqual([...render(2).matchAll(/class="traj-win [^"]+" style="left:([\d.]+)%/g)].map(m => m[1]), ["25.00", "75.00"]);
+  const cells = [...render(40).matchAll(/<div title="(R\d+) A&amp;B"><span>([^<]*)<\/span>/g)];
+  assert.equal(cells.length, 40);
+  const labels = cells.map(m => m[2]).filter(Boolean);
+  assert.ok(labels.length <= 11 && labels[0] === "R1" && labels.at(-1) === "R40");
+});
+
 test("undated rounds with dated history and ambiguous year crossings fall back safely", () => {
   const mixed = board("## 历史突破\n| date | id | scope | truth_delta | note |\n|---|---|---|---|---|\n| 2026-12-24 | R0 | S | +1 | 早期 |\n## 轮次\n| id | epoch | result |\n|---|---|---|\n| R1 | e1 | 未晋级 |\n| R2 | e1 | 未晋级 |");
   assert.doesNotMatch(mixed, /每日已记录轮次|class="traj-bar-box"/);
