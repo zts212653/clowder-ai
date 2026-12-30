@@ -159,7 +159,8 @@
 }
 
 .member-split-list {
-  width: 260px;
+  /* 580px = 导航 212 + 详情区 368：窗口变窄时列表先收窄，保证详情区放得下行内弹层 */
+  width: clamp(160px, calc(92vw - 580px), 260px);
   flex-shrink: 0;
   min-height: 0;
   border-right: 1px solid var(--hairline);
@@ -270,7 +271,7 @@
 
 .member-acct-pop {
   min-width: 272px;
-  max-width: min(340px, calc(100vw - 16px));
+  max-width: min(340px, 100%);
   max-height: 300px;
 }
 
