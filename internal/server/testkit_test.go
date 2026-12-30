@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,12 +15,34 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/meow-club/clowder-ai-air/internal/accounts"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
+
+type loopbackOnlyTransport struct{}
+
+func (loopbackOnlyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	host := req.URL.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return http.DefaultTransport.RoundTrip(req)
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return http.DefaultTransport.RoundTrip(req)
+	}
+	return nil, fmt.Errorf("outbound network disabled in unit tests: %s %s", req.Method, req.URL.Host)
+}
+
+var offlineTestHTTPClient = &http.Client{Transport: loopbackOnlyTransport{}}
+
+func newTestAccountsManager(vaultPath string) *accounts.Manager {
+	mgr := accounts.NewManager(vaultPath)
+	mgr.SetHTTPClient(offlineTestHTTPClient)
+	return mgr
+}
 
 var test1x1PNG = []byte{
 	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -55,6 +79,9 @@ func newMockTestServer(t testing.TB, agents ...store.Agent) (*Server, *store.Sto
 	reg.Register("mock", mock)
 	eng := engine.New(st, reg)
 	srv := New(st, eng, reg)
+	if srv.quotas != nil {
+		srv.quotas.SetHTTPClient(offlineTestHTTPClient)
+	}
 	// Cleanup runs in reverse order: stop server producers, drain turns, then close SQLite.
 	t.Cleanup(eng.Wait)
 	t.Cleanup(func() { _ = srv.Close() })

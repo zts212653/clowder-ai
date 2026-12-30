@@ -32,7 +32,7 @@ func setupMultiRouteAccountVault(t *testing.T, accs []accounts.Account, autoSwit
 	if err := os.WriteFile(vaultPath, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return accounts.NewManager(vaultPath)
+	return newTestAccountsManager(vaultPath)
 }
 
 func TestAgentRoutesReadinessAggregationAndAPI(t *testing.T) {

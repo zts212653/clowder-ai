@@ -47,7 +47,7 @@ func TestEvaluateAgentsReadinessAndRoutingIsolation(t *testing.T) {
 	srv := New(st, eng, reg)
 	defer srv.Close()
 
-	acctMgr := accounts.NewManager(filepath.Join(t.TempDir(), "accounts.json"))
+	acctMgr := newTestAccountsManager(filepath.Join(t.TempDir(), "accounts.json"))
 	srv.SetAccountsManager(acctMgr)
 
 	// Add an independent API key for a second DeepSeek member to verify bound-account override.
@@ -201,7 +201,7 @@ func TestEvaluateAgentsQuotaExhaustionAwareness(t *testing.T) {
 	if err := os.WriteFile(vaultPath, rawVault, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mgr := accounts.NewManager(vaultPath)
+	mgr := newTestAccountsManager(vaultPath)
 	defer mgr.Close()
 	srv.SetAccountsManager(mgr)
 
@@ -284,7 +284,7 @@ func TestEvaluateAgentsQuotaExhaustionAwareness(t *testing.T) {
 		},
 	})
 	_ = os.WriteFile(freshVaultPath, freshVault, 0o600)
-	mgrFresh := accounts.NewManager(freshVaultPath)
+	mgrFresh := newTestAccountsManager(freshVaultPath)
 	defer mgrFresh.Close()
 	srvRec.accounts = mgrFresh
 	srvRec.ReconcileQuotaObserverUpdates(ctx, []accounts.AccountView{{ID: "acc-banban", Adapter: accounts.AdapterAntigravity, Quota: freshQuota}})
@@ -341,7 +341,7 @@ func TestProbeLessAdapterUsesShortProgressiveCooldownAndAutoExpires(t *testing.T
 	srv := New(st, eng, reg)
 	defer srv.Close()
 
-	acctMgr := accounts.NewManager(filepath.Join(t.TempDir(), "accounts.json"))
+	acctMgr := newTestAccountsManager(filepath.Join(t.TempDir(), "accounts.json"))
 	defer acctMgr.Close()
 	srv.SetAccountsManager(acctMgr)
 
@@ -385,7 +385,7 @@ func TestProbeLessAdapterUsesShortProgressiveCooldownAndAutoExpires(t *testing.T
 		LastQuota: &accounts.AccountQuota{ReadAt: &nowDSH, Held: true},
 	}}})
 	_ = os.WriteFile(dshVault, dshRaw, 0o600)
-	dshMgr := accounts.NewManager(dshVault)
+	dshMgr := newTestAccountsManager(dshVault)
 	defer dshMgr.Close()
 	dshSrv := &Server{accounts: dshMgr}
 	dshSrv.harnessState.cache = []runtime.DetectedHarness{{ID: accounts.AdapterDeepSeek, Installed: true, AuthStatus: runtime.AuthStateLoggedIn}}
@@ -577,7 +577,7 @@ func TestReconcileQuotaObserverRecoversUnavailableMember(t *testing.T) {
 	defer srv.Close()
 
 	vaultPath := filepath.Join(t.TempDir(), "accounts.json")
-	acctMgr := accounts.NewManager(vaultPath)
+	acctMgr := newTestAccountsManager(vaultPath)
 	srv.SetAccountsManager(acctMgr)
 	srv.harnessState.cache = []runtime.DetectedHarness{{ID: "claude", Installed: true, AuthStatus: runtime.AuthStateLoggedIn}}
 
@@ -636,7 +636,7 @@ func TestQuotaIsolationAndConfirmedHeadroomGuards(t *testing.T) {
 	if err := os.WriteFile(vaultPath, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mgr := accounts.NewManager(vaultPath)
+	mgr := newTestAccountsManager(vaultPath)
 	defer mgr.Close()
 	srv := &Server{accounts: mgr}
 	ext := `["clowder-opencode-go","deepseek-v4.1-flash"]`
@@ -689,7 +689,7 @@ func TestQuotaIsolationAndConfirmedHeadroomGuards(t *testing.T) {
 			if err := os.WriteFile(vp, b, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			m := accounts.NewManager(vp)
+			m := newTestAccountsManager(vp)
 			defer m.Close()
 			s := &Server{accounts: m}
 			a := store.Agent{ID: "x", AccountID: "acc", Adapter: tc.adapter, Model: tc.model}
