@@ -12,16 +12,14 @@ import (
 // Windows never stampede MoveFileExW into ACCESS_DENIED / SHARING_VIOLATION.
 var atomicWriteStripes [64]sync.Mutex
 
-func lockAtomicWritePath(path string) func() {
+func atomicWriteMutex(path string) *sync.Mutex {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		abs = path
 	}
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(PathKey(abs)))
-	mu := &atomicWriteStripes[h.Sum32()%uint32(len(atomicWriteStripes))]
-	mu.Lock()
-	return mu.Unlock
+	return &atomicWriteStripes[h.Sum32()%uint32(len(atomicWriteStripes))]
 }
 
 // Remove removes the named file or empty directory.
@@ -51,8 +49,9 @@ func RemoveAll(path string) error {
 // and atomically replaces path via RenameWithRetry. Using a unique temp file avoids
 // Windows SHARING_VIOLATION collisions when concurrent writers update the same file.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
-	unlock := lockAtomicWritePath(path)
-	defer unlock()
+	mu := atomicWriteMutex(path)
+	mu.Lock()
+	defer mu.Unlock()
 	if perm == 0 {
 		perm = 0o644
 	}

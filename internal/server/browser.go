@@ -231,6 +231,20 @@ func (s *Server) autoRegisterEmbeddedBrowserMCP() {
 	}
 }
 
+func (s *Server) upsertBuiltinMCPAndView(srv library.MCPServer) (library.SyncResult, library.View, error) {
+	mgr := s.libMgr()
+	res, err := mgr.UpsertBuiltinMCP(srv)
+	if err != nil {
+		return library.SyncResult{}, library.View{}, err
+	}
+	updatedView, err := mgr.View()
+	if err != nil {
+		return library.SyncResult{}, library.View{}, err
+	}
+	updatedView.Problems = res.Problems
+	return res, updatedView, nil
+}
+
 // handleBrowserEnableMCP registers the built-in `clowder-browser` stdio MCP in
 // the Library, syncs it to installed agents, and optionally extracts the Chrome
 // extension folder + launches Chrome + Finder when guided extension install is requested.
@@ -245,50 +259,35 @@ func (s *Server) handleBrowserEnableMCP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Re-enabling explicitly clears any previous uninstall opt-out.
-	s.browserState.mcpMu.Lock()
-	mcpLocked := true
-	defer func() {
-		if mcpLocked {
-			s.browserState.mcpMu.Unlock()
-		}
-	}()
-	if s.store != nil {
-		if err := s.store.SetSetting(r.Context(), browserAutoRegisterOptOutKey, ""); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-	}
-
-	// Step 1: only extract ~/Clowder Browser Extension when user explicitly opens the extension guide
 	extDir := browser.DefaultDir()
-	if body.OpenGuide {
-		_ = browser.Write(extDir, s.browserServerURL())
-	}
-
-	// Step 2: register clowder-browser in Library MCP & sync to MCP-capable agents
-	mgr := s.libMgr()
-	res, err := mgr.UpsertBuiltinMCP(library.MCPServer{
-		Name:      "clowder-browser",
-		Transport: "stdio",
-		Command:   s.browserBinPath(),
-		Args:      []string{"mcp", "browser"},
-		Local:     true,
-		Disabled:  false,
-		Note:      "猫咖内置浏览器工具（桌面端开箱即用，复用本机登录态；也可选配外置 Chrome / Edge 扩展，空闲与退出自动回收托管页）",
-	})
+	res, updatedView, err := func() (library.SyncResult, library.View, error) {
+		// Re-enabling explicitly clears any previous uninstall opt-out.
+		s.browserState.mcpMu.Lock()
+		defer s.browserState.mcpMu.Unlock()
+		if s.store != nil {
+			if err := s.store.SetSetting(r.Context(), browserAutoRegisterOptOutKey, ""); err != nil {
+				return library.SyncResult{}, library.View{}, err
+			}
+		}
+		// Step 1: only extract ~/Clowder Browser Extension when user explicitly opens the extension guide
+		if body.OpenGuide {
+			_ = browser.Write(extDir, s.browserServerURL())
+		}
+		// Step 2: register clowder-browser in Library MCP & sync to MCP-capable agents
+		return s.upsertBuiltinMCPAndView(library.MCPServer{
+			Name:      "clowder-browser",
+			Transport: "stdio",
+			Command:   s.browserBinPath(),
+			Args:      []string{"mcp", "browser"},
+			Local:     true,
+			Disabled:  false,
+			Note:      "猫咖内置浏览器工具（桌面端开箱即用，复用本机登录态；也可选配外置 Chrome / Edge 扩展，空闲与退出自动回收托管页）",
+		})
+	}()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	updatedView, err := mgr.View()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	updatedView.Problems = res.Problems
-	s.browserState.mcpMu.Unlock()
-	mcpLocked = false
 
 	// Step 3: if extension is not connected yet and caller asked for guided install,
 	// open the extensions page in the user's active/preferred Chromium browser.

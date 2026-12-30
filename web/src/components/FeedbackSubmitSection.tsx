@@ -22,15 +22,25 @@ export interface FeedbackSubmitControlsProps {
   onRefresh: () => void;
 }
 
-function primaryButtonText(
-  busy: FeedbackBusy,
-  statusLoading: boolean,
-  directReady: boolean,
-  canDesktopBrowserAuth: boolean,
-  draftComplete: boolean,
-  channel: ResolvedFeedbackChannel,
-  L: ReturnType<typeof useI18n>["L"],
-): string {
+interface PrimaryButtonTextOptions {
+  busy: FeedbackBusy;
+  statusLoading: boolean;
+  directReady: boolean;
+  canDesktopBrowserAuth: boolean;
+  draftComplete: boolean;
+  channel: ResolvedFeedbackChannel;
+  L: ReturnType<typeof useI18n>["L"];
+}
+
+function primaryButtonText({
+  busy,
+  statusLoading,
+  directReady,
+  canDesktopBrowserAuth,
+  draftComplete,
+  channel,
+  L,
+}: PrimaryButtonTextOptions): string {
   if (busy === "submit") return L(`正在提交到 ${channel.provider}…`, `Submitting to ${channel.provider}…`);
   if (busy === "auth") return L(`正在打开 ${channel.provider} 登录窗口…`, `Opening ${channel.provider} sign-in…`);
   if (busy === "fallback") return L("正在打开并复制…", "Opening and copying…");
@@ -109,7 +119,7 @@ export function FeedbackSubmitControls({
             <ExternalLink size={14} aria-hidden="true" />
           )}
           <span>
-            {primaryButtonText(busy, statusLoading, directReady, canDesktopBrowserAuth, draftComplete, channel, L)}
+            {primaryButtonText({ busy, statusLoading, directReady, canDesktopBrowserAuth, draftComplete, channel, L })}
           </span>
         </button>
         <button
@@ -153,16 +163,27 @@ export function FeedbackSubmitControls({
   );
 }
 
-export function resolveFeedbackStatusMeta(
-  channel: ResolvedFeedbackChannel,
-  statusLoading: boolean,
-  statusError: string,
-  directReady: boolean,
-  canDesktopBrowserAuth: boolean,
-  copiedCmd: string,
-  copyCommand: (cmd: string) => Promise<void>,
-  L: ReturnType<typeof useI18n>["L"],
-) {
+export interface FeedbackStatusMetaOptions {
+  channel: ResolvedFeedbackChannel;
+  statusLoading: boolean;
+  statusError: string;
+  directReady: boolean;
+  canDesktopBrowserAuth: boolean;
+  copiedCmd: string;
+  copyCommand: (cmd: string) => Promise<void>;
+  L: ReturnType<typeof useI18n>["L"];
+}
+
+export function resolveFeedbackStatusMeta({
+  channel,
+  statusLoading,
+  statusError,
+  directReady,
+  canDesktopBrowserAuth,
+  copiedCmd,
+  copyCommand,
+  L,
+}: FeedbackStatusMetaOptions) {
   const cliLabel = channel.cliName || `${channel.provider} CLI`;
   let statusHint = "";
   if (!statusLoading) {

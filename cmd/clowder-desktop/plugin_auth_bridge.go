@@ -130,31 +130,23 @@ func (c *desktopPluginAuthController) CaptureFeedbackAuth(
 }
 
 func (b *desktopBridge) SetPluginAuthHandler(h desktopPluginAuthHandler) {
-	b.pluginAuthMu.Lock()
+	b.cbMu.Lock()
 	b.pluginAuthCtrl = h
-	b.pluginAuthMu.Unlock()
+	b.cbMu.Unlock()
 }
 
 func (b *desktopBridge) getPluginAuthHandler() desktopPluginAuthHandler {
-	b.pluginAuthMu.RLock()
+	b.cbMu.RLock()
 	h := b.pluginAuthCtrl
-	b.pluginAuthMu.RUnlock()
+	b.cbMu.RUnlock()
 	return h
 }
 
 func (b *desktopBridge) registerPluginAuthRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/plugin-auth/capture", b.handlePluginAuthCapture)
+	b.handleRoute(mux, http.MethodPost, "/plugin-auth/capture", b.handlePluginAuthCapture)
 }
 
 func (b *desktopBridge) handlePluginAuthCapture(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if !b.authorized(r, false) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	h := b.getPluginAuthHandler()
 	if h == nil {
 		writeBridgeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "plugin auth controller unavailable"})

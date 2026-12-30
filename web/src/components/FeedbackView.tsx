@@ -623,9 +623,9 @@ function useFeedbackController({
     setCopiedCmd(cmd);
   }, [L]);
 
-  const { statusHint, statusAction } = resolveFeedbackStatusMeta(
+  const { statusHint, statusAction } = resolveFeedbackStatusMeta({
     channel, statusLoading, statusError, directReady, canDesktopBrowserAuth, copiedCmd, copyCommand, L,
-  );
+  });
 
   const handlePrimaryAction = useCallback(() => {
     if (directReady) {

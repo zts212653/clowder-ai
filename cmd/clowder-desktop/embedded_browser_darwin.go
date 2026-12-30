@@ -268,9 +268,9 @@ func installBrowser(b *desktopBridge, win *application.WebviewWindow) {
 		native: &cgoDarwinBrowserNative{},
 		tabs:   make(map[string]*browserTab),
 	}
-	b.embeddedMu.Lock()
+	b.cbMu.Lock()
 	b.embedded = browser.command
-	b.embeddedMu.Unlock()
+	b.cbMu.Unlock()
 
 	if win == nil {
 		return

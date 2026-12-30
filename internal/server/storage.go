@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
@@ -482,9 +483,10 @@ func (h storageApproval) Execute(ctx context.Context, a store.Approval) (any, st
 			n++
 		}
 	}
-	summary := fmt.Sprintf("已清理 %d 项，跳过 %d 项", n, len(p.Targets)-n)
+	var summary strings.Builder
+	fmt.Fprintf(&summary, "已清理 %d 项，跳过 %d 项", n, len(p.Targets)-n)
 	for vol, delta := range result.FreeDelta {
-		summary += fmt.Sprintf(" · %s 可用空间 %+.2f MiB", vol, float64(delta)/(1<<20))
+		fmt.Fprintf(&summary, " · %s 可用空间 %+.2f MiB", vol, float64(delta)/(1<<20))
 	}
-	return result, summary, nil
+	return result, summary.String(), nil
 }
