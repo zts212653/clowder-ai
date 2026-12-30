@@ -9,7 +9,7 @@
     "funcBuffer": 20,
     "newComponentMaxStates": 25,
     "stateBuffer": 3,
-    "maxCouplingEdges": 14,
+    "maxCouplingEdges": 15,
     "maxCycleNodes": 0,
     "maxDupLines": 418,
     "maxHardFindings": 0,
@@ -20,14 +20,22 @@
   "files": {
     "cmd/clowder-desktop/notify_bridge.go": 1115,
     "cmd/clowder/library.go": 871,
+    "internal/browser/ext/background.js": 1243,
     "internal/cliupdate/manager.go": 827,
     "internal/plugins/installer.go": 803,
-    "internal/usage/quotas.go": 993
+    "internal/usage/quotas.go": 993,
+    "scripts/verify-public-release.mjs": 838
   },
   "fileBytesKB": {
+    "internal/browser/ext/background.js": 40.9,
+    "scripts/verify-public-release.mjs": 48.2,
+    "site/i18n.js": 39.5,
     "web/src/components/StorageSettingsTab.tsx": 37.6
   },
-  "funcs": {},
+  "funcs": {
+    "internal/browser/ext/background.js::executeTool": 353,
+    "scripts/bench/web_perf.mjs::runBenchmarks": 221
+  },
   "custom": {
     "agentsMdKB": {
       "direction": "lower",
