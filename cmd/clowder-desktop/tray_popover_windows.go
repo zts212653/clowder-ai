@@ -476,6 +476,13 @@ func winTrayPopoverWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uin
 	return ret
 }
 
+func (p *windowsTrayPopover) isVisible() bool {
+	p.mu.Lock()
+	v := p.visible
+	p.mu.Unlock()
+	return v
+}
+
 func (p *windowsTrayPopover) snapshotState() trayPopoverState {
 	p.mu.Lock()
 	st := p.state
@@ -600,7 +607,9 @@ func (p *windowsTrayPopover) onShow(hwnd uintptr) {
 		p.dpi = nextDPI
 		p.repositionAndShow(hwnd, st, false)
 	}
+	p.mu.Lock()
 	p.visible = true
+	p.mu.Unlock()
 	procPopSetTimer.Call(hwnd, trayHoverTimerID, trayHoverPollMs, 0)
 	procPopInvalidateRect.Call(hwnd, 0, 0)
 }
@@ -637,7 +646,9 @@ func (p *windowsTrayPopover) hideUI(hwnd uintptr) {
 	if !p.visible {
 		return
 	}
+	p.mu.Lock()
 	p.visible = false
+	p.mu.Unlock()
 	p.hoverRow = -1
 	p.hoverPriv = false
 	p.wheelRem = 0
