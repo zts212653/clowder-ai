@@ -1,5 +1,6 @@
+import { harmonyAlert, useHarmonyStatus } from "../../lib/harmonyBridge";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Topic } from "../../lib/api";
+import { api, type Topic } from "../../lib/api";
 import {
   checkAndroidUpdate,
   clearAndroidNotification,
@@ -270,6 +271,43 @@ export function useAndroidMobileShell(opts: UseAndroidMobileShellOptions) {
 
   useAndroidBackAndEvents(optsRef, setPendingShare);
   useAndroidAlertsAndKeepAlive(opts);
+  const harmony = useHarmonyStatus();
+  const previous = useRef<{ host: string; topics: Topic[]; approvals: Set<string> } | null>(null);
+  useEffect(() => {
+    if (harmony !== "enabled" || !opts.activeHost?.sessionReady) {
+      previous.current = null;
+      return;
+    }
+    const host = opts.activeHostId;
+    const approvals = new Set((opts.pendingByHost[host] ?? []).flatMap(e => e.approval ? [e.approval.id] : []));
+    const last = previous.current;
+    previous.current = { host, topics: opts.topics, approvals };
+    if (!last || last.host !== host || !last.topics.length) return;
+    const before = new Map(last.topics.map(t => [t.id, t]));
+    const visible = new Set<string>();
+    for (const t of opts.topics) {
+      if (t.muted || t.archived || isHiddenSubtopic(t)) continue;
+      visible.add(t.id);
+      const old = before.get(t.id);
+      if (t.unreadCount > (old?.unreadCount ?? 0) ||
+          (old && old.status !== t.status && (t.status === "needs_reply" || t.status === "error"))) {
+        const note = t.status === "needs_reply" ? t.needsReplyNote : t.lastMessagePreview;
+        if (note || !document.hidden || t.unreadCount === 0) {
+          harmonyAlert(note);
+        } else {
+          // The regular workspace topic list omits message bodies.
+          void api.listMessages(t.id, { compact: true, limit: 1, timeoutMs: 3000 })
+            .then(({ messages }) => {
+              if (relayClient.getActiveHostId() === host) harmonyAlert(messages.at(-1)?.content);
+            })
+            .catch(() => { if (relayClient.getActiveHostId() === host) harmonyAlert(); });
+        }
+        return;
+      }
+    }
+    if ((opts.pendingByHost[host] ?? []).some(e => e.approval && visible.has(e.topicId) &&
+        !last.approvals.has(e.approval.id))) harmonyAlert();
+  }, [harmony, opts.activeHost?.sessionReady, opts.activeHostId, opts.topics, opts.pendingByHost]);
 
   useEffect(() => {
     if (!supportsAndroidSelfUpdate()) return;

@@ -1,3 +1,4 @@
+import { useHarmonyStatus } from "../../lib/harmonyBridge";
 import {
   ArrowUp,
   AtSign,
@@ -246,7 +247,9 @@ function MobileComposerLeftControls({
   | "onToggleEmoji"
 >) {
   const { L } = useI18n();
-  const uploadHint = relayClient.isRelayOnlyMode()
+  const uploadHint = useHarmonyStatus() !== "absent"
+    ? L("添加附件：选择图片或文件", "Add photos or files")
+    : relayClient.isRelayOnlyMode()
     ? L("添加附件：拍照、录视频或选择文件（公网中继限 8 MB）", "Add attachment: take a photo, record video or choose files (8 MB max via public relay)")
     : L("添加附件：拍照、录视频或选择文件（直连无限制）", "Add attachment: take a photo, record video or choose files (unlimited over direct connection)");
   return (
