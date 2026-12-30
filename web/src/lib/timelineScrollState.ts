@@ -1,7 +1,7 @@
 import type { TopicScrollSnapshot } from "./scrollMemory.ts";
 
 export const BOTTOM_PIN_THRESHOLD = 48;
-export const SCROLL_UP_EPSILON = 1;
+export const SCROLL_UP_EPSILON = 2;
 export const JUMP_BTN_THRESHOLD = 160;
 export const ANCHOR_SETTLE_MS = 800;
 export const SMOOTH_TO_BOTTOM_MS = 1500;
@@ -30,6 +30,8 @@ export interface ScrollEventMetrics {
   now: number;
   /** Previous scrollTop before this event; distinguishes genuine upward user scroll from layout shrink/growth. */
   prevScrollTop?: number;
+  /** False when no user scroll gesture occurred since the last pin/restore, guarding pinned-bottom from shrink-then-grow clamps. */
+  hasUserIntent?: boolean;
 }
 
 export interface ScrollEventOutcome {
@@ -142,6 +144,7 @@ export function transitionOnScroll(
   // - Only genuine upward user scroll (wheel / touch / key / native scrollbar drag) lowers scrollTop strictly below that floor.
   const maxScrollTop = metrics.scrollTop + metrics.distanceFromBottom;
   const userMovedUp =
+    metrics.hasUserIntent !== false &&
     metrics.prevScrollTop !== undefined &&
     metrics.scrollTop < Math.min(metrics.prevScrollTop, maxScrollTop) - SCROLL_UP_EPSILON;
 

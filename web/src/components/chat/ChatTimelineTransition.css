@@ -54,19 +54,19 @@
   to { opacity: 0.08; transform: translateY(10px); filter: blur(2px); }
 }
 
-.timeline-inner.is-switch-enter-down-a {
+.timeline.is-switch-enter-down-a {
   animation: timeline-switch-enter-below-a 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
-.timeline-inner.is-switch-enter-down-b {
+.timeline.is-switch-enter-down-b {
   animation: timeline-switch-enter-below-b 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
-.timeline-inner.is-switch-enter-up-a {
+.timeline.is-switch-enter-up-a {
   animation: timeline-switch-enter-above-a 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
-.timeline-inner.is-switch-enter-up-b {
+.timeline.is-switch-enter-up-b {
   animation: timeline-switch-enter-above-b 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
@@ -97,10 +97,10 @@
     opacity: 0.35;
   }
 
-  .timeline-inner.is-switch-enter-down-a,
-  .timeline-inner.is-switch-enter-down-b,
-  .timeline-inner.is-switch-enter-up-a,
-  .timeline-inner.is-switch-enter-up-b {
+  .timeline.is-switch-enter-down-a,
+  .timeline.is-switch-enter-down-b,
+  .timeline.is-switch-enter-up-a,
+  .timeline.is-switch-enter-up-b {
     animation: timeline-switch-reduced-fade 110ms ease both;
   }
 

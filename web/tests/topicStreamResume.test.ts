@@ -425,6 +425,32 @@ test("useTopicStream + useChatTimelineScroll lifecycle contracts and regression 
         await drain();
         assert.equal(handledSeqs.includes(2), false, "superseded delayed 500 must not fire onFocusMessageHandled(2)");
         assert.equal(toastMod.getToasts().some((x) => x.key === "chat-jump-seq"), false, "superseded delayed 500 must not re-pop jump toast");
+
+        // 8. Re-entering with a stale non-bottom snapshot that now lands at bottom promotes scrollMemory to atBottom=true,
+        //    and returning with atBottom=true after visiting an empty topic resets any stale hidden-tail window to live tail.
+        const tpRepin = makeTopic({ id: "tp-repin", unreadCount: 0, lastReadSeq: 160 });
+        const tpBlank = makeTopic({ id: "tp-blank", unreadCount: 0, lastReadSeq: 0 });
+        const repinMsgs = seqMsgs("tp-repin", 1, 160);
+        scrollMemMod.setTopicScrollSnapshot("tp-repin", { atBottom: false, scrollTop: 11580, anchorId: "m159", anchorOffset: 10 }, true);
+        cacheMod.setCached(`${cacheMod.VIEW_CACHE_KEYS.topicMessagesPrefix}tp-repin`, {
+          items: repinMsgs, activeAgents: [], hasMore: false, oldestSeq: 1,
+        });
+        listHandler = async (url) => {
+          if (url.pathname.includes("tp-blank")) return { messages: [], hasMore: false, oldestSeq: 0, activeAgents: [] };
+          return { messages: repinMsgs, hasMore: false, oldestSeq: 1, activeAgents: [] };
+        };
+        await render({ topic: tpRepin, topics: [tpRepin, tpBlank], viewedId: "tp-repin", withScroll: true });
+        assert.equal(scrollMemMod.getTopicScrollSnapshot("tp-repin")?.atBottom, true, "bottom-promoted restore must clear stale atBottom=false snapshot");
+
+        // Seed a hidden-tail window on tp-repin (anchor at m5 > HISTORY_WINDOW_MAX_JUMP_SPAN), bounce through empty tp-blank, then return with atBottom=true.
+        scrollMemMod.setTopicScrollSnapshot("tp-repin", { atBottom: false, scrollTop: 200, anchorId: "m5", anchorOffset: 0 }, true);
+        await render({ topic: tpBlank, topics: [tpRepin, tpBlank], viewedId: "tp-blank", withScroll: true });
+        await render({ topic: tpRepin, topics: [tpRepin, tpBlank], viewedId: "tp-repin", withScroll: true });
+        assert.ok(latestScroll.visibleRange.endIndex < latestScroll.timelineItems.length, "deep anchor should mount bounded hidden-tail window");
+        await render({ topic: tpBlank, topics: [tpRepin, tpBlank], viewedId: "tp-blank", withScroll: true });
+        scrollMemMod.setTopicScrollSnapshot("tp-repin", { atBottom: true, scrollTop: 12000 }, true);
+        await render({ topic: tpRepin, topics: [tpRepin, tpBlank], viewedId: "tp-repin", withScroll: true });
+        assert.equal(latestScroll.visibleRange.endIndex, latestScroll.timelineItems.length, "atBottom restore after empty topic must snap stale hidden-tail window back to live tail");
       } finally {
         await act(async () => { root.unmount(); });
       }

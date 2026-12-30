@@ -548,21 +548,21 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
         aria-hidden="true"
       />
       <div
-        className={`timeline${exitCls ? ` ${exitCls}` : ""}`}
+        className={`timeline${exitCls ? ` ${exitCls}` : ""}${enterCls ? ` ${enterCls}` : ""}`}
         ref={props.timelineRef}
         onScroll={props.onTimelineScroll}
         onWheel={props.onUserScrollIntent}
         onTouchStart={props.onUserScrollIntent}
         onPointerDown={props.onUserScrollIntent}
         onKeyDown={props.onUserScrollIntent}
+        onAnimationEnd={(e) => {
+          if (e.target === e.currentTarget) transition.onEnterAnimationEnd();
+        }}
       >
         <div
-          className={`timeline-inner${enterCls ? ` ${enterCls}` : ""}`}
+          className="timeline-inner"
           ref={props.timelineInnerRef}
           onContextMenu={handleTimelineContextMenu}
-          onAnimationEnd={(e) => {
-            if (e.target === e.currentTarget) transition.onEnterAnimationEnd();
-          }}
         >
           {!props.messagesLoaded && (props.messagesLoadError || transition.showRetry) && (
             <div className="empty-state" role={props.messagesLoadError ? "alert" : "status"}>

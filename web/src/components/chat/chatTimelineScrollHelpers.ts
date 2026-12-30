@@ -29,29 +29,11 @@ export function distanceFromBottom(el: HTMLElement): number {
   return Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
 }
 
-/**
- * Reads any active CSS translateY (e.g. topic-switch glide animation on `.timeline-inner`)
- * so layout-relative anchor measurements stay immune to transient visual transforms.
- */
-export function readElementTranslateY(el: HTMLElement | null): number {
-  if (!el || typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
-    return 0;
-  }
-  const transform = window.getComputedStyle(el).transform;
-  if (!transform || transform === "none") return 0;
-  const match = transform.match(/^matrix\(([^)]+)\)$/);
-  if (!match) return 0;
-  const ty = Number(match[1].split(",")[5]);
-  return Number.isFinite(ty) ? ty : 0;
-}
-
 export function measureAnchorOffset(
   scroller: HTMLElement,
-  inner: HTMLElement | null,
   anchorEl: HTMLElement,
 ): number {
-  const translateY = readElementTranslateY(inner);
-  return Math.round(anchorEl.getBoundingClientRect().top - translateY - scroller.getBoundingClientRect().top);
+  return Math.round(anchorEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
 }
 
 /**
@@ -91,9 +73,8 @@ export function captureTimelineSnapshot(
   let anchorId: string | undefined;
   let anchorOffset: number | undefined;
   if (inner && inner.children.length > 0) {
-    const translateY = readElementTranslateY(inner);
     const containerTop = el.getBoundingClientRect().top;
-    const threshold = containerTop + 4 + translateY;
+    const threshold = containerTop + 4;
     const children = inner.children;
     let lo = 0;
     let hi = children.length;
@@ -116,13 +97,13 @@ export function captureTimelineSnapshot(
       if (!id) continue;
       if (i === matchedIdx) {
         anchorId = id;
-        anchorOffset = Math.round(matchedTop - translateY - containerTop);
+        anchorOffset = Math.round(matchedTop - containerTop);
         break;
       }
       const rect = child.getBoundingClientRect();
       if (rect.bottom > threshold) {
         anchorId = id;
-        anchorOffset = Math.round(rect.top - translateY - containerTop);
+        anchorOffset = Math.round(rect.top - containerTop);
         break;
       }
     }
@@ -137,12 +118,11 @@ export function applyTimelineAnchor(
   anchorOffset: number,
 ): { found: boolean; appliedScrollTop: number | null } {
   if (!inner) return { found: false, appliedScrollTop: null };
-  const translateY = readElementTranslateY(inner);
   for (let i = 0; i < inner.children.length; i += 1) {
     const child = inner.children[i] as HTMLElement;
     if (child.dataset.scrollAnchor !== anchorId) continue;
     const delta =
-      child.getBoundingClientRect().top - translateY - el.getBoundingClientRect().top - anchorOffset;
+      child.getBoundingClientRect().top - el.getBoundingClientRect().top - anchorOffset;
     return {
       found: true,
       appliedScrollTop:
@@ -184,6 +164,7 @@ export interface ScrollRuntime {
   tailGateRef: MutableRefObject<HTMLDivElement | null>;
   machine: TimelineScrollMachine;
   lastScrollTop: number | null;
+  hasUserScrollIntent: boolean;
   restoredTopicId: string | null;
   restoredAuthoritative: boolean;
   pendingPrepend: PendingWindowShift | null;
@@ -241,6 +222,7 @@ export function createScrollRuntime(init: {
     tailGateRef: { current: null },
     machine: createInitialScrollMachine(),
     lastScrollTop: null,
+    hasUserScrollIntent: false,
     restoredTopicId: null,
     restoredAuthoritative: false,
     pendingPrepend: null,
@@ -369,7 +351,6 @@ export function applyWindowShiftCompensation(
 export function scrollMessageIntoView(
   el: HTMLElement,
   timelineEl: HTMLElement | null,
-  innerEl: HTMLElement | null,
   behavior: ScrollBehavior,
   block: ScrollLogicalPosition,
   onAnchorReady: (anchorId: string, anchorOffset: number) => void,
@@ -384,7 +365,7 @@ export function scrollMessageIntoView(
     const anchorEl = el.closest<HTMLElement>("[data-scroll-anchor]") ?? el;
     const anchorId = anchorEl.dataset.scrollAnchor;
     if (!anchorId) return;
-    onAnchorReady(anchorId, measureAnchorOffset(timelineEl, innerEl, anchorEl));
+    onAnchorReady(anchorId, measureAnchorOffset(timelineEl, anchorEl));
   };
 
   if (behavior === "auto" && timelineEl) {
