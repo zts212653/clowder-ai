@@ -19,6 +19,8 @@ import {
   fmtNum,
   fmtTimeShort,
   formatLedgerTimingDetail,
+  billingKindLabel,
+  priceSourceLabel,
   type HeatMetric,
   type SplitBy,
   type TrendStyle,
@@ -247,6 +249,8 @@ export function RequestsTab(props: RequestsTabProps) {
 
 function LedgerRowDetail({ row }: { row: UsageLedgerRow }) {
   const { L, resolvedLocale } = useI18n();
+  const priceLabel = priceSourceLabel(row.priceSource, L);
+  const billingLabel = billingKindLabel(row.billingKind, L);
   return (
     <tr>
       <td colSpan={9} className="usage-detail-cell">
@@ -280,7 +284,8 @@ function LedgerRowDetail({ row }: { row: UsageLedgerRow }) {
             </div>
             <div className="usage-detail-v">
               {row.projectName || L("无", "None")} ·{" "}
-              {row.channel === "dm" ? L("私聊", "DM") : L("公屏", "Public")} · {row.priceSource}
+              {row.channel === "dm" ? L("私聊", "DM") : L("公屏", "Public")} · {priceLabel} · {billingLabel}
+              {row.mixedEstimate ? ` · ${L("混合模型上限估算", "mixed-model upper-bound estimate")}` : ""}
             </div>
           </div>
           {row.errorText && (

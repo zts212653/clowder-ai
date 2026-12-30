@@ -3,6 +3,20 @@ import { tr } from "./i18n.ts";
 
 export type TrendMetric = "tokens" | "cost" | "calls";
 
+export function priceSourceLabel(source: string, L: (zh: string, en: string) => string): string {
+  if (source === "custom") return L("自定义价", "Custom");
+  if (source === "catalog") return L("官方标价", "List price");
+  if (source === "reported") return L("CLI 报价", "CLI reported");
+  if (source === "unpriced") return L("未计价", "Unpriced");
+  return source;
+}
+
+export function billingKindLabel(kind: string | undefined, L: (zh: string, en: string) => string): string {
+  if (kind === "api") return L("按量 API", "Pay-as-you-go API");
+  if (kind === "subscription") return L("订阅池", "Subscription");
+  return L("账号未识别", "Unidentified account");
+}
+
 export function trendSeries(series: UsageSplitSeries[], metric: TrendMetric) {
   const field = metric === "cost" ? "costUsd" : metric;
   const sorted = series.map(s => ({
