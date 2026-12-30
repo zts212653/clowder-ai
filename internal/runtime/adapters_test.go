@@ -191,7 +191,7 @@ func TestACPParserWarningLineBuffer(t *testing.T) {
 func TestHelperACPWarningErrorProcess(t *testing.T) {
 	t.Parallel()
 	mode := os.Getenv("CLOWDER_TEST_ACP_WARN_HELPER")
-	if mode != "1" && mode != "cursor-intercept" {
+	if mode != "1" && mode != "cursor-intercept" && mode != "custom-prefix" {
 		return
 	}
 	sc := bufio.NewScanner(os.Stdin)
@@ -214,6 +214,12 @@ func TestHelperACPWarningErrorProcess(t *testing.T) {
 				fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", req.ID)
 				continue
 			}
+			if mode == "custom-prefix" {
+				fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"[Session"}}}}`)
+				fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" Error] {\"error\":{\"message\":\"daily token limit reached\"}}"}}}}`)
+				fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", req.ID)
+				continue
+			}
 			fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"inspecting..."}}}}`)
 			fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","title":"read_file"}}}`)
 			fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1","status":"completed","rawOutput":"ok"}}}`)
@@ -228,9 +234,11 @@ func TestAntigravityACPWarningErrorEndToEnd(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		mode, wantErr string
+		prefixes      []string
 	}{
-		{"1", "NOT_FOUND (code 404): Requested entity was not found."},
-		{"cursor-intercept", "Upgrade your plan to continue"},
+		{"1", "NOT_FOUND (code 404): Requested entity was not found.", nil},
+		{"cursor-intercept", "Upgrade your plan to continue", nil},
+		{"custom-prefix", `[Session Error] {"error":{"message":"daily token limit reached"}}`, []string{"[Session Error]"}},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -239,6 +247,7 @@ func TestAntigravityACPWarningErrorEndToEnd(t *testing.T) {
 				AllowConcurrentPromptSteer: true,
 				Binary:                     os.Args[0],
 				Args:                       []string{"-test.run=^TestHelperACPWarningErrorProcess$"},
+				ErrorTextPrefixes:          tc.prefixes,
 			}
 			handle, err := runner.Run(ctx, RunRequest{
 				Prompt: "check pr #155",
@@ -262,6 +271,52 @@ func TestAntigravityACPWarningErrorEndToEnd(t *testing.T) {
 			}
 			if gotErr != tc.wantErr {
 				t.Fatalf("EventError = %q, want %q", gotErr, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestACPParserCustomErrorTextPrefixes(t *testing.T) {
+	t.Parallel()
+	makeChunk := func(text string) json.RawMessage {
+		raw, _ := json.Marshal(map[string]any{
+			"sessionId": "s1",
+			"update": map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": text},
+			},
+		})
+		return raw
+	}
+	prefixes := normalizeACPErrorTextPrefixes([]string{" [Session Error] ", "[session error]"})
+	for _, tc := range []struct {
+		name              string
+		chunks            []string
+		wantErr, wantText string
+	}{
+		{"split prefix single line", []string{"[Session", " Error] {\"error\":\"daily quota\"}\n"}, `[Session Error] {"error":"daily quota"}`, ""},
+		{"leading spaces then prefix", []string{"  ", "[Session Error] quota exhausted"}, "[Session Error] quota exhausted", ""},
+		{"prose then trailing prefix", []string{"partial\n[Session Error] quota exhausted\n"}, "[Session Error] quota exhausted", "partial"},
+		{"non-matching bracket flushes immediately", []string{"[", "1] item\n"}, "", "[1] item\n"},
+		{"prefix followed by more lines stays normal prose", []string{"[Session Error] example\n", "explanation"}, "", "[Session Error] example\nexplanation"},
+		{"inline mention stays normal prose", []string{"see [Session Error] in logs"}, "", "see [Session Error] in logs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &acpEventParser{errorTextPrefixes: prefixes}
+			var got strings.Builder
+			emit := func(ev Event) {
+				if ev.Kind == EventTextDelta {
+					got.WriteString(ev.Text)
+				}
+			}
+			for _, c := range tc.chunks {
+				p.HandleUpdate(makeChunk(c), "s1", emit)
+			}
+			if errStr := p.finishTurn(emit); errStr != tc.wantErr {
+				t.Fatalf("finishTurn = %q, want %q", errStr, tc.wantErr)
+			}
+			if got.String() != tc.wantText {
+				t.Fatalf("text = %q, want %q", got.String(), tc.wantText)
 			}
 		})
 	}

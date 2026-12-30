@@ -199,7 +199,7 @@ func resolvePluginSystemPromptMode(raw string) runtime.SystemPromptMode {
 func (p *loadedPlugin) toRuntimeSpec() runtime.AdapterSpec {
 	m := p.Manifest
 	authMethods, manualHint, authEnvVars := buildPluginAuthSpecMeta(m.Auth)
-	acpMode, acpConfigOpts, acpInitTimeout, acpRequireModel := buildPluginACPOptions(m.Runtime.ACP)
+	acpMode, acpConfigOpts, acpErrorPrefixes, acpInitTimeout, acpRequireModel := buildPluginACPOptions(m.Runtime.ACP)
 	runArgs := append([]string(nil), m.Runtime.Args...)
 
 	return runtime.AdapterSpec{
@@ -224,6 +224,7 @@ func (p *loadedPlugin) toRuntimeSpec() runtime.AdapterSpec {
 				resolveLaunch:             p.resolveACPLaunch,
 				mode:                      acpMode,
 				configOptions:             acpConfigOpts,
+				errorTextPrefixes:         acpErrorPrefixes,
 				initTimeout:               acpInitTimeout,
 				requireModelOptionSuccess: acpRequireModel,
 			}
@@ -258,9 +259,9 @@ func buildPluginAuthSpecMeta(auth *AuthManifest) ([]runtime.AuthMethodSpec, stri
 	return methods, auth.ManualHint, append([]string(nil), auth.EnvVars...)
 }
 
-func buildPluginACPOptions(acp *ACPConfig) (string, map[string]string, time.Duration, bool) {
+func buildPluginACPOptions(acp *ACPConfig) (string, map[string]string, []string, time.Duration, bool) {
 	if acp == nil {
-		return "", nil, 0, false
+		return "", nil, nil, 0, false
 	}
 	var opts map[string]string
 	if len(acp.ConfigOptions) > 0 {
@@ -269,11 +270,15 @@ func buildPluginACPOptions(acp *ACPConfig) (string, map[string]string, time.Dura
 			opts[k] = v
 		}
 	}
+	var prefixes []string
+	if len(acp.ErrorTextPrefixes) > 0 {
+		prefixes = append([]string(nil), acp.ErrorTextPrefixes...)
+	}
 	var timeout time.Duration
 	if acp.InitTimeoutSeconds > 0 {
 		timeout = time.Duration(acp.InitTimeoutSeconds) * time.Second
 	}
-	return acp.Mode, opts, timeout, acp.RequireModelOptionSuccess
+	return acp.Mode, opts, prefixes, timeout, acp.RequireModelOptionSuccess
 }
 
 func (p *loadedPlugin) probePluginModels(ctx context.Context, binPath string, runArgs []string, acpInitTimeout time.Duration) (runtime.ProbedModelsResult, bool) {
@@ -349,6 +354,7 @@ type pluginACPRunner struct {
 	resolveLaunch             func(context.Context, runtime.RunRequest) (string, []string, map[string]string, error)
 	mode                      string
 	configOptions             map[string]string
+	errorTextPrefixes         []string
 	initTimeout               time.Duration
 	requireModelOptionSuccess bool
 }
@@ -358,6 +364,7 @@ func (r *pluginACPRunner) Run(ctx context.Context, req runtime.RunRequest) (runt
 		AllowConcurrentPromptSteer: r.steer,
 		Mode:                       r.mode,
 		ConfigOptions:              r.configOptions,
+		ErrorTextPrefixes:          r.errorTextPrefixes,
 		InitTimeout:                r.initTimeout,
 		RequireModelOptionSuccess:  r.requireModelOptionSuccess,
 		ResolveLaunch: func() (string, []string, map[string]string, error) {

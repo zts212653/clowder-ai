@@ -30,19 +30,20 @@ type acpPromptUsage struct {
 const maxACPTurnTailBytes = 4096
 
 type acpEventParser struct {
-	emittedTools     map[string]string          // toolCallId -> toolName
-	emittedKinds     map[string]string          // toolCallId -> ACP tool kind (read, edit, ...)
-	emittedInputs    map[string]json.RawMessage // toolCallId -> initial rawInput
-	defaultModel     string
-	toolObserver     acpToolObserver
-	msgImgSeq        int
-	turnTextMu       sync.Mutex
-	turnTail         []byte // bounded tail for extractACPExecutorError (avoids duplicating multi-MB replies)
-	turnTailDrop     bool   // true when current line exceeded maxACPTurnTailBytes without a newline
-	notAtLineStart   bool   // false initially (at start of turn/line)
-	turnHasActivity  bool   // true once emitted prose, non-empty thinking, tool events, or images occur in this turn
-	pendingWarn      []byte // buffered error candidate (trailing "⚠..." line or whole-turn standalone intercept)
-	pendingIntercept bool   // true when pendingWarn buffers a whole-turn standalone intercept candidate
+	emittedTools      map[string]string          // toolCallId -> toolName
+	emittedKinds      map[string]string          // toolCallId -> ACP tool kind (read, edit, ...)
+	emittedInputs     map[string]json.RawMessage // toolCallId -> initial rawInput
+	defaultModel      string
+	errorTextPrefixes []string // normalized lowercase prefixes treated as turn errors
+	toolObserver      acpToolObserver
+	msgImgSeq         int
+	turnTextMu        sync.Mutex
+	turnTail          []byte // bounded tail for extractACPExecutorError (avoids duplicating multi-MB replies)
+	turnTailDrop      bool   // true when current line exceeded maxACPTurnTailBytes without a newline
+	notAtLineStart    bool   // false initially (at start of turn/line)
+	turnHasActivity   bool   // true once emitted prose, non-empty thinking, tool events, or images occur in this turn
+	pendingWarn       []byte // buffered error candidate (trailing "⚠..." / error-prefix line or whole-turn standalone intercept)
+	pendingIntercept  bool   // true when pendingWarn buffers a whole-turn standalone intercept candidate
 }
 
 // acpContent decodes the common text chunk form ({"text": "..."} or "...") directly
@@ -294,9 +295,12 @@ func (p *acpEventParser) handleAssistantText(text string, emit func(Event)) {
 			canAppend = nl < 0 || isOnlyLineBreaks(text[nl:])
 		}
 		if canAppend && len(p.pendingWarn)+len(text) <= maxACPTurnTailBytes {
-			p.pendingWarn = append(p.pendingWarn, text...)
-			p.turnTextMu.Unlock()
-			return
+			combinedLine := strings.TrimRight(strings.TrimLeft(string(p.pendingWarn)+text, "\r\n"), "\r\n")
+			if isACPPendingErrorLineCandidate(combinedLine, p.errorTextPrefixes) {
+				p.pendingWarn = append(p.pendingWarn, text...)
+				p.turnTextMu.Unlock()
+				return
+			}
 		}
 		toEmit = string(p.pendingWarn)
 		p.pendingWarn = p.pendingWarn[:0]
@@ -305,7 +309,7 @@ func (p *acpEventParser) handleAssistantText(text string, emit func(Event)) {
 	}
 
 	var hold string
-	emitNow, hold = splitACPTrailingWarningChunk(text, !p.notAtLineStart)
+	emitNow, hold = splitACPTrailingWarningChunk(text, !p.notAtLineStart, p.errorTextPrefixes)
 	if hold != "" {
 		p.pendingWarn = append(p.pendingWarn[:0], hold...)
 		p.pendingIntercept = false
@@ -373,11 +377,13 @@ func (p *acpEventParser) finishTurn(emit func(Event)) string {
 	p.turnTextMu.Unlock()
 
 	if pending != "" {
-		extract := extractACPExecutorError
+		var errStr string
 		if wasIntercept {
-			extract = extractACPStandaloneIntercept
+			errStr = extractACPStandaloneIntercept(pending)
+		} else {
+			errStr = extractACPExecutorErrorWithPrefixes(pending, p.errorTextPrefixes)
 		}
-		if errStr := extract(pending); errStr != "" {
+		if errStr != "" {
 			return errStr
 		}
 		if emit != nil {
@@ -385,7 +391,7 @@ func (p *acpEventParser) finishTurn(emit func(Event)) string {
 		}
 		return ""
 	}
-	return extractACPExecutorError(tail)
+	return extractACPExecutorErrorWithPrefixes(tail, p.errorTextPrefixes)
 }
 
 func (p *acpEventParser) ensureMaps() {
