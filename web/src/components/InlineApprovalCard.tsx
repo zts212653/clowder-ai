@@ -485,6 +485,13 @@ function ApprovalCard({
       ? localizeFeedbackDraftPreview(approval, L)
       : (approval.preview ?? []);
   const { risks, rest } = partitionApprovalPreview(previewRows);
+  let prompt = "";
+  if (approval.actionType === "schedule.update" && approval.payloadJson) {
+    try {
+      const value = JSON.parse(approval.payloadJson)?.prompt;
+      if (typeof value === "string") prompt = value.trim();
+    } catch { /* Legacy payloads may be unreadable. */ }
+  }
   const highlight = isPending && !isDecision && classifyApprovalRisk(approval);
   const targetName = ctrl.agent?.displayName || approval.agentName || L("成员", "member");
 
@@ -543,6 +550,10 @@ function ApprovalCard({
           {approval.summary && <div className="inline-apr-summary">{approval.summary}</div>}
           <ApprovalWorks opened={ctrl.attention.opened} approval={approval} onOpen={handleOpenWorkItem} />
           <ApprovalPreviewRows rows={rest} />
+          {prompt && <details className="inline-apr-elev-out">
+            <summary>{L("完整新指令", "Full updated prompt")}</summary>
+            <pre className="inline-apr-elev-pre">{prompt}</pre>
+          </details>}
 
           <ApprovalCardFooter
             approval={approval}

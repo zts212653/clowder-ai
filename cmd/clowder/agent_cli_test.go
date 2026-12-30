@@ -54,6 +54,7 @@ func TestAgentProfileCLI(t *testing.T) {
 		t.Fatalf("create evidence message: %v", err)
 	}
 	evidenceArg := tp.ID + ":" + evMsg.ID
+	t.Setenv("CLOWDER_MESSAGE_ID", evMsg.ID)
 
 	var out bytes.Buffer
 	if err := runAgentCLI([]string{

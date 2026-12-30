@@ -394,6 +394,7 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 		t.Fatalf("agent memory rm --json must not claim removed: %s", out.String())
 	}
 	out.Reset()
+	t.Setenv("CLOWDER_MESSAGE_ID", evMsg.ID)
 	if err := runCompanionCLI([]string{"memory", "rm", locked.ID, "--evidence", evidenceArg}, "", &out); err != nil {
 		t.Fatalf("agent interactive memory rm: %v", err)
 	}

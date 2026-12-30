@@ -627,11 +627,34 @@ func buildScheduleUpdatePreview(ctx context.Context, s *Server, cur, next store.
 		})
 	}
 	if next.Prompt != cur.Prompt {
-		clip := next.Prompt
-		if len([]rune(clip)) > 100 {
-			clip = string([]rune(clip)[:100]) + "…"
+		old, updated := []rune(cur.Prompt), []rune(next.Prompt)
+		i := 0
+		for i < min(len(old), len(updated)) && old[i] == updated[i] {
+			i++
 		}
-		preview = append(preview, store.ApprovalPreviewRow{Label: "新指令", Value: clip})
+		a, b := len(old), len(updated)
+		for a > i && b > i && old[a-1] == updated[b-1] {
+			a--
+			b--
+		}
+		change := "修改"
+		if a == i {
+			change = "新增"
+		} else if b == i {
+			change = "删除"
+		}
+		snippet := func(text []rune) string {
+			start, end := max(0, i-16), min(len(text), i+64)
+			v := string(text[start:end])
+			if start > 0 {
+				v = "…" + v
+			}
+			if end < len(text) {
+				v += "…"
+			}
+			return v
+		}
+		preview = append(preview, store.ApprovalPreviewRow{Label: "指令" + change, Value: fmt.Sprintf("%q → %q", snippet(old), snippet(updated)), Mono: true})
 	}
 	if !sameStringSlice(cur.ProjectPaths, next.ProjectPaths) {
 		if len(next.ProjectPaths) == 0 {

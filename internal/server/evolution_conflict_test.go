@@ -66,7 +66,7 @@ func TestEvolutionProfileWriteRace(t *testing.T) {
 	msg := autoTestMessage(t, env, env.topic.ID, "调整画像", store.ChannelPublic, store.SenderUser, nil)
 	const id = "member-pe"
 	base := env.setProfileField(id, "summary", "初始", nil).Profile.Version
-	_, card, body := env.propose(autoApprovalPayload(base, "profile", id, "summary", "建议", msg))
+	_, card, body := env.proposeInTopicFrom(env.topic.ID, msg.ID, autoApprovalPayload(base, "profile", id, "summary", "建议", msg))
 	if card.ID == "" {
 		t.Fatal(string(body))
 	}
@@ -93,7 +93,7 @@ func TestEvolutionDeleteRace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, card, body := env.propose(map[string]any{"targetType": "memory", "targetId": mem.ID, "baseVersion": mem.Version, "baseText": mem.Content, "delete": true, "afterText": "", "evidence": []map[string]any{{"topicId": msg.TopicID, "messageId": msg.ID}}})
+	_, card, body := env.proposeInTopicFrom(env.topic.ID, msg.ID, map[string]any{"targetType": "memory", "targetId": mem.ID, "baseVersion": mem.Version, "baseText": mem.Content, "delete": true, "afterText": "", "evidence": []map[string]any{{"topicId": msg.TopicID, "messageId": msg.ID}}})
 	if card.ID == "" {
 		t.Fatal(string(body))
 	}
