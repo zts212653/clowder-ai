@@ -1,1 +1,1 @@
-{"module":"internal/sqliteutil","lang":"go","nodes":[{"label":"open.go","path":"internal/sqliteutil/open.go","loc":50}],"edges":null}
+{"module":"internal/sqliteutil","lang":"go","nodes":[{"label":"open.go","path":"internal/sqliteutil/open.go","loc":60}],"edges":null}
