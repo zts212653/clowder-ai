@@ -336,6 +336,10 @@ process.stdin.on("end", () => {
     console.log(JSON.stringify({ ok: true, result: { ok, message: ok ? "中继连通正常" : "401 Token 无效" } }));
     return;
   }
+  if (req.action === "view_request") {
+    console.log(JSON.stringify({ ok: true, result: { saw: req.payload.data } }));
+    return;
+  }
   console.log(JSON.stringify({ ok: true }));
 });
 `
@@ -348,7 +352,7 @@ process.stdin.on("end", () => {
     { "key": "url", "label": "地址", "type": "text", "required": true },
     { "key": "token", "label": "令牌", "type": "secret", "required": true }
   ],
-  "hook": { "command": ["node", "hook.mjs"], "timeoutSeconds": 15, "actions": ["configure", "test"] }
+  "hook": { "command": ["node", "hook.mjs"], "timeoutSeconds": 15, "actions": ["configure", "test", "view_request"] }
 }`
 	if err := os.WriteFile(filepath.Join(srcDir, plugins.ManifestFileName), []byte(mf), 0o644); err != nil {
 		t.Fatal(err)
@@ -400,6 +404,27 @@ process.stdin.on("end", () => {
 	}), http.StatusOK, &testRes)
 	if !testRes.OK || !strings.Contains(testRes.Message, "中继连通正常") {
 		t.Fatalf("expected OK probe result using stored secret, got %+v", testRes)
+	}
+
+	// POST view-request -> relays page data on this machine only, within the body limit.
+	local := func(r *http.Request) { r.RemoteAddr, r.Host = "127.0.0.1:54321", "127.0.0.1:3030" }
+	for _, tc := range []struct {
+		name, body string
+		opt        func(*http.Request)
+		want       int
+		contains   string
+	}{
+		{"local page", `{"data":{"star":"文章"}}`, local, http.StatusOK, `{"result":{"saw":{"star":"文章"}}}`},
+		{"other device", `{"data":1}`, func(r *http.Request) { r.RemoteAddr = "192.168.1.20:54321" }, http.StatusForbidden, ""},
+		{"reverse proxy", `{"data":1}`, func(r *http.Request) { local(r); r.Header.Set("X-Forwarded-For", "10.0.0.8") }, http.StatusForbidden, ""},
+		{"sandboxed frame", `{"data":1}`, func(r *http.Request) { local(r); r.Header.Set("Origin", "null") }, http.StatusForbidden, ""},
+		{"oversized body", `{"data":"` + strings.Repeat("a", plugins.MaxViewRequestBytes) + `"}`, local, http.StatusRequestEntityTooLarge, ""},
+		{"malformed body", `{"data":`, local, http.StatusBadRequest, ""},
+	} {
+		rec := doReq(t, h, http.MethodPost, "/api/v1/plugins/relay-srv-mock/view-request", tc.body, tc.opt)
+		if rec.Code != tc.want || !strings.Contains(rec.Body.String(), tc.contains) {
+			t.Errorf("%s: %d %s", tc.name, rec.Code, rec.Body.String())
+		}
 	}
 }
 

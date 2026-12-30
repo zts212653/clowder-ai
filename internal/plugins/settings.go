@@ -545,7 +545,7 @@ func (m *Manager) SaveSettings(ctx context.Context, id string, req SaveSettingsR
 	}
 
 	if lp.Manifest.Hook.SupportsAction(settingsActionConfigure) {
-		if err := invokeLifecycleHook(ctx, lp.Dir, lp.ID, lp.Manifest.Hook, settingsActionConfigure, map[string]any{
+		if err := m.invokeLifecycleHook(ctx, lp.Dir, lp.ID, lp.Manifest.Hook, settingsActionConfigure, map[string]any{
 			"version":  lp.Manifest.Version,
 			"enabled":  lp.Enabled,
 			"settings": merged,
@@ -602,6 +602,7 @@ func (m *Manager) TestSettings(ctx context.Context, id string, req SaveSettingsR
 			"enabled":  lp.Enabled,
 			"settings": merged,
 		},
+		host: m.hostEnv(),
 	})
 	elapsed := time.Since(start).Milliseconds()
 	if err != nil {
@@ -690,7 +691,7 @@ func (m *Manager) invokeToggleHook(ctx context.Context, lp *loadedPlugin, enable
 	if s := m.settingsPayloadForHook(lp.ID, lp.Manifest.Settings); s != nil {
 		payload["settings"] = s
 	}
-	if err := invokeLifecycleHook(ctx, lp.Dir, lp.ID, lp.Manifest.Hook, action, payload, ""); err != nil {
+	if err := m.invokeLifecycleHook(ctx, lp.Dir, lp.ID, lp.Manifest.Hook, action, payload, ""); err != nil {
 		if !enabled {
 			log.Printf("warn: plugin %q disable hook failed (continuing disable): %v", lp.ID, err)
 			return nil

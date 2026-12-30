@@ -278,6 +278,11 @@ export const systemApi = {
       `/api/v1/plugins/${encodeURIComponent(id)}/settings/test`,
       { method: "POST", body: JSON.stringify(body) },
     ),
+  sendPluginViewRequest: (id: string, data: unknown) =>
+    req<{ result?: unknown }>(`/api/v1/plugins/${encodeURIComponent(id)}/view-request`, {
+      method: "POST",
+      body: JSON.stringify({ data }),
+    }),
   restartPluginService: (id: string) =>
     req<{ restarted: string; plugins: PluginInfo[]; revision?: number }>(
       `/api/v1/plugins/${encodeURIComponent(id)}/service/restart`,
