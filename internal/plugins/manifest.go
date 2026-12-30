@@ -52,6 +52,7 @@ type Manifest struct {
 	Usage            *UsageSpec            `json:"usage,omitempty"`
 	CLIUpdate        *CLIUpdateSpec        `json:"cliUpdate,omitempty"`
 	Hook             *HookSpec             `json:"hook,omitempty"`
+	Service          *ServiceSpec          `json:"service,omitempty"`
 	Host             *HostSpec             `json:"host,omitempty"`
 	Skills           []string              `json:"skills,omitempty"`
 	MCPServers       []BundledMCPManifest  `json:"mcpServers,omitempty"`
@@ -357,6 +358,11 @@ func (m *Manifest) Validate() error {
 		m.Color = strings.TrimSpace(m.Color)
 		m.CatCafe, m.ConfigDir, m.Binary, m.Runtime = nil, nil, BinarySpec{}, RuntimeSpec{}
 		m.Auth, m.Library, m.Accounts, m.Usage, m.CLIUpdate = nil, nil, nil, nil, nil
+		if m.Service != nil {
+			if err := validateServiceSpec(m.ID, m.Service); err != nil {
+				return err
+			}
+		}
 		if m.Host == nil {
 			if !hasLifecycleHook(m.Hook) && !hasSettingsOrToggleHook(m.Hook) {
 				m.Hook = nil
@@ -406,6 +412,9 @@ func (m *Manifest) Validate() error {
 			}
 		}
 		return nil
+	}
+	if m.Service != nil {
+		return fmt.Errorf("插件 %q 仅 schemaVersion=2 的 extension 插件支持声明 service", m.ID)
 	}
 	if m.Kind == "" {
 		m.Kind = "cli-harness"

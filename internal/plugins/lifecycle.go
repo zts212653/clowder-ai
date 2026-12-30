@@ -79,6 +79,9 @@ func lifecycleCapabilities(mf Manifest) []string {
 	if hasLifecycleHook(mf.Hook) {
 		caps = append(caps, "工具生命周期")
 	}
+	if mf.Service != nil {
+		caps = append(caps, "后台服务")
+	}
 	caps = append(caps, settingsCapabilities(mf)...)
 	return caps
 }
@@ -532,12 +535,19 @@ func (m *Manager) RemoveContext(ctx context.Context, id string) error {
 		}
 	}
 
+	if m.services != nil {
+		desired := m.collectDesiredServices()
+		delete(desired, id)
+		m.services.reconcile(desired)
+	}
+
 	m.mu.Lock()
 	if err := procutil.RemoveAll(dirPath); err != nil {
 		m.mu.Unlock()
 		return err
 	}
 	_ = procutil.Remove(m.settingsFilePath(id))
+	_ = procutil.RemoveAll(m.serviceStateDir(id))
 	reg := m.readRegistryLocked()
 	delete(reg.Plugins, id)
 	if m.hasBundledSeedLocked(id) {

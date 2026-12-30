@@ -562,6 +562,7 @@ func (s *Server) StartScheduler() {
 	if s.diagnostics.telemetry != nil {
 		s.diagnostics.telemetry.Start()
 	}
+	s.StartPluginServices()
 }
 
 // StopScheduler halts recurring schedule ticks and background auto-archive (called on handover drain or shutdown).
@@ -584,6 +585,7 @@ func (s *Server) StopScheduler() {
 	if s.quotas != nil {
 		s.quotas.StopBackgroundRefresh()
 	}
+	s.StopPluginServices()
 }
 
 // SetDraining marks this HTTP server as handing off so responses emit Connection: close
