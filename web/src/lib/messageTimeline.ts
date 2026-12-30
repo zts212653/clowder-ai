@@ -10,6 +10,7 @@ export type MessageTimelineBlock =
       hasPendingTools: boolean;
       isLastSteps: boolean;
       elapsedMs?: number;
+      startMs?: number;
     }
   | {
       kind: "text";
@@ -133,6 +134,7 @@ function annotateTimelineBlocks(
     } else if (b.kind === "steps") {
       const span = computeStepsElapsedMs(b.events, anchorMs);
       b.elapsedMs = span.elapsedMs;
+      b.startMs = span.startMs ?? anchorMs ?? undefined;
       if (span.endMs !== null) {
         anchorMs = anchorMs === null ? span.endMs : Math.max(anchorMs, span.endMs);
       }

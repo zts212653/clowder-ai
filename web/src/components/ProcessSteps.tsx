@@ -34,6 +34,7 @@ import {
   useHydratedMessageSteps,
 } from "./ProcessStepsParts";
 import { WorkingIndicator } from "../ui/WorkingIndicator";
+import { LiveElapsed } from "../ui/LiveElapsed";
 import "../styles/process-steps.css";
 
 export { buildProcessTimeline, summarizeProcessTimeline };
@@ -495,6 +496,7 @@ export interface ProcessStepsProps {
   hasBodyAfter?: boolean;
   showFooterMeta?: boolean;
   elapsedMs?: number;
+  liveStartMs?: number | null;
   silentHint?: string;
 }
 
@@ -579,6 +581,7 @@ export const ProcessSteps = memo(function ProcessSteps({
   hasBodyAfter,
   showFooterMeta = true,
   elapsedMs,
+  liveStartMs,
   silentHint,
 }: ProcessStepsProps) {
   const { L, resolvedLocale } = useI18n();
@@ -630,6 +633,8 @@ export const ProcessSteps = memo(function ProcessSteps({
   for (const item of items) {
     if (item.kind === "tool" && item.status === "running") runningToolId = item.id;
   }
+  const fallbackStartMs = message.createdAt ? Date.parse(message.createdAt) : NaN;
+  const resolvedLiveStartMs = liveStartMs ?? (Number.isFinite(fallbackStartMs) ? fallbackStartMs : null);
   const collapsedLiveTail = buildLivePreviewText(items, summary.live, groupOpen, resolvedLocale);
 
   return (
@@ -643,8 +648,15 @@ export const ProcessSteps = memo(function ProcessSteps({
         <ChevronRight size={13} className={`ps-chev${groupOpen ? " is-open" : ""}`} />
         {summary.live && <WorkingIndicator size={11} />}
         <span className="ps-summary-text">{summary.text}</span>
-        {summary.live && silentHint && <span className="ps-summary-silent">{silentHint}</span>}
         {summary.meta && <span className="ps-summary-meta">{summary.meta}</span>}
+        {summary.live && silentHint && <span className="ps-summary-silent">{silentHint}</span>}
+        {summary.live && (
+          <LiveElapsed
+            startMs={resolvedLiveStartMs}
+            className="ps-summary-meta"
+            prefix={summary.meta || silentHint ? "· " : undefined}
+          />
+        )}
       </button>
 
       {collapsedLiveTail && (

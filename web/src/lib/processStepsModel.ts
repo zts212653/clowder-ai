@@ -602,12 +602,16 @@ export function summarizeProcessTimeline(
     return { text: tr("思考中…", "Thinking…", locale), meta: "", live: true };
   }
   if (joined) {
-    return { text: joined, meta: formatStepDuration(displayDurationMs), live: false };
+    return {
+      text: joined,
+      meta: live ? "" : formatStepDuration(displayDurationMs),
+      live,
+    };
   }
   return {
-    text: isStreaming && !hasBodyContent ? tr("思考中…", "Thinking…", locale) : tr("已思考", "Thought", locale),
-    meta: formatStepDuration(displayDurationMs),
-    live: isStreaming && !hasBodyContent,
+    text: live ? tr("思考中…", "Thinking…", locale) : tr("已思考", "Thought", locale),
+    meta: live ? "" : formatStepDuration(displayDurationMs),
+    live,
   };
 }
 

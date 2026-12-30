@@ -14,6 +14,7 @@ import { resolveQuoteJumpTargetId } from "../lib/messageQuote";
 import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
 import { MessageQuoteBar } from "../ui/MessageQuoteBar";
 import { resolveAgentLastEventMs } from "../lib/agentSilence";
+import { resolveAgentStartMs } from "../lib/liveElapsed";
 import { isAuthErrorText } from "../lib/authError";
 import { useI18n } from "../lib/i18n";
 import {
@@ -52,6 +53,7 @@ import {
   UserMessageRow,
 } from "./ChatTimelineRowParts";
 import { WaitingDots } from "../ui/WorkingIndicator";
+import { LiveElapsed } from "../ui/LiveElapsed";
 
 export { TimelineDmGroupRow } from "./ChatTimelineDmGroup";
 export type { TimelineItem };
@@ -259,12 +261,14 @@ function AgentMessageTail({
   actions,
   view,
   silentHint,
+  agentStartMs,
 }: {
   props: TimelineMessageRowProps;
   env: TimelineEnv;
   actions: TimelineActions;
   view: ReturnType<typeof resolveAgentMessageDisplay>;
   silentHint?: string;
+  agentStartMs: number | null;
 }) {
   const { L } = useI18n();
   const m = props.message;
@@ -285,6 +289,11 @@ function AgentMessageTail({
       {view.isWaitingFirstToken && (
         <WaitingDots label={L("正在生成回复", "Generating reply")}>
           {silentHint && <span className="msg-wait-silent">{silentHint}</span>}
+          <LiveElapsed
+            startMs={agentStartMs}
+            className="msg-wait-silent"
+            prefix={silentHint ? "· " : undefined}
+          />
         </WaitingDots>
       )}
       <AgentMessageAttachmentsAndErrors
@@ -320,11 +329,13 @@ function AgentMessageRow({
   env,
   actions,
   silentHint,
+  agentStartMs,
 }: {
   props: TimelineMessageRowProps;
   env: TimelineEnv;
   actions: TimelineActions;
   silentHint?: string;
+  agentStartMs: number | null;
 }) {
   const { L } = useI18n();
   const m = props.message;
@@ -393,6 +404,7 @@ function AgentMessageRow({
           works={env.works}
           drawerModelLine={view.drawerModelLine}
           silentHint={silentHint}
+          agentStartMs={agentStartMs}
           replyFoldMode={env.replyFoldMode}
           firstUnreadView={Boolean(props.firstUnreadView)}
           searchHit={props.searchHit}
@@ -410,6 +422,7 @@ function AgentMessageRow({
           actions={actions}
           view={view}
           silentHint={silentHint}
+          agentStartMs={agentStartMs}
         />
       </div>
     </article>
@@ -432,6 +445,9 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
   const isAgentStreaming = classified.kind === "agent" && m.status === "streaming";
   const agentLastEventMs = isAgentStreaming
     ? resolveAgentLastEventMs(props.agentRuntimeState, m)
+    : null;
+  const agentStartMs = isAgentStreaming
+    ? resolveAgentStartMs(props.agentRuntimeState, m)
     : null;
   const silentHint = useAgentSilenceHint(isAgentStreaming, agentLastEventMs);
 
@@ -565,5 +581,13 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
       />
     );
   }
-  return <AgentMessageRow props={props} env={env} actions={actions} silentHint={silentHint} />;
+  return (
+    <AgentMessageRow
+      props={props}
+      env={env}
+      actions={actions}
+      silentHint={silentHint}
+      agentStartMs={agentStartMs}
+    />
+  );
 });
