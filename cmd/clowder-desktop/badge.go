@@ -346,10 +346,10 @@ func (c *wailsBadgeController) captureApplySnapshotLocked() badgeApplySnapshot {
 	}
 }
 
-func renderTraySocialIcons(snap badgeApplySnapshot, popoverActive bool) (baseIcon, steadyIcon, flashPrimary []byte) {
+func renderTraySocialIcons(snap badgeApplySnapshot, popoverActive bool) (baseIcon, steadyIcon, flashPrimary, flashAlt []byte) {
 	baseIcon = trayIconForTheme(snap.dark)
 	if !popoverActive {
-		return baseIcon, baseIcon, baseIcon
+		return baseIcon, baseIcon, baseIcon, baseIcon
 	}
 	renderAvatar := snap.renderAvatarFn
 	if renderAvatar == nil {
@@ -357,7 +357,11 @@ func renderTraySocialIcons(snap badgeApplySnapshot, popoverActive bool) (baseIco
 	}
 	if snap.social.mode == traySocialModeAvatar && len(snap.social.items) > 0 && len(snap.social.items[0].IconPNG) > 0 {
 		if rendered, renderErr := renderAvatar(snap.social.items[0].IconPNG, snap.dark); renderErr == nil && len(rendered) > 0 {
-			return baseIcon, rendered, rendered
+			alt := blankTrayIconPNG()
+			if len(alt) == 0 {
+				alt = baseIcon
+			}
+			return baseIcon, rendered, rendered, alt
 		}
 	}
 	if rendered, renderErr := renderTrayDotBadgePNG(baseIcon, snap.dark, false); renderErr == nil {
@@ -373,14 +377,20 @@ func renderTraySocialIcons(snap badgeApplySnapshot, popoverActive bool) (baseIco
 	if len(flashPrimary) == 0 {
 		flashPrimary = steadyIcon
 	}
-	return baseIcon, steadyIcon, flashPrimary
+	flashAlt = baseIcon
+	if snap.social.mode == traySocialModeAvatar {
+		if blank := blankTrayIconPNG(); len(blank) > 0 {
+			flashAlt = blank
+		}
+	}
+	return baseIcon, steadyIcon, flashPrimary, flashAlt
 }
 
 func (c *wailsBadgeController) applySnapshot(snap badgeApplySnapshot) error {
 	popoverActive := snap.hasSocial && snap.social.mode != traySocialModeOff && len(snap.social.items) > 0
-	var baseIcon, steadyIcon, flashPrimary []byte
+	var baseIcon, steadyIcon, flashPrimary, flashAlt []byte
 	if snap.hasSocial {
-		baseIcon, steadyIcon, flashPrimary = renderTraySocialIcons(snap, popoverActive)
+		baseIcon, steadyIcon, flashPrimary, flashAlt = renderTraySocialIcons(snap, popoverActive)
 	} else {
 		baseIcon = trayIconForTheme(snap.dark)
 	}
@@ -439,7 +449,7 @@ func (c *wailsBadgeController) applySnapshot(snap badgeApplySnapshot) error {
 			c.queueTrayIconLocked(steadyIcon)
 		} else {
 			c.flashPrimary = flashPrimary
-			c.flashAlt = baseIcon
+			c.flashAlt = flashAlt
 			if !c.flashing {
 				c.flashGen++
 				c.flashing = true

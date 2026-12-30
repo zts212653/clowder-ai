@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -444,6 +445,23 @@ func clampByte(v float64) uint8 {
 		return 255
 	}
 	return uint8(math.Round(v))
+}
+
+var (
+	blankTrayIconOnce sync.Once
+	blankTrayIconData []byte
+)
+
+// blankTrayIconPNG returns a cached transparent 44x44 PNG used as the off-frame
+// for QQ/WeLink-style tray avatar blinking while keeping the tray slot anchored.
+func blankTrayIconPNG() []byte {
+	blankTrayIconOnce.Do(func() {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, trayOutputIconDim, trayOutputIconDim))); err == nil {
+			blankTrayIconData = buf.Bytes()
+		}
+	})
+	return blankTrayIconData
 }
 
 func formatTraySocialTooltip(workCount, socialUnread int) string {

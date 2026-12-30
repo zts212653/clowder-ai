@@ -186,4 +186,10 @@ func TestWindowsTrayPopoverLifecycleAndPaint(t *testing.T) {
 	}
 	trayHoverWindowProc(0, wmWailsSystray, 0, w32.WM_LBUTTONUP)
 	time.Sleep(25 * time.Millisecond)
+
+	hicon, err := w32.CreateSmallHIconFromImage(blankTrayIconPNG())
+	if err != nil || hicon == 0 {
+		t.Fatalf("CreateSmallHIconFromImage(blankTrayIconPNG) failed: hicon=%v err=%v", hicon, err)
+	}
+	w32.DestroyIcon(hicon)
 }

@@ -184,8 +184,12 @@ func TestWailsBadgeControllerSocialFlashAndThemePersistence(t *testing.T) {
 	if len(gotIcons) < 7 {
 		t.Fatalf("expected continuous flash >= 7 frames, got %d", len(gotIcons))
 	}
-	if !bytes.Equal(gotIcons[1], trayIcon) || !bytes.Equal(gotIcons[3], trayIcon) || !bytes.Equal(gotIcons[5], trayIcon) {
-		t.Fatal("expected odd flash frames to alternate with base trayIcon")
+	blankIcon := blankTrayIconPNG()
+	if len(blankIcon) == 0 {
+		t.Fatal("expected non-empty transparent blank tray icon PNG")
+	}
+	if !bytes.Equal(gotIcons[1], blankIcon) || !bytes.Equal(gotIcons[3], blankIcon) || !bytes.Equal(gotIcons[5], blankIcon) {
+		t.Fatal("expected odd avatar flash frames to alternate with transparent blank icon")
 	}
 	if !bytes.Equal(gotIcons[0], gotIcons[2]) || !bytes.Equal(gotIcons[0], gotIcons[6]) || bytes.Equal(gotIcons[0], trayIcon) {
 		t.Fatal("expected even flash frames to show avatar badge icon")
