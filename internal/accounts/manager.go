@@ -630,6 +630,14 @@ func findAccountIndex(list []Account, query, adapterFilter string) int {
 	return -1
 }
 
+// SetHTTPClient overrides the HTTP client used for upstream quota and token probes.
+// Call before concurrent probes start (e.g. to block outbound internet traffic in unit tests).
+func (m *Manager) SetHTTPClient(client *http.Client) {
+	if m != nil && client != nil {
+		m.httpClient = client
+	}
+}
+
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return procutil.WriteFileAtomic(path, data, perm)
 }

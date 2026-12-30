@@ -524,3 +524,11 @@ func postGeminiCodeAssistJSON(ctx context.Context, client *http.Client, endpoint
 	}
 	return resp.StatusCode, nil
 }
+
+// SetHTTPClient overrides the HTTP client used for direct quota probes.
+// Call before concurrent probes start (e.g. to keep unit tests offline).
+func (qs *QuotaService) SetHTTPClient(client *http.Client) {
+	if qs != nil && client != nil {
+		qs.httpClient = client
+	}
+}

@@ -47,7 +47,7 @@ func TestSetAccountsManagerRefreshPreservesAndSwitchClearsUnboundSessions(t *tes
 	t.Setenv("CODEX_HOME", codexHome)
 
 	srv, st := newTestSecurityServer(t)
-	mgr := accounts.NewManager(filepath.Join(home, "accounts.json"))
+	mgr := newTestAccountsManager(filepath.Join(home, "accounts.json"))
 	srv.SetAccountsManager(mgr)
 
 	tp, err := st.CreateTopic(ctx, store.Topic{Title: "switch-e2e"}, nil)
@@ -154,10 +154,12 @@ func TestSetAccountsManagerRefreshPreservesAndSwitchClearsUnboundSessions(t *tes
 			idC = a.ID
 		}
 	}
-	// Make B active on host again; persist quotas (A=10%, B=100%, C=100%) in vault and reload fresh Manager.
+	// Make B active on host again; drain srv's background quota goroutines before rewriting
+	// accounts.json on disk to simulate a cold restart with persisted quotas (A=10%, B=100%, C=100%).
 	if _, err := mgr.Switch(ctx, idB); err != nil {
 		t.Fatal(err)
 	}
+	_ = srv.Close()
 	now := time.Now().UTC()
 	reset := now.Add(time.Hour)
 	vaultRaw, err := os.ReadFile(filepath.Join(home, "accounts.json"))
@@ -183,12 +185,13 @@ func TestSetAccountsManagerRefreshPreservesAndSwitchClearsUnboundSessions(t *tes
 	if err := os.WriteFile(filepath.Join(home, "accounts.json"), updatedVault, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mgr2 := accounts.NewManager(filepath.Join(home, "accounts.json"))
+	srv2, _ := newTestSecurityServer(t)
+	mgr2 := newTestAccountsManager(filepath.Join(home, "accounts.json"))
 	mgr2.ListFresh(ctx)
-	srv.SetAccountsManager(mgr2)
-	srv.harnessState.mu.Lock()
-	srv.harnessState.cache = []runtime.DetectedHarness{{ID: "codex", Installed: true, AuthStatus: runtime.AuthStateLoggedIn}}
-	srv.harnessState.mu.Unlock()
+	srv2.SetAccountsManager(mgr2)
+	srv2.harnessState.mu.Lock()
+	srv2.harnessState.cache = []runtime.DetectedHarness{{ID: "codex", Installed: true, AuthStatus: runtime.AuthStateLoggedIn}}
+	srv2.harnessState.mu.Unlock()
 
 	mr := store.Agent{
 		ID: "mr-codex", Adapter: "codex", Model: "gpt-6.3-astra", Available: true,
@@ -197,7 +200,7 @@ func TestSetAccountsManagerRefreshPreservesAndSwitchClearsUnboundSessions(t *tes
 			{Adapter: "codex", AccountID: idC, Model: "gpt-6.3-astra"},
 		},
 	}
-	eval := srv.EvaluateAgentsReadiness(ctx, []store.Agent{mr})
+	eval := srv2.EvaluateAgentsReadiness(ctx, []store.Agent{mr})
 	if !eval[0].QuotaExhausted {
 		t.Fatalf("expected multi-route [unbound(active B exhausted), pinned C exhausted] QuotaExhausted=true despite pool A headroom, got %+v", eval[0])
 	}

@@ -319,7 +319,7 @@ func TestQuotaSnapshotIncludesSecondaryAccountsAcrossHarnesses(t *testing.T) {
 	}
 
 	srv, _, _, _ := newTestServer(t)
-	mgr := accounts.NewManager(filepath.Join(tmp, "accounts.json"))
+	mgr := newTestAccountsManager(filepath.Join(tmp, "accounts.json"))
 
 	importAcc := func(adapter, relPath, body, alias string) accounts.AccountView {
 		iso := t.TempDir()
@@ -437,7 +437,7 @@ func TestAccountQuotaSharedAcrossEndpoints(t *testing.T) {
 	accounts.RegisterPluginDrivers([]accounts.AccountDriver{driver})
 	defer accounts.RegisterPluginDrivers(nil)
 
-	mgr := accounts.NewManager(filepath.Join(tmp, "accounts.json"))
+	mgr := newTestAccountsManager(filepath.Join(tmp, "accounts.json"))
 	found := false
 	for _, a := range mgr.Snapshot().Accounts {
 		if a.ID == id && a.Active {
@@ -557,7 +557,7 @@ func TestBackgroundQuotaReminder(t *testing.T) {
 	})
 	accounts.RegisterPluginDrivers([]accounts.AccountDriver{driver})
 	defer accounts.RegisterPluginDrivers(nil)
-	mgr := accounts.NewManager(filepath.Join(tmp, "accounts.json"))
+	mgr := newTestAccountsManager(filepath.Join(tmp, "accounts.json"))
 	defer mgr.Close()
 	source := accountQuotaSource{mgr}
 	for n := 1; n <= 2; n++ {

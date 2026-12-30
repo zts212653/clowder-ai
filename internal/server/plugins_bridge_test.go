@@ -133,7 +133,7 @@ func TestAttachPluginRegistriesFullDomainBridge(t *testing.T) {
 		t.Fatalf("demoacp missing from library.DetectTargets")
 	}
 
-	accMgr := accounts.NewManager(filepath.Join(t.TempDir(), "accounts.json"))
+	accMgr := newTestAccountsManager(filepath.Join(t.TempDir(), "accounts.json"))
 	drv, ok := accMgr.Driver("demoacp")
 	if !ok {
 		t.Fatalf("demoacp account driver not registered")
@@ -268,7 +268,7 @@ func TestAttachPluginRegistriesSyncProvidersHook(t *testing.T) {
 	AttachPluginRegistries(mgr)
 	mgr.Reload()
 
-	accMgr := accounts.NewManager(filepath.Join(t.TempDir(), "accounts.json"))
+	accMgr := newTestAccountsManager(filepath.Join(t.TempDir(), "accounts.json"))
 	foundTarget := false
 	for _, tg := range accMgr.ProviderTargets() {
 		if tg.ID == "hookedcli" {
@@ -567,7 +567,7 @@ func TestPluginUnifiedConfigLibraryKeyPathAndAutoSymlinks(t *testing.T) {
 	// 4. Isolated account profile inherits ConfigDirEnv & auto-symlinks library items without leaking credentialFile dir.
 	t.Setenv("ZEDCLI_HOME", hostCfgDir)
 	mgr.Reload()
-	accMgr := accounts.NewManager(filepath.Join(t.TempDir(), "accounts.json"))
+	accMgr := newTestAccountsManager(filepath.Join(t.TempDir(), "accounts.json"))
 	drv, ok := accMgr.Driver("zedcli")
 	if !ok {
 		t.Fatal("zedcli driver missing")
@@ -726,7 +726,7 @@ func TestPluginIsolatedLoginAndCustomMCPHooksBridge(t *testing.T) {
 	mgr.Reload()
 
 	// 1. Isolated OAuth hooks work without configDirEnv or credentialFile.
-	accMgr := accounts.NewManager(filepath.Join(t.TempDir(), "accounts.json"))
+	accMgr := newTestAccountsManager(filepath.Join(t.TempDir(), "accounts.json"))
 	drv, ok := accMgr.Driver("customcli")
 	if !ok {
 		t.Fatal("customcli driver missing")
