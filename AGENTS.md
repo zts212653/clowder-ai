@@ -6,21 +6,21 @@
 - **独立工位**：任何修改（含文档）从 main 建分支与工位（`git worktree add ../clowder-ai-worktrees/<topic> -b <branch> main`）。主工位禁改文件、切分支或留脏。验证合入 main 后清工位和已合分支。多主题拆 PR 或 rebase/merge 保留独立提交，禁混合 squash，单主题可 squash。
 - 临时构建、UAT、截图和日志只放 `$env:CLOWDER_SCRATCH_DIR`（Unix 用 `$CLOWDER_SCRATCH_DIR`），回交前自清，合入后复核。
 - **本机更新 vs 发版**：
-  - 日常前后端/CLI 改动合入 `main` 并清理 worktree 后，在主工作区运行 `clowder update --from-source` 原子更新本机二进制（干活中自动保护；纯文档改动可跳过）。
+  - 前后端/CLI 合入 `main` 清工位后，主工位用 `clowder update --from-source` 原子更新本机二进制（忙时自动保护，纯文档可跳过）。
   - **发版**（`vX.Y.Z` / `vX.Y.Z-beta.N`、更新 `changelog.json`、`make release-local`、按需 `make deploy-relay`）按需阅读 [docs/RELEASE.md](docs/RELEASE.md)；**发版禁止更新或重启用户本机版本**。
 - **常用验证**：架构总览见 [DESIGN.md](DESIGN.md)；全量门禁 `make test`（`health-check` + `gofmt` + 前端 `oxlint`/严格类型/单测/首屏预算 + Windows 交叉编译 + `go vet` + `go test -race ./...`）；远程 Windows 真机 `make test-windows`（增量包门禁 `make test-windows-changed`）；单二进制构建 `make build`。
-- **治理索引**：重大逃逸事故档案见 [docs/postmortem/README.md](docs/postmortem/README.md)；UI 返修案例库见 [docs/ui-review-cases.md](docs/ui-review-cases.md)；RSI 模式演进见 [docs/rsi/README.md](docs/rsi/README.md)。
+- **治理索引**：[重大逃逸事故](docs/postmortem/README.md)、[UI 返修案例](docs/ui-review-cases.md)、[RSI 模式演进](docs/rsi/README.md)。
 
 ## 全局硬红线
 
-- **单机极简与反过度防御（Non-Goals）**：本机单进程 Go + SQLite 工作台，严禁按分布式/金融清算标准堆跨表事务对账、二阶段提交、持久化 Jobs 队列表或独立 Task 状态机；SQLite 建表以实体内聚为准——具备独立生命周期或独立子系统内聚状态时允许新建小表，严禁多头状态机/空壳表，也不为躲建表向 `topics`/`messages` 盲目堆稀疏列（业务表由 `TestStoreSchemaTableAllowlist` 登记校验，单表宽表由 `health-check` 预警）；一 PR 一事，详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
-- **复用优先与审校边界**：优先复用既有通道、共享夹具与表驱动用例，提交前核 `git diff --stat`，超线（`fix` 业务 >150 或测试 ≥250 且 >3×）先删减或过异猫审校。审校 **2 轮封顶**（次轮仅复验原问题与新回归、禁加考题；到点停审交统筹/人类，未决高危不放行、不重开轮数）；按触及边界分流（仅安全/隐私/凭据/收件人/协议/落盘做风险打假，余者守减法与明显回归）；阻断须明示现实触发、损失与基线差，低概率串联/虚构前提仅记提醒；实现者禁为 LGTM 叠状态机/新锁，收口先核轮数与逐文件净增删。
-- **CLI 跨端全量对齐**：`runtime.BuiltinSpecs()` 是内置 CLI 唯一真源。新增内置 CLI 或跨 CLI 能力（账号、资源库、用量、登录、写回、主题、升级）须一次性补齐全部内置 CLI，严禁硬编码 `"codex"/"claude"` 子集；由 `TestAllBuiltinHarnesses*Parity` 穷举硬拦，自升级须具备查版来源及 Unix/Windows 路径契约测试。
-- **CLI 优先接入 ACP + 真机闭环**：支持原生 ACP 的 CLI 一律优先接入共享 `ACPRunner`（`internal/runtime/acp.go`），不用 `--print`；仅 Claude 双向 `stream-json`、Codex `app-server` 等官方专有双向协议例外。凡改动 `internal/accounts` / `internal/runtime` 的凭证路径、环境变量或调用参数，须用本机真实 CLI 在隔离临时 `HOME` 下实测最小闭环，严禁只靠 mock。
+- **单机极简与反过度防御（Non-Goals）**：本机单进程 Go + SQLite 工作台，严禁按分布式/金融清算标准堆跨表事务对账、二阶段提交、持久化 Jobs 队列表或独立 Task 状态机；SQLite 按实体内聚建表，有独立生命周期或独立子系统内聚状态可建小表，禁多头状态机、空壳表或为避建表向 `topics`/`messages` 乱堆稀疏列（业务表由 `TestStoreSchemaTableAllowlist` 登记校验，单表宽表由 `health-check` 预警）；一 PR 一事，详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- **复用优先与审校边界**：优先复用既有通道、共享夹具与表驱动用例，提交前核 `git diff --stat`，超线（`fix` 业务 >150 或测试 ≥250 且 >3×）先删减或过异猫审校。审校 **限 2 轮**（次轮只验原问题和新回归，禁加题；届满停审交统筹/人类，禁重开，高危未决禁放行）；仅安全/隐私/凭据/收件人/协议/落盘做风险打假，其余只查减法与明显回归；阻断须明示现实触发、损失与基线差，低概率串联/虚构前提仅记提醒；实现者禁为 LGTM 叠状态机/新锁，收口先核轮数与逐文件净增删。
+- **CLI 跨端全量对齐**：`runtime.BuiltinSpecs()` 是内置 CLI 唯一真源。新增内置 CLI 或跨 CLI 能力（账号/资源库/用量/登录/写回/主题/升级）须一次覆盖所有内置 CLI，禁硬编码 `"codex"/"claude"` 子集；由 `TestAllBuiltinHarnesses*Parity` 穷举硬拦，自升级须具备查版来源及 Unix/Windows 路径契约测试。
+- **CLI 接入与实测**：原生支持 ACP 者优先用共享 `ACPRunner`（`internal/runtime/acp.go`），不用 `--print`；仅 Claude 双向 `stream-json`、Codex `app-server` 等官方专有双向协议例外。凡改动 `internal/accounts` / `internal/runtime` 的凭证路径、环境变量或调用参数，须用本机真实 CLI 在隔离临时 `HOME` 下实测最小闭环，严禁只靠 mock。
 - **Windows 跨端兼容**：后台子进程一律用 `procutil.Command`/`CommandContext` 或 `procutil.HideWindow`；URL / `io/fs` 只用 `path` 不用 `filepath`；路径比较与真实路径解析用 `procutil.SamePath`/`HasPathPrefix`/`PathKey`/`EvalPath`（禁直调 `filepath.EvalSymlinks`）；`os.Symlink` 失败须回退复制；PowerShell 强制 UTF-8；前端禁硬编码裸 `⌘`。由 `TestWindowsCompat*`、`web/tests/windowsCompat.test.ts` 与 `make test` 硬拦；改动涉及 `procutil`、路径/FS/附件/作品、`scheduler`、`plugins`、`updater` 或跨平台测试断言时，合 `main` 前必跑 `make test-windows-changed`。
-- **同类横扫与守卫沉淀**：修复边界校验、安全隔离、跨平台或生命周期缺陷时，合入前须 `grep` 全仓同类调用点并顺手同治（或写明核查结论），优先沉淀为 AST/契约守卫防同类复发。
-- **成员展示一律用头像**：前端展示、单选或多选团队成员统一复用 `<AgentAvatar />`，以透明度/角标/tooltip 区分状态，禁止纯文字胶囊或仅色点。
-- **前端分层与静态门禁**：`web/src/*` 零模块循环依赖、基础层（`web/src/lib` 禁反引上层，`web/src/ui` 仅可依赖 `web/src/lib`）单向依赖与跨文件重复代码棘轮由 `health-check` 硬拦；JS/TS/React 正确性（含 `rules-of-hooks`）与未使用代码由 `pnpm lint`（`oxlint`）+ 严格 `tsc` 硬拦；样式/跨端/国际化/插件宿主红线由 `web/tests/*Guard*.test.ts` 与 `cssStructure.test.ts` 守卫（仅守全仓级不变量，禁为单次 UI 像素或具体组件 JSX/CSS 写法补源码正则测试）。
+- **同类排查**：修边界校验、安全隔离、跨平台或生命周期缺陷，合入前须全仓 `grep` 同类调用点并同治（或注明核查结论），优先用 AST/契约守卫防复发。
+- **成员头像**：前端展示及单选、多选成员均用 `<AgentAvatar />`，以透明度/角标/tooltip 区分状态，禁止纯文字胶囊或仅色点。
+- **前端分层与静态门禁**：`web/src/*` 零模块循环依赖、基础层（`web/src/lib` 禁反引上层，`web/src/ui` 仅可依赖 `web/src/lib`）单向依赖与跨文件重复代码棘轮由 `health-check` 硬拦；JS/TS/React 正确性（含 `rules-of-hooks`）与未使用代码由 `pnpm lint`（`oxlint`）+ 严格 `tsc` 硬拦；`web/tests/*Guard*.test.ts` 与 `cssStructure.test.ts` 仅守样式/跨端/国际化/插件宿主全仓不变量，禁用源码正则测单次 UI 像素或特定组件 JSX/CSS 写法。
 - **流式与 SQLite 热路径预算**：SSE 仅在传输层短窗口合并 Flush（禁后端合并正文 delta 或改写 `streamRev`），Broker 满队须发 `resync` 拉齐快照；SQLite 流式进度刷盘禁触发 `messages_fts` 写入，流式热路径禁 $O(N^2)$ 全量字符串/rune 拷贝；新增高频读接口须保持 $O(1)$ 查询数与分页上限，新增前后端代码须过 `health-check` Go AST 性能红线、`perfGuard.test.ts` 与首屏体积预算（`bundle_budget.mjs`）。
 
 ## 底座架构决策（ADR 001–007）
@@ -42,7 +42,7 @@
 - **硬约束**：CLI 参数与 JSON-RPC/ACP 细节严禁泄漏到 `engine`/`server`/前端；内置适配器须通过 `TestAllBuiltinHarnessesRuntimeParity`。
 
 ### 005：话题级可选「统筹」主动协调（上下文注入 + 轻量 `handoff`）
-人类可在具体话题随时点选/取消统筹（`lead_agent_id`），通过 L0 注入赋予主动协调与闭环验收职责，支持 `handoff --then <成员ID>`（干净完成后自动交回）与 `--effort <档位>`（单轮临时思考强度覆盖），保留同伴平等讨论与异议权；否决硬编码多阶段 DAG 审批流与全局固定统筹。
+人类可随时按话题选/撤统筹（`lead_agent_id`），L0 注入主动协调与闭环验收职责，支持 `handoff --then <成员ID>`（干净完成后自动交回）与 `--effort <档位>`（单轮临时思考强度覆盖），保留同伴平等讨论与异议权；否决硬编码多阶段 DAG 审批流与全局固定统筹。
 - **硬约束**：严禁把统筹写死为唯一消息入口；`handoff --then` 严禁抢断被派发成员主动发起的 `ping` 或审批提案。
 
 ### 006：同表 `dm` 私聊 + 双向 `Steer` 统一同/跨话题协同
