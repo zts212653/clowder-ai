@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
@@ -71,9 +72,10 @@ func probeACPModels(ctx context.Context, binary string, args []string, extraEnv 
 	return probeACPModelsCore(ctx, binary, args, modelProbeTimeout, extra, nil)
 }
 
-// probeACPModelsCore deletes the disposable session when the agent supports it. When it does not
-// and noDeleteEnv is set, the probe restarts with that env before creating any session.
-func probeACPModelsCore(ctx context.Context, binary string, args []string, initTimeout time.Duration, extraEnv, noDeleteEnv map[string]string) (probedModelsResult, bool) {
+// probeACPModelsCore deletes the disposable session when the agent supports it. When it does not and
+// noDeleteEnv is set, no session is created in this run: the probe restarts with the env noDeleteEnv
+// returns for the agent's version, or gives up if that is nil.
+func probeACPModelsCore(ctx context.Context, binary string, args []string, initTimeout time.Duration, extraEnv map[string]string, noDeleteEnv func(version string) map[string]string) (probedModelsResult, bool) {
 	if strings.TrimSpace(binary) == "" {
 		return probedModelsResult{}, false
 	}
@@ -112,9 +114,13 @@ func probeACPModelsCore(ctx context.Context, binary string, args []string, initT
 	var init acpInit
 	_ = json.Unmarshal(rawInit, &init)
 	canDelete := init.has("delete")
-	if !canDelete && len(noDeleteEnv) > 0 {
+	if !canDelete && noDeleteEnv != nil {
 		closeJSONRPCProbe(conn, cancel)
-		return probeACPModelsCore(ctx, binary, args, initTimeout, noDeleteEnv, nil)
+		env := noDeleteEnv(init.AgentInfo.Version)
+		if env == nil {
+			return probedModelsResult{}, false
+		}
+		return probeACPModelsCore(ctx, binary, args, initTimeout, env, nil)
 	}
 
 	raw, err := conn.Call(tctx, "session/new", map[string]any{
@@ -128,7 +134,9 @@ func probeACPModelsCore(ctx context.Context, binary string, args []string, initT
 		var created struct{ SessionID string }
 		if json.Unmarshal(raw, &created) == nil && created.SessionID != "" {
 			dctx, dcancel := context.WithTimeout(tctx, 2*time.Second)
-			_, _ = conn.Call(dctx, "session/delete", map[string]any{"sessionId": created.SessionID})
+			if _, err := conn.Call(dctx, "session/delete", map[string]any{"sessionId": created.SessionID}); err != nil {
+				applog.Warn("runtime", "acp.probe_session_delete_failed", "agent", init.AgentInfo.Name, "session", applog.ShortID(created.SessionID), "err", err)
+			}
 			dcancel()
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -32,18 +33,28 @@ func firstNonEmptyStr(vals ...string) string {
 //
 // The probe must leave no session in the user's history. 2.x can delete it, and must use the real
 // database because logins live there. 1.x cannot delete, but keeps logins in auth.json, so an
-// in-memory database is enough.
+// in-memory database is enough; it supports one since 1.3.3, and older versions use the config file.
 func probeOpenCodeModels(ctx context.Context, binPath string) (probedModelsResult, bool) {
-	if res, ok := probeACPModelsCore(ctx, binPath, []string{"acp"}, 0, nil, map[string]string{"OPENCODE_DB": ":memory:"}); ok {
-		splitOpenCodeProviderLabels(&res)
+	if res, ok := probeACPModelsCore(ctx, binPath, []string{"acp"}, 0, nil, openCodeMemoryDBEnv); ok {
+		normalizeOpenCodeModels(&res)
 		return res, true
 	}
 	return readOpenCodeConfigModels(ctx)
 }
 
-// splitOpenCodeProviderLabels turns OpenCode's "Provider/Model" names into group + label. Reasoning
-// levels are per model and only reported for the current one, so other models keep none.
-func splitOpenCodeProviderLabels(res *probedModelsResult) {
+func openCodeMemoryDBEnv(version string) map[string]string {
+	v := parseNumericVersion(version)
+	if slices.Compare(v[:], []int{1, 3, 3}) < 0 {
+		return nil
+	}
+	return map[string]string{"OPENCODE_DB": ":memory:"}
+}
+
+// normalizeOpenCodeModels turns OpenCode's "Provider/Model" names into group + label. Reasoning levels
+// are per model and only reported for the current one, so they stay on that option alone: a
+// harness-wide default would leak to every model without its own.
+func normalizeOpenCodeModels(res *probedModelsResult) {
+	res.DefaultEffortLevels, res.DefaultEffort = nil, ""
 	for i := range res.Options {
 		opt := &res.Options[i]
 		if provider, name, ok := strings.Cut(opt.Label, "/"); ok && opt.Group == "" && strings.TrimSpace(name) != "" {
