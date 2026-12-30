@@ -227,6 +227,7 @@ export interface UsageQuotaPoint {
 }
 
 export interface UsageQuotaWindow {
+  resetSoon?: boolean;
   name: string;
   group?: string;
   usedPercent: number;

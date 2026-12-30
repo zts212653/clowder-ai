@@ -24,8 +24,8 @@ type QuotaPoint struct {
 	UsedPercent float64   `json:"usedPercent"`
 }
 
-// QuotaWindow represents one rate-limit or credit window on a subscription card.
 type QuotaWindow struct {
+	ResetSoon   bool         `json:"resetSoon,omitempty"`
 	Name        string       `json:"name"`
 	Group       string       `json:"group,omitempty"`
 	UsedPercent float64      `json:"usedPercent"` // 0..100

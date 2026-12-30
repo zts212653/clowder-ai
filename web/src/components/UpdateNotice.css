@@ -10,6 +10,13 @@
   pointer-events: none;
 }
 
+.update-corner-stack.is-top {
+  top: calc(66px + var(--safe-top, 0px)); bottom: auto;
+  left: 50%; right: auto; transform: translateX(-50%);
+  width: max-content; align-items: center;
+}
+.update-corner-stack.is-top.has-titlebar { top: calc(96px + var(--safe-top, 0px)); }
+
 .update-pill {
   pointer-events: auto;
   display: inline-flex;

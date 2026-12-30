@@ -1,3 +1,5 @@
+import { api } from "../../lib/api";
+import { focusQuotaCard, markCycles, useReminderSwitch, useResetReminders } from "../../lib/quotaDisplay";
 import { Eye, EyeOff } from "lucide-react";
 import { useMemo } from "react";
 import type {
@@ -10,7 +12,7 @@ import { useI18n } from "../../lib/i18n";
 import { OverviewBarChart } from "./OverviewBarChart";
 import { OverviewBreakdown } from "./OverviewBreakdown";
 import { QuotaCardView, QuotaProviderIcon } from "./QuotaCardView";
-import { fmtDuration, fmtExact, fmtNum, type SortKey, type UsagePageProps } from "./usageFormat";
+import { maskAccount, fmtResetCountdown, fmtDuration, fmtExact, fmtNum, type SortKey, type UsagePageProps } from "./usageFormat";
 
 export interface OverviewTabProps {
   onOpenAccountSettings?: UsagePageProps["onOpenAccountSettings"];
@@ -50,6 +52,8 @@ function OverviewQuotasSection({
   | "maskAccounts" | "onToggleMask" | "onRefreshQuota"
 >) {
   const { L } = useI18n();
+  const reminders = useResetReminders();
+  const { busy, failed, activate } = useReminderSwitch(api.switchAccount);
   const cards = quotas?.cards ?? [];
   const providerCardCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -107,6 +111,25 @@ function OverviewQuotasSection({
           )}
         </div>
       )}
+      {reminders.length > 0 && <div className="usage-reset">
+        {reminders.map(item => {
+          const { card, w, key } = item;
+          const label = card.alias || card.account;
+          return <div key={key + w.group} className="usage-quota-actions">
+            <div>{[card.name, w.group, maskAccounts ? maskAccount(label) : label, fmtResetCountdown(w.resetsAt, nowMs),
+              L("剩", "Left ") + Math.round(100 - w.usedPercent) + "%"].filter(Boolean).join(" · ")}
+              <div className="usage-quota-legend">{failed === key && L("切号失败 · ", "Switch failed · ")}{L("切号会重置未绑号成员的会话缓存", "Switching clears unbound members’ session caches")}</div>
+            </div>
+            <span className="usage-sec-actions">
+              <button className="usage-pill-btn is-active" disabled={busy} onClick={() => void activate(item)}>
+                {failed === key ? L("重试切号", "Retry") : L("切到该号", "Switch")}
+              </button>
+              <button className="usage-pill-btn" onClick={() => focusQuotaCard("quota-" + card.accountId)}>{L("查看卡片", "View card")}</button>
+              <button className="usage-pill-btn" aria-label={L("本周期不再提醒", "Dismiss this cycle")} onClick={() => markCycles("dismissed", [item])}>×</button>
+            </span>
+          </div>;
+        })}
+      </div>}
       <div className="usage-quotas-grid">
         {cards.length === 0 && quotasLoading ? (
           <div className="usage-quota-card" style={{ color: "var(--ink-3)", fontSize: "0.89286rem" }}>

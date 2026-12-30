@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
-  subscribeGlobalEvents,
   type UsageHeatmapResponse,
   type UsageLedgerResponse,
   type UsageModelPrice,
@@ -10,7 +9,7 @@ import {
   type UsageSummaryResponse,
 } from "../../lib/api";
 import { mergeQuotasPreservingHistory } from "../../lib/quotaTrend";
-import { VIEW_CACHE_KEYS, fetchCached, getCached, setCached } from "../../lib/viewCache";
+import { VIEW_CACHE_KEYS, fetchCached, getCached, setCached, subscribeCached } from "../../lib/viewCache";
 import type { LedgerFilters } from "./useUsageFilters";
 import {
   heatmapCacheKey,
@@ -39,15 +38,11 @@ function useUsageQuotasState() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const quotaRequest = useRef(0);
-  const lastQuotas = useRef(initialQuotas);
-
-  const applyQuotas = useCallback((next: UsageQuotasResponse) => {
-    const merged = mergeQuotasPreservingHistory(lastQuotas.current, next);
-    lastQuotas.current = merged;
-    setCached(VIEW_CACHE_KEYS.usageQuotas, merged);
-    setQuotas(merged);
+  useEffect(() => subscribeCached<UsageQuotasResponse>(VIEW_CACHE_KEYS.usageQuotas, next => {
+    quotaRequest.current++;
+    setQuotas(next);
     setNowMs(Date.now());
-  }, []);
+  }), []);
 
   const loadQuotas = useCallback(
     async (refresh = false, provider = "", accountId = "") => {
@@ -65,7 +60,10 @@ function useUsageQuotasState() {
         const res = refresh
           ? await api.refreshUsageQuotas({ provider: cleanProv || undefined, accountId: cleanAccId || undefined, days: 30 })
           : await api.getUsageQuotas({ days: 30 });
-        if (request === quotaRequest.current) applyQuotas(res);
+        if (request === quotaRequest.current) {
+          const key = VIEW_CACHE_KEYS.usageQuotas;
+          setCached(key, mergeQuotasPreservingHistory(getCached<UsageQuotasResponse>(key) ?? null, res));
+        }
       } finally {
         if (refresh) {
           if (refreshKey) {
@@ -83,16 +81,10 @@ function useUsageQuotasState() {
         }
       }
     },
-    [applyQuotas],
+    [],
   );
 
   useEffect(() => { void loadQuotas(false); }, [loadQuotas]);
-  useEffect(() => subscribeGlobalEvents({
-    onUsageQuotasUpdated: (next) => {
-      quotaRequest.current++;
-      applyQuotas(next);
-    },
-  }), [applyQuotas]);
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => window.clearInterval(timer);

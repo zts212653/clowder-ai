@@ -496,3 +496,60 @@ func TestAccountQuotaSharedAcrossEndpoints(t *testing.T) {
 		t.Fatalf("missing lapsed state with cached windows: %+v", quotas)
 	}
 }
+
+func TestBackgroundQuotaReminder(t *testing.T) {
+	tmp := t.TempDir()
+	for _, k := range []string{"HOME", "USERPROFILE", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
+		t.Setenv(k, tmp)
+	}
+	const adapter = "quota-test"
+	runtime.RegisterPluginSpecs([]runtime.AdapterSpec{{ID: adapter}})
+	defer runtime.RegisterPluginSpecs(nil)
+	driver := accounts.NewPluginDriver(accounts.PluginDriverConfig{
+		ID: adapter, AccountKind: "account", SupportsQuota: true, SupportsAutoSwitch: true,
+		ReadLiveHook: func(context.Context, string) ([]accounts.Account, string, bool) {
+			var list []accounts.Account
+			for _, id := range []string{"current", "spare", "other"} {
+				list = append(list, accounts.Account{ID: id, User: id, InPool: true, Auth: json.RawMessage("{}")})
+			}
+			return list, "current", true
+		},
+		ProbeQuotaHook: func(_ context.Context, acc accounts.Account, active bool, now time.Time) (accounts.AccountQuota, bool, bool) {
+			reset := now.Add(2 * time.Hour)
+			if active {
+				reset = now.Add(48 * time.Hour)
+			}
+			return accounts.AccountQuota{ReadAt: &now, Windows: []accounts.QuotaWindow{
+				{Group: "Gemini Models", Name: "7 天", UsedPercent: 70, SpanSeconds: 604800, ResetsAt: &reset},
+				{Group: "Claude and GPT models", Name: "7 天", UsedPercent: 71, SpanSeconds: 604800, ResetsAt: &reset},
+				{Group: "Gemini Models", Name: "5 小时", SpanSeconds: 18000, ResetsAt: &reset},
+			}}, false, true
+		},
+	})
+	accounts.RegisterPluginDrivers([]accounts.AccountDriver{driver})
+	defer accounts.RegisterPluginDrivers(nil)
+	mgr := accounts.NewManager(filepath.Join(tmp, "accounts.json"))
+	defer mgr.Close()
+	source := accountQuotaSource{mgr}
+	for n := 1; n <= 2; n++ {
+		source.RefreshAccountQuotas(context.Background(), "", "", false, time.Minute, true)
+		reads, alerts := 0, 0
+		cards := source.AccountQuotaCards()
+		for _, c := range cards {
+			if c.ReadAt != nil {
+				reads++
+			}
+			for i, w := range c.Windows {
+				if w.ResetSoon {
+					alerts++
+					if *c.Active || i != 0 {
+						t.Fatalf("wrong pool: %+v", c)
+					}
+				}
+			}
+		}
+		if reads != n+1 || alerts != 1 {
+			t.Fatalf("sweep %d: %+v", n, cards)
+		}
+	}
+}

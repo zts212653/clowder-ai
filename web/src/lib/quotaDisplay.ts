@@ -1,4 +1,7 @@
-import { useSyncExternalStore } from "react";
+import type { UsageQuotasResponse } from "./api.ts";
+import { resetReminders } from "./quotaTrend.ts";
+import { getCached, subscribeCached, VIEW_CACHE_KEYS } from "./viewCache.ts";
+import { useMemo, useState, useSyncExternalStore } from "react";
 
 const key = "clowder.quota.remaining";
 const change = "clowder:quota-display";
@@ -67,4 +70,38 @@ export function resolveQuotaLocateAction(
 
 export function quotaTone(used: number) {
   return used >= 90 ? "danger" : used >= 75 ? "warn" : "ok";
+}
+
+const watchQuotas = (fn: () => void) => subscribeCached(VIEW_CACHE_KEYS.usageQuotas, fn);
+const readQuotas = () => getCached<UsageQuotasResponse>(VIEW_CACHE_KEYS.usageQuotas);
+const cycles = (kind: string) => localStorage.getItem("clowder.quota." + kind) || "";
+const dismissed = () => cycles("dismissed");
+type Reminder = ReturnType<typeof resetReminders>[number];
+
+export function markCycles(kind: "dismissed" | "notified", items: Reminder[]) {
+  const keys = new Set([...cycles(kind).split("\n"), ...items.map(i => i.key)]);
+  const live = [...keys].filter(k => Date.parse(k.slice(k.indexOf(":") + 1)) > Date.now());
+  localStorage.setItem("clowder.quota." + kind, live.join("\n"));
+  window.dispatchEvent(new Event(change));
+}
+export const unnotified = (item: Reminder) => !cycles("notified").split("\n").includes(item.key);
+
+export function useResetReminders() {
+  const quotas = useSyncExternalStore(watchQuotas, readQuotas);
+  const hidden = useSyncExternalStore(subscribe, dismissed);
+  const minute = Math.floor(Date.now() / 60000);
+  return useMemo(() => resetReminders(quotas?.cards ?? [], hidden.split("\n")), [quotas, hidden, minute]);
+}
+
+export function useReminderSwitch(switchAccount: (id: string) => Promise<unknown>) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState("");
+  async function activate(item: Reminder) {
+    setBusy(true);
+    setFailed("");
+    try { await switchAccount(item.card.accountId!); }
+    catch { setFailed(item.key); }
+    finally { setBusy(false); }
+  }
+  return { busy, failed, activate };
 }

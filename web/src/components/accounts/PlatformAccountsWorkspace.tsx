@@ -110,8 +110,8 @@ function PlatformAccountsHeader({
               <span
                 className="acct-plat-policy-lbl"
                 title={L(
-                  "开启后，当前账号窗口耗尽时，猫咖自动切换至可用池中下一个有余量的账号",
-                  "When enabled, automatically switches to the next available account in the pool when quota runs out",
+                  "额度耗尽时，优先切到同模型池中长期额度最早重置的可用账号。重置时间相近或均无周期时按列表顺序。",
+                  "On exhaustion, prefer the earliest long-term reset in the same model pool. Similar or missing resets use list order.",
                 )}
               >
                 {L("耗尽自动切", "Auto-switch")}
@@ -262,8 +262,8 @@ function PlatformAccountsListBody({
       {canSort && (
         <div className="acct-reorder-hint">
           {L(
-            "额度用完自动切号或删除当前账号时，优先使用排在前面的可用账号。",
-            "When switching automatically or removing the active account, available accounts are used in list order.",
+            "自动切号优先选长期额度最早重置的可用账号。重置时间相近、均无周期或删除当前账号时，按列表顺序选择。",
+            "Auto-switch prefers the earliest long-term reset. Similar or missing resets and removal of the active account use list order.",
           )}
         </div>
       )}
