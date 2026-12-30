@@ -33,7 +33,7 @@ prior_refs: docs/priors.md
 last_progress: 一行最新实证结论
 ---
 ```
-统筹派活前对照实时 `<environment>` 核对在途子室状态（长时无新输出先 `peer peek` 核查再处置）并跑只读复查：`node "<rsi-evolution 技能目录>/scripts/render_report.mjs" --review "<账本路径>"`（先看返回再派单，禁与派单串同一命令；无活或外部阻塞时 0 工具回复以保留连续三轮自动暂停；限流顶班仅当次）。遇 `[账本自修信号]` 当轮修；遇 `[先查真值规则]` 填 YAML `truth_ref`；遇 `[裁判变更待复验]` 升代重测旧基线；遇 `[赢后拆因]`/`[修尺校准]`/`[纠偏告警]`/`[换族]` 在 `tests` 关联证据。
+统筹派活前对照实时 `<environment>` 核对在途子室状态（长时无新输出先 `peer peek` 核查再处置）并跑只读复查：`node "<rsi-evolution 技能目录>/scripts/render_report.mjs" --review "<账本路径>"`（先看返回再派单，禁与派单串同一命令；无活或外部阻塞时 0 工具回复以保留连续三轮自动暂停；限流顶班仅当次）。遇 `[账本自修信号]` 当轮修；遇 `[先查真值规则]` 填 YAML `truth_ref`；遇 `[裁判变更待复验]` 升代重测旧基线；遇 `[赢后拆因]`/`[修尺校准]`/`[纠偏告警]` 在 `tests` 关联证据。遇 `[换族]` 先做 1 轮 `layer=取经`（刚落盘取经那一轮不报）；之后的实验行明确写出新的 `family` 才消警，取经行写的 `family` 不算换族；回到旧族继续失败、或一直没晋级，就继续报。赢后第 1 条针对冠军的拆因不计入连败。
 - `## 约束锁尺`：`seq | source | state | tone | quote | effect`（`state` 含 `已锁/已升代/已焊` 且不含 `待` 计已锁尺）。
 - `## 先验与线索`：`id | source | state | tone | summary | ref`（`state`：`常驻事实 | 待实测 | 验证中 | 已吸收 | 已证伪`）。
 - `## 死路`：`title | badge | tone | reason | reopen`。

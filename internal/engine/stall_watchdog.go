@@ -249,11 +249,11 @@ func (tr *turnRunner) checkActiveSubtopicTick(wd *turnStallWatchdog) {
 		return
 	}
 	wd.nextActiveCheckAt = now.Add(interval)
-	elapsed := now.Sub(wd.turnStartedAt).Truncate(time.Second)
+	mins := int(now.Sub(wd.turnStartedAt) / time.Minute)
 	content := fmt.Sprintf(i18n.Pick(tr.turnLocale,
-		"子话题「%s」（%s）由 @%s 连续活跃运行已满 %s，任务仍在正常执行未被中断。可按需用 peer peek %s 核查进度；若确认偏航或空转，可用 peer send %s --topic %s 实时纠偏，进展健康则无需打扰。",
-		"Subtopic \"%s\" (%s) by @%s has been running actively for %s (uninterrupted). Use peer peek %s to inspect; if drifting or looping, steer via peer send %s --topic %s; otherwise do not disturb."),
-		tp.Title, tp.ID, tr.agent.ID, formatStallDuration(elapsed), tp.ID, tr.agent.ID, tp.ID)
+		"子话题「%s」（%s）由 @%s 连续活跃运行已满 %d 分钟，任务仍在正常执行未被中断。可按需用 peer peek %s 核查进度；若确认偏航或空转，可用 peer send %s --topic %s 实时纠偏，进展健康则无需打扰。",
+		"Subtopic \"%s\" (%s) by @%s has been running actively for %d min (uninterrupted). Use peer peek %s to inspect; if drifting or looping, steer via peer send %s --topic %s; otherwise do not disturb."),
+		tp.Title, tp.ID, tr.agent.ID, mins, tp.ID, tr.agent.ID, tp.ID)
 	tr.notifyCoordinatorDM(content, "turn.active_notify_failed", true)
 }
 

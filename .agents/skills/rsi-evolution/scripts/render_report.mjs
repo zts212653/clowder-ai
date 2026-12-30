@@ -123,18 +123,22 @@ function evaluateScopeSignals(rounds, meta) {
       alerts.ruler.push({ scope, text: `[修尺校准] ${label} 近 ${tail3.length} 条有效未晋级轮出现 >=2 次本地改善但真实未进；先在授权下做最小 A/A 校准或对齐真分布，完成时 tests 关联背离轮 ID。` });
     }
     const drift = fails.length >= 4 && !hasValidCheck(rows, fails.at(-1).idx, fails.map(({ r }) => r.id), false);
-    const nonWins = rows.slice(winIdx + 1).filter((r) => r._cls === "fail" ||
-      (r._cls === "nonEval" && !INVALID_EVAL_RE.test(r.result) && (DIAG_DONE_RE.test(r.result) || CAL_ONLY_RE.test(r.result))));
+    const scout = (r) => /取经/.test(r?.layer || "");
+    const abIdx = winIdx < 0 ? -1 : rows.findIndex((r, i) => i > winIdx && ABLATION_RE.test(r.layer || "") && testsRefs(r).includes(rows[winIdx].id));
+    const nonWins = rows.filter((r, i) => i > winIdx && i !== abIdx && (r._cls === "fail" ||
+      (r._cls === "nonEval" && !INVALID_EVAL_RE.test(r.result) && (DIAG_DONE_RE.test(r.result) || CAL_ONLY_RE.test(r.result)))));
+    const last = nonWins.at(-1), core = nonWins.filter((r) => !scout(r));
     let fam = "", start = 0;
-    for (const [i, r] of nonWins.entries()) {
+    for (const [i, r] of core.entries()) {
       if (r.family && r.family !== fam) { fam = r.family; start = i; }
     }
-    const last = nonWins.at(-1), tail = fam ? nonWins.slice(start) : [];
-    const diagCount = nonWins.length - fails.length;
-    if (tail.length >= 3) {
+    const tail = fam ? core.slice(start) : [];
+    const diagCount = core.filter((r) => r._cls !== "fail").length;
+    if (scout(last)) { /* 刚取经，等下一轮实验再判 */ }
+    else if (tail.length >= 3) {
       alerts.family.push({ scope, text: `[换族] ${label} 思路族「${fam}」已连续 ${tail.length} 轮未实现真实晋级（含诊断轮，${tail[0].id} → ${last.id}）；停同族微调，转外部「取经」、测未知变量或切换其他思路族。` });
-    } else if (!drift && nonWins.length >= 6 && diagCount && !fam) {
-      alerts.family.push({ scope, text: `[换族] ${label} 已连续 ${nonWins.length} 轮无真实晋级（含 ${diagCount} 轮诊断/校准，${nonWins[0].id} → ${last.id}）；补 family 列以区分思路族。当前思路族可能见顶，停同骨架换代，改做外部「取经」、测未知变量或换机制族。` });
+    } else if (!drift && core.length >= 6 && diagCount * 2 >= core.length && !fam) {
+      alerts.family.push({ scope, text: `[换族] ${label} 已连续 ${core.length} 轮无真实晋级（含 ${diagCount} 轮诊断/校准，${core[0].id} → ${last.id}）；补 family 列以区分思路族。当前思路族可能见顶，停同骨架换代，改做外部「取经」、测未知变量或换机制族。` });
     }
     if (drift) {
       alerts.drift.push({ scope, count: fails.length, text: `[纠偏告警] ${label} 连续 ${fails.length} 次有效评测未晋级（${fails[0].r.id} → ${fails.at(-1).r.id}）；先做最小 A/A 校准或推翻 1 条最高成本旧前提，下轮 tests 关联实际检验动作。` });

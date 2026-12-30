@@ -626,6 +626,28 @@ test("review catches same-epoch rewrites and implicit judge changes against the 
 
 test("a family streak includes diagnostics, excludes interruptions and resets on a win", () => {
   const signal = (rows) => parseEvolutionMarkdown("## 轮次\n| id | family | result | layer | tests |\n|---|---|---|---|---|\n" + rows.join("\n")).driftAlert.signal;
+  const fail = (i, family = "") => "| R" + i + " | " + family + " | 未晋级 |";
+  const scout = (i, family = "") => "| R" + i + " | " + family + " | 判别完成 | 取经 | R" + (i - 1) + " |";
+  const diag = (i) => "| R" + i + " | | 判别完成 | 升尺子 | R" + (i - 1) + " |";
+  const losses = [1, 2, 3].map((i) => fail(i, "fuse"));
+  const drift = [fail(1), diag(2), fail(3), fail(4), fail(5)];
+  const checked = [...drift, diag(6)];
+  const champion = ["| R10 | fuse | 晋级 |", "| R11 | fuse | 判别完成 | 拆因 | R10 |"];
+  const after = [...champion, fail(12, "fuse"), fail(13, "fuse")];
+  for (const [rows, expected] of [
+    [[...losses, scout(4)], /^$/],
+    [[...losses, scout(4, "fuse")], /^$/],
+    [[...losses, scout(4), scout(5), scout(6), fail(7, "fuse")], /^\[换族\].*「fuse」.*4 轮/],
+    [[...losses, scout(4, "B"), fail(5)], /^\[换族\].*「fuse」.*4 轮/],
+    [drift, /^\[纠偏告警\]/],
+    [checked, /^$/],
+    [[...checked, scout(7)], /^$/],
+    [[...checked, scout(7), fail(8)], /^\[纠偏告警\]/],
+    [[fail(1), fail(2), ...[3, 4, 5, 6].map(diag)], /^\[换族\].*6 轮/],
+    [after, /^$/],
+    [[...after, fail(14, "fuse")], /^\[换族\].*R12 → R14/],
+    [[champion[0], ...Array.from({ length: 7 }, (_, i) => "| R" + (11 + i) + " | | 判别完成 | 消融 | R10 |")], /^\[换族\].*6 轮/],
+  ]) assert.match(signal(rows), expected, rows.join("\n"));
   const group = ["| A | fuse | 未晋级 |", "| B | fuse | 判别完成 |", "| C | fuse | 未晋级 |"];
   assert.match(signal(group), /^\[换族\].*fuse/);
   assert.match(signal([...group, "| D | | 未晋级 |"]), /^\[换族\].*fuse/);
