@@ -522,4 +522,18 @@ function convertMathInText(text: string): { text: string; hasMath: boolean } {
   return { text: converted, hasMath };
 }
 
+/**
+ * Returns true only for the trailing unclosed fenced block at the end of a streaming
+ * markdown segment, keeping earlier closed diagrams/code blocks stable while later
+ * fences stream in.
+ */
+export function isTrailingUnclosedFence(
+  endOffset: number | undefined,
+  trimmedSegmentLength: number,
+  segmentUnclosedFence: boolean,
+): boolean {
+  if (!segmentUnclosedFence) return false;
+  return endOffset === undefined || endOffset >= trimmedSegmentLength;
+}
+
 export { parseCodePathRef, type CodePathRef } from "../../lib/codePathRef.ts";

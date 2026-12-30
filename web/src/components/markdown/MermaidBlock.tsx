@@ -18,8 +18,8 @@ function loadMermaid() {
   return mermaidPromise;
 }
 
-// Mermaid mutates global singleton config and temporary DOM nodes in document.body
-// during render(), so concurrent MermaidBlock mounts must be serialized.
+// Mermaid mutates global singleton config and temporary DOM nodes during render(),
+// so concurrent MermaidBlock mounts must be serialized.
 let mermaidRenderQueue: Promise<unknown> = Promise.resolve();
 function enqueueMermaidRender<T>(task: () => Promise<T>): Promise<T> {
   const run = mermaidRenderQueue.then(task, task);
@@ -30,14 +30,27 @@ function enqueueMermaidRender<T>(task: () => Promise<T>): Promise<T> {
   return run;
 }
 
-function cleanupMermaidTempNodes(id: string) {
-  if (typeof document === "undefined") return;
-  for (const targetId of [`d${id}`, id]) {
-    const el = document.getElementById(targetId);
-    if (el && el.parentElement === document.body) {
-      el.remove();
-    }
+const MAX_MERMAID_SVG_CACHE = 64;
+const mermaidSvgCache = new Map<string, string>();
+function cacheMermaidSvg(key: string, svg: string) {
+  mermaidSvgCache.delete(key);
+  mermaidSvgCache.set(key, svg);
+  if (mermaidSvgCache.size > MAX_MERMAID_SVG_CACHE) {
+    const oldest = mermaidSvgCache.keys().next().value;
+    if (oldest !== undefined) mermaidSvgCache.delete(oldest);
   }
+}
+
+// Keep Mermaid's temporary measurement DOM out of document flow so non-overlay
+// desktop scrollbars (Windows) never flash and shrink the root viewport.
+function createOffscreenMermaidHost(): HTMLDivElement | undefined {
+  if (typeof document === "undefined" || !document.body) return undefined;
+  const host = document.createElement("div");
+  host.setAttribute("aria-hidden", "true");
+  host.style.cssText =
+    "position:fixed;inset:0;overflow:hidden;visibility:hidden;pointer-events:none;";
+  document.body.appendChild(host);
+  return host;
 }
 
 function getResolvedTheme(): "dark" | "light" {
@@ -80,12 +93,18 @@ async function renderMermaidSvg(
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
+    suppressErrorRendering: true,
     theme: theme === "dark" ? "dark" : "neutral",
     fontFamily,
     themeVariables: theme === "dark" ? MERMAID_DARK_THEME_VARS : MERMAID_LIGHT_THEME_VARS,
   });
-  const result = await mermaid.render(id, trimmedCode);
-  return result.svg;
+  const host = createOffscreenMermaidHost();
+  try {
+    const result = await mermaid.render(id, trimmedCode, host);
+    return result.svg;
+  } finally {
+    host?.remove();
+  }
 }
 
 function MermaidBlockHeader({
@@ -164,10 +183,7 @@ function MermaidBlockHeader({
   );
 }
 
-function useMermaidSvg(code: string, streaming: boolean) {
-  const reactId = useId().replace(/[^a-zA-Z0-9]/g, "");
-  const [svg, setSvg] = useState<string>("");
-  const [error, setError] = useState<string | null>(null);
+function useMermaidSvg(code: string, streaming: boolean, reactId: string) {
   const [theme, setTheme] = useState<"dark" | "light">(getResolvedTheme);
   const bodyFamily = useSyncExternalStore(
     subscribeFonts,
@@ -175,6 +191,11 @@ function useMermaidSvg(code: string, streaming: boolean) {
     () => getFonts().bodyFamily,
   );
   const fontFamily = resolveFontBodyStack(bodyFamily);
+  const trimmed = code.trim();
+  const cacheKey = !streaming && trimmed ? `${theme}\0${fontFamily}\0${trimmed}` : "";
+  const cachedSvg = cacheKey ? (mermaidSvgCache.get(cacheKey) ?? "") : "";
+  const [svg, setSvg] = useState<string>(() => cachedSvg);
+  const [error, setError] = useState<string | null>(null);
   const renderCountRef = useRef(0);
 
   // Sync with live light/dark theme changes.
@@ -188,10 +209,14 @@ function useMermaidSvg(code: string, streaming: boolean) {
   }, []);
 
   useEffect(() => {
-    const trimmed = code.trim();
     if (streaming) return;
     if (!trimmed) {
       setSvg("");
+      setError(null);
+      return;
+    }
+    if (cachedSvg) {
+      setSvg(cachedSvg);
       setError(null);
       return;
     }
@@ -201,16 +226,21 @@ function useMermaidSvg(code: string, streaming: boolean) {
 
     void enqueueMermaidRender(async () => {
       if (cancelled) return;
+      const existing = mermaidSvgCache.get(cacheKey);
+      if (existing) {
+        setSvg(existing);
+        setError(null);
+        return;
+      }
       const id = `clowder-mmd-${reactId}-${seq}`;
       try {
         const rendered = await renderMermaidSvg(id, trimmed, theme, fontFamily);
-        cleanupMermaidTempNodes(id);
+        cacheMermaidSvg(cacheKey, rendered);
         if (!cancelled) {
           setSvg(rendered);
           setError(null);
         }
       } catch (e) {
-        cleanupMermaidTempNodes(id);
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       }
     });
@@ -218,22 +248,26 @@ function useMermaidSvg(code: string, streaming: boolean) {
     return () => {
       cancelled = true;
     };
-  }, [code, streaming, theme, fontFamily, reactId]);
+  }, [cacheKey, cachedSvg, trimmed, streaming, theme, fontFamily, reactId]);
 
-  return { svg, error };
+  return { svg: cachedSvg || svg, error };
 }
 
 export const MermaidBlock = memo(function MermaidBlock({ code, streaming = false }: MermaidBlockProps) {
   const { L } = useI18n();
+  const reactId = useId().replace(/[^a-zA-Z0-9]/g, "");
   const [mode, setMode] = useState<"preview" | "source">("preview");
   const [copied, setCopied] = useState(false);
   const [zoomOpen, setZoomOpen] = useState(false);
-  const { svg, error } = useMermaidSvg(code, streaming);
+  const { svg, error } = useMermaidSvg(code, streaming, reactId);
 
-  const inlineSvg = useMemo(() => prepareSvgForCanvas(svg), [svg]);
+  const inlineSvg = useMemo(
+    () => prepareSvgForCanvas(svg, { idSuffix: `-${reactId}` }),
+    [svg, reactId],
+  );
   const zoomSvg = useMemo(
-    () => (zoomOpen && svg ? prepareSvgForCanvas(svg, { idSuffix: "-zoom" }) : null),
-    [svg, zoomOpen],
+    () => (zoomOpen && svg ? prepareSvgForCanvas(svg, { idSuffix: `-${reactId}-zoom` }) : null),
+    [svg, zoomOpen, reactId],
   );
 
   const handleCopy = () => {

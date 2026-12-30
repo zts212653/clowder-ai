@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { preprocessMarkdown } from "../src/components/markdown/preprocess.ts";
+import { isTrailingUnclosedFence, preprocessMarkdown } from "../src/components/markdown/preprocess.ts";
 
 function joinedText(raw: string, streaming = false): string {
   return preprocessMarkdown(raw, streaming)
@@ -94,4 +94,24 @@ test("preprocessMarkdown sets hasMath accurately without triggering on env vars,
   for (const [input, expected] of cases) {
     assert.equal(preprocessMarkdown(input, false).hasMath, expected, input);
   }
+});
+
+test("isTrailingUnclosedFence only marks the trailing unclosed fence during streaming", () => {
+  const sample = "```mermaid\ngraph TD\nA-->B\n```\n\n```ts\nconst x = 1;\n";
+  const seg = preprocessMarkdown(sample, true).segments[0];
+  assert.equal(seg.kind, "markdown");
+  assert.equal(seg.unclosedFence, true);
+  const trimmedLen = seg.text.trimEnd().length;
+  const firstEnd = seg.text.indexOf("```\n\n") + 3;
+
+  // Earlier closed mermaid block must stay closed (not streaming) while a later fence streams.
+  assert.equal(isTrailingUnclosedFence(firstEnd, trimmedLen, true), false);
+  // Trailing unclosed block reaches EOF / trimmed end.
+  assert.equal(isTrailingUnclosedFence(seg.text.length, trimmedLen, true), true);
+  assert.equal(isTrailingUnclosedFence(trimmedLen, trimmedLen, true), true);
+  // Closed segments never mark any block as streaming.
+  assert.equal(isTrailingUnclosedFence(seg.text.length, trimmedLen, false), false);
+  assert.equal(isTrailingUnclosedFence(undefined, trimmedLen, false), false);
+  // Missing position on an unclosed segment safely falls back to streaming.
+  assert.equal(isTrailingUnclosedFence(undefined, trimmedLen, true), true);
 });
