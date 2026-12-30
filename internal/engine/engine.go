@@ -24,32 +24,6 @@ var (
 	errNotInActiveTurn = errors.New("当前成员不在运行回合中，无法登记交接")
 )
 
-type PostInput struct {
-	TopicID     string              `json:"topicId"`
-	SenderName  string              `json:"senderName,omitempty"`
-	Content     string              `json:"content"`
-	Attachments []store.Attachment  `json:"attachments,omitempty"`
-	Quote       *store.MessageQuote `json:"quote,omitempty"`
-	Delivery    DeliveryMode        `json:"delivery,omitempty"` // auto (default) | queue | steer | interrupt
-	// SystemGenerated marks a submission whose content was produced by the host itself
-	// (e.g. the migration wizard prompt) rather than typed by the local user. It only
-	// feeds the memory ingestion gate; dispatch and queueing treat it as a normal post.
-	SystemGenerated bool `json:"-"`
-	// ExternalEvent marks a local bridge submission from an untrusted external sender
-	// (e.g. a non-owner participant in an external group chat). It persists as SenderEvent
-	// so prompts wrap it in <external_event>, private memory ingestion is skipped, and
-	// the human read watermark is not advanced.
-	ExternalEvent *store.EventMeta `json:"-"`
-}
-
-type PostResult struct {
-	Message     store.Message       `json:"message"`
-	Routing     RoutingDecision     `json:"routing"`
-	Queued      bool                `json:"queued,omitempty"`
-	QueuedEntry *store.QueueEntry   `json:"queuedEntry,omitempty"`
-	Queue       *TopicQueueSnapshot `json:"queue,omitempty"`
-}
-
 type PeerDMInput struct {
 	TopicID     string `json:"topicId"`
 	FromTopicID string `json:"fromTopicId,omitempty"`
