@@ -22,7 +22,7 @@ try {
   if ($LASTEXITCODE) { throw 'Vite build failed' }
   Copy-Item -LiteralPath "$PSScriptRoot/../LICENSE" -Destination "$dist/../LICENSE.txt"
   $env:CLOWDER_WEB_DIST = $dist
-  node --test "$PSScriptRoot/routes.test.mjs" "$PSScriptRoot/bridge.test.mjs"
+  node --test "$PSScriptRoot/routes.test.mjs"
   if ($LASTEXITCODE) { throw 'Asset check failed' }
   Set-Location $project
   & "$PSScriptRoot/Enter-Harmony.ps1"

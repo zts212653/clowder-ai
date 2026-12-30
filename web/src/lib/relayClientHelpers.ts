@@ -12,7 +12,6 @@ import {
   type PairedHost,
 } from "./relayCrypto.ts";
 import { isAndroidApp, isAndroidKeepAliveActive } from "./androidBridge.ts";
-import { isHarmonyApp } from "./harmonyBridge.ts";
 import { tr } from "./i18n.ts";
 import {
   formatRelayDropReason,
@@ -141,7 +140,6 @@ export function guessPhoneNameFromUA(ua: string, highEntropyModel?: string): str
 }
 
 export async function resolvePhoneName(nav?: PhoneNameNavigatorLike): Promise<string> {
-  if (isHarmonyApp()) return tr("猫咖鸿蒙版", "Clowder for HarmonyOS");
   const source =
     nav ?? (typeof navigator !== "undefined" ? (navigator as PhoneNameNavigatorLike) : undefined);
   if (!source) return tr("手机浏览器", "Mobile browser");

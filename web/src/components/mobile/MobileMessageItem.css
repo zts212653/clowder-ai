@@ -145,10 +145,6 @@
   min-width: 0;
 }
 
-.m-msg-user .m-user-md .md-root > p {
-  white-space: pre-line;
-}
-
 .m-user-md .md-root > :first-child {
   margin-top: 0;
 }

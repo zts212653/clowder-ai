@@ -9,7 +9,9 @@ function response(body: string | Resource, mime: string, status: number): WebRes
   result.setResponseCode(status);
   result.setReasonMessage(status === 200 ? 'OK' : 'Not Found');
   result.setResponseMimeType(mime);
-  result.setResponseEncoding('utf-8');
+  if (mime.startsWith('text/') || mime.startsWith('application/') || mime === 'image/svg+xml') {
+    result.setResponseEncoding('utf-8');
+  }
   result.setResponseHeader([
     { headerKey: 'Cache-Control', headerValue: 'no-store' },
     { headerKey: 'X-Content-Type-Options', headerValue: 'nosniff' },
@@ -21,6 +23,7 @@ function response(body: string | Resource, mime: string, status: number): WebRes
 
 function intercept(request: WebResourceRequest): WebResourceResponse {
   const url = request.getRequestUrl();
+  // Keep remote subresources out of the app document, including external message images.
   const path = assetPath(url);
   if (request.getRequestMethod() !== 'GET' || !path || (request.isMainFrame() && !isHome(url))) {
     return response('', 'text/plain', 404);

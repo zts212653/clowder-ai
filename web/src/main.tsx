@@ -1,5 +1,3 @@
-// Listen before ArkWeb transfers its port at page load, ahead of lazy MobileRelayApp.
-import "./lib/harmonyBridge";
 import "@fontsource-variable/noto-sans-mono";
 import { StrictMode, Suspense, lazy, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";

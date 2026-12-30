@@ -1,5 +1,4 @@
-import { useHarmonyStatus } from "../../lib/harmonyBridge";
-import { Image as Photo, Camera, FolderOpen, Video, X } from "lucide-react";
+import { Camera, FolderOpen, Video, X } from "lucide-react";
 import { useEffect, useRef, type ChangeEventHandler } from "react";
 import { acceptAndroidVideo, isAndroidApp, prepareAndroidVideoCapture, registerAndroidBackHandler } from "../../lib/androidBridge";
 import { getTopicDraft } from "../../lib/draftStore";
@@ -31,11 +30,7 @@ export function MobileAttachmentPicker({
         `Up to ${limitBytes / (1024 * 1024)} MB per file via public relay`,
       )
     : L("直连模式不限制单个文件大小", "No file size limit over direct connection");
-  const harmony = useHarmonyStatus() !== "absent";
-  const options = harmony ? [
-    { ref: photo, Icon: Photo, label: L("从相册选择图片", "Choose photos") },
-    { ref: files, Icon: FolderOpen, label: L("选择文件", "Choose files") },
-  ] : [
+  const options = [
     { ref: photo, Icon: Camera, label: L("拍照", "Take photo") },
     { ref: video, Icon: Video, label: L("录视频", "Record video") },
     { ref: files, Icon: FolderOpen, label: L("从相册或文件中选择", "Choose photos or files") },
@@ -60,7 +55,7 @@ export function MobileAttachmentPicker({
   // The sheet closes on selection. Keep the inputs mounted until the native picker returns.
   return (
     <>
-      <input hidden type="file" accept="image/*" multiple={harmony} capture={harmony ? undefined : "environment"} ref={photo} onChange={onChange} />
+      <input hidden type="file" accept="image/*" capture="environment" ref={photo} onChange={onChange} />
       <input hidden type="file" accept="video/*" capture="environment" ref={video} onChange={onVideo} />
       <input hidden type="file" multiple ref={files} onChange={onChange} />
       <MobileBottomSheet

@@ -8,6 +8,8 @@ import { notificationManager } from '@kit.NotificationKit';
 import { HOME, isHome } from './Routes';
 
 const ALERT_ID = 101;
+// NotificationFlagStatus.TYPE_CLOSE is not re-exported by the public API 24 kit.
+const NOTIFICATION_FLAG_CLOSED = 2;
 
 export class Phone {
   static background: boolean = false;
@@ -103,7 +105,7 @@ export class Phone {
           };
           // API 23+ NotificationFlagStatus.TYPE_CLOSE. Keep the preview off the lock screen
           // even if the device locks after delivery or global previews are enabled.
-          if (preview) request.notificationFlags = { lockScreenEnabled: 2 };
+          if (preview) request.notificationFlags = { lockScreenEnabled: NOTIFICATION_FLAG_CLOSED };
           await notificationManager.publish(request);
         } finally {
           this.pendingAlert = false;
@@ -131,7 +133,7 @@ export class Phone {
     let files: string[] = [];
     try {
       const max = event.fileSelector.getMode() === FileSelectorMode.FileOpenMultipleMode ? 9 : 1;
-      const types = event.fileSelector.getAcceptType();
+      const types = [...event.fileSelector.getAcceptType()];
       if (typeof event.fileSelector.getMimeTypes === 'function') types.push(...event.fileSelector.getMimeTypes());
       if (types.some((s: string) => /^(image\/|\.?jpe?g$|\.?png$)/i.test(s))) {
         const photos = new photoAccessHelper.PhotoViewPicker();
