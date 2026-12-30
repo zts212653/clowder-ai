@@ -82,6 +82,68 @@ test("worktree scans follow chat visibility without losing cleanup receipts", as
   });
 });
 
+test("open worktree popover checks PRs once per HEAD and keeps proofs across refreshes", async (t) => {
+  await withViteSSR(async (vite) => {
+    const { usePRVerification } = await vite.ssrLoadModule("/src/ui/WorktreePopover.tsx");
+    const { api } = await vite.ssrLoadModule("/src/lib/api.ts");
+    const restore = installGlobals({ window: globalThis, HTMLIFrameElement: class {}, IS_REACT_ACT_ENVIRONMENT: true });
+    const root = createRoot(Object.assign(new EventTarget(), {
+      nodeType: 1, tagName: "DIV", ownerDocument: new EventTarget(),
+    }) as unknown as HTMLElement);
+    t.after(async () => { await act(async () => root.unmount()); restore(); });
+
+    const repoAt = (head: string, proof = {}) => ({
+      projectId: "p1", repoPath: "/repo", mainBranch: "main", github: true,
+      worktrees: [{ path: "/wt", branch: "fix/a", head, lifecycle: "unmerged", removable: false, ...proof }],
+    });
+    const calls: { signal: AbortSignal; reply: PromiseWithResolvers<unknown> }[] = [];
+    api.verifyTopicWorktrees = (_topic: string, _project: string, _repo: string, signal: AbortSignal) => {
+      const reply = Promise.withResolvers<unknown>();
+      calls.push({ signal, reply });
+      return reply.promise;
+    };
+    let state: ReturnType<typeof import("../src/ui/WorktreePopover.tsx").usePRVerification>;
+    function Probe({ enabled, head }: { enabled: boolean; head: string }) {
+      state = usePRVerification(enabled, "A", repoAt(head));
+      return null;
+    }
+    const render = (enabled: boolean, head: string) =>
+      act(async () => root.render(createElement(Probe, { enabled, head })));
+    const row = () => state!.activeRepo!.worktrees[0];
+
+    await render(false, "h1");
+    assert.equal(calls.length, 0);
+    await render(true, "h1");
+    assert.equal(state!.verifying, true);
+    await act(async () => calls[0].reply.resolve({ repos: [repoAt("h1", { lifecycle: "merged", removable: true, prNumber: 7 })] }));
+    assert.equal(state!.verifying, false);
+    assert.equal(row().prNumber, 7);
+    assert.equal(row().removable, true);
+
+    // Silent refreshes rebuild the repo object without changing any HEAD.
+    await render(true, "h1");
+    assert.equal(calls.length, 1);
+
+    // Reopening checks again while the previous proof stays visible.
+    await render(false, "h1");
+    await render(true, "h1");
+    assert.equal(calls.length, 2);
+    assert.equal(row().prNumber, 7);
+
+    // A new commit drops the proof at once and supersedes the pending request.
+    await render(true, "h2");
+    assert.equal(calls.length, 3);
+    assert.equal(calls[1].signal.aborted, true);
+    assert.equal(row().removable, false);
+
+    await act(async () => calls[2].reply.reject(new Error("offline")));
+    assert.equal(state!.verifying, false);
+    assert.deepEqual(state!.hint, { prVerifyHint: "unavailable", prUnverifiedCount: 1 });
+    await render(true, "h2");
+    assert.equal(calls.length, 3);
+  });
+});
+
 test("multi-worktree change grouping prioritizes current topic, preserves committed-only hints, and collapses clean repos", async () => {
   const { partitionChangeRepos, pickDefaultExpandedChangePath } = await import("../src/components/scene/sceneUtils.ts");
   const file = (relPath: string) => ({

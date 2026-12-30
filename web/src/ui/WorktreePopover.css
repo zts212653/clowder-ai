@@ -281,9 +281,23 @@
   overflow-x: auto;
 }
 
-.wt-verify { margin-left: auto; flex-shrink: 0; position: sticky; right: 0; background: var(--elevated); }
+/* Scrollable strips default to min-height 0 and would be squeezed by a long list. */
+.wt-repo-tabs, .wt-receipt, .wt-pop-error { flex-shrink: 0; }
 
-.wt-repo-tabs small { color: var(--ink-3); }
+.wt-pr-hint small {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 2px 10px;
+  font-size: 0.82143rem;
+  color: var(--ink-3);
+}
+
+.wt-pr-hint .wt-filter-btn {
+  flex-shrink: 0;
+  font-size: inherit;
+}
 
 .wt-receipt, .wt-pop-error {
   overflow-x: hidden;
@@ -412,7 +426,9 @@
   color: var(--green);
 }
 
+/* Fixed to the avatar size so hover actions never grow the row. */
 .wt-item-right {
+  height: 20px;
   margin-left: auto;
   display: inline-flex;
   align-items: center;

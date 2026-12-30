@@ -21,7 +21,7 @@ export function WorktreePRHint({ hint, retry }: { hint: PRHint; retry?: () => vo
   const login = kind === "auth_required";
   const style = retry ? "storage-link" : "wt-filter-btn";
   return <small role="status">
-    {L(n + " 个工位未核验", n + " unverified")} · {missing ? L("缺少 GitHub CLI", "GitHub CLI missing") : login ? L("请登录 GitHub CLI", "Sign in to GitHub CLI") : L("GitHub 暂不可用", "GitHub unavailable")}{" "}
+    {L(n + " 个工位查不到 PR 状态", "PR status unknown for " + n)} · {missing ? L("缺少 GitHub CLI", "GitHub CLI missing") : login ? L("请登录 GitHub CLI", "Sign in to GitHub CLI") : L("GitHub 暂不可用", "GitHub unavailable")}{" "}
     {missing && <button className={style} onClick={() => void openExternalLink("https://cli.github.com/")}>{L("安装", "Install")}</button>}
     {login && <button className={style} onClick={async () => {
       try { await navigator.clipboard.writeText("gh auth login"); setCopy(L("已复制", "Copied")); }
