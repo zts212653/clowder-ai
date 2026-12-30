@@ -430,7 +430,7 @@ func TestCleanupLibraryMCPContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	managedObs := newMCPObservations(map[string]MCPServer{"managed": {Name: "managed", Command: "npx"}})
-	managedObs.record(MCPServer{Name: "managed", Command: "npx"}, false, []string{"codex"}, codexPath, false, true)
+	managedObs.record(parsedMCPServer{Server: MCPServer{Name: "managed", Command: "npx"}}, []string{"codex"}, codexPath, false, true)
 	if slices.Contains(buildMCPObservations(managedObs)[0].States, "external_unmanaged") {
 		t.Fatalf("managed server must not carry external_unmanaged")
 	}

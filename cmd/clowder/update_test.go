@@ -156,7 +156,7 @@ func TestMaybeRestartAfterUpdateUsesCLOWDERAPIURLForHotHandover(t *testing.T) {
 	emptyDB := filepath.Join(t.TempDir(), "clowder.db")
 
 	var out bytes.Buffer
-	if err := maybeRestartAfterUpdate("/tmp/clowder-new", emptyDB, false, "v2.0.28", false, nil, false, "", &out); err != nil {
+	if err := maybeRestartAfterUpdate("/tmp/clowder-new", emptyDB, false, "v2.0.28", false, nil, "", &out); err != nil {
 		t.Fatalf("maybeRestartAfterUpdate: %v", err)
 	}
 	if !handoverCalled {
@@ -291,7 +291,7 @@ func TestMaybeRestartAfterUpdateRollsBackOnHealthProbeFailure(t *testing.T) {
 	emptyDB := filepath.Join(t.TempDir(), "clowder.db")
 
 	var out bytes.Buffer
-	err := maybeRestartAfterUpdate(targetBin, emptyDB, false, "v2.0.29", false, nil, false, backupBin, &out)
+	err := maybeRestartAfterUpdate(targetBin, emptyDB, false, "v2.0.29", false, nil, backupBin, &out)
 	if err == nil {
 		t.Fatalf("expected error after health probe failure & rollback, output=%q", out.String())
 	}

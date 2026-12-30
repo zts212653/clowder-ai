@@ -191,7 +191,7 @@ func TestForcedColdRestartDelegatesBeforeStopping(t *testing.T) {
 		var err error
 		if mode == "managed-update" {
 			t.Setenv("CLOWDER_AGENT_ID", "agent")
-			err = maybeRestartAfterUpdate("new-bin", db, true, "v2", false, nil, false, "backup", &out)
+			err = maybeRestartAfterUpdate("new-bin", db, true, "v2", false, nil, "backup", &out)
 		} else {
 			err = runRestartCLI([]string{"--cold", "--force", "--addr", "127.0.0.1:9001", "--verify-backup", "backup", "--restart-desktop", "desktop"}, db, &out)
 		}

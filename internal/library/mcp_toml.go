@@ -146,30 +146,39 @@ func isTOMLBareKeyChar(c byte) bool {
 	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
 }
 
-func stepTOMLQuote(c byte, inSingle, inDouble, escaped bool) (bool, bool, bool) {
-	if escaped {
-		return inSingle, inDouble, false
+// tomlQuote is the lexer position relative to TOML string quotes.
+type tomlQuote uint8
+
+const (
+	tomlBare tomlQuote = iota
+	tomlSingle
+	tomlDouble
+	tomlDoubleEscape // just after a backslash inside a basic (double-quoted) string
+)
+
+func (q tomlQuote) step(c byte) tomlQuote {
+	switch {
+	case q == tomlDoubleEscape:
+		return tomlDouble
+	case q == tomlDouble && c == '\\':
+		return tomlDoubleEscape
+	case q == tomlDouble && c == '"', q == tomlSingle && c == '\'':
+		return tomlBare
+	case q == tomlBare && c == '"':
+		return tomlDouble
+	case q == tomlBare && c == '\'':
+		return tomlSingle
 	}
-	if c == '\\' && inDouble {
-		return inSingle, inDouble, true
-	}
-	if c == '\'' && !inDouble {
-		return !inSingle, inDouble, false
-	}
-	if c == '"' && !inSingle {
-		return inSingle, !inDouble, false
-	}
-	return inSingle, inDouble, false
+	return q
 }
 
 func stripTOMLComment(line string) string {
-	inSingle, inDouble, escaped := false, false, false
+	q := tomlBare
 	for i := 0; i < len(line); i++ {
-		c := line[i]
-		if c == '#' && !inSingle && !inDouble && !escaped {
+		if line[i] == '#' && q == tomlBare {
 			return strings.TrimSpace(line[:i])
 		}
-		inSingle, inDouble, escaped = stepTOMLQuote(c, inSingle, inDouble, escaped)
+		q = q.step(line[i])
 	}
 	return strings.TrimSpace(line)
 }

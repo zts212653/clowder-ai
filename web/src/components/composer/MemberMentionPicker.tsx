@@ -400,7 +400,6 @@ function computeMentionPickerDisplay(
   selectedAgents: Agent[],
   mentionedAll: boolean,
   summary: ReturnType<typeof summarizeRoutingPreview>,
-  open: boolean,
   isCatGroup: boolean,
 ) {
   const hasExplicitDraft = mentionedAll || selectedAgents.length > 0;
@@ -427,7 +426,6 @@ function computeMentionPickerDisplay(
   );
   const triggerClass = [
     "mention-picker-trigger",
-    open ? "is-open" : "",
     isExplicit ? "is-active" : "",
     !isExplicit && summary.kind === "steer" ? "is-steer" : "",
     !isExplicit && summary.kind === "fallback" ? "is-preview" : "",
@@ -473,21 +471,14 @@ export function MemberMentionPicker({
 
   if (agents.length === 0 && (!isCatGroup || isDirectFriendChat)) return null;
 
-  const view = computeMentionPickerDisplay(
-    agents,
-    selectedAgents,
-    mentionedAll,
-    summary,
-    open,
-    isCatGroup,
-  );
+  const view = computeMentionPickerDisplay(agents, selectedAgents, mentionedAll, summary, isCatGroup);
   const triggerTitle = resolveMentionTriggerTitle(summary, mentionedAll, selectedAgents, L);
 
   return (
     <div className="mention-picker-wrap" ref={wrapRef}>
       <button
         type="button"
-        className={view.triggerClass}
+        className={open ? `${view.triggerClass} is-open` : view.triggerClass}
         aria-expanded={open}
         aria-haspopup="menu"
         title={triggerTitle}

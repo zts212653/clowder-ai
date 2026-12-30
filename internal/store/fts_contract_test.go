@@ -67,7 +67,7 @@ func TestFTSStreamingProgressZeroIndexWrites(t *testing.T) {
 	}
 	for i, content := range chunks {
 		before := totalDBChanges(t, st)
-		if err := st.UpdateStreamingProgress(ctx, msg.ID, content, "思考中", nil, true, true, false); err != nil {
+		if err := st.UpdateStreamingProgress(ctx, msg.ID, StreamingProgress{Content: new(content), Thinking: new("思考中")}); err != nil {
 			t.Fatalf("UpdateStreamingProgress[%d]: %v", i, err)
 		}
 		delta := totalDBChanges(t, st) - before
@@ -188,7 +188,7 @@ END;
 
 	// Further UpdateStreamingProgress on the legacy streaming message must cause zero FTS writes.
 	before := totalDBChanges(t, st2)
-	if err := st2.UpdateStreamingProgress(ctx, streamMsg.ID, "历史残留流式消息 legacy-streaming-token-999 续写", "", nil, true, false, false); err != nil {
+	if err := st2.UpdateStreamingProgress(ctx, streamMsg.ID, StreamingProgress{Content: new("历史残留流式消息 legacy-streaming-token-999 续写")}); err != nil {
 		t.Fatalf("UpdateStreamingProgress after migration: %v", err)
 	}
 	if delta := totalDBChanges(t, st2) - before; delta != 1 {
@@ -254,7 +254,7 @@ func TestFTSFullLifecycleConsistency(t *testing.T) {
 
 	// 1. Streaming -> Finalize(complete)
 	mComplete, _ := st.CreateMessage(ctx, Message{TopicID: tp.ID, SenderType: SenderAgent, AgentID: "claude", Status: StatusStreaming})
-	_ = st.UpdateStreamingProgress(ctx, mComplete.ID, "progress-complete-111", "", nil, true, false, false)
+	_ = st.UpdateStreamingProgress(ctx, mComplete.ID, StreamingProgress{Content: new("progress-complete-111")})
 	mustSearch(st, "progress-complete-111", "")
 	mComplete.Content = "final-complete-111"
 	mComplete.Status = StatusComplete
@@ -265,7 +265,7 @@ func TestFTSFullLifecycleConsistency(t *testing.T) {
 
 	// 2. Streaming -> Finalize(error)
 	mErr, _ := st.CreateMessage(ctx, Message{TopicID: tp.ID, SenderType: SenderAgent, AgentID: "claude", Status: StatusStreaming})
-	_ = st.UpdateStreamingProgress(ctx, mErr.ID, "partial-error-222", "", nil, true, false, false)
+	_ = st.UpdateStreamingProgress(ctx, mErr.ID, StreamingProgress{Content: new("partial-error-222")})
 	mErr.Content = "final-error-222"
 	mErr.Status = StatusError
 	if _, err := st.FinalizeMessage(ctx, mErr); err != nil {
@@ -283,7 +283,7 @@ func TestFTSFullLifecycleConsistency(t *testing.T) {
 
 	// 4. Streaming -> UpdateStreamingProgress -> MarkSpecificStreamingMessagesInterrupted (status-only UPDATE)
 	mSpec, _ := st.CreateMessage(ctx, Message{TopicID: tp.ID, SenderType: SenderAgent, AgentID: "codex", Status: StatusStreaming})
-	_ = st.UpdateStreamingProgress(ctx, mSpec.ID, "interrupted-specific-444", "", nil, true, false, false)
+	_ = st.UpdateStreamingProgress(ctx, mSpec.ID, StreamingProgress{Content: new("interrupted-specific-444")})
 	mustSearch(st, "interrupted-specific-444", "")
 	st.MarkSpecificStreamingMessagesInterrupted(ctx, []InterruptedSlot{{TopicID: tp.ID, AgentID: "codex", MessageID: mSpec.ID}})
 	mustSearch(st, "interrupted-specific-444", mSpec.ID)
@@ -298,7 +298,7 @@ func TestFTSFullLifecycleConsistency(t *testing.T) {
 
 	// 6. Delete streaming message (never indexed) + delete completed message (indexed)
 	mDelStream, _ := st.CreateMessage(ctx, Message{TopicID: tp.ID, SenderType: SenderAgent, AgentID: "claude", Status: StatusStreaming})
-	_ = st.UpdateStreamingProgress(ctx, mDelStream.ID, "deleted-streaming-666", "", nil, true, false, false)
+	_ = st.UpdateStreamingProgress(ctx, mDelStream.ID, StreamingProgress{Content: new("deleted-streaming-666")})
 	if err := st.DeleteMessage(ctx, mDelStream.ID); err != nil {
 		t.Fatalf("delete streaming message: %v", err)
 	}

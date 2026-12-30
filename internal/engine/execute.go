@@ -412,12 +412,16 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 		res.Prompt += "\n\n" + hint
 	}
 	review := latestTP.EndlessMode && !isDMTurn && latestTP.LeadAgentID != "" && tr.agent.ID == latestTP.LeadAgentID
-	if task.endlessRound > 0 || review {
-		res.Prompt += "\n\n" + formatEndlessContinuationHint(
-			task.endlessRound,
-			task.endlessFreshSession, strings.TrimSpace(latestTP.EndlessGoal) != "", review,
-			tr.turnLocale,
-		)
+	hasGoal := strings.TrimSpace(latestTP.EndlessGoal) != ""
+	var endlessHints []string
+	if task.endlessRound > 0 {
+		endlessHints = append(endlessHints, formatEndlessRoundHint(task.endlessRound, task.endlessFreshSession, hasGoal, tr.turnLocale))
+	}
+	if review {
+		endlessHints = append(endlessHints, formatEndlessReviewCheck(hasGoal, tr.turnLocale))
+	}
+	if len(endlessHints) > 0 {
+		res.Prompt += "\n\n" + strings.Join(endlessHints, "\n")
 	}
 	if langHint := formatTurnLanguageDirective(tr.turnLocale, isDMTurn); langHint != "" {
 		if strings.TrimSpace(res.Prompt) != "" {

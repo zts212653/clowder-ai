@@ -253,16 +253,32 @@ function useScrollActions(rt: ScrollRuntime, topicId: string, topicIdRef: Mutabl
   };
 }
 
-function useScrollObserversAndWindow(
-  rt: ScrollRuntime,
-  topicId: string,
-  messagesLoaded: boolean,
-  timelineLength: number,
-  visibleRange: TimelineWindowRange,
-  hasMoreOnServer: boolean,
-  loadingOlderMessages: boolean,
-  actions: ReturnType<typeof useScrollActions>,
-) {
+type ScrollActions = ReturnType<typeof useScrollActions>;
+
+/** Resolved per-render inputs shared by the scroll sub-hooks. */
+interface TimelineScrollView {
+  topicId: string;
+  topicIdRef: MutableRefObject<string>;
+  messagesLoaded: boolean;
+  messagesAuthoritative: boolean;
+  messagesSyncEpoch: number;
+  hasMoreOnServer: boolean;
+  loadingOlderMessages: boolean;
+  orderedMessages: Message[];
+  timelineItems: TimelineItem[];
+  redirects: Map<string, string>;
+  visibleRange: TimelineWindowRange;
+  onSearchHit: (id: string, seq: number) => void;
+  focusTargetSeq?: number;
+  onLoadMessagesToSeq?: SeqLoader;
+  focusMessageId?: string | null;
+  focusMessageSeq: number;
+  onFocusMessageHandled?: (seq?: number) => void;
+}
+
+function useScrollObserversAndWindow(rt: ScrollRuntime, actions: ScrollActions, view: TimelineScrollView) {
+  const { topicId, messagesLoaded, visibleRange, hasMoreOnServer, loadingOlderMessages } = view;
+  const timelineLength = view.timelineItems.length;
   const hiddenCount = visibleRange.startIndex;
   const hiddenTailCount = timelineLength - visibleRange.endIndex;
 
@@ -414,27 +430,12 @@ function useScrollObserversAndWindow(
 
 export type SeqLoader = (seq: number) => Promise<SeqLoadResult>;
 
-function useScrollRestoreAndFollow(
-  rt: ScrollRuntime,
-  topicId: string,
-  topicIdRef: MutableRefObject<string>,
-  messagesLoaded: boolean,
-  messagesAuthoritative: boolean,
-  messagesSyncEpoch: number,
-  hasMoreOnServer: boolean,
-  orderedMessages: Message[],
-  timelineItems: TimelineItem[],
-  redirects: Map<string, string>,
-  visibleRange: TimelineWindowRange,
-  actions: ReturnType<typeof useScrollActions>,
-  loadingOlderMessages: boolean,
-  onSearchHit: (id: string, seq: number) => void,
-  focusTargetSeq?: number,
-  onLoadMessagesToSeq?: SeqLoader,
-  focusMessageId?: string | null,
-  focusMessageSeq = 0,
-  onFocusMessageHandled?: (seq?: number) => void,
-) {
+function useScrollRestoreAndFollow(rt: ScrollRuntime, actions: ScrollActions, view: TimelineScrollView) {
+  const {
+    topicId, topicIdRef, messagesLoaded, messagesAuthoritative, messagesSyncEpoch, hasMoreOnServer, loadingOlderMessages,
+    orderedMessages, timelineItems, redirects, visibleRange,
+    onSearchHit, focusTargetSeq, onLoadMessagesToSeq, focusMessageId, focusMessageSeq, onFocusMessageHandled,
+  } = view;
   const lastMsg = orderedMessages[orderedMessages.length - 1];
   const [backfillExhaustedKey, setBackfillExhaustedKey] = useState<string | null>(null);
   const [jumpRetryTick, setJumpRetryTick] = useState(0);
@@ -692,15 +693,13 @@ export function useChatTimelineScroll({
   useLayoutEffect(() => { setShowJumpToBottom(false); setHasUnreadBelow(false); }, [topicId]);
 
   const actions = useScrollActions(rt, topicId, topicIdRef);
-  useScrollObserversAndWindow(
-    rt, topicId, messagesLoaded, timelineItems.length, visibleRange,
-    hasMoreOnServer, loadingOlderMessages, actions,
-  );
-  useScrollRestoreAndFollow(
-    rt, topicId, topicIdRef, messagesLoaded, messagesAuthoritative, messagesSyncEpoch,
-    hasMoreOnServer, orderedMessages, timelineItems, redirects,
-    visibleRange, actions, loadingOlderMessages, onSearchHit, focusTargetSeq, onLoadMessagesToSeq, focusMessageId, focusMessageSeq, onFocusMessageHandled,
-  );
+  const view: TimelineScrollView = {
+    topicId, topicIdRef, messagesLoaded, messagesAuthoritative, messagesSyncEpoch, hasMoreOnServer, loadingOlderMessages,
+    orderedMessages, timelineItems, redirects, visibleRange,
+    onSearchHit, focusTargetSeq, onLoadMessagesToSeq, focusMessageId, focusMessageSeq, onFocusMessageHandled,
+  };
+  useScrollObserversAndWindow(rt, actions, view);
+  useScrollRestoreAndFollow(rt, actions, view);
 
   return {
     timelineRef: rt.timelineRef, timelineInnerRef: rt.timelineInnerRef, historyGateRef: rt.historyGateRef, tailGateRef: rt.tailGateRef,

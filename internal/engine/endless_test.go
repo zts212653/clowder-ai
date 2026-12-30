@@ -381,7 +381,7 @@ func TestEndlessGoalDraftOnceReadOnlyForAgentsAndFreshSessionSelfCheck(t *testin
 	if captured[1].agent != "codex" || !strings.HasPrefix(captured[1].prompt, "[RSI 模式 · 初始任务基线") || !strings.Contains(captured[1].prompt, wantGoal) {
 		t.Fatalf("expected peer turn prompt to start with injected endlessGoal, got agent=%s prompt:\n%s", captured[1].agent, captured[1].prompt)
 	}
-	for _, prompt := range []string{captured[2].prompt, formatEndlessContinuationHint(15, true, true, true, i18n.LocaleEn)} {
+	for _, prompt := range []string{captured[2].prompt, formatEndlessRoundHint(15, true, true, i18n.LocaleEn)} {
 		for _, anchor := range []string{"rsi/evolution.md", "## 约束锁尺", "## 先验与线索", "## 死路"} {
 			if !strings.Contains(prompt, anchor) {
 				t.Errorf("fresh session missing %s: %s", anchor, prompt)

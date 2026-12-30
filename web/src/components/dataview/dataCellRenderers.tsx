@@ -77,9 +77,8 @@ export function renderStatusPill(colName: string, value: unknown) {
 export function renderGridCell(
   col: CommonsColumn,
   cell: CommonsCell | undefined,
+  keyCols: { codeCol?: string; titleCol?: string },
   wrapRows: boolean,
-  isTitleCol: boolean,
-  isCodeCol: boolean,
   locale: Locale,
 ) {
   if (!cell || (!cell.isBlob && (cell.value === null || cell.value === undefined))) {
@@ -152,13 +151,13 @@ export function renderGridCell(
     }
   }
 
-  if (isCodeCol) {
+  if (col.name === keyCols.codeCol) {
     return <span className="data-cell-code">{str}</span>;
   }
 
   if (wrapRows && isLongTextColumn(col.name, str)) {
     return (
-      <div className={`data-cell-clamp${isTitleCol ? " is-primary" : " is-muted"}`}>
+      <div className={`data-cell-clamp${col.name === keyCols.titleCol ? " is-primary" : " is-muted"}`}>
         {str}
         {cell.truncated && <span className="data-cell-trunc">…</span>}
       </div>

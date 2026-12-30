@@ -147,7 +147,8 @@ func (m *Manager) discoverMCPState(lib *Library, targets []*Target) ([]Discovere
 		for _, p := range allPaths {
 			found := m.readTargetMCPServersCached(t, p)
 			for _, item := range found {
-				srv := m.bindContextBuiltin(item.Server)
+				item.Server = m.bindContextBuiltin(item.Server)
+				srv := item.Server
 				if strings.EqualFold(srv.Name, RouterEntryName) {
 					continue
 				}
@@ -164,7 +165,7 @@ func (m *Manager) discoverMCPState(lib *Library, targets []*Target) ([]Discovere
 						}
 					}
 				}
-				o, diff := obs.record(srv, item.ParseIncomplete, ids, p, routed && libByName[srv.Name].EffectiveRouteMode() == RouteModeRouter, managed)
+				o, diff := obs.record(item, ids, p, routed && libByName[srv.Name].EffectiveRouteMode() == RouteModeRouter, managed)
 				if o.InLibrary {
 					if diff && anyInstalled {
 						libDiffByName[srv.Name] = append(libDiffByName[srv.Name], discoveredEntry{

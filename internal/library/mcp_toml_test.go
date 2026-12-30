@@ -61,6 +61,8 @@ func TestParseTOMLTableHeaderEdgeCases(t *testing.T) {
 		{line: "[[rules]]", wantKey: "rules", wantArr: true, wantOK: true},
 		{line: "  [[rules]]  # keep me", wantKey: "rules", wantArr: true, wantOK: true},
 		{line: `[[a.b.'c.d']]`, wantKey: `a.b.'c.d'`, wantArr: true, wantOK: true},
+		{line: `[mcp_servers."a\"#b"] # note`, wantKey: `mcp_servers."a\"#b"`, wantOK: true},
+		{line: `[a.'x\'] # literal strings have no escapes`, wantKey: `a.'x\'`, wantOK: true},
 		{line: "[]", wantOK: false},
 		{line: "[[]]", wantOK: false},
 		{line: `["a", "b"]`, wantOK: false},

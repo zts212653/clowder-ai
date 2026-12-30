@@ -143,14 +143,7 @@ export function DataRowsGrid({
                       const cell = rawIdx >= 0 ? row.cells[rawIdx] : undefined;
                       return (
                         <td key={col.name} className={idx === 0 ? "data-sticky-col" : undefined}>
-                          {renderGridCell(
-                            col,
-                            cell,
-                            wrapRows,
-                            col.name === keyCols.titleCol,
-                            col.name === keyCols.codeCol,
-                            resolvedLocale,
-                          )}
+                          {renderGridCell(col, cell, keyCols, wrapRows, resolvedLocale)}
                         </td>
                       );
                     })}

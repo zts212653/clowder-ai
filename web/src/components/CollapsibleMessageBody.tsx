@@ -156,21 +156,11 @@ export function CollapsibleMessageBody({
   }, [searchHit, blockKey]);
 
   const effectiveOverride = searchHit ? true : override;
-  const effectiveKeepOpen = keepOpen || streaming || firstView;
-  const defaultCollapsed =
-    settled &&
-    foldMode === "first-only" &&
-    !effectiveKeepOpen &&
-    effectiveOverride !== true;
+  const effectiveFoldMode: ReplyFoldMode = keepOpen || streaming || firstView ? "expanded" : foldMode;
+  const defaultCollapsed = settled && effectiveFoldMode === "first-only" && effectiveOverride !== true;
   const measuredHeight = useMeasuredContentHeight(content, settled, defaultCollapsed, blockKey);
   const preclipped = defaultCollapsed && measuredHeight === null;
-  const mode = messageFold(
-    measuredHeight ?? 0,
-    settled,
-    effectiveKeepOpen,
-    effectiveOverride,
-    foldMode,
-  );
+  const mode = messageFold(measuredHeight ?? 0, settled, effectiveOverride, effectiveFoldMode);
   const folded = mode === "collapsed";
   const expanded = mode === "expanded";
   const clipped = folded || preclipped;
