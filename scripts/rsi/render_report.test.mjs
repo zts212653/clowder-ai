@@ -662,3 +662,30 @@ test("a family streak includes diagnostics, excludes interruptions and resets on
   assert.match(signal(["| W | fuse | 晋级 | 拆因 |", ...legacy]), /^\[换族\]/);
   assert.equal(signal([...legacy, ...win]), "");
 });
+
+test("CLI accepts two positionals or -o and rejects conflicts, same-path, and HTML input", (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-cli-guard-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const files = {
+    "in.md": Buffer.from("---\ntitle: Guard Test\n---\n## 轮次\n| id | result |\n|---|---|\n| R1 | 晋级 |\n"),
+    "out.html": Buffer.from("KEEP-OLD-OUTPUT\n"),
+    "doc.html": Buffer.from("<!DOCTYPE html><html><body>rendered</body></html>\n"),
+    "meta.html": Buffer.from('<meta name="generator" content="clowder-rsi-v4">\n'),
+  };
+  for (const [name, buf] of Object.entries(files)) fs.writeFileSync(path.join(cwd, name), buf);
+  const run = (...args) => execFileSync(process.execPath, [RENDER, ...args], { cwd, encoding: "utf8", windowsHide: true, stdio: "pipe" });
+  const failCases = [
+    ["in.md", "out.html", "-o", "other.html"], ["in.md", "out.html", "extra"],
+    ["in.md", "-o", "a.html", "-o", "out.html"], ["in.md", "-o"], ["in.md", "-o", "--review"],
+    ["--review", "in.md", "out.html"], ["--review", "in.md", "-o", "out.html"],
+    ["out.html", "out.html"], ["out.html", "OUT.HTML"], ["doc.html", "out.html"], ["meta.html", "out.html"],
+  ];
+  for (const args of failCases) {
+    assert.throws(() => run(...args), (err) => err.status !== 0, args.join(" "));
+    for (const [name, buf] of Object.entries(files)) assert.deepEqual(fs.readFileSync(path.join(cwd, name)), buf, `${name} for ${args.join(" ")}`);
+  }
+  run("in.md", "pos.html");
+  assert.match(fs.readFileSync(path.join(cwd, "pos.html"), "utf8"), /Guard Test/);
+  run("in.md", "-o", "out.html");
+  assert.match(fs.readFileSync(path.join(cwd, "out.html"), "utf8"), /Guard Test/);
+});

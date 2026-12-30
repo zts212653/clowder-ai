@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
  * 零依赖 RSI V4 离线纯透视看板渲染器（单套响应式 CSS，0 控件 / 0 脚本 / 0 网络）。
- * 用法：node <rsi-evolution 技能目录>/scripts/render_report.mjs [input.md] [-o|--output output.html]
+ * 用法：node <rsi-evolution 技能目录>/scripts/render_report.mjs [input.md] [output.html | -o|--output output.html]
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 const TONES = new Set(["green", "amber", "blue", "danger", "purple"]);
 const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -723,13 +724,24 @@ function reviewLedger(input) {
 }
 
 export function runCli(args = process.argv.slice(2)) {
-  let input = "rsi/evolution.md", output = "rsi/index.html";
-  for (let i = 0; i < args.length; i++) {
-    if ((args[i] === "-o" || args[i] === "--output") && args[i + 1]) output = args[++i];
-    else if (!args[i].startsWith("-")) input = args[i];
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { review: { type: "boolean" }, output: { type: "string", short: "o", multiple: true } } });
+  const outs = values.output ?? [];
+  if (positionals.length > (values.review ? 1 : 2) || outs.length > (values.review ? 0 : 1) || (positionals[1] !== undefined && outs.length)) {
+    throw new Error("用法错误：[input.md] [output.html | -o|--output output.html]，--review 仅接受单个输入路径且不可重复或冲突指定输出。");
   }
-  if (args.includes("--review")) return reviewLedger(input);
-  const report = parseEvolutionMarkdown(fs.readFileSync(input, "utf8"));
+  const input = positionals[0] ?? "rsi/evolution.md";
+  if (values.review) return reviewLedger(input);
+  const output = outs[0] ?? positionals[1] ?? "rsi/index.html";
+  const sa = fs.statSync(input, { bigint: true, throwIfNoEntry: false });
+  const sb = fs.statSync(output, { bigint: true, throwIfNoEntry: false });
+  if (path.relative(input, output) === "" || (sa && sb && sa.ino !== 0n && sa.dev === sb.dev && sa.ino === sb.ino)) {
+    throw new Error(`拒绝覆写：输入与输出指向同一文件 (${output})。`);
+  }
+  const src = fs.readFileSync(input, "utf8");
+  if (/^\s*<!doctype\s+html\b/i.test(src) || /<meta\s+name=["']generator["']\s+content=["']clowder-rsi-v4["']/i.test(src)) {
+    throw new Error(`拒绝渲染：输入文件 ${input} 是已渲染的 HTML 看板，而非 Markdown 账本。`);
+  }
+  const report = parseEvolutionMarkdown(src);
   const { tone, title, body } = report.driftAlert;
   if (tone !== "ok") console.error(title, body);
   const html = renderEvolutionHtml(report);
