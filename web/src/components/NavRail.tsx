@@ -13,11 +13,11 @@ import { usePluginSlots, type ActivePluginSlot } from "../ui/PluginViewFrame";
 import { WorkingIndicator } from "../ui/WorkingIndicator";
 import { useI18n } from "../lib/i18n";
 import {
+  buildDataNavTitle,
   buildFriendsNavTitle,
   buildSchedulesNavTitle,
   buildWorkspaceNavTitle,
   getFriendsNavBadgeCount,
-  shouldShowDataNav,
   shouldShowFriendsNavDot,
   shouldShowSchedulesErrorDot,
 } from "../lib/navRail";
@@ -92,13 +92,7 @@ function buildNavRailTitles(props: NavRailProps, isEn: boolean) {
       : libraryCount > 0
         ? `资源库 · ${libraryCount}（指令集 · Skills · MCP）`
         : "资源库（指令集 · Skills · MCP）",
-    dataTitle: isEn
-      ? dataCount > 0
-        ? `Shared DB · ${dataCount} tables${dataLivePulse ? " (updated)" : ""}`
-        : "Shared SQLite Workspace (Read-only)"
-      : dataCount > 0
-        ? `共享数据 · ${dataCount} 张表${dataLivePulse ? "（刚有写入）" : ""}`
-        : "猫猫共享 SQLite 数据（只读）",
+    dataTitle: buildDataNavTitle({ dataCount, dataLivePulse }, isEn),
     schedulesTitle: buildSchedulesNavTitle(
       { schedulesCount, schedulesRunning, schedulesErrorCount },
       isEn,
@@ -157,12 +151,10 @@ function NavRailPluginButtons({
 function NavRailTools({
   props,
   titles,
-  showDataNav,
   pluginSlots,
 }: {
   props: NavRailProps;
   titles: ReturnType<typeof buildNavRailTitles>;
-  showDataNav: boolean;
   pluginSlots: ActivePluginSlot[];
 }) {
   const { isEn, t } = useI18n();
@@ -239,19 +231,17 @@ function NavRailTools({
       >
         <BarChart3 size={16} strokeWidth={1.85} />
       </button>
-      {showDataNav && (
-        <button
-          type="button"
-          className={`nav-rail-btn${props.dataActive ? " is-selected" : ""}`}
-          title={titles.dataTitle}
-          aria-label={t("nav.data")}
-          aria-current={props.dataActive ? "page" : undefined}
-          onClick={props.onOpenData}
-        >
-          <Database size={16} strokeWidth={1.85} />
-          {props.dataLivePulse && <span className="nav-rail-dot is-green" aria-hidden="true" />}
-        </button>
-      )}
+      <button
+        type="button"
+        className={`nav-rail-btn${props.dataActive ? " is-selected" : ""}`}
+        title={titles.dataTitle}
+        aria-label={t("nav.data")}
+        aria-current={props.dataActive ? "page" : undefined}
+        onClick={props.onOpenData}
+      >
+        <Database size={16} strokeWidth={1.85} />
+        {props.dataLivePulse && <span className="nav-rail-dot is-green" aria-hidden="true" />}
+      </button>
       <button
         type="button"
         className={`nav-rail-btn${props.schedulesActive ? " is-selected" : ""}`}
@@ -277,15 +267,12 @@ function NavRailTools({
 
 export function NavRail(props: NavRailProps) {
   const {
-    dataActive,
-    dataCount = 0,
     settingsOpen = false,
     cliUpdatableCount = 0,
     onOpenSettings,
   } = props;
   const pluginSlots = usePluginSlots("sidebar_nav");
   const { L, isEn, t } = useI18n();
-  const showDataNav = shouldShowDataNav(dataCount, dataActive);
   const titles = buildNavRailTitles(props, isEn);
 
   return (
@@ -293,7 +280,6 @@ export function NavRail(props: NavRailProps) {
       <NavRailTools
         props={props}
         titles={titles}
-        showDataNav={showDataNav}
         pluginSlots={pluginSlots}
       />
 

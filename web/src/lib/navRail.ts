@@ -1,16 +1,31 @@
-/**
- * Determines whether the top-level Shared DB ("共享库" / "Shared DB") navigation
- * button should be rendered in the left NavRail.
- *
- * Plan A (Issue #60): hide the primary nav entry by default when the shared
- * workspace has no tables, while keeping it visible if the user is currently
- * viewing DataView so the active destination never vanishes mid-session.
- */
-export function shouldShowDataNav(
-  dataCount = 0,
-  dataActive = false,
-): boolean {
-  return dataCount > 0 || dataActive;
+export interface DataNavStatus {
+  dataCount?: number;
+  dataLivePulse?: boolean;
+}
+
+export function buildDataNavTitle(
+  status: DataNavStatus,
+  isEn: boolean,
+): string {
+  const count = Math.max(0, status.dataCount ?? 0);
+  const pulse = Boolean(status.dataLivePulse);
+  const state = isEn
+    ? [
+        ...(count > 0 ? [`${count} ${count === 1 ? "table" : "tables"}`] : []),
+        ...(pulse ? ["updated"] : []),
+      ].join(" · ")
+    : [
+        ...(count > 0 ? [`${count} 张表`] : []),
+        ...(pulse ? ["刚有写入"] : []),
+      ].join(" · ");
+
+  return isEn
+    ? state
+      ? `Data & Memory · ${state} (Shared DB · Long-tail memory · Dream log)`
+      : "Data & Memory (Shared DB · Long-tail memory · Dream log)"
+    : state
+      ? `数据与记忆 · ${state}（共享库 · 长尾记忆 · 做梦日志）`
+      : "数据与记忆（共享库 · 长尾记忆 · 做梦日志）";
 }
 
 export interface FriendsNavStatus {
