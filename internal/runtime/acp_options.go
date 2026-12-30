@@ -137,17 +137,82 @@ func stripACPWarningPrefix(s string) (string, bool) {
 	return trimmed, false
 }
 
+func normalizeACPErrorTextPrefixes(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, p := range raw {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" || strings.ContainsAny(trimmed, "\r\n") {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		if !seen[lower] {
+			seen[lower] = true
+			out = append(out, lower)
+		}
+	}
+	return out
+}
+
+func matchesACPExtraErrorPrefix(line string, extraPrefixes []string) bool {
+	if len(extraPrefixes) == 0 || line == "" || strings.ContainsAny(line, "\r\n") {
+		return false
+	}
+	lower := strings.ToLower(line)
+	for _, p := range extraPrefixes {
+		if strings.HasPrefix(lower, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func isACPPendingErrorLineCandidate(line string, extraPrefixes []string) bool {
+	trimmed := strings.TrimLeft(line, " \t")
+	if trimmed == "" {
+		return false
+	}
+	if strings.HasPrefix(trimmed, "⚠") {
+		return true
+	}
+	if len(extraPrefixes) == 0 {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	for _, p := range extraPrefixes {
+		if strings.HasPrefix(lower, p) || strings.HasPrefix(p, lower) {
+			return true
+		}
+	}
+	return false
+}
+
 func extractACPExecutorError(lastAssistant string) string {
+	return extractACPExecutorErrorWithPrefixes(lastAssistant, nil)
+}
+
+func extractACPExecutorErrorWithPrefixes(lastAssistant string, extraPrefixes []string) string {
 	trimmed := strings.TrimRight(lastAssistant, "\r\n")
 	if trimmed == "" {
 		return ""
 	}
 	if idx := strings.LastIndexByte(trimmed, '\n'); idx >= 0 {
+		rawLine := strings.TrimSpace(trimmed[idx+1:])
+		if matchesACPExtraErrorPrefix(rawLine, extraPrefixes) {
+			return rawLine
+		}
 		candidate, hasWarn := stripACPWarningPrefix(trimmed[idx+1:])
 		if hasWarn && isACPExecutorErrorLine(candidate, true) {
 			return candidate
 		}
 		return ""
+	}
+	rawLine := strings.TrimSpace(trimmed)
+	if matchesACPExtraErrorPrefix(rawLine, extraPrefixes) {
+		return rawLine
 	}
 	candidate, hasWarn := stripACPWarningPrefix(trimmed)
 	if isACPExecutorErrorLine(candidate, hasWarn) {
@@ -214,12 +279,12 @@ func canExtendToACPStandaloneIntercept(s string) bool {
 	return false
 }
 
-// splitACPTrailingWarningChunk separates a trailing line-start "⚠..." candidate
-// (together with any immediately preceding line breaks) so the parser can hold
-// it until turn completion instead of polluting live assistant text with an
-// upstream ACP executor error.
-func splitACPTrailingWarningChunk(text string, atLineStart bool) (emitNow, hold string) {
-	if !strings.Contains(text, "⚠") {
+// splitACPTrailingWarningChunk separates a trailing line-start "⚠..." or
+// configured error-prefix candidate (together with any immediately preceding
+// line breaks) so the parser can hold it until turn completion instead of
+// polluting live assistant text with an upstream ACP executor error.
+func splitACPTrailingWarningChunk(text string, atLineStart bool, extraPrefixes []string) (emitNow, hold string) {
+	if len(extraPrefixes) == 0 && !strings.Contains(text, "⚠") {
 		return text, ""
 	}
 	trimmedEnd := strings.TrimRight(text, "\r\n")
@@ -232,8 +297,7 @@ func splitACPTrailingWarningChunk(text string, atLineStart bool) (emitNow, hold 
 	} else if !atLineStart {
 		return text, ""
 	}
-	lastLine := strings.TrimLeft(trimmedEnd[lineStart:], " \t")
-	if !strings.HasPrefix(lastLine, "⚠") {
+	if !isACPPendingErrorLineCandidate(trimmedEnd[lineStart:], extraPrefixes) {
 		return text, ""
 	}
 	holdFrom := lineStart

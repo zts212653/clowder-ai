@@ -141,7 +141,11 @@ func executeUpdate(opts updateOptions, out io.Writer) error {
 		fmt.Fprintf(out, "已更新到 %s（已跳过自动重启；可稍后执行 clowder restart 生效）\n", newVer)
 		return nil
 	}
-	return maybeRestartAfterUpdate(targetBin, opts.DataPath, opts.ExplicitData, newVer, opts.Force, desktopInst, desktopUpdated && desktopWasRunning, backupBin, out)
+	var restartDesktop *updater.DesktopInstall
+	if desktopUpdated && desktopWasRunning {
+		restartDesktop = desktopInst
+	}
+	return maybeRestartAfterUpdate(targetBin, opts.DataPath, opts.ExplicitData, newVer, opts.Force, restartDesktop, backupBin, out)
 }
 
 func resolveCLIUpdateChannel(explicit, dataPath string) (updater.ReleaseChannel, error) {
@@ -423,7 +427,8 @@ func rollbackUpdatedBinary(targetBin, backupBin, addr, absData string, useHandov
 	return nil
 }
 
-func maybeRestartAfterUpdate(newBinPath, dataPath string, explicitData bool, newVer string, force bool, desktopInst *updater.DesktopInstall, restartDesktop bool, backupBin string, out io.Writer) error {
+// restartDesktop is the updated desktop install that was running before the update; nil skips desktop restart.
+func maybeRestartAfterUpdate(newBinPath, dataPath string, explicitData bool, newVer string, force bool, restartDesktop *updater.DesktopInstall, backupBin string, out io.Writer) error {
 	absData, err := filepath.Abs(dataPath)
 	if err != nil {
 		return err
@@ -433,15 +438,15 @@ func maybeRestartAfterUpdate(newBinPath, dataPath string, explicitData bool, new
 	// Prefer zero-downtime hot handover on Unix so updating while topics are working
 	// (including a cat updating clowder-ai itself!) never interrupts active sessions.
 	if running && handoff.Supported() {
-		handled, hoErr := tryHotHandoverAfterUpdate(newBinPath, addr, absData, desktopInst, restartDesktop, backupBin, out)
+		handled, hoErr := tryHotHandoverAfterUpdate(newBinPath, addr, absData, restartDesktop, backupBin, out)
 		if handled {
 			return hoErr
 		}
 	}
 
 	desktopPath := ""
-	if restartDesktop && desktopInst != nil {
-		desktopPath = desktopInst.Path
+	if restartDesktop != nil {
+		desktopPath = restartDesktop.Path
 	}
 	if running && inManagedAgentTurn(absData) {
 		if !armDeferredRestartAfterUpdate(newBinPath, absData, addr, newVer, desktopPath, backupBin, out) {
@@ -449,7 +454,7 @@ func maybeRestartAfterUpdate(newBinPath, dataPath string, explicitData bool, new
 		}
 		return nil
 	}
-	if running || svcMatches || restartDesktop {
+	if running || svcMatches || restartDesktop != nil {
 		if err := checkWorkingGuard(addr, force); err != nil {
 			if armDeferredRestartAfterUpdate(newBinPath, absData, addr, newVer, desktopPath, backupBin, out) {
 				return nil
@@ -466,16 +471,21 @@ func maybeRestartAfterUpdate(newBinPath, dataPath string, explicitData bool, new
 		return restartUpdatedServerCold(newBinPath, absData, addr, backupBin, desktopPath, out)
 	}
 
-	if restartDesktop && desktopInst != nil {
-		fmt.Fprintf(out, "正在重启桌面版（%s）...\n", desktopInst.Path)
-		if err := updater.RestartDesktopAppWithOptions(desktopInst, updater.RestartDesktopOptions{
-			DataPath:    absData,
-			KeepBackend: true,
-		}); err != nil {
-			fmt.Fprintf(out, "警告：桌面版已更新但自动拉起失败（请手动重新打开）: %v\n", err)
-		}
-	}
+	restartDesktopAfterUpdate(restartDesktop, absData, out)
 	return nil
+}
+
+func restartDesktopAfterUpdate(inst *updater.DesktopInstall, absData string, out io.Writer) {
+	if inst == nil {
+		return
+	}
+	fmt.Fprintf(out, "正在重启桌面版（%s）...\n", inst.Path)
+	if err := updater.RestartDesktopAppWithOptions(inst, updater.RestartDesktopOptions{
+		DataPath:    absData,
+		KeepBackend: true,
+	}); err != nil {
+		fmt.Fprintf(out, "警告：桌面版已更新但自动拉起失败（请手动重新打开）: %v\n", err)
+	}
 }
 
 func armDeferredRestartAfterUpdate(newBinPath, absData, addr, newVer, desktopPath, backupBin string, out io.Writer) bool {
@@ -561,7 +571,7 @@ func detectUpdateTargetServer(absData string, explicitData bool) (running, svcMa
 	return running, svcMatches, addr
 }
 
-func tryHotHandoverAfterUpdate(newBinPath, addr, absData string, desktopInst *updater.DesktopInstall, restartDesktop bool, backupBin string, out io.Writer) (bool, error) {
+func tryHotHandoverAfterUpdate(newBinPath, addr, absData string, restartDesktop *updater.DesktopInstall, backupBin string, out io.Writer) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	res, hoErr := localserver.RequestHandover(ctx, addr, server.HandoverRequest{ExePath: newBinPath, Reason: "clowder update"})
 	cancel()
@@ -582,14 +592,8 @@ func tryHotHandoverAfterUpdate(newBinPath, addr, absData string, desktopInst *up
 		}
 		return true, fmt.Errorf("新版本健康检查失败: %w", perr)
 	}
-	if !res.DesktopEmbedded && restartDesktop && desktopInst != nil {
-		fmt.Fprintf(out, "正在重启桌面版（%s）...\n", desktopInst.Path)
-		if err := updater.RestartDesktopAppWithOptions(desktopInst, updater.RestartDesktopOptions{
-			DataPath:    absData,
-			KeepBackend: true,
-		}); err != nil {
-			fmt.Fprintf(out, "警告：桌面版已更新但自动拉起失败（请手动重新打开）: %v\n", err)
-		}
+	if !res.DesktopEmbedded {
+		restartDesktopAfterUpdate(restartDesktop, absData, out)
 	}
 	return true, nil
 }

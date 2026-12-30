@@ -925,7 +925,7 @@ func TestHotHandoverLegacyPredecessorWithoutStreamRevDeduplicatesReplayedDelta(t
 	}
 
 	// Simulate legacy 75b7577 flusher writing "AB" without stream_rev.
-	if err := st.UpdateStreamingProgress(ctx, msg.ID, "AB", "", nil, true, false, false); err != nil {
+	if err := st.UpdateStreamingProgress(ctx, msg.ID, store.StreamingProgress{Content: new("AB")}); err != nil {
 		t.Fatalf("legacy flush: %v", err)
 	}
 

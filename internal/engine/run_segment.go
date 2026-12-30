@@ -576,13 +576,20 @@ func (seg *runSegment) flush() {
 		return
 	}
 	content, thinking, tools, rev, contentRev, thinkingRev, toolsRev := seg.sb.flushSnapshot(seg.lastFlushedContentRev, seg.lastFlushedThinkingRev, seg.lastFlushedToolsRev)
-	updateContent := contentRev != seg.lastFlushedContentRev
-	updateThinking := thinkingRev != seg.lastFlushedThinkingRev
-	updateTools := toolsRev != seg.lastFlushedToolsRev
-	if !updateContent && !updateThinking && !updateTools {
+	progress := store.StreamingProgress{StreamRev: rev}
+	if contentRev != seg.lastFlushedContentRev {
+		progress.Content = &content
+	}
+	if thinkingRev != seg.lastFlushedThinkingRev {
+		progress.Thinking = &thinking
+	}
+	if toolsRev != seg.lastFlushedToolsRev {
+		progress.ToolEvents = &tools
+	}
+	if progress.Content == nil && progress.Thinking == nil && progress.ToolEvents == nil {
 		return
 	}
-	if err := seg.eng.store.UpdateStreamingProgress(context.Background(), seg.msg.ID, content, thinking, tools, updateContent, updateThinking, updateTools, rev); err == nil {
+	if err := seg.eng.store.UpdateStreamingProgress(context.Background(), seg.msg.ID, progress); err == nil {
 		seg.lastFlushedContentRev = contentRev
 		seg.lastFlushedThinkingRev = thinkingRev
 		seg.lastFlushedToolsRev = toolsRev

@@ -147,6 +147,9 @@ func memberQuotaFailureKeyForModel(a store.Agent, effectiveModel string) agentQu
 	} else if adp == accounts.AdapterPi {
 		k.provider = externalModelProvider(adp, effectiveModel)
 	}
+	if k.modelGroup == "" && (!usage.SupportsDirectQuota(adp) || strings.HasPrefix(k.accountID, accounts.ProviderKeyBindingPrefix) || isExternalProvider(adp, k.provider)) {
+		k.modelGroup = strings.ToLower(strings.TrimSpace(effectiveModel))
+	}
 	return k
 }
 

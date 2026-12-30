@@ -30,7 +30,7 @@ func (t *browserTab) execute(ctx context.Context, r browserRequest, created bool
 			err = errors.New("BAD_ARGS: provide either ref or x and y coordinates")
 		}
 	case "browser_type":
-		err = e.Type(ctx, a.Ref, a.Text, a.Clear == nil || *a.Clear, a.Slowly, a.Submit)
+		err = e.Type(ctx, a.Ref, a.Text, cdpengine.TypeOptions{Clear: a.Clear == nil || *a.Clear, Slowly: a.Slowly, Submit: a.Submit})
 	case "browser_press":
 		err = e.Press(ctx, a.Ref, a.Key)
 	case "browser_hover":

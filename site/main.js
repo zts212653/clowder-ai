@@ -32,10 +32,11 @@ function updateThemeIcon() {
 }
 
 // Language toggle (EN / 中文)
-// The dictionary lives in the classic site/i18n.js (window.I18N), loaded before
-// this script. Fall back to an empty dict so a missing/blocked i18n.js degrades
-// to the static English DOM instead of throwing.
-const I18N = (typeof window !== 'undefined' && window.I18N) || { en: {}, zh: {} };
+// The dictionaries live in the classic site/i18n-en.js and site/i18n-zh.js
+// (window.I18N), loaded before this script. Fall back to an empty dict so a
+// missing/blocked dictionary degrades to the static English DOM instead of throwing.
+const rawI18N = (typeof window !== 'undefined' && window.I18N) || {};
+const I18N = { en: rawI18N.en || {}, zh: rawI18N.zh || {} };
 
 function initLang() {
   // Only apply language state on translated pages with the lang-toggle button.

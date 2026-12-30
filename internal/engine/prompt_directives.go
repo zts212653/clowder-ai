@@ -304,23 +304,20 @@ func formatParentGoalPrefix(rels []store.TopicRelation, loc i18n.Locale) string 
 	return ""
 }
 
-func formatEndlessContinuationHint(round int, freshSession, hasGoal, review bool, loc i18n.Locale) string {
-	var check string
-	if review {
-		persist := zhPersistPriors
-		check = "实际派活前先只读运行 --review，按其单动作信号（[赢后拆因]/[修尺校准]/[纠偏告警]）决策（禁与派单串同一命令），并对照实时 <environment> 核对旧分工。无活可派或外部阻塞时回复不调用工具，保留连续空轮自动暂停。"
-		if i18n.IsEnglish(loc) {
-			persist = enPersistPriors
-			check = "Before dispatch, run read-only --review first (never chain with dispatch), act on its single signal ([赢后拆因]/[修尺校准]/[纠偏告警]), and check old assignments against live <environment>. If idle or externally blocked, reply without tools to preserve automatic pause after consecutive idle rounds."
-		}
-		if hasGoal {
-			check += persist
-		}
-		if round == 0 {
-			return check
-		}
-		check = "\n" + check
+// formatEndlessReviewCheck is the lead's pre-dispatch review instruction in endless mode.
+func formatEndlessReviewCheck(hasGoal bool, loc i18n.Locale) string {
+	check, persist := "实际派活前先只读运行 --review，按其单动作信号（[赢后拆因]/[修尺校准]/[纠偏告警]）决策（禁与派单串同一命令），并对照实时 <environment> 核对旧分工。无活可派或外部阻塞时回复不调用工具，保留连续空轮自动暂停。", zhPersistPriors
+	if i18n.IsEnglish(loc) {
+		check, persist = "Before dispatch, run read-only --review first (never chain with dispatch), act on its single signal ([赢后拆因]/[修尺校准]/[纠偏告警]), and check old assignments against live <environment>. If idle or externally blocked, reply without tools to preserve automatic pause after consecutive idle rounds.", enPersistPriors
 	}
+	if hasGoal {
+		check += persist
+	}
+	return check
+}
+
+// formatEndlessRoundHint announces an auto-continue round (round > 0).
+func formatEndlessRoundHint(round int, freshSession, hasGoal bool, loc i18n.Locale) string {
 	var eb strings.Builder
 	if i18n.IsEnglish(loc) {
 		fmt.Fprintf(&eb, "[RSI Mode · Auto-continue Round %d] Previous round settled; advance the scientific inner/outer loop per the `rsi-evolution` skill (no decision/help cards, no empty rounds).", round)
@@ -330,7 +327,7 @@ func formatEndlessContinuationHint(round int, freshSession, hasGoal, review bool
 				eb.WriteString("\n[Periodic Alignment Check] Compare recent work against the latest human public corrections, the initial task baseline, and red lines; if drifting into side tangents, pivot back to the main goal immediately.")
 			}
 		}
-		return eb.String() + check
+		return eb.String()
 	}
 	fmt.Fprintf(&eb, "[RSI 模式 · 第 %d 轮自动续推] 上一轮已收口，请按 `rsi-evolution` 技能推进科学内外环（禁发决策/求助卡，禁空轮干烧）。", round)
 	if freshSession {
@@ -339,7 +336,7 @@ func formatEndlessContinuationHint(round int, freshSession, hasGoal, review bool
 			eb.WriteString("\n[周期偏航自检] 请先对照最新人类公屏纠偏、初始任务基线与红线，审视最近阶段是否滑向局部工程或偏离主线；若已偏航请直接止损切回主线。")
 		}
 	}
-	return eb.String() + check
+	return eb.String()
 }
 
 // AwaitTopicTitle skips generated attachment labels until a meaningful title arrives.

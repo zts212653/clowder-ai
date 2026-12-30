@@ -1,7 +1,8 @@
-import { Inbox, LayoutGrid, MessageSquare, Users } from "lucide-react";
+import { Inbox, LayoutGrid, Users } from "lucide-react";
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import type { Agent, Approval } from "../../lib/api";
 import type { LightboxOpenRequest, resolveLightboxGallery } from "../../lib/topicImages";
+import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { GlobalToast } from "../../ui/GlobalToast";
 import type { EvolutionDetailOpenOptions } from "../EvolutionApprovalParts";
 
@@ -72,7 +73,7 @@ export function MobileTabBar({
         className={`m-tab-btn${activeTab === "chats" ? " is-active" : ""}`}
         onClick={() => onSelectTab("chats")}
       >
-        <MessageSquare size={19} strokeWidth={1.85} />
+        <ChatBubbleIcon size={19} strokeWidth={1.85} />
         <span>{L("对话", "Chats")}</span>
       </button>
       <button

@@ -1,4 +1,5 @@
-import { ChevronRight, MessageSquare, Monitor, Users } from "lucide-react";
+import { ChevronRight, Monitor, Users } from "lucide-react";
+import { ChatBubbleIcon } from "../ui/ChatBubbleIcon";
 import { memo, useState, type ReactNode } from "react";
 import { api, type Agent, type Message, type Work } from "../lib/api";
 import {
@@ -279,7 +280,7 @@ export const TimelineDmGroupRow = memo(
           ) : isFriendGroup ? (
             <Users size={12.5} className="dm-icon" />
           ) : (
-            <MessageSquare size={12.5} className="dm-icon" />
+            <ChatBubbleIcon size={12.5} className="dm-icon" />
           )}
           <span className="dm-title">{foldTitle}</span>
           {streaming && <span className="dm-live">{L("沟通中…", "Chatting…")}</span>}

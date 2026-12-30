@@ -8,7 +8,6 @@ import {
   ExternalLink,
   Eye,
   GitBranch,
-  MessageSquare,
   MessageSquareQuote,
   Pause,
   Play,
@@ -44,6 +43,7 @@ import { writeTextToClipboard } from "../lib/messageCopy";
 import { openExternalLink, parseSafeExternalURL } from "../lib/openRouter";
 import { computeVerticalFocusIndex } from "../lib/sidebarKeyboard";
 import { toast } from "../lib/toast";
+import { ChatBubbleIcon } from "./ChatBubbleIcon";
 import "./GlobalContextMenu.css";
 
 function renderMenuIcon(icon?: ContextMenuIcon) {
@@ -73,7 +73,7 @@ function renderMenuIcon(icon?: ContextMenuIcon) {
     case "external":
       return <ExternalLink {...props} />;
     case "message":
-      return <MessageSquare {...props} />;
+      return <ChatBubbleIcon {...props} />;
     case "play":
       return <Play {...props} />;
     case "pause":

@@ -9,32 +9,16 @@
     "funcBuffer": 20,
     "newComponentMaxStates": 25,
     "stateBuffer": 3,
-    "maxCouplingEdges": 15,
+    "maxCouplingEdges": 14,
     "maxCycleNodes": 0,
-    "maxDupLines": 346,
+    "maxDupLines": 318,
     "maxHardFindings": 0,
     "maxDebtMarkers": 0,
     "maxLayerViolations": 0,
     "maxGoSerialTests": 192
   },
-  "files": {
-    "cmd/clowder-desktop/notify_bridge.go": 975,
-    "cmd/clowder/library.go": 871,
-    "internal/browser/ext/background.js": 1243,
-    "internal/cliupdate/manager.go": 827,
-    "internal/plugins/installer.go": 803,
-    "internal/usage/quotas.go": 993,
-    "scripts/verify-public-release.mjs": 838
-  },
-  "fileBytesKB": {
-    "internal/browser/ext/background.js": 40.9,
-    "scripts/verify-public-release.mjs": 48.2,
-    "site/i18n.js": 39.5
-  },
-  "funcs": {
-    "internal/browser/ext/background.js::executeTool": 353,
-    "scripts/bench/web_perf.mjs::runBenchmarks": 221
-  },
+  "files": {},
+  "funcs": {},
   "custom": {
     "agentsMdKB": {
       "direction": "lower",

@@ -1,4 +1,5 @@
-import { ChevronDown, ChevronRight, ChevronUp, Folder, MessageSquare, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, Folder, Plus } from "lucide-react";
+import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import type { ReactNode } from "react";
 import type { Project, Topic } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
@@ -427,7 +428,7 @@ function ProjectGroupHeaderRow({
         <ChevronRight size={11} />
       </button>
       {isUnassigned ? (
-        <MessageSquare size={13} className="sb-proj-group-ico" />
+        <ChatBubbleIcon size={13} className="sb-proj-group-ico" />
       ) : (
         <Folder size={13} className="sb-proj-group-ico" />
       )}

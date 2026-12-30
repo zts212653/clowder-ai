@@ -1,4 +1,5 @@
-import { AtSign, Check, Copy, CornerUpLeft, Heart, Info, MessageSquare, Reply, Trash2 } from "lucide-react";
+import { AtSign, Check, Copy, CornerUpLeft, Heart, Info, Reply, Trash2 } from "lucide-react";
+import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { useI18n } from "../../lib/i18n";
 
@@ -173,7 +174,7 @@ export function MobileMessageActionPopover({
     actions.push({
       key: "quote",
       label: L("引用", "Quote"),
-      icon: <MessageSquare size={13} />,
+      icon: <ChatBubbleIcon size={13} />,
       onClick: onQuote,
     });
   }

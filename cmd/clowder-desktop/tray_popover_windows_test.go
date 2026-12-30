@@ -162,30 +162,38 @@ func TestWindowsTrayPopoverLifecycleAndPaint(t *testing.T) {
 		Locale:      "zh-CN",
 		Items:       []trayPopoverItem{{TopicID: "t-1", Name: "小满", Preview: "hi", Time: "10:24", Unread: 2, Kind: "friend", IconPNG: avatar}},
 	})
+	waitVisible := func(want bool, msg string) {
+		deadline := time.Now().Add(800 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			if pop.isVisible() == want {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatal(msg)
+	}
 	pop.post(wmTrayPopoverShow)
-	time.Sleep(50 * time.Millisecond)
+	waitVisible(true, "expected wmTrayPopoverShow to show popover")
 	pop.Hide()
-	time.Sleep(30 * time.Millisecond)
+	waitVisible(false, "expected Hide() to hide popover")
 
 	// WM_MOUSEMOVE on Wails' systray callback message must drive hover even when
 	// NIF_SHOWTIP suppresses NIN_POPUPOPEN, and click events must dismiss it.
+	// Assert popover visibility transitions through the real Win32 message loop so
+	// the test works in both interactive desktops and non-interactive SSH sessions
+	// (where GetCursorPos returns false and IsWindowVisible stays false).
 	trayHoverWindowProc(0, wmWailsSystray, 0, w32.WM_MOUSEMOVE)
-	deadline := time.Now().Add(800 * time.Millisecond)
-	var hasAnchor bool
-	for time.Now().Before(deadline) {
+	waitVisible(true, "expected WM_MOUSEMOVE via trayHoverWindowProc to show popover")
+	if _, _, hasCursor := w32.GetCursorPos(); hasCursor {
 		pop.mu.Lock()
-		hasAnchor = pop.anchorHint.Width() > 0 && pop.anchorHint.Height() > 0
+		hasAnchor := pop.anchorHint.Width() > 0 && pop.anchorHint.Height() > 0
 		pop.mu.Unlock()
-		if hasAnchor {
-			break
+		if !hasAnchor {
+			t.Fatal("expected WM_MOUSEMOVE via trayHoverWindowProc to populate anchorHint when cursor is available")
 		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	if !hasAnchor {
-		t.Fatal("expected WM_MOUSEMOVE via trayHoverWindowProc to populate anchorHint")
 	}
 	trayHoverWindowProc(0, wmWailsSystray, 0, w32.WM_LBUTTONUP)
-	time.Sleep(25 * time.Millisecond)
+	waitVisible(false, "expected WM_LBUTTONUP via trayHoverWindowProc to hide popover")
 
 	hicon, err := w32.CreateSmallHIconFromImage(blankTrayIconPNG())
 	if err != nil || hicon == 0 {

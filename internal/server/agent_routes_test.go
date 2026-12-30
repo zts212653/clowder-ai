@@ -629,3 +629,120 @@ func TestSingleRoutePiQuotaReportedOnce(t *testing.T) {
 		}
 	}
 }
+
+// serial: mutates global plugin registries via runtime.RegisterPluginSpecs / accounts.RegisterPluginDrivers.
+func TestProbeLessMultiRouteSameAccountModelScopedCooldownAndFailover(t *testing.T) {
+	isolateAccountsTestEnv(t)
+	ctx := context.Background()
+
+	const pluginID = "probeless-multi-model"
+	runtime.RegisterPluginSpecs([]runtime.AdapterSpec{
+		{ID: pluginID, Label: "ProbeLess", Binary: "probeless-cli"},
+	})
+	accounts.RegisterPluginDrivers([]accounts.AccountDriver{
+		accounts.NewPluginDriver(accounts.PluginDriverConfig{
+			ID:                 pluginID,
+			AccountKind:        "account",
+			SupportsQuota:      false,
+			SupportsAutoSwitch: true,
+		}),
+	})
+	t.Cleanup(func() {
+		runtime.RegisterPluginSpecs(nil)
+		accounts.RegisterPluginDrivers(nil)
+	})
+
+	st, err := store.Open(filepath.Join(t.TempDir(), "probeless-routes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	var mu sync.Mutex
+	var calledModels []string
+	reg := runtime.NewDefaultRegistry()
+	reg.Register(pluginID, &runtime.MockRunner{
+		Handler: func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			mu.Lock()
+			calledModels = append(calledModels, req.Model)
+			mu.Unlock()
+			if req.Model == "model-a" {
+				emit(runtime.Event{Kind: runtime.EventError, Err: `[Session Error] {"error":{"message":"Token消耗过快，已达到每日Token上限【16亿】【429】","retry_after":-1}}`})
+				return
+			}
+			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-" + req.Model, Model: req.Model})
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok from " + req.Model})
+		},
+	})
+
+	eng := engine.New(st, reg)
+	srv := New(st, eng, reg)
+	defer srv.Close()
+	srv.harnessState.mu.Lock()
+	srv.harnessState.cache = []runtime.DetectedHarness{
+		{ID: pluginID, Installed: true, AuthStatus: runtime.AuthStateLoggedIn},
+	}
+	srv.harnessState.mu.Unlock()
+
+	eng.SetBeforeRunHook(func(ctx context.Context, req engine.TurnBindingRequest) (engine.TurnAccountBinding, error) {
+		return srv.prepareTurnAccountBinding(ctx, nil, req)
+	})
+	eng.SetOnQuotaExhaustedHook(func(ctx context.Context, req engine.TurnBindingRequest) (engine.TurnAccountBinding, bool) {
+		return srv.handleTurnQuotaExhausted(ctx, nil, req)
+	})
+
+	ag, err := st.CreateAgent(ctx, store.Agent{
+		ID: "pm-cat", Name: "PMCat", DisplayName: "多模猫", CustomName: true,
+		Routes: []store.AgentRoute{
+			{Adapter: pluginID, AccountID: "acct-shared", Model: "model-a"},
+			{Adapter: pluginID, AccountID: "acct-shared", Model: "model-b"},
+			{Adapter: pluginID, AccountID: "acct-shared", Model: "model-c"},
+		},
+		Available: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn 1: model-a hits daily token limit -> fails over within the same turn to model-b (same account).
+	tp1, _ := st.CreateTopic(ctx, store.Topic{Title: "turn-1"}, nil)
+	if _, err := eng.PostUserMessage(ctx, engine.PostInput{TopicID: tp1.ID, Content: "@PMCat 开始"}); err != nil {
+		t.Fatal(err)
+	}
+	eng.Wait()
+
+	mu.Lock()
+	got1 := append([]string(nil), calledModels...)
+	calledModels = nil
+	mu.Unlock()
+	if len(got1) != 2 || got1[0] != "model-a" || got1[1] != "model-b" {
+		t.Fatalf("expected same-turn failover model-a -> model-b, got %v", got1)
+	}
+
+	// Readiness check: model-a is cooled down, while sibling models on the same account stay healthy (agent stays callable).
+	eval := srv.EvaluateAgentsReadiness(ctx, []store.Agent{ag})[0]
+	if eval.QuotaExhausted {
+		t.Fatalf("agent with healthy same-account backup models must not be marked QuotaExhausted: %+v", eval)
+	}
+	env := srv.snapshotRouteEvalEnv(ctx, time.Now().UTC())
+	if !srv.evaluateRouteHealth(ag, ag.Routes[0], env).quotaExhausted {
+		t.Fatal("expected failed model-a route to be in cooldown")
+	}
+	if srv.evaluateRouteHealth(ag, ag.Routes[1], env).quotaExhausted || srv.evaluateRouteHealth(ag, ag.Routes[2], env).quotaExhausted {
+		t.Fatal("same-account backup models model-b / model-c must not inherit model-a cooldown")
+	}
+
+	// Turn 2 (brand new topic): immediately skips cooled-down model-a and runs on model-b directly.
+	tp2, _ := st.CreateTopic(ctx, store.Topic{Title: "turn-2"}, nil)
+	if _, err := eng.PostUserMessage(ctx, engine.PostInput{TopicID: tp2.ID, Content: "@PMCat 继续"}); err != nil {
+		t.Fatal(err)
+	}
+	eng.Wait()
+
+	mu.Lock()
+	got2 := append([]string(nil), calledModels...)
+	mu.Unlock()
+	if len(got2) != 1 || got2[0] != "model-b" {
+		t.Fatalf("expected fresh topic to skip cooled model-a and pick model-b directly, got %v", got2)
+	}
+}

@@ -227,7 +227,7 @@ func BenchmarkUpdateStreamingProgress(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			if err := fx.st.UpdateStreamingProgress(ctx, fx.streamMsg.ID, content, "", nil, true, false, false, int64(i+1)); err != nil {
+			if err := fx.st.UpdateStreamingProgress(ctx, fx.streamMsg.ID, StreamingProgress{Content: new(content), StreamRev: int64(i + 1)}); err != nil {
 				b.Fatalf("UpdateStreamingProgress content-only: %v", err)
 			}
 		}
@@ -237,7 +237,7 @@ func BenchmarkUpdateStreamingProgress(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			if err := fx.st.UpdateStreamingProgress(ctx, fx.streamMsg.ID, content, "", fx.heavyTools, true, false, true, int64(i+1)); err != nil {
+			if err := fx.st.UpdateStreamingProgress(ctx, fx.streamMsg.ID, StreamingProgress{Content: new(content), ToolEvents: &fx.heavyTools, StreamRev: int64(i + 1)}); err != nil {
 				b.Fatalf("UpdateStreamingProgress with tools: %v", err)
 			}
 		}

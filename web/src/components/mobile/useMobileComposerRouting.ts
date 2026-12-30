@@ -69,23 +69,26 @@ function resolvePrimaryEffortDisplay(
   return { label, overridden: Boolean(ov), tier, isPersistent: effective === "persistent" };
 }
 
-function resolveRoutingShortLabel(
+/** One priority ladder for both the routing chip label and its avatar stack. */
+function resolveRoutingDisplay(
   mentionedAll: boolean,
-  explicitMentionedAgents: Agent[],
-  isWorking: boolean,
-  activeAgentItems: Agent[],
-  shortTag: string | undefined,
+  explicitAgents: Agent[],
+  steerAgents: Agent[],
+  summary: { targets: Agent[]; shortTag?: string },
+  readyAgents: Agent[],
   isCatGroup: boolean,
   L: (zh: string, en: string) => string,
-): string {
-  if (mentionedAll) return isCatGroup ? L("所有人", "Everyone") : L("全员", "All");
-  if (explicitMentionedAgents.length === 1) return `@${explicitMentionedAgents[0].displayName}`;
-  if (explicitMentionedAgents.length > 1) {
-    return L(`${explicitMentionedAgents.length} 位`, `${explicitMentionedAgents.length}`);
+): { targets: Agent[]; label: string } {
+  if (mentionedAll) {
+    return isCatGroup
+      ? { targets: readyAgents.filter((a) => isGroupHumanAgent(a)), label: L("所有人", "Everyone") }
+      : { targets: readyAgents, label: L("全员", "All") };
   }
-  if (isWorking && activeAgentItems.length > 0) return L("插话", "Steer");
-  if (isCatGroup) return L("点名", "Mention");
-  return shortTag || "";
+  const n = explicitAgents.length;
+  if (n > 0) return { targets: explicitAgents, label: n === 1 ? `@${explicitAgents[0].displayName}` : L(`${n} 位`, `${n}`) };
+  if (steerAgents.length > 0) return { targets: steerAgents, label: L("插话", "Steer") };
+  if (isCatGroup) return { targets: [], label: L("点名", "Mention") };
+  return { targets: summary.targets.length > 0 ? summary.targets : readyAgents.slice(0, 1), label: summary.shortTag || "" };
 }
 
 interface UseMobileComposerRoutingOptions {
@@ -101,25 +104,6 @@ interface UseMobileComposerRoutingOptions {
   agentEfforts: Record<string, string>;
   effortTabId: string;
   onDraftChange: (next: TopicDraft | ((prev: TopicDraft) => TopicDraft)) => void;
-}
-
-function resolveDisplayTargetAgents(
-  mentionedAll: boolean,
-  explicitMentionedAgents: Agent[],
-  isWorking: boolean,
-  activeAgentItems: Agent[],
-  routingTargets: Agent[],
-  readyAgents: Agent[],
-  isCatGroup: boolean,
-): Agent[] {
-  if (mentionedAll) {
-    return isCatGroup ? readyAgents.filter((a) => isGroupHumanAgent(a)) : readyAgents;
-  }
-  if (explicitMentionedAgents.length > 0) return explicitMentionedAgents;
-  if (isWorking && activeAgentItems.length > 0) return activeAgentItems;
-  if (isCatGroup) return [];
-  if (routingTargets.length > 0) return routingTargets;
-  return readyAgents.slice(0, 1);
 }
 
 export function useMobileComposerRouting({
@@ -171,14 +155,15 @@ export function useMobileComposerRouting({
     [readyAgents, mentionedAgentIds],
   );
   const hasExplicitMention = mentionedAll || explicitMentionedAgents.length > 0;
-  const displayTargetAgents = useMemo(
+  const routingDisplay = useMemo(
     () =>
-      resolveDisplayTargetAgents(
-        mentionedAll, explicitMentionedAgents, isWorking, activeAgentItems,
-        routingSummary.targets, readyAgents, isCatGroup,
+      resolveRoutingDisplay(
+        mentionedAll, explicitMentionedAgents, isWorking ? activeAgentItems : [],
+        routingSummary, readyAgents, isCatGroup, L,
       ),
-    [mentionedAll, explicitMentionedAgents, isWorking, activeAgentItems, routingSummary.targets, readyAgents, isCatGroup],
+    [mentionedAll, explicitMentionedAgents, isWorking, activeAgentItems, routingSummary, readyAgents, isCatGroup, L],
   );
+  const displayTargetAgents = routingDisplay.targets;
 
   const effortMetaById = useMemo(
     () => buildEffortMetaMap(localEffortCandidates, harnesses),
@@ -213,9 +198,7 @@ export function useMobileComposerRouting({
     primaryEffortDisplay, activeEffortAgent,
     stackAgents: displayTargetAgents.slice(0, 3),
     stackOverflow: Math.max(0, displayTargetAgents.length - 3),
-    routingShortLabel: resolveRoutingShortLabel(
-      mentionedAll, explicitMentionedAgents, isWorking, activeAgentItems, routingSummary.shortTag, isCatGroup, L,
-    ),
+    routingShortLabel: routingDisplay.label,
     toggleMentionAgent: (agent: Agent) =>
       onDraftChange((prev) => ({ ...prev, text: toggleAgentMentionInDraft(prev.text, agent, readyAgents, presets) })),
     toggleMentionAll: () =>

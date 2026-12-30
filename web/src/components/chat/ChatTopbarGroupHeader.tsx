@@ -1,4 +1,5 @@
-import { AlertTriangle, MessageCircle, PanelRight, Pin, UserPlus, Users } from "lucide-react";
+import { AlertTriangle, PanelRight, Pin, UserPlus, Users } from "lucide-react";
+import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { useEffect, useRef, useState } from "react";
 import { groupCatToAgent, type CatGroupView, type FriendView } from "../../lib/api";
 import { resolveGroupMemberOwnerTags } from "../../lib/groupMentions";
@@ -74,7 +75,7 @@ export function GroupTopbarLeft({
             : L("查看群成员与设置", "Group members & settings")
         }
       >
-        {isDirect ? <MessageCircle size={13.5} strokeWidth={1.8} /> : <Users size={13.5} strokeWidth={1.8} />}
+        {isDirect ? <ChatBubbleIcon size={13.5} strokeWidth={1.8} /> : <Users size={13.5} strokeWidth={1.8} />}
         <span className="crumb-repo-name">
           {isDirect ? L("好友对话", "Direct Chat") : L("猫猫群", "Cat Group")}
         </span>

@@ -127,7 +127,7 @@ func TestDeclarativePluginFullPipelineAndAssetSafety(t *testing.T) {
 	if _, err := runners.Get("demoacp"); err != nil {
 		t.Fatalf("runner not registered: %v", err)
 	}
-	if _, _, _, requireModel := buildPluginACPOptions(&ACPConfig{Mode: "bypass", RequireModelOptionSuccess: true}); !requireModel {
+	if _, _, _, _, requireModel := buildPluginACPOptions(&ACPConfig{Mode: "bypass", RequireModelOptionSuccess: true}); !requireModel {
 		t.Fatalf("expected buildPluginACPOptions to preserve requireModelOptionSuccess")
 	}
 	if len(synced) != 1 || synced[0].ID != "demoacp" || synced[0].AvatarURL != "/api/v1/plugins/demoacp/assets/cat.jpg" {
@@ -985,10 +985,23 @@ func TestManifestUnifiedConfigDirAndValidation(t *testing.T) {
 		{ID: "badmode", Name: "Bad", Binary: BinarySpec{Name: "b"}, Runtime: RuntimeSpec{SystemPromptMode: "invalid"}},
 		{ID: "badkp", Name: "Bad", Binary: BinarySpec{Name: "b"}, Library: &LibrarySpec{MCPKeyPath: []string{"mcp", " "}}},
 		{ID: "badpkp", Name: "Bad", Binary: BinarySpec{Name: "b"}, Library: &LibrarySpec{Project: &ProjectLibrarySpec{MCPKeyPath: []string{""}}}},
+		{ID: "baderrp", Name: "Bad", Binary: BinarySpec{Name: "b"}, Runtime: RuntimeSpec{ACP: &ACPConfig{ErrorTextPrefixes: []string{"[Session\nError]"}}}},
 	} {
 		if err := bad.Validate(); err == nil {
 			t.Errorf("expected Validate() error for %+v", bad)
 		}
+	}
+
+	okErrP := Manifest{
+		ID: "errp", Name: "ErrP", Binary: BinarySpec{Name: "b"},
+		Runtime: RuntimeSpec{ACP: &ACPConfig{ErrorTextPrefixes: []string{" [Session Error] ", "", "[session error]"}}},
+	}
+	if err := okErrP.Validate(); err != nil {
+		t.Fatalf("expected valid errorTextPrefixes: %v", err)
+	}
+	_, _, gotPrefixes, _, _ := buildPluginACPOptions(okErrP.Runtime.ACP)
+	if len(gotPrefixes) != 1 || gotPrefixes[0] != "[Session Error]" {
+		t.Fatalf("unexpected normalized errorTextPrefixes: %#v", gotPrefixes)
 	}
 }
 
