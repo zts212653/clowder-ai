@@ -791,7 +791,8 @@
 .plg-err-line {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  flex-wrap: wrap;
+  gap: 6px;
   font-size: 0.92857rem;
   color: var(--danger);
   user-select: text;

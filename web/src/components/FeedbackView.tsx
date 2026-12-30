@@ -69,6 +69,7 @@ function useFeedbackStatus() {
   const [recordsRemoving, setRecordsRemoving] = useState(false);
   const statusReqSeqRef = useRef(0);
   const recordsSyncSeqRef = useRef(0);
+  const refreshStatusRef = useRef<(forceRecordSync?: boolean, skipRecordSync?: boolean) => Promise<void>>(async () => {});
 
   const syncRecords = useCallback(async (force: boolean) => {
     const seq = ++recordsSyncSeqRef.current;
@@ -77,6 +78,9 @@ function useFeedbackStatus() {
       const res = await api.syncFeedbackRecords({ force });
       if (seq !== recordsSyncSeqRef.current) return;
       if (Array.isArray(res.records)) setRecords(res.records);
+      if (res.authExpired) {
+        void refreshStatusRef.current(false, true);
+      }
     } catch {
       // Non-blocking: retain cached local state on transient network errors.
     } finally {
@@ -84,7 +88,7 @@ function useFeedbackStatus() {
     }
   }, []);
 
-  const refreshStatus = useCallback(async (forceRecordSync = false) => {
+  const refreshStatus = useCallback(async (forceRecordSync = false, skipRecordSync = false) => {
     const seq = ++statusReqSeqRef.current;
     setStatusLoading(true);
     setStatusError("");
@@ -94,7 +98,7 @@ function useFeedbackStatus() {
       setStatus(next);
       const nextRecords = Array.isArray(next.records) ? next.records : [];
       setRecords(nextRecords);
-      if (nextRecords.some((rec) => rec.state !== "closed")) {
+      if (!skipRecordSync && nextRecords.some((rec) => rec.state !== "closed")) {
         void syncRecords(forceRecordSync);
       }
     } catch (e) {
@@ -105,6 +109,8 @@ function useFeedbackStatus() {
       if (seq === statusReqSeqRef.current) setStatusLoading(false);
     }
   }, [L, syncRecords]);
+
+  refreshStatusRef.current = refreshStatus;
 
   const removeRecords = useCallback(async (body: { url?: string; closedOnly?: boolean }) => {
     if (recordsRemoving) return;

@@ -712,12 +712,17 @@ process.stdin.on("end", () => {
     console.log(JSON.stringify({ ok: true, result: { number: 88, url: "https://git.example.com/org/clowder-ai/issues/88" } }));
     return;
   }
+  if (req.action === "feedback_sync") {
+    if (sid === "expired-cookie") { console.log(JSON.stringify({ ok: true, result: { states: {}, authExpired: true, authMessage: "登录状态已过期，请重新登录" } })); return; }
+    console.log(JSON.stringify({ ok: true, result: { states: { "88": "opened" } } }));
+    return;
+  }
   console.log(JSON.stringify({ ok: false, error: "unknown" }));
 });
 `
 	pm := mountFeedbackPlugin(t, srv, dir, plugins.Manifest{
 		SchemaVersion: plugins.ExtensionSchemaVer, ID: "forge-auth-fb", Name: "GitForge Browser Auth", Version: "1.0.0", Kind: "extension",
-		Hook: &plugins.HookSpec{Command: []string{"node", "hook.mjs"}, Actions: []string{"feedback_status", "feedback_submit"}},
+		Hook: &plugins.HookSpec{Command: []string{"node", "hook.mjs"}, Actions: []string{"feedback_status", "feedback_submit", "feedback_sync"}},
 		Host: &plugins.HostSpec{
 			Feedback: &plugins.HostFeedbackSpec{
 				Provider: "GitForge", Repo: "org/clowder-ai",
@@ -781,6 +786,18 @@ process.stdin.on("end", () => {
 	}
 	if left, _ := prov.LoadAuthSession(); left != nil {
 		t.Fatalf("expected expired session cleared on disk, got %+v", left)
+	}
+
+	// 4. Expired cookie during record sync also reports authExpired=true and clears stale session.
+	if err := prov.SaveAuthSession(&plugins.AppUpdateAuthSession{Cookies: []plugins.AppUpdateCookie{{Name: "sso_sid", Value: "expired-cookie"}}}); err != nil {
+		t.Fatalf("SaveAuthSession expired for sync: %v", err)
+	}
+	code, syncBody := doFeedbackRequest(t, h, http.MethodPost, "/api/v1/feedback/records/sync", map[string]any{"force": true})
+	if code != http.StatusOK || syncBody["authExpired"] != true {
+		t.Fatalf("expected sync authExpired=true, got code=%d body=%v", code, syncBody)
+	}
+	if left, _ := prov.LoadAuthSession(); left != nil {
+		t.Fatalf("expected expired session cleared after sync, got %+v", left)
 	}
 }
 

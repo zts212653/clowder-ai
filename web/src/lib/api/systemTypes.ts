@@ -351,7 +351,16 @@ export interface PluginInstallResult {
   revision?: number;
 }
 
-export interface PluginUpdateResult {
+export interface PluginSourceAuthHint {
+  authRequired?: boolean;
+  authPluginId?: string;
+  authSourceId?: string;
+  authSourceName?: string;
+  authLabel?: string;
+  canBrowserAuth?: boolean;
+}
+
+export interface PluginUpdateResult extends PluginSourceAuthHint {
   id: string;
   name: string;
   status: "updated" | "unchanged" | "failed";
@@ -363,7 +372,7 @@ export interface PluginUpdateResult {
   error?: string;
 }
 
-export interface PluginUpdateCheckItem {
+export interface PluginUpdateCheckItem extends PluginSourceAuthHint {
   checkable: boolean;
   changeType: "version" | "content" | "none";
   id: string;

@@ -40,6 +40,46 @@ func (e *ErrPluginSourceAuthRequired) Error() string {
 	return "需要登录后才能访问该插件源"
 }
 
+// PluginSourceAuthHint carries actionable sign-in metadata when a plugin check
+// or update fails due to missing or expired plugin-source credentials.
+type PluginSourceAuthHint struct {
+	AuthRequired   bool   `json:"authRequired,omitempty"`
+	AuthPluginID   string `json:"authPluginId,omitempty"`
+	AuthSourceID   string `json:"authSourceId,omitempty"`
+	AuthSourceName string `json:"authSourceName,omitempty"`
+	AuthLabel      string `json:"authLabel,omitempty"`
+	CanBrowserAuth bool   `json:"canBrowserAuth,omitempty"`
+}
+
+func pluginSourceAuthHintFromError(err error) PluginSourceAuthHint {
+	var authErr *ErrPluginSourceAuthRequired
+	if !errors.As(err, &authErr) || authErr == nil {
+		return PluginSourceAuthHint{}
+	}
+	return PluginSourceAuthHint{
+		AuthRequired:   true,
+		AuthPluginID:   authErr.PluginID,
+		AuthSourceID:   authErr.SourceID,
+		AuthSourceName: authErr.SourceName,
+		AuthLabel:      authErr.AuthLabel,
+		CanBrowserAuth: authErr.CanBrowserAuth,
+	}
+}
+
+func (s ActivePluginSource) authRequiredError(creds *AppUpdateAuthSession, message string) *ErrPluginSourceAuthRequired {
+	if creds != nil && !creds.IsEmpty() {
+		_ = s.ClearAuthSession()
+	}
+	return &ErrPluginSourceAuthRequired{
+		PluginID:       s.PluginID,
+		SourceID:       s.Spec.ID,
+		SourceName:     s.Spec.Name,
+		AuthLabel:      s.EffectiveAuthLabel(),
+		CanBrowserAuth: s.Spec.Auth != nil,
+		Message:        message,
+	}
+}
+
 // EffectiveAuthLabel returns the user-facing login button label for this plugin source.
 func (s ActivePluginSource) EffectiveAuthLabel() string {
 	if s.Spec.Auth != nil && strings.TrimSpace(s.Spec.Auth.Label) != "" {
@@ -217,14 +257,7 @@ func (s ActivePluginSource) Fetch(ctx context.Context, req PluginSourceFetchRequ
 		_ = s.SaveAuthSession(res.UpdatedCredentials)
 	}
 	if res.AuthRequired {
-		return res, &ErrPluginSourceAuthRequired{
-			PluginID:       s.PluginID,
-			SourceID:       s.Spec.ID,
-			SourceName:     s.Spec.Name,
-			AuthLabel:      s.EffectiveAuthLabel(),
-			CanBrowserAuth: s.Spec.Auth != nil,
-			Message:        res.AuthMessage,
-		}
+		return res, s.authRequiredError(creds, res.AuthMessage)
 	}
 	return res, nil
 }
@@ -274,14 +307,7 @@ func (s ActivePluginSource) ResolveRef(ctx context.Context, req PluginSourceReso
 		_ = s.SaveAuthSession(res.UpdatedCredentials)
 	}
 	if res.AuthRequired {
-		return res, &ErrPluginSourceAuthRequired{
-			PluginID:       s.PluginID,
-			SourceID:       s.Spec.ID,
-			SourceName:     s.Spec.Name,
-			AuthLabel:      s.EffectiveAuthLabel(),
-			CanBrowserAuth: s.Spec.Auth != nil,
-			Message:        res.AuthMessage,
-		}
+		return res, s.authRequiredError(creds, res.AuthMessage)
 	}
 	return res, nil
 }

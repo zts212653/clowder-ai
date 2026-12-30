@@ -28,10 +28,12 @@ export interface PluginSettingsSubpageProps {
   isBusy: boolean;
   checking: boolean;
   removing: boolean;
+  authenticatingSourceId?: string | null;
   onBack: () => void;
   onClose: () => void;
   onToggle: (p: PluginInfo) => void;
   onRefreshOne: (id: string) => void;
+  onAuthenticateUpdate?: (id: string, item: PluginUpdateCheckItem) => void;
   onReinstall: (p: PluginInfo) => void;
   onRemove: (p: PluginInfo) => void;
   onSaved: (plugins: PluginInfo[], revision?: number) => void;
@@ -349,10 +351,12 @@ export function PluginSettingsSubpage({
   isBusy,
   checking,
   removing,
+  authenticatingSourceId,
   onBack,
   onClose,
   onToggle,
   onRefreshOne,
+  onAuthenticateUpdate,
   onReinstall,
   onRemove,
   onSaved,
@@ -486,8 +490,10 @@ export function PluginSettingsSubpage({
             isBusy={isBusy}
             checking={checking}
             removing={removing}
+            authenticatingSourceId={authenticatingSourceId}
             flat
             onRefreshOne={onRefreshOne}
+            onAuthenticateUpdate={onAuthenticateUpdate}
             onReinstall={onReinstall}
             onRemove={onRemove}
           />
