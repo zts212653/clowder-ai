@@ -1,0 +1,44 @@
+.md-code-scroll.is-wrap,
+.md-diff-body.is-wrap,
+.md-code-modal-stage.is-wrap {
+  overflow-x: hidden;
+}
+
+.md-code-scroll.is-wrap .md-code-pre,
+.md-code-modal-stage.is-wrap .md-code-pre,
+.md-code-modal-stage.is-wrap .md-diff-body {
+  width: 100%;
+  min-width: 0;
+}
+
+.md-code-scroll.is-wrap .md-code-pre,
+.md-code-modal-stage.is-wrap .md-code-pre,
+.md-diff-body.is-wrap .md-diff-line,
+.md-code-modal-stage.is-wrap .md-diff-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.md-code-modal-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--subtle);
+}
+
+.md-code-modal-stage .md-code-pre,
+.md-code-modal-stage .md-diff-body {
+  overflow-x: visible;
+  width: max-content;
+  min-width: 100%;
+}
+
+.md-code-modal-stage .md-code-pre {
+  padding: 14px 18px;
+}
+
+.md-code-modal-stage .md-diff-body {
+  padding: 10px 0;
+}

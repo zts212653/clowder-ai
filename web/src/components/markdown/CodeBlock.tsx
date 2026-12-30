@@ -1,6 +1,6 @@
 import type DOMPurifyNS from "dompurify";
-import { Check, ChevronDown, ChevronUp, Code2, Copy, Download, Eye, Maximize2 } from "lucide-react";
-import { memo, useEffect, useMemo, useState } from "react";
+import { Check, ChevronDown, ChevronUp, Code2, Copy, Download, Eye, Maximize2, WrapText } from "lucide-react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ensureHighlightLanguage,
   highlightCodeSync,
@@ -9,9 +9,10 @@ import {
 } from "../../lib/codeHighlight";
 import { useI18n } from "../../lib/i18n";
 import { HtmlVisualFrame } from "./HtmlVisualFrame";
-import { SvgInlineFrame, SvgZoomLightbox, downloadSvgFile } from "./MediaLightbox";
+import { LightboxShell, SvgInlineFrame, SvgZoomLightbox, downloadSvgFile } from "./MediaLightbox";
 import { MermaidBlock } from "./MermaidBlock";
 import { prepareSvgForCanvas } from "./svgNormalize";
+import "./CodeBlock.css";
 
 interface CodeBlockProps {
   className?: string;
@@ -129,10 +130,28 @@ function loadDOMPurify(): Promise<typeof DOMPurifyNS> {
   return domPurifyPromise;
 }
 
+function useCopyFeedback(text: string) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
+  const onCopy = useCallback(() => {
+    void navigator.clipboard?.writeText(text);
+    setCopied(true);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      setCopied(false);
+      timerRef.current = null;
+    }, 1200);
+  }, [text]);
+  return { copied, onCopy };
+}
+
 function SvgBlock({ code, streaming }: { code: string; streaming?: boolean }) {
   const { L } = useI18n();
   const [mode, setMode] = useState<"preview" | "source">("preview");
-  const [copied, setCopied] = useState(false);
+  const { copied, onCopy: handleCopy } = useCopyFeedback(code);
   const [zoomOpen, setZoomOpen] = useState(false);
   const [purify, setPurify] = useState<typeof DOMPurifyNS | null>(() => domPurifyCache);
 
@@ -164,12 +183,6 @@ function SvgBlock({ code, streaming }: { code: string; streaming?: boolean }) {
     () => (zoomOpen && sanitizedSvg ? prepareSvgForCanvas(sanitizedSvg, { idSuffix: "-zoom" }) : null),
     [sanitizedSvg, zoomOpen],
   );
-
-  const handleCopy = () => {
-    void navigator.clipboard?.writeText(code);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1200);
-  };
 
   const handleDownloadSvg = () => {
     downloadSvgFile(sanitizedSvg, "graphic.svg");
@@ -222,166 +235,179 @@ function SvgBlock({ code, streaming }: { code: string; streaming?: boolean }) {
   );
 }
 
-function DiffBlock({ code }: { code: string }) {
+function CodeBlockActions({
+  extra,
+  wrapped,
+  copied,
+  modal = false,
+  onToggleWrap,
+  onExpand,
+  onCopy,
+}: {
+  extra?: ReactNode;
+  wrapped: boolean;
+  copied: boolean;
+  modal?: boolean;
+  onToggleWrap: () => void;
+  onExpand?: () => void;
+  onCopy: () => void;
+}) {
   const { L } = useI18n();
-  const [copied, setCopied] = useState(false);
-  const lines = useMemo(() => code.replace(/\n$/, "").split("\n"), [code]);
-  const [expanded, setExpanded] = useState(lines.length <= COLLAPSE_LINE_THRESHOLD);
+  const wrapLabel = wrapped ? L("关闭自动换行", "Disable word wrap") : L("开启自动换行", "Enable word wrap");
+  return (
+    <>
+      {extra}
+      <button
+        type="button"
+        className={`md-head-btn${wrapped ? " is-active" : ""}`}
+        onClick={onToggleWrap}
+        title={wrapLabel}
+        aria-label={wrapLabel}
+        aria-pressed={wrapped}
+      >
+        <WrapText size={12} />
+        {modal && <span>{L("换行", "Wrap")}</span>}
+      </button>
+      {onExpand && (
+        <button
+          type="button"
+          className="md-head-btn"
+          onClick={onExpand}
+          title={L("放大查看代码", "Expand code")}
+          aria-label={L("放大查看代码", "Expand code")}
+        >
+          <Maximize2 size={12} />
+        </button>
+      )}
+      <button
+        type="button"
+        className={`md-head-btn${copied ? " is-copied" : ""}`}
+        onClick={onCopy}
+      >
+        {copied ? <Check size={12} /> : <Copy size={12} />}
+        <span>{copied ? L("已复制", "Copied") : L("复制", "Copy")}</span>
+      </button>
+    </>
+  );
+}
 
-  const visibleLines = expanded ? lines : lines.slice(0, COLLAPSE_LINE_THRESHOLD);
-  const isCollapsible = lines.length > COLLAPSE_LINE_THRESHOLD;
-
-  const handleCopy = () => {
-    void navigator.clipboard?.writeText(code);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1200);
-  };
+function CodeBlockFrame({
+  headerLabel,
+  modalTitle,
+  lineCount,
+  copyText,
+  extraAction,
+  renderInline,
+  renderModal,
+}: {
+  headerLabel: string;
+  modalTitle: string;
+  lineCount: number;
+  copyText: string;
+  extraAction?: ReactNode;
+  renderInline: (opts: { wrapped: boolean; expanded: boolean; isCollapsible: boolean }) => ReactNode;
+  renderModal: () => ReactNode;
+}) {
+  const { L } = useI18n();
+  const { copied, onCopy } = useCopyFeedback(copyText);
+  const [wrapped, setWrapped] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [expanded, setExpanded] = useState(lineCount <= COLLAPSE_LINE_THRESHOLD);
+  const isCollapsible = lineCount > COLLAPSE_LINE_THRESHOLD;
+  const toggleWrap = () => setWrapped((v) => !v);
 
   return (
     <div className="md-code-block">
       <div className="md-block-head">
-        <span className="md-block-lang">
-          {L(
-            `diff · ${lines.length} 行`,
-            `diff · ${lines.length} ${lines.length === 1 ? "line" : "lines"}`,
-          )}
-        </span>
+        <span className="md-block-lang">{headerLabel}</span>
         <div className="md-block-actions">
-          <button
-            type="button"
-            className={`md-head-btn${copied ? " is-copied" : ""}`}
-            onClick={handleCopy}
-          >
-            {copied ? <Check size={12} /> : <Copy size={12} />}
-            <span>{copied ? L("已复制", "Copied") : L("复制", "Copy")}</span>
-          </button>
+          <CodeBlockActions
+            extra={extraAction}
+            wrapped={wrapped}
+            copied={copied}
+            onToggleWrap={toggleWrap}
+            onExpand={() => setModalOpen(true)}
+            onCopy={onCopy}
+          />
         </div>
       </div>
-      <div className="md-diff-body">
-        {visibleLines.map((line, i) => {
-          let cls = "md-diff-line";
-          if (line.startsWith("+++") || line.startsWith("---")) cls += " is-meta";
-          else if (line.startsWith("@@")) cls += " is-hunk";
-          else if (line.startsWith("+")) cls += " is-add";
-          else if (line.startsWith("-")) cls += " is-del";
-          return (
-            <div className={cls} key={i}>
-              {line || " "}
-            </div>
-          );
-        })}
-      </div>
+      {renderInline({ wrapped, expanded, isCollapsible })}
       {isCollapsible && (
-        <button
-          type="button"
-          className="md-code-fold-btn"
-          onClick={() => setExpanded((v) => !v)}
-        >
+        <button type="button" className="md-code-fold-btn" onClick={() => setExpanded((v) => !v)}>
           {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
           <span>
             {expanded
               ? L("收起代码", "Collapse code")
-              : L(`展开全部 ${lines.length} 行`, `Show all ${lines.length} lines`)}
+              : L(`展开全部 ${lineCount} 行`, `Show all ${lineCount} lines`)}
           </span>
         </button>
       )}
-    </div>
-  );
-}
-
-function CodeBlockFoldButton({
-  expanded,
-  lineCount,
-  onToggle,
-}: {
-  expanded: boolean;
-  lineCount: number;
-  onToggle: () => void;
-}) {
-  const { L } = useI18n();
-  return (
-    <button type="button" className="md-code-fold-btn" onClick={onToggle}>
-      {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-      <span>
-        {expanded
-          ? L("收起代码", "Collapse code")
-          : L(`展开全部 ${lineCount} 行`, `Show all ${lineCount} lines`)}
-      </span>
-    </button>
-  );
-}
-
-function CodeBlockSourceView({
-  lang,
-  isHtml,
-  isPreviewHint,
-  disableHtmlPreview,
-  streaming,
-  copied,
-  isCollapsible,
-  expanded,
-  lineCount,
-  highlighted,
-  onPreviewHtml,
-  onCopy,
-  onToggleExpand,
-}: {
-  lang: string;
-  isHtml: boolean;
-  isPreviewHint: boolean;
-  disableHtmlPreview: boolean;
-  streaming: boolean;
-  copied: boolean;
-  isCollapsible: boolean;
-  expanded: boolean;
-  lineCount: number;
-  highlighted: string;
-  onPreviewHtml: () => void;
-  onCopy: () => void;
-  onToggleExpand: () => void;
-}) {
-  const { L } = useI18n();
-  return (
-    <div className="md-code-block">
-      <div className="md-block-head">
-        <span className="md-block-lang">
-          {lang || "text"}
-          {!disableHtmlPreview && isHtml && isPreviewHint && streaming ? L(" · 生成交互视图中…", " · Generating preview…") : ""}
-        </span>
-        <div className="md-block-actions">
-          {!disableHtmlPreview && isHtml && !streaming && (
-            <button
-              type="button"
-              className="md-head-btn"
-              onClick={onPreviewHtml}
-              title={L("在沙箱中交互预览", "Interactive sandbox preview")}
-            >
-              <Eye size={12} />
-              <span>{L("预览", "Preview")}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className={`md-head-btn${copied ? " is-copied" : ""}`}
-            onClick={onCopy}
-          >
-            {copied ? <Check size={12} /> : <Copy size={12} />}
-            <span>{copied ? L("已复制", "Copied") : L("复制", "Copy")}</span>
-          </button>
-        </div>
-      </div>
-      <div className={`md-code-scroll${isCollapsible && !expanded ? " is-collapsed" : ""}`}>
-        <pre className="md-code-pre">
-          <code
-            className={lang ? `hljs language-${lang}` : "hljs"}
-            dangerouslySetInnerHTML={{ __html: highlighted }}
-          />
-        </pre>
-      </div>
-      {isCollapsible && (
-        <CodeBlockFoldButton expanded={expanded} lineCount={lineCount} onToggle={onToggleExpand} />
+      {modalOpen && (
+        <LightboxShell
+          size="table"
+          onClose={() => setModalOpen(false)}
+          title={
+            <div className="md-file-modal-title">
+              <Code2 size={14} className="md-table-modal-ico" />
+              <span className="md-lightbox-title">{modalTitle}</span>
+              {lineCount > 0 && (
+                <span className="md-file-modal-meta">
+                  {L(`${lineCount} 行`, `${lineCount} ${lineCount === 1 ? "line" : "lines"}`)}
+                </span>
+              )}
+            </div>
+          }
+          controls={
+            <CodeBlockActions
+              wrapped={wrapped}
+              copied={copied}
+              modal
+              onToggleWrap={toggleWrap}
+              onCopy={onCopy}
+            />
+          }
+        >
+          <div className={`md-code-modal-stage md-root${wrapped ? " is-wrap" : ""}`}>{renderModal()}</div>
+        </LightboxShell>
       )}
     </div>
+  );
+}
+
+function renderDiffLines(lines: readonly string[]) {
+  return lines.map((line, i) => {
+    let cls = "md-diff-line";
+    if (line.startsWith("+++") || line.startsWith("---")) cls += " is-meta";
+    else if (line.startsWith("@@")) cls += " is-hunk";
+    else if (line.startsWith("+")) cls += " is-add";
+    else if (line.startsWith("-")) cls += " is-del";
+    return (
+      <div className={cls} key={i}>
+        {line || " "}
+      </div>
+    );
+  });
+}
+
+function DiffBlock({ code }: { code: string }) {
+  const { L } = useI18n();
+  const lines = useMemo(() => code.replace(/\n$/, "").split("\n"), [code]);
+  return (
+    <CodeBlockFrame
+      headerLabel={L(
+        `diff · ${lines.length} 行`,
+        `diff · ${lines.length} ${lines.length === 1 ? "line" : "lines"}`,
+      )}
+      modalTitle="diff"
+      lineCount={lines.length}
+      copyText={code}
+      renderInline={({ wrapped, expanded }) => (
+        <div className={`md-diff-body${wrapped ? " is-wrap" : ""}`}>
+          {renderDiffLines(expanded ? lines : lines.slice(0, COLLAPSE_LINE_THRESHOLD))}
+        </div>
+      )}
+      renderModal={() => <div className="md-diff-body">{renderDiffLines(lines)}</div>}
+    />
   );
 }
 
@@ -400,11 +426,9 @@ export const CodeBlock = memo(function CodeBlock({
   const [htmlPreviewMode, setHtmlPreviewMode] = useState<boolean>(
     !disableHtmlPreview && isPreviewHint,
   );
-  const [copied, setCopied] = useState(false);
 
   const normalized = code.replace(/\n$/, "");
   const lineCount = useMemo(() => (normalized ? normalized.split("\n").length : 0), [normalized]);
-  const [expanded, setExpanded] = useState(lineCount <= COLLAPSE_LINE_THRESHOLD);
 
   useEffect(() => {
     if (disableHtmlPreview) setHtmlPreviewMode(false);
@@ -457,27 +481,45 @@ export const CodeBlock = memo(function CodeBlock({
     );
   }
 
-  const handleCopy = () => {
-    void navigator.clipboard?.writeText(normalized);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1200);
-  };
+  const codeNode = (
+    <pre className="md-code-pre">
+      <code
+        className={lang ? `hljs language-${lang}` : "hljs"}
+        dangerouslySetInnerHTML={{ __html: highlighted }}
+      />
+    </pre>
+  );
 
   return (
-    <CodeBlockSourceView
-      lang={lang}
-      isHtml={isHtml}
-      isPreviewHint={isPreviewHint}
-      disableHtmlPreview={disableHtmlPreview}
-      streaming={streaming}
-      copied={copied}
-      isCollapsible={lineCount > COLLAPSE_LINE_THRESHOLD}
-      expanded={expanded}
+    <CodeBlockFrame
+      headerLabel={
+        (lang || "text") +
+        (!disableHtmlPreview && isHtml && isPreviewHint && streaming
+          ? L(" · 生成交互视图中…", " · Generating preview…")
+          : "")
+      }
+      modalTitle={lang || "text"}
       lineCount={lineCount}
-      highlighted={highlighted}
-      onPreviewHtml={() => setHtmlPreviewMode(true)}
-      onCopy={handleCopy}
-      onToggleExpand={() => setExpanded((v) => !v)}
+      copyText={normalized}
+      extraAction={
+        !disableHtmlPreview && isHtml && !streaming ? (
+          <button
+            type="button"
+            className="md-head-btn"
+            onClick={() => setHtmlPreviewMode(true)}
+            title={L("在沙箱中交互预览", "Interactive sandbox preview")}
+          >
+            <Eye size={12} />
+            <span>{L("预览", "Preview")}</span>
+          </button>
+        ) : undefined
+      }
+      renderInline={({ wrapped, expanded, isCollapsible }) => (
+        <div className={`md-code-scroll${wrapped ? " is-wrap" : ""}${isCollapsible && !expanded ? " is-collapsed" : ""}`}>
+          {codeNode}
+        </div>
+      )}
+      renderModal={() => codeNode}
     />
   );
 });

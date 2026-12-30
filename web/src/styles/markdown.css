@@ -440,7 +440,7 @@
   content: "";
   position: absolute;
   top: 0;
-  bottom: 10px;
+  bottom: 14px;
   width: 24px;
   pointer-events: none;
   z-index: 1;
@@ -457,10 +457,6 @@
 }
 
 .md-table-actions {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 2px;
