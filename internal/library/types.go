@@ -136,6 +136,7 @@ type Applied struct {
 	InstructionsMade bool     `json:"instructionsMade,omitempty"`
 	InstructionsHash string   `json:"instructionsHash,omitempty"`
 	MCP              []string `json:"mcp,omitempty"`
+	MCPPath          string   `json:"mcpPath,omitempty"`
 	MCPMade          bool     `json:"mcpMade,omitempty"`
 	Skills           []string `json:"skills,omitempty"`
 }

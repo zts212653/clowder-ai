@@ -166,11 +166,11 @@ func (s *Server) handleBrowserConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.browserStatusPayload())
 }
 
-// scheduleEmbeddedBrowserAutoRegister runs autoRegisterEmbeddedBrowserMCP on the
-// server lifecycle background wait group, checking closed under lifecycle.mu
-// exactly like triggerAsyncHarnessRefresh so Server.Close waits for it and a
-// closed server never resurrects the MCP registration.
-func (s *Server) scheduleEmbeddedBrowserAutoRegister() {
+// scheduleBrowserAutoRegister runs autoRegisterBrowserMCP on the server
+// lifecycle background wait group, checking closed under lifecycle.mu exactly
+// like triggerAsyncHarnessRefresh so Server.Close waits for it and a closed
+// server never resurrects the MCP registration.
+func (s *Server) scheduleBrowserAutoRegister() {
 	s.lifecycle.mu.Lock()
 	if s.lifecycle.closed {
 		s.lifecycle.mu.Unlock()
@@ -180,11 +180,11 @@ func (s *Server) scheduleEmbeddedBrowserAutoRegister() {
 	s.lifecycle.mu.Unlock()
 	go func() {
 		defer s.lifecycle.bgWG.Done()
-		s.autoRegisterEmbeddedBrowserMCP()
+		s.autoRegisterBrowserMCP()
 	}()
 }
 
-func (s *Server) autoRegisterEmbeddedBrowserMCP() {
+func (s *Server) autoRegisterBrowserMCP() {
 	s.browserState.mcpMu.Lock()
 	defer s.browserState.mcpMu.Unlock()
 	ctx := s.lifeCtxOrBg()
@@ -504,6 +504,6 @@ func (s *Server) initDesktopBrowser(db string) error {
 	}
 	s.browserState.desktopToken = token
 	s.browserState.relay.SetDesktopToken(token)
-	s.browserState.relay.SetOnEmbeddedConnected(s.scheduleEmbeddedBrowserAutoRegister)
+	s.browserState.relay.SetOnConnected(s.scheduleBrowserAutoRegister)
 	return nil
 }

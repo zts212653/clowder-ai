@@ -156,10 +156,10 @@ func (r *Relay) SetDesktopToken(token string) {
 	r.desktopToken = token
 }
 
-func (r *Relay) SetOnEmbeddedConnected(fn func()) {
+func (r *Relay) SetOnConnected(fn func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.onEmbeddedConnected = fn
+	r.onConnected = fn
 }
 
 // SetCaptureHandler registers the callback invoked when the extension or embedded
@@ -172,17 +172,17 @@ func (r *Relay) SetCaptureHandler(fn func(ctx context.Context, payload CapturePa
 
 // Relay routes calls and manages tab ownership across desktop and extension connections.
 type Relay struct {
-	desktopToken        string
-	onEmbeddedConnected func()
-	captureHandler      func(ctx context.Context, payload CapturePayload) (CaptureResult, error)
-	mu                  sync.Mutex
-	conns               []*extConn
-	chosen              map[string]string // sessionID -> preferred browser conn
-	pending             map[string]pendingCall
-	sessions            map[string]*sessionState
-	cfg                 Config
-	nextID              atomic.Uint64
-	connSeq             atomic.Uint64
+	desktopToken   string
+	onConnected    func()
+	captureHandler func(ctx context.Context, payload CapturePayload) (CaptureResult, error)
+	mu             sync.Mutex
+	conns          []*extConn
+	chosen         map[string]string // sessionID -> preferred browser conn
+	pending        map[string]pendingCall
+	sessions       map[string]*sessionState
+	cfg            Config
+	nextID         atomic.Uint64
+	connSeq        atomic.Uint64
 
 	stopCh   chan struct{}
 	stopOnce sync.Once
@@ -336,13 +336,13 @@ func (r *Relay) ServeWS(w http.ResponseWriter, req *http.Request) {
 		ec.id = fmt.Sprintf("b%d", r.connSeq.Add(1))
 	}
 	r.conns = append(r.conns, ec)
-	onEmbedded := r.onEmbeddedConnected
+	onConnected := r.onConnected
 	r.mu.Unlock()
 	if old != nil {
 		old.conn.CloseNow()
 	}
-	if desktop && onEmbedded != nil {
-		onEmbedded()
+	if onConnected != nil {
+		onConnected()
 	}
 	applog.Info("browser", "ext.connected", "conn", ec.id)
 

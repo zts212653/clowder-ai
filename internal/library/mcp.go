@@ -193,6 +193,11 @@ func (m *Manager) syncMCPGroup(lib *Library, g *mcpFileGroup, res *SyncResult) {
 		for _, member := range g.members {
 			ap := lib.Applied[member.ID]
 			ap.MCP = append([]string(nil), writtenNames...)
+			if len(writtenNames) > 0 {
+				ap.MCPPath = t.MCPPath
+			} else {
+				ap.MCPPath = ""
+			}
 			lib.Applied[member.ID] = ap
 		}
 	}

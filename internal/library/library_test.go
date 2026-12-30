@@ -815,6 +815,85 @@ func TestFollowInstalledTargets(t *testing.T) {
 			t.Fatalf("expected second SyncPluginResources to be no-op, got %+v", res2)
 		}
 	})
+
+	t.Run("SyncPluginResourcesMigratesWhenPluginMCPPathChanges", func(t *testing.T) {
+		prev := snapshotPluginTargets()
+		t.Cleanup(func() { RegisterPluginTargets(prev) })
+		RegisterPluginTargets(nil)
+
+		h2 := t.TempDir()
+		check(os.MkdirAll(filepath.Join(h2, ".extcli"), 0o755))
+
+		// 1. Initial sync writes to the old path (~/.extcli/.extcli.json).
+		RegisterPluginTargets([]PluginTargetSpec{{
+			ID:               "extcli",
+			Name:             "Ext CLI",
+			ConfigDirUnix:    "~/.extcli",
+			ConfigDirWindows: "~/.extcli",
+			MCPPath:          ".extcli.json",
+			MCPFormat:        "claude",
+		}})
+		m2 := NewManager(filepath.Join(h2, ".clowder-l", "library"), Options{HomeDir: h2, DisablePATH: true})
+		_, err := m2.UpsertBuiltinMCP(MCPServer{
+			Name:      "clowder-browser",
+			Transport: "stdio",
+			Command:   "clowder",
+			Args:      []string{"mcp", "browser"},
+			Local:     true,
+		})
+		check(err)
+
+		// 2. Plugin update changes MCPPath to ~/.extcli.json; SyncPluginResources must migrate.
+		RegisterPluginTargets([]PluginTargetSpec{{
+			ID:               "extcli",
+			Name:             "Ext CLI",
+			ConfigDirUnix:    "~/.extcli",
+			ConfigDirWindows: "~/.extcli",
+			MCPPath:          "~/.extcli.json",
+			MCPFormat:        "claude",
+		}})
+		res1, err := m2.SyncPluginResources(PluginBundledResources{})
+		check(err)
+		if res1.Changed == 0 {
+			t.Fatalf("expected clowder-browser migrated to new MCP path, got %+v", res1)
+		}
+		raw, err := os.ReadFile(filepath.Join(h2, ".extcli.json"))
+		check(err)
+		if !strings.Contains(string(raw), `"clowder-browser"`) {
+			t.Fatalf("expected clowder-browser in ~/.extcli.json, got %s", raw)
+		}
+		res2, err := m2.SyncPluginResources(PluginBundledResources{})
+		check(err)
+		if res2.Changed != 0 {
+			t.Fatalf("expected second SyncPluginResources after migration to be no-op, got %+v", res2)
+		}
+
+		// 3. Legacy library.json (applied.mcp recorded without mcpPath) also backfills when target file lacks server.
+		check(os.Remove(filepath.Join(h2, ".extcli.json")))
+		metaPath := filepath.Join(h2, ".clowder-l", "library", "library.json")
+		metaRaw, err := os.ReadFile(metaPath)
+		check(err)
+		var lib Library
+		check(json.Unmarshal(metaRaw, &lib))
+		ap := lib.Applied["extcli"]
+		ap.MCPPath = ""
+		lib.Applied["extcli"] = ap
+		patched, err := json.MarshalIndent(lib, "", "  ")
+		check(err)
+		check(os.WriteFile(metaPath, patched, 0o644))
+
+		m3 := NewManager(filepath.Join(h2, ".clowder-l", "library"), Options{HomeDir: h2, DisablePATH: true})
+		res3, err := m3.SyncPluginResources(PluginBundledResources{})
+		check(err)
+		if res3.Changed == 0 {
+			t.Fatalf("expected legacy applied entry without mcpPath to backfill missing target file, got %+v", res3)
+		}
+		raw3, err := os.ReadFile(filepath.Join(h2, ".extcli.json"))
+		check(err)
+		if !strings.Contains(string(raw3), `"clowder-browser"`) {
+			t.Fatalf("expected clowder-browser backfilled in ~/.extcli.json, got %s", raw3)
+		}
+	})
 }
 
 func TestFollowSkipsUnsupportedMCPAndPreservesSkillConflict(t *testing.T) {
