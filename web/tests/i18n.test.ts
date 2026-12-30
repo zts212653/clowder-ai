@@ -33,6 +33,8 @@ describe("i18n foundation", () => {
     const tZh = createTranslator("zh-CN");
     assert.equal(tEn("nav.works"), "Works");
     assert.equal(tZh("nav.works"), "作品");
+    assert.equal(tEn("nav.data"), "Data & Memory");
+    assert.equal(tZh("nav.data"), "数据与记忆");
     assert.equal(
       translate("en", "general.language.hintAuto", { resolved: "English" }),
       "Follows host (active: English)",
