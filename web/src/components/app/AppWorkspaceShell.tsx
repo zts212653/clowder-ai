@@ -740,7 +740,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
         inboxButtonRef={nav.inboxButtonRef}
         customDesktopTitlebar={nav.customDesktopTitlebar}
         openTopicById={nav.openTopicById}
-        openUsageView={nav.openUsageView}
+        usageActive={nav.usageOpen} openUsageView={nav.openUsageView}
         openWorkLibrary={nav.openWorkLibrary}
         onMigrationStarted={onMigrationStarted}
         workspace={workspace}

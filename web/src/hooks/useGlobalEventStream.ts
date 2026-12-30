@@ -23,7 +23,9 @@ import {
   resolveTopicUpdate,
   syncKnownTopicsSortOrder,
 } from "../lib/topicFilter";
-import { VIEW_CACHE_KEYS, deleteCachedByPrefix, setCached, type HostRelayPolicyCache } from "../lib/viewCache";
+import { mergeQuotasPreservingHistory } from "../lib/quotaTrend";
+import type { UsageQuotasResponse } from "../lib/api";
+import { getCached, VIEW_CACHE_KEYS, deleteCachedByPrefix, setCached, type HostRelayPolicyCache } from "../lib/viewCache";
 
 export interface UseGlobalEventStreamOptions {
   activeTopicId: string | null;
@@ -224,6 +226,10 @@ function buildGlobalEventHandlers(params: {
       if (Array.isArray(nextProjects)) workspace.setProjects(nextProjects);
       else void workspace.refreshProjects();
       if (deletedProjectId) void workspace.refreshTopics();
+    },
+    onUsageQuotasUpdated: (next: UsageQuotasResponse) => {
+      const key = VIEW_CACHE_KEYS.usageQuotas;
+      setCached(key, mergeQuotasPreservingHistory(getCached<UsageQuotasResponse>(key) ?? null, next));
     },
     onAgentsChanged: ({ agents: nextAgents }: { agents?: Parameters<typeof workspace.setAgents>[0] }) => {
       if (nextAgents) workspace.setAgents(nextAgents);

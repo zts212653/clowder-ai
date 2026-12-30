@@ -232,6 +232,8 @@ export async function sendPreviewDesktopNotification(opts: {
   body: string;
   tag?: string;
   autoCloseMs?: number;
+  kind?: "quota";
+  onClick?: () => void;
 }): Promise<boolean> {
   if (isDesktopApp()) {
     if (getDesktopPermissionState() !== "granted") return false;
@@ -239,6 +241,7 @@ export async function sendPreviewDesktopNotification(opts: {
       title: opts.title,
       body: opts.body,
       tag: opts.tag,
+      kind: opts.kind,
       silent: true,
     });
   }
@@ -254,6 +257,7 @@ export async function sendPreviewDesktopNotification(opts: {
     });
     n.onclick = () => {
       window.focus();
+      opts.onClick?.();
       n.close();
     };
     if (opts.autoCloseMs && opts.autoCloseMs > 0) {
@@ -528,6 +532,7 @@ export class NotificationDispatcher {
     if (isDesktopApp()) {
       void refreshDesktopPermissionState();
       this.unsubscribeDesktopClicks = subscribeDesktopNotificationClicks((ev) => {
+        if (ev.kind === "quota") return;
         const kind: NotificationKind =
           ev.kind === "error" || ev.kind === "done" || ev.kind === "work"
             ? ev.kind

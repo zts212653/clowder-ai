@@ -136,3 +136,16 @@ export function trendReading(series: ReturnType<typeof buildQuotaTrendModel>["se
   if (state === "not_started" || points.length < 2 || at < points[0].at || at > points[points.length - 1].at) return;
   return points.reduce((a, b) => Math.abs(a.at - at) <= Math.abs(b.at - at) ? a : b);
 }
+
+export function resetReminders(cards: UsageQuotaCard[], dismissed: string[], now = Date.now()) {
+  const active = new Map(cards.filter(c => c.active).map(c => [c.provider, c]));
+  return cards.flatMap(card => {
+    const current = active.get(card.provider);
+    if (!current || card.active || !card.accountId) return [];
+    return card.windows.flatMap(w => {
+      const key = card.accountId + ":" + w.resetsAt;
+      const reset = Date.parse(w.resetsAt || "");
+      return w.resetSoon && reset > now && !dismissed.includes(key) ? [{ card, current, w, key, reset }] : [];
+    });
+  }).sort((a, b) => a.reset - b.reset);
+}

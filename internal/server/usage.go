@@ -310,9 +310,30 @@ func (a accountQuotaSource) AccountQuotaCards() []usage.QuotaCard {
 	snap := a.mgr.Snapshot()
 	caps := quotaCapabilities(snap)
 	cards := make([]usage.QuotaCard, 0, len(snap.Accounts))
+	now := time.Now()
+	type pool struct{ adapter, group string }
+	active, best := map[pool]*usage.QuotaWindow{}, map[pool]*usage.QuotaWindow{}
 	for _, acc := range snap.Accounts {
 		if accountEligibleForUsageQuota(acc, caps) {
 			cards = append(cards, accountViewToQuotaCard(acc, usage.AdapterQuotaProvider(acc.Adapter), caps[acc.Adapter].Label))
+			q := acc.Quota
+			if !acc.InPool || acc.Lapsed != "" || q == nil || q.Error != "" || q.ReadAt == nil || now.Sub(*q.ReadAt) > 90*time.Minute {
+				continue
+			}
+			for group, i := range accounts.MainQuotaWindows(*q, now) {
+				k := pool{acc.Adapter, group}
+				w := &cards[len(cards)-1].Windows[i]
+				if acc.Active {
+					active[k] = w
+				} else if w.UsedPercent <= 70 && w.ResetsAt.Sub(now) <= 24*time.Hour && (best[k] == nil || w.ResetsAt.Before(*best[k].ResetsAt)) {
+					best[k] = w
+				}
+			}
+		}
+	}
+	for k, w := range best {
+		if cur := active[k]; cur != nil && cur.ResetsAt.Sub(*w.ResetsAt) >= time.Hour {
+			w.ResetSoon = true
 		}
 	}
 	return cards
@@ -331,6 +352,27 @@ func (a accountQuotaSource) RefreshAccountQuotas(ctx context.Context, provider, 
 	caps := quotaCapabilities(snap)
 	provider = usage.CanonicalQuotaProvider(provider)
 	var ids []string
+	if activeOnly && !force && provider == "" && accountID == "" {
+		now := time.Now()
+		pools := map[string]bool{}
+		for _, acc := range snap.Accounts {
+			if acc.Active && acc.InPool && acc.Lapsed == "" && accountEligibleForUsageQuota(acc, caps) {
+				pools[acc.Adapter] = true
+			}
+		}
+		var stale []string
+		for _, acc := range snap.Accounts {
+			if acc.Active || !acc.InPool || acc.Lapsed != "" || !pools[acc.Adapter] || !accountEligibleForUsageQuota(acc, caps) {
+				continue
+			}
+			if q := acc.Quota; q == nil || !q.Held && (q.ReadAt == nil || now.Sub(*q.ReadAt) > time.Hour) {
+				stale = append(stale, acc.ID)
+			}
+		}
+		if len(stale) > 0 {
+			ids = append(ids, stale[(now.Unix()/300)%int64(len(stale))])
+		}
+	}
 	for _, acc := range snap.Accounts {
 		if (acc.Lapsed != "" && !(force && (acc.Active || accountID != ""))) || (activeOnly && !acc.Active) || !accountEligibleForUsageQuota(acc, caps) {
 			continue

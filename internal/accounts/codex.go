@@ -429,7 +429,7 @@ func buildCodexQuotaResult(id codexIdentity, data codexWhamUsageResp, updatedAut
 		lim, used := anyFloatVal(il.Limit), anyFloatVal(il.Used)
 		if lim > 0 && used >= 0 {
 			pct := math.Min(100, math.Max(0, (used/lim)*100))
-			w := QuotaWindow{Name: "月度额度", UsedPercent: math.Round(pct*10) / 10}
+			w := QuotaWindow{Name: "月度额度", SpanSeconds: 30 * 86400, UsedPercent: math.Round(pct*10) / 10}
 			if ra := int64(anyFloatVal(il.ResetAt)); ra > 0 {
 				t := time.Unix(ra, 0).UTC()
 				w.ResetsAt = &t

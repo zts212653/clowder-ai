@@ -1,3 +1,4 @@
+import { useResetReminders } from "../lib/quotaDisplay";
 import {
   BarChart3,
   BookMarked,
@@ -158,6 +159,7 @@ function NavRailTools({
   pluginSlots: ActivePluginSlot[];
 }) {
   const { isEn, t } = useI18n();
+  const soon = useResetReminders().length > 0 && !props.usageActive;
   const friendsBadge = getFriendsNavBadgeCount(props);
   const showWorkspaceDot = Boolean(props.friendsActive && (props.workspaceAttentionCount ?? 0) > 0);
   const hasTopSpaceGroup = Boolean(props.onOpenWorkspace || props.onOpenFriends);
@@ -224,12 +226,13 @@ function NavRailTools({
       <button
         type="button"
         className={`nav-rail-btn${props.usageActive ? " is-selected" : ""}`}
-        title={isEn ? "Usage, cost & local quotas" : "用量、花费与本机订阅额度"}
+        title={soon ? (isEn ? "Unused quota resets soon" : "有闲置订阅额度即将重置") : isEn ? "Usage, cost & local quotas" : "用量、花费与本机订阅额度"}
         aria-label={t("nav.usage")}
         aria-current={props.usageActive ? "page" : undefined}
         onClick={props.onOpenUsage}
       >
         <BarChart3 size={16} strokeWidth={1.85} />
+        {soon && <span className="nav-rail-dot is-amber" aria-hidden="true" />}
       </button>
       <button
         type="button"

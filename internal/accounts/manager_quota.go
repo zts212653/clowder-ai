@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -355,22 +356,50 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 		_, _ = m.ProbeQuota(ctx, activeID)
 	}
 
-	snap := m.List(ctx)
-	for _, cand := range snap.Accounts {
-		if cand.Adapter != adp || cand.ID == activeID || !cand.InPool || cand.Lapsed != "" {
+	var ids []string
+	for _, c := range m.List(ctx).Accounts {
+		if c.Adapter == adp && c.ID != activeID && c.InPool && c.Lapsed == "" {
+			ids = append(ids, c.ID)
+		}
+	}
+	m.ProbeBatch(ctx, ids, force, 3*time.Minute)
+	type choice struct {
+		id    string
+		reset time.Time
+	}
+	var choices []choice
+	var earliest time.Time
+	now = time.Now()
+	for _, c := range m.Snapshot().Accounts {
+		q := c.Quota
+		if c.Adapter != adp || c.ID == activeID || !c.InPool || c.Lapsed != "" || q == nil || q.Error != "" || isQuotaExhaustedForModel(*q, now, effectiveModel) {
 			continue
 		}
-		q := cand.Quota
-		if force || q == nil || q.ReadAt == nil || now.Sub(*q.ReadAt) > 3*time.Minute {
-			if probed, err := m.ProbeQuota(ctx, cand.ID); err == nil {
-				q = probed.Quota
+		item := choice{id: c.ID}
+		windows := MainQuotaWindows(*q, now)
+		i, ok := windows[QuotaModelGroupKey(effectiveModel)]
+		if !ok {
+			i, ok = windows[""]
+		}
+		if ok {
+			item.reset = *q.Windows[i].ResetsAt
+			if earliest.IsZero() || item.reset.Before(earliest) {
+				earliest = item.reset
 			}
 		}
-		if q != nil && !isQuotaExhaustedForModel(*q, now, effectiveModel) && q.Error == "" {
-			if target, err := m.Switch(ctx, cand.ID); err == nil {
-				applog.Warn("accounts", "autoswitch.ok", "adapter", adp, "from", applog.ShortID(activeID), "to", target.Alias)
-				return &target, true
-			}
+		choices = append(choices, item)
+	}
+	sort.SliceStable(choices, func(i, j int) bool {
+		a, b := choices[i].reset, choices[j].reset
+		if a.IsZero() || b.IsZero() {
+			return !a.IsZero()
+		}
+		return b.Sub(earliest) > time.Hour && a.Before(b)
+	})
+	for _, c := range choices {
+		if target, err := m.Switch(ctx, c.id); err == nil {
+			applog.Warn("accounts", "autoswitch.ok", "adapter", adp, "from", applog.ShortID(activeID), "to", target.Alias)
+			return &target, true
 		}
 	}
 	return nil, false
@@ -570,6 +599,27 @@ func QuotaModelGroupKey(model string) string {
 		return "claude_gpt"
 	}
 	return ""
+}
+
+// MainQuotaWindows returns the first longest live numeric window per model pool.
+// A short exhausted window still disqualifies that pool.
+func MainQuotaWindows(q AccountQuota, now time.Time) map[string]int {
+	main := map[string]int{}
+	for i, w := range q.Windows {
+		if w.Display != "" || w.ResetsAt == nil || !w.ResetsAt.After(now) || w.SpanSeconds < 7*86400 {
+			continue
+		}
+		key := QuotaModelGroupKey(w.Group)
+		if prev, ok := main[key]; !ok || w.SpanSeconds > q.Windows[prev].SpanSeconds {
+			main[key] = i
+		}
+	}
+	for key := range main {
+		if exhausted, _, _ := assessQuotaForGroup("", q, now, key); exhausted {
+			delete(main, key)
+		}
+	}
+	return main
 }
 
 func isQuotaExhaustedForModel(q AccountQuota, now time.Time, modelHint string) bool {

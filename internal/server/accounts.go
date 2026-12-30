@@ -49,6 +49,9 @@ func (s *Server) SetAccountsManager(mgr *accounts.Manager) {
 		shouldRefresh := s.supersedeHarnessesProbeForAdapter(adapter)
 		if s.quotas != nil {
 			s.quotas.InvalidateProvider(adapter)
+			if ev.Reason == accounts.SwitchReasonActiveSwitch {
+				s.publishEnrichedUsageQuotas(context.Background())
+			}
 			s.quotas.TriggerBackgroundRefresh(adapter, true)
 		}
 		s.publishAgentsChanged(context.Background(), nil)

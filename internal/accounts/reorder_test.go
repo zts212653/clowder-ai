@@ -240,6 +240,20 @@ func TestDeleteProviderKeyPromotesFirstRemainingKey(t *testing.T) {
 }
 
 func TestMaybeAutoSwitchFollowsManualOrderAndSkipsLapsed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		gap  time.Duration
+		want string
+	}{
+		{"short windows only", 0, "d-zulu"},
+		{"within an hour", time.Hour, "d-zulu"},
+		{"weekly overrides order", 2 * time.Hour, "c-alpha"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkOrderedSwitch(t, tc.gap, tc.want) })
+	}
+}
+
+func checkOrderedSwitch(t *testing.T, gap time.Duration, want string) {
 	t.Parallel()
 	ctx := context.Background()
 	m, _, _, _ := newIsolatedTestManager(t)
@@ -283,6 +297,14 @@ func TestMaybeAutoSwitchFollowsManualOrderAndSkipsLapsed(t *testing.T) {
 		ReadAt:  &now,
 		Windows: []QuotaWindow{{Name: "5h", UsedPercent: 20}},
 	}
+	if gap > 0 {
+		for id, delay := range map[string]time.Duration{"c-alpha": time.Hour, "d-zulu": time.Hour + gap} {
+			q := m.quotas[id]
+			reset := now.Add(delay)
+			q.Windows = append(q.Windows, QuotaWindow{Name: "7d", SpanSeconds: 604800, ResetsAt: &reset})
+			m.quotas[id] = q
+		}
+	}
 	m.vaultMu.Unlock()
 
 	activeAcc := v.Accounts[0]
@@ -318,10 +340,7 @@ func TestMaybeAutoSwitchFollowsManualOrderAndSkipsLapsed(t *testing.T) {
 	}
 
 	switched, ok := m.MaybeAutoSwitchForModel(ctx, AdapterCodex, "", false)
-	if !ok || switched == nil {
-		t.Fatalf("expected auto-switch to pick d-zulu, got ok=%v switched=%+v", ok, switched)
-	}
-	if switched.ID != "d-zulu" {
-		t.Fatalf("expected auto-switch to skip lapsed b-lapsed and pick manual-order leader d-zulu (not alphabetical c-alpha), got %s", switched.ID)
+	if !ok || switched == nil || switched.ID != want {
+		t.Fatalf("want %s, got %+v", want, switched)
 	}
 }

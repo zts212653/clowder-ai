@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { computeQuotaPace, inferWindowSpanMs, quotaNotStarted } from "../src/lib/quotaPace.ts";
-import { buildQuotaTrendModel, trendReading, mergeQuotasPreservingHistory } from "../src/lib/quotaTrend.ts";
+import { resetReminders, buildQuotaTrendModel, trendReading, mergeQuotasPreservingHistory } from "../src/lib/quotaTrend.ts";
 import type { UsageQuotaWindow } from "../src/lib/api.ts";
 
 const now = Date.UTC(2026, 11, 20);
@@ -175,4 +175,15 @@ test("computeQuotaPace math, inferWindowSpanMs fallback, clock-skew clamp, and q
   assert.equal(quotaNotStarted(idleWin, now + 1), false);
   assert.equal(quotaNotStarted({ ...idleWin, usedPercent: 1 }, now), false);
   assert.equal(quotaNotStarted({ usedPercent: 0, display: "$0" }), false);
+});
+
+test("reset reminders pair the active account and dismiss only the selected cycle", () => {
+  const current = { provider: "agy", name: "Antigravity", active: true, accountId: "a", windows: [] };
+  const spare = { ...current, active: false, accountId: "b", windows: [1, 0, 2].map(h =>
+    ({ ...win, resetSoon: true, resetsAt: iso(h) })) };
+  assert.deepEqual(resetReminders([spare], [], now), []);
+  const items = resetReminders([current, spare], [], now);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].current, current);
+  assert.deepEqual(resetReminders([current, spare], [items[0].key], now), [items[1]]);
 });

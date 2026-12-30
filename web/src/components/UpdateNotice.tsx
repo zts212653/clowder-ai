@@ -1,3 +1,8 @@
+import { api } from "../lib/api";
+import { subscribeDesktopNotificationClicks } from "../lib/desktopBridge";
+import { sendPreviewDesktopNotification } from "../lib/notifications";
+import { markCycles, unnotified, useReminderSwitch, useResetReminders } from "../lib/quotaDisplay";
+import { fmtResetCountdown } from "./usage/usageFormat";
 import { WorkingIndicator, RefreshSpinner } from "../ui/WorkingIndicator";
 import { AlertCircle, ArrowUp, WifiOff, X } from "lucide-react";
 import { useEffect, useSyncExternalStore } from "react";
@@ -38,6 +43,9 @@ function formatTag(raw?: string): string {
 }
 
 interface UpdateNoticeProps {
+  usageActive: boolean;
+  notify: boolean;
+  openUsage: (id: string) => void;
   onOpenCLISettings?: () => void;
   hideAppCornerPill?: boolean;
 }
@@ -315,8 +323,32 @@ function measureCornerNotices(stack: HTMLDivElement) {
 }
 
 /** Quiet HeiNote-style bottom-right corner pills (app update + local CLI updates) + app changelog modal. */
-export function UpdateNotice({ onOpenCLISettings, hideAppCornerPill = false }: UpdateNoticeProps) {
+export function UpdateNotice({ usageActive, notify, openUsage, onOpenCLISettings, hideAppCornerPill = false }: UpdateNoticeProps) {
   const { L } = useI18n();
+  const items = useResetReminders();
+  const first = items[0];
+  const { busy, failed, activate } = useReminderSwitch(api.switchAccount);
+  const showQuota = !usageActive && first;
+  const describe = (item: typeof first) => [item.card.name, L("闲置号", "Unused account"), item.w.group, fmtResetCountdown(item.w.resetsAt),
+    L("剩", "Left ") + Math.round(100 - item.w.usedPercent) + "%"].filter(Boolean).join(" · ");
+  const summary = first && describe(first) + (items.length > 1 ? " +" + (items.length - 1) : "");
+  useEffect(() => subscribeDesktopNotificationClicks(ev => {
+    if (ev.kind === "quota") openUsage(first?.card.accountId ?? "");
+  }), [openUsage, first]);
+  useEffect(() => {
+    if (!notify || !items.some(unnotified)) return;
+    const send = async () => {
+      const fresh = items.filter(unnotified);
+      if (!fresh.length) return;
+      const sent = await sendPreviewDesktopNotification({
+        title: L("闲置订阅额度即将重置", "Unused quota resets soon"), body: describe(fresh[0]),
+        tag: "quota", kind: "quota", onClick: () => openUsage(fresh[0].card.accountId!),
+      });
+      if (sent) markCycles("notified", fresh);
+    };
+    void (navigator.locks?.request("clowder.quota.notify", send) ?? send());
+  }, [notify, items, openUsage, L]);
+
   const update = useSyncExternalStore(
     subscribeAppUpdateState,
     getAppUpdateState,
@@ -344,17 +376,27 @@ export function UpdateNotice({ onOpenCLISettings, hideAppCornerPill = false }: U
   const showCLIPill = cliBusy || getCLIUpdateBadgeCount(cliUpdate) > 0;
   const showConnPill = backendConn.status !== "connected";
 
-  if (!showConnPill && !showAppPill && !showCLIPill && !modalOpen) return null;
+  if (!showQuota && !showConnPill && !showAppPill && !showCLIPill && !modalOpen) return null;
 
   return (
     <>
-      {(showConnPill || showAppPill || showCLIPill) && (
+      {(showQuota || showConnPill || showAppPill || showCLIPill) && (
         <div
           ref={measureCornerNotices}
           className="update-corner-stack"
           role="region"
           aria-label={L("状态与版本通知", "Status and update notifications")}
         >
+          {showQuota && <div className="update-pill is-warn" role="status">
+            <AlertCircle size={13} aria-hidden="true" />
+            <span className="update-pill__text">{summary}</span>
+            <button className="update-pill__action" disabled={busy} onClick={() => void activate(first)}
+              title={L("切号会重置未绑号成员的会话缓存", "Switching clears unbound members’ session caches")}>
+              {failed === first.key ? L("切换失败，重试", "Switch failed, retry") : L("切到该号", "Switch")}
+            </button>
+            <button className="update-pill__action" onClick={() => openUsage(first.card.accountId!)}>{L("查看", "View")}</button>
+            <button className="update-pill__close" aria-label={L("本周期不再提醒", "Dismiss this cycle")} onClick={() => markCycles("dismissed", items)}><X size={12} /></button>
+          </div>}
           {showConnPill && <BackendConnectionPill backendConn={backendConn} />}
           {showAppPill && (
             <AppUpdatePill

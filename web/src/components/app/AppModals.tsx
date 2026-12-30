@@ -1,3 +1,4 @@
+import { useCallback } from "react";
 import { openQuotaTrendFlow } from "../../lib/quotaDisplay";
 import React, { Suspense, lazy } from "react";
 import { UpdateNotice } from "../UpdateNotice";
@@ -41,6 +42,7 @@ export interface AppModalsProps {
   inboxButtonRef: React.RefObject<HTMLButtonElement | null>;
   customDesktopTitlebar: boolean;
   openTopicById: (id: string) => void;
+  usageActive: boolean;
   openUsageView: () => void;
   openWorkLibrary: (workId?: string | null, version?: number | null) => void;
   onMigrationStarted: (topic: Topic) => void;
@@ -137,6 +139,8 @@ function AppSettingsModalSlot({
 }
 
 export function AppModals(props: AppModalsProps) {
+  const { openUsageView, modals: { setQuotaTarget } } = props;
+  const openUsage = useCallback((id: string) => openQuotaTrendFlow(id, openUsageView, setQuotaTarget), [openUsageView, setQuotaTarget]);
   const {
     inboxOpen,
     onCloseInbox,
@@ -294,6 +298,9 @@ export function AppModals(props: AppModalsProps) {
       )}
 
       <UpdateNotice
+        usageActive={props.usageActive}
+        openUsage={openUsage}
+        notify={!props.windowState.windowFocused && !prefs.notificationPrefs.muted && prefs.notificationPrefs.desktopEnabled}
         hideAppCornerPill={customDesktopTitlebar}
         onOpenCLISettings={() => {
           modals.setSettingsFocusMemberAdd(false);

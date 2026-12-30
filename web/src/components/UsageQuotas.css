@@ -8,6 +8,19 @@
   margin-bottom: 10px;
 }
 
+.usage-reset {
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--amber-tint) 50%, var(--paper));
+  border-radius: 12px;
+  margin-bottom: 12px;
+  font-size: 0.89286rem;
+  font-variant-numeric: tabular-nums;
+}
+.usage-reset .usage-quota-actions { margin: 0; padding: 10px 14px; }
+.usage-reset .usage-quota-actions + .usage-quota-actions { border-top: 1px solid var(--hairline); }
+.usage-reset .usage-quota-actions > div { flex: 1 1 240px; overflow-wrap: anywhere; }
+.usage-reset .usage-quota-actions > div::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--amber); }
+
 .usage-quotas-grid {
   align-items: start;
   display: grid;
