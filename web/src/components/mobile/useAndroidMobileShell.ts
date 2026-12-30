@@ -1,5 +1,6 @@
+import { harmonyAlert, useHarmonyStatus } from "../../lib/harmonyBridge";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Topic } from "../../lib/api";
+import { api, type Topic } from "../../lib/api";
 import {
   checkAndroidUpdate,
   clearAndroidNotification,
@@ -224,11 +225,12 @@ function useAndroidAlertsAndKeepAlive(opts: UseAndroidMobileShellOptions) {
     prevTopicSigRef.current = nextMap;
   }, [opts.activeHostId, opts.topics, opts.inTopicView, opts.activeTopic?.id, opts.L]);
 
+  const harmony = useHarmonyStatus();
   const seenApprovalIdsRef = useRef<Set<string>>(new Set());
   const approvalBaselineReadyRef = useRef(false);
 
   useEffect(() => {
-    if (!isAndroidApp()) return;
+    if (!isAndroidApp() && harmony !== "enabled") return;
     const allEntries = Object.values(opts.pendingByHost).flat();
     if (!approvalBaselineReadyRef.current) {
       for (const e of allEntries) if (e.approval?.id) seenApprovalIdsRef.current.add(e.approval.id);
@@ -246,6 +248,11 @@ function useAndroidAlertsAndKeepAlive(opts: UseAndroidMobileShellOptions) {
         ? Boolean(activeTopic.muted)
         : Boolean(e.topicMuted || e.topic?.muted || apr.topicMuted);
       if (topicMuted) continue;
+      if (harmony === "enabled") {
+        const topic = activeTopic ?? e.topic;
+        if (!topic?.archived && !(topic && isHiddenSubtopic(topic))) harmonyAlert();
+        continue;
+      }
       if (!hidden && opts.inTopicView && opts.activeHostId === e.hostId && opts.activeTopic?.id === e.topicId) {
         continue;
       }
@@ -258,7 +265,7 @@ function useAndroidAlertsAndKeepAlive(opts: UseAndroidMobileShellOptions) {
         kind: "approval",
       });
     }
-  }, [opts.pendingByHost, opts.topics, opts.activeHost?.sessionReady, opts.activeHostId, opts.inTopicView, opts.activeTopic?.id, opts.L]);
+  }, [harmony, opts.pendingByHost, opts.topics, opts.activeHost?.sessionReady, opts.activeHostId, opts.inTopicView, opts.activeTopic?.id, opts.L]);
 }
 
 export function useAndroidMobileShell(opts: UseAndroidMobileShellOptions) {
@@ -270,6 +277,38 @@ export function useAndroidMobileShell(opts: UseAndroidMobileShellOptions) {
 
   useAndroidBackAndEvents(optsRef, setPendingShare);
   useAndroidAlertsAndKeepAlive(opts);
+  const harmony = useHarmonyStatus();
+  const previous = useRef<{ host: string; topics: Topic[] } | null>(null);
+  useEffect(() => {
+    if (harmony !== "enabled" || !opts.activeHost?.sessionReady) {
+      previous.current = null;
+      return;
+    }
+    const host = opts.activeHostId;
+    const last = previous.current;
+    previous.current = { host, topics: opts.topics };
+    if (!last || last.host !== host || !last.topics.length) return;
+    const before = new Map(last.topics.map(t => [t.id, t]));
+    for (const t of opts.topics) {
+      if (t.muted || t.archived || isHiddenSubtopic(t)) continue;
+      const old = before.get(t.id);
+      if (t.unreadCount > (old?.unreadCount ?? 0) ||
+          (old && old.status !== t.status && (t.status === "needs_reply" || t.status === "error"))) {
+        const note = t.status === "needs_reply" ? t.needsReplyNote : t.lastMessagePreview;
+        if (note || !document.hidden || t.unreadCount === 0) {
+          harmonyAlert(note);
+        } else {
+          // The regular workspace topic list omits message bodies.
+          void api.listMessages(t.id, { compact: true, limit: 1, timeoutMs: 3000 })
+            .then(({ messages }) => {
+              if (relayClient.getActiveHostId() === host) harmonyAlert(messages.at(-1)?.content);
+            })
+            .catch(() => { if (relayClient.getActiveHostId() === host) harmonyAlert(); });
+        }
+        return;
+      }
+    }
+  }, [harmony, opts.activeHost?.sessionReady, opts.activeHostId, opts.topics]);
 
   useEffect(() => {
     if (!supportsAndroidSelfUpdate()) return;
