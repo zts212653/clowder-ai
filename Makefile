@@ -293,9 +293,10 @@ health-ratchet:
 health-setup-merge:
 	node scripts/catscoop.mjs ratchet install-driver
 
-# Export sliced static anti-rot dashboard (Git history, CI timings & bench history) into dist/health/.
+# Export offline anti-rot dashboard (single self-contained HTML by default; pass OUT=dist/health for a sliced static site).
+# Usage: make health-report [OUT=dist/health.html]
 health-report:
-	node scripts/catscoop.mjs export . --out dist/health --name clowder-ai --limit 240 --bench-file "$(HOME)/.cache/clowder-health/bench-history.json" --ci-cache "$(HOME)/.cache/clowder-health/ci-cache.json"
+	node scripts/catscoop.mjs export . --out "$(if $(OUT),$(OUT),dist/health.html)" --name clowder-ai --limit 240 --bench-file "$(HOME)/.cache/clowder-health/bench-history.json" --ci-cache "$(HOME)/.cache/clowder-health/ci-cache.json"
 
 # Run Go hot-path benchmarks (CPU/op, B/op, allocs/op) across core packages.
 # Usage: make bench [COUNT=5] [BENCH=.] [BENCHTIME=500ms] [SAVE=before.txt]

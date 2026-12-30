@@ -11,7 +11,7 @@
     "stateBuffer": 3,
     "maxCouplingEdges": 15,
     "maxCycleNodes": 0,
-    "maxDupLines": 418,
+    "maxDupLines": 372,
     "maxHardFindings": 0,
     "maxDebtMarkers": 0,
     "maxLayerViolations": 0,
@@ -29,8 +29,7 @@
   "fileBytesKB": {
     "internal/browser/ext/background.js": 40.9,
     "scripts/verify-public-release.mjs": 48.2,
-    "site/i18n.js": 39.5,
-    "web/src/components/StorageSettingsTab.tsx": 37.6
+    "site/i18n.js": 39.5
   },
   "funcs": {
     "internal/browser/ext/background.js::executeTool": 353,
@@ -49,7 +48,7 @@
     },
     "entryCssGzipKB": {
       "direction": "lower",
-      "limit": 103.3,
+      "limit": 59.6,
       "buffer": 32.7
     },
     "entryJsGzipKB": {

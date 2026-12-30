@@ -1,4 +1,3 @@
-// catscoop:allow type-only star re-exports; all runtime exports below are named explicitly
 export type {
   ChangelogCategory,
   ChangelogEntry,

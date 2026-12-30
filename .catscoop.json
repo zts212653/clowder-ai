@@ -16,6 +16,7 @@
       "internal/handoff",
       "internal/runtime",
       "internal/store",
+      "scripts/health",
       "web/src/lib",
       "web/src/ui",
       "web/src/components/ui"
