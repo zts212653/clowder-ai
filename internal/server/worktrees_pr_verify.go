@@ -101,14 +101,16 @@ func decodeProofs(ctx context.Context, raw []byte, keys []storage.PRKey) (storag
 			prs = append(prs, branch.Nodes...)
 		}
 		for _, pr := range prs {
-			if k.Branch != "" && pr.HeadRefName != k.Branch || !strings.EqualFold(pr.HeadRepository.NameWithOwner, k.Owner) {
+			if k.Branch != "" && pr.HeadRefName != k.Branch {
 				continue
 			}
 			if pr.Number <= 0 || !strings.EqualFold(pr.BaseRepository.NameWithOwner, k.Owner) || pr.BaseRefName != k.Base || !gitOID.MatchString(pr.HeadRefOid) {
 				continue
 			}
+			// The same HEAD identifies a PR from any fork, even a deleted one.
+			// A matching branch name alone only counts within the owner's repository.
 			different := pr.HeadRefOid != k.Head
-			if different && k.Branch == "" {
+			if different && (k.Branch == "" || !strings.EqualFold(pr.HeadRepository.NameWithOwner, k.Owner)) {
 				continue
 			}
 			old := v.Facts[k]
