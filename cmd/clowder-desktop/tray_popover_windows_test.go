@@ -169,23 +169,31 @@ func TestWindowsTrayPopoverLifecycleAndPaint(t *testing.T) {
 
 	// WM_MOUSEMOVE on Wails' systray callback message must drive hover even when
 	// NIF_SHOWTIP suppresses NIN_POPUPOPEN, and click events must dismiss it.
-	trayHoverWindowProc(0, wmWailsSystray, 0, w32.WM_MOUSEMOVE)
-	deadline := time.Now().Add(800 * time.Millisecond)
-	var hasAnchor bool
-	for time.Now().Before(deadline) {
-		pop.mu.Lock()
-		hasAnchor = pop.anchorHint.Width() > 0 && pop.anchorHint.Height() > 0
-		pop.mu.Unlock()
-		if hasAnchor {
-			break
+	// Assert popover visibility transitions through the real Win32 message loop so
+	// the test works in both interactive desktops and non-interactive SSH sessions
+	// (where GetCursorPos returns false and IsWindowVisible stays false).
+	waitVisible := func(want bool, msg string) {
+		deadline := time.Now().Add(800 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			if pop.isVisible() == want {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
 		}
-		time.Sleep(15 * time.Millisecond)
+		t.Fatal(msg)
 	}
-	if !hasAnchor {
-		t.Fatal("expected WM_MOUSEMOVE via trayHoverWindowProc to populate anchorHint")
+	trayHoverWindowProc(0, wmWailsSystray, 0, w32.WM_MOUSEMOVE)
+	waitVisible(true, "expected WM_MOUSEMOVE via trayHoverWindowProc to show popover")
+	if _, _, hasCursor := w32.GetCursorPos(); hasCursor {
+		pop.mu.Lock()
+		hasAnchor := pop.anchorHint.Width() > 0 && pop.anchorHint.Height() > 0
+		pop.mu.Unlock()
+		if !hasAnchor {
+			t.Fatal("expected WM_MOUSEMOVE via trayHoverWindowProc to populate anchorHint when cursor is available")
+		}
 	}
 	trayHoverWindowProc(0, wmWailsSystray, 0, w32.WM_LBUTTONUP)
-	time.Sleep(25 * time.Millisecond)
+	waitVisible(false, "expected WM_LBUTTONUP via trayHoverWindowProc to hide popover")
 
 	hicon, err := w32.CreateSmallHIconFromImage(blankTrayIconPNG())
 	if err != nil || hicon == 0 {
