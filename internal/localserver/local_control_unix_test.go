@@ -4,13 +4,18 @@ package localserver
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
+	"github.com/meow-club/clowder-ai-air/internal/plugins"
 	"github.com/meow-club/clowder-ai-air/internal/server"
 )
 
@@ -269,5 +274,127 @@ func TestRollbackRestoresServerStateAfterSuccessorAborts(t *testing.T) {
 	after, err := handoff.ReadState(db)
 	if err != nil || *after != *before || old.HandedOff() {
 		t.Fatalf("rollback did not restore predecessor: before=%+v after=%+v err=%v", before, after, err)
+	}
+}
+
+func TestHelperLocalServerPluginService(t *testing.T) {
+	if os.Getenv("CLOWDER_TEST_HANDOVER_PLUGIN_SVC") != "1" {
+		return
+	}
+	marker := os.Getenv("CLOWDER_TEST_HANDOVER_MARKER")
+	if marker != "" {
+		_ = os.WriteFile(marker, []byte(fmt.Sprintf("%d", os.Getpid())), 0o600)
+	}
+	fmt.Println(`{"clowderServiceStatus":{"state":"running","message":"ready"}}`)
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	if marker != "" {
+		_ = os.WriteFile(marker+".stopped", []byte(fmt.Sprintf("%d", os.Getpid())), 0o600)
+	}
+	os.Exit(0)
+}
+
+func TestHandoverStopsAndRollsBackPluginServices(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	db := filepath.Join(dir, "clowder.db")
+	marker := filepath.Join(dir, "bridge.pid")
+
+	pluginDir := filepath.Join(plugins.DefaultPluginsDir(db), "ho-bridge")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.MarshalIndent(plugins.Manifest{
+		SchemaVersion: plugins.ExtensionSchemaVer,
+		ID:            "ho-bridge",
+		Version:       "1.0.0",
+		Name:          "Handover Bridge",
+		Kind:          "extension",
+		Service: &plugins.ServiceSpec{
+			Command:            []string{os.Args[0], "-test.run=^TestHelperLocalServerPluginService$"},
+			Env:                map[string]string{"CLOWDER_TEST_HANDOVER_PLUGIN_SVC": "1", "CLOWDER_TEST_HANDOVER_MARKER": marker},
+			StopTimeoutSeconds: 5,
+		},
+	}, "", "  ")
+	if err := os.WriteFile(filepath.Join(pluginDir, plugins.ManifestFileName), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var firstPID string
+	stoppedBeforeGive := make(chan bool, 1)
+	done := make(chan error, 1)
+	hooks := &HandoverHooks{HandshakeTimeout: 3 * time.Second, LaunchSuccessor: func(_, _, _ string) error {
+		ptr := filepath.Join(dir, "handover.json")
+		rawPtr, err := os.ReadFile(ptr)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(ptr, []byte(replaceFirstPID(string(rawPtr), os.Getpid(), os.Getppid())), 0o600); err != nil {
+			return err
+		}
+		go func() {
+			done <- func() error {
+				taken, err := handoff.Take(dir, db, handoff.Hello{PID: os.Getpid() + 100000, Version: "new"}, 5*time.Second)
+				if err != nil {
+					return err
+				}
+				defer taken.Close()
+				defer taken.Listener.Close()
+				// At the moment Give() lands on successor, predecessor's plugin service must ALREADY be stopped.
+				b, sErr := os.ReadFile(marker + ".stopped")
+				stoppedBeforeGive <- (sErr == nil && strings.TrimSpace(string(b)) == firstPID)
+				// Abort without Ack to trigger rollback symmetry.
+				return nil
+			}()
+		}()
+		return nil
+	}}
+
+	old, err := Start(context.Background(), Options{Addr: "127.0.0.1:0", DataPath: db, Version: "old", ManagedByDesktop: true, SkipHandoverTake: true, Handover: hooks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close(context.Background())
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(b)) != "" {
+			firstPID = strings.TrimSpace(string(b))
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if firstPID == "" {
+		t.Fatal("plugin service did not start on predecessor")
+	}
+
+	if _, err := old.Handover(context.Background(), server.HandoverRequest{Reason: "plugin service handover test"}); err == nil {
+		t.Fatal("expected aborted handover to return error")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("simulated successor did not exit")
+	}
+	if !<-stoppedBeforeGive {
+		t.Fatal("predecessor plugin service was still running when listener FD/lock was handed to successor")
+	}
+
+	// Rollback must symmetrically restart the plugin service with a new PID.
+	restarted := false
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(marker); err == nil {
+			if cur := strings.TrimSpace(string(b)); cur != "" && cur != firstPID {
+				restarted = true
+				break
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !restarted {
+		t.Fatalf("expected handover rollback to restart plugin service (old PID %s)", firstPID)
 	}
 }

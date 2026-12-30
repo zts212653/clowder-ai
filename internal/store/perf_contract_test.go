@@ -292,14 +292,15 @@ func TestListTopicsAndAttentionTopicsNoNPlusOneAndIndexPlan(t *testing.T) {
 		for qi, q := range queries {
 			start := qi * topicActivityQueryBatchSize
 			end := min(start+topicActivityQueryBatchSize, len(ids))
-			args := make([]any, end-start)
-			for i, id := range ids[start:end] {
-				args[i] = id
+			args := make([]any, 0, (end-start)+len(externalContextTopicKeyPrefixes))
+			for _, id := range ids[start:end] {
+				args = append(args, id)
 			}
+			args = append(args, topicScopeFilterArgs()...)
 			plan := explainQueryPlan(t, st, q, args...)
 			upper := strings.ToUpper(plan)
-			if !strings.Contains(plan, "idx_messages_topic_seq") {
-				t.Errorf("GetTopicPublicCompletionActivity(%d IDs, batch %d) must hit idx_messages_topic_seq:\n%s\n%s", len(ids), qi, q, plan)
+			if !strings.Contains(plan, "topic_id=?") {
+				t.Errorf("GetTopicPublicCompletionActivity(%d IDs, batch %d) must seek messages by topic_id index:\n%s\n%s", len(ids), qi, q, plan)
 			}
 			for _, bad := range []string{"SCAN M", "SCAN MESSAGES", "IDX_MESSAGES_SENDER_CREATED", "USE TEMP B-TREE FOR GROUP BY"} {
 				if strings.Contains(upper, bad) {

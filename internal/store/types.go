@@ -447,11 +447,32 @@ func IsExternalPeerTopicKey(externalKey string) bool {
 	return IsFriendTopicExternalKey(externalKey) || IsFriendThreadTopicExternalKey(externalKey) || IsGroupTopicExternalKey(externalKey)
 }
 
+// externalContextTopicKeyPrefixes is the single source of truth for external topic
+// prefixes whose private owner context (companion living memories, long-term memory
+// extraction, automatic self-evolution, evidence queries) must stay strictly isolated.
+var externalContextTopicKeyPrefixes = []string{
+	FriendTopicExternalKeyPrefix,
+	FriendThreadTopicExternalKeyPrefix,
+	GroupTopicExternalKeyPrefix,
+	PluginExternalTopicKeyPrefix,
+}
+
+// ExternalContextTopicKeyPrefixes returns a copy of all external-context topic key prefixes.
+func ExternalContextTopicKeyPrefixes() []string {
+	return append([]string(nil), externalContextTopicKeyPrefixes...)
+}
+
 // IsExternalContextTopicKey reports whether private owner context (companion living
 // memories, long-term memory extraction, automatic self-evolution, private teammate
 // details) must be isolated from this topic.
 func IsExternalContextTopicKey(externalKey string) bool {
-	return IsExternalPeerTopicKey(externalKey) || IsExternalPluginTopicKey(externalKey)
+	k := strings.TrimSpace(externalKey)
+	for _, prefix := range externalContextTopicKeyPrefixes {
+		if strings.HasPrefix(k, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // GroupIDFromExternalKey extracts the group ID from a group topic's externalKey.
