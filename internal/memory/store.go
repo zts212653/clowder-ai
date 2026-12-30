@@ -432,6 +432,8 @@ func (s *Store) ListVisibleItems(ctx context.Context, q, scope string, a Actor) 
 	return views(mems), nil
 }
 
+const dreamLogKeepLimit = 100
+
 func (s *Store) recordDream(ctx context.Context, tx *sql.Tx, scope, owner, reason, summary string, changes []dreamChange) (DreamRunView, error) {
 	id, at := uuid.NewString(), s.now().UnixMilli()
 	b, err := json.Marshal(changes)
@@ -439,6 +441,9 @@ func (s *Store) recordDream(ctx context.Context, tx *sql.Tx, scope, owner, reaso
 		return DreamRunView{}, err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO dream_runs(id,scope,owner,at,reason,summary,changes,rolled_back) VALUES(?,?,?,?,?,?,?,0)", id, scope, owner, at, reason, summary, string(b)); err != nil {
+		return DreamRunView{}, err
+	}
+	if err := capDreamRunsTx(ctx, tx); err != nil {
 		return DreamRunView{}, err
 	}
 	return DreamRunView{

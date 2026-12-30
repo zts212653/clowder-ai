@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -232,7 +233,7 @@ func TestDreamMergeForgottenFenceAndConflictSafety(t *testing.T) {
 	// 1) Merge whose target text hits forgottenFence or contains a secret must abort the merge group (keep m1 & m2 active).
 	reply = fmt.Sprintf(`{"merges":[{"sources":[%q,%q],"text":"已遗忘的合成文案","kind":"fact"},{"sources":[%q,%q],"text":"api key: sk-live-secret999999","kind":"fact"}]}`, m1.ID, m2.ID, m1.ID, m2.ID)
 	runs, err := svc.Dream(ctx)
-	must(t, err == nil && len(runs) == 1 && runs[0].Summary == "无需整理", "forgotten/secret merge: %+v %v", runs, err)
+	must(t, err == nil && len(runs) == 0, "forgotten/secret merge should emit no empty run: %+v %v", runs, err)
 	items, _ := svc.ListItems(ctx, "", ScopeGlobal)
 	must(t, len(items) == 2, "sources archived despite fence/secret: %+v", items)
 
@@ -315,10 +316,12 @@ func TestDreamIdleWatermarkSilentNoopConcurrentWriteAndManualRescan(t *testing.T
 	must(t, svc.autoDream(ctx, svc.Store, cfg, comp) == nil, "idle2")
 	must(t, calls.Load() == 1, "expected idle skip when clean, got %d", calls.Load())
 
-	// 3) Manual Dream() MUST force a full rescan even when watermark is clean, and logs 1 manual "无需整理".
+	// 3) Manual Dream() MUST force a full rescan even when watermark is clean, and stays silent on 0 changes.
 	manualRuns, err := svc.Dream(ctx)
-	must(t, err == nil && calls.Load() == 2 && len(manualRuns) == 1 && manualRuns[0].Reason == "manual" && manualRuns[0].Summary == "无需整理",
+	must(t, err == nil && calls.Load() == 2 && len(manualRuns) == 0,
 		"manual rescan: calls=%d runs=%+v err=%v", calls.Load(), manualRuns, err)
+	runs, _ = svc.ListDreams(ctx)
+	must(t, len(runs) == 0, "manual 0-change run must not write empty row: %+v", runs)
 
 	// 4) In-place edit wakes up idle dream; a concurrent new save arriving mid-dream is NOT swallowed by watermark.
 	must(t, svc.UpdateItem(ctx, m1.ID, "独立事实一修订", KindFact) == nil, "edit m1")
@@ -383,7 +386,7 @@ func TestDreamLargeDBShardingBudgetFillAndOversizedGuard(t *testing.T) {
 	}
 
 	runs, err := svc.Dream(ctx)
-	must(t, err == nil && len(runs) == 1 && runs[0].Summary == "无需整理", "sharded dream: %+v %v", runs, err)
+	must(t, err == nil && len(runs) == 0, "sharded dream: %+v %v", runs, err)
 	must(t, len(batches) == 3, "expected 3 batches (2 for projA + 1 for projB), got %d (%+v)", len(batches), batches)
 	seen := map[string]bool{}
 	for _, b := range batches {
@@ -405,7 +408,7 @@ func TestDreamLargeDBShardingBudgetFillAndOversizedGuard(t *testing.T) {
 	save(t, svc2, Actor{}, Input{Scope: ScopeGlobal, Text: strings.Repeat("甲", 300)})
 	save(t, svc2, Actor{}, Input{Scope: ScopeGlobal, Text: strings.Repeat("乙", 300)})
 	runs2, err := svc2.Dream(ctx)
-	must(t, err == nil && oversizedCalls.Load() == 0 && len(runs2) == 1 && runs2[0].Summary == "无需整理",
+	must(t, err == nil && oversizedCalls.Load() == 0 && len(runs2) == 0,
 		"oversized guard: calls=%d runs=%+v err=%v", oversizedCalls.Load(), runs2, err)
 }
 
@@ -447,7 +450,7 @@ func TestDreamLargeDBFullCoverage160RowsAndMidRunDeleteIsolation(t *testing.T) {
 		// Manual Dream rescans all 160/160 rows again.
 		seen = map[string]bool{}
 		runs, err := svc.Dream(ctx)
-		must(t, err == nil && len(runs) == 1 && calls.Load() == 4 && len(seen) == 160,
+		must(t, err == nil && len(runs) == 0 && calls.Load() == 4 && len(seen) == 160,
 			"manual coverage=%d/160 calls=%d runs=%+v err=%v", len(seen), calls.Load(), runs, err)
 	})
 
@@ -519,4 +522,66 @@ func TestDreamIdleDisableInFlightAbortsCommit(t *testing.T) {
 	must(t, err == nil && len(items) == 2, "idle abort mutated rows: %+v %v", items, err)
 	runs, err := svc.ListDreams(ctx)
 	must(t, err == nil && len(runs) == 0, "idle abort logged run: %+v %v", runs, err)
+}
+
+func TestDreamLogAutoPrunesLegacyEmptyAndCapsHistory(t *testing.T) {
+	t.Parallel()
+	ctx, dir := context.Background(), t.TempDir()
+	svc := openSvc(t, dir)
+	sampleChange, err := json.Marshal([]dreamChange{{
+		Before: Memory{ID: "m-old", Scope: ScopeGlobal, Kind: KindFact, Text: "旧条目"},
+		After:  Memory{ID: "m-old", Scope: ScopeGlobal, Kind: KindFact, Text: "旧条目", Archived: "duplicate", Version: 2},
+		Action: "duplicate",
+	}})
+	must(t, err == nil, "marshal sample: %v", err)
+
+	// Seed legacy zero-change rows (null / [] / empty) plus >100 real rows before reopen.
+	err = svc.write(ctx, func(tx *sql.Tx) error {
+		for _, empty := range []struct {
+			id, reason, changes string
+			at                  int64
+		}{
+			{"empty-idle-null", "idle", "null", 5_000_000},
+			{"empty-manual-arr", "manual", "[]", 6_000_000},
+			{"empty-blank", "idle", "", 4_000_000},
+		} {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO dream_runs(id,scope,owner,at,reason,summary,changes,rolled_back) VALUES(?,?,?,?,?,?,?,0)",
+				empty.id, ScopeGlobal, "", empty.at, empty.reason, "无需整理", empty.changes); err != nil {
+				return err
+			}
+		}
+		for i := range dreamLogKeepLimit + 5 {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO dream_runs(id,scope,owner,at,reason,summary,changes,rolled_back) VALUES(?,?,?,?,?,?,?,0)",
+				fmt.Sprintf("real-%03d", i), ScopeGlobal, "", int64(1_000_000+i), "manual", "去重合并 1 条", string(sampleChange)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	must(t, err == nil, "seed runs: %v", err)
+	must(t, svc.Close() == nil, "close")
+
+	// Reopening the database auto-prunes legacy empty rows, preserves dream_last_at, and caps history to 100.
+	svc2 := openSvc(t, dir)
+	var total int
+	must(t, svc2.db.QueryRow("SELECT COUNT(*) FROM dream_runs").Scan(&total) == nil, "count runs")
+	must(t, total == dreamLogKeepLimit, "expected %d capped runs, got %d", dreamLogKeepLimit, total)
+	runs, err := svc2.ListDreams(ctx)
+	must(t, err == nil && len(runs) == dreamLogKeepLimit && runs[0].ID == fmt.Sprintf("real-%03d", dreamLogKeepLimit+4) && runs[len(runs)-1].ID == "real-005",
+		"reopen pruned list mismatch: len=%d first=%v last=%v", len(runs), runs[0].ID, runs[len(runs)-1].ID)
+	anchor, err := loadDreamLastAt(ctx, svc2.db)
+	must(t, err == nil && anchor == 6_000_000, "dream_last_at must preserve pruned empty max timestamp: got %d err=%v", anchor, err)
+
+	// Recording one more dream run keeps the table strictly capped at dreamLogKeepLimit.
+	err = svc2.write(ctx, func(tx *sql.Tx) error {
+		_, err := svc2.recordDream(ctx, tx, ScopeGlobal, "", "manual", "去重合并 1 条", []dreamChange{{
+			Before: Memory{ID: "m-new", Scope: ScopeGlobal, Kind: KindFact, Text: "新条目"},
+			After:  Memory{ID: "m-new", Scope: ScopeGlobal, Kind: KindFact, Text: "新条目", Archived: "duplicate", Version: 2},
+			Action: "duplicate",
+		}})
+		return err
+	})
+	must(t, err == nil, "record extra dream: %v", err)
+	must(t, svc2.db.QueryRow("SELECT COUNT(*) FROM dream_runs").Scan(&total) == nil, "count after extra")
+	must(t, total == dreamLogKeepLimit, "expected table capped at %d after insert, got %d", dreamLogKeepLimit, total)
 }

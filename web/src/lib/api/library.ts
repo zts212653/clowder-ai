@@ -739,7 +739,7 @@ export const libraryApi = {
   listMemoryDreams: () => req<MemoryDreamsResponse>("/api/v1/memory/dreams"),
   getMemoryDreamDetail: (id: string, signal?: AbortSignal) =>
     req<MemoryDreamDetail>(`/api/v1/memory/dreams/${encodeURIComponent(id)}`, signal ? { signal } : undefined),
-  runMemoryDream: () => req<{ ok: boolean }>("/api/v1/memory/dreams", { method: "POST" }),
+  runMemoryDream: () => req<{ ok: boolean; runs?: MemoryDreamRun[] }>("/api/v1/memory/dreams", { method: "POST" }),
   rollbackMemoryDream: (id: string) =>
     req<MemoryDreamRollbackResult>(`/api/v1/memory/dreams/${encodeURIComponent(id)}/rollback`, { method: "POST" }),
 };

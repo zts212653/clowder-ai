@@ -299,9 +299,14 @@ export function MemoryView({
       return;
     }
     try {
-      await data.runDream();
+      const runs = await data.runDream();
       if (viewRef.current) toast.dismiss(DREAM_BUSY_ID);
-      reportNotice({ kind: "ok", text: L("已整理记忆", "Memories organized") });
+      reportNotice({
+        kind: "ok",
+        text: runs.length > 0
+          ? L("已整理记忆", "Memories organized")
+          : L("记忆已很整洁，无需整理", "Memories are already clean"),
+      });
     } catch (e) {
       reportDreamError(e, viewRef, onOpenDreams, data.loadDreams);
     }

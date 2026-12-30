@@ -316,8 +316,6 @@ func (s *Service) runDream(ctx context.Context, cfg Config, comp Completer, reas
 		return runs, nil
 	}
 
-	var manualNoop DreamRunView
-	recordedNoop := false
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -329,13 +327,6 @@ func (s *Service) runDream(ctx context.Context, cfg Config, comp Completer, reas
 		if !dreamConfigActive(curCfg, cfg, reason) {
 			return nil
 		}
-		if reason == "manual" && len(runs) == 0 {
-			manualNoop, err = s.recordDream(ctx, tx, ScopeGlobal, "", "manual", "无需整理", nil)
-			if err != nil {
-				return err
-			}
-			recordedNoop = true
-		}
 		if plan.snapWM != (dreamWatermark{}) {
 			return s.commitDreamWatermarkTx(ctx, tx, plan.snapWM, ownWM, sawConcurrentWrite, ranModel || reason == "manual")
 		}
@@ -343,9 +334,6 @@ func (s *Service) runDream(ctx context.Context, cfg Config, comp Completer, reas
 	})
 	if err != nil {
 		return runs, err
-	}
-	if recordedNoop {
-		runs = append(runs, manualNoop)
 	}
 	return runs, nil
 }

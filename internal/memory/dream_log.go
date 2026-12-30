@@ -203,7 +203,7 @@ func (s *Store) ListDreams(ctx context.Context) ([]DreamRunView, error) {
 	if s == nil {
 		return nil, sql.ErrConnDone
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT id,scope,owner,at,reason,summary,changes,rolled_back FROM dream_runs ORDER BY at DESC,rowid DESC LIMIT 100")
+	rows, err := s.db.QueryContext(ctx, "SELECT id,scope,owner,at,reason,summary,changes,rolled_back FROM dream_runs ORDER BY at DESC,rowid DESC LIMIT ?", dreamLogKeepLimit)
 	if err != nil {
 		return nil, err
 	}
