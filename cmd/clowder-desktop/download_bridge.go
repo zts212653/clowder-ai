@@ -53,32 +53,24 @@ type desktopDownloadHandler interface {
 }
 
 func (b *desktopBridge) SetDownloadHandler(h desktopDownloadHandler) {
-	b.downloadMu.Lock()
+	b.cbMu.Lock()
 	b.downloadCtrl = h
-	b.downloadMu.Unlock()
+	b.cbMu.Unlock()
 }
 
 func (b *desktopBridge) getDownloadHandler() desktopDownloadHandler {
-	b.downloadMu.RLock()
+	b.cbMu.RLock()
 	h := b.downloadCtrl
-	b.downloadMu.RUnlock()
+	b.cbMu.RUnlock()
 	return h
 }
 
 func (b *desktopBridge) registerDownloadRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/download/save", b.handleDownloadSave)
-	mux.HandleFunc("/download/reveal", b.handleDownloadReveal)
+	b.handleRoute(mux, http.MethodPost, "/download/save", b.handleDownloadSave)
+	b.handleRoute(mux, http.MethodPost, "/download/reveal", b.handleDownloadReveal)
 }
 
 func (b *desktopBridge) handleDownloadSave(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if !b.authorized(r, false) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	h := b.getDownloadHandler()
 	if h == nil {
 		writeBridgeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "desktop download unavailable"})
@@ -116,14 +108,6 @@ func (b *desktopBridge) handleDownloadSave(w http.ResponseWriter, r *http.Reques
 }
 
 func (b *desktopBridge) handleDownloadReveal(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if !b.authorized(r, false) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	h := b.getDownloadHandler()
 	if h == nil {
 		writeBridgeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "desktop download unavailable"})

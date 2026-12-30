@@ -54,15 +54,15 @@ type desktopSystemHandler interface {
 }
 
 func (b *desktopBridge) SetSystemHandler(h desktopSystemHandler) {
-	b.systemMu.Lock()
+	b.cbMu.Lock()
 	b.systemCtrl = h
-	b.systemMu.Unlock()
+	b.cbMu.Unlock()
 }
 
 func (b *desktopBridge) getSystemHandler() desktopSystemHandler {
-	b.systemMu.RLock()
+	b.cbMu.RLock()
 	h := b.systemCtrl
-	b.systemMu.RUnlock()
+	b.cbMu.RUnlock()
 	return h
 }
 
@@ -71,25 +71,17 @@ func (b *desktopBridge) EmitSystemState(st desktopSystemState) {
 }
 
 func (b *desktopBridge) registerSystemRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/system/state", b.handleSystemState)
-	mux.HandleFunc("/system/autostart", b.handleSystemAutostart)
-	mux.HandleFunc("/system/reload-ui", b.handleSystemReloadUI)
-	mux.HandleFunc("/system/restart", b.handleSystemRestart)
+	b.handleRoute(mux, http.MethodGet, "/system/state", b.handleSystemState)
+	b.handleRoute(mux, http.MethodPost, "/system/autostart", b.handleSystemAutostart)
+	b.handleRoute(mux, http.MethodPost, "/system/reload-ui", b.handleSystemReloadUI)
+	b.handleRoute(mux, http.MethodPost, "/system/restart", b.handleSystemRestart)
 	mux.HandleFunc("/system/quit", b.handleSystemQuit)
 	mux.HandleFunc("/system/fresh-reset", b.handleFreshReset)
-	mux.HandleFunc("/system/reset", b.handleSystemReset)
-	mux.HandleFunc("/system/open", b.handleSystemOpen)
+	b.handleRoute(mux, http.MethodPost, "/system/reset", b.handleSystemReset)
+	b.handleRoute(mux, http.MethodPost, "/system/open", b.handleSystemOpen)
 }
 
-func (b *desktopBridge) handleSystemState(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if !b.authorized(r, false) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
+func (b *desktopBridge) handleSystemState(w http.ResponseWriter, _ *http.Request) {
 	h := b.getSystemHandler()
 	if h == nil {
 		writeBridgeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "system controller unavailable"})
@@ -99,14 +91,6 @@ func (b *desktopBridge) handleSystemState(w http.ResponseWriter, r *http.Request
 }
 
 func (b *desktopBridge) handleSystemAutostart(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if !b.authorized(r, false) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	h := b.getSystemHandler()
 	if h == nil {
 		writeBridgeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "system controller unavailable"})
@@ -127,15 +111,7 @@ func (b *desktopBridge) handleSystemAutostart(w http.ResponseWriter, r *http.Req
 	writeBridgeJSON(w, http.StatusOK, st)
 }
 
-func (b *desktopBridge) handleSystemReloadUI(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if !b.authorized(r, false) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
+func (b *desktopBridge) handleSystemReloadUI(w http.ResponseWriter, _ *http.Request) {
 	h := b.getSystemHandler()
 	if h == nil {
 		writeBridgeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "system controller unavailable"})
@@ -149,14 +125,6 @@ func (b *desktopBridge) handleSystemReloadUI(w http.ResponseWriter, r *http.Requ
 }
 
 func (b *desktopBridge) handleSystemRestart(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if !b.authorized(r, false) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	h := b.getSystemHandler()
 	if h == nil {
 		writeBridgeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "system controller unavailable"})
@@ -209,14 +177,6 @@ func (b *desktopBridge) handleSystemQuit(w http.ResponseWriter, r *http.Request)
 }
 
 func (b *desktopBridge) handleSystemOpen(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if !b.authorized(r, false) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	h := b.getSystemHandler()
 	if h == nil {
 		writeBridgeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "system controller unavailable"})
@@ -242,14 +202,6 @@ func (b *desktopBridge) handleSystemOpen(w http.ResponseWriter, r *http.Request)
 }
 
 func (b *desktopBridge) handleSystemReset(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if !b.authorized(r, false) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	var req struct {
 		ConfirmPhrase   string `json:"confirmPhrase"`
 		ExpectedDataDir string `json:"expectedDataDir"`

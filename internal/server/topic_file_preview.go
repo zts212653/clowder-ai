@@ -89,7 +89,16 @@ func (s *Server) handleGetTopicFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isRawMode {
-		serveTopicFileRaw(w, r, cleanPath, resolved, displayName, mediaMIME, info, isSandboxMode, allowHTMLSandbox, isPreviewMedia, isImage, isRelayOnly, isVideo)
+		serveTopicFileRaw(w, r, topicFileRawReq{
+			cleanPath:       cleanPath,
+			resolved:        resolved,
+			displayName:     displayName,
+			mediaKind:       mediaKind,
+			mediaMIME:       mediaMIME,
+			info:            info,
+			sandboxHTML:     isSandboxMode && allowHTMLSandbox,
+			relayOnlyTunnel: isRelayOnly,
+		})
 		return
 	}
 
@@ -291,17 +300,22 @@ func serveTopicFileDownload(
 	http.ServeContent(w, r, displayName, info.ModTime(), f)
 }
 
-func serveTopicFileRaw(
-	w http.ResponseWriter,
-	r *http.Request,
-	cleanPath, resolved, displayName, mediaMIME string,
-	info os.FileInfo,
-	isSandboxMode, isHTML, isPreviewMedia, isImage, isRelayOnly, isVideo bool,
-) {
-	if isSandboxMode && isHTML {
-		f, openErr := os.Open(resolved)
+type topicFileRawReq struct {
+	cleanPath       string
+	resolved        string
+	displayName     string
+	mediaKind       string
+	mediaMIME       string
+	info            os.FileInfo
+	sandboxHTML     bool
+	relayOnlyTunnel bool
+}
+
+func serveTopicFileRaw(w http.ResponseWriter, r *http.Request, req topicFileRawReq) {
+	if req.sandboxHTML {
+		f, openErr := os.Open(req.resolved)
 		if openErr != nil {
-			writeOpenFileError(w, cleanPath, openErr)
+			writeOpenFileError(w, req.cleanPath, openErr)
 			return
 		}
 		defer f.Close()
@@ -309,33 +323,34 @@ func serveTopicFileRaw(
 		w.Header().Set("Content-Security-Policy", visualHTMLCSP)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
-		http.ServeContent(w, r, displayName, info.ModTime(), f)
+		http.ServeContent(w, r, req.displayName, req.info.ModTime(), f)
 		return
 	}
-	if !isPreviewMedia {
+	if req.mediaKind == "" {
 		writeErr(w, http.StatusUnsupportedMediaType, errors.New("raw mode only supports previewable media files"))
 		return
 	}
-	if isVideo && isRelayOnly && info.Size() > relay.MaxTunnelRawMediaBytes {
+	if req.mediaKind == "video" && req.relayOnlyTunnel && req.info.Size() > relay.MaxTunnelRawMediaBytes {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 			"error": "video too large for remote tunnel",
 			"code":  "remote_video_too_large",
 		})
 		return
 	}
-	f, openErr := os.Open(resolved)
+	f, openErr := os.Open(req.resolved)
 	if openErr != nil {
-		writeOpenFileError(w, cleanPath, openErr)
+		writeOpenFileError(w, req.cleanPath, openErr)
 		return
 	}
 	defer f.Close()
-	w.Header().Set("Content-Type", mediaMIME)
+	w.Header().Set("Content-Type", req.mediaMIME)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	isImage := req.mediaKind == "image"
 	if isImage {
 		w.Header().Set("Content-Security-Policy", attachmentImageSandboxCSP)
 	}
-	isSafeRasterImage := isImage && mediaMIME != "image/svg+xml"
-	serveFileOrRemotePreview(w, r, f, info, displayName, isSafeRasterImage, false)
+	isSafeRasterImage := isImage && req.mediaMIME != "image/svg+xml"
+	serveFileOrRemotePreview(w, r, f, req.info, req.displayName, isSafeRasterImage, false)
 }
 
 func serveTextPreviewJSON(

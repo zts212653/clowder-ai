@@ -102,8 +102,7 @@ func (s *Server) handleWebSearchTest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWebSearchEnableMCP(w http.ResponseWriter, r *http.Request) {
-	mgr := s.libMgr()
-	res, err := mgr.UpsertBuiltinMCP(library.MCPServer{
+	res, updatedView, err := s.upsertBuiltinMCPAndView(library.MCPServer{
 		Name:      "clowder-web-search",
 		Transport: "stdio",
 		Command:   s.browserBinPath(),
@@ -116,12 +115,6 @@ func (s *Server) handleWebSearchEnableMCP(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	updatedView, err := mgr.View()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	updatedView.Problems = res.Problems
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sync":   res,
 		"view":   updatedView,

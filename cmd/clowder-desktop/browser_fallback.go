@@ -62,18 +62,24 @@ func runDesktopFallback(cause error, rawURL string, cleanup func()) {
 	cleanup()
 }
 
-func handleDesktopError(err error, fromRun, quitting, uiReady bool, backendURL func() string, cleanup func()) bool {
+type desktopErrorContext struct {
+	fromRun  bool
+	quitting bool
+	uiReady  bool
+}
+
+func handleDesktopError(err error, ctx desktopErrorContext, backendURL func() string, cleanup func()) bool {
 	var fatal *application.FatalError
 	cause := err
 	isFatal := errors.As(err, &fatal)
 	if isFatal {
 		cause = fatal.Unwrap()
 	} else if !isWebViewInitError(err) {
-		applog.Warn("desktop", "wails.error", "fromRun", fromRun, "err", err)
+		applog.Warn("desktop", "wails.error", "fromRun", ctx.fromRun, "err", err)
 		return false
 	}
-	if quitting || uiReady || (cause != nil && !isWebViewInitError(cause)) {
-		applog.Warn("desktop", "wails.error.ignored", "fromRun", fromRun, "quitting", quitting, "uiReady", uiReady, "err", cause)
+	if ctx.quitting || ctx.uiReady || (cause != nil && !isWebViewInitError(cause)) {
+		applog.Warn("desktop", "wails.error.ignored", "fromRun", ctx.fromRun, "quitting", ctx.quitting, "uiReady", ctx.uiReady, "err", cause)
 		return false
 	}
 	runDesktopFallback(cause, backendURL(), cleanup)

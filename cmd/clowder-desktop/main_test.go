@@ -258,12 +258,12 @@ func TestDesktopFallbackWhenWebView2Missing(t *testing.T) {
 }
 func TestDesktopFallbackOnWebViewInitFailure(t *testing.T) {
 	exerciseDesktopFallback(t, true, func(cleanup func()) {
-		if !handleDesktopError(&application.FatalError{}, false, false, false, func() string { return testBackendURL }, cleanup) {
+		if !handleDesktopError(&application.FatalError{}, desktopErrorContext{}, func() string { return testBackendURL }, cleanup) {
 			t.Error("fatal WebView init error did not fall back")
 		}
 	})
 	exerciseDesktopFallback(t, true, func(cleanup func()) {
-		if !handleDesktopError(errors.New("unable to initialise WebView2 for window"), true, false, false, func() string { return testBackendURL }, cleanup) {
+		if !handleDesktopError(errors.New("unable to initialise WebView2 for window"), desktopErrorContext{fromRun: true}, func() string { return testBackendURL }, cleanup) {
 			t.Error("run WebView init error did not fall back")
 		}
 	})
@@ -274,7 +274,7 @@ func TestDesktopFallbackOnWebViewInitFailure(t *testing.T) {
 		"composition controller setup failed: unsupported",
 	} {
 		exerciseDesktopFallback(t, true, func(cleanup func()) {
-			if !handleDesktopError(errors.New(msg), false, false, false, func() string { return testBackendURL }, cleanup) {
+			if !handleDesktopError(errors.New(msg), desktopErrorContext{}, func() string { return testBackendURL }, cleanup) {
 				t.Errorf("ErrorHandler WebView init error %q did not fall back", msg)
 			}
 		})
@@ -289,13 +289,13 @@ func TestDesktopFallbackSafety(t *testing.T) {
 	openDesktopBrowser, waitDesktopExit = func(string) error { t.Error("opened browser"); return nil }, func() {}
 	t.Cleanup(func() { openDesktopBrowser, waitDesktopExit = openDefaultBrowser, waitForDesktopExitSignal })
 	noop := func() {}
-	if handleDesktopError(errors.New("unrelated runtime error"), false, false, false, func() string { return testBackendURL }, noop) {
+	if handleDesktopError(errors.New("unrelated runtime error"), desktopErrorContext{}, func() string { return testBackendURL }, noop) {
 		t.Fatal("unrelated error fell back")
 	}
-	if handleDesktopError(errors.New("failed to create WebView2 environment"), false, false, true, func() string { return testBackendURL }, noop) {
+	if handleDesktopError(errors.New("failed to create WebView2 environment"), desktopErrorContext{uiReady: true}, func() string { return testBackendURL }, noop) {
 		t.Fatal("post-uiReady WebView error fell back")
 	}
-	if handleDesktopError(errors.New("failed to create WebView2 environment"), false, true, false, func() string { return testBackendURL }, noop) {
+	if handleDesktopError(errors.New("failed to create WebView2 environment"), desktopErrorContext{quitting: true}, func() string { return testBackendURL }, noop) {
 		t.Fatal("quitting WebView error fell back")
 	}
 }

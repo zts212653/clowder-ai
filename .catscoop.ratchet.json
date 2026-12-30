@@ -11,14 +11,14 @@
     "stateBuffer": 3,
     "maxCouplingEdges": 15,
     "maxCycleNodes": 0,
-    "maxDupLines": 372,
+    "maxDupLines": 346,
     "maxHardFindings": 0,
     "maxDebtMarkers": 0,
     "maxLayerViolations": 0,
     "maxGoSerialTests": 192
   },
   "files": {
-    "cmd/clowder-desktop/notify_bridge.go": 1115,
+    "cmd/clowder-desktop/notify_bridge.go": 975,
     "cmd/clowder/library.go": 871,
     "internal/browser/ext/background.js": 1243,
     "internal/cliupdate/manager.go": 827,
@@ -38,12 +38,12 @@
   "custom": {
     "agentsMdKB": {
       "direction": "lower",
-      "limit": 13.4,
+      "limit": 13,
       "buffer": 0.6
     },
     "bootDocsKB": {
       "direction": "lower",
-      "limit": 20.8,
+      "limit": 20.7,
       "buffer": 3.2
     },
     "entryCssGzipKB": {

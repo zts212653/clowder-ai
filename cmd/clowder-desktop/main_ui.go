@@ -161,7 +161,8 @@ func (s *desktopShell) createApplication(safeNotifier *safeNotificationService, 
 	var onError func(error)
 	if runtime.GOOS == "windows" {
 		onError = func(err error) {
-			handleDesktopError(err, false, s.quitting.Load(), s.uiReady.Load(), s.currentBackendURL, cleanupDesktop)
+			errCtx := desktopErrorContext{quitting: s.quitting.Load(), uiReady: s.uiReady.Load()}
+			handleDesktopError(err, errCtx, s.currentBackendURL, cleanupDesktop)
 		}
 	}
 	newApp := application.New(application.Options{

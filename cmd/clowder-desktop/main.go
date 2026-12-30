@@ -164,7 +164,8 @@ func main() {
 	shell.initTrayAndWatchers(app, backend)
 
 	if err := app.Run(); err != nil {
-		if runtime.GOOS == "windows" && handleDesktopError(err, true, shell.quitting.Load(), shell.uiReady.Load(), shell.currentBackendURL, cleanupDesktop) {
+		errCtx := desktopErrorContext{fromRun: true, quitting: shell.quitting.Load(), uiReady: shell.uiReady.Load()}
+		if runtime.GOOS == "windows" && handleDesktopError(err, errCtx, shell.currentBackendURL, cleanupDesktop) {
 			return
 		}
 		log.Fatalf("clowder desktop exited with error: %v", err)

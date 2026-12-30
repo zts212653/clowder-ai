@@ -96,9 +96,9 @@ func (b *desktopBridge) browserCommand(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid command", 400)
 		return
 	}
-	b.embeddedMu.RLock()
+	b.cbMu.RLock()
 	run := b.embedded
-	b.embeddedMu.RUnlock()
+	b.cbMu.RUnlock()
 	if run == nil {
 		http.Error(w, "unavailable", 503)
 		return
