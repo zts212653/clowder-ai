@@ -174,7 +174,6 @@ test("useTopicStream recovers cold topics from stalled SSE, transient fetch erro
           setActiveTopicId: noop,
           setLoginRequest: noop,
           markReadIfVisible: noopAsync,
-          refreshTopics: noopAsync,
           scheduleWorktreeRefresh: noop,
           onTopicUpdated: noop,
           removeKnownTopic: noop,

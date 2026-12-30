@@ -4,6 +4,7 @@ import {
   extractFriendDeviceIdFromTopic,
 } from "./friendPrivacy.ts";
 import { tr } from "./i18n.ts";
+import { resolveEffectiveTopicForDisplay } from "./inbox.ts";
 import { compareActivityTimestampsDesc, getTopicActivityTimestamp } from "./topicFilter.ts";
 
 const DEFAULT_DIRECT_GROUP_NAME = "好友对话";
@@ -337,24 +338,23 @@ export function buildSidebarSocialBuckets(args: {
     topicId: string,
     extraWorking = false,
   ) => {
+    const eff = tp
+      ? resolveEffectiveTopicForDisplay(tp, { activeViewedTopicId, manuallyUnreadTopicId })
+      : undefined;
     const isManualUnread = Boolean(manuallyUnreadTopicId && topicId && topicId === manuallyUnreadTopicId);
-    const isActivelyViewed = Boolean(
-      !isManualUnread && activeViewedTopicId && topicId && topicId === activeViewedTopicId,
-    );
-    const rawUnread = tp?.unreadCount ?? 0;
-    const unread = isManualUnread ? Math.max(1, rawUnread) : isActivelyViewed ? 0 : rawUnread;
+    const unread = eff ? (eff.unreadCount ?? 0) : (isManualUnread ? 1 : 0);
     const pendingApprovals = topicId ? (topicPendingCounts?.get(topicId) ?? 0) : 0;
-    const isError = tp?.status === "error";
-    const isNeedsReply = !isActivelyViewed && tp?.status === "needs_reply";
+    const isError = eff?.status === "error";
+    const isNeedsReply = eff?.status === "needs_reply";
     return {
       unread,
       pendingApprovals,
       isError,
       isNeedsReply,
       hasAttention: isError || isNeedsReply || pendingApprovals > 0,
-      isWorking: Boolean(extraWorking || tp?.status === "working"),
+      isWorking: Boolean(extraWorking || eff?.status === "working"),
       isSelected: Boolean(isTopicSelectionAllowed && topicId && activeTopicId === topicId),
-      pinned: Boolean(tp?.pinned && !tp.archived),
+      pinned: Boolean(eff?.pinned && !eff.archived),
     };
   };
 

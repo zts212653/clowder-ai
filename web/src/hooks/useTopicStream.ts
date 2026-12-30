@@ -11,7 +11,7 @@ import {
   type TopicQueueSnapshot,
   type TreeListing,
 } from "../lib/api";
-import { topicNeedsReadSync } from "../lib/inbox";
+import { resolveTopicReadWatermarks, topicNeedsReadSync } from "../lib/inbox";
 import { selectionAfterDelete } from "../lib/topicFilter";
 import { purgeDeletedTopicLocalCaches } from "./useTopicActions";
 import {
@@ -64,7 +64,6 @@ export interface UseTopicStreamOptions {
   setActiveTopicId: React.Dispatch<React.SetStateAction<string | null>>;
   setLoginRequest: React.Dispatch<React.SetStateAction<HarnessLoginRequest | null>>;
   markReadIfVisible: (topicId: string, upToSeq?: number) => Promise<boolean> | boolean | void;
-  refreshTopics: () => Promise<void>;
   scheduleWorktreeRefresh: (topicId: string | null) => void;
   onTopicUpdated: (updated: Topic) => void;
   removeKnownTopic: (topicId: string) => void;
@@ -84,7 +83,6 @@ interface TopicEventHandlersParams {
   creatingNewTopicRef: React.RefObject<boolean>;
   promptedAuthMsgIdsRef: React.RefObject<Set<string>>;
   fsTreeListenerRef: React.RefObject<((listing: TreeListing) => void) | null>;
-  refreshTopics: () => Promise<void>;
   scheduleWorktreeRefresh: (topicId: string | null) => void;
   onTopicUpdated: (updated: Topic) => void;
   removeKnownTopic: (topicId: string) => void;
@@ -150,7 +148,7 @@ function buildTopicEventHandlers(
 ): Parameters<typeof subscribeTopicEvents>[1] {
   const {
     topicId, onStreamReady, onStreamReconnect, onStreamResync, onStreamError,
-    dispatchStreamEvent, refreshTopics, scheduleWorktreeRefresh,
+    dispatchStreamEvent, scheduleWorktreeRefresh,
   } = params;
 
   return {
@@ -160,7 +158,6 @@ function buildTopicEventHandlers(
     onError: onStreamError,
     onMessageCreated: (m) => {
       dispatchStreamEvent({ type: "message_created", message: m });
-      void refreshTopics();
     },
     onDelta: (d) => {
       dispatchStreamEvent(
@@ -508,14 +505,7 @@ function useAuthoritativeTopicRead(params: {
   const authoritativeReadState = useMemo(() => {
     if (!activeViewedTopicId) return null;
     if (topicMessages.topicId !== activeViewedTopicId || !topicMessages.authoritative) return null;
-    let maxNonStreaming = 0;
-    let maxIncoming = 0;
-    for (const m of topicMessages.items) {
-      if (m.status === "streaming" || m.seq <= 0) continue;
-      if (m.seq > maxNonStreaming) maxNonStreaming = m.seq;
-      if (m.channel !== "dm" && m.senderType !== "user" && m.seq > maxIncoming) maxIncoming = m.seq;
-    }
-    return { maxNonStreaming, maxIncoming };
+    return resolveTopicReadWatermarks(topicMessages.items);
   }, [activeViewedTopicId, topicMessages.topicId, topicMessages.authoritative, topicMessages.items]);
 
   useEffect(() => {
@@ -617,7 +607,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
   const {
     activeTopic, activeTopicId, activeTopicIdRef, creatingNewTopicRef, topicsRef,
     externalTopicRef, activeViewedTopicId, manuallyUnreadTopicId, topics,
-    setActiveTopicId, setLoginRequest, markReadIfVisible, refreshTopics, scheduleWorktreeRefresh,
+    setActiveTopicId, setLoginRequest, markReadIfVisible, scheduleWorktreeRefresh,
     onTopicUpdated, removeKnownTopic, isInSocialSpace,
   } = options;
   const [topicMessages, setTopicMessages] = useState<TopicMessagesState>({
@@ -747,7 +737,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
         dispatchStreamEvent: controller.dispatchStreamEvent,
         recordAgentStatus: controller.recordAgentStatus,
         creatingNewTopicRef, promptedAuthMsgIdsRef, fsTreeListenerRef,
-        refreshTopics, scheduleWorktreeRefresh, onTopicUpdated, removeKnownTopic, isInSocialSpace,
+        scheduleWorktreeRefresh, onTopicUpdated, removeKnownTopic, isInSocialSpace,
         topicsRef, setActiveTopicId, setTopicActive, setTopicQueue, setLoginRequest,
       }),
       watchClientId,
@@ -763,7 +753,7 @@ export function useTopicStream(options: UseTopicStreamOptions) {
       unsub();
     };
   }, [
-    activeTopicId, watchClientId, streamRetryTick, refreshTopics, scheduleWorktreeRefresh,
+    activeTopicId, watchClientId, streamRetryTick, scheduleWorktreeRefresh,
     onTopicUpdated, removeKnownTopic, isInSocialSpace, activeTopicIdRef, creatingNewTopicRef, topicsRef, externalTopicRef,
     setActiveTopicId, setLoginRequest, setTopicQueue,
   ]);

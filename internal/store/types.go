@@ -130,7 +130,7 @@ type Topic struct {
 	AttentionAt         *time.Time        `json:"attentionAt,omitempty"`
 	LastReadSeq         int64             `json:"lastReadSeq"`
 	UnreadCount         int               `json:"unreadCount"`
-	ReadRev             int64             `json:"readRev,omitempty"`
+	Rev                 int64             `json:"rev,omitempty"`
 	LeadAgentID         string            `json:"leadAgentId"`
 	EndlessMode         bool              `json:"endlessMode"`
 	EndlessRounds       int               `json:"endlessRounds"`

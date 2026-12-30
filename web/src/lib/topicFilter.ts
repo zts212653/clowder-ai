@@ -317,27 +317,22 @@ export function compareActivityTimestampsDesc(aRaw: string, bRaw: string): numbe
   return compareActivityTimestampsAsc(bRaw, aRaw);
 }
 
-function isTopicReadRevStale(existing: Topic, incoming: Topic): boolean {
-  const prev = existing.readRev ?? 0;
-  const next = incoming.readRev ?? 0;
-  return prev > 0 && next > 0 && next < prev;
-}
-
 /**
- * Returns true when `incoming` is strictly older than `existing`:
- * either `incoming.updatedAt < existing.updatedAt`, or timestamps match and
- * `incoming.readRev < existing.readRev` (preventing pre-read refreshes or delayed
- * SSE frames from regressing quiet read/unread/attention mutations).
+ * Returns true when `incoming` is strictly older than `existing`.
+ * When both snapshots carry a monotonic backend `rev`, staleness is a single
+ * integer comparison independent of `updatedAt` (covering content, status,
+ * quiet read/unread/attention clears, and reorder mutations uniformly).
+ * Falls back to `updatedAt` for legacy remote servers that omit `rev`.
  */
 export function isTopicSnapshotStale(
   existing: Topic | undefined,
   incoming: Topic,
 ): boolean {
   if (!existing) return false;
-  const cmp = compareActivityTimestampsAsc(incoming.updatedAt || "", existing.updatedAt || "");
-  if (cmp < 0) return true;
-  if (cmp > 0) return false;
-  return isTopicReadRevStale(existing, incoming);
+  const prevRev = existing.rev ?? 0;
+  const nextRev = incoming.rev ?? 0;
+  if (prevRev > 0 && nextRev > 0) return nextRev < prevRev;
+  return compareActivityTimestampsAsc(incoming.updatedAt || "", existing.updatedAt || "") < 0;
 }
 
 /**
@@ -349,21 +344,20 @@ export function mergeTopicSnapshot(existing: Topic | undefined, incoming: Topic)
 
 /**
  * Merges a read/unread HTTP response into an existing topic snapshot.
- * Strictly older responses never regress status or main fields; strictly newer
- * responses return the full incoming snapshot (preserving updatedAt and all fields);
- * equal timestamps reject stale readRev responses and otherwise merge read state
- * and attention-clearing fields (e.g. ClearTopicAttentionQuiet).
+ * When both snapshots carry `rev`, delegates directly to monotonic rev ordering;
+ * otherwise falls back to legacy equal-`updatedAt` read/attention field merge.
  */
 export function mergeTopicReadSnapshot(existing: Topic, incoming: Topic): Topic {
+  if ((existing.rev ?? 0) > 0 && (incoming.rev ?? 0) > 0) {
+    return incoming.rev! < existing.rev! ? existing : incoming;
+  }
   const cmp = compareActivityTimestampsAsc(incoming.updatedAt || "", existing.updatedAt || "");
   if (cmp < 0) return existing;
   if (cmp > 0) return incoming;
-  if (isTopicReadRevStale(existing, incoming)) return existing;
   return {
     ...existing,
     lastReadSeq: incoming.lastReadSeq,
     unreadCount: incoming.unreadCount,
-    ...(incoming.readRev !== undefined ? { readRev: incoming.readRev } : {}),
     status: incoming.status,
     statusNote: incoming.statusNote,
     needsReplyNote: incoming.needsReplyNote,

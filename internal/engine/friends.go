@@ -508,13 +508,13 @@ func (e *Engine) deliverFriendToThreadTopic(
 		return FriendIncomingOutcome{}, err
 	}
 	e.broker.Publish(targetTopic.ID, SSEEvent{Type: "message_created", Data: msg})
+	if updatedTopic, gerr := e.store.GetTopic(ctx, targetTopic.ID); gerr == nil {
+		e.publishTopicUpdated(updatedTopic)
+	}
 
 	if in.MatchedDirectHuman || in.SuppressAutoWake {
 		// Reply to a legacy human direct-send turn or incoming mail from a manual-wake/muted friend
 		// lands quietly with unread highlight without automatically burning tokens waking a local cat.
-		if updatedTopic, gerr := e.store.GetTopic(ctx, targetTopic.ID); gerr == nil {
-			e.publishTopicUpdated(updatedTopic)
-		}
 		return FriendIncomingOutcome{
 			TopicID:       targetTopic.ID,
 			AgentID:       targetID,

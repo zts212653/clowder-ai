@@ -48,6 +48,7 @@ export interface DesktopWindowFocusState {
 export interface UseDesktopWindowAndBadgesOptions {
   focusState: DesktopWindowFocusState;
   topics: Topic[];
+  manuallyUnreadTopicId?: string | null;
   pendingApprovals: Approval[];
   socialItems: readonly SidebarSocialItem[];
   friends: readonly FriendView[];
@@ -258,6 +259,7 @@ function useBadgeSyncEffects(params: {
 export function useDesktopWindowAndBadges({
   focusState,
   topics,
+  manuallyUnreadTopicId = null,
   pendingApprovals,
   socialItems,
   friends,
@@ -294,10 +296,11 @@ export function useDesktopWindowAndBadges({
         topics,
         friendsByDeviceId,
         activeViewedTopicId,
+        manuallyUnreadTopicId,
         resolvedLocale,
         presetAvatarByAdapter,
       }),
-    [socialItems, topics, friendsByDeviceId, activeViewedTopicId, resolvedLocale, presetAvatarByAdapter],
+    [socialItems, topics, friendsByDeviceId, activeViewedTopicId, manuallyUnreadTopicId, resolvedLocale, presetAvatarByAdapter],
   );
 
   const traySocialActive = socialSupported && notificationPrefs.trayFriendStyle !== "off";
@@ -305,8 +308,8 @@ export function useDesktopWindowAndBadges({
     traySocialActive && !notificationPrefs.muted && socialBuild.items.length > 0 ? "active" : "";
 
   const unreadBadgeCount = useMemo(
-    () => countUnreadBadgeTopics(pendingApprovals, topics, { activeViewedTopicId }),
-    [pendingApprovals, topics, activeViewedTopicId],
+    () => countUnreadBadgeTopics(pendingApprovals, topics, { activeViewedTopicId, manuallyUnreadTopicId }),
+    [pendingApprovals, topics, activeViewedTopicId, manuallyUnreadTopicId],
   );
   const splitSocialFromNumericBadge = traySocialActive && socialBuild.topicIds.size > 0;
   const numericBadgeCount = useMemo(
@@ -314,10 +317,11 @@ export function useDesktopWindowAndBadges({
       splitSocialFromNumericBadge
         ? countUnreadBadgeTopics(pendingApprovals, topics, {
             activeViewedTopicId,
+            manuallyUnreadTopicId,
             excludeTopicIds: socialBuild.topicIds,
           })
         : unreadBadgeCount,
-    [splitSocialFromNumericBadge, pendingApprovals, topics, activeViewedTopicId, socialBuild.topicIds, unreadBadgeCount],
+    [splitSocialFromNumericBadge, pendingApprovals, topics, activeViewedTopicId, manuallyUnreadTopicId, socialBuild.topicIds, unreadBadgeCount],
   );
 
   const { badgeFailed, retryBadge } = useBadgeSyncEffects({

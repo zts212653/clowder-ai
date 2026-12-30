@@ -7,7 +7,12 @@ import {
   type DesktopWindowState,
 } from "../src/lib/desktopBridge.ts";
 import { subscribeSyncedDesktopWindowState } from "../src/lib/desktopSystem.ts";
-import { countUnreadBadgeTopics } from "../src/lib/inbox.ts";
+import {
+  countUnreadBadgeTopics,
+  isAutoReadableIncomingMessage,
+  projectTopicsForDisplay,
+  resolveTopicReadWatermarks,
+} from "../src/lib/inbox.ts";
 import { normalizeNotificationPrefs } from "../src/lib/notifications.ts";
 import { buildSidebarSocialBuckets } from "../src/lib/sidebarCatGroups.ts";
 import {
@@ -327,4 +332,65 @@ test("subscribeSyncedDesktopWindowState ignores stale GET responses superseded b
     { maximised: true, fullscreen: false, focused: true },
   ]);
   sub.unsubscribe();
+});
+
+test("projectTopicsForDisplay and resolveTopicReadWatermarks unify unread projection and read rules", () => {
+  const groupAttn = makeTopic({
+    id: "t-grp-1",
+    externalKey: "clowder:group:g1",
+    unreadCount: 2,
+    status: "needs_reply",
+    needsReplyNote: "@me",
+  });
+  const devTopic = makeTopic({
+    id: "t-dev-1",
+    externalKey: "clowder:device:mac-air",
+    unreadCount: 0,
+  });
+  const clean = [makeTopic({ id: "t-clean", unreadCount: 0 })];
+
+  // Referentially stable when nothing needs projection.
+  assert.equal(projectTopicsForDisplay(clean, { activeViewedTopicId: "t-clean" }), clean);
+
+  // Active viewed social chat suppresses transient unread + @me; idempotent when re-applied.
+  const projected = projectTopicsForDisplay([groupAttn, devTopic], {
+    activeViewedTopicId: "t-grp-1",
+    manuallyUnreadTopicId: "t-dev-1",
+  });
+  assert.equal(projected[0].unreadCount, 0);
+  assert.equal(projected[0].status, "idle");
+  assert.equal(projected[1].unreadCount, 1);
+  assert.equal(
+    projectTopicsForDisplay(projected, { activeViewedTopicId: "t-grp-1", manuallyUnreadTopicId: "t-dev-1" }),
+    projected,
+  );
+
+  // Manual unread on active device topic stays surfaced in both tray alerts and numeric badge.
+  const devTray = buildTraySocialAlertDrafts({
+    socialItems: [],
+    topics: [devTopic],
+    activeViewedTopicId: "t-dev-1",
+    manuallyUnreadTopicId: "t-dev-1",
+    resolvedLocale: "zh-CN",
+  });
+  assert.deepEqual(devTray.items.map((it) => it.topicId), ["t-dev-1"]);
+  assert.equal(
+    countUnreadBadgeTopics([], [devTopic], { activeViewedTopicId: "t-dev-1", manuallyUnreadTopicId: "t-dev-1" }),
+    1,
+  );
+
+  // Shared desktop/mobile read-watermark eligibility excludes streaming, user, and DM messages.
+  assert.equal(isAutoReadableIncomingMessage({ seq: 5, status: "complete", channel: "public", senderType: "event" }), true);
+  assert.equal(isAutoReadableIncomingMessage({ seq: 6, status: "streaming", channel: "public", senderType: "agent" }), false);
+  assert.equal(isAutoReadableIncomingMessage({ seq: 7, status: "complete", channel: "dm", senderType: "event" }), false);
+  assert.equal(isAutoReadableIncomingMessage({ seq: 8, status: "complete", channel: "public", senderType: "user" }), false);
+  assert.deepEqual(
+    resolveTopicReadWatermarks([
+      { seq: 5, status: "complete", channel: "public", senderType: "event" },
+      { seq: 6, status: "streaming", channel: "public", senderType: "agent" },
+      { seq: 7, status: "complete", channel: "dm", senderType: "event" },
+      { seq: 8, status: "complete", channel: "public", senderType: "user" },
+    ]),
+    { maxNonStreaming: 8, maxIncoming: 5 },
+  );
 });

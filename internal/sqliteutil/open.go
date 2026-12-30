@@ -11,12 +11,17 @@ import (
 	"sync/atomic"
 )
 
+// WALDSN builds the canonical WAL SQLite DSN with shared busy_timeout and journal size limit.
+func WALDSN(uri, options string) string {
+	const wal = "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=journal_size_limit(8388608)"
+	return uri + wal + "&" + options
+}
+
 // OpenWAL applies the limit on every physical connection. SQLite trims stale
 // space on WAL reuse, retaining 8 MiB (about twice the default 1000 × 4 KiB
 // checkpoint interval). Active transactions can still grow beyond the limit.
 func OpenWAL(uri, options string) (*sql.DB, error) {
-	const wal = "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=journal_size_limit(8388608)"
-	return sql.Open("sqlite", uri+wal+"&"+options)
+	return sql.Open("sqlite", WALDSN(uri, options))
 }
 
 func OpenReadOnly(uri string, busyMS int) (*sql.DB, error) {
@@ -25,8 +30,13 @@ func OpenReadOnly(uri string, busyMS int) (*sql.DB, error) {
 
 var memDBSeq atomic.Uint64
 
+// MemoryDSN builds a unique shared-cache in-memory SQLite DSN.
+func MemoryDSN() string {
+	return fmt.Sprintf("file:clowder_mem_%d?mode=memory&cache=shared&_pragma=foreign_keys(ON)", memDBSeq.Add(1))
+}
+
 func OpenMemory() (*sql.DB, error) {
-	return sql.Open("sqlite", fmt.Sprintf("file:clowder_mem_%d?mode=memory&cache=shared&_pragma=foreign_keys(ON)", memDBSeq.Add(1)))
+	return sql.Open("sqlite", MemoryDSN())
 }
 
 // FileURI escapes an absolute path, including Windows drive letters and UNC paths.

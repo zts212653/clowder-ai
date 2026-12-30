@@ -362,16 +362,22 @@ func TestReadAndClearAttentionPreserveStatusAndTimestamp(t *testing.T) {
 	if !cleared.UpdatedAt.Equal(attention.UpdatedAt) {
 		t.Fatalf("ClearTopicAttentionQuiet bumped updatedAt: got %v want %v", cleared.UpdatedAt, attention.UpdatedAt)
 	}
-	if working.ReadRev <= 0 ||
-		readOne.ReadRev <= working.ReadRev ||
-		unread.ReadRev <= readOne.ReadRev ||
-		readBatch[0].ReadRev <= unread.ReadRev ||
-		cleared.ReadRev <= attention.ReadRev {
-		t.Fatalf("expected strictly monotonic ReadRev across quiet mutations: working=%d read=%d unread=%d batch=%d attn=%d cleared=%d",
-			working.ReadRev, readOne.ReadRev, unread.ReadRev, readBatch[0].ReadRev, attention.ReadRev, cleared.ReadRev)
+	reordered, err := s.ReorderTopics(ctx, []string{tp.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if working.Rev <= tp.Rev ||
+		readOne.Rev <= working.Rev ||
+		unread.Rev <= readOne.Rev ||
+		readBatch[0].Rev <= unread.Rev ||
+		attention.Rev <= readBatch[0].Rev ||
+		cleared.Rev <= attention.Rev ||
+		len(reordered) != 1 || reordered[0].Rev <= cleared.Rev {
+		t.Fatalf("expected strictly monotonic commit-hook Rev across normal and quiet mutations: tp=%d working=%d read=%d unread=%d batch=%d attn=%d cleared=%d reordered=%+v",
+			tp.Rev, working.Rev, readOne.Rev, unread.Rev, readBatch[0].Rev, attention.Rev, cleared.Rev, reordered)
 	}
 	listed, err := s.ListTopics(ctx)
-	if err != nil || len(listed) != 1 || listed[0].ReadRev != cleared.ReadRev {
-		t.Fatalf("ListTopics ReadRev mismatch: err=%v listed=%+v want=%d", err, listed, cleared.ReadRev)
+	if err != nil || len(listed) != 1 || listed[0].Rev != reordered[0].Rev {
+		t.Fatalf("ListTopics Rev mismatch: err=%v listed=%+v want=%d", err, listed, reordered[0].Rev)
 	}
 }

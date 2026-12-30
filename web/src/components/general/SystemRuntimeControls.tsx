@@ -19,6 +19,7 @@ import {
   reloadAppInterface,
   requestSystemRestart,
   setDesktopAutostart,
+  subscribeSyncedResource,
   waitForRestartRecovery,
 } from "../../lib/desktopSystem";
 import { useI18n } from "../../lib/i18n";
@@ -170,36 +171,43 @@ export function useSystemRuntimeState(hasDesktopSystem: boolean) {
   const [confirmTopics, setConfirmTopics] = useState<string[] | null>(null);
   const [feedback, setFeedback] = useState("");
 
+  const applyDesktopState = useCallback((next: DesktopSystemState, source: "fetch" | "stream") => {
+    setDesktopState(next);
+    if (source === "stream") setAutostartError("");
+    if (next.pendingIdleRestart) {
+      setPendingIdleTopics(next.workingTopics ?? []);
+    }
+  }, []);
+
+  const refreshRuntime = useCallback(async () => {
+    try {
+      const rt = await api.getSystemRuntime();
+      setRuntime(rt);
+      if (rt.pendingIdleRestart) {
+        setPendingIdleTopics(rt.workingTopics ?? []);
+      }
+    } catch {
+      // ignore transient runtime fetch errors
+    }
+  }, []);
+
   const refreshState = useCallback(async () => {
-    const [rtRes, deskRes] = await Promise.allSettled([
-      api.getSystemRuntime(),
-      hasDesktopSystem ? fetchDesktopSystemState() : Promise.resolve(null),
-    ]);
-    if (rtRes.status === "fulfilled") {
-      setRuntime(rtRes.value);
-      if (rtRes.value.pendingIdleRestart) {
-        setPendingIdleTopics(rtRes.value.workingTopics ?? []);
-      }
-    }
-    if (deskRes.status === "fulfilled" && deskRes.value) {
-      setDesktopState(deskRes.value);
-      if (deskRes.value.pendingIdleRestart) {
-        setPendingIdleTopics(deskRes.value.workingTopics ?? []);
-      }
-    }
-  }, [hasDesktopSystem]);
+    await refreshRuntime();
+    if (!hasDesktopSystem) return;
+    const desk = await fetchDesktopSystemState().catch(() => null);
+    if (desk) applyDesktopState(desk, "fetch");
+  }, [applyDesktopState, hasDesktopSystem, refreshRuntime]);
 
   useEffect(() => {
-    void refreshState();
+    void refreshRuntime();
     if (!hasDesktopSystem) return;
-    return subscribeDesktopSystemState((next) => {
-      setDesktopState(next);
-      setAutostartError("");
-      if (next.pendingIdleRestart) {
-        setPendingIdleTopics(next.workingTopics ?? []);
-      }
+    const synced = subscribeSyncedResource({
+      fetch: fetchDesktopSystemState,
+      subscribe: subscribeDesktopSystemState,
+      onData: applyDesktopState,
     });
-  }, [hasDesktopSystem, refreshState]);
+    return synced.unsubscribe;
+  }, [applyDesktopState, hasDesktopSystem, refreshRuntime]);
 
   const toggleAutostart = async (next: boolean) => {
     if (!desktopState || next === desktopState.autostartEnabled || savingAutostart) return;
