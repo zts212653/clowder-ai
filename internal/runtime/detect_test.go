@@ -140,7 +140,7 @@ func TestParseClaudeInitResponse(t *testing.T) {
 	if res.DefaultModel != "devin/swe-2-1[1m]" || len(res.DefaultEffortLevels) != 5 {
 		t.Fatalf("unexpected default model/efforts: %+v", res)
 	}
-	if len(res.Options) != 2 || res.Options[0].ID != "fable" || res.Options[0].Label != "Fable" || len(res.Options[0].EffortLevels) != 4 {
+	if len(res.Options) != 2 || res.Options[0].ID != "fable" || res.Options[0].Label != "Fable 5.2" || len(res.Options[0].EffortLevels) != 4 {
 		t.Fatalf("unexpected parsed options: %+v", res.Options)
 	}
 	if len(res.Options[1].EffortLevels) != 0 {
@@ -654,6 +654,24 @@ func TestOfficialCLIInstallDirs(t *testing.T) {
 	}
 	if got, ok := ResolveCLIBinary("agy"); !ok || got != agy {
 		t.Fatalf("agy resolved to %q", got)
+	}
+}
+
+func TestClaudeVersionedLabel(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ label, resolved, want string }{
+		{"Opus", "claude-opus-5-6", "Opus 5.6"},
+		{"Opus", "gateway/claude-opus-5-6[1m]", "Opus 5.6"},
+		{"Haiku", "claude-haiku-4-5-20251001", "Haiku 4.5"},
+		{"Opus", "claude-opus-4-20250514", "Opus 4"},
+		{"Opus 5.5", "claude-opus-5-5", "Opus 5.5"},
+		{"Opus", "devin/swe-2-1[1m]", "Opus"},
+		{"Opus", "claude-sonnet-5-6", "Opus"},
+		{"Opus", "", "Opus"},
+	} {
+		if got := claudeVersionedLabel(c.label, c.resolved); got != c.want {
+			t.Errorf("claudeVersionedLabel(%q, %q) = %q, want %q", c.label, c.resolved, got, c.want)
+		}
 	}
 }
 

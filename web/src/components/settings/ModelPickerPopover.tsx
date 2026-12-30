@@ -65,14 +65,7 @@ function normalizeModelOption(adapter: string, opt: ModelOption): NormalizedMode
   if (adapter === "claude") {
     if (!opt.id.includes("/")) {
       group = tr("快捷槽位", "Quick Aliases");
-      const cap = opt.id.charAt(0).toUpperCase() + opt.id.slice(1);
-      if (cleanName.toLowerCase() !== opt.id.toLowerCase() && cleanName !== cap) {
-        subText = cleanName;
-        cleanName = cap;
-      } else {
-        cleanName = cap;
-        subText = opt.id;
-      }
+      if (cleanName === opt.id) cleanName = opt.id.charAt(0).toUpperCase() + opt.id.slice(1);
     } else {
       const prefix = opt.id.split("/")[0];
       group = GROUP_PREFIX_MAP[prefix] ?? prefix.toUpperCase();

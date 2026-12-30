@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"regexp"
 	goruntime "runtime"
 	"strings"
 	"time"
@@ -239,6 +240,18 @@ func probeClaudeModels(ctx context.Context, binPath string) (probedModelsResult,
 	}
 }
 
+var claudeModelVersionRe = regexp.MustCompile(`(?i)(?:^|/)claude-([a-z]+)-(\d+(?:-\d{1,2})*)(?:-\d{8})?(?:\[\d+[km]\])?$`)
+
+// claudeVersionedLabel adds the version from the resolved model to a bare alias name:
+// "Opus" + claude-opus-5-6 → "Opus 5.6". Names that already say more are left alone.
+func claudeVersionedLabel(label, resolved string) string {
+	m := claudeModelVersionRe.FindStringSubmatch(resolved)
+	if m == nil || !strings.EqualFold(m[1], label) {
+		return label
+	}
+	return label + " " + strings.ReplaceAll(m[2], "-", ".")
+}
+
 func parseClaudeInitResponse(line []byte) (probedModelsResult, bool) {
 	var env claudeInitResponse
 	if err := json.Unmarshal(bytes.TrimSpace(line), &env); err != nil {
@@ -284,6 +297,7 @@ func parseClaudeInitResponse(line []byte) (probedModelsResult, bool) {
 		}
 		desc := strings.TrimSpace(m.Description)
 		resolved := strings.TrimSpace(m.ResolvedModel)
+		label = claudeVersionedLabel(label, resolved)
 		if resolved != "" && resolved != id && resolved != label && !strings.Contains(desc, resolved) {
 			if desc == "" {
 				desc = resolved
