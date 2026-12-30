@@ -60,7 +60,7 @@ func newWriteContractEnv(t *testing.T) *writeContractEnv {
 	})
 	srv.SetLibraryManager(libMgr)
 
-	acctMgr := accounts.NewManager(filepath.Join(homeDir, "vault.json"))
+	acctMgr := newTestAccountsManager(filepath.Join(homeDir, "vault.json"))
 	srv.SetAccountsManager(acctMgr)
 
 	compMgr := companion.NewManager(filepath.Join(homeDir, "companion"), st, eng, reg)

@@ -53,7 +53,7 @@ func TestOnboardingAutoProvisionLifecycle(t *testing.T) {
 		srv := New(st, eng, reg)
 		defer srv.Close()
 
-		acctMgr := accounts.NewManager(filepath.Join(t.TempDir(), "accounts.json"))
+		acctMgr := newTestAccountsManager(filepath.Join(t.TempDir(), "accounts.json"))
 		srv.SetAccountsManager(acctMgr)
 		srv.harnessState.mu.Lock()
 		srv.harnessState.cache = []runtime.DetectedHarness{
@@ -200,7 +200,7 @@ func TestOnboardingAutoProvisionLifecycle(t *testing.T) {
 		srv := New(st, eng, reg)
 		defer srv.Close()
 
-		acctMgr := accounts.NewManager(filepath.Join(t.TempDir(), "accounts.json"))
+		acctMgr := newTestAccountsManager(filepath.Join(t.TempDir(), "accounts.json"))
 		srv.SetAccountsManager(acctMgr)
 		srv.harnessState.mu.Lock()
 		srv.harnessState.cache = []runtime.DetectedHarness{

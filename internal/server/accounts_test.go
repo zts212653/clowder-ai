@@ -39,7 +39,7 @@ func isolateAccountsTestEnv(t *testing.T) string {
 func TestAccountsRESTEndpointsAndSecretRedaction(t *testing.T) {
 	tmp := isolateAccountsTestEnv(t)
 	srv, _, _, _ := newTestServer(t)
-	srv.SetAccountsManager(accounts.NewManager(filepath.Join(tmp, "accounts.json")))
+	srv.SetAccountsManager(newTestAccountsManager(filepath.Join(tmp, "accounts.json")))
 	h := srv.Handler()
 
 	// 1. Add a Claude setup-token.
@@ -92,7 +92,7 @@ func TestAgentIndependentAccountBindingEndToEnd(t *testing.T) {
 	tmp := isolateAccountsTestEnv(t)
 	ctx := context.Background()
 	srv, st, _, _ := newTestServer(t)
-	mgr := accounts.NewManager(filepath.Join(tmp, "accounts.json"))
+	mgr := newTestAccountsManager(filepath.Join(tmp, "accounts.json"))
 	srv.SetAccountsManager(mgr)
 	h := srv.Handler()
 
@@ -160,7 +160,7 @@ func TestAccountsAPIProvidersHTTP(t *testing.T) {
 	defer st.Close()
 	srv := New(st, nil, runtime.NewDefaultRegistry())
 	defer srv.Close()
-	srv.SetAccountsManager(accounts.NewManager(filepath.Join(tmp, "accounts.json")))
+	srv.SetAccountsManager(newTestAccountsManager(filepath.Join(tmp, "accounts.json")))
 	h := srv.Handler()
 
 	// 1. Create API provider without leaking raw apiKey.
@@ -267,7 +267,7 @@ func TestUnboundCodexAgentRunsWithIsolatedCodexHome(t *testing.T) {
 	}()
 
 	vaultDir := filepath.Join(tmp, "clowder-data")
-	srv.SetAccountsManager(accounts.NewManager(filepath.Join(vaultDir, "accounts.json")))
+	srv.SetAccountsManager(newTestAccountsManager(filepath.Join(vaultDir, "accounts.json")))
 
 	ag, err := st.CreateAgent(ctx, store.Agent{Name: "codex-default", DisplayName: "砚砚", Adapter: "codex", Available: true})
 	if err != nil {
@@ -314,7 +314,7 @@ func TestAccountDeleteSoleLiveAndRediscoverEndpoints(t *testing.T) {
 	t.Setenv("GROK_HOME", hostGrokHome)
 
 	srv, _, _, _ := newTestServer(t)
-	srv.SetAccountsManager(accounts.NewManager(filepath.Join(tmp, "accounts.json")))
+	srv.SetAccountsManager(newTestAccountsManager(filepath.Join(tmp, "accounts.json")))
 	h := srv.Handler()
 
 	// 1. Discover sole active live Grok account.
@@ -378,7 +378,7 @@ func TestAPIProviderAndTokenEndpointsRejectNewlineInjection(t *testing.T) {
 	}
 
 	srv, _, _, _ := newTestServer(t)
-	srv.SetAccountsManager(accounts.NewManager(filepath.Join(home, "accounts.json")))
+	srv.SetAccountsManager(newTestAccountsManager(filepath.Join(home, "accounts.json")))
 	h := srv.Handler()
 
 	assertBadRequestNoPathLeak := func(label string, rec *httptest.ResponseRecorder) {
@@ -448,7 +448,7 @@ func TestUnboundCodexProviderIgnoresOfficialAccounts(t *testing.T) {
 		if err = os.WriteFile(path, raw, 0600); err != nil {
 			t.Fatal(err)
 		}
-		mgr := accounts.NewManager(path)
+		mgr := newTestAccountsManager(path)
 		srv := Server{accounts: mgr}
 		if got := mgr.CheckAgentAccountReadiness("codex", "").ExplicitlyInvalid; got != (lapsed != "") {
 			t.Fatal("unexpected official readiness", got)
@@ -491,7 +491,7 @@ func TestAccountsAndProviderKeyReorderEndpoints(t *testing.T) {
 	if err := os.WriteFile(vaultPath, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mgr := accounts.NewManager(vaultPath)
+	mgr := newTestAccountsManager(vaultPath)
 	srv.SetAccountsManager(mgr)
 	h := srv.Handler()
 

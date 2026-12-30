@@ -19,7 +19,7 @@ import (
 func TestPatchAgentPartialMergePreservesOmittedFieldsAndRouting(t *testing.T) {
 	tmp := isolateAccountsTestEnv(t)
 	srv, st, _, _ := newTestServer(t)
-	srv.SetAccountsManager(accounts.NewManager(filepath.Join(tmp, "accounts.json")))
+	srv.SetAccountsManager(newTestAccountsManager(filepath.Join(tmp, "accounts.json")))
 	h := srv.Handler()
 
 	var accCreated struct {
@@ -119,7 +119,7 @@ func TestPatchAgentPartialMergePreservesOmittedFieldsAndRouting(t *testing.T) {
 func TestPatchAgentSwitchAdapterClearsStaleAccountAndTierWhilePreservingOtherFields(t *testing.T) {
 	tmp := isolateAccountsTestEnv(t)
 	srv, st, _, _ := newTestServer(t)
-	srv.SetAccountsManager(accounts.NewManager(filepath.Join(tmp, "accounts.json")))
+	srv.SetAccountsManager(newTestAccountsManager(filepath.Join(tmp, "accounts.json")))
 	h := srv.Handler()
 
 	var accCreated struct {

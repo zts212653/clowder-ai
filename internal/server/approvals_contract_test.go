@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meow-club/clowder-ai-air/internal/accounts"
 	"github.com/meow-club/clowder-ai-air/internal/elevate"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
@@ -370,7 +369,7 @@ func TestApprovalStaleTargetsFailCleanlyOnResolve(t *testing.T) {
 	srv, st, _, _ := newTestServer(t, store.Agent{
 		ID: "mock-cat", Name: "mock-cat", DisplayName: "斑斑", Adapter: "mock", Model: "mock-v1", Available: true,
 	})
-	accMgr := accounts.NewManager(filepath.Join(t.TempDir(), "accounts.json"))
+	accMgr := newTestAccountsManager(filepath.Join(t.TempDir(), "accounts.json"))
 	srv.SetAccountsManager(accMgr)
 	tp, err := st.CreateTopic(ctx, store.Topic{Title: "审批失效目标测试话题"}, nil)
 	if err != nil {

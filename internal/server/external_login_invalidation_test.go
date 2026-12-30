@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meow-club/clowder-ai-air/internal/accounts"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -75,7 +74,7 @@ func TestExternalPiLoginInvalidatesHarnessesAndReadiness(t *testing.T) {
 	ctx := context.Background()
 	piDir := isolateExternalLoginTestEnv(t)
 	srv, st := newTestSecurityServer(t)
-	mgr := accounts.NewManager(filepath.Join(t.TempDir(), "accounts.json"))
+	mgr := newTestAccountsManager(filepath.Join(t.TempDir(), "accounts.json"))
 	srv.SetAccountsManager(mgr)
 
 	agent, err := st.CreateAgent(ctx, store.Agent{

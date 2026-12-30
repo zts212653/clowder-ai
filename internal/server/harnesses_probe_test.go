@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/meow-club/clowder-ai-air/internal/accounts"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -452,7 +451,7 @@ func TestHarnessesFallbackToManagedVaultAccounts(t *testing.T) {
 	writeHelperCLIWrapper(t, binDir, "codex")
 
 	vaultPath := filepath.Join(t.TempDir(), "accounts.json")
-	mgr := accounts.NewManager(vaultPath)
+	mgr := newTestAccountsManager(vaultPath)
 	srv.SetAccountsManager(mgr)
 
 	// 1. Clean host with empty vault -> both logged_out; agy falls back to static models.

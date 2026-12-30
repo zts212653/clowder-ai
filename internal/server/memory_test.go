@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/meow-club/clowder-ai-air/internal/accounts"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/library"
@@ -142,7 +141,7 @@ func TestMemoryHTTPContractCompleterDreamAutoExtractAndPersistence(t *testing.T)
 	eng := engine.New(st, reg)
 	srv := New(st, eng, reg)
 	srv.SetLibraryManager(libMgr)
-	srv.SetAccountsManager(accounts.NewManager(filepath.Join(root, "accounts.json")))
+	srv.SetAccountsManager(newTestAccountsManager(filepath.Join(root, "accounts.json")))
 	srv.SetBrowserEnv("http://127.0.0.1:3030", "/usr/local/bin/clowder")
 	closed := false
 	defer func() {
