@@ -29,11 +29,13 @@
   position: absolute;
   top: 4px;
   bottom: 4px;
-  width: 18px;
+  width: 20px;
+  border-radius: 7px;
   pointer-events: auto;
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: background 140ms ease;
 }
 
 .is-reading:first-child {
@@ -46,17 +48,26 @@
 
 .is-reading::after {
   content: "";
-  width: 2px;
-  height: 18px;
+  width: 3px;
+  height: 24px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--ink-strong) 10%, transparent);
+  background: color-mix(in srgb, var(--ink-strong) 22%, transparent);
   transition: background 140ms ease, height 140ms ease, width 120ms ease;
 }
 
+:where(.composer-stage:hover) .is-reading::after {
+  height: 30px;
+  background: color-mix(in srgb, var(--ink-strong) 34%, transparent);
+}
+
+.is-reading:hover {
+  background: var(--hover);
+}
+
 .is-reading:hover::after {
-  width: 2.5px;
-  height: 28px;
-  background: color-mix(in srgb, var(--ink-strong) 28%, transparent);
+  width: 3.5px;
+  height: 36px;
+  background: color-mix(in srgb, var(--ink-strong) 54%, transparent);
 }
 
 .is-reading:focus-visible {
@@ -66,18 +77,19 @@
 }
 
 .is-reading:focus-visible::after {
-  width: 3px;
-  height: 32px;
+  width: 3.5px;
+  height: 36px;
   background: var(--blue);
 }
 
 .is-reading.is-dragging::after {
-  width: 3px;
-  height: 36px;
-  background: color-mix(in srgb, var(--blue) 60%, transparent);
+  width: 3.5px;
+  height: 40px;
+  background: color-mix(in srgb, var(--blue) 75%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .pane-resizer.is-reading,
   .is-reading::after {
     transition: none;
   }

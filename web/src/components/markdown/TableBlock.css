@@ -1,0 +1,52 @@
+/* Sticky top-right toolbar and viewport-docked horizontal scrollbar for wide/tall tables. */
+
+.md-table-sticky-bar {
+  position: sticky;
+  top: 8px;
+  z-index: 3;
+  height: 32px;
+  margin-bottom: -32px;
+  padding: 4px 4px 0 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  pointer-events: none;
+}
+
+.md-table-xscroll {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .md-table-outer.is-overflow-x .md-table-wrap {
+    scrollbar-width: none;
+  }
+
+  .md-table-outer.is-overflow-x .md-table-wrap::-webkit-scrollbar {
+    display: none;
+    height: 0;
+  }
+
+  .md-table-xscroll {
+    display: block;
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    overflow-x: auto;
+    overflow-y: hidden;
+    min-height: 12px;
+    padding-top: 2px;
+    background: var(--paper);
+    border-top: 1px solid var(--hairline);
+    border-radius: 0 0 6px 6px;
+  }
+
+  .md-table-xscroll::-webkit-scrollbar {
+    height: 10px;
+  }
+
+  .md-table-xscroll-inner {
+    height: 1px;
+    pointer-events: none;
+  }
+}

@@ -97,6 +97,25 @@ export function serializeTableMarkdown(table: ExtractedTable): string {
   return lines.join("\n");
 }
 
+export interface TableScrollState {
+  left: boolean;
+  right: boolean;
+  scrollWidth: number;
+}
+
+export function computeTableScrollState(
+  scrollLeft: number,
+  clientWidth: number,
+  scrollWidth: number,
+): TableScrollState {
+  const overflowX = scrollWidth - clientWidth > 2;
+  return {
+    left: overflowX && scrollLeft > 2,
+    right: overflowX && scrollLeft + clientWidth < scrollWidth - 2,
+    scrollWidth: overflowX ? Math.ceil(scrollWidth) : 0,
+  };
+}
+
 export function serializeTableTsv(table: ExtractedTable): string {
   const lines: string[] = [];
   if (table.headers.length > 0) {
