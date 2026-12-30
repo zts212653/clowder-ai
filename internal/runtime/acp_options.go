@@ -389,14 +389,8 @@ func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta *acpSessio
 	requested := model
 	opt := findACPConfigOption(meta.ConfigOptions, "model")
 	var before string
-	var catalog []string
 	if opt != nil {
 		before = strings.TrimSpace(opt.CurrentValue)
-		for _, c := range opt.flatChoices() {
-			if v := strings.TrimSpace(c.Value); v != "" {
-				catalog = append(catalog, v)
-			}
-		}
 		if normalizedModel, inferredEffort := resolveACPModelOption(opt, model); normalizedModel != "" {
 			model = normalizedModel
 			if effort == "" && inferredEffort != "" {
@@ -405,19 +399,8 @@ func applyACPModelOption(ctx context.Context, conn *jsonrpcConn, meta *acpSessio
 		}
 	} else if meta.Models != nil {
 		before = strings.TrimSpace(meta.Models.CurrentModelID)
-		for _, m := range meta.Models.AvailableModels {
-			if id := firstNonEmptyStr(m.ModelID, m.ID); id != "" {
-				catalog = append(catalog, id)
-			}
-		}
-		if len(catalog) > 0 {
+		if len(meta.Models.AvailableModels) > 0 {
 			model = resolveACPFlatModelID(meta.Models.AvailableModels, model)
-		}
-	}
-	if len(catalog) > 0 && !slices.Contains(catalog, model) {
-		applog.Warn("runtime", "acp.model_not_in_catalog", "session", applog.ShortID(meta.SessionID), "requested", requested, "resolved", model, "current", before, "strict", strict)
-		if strict {
-			return "", "", false, effort, fmt.Errorf("requested model %q is not in advertised ACP model catalog", requested)
 		}
 	}
 	if !forceApply && before == model && (opt != nil || meta.Models != nil) {

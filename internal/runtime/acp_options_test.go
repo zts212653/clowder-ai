@@ -1260,12 +1260,52 @@ func TestACPOptionsModelSwitchValidation(t *testing.T) {
 		})
 	}
 
+	t.Run("strict forwards unlisted custom-provider model when server accepts switch", func(t *testing.T) {
+		logFile := filepath.Join(t.TempDir(), "rpc.jsonl")
+		runner := &ACPRunner{
+			Binary:                    os.Args[0],
+			Args:                      []string{"-test.run=^TestACPOptionsHelperProcess$"},
+			RequireModelOptionSuccess: true,
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		handle, err := runner.Run(ctx, RunRequest{
+			Prompt: "hello",
+			Model:  "custom-provider/dynamic-model",
+			Env: map[string]string{
+				"GO_WANT_ACP_OPTIONS_HELPER": "prefixed_catalog",
+				"ACP_OPTIONS_LOG_FILE":       logFile,
+			},
+		})
+		if err != nil {
+			t.Fatalf("expected unlisted custom-provider model to succeed when server applies it, got %v", err)
+		}
+		var initModel string
+		for ev := range handle.Events() {
+			if ev.Kind == EventSessionInit {
+				initModel = ev.Model
+			}
+			if ev.Kind == EventModelUpdate {
+				t.Fatalf("unexpected EventModelUpdate on accepted switch: %+v", ev)
+			}
+		}
+		if initModel != "custom-provider/dynamic-model" {
+			t.Fatalf("EventSessionInit.Model = %q, want custom-provider/dynamic-model", initModel)
+		}
+		raw, rErr := os.ReadFile(logFile)
+		if rErr != nil {
+			t.Fatalf("read rpc log: %v", rErr)
+		}
+		if !strings.Contains(string(raw), `"custom-provider/dynamic-model"`) || !strings.Contains(string(raw), `"session/prompt"`) {
+			t.Fatalf("expected set_config_option and session/prompt for custom-provider/dynamic-model, got %s", string(raw))
+		}
+	})
+
 	for _, tc := range []struct {
 		name     string
 		scenario string
 		model    string
 	}{
-		{"unlisted model", "prefixed_catalog", "nonexistent-model"},
 		{"rpc error", "model_set_rpc_error", "MiniMax-M4"},
 		{"unapplied reply", "model_not_applied", "MiniMax-M4"},
 	} {
