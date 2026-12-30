@@ -262,81 +262,11 @@ export function buildTraySocialAlertDrafts(args: {
   let totalUnread = 0;
   for (const d of drafts) totalUnread += d.unread;
 
-  // Keep the full unread list so flash tracking sees conversations beyond the 8-row popover window.
   return {
     items: drafts,
     totalUnread,
     topicIds,
   };
-}
-
-export interface TraySocialFlashTracker {
-  initialized: boolean;
-  seq: number;
-  lastKey: string;
-  byTopic: Map<string, { unread: number; activityAt: string }>;
-}
-
-export function createTraySocialFlashTracker(): TraySocialFlashTracker {
-  return {
-    initialized: false,
-    seq: 0,
-    lastKey: "",
-    byTopic: new Map(),
-  };
-}
-
-export interface AdvanceTrayFlashOptions {
-  /** False before the initial topic snapshot finishes loading so startup unread never flashes. */
-  ready?: boolean;
-  /** False when muted or alerts disabled: keeps tracking baseline without flashing. */
-  allowFlash?: boolean;
-}
-
-/**
- * Advances flashKey only when an unread social conversation genuinely arrives or grows
- * after the initial snapshot — reading/clearing items, muting, or overflow promotion
- * beyond the 8-item popover window will not spuriously trigger a flash.
- */
-export function advanceTraySocialFlashKey(
-  tracker: TraySocialFlashTracker,
-  allItems: readonly Pick<TraySocialAlertDraft, "topicId" | "unread" | "activityAt">[],
-  opts: AdvanceTrayFlashOptions = {},
-): string {
-  const ready = opts.ready !== false;
-  const allowFlash = opts.allowFlash !== false;
-  if (!ready) {
-    return tracker.lastKey;
-  }
-
-  const nextMap = new Map<string, { unread: number; activityAt: string }>();
-  let hasNewIncoming = false;
-
-  for (const it of allItems) {
-    nextMap.set(it.topicId, { unread: it.unread, activityAt: it.activityAt });
-    if (!tracker.initialized) continue;
-    const prev = tracker.byTopic.get(it.topicId);
-    if (!prev || it.unread > prev.unread) {
-      hasNewIncoming = true;
-    } else if (it.activityAt && prev.activityAt && it.activityAt !== prev.activityAt) {
-      const nextTs = Date.parse(it.activityAt);
-      const prevTs = Date.parse(prev.activityAt);
-      if (!Number.isNaN(nextTs) && (Number.isNaN(prevTs) || nextTs > prevTs)) {
-        hasNewIncoming = true;
-      }
-    }
-  }
-
-  tracker.byTopic = nextMap;
-  tracker.initialized = true;
-  if (!allowFlash || allItems.length === 0) {
-    // The desktop forgets its last flash when alerts are disabled.
-    tracker.lastKey = "";
-  } else if (hasNewIncoming) {
-    tracker.seq += 1;
-    tracker.lastKey = `${tracker.seq}:${allItems[0].topicId}:${allItems[0].unread}`;
-  }
-  return tracker.lastKey;
 }
 
 const LIGHT_TONE_PALETTE: Record<HumanAvatarTone | "theme", { bg: string; fg: string }> = {

@@ -56,7 +56,7 @@ export function DataView({
   onMemoryFocusConsumed,
   onOpenMemberSettings,
 }: DataViewProps) {
-  const { L } = useI18n();
+  const { L, t } = useI18n();
   const [tab, setTab] = useState<DataTab>(() => (memoryFocusTick > 0 ? "memory" : "commons"));
   // One header stays mounted across tabs; each panel portals its own actions into it.
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
@@ -85,10 +85,10 @@ export function DataView({
   return (
     <div className="data-island">
       <PageHeader
-        title={L("数据", "Data")}
+        title={t("nav.data")}
         tabs={
           <PageHeaderTabs
-            ariaLabel={L("数据页签", "Data tabs")}
+            ariaLabel={L("数据与记忆页签", "Data & Memory tabs")}
             idPrefix="data"
             items={[
               { id: "commons", label: L("共享库", "Shared DB") },

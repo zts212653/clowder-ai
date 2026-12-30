@@ -256,10 +256,6 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
   const windowState = useDesktopWindowAndBadges({
     focusState,
     topics: workspace.topics,
-    topicsLoaded:
-      workspace.topicsLoaded &&
-      extras.groupsSnapshot !== null &&
-      extras.friendsSnapshot !== null,
     pendingApprovals: workspace.pendingApprovals,
     socialItems: socialHub.socialItems,
     friends: extras.friendsSnapshot?.friends ?? [],

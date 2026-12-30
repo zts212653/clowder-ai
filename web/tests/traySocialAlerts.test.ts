@@ -6,10 +6,8 @@ import { countUnreadBadgeTopics } from "../src/lib/inbox.ts";
 import { normalizeNotificationPrefs } from "../src/lib/notifications.ts";
 import { buildSidebarSocialBuckets } from "../src/lib/sidebarCatGroups.ts";
 import {
-  advanceTraySocialFlashKey,
   buildDesktopTraySocialPayload,
   buildTraySocialAlertDrafts,
-  createTraySocialFlashTracker,
 } from "../src/lib/traySocialAlerts.ts";
 import { makeApproval, makeTopic } from "./_helpers.ts";
 
@@ -183,45 +181,13 @@ test("buildTraySocialAlertDrafts collects real unread social chats and keeps app
   );
 });
 
-test("advanceTraySocialFlashKey handles startup loading, mute, and >8 overflow promotion without false flashes", async () => {
-  const tracker = createTraySocialFlashTracker();
-
-  // Before initial topics load, empty renders must not mark tracker initialized.
-  assert.equal(advanceTraySocialFlashKey(tracker, [], { ready: false }), "");
-  assert.equal(tracker.initialized, false);
-
-  // Initial snapshot arrives with 9 unread chats -> establishes baseline without flashing.
+test("buildDesktopTraySocialPayload caps rendered rows at 8 while preserving totalUnread and flashKey", async () => {
   const nine = Array.from({ length: 9 }, (_, i) => ({
     topicId: `f-${i}`,
     unread: 1,
     activityAt: `2026-12-29T10:${String(20 - i).padStart(2, "0")}:00Z`,
   }));
-  assert.equal(advanceTraySocialFlashKey(tracker, nine, { ready: true, allowFlash: true }), "");
-  assert.equal(tracker.initialized, true);
 
-  // Reading the top chat promotes f-8 into the top-8 popover window -> must NOT flash.
-  assert.equal(advanceTraySocialFlashKey(tracker, nine.slice(1), { ready: true, allowFlash: true }), "");
-
-  // New message arrives while muted -> updates baseline silently, must NOT flash.
-  const whileMuted = [
-    { topicId: "f-1", unread: 2, activityAt: "2026-12-29T10:25:00Z" },
-    ...nine.slice(2),
-  ];
-  assert.equal(advanceTraySocialFlashKey(tracker, whileMuted, { ready: true, allowFlash: false }), "");
-
-  // Unmuting without new traffic still does NOT retroactively flash.
-  assert.equal(advanceTraySocialFlashKey(tracker, whileMuted, { ready: true, allowFlash: true }), "");
-
-  // Genuine new arrival while unmuted triggers flash.
-  const incoming = [{ topicId: "f-new", unread: 1, activityAt: "2026-12-29T10:26:00Z" }, ...whileMuted];
-  const k1 = advanceTraySocialFlashKey(tracker, incoming);
-  assert.notEqual(k1, "");
-
-  // Turning alerts back on must not replay a flash that the desktop has already shown.
-  advanceTraySocialFlashKey(tracker, incoming, { allowFlash: false });
-  assert.equal(advanceTraySocialFlashKey(tracker, incoming), "");
-
-  // Popover payload still caps rendered rows at 8 while keeping full totalUnread.
   const payload = await buildDesktopTraySocialPayload({
     mode: "dot",
     hidePreview: false,
@@ -235,10 +201,11 @@ test("advanceTraySocialFlashKey handles startup loading, mute, and >8 overflow p
       avatar: { kind: "mono" as const, key: `mo:${it.topicId}`, initial: "F", tone: "blue" as const },
     })),
     totalUnread: 9,
-    flashKey: k1,
+    flashKey: "active",
   });
   assert.equal(payload.items?.length, 8);
   assert.equal(payload.totalUnread, 9);
+  assert.equal(payload.flashKey, "active");
 });
 
 test("supportsDesktopTraySocial enables darwin/windows and falls back on linux", () => {

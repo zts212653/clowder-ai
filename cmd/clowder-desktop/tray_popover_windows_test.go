@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"github.com/wailsapp/wails/v3/pkg/w32"
 )
 
 func renderPopoverOffscreenDIB(t *testing.T, p *windowsTrayPopover, w, h int, st trayPopoverState) []byte {
@@ -164,4 +166,30 @@ func TestWindowsTrayPopoverLifecycleAndPaint(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	pop.Hide()
 	time.Sleep(30 * time.Millisecond)
+
+	// WM_MOUSEMOVE on Wails' systray callback message must drive hover even when
+	// NIF_SHOWTIP suppresses NIN_POPUPOPEN, and click events must dismiss it.
+	trayHoverWindowProc(0, wmWailsSystray, 0, w32.WM_MOUSEMOVE)
+	deadline := time.Now().Add(800 * time.Millisecond)
+	var hasAnchor bool
+	for time.Now().Before(deadline) {
+		pop.mu.Lock()
+		hasAnchor = pop.anchorHint.Width() > 0 && pop.anchorHint.Height() > 0
+		pop.mu.Unlock()
+		if hasAnchor {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !hasAnchor {
+		t.Fatal("expected WM_MOUSEMOVE via trayHoverWindowProc to populate anchorHint")
+	}
+	trayHoverWindowProc(0, wmWailsSystray, 0, w32.WM_LBUTTONUP)
+	time.Sleep(25 * time.Millisecond)
+
+	hicon, err := w32.CreateSmallHIconFromImage(blankTrayIconPNG())
+	if err != nil || hicon == 0 {
+		t.Fatalf("CreateSmallHIconFromImage(blankTrayIconPNG) failed: hicon=%v err=%v", hicon, err)
+	}
+	w32.DestroyIcon(hicon)
 }

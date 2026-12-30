@@ -101,6 +101,7 @@ func embeddedBrowserOwnsActivation() bool {
 }
 
 func desktopWindowProc(hwnd uintptr, msg uint32, wp, lp uintptr) (uintptr, bool) {
+	trayHoverWindowProc(hwnd, msg, wp, lp)
 	if ret, handled := browserWindowProc(hwnd, msg, wp, lp); handled {
 		return ret, true
 	}
