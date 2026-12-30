@@ -1,4 +1,4 @@
-//go:build !darwin || ios || purego
+//go:build (!darwin && !windows) || ios || purego
 
 package main
 
@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"runtime"
 
-	"github.com/meow-club/clowder-ai-air/internal/opener"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
@@ -25,12 +24,15 @@ func queryNativePermissionState(ns *notifications.NotificationService) string {
 }
 
 func canOpenOSNotificationSettings() bool {
-	return runtime.GOOS == "windows"
+	return false
 }
 
 func openOSNotificationSettings() error {
-	if runtime.GOOS == "windows" {
-		return opener.OpenNotificationSettings()
-	}
 	return fmt.Errorf("opening notification settings is not supported on %s", runtime.GOOS)
+}
+
+func prepareNativeNotifications(_ *notifications.NotificationService) {}
+
+func sendNativeNotification(ns *notifications.NotificationService, opts notifications.NotificationOptions) error {
+	return ns.SendNotification(opts)
 }
