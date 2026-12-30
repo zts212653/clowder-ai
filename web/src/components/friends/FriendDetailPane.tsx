@@ -499,7 +499,7 @@ export function FriendDetailPane({
         onSavePrivacy={handleSavePrivacy}
       />
 
-      <div className="friends-card">
+      <div className="friends-card fd-sec-block">
         <div className="mute-toggle-row">
           <div className="mute-toggle-meta">
             <div className="mute-toggle-title">

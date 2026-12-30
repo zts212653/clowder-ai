@@ -628,6 +628,13 @@
   flex-shrink: 0;
 }
 
+.inset-hint {
+  padding: 0 13px 10px;
+  font-size: 0.82143rem;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+
 .inset-ghost-btn {
   min-height: 28px;
   padding: 2px 8px;
