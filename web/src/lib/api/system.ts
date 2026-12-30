@@ -278,6 +278,11 @@ export const systemApi = {
       `/api/v1/plugins/${encodeURIComponent(id)}/settings/test`,
       { method: "POST", body: JSON.stringify(body) },
     ),
+  restartPluginService: (id: string) =>
+    req<{ restarted: string; plugins: PluginInfo[]; revision?: number }>(
+      `/api/v1/plugins/${encodeURIComponent(id)}/service/restart`,
+      { method: "POST" },
+    ),
   removePlugin: (id: string) =>
     req<{ removed: string; plugins: PluginInfo[]; revision?: number }>(`/api/v1/plugins/${encodeURIComponent(id)}`, {
       method: "DELETE",
