@@ -6,23 +6,15 @@ import type { ThemeAction } from "../../lib/themeEditor";
 export type ThemeCardActions = { open: (a: ThemeAction, trigger: HTMLButtonElement) => void; download: (id: string) => void };
 
 function ThumbSidebar({ isNewTopicBottom }: { isNewTopicBottom: boolean }) {
+  const active = <span className="general-thumb-dot is-on" />;
   return (
     <div className={`general-thumb-sb${isNewTopicBottom ? " is-btn-bottom" : ""}`}>
-      {isNewTopicBottom ? (
-        <>
-          <div className="general-thumb-sb-lines">
-            <span className="general-thumb-dot" />
-            <span className="general-thumb-dot" />
-          </div>
-          <span className="general-thumb-dot is-on" />
-        </>
-      ) : (
-        <div className="general-thumb-sb-lines">
-          <span className="general-thumb-dot is-on" />
-          <span className="general-thumb-dot" />
-          <span className="general-thumb-dot" />
-        </div>
-      )}
+      <div className="general-thumb-sb-lines">
+        {!isNewTopicBottom && active}
+        <span className="general-thumb-dot" />
+        <span className="general-thumb-dot" />
+      </div>
+      {isNewTopicBottom && active}
     </div>
   );
 }
@@ -100,13 +92,13 @@ export function StyleCard({
       {card}
       <div className="theme-card-actions">
         {plugin?.sourceType === "theme-editor" && (
-          <button type="button" onClick={(e) => manage.open({ kind: "edit", id }, e.currentTarget)}>
+          <button type="button" className="btn ghost" onClick={(e) => manage.open({ kind: "edit", id }, e.currentTarget)}>
             <Pencil size={13} />
             {L("编辑", "Edit")}
           </button>
         )}
         <button
-          type="button"
+          type="button" className="btn ghost"
           onClick={(e) => manage.open({ kind: "copy", id, template: !!style }, e.currentTarget)}
         >
           <Copy size={13} />
@@ -114,7 +106,7 @@ export function StyleCard({
         </button>
         {plugin && (
           <button
-            type="button"
+            type="button" className="btn ghost"
             onClick={() => manage.download(id)}
             title={L("导出 ZIP，不含个人壁纸", "Export ZIP without personal wallpaper")}
           >

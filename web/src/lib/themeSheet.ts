@@ -1,6 +1,6 @@
 // Trusted local stylesheets, never plugin script. Only packaged assets are
 // resolved, before the currently installed sheet is replaced.
-export const asset = /url\("((?:assets\/)[a-zA-Z0-9_-][a-zA-Z0-9._-]*\.(?:woff2|png|webp|svg))"\)/g;
+const asset = /url\("((?:assets\/)[a-zA-Z0-9_-][a-zA-Z0-9._-]*\.(?:woff2|png|webp|svg))"\)/g;
 
 export function themeSource(text: string, id: string) {
   const css = text.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -34,22 +34,31 @@ export async function loadThemeSheet(id: string, signal: AbortSignal) {
     return blob;
   }
   const text = await (await file("theme.css", 256 * 1024)).text();
+  const { sheet, dispose } = await prepareThemeSheet(text, id, name => file(name, 4 * 1024 * 1024));
+  return {
+    sheet,
+    dispose() {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet);
+      dispose();
+    },
+  };
+}
+
+// Preview and activation enforce the same rules and share one URL per distinct file.
+export async function prepareThemeSheet(text: string, id: string, read: (name: string) => Blob | Promise<Blob>) {
   const { css, files } = themeSource(text, id);
   const urls = new Map<string, string>();
   const sheet = new CSSStyleSheet();
   function dispose() {
-    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
     for (const url of urls.values()) URL.revokeObjectURL(url);
     urls.clear();
   }
   try {
-    for (const name of files) {
-      const blob = await file(name, 4 * 1024 * 1024);
-      urls.set(name, URL.createObjectURL(blob));
-    }
-    sheet.replaceSync(css.replace(asset, (_, name) => 'url("' + urls.get(name) + '")'));
+    for (const name of files) urls.set(name, URL.createObjectURL(await read(name)));
+    const resolved = css.replace(asset, (_, name: string) => 'url("' + urls.get(name) + '")');
+    sheet.replaceSync(resolved);
     validateThemeRules(sheet, id);
-    return { sheet, dispose };
+    return { sheet, css: resolved, dispose };
   } catch (e) {
     dispose();
     throw e;
@@ -58,7 +67,7 @@ export async function loadThemeSheet(id: string, signal: AbortSignal) {
 
 // CSSOM has already parsed strings, pseudo-classes and conditional groups.
 // Only split selector lists at top-level commas.
-export function validateThemeRules(sheet: CSSStyleSheet, id: string) {
+function validateThemeRules(sheet: CSSStyleSheet, id: string) {
   const scope = ':root[data-air-theme="' + id + '"]';
   let root = false;
   function visit(rules: CSSRuleList, depth: number) {

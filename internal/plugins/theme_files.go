@@ -65,7 +65,7 @@ func validThemePath(name string) bool {
 			return false
 		}
 	}
-	return fs.ValidPath(name) && name != "." && !strings.ContainsAny(name, "\\:\x00") && filepath.IsLocal(filepath.FromSlash(name)) && !strings.HasSuffix(name, ".") && !strings.HasSuffix(name, " ")
+	return fs.ValidPath(name) && name != "." && !strings.ContainsAny(name, "\\:\x00") && filepath.IsLocal(filepath.FromSlash(name))
 }
 
 type themeReader struct {
@@ -75,8 +75,7 @@ type themeReader struct {
 }
 
 func newThemeReader() *themeReader { return &themeReader{themeFiles{}, map[string]bool{}, 9 << 20} }
-func (r *themeReader) add(name string, src io.ReadCloser) error {
-	defer src.Close()
+func (r *themeReader) add(name string, size uint64, open func() (io.ReadCloser, error)) error {
 	key := strings.ToLower(name)
 	limit := entryLimit(name)
 	if limit == 0 || !validThemePath(name) || r.seen[key] {
@@ -86,6 +85,14 @@ func (r *themeReader) add(name string, src io.ReadCloser) error {
 		return ErrThemeSize
 	}
 	limit = min(limit, r.budget)
+	if size > uint64(limit) {
+		return ErrThemeSize
+	}
+	src, err := open()
+	if err != nil {
+		return errPackage
+	}
+	defer src.Close()
 	data, err := io.ReadAll(io.LimitReader(src, int64(limit+1)))
 	if err != nil || len(data) == 0 {
 		return errPackage
@@ -143,17 +150,7 @@ func readThemeZip(data []byte) (themeFiles, error) {
 			dirs[rel] = true
 			continue
 		}
-		if entryLimit(rel) == 0 {
-			return nil, errPackage
-		}
-		if f.UncompressedSize64 > uint64(entryLimit(rel)) {
-			return nil, ErrThemeSize
-		}
-		src, err := f.Open()
-		if err != nil {
-			return nil, errPackage
-		}
-		if err = r.add(rel, src); err != nil {
+		if err = r.add(rel, f.UncompressedSize64, f.Open); err != nil {
 			return nil, err
 		}
 	}
@@ -187,14 +184,12 @@ func readThemeDir(dir string, managed bool) (themeFiles, error) {
 		if !managed && entryLimit(name) == 0 {
 			return nil
 		}
-		if !d.Type().IsRegular() || entryLimit(name) == 0 {
+		if !d.Type().IsRegular() {
 			return errPackage
 		}
-		f, err := root.Open(filepath.FromSlash(name))
-		if err != nil {
-			return errPackage
-		}
-		return r.add(name, f)
+		return r.add(name, 0, func() (io.ReadCloser, error) {
+			return root.Open(filepath.FromSlash(name))
+		})
 	})
 	return r.files, err
 }

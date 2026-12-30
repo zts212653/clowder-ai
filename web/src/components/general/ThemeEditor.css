@@ -45,8 +45,7 @@
   line-height: 1.5;
 }
 .theme-drawer :is(header, footer),
-.theme-row,
-.theme-mode {
+.theme-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -92,57 +91,30 @@
 .theme-row {
   justify-content: space-between;
 }
-.theme-drawer :is(button, .theme-pick),
+.theme-drawer .btn,
+.theme-name input {
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+}
 .theme-name input {
   font: inherit;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--r-md);
-  background: var(--card);
   color: var(--ink);
-  padding: 6px 10px;
-  min-height: 32px;
-}
-.theme-drawer :is(button, .theme-pick) {
-  cursor: pointer;
-}
-.theme-drawer button:hover:not(:disabled),
-.theme-drawer .theme-pick:hover {
-  background: var(--hover);
-}
-.theme-drawer button:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-.theme-drawer button.primary,
-.theme-drawer button.primary:hover:not(:disabled) {
-  background: var(--blue-solid);
-  color: var(--blue-on-solid);
-  border-color: transparent;
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  min-width: 0;
 }
 .theme-mode {
-  padding: 3px;
-  border-radius: var(--r-md);
-  background: var(--subtle);
-  gap: 2px;
-}
-.theme-row .theme-mode {
-  flex-wrap: wrap;
   max-width: 100%;
+  flex-wrap: wrap;
 }
-.theme-mode button {
-  min-width: max-content;
+.theme-mode .seg-btn {
   flex: 1;
-  background: transparent;
-  border-color: transparent;
+  min-width: max-content;
+  min-height: 32px;
 }
-.theme-mode button[aria-pressed="true"] {
-  background: var(--card);
+.theme-mode .is-active {
   color: var(--blue);
-  box-shadow: 0 1px 3px var(--hairline);
 }
 .theme-info,
 .theme-name {
@@ -209,19 +181,6 @@
   padding: 0;
   cursor: pointer;
 }
-.theme-pick {
-  position: relative;
-  overflow: hidden;
-}
-.theme-pick input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  max-width: 100%;
-}
-.theme-pick:focus-within {
-  outline: 2px solid var(--blue);
-}
 .theme-row input[type="range"] {
   max-width: 56%;
   accent-color: var(--blue);
@@ -243,7 +202,7 @@
     padding: 12px;
     gap: 10px;
   }
-  .theme-drawer footer button,
+  .theme-drawer footer .btn,
   .theme-row .theme-mode button {
     padding: 5px 6px;
   }
@@ -263,8 +222,4 @@
 .theme-origin {
   overflow-wrap: anywhere;
   font-size: 0.85714rem;
-}
-.theme-drawer .theme-name input {
-  width: 100%;
-  min-width: 0;
 }

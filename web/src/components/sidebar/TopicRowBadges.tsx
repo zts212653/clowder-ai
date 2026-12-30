@@ -34,20 +34,12 @@ export function TopicRowBadge({
   ]
     .filter(Boolean)
     .join(" · ");
-  if (muted) {
-    if (needsDecision) {
-      return (
-        <span className="topic-row-unread is-attention" title={badgeTitle}>
-          {pendingCount > 99 ? "99+" : pendingCount}
-        </span>
-      );
-    }
-    if (totalUnreadCount > 0) {
-      return <span className="muted-unread-dot" title={unreadTitle} aria-label={unreadTitle} />;
-    }
-    return null;
+  if (muted && !needsDecision) {
+    return totalUnreadCount > 0
+      ? <span className="muted-unread-dot" title={unreadTitle} aria-label={unreadTitle} />
+      : null;
   }
-  const badgeCount = totalUnreadCount || pendingCount;
+  const badgeCount = muted ? pendingCount : totalUnreadCount || pendingCount;
   if (badgeCount <= 0) return null;
   return (
     <span className={`topic-row-unread${needsDecision ? " is-attention" : ""}`} title={badgeTitle}>

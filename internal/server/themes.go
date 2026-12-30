@@ -23,54 +23,49 @@ func themeAccess(r *http.Request) bool {
 	}
 	return r.Header.Get("Sec-Fetch-Site") != "cross-site"
 }
-func themeUpload(w http.ResponseWriter, r *http.Request) ([]byte, map[string]string, error) {
+
+// Buffer only known fields. Never let multipart spill files to disk.
+func themeUpload(w http.ResponseWriter, r *http.Request) (map[string][]byte, error) {
 	r.Body = http.MaxBytesReader(w, r.Body, plugins.ThemeUploadLimit+(64<<10))
 	parts, err := r.MultipartReader()
 	bad := errors.New("请选择单个 ZIP 主题包")
 	if err != nil {
-		return nil, nil, bad
+		return nil, bad
 	}
-	var file []byte
-	fields := map[string]string{}
+	fields := make(map[string][]byte)
 	for {
 		part, err := parts.NextRawPart()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		key := part.FormName()
+		if _, seen := fields[key]; seen || (key == "file") != (part.FileName() != "") {
+			return nil, bad
+		}
+		var limit int64
 		switch key {
 		case "file":
-			if file != nil || part.FileName() == "" {
-				return nil, nil, bad
-			}
-			file, err = io.ReadAll(io.LimitReader(part, plugins.ThemeUploadLimit+1))
-			if len(file) > plugins.ThemeUploadLimit {
-				return nil, nil, plugins.ErrThemeSize
-			}
+			limit = plugins.ThemeUploadLimit
 		case "mode", "name":
-			if _, ok := fields[key]; ok || part.FileName() != "" {
-				return nil, nil, bad
-			}
-			var b []byte
-			b, err = io.ReadAll(io.LimitReader(part, 1025))
-			if len(b) > 1024 {
-				return nil, nil, plugins.ErrThemeSize
-			}
-			fields[key] = string(b)
+			limit = 1024
 		default:
-			return nil, nil, bad
+			return nil, bad
 		}
+		fields[key], err = io.ReadAll(io.LimitReader(part, limit+1))
 		if err != nil {
-			return nil, nil, err
+			return nil, err
+		}
+		if int64(len(fields[key])) > limit {
+			return nil, plugins.ErrThemeSize
 		}
 	}
-	if len(file) == 0 {
-		return nil, nil, bad
+	if len(fields["file"]) == 0 {
+		return nil, bad
 	}
-	return file, fields, nil
+	return fields, nil
 }
 
 func themeError(w http.ResponseWriter, err error) {
@@ -103,7 +98,7 @@ func (s *Server) handleTheme(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	match := r.Header.Get("If-Match")
-	if (r.Method == "PUT" || r.URL.Path == "/api/v1/themes/import") && match == "" {
+	if (r.Method == "PUT" || r.Pattern == "POST /api/v1/themes/import") && match == "" {
 		writeErr(w, 428, plugins.ErrThemeChanged)
 		return
 	}
@@ -129,16 +124,16 @@ func (s *Server) handleTheme(w http.ResponseWriter, r *http.Request) {
 		read = true
 		v, err = pm.ThemeEditor(id, r.URL.Query().Get("template") == "1")
 	case "POST /api/v1/themes/import", "POST /api/v1/themes/inspect":
-		data, fields, e := themeUpload(w, r)
+		fields, e := themeUpload(w, r)
 		if e != nil {
 			themeError(w, e)
 			return
 		}
-		read = r.URL.Path == "/api/v1/themes/inspect"
+		read = r.Pattern == "POST /api/v1/themes/inspect"
 		if read {
-			v, err = pm.InspectTheme(data)
+			v, err = pm.InspectTheme(fields["file"])
 		} else {
-			v, err = pm.ImportTheme(data, match, fields["mode"], fields["name"])
+			v, err = pm.ImportTheme(fields["file"], match, string(fields["mode"]), string(fields["name"]))
 		}
 	case "POST /api/v1/themes", "PUT /api/v1/themes/{id}":
 		if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {

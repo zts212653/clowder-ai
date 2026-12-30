@@ -174,33 +174,29 @@ type ThemeValues struct {
 var paletteKeys = []string{"shell", "canvas", "paper", "card", "subtle", "elevated", "ink", "ink-strong", "ink-2", "ink-3", "hairline", "blue", "blue-hover", "blue-solid", "blue-solid-hover", "blue-tint", "blue-on-solid"}
 var hexThemeColor = regexp.MustCompile(`^#[a-fA-F0-9]{6}([a-fA-F0-9]{2})?$`)
 
+// Keep the v1 declaration order stable: existing editor metadata verifies the exact suffix.
+var themeRadii = map[string]string{
+	"":       "",
+	"small":  "--r-sm:4px;--r-md:6px;--r-lg:10px;",
+	"medium": "--r-sm:6px;--r-md:9px;--r-lg:14px;",
+	"large":  "--r-sm:8px;--r-md:13px;--r-lg:20px;",
+}
+var themeFonts = map[string]string{
+	"":       "",
+	"system": "--font-body:system-ui,sans-serif;--font-code:ui-monospace,monospace;",
+	"serif":  "--font-body:ui-serif,Georgia,serif;",
+	"sans":   `--font-body:"Noto Sans SC Variable",sans-serif;`,
+}
+
 func compileTheme(id string, values ThemeValues, aliases [2]string) (string, error) {
+	radius, validRadius := themeRadii[values.Radius]
+	font, validFont := themeFonts[values.Font]
+	if !validRadius || !validFont {
+		return "", errSheet
+	}
 	root := themeRoot(id)
 	var css strings.Builder
-	css.WriteString("\n" + root + "{")
-	switch values.Radius {
-	case "":
-	case "small":
-		css.WriteString("--r-sm:4px;--r-md:6px;--r-lg:10px;")
-	case "medium":
-		css.WriteString("--r-sm:6px;--r-md:9px;--r-lg:14px;")
-	case "large":
-		css.WriteString("--r-sm:8px;--r-md:13px;--r-lg:20px;")
-	default:
-		return "", errSheet
-	}
-	switch values.Font {
-	case "":
-	case "system":
-		css.WriteString("--font-body:system-ui,sans-serif;--font-code:ui-monospace,monospace;")
-	case "serif":
-		css.WriteString("--font-body:ui-serif,Georgia,serif;")
-	case "sans":
-		css.WriteString(`--font-body:"Noto Sans SC Variable",sans-serif;`)
-	default:
-		return "", errSheet
-	}
-	css.WriteString("}")
+	css.WriteString("\n" + root + "{" + radius + font + "}")
 	for i, pal := range []map[string]string{values.Light, values.Dark} {
 		if len(pal) == 0 {
 			continue

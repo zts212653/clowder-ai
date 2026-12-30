@@ -25,7 +25,7 @@ export interface Preview {
 }
 export type ThemeAction =
   { kind: "copy" | "edit" | "new"; id: string; template?: boolean } | { kind: "import"; file: File };
-export interface Saved {
+interface Saved {
   id: string;
   name: string;
   plugins: PluginInfo[];
@@ -39,8 +39,11 @@ export class ThemeRequestError extends Error {
     this.status = status;
   }
 }
-export async function themeRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(base + path, { mode: "same-origin", redirect: "error", cache: "no-store", ...init });
+function fetchTheme(path: string, init?: RequestInit) {
+  return fetch(base + path, { ...init, mode: "same-origin", redirect: "error", cache: "no-store" });
+}
+async function themeRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetchTheme(path, init);
   if (!res.ok) {
     const detail = await res.json().catch(() => null);
     throw new ThemeRequestError(
@@ -106,11 +109,7 @@ export async function writeTheme(
 }
 
 export async function downloadTheme(id: string) {
-  const res = await fetch(base + "/" + encodeURIComponent(id) + "/export", {
-    mode: "same-origin",
-    redirect: "error",
-    cache: "no-store",
-  });
+  const res = await fetchTheme("/" + encodeURIComponent(id) + "/export");
   if (!res.ok || !res.headers.get("content-type")?.startsWith("application/zip"))
     throw new Error(tr("无法导出，请检查主题文件", "Cannot export these theme files"));
   return downloadBlobFile(await res.blob(), id + ".zip");

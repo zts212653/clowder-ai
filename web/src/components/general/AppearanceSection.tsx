@@ -86,26 +86,16 @@ function useThemeManagement() {
     setNotice(undefined);
     setEditing(action);
   };
-  const manage: ThemeCardActions | undefined = canManage
-    ? {
-        open,
-        download: (id) => {
-          void import("../../lib/themeEditor")
-            .then((m) => m.downloadTheme(id))
-            .then(
-              (ok) =>
-                ok &&
-                setNotice({
-                  text: L(
-                    "已请求下载 ZIP，不含个人壁纸。",
-                    "ZIP download requested. Personal wallpaper is excluded.",
-                  ),
-                }),
-            )
-            .catch((err) => setNotice({ text: String(err), error: true }));
-        },
-      }
-    : undefined;
+  async function download(id: string) {
+    try {
+      const { downloadTheme } = await import("../../lib/themeEditor");
+      if (await downloadTheme(id))
+        setNotice({ text: L("已请求下载 ZIP，不含个人壁纸。", "ZIP download requested. Personal wallpaper is excluded.") });
+    } catch (error) {
+      setNotice({ text: String(error), error: true });
+    }
+  }
+  const manage: ThemeCardActions | undefined = canManage ? { open, download } : undefined;
   return { manage, editing, setEditing, notice, setNotice, input, open };
 }
 
@@ -130,7 +120,7 @@ function StyleLookGrid({
             <span role={notice.error ? "alert" : "status"}>
               {notice.text}
               {notice.id && active?.id !== notice.id && themes.some((p) => p.id === notice.id) && (
-                <button type="button" onClick={() => void selectAppearance(notice.id)}>
+                <button type="button" className="btn" onClick={() => void selectAppearance(notice.id)}>
                   {L("立即应用", "Apply now")}
                 </button>
               )}
@@ -147,13 +137,13 @@ function StyleLookGrid({
               if (file) open({ kind: "import", file }, importButton.current);
             }}
           />
-          <button type="button" ref={importButton} onClick={() => input.current?.click()}>
+          <button type="button" className="btn" ref={importButton} onClick={() => input.current?.click()}>
             <Upload size={14} />
             {L("导入 ZIP", "Import ZIP")}
           </button>
           <button
             type="button"
-            className="primary"
+            className="btn primary"
             onClick={(e) => open({ kind: "new", template: true, id: uiStyle }, e.currentTarget)}
           >
             <Plus size={14} />
@@ -178,29 +168,20 @@ function StyleLookGrid({
       <div
         className={`general-look-grid${themes.length || manage ? " has-theme-packages" : ""}${manage ? " has-theme-editor" : ""}`}
       >
-        <StyleCard
-          manage={manage}
-          style="catcafe"
-          active={!active && uiStyle === "catcafe"}
-          disabled={switchingStyle}
-          isNewTopicBottom={isNewTopicBottom}
-          title={t("general.style.catcafe.title")}
-          name={t("general.style.catcafe.name")}
-          sub={t("general.style.catcafe.sub")}
-          onSelect={() => void onSelectUIStyle("catcafe")}
-        />
-        <StyleCard
-          manage={manage}
-          style="minimal"
-          active={!active && uiStyle === "minimal"}
-          disabled={switchingStyle}
-          isNewTopicBottom={isNewTopicBottom}
-          title={t("general.style.minimal.title")}
-          name={t("general.style.minimal.name")}
-          sub={t("general.style.minimal.sub")}
-          onSelect={() => void onSelectUIStyle("minimal")}
-        />
-
+        {(["catcafe", "minimal"] as const).map(style => (
+          <StyleCard
+            key={style}
+            manage={manage}
+            style={style}
+            active={!active && uiStyle === style}
+            disabled={switchingStyle}
+            isNewTopicBottom={isNewTopicBottom}
+            title={t(`general.style.${style}.title`)}
+            name={t(`general.style.${style}.name`)}
+            sub={t(`general.style.${style}.sub`)}
+            onSelect={() => void onSelectUIStyle(style)}
+          />
+        ))}
         {themes.map((p) => (
           <StyleCard
             manage={manage}
@@ -245,33 +226,13 @@ function StyleLookGrid({
         <div className="general-theme-col" role="group" aria-label={t("general.theme.groupLabel")}>
           <div className="general-theme-label">{t("general.theme.label")}</div>
           <div className="general-theme-opts">
-            <button
-              type="button"
-              className={`general-theme-opt${themePref === "light" ? " is-active" : ""}`}
-              aria-pressed={themePref === "light"}
-              onClick={() => onChangeTheme("light")}
-            >
-              <Sun size={13} />
-              <span>{t("general.theme.light")}</span>
-            </button>
-            <button
-              type="button"
-              className={`general-theme-opt${themePref === "dark" ? " is-active" : ""}`}
-              aria-pressed={themePref === "dark"}
-              onClick={() => onChangeTheme("dark")}
-            >
-              <Moon size={13} />
-              <span>{t("general.theme.dark")}</span>
-            </button>
-            <button
-              type="button"
-              className={`general-theme-opt${themePref === "system" ? " is-active" : ""}`}
-              aria-pressed={themePref === "system"}
-              onClick={() => onChangeTheme("system")}
-            >
-              <Monitor size={13} />
-              <span>{t("general.theme.system")}</span>
-            </button>
+            {([["light", Sun], ["dark", Moon], ["system", Monitor]] as const).map(([mode, Icon]) => (
+              <button key={mode} type="button" className={`general-theme-opt${themePref === mode ? " is-active" : ""}`}
+                aria-pressed={themePref === mode} onClick={() => onChangeTheme(mode)}>
+                <Icon size={13} />
+                <span>{t(`general.theme.${mode}`)}</span>
+              </button>
+            ))}
           </div>
         </div>
       </div>

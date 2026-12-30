@@ -10,6 +10,7 @@ body {
 }
 .sample {
   display: grid;
+  /* Theme packages can place the sidebar in the host’s named topics area. */
   grid-template-areas: "topics main";
   grid-template-columns: clamp(176px, 25%, 264px) minmax(0, 1fr);
   height: 100%;
@@ -24,10 +25,13 @@ body {
   color: var(--blue);
   font: inherit;
 }
-.sample aside {
-  padding: 16px 12px;
+.sample aside,
+.sample main {
   display: flex;
   flex-direction: column;
+}
+.sample aside {
+  padding: 16px 12px;
   gap: 13px;
   background: color-mix(in srgb, var(--shell) 78%, transparent);
   border-right: 1px solid var(--hairline);
@@ -42,7 +46,6 @@ body {
   color: var(--ink);
 }
 .sample .sb-new-topic-btn svg {
-  color: var(--blue);
   width: 15px;
   height: 15px;
 }
@@ -63,8 +66,6 @@ body {
 .sample main {
   grid-area: main;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
   background: color-mix(in srgb, var(--paper) 50%, transparent);
 }
 .sample header {
@@ -77,20 +78,24 @@ body {
   overflow: auto;
   padding: 18px;
 }
+.sample article,
+.sample footer {
+  border-radius: var(--r-lg);
+  box-shadow: 0 0 0 1px var(--hairline);
+}
 .sample article {
   max-width: 660px;
   background: color-mix(in srgb, var(--card) 84%, transparent);
   padding: 13px 16px;
-  border-radius: var(--r-lg);
   margin-bottom: 14px;
-  box-shadow: 0 0 0 1px var(--hairline);
 }
 .sample .mine {
   background: var(--blue-tint);
   width: fit-content;
   margin-left: auto;
 }
-.sample strong {
+.sample strong,
+.sample .sb-new-topic-btn svg {
   color: var(--blue);
 }
 .sample pre {
@@ -105,9 +110,7 @@ body {
 .sample footer {
   background: var(--card);
   margin: 10px 18px 16px;
-  border-radius: var(--r-lg);
   padding: 10px 12px;
-  box-shadow: 0 0 0 1px var(--hairline);
   display: flex;
   align-items: end;
   gap: 8px;
@@ -126,8 +129,9 @@ body {
   border-radius: var(--r-sm);
   padding: 4px 14px;
 }
-.sample footer button:hover {
-  background: var(--blue-solid-hover);
+.sample .hint {
+  display: block;
+  margin-top: 12px;
 }
 @media (max-width: 620px), (max-height: 420px) {
   .sample {
@@ -142,17 +146,19 @@ body {
   }
   .sample aside :is(small, nav),
   .sample header,
+  .sample .hint,
   .sample .mine {
     display: none;
   }
   .sample main {
     flex: 1;
   }
-  .sample section {
+  .sample section,
+  .sample article,
+  .sample footer {
     padding: 6px 10px;
   }
   .sample article {
-    padding: 6px 10px;
     margin: 0;
   }
   .sample pre {
@@ -161,7 +167,6 @@ body {
   }
   .sample footer {
     margin: 4px 10px 8px;
-    padding: 6px 10px;
     align-items: center;
   }
   .sample textarea {
@@ -169,15 +174,6 @@ body {
   }
 }
 
-.sample .hint {
-  display: block;
-  margin-top: 12px;
-}
-@media (max-width: 620px), (max-height: 420px) {
-  .sample .hint {
-    display: none;
-  }
-}
 @media (max-height: 170px) {
   .sample section {
     display: none;
@@ -185,15 +181,13 @@ body {
   .sample main {
     justify-content: center;
   }
-  .sample aside {
-    padding-block: 2px;
-  }
-  .sample .sb-new-topic-btn {
+  .sample aside,
+  .sample .sb-new-topic-btn,
+  .sample footer {
     padding-block: 2px;
   }
   .sample footer {
     margin-block: 2px;
-    padding-block: 2px;
   }
   .sample textarea {
     height: 1.7em;

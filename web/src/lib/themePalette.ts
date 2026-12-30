@@ -12,17 +12,20 @@ export function applyThemeEdits(source: ThemeValues | undefined, edits: Partial<
   };
 }
 
-export const colorKeys = [
-  "shell",
-  "paper",
-  "card",
-  "ink",
-  "ink-2",
-  "blue",
-  "blue-hover",
-  "blue-solid",
-  "hairline",
-] as const;
+export function themeColors(L: (zh: string, en: string) => string) {
+  return {
+    shell: L("侧栏", "Sidebar"),
+    paper: L("纸面", "Paper"),
+    card: L("卡片", "Card"),
+    ink: L("正文", "Text"),
+    "ink-2": L("次要文字", "Secondary"),
+    blue: L("强调色", "Accent"),
+    "blue-hover": L("悬停", "Hover"),
+    "blue-solid": L("按钮", "Button"),
+    hairline: L("分隔线", "Divider"),
+  };
+}
+
 function rgb(color: string) {
   return [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16) / 255);
 }

@@ -27,12 +27,12 @@ function update(next: State) {
   for (const cb of listeners) cb();
 }
 
-function transparency(id: string) {
+function transparency(id: string, hasImage = !!url) {
   try {
     const raw = localStorage.getItem(fadeKey(id));
     if (raw !== null && /^\d{1,3}$/.test(raw)) return Math.min(100, Number(raw));
   } catch { /* fall back to this picture's default */ }
-  return url ? 40 : 0;
+  return hasImage ? 40 : 0;
 }
 
 export function setTransparency(value: number) {
@@ -124,6 +124,5 @@ export async function saveDraftWallpaper(id: string, file: Blob | null | undefin
 }
 export async function draftWallpaper(id: string) {
   const file = await wallpaperImage(id);
-  const raw = localStorage.getItem(fadeKey(id));
-  return { file, fade: raw === null ? (file ? 40 : 0) : Math.max(0, Math.min(100, Number(raw) || 0)) };
+  return { file, fade: transparency(id, !!file) };
 }

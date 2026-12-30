@@ -278,12 +278,16 @@ func (m *Manager) themeConflict(reg RegistryFile, id, name, exclude string) erro
 	return nil
 }
 
-func (m *Manager) InspectTheme(data []byte) (ThemePreview, error) {
+func previewZip(data []byte) (ThemePreview, error) {
 	f, err := readThemeZip(data)
 	if err != nil {
 		return ThemePreview{}, err
 	}
-	v, err := verifyTheme(f)
+	return verifyTheme(f)
+}
+
+func (m *Manager) InspectTheme(data []byte) (ThemePreview, error) {
+	v, err := previewZip(data)
 	if err != nil {
 		return v, err
 	}
@@ -298,25 +302,21 @@ func (m *Manager) InspectTheme(data []byte) (ThemePreview, error) {
 }
 func themeID() string { return "theme-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:20] }
 func (m *Manager) ImportTheme(data []byte, revision, mode, name string) (ThemePreview, error) {
-	v, err := m.InspectTheme(data)
+	// Inspect is advisory. Check conflicts once during import, under the commit lock.
+	v, err := previewZip(data)
 	if err != nil {
 		return v, err
 	}
 	if revision != v.Revision {
 		return v, ErrThemeChanged
 	}
-	switch mode {
-	case "copy":
+	if mode == "copy" {
 		v, err = v.derive(themeID(), name, v.Values, false)
-	case "create":
-		if v.Conflict {
-			return v, ErrThemeConflict
+		if err != nil {
+			return v, err
 		}
-	default:
+	} else if mode != "create" {
 		return v, errPackage
-	}
-	if err != nil {
-		return v, err
 	}
 	return m.writeTheme(v, "theme-zip", "", "", "")
 }

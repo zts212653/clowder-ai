@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { tr } from "../../lib/i18n";
 import type { Mode, Palette, Preview, ThemeValues } from "../../lib/themeEditor";
-import { asset, themeSource, validateThemeRules } from "../../lib/themeSheet";
-import { colorKeys } from "../../lib/themePalette";
+import { prepareThemeSheet } from "../../lib/themeSheet";
+import { themeColors } from "../../lib/themePalette";
 import tokens from "../../styles/tokens.css?inline";
 import sample from "./ThemePreview.css?inline";
 
@@ -13,29 +13,11 @@ const mime: Record<string, string> = {
   svg: "image/svg+xml",
 };
 export function previewSheet(v: Preview) {
-  const { css, files } = themeSource(v.css, v.manifest.id);
-  const sheet = new CSSStyleSheet();
-  sheet.replaceSync(css);
-  validateThemeRules(sheet, v.manifest.id);
-  // One URL per distinct asset. Repeated background declarations must never
-  // multiply several MiB of base64 into the stylesheet.
-  const urls = new Map<string, string>();
-  const dispose = () => {
-    for (const url of urls.values()) URL.revokeObjectURL(url);
-    urls.clear();
-  };
-  try {
-    for (const key of files) {
-      if (!v.assets[key]) throw new Error(tr("主题资源缺失", "Missing theme asset"));
-      const data = Uint8Array.from(atob(v.assets[key]), (c) => c.charCodeAt(0));
-      const resource = new Blob([data], { type: mime[key.split(".").pop()!] });
-      urls.set(key, URL.createObjectURL(resource));
-    }
-    return { css: css.replace(asset, (_, key: string) => 'url("' + urls.get(key) + '")'), dispose };
-  } catch (error) {
-    dispose();
-    throw error;
-  }
+  return prepareThemeSheet(v.css, v.manifest.id, name => {
+    if (!v.assets[name]) throw new Error(tr("主题资源缺失", "Missing theme asset"));
+    const data = Uint8Array.from(atob(v.assets[name]), c => c.charCodeAt(0));
+    return new Blob([data], { type: mime[name.split(".").pop()!] });
+  });
 }
 
 // A separate, scriptless document with sample content only. Never interpolate
@@ -65,31 +47,26 @@ function readColors(doc: Document, mode: Mode): Palette {
   const probe = doc.createElement("i");
   root.appendChild(probe);
   const colors: Palette = {};
-  for (const key of [...colorKeys, "blue-on-solid"]) {
+  const computed = doc.defaultView!.getComputedStyle(probe);
+  // Reuse one pixel for modern CSS color spaces. Preserve sRGB channels even at low alpha.
+  const canvas = doc.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext("2d");
+  for (const key of [...Object.keys(themeColors(tr)), "blue-on-solid"]) {
     probe.style.setProperty("color", "var(--" + key + ")", "important");
-    const color = doc.defaultView!.getComputedStyle(probe).color;
-    const nums = color.match(/[\d.]+/g)?.map(Number) ?? [];
-    if (!color.startsWith("rgb")) {
-      const canvas = doc.createElement("canvas");
-      canvas.width = canvas.height = 1;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.fillStyle = color;
-        ctx.fillRect(0, 0, 1, 1);
-        const pixel = ctx.getImageData(0, 0, 1, 1).data;
-        colors[key] =
-          "#" +
-          Array.from(pixel.slice(0, pixel[3] === 255 ? 3 : 4), (n) => n.toString(16).padStart(2, "0")).join("");
-        continue;
-      }
-    }
-    const [r, g, b, a = 1] = nums;
-    if (nums.length >= 3)
-      colors[key] =
-        "#" +
-        [r, g, b, ...(a < 1 ? [255 * a] : [])]
-          .map((n) => Math.round(Math.min(n, 255)).toString(16).padStart(2, "0"))
-          .join("");
+    const color = computed.color;
+    let rgba: number[];
+    if (color.startsWith("rgb")) {
+      const [r, g, b, a = 1] = color.match(/[\d.]+/g)!.map(Number);
+      rgba = [r, g, b, Math.round(255 * a)];
+    } else if (ctx) {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      rgba = Array.from(ctx.getImageData(0, 0, 1, 1).data);
+    } else continue;
+    if (rgba[3] === 255) rgba.pop();
+    colors[key] = "#" + rgba.map(n => Math.round(n).toString(16).padStart(2, "0")).join("");
   }
   probe.remove();
   return colors;
@@ -106,7 +83,6 @@ interface Props {
   onScope: (areas: string) => void;
 }
 export function ThemePreview({ preview, sheet, mode, values, image, fade, onColors, onEscape, onScope }: Props) {
-  const ref = useRef<HTMLIFrameElement>(null);
   const [doc, setDoc] = useState<Document | null>(null);
   const [page] = useState(samplePage);
   // Events in the script-free frame do not bubble to the containing dialog.
@@ -163,11 +139,10 @@ export function ThemePreview({ preview, sheet, mode, values, image, fade, onColo
   return (
     <iframe
       title={tr("工作区预览", "Workspace preview")}
-      ref={ref}
       className="theme-stage"
       sandbox="allow-same-origin"
       srcDoc={page}
-      onLoad={() => setDoc(ref.current?.contentDocument ?? null)}
+      onLoad={e => setDoc(e.currentTarget.contentDocument)}
     />
   );
 }

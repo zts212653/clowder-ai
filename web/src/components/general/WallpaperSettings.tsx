@@ -11,12 +11,32 @@ export function WallpaperSettings() {
   return enabled ? <WallpaperControls /> : null;
 }
 
+export function WallpaperPicker({ onChoose, busy, hasImage = false }: {
+  onChoose: (file: File) => void; busy: boolean; hasImage?: boolean;
+}) {
+  const { L } = useI18n();
+  const input = useRef<HTMLInputElement>(null);
+  const choose = hasImage ? L("更换图片", "Change image") : L("选择图片", "Choose image");
+  return (
+    <>
+      <input ref={input} type="file" hidden accept={wallpaperTypes} aria-label={choose}
+        onChange={e => {
+          const file = e.currentTarget.files?.[0];
+          e.currentTarget.value = "";
+          if (file) onChoose(file);
+        }} />
+      <button type="button" className="btn wallpaper-choose" disabled={busy} onClick={() => input.current?.click()}>
+        <ImagePlus size={15} aria-hidden="true" />
+        {busy ? L("处理中…", "Loading…") : choose}
+      </button>
+    </>
+  );
+}
+
 function WallpaperControls() {
   const { L } = useI18n();
   const { hasImage, transparency, busy, error } = useSyncExternalStore(subscribeWallpaper, getWallpaper, getWallpaper);
-  const fileRef = useRef<HTMLInputElement>(null);
   const slider = useId();
-  const choose = hasImage ? L("更换图片", "Change image") : L("选择图片", "Choose image");
   const reset = L("恢复默认背景", "Reset background");
   const hint = L("数值越高，背景越淡", "Higher values fade the background");
   const messages = {
@@ -35,18 +55,6 @@ function WallpaperControls() {
           <span className="general-row-hint">{L("仅保存在本机", "Stored on this device")}</span>
         </div>
         <div className="wallpaper-actions">
-          <input
-            ref={fileRef}
-            type="file"
-            hidden
-            accept={wallpaperTypes}
-            aria-label={choose}
-            onChange={(e) => {
-              const file = e.currentTarget.files?.[0];
-              e.currentTarget.value = "";
-              if (file) void changeWallpaper(file);
-            }}
-          />
           {(hasImage || transparency > 0 || error) && (
             <button
               type="button"
@@ -63,15 +71,7 @@ function WallpaperControls() {
               <span>{L("恢复默认", "Reset")}</span>
             </button>
           )}
-          <button
-            type="button"
-            className="btn wallpaper-choose"
-            disabled={busy}
-            onClick={() => fileRef.current?.click()}
-          >
-            <ImagePlus size={15} aria-hidden="true" />
-            {busy ? L("处理中…", "Loading…") : choose}
-          </button>
+          <WallpaperPicker onChoose={changeWallpaper} busy={busy} hasImage={hasImage} />
         </div>
         <div className="general-row-inline wallpaper-label">
           <label htmlFor={slider} className="general-row-title">{L("背景透明度", "Transparency")}</label>
