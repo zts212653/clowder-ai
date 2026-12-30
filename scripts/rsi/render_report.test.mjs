@@ -383,33 +383,96 @@ test("old notes stay unattributed, explicit deltas and verdicts drive the same v
   assert.match(html, /R4[\s\S]*?晋级待复验&lt;script&gt;/);
   const win = board(head + gain.replace("新冠军", "新冠军<script>"));
   assertCleanHtml(win);
-  assert.match(win, /<title>R1 · 新冠军&lt;script&gt;<\/title>/);
-  assert.match(html, /1 次突破 · 已折叠 3 轮/);
+  assert.match(win, /is-green">新冠军&lt;script&gt;/);
+  assert.match(win, /class="traj-win is-green"[^>]*title="e1 · R1 · \+2%"/);
+  assert.match(html, /共 4 轮 · 1 次突破 · 代理虚高 1 轮/);
   assert.match(html, /is-green">新冠军/);
   assert.match(html, /\+4%<.*-1%<[\s\S]*?is-amber">本地改善，真实未进 · 未晋级/);
   assert.match(html, /is-danger">证伪/);
   assert.match(html, /is-blue">晋级待复验/);
-  assert.equal(board(head + gain).match(/<circle/g).length, 1);
+  assert.equal(board(head + gain).match(/class="traj-win /g).length, 1);
   const comparison = board(head + "| R8 | e1 | 调参 | 未晋级 | 拆分 | +3% | 0% |\n| R9 | e1 | 调参 | 未晋级 | 重排 | 0% | 0% |");
-  assert.doesNotMatch(comparison, /<svg|<circle|<path/);
+  assert.match(comparison, /<svg class="traj-bg"/);
+  assert.equal((comparison.match(/class="traj-y"/g) || []).length, 1);
   assert.match(comparison, /0 次突破.*代理虚高 1 轮/);
   assert.match(comparison, /class="round is-diverged"/);
   const stalled = board(head + gain + "| R | e1 | 调参 | 未晋级 | 重排 | +1% | 0 |\n".repeat(15));
-  assert.equal(stalled.match(/<circle/g).length, 1);
-  assert.match(stalled, /class="chip is-amber">静默 15 轮/);
+  assert.equal(stalled.match(/class="traj-win /g).length, 1);
+  assert.match(stalled, /class="chip is-amber">此后已记录 15 轮未突破/);
   assert.match(stalled, /本地代理 Δ.*真实目标 Δ/);
   assert.match(stalled, /<details><summary>更早 8 轮/);
 });
 
-test("breakthrough window keeps the last twelve winners and handles mixed units", () => {
-  const rows = Array.from({ length: 13 }, (_, i) => `| R${i} | 新冠军 | +${i}ms |`).join("\n");
-  for (const data of [rows, rows.replace("12ms", "12%")]) {
-    const html = board("## 轮次\n| id | result | truth_delta |\n|---|---|---|\n" + data);
+test("breakthrough timeline keeps all winners across mixed units and epochs", () => {
+  const rows = Array.from({ length: 14 }, (_, i) => `| R${i} | ${i < 6 ? "e1" : "e2"} | 新冠军 | +${i}ms |`).join("\n");
+  for (const data of [rows, rows.replace("13ms", "13%")]) {
+    const html = board("## 轮次\n| id | epoch | result | truth_delta |\n|---|---|---|---|\n" + data);
     assertCleanHtml(html);
-    assert.equal(html.match(/<circle/g).length, 12);
-    assert.doesNotMatch(html, /<title>R0 ·|NaN/);
-    assert.match(html, /<title>R12 ·/);
+    assert.equal(html.match(/class="traj-win /g).length, 13);
+    assert.match(html, /title="e1 · R1 · \+1ms"/);
+    assert.match(html, /title="e2 · R13 · /);
+    assert.match(html, /class="traj-lbl"[^>]*>e2</);
+    assert.match(html, /<span><i class="dot is-green"><\/i>突破<\/span>/);
   }
+});
+
+test("date timeline draws aligned daily round bars, isolates history wins and shares trend colors", () => {
+  const md = `## 历史突破
+| date | id | scope | truth_delta | note |
+|---|---|---|---|---|
+| 2026-12-24 | R0 | Alpha | +1.0 | 早期 |
+| 2026-12-26 | R1 | Alpha | +2.0 | 重复应去重 |
+## 轮次
+| id | date | epoch | scope | layer | result | tests | proxy_delta | truth_delta |
+|---|---|---|---|---|---|---|---|---|
+| R1 | 2026-12-26 | e1 | Alpha | 换架构 | 晋级 | — | +2 | +2 |
+| R2 | 2026-12-26 | e1 | Alpha | 拆因 | 判别完成 | R1 | +1 | 0 |
+| R3 | 2026-12-28 | e1 | Beta | 调参 | 未晋级 | 未过 | 0 | 0 |
+| R4 | 2026-12-28 | e1 | Beta | 调参 | 未晋级 | 未过 | 0 | 0 |
+| R5 | 2026-12-28 | e1 | Beta | 调参 | 未晋级 | 未过 | 0 | 0 |
+| R6 | 2026-12-28 | e1 | Beta | 调参 | 未晋级 | 未过 | 0 | 0 |
+## 棘轮
+### 排名
+| 日期 | Alpha | Beta |
+|---|---|---|
+| 12-24 | 10 | 20 |
+| 12-28 | 5 | 15 |`;
+  const report = parseEvolutionMarkdown(md);
+  assert.doesNotMatch(report.driftAlert.signal, /赢后拆因/);
+  const html = renderEvolutionHtml(report);
+  assertCleanHtml(html);
+  assert.match(html, /突破（与下方同色）/);
+  assert.match(html, /每日已记录轮次/);
+  assert.equal((html.match(/class="traj-win /g) || []).length, 2);
+  assert.match(html, /class="traj-win is-blue"[^>]*title="2026-12-24 · R0/);
+  assert.match(html, /<b>2轮<\/b><i style="height:14px"><\/i>/);
+  assert.match(html, /<b>4轮<\/b><i style="height:28px"><\/i>/);
+  assert.match(html, /<b>无记录<\/b><s><\/s>/);
+  assert.match(html, /style="text-anchor:start"/);
+  assert.match(html, /style="text-anchor:end"/);
+});
+
+test("undated rounds with dated history and ambiguous year crossings fall back safely", () => {
+  const mixed = board("## 历史突破\n| date | id | scope | truth_delta | note |\n|---|---|---|---|---|\n| 2026-12-24 | R0 | S | +1 | 早期 |\n## 轮次\n| id | epoch | result |\n|---|---|---|\n| R1 | e1 | 未晋级 |\n| R2 | e1 | 未晋级 |");
+  assert.doesNotMatch(mixed, /每日已记录轮次|class="traj-bar-box"/);
+  const cross = "## 轮次\n| id | epoch | result |\n|---|---|---|\n| R0 | e1 12-30 | 基线 |\n| R1 | e1 12-31 | 晋级 |\n| R2 | e2 01-01 | 未晋级 |";
+  const resolved = board(`---\nevidence_at: 2027-01-01T12:00:00+08:00\n---\n${cross}`);
+  assert.match(resolved, /每日已记录轮次/);
+  assert.equal((resolved.match(/class="traj-bar-box"/g) || []).length, 3);
+  assert.match(resolved, /此后已记录 1 轮未突破/);
+  assert.doesNotMatch(resolved, /最新轮刚突破/);
+  for (const fallback of [board(cross), board(`---\nevidence_at: 2026-12-31T12:00:00+08:00\n---\n${cross}`)]) {
+    assert.doesNotMatch(fallback, /每日已记录轮次|class="traj-bar-box"|最新轮刚突破/);
+    assert.match(fallback, /此后已记录 1 轮未突破/);
+  }
+  const explicit = board("---\nevidence_at: 2027-01-03T12:00:00+08:00\n---\n## 轮次\n| id | date | epoch | result |\n|---|---|---|---|\n| R1 | 01-02 | 2027-01-01 | 晋级 |\n| R2 | 01-03 | 2027-01-01 | 未晋级 |");
+  assert.equal((explicit.match(/<b>1轮<\/b>/g) || []).length, 2);
+  assert.doesNotMatch(explicit, /<span>01-01<\/span>|<b>2轮<\/b>/);
+  const days30 = Array.from({ length: 30 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`).filter((_, i) => i % 3 !== 1);
+  const r30 = board(`---\nevidence_at: 2026-12-30T12:00:00+08:00\n---\n## 轮次\n| id | date | result |\n|---|---|---|\n` + days30.map((d, i) => `| R${i} | ${d} | ${i % 7 === 0 ? "晋级" : "未晋级"} |`).join("\n"));
+  assert.equal((r30.match(/class="traj-bar-box"/g) || []).length, 30);
+  assert.ok((r30.match(/<span>\d\d-\d\d<\/span>/g) || []).length <= 11);
+  assert.doesNotMatch(r30, /<b>无记录<\/b>/);
 });
 
 test("daily ranks share dates, invert locally and preserve gaps, estimates and raw data", () => {
