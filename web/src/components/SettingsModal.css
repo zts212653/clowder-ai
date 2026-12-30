@@ -435,14 +435,15 @@ body.is-reordering-members * {
   font-weight: 500;
   line-height: 1;
   height: 19px;
-  padding: 0 5px;
+  padding: calc((19px - 1em) / 2) 5px;
   border-radius: 4px;
   color: var(--_ef-ink, var(--ink-2));
   background: var(--_ef-bg, var(--subtle));
   flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  /* 给猫名留出两个字 + 6px 间隔，超长标签自己省略 */
+  max-width: calc(100% - 2.1rem - 6px);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
