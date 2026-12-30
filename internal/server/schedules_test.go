@@ -746,6 +746,7 @@ func TestServerTestScheduleCheckIsReadOnlyTrial(t *testing.T) {
 }
 
 func TestScheduleUpdatePromptPreview(t *testing.T) {
+	t.Parallel()
 	st, _, ts, tp := setupApprovalServerTest(t)
 	prefix := strings.Repeat("每天先核对巡检结果。", 20)
 	sc, err := st.CreateSchedule(context.Background(), store.Schedule{
