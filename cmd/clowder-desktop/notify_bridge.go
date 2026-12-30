@@ -14,190 +14,21 @@ import (
 	"net/url"
 	"runtime"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/opener"
-	"github.com/meow-club/clowder-ai-air/internal/updater"
-	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
 const (
-	permGranted     = "granted"
-	permDenied      = "denied"
-	permDefault     = "default"
-	permUnsupported = "unsupported"
-
 	desktopBridgeHashPrefix = "__clowder_desktop="
 	desktopBridgeTokenHdr   = "X-Clowder-Desktop-Token"
 )
 
-type notifySendRequest struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Body        string `json:"body"`
-	Tag         string `json:"tag"`
-	Silent      bool   `json:"silent"`
-	Kind        string `json:"kind"`
-	TopicID     string `json:"topicId"`
-	WorkID      string `json:"workId"`
-	WorkVersion int    `json:"workVersion"`
-}
-
-type notifyClearRequest struct {
-	Tag string `json:"tag"`
-}
-
-type notificationClickEvent struct {
-	Kind        string `json:"kind,omitempty"`
-	TopicID     string `json:"topicId,omitempty"`
-	WorkID      string `json:"workId,omitempty"`
-	WorkVersion int    `json:"workVersion,omitempty"`
-}
-
-type nativeNotifier interface {
-	PermissionState() string
-	RequestPermission() string
-	Send(req notifySendRequest) error
-	Clear(tag string) error
-	CanOpenSettings() bool
-	OpenSettings() error
-}
-
-// safeNotificationService wraps Wails' native NotificationService so startup
-// failure (e.g. running unbundled `go run` on macOS or headless Linux without
-// D-Bus) never prevents the desktop window from opening.
-type safeNotificationService struct {
-	ns        *notifications.NotificationService
-	available atomic.Bool
-
-	mu      sync.RWMutex
-	onClick func(notificationClickEvent)
-}
-
-func newSafeNotificationService() *safeNotificationService {
-	s := &safeNotificationService{
-		ns: notifications.New(),
-	}
-	s.ns.OnNotificationResponse(func(result notifications.NotificationResult) {
-		if result.Error != nil {
-			log.Printf("warn: desktop notification response error: %v", result.Error)
-			return
-		}
-		ev := clickEventFromUserInfo(result.Response.UserInfo)
-		s.mu.RLock()
-		cb := s.onClick
-		s.mu.RUnlock()
-		if cb != nil {
-			cb(ev)
-		}
-	})
-	return s
-}
-
-func (s *safeNotificationService) SetClickHandler(fn func(notificationClickEvent)) {
-	s.mu.Lock()
-	s.onClick = fn
-	s.mu.Unlock()
-}
-
-func (s *safeNotificationService) ServiceName() string {
-	return "clowder/safe-notifications"
-}
-
-func (s *safeNotificationService) ServiceStartup(ctx context.Context, options application.ServiceOptions) error {
-	if err := s.ns.ServiceStartup(ctx, options); err != nil {
-		applog.Warn("desktop", "notify.startup_failed", "err", err)
-		s.available.Store(false)
-		return nil
-	}
-	prepareNativeNotifications(s.ns)
-	s.available.Store(true)
-	return nil
-}
-
-func (s *safeNotificationService) ServiceShutdown() error {
-	if !s.available.Load() {
-		return nil
-	}
-	return s.ns.ServiceShutdown()
-}
-
-func (s *safeNotificationService) PermissionState() string {
-	if !s.available.Load() {
-		return permUnsupported
-	}
-	return queryNativePermissionState(s.ns)
-}
-
-func (s *safeNotificationService) RequestPermission() string {
-	if !s.available.Load() {
-		return permUnsupported
-	}
-	granted, err := s.ns.RequestNotificationAuthorization()
-	if err != nil {
-		log.Printf("warn: request native notification authorization: %v", err)
-	}
-	// Re-query the exact OS authorization state when available so macOS can
-	// distinguish between granted and denied accurately.
-	state := queryNativePermissionState(s.ns)
-	if state == permDefault && !granted {
-		return permDenied
-	}
-	if granted && state != permGranted {
-		return permGranted
-	}
-	return state
-}
-
-func (s *safeNotificationService) Send(req notifySendRequest) error {
-	if !s.available.Load() {
-		return fmt.Errorf("native notifications unavailable")
-	}
-	opts, err := buildNativeNotificationOptions(req, runtime.GOOS)
-	if err != nil {
-		return err
-	}
-	return sendNativeNotification(s.ns, opts)
-}
-
-func (s *safeNotificationService) Clear(tag string) error {
-	if !s.available.Load() {
-		return nil
-	}
-	tag = strings.TrimSpace(tag)
-	if tag == "" {
-		return nil
-	}
-	_ = s.ns.RemoveDeliveredNotification(tag)
-	_ = s.ns.RemovePendingNotification(tag)
-	_ = s.ns.RemoveNotification(tag)
-	return nil
-}
-
-func (s *safeNotificationService) CanOpenSettings() bool {
-	return canOpenOSNotificationSettings()
-}
-
-func (s *safeNotificationService) OpenSettings() error {
-	return openOSNotificationSettings()
-}
-
-// desktopBridge exposes native desktop notification & auto-update capabilities
+// desktopBridge exposes native desktop notification, window & auto-update capabilities
 // to the web UI running inside the Wails webview via an authenticated loopback HTTP server.
-type desktopUpdateHandler interface {
-	Status() updater.UpdateStatus
-	CheckSync(interactive bool) updater.UpdateStatus
-	CheckAuto() updater.UpdateStatus
-	Apply() (updater.UpdateStatus, error)
-	Restart() (updater.UpdateStatus, error)
-	OpenReleasePage() error
-}
-
 type bridgeSSEEvent struct {
 	Name string
 	Data any
@@ -277,33 +108,6 @@ type desktopBridgeBootstrap struct {
 	CustomTitlebar          bool   `json:"customTitlebar"`
 }
 
-func clickEventFromUserInfo(info map[string]any) notificationClickEvent {
-	var ev notificationClickEvent
-	if info == nil {
-		return ev
-	}
-	if v, ok := info["kind"].(string); ok {
-		ev.Kind = v
-	}
-	if v, ok := info["topicId"].(string); ok {
-		ev.TopicID = v
-	}
-	if v, ok := info["workId"].(string); ok {
-		ev.WorkID = v
-	}
-	switch v := info["workVersion"].(type) {
-	case float64:
-		ev.WorkVersion = int(v)
-	case int:
-		ev.WorkVersion = v
-	case string:
-		if n, err := strconv.Atoi(v); err == nil {
-			ev.WorkVersion = n
-		}
-	}
-	return ev
-}
-
 func startDesktopBridge(backendURL string, notifier nativeNotifier, onFocus func()) (*desktopBridge, error) {
 	origin, err := extractOrigin(backendURL)
 	if err != nil {
@@ -345,15 +149,7 @@ func startDesktopBridge(backendURL string, notifier nativeNotifier, onFocus func
 	b.handleRoute(mux, http.MethodPost, "/notify/clear", b.handleNotifyClear)
 	b.handleRoute(mux, http.MethodPost, "/badge", b.handleBadge)
 	b.handleRoute(mux, http.MethodPost, "/settings", b.handleOpenSettings)
-	b.handleRoute(mux, http.MethodGet, "/update/status", b.handleUpdateStatus)
-	b.handleRoute(mux, http.MethodPost, "/update/check", b.handleUpdateCheck)
-	b.handleRoute(mux, http.MethodPost, "/update/apply", func(w http.ResponseWriter, _ *http.Request) {
-		b.handleUpdateAction(w, desktopUpdateHandler.Apply)
-	})
-	b.handleRoute(mux, http.MethodPost, "/update/restart", func(w http.ResponseWriter, _ *http.Request) {
-		b.handleUpdateAction(w, desktopUpdateHandler.Restart)
-	})
-	b.handleRoute(mux, http.MethodPost, "/update/open-release", b.handleUpdateOpenRelease)
+	b.registerUpdateRoutes(mux)
 	b.handleRoute(mux, http.MethodPost, "/open-url", b.handleOpenExternalURL)
 	mux.HandleFunc("/quick-browser/command", b.browserCommand)
 	b.handleRoute(mux, http.MethodGet, "/window/state", b.handleWindowState)
@@ -466,12 +262,6 @@ func (b *desktopBridge) getBackendRecoverHandler() func() desktopBackendRecovery
 	return fn
 }
 
-func (b *desktopBridge) SetUpdateHandler(h desktopUpdateHandler) {
-	b.cbMu.Lock()
-	b.updater = h
-	b.cbMu.Unlock()
-}
-
 func (b *desktopBridge) SetOpenURLHandler(fn func(string) error) {
 	b.cbMu.Lock()
 	b.openURLFn = fn
@@ -483,13 +273,6 @@ func (b *desktopBridge) getOpenURLHandler() func(string) error {
 	fn := b.openURLFn
 	b.cbMu.RUnlock()
 	return fn
-}
-
-func (b *desktopBridge) getUpdateHandler() desktopUpdateHandler {
-	b.cbMu.RLock()
-	h := b.updater
-	b.cbMu.RUnlock()
-	return h
 }
 
 func (b *desktopBridge) SetWindowController(ctrl desktopWindowController) {
@@ -549,18 +332,6 @@ func (b *desktopBridge) emitSSE(name string, data any) {
 			}
 		}
 	}
-}
-
-func (b *desktopBridge) EmitUpdateStatus(st updater.UpdateStatus) {
-	b.emitSSE("update_state", st)
-}
-
-func (b *desktopBridge) EmitUpdateProgress(ev updater.UpdateProgressEvent) {
-	b.emitSSE("update_progress", ev)
-}
-
-func (b *desktopBridge) EmitOpenUpdateModal() {
-	b.emitSSE("open_update_modal", map[string]any{"open": true})
 }
 
 func (b *desktopBridge) EmitTrayPrivacyChanged(hidePreview bool) {
@@ -678,8 +449,7 @@ func (b *desktopBridge) handlePermissionRequest(w http.ResponseWriter, _ *http.R
 
 func (b *desktopBridge) handleNotify(w http.ResponseWriter, r *http.Request) {
 	var req notifySendRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
-		writeBridgeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid payload"})
+	if !decodeBridgeJSON(w, r, 64<<10, "invalid payload", &req) {
 		return
 	}
 	if b.notifier == nil {
@@ -696,8 +466,7 @@ func (b *desktopBridge) handleNotify(w http.ResponseWriter, r *http.Request) {
 
 func (b *desktopBridge) handleNotifyClear(w http.ResponseWriter, r *http.Request) {
 	var req notifyClearRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
-		writeBridgeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid payload"})
+	if !decodeBridgeJSON(w, r, 16<<10, "invalid payload", &req) {
 		return
 	}
 	if b.notifier != nil {
@@ -708,8 +477,7 @@ func (b *desktopBridge) handleNotifyClear(w http.ResponseWriter, r *http.Request
 
 func (b *desktopBridge) handleBadge(w http.ResponseWriter, r *http.Request) {
 	var req badgeUpdateRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&req); err != nil {
-		writeBridgeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid payload"})
+	if !decodeBridgeJSON(w, r, 512<<10, "invalid payload", &req) {
 		return
 	}
 	if req.Count < 0 {
@@ -746,55 +514,6 @@ func (b *desktopBridge) handleOpenSettings(w http.ResponseWriter, _ *http.Reques
 	writeBridgeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (b *desktopBridge) handleUpdateStatus(w http.ResponseWriter, _ *http.Request) {
-	h := b.getUpdateHandler()
-	if h == nil {
-		writeBridgeJSON(w, http.StatusOK, updater.UpdateStatus{Managed: false, RuntimeKind: "desktop", State: updater.UpdateStateIdle})
-		return
-	}
-	writeBridgeJSON(w, http.StatusOK, h.Status())
-}
-
-func (b *desktopBridge) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
-	h := b.getUpdateHandler()
-	if h == nil {
-		writeBridgeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "desktop updater unavailable"})
-		return
-	}
-	if r.URL.Query().Get("automatic") == "1" {
-		writeBridgeJSON(w, http.StatusOK, h.CheckAuto())
-		return
-	}
-	writeBridgeJSON(w, http.StatusOK, h.CheckSync(true))
-}
-
-func (b *desktopBridge) handleUpdateAction(w http.ResponseWriter, run func(desktopUpdateHandler) (updater.UpdateStatus, error)) {
-	h := b.getUpdateHandler()
-	if h == nil {
-		writeBridgeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "desktop updater unavailable"})
-		return
-	}
-	st, err := run(h)
-	if err != nil {
-		writeBridgeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "status": st})
-		return
-	}
-	writeBridgeJSON(w, http.StatusAccepted, st)
-}
-
-func (b *desktopBridge) handleUpdateOpenRelease(w http.ResponseWriter, _ *http.Request) {
-	h := b.getUpdateHandler()
-	if h == nil {
-		writeBridgeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "desktop updater unavailable"})
-		return
-	}
-	if err := h.OpenReleasePage(); err != nil {
-		writeBridgeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
-		return
-	}
-	writeBridgeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
 func (b *desktopBridge) handleBackendRecover(w http.ResponseWriter, _ *http.Request) {
 	fn := b.getBackendRecoverHandler()
 	if fn == nil {
@@ -811,8 +530,7 @@ func (b *desktopBridge) handleOpenExternalURL(w http.ResponseWriter, r *http.Req
 	var body struct {
 		URL string `json:"url"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
-		writeBridgeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request body"})
+	if !decodeBridgeJSON(w, r, 16<<10, "invalid request body", &body) {
 		return
 	}
 	safeURL, err := opener.ValidateURL(body.URL)
@@ -853,8 +571,7 @@ func (b *desktopBridge) handleWindowAction(w http.ResponseWriter, run func(deskt
 
 func (b *desktopBridge) handleWindowAppearance(w http.ResponseWriter, r *http.Request) {
 	var req desktopWindowAppearance
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req); err != nil {
-		writeBridgeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request body"})
+	if !decodeBridgeJSON(w, r, 8<<10, "invalid request body", &req) {
 		return
 	}
 	if ctrl := b.getWindowController(); ctrl != nil {
@@ -969,6 +686,14 @@ func generateBridgeToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(buf[:]), nil
+}
+
+func decodeBridgeJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, errMsg string, dst any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes)).Decode(dst); err != nil {
+		writeBridgeJSON(w, http.StatusBadRequest, map[string]any{"error": errMsg})
+		return false
+	}
+	return true
 }
 
 func writeBridgeJSON(w http.ResponseWriter, status int, payload any) {

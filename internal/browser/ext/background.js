@@ -1,17 +1,16 @@
 import { GATEWAY } from "./config.js";
-import {
-  captureScreenshot,
-  dispatchKeyChord,
-  dispatchMouseClick,
-  evaluateScript,
-  resolveRef,
-  sendCDP,
-  sleep,
-  typeIntoElement,
-  waitForPageSettle,
-  waitForTabComplete,
-} from "./cdp.js";
+import { sendCDP, waitForTabComplete } from "./cdp.js";
 import { captureSnapshot } from "./snapshot.js";
+import { executeTool } from "./tools.js";
+import {
+  MENU_CAPTURE_PAGE,
+  MENU_CAPTURE_SELECTION,
+  captureActiveTab,
+  captureTabAndSend,
+  extractTabContent,
+  isCapturableURL,
+  setupContextMenus,
+} from "./capture.js";
 
 const ALARM_KEEPALIVE = "clowder-browser-keepalive";
 const VERSION = chrome.runtime.getManifest().version || "0.1.0";
@@ -82,33 +81,45 @@ function pushStatus() {
 
 function updateBadge() {
   const count = ownedTabs.size;
-  if (!connected) {
+  if (!connected || count <= 0) {
     chrome.action.setBadgeText({ text: "" }).catch(() => {});
     return;
   }
-  if (count > 0) {
-    chrome.action.setBadgeText({ text: String(count) }).catch(() => {});
-    chrome.action.setBadgeBackgroundColor({ color: "#171715" }).catch(() => {});
-  } else {
-    chrome.action.setBadgeText({ text: "" }).catch(() => {});
-  }
+  chrome.action.setBadgeText({ text: String(count) }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({ color: "#171715" }).catch(() => {});
 }
 
-function releaseOwnership(tabId, reason = "user") {
-  if (!ownedTabs.has(tabId)) return false;
-  const meta = ownedTabs.get(tabId);
-  ownedTabs.delete(tabId);
+function clearFocusTimer(tabId) {
   const timer = focusTimers.get(tabId);
   if (timer) {
     clearTimeout(timer);
     focusTimers.delete(tabId);
   }
+}
+
+function dropOwnershipState(tabId) {
+  const meta = ownedTabs.get(tabId);
+  ownedTabs.delete(tabId);
+  clearFocusTimer(tabId);
   if (meta && sessionActiveTab.get(meta.sessionId) === tabId) {
     sessionActiveTab.delete(meta.sessionId);
   }
+  return meta;
+}
+
+function releaseOwnership(tabId, reason = "user") {
+  if (!ownedTabs.has(tabId)) return false;
+  const meta = dropOwnershipState(tabId);
   sendWS({ type: "tab_released", tabId, sessionId: meta?.sessionId || "", reason });
   pushStatus();
   return true;
+}
+
+function appendTabLog(tabId, kind, level, text) {
+  const list = tabConsole.get(tabId) || [];
+  list.push({ kind, level, text, ts: Date.now() });
+  if (list.length > 200) list.splice(0, list.length - 200);
+  tabConsole.set(tabId, list);
 }
 
 // ============================================================================
@@ -116,22 +127,14 @@ function releaseOwnership(tabId, reason = "user") {
 // ============================================================================
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  const timer = focusTimers.get(tabId);
-  if (timer) {
-    clearTimeout(timer);
-    focusTimers.delete(tabId);
-  }
+  clearFocusTimer(tabId);
   attachedTabs.delete(tabId);
   tabRefs.delete(tabId);
   tabConsole.delete(tabId);
   tabDialogs.delete(tabId);
   tabNextDialogAction.delete(tabId);
   if (ownedTabs.has(tabId)) {
-    const meta = ownedTabs.get(tabId);
-    ownedTabs.delete(tabId);
-    if (meta && sessionActiveTab.get(meta.sessionId) === tabId) {
-      sessionActiveTab.delete(meta.sessionId);
-    }
+    dropOwnershipState(tabId);
     pushStatus();
   }
 });
@@ -152,7 +155,6 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 
 // If user switches to an agent tab and stays looking at it, transfer ownership so we never close it under their eyes.
 chrome.tabs.onActivated.addListener(({ tabId }) => {
-  // Clear timers for tabs the user just left
   for (const [id, tid] of focusTimers.entries()) {
     if (id !== tabId) {
       clearTimeout(tid);
@@ -187,32 +189,18 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   if (!tabId) return;
 
   if (method === "Runtime.consoleAPICalled") {
-    const list = tabConsole.get(tabId) || [];
     const text = (params.args || [])
       .map((a) => (a.value !== undefined ? String(a.value) : a.description || a.type || ""))
       .join(" ");
-    list.push({ kind: "console", level: params.type || "log", text, ts: Date.now() });
-    if (list.length > 200) list.splice(0, list.length - 200);
-    tabConsole.set(tabId, list);
+    appendTabLog(tabId, "console", params.type || "log", text);
   } else if (method === "Runtime.exceptionThrown") {
-    const list = tabConsole.get(tabId) || [];
     const text =
       params.exceptionDetails?.exception?.description ||
       params.exceptionDetails?.text ||
       "Uncaught exception";
-    list.push({ kind: "error", level: "error", text, ts: Date.now() });
-    if (list.length > 200) list.splice(0, list.length - 200);
-    tabConsole.set(tabId, list);
+    appendTabLog(tabId, "error", "error", text);
   } else if (method === "Network.loadingFailed") {
-    const list = tabConsole.get(tabId) || [];
-    list.push({
-      kind: "network",
-      level: "error",
-      text: `${params.errorText || "Network error"} (${params.type || "resource"})`,
-      ts: Date.now(),
-    });
-    if (list.length > 200) list.splice(0, list.length - 200);
-    tabConsole.set(tabId, list);
+    appendTabLog(tabId, "network", "error", `${params.errorText || "Network error"} (${params.type || "resource"})`);
   } else if (method === "Page.javascriptDialogOpening") {
     const preset = tabNextDialogAction.get(tabId);
     if (preset) {
@@ -280,7 +268,7 @@ function groupTitleForSession(sessionId) {
 }
 
 async function assignTabToSessionGroup(tabId, sessionId) {
-  let groupId = sessionGroups.get(sessionId);
+  const groupId = sessionGroups.get(sessionId);
   if (groupId !== undefined) {
     try {
       await chrome.tabGroups.get(groupId);
@@ -337,12 +325,10 @@ async function resolveSessionTab(sessionId, requestedTabArg) {
   const reqId = parseTabId(requestedTabArg);
   if (reqId) {
     if (ownedTabs.has(reqId)) {
-      const meta = ownedTabs.get(reqId);
-      meta.lastUsedAt = Date.now();
+      ownedTabs.get(reqId).lastUsedAt = Date.now();
       sessionActiveTab.set(sessionId, reqId);
       return reqId;
     }
-    // User's own tab requested: open a fresh owned tab with the same URL so user's tab is untouched
     try {
       const userTab = await chrome.tabs.get(reqId);
       return await openOwnedTab(sessionId, userTab.url || "about:blank", false);
@@ -363,24 +349,14 @@ async function resolveSessionTab(sessionId, requestedTabArg) {
     }
   }
 
-  // Open a blank owned tab in this session's group
-  return await openOwnedTab(sessionId, "about:blank", false);
+  return openOwnedTab(sessionId, "about:blank", false);
 }
 
 async function closeOwnedTabIds(tabIds) {
   const closed = [];
   for (const tabId of tabIds) {
     if (!ownedTabs.has(tabId)) continue;
-    const meta = ownedTabs.get(tabId);
-    ownedTabs.delete(tabId);
-    const timer = focusTimers.get(tabId);
-    if (timer) {
-      clearTimeout(timer);
-      focusTimers.delete(tabId);
-    }
-    if (meta && sessionActiveTab.get(meta.sessionId) === tabId) {
-      sessionActiveTab.delete(meta.sessionId);
-    }
+    dropOwnershipState(tabId);
     await safeDetach(tabId);
     await chrome.tabs.remove(tabId).catch(() => {});
     closed.push(tabId);
@@ -409,10 +385,6 @@ async function cleanAllOwnedTabs() {
   return closeOwnedTabIds(all);
 }
 
-// ============================================================================
-// Tool Execution
-// ============================================================================
-
 async function snapshotOfTab(tabId, opts = {}) {
   await ensureAttached(tabId);
   const tab = await chrome.tabs.get(tabId);
@@ -427,373 +399,87 @@ async function snapshotOfTab(tabId, opts = {}) {
   if (!opts.ref) {
     tabRefs.set(tabId, snap.refs);
   }
-  const dialog = tabDialogs.get(tabId);
   return {
     tabId,
     url: tab.url || "",
     title: tab.title || "",
     snapshot: snap.text,
-    dialog: dialog || null,
+    dialog: tabDialogs.get(tabId) || null,
   };
 }
 
-async function executeTool(sessionId, tool, args = {}) {
-  switch (tool) {
-    case "browser_tabs": {
-      const action = args.action || "list";
-      if (action === "new") {
-        const tabId = await openOwnedTab(sessionId, args.url || "about:blank", Boolean(args.front));
-        const res = await snapshotOfTab(tabId);
-        return { ...res, ownedTabId: tabId, fullSnapshot: true };
-      }
-      if (action === "select") {
-        const tabId = await resolveSessionTab(sessionId, args.tab);
-        const res = await snapshotOfTab(tabId);
-        return { ...res, ownedTabId: tabId, fullSnapshot: true };
-      }
-      if (action === "close") {
-        const reqId = parseTabId(args.tab) || sessionActiveTab.get(sessionId);
-        if (!reqId) {
-          throw Object.assign(new Error("No active agent tab to close."), { code: "BAD_ARGS" });
-        }
-        if (!ownedTabs.has(reqId)) {
-          throw Object.assign(
-            new Error("Cannot close a user tab; agents may only close tabs they opened."),
-            { code: "BAD_ARGS" },
-          );
-        }
-        await closeOwnedTabIds([reqId]);
-        return { text: `Closed tab t${reqId}.`, closedTabIds: [reqId] };
-      }
-      // Default: list
-      const tabs = await chrome.tabs.query({});
-      const lines = tabs.map((t) => {
-        const meta = ownedTabs.get(t.id);
-        const marker = meta
-          ? meta.sessionId === sessionId
-            ? "* "
-            : "~ "
-          : "  ";
-        return `${marker}t${t.id} ${t.active ? "[active] " : ""}${t.title || "(untitled)"} — ${t.url || ""}`;
-      });
-      return {
-        text: lines.length ? lines.join("\n") : "(no tabs)",
-        managedCount: ownedTabs.size,
-      };
-    }
-
-    case "browser_navigate": {
-      const tabId = await resolveSessionTab(sessionId, args.tab);
-      await ensureAttached(tabId);
-      if (args.go === "back") {
-        await chrome.tabs.goBack(tabId).catch(() => {});
-      } else if (args.go === "forward") {
-        await chrome.tabs.goForward(tabId).catch(() => {});
-      } else if (args.go === "reload") {
-        await chrome.tabs.reload(tabId);
-      } else if (args.url) {
-        await chrome.tabs.update(tabId, { url: normalizeURL(args.url) });
-      } else {
-        throw Object.assign(new Error("Provide url or go (back/forward/reload)."), { code: "BAD_ARGS" });
-      }
-      await waitForTabComplete(tabId);
-      tabRefs.delete(tabId);
-      const res = await snapshotOfTab(tabId);
-      return { ...res, ownedTabId: tabId, fullSnapshot: true };
-    }
-
-    case "browser_snapshot": {
-      const tabId = await resolveSessionTab(sessionId, args.tab);
-      const res = await snapshotOfTab(tabId, {
-        interactive: Boolean(args.interactive),
-        ref: args.ref,
-        maxChars: args.maxChars,
-      });
-      return { ...res, ownedTabId: tabId, fullSnapshot: true };
-    }
-
-    case "browser_click": {
-      const tabId = await resolveSessionTab(sessionId, args.tab);
-      await ensureAttached(tabId);
-      let cx;
-      let cy;
-      if (args.ref) {
-        if (args.x !== undefined || args.y !== undefined) {
-          throw Object.assign(new Error("Provide either ref or x/y coordinates, not both."), { code: "BAD_ARGS" });
-        }
-        const refMeta = tabRefs.get(tabId)?.get(args.ref);
-        const target = await resolveRef(tabId, refMeta);
-        if (!target.box) {
-          throw Object.assign(new Error(`Element ${args.ref} has no visible bounding box.`), { code: "UNACTIONABLE" });
-        }
-        cx = target.box.cx;
-        cy = target.box.cy;
-      } else if (
-        typeof args.x === "number" && Number.isFinite(args.x) && args.x >= 0 &&
-        typeof args.y === "number" && Number.isFinite(args.y) && args.y >= 0
-      ) {
-        cx = args.x;
-        cy = args.y;
-      } else {
-        throw Object.assign(new Error("Provide either ref or non-negative viewport coordinates x and y."), { code: "BAD_ARGS" });
-      }
-      await dispatchMouseClick(tabId, cx, cy, {
-        double: Boolean(args.double),
-        button: args.button || "left",
-        modifiers: args.modifiers,
-      });
-      await waitForPageSettle(tabId);
-      const res = await snapshotOfTab(tabId);
-      if (args.screenshot) res.image = await captureScreenshot(tabId);
-      return { ...res, ownedTabId: tabId };
-    }
-
-    case "browser_type": {
-      const tabId = await resolveSessionTab(sessionId, args.tab);
-      await ensureAttached(tabId);
-      const refMeta = tabRefs.get(tabId)?.get(args.ref);
-      const target = await resolveRef(tabId, refMeta);
-      await typeIntoElement(tabId, target, args.text, {
-        clear: args.clear !== false,
-        slowly: Boolean(args.slowly),
-        submit: Boolean(args.submit),
-      });
-      await waitForPageSettle(tabId);
-      const res = await snapshotOfTab(tabId);
-      if (args.screenshot) res.image = await captureScreenshot(tabId);
-      return { ...res, ownedTabId: tabId };
-    }
-
-    case "browser_press": {
-      const tabId = await resolveSessionTab(sessionId, args.tab);
-      await ensureAttached(tabId);
-      if (args.ref) {
-        const refMeta = tabRefs.get(tabId)?.get(args.ref);
-        const target = await resolveRef(tabId, refMeta);
-        if (target.box) await dispatchMouseClick(tabId, target.box.cx, target.box.cy);
-      }
-      await dispatchKeyChord(tabId, args.key);
-      await waitForPageSettle(tabId);
-      const res = await snapshotOfTab(tabId);
-      return { ...res, ownedTabId: tabId };
-    }
-
-    case "browser_hover": {
-      const tabId = await resolveSessionTab(sessionId, args.tab);
-      await ensureAttached(tabId);
-      const refMeta = tabRefs.get(tabId)?.get(args.ref);
-      const target = await resolveRef(tabId, refMeta);
-      if (!target.box) {
-        throw Object.assign(new Error(`Element ${args.ref} is not visible.`), { code: "UNACTIONABLE" });
-      }
-      await sendCDP(tabId, "Input.dispatchMouseEvent", {
-        type: "mouseMoved",
-        x: target.box.cx,
-        y: target.box.cy,
-      });
-      await sleep(180);
-      const res = await snapshotOfTab(tabId);
-      return { ...res, ownedTabId: tabId };
-    }
-
-    case "browser_select": {
-      const tabId = await resolveSessionTab(sessionId, args.tab);
-      await ensureAttached(tabId);
-      const refMeta = tabRefs.get(tabId)?.get(args.ref);
-      const target = await resolveRef(tabId, refMeta);
-      const values = Array.isArray(args.values) ? args.values.map(String) : [];
-      await sendCDP(tabId, "Runtime.callFunctionOn", {
-        objectId: target.objectId,
-        arguments: [{ value: values }],
-        functionDeclaration: `function(vals) {
-          const set = new Set(vals);
-          for (const opt of this.options || []) {
-            opt.selected = set.has(opt.value) || set.has(opt.text);
-          }
-          this.dispatchEvent(new Event("input", { bubbles: true }));
-          this.dispatchEvent(new Event("change", { bubbles: true }));
-        }`,
-      });
-      await waitForPageSettle(tabId);
-      const res = await snapshotOfTab(tabId);
-      return { ...res, ownedTabId: tabId };
-    }
-
-    case "browser_scroll": {
-      const tabId = await resolveSessionTab(sessionId, args.tab);
-      await ensureAttached(tabId);
-      const direction = args.direction || "down";
-      const amount = Number(args.amount) || 560;
-      const dx = direction === "left" ? -amount : direction === "right" ? amount : 0;
-      const dy = direction === "up" ? -amount : direction === "down" ? amount : 0;
-      if (args.ref) {
-        const refMeta = tabRefs.get(tabId)?.get(args.ref);
-        const target = await resolveRef(tabId, refMeta);
-        if (args.direction) {
-          await sendCDP(tabId, "Runtime.callFunctionOn", {
-            objectId: target.objectId,
-            arguments: [{ value: dx }, { value: dy }],
-            functionDeclaration: `function(x, y) { this.scrollBy(x, y); }`,
-          });
-        }
-      } else {
-        await sendCDP(tabId, "Runtime.evaluate", {
-          expression: `window.scrollBy(${dx}, ${dy})`,
-        });
-      }
-      await sleep(160);
-      const res = await snapshotOfTab(tabId);
-      return { ...res, ownedTabId: tabId };
-    }
-
-    case "browser_upload": {
-      const tabId = await resolveSessionTab(sessionId, args.tab);
-      await ensureAttached(tabId);
-      const refMeta = tabRefs.get(tabId)?.get(args.ref);
-      const target = await resolveRef(tabId, refMeta);
-      const files = Array.isArray(args.paths) ? args.paths.map(String) : [];
-      await sendCDP(tabId, "DOM.setFileInputFiles", {
-        backendNodeId: target.backendDOMNodeId,
-        files,
-      });
-      await waitForPageSettle(tabId);
-      const res = await snapshotOfTab(tabId);
-      return { ...res, ownedTabId: tabId };
-    }
-
-    case "browser_wait": {
-      const tabId = await resolveSessionTab(sessionId, args.tab);
-      await ensureAttached(tabId);
-      if (args.seconds) {
-        const sec = Math.min(60, Math.max(0.1, Number(args.seconds)));
-        await sleep(sec * 1000);
-        const res = await snapshotOfTab(tabId);
-        return { ...res, ownedTabId: tabId };
-      }
-      const timeoutMs = Math.min(60000, Math.max(1000, (Number(args.timeout) || 10) * 1000));
-      const deadline = Date.now() + timeoutMs;
-      while (Date.now() < deadline) {
-        const tab = await chrome.tabs.get(tabId);
-        if (args.url && (tab.url || "").includes(args.url)) break;
-        if (args.text || args.textGone) {
-          const textVal = await evaluateScript(tabId, `() => document.body?.innerText || ""`).catch(() => "");
-          const bodyStr = String(textVal || "");
-          if (args.text && bodyStr.includes(args.text)) break;
-          if (args.textGone && !bodyStr.includes(args.textGone)) break;
-        }
-        await sleep(250);
-      }
-      const res = await snapshotOfTab(tabId);
-      return { ...res, ownedTabId: tabId };
-    }
-
-    case "browser_screenshot": {
-      const tabId = await resolveSessionTab(sessionId, args.tab);
-      await ensureAttached(tabId);
-      let clip;
-      if (args.ref) {
-        const refMeta = tabRefs.get(tabId)?.get(args.ref);
-        const target = await resolveRef(tabId, refMeta);
-        if (target.box) {
-          clip = {
-            x: target.box.x,
-            y: target.box.y,
-            width: target.box.width,
-            height: target.box.height,
-          };
-        }
-      }
-      const image = await captureScreenshot(tabId, {
-        fullPage: Boolean(args.fullPage),
-        png: Boolean(args.png),
-        width: args.width,
-        height: args.height,
-        scale: args.scale,
-        mobile: Boolean(args.mobile),
-        clip,
-      });
-      const tab = await chrome.tabs.get(tabId);
-      return {
-        ownedTabId: tabId,
-        tabId,
-        url: tab.url || "",
-        title: tab.title || "",
-        image,
-      };
-    }
-
-    case "browser_evaluate": {
-      const tabId = await resolveSessionTab(sessionId, args.tab);
-      await ensureAttached(tabId);
-      let objectId;
-      if (args.ref) {
-        const refMeta = tabRefs.get(tabId)?.get(args.ref);
-        const target = await resolveRef(tabId, refMeta);
-        objectId = target.objectId;
-      }
-      const value = await evaluateScript(tabId, args.script, objectId);
-      return {
-        ownedTabId: tabId,
-        tabId,
-        text: value === undefined ? "undefined" : JSON.stringify(value, null, 2),
-      };
-    }
-
-    case "browser_text": {
-      const tabId = await resolveSessionTab(sessionId, args.tab);
-      await ensureAttached(tabId);
-      const maxChars = Math.max(500, Math.min(200000, Number(args.maxChars) || 40000));
-      const val = await evaluateScript(tabId, `() => document.body?.innerText || ""`);
-      const text = String(val || "");
-      return {
-        ownedTabId: tabId,
-        tabId,
-        text: text.length > maxChars ? text.slice(0, maxChars) + "\n... (truncated)" : text,
-      };
-    }
-
-    case "browser_console": {
-      const tabId = await resolveSessionTab(sessionId, args.tab);
-      await ensureAttached(tabId);
-      const level = args.level || "all";
-      const limit = Math.max(1, Math.min(200, Number(args.limit) || 50));
-      let items = tabConsole.get(tabId) || [];
-      if (level === "errors") {
-        items = items.filter((i) => i.level === "error" || i.kind === "error");
-      } else if (level === "network") {
-        items = items.filter((i) => i.kind === "network");
-      }
-      const slice = items.slice(-limit);
-      const text = slice.length
-        ? slice.map((i) => `[${i.kind}/${i.level}] ${i.text}`).join("\n")
-        : "(no console messages)";
-      return { ownedTabId: tabId, tabId, text };
-    }
-
-    case "browser_dialog": {
-      const tabId = await resolveSessionTab(sessionId, args.tab);
-      await ensureAttached(tabId);
-      const accept = args.accept !== false;
-      const promptText = args.promptText;
-      if (tabDialogs.has(tabId)) {
-        await sendCDP(tabId, "Page.handleJavaScriptDialog", { accept, promptText });
-        tabDialogs.delete(tabId);
-        await waitForPageSettle(tabId);
-        const res = await snapshotOfTab(tabId);
-        return { ...res, ownedTabId: tabId };
-      }
-      tabNextDialogAction.set(tabId, { accept, promptText });
-      return { ownedTabId: tabId, tabId, text: "Armed handler for the next dialog." };
-    }
-
-    default:
-      throw Object.assign(new Error(`Unknown browser tool: ${tool}`), { code: "BAD_ARGS" });
-  }
-}
+const toolContext = {
+  ownedTabs,
+  sessionActiveTab,
+  tabRefs,
+  tabConsole,
+  tabDialogs,
+  tabNextDialogAction,
+  ensureAttached,
+  openOwnedTab,
+  resolveSessionTab,
+  closeOwnedTabIds,
+  snapshotOfTab,
+  normalizeURL,
+  parseTabId,
+};
 
 // ============================================================================
 // WebSocket Bridge to Local Clowder Server
 // ============================================================================
+
+async function handleWSMessage(msg) {
+  if (msg.type === "ping") {
+    sendWS({ type: "pong" });
+    return;
+  }
+  if (msg.type === "capture_ack") {
+    const pending = pendingCaptures.get(msg.id);
+    if (!pending) return;
+    pendingCaptures.delete(msg.id);
+    clearTimeout(pending.timer);
+    if (msg.ok) {
+      pending.resolve({
+        ok: true,
+        captureId: msg.captureId || "",
+        deduplicated: Boolean(msg.deduplicated),
+      });
+    } else {
+      pending.reject(new Error(msg.error || "猫咖未能收下这条见闻"));
+    }
+    return;
+  }
+  if (msg.type === "reap_session") {
+    const closed = await reapSession(msg.sessionId);
+    if (msg.id) sendWS({ type: "result", id: msg.id, result: { closedTabIds: closed } });
+    return;
+  }
+  if (msg.type === "reap_tabs") {
+    const closed = await closeOwnedTabIds(msg.tabIds || []);
+    if (msg.id) sendWS({ type: "result", id: msg.id, result: { closedTabIds: closed } });
+    return;
+  }
+  if (msg.type === "clean_all") {
+    const closed = await cleanAllOwnedTabs();
+    if (msg.id) sendWS({ type: "result", id: msg.id, result: { closedTabIds: closed } });
+    return;
+  }
+  if (msg.type === "call") {
+    try {
+      const result = await executeTool(toolContext, msg.sessionId || "default", msg.tool, msg.args || {});
+      sendWS({ type: "result", id: msg.id, result });
+    } catch (err) {
+      sendWS({
+        type: "result",
+        id: msg.id,
+        error: {
+          code: err?.code || "SCRIPT_ERROR",
+          message: String(err?.message || err),
+        },
+      });
+    }
+  }
+}
 
 function connectWS() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
@@ -830,63 +516,7 @@ function connectWS() {
     } catch {
       return;
     }
-
-    if (msg.type === "ping") {
-      sendWS({ type: "pong" });
-      return;
-    }
-
-    if (msg.type === "capture_ack") {
-      const pending = pendingCaptures.get(msg.id);
-      if (pending) {
-        pendingCaptures.delete(msg.id);
-        clearTimeout(pending.timer);
-        if (msg.ok) {
-          pending.resolve({
-            ok: true,
-            captureId: msg.captureId || "",
-            deduplicated: Boolean(msg.deduplicated),
-          });
-        } else {
-          pending.reject(new Error(msg.error || "猫咖未能收下这条见闻"));
-        }
-      }
-      return;
-    }
-
-    if (msg.type === "reap_session") {
-      const closed = await reapSession(msg.sessionId);
-      if (msg.id) sendWS({ type: "result", id: msg.id, result: { closedTabIds: closed } });
-      return;
-    }
-
-    if (msg.type === "reap_tabs") {
-      const closed = await closeOwnedTabIds(msg.tabIds || []);
-      if (msg.id) sendWS({ type: "result", id: msg.id, result: { closedTabIds: closed } });
-      return;
-    }
-
-    if (msg.type === "clean_all") {
-      const closed = await cleanAllOwnedTabs();
-      if (msg.id) sendWS({ type: "result", id: msg.id, result: { closedTabIds: closed } });
-      return;
-    }
-
-    if (msg.type === "call") {
-      try {
-        const result = await executeTool(msg.sessionId || "default", msg.tool, msg.args || {});
-        sendWS({ type: "result", id: msg.id, result });
-      } catch (err) {
-        sendWS({
-          type: "result",
-          id: msg.id,
-          error: {
-            code: err?.code || "SCRIPT_ERROR",
-            message: String(err?.message || err),
-          },
-        });
-      }
-    }
+    await handleWSMessage(msg);
   };
 
   ws.onclose = () => {
@@ -925,33 +555,8 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 
 // ============================================================================
-// Silent Input Capture (page / selection / quick note)
+// Capture Transport & Popup Wiring
 // ============================================================================
-
-const MENU_CAPTURE_PAGE = "clowder-capture-page";
-const MENU_CAPTURE_SELECTION = "clowder-capture-selection";
-
-function setupContextMenus() {
-  if (!chrome.contextMenus) return;
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: MENU_CAPTURE_PAGE,
-      title: "收进猫咖见闻（整页）",
-      contexts: ["page"],
-      documentUrlPatterns: ["http://*/*", "https://*/*"],
-    });
-    chrome.contextMenus.create({
-      id: MENU_CAPTURE_SELECTION,
-      title: "将选中段落收进猫咖见闻",
-      contexts: ["selection"],
-      documentUrlPatterns: ["http://*/*", "https://*/*"],
-    });
-  });
-}
-
-function isCapturableURL(raw) {
-  return /^https?:\/\//i.test(String(raw || "").trim());
-}
 
 function flashBadge(text, color) {
   if (badgeFlashTimer) {
@@ -988,112 +593,6 @@ function ensureConnected(timeoutMs = 3500) {
   });
 }
 
-async function extractTabContent(tabId, { selectionOnly = false } = {}) {
-  if (!tabId || !chrome.scripting) {
-    return { title: "", selection: "", excerpt: "" };
-  }
-  try {
-    const results = await chrome.scripting.executeScript({
-      target: { tabId },
-      args: [Boolean(selectionOnly)],
-      func: (onlySelection) => {
-        const title = String(document.title || "").trim().slice(0, 200);
-        const selection = String(window.getSelection?.()?.toString() || "")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 4000);
-        // When user explicitly selected text (or caller asked for selection-only preview),
-        // never scrape neighboring page content or full DOM.
-        if (onlySelection || selection) {
-          return { title, selection, excerpt: "" };
-        }
-        const root =
-          document.querySelector("#js_content") ||
-          document.querySelector("article") ||
-          document.querySelector("main") ||
-          document.querySelector("[role='main']") ||
-          document.body;
-        if (!root) {
-          return { title, selection: "", excerpt: "" };
-        }
-        const SKIP_TAGS = new Set([
-          "SCRIPT", "STYLE", "NOSCRIPT", "SVG", "NAV", "FOOTER", "ASIDE",
-          "IFRAME", "TEMPLATE", "OBJECT", "EMBED",
-        ]);
-        const BLOCK_TAGS = new Set([
-          "P", "DIV", "SECTION", "ARTICLE", "H1", "H2", "H3", "H4", "H5", "H6",
-          "LI", "TR", "BLOCKQUOTE", "PRE", "BR", "HR", "DT", "DD", "FIGCAPTION",
-        ]);
-        const isHiddenEl = (el) => {
-          if (!el || el.nodeType !== 1) return false;
-          if (SKIP_TAGS.has(el.tagName)) return true;
-          if (el.hidden || el.getAttribute("aria-hidden") === "true") return true;
-          const st = window.getComputedStyle ? window.getComputedStyle(el) : null;
-          if (!st) return false;
-          return (
-            st.display === "none" ||
-            st.visibility === "hidden" ||
-            st.visibility === "collapse" ||
-            Number(st.opacity) === 0
-          );
-        };
-        for (let anc = root; anc && anc.nodeType === 1; anc = anc.parentElement) {
-          if (isHiddenEl(anc)) {
-            return { title, selection: "", excerpt: "" };
-          }
-        }
-        const walker = document.createTreeWalker(
-          root,
-          NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
-          {
-            acceptNode(node) {
-              if (node.nodeType === 1) {
-                return isHiddenEl(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
-              }
-              return NodeFilter.FILTER_ACCEPT;
-            },
-          },
-        );
-        const parts = [];
-        let total = 0;
-        let lastBlock = null;
-        while (walker.nextNode() && total < 6400) {
-          const text = String(walker.currentNode.nodeValue || "").replace(/\s+/g, " ").trim();
-          if (!text) continue;
-          let block = walker.currentNode.parentElement;
-          while (block && block !== root && !BLOCK_TAGS.has(block.tagName)) {
-            block = block.parentElement;
-          }
-          if (parts.length > 0) {
-            parts.push(block !== lastBlock ? "\n" : " ");
-          }
-          parts.push(text);
-          total += text.length + 1;
-          lastBlock = block;
-        }
-        const excerpt = parts
-          .join("")
-          .replace(/[ \t]+\n/g, "\n")
-          .replace(/\n{3,}/g, "\n\n")
-          .trim()
-          .slice(0, 6000);
-        return { title, selection: "", excerpt };
-      },
-    });
-    const first = results?.[0]?.result;
-    if (first && typeof first === "object") {
-      return {
-        title: String(first.title || ""),
-        selection: String(first.selection || ""),
-        excerpt: String(first.excerpt || ""),
-      };
-    }
-  } catch {
-    // Restricted pages or transient injection errors fall back to tab metadata.
-  }
-  return { title: "", selection: "", excerpt: "" };
-}
-
 async function sendCaptureToClowder(payload) {
   const ready = await ensureConnected(3500);
   if (!ready || !ws || ws.readyState !== WebSocket.OPEN) {
@@ -1110,39 +609,7 @@ async function sendCaptureToClowder(payload) {
   });
 }
 
-async function captureTabAndSend(tab, { note = "", selectionOverride = "", kindOverride = "", urlFallback = "" } = {}) {
-  const trimmedNote = String(note || "").trim();
-  const rawURL = isCapturableURL(tab?.url || urlFallback) ? String(tab?.url || urlFallback).trim() : "";
-  if (!rawURL && !trimmedNote) {
-    throw new Error("当前页面不支持采集，请切到网页或输入一句附言");
-  }
-  let title = rawURL ? String(tab?.title || "").trim().slice(0, 200) : "";
-  let selection = String(selectionOverride || "").trim().slice(0, 4000);
-  let excerpt = "";
-  const isExplicitSelection = kindOverride === "selection" || Boolean(selection);
-  if (rawURL && tab?.id && !isExplicitSelection) {
-    const extracted = await extractTabContent(tab.id, { selectionOnly: false });
-    if (!title && extracted.title) title = extracted.title;
-    if (extracted.selection) {
-      selection = extracted.selection;
-    } else {
-      excerpt = extracted.excerpt;
-    }
-  }
-  const kind = kindOverride || (selection ? "selection" : rawURL ? "page" : "note");
-  const res = await sendCaptureToClowder({ kind, url: rawURL, title, selection, excerpt, note: trimmedNote });
-  flashBadge("✓", "#0f7b6c");
-  return res;
-}
-
-async function captureActiveTab(opts = {}) {
-  const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (opts.preview && (active?.id !== opts.preview.tabId ||
-      (isCapturableURL(active?.url) ? active.url : "") !== opts.preview.url)) {
-    throw new Error("页面已变化，请重新打开扩展确认");
-  }
-  return captureTabAndSend(active, opts);
-}
+const captureIO = { sendCapture: sendCaptureToClowder, flashBadge };
 
 if (chrome.contextMenus) {
   chrome.contextMenus.onClicked.addListener(async (info, tab) => {
@@ -1151,7 +618,7 @@ if (chrome.contextMenus) {
     }
     try {
       const sel = info.menuItemId === MENU_CAPTURE_SELECTION ? String(info.selectionText || "").trim() : "";
-      await captureTabAndSend(tab, {
+      await captureTabAndSend(tab, captureIO, {
         selectionOverride: sel,
         kindOverride: sel ? "selection" : "page",
         urlFallback: info.pageUrl || "",
@@ -1166,7 +633,7 @@ if (chrome.commands) {
   chrome.commands.onCommand.addListener(async (command) => {
     if (command !== "capture-active-page") return;
     try {
-      await captureActiveTab();
+      await captureActiveTab(captureIO);
     } catch {
       flashBadge("!", "#d94343");
     }
@@ -1202,7 +669,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg?.type === "popup_capture") {
-    captureActiveTab({ note: msg.note || "", preview: msg, selectionOverride: msg.selection })
+    captureActiveTab(captureIO, { note: msg.note || "", preview: msg, selectionOverride: msg.selection })
       .then((res) => sendResponse({ ok: true, ...res }))
       .catch((err) => sendResponse({ ok: false, error: String(err?.message || err) }));
     return true;

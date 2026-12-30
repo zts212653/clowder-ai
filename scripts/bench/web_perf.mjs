@@ -258,105 +258,99 @@ async function waitForSelector(cdp, selector, timeoutMs = 15_000) {
   throw new Error(`Timed out waiting for selector: ${selector}`);
 }
 
-async function runBenchmarks(distDir, chromeBin) {
-  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "clowder-web-bench-"));
-  const meter = sampler();
-  const pageErrors = [], frames = [], heap = [];
-  let fx, proc, cdp, heapSampler, browser;
+const DOUBLE_RAF = "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))";
+
+async function measureColdBoot(cdp, baseURL) {
+  const bootStart = performance.now();
+  await cdp.send("Page.navigate", { url: baseURL });
+  await waitForSelector(cdp, '[data-topic-id="tp-heavy-a"]');
+  await waitForSelector(cdp, '[data-scroll-anchor="tp-heavy-a-m-080"]');
+  await cdp.evalJS(DOUBLE_RAF);
+  const bootInteractiveMs = performance.now() - bootStart;
+  const bootMetrics = await cdp.getMetrics();
+  await cdp.evalJS(FRAME_TRACKER_INIT);
+  return { bootInteractiveMs, bootMetrics };
+}
+
+async function measureTopicSwitches(cdp) {
+  const switchTimes = [];
+  const switchTbt = [];
+  const switchLayouts = [];
+  const switchStyles = [];
+  const frameCounts = [];
+  const targets = [
+    { topicId: "tp-heavy-b", lastAnchor: "tp-heavy-b-m-080" },
+    { topicId: "tp-heavy-a", lastAnchor: "tp-heavy-a-m-080" },
+    { topicId: "tp-heavy-b", lastAnchor: "tp-heavy-b-m-080" },
+    { topicId: "tp-heavy-a", lastAnchor: "tp-heavy-a-m-080" },
+    { topicId: "tp-heavy-b", lastAnchor: "tp-heavy-b-m-080" },
+  ];
+  for (const t of targets) {
+    const m0 = await cdp.getMetrics();
+    await cdp.evalJS("window.__bench.start()");
+    const t0 = performance.now();
+    await cdp.evalJS(`document.querySelector('[data-topic-id="${t.topicId}"]')?.click()`);
+    await waitForSelector(cdp, `[data-scroll-anchor="${t.lastAnchor}"]`);
+    await cdp.evalJS(DOUBLE_RAF);
+    switchTimes.push(performance.now() - t0);
+    const swFrame = await cdp.evalJS("window.__bench.stop()");
+    const m1 = await cdp.getMetrics();
+    frameCounts.push(swFrame.frameCount);
+    switchTbt.push(swFrame.tbtMs);
+    switchLayouts.push((m1.LayoutCount || 0) - (m0.LayoutCount || 0));
+    switchStyles.push((m1.RecalcStyleCount || 0) - (m0.RecalcStyleCount || 0));
+    await sleep(120);
+  }
+  return { switchTimes, switchTbt, switchLayouts, switchStyles, frameCounts };
+}
+
+async function measureTimelineScroll(cdp) {
+  await cdp.evalJS("window.__bench.start()");
+  const moved = await cdp.evalJS(`
+    (async () => {
+      const anchor = document.querySelector('[data-scroll-anchor]');
+      let scroller = anchor?.parentElement;
+      while (scroller && scroller !== document.body) {
+        const st = getComputedStyle(scroller);
+        if (/(auto|scroll)/.test(st.overflowY) && scroller.scrollHeight > scroller.clientHeight + 20) break;
+        scroller = scroller.parentElement;
+      }
+      if (!scroller || scroller === document.body) return;
+      const initial = scroller.scrollTop;
+      let moved = false;
+      const maxTop = scroller.scrollHeight - scroller.clientHeight;
+      for (let i = 0; i < 10; i++) {
+        scroller.scrollTop = i % 2 === 0 ? Math.round((maxTop * i) / 10) : Math.round(maxTop * (1 - i / 10));
+        await ${DOUBLE_RAF};
+        moved ||= initial !== scroller.scrollTop;
+      }
+      scroller.scrollTop = maxTop;
+      return moved;
+    })()
+  `);
+  const scrollStats = await cdp.evalJS("window.__bench.stop()");
+  return { moved, scrollStats };
+}
+
+async function measureStreamBurst(cdp, fx, pageErrors) {
+  for (let i = 0; i < 40 && !fx.hasTopicSubscriber("tp-heavy-b"); i += 1) await sleep(50);
+  await cdp.send("HeapProfiler.collectGarbage");
+  if (!fx.hasTopicSubscriber("tp-heavy-b")) throw Error("missing subscriber");
+  const preStream = await cdp.getMetrics();
+  await cdp.evalJS("window.__bench.start()");
+
+  const heap = [];
+  let peakHeapBytes = preStream.JSHeapUsedSize || 0;
+  const heapSampler = setInterval(async () => {
+    try {
+      const m = await cdp.getMetrics();
+      heap.push(m.JSHeapUsedSize);
+      if ((m.JSHeapUsedSize || 0) > peakHeapBytes) peakHeapBytes = m.JSHeapUsedSize;
+    } catch (err) { pageErrors.push(err.message); }
+  }, 250);
+
+  let burstRes, firstTokenBrowserMs, streamStats, postStream, postGC, ttftMs;
   try {
-    fx = await startWebFixtureServer(distDir);
-    const launched = await launchChrome(chromeBin, profileDir);
-    proc = launched.proc;
-    cdp = new CDPClient(launched.pageWsURL);
-    browser = (await cdp.send("Browser.getVersion")).product;
-    await cdp.send("Page.enable");
-    await cdp.send("Runtime.enable");
-    await cdp.send("Performance.enable");
-    cdp.on("Runtime.exceptionThrown", (p) => {
-      pageErrors.push(p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || "unknown");
-    });
-
-    // 1. Cold Boot -> Interactive
-    const bootStart = performance.now();
-    await cdp.send("Page.navigate", { url: fx.baseURL });
-    await waitForSelector(cdp, '[data-topic-id="tp-heavy-a"]');
-    await waitForSelector(cdp, '[data-scroll-anchor="tp-heavy-a-m-080"]');
-    await cdp.evalJS("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
-    const bootInteractiveMs = performance.now() - bootStart;
-    const bootMetrics = await cdp.getMetrics();
-    await cdp.evalJS(FRAME_TRACKER_INIT);
-
-    // 2. Heavy Topic Switch (5 alternating switches between two 80-message rich topics)
-    const switchTimes = [];
-    const switchTbt = [];
-    const switchLayouts = [];
-    const switchStyles = [];
-    const targets = [
-      { topicId: "tp-heavy-b", lastAnchor: "tp-heavy-b-m-080" },
-      { topicId: "tp-heavy-a", lastAnchor: "tp-heavy-a-m-080" },
-      { topicId: "tp-heavy-b", lastAnchor: "tp-heavy-b-m-080" },
-      { topicId: "tp-heavy-a", lastAnchor: "tp-heavy-a-m-080" },
-      { topicId: "tp-heavy-b", lastAnchor: "tp-heavy-b-m-080" },
-    ];
-    for (const t of targets) {
-      const m0 = await cdp.getMetrics();
-      await cdp.evalJS("window.__bench.start()");
-      const t0 = performance.now();
-      await cdp.evalJS(`document.querySelector('[data-topic-id="${t.topicId}"]')?.click()`);
-      await waitForSelector(cdp, `[data-scroll-anchor="${t.lastAnchor}"]`);
-      await cdp.evalJS("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
-      switchTimes.push(performance.now() - t0);
-      const swFrame = await cdp.evalJS("window.__bench.stop()");
-      const m1 = await cdp.getMetrics();
-      frames.push(swFrame.frameCount);
-      switchTbt.push(swFrame.tbtMs);
-      switchLayouts.push((m1.LayoutCount || 0) - (m0.LayoutCount || 0));
-      switchStyles.push((m1.RecalcStyleCount || 0) - (m0.RecalcStyleCount || 0));
-      await sleep(120);
-    }
-
-    // 3. Timeline Scroll Jank (10 steps across heavy topic)
-    await cdp.evalJS("window.__bench.start()");
-    const moved = await cdp.evalJS(`
-      (async () => {
-        const anchor = document.querySelector('[data-scroll-anchor]');
-        let scroller = anchor?.parentElement;
-        while (scroller && scroller !== document.body) {
-          const st = getComputedStyle(scroller);
-          if (/(auto|scroll)/.test(st.overflowY) && scroller.scrollHeight > scroller.clientHeight + 20) break;
-          scroller = scroller.parentElement;
-        }
-        if (!scroller || scroller === document.body) return;
-        const initial = scroller.scrollTop;
-        let moved = false;
-        const maxTop = scroller.scrollHeight - scroller.clientHeight;
-        for (let i = 0; i < 10; i++) {
-          scroller.scrollTop = i % 2 === 0 ? Math.round((maxTop * i) / 10) : Math.round(maxTop * (1 - i / 10));
-          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-          moved ||= initial !== scroller.scrollTop;
-        }
-        scroller.scrollTop = maxTop;
-        return moved;
-      })()
-    `);
-    const scrollStats = await cdp.evalJS("window.__bench.stop()");
-
-    // 4. 4-Way Concurrent Streaming Burst on active topic (tp-heavy-b)
-    for (let i = 0; i < 40 && !fx.hasTopicSubscriber("tp-heavy-b"); i += 1) await sleep(50);
-    await cdp.send("HeapProfiler.collectGarbage");
-    if (!fx.hasTopicSubscriber('tp-heavy-b')) throw Error('missing subscriber');
-    const preStream = await cdp.getMetrics();
-    await cdp.evalJS("window.__bench.start()");
-
-    let peakHeapBytes = preStream.JSHeapUsedSize || 0;
-    heapSampler = setInterval(async () => {
-      try {
-        const m = await cdp.getMetrics();
-        heap.push(m.JSHeapUsedSize);
-        if ((m.JSHeapUsedSize || 0) > peakHeapBytes) peakHeapBytes = m.JSHeapUsedSize;
-      } catch (err) { pageErrors.push(err.message); }
-    }, 250);
-
     const ttftPromise = cdp.evalJS(`
       new Promise((resolve) => {
         const end = performance.now() + 10000;
@@ -371,105 +365,142 @@ async function runBenchmarks(distDir, chromeBin) {
         requestAnimationFrame(check);
       })
     `);
-    ttftPromise.catch(err => pageErrors.push(err.message));
+    ttftPromise.catch((err) => pageErrors.push(err.message));
     const browserNowBefore = await cdp.evalJS("performance.now()");
     const hostNowBefore = performance.now();
-    const burstRes = await fx.runFourWayStreamBurst("tp-heavy-b", { waves: 160, intervalMs: 25 });
-    const firstTokenBrowserMs = await ttftPromise;
+    burstRes = await fx.runFourWayStreamBurst("tp-heavy-b", { waves: 160, intervalMs: 25 });
+    firstTokenBrowserMs = await ttftPromise;
     await sleep(200);
-    clearInterval(heapSampler);
-
-    const streamStats = await cdp.evalJS("window.__bench.stop()");
-    const postStream = await cdp.getMetrics();
-    await cdp.send("HeapProfiler.collectGarbage");
-    await sleep(100);
-    const postGC = await cdp.getMetrics();
-
-    const ttftMs = Math.max(
+    ttftMs = Math.max(
       0,
       firstTokenBrowserMs - browserNowBefore - (burstRes.firstDeltaSentAt - hostNowBefore),
     );
+  } finally {
+    clearInterval(heapSampler);
+  }
 
-    // 5. Post-Stream Idle 5s (NO rAF loop running, delta cputime over exact 5s window)
-    await cdp.evalJS("window.__bench.longTasks = []; window.__bench.passiveLongTasks = true;");
-    const base = await meter.sample(proc.pid);
-    const idle0 = await cdp.getMetrics();
-    await sleep(5000);
-    const idleLongTasks = await cdp.evalJS("window.__bench.passiveLongTasks = false; window.__bench.longTasks.length;");
-    const idle1 = await cdp.getMetrics();
-    const idle = await meter.sample(proc.pid, base);
-    checkCoverage([base, idle]);
-    const markers = await cdp.evalJS(`[0,1,2,3].every(i =>
-      document.body.innerText.includes("FIRST_TOKEN_MARK_" + i) &&
-      document.body.innerText.includes("LAST_TOKEN_MARK_" + i))`);
+  streamStats = await cdp.evalJS("window.__bench.stop()");
+  postStream = await cdp.getMetrics();
+  await cdp.send("HeapProfiler.collectGarbage");
+  await sleep(100);
+  postGC = await cdp.getMetrics();
+  return { preStream, postStream, postGC, peakHeapBytes, heap, burstRes, firstTokenBrowserMs, ttftMs, streamStats };
+}
 
-    // 6. Scroll the real Works library and check that offscreen previews unmount.
-    await cdp.evalJS(`document.querySelector('.nav-rail-btn[title^="作品"],.nav-rail-btn[title^="Works"]').click()`);
-    await waitForSelector(cdp, ".work-html-thumb-frame");
-    const works = await cdp.evalJS(`(async () => {
-      const active = () => document.querySelectorAll(".work-html-thumb-frame");
-      const first = active()[0];
-      let box = first.parentElement;
-      while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY)))
-        box = box.parentElement;
-      if (!box) throw Error("missing works scroller");
-      window.__bench.start();
-      let peak = active().length;
-      for (let i = 1; i <= 12; i++) {
-        box.scrollTop = (box.scrollHeight - box.clientHeight) * i / 12;
-        await new Promise(r => setTimeout(r, 100));
-        peak = Math.max(peak, active().length);
-      }
-      const stats = window.__bench.stop();
-      await new Promise(r => setTimeout(r, 500));
-      return { stats, peak, steady: active().length, moved: box.scrollTop > 0, unloaded: !first.isConnected };
-    })()`);
-    const errors = webErrors({ switches: switchTimes.length, moved,
-      frames: [...frames, scrollStats.frameCount, streamStats.frameCount], token: firstTokenBrowserMs, markers,
-      heap: [bootMetrics.JSHeapUsedSize, preStream.JSHeapUsedSize, postGC.JSHeapUsedSize], streamHeap: heap,
-      works: works.stats.frameCount && works.moved && works.peak && works.steady && works.unloaded });
+async function measurePostStreamIdle(cdp, meter, pid) {
+  await cdp.evalJS("window.__bench.longTasks = []; window.__bench.passiveLongTasks = true;");
+  const base = await meter.sample(pid);
+  const idle0 = await cdp.getMetrics();
+  await sleep(5000);
+  const idleLongTasks = await cdp.evalJS("window.__bench.passiveLongTasks = false; window.__bench.longTasks.length;");
+  const idle1 = await cdp.getMetrics();
+  const idle = await meter.sample(pid, base);
+  checkCoverage([base, idle]);
+  const markers = await cdp.evalJS(`[0,1,2,3].every(i =>
+    document.body.innerText.includes("FIRST_TOKEN_MARK_" + i) &&
+    document.body.innerText.includes("LAST_TOKEN_MARK_" + i))`);
+  return { idle0, idle1, idleLongTasks, idle, markers };
+}
+
+async function measureWorksScroll(cdp) {
+  await cdp.evalJS(`document.querySelector('.nav-rail-btn[title^="作品"],.nav-rail-btn[title^="Works"]').click()`);
+  await waitForSelector(cdp, ".work-html-thumb-frame");
+  return cdp.evalJS(`(async () => {
+    const active = () => document.querySelectorAll(".work-html-thumb-frame");
+    const first = active()[0];
+    let box = first.parentElement;
+    while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY)))
+      box = box.parentElement;
+    if (!box) throw Error("missing works scroller");
+    window.__bench.start();
+    let peak = active().length;
+    for (let i = 1; i <= 12; i++) {
+      box.scrollTop = (box.scrollHeight - box.clientHeight) * i / 12;
+      await new Promise(r => setTimeout(r, 100));
+      peak = Math.max(peak, active().length);
+    }
+    const stats = window.__bench.stop();
+    await new Promise(r => setTimeout(r, 500));
+    return { stats, peak, steady: active().length, moved: box.scrollTop > 0, unloaded: !first.isConnected };
+  })()`);
+}
+
+async function runBenchmarks(distDir, chromeBin) {
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "clowder-web-bench-"));
+  const meter = sampler();
+  const pageErrors = [];
+  let fx, proc, cdp, browser;
+  try {
+    fx = await startWebFixtureServer(distDir);
+    const launched = await launchChrome(chromeBin, profileDir);
+    proc = launched.proc;
+    cdp = new CDPClient(launched.pageWsURL);
+    browser = (await cdp.send("Browser.getVersion")).product;
+    await cdp.send("Page.enable");
+    await cdp.send("Runtime.enable");
+    await cdp.send("Performance.enable");
+    cdp.on("Runtime.exceptionThrown", (p) => {
+      pageErrors.push(p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || "unknown");
+    });
+
+    const { bootInteractiveMs, bootMetrics } = await measureColdBoot(cdp, fx.baseURL);
+    const sw = await measureTopicSwitches(cdp);
+    const { moved, scrollStats } = await measureTimelineScroll(cdp);
+    const st = await measureStreamBurst(cdp, fx, pageErrors);
+    const { idle0, idle1, idleLongTasks, idle, markers } = await measurePostStreamIdle(cdp, meter, proc.pid);
+    const works = await measureWorksScroll(cdp);
+
+    const errors = webErrors({
+      switches: sw.switchTimes.length,
+      moved,
+      frames: [...sw.frameCounts, scrollStats.frameCount, st.streamStats.frameCount],
+      token: st.firstTokenBrowserMs,
+      markers,
+      heap: [bootMetrics.JSHeapUsedSize, st.preStream.JSHeapUsedSize, st.postGC.JSHeapUsedSize],
+      streamHeap: st.heap,
+      works: works.stats.frameCount && works.moved && works.peak && works.steady && works.unloaded,
+    });
     const report = snapshot({
-        bootInteractiveMs: Number(bootInteractiveMs.toFixed(1)),
-        bootDomNodes: Math.round(bootMetrics.Nodes || 0),
-        bootHeapMB: Number(((bootMetrics.JSHeapUsedSize || 0) / 1048576).toFixed(2)),
-        topicSwitchMedianMs: Number(median(switchTimes).toFixed(1)),
-        topicSwitchTbtMs: Number(median(switchTbt).toFixed(1)),
-        topicSwitchLayouts: Math.round(median(switchLayouts)),
-        topicSwitchStyles: Math.round(median(switchStyles)),
-        scrollFps: scrollStats.fps,
-        scrollFrameP95Ms: scrollStats.frameP95Ms,
-        scrollTbtMs: scrollStats.tbtMs,
-        streamDeltas: burstRes.totalDeltas,
-        streamTtftMs: Number(ttftMs.toFixed(1)),
-        streamFps: streamStats.fps,
-        streamFrameP95Ms: streamStats.frameP95Ms,
-        streamFrameMaxMs: streamStats.frameMaxMs,
-        streamLongTasks: streamStats.longTaskCount,
-        streamTbtMs: streamStats.tbtMs,
-        streamScriptMs: Number((((postStream.ScriptDuration || 0) - (preStream.ScriptDuration || 0)) * 1000).toFixed(1)),
-        streamLayouts: Math.round((postStream.LayoutCount || 0) - (preStream.LayoutCount || 0)),
-        streamHeapPeakMB: Number((peakHeapBytes / 1048576).toFixed(2)),
-        streamHeapAfterGcMB: Number(((postGC.JSHeapUsedSize || 0) / 1048576).toFixed(2)),
-        streamHeapRetainedMB: Number((((postGC.JSHeapUsedSize || 0) - (preStream.JSHeapUsedSize || 0)) / 1048576).toFixed(2)),
-        idleScriptMs: Number((((idle1.ScriptDuration || 0) - (idle0.ScriptDuration || 0)) * 1000).toFixed(1)),
-        idleLayouts: Math.round((idle1.LayoutCount || 0) - (idle0.LayoutCount || 0)),
-        idleLongTasks,
-        idleCpuPct: idle?.cpu ?? null,
-        idleRssMB: idle?.rss ?? null,
-        idleThreads: idle?.threads ?? null,
-        sampleMs: idle?.costMs ?? null,
-        worksFrameP95Ms: works.stats.frameP95Ms,
-        worksFrameMaxMs: works.stats.frameMaxMs,
-        worksTbtMs: works.stats.tbtMs,
-        worksIframePeak: works.peak,
-        worksIframeSteady: works.steady,
+      bootInteractiveMs: Number(bootInteractiveMs.toFixed(1)),
+      bootDomNodes: Math.round(bootMetrics.Nodes || 0),
+      bootHeapMB: Number(((bootMetrics.JSHeapUsedSize || 0) / 1048576).toFixed(2)),
+      topicSwitchMedianMs: Number(median(sw.switchTimes).toFixed(1)),
+      topicSwitchTbtMs: Number(median(sw.switchTbt).toFixed(1)),
+      topicSwitchLayouts: Math.round(median(sw.switchLayouts)),
+      topicSwitchStyles: Math.round(median(sw.switchStyles)),
+      scrollFps: scrollStats.fps,
+      scrollFrameP95Ms: scrollStats.frameP95Ms,
+      scrollTbtMs: scrollStats.tbtMs,
+      streamDeltas: st.burstRes.totalDeltas,
+      streamTtftMs: Number(st.ttftMs.toFixed(1)),
+      streamFps: st.streamStats.fps,
+      streamFrameP95Ms: st.streamStats.frameP95Ms,
+      streamFrameMaxMs: st.streamStats.frameMaxMs,
+      streamLongTasks: st.streamStats.longTaskCount,
+      streamTbtMs: st.streamStats.tbtMs,
+      streamScriptMs: Number((((st.postStream.ScriptDuration || 0) - (st.preStream.ScriptDuration || 0)) * 1000).toFixed(1)),
+      streamLayouts: Math.round((st.postStream.LayoutCount || 0) - (st.preStream.LayoutCount || 0)),
+      streamHeapPeakMB: Number((st.peakHeapBytes / 1048576).toFixed(2)),
+      streamHeapAfterGcMB: Number(((st.postGC.JSHeapUsedSize || 0) / 1048576).toFixed(2)),
+      streamHeapRetainedMB: Number((((st.postGC.JSHeapUsedSize || 0) - (st.preStream.JSHeapUsedSize || 0)) / 1048576).toFixed(2)),
+      idleScriptMs: Number((((idle1.ScriptDuration || 0) - (idle0.ScriptDuration || 0)) * 1000).toFixed(1)),
+      idleLayouts: Math.round((idle1.LayoutCount || 0) - (idle0.LayoutCount || 0)),
+      idleLongTasks,
+      idleCpuPct: idle?.cpu ?? null,
+      idleRssMB: idle?.rss ?? null,
+      idleThreads: idle?.threads ?? null,
+      sampleMs: idle?.costMs ?? null,
+      worksFrameP95Ms: works.stats.frameP95Ms,
+      worksFrameMaxMs: works.stats.frameMaxMs,
+      worksTbtMs: works.stats.tbtMs,
+      worksIframePeak: works.peak,
+      worksIframeSteady: works.steady,
     }, { waves: 160, intervalMs: 25 }, errors, meter.reasons, browser, pageErrors);
     report.meta.limitations = [...meter.limitations];
     return report;
   } catch (err) {
     return snapshot({}, {}, [err.message], meter.reasons, browser, pageErrors);
   } finally {
-    clearInterval(heapSampler);
     meter.close();
     cdp?.close();
     proc?.kill("SIGTERM");
