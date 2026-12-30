@@ -122,14 +122,32 @@ function DreamChangeItem({
   const { L } = useI18n();
   const isForgotten = change.unavailable === "forgotten";
   const isMissing = change.unavailable === "missing";
-  const hasRelated = Boolean(change.related) || change.relatedUnavailable === "forgotten";
+  const isModified = change.unavailable === "modified";
+  const isInPlace = (change.action === "update" || change.action === "merge") && !change.after.archived;
+  const hasAfterText = isInPlace && !isForgotten && Boolean(change.after.text);
+  const hasRelated = !isInPlace && (Boolean(change.related) || change.relatedUnavailable === "forgotten");
   const relatedForgotten = change.relatedUnavailable === "forgotten";
+  const hasSecondColumn = hasAfterText || hasRelated;
 
   const beforeStatus = rolledBack
     ? L("已恢复", "Restored")
     : isMissing
       ? L("已不存在", "Missing")
-      : L("可恢复", "Restorable");
+      : isModified
+        ? L("已手动修改", "Modified")
+        : L("可恢复", "Restorable");
+
+  const leftRoleLabel = isInPlace
+    ? (change.action === "merge" ? L("合并前（原记忆）", "Before merge") : L("更新前（原记忆）", "Before update"))
+    : change.action === "merged"
+      ? L("已归档（合并来源）", "Archived (merged source)")
+      : L("已归档（旧记忆）", "Archived (old memory)");
+
+  const rightRoleLabel = isInPlace
+    ? (change.action === "merge" ? L("合并后（精炼记忆）", "After merge") : L("更新后（新内容）", "After update"))
+    : change.action === "merged"
+      ? L("合并目标", "Merged into")
+      : L("当时保留（新记忆）", "Kept (new memory)");
 
   return (
     <div className="dream-change-row">
@@ -139,13 +157,13 @@ function DreamChangeItem({
           {memoryDreamActionLabel(change.action)}
         </span>
       </div>
-      <div className={`dream-compare${hasRelated ? "" : " is-single"}`}>
+      <div className={`dream-compare${hasSecondColumn ? "" : " is-single"}`}>
         {isForgotten ? (
           <div className="dream-box">
             <div className="dream-box-head">
               <span className="dream-box-role">
                 <span className="dream-role-dot is-forgotten" />
-                {L("已归档（旧记忆）", "Archived (old memory)")}
+                {leftRoleLabel}
               </span>
               <span>{L("不可恢复", "Unavailable")}</span>
             </div>
@@ -159,7 +177,7 @@ function DreamChangeItem({
             <div className="dream-box-head">
               <span className="dream-box-role">
                 <span className="dream-role-dot is-archived" />
-                {L("已归档（旧记忆）", "Archived (old memory)")}
+                {leftRoleLabel}
               </span>
               <span>
                 {memoryKindLabel(change.before?.kind ?? "")} · {beforeStatus}
@@ -169,13 +187,26 @@ function DreamChangeItem({
           </div>
         )}
 
+        {hasAfterText && (
+          <div className="dream-box">
+            <div className="dream-box-head">
+              <span className="dream-box-role">
+                <span className="dream-role-dot is-kept" />
+                {rightRoleLabel}
+              </span>
+              <span>{memoryKindLabel(change.after.kind ?? change.before?.kind ?? "")}</span>
+            </div>
+            <p className="dream-box-text">{change.after.text}</p>
+          </div>
+        )}
+
         {hasRelated && (
           relatedForgotten ? (
             <div className="dream-box">
               <div className="dream-box-head">
                 <span className="dream-box-role">
                   <span className="dream-role-dot is-forgotten" />
-                  {L("当时保留（新记忆）", "Kept (new memory)")}
+                  {rightRoleLabel}
                 </span>
               </div>
               <div className="dream-box-hidden">
@@ -188,7 +219,7 @@ function DreamChangeItem({
               <div className="dream-box-head">
                 <span className="dream-box-role">
                   <span className="dream-role-dot is-kept" />
-                  {L("当时保留（新记忆）", "Kept (new memory)")}
+                  {rightRoleLabel}
                 </span>
                 <span>{memoryKindLabel(change.related?.kind ?? "")}</span>
               </div>
@@ -198,7 +229,7 @@ function DreamChangeItem({
         )}
       </div>
 
-      {!hasRelated && !isForgotten && (
+      {!isInPlace && !hasRelated && !isForgotten && (
         <div className="dream-legacy-hint">
           <Info size={12} />
           <span>{L("早期日志未记录当时保留的对应记忆", "Earlier logs did not record the kept memory")}</span>
@@ -247,6 +278,7 @@ function MemoryDreamRunCard({
     ? changes.filter((c) => c.restorable).length
     : (typeof run.restorableCount === "number" ? run.restorableCount : null);
   const skippedCount = detail ? changes.length - restorableCount! : 0;
+  const hasInPlaceChanges = changes.some((c) => (c.action === "update" || c.action === "merge") && !c.after.archived);
   const allUnavailable = hasChanges && !run.rolledBack && restorableCount === 0;
   const canRollback = hasChanges && !run.rolledBack && restorableCount !== null && restorableCount > 0;
   const ReasonIcon = run.reason === "correction" ? RefreshCw : Sparkles;
@@ -313,15 +345,25 @@ function MemoryDreamRunCard({
       {confirmingRollback ? (
         <div className="mem-confirm" role="alert">
           <span>
-            {skippedCount > 0
-              ? L(
-                  `将恢复可恢复的 ${restorableCount ?? 0} 条被归档旧记忆（另有 ${skippedCount} 条不可恢复将跳过），不会删除当前保留的新记忆。`,
-                  `This will restore ${restorableCount ?? 0} archived memor${(restorableCount ?? 0) === 1 ? "y" : "ies"} (${skippedCount} unavailable will be skipped). Currently kept memories will not be deleted.`,
-                )
-              : L(
-                  `将恢复这 ${restorableCount ?? changeCount} 条被归档的旧记忆，不会删除当前保留的新记忆。`,
-                  `This will restore ${restorableCount ?? changeCount} archived memor${(restorableCount ?? changeCount) === 1 ? "y" : "ies"}. Currently kept memories will not be deleted.`,
-                )}
+            {hasInPlaceChanges
+              ? skippedCount > 0
+                ? L(
+                    `将恢复可恢复的 ${restorableCount ?? 0} 条记忆至变更前状态（另有 ${skippedCount} 条不可恢复将跳过）。`,
+                    `This will restore ${restorableCount ?? 0} memor${(restorableCount ?? 0) === 1 ? "y" : "ies"} to their previous state (${skippedCount} unavailable will be skipped).`,
+                  )
+                : L(
+                    `将恢复这 ${restorableCount ?? changeCount} 条记忆至变更前状态。`,
+                    `This will restore ${restorableCount ?? changeCount} memor${(restorableCount ?? changeCount) === 1 ? "y" : "ies"} to their previous state.`,
+                  )
+              : skippedCount > 0
+                ? L(
+                    `将恢复可恢复的 ${restorableCount ?? 0} 条被归档旧记忆（另有 ${skippedCount} 条不可恢复将跳过），不会删除当前保留的新记忆。`,
+                    `This will restore ${restorableCount ?? 0} archived memor${(restorableCount ?? 0) === 1 ? "y" : "ies"} (${skippedCount} unavailable will be skipped). Currently kept memories will not be deleted.`,
+                  )
+                : L(
+                    `将恢复这 ${restorableCount ?? changeCount} 条被归档的旧记忆，不会删除当前保留的新记忆。`,
+                    `This will restore ${restorableCount ?? changeCount} archived memor${(restorableCount ?? changeCount) === 1 ? "y" : "ies"}. Currently kept memories will not be deleted.`,
+                  )}
           </span>
           <div className="mem-form-actions">
             <button type="button" className="btn btn-sm" disabled={rollingBack} onClick={onCancelRollback}>
@@ -490,12 +532,12 @@ function useDreamDetailState({
       if (rollbackSeq.current === rbSeq) setConfirmRollbackId((cur) => (cur === run.id ? null : cur));
       const msg = res.skipped > 0
         ? L(
-            `已回滚：恢复 ${res.restored} 条旧记忆，跳过 ${res.skipped} 条不可恢复记忆（当前保留的新记忆未受影响）`,
-            `Rolled back: restored ${res.restored} old memor${res.restored === 1 ? "y" : "ies"}, skipped ${res.skipped} unavailable (kept memories unchanged)`,
+            `已回滚：恢复 ${res.restored} 条记忆，跳过 ${res.skipped} 条不可恢复记忆`,
+            `Rolled back: restored ${res.restored} memor${res.restored === 1 ? "y" : "ies"}, skipped ${res.skipped} unavailable`,
           )
         : L(
-            `已回滚：恢复 ${res.restored} 条旧记忆（当前保留的新记忆未受影响）`,
-            `Rolled back: restored ${res.restored} old memor${res.restored === 1 ? "y" : "ies"} (kept memories unchanged)`,
+            `已回滚：恢复 ${res.restored} 条记忆`,
+            `Rolled back: restored ${res.restored} memor${res.restored === 1 ? "y" : "ies"}`,
           );
       onNotice({ kind: "ok", text: msg });
     } catch (e) {

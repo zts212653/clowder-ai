@@ -855,7 +855,7 @@ func TestDreamTimeoutBudgetCallerDeadlineCancelAndNoReplay(t *testing.T) {
 				<-ctx.Done()
 				return "", ctx.Err()
 			}
-			svc, err := NewService(dir, WithCompleter(comp))
+			svc, err := NewService(dir, WithCompleter(comp), withDreamBudget(3, dreamMaxPromptRunes))
 			must(t, err == nil, "NewService: %v", err)
 			defer func() { _ = svc.Close() }()
 
@@ -900,7 +900,7 @@ func TestDreamTimeoutBudgetCallerDeadlineCancelAndNoReplay(t *testing.T) {
 				<-ctx.Done()
 				return "", ctx.Err()
 			}
-			svc, err := NewService(dir, WithCompleter(comp))
+			svc, err := NewService(dir, WithCompleter(comp), withDreamBudget(3, dreamMaxPromptRunes))
 			must(t, err == nil, "NewService: %v", err)
 			defer func() { _ = svc.Close() }()
 
@@ -1014,7 +1014,7 @@ func TestDreamTransparencyRelatedRedactionAndRollback(t *testing.T) {
 				return err
 			}
 			var e error
-			run, e = svc.dreamTx(ctx, tx, ScopeProject, actor.Project, "idle", edits)
+			run, _, _, e = svc.applyDreamTx(ctx, tx, ScopeProject, actor.Project, "idle", nil, edits)
 			return e
 		})
 	}

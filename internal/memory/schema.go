@@ -1,16 +1,19 @@
 package memory
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 )
 
 const schemaVersion = 4
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, scope TEXT NOT NULL CHECK(scope IN ('global','project','agent')), owner TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, fingerprint TEXT NOT NULL, archived TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL, version INTEGER NOT NULL, payload TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS memories_scope ON memories(scope,owner,archived,updated DESC);
+CREATE INDEX IF NOT EXISTS memories_active_updated ON memories(archived,updated DESC);
 CREATE INDEX IF NOT EXISTS memories_fp ON memories(scope,owner,archived,fingerprint);
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text, tokenize='unicode61');
 CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories WHEN new.archived='' BEGIN INSERT INTO memories_fts(rowid,text) VALUES(new.rowid,new.text); END;
@@ -27,8 +30,18 @@ func migrate(db *sql.DB) error {
 		return err
 	}
 	if version == schemaVersion {
-		_, err := db.Exec("CREATE INDEX IF NOT EXISTS memories_fp ON memories(scope,owner,archived,fingerprint); DROP INDEX IF EXISTS memories_key")
-		return err
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec("CREATE INDEX IF NOT EXISTS memories_fp ON memories(scope,owner,archived,fingerprint); CREATE INDEX IF NOT EXISTS memories_active_updated ON memories(archived,updated DESC); DROP INDEX IF EXISTS memories_key"); err != nil {
+			return err
+		}
+		if err := pruneDreamRunsTx(tx); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
 	if version != 0 && version != 1 && version != 2 && version != 3 {
 		return errors.New("unsupported memory database version")
@@ -63,10 +76,51 @@ func migrate(db *sql.DB) error {
 	if err := normalizeProjectOwners(tx); err != nil {
 		return err
 	}
+	if _, err := tx.Exec("CREATE INDEX IF NOT EXISTS memories_active_updated ON memories(archived,updated DESC)"); err != nil {
+		return err
+	}
+	if err := pruneDreamRunsTx(tx); err != nil {
+		return err
+	}
 	if _, err := tx.Exec("PRAGMA user_version=" + strconv.Itoa(schemaVersion)); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// pruneDreamRunsTx removes historical zero-change ("无需整理") noise rows while
+// preserving the idle-dream timer anchor, then caps dream_runs to dreamLogKeepLimit.
+func pruneDreamRunsTx(tx *sql.Tx) error {
+	var emptyMaxAt int64
+	if err := tx.QueryRow("SELECT COALESCE(MAX(at),0) FROM dream_runs WHERE changes IN ('','null','[]') AND reason<>'correction'").Scan(&emptyMaxAt); err != nil {
+		return err
+	}
+	res, err := tx.Exec("DELETE FROM dream_runs WHERE changes IN ('','null','[]')")
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 && emptyMaxAt > 0 {
+		var anchor int64
+		var raw string
+		if err := tx.QueryRow("SELECT value FROM settings WHERE key=?", dreamAnchorKey).Scan(&raw); err == nil {
+			if parsed, parseErr := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); parseErr == nil && parsed > 0 {
+				anchor = parsed
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if emptyMaxAt > anchor {
+			if _, err := tx.Exec("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", dreamAnchorKey, strconv.FormatInt(emptyMaxAt, 10)); err != nil {
+				return err
+			}
+		}
+	}
+	return capDreamRunsTx(context.Background(), tx)
+}
+
+func capDreamRunsTx(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, "DELETE FROM dream_runs WHERE rowid NOT IN (SELECT rowid FROM dream_runs ORDER BY at DESC, rowid DESC LIMIT ?)", dreamLogKeepLimit)
+	return err
 }
 func normalizeProjectOwners(tx *sql.Tx) error {
 	for _, table := range []string{"memories", "dream_runs"} {

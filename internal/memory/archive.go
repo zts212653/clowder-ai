@@ -37,7 +37,7 @@ func (s *Store) changeArchive(ctx context.Context, id string, version int64, fro
 			if blocked {
 				return ErrDenied
 			}
-			m.Updated, err = s.activeWriteUpdated(ctx, tx, m.Scope, m.Owner, true)
+			m.Updated, err = s.nextActiveUpdated(ctx, tx, true)
 			if err != nil {
 				return err
 			}

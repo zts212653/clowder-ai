@@ -74,8 +74,9 @@ function useMemoryMutations({
   const runDream = useCallback(async () => {
     setRunningDream(true);
     try {
-      await api.runMemoryDream();
+      const res = await api.runMemoryDream();
       await reload();
+      return Array.isArray(res.runs) ? res.runs : [];
     } catch (err) {
       // Refresh committed scopes/runs without masking the dream error.
       void reload().catch(() => {});

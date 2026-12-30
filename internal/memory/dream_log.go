@@ -170,6 +170,23 @@ func isMemoryForgotten(m Memory, states map[string]memRowState, fms forgottenMat
 	return fms.matches(m)
 }
 
+func isChangeBeforeForgotten(ch dreamChange, states map[string]memRowState, fms forgottenMatchSet) bool {
+	if isMemoryForgotten(ch.Before, states, fms) || (ch.After.ID != "" && states[ch.After.ID].archived == "forgotten") {
+		return true
+	}
+	if ch.Action == "merge" && isMemoryForgotten(ch.After, states, fms) {
+		return true
+	}
+	if ch.Action == "merged" && ch.Related != nil && isMemoryForgotten(*ch.Related, states, fms) {
+		return true
+	}
+	return false
+}
+
+func isInPlaceContentChange(ch dreamChange) bool {
+	return ch.After.Archived == "" && ch.After.Text != "" && (ch.Action == "update" || ch.Action == "merge" || ch.After.Text != ch.Before.Text)
+}
+
 func dreamPreviewText(text string) string {
 	collapsed := strings.Join(strings.Fields(text), " ")
 	if collapsed == "" {
@@ -186,7 +203,7 @@ func (s *Store) ListDreams(ctx context.Context) ([]DreamRunView, error) {
 	if s == nil {
 		return nil, sql.ErrConnDone
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT id,scope,owner,at,reason,summary,changes,rolled_back FROM dream_runs ORDER BY at DESC,rowid DESC LIMIT 100")
+	rows, err := s.db.QueryContext(ctx, "SELECT id,scope,owner,at,reason,summary,changes,rolled_back FROM dream_runs ORDER BY at DESC,rowid DESC LIMIT ?", dreamLogKeepLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -218,6 +235,15 @@ func (s *Store) ListDreams(ctx context.Context) ([]DreamRunView, error) {
 				ids = append(ids, ch.After.ID)
 			}
 			refs = append(refs, ch.Before)
+			if isInPlaceContentChange(ch) {
+				refs = append(refs, ch.After)
+			}
+			if ch.Action == "merged" && ch.Related != nil {
+				if ch.Related.ID != "" {
+					ids = append(ids, ch.Related.ID)
+				}
+				refs = append(refs, *ch.Related)
+			}
 		}
 		rawRows = append(rawRows, r)
 	}
@@ -247,18 +273,21 @@ func (s *Store) ListDreams(ctx context.Context) ([]DreamRunView, error) {
 		}
 		if len(r.changes) > 0 {
 			first := r.changes[0]
-			hidden := isMemoryForgotten(first.Before, states, fms) ||
-				(first.After.ID != "" && states[first.After.ID].archived == "forgotten")
+			inPlace := isInPlaceContentChange(first)
+			hidden := isChangeBeforeForgotten(first, states, fms) ||
+				(inPlace && isMemoryForgotten(first.After, states, fms))
 			if hidden {
 				view.PreviewHidden = true
+			} else if inPlace {
+				view.Preview = dreamPreviewText(first.After.Text)
 			} else {
 				view.Preview = dreamPreviewText(first.Before.Text)
 			}
 			if !rolledBack {
 				for _, ch := range r.changes {
-					beforeForgotten := isMemoryForgotten(ch.Before, states, fms) ||
-						(ch.After.ID != "" && states[ch.After.ID].archived == "forgotten")
-					if !beforeForgotten && ch.matchesVersion(states[ch.After.ID].version) {
+					if !isChangeBeforeForgotten(ch, states, fms) &&
+						states[ch.After.ID].exists &&
+						ch.matchesVersion(states[ch.After.ID].version) {
 						view.RestorableCount++
 					}
 				}
@@ -303,6 +332,9 @@ func (s *Store) GetDreamDetail(ctx context.Context, id string) (DreamDetailView,
 			ids = append(ids, ch.After.ID)
 		}
 		refs = append(refs, ch.Before)
+		if isInPlaceContentChange(ch) {
+			refs = append(refs, ch.After)
+		}
 		if ch.Related != nil {
 			if ch.Related.ID != "" {
 				ids = append(ids, ch.Related.ID)
@@ -325,13 +357,17 @@ func (s *Store) GetDreamDetail(ctx context.Context, id string) (DreamDetailView,
 			Action: ch.Action,
 			After:  DreamAfterView{Archived: ch.After.Archived},
 		}
-		beforeForgotten := isMemoryForgotten(ch.Before, states, fms) ||
-			(ch.After.ID != "" && states[ch.After.ID].archived == "forgotten")
+		beforeForgotten := isChangeBeforeForgotten(ch, states, fms)
+		afterForgotten := isInPlaceContentChange(ch) && isMemoryForgotten(ch.After, states, fms)
 		if beforeForgotten {
 			cv.Unavailable = "forgotten"
 			cv.Restorable = false
 		} else {
 			cv.Before = &DreamRefView{ID: ch.Before.ID, Kind: ch.Before.Kind, Text: ch.Before.Text}
+			if isInPlaceContentChange(ch) && !afterForgotten {
+				cv.After.Kind = ch.After.Kind
+				cv.After.Text = ch.After.Text
+			}
 			if !states[ch.After.ID].exists {
 				cv.Unavailable = "missing"
 				cv.Restorable = false

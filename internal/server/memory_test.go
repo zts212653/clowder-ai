@@ -655,13 +655,19 @@ func TestMemoryDreamHTTPBudgetTimeoutCancelAndNoReplay(t *testing.T) {
 	itemsA, err := svc.ListItems(ctx, "慢成功记忆项", memory.ScopeProject)
 	memTestMust(t, err == nil && len(itemsA) == 1, "slow success did not dedup: %+v %v", itemsA, err)
 
-	// 2) Timeout across two scopes: scope 1 commits fast; scope 2 times out -> 504, no leak, no replay.
+	// 2) Timeout across two scopes (large-DB sharding >128 active rows): scope 1 commits fast; scope 2 times out -> 504, no leak, no replay.
 	const secretMemA = "CONFIDENTIAL-SCOPE-A-TOKEN"
 	const secretMemB = "CONFIDENTIAL-SCOPE-B-TOKEN"
 	const secretRunnerErr = "INTERNAL-RUNNER-STDERR-LEAK"
+	for i := range 64 {
+		_, _ = svc.Save(ctx, memory.Actor{Project: projB.Path}, memory.Input{Text: "projB 记忆 " + string(rune('A'+i%26)) + string(rune('a'+i/26)), Scope: memory.ScopeProject})
+	}
 	_, _ = svc.Save(ctx, memory.Actor{Project: projB.Path}, memory.Input{Text: secretMemB + " 一", Scope: memory.ScopeProject})
 	_, _ = svc.Save(ctx, memory.Actor{Project: projB.Path}, memory.Input{Text: secretMemB + " 二", Scope: memory.ScopeProject})
 	time.Sleep(10 * time.Millisecond)
+	for i := range 64 {
+		_, _ = svc.Save(ctx, memory.Actor{Project: projA.Path}, memory.Input{Text: "projA 记忆 " + string(rune('A'+i%26)) + string(rune('a'+i/26)), Scope: memory.ScopeProject})
+	}
 	_, _ = svc.Save(ctx, memory.Actor{Project: projA.Path}, memory.Input{Text: secretMemA + " 重复", Scope: memory.ScopeProject})
 	_, _ = svc.Save(ctx, memory.Actor{Project: projA.Path}, memory.Input{Text: secretMemA + "重复。", Scope: memory.ScopeProject})
 

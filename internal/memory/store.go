@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"math"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -184,26 +184,22 @@ func loadMemory(ctx context.Context, tx *sql.Tx, id string) (Memory, error) {
 	return m, err
 }
 
-// activeWriteUpdated computes an updated timestamp that keeps active writes visible
-// to the incremental dream cursor even under frozen or coarse clocks.
-func (s *Store) activeWriteUpdated(ctx context.Context, tx *sql.Tx, scope, owner string, inPlace bool) (int64, error) {
-	cur, err := loadDreamCursor(ctx, tx, scope, owner)
+// nextActiveUpdated returns a timestamp that keeps active writes ahead of
+// dream_watermark even under frozen or coarse clocks. New inserts rely on their
+// strictly increasing rowid when now equals the watermark, while in-place edits
+// bump strictly above the floor.
+func (s *Store) nextActiveUpdated(ctx context.Context, tx *sql.Tx, inPlace bool) (int64, error) {
+	now := s.now().UnixMilli()
+	var maxActive int64
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(updated),0) FROM memories WHERE archived=''").Scan(&maxActive); err != nil {
+		return 0, err
+	}
+	wm, err := loadDreamWatermark(ctx, tx)
 	if err != nil {
 		return 0, err
 	}
-	now := s.now().UnixMilli()
-	var maxActive int64
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(updated),0) FROM memories WHERE scope=? AND owner=? AND archived=''", scope, owner).Scan(&maxActive); err != nil {
-		return 0, err
-	}
-	floor := max(cur.Updated, maxActive)
+	floor := max(maxActive, wm.Updated)
 	if inPlace {
-		if now <= floor {
-			return floor + 1, nil
-		}
-		return now, nil
-	}
-	if floor == cur.Updated && cur.Rowid == math.MaxInt64 {
 		if now <= floor {
 			return floor + 1, nil
 		}
@@ -232,6 +228,23 @@ func forgottenFence(ctx context.Context, tx *sql.Tx, scope, owner, text string) 
 	err := tx.QueryRowContext(ctx, "SELECT count(*) FROM memories WHERE scope=? AND owner=? AND archived='forgotten' AND (text=? OR fingerprint=?)", scope, owner, text, fingerprint(text)).Scan(&n)
 	return n > 0, err
 }
+func isForgottenForActor(ctx context.Context, tx *sql.Tx, a Actor, scope, owner, text string, checkSource bool) (bool, error) {
+	if checkSource && scope == ScopeGlobal && (a.Project != "" || a.Agent != "") {
+		// Older extractions used the project or, for unbound topics, the agent.
+		sourceScope, sourceOwner := ScopeAgent, a.Agent
+		if a.Project != "" {
+			sourceScope, sourceOwner = ScopeProject, a.Project
+		}
+		blocked, err := forgottenFence(ctx, tx, sourceScope, sourceOwner, text)
+		if err != nil || blocked {
+			return blocked, err
+		}
+	}
+	if checkSource || scope != ScopeGlobal {
+		return forgottenFence(ctx, tx, scope, owner, text)
+	}
+	return false, nil
+}
 func (s *Store) saveTx(ctx context.Context, tx *sql.Tx, a Actor, m Memory, extracted bool) (Memory, error) {
 	m.Text, m.Key = strings.TrimSpace(m.Text), strings.TrimSpace(m.Key)
 	if m.Kind == "" {
@@ -255,28 +268,12 @@ func (s *Store) saveTx(ctx context.Context, tx *sql.Tx, a Actor, m Memory, extra
 		return Memory{}, err
 	}
 	m.Owner = owner
-	if extracted && m.Scope == ScopeGlobal && (a.Project != "" || a.Agent != "") {
-		// Older extractions used the project or, for unbound topics, the agent.
-		sourceScope, sourceOwner := ScopeAgent, a.Agent
-		if a.Project != "" {
-			sourceScope, sourceOwner = ScopeProject, a.Project
-		}
-		blocked, err := forgottenFence(ctx, tx, sourceScope, sourceOwner, m.Text)
-		if err != nil {
-			return Memory{}, err
-		}
-		if blocked {
-			return Memory{}, ErrInvalid
-		}
+	blocked, err := isForgottenForActor(ctx, tx, a, m.Scope, m.Owner, m.Text, extracted)
+	if err != nil {
+		return Memory{}, err
 	}
-	if extracted || m.Scope != ScopeGlobal {
-		blocked, err := forgottenFence(ctx, tx, m.Scope, m.Owner, m.Text)
-		if err != nil {
-			return Memory{}, err
-		}
-		if blocked {
-			return Memory{}, ErrInvalid
-		}
+	if blocked {
+		return Memory{}, ErrInvalid
 	}
 	fp := fingerprint(m.Text)
 	olds, err := queryMemories(ctx, tx, "SELECT payload FROM memories WHERE scope=? AND owner=? AND kind=? AND fingerprint=? AND archived=''", m.Scope, m.Owner, m.Kind, fp)
@@ -288,7 +285,7 @@ func (s *Store) saveTx(ctx context.Context, tx *sql.Tx, a Actor, m Memory, extra
 		if old.Key == "" {
 			old.Key = m.Key
 		}
-		updated, err := s.activeWriteUpdated(ctx, tx, old.Scope, old.Owner, true)
+		updated, err := s.nextActiveUpdated(ctx, tx, true)
 		if err != nil {
 			return Memory{}, err
 		}
@@ -296,10 +293,9 @@ func (s *Store) saveTx(ctx context.Context, tx *sql.Tx, a Actor, m Memory, extra
 		return old, s.put(ctx, tx, &old)
 	}
 	// A differing text under the same stable key is kept as a second active row.
-	// Overwriting/archiving the older row (and writing a correction history entry)
-	// is deferred to the user-reviewed merge draft flow; only exact-text dedup above
-	// collapses rows here.
-	updated, err := s.activeWriteUpdated(ctx, tx, m.Scope, m.Owner, false)
+	// Overwriting/archiving the older row is handled by context-aware extraction
+	// updates or dream consolidation; only exact-text dedup collapses rows here.
+	updated, err := s.nextActiveUpdated(ctx, tx, false)
 	if err != nil {
 		return Memory{}, err
 	}
@@ -352,7 +348,7 @@ func (s *Store) UpdateItem(ctx context.Context, id, text, kind string) error {
 		if text == "" || len(text) > 4096 || !safe(text) || !validKind(kind) {
 			return ErrInvalid
 		}
-		updated, err := s.activeWriteUpdated(ctx, tx, m.Scope, m.Owner, true)
+		updated, err := s.nextActiveUpdated(ctx, tx, true)
 		if err != nil {
 			return err
 		}
@@ -436,6 +432,8 @@ func (s *Store) ListVisibleItems(ctx context.Context, q, scope string, a Actor) 
 	return views(mems), nil
 }
 
+const dreamLogKeepLimit = 100
+
 func (s *Store) recordDream(ctx context.Context, tx *sql.Tx, scope, owner, reason, summary string, changes []dreamChange) (DreamRunView, error) {
 	id, at := uuid.NewString(), s.now().UnixMilli()
 	b, err := json.Marshal(changes)
@@ -443,6 +441,9 @@ func (s *Store) recordDream(ctx context.Context, tx *sql.Tx, scope, owner, reaso
 		return DreamRunView{}, err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO dream_runs(id,scope,owner,at,reason,summary,changes,rolled_back) VALUES(?,?,?,?,?,?,?,0)", id, scope, owner, at, reason, summary, string(b)); err != nil {
+		return DreamRunView{}, err
+	}
+	if err := capDreamRunsTx(ctx, tx); err != nil {
 		return DreamRunView{}, err
 	}
 	return DreamRunView{
@@ -483,6 +484,34 @@ func (s *Store) RollbackDream(ctx context.Context, id string) (DreamRollbackResu
 				res.Skipped++
 				continue
 			}
+			if ch.Action == "merge" && ch.After.Text != "" {
+				blocked, err := forgottenFence(ctx, tx, ch.After.Scope, ch.After.Owner, ch.After.Text)
+				if err != nil {
+					return err
+				}
+				if blocked {
+					res.Skipped++
+					continue
+				}
+			}
+			if ch.Action == "merged" && ch.Related != nil {
+				rel, relErr := loadMemory(ctx, tx, ch.Related.ID)
+				if relErr != nil && !errors.Is(relErr, sql.ErrNoRows) {
+					return relErr
+				}
+				if (relErr == nil && rel.Archived == "forgotten") || ch.Related.Archived == "forgotten" {
+					res.Skipped++
+					continue
+				}
+				blocked, err := forgottenFence(ctx, tx, ch.Related.Scope, ch.Related.Owner, ch.Related.Text)
+				if err != nil {
+					return err
+				}
+				if blocked {
+					res.Skipped++
+					continue
+				}
+			}
 			if ch.Before.Archived == "" {
 				blocked, err := forgottenFence(ctx, tx, ch.Before.Scope, ch.Before.Owner, ch.Before.Text)
 				if err != nil {
@@ -497,7 +526,7 @@ func (s *Store) RollbackDream(ctx context.Context, id string) (DreamRollbackResu
 			hydrate(&restored)
 			restored.Version = cur.Version
 			if restored.Archived == "" {
-				updated, err := s.activeWriteUpdated(ctx, tx, restored.Scope, restored.Owner, true)
+				updated, err := s.nextActiveUpdated(ctx, tx, true)
 				if err != nil {
 					return err
 				}
