@@ -3,11 +3,20 @@ import test from "node:test";
 import {
   buildMemoryProjectMap,
   findReadyMemoryAgent,
+  memoryDreamActionLabel,
   memoryProjectAlias,
+  memoryScopeLabel,
   memorySummary,
   readyMemoryAgents,
 } from "../src/lib/memoryViewUtils.ts";
 import { makeAgent } from "./_helpers.ts";
+
+test("dream action and scope labels cover merge, update, and cross-scope runs", () => {
+  assert.notEqual(memoryDreamActionLabel("merge"), memoryDreamActionLabel("duplicate"));
+  assert.notEqual(memoryDreamActionLabel("merged"), memoryDreamActionLabel("duplicate"));
+  assert.notEqual(memoryDreamActionLabel("update"), memoryDreamActionLabel("duplicate"));
+  assert.notEqual(memoryScopeLabel("all"), "all");
+});
 
 test("stored projects resolve both legacy id and OS-appropriate path casing", () => {
   const win = { id: "proj-win", name: "Windows 项目", path: "C:\\Work\\Repo" } as never;

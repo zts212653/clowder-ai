@@ -123,7 +123,7 @@ export interface MemoryDreamRef {
 export interface MemoryDreamChange {
   action: string;
   before?: MemoryDreamRef;
-  after: { archived: string };
+  after: { archived: string; kind?: string; text?: string };
   related?: MemoryDreamRef;
   restorable: boolean;
   unavailable?: "forgotten" | "missing" | string;

@@ -28,6 +28,12 @@ func WithLocale(fn func(context.Context) i18n.Locale) Option {
 	return func(s *Service) { s.localeFn = fn }
 }
 func withTickInterval(d time.Duration) Option { return func(s *Service) { s.tickInterval = d } }
+func withDreamBudget(maxItems, maxRunes int) Option {
+	return func(s *Service) {
+		s.dreamMaxItems = maxItems
+		s.dreamMaxRunes = maxRunes
+	}
+}
 
 type Service struct {
 	*Store
@@ -43,6 +49,8 @@ type Service struct {
 	tickInterval   time.Duration
 	extractTimeout time.Duration
 	dreamTimeout   time.Duration
+	dreamMaxItems  int
+	dreamMaxRunes  int
 	localeFn       func(context.Context) i18n.Locale
 	cancel         context.CancelFunc
 	done           chan struct{}
@@ -55,6 +63,8 @@ func NewService(dir string, opts ...Option) (*Service, error) {
 		tickInterval:   defaultWorkerTickInterval,
 		extractTimeout: DefaultExtractTimeout,
 		dreamTimeout:   DefaultDreamTimeout,
+		dreamMaxItems:  dreamMaxCandidates,
+		dreamMaxRunes:  dreamMaxPromptRunes,
 		localeFn:       func(context.Context) i18n.Locale { return i18n.LocaleZhCN },
 	}
 	for _, opt := range opts {
@@ -73,6 +83,12 @@ func NewService(dir string, opts ...Option) (*Service, error) {
 	}
 	if s.dreamTimeout <= 0 {
 		s.dreamTimeout = DefaultDreamTimeout
+	}
+	if s.dreamMaxItems <= 0 {
+		s.dreamMaxItems = dreamMaxCandidates
+	}
+	if s.dreamMaxRunes <= 0 {
+		s.dreamMaxRunes = dreamMaxPromptRunes
 	}
 	if s.localeFn == nil {
 		s.localeFn = func(context.Context) i18n.Locale { return i18n.LocaleZhCN }
@@ -169,21 +185,139 @@ func (s *Service) SetConfig(ctx context.Context, c Config) (Config, error) {
 	}
 	return cfg, nil
 }
-func (s *Service) dreamScope(ctx context.Context, cfg Config, comp Completer, scope, owner, reason string) (DreamRunView, bool, error) {
-	batch, err := s.loadDreamBatch(ctx, scope, owner)
-	if err != nil || !batch.hasBatch {
-		return DreamRunView{}, false, err
+
+func dreamConfigActive(cur, cfg Config, reason string) bool {
+	return cur.AgentID == cfg.AgentID && (reason != "idle" || cur.DreamEnabled)
+}
+
+func (s *Service) runDream(ctx context.Context, cfg Config, comp Completer, reason string) ([]DreamRunView, error) {
+	plan, err := s.loadDreamPlan(ctx, reason, s.dreamMaxItems, s.dreamMaxRunes)
+	if err != nil {
+		return nil, err
 	}
-	var edits []dreamChange
-	if len(batch.items) > 0 {
-		hints, err := dreamWith(ctx, comp, cfg.AgentID, batch.items)
-		if err != nil {
-			return DreamRunView{}, false, err
+	runs := []DreamRunView{}
+	if reason == "idle" && plan.snapWM == (dreamWatermark{}) {
+		return runs, nil
+	}
+
+	ranModel := false
+	ownWM := plan.snapWM
+	sawConcurrentWrite := false
+	idleStopped := false
+
+	executeBatch := func(scope, owner string, items []Memory) error {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		edits = consolidate(batch.items, hints, batch.anchorSet, batch.allowedPairs)
+		if reason == "idle" {
+			curCfg, err := s.config(ctx)
+			if err != nil || !dreamConfigActive(curCfg, cfg, reason) {
+				idleStopped = true
+				return nil
+			}
+		}
+		ranModel = true
+		res, err := dreamWith(ctx, comp, cfg.AgentID, items)
+		if err != nil {
+			return err
+		}
+		merges, archives := planDreamOps(items, res)
+		if len(merges) == 0 && len(archives) == 0 {
+			return nil
+		}
+		var run DreamRunView
+		committed := false
+		err = s.write(ctx, func(tx *sql.Tx) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			curCfg, err := readConfigFrom(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if !dreamConfigActive(curCfg, cfg, reason) {
+				idleStopped = true
+				return nil
+			}
+			if err := checkDreamSnapshot(ctx, tx, merges, archives); err != nil {
+				return err
+			}
+			_, curBefore, err := maxActiveWatermark(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if curBefore.after(ownWM) {
+				sawConcurrentWrite = true
+			}
+			var applied bool
+			var writtenUpdated int64
+			run, applied, writtenUpdated, err = s.applyDreamTx(ctx, tx, scope, owner, reason, merges, archives)
+			if err != nil {
+				return err
+			}
+			if !sawConcurrentWrite && writtenUpdated > ownWM.Updated {
+				ownWM.Updated = writtenUpdated
+			}
+			committed = applied
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if committed {
+			runs = append(runs, run)
+		}
+		return nil
 	}
-	var run DreamRunView
-	committed := false
+
+	if len(plan.globalItems) > 0 {
+		if err := executeBatch("", "", plan.globalItems); err != nil {
+			return runs, err
+		}
+	} else {
+		for _, g := range plan.groups {
+			if idleStopped {
+				return runs, nil
+			}
+			reviewed := map[string]bool{}
+			for {
+				if err := ctx.Err(); err != nil {
+					return runs, err
+				}
+				if reason == "idle" {
+					curCfg, err := s.config(ctx)
+					if err != nil || !dreamConfigActive(curCfg, cfg, reason) {
+						return runs, nil
+					}
+				}
+				items, coveredIDs, done, err := s.loadNextScopeBatch(ctx, g.Scope, g.Owner, reviewed, plan.prevWM, reason, s.dreamMaxItems, s.dreamMaxRunes)
+				if err != nil {
+					return runs, err
+				}
+				if done {
+					break
+				}
+				for _, id := range coveredIDs {
+					reviewed[id] = true
+				}
+				if len(items) < 2 {
+					continue
+				}
+				if err := executeBatch(g.Scope, g.Owner, items); err != nil {
+					return runs, err
+				}
+				if idleStopped {
+					return runs, nil
+				}
+			}
+		}
+	}
+	if idleStopped {
+		return runs, nil
+	}
+
+	var manualNoop DreamRunView
+	recordedNoop := false
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -192,30 +326,28 @@ func (s *Service) dreamScope(ctx context.Context, cfg Config, comp Completer, sc
 		if err != nil {
 			return err
 		}
-		if curCfg.AgentID != cfg.AgentID || (reason == "idle" && !curCfg.DreamEnabled) {
+		if !dreamConfigActive(curCfg, cfg, reason) {
 			return nil
 		}
-		if err := checkDreamSnapshot(ctx, tx, batch.anchors, edits); err != nil {
-			return err
+		if reason == "manual" && len(runs) == 0 {
+			manualNoop, err = s.recordDream(ctx, tx, ScopeGlobal, "", "manual", "无需整理", nil)
+			if err != nil {
+				return err
+			}
+			recordedNoop = true
 		}
-		if len(batch.items) == 0 {
-			run, err = s.recordDream(ctx, tx, scope, owner, reason, "无需整理", nil)
-		} else {
-			run, err = s.dreamTx(ctx, tx, scope, owner, reason, edits)
+		if plan.snapWM != (dreamWatermark{}) {
+			return s.commitDreamWatermarkTx(ctx, tx, plan.snapWM, ownWM, sawConcurrentWrite, ranModel || reason == "manual")
 		}
-		if err != nil {
-			return err
-		}
-		if err := saveDreamCursor(ctx, tx, scope, owner, batch.nextCursor); err != nil {
-			return err
-		}
-		committed = true
-		return nil
+		return saveDreamAnchor(ctx, tx, s.now().UnixMilli())
 	})
-	if err != nil || !committed {
-		return DreamRunView{}, false, err
+	if err != nil {
+		return runs, err
 	}
-	return run, true, nil
+	if recordedNoop {
+		runs = append(runs, manualNoop)
+	}
+	return runs, nil
 }
 
 func withBudget(ctx context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
@@ -241,7 +373,7 @@ func classifyDreamError(parentCtx, dreamCtx context.Context, err error) error {
 	return err
 }
 
-// Dream immediately consolidates memories using the configured agent and returns actual runs.
+// Dream immediately consolidates active memories using the configured agent and returns recorded runs.
 func (s *Service) Dream(ctx context.Context) ([]DreamRunView, error) {
 	if s.Store == nil {
 		return nil, s.openErr
@@ -258,35 +390,9 @@ func (s *Service) Dream(ctx context.Context) ([]DreamRunView, error) {
 	defer s.dreamMu.Unlock()
 	dreamCtx, cancel := withBudget(ctx, timeout)
 	defer cancel()
-	groups, err := s.scopeGroups(dreamCtx)
+	runs, err := s.runDream(dreamCtx, cfg, comp, "manual")
 	if err != nil {
-		return nil, classifyDreamError(ctx, dreamCtx, err)
-	}
-	runs := []DreamRunView{}
-	for _, g := range groups {
-		if g.Count < 2 {
-			continue
-		}
-		if err := dreamCtx.Err(); err != nil {
-			return runs, classifyDreamError(ctx, dreamCtx, err)
-		}
-		run, ran, err := s.dreamScope(dreamCtx, cfg, comp, g.Scope, g.Owner, "manual")
-		if err != nil {
-			return runs, classifyDreamError(ctx, dreamCtx, err)
-		}
-		if ran {
-			runs = append(runs, run)
-		}
-	}
-	if len(runs) == 0 {
-		var run DreamRunView
-		if err := s.write(dreamCtx, func(tx *sql.Tx) error {
-			run, err = s.recordDream(dreamCtx, tx, ScopeGlobal, "", "manual", "无需整理", nil)
-			return err
-		}); err != nil {
-			return nil, classifyDreamError(ctx, dreamCtx, err)
-		}
-		runs = append(runs, run)
+		return runs, classifyDreamError(ctx, dreamCtx, err)
 	}
 	return runs, nil
 }

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,14 +16,15 @@ import (
 )
 
 const (
-	dreamBatchLimit      = 32
-	dreamNeighborsPerRow = 5
-	dreamMaxCandidates   = 96
-	dreamMaxPromptRunes  = 16000
-	dreamQueryRuneLimit  = 120
-	dreamQueryEdgeRunes  = 60
-	dreamCursorPrefix    = "dream_cursor:"
-	dreamAnchorKey       = "dream_last_at"
+	dreamMaxCandidates     = 128
+	dreamMaxPromptRunes    = 24000
+	dreamContextPlanLimit  = 16
+	extractExistingMaxRows = 80
+	extractExistingRunes   = 8000
+	queryEdgeRuneLimit     = 120
+	queryEdgeHalfRunes     = 60
+	dreamAnchorKey         = "dream_last_at"
+	dreamWatermarkKey      = "dream_watermark"
 )
 
 func loadDreamLastAt(ctx context.Context, q rowQuerier) (int64, error) {
@@ -39,7 +39,7 @@ func loadDreamLastAt(ctx context.Context, q rowQuerier) (int64, error) {
 		return 0, fmt.Errorf("load dream anchor: %w", err)
 	}
 	var maxRun int64
-	if err := q.QueryRowContext(ctx, "SELECT COALESCE(MAX(at),0) FROM dream_runs").Scan(&maxRun); err != nil {
+	if err := q.QueryRowContext(ctx, "SELECT COALESCE(MAX(at),0) FROM dream_runs WHERE reason<>'correction'").Scan(&maxRun); err != nil {
 		return 0, fmt.Errorf("load last dream run: %w", err)
 	}
 	return max(anchor, maxRun), nil
@@ -50,523 +50,559 @@ func saveDreamAnchor(ctx context.Context, tx *sql.Tx, at int64) error {
 	return err
 }
 
-type dreamCursor struct {
+type dreamWatermark struct {
 	Updated int64 `json:"updated"`
 	Rowid   int64 `json:"rowid"`
 }
 
-func dreamCursorKey(scope, owner string) string {
-	return dreamCursorPrefix + scope + ":" + owner
+func (w dreamWatermark) after(other dreamWatermark) bool {
+	return w.Updated > other.Updated || (w.Updated == other.Updated && w.Rowid > other.Rowid)
 }
 
-func loadDreamCursor(ctx context.Context, q rowQuerier, scope, owner string) (dreamCursor, error) {
+func loadDreamWatermark(ctx context.Context, q rowQuerier) (dreamWatermark, error) {
 	var raw string
-	err := q.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", dreamCursorKey(scope, owner)).Scan(&raw)
-	if err == nil {
-		var cur dreamCursor
-		if err := json.Unmarshal([]byte(raw), &cur); err != nil {
-			return dreamCursor{}, fmt.Errorf("parse dream cursor: %w", err)
-		}
-		return cur, nil
+	err := q.QueryRowContext(ctx, "SELECT value FROM settings WHERE key=?", dreamWatermarkKey).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return dreamWatermark{}, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return dreamCursor{}, fmt.Errorf("load dream cursor: %w", err)
+	if err != nil {
+		return dreamWatermark{}, fmt.Errorf("load dream watermark: %w", err)
 	}
-	var maxAt int64
-	if err := q.QueryRowContext(ctx, "SELECT COALESCE(MAX(at),0) FROM dream_runs WHERE scope=? AND owner=?", scope, owner).Scan(&maxAt); err != nil {
-		return dreamCursor{}, err
+	var wm dreamWatermark
+	if err := json.Unmarshal([]byte(raw), &wm); err != nil {
+		return dreamWatermark{}, fmt.Errorf("parse dream watermark: %w", err)
 	}
-	if maxAt > 0 {
-		return dreamCursor{Updated: maxAt, Rowid: math.MaxInt64}, nil
-	}
-	return dreamCursor{}, nil
+	return wm, nil
 }
 
-func saveDreamCursor(ctx context.Context, tx *sql.Tx, scope, owner string, cur dreamCursor) error {
-	b, err := json.Marshal(cur)
+func saveDreamWatermark(ctx context.Context, tx *sql.Tx, wm dreamWatermark) error {
+	b, err := json.Marshal(wm)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", dreamCursorKey(scope, owner), string(b))
+	if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", dreamWatermarkKey, string(b)); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "DELETE FROM settings WHERE key LIKE 'dream_cursor:%'")
 	return err
 }
 
-func dreamQueryText(text string) string {
+func maxActiveWatermark(ctx context.Context, q rowQuerier) (int, dreamWatermark, error) {
+	var count int
+	var wm dreamWatermark
+	err := q.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(MAX(updated),0), COALESCE(MAX(rowid),0) FROM memories WHERE archived=''").Scan(&count, &wm.Updated, &wm.Rowid)
+	return count, wm, err
+}
+
+type activeRow struct {
+	rowid int64
+	mem   Memory
+}
+
+func queryActiveRows(ctx context.Context, q querier, where string, args ...any) ([]activeRow, error) {
+	sqlText := `SELECT m.rowid, m.id, m.scope, m.owner, m.kind, m.text, coalesce(json_extract(m.payload,'$.key'),''), m.updated, m.version FROM memories m WHERE ` + where + ` ORDER BY m.updated DESC, m.rowid DESC`
+	rows, err := q.QueryContext(ctx, sqlText, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []activeRow{}
+	for rows.Next() {
+		var r activeRow
+		if err := rows.Scan(&r.rowid, &r.mem.ID, &r.mem.Scope, &r.mem.Owner, &r.mem.Kind, &r.mem.Text, &r.mem.Key, &r.mem.Updated, &r.mem.Version); err != nil {
+			return nil, err
+		}
+		hydrate(&r.mem)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func trimEdgeRunes(text string) string {
 	r := []rune(strings.TrimSpace(text))
-	if len(r) <= dreamQueryRuneLimit {
+	if len(r) <= queryEdgeRuneLimit {
 		return string(r)
 	}
-	return string(r[:dreamQueryEdgeRunes]) + " " + string(r[len(r)-dreamQueryEdgeRunes:])
+	return string(r[:queryEdgeHalfRunes]) + " " + string(r[len(r)-queryEdgeHalfRunes:])
 }
 
-func isDreamNeighbor(plan searchPlan, sameKey, full bool, score float64, lt, lk string) bool {
-	if sameKey || full {
+func dreamRowRunes(m Memory) int {
+	return utf8.RuneCount(dreamRowJSON(m))
+}
+
+func extractExistingRowRunes(m Memory) int {
+	return utf8.RuneCount(extractExistingRowJSON(m))
+}
+
+func exceedsArrayRunes(rows []activeRow, rowRunesFn func(Memory) int, limit int) bool {
+	if len(rows) == 0 {
+		return 2 > limit
+	}
+	total := 2
+	for i, r := range rows {
+		if i > 0 {
+			total++
+		}
+		total += rowRunesFn(r.mem)
+		if total > limit {
+			return true
+		}
+	}
+	return false
+}
+
+func sortActiveNewestFirst(rows []activeRow) {
+	slices.SortFunc(rows, func(a, b activeRow) int {
+		return cmp.Or(
+			cmp.Compare(b.mem.Updated, a.mem.Updated),
+			cmp.Compare(b.rowid, a.rowid),
+			cmp.Compare(b.mem.ID, a.mem.ID),
+		)
+	})
+}
+
+func activeRowsToMemories(rows []activeRow) []Memory {
+	out := make([]Memory, len(rows))
+	for i, r := range rows {
+		out[i] = r.mem
+	}
+	return out
+}
+
+// packRankedRows fills up to (maxItems, maxRunes) with required seeds first, then
+// candidates ordered by lightweight searchPlan overlap and recency, returning items newest-first.
+func packRankedRows(seeds, candidates []activeRow, plans []searchPlan, seedKeys map[string]bool, maxItems, maxRunes int, rowRunesFn func(Memory) int) []Memory {
+	type scoredRow struct {
+		row   activeRow
+		score float64
+	}
+	ranked := make([]scoredRow, len(candidates))
+	for i, c := range candidates {
+		score := 0.0
+		if len(plans) > 0 || len(seedKeys) > 0 {
+			lt, lk := strings.ToLower(c.mem.Text), strings.ToLower(c.mem.Key)
+			if lk != "" && seedKeys[lk] {
+				score += 100.0
+			}
+			best := 0.0
+			for _, p := range plans {
+				full, s := p.hitLower(lt, lk)
+				if full {
+					s += 10.0
+				}
+				if s > best {
+					best = s
+				}
+			}
+			score += best
+		}
+		ranked[i] = scoredRow{row: c, score: score}
+	}
+	slices.SortFunc(ranked, func(a, b scoredRow) int {
+		aHit, bHit := a.score > 0, b.score > 0
+		if aHit != bHit {
+			if aHit {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(
+			cmp.Compare(b.score, a.score),
+			cmp.Compare(b.row.mem.Updated, a.row.mem.Updated),
+			cmp.Compare(b.row.rowid, a.row.rowid),
+			cmp.Compare(b.row.mem.ID, a.row.mem.ID),
+		)
+	})
+
+	picked := make([]activeRow, 0, min(maxItems, len(seeds)+len(candidates)))
+	seen := make(map[string]bool, len(seeds)+len(candidates))
+	totalRunes := 2
+	tryAdd := func(r activeRow) bool {
+		if seen[r.mem.ID] || len(picked) >= maxItems {
+			return false
+		}
+		add := rowRunesFn(r.mem)
+		if len(picked) > 0 {
+			add++
+		}
+		if totalRunes+add > maxRunes {
+			return false
+		}
+		seen[r.mem.ID] = true
+		picked = append(picked, r)
+		totalRunes += add
 		return true
 	}
-	segs := len(plan.segments)
-	switch {
-	case segs == 0:
-		return plan.lowered != "" && (strings.Contains(lt, plan.lowered) || (lk != "" && strings.Contains(lk, plan.lowered)))
-	case segs == 1:
-		return score > 0
-	default:
-		return score >= 1.0 && score/float64(segs) >= 0.45
+	for _, s := range seeds {
+		tryAdd(s)
 	}
-}
-
-type dreamPair struct{ a, b string }
-
-func makeDreamPair(id1, id2 string) dreamPair {
-	if id1 > id2 {
-		return dreamPair{a: id2, b: id1}
+	for _, sr := range ranked {
+		if len(picked) >= maxItems {
+			break
+		}
+		tryAdd(sr.row)
 	}
-	return dreamPair{a: id1, b: id2}
+	sortActiveNewestFirst(picked)
+	return activeRowsToMemories(picked)
 }
 
-type dreamNeighbor struct {
-	rowid   int64
-	id      string
-	updated int64
-	sameKey bool
-	full    bool
-	score   float64
-}
-
-func boolDesc(a, b bool) int {
-	if a == b {
-		return 0
+func (s *Store) loadExtractContext(ctx context.Context, actor Actor, messages []string) ([]Memory, error) {
+	cond, args := visibleCond(actor, Query{})
+	rows, err := queryActiveRows(ctx, s.db, cond, args...)
+	if err != nil || len(rows) == 0 {
+		return nil, err
 	}
-	if a {
-		return -1
+	if len(rows) <= extractExistingMaxRows && !exceedsArrayRunes(rows, extractExistingRowRunes, extractExistingRunes) {
+		return activeRowsToMemories(rows), nil
 	}
-	return 1
-}
-
-func compareDreamNeighbor(a, b dreamNeighbor) int {
-	return cmp.Or(
-		boolDesc(a.sameKey, b.sameKey),
-		boolDesc(a.full, b.full),
-		cmp.Compare(b.score, a.score),
-		cmp.Compare(b.updated, a.updated),
-		cmp.Compare(b.rowid, a.rowid),
-	)
-}
-
-type dreamAnchor struct {
-	rowid     int64
-	mem       Memory
-	plan      searchPlan
-	lowerKey  string
-	neighbors []dreamNeighbor
-}
-
-func (a *dreamAnchor) addNeighbor(nb dreamNeighbor) {
-	if len(a.neighbors) < dreamNeighborsPerRow {
-		a.neighbors = append(a.neighbors, nb)
-		slices.SortFunc(a.neighbors, compareDreamNeighbor)
-		return
+	plans := make([]searchPlan, 0, min(len(messages), defaultExtractMaxItems))
+	for _, msg := range messages {
+		if len(plans) >= defaultExtractMaxItems {
+			break
+		}
+		if q := trimEdgeRunes(msg); q != "" {
+			if p := parseSearchPlan(q); len(p.segments) > 0 || p.lowered != "" {
+				plans = append(plans, p)
+			}
+		}
 	}
-	if compareDreamNeighbor(nb, a.neighbors[len(a.neighbors)-1]) >= 0 {
-		return
+	return packRankedRows(nil, rows, plans, nil, extractExistingMaxRows, extractExistingRunes, extractExistingRowRunes), nil
+}
+
+type dreamPlan struct {
+	globalItems []Memory       // non-empty iff small DB fits in one global pass
+	groups      []scopeGroup   // large-DB scope schedule only; row texts are loaded lazily per batch
+	snapWM      dreamWatermark // active watermark when plan started
+	prevWM      dreamWatermark // persisted watermark prior to this run
+}
+
+type scopeGroup struct {
+	Scope, Owner string
+	Count        int
+	Updated      int64
+	MaxRowid     int64
+}
+
+func queryScopeGroups(ctx context.Context, q querier) ([]scopeGroup, error) {
+	rows, err := q.QueryContext(ctx, "SELECT scope,owner,COUNT(*),MAX(updated),MAX(rowid) FROM memories WHERE archived='' GROUP BY scope,owner ORDER BY MAX(updated) DESC,scope,owner")
+	if err != nil {
+		return nil, err
 	}
-	a.neighbors[len(a.neighbors)-1] = nb
-	slices.SortFunc(a.neighbors, compareDreamNeighbor)
+	defer rows.Close()
+	out := []scopeGroup{}
+	for rows.Next() {
+		var g scopeGroup
+		if err := rows.Scan(&g.Scope, &g.Owner, &g.Count, &g.Updated, &g.MaxRowid); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
 }
 
-type dreamBatch struct {
-	hasBatch     bool
-	anchors      []Memory
-	items        []Memory
-	anchorSet    map[string]bool
-	allowedPairs map[dreamPair]bool
-	nextCursor   dreamCursor
-}
-
-func dreamPromptRunes(items []Memory) int {
-	return utf8.RuneCountInString(dreamInput(items))
-}
-
-func (s *Store) loadDreamBatch(ctx context.Context, scope, owner string) (dreamBatch, error) {
+func (s *Store) loadDreamPlan(ctx context.Context, reason string, maxItems, maxRunes int) (dreamPlan, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return dreamBatch{}, err
+		return dreamPlan{}, err
 	}
 	defer tx.Rollback()
-	cur, err := loadDreamCursor(ctx, tx, scope, owner)
+
+	totalCount, snapWM, err := maxActiveWatermark(ctx, tx)
 	if err != nil {
-		return dreamBatch{}, err
+		return dreamPlan{}, err
 	}
-	rows, err := tx.QueryContext(ctx,
-		`SELECT rowid, payload FROM memories WHERE scope=? AND owner=? AND archived='' AND (updated>? OR (updated=? AND rowid>?)) ORDER BY updated ASC, rowid ASC LIMIT ?`,
-		scope, owner, cur.Updated, cur.Updated, cur.Rowid, dreamBatchLimit)
+	if totalCount < 2 {
+		return dreamPlan{}, nil
+	}
+	prevWM, err := loadDreamWatermark(ctx, tx)
 	if err != nil {
-		return dreamBatch{}, err
+		return dreamPlan{}, err
 	}
-	anchors := make([]dreamAnchor, 0, dreamBatchLimit)
-	kindSeen := map[string]bool{}
-	kinds := make([]string, 0, 4)
-	anchorByRowid := make(map[int64]Memory, dreamBatchLimit)
-	for rows.Next() {
-		var rowid int64
-		var raw []byte
-		if err := rows.Scan(&rowid, &raw); err != nil {
-			_ = rows.Close()
-			return dreamBatch{}, err
-		}
-		var m Memory
-		if err := json.Unmarshal(raw, &m); err != nil {
-			_ = rows.Close()
-			return dreamBatch{}, err
-		}
-		hydrate(&m)
-		anchors = append(anchors, dreamAnchor{
-			rowid:    rowid,
-			mem:      m,
-			plan:     parseSearchPlan(dreamQueryText(m.Text)),
-			lowerKey: strings.ToLower(m.Key),
-		})
-		anchorByRowid[rowid] = m
-		if !kindSeen[m.Kind] {
-			kindSeen[m.Kind] = true
-			kinds = append(kinds, m.Kind)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return dreamBatch{}, err
-	}
-	if err := rows.Close(); err != nil {
-		return dreamBatch{}, err
-	}
-	if len(anchors) == 0 {
-		return dreamBatch{}, nil
+	if reason == "idle" && !snapWM.after(prevWM) {
+		return dreamPlan{}, nil
 	}
 
-	// Single sequential scan over active rows of the same scope/owner and anchor kinds.
-	marks := make([]string, len(kinds))
-	scanArgs := make([]any, 0, 2+len(kinds))
-	scanArgs = append(scanArgs, scope, owner)
-	for i, k := range kinds {
-		marks[i] = "?"
-		scanArgs = append(scanArgs, k)
-	}
-	srows, err := tx.QueryContext(ctx,
-		`SELECT rowid, id, kind, text, coalesce(json_extract(payload,'$.key'),''), updated FROM memories WHERE scope=? AND owner=? AND archived='' AND kind IN (`+strings.Join(marks, ",")+`)`,
-		scanArgs...)
-	if err != nil {
-		return dreamBatch{}, err
-	}
-	for srows.Next() {
-		var rowid, updated int64
-		var id, kind, text, key string
-		if err := srows.Scan(&rowid, &id, &kind, &text, &key, &updated); err != nil {
-			_ = srows.Close()
-			return dreamBatch{}, err
-		}
-		lt, lk := strings.ToLower(text), strings.ToLower(key)
-		for j := range anchors {
-			if anchors[j].mem.Kind != kind || anchors[j].mem.ID == id {
-				continue
-			}
-			sameKey := anchors[j].lowerKey != "" && lk == anchors[j].lowerKey
-			full, score := anchors[j].plan.hitLower(lt, lk)
-			if !isDreamNeighbor(anchors[j].plan, sameKey, full, score, lt, lk) {
-				continue
-			}
-			anchors[j].addNeighbor(dreamNeighbor{
-				rowid:   rowid,
-				id:      id,
-				updated: updated,
-				sameKey: sameKey,
-				full:    full,
-				score:   score,
-			})
-		}
-	}
-	if err := srows.Err(); err != nil {
-		_ = srows.Close()
-		return dreamBatch{}, err
-	}
-	if err := srows.Close(); err != nil {
-		return dreamBatch{}, err
-	}
-
-	// Fetch payloads for all unique external neighbor rowids in a single IN query
-	// so budget packing measures the exact serialized dreamInput length.
-	needSet := map[int64]bool{}
-	needIDs := []int64{}
-	for i := range anchors {
-		for _, nb := range anchors[i].neighbors {
-			if _, isAnchor := anchorByRowid[nb.rowid]; isAnchor || needSet[nb.rowid] {
-				continue
-			}
-			needSet[nb.rowid] = true
-			needIDs = append(needIDs, nb.rowid)
-		}
-	}
-	memByRowid := make(map[int64]Memory, len(anchorByRowid)+len(needIDs))
-	for rowid, m := range anchorByRowid {
-		memByRowid[rowid] = m
-	}
-	if len(needIDs) > 0 {
-		rmarks := make([]string, len(needIDs))
-		rargs := make([]any, len(needIDs))
-		for i, id := range needIDs {
-			rmarks[i] = "?"
-			rargs[i] = id
-		}
-		prows, err := tx.QueryContext(ctx,
-			`SELECT rowid, payload FROM memories WHERE archived='' AND rowid IN (`+strings.Join(rmarks, ",")+`)`,
-			rargs...)
+	// Small-DB fast path: review all active memories in a single global pass so
+	// cross-kind and global-supersedes-scoped relationships are visible directly.
+	if totalCount <= maxItems {
+		all, err := queryActiveRows(ctx, tx, "m.archived=''")
 		if err != nil {
-			return dreamBatch{}, err
+			return dreamPlan{}, err
 		}
-		for prows.Next() {
-			var rowid int64
-			var raw []byte
-			if err := prows.Scan(&rowid, &raw); err != nil {
-				_ = prows.Close()
-				return dreamBatch{}, err
-			}
-			var m Memory
-			if err := json.Unmarshal(raw, &m); err != nil {
-				_ = prows.Close()
-				return dreamBatch{}, err
-			}
-			hydrate(&m)
-			memByRowid[rowid] = m
-		}
-		if err := prows.Err(); err != nil {
-			_ = prows.Close()
-			return dreamBatch{}, err
-		}
-		if err := prows.Close(); err != nil {
-			return dreamBatch{}, err
+		if len(all) >= 2 && !exceedsArrayRunes(all, dreamRowRunes, maxRunes) {
+			return dreamPlan{
+				globalItems: activeRowsToMemories(all),
+				snapWM:      snapWM,
+				prevWM:      prevWM,
+			}, nil
 		}
 	}
 
-	return packDreamBatch(anchors, memByRowid), nil
-}
-
-// dreamRowRunes returns the exact rune length of a single serialized element
-// inside dreamInput's JSON array, so budget packing stays O(B) instead of O(B^2).
-func dreamRowRunes(m Memory) int {
-	b, _ := json.Marshal(map[string]string{
-		"id":   m.ID,
-		"kind": m.Kind,
-		"key":  m.Key,
-		"text": redactText(m.Text),
-	})
-	return utf8.RuneCount(b)
-}
-
-func packDreamBatch(anchors []dreamAnchor, memByRowid map[int64]Memory) dreamBatch {
-	processedAnchors := make([]Memory, 0, len(anchors))
-	anchorSet := make(map[string]bool, len(anchors))
-	allowedPairs := make(map[dreamPair]bool)
-	candIndex := make(map[string]int)
-	candidates := make([]Memory, 0, dreamMaxCandidates)
-	rowidByID := make(map[string]int64, dreamMaxCandidates)
-	rowRuneCache := make(map[string]int, len(anchors))
-	rowRunes := func(m Memory) int {
-		if n, ok := rowRuneCache[m.ID]; ok {
-			return n
-		}
-		n := dreamRowRunes(m)
-		rowRuneCache[m.ID] = n
-		return n
+	// Large-DB fallback: schedule only scope metadata now; each batch reads fresh
+	// active rows right before calling the model so mid-run deletes are never sent.
+	groups, err := queryScopeGroups(ctx, tx)
+	if err != nil {
+		return dreamPlan{}, err
 	}
-	totalRunes := 0
-	var lastAnchor dreamAnchor
-	hasCandidateGroup := false
-
-	trialFits := func(anchor dreamAnchor, neighbors []dreamNeighbor) (int, bool) {
-		count := len(candidates)
-		runes := totalRunes
-		seen := make(map[string]bool, len(neighbors)+1)
-		add := func(m Memory) {
-			if _, exists := candIndex[m.ID]; exists || seen[m.ID] {
-				return
-			}
-			seen[m.ID] = true
-			if count == 0 {
-				runes = 2 + rowRunes(m)
-			} else {
-				runes += 1 + rowRunes(m)
-			}
-			count++
-		}
-		add(anchor.mem)
-		for _, nb := range neighbors {
-			if m, ok := memByRowid[nb.rowid]; ok {
-				add(m)
-			}
-		}
-		return runes, count <= dreamMaxCandidates && runes <= dreamMaxPromptRunes
-	}
-
-	accept := func(anchor dreamAnchor, neighbors []dreamNeighbor) {
-		add := func(rowid int64, m Memory) {
-			if _, exists := candIndex[m.ID]; exists {
-				return
-			}
-			if len(candidates) == 0 {
-				totalRunes = 2 + rowRunes(m)
-			} else {
-				totalRunes += 1 + rowRunes(m)
-			}
-			candIndex[m.ID] = len(candidates)
-			candidates = append(candidates, m)
-			rowidByID[m.ID] = rowid
-		}
-		add(anchor.rowid, anchor.mem)
-		for _, nb := range neighbors {
-			if m, ok := memByRowid[nb.rowid]; ok {
-				add(nb.rowid, m)
-				allowedPairs[makeDreamPair(anchor.mem.ID, m.ID)] = true
-			}
-		}
-		hasCandidateGroup = true
-	}
-
-	for _, a := range anchors {
-		live := make([]dreamNeighbor, 0, len(a.neighbors))
-		for _, nb := range a.neighbors {
-			if _, ok := memByRowid[nb.rowid]; ok {
-				live = append(live, nb)
-			}
-		}
-		if len(live) == 0 {
-			processedAnchors = append(processedAnchors, a.mem)
-			anchorSet[a.mem.ID] = true
-			lastAnchor = a
+	scheduled := make([]scopeGroup, 0, len(groups))
+	for _, g := range groups {
+		if g.Count < 2 {
 			continue
 		}
-		if !hasCandidateGroup {
-			fitCount := 0
-			minRunes := 0
-			for k := len(live); k >= 1; k-- {
-				r, fits := trialFits(a, live[:k])
-				if k == 1 {
-					minRunes = r
-				}
-				if fits {
-					fitCount = k
-					break
-				}
-			}
-			if fitCount == 0 {
-				// Even a single pair exceeds the hard prompt budget (e.g. JSON escaping
-				// of <, >, &). Never send to the model, never truncate, and advance the
-				// cursor so this anchor cannot livelock future batches.
-				applog.Warn("memory", "dream.anchor_oversized", "scope", a.mem.Scope, "runes", minRunes)
-				processedAnchors = append(processedAnchors, a.mem)
-				anchorSet[a.mem.ID] = true
-				lastAnchor = a
-				continue
-			}
-			accept(a, live[:fitCount])
-			processedAnchors = append(processedAnchors, a.mem)
-			anchorSet[a.mem.ID] = true
-			lastAnchor = a
+		if reason == "idle" && !(dreamWatermark{Updated: g.Updated, Rowid: g.MaxRowid}).after(prevWM) {
 			continue
 		}
-		if _, fits := trialFits(a, live); !fits {
-			break
-		}
-		accept(a, live)
-		processedAnchors = append(processedAnchors, a.mem)
-		anchorSet[a.mem.ID] = true
-		lastAnchor = a
+		scheduled = append(scheduled, g)
 	}
-
-	if len(candidates) > 0 {
-		slices.SortFunc(candidates, func(a, b Memory) int {
-			return cmp.Or(
-				cmp.Compare(b.Updated, a.Updated),
-				cmp.Compare(rowidByID[b.ID], rowidByID[a.ID]),
-				cmp.Compare(b.ID, a.ID),
-			)
-		})
-	}
-
-	return dreamBatch{
-		hasBatch:     len(processedAnchors) > 0,
-		anchors:      processedAnchors,
-		items:        candidates,
-		anchorSet:    anchorSet,
-		allowedPairs: allowedPairs,
-		nextCursor:   dreamCursor{Updated: lastAnchor.mem.Updated, Rowid: lastAnchor.rowid},
-	}
+	return dreamPlan{groups: scheduled, snapWM: snapWM, prevWM: prevWM}, nil
 }
 
-// consolidate applies only explicit completer proposals that stay within the
-// same kind, touch at least one batch anchor, belong to an actual candidate pair,
-// and point strictly from older (i) to newer (k < i) in the newest-first snapshot.
-func consolidate(items []Memory, hints []proposal, anchors map[string]bool, pairs map[dreamPair]bool) []dreamChange {
-	hint := map[[2]string]string{}
-	for _, p := range hints {
-		hint[[2]string{p.Older, p.Newer}] = p.Reason
+// loadNextScopeBatch reads current active rows for one (scope, owner) fresh from DB,
+// packs the next unreviewed pending slice up to budget, and fills any leftover budget
+// with similarity- and recency-ranked context rows from the same scope.
+func (s *Store) loadNextScopeBatch(ctx context.Context, scope, owner string, reviewed map[string]bool, prevWM dreamWatermark, reason string, maxItems, maxRunes int) ([]Memory, []string, bool, error) {
+	rows, err := queryActiveRows(ctx, s.db, "m.scope=? AND m.owner=? AND m.archived=''", scope, owner)
+	if err != nil {
+		return nil, nil, false, err
 	}
-	edits := []dreamChange{}
-	for i := 1; i < len(items); i++ {
-		for k := 0; k < i; k++ {
-			if items[k].Kind != items[i].Kind {
-				continue
-			}
-			if !anchors[items[i].ID] && !anchors[items[k].ID] {
-				continue
-			}
-			if !pairs[makeDreamPair(items[i].ID, items[k].ID)] {
-				continue
-			}
-			reason := hint[[2]string{items[i].ID, items[k].ID}]
-			if reason == "" {
-				continue
-			}
-			after := items[i]
-			after.Archived = reason
-			related := items[k]
-			edits = append(edits, dreamChange{Before: items[i], After: after, Related: &related, Action: reason})
-			break
+	if len(rows) < 2 {
+		return nil, nil, true, nil
+	}
+	pending := make([]activeRow, 0, len(rows))
+	contextRows := make([]activeRow, 0, len(rows))
+	for _, r := range rows {
+		isPending := !reviewed[r.mem.ID] && (reason != "idle" || (dreamWatermark{Updated: r.mem.Updated, Rowid: r.rowid}).after(prevWM))
+		if isPending {
+			pending = append(pending, r)
+		} else {
+			contextRows = append(contextRows, r)
 		}
 	}
-	return edits
+	if len(pending) == 0 {
+		return nil, nil, true, nil
+	}
+
+	pickedPending := make([]activeRow, 0, min(maxItems, len(pending)))
+	coveredIDs := make([]string, 0, min(maxItems, len(pending)))
+	totalRunes := 2
+	for _, r := range pending {
+		if len(pickedPending) >= maxItems {
+			break
+		}
+		add := dreamRowRunes(r.mem)
+		if len(pickedPending) > 0 {
+			add++
+		}
+		if totalRunes+add > maxRunes {
+			continue
+		}
+		pickedPending = append(pickedPending, r)
+		coveredIDs = append(coveredIDs, r.mem.ID)
+		totalRunes += add
+	}
+	if len(pickedPending) == 0 {
+		applog.Warn("memory", "dream.shard_oversized", "scope", scope, "count", len(rows))
+		return nil, []string{pending[0].mem.ID}, false, nil
+	}
+
+	var items []Memory
+	if len(pickedPending) < maxItems && len(contextRows) > 0 {
+		plans := make([]searchPlan, 0, min(len(pickedPending), dreamContextPlanLimit))
+		seedKeys := map[string]bool{}
+		for _, seed := range pickedPending {
+			if k := strings.ToLower(seed.mem.Key); k != "" {
+				seedKeys[k] = true
+			}
+			if len(plans) < dreamContextPlanLimit {
+				if q := trimEdgeRunes(seed.mem.Text); q != "" {
+					plans = append(plans, parseSearchPlan(q))
+				}
+			}
+		}
+		items = packRankedRows(pickedPending, contextRows, plans, seedKeys, maxItems, maxRunes, dreamRowRunes)
+	} else {
+		items = activeRowsToMemories(pickedPending)
+	}
+	if len(items) < 2 {
+		applog.Warn("memory", "dream.shard_oversized", "scope", scope, "count", len(rows))
+		return nil, coveredIDs, false, nil
+	}
+	return items, coveredIDs, false, nil
+}
+
+// canRelatePair enforces scope isolation for archive proposals:
+// same (scope, owner) may cross kinds; cross-scope is allowed only when a newer
+// global memory supersedes or deduplicates an older project/agent memory (never
+// moving private text into global, never crossing between distinct projects/agents).
+func canRelatePair(older, newer Memory) bool {
+	if older.Scope == newer.Scope && older.Owner == newer.Owner {
+		return true
+	}
+	return newer.Scope == ScopeGlobal && older.Scope != ScopeGlobal
+}
+
+type dreamMergePlan struct {
+	target  Memory
+	sources []Memory
+	text    string
+	kind    string
+	key     string
+}
+
+// planDreamOps validates model output against the newest-first snapshot, enforcing
+// scope/owner isolation, strict older->newer direction, and non-overlapping operations.
+func planDreamOps(items []Memory, res dreamModelResult) ([]dreamMergePlan, []dreamChange) {
+	pos := make(map[string]int, len(items))
+	byID := make(map[string]Memory, len(items))
+	for i, m := range items {
+		pos[m.ID] = i
+		byID[m.ID] = m
+	}
+
+	merges := []dreamMergePlan{}
+	archives := []dreamChange{}
+	mergedIDs := map[string]bool{}
+	archivedIDs := map[string]bool{}
+	keptIDs := map[string]bool{}
+
+	for _, mp := range res.Merges {
+		valid := true
+		group := make([]Memory, 0, len(mp.Sources))
+		for _, id := range mp.Sources {
+			m, ok := byID[id]
+			if !ok || mergedIDs[id] {
+				valid = false
+				break
+			}
+			group = append(group, m)
+		}
+		if !valid || len(group) < 2 {
+			continue
+		}
+		scope, owner := group[0].Scope, group[0].Owner
+		for _, m := range group[1:] {
+			if m.Scope != scope || m.Owner != owner {
+				valid = false
+				break
+			}
+		}
+		if !valid {
+			continue
+		}
+		slices.SortFunc(group, func(a, b Memory) int { return cmp.Compare(pos[a.ID], pos[b.ID]) })
+		target := group[0]
+		others := group[1:]
+		kind := mp.Kind
+		if kind == "" {
+			kind = target.Kind
+		}
+		key := mp.Key
+		if key == "" {
+			key = target.Key
+		}
+		for _, m := range group {
+			mergedIDs[m.ID] = true
+		}
+		if mp.Text == target.Text && kind == target.Kind && key == target.Key {
+			for _, src := range others {
+				after := src
+				after.Archived = "duplicate"
+				rel := target
+				archives = append(archives, dreamChange{Before: src, After: after, Related: &rel, Action: "duplicate"})
+				archivedIDs[src.ID] = true
+			}
+			keptIDs[target.ID] = true
+			continue
+		}
+		merges = append(merges, dreamMergePlan{target: target, sources: others, text: mp.Text, kind: kind, key: key})
+	}
+
+	for _, p := range res.Proposals {
+		olderPos, okO := pos[p.Older]
+		newerPos, okN := pos[p.Newer]
+		if !okO || !okN || olderPos <= newerPos {
+			continue
+		}
+		if mergedIDs[p.Older] || mergedIDs[p.Newer] || archivedIDs[p.Older] || keptIDs[p.Older] || archivedIDs[p.Newer] {
+			continue
+		}
+		older, newer := byID[p.Older], byID[p.Newer]
+		if !canRelatePair(older, newer) {
+			continue
+		}
+		after := older
+		after.Archived = p.Reason
+		rel := newer
+		archives = append(archives, dreamChange{Before: older, After: after, Related: &rel, Action: p.Reason})
+		archivedIDs[older.ID] = true
+		keptIDs[newer.ID] = true
+	}
+	return merges, archives
 }
 
 func dreamSummary(edits []dreamChange) string {
-	dups, superseded := 0, 0
+	dups, superseded, merges, updates := 0, 0, 0, 0
 	for _, e := range edits {
-		if e.Action == "duplicate" {
+		switch e.Action {
+		case "duplicate":
 			dups++
-		} else if e.Action == "superseded" {
+		case "superseded":
 			superseded++
+		case "merge":
+			merges++
+		case "update":
+			updates++
 		}
 	}
-	if dups == 0 && superseded == 0 {
+	if dups == 0 && superseded == 0 && merges == 0 && updates == 0 {
 		return "无需整理"
 	}
 	parts := []string{}
+	if merges > 0 {
+		parts = append(parts, fmt.Sprintf("提纯合并 %d 组", merges))
+	}
 	if dups > 0 {
 		parts = append(parts, fmt.Sprintf("去重合并 %d 条", dups))
 	}
 	if superseded > 0 {
 		parts = append(parts, fmt.Sprintf("冲突消解 %d 条", superseded))
 	}
+	if updates > 0 {
+		parts = append(parts, fmt.Sprintf("原地更新 %d 条", updates))
+	}
 	return strings.Join(parts, " · ")
 }
 
-// The model runs outside the transaction. Check every processed anchor and both
-// sides of all proposed pairs in one query before advancing the cursor or applying edits.
-func checkDreamSnapshot(ctx context.Context, tx *sql.Tx, anchors []Memory, edits []dreamChange) error {
-	if len(anchors) == 0 && len(edits) == 0 {
+func resolveDreamRunScope(fallbackScope, fallbackOwner string, edits []dreamChange) (string, string) {
+	if len(edits) == 0 {
+		if fallbackScope == "" {
+			return ScopeGlobal, ""
+		}
+		return fallbackScope, fallbackOwner
+	}
+	scope, owner := edits[0].Before.Scope, edits[0].Before.Owner
+	for _, e := range edits[1:] {
+		if e.Before.Scope != scope || e.Before.Owner != owner {
+			return "all", ""
+		}
+	}
+	return scope, owner
+}
+
+// checkDreamSnapshot verifies every memory referenced by planned merges and archives
+// still exists, remains active, and holds its snapshot version before committing.
+func checkDreamSnapshot(ctx context.Context, tx *sql.Tx, merges []dreamMergePlan, archives []dreamChange) error {
+	if len(merges) == 0 && len(archives) == 0 {
 		return nil
 	}
-	versions := make(map[string]int64, len(anchors)+len(edits)*2)
-	for _, a := range anchors {
-		versions[a.ID] = a.Version
+	versions := make(map[string]int64, len(merges)*3+len(archives)*2)
+	for _, mp := range merges {
+		versions[mp.target.ID] = mp.target.Version
+		for _, src := range mp.sources {
+			versions[src.ID] = src.Version
+		}
 	}
-	for _, edit := range edits {
+	for _, edit := range archives {
 		versions[edit.Before.ID] = edit.Before.Version
 		if edit.Related != nil {
 			versions[edit.Related.ID] = edit.Related.Version
@@ -589,43 +625,102 @@ func checkDreamSnapshot(ctx context.Context, tx *sql.Tx, anchors []Memory, edits
 	return nil
 }
 
-// dreamTx requires checkDreamSnapshot in the same write transaction.
-func (s *Store) dreamTx(ctx context.Context, tx *sql.Tx, scope, owner, reason string, edits []dreamChange) (DreamRunView, error) {
-	applied := make([]dreamChange, 0, len(edits))
-	archivedIDs := make(map[string]bool, len(edits))
-	for _, edit := range edits {
+// applyDreamTx requires checkDreamSnapshot in the same write transaction.
+// It returns the recorded run, whether any edit was applied, and the highest updated
+// timestamp produced by this transaction's own writes (for watermark tracking).
+func (s *Store) applyDreamTx(ctx context.Context, tx *sql.Tx, fallbackScope, fallbackOwner, reason string, merges []dreamMergePlan, archives []dreamChange) (DreamRunView, bool, int64, error) {
+	applied := make([]dreamChange, 0, len(merges)*3+len(archives))
+	archivedIDs := make(map[string]bool, len(archives))
+	nowMs := s.now().UnixMilli()
+	var ownWrittenUpdated int64
+
+	for _, mp := range merges {
+		blocked, err := forgottenFence(ctx, tx, mp.target.Scope, mp.target.Owner, mp.text)
+		if err != nil {
+			return DreamRunView{}, false, 0, err
+		}
+		if blocked {
+			continue
+		}
+		targetUpdated, err := s.nextActiveUpdated(ctx, tx, true)
+		if err != nil {
+			return DreamRunView{}, false, 0, err
+		}
+		targetAfter := mp.target
+		targetAfter.Text = mp.text
+		targetAfter.Kind = mp.kind
+		targetAfter.Key = mp.key
+		targetAfter.Updated = targetUpdated
+		if err := s.put(ctx, tx, &targetAfter); err != nil {
+			return DreamRunView{}, false, 0, err
+		}
+		if targetAfter.Updated > ownWrittenUpdated {
+			ownWrittenUpdated = targetAfter.Updated
+		}
+		applied = append(applied, dreamChange{
+			Before: mp.target,
+			After:  targetAfter,
+			Action: "merge",
+		})
+		for _, src := range mp.sources {
+			srcAfter := src
+			srcAfter.Archived = "merged"
+			srcAfter.Updated = nowMs
+			if err := s.put(ctx, tx, &srcAfter); err != nil {
+				return DreamRunView{}, false, 0, err
+			}
+			archivedIDs[src.ID] = true
+			rel := targetAfter
+			applied = append(applied, dreamChange{
+				Before:  src,
+				After:   srcAfter,
+				Related: &rel,
+				Action:  "merged",
+			})
+		}
+	}
+
+	for _, edit := range archives {
 		if archivedIDs[edit.Before.ID] || (edit.Related != nil && archivedIDs[edit.Related.ID]) {
 			continue
 		}
-		edit.After.Version, edit.After.Updated = edit.Before.Version, s.now().UnixMilli()
+		edit.After.Version, edit.After.Updated = edit.Before.Version, nowMs
 		if err := s.put(ctx, tx, &edit.After); err != nil {
-			return DreamRunView{}, err
+			return DreamRunView{}, false, 0, err
 		}
 		archivedIDs[edit.Before.ID] = true
 		applied = append(applied, edit)
 	}
-	return s.recordDream(ctx, tx, scope, owner, reason, dreamSummary(applied), applied)
+
+	if len(applied) == 0 {
+		return DreamRunView{}, false, ownWrittenUpdated, nil
+	}
+	runScope, runOwner := resolveDreamRunScope(fallbackScope, fallbackOwner, applied)
+	run, err := s.recordDream(ctx, tx, runScope, runOwner, reason, dreamSummary(applied), applied)
+	return run, err == nil, ownWrittenUpdated, err
 }
 
-type scopeGroup struct {
-	Scope, Owner string
-	Count        int
-	Updated      int64
-}
-
-func (s *Store) scopeGroups(ctx context.Context) ([]scopeGroup, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT scope,owner,COUNT(*),MAX(updated) FROM memories WHERE archived='' GROUP BY scope,owner ORDER BY MAX(updated) DESC,scope,owner")
+func (s *Store) commitDreamWatermarkTx(ctx context.Context, tx *sql.Tx, snapWM, ownWM dreamWatermark, sawConcurrentWrite, updateAnchor bool) error {
+	_, curWM, err := maxActiveWatermark(ctx, tx)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer rows.Close()
-	out := []scopeGroup{}
-	for rows.Next() {
-		var g scopeGroup
-		if err := rows.Scan(&g.Scope, &g.Owner, &g.Count, &g.Updated); err != nil {
-			return nil, err
-		}
-		out = append(out, g)
+	prevWM, err := loadDreamWatermark(ctx, tx)
+	if err != nil {
+		return err
 	}
-	return out, rows.Err()
+	nextWM := prevWM
+	if snapWM.after(nextWM) {
+		nextWM = snapWM
+	}
+	if !sawConcurrentWrite && !curWM.after(ownWM) && ownWM.after(nextWM) {
+		nextWM = ownWM
+	}
+	if err := saveDreamWatermark(ctx, tx, nextWM); err != nil {
+		return err
+	}
+	if !updateAnchor {
+		return nil
+	}
+	return saveDreamAnchor(ctx, tx, s.now().UnixMilli())
 }

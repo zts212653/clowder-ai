@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"math"
 	"strings"
 	"time"
 	"unicode"
@@ -284,10 +283,18 @@ func (s *Service) extractBatch(ctx context.Context, st *Store, comp Completer, c
 	if len(messages) == 0 {
 		return nil
 	}
+	existing, err := st.loadExtractContext(ctx, actor, messages)
+	if err != nil {
+		return err
+	}
+	existingByID := make(map[string]Memory, len(existing))
+	for _, m := range existing {
+		existingByID[m.ID] = m
+	}
 	extractCtx, cancel := withBudget(ctx, s.extractTimeout)
 	defer cancel()
 	loc := s.resolvedLocale(ctx)
-	analysis, err := extractWith(extractCtx, comp, cfg.AgentID, loc, messages)
+	analysis, err := extractWith(extractCtx, comp, cfg.AgentID, loc, messages, existing)
 	if err != nil {
 		return err
 	}
@@ -305,6 +312,9 @@ func (s *Service) extractBatch(ctx context.Context, st *Store, comp Completer, c
 		if !cur.Enabled || cur.AgentID != cfg.AgentID {
 			return nil
 		}
+		if err := st.applyExtractUpdatesTx(ctx, tx, actor, existingByID, analysis.Updates); err != nil {
+			return err
+		}
 		for _, f := range analysis.Facts {
 			if _, err := st.saveTx(ctx, tx, actor, Memory{Kind: f.Kind, Text: f.Text, Key: f.Key}, true); err != nil && !errors.Is(err, ErrInvalid) {
 				return err
@@ -313,48 +323,98 @@ func (s *Service) extractBatch(ctx context.Context, st *Store, comp Completer, c
 		return nil
 	})
 }
-func (s *Service) autoDream(ctx context.Context, st *Store, cfg Config, comp Completer) error {
+
+func (s *Store) applyExtractUpdatesTx(ctx context.Context, tx *sql.Tx, actor Actor, existingByID map[string]Memory, updates []FactUpdate) error {
+	if len(updates) == 0 || len(existingByID) == 0 {
+		return nil
+	}
+	type scopeOwner struct{ scope, owner string }
+	seen := make(map[string]bool, len(updates))
+	order := []scopeOwner{}
+	byScope := map[scopeOwner][]dreamChange{}
+
+	for _, u := range updates {
+		snap, ok := existingByID[u.ID]
+		if !ok || seen[u.ID] {
+			continue
+		}
+		seen[u.ID] = true
+
+		cur, err := loadMemory(ctx, tx, u.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		// Optimistic version lock: skip if modified, archived, or deleted concurrently.
+		if cur.Archived != "" || cur.Version != snap.Version {
+			continue
+		}
+		nextKind := u.Kind
+		if nextKind == "" {
+			nextKind = cur.Kind
+		}
+		nextKey := u.Key
+		if nextKey == "" {
+			nextKey = cur.Key
+		}
+		if u.Text == cur.Text && nextKind == cur.Kind && nextKey == cur.Key {
+			continue
+		}
+		blocked, err := isForgottenForActor(ctx, tx, actor, cur.Scope, cur.Owner, u.Text, true)
+		if err != nil {
+			return err
+		}
+		if blocked {
+			continue
+		}
+		updated, err := s.nextActiveUpdated(ctx, tx, true)
+		if err != nil {
+			return err
+		}
+		after := cur
+		after.Text = u.Text
+		after.Kind = nextKind
+		after.Key = nextKey
+		after.Updated = updated
+		if err := s.put(ctx, tx, &after); err != nil {
+			return err
+		}
+		k := scopeOwner{scope: cur.Scope, owner: cur.Owner}
+		if _, exists := byScope[k]; !exists {
+			order = append(order, k)
+		}
+		byScope[k] = append(byScope[k], dreamChange{
+			Before: cur,
+			After:  after,
+			Action: "update",
+		})
+	}
+	for _, k := range order {
+		changes := byScope[k]
+		if _, err := s.recordDream(ctx, tx, k.scope, k.owner, "correction", dreamSummary(changes), changes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) autoDream(ctx context.Context, _ *Store, cfg Config, comp Completer) error {
 	if !s.dreamMu.TryLock() {
 		return nil
 	}
 	defer s.dreamMu.Unlock()
 	dreamCtx, cancel := withBudget(ctx, s.dreamTimeout)
 	defer cancel()
-	groups, err := st.scopeGroups(dreamCtx)
-	if err != nil {
+	if _, err := s.runDream(dreamCtx, cfg, comp, "idle"); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		applog.Warn("memory", "dream.auto_failed",
+			"reason", dreamFailureReason(err),
+		)
 		return err
 	}
-	var firstErr error
-	for _, g := range groups {
-		if g.Count < 2 {
-			continue
-		}
-		if dreamCtx.Err() != nil {
-			return firstErr
-		}
-		curCfg, err := st.config(dreamCtx)
-		if err != nil || !curCfg.DreamEnabled || curCfg.AgentID != cfg.AgentID {
-			return firstErr
-		}
-		cur, err := loadDreamCursor(dreamCtx, st.db, g.Scope, g.Owner)
-		if err != nil || g.Updated < cur.Updated || (g.Updated == cur.Updated && cur.Rowid == math.MaxInt64) {
-			continue
-		}
-		if _, _, err := s.dreamScope(dreamCtx, cfg, comp, g.Scope, g.Owner, "idle"); err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			applog.Warn("memory", "dream.auto_failed",
-				"scope", g.Scope,
-				"reason", dreamFailureReason(err),
-			)
-			if firstErr == nil {
-				firstErr = err
-			}
-			if dreamCtx.Err() != nil {
-				return firstErr
-			}
-		}
-	}
-	return firstErr
+	return nil
 }

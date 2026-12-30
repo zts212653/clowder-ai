@@ -133,6 +133,8 @@ type DreamRefView struct {
 }
 type DreamAfterView struct {
 	Archived string `json:"archived"`
+	Kind     string `json:"kind,omitempty"`
+	Text     string `json:"text,omitempty"`
 }
 type DreamChangeView struct {
 	Action             string         `json:"action"`
@@ -164,8 +166,15 @@ type Fact struct {
 	Kind string `json:"kind"`
 	Key  string `json:"key"`
 }
+type FactUpdate struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	Kind string `json:"kind,omitempty"`
+	Key  string `json:"key,omitempty"`
+}
 type Analysis struct {
-	Facts []Fact `json:"facts"`
+	Facts   []Fact       `json:"facts"`
+	Updates []FactUpdate `json:"updates,omitempty"`
 }
 
 func nowRFC3339(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339) }
