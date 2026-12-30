@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ReactMarkdown from "react-markdown";
+import rehypeKatex from "rehype-katex";
+import { REMARK_PLUGINS } from "../src/components/markdown/markdownPlugins.ts";
 import { isTrailingUnclosedFence, preprocessMarkdown } from "../src/components/markdown/preprocess.ts";
 
 function joinedText(raw: string, streaming = false): string {
@@ -117,4 +122,103 @@ test("isTrailingUnclosedFence only marks the trailing unclosed fence during stre
   assert.equal(isTrailingUnclosedFence(undefined, trimmedLen, false), false);
   // Missing position on an unclosed segment safely falls back to streaming.
   assert.equal(isTrailingUnclosedFence(undefined, trimmedLen, true), true);
+});
+
+function renderKatexHtml(raw: string): string {
+  const prep = preprocessMarkdown(raw, false);
+  const md = prep.segments
+    .filter((s) => s.kind === "markdown")
+    .map((s) => s.text)
+    .join("\n");
+  return renderToStaticMarkup(
+    React.createElement(
+      ReactMarkdown,
+      {
+        remarkPlugins: REMARK_PLUGINS,
+        rehypePlugins: [[rehypeKatex, { throwOnError: false, strict: false }]],
+      },
+      md,
+    ),
+  );
+}
+
+test("preprocessMarkdown normalizes inline-opened/closed and standalone $$ display blocks cleanly for KaTeX", () => {
+  const cases: Array<{ name: string; input: string; expectDisplay: boolean; extra?: (html: string) => void }> = [
+    {
+      name: "boxed aligned block followed by prose, table, and heading",
+      input: [
+        "当步长足够小时，取主导项，",
+        "",
+        "$$\\boxed{",
+        "\\begin{aligned}",
+        "\\Delta A_2 &\\approx \\eta^2 TKT^\\top A\\\\",
+        "\\Delta B_2 &\\approx \\eta^2 BT^\\top GT",
+        "\\end{aligned}",
+        "}$$",
+        "",
+        "世界规律 $T$ 出现了**两次**。",
+        "",
+        "| 经历 | 方向 |",
+        "|---|---|",
+        "| $+T,+T$ | $+TKT^\\top A$ |",
+        "",
+        "### 三、再往前一步",
+      ].join("\n"),
+      expectDisplay: true,
+      extra: (html) => {
+        assert.ok(html.includes("fbox"), "boxed border should render");
+        assert.ok(html.includes("<table>") && html.includes("<h3>"), "trailing table and heading must not be swallowed");
+      },
+    },
+    {
+      name: "aligned block with inline open and close delimiters",
+      input: "$$\\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned}$$",
+      expectDisplay: true,
+    },
+    {
+      name: "bare open with inline close and trailing prose",
+      input: "$$\n\\begin{aligned}\na &= b\\\\\n\\end{aligned}$$ 证毕。",
+      expectDisplay: true,
+      extra: (html) => assert.ok(html.includes("证毕。")),
+    },
+    {
+      name: "blockquote and list containers preserve prefixes",
+      input: "> 推导：\n> $$\\boxed{\n> a = b\n> }$$\n> 证毕。\n\n- $$E = mc^2$$",
+      expectDisplay: true,
+      extra: (html) => assert.ok(html.includes("<blockquote>") && html.includes("<ul>")),
+    },
+    {
+      name: "standalone single-line $$ elevates to display math while handling escaped \\$ and \\\\",
+      input: "     $$A^\\top A = B + \\$10$$\n\n$$a\\\\$$",
+      expectDisplay: true,
+    },
+    {
+      name: "inline $$ and table cells stay inline without breaking layout",
+      input: "| 公式 | 值 |\n|---|---|\n| $$x+y$$ | $$a$$ 和 $$b$$ |",
+      expectDisplay: false,
+      extra: (html) => assert.ok(html.includes("<table>") && html.includes("katex-html")),
+    },
+  ];
+
+  for (const tc of cases) {
+    const html = renderKatexHtml(tc.input);
+    assert.equal(html.includes("katex-error"), false, `${tc.name}: unexpected katex-error in ${html}`);
+    assert.equal(html.includes("katex-display"), tc.expectDisplay, `${tc.name}: display mismatch`);
+    tc.extra?.(html);
+  }
+
+  // Exact CommonMark backtick matching: single-backtick span containing triple backticks
+  // must not invert subsequent code spans and leak `\[...\]` into display math.
+  const nestedTicks = [
+    "支持 KaTeX（含 ` ```math ` 块）。",
+    "实测：`> 推导如下：\\n> \\[a^2 + b^2 = c^2\\]\\n> 证毕。` 正常。",
+    "双反引号 ``foo `$10` bar`` 也保留原样。",
+  ].join("\n");
+  const nestedHtml = renderKatexHtml(nestedTicks);
+  assert.equal(nestedHtml.includes("katex-error"), false, nestedHtml);
+  assert.equal(preprocessMarkdown(nestedTicks, false).hasMath, false);
+
+  // Stray unclosed `$$` before a blank line + heading must not swallow later equations.
+  const stray = "$$ 表示当前 PID\n\n### 下一节\n\n$$E = mc^2$$";
+  assert.ok(joinedText(stray, false).includes("$$\nE = mc^2\n$$"));
 });
