@@ -113,6 +113,7 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"GET /api/v1/plugins/{id}/settings":            relayPolicyOwnedNodeOnly,
 	"PUT /api/v1/plugins/{id}/settings":            relayPolicyOwnedNodeOnly,
 	"POST /api/v1/plugins/{id}/settings/test":      relayPolicyOwnedNodeOnly,
+	"POST /api/v1/plugins/{id}/service/restart":    relayPolicyOwnedNodeOnly,
 	"POST /api/v1/plugins/{id}/update":             relayPolicyOwnedNodeOnly,
 	"DELETE /api/v1/plugins/{id}":                  relayPolicyOwnedNodeOnly,
 	"GET /api/v1/plugins/{id}/assets/{path...}":    relayPolicyOwnedNodeOnly,

@@ -74,6 +74,7 @@ func (s *Server) registerSystemAndPlatformRoutes() {
 	s.mux.HandleFunc("GET /api/v1/plugins/{id}/settings", s.handleGetPluginSettings)
 	s.mux.HandleFunc("PUT /api/v1/plugins/{id}/settings", s.handleSavePluginSettings)
 	s.mux.HandleFunc("POST /api/v1/plugins/{id}/settings/test", s.handleTestPluginSettings)
+	s.mux.HandleFunc("POST /api/v1/plugins/{id}/service/restart", s.handleRestartPluginService)
 	s.mux.HandleFunc("POST /api/v1/plugins/{id}/update", s.handleUpdatePlugin)
 	s.mux.HandleFunc("DELETE /api/v1/plugins/{id}", s.handleRemovePlugin)
 	s.mux.HandleFunc("GET /api/v1/plugins/{id}/assets/{path...}", s.handlePluginAsset)

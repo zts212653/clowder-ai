@@ -44,18 +44,22 @@ func (h *HookSpec) resolveCommand(pluginDir string) []string {
 	if h == nil {
 		return nil
 	}
+	return resolveSpecCommand(h.Command, h.CommandByOS, pluginDir)
+}
+
+func resolveSpecCommand(command []string, byOS map[string][]string, pluginDir string) []string {
 	var cmd []string
-	if len(h.CommandByOS) > 0 {
-		if osCmd := h.CommandByOS[goruntime.GOOS]; len(osCmd) > 0 {
+	if len(byOS) > 0 {
+		if osCmd := byOS[goruntime.GOOS]; len(osCmd) > 0 {
 			cmd = osCmd
 		} else if goruntime.GOOS != "windows" {
-			if unixCmd := h.CommandByOS["unix"]; len(unixCmd) > 0 {
+			if unixCmd := byOS["unix"]; len(unixCmd) > 0 {
 				cmd = unixCmd
 			}
 		}
 	}
 	if len(cmd) == 0 {
-		cmd = h.Command
+		cmd = command
 	}
 	if len(cmd) == 0 {
 		return nil

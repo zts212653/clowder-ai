@@ -26,6 +26,9 @@ func (s *Server) SetPluginsManager(pm *plugins.Manager) {
 	s.attachPluginLibrarySyncer()
 	syncHostFeedbackPrompt(pm)
 	s.syncHostRelayPolicy()
+	pm.OnServiceStatusChange(func() {
+		s.publishPluginsUpdated(pm)
+	})
 	pm.OnReload(func() {
 		syncHostFeedbackPrompt(pm)
 		s.resetDefaultRelayProbe()
@@ -46,21 +49,50 @@ func (s *Server) SetPluginsManager(pm *plugins.Manager) {
 			}()
 		}
 
-		if s.engine != nil {
-			loc := s.store.GetResolvedLocale(context.Background())
-			list, rev := pm.ListSnapshot()
-			s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{
-				Type: "plugins_updated",
-				Data: map[string]any{
-					"plugins":  list,
-					"revision": rev,
-					"presets":  store.AllCatCafePresetsForLocale(loc),
-				},
-			})
-		}
+		s.publishPluginsUpdated(pm)
 
 		s.triggerAsyncHarnessRefresh(true, 12*time.Second)
 	})
+}
+
+func (s *Server) publishPluginsUpdated(pm *plugins.Manager) {
+	if s.engine == nil || pm == nil {
+		return
+	}
+	loc := s.store.GetResolvedLocale(context.Background())
+	list, rev := pm.ListSnapshot()
+	s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{
+		Type: "plugins_updated",
+		Data: map[string]any{
+			"plugins":  list,
+			"revision": rev,
+			"presets":  store.AllCatCafePresetsForLocale(loc),
+		},
+	})
+}
+
+// StartPluginServices launches managed background services declared by enabled extension plugins.
+func (s *Server) StartPluginServices() {
+	if s.plugins == nil {
+		return
+	}
+	dataPath := ""
+	if s.store != nil {
+		dataPath = s.store.Path()
+	}
+	s.plugins.StartServices(plugins.ServiceRuntimeEnv{
+		APIURL:   s.browserState.url,
+		DataPath: dataPath,
+		CLIBin:   s.browserState.bin,
+	})
+}
+
+// StopPluginServices gracefully stops all managed plugin background services.
+func (s *Server) StopPluginServices() {
+	if s.plugins == nil {
+		return
+	}
+	s.plugins.StopServices()
 }
 
 // WarmPluginDiscovery preloads the plugin discovery cache on the server lifecycle
@@ -399,6 +431,24 @@ func (s *Server) handleRemovePlugin(w http.ResponseWriter, r *http.Request) {
 		"removed":  id,
 		"plugins":  list,
 		"revision": rev,
+	})
+}
+
+func (s *Server) handleRestartPluginService(w http.ResponseWriter, r *http.Request) {
+	pm := s.requirePlugins(w)
+	if pm == nil {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if err := pm.RestartService(id); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	list, rev := pm.ListSnapshot()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"restarted": id,
+		"plugins":   list,
+		"revision":  rev,
 	})
 }
 
