@@ -468,6 +468,11 @@ test("undated rounds with dated history and ambiguous year crossings fall back s
   const explicit = board("---\nevidence_at: 2027-01-03T12:00:00+08:00\n---\n## 轮次\n| id | date | epoch | result |\n|---|---|---|---|\n| R1 | 01-02 | 2027-01-01 | 晋级 |\n| R2 | 01-03 | 2027-01-01 | 未晋级 |");
   assert.equal((explicit.match(/<b>1轮<\/b>/g) || []).length, 2);
   assert.doesNotMatch(explicit, /<span>01-01<\/span>|<b>2轮<\/b>/);
+  const days30 = Array.from({ length: 30 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`).filter((_, i) => i % 3 !== 1);
+  const r30 = board(`---\nevidence_at: 2026-12-30T12:00:00+08:00\n---\n## 轮次\n| id | date | result |\n|---|---|---|\n` + days30.map((d, i) => `| R${i} | ${d} | ${i % 7 === 0 ? "晋级" : "未晋级"} |`).join("\n"));
+  assert.equal((r30.match(/class="traj-bar-box"/g) || []).length, 30);
+  assert.ok((r30.match(/<span>\d\d-\d\d<\/span>/g) || []).length <= 11);
+  assert.doesNotMatch(r30, /<b>无记录<\/b>/);
 });
 
 test("daily ranks share dates, invert locally and preserve gaps, estimates and raw data", () => {
