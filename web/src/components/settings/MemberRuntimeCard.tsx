@@ -5,6 +5,7 @@ import type { AccountsSnapshot, Agent, DetectedHarness } from "../../lib/api";
 import { refreshHarnessesThenNotify } from "../../lib/harnessRefresh";
 import { useI18n } from "../../lib/i18n";
 import { supportsFast } from "../../lib/memberDraft";
+import { buildDefaultModelTooltip } from "../../lib/modelPickerTooltip";
 import { dshRoute, formatEffortDefaultTag, formatEffortShort, formatEffortTooltip, resolveEffortTier, resolveModelOption, shortenModelLabel } from "../../lib/topicEffort";
 import { HarnessGlyph, getHarnessInfo } from "../../ui/AgentAvatar";
 import { Checkbox } from "../../ui/Checkbox";
@@ -109,7 +110,7 @@ function MemberHarnessRow({
 }
 
 function MemberModelRow({
-  draft, selectedAgent, aliasesText, currentHarness, currentModelOptions,
+  draft, selectedAgent, aliasesText, currentHarness, currentModelOptions, selectedModelOption,
   availableEffortLevels, defaultEffortHint, defaultModelHint, fastSupported,
   openPop, setOpenPop, scanning, updateMemberDraft, loadHarnesses, onAgentsChanged,
 }: {
@@ -118,6 +119,7 @@ function MemberModelRow({
   aliasesText: string;
   currentHarness: DetectedHarness | undefined;
   currentModelOptions: ReturnType<typeof resolveHarnessModelOptions>;
+  selectedModelOption: ReturnType<typeof resolveModelOption> | null;
   availableEffortLevels: string[];
   defaultEffortHint: string;
   defaultModelHint: string;
@@ -132,6 +134,19 @@ function MemberModelRow({
   const { L } = useI18n();
   const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const effortTooltip = formatEffortTooltip(draft.reasoningEffort || defaultEffortHint, !draft.reasoningEffort);
+  const displayModelTitle = draft.model
+    ? selectedModelOption
+      ? getDisplayModelTitle(draft.adapter, selectedModelOption.id, [selectedModelOption])
+      : draft.model.trim()
+    : "";
+  const resolvedModelId = selectedModelOption?.resolvedModel?.trim();
+  const modelTitle = draft.model
+    ? `${displayModelTitle} (${resolvedModelId && resolvedModelId !== draft.model ? `${draft.model} · ${resolvedModelId}` : draft.model})`
+    : buildDefaultModelTooltip({
+        defaultModel: currentHarness?.defaultModel,
+        defaultModelLabel: defaultModelHint,
+        harnessLabel: getHarnessInfo(draft.adapter).label,
+      });
   return (
     <div className="inset-row" style={{ position: "relative" }} onClick={(e) => e.stopPropagation()}>
       <span className="inset-label">
@@ -140,18 +155,12 @@ function MemberModelRow({
       <button
         ref={modelTriggerRef} type="button"
         className={`inset-ghost-btn inset-value-btn${openPop === "model" ? " is-open" : ""}`}
-        title={
-          draft.model
-            ? `${getDisplayModelTitle(draft.adapter, draft.model, currentModelOptions)} (${draft.model})`
-            : defaultModelHint
-              ? L(`CLI 默认 (${defaultModelHint})`, `CLI default (${defaultModelHint})`)
-              : L("CLI 默认", "CLI default")
-        }
+        title={modelTitle}
         onClick={() => setOpenPop(openPop === "model" ? "none" : "model")}
       >
         <span className="inset-value-txt">
           {draft.model
-            ? draft.adapter === "deepseek" ? dshRoute(draft.model) : shortenModelLabel(getDisplayModelTitle(draft.adapter, draft.model, currentModelOptions))
+            ? draft.adapter === "deepseek" ? dshRoute(draft.model) : shortenModelLabel(displayModelTitle)
             : defaultModelHint
               ? L(`CLI 默认 · ${draft.adapter === "deepseek" ? defaultModelHint : shortenModelLabel(defaultModelHint)}`, `CLI default · ${draft.adapter === "deepseek" ? defaultModelHint : shortenModelLabel(defaultModelHint)}`)
               : L("CLI 默认", "CLI default")}
@@ -302,6 +311,7 @@ export function MemberRuntimeCard({
         <MemberModelRow
           draft={draft} selectedAgent={selectedAgent} aliasesText={aliasesText}
           currentHarness={currentHarness} currentModelOptions={currentModelOptions}
+          selectedModelOption={selectedModelOption}
           availableEffortLevels={availableEffortLevels} defaultEffortHint={defaultEffortHint}
           defaultModelHint={defaultModelHint} fastSupported={fastSupported}
           openPop={openPop} setOpenPop={setOpenPop} scanning={scanning}

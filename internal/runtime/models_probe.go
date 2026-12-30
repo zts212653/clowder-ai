@@ -240,16 +240,30 @@ func probeClaudeModels(ctx context.Context, binPath string) (probedModelsResult,
 	}
 }
 
-var claudeModelVersionRe = regexp.MustCompile(`(?i)(?:^|/)claude-([a-z]+)-(\d+(?:-\d{1,2})*)(?:-\d{8})?(?:\[\d+[km]\])?$`)
+var (
+	claudeModelVersionRe       = regexp.MustCompile(`(?i)(?:^|/)claude-([a-z]+)-(\d+(?:-\d{1,2})*)(?:-\d{8})?(?:\[\d+[km]\])?$`)
+	claudeLegacyModelVersionRe = regexp.MustCompile(`(?i)(?:^|/)claude-(\d+(?:-\d{1,2})*)-([a-z]+)(?:-\d{8})?(?:\[\d+[km]\])?$`)
+)
 
-// claudeVersionedLabel adds the version from the resolved model to a bare alias name:
-// "Opus" + claude-opus-5-6 → "Opus 5.6". Names that already say more are left alone.
+// claudeVersionedLabel adds the version from the resolved model to a bare or parenthesized alias
+// name: "Opus" + claude-opus-5-6 → "Opus 5.6", "Opus (1M context)" + claude-opus-4-6 → "Opus 4.6 (1M context)".
+// Names that already say more are left alone.
 func claudeVersionedLabel(label, resolved string) string {
-	m := claudeModelVersionRe.FindStringSubmatch(resolved)
-	if m == nil || !strings.EqualFold(m[1], label) {
+	var family, ver string
+	if m := claudeModelVersionRe.FindStringSubmatch(resolved); m != nil {
+		family, ver = m[1], strings.ReplaceAll(m[2], "-", ".")
+	} else if m := claudeLegacyModelVersionRe.FindStringSubmatch(resolved); m != nil {
+		family, ver = m[2], strings.ReplaceAll(m[1], "-", ".")
+	} else {
 		return label
 	}
-	return label + " " + strings.ReplaceAll(m[2], "-", ".")
+	if strings.EqualFold(label, family) {
+		return label + " " + ver
+	}
+	if base, rest, ok := strings.Cut(label, " ("); ok && strings.EqualFold(base, family) {
+		return base + " " + ver + " (" + rest
+	}
+	return label
 }
 
 func parseClaudeInitResponse(line []byte) (probedModelsResult, bool) {

@@ -161,7 +161,11 @@ func runParityHelper(mode string) {
 			case "initialize":
 				result = `{"protocolVersion":1,"agentInfo":{"name":"OpenCode","version":"` + version + `"},"agentCapabilities":{"sessionCapabilities":` + caps + `}}`
 			case "session/new":
-				result = `{"sessionId":"-s1","configOptions":[{"id":"model","category":"model","currentValue":"go/luna","options":[{"value":"go/luna","name":"OpenCode Go/Luna"},{"value":"zen/pickle","name":"OpenCode / Big Pickle"}]},{"id":"effort","category":"thought_level","currentValue":"low","options":[{"value":"low","name":"Low"}]}]}`
+				effCur := "low"
+				if version == "2.7.0" {
+					effCur = "default"
+				}
+				result = `{"sessionId":"-s1","configOptions":[{"id":"model","category":"model","currentValue":"go/luna","options":[{"value":"go/luna","name":"OpenCode Go/Luna"},{"value":"zen/pickle","name":"OpenCode / Big Pickle"}]},{"id":"effort","category":"thought_level","currentValue":"` + effCur + `","options":[{"value":"low","name":"Low"},{"value":"default","name":"Default"}]}]}`
 			}
 			fmt.Printf(`{"jsonrpc":"2.0","id":%d,"result":%s}`+"\n", q.ID, result)
 		}
@@ -528,7 +532,11 @@ func TestProbeOpenCodeModelsLeavesNoSession(t *testing.T) {
 				t.Fatalf("unexpected probe result: ok=%v %+v", ok, res)
 			}
 			luna, pickle := res.Options[0], res.Options[1]
-			if luna.Group != "OpenCode Go" || len(luna.EffortLevels) != 1 || pickle.Group != "OpenCode" || pickle.Label != "Big Pickle" || len(pickle.EffortLevels) != 0 {
+			wantDefaultEff := "low"
+			if version == "2.7.0" {
+				wantDefaultEff = ""
+			}
+			if luna.Group != "OpenCode Go" || len(luna.EffortLevels) != 1 || luna.DefaultEffort != wantDefaultEff || pickle.Group != "OpenCode" || pickle.Label != "Big Pickle" || len(pickle.EffortLevels) != 0 {
 				t.Fatalf("unexpected options: %+v", res.Options)
 			}
 		})

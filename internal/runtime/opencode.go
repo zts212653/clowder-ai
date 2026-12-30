@@ -62,6 +62,12 @@ func normalizeOpenCodeModels(res *probedModelsResult) {
 		}
 		if opt.IsDefault {
 			res.DefaultModelLabel = opt.Label
+			opt.EffortLevels = slices.DeleteFunc(opt.EffortLevels, func(lv string) bool {
+				return strings.EqualFold(lv, "default")
+			})
+			if strings.EqualFold(opt.DefaultEffort, "default") {
+				opt.DefaultEffort = ""
+			}
 		} else {
 			opt.EffortLevels, opt.DefaultEffort = nil, ""
 		}

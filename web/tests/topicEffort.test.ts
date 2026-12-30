@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Agent, DetectedHarness } from "../src/lib/api.ts";
 import { getActiveLocale, setActiveLocale } from "../src/lib/i18n.ts";
+import { buildDefaultModelTooltip } from "../src/lib/modelPickerTooltip.ts";
 import {
   areSameModelId,
   computeNextAgentEfforts,
@@ -754,4 +755,15 @@ test("resolveMessageRuntimeMeta surfaces requestedEffort fallback tooltip in zh 
   } finally {
     setActiveLocale(prevLocale);
   }
+});
+
+test("buildDefaultModelTooltip surfaces model ID and avoids duplicating leading ID prefix", () => {
+  assert.equal(
+    buildDefaultModelTooltip({ defaultModel: "claude-opus-5-6", defaultModelLabel: "Opus 5.6", defaultDescription: "claude-opus-5-6 · Opus 5.6" }),
+    "CLI 默认 · Opus 5.6\nclaude-opus-5-6 · Opus 5.6",
+  );
+  assert.equal(
+    buildDefaultModelTooltip({ defaultModel: "opencode/big-pickle", defaultModelLabel: "Big Pickle" }),
+    "CLI 默认 · Big Pickle\nopencode/big-pickle",
+  );
 });

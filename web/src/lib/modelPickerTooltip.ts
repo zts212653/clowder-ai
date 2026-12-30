@@ -21,5 +21,9 @@ export function buildDefaultModelTooltip(input: DefaultModelTooltipInput): strin
   }
 
   const main = label && label !== hint ? `${cliDefault} · ${label}` : cliDefault;
-  return `${main}\n${hint}${description ? ` · ${description}` : ""}`;
+  const detail =
+    description && description.startsWith(hint)
+      ? description
+      : `${hint}${description ? ` · ${description}` : ""}`;
+  return `${main}\n${detail}`;
 }

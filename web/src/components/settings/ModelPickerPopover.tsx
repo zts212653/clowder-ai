@@ -188,6 +188,7 @@ function buildGroupedModels(
       !item.id.toLowerCase().includes(q) &&
       !item.cleanName.toLowerCase().includes(q) &&
       !item.subText.toLowerCase().includes(q) &&
+      !(item.resolvedModel ?? "").toLowerCase().includes(q) &&
       !item.resolvedGroup.toLowerCase().includes(q)
     ) {
       continue;
@@ -264,10 +265,12 @@ function useModelPickerDerived({
     [normalized, query, expandedGroups],
   );
   const defaultGroupName = L("可用模型", "Available Models");
+  const q = query.trim().toLowerCase();
   const showDefaultRow =
-    !query.trim() ||
-    L("cli 默认 default", "cli default 默认").includes(query.trim().toLowerCase()) ||
-    defaultModelHint.toLowerCase().includes(query.trim().toLowerCase());
+    !q ||
+    L("cli 默认 default", "cli default 默认").includes(q) ||
+    defaultModelHint.toLowerCase().includes(q) ||
+    (defaultModel ?? "").toLowerCase().includes(q);
   const currentTitle = model ? selectedOpt?.cleanName || model : L("CLI 默认", "CLI Default");
   const currentSub = !model
     ? defaultModelHint
