@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
@@ -19,17 +20,18 @@ import (
 )
 
 const (
-	organizerTickEvery      = 2 * time.Minute
-	organizerTimeout        = 8 * time.Minute
-	maxDeltaMsgs            = 90
-	backlogTriggerMsgs      = 30
-	earlyOrganizeCooldown   = 30 * time.Minute
-	loopSourceSettleWindow  = 8 * time.Minute
-	loopSourceTopicMsgLimit = 2
-	maxMsgSnippetRunes      = 420
-	maxLessonRecurring      = 8
-	maxLessonRecent         = 8
-	maxLessonFieldRunes     = 140
+	organizerTickEvery        = 2 * time.Minute
+	organizerTimeout          = 12 * time.Minute
+	maxDeltaMsgs              = 40
+	backlogTriggerMsgs        = 30
+	earlyOrganizeCooldown     = 30 * time.Minute
+	maxOrganizeFailureBackoff = 4 * time.Hour
+	loopSourceSettleWindow    = 8 * time.Minute
+	loopSourceTopicMsgLimit   = 2
+	maxMsgSnippetRunes        = 420
+	maxLessonRecurring        = 8
+	maxLessonRecent           = 8
+	maxLessonFieldRunes       = 140
 )
 
 // Start launches the background auto-organize ticker (stopped cleanly on handover drain / shutdown).
@@ -261,13 +263,13 @@ func (m *Manager) OrganizeNow(ctx context.Context, manual bool) (res OrganizeRes
 	m.publishUpdated(ctx)
 
 	var (
-		scannedAt             string
-		digestedCaptureIDs    []string
-		extCLIScannedAt       string
-		organizerCLISessionID string
+		scannedAt          string
+		digestedCaptureIDs []string
+		extCLIScannedAt    string
+		turnStats          organizerTurnStats
 	)
 	defer func() {
-		m.finishOrganizeRun(ctx, manual, loc, st.start, scannedAt, digestedCaptureIDs, extCLIScannedAt, organizerCLISessionID, &res, &runErr)
+		m.finishOrganizeRun(ctx, manual, loc, st.start, scannedAt, digestedCaptureIDs, extCLIScannedAt, turnStats, &res, &runErr)
 	}()
 
 	deltaMsgs, since, usedManualFallback, err := m.loadOrganizeDelta(ctx, st.cfg, manual)
@@ -289,8 +291,8 @@ func (m *Manager) OrganizeNow(ctx context.Context, manual bool) (res OrganizeRes
 	res.ScannedMsgs = len(deltaMsgs)
 	res.ScannedExternalCLI = len(extSessions)
 
-	cliSessionID, err := m.runOrganizerTurn(ctx, loc, st, mainAgent, deltaMsgs, loopTopicMsgs, pendingCaptures, extSessions, since)
-	organizerCLISessionID = cliSessionID
+	stats, err := m.runOrganizerTurn(ctx, loc, st, mainAgent, deltaMsgs, loopTopicMsgs, pendingCaptures, extSessions, since)
+	turnStats = stats
 	if err != nil {
 		runErr = err
 		return OrganizeResult{}, err
@@ -351,7 +353,29 @@ func (m *Manager) beginOrganizeRun(manual bool) (organizeRunState, OrganizeResul
 	}, OrganizeResult{}, true
 }
 
-func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.Locale, start time.Time, scannedAt string, digestedCaptureIDs []string, extCLIScannedAt, organizerCLISessionID string, res *OrganizeResult, runErr *error) {
+func (m *Manager) resetRetryBackoffLocked() {
+	m.retryAfter = time.Time{}
+	m.consecutiveFailures = 0
+}
+
+func (m *Manager) scheduleRetryBackoffLocked(now time.Time, manual bool) (time.Duration, int) {
+	if manual {
+		m.consecutiveFailures = 1
+	} else {
+		m.consecutiveFailures++
+	}
+	backoff := earlyOrganizeCooldown
+	for i := 1; i < m.consecutiveFailures && backoff < maxOrganizeFailureBackoff; i++ {
+		backoff *= 2
+	}
+	if backoff > maxOrganizeFailureBackoff {
+		backoff = maxOrganizeFailureBackoff
+	}
+	m.retryAfter = now.Add(backoff)
+	return backoff, m.consecutiveFailures
+}
+
+func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.Locale, start time.Time, scannedAt string, digestedCaptureIDs []string, extCLIScannedAt string, turnStats organizerTurnStats, res *OrganizeResult, runErr *error) {
 	now := m.nowFn()
 	m.mu.Lock()
 	updated := sortedMapKeys(m.runUpdatedID)
@@ -367,11 +391,15 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 	m.runLoopsUpdated = nil
 	m.runLoopsClosed = nil
 	m.runSentSay = false
-	if organizerCLISessionID != "" {
-		m.cfg.IgnoredExternalCLISessionIDs = recordIgnoredExternalSessionID(m.cfg.IgnoredExternalCLISessionIDs, organizerCLISessionID)
+	if turnStats.SessionID != "" {
+		m.cfg.IgnoredExternalCLISessionIDs = recordIgnoredExternalSessionID(m.cfg.IgnoredExternalCLISessionIDs, turnStats.SessionID)
 	}
 	interrupted := ctx.Err()
-	var logDetail string
+	var (
+		logDetail string
+		backoff   time.Duration
+		failures  int
+	)
 	switch {
 	case interrupted != nil:
 		if *runErr == nil {
@@ -381,7 +409,7 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 		friendlyMsg, detail := formatOrganizeFailure(loc, *runErr)
 		m.cfg.LastOrganizeError = friendlyMsg
 		m.cfg.LastOrganizeErrorDetail = detail
-		m.retryAfter = now.Add(earlyOrganizeCooldown)
+		backoff, failures = m.scheduleRetryBackoffLocked(now, manual)
 		logDetail = detail
 		if logDetail == "" {
 			logDetail = friendlyMsg
@@ -402,7 +430,7 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 					friendlyMsg, detail := formatOrganizeFailure(loc, persistErr)
 					m.cfg.LastOrganizeError = friendlyMsg
 					m.cfg.LastOrganizeErrorDetail = detail
-					m.retryAfter = now.Add(earlyOrganizeCooldown)
+					backoff, failures = m.scheduleRetryBackoffLocked(now, manual)
 					logDetail = detail
 					if logDetail == "" {
 						logDetail = friendlyMsg
@@ -432,7 +460,7 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 			friendlyMsg, detail := formatOrganizeFailure(loc, persistErr)
 			m.cfg.LastOrganizeError = friendlyMsg
 			m.cfg.LastOrganizeErrorDetail = detail
-			m.retryAfter = now.Add(earlyOrganizeCooldown)
+			backoff, failures = m.scheduleRetryBackoffLocked(now, manual)
 			logDetail = detail
 			if logDetail == "" {
 				logDetail = friendlyMsg
@@ -450,7 +478,7 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 			m.captures = nextCaptures
 		}
 		m.cfg = nextCfg
-		m.retryAfter = time.Time{}
+		m.resetRetryBackoffLocked()
 		m.hasPendingBacklog = res.HasMore
 		res.DigestedCaptures = digestedCount
 		res.UpdatedIDs = updated
@@ -461,14 +489,25 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 		res.ProactiveSent = sentSay
 		res.Summary = summary
 	}
-	if interrupted == nil && (*runErr != nil || (res.Skipped && organizerCLISessionID != "")) {
+	if interrupted == nil && (*runErr != nil || (res.Skipped && turnStats.SessionID != "")) {
 		_ = m.saveConfigLocked()
 	}
 	m.mu.Unlock()
 	if interrupted != nil {
 		applog.Info("companion", "organize_interrupted", "elapsed", now.Sub(start), "err", interrupted)
 	} else if *runErr != nil && !manual {
-		applog.Warn("companion", "auto_organize_failed", "elapsed", now.Sub(start), "err", logDetail)
+		applog.Warn("companion", "auto_organize_failed",
+			"elapsed", now.Sub(start),
+			"session", applog.ShortID(turnStats.SessionID),
+			"toolCalls", turnStats.ToolCalls,
+			"scannedMsgs", res.ScannedMsgs,
+			"promptRunes", turnStats.PromptRunes,
+			"inTok", turnStats.InputTokens,
+			"outTok", turnStats.OutputTokens,
+			"failures", failures,
+			"backoff", backoff,
+			"err", logDetail,
+		)
 	}
 	m.publishUpdated(context.Background())
 }
@@ -619,17 +658,17 @@ func summarizeOrganizeInputs(deltaMsgs []store.RecentCrossTopicMessage, loopTopi
 	return len(topicSeen), latestEffective
 }
 
-func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st organizeRunState, agent store.Agent, deltaMsgs []store.RecentCrossTopicMessage, loopTopicMsgs map[string][]store.RecentCrossTopicMessage, pendingCaptures []Capture, extSessions []ExternalCLISessionSummary, since time.Time) (string, error) {
+func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st organizeRunState, agent store.Agent, deltaMsgs []store.RecentCrossTopicMessage, loopTopicMsgs map[string][]store.RecentCrossTopicMessage, pendingCaptures []Capture, extSessions []ExternalCLISessionSummary, since time.Time) (organizerTurnStats, error) {
 	if agent.ID == "" {
 		var err error
 		agent, err = m.store.GetAgent(ctx, st.cfg.MainAgentID)
 		if err != nil {
-			return "", fmt.Errorf("未找到主猫 %q: %w", st.cfg.MainAgentID, err)
+			return organizerTurnStats{}, fmt.Errorf("未找到主猫 %q: %w", st.cfg.MainAgentID, err)
 		}
 	}
 	runner, rErr := m.runners.Get(agent.Adapter)
 	if rErr != nil {
-		return "", fmt.Errorf("主猫适配器 %q 不可用: %w", agent.Adapter, rErr)
+		return organizerTurnStats{}, fmt.Errorf("主猫适配器 %q 不可用: %w", agent.Adapter, rErr)
 	}
 
 	allAgents, _ := m.store.ListResolvedAgents(ctx)
@@ -647,6 +686,7 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 		}
 	}
 	userPrompt = organizerContext(loc, st.version, st.startedAt, st.cfg.LastOrganizedAt, promptLoops) + userPrompt
+	promptRunes := utf8.RuneCountInString(sysPrompt) + utf8.RuneCountInString(userPrompt)
 
 	runCtx, cancel := context.WithTimeout(ctx, organizerTimeout)
 	defer cancel()
@@ -658,7 +698,7 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 		cliEnv = m.engine.BuildCLISubprocessEnv(st.cfg.TopicID, agent.ID)
 		binding, err := m.engine.ResolveTurnAccountBinding(runCtx, agent)
 		if err != nil {
-			return "", err
+			return organizerTurnStats{PromptRunes: promptRunes}, err
 		}
 		if binding != nil {
 			if cliEnv == nil {
@@ -713,7 +753,7 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 
 	rawCwd, err := os.MkdirTemp("", "clowder-companion-organize-*")
 	if err != nil {
-		return "", fmt.Errorf("companion organize workdir: %w", err)
+		return organizerTurnStats{PromptRunes: promptRunes}, fmt.Errorf("companion organize workdir: %w", err)
 	}
 	defer func() { _ = procutil.RemoveAll(rawCwd) }()
 	cwd := rawCwd
@@ -732,17 +772,18 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 	})
 	if err != nil {
 		m.reportOrganizerAuthFailure(agent, err)
-		return "", err
+		return organizerTurnStats{PromptRunes: promptRunes}, err
 	}
-	cliSessionID, err := organizerResult(runCtx, handle.Events())
+	stats, err := organizerResult(runCtx, handle.Events())
+	stats.PromptRunes = promptRunes
 	if err != nil {
 		m.reportOrganizerAuthFailure(agent, err)
-		return cliSessionID, err
+		return stats, err
 	}
 	if m.engine != nil {
 		m.engine.ReportTurnSuccess(agent)
 	}
-	return cliSessionID, nil
+	return stats, nil
 }
 
 func (m *Manager) reportOrganizerAuthFailure(agent store.Agent, err error) {

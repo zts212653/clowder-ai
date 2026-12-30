@@ -3,7 +3,6 @@ package companion
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -55,7 +54,7 @@ func (m *Manager) HandleAgentDeleted(ctx context.Context, deletedID string) erro
 	if wasMain {
 		m.cfg.LastOrganizeError = ""
 		m.cfg.LastOrganizeErrorDetail = ""
-		m.retryAfter = time.Time{}
+		m.resetRetryBackoffLocked()
 		if picked, ok := pickDefaultMainAgent(agents); ok {
 			newMainID = picked.ID
 		}

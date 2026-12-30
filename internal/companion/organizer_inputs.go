@@ -318,22 +318,41 @@ func organizerContext(loc i18n.Locale, version string, startedAt time.Time, last
 	return b.String()
 }
 
-func organizerResult(ctx context.Context, events <-chan runtime.Event) (string, error) {
-	var runErr error
-	var sessionID string
+type organizerTurnStats struct {
+	SessionID    string
+	ToolCalls    int
+	InputTokens  int
+	OutputTokens int
+	PromptRunes  int
+}
+
+func organizerResult(ctx context.Context, events <-chan runtime.Event) (organizerTurnStats, error) {
+	var (
+		runErr error
+		stats  organizerTurnStats
+	)
 	for ev := range events {
-		if ev.Kind == runtime.EventSessionInit && strings.TrimSpace(ev.SessionID) != "" {
-			sessionID = strings.TrimSpace(ev.SessionID)
-		}
-		if ev.Kind == runtime.EventError && ev.Err != "" {
-			runErr = errors.New(ev.Err)
+		switch ev.Kind {
+		case runtime.EventSessionInit:
+			if strings.TrimSpace(ev.SessionID) != "" {
+				stats.SessionID = strings.TrimSpace(ev.SessionID)
+			}
+		case runtime.EventToolUse:
+			stats.ToolCalls++
+		case runtime.EventUsage:
+			stats.InputTokens = ev.InputTokens
+			stats.OutputTokens = ev.OutputTokens
+		case runtime.EventError:
+			if ev.Err != "" {
+				runErr = errors.New(ev.Err)
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		if runErr != nil {
-			return sessionID, fmt.Errorf("%s: %w", runErr.Error(), err)
+			return stats, fmt.Errorf("%s: %w", runErr.Error(), err)
 		}
-		return sessionID, err
+		return stats, err
 	}
-	return sessionID, runErr
+	return stats, runErr
 }

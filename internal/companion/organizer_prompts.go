@@ -311,9 +311,9 @@ func writeOrganizerLoopItem(usr *strings.Builder, now time.Time, lp OpenLoop, lo
 		return
 	}
 	if en {
-		usr.WriteString("  - Latest updates from source topic: (clues only; if truncated with `…` or requiring deployment/upgrade/live verification, run `clowder session read` first and do not close on merge alone)\n")
+		usr.WriteString("  - Latest updates from source topic: (judge routine progress from snippets; call `clowder session read clowder:<topicId>` only for deploy/upgrade/live-verification closure or when `…` hides a key outcome, and never close on merge alone)\n")
 	} else {
-		usr.WriteString("  - 来源话题最新进展：（仅作线索；若含 `…` 截断或要求部署/升级/实机复验，先用 `clowder session read` 查原文，勿仅凭合入关闭）\n")
+		usr.WriteString("  - 来源话题最新进展：（常规进展直接凭摘要判断；仅涉及部署/升级/实机复验核销或 `…` 截断导致关键结论不明时，再调 `clowder session read clowder:<话题ID>` 查原文，勿仅凭合入关闭）\n")
 	}
 	for _, tm := range msgs {
 		role := organizerMessageRole(tm, en)

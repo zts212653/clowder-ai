@@ -70,6 +70,7 @@ type Manager struct {
 	version             string
 	startedAt           time.Time
 	retryAfter          time.Time
+	consecutiveFailures int
 
 	loopMu  sync.Mutex
 	started bool
@@ -483,7 +484,7 @@ func (m *Manager) ensureMainAgentLocked(agents []store.Agent) (store.Agent, bool
 		m.cfg.MainAgentID = ""
 		m.cfg.LastOrganizeError = ""
 		m.cfg.LastOrganizeErrorDetail = ""
-		m.retryAfter = time.Time{}
+		m.resetRetryBackoffLocked()
 		changed = true
 		for i := range m.memories {
 			if nextVis, removed := removeAgentFromVisibility(m.memories[i].VisibleAgents, oldMain); removed {
@@ -682,7 +683,7 @@ func (m *Manager) UpdateConfig(ctx context.Context, in UpdateConfigInput) (Snaps
 		m.cfg.MainAgentID = newMainAgent.ID
 		m.cfg.LastOrganizeError = ""
 		m.cfg.LastOrganizeErrorDetail = ""
-		m.retryAfter = time.Time{}
+		m.resetRetryBackoffLocked()
 		mainChanged = true
 		for i := range m.memories {
 			if len(m.memories[i].VisibleAgents) == 1 && m.memories[i].VisibleAgents[0] == oldMainID {

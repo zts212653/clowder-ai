@@ -42,6 +42,9 @@ func TestOrganizerPromptsBudgetLazyLessonsDDLAndEffortCap(t *testing.T) {
 		if n := len([]rune(sysNoTbl)); n > tc.maxRunes {
 			t.Errorf("%s organizer system prompt grew to %d runes (limit %d)", tc.loc, n, tc.maxRunes)
 		}
+		if !strings.Contains(sysNoTbl, "session read clowder:") || !strings.Contains(sysNoTbl, "companion list") {
+			t.Errorf("%s organizer system prompt should document session read ref format and forbid redundant companion list calls", tc.loc)
+		}
 		if strings.Contains(sysNoTbl, "CREATE TABLE IF NOT EXISTS lessons") {
 			t.Errorf("%s organizer system prompt must not embed lessons DDL", tc.loc)
 		}
