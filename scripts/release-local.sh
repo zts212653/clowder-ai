@@ -325,6 +325,17 @@ trap cleanup EXIT
 if [ "${SKIP_TESTS}" -eq 0 ]; then
   log_step "Running pre-release tests (make test)"
   make test
+elif [ "${DRY_RUN}" -eq 0 ]; then
+  HEAD_SHA="$(git rev-parse HEAD)"
+  log_step "Verifying remote main push CI success for ${HEAD_SHA} (--skip-tests)"
+  if ! command -v gh >/dev/null 2>&1; then
+    echo "Missing required tool 'gh' to verify CI before --skip-tests." >&2
+    exit 1
+  fi
+  if [ "$(gh run list --repo "${REPO}" --workflow ci.yml --event push --branch main --commit "${HEAD_SHA}" --limit 1 --json conclusion --jq '.[0].conclusion')" != "success" ]; then
+    echo "Refusing --skip-tests: HEAD ${HEAD_SHA} has no successful push CI run on main in ${REPO}." >&2
+    exit 1
+  fi
 fi
 
 # 2. Bump static version metadata (5 files) and commit on main
