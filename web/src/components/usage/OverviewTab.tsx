@@ -4,6 +4,7 @@ import { Eye, EyeOff } from "lucide-react";
 import { useMemo } from "react";
 import type {
   Agent,
+  UsageCostBreakdown,
   UsageModelGroup,
   UsageQuotasResponse,
   UsageSummaryResponse,
@@ -12,7 +13,7 @@ import { useI18n } from "../../lib/i18n";
 import { OverviewBarChart } from "./OverviewBarChart";
 import { OverviewBreakdown } from "./OverviewBreakdown";
 import { QuotaCardView, QuotaProviderIcon } from "./QuotaCardView";
-import { maskAccount, fmtResetCountdown, fmtDuration, fmtExact, fmtNum, type SortKey, type UsagePageProps } from "./usageFormat";
+import { maskAccount, fmtResetCountdown, fmtDuration, fmtExact, fmtMoney, fmtNum, priceSourceLabel, type SortKey, type UsagePageProps } from "./usageFormat";
 
 export interface OverviewTabProps {
   onOpenAccountSettings?: UsagePageProps["onOpenAccountSettings"];
@@ -197,6 +198,43 @@ function OverviewKpiStrip({ summary, loading }: { summary: UsageSummaryResponse 
   );
 }
 
+function UsageCostCaveat({
+  summary, currency, usdToCny,
+}: {
+  summary: UsageSummaryResponse | null;
+  currency: "USD" | "CNY";
+  usdToCny: number;
+}) {
+  const { L } = useI18n();
+  if (!summary || summary.billing.length === 0) return null;
+  const find = (rows: UsageCostBreakdown[], key: string) => rows.find((r) => r.key === key);
+  const api = find(summary.billing, "api");
+  const subscription = find(summary.billing, "subscription");
+  const unknown = find(summary.billing, "unknown");
+  const unknownCalls = unknown?.calls ?? 0;
+  const sources = ["catalog", "custom", "reported"].map((key) => `${priceSourceLabel(key, L)} ${fmtMoney(find(summary.priceSources, key)?.costUsd ?? 0, currency, usdToCny)}`);
+  sources.push(`${priceSourceLabel("unpriced", L)} ${find(summary.priceSources, "unpriced")?.calls ?? 0} ${L("次", "calls")}`);
+  return (
+    <div
+      className="usage-sec-head"
+      style={{ fontSize: "0.85714rem", color: "var(--ink-3)", fontVariantNumeric: "tabular-nums", flexWrap: "wrap" }}
+      title={L(
+        "按当前单价设置重算；未计价调用按 $0 未计入。按量/订阅归属按当前账号推断，费用含 CLI 报价与目录标价估算。",
+        "Recalculated from current price settings; unpriced calls count as $0 and are excluded. Billing kind is inferred from the current account; costs include CLI-reported and catalog list-price estimates.",
+      )}
+    >
+      <span>
+        {L("按量 API ≈", "Pay-as-you-go API ≈")} {fmtMoney(api?.costUsd ?? 0, currency, usdToCny)}
+        {" · "}
+        {L("订阅池等价 ≈", "Subscription equivalent ≈")} {fmtMoney(subscription?.costUsd ?? 0, currency, usdToCny)}
+        {unknownCalls > 0 ? ` · ${L(`未识别 ${unknownCalls} 次`, `Unidentified ${unknownCalls} calls`)}` : ""}
+        {" · "}
+        {sources.join(" · ")}
+      </span>
+    </div>
+  );
+}
+
 export function OverviewTab(props: OverviewTabProps) {
   const { L } = useI18n();
   const {
@@ -215,6 +253,7 @@ export function OverviewTab(props: OverviewTabProps) {
         maskAccounts={props.maskAccounts} onToggleMask={props.onToggleMask} onRefreshQuota={props.onRefreshQuota}
       />
       <OverviewKpiStrip summary={summary} loading={loading} />
+      <UsageCostCaveat summary={summary} currency={currency} usdToCny={usdToCny} />
       <OverviewBarChart buckets={summary?.buckets ?? []} hourly={summary?.hourly ?? false} currency={currency} usdToCny={usdToCny} onSelectBucket={onDrillDay} />
       {summary && summary.unpricedModels.length > 0 && (
         <div className="usage-sec-head" style={{ fontSize: "0.85714rem", color: "var(--amber)" }}>

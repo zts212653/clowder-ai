@@ -352,6 +352,15 @@
   background: var(--hover);
 }
 
+@media (max-width: 760px) {
+  .usage-list-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .usage-row-bar-box {
+    display: none;
+  }
+}
+
 .usage-list-row.is-clickable {
   cursor: pointer;
 }

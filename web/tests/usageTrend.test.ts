@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bucketTime, bucketTotal, fmtDateRange, labelIndices, trendSeries, trendTicks } from "../src/lib/usageTrend.ts";
+import { billingKindLabel, bucketTime, bucketTotal, fmtDateRange, labelIndices, priceSourceLabel, trendSeries, trendTicks } from "../src/lib/usageTrend.ts";
 
 const data = Array.from({ length: 10 }, (_, i) => ({
   key: String(i), label: String(i), tokens: i, total: i, calls: 10 - i, costUsd: i % 2,
@@ -48,4 +48,10 @@ test("custom range label repeats a year only when the reader needs it", () => {
   assert.equal(fmtDateRange("2025-12-16", "2026-01-02", 2026), "2025-12-16 → 01-02");
   assert.equal(fmtDateRange("2024-12-16", "2026-01-02", 2026), "2024-12-16 → 2026-01-02");
   assert.equal(fmtDateRange("", "2026-12-29", 2026), "");
+});
+
+test("usage cost labels cover price sources and billing kinds", () => {
+  const en = (_zh: string, english: string) => english;
+  assert.deepEqual(["reported", "unpriced", "catalog", "custom"].map((k) => priceSourceLabel(k, en)), ["CLI reported", "Unpriced", "List price", "Custom"]);
+  assert.deepEqual(["api", "subscription", undefined].map((k) => billingKindLabel(k, en)), ["Pay-as-you-go API", "Subscription", "Unidentified account"]);
 });

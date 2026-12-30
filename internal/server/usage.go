@@ -30,7 +30,76 @@ func (s *Server) resolveCanonicalModel(adapter, model string) string {
 	return model
 }
 
+func accountBillingKind(acc accounts.AccountView) string {
+	qPlan := ""
+	if acc.Quota != nil {
+		qPlan = acc.Quota.Plan
+	}
+	if acc.Adapter == accounts.AdapterPi && accounts.IsPiGoogleAIUltraAccount(acc.Plan, qPlan, acc.User) {
+		return "subscription"
+	}
+	switch strings.ToLower(strings.TrimSpace(acc.AuthKind)) {
+	case accounts.AuthKindAPIKey:
+		return "api"
+	case accounts.AuthKindOAuth, accounts.AuthKindSetupToken:
+		return "subscription"
+	}
+	// Generic profiles (e.g. OpenCode official login or Pi BYOK) cannot prove how billing works.
+	return "unknown"
+}
+
+func billingResolverFromSnapshot(snap accounts.ListSnapshot) usage.BillingResolver {
+	kinds := map[string]string{}
+	for _, acc := range snap.Accounts {
+		adapter := strings.ToLower(strings.TrimSpace(acc.Adapter))
+		kind := accountBillingKind(acc)
+		for _, label := range []string{acc.Alias, acc.User, acc.Email, acc.ID} {
+			if label = strings.ToLower(strings.TrimSpace(label)); label != "" {
+				kinds[adapter+"\x00"+label] = kind
+			}
+		}
+	}
+	providerAliases := map[string]string{}
+	for _, prov := range snap.Providers {
+		name := strings.TrimSpace(prov.Name)
+		if name == "" {
+			continue
+		}
+		kind := "api"
+		if prov.Preset == "opencode-go" && usage.IsOpenCodeGoURL(prov.BaseURL) {
+			kind = "subscription"
+		}
+		providerAliases[strings.ToLower(name)] = kind
+		for _, key := range prov.Keys {
+			if alias := strings.TrimSpace(key.Alias); alias != "" && alias != "默认 Key" {
+				providerAliases[strings.ToLower(name+" · "+alias)] = kind
+			}
+		}
+	}
+	return func(adapter, account string) string {
+		acct := strings.ToLower(strings.TrimSpace(account))
+		if acct == "" {
+			return "unknown"
+		}
+		if kind, ok := kinds[strings.ToLower(strings.TrimSpace(adapter))+"\x00"+acct]; ok {
+			return kind
+		}
+		if kind, ok := providerAliases[acct]; ok {
+			return kind
+		}
+		return "unknown"
+	}
+}
+
+func (s *Server) usageBillingResolver() usage.BillingResolver {
+	if s.accounts == nil {
+		return func(string, string) string { return "unknown" }
+	}
+	return billingResolverFromSnapshot(s.accounts.Snapshot())
+}
+
 func (s *Server) usageContext(ctx context.Context) context.Context {
+	ctx = usage.WithBillingResolver(ctx, s.usageBillingResolver())
 	s.harnessState.mu.Lock()
 	cached, ch := s.harnessState.cache, s.harnessState.inFlight
 	s.harnessState.mu.Unlock()

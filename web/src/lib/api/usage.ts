@@ -53,6 +53,13 @@ export interface UsageTotals {
   speedSamples: number;
 }
 
+export interface UsageCostBreakdown {
+  key: string;
+  calls: number;
+  tokens: number;
+  costUsd: number;
+}
+
 export interface UsageBucket {
   key: string;
   label: string;
@@ -83,6 +90,7 @@ export interface UsageModelGroup {
   adapter?: string;
   price?: UsageModelPrice;
   priceSource: string;
+  mixedEstimate?: boolean;
   totals: UsageTotals;
 }
 
@@ -133,6 +141,8 @@ export interface UsageSummaryResponse {
   byHour: UsageHourBucket[];
   speeds: UsageSpeedRow[];
   unpricedModels: string[];
+  priceSources: UsageCostBreakdown[];
+  billing: UsageCostBreakdown[];
 }
 
 export interface UsageLedgerRow {
@@ -158,6 +168,8 @@ export interface UsageLedgerRow {
   totalTokens: number;
   costUsd: number;
   priceSource: string;
+  billingKind?: string;
+  mixedEstimate?: boolean;
   durationMs: number;
   apiDurationMs?: number;
   toolDurationMs?: number;

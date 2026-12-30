@@ -88,7 +88,7 @@ function UsageTopbar({
         />
       }
     >
-      <div className="usage-cost-hero" title={L("按官方标价及自定义单价估算", "Estimated from list and custom token prices")}>
+      <div className="usage-cost-hero" title={L("按目录标价、自定义单价、CLI 报价估算；按量/订阅归属按当前账号推断", "Estimated from catalog prices, custom rates, and CLI-reported costs; pay-as-you-go vs subscription is inferred from the current account")}>
         <span className="usage-cost-val">≈ {heroCost}</span>
         <span className="usage-cost-note">{L("标价", "Est.")}</span>
       </div>

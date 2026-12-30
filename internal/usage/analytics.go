@@ -32,6 +32,39 @@ func modelResolverFromContext(ctx context.Context) ModelResolver {
 	return fn
 }
 
+// BillingResolver maps a recorded (adapter, account label) pair to its billing kind:
+// api | subscription | unknown.
+type BillingResolver func(adapter, account string) string
+
+type billingResolverContextKey struct{}
+
+// WithBillingResolver attaches a billing-kind resolver to ctx for usage analytics builders.
+func WithBillingResolver(ctx context.Context, fn BillingResolver) context.Context {
+	if ctx == nil || fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, billingResolverContextKey{}, fn)
+}
+
+func billingResolverFromContext(ctx context.Context) BillingResolver {
+	if ctx == nil {
+		return nil
+	}
+	fn, _ := ctx.Value(billingResolverContextKey{}).(BillingResolver)
+	return fn
+}
+
+func normalizeBillingKind(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "api":
+		return "api"
+	case "subscription":
+		return "subscription"
+	default:
+		return "unknown"
+	}
+}
+
 // ParseLocation resolves an IANA timezone string, falling back to time.Local.
 func ParseLocation(tz string) *time.Location {
 	tz = strings.TrimSpace(tz)
@@ -95,6 +128,7 @@ func ResolveRange(periodRaw, fromRaw, toRaw string, loc *time.Location, now time
 
 func enrichRows(ctx context.Context, rows []store.UsageCallRow, pricer *Pricer) []enrichedRow {
 	resolveModel := modelResolverFromContext(ctx)
+	resolveBilling := billingResolverFromContext(ctx)
 	out := make([]enrichedRow, 0, len(rows))
 	for _, r := range rows {
 		var er enrichedRow
@@ -102,6 +136,7 @@ func enrichRows(ctx context.Context, rows []store.UsageCallRow, pricer *Pricer) 
 		er.isErr = r.Status == store.StatusError || r.Status == store.StatusInterrupted
 		rawModel := strings.TrimSpace(r.AgentModel)
 		er.adapter = strings.TrimSpace(r.AgentAdapter)
+		var account string
 		if r.Usage != nil {
 			if strings.TrimSpace(r.Usage.Model) != "" {
 				rawModel = strings.TrimSpace(r.Usage.Model)
@@ -119,6 +154,7 @@ func enrichRows(ctx context.Context, rows []store.UsageCallRow, pricer *Pricer) 
 			er.toolDurationMS = maxInt64(0, r.Usage.ToolDurationMS)
 			er.ttftMS = maxInt64(0, r.Usage.TTFTMS)
 			er.toolCalls = maxInt(0, r.Usage.ToolCalls)
+			account = strings.TrimSpace(r.Usage.Account)
 		}
 		if resolveModel != nil && rawModel != "" {
 			if resolved := strings.TrimSpace(resolveModel(er.adapter, rawModel)); resolved != "" {
@@ -129,6 +165,11 @@ func enrichRows(ctx context.Context, rows []store.UsageCallRow, pricer *Pricer) 
 		er.priceKey = normalizeModelKey(rawModel)
 		er.total = er.in + er.out + er.cacheRead + er.cacheWrite
 		er.costUSD, er.priced, er.priceSource = pricer.Cost(er.priceKey, r.Usage)
+		er.billingKind = "unknown"
+		if resolveBilling != nil && account != "" {
+			er.billingKind = normalizeBillingKind(resolveBilling(er.adapter, account))
+		}
+		er.mixedEstimate = strings.EqualFold(er.adapter, "antigravity") && strings.Contains(strings.ToLower(er.model), "orchestrator")
 		er.tps = computeTPS(er.out, er.durationMS, er.apiDurationMS, er.toolDurationMS, er.ttftMS, er.isErr)
 		out = append(out, er)
 	}
@@ -259,15 +300,17 @@ type summaryTopicAcc struct {
 }
 
 type summaryAccumulator struct {
-	grand       totalsAcc
-	agentMap    map[string]*summaryAgentAcc
-	modelMap    map[string]*summaryModelAcc
-	projectMap  map[string]*summaryProjectAcc
-	topicMap    map[string]*summaryTopicAcc
-	hourBuckets []HourBucket
-	unpricedSet map[string]bool
-	buckets     []Bucket
-	bucketIdx   map[string]int
+	grand          totalsAcc
+	agentMap       map[string]*summaryAgentAcc
+	modelMap       map[string]*summaryModelAcc
+	projectMap     map[string]*summaryProjectAcc
+	topicMap       map[string]*summaryTopicAcc
+	hourBuckets    []HourBucket
+	unpricedSet    map[string]bool
+	buckets        []Bucket
+	bucketIdx      map[string]int
+	priceSourceMap map[string]*CostBreakdown
+	billingMap     map[string]*CostBreakdown
 }
 
 // BuildSummary computes the full Overview & Sessions analytics payload for a period.
@@ -299,19 +342,23 @@ func newSummaryAccumulator(since, until time.Time, hourly bool, rows []enrichedR
 	}
 	buckets, bucketIdx := initBuckets(since, until, hourly, rows, loc, now)
 	return &summaryAccumulator{
-		agentMap:    map[string]*summaryAgentAcc{},
-		modelMap:    map[string]*summaryModelAcc{},
-		projectMap:  map[string]*summaryProjectAcc{},
-		topicMap:    map[string]*summaryTopicAcc{},
-		hourBuckets: hourBuckets,
-		unpricedSet: map[string]bool{},
-		buckets:     buckets,
-		bucketIdx:   bucketIdx,
+		agentMap:       map[string]*summaryAgentAcc{},
+		modelMap:       map[string]*summaryModelAcc{},
+		projectMap:     map[string]*summaryProjectAcc{},
+		topicMap:       map[string]*summaryTopicAcc{},
+		hourBuckets:    hourBuckets,
+		unpricedSet:    map[string]bool{},
+		buckets:        buckets,
+		bucketIdx:      bucketIdx,
+		priceSourceMap: map[string]*CostBreakdown{},
+		billingMap:     map[string]*CostBreakdown{},
 	}
 }
 
 func (s *summaryAccumulator) addRow(r enrichedRow, pricer *Pricer, loc *time.Location, hourly bool) {
 	s.grand.add(r)
+	addCostBreakdown(s.priceSourceMap, firstNonEmpty(r.priceSource, "unpriced"), r)
+	addCostBreakdown(s.billingMap, normalizeBillingKind(r.billingKind), r)
 	lt := r.raw.CreatedAt.In(loc)
 	if idx, ok := s.bucketIdx[bucketKey(lt, hourly)]; ok {
 		addRowToBucket(&s.buckets[idx], r)
@@ -378,6 +425,9 @@ func (s *summaryAccumulator) addModelRow(r enrichedRow, pricer *Pricer) {
 		mg.meta.PriceSource = source
 	}
 	mg.acc.add(r)
+	if r.mixedEstimate {
+		mg.meta.MixedEstimate = true
+	}
 	mg.outSum += r.out
 	if mKey != "" && !r.priced && r.total > 0 {
 		s.unpricedSet[mKey] = true
@@ -483,7 +533,29 @@ func (s *summaryAccumulator) toResponse(normPeriod string, hourly bool, settings
 		ByHour:         s.hourBuckets,
 		Speeds:         speeds,
 		UnpricedModels: unpriced,
+		PriceSources:   sortedCostBreakdowns(s.priceSourceMap),
+		Billing:        sortedCostBreakdowns(s.billingMap),
 	}
+}
+
+func addCostBreakdown(m map[string]*CostBreakdown, key string, r enrichedRow) {
+	b := m[key]
+	if b == nil {
+		b = &CostBreakdown{Key: key}
+		m[key] = b
+	}
+	b.Calls++
+	b.Tokens += int64(r.total)
+	b.CostUSD += r.costUSD
+}
+
+func sortedCostBreakdowns(m map[string]*CostBreakdown) []CostBreakdown {
+	out := make([]CostBreakdown, 0, len(m))
+	for _, v := range m {
+		out = append(out, *v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
 }
 
 func finalizeModelGroupsAndSpeeds(modelMap map[string]*summaryModelAcc) ([]ModelGroup, []SpeedRow) {

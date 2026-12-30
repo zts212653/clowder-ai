@@ -142,6 +142,35 @@ func TestUsageEndpointsResolveHarnessCanonicalModel(t *testing.T) {
 	}
 }
 
+func TestUsageBillingResolverClassifiesAccountsAndProviderKeys(t *testing.T) {
+	t.Parallel()
+	snap := accounts.ListSnapshot{
+		Accounts: []accounts.AccountView{
+			{ID: "c1", Adapter: accounts.AdapterCodex, Alias: "主号", AuthKind: accounts.AuthKindOAuth},
+			{ID: "d1", Adapter: accounts.AdapterDeepSeek, Email: "DS@Example.com", AuthKind: accounts.AuthKindAPIKey},
+			{ID: "p1", Adapter: accounts.AdapterPi, User: "pi-ultra", Plan: "Ultra", AuthKind: accounts.AuthKindProfile},
+			{ID: "p2", Adapter: accounts.AdapterPi, Alias: "Pi BYOK", AuthKind: accounts.AuthKindProfile},
+		},
+		Providers: []accounts.APIProviderView{
+			{Name: "Shared", Keys: []accounts.APIProviderKeyView{{Alias: "默认 Key"}, {Alias: "KeyB"}}},
+			{Name: "Go Sub", Preset: "opencode-go", BaseURL: "https://opencode.ai/inference/go", Keys: []accounts.APIProviderKeyView{{Alias: "默认 Key"}, {Alias: "KeyB"}}},
+		},
+	}
+	resolve := billingResolverFromSnapshot(snap)
+	cases := []struct{ adapter, account, want string }{
+		{"codex", "主号", "subscription"}, {"deepseek", "ds@example.com", "api"},
+		{"pi", "pi-ultra", "subscription"}, {"pi", "Pi BYOK", "unknown"},
+		{"opencode", "Shared", "api"}, {"codex", "Shared · KeyB", "api"},
+		{"opencode", "Go Sub", "subscription"}, {"deepseek", "Go Sub · KeyB", "subscription"},
+		{"codex", "", "unknown"}, {"codex", "missing", "unknown"},
+	}
+	for _, tc := range cases {
+		if got := resolve(tc.adapter, tc.account); got != tc.want {
+			t.Errorf("%s/%s: got %q want %q", tc.adapter, tc.account, got, tc.want)
+		}
+	}
+}
+
 func TestUsageRequestsCSVFormulaInjectionAndHeaders(t *testing.T) {
 	t.Parallel()
 	srv, st, _, _ := newTestServer(t)
@@ -232,7 +261,7 @@ func TestUsageRequestsCSVFormulaInjectionAndHeaders(t *testing.T) {
 	}
 	byInput := make(map[string][]string, len(cases))
 	for _, r := range rows[1:] {
-		if len(r) != 20 {
+		if len(r) != 21 {
 			t.Fatalf("unexpected column count %d: %#v", len(r), r)
 		}
 		byInput[r[7]] = r
@@ -247,7 +276,7 @@ func TestUsageRequestsCSVFormulaInjectionAndHeaders(t *testing.T) {
 			t.Fatalf("%s: time column unexpectedly prefixed: %q", tc.name, row[0])
 		}
 		if row[1] != tc.wantTopic || row[2] != "'+proj-danger" || row[3] != "'@agent-bot" ||
-			row[4] != tc.wantAdapter || row[5] != tc.wantModel || row[6] != "complete" || row[19] != tc.wantError {
+			row[4] != tc.wantAdapter || row[5] != tc.wantModel || row[6] != "complete" || row[19] != tc.wantError || row[20] != "unknown" {
 			t.Fatalf("%s: row mismatch: %#v", tc.name, row)
 		}
 		for _, idx := range []int{7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18} {

@@ -110,16 +110,20 @@ function BreakdownModelsSection({
             const share = calcUsageShare(m.totals, totals);
             const priceLabel =
               m.priceSource === "custom" ? L("自定义价", "Custom")
-                : m.priceSource === "unpriced" ? L("设单价", "Set price")
-                  : m.price ? `$${m.price.input}/$${m.price.output}` : L("单价", "Price");
+                : m.priceSource === "reported" ? L("CLI 报价", "CLI reported")
+                  : m.priceSource === "unpriced" ? L("设单价", "Set price")
+                    : m.price ? `$${m.price.input}/$${m.price.output}` : L("单价", "Price");
             return (
               <div key={m.model || "__unknown__"} className="usage-list-row is-clickable" onClick={() => onDrillModel(m.model || "__unknown__")} title={L("点击查看该模型的调用明细", "View request details for this model")}>
                 <div className="usage-row-who">
                   <div className="usage-row-text">
                     <span className="usage-row-name">{m.displayName || m.model || L("未记录模型", "Unknown model")}</span>
-                    <span className="usage-row-sub">
-                      {m.model && m.displayName && m.displayName !== m.model ? `${m.model} · ` : ""}
-                      {m.model ? m.adapter || "model" : L("早期历史记录未存模型名", "Legacy record without model name")} · {L("缓存命中", "Cache hit")} {Math.round(m.totals.cacheHitRate * 100)}%
+                    <span className="usage-row-sub" style={m.mixedEstimate ? { display: "flex", alignItems: "center", minWidth: 0 } : undefined}>
+                      {m.mixedEstimate && <span style={{ flexShrink: 0 }}>{L("混合上限估算", "mixed upper bound")} · </span>}
+                      <span style={m.mixedEstimate ? { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } : undefined}>
+                        {m.model && m.displayName && m.displayName !== m.model ? `${m.model} · ` : ""}
+                        {m.model ? m.adapter || "model" : L("早期历史记录未存模型名", "Legacy record without model name")} · {L("缓存命中", "Cache hit")} {Math.round(m.totals.cacheHitRate * 100)}%
+                      </span>
                     </span>
                   </div>
                 </div>

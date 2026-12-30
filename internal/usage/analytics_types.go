@@ -36,6 +36,13 @@ type Totals struct {
 	SpeedSamples     int     `json:"speedSamples"`
 }
 
+type CostBreakdown struct {
+	Key     string  `json:"key"`
+	Calls   int     `json:"calls"`
+	Tokens  int64   `json:"tokens"`
+	CostUSD float64 `json:"costUsd"`
+}
+
 type Bucket struct {
 	Key              string  `json:"key"`
 	Label            string  `json:"label"`
@@ -61,12 +68,13 @@ type AgentGroup struct {
 }
 
 type ModelGroup struct {
-	Model       string      `json:"model"`
-	DisplayName string      `json:"displayName,omitempty"`
-	Adapter     string      `json:"adapter,omitempty"`
-	Price       *ModelPrice `json:"price,omitempty"`
-	PriceSource string      `json:"priceSource"` // custom | catalog | reported | unpriced
-	Totals      Totals      `json:"totals"`
+	Model         string      `json:"model"`
+	DisplayName   string      `json:"displayName,omitempty"`
+	Adapter       string      `json:"adapter,omitempty"`
+	Price         *ModelPrice `json:"price,omitempty"`
+	PriceSource   string      `json:"priceSource"` // custom | catalog | reported | unpriced
+	MixedEstimate bool        `json:"mixedEstimate,omitempty"`
+	Totals        Totals      `json:"totals"`
 }
 
 type ProjectGroup struct {
@@ -102,20 +110,22 @@ type SpeedRow struct {
 }
 
 type SummaryResponse struct {
-	Period         string         `json:"period"`
-	Hourly         bool           `json:"hourly"`
-	Currency       string         `json:"currency"`
-	USDToCNY       float64        `json:"usdToCny"`
-	Totals         Totals         `json:"totals"`
-	ActiveTopics   int            `json:"activeTopics"`
-	Buckets        []Bucket       `json:"buckets"`
-	ByAgent        []AgentGroup   `json:"byAgent"`
-	ByModel        []ModelGroup   `json:"byModel"`
-	ByProject      []ProjectGroup `json:"byProject"`
-	ByTopic        []TopicGroup   `json:"byTopic"`
-	ByHour         []HourBucket   `json:"byHour"`
-	Speeds         []SpeedRow     `json:"speeds"`
-	UnpricedModels []string       `json:"unpricedModels"`
+	Period         string          `json:"period"`
+	Hourly         bool            `json:"hourly"`
+	Currency       string          `json:"currency"`
+	USDToCNY       float64         `json:"usdToCny"`
+	Totals         Totals          `json:"totals"`
+	ActiveTopics   int             `json:"activeTopics"`
+	Buckets        []Bucket        `json:"buckets"`
+	ByAgent        []AgentGroup    `json:"byAgent"`
+	ByModel        []ModelGroup    `json:"byModel"`
+	ByProject      []ProjectGroup  `json:"byProject"`
+	ByTopic        []TopicGroup    `json:"byTopic"`
+	ByHour         []HourBucket    `json:"byHour"`
+	Speeds         []SpeedRow      `json:"speeds"`
+	UnpricedModels []string        `json:"unpricedModels"`
+	PriceSources   []CostBreakdown `json:"priceSources"`
+	Billing        []CostBreakdown `json:"billing"`
 }
 
 // Filter restricts ledger rows and heatmap computations.
@@ -154,6 +164,8 @@ type LedgerRow struct {
 	TotalTokens      int       `json:"totalTokens"`
 	CostUSD          float64   `json:"costUsd"`
 	PriceSource      string    `json:"priceSource"`
+	BillingKind      string    `json:"billingKind"`
+	MixedEstimate    bool      `json:"mixedEstimate,omitempty"`
 	DurationMS       int64     `json:"durationMs"`
 	APIDurationMS    int64     `json:"apiDurationMs,omitempty"`
 	ToolDurationMS   int64     `json:"toolDurationMs,omitempty"`
@@ -231,6 +243,8 @@ type enrichedRow struct {
 	costUSD        float64
 	priced         bool
 	priceSource    string
+	billingKind    string
+	mixedEstimate  bool
 	durationMS     int64
 	apiDurationMS  int64
 	toolDurationMS int64
