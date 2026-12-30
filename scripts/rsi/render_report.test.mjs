@@ -134,10 +134,13 @@ test("only a real gain ends a stalled tail and checks require real tests refs", 
   // [纠偏告警] and [修尺校准] clear on linked 判别完成 (incl. A/A 校准) and re-arm on subsequent failures.
   const streak = [f("R1"), f("R2"), f("R3"), f("R4")];
   assert.equal(sig(...streak, mk("D1", "拆因", "判别完成", { tests: "R4" })), "");
-  assert.match(sig(...streak, mk("D1", "拆因", "判别完成", { tests: "R4" }), f("R5")), /^\[纠偏告警\]/);
+  assert.match(sig(...streak, mk("D1", "拆因", "判别完成", { tests: "R4" }), f("R5")), /^\[换族\].*6 轮/);
   const div = (id) => mk(id, "调参", "未晋级", { proxy: "+8%", truth: "-1%" });
   assert.match(sig(div("X1"), f("X2"), div("X3")), /^\[修尺校准\]/);
-  assert.equal(sig(div("X1"), f("X2"), div("X3"), mk("DX", "升尺子", "判别完成 A/A 校准", { tests: "X3" })), "");
+  for (const mid of [f("X2"), div("X2")]) assert.equal(sig(div("X1"), mid, div("X3"), mk("DX", "升尺子", "判别完成 A/A 校准", { tests: "X3" })), "");
+  for (const mid of [[], [f("X2")]]) assert.doesNotMatch(sig(div("X1"), ...mid, div("X3"), mk("DX", "升尺子", "判别完成 A/A 校准", { tests: "X3" }), div("X4")), /修尺校准/);
+  const multi = detectDriftAlert([div("X1"), f("X2"), div("X3")].map((r) => ({ ...r, scope: "A" })).concat(Array.from({ length: 6 }, (_, i) => mk("B" + i, "升尺子", "判别完成", { scope: "B" }))));
+  assert.deepEqual(multi.signals.map((s) => s.split(" ", 2)), [["[换族]", "B"], ["[修尺校准]", "A"]]);
   const winThenWin = [mk("W0", "换架构", "晋级"), ...streak, mk("W9", "拆因", "晋级")];
   assert.equal(sig(...winThenWin), "");
   assert.match(renderEvolutionHtml(parseEvolutionMarkdown("## 轮次\n| id | layer | result |\n| --- | --- | --- |\n" + winThenWin.map((r) => `| ${r.id} | ${r.layer} | ${r.result} |\n`).join(""))), /2 次突破/);
@@ -325,12 +328,11 @@ review_at: 2025-01-01T01:00:00Z`;
 });
 
 test("missing rounds warn with sliding-window hint only when records exist", () => {
-  const hint = "主账本缺少 ## 轮次 滑动窗口记录：归档旧代际时请保留最近 10～15 轮记录以维持停滞检测";
   for (const [name, md, expect] of [
     ["ratchet", "## 棘轮\n### e2\n| 候选 | 裁决 |\n| --- | --- |\n| R1 | 当前冠军 |\n", true],
     ["verification", "## 复验\n| state | detail |\n| --- | --- |\n| 待复验 | 冷启动重测 |\n", true],
     ["empty epoch", "## 棘轮\n### e1\n| 候选 | 裁决 |\n| --- | --- |\n", false],
-  ]) assert.equal(parseEvolutionMarkdown(md).driftAlert.body.includes(hint), expect, name);
+  ]) assert.equal(/每个活跃 scope.*6/.test(parseEvolutionMarkdown(md).driftAlert.body), expect, name);
 });
 
 const board = md => renderEvolutionHtml(parseEvolutionMarkdown(md));
@@ -592,17 +594,17 @@ test("two named runs show compact percentage changes and nearby targets on flat 
 });
 
 test("review distinguishes reaching a target from renewing a saturated winner", () => {
-  const signal = (rows, metric = "baseline: 0%\ncurrent: 100%\ntarget: 100%") =>
-    parseEvolutionMarkdown(`---\n${metric}\n---\n## 轮次\n| id | result | truth_delta |\n|---|---|---|\n${rows}`).driftAlert.signal;
+  const readAlert = (rows, metric = "baseline: 0%\ncurrent: 100%\ntarget: 100%") =>
+    parseEvolutionMarkdown(`---\n${metric}\n---\n## 轮次\n| id | result | truth_delta |\n|---|---|---|\n${rows}`).driftAlert;
   const first = "| R1 | 晋级 | +10% |\n";
   for (const wins of ["WFZ", "WZFW", "WWFZ"]) {
     const rows = [...wins].map((v, i) => `| R${i} | ${v === "F" ? "未晋级" : "晋级"} | ${v === "Z" ? "0%" : ""} |`).join("\n");
-    assert.match(signal(rows, "current: 105%\ntarget: 100%"), /^\[修尺校准\]/);
+    assert.deepEqual(readAlert(rows, "current: 105%\ntarget: 100%").signals.map((s) => s.split(" ")[0]), ["[修尺校准]"]);
   }
-  assert.match(signal(first), /^\[赢后拆因\]/);
-  assert.match(signal(first + "| R2 | 晋级新冠军 | 0.00% |"), /^\[修尺校准\]/);
+  assert.match(readAlert(first).signal, /^\[赢后拆因\]/);
+  assert.match(readAlert(first + "| R2 | 晋级新冠军 | 0.00% |").signal, /^\[修尺校准\]/);
   assert.match(parseEvolutionMarkdown("---\nbaseline: 50%\ncurrent: 100%\ntarget: 100%\n---\n## 轮次\n| id | result |\n|---|---|\n| A | 晋级 80% |\n| B | 晋级 100% |").driftAlert.signal, /^\[赢后拆因\]/);
-  assert.match(signal("| A | 晋级 | -22ms |", "baseline: 50ms\ncurrent: 28ms\ntarget: 30ms"), /^\[赢后拆因\]/);
+  assert.match(readAlert("| A | 晋级 | -22ms |", "baseline: 50ms\ncurrent: 28ms\ntarget: 30ms").signal, /^\[赢后拆因\]/);
 });
 
 test("review checks rule references and local judge snapshots only when declared", (t) => {
@@ -714,19 +716,29 @@ test("a family streak includes diagnostics, excludes interruptions and resets on
   const checked = [...drift, diag(6)];
   const champion = ["| R10 | fuse | 晋级 |", "| R11 | fuse | 判别完成 | 拆因 | R10 |"];
   const after = [...champion, fail(12, "fuse"), fail(13, "fuse")];
+  const renamed = [fail(1, "a"), diag(2), fail(3, "b"), fail(4, "c"), fail(5, "d"), diag(6)];
+  const rearm = [...renamed, scout(7), fail(8, "e"), diag(9), fail(10, "f"), diag(11), fail(12, "g")];
   for (const [rows, expected] of [
     [[...losses, scout(4)], /^$/],
     [[...losses, scout(4, "fuse")], /^$/],
     [[...losses, scout(4), scout(5), scout(6), fail(7, "fuse")], /^\[换族\].*「fuse」.*4 轮/],
     [[...losses, scout(4, "B"), fail(5)], /^\[换族\].*「fuse」.*4 轮/],
     [drift, /^\[纠偏告警\]/],
-    [checked, /^$/],
+    [checked, /^\[换族\].*6 轮/],
     [[...checked, scout(7)], /^$/],
     [[...checked, scout(7), fail(8)], /^\[纠偏告警\]/],
     [[fail(1), fail(2), ...[3, 4, 5, 6].map(diag)], /^\[换族\].*6 轮/],
     [after, /^$/],
     [[...after, fail(14, "fuse")], /^\[换族\].*R12 → R14/],
     [[champion[0], ...Array.from({ length: 7 }, (_, i) => "| R" + (11 + i) + " | | 判别完成 | 消融 | R10 |")], /^\[换族\].*6 轮/],
+    [renamed, /^\[换族\].*6 轮/],
+    [[fail(1, "A"), fail(2, "A"), diag(3), fail(4, "B"), fail(5, "B")], /^\[纠偏告警\]/],
+    [rearm, /^\[纠偏告警\]/],
+    [[...rearm, diag(13)], /^\[换族\].*R8 → R13/],
+    [[...renamed, "| R7 | | 未晋级 | 取经 | R6 |"], /^\[换族\].*7 轮/],
+    [[...losses, "| R4 | B | 未晋级 | 取经 | R3 |"], /^\[换族\].*「fuse」.*4 轮/],
+    [[...renamed, "| R7 | | 判别完成 | 未取经 | R6 |"], /^\[换族\].*7 轮/],
+    [["| W | | 晋级 |", "| C1 | | 中断 | 拆因 | W |", "| C2 | | 判别完成 | 拆因 | W |", ...[1, 2, 3, 4, 5].map(diag)], /^$/],
   ]) assert.match(signal(rows), expected, rows.join("\n"));
   const group = ["| A | fuse | 未晋级 |", "| B | fuse | 判别完成 |", "| C | fuse | 未晋级 |"];
   assert.match(signal(group), /^\[换族\].*fuse/);

@@ -378,9 +378,9 @@ func formatParentGoalPrefix(rels []store.TopicRelation, loc i18n.Locale) string 
 
 // formatEndlessReviewCheck is the lead's pre-dispatch review instruction in endless mode.
 func formatEndlessReviewCheck(hasGoal bool, loc i18n.Locale) string {
-	check, persist := "实际派活前先只读运行 --review，按其单动作信号（[赢后拆因]/[修尺校准]/[纠偏告警]）决策（禁与派单串同一命令），并对照实时 <environment> 核对旧分工。无活可派或外部阻塞时回复不调用工具，保留连续空轮自动暂停。", zhPersistPriors
+	check, persist := "实际派活前先只读运行 --review，按其各 scope 告警决策（首条为主动作，禁与派单串同一命令），并对照实时 <environment> 核对旧分工。无活可派或外部阻塞时回复不调用工具，保留连续空轮自动暂停。", zhPersistPriors
 	if i18n.IsEnglish(loc) {
-		check, persist = "Before dispatch, run read-only --review first (never chain with dispatch), act on its single signal ([赢后拆因]/[修尺校准]/[纠偏告警]), and check old assignments against live <environment>. If idle or externally blocked, reply without tools to preserve automatic pause after consecutive idle rounds.", enPersistPriors
+		check, persist = "Before dispatch, run read-only --review first (never chain with dispatch), act on its per-scope signals (the first is the primary action), and check old assignments against live <environment>. If idle or externally blocked, reply without tools to preserve automatic pause after consecutive idle rounds.", enPersistPriors
 	}
 	if hasGoal {
 		check += persist
