@@ -1,5 +1,5 @@
-import { Camera, ImagePlus, RotateCcw } from "lucide-react";
-import { useRef } from "react";
+import { Camera, ImagePlus, Pencil, RotateCcw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { Agent, CatCafePreset, Locale, UIStyle } from "../../lib/api";
 import {
   FAMILY_AVATARS,
@@ -10,6 +10,7 @@ import {
   type AvatarGroupId,
 } from "../../lib/avatarCatalog";
 import { useI18n } from "../../lib/i18n";
+import { isImeComposing } from "../../lib/ime";
 import { deriveMentionHandle } from "../../lib/memberDraft";
 import { AVATAR_GLYPH_SENTINEL, findCatCafePreset } from "../../lib/uiStyle";
 import { AVATAR_SIZE, AgentAvatar, HarnessGlyph } from "../../ui/AgentAvatar";
@@ -25,9 +26,7 @@ export interface MemberHeroHeaderProps {
   setOpenPop: (pop: MemberPopover) => void;
   avatarGroup: AvatarGroupId;
   setAvatarGroup: (g: AvatarGroupId) => void;
-  isComposingRef: React.RefObject<boolean>;
   updateMemberDraft: (nextDraft: Agent, nextAliasesText: string, immediate?: boolean) => void;
-  flushPendingMemberSave: () => void;
   onUploadAvatar: (file: File) => void;
   onResetDefaultName: () => void;
 }
@@ -160,20 +159,33 @@ function MemberAvatarPopover({
 
 export function MemberHeroHeader({
   draft, aliasesText, presets, uiStyle, resolvedLocale, openPop, setOpenPop,
-  avatarGroup, setAvatarGroup, isComposingRef, updateMemberDraft,
-  flushPendingMemberSave, onUploadAvatar, onResetDefaultName,
+  avatarGroup, setAvatarGroup, updateMemberDraft,
+  onUploadAvatar, onResetDefaultName,
 }: MemberHeroHeaderProps) {
   const { L } = useI18n();
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
+  const nameTriggerRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const editingName = nameDraft !== null;
+  const label = draft.displayName || draft.name || L("未命名成员", "Unnamed member");
 
-  const handleDisplayNameChange = (nextDisplayName: string) => {
-    const prevAutoHandle = deriveMentionHandle(draft.displayName);
-    const shouldSyncName =
-      !draft.name.trim() || draft.name.toLowerCase() === prevAutoHandle.toLowerCase();
-    updateMemberDraft(
-      { ...draft, displayName: nextDisplayName, name: shouldSyncName ? deriveMentionHandle(nextDisplayName) : draft.name },
-      aliasesText,
-    );
+  useEffect(() => {
+    if (!editingName && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      nameTriggerRef.current?.focus();
+    }
+  }, [editingName]);
+
+  const autoHandle = !draft.name.trim() || draft.name.toLowerCase() === deriveMentionHandle(draft.displayName).toLowerCase();
+  const previewHandle = editingName && autoHandle ? deriveMentionHandle(nameDraft) : draft.name;
+
+  const commitDisplayName = () => {
+    const displayName = nameDraft?.trim();
+    setNameDraft(null);
+    if (displayName && displayName !== draft.displayName.trim()) {
+      updateMemberDraft({ ...draft, displayName, name: previewHandle }, aliasesText, true);
+    }
   };
 
   return (
@@ -217,24 +229,46 @@ export function MemberHeroHeader({
       </div>
 
       <div className="member-hero-b-txt">
-        <input
-          className="member-name-seamless"
-          value={draft.displayName}
-          onCompositionStart={() => { isComposingRef.current = true; }}
-          onCompositionEnd={(e) => { isComposingRef.current = false; handleDisplayNameChange(e.currentTarget.value); }}
-          onChange={(e) => handleDisplayNameChange(e.target.value)}
-          onBlur={() => flushPendingMemberSave()}
-          onKeyDown={(e) => { if (e.key === "Enter" && !isComposingRef.current) e.currentTarget.blur(); }}
-          placeholder={L("未命名成员", "Unnamed member")}
-          aria-label={L("成员名称", "Member name")}
-        />
+        {editingName ? (
+          <input
+            autoFocus
+            onFocus={(e) => e.currentTarget.select()}
+            className="member-name-seamless"
+            value={nameDraft}
+            onChange={(e) => setNameDraft(e.target.value)}
+            onBlur={commitDisplayName}
+            onKeyDown={(e) => {
+              if (isImeComposing(e) || (e.key !== "Enter" && e.key !== "Escape")) return;
+              e.preventDefault();
+              e.stopPropagation();
+              restoreFocusRef.current = true;
+              if (e.key === "Enter") e.currentTarget.blur();
+              else setNameDraft(null);
+            }}
+            placeholder={L("未命名成员", "Unnamed member")}
+            aria-label={L("成员名称", "Member name")}
+          />
+        ) : (
+          <button
+            ref={nameTriggerRef}
+            type="button"
+            className="member-name-trigger"
+            title={L("点击修改成员名称", "Click to rename member")}
+            aria-label={L(`修改成员名称：${label}`, `Rename member: ${label}`)}
+            onClick={() => setNameDraft(draft.displayName)}
+          >
+            <span className="member-name-text">{label}</span>
+            <Pencil size={13} strokeWidth={1.85} className="member-name-pencil" aria-hidden="true" />
+          </button>
+        )}
         <div className="member-hero-b-handle-row">
-          <div className="member-hero-b-handle">@{draft.name || "member"}</div>
+          <div className="member-hero-b-handle">@{previewHandle || "member"}</div>
           {draft.customName && findCatCafePreset(presets, draft.adapter) && (
             <button
               type="button" className="member-reset-name-btn"
               title={L("恢复跟随当前风格默认名称（猫咖/简约自动切换）", "Restore default style name (switches automatically with style)")}
-              onClick={onResetDefaultName}
+              onMouseDown={(e) => { if (editingName) e.preventDefault(); }}
+              onClick={() => { setNameDraft(null); onResetDefaultName(); }}
             >
               <RotateCcw size={11} />
               <span>{L("恢复默认名", "Reset name")}</span>
