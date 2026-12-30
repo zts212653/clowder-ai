@@ -218,7 +218,7 @@ func TestEvolutionZeroApprovalSilentApplyAndSwapScenarios(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateMemory: %v", err)
 	}
-	code, cleared, body := env.propose(autoApprovalPayload(mem.Version, "memory", mem.ID, "", "", receipt))
+	code, cleared, body := env.proposeInTopicFrom(env.topic.ID, receipt.ID, autoApprovalPayloadImplicit(mem.Version, "memory", mem.ID, "", ""))
 	if code != http.StatusCreated {
 		t.Fatalf("silent clear memory propose: %d %s", code, body)
 	}
@@ -309,9 +309,18 @@ func TestEvolutionProtectedTargetsCardInChatAndSupersede(t *testing.T) {
 	t.Parallel()
 	env := newEvolutionEnv(t)
 	msg := autoTestMessage(t, env, env.topic.ID, "请帮我改一下这个已锁定画像和记忆", store.ChannelPublic, store.SenderUser, nil)
+	receipt := autoTestReceipt(t, env, env.topic.ID)
+	report := autoTestAgentTrigger(t, env, env.topic.ID, receipt.ID)
+	userTurn := autoTestAgentTrigger(t, env, env.topic.ID, msg.ID)
 	assertCarded := func(label string, payload map[string]any, wantPreview string) store.Approval {
 		t.Helper()
-		code, created, body := env.propose(payload)
+		env.eng.Wait() // Finish any prior rejection wake before simulating another turn.
+		for _, source := range []string{"", receipt.ID, report.ID} {
+			if code, _, body := env.proposeInTopicFrom(env.topic.ID, source, payload); code != http.StatusLocked {
+				t.Fatalf("%s: non-user turn got %d %s", label, code, body)
+			}
+		}
+		code, created, body := env.proposeInTopicFrom(env.topic.ID, userTurn.ID, payload)
 		if code != http.StatusCreated || created.Status != store.ApprovalPending {
 			t.Fatalf("%s: got %d %s (want 201 pending card)", label, code, body)
 		}
@@ -331,6 +340,11 @@ func TestEvolutionProtectedTargetsCardInChatAndSupersede(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lock profile: %v", err)
 	}
+	withoutEvidence := autoApprovalPayloadImplicit(cur.Profile.Version, "profile", "member-pe", "cautions", "回执误触")
+	if code, _, body := env.proposeInTopicFrom(env.topic.ID, report.ID, withoutEvidence); code != http.StatusLocked {
+		t.Fatalf("receipt trigger got %d %s", code, body)
+	}
+	assertNoPendingApprovals(t, env)
 	first := assertCarded("locked profile #1", autoApprovalPayload(cur.Profile.Version, "profile", "member-pe", "cautions", "当面改锁定第一次", msg), "目标已锁定")
 	second := assertCarded("locked profile #2", autoApprovalPayload(cur.Profile.Version, "profile", "member-pe", "cautions", "当面改锁定第二次", msg), "目标已锁定")
 	if prev, err := env.st.GetApproval(env.ctx, first.ID); err != nil || prev.Status != store.ApprovalCanceled {

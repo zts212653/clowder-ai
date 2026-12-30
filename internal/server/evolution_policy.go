@@ -53,7 +53,9 @@ func (s *Server) decideEvolutionApprovalCreate(ctx context.Context, tp store.Top
 		state.Pinned = state.Pinned || state.Profile.ProtectedField(field)
 	}
 	if payload.Delete || state.Locked || state.Pinned {
-		if !organizeActive {
+		// Explicit evidence cannot turn a receipt or a background pass into a user turn.
+		source, trusted := s.evolutionTriggerEvidence(ctx, map[string]store.Topic{tp.ID: tp}, tp, record.SourceMessageID, organizeActive, organizeIDs, since, time.Now().UTC())
+		if !organizeActive && trusted && source.SenderType == store.SenderUser {
 			return engine.ApprovalCreateCard, nil
 		}
 		switch {
@@ -139,7 +141,7 @@ func (s *Server) evolutionCleanEvidence(ctx context.Context, tp store.Topic, rec
 	if !ok {
 		return evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "缺少本轮公开协作的有效依据，已跳过自动更新")
 	}
-	p.Evidence = []evolutionEvidence{ev}
+	p.Evidence = []evolutionEvidence{{TopicID: ev.TopicID, MessageID: ev.ID}}
 	return rewriteEvolutionRecordPayload(record, p)
 }
 
@@ -221,36 +223,36 @@ func (s *Server) evolutionTriggerChainClean(ctx context.Context, cache map[strin
 	return true
 }
 
-func (s *Server) evolutionTriggerEvidence(ctx context.Context, cache map[string]store.Topic, tp store.Topic, sourceMsgID string, organizeActive bool, organizeIDs map[string]bool, since, now time.Time) (evolutionEvidence, bool) {
+func (s *Server) evolutionTriggerEvidence(ctx context.Context, cache map[string]store.Topic, tp store.Topic, sourceMsgID string, organizeActive bool, organizeIDs map[string]bool, since, now time.Time) (store.Message, bool) {
 	curID := strings.TrimSpace(sourceMsgID)
 	if curID == "" {
-		return evolutionEvidence{}, false
+		return store.Message{}, false
 	}
 	seen := map[string]bool{}
 	for hop := 0; hop <= evolutionTriggerChainMaxHops; hop++ {
 		if curID == "" || seen[curID] {
-			return evolutionEvidence{}, false
+			return store.Message{}, false
 		}
 		seen[curID] = true
 		msg, err := s.store.GetMessage(ctx, curID)
 		if err != nil || msg.TopicID != tp.ID {
-			return evolutionEvidence{}, false
+			return store.Message{}, false
 		}
 		if !s.evolutionTriggerChainClean(ctx, cache, msg) {
-			return evolutionEvidence{}, false
+			return store.Message{}, false
 		}
 		switch msg.SenderType {
 		case store.SenderAgent:
 			// Follow the agent chain until the originating user message or settled receipt.
 		case store.SenderUser, store.SenderSystem:
 			if s.evolutionMessageTrusted(ctx, cache, msg, organizeActive, organizeIDs, since, now) {
-				return evolutionEvidence{TopicID: msg.TopicID, MessageID: msg.ID}, true
+				return msg, true
 			}
-			return evolutionEvidence{}, false
+			return store.Message{}, false
 		default:
-			return evolutionEvidence{}, false
+			return store.Message{}, false
 		}
 		curID = strings.TrimSpace(msg.TriggerMessageID)
 	}
-	return evolutionEvidence{}, false
+	return store.Message{}, false
 }

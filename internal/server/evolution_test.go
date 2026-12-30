@@ -507,17 +507,17 @@ func TestEvolutionProfileRound(t *testing.T) {
 	payload := autoApprovalPayload(v, "profile", id, "", "", msg)
 	delete(payload, "afterText")
 	payload["changes"] = map[string]string{"summary": "新分工", "strengths": "新擅长", "cautions": "新注意", "personality": "新性格", "moments": "新片段"}
-	code, card, body := env.propose(payload)
+	code, card, body := env.proposeInTopicFrom(env.topic.ID, msg.ID, payload)
 	if code != 201 || card.Status != store.ApprovalPending || strings.Contains(string(body), "新擅长") {
 		t.Fatalf("profile card: %d %s", code, body)
 	}
-	if code, _, _ := env.propose(autoApprovalPayload(v, "profile", id, "summary", "部分覆盖", msg)); code < 400 {
+	if code, _, _ := env.proposeInTopicFrom(env.topic.ID, msg.ID, autoApprovalPayload(v, "profile", id, "summary", "部分覆盖", msg)); code < 400 {
 		t.Fatal("partial replacement accepted")
 	}
 	if old, _ := env.st.GetApproval(env.ctx, card.ID); old.Status != store.ApprovalPending {
 		t.Fatal("lost original draft")
 	}
-	code, next, body := env.propose(payload)
+	code, next, body := env.proposeInTopicFrom(env.topic.ID, msg.ID, payload)
 	if old, _ := env.st.GetApproval(env.ctx, card.ID); code != 201 || old.Status != store.ApprovalCanceled {
 		t.Fatalf("full replacement: %s", body)
 	}
@@ -536,7 +536,7 @@ func TestEvolutionProfileRound(t *testing.T) {
 	}
 	payload["baseVersion"] = restored.Profile.Version
 	payload["changes"] = map[string]string{"strengths": "独立检查", "cautions": "复核"}
-	_, card, _ = env.propose(payload)
+	_, card, _ = env.proposeInTopicFrom(env.topic.ID, msg.ID, payload)
 	manual := env.setProfileField(id, "cautions", "人工修改", nil)
 	if code, _, _ := env.resolve(card.ID, approve, nil); code != 409 {
 		t.Fatalf("expected conflict: %d", code)
@@ -553,7 +553,7 @@ func TestEvolutionProfileRound(t *testing.T) {
 	if len(hist.History) == 0 || hist.History[len(hist.History)-1].Cautions != "人工修改" {
 		t.Fatalf("history: %+v", hist)
 	}
-	_, other, _ := env.propose(autoApprovalPayload(manual.Profile.Version+1, "profile", id, "summary", "新角色", msg))
+	_, other, _ := env.proposeInTopicFrom(env.topic.ID, msg.ID, autoApprovalPayload(manual.Profile.Version+1, "profile", id, "summary", "新角色", msg))
 	env.setProfileField(id, "moments", "后续记录", nil)
 	if code, _, body := env.resolve(other.ID, map[string]any{"decision": "approve"}, nil); code != 200 {
 		t.Fatalf("unrelated edit: %s", body)
@@ -607,7 +607,8 @@ func TestEvolutionRemotePermissionsAndDeleteGuard(t *testing.T) {
 	msg := autoTestMessage(t, env, env.topic.ID, "任务完成后先汇报结果再附证据", store.ChannelPublic, store.SenderUser, nil)
 	pendingCard := func(payload map[string]any) store.Approval {
 		t.Helper()
-		code, card, body := env.propose(payload)
+		env.eng.Wait()
+		code, card, body := env.proposeInTopicFrom(env.topic.ID, msg.ID, payload)
 		if code != http.StatusCreated || card.Status != store.ApprovalPending {
 			t.Fatalf("pending card: %d %s", code, body)
 		}

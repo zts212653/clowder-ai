@@ -744,3 +744,34 @@ func TestServerTestScheduleCheckIsReadOnlyTrial(t *testing.T) {
 		t.Fatalf("trial test-check must not write state files, got %v", entries)
 	}
 }
+
+func TestScheduleUpdatePromptPreview(t *testing.T) {
+	st, _, ts, tp := setupApprovalServerTest(t)
+	prefix := strings.Repeat("每天先核对巡检结果。", 20)
+	sc, err := st.CreateSchedule(context.Background(), store.Schedule{
+		Name: "巡检", CronExpr: "0 9 * * *", Timezone: "UTC", Prompt: prefix + "仅汇报失败",
+		AgentIDs: []string{"mock-cat"}, TopicMode: store.ScheduleTopicNew,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ tail, change string }{
+		{"仅汇报成功", "修改"}, {"仅汇报失败并附日志", "新增"}, {"仅汇报", "删除"},
+	} {
+		var prop store.Approval
+		postJSON(t, ts.Config.Handler, "/api/v1/approvals", map[string]any{
+			"topicId": tp.ID, "fromAgentId": "mock-cat", "kind": "action", "actionType": "schedule.update",
+			"payload": map[string]any{"scheduleId": sc.ID, "prompt": prefix + tc.tail},
+		}, http.StatusCreated, &prop)
+		found := false
+		for _, row := range prop.Preview {
+			before, after, ok := strings.Cut(row.Value, "→")
+			if ok && strings.Contains(row.Label, tc.change) && strings.Contains(before, "仅汇报失败") && strings.Contains(after, tc.tail) {
+				found = true
+			}
+		}
+		if !found || !strings.Contains(prop.PayloadJSON, prefix+tc.tail) {
+			t.Fatalf("%s: missing prompt or change: %+v", tc.change, prop.Preview)
+		}
+	}
+}
