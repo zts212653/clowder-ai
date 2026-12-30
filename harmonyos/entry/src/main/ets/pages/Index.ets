@@ -53,6 +53,8 @@ struct Index {
         .height('100%')
         .javaScriptAccess(true)
         .domStorageAccess(true)
+        // The chat layout owns the viewport, including the header and composer.
+        .zoomAccess(false)
         .fileAccess(false)
         .onPageEnd(() => {
           this.phone.connect(this.controller, this.getUIContext().getHostContext() as common.UIAbilityContext);
