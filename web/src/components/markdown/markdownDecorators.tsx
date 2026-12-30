@@ -13,10 +13,10 @@ import {
   Info,
   Layers,
   Lightbulb,
-  MessageCircle,
   Music,
   Users,
 } from "lucide-react";
+import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import React, {
   Children,
   createContext,
@@ -228,7 +228,7 @@ export function renderTopicRefChip(
   const icon = messageId ? (
     <CornerUpLeft size={11.5} className="md-topic-ref-icon" />
   ) : (
-    <MessageCircle size={12} className="md-topic-ref-icon" />
+    <ChatBubbleIcon size={12} className="md-topic-ref-icon" />
   );
 
   if (ctx.onSelectTopic) {

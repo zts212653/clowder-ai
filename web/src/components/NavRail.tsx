@@ -5,11 +5,11 @@ import {
   Clock,
   Database,
   Layers,
-  MessageSquare,
   Puzzle,
   Settings,
   Users,
 } from "lucide-react";
+import { ChatBubbleIcon } from "../ui/ChatBubbleIcon";
 import { usePluginSlots, type ActivePluginSlot } from "../ui/PluginViewFrame";
 import { WorkingIndicator } from "../ui/WorkingIndicator";
 import { useI18n } from "../lib/i18n";
@@ -175,7 +175,7 @@ function NavRailTools({
           aria-current={props.workspaceActive ? "page" : undefined}
           onClick={props.onOpenWorkspace}
         >
-          <MessageSquare size={16} strokeWidth={1.85} />
+          <ChatBubbleIcon size={16} strokeWidth={1.85} />
           {showWorkspaceDot && <span className="nav-rail-dot is-blue" aria-hidden="true" />}
         </button>
       )}

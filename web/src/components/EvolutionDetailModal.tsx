@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, ArrowUpRight, Check, MessageSquare, RotateCcw, ShieldAlert, User, X } from "lucide-react";
+import { AlertCircle, ArrowUpRight, Check, RotateCcw, ShieldAlert, User, X } from "lucide-react";
+import { ChatBubbleIcon } from "../ui/ChatBubbleIcon";
 import { ApiError, api, type Agent, type Approval, type EvolutionDetailResponse, type EvolutionEvidenceDetail } from "../lib/api";
 import { classifyApprovalState, parseEvolutionExecResult } from "../lib/approvalCard";
 import {
@@ -105,7 +106,7 @@ function EvolutionEvidenceList({ details, agents, onJump }: { details: Evolution
             <div key={ev.messageId} className="evo-ev-item">
               <div className="evo-ev-top">
                 {agent ? <AgentAvatar agent={agent} size={AVATAR_SIZE.inline} />
-                  : <span className="evo-ev-avatar-fallback" aria-hidden="true">{ev.senderType === "user" ? <User size={11} /> : <MessageSquare size={11} />}</span>}
+                  : <span className="evo-ev-avatar-fallback" aria-hidden="true">{ev.senderType === "user" ? <User size={11} /> : <ChatBubbleIcon size={11} />}</span>}
                 <span className="evo-ev-sender">{ev.missing ? L("未知消息", "Unavailable message") : ev.senderName || (ev.senderType === "user" ? L("你", "You") : L("系统", "System"))}</span>
                 {ev.topicTitle && <span className="evo-ev-topic">{ev.topicTitle}</span>}
                 {ev.createdAt && <span className="evo-ev-time">{formatEvidenceTime(ev.createdAt)}</span>}

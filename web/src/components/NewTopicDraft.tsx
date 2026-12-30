@@ -1,4 +1,5 @@
-import { ChevronDown, ChevronRight, Folder, MessageSquare, Upload, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, Upload, X } from "lucide-react";
+import { ChatBubbleIcon } from "../ui/ChatBubbleIcon";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { shouldShowDraftCollabGuide } from "../lib/agentTemplates";
 import {
@@ -149,7 +150,7 @@ function DraftDirectoryPicker({
         {selectedProject ? (
           <Folder size={13.5} className="draft-dir-ico is-accent" />
         ) : (
-          <MessageSquare size={13.5} className="draft-dir-ico" />
+          <ChatBubbleIcon size={13.5} className="draft-dir-ico" />
         )}
         <span className="draft-dir-text">
           <span className="draft-dir-prefix">

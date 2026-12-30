@@ -1,5 +1,6 @@
-import { MessageSquare, Plus, Users } from "lucide-react";
+import { Plus, Users } from "lucide-react";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { ChatBubbleIcon } from "../ui/ChatBubbleIcon";
 import type { Agent, FriendsSnapshot, Topic } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { reconcileSocialQueryOnFocus } from "../lib/mobileFriends";
@@ -75,7 +76,7 @@ function EmptySocialChatPane({
   return (
     <section className="friends-chat-empty">
       <div className="friends-chat-empty-ico" aria-hidden="true">
-        <MessageSquare size={22} strokeWidth={1.7} />
+        <ChatBubbleIcon size={22} strokeWidth={1.7} />
       </div>
       <h3 className="friends-chat-empty-title">
         {L("选择一段对话，或发起新聊", "Pick a chat or start a new one")}

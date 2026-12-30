@@ -3,12 +3,12 @@ import {
   BellOff,
   Check,
   LogOut,
-  MessageSquare,
   Plus,
   RefreshCw,
   Users,
   X,
 } from "lucide-react";
+import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { useEffect, useMemo, useState } from "react";
 import {
   api,
@@ -433,7 +433,7 @@ export function MobileGroupDetailDrawer({
               className="btn primary m-fr-sheet-cta"
               onClick={() => onOpenGroupChat(group.topicId)}
             >
-              <MessageSquare size={15} />
+              <ChatBubbleIcon size={15} />
               <span>{isDirect ? L("进入对话", "Open Chat") : L("进入群聊", "Open Group Chat")}</span>
               <ArrowUpRight size={14} />
             </button>

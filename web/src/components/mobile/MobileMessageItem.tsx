@@ -1,5 +1,6 @@
 import { DevicePeerTopicChip, FriendGlassBoxRow, FriendPeerTopicChip, resolveDmGroupSummary } from "../FriendTimelineRows";
-import { ChevronRight, MessageSquare } from "lucide-react";
+import { ChevronRight } from "lucide-react";
+import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { memo, useMemo, useState } from "react";
 import {
   api,
@@ -420,7 +421,7 @@ export const MobileDmGroupRow = memo(function MobileDmGroupRow({
     <details className="m-dm-fold">
       <summary>
         <ChevronRight size={13} className="m-dm-chev" />
-        <MessageSquare size={12} className="m-dm-ico" />
+        <ChatBubbleIcon size={12} className="m-dm-ico" />
         <span className="m-dm-title">{foldTitle}</span>
         {streaming && <span className="m-dm-live">{L("沟通中…", "Chatting…")}</span>}
         {preview && <span className="m-dm-preview">· {preview}</span>}

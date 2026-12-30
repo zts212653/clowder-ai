@@ -1,4 +1,5 @@
-import { Check, ChevronRight, ExternalLink, MessageCircle, Plus } from "lucide-react";
+import { Check, ChevronRight, ExternalLink, Plus } from "lucide-react";
+import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { useLayoutEffect, useMemo, useState } from "react";
 import type { Agent, CompanionOpenLoop, CompanionSnapshot } from "../../lib/api";
 import type { api } from "../../lib/api";
@@ -153,7 +154,7 @@ function CompanionPendingLoopRow({
             title={L("引用到输入框继续聊", "Insert into composer to chat")}
             onClick={() => onQuoteLoop(lp)}
           >
-            <MessageCircle size={11} />
+            <ChatBubbleIcon size={11} />
             <span>{L("现在聊", "Chat now")}</span>
           </button>
           <button
