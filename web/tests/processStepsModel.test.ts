@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildProcessTimeline, formatInputPayload, summarizeToolTarget } from "../src/lib/processStepsModel.ts";
+import {
+  buildProcessTimeline,
+  formatInputPayload,
+  summarizeProcessTimeline,
+  summarizeToolTarget,
+} from "../src/lib/processStepsModel.ts";
 import { applyTopicStreamEvent } from "../src/lib/topicStream.ts";
 
 test("skipTargetSummary omits JSON input parsing while preserving summary categories and images", () => {
@@ -99,4 +104,29 @@ test("applyTopicStreamEvent updates paired tool_use input on tool_progress", () 
   );
   assert.equal(next[0].toolEvents?.[0].input, '{"command":"go test"}');
   assert.equal(next[0].toolEvents?.[0].output, "running...");
+});
+
+test("summarizeProcessTimeline stays live without frozen duration while streaming between completed tools and settles once prose starts or completes", () => {
+  const items = buildProcessTimeline(
+    {
+      status: "streaming",
+      toolEvents: [
+        { id: "c1", type: "tool_use", toolName: "Bash", input: "go test", status: "ok", timestamp: "2026-12-30T10:00:00.000Z" },
+        { id: "c1", type: "tool_result", toolName: "Bash", output: "ok", status: "ok", durationMs: 4200, timestamp: "2026-12-30T10:00:04.200Z" },
+      ],
+    },
+    "zh",
+  );
+  const betweenTools = summarizeProcessTimeline(items, true, false, 4200, "zh");
+  assert.equal(betweenTools.live, true);
+  assert.equal(betweenTools.meta, "");
+  assert.equal(betweenTools.text, "运行了 1 个命令");
+
+  const withProse = summarizeProcessTimeline(items, true, true, 4200, "zh");
+  assert.equal(withProse.live, false);
+  assert.equal(withProse.meta, "4.2s");
+
+  const finished = summarizeProcessTimeline(items, false, false, 4200, "zh");
+  assert.equal(finished.live, false);
+  assert.equal(finished.meta, "4.2s");
 });

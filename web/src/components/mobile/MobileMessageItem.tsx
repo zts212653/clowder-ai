@@ -13,6 +13,7 @@ import {
   type Work,
 } from "../../lib/api";
 import { resolveAgentLastEventMs } from "../../lib/agentSilence";
+import { resolveAgentStartMs } from "../../lib/liveElapsed";
 import { extractFriendDeviceId, isAutoAuthorizedFriendOutbound } from "../../lib/friendDm";
 import { isDeviceDMMessage, isFriendDMMessage } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
@@ -144,6 +145,7 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
   });
   const isAgentStreaming = classified.kind === "agent" && msg.status === "streaming";
   const agentLastEventMs = isAgentStreaming ? resolveAgentLastEventMs(agentRuntimeState, msg) : null;
+  const agentStartMs = isAgentStreaming ? resolveAgentStartMs(agentRuntimeState, msg) : null;
   const silentHint = useAgentSilenceHint(isAgentStreaming, agentLastEventMs);
   const worksList = useMemo(
     () => (worksById ? Array.from(worksById.values()) : undefined),
@@ -276,6 +278,7 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
       copied={copied}
       infoOpen={infoOpen}
       silentHint={silentHint}
+      agentStartMs={agentStartMs}
       onToggleInfo={() => setInfoOpen((v) => !v)}
       onCopyText={handleCopyText}
       onQuoteMessage={onQuoteMessage}

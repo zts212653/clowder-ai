@@ -183,6 +183,23 @@ test("chains multi-segment steps wall-clock elapsedMs across prose and steer bou
   assert.equal(stepBlocks[0].elapsedMs, 60000);
   assert.equal(stepBlocks[1].elapsedMs, 25050);
   assert.equal(stepBlocks[2].elapsedMs, 10100);
+  assert.equal(stepBlocks[0].startMs, Date.parse("2026-12-16T01:00:00.000Z"));
+  assert.equal(stepBlocks[1].startMs, Date.parse("2026-12-16T01:01:00.000Z"));
+  assert.equal(stepBlocks[2].startMs, Date.parse("2026-12-16T01:02:00.000Z"));
+
+  // Streaming tool without event timestamp still inherits the message createdAt anchor as startMs
+  const pendingBlocks = buildMessageTimeline(
+    makeMsg({
+      createdAt: "2026-12-16T01:05:00.000Z",
+      toolEvents: [
+        { id: "p1", type: "tool_use", toolName: "Bash", input: "go test", status: "pending", timestamp: "" },
+      ],
+    }),
+  );
+  assert.equal(pendingBlocks[0].kind, "steps");
+  if (pendingBlocks[0].kind === "steps") {
+    assert.equal(pendingBlocks[0].startMs, Date.parse("2026-12-16T01:05:00.000Z"));
+  }
 });
 
 test("handles overlapping async tool_result without negative elapsedMs and leaves legacy empty timestamps undefined", () => {

@@ -158,6 +158,7 @@ interface AgentTimelineBlocksProps {
   works?: readonly Work[];
   drawerModelLine: string;
   silentHint?: string;
+  agentStartMs?: number | null;
   replyFoldMode: ReplyFoldMode;
   firstUnreadView: boolean;
   searchHit: boolean;
@@ -197,6 +198,7 @@ function AgentTimelineBlockItem({
         hasBodyAfter={block.hasTrailingContent}
         showFooterMeta={block.isLastSteps}
         elapsedMs={block.elapsedMs}
+        liveStartMs={blockLive ? (block.startMs ?? props.agentStartMs) : undefined}
         silentHint={blockLive ? props.silentHint : undefined}
       />
     );
