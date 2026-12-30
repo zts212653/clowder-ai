@@ -162,16 +162,6 @@ func TestWindowsTrayPopoverLifecycleAndPaint(t *testing.T) {
 		Locale:      "zh-CN",
 		Items:       []trayPopoverItem{{TopicID: "t-1", Name: "小满", Preview: "hi", Time: "10:24", Unread: 2, Kind: "friend", IconPNG: avatar}},
 	})
-	pop.post(wmTrayPopoverShow)
-	time.Sleep(50 * time.Millisecond)
-	pop.Hide()
-	time.Sleep(30 * time.Millisecond)
-
-	// WM_MOUSEMOVE on Wails' systray callback message must drive hover even when
-	// NIF_SHOWTIP suppresses NIN_POPUPOPEN, and click events must dismiss it.
-	// Assert popover visibility transitions through the real Win32 message loop so
-	// the test works in both interactive desktops and non-interactive SSH sessions
-	// (where GetCursorPos returns false and IsWindowVisible stays false).
 	waitVisible := func(want bool, msg string) {
 		deadline := time.Now().Add(800 * time.Millisecond)
 		for time.Now().Before(deadline) {
@@ -182,6 +172,16 @@ func TestWindowsTrayPopoverLifecycleAndPaint(t *testing.T) {
 		}
 		t.Fatal(msg)
 	}
+	pop.post(wmTrayPopoverShow)
+	waitVisible(true, "expected wmTrayPopoverShow to show popover")
+	pop.Hide()
+	waitVisible(false, "expected Hide() to hide popover")
+
+	// WM_MOUSEMOVE on Wails' systray callback message must drive hover even when
+	// NIF_SHOWTIP suppresses NIN_POPUPOPEN, and click events must dismiss it.
+	// Assert popover visibility transitions through the real Win32 message loop so
+	// the test works in both interactive desktops and non-interactive SSH sessions
+	// (where GetCursorPos returns false and IsWindowVisible stays false).
 	trayHoverWindowProc(0, wmWailsSystray, 0, w32.WM_MOUSEMOVE)
 	waitVisible(true, "expected WM_MOUSEMOVE via trayHoverWindowProc to show popover")
 	if _, _, hasCursor := w32.GetCursorPos(); hasCursor {
