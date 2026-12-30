@@ -28,6 +28,10 @@ func TestKeychainCommandCallsAreGated(t *testing.T) {
 		"internal/accounts/keyring.go:runDarwinSecurity":                     true,
 		"internal/updater/codesign_darwin.go:listLocalMacCodesignIdentities": true, // read-only find-identity; gated off under testing.Testing()
 	}
+	allowedGenericSubcmd := map[string]string{
+		"find-generic-password": "internal/accounts/keyring.go:readDarwinKeychain",
+		"add-generic-password":  "internal/accounts/keyring.go:writeDarwinKeychain",
+	}
 
 	fset := token.NewFileSet()
 	for _, root := range []string{"internal", "cmd"} {
@@ -63,22 +67,31 @@ func TestKeychainCommandCallsAreGated(t *testing.T) {
 				}
 				key := relSlash + ":" + fn.Name.Name
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
-					call, ok := n.(*ast.CallExpr)
-					if !ok {
+					var elems []ast.Expr
+					switch x := n.(type) {
+					case *ast.CallExpr:
+						elems = x.Args
+					case *ast.CompositeLit:
+						elems = x.Elts
+					default:
 						return true
 					}
-					for _, arg := range call.Args {
+					for _, arg := range elems {
 						lit, ok := arg.(*ast.BasicLit)
 						if !ok || lit.Kind != token.STRING {
 							continue
 						}
 						val, err := strconv.Unquote(lit.Value)
-						if err != nil || val != "security" {
+						if err != nil {
 							continue
 						}
-						if !allowed[key] {
+						if val == "security" && !allowed[key] {
 							pos := fset.Position(lit.Pos())
 							t.Errorf("%s:%d: direct macOS \"security\" invocation in %s; route through runDarwinSecurity (or an allowKeychain-gated helper)", relSlash, pos.Line, fn.Name.Name)
+						}
+						if wantKey, guarded := allowedGenericSubcmd[val]; guarded && key != wantKey {
+							pos := fset.Position(lit.Pos())
+							t.Errorf("%s:%d: macOS %q in %s bypasses %s", relSlash, pos.Line, val, fn.Name.Name, wantKey)
 						}
 					}
 					return true

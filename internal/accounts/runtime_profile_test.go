@@ -2,6 +2,8 @@ package accounts
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -225,10 +227,15 @@ func TestCodexKeychainRespectsAllowKeychainFlag(t *testing.T) {
 	}
 
 	var calls []string
+	var lastWrittenVal string
+	hexCodexKC := hex.EncodeToString([]byte("{\n  \"tokens\": {\"access_token\": \"kc-tok\", \"account_id\": \"kc-acct\"}\n}"))
 	m.runCmdFn = func(_ context.Context, _ string, _ []string, name string, args ...string) ([]byte, []byte, error) {
 		calls = append(calls, name+" "+strings.Join(args, " "))
 		if name == "security" && len(args) > 0 && args[0] == "find-generic-password" {
-			return []byte(`{"tokens":{"access_token":"kc-tok","account_id":"kc-acct"}}`), nil, nil
+			return []byte(hexCodexKC + "\n"), nil, nil
+		}
+		if name == "security" && len(args) > 1 && args[0] == "add-generic-password" {
+			lastWrittenVal = args[len(args)-1]
 		}
 		return nil, nil, nil
 	}
@@ -248,12 +255,12 @@ func TestCodexKeychainRespectsAllowKeychainFlag(t *testing.T) {
 		return
 	}
 
-	// With allowKeychain == true (production behavior), darwin keyring mode reads and writes Keychain.
+	// With allowKeychain == true (production behavior), darwin keyring mode decodes hex reads and writes compact single-line JSON.
 	m.allowKeychain = true
 	if raw, ok := m.readCodexLiveRaw(ctx, home); !ok || !strings.Contains(string(raw), "kc-tok") {
 		t.Fatalf("expected keychain read when allowKeychain=true, got ok=%v raw=%q", ok, string(raw))
 	}
-	if err := m.writeCodexLiveRaw(ctx, home, []byte(`{"tokens":{"access_token":"kc-tok-v2"}}`)); err != nil {
+	if err := m.writeCodexLiveRaw(ctx, home, []byte("{\n  \"tokens\": {\"access_token\": \"kc-tok-v2\"}\n}")); err != nil {
 		t.Fatalf("writeCodexLiveRaw(allowKeychain=true): %v", err)
 	}
 	wantAcct := codexKeychainAccount(home)
@@ -263,6 +270,9 @@ func TestCodexKeychainRespectsAllowKeychainFlag(t *testing.T) {
 	}
 	if !strings.Contains(joined, "security add-generic-password -U -s Codex Auth -a "+wantAcct+" -w") {
 		t.Fatalf("expected add-generic-password call for %s, got:\n%s", wantAcct, joined)
+	}
+	if lastWrittenVal != `{"tokens":{"access_token":"kc-tok-v2"}}` {
+		t.Fatalf("expected compact single-line JSON written to Codex Keychain, got %q", lastWrittenVal)
 	}
 
 	// In "auto" mode, fresher Keychain token must beat a stale leftover auth.json, while a newer auth.json wins.
@@ -289,6 +299,132 @@ func TestCodexKeychainRespectsAllowKeychainFlag(t *testing.T) {
 	}
 	if raw, ok := m.readCodexLiveRaw(ctx, home); !ok || !strings.Contains(string(raw), "file-newest") {
 		t.Fatalf("auto mode must prefer strictly newer auth.json over older keychain, got ok=%v raw=%q", ok, string(raw))
+	}
+}
+
+func TestDarwinSecurityPayloadCodec(t *testing.T) {
+	t.Parallel()
+	isPrintableASCII := func(b []byte) bool {
+		for _, c := range b {
+			if c < 0x20 || c >= 0x7f {
+				return false
+			}
+		}
+		return true
+	}
+	for _, tc := range []struct {
+		name, in, want string
+		checkJSON      map[string]any
+	}{
+		{"multiline_ascii", "{\r\n  \"claudeAiOauth\": {\n    \"accessToken\": \"sk-tok\",\n    \"expiresAt\": 1999999999000\n  }\n}\n", `{"claudeAiOauth":{"accessToken":"sk-tok","expiresAt":1999999999000}}`, nil},
+		{"utf8_emoji_del", "{\n  \"org\": \"猫咖\\\\🐱\x7f\",\n  \"tok\": \"abc\"\n}", "", map[string]any{"org": "猫咖\\🐱\x7f", "tok": "abc"}},
+		{"go_keyring_passthrough", "  go-keyring-base64:eyJ0b2siOiIxIn0=\n", "go-keyring-base64:eyJ0b2siOiIxIn0=", nil},
+		{"blank", "  \n\t ", "", nil},
+	} {
+		got := encodeDarwinSecurityPayload([]byte(tc.in))
+		if tc.checkJSON != nil {
+			var parsed map[string]any
+			if !isPrintableASCII(got) || json.Unmarshal(got, &parsed) != nil {
+				t.Fatalf("%s: expected printable ASCII JSON, got %q", tc.name, got)
+			}
+			for k, want := range tc.checkJSON {
+				if parsed[k] != want {
+					t.Fatalf("%s: key %q got %q, want %q", tc.name, k, parsed[k], want)
+				}
+			}
+		} else if string(got) != tc.want {
+			t.Fatalf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	multiline := "{\n  \"claudeAiOauth\": {\"accessToken\": \"sk-hex\"}\n}"
+	utf8JSON := `{"org":"猫咖"}`
+	for _, tc := range []struct {
+		name, stdout, want string
+		fromHex            bool
+	}{
+		{"plain_json", `{"a":1}` + "\n", `{"a":1}`, false},
+		{"hex_multiline", hex.EncodeToString([]byte(multiline)) + "\n", multiline, true},
+		{"hex_utf8", hex.EncodeToString([]byte(utf8JSON)) + "\n", utf8JSON, true},
+		{"hex_go_keyring", hex.EncodeToString([]byte("go-keyring-base64:YWJj\n")), "go-keyring-base64:YWJj", true},
+		{"literal_hex_token", "deadbeef0123456789abcdef\n", "deadbeef0123456789abcdef", false},
+		{"literal_ascii_hex", "7b7d\n", "7b7d", false},
+	} {
+		if got, fromHex := decodeDarwinSecurityPassword([]byte(tc.stdout)); string(got) != tc.want || fromHex != tc.fromHex {
+			t.Fatalf("%s: got (%q, %v), want (%q, %v)", tc.name, got, fromHex, tc.want, tc.fromHex)
+		}
+	}
+}
+
+func TestClaudeDarwinKeychainExactAccountAndSelfHeal(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Keychain test")
+	}
+	ctx := context.Background()
+	multiline := "{\n  \"claudeAiOauth\": {\n    \"accessToken\": \"sk-ant-oat01-cl\",\n    \"expiresAt\": 1999999999000,\n    \"org\": \"猫咖\"\n  }\n}"
+	compact := `{"claudeAiOauth":{"accessToken":"sk-ant-oat01-cl","expiresAt":1999999999000,"org":"\u732b\u5496"}}`
+	hexMultiline := hex.EncodeToString([]byte(multiline)) + "\n"
+
+	for _, tc := range []struct {
+		name       string
+		userEnv    string
+		customDir  bool
+		ownerAcct  string
+		storedOut  string
+		wantOK     bool
+		wantWrites int
+	}{
+		{"host_user_hex_self_heals", "alice", false, "alice", hexMultiline, true, 1},
+		{"host_user_plain_no_rewrite", "alice", false, "alice", compact + "\n", true, 0},
+		{"other_user_only_misses", "alice", false, "former-user", hexMultiline, false, 0},
+		{"custom_dir_hex_no_self_heal", "alice", true, "alice", hexMultiline, true, 0},
+		{"unset_user_hex_no_self_heal", "", false, "unknown", hexMultiline, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("USER", tc.userEnv)
+			dir := filepath.Join(t.TempDir(), "claude")
+			m := NewManager(filepath.Join(t.TempDir(), "accounts.json"))
+			m.allowKeychain = true
+			writes, lastWriteVal := 0, ""
+			m.runCmdFn = func(_ context.Context, _ string, _ []string, name string, args ...string) ([]byte, []byte, error) {
+				if name != "security" || len(args) < 4 {
+					return nil, nil, errors.New("unexpected command")
+				}
+				var acct, val string
+				for i := 1; i+1 < len(args); i++ {
+					if args[i] == "-a" {
+						acct, i = args[i+1], i+1
+					} else if args[i] == "-w" {
+						val, i = args[i+1], i+1
+					}
+				}
+				if args[0] == "find-generic-password" && acct == tc.ownerAcct {
+					return []byte(tc.storedOut), nil, nil
+				}
+				if args[0] == "add-generic-password" && acct == tc.ownerAcct {
+					writes++
+					lastWriteVal = val
+					return nil, nil, nil
+				}
+				return nil, nil, errors.New("not found")
+			}
+
+			got, ok := m.readClaudeKeychainRaw(ctx, dir, tc.customDir)
+			if ok != tc.wantOK || writes != tc.wantWrites {
+				t.Fatalf("got ok=%v writes=%d, want ok=%v writes=%d (raw=%q)", ok, writes, tc.wantOK, tc.wantWrites, got)
+			}
+			if tc.wantOK && !strings.Contains(string(got), "sk-ant-oat01-cl") {
+				t.Fatalf("unexpected decoded payload: %q", got)
+			}
+			if tc.wantWrites > 0 && lastWriteVal != compact {
+				t.Fatalf("self-heal wrote %q, want %q", lastWriteVal, compact)
+			}
+			if tc.name == "host_user_plain_no_rewrite" {
+				if err := m.writeClaudeKeychainRaw(ctx, dir, false, []byte(multiline)); err != nil || lastWriteVal != compact {
+					t.Fatalf("writeClaudeKeychainRaw err=%v val=%q want=%q", err, lastWriteVal, compact)
+				}
+			}
+		})
 	}
 }
 
