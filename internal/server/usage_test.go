@@ -151,13 +151,17 @@ func TestUsageBillingResolverClassifiesAccountsAndProviderKeys(t *testing.T) {
 			{ID: "p1", Adapter: accounts.AdapterPi, User: "pi-ultra", Plan: "Ultra", AuthKind: accounts.AuthKindProfile},
 			{ID: "p2", Adapter: accounts.AdapterPi, Alias: "Pi BYOK", AuthKind: accounts.AuthKindProfile},
 		},
-		Providers: []accounts.APIProviderView{{Name: "Shared", Keys: []accounts.APIProviderKeyView{{Alias: "默认 Key"}, {Alias: "KeyB"}}}},
+		Providers: []accounts.APIProviderView{
+			{Name: "Shared", Keys: []accounts.APIProviderKeyView{{Alias: "默认 Key"}, {Alias: "KeyB"}}},
+			{Name: "Go Sub", Preset: "opencode-go", BaseURL: "https://opencode.ai/inference/go", Keys: []accounts.APIProviderKeyView{{Alias: "默认 Key"}, {Alias: "KeyB"}}},
+		},
 	}
 	resolve := billingResolverFromSnapshot(snap)
 	cases := []struct{ adapter, account, want string }{
 		{"codex", "主号", "subscription"}, {"deepseek", "ds@example.com", "api"},
-		{"pi", "pi-ultra", "subscription"}, {"pi", "Pi BYOK", "api"},
+		{"pi", "pi-ultra", "subscription"}, {"pi", "Pi BYOK", "unknown"},
 		{"opencode", "Shared", "api"}, {"codex", "Shared · KeyB", "api"},
+		{"opencode", "Go Sub", "subscription"}, {"deepseek", "Go Sub · KeyB", "subscription"},
 		{"codex", "", "unknown"}, {"codex", "missing", "unknown"},
 	}
 	for _, tc := range cases {
@@ -272,16 +276,16 @@ func TestUsageRequestsCSVFormulaInjectionAndHeaders(t *testing.T) {
 			t.Fatalf("%s: time column unexpectedly prefixed: %q", tc.name, row[0])
 		}
 		if row[1] != tc.wantTopic || row[2] != "'+proj-danger" || row[3] != "'@agent-bot" ||
-			row[4] != tc.wantAdapter || row[5] != tc.wantModel || row[6] != "complete" || row[20] != tc.wantError {
+			row[4] != tc.wantAdapter || row[5] != tc.wantModel || row[6] != "complete" || row[19] != tc.wantError || row[20] != "unknown" {
 			t.Fatalf("%s: row mismatch: %#v", tc.name, row)
 		}
-		for _, idx := range []int{7, 8, 9, 10, 11, 12, 13, 16, 17, 18, 19} {
+		for _, idx := range []int{7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18} {
 			if strings.HasPrefix(row[idx], "'") {
 				t.Fatalf("%s: numeric col %d unexpectedly prefixed: %q", tc.name, idx, row[idx])
 			}
 		}
-		if row[16] != "8005" || row[17] != "4" || row[19] != "2" {
-			t.Fatalf("%s: unexpected numeric metrics duration=%q ttft=%q tools=%q", tc.name, row[16], row[17], row[19])
+		if row[15] != "8005" || row[16] != "4" || row[18] != "2" {
+			t.Fatalf("%s: unexpected numeric metrics duration=%q ttft=%q tools=%q", tc.name, row[15], row[16], row[18])
 		}
 	}
 

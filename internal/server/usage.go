@@ -39,11 +39,12 @@ func accountBillingKind(acc accounts.AccountView) string {
 		return "subscription"
 	}
 	switch strings.ToLower(strings.TrimSpace(acc.AuthKind)) {
-	case accounts.AuthKindAPIKey, accounts.AuthKindProfile:
+	case accounts.AuthKindAPIKey:
 		return "api"
 	case accounts.AuthKindOAuth, accounts.AuthKindSetupToken:
 		return "subscription"
 	}
+	// Generic profiles (e.g. OpenCode official login or Pi BYOK) cannot prove how billing works.
 	return "unknown"
 }
 
@@ -58,16 +59,20 @@ func billingResolverFromSnapshot(snap accounts.ListSnapshot) usage.BillingResolv
 			}
 		}
 	}
-	providerAliases := map[string]bool{}
+	providerAliases := map[string]string{}
 	for _, prov := range snap.Providers {
 		name := strings.TrimSpace(prov.Name)
 		if name == "" {
 			continue
 		}
-		providerAliases[strings.ToLower(name)] = true
+		kind := "api"
+		if prov.Preset == "opencode-go" && usage.IsOpenCodeGoURL(prov.BaseURL) {
+			kind = "subscription"
+		}
+		providerAliases[strings.ToLower(name)] = kind
 		for _, key := range prov.Keys {
 			if alias := strings.TrimSpace(key.Alias); alias != "" && alias != "默认 Key" {
-				providerAliases[strings.ToLower(name+" · "+alias)] = true
+				providerAliases[strings.ToLower(name+" · "+alias)] = kind
 			}
 		}
 	}
@@ -79,8 +84,8 @@ func billingResolverFromSnapshot(snap accounts.ListSnapshot) usage.BillingResolv
 		if kind, ok := kinds[strings.ToLower(strings.TrimSpace(adapter))+"\x00"+acct]; ok {
 			return kind
 		}
-		if providerAliases[acct] {
-			return "api"
+		if kind, ok := providerAliases[acct]; ok {
+			return kind
 		}
 		return "unknown"
 	}

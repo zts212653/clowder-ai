@@ -335,7 +335,7 @@ func WriteCSV(ctx context.Context, st *store.Store, w io.Writer, periodRaw, from
 	header := []string{
 		"time", "topic", "project", "agent", "adapter", "model", "status",
 		"input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens", "reasoning_tokens", "total_tokens",
-		"cost_usd", "price_source", "billing_kind", "duration_ms", "ttft_ms", "tps", "tool_calls", "error",
+		"cost_usd", "price_source", "duration_ms", "ttft_ms", "tps", "tool_calls", "error", "billing_kind",
 	}
 	if err := cw.Write(header); err != nil {
 		return err
@@ -357,12 +357,12 @@ func WriteCSV(ctx context.Context, st *store.Store, w io.Writer, periodRaw, from
 			strconv.Itoa(r.TotalTokens),
 			fmt.Sprintf("%.6f", r.CostUSD),
 			sanitizeCSVCell(r.PriceSource),
-			sanitizeCSVCell(r.BillingKind),
 			strconv.FormatInt(r.DurationMS, 10),
 			strconv.FormatInt(r.TTFTMS, 10),
 			fmt.Sprintf("%.1f", r.TPS),
 			strconv.Itoa(r.ToolCalls),
 			sanitizeCSVCell(r.ErrorText),
+			sanitizeCSVCell(r.BillingKind),
 		}
 		if err := cw.Write(rec); err != nil {
 			return err

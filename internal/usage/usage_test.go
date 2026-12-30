@@ -861,18 +861,18 @@ func TestWriteCSVNeutralizesFormulaInjection(t *testing.T) {
 	if rFormula[7] != "120" || rFormula[8] != "10" || rFormula[9] != "5" || rFormula[10] != "32" || rFormula[11] != "3" || rFormula[12] != "167" {
 		t.Fatalf("unexpected token cols: %#v", rFormula[7:13])
 	}
-	if rFormula[13] != "0.000000" || rFormula[14] != "unpriced" || rFormula[15] != "unknown" || rFormula[16] != "8005" || rFormula[17] != "4" || rFormula[18] != "4.0" || rFormula[19] != "1" {
-		t.Fatalf("unexpected metric cols: %#v", rFormula[13:20])
+	if rFormula[13] != "0.000000" || rFormula[14] != "unpriced" || rFormula[15] != "8005" || rFormula[16] != "4" || rFormula[17] != "4.0" || rFormula[18] != "1" {
+		t.Fatalf("unexpected metric cols: %#v", rFormula[13:19])
 	}
-	if rFormula[20] != "'  -1+1" {
-		t.Fatalf("error=%q", rFormula[20])
+	if rFormula[19] != "'  -1+1" {
+		t.Fatalf("error=%q", rFormula[19])
 	}
 
 	rNormal := byInput["500"]
 	if rNormal == nil {
 		t.Fatalf("missing normal row")
 	}
-	if rNormal[1] != "正常话题, \"引号\"\n换行" || rNormal[4] != "claude" || rNormal[5] != "claude-sonnet-4-6" || rNormal[20] != "ok: x=1" {
+	if rNormal[1] != "正常话题, \"引号\"\n换行" || rNormal[4] != "claude" || rNormal[5] != "claude-sonnet-4-6" || rNormal[19] != "ok: x=1" {
 		t.Fatalf("normal row unexpectedly altered: %#v", rNormal)
 	}
 }

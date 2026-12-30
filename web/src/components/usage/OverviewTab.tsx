@@ -219,8 +219,8 @@ function UsageCostCaveat({
       className="usage-sec-head"
       style={{ fontSize: "0.85714rem", color: "var(--ink-3)", fontVariantNumeric: "tabular-nums", flexWrap: "wrap" }}
       title={L(
-        "按当前单价设置重算；未计价调用按 $0 未计入。订阅池为等价 API 市值，按量 API 才近似实付。",
-        "Recalculated from current price settings; unpriced calls count as $0 and are excluded. Subscription pool is API list-price equivalent; only pay-as-you-go API approximates actual spend.",
+        "按当前单价设置重算；未计价调用按 $0 未计入。按量/订阅归属按当前账号推断，费用含 CLI 报价与目录标价估算。",
+        "Recalculated from current price settings; unpriced calls count as $0 and are excluded. Billing kind is inferred from the current account; costs include CLI-reported and catalog list-price estimates.",
       )}
     >
       <span>

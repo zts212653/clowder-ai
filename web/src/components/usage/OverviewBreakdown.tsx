@@ -118,10 +118,12 @@ function BreakdownModelsSection({
                 <div className="usage-row-who">
                   <div className="usage-row-text">
                     <span className="usage-row-name">{m.displayName || m.model || L("未记录模型", "Unknown model")}</span>
-                    <span className="usage-row-sub">
-                      {m.model && m.displayName && m.displayName !== m.model ? `${m.model} · ` : ""}
-                      {m.model ? m.adapter || "model" : L("早期历史记录未存模型名", "Legacy record without model name")} · {L("缓存命中", "Cache hit")} {Math.round(m.totals.cacheHitRate * 100)}%
-                      {m.mixedEstimate ? ` · ${L("混合上限估算", "mixed upper bound")}` : ""}
+                    <span className="usage-row-sub" style={m.mixedEstimate ? { display: "flex", alignItems: "center", minWidth: 0 } : undefined}>
+                      {m.mixedEstimate && <span style={{ flexShrink: 0 }}>{L("混合上限估算", "mixed upper bound")} · </span>}
+                      <span style={m.mixedEstimate ? { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } : undefined}>
+                        {m.model && m.displayName && m.displayName !== m.model ? `${m.model} · ` : ""}
+                        {m.model ? m.adapter || "model" : L("早期历史记录未存模型名", "Legacy record without model name")} · {L("缓存命中", "Cache hit")} {Math.round(m.totals.cacheHitRate * 100)}%
+                      </span>
                     </span>
                   </div>
                 </div>
