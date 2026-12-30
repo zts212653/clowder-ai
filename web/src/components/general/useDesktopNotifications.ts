@@ -141,6 +141,7 @@ async function runPreviewDesktopNotification(
   setTestSent: React.Dispatch<React.SetStateAction<boolean>>,
   setTestRingKey: React.Dispatch<React.SetStateAction<number>>,
   setTestNoticeMsg: React.Dispatch<React.SetStateAction<string>>,
+  setDesktopPerm: React.Dispatch<React.SetStateAction<DesktopPermissionState>>,
   L: TranslateFn,
 ) {
   const ok = await sendPreviewDesktopNotification({
@@ -164,6 +165,7 @@ async function runPreviewDesktopNotification(
     }, 2200);
   } else {
     setTestSent(false);
+    if (desktopApp) void refreshDesktopPermissionState().then(setDesktopPerm);
     setTestNoticeMsg(
       desktopApp
         ? L("发送失败，请检查系统通知设置是否允许 Clowder AI 提醒", "Failed to send. Check that system notifications are allowed for Clowder.")
@@ -238,7 +240,7 @@ export function useDesktopNotifications(
     setTestNoticeMsg("");
     if (desktopPerm !== "granted") return;
     await runPreviewDesktopNotification(
-      notificationPrefs, desktopApp, testSentTimerRef, setTestSent, setTestRingKey, setTestNoticeMsg, L,
+      notificationPrefs, desktopApp, testSentTimerRef, setTestSent, setTestRingKey, setTestNoticeMsg, setDesktopPerm, L,
     );
   };
 

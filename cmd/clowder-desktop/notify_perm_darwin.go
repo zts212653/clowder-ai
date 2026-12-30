@@ -75,3 +75,9 @@ func canOpenOSNotificationSettings() bool {
 func openOSNotificationSettings() error {
 	return opener.OpenNotificationSettings()
 }
+
+func prepareNativeNotifications(_ *notifications.NotificationService) {}
+
+func sendNativeNotification(ns *notifications.NotificationService, opts notifications.NotificationOptions) error {
+	return ns.SendNotification(opts)
+}

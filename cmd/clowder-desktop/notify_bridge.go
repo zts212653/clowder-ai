@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/opener"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -110,10 +111,11 @@ func (s *safeNotificationService) ServiceName() string {
 
 func (s *safeNotificationService) ServiceStartup(ctx context.Context, options application.ServiceOptions) error {
 	if err := s.ns.ServiceStartup(ctx, options); err != nil {
-		log.Printf("warn: native desktop notifications unavailable: %v", err)
+		applog.Warn("desktop", "notify.startup_failed", "err", err)
 		s.available.Store(false)
 		return nil
 	}
+	prepareNativeNotifications(s.ns)
 	s.available.Store(true)
 	return nil
 }
@@ -160,7 +162,7 @@ func (s *safeNotificationService) Send(req notifySendRequest) error {
 	if err != nil {
 		return err
 	}
-	return s.ns.SendNotification(opts)
+	return sendNativeNotification(s.ns, opts)
 }
 
 func (s *safeNotificationService) Clear(tag string) error {
@@ -685,6 +687,7 @@ func (b *desktopBridge) handleNotify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := b.notifier.Send(req); err != nil {
+		applog.Warn("desktop", "notify.send_failed", "err", err)
 		writeBridgeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
