@@ -130,6 +130,7 @@ type FriendIncomingDelivery struct {
 	MatchedAgentID     string
 	MatchedOrigin      bool // true if MatchedTopicID is a work topic that originated the thread
 	MatchedDirectHuman bool // true if replying to a human direct-send turn in the friend topic
+	SuppressAutoWake   bool // true for plaza/unverified or muted friends: persist unread without burning tokens waking a cat
 }
 
 // FriendIncomingOutcome reports which local topic and cat received the incoming message.
@@ -508,8 +509,9 @@ func (e *Engine) deliverFriendToThreadTopic(
 	}
 	e.broker.Publish(targetTopic.ID, SSEEvent{Type: "message_created", Data: msg})
 
-	if in.MatchedDirectHuman {
-		// Reply to a legacy human direct-send message lands quietly with unread highlight without waking the local host cat.
+	if in.MatchedDirectHuman || in.SuppressAutoWake {
+		// Reply to a legacy human direct-send turn or incoming mail from a manual-wake/muted friend
+		// lands quietly with unread highlight without automatically burning tokens waking a local cat.
 		if updatedTopic, gerr := e.store.GetTopic(ctx, targetTopic.ID); gerr == nil {
 			e.publishTopicUpdated(updatedTopic)
 		}

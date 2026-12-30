@@ -47,6 +47,10 @@ export interface FriendView {
   shareNote?: string;
   exposedCatIds?: string[];
   muted?: boolean;
+  incomingCatWake?: "auto" | "manual";
+  source?: string;
+  sourceLabel?: string;
+  sourceNote?: string;
   cats: FriendCat[];
   addedAt: string;
   lastContactAt?: string;
@@ -66,6 +70,8 @@ export interface FriendRequestView {
   deviceName?: string;
   alias?: string;
   note?: string;
+  source?: string;
+  sourceLabel?: string;
   cats: FriendCat[];
   delivery?: FriendRequestDelivery;
   requestedAt: string;
@@ -89,6 +95,7 @@ export interface FriendsSnapshot {
   friends: FriendView[];
   incomingRequests: FriendRequestView[];
   outgoingRequests: FriendRequestView[];
+  blockedDeviceIds?: string[];
 }
 
 export interface FriendCard {
@@ -224,7 +231,15 @@ export const friendsApi = {
     ),
   updateFriend: async (
     deviceId: string,
-    patch: { replyPolicy?: "auto" | "ask_before_send"; name?: string; manualLanAddrs?: string[]; shareNote?: string; exposedCatIds?: string[]; muted?: boolean },
+    patch: {
+      replyPolicy?: "auto" | "ask_before_send";
+      name?: string;
+      manualLanAddrs?: string[];
+      shareNote?: string;
+      exposedCatIds?: string[];
+      muted?: boolean;
+      incomingCatWake?: "auto" | "manual";
+    },
   ) => {
     const snap = await req<FriendsSnapshot>(`/api/v1/friends/${encodeURIComponent(deviceId)}`, {
       method: "PATCH",
@@ -237,6 +252,18 @@ export const friendsApi = {
   },
   removeFriend: (deviceId: string) =>
     req<FriendsSnapshot>(`/api/v1/friends/${encodeURIComponent(deviceId)}`, {
+      method: "DELETE",
+    }),
+  blockFriend: (deviceId: string, opts?: { report?: boolean; reason?: string }) =>
+    req<{ snapshot: FriendsSnapshot; reported: boolean; reportError?: string }>(
+      `/api/v1/friends/${encodeURIComponent(deviceId)}/block`,
+      {
+        method: "POST",
+        body: JSON.stringify(opts ?? {}),
+      },
+    ),
+  unblockFriend: (deviceId: string) =>
+    req<FriendsSnapshot>(`/api/v1/friends/blocked/${encodeURIComponent(deviceId)}`, {
       method: "DELETE",
     }),
   probeFriend: (deviceId: string) =>

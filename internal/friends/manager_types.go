@@ -98,25 +98,29 @@ type LivePeerState struct {
 
 // FriendView is the public view returned to the UI and CLI.
 type FriendView struct {
-	ReplyPolicy    string       `json:"replyPolicy"`
-	DeviceID       string       `json:"deviceId"`
-	FriendID       string       `json:"friendId"`
-	Fingerprint    string       `json:"fingerprint"`
-	ShareNote      string       `json:"shareNote,omitempty"`
-	ExposedCatIDs  []string     `json:"exposedCatIds"`
-	Muted          bool         `json:"muted"`
-	Name           string       `json:"name"`
-	Avatar         string       `json:"avatar,omitempty"`
-	DeviceName     string       `json:"deviceName,omitempty"`
-	RelayURL       string       `json:"relayUrl,omitempty"`
-	LANAddrs       []string     `json:"lanAddrs"`
-	ManualLANAddrs []string     `json:"manualLanAddrs"`
-	Cats           []FriendCat  `json:"cats"`
-	AddedAt        string       `json:"addedAt"`
-	LastContactAt  string       `json:"lastContactAt,omitempty"`
-	Status         TransportVia `json:"status"`
-	LatencyMS      int64        `json:"latencyMs,omitempty"`
-	ActiveAddr     string       `json:"activeAddr,omitempty"`
+	ReplyPolicy     string       `json:"replyPolicy"`
+	DeviceID        string       `json:"deviceId"`
+	FriendID        string       `json:"friendId"`
+	Fingerprint     string       `json:"fingerprint"`
+	ShareNote       string       `json:"shareNote,omitempty"`
+	ExposedCatIDs   []string     `json:"exposedCatIds"`
+	Muted           bool         `json:"muted"`
+	IncomingCatWake string       `json:"incomingCatWake"`
+	Source          string       `json:"source,omitempty"`
+	SourceLabel     string       `json:"sourceLabel,omitempty"`
+	SourceNote      string       `json:"sourceNote,omitempty"`
+	Name            string       `json:"name"`
+	Avatar          string       `json:"avatar,omitempty"`
+	DeviceName      string       `json:"deviceName,omitempty"`
+	RelayURL        string       `json:"relayUrl,omitempty"`
+	LANAddrs        []string     `json:"lanAddrs"`
+	ManualLANAddrs  []string     `json:"manualLanAddrs"`
+	Cats            []FriendCat  `json:"cats"`
+	AddedAt         string       `json:"addedAt"`
+	LastContactAt   string       `json:"lastContactAt,omitempty"`
+	Status          TransportVia `json:"status"`
+	LatencyMS       int64        `json:"latencyMs,omitempty"`
+	ActiveAddr      string       `json:"activeAddr,omitempty"`
 }
 
 // FriendRequestView is the public view of a pending incoming or outgoing friend request.
@@ -129,6 +133,8 @@ type FriendRequestView struct {
 	DeviceName  string      `json:"deviceName,omitempty"`
 	Alias       string      `json:"alias,omitempty"`
 	Note        string      `json:"note,omitempty"`
+	Source      string      `json:"source,omitempty"`
+	SourceLabel string      `json:"sourceLabel,omitempty"`
 	Cats        []FriendCat `json:"cats"`
 	Delivery    string      `json:"delivery,omitempty"` // "delivered" | "mailbox" | "local" (outgoing only)
 	RequestedAt string      `json:"requestedAt"`
@@ -161,6 +167,7 @@ type SnapshotView struct {
 	Friends             []FriendView        `json:"friends"`
 	IncomingRequests    []FriendRequestView `json:"incomingRequests"`
 	OutgoingRequests    []FriendRequestView `json:"outgoingRequests"`
+	BlockedDeviceIDs    []string            `json:"blockedDeviceIds"`
 }
 
 // PeerFileRef carries end-to-end encrypted file metadata inside a 1v1 friend message.
@@ -258,14 +265,16 @@ type AgentProvider func(ctx context.Context) ([]store.Agent, error)
 type IncomingHandler func(ctx context.Context, msg IncomingMessage) (IncomingResult, error)
 
 type friendRequestPayload struct {
-	ReqID      string      `json:"reqId"`
-	Name       string      `json:"name"`
-	Avatar     string      `json:"avatar,omitempty"`
-	DeviceName string      `json:"deviceName,omitempty"`
-	Note       string      `json:"note,omitempty"`
-	RelayURL   string      `json:"relayUrl,omitempty"`
-	LANAddrs   []string    `json:"lanAddrs,omitempty"`
-	Cats       []FriendCat `json:"cats,omitempty"`
+	ReqID       string      `json:"reqId"`
+	Name        string      `json:"name"`
+	Avatar      string      `json:"avatar,omitempty"`
+	DeviceName  string      `json:"deviceName,omitempty"`
+	Note        string      `json:"note,omitempty"`
+	Source      string      `json:"source,omitempty"`
+	SourceLabel string      `json:"sourceLabel,omitempty"`
+	RelayURL    string      `json:"relayUrl,omitempty"`
+	LANAddrs    []string    `json:"lanAddrs,omitempty"`
+	Cats        []FriendCat `json:"cats,omitempty"`
 }
 
 type friendRequestRespPayload struct {

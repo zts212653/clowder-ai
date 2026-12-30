@@ -2,9 +2,11 @@ package friends
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -40,6 +42,9 @@ type Manager struct {
 	onDevicesUpdatedFn func(OwnedNodesSnapshot)
 	hasGroupsFn        func() bool
 	onGroupLANFileFn   func(ctx context.Context, senderDeviceID, groupID string, ref PeerFileRef, stream *lanBundleStream) error
+	isBlockedFn        func(deviceID string) bool
+	onBlockSyncFn      func(deviceID string, blocked bool)
+	isPlazaClosedFn    func() bool
 
 	mailboxMu      sync.Mutex
 	mailboxSyncing bool
@@ -52,6 +57,9 @@ type Manager struct {
 	msgRateByPeer         map[string][]time.Time
 	msgRateLimit          int
 	msgRateWindow         time.Duration
+	newThreadRateByPeer   map[string][]time.Time
+	newThreadRateLimit    int
+	newThreadRateWindow   time.Duration
 	sendOfflineRetryDelay time.Duration
 
 	dataDir        string
@@ -70,18 +78,21 @@ func NewManager(configPath string, relayMgr *relay.Manager, agentsFn AgentProvid
 		baseDir = filepath.Dir(filepath.Clean(configPath))
 	}
 	m := &Manager{
-		store:           fs,
-		relayMgr:        relayMgr,
-		agentsFn:        agentsFn,
-		live:            make(map[string]LivePeerState),
-		deviceCats:      make(map[string][]FriendCat),
-		outgoingProbing: make(map[string]struct{}),
-		recentReplies:   make(map[string]dedupEntry),
-		inFlight:        make(map[string]*dedupFlight),
-		msgRateByPeer:   make(map[string][]time.Time),
-		msgRateLimit:    defaultFriendMsgRateLimit,
-		msgRateWindow:   defaultFriendMsgRateWindow,
-		dataDir:         baseDir,
+		store:               fs,
+		relayMgr:            relayMgr,
+		agentsFn:            agentsFn,
+		live:                make(map[string]LivePeerState),
+		deviceCats:          make(map[string][]FriendCat),
+		outgoingProbing:     make(map[string]struct{}),
+		recentReplies:       make(map[string]dedupEntry),
+		inFlight:            make(map[string]*dedupFlight),
+		msgRateByPeer:       make(map[string][]time.Time),
+		msgRateLimit:        defaultFriendMsgRateLimit,
+		msgRateWindow:       defaultFriendMsgRateWindow,
+		newThreadRateByPeer: make(map[string][]time.Time),
+		newThreadRateLimit:  defaultNewThreadRateLimit,
+		newThreadRateWindow: defaultNewThreadRateWindow,
+		dataDir:             baseDir,
 	}
 	m.bindRelay()
 	return m, nil
@@ -623,6 +634,10 @@ func (m *Manager) Snapshot(ctx context.Context) SnapshotView {
 		detected = []string{}
 	}
 
+	blocked := st.BlockedDeviceIDs
+	if blocked == nil {
+		blocked = []string{}
+	}
 	return SnapshotView{
 		Activated:           m.isActivated(st),
 		DeviceID:            devID,
@@ -641,92 +656,8 @@ func (m *Manager) Snapshot(ctx context.Context) SnapshotView {
 		Friends:             friendsView,
 		IncomingRequests:    incomingView,
 		OutgoingRequests:    outgoingView,
+		BlockedDeviceIDs:    blocked,
 	}
-}
-
-func buildRequestView(r FriendRequest, outgoing bool) FriendRequestView {
-	cats := r.Cats
-	if cats == nil {
-		cats = []FriendCat{}
-	}
-	delivery := ""
-	if outgoing {
-		delivery = EffectiveRequestDelivery(r.Delivery)
-	}
-	return FriendRequestView{
-		DeviceID:    r.DeviceID,
-		FriendID:    FormatFriendID(r.DeviceID),
-		Fingerprint: relay.FormatFingerprint(r.DeviceID),
-		Name:        r.Name,
-		Avatar:      r.Avatar,
-		DeviceName:  r.DeviceName,
-		Alias:       r.Alias,
-		Note:        r.Note,
-		Cats:        cats,
-		Delivery:    delivery,
-		RequestedAt: r.RequestedAt,
-	}
-}
-
-func buildRequestViews(list []FriendRequest, outgoing bool) []FriendRequestView {
-	out := make([]FriendRequestView, 0, len(list))
-	for _, r := range list {
-		out = append(out, buildRequestView(r, outgoing))
-	}
-	return out
-}
-
-func buildFriendViews(friends []Friend, liveCopy map[string]LivePeerState) []FriendView {
-	friendsView := make([]FriendView, 0, len(friends))
-	for _, f := range friends {
-		ls := liveCopy[f.DeviceID]
-		status := ls.Status
-		if status == "" {
-			if ls.RelayOnline {
-				status = ViaRelay
-			} else {
-				status = ViaOffline
-			}
-		}
-		lanAddrs := f.LANAddrs
-		if lanAddrs == nil {
-			lanAddrs = []string{}
-		}
-		manualAddrs := f.ManualLANAddrs
-		if manualAddrs == nil {
-			manualAddrs = []string{}
-		}
-		cats := f.Cats
-		if cats == nil {
-			cats = []FriendCat{}
-		}
-		exposedCatIDs := f.ExposedCatIDs
-		if exposedCatIDs == nil {
-			exposedCatIDs = []string{}
-		}
-		friendsView = append(friendsView, FriendView{
-			DeviceID:       f.DeviceID,
-			FriendID:       FormatFriendID(f.DeviceID),
-			Fingerprint:    relay.FormatFingerprint(f.DeviceID),
-			Name:           f.Name,
-			Avatar:         f.Avatar,
-			DeviceName:     f.DeviceName,
-			RelayURL:       f.RelayURL,
-			LANAddrs:       lanAddrs,
-			ManualLANAddrs: manualAddrs,
-			Cats:           cats,
-			AddedAt:        f.AddedAt,
-			LastContactAt:  f.LastContactAt,
-			ReplyPolicy:    EffectiveReplyPolicy(f),
-			ShareNote:      f.ShareNote,
-			ExposedCatIDs:  exposedCatIDs,
-			Muted:          f.Muted,
-			Status:         status,
-			LatencyMS:      ls.LatencyMS,
-			ActiveAddr:     ls.ActiveAddr,
-		})
-	}
-	return friendsView
 }
 
 // HasFriends reports whether at least one friend is configured (used to gate prompt injection).
@@ -779,4 +710,40 @@ func (m *Manager) ResolveOutgoingThread(req SendRequest) (string, error) {
 		return "", err
 	}
 	return threadID, nil
+}
+
+func (m *Manager) handleLANPacket(ctx context.Context, raw []byte) ([]byte, int, error) {
+	hctx, done, ok := m.bg.enterCtx(ctx)
+	if !ok {
+		return nil, http.StatusServiceUnavailable, ErrManagerClosed
+	}
+	defer done()
+	resp, err := m.handleIncomingPacket(hctx, raw, ViaLAN)
+	if err != nil {
+		status := http.StatusForbidden
+		switch {
+		case errors.Is(err, ErrManagerClosed):
+			status = http.StatusServiceUnavailable
+		case errors.Is(err, ErrRateLimited):
+			status = http.StatusTooManyRequests
+		case errors.Is(err, relay.ErrRoomFileTooLarge):
+			status = http.StatusRequestEntityTooLarge
+		}
+		return nil, status, err
+	}
+	return resp, http.StatusOK, nil
+}
+
+func (m *Manager) handleRelayPacket(ctx context.Context, fromDeviceID string, payload json.RawMessage) (json.RawMessage, error) {
+	hctx, done, ok := m.bg.enterCtx(ctx)
+	if !ok {
+		return nil, ErrManagerClosed
+	}
+	defer done()
+
+	resp, err := m.handleIncomingPacket(hctx, []byte(payload), ViaRelay)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(resp), nil
 }

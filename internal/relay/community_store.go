@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS community_profiles (
 	circles_json TEXT NOT NULL DEFAULT '[]',
 	gate_mode TEXT NOT NULL DEFAULT 'cat_screen',
 	updated_at TEXT NOT NULL,
-	banned INTEGER NOT NULL DEFAULT 0
+	banned INTEGER NOT NULL DEFAULT 0,
+	cooldown_until TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_community_profiles_now_updated ON community_profiles(now_updated_at DESC);
@@ -92,6 +93,7 @@ CREATE TABLE IF NOT EXISTS community_reports (
 );
 
 CREATE INDEX IF NOT EXISTS idx_community_reports_reporter_created ON community_reports(reporter_device_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_community_reports_target_created ON community_reports(target_type, target_id, created_at DESC);
 `
 
 // CommunityStore persists the official Cat Social plaza state in <dir>/community.db.
@@ -100,6 +102,11 @@ type CommunityStore struct {
 	mu     sync.Mutex
 	db     *sql.DB
 	dbPath string
+
+	cacheMu       sync.RWMutex
+	bannedCache   map[string]struct{}
+	cooldownCache map[string]time.Time
+	reportIPSeen  map[string]time.Time
 }
 
 // OpenCommunityStore opens (or initializes) <dir>/community.db in WAL mode and seeds default circles.
@@ -125,11 +132,18 @@ func OpenCommunityStore(dir string) (*CommunityStore, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrate community schema: %w", err)
 	}
-	s := &CommunityStore{db: db, dbPath: dbPath}
+	s := &CommunityStore{
+		db:            db,
+		dbPath:        dbPath,
+		bannedCache:   make(map[string]struct{}),
+		cooldownCache: make(map[string]time.Time),
+		reportIPSeen:  make(map[string]time.Time),
+	}
 	if err := s.seedCircles(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("seed community circles: %w", err)
 	}
+	s.loadRestrictionCache(context.Background(), time.Now().UTC())
 	return s, nil
 }
 
@@ -154,6 +168,7 @@ func ensureCommunityColumns(db *sql.DB) error {
 		return err
 	}
 	hasAvatar := false
+	hasCooldown := false
 	for rows.Next() {
 		var cid int
 		var name, colType string
@@ -166,6 +181,9 @@ func ensureCommunityColumns(db *sql.DB) error {
 		if name == "avatar" {
 			hasAvatar = true
 		}
+		if name == "cooldown_until" {
+			hasCooldown = true
+		}
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -174,6 +192,11 @@ func ensureCommunityColumns(db *sql.DB) error {
 	_ = rows.Close()
 	if !hasAvatar {
 		if _, err := db.Exec(`ALTER TABLE community_profiles ADD COLUMN avatar TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	if !hasCooldown {
+		if _, err := db.Exec(`ALTER TABLE community_profiles ADD COLUMN cooldown_until TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
 		}
 	}
@@ -202,16 +225,52 @@ func (s *CommunityStore) circleExistsLocked(ctx context.Context, circleID string
 	return err == nil, err
 }
 
-func (s *CommunityStore) isBannedLocked(ctx context.Context, deviceID string) (bool, error) {
-	var banned int
-	err := s.db.QueryRowContext(ctx, `SELECT banned FROM community_profiles WHERE device_id = ?`, deviceID).Scan(&banned)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+func (s *CommunityStore) loadRestrictionCache(ctx context.Context, now time.Time) {
+	nowTS := now.UTC().Format(time.RFC3339)
+	banned := make(map[string]struct{})
+	cooldown := make(map[string]time.Time)
+	if rows, err := s.db.QueryContext(ctx, `SELECT device_id, banned, COALESCE(cooldown_until, '') FROM community_profiles WHERE banned != 0 OR cooldown_until > ?`, nowTS); err == nil {
+		for rows.Next() {
+			var dev, untilStr string
+			var b int
+			if rows.Scan(&dev, &b, &untilStr) == nil {
+				dev = strings.ToLower(strings.TrimSpace(dev))
+				if b != 0 {
+					banned[dev] = struct{}{}
+				}
+				if ts, perr := time.Parse(time.RFC3339, untilStr); perr == nil && ts.After(now) {
+					cooldown[dev] = ts
+				}
+			}
+		}
+		_ = rows.Close()
 	}
-	if err != nil {
-		return false, err
+	since := now.UTC().Add(-24 * time.Hour).Format(time.RFC3339)
+	if rows, err := s.db.QueryContext(ctx, `
+		SELECT r.target_id, MAX(r.created_at) FROM community_reports r
+		JOIN community_profiles rep ON rep.device_id = r.reporter_device_id AND rep.banned = 0
+		WHERE r.target_type = 'profile' AND r.created_at >= ?
+		GROUP BY r.target_id HAVING COUNT(DISTINCT r.reporter_device_id) >= ?`,
+		since, CommunityAutoCooldownReports,
+	); err == nil {
+		for rows.Next() {
+			var dev, latest string
+			if rows.Scan(&dev, &latest) == nil {
+				dev = strings.ToLower(strings.TrimSpace(dev))
+				if ts, perr := time.Parse(time.RFC3339, latest); perr == nil {
+					until := ts.Add(CommunityAutoCooldownHours * time.Hour)
+					if until.After(cooldown[dev]) {
+						cooldown[dev] = until
+					}
+				}
+			}
+		}
+		_ = rows.Close()
 	}
-	return banned != 0, nil
+	s.cacheMu.Lock()
+	s.bannedCache = banned
+	s.cooldownCache = cooldown
+	s.cacheMu.Unlock()
 }
 
 func (s *CommunityStore) normalizeCirclesLocked(ctx context.Context, raw []string) ([]string, error) {
@@ -399,7 +458,7 @@ func (s *CommunityStore) UpsertProfile(ctx context.Context, deviceID, signPub st
 	if s.db == nil {
 		return CommunityProfile{}, ErrCommunityDisabled
 	}
-	if banned, err := s.isBannedLocked(ctx, deviceID); err != nil {
+	if banned, err := s.isRestrictedAtLocked(ctx, deviceID, now); err != nil {
 		return CommunityProfile{}, err
 	} else if banned {
 		return CommunityProfile{}, ErrCommunityBanned
@@ -463,8 +522,13 @@ func (s *CommunityStore) UpsertProfile(ctx context.Context, deviceID, signPub st
 	}, nil
 }
 
-// DeleteProfile permanently removes a device's public profile card (unpublish).
+// DeleteProfile permanently removes a device's public profile card (blocked while banned or cooling down).
 func (s *CommunityStore) DeleteProfile(ctx context.Context, deviceID string) error {
+	return s.DeleteProfileAt(ctx, deviceID, time.Now().UTC())
+}
+
+// DeleteProfileAt removes a device's public profile card unless restricted at now.
+func (s *CommunityStore) DeleteProfileAt(ctx context.Context, deviceID string, now time.Time) error {
 	if s == nil {
 		return ErrCommunityDisabled
 	}
@@ -472,13 +536,23 @@ func (s *CommunityStore) DeleteProfile(ctx context.Context, deviceID string) err
 	defer s.mu.Unlock()
 	if s.db == nil {
 		return ErrCommunityDisabled
+	}
+	if restricted, err := s.isRestrictedAtLocked(ctx, deviceID, now); err != nil {
+		return err
+	} else if restricted {
+		return ErrCommunityBanned
 	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM community_profiles WHERE device_id = ?`, deviceID)
 	return err
 }
 
-// GetProfile fetches a single public profile by device ID.
+// GetProfile fetches a single public profile by device ID (stripping signPub when gateMode is closed).
 func (s *CommunityStore) GetProfile(ctx context.Context, deviceID string, now time.Time) (CommunityProfile, error) {
+	return s.GetProfileForViewer(ctx, "", deviceID, now)
+}
+
+// GetProfileForViewer fetches a single public profile, preserving signPub only for self or non-closed gates.
+func (s *CommunityStore) GetProfileForViewer(ctx context.Context, viewerDeviceID, deviceID string, now time.Time) (CommunityProfile, error) {
 	if s == nil {
 		return CommunityProfile{}, ErrCommunityDisabled
 	}
@@ -487,13 +561,14 @@ func (s *CommunityStore) GetProfile(ctx context.Context, deviceID string, now ti
 	if s.db == nil {
 		return CommunityProfile{}, ErrCommunityDisabled
 	}
+	nowTS := now.UTC().Format(time.RFC3339)
 	var p CommunityProfile
 	var tagsJSON, circlesJSON string
 	err := s.db.QueryRowContext(ctx, `
 		SELECT device_id, sign_pub, display_name, COALESCE(avatar, ''), bio, now_text, now_updated_at,
 		       looking_for, tags_json, circles_json, gate_mode, updated_at
 		FROM community_profiles
-		WHERE device_id = ? AND banned = 0`, deviceID).Scan(
+		WHERE device_id = ? AND banned = 0 AND (COALESCE(cooldown_until, '') = '' OR cooldown_until <= ?)`, deviceID, nowTS).Scan(
 		&p.DeviceID, &p.SignPub, &p.DisplayName, &p.Avatar, &p.Bio, &p.NowText, &p.NowUpdatedAt,
 		&p.LookingFor, &tagsJSON, &circlesJSON, &p.GateMode, &p.UpdatedAt,
 	)
@@ -502,6 +577,9 @@ func (s *CommunityStore) GetProfile(ctx context.Context, deviceID string, now ti
 	}
 	if err != nil {
 		return CommunityProfile{}, err
+	}
+	if p.GateMode == "closed" && strings.TrimSpace(viewerDeviceID) != p.DeviceID {
+		p.SignPub = ""
 	}
 	_ = json.Unmarshal([]byte(tagsJSON), &p.Tags)
 	_ = json.Unmarshal([]byte(circlesJSON), &p.Circles)
@@ -515,13 +593,23 @@ func (s *CommunityStore) GetProfile(ctx context.Context, deviceID string, now ti
 	return p, nil
 }
 
-// ListMembers returns published member cards filtered by optional circle and search query.
+// ListMembers returns the first page of published member cards filtered by optional circle and query.
 func (s *CommunityStore) ListMembers(ctx context.Context, circleID, query string, limit int, now time.Time) ([]CommunityProfile, error) {
+	return s.ListMembersPage(ctx, circleID, query, limit, 0, now)
+}
+
+// ListMembersPage returns paginated published member cards, omitting cooling-down devices and stripping signPub for closed gates.
+func (s *CommunityStore) ListMembersPage(ctx context.Context, circleID, query string, limit, offset int, now time.Time) ([]CommunityProfile, error) {
 	if s == nil {
 		return nil, ErrCommunityDisabled
 	}
-	if limit <= 0 || limit > 100 {
-		limit = 50
+	if limit <= 0 {
+		limit = CommunityDefaultMembersLimit
+	} else if limit > CommunityMaxMembersLimit {
+		limit = CommunityMaxMembersLimit
+	}
+	if offset < 0 {
+		offset = 0
 	}
 	circleID = strings.TrimSpace(circleID)
 	q := strings.ToLower(strings.TrimSpace(query))
@@ -532,19 +620,21 @@ func (s *CommunityStore) ListMembers(ctx context.Context, circleID, query string
 		return nil, ErrCommunityDisabled
 	}
 
+	nowTS := now.UTC().Format(time.RFC3339)
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT device_id, sign_pub, display_name, COALESCE(avatar, ''), bio, now_text, now_updated_at,
 		       looking_for, tags_json, circles_json, gate_mode, updated_at
 		FROM community_profiles
-		WHERE banned = 0
+		WHERE banned = 0 AND (COALESCE(cooldown_until, '') = '' OR cooldown_until <= ?)
 		ORDER BY now_updated_at DESC, updated_at DESC
-		LIMIT 500`)
+		LIMIT 500`, nowTS)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
 	out := make([]CommunityProfile, 0, limit)
+	matched := 0
 	for rows.Next() {
 		var p CommunityProfile
 		var tagsJSON, circlesJSON string
@@ -567,6 +657,14 @@ func (s *CommunityStore) ListMembers(ctx context.Context, circleID, query string
 		}
 		if q != "" && !profileMatchesQuery(p, q) {
 			continue
+		}
+		if matched < offset {
+			matched++
+			continue
+		}
+		matched++
+		if p.GateMode == "closed" {
+			p.SignPub = ""
 		}
 		p.Stale = isCommunityProfileStale(p.NowUpdatedAt, now)
 		out = append(out, p)

@@ -18,7 +18,8 @@ var (
 	// ErrRelayDisconnected indicates the local daemon is not currently connected to the relay.
 	ErrRelayDisconnected = errors.New("relay not connected")
 	// ErrPeerOffline indicates the target peer daemon is not currently online on the relay.
-	ErrPeerOffline = errors.New("peer device offline")
+	ErrPeerOffline     = errors.New("peer device offline")
+	ErrPeerRateLimited = errors.New("peer rate limit exceeded")
 )
 
 type peerReply struct {
@@ -256,6 +257,9 @@ func (m *Manager) SendPeer(ctx context.Context, targetDeviceID string, payload j
 		if rep.errText != "" {
 			if rep.errText == "device_offline" {
 				return nil, ErrPeerOffline
+			}
+			if rep.errText == "rate_limited" {
+				return nil, ErrPeerRateLimited
 			}
 			return nil, errors.New(rep.errText)
 		}

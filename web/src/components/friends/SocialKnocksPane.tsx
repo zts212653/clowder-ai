@@ -1,4 +1,4 @@
-import { Check, Sparkles, X } from "lucide-react";
+import { Ban, Check, Sparkles, X } from "lucide-react";
 import type { FriendsSnapshot } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { formatRelativeWorkTime } from "../../lib/workFormat";
@@ -11,6 +11,7 @@ export interface SocialKnocksPaneProps {
   busyRequestId: string | null;
   onAcceptRequest: (deviceId: string) => void;
   onRejectRequest: (deviceId: string) => void;
+  onBlockRequest?: (deviceId: string) => void;
   onCancelRequest?: (deviceId: string) => void;
 }
 
@@ -21,6 +22,7 @@ export function SocialKnocksPane({
   busyRequestId,
   onAcceptRequest,
   onRejectRequest,
+  onBlockRequest,
   onCancelRequest,
 }: SocialKnocksPaneProps) {
   const { L, resolvedLocale } = useI18n();
@@ -80,7 +82,15 @@ export function SocialKnocksPane({
                   </div>
                   <span className="social-tag is-blue">
                     <Sparkles size={11} strokeWidth={2} />
-                    <span>{plazaAvailable ? L("敲门申请", "Knock") : L("好友申请", "Request")}</span>
+                    <span>
+                      {req.source === "plaza"
+                        ? req.sourceLabel && req.sourceLabel !== req.name
+                          ? L(`来自广场 · ${req.sourceLabel}`, `Plaza · ${req.sourceLabel}`)
+                          : L("来自广场", "From Plaza")
+                        : plazaAvailable
+                          ? L("敲门申请", "Knock")
+                          : L("好友申请", "Request")}
+                    </span>
                   </span>
                 </div>
 
@@ -99,6 +109,18 @@ export function SocialKnocksPane({
                       : ""}
                   </span>
                   <div className="social-inline-acts">
+                    {!remoteMode && onBlockRequest && (
+                      <button
+                        type="button"
+                        className="btn ghost btn-sm"
+                        disabled={busy}
+                        title={L("拉黑该设备，后续不再收到对方敲门", "Block this device from knocking again")}
+                        onClick={() => onBlockRequest(req.deviceId)}
+                      >
+                        <Ban size={12.5} strokeWidth={2} />
+                        <span>{L("拉黑", "Block")}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn ghost btn-sm"

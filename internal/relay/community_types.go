@@ -28,10 +28,14 @@ const (
 	CommunityMaxCommentBodyRunes = 600
 	CommunityMaxReportReason     = 240
 
-	CommunityDailyPostLimit    = 12
-	CommunityDailyCommentLimit = 60
-	CommunityDailyReportLimit  = 10
-	CommunityProfileStaleDays  = 14
+	CommunityDailyPostLimit      = 12
+	CommunityDailyCommentLimit   = 60
+	CommunityDailyReportLimit    = 10
+	CommunityProfileStaleDays    = 14
+	CommunityAutoCooldownReports = 3
+	CommunityAutoCooldownHours   = 48
+	CommunityDefaultMembersLimit = 24
+	CommunityMaxMembersLimit     = 50
 )
 
 // CommunityCircle represents a curated topic circle in the official community plaza.

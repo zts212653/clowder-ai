@@ -216,6 +216,11 @@ func (m *Manager) lookupPeerCardViaRelay(ctx context.Context, id *relay.Identity
 // into the relay's E2EE offline mailbox (when the peer's self-certifying public key is known) or
 // queued locally to auto-deliver when the peer comes online.
 func (m *Manager) AddByInput(ctx context.Context, rawInput, alias, note string) (AddFriendResult, error) {
+	return m.AddByInputWithOptions(ctx, rawInput, alias, note, AddFriendOptions{})
+}
+
+// AddByInputWithOptions sends a signed E2EE friend request with optional origin metadata (such as plaza knocks).
+func (m *Manager) AddByInputWithOptions(ctx context.Context, rawInput, alias, note string, opts AddFriendOptions) (AddFriendResult, error) {
 	id, err := m.identity()
 	if err != nil {
 		return AddFriendResult{}, err
@@ -248,6 +253,9 @@ func (m *Manager) AddByInput(ctx context.Context, rawInput, alias, note string) 
 
 	cleanNote := sanitizeDisplayLabel(note, 120)
 	cleanAlias := sanitizeDisplayLabel(alias, 48)
+	cleanSource := NormalizeFriendSource(opts.Source)
+	cleanSourceLabel := sanitizeDisplayLabel(opts.SourceLabel, 48)
+	reqOpts := AddFriendOptions{Source: cleanSource, SourceLabel: cleanSourceLabel}
 
 	// Mutual add shortcut: if this peer already sent us an incoming request, accept it immediately.
 	// If the peer had already withdrawn that request while offline, AcceptRequest cleans up the stale
@@ -276,6 +284,8 @@ func (m *Manager) AddByInput(ctx context.Context, rawInput, alias, note string) 
 			Name:        displayName,
 			Alias:       cleanAlias,
 			Note:        cleanNote,
+			Source:      cleanSource,
+			SourceLabel: cleanSourceLabel,
 			RelayURL:    card.RelayURL,
 			LANAddrs:    cleanAddrList(card.LANAddrs),
 			Delivery:    RequestDeliveryLocal,
@@ -297,7 +307,7 @@ func (m *Manager) AddByInput(ctx context.Context, rawInput, alias, note string) 
 	}
 
 	m.relayMgr.SetDemandPeerRelay(true)
-	reqID, resp, packet, via, latency, activeAddr, err := m.sendFriendRequestPacket(ctx, id, card, peerPubRaw, cleanNote)
+	reqID, resp, packet, via, latency, activeAddr, err := m.sendFriendRequestPacket(ctx, id, card, peerPubRaw, cleanNote, reqOpts)
 	if err != nil {
 		if errors.Is(err, ErrFriendOffline) {
 			displayName := sanitizeDisplayLabel(card.Name, 48)
@@ -317,6 +327,8 @@ func (m *Manager) AddByInput(ctx context.Context, rawInput, alias, note string) 
 				Name:        displayName,
 				Alias:       cleanAlias,
 				Note:        cleanNote,
+				Source:      cleanSource,
+				SourceLabel: cleanSourceLabel,
 				RelayURL:    card.RelayURL,
 				LANAddrs:    cleanAddrList(card.LANAddrs),
 				Delivery:    delivery,
@@ -338,11 +350,14 @@ func (m *Manager) AddByInput(ctx context.Context, rawInput, alias, note string) 
 	if resp.Status == "accepted" {
 		existing, wasFriend := m.store.getFriend(card.DeviceID)
 		friend := buildFriendFromCardResp(card, resp, cleanAlias, m.relayMgr.EffectiveRelayURL())
+		friend.Source = cleanSource
+		friend.SourceLabel = cleanSourceLabel
+		friend.SourceNote = cleanNote
 		if err := m.store.upsertFriend(friend); err != nil {
 			return AddFriendResult{}, err
 		}
 		if wasFriend && cleanAlias != "" && cleanAlias != existing.Name {
-			if _, _, err := m.store.updateFriendMeta(card.DeviceID, &cleanAlias, nil, nil, nil, nil, nil); err != nil {
+			if _, _, err := m.store.updateFriendMeta(card.DeviceID, &cleanAlias, nil, nil, nil, nil, nil, nil); err != nil {
 				return AddFriendResult{}, err
 			}
 			friend.Name = cleanAlias
@@ -382,6 +397,8 @@ func (m *Manager) AddByInput(ctx context.Context, rawInput, alias, note string) 
 		DeviceName:  sanitizeDisplayLabel(resp.DeviceName, 64),
 		Alias:       cleanAlias,
 		Note:        cleanNote,
+		Source:      cleanSource,
+		SourceLabel: cleanSourceLabel,
 		RelayURL:    card.RelayURL,
 		LANAddrs:    cleanAddrList(card.LANAddrs),
 		Delivery:    RequestDeliveryDelivered,
@@ -404,6 +421,7 @@ func (m *Manager) sendFriendRequestPacket(
 	card CardPayload,
 	peerPubRaw []byte,
 	note string,
+	opts AddFriendOptions,
 ) (string, friendRequestRespPayload, []byte, TransportVia, time.Duration, string, error) {
 	reqID, err := newReqID("fr_")
 	if err != nil {
@@ -412,14 +430,16 @@ func (m *Manager) sendFriendRequestPacket(
 	st := m.store.snapshot()
 	myCats, _ := m.LocalExposedCats(ctx)
 	reqBody, err := json.Marshal(friendRequestPayload{
-		ReqID:      reqID,
-		Name:       st.Profile.DisplayName,
-		Avatar:     st.Profile.Avatar,
-		DeviceName: m.relayMgr.Status().DeviceName,
-		Note:       note,
-		RelayURL:   m.relayMgr.EffectiveRelayURL(),
-		LANAddrs:   m.localLANAddrs(),
-		Cats:       myCats,
+		ReqID:       reqID,
+		Name:        st.Profile.DisplayName,
+		Avatar:      st.Profile.Avatar,
+		DeviceName:  m.relayMgr.Status().DeviceName,
+		Note:        note,
+		Source:      NormalizeFriendSource(opts.Source),
+		SourceLabel: sanitizeDisplayLabel(opts.SourceLabel, 48),
+		RelayURL:    m.relayMgr.EffectiveRelayURL(),
+		LANAddrs:    m.localLANAddrs(),
+		Cats:        myCats,
 	})
 	if err != nil {
 		return "", friendRequestRespPayload{}, nil, ViaOffline, 0, "", err
@@ -528,16 +548,24 @@ func (m *Manager) AcceptRequest(ctx context.Context, query, alias string) (Frien
 		relayURL = m.relayMgr.EffectiveRelayURL()
 	}
 
+	incomingWake := IncomingCatWakeAuto
+	if NormalizeFriendSource(req.Source) == FriendSourcePlaza {
+		incomingWake = IncomingCatWakeManual
+	}
 	friend := Friend{
-		DeviceID:   req.DeviceID,
-		SignPub:    req.SignPub,
-		Name:       displayName,
-		Avatar:     store.SanitizeUserAvatarLenient(req.Avatar),
-		DeviceName: sanitizeDisplayLabel(req.DeviceName, 64),
-		RelayURL:   relayURL,
-		LANAddrs:   cleanAddrList(req.LANAddrs),
-		Cats:       sanitizeFriendCats(req.Cats),
-		AddedAt:    time.Now().UTC().Format(time.RFC3339),
+		DeviceID:        req.DeviceID,
+		SignPub:         req.SignPub,
+		Name:            displayName,
+		Avatar:          store.SanitizeUserAvatarLenient(req.Avatar),
+		DeviceName:      sanitizeDisplayLabel(req.DeviceName, 64),
+		RelayURL:        relayURL,
+		LANAddrs:        cleanAddrList(req.LANAddrs),
+		Cats:            sanitizeFriendCats(req.Cats),
+		AddedAt:         time.Now().UTC().Format(time.RFC3339),
+		IncomingCatWake: incomingWake,
+		Source:          NormalizeFriendSource(req.Source),
+		SourceLabel:     sanitizeDisplayLabel(req.SourceLabel, 48),
+		SourceNote:      sanitizeDisplayLabel(req.Note, 120),
 	}
 
 	// Notify the requester before persisting locally so an online rejection (cancelled request)
@@ -592,7 +620,7 @@ func (m *Manager) AcceptRequest(ctx context.Context, query, alias string) (Frien
 		return FriendView{}, false, err
 	}
 	if wasFriend && cleanAlias != "" && cleanAlias != existing.Name {
-		if _, _, err := m.store.updateFriendMeta(req.DeviceID, &cleanAlias, nil, nil, nil, nil, nil); err != nil {
+		if _, _, err := m.store.updateFriendMeta(req.DeviceID, &cleanAlias, nil, nil, nil, nil, nil, nil); err != nil {
 			return FriendView{}, false, err
 		}
 		friend.Name = cleanAlias

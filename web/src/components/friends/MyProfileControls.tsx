@@ -55,16 +55,6 @@ function MySocialPolicyRows({
     }
   }
 
-  async function handleUnblock(deviceId: string) {
-    try {
-      const res = await api.updateSocialConfig({ unblockDeviceId: deviceId });
-      onSocialStateChange({ ...socialState, config: res.config });
-      onFlashNotice(L("已解除拉黑", "Unblocked"));
-    } catch (err) {
-      onFlashNotice(err instanceof Error ? err.message : L("操作失败", "Action failed"), true);
-    }
-  }
-
   const draftEnabled = socialState.config.policy.profileRefresh !== "off";
   const rows: Array<{
     key: keyof SocialSemiAutoPolicy;
@@ -129,31 +119,67 @@ function MySocialPolicyRows({
           </div>
         );
       })}
-
-      {socialState.config.blockedDeviceIds.length > 0 && (
-        <div className="mycard-pref-row">
-          <div>
-            <div className="mycard-pref-title">{L("本机已拉黑成员", "Locally Blocked")}</div>
-            <div className="mycard-pref-sub">
-              {L(`共 ${socialState.config.blockedDeviceIds.length} 位`, `${socialState.config.blockedDeviceIds.length} blocked`)}
-            </div>
-          </div>
-          <div className="social-tag-list">
-            {socialState.config.blockedDeviceIds.map((id) => (
-              <button
-                key={id}
-                type="button"
-                className="btn ghost btn-sm"
-                onClick={() => void handleUnblock(id)}
-                title={L("点击解除拉黑", "Click to unblock")}
-              >
-                {id.slice(0, 8)} · {L("解除", "Unblock")}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
     </>
+  );
+}
+
+function MyBlockedDevicesRow({
+  blockedIds,
+  socialState,
+  onSocialStateChange,
+  onFlashNotice,
+}: {
+  blockedIds: string[];
+  socialState: SocialStateView | null;
+  onSocialStateChange: (next: SocialStateView) => void;
+  onFlashNotice: (text: string, isError?: boolean) => void;
+}) {
+  const { L } = useI18n();
+  const [hidden, setHidden] = useState<string[]>([]);
+  const visible = blockedIds.filter((id) => !hidden.includes(id));
+  if (visible.length === 0) return null;
+
+  async function handleUnblock(deviceId: string) {
+    try {
+      await api.unblockFriend(deviceId);
+      setHidden((prev) => [...prev, deviceId]);
+      if (socialState) {
+        onSocialStateChange({
+          ...socialState,
+          config: {
+            ...socialState.config,
+            blockedDeviceIds: socialState.config.blockedDeviceIds.filter((x) => x.toLowerCase() !== deviceId.toLowerCase()),
+          },
+        });
+      }
+      onFlashNotice(L("已解除拉黑", "Unblocked"));
+    } catch (err) {
+      onFlashNotice(err instanceof Error ? err.message : L("操作失败", "Action failed"), true);
+    }
+  }
+
+  return (
+    <div className="mycard-pref-row">
+      <div>
+        <div className="mycard-pref-title">{L("本机已拉黑成员", "Locally Blocked")}</div>
+        <div className="mycard-pref-sub">
+          {L(`共 ${visible.length} 位（同步拦截敲门与来信）`, `${visible.length} blocked (knocks & messages dropped)`)}
+        </div>
+      </div>
+      <div className="social-tag-list">
+        {visible.map((id) => (
+          <button
+            key={id}
+            type="button"
+            className="btn ghost btn-sm"
+            onClick={() => void handleUnblock(id)}
+            title={L("点击解除拉黑", "Click to unblock")}
+          >
+            {id.slice(0, 8)} · {L("解除", "Unblock")}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -263,6 +289,17 @@ export function MyControlsCard({
             onFlashNotice={onFlashNotice}
           />
         )}
+        <MyBlockedDevicesRow
+          blockedIds={Array.from(
+            new Set([
+              ...(socialState?.config.blockedDeviceIds ?? []),
+              ...(snapshot?.blockedDeviceIds ?? []),
+            ]),
+          )}
+          socialState={socialState}
+          onSocialStateChange={onSocialStateChange}
+          onFlashNotice={onFlashNotice}
+        />
       </div>
     </>
   );

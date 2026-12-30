@@ -271,7 +271,10 @@ func (m *Manager) flushOneOutgoingRequest(parentCtx context.Context, deviceID st
 		RelayURL: req.RelayURL,
 		LANAddrs: req.LANAddrs,
 	}
-	reqID, resp, packet, via, latency, activeAddr, err := m.sendFriendRequestPacket(ctx, id, card, peerPubRaw, req.Note)
+	reqID, resp, packet, via, latency, activeAddr, err := m.sendFriendRequestPacket(ctx, id, card, peerPubRaw, req.Note, AddFriendOptions{
+		Source:      req.Source,
+		SourceLabel: req.SourceLabel,
+	})
 	if err == nil {
 		// Re-check that the user did not cancel while in flight.
 		curReq, stillPending := m.store.getOutgoingRequest(deviceID)

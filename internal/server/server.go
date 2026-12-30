@@ -54,6 +54,8 @@ type serverRemoteState struct {
 	friends             atomic.Pointer[friends.Manager]
 	groups              *friends.GroupManager
 	social              *friends.SocialManager
+	guardOnce           sync.Once
+	broadcastGuard      *friendBroadcastGuard
 	directGroupMu       sync.Mutex
 	reservedPortsMu     sync.RWMutex
 	reservedPorts       []int

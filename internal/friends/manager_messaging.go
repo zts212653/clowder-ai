@@ -364,6 +364,9 @@ func (m *Manager) dispatchViaRelay(
 			}
 			return nil, ViaOffline, 0, "", m.relayDisconnectedErr()
 		}
+		if isRelayRateLimitedErr(err) {
+			return nil, ViaRelay, dur, "", ErrRateLimited
+		}
 		return nil, ViaRelay, dur, "", err
 	}
 	if verifyResp != nil {
@@ -372,42 +375,6 @@ func (m *Manager) dispatchViaRelay(
 		}
 	}
 	return []byte(resp), ViaRelay, dur, "", nil
-}
-
-func (m *Manager) handleLANPacket(ctx context.Context, raw []byte) ([]byte, int, error) {
-	hctx, done, ok := m.bg.enterCtx(ctx)
-	if !ok {
-		return nil, http.StatusServiceUnavailable, ErrManagerClosed
-	}
-	defer done()
-	resp, err := m.handleIncomingPacket(hctx, raw, ViaLAN)
-	if err != nil {
-		status := http.StatusForbidden
-		switch {
-		case errors.Is(err, ErrManagerClosed):
-			status = http.StatusServiceUnavailable
-		case errors.Is(err, ErrRateLimited):
-			status = http.StatusTooManyRequests
-		case errors.Is(err, relay.ErrRoomFileTooLarge):
-			status = http.StatusRequestEntityTooLarge
-		}
-		return nil, status, err
-	}
-	return resp, http.StatusOK, nil
-}
-
-func (m *Manager) handleRelayPacket(ctx context.Context, fromDeviceID string, payload json.RawMessage) (json.RawMessage, error) {
-	hctx, done, ok := m.bg.enterCtx(ctx)
-	if !ok {
-		return nil, ErrManagerClosed
-	}
-	defer done()
-
-	resp, err := m.handleIncomingPacket(hctx, []byte(payload), ViaRelay)
-	if err != nil {
-		return nil, err
-	}
-	return json.RawMessage(resp), nil
 }
 
 func (m *Manager) handleRelayPeerStatus(deviceID string, online bool, deviceName string) {
@@ -592,6 +559,9 @@ func (m *Manager) handleIncomingPacket(ctx context.Context, raw []byte, via Tran
 	if err := json.Unmarshal(raw, &peek); err != nil {
 		return nil, errors.New("invalid packet")
 	}
+	if m.IsBlocked(peek.FromDeviceID) {
+		return nil, ErrUnauthorizedPeer
+	}
 
 	switch peek.Kind {
 	case KindCardLookup:
@@ -735,6 +705,9 @@ func (m *Manager) processIncomingMessage(
 			cp := tr
 			matched = &cp
 		}
+	}
+	if matched == nil && !m.allowNewIncomingThread(friend, time.Now()) {
+		return nil, ErrRateLimited
 	}
 	effectiveHop := req.Hop
 	if effectiveHop < 1 {

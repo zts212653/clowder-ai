@@ -498,6 +498,14 @@ func (h *Hub) handlePeerMailboxEnqueue(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "packet envelope mismatch", http.StatusForbidden)
 		return
 	}
+	if kind == "friend_request" {
+		now := time.Now().UTC()
+		if h.isCommunityDeviceCoolingDown(r.Context(), devID, now) ||
+			!h.fanout.allowKnock(devID, extractClientIP(r), toID, now) {
+			http.Error(w, ErrPeerMailboxRateLimited.Error(), http.StatusTooManyRequests)
+			return
+		}
+	}
 
 	item, err := h.mailbox.Enqueue(r.Context(), devID, toID, kind, req.Payload)
 	if err != nil {

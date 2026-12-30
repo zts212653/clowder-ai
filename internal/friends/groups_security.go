@@ -532,40 +532,50 @@ func ValidateUploadPathWithDirs(localPath, dataDir, attachmentsDir, visualsDir s
 	return realPath, nil
 }
 
-func (m *Manager) allowIncomingFriendMessage(deviceID string, now time.Time) bool {
-	m.rateMu.Lock()
-	defer m.rateMu.Unlock()
-	limit := m.msgRateLimit
-	window := m.msgRateWindow
-	if limit <= 0 {
-		limit = defaultFriendMsgRateLimit
+func (m *GroupManager) fileIndexPath(topicID string) (string, error) {
+	base := strings.TrimSpace(m.attachmentsDir)
+	topicID = strings.TrimSpace(topicID)
+	if base == "" || !IsSafeIdentifier(topicID) {
+		return "", ErrInvalidGroupIdentifier
 	}
-	if window <= 0 {
-		window = defaultFriendMsgRateWindow
+	baseAbs, err := filepath.Abs(base)
+	if err != nil {
+		return "", err
 	}
-	if m.msgRateByPeer == nil {
-		m.msgRateByPeer = make(map[string][]time.Time)
+	baseClean := filepath.Clean(baseAbs)
+	topicDir := filepath.Clean(filepath.Join(baseClean, topicID))
+	if !procutil.HasPathPrefix(topicDir, baseClean) || procutil.SamePath(topicDir, baseClean) {
+		return "", ErrInvalidGroupIdentifier
 	}
-	cutoff := now.Add(-window)
-	stamps := m.msgRateByPeer[deviceID]
-	kept := stamps[:0]
-	for _, ts := range stamps {
-		if ts.After(cutoff) {
-			kept = append(kept, ts)
+	return filepath.Join(topicDir, ".group_files.json"), nil
+}
+
+func (m *GroupManager) rejectSealedInviteOnHub(ctx context.Context, hubURL, roomID string, fallbackAck func()) {
+	if IsSafeGroupIdentifier(roomID) {
+		if err := m.doHubJSON(ctx, hubURL, http.MethodDelete, "/relay/rooms/"+url.PathEscape(roomID)+"/members/me", nil, nil); err == nil {
+			return
 		}
 	}
-	if len(kept) >= limit {
-		m.msgRateByPeer[deviceID] = kept
-		return false
+	if fallbackAck != nil {
+		fallbackAck()
 	}
-	kept = append(kept, now)
-	if len(m.msgRateByPeer) >= maxTrackedRatePeers {
-		for k, list := range m.msgRateByPeer {
-			if len(list) == 0 || !list[len(list)-1].After(cutoff) {
-				delete(m.msgRateByPeer, k)
-			}
-		}
+}
+
+func (m *GroupManager) leaveBlockedRoomInviteIfUntracked(ctx context.Context, hubURL, roomID, sealedInvite string) {
+	if !IsSafeGroupIdentifier(roomID) || hubURL == "" {
+		return
 	}
-	m.msgRateByPeer[deviceID] = kept
-	return true
+	if _, err := m.store.GetCatGroup(ctx, roomID); err == nil {
+		return
+	}
+	fromID, err := PeekInviteSender(sealedInvite)
+	if err != nil {
+		return
+	}
+	m.mu.RLock()
+	lanMgr := m.lanMgr
+	m.mu.RUnlock()
+	if lanMgr != nil && lanMgr.IsBlocked(fromID) {
+		m.rejectSealedInviteOnHub(ctx, hubURL, roomID, nil)
+	}
 }

@@ -1,4 +1,4 @@
-import { AlertTriangle, Shield } from "lucide-react";
+import { AlertTriangle, Ban, Shield } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "../../lib/i18n";
 import { Checkbox } from "../../ui/Checkbox";
@@ -232,6 +232,62 @@ export function RemoveFriendConfirmModal({
         <li>{L("如需停止对话或群内联系，请前往对应对话或共同群聊右上角手动退出。", "To stop contact, open the chat or shared group and leave it from the top-right panel.")}</li>
         <li>{L("若已有群聊的唤醒策略为「仅我的猫咖好友」，移除后原好友将无法直接 @ 唤醒本机猫。", "If a shared group uses \"Only my Cat Friends\" wake policy, this former friend can no longer auto-wake your local cats.")}</li>
       </ul>
+    </FriendConfirmDialog>
+  );
+}
+
+export function BlockFriendConfirmModal({
+  open,
+  friendName,
+  busy,
+  errorMessage,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  friendName: string;
+  busy: boolean;
+  errorMessage: string | null;
+  onCancel: () => void;
+  onConfirm: (reportSpam: boolean) => void | Promise<void>;
+}) {
+  const { L } = useI18n();
+  const [reportSpam, setReportSpam] = useState(true);
+  useEffect(() => {
+    if (open) setReportSpam(true);
+  }, [open]);
+  const labelTarget = friendName.trim() || L("该好友", "this friend");
+  return (
+    <FriendConfirmDialog
+      open={open}
+      busy={busy}
+      icon={<span className="safety-modal-icon" aria-hidden="true"><Ban size={17} strokeWidth={2.1} /></span>}
+      title={L(`拉黑「${labelTarget}」？`, `Block "${labelTarget}"?`)}
+      subtitle={L(
+        "拉黑后将移除好友关系，并在协议层拒收对方的一切敲门、好友消息与拉群邀请。",
+        "Blocking removes this friend and drops all future knocks, messages, and group invites at the protocol layer.",
+      )}
+      errorMessage={errorMessage}
+      cancelLabel={L("取消", "Cancel")}
+      confirmLabel={busy ? L("处理中…", "Blocking…") : reportSpam ? L("确认拉黑并举报", "Block & Report") : L("确认拉黑", "Confirm Block")}
+      confirmClassName="btn safety-danger-solid"
+      onCancel={onCancel}
+      onConfirm={() => onConfirm(reportSpam)}
+    >
+      <ul className="safety-modal-list">
+        <li>{L("即使对方仍保留你的永久猫咖号，也无法再发起好友申请或发消息。", "Even with your permanent Friend ID, they can no longer knock or message you.")}</li>
+        <li>{L("同时从猫猫社交广场隐藏对方动态与名片，日后可在「我的名片」解除拉黑。", "Also hides them in the Cat Social Plaza; you can unblock later from My Card.")}</li>
+      </ul>
+      <Checkbox
+        className="safety-modal-ack"
+        tone="danger"
+        align="top"
+        checked={reportSpam}
+        disabled={busy}
+        onChange={setReportSpam}
+      >
+        {L("同时向中继举报垃圾广告或群发骚扰（多位独立成员举报将触发自动冷却）", "Also report spam / mass broadcasts to the relay (multiple reports trigger automatic cooldown)")}
+      </Checkbox>
     </FriendConfirmDialog>
   );
 }

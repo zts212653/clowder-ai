@@ -152,7 +152,8 @@ func (h *Hub) handleCommunityListMembers(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
-	members, err := cs.ListMembers(r.Context(), r.URL.Query().Get("circle"), r.URL.Query().Get("q"), limit, time.Now().UTC())
+	offset, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("offset")))
+	members, err := cs.ListMembersPage(r.Context(), r.URL.Query().Get("circle"), r.URL.Query().Get("q"), limit, offset, time.Now().UTC())
 	if err != nil {
 		writeCommunityError(w, err)
 		return
@@ -166,8 +167,9 @@ func (h *Hub) handleCommunityGetProfile(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "community disabled", http.StatusNotImplemented)
 		return
 	}
-	if !h.checkAccessToken(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	viewerID, ok, st, msg := h.optionalCommunityViewer(r)
+	if !ok {
+		http.Error(w, msg, st)
 		return
 	}
 	devID := strings.TrimSpace(r.PathValue("deviceId"))
@@ -175,7 +177,7 @@ func (h *Hub) handleCommunityGetProfile(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "missing deviceId", http.StatusBadRequest)
 		return
 	}
-	profile, err := cs.GetProfile(r.Context(), devID, time.Now().UTC())
+	profile, err := cs.GetProfileForViewer(r.Context(), viewerID, devID, time.Now().UTC())
 	if err != nil {
 		writeCommunityError(w, err)
 		return
@@ -207,8 +209,8 @@ func (h *Hub) handleCommunityUpsertProfile(w http.ResponseWriter, r *http.Reques
 		writeCommunityError(w, err)
 		return
 	}
-	// Keep the self-certifying peer key directory warm so plaza knocks work even when offline.
-	if h.mailbox != nil && signPub != "" {
+	// Keep the self-certifying peer key directory warm for non-closed gates so plaza knocks work offline.
+	if h.mailbox != nil && signPub != "" && profile.GateMode != "closed" {
 		_ = h.mailbox.UpsertPeerKey(r.Context(), devID, signPub, profile.DisplayName)
 	}
 	writeRoomJSON(w, http.StatusOK, map[string]any{"profile": profile})
@@ -229,7 +231,7 @@ func (h *Hub) handleCommunityDeleteProfile(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 		return
 	}
-	if err := cs.DeleteProfile(r.Context(), devID); err != nil {
+	if err := cs.DeleteProfileAt(r.Context(), devID, time.Now().UTC()); err != nil {
 		writeCommunityError(w, err)
 		return
 	}
@@ -395,7 +397,7 @@ func (h *Hub) handleCommunityCreateReport(w http.ResponseWriter, r *http.Request
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
-	if err := cs.CreateReport(r.Context(), devID, in, time.Now().UTC()); err != nil {
+	if err := cs.CreateReportWithIP(r.Context(), devID, extractClientIP(r), in, time.Now().UTC()); err != nil {
 		writeCommunityError(w, err)
 		return
 	}

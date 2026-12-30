@@ -39,25 +39,32 @@ func runFriendCLI(args []string, defaultDB string, stdin io.Reader, out io.Write
 		return runFriendRejectCLI(rest, defaultDB, out)
 	case "rm", "remove", "delete", "del":
 		return runFriendRemoveCLI(rest, defaultDB, out)
+	case "block":
+		return runFriendBlockCLI(rest, defaultDB, out)
+	case "unblock":
+		return runFriendUnblockCLI(rest, defaultDB, out)
 	case "probe", "ping":
 		return runFriendProbeCLI(rest, defaultDB, out)
 	default:
 		printFriendUsage(out)
-		return fmt.Errorf("unknown friend subcommand %q (expected: list | id | add | requests | accept | reject | send | rm | probe)", sub)
+		return fmt.Errorf("unknown friend subcommand %q (expected: list | id | add | requests | accept | reject | send | rm | block | unblock | probe)", sub)
 	}
 }
 
 func printFriendUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage:")
-	fmt.Fprintln(w, "  clowder friend list [--json]")
-	fmt.Fprintln(w, "  clowder friend id [--json]")
-	fmt.Fprintln(w, "  clowder friend add <friendIdOrCard> [--note <msg>] [--alias <name>] [--json]")
-	fmt.Fprintln(w, "  clowder friend requests [--json]")
-	fmt.Fprintln(w, "  clowder friend accept <nameOrId> [--alias <name>] [--json]")
-	fmt.Fprintln(w, "  clowder friend reject <nameOrId> [--json]")
-	fmt.Fprintln(w, "  clowder friend send <friendNameOrId> [--cat <catName>] [--file <path>]... [--work <id|slug>[:vN]]... [--thread <id>] [message]")
-	fmt.Fprintln(w, "  clowder friend rm <friendNameOrId>... [--api <url>] [--json]")
-	fmt.Fprintln(w, "  clowder friend probe <friendNameOrId> [--json]")
+	fmt.Fprint(w, `usage:
+  clowder friend list [--json]
+  clowder friend id [--json]
+  clowder friend add <friendIdOrCard> [--note <msg>] [--alias <name>] [--json]
+  clowder friend requests [--json]
+  clowder friend accept <nameOrId> [--alias <name>] [--json]
+  clowder friend reject <nameOrId> [--json]
+  clowder friend send <friendNameOrId> [--cat <catName>] [--file <path>]... [--work <id|slug>[:vN]]... [--thread <id>] [message]
+  clowder friend rm <friendNameOrId>... [--api <url>] [--json]
+  clowder friend block <friendNameOrId> [--report] [--reason <msg>] [--api <url>] [--json]
+  clowder friend unblock <deviceId> [--api <url>] [--json]
+  clowder friend probe <friendNameOrId> [--json]
+`)
 }
 
 func runFriendListCLI(args []string, defaultDB string, out io.Writer) error {
@@ -483,24 +490,39 @@ func runFriendProbeCLI(args []string, defaultDB string, out io.Writer) error {
 	return nil
 }
 
-func runFriendRemoveCLI(args []string, defaultDB string, out io.Writer) error {
-	fs := flag.NewFlagSet("friend rm", flag.ContinueOnError)
+func parseFriendActionFlags(name string, args []string, out io.Writer, withReport bool) (apiFlag string, asJSON bool, report bool, reason string, rest []string, err error) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(out)
-	apiFlag := fs.String("api", "", "Clowder API base URL")
-	asJSON := fs.Bool("json", false, "Output JSON")
-	reordered := reorderFlagsFirst(args, map[string]bool{
-		"-api": true, "--api": true,
-	}, map[string]bool{
-		"-json": true, "--json": true, "-h": true, "--help": true,
-	})
-	if err := fs.Parse(reordered); err != nil {
+	apiPtr := fs.String("api", "", "Clowder API base URL")
+	jsonPtr := fs.Bool("json", false, "Output JSON")
+	valFlags := map[string]bool{"-api": true, "--api": true}
+	boolFlags := map[string]bool{"-json": true, "--json": true, "-h": true, "--help": true}
+	var reportPtr *bool
+	var reasonPtr *string
+	if withReport {
+		reportPtr = fs.Bool("report", false, "Also report spam to relay plaza")
+		reasonPtr = fs.String("reason", "", "Optional report reason")
+		valFlags["-reason"], valFlags["--reason"] = true, true
+		boolFlags["-report"], boolFlags["--report"] = true, true
+	}
+	if err = fs.Parse(reorderFlagsFirst(args, valFlags, boolFlags)); err != nil {
+		return "", false, false, "", nil, err
+	}
+	if withReport {
+		report, reason = *reportPtr, strings.TrimSpace(*reasonPtr)
+	}
+	return *apiPtr, *jsonPtr, report, reason, fs.Args(), nil
+}
+
+func runFriendRemoveCLI(args []string, defaultDB string, out io.Writer) error {
+	apiFlag, asJSON, _, _, targets, err := parseFriendActionFlags("friend rm", args, out, false)
+	if err != nil {
 		return err
 	}
-	targets := fs.Args()
 	if len(targets) == 0 {
 		return errors.New("usage: clowder friend rm <friendNameOrId>... [--api <url>] [--json]")
 	}
-	apiURL := resolvePeerAPIURL(*apiFlag, defaultDB)
+	apiURL := resolvePeerAPIURL(apiFlag, defaultDB)
 	if apiURL == "" {
 		return errors.New("clowder server is not running (missing CLOWDER_API_URL)")
 	}
@@ -519,12 +541,73 @@ func runFriendRemoveCLI(args []string, defaultDB string, out io.Writer) error {
 		}
 		removed = append(removed, f)
 	}
-	if *asJSON {
+	if asJSON {
 		return encodeIndentedJSON(out, map[string]any{"removed": removed})
 	}
 	for _, f := range removed {
 		fmt.Fprintf(out, cliT("已删除猫猫好友：%s (%s)\n", "Removed friend: %s (%s)\n"), f.Name, f.DeviceID)
 	}
+	return nil
+}
+
+func runFriendBlockCLI(args []string, defaultDB string, out io.Writer) error {
+	apiFlag, asJSON, report, reason, rest, err := parseFriendActionFlags("friend block", args, out, true)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 1 {
+		return errors.New("usage: clowder friend block <friendNameOrId> [--report] [--reason <msg>] [--api <url>] [--json]")
+	}
+	apiURL := resolvePeerAPIURL(apiFlag, defaultDB)
+	if apiURL == "" {
+		return errors.New("clowder server is not running (missing CLOWDER_API_URL)")
+	}
+	targetID := strings.TrimSpace(rest[0])
+	var snap friends.SnapshotView
+	if err := companionDoJSON(http.MethodGet, apiURL+"/api/v1/friends", nil, nil, &snap); err == nil {
+		if f, rerr := resolveFriendTarget(snap.Friends, targetID); rerr == nil {
+			targetID = f.DeviceID
+		}
+	}
+	var resp struct {
+		Reported    bool   `json:"reported"`
+		ReportError string `json:"reportError,omitempty"`
+	}
+	body := map[string]any{"report": report, "reason": reason}
+	if err := companionDoJSON(http.MethodPost, apiURL+"/api/v1/friends/"+url.PathEscape(targetID)+"/block", body, nil, &resp); err != nil {
+		return err
+	}
+	if asJSON {
+		return encodeIndentedJSON(out, map[string]any{"blocked": targetID, "reported": resp.Reported, "reportError": resp.ReportError})
+	}
+	if resp.Reported {
+		fmt.Fprintf(out, cliT("已拉黑并向中继举报：%s\n", "Blocked and reported: %s\n"), targetID)
+	} else {
+		fmt.Fprintf(out, cliT("已拉黑设备：%s\n", "Blocked device: %s\n"), targetID)
+	}
+	return nil
+}
+
+func runFriendUnblockCLI(args []string, defaultDB string, out io.Writer) error {
+	apiFlag, asJSON, _, _, rest, err := parseFriendActionFlags("friend unblock", args, out, false)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 1 {
+		return errors.New("usage: clowder friend unblock <deviceId> [--api <url>] [--json]")
+	}
+	apiURL := resolvePeerAPIURL(apiFlag, defaultDB)
+	if apiURL == "" {
+		return errors.New("clowder server is not running (missing CLOWDER_API_URL)")
+	}
+	targetID := strings.TrimSpace(rest[0])
+	if err := companionDoJSON(http.MethodDelete, apiURL+"/api/v1/friends/blocked/"+url.PathEscape(targetID), nil, nil, nil); err != nil {
+		return err
+	}
+	if asJSON {
+		return encodeIndentedJSON(out, map[string]any{"unblocked": targetID})
+	}
+	fmt.Fprintf(out, cliT("已解除拉黑：%s\n", "Unblocked device: %s\n"), targetID)
 	return nil
 }
 

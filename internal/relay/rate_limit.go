@@ -67,6 +67,38 @@ func (h *Hub) SetMaxConnsPerIP(n int) {
 	h.conns.mu.Unlock()
 }
 
+// RoomRateLimitOptions overrides default in-memory room & file anti-abuse limits.
+type RoomRateLimitOptions struct {
+	CreatePerIPHour  int64
+	CreatePerDevHour int64
+	MsgPerDevMin     int64
+	UploadPerIPMin   int64
+	UploadBytesPerIP int64
+}
+
+// SetRoomRateLimits configures anti-abuse rate limits for room creation, messages, and file uploads.
+func (h *Hub) SetRoomRateLimits(opt RoomRateLimitOptions) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if opt.CreatePerIPHour > 0 {
+		h.roomCreateIPLimit = newRateCounterLimiter(opt.CreatePerIPHour, time.Hour)
+	}
+	if opt.CreatePerDevHour > 0 {
+		h.roomCreateDevLimit = newRateCounterLimiter(opt.CreatePerDevHour, time.Hour)
+	}
+	if opt.MsgPerDevMin > 0 {
+		h.roomMsgDevLimit = newRateCounterLimiter(opt.MsgPerDevMin, time.Minute)
+	}
+	if opt.UploadPerIPMin > 0 {
+		h.fileUploadCountLimit = newRateCounterLimiter(opt.UploadPerIPMin, time.Minute)
+	}
+	if opt.UploadBytesPerIP < 0 {
+		h.fileUploadBytesLimit = nil
+	} else if opt.UploadBytesPerIP > 0 {
+		h.fileUploadBytesLimit = newRateCounterLimiter(opt.UploadBytesPerIP, 24*time.Hour)
+	}
+}
+
 // limitConns rejects WebSocket upgrades beyond the connection caps before any upgrade work,
 // and holds the slot until the handler returns.
 func (h *Hub) limitConns(next http.HandlerFunc) http.HandlerFunc {

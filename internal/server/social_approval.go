@@ -277,7 +277,7 @@ func (h socialKnockHandler) Execute(ctx context.Context, a store.Approval) (any,
 	if err := json.Unmarshal([]byte(a.PayloadJSON), &in); err != nil {
 		return nil, "", err
 	}
-	res, err := h.s.executeSocialKnock(ctx, in)
+	res, err := h.s.executeSocialKnockWithOrigin(ctx, in, true)
 	if err != nil {
 		return nil, "", err
 	}
