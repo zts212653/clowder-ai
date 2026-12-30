@@ -450,10 +450,6 @@ func (s *Store) CreateTopic(ctx context.Context, t Topic, projectIDs []string) (
 	if t.Status == "" {
 		t.Status = TopicIdle
 	}
-	if t.PreferredAgentIDs == nil {
-		t.PreferredAgentIDs = []string{}
-	}
-	t.AgentEfforts = normalizeAgentEfforts(t.AgentEfforts)
 	t.CreatedAt = now
 	t.UpdatedAt = now
 	if t.LastActivityAt.IsZero() {
@@ -482,14 +478,7 @@ func (s *Store) CreateTopic(ctx context.Context, t Topic, projectIDs []string) (
 		t.SortOrder = minOrder - 1
 	}
 
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO topics (
-			id, title, title_source, external_key, schedule_id, status, status_note, needs_reply_note, last_read_seq, lead_agent_id, endless_mode, endless_rounds, endless_goal, endless_goal_source, source_topic_id, source_message_id, spawn_depth, return_topic_id, return_agent_id, preferred_agent_ids_json, agent_efforts_json, pinned, muted, sort_order, archived_at, created_at, updated_at, last_activity_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.ID, t.Title, strings.TrimSpace(t.TitleSource), strings.TrimSpace(t.ExternalKey), strings.TrimSpace(t.ScheduleID), string(t.Status), t.StatusNote, t.NeedsReplyNote, t.LastReadSeq, t.LeadAgentID, boolToInt(t.EndlessMode), t.EndlessRounds, strings.TrimSpace(t.EndlessGoal), strings.TrimSpace(t.EndlessGoalSource), strings.TrimSpace(t.SourceTopicID), strings.TrimSpace(t.SourceMessageID), max(0, t.SpawnDepth), strings.TrimSpace(t.ReturnTopicID), strings.TrimSpace(t.ReturnAgentID), marshalJSON(t.PreferredAgentIDs, "[]"), marshalJSON(t.AgentEfforts, "{}"),
-		boolToInt(t.Pinned), boolToInt(t.Muted), t.SortOrder, archivedAtRaw, formatSortableTimestamp(now), formatSortableTimestamp(now), formatSortableTimestamp(t.LastActivityAt),
-	)
-	if err != nil {
+	if err := insertTopicRowTx(ctx, tx, t, archivedAtRaw, now); err != nil {
 		return Topic{}, err
 	}
 
@@ -501,6 +490,21 @@ func (s *Store) CreateTopic(ctx context.Context, t Topic, projectIDs []string) (
 		return Topic{}, err
 	}
 	return s.GetTopic(ctx, t.ID)
+}
+
+func insertTopicRowTx(ctx context.Context, tx *sql.Tx, t Topic, archivedAtRaw string, now time.Time) error {
+	if t.PreferredAgentIDs == nil {
+		t.PreferredAgentIDs = []string{}
+	}
+	t.AgentEfforts = normalizeAgentEfforts(t.AgentEfforts)
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO topics (
+			id, title, title_source, external_key, schedule_id, status, status_note, needs_reply_note, last_read_seq, lead_agent_id, endless_mode, endless_rounds, endless_goal, endless_goal_source, source_topic_id, source_message_id, spawn_depth, return_topic_id, return_agent_id, preferred_agent_ids_json, agent_efforts_json, pinned, muted, sort_order, archived_at, created_at, updated_at, last_activity_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.ID, t.Title, strings.TrimSpace(t.TitleSource), strings.TrimSpace(t.ExternalKey), strings.TrimSpace(t.ScheduleID), string(t.Status), t.StatusNote, t.NeedsReplyNote, t.LastReadSeq, t.LeadAgentID, boolToInt(t.EndlessMode), t.EndlessRounds, strings.TrimSpace(t.EndlessGoal), strings.TrimSpace(t.EndlessGoalSource), strings.TrimSpace(t.SourceTopicID), strings.TrimSpace(t.SourceMessageID), max(0, t.SpawnDepth), strings.TrimSpace(t.ReturnTopicID), strings.TrimSpace(t.ReturnAgentID), marshalJSON(t.PreferredAgentIDs, "[]"), marshalJSON(t.AgentEfforts, "{}"),
+		boolToInt(t.Pinned), boolToInt(t.Muted), t.SortOrder, archivedAtRaw, formatSortableTimestamp(now), formatSortableTimestamp(now), formatSortableTimestamp(t.LastActivityAt),
+	)
+	return err
 }
 
 func (s *Store) UpdateTopic(ctx context.Context, t Topic) (Topic, error) {

@@ -53,8 +53,7 @@ func (s *Store) querySingleMessage(ctx context.Context, qr queryRunner, buildQue
 	return scanMessage(rows)
 }
 
-func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
-	now := s.nowUTC()
+func normalizeMessageForWrite(m Message, now time.Time) Message {
 	if strings.TrimSpace(m.ID) == "" {
 		m.ID = uuid.NewString()
 	}
@@ -73,7 +72,31 @@ func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
 	if m.WorkRefs == nil {
 		m.WorkRefs = []WorkCardRef{}
 	}
+	m.Quote = SanitizeMessageQuote(m.Quote)
 	m.CreatedAt = now
+	return m
+}
+
+func insertMessageRowTx(ctx context.Context, tx *sql.Tx, m Message, now time.Time) error {
+	usageJSON, actionJSON, eventMetaJSON, scheduleMetaJSON, quoteJSON := marshalMessageMetaColumns(m)
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO messages (
+			id, topic_id, seq, channel, sender_type, sender_name, agent_id, recipient_agent_id,
+			peer_topic_id, peer_topic_title, peer_direction, content, attachments_json, quote_json, thinking,
+			tool_events_json, action_json, approval_id, work_refs_json, event_meta_json, schedule_meta_json, routing_note, ping_reason, status,
+			trigger_message_id, hop_depth, usage_json, error_text, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.TopicID, m.Seq, string(m.Channel), string(m.SenderType), m.SenderName, m.AgentID, m.RecipientAgentID,
+		m.PeerTopicID, m.PeerTopicTitle, string(m.PeerDirection), m.Content, marshalJSON(m.Attachments, "[]"), quoteJSON, m.Thinking,
+		marshalBoundedToolEvents(m.ToolEvents), actionJSON, m.ApprovalID, marshalJSON(m.WorkRefs, "[]"), eventMetaJSON, scheduleMetaJSON, m.RoutingNote, m.PingReason, string(m.Status),
+		m.TriggerMessageID, m.HopDepth, usageJSON, m.ErrorText, formatSortableTimestamp(now),
+	)
+	return err
+}
+
+func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
+	now := s.nowUTC()
+	m = normalizeMessageForWrite(m, now)
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -87,21 +110,7 @@ func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
 	}
 	m.Seq = nextSeq
 
-	m.Quote = SanitizeMessageQuote(m.Quote)
-	usageJSON, actionJSON, eventMetaJSON, scheduleMetaJSON, quoteJSON := marshalMessageMetaColumns(m)
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO messages (
-			id, topic_id, seq, channel, sender_type, sender_name, agent_id, recipient_agent_id,
-			peer_topic_id, peer_topic_title, peer_direction, content, attachments_json, quote_json, thinking,
-			tool_events_json, action_json, approval_id, work_refs_json, event_meta_json, schedule_meta_json, routing_note, ping_reason, status,
-			trigger_message_id, hop_depth, usage_json, error_text, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ID, m.TopicID, m.Seq, string(m.Channel), string(m.SenderType), m.SenderName, m.AgentID, m.RecipientAgentID,
-		m.PeerTopicID, m.PeerTopicTitle, string(m.PeerDirection), m.Content, marshalJSON(m.Attachments, "[]"), quoteJSON, m.Thinking,
-		marshalBoundedToolEvents(m.ToolEvents), actionJSON, m.ApprovalID, marshalJSON(m.WorkRefs, "[]"), eventMetaJSON, scheduleMetaJSON, m.RoutingNote, m.PingReason, string(m.Status),
-		m.TriggerMessageID, m.HopDepth, usageJSON, m.ErrorText, formatSortableTimestamp(now),
-	)
-	if err != nil {
+	if err := insertMessageRowTx(ctx, tx, m, now); err != nil {
 		return Message{}, err
 	}
 
