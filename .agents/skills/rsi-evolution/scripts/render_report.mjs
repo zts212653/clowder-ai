@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const TONES = new Set(["green", "amber", "blue", "danger", "purple"]);
+const SERIES_COLORS = ["blue", "purple", "amber", "green", "danger"];
 const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 const tone = (v, fb = "blue") => (TONES.has(String(v ?? "").trim().toLowerCase()) ? String(v).trim().toLowerCase() : fb);
 const rowCells = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
@@ -251,11 +252,15 @@ export function parseEvolutionMarkdown(markdown) {
   }
   const sec = (re) => sections.find((s) => re.test(s.title))?.lines ?? [];
   const rounds = tableObjs(sec(/轮次|round|spectrum/i)).map((o) => ({
-    id: o.id || "R?", epoch: o.epoch || meta.epoch || "e1", layer: o.layer || "调参", result: o.result || "", note: o.note || "",
+    date: (o.date || o.day || "").trim(), id: o.id || "R?", epoch: o.epoch || meta.epoch || "e1", layer: o.layer || "调参", result: o.result || "", note: o.note || "",
     scope: (o.scope || o.target || "").trim(), tests: (o.tests || "").trim(),
     family: (o.family || "").trim(), proxy: o.proxy_delta || "", truth: o.truth_delta || "",
     lvl: /换架构|基线/.test(o.layer) ? "arch" : /升尺子/.test(o.layer) ? "ruler" : /拆因|消融|改势场|焊守卫/.test(o.layer) ? "guard" : "tune",
   }));
+  const historyWins = tableObjs(sec(/历史突破|history/i)).map((o) => ({
+    date: (o.date || o.day || "").trim(), id: (o.id || "").trim(), scope: (o.scope || o.target || "").trim(),
+    truth: (o.truth_delta || o.truth || "").trim(), note: (o.note || "").trim(), result: (o.result || "").trim(),
+  })).filter((h) => h.id || h.date || h.note);
   const epochs = parseEpochs(sec(/棘轮|ratchet|epoch/i));
   const verifications = tableObjs(sec(/复验|verify/i)).map((o) => ({ mutator: o.mutator || "未知变异者", judge: o.judge || "待指定复验者", state: o.state || "待独立复验", tone: tone(o.tone), detail: o.detail || "" }));
   const priorTones = new Map([["常驻事实", "purple"], ["待实测", "amber"], ["验证中", "amber"], ["已吸收", "green"], ["已证伪", "danger"]]);
@@ -275,7 +280,7 @@ export function parseEvolutionMarkdown(markdown) {
     epoch: meta.epoch || "e1",
     lastProgress: meta.last_progress || (rounds.at(-1)?.id ?? "暂无轮次"),
     steers: tableObjs(sec(/约束|steer/i)).map((o) => ({ seq: o.seq || "#?", source: o.source || "本机人类发言", state: o.state || "待消化", tone: tone(o.tone, "green"), quote: o.quote || "", effect: o.effect || "" })),
-    rounds,
+    rounds, historyWins,
     driftAlert: detectDriftAlert(rounds, lineCount, hasRecords, epochs, meta, verifications),
     epochs,
     lineage: tableObjs(sec(/谱系|lineage/i)).map((o) => ({ id: o.id || "", parent: o.parent || "", label: o.label || o.id || "", state: o.state || "", tone: tone(o.tone) })),
@@ -321,20 +326,20 @@ function extractTrend(ep) {
 
 function trendChart({ series, dates, days, natural, x, lower, target }, ep) {
   const shortDate = natural && dates[0].slice(0, 4) === dates.at(-1).slice(0, 4);
-  const spacing = shortDate ? 56 : 80;
   let prev = -Infinity;
   const labels = dates.map((day, i) => {
     const last = i === dates.length - 1;
-    if (i && !last && (x(i) - prev < spacing || x(dates.length - 1) - x(i) < spacing)) return "";
+    const edge = shortDate ? 56 : 104;
+    if (i && !last && (x(i) - prev < edge || x(dates.length - 1) - x(i) < edge)) return "";
     prev = x(i);
     const label = shortDate ? day.slice(5) : day.slice(0, 10);
-    return `<text x="${prev}" y="122">${esc(label)}</text>`;
+    const anchor = dates.length > 1 ? (!i ? ' style="text-anchor:start"' : last ? ' style="text-anchor:end"' : "") : "";
+    return `<text x="${prev}" y="122"${anchor}>${esc(label)}</text>`;
   }).join("");
-  const colors = ["blue", "purple", "amber", "green", "danger"];
   const cards = series.map(({ name, points }, i) => {
     const first = points[0], end = points.at(-1);
     const rank = (points.some(p => p.rank) || /排名|rank/i.test(ep.name)) && points.every(p => !p.unit && p.n >= 1);
-    const color = colors[i % colors.length];
+    const color = SERIES_COLORS[i % SERIES_COLORS.length];
     const nums = points.map(p => p.n);
     let lo = Math.min(...nums), hi = Math.max(...nums);
     const margin = Math.max(hi - lo, rank ? 6 : Math.max(10, Math.abs(hi) * 0.15));
@@ -430,45 +435,66 @@ function roundVerdict(r, diverged) {
   return "amber";
 }
 
-function breakthroughTag(r) {
-  return Array.from(r.truth || r.result.replace(/Pass|通过|晋级|新冠军|净收益/gi, "").trim() || r.result).slice(0, 20).join("");
+function resolveDay(rawDate, epoch, trendDays, year) {
+  const text = `${rawDate || ""} ${epoch || ""}`, full = text.match(/\b(\d{4}-\d\d-\d\d)\b/);
+  if (full && isValidDay(full[1])) return full[1];
+  const md = text.match(/(?:^|[^\d-])(\d\d-\d\d)(?!\d)/), hits = md ? trendDays.filter(d => d.endsWith(`-${md[1]}`)) : [];
+  return hits.length === 1 ? hits[0] : (md && !hits.length && year && isValidDay(`${year}-${md[1]}`) ? `${year}-${md[1]}` : "");
 }
 
-function trajectory(rounds) {
-  const n = rounds.length;
-  if (!n) return "";
-  const all = rounds.filter(r => r.color === "green");
-  const wins = all.slice(-12);
-  const tail = n - 1 - rounds.findLastIndex(r => r.color === "green");
-  const diverged = rounds.filter(r => r.diverged).length;
-  const summary = `共 ${n} 轮 · ${all.length} 次突破 · 已折叠 ${n - wins.length} 轮${diverged ? ` · 代理虚高 ${diverged} 轮` : ""}`;
-  if (!wins.length) return `<div><h2>突破轨迹</h2><div class="alert${tail >= 3 ? " is-warn" : ""}">${summary} · 连续 ${tail} 轮未突破</div></div>`;
-  const deltas = wins.map(r => measure(r.truth));
-  const weighted = deltas.every(d => d && d.unit === deltas[0].unit);
-  const steps = deltas.map(d => weighted ? Math.abs(d.n) : 1);
-  const total = steps.reduce((a, b) => a + b, 0);
-  const single = wins.length === 1;
-  const right = single ? 300 : Math.max(400, wins.length * 79);
-  let path = "", sum = 0;
-  const dots = wins.map((r, i) => {
-    sum += steps[i];
-    const x = right * (i + .5) / wins.length;
-    const y = single ? 48 : 100 - 52 * (total && Number.isFinite(total) ? sum / total : (i + 1) / wins.length);
-    path += i ? ` H${right * i / wins.length} V${y} H${x}` : `M12 ${y} H${x}`;
-    const [, tag, detail] = breakthroughTag(r).match(/^(.+?)(?:\s+\(([^()]+)\))?$/);
-    const label = (text, dy) => {
-      const size = text.replace(/[^\x00-\x7f]/g, "xx").length;
-      const short = size > (single ? 36 : 14) ? Array.from(text).slice(0, single ? 18 : 9).join("") + "…" : text;
-      const fit = !single && size > 9 ? ' textLength="70" lengthAdjust="spacingAndGlyphs"' : "";
-      return `<text x="${x}" y="${y + dy}"${fit} fill="${dy < 0 ? "var(--green)" : "var(--ink2)"}">${esc(short)}</text>`;
-    };
-    return `<g><title>${esc(r.id)} · ${esc(r.result)}</title>
-<circle class="is-green" cx="${x}" cy="${y}" r="4"/>
-${label(tag, detail ? -27 : -12)}${detail ? label(detail.replace(", ", " "), -11) : ""}${label(r.id, 20)}</g>`;
+function trajectory(rounds, d, trendDays, scopeColors) {
+  const year = d.meta.evidence_at?.match(/^(\d{4})-/)?.[1] || "", seen = new Set(rounds.map(r => `${r.scope.toLowerCase()}\0${r.id.toLowerCase()}`));
+  const histWins = (d.historyWins ?? []).filter(h => { const k = `${h.scope.toLowerCase()}\0${h.id.toLowerCase()}`; return !seen.has(k) && seen.add(k); })
+    .map(h => ({ ...h, color: "green", day: resolveDay(h.date, "", trendDays, year) }));
+  const items = [...histWins, ...rounds.map(r => ({ ...r, day: resolveDay(r.date, r.epoch, trendDays, year) }))];
+  if (!items.length) return "";
+  const scopes = [...new Set(items.map(e => e.scope).filter(Boolean))], fx = v => v.toFixed(1), pct = x => (x / 10).toFixed(2) + "%";
+  const colorOf = s => scopeColors.get(s.toLowerCase()) || (scopes.length <= 1 ? "green" : SERIES_COLORS[Math.max(0, scopes.indexOf(s)) % SERIES_COLORS.length]);
+  const daySet = [...new Set([...trendDays, ...items.map(e => e.day).filter(Boolean)])].sort(), daySlots = [];
+  for (let t = daySet.length ? Date.parse(daySet[0]) : 1, end = daySet.length ? Date.parse(daySet.at(-1)) : 0; t <= end; t += 86_400_000) daySlots.push(new Date(t).toISOString().slice(0, 10));
+  const dateMode = daySlots.length > 0, W = 1000, yTop = 44, yBot = 140, byDay = daySlots.map(() => []);
+  let lastSlot = 0;
+  if (dateMode) for (const e of items) { const i = e.day ? daySlots.indexOf(e.day) : lastSlot; lastSlot = i >= 0 ? i : lastSlot; byDay[lastSlot].push(e); }
+  const ordered = dateMode ? byDay.flat() : items, totalWins = ordered.filter(e => e.color === "green").length;
+  const yOf = cum => totalWins ? yBot - (yBot - yTop) * (cum / totalWins) : 104, colW = dateMode ? W / daySlots.length : 0;
+  const pos = dateMode
+    ? byDay.flatMap((arr, di) => arr.map((e, k) => ({ e, di, x: di * colW + (arr.length === 1 ? colW / 2 : colW * .12 + colW * .76 * k / (arr.length - 1)) })))
+    : ordered.map((e, i) => ({ e, di: i, x: ordered.length === 1 ? 500 : 32 + 936 * i / (ordered.length - 1) }));
+  let cum = 0, stepPath = `M0 ${yOf(0)}`, svgMarks = "", stallStart = null, stallCount = 0;
+  const winNodes = [], stallSpans = [];
+  const flushStall = (xEnd, isTail) => { if (stallStart !== null && (stallCount >= 3 || (isTail && stallCount >= 2))) stallSpans.push({ x0: stallStart, x1: xEnd, count: stallCount }); stallStart = null; stallCount = 0; };
+  for (const p of pos) {
+    if (p.e.color === "green") { flushStall(p.x, false); p.y = yOf(++cum); stepPath += ` H${fx(p.x)} V${fx(p.y)}`; winNodes.push({ ...p, idx: cum, c: colorOf(p.e.scope) }); }
+    else { p.y = yOf(cum); if (stallStart === null) stallStart = p.x; stallCount++; svgMarks += `<line x1="${fx(p.x)}" y1="${fx(p.y - 3.5)}" x2="${fx(p.x)}" y2="${fx(p.y + 3.5)}" stroke="${p.e.color === "danger" ? "rgba(185,53,53,.45)" : "rgba(55,53,47,.32)"}" stroke-width="1.3" vector-effect="non-scaling-stroke"/>`; }
+  }
+  flushStall(W, true);
+  stepPath += ` H${W}`;
+  let overlay = `${totalWins ? `<span class="traj-y" style="top:${yTop}px">${totalWins}</span>` : ""}<span class="traj-y" style="top:${yBot}px">0</span>`;
+  const gridBg = dateMode
+    ? daySlots.map((_, di) => `${!byDay[di].length ? `<rect x="${fx(di * colW)}" y="18" width="${fx(colW)}" height="126" fill="rgba(55,53,47,.03)"/>` : ""}${di ? `<line x1="${fx(di * colW)}" y1="18" x2="${fx(di * colW)}" y2="144" stroke="var(--line)" vector-effect="non-scaling-stroke"${!byDay[di].length || !byDay[di - 1].length ? ' stroke-dasharray="3 3"' : ""}/>` : ""}`).join("")
+    : pos.map((p, i) => !i || p.e.epoch === pos[i - 1].e.epoch ? "" : (overlay += `<span class="traj-lbl" style="left:${pct((pos[i - 1].x + p.x) / 2)};top:2px">${esc(p.e.epoch)}</span>`, `<line x1="${fx((pos[i - 1].x + p.x) / 2)}" y1="18" x2="${fx((pos[i - 1].x + p.x) / 2)}" y2="144" stroke="var(--line)" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>`)).join("");
+  const bands = !totalWins
+    ? (overlay += `<span class="traj-stall" style="left:50%;top:66px">尚无实质突破 · 已记录 ${rounds.length} 轮</span>`, `<rect x="0" y="18" width="${W}" height="126" rx="6" fill="rgba(196,127,23,.09)"/>`)
+    : stallSpans.map(s => (s.x1 - s.x0 >= 75 && (overlay += `<span class="traj-stall" style="left:${pct((s.x0 + s.x1) / 2)};top:${yBot - 20}px">停滞 ${s.count} 轮</span>`), `<rect x="${fx(s.x0)}" y="18" width="${fx(Math.max(24, s.x1 - s.x0))}" height="126" rx="5" fill="rgba(196,127,23,.09)"/>`)).join("");
+  const divGroups = dateMode ? byDay.map((_, di) => pos.filter(p => p.di === di && p.e.diverged)).filter(g => g.length) : pos.filter(p => p.e.diverged).map(p => [p]);
+  const svgStems = divGroups.map(g => {
+    const mx = g.reduce((a, p) => a + p.x, 0) / g.length, y = g.at(-1).y, ry = Math.max(22, y - 22);
+    overlay += `<span class="traj-ring" style="left:${pct(mx)};top:${fx(ry)}px" title="代理虚高 ${g.length} 轮：${esc(g.map(p => p.e.id).join(" / "))}"><i></i>${g.length > 1 ? `×${g.length}` : ""}</span>`;
+    return `<line x1="${fx(mx)}" y1="${fx(ry + 5)}" x2="${fx(mx)}" y2="${fx(y)}" stroke="var(--amber)" stroke-dasharray="2 2" opacity=".75" vector-effect="non-scaling-stroke"/>`;
   }).join("");
-  return `<div><div class="row"><h2>突破轨迹</h2><span class="note">${summary} ${tail >= 3 ? `<span class="chip is-amber">静默 ${tail} 轮</span>` : ""}</span></div>
-<div class="wins"><svg viewBox="0 0 ${right} ${single ? 80 : 128}" style="width:${right}px" role="img"><title>${weighted ? "累计真实变化幅度" : "按突破次序排列"}</title>
-<path d="${path}" fill="none" stroke="var(--green)" stroke-width="2"${single ? ' stroke-dasharray="4 4"' : ""}/>${dots}</svg></div></div>`;
+  winNodes.forEach(w => { overlay += `<span class="traj-win is-${w.c}" style="left:${pct(w.x)};top:${fx(w.y)}px" title="${esc(w.e.day || w.e.epoch)} · ${esc(w.e.id)}${w.e.scope ? ` (${esc(w.e.scope)})` : ""} · ${esc(w.e.truth || w.e.result)}"><b>${w.idx}</b><i></i></span>`; });
+  const lastWin = winNodes.at(-1), tailRounds = totalWins ? pos.length - 1 - pos.findIndex(p => p.e === lastWin.e) : rounds.length;
+  const daysSince = dateMode && lastWin?.e.day ? Math.round((Date.parse(daySlots.at(-1)) - Date.parse(lastWin.e.day)) / 86_400_000) : null;
+  const stallBadge = !totalWins ? `尚无突破 · 已记录 ${rounds.length} 轮` : (!tailRounds && !daysSince ? "最新轮刚突破" : `${daysSince !== null ? `距上次突破 ${daysSince} 天 · ` : ""}此后已记录 ${tailRounds} 轮未突破`);
+  const maxDay = dateMode ? Math.max(1, ...byDay.map(a => a.length)) : 1;
+  const axisHtml = `<div class="traj-axis${dateMode ? " has-bars" : ""}" style="grid-template-columns:repeat(${dateMode ? daySlots.length : ordered.length},minmax(0,1fr))">${dateMode ? `<span class="traj-y traj-yl">轮次</span>` + daySlots.map((day, di) => { const n = byDay[di].length; return `<div class="${n ? "" : "is-empty"}"><div class="traj-bar-box">${n ? `<b>${n}轮</b><i style="height:${Math.max(3, Math.round(n / maxDay * 28))}px"></i>` : `<b>无记录</b><s></s>`}</div><span>${esc(day.slice(5))}</span></div>`; }).join("") : ordered.map(e => `<div><span>${esc(e.id.split(/\s+/)[0])}</span></div>`).join("")}</div>`;
+  const eventsHtml = winNodes.length ? `<div class="traj-events">${winNodes.map(w => `<span class="traj-ev"><b class="is-${w.c}">${w.idx}</b><span class="dot is-${w.c}"></span>${w.e.day ? `<span class="meta">${esc(w.e.day.slice(5))}</span>` : ""}<strong>${esc(Array.from(w.e.id).length > 13 ? w.e.id.split(/\s+/)[0] : w.e.id)}</strong>${w.e.scope ? `<span class="meta">${esc(w.e.scope)}</span>` : ""}${w.e.truth || w.e.result ? `<b class="is-${w.c}">${esc(w.e.truth || w.e.result.replace(/Pass|通过|晋级|新冠军|净收益/gi, "").trim().slice(0, 18))}</b>` : ""}</span>`).join("")}</div>` : "";
+  const divTotal = rounds.filter(r => r.diverged).length, mapped = winNodes.some(w => scopeColors.has(w.e.scope.toLowerCase()));
+  return `<div class="traj"><div class="row"><h2>突破轨迹</h2><span class="note">共 ${rounds.length} 轮${histWins.length ? ` + ${histWins.length} 史` : ""} · ${totalWins} 次突破${divTotal ? ` · 代理虚高 ${divTotal} 轮` : ""} <span class="chip is-${tailRounds >= 3 || !totalWins ? "amber" : "green"}">${esc(stallBadge)}</span></span></div>
+<div class="traj-legend meta"><span><i class="dot is-green"></i>突破${mapped ? "（与下方同色）" : ""}</span><span><i class="ring"></i>代理虚高</span><span><i class="swatch"></i>连续停滞</span>${dateMode ? '<span><i class="bar"></i>每日轮次</span><span><i class="dash"></i>无记录日</span>' : ""}</div>
+<div class="traj-stage"><div class="traj-plot"><svg class="traj-bg" viewBox="0 0 ${W} 152" preserveAspectRatio="none" role="img"><title>累计突破轨迹</title>
+<path d="M0 ${yTop}H${W}M0 ${yBot}H${W}" stroke="var(--line)" vector-effect="non-scaling-stroke"/>${gridBg}${bands}<path d="${stepPath}" fill="none" stroke="var(--green)" stroke-width="2" vector-effect="non-scaling-stroke"${totalWins ? "" : ' stroke-dasharray="4 4"'}/><g>${svgMarks}</g>${svgStems}</svg>${overlay}</div>${axisHtml}</div>${eventsHtml}
+<div class="meta traj-foot">统计口径：仅基于当前账本已载入 ${rounds.length} 轮${histWins.length ? `与 ${histWins.length} 条历史突破` : ""}，未扫归档目录${dateMode ? "；无记录日不代表零实验" : ""}。</div></div>`;
 }
 
 
@@ -501,7 +527,15 @@ h1{margin:0;font-size:22px;color:var(--ink1)}h2{margin:0 0 8px;font-size:16px;co
 .sub{margin:6px 0 10px}.status-bar{padding:8px 12px;background:var(--bg);border-radius:7px;font-size:14px}
 .kpis{display:grid;grid-template-columns:fit-content(25%) auto minmax(0,1fr);gap:12px 24px}
 .refs{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.ref-pill{padding:3px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);max-width:100%}
-.wins{display:flex;flex-direction:row-reverse;overflow-x:auto}.wins svg{flex:none;margin:auto;font-size:13px}
+.traj-legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin:4px 0 6px;align-items:center}.traj-legend span,.traj-ev,.traj-ring{display:inline-flex;align-items:center;gap:4px}.traj-legend .dot,.traj-ev .dot{margin:0}
+.traj-legend .ring,.traj-ring i{display:inline-block;width:9px;height:9px;border-radius:50%;border:2px solid var(--amber);background:var(--paper);flex:none}
+.traj-legend .swatch,.traj-legend .dash,.traj-legend .bar{display:inline-block;width:12px;height:8px;border-radius:2px;background:rgba(196,127,23,.18);border:1px solid rgba(196,127,23,.3)}.traj-legend .dash{background:rgba(55,53,47,.04);border:1px dashed var(--ink3)}.traj-legend .bar{background:rgba(82,111,137,.22);border:0;border-top:2px solid var(--blue);border-radius:1px}
+.traj-stage{margin-left:28px}.traj-plot{position:relative;height:152px}.traj-bg{position:absolute;inset:0;width:100%;height:100%}.traj-y,.traj-lbl,.traj-stall,.traj-ring,.traj-win{position:absolute;font-size:11.5px;line-height:1;white-space:nowrap}
+.traj-y{left:-28px;width:24px;text-align:right;color:var(--ink2);transform:translateY(-50%)}.traj-yl{top:26px}.traj-lbl,.traj-stall{transform:translateX(-50%);color:var(--ink2)}.traj-stall,.traj-ring{color:var(--amber);font-weight:600}.traj-ring,.traj-win{transform:translate(-50%,-50%)}
+.traj-win i{display:block;width:11px;height:11px;border-radius:50%;background:currentColor;border:2px solid var(--paper)}.traj-win b{position:absolute;left:50%;bottom:13px;transform:translateX(-50%);font-weight:600}
+.traj-axis{position:relative;display:grid;padding-top:4px;text-align:center;font-size:12px;color:var(--ink2);line-height:1.35}.traj-axis b{display:block;font-weight:600;font-size:11.5px;color:var(--ink);font-variant-numeric:tabular-nums}.traj-axis .is-empty b{color:var(--ink3);font-weight:400}
+.traj-bar-box{height:44px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:2px;margin-bottom:4px;border-bottom:1px solid var(--line)}.traj-bar-box i{display:block;width:54%;max-width:42px;background:rgba(82,111,137,.22);border-top:2px solid var(--blue);border-radius:2px 2px 0 0}.traj-bar-box s{display:block;width:54%;max-width:42px;border-bottom:1.5px dashed var(--ink3);opacity:.65}
+.traj-events{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.traj-ev{padding:3px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);font-size:12.5px}.traj-foot{margin-top:6px;font-size:12px}
 .trends .epoch:first-child{margin-top:0}.trends .epoch-h{font-size:16px;padding:10px 12px}
 summary:focus{outline:none}summary:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .kpis:not(:first-child){margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
@@ -579,9 +613,10 @@ export function renderEvolutionHtml(d) {
 ${d.meta.prior_refs ? `<div class="meta mono">${wrap(d.meta.prior_refs)}</div>` : ""}
 ${d.priors.filter(p => !closed(p)).map(priorRow).join("")}
 ${settled ? `<details><summary>已结案 ${settled} 条</summary>${d.priors.filter(closed).map(priorRow).join("")}</details>` : ""}</section>` : "";
-  const trends = [], tables = [];
+  const trends = [], tables = [], trendDays = [], scopeColors = new Map();
   for (const ep of d.epochs) {
     const trend = extractTrend(ep);
+    if (trend) { if (trend.natural) trendDays.push(...trend.dates); trend.series.forEach((s, i) => { const k = s.name.trim().toLowerCase(); if (!scopeColors.has(k)) scopeColors.set(k, SERIES_COLORS[i % SERIES_COLORS.length]); }); }
     (trend ? trends : tables).push(epochTable(ep, trend));
   }
   const longStatus = Array.from(d.status).length > 18;
@@ -594,9 +629,9 @@ ${longStatus ? `<div class="status-bar is-${d.statusTone}"><span class="dot"></s
 <div class="kpis"><div><div class="meta">冠军引用</div><div class="refs">${refs}</div></div>
 <div><div class="meta">尺子代际</div><div class="kpi-v">${esc(d.epoch)}</div></div>
 <div><div class="meta">只读约束</div><div class="kpi-v">${locked} 条已锁尺</div></div>
-<div><div class="meta">最近推进</div><div class="kpi-v">${esc(d.lastProgress)}</div></div></div></div>
-${trajectory(rounds)}</div>
-<div class="alert is-${d.driftAlert.tone}"><strong>${esc(d.driftAlert.title)}</strong><div>${esc(d.driftAlert.body)}</div></div></section>
+<div><div class="meta">最近推进</div><div class="kpi-v">${esc(d.lastProgress)}</div></div></div>
+<div class="alert is-${d.driftAlert.tone}" style="margin:10px 0 0"><strong>${esc(d.driftAlert.title)}</strong><div>${esc(d.driftAlert.body)}</div></div></div>
+${trajectory(rounds, d, trendDays, scopeColors)}</div></section>
 ${trends.length ? `<section class="card trends">${trends.join("")}</section>` : ""}
 ${timeline(rounds)}
 ${tables.length ? `<section class="card"><h2>分代多维棘轮</h2>${tables.join("")}</section>` : ""}
