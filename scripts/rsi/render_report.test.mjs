@@ -678,7 +678,8 @@ test("CLI accepts two positionals or -o and rejects conflicts, same-path, and HT
     ["in.md", "out.html", "-o", "other.html"], ["in.md", "out.html", "extra"],
     ["in.md", "-o", "a.html", "-o", "out.html"], ["in.md", "-o"], ["in.md", "-o", "--review"],
     ["--review", "in.md", "out.html"], ["--review", "in.md", "-o", "out.html"],
-    ["out.html", "out.html"], ["out.html", "OUT.HTML"], ["doc.html", "out.html"], ["meta.html", "out.html"],
+    ["out.html", "out.html"], ["doc.html", "out.html"], ["meta.html", "out.html"],
+    ...(fs.existsSync(path.join(cwd, "OUT.HTML")) ? [["out.html", "OUT.HTML"]] : []),
   ];
   for (const args of failCases) {
     assert.throws(() => run(...args), (err) => err.status !== 0, args.join(" "));
