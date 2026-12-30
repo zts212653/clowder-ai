@@ -93,7 +93,7 @@ test("every CSS file under web/src is imported by at least one TS/TSX module", (
   for (const codeFile of codeFiles) {
     const content = fs.readFileSync(codeFile, "utf8");
     const dir = path.dirname(codeFile);
-    for (const m of content.matchAll(/import\s+["']([^"']+\.css)["']/g)) {
+    for (const m of content.matchAll(/import\s+(?:\w+\s+from\s+)?["']([^"']+\.css)(?:\?inline)?["']/g)) {
       const spec = m[1];
       if (spec.startsWith(".")) {
         const resolved = relSrc(path.resolve(dir, spec));

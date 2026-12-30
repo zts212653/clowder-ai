@@ -1,0 +1,207 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  font: 1rem/1.6 var(--font-body, system-ui);
+  color: var(--ink);
+}
+.sample {
+  display: grid;
+  grid-template-areas: "topics main";
+  grid-template-columns: clamp(176px, 25%, 264px) minmax(0, 1fr);
+  height: 100%;
+  background: var(--air-wallpaper-preview, var(--paper)) center/cover no-repeat;
+}
+.sample * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.sample button {
+  border: 0;
+  color: var(--blue);
+  font: inherit;
+}
+.sample aside {
+  padding: 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  background: color-mix(in srgb, var(--shell) 78%, transparent);
+  border-right: 1px solid var(--hairline);
+}
+.sample .sb-new-topic-btn {
+  padding: 7px 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: var(--card);
+  border-radius: var(--r-md);
+  color: var(--ink);
+}
+.sample .sb-new-topic-btn svg {
+  color: var(--blue);
+  width: 15px;
+  height: 15px;
+}
+.sample small {
+  font-size: 0.85714rem;
+  color: var(--ink-2);
+}
+.sample nav {
+  padding: 7px;
+  border-radius: var(--r-sm);
+  background: var(--selected, var(--blue-tint));
+  color: var(--ink-strong);
+}
+.sample .nav-rail {
+  color: var(--blue);
+  margin-top: auto;
+}
+.sample main {
+  grid-area: main;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--paper) 50%, transparent);
+}
+.sample header {
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink-strong);
+}
+.sample section {
+  flex: 1;
+  overflow: auto;
+  padding: 18px;
+}
+.sample article {
+  max-width: 660px;
+  background: color-mix(in srgb, var(--card) 84%, transparent);
+  padding: 13px 16px;
+  border-radius: var(--r-lg);
+  margin-bottom: 14px;
+  box-shadow: 0 0 0 1px var(--hairline);
+}
+.sample .mine {
+  background: var(--blue-tint);
+  width: fit-content;
+  margin-left: auto;
+}
+.sample strong {
+  color: var(--blue);
+}
+.sample pre {
+  font: 0.92857rem/1.6 var(--font-code, monospace);
+  padding: 10px;
+  background: var(--subtle);
+  border-radius: var(--r-sm);
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.sample footer {
+  background: var(--card);
+  margin: 10px 18px 16px;
+  border-radius: var(--r-lg);
+  padding: 10px 12px;
+  box-shadow: 0 0 0 1px var(--hairline);
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+.sample textarea {
+  flex: 1;
+  resize: none;
+  background: transparent;
+  color: var(--ink-strong);
+  border: 0;
+  font: inherit;
+}
+.sample footer button {
+  background: var(--blue-solid);
+  color: var(--blue-on-solid, white);
+  border-radius: var(--r-sm);
+  padding: 4px 14px;
+}
+.sample footer button:hover {
+  background: var(--blue-solid-hover);
+}
+@media (max-width: 620px), (max-height: 420px) {
+  .sample {
+    display: flex;
+    flex-direction: column;
+  }
+  .sample aside {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 10px;
+  }
+  .sample aside :is(small, nav),
+  .sample header,
+  .sample .mine {
+    display: none;
+  }
+  .sample main {
+    flex: 1;
+  }
+  .sample section {
+    padding: 6px 10px;
+  }
+  .sample article {
+    padding: 6px 10px;
+    margin: 0;
+  }
+  .sample pre {
+    margin: 4px 0 0;
+    padding: 3px 6px;
+  }
+  .sample footer {
+    margin: 4px 10px 8px;
+    padding: 6px 10px;
+    align-items: center;
+  }
+  .sample textarea {
+    height: 3em;
+  }
+}
+
+.sample .hint {
+  display: block;
+  margin-top: 12px;
+}
+@media (max-width: 620px), (max-height: 420px) {
+  .sample .hint {
+    display: none;
+  }
+}
+@media (max-height: 170px) {
+  .sample section {
+    display: none;
+  }
+  .sample main {
+    justify-content: center;
+  }
+  .sample aside {
+    padding-block: 2px;
+  }
+  .sample .sb-new-topic-btn {
+    padding-block: 2px;
+  }
+  .sample footer {
+    margin-block: 2px;
+    padding-block: 2px;
+  }
+  .sample textarea {
+    height: 1.7em;
+    overflow: hidden;
+  }
+}
+@media (max-height: 78px) {
+  .sample aside {
+    display: none;
+  }
+}

@@ -1,3 +1,4 @@
+import { useAppearanceFeature } from "../../lib/appearance";
 import {
   ChevronDown,
   Monitor,
@@ -450,6 +451,7 @@ function NormalTopbarRight({
   | "worktreeRepos" | "worktreesLoading" | "onRefreshWorktrees" | "onBrowseWorktree"
   | "onQuoteFile" | "onRemoveWorktrees" | "onJumpStreaming"
 > & { L: LocalizeFn }) {
+  const showWorkbenchLabel = useAppearanceFeature("workbenchLabel");
   const statusDismissible = topic.status === "needs_reply" || topic.status === "error";
   const hasGitWorktrees = useMemo(
     () => worktreeRepos.some((r) => r.isGitRepo && r.worktrees.length > 0),
@@ -522,6 +524,9 @@ function NormalTopbarRight({
           onClick={onToggleScene}
         >
           <PanelRight size={15} strokeWidth={1.7} />
+          {showWorkbenchLabel && (
+            <span aria-hidden="true" className="theme-workbench-name">{L("工作台", "Workbench")}</span>
+          )}
           {openWorkbenchTabCount > 0 && (
             <span className="chat-wb-toggle-count">{openWorkbenchTabCount}</span>
           )}

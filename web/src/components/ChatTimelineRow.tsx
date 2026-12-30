@@ -345,6 +345,9 @@ function AgentMessageRow({
   return (
     <article
       className={`msg-agent-row${props.isHighlighted ? " is-jump-highlight" : ""}`}
+      style={view.ag?.color
+        ? { "--agent-accent": view.ag.color } as React.CSSProperties
+        : undefined}
       id={`msg-${m.id}`}
       data-scroll-anchor={m.id}
     >

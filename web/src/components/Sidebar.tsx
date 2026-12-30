@@ -1,3 +1,4 @@
+import { useAppearanceFeature } from "../lib/appearance";
 import { BellOff, Cat, Inbox, Plus } from "lucide-react";
 import { type MutableRefObject, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -482,6 +483,7 @@ function useSidebarController(props: SidebarProps) {
     );
   }, [state.viewPrefs.sortBy, state.handleChangeSortBy, resolvedLocale, feedback.showCtxToast, L]);
 
+  const showParticipants = useAppearanceFeature("topicParticipants");
   const rowCtx = buildSidebarRowContext({
     activeTopicId: state.activeTopicId,
     isTopicSelectionAllowed,
@@ -503,6 +505,11 @@ function useSidebarController(props: SidebarProps) {
     onTogglePin: feedback.handleTogglePinSafe,
     onUnarchiveTopic: props.onUnarchiveTopic,
   });
+
+  rowCtx.participantMap = useMemo(
+    () => showParticipants ? new Map(props.agents?.map(a => [a.id, a])) : undefined,
+    [showParticipants, props.agents],
+  );
 
   return {
     sidebarRef,

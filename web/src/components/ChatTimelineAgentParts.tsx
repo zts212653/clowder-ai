@@ -304,10 +304,11 @@ export function AgentTimelineBlocks(props: AgentTimelineBlocksProps) {
     [timelineBlocks, m.status, m.errorText],
   );
   const hasFold = segments.some((s) => s.kind === "fold");
-  const wrapBody = (node: React.ReactNode) =>
+  const wrapBody = (node: React.ReactNode, foldText?: string) =>
     m.senderType === "agent" ? (
       <CollapsibleMessageBody
         blockKey={m.id}
+        foldText={foldText}
         foldMode={props.replyFoldMode}
         settled={isSettled(m.status)}
         streaming={m.status === "streaming"}
@@ -336,7 +337,10 @@ export function AgentTimelineBlocks(props: AgentTimelineBlocksProps) {
             <AgentTimelineBlockItem key={seg.block.id} block={seg.block} isTrailingBlock={seg.originalIndex === lastBlockIdx} props={props} />
           ),
         )}
-        {tailTextBlock && wrapBody(<AgentTimelineBlockItem block={tailTextBlock} isTrailingBlock props={props} />)}
+        {tailTextBlock && wrapBody(
+          <AgentTimelineBlockItem block={tailTextBlock} isTrailingBlock props={props} />,
+          tailTextBlock.kind === "text" ? tailTextBlock.text : undefined,
+        )}
       </>
     );
   }
@@ -354,6 +358,7 @@ export function AgentTimelineBlocks(props: AgentTimelineBlocksProps) {
               <AgentTimelineBlockItem key={block.id} block={block} isTrailingBlock={leading.length + idx === lastBlockIdx} props={props} />
             ))}
           </>,
+          body.length === 1 && body[0].kind === "text" ? body[0].text : undefined,
         )}
     </>
   );

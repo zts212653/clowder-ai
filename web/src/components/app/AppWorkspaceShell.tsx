@@ -24,6 +24,7 @@ const SchedulesView = lazy(() =>
   import("../SchedulesView").then((m) => ({ default: m.SchedulesView })),
 );
 import { AppModals } from "./AppModals";
+import { WorkspaceFrame } from "./WorkspaceFrame";
 import { TopicWorkbenchPane } from "./TopicWorkbenchPane";
 import type { useAppModals } from "../../hooks/useAppModals";
 import type { useAppPreferences } from "../../hooks/useAppPreferences";
@@ -675,7 +676,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       : null;
 
   return (
-    <div className="app-shell">
+    <WorkspaceFrame className="app-shell">
       <AppNavRailSlot
         nav={nav}
         workspace={workspace}
@@ -752,6 +753,6 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
         windowState={windowState}
         multiHost={multiHost}
       />
-    </div>
+    </WorkspaceFrame>
   );
 }

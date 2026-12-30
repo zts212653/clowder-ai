@@ -92,7 +92,8 @@ export function messageFold(
   settled: boolean,
   override?: boolean,
   mode: ReplyFoldMode = DEFAULT_REPLY_FOLD_MODE,
+  remainingBlocks: number | null = null,
 ) {
-  if (!settled || height <= 340) return "plain";
+  if (!settled || (remainingBlocks === null ? height <= 340 : remainingBlocks === 0)) return "plain";
   return (override ?? mode === "expanded") ? "expanded" : "collapsed";
 }

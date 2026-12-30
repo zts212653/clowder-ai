@@ -1,3 +1,4 @@
+import { selectAppearance } from "../lib/appearance";
 import {
   Cat,
   HardDrive,
@@ -263,6 +264,7 @@ function useSettingsStyleSwitch(params: {
   const handleSelectUIStyle = async (next: UIStyle) => {
     if (switchingStyle) return;
     if (next === uiStyle) {
+      void selectAppearance();
       setUIStyleError(null);
       return;
     }
@@ -272,6 +274,7 @@ function useSettingsStyleSwitch(params: {
     setSwitchingStyle(true);
     try {
       await onChangeUIStyle(next);
+      void selectAppearance();
       members.clearMemberDraftAfterStyleSwitch();
     } catch (e) {
       if (mountedRef.current) {

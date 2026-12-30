@@ -57,9 +57,24 @@ type Manifest struct {
 	Skills           []string              `json:"skills,omitempty"`
 	MCPServers       []BundledMCPManifest  `json:"mcpServers,omitempty"`
 	Settings         []SettingFieldSpec    `json:"settings,omitempty"`
+	Theme            *ThemeSpec            `json:"theme,omitempty"`
 	UiSlots          []UISlotSpec          `json:"uiSlots,omitempty"`
 	ContentProviders []ContentProviderSpec `json:"contentProviders,omitempty"`
 }
+
+// ThemeSpec requests optional presentation features from the host.
+// A theme has a single theme.css entry and no executable hooks.
+type ThemeSpec struct {
+	APIVersion        int  `json:"apiVersion"`
+	Wallpaper         bool `json:"wallpaper,omitempty"`
+	CompactNavigation bool `json:"compactNavigation,omitempty"`
+	TopicParticipants bool `json:"topicParticipants,omitempty"`
+	WorkbenchLabel    bool `json:"workbenchLabel,omitempty"`
+	FoldByBlock       bool `json:"foldByBlock,omitempty"`
+}
+
+var themeAssetPath = regexp.MustCompile(`^assets/[a-zA-Z0-9_-][a-zA-Z0-9._-]*\.(woff2|png|webp|svg)$`)
+
 type UISlotSpec struct {
 	Slot  string `json:"slot"`
 	Entry string `json:"entry"`
@@ -324,6 +339,14 @@ func (m *Manifest) Validate() error {
 		m.Version = "0.0.0"
 	}
 	m.Kind = strings.ToLower(strings.TrimSpace(m.Kind))
+	if m.Theme != nil {
+		if m.SchemaVersion != ExtensionSchemaVer || m.Kind != "extension" || m.Theme.APIVersion != 1 {
+			return fmt.Errorf("插件 %q 需要 schemaVersion 2、kind extension 和 theme.apiVersion 1", m.ID)
+		}
+		if m.Hook != nil || m.Host != nil || len(m.Skills)+len(m.MCPServers)+len(m.UiSlots)+len(m.ContentProviders)+len(m.Settings) != 0 {
+			return fmt.Errorf("主题插件 %q 不能同时声明其他扩展能力", m.ID)
+		}
+	}
 	if m.Icon != "" {
 		icon, err := sanitizeAssetRelPath(m.Icon)
 		if err != nil {

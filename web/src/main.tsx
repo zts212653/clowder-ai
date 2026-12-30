@@ -17,6 +17,7 @@ import { installImeKeyGate } from "./lib/ime";
 import { readCachedLocale, syncDocumentLang, tr } from "./lib/i18n";
 import { relayClient } from "./lib/relayClient";
 import { initFonts } from "./lib/fontPrefs";
+import { initAppearance } from "./lib/appearance";
 import { readCachedUIStyle } from "./lib/uiStyle";
 
 import { desktopBridgeFetch, getDesktopBridgeInfo } from "./lib/desktopBridge";
@@ -73,6 +74,7 @@ async function bootstrap() {
     await clearResetStorage(localStorage, sessionStorage, indexedDB);
   }
   initFonts();
+  initAppearance();
   document.documentElement.dataset.uiStyle = readCachedUIStyle();
   syncDocumentLang(readCachedLocale("local").resolvedLocale);
   installGlobalErrorHandlers();

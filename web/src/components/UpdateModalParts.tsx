@@ -1,5 +1,6 @@
 import { AlertCircle, CheckCircle2, ExternalLink, Info } from "lucide-react";
 import { Fragment } from "react";
+import { useThemePackages } from "../lib/appearance";
 import {
   applyAppUpdate,
   BETA_EXPIRY_DAYS,
@@ -73,8 +74,18 @@ export function UpdateStatusBanners({
   const { L, resolvedLocale } = useI18n();
   const prog = isBusy && status.state !== "restarting" ? formatUpdateProgressHeadline(status, resolvedLocale) : null;
   const betaExpiry = getBetaExpiryInfo(status.currentVersion, status.buildDate);
+  const themes = useThemePackages();
   return (
     <>
+      {themes.length > 0 && status.available && !checking && !isBusy && !reloadNeeded && status.state !== "waiting_idle" && (
+        <div className="update-banner is-warn" role="status">
+          <Info size={15} aria-hidden="true" />
+          <span>{L(
+            `已启用 ${themes.map(p => p.name).join("、")}。更新可能覆盖本机主题入口，请先确认新版支持主题包。`,
+            `Enabled themes: ${themes.map(p => p.name).join(", ")}. Updating may replace local theme support. Check that the new version supports theme packages.`,
+          )}</span>
+        </div>
+      )}
       {checking && (
         <div className="update-banner" role="status">
           <WorkingIndicator tone="inherit" size={15} />

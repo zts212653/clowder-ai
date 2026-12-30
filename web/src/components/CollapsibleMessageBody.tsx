@@ -20,9 +20,11 @@ import {
   type ReplyFoldMode,
 } from "../lib/messageFold";
 import "./CollapsibleMessageBody.css";
+import { useBlockFold } from "./useBlockFold";
 
 interface Props {
   blockKey: string;
+  foldText?: string;
   foldMode?: ReplyFoldMode;
   settled: boolean;
   streaming: boolean;
@@ -120,6 +122,7 @@ function keepCollapsedRowVisible(el: HTMLDivElement | null) {
 
 export function CollapsibleMessageBody({
   blockKey,
+  foldText,
   foldMode = DEFAULT_REPLY_FOLD_MODE,
   settled,
   streaming,
@@ -158,12 +161,16 @@ export function CollapsibleMessageBody({
   const effectiveOverride = searchHit ? true : override;
   const effectiveFoldMode: ReplyFoldMode = keepOpen || streaming || firstView ? "expanded" : foldMode;
   const defaultCollapsed = settled && effectiveFoldMode === "first-only" && effectiveOverride !== true;
-  const measuredHeight = useMeasuredContentHeight(content, settled, defaultCollapsed, blockKey);
-  const preclipped = defaultCollapsed && measuredHeight === null;
-  const mode = messageFold(measuredHeight ?? 0, settled, effectiveOverride, effectiveFoldMode);
+  const remaining = useBlockFold(content, settled, foldText);
+  const measuredHeight = useMeasuredContentHeight(content, settled && remaining === null, defaultCollapsed, blockKey);
+  const preclipped = defaultCollapsed && remaining === null && measuredHeight === null;
+  const mode = messageFold(measuredHeight ?? 0, settled, effectiveOverride, effectiveFoldMode, remaining);
   const folded = mode === "collapsed";
   const expanded = mode === "expanded";
-  const clipped = folded || preclipped;
+  const clipped = (folded && remaining === null) || preclipped;
+  const label = remaining !== null
+    ? (folded ? L(`展开全文（剩余 ${remaining} 块）`, `Read more (${remaining} blocks left)`) : L("收起全文", "Collapse"))
+    : (folded ? L("展开全部", "Expand all") : L("收起", "Collapse"));
   const toggle = () => {
     onToggle();
     setSessionFoldOverride(blockKey, folded);
@@ -175,12 +182,12 @@ export function CollapsibleMessageBody({
     <div className="reply-fold">
       <div
         id={id}
-        className={folded ? "reply-clipped" : preclipped ? "reply-preclip" : undefined}
+        className={preclipped ? "reply-preclip" : clipped ? "reply-clipped" : folded ? "reply-block-fold" : undefined}
         style={clipped ? { maxHeight: FOLD_HEIGHT } : undefined}
         onFocusCapture={(event) => {
           // Reveal clipped links and controls reached by keyboard navigation.
           if (
-            folded &&
+            clipped &&
             event.target.matches(":focus-visible") &&
             event.target.getBoundingClientRect().bottom >
               event.currentTarget.getBoundingClientRect().bottom - 44
@@ -194,14 +201,14 @@ export function CollapsibleMessageBody({
       {(folded || expanded) && (
         <button
           type="button"
-          className={folded ? "reply-fade-zone" : "reply-collapse-pill"}
+          className={clipped ? "reply-fade-zone" : "reply-collapse-pill"}
           aria-expanded={expanded}
           aria-controls={id}
           onClick={toggle}
         >
           <span className="reply-toggle-pill">
             {folded ? <ChevronDown size={13.5} /> : <ChevronUp size={13.5} />}
-            <span>{folded ? L("展开全部", "Expand all") : L("收起", "Collapse")}</span>
+            <span>{label}</span>
           </span>
         </button>
       )}

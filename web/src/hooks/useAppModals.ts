@@ -7,7 +7,9 @@ import type { FeedbackDraft } from "../lib/feedback";
 export function useAppModals() {
   const [quotaTarget, setQuotaTarget] = useState<string>();
   const [settingsProvider, setSettingsProvider] = useState<ProviderFocus>();
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(() =>
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("settings") === "appearance",
+  );
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("general");
   const [settingsFocusAdapter, setSettingsFocusAdapter] = useState<string>();
   const [settingsPluginId, setSettingsPluginId] = useState<string>();
