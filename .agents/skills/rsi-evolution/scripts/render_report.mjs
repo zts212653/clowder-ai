@@ -125,13 +125,16 @@ function evaluateScopeSignals(rounds, meta) {
     const drift = fails.length >= 4 && !hasValidCheck(rows, fails.at(-1).idx, fails.map(({ r }) => r.id), false);
     const nonWins = rows.slice(winIdx + 1).filter((r) => r._cls === "fail" ||
       (r._cls === "nonEval" && !INVALID_EVAL_RE.test(r.result) && (DIAG_DONE_RE.test(r.result) || CAL_ONLY_RE.test(r.result))));
-    const last = nonWins.at(-1), fam = last?.family;
-    const tail = fam ? nonWins.slice(nonWins.findLastIndex((r) => r.family !== fam) + 1) : [];
+    let fam = "", start = 0;
+    for (const [i, r] of nonWins.entries()) {
+      if (r.family && r.family !== fam) { fam = r.family; start = i; }
+    }
+    const last = nonWins.at(-1), tail = fam ? nonWins.slice(start) : [];
     const diagCount = nonWins.length - fails.length;
     if (tail.length >= 3) {
       alerts.family.push({ scope, text: `[换族] ${label} 思路族「${fam}」已连续 ${tail.length} 轮未实现真实晋级（含诊断轮，${tail[0].id} → ${last.id}）；停同族微调，转外部「取经」、测未知变量或切换其他思路族。` });
-    } else if (!drift && nonWins.length >= 6 && diagCount && !nonWins.some((r) => r.family)) {
-      alerts.family.push({ scope, text: `[换族] ${label} 已连续 ${nonWins.length} 轮无真实晋级（含 ${diagCount} 轮诊断/校准，${nonWins[0].id} → ${last.id}）；当前思路族可能见顶，停同骨架换代，改做外部「取经」、测未知变量或换机制族。` });
+    } else if (!drift && nonWins.length >= 6 && diagCount && !fam) {
+      alerts.family.push({ scope, text: `[换族] ${label} 已连续 ${nonWins.length} 轮无真实晋级（含 ${diagCount} 轮诊断/校准，${nonWins[0].id} → ${last.id}）；补 family 列以区分思路族。当前思路族可能见顶，停同骨架换代，改做外部「取经」、测未知变量或换机制族。` });
     }
     if (drift) {
       alerts.drift.push({ scope, count: fails.length, text: `[纠偏告警] ${label} 连续 ${fails.length} 次有效评测未晋级（${fails[0].r.id} → ${fails.at(-1).r.id}）；先做最小 A/A 校准或推翻 1 条最高成本旧前提，下轮 tests 关联实际检验动作。` });
@@ -700,7 +703,7 @@ function reviewLedger(input) {
       if (explicit) repairHints.push(String(err.stderr || err.message).includes("not a git repository") ? "judge_ref 所在目录不在 Git 仓，无法核验快照。" : "judge_ref 无法读取裁判快照，请核实版本。");
     }
   }
-  if (report.deadEnds.some((d) => d.title.length > 400)) repairHints.push("检测到 ## 死路 单条记录超 400 字，请按「假设族」拆分提炼并将旧细项归档至 rsi/archive/。");
+  if (report.deadEnds.some((d) => [d.title, d.reason, d.reopen].some((v) => v.length > 400))) repairHints.push("检测到 ## 死路 单条记录超 400 字，请按「假设族」拆分提炼并将旧细项归档至 rsi/archive/。");
   const missingDeadEnds = !report.hasDeadEndsSection || (report.hasFailures && !report.deadEnds.length);
   if ((report.hasRecords && (!report.rounds.length || missingDeadEnds)) || report.lineCount > MAX_HOT_LEDGER_LINES) {
     repairHints.push("先补齐近 10～15 轮的 ## 轮次 滑动窗与仍生效的 ## 死路 公理，或将旧代归档至 rsi/archive/。");
