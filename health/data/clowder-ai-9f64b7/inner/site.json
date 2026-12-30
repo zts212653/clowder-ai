@@ -1,1 +1,1 @@
-{"module":"site","lang":"ts","nodes":[{"label":"i18n.js","path":"site/i18n.js","loc":617},{"label":"main.js","path":"site/main.js","loc":324}],"edges":null}
+{"module":"site","lang":"ts","nodes":[{"label":"i18n-en.js","path":"site/i18n-en.js","loc":312},{"label":"i18n-zh.js","path":"site/i18n-zh.js","loc":308},{"label":"main.js","path":"site/main.js","loc":325}],"edges":null}
