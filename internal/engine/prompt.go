@@ -120,7 +120,7 @@ func resolveLeadAndTeammates(self store.Agent, topic store.Topic, allAgents []st
 }
 
 func shouldShowTeammateDetails(self store.Agent, topic store.Topic, leadAgent *store.Agent) bool {
-	return !store.IsExternalPeerTopicKey(topic.ExternalKey) && leadAgent != nil && self.ID == leadAgent.ID
+	return !store.IsExternalContextTopicKey(topic.ExternalKey) && leadAgent != nil && self.ID == leadAgent.ID
 }
 
 func buildSystemPromptForOSLocale(self store.Agent, topic store.Topic, allAgents []store.Agent, cliEnabled bool, lineage TopicLineageContext, goos string, loc i18n.Locale) string {
@@ -161,7 +161,7 @@ func writeSystemIdentity(b *strings.Builder, self store.Agent, topic store.Topic
 		b.WriteString(c.windowsSilentRule)
 	}
 	if cliEnabled {
-		isExternalPeer := store.IsExternalPeerTopicKey(topic.ExternalKey)
+		isExternalPeer := store.IsExternalContextTopicKey(topic.ExternalKey)
 		fmt.Fprintf(b, c.localCLIFmt, sv.cliCmd, sv.winShellNote)
 		b.WriteString(c.cliQuickRefHeading)
 		if isExternalPeer {
@@ -347,7 +347,7 @@ func writeSystemProtocolAndTools(b *strings.Builder, topic store.Topic, hasTeamm
 		b.WriteString(c.humanPingHead)
 		fmt.Fprintf(b, c.humanPingCmd, sv.cliCmd)
 	}
-	isExternalPeer := store.IsExternalPeerTopicKey(topic.ExternalKey)
+	isExternalPeer := store.IsExternalContextTopicKey(topic.ExternalKey)
 	if !isExternalPeer {
 		b.WriteString(c.dbMemoryHeading)
 		fmt.Fprintf(b, c.dbLineFmt, sv.cliCmd)

@@ -338,6 +338,7 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		AttachmentIDs []string            `json:"attachmentIds"`
 		Quote         *store.MessageQuote `json:"quote,omitempty"`
 		Delivery      engine.DeliveryMode `json:"delivery"`
+		ExternalEvent *store.EventMeta    `json:"externalEvent,omitempty"`
 	}
 	if err := decodeJSONWithLimit(r, &body, largeJSONBodyLimitBytes); err != nil {
 		fail(http.StatusBadRequest, err)
@@ -346,6 +347,28 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	if _, err := engine.ValidateDeliveryMode(body.Delivery); err != nil {
 		fail(http.StatusBadRequest, err)
 		return
+	}
+	var externalEvent *store.EventMeta
+	if body.ExternalEvent != nil {
+		if !isLoopbackRequest(r) {
+			writeErr(w, http.StatusForbidden, errors.New("externalEvent is restricted to direct loopback requests"))
+			return
+		}
+		ev := store.EventMeta{
+			SourceID:   strings.TrimSpace(body.ExternalEvent.SourceID),
+			SourceName: strings.TrimSpace(body.ExternalEvent.SourceName),
+			EventType:  strings.TrimSpace(body.ExternalEvent.EventType),
+			Title:      strings.TrimSpace(body.ExternalEvent.Title),
+			URL:        strings.TrimSpace(body.ExternalEvent.URL),
+			TopicKey:   strings.TrimSpace(body.ExternalEvent.TopicKey),
+		}
+		if ev.SourceID == "" {
+			ev.SourceID = "plugin"
+		}
+		if ev.EventType == "" {
+			ev.EventType = "external_message"
+		}
+		externalEvent = &ev
 	}
 	var attachments []store.Attachment
 	tp, tpErr := s.store.GetTopic(r.Context(), topicID)
@@ -381,12 +404,13 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		senderName = s.resolveUserProfile(r.Context()).Name
 	}
 	res, err := s.engine.PostUserMessage(r.Context(), engine.PostInput{
-		TopicID:     topicID,
-		SenderName:  senderName,
-		Content:     body.Content,
-		Attachments: attachments,
-		Quote:       quote,
-		Delivery:    body.Delivery,
+		TopicID:       topicID,
+		SenderName:    senderName,
+		Content:       body.Content,
+		Attachments:   attachments,
+		Quote:         quote,
+		Delivery:      body.Delivery,
+		ExternalEvent: externalEvent,
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		fail(http.StatusNotFound, err)
