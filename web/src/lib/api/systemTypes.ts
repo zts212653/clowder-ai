@@ -242,22 +242,38 @@ export interface PluginSettingOption {
   label?: string;
 }
 
+export type PluginSettingPrimitive = string | boolean;
+export type PluginSettingListItem = Record<string, PluginSettingPrimitive>;
+export type PluginSettingValue = PluginSettingPrimitive | PluginSettingListItem[];
+
 export interface PluginSettingField {
   key: string;
   label: string;
-  type: "text" | "secret" | "boolean" | "select";
+  type: "text" | "secret" | "boolean" | "select" | "agent" | "list";
   required?: boolean;
   description?: string;
   placeholder?: string;
   default?: string | boolean;
   options?: PluginSettingOption[];
   monospace?: boolean;
+  itemLabel?: string;
+  itemFields?: PluginSettingField[];
+}
+
+export interface PluginServiceStatus {
+  state: "stopped" | "starting" | "running" | "backoff" | "error" | string;
+  pid?: number;
+  restarts?: number;
+  startedAt?: string;
+  stoppedAt?: string;
+  lastError?: string;
+  message?: string;
 }
 
 export interface PluginSettingsSnapshot {
   pluginId: string;
   fields: PluginSettingField[];
-  values: Record<string, string | boolean>;
+  values: Record<string, PluginSettingValue>;
   secrets?: Record<string, string>;
   missing?: string[];
   configured: boolean;
@@ -266,7 +282,7 @@ export interface PluginSettingsSnapshot {
 }
 
 export interface PluginSettingsSaveRequest {
-  values: Record<string, string | boolean>;
+  values: Record<string, PluginSettingValue>;
   clearSecrets?: string[];
 }
 
@@ -301,6 +317,8 @@ export interface PluginInfo {
   dir: string;
   hasHook: boolean;
   hookActions?: string[];
+  hasService?: boolean;
+  service?: PluginServiceStatus;
   capabilities?: string[];
   settings?: PluginSettingField[];
   settingsConfigured?: boolean;

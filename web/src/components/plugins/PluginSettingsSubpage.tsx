@@ -1,18 +1,26 @@
-import { AlertCircle, CheckCircle2, Eye, EyeOff, Plug } from "lucide-react";
+import { AlertCircle, CheckCircle2, Plug } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   api,
+  type Agent,
   type PluginInfo,
   type PluginSettingField,
+  type PluginSettingListItem,
+  type PluginSettingPrimitive,
   type PluginSettingsSnapshot,
+  type PluginSettingValue,
   type PluginUpdateCheckItem,
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import { SelectField, type SelectOption } from "../../ui/SelectField";
 import { SettingsHeader } from "../../ui/SettingsHeader";
 import { RefreshSpinner } from "../../ui/WorkingIndicator";
 import { InstalledPluginDetail } from "./InstalledPluginsView";
 import { PluginIcon } from "./PluginIcon";
+import {
+  PluginServiceStatusCard,
+  PluginSettingListSection,
+  SettingFieldRow,
+} from "./PluginSettingFields";
 
 export interface PluginSettingsSubpageProps {
   plugin: PluginInfo;
@@ -31,11 +39,35 @@ export interface PluginSettingsSubpageProps {
 
 type ProbeState = { kind: "idle" } | { kind: "busy"; text: string } | { kind: "ok" | "err"; text: string };
 
+function normalizeListValue(field: PluginSettingField, raw: unknown): PluginSettingListItem[] {
+  if (!Array.isArray(raw)) return [];
+  const subFields = field.itemFields ?? [];
+  return raw
+    .filter((el): el is Record<string, unknown> => Boolean(el) && typeof el === "object")
+    .map((el, idx) => {
+      const row: PluginSettingListItem = {
+        _id: typeof el._id === "string" && el._id.trim() ? el._id.trim() : `item_${idx + 1}`,
+      };
+      for (const sub of subFields) {
+        const cur = el[sub.key];
+        if (sub.type === "boolean") row[sub.key] = typeof cur === "boolean" ? cur : Boolean(sub.default);
+        else if (sub.type === "secret") row[sub.key] = "";
+        else if (typeof cur === "string") row[sub.key] = cur;
+        else if (typeof sub.default === "string") row[sub.key] = sub.default;
+        else if (sub.type === "select" && sub.options?.[0]?.value) row[sub.key] = sub.options[0].value;
+        else row[sub.key] = "";
+      }
+      return row;
+    });
+}
+
 function buildInitialDraft(fields: PluginSettingField[], snap: PluginSettingsSnapshot | null) {
-  const values: Record<string, string | boolean> = {};
+  const values: Record<string, PluginSettingValue> = {};
   for (const f of fields) {
     const cur = snap?.values?.[f.key];
-    if (f.type === "boolean") {
+    if (f.type === "list") {
+      values[f.key] = normalizeListValue(f, cur);
+    } else if (f.type === "boolean") {
       values[f.key] = typeof cur === "boolean" ? cur : Boolean(f.default);
     } else if (f.type === "secret") {
       values[f.key] = "";
@@ -54,12 +86,35 @@ function buildInitialDraft(fields: PluginSettingField[], snap: PluginSettingsSna
 
 function collectMissingFields(
   fields: PluginSettingField[],
-  values: Record<string, string | boolean>,
+  values: Record<string, PluginSettingValue>,
   secrets: Record<string, string>,
   cleared: Set<string>,
 ): string[] {
   const missing: string[] = [];
   for (const f of fields) {
+    if (f.type === "list") {
+      const items = Array.isArray(values[f.key]) ? (values[f.key] as PluginSettingListItem[]) : [];
+      if (f.required && items.length === 0) {
+        missing.push(f.key);
+        continue;
+      }
+      const subFields = f.itemFields ?? [];
+      items.forEach((row, idx) => {
+        const itemId = typeof row._id === "string" ? row._id : "";
+        for (const sub of subFields) {
+          if (!sub.required || sub.type === "boolean") continue;
+          const raw = String(row[sub.key] ?? "").trim();
+          const secPath = `${f.key}.${itemId}.${sub.key}`;
+          if (sub.type === "secret") {
+            const hasSaved = Boolean(secrets[secPath]) && !cleared.has(secPath);
+            if (!raw && !hasSaved) missing.push(`${f.key}.${idx}.${sub.key}`);
+          } else if (!raw) {
+            missing.push(`${f.key}.${idx}.${sub.key}`);
+          }
+        }
+      });
+      continue;
+    }
     if (!f.required || f.type === "boolean") continue;
     const raw = String(values[f.key] ?? "").trim();
     if (f.type === "secret") {
@@ -72,135 +127,16 @@ function collectMissingFields(
   return missing;
 }
 
-interface SettingFieldRowProps {
-  field: PluginSettingField;
-  value: string | boolean;
-  savedMask?: string;
-  cleared: boolean;
-  revealed: boolean;
-  invalid: boolean;
-  disabled: boolean;
-  onChange: (next: string | boolean) => void;
-  onToggleReveal: () => void;
-  onClearSecret: () => void;
+function settingValuesEqual(a: PluginSettingValue | undefined, b: PluginSettingValue | undefined): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+  }
+  return false;
 }
 
-function SettingFieldRow({
-  field: f,
-  value,
-  savedMask,
-  cleared,
-  revealed,
-  invalid,
-  disabled,
-  onChange,
-  onToggleReveal,
-  onClearSecret,
-}: SettingFieldRowProps) {
-  const { L } = useI18n();
-  const hasSavedMask = Boolean(savedMask) && !cleared;
-  const strVal = typeof value === "string" ? value : "";
-
-  const selectOptions = useMemo<SelectOption[]>(
-    () => (f.options ?? []).map((o) => ({ value: o.value, label: o.label || o.value })),
-    [f.options],
-  );
-
-  let control;
-  if (f.type === "boolean") {
-    const checked = Boolean(value);
-    control = (
-      <button
-        type="button"
-        className={`toggle-switch plg-switch${checked ? " is-on" : ""}`}
-        role="switch"
-        aria-checked={checked}
-        aria-label={f.label}
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
-      >
-      </button>
-    );
-  } else if (f.type === "select") {
-    control = (
-      <SelectField
-        variant="inset"
-        align="right"
-        ariaLabel={f.label}
-        value={strVal}
-        options={selectOptions}
-        disabled={disabled}
-        onChange={(next) => onChange(next)}
-      />
-    );
-  } else if (f.type === "secret") {
-    const placeholder = hasSavedMask
-      ? L(`已保存（${savedMask}）`, `Saved (${savedMask})`)
-      : f.placeholder || L("输入密钥", "Enter secret");
-    control = (
-      <>
-        <input
-          type={revealed ? "text" : "password"}
-          className={`plg-sub-input${f.monospace ? " is-mono" : ""}${invalid ? " is-invalid" : ""}`}
-          value={strVal}
-          placeholder={placeholder}
-          disabled={disabled}
-          autoComplete="off"
-          onChange={(e) => onChange(e.target.value)}
-        />
-        <button
-          type="button"
-          className="icon-btn plg-sub-eye"
-          disabled={disabled}
-          title={revealed ? L("隐藏", "Hide") : L("显示", "Show")}
-          aria-label={revealed ? L(`隐藏 ${f.label}`, `Hide ${f.label}`) : L(`显示 ${f.label}`, `Show ${f.label}`)}
-          onClick={onToggleReveal}
-        >
-          {revealed ? <EyeOff size={14} /> : <Eye size={14} />}
-        </button>
-        {hasSavedMask && !strVal && (
-          <button
-            type="button"
-            className="plg-sub-clear"
-            disabled={disabled}
-            onClick={onClearSecret}
-          >
-            {L("清除", "Clear")}
-          </button>
-        )}
-      </>
-    );
-  } else {
-    control = (
-      <input
-        type="text"
-        className={`plg-sub-input${f.monospace ? " is-mono" : ""}${invalid ? " is-invalid" : ""}`}
-        value={strVal}
-        placeholder={f.placeholder || ""}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    );
-  }
-
-  const subText = f.type === "secret"
-    ? (hasSavedMask && !strVal
-      ? L("留空保持原值不变", "Leave blank to keep existing secret")
-      : f.description || L("仅存本机受限文件（0600）", "Stored locally (0600)"))
-    : f.description;
-
-  return (
-    <div className="plg-sub-row">
-      <div className="plg-sub-row-l">
-        <span className="plg-sub-row-k">
-          <span>{f.label}</span>
-          {f.required && <span className="plg-req-star" aria-hidden="true">*</span>}
-        </span>
-        {subText && <span className="plg-sub-row-sub">{subText}</span>}
-      </div>
-      <div className="plg-sub-row-r">{control}</div>
-    </div>
-  );
+function hasAgentField(fields: PluginSettingField[]): boolean {
+  return fields.some((f) => f.type === "agent" || (f.type === "list" && Boolean(f.itemFields?.some((s) => s.type === "agent"))));
 }
 
 function ProbeStatusLine({ probe }: { probe: ProbeState }) {
@@ -221,6 +157,30 @@ function ProbeStatusLine({ probe }: { probe: ProbeState }) {
   );
 }
 
+function pruneListInvalidKeys(prev: Set<string>, key: string): Set<string> {
+  let changed = false;
+  const copy = new Set<string>();
+  for (const k of prev) {
+    if (k === key || k.startsWith(`${key}.`)) changed = true;
+    else copy.add(k);
+  }
+  return changed ? copy : prev;
+}
+
+function pruneListClearedSecrets(prev: Set<string>, key: string, next: PluginSettingListItem[]): Set<string> {
+  let changed = false;
+  const copy = new Set(prev);
+  for (const row of next) {
+    const itemId = typeof row._id === "string" ? row._id : "";
+    if (!itemId) continue;
+    for (const [subKey, subVal] of Object.entries(row)) {
+      if (subKey === "_id" || typeof subVal !== "string" || !subVal.trim()) continue;
+      if (copy.delete(`${key}.${itemId}.${subKey}`)) changed = true;
+    }
+  }
+  return changed ? copy : prev;
+}
+
 function usePluginSettingsForm(
   plugin: PluginInfo,
   isBusy: boolean,
@@ -228,17 +188,20 @@ function usePluginSettingsForm(
 ) {
   const { L } = useI18n();
   const [snap, setSnap] = useState<PluginSettingsSnapshot | null>(null);
+  const [agents, setAgents] = useState<Agent[]>([]);
   const [loading, setLoading] = useState(true);
-  const [draft, setDraft] = useState<Record<string, string | boolean>>(() => buildInitialDraft(plugin.settings ?? [], null));
+  const [draft, setDraft] = useState<Record<string, PluginSettingValue>>(() => buildInitialDraft(plugin.settings ?? [], null));
   const [clearedSecrets, setClearedSecrets] = useState<Set<string>>(() => new Set());
   const [revealedKeys, setRevealedKeys] = useState<Record<string, boolean>>({});
   const [invalidKeys, setInvalidKeys] = useState<Set<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const [probe, setProbe] = useState<ProbeState>({ kind: "idle" });
 
   const fields = useMemo(() => snap?.fields ?? plugin.settings ?? [], [snap, plugin.settings]);
   const secrets = useMemo(() => snap?.secrets ?? {}, [snap]);
+  const needsAgents = useMemo(() => hasAgentField(fields), [fields]);
 
   const applySnapshot = useCallback((next: PluginSettingsSnapshot) => {
     setSnap(next);
@@ -251,30 +214,25 @@ function usePluginSettingsForm(
     let active = true;
     setLoading(true);
     setProbe({ kind: "idle" });
-    void api
-      .getPluginSettings(plugin.id)
-      .then((res) => {
-        if (active) applySnapshot(res);
-      })
+    void api.getPluginSettings(plugin.id)
+      .then((res) => { if (active) applySnapshot(res); })
       .catch((err) => {
-        if (active) {
-          setProbe({
-            kind: "err",
-            text: err instanceof Error ? err.message : L("读取插件配置失败", "Failed to load plugin settings"),
-          });
-        }
+        if (active) setProbe({ kind: "err", text: err instanceof Error ? err.message : L("读取插件配置失败", "Failed to load plugin settings") });
       })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [plugin.id, applySnapshot, L]);
+
+  useEffect(() => {
+    if (!needsAgents) return;
+    let active = true;
+    void api.listAgents().then((list) => { if (active) setAgents(list ?? []); }).catch(() => {});
+    return () => { active = false; };
+  }, [needsAgents]);
 
   const baseline = useMemo(() => buildInitialDraft(fields, snap), [fields, snap]);
   const isDirty = useMemo(
-    () => clearedSecrets.size > 0 || fields.some((f) => draft[f.key] !== baseline[f.key]),
+    () => clearedSecrets.size > 0 || fields.some((f) => !settingValuesEqual(draft[f.key], baseline[f.key])),
     [fields, draft, baseline, clearedSecrets],
   );
   const missingNow = useMemo(
@@ -282,24 +240,20 @@ function usePluginSettingsForm(
     [fields, draft, secrets, clearedSecrets],
   );
   const canTest = Boolean(snap?.canTest ?? plugin.canTestSettings);
-  const formBusy = loading || saving || testing || isBusy;
+  const formBusy = loading || saving || testing || restarting || isBusy;
 
-  const handleFieldChange = (key: string, next: string | boolean) => {
+  const handleFieldChange = (key: string, next: PluginSettingPrimitive) => {
     setDraft((prev) => ({ ...prev, [key]: next }));
-    setInvalidKeys((prev) => {
-      if (!prev.has(key)) return prev;
-      const copy = new Set(prev);
-      copy.delete(key);
-      return copy;
-    });
+    setInvalidKeys((prev) => (prev.has(key) ? new Set([...prev].filter((k) => k !== key)) : prev));
     if (typeof next === "string" && next.trim() !== "") {
-      setClearedSecrets((prev) => {
-        if (!prev.has(key)) return prev;
-        const copy = new Set(prev);
-        copy.delete(key);
-        return copy;
-      });
+      setClearedSecrets((prev) => (prev.has(key) ? new Set([...prev].filter((k) => k !== key)) : prev));
     }
+  };
+
+  const handleListChange = (key: string, next: PluginSettingListItem[]) => {
+    setDraft((prev) => ({ ...prev, [key]: next }));
+    setInvalidKeys((prev) => pruneListInvalidKeys(prev, key));
+    setClearedSecrets((prev) => pruneListClearedSecrets(prev, key, next));
   };
 
   const handleClearSecret = (key: string) => {
@@ -307,16 +261,21 @@ function usePluginSettingsForm(
     setDraft((prev) => ({ ...prev, [key]: "" }));
   };
 
-  const handleToggleReveal = (key: string) => {
-    setRevealedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  const handleClearListSecret = (listKey: string, secretPath: string, itemIdx: number, subKey: string) => {
+    setClearedSecrets((prev) => new Set(prev).add(secretPath));
+    setDraft((prev) => {
+      const cur = Array.isArray(prev[listKey]) ? (prev[listKey] as PluginSettingListItem[]) : [];
+      return { ...prev, [listKey]: cur.map((row, i) => (i === itemIdx ? { ...row, [subKey]: "" } : row)) };
+    });
   };
 
-  const handleReset = () => {
-    setDraft(baseline);
-    setClearedSecrets(new Set());
-    setInvalidKeys(new Set());
-    setProbe({ kind: "idle" });
-  };
+  const handleToggleReveal = (key: string) => setRevealedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  const handleReset = () => { setDraft(baseline); setClearedSecrets(new Set()); setInvalidKeys(new Set()); setProbe({ kind: "idle" }); };
+
+  const buildPayload = () => ({
+    values: draft,
+    clearSecrets: clearedSecrets.size > 0 ? Array.from(clearedSecrets) : undefined,
+  });
 
   const handleSave = async () => {
     if (formBusy) return;
@@ -328,10 +287,7 @@ function usePluginSettingsForm(
     setSaving(true);
     setProbe({ kind: "busy", text: L("正在保存并应用…", "Saving and applying…") });
     try {
-      const res = await api.savePluginSettings(plugin.id, {
-        values: draft,
-        clearSecrets: clearedSecrets.size > 0 ? Array.from(clearedSecrets) : undefined,
-      });
+      const res = await api.savePluginSettings(plugin.id, buildPayload());
       applySnapshot(res.settings);
       onSaved(res.plugins ?? [], res.revision);
       setProbe({ kind: "ok", text: L("配置已保存并应用", "Settings saved and applied") });
@@ -352,16 +308,11 @@ function usePluginSettingsForm(
     setTesting(true);
     setProbe({ kind: "busy", text: L("正在测试连接…", "Testing connection…") });
     try {
-      const res = await api.testPluginSettings(plugin.id, {
-        values: draft,
-        clearSecrets: clearedSecrets.size > 0 ? Array.from(clearedSecrets) : undefined,
-      });
+      const res = await api.testPluginSettings(plugin.id, buildPayload());
       const latency = res.latencyMs > 0 ? ` · ${res.latencyMs} ms` : "";
-      setProbe(
-        res.ok
-          ? { kind: "ok", text: `${res.message || L("连接正常", "Connection OK")}${latency}` }
-          : { kind: "err", text: res.message || L("连接测试失败", "Connection test failed") },
-      );
+      setProbe(res.ok
+        ? { kind: "ok", text: `${res.message || L("连接正常", "Connection OK")}${latency}` }
+        : { kind: "err", text: res.message || L("连接测试失败", "Connection test failed") });
     } catch (err) {
       setProbe({ kind: "err", text: err instanceof Error ? err.message : L("连接测试失败", "Connection test failed") });
     } finally {
@@ -369,11 +320,26 @@ function usePluginSettingsForm(
     }
   };
 
+  const handleRestartService = async () => {
+    if (formBusy || !plugin.hasService) return;
+    setRestarting(true);
+    try {
+      const res = await api.restartPluginService(plugin.id);
+      onSaved(res.plugins ?? [], res.revision);
+      setProbe({ kind: "ok", text: L("已触发后台服务重启", "Background service restart triggered") });
+    } catch (err) {
+      setProbe({ kind: "err", text: err instanceof Error ? err.message : L("重启服务失败", "Failed to restart service") });
+    } finally {
+      setRestarting(false);
+    }
+  };
+
   return {
-    fields, secrets, draft, clearedSecrets, revealedKeys, invalidKeys,
-    loading, saving, testing, probe, isDirty, canTest, formBusy,
+    fields, agents, secrets, draft, clearedSecrets, revealedKeys, invalidKeys,
+    loading, saving, testing, restarting, probe, isDirty, canTest, formBusy,
     configured: snap ? snap.configured : plugin.settingsConfigured !== false,
-    handleFieldChange, handleClearSecret, handleToggleReveal, handleReset, handleSave, handleTest,
+    handleFieldChange, handleListChange, handleClearSecret, handleClearListSecret,
+    handleToggleReveal, handleReset, handleSave, handleTest, handleRestartService,
   };
 }
 
@@ -418,14 +384,20 @@ export function PluginSettingsSubpage({
               aria-label={plugin.enabled ? L(`禁用 ${plugin.name}`, `Disable ${plugin.name}`) : L(`启用 ${plugin.name}`, `Enable ${plugin.name}`)}
               disabled={isBusy}
               onClick={() => onToggle(plugin)}
-            >
-                  </button>
+            />
           </div>
         }
         onClose={onClose}
       />
 
       <div className="plg-body">
+        <PluginServiceStatusCard
+          plugin={plugin}
+          restarting={form.restarting}
+          disabled={form.formBusy}
+          onRestart={() => void form.handleRestartService()}
+        />
+
         <div className="plg-sub-group-label">
           {form.configured
             ? L("参数配置", "Configuration")
@@ -436,21 +408,39 @@ export function PluginSettingsSubpage({
           {form.loading ? (
             <div className="plg-sub-loading">{L("加载配置中…", "Loading configuration…")}</div>
           ) : (
-            form.fields.map((f) => (
-              <SettingFieldRow
-                key={f.key}
-                field={f}
-                value={form.draft[f.key] ?? ""}
-                savedMask={form.secrets[f.key]}
-                cleared={form.clearedSecrets.has(f.key)}
-                revealed={Boolean(form.revealedKeys[f.key])}
-                invalid={form.invalidKeys.has(f.key)}
-                disabled={form.saving || form.testing}
-                onChange={(next) => form.handleFieldChange(f.key, next)}
-                onToggleReveal={() => form.handleToggleReveal(f.key)}
-                onClearSecret={() => form.handleClearSecret(f.key)}
-              />
-            ))
+            form.fields.map((f) =>
+              f.type === "list" ? (
+                <PluginSettingListSection
+                  key={f.key}
+                  field={f}
+                  items={Array.isArray(form.draft[f.key]) ? (form.draft[f.key] as PluginSettingListItem[]) : []}
+                  agents={form.agents}
+                  secrets={form.secrets}
+                  clearedSecrets={form.clearedSecrets}
+                  revealedKeys={form.revealedKeys}
+                  invalidKeys={form.invalidKeys}
+                  disabled={form.saving || form.testing}
+                  onChangeItems={(next) => form.handleListChange(f.key, next)}
+                  onToggleReveal={form.handleToggleReveal}
+                  onClearSecret={(secPath, idx, subKey) => form.handleClearListSecret(f.key, secPath, idx, subKey)}
+                />
+              ) : (
+                <SettingFieldRow
+                  key={f.key}
+                  field={f}
+                  value={(form.draft[f.key] as PluginSettingPrimitive) ?? ""}
+                  agents={form.agents}
+                  savedMask={form.secrets[f.key]}
+                  cleared={form.clearedSecrets.has(f.key)}
+                  revealed={Boolean(form.revealedKeys[f.key])}
+                  invalid={form.invalidKeys.has(f.key)}
+                  disabled={form.saving || form.testing}
+                  onChange={(next) => form.handleFieldChange(f.key, next)}
+                  onToggleReveal={() => form.handleToggleReveal(f.key)}
+                  onClearSecret={() => form.handleClearSecret(f.key)}
+                />
+              ),
+            )
           )}
 
           <div className="plg-sub-foot">

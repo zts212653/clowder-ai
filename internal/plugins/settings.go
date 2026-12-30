@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,17 +33,19 @@ type SettingOptionSpec struct {
 }
 
 // SettingFieldSpec declaratively describes a single user-configurable plugin field in clowder-plugin.json.
-// Supported types are intentionally constrained to 4 primitives: text, secret, boolean, select.
+// Supported types: text, secret, boolean, select, agent, list.
 type SettingFieldSpec struct {
 	Key         string              `json:"key"`
 	Label       string              `json:"label"`
-	Type        string              `json:"type"` // "text" | "secret" | "boolean" | "select"
+	Type        string              `json:"type"` // "text" | "secret" | "boolean" | "select" | "agent" | "list"
 	Required    bool                `json:"required,omitempty"`
 	Description string              `json:"description,omitempty"`
 	Placeholder string              `json:"placeholder,omitempty"`
 	Default     any                 `json:"default,omitempty"`
 	Options     []SettingOptionSpec `json:"options,omitempty"`
 	Monospace   bool                `json:"monospace,omitempty"`
+	ItemLabel   string              `json:"itemLabel,omitempty"`
+	ItemFields  []SettingFieldSpec  `json:"itemFields,omitempty"`
 }
 
 // SettingsSnapshot is the public, secret-redacted configuration view returned to the UI/CLI.
@@ -78,13 +81,17 @@ type storedSettingsFile struct {
 }
 
 func validateSettingSpecs(pluginID string, raw []SettingFieldSpec) ([]SettingFieldSpec, error) {
+	return validateSettingSpecsNested(pluginID, raw, true)
+}
+
+func validateSettingSpecsNested(pluginID string, raw []SettingFieldSpec, allowList bool) ([]SettingFieldSpec, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
 	seen := map[string]bool{}
 	out := make([]SettingFieldSpec, 0, len(raw))
 	for i, item := range raw {
-		norm, err := normalizeSettingSpec(pluginID, i, item)
+		norm, err := normalizeSettingSpec(pluginID, i, item, allowList)
 		if err != nil {
 			return nil, err
 		}
@@ -97,9 +104,9 @@ func validateSettingSpecs(pluginID string, raw []SettingFieldSpec) ([]SettingFie
 	return out, nil
 }
 
-func normalizeSettingSpec(pluginID string, idx int, item SettingFieldSpec) (SettingFieldSpec, error) {
+func normalizeSettingSpec(pluginID string, idx int, item SettingFieldSpec, allowList bool) (SettingFieldSpec, error) {
 	key := strings.TrimSpace(item.Key)
-	if !validSettingKeyRe.MatchString(key) {
+	if !validSettingKeyRe.MatchString(key) || key == settingListIDKey {
 		return SettingFieldSpec{}, fmt.Errorf("插件 %q 的 settings[%d].key %q 无效", pluginID, idx, item.Key)
 	}
 	label := strings.TrimSpace(item.Label)
@@ -108,7 +115,11 @@ func normalizeSettingSpec(pluginID string, idx int, item SettingFieldSpec) (Sett
 	}
 	typ := strings.ToLower(strings.TrimSpace(item.Type))
 	switch typ {
-	case "text", "secret", "boolean", "select":
+	case "text", "secret", "boolean", "select", "agent":
+	case "list":
+		if !allowList {
+			return SettingFieldSpec{}, fmt.Errorf("插件 %q 的列表子配置项 %q 不支持嵌套 list", pluginID, key)
+		}
 	default:
 		return SettingFieldSpec{}, fmt.Errorf("插件 %q 的配置项 %q 使用了不支持的 type %q", pluginID, key, item.Type)
 	}
@@ -120,6 +131,7 @@ func normalizeSettingSpec(pluginID string, idx int, item SettingFieldSpec) (Sett
 		Description: strings.TrimSpace(item.Description),
 		Placeholder: strings.TrimSpace(item.Placeholder),
 		Monospace:   item.Monospace,
+		ItemLabel:   strings.TrimSpace(item.ItemLabel),
 	}
 	switch typ {
 	case "secret":
@@ -134,11 +146,11 @@ func normalizeSettingSpec(pluginID string, idx int, item SettingFieldSpec) (Sett
 			}
 			norm.Default = b
 		}
-	case "text":
+	case "text", "agent":
 		if item.Default != nil {
 			s, ok := item.Default.(string)
 			if !ok {
-				return SettingFieldSpec{}, fmt.Errorf("插件 %q 的文本配置项 %q 的 default 必须为字符串", pluginID, key)
+				return SettingFieldSpec{}, fmt.Errorf("插件 %q 的配置项 %q 的 default 必须为字符串", pluginID, key)
 			}
 			norm.Default = s
 		}
@@ -155,6 +167,21 @@ func normalizeSettingSpec(pluginID string, idx int, item SettingFieldSpec) (Sett
 			}
 			norm.Default = s
 		}
+	case "list":
+		if item.Default != nil {
+			return SettingFieldSpec{}, fmt.Errorf("插件 %q 的列表配置项 %q 不支持声明 default", pluginID, key)
+		}
+		if len(item.ItemFields) == 0 {
+			return SettingFieldSpec{}, fmt.Errorf("插件 %q 的列表配置项 %q 缺少 itemFields", pluginID, key)
+		}
+		if len(item.ItemFields) > maxSettingItemFields {
+			return SettingFieldSpec{}, fmt.Errorf("插件 %q 的列表配置项 %q 子字段数超过上限 %d", pluginID, key, maxSettingItemFields)
+		}
+		sub, err := validateSettingSpecsNested(pluginID, item.ItemFields, false)
+		if err != nil {
+			return SettingFieldSpec{}, err
+		}
+		norm.ItemFields = sub
 	}
 	return norm, nil
 }
@@ -290,7 +317,9 @@ func effectiveSettingsValues(fields []SettingFieldSpec, stored map[string]any) m
 		case "secret":
 			s, _ := v.(string)
 			out[f.Key] = s
-		default: // text
+		case "list":
+			out[f.Key] = effectiveSettingList(f, v)
+		default: // text, agent
 			s, _ := v.(string)
 			if !ok {
 				if def, isStr := f.Default.(string); isStr {
@@ -306,6 +335,25 @@ func effectiveSettingsValues(fields []SettingFieldSpec, stored map[string]any) m
 func missingRequiredSettingKeys(fields []SettingFieldSpec, effective map[string]any) []string {
 	var missing []string
 	for _, f := range fields {
+		if f.Type == "list" {
+			items := coerceSettingListMaps(effective[f.Key])
+			if f.Required && len(items) == 0 {
+				missing = append(missing, f.Key)
+				continue
+			}
+			for i, row := range items {
+				for _, sub := range f.ItemFields {
+					if !sub.Required || sub.Type == "boolean" {
+						continue
+					}
+					s, _ := row[sub.Key].(string)
+					if strings.TrimSpace(s) == "" {
+						missing = append(missing, fmt.Sprintf("%s.%d.%s", f.Key, i, sub.Key))
+					}
+				}
+			}
+			continue
+		}
 		if !f.Required || f.Type == "boolean" {
 			continue
 		}
@@ -323,14 +371,17 @@ func buildSettingsSnapshot(id string, mf Manifest, stored storedSettingsFile) Se
 	pubVals := make(map[string]any, len(mf.Settings))
 	secrets := map[string]string{}
 	for _, f := range mf.Settings {
-		if f.Type == "secret" {
+		switch f.Type {
+		case "secret":
 			pubVals[f.Key] = ""
 			if s, _ := eff[f.Key].(string); strings.TrimSpace(s) != "" {
 				secrets[f.Key] = maskSecretValue(s)
 			}
-			continue
+		case "list":
+			pubVals[f.Key] = snapshotSettingList(f, eff[f.Key], secrets)
+		default:
+			pubVals[f.Key] = eff[f.Key]
 		}
-		pubVals[f.Key] = eff[f.Key]
 	}
 	if len(secrets) == 0 {
 		secrets = nil
@@ -352,9 +403,23 @@ func mergeSettingsDraft(fields []SettingFieldSpec, existing map[string]any, req 
 	for _, k := range req.ClearSecrets {
 		clearSet[strings.TrimSpace(k)] = true
 	}
+	return mergeSettingFieldsMap(fields, existing, req.Values, clearSet, "")
+}
+
+func mergeSettingFieldsMap(
+	fields []SettingFieldSpec,
+	existing map[string]any,
+	incoming map[string]any,
+	clearSet map[string]bool,
+	secretPrefix string,
+) (map[string]any, error) {
 	merged := effectiveSettingsValues(fields, existing)
 	for _, f := range fields {
-		raw, provided := req.Values[f.Key]
+		raw, provided := incoming[f.Key]
+		secretKey := f.Key
+		if secretPrefix != "" {
+			secretKey = secretPrefix + "." + f.Key
+		}
 		switch f.Type {
 		case "boolean":
 			if !provided {
@@ -366,7 +431,7 @@ func mergeSettingsDraft(fields []SettingFieldSpec, existing map[string]any, req 
 			}
 			merged[f.Key] = b
 		case "secret":
-			if clearSet[f.Key] {
+			if clearSet[secretKey] {
 				merged[f.Key] = ""
 				continue
 			}
@@ -393,7 +458,16 @@ func mergeSettingsDraft(fields []SettingFieldSpec, existing map[string]any, req 
 				return nil, fmt.Errorf("配置项「%s」的值 %q 不在允许选项中", f.Label, s)
 			}
 			merged[f.Key] = s
-		default: // text
+		case "list":
+			if !provided {
+				continue
+			}
+			nextList, err := mergeSettingList(f, merged[f.Key], raw, clearSet)
+			if err != nil {
+				return nil, err
+			}
+			merged[f.Key] = nextList
+		default: // text, agent
 			if !provided {
 				continue
 			}
@@ -557,17 +631,35 @@ func (m *Manager) TestSettings(ctx context.Context, id string, req SaveSettingsR
 }
 
 func missingLabels(fields []SettingFieldSpec, missingKeys []string) []string {
-	byKey := make(map[string]string, len(fields))
+	byKey := make(map[string]SettingFieldSpec, len(fields))
 	for _, f := range fields {
-		byKey[f.Key] = f.Label
+		byKey[f.Key] = f
 	}
 	out := make([]string, 0, len(missingKeys))
 	for _, k := range missingKeys {
-		if lbl := byKey[k]; lbl != "" {
-			out = append(out, lbl)
-		} else {
-			out = append(out, k)
+		if f, ok := byKey[k]; ok {
+			out = append(out, f.Label)
+			continue
 		}
+		if parts := strings.SplitN(k, ".", 3); len(parts) == 3 {
+			if f, ok := byKey[parts[0]]; ok && f.Type == "list" {
+				idx, _ := strconv.Atoi(parts[1])
+				itemName := f.ItemLabel
+				if itemName == "" {
+					itemName = f.Label
+				}
+				subLabel := parts[2]
+				for _, sub := range f.ItemFields {
+					if sub.Key == parts[2] {
+						subLabel = sub.Label
+						break
+					}
+				}
+				out = append(out, fmt.Sprintf("%s #%d 的 %s", itemName, idx+1, subLabel))
+				continue
+			}
+		}
+		out = append(out, k)
 	}
 	return out
 }
