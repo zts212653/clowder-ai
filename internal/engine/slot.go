@@ -108,6 +108,7 @@ type slotTurnState struct {
 	pingReason           string
 	pendingAction        *store.ActionIntent
 	pendingThenExplicit  bool
+	pendingArchive       *pendingArchiveRequest
 	proposedApproval     bool
 	finalizing           bool
 	cancelReason         string
@@ -122,11 +123,12 @@ type slotTurnState struct {
 }
 
 type agentSlot struct {
-	scratchDir  string
-	busy        bool
-	queue       []queuedTask
-	lastMsgID   string
-	lastChannel store.MessageChannel
+	scratchDir      string
+	busy            bool
+	queue           []queuedTask
+	lastMsgID       string
+	lastChannel     store.MessageChannel
+	deferredArchive *pendingArchiveRequest
 	slotTurnState
 }
 
@@ -665,6 +667,11 @@ func (e *Engine) applySubtopicReturnEndless(runCtx context.Context, task *queued
 
 func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context.Context, context.CancelFunc, bool) {
 	e.mu.Lock()
+	deferredArchive := s.deferredArchive
+	s.deferredArchive = nil
+	if deferredArchive != nil && deferredArchive.force && len(s.queue) > 0 {
+		e.interruptQueueLocked(s)
+	}
 	if len(s.queue) == 0 {
 		s.busy = false
 		s.closeHandleReadyLocked()
@@ -683,7 +690,11 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 		if onDrained != nil {
 			onDrained(key.topicID, key.agentID, lastMsgID)
 		}
-		if !skipSettle {
+		archived := false
+		if deferredArchive != nil {
+			archived = e.executeDeferredArchive(key.topicID, deferredArchive)
+		}
+		if !archived && !skipSettle {
 			e.tryDrainTopic(key.topicID)
 			if !stillBusy {
 				e.settleWorkingTopicIfIdle(key.topicID)
@@ -743,6 +754,16 @@ func (e *Engine) resetSlotAfterTurn(s *agentSlot, task queuedTask, status store.
 	s.lastMsgID = s.activeMsgID
 	s.lastChannel = normalizeChannel(s.activeChannel)
 	s.closeHandleReadyLocked()
+	if s.deferredArchive != nil {
+		if s.deferredArchive.force {
+			e.interruptQueueLocked(s)
+			if task.parallel != nil {
+				task.parallel.voided = true
+			}
+		} else if len(s.queue) > 0 {
+			s.deferredArchive = nil
+		}
+	}
 	e.finishLocked(task, status, suppress)
 	s.slotTurnState = slotTurnState{}
 }

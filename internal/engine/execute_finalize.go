@@ -17,6 +17,7 @@ type turnSlotSignals struct {
 	pingReason       string
 	proposedApproval bool
 	act              *store.ActionIntent
+	archive          *pendingArchiveRequest
 	explicit         bool
 	suppressReturn   bool
 	cancelReason     string
@@ -87,12 +88,23 @@ func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn boo
 		e.settleWorkingTopicIfIdleExcluding(task.topicID, tr.agent.ID)
 		return status, suppressReturn
 	}
+	if sig.archive != nil {
+		_ = e.store.DeleteDeferredApprovalsByMessages(context.Background(), task.topicID, sourceIDs)
+		tr.armDeferredArchive(sig.archive)
+		return status, true
+	}
 
 	if e.publishDeferredApprovalsForTurn(context.Background(), task.topicID, tr.agent.ID, msg.ID, sourceIDs) > 0 {
 		sig.proposedApproval, suppressReturn = true, true
 	}
 	tr.completePublicTurn(msg, sig)
 	return status, suppressReturn
+}
+
+func (tr *turnRunner) armDeferredArchive(req *pendingArchiveRequest) {
+	tr.e.mu.Lock()
+	tr.slot.deferredArchive = req
+	tr.e.mu.Unlock()
 }
 
 func (tr *turnRunner) completePublicTurn(reply store.Message, sig turnSlotSignals) {
@@ -120,6 +132,7 @@ func (tr *turnRunner) consumeSlotSignals() turnSlotSignals {
 		pingReason:       tr.slot.pingReason,
 		proposedApproval: tr.slot.proposedApproval,
 		act:              act,
+		archive:          tr.slot.pendingArchive,
 		explicit:         explicit,
 		suppressReturn:   tr.slot.proposedApproval || tr.slot.pingReason != "" || explicit,
 		cancelReason:     tr.slot.cancelReason,
@@ -127,6 +140,7 @@ func (tr *turnRunner) consumeSlotSignals() turnSlotSignals {
 	}
 	tr.slot.pendingAction = nil
 	tr.slot.pendingThenExplicit = false
+	tr.slot.pendingArchive = nil
 	tr.slot.finalizing = true
 	tr.slot.cancelReason = ""
 	tr.slot.cancelTopicNote = ""
@@ -287,8 +301,12 @@ func (tr *turnRunner) tryDiscardEmptySplitTail(
 			}
 		}
 	}
+	deferArchive := sig.archive
+	if tr.channel == store.ChannelDM {
+		deferArchive = nil
+	}
 	published := false
-	if tr.channel == store.ChannelPublic && e.publishDeferredApprovalsForTurn(context.Background(), task.topicID, tr.agent.ID, prevMsg.ID, deferredSourceIDs) > 0 {
+	if deferArchive == nil && tr.channel == store.ChannelPublic && e.publishDeferredApprovalsForTurn(context.Background(), task.topicID, tr.agent.ID, prevMsg.ID, deferredSourceIDs) > 0 {
 		published, sig.proposedApproval = true, true
 	}
 	if prevMsg.ID != "" && (sig.act != nil || sig.pingReason != "") {
@@ -302,10 +320,15 @@ func (tr *turnRunner) tryDiscardEmptySplitTail(
 	if prevMsg.ID != "" {
 		tr.emitTurnCompletedHooks(prevMsg)
 	}
-	if !published && tr.tryRecoverUnansweredHumanSteer(msg, unansweredSteerIDs, sig) {
+	if !published && (deferArchive == nil || !deferArchive.force) && tr.tryRecoverUnansweredHumanSteer(msg, unansweredSteerIDs, sig) {
 		return true, false
 	}
 	tr.publishAgentStatus(map[string]any{"agentId": tr.agent.ID, "status": "idle"})
+	if deferArchive != nil {
+		_ = e.store.DeleteDeferredApprovalsByMessages(context.Background(), task.topicID, deferredSourceIDs)
+		tr.armDeferredArchive(deferArchive)
+		return true, true
+	}
 	tr.completePublicTurn(prevMsg, sig)
 	return true, published
 }

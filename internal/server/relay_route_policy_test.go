@@ -243,6 +243,7 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"PUT /api/v1/topics/{id}/parent":                         relayPolicyOwnedNodeOnly,
 	"PUT /api/v1/topics/{id}/title":                          relayPolicyLocalOnly,
 	"PUT /api/v1/topics/{id}/endless-goal":                   relayPolicyLocalOnly,
+	"PUT /api/v1/topics/{id}/archive":                        relayPolicyLocalOnly,
 	"GET /api/v1/topics/{id}/relations":                      relayPolicyAllowed,
 	"POST /api/v1/topics/{id}/spawn":                         relayPolicyOwnedNodeOnly,
 	"POST /api/v1/topics/{id}/archive-subtree":               relayPolicyAllowed,

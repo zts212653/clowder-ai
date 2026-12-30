@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -83,12 +84,47 @@ func (s *Server) handleSetTopicParent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, updated)
 }
 
+func writeTopicArchiveErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, http.StatusNotFound, err)
+	case errors.Is(err, engine.ErrTopicArchiveBusy):
+		writeErr(w, http.StatusConflict, err)
+	case errors.Is(err, engine.ErrTopicArchiveNotAllowed):
+		writeErr(w, http.StatusBadRequest, err)
+	default:
+		writeErr(w, http.StatusInternalServerError, err)
+	}
+}
+
+func (s *Server) handleSetTopicArchive(w http.ResponseWriter, r *http.Request) {
+	topicID := strings.TrimSpace(r.PathValue("id"))
+	var body engine.TopicArchiveInput
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	body.TopicID = topicID
+	res, err := s.engine.SetTopicArchive(r.Context(), body)
+	if err != nil {
+		writeTopicArchiveErr(w, err)
+		return
+	}
+	for _, id := range res.ArchivedIDs {
+		s.forgetTopic(id)
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (s *Server) handleArchiveTopicSubtree(w http.ResponseWriter, r *http.Request) {
 	topicID := strings.TrimSpace(r.PathValue("id"))
 	res, err := s.engine.ArchiveTopicSubtree(r.Context(), topicID)
 	if err != nil {
-		writeErrOrNotFound(w, http.StatusInternalServerError, err)
+		writeTopicArchiveErr(w, err)
 		return
+	}
+	for _, id := range res.ArchivedIDs {
+		s.forgetTopic(id)
 	}
 	writeJSON(w, http.StatusOK, res)
 }

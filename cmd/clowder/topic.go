@@ -37,9 +37,13 @@ func runTopicCLI(args []string, defaultDB string, stdin io.Reader, out io.Writer
 		return runTopicGoalCLI(rest, defaultDB, stdin, out)
 	case "projects", "project", "move", "mv":
 		return runTopicProjectsCLI(rest, defaultDB, out)
+	case "archive":
+		return runTopicArchiveCLI(rest, defaultDB, out, true)
+	case "unarchive", "restore":
+		return runTopicArchiveCLI(rest, defaultDB, out, false)
 	default:
 		printTopicUsage(out)
-		return fmt.Errorf("unknown topic subcommand %q (expected: spawn | relations | detach | title | goal | projects)", sub)
+		return fmt.Errorf("unknown topic subcommand %q (expected: spawn | relations | detach | title | goal | projects | archive | unarchive)", sub)
 	}
 }
 
@@ -53,6 +57,8 @@ func printTopicUsage(w io.Writer) {
 	fmt.Fprintln(w, "  clowder topic title <title> [--topic <id>] [--from <agentId>] [--json]")
 	fmt.Fprintln(w, "  clowder topic goal <text|-> [--topic <id>] [--from <agentId>] [--json]")
 	fmt.Fprintln(w, "  clowder topic projects [<id|name|path>...] [--project <id|name|path>] [--clear] [--topic <id>] [--json]")
+	fmt.Fprintln(w, "  clowder topic archive [--topic <id>] [--subtree] [--force] [--from <agentId>] [--json]")
+	fmt.Fprintln(w, "  clowder topic unarchive [--topic <id>] [--from <agentId>] [--json]")
 }
 
 type multiStringFlag []string
@@ -511,6 +517,107 @@ func runTopicProjectsCLI(args []string, defaultDB string, out io.Writer) error {
 		names = append(names, p.Name)
 	}
 	fmt.Fprintf(out, "已更新话题「%s」的关联项目：%s\n", updated.Title, strings.Join(names, ", "))
+	return nil
+}
+
+func runTopicArchiveCLI(args []string, defaultDB string, out io.Writer, archive bool) error {
+	name := "topic archive"
+	if !archive {
+		name = "topic unarchive"
+	}
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(out)
+	apiFlag := fs.String("api", "", "Clowder API base URL")
+	envTopicID := strings.TrimSpace(os.Getenv("CLOWDER_TOPIC_ID"))
+	topicFlag := fs.String("topic", envTopicID, "Target topic ID (defaults to CLOWDER_TOPIC_ID)")
+	fromFlag := fs.String("from", os.Getenv("CLOWDER_AGENT_ID"), "Sender agent ID (empty for manual operation)")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	var subtreeFlag, forceFlag *bool
+	boolFlags := flagPairSet("json", "h", "help")
+	if archive {
+		subtreeFlag = fs.Bool("subtree", false, "Also archive active descendant subtopics")
+		forceFlag = fs.Bool("force", false, "Force archiving even if agents are currently running")
+		boolFlags = flagPairSet("subtree", "force", "json", "h", "help")
+	}
+
+	reordered := reorderFlagsFirst(args, flagPairSet("api", "topic", "from"), boolFlags)
+	if err := fs.Parse(reordered); err != nil {
+		return err
+	}
+	var topicExplicit bool
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "topic" {
+			topicExplicit = true
+		}
+	})
+	pos := fs.Args()
+	if len(pos) > 1 {
+		return fmt.Errorf("too many arguments (pass a single topic ID or --topic <id>)")
+	}
+	if topicExplicit && len(pos) > 0 {
+		return fmt.Errorf("cannot combine --topic with positional topic ID")
+	}
+	topicID := strings.TrimSpace(*topicFlag)
+	if len(pos) == 1 {
+		topicID = strings.TrimSpace(pos[0])
+	}
+	if topicID == "" {
+		return fmt.Errorf("missing topic ID (set CLOWDER_TOPIC_ID or pass --topic <id>)")
+	}
+	apiURL := resolvePeerAPIURL(*apiFlag, defaultDB)
+	if apiURL == "" {
+		return fmt.Errorf("missing CLOWDER_API_URL (and no running local clowder daemon found)")
+	}
+
+	fromAgentID := strings.TrimSpace(*fromFlag)
+	payload := engine.TopicArchiveInput{
+		Archived:    archive,
+		FromAgentID: fromAgentID,
+	}
+	if fromAgentID != "" {
+		payload.FromTopicID = envTopicID
+	}
+	if archive {
+		payload.Subtree = *subtreeFlag
+		payload.Force = *forceFlag
+	}
+
+	body, err := putTopicSubresource(apiURL, topicID, "archive", name, payload)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		_, err = fmt.Fprintln(out, strings.TrimSpace(string(body)))
+		return err
+	}
+	var res engine.TopicArchiveResult
+	if err := json.Unmarshal(body, &res); err != nil {
+		return err
+	}
+	label := res.Topic.Title
+	if strings.TrimSpace(label) == "" {
+		label = res.Topic.ID
+	}
+	switch {
+	case archive && res.Deferred:
+		if payload.Subtree {
+			fmt.Fprintf(out, "已安排在本轮回复完成后归档话题「%s」及其活跃子话题（如需取消可运行 clowder topic unarchive）。\n", label)
+		} else {
+			fmt.Fprintf(out, "已安排在本轮回复完成后归档话题「%s」（如需取消可运行 clowder topic unarchive）。\n", label)
+		}
+	case archive && !res.Applied:
+		fmt.Fprintf(out, "话题「%s」已处于归档状态。\n", label)
+	case archive && len(res.ArchivedIDs) > 1:
+		fmt.Fprintf(out, "已归档话题「%s」及 %d 个子话题。\n", label, len(res.ArchivedIDs)-1)
+	case archive:
+		fmt.Fprintf(out, "已归档话题「%s」。\n", label)
+	case !res.Applied:
+		fmt.Fprintf(out, "话题「%s」当前未归档，无需恢复。\n", label)
+	case res.Deferred:
+		fmt.Fprintf(out, "已取消本轮待执行的话题归档：「%s」。\n", label)
+	default:
+		fmt.Fprintf(out, "已取消归档话题「%s」。\n", label)
+	}
 	return nil
 }
 

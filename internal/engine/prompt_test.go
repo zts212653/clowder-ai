@@ -1322,7 +1322,7 @@ func TestEngineHotResumeSeesOutOfBandProactiveMessageOnce(t *testing.T) {
 func TestExternalPeerTopicL0OmitsPrivateManuals(t *testing.T) {
 	t.Parallel()
 	self := store.Agent{ID: "antigravity", Name: "斑斑", DisplayName: "斑斑", Adapter: "antigravity", Available: true}
-	forbidden := []string{"session search", "session read", "memory search", "companion memory set", "topic spawn", "clowder db"}
+	forbidden := []string{"session search", "session read", "memory search", "companion memory set", "topic spawn", "topic archive", "clowder db"}
 	for _, extKey := range []string{
 		store.GroupTopicExternalKey("rg_demo"),
 		store.FriendTopicExternalKey("dev_peer"),

@@ -207,6 +207,7 @@ func (s *Server) registerWorkbenchEntityRoutes() {
 	s.mux.HandleFunc("PUT /api/v1/topics/{id}/parent", s.handleSetTopicParent)
 	s.mux.HandleFunc("PUT /api/v1/topics/{id}/title", s.handleSetTopicTitle)
 	s.mux.HandleFunc("PUT /api/v1/topics/{id}/endless-goal", s.handleSetTopicEndlessGoal)
+	s.mux.HandleFunc("PUT /api/v1/topics/{id}/archive", s.handleSetTopicArchive)
 	s.mux.HandleFunc("GET /api/v1/topics/{id}/relations", s.handleListTopicRelations)
 	s.mux.HandleFunc("POST /api/v1/topics/{id}/spawn", s.handleSpawnSubtopic)
 	s.mux.HandleFunc("POST /api/v1/topics/{id}/archive-subtree", s.handleArchiveTopicSubtree)
