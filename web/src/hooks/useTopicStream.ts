@@ -520,8 +520,11 @@ function useAuthoritativeTopicRead(params: {
 
   useEffect(() => {
     if (!activeViewedTopicId || creatingNewTopicRef.current) return;
-    if (manuallyUnreadTopicId === activeViewedTopicId) {
+    const clearLastSync = () => {
       if (lastReadSyncRef.current?.topicId === activeViewedTopicId) lastReadSyncRef.current = null;
+    };
+    if (manuallyUnreadTopicId === activeViewedTopicId) {
+      clearLastSync();
       return;
     }
     if (!authoritativeReadState) return;
@@ -534,7 +537,10 @@ function useAuthoritativeTopicRead(params: {
     if (!viewedTopic) return;
     const needsSync = topicNeedsReadSync(viewedTopic);
     const hasNewIncoming = authoritativeReadState.maxIncoming > (viewedTopic.lastReadSeq ?? 0);
-    if (!needsSync && !hasNewIncoming) return;
+    if (!needsSync && !hasNewIncoming) {
+      clearLastSync();
+      return;
+    }
     const viewedUpdatedAt = viewedTopic.updatedAt || "";
     const prev = lastReadSyncRef.current;
     const sameSeqSynced = Boolean(prev && prev.topicId === activeViewedTopicId && prev.seq >= targetSeq);
@@ -545,18 +551,12 @@ function useAuthoritativeTopicRead(params: {
     inFlightReadRef.current = req;
     void Promise.resolve(markReadIfVisible(activeViewedTopicId, targetSeq)).then((ok) => {
       if (inFlightReadRef.current === req) inFlightReadRef.current = null;
-      if (ok !== false) {
-        const cur = lastReadSyncRef.current;
-        if (!cur || cur.topicId !== activeViewedTopicId || cur.seq < targetSeq) {
-          lastReadSyncRef.current = { topicId: activeViewedTopicId, seq: targetSeq, updatedAt: viewedUpdatedAt, attempts: 1 };
-        } else if (cur.seq === targetSeq && cur.updatedAt !== viewedUpdatedAt) {
-          lastReadSyncRef.current = {
-            topicId: activeViewedTopicId,
-            seq: targetSeq,
-            updatedAt: viewedUpdatedAt,
-            attempts: cur.attempts + 1,
-          };
-        }
+      if (ok === false) return;
+      const cur = lastReadSyncRef.current;
+      if (!cur || cur.topicId !== activeViewedTopicId || cur.seq < targetSeq) {
+        lastReadSyncRef.current = { topicId: activeViewedTopicId, seq: targetSeq, updatedAt: viewedUpdatedAt, attempts: 1 };
+      } else if (cur.seq === targetSeq && cur.updatedAt !== viewedUpdatedAt) {
+        lastReadSyncRef.current = { topicId: activeViewedTopicId, seq: targetSeq, updatedAt: viewedUpdatedAt, attempts: cur.attempts + 1 };
       }
     });
   }, [

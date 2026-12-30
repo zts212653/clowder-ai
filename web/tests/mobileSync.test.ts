@@ -389,6 +389,18 @@ test("mobile search deep jump uses bounded range pages and survives cache, resyn
         await act(async () => { latestSession.selectTopic("tp-1"); });
         await drain(() => readUpToSeqs.length > 0);
         assert.equal(readUpToSeqs.at(-1), 4);
+
+        // 6. Incoming complete social/event message_created marks read immediately; streaming/user/dm stay excluded.
+        readUpToSeqs.length = 0;
+        const esActive = FakeEventSource.instances.at(-1)!;
+        await act(async () => {
+          esActive.emit("message_created", seqMsg(5, { topicId: "tp-1", senderType: "user", status: "complete" }));
+          esActive.emit("message_created", seqMsg(6, { topicId: "tp-1", senderType: "agent", status: "streaming" }));
+          esActive.emit("message_created", seqMsg(7, { topicId: "tp-1", senderType: "event", channel: "dm", status: "complete" }));
+          esActive.emit("message_created", seqMsg(8, { topicId: "tp-1", senderType: "event", channel: "public", status: "complete" }));
+        });
+        await drain(() => readUpToSeqs.length > 0);
+        assert.deepEqual(readUpToSeqs, [8]);
       } finally {
         await act(async () => { root.unmount(); });
       }

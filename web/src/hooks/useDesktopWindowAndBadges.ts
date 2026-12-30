@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Approval, CatCafePreset, FriendView, Locale, Topic, UIStyle } from "../lib/api";
 import {
-  fetchDesktopWindowState,
   isDesktopApp,
   setDesktopBadgeCount,
   subscribeDesktopTrayPrivacyChange,
-  subscribeDesktopWindowState,
   supportsDesktopTraySocial,
   supportsEmbeddedBrowser,
 } from "../lib/desktopBridge";
+import { subscribeSyncedDesktopWindowState } from "../lib/desktopSystem";
 import {
   buildInboxPendingEntries,
   countUnreadBadgeTopics,
@@ -27,6 +26,7 @@ import type { SidebarSocialItem } from "../lib/sidebarCatGroups";
 import {
   buildDesktopTraySocialPayload,
   buildTraySocialAlertDrafts,
+  createDesktopBadgeSyncQueue,
   type TraySocialAlertDraft,
 } from "../lib/traySocialAlerts";
 import { getStyleCopy } from "../lib/uiStyle";
@@ -77,19 +77,15 @@ export function useDesktopWindowFocus({
 
   useEffect(() => {
     if (isDesktopApp()) {
-      let active = true;
       let nativeFocused = true;
       let domFocused = document.hasFocus();
       const sync = () => {
         setWindowFocused(document.visibilityState === "visible" && (nativeFocused || domFocused));
       };
-      const applyNativeState = (st: { maximised: boolean; fullscreen: boolean; focused: boolean } | null) => {
-        if (!active || !st) return;
+      const winSync = subscribeSyncedDesktopWindowState((st) => {
         nativeFocused = st.focused;
         sync();
-      };
-      void fetchDesktopWindowState().then(applyNativeState);
-      const unsub = subscribeDesktopWindowState(applyNativeState);
+      });
       const onFocus = () => {
         domFocused = true;
         sync();
@@ -102,15 +98,14 @@ export function useDesktopWindowFocus({
         domFocused = document.hasFocus();
         sync();
         if (document.visibilityState === "visible") {
-          void fetchDesktopWindowState().then(applyNativeState);
+          winSync.refresh();
         }
       };
       window.addEventListener("focus", onFocus);
       window.addEventListener("blur", onBlur);
       document.addEventListener("visibilitychange", onVis);
       return () => {
-        active = false;
-        unsub();
+        winSync.unsubscribe();
         window.removeEventListener("focus", onFocus);
         window.removeEventListener("blur", onBlur);
         document.removeEventListener("visibilitychange", onVis);
@@ -208,30 +203,35 @@ function useBadgeSyncEffects(params: {
   const syncKey = serializeBadgeSyncKey(syncInput);
   const latestSyncRef = useRef(syncInput);
   latestSyncRef.current = syncInput;
+  const badgeQueueRef = useRef<ReturnType<typeof createDesktopBadgeSyncQueue<DesktopBadgeSyncInput>> | null>(null);
 
   useEffect(() => {
     if (!isDesktopApp()) return;
-    let current = true;
-    const snap = latestSyncRef.current;
-    const send = async () => {
-      const social = snap.socialSupported
-        ? await buildDesktopTraySocialPayload({
-            mode: snap.mode,
-            hidePreview: snap.hidePreview,
-            dark: snap.dark,
-            drafts: snap.drafts,
-            totalUnread: snap.totalUnread,
-            flashKey: snap.flashKey,
-          })
-        : undefined;
-      if (!current) return;
-      const ok = await setDesktopBadgeCount(snap.count, social);
-      if (current) setBadgeFailed(!ok);
-    };
-    void send();
+    const queue = createDesktopBadgeSyncQueue<DesktopBadgeSyncInput>({
+      build: (snap) =>
+        snap.socialSupported
+          ? buildDesktopTraySocialPayload({
+              mode: snap.mode,
+              hidePreview: snap.hidePreview,
+              dark: snap.dark,
+              drafts: snap.drafts,
+              totalUnread: snap.totalUnread,
+              flashKey: snap.flashKey,
+            })
+          : Promise.resolve(undefined),
+      send: (snap, social) => setDesktopBadgeCount(snap.count, social),
+      onResult: (ok) => setBadgeFailed(!ok),
+    });
+    badgeQueueRef.current = queue;
     return () => {
-      current = false;
+      queue.dispose();
+      if (badgeQueueRef.current === queue) badgeQueueRef.current = null;
     };
+  }, []);
+
+  useEffect(() => {
+    if (!isDesktopApp()) return;
+    badgeQueueRef.current?.enqueue(latestSyncRef.current);
   }, [syncKey, badgeRetry]);
 
   const brandTitle = getStyleCopy(uiStyle, resolvedLocale).brandTitle;

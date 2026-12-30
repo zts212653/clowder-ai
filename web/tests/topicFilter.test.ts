@@ -434,6 +434,45 @@ test("equal updatedAt preserves legitimate quiet mutations", () => {
   const afterBatch = mergeTopicListByRead([afterUnread], [batchRead])[0];
   assert.equal(afterBatch.lastReadSeq, 10);
   assert.equal(afterBatch.unreadCount, 0);
+
+  // Equal updatedAt with readRev: pre-read refresh/SSE and older concurrent POST /read
+  // never resurrect unreadCount or cleared attention, while newer manual unread still applies.
+  const preReadSnap: Topic = {
+    ...base,
+    lastReadSeq: 10,
+    unreadCount: 1,
+    readRev: 100,
+    status: "needs_reply",
+    needsReplyNote: "有人@我",
+  };
+  const postReadResp: Topic = {
+    ...preReadSnap,
+    lastReadSeq: 11,
+    unreadCount: 0,
+    readRev: 102,
+    status: "idle",
+    needsReplyNote: "",
+  };
+  const mergedRead = mergeTopicListByRead([preReadSnap], postReadResp)[0];
+  assert.equal(mergedRead.readRev, 102);
+  assert.equal(mergedRead.unreadCount, 0);
+  assert.equal(mergedRead.status, "idle");
+
+  // Delayed GET /topics or Global SSE (readRev 100 < 102) must be rejected as stale.
+  assert.equal(isTopicSnapshotStale(mergedRead, preReadSnap), true);
+  assert.equal(mergeTopicsSnapshotList([mergedRead], [preReadSnap])[0].unreadCount, 0);
+  assert.equal(mergeTopicsSnapshotList([mergedRead], [preReadSnap])[0].status, "idle");
+  // Out-of-order older POST /read (readRev 101 < 102) must not regress lastReadSeq.
+  const olderReadResp: Topic = { ...preReadSnap, lastReadSeq: 10, unreadCount: 1, readRev: 101 };
+  assert.equal(mergeTopicListByRead([mergedRead], olderReadResp)[0].lastReadSeq, 11);
+  // Newer manual unread (readRev 103 > 102) applies cleanly, and subsequent read (104) rejects delayed 103.
+  const nextManualUnread: Topic = { ...postReadResp, lastReadSeq: 10, unreadCount: 1, readRev: 103 };
+  assert.equal(isTopicSnapshotStale(mergedRead, nextManualUnread), false);
+  const afterNextUnread = mergeTopicListByRead([mergedRead], nextManualUnread)[0];
+  assert.equal(afterNextUnread.unreadCount, 1);
+  const afterReRead = mergeTopicListByRead([afterNextUnread], { ...postReadResp, readRev: 104 })[0];
+  assert.equal(afterReRead.unreadCount, 0);
+  assert.equal(isTopicSnapshotStale(afterReRead, nextManualUnread), true);
 });
 
 test("three-step out-of-order read/refresh sequences preserve updatedAt and prevent regressions", () => {

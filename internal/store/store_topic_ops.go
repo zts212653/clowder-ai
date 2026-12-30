@@ -178,10 +178,13 @@ func (s *Store) ClearTopicAttentionQuiet(ctx context.Context, topicID string, ne
 	if err := ValidateTopicStatus(nextStatus); err != nil {
 		return Topic{}, err
 	}
-	if _, err := s.db.ExecContext(ctx,
-		`UPDATE topics SET status = ?, status_note = '', needs_reply_note = '' WHERE id = ?`,
-		string(nextStatus), topicID,
-	); err != nil {
+	if err := s.withReadRevLock(func() error {
+		_, err := s.db.ExecContext(ctx,
+			`UPDATE topics SET status = ?, status_note = '', needs_reply_note = '' WHERE id = ?`,
+			string(nextStatus), topicID,
+		)
+		return err
+	}); err != nil {
 		return Topic{}, err
 	}
 	return s.GetTopic(ctx, topicID)
@@ -300,27 +303,26 @@ func (s *Store) MarkTopicRead(ctx context.Context, topicID string, upToSeq int64
 	if _, err := s.GetTopic(ctx, topicID); err != nil {
 		return Topic{}, err
 	}
-	if upToSeq > 0 {
-		_, err := s.db.ExecContext(ctx, `
-			UPDATE topics
-			SET last_read_seq = MIN(
-				MAX(last_read_seq, ?),
-				COALESCE((SELECT MAX(seq) FROM messages WHERE topic_id = ? AND status != ?), 0)
-			),
-			    manual_unread = 0
-			WHERE id = ?`, upToSeq, topicID, string(StatusStreaming), topicID)
-		if err != nil {
-			return Topic{}, err
+	if err := s.withReadRevLock(func() error {
+		if upToSeq > 0 {
+			_, err := s.db.ExecContext(ctx, `
+				UPDATE topics
+				SET last_read_seq = MIN(
+					MAX(last_read_seq, ?),
+					COALESCE((SELECT MAX(seq) FROM messages WHERE topic_id = ? AND status != ?), 0)
+				),
+				    manual_unread = 0
+				WHERE id = ?`, upToSeq, topicID, string(StatusStreaming), topicID)
+			return err
 		}
-	} else {
 		_, err := s.db.ExecContext(ctx, `
 			UPDATE topics
 			SET last_read_seq = COALESCE((SELECT MAX(seq) FROM messages WHERE topic_id = ? AND status != ?), 0),
 			    manual_unread = 0
 			WHERE id = ?`, topicID, string(StatusStreaming), topicID)
-		if err != nil {
-			return Topic{}, err
-		}
+		return err
+	}); err != nil {
+		return Topic{}, err
 	}
 	return s.GetTopic(ctx, topicID)
 }
@@ -345,64 +347,36 @@ func (s *Store) MarkTopicsRead(ctx context.Context, topicIDs []string) ([]Topic,
 		return []Topic{}, nil
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	for start := 0; start < len(uniqueIDs); start += topicBatchQueryChunkSize {
-		end := min(start+topicBatchQueryChunkSize, len(uniqueIDs))
-		chunk := uniqueIDs[start:end]
-		args := make([]any, 0, len(chunk)+1)
-		args = append(args, string(StatusStreaming))
-		for _, id := range chunk {
-			args = append(args, id)
-		}
-		// perf:allow chunked IN-clause batch query (max topicBatchQueryChunkSize IDs per query)
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE topics
-			SET last_read_seq = COALESCE((SELECT MAX(seq) FROM messages WHERE topic_id = topics.id AND status != ?), 0),
-			    manual_unread = 0
-			WHERE id IN (`+placeholders(len(chunk))+`)`, args...); err != nil {
-			return nil, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-
-	topics := make([]Topic, 0, len(uniqueIDs))
-	for start := 0; start < len(uniqueIDs); start += topicBatchQueryChunkSize {
-		end := min(start+topicBatchQueryChunkSize, len(uniqueIDs))
-		chunk := uniqueIDs[start:end]
-		args := make([]any, len(chunk))
-		for i, id := range chunk {
-			args[i] = id
-		}
-		// perf:allow chunked IN-clause batch query (max topicBatchQueryChunkSize IDs per query)
-		rows, err := s.db.QueryContext(ctx, `SELECT `+topicSelectCols+` FROM topics t WHERE t.id IN (`+placeholders(len(chunk))+`)`, args...)
+	if err := s.withReadRevLock(func() error {
+		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		for rows.Next() {
-			tp, err := scanTopic(rows)
-			if err != nil {
-				_ = rows.Close()
-				return nil, err
+		defer func() { _ = tx.Rollback() }()
+
+		for start := 0; start < len(uniqueIDs); start += topicBatchQueryChunkSize {
+			end := min(start+topicBatchQueryChunkSize, len(uniqueIDs))
+			chunk := uniqueIDs[start:end]
+			args := make([]any, 0, len(chunk)+1)
+			args = append(args, string(StatusStreaming))
+			for _, id := range chunk {
+				args = append(args, id)
 			}
-			topics = append(topics, tp)
+			// perf:allow chunked IN-clause batch query (max topicBatchQueryChunkSize IDs per query)
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE topics
+				SET last_read_seq = COALESCE((SELECT MAX(seq) FROM messages WHERE topic_id = topics.id AND status != ?), 0),
+				    manual_unread = 0
+				WHERE id IN (`+placeholders(len(chunk))+`)`, args...); err != nil {
+				return err
+			}
 		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		_ = rows.Close()
-	}
-	if err := s.hydrateTopicsMeta(ctx, topics); err != nil {
+		return tx.Commit()
+	}); err != nil {
 		return nil, err
 	}
-	return topics, nil
+
+	return s.getTopicsByIDs(ctx, uniqueIDs)
 }
 
 // MarkTopicUnread marks a topic as unread without bumping updated_at or last_activity_at.
@@ -412,32 +386,31 @@ func (s *Store) MarkTopicUnread(ctx context.Context, topicID string) (Topic, err
 	if _, err := s.GetTopic(ctx, topicID); err != nil {
 		return Topic{}, err
 	}
-	var latestSeq int64
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT COALESCE(MAX(seq), 0) FROM messages
-		WHERE topic_id = ?
-		  AND (channel = '' OR channel = 'public')
-		  AND sender_type IN ('agent', 'event', 'schedule')
-		  AND status = 'complete'`, topicID).Scan(&latestSeq); err != nil {
-		return Topic{}, err
-	}
-	if latestSeq > 0 {
-		_, err := s.db.ExecContext(ctx, `
-			UPDATE topics
-			SET last_read_seq = CASE WHEN last_read_seq >= ? THEN ? ELSE last_read_seq END,
-			    manual_unread = 1
-			WHERE id = ?`, latestSeq, latestSeq-1, topicID)
-		if err != nil {
-			return Topic{}, err
+	if err := s.withReadRevLock(func() error {
+		var latestSeq int64
+		if err := s.db.QueryRowContext(ctx, `
+			SELECT COALESCE(MAX(seq), 0) FROM messages
+			WHERE topic_id = ?
+			  AND (channel = '' OR channel = 'public')
+			  AND sender_type IN ('agent', 'event', 'schedule')
+			  AND status = 'complete'`, topicID).Scan(&latestSeq); err != nil {
+			return err
 		}
-	} else {
+		if latestSeq > 0 {
+			_, err := s.db.ExecContext(ctx, `
+				UPDATE topics
+				SET last_read_seq = CASE WHEN last_read_seq >= ? THEN ? ELSE last_read_seq END,
+				    manual_unread = 1
+				WHERE id = ?`, latestSeq, latestSeq-1, topicID)
+			return err
+		}
 		_, err := s.db.ExecContext(ctx, `
 			UPDATE topics
 			SET manual_unread = 1
 			WHERE id = ?`, topicID)
-		if err != nil {
-			return Topic{}, err
-		}
+		return err
+	}); err != nil {
+		return Topic{}, err
 	}
 	return s.GetTopic(ctx, topicID)
 }

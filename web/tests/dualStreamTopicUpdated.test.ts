@@ -445,4 +445,33 @@ test("topic cache lifecycle: archive/restore/refresh/delete/external/read/dual-S
     assert.equal(h.getLastPingNote("t-group"), undefined);
     assert.equal(h.getDispatched().length, 0);
   }
+
+  // 7e. Equal-timestamp readRev prevents stale GET /topics or delayed Global SSE from resurrecting unread/attention.
+  {
+    const h = createHarness(handleTopicUpdatedEvent, buildTopicMetaEventHandlers);
+    const ts = "2026-12-24T10:00:00.500000000Z";
+    const preRead = makeTopic({
+      id: "t-read-race",
+      status: "needs_reply",
+      needsReplyNote: "有人@我",
+      lastReadSeq: 14,
+      unreadCount: 1,
+      readRev: 200,
+      updatedAt: ts,
+    });
+    h.updateKnownTopic(preRead);
+    const beforeRefresh = h.snapshotKnown();
+    syncKnownTopicRead(
+      h.getKnownMap(),
+      { ...preRead, status: "idle", needsReplyNote: "", lastReadSeq: 15, unreadCount: 0, readRev: 202 },
+      h.getPingNotesMap(),
+    );
+    h.simulateActiveRefresh(beforeRefresh, [preRead], 0);
+    h.globalOnTopicUpdated(preRead);
+    assert.equal(h.getKnown("t-read-race")?.lastReadSeq, 15);
+    assert.equal(h.getKnown("t-read-race")?.unreadCount, 0);
+    assert.equal(h.getKnown("t-read-race")?.status, "idle");
+    assert.equal(h.getTopics().find((tp) => tp.id === "t-read-race")?.unreadCount, 0);
+    assert.equal(h.getDispatched().length, 0);
+  }
 });

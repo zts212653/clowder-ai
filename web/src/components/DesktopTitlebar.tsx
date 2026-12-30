@@ -8,9 +8,7 @@ import {
 } from "../lib/appUpdate";
 import {
   closeDesktopWindow,
-  fetchDesktopWindowState,
   minimiseDesktopWindow,
-  subscribeDesktopWindowState,
   toggleMaximiseDesktopWindow,
   triggerNativeResize,
   triggerNativeTitlebarDoubleClick,
@@ -18,6 +16,7 @@ import {
   type DesktopWindowState,
   type NativeResizeEdge,
 } from "../lib/desktopBridge";
+import { subscribeSyncedDesktopWindowState } from "../lib/desktopSystem";
 import { getBrandIconSrc, getThemeDarkSnapshot, subscribeThemeDark } from "../lib/notifications";
 import { projectTitlebarUpdate, type TitlebarUpdateTone } from "../lib/titlebarUpdate";
 import { useI18n } from "../lib/i18n";
@@ -186,17 +185,8 @@ function useDesktopWindowState() {
   });
 
   useEffect(() => {
-    let active = true;
-    void fetchDesktopWindowState().then((st) => {
-      if (active && st) setWinState(st);
-    });
-    const unsub = subscribeDesktopWindowState((st) => {
-      if (active) setWinState(st);
-    });
-    return () => {
-      active = false;
-      unsub();
-    };
+    const { unsubscribe } = subscribeSyncedDesktopWindowState(setWinState);
+    return unsubscribe;
   }, []);
 
   return winState;

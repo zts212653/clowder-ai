@@ -7,8 +7,11 @@ import {
 } from "./api.ts";
 import {
   desktopBridgeFetch,
+  fetchDesktopWindowState,
+  subscribeDesktopWindowState,
   supportsDesktopSystemControls,
   type DesktopSystemState,
+  type DesktopWindowState,
 } from "./desktopBridge.ts";
 import { relayClient } from "./relayClient.ts";
 
@@ -136,4 +139,42 @@ export async function requestFactoryReset(confirmPhrase: string, expectedDataDir
   const data = await res.json().catch(() => ({}));
   if (res.status === 409 && data.workingTopics?.length) return data.workingTopics;
   throw new Error(data.error || "HTTP " + res.status);
+}
+
+/**
+ * Subscribes to native window state SSE updates and fetches the initial state
+ * with a monotonic generation fence so a slow/stale GET /window/state response
+ * can never overwrite a newer live SSE window_state event.
+ */
+export function subscribeSyncedDesktopWindowState(
+  onWindowState: (st: DesktopWindowState) => void,
+  deps?: {
+    fetchState?: () => Promise<DesktopWindowState | null>;
+    subscribeState?: (cb: (st: DesktopWindowState) => void) => () => void;
+  },
+): { refresh: () => void; unsubscribe: () => void } {
+  const fetchState = deps?.fetchState ?? fetchDesktopWindowState;
+  const subscribeState = deps?.subscribeState ?? subscribeDesktopWindowState;
+  let active = true;
+  let gen = 0;
+  const unsub = subscribeState((st) => {
+    if (!active) return;
+    gen += 1;
+    onWindowState(st);
+  });
+  const refresh = () => {
+    const reqGen = ++gen;
+    void fetchState().then((st) => {
+      if (!active || !st || reqGen !== gen) return;
+      onWindowState(st);
+    });
+  };
+  refresh();
+  return {
+    refresh,
+    unsubscribe: () => {
+      active = false;
+      unsub();
+    },
+  };
 }
