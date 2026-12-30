@@ -1,3 +1,4 @@
+import { enableHarmonyNotifications, scanHarmonyQr, useHarmonyStatus } from "../../lib/harmonyBridge";
 import { Check, Laptop, Monitor, QrCode, RefreshCw, Server, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -51,6 +52,7 @@ function useQrCameraScanner(
   onDetected: (raw: string) => Promise<void>,
   onError: (msg: string) => void,
 ) {
+  const harmony = useHarmonyStatus();
   const [scanning, setScanning] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const scanStopRef = useRef<(() => void) | null>(null);
@@ -60,13 +62,22 @@ function useQrCameraScanner(
       scanStopRef.current();
       scanStopRef.current = null;
     }
+    scanHarmonyQr();
     setScanning(false);
   }, []);
 
   useEffect(() => () => stopCameraScan(), [stopCameraScan]);
 
-  const startCameraScan = async () => {
+  const startCameraScan = async (gallery = false) => {
     onError("");
+    if (harmony !== "absent") {
+      scanHarmonyQr((text) => {
+        if (text === null && gallery) onError(L("未识别到配对码，请选择清晰的二维码图片。", "No pairing code detected. Choose a clear QR image."));
+        else if (text === null) onError(L("系统扫码不可用，请粘贴配对链接。", "Scanner unavailable. Paste a pairing link."));
+        else if (text) void onDetected(text);
+      }, gallery);
+      return;
+    }
     if (isAndroidApp()) {
       try {
         const scanned = await requestAndroidQrScan();
@@ -559,6 +570,7 @@ function MobilePairScannerSection({
   pairInput,
   L,
   onToggleScan,
+  onAlbum,
   onPairInputChange,
   onPairSubmit,
 }: {
@@ -569,6 +581,7 @@ function MobilePairScannerSection({
   pairInput: string;
   L: (zh: string, en: string) => string;
   onToggleScan: () => void;
+  onAlbum?: () => void;
   onPairInputChange: (val: string) => void;
   onPairSubmit: () => void;
 }) {
@@ -590,6 +603,11 @@ function MobilePairScannerSection({
         </span>
       </button>
 
+      {onAlbum && (
+        <button type="button" className="btn subtle m-scan-btn" disabled={pairBusy} onClick={onAlbum}>
+          {L("从相册识别二维码", "Read QR code from photos")}
+        </button>
+      )}
       {scanning && (
         <div className="m-scan-preview">
           <video ref={videoRef} playsInline muted />
@@ -686,6 +704,7 @@ export function MobileDevicesSheet({
   onClose,
   showToast,
 }: MobileDevicesSheetProps) {
+  const harmony = useHarmonyStatus();
   const pairing = useMobileDevicePairing({ open, initialPairError, L, onClose, showToast });
 
   return (
@@ -717,6 +736,7 @@ export function MobileDevicesSheet({
         videoRef={pairing.videoRef}
         pairInput={pairing.pairInput}
         L={L}
+        onAlbum={harmony === "absent" ? undefined : () => void pairing.startCameraScan(true)}
         onToggleScan={() =>
           pairing.scanning ? pairing.stopCameraScan() : void pairing.startCameraScan()
         }
@@ -747,6 +767,20 @@ export function MobileDevicesSheet({
         L={L}
       />
 
+      {harmony !== "absent" && (
+        <div className="m-bs-group">
+          <div className="m-dev-row">
+            <span className="m-dev-label">{L("后台通知", "Background alerts")}</span>
+            {harmony === "enabled" ? L("已开启", "Enabled") : (
+              <button type="button" className="btn btn-sm subtle" onClick={enableHarmonyNotifications}>
+                {L("开启通知", "Enable alerts")}
+              </button>
+            )}
+          </div>
+          <div className="m-bs-sec">{L("后台连接时提醒新消息和待办。解锁后可显示摘要，锁屏隐藏正文。暂停或退出后无法提醒。",
+            "Alerts require a live background connection. Previews are hidden on the lock screen.")}</div>
+        </div>
+      )}
       <MobileAndroidBackgroundSection L={L} />
     </MobileBottomSheet>
   );
