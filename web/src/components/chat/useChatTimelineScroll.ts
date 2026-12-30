@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { Message } from "../../lib/api";
 import {
+  HISTORY_WINDOW_INITIAL,
   type SeqLoadResult,
   createInitialWindowAnchor,
   dismissSeqJumpToast,
@@ -29,6 +30,7 @@ import {
 } from "../../lib/scrollMemory";
 import {
   ANCHOR_SETTLE_MS,
+  BOTTOM_PIN_THRESHOLD,
   JUMP_BTN_THRESHOLD,
   SMOOTH_TO_BOTTOM_MS,
   createInitialScrollMachine,
@@ -82,16 +84,17 @@ function useScrollActions(rt: ScrollRuntime, topicId: string, topicIdRef: Mutabl
   const pinBottomForSend = useCallback(() => {
     rt.cancelPendingSmoothJump?.();
     rt.cancelPendingSmoothJump = null;
+    rt.hasUserScrollIntent = false;
     rt.machine = transitionPinBottom(rt.machine);
     rt.setShowJumpToBottom(false);
     rt.setHasUnreadBelow(false);
-    if (snapWindowToTail(rt, topicIdRef.current)) return;
-    pinToBottomInstant();
     setTopicScrollSnapshot(
       topicIdRef.current,
       { atBottom: true, scrollTop: rt.timelineRef.current?.scrollHeight ?? 0 },
       true,
     );
+    if (snapWindowToTail(rt, topicIdRef.current)) return;
+    pinToBottomInstant();
   }, [rt, pinToBottomInstant, topicIdRef]);
 
   const handleJumpToBottom = useCallback(() => {
@@ -99,8 +102,10 @@ function useScrollActions(rt: ScrollRuntime, topicId: string, topicIdRef: Mutabl
     if (!el) return;
     rt.cancelPendingSmoothJump?.();
     rt.cancelPendingSmoothJump = null;
+    rt.hasUserScrollIntent = false;
     rt.setShowJumpToBottom(false);
     rt.setHasUnreadBelow(false);
+    setTopicScrollSnapshot(topicId, { atBottom: true, scrollTop: el.scrollHeight }, true);
     if (snapWindowToTail(rt, topicId)) {
       rt.machine = transitionPinBottom(rt.machine);
       return;
@@ -109,7 +114,6 @@ function useScrollActions(rt: ScrollRuntime, topicId: string, topicIdRef: Mutabl
       smoothUntil: performance.now() + SMOOTH_TO_BOTTOM_MS,
     });
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    setTopicScrollSnapshot(topicId, { atBottom: true, scrollTop: el.scrollHeight }, true);
   }, [rt, topicId]);
 
   const executeDomJump = useCallback(
@@ -128,22 +132,28 @@ function useScrollActions(rt: ScrollRuntime, topicId: string, topicIdRef: Mutabl
         const settled = scrollMessageIntoView(
           el,
           timelineEl,
-          rt.timelineInnerRef.current,
           behavior,
           block,
           (anchorId, anchorOffset) => {
             if (topicIdRef.current !== jumpTopicId) return;
             rt.cancelPendingSmoothJump = null;
-            rt.machine = transitionAnchor(rt.machine, {
-              topicId: jumpTopicId,
-              anchorId,
-              anchorOffset,
-              settleUntil: performance.now() + ANCHOR_SETTLE_MS,
-            });
+            const hasHiddenTail = hasHiddenTimelineTail(rt);
+            const atBottom =
+              Boolean(timelineEl) &&
+              !hasHiddenTail &&
+              distanceFromBottom(timelineEl!) <= BOTTOM_PIN_THRESHOLD;
+            rt.machine = atBottom
+              ? transitionPinBottom(rt.machine)
+              : transitionAnchor(rt.machine, {
+                  topicId: jumpTopicId,
+                  anchorId,
+                  anchorOffset,
+                  settleUntil: performance.now() + ANCHOR_SETTLE_MS,
+                });
             if (timelineEl) {
               setTopicScrollSnapshot(
                 jumpTopicId,
-                captureTimelineSnapshot(timelineEl, rt.timelineInnerRef.current, hasHiddenTimelineTail(rt)),
+                captureTimelineSnapshot(timelineEl, rt.timelineInnerRef.current, hasHiddenTail, atBottom),
                 true,
               );
             }
@@ -201,6 +211,7 @@ function useScrollActions(rt: ScrollRuntime, topicId: string, topicIdRef: Mutabl
   const handleLoadNewer = useCallback(() => stepTimelineWindow(rt, topicIdRef.current, "newer"), [rt, topicIdRef]);
 
   const handleUserScrollIntent = useCallback(() => {
+    rt.hasUserScrollIntent = true;
     rt.restoredAuthoritative = true;
     rt.pendingJump = null;
     const hadSmoothAnimation =
@@ -220,7 +231,7 @@ function useScrollActions(rt: ScrollRuntime, topicId: string, topicIdRef: Mutabl
 
   const handleTimelineScroll = useCallback(() => {
     const el = rt.timelineRef.current;
-    if (!el || rt.restoredTopicId !== topicId) return;
+    if (!el || el.clientHeight <= 0 || rt.restoredTopicId !== topicId) return;
     const prevScrollTop = rt.lastScrollTop ?? undefined;
     const hasHiddenTail = hasHiddenTimelineTail(rt);
     const dist = hasHiddenTail ? Number.POSITIVE_INFINITY : distanceFromBottom(el);
@@ -230,6 +241,7 @@ function useScrollActions(rt: ScrollRuntime, topicId: string, topicIdRef: Mutabl
       distanceFromBottom: dist,
       now: performance.now(),
       prevScrollTop,
+      hasUserIntent: rt.hasUserScrollIntent,
     });
     rt.machine = outcome.machine;
     if (outcome.ignored) return;
@@ -375,6 +387,7 @@ function useScrollObserversAndWindow(rt: ScrollRuntime, actions: ScrollActions, 
       rt.attemptedBackfillKey = null;
       rt.backfillExhaustedKey = null;
       rt.lastScrollTop = null;
+      rt.hasUserScrollIntent = false;
       rt.pendingPrepend = null;
       rt.pendingTailSnap = null;
       rt.pendingJump = null;
@@ -411,7 +424,7 @@ function useScrollObserversAndWindow(rt: ScrollRuntime, actions: ScrollActions, 
     if ((!inner && !scroller) || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
       const el = rt.timelineRef.current;
-      if (!el || rt.restoredTopicId !== topicId) return;
+      if (!el || el.clientHeight <= 0 || rt.restoredTopicId !== topicId) return;
       const resolved = resolveResizeAction(rt.machine, topicId, performance.now());
       rt.machine = resolved.machine;
       if (resolved.action.kind === "pin-bottom") {
@@ -505,9 +518,14 @@ function useScrollRestoreAndFollow(rt: ScrollRuntime, actions: ScrollActions, vi
           return;
         }
       }
+    } else if (visibleRange.endIndex < timelineItems.length) {
+      const tailStart = Math.max(0, timelineItems.length - HISTORY_WINDOW_INITIAL);
+      rt.setWindowAnchor(makeWindowAnchorAtRange(topicId, timelineItems, tailStart));
+      return;
     }
     rt.restoredTopicId = topicId;
     rt.restoredAuthoritative = messagesAuthoritative;
+    rt.hasUserScrollIntent = false;
     rt.prevTail = {
       topicId,
       id: lastMsg?.id ?? null,
@@ -525,6 +543,13 @@ function useScrollRestoreAndFollow(rt: ScrollRuntime, actions: ScrollActions, vi
       topicId, saved, anchored, appliedScrollTop, distanceFromBottom: dist, now: performance.now(),
     });
     rt.machine = restored.machine;
+    if (restored.machine.state.mode === "pinned-bottom" && saved && !saved.atBottom) {
+      setTopicScrollSnapshot(
+        topicId,
+        { atBottom: true, scrollTop: Math.max(0, Math.round(el.scrollHeight)) },
+        true,
+      );
+    }
     rt.setShowJumpToBottom(restored.showJumpToBottom);
     rt.setHasUnreadBelow(false);
   }, [

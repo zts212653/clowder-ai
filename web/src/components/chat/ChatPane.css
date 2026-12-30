@@ -243,7 +243,7 @@
   overflow-x: hidden;
   overflow-y: scroll;
   /* Scroll anchoring is owned by useChatTimelineScroll; browser overflow-anchor
-     fights WebKit's enter-glide transform and shifts scrollTop up on async image loads. */
+     fights async image/layout settling and shifts scrollTop away from pinned bottom. */
   overflow-anchor: none;
   overscroll-behavior: contain;
   scrollbar-gutter: stable both-edges;

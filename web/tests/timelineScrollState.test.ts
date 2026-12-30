@@ -24,7 +24,6 @@ import {
 import {
   applyTimelineAnchor,
   captureTimelineSnapshot,
-  readElementTranslateY,
   writeProgrammaticScrollTop,
 } from "../src/components/chat/chatTimelineScrollHelpers.ts";
 
@@ -310,11 +309,11 @@ test("conservation law keeps pinned-bottom across layout shrinks & growth while 
   assert.deepEqual(clampedAfterProgrammatic.machine.state, { mode: "pinned-bottom" });
   assert.equal(clampedAfterProgrammatic.showJumpToBottom, false);
 
-  // 2. Subpixel Retina clamp (dist=0.5) while steady-state pinned stays pinned.
+  // 2. Subpixel Retina / Windows fractional-DPI clamp (dist=1.5) while steady-state pinned stays pinned.
   machine = createInitialScrollMachine();
   const clampedSteady = transitionOnScroll(machine, {
     scrollTop: 920,
-    distanceFromBottom: 0.5,
+    distanceFromBottom: 1.5,
     now: 1200,
     prevScrollTop: 1340,
   });
@@ -333,12 +332,26 @@ test("conservation law keeps pinned-bottom across layout shrinks & growth while 
   assert.equal(growthBeforeRo.showJumpToBottom, false);
   assert.equal(growthBeforeRo.shouldPersistSnapshot, false);
 
-  // 4. Genuine small upward user scroll (even 12px or during content growth) immediately releases pin.
+  // 4. Shrink-then-grow without user scroll input (e.g. step collapse + follow-up before scroll fires) stays pinned.
+  const shrinkThenGrowNoIntent = transitionOnScroll(machine, {
+    scrollTop: 1400,
+    distanceFromBottom: 600,
+    now: 1405,
+    prevScrollTop: 1857,
+    hasUserIntent: false,
+  });
+  assert.equal(shrinkThenGrowNoIntent.ignored, true);
+  assert.deepEqual(shrinkThenGrowNoIntent.machine.state, { mode: "pinned-bottom" });
+  assert.equal(shrinkThenGrowNoIntent.showJumpToBottom, false);
+  assert.equal(shrinkThenGrowNoIntent.shouldPersistSnapshot, false);
+
+  // 5. Genuine small upward user scroll (even 12px or during content growth) immediately releases pin.
   const genuineUp = transitionOnScroll(machine, {
     scrollTop: 908,
     distanceFromBottom: 12,
     now: 1300,
     prevScrollTop: 920,
+    hasUserIntent: true,
   });
   assert.equal(genuineUp.ignored, false);
   assert.deepEqual(genuineUp.machine.state, { mode: "free" });
@@ -348,6 +361,7 @@ test("conservation law keeps pinned-bottom across layout shrinks & growth while 
     distanceFromBottom: 468,
     now: 1410,
     prevScrollTop: 1857,
+    hasUserIntent: true,
   });
   assert.equal(userUpDuringGrowth.ignored, false);
   assert.deepEqual(userUpDuringGrowth.machine.state, { mode: "free" });
@@ -404,75 +418,69 @@ test("hasTailMessageAppended detects normal appends, first message, and same-len
   );
 });
 
-test("anchor measurement & restoration compensate active CSS translateY on timeline inner during topic-switch glide", () => {
-  const g = globalThis as Record<string, unknown>;
-  const prevWindow = g.window;
-  let activeTransform = "matrix(1, 0, 0, 1, 0, 12)";
-  g.window = {
-    getComputedStyle: () => ({ transform: activeTransform }),
-  };
-  try {
-    const containerTop = 100;
-    let scrollTop = 750;
-    const scroller = {
-      scrollHeight: 2000,
-      clientHeight: 600,
-      get scrollTop() {
-        return scrollTop;
+test("anchor measurement & restoration stay invariant when the scroll container itself glides vertically", () => {
+  const containerTop = 100;
+  let containerTranslateY = 12;
+  let scrollTop = 750;
+  const scroller = {
+    scrollHeight: 2000,
+    clientHeight: 600,
+    get scrollTop() {
+      return scrollTop;
+    },
+    set scrollTop(v: number) {
+      scrollTop = v;
+    },
+    getBoundingClientRect: () => ({
+      top: containerTop + containerTranslateY,
+      bottom: containerTop + containerTranslateY + 600,
+    }),
+  } as unknown as HTMLElement;
+
+  const makeRow = (id: string, layoutTop: number) =>
+    ({
+      dataset: { scrollAnchor: id },
+      getBoundingClientRect: () => {
+        const top = containerTop + containerTranslateY + layoutTop - scrollTop;
+        return { top, bottom: top + 80, height: 80 };
       },
-      set scrollTop(v: number) {
-        scrollTop = v;
-      },
-      getBoundingClientRect: () => ({ top: containerTop, bottom: containerTop + 600 }),
-    } as unknown as HTMLElement;
+    }) as unknown as HTMLElement;
 
-    const makeRow = (id: string, layoutTop: number) =>
-      ({
-        dataset: { scrollAnchor: id },
-        getBoundingClientRect: () => {
-          const ty = activeTransform === "none" ? 0 : 12;
-          const top = containerTop + layoutTop - scrollTop + ty;
-          return { top, bottom: top + 80, height: 80 };
-        },
-      }) as unknown as HTMLElement;
+  const inner = {
+    children: [makeRow("m1", 0), makeRow("m2", 770)],
+  } as unknown as HTMLElement;
 
-    const inner = {
-      children: [makeRow("m1", 0), makeRow("m2", 770)],
-    } as unknown as HTMLElement;
+  // Snapshot captured while `.timeline` glides by +12px records exact layout offset (20).
+  const snap = captureTimelineSnapshot(scroller, inner);
+  assert.equal(snap.anchorId, "m2");
+  assert.equal(snap.anchorOffset, 20);
 
-    assert.equal(readElementTranslateY(inner), 12);
-    // Snapshot captured during +12px enter animation records true layout offset (20), not 32.
-    const snap = captureTimelineSnapshot(scroller, inner);
-    assert.equal(snap.anchorId, "m2");
-    assert.equal(snap.anchorOffset, 20);
+  // When newer items are hidden below the window, reaching local bottom still saves an anchor, never atBottom=true.
+  const bottomScroller = { ...scroller, scrollHeight: 1360 } as unknown as HTMLElement;
+  const boundedSnap = captureTimelineSnapshot(bottomScroller, inner, true);
+  assert.equal(boundedSnap.atBottom, false);
+  assert.equal(boundedSnap.anchorId, "m2");
 
-    // When newer items are hidden below the window, reaching local bottom still saves an anchor, never atBottom=true.
-    const bottomScroller = { ...scroller, scrollHeight: 1360 } as unknown as HTMLElement;
-    const boundedSnap = captureTimelineSnapshot(bottomScroller, inner, true);
-    assert.equal(boundedSnap.atBottom, false);
-    assert.equal(boundedSnap.anchorId, "m2");
+  // When machine is logically pinned-bottom and at live tail, transient height growth or hidden
+  // clientHeight=0 during pagehide/visibilitychange must still persist atBottom=true.
+  const transientGrowthScroller = { ...scroller, scrollHeight: 2400, clientHeight: 0 } as unknown as HTMLElement;
+  assert.deepEqual(captureTimelineSnapshot(transientGrowthScroller, inner, false, true), {
+    atBottom: true,
+    scrollTop: 2400,
+  });
+  assert.equal(captureTimelineSnapshot(transientGrowthScroller, inner, true, true).atBottom, false);
 
-    // When machine is logically pinned-bottom and at live tail, transient height growth or hidden
-    // clientHeight=0 during pagehide/visibilitychange must still persist atBottom=true.
-    const transientGrowthScroller = { ...scroller, scrollHeight: 2400, clientHeight: 0 } as unknown as HTMLElement;
-    assert.deepEqual(captureTimelineSnapshot(transientGrowthScroller, inner, false, true), {
-      atBottom: true,
-      scrollTop: 2400,
-    });
-    assert.equal(captureTimelineSnapshot(transientGrowthScroller, inner, true, true).atBottom, false);
+  // Restoring that anchor mid-glide and after glide completes keeps scrollTop exact (750).
+  const res = applyTimelineAnchor(scroller, inner, "m2", 20);
+  assert.equal(res.found, true);
+  assert.equal(res.appliedScrollTop, null);
+  assert.equal(scrollTop, 750);
 
-    // Restoring that anchor during +12px animation keeps scrollTop exact (750) instead of drifting by 12px.
-    const res = applyTimelineAnchor(scroller, inner, "m2", 20);
-    assert.equal(res.found, true);
-    assert.equal(res.appliedScrollTop, null);
-    assert.equal(scrollTop, 750);
-
-    activeTransform = "none";
-    assert.equal(readElementTranslateY(inner), 0);
-  } finally {
-    if (prevWindow === undefined) delete g.window;
-    else g.window = prevWindow;
-  }
+  containerTranslateY = 0;
+  const settled = applyTimelineAnchor(scroller, inner, "m2", 20);
+  assert.equal(settled.found, true);
+  assert.equal(settled.appliedScrollTop, null);
+  assert.equal(scrollTop, 750);
 });
 
 test("findActiveTurnIndex handles bidirectional windows, sparse turns without mounted user rows, and rail tick slicing", () => {
