@@ -166,6 +166,18 @@ export function storageRows(entries: StorageEntry[], group: string, query: strin
     .sort((a, b) => b.bytes - a.bytes);
 }
 
+export function selectionKey(e: StorageEntry) {
+  return JSON.stringify([e.path, e.cleanKind, e.modTime]);
+}
+
+// Search, scope and risk filters change visibility but not the cleanup selection.
+export function storageSelection(picked: StorageEntry[], visible: StorageEntry[]) {
+  if (!picked.length) return { hidden: [], bytes: 0 };
+  const shown = new Set(visible.map(selectionKey));
+  const hidden = picked.filter(e => !shown.has(selectionKey(e)));
+  return { hidden, bytes: hidden.reduce((n, e) => n + e.bytes, 0) };
+}
+
 export function mergedWorktrees(rows: StorageEntry[], snap?: StorageSnapshot) {
   return rows.filter(e => e.group === "worktrees" && isCleanableEntry(e, snap) && e.projectId);
 }

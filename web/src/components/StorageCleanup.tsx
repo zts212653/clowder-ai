@@ -18,10 +18,6 @@ export const CleanupContext = createContext<{
   error: (message: string) => void;
 }>(null!);
 
-export function selectionKey(e: StorageEntry) {
-  return JSON.stringify([e.path, e.cleanKind, e.modTime]);
-}
-
 function locate(path?: string) {
   if (path) {
     document.querySelector<HTMLElement>('[data-storage-path="' + CSS.escape(path) + '"]')?.scrollIntoView({ block: "center" });

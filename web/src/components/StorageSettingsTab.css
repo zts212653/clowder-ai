@@ -906,6 +906,7 @@
 
 /* Pinned selection cart footer */
 .storage-cart {
+  flex-wrap: wrap;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -1101,6 +1102,7 @@
   .storage-failure { margin: 4px 12px 10px; }
   .storage-detail-bottom { flex-wrap: wrap; align-items: flex-start; }
   .storage-detail-actions { margin-left: auto; }
+  .storage-cart-summary { flex-basis: 100%; }
   .storage-cart { gap: 6px; padding: 10px var(--st-side); }
 }
 

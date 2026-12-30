@@ -23,12 +23,14 @@ import {
   isEntryCached,
   isReviewEntry,
   isStorageErrorVisible,
+  selectionKey,
   shellCleanupCounts,
   sortStorageRows,
   storageCategoryKey,
   storageErrorKey,
   storageReviewTopic,
   storageRows,
+  storageSelection,
   storageSize as size,
   storageUpdate,
   type StorageCategoryKey,
@@ -38,7 +40,7 @@ import { FolderPickerPopover } from "../ui/FolderPickerPopover";
 import { SettingsHeader } from "../ui/SettingsHeader";
 import { WorkingIndicator } from "../ui/WorkingIndicator";
 import { StorageBrowser } from "./StorageBrowser";
-import { CleanupBar, CleanupContext, selectionKey } from "./StorageCleanup";
+import { CleanupBar, CleanupContext } from "./StorageCleanup";
 import { StorageCleanupDialog } from "./StorageCleanupDialog";
 import {
   ScanProgress,
@@ -381,12 +383,44 @@ function buildStorageViewModel({
     cleanBytes: entries.reduce((total, e) => total + (e.cleanKind && !isEntryCached(e, snapshot) ? e.bytes : 0), 0),
     picked,
     pickedBytes: sumBytes(picked),
+    outside: storageSelection(picked, sortedRows),
     pickedReviewCount: picked.filter(e => isReviewEntry(e, snapshot)).length,
     sortedRows,
     visibleRecommended,
     allVisibleRecSelected: visibleRecommended.length > 0 && visibleRecommended.every(e => selected.has(selectionKey(e))),
     allCliUnmeasured: cliEntries.length > 0 && cliEntries.every(e => e.sizeState === "unmeasured"),
   };
+}
+
+function StorageCart({ vm, showPicked, busy, scanning, toggle, clearSelection, review }: {
+  vm: ReturnType<typeof buildStorageViewModel>;
+  showPicked: boolean;
+  busy: boolean;
+  scanning: boolean;
+  toggle: () => void;
+  clearSelection: () => void;
+  review: () => void;
+}) {
+  const { L } = useI18n();
+  if (!vm.picked.length) return null;
+  return (
+    <footer className="storage-cart">
+      <span className="storage-cart-summary">
+        <b>{L(`已选 ${vm.picked.length} 项 · ${size(vm.pickedBytes)}`, `${vm.picked.length} selected · ${size(vm.pickedBytes)}`)}</b>
+        {vm.pickedReviewCount > 0 && <em>{L(`含 ${vm.pickedReviewCount} 项需确认`, `${vm.pickedReviewCount} need review`)}</em>}
+        {!showPicked && vm.outside.hidden.length > 0 && (
+          <em>{L(`筛选外还有 ${vm.outside.hidden.length} 项 · ${size(vm.outside.bytes)}`, `${vm.outside.hidden.length} hidden · ${size(vm.outside.bytes)}`)}</em>
+        )}
+      </span>
+      <button type="button" className="btn btn-sm" aria-pressed={showPicked} onClick={toggle}>
+        {showPicked ? L("返回筛选", "Back to filters") : L("仅看已选", "Show selected")}
+      </button>
+      <button type="button" className="btn btn-sm ghost" onClick={clearSelection}>{L("清空", "Clear")}</button>
+      <button type="button" className="btn btn-sm primary" disabled={busy} onClick={review}>
+        {scanning ? L("停止扫描并保留选择", "Stop scan & keep") : L("核对清单", "Review & clean")}
+      </button>
+    </footer>
+  );
 }
 
 interface Props {
@@ -413,6 +447,7 @@ export function StorageSettingsTab({
   onTopic,
 }: Props) {
   const { L, t } = useI18n();
+  const [pickedOnly, setPickedOnly] = useState(false);
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState("");
   const [only, setOnly] = useState<boolean | "review">(false);
@@ -435,6 +470,10 @@ export function StorageSettingsTab({
   const cached = Boolean(snapshot?.cached);
 
   const vm = buildStorageViewModel({ snapshot, failures, labels, selected, group, query, only, sortOrder, sortDesc, L });
+  const showPicked = pickedOnly && vm.picked.length > 0;
+  useEffect(() => {
+    if (!vm.picked.length) setPickedOnly(false);
+  }, [vm.picked.length]);
   const agent = agents.find(a => isAgentReady(a));
 
   const select = (items: StorageEntry[], checked: boolean) => setSelected(prev => {
@@ -445,7 +484,7 @@ export function StorageSettingsTab({
     }
     return next;
   });
-  const clearSelection = () => { setSelected(new Set()); setSelecting(false); };
+  const clearSelection = () => { setPickedOnly(false); setSelected(new Set()); setSelecting(false); };
 
   const hasResults = Boolean(snapshot && (snapshot.status === "done" || snapshot.scannedAt || vm.entries.length > 0));
   const hasSummary = Boolean(snapshot && (snapshot.status === "done" || snapshot.scannedAt || (!scanning && vm.entries.length > 0)));
@@ -459,19 +498,19 @@ export function StorageSettingsTab({
     clearSelection(); setDismissedError(""); scan(priorityPath, scope, full);
   };
   const scanUntracked = () => { setQuery(""); setGroup("worktrees"); setOnly(false); triggerScan(undefined, "untracked", true); scrollTop(); };
-  const handleSelectFilter = (next: boolean | "review") => { setGroup(""); setOnly(next); setQuery(""); scrollTop(); };
-  const handleSelectGroup = (next: string) => { setOnly(false); setGroup(next); setQuery(""); scrollTop(); };
+  const handleSelectFilter = (next: boolean | "review") => { setPickedOnly(false); setGroup(""); setOnly(next); setQuery(""); scrollTop(); };
+  const handleSelectGroup = (next: string) => { setPickedOnly(false); setOnly(false); setGroup(next); setQuery(""); scrollTop(); };
   const handleToggleSort = (key: StorageSortKey) => {
     if (sortOrder === key) setSortDesc(d => !d);
     else { setSortOrder(key); setSortDesc(key !== "name"); }
     scrollTop();
   };
   const handleQuickSelectRecommended = () => {
-    setGroup(""); setOnly(true); setQuery(""); setSelecting(true);
+    setPickedOnly(false); setGroup(""); setOnly(true); setQuery(""); setSelecting(true);
     setSelected(new Set(vm.recommended.map(selectionKey))); scrollTop();
   };
   const locate = (path: string) => {
-    setOnly(false); setGroup(""); setQuery("");
+    setPickedOnly(false); setOnly(false); setGroup(""); setQuery("");
     requestAnimationFrame(() => document.querySelector('[data-storage-path="' + CSS.escape(path) + '"]')?.scrollIntoView({ block: "center" }));
   };
   const toggleExpand = (path: string) => setExpanded(prev => prev.includes(path) ? prev.filter(p => p !== path) : [...prev, path]);
@@ -544,7 +583,7 @@ export function StorageSettingsTab({
             )
           ) : (
             <>
-              {hasSummary && snapshot && (
+              {!showPicked && hasSummary && snapshot && (
                 <StorageSummaryCard
                   snapshot={{ ...snapshot, cleanBytes: vm.cleanBytes }} groups={vm.groups} group={group} only={only}
                   scanning={scanning} busy={busy} recommendedCount={vm.activeCleanableCount}
@@ -563,14 +602,23 @@ export function StorageSettingsTab({
                 worktreeCount={vm.groupByKey.get("worktrees")?.count ?? 0} allCliUnmeasured={vm.allCliUnmeasured}
                 hasProjects={projects.length > 0} group={group} only={only} query={query}
                 sortOrder={sortOrder} sortDesc={sortDesc} selecting={selecting} selected={selected}
-                expanded={expanded} sortedRows={vm.sortedRows} visibleRecommended={vm.visibleRecommended}
+                expanded={expanded}
+                selectionView={showPicked ? {
+                  hidden: new Set(vm.outside.hidden.map(selectionKey)),
+                  uncheckHidden: () => select(vm.outside.hidden, false),
+                } : undefined}
+                sortedRows={showPicked ? sortStorageRows(vm.picked, sortOrder, sortDesc, formatLocaleTag()) : vm.sortedRows}
+                visibleRecommended={vm.visibleRecommended}
                 allVisibleRecSelected={vm.allVisibleRecSelected} agents={agents} scanning={scanning} busy={busy}
                 reasons={reasons} labels={labels} warnings={warnings} defaultColor={CATEGORY_COLORS.worktrees} L={L}
                 onSelectFilter={handleSelectFilter} onSelectGroup={handleSelectGroup}
                 onChangeQuery={val => { setQuery(val); scrollTop(); }} onToggleSort={handleToggleSort}
                 onToggleSelecting={() => (selecting ? clearSelection() : setSelecting(true))}
                 onToggleVisibleRecommended={() => { setSelecting(true); select(vm.visibleRecommended, !vm.allVisibleRecSelected); }}
-                onToggleExpand={toggleExpand} onToggleSelect={(entry, checked) => select([entry], checked)}
+                onToggleExpand={toggleExpand} onToggleSelect={(entry, checked) => {
+                  if (!checked && showPicked && vm.picked.length === 1) { setPickedOnly(false); scrollTop(); }
+                  select([entry], checked);
+                }}
                 onScanGroup={scope => triggerScan(undefined, scope, true)} onScanUntracked={scanUntracked}
                 onPrioritize={path => triggerScan(path)} onReveal={path => void run(() => api.revealStorage(path))}
                 onClean={entry => setTargets([entry])} onPickProject={() => setPicking(true)}
@@ -581,18 +629,8 @@ export function StorageSettingsTab({
         </div>
       </CleanupContext.Provider>
 
-      {vm.picked.length > 0 && (
-        <footer className="storage-cart">
-          <span className="storage-cart-summary">
-            <b>{L(`已选 ${vm.picked.length} 项 · ${size(vm.pickedBytes)}`, `${vm.picked.length} selected · ${size(vm.pickedBytes)}`)}</b>
-            {vm.pickedReviewCount > 0 && <em>{L(`含 ${vm.pickedReviewCount} 项需确认`, `${vm.pickedReviewCount} need review`)}</em>}
-          </span>
-          <button type="button" className="btn btn-sm ghost" onClick={clearSelection}>{L("清空", "Clear")}</button>
-          <button type="button" className="btn btn-sm primary" disabled={busy} onClick={scanning ? cancelScan : () => setTargets(vm.picked)}>
-            {scanning ? L("停止扫描并保留选择", "Stop scan & keep") : L("核对清单", "Review & clean")}
-          </button>
-        </footer>
-      )}
+      <StorageCart vm={vm} busy={busy} scanning={scanning} showPicked={showPicked} clearSelection={clearSelection}
+        toggle={() => { setPickedOnly(!showPicked); scrollTop(); }} review={scanning ? cancelScan : () => setTargets(vm.picked)} />
     </div>
   );
 }
