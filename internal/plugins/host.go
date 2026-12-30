@@ -334,14 +334,7 @@ func (s ActivePluginSource) Discover(ctx context.Context, opts DiscoverOptions) 
 		_ = s.SaveAuthSession(doc.UpdatedCredentials)
 	}
 	if doc.AuthRequired {
-		return nil, &ErrPluginSourceAuthRequired{
-			PluginID:       s.PluginID,
-			SourceID:       s.Spec.ID,
-			SourceName:     s.Spec.Name,
-			AuthLabel:      s.EffectiveAuthLabel(),
-			CanBrowserAuth: s.Spec.Auth != nil,
-			Message:        doc.AuthMessage,
-		}
+		return nil, s.authRequiredError(creds, doc.AuthMessage)
 	}
 	builtins := builtinIDSet()
 	out := make([]DiscoveredPlugin, 0, len(doc.Plugins))

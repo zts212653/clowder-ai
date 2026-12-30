@@ -1,6 +1,7 @@
-import { AlertTriangle, ArrowUp, ChevronRight, Compass, ExternalLink, Puzzle, SlidersHorizontal, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowUp, ChevronRight, Compass, ExternalLink, LogIn, Puzzle, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { PluginInfo, PluginUpdateCheckItem } from "../../lib/api";
+import { supportsDesktopPluginAuth } from "../../lib/desktopBridge";
 import { useI18n } from "../../lib/i18n";
 import {
   filterInstalledPlugins,
@@ -27,6 +28,7 @@ export interface InstalledPluginsViewProps {
   updatingId: string | null;
   togglingId: string | null;
   removingId: string | null;
+  authenticatingSourceId: string | null;
   resetFilterTick: number;
   onToggleExpand: (id: string | null) => void;
   onOpenSettings: (id: string) => void;
@@ -34,6 +36,7 @@ export interface InstalledPluginsViewProps {
   onUpdate: (id: string) => void;
   onToggle: (p: PluginInfo) => void;
   onRefreshOne: (id: string) => void;
+  onAuthenticateUpdate: (id: string, item: PluginUpdateCheckItem) => void;
   onReinstall: (p: PluginInfo) => void;
   onRemove: (p: PluginInfo) => void;
 }
@@ -44,8 +47,10 @@ interface InstalledPluginDetailProps {
   isBusy: boolean;
   checking: boolean;
   removing: boolean;
+  authenticatingSourceId?: string | null;
   flat?: boolean;
   onRefreshOne: (id: string) => void;
+  onAuthenticateUpdate?: (id: string, item: PluginUpdateCheckItem) => void;
   onReinstall: (p: PluginInfo) => void;
   onRemove: (p: PluginInfo) => void;
 }
@@ -130,12 +135,23 @@ export function InstalledPluginDetail({
   isBusy,
   checking,
   removing,
+  authenticatingSourceId,
   flat,
   onRefreshOne,
+  onAuthenticateUpdate,
   onReinstall,
   onRemove,
 }: InstalledPluginDetailProps) {
   const { L } = useI18n();
+  const canInlineAuth = Boolean(
+    upd?.authRequired &&
+      upd.authSourceId &&
+      upd.canBrowserAuth &&
+      supportsDesktopPluginAuth() &&
+      onAuthenticateUpdate,
+  );
+  const authBusy = Boolean(authenticatingSourceId);
+  const authThisSource = Boolean(upd?.authSourceId && authenticatingSourceId === upd.authSourceId);
   return (
     <div className={flat ? "plg-expand is-flat" : "plg-expand"}>
       <InstalledPluginMetaGrid plugin={p} />
@@ -156,7 +172,27 @@ export function InstalledPluginDetail({
       {upd?.error && !p.supersededByBuiltin && (
         <div className="plg-err-line">
           <AlertTriangle size={12} />
-          <span>{upd.error}</span>
+          <span>
+            {upd.error}
+            {upd.authRequired && !canInlineAuth
+              ? L("（请在猫咖桌面端登录，或本机配置 Git 凭据）", " (Sign in via Clowder Desktop or configure local Git credentials)")
+              : ""}
+          </span>
+          {canInlineAuth && upd && onAuthenticateUpdate && (
+            <button
+              type="button"
+              className="btn primary btn-sm"
+              disabled={isBusy || authBusy}
+              onClick={() => onAuthenticateUpdate(p.id, upd)}
+            >
+              <LogIn size={12} />
+              <span>
+                {authThisSource
+                  ? L("登录中…", "Signing in…")
+                  : upd.authLabel || L("重新登录", "Sign in")}
+              </span>
+            </button>
+          )}
         </div>
       )}
 
@@ -196,12 +232,14 @@ interface InstalledPluginRowProps {
   checking: boolean;
   updating: boolean;
   removing: boolean;
+  authenticatingSourceId: string | null;
   switchRef?: RefObject<HTMLButtonElement | null>;
   onToggleExpand: () => void;
   onOpenSettings: () => void;
   onUpdate: (id: string) => void;
   onToggle: (p: PluginInfo) => void;
   onRefreshOne: (id: string) => void;
+  onAuthenticateUpdate: (id: string, item: PluginUpdateCheckItem) => void;
   onReinstall: (p: PluginInfo) => void;
   onRemove: (p: PluginInfo) => void;
 }
@@ -214,12 +252,14 @@ function InstalledPluginRow({
   checking,
   updating,
   removing,
+  authenticatingSourceId,
   switchRef,
   onToggleExpand,
   onOpenSettings,
   onUpdate,
   onToggle,
   onRefreshOne,
+  onAuthenticateUpdate,
   onReinstall,
   onRemove,
 }: InstalledPluginRowProps) {
@@ -325,7 +365,9 @@ function InstalledPluginRow({
           isBusy={isBusy}
           checking={checking}
           removing={removing}
+          authenticatingSourceId={authenticatingSourceId}
           onRefreshOne={onRefreshOne}
+          onAuthenticateUpdate={onAuthenticateUpdate}
           onReinstall={onReinstall}
           onRemove={onRemove}
         />
@@ -405,8 +447,8 @@ function InstalledEmptyState({ onGoDiscover }: { onGoDiscover: () => void }) {
 
 export function InstalledPluginsView({
   plugins, pluginsDir, loading, expandedId, initialPluginId, targetSwitchRef,
-  updates, updateBusy, checking, updatingId, togglingId, removingId, resetFilterTick,
-  onToggleExpand, onOpenSettings, onGoDiscover, onUpdate, onToggle, onRefreshOne, onReinstall, onRemove,
+  updates, updateBusy, checking, updatingId, togglingId, removingId, authenticatingSourceId, resetFilterTick,
+  onToggleExpand, onOpenSettings, onGoDiscover, onUpdate, onToggle, onRefreshOne, onAuthenticateUpdate, onReinstall, onRemove,
 }: InstalledPluginsViewProps) {
   const { L } = useI18n();
   const [installedKind, setInstalledKind] = useState("");
@@ -475,10 +517,12 @@ export function InstalledPluginsView({
                 key={p.id} plugin={p} isOpen={expandedId === p.id} upd={updates[p.id]}
                 isBusy={updateBusy || togglingId === p.id || removingId === p.id}
                 checking={checking} updating={updatingId === p.id} removing={removingId === p.id}
+                authenticatingSourceId={authenticatingSourceId}
                 switchRef={p.id === initialPluginId ? targetSwitchRef : undefined}
                 onToggleExpand={() => onToggleExpand(expandedId === p.id ? null : p.id)}
                 onOpenSettings={() => onOpenSettings(p.id)}
                 onUpdate={onUpdate} onToggle={onToggle} onRefreshOne={onRefreshOne}
+                onAuthenticateUpdate={onAuthenticateUpdate}
                 onReinstall={onReinstall} onRemove={onRemove}
               />
             ))}

@@ -112,3 +112,27 @@ test("pluginSourceAuth propagates auth error without retrying when user cancels 
   assert.equal(captureCalls, 1);
   assert.equal(attempts, 1);
 });
+
+test("pluginSourceAuth.authenticateHints deduplicates same-source items and skips non-browser auth", async () => {
+  const calls: string[] = [];
+  const recovered: string[] = [];
+  const coord = createPluginSourceAuthCoordinator(
+    async (pluginId, sourceId) => {
+      calls.push(`${pluginId}:${sourceId}`);
+      return { ok: true };
+    },
+    () => true,
+  );
+  const res = await coord.authenticateHints(
+    [
+      { authRequired: true, authPluginId: "corp-ext", authSourceId: "corp-src", canBrowserAuth: true },
+      { authRequired: true, authPluginId: "corp-ext", authSourceId: "corp-src", canBrowserAuth: true },
+      { authRequired: true, authPluginId: "cli-only", authSourceId: "ssh-src", canBrowserAuth: false },
+      { authRequired: false },
+    ],
+    { onAuthRecovered: (sid) => recovered.push(sid) },
+  );
+  assert.deepEqual(calls, ["corp-ext:corp-src"]);
+  assert.deepEqual(recovered, ["corp-src"]);
+  assert.deepEqual([...res], ["corp-src"]);
+});

@@ -201,10 +201,12 @@ function PluginsSettingsBody({
           expandedId={expandedId} initialPluginId={initialPluginId} targetSwitchRef={targetSwitch}
           updates={actions.updates} updateBusy={actions.updateBusy} checking={actions.checking}
           updatingId={actions.updatingId} togglingId={actions.togglingId} removingId={actions.removingId}
+          authenticatingSourceId={actions.authenticatingSourceId}
           resetFilterTick={resetFilterTick} onToggleExpand={setExpandedId}
           onOpenSettings={onOpenSettings}
           onGoDiscover={() => setView("discover")} onUpdate={(id) => void actions.handleUpdate(id)}
           onToggle={(p) => void actions.handleToggle(p)} onRefreshOne={(id) => void actions.handleRefreshInstalled(id)}
+          onAuthenticateUpdate={(id, item) => void actions.handleAuthenticatePluginUpdate(id, item)}
           onReinstall={handleReinstall} onRemove={(p) => void actions.handleRemove(p)}
         />
       ) : (
@@ -314,10 +316,12 @@ export function PluginsSettingsTab({ initialPluginId, onClose, onChanged }: Plug
         isBusy={actions.updateBusy || actions.togglingId === configPlugin.id || actions.removingId === configPlugin.id}
         checking={actions.checking}
         removing={actions.removingId === configPlugin.id}
+        authenticatingSourceId={actions.authenticatingSourceId}
         onBack={() => setConfigPluginId(null)}
         onClose={onClose}
         onToggle={(p) => void actions.handleToggle(p)}
         onRefreshOne={(id) => void actions.handleRefreshInstalled(id)}
+        onAuthenticateUpdate={(id, item) => void actions.handleAuthenticatePluginUpdate(id, item)}
         onReinstall={handleReinstall}
         onRemove={(p) => void actions.handleRemove(p)}
         onSaved={(list, rev) => {

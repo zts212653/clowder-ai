@@ -20,6 +20,7 @@ export interface FeedbackRecord {
 export interface FeedbackRecordsSyncResponse {
   records: FeedbackRecord[];
   synced: number;
+  authExpired?: boolean;
 }
 
 export interface FeedbackRecordsRemoveResponse {

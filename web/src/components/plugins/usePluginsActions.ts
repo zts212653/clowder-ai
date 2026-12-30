@@ -155,6 +155,12 @@ function applyUpdateResults(
         id: r.id,
         currentVersion: r.currentVersion,
         error: r.error,
+        authRequired: r.authRequired,
+        authPluginId: r.authPluginId,
+        authSourceId: r.authSourceId,
+        authSourceName: r.authSourceName,
+        authLabel: r.authLabel,
+        canBrowserAuth: r.canBrowserAuth,
       };
     } else if (r.status === "unchanged") {
       next[r.id] = {
@@ -347,12 +353,18 @@ function usePluginUpdateActions({
           setUpdates({});
           if (!reloaded.plugins?.length) return;
         }
-        const { updates: items } = await api.checkPluginUpdates(id);
-        setUpdates((prev) => {
-          const next: Record<string, PluginUpdateCheckItem> = id ? { ...prev } : {};
-          for (const item of items) next[item.id] = item;
-          return next;
-        });
+        const applyItems = (items: PluginUpdateCheckItem[]) =>
+          setUpdates((prev) => {
+            const next: Record<string, PluginUpdateCheckItem> = id ? { ...prev } : {};
+            for (const item of items) next[item.id] = item;
+            return next;
+          });
+        let { updates: items } = await api.checkPluginUpdates(id);
+        applyItems(items);
+        if ((await pluginSourceAuth.authenticateHints(items, { onAuthRecovered })).size > 0) {
+          items = (await api.checkPluginUpdates(id)).updates;
+          applyItems(items);
+        }
         if (items.length) onNotice(checkNotice(items, L));
       } catch (err) {
         onNotice({ kind: "err", target: id, text: err instanceof Error ? err.message : L("检查更新失败", "Update check failed") });
@@ -360,7 +372,7 @@ function usePluginUpdateActions({
         setChecking(false);
       }
     },
-    [L, applyPlugins, discoverInstallBusy, onNotice, setUpdates, updateBusy],
+    [L, applyPlugins, discoverInstallBusy, onAuthRecovered, onNotice, setUpdates, updateBusy],
   );
 
   const handleUpdate = useCallback(
@@ -393,7 +405,19 @@ function usePluginUpdateActions({
               : await pluginSourceAuth.runWithRetry(() => api.updateAllPlugins(viaUpdate), { onAuthRecovered });
           applyPlugins(res.plugins, res.revision);
           latestPlugins = res.plugins;
-          results.push(...("result" in res ? [res.result] : res.results));
+          const batchResults = "result" in res ? [res.result] : res.results;
+          results.push(...batchResults);
+
+          const authFailed = batchResults.filter((r) => r.status === "failed" && r.authRequired);
+          const recovered = authFailed.length > 0 ? await pluginSourceAuth.authenticateHints(authFailed, { onAuthRecovered }) : null;
+          const retryIds = recovered ? authFailed.filter((r) => r.authSourceId && recovered.has(r.authSourceId)).map((r) => r.id) : [];
+          if (retryIds.length > 0) {
+            const retryRes = await api.updateAllPlugins(retryIds);
+            applyPlugins(retryRes.plugins, retryRes.revision);
+            latestPlugins = retryRes.plugins;
+            const byId = new Map(retryRes.results.map((r) => [r.id, r]));
+            for (let i = 0; i < results.length; i++) results[i] = byId.get(results[i].id) ?? results[i];
+          }
         }
 
         for (const { plugin, item } of viaInstall) {
@@ -605,22 +629,18 @@ export function usePluginsActions({
     applyPlugins, clearInstalledUpdates, setUpdates: setCheckedUpdates, onAuthRecovered, onNotice, onChanged, onAfterInstall, onAfterRemove,
   });
 
-  const handleAuthenticateSource = useCallback(
-    async (source: DiscoverSourceStatus) => {
-      if (authenticatingSourceId) return;
-      setAuthenticatingSourceId(source.id);
+  const authenticateSource = useCallback(
+    async (pluginId: string, sourceId: string): Promise<boolean> => {
+      if (!sourceId || authenticatingSourceId) return false;
+      setAuthenticatingSourceId(sourceId);
       onNotice(null);
       try {
-        const res = await pluginSourceAuth.authenticate(source.authPluginId ?? "", source.id);
-        if (res.ok) {
-          await catalog.loadDiscover({ refresh: true });
-          if (mountedRef.current) {
-            onNotice({
-              kind: "ok",
-              text: L(`已登录 ${source.name}，已刷新插件列表`, `Signed in to ${source.name} and refreshed plugins`),
-            });
-          }
-        }
+        const res = await pluginSourceAuth.authenticate(pluginId, sourceId);
+        if (!res.ok) return false;
+        setCheckedUpdates((prev) =>
+          Object.fromEntries(Object.entries(prev).filter(([, v]) => !(v.authRequired && v.authSourceId === sourceId))),
+        );
+        return true;
       } catch (err) {
         if (mountedRef.current) {
           onNotice({
@@ -628,11 +648,35 @@ export function usePluginsActions({
             text: err instanceof Error ? err.message : L("登录插件源失败", "Failed to sign in to plugin source"),
           });
         }
+        return false;
       } finally {
         if (mountedRef.current) setAuthenticatingSourceId(null);
       }
     },
-    [L, authenticatingSourceId, catalog, onNotice],
+    [L, authenticatingSourceId, onNotice],
+  );
+
+  const handleAuthenticateSource = useCallback(
+    async (source: DiscoverSourceStatus) => {
+      if (!(await authenticateSource(source.authPluginId ?? "", source.id))) return;
+      await catalog.loadDiscover({ refresh: true });
+      if (mountedRef.current) {
+        onNotice({
+          kind: "ok",
+          text: L(`已登录 ${source.name}，已刷新插件列表`, `Signed in to ${source.name} and refreshed plugins`),
+        });
+      }
+    },
+    [L, authenticateSource, catalog, onNotice],
+  );
+
+  const handleAuthenticatePluginUpdate = useCallback(
+    async (pluginId: string, item: PluginUpdateCheckItem) => {
+      if (!(await authenticateSource(item.authPluginId ?? "", item.authSourceId?.trim() ?? ""))) return;
+      onAuthRecovered();
+      if (mountedRef.current) await upd.handleRefreshInstalled(pluginId);
+    },
+    [authenticateSource, onAuthRecovered, upd],
   );
 
   return {
@@ -659,6 +703,7 @@ export function usePluginsActions({
     handleInstall: lifecycle.handleInstall,
     handleInstallDiscovered,
     handleAuthenticateSource,
+    handleAuthenticatePluginUpdate,
     handleRefreshInstalled: upd.handleRefreshInstalled,
     handleUpdate: upd.handleUpdate,
     handleToggle: lifecycle.handleToggle,

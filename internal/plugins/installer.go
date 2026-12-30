@@ -54,6 +54,7 @@ type UpdateCheckItem struct {
 	SourceType      string `json:"sourceType"`
 	Source          string `json:"source,omitempty"`
 	Error           string `json:"error,omitempty"`
+	PluginSourceAuthHint
 }
 
 type discoveredPlugin struct {

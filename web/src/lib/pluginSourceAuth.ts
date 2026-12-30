@@ -1,4 +1,5 @@
 import { ApiError } from "./api/client.ts";
+import type { PluginSourceAuthHint } from "./api/systemTypes.ts";
 import {
   captureDesktopPluginSourceAuth,
   supportsDesktopPluginAuth,
@@ -9,6 +10,10 @@ export type PluginSourceAuthCaptureFn = (pluginId: string, sourceId: string) => 
 
 export interface PluginSourceAuthCoordinator {
   authenticate: (pluginId: string, sourceId: string) => Promise<DesktopPluginAuthResult>;
+  authenticateHints: (
+    items: readonly PluginSourceAuthHint[],
+    opts?: { onAuthRecovered?: (sourceId: string) => void },
+  ) => Promise<Set<string>>;
   runWithRetry: <T>(
     fn: () => Promise<T>,
     opts?: { onAuthRecovered?: (sourceId: string) => void },
@@ -75,7 +80,32 @@ export function createPluginSourceAuthCoordinator(
     }
   };
 
-  return { authenticate, runWithRetry };
+  const authenticateHints = async (
+    items: readonly PluginSourceAuthHint[],
+    opts?: { onAuthRecovered?: (sourceId: string) => void },
+  ): Promise<Set<string>> => {
+    const recovered = new Set<string>();
+    if (!canBrowserAuth()) return recovered;
+    const seen = new Set<string>();
+    for (const item of items) {
+      if (!item.authRequired || !item.canBrowserAuth || !item.authSourceId) continue;
+      const key = `${item.authPluginId ?? ""}:${item.authSourceId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      try {
+        const res = await authenticate(item.authPluginId ?? "", item.authSourceId);
+        if (res.ok) {
+          recovered.add(item.authSourceId);
+          opts?.onAuthRecovered?.(item.authSourceId);
+        }
+      } catch {
+        // Keep the inline auth hint on the item so the user can retry manually.
+      }
+    }
+    return recovered;
+  };
+
+  return { authenticate, authenticateHints, runWithRetry };
 }
 
 export const pluginSourceAuth = createPluginSourceAuthCoordinator();

@@ -346,10 +346,22 @@ process.stdin.on("end", () => {
 		t.Fatalf("unexpected update result: info=%+v res=%+v", info, updRes)
 	}
 
-	// 5. Clear credentials -> UpdateAll preserves ErrPluginSourceAuthRequired on failed result.
-	if err := sources[0].ClearAuthSession(); err != nil {
+	// 5. Stale credentials -> CheckUpdates clears expired session and surfaces structured auth metadata;
+	// UpdateAll preserves both ErrPluginSourceAuthRequired and flattened auth fields.
+	if err := sources[0].SaveAuthSession(&AppUpdateAuthSession{
+		Cookies: []AppUpdateCookie{{Name: "sso_sid", Value: "expired-cookie"}},
+	}); err != nil {
 		t.Fatal(err)
 	}
+	authChecks := mgr.CheckUpdates(context.Background(), "demo-tool")
+	if len(authChecks) != 1 || !authChecks[0].AuthRequired || authChecks[0].AuthSourceID != "corp-forge" ||
+		authChecks[0].AuthPluginID != "corp-ext" || !authChecks[0].CanBrowserAuth || authChecks[0].Error == "" {
+		t.Fatalf("expected structured auth hint on CheckUpdates item, got %+v", authChecks)
+	}
+	if left, _ := sources[0].LoadAuthSession(); left != nil {
+		t.Fatalf("expected stale plugin source session cleared after AuthRequired, got %+v", left)
+	}
+
 	updated, _, results := mgr.UpdateAll(context.Background(), "demo-tool")
 	if len(updated) != 0 || len(results) != 1 || results[0].Status != "failed" {
 		t.Fatalf("expected UpdateAll auth failure, got updated=%+v results=%+v", updated, results)
@@ -357,5 +369,8 @@ process.stdin.on("end", () => {
 	var batchAuthErr *ErrPluginSourceAuthRequired
 	if !errors.As(results[0].Err, &batchAuthErr) || batchAuthErr.SourceID != "corp-forge" || !batchAuthErr.CanBrowserAuth {
 		t.Fatalf("expected ErrPluginSourceAuthRequired on UpdateAll result, got: %v", results[0].Err)
+	}
+	if !results[0].AuthRequired || results[0].AuthSourceID != "corp-forge" || results[0].AuthPluginID != "corp-ext" || !results[0].CanBrowserAuth {
+		t.Fatalf("expected structured auth hint on UpdateAll result, got: %+v", results[0])
 	}
 }

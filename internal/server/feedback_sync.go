@@ -157,6 +157,7 @@ func (s *Server) handleFeedbackRecordsSync(w http.ResponseWriter, r *http.Reques
 	defer cancel()
 
 	var ghStates, pluginStates map[int]string
+	authExpired := false
 	if len(ghNums) > 0 {
 		ghStates = fetchFeedbackGitHubStates(ctx, s.feedbackGitHubAPIBase(), ghNums)
 	}
@@ -166,13 +167,18 @@ func (s *Server) handleFeedbackRecordsSync(w http.ResponseWriter, r *http.Reques
 			applog.Warn("feedback", "plugin.sync_failed", "plugin", prov.PluginID, "err", applog.Clip(err.Error(), 160))
 		}
 		if res.AuthExpired {
+			authExpired = true
 			_ = prov.ClearAuthSession()
 		}
 		pluginStates = states
 	}
 
 	updated, synced := s.applyFeedbackRecordStates(ghStates, pluginStates, time.Now().UTC())
-	writeJSON(w, http.StatusOK, map[string]any{"records": updated, "synced": synced})
+	resp := map[string]any{"records": updated, "synced": synced}
+	if authExpired {
+		resp["authExpired"] = true
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) applyFeedbackRecordStates(ghStates, pluginStates map[int]string, now time.Time) ([]feedbackRecord, int) {
