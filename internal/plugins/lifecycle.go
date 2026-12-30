@@ -57,6 +57,7 @@ type installedPluginCommit struct {
 	Existed     bool
 	PrevEntry   RegistryEntry
 	PrevVersion string
+	BackupDir   string
 }
 
 func hasLifecycleHook(h *HookSpec) bool {
@@ -430,12 +431,15 @@ func invokeLifecycleHook(ctx context.Context, pluginDir, pluginID string, spec *
 }
 
 func (m *Manager) runInstallLifecycleHooks(ctx context.Context, commits []installedPluginCommit) error {
-	for _, item := range commits {
+	for i, item := range commits {
 		action := lifecycleActionInstall
 		if item.Existed && item.Manifest.Hook.SupportsAction(lifecycleActionUpdate) {
 			action = lifecycleActionUpdate
 		}
 		if !item.Manifest.Hook.SupportsAction(action) {
+			if item.BackupDir != "" {
+				_ = procutil.RemoveAll(item.BackupDir)
+			}
 			continue
 		}
 		pluginDir := filepath.Join(m.dir, item.ID)
@@ -448,22 +452,61 @@ func (m *Manager) runInstallLifecycleHooks(ctx context.Context, commits []instal
 			payload["settings"] = s
 		}
 		if err := invokeLifecycleHook(ctx, pluginDir, item.ID, item.Manifest.Hook, action, payload); err != nil {
-			if !item.Existed {
-				m.rollbackFailedInstall(item.ID)
+			for j := i; j < len(commits); j++ {
+				c := commits[j]
+				m.rollbackFailedPluginUpdate(c.ID, c.BackupDir, c.Existed, c.PrevEntry)
 			}
 			return fmt.Errorf("插件 %q 执行 %s 钩子失败: %w", item.ID, action, err)
+		}
+		if item.BackupDir != "" {
+			_ = procutil.RemoveAll(item.BackupDir)
 		}
 	}
 	return nil
 }
 
-func (m *Manager) rollbackFailedInstall(id string) {
+// rollbackFailedPluginUpdate restores the prior plugin directory and registry entry
+// after a failed install/update lifecycle hook, preserving concurrent disable or
+// uninstall decisions made while the hook was running. If restoring the prior
+// directory fails, it disables the plugin in registry.json (fail-closed) so
+// uninitialized new code never runs.
+func (m *Manager) rollbackFailedPluginUpdate(id, backupDir string, existed bool, prevEntry RegistryEntry) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_ = procutil.RemoveAll(filepath.Join(m.dir, id))
 	reg := m.readRegistryLocked()
-	delete(reg.Plugins, id)
-	_ = m.writeRegistryLocked(reg)
+	if !existed {
+		if backupDir != "" {
+			_ = restorePluginDirBackup(m.dir, id, backupDir)
+		} else {
+			_ = procutil.RemoveAll(filepath.Join(m.dir, id))
+		}
+		delete(reg.Plugins, id)
+		_ = m.writeRegistryLocked(reg)
+		return
+	}
+	cur, stillPresent := reg.Plugins[id]
+	if !stillPresent {
+		if backupDir != "" {
+			_ = procutil.RemoveAll(backupDir)
+		}
+		return
+	}
+	if err := restorePluginDirBackup(m.dir, id, backupDir); err != nil {
+		log.Printf("warn: rollback plugin %q directory failed (%v); disabling plugin fail-closed", id, err)
+		cur.Enabled = false
+		reg.Plugins[id] = cur
+		_ = m.writeRegistryLocked(reg)
+		return
+	}
+	if prevEntry.ID != "" {
+		prevEntry.Enabled = cur.Enabled
+		reg.Plugins[id] = prevEntry
+	} else {
+		delete(reg.Plugins, id)
+	}
+	if err := m.writeRegistryLocked(reg); err != nil {
+		log.Printf("warn: restore plugin %q registry entry failed (%v)", id, err)
+	}
 }
 
 func (m *Manager) runUpdateLifecycleHook(ctx context.Context, id string, mf Manifest, prevVersion string) error {
@@ -535,11 +578,8 @@ func (m *Manager) RemoveContext(ctx context.Context, id string) error {
 		}
 	}
 
-	if m.services != nil {
-		desired := m.collectDesiredServices()
-		delete(desired, id)
-		m.services.reconcile(desired)
-	}
+	finish := m.suspendServicesScope(id)
+	defer finish(true)
 
 	m.mu.Lock()
 	if err := procutil.RemoveAll(dirPath); err != nil {
@@ -562,6 +602,7 @@ func (m *Manager) RemoveContext(ctx context.Context, id string) error {
 	}
 	m.mu.Unlock()
 
+	finish(false)
 	m.Reload()
 	return nil
 }

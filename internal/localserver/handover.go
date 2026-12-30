@@ -163,9 +163,12 @@ func (inst *Instance) transferListenerToSuccessor(
 		hooks.BeforeGive()
 		didBeforeGive = true
 	}
-	// Release the fixed LAN friends listener and data directory lock before successor
-	// starts so it binds the same port and acquires exclusive directory ownership cleanly.
+	// Release the fixed LAN friends listener, managed plugin background services,
+	// and data directory lock before successor starts so it binds the same port,
+	// acquires exclusive directory ownership, and starts plugin services cleanly
+	// without dual-active contention over external IM connections or .state/<id>.
 	inst.srv.PauseFriendsLAN()
+	inst.srv.StopPluginServices()
 	inst.releaseServerLock()
 
 	localSlots, upstreams := inst.eng.SnapshotHandover()
@@ -186,6 +189,7 @@ func (inst *Instance) transferListenerToSuccessor(
 			return nil, handoff.Meta{}, fmt.Errorf("transfer listener fd (%w) and directory lock is held by successor", giveErr)
 		}
 		inst.srv.ResumeFriendsLAN()
+		inst.srv.StartPluginServices()
 		rollback(didBeforeGive)
 		return nil, handoff.Meta{}, fmt.Errorf("transfer listener fd: %w", giveErr)
 	}
@@ -196,6 +200,7 @@ func (inst *Instance) transferListenerToSuccessor(
 			return nil, handoff.Meta{}, fmt.Errorf("wait for successor ready ack (%w) and directory lock is held by successor", err)
 		}
 		inst.srv.ResumeFriendsLAN()
+		inst.srv.StartPluginServices()
 		rollback(didBeforeGive)
 		return nil, handoff.Meta{}, fmt.Errorf("wait for successor ready ack: %w", err)
 	}

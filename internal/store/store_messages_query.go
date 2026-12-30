@@ -30,18 +30,18 @@ const publicMessageEffectiveTSExpr = `COALESCE(NULLIF(m.updated_at, ''), m.creat
 // excluding unrelated system noise and unsolicited proactive companion relays.
 const publicCollaborationSenderFilter = `((m.sender_type = 'user' OR (m.sender_type = 'agent' AND NOT (LOWER(TRIM(COALESCE(m.routing_note, ''))) = 'proactive' OR LOWER(TRIM(COALESCE(m.routing_note, ''))) LIKE 'proactive:%'))) OR (m.sender_type = 'system' AND (TRIM(m.content) LIKE '【拍板回执】%' OR TRIM(m.content) LIKE '【审批回执】%' OR TRIM(m.content) LIKE '[Decision Receipt]%' OR TRIM(m.content) LIKE '[Approval Receipt]%')))`
 
-// nonDMTopicScopeFilter rejects friend, friend-thread, and cat-group conversation topics from
-// cross-topic reads (long-term memory ingestion / companion organizer) whose
-// contents belong to external peer scopes. Shared by all such queries so the scope
-// rule has one source of truth.
-const nonDMTopicScopeFilter = ` AND COALESCE(t.external_key, '') NOT LIKE ? AND COALESCE(t.external_key, '') NOT LIKE ? AND COALESCE(t.external_key, '') NOT LIKE ?`
+// nonDMTopicScopeFilter rejects external-context topics (friend, friend-thread,
+// cat-group, and plugin-bridged channels) from cross-topic reads (companion organizer,
+// long-term memory ingestion, evidence lookup). Derived directly from
+// externalContextTopicKeyPrefixes so Go and SQL scope checks share one source of truth.
+var nonDMTopicScopeFilter = strings.Repeat(` AND COALESCE(t.external_key, '') NOT LIKE ?`, len(externalContextTopicKeyPrefixes))
 
 func topicScopeFilterArgs() []any {
-	return []any{
-		FriendTopicExternalKeyPrefix + "%",
-		FriendThreadTopicExternalKeyPrefix + "%",
-		GroupTopicExternalKeyPrefix + "%",
+	args := make([]any, len(externalContextTopicKeyPrefixes))
+	for i, prefix := range externalContextTopicKeyPrefixes {
+		args[i] = prefix + "%"
 	}
+	return args
 }
 
 // MessagePageOptions configures SQL-level pagination and channel filtering for topic messages.
@@ -375,20 +375,23 @@ func (s *Store) CountCompletedPublicMessagesSince(ctx context.Context, since tim
 	if since.IsZero() {
 		err = s.db.QueryRowContext(ctx, `
 			SELECT COUNT(1) FROM messages m
+			LEFT JOIN topics t ON t.id = m.topic_id
 			WHERE (m.channel = '' OR m.channel = 'public')
 			  AND m.status != 'streaming'
 			  AND `+publicCollaborationSenderFilter+`
-			  AND TRIM(m.content) != ''`,
+			  AND TRIM(m.content) != ''`+nonDMTopicScopeFilter,
+			topicScopeFilterArgs()...,
 		).Scan(&count)
 	} else {
 		err = s.db.QueryRowContext(ctx, `
 			SELECT COUNT(1) FROM messages m
+			LEFT JOIN topics t ON t.id = m.topic_id
 			WHERE (m.channel = '' OR m.channel = 'public')
 			  AND m.status != 'streaming'
 			  AND `+publicCollaborationSenderFilter+`
-			  AND TRIM(m.content) != ''
+			  AND TRIM(m.content) != ''`+nonDMTopicScopeFilter+`
 			  AND `+publicMessageEffectiveTSExpr+` > ?`,
-			formatSortableTimestamp(since),
+			append(topicScopeFilterArgs(), formatSortableTimestamp(since))...,
 		).Scan(&count)
 	}
 	return count, err
@@ -509,7 +512,7 @@ func (s *Store) TopicTitlesByIDs(ctx context.Context, topicIDs []string) (map[st
 		batch := dedup[start:end]
 		placeholders := strings.Repeat("?,", len(batch))
 		placeholders = placeholders[:len(placeholders)-1]
-		args := make([]any, 0, len(batch)+2)
+		args := make([]any, 0, len(batch)+len(externalContextTopicKeyPrefixes))
 		for _, tid := range batch {
 			args = append(args, tid)
 		}
@@ -577,12 +580,13 @@ func (s *Store) GetTopicPublicCompletionActivity(ctx context.Context, topicIDs [
 		batch := dedup[start:end]
 		placeholders := strings.Repeat("?,", len(batch))
 		placeholders = placeholders[:len(placeholders)-1]
-		args := make([]any, len(batch))
-		for i, tid := range batch {
-			args[i] = tid
+		args := make([]any, 0, len(batch)+len(externalContextTopicKeyPrefixes))
+		for _, tid := range batch {
+			args = append(args, tid)
 		}
+		args = append(args, topicScopeFilterArgs()...)
 		query := `
-			SELECT m.topic_id,
+			SELECT t.id,
 			       MAX(CASE WHEN m.status = 'streaming' THEN 1 ELSE 0 END) AS has_streaming,
 			       COALESCE(MAX(CASE
 			           WHEN (m.channel = '' OR m.channel = 'public')
@@ -591,9 +595,10 @@ func (s *Store) GetTopicPublicCompletionActivity(ctx context.Context, topicIDs [
 			            AND TRIM(m.content) != ''
 			           THEN ` + publicMessageEffectiveTSExpr + `
 			       END), '') AS latest_effective_ts
-			FROM messages m
-			WHERE m.topic_id IN (` + placeholders + `)
-			GROUP BY m.topic_id`
+			FROM topics t
+			JOIN messages m ON m.topic_id = t.id
+			WHERE t.id IN (` + placeholders + `)` + nonDMTopicScopeFilter + `
+			GROUP BY t.id`
 		// perf:allow chunked IN-clause batch query (max topicActivityQueryBatchSize IDs per query)
 		rows, err := s.db.QueryContext(ctx, query, args...)
 		if err != nil {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -226,4 +227,87 @@ func KillProcessTree(cmd *exec.Cmd) error {
 		return killErr
 	}
 	return errors.Join(treeErr, killErr)
+}
+
+// ProcessTreeGuard binds a started Windows process tree to a kill-on-close Job Object
+// and verified descendant snapshots so lingering grandchildren cannot outlive stop.
+type ProcessTreeGuard struct {
+	mu       sync.Mutex
+	cmd      *exec.Cmd
+	job      windows.Handle
+	root     ProcessIdentity
+	recorded ProcessTree
+}
+
+// AttachProcessTreeGuard binds a guard to a started command configured with ConfigureProcessTree.
+func AttachProcessTreeGuard(cmd *exec.Cmd) *ProcessTreeGuard {
+	g := &ProcessTreeGuard{cmd: cmd}
+	if cmd == nil || cmd.Process == nil || cmd.Process.Pid <= 0 {
+		return g
+	}
+	_ = cmd.Process.WithHandle(func(handle uintptr) {
+		h := windows.Handle(handle)
+		g.root = ProcessIdentity{PID: uint32(cmd.Process.Pid), Created: ProcessCreation(h)}
+		g.job = bindKillOnCloseJob(h)
+	})
+	return g
+}
+
+func bindKillOnCloseJob(proc windows.Handle) windows.Handle {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return 0
+	}
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil || windows.AssignProcessToJobObject(job, proc) != nil {
+		_ = windows.CloseHandle(job)
+		return 0
+	}
+	return job
+}
+
+// PrepareStop snapshots live descendants before stdin EOF breaks parent chains on Windows.
+func (g *ProcessTreeGuard) PrepareStop() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.cmd != nil && g.cmd.Process != nil {
+		g.recorded.Snapshot(g.cmd.Process, g.root)
+	}
+}
+
+// Signal snapshots live descendants on Windows (no POSIX SIGTERM exists).
+func (g *ProcessTreeGuard) Signal() {
+	g.PrepareStop()
+}
+
+// KillNow forcefully terminates the root process and every recorded or job-bound descendant.
+func (g *ProcessTreeGuard) KillNow() {
+	if g == nil {
+		return
+	}
+	g.Signal()
+	g.Close()
+	if g.cmd != nil && g.cmd.Process != nil {
+		_ = KillProcessTree(g.cmd)
+	}
+}
+
+// Close terminates recorded descendants and closes the Job Object handle.
+func (g *ProcessTreeGuard) Close() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.root = ProcessIdentity{}
+	_ = g.recorded.Terminate()
+	g.recorded = nil
+	if g.job != 0 {
+		_ = windows.CloseHandle(g.job)
+		g.job = 0
+	}
 }

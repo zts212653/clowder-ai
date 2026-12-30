@@ -20,6 +20,35 @@ type queueDispatchState struct {
 	consumedIDs    []string
 }
 
+func (e *Engine) shouldDeferQueueTargets(ctx context.Context, topicID string, targetIDs []string) (bool, error) {
+	qs, qErr := e.store.GetTopicQueueState(ctx, topicID)
+	if qErr != nil {
+		return false, fmt.Errorf("read topic queue state: %w", qErr)
+	}
+	if qs.Paused {
+		return true, nil
+	}
+	for _, id := range targetIDs {
+		if e.isAgentActive(topicID, id) {
+			return true, nil
+		}
+	}
+	if len(qs.Items) > 0 {
+		queuedSet := map[string]bool{}
+		for _, it := range qs.Items {
+			for _, tid := range it.PendingTargets {
+				queuedSet[tid] = true
+			}
+		}
+		for _, id := range targetIDs {
+			if queuedSet[id] {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 // DispatchTopicQueueEntry performs immediate per-target dispatch (steer or interrupt/start)
 // for one queued entry without disturbing unrelated agents or other queued items.
 func (e *Engine) DispatchTopicQueueEntry(ctx context.Context, topicID, entryID string, in DispatchQueueInput) (DispatchQueueResult, error) {
@@ -53,13 +82,31 @@ func (e *Engine) DispatchTopicQueueEntry(ctx context.Context, topicID, entryID s
 		return DispatchQueueResult{Queue: snap}, sErr
 	}
 
-	senderLabel := strings.TrimSpace(entry.SenderName)
-	if senderLabel == "" {
-		senderLabel = "用户"
-	}
 	loc := e.resolvedLocale(ctx)
-	refTopics := e.resolveReferencedTopicHints(ctx, topicID, entry.Content)
-	steerPayload, rtAttachments := e.buildQuotedSteerArgsForLocale(ctx, topicID, senderLabel, entry.Content, entry.Attachments, entry.Quote, loc, refTopics...)
+	var steerPayload string
+	var rtAttachments []runtime.Attachment
+	if entry.SourceType == store.QueueSourceEvent {
+		evMsg := store.Message{
+			TopicID:    topicID,
+			SenderType: store.SenderEvent,
+			SenderName: strings.TrimSpace(entry.SenderName),
+			Content:    entry.Content,
+			Quote:      entry.Quote,
+		}
+		if entry.SourceMessageID != "" {
+			if stored, gErr := e.store.GetMessage(ctx, entry.SourceMessageID); gErr == nil {
+				evMsg = stored
+			}
+		}
+		steerPayload, rtAttachments = e.buildExternalEventSteerArgs(ctx, topicID, evMsg, entry.Attachments, loc)
+	} else {
+		senderLabel := strings.TrimSpace(entry.SenderName)
+		if senderLabel == "" {
+			senderLabel = "用户"
+		}
+		refTopics := e.resolveReferencedTopicHints(ctx, topicID, entry.Content)
+		steerPayload, rtAttachments = e.buildQuotedSteerArgsForLocale(ctx, topicID, senderLabel, entry.Content, entry.Attachments, entry.Quote, loc, refTopics...)
+	}
 
 	state := &queueDispatchState{}
 	for _, act := range actionTargets {

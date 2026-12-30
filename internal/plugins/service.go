@@ -127,16 +127,24 @@ func stopAllManaged(items []*managedService) {
 }
 
 type serviceSupervisor struct {
-	mu       sync.Mutex
-	active   bool
-	env      ServiceRuntimeEnv
-	running  map[string]*managedService
-	statuses map[string]ServiceStatus
-	onChange func()
+	opMu      sync.Mutex
+	mu        sync.Mutex
+	active    bool
+	env       ServiceRuntimeEnv
+	running   map[string]*managedService
+	statuses  map[string]ServiceStatus
+	suspended map[string]int
+	onChange  func()
+	desiredFn func() map[string]desiredPluginService
 }
 
-func newServiceSupervisor() *serviceSupervisor {
-	return &serviceSupervisor{running: map[string]*managedService{}, statuses: map[string]ServiceStatus{}}
+func newServiceSupervisor(desiredFn func() map[string]desiredPluginService) *serviceSupervisor {
+	return &serviceSupervisor{
+		running:   map[string]*managedService{},
+		statuses:  map[string]ServiceStatus{},
+		suspended: map[string]int{},
+		desiredFn: desiredFn,
+	}
 }
 
 func (s *serviceSupervisor) setOnChange(fn func()) {
@@ -165,10 +173,14 @@ func (s *serviceSupervisor) status(pluginID string) *ServiceStatus {
 	return &cp
 }
 
-func (s *serviceSupervisor) setStatus(pluginID string, st ServiceStatus) {
+func (s *serviceSupervisor) setStatusFor(ms *managedService, st ServiceStatus) {
 	s.mu.Lock()
-	prev, existed := s.statuses[pluginID]
-	s.statuses[pluginID] = st
+	if s.running[ms.pluginID] != ms {
+		s.mu.Unlock()
+		return
+	}
+	prev, existed := s.statuses[ms.pluginID]
+	s.statuses[ms.pluginID] = st
 	changed := !existed || prev != st
 	s.mu.Unlock()
 	if changed {
@@ -176,15 +188,53 @@ func (s *serviceSupervisor) setStatus(pluginID string, st ServiceStatus) {
 	}
 }
 
-func (s *serviceSupervisor) start(env ServiceRuntimeEnv, desired map[string]desiredPluginService) {
+func (s *serviceSupervisor) start(env ServiceRuntimeEnv) {
+	s.opMu.Lock()
 	s.mu.Lock()
 	s.active = true
 	s.env = env
 	s.mu.Unlock()
-	s.reconcile(desired)
+	changed := s.reconcileLocked()
+	s.opMu.Unlock()
+	if changed {
+		s.notifyChange()
+	}
+}
+
+func (s *serviceSupervisor) stopDetached(toStop []*managedService) bool {
+	if len(toStop) == 0 {
+		return false
+	}
+	stopAllManaged(toStop)
+	now := time.Now().UTC().Format(time.RFC3339)
+	changed := false
+	s.mu.Lock()
+	for _, ms := range toStop {
+		if _, live := s.running[ms.pluginID]; live {
+			continue
+		}
+		prev, exists := s.statuses[ms.pluginID]
+		if !exists {
+			continue
+		}
+		next := ServiceStatus{State: "stopped", Restarts: prev.Restarts, StoppedAt: now}
+		if prev != next {
+			s.statuses[ms.pluginID] = next
+			changed = true
+		}
+	}
+	s.mu.Unlock()
+	return changed
 }
 
 func (s *serviceSupervisor) stopAll() {
+	// Clear active immediately so any in-flight reconcile waiting on stopAllManaged
+	// observes active==false and aborts before launching new processes.
+	s.mu.Lock()
+	s.active = false
+	s.mu.Unlock()
+
+	s.opMu.Lock()
 	s.mu.Lock()
 	s.active = false
 	toStop := make([]*managedService, 0, len(s.running))
@@ -193,74 +243,150 @@ func (s *serviceSupervisor) stopAll() {
 		delete(s.running, id)
 	}
 	s.mu.Unlock()
-	stopAllManaged(toStop)
+	changed := s.stopDetached(toStop)
+	s.opMu.Unlock()
+	if changed {
+		s.notifyChange()
+	}
 }
 
-func (s *serviceSupervisor) reconcile(desired map[string]desiredPluginService) {
+func (s *serviceSupervisor) suspend(ids ...string) func() {
+	uniq := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, raw := range ids {
+		id := strings.ToLower(strings.TrimSpace(raw))
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		uniq = append(uniq, id)
+	}
+	if len(uniq) == 0 {
+		return func() {}
+	}
 	s.mu.Lock()
-	active := s.active
+	for _, id := range uniq {
+		s.suspended[id]++
+	}
+	s.mu.Unlock()
+
+	s.opMu.Lock()
+	s.mu.Lock()
 	var toStop []*managedService
-	for id, ms := range s.running {
-		d, exists := desired[id]
-		if !active || !exists || !d.ShouldRun || ms.fingerprint != d.Fingerprint {
+	for _, id := range uniq {
+		if ms := s.running[id]; ms != nil {
 			toStop = append(toStop, ms)
 			delete(s.running, id)
 		}
 	}
-	for id := range s.statuses {
-		if _, exists := desired[id]; !exists {
-			delete(s.statuses, id)
-		}
-	}
 	s.mu.Unlock()
-	stopAllManaged(toStop)
+	changed := s.stopDetached(toStop)
+	s.opMu.Unlock()
+	if changed {
+		s.notifyChange()
+	}
 
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			for _, id := range uniq {
+				if s.suspended[id] <= 1 {
+					delete(s.suspended, id)
+				} else {
+					s.suspended[id]--
+				}
+			}
+			s.mu.Unlock()
+		})
+	}
+}
+
+func (s *serviceSupervisor) reconcile() {
+	s.opMu.Lock()
+	changed := s.reconcileLocked()
+	s.opMu.Unlock()
+	if changed {
+		s.notifyChange()
+	}
+}
+
+func (s *serviceSupervisor) reconcileLocked() bool {
 	type launchItem struct {
 		ms  *managedService
 		des desiredPluginService
 	}
 	var toLaunch []launchItem
+	var env ServiceRuntimeEnv
 	statusChanged := false
 
-	s.mu.Lock()
-	active, env := s.active, s.env
-	for id, d := range desired {
-		if !active || !d.ShouldRun {
-			next := ServiceStatus{State: "stopped", Message: d.PendingMsg}
-			if prev, ok := s.statuses[id]; !ok || prev.State != next.State || prev.Message != next.Message {
-				s.statuses[id] = next
+	for {
+		desired := s.desiredFn()
+		var toStop []*managedService
+
+		s.mu.Lock()
+		active := s.active
+		env = s.env
+		for id, ms := range s.running {
+			d, exists := desired[id]
+			if !active || !exists || !d.ShouldRun || s.suspended[id] > 0 || ms.fingerprint != d.Fingerprint {
+				toStop = append(toStop, ms)
+				delete(s.running, id)
+			}
+		}
+		for id := range s.statuses {
+			if _, exists := desired[id]; !exists {
+				delete(s.statuses, id)
 				statusChanged = true
 			}
+		}
+		if len(toStop) > 0 {
+			s.mu.Unlock()
+			stopAllManaged(toStop)
 			continue
 		}
-		if cur, ok := s.running[id]; ok && cur.fingerprint == d.Fingerprint {
-			continue
+
+		for id, d := range desired {
+			if !active || !d.ShouldRun || s.suspended[id] > 0 {
+				next := ServiceStatus{State: "stopped", Message: d.PendingMsg}
+				if prev, ok := s.statuses[id]; !ok || prev.State != next.State || prev.Message != next.Message {
+					s.statuses[id] = next
+					statusChanged = true
+				}
+				continue
+			}
+			if _, ok := s.running[id]; ok {
+				continue
+			}
+			ms := &managedService{
+				pluginID: id, fingerprint: d.Fingerprint, stopTimeout: d.Spec.stopTimeout(),
+				stopCh: make(chan struct{}), doneCh: make(chan struct{}),
+			}
+			s.running[id] = ms
+			s.statuses[id] = ServiceStatus{State: "starting"}
+			statusChanged = true
+			toLaunch = append(toLaunch, launchItem{ms: ms, des: d})
 		}
-		ms := &managedService{
-			pluginID: id, fingerprint: d.Fingerprint, stopTimeout: d.Spec.stopTimeout(),
-			stopCh: make(chan struct{}), doneCh: make(chan struct{}),
-		}
-		s.running[id] = ms
-		s.statuses[id] = ServiceStatus{State: "starting"}
-		statusChanged = true
-		toLaunch = append(toLaunch, launchItem{ms: ms, des: d})
+		s.mu.Unlock()
+		break
 	}
-	s.mu.Unlock()
 
 	for _, item := range toLaunch {
 		go s.supervise(item.ms, item.des, env)
 	}
-	if statusChanged {
-		s.notifyChange()
-	}
+	return statusChanged
 }
 
-func (s *serviceSupervisor) restart(pluginID string, desired map[string]desiredPluginService) error {
+func (s *serviceSupervisor) restart(pluginID string) error {
+	s.opMu.Lock()
+	desired := s.desiredFn()
 	d, ok := desired[pluginID]
 	if !ok {
+		s.opMu.Unlock()
 		return fmt.Errorf("插件 %q 未声明后台服务", pluginID)
 	}
 	if !d.ShouldRun {
+		s.opMu.Unlock()
 		if d.PendingMsg != "" {
 			return errors.New(d.PendingMsg)
 		}
@@ -269,7 +395,13 @@ func (s *serviceSupervisor) restart(pluginID string, desired map[string]desiredP
 	s.mu.Lock()
 	if !s.active {
 		s.mu.Unlock()
+		s.opMu.Unlock()
 		return errors.New("插件服务托管尚未启动")
+	}
+	if s.suspended[pluginID] > 0 {
+		s.mu.Unlock()
+		s.opMu.Unlock()
+		return fmt.Errorf("插件 %q 正在更新或卸载，请稍后重试", pluginID)
 	}
 	old := s.running[pluginID]
 	delete(s.running, pluginID)
@@ -277,7 +409,11 @@ func (s *serviceSupervisor) restart(pluginID string, desired map[string]desiredP
 	if old != nil {
 		old.stop()
 	}
-	s.reconcile(desired)
+	changed := s.reconcileLocked()
+	s.opMu.Unlock()
+	if changed {
+		s.notifyChange()
+	}
 	return nil
 }
 
@@ -285,20 +421,15 @@ func (s *serviceSupervisor) supervise(ms *managedService, d desiredPluginService
 	defer close(ms.doneCh)
 	backoff := serviceInitialBackoff
 	restarts := 0
-	markStopped := func() {
-		s.setStatus(d.PluginID, ServiceStatus{State: "stopped", Restarts: restarts, StoppedAt: time.Now().UTC().Format(time.RFC3339)})
-	}
 	for {
 		select {
 		case <-ms.stopCh:
-			markStopped()
 			return
 		default:
 		}
 		startedAt := time.Now().UTC()
 		runErr, stoppedByHost := s.runOnce(ms, d, env, restarts, startedAt)
 		if stoppedByHost {
-			markStopped()
 			return
 		}
 		restarts++
@@ -309,7 +440,7 @@ func (s *serviceSupervisor) supervise(ms *managedService, d desiredPluginService
 		if runErr != nil && strings.TrimSpace(runErr.Error()) != "" {
 			errMsg = strings.TrimSpace(runErr.Error())
 		}
-		s.setStatus(d.PluginID, ServiceStatus{
+		s.setStatusFor(ms, ServiceStatus{
 			State: "backoff", Restarts: restarts, StoppedAt: time.Now().UTC().Format(time.RFC3339),
 			LastError: errMsg, Message: fmt.Sprintf("%s（%d 秒后重试）", errMsg, int(backoff.Seconds())),
 		})
@@ -317,7 +448,6 @@ func (s *serviceSupervisor) supervise(ms *managedService, d desiredPluginService
 		select {
 		case <-ms.stopCh:
 			timer.Stop()
-			markStopped()
 			return
 		case <-timer.C:
 		}
@@ -358,6 +488,64 @@ func buildServiceEnv(d desiredPluginService, env ServiceRuntimeEnv) []string {
 	return procEnv
 }
 
+func closeFiles(files ...io.Closer) {
+	for _, f := range files {
+		if f != nil {
+			_ = f.Close()
+		}
+	}
+}
+
+func stopServiceProcess(stdinPipe io.Closer, guard *procutil.ProcessTreeGuard, waitCh <-chan error, stopTimeout time.Duration) {
+	guard.PrepareStop()
+	_ = stdinPipe.Close()
+	stdinGrace := min(750*time.Millisecond, stopTimeout/2)
+	if stdinGrace <= 0 {
+		stdinGrace = stopTimeout
+	}
+	graceTimer := time.NewTimer(stdinGrace)
+	select {
+	case <-waitCh:
+		graceTimer.Stop()
+		return
+	case <-graceTimer.C:
+	}
+	guard.Signal()
+	remaining := stopTimeout - stdinGrace
+	if remaining <= 0 {
+		guard.KillNow()
+		<-waitCh
+		return
+	}
+	timer := time.NewTimer(remaining)
+	select {
+	case <-waitCh:
+		timer.Stop()
+	case <-timer.C:
+		guard.KillNow()
+		<-waitCh
+	}
+}
+
+func drainServiceIO(guard *procutil.ProcessTreeGuard, ioDone <-chan struct{}, pipes ...io.Closer) {
+	select {
+	case <-ioDone:
+		return
+	case <-time.After(150 * time.Millisecond):
+	}
+	guard.KillNow()
+	select {
+	case <-ioDone:
+		return
+	case <-time.After(500 * time.Millisecond):
+	}
+	closeFiles(pipes...)
+	select {
+	case <-ioDone:
+	case <-time.After(500 * time.Millisecond):
+	}
+}
+
 func (s *serviceSupervisor) runOnce(
 	ms *managedService, d desiredPluginService, env ServiceRuntimeEnv, restarts int, startedAt time.Time,
 ) (error, bool) {
@@ -373,32 +561,35 @@ func (s *serviceSupervisor) runOnce(
 	cmd.Dir = d.Dir
 	cmd.Env = buildServiceEnv(d, env)
 
-	stdinPipe, err := cmd.StdinPipe()
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
-		return fmt.Errorf("创建 stdin 管道失败: %w", err), false
-	}
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdinPipe.Close()
 		return fmt.Errorf("创建 stdout 管道失败: %w", err), false
 	}
-	stderrPipe, err := cmd.StderrPipe()
+	stderrR, stderrW, err := os.Pipe()
 	if err != nil {
-		_ = stdinPipe.Close()
-		_ = stdoutPipe.Close()
+		closeFiles(stdoutR, stdoutW)
 		return fmt.Errorf("创建 stderr 管道失败: %w", err), false
 	}
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		closeFiles(stdoutR, stdoutW, stderrR, stderrW)
+		return fmt.Errorf("创建 stdin 管道失败: %w", err), false
+	}
+	cmd.Stdout, cmd.Stderr = stdoutW, stderrW
 	if err := cmd.Start(); err != nil {
-		_ = stdinPipe.Close()
+		closeFiles(stdinPipe, stdoutR, stdoutW, stderrR, stderrW)
 		return fmt.Errorf("启动后台服务失败: %w", err), false
 	}
+	closeFiles(stdoutW, stderrW)
+	guard := procutil.AttachProcessTreeGuard(cmd)
+	defer guard.Close()
 
 	pid := 0
 	if cmd.Process != nil {
 		pid = cmd.Process.Pid
 	}
 	startedStr := startedAt.Format(time.RFC3339)
-	s.setStatus(d.PluginID, ServiceStatus{State: "running", PID: pid, Restarts: restarts, StartedAt: startedStr})
+	s.setStatusFor(ms, ServiceStatus{State: "running", PID: pid, Restarts: restarts, StartedAt: startedStr})
 
 	var lastStderrMu sync.Mutex
 	lastStderr := ""
@@ -406,7 +597,8 @@ func (s *serviceSupervisor) runOnce(
 	ioWG.Add(2)
 	go func() {
 		defer ioWG.Done()
-		sc := bufio.NewScanner(stdoutPipe)
+		defer stdoutR.Close()
+		sc := bufio.NewScanner(stdoutR)
 		sc.Buffer(make([]byte, 0, 16*1024), 256*1024)
 		for sc.Scan() {
 			line := strings.TrimSpace(sc.Text())
@@ -422,15 +614,16 @@ func (s *serviceSupervisor) runOnce(
 			case "running", "starting", "error":
 				state = st
 			}
-			s.setStatus(d.PluginID, ServiceStatus{
+			s.setStatusFor(ms, ServiceStatus{
 				State: state, PID: pid, Restarts: restarts, StartedAt: startedStr, Message: clipServiceText(parsed.Status.Message),
 			})
 		}
-		_, _ = io.Copy(io.Discard, stdoutPipe)
+		_, _ = io.Copy(io.Discard, stdoutR)
 	}()
 	go func() {
 		defer ioWG.Done()
-		sc := bufio.NewScanner(stderrPipe)
+		defer stderrR.Close()
+		sc := bufio.NewScanner(stderrR)
 		sc.Buffer(make([]byte, 0, 16*1024), 256*1024)
 		for sc.Scan() {
 			if line := clipServiceText(sc.Text()); line != "" {
@@ -440,18 +633,18 @@ func (s *serviceSupervisor) runOnce(
 				log.Printf("plugin service[%s]: %s", d.PluginID, line)
 			}
 		}
-		_, _ = io.Copy(io.Discard, stderrPipe)
+		_, _ = io.Copy(io.Discard, stderrR)
 	}()
 
+	ioDone := make(chan struct{})
+	go func() { ioWG.Wait(); close(ioDone) }()
 	waitCh := make(chan error, 1)
-	go func() {
-		ioWG.Wait()
-		waitCh <- cmd.Wait()
-	}()
+	go func() { waitCh <- cmd.Wait() }()
 
 	select {
 	case waitErr := <-waitCh:
 		_ = stdinPipe.Close()
+		drainServiceIO(guard, ioDone, stdoutR, stderrR)
 		lastStderrMu.Lock()
 		tail := lastStderr
 		lastStderrMu.Unlock()
@@ -460,15 +653,8 @@ func (s *serviceSupervisor) runOnce(
 		}
 		return waitErr, false
 	case <-ms.stopCh:
-		_ = stdinPipe.Close()
-		timer := time.NewTimer(ms.stopTimeout)
-		select {
-		case <-waitCh:
-			timer.Stop()
-		case <-timer.C:
-			_ = procutil.KillProcessTree(cmd)
-			<-waitCh
-		}
+		stopServiceProcess(stdinPipe, guard, waitCh, ms.stopTimeout)
+		drainServiceIO(guard, ioDone, stdoutR, stderrR)
 		return nil, true
 	}
 }
@@ -509,7 +695,11 @@ func (m *Manager) collectDesiredServices() map[string]desiredPluginService {
 
 func computeServiceFingerprint(lp *loadedPlugin, settingsFile string) string {
 	h := sha256.New()
-	_, _ = h.Write([]byte(lp.Dir + "\x00" + lp.Manifest.Version + "\x00" + lp.Settings.UpdatedAt + "\x00"))
+	_, _ = h.Write([]byte(
+		lp.Dir + "\x00" + lp.Manifest.Version + "\x00" +
+			lp.Entry.Commit + "\x00" + lp.Entry.UpdatedAt + "\x00" +
+			lp.Settings.UpdatedAt + "\x00",
+	))
 	if raw, err := json.Marshal(lp.Manifest.Service); err == nil {
 		_, _ = h.Write(raw)
 	}
@@ -521,13 +711,31 @@ func computeServiceFingerprint(lp *loadedPlugin, settingsFile string) string {
 
 func (m *Manager) StartServices(env ServiceRuntimeEnv) {
 	if m != nil && m.services != nil {
-		m.services.start(env, m.collectDesiredServices())
+		m.services.start(env)
 	}
 }
 
 func (m *Manager) StopServices() {
 	if m != nil && m.services != nil {
 		m.services.stopAll()
+	}
+}
+
+func (m *Manager) suspendServicesScope(ids ...string) func(reconcile bool) {
+	var resume func()
+	if m != nil && m.services != nil && len(ids) > 0 {
+		resume = m.services.suspend(ids...)
+	}
+	var once sync.Once
+	return func(reconcile bool) {
+		once.Do(func() {
+			if resume != nil {
+				resume()
+			}
+			if reconcile {
+				m.reconcileServices()
+			}
+		})
 	}
 }
 
@@ -539,7 +747,7 @@ func (m *Manager) RestartService(id string) error {
 	if !validPluginIDRe.MatchString(id) {
 		return fmt.Errorf("无效的插件 id %q", id)
 	}
-	return m.services.restart(id, m.collectDesiredServices())
+	return m.services.restart(id)
 }
 
 func (m *Manager) OnServiceStatusChange(fn func()) {
@@ -550,6 +758,6 @@ func (m *Manager) OnServiceStatusChange(fn func()) {
 
 func (m *Manager) reconcileServices() {
 	if m != nil && m.services != nil {
-		m.services.reconcile(m.collectDesiredServices())
+		m.services.reconcile()
 	}
 }

@@ -51,9 +51,11 @@ func pluginFiles(dir string) (map[string]string, error) {
 
 type updateCandidate struct {
 	UpdateCheckItem
-	entry   RegistryEntry
-	failure error
-	name    string
+	entry         RegistryEntry
+	failure       error
+	name          string
+	finishSuspend func(bool)
+	needReload    bool
 }
 
 func (c *updateCandidate) fail(err error) {
@@ -126,18 +128,31 @@ func (m *Manager) runUpdates(ctx context.Context, ids []string, apply bool) []*u
 		items = append(items, c)
 	}
 	m.mu.RUnlock()
+	if apply {
+		defer func() {
+			needReload := false
+			anySuspended := false
+			for _, c := range items {
+				if c.UpdateAvailable && (c.Error == "" || c.needReload) {
+					needReload = true
+				}
+				if c.finishSuspend != nil {
+					anySuspended = true
+					c.finishSuspend(false)
+					c.finishSuspend = nil
+				}
+			}
+			if needReload {
+				m.Reload()
+			} else if anySuspended {
+				m.reconcileServices()
+			}
+		}()
+	}
 	for _, group := range groups {
 		if err := m.processSource(ctx, group, apply); err != nil {
 			for _, c := range group {
 				c.fail(err)
-			}
-		}
-	}
-	if apply {
-		for _, c := range items {
-			if c.UpdateAvailable && c.Error == "" {
-				m.Reload()
-				break
 			}
 		}
 	}
@@ -255,6 +270,10 @@ func (m *Manager) comparePlugin(ctx context.Context, c *updateCandidate, root, c
 		return nil
 	}
 
+	if c.UpdateAvailable {
+		c.finishSuspend = m.suspendServicesScope(c.ID)
+	}
+
 	m.mu.Lock()
 	reg := m.readRegistryLocked()
 	entry, ok := reg.Plugins[c.ID]
@@ -271,18 +290,25 @@ func (m *Manager) comparePlugin(ctx context.Context, c *updateCandidate, root, c
 		m.mu.Unlock()
 		return fmt.Errorf("插件 %q 登记已变化，请重试", c.ID)
 	}
+	prevEntry := entry
 	prevVer := entry.InstalledVersion
+	backupDir := ""
 	if c.UpdateAvailable {
-		if err := installPluginDirAtomic(m.dir, c.ID, src.Dir); err != nil {
+		var swapErr error
+		backupDir, swapErr = stagePluginDirSwap(m.dir, c.ID, src.Dir)
+		if swapErr != nil {
 			m.mu.Unlock()
-			return err
+			return swapErr
 		}
 		entry.InstalledVersion = c.LatestVersion
-		entry.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		entry.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 	entry.Commit = commit
 	reg.Plugins[c.ID] = entry
 	if err := m.writeRegistryLocked(reg); err != nil {
+		if backupDir != "" {
+			_ = restorePluginDirBackup(m.dir, c.ID, backupDir)
+		}
 		m.mu.Unlock()
 		return err
 	}
@@ -293,7 +319,12 @@ func (m *Manager) comparePlugin(ctx context.Context, c *updateCandidate, root, c
 
 	if c.UpdateAvailable {
 		if err := m.runUpdateLifecycleHook(ctx, c.ID, src.Manifest, prevVer); err != nil {
+			m.rollbackFailedPluginUpdate(c.ID, backupDir, true, prevEntry)
+			c.needReload = true
 			return fmt.Errorf("插件 %q 更新钩子失败: %w", c.ID, err)
+		}
+		if backupDir != "" {
+			_ = procutil.RemoveAll(backupDir)
 		}
 	}
 	return nil

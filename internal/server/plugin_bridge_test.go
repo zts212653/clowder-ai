@@ -65,20 +65,40 @@ func TestPluginExternalTopicKeyAndUntrustedBridgeMessage(t *testing.T) {
 		t.Fatalf("expected 403 for non-loopback externalEvent, got %d: %s", remoteMsgRec.Code, remoteMsgRec.Body.String())
 	}
 
-	// 5. Loopback externalEvent persists as SenderEvent and does not advance last_read_seq.
-	extMsg := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3030/api/v1/topics/"+tp1.ID+"/messages", bytes.NewBufferString(`{"senderName":"Bob","content":"please check","externalEvent":{"sourceId":"demo","sourceName":"Demo Group","eventType":"group_message"}}`))
-	extMsg.RemoteAddr = "127.0.0.1:12345"
-	extRec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(extRec, extMsg)
-	if extRec.Code != http.StatusCreated {
-		t.Fatalf("expected 201 for loopback externalEvent, got %d: %s", extRec.Code, extRec.Body.String())
-	}
-	var postRes engine.PostResult
-	if err := json.Unmarshal(extRec.Body.Bytes(), &postRes); err != nil {
-		t.Fatalf("unmarshal PostResult: %v", err)
-	}
-	if postRes.Message.SenderType != store.SenderEvent || postRes.Message.EventMeta == nil || postRes.Message.EventMeta.SourceID != "demo" {
-		t.Fatalf("expected SenderEvent with EventMeta, got %+v", postRes.Message)
+	// 5. Loopback externalEvent persists as SenderEvent, sanitizes reserved internal eventType/sourceId, and does not advance last_read_seq.
+	for _, tc := range []struct {
+		evType   string
+		sourceID string
+		wantType string
+		wantSrc  string
+	}{
+		{"group_message", "demo", "external:group_message", "demo"},
+		{"device_message", "device:my-mac", "external:device_message", "external:device:my-mac"},
+		{"friend_message", "friend:peer1", "external:friend_message", "external:friend:peer1"},
+		{"friend_direct", "demo", "external:friend_direct", "demo"},
+		{"subtopic_return", "demo", "external:subtopic_return", "demo"},
+	} {
+		payload := `{"senderName":"Bob","content":"please check","externalEvent":{"sourceId":"` + tc.sourceID + `","sourceName":"Demo Group","eventType":"` + tc.evType + `"}}`
+		extMsg := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3030/api/v1/topics/"+tp1.ID+"/messages", bytes.NewBufferString(payload))
+		extMsg.RemoteAddr = "127.0.0.1:12345"
+		extRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(extRec, extMsg)
+		if extRec.Code != http.StatusCreated {
+			t.Fatalf("eventType=%s: expected 201, got %d: %s", tc.evType, extRec.Code, extRec.Body.String())
+		}
+		var postRes engine.PostResult
+		if err := json.Unmarshal(extRec.Body.Bytes(), &postRes); err != nil {
+			t.Fatalf("unmarshal PostResult: %v", err)
+		}
+		if postRes.Message.SenderType != store.SenderEvent || postRes.Message.EventMeta == nil {
+			t.Fatalf("expected SenderEvent with EventMeta, got %+v", postRes.Message)
+		}
+		if engine.IsReservedInternalEventType(postRes.Message.EventMeta.EventType) || postRes.Message.EventMeta.EventType != tc.wantType {
+			t.Fatalf("reserved eventType %q leaked: got %q want %q", tc.evType, postRes.Message.EventMeta.EventType, tc.wantType)
+		}
+		if postRes.Message.EventMeta.SourceID != tc.wantSrc {
+			t.Fatalf("sourceId %q not sanitized: got %q want %q", tc.sourceID, postRes.Message.EventMeta.SourceID, tc.wantSrc)
+		}
 	}
 	updatedTopic, err := st.GetTopic(context.Background(), tp1.ID)
 	if err != nil {
@@ -86,5 +106,18 @@ func TestPluginExternalTopicKeyAndUntrustedBridgeMessage(t *testing.T) {
 	}
 	if updatedTopic.LastReadSeq != 0 {
 		t.Fatalf("expected externalEvent not to advance LastReadSeq, got %d", updatedTopic.LastReadSeq)
+	}
+
+	// 6. externalEvent cannot bypass into internal friend/group topics.
+	groupTp, err := st.CreateTopic(context.Background(), store.Topic{Title: "Cat Group", ExternalKey: store.GroupTopicExternalKey("g-peer")}, nil)
+	if err != nil {
+		t.Fatalf("CreateTopic group: %v", err)
+	}
+	spoofGroup := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3030/api/v1/topics/"+groupTp.ID+"/messages", bytes.NewBufferString(`{"senderName":"Bob","content":"hi","externalEvent":{"sourceId":"demo","eventType":"group_message"}}`))
+	spoofGroup.RemoteAddr = "127.0.0.1:12345"
+	spoofGroupRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(spoofGroupRec, spoofGroup)
+	if spoofGroupRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when posting externalEvent to group topic, got %d: %s", spoofGroupRec.Code, spoofGroupRec.Body.String())
 	}
 }

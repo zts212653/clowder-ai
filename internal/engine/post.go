@@ -123,13 +123,17 @@ func (e *Engine) PostUserMessage(ctx context.Context, in PostInput) (PostResult,
 	if err != nil {
 		return PostResult{}, err
 	}
+	if in.ExternalEvent != nil && delivery != DeliveryQueue {
+		// Untrusted external bridge messages must never inherit human interrupt privilege;
+		// degrade auto/interrupt to non-destructive steer (falling back to persistent queue).
+		delivery = DeliverySteer
+	}
 	routing := resolvePostRouting(content, tp, agents, history, e.ActivePublicAgents(in.TopicID), delivery)
 
-	// Explicit queue delivery: keep message deferred in SQLite queue_entries whenever the
-	// queue is paused, any target is currently busy, or an earlier queued item already
-	// blocks any target. This keeps the chat timeline clean (no seq inversion / zero ghost
-	// messages on recall) until the first target actually starts running.
-	if delivery == DeliveryQueue && len(routing.TargetAgentIDs) > 0 {
+	// Explicit queue delivery: keep local human messages deferred in SQLite queue_entries
+	// whenever the queue is paused, any target is busy, or an earlier queued item already
+	// blocks any target. External events persist first so EventMeta travels via SourceMessageID.
+	if delivery == DeliveryQueue && in.ExternalEvent == nil && len(routing.TargetAgentIDs) > 0 {
 		if res, deferred, dErr := e.tryDeferQueuedUserMessage(ctx, in, content, routing); dErr != nil || deferred {
 			return res, dErr
 		}
@@ -142,8 +146,8 @@ func (e *Engine) PostUserMessage(ctx context.Context, in PostInput) (PostResult,
 		agentID = "system:generated"
 	} else if in.ExternalEvent != nil {
 		senderType = store.SenderEvent
-		metaCopy := *in.ExternalEvent
-		eventMeta = &metaCopy
+		sanitized := SanitizeExternalEventMeta(*in.ExternalEvent, "plugin", "external_message")
+		eventMeta = &sanitized
 	}
 	userMsg, err := e.store.CreateMessage(ctx, store.Message{
 		TopicID:     in.TopicID,
@@ -170,7 +174,9 @@ func (e *Engine) PostUserMessage(ctx context.Context, in PostInput) (PostResult,
 	e.broker.Publish(in.TopicID, SSEEvent{Type: "message_created", Data: userMsg})
 
 	if len(routing.TargetAgentIDs) == 0 {
-		e.updateTopicStatus(in.TopicID, store.TopicIdle, i18n.Pick(e.resolvedLocale(ctx), "暂无可用成员", "No available members"))
+		if in.ExternalEvent == nil {
+			e.updateTopicStatus(in.TopicID, store.TopicIdle, i18n.Pick(e.resolvedLocale(ctx), "暂无可用成员", "No available members"))
+		}
 		return PostResult{Message: userMsg, Routing: routing}, nil
 	}
 
@@ -230,6 +236,22 @@ func (e *Engine) updateTopicOnUserPost(
 	isFirstMessage bool,
 	loc i18n.Locale,
 ) {
+	if userMsg.SenderType != store.SenderUser {
+		// Untrusted external events never clear human attention/needs_reply flags,
+		// advance LastReadSeq, unarchive topics, or disrupt EndlessMode timers.
+		if isFirstMessage && tp.TitleSource != store.TitleSourceManual && isPlaceholderTitle(tp.Title) {
+			tp.Title = deriveTitleForLocale(content, attachments, loc)
+			tp.TitleSource = store.TitleSourceAuto
+			if updated, uErr := e.store.UpdateTopic(ctx, tp); uErr == nil {
+				e.publishTopicUpdated(updated)
+				return
+			}
+		}
+		if fresh, fErr := e.store.GetTopic(ctx, tp.ID); fErr == nil {
+			e.publishTopicUpdated(fresh)
+		}
+		return
+	}
 	// Clear active human-attention flags on every human message;
 	// auto-unarchive if the user replies inside an archived topic;
 	// advance read watermark to this message and auto-title on first message.
@@ -238,7 +260,7 @@ func (e *Engine) updateTopicOnUserPost(
 		tp.Archived = false
 		tp.ArchivedAt = nil
 	}
-	if userMsg.SenderType == store.SenderUser && userMsg.Seq > tp.LastReadSeq {
+	if userMsg.Seq > tp.LastReadSeq {
 		tp.LastReadSeq = userMsg.Seq
 	}
 	if tp.Status == store.TopicNeedsReply || tp.Status == store.TopicError {
@@ -267,32 +289,9 @@ func (e *Engine) tryDeferQueuedUserMessage(
 	content string,
 	routing RoutingDecision,
 ) (PostResult, bool, error) {
-	qs, qErr := e.store.GetTopicQueueState(ctx, in.TopicID)
-	if qErr != nil {
-		return PostResult{}, true, fmt.Errorf("read topic queue state: %w", qErr)
-	}
-	shouldDefer := qs.Paused
-	if !shouldDefer {
-		for _, id := range routing.TargetAgentIDs {
-			if e.isAgentActive(in.TopicID, id) {
-				shouldDefer = true
-				break
-			}
-		}
-	}
-	if !shouldDefer && len(qs.Items) > 0 {
-		queuedSet := map[string]bool{}
-		for _, it := range qs.Items {
-			for _, tid := range it.PendingTargets {
-				queuedSet[tid] = true
-			}
-		}
-		for _, id := range routing.TargetAgentIDs {
-			if queuedSet[id] {
-				shouldDefer = true
-				break
-			}
-		}
+	shouldDefer, err := e.shouldDeferQueueTargets(ctx, in.TopicID, routing.TargetAgentIDs)
+	if err != nil {
+		return PostResult{}, true, err
 	}
 	if !shouldDefer {
 		return PostResult{}, false, nil
@@ -301,8 +300,6 @@ func (e *Engine) tryDeferQueuedUserMessage(
 	sourceType := store.QueueSourceUser
 	if in.SystemGenerated {
 		sourceType = store.QueueSourceSystem
-	} else if in.ExternalEvent != nil {
-		sourceType = store.QueueSourceEvent
 	}
 	entry, enqErr := e.enqueuePersistentEntry(ctx, store.QueueEntry{
 		TopicID:        in.TopicID,
@@ -347,19 +344,33 @@ func (e *Engine) deliverUserMessageToTargets(
 		agentNames[a.ID] = a.DisplayName
 		agentAdapters[a.ID] = a.Adapter
 	}
-	senderLabel := strings.TrimSpace(in.SenderName)
-	if senderLabel == "" {
-		senderLabel = i18n.Pick(loc, "用户", "User")
+	var plan userDeliveryPlan
+	if delivery == DeliveryQueue {
+		deferQueue, err := e.shouldDeferQueueTargets(ctx, in.TopicID, routing.TargetAgentIDs)
+		if err != nil {
+			return PostResult{Message: userMsg, Routing: routing}, err
+		}
+		if deferQueue {
+			plan = userDeliveryPlan{persistentQueueTargets: routing.TargetAgentIDs, prioritizeTargets: map[string]bool{}}
+		} else {
+			plan = userDeliveryPlan{immediateTargets: routing.TargetAgentIDs, prioritizeTargets: map[string]bool{}}
+		}
+	} else {
+		var steerPayload string
+		var rtAttachments []runtime.Attachment
+		if in.ExternalEvent != nil {
+			steerPayload, rtAttachments = e.buildExternalEventSteerArgs(ctx, in.TopicID, userMsg, in.Attachments, loc)
+		} else {
+			senderLabel := strings.TrimSpace(in.SenderName)
+			if senderLabel == "" {
+				senderLabel = i18n.Pick(loc, "用户", "User")
+			}
+			refTopics := e.resolveReferencedTopicHints(ctx, in.TopicID, content)
+			steerPayload, rtAttachments = e.buildQuotedSteerArgsForLocale(ctx, in.TopicID, senderLabel, content, in.Attachments, userMsg.Quote, loc, refTopics...)
+		}
+		plan = e.planUserMessageDelivery(in.TopicID, routing.TargetAgentIDs, delivery, agentAdapters, steerPayload, userMsg.ID, rtAttachments)
 	}
-	steerContent := content
-	if in.ExternalEvent != nil {
-		steerContent = formatExternalEventPromptForLocaleWithOpts(userMsg, loc, "", "")
-	}
-	refTopics := e.resolveReferencedTopicHints(ctx, in.TopicID, content)
-	steerPayload, rtAttachments := e.buildQuotedSteerArgsForLocale(ctx, in.TopicID, senderLabel, steerContent, in.Attachments, userMsg.Quote, loc, refTopics...)
-
-	plan := e.planUserMessageDelivery(in.TopicID, routing.TargetAgentIDs, delivery, agentAdapters, steerPayload, userMsg.ID, rtAttachments)
-	e.applyUserDeliveryRoutingNote(in.TopicID, &userMsg, agentNames, plan, &routing, loc)
+	e.applyUserDeliveryRoutingNote(in.TopicID, &userMsg, agentNames, plan, &routing, delivery, loc)
 
 	var queuedEntry *store.QueueEntry
 	var enqueueErr error
@@ -387,7 +398,7 @@ func (e *Engine) deliverUserMessageToTargets(
 		}
 	}
 
-	res := PostResult{Message: userMsg, Routing: routing, QueuedEntry: queuedEntry}
+	res := PostResult{Message: userMsg, Routing: routing, Queued: len(plan.immediateTargets) == 0 && queuedEntry != nil, QueuedEntry: queuedEntry}
 	if len(plan.immediateTargets) > 0 {
 		if err := e.dispatch(dispatchRequest{
 			topicID:       in.TopicID,
@@ -476,6 +487,7 @@ func (e *Engine) applyUserDeliveryRoutingNote(
 	agentNames map[string]string,
 	plan userDeliveryPlan,
 	routing *RoutingDecision,
+	delivery DeliveryMode,
 	loc i18n.Locale,
 ) {
 	if len(plan.steeredIDs) == 0 && len(plan.interruptedIDs) == 0 && len(plan.persistentQueueTargets) == 0 {
@@ -513,7 +525,11 @@ func (e *Engine) applyUserDeliveryRoutingNote(
 		}
 	}
 	if len(otherQueued) > 0 {
-		noteParts = append(noteParts, fmt.Sprintf("%s 不支持回合中引导，已自动排入队列", formatNames(otherQueued)))
+		if delivery == DeliveryQueue {
+			noteParts = append(noteParts, fmt.Sprintf("已排入 %s 待发队列", formatNames(otherQueued)))
+		} else {
+			noteParts = append(noteParts, fmt.Sprintf("%s 不支持回合中引导，已自动排入队列", formatNames(otherQueued)))
+		}
 	}
 	userMsg.RoutingNote = strings.Join(noteParts, "；")
 	_ = e.store.UpdateMessage(context.Background(), *userMsg)

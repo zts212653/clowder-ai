@@ -315,18 +315,19 @@ func (e *Engine) persistIncomingEventMessage(
 		e.publishTopicUpdated(tp)
 	}
 
-	meta := &store.EventMeta{
+	sanitized := SanitizeExternalEventMeta(store.EventMeta{
 		SourceID:     sourceID,
 		SourceName:   sourceName,
-		EventType:    strings.TrimSpace(in.EventType),
+		EventType:    in.EventType,
 		Title:        title,
-		URL:          strings.TrimSpace(in.URL),
+		URL:          in.URL,
 		ExternalID:   idemKey,
-		TopicKey:     strings.TrimSpace(in.TopicKey),
+		TopicKey:     in.TopicKey,
 		Mode:         mode,
 		Local:        in.Local,
 		ReplyTracked: mode == store.EventModeWake,
-	}
+	}, sourceID, "")
+	meta := &sanitized
 	eventMsg, err := e.store.CreateMessage(ctx, store.Message{
 		TopicID:    tp.ID,
 		Channel:    store.ChannelPublic,

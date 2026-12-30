@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	goruntime "runtime"
 	"strings"
 
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -183,6 +185,76 @@ func formatTurnLanguageDirective(loc i18n.Locale, isDM bool) string {
 		return "[语言提示] 默认使用简体中文回复；若对方明确要求其他语言，以对方要求为准。"
 	}
 	return "[语言提示] 默认使用简体中文回复与命名话题；若人类明确要求其他语言，以人类要求为准。"
+}
+
+// IsReservedInternalEventType reports whether eventType is reserved for host-owned
+// internal protocols (friend/group/device/subtopic-return) and must never be supplied
+// by untrusted external bridge or webhook callers.
+func IsReservedInternalEventType(eventType string) bool {
+	switch strings.ToLower(strings.TrimSpace(eventType)) {
+	case FriendEventType, FriendDirectEventType, DeviceEventType, GroupEventType, SubtopicReturnEventType:
+		return true
+	default:
+		return false
+	}
+}
+
+func hasReservedInternalSourcePrefix(sourceID string) bool {
+	lower := strings.ToLower(strings.TrimSpace(sourceID))
+	for _, prefix := range []string{"friend:", "device:", "group:", "subtopic:"} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// SanitizeExternalEventMeta normalizes untrusted external event metadata so it can
+// never collide with host-reserved internal event types or source prefixes.
+func SanitizeExternalEventMeta(in store.EventMeta, defaultSourceID, defaultEventType string) store.EventMeta {
+	out := store.EventMeta{
+		SourceID:     strings.TrimSpace(in.SourceID),
+		SourceName:   strings.TrimSpace(in.SourceName),
+		EventType:    strings.TrimSpace(in.EventType),
+		Title:        strings.TrimSpace(in.Title),
+		URL:          strings.TrimSpace(in.URL),
+		ExternalID:   strings.TrimSpace(in.ExternalID),
+		TopicKey:     strings.TrimSpace(in.TopicKey),
+		Mode:         in.Mode,
+		Local:        in.Local,
+		ReplyTracked: in.ReplyTracked,
+	}
+	if out.SourceID == "" {
+		out.SourceID = defaultSourceID
+	} else if hasReservedInternalSourcePrefix(out.SourceID) {
+		out.SourceID = "external:" + out.SourceID
+	}
+	if out.EventType == "" {
+		out.EventType = defaultEventType
+	} else if IsReservedInternalEventType(out.EventType) {
+		out.EventType = "external:" + strings.ToLower(out.EventType)
+	}
+	return out
+}
+
+func (e *Engine) buildExternalEventSteerArgs(
+	ctx context.Context,
+	topicID string,
+	msg store.Message,
+	attachments []store.Attachment,
+	loc i18n.Locale,
+) (string, []runtime.Attachment) {
+	var b strings.Builder
+	if qBlock := e.formatLocalQuoteBlock(ctx, topicID, msg.Quote, loc); qBlock != "" {
+		b.WriteString(qBlock)
+		b.WriteString("\n\n")
+	}
+	b.WriteString(e.formatExternalEventPromptForLocale(msg, loc))
+	if attBlock := formatAttachmentBlockForLocale(attachments, loc); attBlock != "" {
+		b.WriteString("\n\n")
+		b.WriteString(attBlock)
+	}
+	return b.String(), toRuntimeAttachments(attachments)
 }
 
 func formatExternalEventLabelForLocale(m store.Message, loc i18n.Locale) string {

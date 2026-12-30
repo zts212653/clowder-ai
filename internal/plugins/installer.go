@@ -88,13 +88,20 @@ func (m *Manager) Install(ctx context.Context, req InstallRequest) (InstallResul
 		return InstallResult{}, fmt.Errorf("未在源目录中找到有效的 %s", ManifestFileName)
 	}
 
+	targetIDs := filterInstallCandidateIDs(discovered, req.Only)
+	finish := m.suspendServicesScope(targetIDs...)
+	defer finish(true)
+
 	commits, skipped, err := m.commitInstalledPlugins(discovered, req.Only, srcType, src, strings.TrimSpace(req.Ref), commit)
 	if err != nil {
 		return InstallResult{Skipped: skipped}, err
 	}
 	if err := m.runInstallLifecycleHooks(ctx, commits); err != nil {
+		finish(false)
+		m.Reload()
 		return InstallResult{Skipped: skipped}, err
 	}
+	finish(false)
 	m.Reload()
 	installedIDs := make([]string, 0, len(commits))
 	for _, c := range commits {
@@ -141,6 +148,25 @@ func (m *Manager) fetchPluginSourceDir(ctx context.Context, srcType, src, subpat
 	}
 }
 
+func filterInstallCandidateIDs(discovered []discoveredPlugin, only []string) []string {
+	onlySet := map[string]bool{}
+	for _, id := range only {
+		if s := strings.ToLower(strings.TrimSpace(id)); s != "" {
+			onlySet[s] = true
+		}
+	}
+	builtins := builtinIDSet()
+	ids := make([]string, 0, len(discovered))
+	for _, dp := range discovered {
+		id := dp.Manifest.ID
+		if (len(onlySet) > 0 && !onlySet[id]) || builtins[id] {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 func (m *Manager) commitInstalledPlugins(discovered []discoveredPlugin, only []string, srcType, src, ref, commit string) ([]installedPluginCommit, []string, error) {
 	onlySet := map[string]bool{}
 	for _, id := range only {
@@ -155,7 +181,18 @@ func (m *Manager) commitInstalledPlugins(discovered []discoveredPlugin, only []s
 	reg := m.readRegistryLocked()
 	var commits []installedPluginCommit
 	var skipped []string
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+
+	rollbackSwapped := func() {
+		for i := len(commits) - 1; i >= 0; i-- {
+			c := commits[i]
+			if c.BackupDir != "" {
+				_ = restorePluginDirBackup(m.dir, c.ID, c.BackupDir)
+			} else {
+				_ = procutil.RemoveAll(filepath.Join(m.dir, c.ID))
+			}
+		}
+	}
 
 	for _, dp := range discovered {
 		id := dp.Manifest.ID
@@ -166,7 +203,9 @@ func (m *Manager) commitInstalledPlugins(discovered []discoveredPlugin, only []s
 			skipped = append(skipped, fmt.Sprintf("%s（与内置 CLI 同名，已跳过）", id))
 			continue
 		}
-		if err := installPluginDirAtomic(m.dir, id, dp.Dir); err != nil {
+		backupDir, err := stagePluginDirSwap(m.dir, id, dp.Dir)
+		if err != nil {
+			rollbackSwapped()
 			return nil, nil, fmt.Errorf("安装插件 %q 失败: %w", id, err)
 		}
 		prev, existed := reg.Plugins[id]
@@ -189,6 +228,7 @@ func (m *Manager) commitInstalledPlugins(discovered []discoveredPlugin, only []s
 			Existed:     existed,
 			PrevEntry:   prev,
 			PrevVersion: prev.InstalledVersion,
+			BackupDir:   backupDir,
 		})
 	}
 	if len(commits) == 0 {
@@ -198,6 +238,7 @@ func (m *Manager) commitInstalledPlugins(discovered []discoveredPlugin, only []s
 		return nil, nil, errors.New("未匹配到任何可安装的插件")
 	}
 	if err := m.writeRegistryLocked(reg); err != nil {
+		rollbackSwapped()
 		return nil, nil, err
 	}
 	return commits, skipped, nil
@@ -507,12 +548,23 @@ func gitLSRemoteHead(ctx context.Context, repoURL, ref string) (string, error) {
 }
 
 func installPluginDirAtomic(pluginsDir, id, srcDir string) error {
-	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
+	backupDir, err := stagePluginDirSwap(pluginsDir, id, srcDir)
+	if err != nil {
 		return err
+	}
+	if backupDir != "" {
+		_ = procutil.RemoveAll(backupDir)
+	}
+	return nil
+}
+
+func stagePluginDirSwap(pluginsDir, id, srcDir string) (string, error) {
+	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
+		return "", err
 	}
 	stageDir, err := os.MkdirTemp(pluginsDir, ".stage-"+id+"-*")
 	if err != nil {
-		return err
+		return "", err
 	}
 	cleanupStage := true
 	defer func() {
@@ -522,11 +574,11 @@ func installPluginDirAtomic(pluginsDir, id, srcDir string) error {
 	}()
 
 	if err := copyDirRecursive(srcDir, stageDir); err != nil {
-		return err
+		return "", err
 	}
 	// Verify copied directory still parses cleanly.
 	if _, err := ParseManifest(stageDir); err != nil {
-		return err
+		return "", err
 	}
 
 	finalDir := filepath.Join(pluginsDir, id)
@@ -534,7 +586,7 @@ func installPluginDirAtomic(pluginsDir, id, srcDir string) error {
 	hadOld := false
 	if _, err := os.Stat(finalDir); err == nil {
 		if err := procutil.RenameWithRetry(finalDir, backupDir); err != nil {
-			return err
+			return "", err
 		}
 		hadOld = true
 	}
@@ -542,11 +594,36 @@ func installPluginDirAtomic(pluginsDir, id, srcDir string) error {
 		if hadOld {
 			_ = procutil.RenameWithRetry(backupDir, finalDir)
 		}
-		return err
+		return "", err
 	}
 	cleanupStage = false
-	if hadOld {
-		_ = procutil.RemoveAll(backupDir)
+	if !hadOld {
+		return "", nil
+	}
+	return backupDir, nil
+}
+
+func restorePluginDirBackup(pluginsDir, id, backupDir string) error {
+	if backupDir == "" {
+		return nil
+	}
+	finalDir := filepath.Join(pluginsDir, id)
+	failedDir := filepath.Join(pluginsDir, ".failed-"+id+"-"+fmt.Sprintf("%d", time.Now().UnixNano()))
+	movedFailed := false
+	if _, err := os.Stat(finalDir); err == nil {
+		if err := procutil.RenameWithRetry(finalDir, failedDir); err != nil {
+			return err
+		}
+		movedFailed = true
+	}
+	if err := procutil.RenameWithRetry(backupDir, finalDir); err != nil {
+		if movedFailed {
+			_ = procutil.RenameWithRetry(failedDir, finalDir)
+		}
+		return err
+	}
+	if movedFailed {
+		_ = procutil.RemoveAll(failedDir)
 	}
 	return nil
 }

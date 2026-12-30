@@ -354,24 +354,15 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusForbidden, errors.New("externalEvent is restricted to direct loopback requests"))
 			return
 		}
-		ev := store.EventMeta{
-			SourceID:   strings.TrimSpace(body.ExternalEvent.SourceID),
-			SourceName: strings.TrimSpace(body.ExternalEvent.SourceName),
-			EventType:  strings.TrimSpace(body.ExternalEvent.EventType),
-			Title:      strings.TrimSpace(body.ExternalEvent.Title),
-			URL:        strings.TrimSpace(body.ExternalEvent.URL),
-			TopicKey:   strings.TrimSpace(body.ExternalEvent.TopicKey),
-		}
-		if ev.SourceID == "" {
-			ev.SourceID = "plugin"
-		}
-		if ev.EventType == "" {
-			ev.EventType = "external_message"
-		}
+		ev := engine.SanitizeExternalEventMeta(*body.ExternalEvent, "plugin", "external_message")
 		externalEvent = &ev
 	}
 	var attachments []store.Attachment
 	tp, tpErr := s.store.GetTopic(r.Context(), topicID)
+	if externalEvent != nil && tpErr == nil && store.IsExternalPeerTopicKey(tp.ExternalKey) {
+		fail(http.StatusBadRequest, errors.New("externalEvent cannot be posted to friend or group topics"))
+		return
+	}
 	if len(body.AttachmentIDs) > 0 {
 		if tpErr != nil {
 			if errors.Is(tpErr, store.ErrNotFound) {

@@ -115,13 +115,14 @@ func DefaultPluginsDir(dataPath string) string {
 
 // NewManager creates a plugin Manager backed by pluginsDir and optional runtime.Registry.
 func NewManager(pluginsDir string, runners *runtime.Registry) *Manager {
-	return &Manager{
+	m := &Manager{
 		dir:         pluginsDir,
 		bundledDirs: DefaultBundledPluginsDirs(),
 		runners:     runners,
 		loaded:      map[string]*loadedPlugin{},
-		services:    newServiceSupervisor(),
 	}
+	m.services = newServiceSupervisor(m.collectDesiredServices)
+	return m
 }
 
 // SetBundledDirs overrides the read-only pre-installed plugin directories (used by tests or custom launchers).
@@ -188,6 +189,9 @@ func (m *Manager) Reload() []PluginInfo {
 	m.reloadMu.Lock()
 	defer m.reloadMu.Unlock()
 
+	finishBundled := m.suspendBundledUpgrades()
+	defer finishBundled(false)
+
 	m.mu.Lock()
 	reg := m.readRegistryLocked()
 	m.seedBundledPluginsLocked(&reg)
@@ -201,6 +205,7 @@ func (m *Manager) Reload() []PluginInfo {
 	callbacks := append([]func(){}, m.onReload...)
 	systemCAMode := effectiveSystemCAModeLocked(nextLoaded, order)
 	m.mu.Unlock()
+	finishBundled(false)
 
 	m.invalidateDiscoverCacheIfSourcesChanged()
 	m.syncPluginRegistries(bundle, syncer, librarySyncer)

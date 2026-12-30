@@ -17,6 +17,38 @@ type bundledSeed struct {
 	meta     RegistryEntry
 }
 
+func (m *Manager) suspendBundledUpgrades() func(reconcile bool) {
+	if strings.TrimSpace(m.dir) == "" {
+		return func(bool) {}
+	}
+	m.mu.RLock()
+	bundledDirs := append([]string(nil), m.bundledDirs...)
+	m.mu.RUnlock()
+	if len(bundledDirs) == 0 {
+		return func(bool) {}
+	}
+	seeds := collectBestBundledSeeds(bundledDirs, builtinIDSet())
+	if len(seeds) == 0 {
+		return func(bool) {}
+	}
+	reg := readRegistryFile(m.dir)
+	var upgradeIDs []string
+	for id, seed := range seeds {
+		if reg.DismissedBundled[id] {
+			continue
+		}
+		userDir := filepath.Join(m.dir, id)
+		userMF, err := ParseManifest(userDir)
+		if err != nil {
+			continue
+		}
+		if cmp, ok := comparePluginSemver(seed.manifest.Version, userMF.Version); ok && cmp > 0 {
+			upgradeIDs = append(upgradeIDs, id)
+		}
+	}
+	return m.suspendServicesScope(upgradeIDs...)
+}
+
 func (m *Manager) seedBundledPluginsLocked(reg *RegistryFile) {
 	if strings.TrimSpace(m.dir) == "" || len(m.bundledDirs) == 0 {
 		return
@@ -32,7 +64,7 @@ func (m *Manager) seedBundledPluginsLocked(reg *RegistryFile) {
 	}
 	sort.Strings(ids)
 
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
 	changed := false
 	for _, id := range ids {
 		if reg.DismissedBundled[id] {

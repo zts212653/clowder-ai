@@ -97,7 +97,7 @@ func (s *Store) GetPublicMessagesByIDs(ctx context.Context, ids []string) (map[s
 	}
 	placeholders := strings.Repeat("?,", len(dedup))
 	placeholders = placeholders[:len(placeholders)-1]
-	args := make([]any, 0, len(dedup)+3)
+	args := make([]any, 0, len(dedup)+len(externalContextTopicKeyPrefixes)+1)
 	for _, id := range dedup {
 		args = append(args, id)
 	}
