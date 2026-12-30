@@ -436,7 +436,7 @@ function roundVerdict(r, diverged) {
 }
 
 function resolveDay(rawDate, epoch, trendDays, evDay) {
-  const text = `${rawDate || ""} ${epoch || ""}`, full = text.match(/\b(\d{4}-\d\d-\d\d)\b/);
+  const text = (rawDate || "").trim().replace(/^[—–-]+$/, "") || epoch || "", full = text.match(/\b(\d{4}-\d\d-\d\d)\b/);
   if (full && isValidDay(full[1])) return full[1];
   const md = text.match(/(?:^|[^\d-])(\d\d-\d\d)(?!\d)/), hits = md ? trendDays.filter(d => d.endsWith(`-${md[1]}`)) : [];
   if (hits.length === 1) return hits[0];

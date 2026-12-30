@@ -465,6 +465,9 @@ test("undated rounds with dated history and ambiguous year crossings fall back s
     assert.doesNotMatch(fallback, /每日已记录轮次|class="traj-bar-box"|最新轮刚突破/);
     assert.match(fallback, /此后已记录 1 轮未突破/);
   }
+  const explicit = board("---\nevidence_at: 2027-01-03T12:00:00+08:00\n---\n## 轮次\n| id | date | epoch | result |\n|---|---|---|---|\n| R1 | 01-02 | 2027-01-01 | 晋级 |\n| R2 | 01-03 | 2027-01-01 | 未晋级 |");
+  assert.equal((explicit.match(/<b>1轮<\/b>/g) || []).length, 2);
+  assert.doesNotMatch(explicit, /<span>01-01<\/span>|<b>2轮<\/b>/);
 });
 
 test("daily ranks share dates, invert locally and preserve gaps, estimates and raw data", () => {
