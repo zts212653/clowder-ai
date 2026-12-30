@@ -102,7 +102,7 @@ func (s *acpRunSession) jsonrpcHandlers() jsonrpcHandlers {
 			_ = c.ReplyError(id, -32601, fmt.Sprintf("unsupported client method: %s", method))
 		},
 		OnNotification: func(method string, params json.RawMessage) bool {
-			if method == "session/request_permission" || method != "session/update" {
+			if method != "session/update" && method != "_x.ai/session_notification" && method != "x.ai/session_notification" {
 				return false
 			}
 			if s.ctx.Err() != nil || !s.readyForUpdates.Load() {

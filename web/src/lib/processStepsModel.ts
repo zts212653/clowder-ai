@@ -10,6 +10,7 @@ export type ToolCategory =
   | "search"
   | "web"
   | "subagent"
+  | "compaction"
   | "other";
 
 export type ProcessItem =
@@ -49,6 +50,12 @@ export function basenameOf(raw: string): string {
 export function classifyTool(toolName: string, locale?: Locale): { category: ToolCategory; verb: string } {
   const norm = toolName.trim().toLowerCase().replace(/[\s-]+/g, "_");
   const withoutRun = norm.startsWith("run_") ? norm.slice(4) : norm;
+  if (
+    norm === "context_compaction" ||
+    norm === "compaction"
+  ) {
+    return { category: "compaction", verb: tr("压缩上下文", "Compact context", locale) };
+  }
   if (
     withoutRun === "invoke_subagent" ||
     withoutRun === "agent" ||
@@ -236,6 +243,10 @@ function formatObjectPairs(obj: Record<string, unknown>, depth = 0): string {
 }
 
 export function summarizeToolTarget(toolName: string, rawInput: string, locale?: Locale): string {
+  const normName = toolName.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if ((normName === "context_compaction" || normName === "compaction") && !rawInput.trim()) {
+    return "";
+  }
   const obj = tryParseJSONObject(rawInput);
   if (obj) {
     const byLower = indexLowerKeys(obj);
@@ -502,6 +513,15 @@ function buildCategoryPhrases(counts: Record<ToolCategory, number>, locale?: Loc
   if (counts.web > 0) {
     phrases.push(tr(`检索了 ${counts.web} 次网页`, `${counts.web} web ${counts.web === 1 ? "lookup" : "lookups"}`, locale));
   }
+  if (counts.compaction > 0) {
+    phrases.push(
+      tr(
+        `压缩了 ${counts.compaction} 次上下文`,
+        counts.compaction === 1 ? "Compacted context" : `Compacted context ${counts.compaction} times`,
+        locale,
+      ),
+    );
+  }
   if (counts.other > 0) {
     phrases.push(tr(`调用了 ${counts.other} 次工具`, `Called ${counts.other} ${counts.other === 1 ? "tool" : "tools"}`, locale));
   }
@@ -548,19 +568,25 @@ export function summarizeProcessTimeline(
   locale?: Locale,
 ): { text: string; meta: string; live: boolean } {
   const counts: Record<ToolCategory, number> = {
-    shell: 0, read: 0, edit: 0, search: 0, web: 0, subagent: 0, other: 0,
+    shell: 0, read: 0, edit: 0, search: 0, web: 0, subagent: 0, compaction: 0, other: 0,
   };
   let sumItemMs = 0;
   let runningTool: Extract<ProcessItem, { kind: "tool" }> | null = null;
   const runningSubagents: Array<Extract<ProcessItem, { kind: "tool" }>> = [];
   let thinkingCount = 0;
+  let failedCompactions = 0;
 
   for (const item of items) {
     if (item.durationMs && item.durationMs > 0) sumItemMs += item.durationMs;
     if (item.kind === "thinking") {
       thinkingCount++;
     } else {
-      counts[item.category]++;
+      if (item.category === "compaction") {
+        if (item.status === "ok") counts.compaction++;
+        else if (item.status === "error") failedCompactions++;
+      } else {
+        counts[item.category]++;
+      }
       if (item.status === "running") {
         runningTool = item;
         if (item.category === "subagent") runningSubagents.push(item);
@@ -583,6 +609,13 @@ export function summarizeProcessTimeline(
     return summarizeLiveSubagents(runningSubagents, counts.subagent, phrases, locale);
   }
   if (live && runningTool) {
+    if (runningTool.category === "compaction") {
+      return {
+        text: tr("正在压缩上下文…", "Compacting context…", locale),
+        meta: phrases.length > 0 ? phrases.join(" · ") : "",
+        live: true,
+      };
+    }
     const shortTarget =
       runningTool.category === "read" || runningTool.category === "edit"
         ? basenameOf(runningTool.target.replace(/\s*\(L.*\)$/, ""))
@@ -606,6 +639,13 @@ export function summarizeProcessTimeline(
       text: joined,
       meta: live ? "" : formatStepDuration(displayDurationMs),
       live,
+    };
+  }
+  if (!live && failedCompactions > 0) {
+    return {
+      text: tr("上下文压缩失败", "Context compaction failed", locale),
+      meta: formatStepDuration(displayDurationMs),
+      live: false,
     };
   }
   return {

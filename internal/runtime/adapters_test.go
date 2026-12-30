@@ -1181,6 +1181,17 @@ func runPiRecoveryHelper(mode string) {
 			}
 		case "prompt":
 			prompted = true
+			if mode == "compaction" {
+				reply(`{"disposition":"started"}`)
+				fmt.Println(`{"type":"message_end","message":{"role":"assistant","stopReason":"length","content":[{"type":"text","text":"cut"}]}}`)
+				fmt.Println(`{"type":"agent_end","willRetry":false}`)
+				fmt.Println(`{"type":"compaction_start","reason":"overflow"}`)
+				fmt.Println(`{"type":"compaction_end","reason":"overflow","result":{"summary":"kept","tokensBefore":150000,"estimatedTokensAfter":30000},"aborted":false,"willRetry":true}`)
+				fmt.Println(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"recovered"}]}}`)
+				fmt.Println(`{"type":"agent_end","willRetry":false}`)
+				fmt.Println(`{"type":"agent_settled"}`)
+				continue
+			}
 			reply("{}")
 			switch mode {
 			case "cold":
@@ -1222,7 +1233,7 @@ func TestPiRunnerRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ mode, wantErr string }{
-		{"success", ""}, {"exhausted", "Google stream ended before interaction.completed"}, {"legacy", "ECONNRESET"}, {"eof", "ECONNRESET"}, {"cold", ""}, {"fast", ""}, {"cancel", ""},
+		{"success", ""}, {"exhausted", "Google stream ended before interaction.completed"}, {"legacy", "ECONNRESET"}, {"eof", "ECONNRESET"}, {"cold", ""}, {"fast", ""}, {"cancel", ""}, {"compaction", ""},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			t.Parallel()
@@ -1238,6 +1249,7 @@ func TestPiRunnerRecovery(t *testing.T) {
 			}
 			var text string
 			var errs []string
+			var compactions int
 			var session, done bool
 			for ev := range h.Events() {
 				switch ev.Kind {
@@ -1250,6 +1262,8 @@ func TestPiRunnerRecovery(t *testing.T) {
 					}
 				case EventTextDelta:
 					text += ev.Text
+				case EventCompaction:
+					compactions++
 				case EventError:
 					errs = append(errs, ev.Err)
 				case EventDone:
@@ -1267,6 +1281,9 @@ func TestPiRunnerRecovery(t *testing.T) {
 			}
 			if tc.mode == "success" && text != "ok" {
 				t.Fatalf("retry output %q", text)
+			}
+			if tc.mode == "compaction" && (compactions != 2 || text != "cutrecovered") {
+				t.Fatalf("compaction recovery got compactions=%d text=%q", compactions, text)
 			}
 			if tc.mode == "cold" && (!session || len(text) != 100) {
 				t.Fatalf("session=%v, text length=%d", session, len(text))

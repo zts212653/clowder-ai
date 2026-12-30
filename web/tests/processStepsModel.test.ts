@@ -130,3 +130,48 @@ test("summarizeProcessTimeline stays live without frozen duration while streamin
   assert.equal(finished.live, false);
   assert.equal(finished.meta, "4.2s");
 });
+
+test("context_compaction steps classify cleanly and render distinct live and settled summaries in zh/en", () => {
+  const liveItems = buildProcessTimeline(
+    {
+      status: "streaming",
+      toolEvents: [{ id: "cmp-1", type: "tool_use", toolName: "context_compaction", input: "", status: "pending", timestamp: "" }],
+    },
+    "zh",
+  );
+  assert.equal(liveItems.length, 1);
+  if (liveItems[0].kind === "tool") {
+    assert.equal(liveItems[0].category, "compaction");
+    assert.equal(liveItems[0].verb, "压缩上下文");
+    assert.equal(liveItems[0].target, "");
+  }
+  assert.equal(summarizeProcessTimeline(liveItems, true, false, 0, "zh").text, "正在压缩上下文…");
+  assert.equal(summarizeProcessTimeline(liveItems, true, false, 0, "zh").meta, "");
+  assert.equal(summarizeProcessTimeline(liveItems, true, false, 0, "en").text, "Compacting context…");
+
+  const failedItems = buildProcessTimeline(
+    {
+      status: "complete",
+      toolEvents: [
+        { id: "cmp-fail", type: "tool_use", toolName: "context_compaction", input: "", status: "pending", timestamp: "" },
+        { id: "cmp-fail", type: "tool_result", toolName: "context_compaction", output: "too_few_groups", status: "error", durationMs: 500, timestamp: "" },
+      ],
+    },
+    "zh",
+  );
+  assert.equal(summarizeProcessTimeline(failedItems, false, true, 500, "zh").text, "上下文压缩失败");
+  assert.equal(summarizeProcessTimeline(failedItems, false, true, 500, "en").text, "Context compaction failed");
+
+  const doneItems = buildProcessTimeline(
+    {
+      status: "complete",
+      toolEvents: [
+        { id: "cmp-1", type: "tool_use", toolName: "context_compaction", input: "自动压缩 · 150k → 32k tokens", status: "ok", timestamp: "" },
+        { id: "cmp-1", type: "tool_result", toolName: "context_compaction", output: "压缩完成 · 150k → 32k tokens", status: "ok", durationMs: 3100, timestamp: "" },
+      ],
+    },
+    "en",
+  );
+  assert.equal(summarizeProcessTimeline(doneItems, false, true, 3100, "zh").text, "压缩了 1 次上下文");
+  assert.equal(summarizeProcessTimeline(doneItems, false, true, 3100, "en").text, "Compacted context");
+});

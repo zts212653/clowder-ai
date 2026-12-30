@@ -6,6 +6,7 @@ import {
   Copy,
   Eye,
   Globe,
+  Minimize2,
   Pencil,
   Search,
   Terminal,
@@ -62,6 +63,8 @@ function StepIcon({ item }: { item: ProcessItem }) {
       return <Globe size={14} />;
     case "subagent":
       return <Bot size={14} />;
+    case "compaction":
+      return <Minimize2 size={14} />;
     default:
       return <Wrench size={14} />;
   }

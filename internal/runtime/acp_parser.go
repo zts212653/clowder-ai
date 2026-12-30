@@ -106,20 +106,29 @@ type acpSessionUpdate struct {
 	Locations     []struct {
 		Path string `json:"path"`
 	} `json:"locations"`
-	InputTokens       int            `json:"inputTokens"`
-	OutputTokens      int            `json:"outputTokens"`
-	CachedReadTokens  int            `json:"cachedReadTokens"`
-	CachedInputTokens int            `json:"cachedInputTokens"`
-	CacheReadTokens   int            `json:"cacheReadTokens"`
-	CachedWriteTokens int            `json:"cachedWriteTokens"`
-	CacheWriteTokens  int            `json:"cacheWriteTokens"`
-	ReasoningTokens   int            `json:"reasoningTokens"`
-	ThoughtTokens     int            `json:"thoughtTokens"`
-	CostUSD           float64        `json:"costUsd"`
-	Cost              float64        `json:"cost"`
-	APIDurationMS     int64          `json:"apiDurationMs"`
-	DurationMS        int64          `json:"durationMs"`
-	Meta              map[string]any `json:"_meta"`
+	InputTokens       int             `json:"inputTokens"`
+	OutputTokens      int             `json:"outputTokens"`
+	CachedReadTokens  int             `json:"cachedReadTokens"`
+	CachedInputTokens int             `json:"cachedInputTokens"`
+	CacheReadTokens   int             `json:"cacheReadTokens"`
+	CachedWriteTokens int             `json:"cachedWriteTokens"`
+	CacheWriteTokens  int             `json:"cacheWriteTokens"`
+	ReasoningTokens   int             `json:"reasoningTokens"`
+	ThoughtTokens     int             `json:"thoughtTokens"`
+	CostUSD           float64         `json:"costUsd"`
+	Cost              float64         `json:"cost"`
+	APIDurationMS     int64           `json:"apiDurationMs"`
+	DurationMS        int64           `json:"durationMs"`
+	CompactionID      string          `json:"compactionId"`
+	Summary           json.RawMessage `json:"summary"`
+	SummaryPreview    string          `json:"summary_preview"`
+	Error             json.RawMessage `json:"error"`
+	Reason            string          `json:"reason"`
+	TokensUsed        int             `json:"tokens_used"`
+	TokensBefore      int             `json:"tokens_before"`
+	TokensAfter       int             `json:"tokens_after"`
+	ElapsedMS         int64           `json:"elapsed_ms"`
+	Meta              map[string]any  `json:"_meta"`
 }
 
 func emitACPPromptResultUsage(result json.RawMessage, fallbackModel string, emit func(Event)) {
@@ -408,14 +417,16 @@ func (p *acpEventParser) ensureMaps() {
 
 func (p *acpEventParser) HandleUpdate(params json.RawMessage, wantSessionID string, emit func(Event)) {
 	var outer struct {
-		SessionID string            `json:"sessionId"`
-		Update    *acpSessionUpdate `json:"update"`
+		SessionID      string            `json:"sessionId"`
+		SessionIDSnake string            `json:"session_id"`
+		Update         *acpSessionUpdate `json:"update"`
 		acpSessionUpdate
 	}
 	if err := json.Unmarshal(params, &outer); err != nil {
 		return
 	}
-	if wantSessionID != "" && outer.SessionID != "" && outer.SessionID != wantSessionID {
+	sid := firstNonEmptyStr(outer.SessionID, outer.SessionIDSnake)
+	if wantSessionID != "" && sid != "" && sid != wantSessionID {
 		return
 	}
 
@@ -458,6 +469,22 @@ func (p *acpEventParser) HandleUpdate(params json.RawMessage, wantSessionID stri
 		p.handleToolCallUpdate(u, emit)
 	case "usage_update":
 		p.handleUsageUpdate(u, emit)
+	case "compaction_update":
+		p.flushPending(emit, true)
+		p.handleCompactionUpdate(u, emit)
+	case "compaction_summary_chunk":
+		p.flushPending(emit, true)
+		p.handleCompactionSummaryChunk(u, emit)
+	case "session_info_update":
+		if u.Meta != nil {
+			if raw, ok := u.Meta["opencode/compaction"]; ok {
+				p.flushPending(emit, true)
+				p.handleOpenCodeMetaCompaction(raw, emit)
+			}
+		}
+	case "auto_compact_started", "auto_compact_completed", "auto_compact_failed", "auto_compact_cancelled":
+		p.flushPending(emit, true)
+		p.handleGrokAutoCompact(u, emit)
 	}
 }
 

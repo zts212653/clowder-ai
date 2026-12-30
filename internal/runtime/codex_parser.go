@@ -28,12 +28,14 @@ type codexAppServerParser struct {
 	rootThreadID string
 	rootTurnID   string
 
-	emittedAgentMsg bool
-	streamedItems   map[string]bool
-	emittedToolIDs  map[string]bool
-	reroutedModel   string
-	lastModel       string
-	lastEffort      string
+	emittedAgentMsg     bool
+	streamedItems       map[string]bool
+	emittedToolIDs      map[string]bool
+	activeCompactItemID string
+	compactedByItem     bool
+	reroutedModel       string
+	lastModel           string
+	lastEffort          string
 }
 
 func (p *codexAppServerParser) SetRootThread(threadID string) {
@@ -110,6 +112,8 @@ func (p *codexAppServerParser) HandleNotification(method string, params json.Raw
 		p.handleItemProgress(method, params, emit)
 	case "item/completed":
 		p.handleItemCompleted(params, emit)
+	case "thread/compacted":
+		p.handleThreadCompacted(emit)
 	case "thread/tokenUsage/updated":
 		p.handleTokenUsageUpdated(params, rootTurnID, emit)
 	case "error":
@@ -307,7 +311,22 @@ func (p *codexAppServerParser) handleErrorNotification(params json.RawMessage, e
 	emit(Event{Kind: EventError, Err: msg})
 }
 
+func (p *codexAppServerParser) handleThreadCompacted(emit func(Event)) {
+	// Modern Codex emits item/started + item/completed for type="contextCompaction"
+	// and may also emit the deprecated thread/compacted notification for the same compaction.
+	if p.activeCompactItemID != "" || p.compactedByItem {
+		return
+	}
+	emit(Event{
+		Kind:              EventCompaction,
+		CompactionPhase:   "end",
+		CompactionSuccess: true,
+	})
+}
+
 func (p *codexAppServerParser) handleTurnCompleted(params json.RawMessage, emit func(Event)) {
+	p.activeCompactItemID = ""
+	p.compactedByItem = false
 	var v struct {
 		Turn struct {
 			Status string `json:"status"`

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { installSessionPermissions, loadAcpModules } from './dsh-turn-bridge.mjs'
+import { createCompactionForwarder, installSessionPermissions, loadAcpModules } from './dsh-turn-bridge.mjs'
 
 function writePkg(dir, pkg, entryRel, code) {
   mkdirSync(join(dir, entryRel, '..'), { recursive: true })
@@ -143,4 +143,49 @@ test('loadAcpModules reports the specific missing package and surfaces module lo
     'throw new Error("boom inside dsh-acp")\n',
   )
   await assert.rejects(() => loadAcpModules(null, brokenEntry), /boom inside dsh-acp/)
+})
+
+test('createCompactionForwarder translates DSH compaction events into ACP compaction_update notifications', () => {
+  const sent = []
+  let activeSid = 'sess-1'
+  const fwd = createCompactionForwarder({ getSessionId: () => activeSid, send: msg => sent.push(msg) })
+
+  // Ignore unrelated sessions
+  fwd.handle({ id: 'other' }, { type: 'compaction/start', data: { compactionId: 'c0' } })
+  assert.equal(sent.length, 0)
+
+  // Normal start -> summary -> end lifecycle
+  fwd.handle({ header: { id: 'sess-1' } }, { type: 'compaction/start', data: { compactionId: 'c1' } })
+  fwd.handle({ id: 'sess-1' }, {
+    type: 'compaction/summary',
+    data: { compactionId: 'c1', summary: [{ type: 'text', text: 'Kept core context' }], shadowedTokenCount: 84000 },
+  })
+  fwd.handle({ id: 'sess-1' }, { type: 'compaction/end', data: { compactionId: 'c1' } })
+
+  // Failure lifecycle
+  fwd.handle({ id: 'sess-1' }, { type: 'compaction/start', data: { compactionId: 'c2' } })
+  fwd.handle({ id: 'sess-1' }, { type: 'compaction/end', data: { compactionId: 'c2', error: 'summary call failed' } })
+
+  assert.equal(sent.length, 4)
+  assert.deepEqual(sent[0].params.update, { sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'in_progress' })
+  assert.deepEqual(sent[1].params.update, {
+    sessionUpdate: 'compaction_update',
+    compactionId: 'c1',
+    status: 'completed',
+    summary: [{ type: 'text', text: 'Kept core context' }],
+    _meta: { tokensBefore: 84000 },
+  })
+  assert.deepEqual(sent[3].params.update, {
+    sessionUpdate: 'compaction_update',
+    compactionId: 'c2',
+    status: 'failed',
+    summary: null,
+    error: 'summary call failed',
+  })
+
+  // reset clears cached summaries before next prompt
+  fwd.handle({ id: 'sess-1' }, { type: 'compaction/summary', data: { compactionId: 'c3', summary: [{ type: 'text', text: 'stale' }], shadowedTokenCount: 1000 } })
+  fwd.reset()
+  fwd.handle({ id: 'sess-1' }, { type: 'compaction/end', data: { compactionId: 'c3' } })
+  assert.deepEqual(sent[4].params.update, { sessionUpdate: 'compaction_update', compactionId: 'c3', status: 'completed', summary: null })
 })

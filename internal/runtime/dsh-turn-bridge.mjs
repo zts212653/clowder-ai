@@ -54,6 +54,53 @@ export async function loadAcpModules(ctx, entry = process.argv[1]) {
   return { acp, ndJsonStream: sdk.ndJsonStream }
 }
 
+export function createCompactionForwarder({ getSessionId, send }) {
+  const summaries = new Map()
+  return {
+    reset() {
+      summaries.clear()
+    },
+    handle(session, event) {
+      const sid = getSessionId()
+      if (!sid || (session?.header?.id ?? session?.id) !== sid) return
+      const data = event?.data ?? {}
+      const cid = typeof data.compactionId === 'string' ? data.compactionId : ''
+      if (event?.type === 'compaction/start') {
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: sid,
+            update: { sessionUpdate: 'compaction_update', compactionId: cid, status: 'in_progress' },
+          },
+        })
+        return
+      }
+      if (event?.type === 'compaction/summary') {
+        const text = textOf(data.summary).trim()
+        const tokensBefore = Number.isFinite(data.shadowedTokenCount) && data.shadowedTokenCount > 0 ? data.shadowedTokenCount : 0
+        summaries.set(cid, { text, tokensBefore })
+        return
+      }
+      if (event?.type === 'compaction/end') {
+        const cached = summaries.get(cid)
+        summaries.delete(cid)
+        const err = typeof data.error === 'string' ? data.error.trim() : ''
+        const update = err
+          ? { sessionUpdate: 'compaction_update', compactionId: cid, status: 'failed', summary: null, error: err }
+          : {
+              sessionUpdate: 'compaction_update',
+              compactionId: cid,
+              status: 'completed',
+              summary: cached?.text ? [{ type: 'text', text: cached.text }] : null,
+              ...(cached?.tokensBefore > 0 ? { _meta: { tokensBefore: cached.tokensBefore } } : {}),
+            }
+        send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update } })
+      }
+    },
+  }
+}
+
 export async function apply(ctx, { provider = "deepseek-official", model = "deepseek-flash" } = {}) {
   const { acp, ndJsonStream } = await loadAcpModules(ctx)
   const incoming = new PassThrough()
@@ -62,7 +109,12 @@ export async function apply(ctx, { provider = "deepseek-official", model = "deep
 
   // Clowder launches one ACP process per prompt. Ignore internal user-role messages.
   let prompt
+  const compaction = createCompactionForwarder({
+    getSessionId: () => prompt?.sessionId,
+    send: msg => process.stdout.write(JSON.stringify(msg) + '\n'),
+  })
   function finish() {
+    compaction.reset()
     prompt?.wake()
     prompt = undefined
   }
@@ -74,6 +126,7 @@ export async function apply(ctx, { provider = "deepseek-official", model = "deep
     prompt.wake()
   })
   ctx.on('session/event', (session, event) => {
+    compaction.handle(session, event)
     if (prompt?.agent && (session?.header?.id ?? session?.id) === prompt.sessionId && event?.type === 'turn/end' &&
         event.data?.turn === prompt.turn) finish()
   })
