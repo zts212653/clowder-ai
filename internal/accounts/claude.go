@@ -96,33 +96,40 @@ func claudeKeychainServices(claudeDir string, customDir bool) []string {
 	return out
 }
 
+func claudeKeychainAccount() (string, bool) {
+	if userName := strings.TrimSpace(os.Getenv("USER")); userName != "" {
+		return userName, true
+	}
+	return "unknown", false
+}
+
 func (m *Manager) readClaudeKeychainRaw(ctx context.Context, claudeDir string, customDir bool) ([]byte, bool) {
 	if runtime.GOOS != "darwin" || !m.allowKeychain {
 		return nil, false
 	}
+	acct, hasUser := claudeKeychainAccount()
 	for _, svc := range claudeKeychainServices(claudeDir, customDir) {
-		stdout, _, err := m.runDarwinSecurity(ctx, 4*time.Second, "find-generic-password", "-s", svc, "-w")
-		if err == nil && len(bytes.TrimSpace(stdout)) > 0 {
-			return bytes.TrimSpace(stdout), true
+		raw, fromHex, ok := m.readDarwinKeychain(ctx, svc, acct)
+		if !ok {
+			continue
 		}
+		if fromHex && !customDir && hasUser {
+			if _, valid := claudeOAuthExpiryMillis(raw); valid {
+				_ = m.writeDarwinKeychain(ctx, svc, acct, raw)
+			}
+		}
+		return raw, true
 	}
 	return nil, false
 }
 
 func (m *Manager) writeClaudeKeychainRaw(ctx context.Context, claudeDir string, customDir bool, authRaw []byte) error {
-	if runtime.GOOS != "darwin" || !m.allowKeychain {
-		return errKeyringUnsupported
-	}
-	userName := strings.TrimSpace(os.Getenv("USER"))
-	if userName == "" {
-		userName = "claude"
-	}
+	acct, _ := claudeKeychainAccount()
 	services := claudeKeychainServices(claudeDir, customDir)
 	if len(services) == 0 {
 		return errors.New("empty claude keychain service")
 	}
-	_, _, err := m.runDarwinSecurity(ctx, 4*time.Second, "add-generic-password", "-U", "-s", services[0], "-a", userName, "-w", string(bytes.TrimSpace(authRaw)))
-	return err
+	return m.writeDarwinKeychain(ctx, services[0], acct, authRaw)
 }
 
 func (m *Manager) deleteClaudeKeychainEntries(ctx context.Context, claudeDir string, customDir bool) {

@@ -210,8 +210,8 @@ func (m *Manager) readCodexLiveRaw(ctx context.Context, home string) ([]byte, bo
 	}
 	if m.allowKeychain && codexConfigUsesKeychain(home) {
 		if acct := codexKeychainAccount(home); acct != "" {
-			if stdout, _, err := m.runDarwinSecurity(ctx, 4*time.Second, "find-generic-password", "-s", "Codex Auth", "-a", acct, "-w"); err == nil && len(bytes.TrimSpace(stdout)) > 0 {
-				kcRaw = bytes.TrimSpace(stdout)
+			if raw, ok := m.readKeyring(ctx, "Codex Auth", acct); ok {
+				kcRaw = raw
 			}
 		}
 	}
@@ -230,18 +230,18 @@ func (m *Manager) writeCodexLiveRaw(ctx context.Context, home string, raw []byte
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return fmt.Errorf("mkdir codex home: %w", err)
 	}
+	fileRaw := raw
 	var pretty bytes.Buffer
 	if err := json.Indent(&pretty, bytes.TrimSpace(raw), "", "  "); err == nil {
 		pretty.WriteByte('\n')
-		raw = pretty.Bytes()
+		fileRaw = pretty.Bytes()
 	}
-	if err := writeFileAtomic(filepath.Join(home, "auth.json"), raw, 0o600); err != nil {
+	if err := writeFileAtomic(filepath.Join(home, "auth.json"), fileRaw, 0o600); err != nil {
 		return fmt.Errorf("write codex auth.json: %w", err)
 	}
 	if m.allowKeychain && codexConfigUsesKeychain(home) {
-		acct := codexKeychainAccount(home)
-		if acct != "" {
-			_, _, _ = m.runDarwinSecurity(ctx, 4*time.Second, "add-generic-password", "-U", "-s", "Codex Auth", "-a", acct, "-w", string(bytes.TrimSpace(raw)))
+		if acct := codexKeychainAccount(home); acct != "" {
+			_ = m.writeKeyring(ctx, "Codex Auth", acct, raw)
 		}
 	}
 	return nil
