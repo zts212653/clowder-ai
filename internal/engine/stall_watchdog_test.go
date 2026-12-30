@@ -511,8 +511,8 @@ func TestTurnActiveSubtopicCoordinatorCheckpoint(t *testing.T) {
 			}
 			mustPost(t, eng, worker.ID, "@claude run")
 			waitSignal(t, clk.readCh, "worker clock")
-			clk.AdvanceAndWait(t, 30*time.Minute)
-			clk.AdvanceAndWait(t, time.Minute)
+			clk.AdvanceAndWait(t, 30*time.Minute+7*time.Second)
+			clk.AdvanceAndWait(t, 0) // Let the ticker observe the same instant after the worker event.
 			if tc == "child" {
 				waitSignal(t, noticed, "checkpoint while worker is still running")
 			}
@@ -524,7 +524,8 @@ func TestTurnActiveSubtopicCoordinatorCheckpoint(t *testing.T) {
 					finished = finished || strings.Contains(m.Content, "worker-finished")
 				} else if m.SenderType == store.SenderSystem {
 					count++
-					if m.PeerTopicID != worker.ID || m.RecipientAgentID != "codex" || !strings.Contains(m.Content, "peer peek "+worker.ID) {
+					if m.PeerTopicID != worker.ID || m.RecipientAgentID != "codex" || !strings.Contains(m.Content, "peer peek "+worker.ID) ||
+						!strings.Contains(m.Content, "已满 30 分钟") || strings.Contains(m.Content, "秒") {
 						t.Errorf("bad checkpoint: %+v", m)
 					}
 				}
