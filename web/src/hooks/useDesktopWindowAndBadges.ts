@@ -25,10 +25,8 @@ import {
 import { openQuickBrowserLink } from "../lib/openRouter";
 import type { SidebarSocialItem } from "../lib/sidebarCatGroups";
 import {
-  advanceTraySocialFlashKey,
   buildDesktopTraySocialPayload,
   buildTraySocialAlertDrafts,
-  createTraySocialFlashTracker,
   type TraySocialAlertDraft,
 } from "../lib/traySocialAlerts";
 import { getStyleCopy } from "../lib/uiStyle";
@@ -50,7 +48,6 @@ export interface DesktopWindowFocusState {
 export interface UseDesktopWindowAndBadgesOptions {
   focusState: DesktopWindowFocusState;
   topics: Topic[];
-  topicsLoaded: boolean;
   pendingApprovals: Approval[];
   socialItems: readonly SidebarSocialItem[];
   friends: readonly FriendView[];
@@ -261,7 +258,6 @@ function useBadgeSyncEffects(params: {
 export function useDesktopWindowAndBadges({
   focusState,
   topics,
-  topicsLoaded,
   pendingApprovals,
   socialItems,
   friends,
@@ -305,15 +301,8 @@ export function useDesktopWindowAndBadges({
   );
 
   const traySocialActive = socialSupported && notificationPrefs.trayFriendStyle !== "off";
-  const flashTrackerRef = useRef(createTraySocialFlashTracker());
-  const socialFlashKey = useMemo(
-    () =>
-      advanceTraySocialFlashKey(flashTrackerRef.current, socialBuild.items, {
-        ready: topicsLoaded,
-        allowFlash: traySocialActive && !notificationPrefs.muted,
-      }),
-    [traySocialActive, notificationPrefs.muted, topicsLoaded, socialBuild.items],
-  );
+  const socialFlashKey =
+    traySocialActive && !notificationPrefs.muted && socialBuild.items.length > 0 ? "active" : "";
 
   const unreadBadgeCount = useMemo(
     () => countUnreadBadgeTopics(pendingApprovals, topics, { activeViewedTopicId }),

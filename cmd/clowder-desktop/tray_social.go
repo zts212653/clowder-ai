@@ -22,7 +22,7 @@ const (
 
 	maxTraySocialItems     = 8
 	maxTrayItemIconBytes   = 64 << 10
-	trayFlashStepInterval  = 420 * time.Millisecond
+	trayFlashStepInterval  = 500 * time.Millisecond
 	trayCompositeCanvasDim = 88
 	trayOutputIconDim      = 44
 )
