@@ -82,7 +82,7 @@ func TestToolEventsBudgetBoundsCallsAndPreservesCore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create message: %v", err)
 	}
-	if err := st.UpdateStreamingProgress(ctx, msg.ID, wantContent, wantThinking, events300, true, true, true, 10); err != nil {
+	if err := st.UpdateStreamingProgress(ctx, msg.ID, StreamingProgress{Content: new(wantContent), Thinking: new(wantThinking), ToolEvents: &events300, StreamRev: 10}); err != nil {
 		t.Fatalf("UpdateStreamingProgress: %v", err)
 	}
 	var colLen int

@@ -1021,7 +1021,7 @@ func TestUpdateStreamingProgressRespectsStreamingStatus(t *testing.T) {
 		{ID: "think-1", Type: "thinking", ToolName: "Thinking", Output: "先查代码", Status: "ok"},
 		{ID: "t1", Type: "tool_use", ToolName: "Bash", Input: "ls", Status: "pending"},
 	}
-	if err := s.UpdateStreamingProgress(ctx, msg.ID, "", "先查代码", tools, false, true, true); err != nil {
+	if err := s.UpdateStreamingProgress(ctx, msg.ID, StreamingProgress{Thinking: new("先查代码"), ToolEvents: &tools}); err != nil {
 		t.Fatalf("update thinking/tools: %v", err)
 	}
 	got, err := s.GetMessage(ctx, msg.ID)
@@ -1032,7 +1032,7 @@ func TestUpdateStreamingProgressRespectsStreamingStatus(t *testing.T) {
 		t.Fatalf("unexpected progress after non-content update: %+v", got)
 	}
 
-	if err := s.UpdateStreamingProgress(ctx, msg.ID, "部分回复", "先查代码", tools, true, true, true); err != nil {
+	if err := s.UpdateStreamingProgress(ctx, msg.ID, StreamingProgress{Content: new("部分回复"), Thinking: new("先查代码"), ToolEvents: &tools}); err != nil {
 		t.Fatalf("update with content: %v", err)
 	}
 	got, err = s.GetMessage(ctx, msg.ID)
@@ -1049,7 +1049,7 @@ func TestUpdateStreamingProgressRespectsStreamingStatus(t *testing.T) {
 	if _, err := s.FinalizeMessage(ctx, msg); err != nil {
 		t.Fatalf("finalize: %v", err)
 	}
-	if err := s.UpdateStreamingProgress(ctx, msg.ID, "旧快照", "旧思考", nil, true, true, true); err != nil {
+	if err := s.UpdateStreamingProgress(ctx, msg.ID, StreamingProgress{Content: new("旧快照"), Thinking: new("旧思考"), ToolEvents: &[]ToolEvent{}}); err != nil {
 		t.Fatalf("update after finalize should not error: %v", err)
 	}
 	got, err = s.GetMessage(ctx, msg.ID)
@@ -1142,12 +1142,12 @@ func TestUpdateStreamingProgressSelectiveColumns(t *testing.T) {
 		{ID: "think-1", Type: "thinking", ToolName: "Thinking", Output: "先查代码", Status: "ok"},
 		{ID: "t1", Type: "tool_use", ToolName: "Bash", Input: "ls", Status: "pending"},
 	}
-	if err := s.UpdateStreamingProgress(ctx, msg.ID, "部分回复", "先查代码", tools, true, true, true); err != nil {
+	if err := s.UpdateStreamingProgress(ctx, msg.ID, StreamingProgress{Content: new("部分回复"), Thinking: new("先查代码"), ToolEvents: &tools}); err != nil {
 		t.Fatalf("seed progress: %v", err)
 	}
 
 	// Text-only update must leave thinking and tool_events_json untouched.
-	if err := s.UpdateStreamingProgress(ctx, msg.ID, "部分回复，继续输出", "不应落库", nil, true, false, false); err != nil {
+	if err := s.UpdateStreamingProgress(ctx, msg.ID, StreamingProgress{Content: new("部分回复，继续输出")}); err != nil {
 		t.Fatalf("update content only: %v", err)
 	}
 	got, err := s.GetMessage(ctx, msg.ID)
@@ -1159,7 +1159,7 @@ func TestUpdateStreamingProgressSelectiveColumns(t *testing.T) {
 	}
 
 	// Thinking-only update must leave content and tool_events_json untouched.
-	if err := s.UpdateStreamingProgress(ctx, msg.ID, "不应覆盖正文", "继续思考", tools, false, true, false); err != nil {
+	if err := s.UpdateStreamingProgress(ctx, msg.ID, StreamingProgress{Thinking: new("继续思考")}); err != nil {
 		t.Fatalf("update thinking only: %v", err)
 	}
 	got, err = s.GetMessage(ctx, msg.ID)
@@ -1172,7 +1172,7 @@ func TestUpdateStreamingProgressSelectiveColumns(t *testing.T) {
 
 	// Explicit empty tool events must clear the persisted JSON column.
 	// Keep other columns verifiably stale so only updateTools writes.
-	if err := s.UpdateStreamingProgress(ctx, msg.ID, "", "", []ToolEvent{}, false, false, true); err != nil {
+	if err := s.UpdateStreamingProgress(ctx, msg.ID, StreamingProgress{ToolEvents: &[]ToolEvent{}}); err != nil {
 		t.Fatalf("clear tools: %v", err)
 	}
 	got, err = s.GetMessage(ctx, msg.ID)
@@ -1184,7 +1184,7 @@ func TestUpdateStreamingProgressSelectiveColumns(t *testing.T) {
 	}
 
 	// All flags false must be a no-op.
-	if err := s.UpdateStreamingProgress(ctx, msg.ID, "未落库正文", "未落库思考", tools, false, false, false); err != nil {
+	if err := s.UpdateStreamingProgress(ctx, msg.ID, StreamingProgress{}); err != nil {
 		t.Fatalf("no-op update: %v", err)
 	}
 	got, err = s.GetMessage(ctx, msg.ID)
@@ -1586,7 +1586,7 @@ func TestSealMessageSegmentAndFinalizePreservation(t *testing.T) {
 		TriggerMessageID: u1.ID,
 	})
 	origCreatedAt := seg1.CreatedAt
-	if err := s.UpdateStreamingProgress(ctx, seg1.ID, "前段产出", "", []ToolEvent{{ID: "t1", Type: "tool_use", ToolName: "Bash", Status: "pending"}}, true, true, true); err != nil {
+	if err := s.UpdateStreamingProgress(ctx, seg1.ID, StreamingProgress{Content: new("前段产出"), Thinking: new(""), ToolEvents: &[]ToolEvent{{ID: "t1", Type: "tool_use", ToolName: "Bash", Status: "pending"}}}); err != nil {
 		t.Fatalf("update streaming: %v", err)
 	}
 	u2, _ := s.CreateMessage(ctx, Message{TopicID: tp.ID, SenderType: SenderUser, Content: "插话", Status: StatusComplete})

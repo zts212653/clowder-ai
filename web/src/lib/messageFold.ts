@@ -90,11 +90,9 @@ export const FOLD_HEIGHT = 240;
 export function messageFold(
   height: number,
   settled: boolean,
-  keepOpen: boolean,
   override?: boolean,
   mode: ReplyFoldMode = DEFAULT_REPLY_FOLD_MODE,
 ) {
   if (!settled || height <= 340) return "plain";
-  const defaultOpen = mode === "expanded" || keepOpen;
-  return (override ?? defaultOpen) ? "expanded" : "collapsed";
+  return (override ?? mode === "expanded") ? "expanded" : "collapsed";
 }

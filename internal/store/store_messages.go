@@ -257,25 +257,35 @@ func (s *Store) UpdateMessage(ctx context.Context, m Message) error {
 	return err
 }
 
+// StreamingProgress is a partial snapshot of a streaming message.
+// Nil fields keep their stored column; StreamRev 0 keeps the stored watermark.
+type StreamingProgress struct {
+	Content    *string
+	Thinking   *string
+	ToolEvents *[]ToolEvent
+	StreamRev  int64
+}
+
 // UpdateStreamingProgress persists only the changed partial columns for an active
 // streaming message so crash recovery and hot-handover reads retain mid-turn progress
 // together with its exact streamRev watermark.
 // It is guarded by status = 'streaming' so it never overwrites a finalized message.
-func (s *Store) UpdateStreamingProgress(ctx context.Context, messageID, content, thinking string, toolEvents []ToolEvent, updateContent, updateThinking, updateTools bool, streamRev ...int64) error {
+func (s *Store) UpdateStreamingProgress(ctx context.Context, messageID string, p StreamingProgress) error {
 	if messageID == "" {
 		return nil
 	}
 	sets := make([]string, 0, 4)
 	args := make([]any, 0, 6)
-	if updateContent {
+	if p.Content != nil {
 		sets = append(sets, "content = ?")
-		args = append(args, content)
+		args = append(args, *p.Content)
 	}
-	if updateThinking {
+	if p.Thinking != nil {
 		sets = append(sets, "thinking = ?")
-		args = append(args, thinking)
+		args = append(args, *p.Thinking)
 	}
-	if updateTools {
+	if p.ToolEvents != nil {
+		toolEvents := *p.ToolEvents
 		if toolEvents == nil {
 			toolEvents = []ToolEvent{}
 		}
@@ -285,9 +295,9 @@ func (s *Store) UpdateStreamingProgress(ctx context.Context, messageID, content,
 	if len(sets) == 0 {
 		return nil
 	}
-	if len(streamRev) > 0 && streamRev[0] > 0 {
+	if p.StreamRev > 0 {
 		sets = append(sets, "stream_rev = ?")
-		args = append(args, streamRev[0])
+		args = append(args, p.StreamRev)
 	}
 	args = append(args, messageID, string(StatusStreaming))
 	_, err := s.db.ExecContext(ctx, `UPDATE messages SET `+strings.Join(sets, ", ")+` WHERE id = ? AND status = ?`, args...)

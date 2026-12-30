@@ -34,7 +34,8 @@ func (obs mcpObservations) expectDirect(ids []string, routed bool, servers map[s
 	}
 }
 
-func (obs mcpObservations) record(s MCPServer, incomplete bool, ids []string, path string, routed, managed bool) (*mcpEvidence, bool) {
+func (obs mcpObservations) record(item parsedMCPServer, ids []string, path string, routed, managed bool) (*mcpEvidence, bool) {
+	s, incomplete := item.Server, item.ParseIncomplete
 	o := obs[s.Name]
 	if o == nil {
 		o = &mcpEvidence{MCPObservation: MCPObservation{Name: s.Name}}

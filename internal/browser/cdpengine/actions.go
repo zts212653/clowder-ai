@@ -160,7 +160,15 @@ func (e *Engine) Press(ctx context.Context, ref, chord string) error {
 	p["type"] = "keyUp"
 	return e.call(ctx, "Input.dispatchKeyEvent", p, nil)
 }
-func (e *Engine) Type(ctx context.Context, ref, text string, clear, slowly, submit bool) error {
+
+// TypeOptions selects how Type edits the focused element.
+type TypeOptions struct {
+	Clear  bool // select and delete existing content first
+	Slowly bool // dispatch one character per 50ms instead of a single insert
+	Submit bool // press Enter after typing
+}
+
+func (e *Engine) Type(ctx context.Context, ref, text string, opts TypeOptions) error {
 	n, err := e.node(ref)
 	if err != nil {
 		return err
@@ -168,7 +176,7 @@ func (e *Engine) Type(ctx context.Context, ref, text string, clear, slowly, subm
 	if err = e.call(ctx, "DOM.focus", n, nil); err != nil {
 		return err
 	}
-	if clear {
+	if opts.Clear {
 		if _, err = e.Evaluate(ctx, ref, "el=>{if(el.select)el.select();else window.getSelection().selectAllChildren(el)}"); err != nil {
 			return err
 		}
@@ -177,7 +185,7 @@ func (e *Engine) Type(ctx context.Context, ref, text string, clear, slowly, subm
 		}
 	}
 	insert := func(s string) error { return e.call(ctx, "Input.insertText", params{"text": s}, nil) }
-	if slowly {
+	if opts.Slowly {
 		for _, r := range text {
 			if r == '\n' {
 				err = e.Press(ctx, "", "Enter")
@@ -194,7 +202,7 @@ func (e *Engine) Type(ctx context.Context, ref, text string, clear, slowly, subm
 	} else if err = insert(text); err != nil {
 		return err
 	}
-	if submit {
+	if opts.Submit {
 		return e.Press(ctx, "", "Enter")
 	}
 	return nil
