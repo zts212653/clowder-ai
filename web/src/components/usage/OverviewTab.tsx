@@ -118,11 +118,11 @@ function OverviewQuotasSection({
           return <div key={key + w.group} className="usage-quota-actions">
             <div>{[card.name, w.group, maskAccounts ? maskAccount(label) : label, fmtResetCountdown(w.resetsAt, nowMs),
               L("剩", "Left ") + Math.round(100 - w.usedPercent) + "%"].filter(Boolean).join(" · ")}
-              <div className="usage-quota-legend">{L("切号会重置未绑号成员的会话缓存", "Switching clears unbound members’ session caches")}</div>
+              <div className="usage-quota-legend">{failed === key && L("切号失败 · ", "Switch failed · ")}{L("切号会重置未绑号成员的会话缓存", "Switching clears unbound members’ session caches")}</div>
             </div>
             <span className="usage-sec-actions">
               <button className="usage-pill-btn is-active" disabled={busy} onClick={() => void activate(item)}>
-                {failed === key ? L("切换失败，重试", "Switch failed, retry") : L("切到该号", "Switch")}
+                {failed === key ? L("重试切号", "Retry") : L("切到该号", "Switch")}
               </button>
               <button className="usage-pill-btn" onClick={() => focusQuotaCard("quota-" + card.accountId)}>{L("查看卡片", "View card")}</button>
               <button className="usage-pill-btn" aria-label={L("本周期不再提醒", "Dismiss this cycle")} onClick={() => markCycles("dismissed", [item])}>×</button>
