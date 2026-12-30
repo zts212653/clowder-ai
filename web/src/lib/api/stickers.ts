@@ -19,7 +19,7 @@ const MAX_STICKER_UPLOAD_BYTES = 5 * 1024 * 1024;
 let cachedStickers: LocalSticker[] = [];
 let loadedOnce = false;
 let loadedHostId = "";
-let inFlightList: Promise<LocalSticker[]> | null = null;
+let inFlightList: { promise: Promise<LocalSticker[]>; saved: Map<string, LocalSticker> } | null = null;
 const listeners = new Set<(next: LocalSticker[]) => void>();
 
 function ensureStickersHostScope(): void {
@@ -79,18 +79,35 @@ async function parseErrorMessage(res: {
   return msg;
 }
 
+function cacheSavedSticker(sticker: LocalSticker, scopeHost: string): void {
+  if (scopeHost !== relayClient.getActiveHostId()) return;
+  ensureStickersHostScope();
+  // A pending list may still reflect the snapshot before this save.
+  inFlightList?.saved.set(sticker.id, sticker);
+  if (!loadedOnce) return;
+  // Another window may have saved this sticker since our last list request.
+  if (cachedStickers.some((item) => item.id === sticker.id)) return;
+  setStickersCache([sticker, ...cachedStickers], scopeHost);
+}
+
 export const stickersApi = {
   listStickers: async (force = false): Promise<LocalSticker[]> => {
     ensureStickersHostScope();
     const scopeHost = relayClient.getActiveHostId();
     if (!force && loadedOnce) return cachedStickers;
-    if (inFlightList) return inFlightList;
+    if (inFlightList) return inFlightList.promise;
+    const saved = new Map<string, LocalSticker>();
     const run = req<{ stickers?: LocalSticker[] }>("/api/v1/stickers", undefined, scopeHost)
-      .then((res) => setStickersCache(res.stickers ?? [], scopeHost))
+      .then((res) => {
+        const items = res.stickers ?? [];
+        if (inFlightList?.promise !== run) return items;
+        for (const item of items) saved.delete(item.id);
+        return setStickersCache([...Array.from(saved.values()).reverse(), ...items], scopeHost);
+      })
       .finally(() => {
-        if (inFlightList === run) inFlightList = null;
+        if (inFlightList?.promise === run) inFlightList = null;
       });
-    inFlightList = run;
+    inFlightList = { promise: run, saved };
     return run;
   },
 
@@ -109,10 +126,7 @@ export const stickersApi = {
       throw new Error(await parseErrorMessage(res));
     }
     const data = (await res.json()) as { sticker: LocalSticker; duplicate?: boolean };
-    if (!data.duplicate && scopeHost === relayClient.getActiveHostId()) {
-      ensureStickersHostScope();
-      setStickersCache([data.sticker, ...cachedStickers.filter((s) => s.id !== data.sticker.id)], scopeHost);
-    }
+    cacheSavedSticker(data.sticker, scopeHost);
     return { sticker: data.sticker, duplicate: Boolean(data.duplicate) };
   },
 
@@ -129,10 +143,7 @@ export const stickersApi = {
       },
       scopeHost,
     );
-    if (!data.duplicate && scopeHost === relayClient.getActiveHostId()) {
-      ensureStickersHostScope();
-      setStickersCache([data.sticker, ...cachedStickers.filter((s) => s.id !== data.sticker.id)], scopeHost);
-    }
+    cacheSavedSticker(data.sticker, scopeHost);
     return { sticker: data.sticker, duplicate: Boolean(data.duplicate) };
   },
 
