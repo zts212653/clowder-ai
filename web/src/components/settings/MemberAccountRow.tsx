@@ -1,8 +1,10 @@
 import { Check, ChevronDown, ChevronRight, LogIn, Plus, RefreshCw } from "lucide-react";
+import { useRef, type RefObject } from "react";
 import type { AccountsSnapshot, Agent, DetectedHarness } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import type { HarnessLoginRequest } from "../../ui/HarnessLoginModal";
 import { memberAccountOptions } from "../accounts/accountUtils";
+import { MemberPopoverPortal } from "./MemberPopoverPortal";
 import type { MemberPopover } from "./useMembersDraft";
 
 export interface MemberAccountRowProps {
@@ -89,6 +91,7 @@ function buildMemberAccountDisplay(
 }
 
 interface MemberAccountPopoverProps {
+  anchorRef: RefObject<HTMLElement | null>;
   draft: Agent;
   currentHarness: DetectedHarness;
   isBYOK: boolean;
@@ -148,13 +151,13 @@ function MemberNativeAccountsSection({
 }
 
 function MemberAccountPopover({
-  draft, currentHarness, isBYOK, hostLabel, isBound,
+  anchorRef, draft, currentHarness, isBYOK, hostLabel, isBound,
   providerKeyOptions, adapterAccounts,
   onSelectAccountId, onClose, onRefresh, onRequestHarnessLogin, onOpenAccountsTab,
 }: MemberAccountPopoverProps) {
   const { L } = useI18n();
   return (
-    <div className="custom-pop member-acct-pop">
+    <MemberPopoverPortal anchorRef={anchorRef} align="right" className="member-acct-pop">
       <button type="button" className="custom-pop-item member-acct-opt" onClick={() => onSelectAccountId("")}>
         <span className={`member-acct-dot ${hostLabel ? "is-ok" : "is-warn"}`} />
         <span className="member-acct-opt-txt">
@@ -237,7 +240,7 @@ function MemberAccountPopover({
           <ChevronRight size={13} style={{ color: "var(--ink-3)" }} />
         </button>
       )}
-    </div>
+    </MemberPopoverPortal>
   );
 }
 
@@ -246,6 +249,7 @@ export function MemberAccountRow({
   updateMemberDraft, onRefresh, onRequestHarnessLogin, onOpenAccountsTab,
 }: MemberAccountRowProps) {
   const { L } = useI18n();
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const display = buildMemberAccountDisplay(draft, currentHarness, accountsSnap, L);
   const { isBYOK, unavailable, boundAcc, boundProvKey, hostLabel, dotTone, triggerLabel } = display;
   if (!display.canManage && !display.isBound && !currentHarness.canLogin && !currentHarness.authProvider) {
@@ -254,9 +258,10 @@ export function MemberAccountRow({
 
   return (
     <>
-      <div className="inset-row" style={{ position: "relative" }} onClick={(e) => e.stopPropagation()}>
+      <div className="inset-row" onClick={(e) => e.stopPropagation()}>
         <span className="inset-label">{isBYOK ? L("密钥", "API Key") : L("账号", "Account")}</span>
         <button
+          ref={triggerRef}
           type="button"
           className={`inset-ghost-btn inset-value-btn${openPop === "account" ? " is-open" : ""}`}
           title={
@@ -278,6 +283,7 @@ export function MemberAccountRow({
 
         {openPop === "account" && (
           <MemberAccountPopover
+            anchorRef={triggerRef}
             draft={draft} currentHarness={currentHarness} isBYOK={isBYOK}
             hostLabel={hostLabel} isBound={display.isBound}
             providerKeyOptions={display.providerKeyOptions} adapterAccounts={display.adapterAccounts}

@@ -1,5 +1,5 @@
 import { Camera, ImagePlus, RotateCcw } from "lucide-react";
-import { useRef } from "react";
+import { useRef, type RefObject } from "react";
 import type { Agent, CatCafePreset, Locale, UIStyle } from "../../lib/api";
 import {
   FAMILY_AVATARS,
@@ -13,6 +13,7 @@ import { useI18n } from "../../lib/i18n";
 import { deriveMentionHandle } from "../../lib/memberDraft";
 import { AVATAR_GLYPH_SENTINEL, findCatCafePreset } from "../../lib/uiStyle";
 import { AVATAR_SIZE, AgentAvatar, HarnessGlyph } from "../../ui/AgentAvatar";
+import { MemberPopoverPortal } from "./MemberPopoverPortal";
 import type { MemberPopover } from "./useMembersDraft";
 
 export interface MemberHeroHeaderProps {
@@ -33,6 +34,7 @@ export interface MemberHeroHeaderProps {
 }
 
 interface MemberAvatarPopoverProps {
+  anchorRef: RefObject<HTMLElement | null>;
   draft: Agent;
   presets: CatCafePreset[];
   uiStyle: UIStyle;
@@ -83,12 +85,12 @@ function MemberFamilyAvatarGrid({
 }
 
 function MemberAvatarPopover({
-  draft, presets, uiStyle, resolvedLocale, avatarGroup, setAvatarGroup,
+  anchorRef, draft, presets, uiStyle, resolvedLocale, avatarGroup, setAvatarGroup,
   onSelectAvatar, onClose, onRequestUpload,
 }: MemberAvatarPopoverProps) {
   const { L } = useI18n();
   return (
-    <div className="custom-pop member-avatar-pop" style={{ top: "calc(100% + 6px)", left: 0 }}>
+    <MemberPopoverPortal anchorRef={anchorRef} align="left" gap={6} role="dialog" className="member-avatar-pop">
       <div className="seg seg-full member-avatar-tabs" role="tablist" aria-label={L("头像分组", "Avatar groups")}>
         <button
           type="button" role="tab" aria-selected={avatarGroup === "builtin"}
@@ -154,7 +156,7 @@ function MemberAvatarPopover({
           <span className="custom-pop-label">{L("固定使用官方图标", "Always use official icon")}</span>
         </button>
       )}
-    </div>
+    </MemberPopoverPortal>
   );
 }
 
@@ -165,6 +167,7 @@ export function MemberHeroHeader({
 }: MemberHeroHeaderProps) {
   const { L } = useI18n();
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
+  const avatarTriggerRef = useRef<HTMLButtonElement>(null);
 
   const handleDisplayNameChange = (nextDisplayName: string) => {
     const prevAutoHandle = deriveMentionHandle(draft.displayName);
@@ -188,6 +191,7 @@ export function MemberHeroHeader({
           }}
         />
         <button
+          ref={avatarTriggerRef}
           type="button" className="member-avatar-edit"
           title={L("点击选择猫咪头像、上传图片或还原默认", "Pick a cat avatar, upload an image, or reset to default")}
           onClick={() => {
@@ -207,6 +211,7 @@ export function MemberHeroHeader({
 
         {openPop === "avatar" && (
           <MemberAvatarPopover
+            anchorRef={avatarTriggerRef}
             draft={draft} presets={presets} uiStyle={uiStyle} resolvedLocale={resolvedLocale}
             avatarGroup={avatarGroup} setAvatarGroup={setAvatarGroup}
             onSelectAvatar={(nextAvatar) => { updateMemberDraft({ ...draft, avatar: nextAvatar }, aliasesText, true); setOpenPop("none"); }}

@@ -14,10 +14,10 @@
 }
 
 .settings-nav {
-  width: 212px;
+  width: clamp(140px, 18.5vw, 212px);
   flex-shrink: 0;
   background: var(--shell);
-  padding: 18px 12px;
+  padding: 18px clamp(8px, 1.1vw, 12px);
   border-right: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
@@ -102,7 +102,8 @@
   font-size: 0.92857rem;
 }
 
-.settings-content .seg:not(.seg-sm) .seg-btn {
+.settings-content .seg:not(.seg-sm) .seg-btn,
+.member-avatar-tabs .seg-btn {
   min-height: 28px;
   font-size: 0.92857rem;
 }
@@ -159,7 +160,7 @@
 }
 
 .member-split-list {
-  width: 260px;
+  width: clamp(164px, 22.5vw, 260px);
   flex-shrink: 0;
   min-height: 0;
   border-right: 1px solid var(--hairline);
@@ -244,10 +245,15 @@
   cursor: not-allowed;
 }
 
+.member-pop-portal {
+  position: fixed;
+  z-index: 110;
+}
+
 .member-add-pop,
 .member-harness-pop,
 .member-acct-pop {
-  min-width: 236px;
+  min-width: min(236px, calc(100vw - 16px));
   width: max-content;
   max-width: min(320px, calc(100vw - 16px));
   overflow-x: hidden;
@@ -256,22 +262,17 @@
 }
 
 .member-add-pop {
-  left: 8px;
-  bottom: calc(100% + 4px);
-  max-height: 380px;
+  max-height: min(380px, calc(100dvh - 16px));
 }
 
-.member-harness-pop,
-.member-acct-pop {
-  top: calc(100% + 2px);
-  right: 10px;
-  max-height: 320px;
+.member-harness-pop {
+  max-height: min(320px, calc(100dvh - 16px));
 }
 
 .member-acct-pop {
-  min-width: 272px;
+  min-width: min(272px, calc(100vw - 16px));
   max-width: min(340px, calc(100vw - 16px));
-  max-height: 300px;
+  max-height: min(300px, calc(100dvh - 16px));
 }
 
 .member-split-empty {
@@ -504,7 +505,7 @@ body.is-reordering-members * {
   overflow-x: hidden;
   overflow-y: scroll;
   overscroll-behavior: contain;
-  padding: 24px 18px 24px 28px;
+  padding: clamp(14px, 2vw, 24px) clamp(12px, 1.6vw, 18px) clamp(14px, 2vw, 24px) clamp(14px, 2.4vw, 28px);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -865,8 +866,11 @@ body.is-reordering-members * {
 
 /* Cat avatar preset picker & default name reset */
 .member-avatar-pop {
-  width: 268px;
-  max-width: calc(100vw - 48px);
+  width: min(268px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px;
 }
 
@@ -1009,35 +1013,6 @@ body.is-reordering-members * {
   flex-shrink: 0;
 }
 
-@media (min-width: 681px) and (max-width: 800px) {
-  .settings-modal:has(.member-split) .settings-nav {
-    width: 120px;
-    padding-inline: 4px;
-  }
-}
-
-@media (max-width: 800px) {
-  .settings-modal .settings-nav {
-    width: 148px;
-    padding-inline: 8px;
-  }
-
-  .member-split-list {
-    width: 160px;
-  }
-
-  .member-detail-scroll {
-    padding: 10px;
-    gap: 8px;
-  }
-
-  .member-detail .inset-row,
-  .member-detail .inset-hint {
-    padding-inline: 8px;
-    gap: 4px;
-  }
-}
-
 @media (max-width: 680px) {
   .settings-modal {
     flex-direction: column;
@@ -1096,9 +1071,15 @@ body.is-reordering-members * {
     border-top: 0;
   }
 
-  .member-add-pop {
-    inset: 100% 8px auto auto;
-    max-height: 55dvh;
+  .member-detail-scroll {
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .member-detail .inset-row,
+  .member-detail .inset-hint {
+    padding-inline: 8px;
+    gap: 4px;
   }
 
   .member-detail-foot {

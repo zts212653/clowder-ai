@@ -11,6 +11,7 @@ import {
   resolveFormattedAgentRuntime,
 } from "../../ui/AgentAvatar";
 import { RefreshSpinner } from "../../ui/WorkingIndicator";
+import { MemberPopoverPortal } from "./MemberPopoverPortal";
 import type { MemberPopover } from "./useMembersDraft";
 
 export interface MemberListSidebarProps {
@@ -153,9 +154,10 @@ function MemberListRow({
 }
 
 function MemberAddPopover({
-  readyInstalledHarnesses, unauthInstalledHarnesses, missingHarnesses,
+  anchorRef, readyInstalledHarnesses, unauthInstalledHarnesses, missingHarnesses,
   scanning, onAddFromHarness, onRescanHarnesses,
 }: {
+  anchorRef: React.RefObject<HTMLElement | null>;
   readyInstalledHarnesses: DetectedHarness[];
   unauthInstalledHarnesses: DetectedHarness[];
   missingHarnesses: DetectedHarness[];
@@ -165,7 +167,7 @@ function MemberAddPopover({
 }) {
   const { L } = useI18n();
   return (
-    <div className="custom-pop member-add-pop">
+    <MemberPopoverPortal anchorRef={anchorRef} align="left" className="member-add-pop">
       <div className="custom-pop-sec">{L("已就绪的本机 CLI", "Ready local CLIs")}</div>
       {readyInstalledHarnesses.length > 0 ? (
         readyInstalledHarnesses.map((h) => (
@@ -222,7 +224,7 @@ function MemberAddPopover({
         <RefreshSpinner active={scanning} size={13} />
         <span className="custom-pop-label">{L("重新扫描本机 CLI", "Rescan local CLIs")}</span>
       </button>
-    </div>
+    </MemberPopoverPortal>
   );
 }
 
@@ -293,6 +295,7 @@ export function MemberListSidebar({
 
         {openPop === "add" && (
           <MemberAddPopover
+            anchorRef={memberAddRef}
             readyInstalledHarnesses={readyInstalledHarnesses}
             unauthInstalledHarnesses={unauthInstalledHarnesses}
             missingHarnesses={missingHarnesses}

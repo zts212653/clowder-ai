@@ -15,6 +15,7 @@ import {
   resolveHarnessModelOptions,
 } from "./ModelPickerPopover";
 import { MemberAccountRow } from "./MemberAccountRow";
+import { MemberPopoverPortal } from "./MemberPopoverPortal";
 import type { MemberPopover } from "./useMembersDraft";
 
 export interface MemberRuntimeCardProps {
@@ -49,10 +50,12 @@ function MemberHarnessRow({
   updateMemberDraft: MemberRuntimeCardProps["updateMemberDraft"];
 }) {
   const { L } = useI18n();
+  const triggerRef = useRef<HTMLButtonElement>(null);
   return (
-    <div className="inset-row" style={{ position: "relative" }} onClick={(e) => e.stopPropagation()}>
+    <div className="inset-row" onClick={(e) => e.stopPropagation()}>
       <span className="inset-label">Harness</span>
       <button
+        ref={triggerRef}
         type="button"
         className={`inset-ghost-btn${openPop === "harness" ? " is-open" : ""}`}
         onClick={() => setOpenPop(openPop === "harness" ? "none" : "harness")}
@@ -63,7 +66,7 @@ function MemberHarnessRow({
       </button>
 
       {openPop === "harness" && (
-        <div className="custom-pop member-harness-pop">
+        <MemberPopoverPortal anchorRef={triggerRef} align="right" className="member-harness-pop">
           {installedHarnesses.length > 0 && (
             <>
               <div className="custom-pop-sec">{L("本机已安装", "Installed locally")}</div>
@@ -102,7 +105,7 @@ function MemberHarnessRow({
               ))}
             </>
           )}
-        </div>
+        </MemberPopoverPortal>
       )}
     </div>
   );
