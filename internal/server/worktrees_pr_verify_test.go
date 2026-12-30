@@ -63,9 +63,23 @@ func TestWorktreePRProofAndRemoval(t *testing.T) {
 	if err != nil || len(facts.Proofs) != 0 || facts.Facts[dirty] == nil || facts.Facts[dirty].State != "MERGED" {
 		t.Fatal(facts, err)
 	}
+	head := `"headRepository":{"nameWithOwner":"meow-club/clowder-ai-air"}`
+	fork := strings.Replace(sample, head, `"headRepository":{"nameWithOwner":"contributor/fork"}`, 1)
+	for _, source := range []string{fork, strings.Replace(sample, head, `"headRepository":null`, 1)} {
+		if source == sample {
+			t.Fatal("fixture head repository not replaced")
+		}
+		if p, err := decodeProofs(ctx, []byte(source), []storage.PRKey{key}); err != nil || p.Proofs[key].Number != 129 {
+			t.Fatal(p, err)
+		}
+	}
+	// A fork's branch may share the name while pointing at someone else's commit.
+	namesake := strings.Replace(fork, `"headRefOid":"`+key.Head, `"headRefOid":"`+v.Worktrees[1].Head, 1)
+	if p, err := decodeProofs(ctx, []byte(namesake), []storage.PRKey{key}); namesake == fork || err != nil || len(p.Proofs) != 0 || len(p.Facts) != 0 {
+		t.Fatal(p, err)
+	}
 	for _, bad := range []string{
 		strings.Replace(sample, "meow-club/", "other/", 1),
-		strings.Replace(sample, "headRepository", "missingHeadRepo", 1),
 		strings.Replace(sample, "main", "release", 1),
 		strings.Replace(sample, "true", "false", 1),
 		strings.Replace(sample, "headRefOid", "otherOid", 1),
