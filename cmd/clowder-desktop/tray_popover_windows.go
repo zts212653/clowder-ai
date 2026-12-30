@@ -16,41 +16,27 @@ import (
 )
 
 const (
-	wmTrayPopoverSync   = w32.WM_APP + 41
-	wmTrayPopoverShow   = w32.WM_APP + 42
-	wmTrayPopoverHide   = w32.WM_APP + 43
-	wmTrayPopoverLeave  = w32.WM_APP + 44
-	wmTrayPopoverClose  = w32.WM_APP + 45
-	trayHoverTimerID    = 1
-	trayHoverPollMs     = 80
-	trayHoverDismissDur = 320 * time.Millisecond
+	wmTrayPopoverSync    = w32.WM_APP + 41
+	wmTrayPopoverShow    = w32.WM_APP + 42
+	wmTrayPopoverHide    = w32.WM_APP + 43
+	wmTrayPopoverLeave   = w32.WM_APP + 44
+	wmTrayPopoverClose   = w32.WM_APP + 45
+	wmTrayPopoverHover   = w32.WM_APP + 46
+	wmWailsSystray       = w32.WM_USER + 1
+	trayHoverTimerID     = 1
+	trayHoverShowTimerID = 2
+	trayHoverPollMs      = 80
+	trayHoverShowDelayMs = 160
+	trayHoverThrottle    = 40 * time.Millisecond
+	trayHoverDismissDur  = 320 * time.Millisecond
 
-	winWsPopup        = 0x80000000
-	winWsClipChildren = 0x02000000
-	winWsExTopmost    = 0x00000008
-	winWsExToolWindow = 0x00000080
-	winWsExNoActivate = 0x08000000
-	winCsDropShadow   = 0x00020000
-
-	winSwHide           = 0
-	winSwShowNoActivate = 4
-	winMaNoActivate     = 3
-
-	winIdcArrow        = 32512
-	winIdcHand         = 32649
-	winVkLButton       = 0x01
-	winVkRButton       = 0x02
-	winVkEscape        = 0x1B
-	winWmDestroy       = 0x0002
-	winWmPaint         = 0x000F
-	winWmEraseBkgnd    = 0x0014
-	winWmSetCursor     = 0x0020
-	winWmMouseActivate = 0x0021
-	winWmTimer         = 0x0113
-	winWmMouseMove     = 0x0200
-	winWmLButtonUp     = 0x0202
-	winWmMouseWheel    = 0x020A
-
+	winCsDropShadow                = 0x00020000
+	winMaNoActivate                = 3
+	winIdcArrow                    = 32512
+	winIdcHand                     = 32649
+	winVkLButton                   = 0x01
+	winVkRButton                   = 0x02
+	winVkEscape                    = 0x1B
 	winDwmwaUseImmersiveDarkMode   = 20
 	winDwmwaWindowCornerPreference = 33
 	winDwmwcpRound                 = 2
@@ -76,7 +62,6 @@ var (
 	procPopDefWindowProcW   = modPopUser32.NewProc("DefWindowProcW")
 	procPopSetTimer         = modPopUser32.NewProc("SetTimer")
 	procPopKillTimer        = modPopUser32.NewProc("KillTimer")
-	procPopGetCursorPos     = modPopUser32.NewProc("GetCursorPos")
 	procPopGetAsyncKeyState = modPopUser32.NewProc("GetAsyncKeyState")
 	procPopMonitorFromPoint = modPopUser32.NewProc("MonitorFromPoint")
 	procPopGetMonitorInfoW  = modPopUser32.NewProc("GetMonitorInfoW")
@@ -118,6 +103,8 @@ type winMsg struct {
 var (
 	winPopRegistryMu   sync.RWMutex
 	winPopRegistry     = map[uintptr]*windowsTrayPopover{}
+	winActivePopMu     sync.RWMutex
+	winActivePop       *windowsTrayPopover
 	winPopClassOnce    sync.Once
 	winPopClassErr     error
 	winPopWndProcCB    = syscall.NewCallback(winTrayPopoverWndProc)
@@ -131,34 +118,60 @@ type winVisibleRow struct {
 }
 
 type windowsTrayPopover struct {
-	mu         sync.Mutex
-	hooks      trayPopoverHooks
-	state      trayPopoverState
-	hwnd       uintptr
-	started    bool
-	closed     bool
-	done       chan struct{}
-	anchorHint trayRect
+	mu          sync.Mutex
+	hooks       trayPopoverHooks
+	state       trayPopoverState
+	hwnd        uintptr
+	started     bool
+	closed      bool
+	done        chan struct{}
+	anchorHint  trayRect
+	trayHWND    uintptr
+	trayUID     uint32
+	lastHoverAt time.Time
 
 	// UI-thread-only fields (accessed exclusively inside the Win32 message loop).
-	visible     bool
-	hoverRow    int
-	hoverPriv   bool
-	scrollY     int
-	wheelRem    int
-	privacyRect trayRect
-	visibleRows []winVisibleRow
-	popupRect   trayRect
-	anchorRect  trayRect
-	leftAt      time.Time
-	prevMouseDn bool
-	dpi         int
+	visible      bool
+	hoverPending bool
+	hoverRow     int
+	hoverPriv    bool
+	scrollY      int
+	wheelRem     int
+	privacyRect  trayRect
+	visibleRows  []winVisibleRow
+	popupRect    trayRect
+	anchorRect   trayRect
+	leftAt       time.Time
+	prevMouseDn  bool
+	dpi          int
 }
 
 func newPlatformTrayPopover() platformTrayPopover {
 	return &windowsTrayPopover{
 		hoverRow: -1,
 		dpi:      96,
+	}
+}
+
+func trayHoverWindowProc(hwnd uintptr, msg uint32, _, lp uintptr) {
+	if msg != wmWailsSystray {
+		return
+	}
+	winActivePopMu.RLock()
+	p := winActivePop
+	winActivePopMu.RUnlock()
+	if p == nil {
+		return
+	}
+	event := lp & 0xffff
+	uid := uint32((lp >> 16) & 0xffff)
+	switch event {
+	case w32.WM_MOUSEMOVE, w32.NIN_POPUPOPEN:
+		p.onTrayHoverMessage(hwnd, uid)
+	case w32.NIN_POPUPCLOSE:
+		p.post(wmTrayPopoverLeave)
+	case w32.WM_LBUTTONUP, w32.WM_RBUTTONUP, w32.WM_CONTEXTMENU, w32.WM_LBUTTONDBLCLK, w32.WM_RBUTTONDBLCLK:
+		p.Hide()
 	}
 }
 
@@ -172,15 +185,13 @@ func (p *windowsTrayPopover) Attach(tray *application.SystemTray, hooks trayPopo
 	p.ensureWorkerLocked()
 	p.mu.Unlock()
 
+	winActivePopMu.Lock()
+	winActivePop = p
+	winActivePopMu.Unlock()
+
 	if tray == nil {
 		return
 	}
-	tray.OnMouseEnter(func() {
-		p.requestShowFromCursor()
-	})
-	tray.OnMouseLeave(func() {
-		p.post(wmTrayPopoverLeave)
-	})
 	tray.OnRightClick(func() {
 		p.Hide()
 		tray.OpenMenu()
@@ -207,6 +218,12 @@ func (p *windowsTrayPopover) Hide() {
 }
 
 func (p *windowsTrayPopover) Close() {
+	winActivePopMu.Lock()
+	if winActivePop == p {
+		winActivePop = nil
+	}
+	winActivePopMu.Unlock()
+
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -238,24 +255,37 @@ func (p *windowsTrayPopover) post(msg uint32) {
 	}
 }
 
-func (p *windowsTrayPopover) requestShowFromCursor() {
-	var pt winPoint
-	if r, _, _ := procPopGetCursorPos.Call(uintptr(unsafe.Pointer(&pt))); r != 0 {
-		p.mu.Lock()
-		p.anchorHint = trayRect{
-			Left:   int(pt.X) - 18,
-			Top:    int(pt.Y) - 18,
-			Right:  int(pt.X) + 18,
-			Bottom: int(pt.Y) + 18,
-		}
-		hwnd := p.hwnd
-		hasItems := len(p.state.Items) > 0
-		closed := p.closed
+func (p *windowsTrayPopover) onTrayHoverMessage(trayHWND uintptr, trayUID uint32) {
+	now := time.Now()
+	p.mu.Lock()
+	if p.closed || len(p.state.Items) == 0 || p.hwnd == 0 {
 		p.mu.Unlock()
-		if !closed && hasItems && hwnd != 0 {
-			procPopPostMessageW.Call(hwnd, wmTrayPopoverShow, 0, 0)
+		return
+	}
+	p.trayHWND = trayHWND
+	p.trayUID = trayUID
+	if !p.lastHoverAt.IsZero() && now.Sub(p.lastHoverAt) < trayHoverThrottle {
+		p.mu.Unlock()
+		return
+	}
+	p.lastHoverAt = now
+	hwnd := p.hwnd
+	p.mu.Unlock()
+	procPopPostMessageW.Call(hwnd, wmTrayPopoverHover, 0, 0)
+}
+
+func resolveWindowsTrayAnchor(trayHWND uintptr, trayUID uint32) (trayRect, bool) {
+	if trayHWND != 0 {
+		if rc, err := w32.GetSystrayBounds(w32.HWND(trayHWND), trayUID); err == nil && rc != nil {
+			if r := (trayRect{int(rc.Left), int(rc.Top), int(rc.Right), int(rc.Bottom)}); r.Width() > 0 && r.Height() > 0 {
+				return r, true
+			}
 		}
 	}
+	if x, y, ok := w32.GetCursorPos(); ok {
+		return trayRect{x - 18, y - 18, x + 18, y + 18}, true
+	}
+	return trayRect{}, false
 }
 
 func (p *windowsTrayPopover) ensureWorkerLocked() {
@@ -301,10 +331,10 @@ func (p *windowsTrayPopover) runMessageLoop(ready, done chan struct{}) {
 	}
 	hInst, _, _ := procPopGetModuleHandleW.Call(0)
 	hwnd, _, _ := procPopCreateWindowExW.Call(
-		winWsExTopmost|winWsExToolWindow|winWsExNoActivate,
+		w32.WS_EX_TOPMOST|w32.WS_EX_TOOLWINDOW|w32.WS_EX_NOACTIVATE,
 		uintptr(unsafe.Pointer(winPopClassNamePtr)),
 		0,
-		winWsPopup|winWsClipChildren,
+		w32.WS_POPUP|w32.WS_CLIPCHILDREN,
 		0, 0, trayPopoverWidthDIP, 120,
 		0, 0, hInst, 0,
 	)
@@ -389,6 +419,9 @@ func winTrayPopoverWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uin
 	case wmTrayPopoverSync:
 		p.onSync(hwnd)
 		return 0
+	case wmTrayPopoverHover:
+		p.onHover(hwnd)
+		return 0
 	case wmTrayPopoverShow:
 		p.onShow(hwnd)
 		return 0
@@ -396,6 +429,7 @@ func winTrayPopoverWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uin
 		p.hideUI(hwnd)
 		return 0
 	case wmTrayPopoverLeave:
+		p.cancelPendingHoverShow(hwnd)
 		if p.visible && p.leftAt.IsZero() {
 			p.leftAt = time.Now()
 		}
@@ -404,39 +438,37 @@ func winTrayPopoverWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uin
 		p.hideUI(hwnd)
 		procPopDestroyWindow.Call(hwnd)
 		return 0
-	case winWmDestroy:
+	case w32.WM_DESTROY:
 		procPopPostQuitMessage.Call(0)
 		return 0
-	case winWmEraseBkgnd:
+	case w32.WM_ERASEBKGND:
 		return 1
-	case winWmMouseActivate:
+	case w32.WM_MOUSEACTIVATE:
 		return winMaNoActivate
-	case winWmPaint:
+	case w32.WM_PAINT:
 		p.onPaint(hwnd)
 		return 0
-	case winWmMouseMove:
-		x := int(int16(lParam & 0xffff))
-		y := int(int16((lParam >> 16) & 0xffff))
-		p.onMouseMove(hwnd, x, y)
+	case w32.WM_MOUSEMOVE:
+		p.onMouseMove(hwnd, int(int16(lParam&0xffff)), int(int16((lParam>>16)&0xffff)))
 		return 0
-	case winWmSetCursor:
+	case w32.WM_SETCURSOR:
 		if p.hoverRow >= 0 || p.hoverPriv {
 			hCur, _, _ := procPopLoadCursorW.Call(0, winIdcHand)
 			procPopSetCursor.Call(hCur)
 			return 1
 		}
-	case winWmLButtonUp:
-		x := int(int16(lParam & 0xffff))
-		y := int(int16((lParam >> 16) & 0xffff))
-		p.onClick(hwnd, x, y)
+	case w32.WM_LBUTTONUP:
+		p.onClick(hwnd, int(int16(lParam&0xffff)), int(int16((lParam>>16)&0xffff)))
 		return 0
-	case winWmMouseWheel:
-		delta := int(int16((wParam >> 16) & 0xffff))
-		p.onWheel(hwnd, delta)
+	case w32.WM_MOUSEWHEEL:
+		p.onWheel(hwnd, int(int16((wParam>>16)&0xffff)))
 		return 0
-	case winWmTimer:
-		if wParam == trayHoverTimerID {
+	case w32.WM_TIMER:
+		switch wParam {
+		case trayHoverTimerID:
 			p.onHoverPoll(hwnd)
+		case trayHoverShowTimerID:
+			p.onHoverShowTimer(hwnd)
 		}
 		return 0
 	}
@@ -486,15 +518,74 @@ func (p *windowsTrayPopover) onSync(hwnd uintptr) {
 	procPopInvalidateRect.Call(hwnd, 0, 0)
 }
 
+func (p *windowsTrayPopover) cancelPendingHoverShow(hwnd uintptr) {
+	if !p.hoverPending {
+		return
+	}
+	p.hoverPending = false
+	if hwnd != 0 {
+		procPopKillTimer.Call(hwnd, trayHoverShowTimerID)
+	}
+}
+
+func (p *windowsTrayPopover) refreshAnchorFromTray() {
+	p.mu.Lock()
+	trayHWND, trayUID := p.trayHWND, p.trayUID
+	p.mu.Unlock()
+	if anchor, ok := resolveWindowsTrayAnchor(trayHWND, trayUID); ok {
+		p.mu.Lock()
+		p.anchorHint = anchor
+		p.mu.Unlock()
+		p.anchorRect = anchor
+	}
+}
+
+func (p *windowsTrayPopover) onHover(hwnd uintptr) {
+	st := p.snapshotState()
+	if len(st.Items) == 0 {
+		p.hideUI(hwnd)
+		return
+	}
+	p.refreshAnchorFromTray()
+	if p.visible {
+		p.leftAt = time.Time{}
+		return
+	}
+	if !p.hoverPending {
+		p.hoverPending = true
+		procPopSetTimer.Call(hwnd, trayHoverShowTimerID, trayHoverShowDelayMs, 0)
+	}
+}
+
+func (p *windowsTrayPopover) onHoverShowTimer(hwnd uintptr) {
+	p.cancelPendingHoverShow(hwnd)
+	if p.visible || len(p.snapshotState().Items) == 0 {
+		return
+	}
+	p.refreshAnchorFromTray()
+	if px, py, ok := w32.GetCursorPos(); ok && p.anchorRect.Width() > 0 && p.anchorRect.Height() > 0 {
+		pad := p.scale(8)
+		hit := trayRect{p.anchorRect.Left - pad, p.anchorRect.Top - pad, p.anchorRect.Right + pad, p.anchorRect.Bottom + pad}
+		if !hit.Contains(px, py) {
+			return
+		}
+	}
+	p.onShow(hwnd)
+}
+
 func (p *windowsTrayPopover) onShow(hwnd uintptr) {
+	p.cancelPendingHoverShow(hwnd)
 	st := p.snapshotState()
 	if len(st.Items) == 0 {
 		p.hideUI(hwnd)
 		return
 	}
 	p.mu.Lock()
-	p.anchorRect = p.anchorHint
+	hint := p.anchorHint
 	p.mu.Unlock()
+	if hint.Width() > 0 && hint.Height() > 0 {
+		p.anchorRect = hint
+	}
 
 	p.dpi = p.readDPI(hwnd)
 	p.scrollY = 0
@@ -505,6 +596,10 @@ func (p *windowsTrayPopover) onShow(hwnd uintptr) {
 	p.prevMouseDn = isWinMouseButtonDown()
 	p.applyDwmAttributes(hwnd, st.Dark)
 	p.repositionAndShow(hwnd, st, true)
+	if nextDPI := p.readDPI(hwnd); nextDPI != p.dpi {
+		p.dpi = nextDPI
+		p.repositionAndShow(hwnd, st, false)
+	}
 	p.visible = true
 	procPopSetTimer.Call(hwnd, trayHoverTimerID, trayHoverPollMs, 0)
 	procPopInvalidateRect.Call(hwnd, 0, 0)
@@ -533,11 +628,12 @@ func (p *windowsTrayPopover) repositionAndShow(hwnd uintptr, st trayPopoverState
 		w32.SWP_NOACTIVATE,
 	)
 	if showNow {
-		procPopShowWindow.Call(hwnd, winSwShowNoActivate)
+		procPopShowWindow.Call(hwnd, w32.SW_SHOWNOACTIVATE)
 	}
 }
 
 func (p *windowsTrayPopover) hideUI(hwnd uintptr) {
+	p.cancelPendingHoverShow(hwnd)
 	if !p.visible {
 		return
 	}
@@ -547,7 +643,7 @@ func (p *windowsTrayPopover) hideUI(hwnd uintptr) {
 	p.wheelRem = 0
 	p.leftAt = time.Time{}
 	procPopKillTimer.Call(hwnd, trayHoverTimerID)
-	procPopShowWindow.Call(hwnd, winSwHide)
+	procPopShowWindow.Call(hwnd, w32.SW_HIDE)
 }
 
 func (p *windowsTrayPopover) onHoverPoll(hwnd uintptr) {
@@ -558,12 +654,10 @@ func (p *windowsTrayPopover) onHoverPoll(hwnd uintptr) {
 		p.hideUI(hwnd)
 		return
 	}
-
-	var pt winPoint
-	if r, _, _ := procPopGetCursorPos.Call(uintptr(unsafe.Pointer(&pt))); r == 0 {
+	px, py, ok := w32.GetCursorPos()
+	if !ok {
 		return
 	}
-	px, py := int(pt.X), int(pt.Y)
 
 	var wr w32.RECT
 	if r, _, _ := procPopGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr))); r != 0 {

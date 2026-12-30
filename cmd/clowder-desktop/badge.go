@@ -65,19 +65,22 @@ func supportsTrayTextBadgeForOS(goos string) bool {
 }
 
 type wailsBadgeController struct {
-	mu             sync.Mutex
-	seq            uint64
-	count          int
-	hasState       bool
-	closed         atomic.Bool
-	dark           bool
-	hasSocial      bool
-	social         normalizedTraySocial
-	lastFlashedKey string
-	flashGen       uint64
-	flashing       bool
-	steadyIcon     []byte
-	iconApplied    []byte
+	mu              sync.Mutex
+	seq             uint64
+	count           int
+	hasState        bool
+	closed          atomic.Bool
+	dark            bool
+	hasSocial       bool
+	social          normalizedTraySocial
+	flashGen        uint64
+	flashing        bool
+	flashShowingAlt bool
+	flashStop       chan struct{}
+	flashPrimary    []byte
+	flashAlt        []byte
+	steadyIcon      []byte
+	iconApplied     []byte
 
 	// Pending single-flight projections drained outside c.mu so holding c.mu
 	// never blocks on OS UI main-thread InvokeSync or external callbacks.
@@ -280,8 +283,7 @@ func (c *wailsBadgeController) Close() {
 	c.closed.Store(true)
 	c.count = 0
 	c.seq++
-	c.flashGen++
-	c.flashing = false
+	c.stopFlashLocked()
 	c.platDirty, c.popHasState, c.popHide = false, false, false
 	c.trayLabelDirty, c.trayTooltipDirty, c.trayIconDirty = false, false, false
 	platform := c.platform
@@ -344,10 +346,10 @@ func (c *wailsBadgeController) captureApplySnapshotLocked() badgeApplySnapshot {
 	}
 }
 
-func renderTraySocialIcons(snap badgeApplySnapshot, popoverActive bool) (baseIcon, steadyIcon, flashPrimary []byte) {
+func renderTraySocialIcons(snap badgeApplySnapshot, popoverActive bool) (baseIcon, steadyIcon, flashPrimary, flashAlt []byte) {
 	baseIcon = trayIconForTheme(snap.dark)
 	if !popoverActive {
-		return baseIcon, baseIcon, baseIcon
+		return baseIcon, baseIcon, baseIcon, baseIcon
 	}
 	renderAvatar := snap.renderAvatarFn
 	if renderAvatar == nil {
@@ -355,7 +357,11 @@ func renderTraySocialIcons(snap badgeApplySnapshot, popoverActive bool) (baseIco
 	}
 	if snap.social.mode == traySocialModeAvatar && len(snap.social.items) > 0 && len(snap.social.items[0].IconPNG) > 0 {
 		if rendered, renderErr := renderAvatar(snap.social.items[0].IconPNG, snap.dark); renderErr == nil && len(rendered) > 0 {
-			return baseIcon, rendered, rendered
+			alt := blankTrayIconPNG()
+			if len(alt) == 0 {
+				alt = baseIcon
+			}
+			return baseIcon, rendered, rendered, alt
 		}
 	}
 	if rendered, renderErr := renderTrayDotBadgePNG(baseIcon, snap.dark, false); renderErr == nil {
@@ -371,14 +377,20 @@ func renderTraySocialIcons(snap badgeApplySnapshot, popoverActive bool) (baseIco
 	if len(flashPrimary) == 0 {
 		flashPrimary = steadyIcon
 	}
-	return baseIcon, steadyIcon, flashPrimary
+	flashAlt = baseIcon
+	if snap.social.mode == traySocialModeAvatar {
+		if blank := blankTrayIconPNG(); len(blank) > 0 {
+			flashAlt = blank
+		}
+	}
+	return baseIcon, steadyIcon, flashPrimary, flashAlt
 }
 
 func (c *wailsBadgeController) applySnapshot(snap badgeApplySnapshot) error {
 	popoverActive := snap.hasSocial && snap.social.mode != traySocialModeOff && len(snap.social.items) > 0
-	var baseIcon, steadyIcon, flashPrimary []byte
+	var baseIcon, steadyIcon, flashPrimary, flashAlt []byte
 	if snap.hasSocial {
-		baseIcon, steadyIcon, flashPrimary = renderTraySocialIcons(snap, popoverActive)
+		baseIcon, steadyIcon, flashPrimary, flashAlt = renderTraySocialIcons(snap, popoverActive)
 	} else {
 		baseIcon = trayIconForTheme(snap.dark)
 	}
@@ -423,6 +435,7 @@ func (c *wailsBadgeController) applySnapshot(snap badgeApplySnapshot) error {
 
 	var startFlash bool
 	var flashGen uint64
+	var flashStop chan struct{}
 	if !snap.hasSocial {
 		if c.tray != nil {
 			// Theme toggle before any social state arrives still refreshes the base icon cleanly.
@@ -430,22 +443,27 @@ func (c *wailsBadgeController) applySnapshot(snap badgeApplySnapshot) error {
 		}
 	} else {
 		c.steadyIcon = steadyIcon
-		if !popoverActive {
-			if c.flashing || c.lastFlashedKey != "" {
-				c.flashGen++
-				c.flashing = false
-				c.lastFlashedKey = ""
-			}
-			c.queueTrayIconLocked(baseIcon)
-		} else if snap.social.flashKey != "" && snap.social.flashKey != c.lastFlashedKey {
-			c.lastFlashedKey = snap.social.flashKey
-			c.flashGen++
-			c.flashing = true
-			flashGen = c.flashGen
-			startFlash = true
-			c.queueTrayIconLocked(flashPrimary)
-		} else if !c.flashing {
+		shouldFlash := popoverActive && snap.social.flashKey != ""
+		if !shouldFlash {
+			c.stopFlashLocked()
 			c.queueTrayIconLocked(steadyIcon)
+		} else {
+			c.flashPrimary = flashPrimary
+			c.flashAlt = flashAlt
+			if !c.flashing {
+				c.flashGen++
+				c.flashing = true
+				c.flashShowingAlt = false
+				flashGen = c.flashGen
+				flashStop = make(chan struct{})
+				c.flashStop = flashStop
+				startFlash = true
+				c.queueTrayIconLocked(flashPrimary)
+			} else if c.flashShowingAlt {
+				c.queueTrayIconLocked(c.flashAlt)
+			} else {
+				c.queueTrayIconLocked(c.flashPrimary)
+			}
 		}
 	}
 	runTray := c.claimTrayFlushLocked()
@@ -459,9 +477,21 @@ func (c *wailsBadgeController) applySnapshot(snap badgeApplySnapshot) error {
 		c.dispatchTray()
 	}
 	if startFlash {
-		go c.runTrayFlashSequence(flashGen, snap.flashStepDelay, flashPrimary, baseIcon)
+		go c.runTrayFlashLoop(flashGen, flashStop, snap.flashStepDelay)
 	}
 	return err
+}
+
+func (c *wailsBadgeController) stopFlashLocked() {
+	if c.flashStop != nil {
+		close(c.flashStop)
+		c.flashStop = nil
+	}
+	if c.flashing {
+		c.flashGen++
+		c.flashing = false
+		c.flashShowingAlt = false
+	}
 }
 
 func (c *wailsBadgeController) drainEffects() error {
@@ -572,19 +602,24 @@ func (c *wailsBadgeController) drainTray() {
 	}
 }
 
-func (c *wailsBadgeController) runTrayFlashSequence(gen uint64, stepDelay time.Duration, primaryIcon, altIcon []byte) {
-	// Flash twice: primary (already shown at t=0) -> alt -> primary -> alt -> steady (nil marks final steady frame).
-	for _, frame := range [][]byte{altIcon, primaryIcon, altIcon, nil} {
-		timer := time.NewTimer(stepDelay)
-		<-timer.C
+func (c *wailsBadgeController) runTrayFlashLoop(gen uint64, stop <-chan struct{}, stepDelay time.Duration) {
+	ticker := time.NewTicker(stepDelay)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+		}
 		c.mu.Lock()
-		if c.closed.Load() || c.flashGen != gen {
+		if c.closed.Load() || c.flashGen != gen || !c.flashing {
 			c.mu.Unlock()
 			return
 		}
-		if frame == nil {
-			c.flashing = false
-			frame = c.steadyIcon
+		c.flashShowingAlt = !c.flashShowingAlt
+		frame := c.flashPrimary
+		if c.flashShowingAlt {
+			frame = c.flashAlt
 		}
 		c.queueTrayIconLocked(frame)
 		runTray := c.claimTrayFlushLocked()

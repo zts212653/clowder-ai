@@ -166,13 +166,13 @@ func TestWailsBadgeControllerSocialFlashAndThemePersistence(t *testing.T) {
 		t.Fatalf("Update(social): %v", err)
 	}
 
-	// Wait for 2x alternation (5 frames total: avatar, base, avatar, base, avatar).
+	// Continuous flash must keep alternating beyond 2 cycles until cleared or muted.
 	deadline := time.Now().Add(800 * time.Millisecond)
 	for time.Now().Before(deadline) {
 		iconMu.Lock()
 		n := len(appliedIcons)
 		iconMu.Unlock()
-		if n >= 5 {
+		if n >= 7 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -181,14 +181,18 @@ func TestWailsBadgeControllerSocialFlashAndThemePersistence(t *testing.T) {
 	iconMu.Lock()
 	gotIcons := append([][]byte(nil), appliedIcons...)
 	iconMu.Unlock()
-	if len(gotIcons) != 5 {
-		t.Fatalf("expected 5 icon transitions for 2x flash, got %d", len(gotIcons))
+	if len(gotIcons) < 7 {
+		t.Fatalf("expected continuous flash >= 7 frames, got %d", len(gotIcons))
 	}
-	if !bytes.Equal(gotIcons[1], trayIcon) || !bytes.Equal(gotIcons[3], trayIcon) {
-		t.Fatal("expected alternate flash frames to use base trayIcon")
+	blankIcon := blankTrayIconPNG()
+	if len(blankIcon) == 0 {
+		t.Fatal("expected non-empty transparent blank tray icon PNG")
 	}
-	if !bytes.Equal(gotIcons[0], gotIcons[4]) || bytes.Equal(gotIcons[4], trayIcon) {
-		t.Fatal("expected flash to settle on avatar badge icon")
+	if !bytes.Equal(gotIcons[1], blankIcon) || !bytes.Equal(gotIcons[3], blankIcon) || !bytes.Equal(gotIcons[5], blankIcon) {
+		t.Fatal("expected odd avatar flash frames to alternate with transparent blank icon")
+	}
+	if !bytes.Equal(gotIcons[0], gotIcons[2]) || !bytes.Equal(gotIcons[0], gotIcons[6]) || bytes.Equal(gotIcons[0], trayIcon) {
+		t.Fatal("expected even flash frames to show avatar badge icon")
 	}
 
 	// Menu bar numeric label stays empty because workCount=0.
@@ -196,7 +200,30 @@ func TestWailsBadgeControllerSocialFlashAndThemePersistence(t *testing.T) {
 		t.Fatalf("expected empty menu bar numeric label for friend-only unread, got %v", tray.labels)
 	}
 
-	// Theme switch while social unread is active must NOT revert to plain trayIcon.
+	// Muting (empty FlashKey with unread items) stops flashing and settles on steady avatar badge.
+	mutedReq := req
+	mutedSocial := *req.Social
+	mutedSocial.FlashKey = ""
+	mutedReq.Social = &mutedSocial
+	if err := ctrl.Update(mutedReq); err != nil {
+		t.Fatalf("Update(muted): %v", err)
+	}
+	iconMu.Lock()
+	afterMuteCount := len(appliedIcons)
+	afterMuteIcon := appliedIcons[len(appliedIcons)-1]
+	iconMu.Unlock()
+	if bytes.Equal(afterMuteIcon, trayIcon) {
+		t.Fatal("muted unread must keep steady avatar badge icon")
+	}
+	time.Sleep(45 * time.Millisecond)
+	iconMu.Lock()
+	if len(appliedIcons) != afterMuteCount {
+		iconMu.Unlock()
+		t.Fatalf("expected flashing to stop after mute, icon count grew %d -> %d", afterMuteCount, len(appliedIcons))
+	}
+	iconMu.Unlock()
+
+	// Theme switch while social unread is active must NOT revert to plain trayIconDark.
 	ctrl.SetDarkMode(true)
 	iconMu.Lock()
 	afterTheme := appliedIcons[len(appliedIcons)-1]
