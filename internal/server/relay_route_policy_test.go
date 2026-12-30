@@ -168,6 +168,8 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"POST /api/v1/friends/send":                               relayPolicyOwnedNodeOnly,
 	"PATCH /api/v1/friends/{id}":                              relayPolicyAllowed,
 	"DELETE /api/v1/friends/{id}":                             relayPolicyOwnedNodeOnly,
+	"POST /api/v1/friends/{id}/block":                         relayPolicyOwnedNodeOnly,
+	"DELETE /api/v1/friends/blocked/{id}":                     relayPolicyOwnedNodeOnly,
 	"POST /api/v1/friends/{id}/probe":                         relayPolicyOwnedNodeOnly,
 	"POST /api/v1/friends/{id}/topic":                         relayPolicyAllowed,
 	"GET /api/v1/groups":                                      relayPolicyAllowed,

@@ -134,6 +134,29 @@ func normalizeSocialLocalConfig(cfg SocialLocalConfig) SocialLocalConfig {
 	}
 	if cfg.BlockedDeviceIDs == nil {
 		cfg.BlockedDeviceIDs = []string{}
+	} else {
+		seen := make(map[string]struct{}, len(cfg.BlockedDeviceIDs))
+		clean := make([]string, 0, len(cfg.BlockedDeviceIDs))
+		for _, raw := range cfg.BlockedDeviceIDs {
+			id := normalizeBlockedDeviceID(raw)
+			if id == "" {
+				continue
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			clean = append(clean, id)
+		}
+		cfg.BlockedDeviceIDs = clean
 	}
 	return cfg
+}
+
+func normalizeBlockedDeviceID(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if norm, _, ok := NormalizeFriendID(s); ok {
+		return norm
+	}
+	return s
 }

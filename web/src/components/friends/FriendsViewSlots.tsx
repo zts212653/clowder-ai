@@ -1,12 +1,14 @@
-import type {
-  Agent,
-  CommunityCircle,
-  FriendCard,
-  FriendsSnapshot,
-  FriendView,
-  SocialReportTargetType,
-  SocialStateView,
+import {
+  api,
+  type Agent,
+  type CommunityCircle,
+  type FriendCard,
+  type FriendsSnapshot,
+  type FriendView,
+  type SocialReportTargetType,
+  type SocialStateView,
 } from "../../lib/api";
+import { useI18n } from "../../lib/i18n";
 import type { SocialSelection } from "../../lib/socialPlaza";
 import { AddFriendModal } from "./AddFriendModal";
 import { FriendCardModal } from "./FriendCardModal";
@@ -221,6 +223,7 @@ export function FriendsDetailContent({
   onScoutInCompanion,
   onFlashNotice,
 }: FriendsDetailContentProps) {
+  const { L } = useI18n();
   if (plazaAvailable && socialState && (socialSelection.kind === "all" || socialSelection.kind === "circle")) {
     return (
       <SocialPlazaPane
@@ -251,6 +254,19 @@ export function FriendsDetailContent({
         busyRequestId={busyRequestId}
         onAcceptRequest={onAcceptRequest}
         onRejectRequest={onRejectRequest}
+        onBlockRequest={
+          remoteMode
+            ? undefined
+            : async (deviceId) => {
+                try {
+                  const res = await api.blockFriend(deviceId, { report: false });
+                  onSnapshotChange(res.snapshot);
+                  onFlashNotice(L("已拉黑该设备，后续不再收到对方敲门", "Device blocked; future knocks dropped"));
+                } catch (err) {
+                  onFlashNotice(err instanceof Error ? err.message : L("拉黑失败", "Block failed"), true);
+                }
+              }
+        }
         onCancelRequest={onCancelRequest}
       />
     );

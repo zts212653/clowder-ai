@@ -13,12 +13,13 @@ import (
 
 // FriendFieldsPatch selectively updates a friend's local metadata, privacy policy, and mute state.
 type FriendFieldsPatch struct {
-	Name           *string
-	ManualLANAddrs *[]string
-	ReplyPolicy    *string
-	ShareNote      *string
-	ExposedCatIDs  *[]string
-	Muted          *bool
+	Name            *string
+	ManualLANAddrs  *[]string
+	ReplyPolicy     *string
+	ShareNote       *string
+	ExposedCatIDs   *[]string
+	Muted           *bool
+	IncomingCatWake *string
 }
 
 // UpdateFriendFields validates and updates a friend's local metadata and privacy
@@ -35,8 +36,8 @@ func (m *Manager) UpdateFriendFields(ctx context.Context, deviceID string, name 
 
 // UpdateFriend validates and applies patch atomically in a single write and broadcast.
 func (m *Manager) UpdateFriend(ctx context.Context, deviceID string, patch FriendFieldsPatch) (SnapshotView, error) {
-	name, manualLANAddrs, replyPolicy, shareNote, exposedCatIDs, muted :=
-		patch.Name, patch.ManualLANAddrs, patch.ReplyPolicy, patch.ShareNote, patch.ExposedCatIDs, patch.Muted
+	name, manualLANAddrs, replyPolicy, shareNote, exposedCatIDs, muted, incomingCatWake :=
+		patch.Name, patch.ManualLANAddrs, patch.ReplyPolicy, patch.ShareNote, patch.ExposedCatIDs, patch.Muted, patch.IncomingCatWake
 	cleanID := strings.TrimSpace(deviceID)
 	if _, ok := m.store.getFriend(cleanID); !ok {
 		return SnapshotView{}, ErrFriendNotFound
@@ -50,6 +51,9 @@ func (m *Manager) UpdateFriend(ctx context.Context, deviceID string, patch Frien
 
 	if replyPolicy != nil && *replyPolicy != ReplyPolicyAuto && *replyPolicy != ReplyPolicyAskBeforeSend {
 		return SnapshotView{}, fmt.Errorf("invalid replyPolicy %q", *replyPolicy)
+	}
+	if incomingCatWake != nil && *incomingCatWake != IncomingCatWakeAuto && *incomingCatWake != IncomingCatWakeManual {
+		return SnapshotView{}, fmt.Errorf("invalid incomingCatWake %q", *incomingCatWake)
 	}
 	var nextNote *string
 	if shareNote != nil {
@@ -89,7 +93,7 @@ func (m *Manager) UpdateFriend(ctx context.Context, deviceID string, patch Frien
 		nextExposed = &clean
 	}
 
-	_, ok, err := m.store.updateFriendMeta(cleanID, cleanName, manualLANAddrs, replyPolicy, nextNote, nextExposed, muted)
+	_, ok, err := m.store.updateFriendMeta(cleanID, cleanName, manualLANAddrs, replyPolicy, nextNote, nextExposed, muted, incomingCatWake)
 	if err != nil {
 		return SnapshotView{}, err
 	}
@@ -109,7 +113,7 @@ func (m *Manager) SetFriendMuted(ctx context.Context, deviceID string, muted boo
 	if !ok || existing.Muted == muted {
 		return false, nil
 	}
-	if _, found, err := m.store.updateFriendMeta(cleanID, nil, nil, nil, nil, nil, &muted); err != nil || !found {
+	if _, found, err := m.store.updateFriendMeta(cleanID, nil, nil, nil, nil, nil, &muted, nil); err != nil || !found {
 		return false, err
 	}
 	m.notifyUpdated()
@@ -226,4 +230,95 @@ func (m *Manager) FriendsWithPubKeys() []Friend {
 	out := make([]Friend, len(st.Friends))
 	copy(out, st.Friends)
 	return out
+}
+
+func buildRequestView(r FriendRequest, outgoing bool) FriendRequestView {
+	cats := r.Cats
+	if cats == nil {
+		cats = []FriendCat{}
+	}
+	delivery := ""
+	if outgoing {
+		delivery = EffectiveRequestDelivery(r.Delivery)
+	}
+	return FriendRequestView{
+		DeviceID:    r.DeviceID,
+		FriendID:    FormatFriendID(r.DeviceID),
+		Fingerprint: relay.FormatFingerprint(r.DeviceID),
+		Name:        r.Name,
+		Avatar:      r.Avatar,
+		DeviceName:  r.DeviceName,
+		Alias:       r.Alias,
+		Note:        r.Note,
+		Source:      r.Source,
+		SourceLabel: r.SourceLabel,
+		Cats:        cats,
+		Delivery:    delivery,
+		RequestedAt: r.RequestedAt,
+	}
+}
+
+func buildRequestViews(list []FriendRequest, outgoing bool) []FriendRequestView {
+	out := make([]FriendRequestView, 0, len(list))
+	for _, r := range list {
+		out = append(out, buildRequestView(r, outgoing))
+	}
+	return out
+}
+
+func buildFriendViews(friends []Friend, liveCopy map[string]LivePeerState) []FriendView {
+	friendsView := make([]FriendView, 0, len(friends))
+	for _, f := range friends {
+		ls := liveCopy[f.DeviceID]
+		status := ls.Status
+		if status == "" {
+			if ls.RelayOnline {
+				status = ViaRelay
+			} else {
+				status = ViaOffline
+			}
+		}
+		lanAddrs := f.LANAddrs
+		if lanAddrs == nil {
+			lanAddrs = []string{}
+		}
+		manualAddrs := f.ManualLANAddrs
+		if manualAddrs == nil {
+			manualAddrs = []string{}
+		}
+		cats := f.Cats
+		if cats == nil {
+			cats = []FriendCat{}
+		}
+		exposedCatIDs := f.ExposedCatIDs
+		if exposedCatIDs == nil {
+			exposedCatIDs = []string{}
+		}
+		friendsView = append(friendsView, FriendView{
+			DeviceID:        f.DeviceID,
+			FriendID:        FormatFriendID(f.DeviceID),
+			Fingerprint:     relay.FormatFingerprint(f.DeviceID),
+			Name:            f.Name,
+			Avatar:          f.Avatar,
+			DeviceName:      f.DeviceName,
+			RelayURL:        f.RelayURL,
+			LANAddrs:        lanAddrs,
+			ManualLANAddrs:  manualAddrs,
+			Cats:            cats,
+			AddedAt:         f.AddedAt,
+			LastContactAt:   f.LastContactAt,
+			ReplyPolicy:     EffectiveReplyPolicy(f),
+			ShareNote:       f.ShareNote,
+			ExposedCatIDs:   exposedCatIDs,
+			Muted:           f.Muted,
+			IncomingCatWake: EffectiveIncomingCatWake(f),
+			Source:          f.Source,
+			SourceLabel:     f.SourceLabel,
+			SourceNote:      f.SourceNote,
+			Status:          status,
+			LatencyMS:       ls.LatencyMS,
+			ActiveAddr:      ls.ActiveAddr,
+		})
+	}
+	return friendsView
 }

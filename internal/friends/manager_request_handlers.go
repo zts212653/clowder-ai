@@ -100,6 +100,9 @@ func (m *Manager) handleCardLookup(id *relay.IdentityKey, raw []byte) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
+	if m.IsBlocked(req.FromDeviceID) {
+		return nil, ErrUnauthorizedPeer
+	}
 	st := m.store.snapshot()
 	_, isFriend := m.store.getFriend(req.FromDeviceID)
 	_, hasOutgoing := m.store.getOutgoingRequest(req.FromDeviceID)
@@ -127,10 +130,15 @@ func (m *Manager) handleFriendRequestCore(ctx context.Context, id *relay.Identit
 	if err != nil {
 		return nil, false, nil, err
 	}
+	if m.IsBlocked(opened.FromDeviceID) {
+		return nil, false, nil, ErrUnauthorizedPeer
+	}
 	var req friendRequestPayload
 	if err := json.Unmarshal(opened.Plaintext, &req); err != nil {
 		return nil, false, nil, errors.New("invalid friend request payload")
 	}
+	reqSource := NormalizeFriendSource(req.Source)
+	reqSourceLabel := sanitizeDisplayLabel(req.SourceLabel, 48)
 
 	senderName := sanitizeDisplayLabel(req.Name, 48)
 	if senderName == "" {
@@ -174,15 +182,24 @@ func (m *Manager) handleFriendRequestCore(ctx context.Context, id *relay.Identit
 			displayName = senderName
 		}
 		friend := Friend{
-			DeviceID:   opened.FromDeviceID,
-			SignPub:    relay.B64U(opened.FromSignPub),
-			Name:       displayName,
-			Avatar:     store.SanitizeUserAvatarLenient(req.Avatar),
-			DeviceName: sanitizeDisplayLabel(req.DeviceName, 64),
-			RelayURL:   relayURL,
-			LANAddrs:   cleanAddrList(append(append([]string(nil), req.LANAddrs...), outReq.LANAddrs...)),
-			Cats:       sanitizeFriendCats(req.Cats),
-			AddedAt:    time.Now().UTC().Format(time.RFC3339),
+			DeviceID:    opened.FromDeviceID,
+			SignPub:     relay.B64U(opened.FromSignPub),
+			Name:        displayName,
+			Avatar:      store.SanitizeUserAvatarLenient(req.Avatar),
+			DeviceName:  sanitizeDisplayLabel(req.DeviceName, 64),
+			RelayURL:    relayURL,
+			LANAddrs:    cleanAddrList(append(append([]string(nil), req.LANAddrs...), outReq.LANAddrs...)),
+			Cats:        sanitizeFriendCats(req.Cats),
+			AddedAt:     time.Now().UTC().Format(time.RFC3339),
+			Source:      reqSource,
+			SourceLabel: reqSourceLabel,
+			SourceNote:  sanitizeDisplayLabel(req.Note, 120),
+		}
+		if friend.Source == "" {
+			friend.Source = NormalizeFriendSource(outReq.Source)
+		}
+		if friend.SourceLabel == "" {
+			friend.SourceLabel = sanitizeDisplayLabel(outReq.SourceLabel, 48)
 		}
 		if err := m.store.upsertFriend(friend); err != nil {
 			return nil, false, nil, err
@@ -202,8 +219,11 @@ func (m *Manager) handleFriendRequestCore(ctx context.Context, id *relay.Identit
 		return resp, true, opened.FromSignPub, serr
 	}
 
-	// Case 3: New request from stranger -> enforce AcceptRequests switch.
+	// Case 3: New request from stranger -> enforce AcceptRequests and plaza gateMode=closed switches.
 	if !st.Profile.AcceptsRequests() {
+		return nil, false, nil, ErrRequestsDisabled
+	}
+	if reqSource == FriendSourcePlaza && m.isPlazaClosed() {
 		return nil, false, nil, ErrRequestsDisabled
 	}
 
@@ -215,6 +235,8 @@ func (m *Manager) handleFriendRequestCore(ctx context.Context, id *relay.Identit
 		Avatar:      store.SanitizeUserAvatarLenient(req.Avatar),
 		DeviceName:  sanitizeDisplayLabel(req.DeviceName, 64),
 		Note:        sanitizeDisplayLabel(req.Note, 120),
+		Source:      reqSource,
+		SourceLabel: reqSourceLabel,
 		RelayURL:    relayURL,
 		LANAddrs:    cleanAddrList(req.LANAddrs),
 		Cats:        sanitizeFriendCats(req.Cats),

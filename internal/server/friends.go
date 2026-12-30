@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
@@ -31,6 +32,7 @@ func (s *Server) SetFriendsManager(mgr *friends.Manager) {
 		mgr.SetReservedPorts(reserved...)
 	}
 	s.wireFriendsGroupHooks()
+	s.syncSocialFriendsAntiSpamHooks()
 	if dataDir, attDir, visDir := s.resolveStorageDirsForUpload(); dataDir != "" || attDir != "" || visDir != "" {
 		mgr.SetStorageDirs(dataDir, attDir, visDir)
 	}
@@ -85,6 +87,7 @@ func (s *Server) SetFriendsManager(mgr *friends.Manager) {
 				MatchedAgentID:     matchedAgentID,
 				MatchedOrigin:      matchedOrigin,
 				MatchedDirectHuman: msg.MatchedDirectHuman,
+				SuppressAutoWake:   !friends.ShouldAutoWakeCat(msg.Friend),
 			})
 			if err != nil {
 				removeFriendAttachments(prepared)
@@ -407,12 +410,13 @@ func (s *Server) handleUpdateFriend(w http.ResponseWriter, r *http.Request) {
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	var body struct {
-		Name           *string   `json:"name"`
-		ManualLANAddrs *[]string `json:"manualLanAddrs"`
-		ReplyPolicy    *string   `json:"replyPolicy"`
-		ShareNote      *string   `json:"shareNote"`
-		ExposedCatIDs  *[]string `json:"exposedCatIds"`
-		Muted          *bool     `json:"muted"`
+		Name            *string   `json:"name"`
+		ManualLANAddrs  *[]string `json:"manualLanAddrs"`
+		ReplyPolicy     *string   `json:"replyPolicy"`
+		ShareNote       *string   `json:"shareNote"`
+		ExposedCatIDs   *[]string `json:"exposedCatIds"`
+		Muted           *bool     `json:"muted"`
+		IncomingCatWake *string   `json:"incomingCatWake"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeDecodeErr(w, err, "invalid json body")
@@ -425,12 +429,13 @@ func (s *Server) handleUpdateFriend(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	snap, err := fm.UpdateFriend(r.Context(), id, friends.FriendFieldsPatch{
-		Name:           body.Name,
-		ManualLANAddrs: body.ManualLANAddrs,
-		ReplyPolicy:    body.ReplyPolicy,
-		ShareNote:      body.ShareNote,
-		ExposedCatIDs:  body.ExposedCatIDs,
-		Muted:          body.Muted,
+		Name:            body.Name,
+		ManualLANAddrs:  body.ManualLANAddrs,
+		ReplyPolicy:     body.ReplyPolicy,
+		ShareNote:       body.ShareNote,
+		ExposedCatIDs:   body.ExposedCatIDs,
+		Muted:           body.Muted,
+		IncomingCatWake: body.IncomingCatWake,
 	})
 	if err != nil {
 		if errors.Is(err, friends.ErrFriendNotFound) {
@@ -576,25 +581,6 @@ func (s *Server) syncFriendTopicTitle(ctx context.Context, deviceID, name string
 	}
 }
 
-func (s *Server) handleRemoveFriend(w http.ResponseWriter, r *http.Request) {
-	fm := s.friendsManager()
-	if fm == nil {
-		writeErr(w, http.StatusServiceUnavailable, errors.New("friends manager unavailable"))
-		return
-	}
-	id := strings.TrimSpace(r.PathValue("id"))
-	snap, err := fm.RemoveFriend(r.Context(), id)
-	if err != nil {
-		if errors.Is(err, friends.ErrFriendNotFound) {
-			writeErr(w, http.StatusNotFound, err)
-			return
-		}
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, snap)
-}
-
 func (s *Server) handleProbeFriend(w http.ResponseWriter, r *http.Request) {
 	fm := s.friendsManager()
 	if fm == nil {
@@ -730,7 +716,18 @@ func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request)
 		validatedFiles = append(validatedFiles, realPath)
 	}
 
-	needApproval := !body.DirectHuman && friends.EffectiveReplyPolicy(f) == friends.ReplyPolicyAskBeforeSend
+	guardNotice := ""
+	var guardToken uint64
+	if !body.DirectHuman {
+		willSendDirectly := friends.EffectiveReplyPolicy(f) == friends.ReplyPolicyAuto
+		guardNotice, guardToken = s.broadcastGuard().reserveAgentSend(body.AgentID, f.DeviceID, body.Text, willSendDirectly, time.Now())
+		defer func() {
+			if guardToken != 0 {
+				s.broadcastGuard().releaseAgentSend(guardToken)
+			}
+		}()
+	}
+	needApproval := !body.DirectHuman && (friends.EffectiveReplyPolicy(f) == friends.ReplyPolicyAskBeforeSend || guardNotice != "")
 	workPaths, topicID, workCleanup, stStatus, stErr := s.stageFriendSendWorkRefs(r.Context(), f, rawWorks, strings.TrimSpace(body.TopicID), needApproval)
 	if stErr != nil {
 		writeErr(w, stStatus, stErr)
@@ -768,6 +765,7 @@ func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request)
 		Text:           strings.TrimSpace(body.Text),
 		FilePaths:      validatedFiles,
 		ThreadID:       resolvedThreadID,
+		GuardNotice:    guardNotice,
 	}
 	if needApproval {
 		s.requestFriendApprovalWithCleanup(w, r, f, p, topicID, body.AgentID, workCleanup)
@@ -777,6 +775,10 @@ func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		if errors.Is(err, friends.ErrFriendOffline) {
 			writeJSON(w, http.StatusConflict, res)
+			return
+		}
+		if errors.Is(err, friends.ErrRateLimited) {
+			writeErr(w, http.StatusTooManyRequests, err)
 			return
 		}
 		if errors.Is(err, relay.ErrRelayDisconnected) {
@@ -790,5 +792,6 @@ func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	guardToken = 0
 	writeJSON(w, http.StatusOK, res)
 }

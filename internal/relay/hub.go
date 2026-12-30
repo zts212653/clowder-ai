@@ -47,6 +47,7 @@ type Hub struct {
 	roomMsgDevLimit      *rateCounterLimiter
 	fileUploadCountLimit *rateCounterLimiter
 	fileUploadBytesLimit *rateCounterLimiter
+	fanout               *peerFanoutGuard
 	conns                *connLimiter
 
 	roomReplayMu sync.Mutex
@@ -57,6 +58,7 @@ type hubDaemon struct {
 	deviceID    string
 	signPub     string
 	deviceName  string
+	clientIP    string
 	protoVer    int
 	connectedAt time.Time
 	conn        *websocket.Conn
@@ -159,39 +161,8 @@ func NewHub(token string, webFS fs.FS, version string) *Hub {
 		roomMsgDevLimit:      newRateCounterLimiter(DefaultRoomMsgMaxPerDevMin, time.Minute),
 		fileUploadCountLimit: newRateCounterLimiter(DefaultFileUploadMaxPerIPMin, time.Minute),
 		fileUploadBytesLimit: newRateCounterLimiter(DefaultFileUploadBytesPerIPDay, 24*time.Hour),
+		fanout:               newPeerFanoutGuard(),
 		conns:                &connLimiter{perIP: make(map[string]int), maxPerIP: DefaultMaxConnsPerIP, maxTotal: maxRelayConns},
-	}
-}
-
-// RoomRateLimitOptions overrides default in-memory room & file anti-abuse limits.
-type RoomRateLimitOptions struct {
-	CreatePerIPHour  int64
-	CreatePerDevHour int64
-	MsgPerDevMin     int64
-	UploadPerIPMin   int64
-	UploadBytesPerIP int64
-}
-
-// SetRoomRateLimits configures anti-abuse rate limits for room creation, messages, and file uploads.
-func (h *Hub) SetRoomRateLimits(opt RoomRateLimitOptions) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if opt.CreatePerIPHour > 0 {
-		h.roomCreateIPLimit = newRateCounterLimiter(opt.CreatePerIPHour, time.Hour)
-	}
-	if opt.CreatePerDevHour > 0 {
-		h.roomCreateDevLimit = newRateCounterLimiter(opt.CreatePerDevHour, time.Hour)
-	}
-	if opt.MsgPerDevMin > 0 {
-		h.roomMsgDevLimit = newRateCounterLimiter(opt.MsgPerDevMin, time.Minute)
-	}
-	if opt.UploadPerIPMin > 0 {
-		h.fileUploadCountLimit = newRateCounterLimiter(opt.UploadPerIPMin, time.Minute)
-	}
-	if opt.UploadBytesPerIP < 0 {
-		h.fileUploadBytesLimit = nil
-	} else if opt.UploadBytesPerIP > 0 {
-		h.fileUploadBytesLimit = newRateCounterLimiter(opt.UploadBytesPerIP, 24*time.Hour)
 	}
 }
 
@@ -452,6 +423,7 @@ func (h *Hub) handleDaemonWS(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	d.clientIP = extractClientIP(r)
 	d.connectedAt = time.Now()
 	d.writer = newWSWritePump(ctx, conn, cancel, wsSendQueueSize, d.setCloseReason)
 	if !h.registerDaemon(d) {
@@ -644,6 +616,10 @@ func (h *Hub) handleDaemonPeerWatch(d *hubDaemon, deviceIDs []string) {
 func (h *Hub) forwardDaemonPeerSend(d *hubDaemon, env Envelope) {
 	targetID := strings.TrimSpace(env.DeviceID)
 	if targetID == "" || env.SessionID == "" {
+		return
+	}
+	if !h.checkDaemonPeerSendAllowed(d, targetID, env.SessionID) {
+		log.Printf("relay hub: peer_send drop reason=rate_limited device=%s", redactLogDeviceID(d.deviceID))
 		return
 	}
 	h.mu.RLock()

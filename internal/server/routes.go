@@ -139,6 +139,8 @@ func (s *Server) registerAccountAndCollaborationRoutes() {
 	s.mux.HandleFunc("POST /api/v1/friends/send", s.handleSendFriendMessage)
 	s.mux.HandleFunc("PATCH /api/v1/friends/{id}", s.handleUpdateFriend)
 	s.mux.HandleFunc("DELETE /api/v1/friends/{id}", s.handleRemoveFriend)
+	s.mux.HandleFunc("POST /api/v1/friends/{id}/block", s.handleBlockFriend)
+	s.mux.HandleFunc("DELETE /api/v1/friends/blocked/{id}", s.handleUnblockFriend)
 	s.mux.HandleFunc("POST /api/v1/friends/{id}/probe", s.handleProbeFriend)
 	s.mux.HandleFunc("POST /api/v1/friends/{id}/topic", s.handleEnsureFriendTopic)
 

@@ -1,5 +1,6 @@
 import {
   ArrowUpRight,
+  Ban,
   ChevronDown,
   Copy,
   MoreHorizontal,
@@ -109,12 +110,14 @@ function FriendHeaderMoreMenu({
   onEditAlias,
   onOpenConn,
   onRequestRemove,
+  onRequestBlock,
 }: {
   open: boolean;
   onToggle: () => void;
   onEditAlias: () => void;
   onOpenConn: () => void;
   onRequestRemove: () => void;
+  onRequestBlock: () => void;
 }) {
   const { L } = useI18n();
   return (
@@ -143,6 +146,10 @@ function FriendHeaderMoreMenu({
           <button type="button" role="menuitem" className="fd-pop-item is-danger" onClick={onRequestRemove}>
             <Trash2 size={13} strokeWidth={1.85} />
             <span>{L("移除好友…", "Remove friend…")}</span>
+          </button>
+          <button type="button" role="menuitem" className="fd-pop-item is-danger" onClick={onRequestBlock}>
+            <Ban size={13} strokeWidth={1.85} />
+            <span>{L("拉黑并举报…", "Block & report…")}</span>
           </button>
         </div>
       )}
@@ -278,6 +285,42 @@ function FriendStatusTrigger({
   );
 }
 
+function FriendSubMetaRow({
+  friend,
+  subMeta,
+  onCopyText,
+}: {
+  friend: FriendView;
+  subMeta: string;
+  onCopyText: (text: string, okText: string) => void;
+}) {
+  const { L } = useI18n();
+  if (!subMeta) return null;
+  return (
+    <div className="fd-submeta-row">
+      <button
+        type="button"
+        className="friends-hero-id-btn fd-id-btn"
+        title={L("点击复制公钥指纹", "Click to copy public key fingerprint")}
+        onClick={() => onCopyText(friend.fingerprint, L("公钥指纹已复制", "Fingerprint copied"))}
+      >
+        <span>{subMeta}</span>
+        <Copy size={11.5} strokeWidth={1.9} aria-hidden="true" />
+      </button>
+      {friend.source === "plaza" && (
+        <span
+          className="friends-tag"
+          title={friend.sourceNote ? L(`敲门留言：${friend.sourceNote}`, `Knock note: ${friend.sourceNote}`) : undefined}
+        >
+          {friend.sourceLabel
+            ? L(`来自广场 · ${friend.sourceLabel}`, `Plaza · ${friend.sourceLabel}`)
+            : L("来自广场", "From Plaza")}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export interface FriendDetailHeaderProps {
   friend: FriendView;
   remoteMode: boolean;
@@ -293,6 +336,7 @@ export interface FriendDetailHeaderProps {
   onSnapshotChange: (next: FriendsSnapshot) => void;
   onFlashNotice: (text: string, isError?: boolean) => void;
   onRequestRemove: () => void;
+  onRequestBlock: () => void;
 }
 
 export function FriendDetailHeader({
@@ -310,6 +354,7 @@ export function FriendDetailHeader({
   onSnapshotChange,
   onFlashNotice,
   onRequestRemove,
+  onRequestBlock,
 }: FriendDetailHeaderProps) {
   const { L } = useI18n();
   const manualLanKey = (friend.manualLanAddrs || []).join(", ");
@@ -419,19 +464,7 @@ export function FriendDetailHeader({
             />
           </div>
 
-          {subMeta && (
-            <div className="fd-submeta-row">
-              <button
-                type="button"
-                className="friends-hero-id-btn fd-id-btn"
-                title={L("点击复制公钥指纹", "Click to copy public key fingerprint")}
-                onClick={() => onCopyText(friend.fingerprint, L("公钥指纹已复制", "Fingerprint copied"))}
-              >
-                <span>{subMeta}</span>
-                <Copy size={11.5} strokeWidth={1.9} aria-hidden="true" />
-              </button>
-            </div>
-          )}
+          <FriendSubMetaRow friend={friend} subMeta={subMeta} onCopyText={onCopyText} />
         </div>
       </div>
 
@@ -475,6 +508,10 @@ export function FriendDetailHeader({
             onRequestRemove={() => {
               setMoreOpen(false);
               onRequestRemove();
+            }}
+            onRequestBlock={() => {
+              setMoreOpen(false);
+              onRequestBlock();
             }}
           />
         )}

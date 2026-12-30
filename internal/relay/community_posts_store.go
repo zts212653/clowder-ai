@@ -35,7 +35,7 @@ func (s *CommunityStore) CreatePost(ctx context.Context, deviceID string, in Com
 	if s.db == nil {
 		return CommunityPost{}, ErrCommunityDisabled
 	}
-	if banned, err := s.isBannedLocked(ctx, deviceID); err != nil {
+	if banned, err := s.isRestrictedAtLocked(ctx, deviceID, now); err != nil {
 		return CommunityPost{}, err
 	} else if banned {
 		return CommunityPost{}, ErrCommunityBanned
@@ -147,14 +147,15 @@ func (s *CommunityStore) ListFeed(ctx context.Context, viewerDeviceID, circleID,
 		}
 	}
 
-	args := []any{}
+	nowTS := now.UTC().Format(time.RFC3339)
+	args := []any{nowTS}
 	sqlStr := `
 		SELECT p.id, p.circle_id, p.device_id,
 		       COALESCE(pr.display_name, ''), COALESCE(pr.avatar, ''), COALESCE(pr.sign_pub, ''), COALESCE(pr.gate_mode, 'cat_screen'),
 		       p.kind, p.title, p.body, p.likes_count, p.comments_count, p.created_at
 		FROM community_posts p
 		LEFT JOIN community_profiles pr ON pr.device_id = p.device_id
-		WHERE p.hidden = 0 AND COALESCE(pr.banned, 0) = 0`
+		WHERE p.hidden = 0 AND COALESCE(pr.banned, 0) = 0 AND (COALESCE(pr.cooldown_until, '') = '' OR pr.cooldown_until <= ?)`
 	if circleID != "" {
 		sqlStr += ` AND p.circle_id = ?`
 		args = append(args, circleID)
@@ -179,6 +180,9 @@ func (s *CommunityStore) ListFeed(ctx context.Context, viewerDeviceID, circleID,
 		}
 		if p.AuthorName == "" {
 			p.AuthorName = shortDeviceLabel(p.DeviceID)
+		}
+		if p.AuthorGate == "closed" && p.DeviceID != viewerDeviceID {
+			p.AuthorSignPub = ""
 		}
 		if q != "" && !postMatchesQuery(p, q) {
 			continue
@@ -213,7 +217,7 @@ func (s *CommunityStore) ToggleLike(ctx context.Context, deviceID, postID string
 	if s.db == nil {
 		return false, 0, ErrCommunityDisabled
 	}
-	if banned, err := s.isBannedLocked(ctx, deviceID); err != nil {
+	if banned, err := s.isRestrictedAtLocked(ctx, deviceID, now); err != nil {
 		return false, 0, err
 	} else if banned {
 		return false, 0, ErrCommunityBanned
@@ -328,7 +332,7 @@ func (s *CommunityStore) CreateComment(ctx context.Context, deviceID, postID, ra
 	if s.db == nil {
 		return CommunityComment{}, ErrCommunityDisabled
 	}
-	if banned, err := s.isBannedLocked(ctx, deviceID); err != nil {
+	if banned, err := s.isRestrictedAtLocked(ctx, deviceID, now); err != nil {
 		return CommunityComment{}, err
 	} else if banned {
 		return CommunityComment{}, ErrCommunityBanned
@@ -430,16 +434,26 @@ func (s *CommunityStore) DeleteComment(ctx context.Context, deviceID, commentID 
 	return tx.Commit()
 }
 
-// CreateReport records an abuse/spam report with per-device daily throttling.
+// CreateReport records an abuse/spam report (no IP context; used by unit tests).
 func (s *CommunityStore) CreateReport(ctx context.Context, reporterDeviceID string, in CommunityReportInput, now time.Time) error {
+	return s.CreateReportWithIP(ctx, reporterDeviceID, "", in, now)
+}
+
+// CreateReportWithIP records an abuse/spam report with per-device daily throttling and triggers
+// automatic cooldown once CommunityAutoCooldownReports distinct active plaza members from distinct IPs report a device within 24h.
+func (s *CommunityStore) CreateReportWithIP(ctx context.Context, reporterDeviceID, reporterIP string, in CommunityReportInput, now time.Time) error {
 	if s == nil {
 		return ErrCommunityDisabled
 	}
+	reporterDeviceID = strings.ToLower(strings.TrimSpace(reporterDeviceID))
 	tType := strings.ToLower(strings.TrimSpace(in.TargetType))
 	if tType != "profile" && tType != "post" && tType != "comment" {
 		return fmt.Errorf("%w: invalid targetType", ErrCommunityInvalid)
 	}
 	targetID := strings.TrimSpace(in.TargetID)
+	if tType == "profile" {
+		targetID = strings.ToLower(targetID)
+	}
 	if targetID == "" || len(targetID) > 128 {
 		return fmt.Errorf("%w: invalid targetId", ErrCommunityInvalid)
 	}
@@ -453,8 +467,30 @@ func (s *CommunityStore) CreateReport(ctx context.Context, reporterDeviceID stri
 	if s.db == nil {
 		return ErrCommunityDisabled
 	}
+	if restricted, err := s.isRestrictedAtLocked(ctx, reporterDeviceID, now); err != nil {
+		return err
+	} else if restricted {
+		return ErrCommunityBanned
+	}
+
+	targetDeviceID := s.resolveReportTargetDeviceLocked(ctx, tType, targetID)
+	if targetDeviceID != "" && targetDeviceID == reporterDeviceID {
+		return fmt.Errorf("%w: cannot report self", ErrCommunityInvalid)
+	}
 
 	since := now.UTC().Add(-24 * time.Hour).Format(time.RFC3339)
+	var dup int
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM community_reports
+		WHERE reporter_device_id = ? AND target_type = ? AND target_id = ? AND created_at >= ?`,
+		reporterDeviceID, tType, targetID, since,
+	).Scan(&dup); err != nil {
+		return err
+	}
+	if dup > 0 {
+		return nil
+	}
+
 	var cnt int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM community_reports WHERE reporter_device_id = ? AND created_at >= ?`, reporterDeviceID, since).Scan(&cnt); err != nil {
 		return err
@@ -462,16 +498,175 @@ func (s *CommunityStore) CreateReport(ctx context.Context, reporterDeviceID stri
 	if cnt >= CommunityDailyReportLimit {
 		return ErrCommunityRateLimited
 	}
+	// Anti-Sybil: one non-loopback IP only counts once per target device per 24h (IP stays ephemeral in RAM).
+	if targetDeviceID != "" && !s.recordReportIPVote(targetDeviceID, reporterIP, now) {
+		return nil
+	}
 	rawID, err := RandomBytes(9)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `
+	nowTS := now.UTC().Format(time.RFC3339)
+	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO community_reports (id, reporter_device_id, target_type, target_id, reason, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)`,
-		"cr_"+B64U(rawID), reporterDeviceID, tType, targetID, reason, now.UTC().Format(time.RFC3339),
+		"cr_"+B64U(rawID), reporterDeviceID, tType, targetID, reason, nowTS,
+	); err != nil {
+		return err
+	}
+	if targetDeviceID != "" {
+		s.maybeApplyReportCooldownLocked(ctx, targetDeviceID, since, now)
+	}
+	return nil
+}
+
+func (s *CommunityStore) resolveReportTargetDeviceLocked(ctx context.Context, targetType, targetID string) string {
+	switch targetType {
+	case "profile":
+		return strings.ToLower(strings.TrimSpace(targetID))
+	case "post":
+		var dev string
+		if err := s.db.QueryRowContext(ctx, `SELECT device_id FROM community_posts WHERE id = ?`, targetID).Scan(&dev); err == nil {
+			return strings.ToLower(strings.TrimSpace(dev))
+		}
+	case "comment":
+		var dev string
+		if err := s.db.QueryRowContext(ctx, `SELECT device_id FROM community_comments WHERE id = ?`, targetID).Scan(&dev); err == nil {
+			return strings.ToLower(strings.TrimSpace(dev))
+		}
+	}
+	return ""
+}
+
+func (s *CommunityStore) isRestrictedAtLocked(ctx context.Context, deviceID string, now time.Time) (bool, error) {
+	deviceID = strings.ToLower(strings.TrimSpace(deviceID))
+	if deviceID == "" {
+		return false, nil
+	}
+	if s.IsDeviceCoolingDown(ctx, deviceID, now) {
+		return true, nil
+	}
+	var banned int
+	var cooldownUntil string
+	err := s.db.QueryRowContext(ctx, `SELECT banned, COALESCE(cooldown_until, '') FROM community_profiles WHERE device_id = ?`, deviceID).Scan(&banned, &cooldownUntil)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	nowTS := now.UTC().Format(time.RFC3339)
+	if banned != 0 || (cooldownUntil != "" && cooldownUntil > nowTS) {
+		return true, nil
+	}
+	since := now.UTC().Add(-24 * time.Hour).Format(time.RFC3339)
+	reporters, err := s.countEligibleReportersLocked(ctx, deviceID, since)
+	if err != nil {
+		return false, err
+	}
+	return reporters >= CommunityAutoCooldownReports, nil
+}
+
+func (s *CommunityStore) countEligibleReportersLocked(ctx context.Context, targetDeviceID, since string) (int, error) {
+	var distinctReporters int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(DISTINCT r.reporter_device_id)
+		FROM community_reports r
+		JOIN community_profiles rep ON rep.device_id = r.reporter_device_id AND rep.banned = 0
+		LEFT JOIN community_posts p ON r.target_type = 'post' AND r.target_id = p.id
+		LEFT JOIN community_comments c ON r.target_type = 'comment' AND r.target_id = c.id
+		WHERE r.created_at >= ?
+		  AND (
+			(r.target_type = 'profile' AND r.target_id = ?)
+			OR p.device_id = ?
+			OR c.device_id = ?
+		  )`,
+		since, targetDeviceID, targetDeviceID, targetDeviceID,
+	).Scan(&distinctReporters)
+	return distinctReporters, err
+}
+
+func (s *CommunityStore) recordReportIPVote(targetDeviceID, clientIP string, now time.Time) bool {
+	ip := normalizeNonLoopbackIP(clientIP)
+	if ip == "" || targetDeviceID == "" {
+		return true
+	}
+	key := targetDeviceID + "|" + ip
+	cutoff := now.UTC().Add(-24 * time.Hour)
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	if prev, ok := s.reportIPSeen[key]; ok && prev.After(cutoff) {
+		return false
+	}
+	if len(s.reportIPSeen) >= maxFanoutActors {
+		for k, ts := range s.reportIPSeen {
+			if !ts.After(cutoff) {
+				delete(s.reportIPSeen, k)
+			}
+		}
+	}
+	s.reportIPSeen[key] = now.UTC()
+	return true
+}
+
+func (s *CommunityStore) setCachedBan(deviceID string, banned bool) {
+	dev := strings.ToLower(strings.TrimSpace(deviceID))
+	if dev == "" {
+		return
+	}
+	s.cacheMu.Lock()
+	if banned {
+		s.bannedCache[dev] = struct{}{}
+	} else {
+		delete(s.bannedCache, dev)
+	}
+	s.cacheMu.Unlock()
+}
+
+func (s *CommunityStore) setCachedCooldown(deviceID string, until time.Time, now time.Time) {
+	dev := strings.ToLower(strings.TrimSpace(deviceID))
+	if dev == "" {
+		return
+	}
+	s.cacheMu.Lock()
+	for k, ts := range s.cooldownCache {
+		if !ts.After(now.UTC()) {
+			delete(s.cooldownCache, k)
+		}
+	}
+	if until.After(s.cooldownCache[dev]) {
+		s.cooldownCache[dev] = until
+	}
+	s.cacheMu.Unlock()
+}
+
+// IsDeviceCoolingDown reports whether deviceID is currently banned or auto-cooled down (O(1) lock-free of SQLite).
+func (s *CommunityStore) IsDeviceCoolingDown(_ context.Context, deviceID string, now time.Time) bool {
+	if s == nil {
+		return false
+	}
+	dev := strings.ToLower(strings.TrimSpace(deviceID))
+	if dev == "" {
+		return false
+	}
+	s.cacheMu.RLock()
+	_, isBanned := s.bannedCache[dev]
+	until := s.cooldownCache[dev]
+	s.cacheMu.RUnlock()
+	return isBanned || until.After(now.UTC())
+}
+
+func (s *CommunityStore) maybeApplyReportCooldownLocked(ctx context.Context, targetDeviceID, since string, now time.Time) {
+	distinctReporters, err := s.countEligibleReportersLocked(ctx, targetDeviceID, since)
+	if err != nil || distinctReporters < CommunityAutoCooldownReports {
+		return
+	}
+	untilTime := now.UTC().Add(CommunityAutoCooldownHours * time.Hour)
+	until := untilTime.Format(time.RFC3339)
+	s.setCachedCooldown(targetDeviceID, untilTime, now)
+	_, _ = s.db.ExecContext(ctx, `
+		UPDATE community_profiles
+		SET cooldown_until = CASE WHEN COALESCE(cooldown_until, '') < ? THEN ? ELSE cooldown_until END
+		WHERE device_id = ?`,
+		until, until, targetDeviceID,
 	)
-	return err
 }
 
 // SetDeviceBanned toggles the moderation ban flag on a device profile.
@@ -489,6 +684,9 @@ func (s *CommunityStore) SetDeviceBanned(ctx context.Context, deviceID string, b
 		flag = 1
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE community_profiles SET banned = ? WHERE device_id = ?`, flag, deviceID)
+	if err == nil {
+		s.setCachedBan(deviceID, banned)
+	}
 	return err
 }
 

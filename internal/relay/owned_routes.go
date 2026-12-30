@@ -186,6 +186,8 @@ var ownedNodeAllowPatterns = compileOwnedNodePatterns([]string{
 	"POST friends/add",
 	"POST friends/send",
 	"DELETE friends/{id}",
+	"POST friends/{id}/block",
+	"DELETE friends/blocked/{id}",
 	"DELETE friends/requests/{id}",
 	"POST friends/{id}/probe",
 	"GET groups/{id}/files",

@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -125,7 +124,9 @@ func (m *GroupManager) syncRooms(ctx context.Context, onlyRoom string, strict bo
 					continue
 				}
 				if strings.TrimSpace(rm.SealedInvite) != "" {
-					_ = m.acceptSealedInvite(ctx, rm.SealedInvite)
+					if aerr := m.acceptSealedInvite(ctx, rm.SealedInvite); errors.Is(aerr, ErrUnauthorizedPeer) {
+						m.leaveBlockedRoomInviteIfUntracked(ctx, hub, rm.RoomID, rm.SealedInvite)
+					}
 				}
 				if IsSafeGroupIdentifier(rm.RoomID) {
 					memberIDs := make([]string, 0, len(rm.Members))
@@ -191,6 +192,12 @@ func (m *GroupManager) acceptSealedInvite(ctx context.Context, sealedB64 string)
 	if !m.IsFriend(fromDeviceID) {
 		return ErrUnauthorizedPeer
 	}
+	m.mu.RLock()
+	lanMgr := m.lanMgr
+	m.mu.RUnlock()
+	if lanMgr != nil && lanMgr.IsBlocked(fromDeviceID) {
+		return ErrUnauthorizedPeer
+	}
 	friendPubB64, ok := m.friendSignPub(fromDeviceID)
 	if !ok {
 		return ErrUnauthorizedPeer
@@ -228,6 +235,24 @@ func (m *GroupManager) acceptSealedInvite(ctx context.Context, sealedB64 string)
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
+	directPeerID := store.CatGroupModeMulti
+	switch strings.ToLower(strings.TrimSpace(inv.RoomKind)) {
+	case "direct":
+		directPeerID = strings.TrimSpace(fromDeviceID)
+	case "group":
+		directPeerID = store.CatGroupModeMulti
+	default:
+		// Legacy peer invite without roomKind: only recognize default direct-chat titles with <=2 members.
+		if store.IsDefaultDirectRoomName(inv.Name) && len(inv.Members) <= 2 {
+			directPeerID = strings.TrimSpace(fromDeviceID)
+		}
+	}
+	// Do not silently auto-join multi-member group invites from unverified/plaza or muted friends;
+	// actively leave the relay room so we neither leak the 50-room quota nor stall message pruning.
+	if directPeerID == store.CatGroupModeMulti && lanMgr != nil && !lanMgr.AllowsAutoGroupInvite(fromDeviceID) {
+		m.rejectSealedInviteOnHub(ctx, hubURL, inv.RoomID, ack)
+		return nil
+	}
 	myCatIDs := []string{}
 	if exposedIDs, hasPolicy := m.friendExposedCats(ctx, fromDeviceID); hasPolicy {
 		myCatIDs = exposedIDs
@@ -247,18 +272,6 @@ func (m *GroupManager) acceptSealedInvite(ctx context.Context, sealedB64 string)
 			return err
 		}
 		topicID = tp.ID
-	}
-	directPeerID := store.CatGroupModeMulti
-	switch strings.ToLower(strings.TrimSpace(inv.RoomKind)) {
-	case "direct":
-		directPeerID = strings.TrimSpace(fromDeviceID)
-	case "group":
-		directPeerID = store.CatGroupModeMulti
-	default:
-		// Legacy peer invite without roomKind: only recognize default direct-chat titles with <=2 members.
-		if store.IsDefaultDirectRoomName(inv.Name) && len(inv.Members) <= 2 {
-			directPeerID = strings.TrimSpace(fromDeviceID)
-		}
 	}
 	g, err := m.store.UpsertCatGroup(ctx, store.CatGroup{
 		ID:           inv.RoomID,
@@ -668,24 +681,6 @@ func (m *GroupManager) handleRelayRoomEvent(op string, payload json.RawMessage) 
 // localFilePath returns the sandboxed local attachment file path for a downloaded group file.
 func (m *GroupManager) localFilePath(topicID, fileID, name string) (string, error) {
 	return GroupFileLocalPath(m.attachmentsDir, topicID, fileID, name)
-}
-
-func (m *GroupManager) fileIndexPath(topicID string) (string, error) {
-	base := strings.TrimSpace(m.attachmentsDir)
-	topicID = strings.TrimSpace(topicID)
-	if base == "" || !IsSafeIdentifier(topicID) {
-		return "", ErrInvalidGroupIdentifier
-	}
-	baseAbs, err := filepath.Abs(base)
-	if err != nil {
-		return "", err
-	}
-	baseClean := filepath.Clean(baseAbs)
-	topicDir := filepath.Clean(filepath.Join(baseClean, topicID))
-	if !procutil.HasPathPrefix(topicDir, baseClean) || procutil.SamePath(topicDir, baseClean) {
-		return "", ErrInvalidGroupIdentifier
-	}
-	return filepath.Join(topicDir, ".group_files.json"), nil
 }
 
 func (m *GroupManager) saveFileRefs(topicID string, refs []GroupFileRef) {

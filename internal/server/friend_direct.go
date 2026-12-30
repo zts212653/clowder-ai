@@ -278,9 +278,9 @@ func (s *Server) handleIncomingFriendDirectMessage(ctx context.Context, mgr *fri
 
 	allowedWake := wakeIDs
 	needConfirm := false
-	if len(wakeIDs) > 0 && friends.EffectiveReplyPolicy(msg.Friend) != friends.ReplyPolicyAuto {
+	if len(wakeIDs) > 0 && (friends.EffectiveReplyPolicy(msg.Friend) != friends.ReplyPolicyAuto || !friends.ShouldAutoWakeCat(msg.Friend)) {
 		allowedWake = nil
-		needConfirm = true
+		needConfirm = !msg.Friend.Muted
 	}
 
 	var prepareAtts func(topicID string) ([]store.Attachment, error)

@@ -1,4 +1,4 @@
-import { BellOff, Check, EyeOff, Terminal } from "lucide-react";
+import { BellOff, Check, EyeOff, ShieldAlert, Terminal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Agent, type FriendsSnapshot, type FriendView } from "../../lib/api";
 import {
@@ -11,7 +11,7 @@ import {
 import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import "../../ui/OutboundSafetyUI.css";
-import { FriendPolicyConfirmModal, RemoveFriendConfirmModal } from "./FriendConfirmModals";
+import { BlockFriendConfirmModal, FriendPolicyConfirmModal, RemoveFriendConfirmModal } from "./FriendConfirmModals";
 import { FriendDetailHeader } from "./FriendDetailHeader";
 import "./FriendDetailPane.css";
 import {
@@ -374,6 +374,173 @@ function FriendPolicyAndNoteCard({
   );
 }
 
+function FriendReceptionSwitchesCard({
+  friend,
+  saving,
+  onSavePrivacy,
+}: {
+  friend: FriendView;
+  saving: boolean;
+  onSavePrivacy: (
+    patch: Parameters<typeof api.updateFriend>[1],
+    okMessage?: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+}) {
+  const { L } = useI18n();
+  const autoWake = friend.incomingCatWake !== "manual";
+  return (
+    <div className="friends-card">
+      <div className="fd-sec-block">
+        <div className="mute-toggle-row">
+          <div className="mute-toggle-meta">
+            <div className="mute-toggle-title">
+              <ShieldAlert size={13.5} strokeWidth={1.85} className="muted-ico" aria-hidden="true" />
+              <span>{L("新来信自动唤醒接待猫", "Auto-wake reception cat on new mail")}</span>
+            </div>
+            <div className="mute-toggle-desc">
+              {L(
+                "关闭时（广场新好友默认关闭），对方主动发来的新来信只落盘标未读、不自动唤猫消耗额度；开启免打扰时同样不自动唤猫",
+                "When off (default for plaza knocks), unsolicited mail stays unread without burning tokens waking a cat; muted friends also never auto-wake",
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoWake}
+            aria-label={L("新来信自动唤醒接待猫", "Auto-wake reception cat on new mail")}
+            className={`toggle-switch${autoWake ? " is-on" : ""}`}
+            disabled={saving}
+            onClick={() => {
+              const nextWake = autoWake ? "manual" : "auto";
+              void onSavePrivacy(
+                { incomingCatWake: nextWake },
+                nextWake === "auto"
+                  ? L("已开启新来信自动唤猫", "Auto-wake enabled for new mail")
+                  : L("已设为新来信仅留未读，不自动唤猫", "New mail will stay unread without auto-waking cats"),
+              );
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="fd-sec-block">
+        <div className="mute-toggle-row">
+          <div className="mute-toggle-meta">
+            <div className="mute-toggle-title">
+              <BellOff size={13.5} strokeWidth={1.85} className="muted-ico" aria-hidden="true" />
+              <span>{L("消息免打扰", "Mute notifications")}</span>
+            </div>
+            <div className="mute-toggle-desc">
+              {L(
+                "静音与 TA 的 1 对 1 对话：不弹窗响铃、不计入全局红数、不自动唤猫，待审批与 @ 我仍安静可见",
+                "Silence 1-on-1 alerts, badge counts, and auto-wake; approvals and @mentions stay quietly visible",
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(friend.muted)}
+            aria-label={L("消息免打扰", "Mute notifications")}
+            className={`toggle-switch${friend.muted ? " is-on" : ""}`}
+            disabled={saving}
+            onClick={() => {
+              const nextMuted = !friend.muted;
+              void onSavePrivacy(
+                { muted: nextMuted },
+                nextMuted ? L("已开启消息免打扰", "Notifications muted") : L("已恢复消息提醒", "Notifications unmuted"),
+              );
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function useFriendDangerActions(
+  friend: FriendView,
+  onAfterRemove: (next: FriendsSnapshot) => void,
+  onFlashNotice: (text: string, isError?: boolean) => void,
+) {
+  const { L } = useI18n();
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const [blockOpen, setBlockOpen] = useState(false);
+  const [blocking, setBlocking] = useState(false);
+  const [blockError, setBlockError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRemoveOpen(false);
+    setRemoveError(null);
+    setBlockOpen(false);
+    setBlockError(null);
+  }, [friend.deviceId]);
+
+  const confirmRemove = useCallback(async () => {
+    setRemoving(true);
+    setRemoveError(null);
+    try {
+      const next = await api.removeFriend(friend.deviceId);
+      setRemoveOpen(false);
+      onAfterRemove(next);
+      onFlashNotice(
+        L(
+          `已移除好友「${friend.name}」，其公钥已失效（已有群聊需在群设置中单独退出）`,
+          `Removed ${friend.name}; public key revoked (leave existing groups from Group Settings if needed)`,
+        ),
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : L("移除失败", "Remove failed");
+      setRemoveError(msg);
+      onFlashNotice(msg, true);
+    } finally {
+      setRemoving(false);
+    }
+  }, [friend.deviceId, friend.name, onAfterRemove, onFlashNotice, L]);
+
+  const confirmBlock = useCallback(async (reportSpam: boolean) => {
+    setBlocking(true);
+    setBlockError(null);
+    try {
+      const res = await api.blockFriend(friend.deviceId, {
+        report: reportSpam,
+        reason: reportSpam ? L("群发广告或骚扰消息", "Mass broadcast or spam") : "",
+      });
+      setBlockOpen(false);
+      onAfterRemove(res.snapshot);
+      onFlashNotice(
+        res.reported
+          ? L(`已拉黑「${friend.name}」并向中继举报`, `Blocked "${friend.name}" and reported to relay`)
+          : L(`已拉黑「${friend.name}」，协议层将拒收对方一切来信与敲门`, `Blocked "${friend.name}" at the protocol layer`),
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : L("拉黑失败", "Block failed");
+      setBlockError(msg);
+      onFlashNotice(msg, true);
+    } finally {
+      setBlocking(false);
+    }
+  }, [friend.deviceId, friend.name, onAfterRemove, onFlashNotice, L]);
+
+  return {
+    removeOpen,
+    removing,
+    removeError,
+    openRemove: () => { setRemoveError(null); setRemoveOpen(true); },
+    closeRemove: () => { setRemoveError(null); setRemoveOpen(false); },
+    confirmRemove,
+    blockOpen,
+    blocking,
+    blockError,
+    openBlock: () => { setBlockError(null); setBlockOpen(true); },
+    closeBlock: () => { setBlockError(null); setBlockOpen(false); },
+    confirmBlock,
+  };
+}
+
 export function FriendDetailPane({
   friend,
   agents,
@@ -394,15 +561,11 @@ export function FriendDetailPane({
   const { L } = useI18n();
   const [connOpen, setConnOpen] = useState(false);
   const [savingPrivacy, setSavingPrivacy] = useState(false);
-  const [removeModalOpen, setRemoveModalOpen] = useState(false);
-  const [removing, setRemoving] = useState(false);
-  const [removeError, setRemoveError] = useState<string | null>(null);
   const topAnchorRef = useRef<HTMLDivElement>(null);
+  const danger = useFriendDangerActions(friend, onAfterRemove, onFlashNotice);
 
   useEffect(() => {
     setConnOpen(false);
-    setRemoveModalOpen(false);
-    setRemoveError(null);
   }, [friend.deviceId]);
 
   const handleSavePrivacy = useCallback(
@@ -425,28 +588,6 @@ export function FriendDetailPane({
     },
     [friend.deviceId, onSnapshotChange, onFlashNotice, L],
   );
-
-  const handleConfirmRemove = useCallback(async () => {
-    setRemoving(true);
-    setRemoveError(null);
-    try {
-      const next = await api.removeFriend(friend.deviceId);
-      setRemoveModalOpen(false);
-      onAfterRemove(next);
-      onFlashNotice(
-        L(
-          `已移除好友「${friend.name}」，其公钥已失效（已有群聊需在群设置中单独退出）`,
-          `Removed ${friend.name}; public key revoked (leave existing groups from Group Settings if needed)`,
-        ),
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : L("移除失败", "Remove failed");
-      setRemoveError(msg);
-      onFlashNotice(msg, true);
-    } finally {
-      setRemoving(false);
-    }
-  }, [friend.deviceId, friend.name, onAfterRemove, onFlashNotice, L]);
 
   const effectiveRelay = friend.relayUrl || fallbackRelayUrl || "";
   const showRelay = !publicRelayDisabled || Boolean(fallbackRelayUrl);
@@ -473,10 +614,8 @@ export function FriendDetailPane({
         onCopyText={onCopyText}
         onSnapshotChange={onSnapshotChange}
         onFlashNotice={onFlashNotice}
-        onRequestRemove={() => {
-          setRemoveError(null);
-          setRemoveModalOpen(true);
-        }}
+        onRequestRemove={danger.openRemove}
+        onRequestBlock={danger.openBlock}
       />
 
       <FriendBidirectionalCatsCard
@@ -499,37 +638,11 @@ export function FriendDetailPane({
         onSavePrivacy={handleSavePrivacy}
       />
 
-      <div className="friends-card fd-sec-block">
-        <div className="mute-toggle-row">
-          <div className="mute-toggle-meta">
-            <div className="mute-toggle-title">
-              <BellOff size={13.5} strokeWidth={1.85} className="muted-ico" aria-hidden="true" />
-              <span>{L("消息免打扰", "Mute notifications")}</span>
-            </div>
-            <div className="mute-toggle-desc">
-              {L(
-                "静音与 TA 的 1 对 1 对话：不弹窗响铃、不计入全局红数，待审批与 @ 我仍安静可见",
-                "Silence 1-on-1 alerts and global badge counts; approvals and @mentions stay quietly visible",
-              )}
-            </div>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={Boolean(friend.muted)}
-            aria-label={L("消息免打扰", "Mute notifications")}
-            className={`toggle-switch${friend.muted ? " is-on" : ""}`}
-            disabled={savingPrivacy}
-            onClick={() => {
-              const nextMuted = !friend.muted;
-              void handleSavePrivacy(
-                { muted: nextMuted },
-                nextMuted ? L("已开启消息免打扰", "Notifications muted") : L("已恢复消息提醒", "Notifications unmuted"),
-              );
-            }}
-          />
-        </div>
-      </div>
+      <FriendReceptionSwitchesCard
+        friend={friend}
+        saving={savingPrivacy}
+        onSavePrivacy={handleSavePrivacy}
+      />
 
       {!remoteMode && (
         <>
@@ -548,15 +661,20 @@ export function FriendDetailPane({
             </button>
           </div>
           <RemoveFriendConfirmModal
-            open={removeModalOpen}
+            open={danger.removeOpen}
             friendName={friend.name}
-            busy={removing}
-            errorMessage={removeError}
-            onCancel={() => {
-              setRemoveError(null);
-              setRemoveModalOpen(false);
-            }}
-            onConfirm={handleConfirmRemove}
+            busy={danger.removing}
+            errorMessage={danger.removeError}
+            onCancel={danger.closeRemove}
+            onConfirm={danger.confirmRemove}
+          />
+          <BlockFriendConfirmModal
+            open={danger.blockOpen}
+            friendName={friend.name}
+            busy={danger.blocking}
+            errorMessage={danger.blockError}
+            onCancel={danger.closeBlock}
+            onConfirm={danger.confirmBlock}
           />
         </>
       )}

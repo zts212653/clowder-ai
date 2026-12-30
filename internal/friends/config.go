@@ -120,9 +120,13 @@ type Friend struct {
 	LastContactAt  string      `json:"lastContactAt,omitempty"`
 
 	// Local-only privacy policy. Never populated from remote handshake payloads.
-	ShareNote     string   `json:"shareNote,omitempty"`
-	ExposedCatIDs []string `json:"exposedCatIds,omitempty"`
-	Muted         bool     `json:"muted,omitempty"`
+	ShareNote       string   `json:"shareNote,omitempty"`
+	ExposedCatIDs   []string `json:"exposedCatIds,omitempty"`
+	Muted           bool     `json:"muted,omitempty"`
+	IncomingCatWake string   `json:"incomingCatWake,omitempty"` // "" | "auto" | "manual"
+	Source          string   `json:"source,omitempty"`          // "" | "plaza"
+	SourceLabel     string   `json:"sourceLabel,omitempty"`     // original plaza display name snapshot
+	SourceNote      string   `json:"sourceNote,omitempty"`      // original knock note snapshot
 }
 
 // FriendRequest represents a pending incoming or outgoing friend request persisted in friends.json.
@@ -135,6 +139,8 @@ type FriendRequest struct {
 	DeviceName  string      `json:"deviceName,omitempty"`
 	Alias       string      `json:"alias,omitempty"`
 	Note        string      `json:"note,omitempty"`
+	Source      string      `json:"source,omitempty"`
+	SourceLabel string      `json:"sourceLabel,omitempty"`
 	RelayURL    string      `json:"relayUrl,omitempty"`
 	LANAddrs    []string    `json:"lanAddrs,omitempty"`
 	Cats        []FriendCat `json:"cats,omitempty"`
@@ -163,6 +169,7 @@ type FileState struct {
 	IncomingRequests []FriendRequest `json:"incomingRequests,omitempty"`
 	OutgoingRequests []FriendRequest `json:"outgoingRequests,omitempty"`
 	Threads          []ThreadRoute   `json:"threads,omitempty"`
+	BlockedDeviceIDs []string        `json:"blockedDeviceIds,omitempty"`
 }
 
 // FriendCard is returned to the UI/CLI to share this host's permanent Friend ID and offline card.
@@ -345,6 +352,7 @@ func (fs *fileStore) snapshot() FileState {
 		IncomingRequests: make([]FriendRequest, len(fs.state.IncomingRequests)),
 		OutgoingRequests: make([]FriendRequest, len(fs.state.OutgoingRequests)),
 		Threads:          make([]ThreadRoute, len(fs.state.Threads)),
+		BlockedDeviceIDs: append([]string(nil), fs.state.BlockedDeviceIDs...),
 	}
 	if fs.state.Activated != nil {
 		cp.Activated = boolPtr(*fs.state.Activated)
@@ -440,6 +448,16 @@ func (fs *fileStore) upsertFriend(f Friend) error {
 			f.ShareNote = existing.ShareNote
 			f.ExposedCatIDs = append([]string(nil), existing.ExposedCatIDs...)
 			f.Muted = existing.Muted
+			f.IncomingCatWake = existing.IncomingCatWake
+			if existing.Source != "" {
+				f.Source = existing.Source
+			}
+			if existing.SourceLabel != "" {
+				f.SourceLabel = existing.SourceLabel
+			}
+			if existing.SourceNote != "" {
+				f.SourceNote = existing.SourceNote
+			}
 			fs.state.Friends[i] = f
 			return fs.saveLocked()
 		}
@@ -452,7 +470,7 @@ func (fs *fileStore) upsertFriend(f Friend) error {
 	return fs.saveLocked()
 }
 
-func (fs *fileStore) updateFriendMeta(deviceID string, name *string, manualLANAddrs *[]string, replyPolicy, shareNote *string, exposedCatIDs *[]string, muted *bool) (Friend, bool, error) {
+func (fs *fileStore) updateFriendMeta(deviceID string, name *string, manualLANAddrs *[]string, replyPolicy, shareNote *string, exposedCatIDs *[]string, muted *bool, incomingCatWake *string) (Friend, bool, error) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 	if fs.closed {
@@ -483,6 +501,9 @@ func (fs *fileStore) updateFriendMeta(deviceID string, name *string, manualLANAd
 		}
 		if muted != nil {
 			fs.state.Friends[i].Muted = *muted
+		}
+		if incomingCatWake != nil {
+			fs.state.Friends[i].IncomingCatWake = *incomingCatWake
 		}
 		if err := fs.saveLocked(); err != nil {
 			fs.state.Friends[i] = prev

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"slices"
@@ -20,6 +21,7 @@ import (
 // SetSocialManager attaches the local Cat Social manager.
 func (s *Server) SetSocialManager(mgr *friends.SocialManager) {
 	s.remoteState.social = mgr
+	s.syncSocialFriendsAntiSpamHooks()
 }
 
 func (s *Server) registerSocialRoutes() {
@@ -84,6 +86,15 @@ func (s *Server) handleUpdateSocialConfig(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	if fm := s.friendsManager(); fm != nil {
+		if id := strings.TrimSpace(patch.BlockDeviceID); id != "" {
+			_, _ = fm.BlockDevice(r.Context(), id)
+			s.leaveDirectGroupsForBlockedPeer(r.Context(), id)
+		}
+		if id := strings.TrimSpace(patch.UnblockDeviceID); id != "" {
+			_, _ = fm.UnblockDevice(r.Context(), id)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"config": cfg})
 }
@@ -300,7 +311,8 @@ func (s *Server) handleListSocialMembers(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
-	members, err := mgr.ListMembers(r.Context(), r.URL.Query().Get("circle"), r.URL.Query().Get("q"), limit)
+	offset, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("offset")))
+	members, err := mgr.ListMembersPage(r.Context(), r.URL.Query().Get("circle"), r.URL.Query().Get("q"), limit, offset)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -531,6 +543,10 @@ type socialKnockRequest struct {
 }
 
 func (s *Server) executeSocialKnock(ctx context.Context, in socialKnockPayload) (friends.AddFriendResult, error) {
+	return s.executeSocialKnockWithOrigin(ctx, in, false)
+}
+
+func (s *Server) executeSocialKnockWithOrigin(ctx context.Context, in socialKnockPayload, isAgent bool) (friends.AddFriendResult, error) {
 	if err := validateSocialKnockPayload(&in); err != nil {
 		return friends.AddFriendResult{}, err
 	}
@@ -539,6 +555,9 @@ func (s *Server) executeSocialKnock(ctx context.Context, in socialKnockPayload) 
 		return friends.AddFriendResult{}, errors.New("friends manager unavailable")
 	}
 	devID := in.DeviceID
+	if ok, reason := s.broadcastGuard().canLocalKnock(isAgent, devID, time.Now()); !ok {
+		return friends.AddFriendResult{}, fmt.Errorf("%w: %s", friends.ErrRateLimited, reason)
+	}
 	targetInput := friends.FormatFriendID(devID)
 	if in.SignPub != "" {
 		if pubRaw, err := relay.DecodeB64U(in.SignPub); err == nil && len(pubRaw) == 65 && relay.KeyIDFromPublicBytes(pubRaw) == devID {
@@ -556,7 +575,14 @@ func (s *Server) executeSocialKnock(ctx context.Context, in socialKnockPayload) 
 			}
 		}
 	}
-	return fm.AddByInput(ctx, targetInput, "", in.Intro)
+	res, err := fm.AddByInputWithOptions(ctx, targetInput, "", in.Intro, friends.AddFriendOptions{
+		Source:      friends.FriendSourcePlaza,
+		SourceLabel: in.DisplayName,
+	})
+	if err == nil {
+		s.broadcastGuard().recordLocalKnock(isAgent, devID, time.Now())
+	}
+	return res, err
 }
 
 func (s *Server) handleSocialKnock(w http.ResponseWriter, r *http.Request) {
@@ -601,8 +627,12 @@ func (s *Server) handleSocialKnock(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	res, err := s.executeSocialKnock(r.Context(), req.socialKnockPayload)
+	res, err := s.executeSocialKnockWithOrigin(r.Context(), req.socialKnockPayload, strings.TrimSpace(req.FromAgentID) != "")
 	if err != nil {
+		if errors.Is(err, friends.ErrRateLimited) {
+			writeErr(w, http.StatusTooManyRequests, err)
+			return
+		}
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}

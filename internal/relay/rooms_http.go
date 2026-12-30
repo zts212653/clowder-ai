@@ -427,6 +427,12 @@ func (h *Hub) handleRoomAddMember(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
+	now := time.Now().UTC()
+	if h.isCommunityDeviceCoolingDown(r.Context(), devID, now) ||
+		!h.fanout.allowRoomInvite(devID, strings.ToLower(strings.TrimSpace(req.DeviceID)), now) {
+		http.Error(w, "room invite rate limit exceeded", http.StatusTooManyRequests)
+		return
+	}
 	members, added, err := rs.AddMember(r.Context(), roomID, devID, req.DeviceID, req.SignPub, req.SealedInvite)
 	if err != nil {
 		writeRoomError(w, err)

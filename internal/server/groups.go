@@ -364,19 +364,23 @@ func (s *Server) handleIncomingGroupMessage(ctx context.Context, mgr *friends.Gr
 	wakeIDs := resolveLocalGroupWakeTargets(ev, myID)
 	allowedWake := wakeIDs
 	needConfirm := false
+	senderBlocked := !ev.FromMe && s.friendsManager() != nil && s.friendsManager().IsBlocked(ev.SenderDeviceID)
 	if !ev.FromMe && len(wakeIDs) > 0 {
-		effectivePolicy := store.EffectiveGroupWakePolicy(ev.Group, isDirect)
-		switch effectivePolicy {
-		case store.GroupWakeAll:
-			// Explicitly allow any group member to wake local cats.
-		case store.GroupWakeFriends:
-			if !mgr.IsFriend(ev.SenderDeviceID) {
+		if senderBlocked {
+			allowedWake = nil
+		} else {
+			effectivePolicy := store.EffectiveGroupWakePolicy(ev.Group, isDirect)
+			switch effectivePolicy {
+			case store.GroupWakeAll:
+			case store.GroupWakeFriends:
+				if !mgr.IsFriend(ev.SenderDeviceID) {
+					needConfirm = true
+					allowedWake = nil
+				}
+			default:
 				needConfirm = true
 				allowedWake = nil
 			}
-		default:
-			needConfirm = true
-			allowedWake = nil
 		}
 	}
 
@@ -395,7 +399,7 @@ func (s *Server) handleIncomingGroupMessage(ctx context.Context, mgr *friends.Gr
 		attachments = append(attachments, friends.BuildLazyAttachment(ev.Group.ID, fref))
 	}
 
-	mentionedMe := !ev.FromMe && friends.IsHumanMentioned(ev.Wire.Mentions, myID, !isDirect)
+	mentionedMe := !ev.FromMe && !senderBlocked && friends.IsHumanMentioned(ev.Wire.Mentions, myID, !isDirect)
 	msg, err := s.engine.DeliverGroupIncoming(ctx, engine.GroupIncomingDelivery{
 		GroupID:           ev.Group.ID,
 		GroupName:         ev.Group.Name,

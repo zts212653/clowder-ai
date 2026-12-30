@@ -186,10 +186,10 @@ func (m *SocialManager) UpdateConfig(patch SocialConfigPatch) (SocialLocalConfig
 	if patch.Policy != nil {
 		next.Policy = *patch.Policy
 	}
-	if id := strings.TrimSpace(patch.BlockDeviceID); id != "" {
+	if id := normalizeBlockedDeviceID(patch.BlockDeviceID); id != "" {
 		next.BlockedDeviceIDs = appendUniqueSocialString(next.BlockedDeviceIDs, id)
 	}
-	if id := strings.TrimSpace(patch.UnblockDeviceID); id != "" {
+	if id := normalizeBlockedDeviceID(patch.UnblockDeviceID); id != "" {
 		next.BlockedDeviceIDs = removeSocialString(next.BlockedDeviceIDs, id)
 	}
 	if patch.ResetPromptState {
@@ -404,8 +404,42 @@ func (m *SocialManager) ListFeed(ctx context.Context, circleID, query string, li
 	return filtered, nil
 }
 
-// ListMembers fetches published profiles and filters locally blocked devices.
+// IsBlocked reports whether deviceID is in the local social block list.
+func (m *SocialManager) IsBlocked(deviceID string) bool {
+	if m == nil {
+		return false
+	}
+	target := strings.ToLower(strings.TrimSpace(deviceID))
+	if target == "" {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, id := range m.cfg.BlockedDeviceIDs {
+		if strings.EqualFold(strings.TrimSpace(id), target) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsGateClosed reports whether this host's plaza profile is published with gateMode == "closed".
+func (m *SocialManager) IsGateClosed() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return strings.EqualFold(strings.TrimSpace(m.cfg.Draft.GateMode), "closed")
+}
+
+// ListMembers fetches the first page of published profiles and filters locally blocked devices.
 func (m *SocialManager) ListMembers(ctx context.Context, circleID, query string, limit int) ([]relay.CommunityProfile, error) {
+	return m.ListMembersPage(ctx, circleID, query, limit, 0)
+}
+
+// ListMembersPage fetches paginated published profiles and filters locally blocked devices.
+func (m *SocialManager) ListMembersPage(ctx context.Context, circleID, query string, limit, offset int) ([]relay.CommunityProfile, error) {
 	if ok, reason := m.Available(); !ok {
 		return nil, errors.New(reason)
 	}
@@ -418,6 +452,9 @@ func (m *SocialManager) ListMembers(ctx context.Context, circleID, query string,
 	}
 	if limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
+	}
+	if offset > 0 {
+		q.Set("offset", strconv.Itoa(offset))
 	}
 	reqPath := "/relay/community/members"
 	if enc := q.Encode(); enc != "" {
@@ -542,7 +579,9 @@ func (m *SocialManager) blockedSet() map[string]struct{} {
 	defer m.mu.RUnlock()
 	set := make(map[string]struct{}, len(m.cfg.BlockedDeviceIDs))
 	for _, id := range m.cfg.BlockedDeviceIDs {
-		set[id] = struct{}{}
+		if norm := normalizeBlockedDeviceID(id); norm != "" {
+			set[norm] = struct{}{}
+		}
 	}
 	return set
 }
