@@ -12,7 +12,7 @@ import type {
   WorktreeEntry,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { canBrowseWorktree } from "../lib/worktree";
+import { canBrowseWorktree, worktreeKey } from "../lib/worktree";
 import { AVATAR_SIZE, AgentAvatar } from "./AgentAvatar";
 import { shortenHomePath } from "./FolderPickerPopover";
 import { RefreshSpinner, WaitingDots, WorkingIndicator } from "./WorkingIndicator";
@@ -258,7 +258,7 @@ interface WorktreeRowRightControlsProps {
   onClose: () => void;
   onBrowseWorktree: (wt: BrowsingWorktree) => void;
   onQuotePath: (refText: string) => void;
-  onToggleConfirm: (path: string | null) => void;
+  onToggleConfirm: (key: string | null) => void;
 }
 
 function WorktreeRowRightControls({
@@ -321,7 +321,7 @@ function WorktreeRowRightControls({
             aria-label={L(`移除 ${wt.branch}`, `Remove ${wt.branch}`)}
             onClick={(e) => {
               e.stopPropagation();
-              onToggleConfirm(isConfirming ? null : wt.path);
+              onToggleConfirm(isConfirming ? null : worktreeKey(wt));
             }}
           >
             <Trash2 size={13} strokeWidth={1.85} />
@@ -338,7 +338,7 @@ function WorktreeRowRightControls({
           aria-label={L(`移除 ${wt.branch}`, `Remove ${wt.branch}`)}
           onClick={(e) => {
             e.stopPropagation();
-            onToggleConfirm(wt.path);
+            onToggleConfirm(worktreeKey(wt));
           }}
         >
           <Trash2 size={13} strokeWidth={1.85} />
@@ -444,13 +444,13 @@ interface WorktreeRowProps {
   topicId: string;
   projectId: string;
   agents: Agent[];
-  confirmPath: string | null;
+  confirmKey: string | null;
   busyPath: string | null;
   onClose: () => void;
   onSelectTopic: (topicId: string) => void;
   onBrowseWorktree: (wt: BrowsingWorktree) => void;
   onQuotePath: (refText: string) => void;
-  onToggleConfirm: (path: string | null) => void;
+  onToggleConfirm: (key: string | null) => void;
   onRemove: (path: string) => void;
 }
 
@@ -459,7 +459,7 @@ export function WorktreeRow({
   topicId,
   projectId,
   agents,
-  confirmPath,
+  confirmKey,
   busyPath,
   onClose,
   onSelectTopic,
@@ -470,7 +470,7 @@ export function WorktreeRow({
 }: WorktreeRowProps) {
   const isWorking = wt.agents.some((a) => a.working);
   const isCurrent = !wt.isMain && Boolean(wt.isCurrentTopic);
-  const isConfirming = confirmPath === wt.path;
+  const isConfirming = confirmKey === worktreeKey(wt);
   const isBusy = busyPath === wt.path || busyPath === "__all__";
 
   const handleRowClick = () => {
