@@ -14,13 +14,24 @@ test("a duplicate saved elsewhere restores a missing favorite without reordering
         : { stickers: [] });
       await stickersApi.saveStickerFromAttachment("/sample.png");
       assert.equal(hasLoadedStickers(), false);
-      assert.deepEqual(await stickersApi.listStickers(), []);
+      assert.deepEqual(updates.at(-1), ["shared"]);
+      const initial = Promise.withResolvers<Response>();
+      const respond = globalThis.fetch;
+      globalThis.fetch = (url, init) => init?.method === "POST" ? respond(url, init) : initial.promise;
+      const firstList = stickersApi.listStickers();
+      await stickersApi.saveStickerFromAttachment("/sample.png");
+      initial.resolve(Response.json({ stickers: [{ id: "other" }] }));
+      assert.deepEqual((await firstList).map((item) => item.id), ["shared", "other"]);
+      globalThis.fetch = respond;
+      assert.equal(hasLoadedStickers(), true);
+      assert.deepEqual(await stickersApi.listStickers(true), []);
+      updates.length = 0;
       const file = new File(["sample"], "sample.png", { type: "image/png" });
       assert.equal((await stickersApi.uploadSticker(file)).duplicate, true);
       assert.deepEqual(updates.at(-1), ["shared"]);
       await stickersApi.uploadSticker(file);
       assert.deepEqual((await stickersApi.listStickers()).map((item) => item.id), ["shared"]);
-      assert.equal(updates.length, 2);
+      assert.equal(updates.length, 1);
 
       const pending = Promise.withResolvers<Response>();
       globalThis.fetch = async (_, init) => init?.method === "POST"

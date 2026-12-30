@@ -32,11 +32,11 @@ function ensureStickersHostScope(): void {
   }
 }
 
-function setStickersCache(next: LocalSticker[], scopeHostId = relayClient.getActiveHostId()): LocalSticker[] {
+function setStickersCache(next: LocalSticker[], scopeHostId: string, complete = true): LocalSticker[] {
   if (scopeHostId !== relayClient.getActiveHostId()) return next;
   loadedHostId = scopeHostId;
   cachedStickers = next;
-  loadedOnce = true;
+  loadedOnce = complete;
   for (const fn of Array.from(listeners)) {
     try {
       fn(next);
@@ -84,10 +84,10 @@ function cacheSavedSticker(sticker: LocalSticker, scopeHost: string): void {
   ensureStickersHostScope();
   // A pending list may still reflect the snapshot before this save.
   inFlightList?.saved.set(sticker.id, sticker);
-  if (!loadedOnce) return;
   // Another window may have saved this sticker since our last list request.
   if (cachedStickers.some((item) => item.id === sticker.id)) return;
-  setStickersCache([sticker, ...cachedStickers], scopeHost);
+  // Publish even after a failed list, but keep the next full load enabled.
+  setStickersCache([sticker, ...cachedStickers], scopeHost, loadedOnce);
 }
 
 export const stickersApi = {
