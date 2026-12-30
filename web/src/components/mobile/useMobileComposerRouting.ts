@@ -18,7 +18,7 @@ import { computeDraftRoutingPreview, summarizeRoutingPreview } from "../../lib/r
 import {
   isOffEffort,
   formatEffortShort,
-  resolveEffortTier,
+  resolveAgentTopicEffort,
   type EffortTier,
 } from "../../lib/topicEffort";
 import { useUIStyle } from "../../lib/uiStyle";
@@ -55,11 +55,12 @@ function resolvePrimaryEffortDisplay(
   L: (zh: string, en: string) => string,
 ): PrimaryEffortDisplay | null {
   if (!primaryEffortAgent) return null;
-  const ov = (agentEfforts[primaryEffortAgent.id] ?? "").trim();
-  const global = (primaryEffortAgent.reasoningEffort ?? "").trim();
-  const meta = effortMetaById.get(primaryEffortAgent.id) ?? { efforts: [], defaultEffort: "" };
-  const effective = ov || global || meta.defaultEffort;
-  const tier = resolveEffortTier(effective, meta.efforts);
+  const state = resolveAgentTopicEffort(
+    primaryEffortAgent,
+    agentEfforts,
+    effortMetaById.get(primaryEffortAgent.id),
+  );
+  const { override: ov, global, effective, tier } = state;
   const label = ov || global
     ? formatEffortShort(ov || global)
     : effective && !isOffEffort(effective)

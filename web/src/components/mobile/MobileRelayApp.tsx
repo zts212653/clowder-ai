@@ -17,12 +17,11 @@ import {
 } from "../../lib/sidebarCatGroups";
 import { relayClient } from "../../lib/relayClient";
 import { shouldOpenDevicesSheetOnBoot } from "../../lib/relayClientHelpers";
-import { resolveAgentRuntimeDisplay } from "../../lib/topicEffort";
 import { collectTopicImages, resolveLightboxGallery, type LightboxOpenRequest } from "../../lib/topicImages";
 import { UIStyleContext } from "../../lib/uiStyle";
 import { toast } from "../../lib/toast";
-import { resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
 import { TopicLinkProvider } from "../../ui/TopicLinkContext";
+import { buildAgentRuntimeMetaMap } from "../chat/chatDerived";
 import {
   EvolutionDetailOpenerContext,
   type EvolutionDetailOpenOptions,
@@ -32,7 +31,6 @@ import { MobileChatsTab } from "./MobileChatsTab";
 import { useMobileFilePreview } from "./MobileFilePreviewSheet";
 import { MobileHeader } from "./MobileHeader";
 import { MobileInboxTab } from "./MobileInboxSheet";
-import type { AgentRuntimeBadgeMeta } from "./MobileMessageItem";
 import { MobileRelayOverlays, MobileTabBar, useMobileEvolutionDetail } from "./MobileRelayOverlays";
 import { MobileTabLoadingFallback } from "./MobileTabChrome";
 import { MobileTimelineView } from "./MobileTimelineView";
@@ -52,27 +50,6 @@ import "./MobileShellNav.css";
 
 const MobileFriendsTab = lazy(() => import("./MobileFriendsSheet"));
 const MobileWorkbenchView = lazy(() => import("./workbench/MobileWorkbenchView"));
-
-function buildAgentRuntimeMetaMap(
-  agents: import("../../lib/api").Agent[],
-  harnesses: import("../../lib/api").DetectedHarness[],
-  agentEfforts: Record<string, string> | undefined,
-): Map<string, AgentRuntimeBadgeMeta> {
-  const map = new Map<string, AgentRuntimeBadgeMeta>();
-  for (const a of agents) {
-    const ov = agentEfforts?.[a.id];
-    const display = resolveAgentRuntimeDisplay(a, harnesses, ov);
-    const formatted = resolveFormattedAgentRuntime(a, harnesses, ov);
-    map.set(a.id, {
-      line: formatted.fullText,
-      modelBadge: display.modelShortLabel,
-      effortBadge: display.effortLabel,
-      effortTier: display.effortTier,
-      effortOverridden: display.effortSource === "topic",
-    });
-  }
-  return map;
-}
 
 function useMobileRelayState(showToast: (msg: string) => void, closeSheet: () => void) {
   const ensureDefaultTopicRef = useRef<(topics: import("../../lib/api").Topic[]) => void>(() => {});

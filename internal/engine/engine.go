@@ -300,32 +300,6 @@ func (e *Engine) getResolvedAgent(ctx context.Context, id string) (store.Agent, 
 	return ag, nil
 }
 
-func (e *Engine) resolveTurnEffort(ctx context.Context, tp store.Topic, agent store.Agent, cliSessID, lastEffort, turnOverride string) (runEffort, recordedLastEffort, effectiveEffort, effortSource string) {
-	if ov := strings.TrimSpace(turnOverride); ov != "" {
-		return ov, ov, ov, "turn"
-	}
-	if ov := strings.TrimSpace(tp.AgentEfforts[agent.ID]); ov != "" {
-		return ov, ov, ov, "topic"
-	}
-	if global := strings.TrimSpace(agent.ReasoningEffort); global != "" {
-		return global, global, global, "agent"
-	}
-	e.hooks.mu.RLock()
-	lookup := e.hooks.turns.defaultEffort
-	e.hooks.mu.RUnlock()
-	var def string
-	if lookup != nil {
-		def = strings.TrimSpace(lookup(ctx, agent.Adapter, agent.Model))
-	}
-	if cliSessID != "" && strings.TrimSpace(lastEffort) != "" && strings.EqualFold(strings.TrimSpace(agent.Adapter), "codex") && def != "" {
-		return def, "", def, "default"
-	}
-	if def != "" {
-		return "", "", def, "default"
-	}
-	return "", "", "", ""
-}
-
 func New(st *store.Store, runners *runtime.Registry) *Engine {
 	return &Engine{
 		store:       st,

@@ -83,6 +83,71 @@ export function formatEffortTooltip(level: string, isDefault: boolean): string {
     : tr(`思考强度：${short}`, `Reasoning effort: ${short}`);
 }
 
+export function isSameEffort(a: string | undefined, b: string | undefined): boolean {
+  const ca = (a ?? "").trim().toLowerCase();
+  const cb = (b ?? "").trim().toLowerCase();
+  return Boolean(ca && cb && ca === cb);
+}
+
+export function resolveEffectiveTopicOverride(
+  topicOverride: string | undefined,
+  baseEffort: string | undefined,
+): string {
+  const clean = (topicOverride ?? "").trim();
+  if (!clean || isSameEffort(clean, baseEffort)) return "";
+  return clean;
+}
+
+export function resolveAgentTopicEffort(
+  agent: Pick<Agent, "id" | "reasoningEffort">,
+  agentEfforts: Record<string, string>,
+  meta?: AgentEffortMeta,
+) {
+  const global = (agent.reasoningEffort ?? "").trim();
+  const baseDefault = global || (meta?.defaultEffort ?? "");
+  const override = resolveEffectiveTopicOverride(agentEfforts[agent.id], baseDefault);
+  const effective = override || baseDefault;
+  return {
+    global,
+    baseDefault,
+    override,
+    effective,
+    tier: resolveEffortTier(effective, meta?.efforts),
+    tabLabel: override === "persistent" ? "∞" : formatEffortBadge(effective),
+    title: formatEffortBadgeTooltip({
+      effort: effective,
+      source: override ? "topic" : global ? "agent" : "default",
+      overridden: Boolean(override),
+      defaultEffort: baseDefault,
+    }),
+  };
+}
+
+export function formatEffortBadgeTooltip(params: {
+  effort: string;
+  source?: string;
+  overridden?: boolean;
+  defaultEffort?: string;
+}): string {
+  const clean = params.effort.trim();
+  const label = formatEffortShort(clean);
+  if (!label) return "";
+  const src = (params.source ?? "").trim().toLowerCase();
+  if (params.overridden) {
+    const baseClean = (params.defaultEffort ?? "").trim();
+    const baseLabel = baseClean && !isSameEffort(clean, baseClean) ? formatEffortShort(baseClean) : "";
+    if (src === "turn") {
+      return baseLabel
+        ? tr(`思考强度：${label}（本轮派单指定，默认 ${baseLabel}）`, `Reasoning effort: ${label} (set for this turn, default ${baseLabel})`)
+        : tr(`思考强度：${label}（本轮派单指定）`, `Reasoning effort: ${label} (set for this turn)`);
+    }
+    return baseLabel
+      ? tr(`思考强度：${label}（本话题临时调整，默认 ${baseLabel}）`, `Reasoning effort: ${label} (topic override, default ${baseLabel})`)
+      : tr(`思考强度：${label}（本话题临时调整）`, `Reasoning effort: ${label} (topic override)`);
+  }
+  return formatEffortTooltip(clean, src === "default");
+}
+
 
 export interface AgentEffortMeta {
   efforts: string[];
@@ -152,6 +217,7 @@ export interface AgentRuntimeDisplay {
   effortLabel: string;
   effortTier: EffortTier | null;
   effortSource: "topic" | "agent" | "default" | "none";
+  effortTitle: string;
 }
 
 export interface FormattedAgentRuntime {
@@ -165,6 +231,7 @@ export interface FormattedAgentRuntime {
   effortTier: EffortTier | null;
   fullText: string;
   effortSource: AgentRuntimeDisplay["effortSource"];
+  effortTitle: string;
 }
 
 const ACCOUNT_PREFIX_SEGMENT_RE = /\b(account|official|api|proxy|relay|default)\b/i;
@@ -228,9 +295,10 @@ export function resolveAgentRuntimeDisplay(
     }
   }
 
-  const topicOv = (topicEffortOverride ?? "").trim();
   const agentEffort = (agent.reasoningEffort ?? "").trim();
   const meta = resolveAgentEffortMeta(agent, harnesses);
+  const baseEffort = agentEffort || meta.defaultEffort;
+  const topicOv = resolveEffectiveTopicOverride(topicEffortOverride, baseEffort);
 
   let effort = "";
   let effortSource: AgentRuntimeDisplay["effortSource"] = "none";
@@ -254,6 +322,12 @@ export function resolveAgentRuntimeDisplay(
     effortLabel: formatEffortBadge(effort),
     effortTier: resolveEffortTier(effort, meta.efforts),
     effortSource,
+    effortTitle: formatEffortBadgeTooltip({
+      effort,
+      source: effortSource,
+      overridden: effortSource === "topic",
+      defaultEffort: baseEffort,
+    }),
   };
 }
 
@@ -291,6 +365,7 @@ export function formatAgentRuntimeParts(
     effortTier: display.effortTier,
     fullText,
     effortSource: display.effortSource,
+    effortTitle: display.effortTitle,
   };
 }
 
@@ -298,9 +373,10 @@ export function computeNextAgentEfforts(
   current: Record<string, string>,
   agent: Pick<Agent, "id" | "reasoningEffort">,
   nextEffort: string,
+  defaultEffort = "",
 ): Record<string, string> {
   const clean = nextEffort.trim();
-  const global = (agent.reasoningEffort ?? "").trim();
+  const base = (agent.reasoningEffort ?? "").trim() || defaultEffort.trim();
   const nextMap: Record<string, string> = {};
   for (const [k, v] of Object.entries(current)) {
     const ck = k.trim();
@@ -309,7 +385,7 @@ export function computeNextAgentEfforts(
       nextMap[ck] = cv;
     }
   }
-  if (clean && clean !== global) {
+  if (clean && !isSameEffort(clean, base)) {
     nextMap[agent.id] = clean;
   }
   return nextMap;
@@ -444,6 +520,7 @@ export interface MessageRuntimeFallback {
   effortBadge: string;
   effortTier: EffortTier | null;
   effortOverridden: boolean;
+  effortTitle?: string;
 }
 
 export interface ResolvedMessageRuntimeMeta {
@@ -577,9 +654,12 @@ export function resolveMessageRuntimeMeta(params: {
   const requestedEffortLabel = isEffortFallback ? formatEffortShort(requestedEffort) : "";
   let effortBadge = fallback?.effortBadge ?? "";
   let effortDetail = effortBadge;
-  let effortTitle = "";
+  let effortTitle = fallback?.effortTitle ?? "";
   let effortTier = fallback?.effortTier ?? null;
   let effortOverridden = Boolean(fallback?.effortOverridden);
+  const baseEffort = agent
+    ? (agent.reasoningEffort ?? "").trim() || resolveAgentEffortMeta(agent, harnesses).defaultEffort
+    : "";
 
   if (hasMessageEffort) {
     const optForEffort = resolveModelOptionById(worker ? requestedModelId : actualModelId || requestedModelId, harness);
@@ -588,6 +668,7 @@ export function resolveMessageRuntimeMeta(params: {
     effortTier = resolveEffortTier(messageEffort, availableEfforts);
     const src = (usage?.effortSource ?? "").trim().toLowerCase();
     const actualEffortLabel = formatEffortShort(messageEffort);
+    effortOverridden = (src === "topic" || src === "turn") && !isSameEffort(requestedEffort || messageEffort, baseEffort);
     if (isEffortFallback) {
       effortTitle = tr(
         `原请求 ${requestedEffortLabel}，实际 ${actualEffortLabel}`,
@@ -595,11 +676,27 @@ export function resolveMessageRuntimeMeta(params: {
       );
       effortDetail = effortTitle;
     } else {
-      effortDetail = src === "default" && isOffEffort(messageEffort)
+      const effectiveSource = effortOverridden
+        ? src
+        : src === "topic" || src === "turn"
+          ? ((agent?.reasoningEffort ?? "").trim() ? "agent" : "default")
+          : src;
+      effortTitle = formatEffortBadgeTooltip({
+        effort: messageEffort,
+        source: effectiveSource,
+        overridden: effortOverridden,
+        defaultEffort: baseEffort,
+      });
+      effortDetail = effectiveSource === "default" && isOffEffort(messageEffort)
         ? tr("默认（关闭）", "Default (Off)")
         : actualEffortLabel;
     }
-    effortOverridden = src === "topic" || src === "turn";
+  } else if (!effortTitle && effortBadge) {
+    effortTitle = formatEffortBadgeTooltip({
+      effort: effortBadge,
+      overridden: effortOverridden,
+      defaultEffort: baseEffort,
+    });
   }
 
   let line = fallback?.line ?? "";

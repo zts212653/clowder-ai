@@ -46,6 +46,7 @@ export interface MentionCandidate {
   subEffort: string;
   subEffortTier: ReturnType<typeof resolveFormattedAgentRuntime>["effortTier"];
   subEffortOverridden: boolean;
+  subEffortTitle?: string;
   isHuman?: boolean;
   agent: Agent | undefined;
 }
@@ -196,6 +197,7 @@ function buildMentionCandidates({
         subEffort: spec.effortPart,
         subEffortTier: spec.effortTier,
         subEffortOverridden: spec.effortSource === "topic",
+        subEffortTitle: spec.effortTitle,
         agent: a,
       };
     }),

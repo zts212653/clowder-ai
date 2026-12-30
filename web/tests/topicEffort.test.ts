@@ -730,7 +730,7 @@ test("resolveMessageRuntimeMeta surfaces requestedEffort fallback tooltip in zh 
     });
     assert.equal(clean.isEffortFallback, false);
     assert.equal(clean.requestedEffort, "");
-    assert.equal(clean.effortTitle, "");
+    assert.equal(clean.effortTitle, "思考强度：最大（本话题临时调整）");
     assert.equal(formatDrawerModelLine(clean), "Antigravity × glm-5.4 · 最大");
 
     // English i18n parity.
@@ -766,4 +766,76 @@ test("buildDefaultModelTooltip surfaces model ID and avoids duplicating leading 
     buildDefaultModelTooltip({ defaultModel: "opencode/big-pickle", defaultModelLabel: "Big Pickle" }),
     "CLI 默认 · Big Pickle\nopencode/big-pickle",
   );
+});
+
+test("same-as-default effort overrides stay unbadged and effortTitle explains real overrides", () => {
+  const prevLocale = getActiveLocale();
+  try {
+    setActiveLocale("zh-CN");
+    const globalAgent = makeAgent({ reasoningEffort: "xhigh" });
+    const defaultAgent = makeAgent({ reasoningEffort: "" });
+
+    // computeNextAgentEfforts clears overrides matching either agent global (CI) or CLI default.
+    assert.deepEqual(computeNextAgentEfforts({ codex: "high" }, globalAgent, "XHIGH"), {});
+    assert.deepEqual(computeNextAgentEfforts({ codex: "high" }, defaultAgent, "MEDIUM", "medium"), {});
+    assert.deepEqual(computeNextAgentEfforts({}, defaultAgent, "high", "medium"), { codex: "high" });
+
+    // resolveAgentRuntimeDisplay does not mark same-as-default topic overrides as "topic".
+    const sameGlobalDisp = resolveAgentRuntimeDisplay(globalAgent, HARNESSES, "XHIGH");
+    assert.equal(sameGlobalDisp.effortSource, "agent");
+    assert.equal(sameGlobalDisp.effortTitle, "思考强度：极高");
+    const sameCliDisp = resolveAgentRuntimeDisplay(defaultAgent, HARNESSES, "medium");
+    assert.equal(sameCliDisp.effortSource, "default");
+    assert.equal(sameCliDisp.effortTitle, "思考强度：默认（中）");
+    const realTopicDisp = resolveAgentRuntimeDisplay(globalAgent, HARNESSES, "low");
+    assert.equal(realTopicDisp.effortSource, "topic");
+    assert.equal(realTopicDisp.effortTitle, "思考强度：低（本话题临时调整，默认 极高）");
+
+    // resolveMessageRuntimeMeta suppresses dot on historical same-as-default overrides & adds tooltips.
+    for (const [ag, eff, src, wantOv, wantTitle] of [
+      [globalAgent, "xhigh", "turn", false, "思考强度：极高"],
+      [globalAgent, "xhigh", "topic", false, "思考强度：极高"],
+      [defaultAgent, "medium", "topic", false, "思考强度：默认（中）"],
+      [globalAgent, "low", "topic", true, "思考强度：低（本话题临时调整，默认 极高）"],
+      [defaultAgent, "xhigh", "turn", true, "思考强度：极高（本轮派单指定，默认 中）"],
+    ] as const) {
+      const m = resolveMessageRuntimeMeta({
+        agent: ag,
+        harnesses: HARNESSES,
+        harnessLabel: "Codex",
+        usage: { reasoningEffort: eff, effortSource: src },
+      });
+      assert.equal(m.effortOverridden, wantOv);
+      assert.equal(m.effortTitle, wantTitle);
+    }
+
+    // Streaming fallback before usage.reasoningEffort arrives keeps the override tooltip.
+    const streaming = resolveMessageRuntimeMeta({
+      agent: globalAgent,
+      harnesses: HARNESSES,
+      harnessLabel: "Codex",
+      fallback: {
+        line: "Codex × GPT-6.3 Astra · 低",
+        modelBadge: "GPT-6.3 Astra",
+        effortBadge: "低",
+        effortTier: 1,
+        effortOverridden: true,
+        effortTitle: realTopicDisp.effortTitle,
+      },
+    });
+    assert.equal(streaming.effortOverridden, true);
+    assert.equal(streaming.effortTitle, "思考强度：低（本话题临时调整，默认 极高）");
+
+    setActiveLocale("en");
+    const enTurn = resolveMessageRuntimeMeta({
+      agent: defaultAgent,
+      harnesses: HARNESSES,
+      harnessLabel: "Codex",
+      usage: { reasoningEffort: "xhigh", effortSource: "turn" },
+    });
+    assert.equal(enTurn.effortOverridden, true);
+    assert.equal(enTurn.effortTitle, "Reasoning effort: XHigh (set for this turn, default Med)");
+  } finally {
+    setActiveLocale(prevLocale);
+  }
 });

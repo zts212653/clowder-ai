@@ -219,6 +219,7 @@ function resolveAgentMessageDisplay(
     effortTier:
       meta?.effortTier !== undefined ? meta.effortTier : (fallbackRuntime?.effortTier ?? null),
     effortOverridden: Boolean(meta?.effortOverridden),
+    effortTitle: meta?.effortTitle ?? fallbackRuntime?.effortTitle ?? "",
   });
   const drawerModelLine = formatDrawerModelLine(msgRuntime);
   const { showReplyRef, replyRefLabel } = resolveReplyRefInfo(

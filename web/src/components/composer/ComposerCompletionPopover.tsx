@@ -87,6 +87,7 @@ function MentionCandidateRow({
             <span
               className={`runtime-effort-kbd is-compact${item.subEffortOverridden ? " is-overridden" : ""}`}
               data-effort-tier={item.subEffortTier ?? undefined}
+              title={item.subEffortTitle || undefined}
             >
               {item.subEffort}
             </span>

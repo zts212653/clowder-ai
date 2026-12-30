@@ -184,6 +184,7 @@ export function MobileComposerInlineMentions({
             <span
               className={`runtime-effort-kbd is-compact${item.spec.effortSource === "topic" ? " is-overridden" : ""}`}
               data-effort-tier={item.spec.effortTier ?? undefined}
+              title={item.spec.effortTitle || undefined}
             >
               {item.spec.effortPart}
             </span>
