@@ -268,6 +268,20 @@ func TestResolveLaunchHookAndStreamingStderr(t *testing.T) {
 		}
 		switch req.Action {
 		case "resolve_launch":
+			if payload, _ := req.Payload.(map[string]any); payload != nil {
+				if mode, _ := payload["cwd"].(string); strings.Contains(mode, "fallback-default") {
+					_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+						"ok": true,
+						"result": map[string]any{
+							"extraEnv": map[string]string{
+								"HOOK_IS_SCRATCH": fmt.Sprint(payload["isScratch"]),
+								"HOOK_CWD":        fmt.Sprint(payload["cwd"]),
+							},
+						},
+					})
+					os.Exit(0)
+				}
+			}
 			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
 				"ok": true,
 				"result": map[string]any{
@@ -309,7 +323,7 @@ func TestResolveLaunchHookAndStreamingStderr(t *testing.T) {
 		Version:       "1.0.0",
 		Name:          "Launch Hook",
 		Binary:        BinarySpec{Name: "launchhook"},
-		Runtime:       RuntimeSpec{Protocol: "acp"},
+		Runtime:       RuntimeSpec{Protocol: "acp", Args: []string{"--acp"}},
 		Hook: &HookSpec{
 			Command: []string{exe, "-test.run=^TestResolveLaunchHookAndStreamingStderr$"},
 			Actions: []string{"resolve_launch", "install_cli"},
@@ -327,12 +341,42 @@ func TestResolveLaunchHookAndStreamingStderr(t *testing.T) {
 	if p == nil {
 		t.Fatal("launchhook plugin not loaded")
 	}
-	bin, args, extraEnv, err := p.resolveACPLaunch(context.Background())
+	bin, args, extraEnv, err := p.resolveACPLaunch(context.Background(), runtime.RunRequest{})
 	if err != nil {
 		t.Fatalf("resolveACPLaunch failed: %v", err)
 	}
 	if bin != "/opt/custom/relay" || len(args) != 2 || args[0] != "-m" || args[1] != "relay_cli.acp_backend" || extraEnv["RELAY_ACP_MODE"] != "1" {
 		t.Fatalf("unexpected resolveACPLaunch result: bin=%q args=%v env=%v", bin, args, extraEnv)
+	}
+
+	scratchDir := filepath.Join(t.TempDir(), "fallback-default-scratch")
+	if err := os.MkdirAll(scratchDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin, args, extraEnv, err = p.resolveACPLaunch(context.Background(), runtime.RunRequest{
+		Cwd: scratchDir,
+		Env: map[string]string{"CLOWDER_SCRATCH_DIR": scratchDir},
+	})
+	if err != nil {
+		t.Fatalf("resolveACPLaunch scratch fallback failed: %v", err)
+	}
+	if bin != "launchhook" || len(args) != 1 || args[0] != "--acp" || extraEnv["HOOK_IS_SCRATCH"] != "true" || extraEnv["HOOK_CWD"] != scratchDir {
+		t.Fatalf("unexpected scratch resolveACPLaunch fallback: bin=%q args=%v env=%v", bin, args, extraEnv)
+	}
+
+	projectDir := filepath.Join(t.TempDir(), "fallback-default-project")
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, _, extraEnv, err = p.resolveACPLaunch(context.Background(), runtime.RunRequest{
+		Cwd: projectDir,
+		Env: map[string]string{"CLOWDER_SCRATCH_DIR": scratchDir},
+	})
+	if err != nil {
+		t.Fatalf("resolveACPLaunch project fallback failed: %v", err)
+	}
+	if extraEnv["HOOK_IS_SCRATCH"] != "false" || extraEnv["HOOK_CWD"] != projectDir {
+		t.Fatalf("unexpected project resolveACPLaunch payload: env=%v", extraEnv)
 	}
 
 	var stderrLines []string

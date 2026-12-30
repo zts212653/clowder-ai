@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 )
 
@@ -133,14 +134,25 @@ func (p *loadedPlugin) resolveRuntimeBinary() (string, bool) {
 	return "", false
 }
 
-func (p *loadedPlugin) resolveACPLaunch(ctx context.Context) (string, []string, map[string]string, error) {
+func (p *loadedPlugin) resolveACPLaunch(ctx context.Context, req runtime.RunRequest) (string, []string, map[string]string, error) {
 	m := p.Manifest
 	primaryBin, _ := p.resolvePrimaryBinary()
+	var hookExtraEnv map[string]string
 	if m.Hook.SupportsAction("resolve_launch") {
+		var payload map[string]any
+		if cwd := strings.TrimSpace(req.Cwd); cwd != "" {
+			scratch := strings.TrimSpace(req.Env["CLOWDER_SCRATCH_DIR"])
+			payload = map[string]any{
+				"cwd":        cwd,
+				"scratchDir": scratch,
+				"isScratch":  scratch != "" && procutil.SamePath(cwd, scratch),
+			}
+		}
 		raw, err := invokeHook(ctx, p.Dir, m.ID, m.Hook, HookRequest{
 			Action:    "resolve_launch",
 			BinPath:   primaryBin,
 			ConfigDir: p.resolveAccountConfigDir(),
+			Payload:   payload,
 		})
 		if err != nil {
 			return "", nil, nil, err
@@ -156,12 +168,13 @@ func (p *loadedPlugin) resolveACPLaunch(ctx context.Context) (string, []string, 
 		if bin := strings.TrimSpace(doc.Binary); bin != "" {
 			return bin, doc.Args, doc.ExtraEnv, nil
 		}
+		hookExtraEnv = doc.ExtraEnv
 	}
 	bin := firstNonEmpty(m.Runtime.Binary, m.Binary.Name)
 	if resolved, ok := p.resolveRuntimeBinary(); ok && resolved != "" {
 		bin = resolved
 	}
-	return bin, append([]string(nil), m.Runtime.Args...), nil, nil
+	return bin, append([]string(nil), m.Runtime.Args...), hookExtraEnv, nil
 }
 
 func (p *loadedPlugin) resolveAccountConfigDir() string {
@@ -288,7 +301,7 @@ func (p *loadedPlugin) probePluginModels(ctx context.Context, binPath string, ru
 	}
 	acpBin := binPath
 	acpArgs := runArgs
-	if resolvedBin, resolvedArgs, _, err := p.resolveACPLaunch(ctx); err == nil && resolvedBin != "" {
+	if resolvedBin, resolvedArgs, _, err := p.resolveACPLaunch(ctx, runtime.RunRequest{}); err == nil && resolvedBin != "" {
 		acpBin = resolvedBin
 		acpArgs = resolvedArgs
 	} else if resolved, ok := p.resolveRuntimeBinary(); ok && resolved != "" {
@@ -333,7 +346,7 @@ func (p *loadedPlugin) checkPluginAuth(ctx context.Context, binPath string, auth
 
 type pluginACPRunner struct {
 	steer                     bool
-	resolveLaunch             func(context.Context) (string, []string, map[string]string, error)
+	resolveLaunch             func(context.Context, runtime.RunRequest) (string, []string, map[string]string, error)
 	mode                      string
 	configOptions             map[string]string
 	initTimeout               time.Duration
@@ -348,7 +361,7 @@ func (r *pluginACPRunner) Run(ctx context.Context, req runtime.RunRequest) (runt
 		InitTimeout:                r.initTimeout,
 		RequireModelOptionSuccess:  r.requireModelOptionSuccess,
 		ResolveLaunch: func() (string, []string, map[string]string, error) {
-			return r.resolveLaunch(ctx)
+			return r.resolveLaunch(ctx, req)
 		},
 	}
 	return acp.Run(ctx, req)
