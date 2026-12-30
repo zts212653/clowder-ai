@@ -19,6 +19,7 @@ export function buildAgentRuntimeMetaMap(
       effortBadge: display.effortLabel,
       effortTier: display.effortTier,
       effortOverridden: display.effortSource === "topic",
+      effortTitle: display.effortTitle,
     });
   }
   return map;

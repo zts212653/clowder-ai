@@ -372,6 +372,35 @@ func TestEngineStreamsAndPersistsEffortFallbackSnapshot(t *testing.T) {
 	}
 }
 
+func TestResolveTurnEffortNormalizesSameAsDefault(t *testing.T) {
+	t.Parallel()
+	eng := New(nil, nil)
+	eng.SetDefaultEffortLookup(func(_ context.Context, _, _ string) string { return "medium" })
+	for _, tc := range []struct {
+		name, global, topicOv, turnOv string
+		wantRun, wantLast, wantSrc    string
+	}{
+		{"turn matches agent global", "xhigh", "", "XHIGH", "XHIGH", "XHIGH", "agent"},
+		{"topic matches agent global", "xhigh", "xhigh", "", "xhigh", "xhigh", "agent"},
+		{"turn matches cli default", "", "", "medium", "medium", "", "default"},
+		{"topic matches cli default", "", "MEDIUM", "", "MEDIUM", "", "default"},
+		{"turn overrides agent global", "high", "", "xhigh", "xhigh", "xhigh", "turn"},
+		{"topic overrides cli default", "", "high", "", "high", "high", "topic"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tp := store.Topic{AgentEfforts: map[string]string{}}
+			if tc.topicOv != "" {
+				tp.AgentEfforts["codex"] = tc.topicOv
+			}
+			ag := store.Agent{ID: "codex", Adapter: "codex", ReasoningEffort: tc.global}
+			run, last, eff, src := eng.resolveTurnEffort(context.Background(), tp, ag, "s1", "high", tc.turnOv)
+			if run != tc.wantRun || last != tc.wantLast || eff != tc.wantRun || src != tc.wantSrc {
+				t.Fatalf("got (%q,%q,%q,%q), want (%q,%q,%q,%q)", run, last, eff, src, tc.wantRun, tc.wantLast, tc.wantRun, tc.wantSrc)
+			}
+		})
+	}
+}
+
 type scriptedStreamTurn struct {
 	eng     *Engine
 	st      *store.Store

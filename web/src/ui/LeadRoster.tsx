@@ -120,6 +120,7 @@ function LeadOverflowMenu({
                   <span
                     className={`runtime-effort-kbd is-compact${spec.effortSource === "topic" ? " is-overridden" : ""}`}
                     data-effort-tier={spec.effortTier ?? undefined}
+                    title={spec.effortTitle || undefined}
                   >
                     {spec.effortPart}
                   </span>

@@ -5,10 +5,10 @@ import { useI18n } from "../../lib/i18n";
 import { summarizeRoutingPreview } from "../../lib/routingPreview";
 import {
   computeNextAgentEfforts,
-  formatEffortBadge,
   formatEffortDefaultTag,
   formatEffortShort,
   resolveAgentEffortMeta,
+  resolveAgentTopicEffort,
   resolveEffortTier,
   type AgentEffortMeta,
 } from "../../lib/topicEffort";
@@ -99,10 +99,7 @@ function TopicEffortAgentTabs({
   return (
     <div className="topic-effort-tabs" role="tablist" aria-label={L("切换成员", "Switch member")}>
       {popoverAgents.map((a) => {
-        const ov = (agentEfforts[a.id] ?? "").trim();
-        const base =
-          ov || (a.reasoningEffort ?? "").trim() || (metaById.get(a.id)?.defaultEffort ?? "");
-        const tabLabel = ov === "persistent" ? "∞" : formatEffortBadge(base);
+        const eff = resolveAgentTopicEffort(a, agentEfforts, metaById.get(a.id));
         const isTabActive = a.id === activeAgentId;
         return (
           <button
@@ -115,12 +112,13 @@ function TopicEffortAgentTabs({
           >
             <AgentAvatar agent={a} size={AVATAR_SIZE.inline} />
             <span className="topic-effort-tab-name">{a.displayName}</span>
-            {tabLabel && (
+            {eff.tabLabel && (
               <span
-                className={`topic-effort-tab-val${ov ? " is-overridden" : ""}`}
-                data-effort-tier={resolveEffortTier(base, metaById.get(a.id)?.efforts) ?? undefined}
+                className={`topic-effort-tab-val${eff.override ? " is-overridden" : ""}`}
+                data-effort-tier={eff.tier ?? undefined}
+                title={eff.title || undefined}
               >
-                {tabLabel}
+                {eff.tabLabel}
               </span>
             )}
           </button>
@@ -147,15 +145,14 @@ function TopicEffortPopover({
 }) {
   const { L } = useI18n();
   const activeMeta = metaById.get(activeAgent.id) ?? { efforts: [], defaultEffort: "" };
-  const activeOverride = (agentEfforts[activeAgent.id] ?? "").trim();
-  const activeGlobal = (activeAgent.reasoningEffort ?? "").trim();
-  const activeBase = activeGlobal || activeMeta.defaultEffort;
-  const activeBaseLabel = activeGlobal
-    ? formatEffortShort(activeGlobal)
-    : activeBase
-      ? L(`CLI默认·${formatEffortShort(activeBase)}`, `CLI · ${formatEffortShort(activeBase)}`)
+  const active = resolveAgentTopicEffort(activeAgent, agentEfforts, activeMeta);
+  const activeBaseLabel = active.global
+    ? formatEffortShort(active.global)
+    : active.baseDefault
+      ? L(`CLI默认·${formatEffortShort(active.baseDefault)}`, `CLI · ${formatEffortShort(active.baseDefault)}`)
       : L("CLI默认", "CLI default");
-  const activeSelected = activeOverride || activeGlobal;
+  const activeOverride = active.override;
+  const activeSelected = active.effective;
 
   return (
     <div
@@ -241,9 +238,8 @@ function useEffortPickerCandidates(
   const targetAgents = useMemo(() => {
     const raw = summary.targets.length > 0 ? summary.targets : agents.slice(0, 1);
     return raw.filter((a) => {
-      const hasEfforts = (metaById.get(a.id)?.efforts.length ?? 0) > 0;
-      const hasOverride = Boolean((agentEfforts[a.id] ?? "").trim());
-      return hasEfforts || hasOverride;
+      const meta = metaById.get(a.id);
+      return (meta?.efforts.length ?? 0) > 0 || Boolean(resolveAgentTopicEffort(a, agentEfforts, meta).override);
     });
   }, [summary.targets, agents, metaById, agentEfforts]);
   const popoverAgents = useMemo(() => {
@@ -256,13 +252,13 @@ function useEffortPickerCandidates(
       }
     }
     for (const a of agents) {
-      if (!seen.has(a.id) && (agentEfforts[a.id] ?? "").trim()) {
+      if (!seen.has(a.id) && resolveAgentTopicEffort(a, agentEfforts, metaById.get(a.id)).override) {
         seen.add(a.id);
         out.push(a);
       }
     }
     return out;
-  }, [targetAgents, agents, agentEfforts]);
+  }, [targetAgents, agents, metaById, agentEfforts]);
   const activeAgent = useMemo(
     () => (popoverAgents.length ? (popoverAgents.find((a) => a.id === activeTabId) ?? popoverAgents[0]) : null),
     [popoverAgents, activeTabId],
@@ -309,14 +305,16 @@ export function TopicEffortPicker({
   if (popoverAgents.length === 0 || !activeAgent) return null;
 
   const primary = targetAgents[0] ?? popoverAgents[0];
-  const primaryOverride = (agentEfforts[primary.id] ?? "").trim();
-  const primaryGlobal = (primary.reasoningEffort ?? "").trim();
-  const primaryMeta = metaById.get(primary.id) ?? { efforts: [], defaultEffort: "" };
-  const primaryEffective = primaryOverride || primaryGlobal || primaryMeta.defaultEffort;
-  const overriddenTargetCount = targetAgents.filter((a) => Boolean((agentEfforts[a.id] ?? "").trim())).length;
+  const primaryState = resolveAgentTopicEffort(primary, agentEfforts, metaById.get(primary.id));
+  const primaryOverride = primaryState.override;
+  const primaryGlobal = primaryState.global;
+  const primaryEffective = primaryState.effective;
+  const overriddenTargetCount = targetAgents.filter((a) =>
+    Boolean(resolveAgentTopicEffort(a, agentEfforts, metaById.get(a.id)).override),
+  ).length;
   const anyTargetOverridden = overriddenTargetCount > 0;
   const hiddenOverrideCount = popoverAgents.length - targetAgents.length;
-  const primaryTier = resolveEffortTier(primaryEffective, primaryMeta.efforts);
+  const primaryTier = primaryState.tier;
   const { triggerText, showInfinityOnTrigger, triggerTitle } = resolveEffortTriggerDisplay({
     targetAgents, primary, primaryOverride, primaryGlobal, primaryEffective, overriddenTargetCount, L,
   });
@@ -354,7 +352,14 @@ export function TopicEffortPicker({
           metaById={metaById}
           onSelectTab={setActiveTabId}
           onUpdateEffort={(agent, nextEffort) => {
-            void onChangeAgentEfforts(computeNextAgentEfforts(agentEfforts, agent, nextEffort));
+            void onChangeAgentEfforts(
+              computeNextAgentEfforts(
+                agentEfforts,
+                agent,
+                nextEffort,
+                metaById.get(agent.id)?.defaultEffort,
+              ),
+            );
           }}
         />
       )}

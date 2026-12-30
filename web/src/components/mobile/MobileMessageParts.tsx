@@ -52,6 +52,7 @@ export interface AgentRuntimeBadgeMeta {
   effortBadge: string;
   effortTier: EffortTier | null;
   effortOverridden: boolean;
+  effortTitle?: string;
 }
 
 export function formatMsgTime(iso?: string): string {
@@ -486,6 +487,7 @@ function resolveAgentRuntimeWithFallback(
     effortBadge: runtimeMeta?.effortBadge ?? fallback?.effortPart ?? "",
     effortTier: runtimeMeta ? runtimeMeta.effortTier : (fallback?.effortTier ?? null),
     effortOverridden: Boolean(runtimeMeta?.effortOverridden),
+    effortTitle: runtimeMeta?.effortTitle ?? fallback?.effortTitle ?? "",
   });
 }
 

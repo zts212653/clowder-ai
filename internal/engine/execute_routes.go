@@ -10,6 +10,42 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
+func (e *Engine) resolveTurnEffort(ctx context.Context, tp store.Topic, agent store.Agent, cliSessID, lastEffort, turnOverride string) (runEffort, recordedLastEffort, effectiveEffort, effortSource string) {
+	global := strings.TrimSpace(agent.ReasoningEffort)
+	var def string
+	if global == "" {
+		e.hooks.mu.RLock()
+		lookup := e.hooks.turns.defaultEffort
+		e.hooks.mu.RUnlock()
+		if lookup != nil {
+			def = strings.TrimSpace(lookup(ctx, agent.Adapter, agent.Model))
+		}
+	}
+	ov, src := strings.TrimSpace(turnOverride), "turn"
+	if ov == "" {
+		ov, src = strings.TrimSpace(tp.AgentEfforts[agent.ID]), "topic"
+	}
+	if ov != "" {
+		if global != "" && strings.EqualFold(ov, global) {
+			return ov, ov, ov, "agent"
+		}
+		if global == "" && def != "" && strings.EqualFold(ov, def) {
+			return ov, "", ov, "default"
+		}
+		return ov, ov, ov, src
+	}
+	if global != "" {
+		return global, global, global, "agent"
+	}
+	if cliSessID != "" && strings.TrimSpace(lastEffort) != "" && strings.EqualFold(strings.TrimSpace(agent.Adapter), "codex") && def != "" {
+		return def, "", def, "default"
+	}
+	if def != "" {
+		return "", "", def, "default"
+	}
+	return "", "", "", ""
+}
+
 func (tr *turnRunner) replaceActiveBindingCleanup(fn func()) {
 	if fn != nil && !tr.bindingCleanupRegistered {
 		tr.bindingCleanupRegistered = true

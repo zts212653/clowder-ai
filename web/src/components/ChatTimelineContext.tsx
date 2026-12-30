@@ -12,6 +12,7 @@ export interface AgentRuntimeMeta {
   effortBadge: string;
   effortTier: EffortTier | null;
   effortOverridden: boolean;
+  effortTitle?: string;
 }
 
 export type ApprovalResolver = (

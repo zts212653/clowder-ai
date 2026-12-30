@@ -10,7 +10,7 @@ import {
 } from "../lib/handoffDisplay";
 import { useI18n } from "../lib/i18n";
 import { writeTextToClipboard } from "../lib/messageCopy";
-import { formatEffortBadge, resolveEffortTier } from "../lib/topicEffort";
+import { formatEffortBadge, formatEffortBadgeTooltip, resolveEffortTier } from "../lib/topicEffort";
 import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 import { MarkdownContent, type MarkdownContentProps } from "./markdown/MarkdownContent";
 import "./HandoffNotice.css";
@@ -66,7 +66,11 @@ export function HandoffNotice({ action, messageStatus, agentMap, onToggle, ...ma
         <span className="handoff-more" title={targets.map(name).join(L("、", ", "))}>+{targets.length - 3}</span>
       )}
       {effortLabel && (
-        <span className="runtime-effort-kbd is-compact" data-effort-tier={resolveEffortTier(effort ?? "") ?? undefined}>
+        <span
+          className="runtime-effort-kbd is-compact"
+          data-effort-tier={resolveEffortTier(effort ?? "") ?? undefined}
+          title={formatEffortBadgeTooltip({ effort: effort ?? "", source: "turn", overridden: true }) || undefined}
+        >
           {effortLabel}
         </span>
       )}
@@ -122,7 +126,11 @@ export function HandoffNotice({ action, messageStatus, agentMap, onToggle, ...ma
                     <div className="handoff-dispatch-head">
                       {member(d.target)}
                       {dEffort && (
-                        <span className="runtime-effort-kbd is-compact" data-effort-tier={resolveEffortTier(d.effort ?? "") ?? undefined}>
+                        <span
+                          className="runtime-effort-kbd is-compact"
+                          data-effort-tier={resolveEffortTier(d.effort ?? "") ?? undefined}
+                          title={formatEffortBadgeTooltip({ effort: d.effort ?? "", source: "turn", overridden: true }) || undefined}
+                        >
                           {dEffort}
                         </span>
                       )}

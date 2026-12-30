@@ -4,9 +4,9 @@ import { isGroupHumanAgent, isGroupRemoteCatAgent } from "../../lib/groupMention
 import { useI18n } from "../../lib/i18n";
 import {
   computeNextAgentEfforts,
-  formatEffortBadge,
   formatEffortShort,
   resolveAgentEffortMeta,
+  resolveAgentTopicEffort,
   resolveEffortTier,
 } from "../../lib/topicEffort";
 import { AVATAR_SIZE, AgentAvatar, resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
@@ -79,6 +79,7 @@ function MobileMentionAgentList({
                     <span
                       className={`runtime-effort-kbd is-compact${spec.effortSource === "topic" ? " is-overridden" : ""}`}
                       data-effort-tier={spec.effortTier ?? undefined}
+                      title={spec.effortTitle || undefined}
                     >
                       {spec.effortPart}
                     </span>
@@ -278,13 +279,7 @@ function MobileEffortAgentTabs({
     >
       {effortCapableAgents.map((a) => {
         const isAct = a.id === activeEffortAgentId;
-        const ov = (agentEfforts[a.id] ?? "").trim();
-        const base =
-          ov ||
-          (a.reasoningEffort ?? "").trim() ||
-          (effortMetaById.get(a.id)?.defaultEffort ?? "");
-        const tabLabel = ov === "persistent" ? "∞" : formatEffortBadge(base);
-        const tier = resolveEffortTier(base, effortMetaById.get(a.id)?.efforts);
+        const eff = resolveAgentTopicEffort(a, agentEfforts, effortMetaById.get(a.id));
         return (
           <button
             key={a.id}
@@ -296,12 +291,13 @@ function MobileEffortAgentTabs({
           >
             <AgentAvatar agent={a} size={AVATAR_SIZE.compact} showHarnessCorner />
             <span className="m-effort-agent-name">{a.displayName}</span>
-            {tabLabel && (
+            {eff.tabLabel && (
               <span
-                className={`runtime-effort-kbd is-compact${ov ? " is-overridden" : ""}`}
-                data-effort-tier={tier ?? undefined}
+                className={`runtime-effort-kbd is-compact${eff.override ? " is-overridden" : ""}`}
+                data-effort-tier={eff.tier ?? undefined}
+                title={eff.title || undefined}
               >
-                {tabLabel}
+                {eff.tabLabel}
               </span>
             )}
           </button>
@@ -325,18 +321,18 @@ function MobileEffortCard({
   onChangeAgentEfforts: (next: Record<string, string>) => Promise<void>;
 }) {
   const { L } = useI18n();
-  const activeOverride = (agentEfforts[agent.id] ?? "").trim();
-  const activeGlobal = (agent.reasoningEffort ?? "").trim();
-  const activeBase = activeGlobal || meta.defaultEffort;
-  const activeSelected = activeOverride || activeGlobal;
+  const active = resolveAgentTopicEffort(agent, agentEfforts, meta);
+  const activeOverride = active.override;
+  const activeGlobal = active.global;
+  const activeSelected = active.effective;
   const spec = resolveFormattedAgentRuntime(agent, harnesses, activeOverride || undefined);
   const baseLabel = activeGlobal
     ? formatEffortShort(activeGlobal)
-    : activeBase
-      ? L(`CLI 默认 · ${formatEffortShort(activeBase)}`, `CLI default · ${formatEffortShort(activeBase)}`)
+    : active.baseDefault
+      ? L(`CLI 默认 · ${formatEffortShort(active.baseDefault)}`, `CLI default · ${formatEffortShort(active.baseDefault)}`)
       : L("CLI 默认", "CLI default");
   const pickEffort = (nextEffort: string) => {
-    void onChangeAgentEfforts(computeNextAgentEfforts(agentEfforts, agent, nextEffort));
+    void onChangeAgentEfforts(computeNextAgentEfforts(agentEfforts, agent, nextEffort, meta.defaultEffort));
   };
 
   return (
