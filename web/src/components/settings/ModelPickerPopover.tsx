@@ -126,8 +126,12 @@ interface ModelPickerPopoverProps {
   onClose: () => void;
 }
 
-// Re-measures on window resize/scroll and whenever the popover's own size changes.
-function useModelPickerPosition(anchorRef: RefObject<HTMLElement | null>, popRef: RefObject<HTMLDivElement | null>) {
+// Re-measures on window resize/scroll, popover resize, and readiness banner shifts above the anchor.
+function useModelPickerPosition(
+  anchorRef: RefObject<HTMLElement | null>,
+  popRef: RefObject<HTMLDivElement | null>,
+  hasReadinessBanner: boolean,
+) {
   const [posStyle, setPosStyle] = useState<CSSProperties>({
     position: "fixed",
     visibility: "hidden",
@@ -162,7 +166,7 @@ function useModelPickerPosition(anchorRef: RefObject<HTMLElement | null>, popRef
       window.removeEventListener("scroll", updatePosition, true);
       ro?.disconnect();
     };
-  }, [anchorRef, popRef]);
+  }, [anchorRef, popRef, hasReadinessBanner]);
 
   return posStyle;
 }
@@ -297,7 +301,7 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps) {
     setCustomDraft(model);
   }, [model]);
 
-  const posStyle = useModelPickerPosition(props.anchorRef, popRef);
+  const posStyle = useModelPickerPosition(props.anchorRef, popRef, props.hasReadinessBanner);
   const alternative = fastSupported === false ? options.find(supportsFast) : undefined;
   const d = useModelPickerDerived({ adapter, harness, options, model, query, expandedGroups });
 
