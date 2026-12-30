@@ -1,6 +1,6 @@
 import { api, ApiError, type PRHint, type RemoveWorktreesResult } from "../lib/api";
 import { branchReceipt, WorktreePRHint } from "./WorktreePRHint";
-import { selectedRepository, verifiedHeads } from "../lib/worktree";
+import { confirmedPaths, selectedRepository, verifiedHeads, worktreeKey } from "../lib/worktree";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   Agent,
@@ -77,13 +77,13 @@ function usePopoverDismiss(open: boolean, wrapRef: React.RefObject<HTMLDivElemen
 }
 
 /** Local git cannot see squash merges, so ask GitHub about unmerged branches while the popover is open. */
-export function usePRVerification(enabled: boolean, topicId: string, selected: ProjectWorktrees | null) {
+export function usePRVerification(enabled: boolean, topicId: string, selected: ProjectWorktrees | null, refreshTick: number) {
   const [verified, setVerified] = useState<{ repo: ProjectWorktrees; hint: PRHint }>();
   const [verifying, setVerifying] = useState(false);
   const pending = selected?.github ? selected.worktrees.filter((w) => !w.isMain && w.lifecycle === "unmerged") : [];
   // Only a changed branch or HEAD is worth another request; silent refreshes are frequent.
   const pendingKey = pending.length > 0
-    ? JSON.stringify([selected?.mainBranch, ...pending.map((w) => [w.path, w.branch, w.head])]) : "";
+    ? JSON.stringify([selected?.mainBranch, ...pending.map(worktreeKey).sort()]) : "";
 
   useEffect(() => {
     if (!enabled || !selected || !pendingKey) return;
@@ -100,7 +100,7 @@ export function usePRVerification(enabled: boolean, topicId: string, selected: P
       setVerified({ repo: selected, hint: { prVerifyHint: "unavailable", prUnverifiedCount: pending.length } });
     }).finally(() => { if (!signal.aborted) setVerifying(false); });
     return () => { controller.abort(); setVerifying(false); };
-  }, [enabled, topicId, selected?.projectId, selected?.repoPath, pendingKey]);
+  }, [enabled, topicId, selected?.projectId, selected?.repoPath, pendingKey, refreshTick]);
 
   const current = verified && verified.repo.repoPath === selected?.repoPath ? verified : undefined;
   const activeRepo = useMemo(() => {
@@ -144,7 +144,7 @@ interface WorktreePopoverDialogProps {
   filter: WorktreeFilter;
   refreshing: boolean;
   busyPath: string | null;
-  confirmPath: string | null;
+  confirmKey: string | null;
   cleanAllPaths: string[] | null;
   hint: PRHint | undefined;
   kept: string[];
@@ -156,7 +156,7 @@ interface WorktreePopoverDialogProps {
   onSelectTopic: (topicId: string) => void;
   onBrowseWorktree: (wt: BrowsingWorktree) => void;
   onQuotePath: (refText: string) => void;
-  onToggleConfirm: (path: string | null) => void;
+  onToggleConfirm: (key: string | null) => void;
   onStartCleanAll: () => void;
   onCancelCleanAll: () => void;
   onRemove: (paths: string[]) => void;
@@ -164,7 +164,7 @@ interface WorktreePopoverDialogProps {
 
 function WorktreePopoverDialog({
   popRef, topicId, agents, gitRepos, activeRepo, mainWt, derived, filteredDerived,
-  activeCount, removableList, filter, refreshing, busyPath, confirmPath,
+  activeCount, removableList, filter, refreshing, busyPath, confirmKey,
   cleanAllPaths, hint, kept, removeErr, onFilterChange, onSelectRepo,
   onRefresh, onClose, onSelectTopic, onBrowseWorktree, onQuotePath, onToggleConfirm,
   onStartCleanAll, onCancelCleanAll, onRemove,
@@ -177,7 +177,7 @@ function WorktreePopoverDialog({
       topicId={topicId}
       projectId={activeRepo.projectId}
       agents={agents}
-      confirmPath={confirmPath}
+      confirmKey={confirmKey}
       busyPath={busyPath}
       onClose={onClose}
       onSelectTopic={onSelectTopic}
@@ -278,9 +278,11 @@ function useWorktreePopoverState(topic: Topic, repos: ProjectWorktrees[], loadin
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<WorktreeFilter>("all");
   const [selectedRepoId, setSelectedRepoId] = useState<string>("");
-  const [confirmPath, setConfirmPath] = useState<string | null>(null);
-  // Freeze the confirmed paths: verification may add rows while the user is deciding.
-  const [cleanAllPaths, setCleanAllPaths] = useState<string[] | null>(null);
+  const [confirmKey, setConfirmKey] = useState<string | null>(null);
+  // Freeze the confirmed targets: verification may add rows while the user is deciding.
+  const [cleanAllKeys, setCleanAllKeys] = useState<string[] | null>(null);
+  // A refresh merged into a silent scan never toggles `loading`, so count the clicks as well.
+  const [refreshTick, setRefreshTick] = useState(0);
   const [busyPath, setBusyPath] = useState<string | null>(null);
   const [removeErr, setRemoveErr] = useState<string | null>(null);
   const [kept, setKept] = useState<string[]>([]);
@@ -289,31 +291,36 @@ function useWorktreePopoverState(topic: Topic, repos: ProjectWorktrees[], loadin
 
   const gitRepos = useMemo(() => repos.filter((r) => r.isGitRepo && r.worktrees.length > 0), [repos]);
   const selected = selectedRepository(gitRepos, selectedRepoId);
-  const { activeRepo, hint, verifying } = usePRVerification(open && !loading, topic.id, selected);
+  const { activeRepo, hint, verifying } = usePRVerification(open && !loading, topic.id, selected, refreshTick);
   usePopoverAlignment(open, popRef, selected);
 
   useEffect(() => {
     setOpen(false);
     setFilter("all");
-    setConfirmPath(null);
-    setCleanAllPaths(null);
+    setConfirmKey(null);
+    setCleanAllKeys(null);
     setRemoveErr(null);
   }, [topic.id]);
 
   usePopoverDismiss(open, wrapRef, () => {
     setOpen(false);
-    setConfirmPath(null);
-    setCleanAllPaths(null);
+    setConfirmKey(null);
+    setCleanAllKeys(null);
   });
 
   const handleToggle = () => {
     const next = !open;
     setOpen(next);
     setKept([]);
-    setConfirmPath(null);
-    setCleanAllPaths(null);
+    setConfirmKey(null);
+    setCleanAllKeys(null);
     setRemoveErr(null);
     if (next) void onRefresh();
+  };
+
+  const handleRefresh = () => {
+    setRefreshTick((n) => n + 1);
+    void onRefresh();
   };
 
   const handleSelectRepo = (repoPath: string) => {
@@ -321,14 +328,14 @@ function useWorktreePopoverState(topic: Topic, repos: ProjectWorktrees[], loadin
     setRemoveErr(null);
     setKept([]);
     setFilter("all");
-    setConfirmPath(null);
-    setCleanAllPaths(null);
+    setConfirmKey(null);
+    setCleanAllKeys(null);
   };
 
   return {
-    open, setOpen, filter, setFilter, confirmPath, setConfirmPath, cleanAllPaths, setCleanAllPaths,
+    open, setOpen, filter, setFilter, confirmKey, setConfirmKey, cleanAllKeys, setCleanAllKeys,
     busyPath, setBusyPath, removeErr, setRemoveErr, kept, setKept, popRef, wrapRef,
-    gitRepos, activeRepo, hint, verifying, handleToggle, handleSelectRepo,
+    gitRepos, activeRepo, hint, verifying, handleToggle, handleRefresh, handleSelectRepo,
   };
 }
 
@@ -343,6 +350,10 @@ export function WorktreePopover({
   }
 
   const slices = deriveRepoWorktreeSlices(st.activeRepo, st.filter, agents);
+  const cleanAllPaths = confirmedPaths(st.cleanAllKeys, slices.removableList);
+  // Drop stale confirmations for good, so a later refresh cannot bring them back.
+  if (st.cleanAllKeys && !cleanAllPaths) st.setCleanAllKeys(null);
+  if (st.confirmKey && !confirmedPaths([st.confirmKey], slices.removableList)) st.setConfirmKey(null);
 
   const handleRemove = async (paths: string[]) => {
     if (!st.activeRepo || paths.length === 0 || st.busyPath) return;
@@ -352,8 +363,8 @@ export function WorktreePopover({
       const result = await onRemoveWorktrees(st.activeRepo.projectId, paths, verifiedHeads(slices.derived));
       st.setKept((result.results ?? []).filter(r => r.branchStatus === "kept").map(r => (slices.derived.find(w => w.path === r.path)?.branch || shortenHomePath(r.path)) + " · " + branchReceipt(r)));
       st.setRemoveErr(result.failed.map(f => f.error).join("；") || null);
-      st.setConfirmPath(null);
-      st.setCleanAllPaths(null);
+      st.setConfirmKey(null);
+      st.setCleanAllKeys(null);
     } catch (err) {
       st.setRemoveErr(err instanceof Error ? err.message : String(err));
     } finally {
@@ -389,27 +400,27 @@ export function WorktreePopover({
           filter={st.filter}
           refreshing={loading || st.verifying}
           busyPath={st.busyPath}
-          confirmPath={st.confirmPath}
-          cleanAllPaths={st.cleanAllPaths}
+          confirmKey={st.confirmKey}
+          cleanAllPaths={cleanAllPaths}
           hint={st.hint}
           kept={st.kept}
           removeErr={st.removeErr}
           onFilterChange={st.setFilter}
           onSelectRepo={st.handleSelectRepo}
-          onRefresh={() => void onRefresh()}
+          onRefresh={st.handleRefresh}
           onClose={() => st.setOpen(false)}
           onSelectTopic={onSelectTopic}
           onBrowseWorktree={onBrowseWorktree}
           onQuotePath={onQuotePath}
-          onToggleConfirm={(path) => {
-            st.setCleanAllPaths(null);
-            st.setConfirmPath(path);
+          onToggleConfirm={(key) => {
+            st.setCleanAllKeys(null);
+            st.setConfirmKey(key);
           }}
           onStartCleanAll={() => {
-            st.setConfirmPath(null);
-            st.setCleanAllPaths(slices.removableList.map((w) => w.path));
+            st.setConfirmKey(null);
+            st.setCleanAllKeys(slices.removableList.map(worktreeKey));
           }}
-          onCancelCleanAll={() => st.setCleanAllPaths(null)}
+          onCancelCleanAll={() => st.setCleanAllKeys(null)}
           onRemove={(paths) => void handleRemove(paths)}
         />
       )}

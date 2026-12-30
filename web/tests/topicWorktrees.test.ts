@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import type { WorktreeEntry } from "../src/lib/api.ts";
 import { installGlobals, makeProject, makeTopic, withViteSSR } from "./_helpers.ts";
 
 test("worktree scans follow chat visibility without losing cleanup receipts", async (t) => {
@@ -103,12 +104,12 @@ test("open worktree popover checks PRs once per HEAD and keeps proofs across ref
       return reply.promise;
     };
     let state: ReturnType<typeof import("../src/ui/WorktreePopover.tsx").usePRVerification>;
-    function Probe({ enabled, head }: { enabled: boolean; head: string }) {
-      state = usePRVerification(enabled, "A", repoAt(head));
+    function Probe({ enabled, head, tick }: { enabled: boolean; head: string; tick: number }) {
+      state = usePRVerification(enabled, "A", repoAt(head), tick);
       return null;
     }
-    const render = (enabled: boolean, head: string) =>
-      act(async () => root.render(createElement(Probe, { enabled, head })));
+    const render = (enabled: boolean, head: string, tick = 0) =>
+      act(async () => root.render(createElement(Probe, { enabled, head, tick })));
     const row = () => state!.activeRepo!.worktrees[0];
 
     await render(false, "h1");
@@ -141,7 +142,22 @@ test("open worktree popover checks PRs once per HEAD and keeps proofs across ref
     assert.deepEqual(state!.hint, { prVerifyHint: "unavailable", prUnverifiedCount: 1 });
     await render(true, "h2");
     assert.equal(calls.length, 3);
+
+    // An explicit refresh retries even when it merged into a silent scan and never toggled loading.
+    await render(true, "h2", 1);
+    assert.equal(calls.length, 4);
   });
+});
+
+test("worktree cleanup confirmation only covers the exact targets the user saw", async () => {
+  const { confirmedPaths, worktreeKey } = await import("../src/lib/worktree.ts");
+  const row = (path: string, head = "h1", branch = "fix/a") => ({ path, head, branch }) as WorktreeEntry;
+  const keys = [row("/a"), row("/b")].map(worktreeKey);
+  assert.deepEqual(confirmedPaths(keys, [row("/b"), row("/a"), row("/late")]), ["/a", "/b"]);
+  assert.equal(confirmedPaths(keys, [row("/a")]), null);
+  assert.equal(confirmedPaths(keys, [row("/a"), row("/b", "h2")]), null);
+  assert.equal(confirmedPaths(keys, [row("/a"), row("/b", "h1", "fix/other")]), null);
+  assert.equal(confirmedPaths(null, [row("/a")]), null);
 });
 
 test("multi-worktree change grouping prioritizes current topic, preserves committed-only hints, and collapses clean repos", async () => {
