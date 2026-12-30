@@ -32,6 +32,7 @@ export const countLockedSteers = (steers) =>
   (steers ?? []).filter((s) => /已锁|已升代|已焊/.test(String(s?.state ?? "")) && !/待/.test(String(s?.state ?? ""))).length;
 
 export const MAX_HOT_LEDGER_LINES = 200;
+const KEEP_WINDOW = "单目标保留最近 10～15 轮，多目标每个活跃 scope 至少保留最近 6 个计入窗口的轮次及其间的晋级、取经与关联记录";
 const PENDING_RE = /待(?:独立)?(?:复验|盲评)/;
 const NEGATIVE_RE = /(?:[未无不]|没有)(?:能|获|取得)?(?:刷新)?(?:净收益|晋级|刷新|新冠军)|未通过|不通过|回退|退化|破底线|失败|驳回|淘汰|保留\s*(?:旧|原基线|#\d+|v\d+|baseline[-_ ]?\d+)/i;
 const NEGATIVE_G = new RegExp(NEGATIVE_RE.source, "gi");
@@ -98,7 +99,7 @@ function evaluateScopeSignals(rounds, meta) {
     if (!byScope.has(key)) byScope.set(key, []);
     byScope.get(key).push(r);
   }
-  const alerts = { saturated: [], ablate: [], ruler: [], family: [], drift: [], truth: [] };
+  const alerts = { saturated: [], ablate: [], ruler: [], cross: [], family: [], drift: [], truth: [] };
   for (const [scope, rawRows] of byScope) {
     const seen = new Set();
     const rows = rawRows.filter((r) => {
@@ -111,7 +112,7 @@ function evaluateScopeSignals(rounds, meta) {
     const label = scope || "当前目标";
     if (byScope.size === 1 && isMetricSaturated(meta ?? {}) &&
         rows.some((r) => measure(r.truth)?.n === 0 && classifyRound({ ...r, truth: "" }) === "win")) {
-      alerts.saturated.push({ text: `[修尺校准] ${label} 主指标已饱和（current 已达 target）或真值零推进却仍在原尺子续封冠军；请将已饱和指标降为防退化底线，切换未饱和的主目标。` });
+      alerts.saturated.push({ scope, text: `[修尺校准] ${label} 主指标已饱和（current 已达 target）或真值零推进却仍在原尺子续封冠军；请将已饱和指标降为防退化底线，切换未饱和的主目标。` });
     }
     const winIdx = rows.findLastIndex((r) => r._cls === "win");
     if (winIdx >= 0 && !ABLATION_RE.test(rows[winIdx].layer || "") && !hasValidCheck(rows, winIdx, [rows[winIdx].id], true)) {
@@ -119,39 +120,35 @@ function evaluateScopeSignals(rounds, meta) {
     }
     const fails = rows.map((r, idx) => ({ r, idx })).filter(({ r, idx }) => idx > winIdx && r._cls === "fail");
     if (meta && !meta.truth_ref && fails.length >= 2) alerts.truth.push({ scope, text: `[先查真值规则] ${label} 已连续 ${fails.length} 轮未晋级且未声明 truth_ref；先读外部真值规则或官方样例并写入 YAML truth_ref 后再继续迭代。` });
-    const tail3 = fails.slice(-3);
-    const diverged = tail3.filter(({ r }) => measure(r.proxy)?.n > 0 && measure(r.truth)?.n <= 0);
-    if (diverged.length >= 2 && !hasValidCheck(rows, tail3.at(-1).idx, diverged.map(({ r }) => r.id), false)) {
+    const tail3 = [], isDiverged = (r) => measure(r.proxy)?.n > 0 && measure(r.truth)?.n <= 0;
+    for (const r of rows.slice(winIdx + 1)) {
+      if (r._cls === "fail") { tail3.push(r); if (tail3.length > 3) tail3.shift(); }
+      else if (isVerifiedCheck(r, false) && testsRefs(r).some((id) => tail3.some((d) => d.id === id && isDiverged(d)))) tail3.length = 0;
+    }
+    if (tail3.filter(isDiverged).length >= 2) {
       alerts.ruler.push({ scope, text: `[修尺校准] ${label} 近 ${tail3.length} 条有效未晋级轮出现 >=2 次本地改善但真实未进；先在授权下做最小 A/A 校准或对齐真分布，完成时 tests 关联背离轮 ID。` });
     }
     const drift = fails.length >= 4 && !hasValidCheck(rows, fails.at(-1).idx, fails.map(({ r }) => r.id), false);
-    const scout = (r) => /取经/.test(r?.layer || "");
-    const abIdx = winIdx < 0 ? -1 : rows.findIndex((r, i) => i > winIdx && ABLATION_RE.test(r.layer || "") && testsRefs(r).includes(rows[winIdx].id));
+    const scout = (r) => r?.layer === "取经" && isVerifiedCheck(r, false);
+    const abIdx = winIdx < 0 ? -1 : rows.findIndex((r, i) => i > winIdx && isVerifiedCheck(r, true) && testsRefs(r).includes(rows[winIdx].id));
     const nonWins = rows.filter((r, i) => i > winIdx && i !== abIdx && (r._cls === "fail" ||
       (r._cls === "nonEval" && !INVALID_EVAL_RE.test(r.result) && (DIAG_DONE_RE.test(r.result) || CAL_ONLY_RE.test(r.result)))));
-    const last = nonWins.at(-1), core = nonWins.filter((r) => !scout(r));
+    const last = nonWins.at(-1), core = nonWins.filter((r) => !scout(r)), fresh = nonWins.slice(nonWins.findLastIndex(scout) + 1);
     let fam = "", start = 0;
     for (const [i, r] of core.entries()) {
-      if (r.family && r.family !== fam) { fam = r.family; start = i; }
+      if (r.layer !== "取经" && r.family && r.family !== fam) { fam = r.family; start = i; }
     }
-    const tail = fam ? core.slice(start) : [];
-    const diagCount = core.filter((r) => r._cls !== "fail").length;
-    if (scout(last)) { /* 刚取经，等下一轮实验再判 */ }
-    else if (tail.length >= 3) {
+    const tail = fam ? core.slice(start) : [], diagCount = fresh.filter((r) => r._cls !== "fail").length;
+    if (fresh.length >= 6) {
+      alerts.cross.push({ scope, count: fresh.length, text: `[换族] ${label} 本窗自上次晋级或有效取经起已连续 ${fresh.length} 轮未实质晋级（不论 family 是否改名，含 ${diagCount} 轮诊断/校准，${fresh[0].id} → ${last.id}）；暂停本地迭代，先完成 1 轮外部「取经」，再测未知变量或换机制族。` });
+    } else if (fresh.length && tail.length >= 3) {
       alerts.family.push({ scope, text: `[换族] ${label} 思路族「${fam}」已连续 ${tail.length} 轮未实现真实晋级（含诊断轮，${tail[0].id} → ${last.id}）；停同族微调，转外部「取经」、测未知变量或切换其他思路族。` });
-    } else if (!drift && core.length >= 6 && diagCount * 2 >= core.length && !fam) {
-      alerts.family.push({ scope, text: `[换族] ${label} 已连续 ${core.length} 轮无真实晋级（含 ${diagCount} 轮诊断/校准，${core[0].id} → ${last.id}）；补 family 列以区分思路族。当前思路族可能见顶，停同骨架换代，改做外部「取经」、测未知变量或换机制族。` });
     }
     if (drift) {
       alerts.drift.push({ scope, count: fails.length, text: `[纠偏告警] ${label} 连续 ${fails.length} 次有效评测未晋级（${fails[0].r.id} → ${fails.at(-1).r.id}）；先做最小 A/A 校准或推翻 1 条最高成本旧前提，下轮 tests 关联实际检验动作。` });
     }
   }
-  const byLex = (a, b) => a.scope.localeCompare(b.scope);
-  alerts.family.sort(byLex);
-  alerts.truth.sort(byLex);
-  alerts.ablate.sort(byLex);
-  alerts.ruler.sort(byLex);
-  alerts.drift.sort((a, b) => b.count - a.count || byLex(a, b));
+  for (const bucket of Object.values(alerts)) bucket.sort((a, b) => (b.count ?? 0) - (a.count ?? 0) || a.scope.localeCompare(b.scope));
   return alerts;
 }
 
@@ -163,16 +160,19 @@ export function detectDriftAlert(rounds, lineCount = 0, hasRecords = false, epoc
     return { tone: "warn", stagnant: false, missingScope: true, signal: "", title: "多子目标缺 scope 列：暂停跨目标漂移判定", body: ["请为 ## 轮次 补齐 scope 列。", bloatNote].filter(Boolean).join(" ") };
   }
   const alerts = evaluateScopeSignals(rounds, meta);
-  const truthHint = alerts.truth[0]?.text;
-  const signal = alerts.saturated[0]?.text || alerts.ablate[0]?.text || alerts.ruler[0]?.text || alerts.family[0]?.text || alerts.drift[0]?.text || "";
+  const truthHint = alerts.truth[0]?.text, actions = new Map();
+  for (const key of ["saturated", "ablate", "cross", "ruler", "family", "drift"]) {
+    for (const { scope, text } of alerts[key]) if (!actions.has(scope)) actions.set(scope, text);
+  }
+  const signals = [...actions.values()], signal = signals[0] || "";
   if (signal) {
     const stagnant = !signal.startsWith("[赢后拆因]");
     const [title, ...rest] = signal.split("；");
-    return { tone: "warn", stagnant, missingScope: false, signal, truthHint, title, body: [rest.join("；"), bloatNote].filter(Boolean).join(" ") };
+    return { tone: "warn", stagnant, missingScope: false, signal, signals, truthHint, title, body: [rest.join("；"), bloatNote].filter(Boolean).join(" ") };
   }
   if (!rounds.length) {
     const missingNote = hasRecords
-      ? "主账本缺少 ## 轮次 滑动窗口记录：归档旧代际时请保留最近 10～15 轮记录以维持停滞检测"
+      ? "主账本缺少 ## 轮次 滑动窗口记录：归档时请" + KEEP_WINDOW + "。"
       : "请核对轮次与独立复验。";
     return { tone: "warn", stagnant: false, missingScope: false, signal: "", title: "停滞情况未知：缺少轮次记录", body: [missingNote, bloatNote].filter(Boolean).join(" ") };
   }
@@ -699,7 +699,7 @@ function reviewLedger(input) {
     const anchors = group.map((p) => state === "常驻事实" && p.ref ? `${p.id} (${short(p.ref, 28)})` : p.id).join("、");
     if (anchors) active += ` | ${state} ${anchors.length <= 100 ? anchors : short(group.map((p) => p.id).join("、"))}`;
   }
-  const { signal, truthHint } = report.driftAlert;
+  const { signals = [], truthHint } = report.driftAlert;
   console.log(`${evidence} | 复查 ${review_at ? short(review_at) : "未填"} · ${schedule}${active}${prior_refs ? ` | 先验 ${short(prior_refs)}` : ""} | 反馈不代表达标`);
   const repairHints = [], dir = path.dirname(path.resolve(input));
   const repoRoot = path.basename(dir) === "rsi" ? path.dirname(dir) : dir;
@@ -756,7 +756,7 @@ function reviewLedger(input) {
   if (report.deadEnds.some((d) => [d.title, d.reason, d.reopen].some((v) => v.length > 400))) repairHints.push("检测到 ## 死路 单条记录超 400 字，请按「假设族」拆分提炼并将旧细项归档至 rsi/archive/。");
   const missingDeadEnds = !report.hasDeadEndsSection || (report.hasFailures && !report.deadEnds.length);
   if ((report.hasRecords && (!report.rounds.length || missingDeadEnds)) || report.lineCount > MAX_HOT_LEDGER_LINES) {
-    repairHints.push("先补齐近 10～15 轮的 ## 轮次 滑动窗与仍生效的 ## 死路 公理，或将旧代归档至 rsi/archive/。");
+    repairHints.push("请补齐 ## 轮次 与仍生效的 ## 死路，旧代归档至 rsi/archive/。" + KEEP_WINDOW + "。");
   }
   if (report.driftAlert.missingScope) {
     repairHints.push("检测到多子目标但 ## 轮次 缺少 scope 列，请补齐 scope 列以恢复分目标判定。");
@@ -765,7 +765,7 @@ function reviewLedger(input) {
     repairHints.push("请清理 YAML 头部非契约字段 endlessgoal，始终以宿主注入的顶栏最新目标为准，避免过期目标副本借尸还魂。");
   }
   if (repairHints.length) console.log("[账本自修信号] " + repairHints.join(" "));
-  if (signal || truthHint) console.log([signal, truthHint].filter(Boolean).join(" "));
+  if (signals.length || truthHint) console.log([...signals, truthHint].filter(Boolean).join(" "));
 }
 
 export function runCli(args = process.argv.slice(2)) {
