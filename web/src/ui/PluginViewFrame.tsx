@@ -11,6 +11,7 @@ import {
 } from "../lib/activePlugins";
 import { api, subscribeGlobalEvents } from "../lib/api";
 import { tr, useI18n } from "../lib/i18n";
+import { handlePluginOpenUrl, handlePluginTopicDraft, watchPageClicks, type PageClick } from "../lib/pluginClickActions";
 import { handlePluginCopyText } from "../lib/pluginCopyText";
 import { handlePluginState } from "../lib/pluginState";
 import { relayClient } from "../lib/relayClient";
@@ -79,7 +80,7 @@ async function fetchSource(src: ContentSource): Promise<{ bytes: ArrayBuffer; sh
   if (bytes.byteLength > MAX_BYTES) throw new Error(tr("文件超过 32 MiB", "File exceeds 32 MiB"));
   return { bytes, sha256: await digestHex(bytes) };
 }
-interface PluginViewFrameProps { mode: "composer_toolbar" | "sidebar_nav" | "content_provider"; pluginId: string; entry: string; title: string; className?: string; source?: ContentSource | null; onInsertText?: (text: string) => void; onClose?: () => void; onOpenWork?: (workId: string, version?: number) => void }
+interface PluginViewFrameProps { mode: "composer_toolbar" | "sidebar_nav" | "content_provider"; pluginId: string; entry: string; title: string; className?: string; source?: ContentSource | null; onInsertText?: (text: string) => void; onClose?: () => void; onOpenWork?: (workId: string, version?: number) => void; onStartTopicDraft?: (text: string) => void }
 interface PluginFrameLatestProps {
   mode: PluginViewFrameProps["mode"];
   entry: string;
@@ -87,6 +88,9 @@ interface PluginFrameLatestProps {
   onInsertText?: (text: string) => void;
   onClose?: () => void;
   onOpenWork?: (workId: string, version?: number) => void;
+  onStartTopicDraft?: (text: string) => void;
+  title?: string;
+  pageKey?: string;
 }
 
 async function handlePluginOpenWorkIntent(
@@ -140,6 +144,7 @@ export async function dispatchPluginFrameIntent(
   latest: { current: PluginFrameLatestProps },
   alive: () => boolean,
   reply: (ok: boolean, result: unknown) => void,
+  click: () => PageClick = () => "no",
 ) {
   const { intent } = data;
   const props = latest.current;
@@ -153,6 +158,12 @@ export async function dispatchPluginFrameIntent(
     return handlePluginState(data, props.mode, pluginId, reply);
   }
   if (intent === "copyText") return handlePluginCopyText(data, reply);
+  if (intent === "openExternalUrl" || intent === "startTopicDraft") {
+    if (props.mode !== "sidebar_nav") return reply(false, tr("当前挂点不支持该操作", "This action isn't supported in this slot"));
+    if (!props.pageKey || data.key !== props.pageKey) return reply(false, tr("只有插件自己的页面能这么做", "Only the plugin's own page can do this"));
+    const title = props.title || pluginId;
+    return intent === "openExternalUrl" ? handlePluginOpenUrl(data, reply, title, click) : handlePluginTopicDraft(data, reply, title, click, props.onStartTopicDraft);
+  }
   if (intent === "readScopedContext") {
     if (props.mode === "sidebar_nav") {
       const h = await api.getHealth({ timeoutMs: 3000 }).catch(() => ({} as { version?: string; os?: string }));
@@ -173,7 +184,7 @@ export async function dispatchPluginFrameIntent(
   reply(false, tr("不支持的操作", "Unsupported action"));
 }
 
-export function PluginViewFrame({ mode, pluginId, entry, title, className, source = null, onInsertText, onClose, onOpenWork }: PluginViewFrameProps) {
+export function PluginViewFrame({ mode, pluginId, entry, title, className, source = null, onInsertText, onClose, onOpenWork, onStartTopicDraft }: PluginViewFrameProps) {
   const { L } = useI18n();
   const { uiStyle } = useUIStyle();
   const [theme, setTheme] = useState<"light" | "dark">(() => (document.documentElement.dataset.theme === "dark" ? "dark" : "light"));
@@ -183,12 +194,15 @@ export function PluginViewFrame({ mode, pluginId, entry, title, className, sourc
     return () => obs.disconnect();
   }, []);
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const latest = useRef<PluginFrameLatestProps>({ mode, entry, source, onInsertText, onClose, onOpenWork });
-  latest.current = { mode, entry, source, onInsertText, onClose, onOpenWork };
+  // The sandbox lets a link in the page load another site into this same frame. Only the page we opened knows the key.
+  const [pageKey] = useState(() => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join(""));
+  const latest = useRef<PluginFrameLatestProps>({ mode, entry, source, onInsertText, onClose, onOpenWork, onStartTopicDraft, title, pageKey });
+  latest.current = { mode, entry, source, onInsertText, onClose, onOpenWork, onStartTopicDraft, title, pageKey };
   const entryPath = entry.split("/").filter((seg) => seg && seg !== "." && seg !== "..").map(encodeURIComponent).join("/");
-  const src = entryPath ? `/api/v1/plugins/${encodeURIComponent(pluginId)}/view/${entryPath}?theme=${theme}&uiStyle=${encodeURIComponent(uiStyle)}` : "";
+  const src = entryPath ? `/api/v1/plugins/${encodeURIComponent(pluginId)}/view/${entryPath}?theme=${theme}&uiStyle=${encodeURIComponent(uiStyle)}${mode === "sidebar_nav" ? `&key=${pageKey}` : ""}` : "";
   useEffect(() => {
     if (!src) return;
+    const clicks = watchPageClicks();
     const onMessage = (event: MessageEvent) => {
       const frame = frameRef.current, win = frame?.contentWindow;
       if (!frame || !win || event.source !== win || event.origin !== "null") return;
@@ -198,11 +212,11 @@ export function PluginViewFrame({ mode, pluginId, entry, title, className, sourc
       if (typeof requestId !== "string" || !requestId || requestId.length > 128 || /\s/.test(requestId)) return;
       const alive = () => frameRef.current === frame && frame.isConnected && frame.contentWindow === win;
       const reply = (ok: boolean, result: unknown) => { if (alive()) win.postMessage({ requestId, ok, result }, "*"); };
-      void dispatchPluginFrameIntent(data as Record<string, unknown>, pluginId, latest, alive, reply)
+      void dispatchPluginFrameIntent(data as Record<string, unknown>, pluginId, latest, alive, reply, () => clicks.take(event, frame))
         .catch((err) => reply(false, err instanceof Error ? err.message : tr("操作失败，请稍后重试", "Action failed. Please try again.")));
     };
     window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+    return () => { clicks.stop(); window.removeEventListener("message", onMessage); };
   }, [src, pluginId]);
   if (!src) return null;
   const contentProvider = mode === "content_provider";

@@ -10,9 +10,12 @@ import {
   subscribeActivePlugins,
   syncActivePlugins,
 } from "../src/lib/activePlugins.ts";
+import { getTopicDraft, resetDraftStoreForTest, updateTopicDraft } from "../src/lib/draftStore.ts";
+import { handlePluginOpenUrl, handlePluginTopicDraft, startPluginTopicDraft, watchPageClicks, type PageClick } from "../src/lib/pluginClickActions.ts";
 import { handlePluginCopyText } from "../src/lib/pluginCopyText.ts";
 import { handlePluginState } from "../src/lib/pluginState.ts";
 import { shouldApplyPluginRevision } from "../src/lib/pluginUpdates.ts";
+import { getToasts, resetToastsForTest } from "../src/lib/toast.ts";
 import { installGlobals, makeMemoryStorage, withViteSSR } from "./_helpers.ts";
 
 const OFFICE_PLUGIN: PluginInfo = {
@@ -298,4 +301,189 @@ test("pluginState isolates host-bound pluginIds, blocks unsupported modes, and e
   assert.equal(send("writePluginState", "composer_toolbar", "p", { value: over }).ok, false);
   assert.equal(send("writePluginState", "composer_toolbar", "p", { value: "a".repeat(LIMIT + 1) }).ok, false);
   assert.equal(storage.getItem(key("p")), exact);
+});
+
+test("openExternalUrl and startTopicDraft fail closed outside a real click in the sidebar page", async (t) => {
+  await withViteSSR(async (vite) => {
+    const { dispatchPluginFrameIntent } = await vite.ssrLoadModule("/src/ui/PluginViewFrame.tsx");
+    const opened: string[] = [];
+    const drafts: string[] = [];
+    t.after(installGlobals({ window: { location: { hash: "", search: "" }, open: (url: string) => { opened.push(url); return null; } } }));
+    const send = async (data: Record<string, unknown>, mode = "sidebar_nav", click?: () => string, key: unknown = "k1") => {
+      const replies: boolean[] = [];
+      const latest = { current: { mode, entry: "view/index.html", source: null, pageKey: "k1", onStartTopicDraft: (text: string) => drafts.push(text) } };
+      const args = [{ ...data, key }, "reader", latest, () => true, (ok: boolean) => replies.push(ok)];
+      await (click ? dispatchPluginFrameIntent(...args, click) : dispatchPluginFrameIntent(...args));
+      assert.equal(replies.length, 1);
+      return replies[0];
+    };
+    const link = { intent: "openExternalUrl", url: "https://example.org/a" };
+    const draft = { intent: "startTopicDraft", text: "read this" };
+    for (const data of [link, draft]) {
+      assert.equal(await send(data), false, "a caller that does not vouch for a click is refused");
+      assert.equal(await send(data, "sidebar_nav", () => "no"), false);
+      for (const mode of ["content_provider", "composer_toolbar"]) assert.equal(await send(data, mode, () => "yes"), false);
+      for (const key of [null, "", "k2"]) assert.equal(await send(data, "sidebar_nav", () => "yes", key), false, "a site that a link loaded into the frame has no key");
+    }
+    assert.deepEqual([opened, drafts], [[], []]);
+    assert.equal(await send(link, "sidebar_nav", () => "yes"), true);
+    assert.equal(await send(draft, "sidebar_nav", () => "yes"), true);
+    assert.deepEqual([opened, drafts], [["https://example.org/a"], ["read this"]]);
+  });
+});
+
+test("a click counts once and only for the page it was made in", async (t) => {
+  const frame = {} as Element;
+  const press: Array<() => void> = [];
+  let now = 0;
+  let focused: unknown = frame;
+  const user = { isActive: true };
+  const nav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { value: { userActivation: user }, configurable: true, writable: true });
+  t.after(() => { if (nav) Object.defineProperty(globalThis, "navigator", nav); });
+  t.mock.method(performance, "now", () => now);
+  t.after(installGlobals({
+    document: { get activeElement() { return focused; } },
+    window: { addEventListener: (_: string, cb: () => void) => press.push(cb), removeEventListener() {} },
+  }));
+  const settled = () => new Promise((done) => setTimeout(done));
+  // `own` is what Chromium says about the sending page. Engines without the field leave it out.
+  const page = () => {
+    const clicks = watchPageClicks();
+    return async (own?: { isActive: boolean } | null) => {
+      const click = clicks.take((own === undefined ? {} : { userActivation: own }) as MessageEvent, frame);
+      await settled();
+      return click;
+    };
+  };
+
+  // Chromium: its word is enough right after a press in the host, and a page that sends none is refused.
+  let send = page();
+  assert.equal(await send({ isActive: false }), "no");
+  assert.equal(await send(null), "no");
+  assert.equal(await send({ isActive: true }), "yes");
+  // The desktop bridge does not spend the click, so it cannot count twice.
+  now = 999;
+  assert.equal(await send({ isActive: true }), "no");
+  now = 1000;
+  assert.equal(await send({ isActive: true }), "unclear");
+  // A browser does spend it: whatever was already on its way is refused, and the next click counts at once.
+  send = page();
+  const spent = send({ isActive: true });
+  user.isActive = false;
+  assert.equal(await spent, "yes");
+  assert.equal(await send({ isActive: true }), "no");
+  user.isActive = true;
+  assert.equal(await send({ isActive: true }), "yes");
+
+  // Other engines: the page can take the focus, so a press in the host less than five seconds ago leaves it unclear.
+  send = page();
+  now += 4999;
+  assert.equal(await send(), "unclear");
+  now += 5000;
+  assert.equal(await send(), "yes");
+  now += 5000;
+  press.at(-1)!();
+  assert.equal(await send(), "unclear");
+  now += 5000;
+  focused = {};
+  assert.equal(await send(), "no");
+  focused = frame;
+  user.isActive = false;
+  assert.equal(await send(), "no");
+});
+
+test("openExternalUrl opens only http(s) links", async (t) => {
+  const opened: string[] = [];
+  let asked = 0;
+  let launches = true;
+  const open = (url: string) => { opened.push(url); if (!launches) throw new Error("blocked"); return null; };
+  t.after(installGlobals({ window: { location: { hash: "", search: "" }, open } }));
+  const send = async (url: unknown, click: PageClick = "yes") => {
+    const replies: boolean[] = [];
+    await handlePluginOpenUrl({ url }, (ok) => replies.push(ok), "Reader", () => { asked += 1; return click; });
+    assert.equal(replies.length, 1);
+    return replies[0];
+  };
+  for (const bad of [
+    undefined, 42, "", "javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "mailto:a@b.c", "tel:123",
+    "clowder://topic/1", "/api/v1/topics", "//example.org", "https://example.org/\n", `https://example.org/${"a".repeat(5000)}`,
+  ]) assert.equal(await send(bad), false, String(bad).slice(0, 60));
+  assert.deepEqual([opened, asked], [[], 0], "a link that would not open leaves the click unspent");
+
+  assert.equal(await send("https://example.org/no", "no"), false);
+  assert.equal(await send("https://example.org/one"), true);
+  assert.equal(await send("http://example.org/two"), true);
+  launches = false;
+  assert.equal(await send("https://example.org/three"), false);
+  assert.deepEqual(opened, ["https://example.org/one", "http://example.org/two", "https://example.org/three"]);
+});
+
+test("an unclear click puts one notice to the user, and only its button acts", async (t) => {
+  const done: string[] = [];
+  resetToastsForTest();
+  t.after(resetToastsForTest);
+  t.after(installGlobals({ window: { location: { hash: "", search: "" }, open: (url: string) => { done.push(url); return null; } } }));
+  const open = async (url: string) => {
+    let answer: unknown;
+    await handlePluginOpenUrl({ url }, (ok) => { answer = ok; }, "Reader", () => "unclear");
+    return answer;
+  };
+  const draft = (text: string) => {
+    let answer: unknown;
+    handlePluginTopicDraft({ text }, (ok) => { answer = ok; }, "Reader", () => "unclear", (v) => done.push(v));
+    return answer;
+  };
+  const long = `https://user@example.org/${"a".repeat(300)}`;
+  assert.equal(await open(long), true);
+  assert.equal(draft("swapped under the pointer"), false);
+  assert.equal(await open("https://example.org/swapped"), false);
+  const [notice] = getToasts();
+  assert.equal(getToasts().length, 1);
+  assert.match(notice.title, /Reader.* example\.org$/, "the user sees the real host");
+  assert.equal(notice.detail, `${long.slice(0, 200)}…`);
+  assert.deepEqual(done, []);
+  notice.action!.onClick();
+  assert.deepEqual(done, [long]);
+
+  resetToastsForTest();
+  assert.equal(draft("read this"), true);
+  assert.deepEqual(done, [long]);
+  assert.equal(getToasts()[0].detail, "read this");
+  getToasts()[0].action!.onClick();
+  assert.deepEqual(done, [long, "read this"]);
+});
+
+test("startTopicDraft fills the new-topic draft within 8000 characters and never replaces what is there", (t) => {
+  const started: string[] = [];
+  let asked = 0;
+  const send = (text: unknown, click: PageClick = "yes") => {
+    const replies: boolean[] = [];
+    handlePluginTopicDraft({ text }, (ok) => replies.push(ok), "Reader", () => { asked += 1; return click; }, (v) => started.push(v));
+    assert.equal(replies.length, 1);
+    return replies[0];
+  };
+  for (const bad of [undefined, 42, "", " \n ", "a".repeat(8001)]) assert.equal(send(bad), false);
+  assert.equal(asked, 0);
+  assert.equal(send("read this", "no"), false);
+  const atLimit = "中".repeat(8000);
+  assert.equal(send(atLimit), true);
+  assert.deepEqual(started, [atLimit]);
+
+  t.after(installGlobals({ window: { localStorage: makeMemoryStorage(), addEventListener() {}, removeEventListener() {} } }));
+  resetDraftStoreForTest();
+  t.after(resetDraftStoreForTest);
+  const key = "__new__";
+  const projects: (string | null | undefined)[] = [];
+  const start = (projectId?: string | null) => projects.push(projectId);
+  startPluginTopicDraft(key, "read A", start);
+  assert.equal(getTopicDraft(key).text, "read A");
+  startPluginTopicDraft(key, "read A", start);
+  assert.equal(getTopicDraft(key).text, "read A", "clicking the same item twice adds it once");
+  const quote = { messageId: "m1", topicId: "t1", text: "quoted" } as never;
+  updateTopicDraft(key, (prev) => ({ ...prev, text: "my own words\n", quote }));
+  startPluginTopicDraft(key, "read B", start);
+  assert.deepEqual(projects, [null, null, null], "plugin drafts do not inherit the current project");
+  assert.equal(getTopicDraft(key).text, "my own words\n\nread B");
+  assert.equal(getTopicDraft(key).quote, quote);
 });
