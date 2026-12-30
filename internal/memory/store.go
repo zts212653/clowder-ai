@@ -190,15 +190,15 @@ func loadMemory(ctx context.Context, tx *sql.Tx, id string) (Memory, error) {
 // bump strictly above the floor.
 func (s *Store) nextActiveUpdated(ctx context.Context, tx *sql.Tx, inPlace bool) (int64, error) {
 	now := s.now().UnixMilli()
-	_, curWM, err := maxActiveWatermark(ctx, tx)
-	if err != nil {
+	var maxActive int64
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(updated),0) FROM memories WHERE archived=''").Scan(&maxActive); err != nil {
 		return 0, err
 	}
 	wm, err := loadDreamWatermark(ctx, tx)
 	if err != nil {
 		return 0, err
 	}
-	floor := max(curWM.Updated, wm.Updated)
+	floor := max(maxActive, wm.Updated)
 	if inPlace {
 		if now <= floor {
 			return floor + 1, nil
