@@ -281,7 +281,7 @@ func TestEmbeddedBrowserAutoRegisterAndOptOut(t *testing.T) {
 	h := srv.Handler()
 
 	// 1. Fresh embedded connect auto-registers clowder-browser without opt-out.
-	srv.autoRegisterEmbeddedBrowserMCP()
+	srv.autoRegisterBrowserMCP()
 	if !hasBrowserMCP(t, mgr) {
 		t.Fatal("expected autoRegisterEmbeddedBrowserMCP to register clowder-browser")
 	}
@@ -293,7 +293,7 @@ func TestEmbeddedBrowserAutoRegisterAndOptOut(t *testing.T) {
 	if hasBrowserMCP(t, mgr) {
 		t.Fatal("expected clowder-browser removed after uninstall")
 	}
-	srv.autoRegisterEmbeddedBrowserMCP()
+	srv.autoRegisterBrowserMCP()
 	if hasBrowserMCP(t, mgr) {
 		t.Fatal("expected opt-out to prevent auto-register after explicit uninstall")
 	}
@@ -315,7 +315,7 @@ func TestEmbeddedBrowserAutoRegisterAndOptOut(t *testing.T) {
 	}
 	mgr2 := library.NewManager(filepath.Join(t.TempDir(), ".clowder-l", "library"), library.Options{HomeDir: home, DisablePATH: true})
 	srv.SetLibraryManager(mgr2)
-	srv.autoRegisterEmbeddedBrowserMCP()
+	srv.autoRegisterBrowserMCP()
 	if hasBrowserMCP(t, mgr2) {
 		t.Fatal("expected auto-register to abort when opt-out setting read fails")
 	}
@@ -331,7 +331,7 @@ func TestEmbeddedBrowserAutoRegisterConcurrentUninstall(t *testing.T) {
 	srv, _, mgr := newBrowserTestServer(t, "")
 	h := srv.Handler()
 
-	srv.autoRegisterEmbeddedBrowserMCP()
+	srv.autoRegisterBrowserMCP()
 	if !hasBrowserMCP(t, mgr) {
 		t.Fatal("expected registration before uninstall")
 	}
@@ -346,7 +346,7 @@ func TestEmbeddedBrowserAutoRegisterConcurrentUninstall(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			srv.autoRegisterEmbeddedBrowserMCP()
+			srv.autoRegisterBrowserMCP()
 		}()
 	}
 	<-done
@@ -355,7 +355,7 @@ func TestEmbeddedBrowserAutoRegisterConcurrentUninstall(t *testing.T) {
 		t.Fatalf("uninstall failed: %d", code)
 	}
 	for i := 0; i < 20; i++ {
-		srv.autoRegisterEmbeddedBrowserMCP()
+		srv.autoRegisterBrowserMCP()
 	}
 	if hasBrowserMCP(t, mgr) {
 		t.Fatal("auto-register resurrected clowder-browser after uninstall")
@@ -376,7 +376,7 @@ func TestEmbeddedBrowserAutoRegisterViewErrorAborts(t *testing.T) {
 	if _, err := mgr.View(); err == nil {
 		t.Fatal("expected View error for corrupt library")
 	}
-	srv.autoRegisterEmbeddedBrowserMCP()
+	srv.autoRegisterBrowserMCP()
 	if raw, err := os.ReadFile(filepath.Join(libDir, "library.json")); err != nil || string(raw) != "{not json" {
 		t.Fatalf("auto-register overwrote corrupt library despite View failure: err=%v raw=%s", err, raw)
 	}
@@ -389,7 +389,7 @@ func TestEmbeddedBrowserAutoRegisterWaitsOnClose(t *testing.T) {
 	// Hold mcpMu so the scheduled auto-register deterministically parks inside it;
 	// Close must block in bgWG.Wait until it unwinds, and cancelled lifecycle context prevents writes.
 	srv.browserState.mcpMu.Lock()
-	srv.scheduleEmbeddedBrowserAutoRegister()
+	srv.scheduleBrowserAutoRegister()
 	closeDone := make(chan error, 1)
 	go func() { closeDone <- srv.Close() }()
 	select {
@@ -412,7 +412,7 @@ func TestEmbeddedBrowserAutoRegisterWaitsOnClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Scheduling again on a closed server must also be a no-op.
-	srv.scheduleEmbeddedBrowserAutoRegister()
+	srv.scheduleBrowserAutoRegister()
 	if hasBrowserMCP(t, mgr) {
 		t.Fatal("auto-register ran after Close / lifecycle cancellation")
 	}

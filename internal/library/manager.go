@@ -440,12 +440,21 @@ func (m *Manager) SyncIfMissingForAllAgents() (ids []string, res SyncResult, err
 		return nil, res, nil
 	}
 	targets := m.targetsFresh()
+	pathMigrated := false
 	for _, t := range targets {
 		if !t.Installed {
 			continue
 		}
 		ap := lib.Applied[t.ID]
 		useRouter := lib.MCPRouter && EffectiveAgentRouterMode(lib, t.ID, t.SameAs...) != AgentRouterModeDirect
+		pathChanged := t.MCPPath != "" && len(ap.MCP) > 0 && ap.MCPPath != "" && !procutil.SamePath(ap.MCPPath, t.MCPPath)
+		var targetMCPNames map[string]bool
+		if t.MCPPath != "" && len(ap.MCP) > 0 && ap.MCPPath == "" {
+			targetMCPNames = map[string]bool{}
+			for _, item := range m.readTargetMCPServersCached(t, t.MCPPath) {
+				targetMCPNames[item.Server.Name] = true
+			}
+		}
 		missingMCP := t.MCPPath != "" && slices.ContainsFunc(servers, func(s MCPServer) bool {
 			if validateMCPForFormat(t.MCPFormat, s) != nil {
 				return false
@@ -454,8 +463,17 @@ func (m *Manager) SyncIfMissingForAllAgents() (ids []string, res SyncResult, err
 			if useRouter && s.EffectiveRouteMode() == RouteModeRouter {
 				want = RouterEntryName
 			}
-			return !slices.Contains(ap.MCP, want)
+			if !slices.Contains(ap.MCP, want) {
+				return true
+			}
+			if pathChanged {
+				return true
+			}
+			return targetMCPNames != nil && !targetMCPNames[want]
 		})
+		if missingMCP && pathChanged {
+			pathMigrated = true
+		}
 		missingSkill := t.SkillsDir != "" && slices.ContainsFunc(skills, func(name string) bool { return !slices.Contains(ap.Skills, name) })
 		if missingMCP || missingSkill {
 			ids = append(ids, t.ID)
@@ -467,6 +485,11 @@ func (m *Manager) SyncIfMissingForAllAgents() (ids []string, res SyncResult, err
 	previous := m.problems
 	res = m.syncLocked(lib, targets)
 	if res.Changed == 0 {
+		if pathMigrated {
+			if saveErr := m.saveLocked(lib); saveErr != nil {
+				return ids, res, saveErr
+			}
+		}
 		// A user-owned skill remains a visible conflict, but only notify on a new warning.
 		if len(res.Problems) == 0 || slices.EqualFunc(previous, res.Problems, problemEqual) {
 			ids = nil

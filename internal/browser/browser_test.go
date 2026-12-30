@@ -449,8 +449,8 @@ func TestDesktopConnectInvokesEmbeddedCallback(t *testing.T) {
 	r.SetDesktopToken("test")
 	var mu sync.Mutex
 	var calls int
-	done := make(chan struct{}, 1)
-	r.SetOnEmbeddedConnected(func() {
+	done := make(chan struct{}, 4)
+	r.SetOnConnected(func() {
 		mu.Lock()
 		calls++
 		mu.Unlock()
@@ -475,11 +475,25 @@ func TestDesktopConnectInvokesEmbeddedCallback(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("embedded connected callback was not invoked")
 	}
+
+	ext, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": {ExtensionOrigin}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ext.CloseNow()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("extension connected callback was not invoked")
+	}
+
 	mu.Lock()
 	got := calls
 	mu.Unlock()
-	if got != 1 {
-		t.Fatalf("expected one callback invocation, got %d", got)
+	if got != 2 {
+		t.Fatalf("expected two callback invocations (embedded + extension), got %d", got)
 	}
 }
 
