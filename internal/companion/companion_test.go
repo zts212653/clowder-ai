@@ -634,14 +634,79 @@ func TestOrganizerDeadlineWithOrWithoutACPError(t *testing.T) {
 	ctx, cancel := context.WithDeadline(context.Background(), time.Unix(1, 0))
 	defer cancel()
 	for _, reason := range []string{"", "已取消执行"} {
-		events := make(chan runtime.Event, 1)
+		events := make(chan runtime.Event, 4)
+		events <- runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-123"}
+		events <- runtime.Event{Kind: runtime.EventToolUse, ToolName: "Bash"}
+		events <- runtime.Event{Kind: runtime.EventUsage, InputTokens: 41000, OutputTokens: 8200}
 		if reason != "" {
 			events <- runtime.Event{Kind: runtime.EventError, Err: reason}
 		}
 		close(events)
-		if _, err := organizerResult(ctx, events); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), reason) {
+		stats, err := organizerResult(ctx, events)
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), reason) {
 			t.Fatal(err)
 		}
+		if stats.SessionID != "sess-123" || stats.ToolCalls != 1 || stats.InputTokens != 41000 || stats.OutputTokens != 8200 {
+			t.Fatalf("unexpected organizer stats: %+v", stats)
+		}
+	}
+	for _, loc := range []i18n.Locale{i18n.LocaleZhCN, i18n.LocaleEn} {
+		msg, detail := formatOrganizeFailure(loc, context.DeadlineExceeded)
+		if msg == "" || detail == "" {
+			t.Fatalf("%s: expected non-empty timeout message and detail", loc)
+		}
+		if strings.Contains(msg, "检查主猫配置") || strings.Contains(msg, "check Main Cat settings") {
+			t.Fatalf("%s: timeout copy should not misdirect to main cat config: %q", loc, msg)
+		}
+	}
+}
+
+func TestOrganizerFailureExponentialBackoffAndReset(t *testing.T) {
+	t.Parallel()
+	m, st, _, r, now := setupCompanionTest(t)
+	ctx := context.Background()
+	if _, err := m.EnsureReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: "超时退避", Status: store.TopicIdle}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateMessage(ctx, store.Message{TopicID: tp.ID, SenderType: store.SenderUser, Content: "待整理消息", Status: store.StatusComplete}); err != nil {
+		t.Fatal(err)
+	}
+
+	r.failure = "context deadline exceeded"
+	expected := []time.Duration{30 * time.Minute, time.Hour, 2 * time.Hour, 4 * time.Hour, 4 * time.Hour}
+	for i, want := range expected {
+		if _, err := m.OrganizeNow(ctx, false); err == nil {
+			t.Fatalf("attempt %d: expected failure", i+1)
+		}
+		got := m.retryAfter.Sub(*now)
+		if got != want {
+			t.Fatalf("attempt %d: backoff = %v, want %v", i+1, got, want)
+		}
+		// Must not re-run before backoff expires.
+		*now = now.Add(want - time.Minute)
+		if res, err := m.OrganizeNow(ctx, false); err != nil || !res.Skipped {
+			t.Fatalf("attempt %d: expected skip before backoff expiry, got res=%+v err=%v", i+1, res, err)
+		}
+		*now = now.Add(time.Minute)
+	}
+
+	// Manual organize resets the streak to 30m on failure, and clears backoff completely on success.
+	if _, err := m.OrganizeNow(ctx, true); err == nil {
+		t.Fatal("expected manual failure")
+	}
+	if got := m.retryAfter.Sub(*now); got != 30*time.Minute {
+		t.Fatalf("manual failure backoff = %v, want 30m", got)
+	}
+	r.failure = ""
+	if _, err := m.OrganizeNow(ctx, true); err != nil {
+		t.Fatalf("manual success: %v", err)
+	}
+	if !m.retryAfter.IsZero() || m.consecutiveFailures != 0 {
+		t.Fatalf("expected backoff cleared on success, got retryAfter=%v failures=%d", m.retryAfter, m.consecutiveFailures)
 	}
 }
 

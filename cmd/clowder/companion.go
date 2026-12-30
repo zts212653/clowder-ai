@@ -105,7 +105,7 @@ func companionDoJSON(method, endpoint string, payload any, extraHeaders map[stri
 	for k, v := range extraHeaders {
 		req.Header.Set(k, v)
 	}
-	client := &http.Client{Timeout: 5 * time.Minute}
+	client := &http.Client{Timeout: 15 * time.Minute}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

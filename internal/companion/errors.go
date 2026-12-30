@@ -176,8 +176,8 @@ func formatOrganizeFailure(loc i18n.Locale, rawErr error) (userMsg string, detai
 	if errors.Is(rawErr, context.DeadlineExceeded) {
 		return i18n.Pick(
 			loc,
-			"整理等待主猫响应超时，请稍后重试或检查主猫配置",
-			"Memory organization timed out waiting for Main Cat. Try again later or check Main Cat settings.",
+			"记忆整理耗时过长已中止，可能是本批消息较多或当前模型响应偏慢，稍后会自动重试",
+			"Memory organization timed out. This batch may be large or the current model is slow; it will retry automatically later.",
 		), detail
 	}
 
