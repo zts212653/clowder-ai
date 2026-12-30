@@ -1,6 +1,7 @@
 import "./WorkCard.css";
 import { workCardHoverOrigin, workCardSecondaryLabel, workDocPreview } from "../lib/workFileKind";
-import { FileText, Film, Globe, MessageSquare, Music, Play, Send } from "lucide-react";
+import { FileText, Film, Globe, Music, Play, Send } from "lucide-react";
+import { ChatBubbleIcon } from "../ui/ChatBubbleIcon";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { workVersionRawUrl, worksApi, type Agent, type Work, type WorkCover, type WorkVersion } from "../lib/api";
 import { openContextMenuFromEvent } from "../lib/contextMenu";
@@ -470,7 +471,7 @@ export function WorkCard({
               if (work.topicId) onJumpToTopic?.(work.topicId);
             }}
           >
-            <MessageSquare size={11.5} />
+            <ChatBubbleIcon size={11.5} />
             <span>{L("话题", "Topic")}</span>
           </button>
         )}

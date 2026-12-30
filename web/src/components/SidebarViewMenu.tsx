@@ -3,9 +3,9 @@ import {
   ChevronDown,
   ChevronRight,
   Folder,
-  MessageSquare,
   Pin,
 } from "lucide-react";
+import { ChatBubbleIcon } from "../ui/ChatBubbleIcon";
 import { useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Agent } from "../lib/api";
@@ -241,7 +241,7 @@ function SidebarFilterProjectSection({
             className={`custom-pop-item sb-filter-proj-row${projectIds.includes(NO_PROJECT_FILTER) ? " is-active" : ""}`}
             onClick={() => onToggleProject(NO_PROJECT_FILTER)}
           >
-            <MessageSquare size={13} className="sb-filter-row-ico" />
+            <ChatBubbleIcon size={13} className="sb-filter-row-ico" />
             <span className="sb-filter-row-label">{L("自由话题", "Free Topics")}</span>
             <span className="sb-filter-cnt">{unassignedCount}</span>
             <span className="sb-filter-check">

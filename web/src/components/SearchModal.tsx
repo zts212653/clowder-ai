@@ -5,11 +5,11 @@ import {
   FileText,
   Folder,
   Hash,
-  MessageSquare,
   RotateCcw,
   Search,
   X,
 } from "lucide-react";
+import { ChatBubbleIcon } from "../ui/ChatBubbleIcon";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
@@ -295,7 +295,7 @@ function SearchMessageGroup(p: {
           <div key={m.messageId} data-search-idx={flatIdx} className={`search-row${p.selectedIdx === flatIdx ? " is-selected" : ""}`} onMouseEnter={() => p.onHover(flatIdx)}>
             <div className="search-row-top">
               <button type="button" className="search-row-head" onClick={() => p.onSelect(m.topicId, m.messageId, m.seq)}>
-                <span className="search-row-icon" aria-hidden="true"><MessageSquare size={12.5} /></span>
+                <span className="search-row-icon" aria-hidden="true"><ChatBubbleIcon size={12.5} /></span>
                 <span className="search-row-title">{m.topicTitle}</span>
                 {m.archived && !p.archivedOnly && <span className="search-row-archived">{L("已归档", "Archived")}</span>}
                 {m.channel === "dm" && <span className="search-row-archived">{L("私聊", "DM")}</span>}

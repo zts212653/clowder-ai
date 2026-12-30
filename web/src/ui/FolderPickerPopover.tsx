@@ -4,10 +4,10 @@ import {
   ChevronRight,
   Folder,
   FolderOpen,
-  MessageSquare,
   Search,
   Trash2,
 } from "lucide-react";
+import { ChatBubbleIcon } from "./ChatBubbleIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type DirListing, type Project } from "../lib/api";
 import { isImeComposing } from "../lib/ime";
@@ -288,7 +288,7 @@ function FolderPickerNoneRow({
         className={`fp-menu-item${noneSelected ? " is-selected" : ""}${isKb ? " is-kb" : ""}`}
         onClick={onSelect}
       >
-        <MessageSquare size={14} className={noneSelected ? "fp-ico-accent" : "fp-ico"} />
+        <ChatBubbleIcon size={14} className={noneSelected ? "fp-ico-accent" : "fp-ico"} />
         <span className="fp-item-text">
           <span className="fp-item-name">{L("自由话题（不关联目录）", "Free Topics (no folder)")}</span>
           <span className="fp-item-sub">{L("自由问答", "General Q&A")}</span>

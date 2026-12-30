@@ -4,7 +4,6 @@ import {
   BellOff,
   Mail,
   MailOpen,
-  MessageSquare,
   Pin,
   PinOff,
   Plus,
@@ -12,6 +11,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { useCallback, useEffect, useRef } from "react";
 import {
   groupCatToAgent,
@@ -394,7 +394,7 @@ export function MobileFriendsDirectory({
                     aria-label={L(`打开与 ${f.name} 的对话`, `Chat with ${f.name}`)}
                     onClick={() => onOpenFriendChat(f.deviceId)}
                   >
-                    <MessageSquare size={16} />
+                    <ChatBubbleIcon size={16} />
                   </button>
                 </div>
               </div>

@@ -9,10 +9,10 @@ import {
   Hash,
   Image as ImageIcon,
   Layers,
-  MessageCircle,
   Music,
   Users,
 } from "lucide-react";
+import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import type { CSSProperties } from "react";
 import type { Work } from "../../lib/api";
 import {
@@ -121,7 +121,7 @@ export function renderPillInner(seg: HighlightSegment) {
         {seg.topicRef.messageId ? (
           <CornerUpLeft size={11.5} className="composer-pill-ico" />
         ) : (
-          <MessageCircle size={12.5} className="composer-pill-ico" />
+          <ChatBubbleIcon size={12.5} className="composer-pill-ico" />
         )}
         <span className="composer-pill-label">{seg.topicLabel ?? seg.topicRef.topicId}</span>
       </>
