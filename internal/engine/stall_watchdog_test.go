@@ -471,3 +471,67 @@ func TestTurnStallCoordinatorNotice(t *testing.T) {
 		})
 	}
 }
+
+func TestTurnActiveSubtopicCoordinatorCheckpoint(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []string{"child", "ordinary-parent", "same"} {
+		t.Run(tc, func(t *testing.T) {
+			t.Parallel()
+			clk := newFakeStallClock(time.Now())
+			release, noticed := make(chan struct{}), make(chan struct{}, 2)
+			var parent store.Topic
+			var db *store.Store
+			eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+				if req.AgentID == "claude" {
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "working"})
+					select {
+					case <-ctx.Done():
+						t.Error("worker interrupted")
+						return
+					case <-release:
+					}
+					if _, err := db.SetTopicEndlessMode(ctx, parent.ID, false); err != nil {
+						t.Error(err)
+					}
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "worker-finished"})
+				} else {
+					if req.Trigger != nil && req.Trigger.Channel == string(store.ChannelDM) {
+						noticed <- struct{}{}
+					}
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ack"})
+				}
+			})
+			db = st
+			eng.SetTurnStallConfigForTest(0, 0, 0, 0, 10*time.Millisecond, clk.Now)
+			eng.stallCfg.activeSubtopicCheckInterval = 30 * time.Minute
+			parent = mustTopic(t, st, store.Topic{Title: "parent", LeadAgentID: "codex", EndlessMode: tc != "ordinary-parent"})
+			worker := parent
+			if tc != "same" {
+				worker = mustTopic(t, st, store.Topic{Title: "sub", IsSubtopic: true, SourceTopicID: parent.ID, ReturnTopicID: parent.ID, ReturnAgentID: "codex"})
+			}
+			mustPost(t, eng, worker.ID, "@claude run")
+			waitSignal(t, clk.readCh, "worker clock")
+			clk.AdvanceAndWait(t, 30*time.Minute)
+			clk.AdvanceAndWait(t, time.Minute)
+			if tc == "child" {
+				waitSignal(t, noticed, "checkpoint while worker is still running")
+			}
+			close(release)
+			eng.Wait()
+			finished, count := false, 0
+			for _, m := range mustMessages(t, st, parent.ID) {
+				if m.Channel != store.ChannelDM {
+					finished = finished || strings.Contains(m.Content, "worker-finished")
+				} else if m.SenderType == store.SenderSystem {
+					count++
+					if m.PeerTopicID != worker.ID || m.RecipientAgentID != "codex" || !strings.Contains(m.Content, "peer peek "+worker.ID) {
+						t.Errorf("bad checkpoint: %+v", m)
+					}
+				}
+			}
+			if !finished || count > 1 || (count == 1) != (tc == "child") {
+				t.Fatalf("finished=%v notices=%d", finished, count)
+			}
+		})
+	}
+}

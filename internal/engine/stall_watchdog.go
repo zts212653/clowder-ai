@@ -12,6 +12,8 @@ import (
 )
 
 const (
+	defaultActiveSubtopicCheckInterval = 30 * time.Minute
+
 	defaultModelStallTimeout = 10 * time.Minute
 	defaultToolStallTimeout  = 30 * time.Minute
 	defaultWakeStallGrace    = 2 * time.Minute
@@ -22,6 +24,8 @@ const (
 )
 
 type turnStallConfig struct {
+	activeSubtopicCheckInterval time.Duration
+
 	modelTimeout  time.Duration
 	toolTimeout   time.Duration
 	wakeGrace     time.Duration
@@ -32,6 +36,8 @@ type turnStallConfig struct {
 
 func defaultTurnStallConfig() turnStallConfig {
 	return turnStallConfig{
+		activeSubtopicCheckInterval: defaultActiveSubtopicCheckInterval,
+
 		modelTimeout:  defaultModelStallTimeout,
 		toolTimeout:   defaultToolStallTimeout,
 		wakeGrace:     defaultWakeStallGrace,
@@ -49,6 +55,9 @@ type turnStallInfo struct {
 }
 
 type turnStallWatchdog struct {
+	turnStartedAt     time.Time
+	nextActiveCheckAt time.Time
+
 	cfg            turnStallConfig
 	nowFn          func() time.Time
 	lastActivityAt time.Time
@@ -62,7 +71,8 @@ func newTurnStallWatchdog(cfg turnStallConfig) *turnStallWatchdog {
 		nowFn = time.Now
 	}
 	now := nowFn()
-	return &turnStallWatchdog{cfg: cfg, nowFn: nowFn, lastActivityAt: now, lastCheckAt: now}
+	return &turnStallWatchdog{cfg: cfg, nowFn: nowFn, lastActivityAt: now, lastCheckAt: now,
+		turnStartedAt: now, nextActiveCheckAt: now.Add(cfg.activeSubtopicCheckInterval)}
 }
 
 func (w *turnStallWatchdog) sleepThreshold() time.Duration {
@@ -106,6 +116,7 @@ func (tr *turnRunner) checkStallTick(wd *turnStallWatchdog, st *attemptStreamSta
 	toolPending, toolName := st.pendingToolWait()
 
 	if th := wd.sleepThreshold(); th > 0 && (wallDelta >= th || monoDelta >= th) {
+		wd.nextActiveCheckAt = now.Add(wd.cfg.activeSubtopicCheckInterval)
 		wd.wakeDeadline, wd.lastActivityAt = now.Add(wd.cfg.wakeGrace), now
 		applog.Warn("engine", "turn.wake_detected",
 			"topic", applog.ShortID(tr.task.topicID), "agent", tr.agent.ID, "adapter", tr.agent.Adapter,
@@ -232,13 +243,34 @@ func formatStallDuration(d time.Duration) string {
 	return d.String()
 }
 
+func (tr *turnRunner) checkActiveSubtopicTick(wd *turnStallWatchdog) {
+	tp, now, interval := tr.tp, wd.lastCheckAt, wd.cfg.activeSubtopicCheckInterval
+	if interval <= 0 || tr.channel != store.ChannelPublic || tp.ReturnTopicID == "" || tp.ReturnTopicID == tp.ID || now.Before(wd.nextActiveCheckAt) {
+		return
+	}
+	wd.nextActiveCheckAt = now.Add(interval)
+	elapsed := now.Sub(wd.turnStartedAt).Truncate(time.Second)
+	content := fmt.Sprintf(i18n.Pick(tr.turnLocale,
+		"子话题「%s」（%s）由 @%s 连续活跃运行已满 %s，任务仍在正常执行未被中断。可按需用 peer peek %s 核查进度；若确认偏航或空转，可用 peer send %s --topic %s 实时纠偏，进展健康则无需打扰。",
+		"Subtopic \"%s\" (%s) by @%s has been running actively for %s (uninterrupted). Use peer peek %s to inspect; if drifting or looping, steer via peer send %s --topic %s; otherwise do not disturb."),
+		tp.Title, tp.ID, tr.agent.ID, formatStallDuration(elapsed), tp.ID, tr.agent.ID, tp.ID)
+	tr.notifyCoordinatorDM(content, "turn.active_notify_failed", true)
+}
+
 func (tr *turnRunner) notifyCoordinatorOnStallRetry(reason string) {
+	content := fmt.Sprintf(i18n.Pick(tr.turnLocale,
+		"@%s 因%s已自动续跑一次，任务未中止。请用 peer peek %s 核查，确认死循环后再用 peer send 纠偏。",
+		"@%s automatically retried once (%s). Work continues. Check peer peek %s and use peer send only for a confirmed loop."), tr.agent.ID, reason, tr.tp.ID)
+	tr.notifyCoordinatorDM(content, "turn.stall_notify_failed", false)
+}
+
+func (tr *turnRunner) notifyCoordinatorDM(content, logEvent string, parentOnly bool) {
 	e, ctx, tp := tr.e, tr.ctx, tr.tp
 	if tr.channel != store.ChannelPublic || ctx.Err() != nil || e.isDraining() || e.isStopping() {
 		return
 	}
 	dst, err := e.store.GetTopic(ctx, firstNonEmpty(tp.ReturnTopicID, tp.ID))
-	if tp.ReturnTopicID != "" && tp.ReturnTopicID != tp.ID && (err != nil || dst.Archived || !dst.EndlessMode) {
+	if !parentOnly && tp.ReturnTopicID != "" && tp.ReturnTopicID != tp.ID && (err != nil || dst.Archived || !dst.EndlessMode) {
 		dst, err = e.store.GetTopic(ctx, tp.ID)
 	}
 	if err != nil || dst.Archived || !dst.EndlessMode {
@@ -255,9 +287,7 @@ func (tr *turnRunner) notifyCoordinatorOnStallRetry(reason string) {
 	if a, err := e.getResolvedAgent(ctx, id); err != nil || !a.IsCallable() || a.QuotaExhausted {
 		return
 	}
-	msg.RecipientAgentID, msg.Content = id, fmt.Sprintf(i18n.Pick(tr.turnLocale,
-		"@%s 因%s已自动续跑一次，任务未中止。请用 peer peek %s 核查，确认死循环后再用 peer send 纠偏。",
-		"@%s automatically retried once (%s). Work continues. Check peer peek %s and use peer send only for a confirmed loop."), tr.agent.ID, reason, tp.ID)
+	msg.RecipientAgentID, msg.Content = id, content
 	e.mu.Lock()
 	epoch := e.slotCoord.topicStopEpoch[dst.ID]
 	e.mu.Unlock()
@@ -267,6 +297,6 @@ func (tr *turnRunner) notifyCoordinatorOnStallRetry(reason string) {
 		_, err = e.dispatchPeerDMTask(queuedTask{topicID: dst.ID, agentID: id, trigger: msg, replyChannel: store.ChannelDM, requireStopEpoch: true, stopEpoch: epoch}, msg.Content, msg.ID)
 	}
 	if err != nil {
-		applog.Warn("engine", "turn.stall_notify_failed", "err", err)
+		applog.Warn("engine", logEvent, "err", err)
 	}
 }
