@@ -507,3 +507,56 @@ export async function buildDesktopTraySocialPayload(args: {
     items,
   };
 }
+
+/**
+ * Serializes asynchronous desktop badge/tray syncs so at most one POST /badge
+ * is in flight at a time. Newer snapshots arriving while a render or POST is
+ * running coalesce into a single follow-up pass, preventing a slow unread
+ * payload with rendered PNGs from overwriting a faster clear payload.
+ */
+export function createDesktopBadgeSyncQueue<T>(opts: {
+  build: (snap: T) => Promise<DesktopTraySocialPayload | undefined>;
+  send: (snap: T, social: DesktopTraySocialPayload | undefined) => Promise<boolean>;
+  onResult?: (ok: boolean) => void;
+}): { enqueue: (snap: T) => void; dispose: () => void } {
+  let running = false;
+  let dirty = false;
+  let disposed = false;
+  let latest: T | undefined;
+
+  const drain = async () => {
+    try {
+      while (dirty && !disposed) {
+        dirty = false;
+        const snap = latest as T;
+        let ok = false;
+        try {
+          const social = await opts.build(snap);
+          if (disposed) return;
+          if (dirty) continue;
+          ok = await opts.send(snap, social);
+        } catch {
+          ok = false;
+        }
+        if (!disposed && !dirty) opts.onResult?.(ok);
+      }
+    } finally {
+      running = false;
+    }
+  };
+
+  return {
+    enqueue(snap: T) {
+      if (disposed) return;
+      latest = snap;
+      dirty = true;
+      if (running) return;
+      running = true;
+      void drain();
+    },
+    dispose() {
+      disposed = true;
+      dirty = false;
+    },
+  };
+}

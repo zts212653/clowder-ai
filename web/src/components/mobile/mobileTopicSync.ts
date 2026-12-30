@@ -19,7 +19,7 @@ import {
   reconcileTopicQueueSnapshot,
   type MobileBufferedAgentEvent,
 } from "../../lib/mobileSyncReconcile";
-import { mergeTopicSnapshot } from "../../lib/topicFilter";
+import { mergeTopicListByRead, mergeTopicSnapshot } from "../../lib/topicFilter";
 import {
   applyTopicStreamEvent,
   reconcileTopicMessagesSnapshot,
@@ -152,6 +152,15 @@ export function createTopicStreamHandlers(
     syncActions.recordAgentEvent({ type: "touch", agentId, timestamp, messageId });
     setters.setActiveAgentStates((prev) => touchActiveAgentEvent(prev, agentId, timestamp, messageId));
   };
+  const markVisibleRead = (seq: number) => {
+    if (seq <= 0) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    void api.markTopicRead(tid, seq).then((updated) => {
+      if (isAlive() && updated?.id) {
+        setters.setTopics((prev) => mergeTopicListByRead(prev, updated));
+      }
+    }).catch(() => {});
+  };
 
   return {
     onReconnect: () => { if (isAlive()) syncActions.syncTopicSnapshot(true); },
@@ -159,6 +168,9 @@ export function createTopicStreamHandlers(
     onMessageCreated: (m) => {
       setters.setMessagesTopicId(tid);
       syncActions.dispatchStreamEvent({ type: "message_created", message: m });
+      if (m.status !== "streaming" && m.channel !== "dm" && m.senderType !== "user") {
+        markVisibleRead(m.seq);
+      }
     },
     onDelta: (d) => {
       syncActions.dispatchStreamEvent({ type: "delta", delta: d });
@@ -185,7 +197,7 @@ export function createTopicStreamHandlers(
     onMessageUsageUpdated: (d) => syncActions.dispatchStreamEvent({ type: "message_usage_updated", data: d }),
     onMessageDone: (m) => {
       syncActions.dispatchStreamEvent({ type: "message_done", message: m });
-      if (m.seq > 0) void api.markTopicRead(tid, m.seq).catch(() => {});
+      markVisibleRead(m.seq);
     },
     onMessageDeleted: ({ messageId }) => syncActions.dispatchStreamEvent({ type: "message_deleted", messageId }),
     onAgentStatus: (st) => {

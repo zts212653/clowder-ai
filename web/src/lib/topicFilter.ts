@@ -317,17 +317,27 @@ export function compareActivityTimestampsDesc(aRaw: string, bRaw: string): numbe
   return compareActivityTimestampsAsc(bRaw, aRaw);
 }
 
+function isTopicReadRevStale(existing: Topic, incoming: Topic): boolean {
+  const prev = existing.readRev ?? 0;
+  const next = incoming.readRev ?? 0;
+  return prev > 0 && next > 0 && next < prev;
+}
+
 /**
- * Returns true when `incoming.updatedAt` is strictly older than `existing.updatedAt`.
- * Equal timestamps return false so quiet mutations (e.g. ClearTopicAttentionQuiet,
- * manual unread/read, sortOrder updates) continue to apply normally.
+ * Returns true when `incoming` is strictly older than `existing`:
+ * either `incoming.updatedAt < existing.updatedAt`, or timestamps match and
+ * `incoming.readRev < existing.readRev` (preventing pre-read refreshes or delayed
+ * SSE frames from regressing quiet read/unread/attention mutations).
  */
 export function isTopicSnapshotStale(
   existing: Topic | undefined,
   incoming: Topic,
 ): boolean {
   if (!existing) return false;
-  return compareActivityTimestampsAsc(incoming.updatedAt || "", existing.updatedAt || "") < 0;
+  const cmp = compareActivityTimestampsAsc(incoming.updatedAt || "", existing.updatedAt || "");
+  if (cmp < 0) return true;
+  if (cmp > 0) return false;
+  return isTopicReadRevStale(existing, incoming);
 }
 
 /**
@@ -341,16 +351,19 @@ export function mergeTopicSnapshot(existing: Topic | undefined, incoming: Topic)
  * Merges a read/unread HTTP response into an existing topic snapshot.
  * Strictly older responses never regress status or main fields; strictly newer
  * responses return the full incoming snapshot (preserving updatedAt and all fields);
- * equal timestamps merge read state and attention-clearing fields (e.g. ClearTopicAttentionQuiet).
+ * equal timestamps reject stale readRev responses and otherwise merge read state
+ * and attention-clearing fields (e.g. ClearTopicAttentionQuiet).
  */
 export function mergeTopicReadSnapshot(existing: Topic, incoming: Topic): Topic {
   const cmp = compareActivityTimestampsAsc(incoming.updatedAt || "", existing.updatedAt || "");
   if (cmp < 0) return existing;
   if (cmp > 0) return incoming;
+  if (isTopicReadRevStale(existing, incoming)) return existing;
   return {
     ...existing,
     lastReadSeq: incoming.lastReadSeq,
     unreadCount: incoming.unreadCount,
+    ...(incoming.readRev !== undefined ? { readRev: incoming.readRev } : {}),
     status: incoming.status,
     statusNote: incoming.statusNote,
     needsReplyNote: incoming.needsReplyNote,

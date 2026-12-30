@@ -42,6 +42,41 @@ type Store struct {
 	publicSeqMu          sync.Mutex
 	publicMaxSeq         map[string]int64
 	profileWriteMu       sync.Mutex
+	readRevMu            sync.RWMutex
+	readRev              int64
+}
+
+func initialReadRev() int64 {
+	if v := time.Now().UnixMicro(); v > 0 {
+		return v
+	}
+	return 1
+}
+
+// withReadRevLock runs a quiet topic mutation (one that intentionally preserves
+// updated_at/last_activity_at) while holding readRevMu so concurrent topic reads
+// cannot pair a pre-mutation SQLite row with a post-mutation ReadRev.
+func (s *Store) withReadRevLock(fn func() error) error {
+	s.readRevMu.Lock()
+	defer s.readRevMu.Unlock()
+	if err := fn(); err != nil {
+		return err
+	}
+	s.readRev++
+	return nil
+}
+
+// queryTopicWithReadRev captures readRev atomically with a single-row topic SELECT.
+func (s *Store) queryTopicWithReadRev(ctx context.Context, query string, args ...any) (Topic, error) {
+	s.readRevMu.RLock()
+	rev := s.readRev
+	t, err := scanTopic(s.db.QueryRowContext(ctx, query, args...))
+	s.readRevMu.RUnlock()
+	if err != nil {
+		return Topic{}, err
+	}
+	t.ReadRev = rev
+	return t, nil
 }
 
 func shouldRunPeriodicPrune(last *atomic.Int64, now time.Time, interval time.Duration) bool {
@@ -120,7 +155,7 @@ func Open(dbPath string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 
-	s := &Store{db: db, path: dbPath}
+	s := &Store{db: db, path: dbPath, readRev: initialReadRev()}
 	if err := s.migrate(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, err

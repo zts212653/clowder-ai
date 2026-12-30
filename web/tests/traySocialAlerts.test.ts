@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CatGroupView, FriendView, Topic } from "../src/lib/api.ts";
-import { setDesktopBridgeForTest, supportsDesktopTraySocial } from "../src/lib/desktopBridge.ts";
+import {
+  setDesktopBridgeForTest,
+  supportsDesktopTraySocial,
+  type DesktopWindowState,
+} from "../src/lib/desktopBridge.ts";
+import { subscribeSyncedDesktopWindowState } from "../src/lib/desktopSystem.ts";
 import { countUnreadBadgeTopics } from "../src/lib/inbox.ts";
 import { normalizeNotificationPrefs } from "../src/lib/notifications.ts";
 import { buildSidebarSocialBuckets } from "../src/lib/sidebarCatGroups.ts";
 import {
   buildDesktopTraySocialPayload,
   buildTraySocialAlertDrafts,
+  createDesktopBadgeSyncQueue,
 } from "../src/lib/traySocialAlerts.ts";
 import { makeApproval, makeTopic } from "./_helpers.ts";
 
@@ -231,4 +237,94 @@ test("normalizeNotificationPrefs preserves tray friend style and privacy default
   assert.equal(custom.trayFriendHidePreview, true);
 
   assert.equal(normalizeNotificationPrefs({ trayFriendStyle: "invalid" }).trayFriendStyle, "avatar");
+});
+
+test("createDesktopBadgeSyncQueue serializes POST /badge and skips stale renders before clear", async () => {
+  const sent: string[] = [];
+  let inFlight = 0;
+  let maxConcurrent = 0;
+  const firstSendGate = Promise.withResolvers<boolean>();
+  const slowRenderGate = Promise.withResolvers<void>();
+  let buildCalls = 0;
+
+  const queue = createDesktopBadgeSyncQueue<{ id: string; slowBuild?: boolean }>({
+    build: async (snap) => {
+      buildCalls += 1;
+      if (snap.slowBuild) await slowRenderGate.promise;
+      return { mode: "avatar", hidePreview: false, dark: false, totalUnread: snap.id === "clear" ? 0 : 1, items: [] };
+    },
+    send: async (snap) => {
+      inFlight += 1;
+      maxConcurrent = Math.max(maxConcurrent, inFlight);
+      sent.push(snap.id);
+      try {
+        if (snap.id === "unread-1") return await firstSendGate.promise;
+        return true;
+      } finally {
+        inFlight -= 1;
+      }
+    },
+  });
+
+  // 1. Clear arrives while unread-1 POST is still in flight -> strictly serialized, clear runs last.
+  queue.enqueue({ id: "unread-1" });
+  await new Promise((r) => setTimeout(r, 0));
+  queue.enqueue({ id: "unread-2" });
+  queue.enqueue({ id: "clear" });
+  assert.deepEqual(sent, ["unread-1"]);
+  firstSendGate.resolve(true);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(maxConcurrent, 1);
+  assert.deepEqual(sent, ["unread-1", "clear"]);
+
+  // 2. Clear arrives while slow unread avatar render is still in flight -> stale unread POST is skipped.
+  sent.length = 0;
+  buildCalls = 0;
+  queue.enqueue({ id: "slow-unread", slowBuild: true });
+  await new Promise((r) => setTimeout(r, 0));
+  queue.enqueue({ id: "clear" });
+  slowRenderGate.resolve();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(buildCalls, 2);
+  assert.deepEqual(sent, ["clear"]);
+  queue.dispose();
+});
+
+test("subscribeSyncedDesktopWindowState ignores stale GET responses superseded by live SSE", async () => {
+  const received: DesktopWindowState[] = [];
+  let emitSSE: ((st: DesktopWindowState) => void) | null = null;
+  const fetches: Array<ReturnType<typeof Promise.withResolvers<DesktopWindowState | null>>> = [];
+
+  const sub = subscribeSyncedDesktopWindowState(
+    (st) => received.push(st),
+    {
+      fetchState: () => {
+        const d = Promise.withResolvers<DesktopWindowState | null>();
+        fetches.push(d);
+        return d.promise;
+      },
+      subscribeState: (cb) => {
+        emitSSE = cb;
+        return () => { emitSSE = null; };
+      },
+    },
+  );
+
+  // Live SSE focused=true arrives before initial GET (focused=false) resolves.
+  emitSSE?.({ maximised: false, fullscreen: false, focused: true });
+  fetches[0].resolve({ maximised: false, fullscreen: false, focused: false });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(received.map((s) => s.focused), [true]);
+
+  // Overlapping refresh() supersedes an older in-flight GET.
+  sub.refresh();
+  sub.refresh();
+  fetches[2].resolve({ maximised: true, fullscreen: false, focused: true });
+  fetches[1].resolve({ maximised: false, fullscreen: false, focused: false });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(received, [
+    { maximised: false, fullscreen: false, focused: true },
+    { maximised: true, fullscreen: false, focused: true },
+  ]);
+  sub.unsubscribe();
 });
