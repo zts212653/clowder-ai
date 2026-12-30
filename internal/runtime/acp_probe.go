@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
@@ -58,7 +59,7 @@ func newProbeWorkDir() (string, func(), error) {
 // ProbeACPModels queries a standard ACP stdio CLI via `initialize` + `session/new` to discover
 // available models and the active default model. Used by built-in ACP harnesses and plugins.
 func ProbeACPModels(ctx context.Context, binPath string, args []string, initTimeout time.Duration) (ProbedModelsResult, bool) {
-	return probeACPModelsCore(ctx, binPath, args, initTimeout, nil)
+	return probeACPModelsCore(ctx, binPath, args, initTimeout, nil, nil)
 }
 
 // probeACPModels connects to a stdio ACP agent, creates a disposable session,
@@ -68,10 +69,13 @@ func probeACPModels(ctx context.Context, binary string, args []string, extraEnv 
 	if len(extraEnv) > 0 {
 		extra = extraEnv[0]
 	}
-	return probeACPModelsCore(ctx, binary, args, modelProbeTimeout, extra)
+	return probeACPModelsCore(ctx, binary, args, modelProbeTimeout, extra, nil)
 }
 
-func probeACPModelsCore(ctx context.Context, binary string, args []string, initTimeout time.Duration, extraEnv map[string]string) (probedModelsResult, bool) {
+// probeACPModelsCore deletes the disposable session when the agent supports it. When it does not and
+// noDeleteEnv is set, no session is created in this run: the probe restarts with the env noDeleteEnv
+// returns for the agent's version, or gives up if that is nil.
+func probeACPModelsCore(ctx context.Context, binary string, args []string, initTimeout time.Duration, extraEnv map[string]string, noDeleteEnv func(version string) map[string]string) (probedModelsResult, bool) {
 	if strings.TrimSpace(binary) == "" {
 		return probedModelsResult{}, false
 	}
@@ -99,12 +103,24 @@ func probeACPModelsCore(ctx context.Context, binary string, args []string, initT
 	}
 	defer closeJSONRPCProbe(conn, cancel)
 
-	if _, err := conn.Call(tctx, "initialize", map[string]any{
+	rawInit, err := conn.Call(tctx, "initialize", map[string]any{
 		"protocolVersion":    1,
 		"clientCapabilities": map[string]any{},
 		"clientInfo":         map[string]any{"name": "clowder-probe", "version": "2.0"},
-	}); err != nil {
+	})
+	if err != nil {
 		return probedModelsResult{}, false
+	}
+	var init acpInit
+	_ = json.Unmarshal(rawInit, &init)
+	canDelete := init.has("delete")
+	if !canDelete && noDeleteEnv != nil {
+		closeJSONRPCProbe(conn, cancel)
+		env := noDeleteEnv(init.AgentInfo.Version)
+		if env == nil {
+			return probedModelsResult{}, false
+		}
+		return probeACPModelsCore(ctx, binary, args, initTimeout, env, nil)
 	}
 
 	raw, err := conn.Call(tctx, "session/new", map[string]any{
@@ -113,6 +129,16 @@ func probeACPModelsCore(ctx context.Context, binary string, args []string, initT
 	})
 	if err != nil {
 		return probedModelsResult{}, false
+	}
+	if canDelete {
+		var created struct{ SessionID string }
+		if json.Unmarshal(raw, &created) == nil && created.SessionID != "" {
+			dctx, dcancel := context.WithTimeout(tctx, 2*time.Second)
+			if _, err := conn.Call(dctx, "session/delete", map[string]any{"sessionId": created.SessionID}); err != nil {
+				applog.Warn("runtime", "acp.probe_session_delete_failed", "agent", init.AgentInfo.Name, "session", applog.ShortID(created.SessionID), "err", err)
+			}
+			dcancel()
+		}
 	}
 
 	return parseACPSessionModels(raw)

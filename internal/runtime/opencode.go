@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -27,9 +28,47 @@ func firstNonEmptyStr(vals ...string) string {
 	return ""
 }
 
-// probeOpenCodeModels reads configured models from local opencode.json (read-only;
-// deliberately avoids spawning opencode for discovery per LL-055).
-func probeOpenCodeModels(ctx context.Context, _ string) (probedModelsResult, bool) {
+// probeOpenCodeModels asks OpenCode itself over ACP, since its default model depends on the login and
+// is usually absent from opencode.json; that file is only the fallback.
+//
+// The probe must leave no session in the user's history. 2.x can delete it, and must use the real
+// database because logins live there. 1.x cannot delete, but keeps logins in auth.json, so an
+// in-memory database is enough; it supports one since 1.3.3, and older versions use the config file.
+func probeOpenCodeModels(ctx context.Context, binPath string) (probedModelsResult, bool) {
+	if res, ok := probeACPModelsCore(ctx, binPath, []string{"acp"}, 0, nil, openCodeMemoryDBEnv); ok {
+		normalizeOpenCodeModels(&res)
+		return res, true
+	}
+	return readOpenCodeConfigModels(ctx)
+}
+
+func openCodeMemoryDBEnv(version string) map[string]string {
+	v := parseNumericVersion(version)
+	if slices.Compare(v[:], []int{1, 3, 3}) < 0 {
+		return nil
+	}
+	return map[string]string{"OPENCODE_DB": ":memory:"}
+}
+
+// normalizeOpenCodeModels turns OpenCode's "Provider/Model" names into group + label. Reasoning levels
+// are per model and only reported for the current one, so they stay on that option alone: a
+// harness-wide default would leak to every model without its own.
+func normalizeOpenCodeModels(res *probedModelsResult) {
+	res.DefaultEffortLevels, res.DefaultEffort = nil, ""
+	for i := range res.Options {
+		opt := &res.Options[i]
+		if provider, name, ok := strings.Cut(opt.Label, "/"); ok && opt.Group == "" && strings.TrimSpace(name) != "" {
+			opt.Group, opt.Label = strings.TrimSpace(provider), strings.TrimSpace(name)
+		}
+		if opt.IsDefault {
+			res.DefaultModelLabel = opt.Label
+		} else {
+			opt.EffortLevels, opt.DefaultEffort = nil, ""
+		}
+	}
+}
+
+func readOpenCodeConfigModels(ctx context.Context) (probedModelsResult, bool) {
 	var paths []string
 	if p := strings.TrimSpace(probeEnvLookup(ctx, "OPENCODE_CONFIG")); p != "" {
 		paths = append(paths, p)
