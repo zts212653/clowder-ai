@@ -18,6 +18,7 @@ import (
 
 func TestAgentProfileCLI(t *testing.T) {
 	t.Setenv("CLOWDER_AGENT_ID", "")
+	t.Setenv("CLOWDER_TOPIC_ID", "")
 	t.Setenv("CLOWDER_MESSAGE_ID", "")
 	st, err := store.Open(":memory:")
 	if err != nil {
@@ -45,7 +46,6 @@ func TestAgentProfileCLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTopic: %v", err)
 	}
-	t.Setenv("CLOWDER_TOPIC_ID", tp.ID)
 	evMsg, err := st.CreateMessage(context.Background(), store.Message{
 		TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, SenderName: "用户",
 		Content: "继续推进协作实证沉淀", Status: store.StatusComplete,
@@ -54,7 +54,6 @@ func TestAgentProfileCLI(t *testing.T) {
 		t.Fatalf("create evidence message: %v", err)
 	}
 	evidenceArg := tp.ID + ":" + evMsg.ID
-	t.Setenv("CLOWDER_MESSAGE_ID", evMsg.ID)
 
 	var out bytes.Buffer
 	if err := runAgentCLI([]string{
@@ -84,6 +83,8 @@ func TestAgentProfileCLI(t *testing.T) {
 	}
 
 	// Agent profile writes apply silently; protected summary is skipped without a card.
+	t.Setenv("CLOWDER_TOPIC_ID", tp.ID)
+	t.Setenv("CLOWDER_MESSAGE_ID", evMsg.ID)
 	out.Reset()
 	if err := runAgentCLI([]string{
 		"profile", "set", "codex",
@@ -267,6 +268,8 @@ func TestAgentProfileCLI(t *testing.T) {
 		}
 	}
 	// Human clear succeeds.
+	t.Setenv("CLOWDER_TOPIC_ID", "")
+	t.Setenv("CLOWDER_MESSAGE_ID", "")
 	out.Reset()
 	if err := runAgentCLI([]string{"profile", "clear", "codex", "--api", ts.URL}, "", nil, &out); err != nil {
 		t.Fatalf("clear: %v", err)
@@ -275,6 +278,8 @@ func TestAgentProfileCLI(t *testing.T) {
 	if got.Profile.HasContent() {
 		t.Fatalf("expected cleared profile, got %+v", got.Profile)
 	}
+	t.Setenv("CLOWDER_TOPIC_ID", tp.ID)
+	t.Setenv("CLOWDER_MESSAGE_ID", evMsg.ID)
 	out.Reset()
 	err = runAgentCLI([]string{"profile", "clear", "codex", "--api", ts.URL, "--as-agent", "--expected-version", strconv.FormatInt(got.Profile.Version, 10), "--json"}, "", nil, &out)
 	var skip map[string]any

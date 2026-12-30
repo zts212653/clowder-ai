@@ -227,122 +227,96 @@ func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
-	case "set":
-		fs := flag.NewFlagSet("companion memory set", flag.ContinueOnError)
-		fs.SetOutput(out)
-		apiFlag := fs.String("api", "", "Clowder API base URL")
-		content := fs.String("content", "", "Memory content")
-		sourcesRaw := fs.String("sources", "", "Comma-separated source topic titles")
-		expectedVersion := fs.Int64("expected-version", -1, "Expected baseline version for optimistic concurrency")
-		asJSON := fs.Bool("json", false, "Output JSON")
-		var evidenceFlags stringSliceFlag
-		fs.Var(&evidenceFlags, "evidence", `Source evidence in "topicId:messageId" form (repeatable)`)
-		reordered := reorderFlagsFirst(rest, map[string]bool{
-			"-api": true, "--api": true,
-			"-content": true, "--content": true,
-			"-sources": true, "--sources": true,
-			"-expected-version": true, "--expected-version": true,
-			"-evidence": true, "--evidence": true,
-		}, map[string]bool{
-			"-json": true, "--json": true,
-			"-h": true, "--help": true,
-		})
-		if err := fs.Parse(reordered); err != nil {
-			return err
-		}
-		if fs.NArg() < 1 {
-			return fmt.Errorf("missing memory id (usage: clowder companion memory set <id> --content \"...\")")
-		}
-		id := strings.TrimSpace(fs.Arg(0))
-		payload := map[string]any{
-			"content": *content,
-		}
-		hasExpectedVersion := false
-		fs.Visit(func(f *flag.Flag) {
-			if f.Name == "expected-version" {
-				hasExpectedVersion = true
-				payload["expectedVersion"] = *expectedVersion
-			}
-		})
-		if strings.TrimSpace(*sourcesRaw) != "" {
-			srcs := dedupeNonEmptyStrings(strings.Split(*sourcesRaw, ","))
-			payload["sources"] = srcs
-		}
-		base := resolvePeerAPIURL(*apiFlag, defaultDB)
-		if evolutionProposalEnv() != "" {
-			if !hasExpectedVersion {
-				return fmt.Errorf("Agent 写入活记忆必须显式传 --expected-version <N>（起草基线版本），拒绝自动读取最新版本")
-			}
-			if *expectedVersion < 0 {
-				return fmt.Errorf("--expected-version must be >= 0")
-			}
-			srcs := dedupeNonEmptyStrings(strings.Split(*sourcesRaw, ","))
-			return submitCompanionMemoryProposal(base, id, *expectedVersion, *content, srcs, false, evidenceFlags, *asJSON, out)
-		}
-		var mem companion.Memory
-		if err := companionDoJSON(http.MethodPatch, base+"/api/v1/companion/memories/"+url.PathEscape(id), payload, nil, &mem); err != nil {
-			return err
-		}
-		if *asJSON {
-			return json.NewEncoder(out).Encode(mem)
-		}
-		fmt.Fprintf(out, "已更新记忆 %s（%s）\n", mem.ID, mem.Title)
-		return nil
-
-	case "clear":
-		fs := flag.NewFlagSet("companion memory clear", flag.ContinueOnError)
-		fs.SetOutput(out)
-		apiFlag := fs.String("api", "", "Clowder API base URL")
-		expectedVersion := fs.Int64("expected-version", -1, "Expected baseline version for optimistic concurrency")
-		asJSON := fs.Bool("json", false, "Output JSON")
-		var evidenceFlags stringSliceFlag
-		fs.Var(&evidenceFlags, "evidence", `Source evidence in "topicId:messageId" form (repeatable)`)
-		reordered := reorderFlagsFirst(rest, map[string]bool{
-			"-api": true, "--api": true,
-			"-expected-version": true, "--expected-version": true,
-			"-evidence": true, "--evidence": true,
-		}, map[string]bool{"-json": true, "--json": true})
-		if err := fs.Parse(reordered); err != nil {
-			return err
-		}
-		if fs.NArg() < 1 {
-			return fmt.Errorf("missing memory id")
-		}
-		id := strings.TrimSpace(fs.Arg(0))
-		payload := map[string]any{"content": ""}
-		hasExpectedVersion := false
-		fs.Visit(func(f *flag.Flag) {
-			if f.Name == "expected-version" {
-				hasExpectedVersion = true
-				payload["expectedVersion"] = *expectedVersion
-			}
-		})
-		base := resolvePeerAPIURL(*apiFlag, defaultDB)
-		if evolutionProposalEnv() != "" {
-			if !hasExpectedVersion {
-				return fmt.Errorf("Agent 清空活记忆必须显式传 --expected-version <N>（起草基线版本），拒绝自动读取最新版本")
-			}
-			if *expectedVersion < 0 {
-				return fmt.Errorf("--expected-version must be >= 0")
-			}
-			return submitCompanionMemoryProposal(base, id, *expectedVersion, "", nil, false, evidenceFlags, *asJSON, out)
-		}
-		var mem companion.Memory
-		if err := companionDoJSON(http.MethodPatch, base+"/api/v1/companion/memories/"+url.PathEscape(id), payload, nil, &mem); err != nil {
-			return err
-		}
-		if *asJSON {
-			return json.NewEncoder(out).Encode(mem)
-		}
-		fmt.Fprintf(out, "已清空记忆 %s（%s）\n", mem.ID, mem.Title)
-		return nil
-
+	case "set", "clear":
+		return runCompanionMemoryWriteCLI(sub == "clear", rest, defaultDB, out)
 	case "rm", "remove", "delete", "del":
 		return runCompanionMemoryRemoveCLI(rest, defaultDB, out)
-
 	default:
 		return fmt.Errorf("unknown memory subcommand %q (expected: set | clear | rm)", sub)
 	}
+}
+
+func runCompanionMemoryWriteCLI(clear bool, rest []string, defaultDB string, out io.Writer) error {
+	cmdName := "companion memory set"
+	if clear {
+		cmdName = "companion memory clear"
+	}
+	fs := flag.NewFlagSet(cmdName, flag.ContinueOnError)
+	fs.SetOutput(out)
+	apiFlag := fs.String("api", "", "Clowder API base URL")
+	expectedVersion := fs.Int64("expected-version", -1, "Expected baseline version for optimistic concurrency")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	var evidenceFlags stringSliceFlag
+	fs.Var(&evidenceFlags, "evidence", `Source evidence in "topicId:messageId" form (repeatable)`)
+	valueFlags := flagPairSet("api", "expected-version", "evidence")
+	var content, sourcesRaw *string
+	if !clear {
+		content = fs.String("content", "", "Memory content")
+		sourcesRaw = fs.String("sources", "", "Comma-separated source topic titles")
+		for k := range flagPairSet("content", "sources") {
+			valueFlags[k] = true
+		}
+	}
+	if err := fs.Parse(reorderFlagsFirst(rest, valueFlags, flagPairSet("json", "h", "help"))); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		if clear {
+			return fmt.Errorf("missing memory id")
+		}
+		return fmt.Errorf("missing memory id (usage: clowder companion memory set <id> --content \"...\")")
+	}
+	id := strings.TrimSpace(fs.Arg(0))
+	text := ""
+	var srcs []string
+	if !clear {
+		text = *content
+		if strings.TrimSpace(*sourcesRaw) != "" {
+			srcs = dedupeNonEmptyStrings(strings.Split(*sourcesRaw, ","))
+		}
+	}
+	payload := map[string]any{"content": text}
+	hasExpectedVersion := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "expected-version" {
+			hasExpectedVersion = true
+			payload["expectedVersion"] = *expectedVersion
+		}
+	})
+	if len(srcs) > 0 {
+		payload["sources"] = srcs
+	}
+	base := resolvePeerAPIURL(*apiFlag, defaultDB)
+	byAgent, err := resolveEvolutionActorMode(false, evidenceFlags)
+	if err != nil {
+		return err
+	}
+	if byAgent {
+		if !hasExpectedVersion {
+			verb := "写入"
+			if clear {
+				verb = "清空"
+			}
+			return fmt.Errorf("Agent %s活记忆必须显式传 --expected-version <N>（起草基线版本），拒绝自动读取最新版本", verb)
+		}
+		if *expectedVersion < 0 {
+			return fmt.Errorf("--expected-version must be >= 0")
+		}
+		return submitCompanionMemoryProposal(base, id, *expectedVersion, text, srcs, false, evidenceFlags, *asJSON, out)
+	}
+	var mem companion.Memory
+	if err := companionDoJSON(http.MethodPatch, base+"/api/v1/companion/memories/"+url.PathEscape(id), payload, nil, &mem); err != nil {
+		return err
+	}
+	if *asJSON {
+		return json.NewEncoder(out).Encode(mem)
+	}
+	if clear {
+		fmt.Fprintf(out, "已清空记忆 %s（%s）\n", mem.ID, mem.Title)
+	} else {
+		fmt.Fprintf(out, "已更新记忆 %s（%s）\n", mem.ID, mem.Title)
+	}
+	return nil
 }
 
 func runCompanionLoopCLI(args []string, defaultDB string, out io.Writer) error {

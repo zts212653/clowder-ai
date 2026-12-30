@@ -258,17 +258,20 @@ func resolveCodexDiagnosticPath(codexHome, raw string) (string, bool) {
 	return filepath.Clean(filepath.Join(codexHome, filepath.FromSlash(slashed))), true
 }
 
+func codexHomeForRequest(req RunRequest) string {
+	if req.Env != nil {
+		if home := strings.TrimSpace(req.Env["CODEX_HOME"]); home != "" {
+			return home
+		}
+	}
+	return CodexHomeDir()
+}
+
 func enrichCodexConfigLoadError(err error, req RunRequest) error {
 	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "failed to load configuration") {
 		return err
 	}
-	codexHome := ""
-	if req.Env != nil {
-		codexHome = strings.TrimSpace(req.Env["CODEX_HOME"])
-	}
-	if codexHome == "" {
-		codexHome = CodexHomeDir()
-	}
+	codexHome := codexHomeForRequest(req)
 	if codexHome == "" {
 		return err
 	}
@@ -539,4 +542,44 @@ func (p CodexActiveProvider) DotEnvValue(home string) string {
 		result = strings.TrimSpace(value)
 	}
 	return result
+}
+
+func readCodexShellEnvIncludeOnly(codexHome string) []string {
+	if strings.TrimSpace(codexHome) == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(codexHome, "config.toml"))
+	if err != nil {
+		return nil
+	}
+	var doc struct {
+		Policy struct {
+			IncludeOnly []string `toml:"include_only"`
+		} `toml:"shell_environment_policy"`
+	}
+	if _, err := toml.Decode(normalizeTOMLInput(string(raw)), &doc); err != nil || len(doc.Policy.IncludeOnly) == 0 {
+		return nil
+	}
+	return doc.Policy.IncludeOnly
+}
+
+// buildCodexShellEnvConfig pins Clowder-injected CLOWDER_* context variables inside
+// Codex's shell_environment_policy without relaxing user filters for unrelated host env.
+func buildCodexShellEnvConfig(req RunRequest) map[string]any {
+	cfg := map[string]any{}
+	for k, v := range req.Env {
+		if strings.HasPrefix(strings.ToUpper(k), "CLOWDER_") && v != "" {
+			cfg["shell_environment_policy.set."+k] = v
+		}
+	}
+	if len(cfg) == 0 {
+		return nil
+	}
+	if inc := readCodexShellEnvIncludeOnly(codexHomeForRequest(req)); len(inc) > 0 {
+		if !slices.ContainsFunc(inc, func(s string) bool { return strings.EqualFold(strings.TrimSpace(s), "CLOWDER_*") }) {
+			inc = append(slices.Clone(inc), "CLOWDER_*")
+		}
+		cfg["shell_environment_policy.include_only"] = inc
+	}
+	return cfg
 }

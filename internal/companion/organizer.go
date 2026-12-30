@@ -692,7 +692,7 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 	defer cancel()
 
 	var cliEnv map[string]string
-	stripEnv := []string{engine.FriendThreadIDEnv, engine.FriendDeviceIDEnv, engine.DeviceThreadIDEnv, engine.DeviceIDEnv}
+	stripEnv := []string{engine.FriendThreadIDEnv, engine.FriendDeviceIDEnv, engine.DeviceThreadIDEnv, engine.DeviceIDEnv, "CLOWDER_MESSAGE_ID"}
 	var cleanup func()
 	if m.engine != nil {
 		cliEnv = m.engine.BuildCLISubprocessEnv(st.cfg.TopicID, agent.ID)
@@ -734,7 +734,7 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 		recordScope(msgs)
 	}
 	evidenceSince := since
-	if evidenceSince.IsZero() {
+	if !earliest.IsZero() && (evidenceSince.IsZero() || earliest.Before(evidenceSince)) {
 		evidenceSince = earliest
 	}
 	m.mu.Lock()

@@ -607,40 +607,37 @@ func TestEvolutionOrganizeScopeBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateMemory locked: %v", err)
 	}
-	mock.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
-		rawLocked, _ := json.Marshal(map[string]any{
-			"targetType": "memory", "targetId": lockedMem.ID, "baseVersion": lockedMem.Version,
-			"afterText": "后台整理偷改锁定记忆", "evidence": []map[string]any{{"topicId": inside.ID, "messageId": insideMsg.ID}},
-		})
-		if _, err := eng.CreateApproval(ctx, engine.CreateApprovalInput{
+	propose := func(payload map[string]any) (store.Approval, error) {
+		raw, _ := json.Marshal(payload)
+		return eng.CreateApproval(ctx, engine.CreateApprovalInput{
 			TopicID: companionTopicID, FromAgentID: "deepseek", Kind: store.ApprovalKindAction,
-			ActionType: engine.ActionEvolutionApply, Payload: rawLocked,
-		}); err != nil {
+			ActionType: engine.ActionEvolutionApply, Payload: raw,
+		})
+	}
+	mock.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+		if _, err := propose(autoApprovalPayload(lockedMem.Version, "memory", lockedMem.ID, "", "后台整理偷改锁定记忆", insideMsg)); err != nil {
 			lockedOrgErr = err.Error()
 		}
-		rawOutside, _ := json.Marshal(map[string]any{
-			"targetType": "profile", "targetId": "codex", "field": "strengths", "baseVersion": cur.Profile.Version,
-			"afterText": "范围外话题证据不应自动", "evidence": []map[string]any{{"topicId": outside.ID, "messageId": outsideMsg.ID}},
-		})
-		if _, err := eng.CreateApproval(ctx, engine.CreateApprovalInput{
-			TopicID: companionTopicID, FromAgentID: "deepseek", Kind: store.ApprovalKindAction,
-			ActionType: engine.ActionEvolutionApply, Payload: rawOutside,
-		}); err != nil {
+		if _, err := propose(autoApprovalPayload(cur.Profile.Version, "profile", "codex", "strengths", "范围外话题证据不应自动", outsideMsg)); err != nil {
 			outsideErr = err.Error()
 		}
-		rawInside, _ := json.Marshal(map[string]any{
-			"targetType": "profile", "targetId": "codex", "field": "cautions", "baseVersion": cur.Profile.Version,
-			"afterText": "本轮整理范围内自动更新", "evidence": []map[string]any{{"topicId": inside.ID, "messageId": insideMsg.ID}},
-		})
-		a2, err := eng.CreateApproval(ctx, engine.CreateApprovalInput{
-			TopicID: companionTopicID, FromAgentID: "deepseek", Kind: store.ApprovalKindAction,
-			ActionType: engine.ActionEvolutionApply, Payload: rawInside,
-		})
+		a2, err := propose(autoApprovalPayload(cur.Profile.Version, "profile", "codex", "cautions", "本轮整理范围内自动更新", insideMsg))
 		if err != nil {
 			t.Errorf("inside scope approval: %v", err)
 			return
 		}
 		silentID = a2.ID
+		if _, err := propose(autoApprovalPayload(0, "memory", "projects", "", "整理自动写入项目进展", insideMsg)); err != nil {
+			t.Errorf("inside scope memory approval: %v", err)
+			return
+		}
+		// Concurrent human manual edit during organize must stay reason=manual and be excluded from updatedIds.
+		if rec := doReq(t, srv.Handler(), http.MethodPatch, "/api/v1/companion/memories/decisions", map[string]any{
+			"content": "并发人工手动编辑",
+		}, withLocal); rec.Code != http.StatusOK {
+			t.Errorf("concurrent human patch failed: %d %s", rec.Code, rec.Body.String())
+			return
+		}
 		late, err := st.CreateMessage(ctx, store.Message{
 			TopicID: inside.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, SenderName: "用户",
 			Content: "整理启动后新增的有效长句要求", Status: store.StatusComplete,
@@ -654,20 +651,23 @@ func TestEvolutionOrganizeScopeBinding(t *testing.T) {
 			t.Errorf("fresh codex: %v", gErr)
 			return
 		}
-		rawLate, _ := json.Marshal(map[string]any{
-			"targetType": "profile", "targetId": "codex", "field": "personality", "baseVersion": fresh.Profile.Version,
-			"afterText": "后到消息不应混入本轮", "evidence": []map[string]any{{"topicId": inside.ID, "messageId": late.ID}},
-		})
-		if _, err := eng.CreateApproval(ctx, engine.CreateApprovalInput{
-			TopicID: companionTopicID, FromAgentID: "deepseek", Kind: store.ApprovalKindAction,
-			ActionType: engine.ActionEvolutionApply, Payload: rawLate,
-		}); err != nil {
+		if _, err := propose(autoApprovalPayload(fresh.Profile.Version, "profile", "codex", "personality", "后到消息不应混入本轮", late)); err != nil {
 			lateErr = err.Error()
 		}
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
 	}
-	if _, err := mgr.OrganizeNow(ctx, true); err != nil {
+	res2, err := mgr.OrganizeNow(ctx, true)
+	if err != nil {
 		t.Fatalf("second OrganizeNow: %v", err)
+	}
+	if strings.Join(res2.UpdatedIDs, ",") != "projects" || (!strings.Contains(res2.Summary, "1 条记忆") && !strings.Contains(res2.Summary, "1 memory")) {
+		t.Fatalf("organizer memory count/exclusion mismatch: %+v", res2)
+	}
+	if projHist, err := mgr.GetMemoryHistory(ctx, "projects"); err != nil || len(projHist.History) != 1 || projHist.History[0].Reason != "agent" {
+		t.Fatalf("organizer memory history should be agent: %+v err=%v", projHist, err)
+	}
+	if decHist, err := mgr.GetMemoryHistory(ctx, "decisions"); err != nil || len(decHist.History) != 1 || decHist.History[0].Reason != "manual" {
+		t.Fatalf("concurrent human edit history should remain manual: %+v err=%v", decHist, err)
 	}
 	if !strings.Contains(lockedOrgErr, "后台整理已跳过") {
 		t.Fatalf("background organize on locked memory must reject silently without card: %q", lockedOrgErr)
@@ -692,6 +692,22 @@ func TestEvolutionOrganizeScopeBinding(t *testing.T) {
 	pending, _ := st.ListApprovals(ctx, store.ApprovalFilter{Status: "pending"})
 	if len(pending) != 0 {
 		t.Fatalf("scope rejections must not create pending cards: %+v", pending)
+	}
+	// Advance watermark past late, then verify manual fallback pass (0 new messages) accepts fallback evidence.
+	mock.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
+	}
+	if _, err := mgr.OrganizeNow(ctx, true); err != nil {
+		t.Fatalf("advance watermark OrganizeNow: %v", err)
+	}
+	mock.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+		if _, err := propose(autoApprovalPayload(1, "memory", "projects", "", "二次手动回溯整理更新", insideMsg)); err != nil {
+			t.Errorf("manual fallback memory approval: %v", err)
+		}
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
+	}
+	if res3, err := mgr.OrganizeNow(ctx, true); err != nil || strings.Join(res3.UpdatedIDs, ",") != "projects" {
+		t.Fatalf("manual fallback organize should count memory update: %+v err=%v", res3, err)
 	}
 	if _, _, active := mgr.ActiveOrganizeScope(); active {
 		t.Fatalf("organizer scope must be cleared after run")
