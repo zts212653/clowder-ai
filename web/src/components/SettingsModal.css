@@ -1031,7 +1031,8 @@ body.is-reordering-members * {
     gap: 8px;
   }
 
-  .member-detail .inset-row {
+  .member-detail .inset-row,
+  .member-detail .inset-hint {
     padding-inline: 8px;
     gap: 4px;
   }

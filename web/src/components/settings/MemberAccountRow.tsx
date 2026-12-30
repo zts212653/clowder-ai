@@ -254,11 +254,6 @@ export function MemberAccountRow({
 
   return (
     <>
-      {unavailable && (
-        <div className="acct-quota-hint">
-          {L("OpenCode 2.x 仅支持跟随本机配置，独立密钥请用 Pi 或 DSH。", "OpenCode 2.x uses local credentials. Use Pi or DSH for per-member keys.")}
-        </div>
-      )}
       <div className="inset-row" style={{ position: "relative" }} onClick={(e) => e.stopPropagation()}>
         <span className="inset-label">{isBYOK ? L("密钥", "API Key") : L("账号", "Account")}</span>
         <button
@@ -293,6 +288,11 @@ export function MemberAccountRow({
           />
         )}
       </div>
+      {unavailable && (
+        <div className="inset-hint">
+          {L("OpenCode 2.x 仅支持跟随本机配置，独立密钥请用 Pi 或 DSH。", "OpenCode 2.x uses local credentials. Use Pi or DSH for per-member keys.")}
+        </div>
+      )}
       <div className="inset-div" />
     </>
   );
