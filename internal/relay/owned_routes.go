@@ -149,6 +149,7 @@ var ownedNodeAllowPatterns = compileOwnedNodePatterns([]string{
 	"GET plugins/{id}/settings",
 	"PUT plugins/{id}/settings",
 	"POST plugins/{id}/settings/test",
+	"POST plugins/{id}/service/restart",
 	"POST plugins/{id}/update",
 	"GET plugins/{id}/assets/{path...}",
 	"GET plugins/{id}/view/{path...}",

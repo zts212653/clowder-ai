@@ -623,6 +623,234 @@
   color: var(--ink-2);
 }
 
+.plg-svc-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+
+.plg-svc-bar-l {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.plg-svc-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ink-3);
+}
+
+.plg-svc-dot.is-running {
+  background: var(--green);
+}
+
+.plg-svc-dot.is-warn {
+  background: var(--amber);
+}
+
+.plg-svc-dot.is-error {
+  background: var(--danger);
+}
+
+.plg-svc-state {
+  font-size: 0.92857rem;
+  font-weight: 500;
+  color: var(--ink-strong);
+}
+
+.plg-svc-msg {
+  font-size: 0.85714rem;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+.plg-list-field {
+  padding: 12px 16px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.plg-list-field:first-child {
+  border-top: none;
+}
+
+.plg-list-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.plg-list-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.plg-list-empty {
+  padding: 14px 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--line);
+  text-align: center;
+  font-size: 0.85714rem;
+  color: var(--ink-3);
+}
+
+.plg-list-empty.is-invalid {
+  border-color: var(--danger);
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.plg-list-items {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.plg-list-item-card {
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--paper);
+}
+
+.plg-list-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.plg-list-item-title {
+  font-size: 0.92857rem;
+  font-weight: 500;
+  color: var(--ink-strong);
+}
+
+.plg-list-del-btn {
+  width: 24px;
+  height: 24px;
+  color: var(--ink-3);
+}
+
+.plg-list-del-btn:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.plg-list-item-body .plg-sub-row {
+  padding: 7px 12px;
+  min-height: 40px;
+}
+
+.plg-agent-picker {
+  position: relative;
+}
+
+.plg-agent-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  max-width: 220px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-strong);
+  font-size: 0.92857rem;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.plg-agent-trigger:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.plg-agent-trigger.is-invalid {
+  background: var(--danger-tint);
+}
+
+.plg-agent-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plg-agent-placeholder {
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plg-agent-caret {
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.plg-agent-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  min-width: 200px;
+  max-height: 240px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: var(--pop-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.plg-agent-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 0.92857rem;
+  color: var(--ink-strong);
+  text-align: left;
+  transition: background 120ms ease;
+}
+
+.plg-agent-opt:hover {
+  background: var(--hover);
+}
+
+.plg-agent-opt.is-selected {
+  background: var(--selected);
+}
+
+.plg-agent-opt-empty {
+  color: var(--ink-2);
+}
+
+.plg-agent-check {
+  margin-left: auto;
+  color: var(--blue);
+  flex-shrink: 0;
+}
+
 .plg-kv-grid {
   display: grid;
   grid-template-columns: 60px 1fr;

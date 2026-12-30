@@ -300,7 +300,7 @@ func (tr *turnRunner) buildTurnSystemPrompt(
 	e := tr.e
 	ctx := tr.ctx
 
-	isExternalPeer := store.IsExternalPeerTopicKey(tp.ExternalKey)
+	isExternalPeer := store.IsExternalContextTopicKey(tp.ExternalKey)
 	if apiURL != "" && dataPath != "" && !isExternalPeer {
 		schemaCtx, cancelSchema := context.WithTimeout(ctx, 2*time.Second)
 		commonsSchema, _ = store.CommonsSchema(schemaCtx, dataPath)

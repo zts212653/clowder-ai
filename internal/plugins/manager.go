@@ -62,6 +62,8 @@ type PluginInfo struct {
 	Dir                 string                `json:"dir"`
 	HasHook             bool                  `json:"hasHook"`
 	HookActions         []string              `json:"hookActions,omitempty"`
+	HasService          bool                  `json:"hasService,omitempty"`
+	Service             *ServiceStatus        `json:"service,omitempty"`
 	Capabilities        []string              `json:"capabilities,omitempty"`
 	Settings            []SettingFieldSpec    `json:"settings,omitempty"`
 	SettingsConfigured  *bool                 `json:"settingsConfigured,omitempty"`
@@ -99,6 +101,7 @@ type Manager struct {
 	systemCASyncer func(netproxy.SystemCAMode)
 	onReload       []func()
 	discover       *discoverState
+	services       *serviceSupervisor
 }
 
 // DefaultPluginsDir returns `<dataDir>/plugins` next to the SQLite database path.
@@ -117,6 +120,7 @@ func NewManager(pluginsDir string, runners *runtime.Registry) *Manager {
 		bundledDirs: DefaultBundledPluginsDirs(),
 		runners:     runners,
 		loaded:      map[string]*loadedPlugin{},
+		services:    newServiceSupervisor(),
 	}
 }
 
@@ -203,6 +207,7 @@ func (m *Manager) Reload() []PluginInfo {
 	if systemCASyncer != nil {
 		systemCASyncer(systemCAMode)
 	}
+	m.reconcileServices()
 	for _, cb := range callbacks {
 		cb()
 	}
@@ -380,14 +385,26 @@ func (m *Manager) List() []PluginInfo {
 // monotonically increasing reload revision so clients can drop out-of-order responses.
 func (m *Manager) ListSnapshot() ([]PluginInfo, uint64) {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
 	out := make([]PluginInfo, 0, len(m.order))
 	for _, id := range m.order {
 		if lp := m.loaded[id]; lp != nil {
 			out = append(out, lp.toInfo())
 		}
 	}
-	return out, m.rev
+	rev := m.rev
+	m.mu.RUnlock()
+	if m.services != nil {
+		for i := range out {
+			if out[i].HasService {
+				if st := m.services.status(out[i].ID); st != nil {
+					out[i].Service = st
+				} else {
+					out[i].Service = &ServiceStatus{State: "stopped"}
+				}
+			}
+		}
+	}
+	return out, rev
 }
 
 // SetEnabled enables or disables an installed plugin and reloads registries.
@@ -653,6 +670,7 @@ func (lp *loadedPlugin) toInfoWithSettings(stored storedSettingsFile) PluginInfo
 		Dir:                 lp.Dir,
 		HasHook:             hasHook,
 		HookActions:         hookActions,
+		HasService:          mf.Service != nil,
 		Capabilities:        caps,
 	}
 	if len(mf.Settings) > 0 && lp.Err == "" {

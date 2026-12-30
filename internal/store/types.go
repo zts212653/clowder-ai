@@ -430,10 +430,27 @@ func IsDeviceTopicExternalKey(externalKey string) bool {
 	return strings.HasPrefix(strings.TrimSpace(externalKey), DeviceTopicExternalKeyPrefix)
 }
 
+// PluginExternalTopicKeyPrefix marks external channel/group topics managed by
+// a host extension plugin (e.g. "plugin:<pluginId>:group:<roomId>").
+const PluginExternalTopicKeyPrefix = "plugin:"
+
+// IsExternalPluginTopicKey reports whether externalKey belongs to a plugin-bridged
+// external channel or group topic.
+func IsExternalPluginTopicKey(externalKey string) bool {
+	return strings.HasPrefix(strings.TrimSpace(externalKey), PluginExternalTopicKeyPrefix)
+}
+
 // IsExternalPeerTopicKey reports whether externalKey belongs to a cross-machine
 // cat-friend, cat-friend thread, or cat-group topic that receives external peer input.
 func IsExternalPeerTopicKey(externalKey string) bool {
 	return IsFriendTopicExternalKey(externalKey) || IsFriendThreadTopicExternalKey(externalKey) || IsGroupTopicExternalKey(externalKey)
+}
+
+// IsExternalContextTopicKey reports whether private owner context (companion living
+// memories, long-term memory extraction, automatic self-evolution, private teammate
+// details) must be isolated from this topic.
+func IsExternalContextTopicKey(externalKey string) bool {
+	return IsExternalPeerTopicKey(externalKey) || IsExternalPluginTopicKey(externalKey)
 }
 
 // GroupIDFromExternalKey extracts the group ID from a group topic's externalKey.

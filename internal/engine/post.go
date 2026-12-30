@@ -110,23 +110,30 @@ func (e *Engine) PostUserMessage(ctx context.Context, in PostInput) (PostResult,
 	}
 
 	agentID := ""
+	senderType := store.SenderUser
+	var eventMeta *store.EventMeta
 	if in.SystemGenerated {
 		agentID = "system:generated"
+	} else if in.ExternalEvent != nil {
+		senderType = store.SenderEvent
+		metaCopy := *in.ExternalEvent
+		eventMeta = &metaCopy
 	}
 	userMsg, err := e.store.CreateMessage(ctx, store.Message{
 		TopicID:     in.TopicID,
-		SenderType:  store.SenderUser,
+		SenderType:  senderType,
 		SenderName:  strings.TrimSpace(in.SenderName),
 		AgentID:     agentID,
 		Content:     content,
 		Attachments: in.Attachments,
 		Quote:       store.SanitizeMessageQuote(in.Quote),
+		EventMeta:   eventMeta,
 		Status:      store.StatusComplete,
 	})
 	if err != nil {
 		return PostResult{}, err
 	}
-	if !in.SystemGenerated {
+	if !in.SystemGenerated && eventMeta == nil {
 		// One persisted local user public message notifies the memory extractor exactly
 		// once, before any dispatch, steering or no-member early return can drop it.
 		e.recordPublicUserMessage(tp, userMsg)
@@ -205,7 +212,7 @@ func (e *Engine) updateTopicOnUserPost(
 		tp.Archived = false
 		tp.ArchivedAt = nil
 	}
-	if userMsg.Seq > tp.LastReadSeq {
+	if userMsg.SenderType == store.SenderUser && userMsg.Seq > tp.LastReadSeq {
 		tp.LastReadSeq = userMsg.Seq
 	}
 	if tp.Status == store.TopicNeedsReply || tp.Status == store.TopicError {
@@ -268,6 +275,8 @@ func (e *Engine) tryDeferQueuedUserMessage(
 	sourceType := store.QueueSourceUser
 	if in.SystemGenerated {
 		sourceType = store.QueueSourceSystem
+	} else if in.ExternalEvent != nil {
+		sourceType = store.QueueSourceEvent
 	}
 	entry, enqErr := e.enqueuePersistentEntry(ctx, store.QueueEntry{
 		TopicID:        in.TopicID,
@@ -316,8 +325,12 @@ func (e *Engine) deliverUserMessageToTargets(
 	if senderLabel == "" {
 		senderLabel = i18n.Pick(loc, "用户", "User")
 	}
+	steerContent := content
+	if in.ExternalEvent != nil {
+		steerContent = formatExternalEventPromptForLocaleWithOpts(userMsg, loc, "", "")
+	}
 	refTopics := e.resolveReferencedTopicHints(ctx, in.TopicID, content)
-	steerPayload, rtAttachments := e.buildQuotedSteerArgsForLocale(ctx, in.TopicID, senderLabel, content, in.Attachments, userMsg.Quote, loc, refTopics...)
+	steerPayload, rtAttachments := e.buildQuotedSteerArgsForLocale(ctx, in.TopicID, senderLabel, steerContent, in.Attachments, userMsg.Quote, loc, refTopics...)
 
 	plan := e.planUserMessageDelivery(in.TopicID, routing.TargetAgentIDs, delivery, agentAdapters, steerPayload, userMsg.ID, rtAttachments)
 	e.applyUserDeliveryRoutingNote(in.TopicID, &userMsg, agentNames, plan, &routing, loc)
@@ -325,9 +338,13 @@ func (e *Engine) deliverUserMessageToTargets(
 	var queuedEntry *store.QueueEntry
 	var enqueueErr error
 	if len(plan.persistentQueueTargets) > 0 {
+		qSource := store.QueueSourceUser
+		if in.ExternalEvent != nil {
+			qSource = store.QueueSourceEvent
+		}
 		if entry, enqErr := e.enqueuePersistentEntry(ctx, store.QueueEntry{
 			TopicID:         in.TopicID,
-			SourceType:      store.QueueSourceUser,
+			SourceType:      qSource,
 			SourceMessageID: userMsg.ID,
 			SenderName:      strings.TrimSpace(in.SenderName),
 			Content:         content,
