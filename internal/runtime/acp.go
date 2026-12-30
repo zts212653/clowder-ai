@@ -29,6 +29,10 @@ type ACPRunner struct {
 	// ConfigOptions optionally applies extra ACP session config options by ID
 	// (e.g. {"permission": "unrestricted"} for Relay ACP) when advertised.
 	ConfigOptions map[string]string
+	// ErrorTextPrefixes optionally lists plain-text line prefixes emitted via
+	// agent_message_chunk that should be treated as turn execution errors
+	// instead of normal assistant replies (e.g. "[Session Error]").
+	ErrorTextPrefixes []string
 	// RequireModelOptionSuccess prevents sending a prompt on the wrong route.
 	RequireModelOptionSuccess bool
 	// RequireModelCatalog aborts before session/prompt when the session returns an empty model catalog.
@@ -335,7 +339,10 @@ func (r *ACPRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error) 
 		ctx:        ctx,
 		procCancel: procCancel,
 		eventsCh:   make(chan Event, 64),
-		parser:     &acpEventParser{emittedTools: map[string]string{}},
+		parser: &acpEventParser{
+			emittedTools:      map[string]string{},
+			errorTextPrefixes: normalizeACPErrorTextPrefixes(r.ErrorTextPrefixes),
+		},
 	}
 
 	conn, err := startJSONRPCConn(procCtx, bin, args, cwd, env, nil, sess.jsonrpcHandlers())

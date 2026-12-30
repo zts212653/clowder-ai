@@ -174,6 +174,23 @@ var (
 		"code 402",
 	}
 
+	// dailyQuotaExhaustedPatterns identify daily/TPD quota ceilings (English & Chinese)
+	// that indicate long-horizon exhaustion rather than transient QPM/concurrency throttling.
+	dailyQuotaExhaustedPatterns = []string{
+		"daily token limit",
+		"daily quota",
+		"daily usage limit",
+		"tokens per day",
+		"tpd limit",
+		"tpd quota",
+		"日token上限",
+		"日 token 上限",
+		"每日额度",
+		"每日配额",
+		"当日额度",
+		"当日配额",
+	}
+
 	quotaExhaustedPatterns = []string{
 		"usage limit",
 		"session limit",
@@ -184,6 +201,10 @@ var (
 		"third-party quota reached",
 		"exceeded your current quota",
 		"plan limit",
+		"额度已用尽",
+		"额度已耗尽",
+		"配额已用尽",
+		"配额已耗尽",
 	}
 
 	// unmistakableQuotaResetPatterns mark errors that explicitly describe a long-horizon
@@ -431,7 +452,7 @@ func classifyFatalRuntimeError(raw, lower string, isModelCatalogFetchFailure boo
 		}, true
 	}
 	quotaCheckLower := strings.ReplaceAll(lower, "(not your usage limit)", "")
-	if containsAny(quotaCheckLower, quotaExhaustedPatterns...) && !containsAny(quotaCheckLower, concurrencyThrottlePatterns...) {
+	if (containsAny(quotaCheckLower, quotaExhaustedPatterns...) || containsAny(quotaCheckLower, dailyQuotaExhaustedPatterns...)) && !containsAny(quotaCheckLower, concurrencyThrottlePatterns...) {
 		return ClassifiedError{
 			Kind:    ErrorKindQuotaExhausted,
 			Summary: "配额或额度已用尽",
@@ -532,7 +553,9 @@ func isHardQuotaUnmistakable(raw string) bool {
 	if lower == "" {
 		return false
 	}
-	return containsAny(lower, hardBillingQuotaPatterns...) || containsAny(lower, unmistakableQuotaResetPatterns...)
+	return containsAny(lower, hardBillingQuotaPatterns...) ||
+		containsAny(lower, unmistakableQuotaResetPatterns...) ||
+		containsAny(lower, dailyQuotaExhaustedPatterns...)
 }
 
 // jitterRateLimitDelay spreads concurrent rate-limit retries across a small random window

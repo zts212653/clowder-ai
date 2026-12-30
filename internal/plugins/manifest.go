@@ -129,6 +129,7 @@ type RuntimeSpec struct {
 type ACPConfig struct {
 	Mode                      string            `json:"mode,omitempty"`
 	ConfigOptions             map[string]string `json:"configOptions,omitempty"`
+	ErrorTextPrefixes         []string          `json:"errorTextPrefixes,omitempty"`
 	InitTimeoutSeconds        int               `json:"initTimeoutSeconds,omitempty"`
 	RequireModelOptionSuccess bool              `json:"requireModelOptionSuccess,omitempty"`
 }
@@ -438,6 +439,25 @@ func (m *Manifest) Validate() error {
 	case "", "user_prepend", "native_snapshot", "native_mutable":
 	default:
 		return fmt.Errorf("插件 %q 使用了无效的 runtime.systemPromptMode %q（仅支持 user_prepend / native_snapshot / native_mutable）", m.ID, m.Runtime.SystemPromptMode)
+	}
+	if m.Runtime.ACP != nil && len(m.Runtime.ACP.ErrorTextPrefixes) > 0 {
+		clean := make([]string, 0, len(m.Runtime.ACP.ErrorTextPrefixes))
+		seen := make(map[string]bool, len(m.Runtime.ACP.ErrorTextPrefixes))
+		for _, raw := range m.Runtime.ACP.ErrorTextPrefixes {
+			p := strings.TrimSpace(raw)
+			if p == "" {
+				continue
+			}
+			if strings.ContainsAny(p, "\r\n") {
+				return fmt.Errorf("插件 %q 的 runtime.acp.errorTextPrefixes 不可包含换行符", m.ID)
+			}
+			key := strings.ToLower(p)
+			if !seen[key] {
+				seen[key] = true
+				clean = append(clean, p)
+			}
+		}
+		m.Runtime.ACP.ErrorTextPrefixes = clean
 	}
 	if m.Library != nil {
 		if kp, err := cleanMCPKeyPath(m.ID, "library.mcpKeyPath", m.Library.MCPKeyPath); err != nil {
