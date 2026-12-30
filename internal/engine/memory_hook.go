@@ -33,7 +33,7 @@ func isLocalPublicUserMessage(tp store.Topic, msg store.Message) bool {
 	if strings.TrimSpace(msg.Content) == "" {
 		return false
 	}
-	if store.IsExternalPeerTopicKey(tp.ExternalKey) {
+	if store.IsExternalContextTopicKey(tp.ExternalKey) {
 		return false
 	}
 	if tp.ExternalKey == store.CompanionTopicExternalKey {

@@ -50,7 +50,7 @@ func BuildEnvironmentSnapshot(in environmentInput) environmentSnapshot {
 	c := systemCopyForLocale(in.loc)
 	leadAgent, teammates := resolveLeadAndTeammates(in.self, in.topic, in.allAgents)
 	showDetails := shouldShowTeammateDetails(in.self, in.topic, leadAgent)
-	isExternalPeer := store.IsExternalPeerTopicKey(in.topic.ExternalKey)
+	isExternalPeer := store.IsExternalContextTopicKey(in.topic.ExternalKey)
 	sort.Slice(teammates, func(i, j int) bool { return teammates[i].ID < teammates[j].ID })
 
 	h := sha256.New()

@@ -259,10 +259,26 @@ func (s *Server) handleCreateTopic(w http.ResponseWriter, r *http.Request) {
 		SourceMessageID   string            `json:"sourceMessageId"`
 		PreferredAgentIDs []string          `json:"preferredAgentIds"`
 		AgentEfforts      map[string]string `json:"agentEfforts"`
+		ExternalKey       string            `json:"externalKey"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	externalKey := strings.TrimSpace(body.ExternalKey)
+	if externalKey != "" {
+		if !isLoopbackRequest(r) {
+			writeErr(w, http.StatusForbidden, errors.New("externalKey is restricted to direct loopback requests"))
+			return
+		}
+		if !store.IsExternalPluginTopicKey(externalKey) || len(externalKey) > 128 || strings.ContainsAny(externalKey, " \t\r\n") {
+			writeErr(w, http.StatusBadRequest, errors.New("externalKey must start with 'plugin:' and contain no whitespace"))
+			return
+		}
+		if existing, err := s.store.GetTopicByExternalKey(r.Context(), externalKey); err == nil {
+			writeJSON(w, http.StatusOK, existing)
+			return
+		}
 	}
 	if err := store.CheckMaxRunes("title", body.Title, store.MaxTitleRunes); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -334,6 +350,7 @@ func (s *Server) handleCreateTopic(w http.ResponseWriter, r *http.Request) {
 	created, err := s.store.CreateTopic(r.Context(), store.Topic{
 		Title:             body.Title,
 		TitleSource:       titleSource,
+		ExternalKey:       externalKey,
 		Status:            store.TopicIdle,
 		StatusNote:        "",
 		LeadAgentID:       leadID,
@@ -347,6 +364,12 @@ func (s *Server) handleCreateTopic(w http.ResponseWriter, r *http.Request) {
 		AgentEfforts:      body.AgentEfforts,
 	}, pids)
 	if err != nil {
+		if externalKey != "" {
+			if existing, gErr := s.store.GetTopicByExternalKey(r.Context(), externalKey); gErr == nil {
+				writeJSON(w, http.StatusOK, existing)
+				return
+			}
+		}
 		writeStoreErr(w, err)
 		return
 	}
