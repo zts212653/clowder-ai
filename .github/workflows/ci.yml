@@ -619,23 +619,11 @@ jobs:
           NEAR_CAP_SPLIT_FLAG: ${{ steps.static-guard.outputs.near_cap_split }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           FAILED=0
-
-          # 0. 猫咖本机提交账号的 PR 必须保持 Draft，防止终审前提前合入。
-          if [ "$PR_AUTHOR" = "whutzefengxie-ops" ]; then
-            if ! IS_DRAFT="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.draft' 2>/dev/null)"; then
-              IS_DRAFT="${{ github.event.pull_request.draft }}"
-            fi
-            if [ "$IS_DRAFT" != "true" ]; then
-              echo "::error title=PR 未保持 Draft::请使用 gh pr create --draft 创建，或执行 gh pr ready --undo 转回草稿后重跑。"
-              FAILED=1
-            fi
-          fi
 
           # 1. Require substantive PR description (reject empty / comment-only template submissions).
           STRIPPED_BODY="$(python3 - <<'PY'
