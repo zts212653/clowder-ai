@@ -435,24 +435,29 @@ function roundVerdict(r, diverged) {
   return "amber";
 }
 
-function resolveDay(rawDate, epoch, trendDays, year) {
+function resolveDay(rawDate, epoch, trendDays, evDay) {
   const text = `${rawDate || ""} ${epoch || ""}`, full = text.match(/\b(\d{4}-\d\d-\d\d)\b/);
   if (full && isValidDay(full[1])) return full[1];
   const md = text.match(/(?:^|[^\d-])(\d\d-\d\d)(?!\d)/), hits = md ? trendDays.filter(d => d.endsWith(`-${md[1]}`)) : [];
-  return hits.length === 1 ? hits[0] : (md && !hits.length && year && isValidDay(`${year}-${md[1]}`) ? `${year}-${md[1]}` : "");
+  if (hits.length === 1) return hits[0];
+  if (!md || hits.length || !evDay) return "";
+  const yr = Number(evDay.slice(0, 4)), same = `${yr}-${md[1]}`, prev = `${yr - 1}-${md[1]}`;
+  return isValidDay(same) && same <= evDay ? same : (isValidDay(prev) && prev <= evDay ? prev : "");
 }
 
 function trajectory(rounds, d, trendDays, scopeColors) {
-  const year = d.meta.evidence_at?.match(/^(\d{4})-/)?.[1] || "", seen = new Set(rounds.map(r => `${r.scope.toLowerCase()}\0${r.id.toLowerCase()}`));
+  const rawEv = d.meta.evidence_at?.match(/^(\d{4}-\d\d-\d\d)/)?.[1] || "", evDay = isValidDay(rawEv) ? rawEv : "";
+  const seen = new Set(rounds.map(r => `${r.scope.toLowerCase()}\0${r.id.toLowerCase()}`));
   const histWins = (d.historyWins ?? []).filter(h => { const k = `${h.scope.toLowerCase()}\0${h.id.toLowerCase()}`; return !seen.has(k) && seen.add(k); })
-    .map(h => ({ ...h, color: "green", day: resolveDay(h.date, "", trendDays, year) }));
-  const items = [...histWins, ...rounds.map(r => ({ ...r, day: resolveDay(r.date, r.epoch, trendDays, year) }))];
+    .map(h => ({ ...h, color: "green", day: resolveDay(h.date, "", trendDays, evDay) }));
+  const rItems = rounds.map(r => ({ ...r, day: resolveDay(r.date, r.epoch, trendDays, evDay) })), items = [...histWins, ...rItems];
   if (!items.length) return "";
   const scopes = [...new Set(items.map(e => e.scope).filter(Boolean))], fx = v => v.toFixed(1), pct = x => (x / 10).toFixed(2) + "%";
   const colorOf = s => scopeColors.get(s.toLowerCase()) || (scopes.length <= 1 ? "green" : SERIES_COLORS[Math.max(0, scopes.indexOf(s)) % SERIES_COLORS.length]);
-  const daySet = [...new Set([...trendDays, ...items.map(e => e.day).filter(Boolean)])].sort(), daySlots = [];
+  const mono = rItems.every((e, i) => !i || e.day >= rItems[i - 1].day) && (!rItems[0]?.day || histWins.every(h => h.day <= rItems[0].day));
+  const allDated = items.every(e => e.day) && mono, daySet = allDated ? [...new Set([...trendDays, ...items.map(e => e.day)])].sort() : [], daySlots = [];
   for (let t = daySet.length ? Date.parse(daySet[0]) : 1, end = daySet.length ? Date.parse(daySet.at(-1)) : 0; t <= end; t += 86_400_000) daySlots.push(new Date(t).toISOString().slice(0, 10));
-  const dateMode = daySlots.length > 0, W = 1000, yTop = 44, yBot = 140, byDay = daySlots.map(() => []);
+  const dateMode = allDated && daySlots.length > 0, W = 1000, yTop = 44, yBot = 140, byDay = daySlots.map(() => []);
   let lastSlot = 0;
   if (dateMode) for (const e of items) { const i = e.day ? daySlots.indexOf(e.day) : lastSlot; lastSlot = i >= 0 ? i : lastSlot; byDay[lastSlot].push(e); }
   const ordered = dateMode ? byDay.flat() : items, totalWins = ordered.filter(e => e.color === "green").length;
@@ -491,7 +496,7 @@ function trajectory(rounds, d, trendDays, scopeColors) {
   const eventsHtml = winNodes.length ? `<div class="traj-events">${winNodes.map(w => `<span class="traj-ev"><b class="is-${w.c}">${w.idx}</b><span class="dot is-${w.c}"></span>${w.e.day ? `<span class="meta">${esc(w.e.day.slice(5))}</span>` : ""}<strong>${esc(Array.from(w.e.id).length > 13 ? w.e.id.split(/\s+/)[0] : w.e.id)}</strong>${w.e.scope ? `<span class="meta">${esc(w.e.scope)}</span>` : ""}${w.e.truth || w.e.result ? `<b class="is-${w.c}">${esc(w.e.truth || w.e.result.replace(/Pass|通过|晋级|新冠军|净收益/gi, "").trim().slice(0, 18))}</b>` : ""}</span>`).join("")}</div>` : "";
   const divTotal = rounds.filter(r => r.diverged).length, mapped = winNodes.some(w => scopeColors.has(w.e.scope.toLowerCase()));
   return `<div class="traj"><div class="row"><h2>突破轨迹</h2><span class="note">共 ${rounds.length} 轮${histWins.length ? ` + ${histWins.length} 史` : ""} · ${totalWins} 次突破${divTotal ? ` · 代理虚高 ${divTotal} 轮` : ""} <span class="chip is-${tailRounds >= 3 || !totalWins ? "amber" : "green"}">${esc(stallBadge)}</span></span></div>
-<div class="traj-legend meta"><span><i class="dot is-green"></i>突破${mapped ? "（与下方同色）" : ""}</span><span><i class="ring"></i>代理虚高</span><span><i class="swatch"></i>连续停滞</span>${dateMode ? '<span><i class="bar"></i>每日轮次</span><span><i class="dash"></i>无记录日</span>' : ""}</div>
+<div class="traj-legend meta"><span><i class="dot is-green"></i>突破${mapped ? "（与下方同色）" : ""}</span><span><i class="ring"></i>代理虚高</span><span><i class="swatch"></i>连续停滞</span>${dateMode ? '<span><i class="bar"></i>每日已记录轮次</span><span><i class="dash"></i>无记录日</span>' : ""}</div>
 <div class="traj-stage"><div class="traj-plot"><svg class="traj-bg" viewBox="0 0 ${W} 152" preserveAspectRatio="none" role="img"><title>累计突破轨迹</title>
 <path d="M0 ${yTop}H${W}M0 ${yBot}H${W}" stroke="var(--line)" vector-effect="non-scaling-stroke"/>${gridBg}${bands}<path d="${stepPath}" fill="none" stroke="var(--green)" stroke-width="2" vector-effect="non-scaling-stroke"${totalWins ? "" : ' stroke-dasharray="4 4"'}/><g>${svgMarks}</g>${svgStems}</svg>${overlay}</div>${axisHtml}</div>${eventsHtml}
 <div class="meta traj-foot">统计口径：仅基于当前账本已载入 ${rounds.length} 轮${histWins.length ? `与 ${histWins.length} 条历史突破` : ""}，未扫归档目录${dateMode ? "；无记录日不代表零实验" : ""}。</div></div>`;

@@ -442,7 +442,7 @@ test("date timeline draws aligned daily round bars, isolates history wins and sh
   const html = renderEvolutionHtml(report);
   assertCleanHtml(html);
   assert.match(html, /突破（与下方同色）/);
-  assert.match(html, /每日轮次/);
+  assert.match(html, /每日已记录轮次/);
   assert.equal((html.match(/class="traj-win /g) || []).length, 2);
   assert.match(html, /class="traj-win is-blue"[^>]*title="2026-12-24 · R0/);
   assert.match(html, /<b>2轮<\/b><i style="height:14px"><\/i>/);
@@ -450,6 +450,21 @@ test("date timeline draws aligned daily round bars, isolates history wins and sh
   assert.match(html, /<b>无记录<\/b><s><\/s>/);
   assert.match(html, /style="text-anchor:start"/);
   assert.match(html, /style="text-anchor:end"/);
+});
+
+test("undated rounds with dated history and ambiguous year crossings fall back safely", () => {
+  const mixed = board("## 历史突破\n| date | id | scope | truth_delta | note |\n|---|---|---|---|---|\n| 2026-12-24 | R0 | S | +1 | 早期 |\n## 轮次\n| id | epoch | result |\n|---|---|---|\n| R1 | e1 | 未晋级 |\n| R2 | e1 | 未晋级 |");
+  assert.doesNotMatch(mixed, /每日已记录轮次|class="traj-bar-box"/);
+  const cross = "## 轮次\n| id | epoch | result |\n|---|---|---|\n| R0 | e1 12-30 | 基线 |\n| R1 | e1 12-31 | 晋级 |\n| R2 | e2 01-01 | 未晋级 |";
+  const resolved = board(`---\nevidence_at: 2027-01-01T12:00:00+08:00\n---\n${cross}`);
+  assert.match(resolved, /每日已记录轮次/);
+  assert.equal((resolved.match(/class="traj-bar-box"/g) || []).length, 3);
+  assert.match(resolved, /此后已记录 1 轮未突破/);
+  assert.doesNotMatch(resolved, /最新轮刚突破/);
+  for (const fallback of [board(cross), board(`---\nevidence_at: 2026-12-31T12:00:00+08:00\n---\n${cross}`)]) {
+    assert.doesNotMatch(fallback, /每日已记录轮次|class="traj-bar-box"|最新轮刚突破/);
+    assert.match(fallback, /此后已记录 1 轮未突破/);
+  }
 });
 
 test("daily ranks share dates, invert locally and preserve gaps, estimates and raw data", () => {
