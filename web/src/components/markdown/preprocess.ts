@@ -315,9 +315,6 @@ function normalizeMathOutsideCode(md: string): { text: string; hasMath: boolean 
   return { text: out.join("\n"), hasMath };
 }
 
-const CJK_OR_FULLWIDTH_PUNCT_RE = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/;
-const LATEX_TEXT_CMD_RE = /\\(?:text|mathrm|mathbf|mathit|mathsf|mathtt|mbox|operatorname)\s*\{[^{}]*\}/g;
-
 function extractContainerContinuationPrefix(beforeOnLine: string): {
   prefix: string;
   hasTextBefore: boolean;
@@ -364,14 +361,6 @@ function isEscapedAt(line: string, idx: number): boolean {
     backslashes++;
   }
   return backslashes % 2 === 1;
-}
-
-function isValidInlineMathContent(inner: string): boolean {
-  if (!inner) return false;
-  if (/^\s|\s$/.test(inner)) return false;
-  const withoutLatexText = inner.replace(LATEX_TEXT_CMD_RE, "");
-  if (CJK_OR_FULLWIDTH_PUNCT_RE.test(withoutLatexText)) return false;
-  return true;
 }
 
 /**
@@ -442,25 +431,23 @@ function guardNonMathInlineDollars(text: string): { text: string; hasMath: boole
         !/\s/.test(nextChar) &&
         !/[A-Za-z0-9]/.test(prevChar);
 
-      let matchedCloseIdx = -1;
-      if (openAllowed) {
-        for (let k = idx + 1; k < singleDollars.length; k++) {
-          const closePos = singleDollars[k];
-          const afterClose = closePos + 1 < line.length ? line[closePos + 1] : "";
-          // Pandoc/GitHub rule: closing `$` cannot be followed by a digit (blocks `$10 ... $20`)
-          // or uppercase env var char (blocks `$HOME:$PATH`), while keeping `$n$th` and `$x$s`.
-          if (/[0-9A-Z]/.test(afterClose)) continue;
-          const inner = line.slice(openPos + 1, closePos);
-          if (isValidInlineMathContent(inner)) {
-            matchedCloseIdx = k;
-            break;
-          }
+      let matched = false;
+      // Symmetric delimiter boundary rule (no content-guessing heuristics):
+      // pair adjacent single `$` when neither inner side is whitespace and neither
+      // outer side is an ASCII word char (blocks `$10 ... $20`, `$HOME:$PATH`, `$foo、$bar`,
+      // and `**$10** ... **$x+1$**` while keeping `$x^2、x^3、x^n$`, `$n$-th`, and `设$x=1$`).
+      if (openAllowed && idx + 1 < singleDollars.length) {
+        const closePos = singleDollars[idx + 1];
+        const prevClose = closePos > 0 ? line[closePos - 1] : "";
+        const afterClose = closePos + 1 < line.length ? line[closePos + 1] : "";
+        if (closePos > openPos + 1 && !/\s/.test(prevClose) && !/[A-Za-z0-9]/.test(afterClose)) {
+          matched = true;
         }
       }
 
-      if (matchedCloseIdx >= 0) {
+      if (matched) {
         hasMath = true;
-        idx = matchedCloseIdx + 1;
+        idx += 2;
       } else {
         escapeIndices.add(openPos);
         idx++;
