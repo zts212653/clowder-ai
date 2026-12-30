@@ -135,6 +135,35 @@ func runParityHelper(mode string) {
 		}
 		return
 	}
+	if mode == "opencode-probe-v1" || mode == "opencode-probe-v2" {
+		trace, err := os.OpenFile(os.Getenv("PARITY_FILE"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			panic(err)
+		}
+		defer trace.Close()
+		caps := map[string]string{"opencode-probe-v1": `{"list":{}}`, "opencode-probe-v2": `{"delete":{}}`}[mode]
+		scan := bufio.NewScanner(os.Stdin)
+		for scan.Scan() {
+			var q struct {
+				ID     int
+				Method string
+				Params struct{ SessionID string }
+			}
+			if json.Unmarshal(scan.Bytes(), &q) != nil {
+				os.Exit(2)
+			}
+			fmt.Fprintf(trace, "%s%s db=%s\n", q.Method, q.Params.SessionID, os.Getenv("OPENCODE_DB"))
+			result := `{}`
+			switch q.Method {
+			case "initialize":
+				result = `{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":` + caps + `}}`
+			case "session/new":
+				result = `{"sessionId":"-s1","configOptions":[{"id":"model","category":"model","currentValue":"go/luna","options":[{"value":"go/luna","name":"OpenCode Go/Luna"},{"value":"zen/pickle","name":"OpenCode / Big Pickle"}]},{"id":"effort","category":"thought_level","currentValue":"low","options":[{"value":"low","name":"Low"}]}]}`
+			}
+			fmt.Printf(`{"jsonrpc":"2.0","id":%d,"result":%s}`+"\n", q.ID, result)
+		}
+		return
+	}
 	if mode == "gemini-acp" {
 		if p := os.Getenv("PARITY_FILE"); p != "" {
 			_ = os.WriteFile(p, []byte(strings.Join(os.Args[1:], " ")), 0o600)
@@ -454,6 +483,40 @@ func TestACPSessionAndSteerBoundaries(t *testing.T) {
 				if (mode == "legacy" || mode == "load") && e.Kind == EventError {
 					t.Fatal(e.Err)
 				}
+			}
+		})
+	}
+}
+
+// The probe must leave no session behind: 2.x deletes it from the real database (where logins live),
+// 1.x cannot delete, so it must only ever create one in an in-memory database.
+func TestProbeOpenCodeModelsLeavesNoSession(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for mode, want := range map[string]string{
+		"opencode-probe-v1": "initialize db=user.db\ninitialize db=:memory:\nsession/new db=:memory:\n",
+		"opencode-probe-v2": "initialize db=user.db\nsession/new db=user.db\nsession/delete-s1 db=user.db\n",
+	} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			out := filepath.Join(t.TempDir(), "trace.txt")
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			res, ok := probeOpenCodeModels(withProbeEnv(ctx, ProbeEnvOverrides{ExtraEnv: map[string]string{
+				"GO_PARITY_HELPER": mode, "PARITY_FILE": out, "OPENCODE_DB": "user.db",
+			}}), exe)
+			if raw, _ := os.ReadFile(out); string(raw) != want {
+				t.Fatalf("trace = %q, want %q", raw, want)
+			}
+			if !ok || res.DefaultModel != "go/luna" || res.DefaultModelLabel != "Luna" || len(res.Options) != 2 {
+				t.Fatalf("unexpected probe result: ok=%v %+v", ok, res)
+			}
+			luna, pickle := res.Options[0], res.Options[1]
+			if luna.Group != "OpenCode Go" || len(luna.EffortLevels) != 1 || pickle.Group != "OpenCode" || pickle.Label != "Big Pickle" || len(pickle.EffortLevels) != 0 {
+				t.Fatalf("unexpected options: %+v", res.Options)
 			}
 		})
 	}
