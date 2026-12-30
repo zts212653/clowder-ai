@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "ai.clowder.harmonydev",
+    "vendor": "Clowder",
+    "versionCode": 5,
+    "versionName": "0.1.4",
+    "icon": "$media:icon",
+    "label": "$string:app_name"
+  }
+}

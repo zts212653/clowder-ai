@@ -1,0 +1,10 @@
+**/.hvigor/
+**/oh_modules/
+**/build/
+.idea/
+local.properties
+*.p12
+*.p7b
+*.cer
+*.hap
+entry/src/main/resources/rawfile/web/
