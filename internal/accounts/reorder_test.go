@@ -240,6 +240,7 @@ func TestDeleteProviderKeyPromotesFirstRemainingKey(t *testing.T) {
 }
 
 func TestMaybeAutoSwitchFollowsManualOrderAndSkipsLapsed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		gap  time.Duration
@@ -254,7 +255,6 @@ func TestMaybeAutoSwitchFollowsManualOrderAndSkipsLapsed(t *testing.T) {
 }
 
 func checkOrderedSwitch(t *testing.T, gap time.Duration, want string) {
-	t.Parallel()
 	ctx := context.Background()
 	m, _, _, _ := newIsolatedTestManager(t)
 
