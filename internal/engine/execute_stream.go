@@ -84,7 +84,7 @@ func (tr *turnRunner) consumeAttemptEvents(handle runtime.RunHandle, attempt int
 
 	wd := newTurnStallWatchdog(tr.e.getTurnStallConfig())
 	var tickCh <-chan time.Time
-	if wd.cfg.checkInterval > 0 && (wd.cfg.modelTimeout > 0 || wd.cfg.toolTimeout > 0 || wd.cfg.wakeGrace > 0) {
+	if wd.cfg.checkInterval > 0 && (wd.cfg.modelTimeout > 0 || wd.cfg.toolTimeout > 0 || wd.cfg.wakeGrace > 0 || wd.cfg.activeSubtopicCheckInterval > 0) {
 		ticker := time.NewTicker(wd.cfg.checkInterval)
 		defer ticker.Stop()
 		tickCh = ticker.C
@@ -110,6 +110,7 @@ loop:
 				tr.drainStalledEvents(evCh, st)
 				break loop
 			}
+			tr.checkActiveSubtopicTick(wd)
 		}
 	}
 
