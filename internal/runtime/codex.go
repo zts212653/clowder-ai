@@ -358,6 +358,9 @@ func buildCodexThreadParams(initCtx context.Context, conn *jsonrpcConn, req RunR
 	if strings.TrimSpace(req.SystemPrompt) != "" {
 		threadParams["developerInstructions"] = req.SystemPrompt
 	}
+	if cfg := buildCodexShellEnvConfig(req); len(cfg) > 0 {
+		threadParams["config"] = cfg
+	}
 	return threadParams, nil
 }
 

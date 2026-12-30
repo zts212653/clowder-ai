@@ -25,6 +25,26 @@ type evolutionDraft struct {
 
 func evolutionProposalEnv() string { return strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")) }
 
+func evolutionContextEnv() bool {
+	return evolutionProposalEnv() != "" ||
+		strings.TrimSpace(os.Getenv("CLOWDER_TOPIC_ID")) != "" ||
+		strings.TrimSpace(os.Getenv("CLOWDER_MESSAGE_ID")) != ""
+}
+
+// resolveEvolutionActorMode reports whether an evolution CLI write must route through
+// evolution.apply. It fails closed whenever agent-only --evidence or partial CLOWDER_*
+// turn context is present without CLOWDER_AGENT_ID so a stripped subprocess environment
+// never silently downgrades into a privileged manual PATCH/DELETE.
+func resolveEvolutionActorMode(asAgent bool, evidences []string) (bool, error) {
+	if asAgent || evolutionProposalEnv() != "" {
+		return true, nil
+	}
+	if len(evidences) > 0 || evolutionContextEnv() {
+		return false, fmt.Errorf("检测到 Agent 进化上下文或 --evidence 参数，但缺少 CLOWDER_AGENT_ID 环境变量，已拒绝降级为人工手动写入")
+	}
+	return false, nil
+}
+
 func createEvolutionProposal(apiBase string, d evolutionDraft) (store.Approval, error) {
 	topicID := strings.TrimSpace(os.Getenv("CLOWDER_TOPIC_ID"))
 	if topicID == "" {
@@ -249,7 +269,11 @@ func runCompanionMemoryRemoveCLI(rest []string, defaultDB string, out io.Writer)
 		return fmt.Errorf("usage: clowder companion memory rm <id>... [--api <url>] [--json]")
 	}
 	base := resolvePeerAPIURL(*apiFlag, defaultDB)
-	if evolutionProposalEnv() != "" {
+	byAgent, err := resolveEvolutionActorMode(false, evidenceFlags)
+	if err != nil {
+		return err
+	}
+	if byAgent {
 		type skippedItem struct {
 			ID      string `json:"id"`
 			Status  int    `json:"status"`

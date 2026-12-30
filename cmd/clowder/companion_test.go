@@ -431,6 +431,39 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 		t.Fatalf("interactive agent memory rm should keep 1 latest pending card per target (2 total), got %+v", pendingDel)
 	}
 
+	// 1d. Stripped CLOWDER_AGENT_ID with --evidence or partial CLOWDER_TOPIC_ID fails closed.
+	t.Setenv("CLOWDER_AGENT_ID", "")
+	t.Setenv("CLOWDER_MESSAGE_ID", "")
+	for _, tc := range []struct {
+		name, topic string
+		agentCLI    bool
+		args        []string
+	}{
+		{"mem-set-ev", "", false, []string{"memory", "set", locked.ID, "--content", "x", "--expected-version", "1", "--evidence", evidenceArg}},
+		{"mem-clear-ev", "", false, []string{"memory", "clear", locked.ID, "--expected-version", "1", "--evidence", evidenceArg}},
+		{"mem-rm-ev", "", false, []string{"memory", "rm", locked.ID, "--evidence", evidenceArg}},
+		{"mem-set-topic", snap.Config.TopicID, false, []string{"memory", "set", locked.ID, "--content", "x", "--expected-version", "1"}},
+		{"prof-set-ev", "", true, []string{"profile", "set", "antigravity", "--api", ts.URL, "--cautions", "x", "--expected-version", "0", "--evidence", evidenceArg}},
+		{"prof-clear-topic", snap.Config.TopicID, true, []string{"profile", "clear", "antigravity", "--api", ts.URL, "--expected-version", "0"}},
+	} {
+		t.Setenv("CLOWDER_TOPIC_ID", tc.topic)
+		out.Reset()
+		var err error
+		if tc.agentCLI {
+			err = runAgentCLI(tc.args, "", nil, &out)
+		} else {
+			err = runCompanionCLI(tc.args, "", &out)
+		}
+		if err == nil || !strings.Contains(err.Error(), "CLOWDER_AGENT_ID") {
+			t.Fatalf("%s must fail closed without CLOWDER_AGENT_ID: err=%v out=%s", tc.name, err, out.String())
+		}
+	}
+	if hist, err := compMgr.GetMemoryHistory(ctx, locked.ID); err != nil || len(hist.History) != 0 {
+		t.Fatalf("failed-closed CLI writes must not touch locked memory: hist=%+v err=%v", hist, err)
+	}
+	t.Setenv("CLOWDER_AGENT_ID", "antigravity")
+	t.Setenv("CLOWDER_TOPIC_ID", snap.Config.TopicID)
+
 	// 2. Organizer subprocess env reliably runs clowder memory save/search/list/forget even when auto-extract is off.
 	out.Reset()
 	if err := runMemoryCLI([]string{"save", "--scope", "global", "--kind", "fact", "已结案阶段事实：中继方案C已稳定收尾"}, "", &out); err != nil {

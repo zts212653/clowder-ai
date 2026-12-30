@@ -121,6 +121,7 @@ func init() {
 			Params struct {
 				ThreadID, ExpectedTurnID string
 				ServiceTier              json.RawMessage
+				Config                   map[string]any
 			}
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &req); err != nil {
@@ -130,6 +131,11 @@ func init() {
 		if req.Method == "thread/start" || req.Method == "thread/resume" || req.Method == "turn/start" {
 			if string(req.Params.ServiceTier) != os.Getenv("WANT_TIER") {
 				panic(string(scanner.Bytes()))
+			}
+		}
+		if req.Method == "thread/start" || req.Method == "thread/resume" {
+			if want := os.Getenv("WANT_CFG_AGENT"); want != "" && req.Params.Config["shell_environment_policy.set.CLOWDER_AGENT_ID"] != want {
+				panic(fmt.Sprintf("missing shell_environment_policy config: %+v", req.Params.Config))
 			}
 		}
 		switch req.Method {
@@ -189,7 +195,7 @@ func TestCodexRunnerSteerAfterSubagentCompletion(t *testing.T) {
 			r := CodexRunner{Binary: os.Args[0]}
 			handle, err := r.Run(ctx, RunRequest{
 				Cwd: t.TempDir(), SessionID: tc.session, Prompt: "hello", CodexServiceTier: tc.tier,
-				Env: map[string]string{"GO_WANT_CODEX_ISOLATION_HELPER": "1", "CONFIG_TIER": tc.config, "WANT_TIER": tc.want, "RETURN_TIER": tc.observed},
+				Env: map[string]string{"GO_WANT_CODEX_ISOLATION_HELPER": "1", "CONFIG_TIER": tc.config, "WANT_TIER": tc.want, "RETURN_TIER": tc.observed, "CLOWDER_AGENT_ID": "codex", "WANT_CFG_AGENT": "codex"},
 			})
 			if tc.config == "error" {
 				if handle != nil || err == nil || !strings.Contains(err.Error(), "cannot read config") {

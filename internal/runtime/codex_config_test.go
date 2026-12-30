@@ -250,3 +250,34 @@ func TestEnrichCodexConfigLoadError(t *testing.T) {
 		t.Fatalf("expected unrelated error unchanged, got %v", got)
 	}
 }
+
+func TestBuildCodexShellEnvConfig(t *testing.T) {
+	t.Parallel()
+	if got := buildCodexShellEnvConfig(RunRequest{Env: map[string]string{"PATH": "/usr/bin"}}); got != nil {
+		t.Fatalf("expected nil config without CLOWDER_* env, got %+v", got)
+	}
+	home := t.TempDir()
+	winData := `C:\Users\Alice & Bob\.clowder-l\clowder.db`
+	req := RunRequest{Env: map[string]string{
+		"CODEX_HOME":        home,
+		"CLOWDER_AGENT_ID":  "codex",
+		"CLOWDER_TOPIC_ID":  "topic-1",
+		"CLOWDER_DATA_PATH": winData,
+		"CLOWDER_EMPTY":     "",
+		"OTHER_SECRET":      "keep-filtered",
+	}}
+	got := buildCodexShellEnvConfig(req)
+	if len(got) != 3 || got["shell_environment_policy.set.CLOWDER_AGENT_ID"] != "codex" ||
+		got["shell_environment_policy.set.CLOWDER_TOPIC_ID"] != "topic-1" ||
+		got["shell_environment_policy.set.CLOWDER_DATA_PATH"] != winData {
+		t.Fatalf("unexpected shell env overrides without include_only: %+v", got)
+	}
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[shell_environment_policy]\ninclude_only = [\"PATH\", \"SYSTEMROOT\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gotInc := buildCodexShellEnvConfig(req)
+	inc, _ := gotInc["shell_environment_policy.include_only"].([]string)
+	if strings.Join(inc, ",") != "PATH,SYSTEMROOT,CLOWDER_*" {
+		t.Fatalf("expected CLOWDER_* appended to include_only, got %+v", gotInc["shell_environment_policy.include_only"])
+	}
+}

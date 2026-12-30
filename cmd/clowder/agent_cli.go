@@ -506,7 +506,10 @@ func runAgentProfileSetCLI(args []string, defaultDB string, out io.Writer) error
 	fs.Visit(func(f *flag.Flag) {
 		visited[f.Name] = true
 	})
-	byAgent := *asAgent || evolutionProposalEnv() != ""
+	byAgent, err := resolveEvolutionActorMode(*asAgent, evidenceFlags)
+	if err != nil {
+		return err
+	}
 	if !visited["summary"] && !visited["strengths"] && !visited["cautions"] && !visited["personality"] && !visited["moments"] {
 		if !visited["sources"] {
 			return fmt.Errorf("at least one of --summary / --strengths / --cautions / --personality / --moments / --sources is required")
@@ -614,7 +617,10 @@ func runAgentProfileClearCLI(args []string, defaultDB string, out io.Writer) err
 	visited := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
 
-	byAgent := *asAgent || strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")) != ""
+	byAgent, err := resolveEvolutionActorMode(*asAgent, evidenceFlags)
+	if err != nil {
+		return err
+	}
 	if byAgent {
 		if !visited["expected-version"] {
 			return fmt.Errorf("Agent 清空成员画像必须显式传 --expected-version <N>（起草基线版本），拒绝自动读取最新版本")
@@ -719,7 +725,7 @@ func runAgentProfileRestoreCLI(args []string, defaultDB string, out io.Writer) e
 	if err != nil {
 		return err
 	}
-	byAgent := *asAgent || strings.TrimSpace(os.Getenv("CLOWDER_AGENT_ID")) != ""
+	byAgent := *asAgent || evolutionContextEnv()
 	headers := map[string]string{}
 	if byAgent {
 		headers["X-Clowder-Actor"] = "agent"

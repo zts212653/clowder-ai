@@ -17,6 +17,8 @@ import (
 
 func TestAgentProfileCLIBaselineHistoryAndRestore(t *testing.T) {
 	t.Setenv("CLOWDER_AGENT_ID", "")
+	t.Setenv("CLOWDER_TOPIC_ID", "")
+	t.Setenv("CLOWDER_MESSAGE_ID", "")
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
