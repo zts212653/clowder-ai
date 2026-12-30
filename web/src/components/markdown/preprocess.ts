@@ -226,8 +226,7 @@ export function preprocessMarkdown(
 
     if (streaming) {
       const trimmed = line.trim();
-      if (trimmed === "$$" || trimmed === "\\[") inMathBlock = !inMathBlock;
-      else if (trimmed === "\\]") inMathBlock = false;
+      inMathBlock = updateStreamingMathBlock(line, inMathBlock);
       if (trimmed.includes("<")) htmlBlockDepth = updateHtmlBlockDepth(trimmed, htmlBlockDepth);
 
       // During streaming, seal completed top-level blocks at blank lines once a chunk reaches
@@ -315,52 +314,189 @@ function normalizeMathOutsideCode(md: string): { text: string; hasMath: boolean 
   return { text: out.join("\n"), hasMath };
 }
 
-function extractContainerContinuationPrefix(beforeOnLine: string): {
-  prefix: string;
-  hasTextBefore: boolean;
+const CONTAINER_PREFIX_RE = /^([ \t]*(?:(?:>[ \t]*)|(?:(?:[-*+]|\d+[.)])[ \t]+))*)(.*)$/;
+const NON_MATH_BLOCK_LINE_RE = /^(?:#{1,6}\s|[-*_]{3,}\s*$|\|?[-: ]+\|)/;
+
+function splitContainerPrefix(line: string): {
+  openPrefix: string;
+  contPrefix: string;
+  rest: string;
+  quoteDepth: number;
 } {
-  const bq = beforeOnLine.match(/^([ \t]*(?:>[ \t]*)+)(.*)$/);
-  if (bq) {
-    const rest = bq[2];
-    const listInBq = rest.match(/^([ \t]*(?:[-*+]|\d+[.)])[ \t]+)(.*)$/);
-    if (listInBq) {
-      return {
-        prefix: `${bq[1]}${" ".repeat(listInBq[1].length)}`,
-        hasTextBefore: listInBq[2].trim().length > 0,
-      };
-    }
-    return { prefix: bq[1], hasTextBefore: rest.trim().length > 0 };
-  }
-  const list = beforeOnLine.match(/^([ \t]*(?:[-*+]|\d+[.)])[ \t]+)(.*)$/);
-  if (list) {
-    return {
-      prefix: " ".repeat(list[1].length),
-      hasTextBefore: list[2].trim().length > 0,
-    };
-  }
-  const indent = beforeOnLine.match(/^([ \t]*)(.*)$/);
-  return {
-    prefix: indent ? indent[1] : "",
-    hasTextBefore: Boolean(indent && indent[2].trim().length > 0),
-  };
+  const m = line.match(CONTAINER_PREFIX_RE);
+  const openPrefix = m ? m[1] : "";
+  const rest = m ? m[2] : line;
+  const contPrefix = openPrefix.replace(
+    /(?:[-*+]|\d+[.)])(?=[ \t])/g,
+    (tok) => " ".repeat(tok.length),
+  );
+  return { openPrefix, contPrefix, rest, quoteDepth: (openPrefix.match(/>/g) ?? []).length };
 }
 
-function stripLeadingBlockquoteMarkers(line: string, quoteDepth: number): string {
-  let out = line;
-  for (let i = 0; i < quoteDepth; i++) {
-    const m = out.match(/^[ \t]*>[ \t]?(.*)$/);
+function splitQuotePrefix(
+  line: string,
+  quoteDepth: number,
+): { prefix: string; rest: string; matched: number } {
+  let pos = 0;
+  let matched = 0;
+  while (matched < quoteDepth) {
+    const m = line.slice(pos).match(/^[ \t]*>[ \t]?/);
     if (!m) break;
-    out = m[1];
+    pos += m[0].length;
+    matched++;
   }
-  return out;
+  return { prefix: line.slice(0, pos), rest: line.slice(pos), matched };
 }
 
 function isEscapedAt(line: string, idx: number): boolean {
   let backslashes = 0;
-  for (let k = idx - 1; k >= 0 && line[k] === "\\"; k--) {
-    backslashes++;
-  }
+  for (let k = idx - 1; k >= 0 && line[k] === "\\"; k--) backslashes++;
   return backslashes % 2 === 1;
+}
+
+function findUnescapedDoubleDollar(line: string, from = 0): number {
+  for (let i = from; i < line.length - 1; i++) {
+    if (line[i] === "$" && line[i + 1] === "$" && !isEscapedAt(line, i)) return i;
+  }
+  return -1;
+}
+
+function updateStreamingMathBlock(line: string, inMathBlock: boolean): boolean {
+  const trimmed = line.trim();
+  if (inMathBlock) return !(trimmed === "\\]" || findUnescapedDoubleDollar(trimmed) >= 0);
+  if (trimmed === "\\[") return true;
+  const { rest } = splitContainerPrefix(line);
+  return rest.startsWith("$$") && rest[2] !== "$" && findUnescapedDoubleDollar(rest, 2) < 0;
+}
+
+/**
+ * Masks CommonMark inline code spans (matching exact backtick run lengths within a paragraph)
+ * so math normalization never mutates code spans or loses line-level container prefixes.
+ */
+function maskInlineCodeSpans(text: string): { masked: string; restore: (s: string) => string } {
+  if (!text.includes("`")) return { masked: text, restore: (s) => s };
+  let sentinel = "\uE000";
+  while (text.includes(sentinel)) sentinel += "\uE001";
+
+  const spans: string[] = [];
+  let out = "";
+  let last = 0;
+  for (let i = 0; i < text.length; ) {
+    if (text[i] !== "`" || isEscapedAt(text, i)) {
+      i++;
+      continue;
+    }
+    let tickLen = 0;
+    while (text[i + tickLen] === "`") tickLen++;
+
+    let close = -1;
+    for (let j = i + tickLen; j < text.length; ) {
+      if (text[j] === "\n") {
+        let k = j + 1;
+        while (text[k] === " " || text[k] === "\t") k++;
+        if (text[k] === "\n") break;
+        j++;
+      } else if (text[j] === "`") {
+        let run = 0;
+        while (text[j + run] === "`") run++;
+        if (run === tickLen) {
+          close = j;
+          break;
+        }
+        j += run;
+      } else {
+        j++;
+      }
+    }
+
+    if (close >= 0) {
+      out += `${text.slice(last, i)}${sentinel}${spans.length}${sentinel}`;
+      spans.push(text.slice(i, close + tickLen));
+      i = close + tickLen;
+      last = i;
+    } else {
+      i += tickLen;
+    }
+  }
+
+  if (spans.length === 0) return { masked: text, restore: (s) => s };
+  out += text.slice(last);
+  const restoreRe = new RegExp(`${sentinel}(\\d+)${sentinel}`, "g");
+  return { masked: out, restore: (s) => s.replace(restoreRe, (_m, n: string) => spans[Number(n)]) };
+}
+
+/**
+ * Normalizes `$$...$$` display math blocks into canonical fenced form (`$$\n...\n$$`)
+ * so `remark-math` never treats inline opening tokens (e.g. `$$\boxed{`, `$$\begin{aligned}`)
+ * as fence metadata or leaves inline closing lines (e.g. `}$$`, `\end{aligned}$$`) unclosed,
+ * and elevates standalone single-line `$$...$$` equations to display mode.
+ */
+function normalizeDisplayDollarBlocks(text: string): string {
+  if (!text.includes("$$")) return text;
+
+  const lines = text.split("\n");
+  const out: string[] = [];
+
+  for (let i = 0; i < lines.length; ) {
+    const line = lines[i];
+    const { openPrefix, contPrefix, rest, quoteDepth } = splitContainerPrefix(line);
+    if (!rest.startsWith("$$") || rest[2] === "$") {
+      out.push(line);
+      i++;
+      continue;
+    }
+
+    const afterOpen = rest.slice(2);
+    const isBareOpen = afterOpen.trim() === "";
+    if (!isBareOpen) {
+      const sameLineClose = findUnescapedDoubleDollar(afterOpen);
+      if (sameLineClose >= 0) {
+        const inner = afterOpen.slice(0, sameLineClose).trim();
+        const trailing = afterOpen.slice(sameLineClose + 2).trim();
+        if (inner && !trailing) out.push(`${openPrefix}$$`, `${contPrefix}${inner}`, `${contPrefix}$$`);
+        else out.push(line);
+        i++;
+        continue;
+      }
+    }
+
+    let match: { line: number; prefix: string; rest: string; pos: number } | null = null;
+    for (let j = i + 1; j < lines.length; j++) {
+      const split = splitQuotePrefix(lines[j], quoteDepth);
+      if (split.matched < quoteDepth) break;
+      const trimmedJ = split.rest.trim();
+      if (!isBareOpen && (trimmedJ === "" || NON_MATH_BLOCK_LINE_RE.test(trimmedJ))) break;
+
+      const pos = findUnescapedDoubleDollar(split.rest);
+      if (pos < 0) continue;
+      if (findUnescapedDoubleDollar(split.rest, pos + 2) >= 0) break;
+
+      const beforeClose = split.rest.slice(0, pos);
+      const afterClose = split.rest.slice(pos + 2);
+      if (beforeClose.trim() === "" && /^[\\A-Za-z0-9{([]/.test(afterClose)) break;
+      match = { line: j, prefix: split.prefix, rest: split.rest, pos };
+      break;
+    }
+
+    if (!match) {
+      out.push(line);
+      i++;
+      continue;
+    }
+
+    out.push(`${openPrefix}$$`);
+    if (!isBareOpen) out.push(`${contPrefix}${afterOpen.trimStart()}`);
+    for (let k = i + 1; k < match.line; k++) out.push(lines[k]);
+
+    const beforeClose = match.rest.slice(0, match.pos);
+    const afterClose = match.rest.slice(match.pos + 2);
+    if (beforeClose.trim() !== "") out.push(`${match.prefix}${beforeClose.trimEnd()}`);
+    out.push(`${contPrefix}$$`);
+    if (afterClose.trim() !== "") out.push(`${contPrefix}${afterClose.trimStart()}`);
+    i = match.line + 1;
+  }
+
+  return out.join("\n");
 }
 
 /**
@@ -378,10 +514,7 @@ function guardNonMathInlineDollars(text: string): { text: string; hasMath: boole
 
   const outLines = lines.map((line) => {
     // Track multi-line `$$` blocks (with optional blockquote/list prefixes).
-    const stripped = line
-      .replace(/^[ \t]*(?:(?:>[ \t]*)|(?:(?:[-*+]|\d+[.)])[ \t]+))*/, "")
-      .trim();
-    if (stripped === "$$") {
+    if (splitContainerPrefix(line).rest.trim() === "$$") {
       inDisplayDollar = !inDisplayDollar;
       hasMath = true;
       return line;
@@ -394,14 +527,7 @@ function guardNonMathInlineDollars(text: string): { text: string; hasMath: boole
     while (i < line.length) {
       if (line[i] === "$" && !isEscapedAt(line, i)) {
         if (line[i + 1] === "$") {
-          // Skip inline `$$...$$` span if closed on the same line.
-          let close = -1;
-          for (let j = i + 2; j < line.length - 1; j++) {
-            if (line[j] === "$" && line[j + 1] === "$" && !isEscapedAt(line, j)) {
-              close = j;
-              break;
-            }
-          }
+          const close = findUnescapedDoubleDollar(line, i + 2);
           if (close >= 0) {
             hasMath = true;
             i = close + 2;
@@ -468,45 +594,38 @@ function guardNonMathInlineDollars(text: string): { text: string; hasMath: boole
 }
 
 function convertMathInText(text: string): { text: string; hasMath: boolean } {
-  // Split around inline code spans (`...`, ``...``) so backticks are never touched.
-  const parts = text.split(/(`+[^`]*?`+)/g);
-  let hasMath = false;
-  const converted = parts
-    .map((part, idx) => {
-      if (idx % 2 === 1) return part; // inline code span
-      // Block math \[ ... \] -> $$ block, preserving blockquote/list container prefixes.
-      let res = part.replace(
-        /\\\[([\s\S]+?)\\\]/g,
-        (_m, inner: string, offset: number, full: string) => {
-          const lineStart = full.lastIndexOf("\n", offset - 1) + 1;
-          const beforeOnLine = full.slice(lineStart, offset);
-          const { prefix, hasTextBefore } = extractContainerContinuationPrefix(beforeOnLine);
-          const quoteDepth = (prefix.match(/>/g) ?? []).length;
-          const innerLines = inner
-            .trim()
-            .split("\n")
-            .map((l) => (quoteDepth > 0 ? stripLeadingBlockquoteMarkers(l, quoteDepth) : l));
-          const lead = hasTextBefore ? `\n${prefix}` : "";
-          const body = innerLines.map((l) => `${prefix}${l}`).join("\n");
-          const afterPos = offset + _m.length;
-          const nextChar = full[afterPos];
-          const trail = nextChar === "\n" || nextChar === undefined ? "" : `\n${prefix}`;
-          return `${lead}$$\n${body}\n${prefix}$$${trail}`;
-        },
-      );
-      // Inline math \( ... \) -> $...$
-      res = res.replace(/\\\((.+?)\\\)/g, (_m, inner: string) => {
-        const trimmed = inner.trim();
-        if (!trimmed) return _m;
-        return `$${trimmed}$`;
-      });
-      // Guard non-math inline `$` (currencies like `$10 ... $20`, env vars like `$HOME ... $PATH`).
-      const guarded = guardNonMathInlineDollars(res);
-      if (guarded.hasMath) hasMath = true;
-      return guarded.text;
-    })
-    .join("");
-  return { text: converted, hasMath };
+  const { masked, restore } = maskInlineCodeSpans(text);
+  // Block math \[ ... \] -> $$ block, preserving blockquote/list container prefixes.
+  let res = masked.replace(
+    /\\\[([\s\S]+?)\\\]/g,
+    (_m, inner: string, offset: number, full: string) => {
+      const lineStart = full.lastIndexOf("\n", offset - 1) + 1;
+      const beforeOnLine = full.slice(lineStart, offset);
+      const { contPrefix: prefix, rest, quoteDepth } = splitContainerPrefix(beforeOnLine);
+      const hasTextBefore = rest.trim().length > 0;
+      const innerLines = inner
+        .trim()
+        .split("\n")
+        .map((l) => (quoteDepth > 0 ? splitQuotePrefix(l, quoteDepth).rest : l));
+      const lead = hasTextBefore ? `\n${prefix}` : "";
+      const body = innerLines.map((l) => `${prefix}${l}`).join("\n");
+      const afterPos = offset + _m.length;
+      const nextChar = full[afterPos];
+      const trail = nextChar === "\n" || nextChar === undefined ? "" : `\n${prefix}`;
+      return `${lead}$$\n${body}\n${prefix}$$${trail}`;
+    },
+  );
+  // Inline math \( ... \) -> $...$
+  res = res.replace(/\\\((.+?)\\\)/g, (_m, inner: string) => {
+    const trimmed = inner.trim();
+    if (!trimmed) return _m;
+    return `$${trimmed}$`;
+  });
+  // Normalize `$$...$$` display blocks before guarding standalone inline `$`.
+  res = normalizeDisplayDollarBlocks(res);
+  // Guard non-math inline `$` (currencies like `$10 ... $20`, env vars like `$HOME ... $PATH`).
+  const guarded = guardNonMathInlineDollars(res);
+  return { text: restore(guarded.text), hasMath: guarded.hasMath };
 }
 
 /**
