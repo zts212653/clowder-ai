@@ -90,7 +90,23 @@ type QueueHandoffResult struct {
 	UpdatedTargets []string           `json:"updatedTargets,omitempty"`
 }
 
+// TurnBindingRequest carries routing context for initial turn route selection and
+// reactive mid-turn quota failover.
+type TurnBindingRequest struct {
+	TopicID      string
+	Agent        store.Agent
+	StickyRoute  *store.AgentRoute
+	CurrentRoute *store.AgentRoute
+	CurrentIndex int
+	TriedIndices []int
+	ErrorKind    RuntimeErrorKind
+	ErrorText    string
+}
+
 type TurnAccountBinding struct {
+	Route        *store.AgentRoute
+	RouteIndex   int
+	AccountID    string
 	AccountLabel string
 	ExtraEnv     map[string]string
 	StripEnv     []string

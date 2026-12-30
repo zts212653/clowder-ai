@@ -701,6 +701,12 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 			return organizerTurnStats{PromptRunes: promptRunes}, err
 		}
 		if binding != nil {
+			if binding.Route != nil {
+				agent = agent.WithRoute(*binding.Route)
+				if nextRunner, rErr := m.runners.Get(agent.Adapter); rErr == nil {
+					runner = nextRunner
+				}
+			}
 			if cliEnv == nil {
 				cliEnv = map[string]string{}
 			}
@@ -713,15 +719,7 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 	}
 	scopeMsgIDs := map[string]bool{}
 	earliest := time.Time{}
-	for _, dm := range deltaMsgs {
-		if dm.MessageID != "" {
-			scopeMsgIDs[dm.MessageID] = true
-		}
-		if eff := effectiveMessageTime(dm); !eff.IsZero() && (earliest.IsZero() || eff.Before(earliest)) {
-			earliest = eff
-		}
-	}
-	for _, msgs := range loopTopicMsgs {
+	recordScope := func(msgs []store.RecentCrossTopicMessage) {
 		for _, dm := range msgs {
 			if dm.MessageID != "" {
 				scopeMsgIDs[dm.MessageID] = true
@@ -730,6 +728,10 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 				earliest = eff
 			}
 		}
+	}
+	recordScope(deltaMsgs)
+	for _, msgs := range loopTopicMsgs {
+		recordScope(msgs)
 	}
 	evidenceSince := since
 	if evidenceSince.IsZero() {

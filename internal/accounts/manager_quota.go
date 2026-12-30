@@ -411,6 +411,8 @@ func (m *Manager) MaybeAutoSwitchForModel(ctx context.Context, adapter, modelHin
 type AgentQuotaStatus struct {
 	Exhausted         bool
 	ConfirmedHeadroom bool
+	HasUsedPercent    bool
+	UsedPercent       float64
 	ResetAt           *time.Time
 	ReadAt            *time.Time
 }
@@ -441,17 +443,32 @@ func selectTargetAccount(matching []Account, accountID, liveID string) (Account,
 // CheckAgentQuotaStatus evaluates cached account quota for an agent (bound or active default)
 // scoped to the agent's model group. It never performs network or live-credential disk probes.
 func (m *Manager) CheckAgentQuotaStatus(adapter, accountID, model string, now time.Time) AgentQuotaStatus {
+	return m.checkAgentQuotaStatus(adapter, accountID, model, now, true)
+}
+
+// CheckPinnedAccountQuotaStatus evaluates cached quota strictly for the target account
+// (bound accountID, or the host's currently active account when accountID is empty) without
+// counting headroom from other pool accounts via host auto-switch.
+func (m *Manager) CheckPinnedAccountQuotaStatus(adapter, accountID, model string, now time.Time) AgentQuotaStatus {
+	return m.checkAgentQuotaStatus(adapter, accountID, model, now, false)
+}
+
+func (m *Manager) checkAgentQuotaStatus(adapter, accountID, model string, now time.Time, allowAutoSwitch bool) AgentQuotaStatus {
 	adp := strings.ToLower(strings.TrimSpace(adapter))
 	if adp == "" {
 		return AgentQuotaStatus{}
 	}
 	effectiveModel := ResolveQuotaModel(adp, model)
-	return m.CheckAgentQuotaGroupStatus(adp, accountID, QuotaModelGroupKey(effectiveModel), now)
+	return m.checkAgentQuotaGroupStatus(adp, accountID, QuotaModelGroupKey(effectiveModel), now, allowAutoSwitch)
 }
 
 // CheckAgentQuotaGroupStatus evaluates cached account quota for an already-resolved modelGroup
 // (empty string means unscoped across all quota pools for adapter).
 func (m *Manager) CheckAgentQuotaGroupStatus(adapter, accountID, modelGroup string, now time.Time) AgentQuotaStatus {
+	return m.checkAgentQuotaGroupStatus(adapter, accountID, modelGroup, now, true)
+}
+
+func (m *Manager) checkAgentQuotaGroupStatus(adapter, accountID, modelGroup string, now time.Time, allowAutoSwitch bool) AgentQuotaStatus {
 	if m == nil {
 		return AgentQuotaStatus{}
 	}
@@ -499,13 +516,19 @@ func (m *Manager) CheckAgentQuotaGroupStatus(adapter, accountID, modelGroup stri
 	if !hasQ {
 		return AgentQuotaStatus{}
 	}
-	exhausted, resetAt, confirmed := assessQuotaForGroup(adp, q, now, modelGroup)
+	exhausted, resetAt, confirmed, hasUsed, maxUsed := assessQuotaForGroup(adp, q, now, modelGroup)
 	if accID != "" || !exhausted {
-		return AgentQuotaStatus{Exhausted: exhausted, ConfirmedHeadroom: confirmed, ResetAt: resetAt, ReadAt: q.ReadAt}
+		return AgentQuotaStatus{
+			Exhausted: exhausted, ConfirmedHeadroom: confirmed,
+			HasUsedPercent: hasUsed, UsedPercent: maxUsed,
+			ResetAt: resetAt, ReadAt: q.ReadAt,
+		}
 	}
-	// If auto-switch is enabled and another healthy in-pool account has headroom (or unknown quota),
-	// the agent will automatically rotate before running and should not be flagged exhausted.
-	if autoSwitch {
+	// If auto-switch is enabled (single-route host switching) and another healthy in-pool account
+	// has headroom (or unknown quota), the agent will automatically rotate before running and should
+	// not be flagged exhausted. Multi-route evaluation sets allowAutoSwitch=false so unbound routes
+	// match the exact host active account that prepareIsolatedRouteBinding will run.
+	if allowAutoSwitch && autoSwitch {
 		for _, cand := range matching {
 			if cand.ID == target.ID || !cand.InPool || strings.TrimSpace(cand.Lapsed) != "" {
 				continue
@@ -514,13 +537,21 @@ func (m *Manager) CheckAgentQuotaGroupStatus(adapter, accountID, modelGroup stri
 			if !hasCandQ {
 				return AgentQuotaStatus{}
 			}
-			candEx, _, candConf := assessQuotaForGroup(adp, candQ, now, modelGroup)
+			candEx, _, candConf, candHasUsed, candMaxUsed := assessQuotaForGroup(adp, candQ, now, modelGroup)
 			if !candEx && candQ.Error == "" {
-				return AgentQuotaStatus{ConfirmedHeadroom: candConf, ReadAt: candQ.ReadAt}
+				return AgentQuotaStatus{
+					ConfirmedHeadroom: candConf,
+					HasUsedPercent:    candHasUsed,
+					UsedPercent:       candMaxUsed,
+					ReadAt:            candQ.ReadAt,
+				}
 			}
 		}
 	}
-	return AgentQuotaStatus{Exhausted: true, ResetAt: resetAt, ReadAt: q.ReadAt}
+	return AgentQuotaStatus{
+		Exhausted: true, HasUsedPercent: hasUsed, UsedPercent: maxUsed,
+		ResetAt: resetAt, ReadAt: q.ReadAt,
+	}
 }
 
 // IsPiGoogleAIUltraAccount reports whether a Pi account represents a Google AI Ultra
@@ -615,7 +646,7 @@ func MainQuotaWindows(q AccountQuota, now time.Time) map[string]int {
 		}
 	}
 	for key := range main {
-		if exhausted, _, _ := assessQuotaForGroup("", q, now, key); exhausted {
+		if exhausted, _, _, _, _ := assessQuotaForGroup("", q, now, key); exhausted {
 			delete(main, key)
 		}
 	}
@@ -623,11 +654,11 @@ func MainQuotaWindows(q AccountQuota, now time.Time) map[string]int {
 }
 
 func isQuotaExhaustedForModel(q AccountQuota, now time.Time, modelHint string) bool {
-	exhausted, _, _ := assessQuotaForGroup("", q, now, QuotaModelGroupKey(modelHint))
+	exhausted, _, _, _, _ := assessQuotaForGroup("", q, now, QuotaModelGroupKey(modelHint))
 	return exhausted
 }
 
-func assessQuotaForGroup(adapter string, q AccountQuota, now time.Time, modelGroup string) (exhausted bool, latestReset *time.Time, confirmedHeadroom bool) {
+func assessQuotaForGroup(adapter string, q AccountQuota, now time.Time, modelGroup string) (exhausted bool, latestReset *time.Time, confirmedHeadroom bool, hasUsed bool, maxUsed float64) {
 	matchedAnyGroup := false
 	if modelGroup != "" {
 		for _, w := range q.Windows {
@@ -638,6 +669,9 @@ func assessQuotaForGroup(adapter string, q AccountQuota, now time.Time, modelGro
 		}
 	}
 	exhausted = q.Held
+	if q.Held {
+		hasUsed, maxUsed = true, 100
+	}
 	measurableInScope, sawStaleExhausted := 0, false
 	for _, w := range q.Windows {
 		winGroup := QuotaModelGroupKey(w.Group)
@@ -654,6 +688,10 @@ func assessQuotaForGroup(adapter string, q AccountQuota, now time.Time, modelGro
 			continue
 		}
 		measurableInScope++
+		if !hasUsed || w.UsedPercent > maxUsed {
+			hasUsed = true
+			maxUsed = w.UsedPercent
+		}
 		if w.UsedPercent >= 99.5 {
 			exhausted = true
 			if w.ResetsAt != nil {
@@ -666,5 +704,5 @@ func assessQuotaForGroup(adapter string, q AccountQuota, now time.Time, modelGro
 	}
 	confirmedHeadroom = !exhausted && !sawStaleExhausted && q.ReadAt != nil && strings.TrimSpace(q.Error) == "" &&
 		(measurableInScope > 0 || (adapter == AdapterDeepSeek && strings.TrimSpace(q.Balance) != ""))
-	return exhausted, latestReset, confirmedHeadroom
+	return exhausted, latestReset, confirmedHeadroom, hasUsed, maxUsed
 }

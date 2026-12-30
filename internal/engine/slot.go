@@ -172,6 +172,25 @@ func (e *Engine) isAgentActive(topicID, agentID string) bool {
 	return len(e.remoteSlots[key]) > 0
 }
 
+// ActiveAccountTurnCounts returns the number of currently busy turns per
+// normalized (adapter, accountID) pair, keyed by "adapter\x00accountID".
+func (e *Engine) ActiveAccountTurnCounts() map[string]int {
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	counts := make(map[string]int)
+	for _, s := range e.slots {
+		if s == nil || !s.busy || s.activeAdapter == "" {
+			continue
+		}
+		key := s.activeAdapter + "\x00" + s.activeAccountID
+		counts[key]++
+	}
+	return counts
+}
+
 // hasConcurrentSameAccountTurn reports whether another active slot in the engine is
 // currently running on the same (adapter, accountID) pair. Used to distinguish likely
 // same-account concurrency clashes from genuine account-wide quota exhaustion.

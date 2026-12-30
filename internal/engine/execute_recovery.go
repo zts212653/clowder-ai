@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,10 +20,13 @@ func (tr *turnRunner) handleStartError(runReqSessID string, runErr error) bool {
 	if tr.trySessionRebuild(runReqSessID, cls, "start", runErr.Error()) {
 		return true
 	}
+	tr.errText = runErr.Error()
+	if tr.tryQuotaFailover(cls) {
+		return true
+	}
 	if tr.tryTransientRetryAttempt(runReqSessID, cls, runErr.Error(), false) {
 		return true
 	}
-	tr.errText = runErr.Error()
 	tr.errPhase = "启动失败"
 	tr.finalCls = cls
 	return false
@@ -91,50 +95,85 @@ func (tr *turnRunner) handleEmptyReplyGuard() bool {
 	return false
 }
 
-// tryQuotaFailover performs one reactive backup-account switch when an unbound
-// member hits HTTP 429 / quota exhaustion before emitting final text.
+// tryQuotaFailover performs bounded reactive route/account failover when a member
+// hits HTTP 429 / quota exhaustion before any tool execution or model output progress.
 func (tr *turnRunner) tryQuotaFailover(cls ClassifiedError) bool {
-	if cls.Kind != ErrorKindQuotaExhausted || tr.quotaFailoverTried || tr.hasVisibleReply {
+	routes := tr.primaryAgent.EffectiveRoutes()
+	multiRoute := len(routes) > 1
+	eligible := cls.Kind == ErrorKindQuotaExhausted || (multiRoute && cls.Kind == ErrorKindRateLimit)
+	if !eligible || tr.hasModelProgress || tr.hasVisibleReply || tr.toolUseCount > 0 {
 		return false
 	}
-	tr.quotaFailoverTried = true
+	maxHops := 1
+	if multiRoute {
+		maxHops = len(routes) - 1
+	}
+	if tr.quotaFailoverHops >= maxHops {
+		return false
+	}
 	tr.e.hooks.mu.RLock()
 	qHook := tr.e.hooks.turns.onQuotaExhausted
 	tr.e.hooks.mu.RUnlock()
 	if qHook == nil {
 		return false
 	}
-	newBinding, switched := qHook(tr.ctx, tr.agent)
+	curRoute := tr.activeRoute
+	newBinding, switched := qHook(tr.ctx, TurnBindingRequest{
+		TopicID:      tr.task.topicID,
+		Agent:        tr.primaryAgent,
+		CurrentRoute: &curRoute,
+		CurrentIndex: tr.activeRouteIdx,
+		TriedIndices: slices.Clone(tr.triedRouteIndices),
+		ErrorKind:    cls.Kind,
+		ErrorText:    tr.errText,
+	})
 	if !switched {
 		return false
 	}
-	tr.addFailoverCleanup(newBinding.Cleanup)
-	if strings.TrimSpace(newBinding.AccountLabel) != "" {
-		tr.executedAccount = strings.TrimSpace(newBinding.AccountLabel)
+	if err := tr.applyRouteBinding(newBinding, true); err != nil {
+		return false
 	}
-	if len(newBinding.ExtraEnv) > 0 {
-		if tr.runEnv == nil {
-			tr.runEnv = map[string]string{}
-		}
-		for k, v := range newBinding.ExtraEnv {
-			tr.runEnv[k] = v
-		}
-	}
-	if len(newBinding.StripEnv) > 0 {
-		tr.stripEnv = newBinding.StripEnv
-	}
-	_ = tr.e.store.ClearAgentSession(context.Background(), tr.task.topicID, tr.agent.ID)
-	tr.requestedSessID = ""
-	tr.newSessID = ""
-	tr.persistedSessID = ""
-	tr.promptRes, tr.seenAtStart = tr.preparePrompt("")
-	tr.resetPrompt()
-	stepMsg := "当前账号额度已耗尽，已自动切换至备用账号重试"
+	tr.quotaFailoverHops++
+	tr.publishLiveUsage(nil)
+
+	stepMsg := i18n.Pick(tr.turnLocale, "当前路由额度已耗尽，已自动切换至下一路由重试", "Current route quota exhausted; switched to next route")
+	targetParts := []string{}
 	if tr.executedAccount != "" {
-		stepMsg = fmt.Sprintf("当前账号额度已耗尽，已自动切换至「%s」重试", tr.executedAccount)
+		targetParts = append(targetParts, tr.executedAccount)
 	}
-	tr.recordRecoveryStep("quota-failover-1", "自动切号重试", stepMsg, tr.errText, 0)
-	applog.Warn("engine", "quota.failover", "topic", applog.ShortID(tr.task.topicID), "agent", tr.agent.ID, "adapter", tr.agent.Adapter, "account", tr.executedAccount)
+	if tr.activeRoute.Model != "" {
+		targetParts = append(targetParts, tr.activeRoute.Model)
+	}
+	if len(targetParts) > 0 {
+		targetDesc := strings.Join(targetParts, " · ")
+		if len(routes) > 1 {
+			stepMsg = i18n.Pick(
+				tr.turnLocale,
+				fmt.Sprintf("当前路由额度已耗尽，已自动顺延至路由 #%d（%s）重试", tr.activeRouteIdx+1, targetDesc),
+				fmt.Sprintf("Quota exhausted; failed over to route #%d (%s)", tr.activeRouteIdx+1, targetDesc),
+			)
+		} else {
+			stepMsg = i18n.Pick(
+				tr.turnLocale,
+				fmt.Sprintf("当前账号额度已耗尽，已自动切换至「%s」重试", tr.executedAccount),
+				fmt.Sprintf("Quota exhausted; switched to %q", tr.executedAccount),
+			)
+		}
+	}
+	toolLabel := i18n.Pick(tr.turnLocale, "自动切路由重试", "Auto route failover")
+	if len(routes) <= 1 {
+		toolLabel = "自动切号重试"
+	}
+	tr.recordRecoveryStep(fmt.Sprintf("quota-failover-%d", tr.quotaFailoverHops), toolLabel, stepMsg, tr.errText, 0)
+	applog.Warn("engine", "quota.failover",
+		"topic", applog.ShortID(tr.task.topicID),
+		"agent", tr.agent.ID,
+		"adapter", tr.agent.Adapter,
+		"model", tr.agent.Model,
+		"routeIdx", tr.activeRouteIdx,
+		"hop", tr.quotaFailoverHops,
+		"account", tr.executedAccount,
+	)
 	return true
 }
 
@@ -221,7 +260,7 @@ func (tr *turnRunner) retryClassForError(cls ClassifiedError, rawErr string) Cla
 	if cls.Kind != ErrorKindQuotaExhausted || tr.hasVisibleReply || isHardQuotaUnmistakable(rawErr) {
 		return cls
 	}
-	if !tr.e.hasConcurrentSameAccountTurn(tr.task.topicID, tr.agent.ID, tr.agent.Adapter, tr.agent.AccountID) {
+	if !tr.e.hasConcurrentSameAccountTurn(tr.task.topicID, tr.agent.ID, tr.agent.Adapter, tr.activeAccountID) {
 		return cls
 	}
 	return ClassifiedError{
@@ -305,7 +344,10 @@ func (tr *turnRunner) recordRecoveryStep(stepID, toolName, input, rawDetail stri
 }
 
 func (tr *turnRunner) waitAccountLaunchStagger() bool {
-	accountKey := strings.TrimSpace(tr.agent.AccountID)
+	accountKey := strings.TrimSpace(tr.activeAccountID)
+	if accountKey == "" {
+		accountKey = strings.TrimSpace(tr.agent.AccountID)
+	}
 	if accountKey == "" {
 		accountKey = strings.TrimSpace(tr.executedAccount)
 	}
@@ -458,6 +500,7 @@ func (tr *turnRunner) restoreSessionAfterZeroProgress(runReqSessID string) {
 				CLISessionID: runReqSessID,
 				LastSeenSeq:  tr.sess.LastSeenSeq,
 				LastEffort:   tr.sessLastEffort,
+				Route:        tr.sess.Route,
 			})
 		}
 		tr.persistedSessID = runReqSessID

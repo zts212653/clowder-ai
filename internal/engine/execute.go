@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -25,6 +26,10 @@ type turnRunner struct {
 	task queuedTask
 
 	agent           store.Agent
+	primaryAgent    store.Agent
+	activeRoute     store.AgentRoute
+	activeRouteIdx  int
+	activeAccountID string
 	tp              store.Topic
 	runner          runtime.Runner
 	allAgents       []store.Agent
@@ -48,16 +53,18 @@ type turnRunner struct {
 	apiURL                 string
 	binPath                string
 	dataPath               string
+	baseRunEnv             map[string]string
 	runEnv                 map[string]string
 	stripEnv               []string
 	baseTriggerAttachments []runtime.Attachment
 	retryDelays            []time.Duration
 	rateLimitRetryDelays   []time.Duration
 
-	executedAccount  string
-	accountBindErr   error
-	cleanups         []func()
-	failoverCleanups []func()
+	executedAccount          string
+	accountBindErr           error
+	cleanups                 []func()
+	activeBindingCleanup     func()
+	bindingCleanupRegistered bool
 
 	seg       *runSegment
 	stopFlush chan struct{}
@@ -97,7 +104,8 @@ type turnRunner struct {
 	hasVisibleReply    bool
 	hasThinking        bool
 	retriedFresh       bool
-	quotaFailoverTried bool
+	quotaFailoverHops  int
+	triedRouteIndices  []int
 	transientRetries   int
 	emptyReplyRetries  int
 	stallRetries       int
@@ -115,12 +123,6 @@ func (tr *turnRunner) addCleanup(fn func()) {
 	}
 }
 
-func (tr *turnRunner) addFailoverCleanup(fn func()) {
-	if fn != nil {
-		tr.failoverCleanups = append(tr.failoverCleanups, fn)
-	}
-}
-
 func runCleanupSlice(list *[]func()) {
 	fns := *list
 	*list = nil
@@ -131,10 +133,6 @@ func runCleanupSlice(list *[]func()) {
 
 func (tr *turnRunner) runCleanups() {
 	runCleanupSlice(&tr.cleanups)
-}
-
-func (tr *turnRunner) runFailoverCleanups() {
-	runCleanupSlice(&tr.failoverCleanups)
 }
 
 func (tr *turnRunner) stopFlusher() {
@@ -184,7 +182,6 @@ func (e *Engine) executeTask(ctx context.Context, slot *agentSlot, task queuedTa
 	tr.startStreaming(msg)
 	defer tr.stopStreaming()
 	defer tr.stopFlusher()
-	defer tr.runFailoverCleanups()
 
 	tr.runAttempts()
 	return tr.finalize()
@@ -205,6 +202,14 @@ func (tr *turnRunner) prepare() bool {
 		return false
 	}
 	runner, err := e.runners.Get(agent.Adapter)
+	if err != nil {
+		for _, r := range agent.EffectiveRoutes()[1:] {
+			if alt, rErr := e.runners.Get(r.Adapter); rErr == nil {
+				runner, err = alt, nil
+				break
+			}
+		}
+	}
 	if err != nil {
 		e.updateTopicStatus(task.topicID, store.TopicError, err.Error())
 		return false
@@ -232,16 +237,18 @@ func (tr *turnRunner) prepare() bool {
 
 	spec, _ := runtime.FindSpec(agent.Adapter)
 
+	tr.primaryAgent = agent
+	tr.activeRoute = agent.PrimaryRoute()
+	tr.activeRouteIdx = 0
+	tr.activeAccountID = strings.TrimSpace(tr.activeRoute.AccountID)
 	tr.agent = agent
 	tr.tp = tp
 	tr.runner = runner
 	tr.allAgents = allAgents
 	tr.agentNames = agentNames
 
-	e.mu.Lock()
-	tr.slot.activeAdapter = strings.ToLower(strings.TrimSpace(agent.Adapter))
-	tr.slot.activeAccountID = strings.TrimSpace(agent.AccountID)
-	e.mu.Unlock()
+	// Defer setting slot.activeAdapter/activeAccountID until applyBeforeRunHook binds the
+	// actual route so same-model balancing never counts this turn against route[0] prematurely.
 	tr.addCleanup(func() {
 		e.mu.Lock()
 		tr.slot.activeAdapter = ""
@@ -551,6 +558,9 @@ func (tr *turnRunner) createMessageAndPrepareEnv() (store.Message, bool) {
 			}
 		}
 	}
+	if tr.runEnv != nil {
+		tr.baseRunEnv = maps.Clone(tr.runEnv)
+	}
 
 	tr.baseTriggerAttachments = toRuntimeAttachments(task.trigger.Attachments)
 	if task.trigger.SenderType == store.SenderUser && task.trigger.Content != "" {
@@ -563,46 +573,6 @@ func (tr *turnRunner) createMessageAndPrepareEnv() (store.Message, bool) {
 		}
 	}
 	return msg, true
-}
-
-func (tr *turnRunner) applyBeforeRunHook() {
-	e := tr.e
-	e.hooks.mu.RLock()
-	beforeHook := e.hooks.turns.beforeRun
-	e.hooks.mu.RUnlock()
-	if beforeHook == nil {
-		return
-	}
-	binding, bErr := beforeHook(tr.ctx, tr.agent)
-	if bErr != nil {
-		tr.accountBindErr = bErr
-		return
-	}
-	tr.addCleanup(binding.Cleanup)
-	tr.executedAccount = strings.TrimSpace(binding.AccountLabel)
-	resetSession := binding.ResetSession && tr.requestedSessID != ""
-	if !resetSession && tr.requestedSessID != "" {
-		latest, err := e.store.GetAgentSession(tr.ctx, tr.task.topicID, tr.agent.ID)
-		if err != nil {
-			tr.accountBindErr = err
-			return
-		}
-		resetSession = latest.CLISessionID == ""
-	}
-	if resetSession {
-		tr.requestedSessID = ""
-		tr.persistedSessID = ""
-		tr.promptRes, tr.seenAtStart = tr.preparePrompt("")
-	}
-	if len(binding.ExtraEnv) > 0 {
-		if tr.runEnv == nil {
-			tr.runEnv = map[string]string{}
-		}
-		for k, v := range binding.ExtraEnv {
-			tr.runEnv[k] = v
-		}
-	}
-	tr.stripEnv = binding.StripEnv
 }
 
 const streamPersistInterval = 2500 * time.Millisecond

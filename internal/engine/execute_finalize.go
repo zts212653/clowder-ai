@@ -540,6 +540,7 @@ func (tr *turnRunner) persistCompletedSession(watermark int64, allSegMsgIDs []st
 		}
 	}
 	_ = e.store.MarkMessagesSeen(context.Background(), task.topicID, tr.agent.ID, seenBatch)
+	activeRoute := tr.activeRoute
 	_ = e.store.UpsertAgentSession(context.Background(), store.AgentSession{
 		TopicID:         task.topicID,
 		AgentID:         tr.agent.ID,
@@ -547,6 +548,7 @@ func (tr *turnRunner) persistCompletedSession(watermark int64, allSegMsgIDs []st
 		LastSeenSeq:     watermark,
 		LastEffort:      tr.recordedLastEffort,
 		LastContextHash: tr.env.hash,
+		Route:           &activeRoute,
 	})
 }
 
@@ -574,6 +576,7 @@ func (tr *turnRunner) persistSessionBinding(msg store.Message, initialSeq int64,
 		if tr.seenAtStart > preserveWatermark {
 			preserveWatermark = tr.seenAtStart
 		}
+		activeRoute := tr.activeRoute
 		_ = e.store.UpsertAgentSession(context.Background(), store.AgentSession{
 			TopicID:         task.topicID,
 			AgentID:         tr.agent.ID,
@@ -581,6 +584,7 @@ func (tr *turnRunner) persistSessionBinding(msg store.Message, initialSeq int64,
 			LastSeenSeq:     preserveWatermark,
 			LastEffort:      tr.recordedLastEffort,
 			LastContextHash: tr.env.hash,
+			Route:           &activeRoute,
 		})
 	} else if msg.Status == store.StatusError && !tr.hasModelProgress && !tr.finalCls.SessionExpired && !tr.retriedFresh && tr.initialRequestedSessID != "" && tr.persistedSessID != tr.initialRequestedSessID {
 		// Restore the previously known good CLI session ID if a zero-progress failed attempt
@@ -592,6 +596,7 @@ func (tr *turnRunner) persistSessionBinding(msg store.Message, initialSeq int64,
 			LastSeenSeq:     tr.sess.LastSeenSeq,
 			LastEffort:      tr.sessLastEffort,
 			LastContextHash: tr.sessLastContextHash,
+			Route:           tr.sess.Route,
 		})
 	}
 }

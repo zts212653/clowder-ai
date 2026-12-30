@@ -179,6 +179,7 @@ var (
 		"session limit",
 		"hit your limit",
 		"quota exceeded",
+		"quota exhausted",
 		"individual quota reached",
 		"third-party quota reached",
 		"exceeded your current quota",

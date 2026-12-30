@@ -1,12 +1,28 @@
 import { providerHint } from "../../lib/onboardingState";
-import { Check, ChevronDown, ChevronRight } from "lucide-react";
-import { useMemo, useRef } from "react";
-import type { AccountsSnapshot, Agent, DetectedHarness } from "../../lib/api";
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { AccountsSnapshot, Agent, AgentRoute, DetectedHarness, ModelOption } from "../../lib/api";
 import { refreshHarnessesThenNotify } from "../../lib/harnessRefresh";
 import { useI18n } from "../../lib/i18n";
-import { supportsFast } from "../../lib/memberDraft";
+import {
+  MAX_AGENT_ROUTES,
+  computeRouteQuotaHint,
+  getEffectiveAgentRoutes,
+  normalizeAgentRoutePolicy,
+  pickNextDefaultRoute,
+  supportsFast,
+  withUpdatedAgentRoutes,
+} from "../../lib/memberDraft";
 import { buildDefaultModelTooltip } from "../../lib/modelPickerTooltip";
-import { dshRoute, formatEffortDefaultTag, formatEffortShort, formatEffortTooltip, resolveEffortTier, resolveModelOption, shortenModelLabel } from "../../lib/topicEffort";
+import {
+  dshRoute,
+  formatEffortDefaultTag,
+  formatEffortShort,
+  formatEffortTooltip,
+  resolveEffortTier,
+  resolveModelOption,
+  shortenModelLabel,
+} from "../../lib/topicEffort";
 import { HarnessGlyph, getHarnessInfo } from "../../ui/AgentAvatar";
 import { Checkbox } from "../../ui/Checkbox";
 import type { HarnessLoginRequest } from "../../ui/HarnessLoginModal";
@@ -15,8 +31,70 @@ import {
   getDisplayModelTitle,
   resolveHarnessModelOptions,
 } from "./ModelPickerPopover";
-import { MemberAccountRow } from "./MemberAccountRow";
+import {
+  MemberAccountRow,
+  resolveMemberAccountDisplay,
+  type MemberAccountDisplay,
+} from "./MemberAccountRow";
+import "./MemberRoutes.css";
 import type { MemberPopover } from "./useMembersDraft";
+
+interface RouteModelView {
+  harness: DetectedHarness | undefined;
+  modelOptions: ReturnType<typeof resolveHarnessModelOptions>;
+  selectedOpt: ModelOption | null;
+  effortLevels: string[];
+  defaultEffort: string;
+  defaultModel: string;
+  modelLabel: string;
+  effortLabel: string;
+  effortTier: ReturnType<typeof resolveEffortTier>;
+}
+
+function resolveRouteModelView(
+  route: AgentRoute,
+  harnesses: DetectedHarness[],
+  L: (zh: string, en: string) => string,
+): RouteModelView {
+  const harness = harnesses.find((h) => h.id === route.adapter);
+  const modelOptions = resolveHarnessModelOptions(harness, route.adapter);
+  const selectedOpt = route.model ? resolveModelOption(route.model, modelOptions) ?? null : null;
+  const effortLevels = selectedOpt ? selectedOpt.effortLevels ?? [] : harness?.defaultEffortLevels ?? [];
+  const defaultEffort = selectedOpt?.defaultEffort ? selectedOpt.defaultEffort : harness?.defaultEffort ?? "";
+  const defaultModel =
+    route.adapter === "deepseek" && harness?.defaultModel
+      ? dshRoute(harness.defaultModel)
+      : harness?.defaultModelLabel || harness?.defaultModel || "";
+  const displayModelTitle = route.model
+    ? selectedOpt
+      ? getDisplayModelTitle(route.adapter, selectedOpt.id, [selectedOpt])
+      : route.model.trim()
+    : "";
+  const modelLabel = route.model
+    ? route.adapter === "deepseek"
+      ? dshRoute(route.model)
+      : shortenModelLabel(displayModelTitle)
+    : defaultModel
+      ? L(
+          `CLI 默认 · ${route.adapter === "deepseek" ? defaultModel : shortenModelLabel(defaultModel)}`,
+          `CLI default · ${route.adapter === "deepseek" ? defaultModel : shortenModelLabel(defaultModel)}`,
+        )
+      : L("CLI 默认", "CLI default");
+  const effortVal = route.reasoningEffort ?? "";
+  const effortTier = resolveEffortTier(effortVal || defaultEffort, effortLevels);
+  const effortLabel = effortVal ? formatEffortShort(effortVal) : formatEffortDefaultTag(defaultEffort);
+  return {
+    harness,
+    modelOptions,
+    selectedOpt,
+    effortLevels,
+    defaultEffort,
+    defaultModel,
+    modelLabel,
+    effortLabel,
+    effortTier,
+  };
+}
 
 export interface MemberRuntimeCardProps {
   draft: Agent;
@@ -38,18 +116,31 @@ export interface MemberRuntimeCardProps {
   onOpenAccountsTab: (adapter: string) => void;
 }
 
+type SharedRouteEnv = Pick<
+  MemberRuntimeCardProps,
+  | "selectedAgent"
+  | "harnesses"
+  | "installedHarnesses"
+  | "missingHarnesses"
+  | "accountsSnap"
+  | "openPop"
+  | "setOpenPop"
+  | "scanning"
+  | "loadHarnesses"
+  | "onAgentsChanged"
+  | "onRequestHarnessLogin"
+  | "onOpenAccountsTab"
+>;
+
 function MemberHarnessRow({
-  draft, aliasesText, installedHarnesses, missingHarnesses, openPop, setOpenPop, updateMemberDraft,
+  route, env, onChangeRoute,
 }: {
-  draft: Agent;
-  aliasesText: string;
-  installedHarnesses: DetectedHarness[];
-  missingHarnesses: DetectedHarness[];
-  openPop: MemberPopover;
-  setOpenPop: (pop: MemberPopover) => void;
-  updateMemberDraft: MemberRuntimeCardProps["updateMemberDraft"];
+  route: AgentRoute;
+  env: SharedRouteEnv;
+  onChangeRoute: (next: AgentRoute) => void;
 }) {
   const { L } = useI18n();
+  const { installedHarnesses, missingHarnesses, openPop, setOpenPop } = env;
   return (
     <div className="inset-row" style={{ position: "relative" }} onClick={(e) => e.stopPropagation()}>
       <span className="inset-label">Harness</span>
@@ -58,8 +149,8 @@ function MemberHarnessRow({
         className={`inset-ghost-btn${openPop === "harness" ? " is-open" : ""}`}
         onClick={() => setOpenPop(openPop === "harness" ? "none" : "harness")}
       >
-        <HarnessGlyph adapter={draft.adapter} size={14} />
-        <span>{getHarnessInfo(draft.adapter).label}</span>
+        <HarnessGlyph adapter={route.adapter} size={14} />
+        <span>{getHarnessInfo(route.adapter).label}</span>
         <ChevronDown size={13} className="custom-select-caret" />
       </button>
 
@@ -72,16 +163,19 @@ function MemberHarnessRow({
                 <button
                   key={h.id} type="button" className="custom-pop-item"
                   onClick={() => {
-                    updateMemberDraft(
-                      { ...draft, adapter: h.id, codexServiceTier: "", accountId: "", model: "", reasoningEffort: "" },
-                      aliasesText, true,
-                    );
+                    onChangeRoute({
+                      adapter: h.id,
+                      accountId: "",
+                      model: "",
+                      reasoningEffort: "",
+                      codexServiceTier: "",
+                    });
                     setOpenPop("none");
                   }}
                 >
                   <HarnessGlyph adapter={h.id} size={14} />
                   <span className="custom-pop-label">{h.label}</span>
-                  {draft.adapter === h.id ? (
+                  {route.adapter === h.id ? (
                     <Check size={13} color="var(--blue)" />
                   ) : (
                     h.version && <span className="custom-pop-meta">{h.version}</span>
@@ -110,47 +204,38 @@ function MemberHarnessRow({
 }
 
 function MemberModelRow({
-  draft, selectedAgent, aliasesText, currentHarness, currentModelOptions, selectedModelOption,
-  availableEffortLevels, defaultEffortHint, defaultModelHint, fastSupported,
-  openPop, setOpenPop, scanning, updateMemberDraft, loadHarnesses, onAgentsChanged,
+  route, view, env, fastSupported, onChangeRoute,
 }: {
-  draft: Agent;
-  selectedAgent: Agent | null;
-  aliasesText: string;
-  currentHarness: DetectedHarness | undefined;
-  currentModelOptions: ReturnType<typeof resolveHarnessModelOptions>;
-  selectedModelOption: ReturnType<typeof resolveModelOption> | null;
-  availableEffortLevels: string[];
-  defaultEffortHint: string;
-  defaultModelHint: string;
+  route: AgentRoute;
+  view: RouteModelView;
+  env: SharedRouteEnv;
   fastSupported: boolean | undefined;
-  openPop: MemberPopover;
-  setOpenPop: (pop: MemberPopover) => void;
-  scanning: boolean;
-  updateMemberDraft: MemberRuntimeCardProps["updateMemberDraft"];
-  loadHarnesses: MemberRuntimeCardProps["loadHarnesses"];
-  onAgentsChanged: MemberRuntimeCardProps["onAgentsChanged"];
+  onChangeRoute: (next: AgentRoute) => void;
 }) {
   const { L } = useI18n();
+  const { selectedAgent, openPop, setOpenPop, scanning, loadHarnesses, onAgentsChanged } = env;
   const modelTriggerRef = useRef<HTMLButtonElement>(null);
-  const effortTooltip = formatEffortTooltip(draft.reasoningEffort || defaultEffortHint, !draft.reasoningEffort);
-  const displayModelTitle = draft.model
-    ? selectedModelOption
-      ? getDisplayModelTitle(draft.adapter, selectedModelOption.id, [selectedModelOption])
-      : draft.model.trim()
+  const model = route.model ?? "";
+  const effort = route.reasoningEffort ?? "";
+  const serviceTier = route.codexServiceTier ?? "";
+  const effortTooltip = formatEffortTooltip(effort || view.defaultEffort, !effort);
+  const displayModelTitle = model
+    ? view.selectedOpt
+      ? getDisplayModelTitle(route.adapter, view.selectedOpt.id, [view.selectedOpt])
+      : model.trim()
     : "";
-  const resolvedModelId = selectedModelOption?.resolvedModel?.trim();
-  const modelTitle = draft.model
-    ? `${displayModelTitle} (${resolvedModelId && resolvedModelId !== draft.model ? `${draft.model} · ${resolvedModelId}` : draft.model})`
+  const resolvedModelId = view.selectedOpt?.resolvedModel?.trim();
+  const modelTitle = model
+    ? `${displayModelTitle} (${resolvedModelId && resolvedModelId !== model ? `${model} · ${resolvedModelId}` : model})`
     : buildDefaultModelTooltip({
-        defaultModel: currentHarness?.defaultModel,
-        defaultModelLabel: defaultModelHint,
-        harnessLabel: getHarnessInfo(draft.adapter).label,
+        defaultModel: view.harness?.defaultModel,
+        defaultModelLabel: view.defaultModel,
+        harnessLabel: getHarnessInfo(route.adapter).label,
       });
   return (
     <div className="inset-row" style={{ position: "relative" }} onClick={(e) => e.stopPropagation()}>
       <span className="inset-label">
-        {availableEffortLevels.length > 0 ? L("模型与强度", "Model & effort") : L("模型", "Model")}
+        {view.effortLevels.length > 0 ? L("模型与强度", "Model & effort") : L("模型", "Model")}
       </span>
       <button
         ref={modelTriggerRef} type="button"
@@ -158,30 +243,24 @@ function MemberModelRow({
         title={modelTitle}
         onClick={() => setOpenPop(openPop === "model" ? "none" : "model")}
       >
-        <span className="inset-value-txt">
-          {draft.model
-            ? draft.adapter === "deepseek" ? dshRoute(draft.model) : shortenModelLabel(displayModelTitle)
-            : defaultModelHint
-              ? L(`CLI 默认 · ${draft.adapter === "deepseek" ? defaultModelHint : shortenModelLabel(defaultModelHint)}`, `CLI default · ${draft.adapter === "deepseek" ? defaultModelHint : shortenModelLabel(defaultModelHint)}`)
-              : L("CLI 默认", "CLI default")}
-        </span>
-        {availableEffortLevels.length > 0 && (
+        <span className="inset-value-txt">{view.modelLabel}</span>
+        {view.effortLevels.length > 0 && (
           <span
             className="inset-effort-tag"
             title={effortTooltip}
             aria-label={effortTooltip}
-            data-effort-tier={resolveEffortTier(draft.reasoningEffort || defaultEffortHint, availableEffortLevels) ?? undefined}
+            data-effort-tier={view.effortTier ?? undefined}
           >
-            {draft.reasoningEffort
-              ? formatEffortShort(draft.reasoningEffort)
-              : formatEffortDefaultTag(defaultEffortHint)}
+            {view.effortLabel}
           </span>
         )}
-        {draft.adapter === "codex" && draft.codexServiceTier && (
+        {route.adapter === "codex" && serviceTier && (
           <span className="inset-effort-tag">
-            {draft.codexServiceTier === "default"
+            {serviceTier === "default"
               ? L("标准", "Standard")
-              : fastSupported === false ? L("Fast 不可用", "Fast unavailable") : "Fast"}
+              : fastSupported === false
+                ? L("Fast 不可用", "Fast unavailable")
+                : "Fast"}
           </span>
         )}
         <ChevronDown size={13} className="custom-select-caret" />
@@ -189,19 +268,177 @@ function MemberModelRow({
 
       {openPop === "model" && (
         <ModelPickerPopover
-          adapter={draft.adapter} harness={currentHarness} options={currentModelOptions}
-          model={draft.model} reasoningEffort={draft.reasoningEffort} serviceTier={draft.codexServiceTier}
+          adapter={route.adapter} harness={view.harness} options={view.modelOptions}
+          model={model} reasoningEffort={effort} serviceTier={serviceTier}
           fastSupported={fastSupported}
-          onSelectTier={(codexServiceTier) => updateMemberDraft({ ...draft, codexServiceTier }, aliasesText, true)}
+          onSelectTier={(codexServiceTier) => onChangeRoute({ ...route, codexServiceTier })}
           scanning={scanning} hasReadinessBanner={Boolean(selectedAgent?.runtimeUnavailable)}
           anchorRef={modelTriggerRef}
           onSelectModel={(nextModel, nextEffort, shouldClose) => {
-            updateMemberDraft({ ...draft, model: nextModel, reasoningEffort: nextEffort }, aliasesText, true);
+            onChangeRoute({ ...route, model: nextModel, reasoningEffort: nextEffort });
             if (shouldClose) setOpenPop("none");
           }}
-          onSelectEffort={(lv) => updateMemberDraft({ ...draft, reasoningEffort: lv }, aliasesText, true)}
+          onSelectEffort={(lv) => onChangeRoute({ ...route, reasoningEffort: lv })}
           onRefresh={() => void refreshHarnessesThenNotify(() => loadHarnesses(true), () => onAgentsChanged())}
           onClose={() => setOpenPop("none")}
+        />
+      )}
+    </div>
+  );
+}
+
+function RouteInlineEditor({
+  route, view, accountDisplay, env, onChangeRoute,
+}: {
+  route: AgentRoute;
+  view: RouteModelView;
+  accountDisplay: MemberAccountDisplay;
+  env: SharedRouteEnv;
+  onChangeRoute: (next: AgentRoute) => void;
+}) {
+  const { L } = useI18n();
+  const { accountsSnap, openPop, setOpenPop, scanning, loadHarnesses, onAgentsChanged, onRequestHarnessLogin, onOpenAccountsTab } = env;
+  const currentHarness = view.harness;
+  const fastSupported =
+    currentHarness?.modelsSource === "live" && !route.accountId ? supportsFast(view.selectedOpt) : undefined;
+  const hint = !route.accountId && providerHint(currentHarness, L);
+  const recheck = () => void refreshHarnessesThenNotify(() => loadHarnesses(true), () => onAgentsChanged());
+
+  return (
+    <div className="member-route-editor" onClick={(e) => e.stopPropagation()}>
+      <MemberHarnessRow route={route} env={env} onChangeRoute={onChangeRoute} />
+      <div className="inset-div" />
+      {currentHarness?.installed && (
+        <MemberAccountRow
+          adapter={route.adapter}
+          accountId={route.accountId ?? ""}
+          currentHarness={currentHarness}
+          accountsSnap={accountsSnap}
+          resolvedDisplay={accountDisplay}
+          openPop={openPop}
+          setOpenPop={setOpenPop}
+          onSelectAccountId={(id) => onChangeRoute({ ...route, accountId: id })}
+          onRefresh={recheck}
+          onRequestHarnessLogin={onRequestHarnessLogin}
+          onOpenAccountsTab={onOpenAccountsTab}
+        />
+      )}
+      {(hint || (currentHarness?.id === "deepseek" && currentHarness.authStatus === "logged_out")) && (
+        <div className="acct-quota-hint" style={{ display: "flex", alignItems: "center", gap: 10, paddingInline: 14 }}>
+          <span style={{ minWidth: 0, flex: 1, overflowWrap: "anywhere" }}>
+            {hint || L("未检测到本机模型或服务商", "No local model or provider detected")}
+          </span>
+          <button type="button" className="inset-ghost-btn" style={{ color: "var(--blue)" }} disabled={scanning} onClick={recheck}>
+            {L("重新检测", "Check again")}
+          </button>
+        </div>
+      )}
+      <MemberModelRow route={route} view={view} env={env} fastSupported={fastSupported} onChangeRoute={onChangeRoute} />
+    </div>
+  );
+}
+
+function MemberRouteItem({
+  route, idx, total, expanded, env,
+  onToggleExpand, onMove, onDelete, onChangeRoute,
+}: {
+  route: AgentRoute;
+  idx: number;
+  total: number;
+  expanded: boolean;
+  env: SharedRouteEnv;
+  onToggleExpand: () => void;
+  onMove: (dir: -1 | 1) => void;
+  onDelete: () => void;
+  onChangeRoute: (next: AgentRoute) => void;
+}) {
+  const { L } = useI18n();
+  const view = resolveRouteModelView(route, env.harnesses, L);
+  const accountDisplay = resolveMemberAccountDisplay(route.adapter, route.accountId ?? "", view.harness, env.accountsSnap, L);
+  const quotaHint = computeRouteQuotaHint(route, env.accountsSnap, view.harness, L, undefined, accountDisplay);
+
+  return (
+    <div className="member-route-item">
+      {idx > 0 && <div className="inset-div" />}
+      <div className={`member-route-row${expanded ? " is-expanded" : ""}`}>
+        <button
+          type="button"
+          className="member-route-trigger"
+          aria-expanded={expanded}
+          onClick={onToggleExpand}
+        >
+          <span className={`member-route-idx${idx === 0 ? " is-primary" : ""}`}>
+            {idx === 0 ? L("主", "1") : idx + 1}
+          </span>
+          <HarnessGlyph adapter={route.adapter} size={15} />
+          <span className="member-route-main">
+            <span className="member-route-line1">
+              <span className="member-route-model">{view.modelLabel}</span>
+              {view.effortLevels.length > 0 && view.effortLabel && (
+                <span className="inset-effort-tag" data-effort-tier={view.effortTier ?? undefined}>
+                  {view.effortLabel}
+                </span>
+              )}
+              {route.adapter === "codex" && route.codexServiceTier === "priority" && (
+                <span className="inset-effort-tag">Fast</span>
+              )}
+            </span>
+            <span className="member-route-line2">
+              <span>{getHarnessInfo(route.adapter).label}</span>
+              <span>·</span>
+              <span>{accountDisplay.triggerLabel}</span>
+              {quotaHint && (
+                <>
+                  <span>·</span>
+                  <span
+                    className={`member-route-quota${quotaHint.tone === "danger" ? " is-danger" : quotaHint.tone === "warn" ? " is-warn" : ""}`}
+                  >
+                    {quotaHint.text}
+                  </span>
+                </>
+              )}
+            </span>
+          </span>
+        </button>
+
+        <div className="member-route-actions">
+          <button
+            type="button"
+            className="member-route-icon-btn"
+            title={L("上移", "Move up")}
+            aria-label={L("上移路由", "Move route up")}
+            disabled={idx === 0}
+            onClick={() => onMove(-1)}
+          >
+            <ArrowUp size={13} />
+          </button>
+          <button
+            type="button"
+            className="member-route-icon-btn"
+            title={L("下移", "Move down")}
+            aria-label={L("下移路由", "Move route down")}
+            disabled={idx === total - 1}
+            onClick={() => onMove(1)}
+          >
+            <ArrowDown size={13} />
+          </button>
+          <button
+            type="button"
+            className="member-route-icon-btn is-danger"
+            title={L("移除", "Remove")}
+            aria-label={L("移除路由", "Remove route")}
+            disabled={total <= 1}
+            onClick={onDelete}
+          >
+            <Trash2 size={13} />
+          </button>
+        </div>
+      </div>
+
+      {expanded && (
+        <RouteInlineEditor
+          route={route} view={view} accountDisplay={accountDisplay} env={env}
+          onChangeRoute={onChangeRoute}
         />
       )}
     </div>
@@ -265,58 +502,132 @@ export function MemberRuntimeCard({
   flushPendingMemberSave, loadHarnesses, onAgentsChanged, onRequestHarnessLogin, onOpenAccountsTab,
 }: MemberRuntimeCardProps) {
   const { L } = useI18n();
-  const currentHarness = useMemo(() => harnesses.find((h) => h.id === draft.adapter), [harnesses, draft.adapter]);
-  const currentModelOptions = useMemo(() => resolveHarnessModelOptions(currentHarness, draft.adapter), [currentHarness, draft.adapter]);
-  const selectedModelOption = useMemo(
-    () => (draft.model ? resolveModelOption(draft.model, currentModelOptions) ?? null : null),
-    [currentModelOptions, draft.model],
-  );
-  const fastSupported =
-    currentHarness?.modelsSource === "live" && !draft.accountId ? supportsFast(selectedModelOption) : undefined;
-  const hint = !draft.accountId && providerHint(currentHarness, L);
-  const recheck = () => void refreshHarnessesThenNotify(() => loadHarnesses(true), () => onAgentsChanged());
-  const availableEffortLevels = useMemo(
-    () => (selectedModelOption ? selectedModelOption.effortLevels ?? [] : currentHarness?.defaultEffortLevels ?? []),
-    [selectedModelOption, currentHarness],
-  );
-  const defaultEffortHint = useMemo(
-    () => (selectedModelOption?.defaultEffort ? selectedModelOption.defaultEffort : currentHarness?.defaultEffort ?? ""),
-    [selectedModelOption, currentHarness],
-  );
-  const defaultModelHint = draft.adapter === "deepseek" && currentHarness?.defaultModel ? dshRoute(currentHarness.defaultModel) : currentHarness?.defaultModelLabel || currentHarness?.defaultModel || "";
+  const routes = useMemo(() => getEffectiveAgentRoutes(draft), [draft]);
+  const policy = normalizeAgentRoutePolicy(draft.routePolicy);
+  const [editingIdx, setEditingIdx] = useState<number | null>(() => (routes.length <= 1 ? 0 : null));
+  const lastDraftIdRef = useRef(draft.id);
+
+  useEffect(() => {
+    if (lastDraftIdRef.current !== draft.id) {
+      lastDraftIdRef.current = draft.id;
+      setEditingIdx(routes.length <= 1 ? 0 : null);
+    } else if (editingIdx !== null && editingIdx >= routes.length) {
+      setEditingIdx(routes.length <= 1 ? 0 : null);
+    }
+  }, [draft.id, routes.length, editingIdx]);
+
+  const commitRoutes = (nextRoutes: AgentRoute[], nextPolicy = draft.routePolicy) => {
+    updateMemberDraft(withUpdatedAgentRoutes(draft, nextRoutes, nextPolicy), aliasesText, true);
+  };
+
+  const handleAddRoute = () => {
+    if (routes.length >= MAX_AGENT_ROUTES) return;
+    const nextRoute = pickNextDefaultRoute(routes, accountsSnap);
+    const nextRoutes = [...routes, nextRoute];
+    setOpenPop("none");
+    setEditingIdx(nextRoutes.length - 1);
+    commitRoutes(nextRoutes);
+  };
+
+  const handleMoveRoute = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= routes.length) return;
+    const nextRoutes = routes.slice();
+    [nextRoutes[idx], nextRoutes[target]] = [nextRoutes[target], nextRoutes[idx]];
+    setOpenPop("none");
+    if (editingIdx === idx) setEditingIdx(target);
+    else if (editingIdx === target) setEditingIdx(idx);
+    commitRoutes(nextRoutes);
+  };
+
+  const handleDeleteRoute = (idx: number) => {
+    if (routes.length <= 1) return;
+    const nextRoutes = routes.filter((_, i) => i !== idx);
+    setOpenPop("none");
+    if (nextRoutes.length <= 1) setEditingIdx(0);
+    else if (editingIdx === idx) setEditingIdx(null);
+    else if (editingIdx !== null && editingIdx > idx) setEditingIdx(editingIdx - 1);
+    commitRoutes(nextRoutes);
+  };
+
+  const handleUpdateRoute = (idx: number, nextRoute: AgentRoute) => {
+    const nextRoutes = routes.map((r, i) => (i === idx ? nextRoute : r));
+    commitRoutes(nextRoutes);
+  };
+
+  const routeEnv: SharedRouteEnv = {
+    selectedAgent, harnesses, installedHarnesses, missingHarnesses, accountsSnap,
+    openPop, setOpenPop, scanning, loadHarnesses, onAgentsChanged,
+    onRequestHarnessLogin, onOpenAccountsTab,
+  };
 
   return (
     <>
-      <div className="inset-group">
-        <MemberHarnessRow
-          draft={draft} aliasesText={aliasesText} installedHarnesses={installedHarnesses}
-          missingHarnesses={missingHarnesses} openPop={openPop} setOpenPop={setOpenPop}
-          updateMemberDraft={updateMemberDraft}
-        />
-        <div className="inset-div" />
-        {currentHarness?.installed && (
-          <MemberAccountRow onRefresh={recheck}
-            draft={draft} aliasesText={aliasesText} currentHarness={currentHarness}
-            accountsSnap={accountsSnap} openPop={openPop} setOpenPop={setOpenPop}
-            updateMemberDraft={updateMemberDraft} onRequestHarnessLogin={onRequestHarnessLogin}
-            onOpenAccountsTab={onOpenAccountsTab}
+      <div className="member-routes-head">
+        <div className="member-routes-title">
+          <span>{L("运行路由", "Runtime routes")}</span>
+          <span className="member-routes-sub">
+            {L("按顺位主用，撞限流依次顺延", "Uses primary first; fails over on rate limits")}
+          </span>
+        </div>
+        <div className="member-routes-controls">
+          {routes.length > 1 && (
+            <div className="seg seg-sm" role="group" aria-label={L("新话题选路策略", "New topic routing strategy")}>
+              <button
+                type="button"
+                className={`seg-btn${policy === "priority" ? " is-active" : ""}`}
+                aria-pressed={policy === "priority"}
+                onClick={() => commitRoutes(routes, "priority")}
+              >
+                {L("按顺位", "Priority")}
+              </button>
+              <button
+                type="button"
+                className={`seg-btn${policy === "balance" ? " is-active" : ""}`}
+                aria-pressed={policy === "balance"}
+                onClick={() => commitRoutes(routes, "balance")}
+              >
+                {L("同模型均衡", "Balance same model")}
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className="member-route-add-btn"
+            disabled={routes.length >= MAX_AGENT_ROUTES}
+            onClick={handleAddRoute}
+          >
+            <Plus size={13} />
+            <span>{L("添加路由", "Add route")}</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="inset-group member-routes-card">
+        {routes.map((route, idx) => (
+          <MemberRouteItem
+            key={idx}
+            route={route}
+            idx={idx}
+            total={routes.length}
+            expanded={editingIdx === idx}
+            env={routeEnv}
+            onToggleExpand={() => {
+              setOpenPop("none");
+              setEditingIdx((cur) => (cur === idx ? null : idx));
+            }}
+            onMove={(dir) => handleMoveRoute(idx, dir)}
+            onDelete={() => handleDeleteRoute(idx)}
+            onChangeRoute={(next) => handleUpdateRoute(idx, next)}
           />
+        ))}
+      </div>
+
+      <div className="member-routes-note">
+        {L(
+          "话题启动后锁定当前落点以保 Prompt Cache；仅在 429 或额度耗尽时顺延至下一路由。",
+          "Each topic locks onto its chosen route to preserve Prompt Cache, failing over only on 429 or quota exhaustion.",
         )}
-        {(hint || (currentHarness?.id === "deepseek" && currentHarness.authStatus === "logged_out")) && (
-          <div className="acct-quota-hint" style={{ display: "flex", alignItems: "center", gap: 10, paddingInline: 14 }}>
-            <span style={{ minWidth: 0, flex: 1, overflowWrap: "anywhere" }}>{hint || L("未检测到本机模型或服务商", "No local model or provider detected")}</span>
-            <button type="button" className="inset-ghost-btn" style={{ color: "var(--blue)" }} disabled={scanning} onClick={recheck}>{L("重新检测", "Check again")}</button>
-          </div>
-        )}
-        <MemberModelRow
-          draft={draft} selectedAgent={selectedAgent} aliasesText={aliasesText}
-          currentHarness={currentHarness} currentModelOptions={currentModelOptions}
-          selectedModelOption={selectedModelOption}
-          availableEffortLevels={availableEffortLevels} defaultEffortHint={defaultEffortHint}
-          defaultModelHint={defaultModelHint} fastSupported={fastSupported}
-          openPop={openPop} setOpenPop={setOpenPop} scanning={scanning}
-          updateMemberDraft={updateMemberDraft} loadHarnesses={loadHarnesses} onAgentsChanged={onAgentsChanged}
-        />
       </div>
 
       <MemberAdvancedDetails

@@ -368,7 +368,7 @@ func applyUniqueStarterAgentName(tmpl *Agent, existing []Agent, style UIStyle, l
 func (s *Store) ListAgents(ctx context.Context) ([]Agent, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, display_name, custom_name, avatar, color, adapter, account_id, model, reasoning_effort, codex_service_tier,
-		       aliases_json, profile_json, available, sort_order, created_at, updated_at
+		       routes_json, route_policy, aliases_json, profile_json, available, sort_order, created_at, updated_at
 		FROM agents ORDER BY sort_order ASC, created_at ASC, id ASC`)
 	if err != nil {
 		return nil, err
@@ -389,7 +389,7 @@ func (s *Store) ListAgents(ctx context.Context) ([]Agent, error) {
 func (s *Store) GetAgent(ctx context.Context, id string) (Agent, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, name, display_name, custom_name, avatar, color, adapter, account_id, model, reasoning_effort, codex_service_tier,
-		       aliases_json, profile_json, available, sort_order, created_at, updated_at
+		       routes_json, route_policy, aliases_json, profile_json, available, sort_order, created_at, updated_at
 		FROM agents WHERE id = ?`, id)
 	a, err := scanAgent(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -420,6 +420,27 @@ func ValidateAgentFields(a *Agent) error {
 	if err := CheckMaxRuneList("aliases", a.Aliases, MaxTitleRunes); err != nil {
 		return err
 	}
+	switch NormalizeAgentRoutePolicy(a.RoutePolicy) {
+	case "", RoutePolicyBalance:
+	default:
+		return errors.New("invalid routePolicy")
+	}
+	if len(a.Routes) > MaxAgentRoutes {
+		return fmt.Errorf("routes exceeds maximum of %d", MaxAgentRoutes)
+	}
+	for _, r := range a.Routes {
+		if strings.TrimSpace(r.Adapter) == "" {
+			return errors.New("route adapter is required")
+		}
+		if err := CheckMaxRunes("model", r.Model, MaxTitleRunes); err != nil {
+			return err
+		}
+		switch strings.TrimSpace(r.CodexServiceTier) {
+		case "", "default", "priority":
+		default:
+			return errors.New("invalid codexServiceTier")
+		}
+	}
 	return nil
 }
 
@@ -427,6 +448,7 @@ func (s *Store) CreateAgent(ctx context.Context, a Agent) (Agent, error) {
 	if err := ValidateAgentFields(&a); err != nil {
 		return Agent{}, err
 	}
+	a.SyncRoutes()
 	now := time.Now().UTC()
 	if strings.TrimSpace(a.ID) == "" {
 		a.ID = uuid.NewString()[:8]
@@ -459,17 +481,13 @@ func (s *Store) CreateAgent(ctx context.Context, a Agent) (Agent, error) {
 	a.CreatedAt = now
 	a.UpdatedAt = now
 
-	a.AccountID = strings.TrimSpace(a.AccountID)
-	a.Model = strings.TrimSpace(a.Model)
-	a.ReasoningEffort = strings.TrimSpace(a.ReasoningEffort)
-	a.CodexServiceTier = strings.TrimSpace(a.CodexServiceTier)
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO agents (
 			id, name, display_name, custom_name, avatar, color, adapter, account_id, model, reasoning_effort, codex_service_tier,
-			aliases_json, profile_json, available, sort_order, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			routes_json, route_policy, aliases_json, profile_json, available, sort_order, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.Name, a.DisplayName, boolToInt(a.CustomName), a.Avatar, a.Color, a.Adapter, a.AccountID, a.Model, a.ReasoningEffort, a.CodexServiceTier,
-		marshalJSON(a.Aliases, "[]"), marshalAgentProfile(a.Profile),
+		marshalAgentRoutes(a.Routes), a.RoutePolicy, marshalJSON(a.Aliases, "[]"), marshalAgentProfile(a.Profile),
 		boolToInt(a.Available), a.SortOrder, formatSortableTimestamp(now), formatSortableTimestamp(now),
 	)
 	if err != nil {
@@ -487,6 +505,7 @@ func (s *Store) UpdateAgent(ctx context.Context, a Agent) (Agent, error) {
 	if err != nil {
 		return Agent{}, err
 	}
+	a.SyncRoutes()
 	a.SortOrder = existing.SortOrder
 	a.CreatedAt = existing.CreatedAt
 	a.UpdatedAt = time.Now().UTC()
@@ -503,17 +522,13 @@ func (s *Store) UpdateAgent(ctx context.Context, a Agent) (Agent, error) {
 	// ADR 019: profile_json is owned exclusively by UpdateAgentProfile/RestoreAgentProfile.
 	// Ordinary member updates never include profile_json in the SQL SET list, so a
 	// concurrent profile update cannot be overwritten by a routine settings save.
-	a.AccountID = strings.TrimSpace(a.AccountID)
-	a.Model = strings.TrimSpace(a.Model)
-	a.ReasoningEffort = strings.TrimSpace(a.ReasoningEffort)
-	a.CodexServiceTier = strings.TrimSpace(a.CodexServiceTier)
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE agents SET
 			name = ?, display_name = ?, custom_name = ?, avatar = ?, color = ?, adapter = ?, account_id = ?, model = ?, reasoning_effort = ?, codex_service_tier = ?,
-			aliases_json = ?, available = ?, updated_at = ?
+			routes_json = ?, route_policy = ?, aliases_json = ?, available = ?, updated_at = ?
 		WHERE id = ?`,
 		a.Name, a.DisplayName, boolToInt(a.CustomName), a.Avatar, a.Color, a.Adapter, a.AccountID, a.Model, a.ReasoningEffort, a.CodexServiceTier,
-		marshalJSON(a.Aliases, "[]"),
+		marshalAgentRoutes(a.Routes), a.RoutePolicy, marshalJSON(a.Aliases, "[]"),
 		boolToInt(a.Available), formatSortableTimestamp(a.UpdatedAt), a.ID,
 	)
 	if err != nil {
@@ -577,118 +592,41 @@ func (s *Store) ReorderAgents(ctx context.Context, orderedIDs []string) error {
 	return tx.Commit()
 }
 
-// ClearAgentAccountID resets account_id to "" for any agent bound to a deleted account
-// and clears their cached CLI sessions so the next turn starts cleanly on the active account.
-func (s *Store) ClearAgentAccountID(ctx context.Context, accountID string) error {
-	accountID = strings.TrimSpace(accountID)
-	if accountID == "" {
-		return nil
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM agents WHERE account_id = ?`, accountID)
-	if err != nil {
-		return err
-	}
-	var affected []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err == nil {
-			affected = append(affected, id)
-		}
-	}
-	_ = rows.Close()
-
-	now := formatSortableTimestamp(time.Now())
-	if _, err := s.db.ExecContext(ctx, `UPDATE agents SET account_id = '', updated_at = ? WHERE account_id = ?`, now, accountID); err != nil {
-		return err
-	}
-	for _, agentID := range affected {
-		_ = s.ClearAllAgentSessions(ctx, agentID)
-	}
-	return nil
-}
-
-// ClearUnboundAdapterSessions clears cached CLI sessions and seen-message markers
-// for all agents using adapter without a dedicated account_id binding (called when
-// the host active account for that adapter changes so turns start cleanly).
-func (s *Store) ClearUnboundAdapterSessions(ctx context.Context, adapter string) (affectedAgents int, deletedSessions int, err error) {
-	adapter = strings.ToLower(strings.TrimSpace(adapter))
-	if adapter == "" {
-		return 0, 0, nil
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var affected int64
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM agents WHERE LOWER(adapter) = ? AND TRIM(COALESCE(account_id, '')) = ''`,
-		adapter,
-	).Scan(&affected); err != nil {
-		return 0, 0, err
-	}
-	if affected == 0 {
-		if err := tx.Commit(); err != nil {
-			return 0, 0, err
-		}
-		return 0, 0, nil
-	}
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM agent_seen_messages WHERE agent_id IN (SELECT id FROM agents WHERE LOWER(adapter) = ? AND TRIM(COALESCE(account_id, '')) = '')`,
-		adapter,
-	); err != nil {
-		return 0, 0, err
-	}
-	res, err := tx.ExecContext(ctx,
-		`DELETE FROM agent_sessions WHERE agent_id IN (SELECT id FROM agents WHERE LOWER(adapter) = ? AND TRIM(COALESCE(account_id, '')) = '')`,
-		adapter,
-	)
-	if err != nil {
-		return 0, 0, err
-	}
-	deleted, err := res.RowsAffected()
-	if err != nil {
-		return 0, 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, 0, err
-	}
-	return int(affected), int(deleted), nil
-}
-
 // --- Agent Sessions & Seen Messages ---
 
 func (s *Store) GetAgentSession(ctx context.Context, topicID, agentID string) (AgentSession, error) {
 	var sess AgentSession
-	var updatedRaw string
+	var routeRaw, updatedRaw string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT topic_id, agent_id, cli_session_id, last_seen_seq, last_effort, last_context_hash, updated_at
+		SELECT topic_id, agent_id, cli_session_id, last_seen_seq, last_effort, last_context_hash, route_json, updated_at
 		FROM agent_sessions WHERE topic_id = ? AND agent_id = ?`, topicID, agentID,
-	).Scan(&sess.TopicID, &sess.AgentID, &sess.CLISessionID, &sess.LastSeenSeq, &sess.LastEffort, &sess.LastContextHash, &updatedRaw)
+	).Scan(&sess.TopicID, &sess.AgentID, &sess.CLISessionID, &sess.LastSeenSeq, &sess.LastEffort, &sess.LastContextHash, &routeRaw, &updatedRaw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AgentSession{TopicID: topicID, AgentID: agentID}, nil
 	}
 	if err != nil {
 		return AgentSession{}, err
 	}
+	sess.Route = unmarshalAgentSessionRoute(routeRaw)
 	sess.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedRaw)
 	return sess, nil
 }
 
 func (s *Store) UpsertAgentSession(ctx context.Context, sess AgentSession) error {
 	now := formatSortableTimestamp(time.Now())
+	routeRaw := marshalAgentSessionRoute(sess.Route)
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO agent_sessions (topic_id, agent_id, cli_session_id, last_seen_seq, last_effort, last_context_hash, updated_at)
-		SELECT ?, ?, ?, ?, ?, ?, ?
+		INSERT INTO agent_sessions (topic_id, agent_id, cli_session_id, last_seen_seq, last_effort, last_context_hash, route_json, updated_at)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?
 		WHERE EXISTS (SELECT 1 FROM agents WHERE id = ?)
 		ON CONFLICT(topic_id, agent_id) DO UPDATE SET
 			cli_session_id = CASE WHEN excluded.cli_session_id != '' THEN excluded.cli_session_id ELSE agent_sessions.cli_session_id END,
 			last_seen_seq = MAX(agent_sessions.last_seen_seq, excluded.last_seen_seq),
 			last_effort = excluded.last_effort,
 			last_context_hash = CASE WHEN excluded.last_context_hash != '' THEN excluded.last_context_hash ELSE agent_sessions.last_context_hash END,
+			route_json = CASE WHEN excluded.route_json != '' THEN excluded.route_json ELSE agent_sessions.route_json END,
 			updated_at = excluded.updated_at`,
-		sess.TopicID, sess.AgentID, sess.CLISessionID, sess.LastSeenSeq, strings.TrimSpace(sess.LastEffort), sess.LastContextHash, now,
+		sess.TopicID, sess.AgentID, sess.CLISessionID, sess.LastSeenSeq, strings.TrimSpace(sess.LastEffort), sess.LastContextHash, routeRaw, now,
 		sess.AgentID,
 	)
 	return err

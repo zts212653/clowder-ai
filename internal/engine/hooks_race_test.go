@@ -22,10 +22,10 @@ func TestEngineSplitLocksConcurrentAccess(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			for j := 0; j < 50; j++ {
-				eng.SetBeforeRunHook(func(context.Context, store.Agent) (TurnAccountBinding, error) {
+				eng.SetBeforeRunHook(func(context.Context, TurnBindingRequest) (TurnAccountBinding, error) {
 					return TurnAccountBinding{AccountLabel: "acct"}, nil
 				})
-				eng.SetOnQuotaExhaustedHook(func(context.Context, store.Agent) (TurnAccountBinding, bool) {
+				eng.SetOnQuotaExhaustedHook(func(context.Context, TurnBindingRequest) (TurnAccountBinding, bool) {
 					return TurnAccountBinding{}, false
 				})
 				eng.SetDefaultEffortLookup(func(context.Context, string, string) string { return "high" })

@@ -99,6 +99,9 @@ var columnMigrationStatements = []string{
 	`ALTER TABLE queue_entries ADD COLUMN quote_json TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE schedules ADD COLUMN silent INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE topics ADD COLUMN muted INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE agents ADD COLUMN routes_json TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE agents ADD COLUMN route_policy TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE agent_sessions ADD COLUMN route_json TEXT NOT NULL DEFAULT ''`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

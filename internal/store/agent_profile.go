@@ -301,16 +301,26 @@ func scanAgent(r scanner) (Agent, error) {
 
 func scanAgentWithRaw(r scanner) (Agent, string, error) {
 	var a Agent
-	var aliasesRaw, profRaw, createdRaw, updatedRaw string
+	var routesRaw, aliasesRaw, profRaw, createdRaw, updatedRaw string
 	var customName, avail int
 	err := r.Scan(
 		&a.ID, &a.Name, &a.DisplayName, &customName, &a.Avatar, &a.Color, &a.Adapter, &a.AccountID, &a.Model, &a.ReasoningEffort, &a.CodexServiceTier,
-		&aliasesRaw, &profRaw, &avail, &a.SortOrder, &createdRaw, &updatedRaw,
+		&routesRaw, &a.RoutePolicy, &aliasesRaw, &profRaw, &avail, &a.SortOrder, &createdRaw, &updatedRaw,
 	)
 	if err != nil {
 		return Agent{}, "", err
 	}
 	a.CustomName = customName != 0
+	a.Routes = unmarshalAgentRoutes(routesRaw)
+	a.RoutePolicy = NormalizeAgentRoutePolicy(a.RoutePolicy)
+	if len(a.Routes) > 1 {
+		primary := a.Routes[0]
+		a.Adapter = primary.Adapter
+		a.AccountID = primary.AccountID
+		a.Model = primary.Model
+		a.ReasoningEffort = primary.ReasoningEffort
+		a.CodexServiceTier = primary.CodexServiceTier
+	}
 	a.Aliases = []string{}
 	unmarshalJSON(aliasesRaw, &a.Aliases)
 	a.Profile = unmarshalAgentProfile(profRaw)
@@ -323,7 +333,7 @@ func scanAgentWithRaw(r scanner) (Agent, string, error) {
 func (s *Store) getAgentWithRawProfile(ctx context.Context, id string) (Agent, string, error) {
 	a, raw, err := scanAgentWithRaw(s.db.QueryRowContext(ctx, `
 		SELECT id, name, display_name, custom_name, avatar, color, adapter, account_id, model, reasoning_effort, codex_service_tier,
-		       aliases_json, profile_json, available, sort_order, created_at, updated_at
+		       routes_json, route_policy, aliases_json, profile_json, available, sort_order, created_at, updated_at
 		FROM agents WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Agent{}, "", ErrNotFound

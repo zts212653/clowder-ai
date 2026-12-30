@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/accounts"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -131,5 +132,73 @@ func TestSetAccountsManagerRefreshPreservesAndSwitchClearsUnboundSessions(t *tes
 		if err != nil || !seen[msg.ID] {
 			t.Fatalf("%s seen marker should be preserved, err=%v", ag.ID, err)
 		}
+	}
+
+	// 3. Multi-route readiness matches selection: when autoSwitch=true, active host B (exhausted)
+	// + pinned C (exhausted) must report QuotaExhausted=true even though pool-only A has headroom.
+	if _, err := mgr.SetAutoSwitch(accounts.AdapterCodex, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(authPath, makeServerTestCodexAuth("c@example.com", "acct-c", "tok-c"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snapAll := mgr.ListFresh(ctx)
+	var idA, idB, idC string
+	for _, a := range snapAll.Accounts {
+		switch a.Email {
+		case "a@example.com":
+			idA = a.ID
+		case "b@example.com":
+			idB = a.ID
+		case "c@example.com":
+			idC = a.ID
+		}
+	}
+	// Make B active on host again; persist quotas (A=10%, B=100%, C=100%) in vault and reload fresh Manager.
+	if _, err := mgr.Switch(ctx, idB); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	reset := now.Add(time.Hour)
+	vaultRaw, err := os.ReadFile(filepath.Join(home, "accounts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vf accounts.VaultFile
+	if err := json.Unmarshal(vaultRaw, &vf); err != nil {
+		t.Fatal(err)
+	}
+	for i := range vf.Accounts {
+		pct := 100.0
+		if vf.Accounts[i].ID == idA {
+			pct = 10.0
+		}
+		vf.Accounts[i].InPool = true
+		vf.Accounts[i].LastQuota = &accounts.AccountQuota{
+			ReadAt:  &now,
+			Windows: []accounts.QuotaWindow{{Name: "5h", UsedPercent: pct, ResetsAt: &reset}},
+		}
+	}
+	updatedVault, _ := json.Marshal(vf)
+	if err := os.WriteFile(filepath.Join(home, "accounts.json"), updatedVault, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mgr2 := accounts.NewManager(filepath.Join(home, "accounts.json"))
+	mgr2.ListFresh(ctx)
+	srv.SetAccountsManager(mgr2)
+	srv.harnessState.mu.Lock()
+	srv.harnessState.cache = []runtime.DetectedHarness{{ID: "codex", Installed: true, AuthStatus: runtime.AuthStateLoggedIn}}
+	srv.harnessState.mu.Unlock()
+
+	mr := store.Agent{
+		ID: "mr-codex", Adapter: "codex", Model: "gpt-6.3-astra", Available: true,
+		Routes: []store.AgentRoute{
+			{Adapter: "codex", AccountID: "", Model: "gpt-6.3-astra"},
+			{Adapter: "codex", AccountID: idC, Model: "gpt-6.3-astra"},
+		},
+	}
+	eval := srv.EvaluateAgentsReadiness(ctx, []store.Agent{mr})
+	if !eval[0].QuotaExhausted {
+		t.Fatalf("expected multi-route [unbound(active B exhausted), pinned C exhausted] QuotaExhausted=true despite pool A headroom, got %+v", eval[0])
 	}
 }
