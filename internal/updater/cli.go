@@ -203,6 +203,15 @@ func UpdateCLIFromGitHubRelease(opts CLIReleaseOptions) (string, bool, error) {
 	if err := MaybeSignStandaloneMacCLI(newBinPath, opts.Out); err != nil {
 		return "", false, err
 	}
+	// Verify both packages before replacing either installed binary.
+	installDesktop, err := prepareDesktopAlongsideCLI(opts, rel, tmpDir, goos, goarch)
+	if err != nil {
+		return "", false, fmt.Errorf("update desktop alongside cli: %w", err)
+	}
+	if err := opts.Context.Err(); err != nil {
+		return "", false, err
+	}
+	emitCLIArchiveProgress(opts, UpdatePhaseInstalling, filepath.Join(tmpDir, ReleaseAssetName(tag, goos, goarch)))
 	if err := ReplaceFileAtomic(opts.TargetBin, newBinPath); err != nil {
 		return "", false, fmt.Errorf("替换可执行文件 %s 失败（若需权限请检查目录写权限）: %w", opts.TargetBin, err)
 	}
@@ -210,11 +219,13 @@ func UpdateCLIFromGitHubRelease(opts CLIReleaseOptions) (string, bool, error) {
 		fmt.Fprintf(opts.Out, "已成功更新二进制至 %s（%s）\n", tag, opts.TargetBin)
 	}
 
-	desktopUpdated, err := updateDesktopAlongsideCLI(opts, rel, tag, repo, apiBase, goos, goarch)
-	if err != nil {
-		return "", false, err
+	if installDesktop == nil {
+		return tag, false, nil
 	}
-	return tag, desktopUpdated, nil
+	if err := installDesktop(); err != nil {
+		return "", false, fmt.Errorf("update desktop alongside cli: %w", err)
+	}
+	return tag, true, nil
 }
 
 func resolveCLIPlatform(opts CLIReleaseOptions) (string, string) {
@@ -309,18 +320,13 @@ func downloadAndVerifyCLIBinary(opts CLIReleaseOptions, rel *Release, tag, goos,
 		}
 	}
 
-	var archiveSize int64
-	if fi, statErr := os.Stat(archivePath); statErr == nil {
-		archiveSize = fi.Size()
-	}
 	if expectedSum != "" {
-		emitPhaseProgress(opts.OnProgress, UpdateTargetCLI, UpdatePhaseVerifying, opts.StartedAt, archiveSize, archiveSize)
+		emitCLIArchiveProgress(opts, UpdatePhaseVerifying, archivePath)
 		if err := VerifyFileSHA256(archivePath, expectedSum); err != nil {
 			return "", err
 		}
 	}
 
-	emitPhaseProgress(opts.OnProgress, UpdateTargetCLI, UpdatePhaseInstalling, opts.StartedAt, archiveSize, archiveSize)
 	newBinPath := filepath.Join(tmpDir, BinaryFilename(goos))
 	if err := ExtractBinaryFromArchive(archivePath, newBinPath, BinaryFilename(goos)); err != nil {
 		return "", fmt.Errorf("解压安装包失败: %w", err)
@@ -335,34 +341,39 @@ func downloadAndVerifyCLIBinary(opts CLIReleaseOptions, rel *Release, tag, goos,
 	return newBinPath, nil
 }
 
-func updateDesktopAlongsideCLI(opts CLIReleaseOptions, rel *Release, tag, repo, apiBase, goos, goarch string) (bool, error) {
+func emitCLIArchiveProgress(opts CLIReleaseOptions, phase UpdateProgressPhase, archivePath string) {
+	var size int64
+	if fi, err := os.Stat(archivePath); err == nil {
+		size = fi.Size()
+	}
+	emitPhaseProgress(opts.OnProgress, UpdateTargetCLI, phase, opts.StartedAt, size, size)
+}
+
+func prepareDesktopAlongsideCLI(opts CLIReleaseOptions, rel *Release, tmpDir, goos, goarch string) (func() error, error) {
 	if opts.DesktopInstall == nil {
-		return false, nil
+		return nil, nil
 	}
-	desktopAsset := DesktopAssetName(tag, goos, goarch)
-	if rel.FindAsset(desktopAsset) == nil {
+	tag := strings.TrimSpace(rel.TagName)
+	name := DesktopAssetName(tag, goos, goarch)
+	asset := rel.FindAsset(name)
+	if asset == nil {
 		if opts.Out != nil {
-			fmt.Fprintf(opts.Out, "提示：Release %s 未包含桌面安装包 %s，本次仅更新了 CLI。\n", tag, desktopAsset)
+			fmt.Fprintf(opts.Out, "提示：Release %s 未包含桌面安装包 %s，本次仅更新 CLI。\n", tag, name)
 		}
-		return false, nil
+		return nil, nil
 	}
-	if _, derr := UpdateDesktopFromGitHubRelease(DesktopReleaseOptions{
+	// Keep identically named checksum files and plugin downloads separate.
+	dir := filepath.Join(tmpDir, "desktop")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return nil, err
+	}
+	return prepareDesktopInstall(DesktopReleaseOptions{
 		Install:        opts.DesktopInstall,
 		CurrentVersion: opts.CurrentVersion,
-		TargetVersion:  tag,
-		Release:        rel,
 		DownloadAsset:  opts.DownloadAsset,
-		Repo:           repo,
-		APIBase:        apiBase,
-		GOOS:           goos,
-		GOARCH:         goarch,
-		Force:          true,
 		Context:        opts.Context,
 		StartedAt:      opts.StartedAt,
 		OnProgress:     opts.OnProgress,
 		Out:            opts.Out,
-	}); derr != nil {
-		return false, fmt.Errorf("update desktop alongside cli: %w", derr)
-	}
-	return true, nil
+	}, rel, asset, dir)
 }
