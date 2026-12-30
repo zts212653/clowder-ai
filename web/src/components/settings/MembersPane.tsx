@@ -264,11 +264,11 @@ function MemberDetailPanel({
         )}
 
         <MemberHeroHeader
+          key={draft.id}
           draft={draft} aliasesText={members.aliasesText} presets={presets} uiStyle={uiStyle}
           resolvedLocale={resolvedLocale} openPop={members.openPop} setOpenPop={members.setOpenPop}
           avatarGroup={members.avatarGroup} setAvatarGroup={members.setAvatarGroup}
-          isComposingRef={members.isComposingRef} updateMemberDraft={members.updateMemberDraft}
-          flushPendingMemberSave={members.flushPendingMemberSave}
+          updateMemberDraft={members.updateMemberDraft}
           onUploadAvatar={(file) => void members.handleUploadAvatar(file)}
           onResetDefaultName={() => void members.handleResetDefaultName()}
         />
