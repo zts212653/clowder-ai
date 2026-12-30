@@ -245,6 +245,7 @@ type HostRelayPolicy struct {
 	DisablePublicRelay      bool
 	DefaultRelayURL         string
 	PreferDirectFriendTopic bool
+	DisableWhenUnreachable  bool
 }
 
 // EffectiveHostRelayPolicy returns the aggregated relay policy from enabled host extensions.
@@ -268,6 +269,9 @@ func (m *Manager) EffectiveHostRelayPolicy() HostRelayPolicy {
 		}
 		if lp.Manifest.Host.Relay.PreferDirectFriendTopic {
 			policy.PreferDirectFriendTopic = true
+		}
+		if lp.Manifest.Host.Relay.DisableWhenUnreachable {
+			policy.DisableWhenUnreachable = true
 		}
 	}
 	return policy

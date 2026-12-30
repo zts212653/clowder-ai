@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/friends"
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
@@ -561,5 +562,139 @@ func TestDeviceClientVoucherHTTPBoundary(t *testing.T) {
 	h.ServeHTTP(recUnknown, reqUnknown)
 	if recUnknown.Code != http.StatusForbidden {
 		t.Fatalf("unpaired remote client expected 403, got %d %s", recUnknown.Code, recUnknown.Body.String())
+	}
+}
+
+// serial: mutates package-level relay.DefaultOfficialRelayURL
+func TestServerHostPluginDisableWhenUnreachable(t *testing.T) {
+	var publicHits atomic.Int32
+	srv, st, mgr, _, _ := setupOfficialRelayServer(t, func() { publicHits.Add(1) })
+	tmpDir := t.TempDir()
+
+	intranetHub := relay.NewHub("", nil, "intranet-probe-1.0")
+	if err := intranetHub.EnableRooms(filepath.Join(tmpDir, "rooms"), relay.RoomStoreOptions{}); err != nil {
+		t.Fatalf("enable intranet rooms: %v", err)
+	}
+	t.Cleanup(intranetHub.Close)
+	intranetSrv := httptest.NewServer(intranetHub.Handler())
+	t.Cleanup(intranetSrv.Close)
+
+	var probeReachable atomic.Bool
+	var probeCalls atomic.Int32
+	srv.remoteState.relayProbeFn = func(_ context.Context, baseURL string) bool {
+		probeCalls.Add(1)
+		if baseURL != intranetSrv.URL {
+			return false
+		}
+		return probeReachable.Load()
+	}
+
+	bundledDir := filepath.Join(tmpDir, "bundled-plugins")
+	extDir := filepath.Join(bundledDir, "intranet-relay-probe")
+	if err := os.MkdirAll(extDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mfBytes, _ := json.Marshal(plugins.Manifest{
+		SchemaVersion: plugins.ExtensionSchemaVer, ID: "intranet-relay-probe", Name: "Intranet Relay Probe", Version: "1.0.0", Kind: "extension",
+		Host: &plugins.HostSpec{Relay: &plugins.HostRelaySpec{
+			DisablePublicRelay:      true,
+			DefaultRelayURL:         intranetSrv.URL,
+			PreferDirectFriendTopic: true,
+			DisableWhenUnreachable:  true,
+		}},
+	})
+	if err := os.WriteFile(filepath.Join(extDir, plugins.ManifestFileName), mfBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pm := plugins.NewManager(filepath.Join(tmpDir, "plugins"), nil)
+	pm.SetBundledDirs(bundledDir)
+	pm.Reload()
+
+	srv.SetPluginsManager(pm)
+	srv.SetRelayManager(mgr)
+
+	friendsMgr, err := friends.NewManager(filepath.Join(tmpDir, "friends.json"), mgr, st.ListAgents)
+	if err != nil {
+		t.Fatalf("new friends manager: %v", err)
+	}
+	defer friendsMgr.Close()
+	srv.SetFriendsManager(friendsMgr)
+	srv.SetGroupsManager(friends.NewGroupManager(st, mgr, filepath.Join(tmpDir, "attachments")))
+	socialMgr, err := friends.NewSocialManager(filepath.Join(tmpDir, "social.json"), mgr)
+	if err != nil {
+		t.Fatalf("new social manager: %v", err)
+	}
+	srv.SetSocialManager(socialMgr)
+
+	waitProbe := func(minCalls int32) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if probeCalls.Load() >= minCalls {
+				srv.remoteState.relayProbeMu.Lock()
+				done := srv.remoteState.relayProbeDone && !srv.remoteState.relayProbeInFlight
+				srv.remoteState.relayProbeMu.Unlock()
+				if done {
+					return
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for relay reachability probe (calls=%d)", probeCalls.Load())
+	}
+
+	waitProbe(1)
+	publicHits.Store(0)
+	h := srv.Handler()
+
+	// 1. Unreachable default relay degrades cleanly: remote devices off, relay URL cleared,
+	//    cat groups hub unavailable, social plaza disabled, and official public relay untouched.
+	var rStatus relay.StatusView
+	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/relay/status", nil), http.StatusOK, &rStatus)
+	if !rStatus.RemoteDisabled || !rStatus.PublicRelayDisabled || rStatus.RelayURL != "" || rStatus.DefaultRelayURL != "" {
+		t.Fatalf("expected degraded relay status when unreachable, got %+v", rStatus)
+	}
+	var health map[string]any
+	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/health", nil), http.StatusOK, &health)
+	if health["remoteDevicesDisabled"] != true || health["publicRelayDisabled"] != true {
+		t.Fatalf("expected /api/v1/health to reflect degraded policy, got %+v", health)
+	}
+	var gSnap friends.GroupSnapshotView
+	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/groups", nil), http.StatusOK, &gSnap)
+	if gSnap.HubAvailable || !gSnap.PublicRelayDisabled || !gSnap.PreferDirectFriendTopic {
+		t.Fatalf("expected cat groups disabled when relay unreachable, got %+v", gSnap)
+	}
+	if ok, _ := socialMgr.Available(); ok {
+		t.Fatalf("expected social plaza disabled when relay unreachable")
+	}
+	if publicHits.Load() != 0 {
+		t.Fatalf("expected zero requests to official public relay, got %d", publicHits.Load())
+	}
+
+	// 2. When the default relay becomes reachable and plugins reload, policy promotes back cleanly.
+	probeReachable.Store(true)
+	pm.Reload()
+	waitProbe(2)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		rStatus = relay.StatusView{}
+		mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/relay/status", nil), http.StatusOK, &rStatus)
+		if !rStatus.RemoteDisabled && rStatus.RelayURL == intranetSrv.URL {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if rStatus.RemoteDisabled || !rStatus.PublicRelayDisabled || rStatus.RelayURL != intranetSrv.URL || rStatus.DefaultRelayURL != intranetSrv.URL {
+		t.Fatalf("expected restored intranet relay status when reachable, got %+v", rStatus)
+	}
+	gSnap = friends.GroupSnapshotView{}
+	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/groups", nil), http.StatusOK, &gSnap)
+	if !gSnap.HubAvailable || !gSnap.PublicRelayDisabled || !gSnap.PreferDirectFriendTopic {
+		t.Fatalf("expected cat groups restored when relay reachable, got %+v", gSnap)
+	}
+	if ok, reason := socialMgr.Available(); !ok {
+		t.Fatalf("expected social plaza enabled when relay reachable, reason=%q", reason)
 	}
 }

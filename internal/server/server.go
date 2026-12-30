@@ -50,13 +50,20 @@ type serverLibraryState struct {
 }
 
 type serverRemoteState struct {
-	relay           *relay.Manager
-	friends         atomic.Pointer[friends.Manager]
-	groups          *friends.GroupManager
-	social          *friends.SocialManager
-	directGroupMu   sync.Mutex
-	reservedPortsMu sync.RWMutex
-	reservedPorts   []int
+	relay               *relay.Manager
+	friends             atomic.Pointer[friends.Manager]
+	groups              *friends.GroupManager
+	social              *friends.SocialManager
+	directGroupMu       sync.Mutex
+	reservedPortsMu     sync.RWMutex
+	reservedPorts       []int
+	relayProbeMu        sync.Mutex
+	relayProbeURL       string
+	relayProbeDone      bool
+	relayProbeReachable bool
+	relayProbeInFlight  bool
+	relayProbeGen       uint64
+	relayProbeFn        func(ctx context.Context, baseURL string) bool
 }
 
 type serverMemoryState struct {

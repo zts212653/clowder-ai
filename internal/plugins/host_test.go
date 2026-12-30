@@ -672,6 +672,7 @@ func TestHostExtensionRelayPolicyAggregationAndToggle(t *testing.T) {
 		DisablePublicRelay:      true,
 		DefaultRelayURL:         "HTTPS://Relay.Intranet.Example:8443/",
 		PreferDirectFriendTopic: true,
+		DisableWhenUnreachable:  true,
 	})
 	writePlugin("corp-secondary-relay", &HostRelaySpec{
 		DefaultRelayURL: "http://10.0.0.9:8787",
@@ -699,7 +700,7 @@ func TestHostExtensionRelayPolicyAggregationAndToggle(t *testing.T) {
 	}
 
 	policy := mgr.EffectiveHostRelayPolicy()
-	if !policy.DisableRemoteDevices || !policy.DisablePublicRelay || !policy.PreferDirectFriendTopic || policy.DefaultRelayURL != "https://relay.intranet.example:8443" {
+	if !policy.DisableRemoteDevices || !policy.DisablePublicRelay || !policy.PreferDirectFriendTopic || !policy.DisableWhenUnreachable || policy.DefaultRelayURL != "https://relay.intranet.example:8443" {
 		t.Fatalf("expected aggregated relay policy with normalized defaultRelayUrl, got %+v", policy)
 	}
 
@@ -707,15 +708,15 @@ func TestHostExtensionRelayPolicyAggregationAndToggle(t *testing.T) {
 		t.Fatalf("disable corp-remote: %v", err)
 	}
 	policy = mgr.EffectiveHostRelayPolicy()
-	if policy.DisableRemoteDevices || !policy.DisablePublicRelay || !policy.PreferDirectFriendTopic || policy.DefaultRelayURL != "https://relay.intranet.example:8443" {
-		t.Fatalf("expected only DisablePublicRelay + PreferDirectFriendTopic + defaultRelayUrl after disabling corp-remote, got %+v", policy)
+	if policy.DisableRemoteDevices || !policy.DisablePublicRelay || !policy.PreferDirectFriendTopic || !policy.DisableWhenUnreachable || policy.DefaultRelayURL != "https://relay.intranet.example:8443" {
+		t.Fatalf("expected only DisablePublicRelay + PreferDirectFriendTopic + DisableWhenUnreachable + defaultRelayUrl after disabling corp-remote, got %+v", policy)
 	}
 
 	if _, err := mgr.SetEnabled("corp-public-relay", false); err != nil {
 		t.Fatalf("disable corp-public-relay: %v", err)
 	}
 	policy = mgr.EffectiveHostRelayPolicy()
-	if policy.DisableRemoteDevices || policy.DisablePublicRelay || policy.PreferDirectFriendTopic || policy.DefaultRelayURL != "http://10.0.0.9:8787" {
+	if policy.DisableRemoteDevices || policy.DisablePublicRelay || policy.PreferDirectFriendTopic || policy.DisableWhenUnreachable || policy.DefaultRelayURL != "http://10.0.0.9:8787" {
 		t.Fatalf("expected fallback to secondary plugin defaultRelayUrl, got %+v", policy)
 	}
 

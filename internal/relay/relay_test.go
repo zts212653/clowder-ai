@@ -1305,3 +1305,45 @@ func TestEncodeTunnelHTTPResponseForwardsResizedHeader(t *testing.T) {
 		t.Fatalf("unexpected X-Clowder-Resized header on non-resized response: %+v", plainFrame.Headers)
 	}
 }
+
+func TestProbeRelayHealth(t *testing.T) {
+	t.Parallel()
+	hub := NewHub("", nil, "probe-1.0")
+	t.Cleanup(hub.Close)
+	healthySrv := httptest.NewServer(hub.Handler())
+	t.Cleanup(healthySrv.Close)
+
+	captivePortal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("<html><body>SWG login required</body></html>"))
+	}))
+	t.Cleanup(captivePortal.Close)
+
+	errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(errSrv.Close)
+
+	closedSrv := httptest.NewServer(http.NewServeMux())
+	closedURL := closedSrv.URL
+	closedSrv.Close()
+
+	for _, tc := range []struct {
+		name string
+		url  string
+		want bool
+	}{
+		{name: "healthy hub", url: healthySrv.URL + "/", want: true},
+		{name: "html captive portal", url: captivePortal.URL, want: false},
+		{name: "503 server", url: errSrv.URL, want: false},
+		{name: "closed port", url: closedURL, want: false},
+		{name: "empty url", url: "", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ProbeRelayHealth(context.Background(), tc.url, 500*time.Millisecond); got != tc.want {
+				t.Fatalf("ProbeRelayHealth(%q) = %v, want %v", tc.url, got, tc.want)
+			}
+		})
+	}
+}

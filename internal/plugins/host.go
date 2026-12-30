@@ -36,6 +36,7 @@ type HostRelaySpec struct {
 	DisablePublicRelay      bool   `json:"disablePublicRelay,omitempty"`
 	DefaultRelayURL         string `json:"defaultRelayUrl,omitempty"`
 	PreferDirectFriendTopic bool   `json:"preferDirectFriendTopic,omitempty"`
+	DisableWhenUnreachable  bool   `json:"disableWhenUnreachable,omitempty"`
 }
 
 // HostAppUpdateSpec declares a custom application release/update source provided by a host extension plugin.
@@ -673,7 +674,7 @@ func hostCapabilities(h *HostSpec) []string {
 	if h.SystemCA == "all" {
 		caps = append(caps, "系统证书信任")
 	}
-	if h.Relay != nil && (h.Relay.DisableRemoteDevices || h.Relay.DisablePublicRelay || h.Relay.DefaultRelayURL != "" || h.Relay.PreferDirectFriendTopic) {
+	if h.Relay != nil && (h.Relay.DisableRemoteDevices || h.Relay.DisablePublicRelay || h.Relay.DefaultRelayURL != "" || h.Relay.PreferDirectFriendTopic || h.Relay.DisableWhenUnreachable) {
 		caps = append(caps, "中继与远程策略")
 	}
 	return caps

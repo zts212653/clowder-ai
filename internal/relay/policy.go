@@ -1,8 +1,13 @@
 package relay
 
 import (
+	"context"
+	"encoding/json"
+	"io"
 	"log"
+	"net/http"
 	"strings"
+	"time"
 )
 
 // Policy enforces host-level restrictions on remote device access, built-in public relay usage,
@@ -165,4 +170,36 @@ func (m *Manager) SetPolicy(p Policy) {
 func (m *Manager) EffectiveRelayURL() string {
 	cfg, _ := m.store.snapshot()
 	return effectiveRelayURLWithPolicy(cfg.RelayURL, m.Policy())
+}
+
+// ProbeRelayHealth checks whether baseURL responds as a healthy Clowder relay hub
+// on GET /relay/health (HTTP 200 JSON with status=="ok" and mode=="relay").
+func ProbeRelayHealth(ctx context.Context, baseURL string, timeout time.Duration) bool {
+	norm := NormalizeRelayHTTPBase(baseURL)
+	if norm == "" {
+		return false
+	}
+	if timeout <= 0 {
+		timeout = 2500 * time.Millisecond
+	}
+	pctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(pctx, http.MethodGet, norm+"/relay/health", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := NewDirectFirstHTTPClient(timeout).Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if CheckRelayInterception(http.MethodGet, "/relay/health", resp, body) != nil || resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var payload struct {
+		Status string `json:"status"`
+		Mode   string `json:"mode"`
+	}
+	return json.Unmarshal(body, &payload) == nil && payload.Status == "ok" && payload.Mode == "relay"
 }
