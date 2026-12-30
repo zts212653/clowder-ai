@@ -111,6 +111,25 @@ func TestVersionComparisonAndParsing(t *testing.T) {
 	}
 }
 
+func TestSkippedVersionProbeReadsBrewPath(t *testing.T) {
+	t.Parallel()
+	sp := builtinSpecDefs()["opencode"]
+	sp.SkipVersionProbe = true
+	mgr := &Manager{probeVersionFn: func(context.Context, string, []string) (string, int, error) {
+		t.Error("must not run --version")
+		return "", 0, nil
+	}}
+	for path, want := range map[string]string{
+		"/opt/homebrew/Cellar/opencode/1.17.13/bin/opencode":   "1.17.13",
+		"/opt/homebrew/Cellar/opencode/1.17.13_1/bin/opencode": "1.17.13",
+		"/Users/me/.opencode/bin/opencode":                     "",
+	} {
+		if got := mgr.readInstalledVersion(t.Context(), sp, path, path); got != want {
+			t.Errorf("readInstalledVersion(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
 func TestDetectInstallPlan(t *testing.T) {
 	tmp := t.TempDir()
 	defs := builtinSpecDefs()

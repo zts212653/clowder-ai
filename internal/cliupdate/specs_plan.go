@@ -161,6 +161,14 @@ func DetectInstallPlan(ctx context.Context, sp Spec, bin string, installedVer st
 	return realPath, nil
 }
 
+// brewPathVersion reads the version from a Homebrew install path (…/Cellar/<name>/<version>/…).
+func brewPathVersion(realPath string) string {
+	if m := brewPathRe.FindStringSubmatch(filepath.ToSlash(realPath)); m != nil {
+		return ParseVersion(m[3])
+	}
+	return ""
+}
+
 func planFromBrew(realSlash string, m []string) *InstallPlan {
 	idx := strings.Index(realSlash, m[0])
 	if idx < 0 {
