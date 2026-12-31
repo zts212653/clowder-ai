@@ -549,7 +549,7 @@ func (m *Manager) SaveSettings(ctx context.Context, id string, req SaveSettingsR
 			"version":  lp.Manifest.Version,
 			"enabled":  lp.Enabled,
 			"settings": merged,
-		}); err != nil {
+		}, ""); err != nil {
 			return SettingsSnapshot{}, PluginInfo{}, fmt.Errorf("应用配置失败: %w", err)
 		}
 	}
@@ -690,7 +690,7 @@ func (m *Manager) invokeToggleHook(ctx context.Context, lp *loadedPlugin, enable
 	if s := m.settingsPayloadForHook(lp.ID, lp.Manifest.Settings); s != nil {
 		payload["settings"] = s
 	}
-	if err := invokeLifecycleHook(ctx, lp.Dir, lp.ID, lp.Manifest.Hook, action, payload); err != nil {
+	if err := invokeLifecycleHook(ctx, lp.Dir, lp.ID, lp.Manifest.Hook, action, payload, ""); err != nil {
 		if !enabled {
 			log.Printf("warn: plugin %q disable hook failed (continuing disable): %v", lp.ID, err)
 			return nil

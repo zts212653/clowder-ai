@@ -58,15 +58,18 @@ func buildMainWindowOptionsForOS(goos, windowURL string, onReload ...func()) app
 		reloadFn = onReload[0]
 	}
 	return application.WebviewWindowOptions{
-		Name:             "main",
-		Title:            "Clowder AI",
-		URL:              windowURL,
-		Width:            1360,
-		Height:           860,
-		MinWidth:         mainWindowMinWidth,
-		MinHeight:        620,
-		Frameless:        goos == "windows",
-		EnableFileDrop:   true,
+		Name:           "main",
+		Title:          "Clowder AI",
+		URL:            windowURL,
+		Width:          1360,
+		Height:         860,
+		MinWidth:       mainWindowMinWidth,
+		MinHeight:      620,
+		Frameless:      goos == "windows",
+		EnableFileDrop: true,
+		Permissions: map[application.PermissionType]application.Permission{
+			application.PermissionMicrophone: application.PermissionDefault,
+		},
 		BackgroundColour: application.NewRGB(245, 241, 234),
 		Mac: application.MacWindow{
 			TitleBar: application.MacTitleBar{

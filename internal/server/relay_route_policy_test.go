@@ -125,6 +125,10 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"DELETE /api/v1/plugins/{id}":                  relayPolicyOwnedNodeOnly,
 	"GET /api/v1/plugins/{id}/assets/{path...}":    relayPolicyAllowed,
 	"GET /api/v1/plugins/{id}/view/{path...}":      relayPolicyOwnedNodeOnly,
+	"GET /api/v1/speech/status":                    relayPolicyLocalOnly,
+	"POST /api/v1/speech/prepare":                  relayPolicyLocalOnly,
+	"DELETE /api/v1/speech/prepare":                relayPolicyLocalOnly,
+	"POST /api/v1/speech/transcribe":               relayPolicyLocalOnly,
 
 	// --- Accounts, UI Style, Relay Config & Cat Friends ---
 	"GET /api/v1/accounts":                                    relayPolicyOwnedNodeOnly,

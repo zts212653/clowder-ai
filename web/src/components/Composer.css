@@ -473,6 +473,7 @@
 }
 
 .composer-bar {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -928,6 +929,30 @@
   background: var(--hairline-strong);
   margin: 0 1px;
   flex-shrink: 0;
+}
+
+.voice-bar { position: absolute; inset: 0; z-index: 20; container-type: inline-size; display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; background: var(--composer-surface, var(--paper)); }
+.voice-wave { color: var(--blue); width: 60px; height: 20px; min-width: 0; flex: 0 1 60px; }
+.voice-meta { font-size: 0.82143rem; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
+.voice-src { margin-left: auto; font-size: 0.78571rem; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.voice-bar > .composer-stop-icon-btn { margin-left: auto; }
+.voice-src + .composer-stop-icon-btn { margin-left: 0; }
+@container (max-width: 280px) { .voice-src { display: none; } .voice-src + .composer-stop-icon-btn { margin-left: auto; } }
+@container (max-width: 200px) { .voice-wave { display: none; } }
+.voice-pop { left: auto; right: 0; min-width: 280px; }
+.voice-pop-title { font-size: 0.92857rem; font-weight: 600; color: var(--ink-strong); }
+.voice-pop-desc, .voice-pop-err { margin: 0; font-size: 0.85714rem; line-height: 1.45; color: var(--ink-2); }
+.voice-pop-err { color: var(--danger); }
+.voice-pop-prog { display: flex; flex-direction: column; gap: 4px; }
+.voice-pop-bar { height: 5px; border-radius: 3px; background: var(--hover); overflow: hidden; }
+.voice-pop-bar > span { display: block; height: 100%; background: var(--blue-solid); }
+.voice-pop-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.voice-pop-actions > .composer-tool-btn { width: auto; padding: 0 8px; font-size: 0.85714rem; }
+.voice-err { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border-radius: 8px; background: var(--danger-tint); color: var(--danger); font-size: 0.82143rem; }
+@media (max-width: 600px) {
+  .composer-stage:has(.voice-bar), .composer-stage:has(.voice-pop) { z-index: 40; }
+  .voice-bar { position: fixed; top: auto; left: 12px; right: 12px; bottom: calc(12px + var(--safe-bottom, 0px)); height: 42px; padding: 0 8px; gap: 6px; border-radius: 10px; box-shadow: var(--shadow-pop); }
+  .voice-pop { position: fixed; top: auto; left: 12px; right: 12px; bottom: calc(60px + var(--safe-bottom, 0px)); min-width: 0; max-width: none; }
 }
 
 .composer-stop-anchor {
