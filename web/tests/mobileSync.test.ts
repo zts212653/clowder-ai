@@ -637,7 +637,9 @@ test("mobile primary tabs render loading copy instead of false empty states whil
       vite.ssrLoadModule("/src/components/mobile/MobileChatsTab.tsx"),
       vite.ssrLoadModule("/src/components/mobile/MobileInboxSheet.tsx"),
     ]);
+    const search = { searchQuery: "", setSearchQuery() {} };
     const chatsLoading = renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      ...search,
       activeHost: host, activeTopic: undefined, topics: [], projects: [], agentById: new Map(),
       hostConnecting: false, hostDataLoading: true, hostConfirmedOffline: false, hostLoadError: "",
       L, onSelectTopic() {}, onOpenNewTopic() {}, onOpenDevices() {}, onRetryConnection() {},
@@ -645,7 +647,16 @@ test("mobile primary tabs render loading copy instead of false empty states whil
     assert.match(chatsLoading, /正在加载话题…/);
     assert.doesNotMatch(chatsLoading, /当前筛选下暂无话题/);
 
+    const chatsOffline = renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      ...search, activeHost: { ...host, online: false }, topics: [], projects: [], agentById: new Map(),
+      hostConnecting: false, hostDataLoading: false, hostConfirmedOffline: true, hostLoadError: "",
+      L, onSelectTopic() {}, onOpenNewTopic() {}, onOpenDevices() {}, onRetryConnection() {},
+    }));
+    assert.match(chatsOffline, /暂时无法获取话题/);
+    assert.doesNotMatch(chatsOffline, /当前筛选下暂无话题/);
+
     const chatsEmpty = renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      ...search,
       activeHost: host, activeTopic: undefined, topics: [], projects: [], agentById: new Map(),
       hostConnecting: false, hostDataLoading: false, hostConfirmedOffline: false, hostLoadError: "",
       L, onSelectTopic() {}, onOpenNewTopic() {}, onOpenDevices() {}, onRetryConnection() {},
@@ -653,6 +664,7 @@ test("mobile primary tabs render loading copy instead of false empty states whil
     assert.match(chatsEmpty, /当前筛选下暂无话题/);
 
     const chatsFiltered = renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      ...search,
       activeHost: host,
       activeTopic: undefined,
       topicPendingCounts: new Map(),

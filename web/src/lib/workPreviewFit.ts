@@ -299,13 +299,17 @@ export function buildWorkPreviewSrcDoc(
   rawHtml: string,
   frameId: string,
   origin?: string,
+  harmony = false,
 ): string {
   const safeOrigin =
     origin && /^https?:\/\/[^/\s]+$/i.test(origin.trim()) ? origin.trim() : "";
   const hasBaseTag = /<base\b/i.test(rawHtml);
   const baseTag =
-    safeOrigin && !hasBaseTag ? `<base href="${escapeHtmlAttr(safeOrigin)}/">\n` : "";
-  const prelude = `<meta http-equiv="Content-Security-Policy" content="${WORK_HTML_PREVIEW_CSP}">\n${baseTag}<script>${buildWorkMetricsProbeScript(frameId)}</script>`;
+    safeOrigin && !harmony && !hasBaseTag ? `<base href="${escapeHtmlAttr(safeOrigin)}/">\n` : "";
+  const helper = harmony && safeOrigin === "https://clowder.localhost" ? safeOrigin + "/harmony-preview.js" : "";
+  const policy = helper ? WORK_HTML_PREVIEW_CSP.replace("script-src ", "script-src " + helper + " ") : WORK_HTML_PREVIEW_CSP;
+  const handler = helper ? `<script src="${helper}"></script>` : "";
+  const prelude = `<meta http-equiv="Content-Security-Policy" content="${policy}">\n${baseTag}${handler}<script>${buildWorkMetricsProbeScript(frameId)}</script>`;
 
   const trimmed = rawHtml.trim();
   if (/<head[\s>]/i.test(trimmed)) {

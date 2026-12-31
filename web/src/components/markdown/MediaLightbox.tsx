@@ -1,6 +1,7 @@
 import { Download, Maximize2, Minus, Plus, X } from "lucide-react";
 import { useCallback, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useHarmonyDismiss } from "../../lib/harmonyBridge";
 import { downloadBlobFile } from "../../lib/desktopDownload";
 import { useI18n } from "../../lib/i18n";
 import { MAX_STAGE_ZOOM, MIN_STAGE_ZOOM, useZoomPanStage } from "./useZoomPanStage";
@@ -27,6 +28,7 @@ export function LightboxShell({
   children,
 }: LightboxShellProps) {
   const { L } = useI18n();
+  useHarmonyDismiss(true, onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {

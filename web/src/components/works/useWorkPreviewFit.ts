@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { hasHarmonyActions, useHarmonyDismiss } from "../../lib/harmonyBridge";
 import { useWindowFullscreenShell } from "../../ui/useWindowFullscreen";
 import type { WorkKind } from "../../lib/api";
 import {
@@ -155,6 +156,8 @@ export function useWorkPreviewFit(args: UseWorkPreviewFitArgs) {
   const [windowExpanded, setWindowExpanded] = useState(false);
   const [fitMode, setFitMode] = useState<WorkPreviewFitMode>("auto");
   const [fitMenuOpen, setFitMenuOpen] = useState(false);
+  useHarmonyDismiss(fitMenuOpen, () => setFitMenuOpen(false));
+  useHarmonyDismiss(windowExpanded, () => setWindowExpanded(false));
   const [detectedWideWidth, setDetectedWideWidth] = useState<number | null>(null);
   const [measuredHeight, setMeasuredHeight] = useState<number>(0);
   const [fitHintDismissed, setFitHintDismissed] = useState(false);
@@ -196,7 +199,7 @@ export function useWorkPreviewFit(args: UseWorkPreviewFitArgs) {
   const htmlPreviewSrcDoc = useMemo(() => {
     if (!shouldProbeHtml || textContent === null) return null;
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    return buildWorkPreviewSrcDoc(textContent, htmlFrameId, origin);
+    return buildWorkPreviewSrcDoc(textContent, htmlFrameId, origin, hasHarmonyActions());
   }, [shouldProbeHtml, textContent, htmlFrameId]);
 
   const toggleWindowExpanded = () => {

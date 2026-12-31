@@ -1,4 +1,5 @@
 import { isHiddenSubtopic } from "../../lib/topicFilter";
+import { useHarmonyDismiss } from "../../lib/harmonyBridge";
 import {
   BellOff,
   Folder,
@@ -31,6 +32,8 @@ import { MobileHostPill, MobileOfflineBanner, MobileUnpairedEmpty } from "./Mobi
 import { topicStatusClass, type TopicQuickFilter } from "./mobileTypes";
 
 export interface MobileChatsTabProps {
+  searchQuery: string;
+  setSearchQuery: (query: string) => void;
   activeHost: RelayHostState | undefined;
   topicPendingCounts: ReadonlyMap<string, number>;
   activeTopic: Topic | undefined;
@@ -421,6 +424,8 @@ function MobileChatsListBody({
 }
 
 export function MobileChatsTab({
+  searchQuery,
+  setSearchQuery,
   topicPendingCounts,
   activeHost,
   activeTopic,
@@ -440,7 +445,11 @@ export function MobileChatsTab({
   pendingShare,
   onClearPendingShare,
 }: MobileChatsTabProps) {
-  const [searchQuery, setSearchQuery] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
+  useHarmonyDismiss(Boolean(searchQuery), () => {
+    searchInput.current?.blur();
+    setSearchQuery("");
+  });
   const [quickFilter, setQuickFilter] = useState<TopicQuickFilter>("all");
   const [projectFilter, setProjectFilter] = useState("");
   const [msgHits, setMsgHits] = useState<MessageSearchHit[]>([]);
@@ -520,6 +529,7 @@ export function MobileChatsTab({
         <>
           <div className="m-search-bar-wrap">
             <SearchField
+              inputRef={searchInput}
               value={searchQuery}
               onChange={setSearchQuery}
               variant="card"
@@ -578,7 +588,11 @@ export function MobileChatsTab({
           )}
 
           <div className="m-page-scroll">
-            <MobileChatsListBody
+            {(hostConfirmedOffline || hostLoadError) && topics.length === 0 ? (
+              <div className="m-bs-empty">
+                {L("暂时无法获取话题，请检查电脑连接", "Topics unavailable. Check the computer connection.")}
+              </div>
+            ) : <MobileChatsListBody
               trimmedQuery={trimmedQuery}
               filteredTopics={filteredTopics}
               pinnedTopics={pinnedTopics}
@@ -592,7 +606,7 @@ export function MobileChatsTab({
               friendsByDeviceId={friendsByDeviceId}
               L={L}
               onSelectTopic={onSelectTopic}
-            />
+            />}
           </div>
         </>
       )}

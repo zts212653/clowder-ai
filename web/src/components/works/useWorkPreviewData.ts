@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { hasHarmonyActions } from "../../lib/harmonyBridge";
 import { hasPinnedWork } from "../../lib/approvalCard";
 import {
   api,
@@ -26,6 +27,7 @@ import { useRelayMediaUrl } from "../../ui/RelayImage";
 import { workDetailCacheKey, workTextCacheKey } from "./workFormat";
 
 const HTML_PROBE_MAX_BYTES = 2 * 1024 * 1024;
+const HARMONY_HTML_MAX_BYTES = 8 * 1024 * 1024;
 
 interface UseWorkPreviewDataArgs {
   workId: string;
@@ -345,7 +347,8 @@ export function useWorkPreviewData(args: UseWorkPreviewDataArgs) {
       : null;
 
   const shouldProbeHtml = Boolean(
-    work && activeVer && activeKind === "html" && htmlMode === "preview" && activeVer.sizeBytes <= HTML_PROBE_MAX_BYTES,
+    work && activeVer && activeKind === "html" && htmlMode === "preview" &&
+      activeVer.sizeBytes <= (hasHarmonyActions() ? HARMONY_HTML_MAX_BYTES : HTML_PROBE_MAX_BYTES),
   );
   const needsTextFetch = Boolean(
     work &&

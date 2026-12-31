@@ -86,7 +86,11 @@ const sanitizeSchema = {
   ],
   protocols: {
     ...defaultSchema.protocols,
-    href: ["http", "https", "mailto", "file", "clowder"],
+    href: [
+      "http", "https", "mailto", "file", "clowder",
+      // Only ArkWeb has the validated dialer action. Keep other targets unchanged.
+      ...(typeof window !== "undefined" && window.location?.origin === "https://clowder.localhost" ? ["tel"] : []),
+    ],
     src: ["http", "https", "file", "data"],
     poster: ["http", "https", "file", "data"],
   },

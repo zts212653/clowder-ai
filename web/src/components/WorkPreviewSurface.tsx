@@ -1,3 +1,5 @@
+import { WorkLinkPrompt } from "./works/WorkLinkPrompt";
+import { hasHarmonyActions } from "../lib/harmonyBridge";
 import { ChevronLeft, FileText, Music } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -245,6 +247,12 @@ function WorkPreviewHtmlStage({
       </div>
     );
   }
+  const harmony = hasHarmonyActions();
+  if (harmony && !shouldProbeHtml) {
+    return <div className="works-empty" role="status">
+      {L("作品超过 8 MB，请用上方下载按钮保存原文件", "Over 8 MB. Use Download above to save the original.")}
+    </div>;
+  }
   const scaledBox =
     fit.htmlFit.scaled && fit.htmlFit.scaledWidth && fit.htmlFit.scaledHeight
       ? { width: fit.htmlFit.scaledWidth, height: fit.htmlFit.scaledHeight }
@@ -254,8 +262,8 @@ function WorkPreviewHtmlStage({
       <iframe
         ref={fit.htmlIframeRef}
         key={`${work.id}-${activeVer.version}`}
-        src={fit.htmlPreviewSrcDoc === null ? rawUrl : undefined}
-        srcDoc={fit.htmlPreviewSrcDoc ?? undefined}
+        src={fit.htmlPreviewSrcDoc === null ? rawUrl : harmony ? "/work-frame.html" : undefined}
+        srcDoc={harmony ? undefined : fit.htmlPreviewSrcDoc ?? undefined}
         title={work.title}
         className="work-detail-iframe"
         style={
@@ -267,10 +275,13 @@ function WorkPreviewHtmlStage({
               }
             : undefined
         }
-        sandbox="allow-scripts allow-downloads"
+        sandbox={harmony ? "allow-scripts" : "allow-scripts allow-downloads"}
         allowFullScreen
         allow="fullscreen *"
       />
+      {harmony && fit.htmlPreviewSrcDoc !== null && (
+        <WorkLinkPrompt key={`${work.id}-${activeVer.version}`} frame={fit.htmlIframeRef} html={fit.htmlPreviewSrcDoc} />
+      )}
     </div>
   );
 }
@@ -405,7 +416,7 @@ function buildWorkSurfaceViewMeta({
   const externalPreviewUrl = resolveWorkOpenExternalUrl(
     activeKind === "html" ? workHTMLPreviewUrl(work.id, activeVer.version) : rawUrl,
   );
-  const canOpenDetached = Boolean(externalPreviewUrl && !rawUrl.startsWith("blob:"));
+  const canOpenDetached = !hasHarmonyActions() && Boolean(externalPreviewUrl && !rawUrl.startsWith("blob:"));
   const handleOpenDetached = () => {
     if (!externalPreviewUrl) return;
     void openExternalLink(externalPreviewUrl);

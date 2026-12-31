@@ -1,5 +1,6 @@
 import { ApiError, api, topicFileDownloadUrl } from "./api.ts";
 import { getDesktopBridgeInfo, supportsEmbeddedBrowser, isDesktopApp, openDesktopExternalURL } from "./desktopBridge.ts";
+import { hasHarmonyActions, openHarmonyLink } from "./harmonyBridge.ts";
 import { downloadFileFromHref } from "./desktopDownload.ts";
 
 export type Intent = "preview" | "external" | "download" | "reveal" | "browser";
@@ -94,6 +95,7 @@ export function openWebLink(raw: string, opts?: { allowLocalPath?: boolean }): P
 }
 
 async function openExternal(parsed: ParsedExternalURL, silent = false): Promise<boolean> {
+  if (hasHarmonyActions()) return openHarmonyLink(parsed.url);
   if (isDesktopApp()) {
     const failure: ExternalLinkFailure = { url: parsed.url };
     const bridge = await openDesktopExternalURL(parsed.url);

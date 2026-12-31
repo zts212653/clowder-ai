@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type Agent, type Work } from "../../../lib/api";
+import { registerHarmonyBack } from "../../../lib/harmonyBridge";
 import { SearchField } from "../../../ui/SearchField";
 import { WorkPreviewSurface } from "../../WorkPreviewSurface";
 
@@ -44,6 +45,10 @@ export function MobileWorksPage({ agents, hostId, L, showToast, onSelectTopic }:
         w.kind.toLowerCase().includes(trimmed),
     );
   }, [works, q]);
+
+  useEffect(() => {
+    if (selected) return registerHarmonyBack(() => { setSelected(null); return true; });
+  }, [selected]);
 
   if (selected) {
     return (

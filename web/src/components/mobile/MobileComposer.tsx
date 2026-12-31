@@ -1,3 +1,4 @@
+import { useHarmonyDismiss } from "../../lib/harmonyBridge";
 import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -43,6 +44,7 @@ import { useMobileInlineMentions } from "./useMobileInlineMentions";
 import "./MobileComposer.css";
 
 export interface MobileComposerProps {
+  connectionReady: boolean;
   jumpBottomSlot?: React.ReactNode;
   draftKey: string;
   topicId: string;
@@ -552,6 +554,10 @@ export function MobileComposer(props: MobileComposerProps) {
     queue, onQueueChange, onCancel, onFocusChange, onToast, onOpenLightbox,
   } = props;
   const c = useMobileComposerController(props);
+  const { L } = useI18n();
+  useHarmonyDismiss(Boolean(c.mentions.effectiveTrigger && !c.emojiOpen && c.activeSheet === "none"),
+    () => c.mentions.setDismissedTriggerKey(c.mentions.triggerKey));
+  useHarmonyDismiss(c.emojiOpen, () => c.setEmojiOpen(false));
 
   // Removing a focused textarea on disconnect may not dispatch blur.
   useEffect(() => () => onFocusChange(false), [onFocusChange]);
@@ -645,7 +651,7 @@ export function MobileComposer(props: MobileComposerProps) {
             });
           }}
           queueAwareBusy={c.queueAwareBusy}
-          hasContent={c.hasContent} canSend={c.canSend} busySpinner={<Loader2 size={14} className="spin" />}
+          hasContent={c.hasContent} canSend={props.connectionReady && c.canSend} busySpinner={<Loader2 size={14} className="spin" />}
           isSendingOrUploading={c.sending || c.hasUploading}
           activeAgentCount={c.routing.activeAgentItems.length} endlessMode={endlessMode}
           onStopClick={() => (c.routing.activeAgentItems.length > 1 ? c.setActiveSheet("stop") : void onCancel(true))}
@@ -663,6 +669,7 @@ export function MobileComposer(props: MobileComposerProps) {
           c.onDraftChange((prev) => ({ ...prev, text: backspaceEmoteOrChar(prev.text) }));
         }}
         onSendSticker={async (sticker: LocalSticker) => {
+          if (!props.connectionReady) throw new Error(L("正在重连，请稍后发送", "Reconnecting. Try again shortly."));
           const att = await stickersApi.attachSticker(sticker.id, topicId);
           const quote = c.draft.quote;
           await props.onSend("", [att.id], c.queueAwareBusy ? "queue" : undefined, quote, [att]);
