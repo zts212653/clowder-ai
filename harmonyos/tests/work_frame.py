@@ -1,33 +1,25 @@
-"""Offline smoke test of the real bundled work frame in headless Chromium.
-
-Requires Node 24, Python Playwright, and a Chromium install (or PW_CHANNEL).
-The separate simulator run covers the ArkWeb-to-native handoff.
-"""
+"""Offline smoke test of the bundled work frame in headless Chromium."""
 import json
 import os
 from pathlib import Path
 import subprocess
-import time
 
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = ROOT / "harmonyos/entry/src/main"
 ORIGIN = "https://clowder.localhost"
-PAGE = """<!doctype html><html><head></head><body>
+PAGE = """<!doctype html><body>
 <button id="open" onclick="document.querySelector('dialog').showModal()">Guide</button>
 <dialog>Guide</dialog>
-<button id="export">Export</button>
-<script>
-document.body.dataset.ready = "yes";
-document.getElementById("export").onclick = () => {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob(["trip"]));
-  a.download = "trip.txt";
+<button id="export" onclick="
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['trip']));
+  a.download = 'trip.txt';
   a.click();
   URL.revokeObjectURL(a.href);
-};
-</script></body></html>"""
+">Export</button>
+<script>document.body.dataset.ready = "yes"</script>"""
 
 node = """
 import { readFileSync } from 'node:fs';
@@ -69,11 +61,13 @@ with sync_playwright() as pw:
     assert not page.evaluate("!!window.leak"), "inline script ran in app"
     page.evaluate("""html => {
       const frame = document.querySelector('iframe');
-      window.events = [];
       addEventListener('message', e => {
         if (e.source !== frame.contentWindow || e.origin !== 'null') return;
         if (e.data === 'work-frame-ready') e.ports[0].postMessage(html);
-        else if (e.data?.type) events.push(e.data);
+        else if (e.data?.type && e.data.open !== false) {
+          window.lastEvent = e.data;
+          document.body.dataset.received = e.data.type;
+        }
       });
       frame.src='/work-frame.html';
     }""", assets["html"])
@@ -89,23 +83,14 @@ with sync_playwright() as pw:
     print("PASS scripts run only in the isolated frame, no app storage or fetch access")
     work.locator("#open").click()
     work.locator("dialog[open]").wait_for()
-    def wait_event(kind):
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            if page.evaluate("kind => events.some(e=>e.type === kind && e.open !== false)", kind):
-                return
-            time.sleep(.05)
-        raise AssertionError("missing " + kind)
-
-    wait_event("work-modal")
+    page.locator("body[data-received=work-modal]").wait_for()
     page.evaluate("document.querySelector('iframe').contentWindow.postMessage('work-dismiss', '*')")
     work.locator("dialog").wait_for(state="hidden")
     print("PASS dismiss the dialog without navigating away")
     work.locator("#export").click()
-    wait_event("work-blob")
+    page.locator("body[data-received=work-blob]").wait_for()
     assert page.evaluate("""async () => {
-      const event = events.find(e=>e.type==='work-blob');
-      return event.name === 'trip.txt' && await event.blob.text() === 'trip';
+      return lastEvent.name === 'trip.txt' && await lastEvent.blob.text() === 'trip';
     }""")
     print("PASS detached anchor export survives immediate URL revocation")
     browser.close()
