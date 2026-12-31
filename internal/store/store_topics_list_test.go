@@ -377,17 +377,18 @@ type failingScanner struct{ err error }
 
 func (f failingScanner) Scan(dest ...any) error { return f.err }
 
-// TestScanTopicErrorPropagation locks that both the value-returning scanTopic
-// and the pointer-returning scanTopicPtr surface scanner errors unchanged and
-// never return a partially populated topic.
+// TestScanTopicErrorPropagation locks that both scanTopic and topicScanScratch.scanInto
+// surface scanner errors unchanged and never return a partially populated topic.
 func TestScanTopicErrorPropagation(t *testing.T) {
 	t.Parallel()
 	want := errors.New("scan boom")
 	if got, err := scanTopic(failingScanner{err: want}); !errors.Is(err, want) || got.ID != "" {
 		t.Fatalf("scanTopic err = %v, topic = %+v; want %v", err, got, want)
 	}
-	if got, err := scanTopicPtr(failingScanner{err: want}); !errors.Is(err, want) || got != nil {
-		t.Fatalf("scanTopicPtr err = %v, topic = %+v; want nil topic and %v", err, got, want)
+	var scratch topicScanScratch
+	var dst Topic
+	if err := scratch.scanInto(failingScanner{err: want}, &dst); !errors.Is(err, want) || dst.ID != "" {
+		t.Fatalf("scanInto err = %v, topic = %+v; want zero topic and %v", err, dst, want)
 	}
 }
 

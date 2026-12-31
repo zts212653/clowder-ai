@@ -455,10 +455,10 @@ const workVersionSelectCols = `id, work_id, version, file_name, mime_type, size_
        source_path, storage_rel_path, message_id, agent_id, agent_name, created_at,
        image_items_json`
 
-func scanWorkVersion(scan func(dest ...any) error) (WorkVersion, error) {
+func scanWorkVersion(r scanner) (WorkVersion, error) {
 	var v WorkVersion
 	var createdRaw, itemsRaw string
-	if err := scan(
+	if err := r.Scan(
 		&v.ID, &v.WorkID, &v.Version, &v.FileName, &v.MimeType, &v.SizeBytes,
 		&v.Note, &v.Excerpt, &v.SourcePath, &v.StorageRelPath, &v.MessageID,
 		&v.AgentID, &v.AgentName, &createdRaw, &itemsRaw,
@@ -561,7 +561,7 @@ func (s *Store) ListWorkVersions(ctx context.Context, workID string) ([]WorkVers
 
 	out := []WorkVersion{}
 	for rows.Next() {
-		v, err := scanWorkVersion(rows.Scan)
+		v, err := scanWorkVersion(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -572,7 +572,7 @@ func (s *Store) ListWorkVersions(ctx context.Context, workID string) ([]WorkVers
 
 // GetWorkVersion fetches a specific version record of a work.
 func (s *Store) GetWorkVersion(ctx context.Context, workID string, version int) (WorkVersion, error) {
-	v, err := scanWorkVersion(s.db.QueryRowContext(ctx, `SELECT `+workVersionSelectCols+` FROM work_versions WHERE work_id = ? AND version = ?`, workID, version).Scan)
+	v, err := scanWorkVersion(s.db.QueryRowContext(ctx, `SELECT `+workVersionSelectCols+` FROM work_versions WHERE work_id = ? AND version = ?`, workID, version))
 	if errors.Is(err, sql.ErrNoRows) {
 		return WorkVersion{}, ErrNotFound
 	}

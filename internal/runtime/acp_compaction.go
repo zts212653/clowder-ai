@@ -73,7 +73,22 @@ func emitACPCompactionStatus(
 	}
 }
 
-func (p *acpEventParser) handleCompactionUpdate(u *acpSessionUpdate, emit func(Event)) {
+type acpCompactionUpdate struct {
+	Status         string          `json:"status"`
+	DurationMS     int64           `json:"durationMs"`
+	CompactionID   string          `json:"compactionId"`
+	Summary        json.RawMessage `json:"summary"`
+	SummaryPreview string          `json:"summary_preview"`
+	Error          json.RawMessage `json:"error"`
+	Reason         string          `json:"reason"`
+	TokensUsed     int             `json:"tokens_used"`
+	TokensBefore   int             `json:"tokens_before"`
+	TokensAfter    int             `json:"tokens_after"`
+	ElapsedMS      int64           `json:"elapsed_ms"`
+	Meta           map[string]any  `json:"_meta"`
+}
+
+func (p *acpEventParser) handleCompactionUpdate(u *acpCompactionUpdate, emit func(Event)) {
 	trigger := strings.TrimSpace(u.Reason)
 	tokensBefore := u.TokensBefore
 	tokensAfter := u.TokensAfter
@@ -133,8 +148,8 @@ func (p *acpEventParser) handleOpenCodeMetaCompaction(raw any, emit func(Event))
 	emitACPCompactionStatus(status, strings.TrimSpace(reason), 0, 0, "", errMsg, 0, emit)
 }
 
-func (p *acpEventParser) handleGrokAutoCompact(u *acpSessionUpdate, emit func(Event)) {
-	switch u.SessionUpdate {
+func (p *acpEventParser) handleGrokAutoCompact(kind string, u *acpCompactionUpdate, emit func(Event)) {
+	switch kind {
 	case "auto_compact_started":
 		emitACPCompactionStatus("started", firstNonEmptyStr(u.Reason, "auto"), firstPositiveInt(u.TokensUsed, u.TokensBefore), 0, "", "", 0, emit)
 	case "auto_compact_completed":

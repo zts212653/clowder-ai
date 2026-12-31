@@ -325,12 +325,13 @@ func TestCompactionParsersAcrossCLIs(t *testing.T) {
 			`{"sessionId":"s1","update":{"sessionUpdate":"auto_compact_started","tokens_used":120000,"reason":"threshold"}}`,
 			`{"sessionId":"s1","update":{"sessionUpdate":"auto_compact_completed","tokens_before":120000,"tokens_after":28000,"elapsed_ms":5100,"summary_preview":"Compacted thread"}}`,
 			`{"sessionId":"s1","update":{"sessionUpdate":"auto_compact_failed","error":"upstream 503"}}`,
+			`{"sessionId":"s1","sessionUpdate":"auto_compact_cancelled","reason":"user aborted"}`,
 		}
 		for _, u := range updates {
 			p.HandleUpdate(json.RawMessage(u), "s1", emit)
 		}
-		if len(got) != 8 {
-			t.Fatalf("got %d events, want 8: %+v", len(got), got)
+		if len(got) != 9 {
+			t.Fatalf("got %d events, want 9: %+v", len(got), got)
 		}
 		if got[0].CompactionPhase != "start" || got[1].CompactionPhase != "progress" || got[1].Text != "part 1 " || got[1].ToolOutputReplace {
 			t.Fatalf("standard start/progress mismatch: %+v", got[:2])
@@ -346,6 +347,9 @@ func TestCompactionParsersAcrossCLIs(t *testing.T) {
 		}
 		if got[7].CompactionSuccess || got[7].Err != "upstream 503" {
 			t.Fatalf("grok failed mismatch: %+v", got[7])
+		}
+		if got[8].CompactionPhase != "end" || got[8].CompactionSuccess || got[8].Err != "user aborted" {
+			t.Fatalf("flat grok cancelled mismatch: %+v", got[8])
 		}
 	})
 
