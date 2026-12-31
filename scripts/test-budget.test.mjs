@@ -189,6 +189,12 @@ test("evaluateBudget enforces per-test, per-package, allowlist caps, and profile
     ["slow-suite:web"],
   );
   assert.equal(evaluateBudget({ mode: "web", budget: SAMPLE_BUDGET, profile: "ci-linux", tests: [{ key: "fast", sec: 0.2 }], suiteSec: 9.5 }).passed, true);
+  const suiteScaled = evaluateBudget({
+    mode: "web", budget: { ...SAMPLE_BUDGET, profiles: { slow: { scale: 1, suiteScale: 1.4 } } }, profile: "slow",
+    tests: [{ key: "slow", sec: 1.6 }], suiteSec: 6.9,
+  });
+  assert.equal(suiteScaled.limits.maxSuiteSec, 7);
+  assert.deepEqual(suiteScaled.violations.map((v) => v.kind), ["slow-test"], "suiteScale must not loosen the per-test cap");
 
   // Invalid budget config must fail closed rather than silently disabling enforcement.
   assert.throws(() => evaluateBudget({ mode: "go", budget: { go: { maxTestSec: 0 } }, tests: [] }));

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "profiles": {
-    "ci-linux": { "scale": 1.0 },
+    "ci-linux": { "scale": 1.0, "suiteScale": 1.4 },
     "local": { "scale": 0.6 },
     "ci-windows": { "scale": 1.5 }
   },
