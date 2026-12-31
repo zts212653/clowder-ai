@@ -120,6 +120,7 @@ type RunRequest struct {
 	ReasoningEffort  string
 	CodexServiceTier string
 	Cwd              string
+	IsScratch        bool
 	AdditionalDirs   []string
 	SessionID        string
 	SystemPrompt     string

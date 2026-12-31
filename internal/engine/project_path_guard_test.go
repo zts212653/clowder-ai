@@ -178,8 +178,8 @@ func TestFreeTopicWorkingDirectory(t *testing.T) {
 	var calls int
 	eng, st := setupTestEngine(t, func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		calls++
-		if !procutil.SamePath(filepath.Dir(req.Cwd), procutil.ResolveParent(data)+".scratch") || req.Cwd != req.Env["CLOWDER_SCRATCH_DIR"] || strings.Contains(req.SystemPrompt, req.Cwd) {
-			t.Errorf("unexpected free topic cwd or prompt: %q", req.Cwd)
+		if !req.IsScratch || !procutil.SamePath(filepath.Dir(req.Cwd), procutil.ResolveParent(data)+".scratch") || req.Cwd != req.Env["CLOWDER_SCRATCH_DIR"] || strings.Contains(req.SystemPrompt, req.Cwd) {
+			t.Errorf("unexpected free topic cwd or prompt: cwd=%q isScratch=%v", req.Cwd, req.IsScratch)
 		}
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
 	})

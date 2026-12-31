@@ -274,8 +274,9 @@ func TestResolveLaunchHookAndStreamingStderr(t *testing.T) {
 						"ok": true,
 						"result": map[string]any{
 							"extraEnv": map[string]string{
-								"HOOK_IS_SCRATCH": fmt.Sprint(payload["isScratch"]),
-								"HOOK_CWD":        fmt.Sprint(payload["cwd"]),
+								"HOOK_IS_SCRATCH":  fmt.Sprint(payload["isScratch"]),
+								"HOOK_CWD":         fmt.Sprint(payload["cwd"]),
+								"HOOK_SCRATCH_DIR": fmt.Sprint(payload["scratchDir"]),
 							},
 						},
 					})
@@ -377,6 +378,21 @@ func TestResolveLaunchHookAndStreamingStderr(t *testing.T) {
 	}
 	if extraEnv["HOOK_IS_SCRATCH"] != "false" || extraEnv["HOOK_CWD"] != projectDir {
 		t.Fatalf("unexpected project resolveACPLaunch payload: env=%v", extraEnv)
+	}
+
+	isolatedDir := filepath.Join(t.TempDir(), "fallback-default-isolated")
+	if err := os.MkdirAll(isolatedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, _, extraEnv, err = p.resolveACPLaunch(context.Background(), runtime.RunRequest{
+		Cwd:       isolatedDir,
+		IsScratch: true,
+	})
+	if err != nil {
+		t.Fatalf("resolveACPLaunch isolated scratch fallback failed: %v", err)
+	}
+	if extraEnv["HOOK_IS_SCRATCH"] != "true" || extraEnv["HOOK_CWD"] != isolatedDir || extraEnv["HOOK_SCRATCH_DIR"] != isolatedDir {
+		t.Fatalf("unexpected isolated scratch resolveACPLaunch payload: env=%v", extraEnv)
 	}
 
 	var stderrLines []string

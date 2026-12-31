@@ -696,6 +696,7 @@ func (tr *turnRunner) runAttempts() {
 			ReasoningEffort:  runEffort,
 			CodexServiceTier: tr.agent.CodexServiceTier,
 			Cwd:              tr.cwd,
+			IsScratch:        len(tr.tp.Projects) == 0,
 			AdditionalDirs:   tr.additionalDirs,
 			SessionID:        runReqSessID,
 			SystemPrompt:     tr.sysPrompt,
