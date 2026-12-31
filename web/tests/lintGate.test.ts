@@ -103,6 +103,7 @@ test("web/src forbids member Hook calls that bypass oxlint rules-of-hooks", () =
 // Sibling elements sharing one key make React orphan the earlier one on update (its DOM is never removed),
 // and jsx-key only checks that a key exists. Keyed siblings must therefore start with distinct literals.
 export function findCollidableSiblingKeys(filePath: string, sourceText: string): string[] {
+  if (sourceText.split("key=").length < 3) return [];
   const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const violations: string[] = [];
 
