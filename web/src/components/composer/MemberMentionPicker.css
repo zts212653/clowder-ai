@@ -10,6 +10,7 @@
 
 .mention-picker-trigger {
   height: 28px;
+  margin-left: -8px;
   padding: 0 8px;
   border-radius: 7px;
   display: inline-flex;

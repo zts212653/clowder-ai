@@ -73,19 +73,7 @@ export function AgentMessageHeader({
   return (
     <div className="msg-agent-head">
       <div className="msg-agent-head-left">
-        <span className="msg-author-group">
-          <span className="msg-sender">{ag?.displayName ?? m.senderName ?? m.agentId}</span>
-          {isLead && (
-            <span
-              className="msg-lead-icon"
-              title={L("本话题统筹", "Topic Lead")}
-              aria-label={L("本话题统筹", "Topic Lead")}
-            >
-              <Compass size={12} />
-            </span>
-          )}
-        </span>
-        <AgentRuntimeBadges msgRuntime={msgRuntime} />
+        <span className="msg-sender">{ag?.displayName ?? m.senderName ?? m.agentId}</span>
         {autoAllowBadge}
         <MessageTime iso={m.createdAt} className="msg-meta" />
         {m.status === "streaming" &&
@@ -100,6 +88,18 @@ export function AgentMessageHeader({
             {L("已中断", "Interrupted")}
           </span>
         )}
+        <span className={`msg-head-more${isWaitingFirstToken ? " is-shown" : ""}`}>
+          {isLead && (
+            <span
+              className="msg-lead-icon"
+              title={L("本话题统筹", "Topic Lead")}
+              aria-label={L("本话题统筹", "Topic Lead")}
+            >
+              <Compass size={14} />
+            </span>
+          )}
+          <AgentRuntimeBadges msgRuntime={msgRuntime} />
+        </span>
       </div>
     </div>
   );

@@ -119,6 +119,10 @@
     display: none;
   }
 
+  .chat-topbar:has(.grp-topbar-working, .grp-topbar-warn, .grp-topbar-stack) .crumb-repo-btn > svg {
+    display: block;
+  }
+
   .chat-topbar:has(.grp-topbar-working, .grp-topbar-warn, .grp-topbar-stack) .chat-topbar-right {
     gap: 5px;
   }
@@ -132,10 +136,6 @@
   .chat-topbar:has(.grp-topbar-working, .grp-topbar-warn, .grp-topbar-stack) .chat-topbar-left,
   .chat-topbar:has(.grp-topbar-working, .grp-topbar-warn, .grp-topbar-stack) .chat-topbar-right {
     gap: 4px;
-  }
-
-  .chat-topbar:has(.grp-topbar-working, .grp-topbar-warn, .grp-topbar-stack) .topbar-divider {
-    display: none;
   }
 
   .grp-topbar-warn {

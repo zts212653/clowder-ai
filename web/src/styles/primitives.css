@@ -26,8 +26,13 @@
   color: inherit;
 }
 
-.btn.primary:disabled:has(.working-ring) {
+.btn.primary:disabled {
   opacity: 1;
+}
+
+.btn.primary:disabled:not(:has(.working-ring)) {
+  background: var(--selected);
+  color: var(--ink-3);
 }
 
 .working-paw-pad {
@@ -671,11 +676,11 @@
 }
 
 .inset-effort-tag {
-  font-size: 0.82143rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   color: var(--ink-2);
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: 4px;
   background: var(--elevated);
   box-shadow: 0 0 0 0.5px var(--hairline);
   flex-shrink: 0;
@@ -761,10 +766,10 @@
   height: 20px;
   min-width: 22px;
   padding: 0 5.5px;
-  border-radius: 5px;
+  border-radius: 4px;
   background: var(--_ef-bg, var(--selected));
   color: var(--_ef-ink, var(--ink));
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -775,7 +780,7 @@
   height: 18px;
   min-width: 20px;
   padding: 0 5px;
-  font-size: 0.71429rem;
+  font-size: var(--text-xs);
 }
 
 .runtime-effort-kbd.is-rerouted {

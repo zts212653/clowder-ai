@@ -27,7 +27,7 @@
   /* Ink */
   --ink-strong: #171715;
   --ink: #37352f;
-  --ink-2: rgba(55, 53, 47, 0.65);
+  --ink-2: rgba(55, 53, 47, 0.7);
   --ink-3: rgba(55, 53, 47, 0.45);
   --hairline: rgba(55, 53, 47, 0.085);
   --hairline-strong: rgba(55, 53, 47, 0.14);
@@ -170,7 +170,7 @@
 
   --ink-strong: #231d18;
   --ink: #3c342d;
-  --ink-2: rgba(60, 52, 45, 0.67);
+  --ink-2: rgba(60, 52, 45, 0.7);
   --ink-3: rgba(60, 52, 45, 0.46);
   --hairline: rgba(74, 56, 38, 0.085);
   --hairline-strong: rgba(74, 56, 38, 0.15);

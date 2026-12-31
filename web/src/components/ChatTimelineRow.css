@@ -14,13 +14,22 @@
   align-items: center;
   gap: 2px;
   margin-left: -5px;
-  opacity: 0.88;
-  transition: opacity 0.12s ease;
 }
 
-.msg-agent-row:hover .msg-footer-actions,
-.msg-agent-row:focus-within .msg-footer-actions {
-  opacity: 1;
+.msg-footer-actions > :is(.msg-icon-btn, .msg-info-wrap) {
+  transition: opacity 120ms ease;
+}
+
+/* The newest message keeps its actions; older ones reveal them on hover. */
+@media (hover: hover) {
+  .msg-agent-row:not(:hover, :focus-within, :last-child) .msg-footer-actions > :is(.msg-icon-btn, .msg-info-wrap) {
+    opacity: 0;
+  }
+
+  /* The hidden row overlaps the gap below instead of leaving a hole. */
+  .msg-agent-row:not(:last-child) .msg-footer:last-child:not(:has(.msg-bring-back-btn)) {
+    margin-bottom: -24px;
+  }
 }
 
 .msg-bring-back-btn {
