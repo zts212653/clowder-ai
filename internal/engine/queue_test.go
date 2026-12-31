@@ -343,6 +343,7 @@ func TestQueueDispatchNowAutoSteerOrInterrupt(t *testing.T) {
 }
 
 func TestQueuedUserNoteDoesNotLeakIntoInterruptReply(t *testing.T) {
+	t.Parallel()
 	f := newQuietDMFixture(t)
 	tp := mustTopicTitle(t, f.st, "队列备注不落入回复")
 	f.startDM(t, tp.ID, "")
@@ -353,8 +354,7 @@ func TestQueuedUserNoteDoesNotLeakIntoInterruptReply(t *testing.T) {
 	}
 	f.eng.Wait()
 	msgs := mustMessages(t, f.st, tp.ID)
-	reply := msgs[len(msgs)-1]
-	if reply.SenderType != store.SenderAgent || reply.TriggerMessageID != disp.Message.ID || reply.RoutingNote != "" {
+	if reply := msgs[len(msgs)-1]; reply.SenderType != store.SenderAgent || reply.TriggerMessageID != disp.Message.ID || reply.RoutingNote != "" {
 		t.Fatalf("unexpected interrupt reply: %+v", reply)
 	}
 }
