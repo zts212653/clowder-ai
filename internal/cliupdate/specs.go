@@ -517,7 +517,7 @@ func (p *InstallPlan) CommandString() string {
 }
 
 var (
-	brewPathRe = regexp.MustCompile(`/(Cellar|Caskroom)/([^/]+)/`)
+	brewPathRe = regexp.MustCompile(`/(Cellar|Caskroom)/([^/]+)/(?:([^/]+)/)?`)
 	ansiRe     = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
 	versionRe  = regexp.MustCompile(`(?:^|[^\w.])v?(\d+\.\d+(?:\.\d+)*(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?)`)
 )

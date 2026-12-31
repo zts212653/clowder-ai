@@ -239,7 +239,7 @@ func runCLIToolsStatus(mgr *cliupdate.Manager, asJSON bool, out io.Writer) error
 			fmt.Fprintf(out, "↑ %-14s %-10s → %-10s [%s]  %s\n", c.Label, ver, c.Latest, c.ViaLabel, c.Command)
 		case c.Via == "unknown" || c.Via == "":
 			fmt.Fprintf(out, "· %-14s %-10s [需手动更新]\n", c.Label, ver)
-		case c.Latest == "":
+		case c.Latest == "" || c.Version == "":
 			fmt.Fprintf(out, "· %-14s %-10s [%s]  可执行 %s\n", c.Label, ver, c.ViaLabel, c.Command)
 		default:
 			fmt.Fprintf(out, "✓ %-14s %-10s [%s]  已最新\n", c.Label, ver, c.ViaLabel)
@@ -304,7 +304,7 @@ func runCLIToolsUpdate(mgr *cliupdate.Manager, rest []string, updateAll, asJSON 
 			return enc.Encode(snap)
 		}
 		if snap.Batch == nil {
-			fmt.Fprintln(out, "所有已安装的受支持 CLI 均为最新版本。")
+			fmt.Fprintln(out, "没有检测到可升级的 CLI。")
 			return nil
 		}
 		for _, ch := range snap.Batch.Changed {

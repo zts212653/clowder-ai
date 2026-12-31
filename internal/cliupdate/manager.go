@@ -616,7 +616,7 @@ func (m *Manager) readInstalledVersion(ctx context.Context, sp Spec, bin, realPa
 		}
 	}
 	if sp.SkipVersionProbe {
-		return ""
+		return brewPathVersion(realPath)
 	}
 	stamp := binaryStamp(realPath)
 	return m.versions.get(ctx, realPath, stamp, versionTTL, 5*time.Minute, func() (string, error) {

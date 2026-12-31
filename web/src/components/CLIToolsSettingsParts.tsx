@@ -161,7 +161,7 @@ function CLIInstalledRightControl({
       </button>
     );
   }
-  if (c.latest) {
+  if (c.latest && c.version) {
     return (
       <span className="cli-status-ok">
         <Check size={12} />
@@ -173,7 +173,7 @@ function CLIInstalledRightControl({
     return (
       <button
         type="button" className="btn btn-sm"
-        title={L(`无法提前获取最新版本号，点击将直接运行 ${c.command} 检查并升级`, `Latest version cannot be queried ahead of time. Click to run \`${c.command}\` directly.`)}
+        title={L(`无法确认是否有新版，点击将直接运行 ${c.command} 检查并升级`, `Can't tell whether an update is available. Click to run \`${c.command}\` directly.`)}
         onClick={onUpgrade}
       >
         <RefreshCw size={11} />
