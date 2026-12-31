@@ -80,7 +80,7 @@ export function SocialKnocksPane({
                       </div>
                     </div>
                   </div>
-                  <span className="social-tag is-blue">
+                  <span className="social-tag">
                     <Sparkles size={11} strokeWidth={2} />
                     <span>
                       {req.source === "plaza"

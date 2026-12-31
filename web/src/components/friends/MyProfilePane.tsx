@@ -226,31 +226,29 @@ function MyProfileTabs({
 }) {
   const { L } = useI18n();
   return (
-    <div className="social-u-tabs mycard-tabs" role="tablist" aria-label={L("我的名片分区", "My Card sections")}>
-      <div className="social-u-tabs-left">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "card"}
-          className={`social-u-tab mycard-tab-btn${activeTab === "card" ? " is-active" : ""}`}
-          onClick={() => onSelectTab("card")}
-        >
-          <span>{L("公开名片", "Public Card")}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "prefs"}
-          className={`social-u-tab mycard-tab-btn${activeTab === "prefs" ? " is-active" : ""}`}
-          onClick={() => onSelectTab("prefs")}
-        >
-          <span>{L("接待与偏好", "Reception & Prefs")}</span>
-          <span className="friends-tag">
-            {L(`${exposedCount} 猫`, `${exposedCount} cats`)}
-            {autoCount > 0 ? L(` · ${autoCount} 自动`, ` · ${autoCount} auto`) : ""}
-          </span>
-        </button>
-      </div>
+    <div className="seg" role="tablist" aria-label={L("我的名片分区", "My Card sections")}>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === "card"}
+        className={`seg-btn${activeTab === "card" ? " is-active" : ""}`}
+        onClick={() => onSelectTab("card")}
+      >
+        <span>{L("公开名片", "Public Card")}</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === "prefs"}
+        className={`seg-btn${activeTab === "prefs" ? " is-active" : ""}`}
+        onClick={() => onSelectTab("prefs")}
+      >
+        <span>{L("接待与偏好", "Reception & Prefs")}</span>
+        <span className="friends-tag">
+          {L(`${exposedCount} 猫`, `${exposedCount} cats`)}
+          {autoCount > 0 ? L(` · ${autoCount} 自动`, ` · ${autoCount} auto`) : ""}
+        </span>
+      </button>
     </div>
   );
 }
