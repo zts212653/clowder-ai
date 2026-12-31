@@ -31,14 +31,24 @@ export interface VoiceCaptureHandle {
   cancel: () => void;
 }
 
+const abortErr = () => new DOMException("Aborted", "AbortError");
+
 export async function startVoiceCapture(opts: {
+  signal: AbortSignal;
   onLevel: (level: number) => void;
   maxDurationMs: number;
   onAutoStop: () => void;
 }): Promise<VoiceCaptureHandle> {
+  if (opts.signal.aborted) throw abortErr();
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true },
   });
+  // Stop tracks immediately if cancelled while waiting for permission prompt.
+  if (opts.signal.aborted) {
+    for (const t of stream.getTracks()) t.stop();
+    throw abortErr();
+  }
+
   let ctx: AudioContext | null = null;
   let recorder: MediaRecorder;
   let analyser: AnalyserNode;
@@ -46,16 +56,31 @@ export async function startVoiceCapture(opts: {
   const chunks: Blob[] = [];
   let raf = 0;
   let lastTick = 0;
-  let released = false;
+  let tracksStopped = false;
+  let ctxClosed = false;
   let maxTimer = 0;
 
-  const release = () => {
-    if (released) return;
-    released = true;
-    if (maxTimer) window.clearTimeout(maxTimer);
-    if (raf) cancelAnimationFrame(raf);
+  const stopTracks = () => {
+    if (tracksStopped) return;
+    tracksStopped = true;
+    if (maxTimer) { window.clearTimeout(maxTimer); maxTimer = 0; }
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
     for (const t of stream.getTracks()) t.stop();
-    if (ctx) void ctx.close().catch(() => {});
+  };
+  const closeCtx = () => {
+    if (ctxClosed || !ctx) return;
+    ctxClosed = true;
+    void ctx.close().catch(() => {});
+  };
+  const onAbort = () => {
+    stopTracks();
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+    closeCtx();
+  };
+  const cleanupAll = () => {
+    opts.signal.removeEventListener("abort", onAbort);
+    stopTracks();
+    closeCtx();
   };
 
   try {
@@ -69,16 +94,22 @@ export async function startVoiceCapture(opts: {
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) chunks.push(e.data);
     };
+    opts.signal.addEventListener("abort", onAbort, { once: true });
     recorder.start(250);
   } catch (err) {
-    release();
+    cleanupAll();
     throw err;
   }
 
-  maxTimer = window.setTimeout(opts.onAutoStop, opts.maxDurationMs);
+  if (opts.signal.aborted) {
+    onAbort();
+    cleanupAll();
+    throw abortErr();
+  }
 
+  maxTimer = window.setTimeout(opts.onAutoStop, opts.maxDurationMs);
   const tick = (now: number) => {
-    if (released) return;
+    if (tracksStopped) return;
     if (now - lastTick >= 65) {
       lastTick = now;
       analyser.getByteTimeDomainData(bins);
@@ -95,19 +126,22 @@ export async function startVoiceCapture(opts: {
 
   return {
     cancel() {
-      if (recorder.state !== "inactive") recorder.stop();
-      release();
+      onAbort();
+      cleanupAll();
     },
     async stop() {
-      const done = new Promise<void>((res) => {
-        if (recorder.state === "inactive") return res();
-        recorder.addEventListener("stop", () => res(), { once: true });
-        recorder.stop();
-      });
-      await done;
-      const raw = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
       try {
-        const decoded = await ctx.decodeAudioData(await raw.arrayBuffer());
+        await new Promise<void>((res) => {
+          if (recorder.state === "inactive") return res();
+          recorder.addEventListener("stop", () => res(), { once: true });
+          recorder.stop();
+        });
+        // Release microphone hardware and animation loop BEFORE decoding/resampling.
+        stopTracks();
+        if (opts.signal.aborted) throw abortErr();
+        const raw = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        const decoded = await ctx!.decodeAudioData(await raw.arrayBuffer());
+        if (opts.signal.aborted) throw abortErr();
         const targetLen = Math.max(1, Math.round(decoded.duration * TARGET_SAMPLE_RATE));
         const off = new OfflineAudioContext(1, targetLen, TARGET_SAMPLE_RATE);
         const bufSrc = off.createBufferSource();
@@ -115,9 +149,10 @@ export async function startVoiceCapture(opts: {
         bufSrc.connect(off.destination);
         bufSrc.start(0);
         const rendered = await off.startRendering();
+        if (opts.signal.aborted) throw abortErr();
         return encodeWavPcm16(rendered.getChannelData(0), TARGET_SAMPLE_RATE);
       } finally {
-        release();
+        cleanupAll();
       }
     },
   };

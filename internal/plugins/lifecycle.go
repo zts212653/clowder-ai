@@ -416,7 +416,7 @@ func lifecycleHookTimeout(spec *HookSpec, action string) time.Duration {
 	return minTimeout
 }
 
-func invokeLifecycleHook(ctx context.Context, pluginDir, pluginID string, spec *HookSpec, action string, payload map[string]any) error {
+func invokeLifecycleHook(ctx context.Context, pluginDir, pluginID string, spec *HookSpec, action string, payload map[string]any, proxyURL string) error {
 	if !spec.SupportsAction(action) {
 		return nil
 	}
@@ -424,8 +424,9 @@ func invokeLifecycleHook(ctx context.Context, pluginDir, pluginID string, spec *
 		ctx = context.Background()
 	}
 	_, err := invokeStreamingHook(ctx, lifecycleHookTimeout(spec, action), pluginDir, pluginID, spec, HookRequest{
-		Action:  action,
-		Payload: payload,
+		Action:   action,
+		Payload:  payload,
+		proxyURL: proxyURL,
 	}, nil)
 	return err
 }
@@ -451,7 +452,11 @@ func (m *Manager) runInstallLifecycleHooks(ctx context.Context, commits []instal
 		if s := m.settingsPayloadForHook(item.ID, item.Manifest.Settings); s != nil {
 			payload["settings"] = s
 		}
-		if err := invokeLifecycleHook(ctx, pluginDir, item.ID, item.Manifest.Hook, action, payload); err != nil {
+		proxyURL := ""
+		if item.Manifest.Speech != nil {
+			proxyURL = "https://github.com"
+		}
+		if err := invokeLifecycleHook(ctx, pluginDir, item.ID, item.Manifest.Hook, action, payload, proxyURL); err != nil {
 			for j := i; j < len(commits); j++ {
 				c := commits[j]
 				m.rollbackFailedPluginUpdate(c.ID, c.BackupDir, c.Existed, c.PrevEntry)
@@ -526,7 +531,7 @@ func (m *Manager) runUpdateLifecycleHook(ctx context.Context, id string, mf Mani
 	if s := m.settingsPayloadForHook(id, mf.Settings); s != nil {
 		payload["settings"] = s
 	}
-	return invokeLifecycleHook(ctx, pluginDir, id, mf.Hook, action, payload)
+	return invokeLifecycleHook(ctx, pluginDir, id, mf.Hook, action, payload, "")
 }
 
 // RemoveContext uninstalls a plugin directory and registry entry (running its optional
@@ -573,7 +578,7 @@ func (m *Manager) RemoveContext(ctx context.Context, id string) error {
 		if s := m.settingsPayloadForHook(id, settingFields); s != nil {
 			payload["settings"] = s
 		}
-		if err := invokeLifecycleHook(uctx, dirPath, id, hookSpec, lifecycleActionUninstall, payload); err != nil {
+		if err := invokeLifecycleHook(uctx, dirPath, id, hookSpec, lifecycleActionUninstall, payload, ""); err != nil {
 			log.Printf("warn: plugin %q uninstall hook failed (continuing removal): %v", id, err)
 		}
 	}

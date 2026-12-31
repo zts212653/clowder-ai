@@ -935,6 +935,7 @@
   position: absolute;
   inset: 0;
   z-index: 20;
+  container-type: inline-size;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -947,10 +948,34 @@
 .voice-src { margin-left: auto; font-size: 0.78571rem; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .voice-bar > .composer-stop-icon-btn { margin-left: auto; }
 .voice-src + .composer-stop-icon-btn { margin-left: 0; }
-@media (max-width: 520px) {
-  .voice-bar { gap: 4px; }
+@container (max-width: 280px) {
   .voice-src { display: none; }
   .voice-src + .composer-stop-icon-btn { margin-left: auto; }
+}
+@container (max-width: 200px) {
+  .voice-wave { display: none; }
+}
+@media (max-width: 600px) {
+  .composer-stage:has(.voice-bar), .composer-stage:has(.voice-pop) { z-index: 40; }
+  .voice-bar {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(12px + var(--safe-bottom, 0px));
+    height: 42px;
+    padding: 0 8px;
+    gap: 6px;
+    border-radius: 10px;
+    box-shadow: var(--shadow-pop);
+  }
+  .voice-pop {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(60px + var(--safe-bottom, 0px));
+    min-width: 0;
+    max-width: none;
+  }
 }
 .voice-pop { left: auto; right: 0; min-width: 280px; }
 .voice-pop-title { font-size: 0.92857rem; font-weight: 600; color: var(--ink-strong); }
