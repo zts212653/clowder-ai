@@ -11,6 +11,7 @@ import {
 import {
   isCompanionDailyTopic,
   isFriendTopic,
+  isSocialChatTopic,
   type ActiveAgentState,
   type Agent,
   type Approval,
@@ -305,6 +306,7 @@ function ChatComposerAndOverlays({
   const { L } = useI18n();
   const { topic, messages, agents, activeAgents } = props;
   const isCatGroup = Boolean(props.groupCtx);
+  const uploadFilesOnly = isCatGroup || isSocialChatTopic(topic);
   const isDirectFriendChat = Boolean(
     props.groupCtx && isDirectFriendGroup(props.groupCtx.group, props.groupCtx.myDeviceId),
   );
@@ -338,6 +340,7 @@ function ChatComposerAndOverlays({
           agents={composerAgents}
           isCatGroup={isCatGroup}
           isDirectFriendChat={isDirectFriendChat}
+          uploadFilesOnly={uploadFilesOnly}
           groupMembers={props.groupCtx?.group.members}
           works={works}
           harnesses={harnesses}
@@ -359,7 +362,8 @@ function ChatComposerAndOverlays({
           <div className="drop-overlay-card">
             <Upload size={22} />
             <span>
-              {dragCopy.dragMode === "ref" || (supportsDesktopFileDrop() && !relayClient.isRemoteMode())
+              {dragCopy.dragMode === "ref" ||
+              (supportsDesktopFileDrop() && !relayClient.isRemoteMode() && !uploadFilesOnly)
                 ? L("松手插入引用到输入框", "Drop to insert reference into composer")
                 : L("松手添加图片或文件到消息", "Drop to attach images or files")}
             </span>
@@ -696,7 +700,8 @@ export function ChatPane(props: ChatPaneProps) {
     attentionCursorRef.current = idx + 1;
     scroll.handleJumpToMessage(attentionTargets[idx], "smooth", "center");
   }, [attentionTargets, scroll.handleJumpToMessage]);
-  const dragCopy = useChatDragAndCopy({ topicId: topic.id, topicIdRef, composerRef });
+  const uploadFilesOnly = Boolean(props.groupCtx) || isSocialChatTopic(topic);
+  const dragCopy = useChatDragAndCopy({ topicId: topic.id, topicIdRef, composerRef, uploadFilesOnly });
   const cbs = useChatSendCallbacks(props, scroll.pinBottomForSend);
   const entryReadState = useTopicEntryReadState(topic);
   const derived = useChatPaneDerived({

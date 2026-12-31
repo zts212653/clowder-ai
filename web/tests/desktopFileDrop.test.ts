@@ -260,3 +260,73 @@ test("macOS screenshot thumbnail is attached as an image while ordinary files st
     assert.equal(failed.notices.length, 1);
   }
 });
+
+test("social chat (forceUpload) uploads dropped files as attachments instead of local paths on macOS and Windows", async (t) => {
+  let additionalCalls = 0;
+  let stale = false;
+  const fakeWindow: Record<string, unknown> = {
+    chrome: {
+      webview: {
+        postMessage: () => {},
+        postMessageWithAdditionalObjects: () => { additionalCalls++; },
+      },
+    },
+    requestAnimationFrame: (fn: () => void) => { fn(); return 0; },
+  };
+  stubGlobals(t, fakeWindow);
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    assert.equal(String(input), "http://127.0.0.1:49996/dropped-file/tok-coffee");
+    return new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "Content-Type": "image/png" } });
+  }) as typeof fetch;
+  setDesktopBridgeForTest({ bridgeUrl: "http://127.0.0.1:49996", token: "desk-secret", platform: "windows", canOpenSettings: true, supportsFileDrop: true });
+
+  // Windows WebView2 local social chat -> uploads DOM File directly without native path roundtrip.
+  const winDrop = makeMutableDataTransfer([new File([new Uint8Array([1, 2, 3])], "冰美式.png", { type: "image/png" })]);
+  const winComposer = makeFakeComposer();
+  handleComposerFileDrop({
+    dataTransfer: winDrop.dt,
+    clientX: 180,
+    clientY: 220,
+    target: "chat",
+    composer: winComposer.handle,
+    setNotice: () => {},
+    L: (zh) => zh,
+    forceUpload: true,
+  });
+  assert.equal(additionalCalls, 0);
+  assert.deepEqual(winComposer.paths, []);
+  assert.equal(winComposer.added.length, 1);
+  assert.equal(winComposer.added[0].files[0].name, "冰美式.png");
+
+  // macOS/Linux native drop in local social chat -> uploads real bytes via readToken, skips dirs with notice.
+  const macComposer = makeFakeComposer();
+  const notices: string[] = [];
+  applyDesktopDroppedItems(
+    [
+      { path: "/Users/demo/Downloads/冰美式.png", name: "冰美式.png", isDir: false, readToken: "tok-coffee" },
+      { path: "/Users/demo/Downloads/folder", name: "folder", isDir: true },
+    ],
+    macComposer.handle,
+    (msg) => notices.push(msg),
+    (zh) => zh,
+    { forceUpload: true, isStale: () => stale },
+  );
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(macComposer.paths, []);
+  assert.equal(macComposer.added.length, 1);
+  assert.equal(macComposer.added[0].files[0].name, "冰美式.png");
+  assert.match(notices[0] ?? "", /整个文件夹/);
+
+  // Switching topics before dropped-file read resolves discards the upload.
+  const staleComposer = makeFakeComposer();
+  stale = true;
+  applyDesktopDroppedItems(
+    [{ path: "/Users/demo/Downloads/冰美式.png", name: "冰美式.png", isDir: false, readToken: "tok-coffee" }],
+    staleComposer.handle,
+    () => {},
+    (zh) => zh,
+    { forceUpload: true, isStale: () => stale },
+  );
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(staleComposer.added.length, 0);
+});

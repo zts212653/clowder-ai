@@ -20,6 +20,7 @@ import {
   fetchAttachmentsAsFiles,
   writeTextToClipboard,
 } from "../../lib/messageCopy";
+import { relayClient } from "../../lib/relayClient";
 import {
   CLOWDER_FILE_REF_MIME,
   applyDesktopDroppedItems,
@@ -37,6 +38,7 @@ function detectDragMode(dt: DataTransfer): "none" | "files" | "ref" {
 function useChatCopyAndReuse(
   topicIdRef: MutableRefObject<string>,
   composerRef: RefObject<ComposerHandle | null>,
+  uploadFilesOnly: boolean,
 ) {
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -120,16 +122,20 @@ function useChatCopyAndReuse(
       }
       const atts = m.attachments ?? [];
       if (atts.length > 0) {
+        const originTopicId = topicIdRef.current;
         void fetchAttachmentsAsFiles(atts, api.fetchAttachment).then(({ files, fallbackPaths }) => {
+          if (topicIdRef.current !== originTopicId) return;
           if (files.length > 0) composerRef.current?.addFiles(files);
-          if (fallbackPaths.length > 0) composerRef.current?.insertLocalPaths(fallbackPaths);
+          if (fallbackPaths.length > 0 && !uploadFilesOnly && !relayClient.isRemoteMode()) {
+            composerRef.current?.insertLocalPaths(fallbackPaths);
+          }
           composerRef.current?.focus();
         });
       } else {
         composerRef.current?.focus();
       }
     },
-    [handleFillComposer, composerRef],
+    [topicIdRef, handleFillComposer, composerRef, uploadFilesOnly],
   );
 
   return {
@@ -145,8 +151,10 @@ function useChatCopyAndReuse(
 
 function useChatFileDrag(
   topicId: string,
+  topicIdRef: MutableRefObject<string>,
   composerRef: RefObject<ComposerHandle | null>,
   handleQuoteFile: (refText: string) => void,
+  uploadFilesOnly: boolean,
 ) {
   const { L } = useI18n();
   const [dragMode, setDragMode] = useState<"none" | "files" | "ref">("none");
@@ -164,12 +172,16 @@ function useChatFileDrag(
     return subscribeDesktopFilesDropped((ev) => {
       if (ev.target && ev.target !== "chat") return;
       if (ev.items.length === 0) return;
+      const originTopicId = topicIdRef.current;
       dragDepthRef.current = 0;
       setDragMode("none");
       setDropNotice("");
-      applyDesktopDroppedItems(ev.items, composerRef.current, setDropNotice, L);
+      applyDesktopDroppedItems(ev.items, composerRef.current, setDropNotice, L, {
+        forceUpload: uploadFilesOnly,
+        isStale: () => topicIdRef.current !== originTopicId,
+      });
     });
-  }, [composerRef, L]);
+  }, [topicIdRef, composerRef, uploadFilesOnly, L]);
 
   const dragHandlers = {
     onDragEnter: (e: DragEvent<HTMLElement>) => {
@@ -210,6 +222,7 @@ function useChatFileDrag(
         composer: composerRef.current,
         setNotice: setDropNotice,
         L,
+        forceUpload: uploadFilesOnly,
       });
     },
   };
@@ -221,12 +234,20 @@ export function useChatDragAndCopy({
   topicId,
   topicIdRef,
   composerRef,
+  uploadFilesOnly = false,
 }: {
   topicId: string;
   topicIdRef: MutableRefObject<string>;
   composerRef: RefObject<ComposerHandle | null>;
+  uploadFilesOnly?: boolean;
 }) {
-  const copyState = useChatCopyAndReuse(topicIdRef, composerRef);
-  const dragState = useChatFileDrag(topicId, composerRef, copyState.handleQuoteFile);
+  const copyState = useChatCopyAndReuse(topicIdRef, composerRef, uploadFilesOnly);
+  const dragState = useChatFileDrag(
+    topicId,
+    topicIdRef,
+    composerRef,
+    copyState.handleQuoteFile,
+    uploadFilesOnly,
+  );
   return { ...dragState, ...copyState };
 }

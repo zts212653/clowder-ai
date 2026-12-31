@@ -36,6 +36,7 @@ import {
 interface UseComposerAttachmentsArgs {
   draftKey: string;
   topicId?: string;
+  uploadFilesOnly?: boolean;
   draftRef: MutableRefObject<TopicDraft>;
   isFocusedRef: MutableRefObject<boolean>;
   editorRef: RefObject<RichComposerHandle | null>;
@@ -170,19 +171,24 @@ function handlePlainClipboardText({
   e,
   plain,
   explicitRange,
+  uploadFilesOnly,
   editorRef,
   pasteCounterRef,
   onDraftChange,
+  onSetSendError,
   enqueueFiles,
   insertLocalPathsAtRange,
   insertInlineTokensAtRange,
+  L,
 }: {
   e?: React.ClipboardEvent<HTMLDivElement>;
   plain: string;
   explicitRange?: { start: number; end: number };
+  uploadFilesOnly: boolean;
   editorRef: RefObject<RichComposerHandle | null>;
   pasteCounterRef: MutableRefObject<number>;
   onDraftChange: UseComposerAttachmentsArgs["onDraftChange"];
+  onSetSendError: (msg: string) => void;
   enqueueFiles: (files: File[], pastedTextMap?: Map<File, string>) => void;
   insertLocalPathsAtRange: (
     items: readonly (string | LocalPathInsertInput)[],
@@ -192,6 +198,7 @@ function handlePlainClipboardText({
     tokens: readonly string[],
     explicitRange?: { start: number; end: number },
   ) => void;
+  L: (zh: string, en: string) => string;
 }): boolean {
   const pastedMessage = resolvePastedUserMessage(plain);
   if (pastedMessage) {
@@ -210,7 +217,15 @@ function handlePlainClipboardText({
     void fetchAttachmentsAsFiles(pastedMessage.attachments, api.fetchAttachment).then(
       ({ files, fallbackPaths }) => {
         if (files.length > 0) enqueueFiles(files);
-        if (fallbackPaths.length > 0) insertLocalPathsAtRange(fallbackPaths);
+        if (fallbackPaths.length > 0) {
+          if (uploadFilesOnly || relayClient.isRemoteMode()) {
+            onSetSendError(
+              L("部分原附件已不存在，未能还原", "Some original attachments are no longer available"),
+            );
+          } else {
+            insertLocalPathsAtRange(fallbackPaths);
+          }
+        }
       },
     );
     return true;
@@ -263,6 +278,7 @@ function resolveComposerInsertRange(
 
 function useComposerTextInserters({
   draftKey,
+  uploadFilesOnly = false,
   draftRef,
   isFocusedRef,
   editorRef,
@@ -273,6 +289,7 @@ function useComposerTextInserters({
 }: Pick<
   UseComposerAttachmentsArgs,
   | "draftKey"
+  | "uploadFilesOnly"
   | "draftRef"
   | "isFocusedRef"
   | "editorRef"
@@ -367,9 +384,9 @@ function useComposerTextInserters({
   );
 
   const handlePickFilesClick = useCallback(() => {
-    if (relayClient.isRemoteMode()) {
+    if (relayClient.isRemoteMode() || uploadFilesOnly) {
       // Trigger browser file picker synchronously inside the user gesture so WKWebView/Safari
-      // never blocks the dialog and selected local files upload cleanly to the remote host.
+      // never blocks the dialog and selected local files upload as real attachments.
       fileInputRef.current?.click();
       return;
     }
@@ -385,7 +402,7 @@ function useComposerTextInserters({
       .finally(() => {
         pickingFilesRef.current = false;
       });
-  }, [insertLocalPathsAtRange, fileInputRef]);
+  }, [uploadFilesOnly, insertLocalPathsAtRange, fileInputRef]);
 
   return { insertInlineTokensAtRange, insertLocalPathsAtRange, handlePickFilesClick };
 }
@@ -462,7 +479,15 @@ function useComposerAttachmentMutations({
 }
 
 export function useComposerAttachments(args: UseComposerAttachmentsArgs) {
-  const { topicId, draftRef, editorRef, onDraftChange, onSetSendError, onClearNotice } = args;
+  const {
+    topicId,
+    uploadFilesOnly = false,
+    draftRef,
+    editorRef,
+    onDraftChange,
+    onSetSendError,
+    onClearNotice,
+  } = args;
   const { L } = useI18n();
   const pasteCounterRef = useRef(0);
   const boundHostIdRef = useRef(relayClient.getActiveHostId());
@@ -531,7 +556,7 @@ export function useComposerAttachments(args: UseComposerAttachmentsArgs) {
           editorRef.current?.insertTextAtSelection(plain.replace(/\r\n/g, "\n"), savedSel);
         }
       };
-      if (relayClient.isRemoteMode()) {
+      if (relayClient.isRemoteMode() || uploadFilesOnly) {
         fallbackToFilesOrText();
         return true;
       }
@@ -553,12 +578,15 @@ export function useComposerAttachments(args: UseComposerAttachmentsArgs) {
         e: opts?.event,
         plain,
         explicitRange: opts?.explicitRange,
+        uploadFilesOnly,
         editorRef,
         pasteCounterRef,
         onDraftChange,
+        onSetSendError,
         enqueueFiles,
         insertLocalPathsAtRange: inserters.insertLocalPathsAtRange,
         insertInlineTokensAtRange: inserters.insertInlineTokensAtRange,
+        L,
       });
     }
     return false;
