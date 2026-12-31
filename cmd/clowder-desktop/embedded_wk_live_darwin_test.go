@@ -11,6 +11,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unsafe"
@@ -336,11 +337,18 @@ func TestDarwinWKContentWorldLive(t *testing.T) {
 }
 
 func TestDarwinSideButtonsLive(t *testing.T) {
+	held := make(chan struct{})
+	finishFirst := sync.OnceFunc(func() { close(held) })
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, "<!doctype html><title>%s</title>", r.URL.Path)
+		fmt.Fprintf(w, "<!doctype html><title>%s</title>%s", r.URL.Path, strings.Repeat(" ", 4096))
+		w.(http.Flusher).Flush()
+		if r.URL.Path == "/one" {
+			<-held
+		}
 	}))
 	defer site.Close()
+	defer finishFirst()
 
 	var win unsafe.Pointer
 	runOnMain(func() {
@@ -403,7 +411,15 @@ func TestDarwinSideButtonsLive(t *testing.T) {
 		native.Present(tab.TabID, 0, 0, 800, 300)
 	})
 	tabTitle := func() string { return tab.Title }
+	loading := func() string { return fmt.Sprint(tab.Loading) }
 	waitFor("first page", "/one", tabTitle)
+	for _, button := range []int{3, 4} {
+		runOnMain(func() { darwinTestSideInput(win, 400, 480, button, false) })
+	}
+	time.Sleep(300 * time.Millisecond)
+	waitFor("nowhere to go while loading", "true", loading)
+	finishFirst()
+	waitFor("first page done", "false", loading)
 	runOnMain(func() { native.Navigate(tab.TabID, site.URL+"/two") })
 	waitFor("second page", "/two", tabTitle)
 

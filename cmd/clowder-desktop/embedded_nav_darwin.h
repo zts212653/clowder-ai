@@ -12,8 +12,9 @@ static WKWebView *clowderNavWebViewUnder(NSEvent *event) {
 // decides what Back means there. That also covers previews, whose frames keep real clicks to themselves.
 void clowderNavInstall(void *nsWindowPtr) {
     static id monitor = nil;
-    NSWindow *window = (NSWindow *)nsWindowPtr;
-    if (window == nil || monitor != nil) return;
+    static NSWindow *window = nil;
+    window = (NSWindow *)nsWindowPtr;
+    if (monitor != nil) return;
     NSEventMask mask = NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp | NSEventMaskSwipe;
     monitor = [[NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *event) {
         if (event.window != window || window.attachedSheet != nil) return event;
@@ -26,7 +27,9 @@ void clowderNavInstall(void *nsWindowPtr) {
 
         if ([(id)page.navigationDelegate isKindOfClass:[ClowderEBTabDelegate class]]) {
             ClowderEBTabDelegate *owner = (ClowderEBTabDelegate *)page.navigationDelegate;
-            if (owner.tab != nil) clowderEBAction(owner.host, owner.tab.tabID.UTF8String, button == 3 ? 2 : 3);
+            // With nowhere to go, the action would report the page still loading as cancelled.
+            BOOL canGo = button == 3 ? page.canGoBack : page.canGoForward;
+            if (canGo && owner.tab != nil) clowderEBAction(owner.host, owner.tab.tabID.UTF8String, button == 3 ? 2 : 3);
             return nil;
         }
         NSString *click = [NSString stringWithFormat:
