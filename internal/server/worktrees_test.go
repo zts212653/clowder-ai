@@ -541,3 +541,78 @@ func TestRepoWorktreeContainerScan(t *testing.T) {
 		}
 	}
 }
+
+func TestWorktreeBareLayoutMixedParentAndCancellation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	// 1. Bare repo with linked worktrees nested inside project.git (project.git/main & project.git/task).
+	bare := filepath.Join(t.TempDir(), "project.git")
+	mustRunGit(t, filepath.Dir(bare), "init", "--bare", "-b", "main", bare)
+	mainWT, taskWT := filepath.Join(bare, "main"), filepath.Join(bare, "task")
+	mustRunGit(t, bare, "worktree", "add", "--orphan", "-b", "main", mainWT)
+	mustRunGit(t, mainWT, "commit", "--allow-empty", "-m", "base")
+	mustRunGit(t, mainWT, "worktree", "add", "-b", "feat/task", taskWT)
+
+	s := new(Server)
+	mainProj := []store.Project{{ID: "p-main", Name: "main", Path: mainWT}}
+	if views := s.inspectRepos(ctx, mainProj, "tp"); len(views) != 1 || len(views[0].Worktrees) != 2 {
+		t.Fatalf("expected 2 worktrees for bare-nested worktree, got %+v", views)
+	}
+	if statuses := s.inspectTopicGitRepos(ctx, store.Topic{ID: "tp", Projects: mainProj}, "working"); len(statuses) != 2 {
+		t.Fatalf("expected 2 git statuses for bare-nested worktree, got %+v", statuses)
+	}
+	if roots := s.topicWorktreeRoots(ctx, store.Topic{Projects: []store.Project{{ID: "bare", Path: bare}}}); len(roots) != 0 {
+		t.Fatalf("bare repo root must not inherit sibling roots: %v", roots)
+	}
+
+	// 2. Mixed parent + child attachment keeps attribution parity between /worktrees and /git/status.
+	parent := t.TempDir()
+	child := filepath.Join(parent, "repo")
+	mustRunGit(t, parent, "init", "-b", "main", child)
+	mustRunGit(t, child, "commit", "--allow-empty", "-m", "base")
+	wt := filepath.Join(parent, "repo-wt")
+	mustRunGit(t, child, "worktree", "add", "-b", "feat/mixed", wt)
+
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.CreateAgent(ctx, store.Agent{ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "claude", Available: true}); err != nil {
+		t.Fatal(err)
+	}
+	pParent, _ := st.EnsureProject(ctx, "parent", parent)
+	pChild, _ := st.EnsureProject(ctx, "repo", child)
+	tpParentOnly, _ := st.CreateTopic(ctx, store.Topic{Title: "parent-only"}, []string{pParent.ID})
+	_, _ = st.CreateMessage(ctx, store.Message{
+		TopicID: tpParentOnly.ID, SenderType: store.SenderAgent, AgentID: "claude",
+		Content: "cd \"" + wt + "\" && git status", Status: store.StatusComplete,
+	})
+	srv := &Server{store: st, engine: engine.New(st, runtime.NewDefaultRegistry())}
+	mixedProjects := []store.Project{pParent, pChild}
+	wtViews := srv.inspectRepos(ctx, mixedProjects, "tp-mixed")
+	gitStatuses := srv.inspectTopicGitRepos(ctx, store.Topic{ID: "tp-mixed", Projects: mixedProjects}, "working")
+	var wtTopic, gitTopic string
+	for _, w := range wtViews[0].Worktrees {
+		if !w.IsMain {
+			wtTopic = w.TopicID
+		}
+	}
+	for _, gs := range gitStatuses {
+		if gs.IsWorktree {
+			gitTopic = gs.TopicID
+		}
+	}
+	if wtTopic != tpParentOnly.ID || gitTopic != tpParentOnly.ID {
+		t.Fatalf("attribution mismatch on mixed mount: worktrees=%q git/status=%q want=%q", wtTopic, gitTopic, tpParentOnly.ID)
+	}
+
+	// 3. Pre-canceled context aborts views cleanly.
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	inspection, _ := srv.prepareRepos(ctx, []store.Project{pChild}, "tp")
+	if views := inspection.views(canceled, "tp", nil); len(views) != 0 {
+		t.Fatalf("expected canceled views to stop early, got %+v", views)
+	}
+}

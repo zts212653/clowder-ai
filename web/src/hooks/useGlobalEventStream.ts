@@ -115,6 +115,32 @@ function useNotificationDispatcherLifecycle(params: {
   return dispatcherRef;
 }
 
+function sharesProject(a?: Topic["projects"], b?: Topic["projects"]): boolean {
+  return Boolean(a?.length && b?.length && a.some((pa) => b.some((pb) => pa.id === pb.id || pa.path === pb.path)));
+}
+
+function shouldRefreshWorktreesOnTopicUpdate(
+  prev: Topic | undefined,
+  resolved: Topic,
+  curTopicId: string,
+  curTopic: Topic | undefined,
+): boolean {
+  const isRelated =
+    resolved.id === curTopicId ||
+    sharesProject(resolved.projects, curTopic?.projects) ||
+    sharesProject(prev?.projects, curTopic?.projects);
+  if (!isRelated) return false;
+  if (!prev) return true;
+  const sameProjects =
+    prev.projects.length === resolved.projects.length &&
+    prev.projects.every((p, i) => p.id === resolved.projects[i].id && p.path === resolved.projects[i].path);
+  const prevAgents = prev.activeAgentIds ?? [];
+  const nextAgents = resolved.activeAgentIds ?? [];
+  const sameAgents =
+    prevAgents.length === nextAgents.length && prevAgents.every((id, i) => id === nextAgents[i]);
+  return prev.status !== resolved.status || prev.archived !== resolved.archived || !sameProjects || !sameAgents;
+}
+
 export function handleTopicUpdatedEvent(
   updated: Topic,
   ctx: {
@@ -156,8 +182,14 @@ export function handleTopicUpdatedEvent(
     }
   }
   workspace.updateKnownTopic(resolved);
-  if (worktrees.worktreeTopicRef.current) {
-    worktrees.scheduleWorktreeRefresh(worktrees.worktreeTopicRef.current);
+  const curWorktreeTopicId = worktrees.worktreeTopicRef.current;
+  if (curWorktreeTopicId) {
+    const curTopic =
+      workspace.knownTopicsRef.current.get(curWorktreeTopicId) ??
+      (workspace.externalTopicRef.current?.id === curWorktreeTopicId ? workspace.externalTopicRef.current : undefined);
+    if (shouldRefreshWorktreesOnTopicUpdate(prev, resolved, curWorktreeTopicId, curTopic)) {
+      worktrees.scheduleWorktreeRefresh(curWorktreeTopicId);
+    }
   }
 }
 

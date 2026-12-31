@@ -97,7 +97,7 @@ interface TopicEventHandlersParams {
 export function buildTopicMetaEventHandlers(params: TopicEventHandlersParams) {
   const {
     topicId, topicCacheKey, isCancelled, creatingNewTopicRef, promptedAuthMsgIdsRef,
-    fsTreeListenerRef, scheduleWorktreeRefresh, onTopicUpdated, removeKnownTopic, isInSocialSpace, topicsRef,
+    fsTreeListenerRef, onTopicUpdated, removeKnownTopic, isInSocialSpace, topicsRef,
     setActiveTopicId, setTopicActive, setTopicQueue, setLoginRequest,
     recordAgentStatus,
   } = params;
@@ -116,7 +116,6 @@ export function buildTopicMetaEventHandlers(params: TopicEventHandlersParams) {
       if (isCancelled()) return;
       recordAgentStatus?.(st);
       setTopicActive((prev) => applyAgentStatusChange(prev, topicId, topicCacheKey, st));
-      scheduleWorktreeRefresh(topicId);
     },
     onQueueUpdated: (q: TopicQueueSnapshot) => {
       if (!isCancelled() && q.topicId === topicId) setTopicQueue(q);
@@ -158,6 +157,7 @@ function buildTopicEventHandlers(
     onError: onStreamError,
     onMessageCreated: (m) => {
       dispatchStreamEvent({ type: "message_created", message: m });
+      if (m.senderType === "agent") scheduleWorktreeRefresh(topicId);
     },
     onDelta: (d) => {
       dispatchStreamEvent(
@@ -170,7 +170,6 @@ function buildTopicEventHandlers(
         { type: "tool_event", data: d },
         { agentId: d.agentId, timestamp: d.event.timestamp, messageId: d.messageId },
       );
-      if (d.event.type === "tool_use") scheduleWorktreeRefresh(topicId);
     },
     onToolProgress: (d) => {
       dispatchStreamEvent(

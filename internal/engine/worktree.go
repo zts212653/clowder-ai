@@ -107,7 +107,7 @@ func resolveCandidatePath(raw, cwd string) string {
 
 func extractPathsFromCommand(cmdText, cwd string) []string {
 	cmdText = strings.TrimSpace(cmdText)
-	if cmdText == "" {
+	if cmdText == "" || (!strings.ContainsAny(cmdText, `/\`) && !strings.Contains(cmdText, "..")) {
 		return nil
 	}
 	var out []string
@@ -165,35 +165,50 @@ func extractPathsFromToolInput(toolName, rawInput, cwd string) []string {
 	return extractPathsFromCommand(raw, cwd)
 }
 
-// PrepareWorktreeSignals reads history once per request. The returned function
-// overlays current busy slots each time a removal is checked.
-func (e *Engine) PrepareWorktreeSignals(ctx context.Context, projectRoots []string) (func() ([]WorktreeAgentSignal, error), error) {
+// PrepareWorktreeSignals reads history once per request when includeHistory is true.
+// The returned function overlays current busy slots each time attribution or removal is checked.
+func (e *Engine) PrepareWorktreeSignals(ctx context.Context, projectRoots []string, includeHistory bool) (func() ([]WorktreeAgentSignal, error), error) {
 	if e == nil || e.store == nil {
 		return nil, errors.New("worktree signals unavailable")
 	}
-	rootSet := buildWorktreeRootSet(projectRoots)
 
-	topics, err := e.store.ListTopics(ctx)
-	if err != nil {
-		return nil, err
-	}
-	agents, err := e.listResolvedAgents(ctx)
-	if err != nil {
-		return nil, err
-	}
-	agentMap := make(map[string]store.Agent, len(agents))
-	for _, a := range agents {
-		agentMap[a.ID] = a
+	var agentMap map[string]store.Agent
+	ensureAgentMap := func() (map[string]store.Agent, error) {
+		if agentMap != nil {
+			return agentMap, nil
+		}
+		agents, err := e.listResolvedAgents(ctx)
+		if err != nil {
+			return nil, err
+		}
+		agentMap = make(map[string]store.Agent, len(agents))
+		for _, a := range agents {
+			agentMap[a.ID] = a
+		}
+		return agentMap, nil
 	}
 
-	topicMap, relatedTopics := selectRelatedWorktreeTopics(topics, rootSet)
 	history := map[worktreeSigKey]*WorktreeAgentSignal{}
-	if err := e.mergeHistoricalWorktreeSignals(ctx, relatedTopics, agentMap, history); err != nil {
-		return nil, err
+	if includeHistory && len(projectRoots) > 0 {
+		relatedTopics, err := e.findRelatedWorktreeTopics(ctx, projectRoots)
+		if err != nil {
+			return nil, err
+		}
+		if len(relatedTopics) > 0 {
+			am, err := ensureAgentMap()
+			if err != nil {
+				return nil, err
+			}
+			if err := e.mergeHistoricalWorktreeSignals(ctx, relatedTopics, am, history); err != nil {
+				return nil, err
+			}
+		}
 	}
+
+	topicCache := map[string]store.Topic{}
 	return func() ([]WorktreeAgentSignal, error) {
 		signalsByKey := map[worktreeSigKey]*WorktreeAgentSignal{}
-		if err := e.collectLiveWorktreeSignals(ctx, topicMap, agentMap, signalsByKey); err != nil {
+		if err := e.collectLiveWorktreeSignals(ctx, topicCache, ensureAgentMap, signalsByKey); err != nil {
 			return nil, err
 		}
 		for key, old := range history {
@@ -240,48 +255,45 @@ func buildWorktreeRootSet(projectRoots []string) map[string]struct{} {
 	return rootSet
 }
 
-func selectRelatedWorktreeTopics(topics []store.Topic, rootSet map[string]struct{}) (map[string]store.Topic, []store.Topic) {
-	topicMap := make(map[string]store.Topic, len(topics))
-	relatedTopics := make([]store.Topic, 0, len(topics))
-	for _, tp := range topics {
-		topicMap[tp.ID] = tp
-		matched := false
-		for _, p := range tp.Projects {
-			if procutil.IsUNCOrDevicePath(p.Path) {
-				continue
-			}
-			cp := cleanProjectPath(p.Path)
-			if _, ok := rootSet[procutil.PathKey(cp)]; ok {
-				matched = true
-				break
-			}
-			if !procutil.IsUNCOrDevicePath(cp) {
-				if eval, err := procutil.EvalPath(cp); err == nil {
-					if _, ok := rootSet[procutil.PathKey(filepath.Clean(eval))]; ok {
-						matched = true
-						break
-					}
-				}
-			}
+func matchWorktreeProjectIDs(projects []store.Project, rootSet map[string]struct{}) []string {
+	var matched []string
+	for _, p := range projects {
+		if procutil.IsUNCOrDevicePath(p.Path) {
+			continue
 		}
-		if matched {
-			relatedTopics = append(relatedTopics, tp)
+		cp := cleanProjectPath(p.Path)
+		if _, ok := rootSet[procutil.PathKey(cp)]; ok {
+			matched = append(matched, p.ID)
+			continue
+		}
+		if eval, err := procutil.EvalPath(cp); err == nil {
+			if _, ok := rootSet[procutil.PathKey(filepath.Clean(eval))]; ok {
+				matched = append(matched, p.ID)
+			}
 		}
 	}
+	return matched
+}
 
-	// Sort related topics newest first so history scan stays bounded and fast.
-	sort.Slice(relatedTopics, func(i, j int) bool {
-		return relatedTopics[i].UpdatedAt.After(relatedTopics[j].UpdatedAt)
-	})
-	if len(relatedTopics) > maxHistoryTopicsScan {
-		relatedTopics = relatedTopics[:maxHistoryTopicsScan]
+func (e *Engine) findRelatedWorktreeTopics(ctx context.Context, projectRoots []string) ([]store.WorktreeSignalTopic, error) {
+	rootSet := buildWorktreeRootSet(projectRoots)
+	if len(rootSet) == 0 {
+		return nil, nil
 	}
-	return topicMap, relatedTopics
+	projects, err := e.store.ListProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	matchedProjectIDs := matchWorktreeProjectIDs(projects, rootSet)
+	if len(matchedProjectIDs) == 0 {
+		return nil, nil
+	}
+	return e.store.ListWorktreeSignalTopics(ctx, matchedProjectIDs, maxHistoryTopicsScan)
 }
 
 func (e *Engine) collectLiveWorktreeSignals(
 	ctx context.Context, topicMap map[string]store.Topic,
-	agentMap map[string]store.Agent,
+	ensureAgentMap func() (map[string]store.Agent, error),
 	signalsByKey map[worktreeSigKey]*WorktreeAgentSignal,
 ) error {
 	e.mu.Lock()
@@ -303,16 +315,37 @@ func (e *Engine) collectLiveWorktreeSignals(
 		})
 	}
 	e.mu.Unlock()
+	if len(liveSlots) == 0 {
+		return nil
+	}
+	agentMap, err := ensureAgentMap()
+	if err != nil {
+		return err
+	}
+	var missingIDs []string
+	seenMissing := map[string]struct{}{}
+	for _, ls := range liveSlots {
+		if _, ok := topicMap[ls.topicID]; !ok {
+			if _, queued := seenMissing[ls.topicID]; !queued {
+				seenMissing[ls.topicID] = struct{}{}
+				missingIDs = append(missingIDs, ls.topicID)
+			}
+		}
+	}
+	if len(missingIDs) > 0 {
+		loaded, err := e.store.ListWorktreeLiveTopicsByIDs(ctx, missingIDs)
+		if err != nil {
+			return err
+		}
+		for id, tp := range loaded {
+			topicMap[id] = tp
+		}
+	}
 
 	for _, ls := range liveSlots {
 		tp, ok := topicMap[ls.topicID]
 		if !ok {
-			var err error
-			tp, err = e.store.GetTopic(ctx, ls.topicID)
-			if err != nil {
-				return err
-			}
-			topicMap[ls.topicID] = tp
+			continue
 		}
 		ag := agentMap[ls.agentID]
 		displayName := ag.DisplayName
@@ -343,24 +376,24 @@ func (e *Engine) collectLiveWorktreeSignals(
 
 func (e *Engine) mergeHistoricalWorktreeSignals(
 	ctx context.Context,
-	relatedTopics []store.Topic,
+	relatedTopics []store.WorktreeSignalTopic,
 	agentMap map[string]store.Agent,
 	signalsByKey map[worktreeSigKey]*WorktreeAgentSignal,
 ) error {
 	for _, tp := range relatedTopics {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		// Only the newest maxHistoryMsgsPerScan messages can contribute worktree signals;
-		// read that bounded window via the (topic_id, seq) index instead of loading all history.
-		msgs, mErr := e.store.ListRecentMessages(ctx, tp.ID, maxHistoryMsgsPerScan)
+		// read that bounded window via the (topic_id, seq) index with slim agent projection.
+		msgs, mErr := e.store.ListRecentWorktreeSignalMessages(ctx, tp.ID, maxHistoryMsgsPerScan)
 		if mErr != nil {
 			return mErr
 		}
 		if len(msgs) == 0 {
 			continue
 		}
-		primaryCwd := ""
-		if len(tp.Projects) > 0 {
-			primaryCwd = cleanProjectPath(tp.Projects[0].Path)
-		}
+		primaryCwd := cleanProjectPath(tp.PrimaryProjectPath)
 		for i := 0; i < len(msgs); i++ {
 			mergeMessageWorktreeSignal(tp, msgs[i], primaryCwd, agentMap, signalsByKey)
 		}
@@ -369,18 +402,18 @@ func (e *Engine) mergeHistoricalWorktreeSignals(
 }
 
 func mergeMessageWorktreeSignal(
-	tp store.Topic,
-	m store.Message,
+	tp store.WorktreeSignalTopic,
+	m store.WorktreeSignalMessage,
 	primaryCwd string,
 	agentMap map[string]store.Agent,
 	signalsByKey map[worktreeSigKey]*WorktreeAgentSignal,
 ) {
-	if m.SenderType != store.SenderAgent || m.AgentID == "" {
+	if m.AgentID == "" {
 		return
 	}
 	var msgPaths []string
-	for _, te := range m.ToolEvents {
-		if te.Type == "tool_use" && te.Input != "" {
+	for _, te := range m.ToolUses {
+		if te.Input != "" {
 			msgPaths = appendRecentPaths(msgPaths, extractPathsFromToolInput(te.ToolName, te.Input, primaryCwd), maxRecentPathsPerSlot)
 		}
 	}

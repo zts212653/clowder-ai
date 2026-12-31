@@ -254,6 +254,78 @@ func (s *Store) ListRecentMessages(ctx context.Context, topicID string, limit in
 	return out, nil
 }
 
+// WorktreeSignalToolUse carries only the tool_use fields needed to extract candidate paths.
+type WorktreeSignalToolUse struct {
+	ToolName string `json:"toolName"`
+	Input    string `json:"input"`
+}
+
+// WorktreeSignalMessage is the slim projection of an agent message for worktree attribution,
+// skipping thinking, tool_result payloads, attachments, and non-agent rows.
+type WorktreeSignalMessage struct {
+	AgentID   string
+	Content   string
+	ToolUses  []WorktreeSignalToolUse
+	CreatedAt time.Time
+}
+
+// ListRecentWorktreeSignalMessages scans the newest limit messages of a topic via
+// idx_messages_topic_seq, filters to agent rows, and extracts only tool_use entries in SQL.
+func (s *Store) ListRecentWorktreeSignalMessages(ctx context.Context, topicID string, limit int) ([]WorktreeSignalMessage, error) {
+	if limit <= 0 {
+		limit = 16
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		WITH recent AS (
+			SELECT seq, sender_type, agent_id, content, tool_events_json, created_at
+			FROM messages
+			WHERE topic_id = ?
+			ORDER BY seq DESC
+			LIMIT ?
+		)
+		SELECT r.agent_id, r.content,
+			CASE
+				WHEN r.tool_events_json != '' AND r.tool_events_json != '[]'
+				 AND instr(r.tool_events_json, '"tool_use"') > 0
+				 AND json_valid(r.tool_events_json)
+				 AND json_type(r.tool_events_json) = 'array'
+				THEN COALESCE((
+					SELECT json_group_array(json_object(
+						'toolName', COALESCE(j.value->>'toolName', ''),
+						'input', COALESCE(j.value->>'input', '')
+					))
+					FROM json_each(r.tool_events_json) j
+					WHERE j.type = 'object'
+					  AND j.value->>'type' = 'tool_use'
+					  AND COALESCE(j.value->>'input', '') != ''
+				), '[]')
+				ELSE '[]'
+			END,
+			r.created_at
+		FROM recent r
+		WHERE r.sender_type = 'agent' AND r.agent_id != ''
+		ORDER BY r.seq ASC`, topicID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []WorktreeSignalMessage{}
+	for rows.Next() {
+		var m WorktreeSignalMessage
+		var toolUsesRaw, createdRaw string
+		if err := rows.Scan(&m.AgentID, &m.Content, &toolUsesRaw, &createdRaw); err != nil {
+			return nil, err
+		}
+		m.CreatedAt = parseStoreTime(createdRaw)
+		if toolUsesRaw != "" && toolUsesRaw != "[]" {
+			unmarshalJSON(toolUsesRaw, &m.ToolUses)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // RoutingHistoryMessage is the slim routing projection of a topic's message history:
 // routing decisions only need channel / sender / agent / status, and the raw content is
 // loaded solely for non-DM user messages (for `@` mention fallback). Thinking, tool events,

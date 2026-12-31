@@ -8,8 +8,8 @@ import (
 
 func TestWorktreeTopicDriveCase(t *testing.T) {
 	t.Parallel()
-	_, topics := selectRelatedWorktreeTopics([]store.Topic{{Projects: []store.Project{{Path: "e:/Repo"}}}}, buildWorktreeRootSet([]string{"E:/repo"}))
-	if len(topics) != 1 {
-		t.Fatal(topics)
+	matched := matchWorktreeProjectIDs([]store.Project{{ID: "p1", Path: "e:/Repo"}}, buildWorktreeRootSet([]string{"E:/repo"}))
+	if len(matched) != 1 || matched[0] != "p1" {
+		t.Fatal(matched)
 	}
 }

@@ -76,10 +76,25 @@ test("worktree scans follow chat visibility without losing cleanup receipts", as
     await act(async () => { t.mock.timers.runAll(); });
     assert.equal(bSignal?.aborted, false);
     await loadWorktrees("B");
-    await render("B", false, 2);
-    assert.equal(bSignal?.aborted, true);
+    // Coalesced refresh queued during in-flight scan waits for debounce instead of immediate recursion.
+    const pending2 = Promise.withResolvers<unknown[]>();
+    let bSignal2: AbortSignal | undefined;
+    const origGet = api.getTopicWorktrees;
+    api.getTopicWorktrees = async (id: string, abort: AbortSignal) => {
+      scans.push(id);
+      bSignal2 = abort;
+      return pending2.promise;
+    };
     await act(async () => { pending.resolve([]); });
     assert.deepEqual(scans, ["A", "A", "A", "A", "B"]);
+    await act(async () => { t.mock.timers.tick(1499); });
+    assert.deepEqual(scans, ["A", "A", "A", "A", "B"]);
+    await act(async () => { t.mock.timers.tick(1); });
+    assert.deepEqual(scans, ["A", "A", "A", "A", "B", "B"]);
+    await render("B", false, 2);
+    assert.equal(bSignal2?.aborted, true);
+    api.getTopicWorktrees = origGet;
+    await act(async () => { pending2.resolve([]); });
   });
 });
 
@@ -211,4 +226,62 @@ test("multi-worktree change grouping prioritizes current topic, preserves commit
   assert.deepEqual(subView.activeGroups.map((g) => g.repo.dirName), ["libs/alpha", "libs/locked"]);
   assert.deepEqual(subView.cleanRepos.map((r) => r.dirName), ["libs/beta", "super"]);
   assert.deepEqual(partitionChangeRepos(subRepos, "working", "locked").activeGroups.map((g) => g.repo.dirName), ["libs/locked"]);
+});
+
+test("scene git changes issues 1 status call on topic switch and refreshes git subdirs and newly attached repos", async (t) => {
+  await withViteSSR(async (vite) => {
+    const { useTopicWorktrees } = await vite.ssrLoadModule("/src/hooks/useTopicWorktrees.ts");
+    const { useSceneGitChanges } = await vite.ssrLoadModule("/src/components/scene/ScenePanel.tsx");
+    const { api } = await vite.ssrLoadModule("/src/lib/api.ts");
+    const restore = installGlobals({ window: globalThis, HTMLIFrameElement: class {}, IS_REACT_ACT_ENVIRONMENT: true });
+    const root = createRoot(Object.assign(new EventTarget(), {
+      nodeType: 1, tagName: "DIV", ownerDocument: new EventTarget(),
+    }) as unknown as HTMLElement);
+    t.after(async () => { await act(async () => root.unmount()); restore(); });
+
+    const gitCalls: string[] = [];
+    let wtReply: unknown[] = [{ projectId: "p1", isGitRepo: true, worktrees: [] }];
+    let gitReply: unknown[] = [{ projectId: "p1", isGitRepo: true, files: [{ relPath: "a.ts" }] }];
+    api.getTopicWorktrees = async () => [...wtReply];
+    api.getTopicGitStatus = async (id: string) => { gitCalls.push(id); return [...gitReply]; };
+
+    let wtState!: ReturnType<typeof import("../src/hooks/useTopicWorktrees.ts").useTopicWorktrees>;
+    let gitState!: ReturnType<typeof import("../src/components/scene/ScenePanel.tsx").useSceneGitChanges>;
+    function Probe({ id, projects }: { id: string; projects: ReturnType<typeof makeProject>[] }) {
+      const topic = makeTopic({ id, projects });
+      wtState = useTopicWorktrees({ activeTopic: topic, activeTopicId: id, viewingActiveChat: true, creatingNewTopic: false, fsReconnectTick: 0 });
+      gitState = useSceneGitChanges(id, projects.map((p) => p.path).join("\0"), 0, wtState.worktreeReposSnapshot);
+      return null;
+    }
+    const render = (id: string, projects: ReturnType<typeof makeProject>[]) =>
+      act(async () => root.render(createElement(Probe, { id, projects })));
+
+    // 1. Switching between two Git topics triggers exactly 1 /git/status per topic (not 3).
+    await render("A", [makeProject({ id: "p1", path: "/repo-a" })]);
+    assert.deepEqual(gitCalls, ["A"]);
+    await render("B", [makeProject({ id: "p2", path: "/repo-b" })]);
+    assert.deepEqual(gitCalls, ["A", "B"]);
+
+    // 2. Git subdir returns worktrees=[] while git/status has isGitRepo=true; subsequent refreshes must still update.
+    wtReply = [];
+    gitReply = [{ projectId: "p3", isGitRepo: true, files: [{ relPath: "sub.ts" }] }];
+    await render("C", [makeProject({ id: "p3", path: "/repo/sub" })]);
+    assert.equal(gitState.changeCount, 1);
+    gitReply = [{ projectId: "p3", isGitRepo: true, files: [{ relPath: "sub.ts" }, { relPath: "sub2.ts" }] }];
+    await act(async () => { await wtState.loadWorktrees("C", true); });
+    assert.equal(gitState.changeCount, 2);
+
+    // 3. Plain non-git dir skips empty refreshes, then adding a Git repo refreshes immediately.
+    wtReply = [];
+    gitReply = [{ projectId: "p4", isGitRepo: false, files: [] }];
+    await render("D", [makeProject({ id: "p4", path: "/plain" })]);
+    const callsBefore = gitCalls.length;
+    await act(async () => { await wtState.loadWorktrees("D", true); });
+    assert.equal(gitCalls.length, callsBefore);
+    wtReply = [{ projectId: "p5", isGitRepo: true, worktrees: [] }];
+    gitReply = [{ projectId: "p4", isGitRepo: false, files: [] }, { projectId: "p5", isGitRepo: true, files: [{ relPath: "new.ts" }] }];
+    await render("D", [makeProject({ id: "p4", path: "/plain" }), makeProject({ id: "p5", path: "/git-added" })]);
+    assert.equal(gitState.changeCount, 1);
+    assert.equal(gitCalls.length, callsBefore + 1);
+  });
 });

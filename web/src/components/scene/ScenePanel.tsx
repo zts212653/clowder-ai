@@ -67,8 +67,9 @@ interface ScenePanelProps {
   resizer?: ReactNode;
 }
 
-function useSceneGitChanges(
+export function useSceneGitChanges(
   topicId: string,
+  projectsKey: string,
   fsReconnectTick: number,
   worktreeRepos?: ProjectWorktrees[],
 ) {
@@ -83,6 +84,11 @@ function useSceneGitChanges(
   }>({ topicId: "", scope: "working", repos: [], loading: false, loaded: false, error: null });
   const gitRequestSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const gitStatusMetaRef = useRef<{ topicId: string; loaded: boolean; hasGitRepo: boolean }>({
+    topicId: "",
+    loaded: false,
+    hasGitRepo: false,
+  });
   const prevWorktreesRef = useRef<{ topicId: string; repos: ProjectWorktrees[] | undefined }>({
     topicId: "",
     repos: undefined,
@@ -96,6 +102,12 @@ function useSceneGitChanges(
     async (silent = false) => {
       const seq = ++gitRequestSeqRef.current;
       abortRef.current?.abort();
+      if (!projectsKey) {
+        abortRef.current = null;
+        gitStatusMetaRef.current = { topicId, loaded: true, hasGitRepo: false };
+        setGitState({ topicId, scope: diffScope, repos: [], loading: false, loaded: true, error: null });
+        return;
+      }
       const controller = new AbortController();
       abortRef.current = controller;
       if (!silent) {
@@ -108,10 +120,16 @@ function useSceneGitChanges(
       try {
         const repos = await api.getTopicGitStatus(topicId, diffScope, controller.signal);
         if (seq !== gitRequestSeqRef.current || controller.signal.aborted) return;
+        gitStatusMetaRef.current = {
+          topicId,
+          loaded: true,
+          hasGitRepo: repos.some((repo) => repo.isGitRepo),
+        };
         setGitState({ topicId, scope: diffScope, repos, loading: false, loaded: true, error: null });
       } catch (e) {
         if (seq !== gitRequestSeqRef.current || controller.signal.aborted) return;
         if (!silent) {
+          gitStatusMetaRef.current = { topicId, loaded: false, hasGitRepo: false };
           setGitState({
             topicId,
             scope: diffScope,
@@ -123,11 +141,12 @@ function useSceneGitChanges(
         }
       }
     },
-    [topicId, diffScope],
+    [topicId, projectsKey, diffScope],
   );
 
   useEffect(() => {
     prevWorktreesRef.current = { topicId, repos: worktreeRepos };
+    gitStatusMetaRef.current = { topicId, loaded: false, hasGitRepo: false };
     void loadChanges(false);
     return () => {
       abortRef.current?.abort();
@@ -137,10 +156,12 @@ function useSceneGitChanges(
   useEffect(() => {
     const prev = prevWorktreesRef.current;
     prevWorktreesRef.current = { topicId, repos: worktreeRepos };
-    if (prev.topicId !== topicId || prev.repos === worktreeRepos || !worktreeRepos) return;
-    if ((prev.repos?.length ?? 0) === 0 && worktreeRepos.length > 0 && !gitState.loaded) return;
+    if (prev.topicId !== topicId || prev.repos === worktreeRepos || !worktreeRepos || !projectsKey) return;
+    if (prev.repos === undefined) return;
+    const meta = gitStatusMetaRef.current;
+    if (prev.repos.length === 0 && worktreeRepos.length === 0 && meta.topicId === topicId && meta.loaded && !meta.hasGitRepo) return;
     void loadChanges(true);
-  }, [topicId, worktreeRepos, loadChanges]);
+  }, [topicId, projectsKey, worktreeRepos, loadChanges]);
 
   useEffect(() => {
     return () => {
@@ -568,7 +589,11 @@ export function ScenePanel(props: ScenePanelProps) {
     onEnableShowHidden: st.enableShowHidden,
     onOpenFile: props.onOpenFile,
   });
-  const git = useSceneGitChanges(props.topic.id, props.fsReconnectTick, props.worktreeRepos);
+  const topicProjectsKey = useMemo(
+    () => props.topic.projects.map((p) => p.path).join("\0"),
+    [props.topic.projects],
+  );
+  const git = useSceneGitChanges(props.topic.id, topicProjectsKey, props.fsReconnectTick, props.worktreeRepos);
 
   const handleRefresh = useCallback(async () => {
     if (st.refreshing) return;

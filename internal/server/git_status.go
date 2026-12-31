@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
@@ -342,20 +341,28 @@ func (s *Server) inspectTopicGitRepos(ctx context.Context, tp store.Topic, scope
 	if len(tp.Projects) == 0 {
 		return []gitRepoStatus{}
 	}
-	inspection, _ := s.prepareRepos(ctx, tp.Projects, tp.ID)
-	var signals []engine.WorktreeAgentSignal
-	if inspection.signals != nil {
-		signals, _ = inspection.signals()
-	}
-
-	exactByProj := make(map[string]discoveredRepo, len(inspection.repos))
+	repos, _ := discoverRepos(ctx, tp.Projects)
+	canonCache := map[string]string{}
+	exactByProj := make(map[string]discoveredRepo, len(repos))
 	childrenByContainer := make(map[string][]discoveredRepo)
-	for _, dr := range inspection.repos {
+	exactHasDerived := false
+	for _, dr := range repos {
 		if dr.exact {
-			exactByProj[canonicalPath(dr.project.Path)] = dr
+			exactByProj[canonicalPathCached(dr.project.Path, canonCache)] = dr
+			for _, w := range dr.list {
+				if !w.IsMain && !w.Prunable {
+					exactHasDerived = true
+				}
+			}
 		} else if dr.container != "" {
-			ck := canonicalPath(dr.container)
+			ck := canonicalPathCached(dr.container, canonCache)
 			childrenByContainer[ck] = append(childrenByContainer[ck], dr)
+		}
+	}
+	var signals []engine.WorktreeAgentSignal
+	if len(exactByProj) > 0 {
+		if loadSignals, err := s.collectWorktreeSignals(ctx, tp.Projects, repos, exactHasDerived); err == nil && loadSignals != nil {
+			signals, _ = loadSignals()
 		}
 	}
 
@@ -367,7 +374,7 @@ func (s *Server) inspectTopicGitRepos(ctx context.Context, tp store.Topic, scope
 			return false
 		}
 		for _, sub := range subs {
-			ck := canonicalPath(sub.absPath)
+			ck := canonicalPathCached(sub.absPath, canonCache)
 			if ck == "" || seenPath[ck] {
 				continue
 			}
@@ -383,7 +390,7 @@ func (s *Server) inspectTopicGitRepos(ctx context.Context, tp store.Topic, scope
 	}
 
 	for _, proj := range tp.Projects {
-		projKey := canonicalPath(proj.Path)
+		projKey := canonicalPathCached(proj.Path, canonCache)
 		if dr, ok := exactByProj[projKey]; ok && len(dr.list) > 0 {
 			var mainWT parsedWorktree
 			canonByIdx := make([]string, len(dr.list))
@@ -391,13 +398,13 @@ func (s *Server) inspectTopicGitRepos(ctx context.Context, tp store.Topic, scope
 				if w.IsMain {
 					mainWT = w
 				}
-				canonByIdx[i] = canonicalPath(w.Path)
+				canonByIdx[i] = canonicalPathCached(w.Path, canonCache)
 			}
 			mainBranch := ""
 			if !mainWT.Detached {
 				mainBranch = mainWT.Branch
 			}
-			buckets := attributeWorktreeSignals(dr.list, canonByIdx, mainWT, signals, tp.ID)
+			buckets := attributeWorktreeSignals(dr.list, canonByIdx, mainWT, signals, tp.ID, canonCache)
 			for i, w := range dr.list {
 				if w.Prunable || w.Path == "" || canonByIdx[i] == "" || seenPath[canonByIdx[i]] {
 					continue
@@ -431,7 +438,7 @@ func (s *Server) inspectTopicGitRepos(ctx context.Context, tp store.Topic, scope
 
 		if children := childrenByContainer[projKey]; len(children) > 0 {
 			for _, child := range children {
-				ck := canonicalPath(child.path)
+				ck := canonicalPathCached(child.path, canonCache)
 				if ck == "" || seenPath[ck] {
 					continue
 				}
@@ -464,40 +471,34 @@ func (s *Server) inspectTopicGitRepos(ctx context.Context, tp store.Topic, scope
 	}
 
 	results := make([]gitRepoStatus, len(targets))
-	var wg sync.WaitGroup
-	slots := make(chan struct{}, 4)
-	for pos, target := range targets {
-		slots <- struct{}{}
-		wg.Go(func() {
-			defer func() { <-slots }()
-			aheadMain := 0
-			if target.isWorktree && target.wtHead != "" && target.mainHead != "" && target.wtHead != target.mainHead {
-				aheadMain = countCommitsAheadWithRunner(ctx, target.proj.Path, target.mainHead, runGit)
-			}
-			var st gitRepoStatus
-			if scope == "branch" && target.isWorktree && aheadMain > 0 {
-				st = inspectGitBranchStatusOpts(ctx, target.proj, target.mainHead, runGit, target.ignoreDirtySubmodules)
-			} else {
-				st = inspectGitRepoStatusOpts(ctx, target.proj, runGit, target.ignoreDirtySubmodules)
-			}
-			st.DirName, st.MainBranch = target.dirName, target.mainBranch
-			st.IsMain, st.IsWorktree, st.IsSubmodule = target.isMain, target.isWorktree, target.isSubmodule
-			st.AheadMain = aheadMain
-			st.TopicID, st.TopicTitle, st.IsCurrentTopic = target.topicID, target.topicTitle, target.isCurrentTopic
-			if len(target.agents) > 0 {
-				agents := append([]worktreeAgentView(nil), target.agents...)
-				sort.Slice(agents, func(a, c int) bool {
-					if agents[a].Working != agents[c].Working {
-						return agents[a].Working
-					}
-					return agents[a].DisplayName < agents[c].DisplayName
-				})
-				st.Agents = agents
-			}
-			results[pos] = st
-		})
-	}
-	wg.Wait()
+	runWorktreeWorkers(ctx, len(targets), func(pos int) {
+		target := targets[pos]
+		aheadMain := 0
+		if target.isWorktree && target.wtHead != "" && target.mainHead != "" && target.wtHead != target.mainHead {
+			aheadMain = countCommitsAheadWithRunner(ctx, target.proj.Path, target.mainHead, runGit)
+		}
+		var st gitRepoStatus
+		if scope == "branch" && target.isWorktree && aheadMain > 0 {
+			st = inspectGitBranchStatusOpts(ctx, target.proj, target.mainHead, runGit, target.ignoreDirtySubmodules)
+		} else {
+			st = inspectGitRepoStatusOpts(ctx, target.proj, runGit, target.ignoreDirtySubmodules)
+		}
+		st.DirName, st.MainBranch = target.dirName, target.mainBranch
+		st.IsMain, st.IsWorktree, st.IsSubmodule = target.isMain, target.isWorktree, target.isSubmodule
+		st.AheadMain = aheadMain
+		st.TopicID, st.TopicTitle, st.IsCurrentTopic = target.topicID, target.topicTitle, target.isCurrentTopic
+		if len(target.agents) > 0 {
+			agents := append([]worktreeAgentView(nil), target.agents...)
+			sort.Slice(agents, func(a, c int) bool {
+				if agents[a].Working != agents[c].Working {
+					return agents[a].Working
+				}
+				return agents[a].DisplayName < agents[c].DisplayName
+			})
+			st.Agents = agents
+		}
+		results[pos] = st
+	})
 	return results
 }
 
