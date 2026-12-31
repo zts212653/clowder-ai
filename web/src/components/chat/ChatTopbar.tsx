@@ -1,6 +1,7 @@
 import { useAppearanceFeature } from "../../lib/appearance";
 import {
   ChevronDown,
+  LocateFixed,
   Monitor,
   PanelRight,
   Pin,
@@ -57,6 +58,7 @@ export interface ChatTopbarTopicActions {
   onDeleteProject?: (project: Project) => Promise<void>;
   onSetPrimaryProject: (projectId: string) => Promise<void>;
   onRenameTopic: (title: string) => void;
+  onLocateTopic?: () => void;
   onTogglePin?: () => Promise<void>;
   onSetLeadAgent: (agentId: string) => Promise<void>;
   onToggleEndless?: (enabled: boolean) => Promise<void>;
@@ -301,6 +303,7 @@ function NormalTopbarCrumb({
   onDeleteProject,
   onSetPrimaryProject,
   onRenameTopic,
+  onLocateTopic,
   onSelectTopic,
   onSpawnSubtopic,
   onDetachTopic,
@@ -317,6 +320,7 @@ function NormalTopbarCrumb({
   onDeleteProject?: (project: Project) => Promise<void>;
   onSetPrimaryProject: (projectId: string) => Promise<void>;
   onRenameTopic: (title: string) => void;
+  onLocateTopic?: () => void;
   onSelectTopic?: (topicId: string) => void;
   onSpawnSubtopic?: (opts?: { parentTopic?: Topic; title?: string; sourceMessageId?: string }) => Promise<void>;
   onDetachTopic?: () => Promise<void>;
@@ -426,6 +430,19 @@ function NormalTopbarCrumb({
           }}
         >
           {getTopicDisplayTitle(topic.title, L)}
+        </button>
+      )}
+
+      {!editingTitle && onLocateTopic && (
+        <button
+          type="button"
+          className="icon-btn chat-locate-btn"
+          title={L("在侧栏定位当前话题", "Reveal current topic in sidebar")}
+          aria-label={L("在侧栏定位当前话题", "Reveal current topic in sidebar")}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onLocateTopic}
+        >
+          <LocateFixed size={15} strokeWidth={1.75} aria-hidden="true" />
         </button>
       )}
 
@@ -598,6 +615,7 @@ export function ChatTopbar({
   onDeleteProject,
   onSetPrimaryProject,
   onRenameTopic,
+  onLocateTopic,
   onTogglePin,
   onSetLeadAgent,
   onToggleEndless,
@@ -669,6 +687,7 @@ export function ChatTopbar({
             onDeleteProject={onDeleteProject}
             onSetPrimaryProject={onSetPrimaryProject}
             onRenameTopic={onRenameTopic}
+            onLocateTopic={onLocateTopic}
             onSelectTopic={onSelectTopic}
             onSpawnSubtopic={onSpawnSubtopic}
             onDetachTopic={onDetachTopic}

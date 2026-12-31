@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import type { Topic } from "../../lib/api";
+import { tr } from "../../lib/i18n";
 import { toast } from "../../lib/toast";
-import { shouldAutoRevealSelection, type SidebarSelectionKey } from "../../lib/sidebarView";
+import { shouldAutoRevealSelection, type LocateSidebarTopic, type SidebarSelectionKey } from "../../lib/sidebarView";
 import type { useSidebarState } from "./useSidebarState";
+
+function reportMissingTopic() {
+  toast.info(tr("侧栏中未找到当前话题", "Current topic not found in sidebar"), { placement: "below-topbar" });
+}
 
 function escapeTopicId(id: string): string {
   return typeof CSS !== "undefined" && typeof CSS.escape === "function"
@@ -26,11 +31,11 @@ function captureUnpinFocusNeighbor(container: HTMLElement | null, topicId: strin
 export function useSidebarNavigation(
   state: ReturnType<typeof useSidebarState>,
   listRef: RefObject<HTMLDivElement | null>,
-  locateTopicRef: MutableRefObject<((topic: Topic) => void) | null> | undefined,
+  locateTopicRef: MutableRefObject<LocateSidebarTopic | null> | undefined,
   allowSelection: boolean,
 ) {
   const lastSelection = useRef<SidebarSelectionKey | null>(null);
-  const { selectedTopicId, useProjectGroups, locateTargetId, target, setLocateTargetId } = state;
+  const { selectedTopicId, useProjectGroups, locate, target, setLocate } = state;
   const selectedId = allowSelection ? selectedTopicId : null;
   const hasTarget = Boolean(target);
   const highlight = useRef<HTMLElement | null>(null);
@@ -44,33 +49,51 @@ export function useSidebarNavigation(
 
   useImperativeHandle(locateTopicRef, () => state.requestLocateTopic, [state.requestLocateTopic]);
 
-  // Only navigation changes the scroll position. Pin updates can change the visible anchor.
+  // Scroll on navigation or explicit reveal only. Background updates may change the visible anchor.
   useLayoutEffect(() => {
     const next = { selectedId, useProjectGroups };
     const auto = shouldAutoRevealSelection(lastSelection.current, next);
+    if (lastSelection.current?.selectedId !== selectedId) clearHighlight();
+    if (locate?.exact && locate.id !== selectedId) {
+      setLocate(null);
+      return;
+    }
     if (!target) {
       if (!selectedId) lastSelection.current = null;
-      if (locateTargetId) setLocateTargetId(null);
+      if (locate) setLocate(null);
+      if (locate?.exact) reportMissingTopic();
       return;
     }
     lastSelection.current = next;
-    if (!locateTargetId && !auto) return;
-    const section = state.revealTopic(target, Boolean(locateTargetId));
+    if (!locate && !auto) return;
+    const section = state.revealTopic(target, Boolean(locate));
     const frame = window.requestAnimationFrame(() => {
       const scope = section ? ".sb-" + section + "-section " : "";
       const selector = scope + '.topic-row[data-topic-id="' + escapeTopicId(target.id) + '"]';
-      const row = listRef.current?.querySelector<HTMLElement>(selector);
-      if (locateTargetId) setLocateTargetId(null);
-      if (!row) return;
-      row.scrollIntoView({ block: "nearest" });
-      if (!locateTargetId) return;
+      const list = listRef.current;
+      const row = list?.querySelector<HTMLElement>(selector);
+      if (locate) setLocate(null);
+      if (!list || !row) {
+        if (locate?.exact) reportMissingTopic();
+        return;
+      }
+      if (locate?.exact) {
+        const bounds = list.getBoundingClientRect();
+        const rect = row.getBoundingClientRect();
+        if (rect.top < bounds.top || rect.bottom > bounds.bottom) {
+          list.scrollTop += rect.top - bounds.top - (list.clientHeight - rect.height) / 2;
+        }
+      } else {
+        row.scrollIntoView({ block: "nearest" });
+      }
+      if (!locate) return;
       clearHighlight();
       highlight.current = row;
       row.classList.add("is-located");
       timer.current = window.setTimeout(clearHighlight, 1500);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [selectedId, useProjectGroups, locateTargetId, hasTarget]);
+  }, [selectedId, useProjectGroups, locate, hasTarget, clearHighlight, setLocate]);
 }
 
 export function useSidebarFeedback({

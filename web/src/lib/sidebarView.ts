@@ -740,6 +740,8 @@ export function buildBatchTopicSections(
   };
 }
 
+export type LocateSidebarTopic = (topic: Topic, mode?: "anchor" | "exact") => void;
+
 export interface SidebarSelectionKey {
   selectedId: string | null;
   useProjectGroups: boolean;

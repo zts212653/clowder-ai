@@ -58,16 +58,14 @@ export function useArchivedTopicsCache(
     }
   }, [knownTopicsRef, lastPingNoteByTopicRef]);
 
-  const ensureArchivedTopicsLoaded = useCallback(() => {
-    if (archivedTopicsLoadedRef.current) return Promise.resolve();
-    if (archivedLoadPromiseRef.current) return archivedLoadPromiseRef.current;
-    const p = refreshArchivedTopics().finally(() => {
-      if (archivedLoadPromiseRef.current === p) {
+  const ensureArchivedTopicsLoaded = useCallback(async () => {
+    if (!archivedTopicsLoadedRef.current) {
+      archivedLoadPromiseRef.current ??= refreshArchivedTopics().finally(() => {
         archivedLoadPromiseRef.current = null;
-      }
-    });
-    archivedLoadPromiseRef.current = p;
-    return p;
+      });
+      await archivedLoadPromiseRef.current;
+    }
+    return archivedTopicsRef.current;
   }, [refreshArchivedTopics]);
 
   const applyArchivedCacheState = useCallback(

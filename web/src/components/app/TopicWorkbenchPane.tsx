@@ -75,6 +75,7 @@ export interface TopicWorkbenchPaneProps {
   openTopicById: (id: string) => void;
   openWorkLibrary: (workId?: string | null, version?: number | null) => void;
   onOpenTopic: (topicId: string) => void;
+  onLocateTopic?: () => void;
   onTogglePin: (topic: Topic) => Promise<void>;
   onToggleMute: (topic: Topic) => Promise<void>;
   onChatCanvasMounted?: (topicId: string | null, expectedPrevId?: string) => void;
@@ -116,6 +117,20 @@ function buildTopicChatHandlers(
       workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, { title: trimmed }));
       await workspace.refreshTopics();
     },
+    onLocateTopic: props.onLocateTopic && (async () => {
+      if (activeTopic.archived) {
+        toast.dismiss("sidebar:locate-archive");
+        const archived = await workspace.ensureArchivedTopicsLoaded();
+        if (activeTopicIdRef.current !== activeTopic.id) return;
+        if (!archived.some((t) => t.id === activeTopic.id)) {
+          toast.info(prefs.i18nCtxValue.L("未找到归档话题，请重试", "Archived topic unavailable. Try again."), {
+            id: "sidebar:locate-archive", placement: "below-topbar",
+          });
+          return;
+        }
+      }
+      props.onLocateTopic?.();
+    }),
     onTogglePin: () => props.onTogglePin(activeTopic),
     onSetLeadAgent: async (leadAgentId: string) => {
       writeLastNewTopicLeadAgentId(leadAgentId);
@@ -286,6 +301,7 @@ function TopicChatSlot(
       onDeleteProject={actions.handleDeleteProject}
       onSetPrimaryProject={actions.handleSetPrimaryProject}
       onRenameTopic={handleRename}
+      onLocateTopic={h.onLocateTopic}
       onTogglePin={h.onTogglePin}
       onSetLeadAgent={h.onSetLeadAgent}
       onToggleEndless={h.onToggleEndless}

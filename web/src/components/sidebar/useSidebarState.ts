@@ -34,6 +34,7 @@ import {
   writeCollapsedProjectIds,
   writeSidebarProjectOrder,
   writeSidebarViewPrefs,
+  type LocateSidebarTopic,
   type SidebarProjectGroup,
   type SidebarViewPrefs,
   type TopicGroupBy,
@@ -101,11 +102,10 @@ function revealTopic(
   }
   const attached = attachedInTree ? resolveHiddenSubtopicAttachment(target, topics, pending) : null;
   const owner = attached?.owner ?? target;
-  const toExpand = attached
-    ? attached.ancestorsTopDown
-    : target.sourceTopicId && !target.pinned
-      ? ancestorTopicIdsForTopic(target, topics)
-      : [];
+  const toExpand = owner.sourceTopicId && !owner.pinned
+    ? ancestorTopicIdsForTopic(owner, topics)
+    : [];
+  if (attached) toExpand.push(...attached.ancestorsTopDown);
   if (toExpand.length > 0) {
     prefs.setCollapsedParentIds((prev) => {
       let changed = false;
@@ -271,6 +271,7 @@ function useSidebarPrefs() {
     collapsedParentIds,
     setCollapsedParentIds,
     expandedHiddenParentIds,
+    setExpandedHiddenParentIds,
     sectionCollapsed,
     toggleSectionCollapsed,
     expandSection,
@@ -321,6 +322,7 @@ function useSidebarFilter() {
   return {
     query,
     setQuery,
+    setFilter,
     filter,
     filterActive,
     archivedOnly,
@@ -369,6 +371,7 @@ function useSidebarLookupMeta(
 }
 
 function useSidebarDerivedViews({
+  revealedOrphanId,
   topicPendingCounts,
   projects,
   topics,
@@ -406,6 +409,7 @@ function useSidebarDerivedViews({
   collapsedProjectIds: Record<string, boolean>;
   collapsedParentIds: Record<string, boolean>;
   expandedHiddenParentIds: Record<string, boolean>;
+  revealedOrphanId: string | null;
 }) {
   const nonGroupTopics = useMemo(
     () => topics.filter((t) => !isSocialChatTopic(t)),
@@ -432,10 +436,15 @@ function useSidebarDerivedViews({
     [nonGroupTopics, archivedTopics, query, filter, companionTopicId, topicPendingCounts, viewPrefs.showHiddenSubtopics],
   );
 
-  const mainList = useMemo(
-    () => [...filteredItems].sort((a, b) => compareTopicsBySort(a, b, viewPrefs.sortBy)),
-    [filteredItems, viewPrefs.sortBy],
-  );
+  const mainList = useMemo(() => {
+    const items = [...filteredItems];
+    // A hidden child whose parent was archived has no branch to expand.
+    if (revealedOrphanId && !filterActive && !query.trim() && !viewPrefs.showHiddenSubtopics) {
+      const child = hiddenSubtopics.find((t) => t.id === revealedOrphanId);
+      if (child && !resolveHiddenSubtopicAttachment(child, topics, topicPendingCounts)) items.push(child);
+    }
+    return items.sort((a, b) => compareTopicsBySort(a, b, viewPrefs.sortBy));
+  }, [filteredItems, revealedOrphanId, filterActive, query, viewPrefs, hiddenSubtopics, topics, topicPendingCounts]);
 
   const { pinnedItems, regularItems } = useMemo(() => {
     if (archivedOnly) {
@@ -592,7 +601,9 @@ export function useSidebarState({
     isTopicSelectionAllowed && selectedId && selectedId !== manuallyUnreadTopicId
       ? selectedId
       : null;
+  const [revealedOrphanId, setRevealedOrphanId] = useState<string | null>(null);
   const derived = useSidebarDerivedViews({
+    revealedOrphanId: revealedOrphanId === selectedId ? selectedId : null,
     topicPendingCounts,
     projects,
     topics,
@@ -613,34 +624,42 @@ export function useSidebarState({
     expandedHiddenParentIds: prefs.expandedHiddenParentIds,
   });
 
-  const [locateTargetId, setLocateTargetId] = useState<string | null>(null);
-  const requestLocateTopic = (topic: Topic) => {
-    const target = sidebarLocateTarget(topic.id, topics, topicPendingCounts, anchorOpts);
-    if (!target) return;
-    if (!isSocialChatTopic(target)) {
-      const { query, filter, filterActive } = filterState;
-      if (query.trim() && !matchesTopicQuery(target, query)) filterState.setQuery("");
-      if (
-        filterActive &&
-        !filterTopics(
-          [target],
-          [],
-          "",
-          filter,
-          companionTopicId,
-          topicPendingCounts,
-          prefs.viewPrefs.showHiddenSubtopics,
-        ).items.length
-      ) {
-        filterState.resetFilters();
+  const [locate, setLocate] = useState<{ id: string; exact: boolean } | null>(null);
+  const requestLocateTopic: LocateSidebarTopic = (topic, mode = "anchor") => {
+    const exact = mode === "exact";
+    // Loading the archive may finish after the user has navigated away.
+    if (exact && (!isTopicSelectionAllowed || topic.id !== selectedId)) return;
+    const target = exact ? topic : sidebarLocateTarget(topic.id, topics, topicPendingCounts, anchorOpts);
+    if (!target || isSocialChatTopic(target)) return;
+    const { query, filter, filterActive } = filterState;
+    const nextQuery = matchesTopicQuery(target, query) ? query : "";
+    if (nextQuery !== query) filterState.setQuery(nextQuery);
+    const showHidden = prefs.viewPrefs.showHiddenSubtopics;
+    const matchesFilter = !filterActive || filterTopics(
+      [target], [target], nextQuery, filter, companionTopicId, topicPendingCounts, showHidden,
+    ).items.length > 0;
+    if (filterState.archivedOnly !== Boolean(target.archived) || !matchesFilter) {
+      filterState.setFilter(target.archived ? { ...EMPTY_TOPIC_FILTER, status: "archived" } : EMPTY_TOPIC_FILTER);
+    }
+    if (exact && !target.archived && !nextQuery.trim() && !showHidden && isHiddenSubtopic(target, topicPendingCounts)) {
+      const path = resolveHiddenSubtopicAttachment(target, topics, topicPendingCounts);
+      if (path) {
+        prefs.setExpandedHiddenParentIds((prev) => {
+          const next = { ...prev };
+          for (const id of path.ancestorsTopDown) next[id] = true;
+          return next;
+        });
+      } else {
+        setRevealedOrphanId(target.id);
       }
     }
-    setLocateTargetId(target.id);
+    setLocate({ id: target.id, exact });
   };
+  const locateTargetId = locate?.id ?? null;
   const targetId = locateTargetId ?? anchorTopicId;
   const target = useMemo(() => topics.find((t) => t.id === targetId && !t.archived)
-    ?? (!locateTargetId ? archivedTopics.find((t) => t.id === targetId) : undefined),
-    [topics, archivedTopics, targetId, locateTargetId],
+    ?? archivedTopics.find((t) => t.id === targetId),
+    [topics, archivedTopics, targetId],
   );
 
   const lookup = useSidebarLookupMeta(
@@ -657,7 +676,8 @@ export function useSidebarState({
     selectedTopicId: selectedId,
     activeTopicId: selectedId,
     locateTargetId,
-    setLocateTargetId,
+    locate,
+    setLocate,
     requestLocateTopic,
     target,
     revealTopic: (topic: Topic, persistFlatExpand = false) =>

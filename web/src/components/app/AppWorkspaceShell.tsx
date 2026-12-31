@@ -4,6 +4,7 @@ import { NewTopicDraft } from "../NewTopicDraft";
 import { PaneResizer } from "../../ui/PaneResizer";
 import { PluginViewFrame } from "../../ui/PluginViewFrame";
 import { Sidebar } from "../Sidebar";
+import type { LocateSidebarTopic } from "../../lib/sidebarView";
 
 const DataView = lazy(() =>
   import("../DataView").then((m) => ({ default: m.DataView })),
@@ -127,7 +128,7 @@ type SidebarSlotProps = Pick<
 > & {
   onTogglePin: (t: Topic) => Promise<void>;
   onToggleMuteTopic: (t: Topic) => Promise<void>;
-  locateTopicRef: React.MutableRefObject<((topic: Topic) => void) | null>;
+  locateTopicRef: React.MutableRefObject<LocateSidebarTopic | null>;
 };
 
 function buildSidebarHandlers(props: Pick<SidebarSlotProps, "nav" | "workspace" | "extras">) {
@@ -608,7 +609,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
     nav.activeSidebarSlot || nav.friendsOpen || nav.schedulesOpen ||
     nav.dataOpen || nav.usageOpen || nav.libraryOpen || nav.worksOpen,
   );
-  const sidebarLocateRef = useRef<((topic: Topic) => void) | null>(null);
+  const sidebarLocateRef = useRef<LocateSidebarTopic | null>(null);
   const [socialThreadOpen, setSocialThreadOpen] = useState(false);
   const [narrowSocialRailOpen, setNarrowSocialRailOpen] = useState(false);
   useEffect(() => {
@@ -695,6 +696,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       openTopicById={nav.openTopicById}
       openWorkLibrary={nav.openWorkLibrary}
       onOpenTopic={onOpenTopic}
+      onLocateTopic={nav.friendsOpen ? undefined : () => sidebarLocateRef.current?.(topic, "exact")}
       onTogglePin={handleTogglePin}
       onToggleMute={handleToggleMuteTopic}
       onChatCanvasMounted={nav.reportChatCanvasMounted}
