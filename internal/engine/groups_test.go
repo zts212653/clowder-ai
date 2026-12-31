@@ -205,6 +205,23 @@ func TestDeliverGroupIncomingPreservesApostropheAndSanitizesMetaDelimiter(t *tes
 	if !strings.Contains(pipeMsg.EventMeta.Title, "replyTo=X Y|") {
 		t.Fatalf("expected replyTo pipe sanitized in EventMeta.Title, got %+v", pipeMsg.EventMeta)
 	}
+	// Auto-wake reply (auth=auto + ExternalID, no group_seq): non-contiguous resync skips it; empty MsgID misses no-ExternalID rows; new MsgID+seq inserts.
+	ctx := context.Background()
+	if _, err := st.CreateMessage(ctx, store.Message{TopicID: pipeMsg.TopicID, SenderType: store.SenderAgent, SenderName: "斑斑", Content: "自动回复", EventMeta: &store.EventMeta{TopicKey: "auth=auto", ExternalID: "gm_auto_1"}}); err != nil {
+		t.Fatal(err)
+	}
+	cases := []GroupIncomingDelivery{
+		{GroupID: "rg_apostrophe", GroupName: "猫猫观察局", Seq: 12, MsgID: "gm_auto_1"},
+		{GroupID: "rg_apostrophe", GroupName: "猫猫观察局", Seq: 13},
+		{GroupID: "rg_apostrophe", GroupName: "猫猫观察局", Seq: 14},
+		{GroupID: "rg_apostrophe", GroupName: "猫猫观察局", Seq: 15, MsgID: "gm_new_15"},
+	}
+	for i, in := range cases {
+		m, derr := eng.DeliverGroupIncoming(ctx, in)
+		if inserted := m.ID != ""; derr != nil || inserted != (i > 0) || (i == 3 && (m.EventMeta == nil || m.EventMeta.ExternalID != "gm_new_15")) {
+			t.Fatalf("case %d unexpected msg=%+v err=%v", i, m, derr)
+		}
+	}
 }
 
 func TestBusyGroupExternalAutoWakeStampsRotatedSegmentMeta(t *testing.T) {

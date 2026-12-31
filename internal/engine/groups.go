@@ -202,8 +202,8 @@ func (e *Engine) DeliverGroupIncoming(ctx context.Context, in GroupIncomingDeliv
 	if err != nil {
 		return store.Message{}, err
 	}
-	if in.Seq > 0 {
-		if dup, derr := e.store.HasGroupSeqMessage(ctx, tp.ID, in.Seq); derr == nil && dup {
+	if in.Seq > 0 || strings.TrimSpace(in.MsgID) != "" {
+		if dup, derr := e.store.HasGroupSeqMessage(ctx, tp.ID, in.Seq, in.MsgID); derr == nil && dup {
 			return store.Message{}, nil
 		}
 	}
