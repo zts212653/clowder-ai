@@ -778,6 +778,9 @@ func TestPublicMessageQueuesBehindQuietDM(t *testing.T) {
 			}
 			if m.Channel != store.ChannelDM && strings.HasPrefix(m.Content, "PUBLIC-REPLY:") {
 				publicReplies++
+				if m.RoutingNote != "" {
+					t.Fatalf("agent reply leaked queued user note: %q", m.RoutingNote)
+				}
 			}
 		}
 	}
