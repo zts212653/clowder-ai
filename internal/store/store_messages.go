@@ -270,11 +270,13 @@ func (s *Store) UpdateMessage(ctx context.Context, m Message) error {
 		m.Attachments = []Attachment{}
 	}
 	if m.Status != StatusStreaming {
+		// updated_at is when a message settled; later edits to its metadata must not move it.
 		nowStr := formatSortableTimestamp(s.nowUTC())
 		_, err := s.db.ExecContext(ctx, `
 			UPDATE messages SET
 				content = ?, attachments_json = ?, thinking = ?, tool_events_json = ?, action_json = ?,
-				routing_note = ?, ping_reason = ?, status = ?, usage_json = ?, error_text = ?, stream_rev = 0, updated_at = ?
+				routing_note = ?, ping_reason = ?, status = ?, usage_json = ?, error_text = ?, stream_rev = 0,
+				updated_at = CASE WHEN status = 'streaming' OR updated_at = '' THEN ? ELSE updated_at END
 			WHERE id = ?`,
 			m.Content, marshalJSON(m.Attachments, "[]"), m.Thinking, marshalBoundedToolEvents(m.ToolEvents), actionJSON,
 			m.RoutingNote, m.PingReason, string(m.Status), usageJSON, m.ErrorText, nowStr, m.ID,
