@@ -46,6 +46,20 @@ var quotaLabelEn = map[string]string{
 	"Pi · 第三方 Agent 共享池": "Pi · 3rd-party shared pool",
 }
 
+// LocalizeQuotaError only translates built-in messages. Provider errors may
+// end with a duration, which is a label pattern but not an error template.
+func LocalizeQuotaError(text string, loc i18n.Locale) string {
+	if loc == i18n.LocaleEn {
+		switch text {
+		case "暂时读不到额度，Kimi 下次运行后自动恢复，无需重新登录":
+			return "Quota temporarily unavailable. Kimi will renew access on its next run. No need to sign in again."
+		case "登录态已过期，请重新登录":
+			return "Session expired. Sign in again."
+		}
+	}
+	return text
+}
+
 // LocalizeQuotaText translates known built-in Chinese quota labels to English when loc is en.
 func LocalizeQuotaText(text string, loc i18n.Locale) string {
 	if loc != i18n.LocaleEn || text == "" {

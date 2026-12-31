@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -186,17 +187,17 @@ func (s *Server) requireAccounts(w http.ResponseWriter) *accounts.Manager {
 }
 
 func localizeAccountView(v accounts.AccountView, loc i18n.Locale) accounts.AccountView {
-	if loc != i18n.LocaleEn || v.Quota == nil || len(v.Quota.Windows) == 0 {
+	if loc != i18n.LocaleEn || v.Quota == nil {
 		return v
 	}
 	qCopy := *v.Quota
-	wins := make([]accounts.QuotaWindow, len(qCopy.Windows))
+	qCopy.Error = usage.LocalizeQuotaError(qCopy.Error, loc)
+	qCopy.Windows = slices.Clone(qCopy.Windows)
 	for i, w := range qCopy.Windows {
 		w.Name = usage.LocalizeQuotaText(w.Name, loc)
 		w.Display = usage.LocalizeQuotaText(w.Display, loc)
-		wins[i] = w
+		qCopy.Windows[i] = w
 	}
-	qCopy.Windows = wins
 	v.Quota = &qCopy
 	return v
 }

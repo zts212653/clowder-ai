@@ -14,6 +14,7 @@ import { toast } from "../../lib/toast";
 import {
   canAddAccount,
   platformAdapters,
+  quotaRefreshNotice,
   resolveRailSelection,
   type AddModalRequest,
   type RailSelection,
@@ -199,10 +200,11 @@ function useAccountMetaActions({
 }
 
 function useAccountQuotaRefreshActions({
-  snapshotRequest, applySnap, showNotice, setErrMsg,
+  snapshotRequest, latestSnap, applyRead, showNotice, setErrMsg,
 }: {
   snapshotRequest: React.RefObject<number>;
-  applySnap: (next: AccountsSnapshot) => void;
+  latestSnap: React.RefObject<AccountsSnapshot | null>;
+  applyRead: (next: AccountsSnapshot, before: AccountsSnapshot | null) => AccountsSnapshot;
   showNotice: (msg: string) => void;
   setErrMsg: (msg: string) => void;
 }) {
@@ -215,14 +217,18 @@ function useAccountQuotaRefreshActions({
       if (busyRefreshIds.has(id)) return;
       setBusyRefreshIds((prev) => { const next = new Set(prev); next.add(id); return next; });
       setErrMsg("");
+      const request = ++snapshotRequest.current;
+      const before = latestSnap.current;
       try {
-        const request = ++snapshotRequest.current;
         const res = await api.refreshAccountQuota(id);
-        if (request === snapshotRequest.current) applySnap(res.snapshot);
-        if (res.account.quota?.error) setErrMsg(res.account.quota.error);
-        else showNotice(L(`已刷新「${res.account.alias}」状态`, `Refreshed "${res.account.alias}"`));
+        if (request !== snapshotRequest.current) return;
+        const shown = applyRead(res.snapshot, before).accounts.find(a => a.id === id);
+        if (!shown) return;
+        const error = shown.quota?.error || shown.lapsed;
+        if (error) setErrMsg(error);
+        else showNotice(L(`已刷新「${shown.alias}」状态`, `Refreshed "${shown.alias}"`));
       } catch (e) {
-        setErrMsg(e instanceof Error ? e.message : String(e));
+        if (request === snapshotRequest.current) setErrMsg(e instanceof Error ? e.message : String(e));
       } finally {
         setBusyRefreshIds((prev) => {
           if (!prev.has(id)) return prev;
@@ -230,24 +236,26 @@ function useAccountQuotaRefreshActions({
         });
       }
     },
-    [busyRefreshIds, snapshotRequest, applySnap, showNotice, setErrMsg, L],
+    [busyRefreshIds, snapshotRequest, latestSnap, applyRead, showNotice, setErrMsg, L],
   );
 
   const handleRefreshAll = useCallback(async () => {
     if (busyRefreshAll) return;
     setBusyRefreshAll(true);
     setErrMsg("");
+    const request = ++snapshotRequest.current;
+    const before = latestSnap.current;
     try {
-      const request = ++snapshotRequest.current;
       const next = await api.refreshAllAccountsQuota();
-      if (request === snapshotRequest.current) applySnap(next);
-      showNotice(L("已刷新全部账号额度", "Refreshed all account quotas"));
+      if (request !== snapshotRequest.current) return;
+      // ProbeAll can publish account readings before provider probes finish.
+      toast.show(quotaRefreshNotice(applyRead(next, before)));
     } catch (e) {
-      setErrMsg(e instanceof Error ? e.message : String(e));
+      if (request === snapshotRequest.current) setErrMsg(e instanceof Error ? e.message : String(e));
     } finally {
       setBusyRefreshAll(false);
     }
-  }, [busyRefreshAll, snapshotRequest, applySnap, showNotice, setErrMsg, L]);
+  }, [busyRefreshAll, snapshotRequest, latestSnap, applyRead, setErrMsg]);
 
   return { busyRefreshIds, busyRefreshAll, handleRefreshOne, handleRefreshAll };
 }
@@ -353,14 +361,16 @@ function useAccountsLoader({
   useEffect(() => { void loadAccounts(initialAdapter); }, [loadAccounts, initialAdapter]);
 
   useEffect(() => {
+    let event = 0;
     const unsubscribe = subscribeGlobalEvents({
       onUsageQuotasUpdated: async () => {
-        const current = ++snapshotRequest.current;
+        const current = snapshotRequest.current;
+        const seq = ++event;
         try {
           const next = await api.listAccounts(false, true);
-          if (current === snapshotRequest.current) applySnap(next);
+          if (seq === event && current === snapshotRequest.current) applySnap(next);
         } catch (error) {
-          if (current === snapshotRequest.current) setErrMsg(String(error));
+          if (seq === event && current === snapshotRequest.current) setErrMsg(String(error));
         }
       },
     });
@@ -390,13 +400,26 @@ export function useAccountsSnapshot({
   const pendingProvider = useRef(initialProvider);
   const [busyReorder, setBusyReorder] = useState(false);
 
-  const applySnap = useCallback((incoming: AccountsSnapshot) => {
-    const next = mergeAccountReadings(latestSnap.current, incoming);
+  const applyRead = useCallback((incoming: AccountsSnapshot, before = latestSnap.current) => {
+    const current = latestSnap.current;
+    // The second snapshot supplies the roster and labels. Keep intervening
+    // changes while still taking newer quotas and key probes from either side.
+    const next = current && current !== before
+      ? mergeAccountReadings(incoming, current)
+      : mergeAccountReadings(current, incoming);
     latestSnap.current = next;
     setCached(VIEW_CACHE_KEYS.accounts, next);
     setSnap(next);
     setSelection((prev) => resolveRailSelection(next, prev));
+    return next;
   }, []);
+
+  // A successful edit supersedes pending reads, including background GETs.
+  // Quota events and refresh replies instead merge by each reading's readAt.
+  const applySnap = useCallback((next: AccountsSnapshot) => {
+    ++snapshotRequest.current;
+    applyRead(next);
+  }, [applyRead]);
 
   const showNotice = useCallback((msg: string) => {
     if (msg) toast.success(msg);
@@ -407,7 +430,7 @@ export function useAccountsSnapshot({
   }, []);
 
   const loadAccounts = useAccountsLoader({
-    initialAdapter, snapshotRequest, pendingProvider, applySnap, setSelection, setErrMsg, setLoading, onRequestAddModal,
+    initialAdapter, snapshotRequest, pendingProvider, applySnap: applyRead, setSelection, setErrMsg, setLoading, onRequestAddModal,
   });
 
   const adapters = snap?.adapters ?? [];
@@ -429,7 +452,7 @@ export function useAccountsSnapshot({
     snap, applySnap, showNotice, setErrMsg, adapterLabel, onAccountsChanged,
   });
   const refreshActions = useAccountQuotaRefreshActions({
-    snapshotRequest, applySnap, showNotice, setErrMsg,
+    snapshotRequest, latestSnap, applyRead, showNotice, setErrMsg,
   });
   const importActions = useAccountImportActions({
     selection, setSelection, applySnap, showNotice, setErrMsg, onAccountsChanged,
@@ -441,7 +464,6 @@ export function useAccountsSnapshot({
       setBusyReorder(true);
       try {
         const res = await save();
-        ++snapshotRequest.current;
         applySnap(res.snapshot);
         onAccountsChanged?.();
       } catch (e) {

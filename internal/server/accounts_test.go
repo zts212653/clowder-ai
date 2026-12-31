@@ -14,10 +14,34 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/accounts"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
+
+func TestLocalizeAccountQuotaFailure(t *testing.T) {
+	t.Parallel()
+	const hint = "暂时读不到额度，Kimi 下次运行后自动恢复，无需重新登录"
+	q := &accounts.AccountQuota{Error: hint, Windows: []accounts.QuotaWindow{{Name: "5 小时"}}}
+	snap := accounts.ListSnapshot{Accounts: []accounts.AccountView{
+		{Quota: q},
+		{Quota: &accounts.AccountQuota{Error: hint}},
+		{Quota: &accounts.AccountQuota{Error: "HTTP 503, 5 分钟"}},
+	}}
+	en := localizeAccountsSnapshot(snap, i18n.LocaleEn)
+	for _, view := range en.Accounts[:2] {
+		if !strings.Contains(view.Quota.Error, "No need to sign in again") {
+			t.Fatalf("missing renewal hint: %q", view.Quota.Error)
+		}
+	}
+	if en.Accounts[2].Quota.Error != "HTTP 503, 5 分钟" || en.Accounts[0].Quota.Windows[0].Name != "5-hour" {
+		t.Fatal("unknown error or quota label changed unexpectedly")
+	}
+	if q.Error != hint || q.Windows[0].Name != "5 小时" || snap.Accounts[0].Quota != q {
+		t.Fatal("localization mutated the shared snapshot")
+	}
+}
 
 func isolateAccountsTestEnv(t *testing.T) string {
 	t.Helper()
