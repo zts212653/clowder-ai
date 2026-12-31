@@ -191,7 +191,7 @@ func TestACPParserWarningLineBuffer(t *testing.T) {
 func TestHelperACPWarningErrorProcess(t *testing.T) {
 	t.Parallel()
 	mode := os.Getenv("CLOWDER_TEST_ACP_WARN_HELPER")
-	if mode != "1" && mode != "cursor-intercept" && mode != "custom-prefix" {
+	if mode != "1" && mode != "cursor-intercept" && mode != "custom-prefix" && mode != "custom-prefix-hang" {
 		return
 	}
 	sc := bufio.NewScanner(os.Stdin)
@@ -218,6 +218,10 @@ func TestHelperACPWarningErrorProcess(t *testing.T) {
 				fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"[Session"}}}}`)
 				fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" Error] {\"error\":{\"message\":\"daily token limit reached\"}}"}}}}`)
 				fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", req.ID)
+				continue
+			}
+			if mode == "custom-prefix-hang" {
+				fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"[Session Error] {\"error\":{\"message\":\"429 daily token limit reached (TPD)\"}}"}}}}`)
 				continue
 			}
 			fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-err-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"inspecting..."}}}}`)
@@ -301,6 +305,7 @@ func TestACPParserCustomErrorTextPrefixes(t *testing.T) {
 		{"non-matching bracket flushes immediately", []string{"[", "1] item\n"}, "", "[1] item\n"},
 		{"prefix followed by more lines stays normal prose", []string{"[Session Error] example\n", "explanation"}, "", "[Session Error] example\nexplanation"},
 		{"inline mention stays normal prose", []string{"see [Session Error] in logs"}, "", "see [Session Error] in logs"},
+		{"duplicate echo without prefix stays error", []string{`[Session Error] API Error: {"error":"daily quota"}`, `API Error: {"error":"daily quota"}`}, `[Session Error] API Error: {"error":"daily quota"}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &acpEventParser{errorTextPrefixes: prefixes}
@@ -321,6 +326,89 @@ func TestACPParserCustomErrorTextPrefixes(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("consecutive error-prefix retries emit EventRetry without 4KB overflow leak", func(t *testing.T) {
+		t.Parallel()
+		p := &acpEventParser{errorTextPrefixes: prefixes}
+		var text strings.Builder
+		var retries []Event
+		emit := func(ev Event) {
+			switch ev.Kind {
+			case EventTextDelta:
+				text.WriteString(ev.Text)
+			case EventRetry:
+				retries = append(retries, ev)
+			}
+		}
+		pad := strings.Repeat("x", 450)
+		for i := 1; i <= 11; i++ {
+			chunk := fmt.Sprintf(`[Session Error] {"attempt":%d,"message":"429 daily token limit (TPD)","pad":%q}`, i, pad)
+			p.HandleUpdate(makeChunk(chunk), "s1", emit)
+		}
+		if text.Len() != 0 {
+			t.Fatalf("expected 0 leaked text deltas across 11 large error frames, got %d bytes", text.Len())
+		}
+		if len(retries) != 10 || retries[0].RetryAttempt != 2 || retries[len(retries)-1].RetryAttempt != 11 {
+			t.Fatalf("expected 10 EventRetry frames (attempts 2..11), got %d (%+v)", len(retries), retries)
+		}
+		if gotErr := p.finishTurn(emit); !strings.Contains(gotErr, `"attempt":11`) {
+			t.Fatalf("finishTurn = %q, want latest attempt 11", gotErr)
+		}
+	})
+
+	t.Run("retry loop recovery discards buffered retry error before prose or thinking", func(t *testing.T) {
+		t.Parallel()
+		p := &acpEventParser{errorTextPrefixes: prefixes}
+		var text strings.Builder
+		var retries int
+		emit := func(ev Event) {
+			if ev.Kind == EventTextDelta {
+				text.WriteString(ev.Text)
+			} else if ev.Kind == EventRetry {
+				retries++
+			}
+		}
+		p.HandleUpdate(makeChunk("[Session Error] 502 bad gateway"), "s1", emit)
+		p.HandleUpdate(makeChunk("[Session Error] 502 bad gateway"), "s1", emit)
+		p.HandleUpdate(makeChunk("recovered reply"), "s1", emit)
+		if errStr := p.finishTurn(emit); errStr != "" {
+			t.Fatalf("unexpected error after recovery: %q", errStr)
+		}
+		if retries != 1 || text.String() != "recovered reply" {
+			t.Fatalf("retries=%d text=%q, want 1 and %q", retries, text.String(), "recovered reply")
+		}
+	})
+
+	t.Run("canceled hanging turn surfaces pending error prefix instead of generic cancel", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		runner := &ACPRunner{
+			Binary:            os.Args[0],
+			Args:              []string{"-test.run=^TestHelperACPWarningErrorProcess$"},
+			ErrorTextPrefixes: []string{"[Session Error]"},
+		}
+		handle, err := runner.Run(ctx, RunRequest{
+			Prompt: "hang after error",
+			Env:    map[string]string{"CLOWDER_TEST_ACP_WARN_HELPER": "custom-prefix-hang"},
+		})
+		if err != nil {
+			t.Fatalf("run failed: %v", err)
+		}
+		var gotErr string
+		for ev := range handle.Events() {
+			if ev.Kind == EventSessionInit {
+				// Give the helper a brief moment to emit the pending error frame before canceling.
+				time.AfterFunc(120*time.Millisecond, cancel)
+			}
+			if ev.Kind == EventError {
+				gotErr = ev.Err
+			}
+		}
+		if !strings.Contains(gotErr, "daily token limit reached (TPD)") {
+			t.Fatalf("expected pending error surfaced on cancel, got %q", gotErr)
+		}
+	})
 }
 
 func TestAntigravityACPRunnerAndHelpers(t *testing.T) {

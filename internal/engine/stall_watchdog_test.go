@@ -536,3 +536,210 @@ func TestTurnActiveSubtopicCoordinatorCheckpoint(t *testing.T) {
 		})
 	}
 }
+
+func TestCLIRetryAbortsOnHardQuotaOrLongDelayAndFailsOver(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		retryEv        runtime.Event
+		wantAborted    bool
+		wantFailover   bool
+		wantModelCalls []string
+	}{
+		{
+			name: "hard daily quota retry aborts immediately and fails over",
+			retryEv: runtime.Event{
+				Kind:         runtime.EventRetry,
+				RetryPhase:   "start",
+				RetryAttempt: 2,
+				Err:          `[Session Error] {"error":{"message":"429 Token消耗过快，已达到每日Token上限(TPD)"}}`,
+			},
+			wantAborted:    true,
+			wantFailover:   true,
+			wantModelCalls: []string{"model-a", "model-b"},
+		},
+		{
+			name: "long rate-limit sleep delay aborts immediately and fails over",
+			retryEv: runtime.Event{
+				Kind:         runtime.EventRetry,
+				RetryPhase:   "start",
+				RetryAttempt: 11,
+				RetryDelayMS: 54655008,
+				Err:          `HTTP 429 Too Many Requests`,
+			},
+			wantAborted:    true,
+			wantFailover:   true,
+			wantModelCalls: []string{"model-a", "model-b"},
+		},
+		{
+			name: "short transient retry is not aborted and recovers on same route",
+			retryEv: runtime.Event{
+				Kind:         runtime.EventRetry,
+				RetryPhase:   "start",
+				RetryAttempt: 1,
+				RetryDelayMS: 1000,
+				Err:          `HTTP 502 Bad Gateway`,
+			},
+			wantAborted:    false,
+			wantFailover:   false,
+			wantModelCalls: []string{"model-a"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			var models []string
+			var firstCanceled atomic.Bool
+			var failoverCalls atomic.Int32
+
+			eng, st := setupEngineWithSelf(t, func(_ *Engine, ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+				mu.Lock()
+				models = append(models, req.Model)
+				mu.Unlock()
+				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-" + req.Model, Model: req.Model})
+				if req.Model == "model-a" {
+					emit(tc.retryEv)
+					if tc.wantAborted {
+						<-ctx.Done()
+						firstCanceled.Store(true)
+						emit(runtime.Event{Kind: runtime.EventError, Err: "已取消执行"})
+						return
+					}
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "recovered on model-a"})
+					return
+				}
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok from " + req.Model})
+			}, store.Agent{
+				ID: "claude", Name: "Claude", DisplayName: "克劳德", Adapter: "mock", Available: true,
+				Routes: []store.AgentRoute{
+					{Adapter: "mock", Model: "model-a"},
+					{Adapter: "mock", Model: "model-b"},
+				},
+			})
+			eng.SetOnQuotaExhaustedHook(func(_ context.Context, req TurnBindingRequest) (TurnAccountBinding, bool) {
+				failoverCalls.Add(1)
+				next := req.Agent.EffectiveRoutes()[1]
+				return TurnAccountBinding{Route: &next, RouteIndex: 1, ResetSession: true}, true
+			})
+
+			tp := mustTopicTitle(t, st, tc.name)
+			mustPostWait(t, eng, tp.ID, "@claude 开始")
+
+			mu.Lock()
+			gotModels := append([]string(nil), models...)
+			mu.Unlock()
+			if strings.Join(gotModels, ",") != strings.Join(tc.wantModelCalls, ",") {
+				t.Fatalf("models = %v, want %v", gotModels, tc.wantModelCalls)
+			}
+			if firstCanceled.Load() != tc.wantAborted {
+				t.Fatalf("firstCanceled = %v, want %v", firstCanceled.Load(), tc.wantAborted)
+			}
+			if (failoverCalls.Load() > 0) != tc.wantFailover {
+				t.Fatalf("failoverCalls = %d, wantFailover = %v", failoverCalls.Load(), tc.wantFailover)
+			}
+			if got := mustGetTopic(t, st, tp.ID); got.Status != store.TopicIdle {
+				t.Fatalf("topic status = %q, want idle", got.Status)
+			}
+		})
+	}
+}
+
+type stallTerminalErrRunner struct {
+	fn func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event))
+}
+
+type stallTerminalHandle struct{ ch <-chan runtime.Event }
+
+func (h stallTerminalHandle) Events() <-chan runtime.Event { return h.ch }
+func (h stallTerminalHandle) Steer(context.Context, string, ...runtime.Attachment) error {
+	return runtime.ErrSteerUnsupported
+}
+
+func (r stallTerminalErrRunner) Run(ctx context.Context, req runtime.RunRequest) (runtime.RunHandle, error) {
+	ch := make(chan runtime.Event, 16)
+	go func() {
+		defer close(ch)
+		r.fn(ctx, req, func(ev runtime.Event) { ch <- ev })
+		ch <- runtime.Event{Kind: runtime.EventDone}
+	}()
+	return stallTerminalHandle{ch: ch}, nil
+}
+
+func TestTurnStallWithUnderlyingQuotaErrorFailsOverInsteadOfSameRouteRetry(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		routes     []store.AgentRoute
+		wantModels string
+		wantStatus store.TopicStatus
+	}{
+		{
+			name: "multi-route fails over without same-route stall_retry",
+			routes: []store.AgentRoute{
+				{Adapter: "mock", Model: "model-a"},
+				{Adapter: "mock", Model: "model-b"},
+			},
+			wantModels: "model-a,model-b",
+			wantStatus: store.TopicIdle,
+		},
+		{
+			name:       "single-route fails immediately with quota error",
+			routes:     []store.AgentRoute{{Adapter: "mock", Model: "model-a"}},
+			wantModels: "model-a",
+			wantStatus: store.TopicError,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			var models []string
+			st := openTestStore(t, "")
+			reg := runtime.NewDefaultRegistry()
+			reg.Register("mock", stallTerminalErrRunner{fn: func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+				mu.Lock()
+				models = append(models, req.Model)
+				mu.Unlock()
+				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-" + req.Model, Model: req.Model})
+				if req.Model == "model-a" {
+					<-ctx.Done()
+					emit(runtime.Event{Kind: runtime.EventError, Err: `[Session Error] {"error":{"message":"429 每日Token上限(TPD)"}}`})
+					return
+				}
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok from " + req.Model})
+			}})
+			if _, err := st.CreateAgent(context.Background(), store.Agent{
+				ID: "claude", Name: "Claude", DisplayName: "克劳德", Adapter: "mock", Available: true, Routes: tc.routes,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			eng := New(st, reg)
+			cleanupEngine(t, eng)
+			eng.SetTurnStallConfigForTest(40*time.Millisecond, 300*time.Millisecond, 100*time.Millisecond, time.Second, 10*time.Millisecond, nil)
+			if len(tc.routes) > 1 {
+				eng.SetOnQuotaExhaustedHook(func(_ context.Context, req TurnBindingRequest) (TurnAccountBinding, bool) {
+					next := req.Agent.EffectiveRoutes()[1]
+					return TurnAccountBinding{Route: &next, RouteIndex: 1, ResetSession: true}, true
+				})
+			}
+
+			tp := mustTopicTitle(t, st, tc.name)
+			mustPostWait(t, eng, tp.ID, "@claude 开始")
+
+			mu.Lock()
+			got := strings.Join(models, ",")
+			mu.Unlock()
+			if got != tc.wantModels {
+				t.Fatalf("models = %q, want %q", got, tc.wantModels)
+			}
+			if status := mustGetTopic(t, st, tp.ID).Status; status != tc.wantStatus {
+				t.Fatalf("topic status = %q, want %q", status, tc.wantStatus)
+			}
+			if tc.wantStatus == store.TopicError {
+				msgs := mustMessages(t, st, tp.ID)
+				if last := msgs[len(msgs)-1]; last.Status != store.StatusError || !strings.Contains(last.ErrorText, "配额或额度已用尽") {
+					t.Fatalf("unexpected final msg: status=%q err=%q", last.Status, last.ErrorText)
+				}
+			}
+		})
+	}
+}

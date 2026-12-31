@@ -745,4 +745,51 @@ func TestProbeLessMultiRouteSameAccountModelScopedCooldownAndFailover(t *testing
 	if len(got2) != 1 || got2[0] != "model-b" {
 		t.Fatalf("expected fresh topic to skip cooled model-a and pick model-b directly, got %v", got2)
 	}
+
+	// Turn 3 on a topic with sticky route pinned to model-b: model-b enters a long TPD retry
+	// sleep -> aborted immediately on EventRetry, overrides topic sticky binding, cools model-b
+	// only, and fails over in-turn to model-c.
+	modelBHits := 0
+	reg.Register(pluginID, &runtime.MockRunner{
+		Handler: func(runCtx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			mu.Lock()
+			calledModels = append(calledModels, req.Model)
+			if req.Model == "model-b" {
+				modelBHits++
+			}
+			mu.Unlock()
+			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-" + req.Model, Model: req.Model})
+			if req.Model == "model-b" {
+				emit(runtime.Event{
+					Kind:         runtime.EventRetry,
+					RetryPhase:   "start",
+					RetryAttempt: 2,
+					Err:          `[Session Error] {"error":{"message":"429 Token消耗过快，已达到每日Token上限(TPD)"}}`,
+				})
+				<-runCtx.Done()
+				emit(runtime.Event{Kind: runtime.EventError, Err: "已取消执行"})
+				return
+			}
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok from " + req.Model})
+		},
+	})
+	mu.Lock()
+	calledModels = nil
+	mu.Unlock()
+	if _, err := eng.PostUserMessage(ctx, engine.PostInput{TopicID: tp2.ID, Content: "@PMCat 下一轮"}); err != nil {
+		t.Fatal(err)
+	}
+	eng.Wait()
+
+	mu.Lock()
+	got3 := append([]string(nil), calledModels...)
+	gotBHits := modelBHits
+	mu.Unlock()
+	if gotBHits != 1 || len(got3) != 2 || got3[0] != "model-b" || got3[1] != "model-c" {
+		t.Fatalf("expected sticky topic failover model-b -> model-c, got hits=%d calls=%v", gotBHits, got3)
+	}
+	sessAfter, err := st.GetAgentSession(ctx, tp2.ID, ag.ID)
+	if err != nil || sessAfter.Route == nil || sessAfter.Route.Model != "model-c" {
+		t.Fatalf("expected topic sticky route updated to model-c, got %+v err=%v", sessAfter.Route, err)
+	}
 }
