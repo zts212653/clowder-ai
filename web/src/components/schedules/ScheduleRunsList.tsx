@@ -28,7 +28,7 @@ export function ScheduleRunsList({ runs, onJumpToTopic }: ScheduleRunsListProps)
         runs.map((r) => (
           <div key={r.messageId} className="sched-run-row">
             {r.status === "running" ? (
-              <WorkingIndicator size={11} />
+              <WorkingIndicator dotSlot size={11} />
             ) : (
               <span
                 className={`sched-dot${

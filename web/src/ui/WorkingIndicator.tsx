@@ -6,6 +6,8 @@ import { dotsPainter, pawPainter, progressPainter, subscribeWorkingTicker } from
 export interface WorkingIndicatorProps {
   /** Pixel diameter of the indicator (default 13, aligned with 13.5px sidebar titles). */
   size?: number;
+  /** Take up only the 7px width of a status dot, so titles line up in lists that mix paws and dots. */
+  dotSlot?: boolean;
   tone?: "accent" | "inherit";
   className?: string;
   style?: CSSProperties;
@@ -16,6 +18,7 @@ export interface WorkingIndicatorProps {
 /** Smooth theme-colored kneading cat paw indicator shared across all platforms. */
 export function WorkingIndicator({
   size = 13,
+  dotSlot = false,
   tone = "accent",
   className,
   style,
@@ -35,7 +38,7 @@ export function WorkingIndicator({
     <span
       ref={ref}
       className={cls}
-      style={{ width: size, height: size, ...style }}
+      style={{ width: size, height: size, marginInline: dotSlot ? (7 - size) / 2 : undefined, ...style }}
       title={title}
       role={isAnnounced ? "status" : undefined}
       aria-label={ariaLabel}
@@ -62,7 +65,7 @@ export function RefreshSpinner({
   active,
   strokeWidth,
   ...props
-}: WorkingIndicatorProps & {
+}: Omit<WorkingIndicatorProps, "dotSlot"> & {
   active: boolean;
   strokeWidth?: number;
 }) {

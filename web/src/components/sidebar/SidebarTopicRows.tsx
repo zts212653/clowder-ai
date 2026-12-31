@@ -580,7 +580,7 @@ function renderLeadingIndicator(
   friendsByDeviceId: ReadonlyMap<string, FriendView> | undefined,
 ) {
   if (flags.working || flags.collapsedWorking) {
-    return <WorkingIndicator size={13} title={flags.statusHint} aria-label={flags.statusHint} />;
+    return <WorkingIndicator dotSlot size={13} title={flags.statusHint} aria-label={flags.statusHint} />;
   }
   if (isFriendThreadTopic(t)) {
     const statusColor = flags.urgent ? st.color : flags.collapsedUrgent ? "var(--amber)" : undefined;

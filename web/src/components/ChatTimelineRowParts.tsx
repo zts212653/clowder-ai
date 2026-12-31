@@ -191,7 +191,7 @@ export function SpawnedTopicLinks({
           >
             <CornerDownRight size={11.5} className="msg-spawned-ico" />
             {st.status === "working" ? (
-              <WorkingIndicator size={11} />
+              <WorkingIndicator dotSlot size={11} />
             ) : (
               <span className="dot" style={{ background: meta.color }} />
             )}

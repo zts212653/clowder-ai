@@ -110,7 +110,7 @@ export function ScheduleRail({
             >
               <div className="sched-rail-top">
                 {s.lastStatus === "running" ? (
-                  <WorkingIndicator size={12} />
+                  <WorkingIndicator dotSlot size={12} />
                 ) : (
                   <span className={statusDotClass(s)} />
                 )}
