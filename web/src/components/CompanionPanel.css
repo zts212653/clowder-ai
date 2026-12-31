@@ -730,6 +730,7 @@
 }
 
 .comp-loop-foot {
+  flex-wrap: wrap;
   margin-top: 6px;
   display: flex;
   align-items: center;

@@ -50,6 +50,7 @@ interface NewTopicDraftProps {
   works: Work[];
   companionGreeting?: CompanionDraftGreeting | null;
   onClearGreeting?: () => Promise<void> | void;
+  loopDraftKey?: string;
   focusTick?: number;
   presetProject?: { projectId: string | null; tick: number } | null;
   onRegisterProjectPath: (dirPath: string) => Promise<Project>;
@@ -242,6 +243,7 @@ function useDraftFileDrop(composerRef: RefObject<ComposerHandle | null>) {
 }
 
 interface DraftBottomDockProps {
+  draftKey: string;
   composerRef: RefObject<ComposerHandle | null>;
   projects: Project[];
   selectedProject: Project | null;
@@ -306,7 +308,7 @@ function DraftBottomDock(d: DraftBottomDockProps) {
         <Composer
           ref={d.composerRef}
           variant="draft"
-          draftKey={newTopicDraftKey(relayClient.getActiveHostId())}
+          draftKey={d.draftKey}
           autoFocus
           leadAgentId={d.leadAgentId}
           agents={d.agents}
@@ -685,7 +687,8 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
   const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const recentWorks = useMemo(() => pickRecentWorks(works, 3), [works]);
   const [leadExplicitlyCleared, setLeadExplicitlyCleared] = useState(false);
-  const [draft] = useTopicDraft(newTopicDraftKey(relayClient.getActiveHostId()));
+  const draftKey = props.loopDraftKey ?? newTopicDraftKey(relayClient.getActiveHostId());
+  const [draft] = useTopicDraft(draftKey);
   const hasDraft = draft.text.trim().length > 0 || draft.attachments.length > 0;
   const [starterDismissed, setStarterDismissed] = useState(false);
   const showStarterTemplates = !starterDismissed && !hasDraft && shouldShowDraftCollabGuide(agents);
@@ -738,6 +741,7 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
         onOpenWorks={props.onOpenWorks}
       />
       <DraftBottomDock
+        draftKey={draftKey}
         composerRef={composerRef}
         projects={projects}
         selectedProject={selectedProject}

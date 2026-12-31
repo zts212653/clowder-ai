@@ -74,6 +74,7 @@ import {
 } from "../../lib/workbenchTabs";
 
 export interface TopicWorkbenchPaneProps {
+  onNewTopicFromLoop: (loop: import("../../lib/api").CompanionOpenLoop) => void;
   activeTopic: Topic;
   activeTopicWorks: Work[];
   approvalsById: Map<string, Approval>;
@@ -674,6 +675,7 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
                 onOpenMemberSettings={modals.openMemberSettings}
                 onOrganizeNow={extras.handleOrganizeCompanion}
                 onSnapshotChange={(next) => extras.setCompanion(next)}
+                onNewTopicFromLoop={props.onNewTopicFromLoop}
                 onQuoteLoop={(lp) => {
                   workbench.quoteInlineInChat(buildLoopMarkdownLink(lp.id, lp.title));
                   if (prefs.viewportWidth <= SCENE_OVERLAY_BREAKPOINT_PX) extras.setCompanionPanelOpen(false);

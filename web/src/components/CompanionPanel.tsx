@@ -49,6 +49,7 @@ interface CompanionPanelProps {
   onOrganizeNow?: () => Promise<void> | void;
   onSnapshotChange: (next: CompanionSnapshot) => void;
   onQuoteLoop: (loop: CompanionOpenLoop) => void;
+  onNewTopicFromLoop: (loop: CompanionOpenLoop) => void;
   onOpenTopic?: (topicId: string) => void;
 }
 
@@ -470,6 +471,7 @@ interface CompanionPanelBodyProps {
   onToggleVisPopover: (id: string) => void;
   onOpenMemberSettings: () => void;
   onQuoteLoop: (loop: CompanionOpenLoop) => void;
+  onNewTopicFromLoop: (loop: CompanionOpenLoop) => void;
   onOpenTopic?: (topicId: string) => void;
 }
 
@@ -540,6 +542,7 @@ function CompanionPanelBody(p: CompanionPanelBodyProps) {
           onPatchLoop={p.mutations.handlePatchLoop}
           onDeleteLoop={p.mutations.handleDeleteLoop}
           onQuoteLoop={p.onQuoteLoop}
+          onNewTopicFromLoop={p.onNewTopicFromLoop}
           onOpenTopic={p.onOpenTopic}
         />
       ) : (
@@ -648,7 +651,7 @@ function useCompanionPanelState(props: CompanionPanelProps) {
 }
 
 export function CompanionPanel(props: CompanionPanelProps) {
-  const { snapshot, agents, width, resizer, onOpenMemberSettings, onQuoteLoop, onOpenTopic } = props;
+  const { snapshot, agents, width, resizer, onOpenMemberSettings, onQuoteLoop, onNewTopicFromLoop, onOpenTopic } = props;
   const { L } = useI18n();
   const st = useCompanionPanelState(props);
   const d = st.derived;
@@ -733,6 +736,7 @@ export function CompanionPanel(props: CompanionPanelProps) {
           }}
           onOpenMemberSettings={onOpenMemberSettings}
           onQuoteLoop={onQuoteLoop}
+          onNewTopicFromLoop={onNewTopicFromLoop}
           onOpenTopic={onOpenTopic}
         />
       )}
