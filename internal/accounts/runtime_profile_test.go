@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
 )
 
 func TestLinkOrCopyIfMissingFallsBackToCopyOnSymlinkFailure(t *testing.T) {
@@ -619,4 +620,141 @@ func TestCredentialFreshnessAndWriteBackGuards(t *testing.T) {
 			})
 		}
 	})
+}
+
+// serial: mutates global plugin driver registry via RegisterPluginDrivers.
+func TestPrepareDefaultIsolatedRuntimeForPlugin(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	hostHome := filepath.Join(tmp, "host-demo")
+	if err := os.MkdirAll(filepath.Join(hostHome, "skills"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostHome, "skills", "s.md"), []byte("host-skill"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hostCfgPath := filepath.Join(hostHome, "config.json")
+	if err := os.WriteFile(hostCfgPath, []byte(`{"auth":{"token":"tok-1"},"models":["m1"],"db":"/host/db"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	writeLiveAuth := ""
+	parseAuthOnly := func(_ context.Context, raw []byte, alias string) (Account, bool, error) {
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			return Account{}, true, err
+		}
+		authObj, _ := doc["auth"].(map[string]any)
+		tok, _ := authObj["token"].(string)
+		if tok == "" {
+			return Account{}, true, errors.New("missing token")
+		}
+		b, _ := json.Marshal(map[string]any{"auth": authObj})
+		return Account{ID: "demo-u1", User: "u1", Alias: "u1", Auth: b}, true, nil
+	}
+
+	isoDrv := NewPluginDriver(PluginDriverConfig{
+		ID:                 "demoiso",
+		ResolveConfigDir:   func() string { return hostHome },
+		ConfigDirEnv:       "DEMOISO_HOME",
+		CredentialFile:     "config.json",
+		StripEnv:           []string{"DEMOISO_TOKEN"},
+		SymlinkHostItems:   []string{"skills"},
+		IsolateDefaultHome: true,
+		ParseAccountHook:   parseAuthOnly,
+		PrepareRuntimeHook: func(_ context.Context, configDir string, acc Account, profileDir string, _ bool) (map[string]string, []string, string, bool, error) {
+			cfg := map[string]any{}
+			if b, err := os.ReadFile(filepath.Join(configDir, "config.json")); err == nil {
+				_ = json.Unmarshal(b, &cfg)
+			}
+			delete(cfg, "db") // strip host db path
+			if len(acc.Auth) > 0 {
+				var a map[string]any
+				if json.Unmarshal(acc.Auth, &a) == nil && a["auth"] != nil {
+					cfg["auth"] = a["auth"]
+				}
+			}
+			out, _ := json.Marshal(cfg)
+			dst := filepath.Join(profileDir, "config.json")
+			if err := os.WriteFile(dst, out, 0o600); err != nil {
+				return nil, nil, "", true, err
+			}
+			return map[string]string{"DEMOISO_HOME": profileDir}, []string{"DEMOISO_TOKEN"}, dst, true, nil
+		},
+		WriteLiveHook: func(_ context.Context, configDir string, acc Account) (bool, error) {
+			var hostDoc, authDoc map[string]any
+			if b, err := os.ReadFile(filepath.Join(configDir, "config.json")); err == nil {
+				_ = json.Unmarshal(b, &hostDoc)
+			}
+			_ = json.Unmarshal(acc.Auth, &authDoc)
+			hostDoc["auth"] = authDoc["auth"]
+			out, _ := json.Marshal(hostDoc)
+			writeLiveAuth = string(out)
+			return true, os.WriteFile(filepath.Join(configDir, "config.json"), out, 0o600)
+		},
+	})
+	plainDrv := NewPluginDriver(PluginDriverConfig{
+		ID:               "demoplain",
+		ResolveConfigDir: func() string { return hostHome },
+		ConfigDirEnv:     "DEMOPLAIN_HOME",
+		CredentialFile:   "config.json",
+	})
+	clowderruntime.RegisterPluginSpecs([]clowderruntime.AdapterSpec{
+		{ID: "demoiso", Label: "DemoIso", Source: "plugin"},
+		{ID: "demoplain", Label: "DemoPlain", Source: "plugin"},
+	})
+	defer clowderruntime.RegisterPluginSpecs(nil)
+	RegisterPluginDrivers([]AccountDriver{isoDrv, plainDrv})
+	defer RegisterPluginDrivers(nil)
+
+	m := NewManager(filepath.Join(tmp, "vault", "accounts.json"))
+
+	// 1. Plugin without IsolateDefaultHome returns isolated=false.
+	if _, isolated, err := m.PrepareDefaultIsolatedRuntime(ctx, "demoplain", "", false); err != nil || isolated {
+		t.Fatalf("expected non-isolated plugin to skip default isolation, got isolated=%v err=%v", isolated, err)
+	}
+
+	// 2. Active host account uses account-profiles/demoiso/<id>, strips host db path, shares skills,
+	//    and syncs back rotated auth via ParseAccountHook without clobbering host models/db.
+	active, ok := m.ActiveAccount(ctx, "demoiso")
+	if !ok {
+		t.Fatalf("expected active demoiso account")
+	}
+	prep, isolated, err := m.PrepareDefaultIsolatedRuntime(ctx, "demoiso", active.ID, false)
+	if err != nil || !isolated {
+		t.Fatalf("PrepareDefaultIsolatedRuntime(active): isolated=%v err=%v", isolated, err)
+	}
+	isoHome := prep.ExtraEnv["DEMOISO_HOME"]
+	if !procutil.SamePath(isoHome, m.accountProfileDir("demoiso", active.ID)) {
+		t.Fatalf("expected profile dir %q, got %q", m.accountProfileDir("demoiso", active.ID), isoHome)
+	}
+	if len(prep.StripEnv) != 0 {
+		t.Fatalf("expected empty StripEnv when stripAPIKeyEnv=false, got %v", prep.StripEnv)
+	}
+	if got, err := os.ReadFile(filepath.Join(isoHome, "skills", "s.md")); err != nil || string(got) != "host-skill" {
+		t.Fatalf("expected shared skills in isolated dir, got %q (err=%v)", string(got), err)
+	}
+	isoCfgBytes, err := os.ReadFile(filepath.Join(isoHome, "config.json"))
+	if err != nil || strings.Contains(string(isoCfgBytes), "/host/db") || !strings.Contains(string(isoCfgBytes), `"m1"`) {
+		t.Fatalf("unexpected isolated config.json: %s (err=%v)", string(isoCfgBytes), err)
+	}
+
+	// Simulate config-only change (no token change) + token refresh in isolated config.json.
+	if err := os.WriteFile(filepath.Join(isoHome, "config.json"), []byte(`{"auth":{"token":"tok-2"},"models":["stale"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prep.Cleanup()
+	if !strings.Contains(writeLiveAuth, `"tok-2"`) || !strings.Contains(writeLiveAuth, `"/host/db"`) || !strings.Contains(writeLiveAuth, `"m1"`) {
+		t.Fatalf("expected WriteLiveHook to merge rotated auth while preserving host db/models, got %s", writeLiveAuth)
+	}
+
+	// 3. Fallback without preferred account isolates under account-profiles/demoiso/default.
+	prepDef, isolated, err := m.PrepareDefaultIsolatedRuntime(ctx, "demoiso", "", false)
+	if err != nil || !isolated {
+		t.Fatalf("PrepareDefaultIsolatedRuntime(fallback): isolated=%v err=%v", isolated, err)
+	}
+	defer prepDef.Cleanup()
+	if !procutil.SamePath(prepDef.ExtraEnv["DEMOISO_HOME"], m.accountProfileDir("demoiso", "default")) {
+		t.Fatalf("expected fallback default profile dir, got %q", prepDef.ExtraEnv["DEMOISO_HOME"])
+	}
 }

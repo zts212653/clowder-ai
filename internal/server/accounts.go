@@ -92,7 +92,7 @@ func (s *Server) wireAccountQuotaObservers(mgr *accounts.Manager) {
 	})
 }
 
-func prepareUnboundCodexOrLabel(
+func prepareUnboundRuntimeOrLabel(
 	ctx context.Context,
 	mgr *accounts.Manager,
 	agent store.Agent,
@@ -105,19 +105,17 @@ func prepareUnboundCodexOrLabel(
 			ExtraEnv: prep.ExtraEnv, Cleanup: prep.Cleanup, ResetSession: resetSession,
 		}, err
 	}
-	// Always isolate Codex CODEX_HOME even for unbound members so Clowder
-	// turns never pollute the host ~/.codex session list.
-	if strings.EqualFold(strings.TrimSpace(agent.Adapter), accounts.AdapterCodex) {
-		if prep, err := mgr.PrepareDefaultCodexRuntime(ctx, preferredID, stripAPIKeyEnv); err == nil {
-			label := strings.TrimSpace(prep.AccountAlias)
-			if label == "" {
-				label = accountLabel
-			}
-			return engine.TurnAccountBinding{
-				AccountID: preferredID, AccountLabel: label, ExtraEnv: prep.ExtraEnv, StripEnv: prep.StripEnv,
-				ResetSession: resetSession, Cleanup: prep.Cleanup,
-			}, nil
+	// Isolate default config home for adapters that opt in (Codex and plugins declaring
+	// accounts.isolateDefaultHome=true) so Clowder turns never pollute host session lists.
+	if prep, isolated, err := mgr.PrepareDefaultIsolatedRuntime(ctx, agent.Adapter, preferredID, stripAPIKeyEnv); isolated && err == nil {
+		label := strings.TrimSpace(prep.AccountAlias)
+		if label == "" {
+			label = accountLabel
 		}
+		return engine.TurnAccountBinding{
+			AccountID: preferredID, AccountLabel: label, ExtraEnv: prep.ExtraEnv, StripEnv: prep.StripEnv,
+			ResetSession: resetSession, Cleanup: prep.Cleanup,
+		}, nil
 	}
 	if accountLabel != "" || resetSession {
 		return engine.TurnAccountBinding{AccountID: preferredID, AccountLabel: accountLabel, ResetSession: resetSession}, nil
@@ -143,7 +141,7 @@ func (s *Server) prepareSingleRouteAccountBinding(ctx context.Context, mgr *acco
 		}, nil
 	}
 	if followsCodexProvider(agent) {
-		return prepareUnboundCodexOrLabel(ctx, mgr, agent, "", "", false, false)
+		return prepareUnboundRuntimeOrLabel(ctx, mgr, agent, "", "", false, false)
 	}
 	var preferredID, accountLabel string
 	var stripAPIKeyEnv, switchedNow bool
@@ -152,7 +150,7 @@ func (s *Server) prepareSingleRouteAccountBinding(ctx context.Context, mgr *acco
 	} else if active, ok := mgr.ActiveAccount(ctx, agent.Adapter); ok {
 		preferredID, accountLabel = active.ID, active.Alias
 	}
-	return prepareUnboundCodexOrLabel(ctx, mgr, agent, preferredID, accountLabel, stripAPIKeyEnv, switchedNow)
+	return prepareUnboundRuntimeOrLabel(ctx, mgr, agent, preferredID, accountLabel, stripAPIKeyEnv, switchedNow)
 }
 
 func followsCodexProvider(agent store.Agent) bool {
@@ -175,7 +173,7 @@ func (s *Server) handleSingleRouteQuotaExhausted(ctx context.Context, mgr *accou
 	if !ok || switched == nil {
 		return engine.TurnAccountBinding{}, false
 	}
-	binding, _ := prepareUnboundCodexOrLabel(ctx, mgr, agent, switched.ID, switched.Alias, true, true)
+	binding, _ := prepareUnboundRuntimeOrLabel(ctx, mgr, agent, switched.ID, switched.Alias, true, true)
 	return binding, true
 }
 

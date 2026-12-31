@@ -505,7 +505,8 @@ func anyFloatVal(v any) float64 {
 
 type codexDriver struct{}
 
-func (codexDriver) ID() string { return AdapterCodex }
+func (codexDriver) ID() string               { return AdapterCodex }
+func (codexDriver) IsolateDefaultHome() bool { return true }
 
 func (codexDriver) Capability(spec clowderruntime.AdapterSpec, installed bool) AdapterCapability {
 	return platformAccountCapability(spec, installed)

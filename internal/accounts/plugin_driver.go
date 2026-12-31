@@ -32,13 +32,14 @@ type PluginDriverConfig struct {
 	SupportsAutoSwitch  bool
 	ManualAddHint       string
 
-	ResolveConfigDir func() string
-	ConfigDirEnv     string
-	CredentialFile   string
-	TokenEnv         string
-	TokenJSONField   string
-	StripEnv         []string
-	SymlinkHostItems []string
+	ResolveConfigDir   func() string
+	ConfigDirEnv       string
+	CredentialFile     string
+	TokenEnv           string
+	TokenJSONField     string
+	StripEnv           []string
+	SymlinkHostItems   []string
+	IsolateDefaultHome bool
 
 	// Optional language-agnostic plugin hook overrides.
 	ReadLiveHook             func(ctx context.Context, configDir string) (live []Account, activeID string, handled bool)
@@ -46,7 +47,7 @@ type PluginDriverConfig struct {
 	ParseAccountHook         func(ctx context.Context, raw []byte, alias string) (Account, bool, error)
 	PrepareIsolatedLoginHook func(ctx context.Context, configDir, tempDir string) (extraEnv map[string]string, stripEnv []string, handled bool, err error)
 	ImportIsolatedLoginHook  func(ctx context.Context, configDir, tempDir, alias string) (Account, bool, error)
-	PrepareRuntimeHook       func(ctx context.Context, configDir string, acc Account, profileDir string) (extraEnv map[string]string, stripEnv []string, watchFile string, handled bool, err error)
+	PrepareRuntimeHook       func(ctx context.Context, configDir string, acc Account, profileDir string, concurrent bool) (extraEnv map[string]string, stripEnv []string, watchFile string, handled bool, err error)
 	ProbeQuotaHook           func(ctx context.Context, acc Account, isActive bool, now time.Time) (q AccountQuota, markLapsed bool, handled bool)
 }
 
@@ -150,7 +151,8 @@ type pluginAccountDriver struct {
 	cfg PluginDriverConfig
 }
 
-func (d *pluginAccountDriver) ID() string { return d.cfg.ID }
+func (d *pluginAccountDriver) ID() string               { return d.cfg.ID }
+func (d *pluginAccountDriver) IsolateDefaultHome() bool { return d.cfg.IsolateDefaultHome }
 
 func (d *pluginAccountDriver) configDir() string {
 	if d.cfg.ResolveConfigDir != nil {
@@ -391,31 +393,93 @@ func (d *pluginAccountDriver) ProbeQuota(ctx context.Context, _ *Manager, acc Ac
 	}, false
 }
 
-func (d *pluginAccountDriver) PrepareRuntime(ctx context.Context, _ *Manager, acc Account, profileDir string) (
+func (d *pluginAccountDriver) prepareProfileDir(profileDir string) error {
+	if strings.TrimSpace(profileDir) == "" {
+		return nil
+	}
+	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		return err
+	}
+	if hostDir := d.configDir(); hostDir != "" && len(d.cfg.SymlinkHostItems) > 0 {
+		symlinkHostItems(hostDir, profileDir, d.cfg.SymlinkHostItems...)
+	}
+	return nil
+}
+
+func (d *pluginAccountDriver) makeWatchSyncBack(watchFile string, origAuth json.RawMessage) func(context.Context) (json.RawMessage, json.RawMessage, bool) {
+	watchFile = strings.TrimSpace(watchFile)
+	if watchFile == "" {
+		return nil
+	}
+	orig := cloneRaw(origAuth)
+	return func(ctx context.Context) (json.RawMessage, json.RawMessage, bool) {
+		latest, ok := readFileTrimmed(watchFile)
+		if !ok {
+			return nil, nil, false
+		}
+		if d.cfg.ParseAccountHook != nil {
+			parsed, err := d.parseRawCredential(ctx, latest, "")
+			if err != nil || len(bytes.TrimSpace(parsed.Auth)) == 0 {
+				return nil, nil, false
+			}
+			latest = bytes.TrimSpace(parsed.Auth)
+		}
+		if jsonRawEqual(latest, orig) {
+			return nil, nil, false
+		}
+		return latest, nil, true
+	}
+}
+
+func (d *pluginAccountDriver) PrepareDefaultRuntime(ctx context.Context, m *Manager, profileDir string) (
+	map[string]string, []string, error,
+) {
+	if err := d.prepareProfileDir(profileDir); err != nil {
+		return nil, nil, err
+	}
+	concurrent := m != nil && m.isProfileTurnConcurrent(profileDir)
+	if d.cfg.PrepareRuntimeHook != nil {
+		env, strip, _, handled, err := d.cfg.PrepareRuntimeHook(ctx, d.configDir(), Account{Adapter: d.cfg.ID}, profileDir, concurrent)
+		if handled {
+			return env, strip, err
+		}
+	}
+	if strings.TrimSpace(d.cfg.ConfigDirEnv) == "" {
+		return nil, nil, fmt.Errorf("%s 暂不支持默认隔离环境", d.cfg.ID)
+	}
+	if hostDir := d.configDir(); hostDir != "" && strings.TrimSpace(d.cfg.CredentialFile) != "" {
+		src := filepath.Join(hostDir, filepath.FromSlash(d.cfg.CredentialFile))
+		if raw, err := os.ReadFile(src); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+			credPath := filepath.Join(profileDir, filepath.FromSlash(d.cfg.CredentialFile))
+			if mkErr := os.MkdirAll(filepath.Dir(credPath), 0o700); mkErr != nil {
+				return nil, nil, mkErr
+			}
+			if wErr := writeProfileAuth(m, profileDir, credPath, raw); wErr != nil {
+				return nil, nil, wErr
+			}
+		}
+	}
+	return map[string]string{d.cfg.ConfigDirEnv: profileDir}, nil, nil
+}
+
+func (d *pluginAccountDriver) PrepareRuntime(ctx context.Context, m *Manager, acc Account, profileDir string) (
 	map[string]string, []string, func(context.Context) (json.RawMessage, json.RawMessage, bool), error,
 ) {
 	rawAuth := bytes.TrimSpace(acc.Auth)
 	if len(rawAuth) == 0 {
 		return nil, nil, nil, fmt.Errorf("缺少 %s 凭证", d.cfg.ID)
 	}
+	concurrent := m != nil && m.isProfileTurnConcurrent(profileDir)
 	if d.cfg.PrepareRuntimeHook != nil {
-		env, strip, watchFile, handled, err := d.cfg.PrepareRuntimeHook(ctx, d.configDir(), acc, profileDir)
+		if err := d.prepareProfileDir(profileDir); err != nil {
+			return nil, nil, nil, err
+		}
+		env, strip, watchFile, handled, err := d.cfg.PrepareRuntimeHook(ctx, d.configDir(), acc, profileDir, concurrent)
 		if handled {
 			if err != nil {
 				return nil, nil, nil, err
 			}
-			var syncBack func(context.Context) (json.RawMessage, json.RawMessage, bool)
-			if strings.TrimSpace(watchFile) != "" {
-				orig := cloneRaw(rawAuth)
-				syncBack = func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
-					latest, ok := readFileTrimmed(watchFile)
-					if !ok || rawEqual(latest, orig) {
-						return nil, nil, false
-					}
-					return latest, nil, true
-				}
-			}
-			return env, strip, syncBack, nil
+			return env, strip, d.makeWatchSyncBack(watchFile, rawAuth), nil
 		}
 	}
 
@@ -424,7 +488,14 @@ func (d *pluginAccountDriver) PrepareRuntime(ctx context.Context, _ *Manager, ac
 		var obj map[string]any
 		if json.Unmarshal(rawAuth, &obj) == nil {
 			if tok, ok := obj[d.cfg.TokenJSONField].(string); ok && strings.TrimSpace(tok) != "" && len(obj) == 1 {
-				return map[string]string{d.cfg.TokenEnv: strings.TrimSpace(tok)}, nil, nil, nil
+				env := map[string]string{d.cfg.TokenEnv: strings.TrimSpace(tok)}
+				if d.cfg.IsolateDefaultHome && strings.TrimSpace(d.cfg.ConfigDirEnv) != "" && strings.TrimSpace(profileDir) != "" {
+					if err := d.prepareProfileDir(profileDir); err != nil {
+						return nil, nil, nil, err
+					}
+					env[d.cfg.ConfigDirEnv] = profileDir
+				}
+				return env, nil, nil, nil
 			}
 		}
 	}
@@ -432,29 +503,18 @@ func (d *pluginAccountDriver) PrepareRuntime(ctx context.Context, _ *Manager, ac
 	if strings.TrimSpace(d.cfg.ConfigDirEnv) == "" || strings.TrimSpace(d.cfg.CredentialFile) == "" {
 		return nil, nil, nil, fmt.Errorf("%s 暂不支持成员独立隔离凭证", d.cfg.ID)
 	}
-	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+	if err := d.prepareProfileDir(profileDir); err != nil {
 		return nil, nil, nil, err
-	}
-	if hostDir := d.configDir(); hostDir != "" && len(d.cfg.SymlinkHostItems) > 0 {
-		symlinkHostItems(hostDir, profileDir, d.cfg.SymlinkHostItems...)
 	}
 	credPath := filepath.Join(profileDir, filepath.FromSlash(d.cfg.CredentialFile))
 	if err := os.MkdirAll(filepath.Dir(credPath), 0o700); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := writeFileAtomic(credPath, append(rawAuth, '\n'), 0o600); err != nil {
+	if err := writeProfileAuth(m, profileDir, credPath, append(rawAuth, '\n')); err != nil {
 		return nil, nil, nil, err
-	}
-	origAuth := cloneRaw(rawAuth)
-	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
-		latest, ok := readFileTrimmed(credPath)
-		if !ok || rawEqual(latest, origAuth) {
-			return nil, nil, false
-		}
-		return latest, nil, true
 	}
 	return map[string]string{d.cfg.ConfigDirEnv: profileDir},
 		append([]string(nil), d.cfg.StripEnv...),
-		syncBack,
+		d.makeWatchSyncBack(credPath, rawAuth),
 		nil
 }
