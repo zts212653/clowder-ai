@@ -12,7 +12,7 @@ const EvolutionDetailModal = lazy(() =>
 import { ImageLightbox } from "../markdown/FilePreviewModal";
 import { MobileDevicesSheet } from "./MobileDevicesSheet";
 import { MobileFilePreviewSheet, type FilePreviewState } from "./MobileFilePreviewSheet";
-import { MobileNewTopicSheet, MobileTopicSettingsSheet } from "./MobileTopicSettingsSheet";
+import { MobileNewTopicSheet, MobileTopicSettingsSheet, type MobileTopicSettingsSheetProps } from "./MobileTopicSettingsSheet";
 import type { MobileSheet, MobileTab } from "./mobileTypes";
 import type { useMobileHostSync } from "./useMobileHostSync";
 import type { useMobileTopicSession } from "./useMobileTopicSession";
@@ -129,6 +129,7 @@ export interface MobileRelayOverlaysProps {
   showToast: (msg: string) => void;
   onTopicCreated: (tid: string) => void;
   onArchivedFallback: (nextTopicId: string) => void;
+  onSelectRelated: MobileTopicSettingsSheetProps["onSelectTopic"];
   onSelectTopic: (tid: string, hostId?: string, focusMessageId?: string) => void;
 }
 
@@ -150,7 +151,7 @@ export function MobileRelayOverlays(props: MobileRelayOverlaysProps) {
         open={sheet === "topicSettings"} activeTopic={session.activeTopic} topics={host.topics}
         leadAgent={leadAgent} readyAgents={host.readyAgents} harnesses={host.harnesses} L={L}
         onClose={closeSheet} setTopics={host.setTopics}
-        onSelectTopic={onSelectTopic} onArchivedFallback={onArchivedFallback}
+        onSelectTopic={props.onSelectRelated} onArchivedFallback={onArchivedFallback}
         showToast={showToast}
       />
       <MobileFilePreviewSheet

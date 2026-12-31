@@ -1,5 +1,6 @@
 import {
   BellOff,
+  ChevronDown,
   ChevronLeft,
   Compass,
   Infinity as InfinityIcon,
@@ -22,6 +23,9 @@ import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { topicStatusClass, topicStatusLabel } from "./mobileTypes";
 
 export interface MobileHeaderProps {
+  backToParent: boolean;
+  childCount: number;
+  hasParent: boolean;
   activeHost: RelayHostState | undefined;
   hostCount?: number;
   activeTopic: Topic | undefined;
@@ -45,6 +49,8 @@ export interface MobileHeaderProps {
 }
 
 function MobileHeaderTitle({
+  childCount,
+  hasParent,
   activeHost,
   hostCount = 1,
   activeTopic,
@@ -56,6 +62,8 @@ function MobileHeaderTitle({
   onOpenTopicSettings,
 }: Pick<
   MobileHeaderProps,
+  | "childCount"
+  | "hasParent"
   | "activeHost"
   | "hostCount"
   | "activeTopic"
@@ -79,23 +87,25 @@ function MobileHeaderTitle({
   }
   const primaryProject = activeTopic?.projects[0];
   const showHostName = !primaryProject || hostCount > 1;
+  const title = topicTitleOverride || activeTopic?.title ||
+    (hostLoadError ? L("连接异常", "Connection error") : L("暂无话题", "No topics"));
+  const related = childCount ? L(`子话题 ${childCount}`, `Subtopics ${childCount}`) : hasParent ? L("上级话题", "Parent topic") : "";
   return (
     <button
       type="button"
       className="m-head-txt"
       onClick={onOpenTopicSettings}
-      aria-label={L("查看或调整话题设置", "Open topic settings")}
+      aria-label={related
+        ? L(`${title}，${related}，查看关联话题与设置`, `${title}, ${related}, related topics and settings`)
+        : L(`${title}，查看或调整话题设置`, `${title}, open topic settings`)}
     >
       <span className="m-head-title-line">
-        <span className="m-head-title">
-          {topicTitleOverride ||
-            activeTopic?.title ||
-            (hostLoadError ? L("连接异常", "Connection error") : L("暂无话题", "No topics"))}
-        </span>
+        <span className="m-head-title">{title}</span>
         {activeTopic?.muted && <BellOff size={12} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
         {activeTopic?.endlessMode && <InfinityIcon size={13} className="m-head-endless-ico" />}
       </span>
       <span className="m-head-sub">
+        {related && <span className="m-head-relations">{related}<ChevronDown size={12} /></span>}
         {headerDotClass === "is-working" ? (
           <WorkingIndicator size={11} />
         ) : (
@@ -330,12 +340,14 @@ export function MobileHeader(props: MobileHeaderProps) {
           type="button"
           className="m-hdr-icon-btn m-head-back-btn"
           onClick={searching ? closeSearch : props.onBack}
-          aria-label={searching ? props.L("关闭搜索", "Close search") : props.L("返回对话列表", "Back to chats")}
+          aria-label={searching ? props.L("关闭搜索", "Close search") : props.backToParent ? props.L("返回上级话题", "Back to parent topic") : props.L("返回对话列表", "Back to chats")}
         >
           <ChevronLeft size={21} />
         </button>
 
         <MobileHeaderTitle
+          childCount={props.childCount}
+          hasParent={props.hasParent}
           activeHost={props.activeHost}
           hostCount={props.hostCount}
           activeTopic={props.activeTopic}

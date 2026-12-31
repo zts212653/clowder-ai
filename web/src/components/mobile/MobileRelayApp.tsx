@@ -18,6 +18,7 @@ import {
 import { relayClient } from "../../lib/relayClient";
 import { shouldOpenDevicesSheetOnBoot } from "../../lib/relayClientHelpers";
 import { collectTopicImages, resolveLightboxGallery, type LightboxOpenRequest } from "../../lib/topicImages";
+import { computeTopicRelations } from "../../lib/topicTree";
 import { UIStyleContext } from "../../lib/uiStyle";
 import { toast } from "../../lib/toast";
 import { TopicLinkProvider } from "../../ui/TopicLinkContext";
@@ -27,7 +28,7 @@ import {
   type EvolutionDetailOpenOptions,
 } from "../EvolutionApprovalParts";
 import { IcedAmericanoHost } from "../IcedAmericanoHost";
-import { MobileChatsTab } from "./MobileChatsTab";
+import { MobileChatsTab, type MobileChatsView } from "./MobileChatsTab";
 import { useMobileFilePreview } from "./MobileFilePreviewSheet";
 import { MobileHeader } from "./MobileHeader";
 import { MobileInboxTab } from "./MobileInboxSheet";
@@ -242,6 +243,7 @@ function useMobileRelayDerived(
 
 interface MobileRelayMainBodyProps {
   inTopicView: boolean;
+  backToParent: boolean;
   activeTab: MobileTab;
   workbenchSection: MobileWorkbenchSection;
   host: ReturnType<typeof useMobileHostSync>;
@@ -282,12 +284,16 @@ interface MobileRelayMainBodyProps {
 
 function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
   const { host, session, scroll, derived, L } = p;
-  // Search results unmount while the full-screen conversation is open.
-  const [search, setSearch] = useState({ hostId: "", query: "" });
+  // The list unmounts while a conversation is open. Preserve its state only for this computer.
+  const [chats, setChats] = useState<{ hostId: string; view: MobileChatsView }>({ hostId: "", view: {} });
+  const relations = useMemo(() => p.inTopicView && session.activeTopic
+    ? computeTopicRelations(session.activeTopic, host.topics) : [], [p.inTopicView, session.activeTopic, host.topics]);
   if (p.inTopicView) {
     return (
       <>
         <MobileHeader
+          backToParent={p.backToParent} childCount={relations.filter(r => r.role === "child").length}
+          hasParent={relations.some(r => r.role === "parent")}
           activeHost={host.activeHost} hostCount={host.snap.hosts.length} activeTopic={session.activeTopic}
           topicTitleOverride={p.activeTopicTitleOverride} leadAgent={derived.leadAgent}
           agentById={host.agentById} hostLoadError={host.hostLoadError}
@@ -354,8 +360,8 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
     return (
       <MobileChatsTab
         key={host.activeHostId}
-        searchQuery={search.hostId === host.activeHostId ? search.query : ""}
-        setSearchQuery={query => setSearch({ hostId: host.activeHostId, query })}
+        view={chats.hostId === host.activeHostId ? chats.view : {}}
+        onChangeView={view => setChats({ hostId: host.activeHostId, view })}
         topicPendingCounts={p.topicPendingCounts}
         activeHost={host.activeHost} activeTopic={session.activeTopic}
         topics={host.topics} projects={host.projects} agentById={host.agentById}
@@ -504,7 +510,8 @@ function useMobileActiveGroup(
 
 export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   const [activeTab, setActiveTab] = useState<MobileTab>("chats");
-  const [inTopicView, setInTopicView] = useState(false);
+  const [topicPath, setTopicPath] = useState<string[]>([]);
+  const inTopicView = topicPath.length > 0;
   const [workbenchSection, setWorkbenchSection] = useState<MobileWorkbenchSection>("home");
   const [sheet, setSheet] = useState<MobileSheet>(() =>
     shouldOpenDevicesSheetOnBoot(relayClient.getSnapshot().hosts.length, initialPairError)
@@ -529,7 +536,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   const evo = useMobileEvolutionDetail(host.activeHostId, host.activeHost, showToast, L);
 
   useEffect(() => {
-    setInTopicView(false);
+    setTopicPath([]);
     setWorkbenchSection("home");
   }, [host.activeHostId]);
 
@@ -551,12 +558,22 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   }, [session.activeTopic?.id, attentionTargets, requestFocusMessage]);
 
   const selectMobileTopic = session.selectTopic;
+  // Back retraces a drill-down, but a direct list/search hit returns straight to the list.
+  const parentId = topicPath.at(-2);
+  const backToParent = Boolean(parentId && topicPath.at(-1) === session.activeTopic?.id && parentId === session.activeTopic?.sourceTopicId &&
+    host.topics.some(t => t.id === parentId && !t.archived));
+  const exitTopic = () => {
+    if (backToParent && parentId) {
+      selectMobileTopic(parentId);
+      setTopicPath(topicPath.slice(0, -1));
+    } else setTopicPath([]);
+  };
   const setHostTopics = host.setTopics;
   const activeHostId = host.activeHostId;
   const openTopicFullScreen = useCallback(
     (tid: string, hostId?: string, focusMessageId?: string, focusTargetSeq?: number) => {
       selectMobileTopic(tid, hostId);
-      setInTopicView(true);
+      setTopicPath([tid]);
       if (focusMessageId) requestFocusMessage(tid, focusMessageId, focusTargetSeq);
     },
     [selectMobileTopic, requestFocusMessage],
@@ -566,7 +583,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
       openFriendTopicIfHostActive({
         requestHostId: activeHostId, activeHostId: relayClient.getActiveHostId(),
         topic, setTopics: setHostTopics,
-        selectTopic: (tid) => { selectMobileTopic(tid); setInTopicView(true); },
+        selectTopic: (tid) => { selectMobileTopic(tid); setTopicPath([tid]); },
       });
     },
     [activeHostId, setHostTopics, selectMobileTopic],
@@ -582,7 +599,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
     topics: host.topics, pendingByHost: host.pendingByHost, inTopicView, activeTab, workbenchSection,
     sheet, hasLightbox: Boolean(lightboxImg), hasEvoModal: Boolean(evo.target), L,
     closeLightbox: () => setLightboxImg(null), closeEvoModal: () => evo.setTarget(null), closeSheet,
-    exitTopic: () => setInTopicView(false), setActiveTab, setWorkbenchSection,
+    exitTopic, setActiveTab, setWorkbenchSection,
     openTopic: openTopicFullScreen, applyComposerFill: handleFillComposer, showToast,
   });
   const handleRetryConnection = useCallback(() => {
@@ -621,7 +638,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
           <EvolutionDetailOpenerContext.Provider value={evo.open}>
             <div className="m-shell" style={host.viewportStyle}>
               <MobileRelayMainBody
-                inTopicView={inTopicView} activeTab={activeTab} workbenchSection={workbenchSection}
+                inTopicView={inTopicView} backToParent={backToParent} activeTab={activeTab} workbenchSection={workbenchSection}
                 host={host} session={session} scroll={scroll} derived={derived}
                 mobileTimelineMentionAgents={mobileTimelineMentionAgents}
                 mobileComposerAgents={mobileComposerAgents}
@@ -637,7 +654,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
                 onClearPendingShare={androidShell.clearPendingShare}
                 hasAttentionTargets={attentionTargets.length > 0}
                 topicPendingCounts={derived.topicPendingCounts} L={L}
-                onExitTopic={() => setInTopicView(false)} onOpenTopic={openTopicFullScreen}
+                onExitTopic={exitTopic} onOpenTopic={openTopicFullScreen}
                 onOpenFriendTopic={handleOpenFriendTopic} onOpenEvolution={evo.open}
                 onOpenSheet={setSheet} onChangeWorkbenchSection={setWorkbenchSection}
                 onRetryConnection={handleRetryConnection} onJumpAttention={handleJumpAttention}
@@ -664,14 +681,20 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
                 resolvedLightbox={derived.resolvedLightbox} evo={evo} L={L} closeSheet={closeSheet}
                 setLightboxImg={setLightboxImg} handleOpenFilePreview={handleOpenFilePreview}
                 showToast={showToast} onSelectTopic={openTopicFullScreen}
+                onSelectRelated={(tid, role) => {
+                  selectMobileTopic(tid);
+                  if (role === "child") setTopicPath([...topicPath, tid]);
+                  else if (role === "sibling") setTopicPath([...topicPath.slice(0, -1), tid]);
+                  else setTopicPath(tid === parentId ? topicPath.slice(0, -1) : [tid]);
+                }}
                 onTopicCreated={(tid) => {
                   session.selectTopic(tid);
                   session.markTopicCreatedOpen(tid);
-                  setInTopicView(true);
+                  setTopicPath([tid]);
                 }}
                 onArchivedFallback={(nextTopicId) => {
-                  if (nextTopicId) session.selectTopic(nextTopicId);
-                  else { session.setActiveTopicId(""); setInTopicView(false); }
+                  if (nextTopicId) openTopicFullScreen(nextTopicId);
+                  else { session.setActiveTopicId(""); setTopicPath([]); }
                 }}
               />
             </div>
