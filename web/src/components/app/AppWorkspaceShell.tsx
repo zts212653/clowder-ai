@@ -37,6 +37,7 @@ import type { useTopicWorkbench } from "../../hooks/useTopicWorkbench";
 import type { useTopicWorktrees } from "../../hooks/useTopicWorktrees";
 import type { useWorkspaceData } from "../../hooks/useWorkspaceData";
 import { api, isSocialChatTopic, type Approval, type Topic, type Work } from "../../lib/api";
+import { startPluginTopicDraft } from "../../lib/pluginClickActions";
 import { toast } from "../../lib/toast";
 import { loopDraftText } from "../../lib/loopDraft";
 import { getTopicDraft, EMPTY_DRAFT, newTopicDraftKey, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure, updateTopicDraft } from "../../lib/draftStore";
@@ -382,6 +383,7 @@ function AppSecondaryView(props: SecondaryViewProps) {
         entry={nav.activeSidebarSlot.entry}
         title={nav.activeSidebarSlot.title}
         onClose={nav.clearPluginNav}
+        onStartTopicDraft={(text) => startPluginTopicDraft(newTopicDraftKey(relayClient.getActiveHostId()), text, nav.startNewTopic)}
       />
     );
   }
