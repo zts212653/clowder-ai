@@ -47,7 +47,6 @@ import {
 } from "../../lib/socialThreadPane";
 import type { SidebarSocialItem } from "../../lib/sidebarCatGroups";
 import type { SocialHubTab } from "../../lib/socialPlaza";
-import { mergeTopicSnapshot } from "../../lib/topicFilter";
 import { buildTopicDeepLink } from "../../lib/topicLink";
 
 export interface AppWorkspaceShellProps {
@@ -152,19 +151,7 @@ function buildSidebarHandlers(props: Pick<SidebarSlotProps, "nav" | "workspace" 
     onRenameTopic: async (t: Topic, nextTitle: string) => {
       const trimmed = nextTitle.trim();
       if (!trimmed) return;
-      const updated = await api.updateTopic(t.id, { title: trimmed });
-      if (updated.archived) {
-        workspace.setArchivedTopics((prev) =>
-          prev.map((item) => (item.id === updated.id ? mergeTopicSnapshot(item, updated) : item)),
-        );
-        workspace.setExternalTopic((prev) =>
-          prev?.id === updated.id ? mergeTopicSnapshot(prev, updated) : prev,
-        );
-      } else {
-        workspace.setTopics((prev) =>
-          prev.map((item) => (item.id === updated.id ? mergeTopicSnapshot(item, updated) : item)),
-        );
-      }
+      workspace.updateKnownTopic(await api.updateTopic(t.id, { title: trimmed }));
     },
     onInsertTopicRef: (t: Topic) => {
       const targetDraftKey = nav.showDraftCanvas ? nav.loopDraftKey ?? newTopicDraftKey(relayClient.getActiveHostId()) : nav.activeTopicId;
