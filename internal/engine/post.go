@@ -130,11 +130,23 @@ func (e *Engine) PostUserMessage(ctx context.Context, in PostInput) (PostResult,
 	}
 	routing := resolvePostRouting(content, tp, agents, history, e.ActivePublicAgents(in.TopicID), delivery)
 
-	// Explicit queue delivery: keep local human messages deferred in SQLite queue_entries
-	// whenever the queue is paused, any target is busy, or an earlier queued item already
-	// blocks any target. External events persist first so EventMeta travels via SourceMessageID.
-	if delivery == DeliveryQueue && in.ExternalEvent == nil && len(routing.TargetAgentIDs) > 0 {
-		if res, deferred, dErr := e.tryDeferQueuedUserMessage(ctx, in, content, routing); dErr != nil || deferred {
+	// Keep fully queued human messages recallable. Events need a persisted source for EventMeta.
+	targets := routing.TargetAgentIDs
+	var note string
+	if in.ExternalEvent == nil && !in.SystemGenerated && (delivery == DeliveryAuto || delivery == DeliverySteer) {
+		allDM := len(targets) > 0
+		for _, id := range targets {
+			if _, ch, active := e.ActiveTurnInfo(in.TopicID, id); !active || ch != store.ChannelDM {
+				allDM = false
+				break
+			}
+		}
+		if allDM {
+			note = dmQueueNote(e.resolvedLocale(ctx), deliveryTargetNames(agents, targets))
+		}
+	}
+	if in.ExternalEvent == nil && len(targets) > 0 && (delivery == DeliveryQueue || note != "") {
+		if res, deferred, dErr := e.tryDeferQueuedUserMessage(ctx, in, content, routing, note); dErr != nil || deferred {
 			return res, dErr
 		}
 	}
@@ -288,6 +300,7 @@ func (e *Engine) tryDeferQueuedUserMessage(
 	in PostInput,
 	content string,
 	routing RoutingDecision,
+	note string,
 ) (PostResult, bool, error) {
 	shouldDefer, err := e.shouldDeferQueueTargets(ctx, in.TopicID, routing.TargetAgentIDs)
 	if err != nil {
@@ -304,6 +317,7 @@ func (e *Engine) tryDeferQueuedUserMessage(
 	entry, enqErr := e.enqueuePersistentEntry(ctx, store.QueueEntry{
 		TopicID:        in.TopicID,
 		SourceType:     sourceType,
+		RoutingNote:    note,
 		SenderName:     strings.TrimSpace(in.SenderName),
 		Content:        content,
 		Attachments:    in.Attachments,
@@ -338,10 +352,8 @@ func (e *Engine) deliverUserMessageToTargets(
 	userMsg store.Message,
 	routing RoutingDecision,
 ) (PostResult, error) {
-	agentNames := make(map[string]string, len(agents))
 	agentAdapters := make(map[string]string, len(agents))
 	for _, a := range agents {
-		agentNames[a.ID] = a.DisplayName
 		agentAdapters[a.ID] = a.Adapter
 	}
 	var plan userDeliveryPlan
@@ -370,7 +382,7 @@ func (e *Engine) deliverUserMessageToTargets(
 		}
 		plan = e.planUserMessageDelivery(in.TopicID, routing.TargetAgentIDs, delivery, agentAdapters, steerPayload, userMsg.ID, rtAttachments)
 	}
-	e.applyUserDeliveryRoutingNote(in.TopicID, &userMsg, agentNames, plan, &routing, delivery, loc)
+	e.applyUserDeliveryRoutingNote(in.TopicID, &userMsg, agents, plan, &routing, delivery, loc)
 
 	var queuedEntry *store.QueueEntry
 	var enqueueErr error
@@ -481,10 +493,26 @@ func (e *Engine) planUserMessageDelivery(
 	return plan
 }
 
+func deliveryTargetNames(agents []store.Agent, ids []string) string {
+	byID := make(map[string]string, len(agents))
+	for _, a := range agents {
+		byID[a.ID] = a.DisplayName
+	}
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		names = append(names, firstNonEmpty(byID[id], id))
+	}
+	return strings.Join(names, "、")
+}
+
+func dmQueueNote(loc i18n.Locale, names string) string {
+	return fmt.Sprintf(i18n.Pick(loc, "发送时 %s 正在处理私聊，消息已排队", "%s was handling a peer DM; message queued"), names)
+}
+
 func (e *Engine) applyUserDeliveryRoutingNote(
 	topicID string,
 	userMsg *store.Message,
-	agentNames map[string]string,
+	agents []store.Agent,
 	plan userDeliveryPlan,
 	routing *RoutingDecision,
 	delivery DeliveryMode,
@@ -495,17 +523,7 @@ func (e *Engine) applyUserDeliveryRoutingNote(
 	}
 	routing.SteeredAgentIDs = plan.steeredIDs
 	routing.InterruptedAgentIDs = plan.interruptedIDs
-	formatNames := func(ids []string) string {
-		names := make([]string, 0, len(ids))
-		for _, id := range ids {
-			if n, ok := agentNames[id]; ok && n != "" {
-				names = append(names, n)
-			} else {
-				names = append(names, id)
-			}
-		}
-		return strings.Join(names, "、")
-	}
+	formatNames := func(ids []string) string { return deliveryTargetNames(agents, ids) }
 	var noteParts []string
 	if len(plan.steeredIDs) > 0 {
 		noteParts = append(noteParts, fmt.Sprintf("已实时插话给 %s", formatNames(plan.steeredIDs)))
@@ -514,9 +532,7 @@ func (e *Engine) applyUserDeliveryRoutingNote(
 		noteParts = append(noteParts, fmt.Sprintf("已打断 %s 当前回合并转入新消息", formatNames(plan.interruptedIDs)))
 	}
 	if len(plan.dmQueuedIDs) > 0 {
-		noteParts = append(noteParts, i18n.Pick(loc,
-			fmt.Sprintf("发送时 %s 正在处理私聊，消息已排队", formatNames(plan.dmQueuedIDs)),
-			fmt.Sprintf("%s was handling a peer DM; message queued", formatNames(plan.dmQueuedIDs))))
+		noteParts = append(noteParts, dmQueueNote(loc, formatNames(plan.dmQueuedIDs)))
 	}
 	var otherQueued []string
 	for _, id := range plan.persistentQueueTargets {
