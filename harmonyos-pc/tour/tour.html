@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-__HASH__'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>猫咖 · 试试多话题</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f1;color:#193631;font:15px/1.65 'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif}
+main{max-width:1230px;margin:auto;padding:20px clamp(12px,4vw,50px) 38px}
+header,.row,.top,.buttons,.identity,.choice,label{display:flex;align-items:center;gap:10px}
+header,.row,.top,.choice{justify-content:space-between}header{border-bottom:1px solid #d9e3dc;padding:0 0 14px;font-weight:650}
+header svg{width:34px;height:34px}header span{font-size:13px;font-weight:500;color:#61736d}
+h1{font-size:clamp(25px,3.3vw,36px);letter-spacing:-1px;line-height:1.32;margin:24px 0 5px}
+p{margin:0;color:#50665f}.subtitle{margin-bottom:22px}.top{border-bottom:1px solid #d9e3dc;padding:15px 18px;flex-wrap:wrap}
+button,select,textarea{font:inherit;color:inherit}button,select{cursor:pointer;background:#fff;border:1px solid #cfdcd6;border-radius:9px;padding:7px 13px;font-size:14px;font-weight:600;line-height:1.6}
+button:hover:enabled{background:#edf6f0;border-color:#80a99d}button:disabled{cursor:default;opacity:.48}
+button.primary{background:#146253;border-color:#146253;color:#fff}button.primary:hover:enabled{background:#0d4f44;color:#fff;border-color:#0d4f44}
+:focus-visible{outline:#cc692b solid 3px;outline-offset:2px}
+.stage{display:grid;grid-template-columns:218px minmax(0,1fr) 228px;overflow:hidden;background:white;border:1px solid #d5e0da;box-shadow:0 6px 24px #24443307;border-radius:18px}
+nav{padding:16px 13px;background:#f9fbf8;border-right:1px solid #d9e3dc;min-width:0}
+.label{display:block;font-weight:650;font-size:13px;color:#567067;margin-bottom:10px}
+#new{width:100%;background:transparent;border:1px dashed #8dad9e;color:#146253;margin-bottom:13px}
+#topics{display:grid;gap:7px;min-width:0;grid-template-columns:minmax(0,1fr)}
+#topics button{background:none;display:block;text-align:left;min-width:0;width:100%;border-color:transparent;padding:10px}
+#topics button[aria-pressed=true]{background:#e2f2ec;color:#125846;border-color:#c9e8dd}
+#topics button:hover{border-color:#9bcaba}#topics small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block;font-size:12px;color:#526a63;font-weight:400}
+.chat{min-width:0;display:flex;flex-direction:column}.top strong{font-size:17px}#member{max-width:165px;font-size:13px;padding:5px 7px}
+.tiny,#count{font-size:12px;color:#677971;font-weight:500}#history{height:300px;overflow:auto;padding:19px 18px 6px;overscroll-behavior:contain}
+.item{margin-bottom:17px;overflow-wrap:anywhere}.item .prompt{width:max-content;max-width:90%;margin-left:auto;text-align:left;background:#e4f2ec;padding:8px 13px;border-radius:13px 13px 3px 13px;white-space:pre-wrap;unicode-bidi:plaintext}
+.by{color:#536461;font-size:12px;display:flex;align-items:center;gap:7px;margin:10px 0 5px;font-weight:650}
+.by:before{content:'';width:7px;height:7px;background:#db8a4d;border-radius:50%}
+.answer{font-size:14px;line-height:1.8;border-left:2px solid #d1ddd7;padding-left:12px;white-space:pre-wrap}
+.editor{margin:0 15px 15px;border:1px solid #c9d8d2;border-radius:12px;padding:10px;background:white}
+textarea{width:100%;height:62px;display:block;resize:vertical;outline:none;border:0;padding:4px 6px}
+.editor:focus-within{border-color:#478775}.editor .row{margin-top:9px;gap:6px}#send{min-width:80px}#hint{font-size:12px;padding-left:6px;color:#63776e}
+aside{padding:17px 15px 15px;background:#f8faf7;border-left:1px solid #dce5e0;display:flex;flex-direction:column}
+.number{font:600 12px/1.5 Consolas,monospace;background:#e1efe6;color:#1b6552;border-radius:6px;padding:3px 8px;flex:none}
+.guide{display:flex;align-items:baseline;gap:9px;margin:7px 0 14px}.guide b{font-size:14px}.guide p{font-size:13px;margin-top:3px}
+#restore{margin-top:auto}#reset{border-color:transparent;background:transparent;color:#63776e;font-weight:500;font-size:13px}
+.tag{border-radius:20px;padding:4px 10px;background:#fff0e1;color:#8a431c;font-size:12px;white-space:nowrap}
+#status{color:#146253;font-weight:600;font-size:13px}.note{font-size:13px;margin:15px 3px;line-height:1.9;color:#60726b}
+.blank{padding:44px 12px;text-align:center;color:#657a71}.blank b{display:block;font-size:17px;color:#25473c;margin-bottom:8px}
+@media(max-width:960px){.stage{grid-template-columns:176px minmax(0,1fr)}aside{grid-column:1/-1;border-top:1px solid #dce5e0;border-left:0;display:grid;grid-template-columns:repeat(3,1fr);gap:9px}aside>.label{display:none}.guide{margin:0 0 5px}#restore{margin:0;grid-column:span 2}}
+@media(max-width:620px){main{padding-top:12px}.stage{display:block}.subtitle{font-size:13px;margin-bottom:14px}header{font-size:14px}header span{font-size:12px}h1{margin-top:18px}.top{padding:12px}nav{padding:11px;display:flex;gap:9px;border-right:none;border-bottom:1px solid #dce5e0;align-items:center}nav .label{display:none}#topics{display:flex;overflow:auto;flex:1}#topics button{width:auto;white-space:nowrap;flex:none;padding:7px 9px}#new{margin:0;width:auto;padding:7px 10px}#topics small{display:none}#history{height:263px;padding:14px 12px}.editor{margin:0 10px 10px}.top strong{font-size:16px}aside{grid-template-columns:1fr 1fr;padding:12px}.guide{display:none}#restore{grid-column:auto}.tag{padding:4px 8px}#hint{font-size:11px}#member{max-width:137px}#status{font-size:12px}.note{font-size:12px}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="identity"><svg viewBox="0 0 40 40" aria-hidden="true"><rect x="1" y="1" width="38" height="38" rx="13" fill="#145c50"/><path d="M9 21 L10 10 L17 15 Q20 14 23 15 L30 10 L31 21 Q32 31 20 31 Q8 31 9 21Z" fill="#fff9e7"/><path d="M14 21v2m12-2v2m-8 2q2 3 4 0" fill="none" stroke="#145c50" stroke-width="2" stroke-linecap="round"/></svg>猫咖 · 鸿蒙 PC <span>0.0.8</span></div><div class="tag">离线交互演示</div></header>
+<h1>换个话题，再接着聊</h1>
+<p class="subtitle">先新建话题，发一句话，再点「模拟重启」。回到话题 1，试试 Pi 收到的上一条是哪句。</p>
+<section class="stage" aria-label="多话题体验">
+<nav><span class="label">话题</span><button id="new">＋ 新建话题</button><div id="topics"></div></nav>
+<div class="chat">
+<div class="top"><div class="identity"><strong id="current">话题 1</strong><span id="count"></span></div>
+<label><span class="tiny">发给</span><select id="member" aria-label="选择成员"></select></label></div>
+<div id="history" role="log" aria-live="polite" tabindex="0"></div>
+<div class="editor"><textarea aria-label="输入测试文字" id="message" placeholder="输入一段测试文字，观察摘要和背景轮数"></textarea>
+<div class="row"><span id="hint"></span><button class="primary" id="send">发送</button></div></div>
+</div>
+<aside><div class="label">试一试</div>
+<div class="guide"><span class="number">01</span><div><b>换话题</b><p>同一位成员在新话题里，首条消息不带历史。</p></div></div>
+<div class="guide"><span class="number">02</span><div><b>换成员</b><p>输入几字，先别发。切换成员再切回来，看看草稿。</p></div></div>
+<div class="guide"><span class="number">03</span><div><b>恢复记录</b><p>模拟重启后，已完成的消息仍在，未发草稿会清空。</p></div></div>
+<div id="status" role="status"></div>
+<button id="restore">模拟重启</button><button id="reset">重置示例</button>
+</aside>
+</section>
+<p class="note">本页复用 0.0.8 客户端的会话与消息校验代码。界面为网页演示，配对、CLI 与模型均在页面内模拟，不联网、不读写磁盘。刷新页面会重置示例。请只输入测试文字。</p>
+</main>
+<script>__SCRIPT__</script>
+</body>
+</html>

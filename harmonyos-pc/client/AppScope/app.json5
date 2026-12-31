@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "dev.localworkbench.pairlab",
+    "vendor": "Community Lab",
+    "versionCode": 8,
+    "versionName": "0.0.8",
+    "icon": "$media:icon",
+    "label": "$string:app_name"
+  }
+}
