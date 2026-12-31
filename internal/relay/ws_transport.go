@@ -81,6 +81,42 @@ func (p *wsWritePump) run() {
 	}
 }
 
+func formatReadCloseReason(err error) string {
+	return formatTransportCloseReason("read", err)
+}
+
+func formatWriteCloseReason(err error) string {
+	return formatTransportCloseReason("write", err)
+}
+
+// formatTransportCloseReason maps transport/websocket errors to a fixed safe enum so raw
+// net.OpError strings (which embed peer IP:port) can never leak into relay logs.
+func formatTransportCloseReason(dir string, err error) string {
+	if err == nil {
+		return "closed"
+	}
+	if status := websocket.CloseStatus(err); status != -1 {
+		return "ws_close:" + status.String()
+	}
+	switch {
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return dir + "_eof"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return dir + "_timeout"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return dir + "_net_timeout"
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return dir + "_net_error"
+	}
+	return dir + "_error"
+}
+
 func (p *wsWritePump) enqueue(env Envelope) bool {
 	if p == nil || p.ctx.Err() != nil {
 		return false

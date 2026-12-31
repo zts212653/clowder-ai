@@ -5,10 +5,8 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"io"
 	"io/fs"
 	"log"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -30,7 +28,9 @@ type Hub struct {
 	mu                  sync.RWMutex
 	daemons             map[string]*hubDaemon
 	clients             map[*hubClient]struct{}
-	sessions            map[string]*hubSession // sessionId -> route
+	clientWatchers      map[string]map[*hubClient]struct{} // target deviceID -> watching clients
+	daemonWatchers      map[string]map[*hubDaemon]struct{} // target deviceID -> watching daemons
+	sessions            map[string]*hubSession             // sessionId -> route
 	offlineTimers       map[string]*time.Timer
 	invites             *blindInviteStore
 	mailbox             *peerMailboxStore
@@ -57,7 +57,34 @@ type Hub struct {
 	roomReplays  map[string]time.Time
 }
 
+type closeReasonState struct {
+	mu     sync.Mutex
+	reason string
+}
+
+func (s *closeReasonState) setCloseReason(reason string) {
+	if reason == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.reason == "" {
+		s.reason = reason
+	}
+	s.mu.Unlock()
+}
+
+func (s *closeReasonState) getCloseReason(fallback string) string {
+	s.mu.Lock()
+	r := s.reason
+	s.mu.Unlock()
+	if r != "" {
+		return r
+	}
+	return fallback
+}
+
 type hubDaemon struct {
+	closeReasonState
 	deviceID    string
 	signPub     string
 	deviceName  string
@@ -67,72 +94,12 @@ type hubDaemon struct {
 	conn        *websocket.Conn
 	writeMu     sync.Mutex // used only during initial challenge/register handshake before writer starts
 	writer      *wsWritePump
-	watchMu     sync.Mutex
-	watched     map[string]struct{}
-	reasonMu    sync.Mutex
-	closeReason string
+	watched     map[string]struct{} // guarded by Hub.mu
 	cancel      context.CancelFunc
-}
-
-func (d *hubDaemon) setCloseReason(reason string) {
-	if reason == "" {
-		return
-	}
-	d.reasonMu.Lock()
-	if d.closeReason == "" {
-		d.closeReason = reason
-	}
-	d.reasonMu.Unlock()
-}
-
-func (d *hubDaemon) getCloseReason(fallback string) string {
-	d.reasonMu.Lock()
-	r := d.closeReason
-	d.reasonMu.Unlock()
-	if r != "" {
-		return r
-	}
-	return fallback
 }
 
 func (d *hubDaemon) enqueue(env Envelope) bool {
 	return d.writer.enqueue(env)
-}
-
-type hubClient struct {
-	connectedAt time.Time
-	conn        *websocket.Conn
-	writer      *wsWritePump
-	mu          sync.Mutex
-	watched     map[string]struct{}
-	reasonMu    sync.Mutex
-	closeReason string
-	cancel      context.CancelFunc
-}
-
-func (c *hubClient) setCloseReason(reason string) {
-	if reason == "" {
-		return
-	}
-	c.reasonMu.Lock()
-	if c.closeReason == "" {
-		c.closeReason = reason
-	}
-	c.reasonMu.Unlock()
-}
-
-func (c *hubClient) getCloseReason(fallback string) string {
-	c.reasonMu.Lock()
-	r := c.closeReason
-	c.reasonMu.Unlock()
-	if r != "" {
-		return r
-	}
-	return fallback
-}
-
-func (c *hubClient) enqueue(env Envelope) bool {
-	return c.writer.enqueue(env)
 }
 
 type hubSession struct {
@@ -151,6 +118,8 @@ func NewHub(token string, webFS fs.FS, version string) *Hub {
 		offlineGrace:         defaultOfflineGrace,
 		daemons:              make(map[string]*hubDaemon),
 		clients:              make(map[*hubClient]struct{}),
+		clientWatchers:       make(map[string]map[*hubClient]struct{}),
+		daemonWatchers:       make(map[string]map[*hubDaemon]struct{}),
 		sessions:             make(map[string]*hubSession),
 		offlineTimers:        make(map[string]*time.Timer),
 		invites:              newBlindInviteStore(),
@@ -214,14 +183,18 @@ func (h *Hub) Close() {
 	}
 	daemons := make([]*hubDaemon, 0, len(h.daemons))
 	for id, d := range h.daemons {
+		d.watched = nil
 		daemons = append(daemons, d)
 		delete(h.daemons, id)
 	}
 	clients := make([]*hubClient, 0, len(h.clients))
 	for c := range h.clients {
+		c.watched = nil
 		clients = append(clients, c)
 		delete(h.clients, c)
 	}
+	clear(h.clientWatchers)
+	clear(h.daemonWatchers)
 	clear(h.sessions)
 	rs := h.rooms
 	h.rooms = nil
@@ -379,42 +352,6 @@ func (h *Hub) checkAccessToken(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(h.token)) == 1
 }
 
-func formatReadCloseReason(err error) string {
-	return formatTransportCloseReason("read", err)
-}
-
-func formatWriteCloseReason(err error) string {
-	return formatTransportCloseReason("write", err)
-}
-
-// formatTransportCloseReason maps transport/websocket errors to a fixed safe enum so raw
-// net.OpError strings (which embed peer IP:port) can never leak into relay logs.
-func formatTransportCloseReason(dir string, err error) string {
-	if err == nil {
-		return "closed"
-	}
-	if status := websocket.CloseStatus(err); status != -1 {
-		return "ws_close:" + status.String()
-	}
-	switch {
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-		return dir + "_eof"
-	case errors.Is(err, context.Canceled):
-		return "canceled"
-	case errors.Is(err, context.DeadlineExceeded):
-		return dir + "_timeout"
-	}
-	var netErr net.Error
-	if errors.As(err, &netErr) && netErr.Timeout() {
-		return dir + "_net_timeout"
-	}
-	var opErr *net.OpError
-	if errors.As(err, &opErr) {
-		return dir + "_net_error"
-	}
-	return dir + "_error"
-}
-
 func (h *Hub) handleDaemonWS(w http.ResponseWriter, r *http.Request) {
 	if !h.checkAccessToken(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -523,6 +460,8 @@ func (h *Hub) registerDaemon(d *hubDaemon) bool {
 	}
 	if old, ok := h.daemons[d.deviceID]; ok && old != d {
 		evicted = old
+		replaceWatchers(h.daemonWatchers, evicted, evicted.watched, nil)
+		evicted.watched = nil
 	}
 	h.daemons[d.deviceID] = d
 	onlineCount := len(h.daemons)
@@ -531,7 +470,9 @@ func (h *Hub) registerDaemon(d *hubDaemon) bool {
 	if evicted != nil {
 		evicted.setCloseReason("replaced")
 		evicted.cancel()
-		_ = evicted.conn.Close(websocket.StatusNormalClosure, "replaced")
+		if evicted.conn != nil {
+			_ = evicted.conn.Close(websocket.StatusNormalClosure, "replaced")
+		}
 	}
 	if !d.enqueue(Envelope{Op: "registered", DeviceID: d.deviceID}) {
 		h.unregisterDaemon(d, errors.New("register_ack_failed"))
@@ -594,33 +535,79 @@ func (h *Hub) forwardDaemonSessionEnvelope(d *hubDaemon, env Envelope) {
 	}
 }
 
-func (h *Hub) handleDaemonPeerWatch(d *hubDaemon, deviceIDs []string) {
-	d.watchMu.Lock()
-	d.watched = make(map[string]struct{}, len(deviceIDs))
-	for _, id := range deviceIDs {
-		id = strings.TrimSpace(id)
-		if id != "" && id != d.deviceID {
-			d.watched[id] = struct{}{}
-		}
-	}
-	d.watchMu.Unlock()
-
-	for _, id := range deviceIDs {
-		id = strings.TrimSpace(id)
-		if id == "" || id == d.deviceID {
+func replaceWatchers[W comparable](index map[string]map[W]struct{}, watcher W, oldWatched, nextWatched map[string]struct{}) {
+	for id := range oldWatched {
+		if _, keep := nextWatched[id]; keep {
 			continue
 		}
-		h.mu.RLock()
+		if set := index[id]; set != nil {
+			delete(set, watcher)
+			if len(set) == 0 {
+				delete(index, id)
+			}
+		}
+	}
+	for id := range nextWatched {
+		if _, had := oldWatched[id]; had {
+			continue
+		}
+		set := index[id]
+		if set == nil {
+			set = make(map[W]struct{}, 1)
+			index[id] = set
+		}
+		set[watcher] = struct{}{}
+	}
+}
+
+func dedupeWatchIDs(deviceIDs []string, selfID string) (map[string]struct{}, []string) {
+	next := make(map[string]struct{}, len(deviceIDs))
+	ordered := make([]string, 0, len(deviceIDs))
+	for _, id := range deviceIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || id == selfID {
+			continue
+		}
+		if _, dup := next[id]; dup {
+			continue
+		}
+		next[id] = struct{}{}
+		ordered = append(ordered, id)
+	}
+	return next, ordered
+}
+
+func (h *Hub) watchSnapshotsLocked(op string, ordered []string) []Envelope {
+	snaps := make([]Envelope, 0, len(ordered))
+	for _, id := range ordered {
 		target := h.daemons[id]
-		h.mu.RUnlock()
 		on := target != nil
 		name := ""
 		if target != nil {
 			name = target.deviceName
 		}
-		if !d.enqueue(Envelope{
-			Op: "peer_status", DeviceID: id, DeviceName: name, Online: &on,
-		}) {
+		snaps = append(snaps, Envelope{
+			Op: op, DeviceID: id, DeviceName: name, Online: &on,
+		})
+	}
+	return snaps
+}
+
+func (h *Hub) handleDaemonPeerWatch(d *hubDaemon, deviceIDs []string) {
+	next, ordered := dedupeWatchIDs(deviceIDs, d.deviceID)
+
+	h.mu.Lock()
+	if h.daemons[d.deviceID] != d {
+		h.mu.Unlock()
+		return
+	}
+	replaceWatchers(h.daemonWatchers, d, d.watched, next)
+	d.watched = next
+	snaps := h.watchSnapshotsLocked("peer_status", ordered)
+	h.mu.Unlock()
+
+	for _, env := range snaps {
+		if !d.enqueue(env) {
 			return
 		}
 	}
@@ -680,6 +667,8 @@ func (h *Hub) unregisterDaemon(d *hubDaemon, readErr error) {
 	onlineCount := 0
 
 	h.mu.Lock()
+	replaceWatchers(h.daemonWatchers, d, d.watched, nil)
+	d.watched = nil
 	if cur, ok := h.daemons[d.deviceID]; ok && cur == d {
 		delete(h.daemons, d.deviceID)
 		removed = true
@@ -742,45 +731,47 @@ func (h *Hub) unregisterDaemon(d *hubDaemon, readErr error) {
 
 func (h *Hub) broadcastDeviceStatus(deviceID string, online bool, deviceName string) {
 	h.mu.RLock()
-	clients := make([]*hubClient, 0, len(h.clients))
-	for c := range h.clients {
-		clients = append(clients, c)
+	var clients []*hubClient
+	if set := h.clientWatchers[deviceID]; len(set) > 0 {
+		clients = make([]*hubClient, 0, len(set))
+		for c := range set {
+			clients = append(clients, c)
+		}
 	}
-	daemons := make([]*hubDaemon, 0, len(h.daemons))
-	for _, dm := range h.daemons {
-		if dm.deviceID != deviceID {
-			daemons = append(daemons, dm)
+	var daemons []*hubDaemon
+	if set := h.daemonWatchers[deviceID]; len(set) > 0 {
+		daemons = make([]*hubDaemon, 0, len(set))
+		for dm := range set {
+			if dm.deviceID != deviceID {
+				daemons = append(daemons, dm)
+			}
 		}
 	}
 	h.mu.RUnlock()
 
-	on := online
-	env := Envelope{
-		Op:         "device_status",
-		DeviceID:   deviceID,
-		DeviceName: deviceName,
-		Online:     &on,
+	if len(clients) == 0 && len(daemons) == 0 {
+		return
 	}
-	for _, c := range clients {
-		c.mu.Lock()
-		_, watching := c.watched[deviceID]
-		c.mu.Unlock()
-		if watching {
+	on := online
+	if len(clients) > 0 {
+		env := Envelope{
+			Op:         "device_status",
+			DeviceID:   deviceID,
+			DeviceName: deviceName,
+			Online:     &on,
+		}
+		for _, c := range clients {
 			_ = c.enqueue(env)
 		}
 	}
-
-	peerEnv := Envelope{
-		Op:         "peer_status",
-		DeviceID:   deviceID,
-		DeviceName: deviceName,
-		Online:     &on,
-	}
-	for _, dm := range daemons {
-		dm.watchMu.Lock()
-		_, watching := dm.watched[deviceID]
-		dm.watchMu.Unlock()
-		if watching {
+	if len(daemons) > 0 {
+		peerEnv := Envelope{
+			Op:         "peer_status",
+			DeviceID:   deviceID,
+			DeviceName: deviceName,
+			Online:     &on,
+		}
+		for _, dm := range daemons {
 			_ = dm.enqueue(peerEnv)
 		}
 	}

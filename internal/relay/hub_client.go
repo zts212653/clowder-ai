@@ -6,11 +6,23 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/coder/websocket"
 )
+
+type hubClient struct {
+	closeReasonState
+	connectedAt time.Time
+	conn        *websocket.Conn
+	writer      *wsWritePump
+	watched     map[string]struct{} // guarded by Hub.mu
+	cancel      context.CancelFunc
+}
+
+func (c *hubClient) enqueue(env Envelope) bool {
+	return c.writer.enqueue(env)
+}
 
 func (h *Hub) handleClientWS(w http.ResponseWriter, r *http.Request) {
 	if !h.checkAccessToken(r) {
@@ -123,31 +135,21 @@ func (h *Hub) dispatchClientEnvelope(client *hubClient, env Envelope) {
 }
 
 func (h *Hub) handleClientWatch(client *hubClient, deviceIDs []string) {
-	client.mu.Lock()
-	client.watched = make(map[string]struct{}, len(deviceIDs))
-	for _, id := range deviceIDs {
-		if id = strings.TrimSpace(id); id != "" {
-			client.watched[id] = struct{}{}
-		}
-	}
-	client.mu.Unlock()
+	next, ordered := dedupeWatchIDs(deviceIDs, "")
 
+	h.mu.Lock()
+	if _, ok := h.clients[client]; !ok {
+		h.mu.Unlock()
+		return
+	}
+	replaceWatchers(h.clientWatchers, client, client.watched, next)
+	client.watched = next
 	// Send immediate snapshot for every watched device.
-	for _, id := range deviceIDs {
-		if id = strings.TrimSpace(id); id == "" {
-			continue
-		}
-		h.mu.RLock()
-		d := h.daemons[id]
-		h.mu.RUnlock()
-		on := d != nil
-		name := ""
-		if d != nil {
-			name = d.deviceName
-		}
-		if !client.enqueue(Envelope{
-			Op: "device_status", DeviceID: id, DeviceName: name, Online: &on,
-		}) {
+	snaps := h.watchSnapshotsLocked("device_status", ordered)
+	h.mu.Unlock()
+
+	for _, env := range snaps {
+		if !client.enqueue(env) {
 			return
 		}
 	}
@@ -159,6 +161,8 @@ func (h *Hub) unregisterClient(client *hubClient, readErr error) {
 		sid    string
 	}
 	h.mu.Lock()
+	replaceWatchers(h.clientWatchers, client, client.watched, nil)
+	client.watched = nil
 	delete(h.clients, client)
 	for sid, sess := range h.sessions {
 		if sess.client == client {
