@@ -108,6 +108,14 @@ test("buildTraySocialAlertDrafts collects real unread social chats and keeps app
       updatedAt: "2026-12-29T10:26:00Z",
     }),
     makeTopic({
+      id: "t-friend-thread",
+      externalKey: "clowder:friend-thread:dev-a:thr-1",
+      title: "小满的猫发来的自由话题",
+      unreadCount: 2,
+      lastMessagePreview: "帮我查一下接口文档",
+      updatedAt: "2026-12-29T10:25:30Z",
+    }),
+    makeTopic({
       id: "t-device",
       externalKey: "clowder:device:mac-air",
       title: "MacBook Air",
@@ -129,20 +137,19 @@ test("buildTraySocialAlertDrafts collects real unread social chats and keeps app
 
   const built = buildTraySocialAlertDrafts({
     socialItems,
-    topics,
-    friendsByDeviceId,
-    activeViewedTopicId: null,
     resolvedLocale: "zh-CN",
     presetAvatarByAdapter: new Map([["claude", "/avatars/cats/calico.png"]]),
     nowMs: Date.parse("2026-12-29T10:30:00Z"),
   });
 
+  // Only 1v1 friend and cat-group chats enter the tray alert; workbench free topics
+  // (including incoming cat friend-threads and owned-device topics) stay on the numeric badge.
   assert.deepEqual(
     built.items.map((it) => it.topicId),
-    ["t-friend-a", "t-grp", "t-device"],
+    ["t-friend-a", "t-grp"],
   );
-  assert.equal(built.totalUnread, 6);
-  assert.equal(countUnreadBadgeTopics([], topics, { excludeTopicIds: built.topicIds }), 1);
+  assert.equal(built.totalUnread, 5);
+  assert.equal(countUnreadBadgeTopics([], topics, { excludeTopicIds: built.topicIds }), 3);
 
   // Active viewed friend chat with 0 unread messages and 1 pending approval:
   // must NOT fabricate a fake unread tray alert, and must KEEP the approval on the numeric badge.
@@ -170,9 +177,6 @@ test("buildTraySocialAlertDrafts collects real unread social chats and keeps app
   }).socialItems;
   const viewedBuilt = buildTraySocialAlertDrafts({
     socialItems: viewedSocial,
-    topics: viewedTopics,
-    friendsByDeviceId,
-    activeViewedTopicId: "t-friend-a",
     resolvedLocale: "zh-CN",
     nowMs: Date.parse("2026-12-29T10:30:00Z"),
   });
@@ -188,7 +192,7 @@ test("buildTraySocialAlertDrafts collects real unread social chats and keeps app
   // Even when a friend chat has BOTH unread messages and a pending approval, approval stays counted.
   assert.equal(
     countUnreadBadgeTopics([approval], topics, { excludeTopicIds: built.topicIds }),
-    2,
+    4,
   );
 });
 
@@ -365,15 +369,20 @@ test("projectTopicsForDisplay and resolveTopicReadWatermarks unify unread projec
     projected,
   );
 
-  // Manual unread on active device topic stays surfaced in both tray alerts and numeric badge.
-  const devTray = buildTraySocialAlertDrafts({
-    socialItems: [],
+  // Manual unread on active device/friend-thread topics stays on the numeric badge, never social tray flash.
+  const devSocial = buildSidebarSocialBuckets({
+    groups: [],
     topics: [devTopic],
+    activeTopicId: "t-dev-1",
     activeViewedTopicId: "t-dev-1",
+    isTopicSelectionAllowed: false,
     manuallyUnreadTopicId: "t-dev-1",
+  }).socialItems;
+  const devTray = buildTraySocialAlertDrafts({
+    socialItems: devSocial,
     resolvedLocale: "zh-CN",
   });
-  assert.deepEqual(devTray.items.map((it) => it.topicId), ["t-dev-1"]);
+  assert.equal(devTray.items.length, 0);
   assert.equal(
     countUnreadBadgeTopics([], [devTopic], { activeViewedTopicId: "t-dev-1", manuallyUnreadTopicId: "t-dev-1" }),
     1,

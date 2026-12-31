@@ -141,7 +141,7 @@ func sanitizeTraySocialPayload(p *traySocialAlertPayload, fallbackDark bool) nor
 			}
 		}
 		kind := strings.TrimSpace(raw.Kind)
-		if kind != "group" && kind != "device" {
+		if kind != "group" {
 			kind = "friend"
 		}
 		items = append(items, trayPopoverItem{

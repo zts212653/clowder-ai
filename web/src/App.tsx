@@ -279,7 +279,6 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
     manuallyUnreadTopicId: workspace.manuallyUnreadTopicId,
     pendingApprovals: workspace.pendingApprovals,
     socialItems: socialHub.socialItems,
-    friends: extras.friendsSnapshot?.friends ?? [],
     catPresets: prefs.catPresets,
     notificationPrefs: prefs.notificationPrefs,
     onChangeTrayHidePreview: handleChangeTrayHidePreview,

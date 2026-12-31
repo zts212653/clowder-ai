@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { Approval, CatCafePreset, FriendView, Locale, Topic, UIStyle } from "../lib/api";
+import type { Approval, CatCafePreset, Locale, Topic, UIStyle } from "../lib/api";
 import {
   isDesktopApp,
   setDesktopBadgeCount,
@@ -51,7 +51,6 @@ export interface UseDesktopWindowAndBadgesOptions {
   manuallyUnreadTopicId?: string | null;
   pendingApprovals: Approval[];
   socialItems: readonly SidebarSocialItem[];
-  friends: readonly FriendView[];
   catPresets: readonly CatCafePreset[];
   notificationPrefs: NotificationPrefs;
   onChangeTrayHidePreview?: (hidePreview: boolean) => void;
@@ -262,7 +261,6 @@ export function useDesktopWindowAndBadges({
   manuallyUnreadTopicId = null,
   pendingApprovals,
   socialItems,
-  friends,
   catPresets,
   notificationPrefs,
   onChangeTrayHidePreview,
@@ -277,10 +275,6 @@ export function useDesktopWindowAndBadges({
     () => buildInboxPendingEntries(pendingApprovals, topics).length,
     [pendingApprovals, topics],
   );
-  const friendsByDeviceId = useMemo(
-    () => new Map<string, FriendView>(friends.map((f) => [f.deviceId, f])),
-    [friends],
-  );
   const presetAvatarByAdapter = useMemo(() => {
     const map = new Map<string, string>();
     for (const p of catPresets) {
@@ -293,14 +287,10 @@ export function useDesktopWindowAndBadges({
     () =>
       buildTraySocialAlertDrafts({
         socialItems,
-        topics,
-        friendsByDeviceId,
-        activeViewedTopicId,
-        manuallyUnreadTopicId,
         resolvedLocale,
         presetAvatarByAdapter,
       }),
-    [socialItems, topics, friendsByDeviceId, activeViewedTopicId, manuallyUnreadTopicId, resolvedLocale, presetAvatarByAdapter],
+    [socialItems, resolvedLocale, presetAvatarByAdapter],
   );
 
   const traySocialActive = socialSupported && notificationPrefs.trayFriendStyle !== "off";

@@ -163,8 +163,8 @@ function DesktopBadgeRow({
         <div
           className="general-row-copy"
           title={L(
-            "收到好友、群聊或跨设备新消息时，托盘图标闪动头像并支持悬停查看未读列表；工作话题继续用数字角标区分",
-            "Flashes the sender avatar in the tray on new friend, group, or device messages with a hover unread list; work topics keep numeric badges.",
+            "收到好友或群聊新消息时，托盘图标闪动头像并支持悬停查看未读列表；工作台话题（含自由话题与跨设备事项）继续用数字角标区分",
+            "Flashes the sender avatar in the tray on new friend or group messages with a hover unread list; workbench topics keep numeric badges.",
           )}
         >
           <div className="general-row-inline">

@@ -39,7 +39,7 @@ export interface NotificationPrefs {
   muted: boolean;
   /** Whether browser desktop notifications are enabled (requires browser permission). */
   desktopBadgeEnabled: boolean;
-  /** How desktop tray icons alert on unread friend/group/device chats. */
+  /** How desktop tray icons alert on unread friend and cat-group chats. */
   trayFriendStyle: TrayFriendAlertStyle;
   /** Whether to mask message preview text inside the desktop tray hover popover. */
   trayFriendHidePreview: boolean;
