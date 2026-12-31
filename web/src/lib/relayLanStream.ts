@@ -490,15 +490,125 @@ export function responseToBlob(
   return new Blob([res.bytes as BlobPart], { type: mime });
 }
 
+export const RELAY_RANGE_MEDIA_CHUNK_BYTES = 2 * 1024 * 1024;
+export const RELAY_MAX_RANGE_MEDIA_BYTES = 48 * 1024 * 1024;
+
+function isPolicyBlocked413(res: TunneledResponse): boolean {
+  try {
+    const parsed = JSON.parse(res.text()) as { code?: unknown };
+    return parsed?.code === "remote_video_too_large";
+  } catch {
+    return false;
+  }
+}
+
 export function parseTunneledMediaResponse(
   res: TunneledResponse,
 ): { blob: Blob; mimeType: string; resized: boolean; cacheable: boolean } {
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    if (res.status === 413) {
+      throw new Error(
+        tr(
+          "文件超过公网中继传输上限，请改用局域网直连或电脑端查看",
+          "File exceeds the public relay transfer limit; use LAN direct or desktop",
+        ),
+      );
+    }
+    let detail = "";
+    try {
+      const parsed = JSON.parse(res.text()) as { error?: unknown };
+      if (typeof parsed?.error === "string") detail = parsed.error.trim();
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new Error(detail || `HTTP ${res.status}`);
+  }
   const mimeType = getResponseContentType(res.headers);
   return {
     blob: responseToBlob(res, mimeType),
     mimeType,
     resized: getResponseHeader(res.headers, "x-clowder-resized").trim() === "1",
     cacheable: isImmutableCacheControl(getResponseHeader(res.headers, "cache-control")),
+  };
+}
+
+function parseContentRangeTotal(value: string): number | null {
+  const match = /^bytes\s+\d+-\d+\/(\d+)$/i.exec(value.trim());
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * Fetches tunneled media over the existing request channel, falling back to standard
+ * HTTP Range chunks (compatible with http.ServeContent on older daemons) when a single
+ * public-relay frame hits 413. Enforces an uncompressed byte ceiling matching RelayMediaPool.
+ */
+export async function fetchTunneledMedia(
+  request: (path: string, init?: RequestInit & { stream?: boolean }) => Promise<TunneledResponse>,
+  path: string,
+  opts?: { chunkBytes?: number; maxBytes?: number },
+): Promise<{ blob: Blob; mimeType: string; resized: boolean; cacheable: boolean }> {
+  const first = await request(path, { method: "GET", stream: true });
+  if (first.ok || first.status !== 413 || isPolicyBlocked413(first)) {
+    return parseTunneledMediaResponse(first);
+  }
+  const chunkBytes = Math.max(1, opts?.chunkBytes ?? RELAY_RANGE_MEDIA_CHUNK_BYTES);
+  const maxBytes = Math.max(chunkBytes, opts?.maxBytes ?? RELAY_MAX_RANGE_MEDIA_BYTES);
+  const acc = new StreamBlobAccumulator(true);
+  let headHeaders: Record<string, string> | null = null;
+  let etag = "";
+  let expectedTotal: number | null = null;
+  let total = 0;
+
+  for (let offset = 0; ; ) {
+    const res = await request(path, {
+      method: "GET",
+      headers: { Range: `bytes=${offset}-${offset + chunkBytes - 1}` },
+    });
+    if (res.status === 200) return parseTunneledMediaResponse(res);
+    if (res.status === 416 && headHeaders) break;
+    if (!res.ok || res.status !== 206) return parseTunneledMediaResponse(res);
+    const curEtag = getResponseHeader(res.headers, "etag");
+    const curTotal = parseContentRangeTotal(getResponseHeader(res.headers, "content-range"));
+    if (curTotal !== null && curTotal > maxBytes) {
+      throw new Error(
+        tr(
+          "文件超过公网中继预览上限，请改用局域网直连或电脑端查看",
+          "File exceeds the public relay preview limit; use LAN direct or desktop",
+        ),
+      );
+    }
+    if (!headHeaders) {
+      headHeaders = res.headers;
+      etag = curEtag;
+      expectedTotal = curTotal;
+    } else if (
+      (etag && curEtag && etag !== curEtag) ||
+      (expectedTotal !== null && curTotal !== null && curTotal !== expectedTotal)
+    ) {
+      throw new Error(tr("文件在传输过程中已变化，请重试", "File changed during transfer — please retry"));
+    }
+    const chunk = res.bytes;
+    if (chunk.byteLength === 0) break;
+    total += chunk.byteLength;
+    if (total > maxBytes) {
+      throw new Error(
+        tr(
+          "文件超过公网中继预览上限，请改用局域网直连或电脑端查看",
+          "File exceeds the public relay preview limit; use LAN direct or desktop",
+        ),
+      );
+    }
+    acc.push(chunk);
+    offset += chunk.byteLength;
+    if (chunk.byteLength < chunkBytes || (expectedTotal !== null && offset >= expectedTotal)) break;
+  }
+
+  const mimeType = getResponseContentType(headHeaders ?? undefined);
+  acc.finalize(mimeType);
+  return {
+    blob: acc.toBlob(mimeType),
+    mimeType,
+    resized: getResponseHeader(headHeaders ?? undefined, "x-clowder-resized").trim() === "1",
+    cacheable: isImmutableCacheControl(getResponseHeader(headHeaders ?? undefined, "cache-control")),
   };
 }

@@ -16,6 +16,7 @@ import zcodeIcon from "../../assets/agent-icons/zcode.png";
 import type { LibraryTargetInfo } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { HarnessGlyph, getHarnessInfo } from "../../ui/AgentAvatar";
+import { RelayAssetImg } from "../../ui/RelayImage";
 import "./LibraryAgentIcons.css";
 
 interface BrandSpec {
@@ -91,7 +92,7 @@ export function AgentBrandIcon({
         style={{ width: size, height: size }}
         aria-hidden="true"
       >
-        <img src={dynamicSrc} alt="" width={size} height={size} draggable={false} />
+        <RelayAssetImg src={dynamicSrc} alt="" width={size} height={size} draggable={false} />
       </span>
     );
   }

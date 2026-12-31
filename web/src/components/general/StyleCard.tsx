@@ -2,6 +2,7 @@ import { Cat, Check, Copy, Download, Pencil, Terminal } from "lucide-react";
 import type { PluginInfo, UIStyle } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import type { ThemeAction } from "../../lib/themeEditor";
+import { RelayAssetImg } from "../../ui/RelayImage";
 
 export type ThemeCardActions = { open: (a: ThemeAction, trigger: HTMLButtonElement) => void; download: (id: string) => void };
 
@@ -62,7 +63,7 @@ export function StyleCard({
           <div className="general-thumb-msg">
             <span className={`general-thumb-av ${isCat ? "is-cat" : "is-min"}`}>
               {plugin?.iconUrl ? (
-                <img src={plugin.iconUrl} width={15} height={15} alt="" />
+                <RelayAssetImg src={plugin.iconUrl} width={15} height={15} alt="" />
               ) : isCat ? (
                 <Cat size={9} strokeWidth={2.3} />
               ) : (

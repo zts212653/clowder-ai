@@ -14,6 +14,7 @@ import { isImeComposing } from "../../lib/ime";
 import { deriveMentionHandle } from "../../lib/memberDraft";
 import { AVATAR_GLYPH_SENTINEL, findCatCafePreset } from "../../lib/uiStyle";
 import { AVATAR_SIZE, AgentAvatar, HarnessGlyph } from "../../ui/AgentAvatar";
+import { RelayAssetImg } from "../../ui/RelayImage";
 import type { MemberPopover } from "./useMembersDraft";
 
 export interface MemberHeroHeaderProps {
@@ -123,7 +124,7 @@ function MemberAvatarPopover({
                   aria-pressed={active}
                   onClick={() => onSelectAvatar(uiStyle === "catcafe" && draft.adapter === p.adapter ? "" : p.avatar)}
                 >
-                  <img src={p.avatar} alt={p.nickname} />
+                  <RelayAssetImg src={p.avatar} alt={p.nickname} />
                 </button>
               );
             })}

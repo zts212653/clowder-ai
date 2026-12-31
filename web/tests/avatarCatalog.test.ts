@@ -8,6 +8,7 @@ import {
   FAMILY_AVATAR_SUBGROUPS,
   getInitialAvatarGroup,
   isFamilyAvatar,
+  normalizeAvatarUrl,
 } from "../src/lib/avatarCatalog.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -62,4 +63,6 @@ test("getInitialAvatarGroup recognizes current .webp and legacy .png family avat
   assert.equal(getInitialAvatarGroup("/avatars/family/codex61-sol.png"), "family");
   assert.equal(getInitialAvatarGroup("/avatars/cats/claude.jpg"), "builtin");
   assert.equal(getInitialAvatarGroup(undefined), "builtin");
+  assert.equal(normalizeAvatarUrl("/avatars/family/opus.png"), "/avatars/family/opus.webp");
+  assert.equal(normalizeAvatarUrl("/avatars/cats/claude.jpg"), "/avatars/cats/claude.jpg");
 });

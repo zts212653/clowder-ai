@@ -351,6 +351,19 @@ func dialRelayWebSocket(ctx context.Context, cfg Config, wsURL string, isCustom 
 	return dialWith(true, 12*time.Second)
 }
 
+// FamilyAvatarWebPFallback maps legacy /avatars/family/<id>.png paths to their .webp asset when present.
+func FamilyAvatarWebPFallback(sub fs.FS, reqPath string) (string, bool) {
+	if !strings.HasPrefix(reqPath, "avatars/family/") || !strings.HasSuffix(reqPath, ".png") {
+		return "", false
+	}
+	candidate := strings.TrimSuffix(reqPath, ".png") + ".webp"
+	info, err := fs.Stat(sub, candidate)
+	if err != nil || info.IsDir() {
+		return "", false
+	}
+	return candidate, true
+}
+
 func (h *Hub) staticWebHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -366,6 +379,13 @@ func (h *Hub) staticWebHandler() http.Handler {
 			if ServePrecompressedAsset(w, r, h.webFS, clean) {
 				return
 			}
+			if fallback, ok := FamilyAvatarWebPFallback(h.webFS, clean); ok {
+				if fb, ferr := h.webFS.Open(fallback); ferr == nil {
+					clean, f, err = fallback, fb, nil
+				}
+			}
+		}
+		if err != nil {
 			// SPA fallback to index.html for client-side routes without file extension.
 			if !strings.Contains(path.Base(clean), ".") {
 				clean = "index.html"

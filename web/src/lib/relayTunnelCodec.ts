@@ -178,25 +178,8 @@ function assertRawBodyWithinEnvelopeBudget(rawBytes: number): void {
 }
 
 export async function gunzipBytes(compressed: Uint8Array): Promise<Uint8Array> {
-  const ds = new DecompressionStream("gzip");
-  const writer = ds.writable.getWriter();
-  void writer.write(compressed as BufferSource).then(() => writer.close());
-  const chunks: Uint8Array[] = [];
-  const reader = ds.readable.getReader();
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    total += value.byteLength;
-  }
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    out.set(c, offset);
-    offset += c.byteLength;
-  }
-  return out;
+  const stream = new Blob([compressed as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
 export function randomId(prefix: string): string {

@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 	"unicode/utf8"
 
@@ -995,6 +996,7 @@ func TestIsAllowedRemoteRequestAllowlist(t *testing.T) {
 		{http.MethodDelete, "/api/v1/works/w1"},
 		{http.MethodGet, "/api/v1/works/w1/versions/2/raw?csp=2"},
 		{http.MethodGet, "/api/v1/works/w1/versions/2/cover"},
+		{http.MethodGet, "/api/v1/plugins/my-cat/assets/avatar.png"},
 		{http.MethodGet, "/api/v1/topics"},
 		{http.MethodPost, "/api/v1/topics"},
 		{http.MethodGet, "/api/v1/topics/t1"},
@@ -1031,6 +1033,7 @@ func TestIsAllowedRemoteRequestAllowlist(t *testing.T) {
 		path   string
 	}{
 		// Local filesystem & OS pickers
+		{http.MethodPost, "/api/v1/plugins/my-cat/assets/avatar.png"},
 		{http.MethodGet, "/api/v1/fs/dirs?path=/"},
 		{http.MethodGet, "/api/v1/fs/tree?path=/"},
 		{http.MethodPost, "/api/v1/fs/pick"},
@@ -1303,6 +1306,21 @@ func TestEncodeTunnelHTTPResponseForwardsResizedHeader(t *testing.T) {
 	plainFrame := encodeTunnelHTTPResponse("req-2", plainRec, false)
 	if _, ok := plainFrame.Headers["X-Clowder-Resized"]; ok {
 		t.Fatalf("unexpected X-Clowder-Resized header on non-resized response: %+v", plainFrame.Headers)
+	}
+}
+
+func TestHubStaticWebFamilyAvatarFallback(t *testing.T) {
+	t.Parallel()
+	webp := []byte("RIFF\x04\x00\x00\x00WEBP")
+	hub := NewHub("", fstest.MapFS{
+		"index.html":               {Data: []byte("<html></html>")},
+		"avatars/family/opus.webp": {Data: webp},
+	}, "test")
+	t.Cleanup(hub.Close)
+	rec := httptest.NewRecorder()
+	hub.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/avatars/family/opus.png", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/webp" || rec.Body.String() != string(webp) {
+		t.Fatalf("family png fallback: status=%d ct=%q body=%q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 	}
 }
 

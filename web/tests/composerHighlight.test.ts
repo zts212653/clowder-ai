@@ -257,7 +257,13 @@ test("work token formatting, parsing, and composer work pill tokenization", () =
     slug: "arch_2.0",
     version: undefined,
   });
+  assert.deepEqual(parseWorkTokenRef("work:92c5fdeb-设计方案@v2"), {
+    raw: "work:92c5fdeb-设计方案@v2",
+    slug: "92c5fdeb-设计方案",
+    version: 2,
+  });
   // Reject invalid versions, whitespace, paths, or empty slugs
+  assert.equal(parseWorkTokenRef("work:../bad"), null);
   assert.equal(parseWorkTokenRef("work:bad@v0"), null);
   assert.equal(parseWorkTokenRef("work:has space@v1"), null);
   assert.equal(parseWorkTokenRef("work:dir/file.ts"), null);

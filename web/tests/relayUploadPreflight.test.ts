@@ -8,11 +8,14 @@ import {
   encodeTunnelRequestPayload,
   formatRelayFrameTooLargeMessage,
   formatRemoteUploadTooLargeMessage,
+  gunzipBytes,
 } from "../src/lib/relayClientHelpers.ts";
 import {
   STREAM_FLAG_DATA,
   StreamBlobAccumulator,
   buildLanStreamWSURL,
+  fetchTunneledMedia,
+  parseTunneledMediaResponse,
   responseToBlob,
   shouldUseDirectLanStream,
 } from "../src/lib/relayLanStream.ts";
@@ -391,4 +394,78 @@ test("remote download entry points route through streaming binary channel", asyn
     relayClient.isRemoteMode = origIsRemote;
     relayClient.request = origRequest;
   }
+});
+
+test("fetchTunneledMedia falls back to HTTP Range on 413, enforces uncompressed cap, and surfaces errors", async () => {
+  const makeResp = (status: number, body: Uint8Array | string, headers: Record<string, string> = {}) => {
+    const bytes = typeof body === "string" ? te.encode(body) : body;
+    return {
+      ok: status >= 200 && status < 300, status, statusText: status < 300 ? "OK" : "Error",
+      headers, bytes, text: () => new TextDecoder().decode(bytes), json: () => JSON.parse(new TextDecoder().decode(bytes)),
+    };
+  };
+  const serveRange = (payload: Uint8Array, withContentRange = false) => {
+    const seenRanges: string[] = [];
+    const req = async (_p: string, init?: RequestInit & { stream?: boolean }) => {
+      const range = (init?.headers as Record<string, string> | undefined)?.Range;
+      if (!range) return makeResp(413, `{"error":"response too large for remote tunnel"}`);
+      seenRanges.push(range);
+      const [, s, e] = /^bytes=(\d+)-(\d+)$/.exec(range)!;
+      const start = Number(s);
+      const end = Math.min(Number(e) + 1, payload.byteLength);
+      if (start >= payload.byteLength) return makeResp(416, "");
+      const headers: Record<string, string> = {
+        "Content-Type": "text/html",
+        "Cache-Control": "private, max-age=31536000, immutable",
+        ETag: '"v1"',
+      };
+      if (withContentRange) headers["Content-Range"] = `bytes ${start}-${end - 1}/${payload.byteLength}`;
+      return makeResp(206, payload.subarray(start, end), headers);
+    };
+    return { req, seenRanges };
+  };
+
+  // Tail-short (11B), exact-multiple without Content-Range (8B -> 416), and exact-multiple with Content-Range (8B -> 2 RTTs, no 416).
+  for (const [data, withCR, expectedCalls] of [
+    [te.encode("<h1>OK!</h1>"), true, 3],
+    [te.encode("12345678"), false, 3],
+    [te.encode("12345678"), true, 2],
+  ] as const) {
+    const { req, seenRanges } = serveRange(data, withCR);
+    const out = await fetchTunneledMedia(req, "/api/v1/works/w1/versions/1/raw?csp=2", { chunkBytes: 4, maxBytes: 16 });
+    assert.deepEqual(new Uint8Array(await out.blob.arrayBuffer()), data);
+    assert.equal(out.cacheable, true);
+    assert.equal(out.mimeType, "text/html");
+    assert.equal(seenRanges.length, expectedCalls);
+  }
+
+  // Policy-blocked remote video 413 must NOT bypass via Range.
+  let calls = 0;
+  await assert.rejects(
+    () => fetchTunneledMedia(async () => { calls++; return makeResp(413, `{"error":"video too large","code":"remote_video_too_large"}`); }, "/raw"),
+    /公网中继|public relay/i,
+  );
+  assert.equal(calls, 1);
+
+  // Uncompressed cap fails closed (and short-circuits on the first Content-Range chunk) + ETag drift rejects.
+  const oversize = serveRange(new Uint8Array(20), true);
+  await assert.rejects(
+    () => fetchTunneledMedia(oversize.req, "/raw", { chunkBytes: 4, maxBytes: 12 }),
+    /预览上限|preview limit/i,
+  );
+  assert.equal(oversize.seenRanges.length, 1);
+  let step = 0;
+  await assert.rejects(
+    () => fetchTunneledMedia(async (_p, init) => {
+      if (!(init?.headers as Record<string, string> | undefined)?.Range) return makeResp(413, "{}");
+      return makeResp(206, new Uint8Array(4), { ETag: step++ === 0 ? '"a"' : '"b"' });
+    }, "/raw", { chunkBytes: 4, maxBytes: 16 }),
+    /已变化|changed/i,
+  );
+
+  await assert.rejects(() => gunzipBytes(new Uint8Array([1, 2, 3])));
+  assert.throws(
+    () => parseTunneledMediaResponse(makeResp(404, `{"error":"snapshot file missing"}`)),
+    /snapshot file missing/,
+  );
 });

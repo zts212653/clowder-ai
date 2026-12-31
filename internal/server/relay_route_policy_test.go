@@ -123,7 +123,7 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"POST /api/v1/plugins/{id}/service/restart":    relayPolicyOwnedNodeOnly,
 	"POST /api/v1/plugins/{id}/update":             relayPolicyOwnedNodeOnly,
 	"DELETE /api/v1/plugins/{id}":                  relayPolicyOwnedNodeOnly,
-	"GET /api/v1/plugins/{id}/assets/{path...}":    relayPolicyOwnedNodeOnly,
+	"GET /api/v1/plugins/{id}/assets/{path...}":    relayPolicyAllowed,
 	"GET /api/v1/plugins/{id}/view/{path...}":      relayPolicyOwnedNodeOnly,
 
 	// --- Accounts, UI Style, Relay Config & Cat Friends ---
