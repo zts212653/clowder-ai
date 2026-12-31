@@ -227,7 +227,7 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 		_, plannedManifest = recoverStoreOnStart(ctx, st, nil)
 	}
 
-	reg, pluginMgr, err := bootstrapRuntimeAndAgents(ctx, st, absData, opts.SeedCwdProject)
+	reg, pluginMgr, err := bootstrapRuntimeAndAgents(ctx, st, absData, opts.SeedCwdProject, taken != nil)
 	if err != nil {
 		releaseLockOnErr()
 		cleanupTaken()
@@ -344,7 +344,9 @@ func recoverStoreOnStart(ctx context.Context, st *store.Store, taken *handoff.Ta
 	return allTakenSlots, nil
 }
 
-func bootstrapRuntimeAndAgents(ctx context.Context, st *store.Store, absData string, seedCwd bool) (*runtime.Registry, *plugins.Manager, error) {
+var detectReadyAdaptersFn = runtime.DetectReadyAdapters
+
+func bootstrapRuntimeAndAgents(ctx context.Context, st *store.Store, absData string, seedCwd, isHandover bool) (*runtime.Registry, *plugins.Manager, error) {
 	runtime.HydrateProcessPATH(false)
 	reg := runtime.NewDefaultRegistry()
 	pluginMgr := plugins.NewManager(plugins.DefaultPluginsDir(absData), reg)
@@ -353,23 +355,31 @@ func bootstrapRuntimeAndAgents(ctx context.Context, st *store.Store, absData str
 		log.Printf("loaded %d external plugin(s) from %s", len(loadedPlugins), pluginMgr.Dir())
 	}
 
-	autoCtx, autoCancel := context.WithTimeout(ctx, 4*time.Second)
-	readyAdapters, _, skippedUnauth := runtime.DetectReadyAdapters(autoCtx)
-	autoCancel()
-	if seeded, err := st.AutoProvisionAgents(ctx, readyAdapters); err != nil {
-		return nil, nil, fmt.Errorf("auto-provision agents: %w", err)
-	} else if len(seeded) > 0 {
-		names := make([]string, 0, len(seeded))
-		for _, a := range seeded {
-			names = append(names, a.DisplayName)
+	if !isHandover {
+		needProvision, err := st.NeedsAutoProvisionAgents(ctx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("check auto-provision agents: %w", err)
 		}
-		if len(skippedUnauth) > 0 {
-			log.Printf("auto-provisioned %d agent(s) from ready local CLIs: %s (skipped unauthenticated: %s)", len(seeded), strings.Join(names, ", "), strings.Join(skippedUnauth, ", "))
-		} else {
-			log.Printf("auto-provisioned %d agent(s) from ready local CLIs: %s", len(seeded), strings.Join(names, ", "))
+		if needProvision {
+			autoCtx, autoCancel := context.WithTimeout(ctx, 4*time.Second)
+			readyAdapters, _, skippedUnauth := detectReadyAdaptersFn(autoCtx)
+			autoCancel()
+			if seeded, err := st.AutoProvisionAgents(ctx, readyAdapters); err != nil {
+				return nil, nil, fmt.Errorf("auto-provision agents: %w", err)
+			} else if len(seeded) > 0 {
+				names := make([]string, 0, len(seeded))
+				for _, a := range seeded {
+					names = append(names, a.DisplayName)
+				}
+				if len(skippedUnauth) > 0 {
+					log.Printf("auto-provisioned %d agent(s) from ready local CLIs: %s (skipped unauthenticated: %s)", len(seeded), strings.Join(names, ", "), strings.Join(skippedUnauth, ", "))
+				} else {
+					log.Printf("auto-provisioned %d agent(s) from ready local CLIs: %s", len(seeded), strings.Join(names, ", "))
+				}
+			} else if len(skippedUnauth) > 0 {
+				log.Printf("skipped auto-provisioning %d unauthenticated local CLI(s): %s", len(skippedUnauth), strings.Join(skippedUnauth, ", "))
+			}
 		}
-	} else if len(skippedUnauth) > 0 {
-		log.Printf("skipped auto-provisioning %d unauthenticated local CLI(s): %s", len(skippedUnauth), strings.Join(skippedUnauth, ", "))
 	}
 
 	if seedCwd {

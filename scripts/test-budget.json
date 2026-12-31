@@ -11,7 +11,6 @@
     "maxPackageSec": 65.0,
     "maxPackageSerialSec": 30.0,
     "allowSlowTests": {
-      "cmd/clowder::TestDaemonStartStatusRestartStopEndToEnd": 24.0,
       "internal/friends::TestGroupChatOmitsSenderCatsAndAdaptiveSyncHandlesOversizedPage": 28.0,
       "internal/memory::TestSearchCJKAtScaleTwoThousandMemories": 40.0,
       "internal/plugins::TestGitCollectionInstallCheckAndUpdate": 22.0,

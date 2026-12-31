@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
 var (
@@ -82,4 +84,11 @@ func buildVersionedTestBinary(t *testing.T, dir, ver string) string {
 		t.Fatalf("close versioned test binary: %v", err)
 	}
 	return dst
+}
+
+// isolatedCLITestEnv builds an isolated environment for spawned `clowder` CLI/daemon
+// test subprocesses so they never read host credentials, real ~/.clowder-l, or host PATH CLIs.
+func isolatedCLITestEnv(t *testing.T, extra ...string) []string {
+	t.Helper()
+	return procutil.IsolatedTestEnv(nil, t.TempDir(), t.TempDir(), extra...)
 }

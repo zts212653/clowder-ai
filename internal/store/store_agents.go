@@ -91,6 +91,26 @@ func (s *Store) SeedAgentsForAdapters(ctx context.Context, installedAdapters []s
 	return nil
 }
 
+// NeedsAutoProvisionAgents reports whether this store is still a blank installation
+// eligible for one-shot starter agent auto-provisioning (0 agents and not yet seeded).
+// When agents already exist, it backfills agents_auto_seeded="1".
+func (s *Store) NeedsAutoProvisionAgents(ctx context.Context) (bool, error) {
+	var count int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents`).Scan(&count); err != nil {
+		return false, err
+	}
+	if count > 0 {
+		_ = s.SetSetting(ctx, settingAgentsAutoSeeded, "1")
+		return false, nil
+	}
+
+	seededFlag, err := s.GetSetting(ctx, settingAgentsAutoSeeded)
+	if err != nil {
+		return false, err
+	}
+	return seededFlag != "1", nil
+}
+
 // AutoProvisionAgents provisions starter team members once on a blank installation
 // strictly from the locally detected CLI adapters, preserving the caller's order.
 func (s *Store) AutoProvisionAgents(ctx context.Context, installedAdapters []string) ([]Agent, error) {
@@ -100,20 +120,11 @@ func (s *Store) AutoProvisionAgents(ctx context.Context, installedAdapters []str
 // AutoProvisionAgentsWithAccounts provisions starter team members once on a blank installation,
 // preserving the caller's adapter order and optionally binding validated account IDs by adapter.
 func (s *Store) AutoProvisionAgentsWithAccounts(ctx context.Context, installedAdapters []string, accountByAdapter map[string]string) ([]Agent, error) {
-	var count int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents`).Scan(&count); err != nil {
-		return nil, err
-	}
-	if count > 0 {
-		_ = s.SetSetting(ctx, settingAgentsAutoSeeded, "1")
-		return []Agent{}, nil
-	}
-
-	seededFlag, err := s.GetSetting(ctx, settingAgentsAutoSeeded)
+	need, err := s.NeedsAutoProvisionAgents(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if seededFlag == "1" {
+	if !need {
 		return []Agent{}, nil
 	}
 

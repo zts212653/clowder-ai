@@ -3,6 +3,41 @@ package procutil
 import (
 	"os"
 	"path/filepath"
+	"strings"
+)
+
+func testHomeSetVars(home string) [][2]string {
+	return [][2]string{
+		{"HOME", home},
+		{"USERPROFILE", home},
+		{"APPDATA", filepath.Join(home, "AppData", "Roaming")},
+		{"LOCALAPPDATA", filepath.Join(home, "AppData", "Local")},
+		{"XDG_CONFIG_HOME", filepath.Join(home, ".config")},
+		{"XDG_CACHE_HOME", filepath.Join(home, ".cache")},
+		{"XDG_DATA_HOME", filepath.Join(home, ".local", "share")},
+		{"XDG_STATE_HOME", filepath.Join(home, ".local", "state")},
+	}
+}
+
+var testHomeClearVars = []string{
+	"CLAUDE_CONFIG_DIR", "CODEX_HOME", "CODEX_DESKTOP_ROOT", "GEMINI_CLI_HOME",
+	"DSH_HOME", "DSH_DESKTOP_ROOT", "GROK_HOME", "GROK_BIN_DIR",
+	"KIMI_CODE_HOME", "KIMI_SHARE_DIR", "KIMI_INSTALL_DIR",
+	"PI_CODING_AGENT_DIR", "OPENCODE_CONFIG_DIR", "OPENCODE_DB",
+	"COPILOT_HOME", "CURSOR_CONFIG_DIR", "QWEN_HOME", "CODEBUDDY_CONFIG_DIR",
+	"TRAE_HOME", "TRAEX_HOME", "TRAECLI_HOME", "KERNEL_CONFIG_DIR",
+	"PNPM_HOME", "NPM_CONFIG_PREFIX", "npm_config_cache",
+	"NVM_DIR", "NVM_HOME", "NVM_SYMLINK", "FNM_DIR",
+}
+
+// isolatedTestEnvAllowKeys lists the minimal cross-platform OS runtime variables
+// retained for isolated test subprocesses; all user home, PATH, Clowder, and
+// CLI/provider config variables are excluded by default.
+var isolatedTestEnvAllowKeys = upperKeySet(
+	"TMPDIR", "TEMP", "TMP",
+	"LANG", "LC_ALL", "TZ",
+	"SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "OS",
+	"SYSTEMDRIVE", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
 )
 
 // IsolateTestHome redirects host home, XDG, Windows profile, and CLI config
@@ -16,38 +51,8 @@ func IsolateTestHome() func() {
 		panic("procutil.IsolateTestHome: " + err.Error())
 	}
 
-	setVars := [][2]string{
-		{"HOME", home},
-		{"USERPROFILE", home},
-		{"APPDATA", filepath.Join(home, "AppData", "Roaming")},
-		{"LOCALAPPDATA", filepath.Join(home, "AppData", "Local")},
-		{"XDG_CONFIG_HOME", filepath.Join(home, ".config")},
-		{"XDG_CACHE_HOME", filepath.Join(home, ".cache")},
-		{"XDG_DATA_HOME", filepath.Join(home, ".local", "share")},
-		{"XDG_STATE_HOME", filepath.Join(home, ".local", "state")},
-	}
-	clearVars := []string{
-		"CLAUDE_CONFIG_DIR",
-		"CODEX_HOME",
-		"CODEX_DESKTOP_ROOT",
-		"GEMINI_CLI_HOME",
-		"DSH_HOME",
-		"DSH_DESKTOP_ROOT",
-		"GROK_HOME",
-		"GROK_BIN_DIR",
-		"KIMI_CODE_HOME",
-		"KIMI_SHARE_DIR",
-		"KIMI_INSTALL_DIR",
-		"PI_CODING_AGENT_DIR",
-		"OPENCODE_CONFIG_DIR",
-		"PNPM_HOME",
-		"NPM_CONFIG_PREFIX",
-		"npm_config_cache",
-		"NVM_DIR",
-		"NVM_HOME",
-		"NVM_SYMLINK",
-		"FNM_DIR",
-	}
+	setVars := testHomeSetVars(home)
+	clearVars := testHomeClearVars
 
 	type savedEnv struct {
 		key string
@@ -77,6 +82,48 @@ func IsolateTestHome() func() {
 		}
 		_ = RemoveAll(home)
 	}
+}
+
+// IsolatedTestEnv returns a minimal subprocess environment keeping only core OS
+// runtime variables from baseEnv (defaulting to os.Environ()), with home/XDG/Windows
+// profile dirs redirected to homeDir and PATH replaced with binDir so spawned test
+// binaries cannot read or mutate host CLI configs, credentials, or binaries.
+func IsolatedTestEnv(baseEnv []string, homeDir, binDir string, extra ...string) []string {
+	if baseEnv == nil {
+		baseEnv = os.Environ()
+	}
+	extraKeys := make(map[string]bool, len(extra))
+	for _, kv := range extra {
+		if k, _, ok := strings.Cut(kv, "="); ok && k != "" {
+			extraKeys[strings.ToUpper(k)] = true
+		}
+	}
+
+	out := make([]string, 0, len(isolatedTestEnvAllowKeys)+len(extra)+10)
+	seen := make(map[string]bool, len(isolatedTestEnvAllowKeys))
+	for _, kv := range baseEnv {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		uk := strings.ToUpper(k)
+		if !isolatedTestEnvAllowKeys[uk] || extraKeys[uk] || seen[uk] {
+			continue
+		}
+		seen[uk] = true
+		out = append(out, kv)
+	}
+	if homeDir != "" {
+		for _, kv := range testHomeSetVars(homeDir) {
+			if !extraKeys[strings.ToUpper(kv[0])] {
+				out = append(out, kv[0]+"="+kv[1])
+			}
+		}
+	}
+	if binDir != "" && !extraKeys["PATH"] {
+		out = append(out, "PATH="+binDir)
+	}
+	return append(out, extra...)
 }
 
 // IsolateTestHomeUnless skips IsolateTestHome when any helperEnv is "1".
