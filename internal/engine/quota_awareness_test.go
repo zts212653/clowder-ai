@@ -239,11 +239,11 @@ func TestAutoScheduleAndEventWakesSkipQuotaExhaustedTargets(t *testing.T) {
 	}
 
 	// External events are automatic wakes too: partial skip with note, all-exhausted records only.
-	res, err := eng.IngestEvent(ctx, EventInput{SourceID: "ci", SourceName: "CI", Title: "构建失败", Targets: []string{"feng", "banban"}, Mode: store.EventModeWake})
+	res, err := eng.IngestEvent(ctx, EventInput{SourceID: "ci", SourceName: "CI", Title: "构建失败", DefaultTargets: []string{"feng", "banban"}, Mode: store.EventModeWake})
 	if err != nil || len(res.Targets) != 1 || res.Targets[0] != "banban" {
 		t.Fatalf("event partial exhaustion: err=%v res=%+v", err, res)
 	}
-	res, err = eng.IngestEvent(ctx, EventInput{SourceID: "ci", SourceName: "CI", Title: "又失败", Targets: []string{"feng"}, Mode: store.EventModeWake})
+	res, err = eng.IngestEvent(ctx, EventInput{SourceID: "ci", SourceName: "CI", Title: "又失败", DefaultTargets: []string{"feng"}, Mode: store.EventModeWake})
 	if err != nil || res.Action != "recorded" || !strings.Contains(res.Reason, "已跳过自动唤醒") {
 		t.Fatalf("event all exhausted must record only: err=%v res=%+v", err, res)
 	}

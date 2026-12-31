@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -418,5 +419,65 @@ func TestHubPublicWebhookBoundedPaginationAndCrossHubRevoke(t *testing.T) {
 	rB.Body.Close()
 	if rA.StatusCode != http.StatusNotFound || rB.StatusCode != http.StatusAccepted {
 		t.Fatalf("expected hubA=404 hubB=202, got A=%d B=%d", rA.StatusCode, rB.StatusCode)
+	}
+}
+
+func TestWebhookRelayLegacySPAFallbackVsProxyInterception(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	cases := []struct {
+		name    string
+		handler http.HandlerFunc
+		wantErr error
+	}{
+		{
+			name: "legacy relay SPA index.html maps to ErrWebhookUnsupported",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`<!doctype html><html><head><link rel="manifest" href="/site.webmanifest" /><title>猫咖 · Clowder</title></head><body><div id="root"></div></body></html>`))
+			},
+			wantErr: ErrWebhookUnsupported,
+		},
+		{
+			name: "third-party proxy HTML interception stays ErrRelayInvalidResponse",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`<!doctype html><html><head><title>Corp Proxy Auth</title></head><body>Please login</body></html>`))
+			},
+			wantErr: ErrRelayInvalidResponse,
+		},
+		{
+			name: "302 gateway redirect stays ErrRelayInvalidResponse",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, "https://portal.example.com/login", http.StatusFound)
+			},
+			wantErr: ErrRelayInvalidResponse,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ts := httptest.NewServer(tc.handler)
+			defer ts.Close()
+			mgr, err := NewManager(filepath.Join(t.TempDir(), "relay.json"), http.NewServeMux(), "test")
+			if err != nil {
+				t.Fatalf("new manager: %v", err)
+			}
+			defer mgr.Close()
+			u := ts.URL
+			if _, err := mgr.UpdateConfig(nil, &u, nil, nil); err != nil {
+				t.Fatalf("config: %v", err)
+			}
+			if _, err := mgr.FetchWebhookInbox(ctx); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("FetchWebhookInbox err = %v, want %v", err, tc.wantErr)
+			}
+			if _, err := mgr.ListWebhookRoutes(ctx); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("ListWebhookRoutes err = %v, want %v", err, tc.wantErr)
+			}
+		})
 	}
 }

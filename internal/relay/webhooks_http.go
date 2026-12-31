@@ -397,8 +397,23 @@ func (h *Hub) handleWebhookInboxAck(w http.ResponseWriter, r *http.Request) {
 	writeRoomJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func mapWebhookStatusErr(status int, err error) error {
+// isLegacyRelaySPAFallback reports whether a 200 HTML response came from an older
+// Clowder relay's embedded WebApp SPA fallback rather than a third-party proxy or
+// captive portal interception page.
+func isLegacyRelaySPAFallback(status int, body string) bool {
+	if status != http.StatusOK || body == "" {
+		return false
+	}
+	lower := strings.ToLower(body)
+	return strings.Contains(lower, `<div id="root"`) &&
+		(strings.Contains(lower, "clowder") || strings.Contains(lower, "/site.webmanifest"))
+}
+
+func mapWebhookStatusErr(status int, body string, err error) error {
 	if errors.Is(err, ErrRelayInvalidResponse) {
+		if isLegacyRelaySPAFallback(status, body) {
+			return ErrWebhookUnsupported
+		}
 		return err
 	}
 	switch status {
@@ -416,11 +431,11 @@ func mapWebhookStatusErr(status int, err error) error {
 // RegisterWebhookRouteAt idempotently registers or rotates a public webhook route on a specific relay URL.
 func (m *Manager) RegisterWebhookRouteAt(ctx context.Context, baseURL, authToken, routeID, tokenHash string) error {
 	routeID = strings.TrimSpace(routeID)
-	status, _, err := m.doSignedRelayJSONAt(ctx, baseURL, authToken, http.MethodPut, "/relay/webhooks/routes/"+url.PathEscape(routeID), map[string]any{
+	status, body, err := m.doSignedRelayJSONAt(ctx, baseURL, authToken, http.MethodPut, "/relay/webhooks/routes/"+url.PathEscape(routeID), map[string]any{
 		"tokenHash": strings.ToLower(strings.TrimSpace(tokenHash)),
 	}, nil)
 	if err != nil {
-		return mapWebhookStatusErr(status, err)
+		return mapWebhookStatusErr(status, body, err)
 	}
 	return nil
 }
@@ -433,9 +448,9 @@ func (m *Manager) RegisterWebhookRoute(ctx context.Context, routeID, tokenHash s
 // DeleteWebhookRouteAt removes a public webhook route and purges its buffered ciphertexts on a specific relay URL.
 func (m *Manager) DeleteWebhookRouteAt(ctx context.Context, baseURL, authToken, routeID string) error {
 	routeID = strings.TrimSpace(routeID)
-	status, _, err := m.doSignedRelayJSONAt(ctx, baseURL, authToken, http.MethodDelete, "/relay/webhooks/routes/"+url.PathEscape(routeID), nil, nil)
+	status, body, err := m.doSignedRelayJSONAt(ctx, baseURL, authToken, http.MethodDelete, "/relay/webhooks/routes/"+url.PathEscape(routeID), nil, nil)
 	if err != nil {
-		return mapWebhookStatusErr(status, err)
+		return mapWebhookStatusErr(status, body, err)
 	}
 	return nil
 }
@@ -450,9 +465,9 @@ func (m *Manager) ListWebhookRoutes(ctx context.Context) ([]string, error) {
 	var resp struct {
 		Routes []string `json:"routes"`
 	}
-	status, _, err := m.doSignedRelayJSON(ctx, http.MethodGet, "/relay/webhooks/routes", nil, &resp)
+	status, body, err := m.doSignedRelayJSON(ctx, http.MethodGet, "/relay/webhooks/routes", nil, &resp)
 	if err != nil {
-		return nil, mapWebhookStatusErr(status, err)
+		return nil, mapWebhookStatusErr(status, body, err)
 	}
 	return resp.Routes, nil
 }
@@ -466,9 +481,9 @@ func (m *Manager) DeleteAllWebhookRoutesAt(ctx context.Context, baseURL, authTok
 	var resp struct {
 		Routes []string `json:"routes"`
 	}
-	status, _, err := m.doSignedRelayJSONAt(ctx, baseURL, authToken, http.MethodGet, "/relay/webhooks/routes", nil, &resp)
+	status, body, err := m.doSignedRelayJSONAt(ctx, baseURL, authToken, http.MethodGet, "/relay/webhooks/routes", nil, &resp)
 	if err != nil {
-		mapped := mapWebhookStatusErr(status, err)
+		mapped := mapWebhookStatusErr(status, body, err)
 		if errors.Is(mapped, ErrWebhookUnsupported) {
 			return nil
 		}
@@ -480,9 +495,9 @@ func (m *Manager) DeleteAllWebhookRoutesAt(ctx context.Context, baseURL, authTok
 		if rid == "" {
 			continue
 		}
-		dStatus, _, dErr := m.doSignedRelayJSONAt(ctx, baseURL, authToken, http.MethodDelete, "/relay/webhooks/routes/"+url.PathEscape(rid), nil, nil)
+		dStatus, dBody, dErr := m.doSignedRelayJSONAt(ctx, baseURL, authToken, http.MethodDelete, "/relay/webhooks/routes/"+url.PathEscape(rid), nil, nil)
 		if dErr != nil {
-			mapped := mapWebhookStatusErr(dStatus, dErr)
+			mapped := mapWebhookStatusErr(dStatus, dBody, dErr)
 			if !errors.Is(mapped, ErrWebhookUnsupported) && firstErr == nil {
 				firstErr = mapped
 			}
@@ -503,9 +518,9 @@ func (m *Manager) FetchWebhookInboxPage(ctx context.Context, afterRoute string, 
 		reqPath += "?" + q.Encode()
 	}
 	var page WebhookInboxPage
-	status, _, err := m.doSignedRelayJSON(ctx, http.MethodGet, reqPath, nil, &page)
+	status, body, err := m.doSignedRelayJSON(ctx, http.MethodGet, reqPath, nil, &page)
 	if err != nil {
-		return WebhookInboxPage{}, mapWebhookStatusErr(status, err)
+		return WebhookInboxPage{}, mapWebhookStatusErr(status, body, err)
 	}
 	return page, nil
 }
@@ -578,12 +593,12 @@ func (m *Manager) AckWebhookInbox(ctx context.Context, itemIDs []string, dropped
 	if len(itemIDs) == 0 && len(droppedAcks) == 0 {
 		return nil
 	}
-	status, _, err := m.doSignedRelayJSON(ctx, http.MethodPost, "/relay/webhooks/ack", map[string]any{
+	status, body, err := m.doSignedRelayJSON(ctx, http.MethodPost, "/relay/webhooks/ack", map[string]any{
 		"itemIds":     itemIDs,
 		"droppedAcks": droppedAcks,
 	}, nil)
 	if err != nil {
-		return mapWebhookStatusErr(status, err)
+		return mapWebhookStatusErr(status, body, err)
 	}
 	return nil
 }
