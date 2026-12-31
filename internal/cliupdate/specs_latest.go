@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -590,6 +591,24 @@ func lastNonEmptyLines(out string, n int) string {
 		}
 	}
 	return strings.Join(keep, "\n")
+}
+
+// failureOutputMaxLines fits the longest complete explanations seen from brew (8) and npm (23).
+const failureOutputMaxLines = 24
+
+// errorLineRe matches the line where a package manager starts explaining a failure:
+// "Error: …" (brew), "error: …" (uv), "npm error …" / "npm ERR! …", "[ERR_PNPM_…]".
+var errorLineRe = regexp.MustCompile(`(?i)^(?:npm err(?:or|!)|error(?::|\s|$)|\[?err_)`)
+
+// failureOutput returns command output from its first error line to the end. When no error
+// line is close enough to the end, it returns the last n lines; it never returns fewer.
+func failureOutput(out string, n int) string {
+	lines := strings.Split(lastNonEmptyLines(out, failureOutputMaxLines), "\n")
+	start := max(0, len(lines)-n)
+	if i := slices.IndexFunc(lines, errorLineRe.MatchString); i >= 0 {
+		start = min(start, i)
+	}
+	return strings.Join(lines[start:], "\n")
 }
 
 func fetchCodeArtsLatest(ctx context.Context, client *http.Client) (string, error) {

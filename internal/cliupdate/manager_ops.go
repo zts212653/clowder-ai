@@ -154,7 +154,7 @@ func (m *Manager) runInstallBody(ctx, opCtx context.Context, sp Spec, plan *fres
 		return m.finishSuccess(ctx, sp.ID, after), nil
 	}
 
-	tail := lastNonEmptyLines(string(out), 6)
+	tail := failureOutput(string(out), 6)
 	var msg string
 	switch {
 	case errors.Is(ictx.Err(), context.DeadlineExceeded):
@@ -508,7 +508,7 @@ func (m *Manager) executeAndVerifyUpgrade(
 		return finishCanceled(true)
 	}
 	if err != nil {
-		tail := lastNonEmptyLines(string(out), 4)
+		tail := failureOutput(string(out), 4)
 		msg := fmt.Sprintf("升级命令执行失败：%s", err.Error())
 		if errors.Is(uctx.Err(), context.DeadlineExceeded) {
 			msg = "升级超时，请检查网络或代理后重试"
@@ -528,7 +528,7 @@ func (m *Manager) executeAndVerifyUpgrade(
 		msg := fmt.Sprintf("执行完成但版本仍为 %s（最新 %s），请检查终端环境或镜像缓存", after.Version, after.Latest)
 		after.State = "error"
 		after.Error = msg
-		after.ErrorOutput = lastNonEmptyLines(string(out), 4)
+		after.ErrorOutput = failureOutput(string(out), 4)
 		m.saveStatus(ctx, after)
 		return after, errors.New(msg)
 	}

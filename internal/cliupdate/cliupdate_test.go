@@ -1065,3 +1065,50 @@ func TestManagerRecordErrorGuardsUnknownAndActive(t *testing.T) {
 		t.Fatalf("RecordError clobbered active CLI state: rev %d->%d changes=%d status=%+v", revActive, snap.Revision, changes.Load(), snap.CLIs[0])
 	}
 }
+
+// A failed upgrade must show the line that says why, not only the advice printed after it.
+func TestUpgradeFailureOutputStartsAtErrorLine(t *testing.T) {
+	t.Parallel()
+	brewAdvice := `Update them from Software Update in System Settings.
+
+If that doesn't show you any updates, run:
+  sudo rm -rf /Library/Developer/CommandLineTools
+  sudo xcode-select --install
+
+Alternatively, manually download them from:
+  https://developer.apple.com/download/all/.
+You should download the Command Line Tools for Xcode 27.0.
+`
+	cases := []struct {
+		name, out, first, last string
+		lines                  int
+	}{
+		{"brew", "==> Fetching opencode\nError: Your Command Line Tools are below the minimum supported version.\n\n" + brewAdvice,
+			"Error: Your Command Line Tools are below the minimum supported version.", "You should download the Command Line Tools for Xcode 27.0.", 8},
+		{"npm", "npm warn deprecated x\nnpm error code EPERM\nnpm error syscall mkdir\n" + strings.Repeat("npm error at frame\n", 20) + "npm error A complete log of this run can be found in: x.log",
+			"npm error code EPERM", "npm error A complete log of this run can be found in: x.log", 23},
+		{"no error line keeps the last four", "a\nb\nc\nd\ne\nf", "c", "f", 4},
+		{"error near the end keeps the last four", "a\nb\nc\nd\nerror: boom", "b", "error: boom", 4},
+		{"distant error does not hide the ending", "Error: old\n" + strings.Repeat("noise\n", 40) + "w\nx\ny\nz", "w", "z", 4},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mgr := NewManager(Options{Specs: []Spec{{ID: "opencode", Label: "OpenCode", Binary: "opencode"}}})
+			mgr.resolveBinFn = func(Spec) (string, bool) { return "/fake/bin/opencode", true }
+			mgr.detectPlanFn = func(_ context.Context, _ Spec, bin, _ string) (string, *InstallPlan) {
+				return bin, &InstallPlan{Via: "brew", Pkg: "opencode", Cmd: []string{"brew", "upgrade", "opencode"}}
+			}
+			mgr.probeVersionFn = func(context.Context, string, []string) (string, int, error) { return "1.17.13", 0, nil }
+			mgr.latestFn = func(context.Context, Spec, *InstallPlan) (string, error) { return "1.19.6", nil }
+			mgr.runCmdFn = func(context.Context, []string, []string) ([]byte, error) {
+				return []byte(tc.out), errors.New("exit status 1")
+			}
+			st, err := mgr.UpdateOne(context.Background(), "opencode", true)
+			got := strings.Split(st.ErrorOutput, "\n")
+			if err == nil || len(got) != tc.lines || got[0] != tc.first || got[len(got)-1] != tc.last {
+				t.Fatalf("err=%v, %d lines:\n%s", err, len(got), st.ErrorOutput)
+			}
+		})
+	}
+}
