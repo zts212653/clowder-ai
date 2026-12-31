@@ -64,6 +64,8 @@ type Manifest struct {
 
 // ThemeSpec requests optional presentation features from the host.
 // A theme has a single theme.css entry and no executable hooks.
+// Preserve topicParticipants and foldByBlock when copying older packages.
+// These flags do not change how the host renders conversations.
 type ThemeSpec struct {
 	APIVersion        int  `json:"apiVersion"`
 	Wallpaper         bool `json:"wallpaper,omitempty"`

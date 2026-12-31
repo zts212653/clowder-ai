@@ -328,9 +328,7 @@ export interface PluginInfo {
     apiVersion: number;
     wallpaper?: boolean;
     compactNavigation?: boolean;
-    topicParticipants?: boolean;
     workbenchLabel?: boolean;
-    foldByBlock?: boolean;
   };
   uiSlots?: { slot: string; entry: string; title?: string }[];
   contentProviders?: {

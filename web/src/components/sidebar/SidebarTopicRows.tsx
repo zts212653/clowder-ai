@@ -9,9 +9,8 @@ import {
   Pin,
 } from "lucide-react";
 import { useState, type MutableRefObject, type RefObject } from "react";
-import { STATUS_META, type Agent, type FriendView, type Project, type Topic } from "../../lib/api";
+import { STATUS_META, type FriendView, type Project, type Topic } from "../../lib/api";
 import { isFriendThreadTopic } from "../../lib/friendPrivacy";
-import { TopicParticipants, TopicRowBadge } from "./TopicRowBadges";
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import {
@@ -45,7 +44,6 @@ export interface UnitDragMeta {
 }
 
 export interface SidebarRowContext {
-  participantMap?: ReadonlyMap<string, Agent>;
   activeTopicId: string | null;
   isTopicSelectionAllowed: boolean;
   manuallyUnreadTopicId: string | null;
@@ -338,6 +336,61 @@ export function CompactTopicRowActions({
   );
 }
 
+function TopicRowBadge({
+  pendingCount,
+  ownUnreadCount,
+  collapsedDescUnread = 0,
+  muted = false,
+  L,
+}: {
+  pendingCount: number;
+  ownUnreadCount: number;
+  collapsedDescUnread?: number;
+  muted?: boolean;
+  L: LocalizeFn;
+}) {
+  const totalUnreadCount = ownUnreadCount + collapsedDescUnread;
+  const unreadTitle =
+    ownUnreadCount > 0 && collapsedDescUnread > 0
+      ? L(
+          `本话题 ${ownUnreadCount} 条 · 子话题 ${collapsedDescUnread} 条未读`,
+          `${ownUnreadCount} unread here · ${collapsedDescUnread} in subtopics`,
+        )
+      : collapsedDescUnread > 0
+        ? L(
+            `子话题共 ${collapsedDescUnread} 条未读消息`,
+            `${collapsedDescUnread} unread in subtopics`,
+          )
+        : L(`${ownUnreadCount} 条未读消息`, `${ownUnreadCount} unread messages`);
+  const needsDecision = pendingCount > 0;
+  const badgeTitle = [
+    needsDecision ? L(`${pendingCount} 项待审批/拍板`, `${pendingCount} pending approvals/decisions`) : "",
+    totalUnreadCount > 0 ? unreadTitle : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (muted) {
+    if (needsDecision) {
+      return (
+        <span className="topic-row-unread is-attention" title={badgeTitle}>
+          {pendingCount > 99 ? "99+" : pendingCount}
+        </span>
+      );
+    }
+    if (totalUnreadCount > 0) {
+      return <span className="muted-unread-dot" title={unreadTitle} aria-label={unreadTitle} />;
+    }
+    return null;
+  }
+  const badgeCount = totalUnreadCount || pendingCount;
+  if (badgeCount <= 0) return null;
+  return (
+    <span className={`topic-row-unread${needsDecision ? " is-attention" : ""}`} title={badgeTitle}>
+      {badgeCount > 99 ? "99+" : badgeCount}
+    </span>
+  );
+}
+
 function UrgentTopicRow({
   topic: t,
   st,
@@ -526,15 +579,7 @@ function renderLeadingIndicator(
   st: (typeof STATUS_META)[keyof typeof STATUS_META],
   flags: { working: boolean; urgent: boolean; collapsedWorking: boolean; collapsedUrgent: boolean; statusHint: string },
   friendsByDeviceId: ReadonlyMap<string, FriendView> | undefined,
-  workingLabel?: string,
 ) {
-  if (flags.working && workingLabel) {
-    return (
-      <span className="theme-working" title={flags.statusHint}>
-        <WorkingIndicator size={11} tone="inherit" />{workingLabel}
-      </span>
-    );
-  }
   if (flags.working || flags.collapsedWorking) {
     return <WorkingIndicator size={13} title={flags.statusHint} aria-label={flags.statusHint} />;
   }
@@ -724,7 +769,6 @@ export function SidebarTopicRow({
           st,
           { working: isWorking, urgent: isUrgentStatus, collapsedWorking, collapsedUrgent, statusHint },
           ctx.friendsByDeviceId,
-          ctx.participantMap ? L("正在执行", "Working") : undefined,
         )}
         <TopicTitleContent topic={t} ctx={ctx} L={L} />
         <MultiProjBadge topic={t} count={extraProjectCount} L={L} />
@@ -746,7 +790,6 @@ export function SidebarTopicRow({
         />
         {showActions && <CompactTopicRowActions topic={t} ctx={ctx} L={L} />}
         {treeRow && <TreeCollapsedBadges row={treeRow} isWorking={isWorking} onExpand={toggleBranch} L={L} />}
-        {ctx.participantMap && <TopicParticipants topic={t} members={ctx.participantMap} renamingId={ctx.renamingTopicId} />}
       </div>
     </div>
   );

@@ -55,7 +55,8 @@ ZIP 可平放或套一层目录。限 10 MiB，最多 64 个条目，累计解�
 :root[data-air-theme="linen"][data-theme="dark"] { --paper: #25221f }
 ```
 
-- `theme` 可按需启用布尔选项。默认均关闭。`compactNavigation` 提供窄屏话题入口及抽屉状态，`topicParticipants` 提供话题参与者与运行提示，`workbenchLabel` 提供工作台按键文字，`foldByBlock` 按完整内容块折叠长回复。布局由包内样式负责。
+- 包内样式负责布局。`compactNavigation` 启用窄屏话题入口和抽屉，`workbenchLabel` 显示工作台按键文字。两者都是布尔值，默认关闭。
+- 长回复折叠和话题参与者显示由宿主控制。导入、复制和导出旧包时兼容其布尔字段 `foldByBlock` 和 `topicParticipants`，即使值为 `true` 也不会改变这两项行为。
 - 字体与图片放在 `assets/` 单层目录内。使用 `url("assets/body.woff2")`，可用 woff2、png、webp、svg。资源名只用英数、点、下划线和短横线，不能以点开头。CSS 上限 256 KiB，最多 24 个不同引用，每个资源上限 4 MiB，全包加载预算 8 MiB。
 - 支持 `@media`、`@container`、`@supports` 和 `@font-face`。字体文件须随包提供，`src` 不能用 `local()` 查找机器上的字体。旧包如有此写法，移除该项并使用包内 woff2，或直接用 `font-family` 指定系统字体。禁止导入、远程 URL 和反斜杠转义。清单不能同时声明脚本钩子、宿主能力、设置、技能、MCP、内容提供者或界面插槽。
 - 主题能改变整个应用的显示。只安装可信来源，CSS 校验无法隔离被遮盖或误导性的界面。宿主 DOM 或样式变量变化时需要重新验证兼容性。

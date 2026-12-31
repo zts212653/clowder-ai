@@ -20,7 +20,7 @@ func editorManager(t *testing.T) *Manager {
 	return m
 }
 func sampleTheme() themeFiles {
-	return themeFiles{ManifestFileName: []byte(`{"id":"linen","name":"Linen","kind":"extension","version":"1.0","schemaVersion":2,"theme":{"apiVersion":1,"wallpaper":true}}`),
+	return themeFiles{ManifestFileName: []byte(`{"id":"linen","name":"Linen","kind":"extension","version":"1.0","schemaVersion":2,"theme":{"apiVersion":1,"wallpaper":true,"topicParticipants":true,"foldByBlock":true}}`),
 		cssFile:             []byte(`:root[data-air-theme="linen"]{--blue:var(--linen-ink);--linen-ink:#123456;--msg:"linen"} @media (min-width:1px){:root[data-air-theme="linen"] :is(a,b),:root[data-air-theme="linen"] button{color:var(--linen-ink)}}`),
 		"licenses/font.txt": []byte("license")}
 }
@@ -75,6 +75,9 @@ func testThemeTransfer(t *testing.T) {
 	restored, err := m2.ImportTheme(out, saved.Revision, "create", "")
 	if err != nil || restored.Editable || restored.Values.Dark["blue"] != "#cf7353" || len(restored.files) != 4 || !bytes.Equal(restored.files[cssFile], saved.files[cssFile]) {
 		t.Fatalf("restore: %v", err)
+	}
+	if theme := restored.Manifest.Theme; theme == nil || !theme.TopicParticipants || !theme.FoldByBlock {
+		t.Fatal("lost legacy flags while copying and exporting the package")
 	}
 	if _, err = m2.ImportTheme(out, restored.Revision, "copy", "第二份"); err != nil {
 		t.Fatal(err)
