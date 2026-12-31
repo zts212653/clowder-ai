@@ -217,6 +217,43 @@ test(
   },
 );
 
+test("web mode keeps the full failure log when stderr is a slow pipe", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "test-budget-web-slow-"));
+  try {
+    const failing = path.join(dir, "failing.test.mjs");
+    fs.writeFileSync(
+      failing,
+      `import test from "node:test";\ntest("noisy failure", () => {\n  console.log("A".repeat(512 * 1024));\n  throw new Error("SENTINEL_WEB_FAILURE");\n});\n`,
+    );
+    const script = fileURLToPath(new URL("./test-budget.mjs", import.meta.url));
+    // Drop the parent runner's context so the nested `node --test` reports normally.
+    const { NODE_TEST_CONTEXT: _ctx, ...env } = process.env;
+    const child = spawn(process.execPath, [script, "web", "--", failing], { env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    child.stdout.on("data", (c) => {
+      stdout += c.toString("utf8");
+    });
+    const chunks = [];
+    child.stderr.once("data", (chunk) => {
+      chunks.push(chunk);
+      child.stderr.pause();
+      setTimeout(() => {
+        child.stderr.on("data", (c) => chunks.push(c));
+        child.stderr.resume();
+      }, 250);
+    });
+    const code = await new Promise((resolve) => child.on("close", resolve));
+    const stderr = Buffer.concat(chunks).toString("utf8");
+    assert.equal(code, 1);
+    assert.ok(stderr.includes("SENTINEL_WEB_FAILURE"), `stderr truncated at ${stderr.length} bytes`);
+    assert.match(stderr, /^# fail 1$/m);
+    assert.match(stderr, /# duration_ms [\d.]+\n$/, "TAP summary tail missing");
+    assert.match(stdout, /\[test-budget-counts:web\] passed=0 skipped=0 failed=1/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("parseNodeTapLines parses top-level TAP durations and ignores nested subtest lines", () => {
   const tap = [
     "TAP version 13",
