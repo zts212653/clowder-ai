@@ -28,13 +28,7 @@ test("Harmony isolates the first HTML read, retries failures and renews the fram
       const port = { postMessage() {}, close() {} } as unknown as MessagePort;
       connect({ data: "clowder:harmony", source: null, ports: [port] });
       port.onmessage!(new MessageEvent("message", { data: "actions-v1" }));
-      const { WorkPreviewSurface } = await vite.ssrLoadModule("/src/components/WorkPreviewSurface.tsx");
-      const html = renderToStaticMarkup(React.createElement(WorkPreviewSurface, {
-        workId: work.id, initialWork: work, agents: [],
-      }));
-      assert.doesNotMatch(html, /<iframe/i);
-      assert.match(html, /正在加载作品|Loading work/);
-
+      const { WorkPreviewHtmlStage } = await vite.ssrLoadModule("/src/components/works/WorkPreviewFrames.tsx");
       const { useWorkPreviewData } = await vite.ssrLoadModule("/src/components/works/useWorkPreviewData.ts");
       const { useWorkPreviewFit } = await vite.ssrLoadModule("/src/components/works/useWorkPreviewFit.ts");
       const { api } = await vite.ssrLoadModule("/src/lib/api.ts");
@@ -47,17 +41,25 @@ test("Harmony isolates the first HTML read, retries failures and renews the fram
       };
       let data!: ReturnType<typeof useWorkPreviewData>;
       let fit!: ReturnType<typeof useWorkPreviewFit>;
-      function Harness() {
+      function Harness({ initial = false }: { initial?: boolean }) {
         data = useWorkPreviewData({ workId: work.id, initialWork: work, htmlMode: "preview" });
         fit = useWorkPreviewFit({
           workId: work.id, workKind: "html", htmlMode: "preview", resetKey: String(data.retry),
           textContent: data.textContent, shouldProbeHtml: data.shouldProbeHtml, harmony: data.harmony,
         });
-        return null;
+        return initial ? React.createElement(WorkPreviewHtmlStage, {
+          work, activeVer: data.activeVer, rawUrl: "/raw", fit,
+          harmony: data.harmony, textLoading: data.textLoading,
+          shouldProbeHtml: data.shouldProbeHtml, textContent: data.textContent,
+        }) : null;
       }
+      const html = renderToStaticMarkup(React.createElement(Harness, { initial: true }));
+      assert.doesNotMatch(html, /<iframe/i);
+      assert.match(html, /正在加载作品|Loading work/);
+
       const root = createRoot(dom.container as unknown as HTMLElement);
       try {
-        await act(async () => { root.render(React.createElement(Harness)); });
+        await act(async () => { root.render(React.createElement(Harness, {})); });
         assert.match(data.error ?? "", /503/);
         await act(async () => { data.triggerRetry(); });
         assert.equal(data.error, null);

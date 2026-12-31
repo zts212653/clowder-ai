@@ -17,7 +17,7 @@ const SUB_SECOND_INTERVAL_ALLOWLIST = new Set([
 // List/grid cards must gate iframe mounting on viewport visibility (IntersectionObserver).
 const IFRAME_COMPONENT_ALLOWLIST = new Set([
   "components/WorkCard.tsx", // lazy-unmounted via observeHtmlThumbVisibility
-  "components/WorkPreviewSurface.tsx", // single active work detail preview
+  "components/works/WorkPreviewFrames.tsx", // single active work detail preview
   "components/CenterTabViewer.tsx", // single active center viewer tab
   "ui/PluginViewFrame.tsx", // single active plugin view
   "components/markdown/HtmlVisualFrame.tsx", // explicit inline HTML visual card
