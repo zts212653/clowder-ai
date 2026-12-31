@@ -44,6 +44,7 @@ type Store struct {
 	publicSeqMu          sync.Mutex
 	publicMaxSeq         map[string]int64
 	profileWriteMu       sync.Mutex
+	topicListCapHint     atomic.Int32
 	rev                  atomic.Int64
 }
 

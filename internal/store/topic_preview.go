@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	topicPreviewContentMaxRunes      = 100
+	topicPreviewContentMaxRunes      = 72
 	topicPreviewSenderMaxRunes       = 32
 	settingTopicPreviewsBackfilledV1 = "maintenance_topic_previews_v1"
 )

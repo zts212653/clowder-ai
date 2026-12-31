@@ -168,36 +168,50 @@ func (s *Store) listTopicsQuery(ctx context.Context, whereClause, orderClause st
 	defer rows.Close()
 	rev := s.rev.Load()
 
-	// Collect pointers while scanning, then copy into a single []Topic sized to
-	// the exact row count. Appending into []Topic with a fixed prefetch cap makes
-	// large Topic structs (552 B today) repeatedly regrow through doubling copies.
-	// Cap the pointer slice by prefetchCap or the requested page size, and grow it
-	// lazily on the first row so empty lists stay allocation-light.
-	var ptrs []*Topic
+	// Scan directly into a single pre-sized []Topic once the adaptive active-list
+	// row hint is warm; cold or paged queries collect pointers first to avoid
+	// doubling copies of large Topic structs.
+	var topics []Topic
 	var scan topicScanScratch
-	capHint := prefetchCap
-	if opts.Limit > 0 && opts.Limit < capHint {
-		capHint = opts.Limit
-	}
-	for rows.Next() {
-		t := &Topic{}
-		if err := scan.scanInto(rows, t); err != nil {
-			return nil, err
+	useCapHint := prefetchCap == topicListPrefetchCap && opts.Limit == 0
+	if hint := int(s.topicListCapHint.Load()); useCapHint && hint > 0 {
+		topics = make([]Topic, 0, hint)
+		for rows.Next() {
+			topics = append(topics, Topic{})
+			tp := &topics[len(topics)-1]
+			if err := scan.scanInto(rows, tp); err != nil {
+				return nil, err
+			}
+			tp.Rev = rev
 		}
-		t.Rev = rev
-		if ptrs == nil {
-			ptrs = make([]*Topic, 0, capHint)
+	} else {
+		var ptrs []*Topic
+		capHint := prefetchCap
+		if opts.Limit > 0 && opts.Limit < capHint {
+			capHint = opts.Limit
 		}
-		ptrs = append(ptrs, t)
+		for rows.Next() {
+			t := &Topic{}
+			if err := scan.scanInto(rows, t); err != nil {
+				return nil, err
+			}
+			t.Rev = rev
+			if ptrs == nil {
+				ptrs = make([]*Topic, 0, capHint)
+			}
+			ptrs = append(ptrs, t)
+		}
+		topics = make([]Topic, len(ptrs))
+		for i, t := range ptrs {
+			topics[i] = *t
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	topics := make([]Topic, len(ptrs))
-	for i, t := range ptrs {
-		topics[i] = *t
+	if useCapHint && len(topics) > 0 {
+		s.topicListCapHint.Store(int32(min(max(len(topics)+8, topicListPrefetchCap), 4096)))
 	}
-	ptrs = nil
 	if err := s.hydrateTopicsMeta(ctx, topics); err != nil {
 		return nil, err
 	}
@@ -357,11 +371,16 @@ func (s *Store) listProjectsForTopicIDs(ctx context.Context, topicIDs []string) 
 			return nil, err
 		}
 		for rows.Next() {
-			var topicID, createdRaw string
+			var topicID, createdRaw, groupsRaw string
 			var p Project
-			if err := rows.Scan(&topicID, &p.ID, &p.Name, &p.Path, &createdRaw, groupList{&p.TopicGroups}); err != nil {
+			if err := rows.Scan(&topicID, &p.ID, &p.Name, &p.Path, &createdRaw, &groupsRaw); err != nil {
 				_ = rows.Close()
 				return nil, err
+			}
+			if groupsRaw == "" || groupsRaw == "[]" {
+				p.TopicGroups = []string{}
+			} else {
+				unmarshalJSON(groupsRaw, &p.TopicGroups)
 			}
 			p.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdRaw)
 			out[topicID] = append(out[topicID], p)
@@ -398,17 +417,24 @@ func (s *Store) listTopicMessageAgents(ctx context.Context, topicID string) ([]s
 }
 
 func mergeTopicParticipantIDs(t Topic, msgAgents []string) []string {
-	out := []string{}
-	seen := make(map[string]struct{})
+	capHint := len(t.PreferredAgentIDs) + len(msgAgents)
+	if t.LeadAgentID != "" {
+		capHint++
+	}
+	if capHint == 0 {
+		return []string{}
+	}
+	out := make([]string, 0, capHint)
 	add := func(id string) {
 		id = strings.TrimSpace(id)
 		if id == "" {
 			return
 		}
-		if _, ok := seen[id]; ok {
-			return
+		for _, existing := range out {
+			if existing == id {
+				return
+			}
 		}
-		seen[id] = struct{}{}
 		out = append(out, id)
 	}
 	add(t.LeadAgentID)
