@@ -10,7 +10,13 @@ import (
 	"time"
 )
 
-const DefaultMaxWakesPerHour = 10
+const (
+	DefaultMaxWakesPerHour     = 10
+	DefaultWakeCheckTimeoutSec = 30
+	MaxWakeCheckTimeoutSec     = 300
+	MaxWakePatternBytes        = 512
+	MaxWakeCooldownSec         = 86400
+)
 
 var (
 	ErrAlreadyExists = errors.New("already exists")
@@ -40,6 +46,54 @@ func NormalizeEventMode(raw EventMode) (EventMode, error) {
 	}
 }
 
+// NormalizeWakeFallbackMode validates and defaults the 0-token fallback mode when a wake condition does not match.
+func NormalizeWakeFallbackMode(raw EventMode) (EventMode, error) {
+	m := EventMode(strings.ToLower(strings.TrimSpace(string(raw))))
+	if m == "" {
+		return EventModeRecord, nil
+	}
+	switch m {
+	case EventModeRecord, EventModeNotify:
+		return m, nil
+	default:
+		return "", fmt.Errorf("invalid wake fallback mode %q (expected record or notify)", raw)
+	}
+}
+
+// ValidateWakePattern checks size bounds and RE2 syntax for optional wake keyword/regex filters.
+func ValidateWakePattern(raw string) error {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return nil
+	}
+	if len(p) > MaxWakePatternBytes {
+		return fmt.Errorf("wake pattern exceeds %d bytes", MaxWakePatternBytes)
+	}
+	if _, err := regexp.Compile(p); err != nil {
+		return fmt.Errorf("invalid wake pattern regex: %w", err)
+	}
+	return nil
+}
+
+// NormalizeWakeCooldownSec validates optional wake cooldown duration in seconds [0, MaxWakeCooldownSec].
+func NormalizeWakeCooldownSec(sec int) (int, error) {
+	if sec < 0 || sec > MaxWakeCooldownSec {
+		return 0, fmt.Errorf("wake cooldown must be between 0 and %d seconds", MaxWakeCooldownSec)
+	}
+	return sec, nil
+}
+
+// NormalizeWakeCheckTimeoutSec clamps optional wake check script timeout to [1, MaxWakeCheckTimeoutSec].
+func NormalizeWakeCheckTimeoutSec(sec int) int {
+	if sec <= 0 {
+		return DefaultWakeCheckTimeoutSec
+	}
+	if sec > MaxWakeCheckTimeoutSec {
+		return MaxWakeCheckTimeoutSec
+	}
+	return sec
+}
+
 func (s *Store) GetTopicByExternalKey(ctx context.Context, externalKey string) (Topic, error) {
 	externalKey = strings.TrimSpace(externalKey)
 	if externalKey == "" {
@@ -63,16 +117,22 @@ func (s *Store) GetTopicByExternalKey(ctx context.Context, externalKey string) (
 const ingressSelectCols = `
 	id, name, token_prefix, token_hash, hmac_secret,
 	default_project_id, default_topic_id, default_targets_json, default_mode,
-	max_wakes_per_hour, enabled, last_event_at, created_at, updated_at`
+	max_wakes_per_hour, enabled,
+	relay_enabled, relay_token, wake_pattern, wake_cooldown_sec,
+	wake_check_cmd, wake_check_timeout_sec, wake_fallback_mode,
+	last_event_at, created_at, updated_at`
 
 func scanIngressSourceSecret(r scanner) (IngressSourceSecret, error) {
 	var src IngressSourceSecret
-	var targetsRaw, modeRaw, lastEventRaw, createdRaw, updatedRaw string
-	var enabledInt int
+	var targetsRaw, modeRaw, fallbackRaw, lastEventRaw, createdRaw, updatedRaw string
+	var enabledInt, relayEnabledInt int
 	err := r.Scan(
 		&src.ID, &src.Name, &src.TokenPrefix, &src.TokenHash, &src.HMACSecret,
 		&src.DefaultProjectID, &src.DefaultTopicID, &targetsRaw, &modeRaw,
-		&src.MaxWakesPerHour, &enabledInt, &lastEventRaw, &createdRaw, &updatedRaw,
+		&src.MaxWakesPerHour, &enabledInt,
+		&relayEnabledInt, &src.RelayToken, &src.WakePattern, &src.WakeCooldownSec,
+		&src.WakeCheckCmd, &src.WakeCheckTimeoutSec, &fallbackRaw,
+		&lastEventRaw, &createdRaw, &updatedRaw,
 	)
 	if err != nil {
 		return IngressSourceSecret{}, err
@@ -87,6 +147,13 @@ func scanIngressSourceSecret(r scanner) (IngressSourceSecret, error) {
 		src.DefaultMode = EventModeWake
 	}
 	src.Enabled = enabledInt != 0
+	src.RelayEnabled = relayEnabledInt != 0
+	src.WakeCheckTimeoutSec = NormalizeWakeCheckTimeoutSec(src.WakeCheckTimeoutSec)
+	if fb, fErr := NormalizeWakeFallbackMode(EventMode(fallbackRaw)); fErr == nil {
+		src.WakeFallbackMode = fb
+	} else {
+		src.WakeFallbackMode = EventModeRecord
+	}
 	if strings.TrimSpace(lastEventRaw) != "" {
 		if t, pErr := time.Parse(time.RFC3339Nano, lastEventRaw); pErr == nil {
 			src.LastEventAt = &t
@@ -97,22 +164,34 @@ func scanIngressSourceSecret(r scanner) (IngressSourceSecret, error) {
 	return src, nil
 }
 
-func (s *Store) ListIngressSources(ctx context.Context) ([]IngressSource, error) {
+func (s *Store) ListIngressSourceSecrets(ctx context.Context) ([]IngressSourceSecret, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+ingressSelectCols+` FROM ingress_sources ORDER BY created_at ASC, id ASC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	out := []IngressSource{}
+	out := []IngressSourceSecret{}
 	for rows.Next() {
 		sec, err := scanIngressSourceSecret(rows)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, sec.IngressSource)
+		out = append(out, sec)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) ListIngressSources(ctx context.Context) ([]IngressSource, error) {
+	secs, err := s.ListIngressSourceSecrets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]IngressSource, 0, len(secs))
+	for _, sec := range secs {
+		out = append(out, sec.IngressSource)
+	}
+	return out, nil
 }
 
 func (s *Store) GetIngressSource(ctx context.Context, id string) (IngressSourceSecret, error) {
@@ -144,6 +223,22 @@ func (s *Store) CreateIngressSource(ctx context.Context, src IngressSourceSecret
 	if err := CheckMaxRunes("name", name, MaxTitleRunes); err != nil {
 		return IngressSource{}, err
 	}
+	if err := ValidateWakePattern(src.WakePattern); err != nil {
+		return IngressSource{}, err
+	}
+	cooldownSec, err := NormalizeWakeCooldownSec(src.WakeCooldownSec)
+	if err != nil {
+		return IngressSource{}, err
+	}
+	wakeCheckCmd := strings.TrimSpace(src.WakeCheckCmd)
+	if err := CheckMaxBytes("wakeCheckCmd", wakeCheckCmd, MaxCheckCmdBytes); err != nil {
+		return IngressSource{}, err
+	}
+	wakeTimeoutSec := NormalizeWakeCheckTimeoutSec(src.WakeCheckTimeoutSec)
+	fallbackMode, err := NormalizeWakeFallbackMode(src.WakeFallbackMode)
+	if err != nil {
+		return IngressSource{}, err
+	}
 	maxWakes := src.MaxWakesPerHour
 	if maxWakes == 0 {
 		maxWakes = DefaultMaxWakesPerHour
@@ -156,11 +251,17 @@ func (s *Store) CreateIngressSource(ctx context.Context, src IngressSourceSecret
 		INSERT INTO ingress_sources (
 			id, name, token_prefix, token_hash, hmac_secret,
 			default_project_id, default_topic_id, default_targets_json, default_mode,
-			max_wakes_per_hour, enabled, last_event_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
+			max_wakes_per_hour, enabled,
+			relay_enabled, relay_token, wake_pattern, wake_cooldown_sec,
+			wake_check_cmd, wake_check_timeout_sec, wake_fallback_mode,
+			last_event_at, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
 		id, name, strings.TrimSpace(src.TokenPrefix), strings.TrimSpace(src.TokenHash), strings.TrimSpace(src.HMACSecret),
 		strings.TrimSpace(src.DefaultProjectID), strings.TrimSpace(src.DefaultTopicID), marshalJSON(src.DefaultTargets, "[]"),
-		string(mode), maxWakes, boolToInt(src.Enabled), now, now,
+		string(mode), maxWakes, boolToInt(src.Enabled),
+		boolToInt(src.RelayEnabled), strings.TrimSpace(src.RelayToken), strings.TrimSpace(src.WakePattern), cooldownSec,
+		wakeCheckCmd, wakeTimeoutSec, string(fallbackMode),
+		now, now,
 	)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
@@ -191,6 +292,22 @@ func (s *Store) UpdateIngressSource(ctx context.Context, src IngressSourceSecret
 	if err := CheckMaxRunes("name", name, MaxTitleRunes); err != nil {
 		return IngressSource{}, err
 	}
+	if err := ValidateWakePattern(src.WakePattern); err != nil {
+		return IngressSource{}, err
+	}
+	cooldownSec, err := NormalizeWakeCooldownSec(src.WakeCooldownSec)
+	if err != nil {
+		return IngressSource{}, err
+	}
+	wakeCheckCmd := strings.TrimSpace(src.WakeCheckCmd)
+	if err := CheckMaxBytes("wakeCheckCmd", wakeCheckCmd, MaxCheckCmdBytes); err != nil {
+		return IngressSource{}, err
+	}
+	wakeTimeoutSec := NormalizeWakeCheckTimeoutSec(src.WakeCheckTimeoutSec)
+	fallbackMode, err := NormalizeWakeFallbackMode(src.WakeFallbackMode)
+	if err != nil {
+		return IngressSource{}, err
+	}
 	tokenPrefix := existing.TokenPrefix
 	tokenHash := existing.TokenHash
 	if updateToken {
@@ -200,6 +317,10 @@ func (s *Store) UpdateIngressSource(ctx context.Context, src IngressSourceSecret
 	hmacSecret := existing.HMACSecret
 	if updateHMAC {
 		hmacSecret = strings.TrimSpace(src.HMACSecret)
+	}
+	relayToken := existing.RelayToken
+	if tok := strings.TrimSpace(src.RelayToken); tok != "" {
+		relayToken = tok
 	}
 	targets := src.DefaultTargets
 	if targets == nil {
@@ -214,11 +335,17 @@ func (s *Store) UpdateIngressSource(ctx context.Context, src IngressSourceSecret
 		UPDATE ingress_sources SET
 			name = ?, token_prefix = ?, token_hash = ?, hmac_secret = ?,
 			default_project_id = ?, default_topic_id = ?, default_targets_json = ?,
-			default_mode = ?, max_wakes_per_hour = ?, enabled = ?, updated_at = ?
+			default_mode = ?, max_wakes_per_hour = ?, enabled = ?,
+			relay_enabled = ?, relay_token = ?, wake_pattern = ?, wake_cooldown_sec = ?,
+			wake_check_cmd = ?, wake_check_timeout_sec = ?, wake_fallback_mode = ?,
+			updated_at = ?
 		WHERE id = ?`,
 		name, tokenPrefix, tokenHash, hmacSecret,
 		strings.TrimSpace(src.DefaultProjectID), strings.TrimSpace(src.DefaultTopicID), marshalJSON(targets, "[]"),
-		string(mode), maxWakes, boolToInt(src.Enabled), now, existing.ID,
+		string(mode), maxWakes, boolToInt(src.Enabled),
+		boolToInt(src.RelayEnabled), relayToken, strings.TrimSpace(src.WakePattern), cooldownSec,
+		wakeCheckCmd, wakeTimeoutSec, string(fallbackMode),
+		now, existing.ID,
 	)
 	if err != nil {
 		return IngressSource{}, err
@@ -228,6 +355,27 @@ func (s *Store) UpdateIngressSource(ctx context.Context, src IngressSourceSecret
 		return IngressSource{}, err
 	}
 	return got.IngressSource, nil
+}
+
+// SetIngressRelayToken explicitly replaces (or clears) the stored public relay webhook token for a source.
+func (s *Store) SetIngressRelayToken(ctx context.Context, id, relayToken string) (IngressSourceSecret, error) {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if id == "" {
+		return IngressSourceSecret{}, ErrNotFound
+	}
+	now := formatSortableTimestamp(time.Now())
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE ingress_sources SET relay_token = ?, updated_at = ? WHERE id = ?`,
+		strings.TrimSpace(relayToken), now, id,
+	)
+	if err != nil {
+		return IngressSourceSecret{}, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return IngressSourceSecret{}, ErrNotFound
+	}
+	return s.GetIngressSource(ctx, id)
 }
 
 func (s *Store) DeleteIngressSource(ctx context.Context, id string) error {
@@ -351,4 +499,28 @@ func (s *Store) CountRecentEventWakes(ctx context.Context, sourceID string, sinc
 		strings.ToLower(strings.TrimSpace(sourceID)), formatSortableTimestamp(since),
 	).Scan(&count)
 	return count, err
+}
+
+// LastEventWakeAt returns the most recent wake receipt timestamp for sourceID, if any.
+func (s *Store) LastEventWakeAt(ctx context.Context, sourceID string) (time.Time, bool, error) {
+	var raw string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT created_at
+		FROM event_receipts
+		WHERE source_id = ? AND woke = 1
+		ORDER BY created_at DESC
+		LIMIT 1`,
+		strings.ToLower(strings.TrimSpace(sourceID)),
+	).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	t, pErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw))
+	if pErr != nil {
+		return time.Time{}, false, nil
+	}
+	return t, true, nil
 }

@@ -53,6 +53,7 @@ type Manager struct {
 	connected          bool
 	lastError          string
 	demandPeerRelay    bool
+	demandWebhookRelay bool
 	loopCancel         context.CancelFunc
 	loopDone           chan struct{}
 	connCancel         context.CancelFunc
@@ -67,6 +68,8 @@ type Manager struct {
 	onPeerStatusFn     PeerStatusHandler
 	onPeerMailboxFn    func()
 	onPeerConnFn       func()
+	onWebhookNotifyFn  func()
+	onWebhookConnFn    func()
 	extraPeerStatusFns []PeerStatusHandler
 	onRoomEventFn      RoomEventHandler
 	onRoomConnFn       func()
@@ -166,19 +169,13 @@ func (m *Manager) SetDemandPeerRelay(active bool) {
 	m.mu.Lock()
 	prev := m.demandPeerRelay
 	m.demandPeerRelay = active
+	demandAny := m.demandPeerRelay || m.demandWebhookRelay
 	m.mu.Unlock()
 
 	if prev == active {
 		return
 	}
-	cfg, _ := m.store.snapshot()
-	p := m.Policy()
-	shouldRun := ((!p.DisableRemoteDevices && cfg.Enabled) || active) && effectiveRelayURLWithPolicy(cfg.RelayURL, p) != ""
-	if shouldRun {
-		m.ensureLoopRunning()
-	} else {
-		m.stopLoop()
-	}
+	m.reconcileOutboundLoop(demandAny)
 }
 
 // WatchPeers updates the set of peer device IDs whose online state should be tracked via the relay.
@@ -275,7 +272,7 @@ func (m *Manager) Start() {
 	m.store.mu.Lock()
 	m.store.closed = false
 	m.store.mu.Unlock()
-	demand := m.demandPeerRelay
+	demand := m.demandPeerRelay || m.demandWebhookRelay
 	p := m.policy
 	m.mu.Unlock()
 	if ((!p.DisableRemoteDevices && cfg.Enabled) || demand) && effectiveRelayURLWithPolicy(cfg.RelayURL, p) != "" {
@@ -346,32 +343,8 @@ func (m *Manager) Status() StatusView {
 // UpdateConfig persists relay settings and reconciles the outbound connection immediately.
 func (m *Manager) UpdateConfig(enabled *bool, relayURL *string, token *string, deviceName *string) (StatusView, error) {
 	p := m.Policy()
-	resetOnly := isResetCustomRelayRequest(enabled, relayURL, token, deviceName)
-	if p.DisableRemoteDevices && !resetOnly {
-		return StatusView{}, ErrRemoteDevicesDisabled
-	}
-	if p.DisablePublicRelay {
-		if relayURL != nil {
-			trimmed := strings.TrimSpace(*relayURL)
-			if trimmed != "" {
-				norm := NormalizeRelayHTTPBase(trimmed)
-				if norm != "" && DefaultRelayHTTPBase() != "" && norm == DefaultRelayHTTPBase() {
-					return StatusView{}, ErrPublicRelayDisabled
-				}
-			}
-		}
-		curCfg, _ := m.store.snapshot()
-		candidateURL := curCfg.RelayURL
-		if relayURL != nil {
-			candidateURL = *relayURL
-		}
-		willEnable := !p.DisableRemoteDevices && curCfg.Enabled
-		if enabled != nil {
-			willEnable = *enabled
-		}
-		if willEnable && effectiveRelayURLWithPolicy(candidateURL, p) == "" {
-			return StatusView{}, ErrPublicRelayDisabled
-		}
+	if err := m.validateConfigUpdatePolicy(p, enabled, relayURL, token, deviceName); err != nil {
+		return StatusView{}, err
 	}
 	cfg, err := m.store.UpdateConfigWithPolicy(p, enabled, relayURL, token, deviceName)
 	if err != nil {
@@ -382,7 +355,7 @@ func (m *Manager) UpdateConfig(enabled *bool, relayURL *string, token *string, d
 	}
 	m.stopLoop()
 	m.mu.RLock()
-	demand := m.demandPeerRelay
+	demand := m.demandPeerRelay || m.demandWebhookRelay
 	p = m.policy
 	m.mu.RUnlock()
 	if ((!p.DisableRemoteDevices && cfg.Enabled) || demand) && effectiveRelayURLWithPolicy(cfg.RelayURL, p) != "" {
@@ -505,7 +478,7 @@ func (m *Manager) connectLoop(ctx context.Context) {
 		}
 		cfg, id := m.store.snapshot()
 		m.mu.RLock()
-		demand := m.demandPeerRelay
+		demand := m.demandPeerRelay || m.demandWebhookRelay
 		p := m.policy
 		m.mu.RUnlock()
 		effURL := effectiveRelayURLWithPolicy(cfg.RelayURL, p)
@@ -644,6 +617,7 @@ func (m *Manager) activateRelayConn(conn *websocket.Conn, cancel context.CancelF
 	watched := m.mergedWatchedPeersLocked()
 	onRoomConn := m.onRoomConnFn
 	onPeerConn := m.onPeerConnFn
+	onWebhookConn := m.onWebhookConnFn
 	m.mu.Unlock()
 	m.notifyStatus()
 	if onRoomConn != nil {
@@ -651,6 +625,9 @@ func (m *Manager) activateRelayConn(conn *websocket.Conn, cancel context.CancelF
 	}
 	if onPeerConn != nil {
 		go onPeerConn()
+	}
+	if onWebhookConn != nil {
+		go onWebhookConn()
 	}
 	return watched
 }
@@ -734,6 +711,13 @@ func (m *Manager) dispatchRelayEnvelope(ctx context.Context, conn *websocket.Con
 	case "peer_mailbox_notify":
 		m.mu.RLock()
 		fn := m.onPeerMailboxFn
+		m.mu.RUnlock()
+		if fn != nil {
+			go fn()
+		}
+	case "webhook_notify":
+		m.mu.RLock()
+		fn := m.onWebhookNotifyFn
 		m.mu.RUnlock()
 		if fn != nil {
 			go fn()

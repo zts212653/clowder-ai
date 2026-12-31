@@ -171,32 +171,75 @@ func RunCheckWithState(ctx context.Context, sc store.Schedule, statePath string)
 	return runCheckWithEnv(ctx, sc, checkEnvOptions{dryRun: true, statePath: statePath})
 }
 
-type checkEnvOptions struct {
-	dryRun    bool
-	statePath string
+// WebhookCheckRequest configures a pre-flight local condition script for an incoming event.
+type WebhookCheckRequest struct {
+	SourceID     string
+	SourceName   string
+	EventType    string
+	Title        string
+	URL          string
+	TopicID      string
+	ProjectPaths []string
+	CheckCmd     string
+	TimeoutSec   int
+	Stdin        []byte
+	BatchCount   int
+	DroppedCount int
 }
 
-func runCheckWithEnv(ctx context.Context, sc store.Schedule, opts checkEnvOptions) CheckResult {
-	script := strings.TrimSpace(sc.CheckCmd)
+// RunWebhookCheck executes an external event source's optional pre-flight check script
+// using the same cross-platform shell, timeout, output truncation, and exit-code
+// classification contract as schedule checks.
+func RunWebhookCheck(ctx context.Context, req WebhookCheckRequest) CheckResult {
+	script := strings.TrimSpace(req.CheckCmd)
 	if script == "" {
 		return CheckResult{Status: CheckStatusMatched, Summary: "未配置前置条件"}
 	}
-
-	wd, wdErr := resolveCheckWorkingDir(sc.ProjectPaths)
+	wd, wdErr := resolveCheckWorkingDir(req.ProjectPaths)
 	if wdErr != nil {
-		return CheckResult{
-			Status:   CheckStatusError,
-			ExitCode: -1,
-			Summary:  wdErr.Error(),
-		}
+		return CheckResult{Status: CheckStatusError, ExitCode: -1, Summary: wdErr.Error()}
 	}
+	batchCount := max(1, req.BatchCount)
+	env := filteredProcessEnv(func(name string) bool {
+		return strings.HasPrefix(strings.ToUpper(name), "CLOWDER_EVENT_")
+	},
+		"CLOWDER_EVENT_SOURCE_ID="+strings.TrimSpace(req.SourceID),
+		"CLOWDER_EVENT_SOURCE_NAME="+strings.TrimSpace(req.SourceName),
+		"CLOWDER_EVENT_TYPE="+strings.TrimSpace(req.EventType),
+		"CLOWDER_EVENT_TITLE="+strings.TrimSpace(req.Title),
+		"CLOWDER_EVENT_URL="+strings.TrimSpace(req.URL),
+		"CLOWDER_EVENT_TOPIC_ID="+strings.TrimSpace(req.TopicID),
+		fmt.Sprintf("CLOWDER_EVENT_BATCH_COUNT=%d", batchCount),
+		fmt.Sprintf("CLOWDER_EVENT_DROPPED_COUNT=%d", max(0, req.DroppedCount)),
+	)
+	return executeShellCheck(ctx, script, wd, req.TimeoutSec, req.Stdin, env)
+}
 
+func filteredProcessEnv(drop func(name string) bool, extra ...string) []string {
+	base := os.Environ()
+	env := make([]string, 0, len(base)+len(extra))
+	for _, kv := range base {
+		name, _, _ := strings.Cut(kv, "=")
+		if drop != nil && drop(name) {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, extra...)
+}
+
+func executeShellCheck(ctx context.Context, script, wd string, timeoutSec int, stdin []byte, env []string) CheckResult {
 	clowderruntime.HydrateProcessPATH(false)
-	timeoutSec := NormalizeCheckTimeout(sc.CheckTimeoutSec)
+	timeoutSec = NormalizeCheckTimeout(timeoutSec)
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 	defer cancel()
 
-	cmd := buildScheduleCheckCmd(runCtx, sc, script, wd, opts)
+	cmd := buildShellCheckCmd(runCtx, script, wd)
+	if len(stdin) > 0 {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	cmd.Env = env
+
 	stdout := &limitedBuffer{limit: maxCheckStdoutBytes}
 	stderr := &limitedBuffer{limit: maxCheckStderrBytes}
 	cmd.Stdout = stdout
@@ -218,7 +261,7 @@ func runCheckWithEnv(ctx context.Context, sc store.Schedule, opts checkEnvOption
 	return classifyCheckResult(res, runCtx.Err(), err, timeoutSec)
 }
 
-func buildScheduleCheckCmd(runCtx context.Context, sc store.Schedule, script, wd string, opts checkEnvOptions) *exec.Cmd {
+func buildShellCheckCmd(runCtx context.Context, script, wd string) *exec.Cmd {
 	var cmd *exec.Cmd
 	if goruntime.GOOS == "windows" {
 		psScript := "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; " + script
@@ -229,37 +272,48 @@ func buildScheduleCheckCmd(runCtx context.Context, sc store.Schedule, script, wd
 	if wd != "" {
 		cmd.Dir = wd
 	}
-	// Never inherit the host process's own protocol variables: a trial run must not
-	// inherit a stale state path, and a formal run must not inherit dry-run mode.
-	base := os.Environ()
-	env := make([]string, 0, len(base)+8)
-	for _, kv := range base {
-		name, _, _ := strings.Cut(kv, "=")
-		if strings.EqualFold(name, envCheckState) || strings.EqualFold(name, envScheduleDry) {
-			continue
-		}
-		env = append(env, kv)
+	return cmd
+}
+
+type checkEnvOptions struct {
+	dryRun    bool
+	statePath string
+}
+
+func runCheckWithEnv(ctx context.Context, sc store.Schedule, opts checkEnvOptions) CheckResult {
+	script := strings.TrimSpace(sc.CheckCmd)
+	if script == "" {
+		return CheckResult{Status: CheckStatusMatched, Summary: "未配置前置条件"}
 	}
+	wd, wdErr := resolveCheckWorkingDir(sc.ProjectPaths)
+	if wdErr != nil {
+		return CheckResult{Status: CheckStatusError, ExitCode: -1, Summary: wdErr.Error()}
+	}
+	var extra []string
 	if sc.ID != "" {
-		env = append(env, "CLOWDER_SCHEDULE_ID="+sc.ID)
+		extra = append(extra, "CLOWDER_SCHEDULE_ID="+sc.ID)
 	}
 	if strings.TrimSpace(sc.Name) != "" {
-		env = append(env, "CLOWDER_SCHEDULE_NAME="+strings.TrimSpace(sc.Name))
+		extra = append(extra, "CLOWDER_SCHEDULE_NAME="+strings.TrimSpace(sc.Name))
 	}
 	if strings.TrimSpace(sc.TopicID) != "" {
-		env = append(env, "CLOWDER_SCHEDULE_TOPIC_ID="+strings.TrimSpace(sc.TopicID))
+		extra = append(extra, "CLOWDER_SCHEDULE_TOPIC_ID="+strings.TrimSpace(sc.TopicID))
 	}
 	if sc.LastRunAt != nil && !sc.LastRunAt.IsZero() {
-		env = append(env, "CLOWDER_SCHEDULE_LAST_RUN="+sc.LastRunAt.UTC().Format(time.RFC3339))
+		extra = append(extra, "CLOWDER_SCHEDULE_LAST_RUN="+sc.LastRunAt.UTC().Format(time.RFC3339))
 	}
 	if opts.dryRun {
-		env = append(env, envScheduleDry+"=1")
+		extra = append(extra, envScheduleDry+"=1")
 	}
 	if opts.statePath != "" {
-		env = append(env, envCheckState+"="+opts.statePath)
+		extra = append(extra, envCheckState+"="+opts.statePath)
 	}
-	cmd.Env = env
-	return cmd
+	// Never inherit the host process's own protocol variables: a trial run must not
+	// inherit a stale state path, and a formal run must not inherit dry-run mode.
+	env := filteredProcessEnv(func(name string) bool {
+		return strings.EqualFold(name, envCheckState) || strings.EqualFold(name, envScheduleDry)
+	}, extra...)
+	return executeShellCheck(ctx, script, wd, sc.CheckTimeoutSec, nil, env)
 }
 
 func classifyCheckResult(res CheckResult, ctxErr, runErr error, timeoutSec int) CheckResult {

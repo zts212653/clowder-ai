@@ -1,8 +1,8 @@
 import { Plus, Webhook } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { api, isAgentReady, type Agent, type EventMode, type IngressSource, type Project } from "../lib/api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api, isAgentReady, subscribeGlobalEvents, type Agent, type EventMode, type IngressSource, type Project } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { fetchCached, getCached, hasCached, setCached, VIEW_CACHE_KEYS } from "../lib/viewCache";
+import { getCached, hasCached, setCached, VIEW_CACHE_KEYS } from "../lib/viewCache";
 import {
   IngressDetailFooter,
   IngressIdentityGroup,
@@ -17,6 +17,7 @@ import {
   type IngressView,
   type SourceDraft,
 } from "./IngressSettingsParts";
+import { IngressRelayGroup, IngressWakeConditionsGroup } from "./IngressWebhookGroups";
 import { SettingsHeader } from "../ui/SettingsHeader";
 import "./IngressSettingsTab.css";
 
@@ -39,6 +40,8 @@ function useIngressState() {
   const [cliExpanded, setCliExpanded] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmRotate, setConfirmRotate] = useState(false);
+  const [confirmRotateRelay, setConfirmRotateRelay] = useState(false);
+  const [relayMeta, setRelayMeta] = useState({ available: false, connected: false });
   const [freshToken, setFreshToken] = useState<{ sourceId: string; token: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState("");
 
@@ -47,31 +50,45 @@ function useIngressState() {
     [view, sources, selectedId],
   );
 
-  const updateSources = (updater: (prev: IngressSource[]) => IngressSource[]) => {
+  const updateSources = useCallback((updater: (prev: IngressSource[]) => IngressSource[]) => {
     setSources((prev) => {
       const next = updater(prev);
       setCached(VIEW_CACHE_KEYS.ingressSources, next);
       return next;
     });
-  };
+  }, []);
+
+  const refreshSources = useCallback(async () => {
+    try {
+      const resp = await api.listIngressSourcesDetail();
+      setSources(resp.sources);
+      setCached(VIEW_CACHE_KEYS.ingressSources, resp.sources);
+      setRelayMeta({ available: Boolean(resp.relayAvailable), connected: Boolean(resp.relayConnected) });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let cancelled = false;
     if (!hasCached(VIEW_CACHE_KEYS.ingressSources)) setLoading(true);
     setErr("");
-    fetchCached(VIEW_CACHE_KEYS.ingressSources, () => api.listIngressSources())
-      .then((list) => { if (!cancelled) setSources(list); })
-      .catch((e) => { if (!cancelled) setErr(e instanceof Error ? e.message : String(e)); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, []);
+    void refreshSources();
+    return subscribeGlobalEvents({
+      onIngressSourcesChanged: () => { void refreshSources(); },
+      onRelayStatusUpdated: (st) => {
+        setRelayMeta({ available: Boolean(st.relayUrl), connected: Boolean(st.connected) });
+      },
+    });
+  }, [refreshSources]);
 
   useEffect(() => {
     if (view === "list") return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        setView("list"); setSelectedId(""); setConfirmDelete(false); setConfirmRotate(false);
+        setView("list"); setSelectedId(""); setConfirmDelete(false); setConfirmRotate(false); setConfirmRotateRelay(false);
         setErr(""); setSavedNotice("");
       }
     };
@@ -86,12 +103,15 @@ function useIngressState() {
     });
   };
 
-  const resetSubstate = () => { setErr(""); setSavedNotice(""); setConfirmDelete(false); setConfirmRotate(false); };
+  const resetSubstate = () => {
+    setErr(""); setSavedNotice(""); setConfirmDelete(false); setConfirmRotate(false); setConfirmRotateRelay(false);
+  };
 
   return {
     sources, loading, err, setErr, savedNotice, setSavedNotice, view, setView,
     selectedId, setSelectedId, draft, setDraft, cliExpanded, setCliExpanded,
     confirmDelete, setConfirmDelete, confirmRotate, setConfirmRotate,
+    confirmRotateRelay, setConfirmRotateRelay, relayMeta,
     freshToken, setFreshToken, copiedKey, selectedSource, updateSources, copyText,
     openNew: () => { setDraft(blankDraft()); setSelectedId(""); setView("new"); resetSubstate(); },
     openDetail: (src: IngressSource) => { setSelectedId(src.id); setDraft(draftFromSource(src)); setView("detail"); resetSubstate(); },
@@ -120,6 +140,12 @@ function useIngressMutations(s: ReturnType<typeof useIngressState>) {
         id, name: s.draft.name.trim() || id, defaultMode: s.draft.defaultMode,
         defaultProjectId: s.draft.defaultProjectId, defaultTargets: s.draft.defaultTargets,
         maxWakesPerHour: maxWakes, hmacSecret: s.draft.hmacSecret.trim(), enabled: true,
+        relayEnabled: s.draft.relayEnabled,
+        wakePattern: s.draft.wakePattern.trim(),
+        wakeCooldownSec: s.draft.wakeCooldownSec,
+        wakeCheckCmd: s.draft.wakeCheckCmd.trim(),
+        wakeCheckTimeoutSec: s.draft.wakeCheckTimeoutSec,
+        wakeFallbackMode: s.draft.wakeFallbackMode,
       });
       s.updateSources((prev) => [...prev.filter((x) => x.id !== res.source.id), res.source]);
       s.setFreshToken({ sourceId: res.source.id, token: res.token });
@@ -138,6 +164,12 @@ function useIngressMutations(s: ReturnType<typeof useIngressState>) {
         name: s.draft.name.trim() || s.selectedSource.id, defaultMode: s.draft.defaultMode,
         defaultProjectId: s.draft.defaultProjectId, defaultTargets: s.draft.defaultTargets,
         maxWakesPerHour: maxWakes, enabled: s.draft.enabled,
+        relayEnabled: s.draft.relayEnabled,
+        wakePattern: s.draft.wakePattern.trim(),
+        wakeCooldownSec: s.draft.wakeCooldownSec,
+        wakeCheckCmd: s.draft.wakeCheckCmd.trim(),
+        wakeCheckTimeoutSec: s.draft.wakeCheckTimeoutSec,
+        wakeFallbackMode: s.draft.wakeFallbackMode,
       };
       if (s.draft.clearHmac) payload.hmacSecret = "";
       else if (s.draft.hmacSecret.trim()) payload.hmacSecret = s.draft.hmacSecret.trim();
@@ -173,6 +205,15 @@ function useIngressMutations(s: ReturnType<typeof useIngressState>) {
     } catch (e) { s.setErr(e instanceof Error ? e.message : String(e)); }
   };
 
+  const handleRotateRelay = async (src: IngressSource) => {
+    s.setErr(""); s.setConfirmRotateRelay(false);
+    try {
+      const updated = await api.rotateIngressRelayToken(src.id);
+      s.updateSources((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      s.setDraft((prev) => ({ ...prev, relayEnabled: updated.relayEnabled }));
+    } catch (e) { s.setErr(e instanceof Error ? e.message : String(e)); }
+  };
+
   const handleDelete = async (src: IngressSource) => {
     s.setErr("");
     try {
@@ -183,7 +224,7 @@ function useIngressMutations(s: ReturnType<typeof useIngressState>) {
     } catch (e) { s.setErr(e instanceof Error ? e.message : String(e)); }
   };
 
-  return { submitting, handleCreate, handleSave, handleQuickToggleEnabled, handleRotate, handleDelete };
+  return { submitting, handleCreate, handleSave, handleQuickToggleEnabled, handleRotate, handleRotateRelay, handleDelete };
 }
 
 function useIngressCopyAndHelpers(freshToken: { sourceId: string; token: string } | null) {
@@ -219,11 +260,13 @@ function useIngressCopyAndHelpers(freshToken: { sourceId: string; token: string 
     );
     return `curl -X POST ${endpointOf(src.id)} \\\n  -H "Authorization: Bearer ${tokenPlaceholder}" \\\n  -H "Idempotency-Key: evt-001" \\\n  -H "Content-Type: application/json" \\\n  -d ${samplePayload}`;
   };
-  return { maxWakesPresets, modeMeta, localCliExample, endpointOf, curlOf };
+  const relayCurlOf = (url: string) =>
+    L(`curl -X POST "${url}" -d "任务跑完了，loss=0.12"`, `curl -X POST "${url}" -d "Job finished, loss=0.12"`);
+  return { maxWakesPresets, modeMeta, localCliExample, endpointOf, curlOf, relayCurlOf };
 }
 
 function IngressEditorView({
-  s, m, projects, availableAgents, modeMeta, maxWakesPresets, endpointOf, curlOf, isDetailDirty, onClose,
+  s, m, projects, availableAgents, modeMeta, maxWakesPresets, endpointOf, curlOf, relayCurlOf, isDetailDirty, onClose,
 }: {
   s: ReturnType<typeof useIngressState>;
   m: ReturnType<typeof useIngressMutations>;
@@ -233,6 +276,7 @@ function IngressEditorView({
   maxWakesPresets: ReturnType<typeof useIngressCopyAndHelpers>["maxWakesPresets"];
   endpointOf: (id: string) => string;
   curlOf: (src: IngressSource) => string;
+  relayCurlOf: (url: string) => string;
   isDetailDirty: boolean;
   onClose: () => void;
 }) {
@@ -266,11 +310,20 @@ function IngressEditorView({
             onCopy={s.copyText} onConfirmRotate={() => s.setConfirmRotate(true)}
             onRotate={(target) => void m.handleRotate(target)}
           />
+          <IngressRelayGroup
+            isNew={isNew} src={src} draft={s.draft} setDraft={s.setDraft}
+            relayAvailable={s.relayMeta.available} relayConnected={s.relayMeta.connected}
+            copiedKey={s.copiedKey} confirmRotateRelay={s.confirmRotateRelay}
+            relayCurlOf={relayCurlOf} onCopy={s.copyText}
+            onConfirmRotateRelay={() => s.setConfirmRotateRelay(true)}
+            onRotateRelay={(target) => void m.handleRotateRelay(target)}
+          />
           <IngressRoutingGroup
             isNew={isNew} src={src} draft={s.draft} setDraft={s.setDraft}
             projects={projects} availableAgents={availableAgents}
             modeMeta={modeMeta} maxWakesPresets={maxWakesPresets} onToggleTarget={s.toggleDraftTarget}
           />
+          <IngressWakeConditionsGroup draft={s.draft} setDraft={s.setDraft} />
         </div>
         <IngressDetailFooter
           isNew={isNew} src={src} confirmDelete={s.confirmDelete} savedNotice={s.savedNotice}
@@ -288,7 +341,7 @@ export function IngressSettingsTab({ agents, projects, onClose }: IngressSetting
   const { L, resolvedLocale } = useI18n();
   const s = useIngressState();
   const m = useIngressMutations(s);
-  const { maxWakesPresets, modeMeta, localCliExample, endpointOf, curlOf } = useIngressCopyAndHelpers(s.freshToken);
+  const { maxWakesPresets, modeMeta, localCliExample, endpointOf, curlOf, relayCurlOf } = useIngressCopyAndHelpers(s.freshToken);
   const availableAgents = useMemo(() => agents.filter((a) => isAgentReady(a)), [agents]);
 
   const isDetailDirty = Boolean(
@@ -299,6 +352,12 @@ export function IngressSettingsTab({ agents, projects, onClose }: IngressSetting
       !sameTargets(s.draft.defaultTargets, s.selectedSource.defaultTargets ?? []) ||
       s.draft.maxWakesText.trim() !== String(s.selectedSource.maxWakesPerHour) ||
       s.draft.enabled !== s.selectedSource.enabled ||
+      s.draft.relayEnabled !== Boolean(s.selectedSource.relayEnabled) ||
+      s.draft.wakePattern.trim() !== (s.selectedSource.wakePattern ?? "") ||
+      s.draft.wakeCooldownSec !== (s.selectedSource.wakeCooldownSec ?? 0) ||
+      s.draft.wakeCheckCmd.trim() !== (s.selectedSource.wakeCheckCmd ?? "") ||
+      s.draft.wakeCheckTimeoutSec !== (s.selectedSource.wakeCheckTimeoutSec || 30) ||
+      s.draft.wakeFallbackMode !== (s.selectedSource.wakeFallbackMode === "notify" ? "notify" : "record") ||
       s.draft.hmacSecret.trim() !== "" || s.draft.clearHmac
     ),
   );
@@ -308,7 +367,8 @@ export function IngressSettingsTab({ agents, projects, onClose }: IngressSetting
       <IngressEditorView
         s={s} m={m} projects={projects} availableAgents={availableAgents}
         modeMeta={modeMeta} maxWakesPresets={maxWakesPresets}
-        endpointOf={endpointOf} curlOf={curlOf} isDetailDirty={isDetailDirty} onClose={onClose}
+        endpointOf={endpointOf} curlOf={curlOf} relayCurlOf={relayCurlOf}
+        isDetailDirty={isDetailDirty} onClose={onClose}
       />
     );
   }
@@ -344,7 +404,8 @@ export function IngressSettingsTab({ agents, projects, onClose }: IngressSetting
                   <IngressSourceRow
                     key={src.id} src={src} idx={idx} modeMeta={modeMeta} projects={projects}
                     agents={agents} resolvedLocale={resolvedLocale} copiedKey={s.copiedKey}
-                    endpointOf={endpointOf} curlOf={curlOf} onOpenDetail={s.openDetail} onCopy={s.copyText}
+                    endpointOf={endpointOf} curlOf={curlOf} relayCurlOf={relayCurlOf}
+                    onOpenDetail={s.openDetail} onCopy={s.copyText}
                   />
                 ))}
               </div>

@@ -25,6 +25,10 @@ func (s *Server) SetRelayManager(mgr *relay.Manager) {
 	s.remoteState.relay = mgr
 	if mgr != nil {
 		mgr.SetTunnelWSHandler(s.handleTunnelWS)
+		mgr.SetWebhookHandler(
+			func() { s.triggerWebhookSync(false) },
+			func() { s.triggerWebhookSync(true) },
+		)
 	}
 	if mgr != nil && s.engine != nil {
 		mgr.SetStatusObserver(func(status relay.StatusView) {
@@ -41,6 +45,7 @@ func (s *Server) SetRelayManager(mgr *relay.Manager) {
 		})
 	}
 	s.syncHostRelayPolicy()
+	s.reconcileWebhookRelayDemand(s.lifeCtxOrBg())
 }
 
 func (s *Server) currentHostRelayPolicy() relay.Policy {
@@ -164,8 +169,10 @@ func (s *Server) syncHostRelayPolicy() {
 	if s.remoteState.relay != nil {
 		prev := s.remoteState.relay.Policy()
 		prevURL := s.remoteState.relay.EffectiveRelayURL()
+		prevToken := s.remoteState.relay.RelayAuthToken()
 		s.remoteState.relay.SetPolicy(policy)
-		if (prev != policy || prevURL != s.remoteState.relay.EffectiveRelayURL()) && s.engine != nil {
+		nextURL := s.remoteState.relay.EffectiveRelayURL()
+		if (prev != policy || prevURL != nextURL) && s.engine != nil {
 			if fm := s.friendsManager(); fm != nil {
 				s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{
 					Type: "friends_updated",
@@ -175,6 +182,10 @@ func (s *Server) syncHostRelayPolicy() {
 			if s.remoteState.groups != nil {
 				s.remoteState.groups.NotifyUpdated(context.Background())
 			}
+			if prevURL != "" && prevURL != nextURL {
+				s.cleanupOldRelayWebhookRoutes(s.lifeCtxOrBg(), prevURL, prevToken)
+			}
+			s.triggerWebhookSync(true)
 		}
 	}
 }
@@ -230,11 +241,42 @@ func (s *Server) handleUpdateRelayConfig(w http.ResponseWriter, r *http.Request)
 		// Empty string without explicit clearToken preserves existing stored token.
 		tokenArg = nil
 	}
-	status, err := s.remoteState.relay.UpdateConfig(body.Enabled, body.RelayURL, tokenArg, body.DeviceName)
+	nextURL, nextToken, err := s.remoteState.relay.PreviewConfig(body.Enabled, body.RelayURL, tokenArg, body.DeviceName)
 	if err != nil {
 		writeRelayError(w, err)
 		return
 	}
+
+	s.remoteState.webhookRouteMu.Lock()
+	prevURL := s.remoteState.relay.EffectiveRelayURL()
+	prevToken := s.remoteState.relay.RelayAuthToken()
+	var preRegistered []string
+	if nextURL != "" && (prevURL != nextURL || prevToken != nextToken) {
+		var regErr error
+		preRegistered, regErr = s.preRegisterWebhookRoutesForSwitch(r.Context(), prevURL, nextURL, nextToken)
+		if regErr != nil {
+			s.remoteState.webhookRouteMu.Unlock()
+			st, msgErr := webhookRelaySyncStatusAndErr(regErr)
+			writeErr(w, st, msgErr)
+			return
+		}
+	}
+	status, err := s.remoteState.relay.UpdateConfig(body.Enabled, body.RelayURL, tokenArg, body.DeviceName)
+	if err != nil {
+		if prevURL != nextURL {
+			s.rollbackWebhookRoutesAt(nextURL, nextToken, preRegistered)
+		}
+		s.remoteState.webhookRouteMu.Unlock()
+		writeRelayError(w, err)
+		return
+	}
+	switchedURL := s.remoteState.relay.EffectiveRelayURL()
+	if prevURL != "" && prevURL != switchedURL {
+		s.cleanupOldRelayWebhookRoutes(r.Context(), prevURL, prevToken)
+	}
+	s.remoteState.webhookRouteMu.Unlock()
+
+	s.triggerWebhookSync(true)
 	if s.engine != nil {
 		if fm := s.friendsManager(); fm != nil {
 			s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{

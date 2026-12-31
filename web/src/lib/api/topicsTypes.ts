@@ -342,36 +342,8 @@ export interface TopicFileSearchHit {
   isDir: boolean;
 }
 
-export type EventMode = "wake" | "record" | "notify";
-
-export interface EventMeta {
-  sourceId: string;
-  sourceName?: string;
-  eventType?: string;
-  title?: string;
-  url?: string;
-  externalId?: string;
-  topicKey?: string;
-  mode?: EventMode;
-  local?: boolean;
-}
-
-export interface IngressSource {
-  id: string;
-  name: string;
-  tokenPrefix?: string;
-  hasToken: boolean;
-  hasHmacSecret: boolean;
-  defaultProjectId?: string;
-  defaultTopicId?: string;
-  defaultTargets?: string[];
-  defaultMode: EventMode;
-  maxWakesPerHour: number;
-  enabled: boolean;
-  lastEventAt?: string;
-  createdAt: string;
-  updatedAt: string;
-}
+import type { EventMeta, EventMode, IngressSource, IngressSourcesResponse } from "./ingressTypes.ts";
+export type { EventMeta, EventMode, IngressSource, IngressSourcesResponse };
 
 export interface MessageQuote {
   messageId?: string;

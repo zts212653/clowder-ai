@@ -28,6 +28,7 @@ import type {
   GroupResult,
   InboxSnapshot,
   IngressSource,
+  IngressSourcesResponse,
   Locale,
   LocalePref,
   LoginFlowSnapshot,
@@ -491,7 +492,9 @@ export const topicsApi = {
     ),
 
   listIngressSources: () =>
-    req<{ sources: IngressSource[] }>("/api/v1/ingress/sources").then((r) => r.sources),
+    req<IngressSourcesResponse>("/api/v1/ingress/sources").then((r) => r.sources),
+  listIngressSourcesDetail: () =>
+    req<IngressSourcesResponse>("/api/v1/ingress/sources"),
   createIngressSource: (body: {
     id: string;
     name: string;
@@ -502,6 +505,12 @@ export const topicsApi = {
     defaultMode?: EventMode;
     maxWakesPerHour?: number;
     enabled?: boolean;
+    relayEnabled?: boolean;
+    wakePattern?: string;
+    wakeCooldownSec?: number;
+    wakeCheckCmd?: string;
+    wakeCheckTimeoutSec?: number;
+    wakeFallbackMode?: EventMode;
   }) =>
     req<{ source: IngressSource; token: string }>("/api/v1/ingress/sources", {
       method: "POST",
@@ -518,6 +527,12 @@ export const topicsApi = {
       defaultMode?: EventMode;
       maxWakesPerHour?: number;
       enabled?: boolean;
+      relayEnabled?: boolean;
+      wakePattern?: string;
+      wakeCooldownSec?: number;
+      wakeCheckCmd?: string;
+      wakeCheckTimeoutSec?: number;
+      wakeFallbackMode?: EventMode;
     },
   ) =>
     req<{ source: IngressSource }>(`/api/v1/ingress/sources/${encodeURIComponent(id)}`, {
@@ -529,6 +544,11 @@ export const topicsApi = {
       `/api/v1/ingress/sources/${encodeURIComponent(id)}/rotate-token`,
       { method: "POST" },
     ),
+  rotateIngressRelayToken: (id: string) =>
+    req<{ source: IngressSource }>(
+      `/api/v1/ingress/sources/${encodeURIComponent(id)}/rotate-relay-token`,
+      { method: "POST" },
+    ).then((r) => r.source),
   deleteIngressSource: (id: string) =>
     req<{ deleted: boolean }>(`/api/v1/ingress/sources/${encodeURIComponent(id)}`, {
       method: "DELETE",

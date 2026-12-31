@@ -143,6 +143,14 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 		expectLockedMetadata bool
 		wantPreviewContains  string
 	}
+	existingIngress, err := st.CreateIngressSource(ctx, store.IngressSourceSecret{
+		IngressSource: store.IngressSource{
+			ID: "contract-existing-hook", Name: "已有事件源", DefaultMode: store.EventModeRecord, Enabled: true,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	targets, _ := seedStorageBatch(t, srv)
 	fixtures := map[string]actionContractFixture{
 		"storage.clean": {payload: map[string]any{"targets": targets, "snapshotScannedAt": srv.storage.Snapshot().ScannedAt}, expectLockedMetadata: true, wantPreviewContains: "project-a"},
@@ -195,6 +203,26 @@ func TestApprovalRegistryContractsAllRegisteredActions(t *testing.T) {
 		"schedule.delete": {
 			payload:             map[string]any{"scheduleId": existingSched.ID},
 			wantPreviewContains: "目标任务",
+		},
+		"ingress.create": {
+			payload: map[string]any{
+				"id": "contract-new-hook", "name": "契约事件源", "defaultMode": "wake",
+				"relayEnabled": true, "wakePattern": "ERROR", "wakeFallbackMode": "notify",
+			},
+			expectLockedMetadata: true,
+			wantPreviewContains:  "收件口 ID",
+		},
+		"ingress.update": {
+			payload: map[string]any{
+				"sourceId": existingIngress.ID, "relayEnabled": true, "wakePattern": "FAIL",
+			},
+			expectLockedMetadata: true,
+			wantPreviewContains:  "目标事件源",
+		},
+		"ingress.delete": {
+			payload:              map[string]any{"sourceId": existingIngress.ID},
+			expectLockedMetadata: true,
+			wantPreviewContains:  "目标事件源",
 		},
 		"social.publish_profile": {
 			payload:              map[string]any{"displayName": "契约名片", "bio": "独立工具构建者", "nowText": "测试公开名片审批契约", "circles": []string{"rsi"}, "gateMode": "open"},

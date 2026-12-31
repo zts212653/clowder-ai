@@ -180,6 +180,7 @@ func (rs *RoomStore) expireAllLocked() {
 	_, _ = rs.db.Exec("DELETE FROM peer_mailbox WHERE expires_at <= ?", now)
 	_, _ = rs.db.Exec("DELETE FROM blind_invites WHERE expires_at <= ?", now)
 	_, _ = rs.db.Exec("DELETE FROM room_msg_dedup WHERE expires_at <= ?", now)
+	_, _ = rs.db.Exec("DELETE FROM webhook_items WHERE expires_at <= ?", now)
 }
 
 func (rs *RoomStore) prunePeerFilesLocked(ctx context.Context, tx *sql.Tx, uploaderDeviceID string) []string {

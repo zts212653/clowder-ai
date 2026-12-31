@@ -106,10 +106,11 @@ type engineApprovalRegistry struct {
 }
 
 type engineHooks struct {
-	mu           sync.RWMutex
-	prompts      promptHooks
-	turns        turnHooks
-	topicUpdated []func(store.Topic)
+	mu               sync.RWMutex
+	prompts          promptHooks
+	turns            turnHooks
+	topicUpdated     []func(store.Topic)
+	eventCheckRunner EventCheckRunner
 }
 
 type engineStreamStore struct {

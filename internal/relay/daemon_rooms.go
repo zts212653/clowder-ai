@@ -44,6 +44,45 @@ func (m *Manager) SetPeerMailboxHandler(onNotify func(), onConnected func()) {
 	}
 }
 
+// SetWebhookHandler registers callbacks invoked when a public webhook arrives on the relay
+// or when the daemon establishes/re-establishes its relay connection.
+func (m *Manager) SetWebhookHandler(onNotify func(), onConnected func()) {
+	m.mu.Lock()
+	m.onWebhookNotifyFn = onNotify
+	m.onWebhookConnFn = onConnected
+	connected := m.connected
+	m.mu.Unlock()
+	if connected && onConnected != nil {
+		go onConnected()
+	}
+}
+
+// SetDemandWebhookRelay requests that the outbound relay connection stay active for public
+// webhook notifications even when phone remote access and Cat Friends are turned off.
+func (m *Manager) SetDemandWebhookRelay(active bool) {
+	m.mu.Lock()
+	prev := m.demandWebhookRelay
+	m.demandWebhookRelay = active
+	demandAny := m.demandPeerRelay || m.demandWebhookRelay
+	m.mu.Unlock()
+
+	if prev == active {
+		return
+	}
+	m.reconcileOutboundLoop(demandAny)
+}
+
+func (m *Manager) reconcileOutboundLoop(demandAny bool) {
+	cfg, _ := m.store.snapshot()
+	p := m.Policy()
+	shouldRun := ((!p.DisableRemoteDevices && cfg.Enabled) || demandAny) && effectiveRelayURLWithPolicy(cfg.RelayURL, p) != ""
+	if shouldRun {
+		m.ensureLoopRunning()
+	} else {
+		m.stopLoop()
+	}
+}
+
 // RelayAuthToken returns the configured optional bearer token for the active custom relay.
 func (m *Manager) RelayAuthToken() string {
 	cfg, _ := m.store.snapshot()

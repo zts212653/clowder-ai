@@ -18,24 +18,32 @@ const (
 )
 
 type EventInput struct {
-	SourceID         string          `json:"sourceId"`
-	SourceName       string          `json:"sourceName,omitempty"`
-	Local            bool            `json:"local,omitempty"`
-	IdempotencyKey   string          `json:"idempotencyKey,omitempty"`
-	EventType        string          `json:"eventType,omitempty"`
-	Title            string          `json:"title,omitempty"`
-	Body             string          `json:"body,omitempty"`
-	URL              string          `json:"url,omitempty"`
-	TopicID          string          `json:"topicId,omitempty"`
-	TopicKey         string          `json:"topicKey,omitempty"`
-	ProjectID        string          `json:"projectId,omitempty"`
-	ProjectPath      string          `json:"projectPath,omitempty"`
-	Targets          []string        `json:"targets,omitempty"`
-	Mode             store.EventMode `json:"mode,omitempty"`
-	MaxWakesPerHour  int             `json:"-"`
-	DefaultProjectID string          `json:"-"`
-	DefaultTopicID   string          `json:"-"`
-	DefaultTargets   []string        `json:"-"`
+	SourceID            string          `json:"sourceId"`
+	SourceName          string          `json:"sourceName,omitempty"`
+	Local               bool            `json:"local,omitempty"`
+	IdempotencyKey      string          `json:"idempotencyKey,omitempty"`
+	EventType           string          `json:"eventType,omitempty"`
+	Title               string          `json:"title,omitempty"`
+	Body                string          `json:"body,omitempty"`
+	URL                 string          `json:"url,omitempty"`
+	TopicID             string          `json:"topicId,omitempty"`
+	TopicKey            string          `json:"topicKey,omitempty"`
+	ProjectID           string          `json:"projectId,omitempty"`
+	ProjectPath         string          `json:"projectPath,omitempty"`
+	Targets             []string        `json:"targets,omitempty"`
+	Mode                store.EventMode `json:"mode,omitempty"`
+	MaxWakesPerHour     int             `json:"-"`
+	DefaultProjectID    string          `json:"-"`
+	DefaultTopicID      string          `json:"-"`
+	DefaultTargets      []string        `json:"-"`
+	WakePattern         string          `json:"-"`
+	WakeCooldownSec     int             `json:"-"`
+	WakeCheckCmd        string          `json:"-"`
+	WakeCheckTimeoutSec int             `json:"-"`
+	WakeFallbackMode    store.EventMode `json:"-"`
+	RawBody             []byte          `json:"-"`
+	BatchCount          int             `json:"-"`
+	DroppedCount        int             `json:"-"`
 }
 
 type EventResult struct {
@@ -182,7 +190,37 @@ func matchesExplicitNameOrAlias(tok string, a store.Agent) bool {
 	return false
 }
 
+type deferredWakeCandidate struct {
+	set             bool
+	tp              store.Topic
+	msg             store.Message
+	sourceID        string
+	sourceName      string
+	in              EventInput
+	finalizeReceipt func(action string, woke bool)
+}
+
+func (e *Engine) replaceDeferredWake(c *deferredWakeCandidate, next deferredWakeCandidate) {
+	if c.set {
+		if c.tp.ID != next.tp.ID {
+			c.msg.RoutingNote = "同批离线通知已合并触发单次唤醒（仅留痕）"
+			_ = e.store.UpdateMessage(context.Background(), c.msg)
+			e.broker.Publish(c.tp.ID, SSEEvent{Type: "message_done", Data: c.msg})
+		}
+		if c.finalizeReceipt != nil {
+			c.finalizeReceipt("recorded", false)
+		}
+	}
+	*c = next
+	c.set = true
+}
+
 func (e *Engine) IngestEvent(ctx context.Context, in EventInput) (EventResult, error) {
+	res, err := e.ingestOneEvent(ctx, in, nil)
+	return res, err
+}
+
+func (e *Engine) ingestOneEvent(ctx context.Context, in EventInput, deferredWake *deferredWakeCandidate) (EventResult, error) {
 	sourceID, err := store.NormalizeIngressSourceID(in.SourceID)
 	if err != nil {
 		return EventResult{}, err
@@ -239,6 +277,9 @@ func (e *Engine) IngestEvent(ctx context.Context, in EventInput) (EventResult, e
 			return EventResult{}, err
 		}
 		if !claimed && existing != nil {
+			if strings.TrimSpace(existing.MessageID) == "" {
+				return EventResult{}, errors.New("event receipt is currently in flight")
+			}
 			return EventResult{
 				Accepted:     true,
 				Deduplicated: true,
@@ -286,6 +327,24 @@ func (e *Engine) IngestEvent(ctx context.Context, in EventInput) (EventResult, e
 	case store.EventModeNotify:
 		return e.finalizeNotifyEvent(ctx, tp, eventMsg, sourceName, title, body, finalizeReceipt), nil
 	default:
+		batchCount := in.BatchCount
+		if batchCount < 1 {
+			batchCount = 1
+		}
+		if matched, reason := e.evaluateWakeConditions(ctx, tp, sourceID, sourceName, title, content, in, batchCount, in.DroppedCount); !matched {
+			return e.finalizeConditionFallback(ctx, tp, eventMsg, sourceName, title, body, in.WakeFallbackMode, reason, finalizeReceipt), nil
+		}
+		if deferredWake != nil {
+			e.replaceDeferredWake(deferredWake, deferredWakeCandidate{
+				tp:              tp,
+				msg:             eventMsg,
+				sourceID:        sourceID,
+				sourceName:      sourceName,
+				in:              in,
+				finalizeReceipt: finalizeReceipt,
+			})
+			return EventResult{Accepted: true, TopicID: tp.ID, MessageID: eventMsg.ID, Action: "recorded"}, nil
+		}
 		return e.dispatchWakeEvent(ctx, tp, eventMsg, sourceID, sourceName, in, finalizeReceipt)
 	}
 }

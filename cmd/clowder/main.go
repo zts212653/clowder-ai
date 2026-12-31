@@ -230,6 +230,8 @@ func dispatchCollabCommand(sub string, args []string, defaultDB string) (error, 
 		return runMemoryCLI(args, defaultDB, os.Stdout), true
 	case "emit":
 		return runEmitCLI(args, defaultDB, os.Stdin, os.Stdout), true
+	case "ingress", "webhook":
+		return runIngressCLI(args, defaultDB, os.Stdout), true
 	case "ask":
 		return runAskCLI(args, defaultDB, os.Stdout), true
 	case "storage":
@@ -318,7 +320,7 @@ func printMainHelp(out io.Writer) {
   clowder version                                           查看当前版本
 
 内部/协作子命令:
-  clowder library / accounts / usage / cli / plugin / browser / search / memory / mcp / db / session / peer / project / topic / handoff / work / ask / approve / elevate / schedule / companion / agent / emit / ping
+  clowder library / accounts / usage / cli / plugin / browser / search / memory / mcp / db / session / peer / project / topic / handoff / work / ask / approve / elevate / schedule / ingress / companion / agent / emit / ping
 `, `%s
 
 Usage:
@@ -336,7 +338,7 @@ Usage:
   clowder version                                           Show current version
 
 Collaboration & Tooling Subcommands:
-  clowder library / accounts / usage / cli / plugin / browser / search / memory / mcp / db / session / peer / project / topic / handoff / work / ask / approve / elevate / schedule / companion / agent / emit / ping
+  clowder library / accounts / usage / cli / plugin / browser / search / memory / mcp / db / session / peer / project / topic / handoff / work / ask / approve / elevate / schedule / ingress / companion / agent / emit / ping
 `), formatVersionString())
 }
 

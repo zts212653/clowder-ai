@@ -196,6 +196,13 @@ CREATE TABLE IF NOT EXISTS ingress_sources (
 	default_mode TEXT NOT NULL DEFAULT 'wake',
 	max_wakes_per_hour INTEGER NOT NULL DEFAULT 10,
 	enabled INTEGER NOT NULL DEFAULT 1,
+	relay_enabled INTEGER NOT NULL DEFAULT 0,
+	relay_token TEXT NOT NULL DEFAULT '',
+	wake_pattern TEXT NOT NULL DEFAULT '',
+	wake_cooldown_sec INTEGER NOT NULL DEFAULT 0,
+	wake_check_cmd TEXT NOT NULL DEFAULT '',
+	wake_check_timeout_sec INTEGER NOT NULL DEFAULT 30,
+	wake_fallback_mode TEXT NOT NULL DEFAULT 'record',
 	last_event_at TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
