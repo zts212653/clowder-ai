@@ -27,6 +27,7 @@ func TestSpeechHelperProcess(t *testing.T) {
 }
 
 func TestSpeechManifestValidation(t *testing.T) {
+	t.Parallel()
 	noSvc := plugins.Manifest{
 		SchemaVersion: plugins.ExtensionSchemaVer, ID: "voice-test", Name: "Voice", Kind: "extension",
 		Speech: &plugins.SpeechSpec{},

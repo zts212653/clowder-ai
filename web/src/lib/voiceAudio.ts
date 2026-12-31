@@ -32,13 +32,12 @@ export async function startVoiceCapture(opts: {
   let analyser: AnalyserNode;
   let bins: Uint8Array<ArrayBuffer>;
   const chunks: Blob[] = [];
-  let raf = 0, lastTick = 0, maxTimer = 0, tracksStopped = false, ctxClosed = false;
+  let maxTimer = 0, tracksStopped = false, ctxClosed = false;
 
   const stopTracks = () => {
     if (tracksStopped) return;
     tracksStopped = true;
     if (maxTimer) { window.clearTimeout(maxTimer); maxTimer = 0; }
-    if (raf) { cancelAnimationFrame(raf); raf = 0; }
     for (const t of stream.getTracks()) t.stop();
   };
   const closeCtx = () => { if (!ctxClosed && ctx) { ctxClosed = true; void ctx.close().catch(() => {}); } };
@@ -53,25 +52,20 @@ export async function startVoiceCapture(opts: {
     src.connect(analyser);
     bins = new Uint8Array(analyser.frequencyBinCount);
     recorder = new MediaRecorder(stream);
-    recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
-    opts.signal.addEventListener("abort", onAbort, { once: true });
-    recorder.start(250);
-  } catch (err) { cleanupAll(); throw err; }
-
-  if (opts.signal.aborted) { onAbort(); cleanupAll(); throw abortErr(); }
-  maxTimer = window.setTimeout(opts.onAutoStop, opts.maxDurationMs);
-  const tick = (now: number) => {
-    if (tracksStopped) return;
-    if (now - lastTick >= 65) {
-      lastTick = now;
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data);
+      if (tracksStopped) return;
       analyser.getByteTimeDomainData(bins);
       let sum = 0;
       for (let i = 0; i < bins.length; i++) { const d = (bins[i] - 128) / 128; sum += d * d; }
       opts.onLevel(Math.min(1, Math.sqrt(sum / bins.length) * 3.5));
-    }
-    raf = requestAnimationFrame(tick);
-  };
-  raf = requestAnimationFrame(tick);
+    };
+    opts.signal.addEventListener("abort", onAbort, { once: true });
+    recorder.start(100);
+  } catch (err) { cleanupAll(); throw err; }
+
+  if (opts.signal.aborted) { onAbort(); cleanupAll(); throw abortErr(); }
+  maxTimer = window.setTimeout(opts.onAutoStop, opts.maxDurationMs);
 
   return {
     cancel() { onAbort(); cleanupAll(); },

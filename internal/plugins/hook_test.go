@@ -140,6 +140,7 @@ func TestInvokeHookInjectsNonInteractiveGitEnv(t *testing.T) {
 }
 
 func TestSpeechHookProxyURLAndScoping(t *testing.T) {
+	t.Parallel()
 	if got := speechHookProxyURL(Manifest{}); got != "" {
 		t.Fatalf("non-speech plugin must not get proxy URL, got %q", got)
 	}

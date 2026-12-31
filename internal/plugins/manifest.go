@@ -62,6 +62,7 @@ type Manifest struct {
 	UiSlots          []UISlotSpec          `json:"uiSlots,omitempty"`
 	ContentProviders []ContentProviderSpec `json:"contentProviders,omitempty"`
 }
+
 // ThemeSpec requests optional presentation features from the host.
 // A theme has a single theme.css entry and no executable hooks.
 // Preserve topicParticipants and foldByBlock when copying older packages.
