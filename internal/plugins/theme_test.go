@@ -68,7 +68,13 @@ func testAppearancePackageLifecycle(t *testing.T) {
 
 func TestAppearancePackageContract(t *testing.T) {
 	t.Parallel()
-	for _, extra := range []string{`"theme":{"apiVersion":3}`, `"theme":{"apiVersion":1},"uiSlots":[{"slot":"sidebar_nav","title":"Menu","entry":"index.html"}]`, `"theme":{"apiVersion":1},"hook":{}`, `"theme":{"apiVersion":1},"host":{}`} {
+	for _, extra := range []string{
+		`"theme":{"apiVersion":3}`,
+		`"theme":{"apiVersion":1},"uiSlots":[{"slot":"sidebar_nav","title":"Menu","entry":"index.html"}]`,
+		`"theme":{"apiVersion":1},"hook":{}`,
+		`"theme":{"apiVersion":1},"service":{"command":["test-service"]}`,
+		`"theme":{"apiVersion":1},"host":{}`,
+	} {
 		var mf Manifest
 		if err := json.Unmarshal([]byte(`{"id":"linen","name":"Linen","kind":"extension","schemaVersion":2,`+extra+"}"), &mf); err != nil {
 			t.Fatal(err)

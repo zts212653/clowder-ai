@@ -345,7 +345,7 @@ func (m *Manifest) Validate() error {
 		if m.SchemaVersion != ExtensionSchemaVer || m.Kind != "extension" || m.Theme.APIVersion != 1 {
 			return fmt.Errorf("插件 %q 需要 schemaVersion 2、kind extension 和 theme.apiVersion 1", m.ID)
 		}
-		if m.Hook != nil || m.Host != nil || len(m.Skills)+len(m.MCPServers)+len(m.UiSlots)+len(m.ContentProviders)+len(m.Settings) != 0 {
+		if m.Hook != nil || m.Service != nil || m.Host != nil || len(m.Skills)+len(m.MCPServers)+len(m.UiSlots)+len(m.ContentProviders)+len(m.Settings) != 0 {
 			return fmt.Errorf("主题插件 %q 不能同时声明其他扩展能力", m.ID)
 		}
 	}
