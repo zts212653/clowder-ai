@@ -104,7 +104,7 @@ function TopicLineageMenu({
                   onClick={() => onSelect(item.topic.id, item.current)}
                 >
                   {isWorking ? (
-                    <WorkingIndicator size={12} />
+                    <WorkingIndicator dotSlot size={12} />
                   ) : (
                     <span className="dot" style={{ background: st.color }} />
                   )}
