@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { usageRequestsCsvUrl, type Agent, type UsageModelGroup } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { usePageTab } from "../lib/navHistory";
 import { drillUsageDay, resolveQuotaLocateAction, selectUsageTab, toggleQuotaDisplay, useQuotaDisplay } from "../lib/quotaDisplay";
 import { PageHeader, PageHeaderTabs } from "../ui/PageHeader";
 import { SelectField } from "../ui/SelectField";
@@ -196,7 +197,7 @@ export function UsagePage({
     return m;
   }, [knownAgents]);
 
-  const [tab, setTab] = useState<UsageTab>("overview");
+  const [tab, setTab] = usePageTab<UsageTab>("usage", "overview");
   const [maskAccounts, setMaskAccounts] = useState<boolean>(false);
   const [editingModel, setEditingModel] = useState<UsageModelGroup | null>(null);
   const quotaShowRemaining = useQuotaDisplay();

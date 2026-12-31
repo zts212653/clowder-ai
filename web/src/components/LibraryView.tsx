@@ -11,6 +11,7 @@ import {
   type Project,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { usePageTab } from "../lib/navHistory";
 import { toast } from "../lib/toast";
 import { fetchCached, getCached, setCached, VIEW_CACHE_KEYS } from "../lib/viewCache";
 import { LibrarySyncTarget, groupTwinTargets } from "./library/LibraryAgentIcons";
@@ -371,7 +372,7 @@ export function LibraryView({
 }: LibraryViewProps) {
   const { L } = useI18n();
   const cachedView = getCached<LibraryViewData>(VIEW_CACHE_KEYS.library) ?? null;
-  const [tab, setTab] = useState<LibraryTab>("instructions");
+  const [tab, setTab] = usePageTab<LibraryTab>("library", "instructions");
   const [data, setData] = useState<LibraryViewData | null>(cachedView);
   const [operation, setBusy] = useState<boolean | string>(false);
   const busy = Boolean(operation);

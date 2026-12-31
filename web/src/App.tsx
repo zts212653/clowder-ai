@@ -22,6 +22,7 @@ import { useCompanionAndExtras } from "./hooks/useCompanionAndExtras";
 import { useDesktopMultiHost } from "./hooks/useDesktopMultiHost";
 import { useDesktopWindowAndBadges, useDesktopWindowFocus } from "./hooks/useDesktopWindowAndBadges";
 import { useGlobalEventStream } from "./hooks/useGlobalEventStream";
+import { useNavigationHistory } from "./hooks/useNavigationHistory";
 import { useTopicActions } from "./hooks/useTopicActions";
 import { useTopicStream } from "./hooks/useTopicStream";
 import { useTopicWorkbench } from "./hooks/useTopicWorkbench";
@@ -409,6 +410,12 @@ export function App() {
     getCLIUpdateState,
   );
   const cliUpdatableCount = getCLIUpdateBadgeCount(cliUpdateView);
+
+  useNavigationHistory({
+    nav, activeTopicId: rt.activeTopic?.id ?? null, isActiveSocialChat: rt.isActiveSocialChat,
+    openTopicById: rt.openTopicById, openFriendsView: rt.openFriendsView, openSchedulesView: rt.openSchedulesView,
+    openUsageView: () => openUsageViewFlow(rt.modals.clearQuotaTarget, nav.openUsageView),
+  });
 
   const { initialJump } = nav;
   const { requestFocusMessage } = rt.workbench;

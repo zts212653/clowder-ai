@@ -20,10 +20,14 @@ export function useMobileDismiss(open: boolean, close: () => void) {
   }, [open]);
 }
 
+export function dismissDialog(dialog: HTMLDialogElement): void {
+  if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
+}
+
 export function dispatchMobileBack(): boolean {
   const dialog = globalThis.document?.querySelector?.<HTMLDialogElement>("dialog[open]");
   if (dialog) {
-    if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
+    dismissDialog(dialog);
     return true;
   }
   for (const handle of [...handlers].reverse()) {

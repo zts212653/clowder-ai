@@ -40,6 +40,7 @@ import { api, isSocialChatTopic, type Approval, type Topic, type Work } from "..
 import { toast } from "../../lib/toast";
 import { loopDraftText } from "../../lib/loopDraft";
 import { getTopicDraft, EMPTY_DRAFT, newTopicDraftKey, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure, updateTopicDraft } from "../../lib/draftStore";
+import { forgetPlaces } from "../../lib/navHistory";
 import { relayClient } from "../../lib/relayClient";
 import { SIDEBAR_WIDTH_SPEC, writeSavedPaneWidth } from "../../lib/paneWidth";
 import {
@@ -587,6 +588,8 @@ function AppNewTopicDraftSlot({
         }
         workspace.updateKnownTopic(created);
         if (mounted.current) {
+          // The draft became this topic, so Back should not reopen it empty.
+          forgetPlaces((place) => place.view === "new");
           nav.setCreatingNewTopic(false);
           nav.setActiveTopicId(created.id);
         }
