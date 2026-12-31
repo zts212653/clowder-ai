@@ -2,17 +2,12 @@
 
 .settings-head {
   min-height: 56px;
-  padding: 8px 24px;
-  background: var(--canvas);
-  border-bottom: 1px solid var(--hairline);
+  padding: 8px 26px 8px 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 10px;
-  font-size: 1.28571rem;
-  font-weight: 600;
-  color: var(--ink-strong);
   flex-shrink: 0;
 }
 
@@ -24,9 +19,10 @@
 }
 
 .settings-head-title {
-  font-size: 1.28571rem;
+  font-size: var(--text-lg);
   font-weight: 600;
   white-space: nowrap;
+  color: var(--ink-strong);
 }
 
 .settings-head-crumb {

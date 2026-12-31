@@ -377,7 +377,7 @@ export function ChatArchiveSection({ replyFoldMode, onChangeReplyFoldMode }: Cha
   const { L } = useI18n();
   return (
     <>
-      <div className="general-sec-head general-sec-gap">
+      <div className="sec-head">
         <span>{L("对话与归档", "Chat & Archiving")}</span>
       </div>
 

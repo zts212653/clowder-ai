@@ -416,7 +416,7 @@ export function SystemSection({
 
   return (
     <>
-      <div className="general-sec-head general-sec-gap">
+      <div className="sec-head">
         <span>{L("语言与系统", "Language & System")}</span>
       </div>
 
@@ -454,9 +454,9 @@ export function SystemSection({
       </div>
 
       {manualRequested && <>
-        <div className="general-sec-head general-sec-gap">
+        <div className="sec-head">
           <span>{L("从旧版 Clowder AI 搬家", "Move from Clowder AI")}</span>
-          <span className="general-sec-note">
+          <span className="sec-head-note">
             {L("只读扫描，在话题里确认后再迁移", "Read-only scan; confirm scope in a topic before migrating")}
           </span>
         </div>
