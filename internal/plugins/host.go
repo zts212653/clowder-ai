@@ -710,14 +710,13 @@ func DefaultBundledPluginsDirs() []string {
 
 // ActiveSpeechPlugin describes an enabled, healthy extension plugin that declares speech.
 type ActiveSpeechPlugin struct {
-	PluginID           string
-	StateDir           string
+	PluginID, StateDir string
 	MaxAudioBytes      int64
 	MaxDurationSeconds int
 	ServiceRunning     bool
 }
 
-// ActiveSpeechPlugin returns the active speech plugin, or a fallback state ("plugin_disabled" / "plugin_missing").
+// ActiveSpeechPlugin returns the active speech plugin, or "plugin_disabled" / "plugin_missing".
 func (m *Manager) ActiveSpeechPlugin() (ActiveSpeechPlugin, string) {
 	m.mu.RLock()
 	hasDisabled := false
@@ -731,14 +730,14 @@ func (m *Manager) ActiveSpeechPlugin() (ActiveSpeechPlugin, string) {
 			hasDisabled = true
 			continue
 		}
-		maxBytes, maxSec := lp.Manifest.Speech.MaxAudioBytes, lp.Manifest.Speech.MaxDurationSeconds
-		if maxBytes <= 0 {
-			maxBytes = DefaultSpeechMaxAudioBytes
+		maxB, maxS := lp.Manifest.Speech.MaxAudioBytes, lp.Manifest.Speech.MaxDurationSeconds
+		if maxB <= 0 {
+			maxB = DefaultSpeechMaxAudioBytes
 		}
-		if maxSec <= 0 {
-			maxSec = DefaultSpeechMaxDurationSeconds
+		if maxS <= 0 {
+			maxS = DefaultSpeechMaxDurationSeconds
 		}
-		found = &ActiveSpeechPlugin{PluginID: lp.ID, StateDir: m.serviceStateDir(lp.ID), MaxAudioBytes: maxBytes, MaxDurationSeconds: maxSec}
+		found = &ActiveSpeechPlugin{PluginID: lp.ID, StateDir: m.serviceStateDir(lp.ID), MaxAudioBytes: maxB, MaxDurationSeconds: maxS, ServiceRunning: true}
 		break
 	}
 	m.mu.RUnlock()
@@ -748,7 +747,6 @@ func (m *Manager) ActiveSpeechPlugin() (ActiveSpeechPlugin, string) {
 		}
 		return ActiveSpeechPlugin{}, "plugin_missing"
 	}
-	found.ServiceRunning = true
 	if m.services != nil {
 		st := m.services.status(found.PluginID)
 		found.ServiceRunning = st != nil && st.State == "running"

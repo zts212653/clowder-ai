@@ -7,12 +7,7 @@ import { relayClient } from "../../lib/relayClient";
 import type { VoiceCaptureHandle } from "../../lib/voiceAudio";
 
 interface SpeechStatus {
-  state: string;
-  providerLabel?: string;
-  downloadedBytes?: number;
-  totalBytes?: number;
-  message?: string;
-  maxDurationSeconds?: number;
+  state: string; providerLabel?: string; downloadedBytes?: number; totalBytes?: number; message?: string; maxDurationSeconds?: number;
 }
 type Phase = "idle" | "starting" | "guide" | "recording" | "transcribing";
 const BAR_COUNT = 12;
@@ -21,9 +16,7 @@ const fmtMB = (b = 0) => `${Math.round(b / 1048576)} MB`;
 const localSpeechActive = () => !relayClient.isRemoteMode() && getActivePlugins().some((p) => p.hasSpeech);
 
 export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
-  draftKey: string;
-  topicId?: string;
-  onInsertText: (text: string) => void;
+  draftKey: string; topicId?: string; onInsertText: (text: string) => void;
 }) {
   const { L } = useI18n();
   const [hasSpeech, setHasSpeech] = useState(localSpeechActive);
@@ -42,37 +35,25 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
   const micSupported = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
 
   useEffect(() => subscribeActivePlugins(() => setHasSpeech(localSpeechActive())), []);
-
-  const stopTick = useCallback(() => {
-    if (tickRef.current != null) { window.clearInterval(tickRef.current); tickRef.current = null; }
-  }, []);
-
+  const stopTick = useCallback(() => { if (tickRef.current != null) { window.clearInterval(tickRef.current); tickRef.current = null; } }, []);
   const cleanup = useCallback(() => {
     stopTick();
-    const ac = abortRef.current;
-    abortRef.current = null;
-    ac?.abort();
-    captureRef.current?.cancel();
-    captureRef.current = null;
-    setPhase("idle");
-    setElapsed(0);
+    const ac = abortRef.current; abortRef.current = null; ac?.abort();
+    captureRef.current?.cancel(); captureRef.current = null;
+    setPhase("idle"); setElapsed(0);
   }, [stopTick]);
 
   useEffect(() => cleanup, [cleanup, scope]);
   useEffect(() => { if (!hasSpeech) { cleanup(); setError(""); setStatus(null); } }, [cleanup, hasSpeech]);
-
+  const owns = (ac: AbortController) => abortRef.current === ac && !ac.signal.aborted;
   const updateBars = useCallback((lvl: number) => {
     const t = Date.now() / 130;
     for (let i = 0; i < BAR_COUNT; i++) {
-      const el = barsRef.current[i];
-      if (!el) continue;
+      const el = barsRef.current[i]; if (!el) continue;
       const h = Math.max(3, Math.round(3 + lvl * (0.55 + 0.45 * Math.sin(t + i * 0.9)) * 15));
-      el.setAttribute("height", String(h));
-      el.setAttribute("y", String(10 - h / 2));
+      el.setAttribute("height", String(h)); el.setAttribute("y", String(10 - h / 2));
     }
   }, []);
-
-  const owns = (ac: AbortController) => abortRef.current === ac && !ac.signal.aborted;
 
   const pollPrepare = useCallback(async (ac: AbortController) => {
     let errs = 0;
@@ -86,12 +67,8 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
       try {
         const st = await req<SpeechStatus>("/api/v1/speech/status", { signal: ac.signal }, "");
         if (!owns(ac)) return;
-        errs = 0;
-        setStatus(st);
-        if (st.state !== "preparing") {
-          if (st.state === "ready") { abortRef.current = null; setPhase("idle"); }
-          return;
-        }
+        errs = 0; setStatus(st);
+        if (st.state !== "preparing") { if (st.state === "ready") { abortRef.current = null; setPhase("idle"); } return; }
       } catch (e) {
         if (!owns(ac)) return;
         if (++errs >= 3) { setError((e as Error).message || L("无法读取语音插件状态", "Speech plugin status unavailable")); return; }
@@ -100,14 +77,11 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
   }, [L]);
 
   const stopAndTranscribe = useCallback(async () => {
-    const ac = abortRef.current;
-    const handle = captureRef.current;
+    const ac = abortRef.current, handle = captureRef.current;
     if (!ac || !handle) return;
-    captureRef.current = null;
-    stopTick();
+    captureRef.current = null; stopTick();
     const startScope = scopeRef.current;
-    setPhase("transcribing");
-    setError("");
+    setPhase("transcribing"); setError("");
     try {
       const wav = await handle.stop();
       if (!owns(ac) || scopeRef.current !== startScope) return;
@@ -120,29 +94,19 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
         setError((e as Error).message || L("语音转写失败", "Transcription failed"));
       }
     } finally {
-      if (abortRef.current === ac) {
-        abortRef.current = null;
-        if (scopeRef.current === startScope) { setPhase("idle"); setElapsed(0); }
-      }
+      if (abortRef.current === ac) { abortRef.current = null; if (scopeRef.current === startScope) { setPhase("idle"); setElapsed(0); } }
     }
   }, [L, onInsertText, stopTick]);
 
   const onMicClick = async () => {
     if (!micSupported || abortRef.current) return;
-    const startScope = scopeRef.current;
-    const ac = new AbortController();
-    abortRef.current = ac;
-    setError("");
-    setPhase("starting");
+    const startScope = scopeRef.current, ac = new AbortController();
+    abortRef.current = ac; setError(""); setPhase("starting");
     try {
       const st = await req<SpeechStatus>("/api/v1/speech/status", { signal: ac.signal }, "");
       if (!owns(ac) || scopeRef.current !== startScope) return;
       setStatus(st);
-      if (st.state !== "ready") {
-        setPhase("guide");
-        if (st.state === "preparing") void pollPrepare(ac);
-        return;
-      }
+      if (st.state !== "ready") { setPhase("guide"); if (st.state === "preparing") void pollPrepare(ac); return; }
       const { startVoiceCapture } = await import("../../lib/voiceAudio");
       if (!owns(ac) || scopeRef.current !== startScope) return;
       const handle = await startVoiceCapture({
@@ -150,15 +114,11 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
         onAutoStop: () => void stopAndTranscribe(),
       });
       if (!owns(ac) || scopeRef.current !== startScope) { handle.cancel(); return; }
-      captureRef.current = handle;
-      setElapsed(0);
-      setPhase("recording");
+      captureRef.current = handle; setElapsed(0); setPhase("recording");
       const t0 = Date.now();
       tickRef.current = window.setInterval(() => setElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
     } catch (e) {
-      if (owns(ac) && (e as Error).name !== "AbortError") {
-        setError((e as Error).message || L("无法访问麦克风", "Microphone unavailable"));
-      }
+      if (owns(ac) && (e as Error).name !== "AbortError") setError((e as Error).message || L("无法访问麦克风", "Microphone unavailable"));
       if (abortRef.current === ac) { abortRef.current = null; setPhase("idle"); }
     }
   };
@@ -170,20 +130,11 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
     return () => document.removeEventListener("keydown", onKey);
   }, [cleanup, phase]);
 
-  const startPrepare = () => {
-    const ac = abortRef.current;
-    if (!ac) return;
-    setError("");
-    void req<SpeechStatus>("/api/v1/speech/prepare", { method: "POST", signal: ac.signal }, "")
-      .then((st) => { if (!owns(ac)) return; setStatus(st); if (st.state === "preparing") void pollPrepare(ac); })
-      .catch((e) => { if (owns(ac)) setError((e as Error).message); });
-  };
-  const cancelPrepare = () => {
-    const ac = abortRef.current;
-    if (!ac) return;
-    // Keep the serial poll alive until runPrepare publishes the terminal state.
-    void req<SpeechStatus>("/api/v1/speech/prepare", { method: "DELETE", signal: ac.signal }, "")
-      .then((st) => { if (owns(ac)) setStatus(st); })
+  const callPrepare = (method: "POST" | "DELETE") => {
+    const ac = abortRef.current; if (!ac) return;
+    if (method === "POST") setError("");
+    void req<SpeechStatus>("/api/v1/speech/prepare", { method, signal: ac.signal }, "")
+      .then((st) => { if (!owns(ac)) return; setStatus(st); if (method === "POST" && st.state === "preparing") void pollPrepare(ac); })
       .catch((e) => { if (owns(ac)) setError((e as Error).message); });
   };
 
@@ -196,9 +147,7 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
     <>
       <button type="button" className={`composer-tool-btn${phase === "guide" ? " is-active" : ""}`} disabled={!micSupported}
         title={micSupported ? L("本地语音输入", "Local voice input") : L("本机/桌面端/HTTPS 可用；手机端请用系统键盘听写", "Requires localhost, desktop app, or HTTPS")}
-        aria-label={L("语音输入", "Voice input")} onClick={() => void onMicClick()}>
-        <Mic size={14} />
-      </button>
+        aria-label={L("语音输入", "Voice input")} onClick={() => void onMicClick()}><Mic size={14} /></button>
       {error && phase === "idle" && (
         <div className="voice-err" role="alert">
           <span>{error}</span>
@@ -222,11 +171,11 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
           {guideErr && <p className="voice-pop-err" role="alert">{guideErr}</p>}
           <div className="voice-pop-actions">
             <button type="button" className="composer-tool-btn" onClick={() => { setError(""); cleanup(); }}>{L("取消", "Cancel")}</button>
-            {status.state === "preparing" ? (
-              <button type="button" className="btn btn-sm" onClick={cancelPrepare}>{L("中止下载", "Stop")}</button>
-            ) : status.state !== "unsupported" ? (
-              <button type="button" className="btn primary btn-sm" onClick={startPrepare}>{L("下载并准备", "Download & prepare")}</button>
-            ) : null}
+            {status.state === "preparing"
+              ? <button type="button" className="btn btn-sm" onClick={() => callPrepare("DELETE")}>{L("中止下载", "Stop")}</button>
+              : status.state !== "unsupported"
+                ? <button type="button" className="btn primary btn-sm" onClick={() => callPrepare("POST")}>{L("下载并准备", "Download & prepare")}</button>
+                : null}
           </div>
         </div>
       )}
@@ -239,9 +188,7 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
           <span className="voice-meta">{phase === "transcribing" ? L("正在离线转写…", "Transcribing…") : `${fmtSec(elapsed)} / ${fmtSec(maxSec)}`}</span>
           <span className="voice-src">{label}</span>
           {phase === "recording" && (
-            <button type="button" className="composer-stop-icon-btn" aria-label={L("停止并转写", "Stop and transcribe")} onClick={() => void stopAndTranscribe()}>
-              <Square size={10} fill="currentColor" strokeWidth={0} />
-            </button>
+            <button type="button" className="composer-stop-icon-btn" aria-label={L("停止并转写", "Stop and transcribe")} onClick={() => void stopAndTranscribe()}><Square size={10} fill="currentColor" strokeWidth={0} /></button>
           )}
         </div>
       )}

@@ -431,6 +431,13 @@ func invokeLifecycleHook(ctx context.Context, pluginDir, pluginID string, spec *
 	return err
 }
 
+func speechHookProxyURL(mf Manifest) string {
+	if mf.Speech != nil {
+		return "https://github.com"
+	}
+	return ""
+}
+
 func (m *Manager) runInstallLifecycleHooks(ctx context.Context, commits []installedPluginCommit) error {
 	for i, item := range commits {
 		action := lifecycleActionInstall
@@ -452,11 +459,7 @@ func (m *Manager) runInstallLifecycleHooks(ctx context.Context, commits []instal
 		if s := m.settingsPayloadForHook(item.ID, item.Manifest.Settings); s != nil {
 			payload["settings"] = s
 		}
-		proxyURL := ""
-		if item.Manifest.Speech != nil {
-			proxyURL = "https://github.com"
-		}
-		if err := invokeLifecycleHook(ctx, pluginDir, item.ID, item.Manifest.Hook, action, payload, proxyURL); err != nil {
+		if err := invokeLifecycleHook(ctx, pluginDir, item.ID, item.Manifest.Hook, action, payload, speechHookProxyURL(item.Manifest)); err != nil {
 			for j := i; j < len(commits); j++ {
 				c := commits[j]
 				m.rollbackFailedPluginUpdate(c.ID, c.BackupDir, c.Existed, c.PrevEntry)
@@ -531,7 +534,7 @@ func (m *Manager) runUpdateLifecycleHook(ctx context.Context, id string, mf Mani
 	if s := m.settingsPayloadForHook(id, mf.Settings); s != nil {
 		payload["settings"] = s
 	}
-	return invokeLifecycleHook(ctx, pluginDir, id, mf.Hook, action, payload, "")
+	return invokeLifecycleHook(ctx, pluginDir, id, mf.Hook, action, payload, speechHookProxyURL(mf))
 }
 
 // RemoveContext uninstalls a plugin directory and registry entry (running its optional

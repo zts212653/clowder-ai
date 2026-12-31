@@ -138,3 +138,12 @@ func TestInvokeHookInjectsNonInteractiveGitEnv(t *testing.T) {
 		t.Fatalf("hook CUSTOM_MARKER = %q, want present", got["CUSTOM_MARKER"])
 	}
 }
+
+func TestSpeechHookProxyURLAndScoping(t *testing.T) {
+	if got := speechHookProxyURL(Manifest{}); got != "" {
+		t.Fatalf("non-speech plugin must not get proxy URL, got %q", got)
+	}
+	if got := speechHookProxyURL(Manifest{Speech: &SpeechSpec{}}); got != "https://github.com" {
+		t.Fatalf("speech plugin got proxy URL %q", got)
+	}
+}
