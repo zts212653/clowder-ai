@@ -334,3 +334,89 @@ func TestDarwinWKContentWorldLive(t *testing.T) {
 		t.Fatalf("cross-document or spoofed console logs leaked after back: %s", conBackText)
 	}
 }
+
+func TestDarwinSideButtonsLive(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, "<!doctype html><title>%s</title>", r.URL.Path)
+	}))
+	defer site.Close()
+
+	var win unsafe.Pointer
+	runOnMain(func() {
+		win = darwinTestCreateHostWindow()
+		installSideButtons(win)
+		// The frame covers the page, like an HTML preview does.
+		darwinTestLoadMain(win, `<!doctype html><title>ready</title><body style="margin:0">
+<iframe srcdoc="preview" style="width:100vw;height:100vh;border:0"></iframe>
+<script>for (const type of ["pointerdown", "mousedown", "mouseup"])
+  addEventListener(type, (e) => { document.title += " " + type + e.button }, true)</script>`)
+	})
+	defer runOnMain(func() { darwinTestCloseHostWindow(win) })
+
+	waitFor := func(what, want string, read func() string) {
+		t.Helper()
+		var got string
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			runOnMain(func() { got = read() })
+			if got == want {
+				return
+			}
+		}
+		t.Fatalf("%s: got %q, want %q", what, got, want)
+	}
+	mainTitle := func() string { return darwinTestMainTitle(win) }
+	waitFor("main page", "ready", mainTitle)
+
+	want := "ready"
+	for _, in := range []struct {
+		button int
+		swipe  bool
+	}{{3, false}, {4, false}, {3, true}, {4, true}} {
+		runOnMain(func() { darwinTestSideInput(win, 400, 300, in.button, in.swipe) })
+		want += fmt.Sprintf(" pointerdown%[1]d mousedown%[1]d mouseup%[1]d", in.button)
+		waitFor(fmt.Sprintf("%+v over our own page", in), want, mainTitle)
+	}
+
+	native := &cgoDarwinBrowserNative{}
+	h := &browserHost{
+		native:    native,
+		tabs:      map[string]*browserTab{},
+		relayHost: relayHost{dispatch: func(fn func()) { darwinLiveJobs <- fn }},
+	}
+	id := darwinEBSeq.Add(1)
+	darwinEBMu.Lock()
+	darwinEBHost[id] = h
+	darwinEBMu.Unlock()
+	h.handleID, h.started = id, true
+	tab := &browserTab{host: h, browserState: browserState{TabID: "side", URL: site.URL + "/one", Loading: true}}
+	defer runOnMain(h.shutdown)
+	runOnMain(func() {
+		if !native.Install(win, id) {
+			t.Error("install failed")
+			return
+		}
+		h.addTab(tab)
+		if err := tab.create(); err != nil {
+			t.Error(err)
+		}
+		native.Present(tab.TabID, 0, 0, 800, 300)
+	})
+	tabTitle := func() string { return tab.Title }
+	waitFor("first page", "/one", tabTitle)
+	runOnMain(func() { native.Navigate(tab.TabID, site.URL+"/two") })
+	waitFor("second page", "/two", tabTitle)
+
+	x, y := 400.0, 480.0
+	for _, step := range []struct {
+		button int
+		swipe  bool
+		title  string
+	}{{3, false, "/one"}, {4, false, "/two"}, {3, true, "/one"}, {4, true, "/two"}} {
+		runOnMain(func() { darwinTestSideInput(win, x, y, step.button, step.swipe) })
+		waitFor(fmt.Sprintf("%+v over a browser tab", step), step.title, tabTitle)
+	}
+	if got := func() (s string) { runOnMain(func() { s = mainTitle() }); return }(); got != want {
+		t.Fatalf("browser tab input also reached our page: %q", got)
+	}
+}
