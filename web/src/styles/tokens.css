@@ -264,9 +264,9 @@ button {
   padding: 0;
 }
 
-/* Strip native OS 3D beveled borders from text inputs and textareas so unstyled browser boxes never leak. */
-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
-textarea {
+/* Strip native OS 3D beveled borders from text inputs and textareas so unstyled browser boxes never leak.
+ * `:where()` keeps it at zero specificity; otherwise it beats every component's own input border. */
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea) {
   border: none;
   appearance: none;
   -webkit-appearance: none;
