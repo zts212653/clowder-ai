@@ -41,6 +41,7 @@ export interface TimelineActions {
   onRequestHarnessLogin: (req: HarnessLoginRequest) => void;
   onSpawnFromMessage: (message: Message) => void;
   onSelectTopic: (topicId: string) => void;
+  onBringBackToChat: (message: Message) => void;
   onTightenFriendPolicy: (deviceId: string) => Promise<void>;
   onTightenGroupWakePolicy: (groupId: string) => Promise<void>;
   onOpenGroupSafetySettings: () => void;
@@ -53,6 +54,7 @@ type OptionalActionKey =
   | "onRequestHarnessLogin"
   | "onSpawnFromMessage"
   | "onSelectTopic"
+  | "onBringBackToChat"
   | "onTightenFriendPolicy"
   | "onTightenGroupWakePolicy"
   | "onOpenGroupSafetySettings";
@@ -81,6 +83,7 @@ export interface TimelineEnv {
   canRequestLogin: boolean;
   canSpawnFromMessage: boolean;
   canSelectTopic: boolean;
+  canBringBackToChat: boolean;
   canTightenFriendPolicy: boolean;
   canTightenGroupWakePolicy: boolean;
   canOpenGroupSafetySettings: boolean;
@@ -111,6 +114,7 @@ export function createStableTimelineActions(
     onRequestHarnessLogin: (req) => actionsRef.current.onRequestHarnessLogin?.(req),
     onSpawnFromMessage: (message) => actionsRef.current.onSpawnFromMessage?.(message),
     onSelectTopic: (topicId) => actionsRef.current.onSelectTopic?.(topicId),
+    onBringBackToChat: (message) => actionsRef.current.onBringBackToChat?.(message),
     onTightenFriendPolicy: (deviceId) =>
       actionsRef.current.onTightenFriendPolicy?.(deviceId) ?? Promise.resolve(),
     onTightenGroupWakePolicy: (groupId) =>

@@ -1,20 +1,19 @@
-import { SceneRunning } from "../scene/SceneRunning";
-import { Suspense, lazy, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { InboxFeedback } from "../ApprovalWorks";
 import { FeedbackDraftOpenerContext } from "../FeedbackDraftApproval";
 import { EvolutionDetailOpenerContext } from "../EvolutionApprovalParts";
 import { ChatPane } from "../chat/ChatPane";
 import { FileActionProvider } from "../../ui/FileContextMenu";
-import { PaneResizer } from "../../ui/PaneResizer";
 import { SaveWorkProvider } from "../../ui/SaveWork";
-import { ScenePanel } from "../scene/ScenePanel";
+import { TopicLinkProvider, useTopicLinkContext } from "../../ui/TopicLinkContext";
 import { isPathUnderRoot } from "../scene/sceneUtils";
 import type { BrowsingWorktree } from "../../ui/WorktreePopover";
 import { OpenVisualContext } from "../markdown/HtmlVisualFrame";
-import { WorkbenchTabContent } from "./WorkbenchTabContent";
 import type { useAppModals } from "../../hooks/useAppModals";
 import type { useAppPreferences } from "../../hooks/useAppPreferences";
 import type { useCompanionAndExtras } from "../../hooks/useCompanionAndExtras";
+import { postTopicMessageWithOptimistic } from "../../hooks/topicStreamEcho";
+import { useSocialThreadPane } from "../../hooks/useSocialThreadPane";
 import type { useTopicActions } from "../../hooks/useTopicActions";
 import type { useTopicStream } from "../../hooks/useTopicStream";
 import type { useTopicWorkbench } from "../../hooks/useTopicWorkbench";
@@ -34,13 +33,10 @@ import {
   type Topic,
   type Work,
 } from "../../lib/api";
-import { supportsEmbeddedBrowser } from "../../lib/desktopBridge";
 import { extractFriendDeviceIdFromTopic } from "../../lib/friendPrivacy";
-import { maxPositiveSeq } from "../../lib/historyWindow";
 import {
   buildOptimisticScopeKey,
   mergeOptimisticMessages,
-  sendOptimisticMessage,
   useOptimisticMessages,
 } from "../../lib/optimisticMessages";
 import { relayClient } from "../../lib/relayClient";
@@ -49,29 +45,19 @@ import {
   isDirectFriendGroup,
   isVirtualFriendDirectGroup,
 } from "../../lib/sidebarCatGroups";
-import { buildLoopMarkdownLink } from "../../lib/loopLink";
 import { writeLastNewTopicLeadAgentId } from "../../lib/newTopicPrefs";
 import { toast } from "../../lib/toast";
-import { SCENE_OVERLAY_BREAKPOINT_PX, SCENE_WIDTH_SPEC } from "../../lib/paneWidth";
 import { pickRsiBoard } from "../../lib/works";
+import {
+  makeFileCenterTab,
+  selectTab,
+  setSceneOpen as setWorkbenchSceneOpen,
+} from "../../lib/workbenchTabs";
+import { TopicRightPaneSlot } from "./TopicRightPaneSlot";
 
-const CompanionPanel = lazy(() =>
-  import("../CompanionPanel").then((m) => ({ default: m.CompanionPanel })),
-);
 const GroupCreateModal = lazy(() =>
   import("../groups/GroupCreateModal").then((m) => ({ default: m.GroupCreateModal })),
 );
-const GroupInspectorPanel = lazy(() =>
-  import("../groups/GroupInspectorPanel").then((m) => ({ default: m.GroupInspectorPanel })),
-);
-import {
-  makeFileCenterTab,
-  sceneWidthRatioFromWidth,
-  selectTab,
-  setBrowseWidthRatio,
-  setSceneOpen as setWorkbenchSceneOpen,
-  setSceneWidthRatio,
-} from "../../lib/workbenchTabs";
 
 export interface TopicWorkbenchPaneProps {
   onNewTopicFromLoop: (loop: import("../../lib/api").CompanionOpenLoop) => void;
@@ -92,6 +78,10 @@ export interface TopicWorkbenchPaneProps {
   onTogglePin: (topic: Topic) => Promise<void>;
   onToggleMute: (topic: Topic) => Promise<void>;
   onChatCanvasMounted?: (topicId: string | null, expectedPrevId?: string) => void;
+  socialRailVisible?: boolean;
+  showSocialRailToggle?: boolean;
+  onToggleSocialRail?: () => void;
+  onSocialThreadOpenChange?: (open: boolean) => void;
 }
 
 type TopicChatSlotProps = Omit<
@@ -147,37 +137,17 @@ function buildTopicChatHandlers(
       attachments?: Attachment[],
     ) => {
       const targetTopicId = activeTopic.id;
-      const attIds = attachmentIds ?? [];
-      if (delivery === "queue") {
-        const res = await api.postMessage(targetTopicId, content, { attachmentIds: attIds, quote, delivery });
-        stream.applySentResult(targetTopicId, res);
-        return;
-      }
-      const targetHostId = relayClient.getActiveHostId();
-      const scopeKey = buildOptimisticScopeKey(targetHostId, targetTopicId);
-      const getTargetConfirmed = () =>
-        activeTopicIdRef.current === targetTopicId && relayClient.getActiveHostId() === targetHostId
-          ? resolvedMessagesRef.current
-          : [];
-      const afterMaxSeq = maxPositiveSeq(getTargetConfirmed());
-      sendOptimisticMessage({
-        scopeKey,
+      await postTopicMessageWithOptimistic({
         topicId: targetTopicId,
-        afterMaxSeq,
-        getCurrentMaxSeq: () => maxPositiveSeq(getTargetConfirmed()),
-        getConfirmedMessages: getTargetConfirmed,
-        verifyUnsent: async () =>
-          (await api.listMessages(targetTopicId, { compact: true, afterSeq: afterMaxSeq, limit: 20 })).messages ?? [],
+        activeTopicIdRef,
+        resolvedMessagesRef,
         senderName: prefs.userProfile.name,
         content,
-        attachments,
-        attachmentIds: attIds,
+        attachmentIds: attachmentIds ?? [],
         delivery,
         quote,
-        post: () => api.postMessage(targetTopicId, content, { attachmentIds: attIds, quote, delivery }),
+        attachments,
         onSettled: (res) => stream.applySentResult(targetTopicId, res),
-        onSavedError: (err) => toast.error(err.message),
-        onFailure: (msg) => toast.error(msg),
       });
     },
     onCancel: async (keepQueue = false, agentId?: string) => {
@@ -213,6 +183,8 @@ function buildTopicChatHandlers(
 function TopicChatSlot(
   props: TopicChatSlotProps & {
     activeGroup: CatGroupView | null;
+    threadPane: ReturnType<typeof useSocialThreadPane>;
+    onSocialSelectTopic: (topicId: string) => void;
     onOpenGroupInvite: () => void;
     onOpenGroupSafetySettings: () => void;
     onTightenGroupWakePolicy: (groupId: string) => Promise<void>;
@@ -221,7 +193,7 @@ function TopicChatSlot(
 ) {
   const {
     activeTopic, activeTopicWorks, approvalsById, workspace, prefs, modals, extras, workbench, stream, worktrees,
-    actions, openTopicById, activeGroup, onOpenGroupInvite,
+    actions, openTopicById, activeGroup, threadPane, onSocialSelectTopic, onOpenGroupInvite,
     onOpenGroupSafetySettings, onTightenGroupWakePolicy, onTightenFriendPolicy,
   } = props;
   const rsiBoardWork = activeTopic.endlessMode ? pickRsiBoard(activeTopicWorks) : null;
@@ -348,7 +320,7 @@ function TopicChatSlot(
       focusMessageSeq={workbench.focusMessageSeq}
       searchTarget={modals.searchTarget}
       onFocusMessageHandled={h.onFocusMessageHandled}
-      onSelectTopic={openTopicById}
+      onSelectTopic={threadPane.isSocial ? onSocialSelectTopic : openTopicById}
       works={workspace.works}
       onOpenWork={workbench.openWorkView}
       worktreeRepos={worktrees.worktreeRepos}
@@ -361,7 +333,9 @@ function TopicChatSlot(
       onSpawnSubtopic={
         isCompanionActiveTopic
           ? undefined
-          : async (opts) => actions.handleSpawnSubtopic(activeTopic, opts)
+          : threadPane.isSocial
+            ? async (opts) => threadPane.spawnPrivateThread(opts)
+            : async (opts) => actions.handleSpawnSubtopic(activeTopic, opts)
       }
       onDetachTopic={async () => actions.handleDetachTopic(activeTopic)}
       companionSnapshot={isCompanionActiveTopic ? extras.companion : null}
@@ -373,6 +347,12 @@ function TopicChatSlot(
               group: effectiveGroup,
               myDeviceId: activeGroupMyId,
               friends: extras.friendsSnapshot?.friends,
+              showRailToggle: props.showSocialRailToggle,
+              onToggleRail: props.onToggleSocialRail,
+              privateThreadOpen: threadPane.open,
+              privateThreadCount: threadPane.derivedCount,
+              privateThreadWorking: threadPane.derivedWorking,
+              onTogglePrivateThread: threadPane.isSocial ? threadPane.toggleThread : undefined,
               onOpenInvite: onOpenGroupInvite,
               onOpenSafetySettings: isVirtualFriendDirectGroup(effectiveGroup)
                 ? () => {
@@ -396,175 +376,65 @@ function TopicChatSlot(
   );
 }
 
-function TopicSceneResizer({
-  activeTopicId,
-  prefs,
-  workbench,
-}: {
-  activeTopicId: string;
-  prefs: TopicWorkbenchPaneProps["prefs"];
-  workbench: TopicWorkbenchPaneProps["workbench"];
-}) {
-  const { L } = prefs.i18nCtxValue;
-  const defaultWidth = workbench.isViewingWorkbenchTab
-    ? prefs.comfortableReaderWidth
-    : SCENE_WIDTH_SPEC.defaultWidth;
-  const applyWidth = (px: number, persist: boolean) => {
-    const ratio = sceneWidthRatioFromWidth(px, prefs.viewportWidth);
-    workbench.applyTopicWorkbench(
-      activeTopicId,
-      (curr) => (workbench.isViewingWorkbenchTab ? setSceneWidthRatio(curr, ratio) : setBrowseWidthRatio(curr, ratio)),
-      persist,
-    );
-  };
-  return (
-    <PaneResizer
-      side="right"
-      variant="edge"
-      width={workbench.effectiveSceneWidth}
-      defaultWidth={defaultWidth}
-      minWidth={SCENE_WIDTH_SPEC.minWidth}
-      maxWidth={prefs.sceneMaxWidth}
-      label={L("调整右侧工作台宽度", "Resize workbench panel")}
-      onChange={(next) => applyWidth(next, false)}
-      onCommit={(finalWidth) => applyWidth(finalWidth, true)}
-      onReset={() => applyWidth(defaultWidth, true)}
-    />
-  );
-}
-
-function TopicSceneSlot({
-  activeTopic,
-  activeTopicWorks,
-  workspace,
-  prefs,
-  modals,
-  extras,
-  workbench,
-  stream,
-  worktrees,
-  actions,
-  openTopicById,
-  openWorkLibrary,
-}: Omit<TopicWorkbenchPaneProps, "approvalsById" | "onOpenTopic">) {
-  return (
-    <ScenePanel
-      runningPanel={<SceneRunning topics={workspace.topics} agents={workspace.agents}
-        current={activeTopic.id} open={openTopicById} />}
-      onNewTerminal={() => workbench.openTerminalTab(worktrees.browseWorktree?.path)}
-      onNewBrowser={supportsEmbeddedBrowser() ? () => workbench.openBrowserTab("") : undefined}
-      workbenchTabs={workbench.workbenchTabs}
-      activeWorkbenchTabId={workbench.activeWorkbenchTab?.id}
-      onSelectWorkbenchTab={(id) => {
-        if (!id) workbench.setSceneExpanded(false);
-        workbench.selectWorkbenchTab(activeTopic.id, id);
-      }}
-      onPinWorkbenchTab={(id) => workbench.toggleWorkbenchTabPin(activeTopic.id, id)}
-      onCloseWorkbenchTab={(id, scope) => workbench.closeWorkbenchTab(activeTopic.id, id, scope)}
-      expanded={workbench.sceneExpanded}
-      onToggleExpanded={() => workbench.setSceneExpanded((v) => !v)}
-      activeTabContent={
-        <WorkbenchTabContent
-          activeTopic={activeTopic}
-          activeWorkbenchTab={workbench.activeWorkbenchTab}
-          agents={workspace.agents}
-          works={workspace.works}
-          worktreeRepos={worktrees.worktreeRepos}
-          approvalPin={workbench.approvalPin}
-          sourceApproval={workbench.sourceApproval}
-          workbenchByTopicRef={workbench.workbenchByTopicRef}
-          applyTopicWorkbench={workbench.applyTopicWorkbench}
-          openWorkbenchTab={workbench.openWorkbenchTab}
-          openWorkView={workbench.openWorkView}
-          openWorkLibrary={openWorkLibrary}
-          openPreviewPlugins={modals.openPreviewPlugins}
-          focusApproval={workbench.focusApproval}
-          quoteInlineInChat={workbench.quoteInlineInChat}
-          quoteInlineInChatRef={workbench.quoteInlineInChatRef}
-          quoteInChat={workbench.quoteInChat}
-          quoteBlockInChat={workbench.quoteBlockInChat}
-          shareContext={{
-            friends: extras.friendsSnapshot?.friends ?? [],
-            catGroups: extras.groupsSnapshot?.groups ?? [],
-            myDeviceId: extras.groupsSnapshot?.myDeviceId ?? extras.friendsSnapshot?.deviceId ?? "",
-            catGroupsHubAvailable:
-              (extras.groupsSnapshot
-                ? extras.groupsSnapshot.hubAvailable !== false
-                : !(extras.friendsSnapshot?.publicRelayDisabled && !extras.friendsSnapshot?.relayUrl)) &&
-              !extras.groupsSnapshot?.preferDirectFriendTopic,
-            onJumpToTopic: (topicId) => {
-              openTopicById(topicId);
-              workbench.setSceneExpanded(false);
-            },
-          }}
-        />
-      }
-      width={workbench.effectiveSceneWidth}
-      resizer={<TopicSceneResizer activeTopicId={activeTopic.id} prefs={prefs} workbench={workbench} />}
-      topic={activeTopic}
-      projects={workspace.projects}
-      agents={workspace.agents}
-      worktreeRepos={worktrees.worktreeReposSnapshot}
-      topicWorks={activeTopicWorks}
-      watchClientId={stream.watchClientId}
-      fsReconnectTick={stream.fsReconnectTick}
-      subscribeFSTree={stream.subscribeFSTree}
-      refPickerOpen={workbench.refPickerOpen}
-      onRefPickerOpenChange={workbench.setRefPickerOpen}
-      onAttachRefProject={actions.handleAttachRefProject}
-      onAttachRefPath={actions.handleAttachRefPath}
-      onRemoveProject={actions.handleRemoveProject}
-      onDeleteProject={actions.handleDeleteProject}
-      onSetPrimaryProject={actions.handleSetPrimaryProject}
-      onClose={() => {
-        workbench.setSceneExpanded(false);
-        if (extras.companion?.config.topicId === activeTopic.id) extras.setCompanionPanelOpen(false);
-        workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(curr, false));
-        workbench.setRefPickerOpen(false);
-      }}
-      revealTarget={workbench.revealTreeTarget}
-      browseWorktree={worktrees.browseWorktree}
-      onBrowseWorktree={(wt) => {
-        const isMain = worktrees.worktreeRepos.some((r) => r.worktrees.some((w) => w.isMain && w.path === wt.path));
-        worktrees.setBrowseWorktree(isMain ? null : wt);
-        workbench.setSceneExpanded(false);
-        workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(selectTab(curr), true));
-      }}
-      onResetBrowseWorktree={() => worktrees.setBrowseWorktree(null)}
-      onSelectTopic={openTopicById}
-      onOpenFile={(fileRef) =>
-        workbench.openWorkbenchTab(activeTopic.id, makeFileCenterTab(fileRef, activeTopic.projects))
-      }
-      onOpenDiff={(tab) => workbench.openWorkbenchTab(activeTopic.id, tab)}
-      onQuoteFile={workbench.quoteInlineInChat}
-      onOpenWork={workbench.openWorkView}
-    />
-  );
-}
-
 export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
-  const { activeTopic, workspace, prefs, modals, extras, workbench, openWorkLibrary, onOpenTopic, onChatCanvasMounted } = props;
+  const {
+    activeTopic, workspace, prefs, extras, workbench,
+    openTopicById, openWorkLibrary, onChatCanvasMounted,
+    socialRailVisible = true, onSocialThreadOpenChange,
+  } = props;
   const { L } = prefs.i18nCtxValue;
+  const outerTopicLinks = useTopicLinkContext();
   const [groupInviteOpen, setGroupInviteOpen] = useState(false);
   const [groupFocusSafetyTick, setGroupFocusSafetyTick] = useState(0);
 
   useLayoutEffect(() => {
     onChatCanvasMounted?.(activeTopic.id);
-    return () => {
-      onChatCanvasMounted?.(null, activeTopic.id);
-    };
+    return () => onChatCanvasMounted?.(null, activeTopic.id);
   }, [activeTopic.id, onChatCanvasMounted]);
 
   const activeGroupId = isGroupTopic(activeTopic) ? groupIdFromTopic(activeTopic) : "";
   const activeGroup = activeGroupId
     ? (extras.groupsSnapshot?.groups.find((g) => g.id === activeGroupId) ?? null)
     : null;
+  const myDeviceId = extras.groupsSnapshot?.myDeviceId ?? extras.friendsSnapshot?.deviceId ?? "";
+
+  const closeInspectorOrScene = useCallback(() => {
+    workbench.setSceneExpanded(false);
+    workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(curr, false));
+  }, [workbench, activeTopic.id]);
+  const focusLeftComposer = useCallback(() => workbench.setFocusComposerTick((t) => t + 1), [workbench]);
+
+  const threadPane = useSocialThreadPane({
+    activeTopic,
+    activeGroup,
+    myDeviceId,
+    friends: extras.friendsSnapshot?.friends,
+    allTopics: workspace.topics,
+    topicsRef: workspace.topicsRef,
+    knownTopicsRef: workspace.knownTopicsRef,
+    viewportWidth: prefs.viewportWidth,
+    railVisible: socialRailVisible,
+    sceneOpen: workbench.sceneOpen,
+    openTopicById,
+    onUpdateKnownTopic: workspace.updateKnownTopic,
+    onRefreshTopics: workspace.refreshTopics,
+    onCloseInspectorOrScene: closeInspectorOrScene,
+    onFocusLeftComposer: focusLeftComposer,
+    onOpenStateChange: onSocialThreadOpenChange,
+  });
+
+  const socialTopicLinkValue = useMemo(
+    () =>
+      threadPane.isSocial
+        ? { ...outerTopicLinks, onSelectTopic: (targetId: string) => threadPane.handleSocialSelectTopic(targetId) }
+        : outerTopicLinks,
+    [threadPane.isSocial, outerTopicLinks, threadPane.handleSocialSelectTopic],
+  );
 
   const handleOpenGroupSafetySettings = () => {
+    threadPane.closeThread();
     workbench.setSceneExpanded(false);
-    if (workbench.activeWorkbenchTab) {
-      workbench.selectWorkbenchTab(activeTopic.id, undefined);
-    }
+    if (workbench.activeWorkbenchTab) workbench.selectWorkbenchTab(activeTopic.id, undefined);
     workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(curr, true));
     setGroupFocusSafetyTick((n) => n + 1);
   };
@@ -572,16 +442,13 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
   const handleTightenGroupWakePolicy = async (groupId: string) => {
     const updated = await api.updateGroup(groupId, { wakePolicy: "confirm" });
     extras.setGroupsSnapshot((prev) =>
-      prev
-        ? { ...prev, groups: prev.groups.map((g) => (g.id === updated.id ? updated : g)) }
-        : prev,
+      prev ? { ...prev, groups: prev.groups.map((g) => (g.id === updated.id ? updated : g)) } : prev,
     );
     toast.success(L("已切回「每次先提示再运行」", "Switched to \"Ask before running\""));
   };
 
   const handleTightenFriendPolicy = async (deviceId: string) => {
-    const nextSnap = await api.updateFriend(deviceId, { replyPolicy: "ask_before_send" });
-    extras.setFriendsSnapshot(nextSnap);
+    extras.setFriendsSnapshot(await api.updateFriend(deviceId, { replyPolicy: "ask_before_send" }));
     toast.success(L("已切回「发送前问我」", "Switched to \"Ask before sending\""));
   };
 
@@ -598,25 +465,14 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
         onRevealInFileTree={(absPath) => {
           let matchedDerived: BrowsingWorktree | null = null;
           for (const repo of props.worktrees.worktreeRepos) {
-            for (const wt of repo.worktrees) {
-              if (!wt.isMain && !wt.prunable && isPathUnderRoot(absPath, wt.path)) {
-                matchedDerived = {
-                  projectId: repo.projectId,
-                  path: wt.path,
-                  branch: wt.branch,
-                  dirName: wt.dirName,
-                };
-                break;
-              }
+            const wt = repo.worktrees.find((w) => !w.isMain && !w.prunable && isPathUnderRoot(absPath, w.path));
+            if (wt) {
+              matchedDerived = { projectId: repo.projectId, path: wt.path, branch: wt.branch, dirName: wt.dirName };
+              break;
             }
-            if (matchedDerived) break;
           }
-          if (matchedDerived) {
-            props.worktrees.setBrowseWorktree(matchedDerived);
-          } else if (
-            props.worktrees.browseWorktree &&
-            activeTopic.projects.some((p) => isPathUnderRoot(absPath, p.path))
-          ) {
+          if (matchedDerived) props.worktrees.setBrowseWorktree(matchedDerived);
+          else if (props.worktrees.browseWorktree && activeTopic.projects.some((p) => isPathUnderRoot(absPath, p.path))) {
             props.worktrees.setBrowseWorktree(null);
           }
           workbench.setSceneExpanded(false);
@@ -624,104 +480,29 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
           workbench.setRevealTreeTarget((prev) => ({ path: absPath, seq: (prev?.seq ?? 0) + 1 }));
         }}
       >
-        <OpenVisualContext.Provider value={workbench.openVisualTab}>
-          <InboxFeedback.Provider value={workbench.feedback}>
-            <TopicChatSlot
-              {...props}
-              activeGroup={activeGroup}
-              onOpenGroupInvite={() => setGroupInviteOpen(true)}
-              onOpenGroupSafetySettings={handleOpenGroupSafetySettings}
-              onTightenGroupWakePolicy={handleTightenGroupWakePolicy}
-              onTightenFriendPolicy={handleTightenFriendPolicy}
-            />
-          </InboxFeedback.Provider>
-        </OpenVisualContext.Provider>
-        {workbench.showCompanion && extras.companion ? (
-          extras.companionPanelOpen && (
-            <Suspense fallback={null}>
-              <CompanionPanel
-                snapshot={extras.companion}
-                agents={workspace.agents}
-                width={workbench.effectiveSceneWidth}
-                resizer={
-                  <PaneResizer
-                    side="right"
-                    variant="edge"
-                    width={workbench.effectiveSceneWidth}
-                    defaultWidth={SCENE_WIDTH_SPEC.defaultWidth}
-                    minWidth={SCENE_WIDTH_SPEC.minWidth}
-                    maxWidth={prefs.sceneMaxWidth}
-                    label={L("调整右侧记忆与挂念面板宽度", "Resize memory & follow-ups panel")}
-                    onChange={(next) => {
-                      const ratio = sceneWidthRatioFromWidth(next, prefs.viewportWidth);
-                      workbench.applyTopicWorkbench(activeTopic.id, (curr) => setBrowseWidthRatio(curr, ratio), false);
-                    }}
-                    onCommit={(finalWidth) => {
-                      const ratio = sceneWidthRatioFromWidth(finalWidth, prefs.viewportWidth);
-                      workbench.applyTopicWorkbench(activeTopic.id, (curr) => setBrowseWidthRatio(curr, ratio));
-                    }}
-                    onReset={() => {
-                      const ratio = sceneWidthRatioFromWidth(SCENE_WIDTH_SPEC.defaultWidth, prefs.viewportWidth);
-                      workbench.applyTopicWorkbench(activeTopic.id, (curr) => setBrowseWidthRatio(curr, ratio));
-                    }}
-                  />
-                }
-                focusMemoryId={extras.focusCompanionMemoryId}
-                onFocusMemoryHandled={() => extras.setFocusCompanionMemoryId(null)}
-                focusLoopId={extras.focusCompanionLoopId}
-                onFocusLoopHandled={() => extras.setFocusCompanionLoopId(null)}
-                focusRhythm={extras.focusCompanionRhythm}
-                onFocusRhythmHandled={() => extras.setFocusCompanionRhythm(false)}
-                onOpenMemberSettings={modals.openMemberSettings}
-                onOrganizeNow={extras.handleOrganizeCompanion}
-                onSnapshotChange={(next) => extras.setCompanion(next)}
-                onNewTopicFromLoop={props.onNewTopicFromLoop}
-                onQuoteLoop={(lp) => {
-                  workbench.quoteInlineInChat(buildLoopMarkdownLink(lp.id, lp.title));
-                  if (prefs.viewportWidth <= SCENE_OVERLAY_BREAKPOINT_PX) extras.setCompanionPanelOpen(false);
-                }}
-                onOpenTopic={onOpenTopic}
+        <TopicLinkProvider value={socialTopicLinkValue}>
+          <OpenVisualContext.Provider value={workbench.openVisualTab}>
+            <InboxFeedback.Provider value={workbench.feedback}>
+              <TopicChatSlot
+                {...props}
+                activeGroup={activeGroup}
+                threadPane={threadPane}
+                onSocialSelectTopic={threadPane.handleSocialSelectTopic}
+                onOpenGroupInvite={() => setGroupInviteOpen(true)}
+                onOpenGroupSafetySettings={handleOpenGroupSafetySettings}
+                onTightenGroupWakePolicy={handleTightenGroupWakePolicy}
+                onTightenFriendPolicy={handleTightenFriendPolicy}
               />
-            </Suspense>
-          )
-        ) : activeGroup && !workbench.activeWorkbenchTab ? (
-          workbench.sceneOpen && (
-            <Suspense fallback={null}>
-              <GroupInspectorPanel
-                group={activeGroup}
-                myDeviceId={extras.groupsSnapshot?.myDeviceId ?? ""}
-                agents={workspace.agents}
-                friends={extras.friendsSnapshot?.friends ?? []}
-                muted={Boolean(activeTopic.muted)}
-                focusSafetyTick={groupFocusSafetyTick}
-                onClose={() => {
-                  workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(curr, false));
-                }}
-                onToggleMute={() => props.onToggleMute(activeTopic)}
-                onSnapshotChange={extras.setGroupsSnapshot}
-                onGroupUpdated={(nextGroup) => {
-                  extras.setGroupsSnapshot((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          groups: prev.groups.map((g) => (g.id === nextGroup.id ? nextGroup : g)),
-                        }
-                      : prev,
-                  );
-                }}
-                onMentionCat={(mentionText) => {
-                  workbench.quoteInlineInChat(mentionText);
-                }}
-                onLeftGroup={() => {
-                  void workspace.refreshTopics();
-                }}
-              />
-            </Suspense>
-          )
-        ) : (
-          workbench.sceneOpen && <TopicSceneSlot {...props} />
-        )}
-        {groupInviteOpen && activeGroup && !isDirectFriendGroup(activeGroup, extras.groupsSnapshot?.myDeviceId ?? extras.friendsSnapshot?.deviceId ?? "") && (
+            </InboxFeedback.Provider>
+          </OpenVisualContext.Provider>
+        </TopicLinkProvider>
+        <TopicRightPaneSlot
+          props={props}
+          activeGroup={activeGroup}
+          threadPane={threadPane}
+          groupFocusSafetyTick={groupFocusSafetyTick}
+        />
+        {groupInviteOpen && activeGroup && !isDirectFriendGroup(activeGroup, myDeviceId) && (
           <Suspense fallback={null}>
             <GroupCreateModal
               mode="invite"

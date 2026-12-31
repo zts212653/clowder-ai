@@ -26,8 +26,10 @@ import { mergeMonotonicTopicQueue } from "../lib/mobileSyncReconcile";
 import type { TopicStreamEvent } from "../lib/topicStream";
 import type { StreamAgentTouch } from "../lib/topicStreamBatcher";
 import {
+  COLD_SSE_READY_FALLBACK_MS,
   applyAgentStatusChange,
   applySentMessageResult,
+  buildCoreTopicMessageHandlers,
   createTopicStreamController,
   refreshTopicMessagesAndQueue,
   type CachedTopicData,
@@ -41,7 +43,7 @@ const EMPTY_MESSAGES: Message[] = [];
 const EMPTY_STRING_LIST: string[] = [];
 const EMPTY_ACTIVE_AGENT_STATES: Record<string, ActiveAgentState> = {};
 const MAX_ANCHOR_BACKFILL_PAGES = 5;
-export const COLD_SSE_READY_FALLBACK_MS = 1200;
+export { COLD_SSE_READY_FALLBACK_MS };
 export const COLD_SNAPSHOT_RETRY_DELAYS_MS = [800, 1600] as const;
 
 function makeWatchClientId(): string {
@@ -155,37 +157,13 @@ function buildTopicEventHandlers(
     onReconnect: onStreamReconnect,
     onResync: onStreamResync,
     onError: onStreamError,
-    onMessageCreated: (m) => {
-      dispatchStreamEvent({ type: "message_created", message: m });
-      if (m.senderType === "agent") scheduleWorktreeRefresh(topicId);
-    },
-    onDelta: (d) => {
-      dispatchStreamEvent(
-        { type: "delta", delta: d },
-        { agentId: d.agentId, timestamp: d.timestamp, messageId: d.messageId },
-      );
-    },
-    onToolEvent: (d) => {
-      dispatchStreamEvent(
-        { type: "tool_event", data: d },
-        { agentId: d.agentId, timestamp: d.event.timestamp, messageId: d.messageId },
-      );
-    },
-    onToolProgress: (d) => {
-      dispatchStreamEvent(
-        { type: "tool_progress", data: d },
-        { agentId: d.agentId, timestamp: d.timestamp, messageId: d.messageId },
-      );
-    },
-    onMessageWorksUpdated: ({ messageId, workRefs }) =>
-      dispatchStreamEvent({ type: "message_works_updated", data: { messageId, workRefs } }),
-    onMessageUsageUpdated: ({ messageId, usage }) =>
-      dispatchStreamEvent({ type: "message_usage_updated", data: { messageId, usage } }),
-    onMessageDone: (done) => {
-      dispatchStreamEvent({ type: "message_done", message: done });
-      scheduleWorktreeRefresh(topicId);
-    },
-    onMessageDeleted: ({ messageId }) => dispatchStreamEvent({ type: "message_deleted", messageId }),
+    ...buildCoreTopicMessageHandlers({
+      dispatchStreamEvent,
+      onAfterMessageCreated: (m) => {
+        if (m.senderType === "agent") scheduleWorktreeRefresh(topicId);
+      },
+      onAfterMessageDone: () => scheduleWorktreeRefresh(topicId),
+    }),
     ...buildTopicMetaEventHandlers(params),
   };
 }

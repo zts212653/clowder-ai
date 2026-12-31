@@ -80,3 +80,24 @@ export function buildRoutingRefreshKey(
     .map((a) => `${a.id}:${isAgentReady(a) ? 1 : 0}:${a.quotaExhausted ? 1 : 0}:${a.name}`)
     .join(",")}`;
 }
+
+export function buildSpawnedByMessageMap(allTopics: Topic[], topicId: string): Map<string, Topic[]> {
+  const map = new Map<string, Topic[]>();
+  for (const t of allTopics) {
+    if (t.archived) continue;
+    if (t.sourceTopicId === topicId && t.sourceMessageId) {
+      const arr = map.get(t.sourceMessageId);
+      if (arr) arr.push(t);
+      else map.set(t.sourceMessageId, [t]);
+    }
+  }
+  return map;
+}
+
+export function findLastStreamingPublicMessage(orderedMessages: Message[]): Message | null {
+  for (let i = orderedMessages.length - 1; i >= 0; i -= 1) {
+    const m = orderedMessages[i];
+    if (m.status === "streaming" && m.channel !== "dm") return m;
+  }
+  return null;
+}

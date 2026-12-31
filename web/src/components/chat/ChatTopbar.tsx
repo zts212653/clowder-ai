@@ -37,6 +37,12 @@ export interface ChatGroupContext {
   group: CatGroupView;
   myDeviceId: string;
   friends?: readonly FriendView[];
+  showRailToggle?: boolean;
+  onToggleRail?: () => void;
+  privateThreadOpen?: boolean;
+  privateThreadCount?: number;
+  privateThreadWorking?: boolean;
+  onTogglePrivateThread?: () => void;
   onOpenInvite: () => void;
   onOpenSafetySettings?: () => void;
   onTightenWakePolicy?: (groupId: string) => Promise<void>;
@@ -639,6 +645,8 @@ export function ChatTopbar({
             myDeviceId={groupCtx.myDeviceId}
             friends={groupCtx.friends}
             pinned={Boolean(topic.pinned)}
+            showRailToggle={groupCtx.showRailToggle}
+            onToggleRail={groupCtx.onToggleRail}
             onRenameGroup={onRenameTopic}
             onTogglePin={onTogglePin}
             onOpenInspector={onToggleScene}
@@ -692,6 +700,10 @@ export function ChatTopbar({
               group={groupCtx.group}
               myDeviceId={groupCtx.myDeviceId}
               sceneOpen={sceneOpen}
+              privateThreadOpen={groupCtx.privateThreadOpen}
+              privateThreadCount={groupCtx.privateThreadCount}
+              privateThreadWorking={groupCtx.privateThreadWorking}
+              onTogglePrivateThread={groupCtx.onTogglePrivateThread}
               onMentionCat={(text) => onMentionGroupCat?.(text)}
               onOpenInvite={groupCtx.onOpenInvite}
               onOpenSafetySettings={groupCtx.onOpenSafetySettings}
