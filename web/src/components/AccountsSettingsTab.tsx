@@ -10,6 +10,7 @@ import { AccountsRail } from "./accounts/AccountsRail";
 import { AddAccountModal } from "./accounts/AddAccountModal";
 import { PlatformAccountsWorkspace } from "./accounts/PlatformAccountsWorkspace";
 import {
+  accountSections,
   canAddAccount,
   platformAdapters,
   type AddEntityKind,
@@ -31,8 +32,9 @@ interface AccountsSettingsTabProps {
   onAccountsChanged?: () => void;
 }
 
-function useAccountsViewModel(state: ReturnType<typeof useAccountsSnapshot>) {
-  const { adapters, accounts, providers, adapterMap, selection } = state;
+function useAccountsViewModel(state: ReturnType<typeof useAccountsSnapshot>, agents: Agent[]) {
+  const { adapters, providers, adapterMap, selection } = state;
+  const { visible: accounts, previous } = useMemo(() => accountSections(state.accounts, agents), [state.accounts, agents]);
 
   const accountsByAdapter = useMemo(() => {
     const m = new Map<string, AccountView[]>();
@@ -94,6 +96,7 @@ function useAccountsViewModel(state: ReturnType<typeof useAccountsSnapshot>) {
     currentAdapterId,
     currentCap,
     platformAccounts,
+    previousLogins: previous.filter(a => a.adapter === currentAdapterId),
   };
 }
 
@@ -229,6 +232,7 @@ function AccountsMainWorkspace({
       snap={state.snap}
       cap={vm.currentCap}
       platformAccounts={vm.platformAccounts}
+      previousLogins={vm.previousLogins}
       agents={agents}
       initialFocusAccountId={initialProvider?.kind === "account" ? initialProvider.id : undefined}
       switchTick={state.switchTick}
@@ -327,7 +331,7 @@ export function AccountsSettingsTab({
     onAccountsChanged,
     onRequestAddModal: handleRequestAddModal,
   });
-  const vm = useAccountsViewModel(state);
+  const vm = useAccountsViewModel(state, agents);
   const { snap, loading, selection, setSelection, accounts, providers, adapterMap } = state;
   const { openAddModal, handleSelectAdapter, handleSelectProvider, handleCloseAddModal } =
     useAccountsRailHandlers(state, vm, setAddModal);

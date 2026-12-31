@@ -2,6 +2,7 @@ import type {
   APIProviderView,
   AccountQuotaWindow,
   AccountView,
+  Agent,
   AccountsSnapshot,
   AdapterAccountCapability,
 } from "../../lib/api";
@@ -137,13 +138,25 @@ export function platformAdapters(
   return adapters.filter((cap) => hasAccountWorkspace(cap, accounts, dismissedLive));
 }
 
+// Keep explicit bindings manageable even if the server recognizes an older login.
+export function accountSections(accounts: AccountView[], agents: Pick<Agent, "accountId" | "routes">[]) {
+  const visible: AccountView[] = [], previous: AccountView[] = [];
+  for (const a of accounts) {
+    if (a.previousLogin && !a.active && a.lapsed && !agents.some(ag =>
+      ag.accountId === a.id || ag.routes?.some(r => r.accountId === a.id))) {
+      previous.push(a);
+    } else visible.push(a);
+  }
+  return { visible, previous };
+}
+
 export function memberAccountOptions(data: AccountsSnapshot | null, adapter: string, boundId: string) {
   const cap = data?.adapters.find((a) => a.id === adapter);
   const isBYOK = Boolean(cap?.acceptsApiProviders);
   const accounts = data?.accounts ?? [];
   const providerProfiles = isBYOK && cap?.source !== "plugin";
   const adapterAccounts = accounts.filter(
-    (a) => a.adapter === adapter && (!providerProfiles || a.authKind === "oauth" || a.id === boundId),
+    (a) => a.adapter === adapter && (a.id === boundId || (!a.previousLogin && (!providerProfiles || a.authKind === "oauth"))),
   );
   const canManage = isBYOK || (!!cap && hasAccountWorkspace(cap, accounts, data?.dismissedLive));
   return { adapterAccounts, canManage, isBYOK };

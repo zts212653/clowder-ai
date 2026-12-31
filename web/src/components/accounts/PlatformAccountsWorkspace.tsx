@@ -8,12 +8,14 @@ import { AVATAR_SIZE, AgentAvatar, HarnessGlyph } from "../../ui/AgentAvatar";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { AccountCard } from "./AccountCard";
 import { AccountReorderRow } from "./AccountReorderRow";
-import { canAddAccount, type AddTabMode } from "./accountUtils";
+import { AccountManageDrawer } from "./AccountManageDrawer";
+import { canAddAccount, fmtDateShort, fmtSourceLabel, type AddTabMode } from "./accountUtils";
 
 export interface PlatformAccountsWorkspaceProps {
   snap: AccountsSnapshot | null;
   cap: AdapterAccountCapability;
   platformAccounts: AccountView[];
+  previousLogins: AccountView[];
   agents: Agent[];
   initialFocusAccountId?: string;
   switchTick: number;
@@ -198,7 +200,7 @@ function PlatformAccountsEmpty({
 }
 
 function PlatformAccountsListBody({
-  snap, cap, platformAccounts, boundAgentsByAccount,
+  snap, cap, platformAccounts, previousLogins, boundAgentsByAccount,
   busySwitchId, busyRefreshAll, busyRefreshIds, busyRediscover,
   canFold, isOpen, managedAccId,
   onRediscoverLive, onToggleFold, onToggleManage, onCloseManage,
@@ -207,6 +209,7 @@ function PlatformAccountsListBody({
   snap: AccountsSnapshot | null;
   cap: AdapterAccountCapability;
   platformAccounts: AccountView[];
+  previousLogins: AccountView[];
   boundAgentsByAccount: Map<string, Agent[]>;
   busySwitchId: string;
   busyRefreshAll: boolean;
@@ -299,7 +302,8 @@ function PlatformAccountsListBody({
                 onCloseManage={onCloseManage}
                 onSwitch={onSwitch}
                 onRefreshOne={onRefreshOne}
-                onReauth={canAddAccount(cap) ? (account, mode) => onOpenAdd(account.adapter, mode, account.alias) : undefined}
+                onReauth={canAddAccount(cap) ? (account, mode) =>
+                  onOpenAdd(account.adapter, mode, account.alias === account.user ? "" : account.alias) : undefined}
                 onOpenTrend={onOpenTrend}
                 onCommitAlias={onCommitAlias}
                 onToggleInPool={onToggleInPool}
@@ -310,12 +314,31 @@ function PlatformAccountsListBody({
           </AccountReorderRow>
         );
       })}
+      {previousLogins.length > 0 && (
+        <details key={cap.id} className="acct-previous">
+          <summary>{L(`当前账号的旧登录记录（${previousLogins.length}）`, `Previous logins for the active account (${previousLogins.length})`)}</summary>
+          {previousLogins.map(acc => (
+            <div key={acc.id} id={"account-" + acc.id} className="acct-previous-row">
+              <span>{fmtDateShort(acc.seenAt)} · {acc.alias}</span>
+              <button type="button" className="btn btn-sm" onClick={() => onToggleManage(acc.id)}>
+                {L("管理", "Manage")}
+              </button>
+              {managedAccId === acc.id && (
+                <AccountManageDrawer
+                  acc={acc} cap={cap} sourceText={fmtSourceLabel(acc, cap.label)} canFold={false}
+                  onClose={onCloseManage} onCommitAlias={onCommitAlias} onToggleInPool={onToggleInPool} onDelete={onDelete}
+                />
+              )}
+            </div>
+          ))}
+        </details>
+      )}
     </div>
   );
 }
 
 export function PlatformAccountsWorkspace({
-  snap, cap, platformAccounts, agents, initialFocusAccountId, switchTick,
+  snap, cap, platformAccounts, previousLogins, agents, initialFocusAccountId, switchTick,
   busySwitchId, busyRefreshAll, busyRefreshIds, busyRediscover, busyImport,
   onOpenAdd, onToggleAutoSwitch, onRediscoverLive, onImportMagpie,
   onSwitch, onRefreshOne, onOpenTrend, onCommitAlias, onToggleInPool, onDelete, busyReorder = false, onReorder,
@@ -339,7 +362,11 @@ export function PlatformAccountsWorkspace({
 
   const focusIdRef = useRef(initialFocusAccountId ?? "");
   useEffect(() => {
-    if (focusIdRef.current && focusQuotaCard("account-" + focusIdRef.current)) {
+    if (!focusIdRef.current) return;
+    const target = "account-" + focusIdRef.current;
+    const history = document.getElementById(target)?.closest("details");
+    if (history) history.open = true;
+    if (focusQuotaCard(target)) {
       focusIdRef.current = "";
     }
   }, [platformAccounts]);
@@ -390,7 +417,7 @@ export function PlatformAccountsWorkspace({
         />
       ) : (
         <PlatformAccountsListBody
-          snap={snap} cap={cap} platformAccounts={platformAccounts}
+          snap={snap} cap={cap} platformAccounts={platformAccounts} previousLogins={previousLogins}
           boundAgentsByAccount={boundAgentsByAccount}
           busySwitchId={busySwitchId} busyRefreshAll={busyRefreshAll}
           busyRefreshIds={busyRefreshIds} busyRediscover={busyRediscover}
