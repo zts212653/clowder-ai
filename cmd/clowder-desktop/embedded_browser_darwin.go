@@ -18,6 +18,7 @@ void clowderEBAction(void *hostPtr, const char *tabIDC, int kind);
 void clowderEBDestroyTab(void *hostPtr, const char *tabIDC);
 int clowderEBReloadIfFocused(void *hostPtr);
 void clowderEBClose(void *hostPtr);
+void clowderNavInstall(void *nsWindowPtr);
 */
 import "C"
 
@@ -261,6 +262,8 @@ var browser *browserHost
 
 func supportsEmbeddedBrowserPlatform() bool { return true }
 
+func installSideButtons(win unsafe.Pointer) { C.clowderNavInstall(win) }
+
 func installBrowser(b *desktopBridge, win *application.WebviewWindow) {
 	browser = &browserHost{
 		win:    win,
@@ -294,6 +297,7 @@ func installBrowser(b *desktopBridge, win *application.WebviewWindow) {
 	// without guaranteeing cleanup effects or outstanding HTTP calls run.
 	win.OnWindowEvent(events.Mac.WebViewDidFinishNavigation, func(*application.WindowEvent) {
 		application.InvokeAsync(func() {
+			installSideButtons(win.NativeWindow())
 			browser.resetSessionTabs()
 		})
 	})

@@ -732,6 +732,8 @@ void clowderEBAction(void *hostPtr, const char *tabIDC, int kind) {
     });
 }
 
+#include "embedded_nav_darwin.h"
+
 void clowderEBDestroyTab(void *hostPtr, const char *tabIDC) {
     if (hostPtr == NULL || tabIDC == NULL) return;
     NSString *tabID = [NSString stringWithUTF8String:tabIDC];
