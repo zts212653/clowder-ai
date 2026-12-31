@@ -60,6 +60,10 @@ export function useAppNavigationState(hostScope: string) {
     setMountedChatTopicId(topicId);
   }, []);
   const [creatingNewTopic, setCreatingNewTopic] = useState(initialNav.selection.creatingNewTopic);
+  const [loopDraft, setLoopDraft] = useState<{ key: string; title: string }>();
+  useEffect(() => {
+    if (!creatingNewTopic) setLoopDraft(undefined);
+  }, [creatingNewTopic]);
   const [newTopicFocusTick, setNewTopicFocusTick] = useState(0);
   const [newTopicPresetProject, setNewTopicPresetProject] = useState<{
     projectId: string | null;
@@ -139,7 +143,8 @@ export function useAppNavigationState(hostScope: string) {
   }, [resetSecondaryViews]);
 
   const startNewTopic = useCallback(
-    (projectId?: string | null) => {
+    (projectId?: string | null, loop?: typeof loopDraft) => {
+      setLoopDraft(loop);
       onLeaveSocialSpaceRef.current(false);
       setInboxOpen(false);
       resetSecondaryViews();
@@ -187,7 +192,7 @@ export function useAppNavigationState(hostScope: string) {
     activeWorkId: activeWork.id, setActiveWorkId,
     activeWorkVersion: activeWork.version, setActiveWorkVersion,
     activeTopicId, setActiveTopicId, mountedChatTopicId, reportChatCanvasMounted, creatingNewTopic, setCreatingNewTopic,
-    newTopicFocusTick, newTopicPresetProject,
+    loopDraft: creatingNewTopic ? loopDraft : undefined, newTopicFocusTick, newTopicPresetProject,
     activeTopicIdRef, creatingNewTopicRef, spaceMemoryRef, navFlagsRef,
     windowFocusedRef, closeRefPickerRef, onLeaveSocialSpaceRef,
     initialJump: initialNav.jump,

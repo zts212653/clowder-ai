@@ -140,6 +140,15 @@
   padding: 8px 24px 16px;
 }
 
+.draft-loop-title {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-strong);
+  font: inherit;
+}
+
 .draft-dock-inner {
   width: 100%;
   max-width: var(--reading-pref, 720px);

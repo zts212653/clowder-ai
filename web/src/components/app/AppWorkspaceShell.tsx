@@ -37,7 +37,8 @@ import type { useTopicWorktrees } from "../../hooks/useTopicWorktrees";
 import type { useWorkspaceData } from "../../hooks/useWorkspaceData";
 import { api, isSocialChatTopic, type Approval, type Topic, type Work } from "../../lib/api";
 import { toast } from "../../lib/toast";
-import { newTopicDraftKey, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure, updateTopicDraft } from "../../lib/draftStore";
+import { loopDraftText } from "../../lib/loopDraft";
+import { getTopicDraft, EMPTY_DRAFT, newTopicDraftKey, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure, updateTopicDraft } from "../../lib/draftStore";
 import { relayClient } from "../../lib/relayClient";
 import { SIDEBAR_WIDTH_SPEC, writeSavedPaneWidth } from "../../lib/paneWidth";
 import type { SidebarSocialItem } from "../../lib/sidebarCatGroups";
@@ -75,6 +76,7 @@ export interface AppWorkspaceShellProps {
     setActiveTopicId: (id: string | null) => void;
     reportChatCanvasMounted: (topicId: string | null, expectedPrevId?: string) => void;
     setCreatingNewTopic: (v: boolean) => void;
+    loopDraft?: { key: string; title: string };
     newTopicFocusTick: number;
     newTopicPresetProject: { projectId: string | null; tick: number } | null;
     resolvingTopic: boolean;
@@ -92,7 +94,7 @@ export interface AppWorkspaceShellProps {
     openPluginSlot: (slotKey: string) => void;
     returnToChatView: () => void;
     toggleInboxDrawer: () => void;
-    startNewTopic: (projectId?: string | null) => void;
+    startNewTopic: (projectId?: string | null, loop?: { key: string; title: string }) => void;
   };
   activeTopic: Topic | null;
   activeTopicWorks: Work[];
@@ -161,7 +163,7 @@ function buildSidebarHandlers(props: Pick<SidebarSlotProps, "nav" | "workspace" 
       }
     },
     onInsertTopicRef: (t: Topic) => {
-      const targetDraftKey = nav.showDraftCanvas ? newTopicDraftKey(relayClient.getActiveHostId()) : nav.activeTopicId;
+      const targetDraftKey = nav.showDraftCanvas ? nav.loopDraft?.key ?? newTopicDraftKey(relayClient.getActiveHostId()) : nav.activeTopicId;
       if (targetDraftKey) insertDraftInlineTokens(targetDraftKey, [buildTopicDeepLink(t.id)]);
     },
   };
@@ -539,6 +541,7 @@ function AppNewTopicDraftSlot({
   }, []);
   return (
     <NewTopicDraft
+      loopDraft={nav.loopDraft}
       projects={workspace.projects}
       agents={workspace.agents}
       harnesses={extras.harnesses}
@@ -651,6 +654,13 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
 
   const renderTopicPane = (topic: Topic) => (
     <TopicWorkbenchPane
+      onNewTopicFromLoop={(loop) => {
+        const key = newTopicDraftKey(relayClient.getActiveHostId()) + ":loop:" + loop.id;
+        if (getTopicDraft(key) === EMPTY_DRAFT) {
+          updateTopicDraft(key, { text: loopDraftText(loop), attachments: [] });
+        }
+        nav.startNewTopic(undefined, { key, title: loop.title });
+      }}
       activeTopic={topic}
       activeTopicWorks={activeTopicWorks}
       approvalsById={approvalsById}
@@ -725,6 +735,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
           renderTopicPane(activeTopic)
         ) : (
           <AppNewTopicDraftSlot
+            key={nav.loopDraft?.key}
             nav={nav}
             workspace={workspace}
             modals={modals}

@@ -30,6 +30,7 @@ interface CompanionLoopsTabProps {
   ) => Promise<void>;
   onDeleteLoop: (id: string) => Promise<void>;
   onQuoteLoop: (loop: CompanionOpenLoop) => void;
+  onNewTopicFromLoop: (loop: CompanionOpenLoop) => void;
   onOpenTopic?: (topicId: string) => void;
 }
 
@@ -104,6 +105,7 @@ function CompanionPendingLoopRow({
   onPatchLoop,
   onDeleteLoop,
   onQuoteLoop,
+  onNewTopicFromLoop,
   onOpenTopic,
 }: {
   lp: CompanionOpenLoop;
@@ -111,6 +113,7 @@ function CompanionPendingLoopRow({
   onPatchLoop: CompanionLoopsTabProps["onPatchLoop"];
   onDeleteLoop: (id: string) => Promise<void>;
   onQuoteLoop: (loop: CompanionOpenLoop) => void;
+  onNewTopicFromLoop: (loop: CompanionOpenLoop) => void;
   onOpenTopic?: (topicId: string) => void;
 }) {
   const { L, resolvedLocale } = useI18n();
@@ -156,6 +159,15 @@ function CompanionPendingLoopRow({
           >
             <ChatBubbleIcon size={11} />
             <span>{L("现在聊", "Chat now")}</span>
+          </button>
+          <button
+            type="button"
+            className="comp-tiny-btn"
+            title={L("在新话题草稿中展开", "Open in a new topic draft")}
+            onClick={() => onNewTopicFromLoop(lp)}
+          >
+            <Plus size={11} />
+            <span>{L("新会话", "New chat")}</span>
           </button>
           <button
             type="button"
@@ -334,6 +346,7 @@ export function CompanionLoopsTab(p: CompanionLoopsTabProps) {
               onPatchLoop={p.onPatchLoop}
               onDeleteLoop={p.onDeleteLoop}
               onQuoteLoop={p.onQuoteLoop}
+          onNewTopicFromLoop={p.onNewTopicFromLoop}
               onOpenTopic={p.onOpenTopic}
             />
           ))
