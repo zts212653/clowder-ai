@@ -124,6 +124,13 @@ func TestSchedulesCRUDAndRunNow(t *testing.T) {
 	if got, err := st.UpdateSchedule(ctx, stale); err != nil || got.LastStatus != "" || got.LastCheckStatus != "" {
 		t.Fatalf("stale save restored errors: %+v %v", got, err)
 	}
+	// Model a run that is bound to its topic and still working. Topic-updated
+	// hooks run in their own goroutines (eng.Wait does not cover them), so a late
+	// hook from the RunNow turn or the dismissal above would settle running -> ok
+	// if the topic were left idle here.
+	if _, err := st.UpdateTopicStatus(ctx, topic, store.TopicWorking, "", ""); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.UpdateScheduleRunState(ctx, id, nil, "running", "", topic, topic); err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +140,8 @@ func TestSchedulesCRUDAndRunNow(t *testing.T) {
 	if _, err := st.UpdateSchedule(ctx, stale); err != nil {
 		t.Fatal(err)
 	}
+	// Replay such a late hook through the real callback; it must leave the run untouched.
+	srv.scheduler.ObserveTopicUpdate(store.Topic{ID: topic, Status: store.TopicIdle})
 	patched = store.Schedule{}
 	patchJSON(t, h, url, dismiss, &patched)
 	if patched.LastStatus != "running" || patched.LastCheckStatus != "error" {
@@ -145,6 +154,9 @@ func TestSchedulesCRUDAndRunNow(t *testing.T) {
 	patchJSON(t, h, url, dismiss, &patched)
 	if patched.LastStatus != "ok" || patched.LastCheckStatus != "" || patched.LastCheckSummary != "" {
 		t.Fatalf("unexpected check dismissal: %+v", patched)
+	}
+	if _, err := st.UpdateTopicStatus(ctx, topic, store.TopicIdle, "", ""); err != nil {
+		t.Fatal(err)
 	}
 	getJSON(t, h, url+"/runs", &runsPayload)
 	if len(runsPayload.Runs) != 1 || runsPayload.Runs[0].TopicID != topic {
