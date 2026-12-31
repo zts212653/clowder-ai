@@ -207,7 +207,14 @@ export async function withViteSSR<T>(fn: (vite: ViteDevServer) => Promise<T>): P
     }],
   });
   const vite = await sharedVite;
-  if (sharedViteUses++ > 0) vite.moduleGraph.invalidateAll();
+  if (sharedViteUses++ > 0) {
+    // Vite drops transforms started in the same millisecond as an invalidation, so on fast machines invalidateAll()
+    // lets one module evaluate twice and split its state. Backdate the invalidation instead.
+    const graph = vite.environments.ssr.moduleGraph;
+    const seen = new Set<Parameters<typeof graph.invalidateModule>[0]>();
+    const before = Date.now() - 1;
+    graph.idToModuleMap.forEach((mod) => graph.invalidateModule(mod, seen, before));
+  }
   return await fn(vite);
 }
 
