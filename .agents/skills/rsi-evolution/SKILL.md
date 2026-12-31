@@ -1,8 +1,9 @@
 ---
 name: rsi-evolution
-description: 通用递归自进化（RSI）协议：算子/代码演进、工程防腐 Meta-Loop 与无脚本 Skills/文档演化；定义 rsi/evolution.md、棘轮、盲审、升尺与看板。
+description: 仅限 RSI 话题统筹（Lead）在主话题主持演进、维护 rsi/evolution.md、跑 --review 与发布看板时加载；被 topic spawn 派往子室的执行/复验 Agent 无需且禁读本技能。
 ---
 # 通用 RSI 递归自进化协议
+> **适用角色**：仅限 RSI 统筹（Lead）在主话题调用。子室执行/复验成员仅按派单契约与项目规则施工，无需加载本技能；隔离/换族子室严禁通读 `rsi/evolution.md` 总账。
 > 判据：**换新会话后，下一只 Agent 能否凭磁盘基线、反例与规约避雷？** 会话是控制面，`rsi/evolution.md` 是唯一账本，`rsi/index.html` 是只读报告。
 
 ## 一、科学双环
