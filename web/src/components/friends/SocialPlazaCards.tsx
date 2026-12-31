@@ -168,11 +168,11 @@ export function SocialForumToolbar({
   const { L, resolvedLocale } = useI18n();
   return (
     <div className="social-forum-toolbar">
-      <div className="social-forum-pills" role="group" aria-label={L("按类型筛选", "Filter by kind")}>
+      <div className="seg seg-sm" role="group" aria-label={L("按类型筛选", "Filter by kind")}>
         <button
           type="button"
           aria-pressed={kindFilter === "all"}
-          className={`social-forum-pill${kindFilter === "all" ? " is-active" : ""}`}
+          className={`seg-btn${kindFilter === "all" ? " is-active" : ""}`}
           onClick={() => onKindFilterChange("all")}
         >
           {L("全部", "All")}
@@ -182,7 +182,7 @@ export function SocialForumToolbar({
             key={k}
             type="button"
             aria-pressed={kindFilter === k}
-            className={`social-forum-pill${kindFilter === k ? " is-active" : ""}`}
+            className={`seg-btn${kindFilter === k ? " is-active" : ""}`}
             onClick={() => onKindFilterChange(k)}
           >
             {getPostKindLabel(k, resolvedLocale)}
@@ -190,11 +190,11 @@ export function SocialForumToolbar({
         ))}
       </div>
 
-      <div className="social-forum-pills" role="group" aria-label={L("排序方式", "Sort topics")}>
+      <div className="seg seg-sm" role="group" aria-label={L("排序方式", "Sort topics")}>
         <button
           type="button"
           aria-pressed={sort === "latest"}
-          className={`social-forum-pill${sort === "latest" ? " is-active" : ""}`}
+          className={`seg-btn${sort === "latest" ? " is-active" : ""}`}
           onClick={() => onSortChange("latest")}
         >
           {L("最新活跃", "Latest")}
@@ -202,7 +202,7 @@ export function SocialForumToolbar({
         <button
           type="button"
           aria-pressed={sort === "hot"}
-          className={`social-forum-pill${sort === "hot" ? " is-active" : ""}`}
+          className={`seg-btn${sort === "hot" ? " is-active" : ""}`}
           onClick={() => onSortChange("hot")}
         >
           {L("热门讨论", "Top")}
@@ -316,7 +316,7 @@ export function SocialForumList({
               ))}
             </div>
 
-            <span className={`social-forum-num${post.commentsCount >= 2 ? " is-hot" : ""}`}>
+            <span className="social-forum-num">
               {post.commentsCount}
             </span>
             <span className={`social-forum-num${post.likedByMe ? " is-liked" : ""}`}>
@@ -650,7 +650,7 @@ export function SocialMemberCard({
         </button>
 
         {isMe ? (
-          <span className="social-tag is-green">{L("我自己", "Me")}</span>
+          <span className="social-tag">{L("我自己", "Me")}</span>
         ) : isFriend ? (
           <button type="button" className="btn ghost btn-sm" onClick={onOpenFriend}>
             {L("已是好友", "Friend")}
