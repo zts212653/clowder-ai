@@ -11,6 +11,7 @@ import {
   formatSourceMessageSnippet,
   getSocialThreadMaxWidth,
   resolveActiveThreadTopicId,
+  resolvePinnedThreadTopic,
   shouldCollapseSocialRailForThread,
 } from "../src/lib/socialThreadPane.ts";
 
@@ -79,6 +80,43 @@ test("resolveActiveThreadTopicId prefers valid remembered topic and falls back t
   assert.equal(resolveActiveThreadTopicId({ derivedTopics: derived, rememberedId: "tp-arch", allTopics: all }), "tp-a");
   assert.equal(resolveActiveThreadTopicId({ derivedTopics: derived, rememberedId: "tp-soc", allTopics: all }), "tp-a");
   assert.equal(resolveActiveThreadTopicId({ derivedTopics: [], rememberedId: null, allTopics: all }), null);
+});
+
+test("resolvePinnedThreadTopic keeps open detail pinned when sibling becomes working and never silently jumps on disappearance", () => {
+  const socialId = "tp-group-1";
+  const topicA = makeTopic({
+    id: "tp-a",
+    sourceTopicId: socialId,
+    status: "idle",
+    lastActivityAt: "2026-12-31T10:00:00.000Z",
+  });
+  const topicBWorking = makeTopic({
+    id: "tp-b",
+    sourceTopicId: socialId,
+    status: "working",
+    lastActivityAt: "2026-12-31T09:00:00.000Z",
+  });
+  // B sorts ahead of A because it is working.
+  const derived = collectDerivedPrivateTopics([topicA, topicBWorking], socialId);
+  assert.deepEqual(
+    derived.map((t) => t.id),
+    ["tp-b", "tp-a"],
+  );
+  // Pinned A must stay on A despite B sorting first.
+  assert.equal(
+    resolvePinnedThreadTopic({ pinnedId: "tp-a", derivedTopics: derived, allTopics: derived })?.id,
+    "tp-a",
+  );
+  // If pinned A is archived/deleted, return null (list fallback) rather than silently jumping to B.
+  assert.equal(
+    resolvePinnedThreadTopic({ pinnedId: "tp-a", derivedTopics: [topicBWorking], allTopics: [topicBWorking] }),
+    null,
+  );
+  // Unpinned state never silently grabs derivedTopics[0].
+  assert.equal(
+    resolvePinnedThreadTopic({ pinnedId: null, derivedTopics: derived, allTopics: derived }),
+    null,
+  );
 });
 
 test("narrow viewport rail collapse and width clamping respect bounds", () => {

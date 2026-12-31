@@ -78,6 +78,7 @@ export interface TopicWorkbenchPaneProps {
   onTogglePin: (topic: Topic) => Promise<void>;
   onToggleMute: (topic: Topic) => Promise<void>;
   onChatCanvasMounted?: (topicId: string | null, expectedPrevId?: string) => void;
+  windowFocused?: boolean;
   socialRailVisible?: boolean;
   showSocialRailToggle?: boolean;
   onToggleSocialRail?: () => void;
@@ -249,13 +250,6 @@ function TopicChatSlot(
     : h.onRenameTopic;
 
   return (
-    <FeedbackDraftOpenerContext.Provider
-      value={{
-        openPrefill: modals.openFeedbackWithPrefill,
-        openFeedbackTab: () => modals.openSettingsTab("feedback"),
-      }}
-    >
-    <EvolutionDetailOpenerContext.Provider value={modals.setEvolutionDetail}>
     <ChatPane
       readingWidth={prefs.readingWidth}
       onReadingWidth={prefs.setReadingWidth}
@@ -371,8 +365,6 @@ function TopicChatSlot(
       }
       onSwitchCompanionMainCat={h.onSwitchCompanionMainCat}
     />
-    </EvolutionDetailOpenerContext.Provider>
-    </FeedbackDraftOpenerContext.Provider>
   );
 }
 
@@ -453,68 +445,77 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
   };
 
   return (
-    <SaveWorkProvider topicId={activeTopic.id} open={openWorkLibrary}>
-      <FileActionProvider
-        topicId={activeTopic.id}
-        projects={activeTopic.projects}
-        hostOS={prefs.hostOS}
-        onOpenFileTab={(fileRef) =>
-          workbench.openWorkbenchTab(activeTopic.id, makeFileCenterTab(fileRef, activeTopic.projects))
-        }
-        onQuoteFile={workbench.quoteInlineInChat}
-        onRevealInFileTree={(absPath) => {
-          let matchedDerived: BrowsingWorktree | null = null;
-          for (const repo of props.worktrees.worktreeRepos) {
-            const wt = repo.worktrees.find((w) => !w.isMain && !w.prunable && isPathUnderRoot(absPath, w.path));
-            if (wt) {
-              matchedDerived = { projectId: repo.projectId, path: wt.path, branch: wt.branch, dirName: wt.dirName };
-              break;
+    <FeedbackDraftOpenerContext.Provider
+      value={{
+        openPrefill: props.modals.openFeedbackWithPrefill,
+        openFeedbackTab: () => props.modals.openSettingsTab("feedback"),
+      }}
+    >
+      <EvolutionDetailOpenerContext.Provider value={props.modals.setEvolutionDetail}>
+        <SaveWorkProvider topicId={activeTopic.id} open={openWorkLibrary}>
+          <FileActionProvider
+            topicId={activeTopic.id}
+            projects={activeTopic.projects}
+            hostOS={prefs.hostOS}
+            onOpenFileTab={(fileRef) =>
+              workbench.openWorkbenchTab(activeTopic.id, makeFileCenterTab(fileRef, activeTopic.projects))
             }
-          }
-          if (matchedDerived) props.worktrees.setBrowseWorktree(matchedDerived);
-          else if (props.worktrees.browseWorktree && activeTopic.projects.some((p) => isPathUnderRoot(absPath, p.path))) {
-            props.worktrees.setBrowseWorktree(null);
-          }
-          workbench.setSceneExpanded(false);
-          workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(selectTab(curr), true));
-          workbench.setRevealTreeTarget((prev) => ({ path: absPath, seq: (prev?.seq ?? 0) + 1 }));
-        }}
-      >
-        <TopicLinkProvider value={socialTopicLinkValue}>
-          <OpenVisualContext.Provider value={workbench.openVisualTab}>
-            <InboxFeedback.Provider value={workbench.feedback}>
-              <TopicChatSlot
-                {...props}
-                activeGroup={activeGroup}
-                threadPane={threadPane}
-                onSocialSelectTopic={threadPane.handleSocialSelectTopic}
-                onOpenGroupInvite={() => setGroupInviteOpen(true)}
-                onOpenGroupSafetySettings={handleOpenGroupSafetySettings}
-                onTightenGroupWakePolicy={handleTightenGroupWakePolicy}
-                onTightenFriendPolicy={handleTightenFriendPolicy}
-              />
-            </InboxFeedback.Provider>
-          </OpenVisualContext.Provider>
-        </TopicLinkProvider>
-        <TopicRightPaneSlot
-          props={props}
-          activeGroup={activeGroup}
-          threadPane={threadPane}
-          groupFocusSafetyTick={groupFocusSafetyTick}
-        />
-        {groupInviteOpen && activeGroup && !isDirectFriendGroup(activeGroup, myDeviceId) && (
-          <Suspense fallback={null}>
-            <GroupCreateModal
-              mode="invite"
-              group={activeGroup}
-              friends={extras.friendsSnapshot?.friends ?? []}
-              agents={workspace.agents}
-              onClose={() => setGroupInviteOpen(false)}
-              onInvited={extras.setGroupsSnapshot}
+            onQuoteFile={workbench.quoteInlineInChat}
+            onRevealInFileTree={(absPath) => {
+              let matchedDerived: BrowsingWorktree | null = null;
+              for (const repo of props.worktrees.worktreeRepos) {
+                const wt = repo.worktrees.find((w) => !w.isMain && !w.prunable && isPathUnderRoot(absPath, w.path));
+                if (wt) {
+                  matchedDerived = { projectId: repo.projectId, path: wt.path, branch: wt.branch, dirName: wt.dirName };
+                  break;
+                }
+              }
+              if (matchedDerived) props.worktrees.setBrowseWorktree(matchedDerived);
+              else if (props.worktrees.browseWorktree && activeTopic.projects.some((p) => isPathUnderRoot(absPath, p.path))) {
+                props.worktrees.setBrowseWorktree(null);
+              }
+              workbench.setSceneExpanded(false);
+              workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(selectTab(curr), true));
+              workbench.setRevealTreeTarget((prev) => ({ path: absPath, seq: (prev?.seq ?? 0) + 1 }));
+            }}
+          >
+            <TopicLinkProvider value={socialTopicLinkValue}>
+              <OpenVisualContext.Provider value={workbench.openVisualTab}>
+                <InboxFeedback.Provider value={workbench.feedback}>
+                  <TopicChatSlot
+                    {...props}
+                    activeGroup={activeGroup}
+                    threadPane={threadPane}
+                    onSocialSelectTopic={threadPane.handleSocialSelectTopic}
+                    onOpenGroupInvite={() => setGroupInviteOpen(true)}
+                    onOpenGroupSafetySettings={handleOpenGroupSafetySettings}
+                    onTightenGroupWakePolicy={handleTightenGroupWakePolicy}
+                    onTightenFriendPolicy={handleTightenFriendPolicy}
+                  />
+                </InboxFeedback.Provider>
+              </OpenVisualContext.Provider>
+            </TopicLinkProvider>
+            <TopicRightPaneSlot
+              props={props}
+              activeGroup={activeGroup}
+              threadPane={threadPane}
+              groupFocusSafetyTick={groupFocusSafetyTick}
             />
-          </Suspense>
-        )}
-      </FileActionProvider>
-    </SaveWorkProvider>
+            {groupInviteOpen && activeGroup && !isDirectFriendGroup(activeGroup, myDeviceId) && (
+              <Suspense fallback={null}>
+                <GroupCreateModal
+                  mode="invite"
+                  group={activeGroup}
+                  friends={extras.friendsSnapshot?.friends ?? []}
+                  agents={workspace.agents}
+                  onClose={() => setGroupInviteOpen(false)}
+                  onInvited={extras.setGroupsSnapshot}
+                />
+              </Suspense>
+            )}
+          </FileActionProvider>
+        </SaveWorkProvider>
+      </EvolutionDetailOpenerContext.Provider>
+    </FeedbackDraftOpenerContext.Provider>
   );
 }

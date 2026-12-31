@@ -163,6 +163,7 @@ function useChatFileDrag(
   composerRef: RefObject<ComposerHandle | null>,
   handleQuoteFile: (refText: string) => void,
   uploadFilesOnly: boolean,
+  dropTargetId: string,
 ) {
   const { L } = useI18n();
   const [dragMode, setDragMode] = useState<"none" | "files" | "ref">("none");
@@ -179,6 +180,7 @@ function useChatFileDrag(
     if (!supportsDesktopFileDrop()) return;
     return subscribeDesktopFilesDropped((ev) => {
       if (ev.target && ev.target !== "chat") return;
+      if (ev.targetId !== dropTargetId) return;
       if (ev.items.length === 0) return;
       const originTopicId = topicIdRef.current;
       dragDepthRef.current = 0;
@@ -189,7 +191,7 @@ function useChatFileDrag(
         isStale: () => topicIdRef.current !== originTopicId,
       });
     });
-  }, [topicIdRef, composerRef, uploadFilesOnly, L]);
+  }, [topicIdRef, composerRef, uploadFilesOnly, dropTargetId, L]);
 
   const dragHandlers = {
     onDragEnter: (e: DragEvent<HTMLElement>) => {
@@ -227,6 +229,7 @@ function useChatFileDrag(
         clientX: e.clientX,
         clientY: e.clientY,
         target: "chat",
+        targetId: dropTargetId,
         composer: composerRef.current,
         setNotice: setDropNotice,
         L,
@@ -243,11 +246,13 @@ export function useChatDragAndCopy({
   topicIdRef,
   composerRef,
   uploadFilesOnly = false,
+  dropTargetId,
 }: {
   topicId: string;
   topicIdRef: MutableRefObject<string>;
   composerRef: RefObject<ComposerHandle | null>;
   uploadFilesOnly?: boolean;
+  dropTargetId: string;
 }) {
   const copyState = useChatCopyAndReuse(topicIdRef, composerRef, uploadFilesOnly);
   const dragState = useChatFileDrag(
@@ -256,6 +261,7 @@ export function useChatDragAndCopy({
     composerRef,
     copyState.handleQuoteFile,
     uploadFilesOnly,
+    dropTargetId,
   );
   return { ...dragState, ...copyState };
 }

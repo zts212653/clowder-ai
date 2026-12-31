@@ -19,6 +19,7 @@ import {
   type Topic,
   type Work,
 } from "../../lib/api";
+import { insertDraftInlineTokens } from "../../lib/draftStore";
 import { useI18n } from "../../lib/i18n";
 import { DEFAULT_REPLY_FOLD_MODE, type ReplyFoldMode } from "../../lib/messageFold";
 import { formatWeChatTime } from "../../lib/mobileFriends";
@@ -30,18 +31,21 @@ import {
 import { getTopicActivityTimestamp } from "../../lib/topicFilter";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { useUserProfile } from "../../lib/uiStyle";
+import type { PreviewTab } from "../../lib/workbenchTabs";
 import { useQuickTopicStream } from "../../hooks/useQuickTopicStream";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
+import { FileActionProvider } from "../../ui/FileContextMenu";
 import type { HarnessLoginRequest } from "../../ui/HarnessLoginModal";
 import type { OpenWork } from "../../ui/MessageWorkCard";
 import { PaneResizer } from "../../ui/PaneResizer";
+import { SaveWorkProvider } from "../../ui/SaveWork";
 import { TopicLinkProvider, useTopicLinkContext } from "../../ui/TopicLinkContext";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { ChatPane } from "../chat/ChatPane";
 import type { ApprovalResolver } from "../ChatTimelineContext";
+import { OpenVisualContext } from "../markdown/HtmlVisualFrame";
 import "./SocialThreadPane.css";
 
-const EMPTY_PROJECTS: Project[] = [];
 const NOOP = () => {};
 const NOOP_ASYNC = async () => {};
 
@@ -52,6 +56,10 @@ export interface SocialThreadPaneProps {
   viewMode: SocialThreadViewMode;
   derivedTopics: readonly Topic[];
   activeThreadTopic: Topic | null;
+  allTopics: Topic[];
+  hostOS?: string;
+  windowFocused: boolean;
+  manuallyUnreadTopicId?: string | null;
   width: number;
   maxWidth: number;
   spawning: boolean;
@@ -68,11 +76,16 @@ export interface SocialThreadPaneProps {
   onClose: () => void;
   onJumpToSocialMessage: (messageId: string) => void;
   onBringBackToChat: (msg: Message, topicTitle: string) => void;
+  onFocusThreadComposer: () => void;
+  onMarkReadIfVisible: (topicId: string, upToSeq?: number) => Promise<boolean> | boolean | void;
   onTopicUpdated: (updated: Topic) => void;
   onTopicDeleted: (topicId: string) => void;
   onResolveApproval: ApprovalResolver;
-  onOpenFileTab: (fileRef: string) => void;
-  onOpenWork: OpenWork;
+  onOpenWorkLibrary: (workId?: string | null, version?: number | null) => void;
+  onOpenFileInWorkspace: (topicId: string, fileRef: string, projects: Project[]) => void;
+  onRevealFileInWorkspace: (topicId: string, absPath: string) => void;
+  onOpenVisualInWorkspace: (topicId: string, tab: Extract<PreviewTab, { kind: "visual" }>) => void;
+  onOpenWorkInWorkspace: (topicId: string, ...args: Parameters<OpenWork>) => void;
   onRequestHarnessLogin?: (req: HarnessLoginRequest) => void;
   onResizeWidth: (width: number, commit: boolean) => void;
   onResetWidth: () => void;
@@ -229,6 +242,10 @@ function SocialThreadDetailView(props: {
   topic: Topic;
   socialTopicId: string;
   socialMessagesById: ReadonlyMap<string, Message>;
+  allTopics: Topic[];
+  hostOS?: string;
+  windowFocused: boolean;
+  manuallyUnreadTopicId?: string | null;
   agents: Agent[];
   harnesses: DetectedHarness[];
   works: Work[];
@@ -237,19 +254,26 @@ function SocialThreadDetailView(props: {
   focusComposerTick: number;
   onJumpToSocialMessage: (messageId: string) => void;
   onBringBackToChat: (msg: Message, topicTitle: string) => void;
+  onFocusThreadComposer: () => void;
+  onMarkReadIfVisible: (topicId: string, upToSeq?: number) => Promise<boolean> | boolean | void;
   onTopicUpdated: (updated: Topic) => void;
   onTopicDeleted: (topicId: string) => void;
   onResolveApproval: ApprovalResolver;
-  onOpenFileTab: (fileRef: string) => void;
-  onOpenWork: OpenWork;
+  onOpenWorkLibrary: (workId?: string | null, version?: number | null) => void;
+  onOpenFileInWorkspace: (topicId: string, fileRef: string, projects: Project[]) => void;
+  onRevealFileInWorkspace: (topicId: string, absPath: string) => void;
+  onOpenVisualInWorkspace: (topicId: string, tab: Extract<PreviewTab, { kind: "visual" }>) => void;
+  onOpenWorkInWorkspace: (topicId: string, ...args: Parameters<OpenWork>) => void;
   onSelectThreadTopic: (topicId: string) => void;
   onOpenInWorkspace: (topicId: string) => void;
   onRequestHarnessLogin?: (req: HarnessLoginRequest) => void;
 }) {
   const {
-    topic, socialTopicId, socialMessagesById, agents, harnesses, works, approvalsById,
-    replyFoldMode, focusComposerTick, onJumpToSocialMessage, onBringBackToChat,
-    onTopicUpdated, onTopicDeleted, onResolveApproval, onOpenFileTab, onOpenWork,
+    topic, socialTopicId, socialMessagesById, allTopics, hostOS, windowFocused, manuallyUnreadTopicId,
+    agents, harnesses, works, approvalsById, replyFoldMode, focusComposerTick,
+    onJumpToSocialMessage, onBringBackToChat, onFocusThreadComposer, onMarkReadIfVisible,
+    onTopicUpdated, onTopicDeleted, onResolveApproval, onOpenWorkLibrary,
+    onOpenFileInWorkspace, onRevealFileInWorkspace, onOpenVisualInWorkspace, onOpenWorkInWorkspace,
     onSelectThreadTopic, onOpenInWorkspace, onRequestHarnessLogin,
   } = props;
   const { L } = useI18n();
@@ -258,7 +282,11 @@ function SocialThreadDetailView(props: {
 
   const stream = useQuickTopicStream({
     topic,
+    topics: allTopics,
+    windowFocused,
+    manuallyUnreadTopicId,
     senderName: userProfile.name,
+    markReadIfVisible: onMarkReadIfVisible,
     onTopicUpdated,
     onTopicDeleted,
   });
@@ -275,6 +303,29 @@ function SocialThreadDetailView(props: {
     (msg: Message) => onBringBackToChat(msg, displayTitle),
     [onBringBackToChat, displayTitle],
   );
+  const handleQuoteFile = useCallback(
+    (refText: string) => {
+      const handledLive = insertDraftInlineTokens(topic.id, [refText]);
+      if (!handledLive) onFocusThreadComposer();
+    },
+    [topic.id, onFocusThreadComposer],
+  );
+  const handleOpenFileTab = useCallback(
+    (fileRef: string) => onOpenFileInWorkspace(topic.id, fileRef, topic.projects),
+    [onOpenFileInWorkspace, topic.id, topic.projects],
+  );
+  const handleRevealInFileTree = useCallback(
+    (absPath: string) => onRevealFileInWorkspace(topic.id, absPath),
+    [onRevealFileInWorkspace, topic.id],
+  );
+  const handleOpenVisualTab = useCallback(
+    (tab: Extract<PreviewTab, { kind: "visual" }>) => onOpenVisualInWorkspace(topic.id, tab),
+    [onOpenVisualInWorkspace, topic.id],
+  );
+  const handleOpenWork = useCallback<OpenWork>(
+    (workId, version, ref, approvalId) => onOpenWorkInWorkspace(topic.id, workId, version, ref, approvalId),
+    [onOpenWorkInWorkspace, topic.id],
+  );
 
   const nestedTopicLinkValue = useMemo(
     () => ({
@@ -287,70 +338,85 @@ function SocialThreadDetailView(props: {
   );
 
   return (
-    <TopicLinkProvider value={nestedTopicLinkValue}>
-      <div className="social-thread-detail">
-        <ChatPane
-          hideTopbar
-          topSlot={
-            <SocialThreadAnchorBar
-              topic={topic}
-              socialTopicId={socialTopicId}
-              socialMessagesById={socialMessagesById}
-              onJumpToSocialMessage={onJumpToSocialMessage}
-            />
-          }
-          replyFoldMode={replyFoldMode}
-          focusComposerTick={focusComposerTick}
-          topic={topic}
-          projects={EMPTY_PROJECTS}
-          messages={stream.messages}
-          messagesLoaded={stream.messagesLoaded}
-          messagesLoadError={stream.messagesLoadError}
-          onRetryLoadMessages={stream.retryLoadMessages}
-          messagesAuthoritative={stream.messagesAuthoritative}
-          messagesSyncEpoch={stream.messagesSyncEpoch}
-          hasMoreMessages={stream.hasMoreMessages}
-          loadingOlderMessages={stream.loadingOlderMessages}
-          onLoadOlderMessages={stream.loadOlderMessages}
-          agents={agents}
-          harnesses={harnesses}
-          activeAgents={stream.activeAgents}
-          activeAgentStates={stream.activeAgentStates}
-          queue={stream.queue}
-          onQueueChange={stream.setQueue}
-          sceneOpen={false}
-          onOpenFileTab={onOpenFileTab}
-          onToggleScene={NOOP}
-          onSetAgentEfforts={async (agentEfforts) => {
-            onTopicUpdated(await api.updateTopic(topic.id, { agentEfforts }));
-          }}
-          onSend={stream.sendMessage}
-          approvalsById={mergedApprovalsById}
-          onResolveApproval={onResolveApproval}
-          onCancel={stream.cancelTopic}
-          onDismissStatus={NOOP_ASYNC}
-          onSearchHit={NOOP}
-          onSelectTopic={(targetId) => {
-            if (targetId !== socialTopicId) onOpenInWorkspace(targetId);
-          }}
-          onBringBackToChat={handleBringBack}
-          works={works}
-          onOpenWork={onOpenWork}
-          onRequestHarnessLogin={onRequestHarnessLogin}
-        />
-      </div>
-    </TopicLinkProvider>
+    <SaveWorkProvider topicId={topic.id} open={onOpenWorkLibrary}>
+      <FileActionProvider
+        topicId={topic.id}
+        projects={topic.projects}
+        hostOS={hostOS}
+        onOpenFileTab={handleOpenFileTab}
+        onQuoteFile={handleQuoteFile}
+        onRevealInFileTree={handleRevealInFileTree}
+      >
+        <OpenVisualContext.Provider value={handleOpenVisualTab}>
+          <TopicLinkProvider value={nestedTopicLinkValue}>
+            <div className="social-thread-detail">
+              <ChatPane
+                hideTopbar
+                topSlot={
+                  <SocialThreadAnchorBar
+                    topic={topic}
+                    socialTopicId={socialTopicId}
+                    socialMessagesById={socialMessagesById}
+                    onJumpToSocialMessage={onJumpToSocialMessage}
+                  />
+                }
+                replyFoldMode={replyFoldMode}
+                focusComposerTick={focusComposerTick}
+                topic={topic}
+                projects={topic.projects}
+                messages={stream.messages}
+                messagesLoaded={stream.messagesLoaded}
+                messagesLoadError={stream.messagesLoadError}
+                onRetryLoadMessages={stream.retryLoadMessages}
+                messagesAuthoritative={stream.messagesAuthoritative}
+                messagesSyncEpoch={stream.messagesSyncEpoch}
+                hasMoreMessages={stream.hasMoreMessages}
+                loadingOlderMessages={stream.loadingOlderMessages}
+                onLoadOlderMessages={stream.loadOlderMessages}
+                agents={agents}
+                harnesses={harnesses}
+                activeAgents={stream.activeAgents}
+                activeAgentStates={stream.activeAgentStates}
+                queue={stream.queue}
+                onQueueChange={stream.setQueue}
+                sceneOpen={false}
+                onOpenFileTab={handleOpenFileTab}
+                onToggleScene={NOOP}
+                onSetAgentEfforts={async (agentEfforts) => {
+                  onTopicUpdated(await api.updateTopic(topic.id, { agentEfforts }));
+                }}
+                onSend={stream.sendMessage}
+                approvalsById={mergedApprovalsById}
+                onResolveApproval={onResolveApproval}
+                onCancel={stream.cancelTopic}
+                onDismissStatus={NOOP_ASYNC}
+                onSearchHit={NOOP}
+                onSelectTopic={(targetId) => {
+                  if (targetId !== socialTopicId) onOpenInWorkspace(targetId);
+                }}
+                onBringBackToChat={handleBringBack}
+                works={works}
+                onOpenWork={handleOpenWork}
+                onRequestHarnessLogin={onRequestHarnessLogin}
+              />
+            </div>
+          </TopicLinkProvider>
+        </OpenVisualContext.Provider>
+      </FileActionProvider>
+    </SaveWorkProvider>
   );
 }
 
 export function SocialThreadPane(props: SocialThreadPaneProps) {
   const {
     socialTopic, socialChatTitle, socialMessages, viewMode, derivedTopics, activeThreadTopic,
-    width, maxWidth, spawning, focusComposerTick, agents, harnesses, works, approvalsById,
+    allTopics, hostOS, windowFocused, manuallyUnreadTopicId, width, maxWidth, spawning,
+    focusComposerTick, agents, harnesses, works, approvalsById,
     replyFoldMode = DEFAULT_REPLY_FOLD_MODE, onShowList, onSelectThreadTopic, onCreateThread,
-    onOpenInWorkspace, onClose, onJumpToSocialMessage, onBringBackToChat, onTopicUpdated,
-    onTopicDeleted, onResolveApproval, onOpenFileTab, onOpenWork, onRequestHarnessLogin,
-    onResizeWidth, onResetWidth,
+    onOpenInWorkspace, onClose, onJumpToSocialMessage, onBringBackToChat, onFocusThreadComposer,
+    onMarkReadIfVisible, onTopicUpdated, onTopicDeleted, onResolveApproval, onOpenWorkLibrary,
+    onOpenFileInWorkspace, onRevealFileInWorkspace, onOpenVisualInWorkspace, onOpenWorkInWorkspace,
+    onRequestHarnessLogin, onResizeWidth, onResetWidth,
   } = props;
   const { L } = useI18n();
 
@@ -450,6 +516,10 @@ export function SocialThreadPane(props: SocialThreadPaneProps) {
             topic={activeThreadTopic}
             socialTopicId={socialTopic.id}
             socialMessagesById={socialMessagesById}
+            allTopics={allTopics}
+            hostOS={hostOS}
+            windowFocused={windowFocused}
+            manuallyUnreadTopicId={manuallyUnreadTopicId}
             agents={agents}
             harnesses={harnesses}
             works={works}
@@ -458,11 +528,16 @@ export function SocialThreadPane(props: SocialThreadPaneProps) {
             focusComposerTick={focusComposerTick}
             onJumpToSocialMessage={onJumpToSocialMessage}
             onBringBackToChat={onBringBackToChat}
+            onFocusThreadComposer={onFocusThreadComposer}
+            onMarkReadIfVisible={onMarkReadIfVisible}
             onTopicUpdated={onTopicUpdated}
             onTopicDeleted={onTopicDeleted}
             onResolveApproval={onResolveApproval}
-            onOpenFileTab={onOpenFileTab}
-            onOpenWork={onOpenWork}
+            onOpenWorkLibrary={onOpenWorkLibrary}
+            onOpenFileInWorkspace={onOpenFileInWorkspace}
+            onRevealFileInWorkspace={onRevealFileInWorkspace}
+            onOpenVisualInWorkspace={onOpenVisualInWorkspace}
+            onOpenWorkInWorkspace={onOpenWorkInWorkspace}
             onSelectThreadTopic={onSelectThreadTopic}
             onOpenInWorkspace={onOpenInWorkspace}
             onRequestHarnessLogin={onRequestHarnessLogin}

@@ -103,6 +103,25 @@ export function resolveActiveThreadTopicId(params: {
   return derivedTopics[0]?.id ?? null;
 }
 
+/**
+ * Resolves the currently pinned private thread topic by its explicit ID only,
+ * preventing background sorting changes (e.g. another topic becoming `working`)
+ * from silently switching an open detail view while the user is typing.
+ */
+export function resolvePinnedThreadTopic(params: {
+  pinnedId?: string | null;
+  derivedTopics: readonly Topic[];
+  allTopics?: readonly Topic[];
+}): Topic | null {
+  const cleanId = (params.pinnedId ?? "").trim();
+  if (!cleanId) return null;
+  return (
+    params.derivedTopics.find((t) => t.id === cleanId) ??
+    params.allTopics?.find((t) => t.id === cleanId && !t.archived && !isSocialChatTopic(t)) ??
+    null
+  );
+}
+
 export function buildSpawnedThreadTitle(content: string, fallback: string): string {
   const clean = content
     .replace(/```[\s\S]*?```/g, " ")

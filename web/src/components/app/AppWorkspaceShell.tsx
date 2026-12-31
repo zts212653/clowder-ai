@@ -708,6 +708,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       onTogglePin={handleTogglePin}
       onToggleMute={handleToggleMuteTopic}
       onChatCanvasMounted={nav.reportChatCanvasMounted}
+      windowFocused={windowState.windowFocused}
       socialRailVisible={!hideSocialRail}
       showSocialRailToggle={showSocialRailToggle}
       onToggleSocialRail={() => setNarrowSocialRailOpen((v) => !v)}

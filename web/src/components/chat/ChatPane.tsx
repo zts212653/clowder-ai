@@ -2,6 +2,7 @@ import { Upload } from "lucide-react";
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -607,6 +608,7 @@ function ChatPaneTimelineSlot({
       onLoadOlderMessages={props.onLoadOlderMessages}
       onJumpToBottom={scroll.handleJumpToBottom}
       onQuoteSelection={dragCopy.handleQuoteBlock}
+      disableTurnHotkeys={Boolean(props.hideTopbar)}
       timelineActions={timelineActions}
     />
   );
@@ -636,6 +638,8 @@ export function ChatPane(props: ChatPaneProps) {
   const [lightboxImg, setLightboxImg] = useState<LightboxOpenRequest | null>(null);
   const [finderOpen, setFinderOpen] = useState(false);
   const [finderFocusTick, setFinderFocusTick] = useState(0);
+  const rawPaneId = useId();
+  const dropTargetId = `chat-pane-${rawPaneId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const chatColRef = useRef<HTMLElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
   const topicIdRef = useRef(topic.id);
@@ -693,7 +697,13 @@ export function ChatPane(props: ChatPaneProps) {
     scroll.handleJumpToMessage(attentionTargets[idx], "smooth", "center");
   }, [attentionTargets, scroll.handleJumpToMessage]);
   const uploadFilesOnly = Boolean(props.groupCtx) || isSocialChatTopic(topic);
-  const dragCopy = useChatDragAndCopy({ topicId: topic.id, topicIdRef, composerRef, uploadFilesOnly });
+  const dragCopy = useChatDragAndCopy({
+    topicId: topic.id,
+    topicIdRef,
+    composerRef,
+    uploadFilesOnly,
+    dropTargetId,
+  });
   const cbs = useChatSendCallbacks(props, scroll.pinBottomForSend);
   const entryReadState = useTopicEntryReadState(topic);
   const derived = useChatPaneDerived({
@@ -712,6 +722,7 @@ export function ChatPane(props: ChatPaneProps) {
   return (
     <section
       ref={chatColRef}
+      id={dropTargetId}
       className="chat-col"
       style={
         chatRightInset > 0

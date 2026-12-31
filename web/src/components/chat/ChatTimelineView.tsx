@@ -99,6 +99,7 @@ interface ChatTimelineViewProps {
   onLoadOlderMessages?: () => void;
   onJumpToBottom: () => void;
   onQuoteSelection?: (quoteBlock: string) => void;
+  disableTurnHotkeys?: boolean;
   timelineActions: TimelineActionsInput;
 }
 
@@ -645,6 +646,7 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
         timelineInnerRef={props.timelineInnerRef}
         hasMoreOnServer={viewProps.hasMoreOnServer}
         loadingOlderMessages={viewProps.loadingOlderMessages}
+        disableHotkeys={props.disableTurnHotkeys}
         onLoadEarlier={viewProps.onLoadOlderMessages ?? props.onLoadEarlier}
         onJumpToMessage={props.timelineActions.onJumpToMessage}
         onJumpToBottom={props.onJumpToBottom}

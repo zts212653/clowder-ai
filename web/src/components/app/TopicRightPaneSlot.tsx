@@ -5,6 +5,7 @@ import { buildLoopMarkdownLink } from "../../lib/loopLink";
 import { SCENE_OVERLAY_BREAKPOINT_PX, SCENE_WIDTH_SPEC } from "../../lib/paneWidth";
 import {
   makeFileCenterTab,
+  makeWorkCenterTab,
   sceneWidthRatioFromWidth,
   selectTab,
   setBrowseWidthRatio,
@@ -198,6 +199,10 @@ export function TopicRightPaneSlot({
           viewMode={threadPane.viewMode}
           derivedTopics={threadPane.derivedTopics}
           activeThreadTopic={threadPane.activeThreadTopic}
+          allTopics={workspace.topics}
+          hostOS={prefs.hostOS}
+          windowFocused={props.windowFocused ?? true}
+          manuallyUnreadTopicId={workspace.manuallyUnreadTopicId}
           width={threadPane.effectiveWidth}
           maxWidth={threadPane.maxWidth}
           spawning={threadPane.spawning}
@@ -214,6 +219,8 @@ export function TopicRightPaneSlot({
           onClose={threadPane.closeThread}
           onJumpToSocialMessage={(messageId) => workbench.requestFocusMessage(activeTopic.id, messageId)}
           onBringBackToChat={threadPane.bringBackToSocialChat}
+          onFocusThreadComposer={threadPane.focusThreadComposer}
+          onMarkReadIfVisible={workspace.markSecondaryTopicReadIfFocused}
           onTopicUpdated={workspace.updateKnownTopic}
           onTopicDeleted={(deletedId) => {
             workspace.removeKnownTopic(deletedId);
@@ -224,10 +231,31 @@ export function TopicRightPaneSlot({
             workspace.upsertApproval(settled);
             return settled;
           }}
-          onOpenFileTab={(fileRef) =>
-            workbench.openWorkbenchTab(activeTopic.id, makeFileCenterTab(fileRef, activeTopic.projects))
-          }
-          onOpenWork={workbench.openWorkView}
+          onOpenWorkLibrary={props.openWorkLibrary}
+          onOpenFileInWorkspace={(threadId, fileRef, projects) => {
+            workbench.openWorkbenchTab(threadId, makeFileCenterTab(fileRef, projects));
+            openTopicById(threadId);
+          }}
+          onRevealFileInWorkspace={(threadId, absPath) => {
+            workbench.setSceneExpanded(false);
+            workbench.applyTopicWorkbench(threadId, (curr) => setWorkbenchSceneOpen(selectTab(curr), true));
+            workbench.setRevealTreeTarget((prev) => ({ path: absPath, seq: (prev?.seq ?? 0) + 1 }));
+            openTopicById(threadId);
+          }}
+          onOpenVisualInWorkspace={(threadId, tab) => {
+            workbench.openWorkbenchTab(threadId, tab);
+            openTopicById(threadId);
+          }}
+          onOpenWorkInWorkspace={(threadId, workId, version, ref, approvalId) => {
+            const work =
+              workspace.works.find((w) => w.id === workId || w.slug === workId) ??
+              (ref && { ...ref, id: workId, latestVersion: ref.version });
+            workbench.openWorkbenchTab(
+              threadId,
+              makeWorkCenterTab(work ?? workId, version, approvalId && ref ? { approvalId, ref } : undefined),
+            );
+            openTopicById(threadId);
+          }}
           onRequestHarnessLogin={(req) => modals.setLoginRequest(req)}
           onResizeWidth={threadPane.handleResizeWidth}
           onResetWidth={threadPane.handleResetWidth}

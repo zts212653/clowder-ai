@@ -35,6 +35,7 @@ interface ChatTurnRailProps {
   timelineInnerRef: RefObject<HTMLDivElement | null>;
   hasMoreOnServer?: boolean;
   loadingOlderMessages?: boolean;
+  disableHotkeys?: boolean;
   onLoadEarlier: () => void;
   onJumpToMessage: (
     targetId: string,
@@ -283,6 +284,7 @@ export function ChatTurnRail({
   timelineInnerRef,
   hasMoreOnServer = false,
   loadingOlderMessages = false,
+  disableHotkeys = false,
   onLoadEarlier,
   onJumpToMessage,
   onJumpToBottom,
@@ -347,7 +349,7 @@ export function ChatTurnRail({
     [onJumpToMessage, setActiveIdx],
   );
 
-  useAltArrowTurnHotkeys(isVisible, turnsRef, activeIdxRef, jumpToTurnIndex);
+  useAltArrowTurnHotkeys(isVisible && !disableHotkeys, turnsRef, activeIdxRef, jumpToTurnIndex);
 
   const openPopover = useCallback(() => {
     if (closeTimerRef.current !== null) {
