@@ -15,14 +15,54 @@ const SELF_LOOP_RAF_ALLOWLIST = new Set(["components/sidebar/useSidebarDrag.ts#s
 
 const SVG_SMIL_TAGS = new Set(["animate", "animateTransform", "animateMotion", "set"]);
 
+function extractScopedBlocks(text: string, header: string): string[] {
+  const blocks: string[] = [];
+  let idx = 0;
+  while ((idx = text.indexOf(header, idx)) !== -1) {
+    const open = text.indexOf("{", idx + header.length);
+    if (open === -1) break;
+    let depth = 1;
+    let i = open + 1;
+    while (i < text.length && depth > 0) {
+      if (text[i] === "{") depth += 1;
+      else if (text[i] === "}") depth -= 1;
+      i += 1;
+    }
+    blocks.push(text.slice(open + 1, i - 1));
+    idx = i;
+  }
+  return blocks;
+}
+
+function visualOverrideSelectors(block: string): Set<string> {
+  const out = new Set<string>();
+  for (const rule of block.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
+    const visual = rule[2].replace(/\b(?:animation\s*:\s*none|will-change\s*:\s*auto)\s*;?/g, "").trim();
+    if (!visual) continue;
+    for (const selector of selectors(rule[1])) {
+      if (selector && !selector.startsWith("&")) out.add(selector);
+    }
+  }
+  return out;
+}
+
+const cssFiles = (readdirSync(src, { recursive: true }) as string[]).filter(
+  (file): file is string => typeof file === "string" && file.endsWith(".css"),
+);
+const infiniteRuleEntries = cssFiles.flatMap((file) =>
+  Array.from(
+    css(file).matchAll(/([^{}]+)\{([^{}]*animation(?:-iteration-count)?:[^;{}]*\binfinite\b[^{}]*)\}/g),
+    (rule) => ({ file, selectors: selectors(rule[1]), hasWillChange: /\bwill-change\s*:\s*(?!auto\b)/.test(rule[2]) }),
+  ),
+);
+
 for (const scope of [
   'html[data-desktop-chrome="windows"]',
   "@media (prefers-reduced-motion: reduce)",
 ]) {
   test(`${scope} stops all infinite status animations, including pseudo-elements`, () => {
-    const start = status.indexOf(scope);
-    assert.notEqual(start, -1);
-    const block = status.slice(start, status.indexOf("\n}", start));
+    const [block] = extractScopedBlocks(status, scope);
+    assert.ok(block, `missing ${scope} block in staticStatus.css`);
     const stopped = new Set<string>();
     const releasedWillChange = new Set<string>();
     for (const rule of block.matchAll(/([^{}]+)\{[^{}]*animation:\s*none\s*;[^{}]*\}/g)) {
@@ -31,22 +71,40 @@ for (const scope of [
     for (const rule of block.matchAll(/([^{}]+)\{[^{}]*will-change:\s*auto\s*;[^{}]*\}/g)) {
       for (const selector of selectors(rule[1])) releasedWillChange.add(selector);
     }
-    for (const file of readdirSync(src, { recursive: true })) {
-      if (typeof file !== "string" || !file.endsWith(".css")) continue;
-      for (const rule of css(file).matchAll(
-        /([^{}]+)\{([^{}]*animation(?:-iteration-count)?:[^;{}]*\binfinite\b[^{}]*)\}/g,
-      )) {
-        const hasWillChange = /\bwill-change\s*:\s*(?!auto\b)/.test(rule[2]);
-        for (const selector of selectors(rule[1])) {
-          assert.ok(stopped.has(selector), `${file}: ${selector}`);
-          if (hasWillChange) {
-            assert.ok(releasedWillChange.has(selector), `${file}: ${selector} must reset will-change: auto`);
-          }
+    for (const entry of infiniteRuleEntries) {
+      for (const selector of entry.selectors) {
+        assert.ok(stopped.has(selector), `${entry.file}: ${selector}`);
+        if (entry.hasWillChange) {
+          assert.ok(releasedWillChange.has(selector), `${entry.file}: ${selector} must reset will-change: auto`);
         }
       }
     }
   });
 }
+
+test("Windows static status keeps visual fallback parity with reduced-motion overrides", () => {
+  const [winBlock] = extractScopedBlocks(status, 'html[data-desktop-chrome="windows"]');
+  const [reduceBlock] = extractScopedBlocks(status, "@media (prefers-reduced-motion: reduce)");
+  const winVisual = visualOverrideSelectors(winBlock);
+  const infiniteSelectors = new Set(infiniteRuleEntries.flatMap((e) => e.selectors));
+
+  for (const selector of visualOverrideSelectors(reduceBlock)) {
+    assert.ok(winVisual.has(selector), `staticStatus.css: Windows static block missing fallback for ${selector}`);
+  }
+  for (const file of cssFiles) {
+    if (file === "styles/staticStatus.css") continue;
+    for (const block of extractScopedBlocks(css(file), "@media (prefers-reduced-motion: reduce)")) {
+      for (const selector of visualOverrideSelectors(block)) {
+        if (infiniteSelectors.has(selector)) {
+          assert.ok(
+            winVisual.has(selector),
+            `${file}: Windows static block missing fallback for infinite selector ${selector}`,
+          );
+        }
+      }
+    }
+  }
+});
 
 test("desktop busy states use shared motion components", () => {
   const frozen =
