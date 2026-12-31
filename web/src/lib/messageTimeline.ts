@@ -265,7 +265,6 @@ export type AgentProcessSegment =
       blocks: MessageTimelineBlock[];
       stepCount: number;
       toolCallCount: number;
-      elapsedMs?: number;
       earlierStreaming: boolean;
     }
   | {
@@ -283,37 +282,15 @@ export interface PartitionAgentProcessOptions {
 function summarizeFoldSlice(blocks: readonly MessageTimelineBlock[]): {
   stepCount: number;
   toolCallCount: number;
-  elapsedMs?: number;
 } {
   let stepCount = 0;
   let toolCallCount = 0;
-  let minStart: number | null = null;
-  let maxEnd: number | null = null;
-
   for (const b of blocks) {
     if (b.kind !== "steps") continue;
     stepCount++;
-    for (const ev of b.events) {
-      if (ev.type === "tool_use") toolCallCount++;
-      const ts = parseTimestampMs(ev.timestamp);
-      if (ts === null) continue;
-      const dur =
-        typeof ev.durationMs === "number" && Number.isFinite(ev.durationMs) && ev.durationMs > 0
-          ? ev.durationMs
-          : 0;
-      const evStart = ev.type === "tool_result" ? ts - dur : ts;
-      const evEnd = ev.type === "tool_result" ? ts : ts + dur;
-      if (minStart === null || evStart < minStart) minStart = evStart;
-      if (maxEnd === null || evEnd > maxEnd) maxEnd = evEnd;
-    }
+    for (const ev of b.events) if (ev.type === "tool_use") toolCallCount++;
   }
-
-  const elapsedMs =
-    minStart !== null && maxEnd !== null && maxEnd > minStart
-      ? Math.round(maxEnd - minStart)
-      : undefined;
-
-  return { stepCount, toolCallCount, elapsedMs };
+  return { stepCount, toolCallCount };
 }
 
 /**
@@ -383,7 +360,6 @@ export function partitionAgentProcessBlocks(
           blocks: slice,
           stepCount: stats.stepCount,
           toolCallCount: stats.toolCallCount,
-          elapsedMs: stats.elapsedMs,
           earlierStreaming: isStreaming,
         });
       } else {

@@ -53,7 +53,6 @@ import {
   UserMessageRow,
 } from "./ChatTimelineRowParts";
 import { WaitingDots } from "../ui/WorkingIndicator";
-import { LiveElapsed } from "../ui/LiveElapsed";
 
 export { TimelineDmGroupRow } from "./ChatTimelineDmGroup";
 export type { TimelineItem };
@@ -276,14 +275,12 @@ function AgentMessageTail({
   actions,
   view,
   silentHint,
-  agentStartMs,
 }: {
   props: TimelineMessageRowProps;
   env: TimelineEnv;
   actions: TimelineActions;
   view: ReturnType<typeof resolveAgentMessageDisplay>;
   silentHint?: string;
-  agentStartMs: number | null;
 }) {
   const { L } = useI18n();
   const m = props.message;
@@ -305,11 +302,6 @@ function AgentMessageTail({
       {view.isWaitingFirstToken && (
         <WaitingDots label={L("正在生成回复", "Generating reply")}>
           {silentHint && <span className="msg-wait-silent">{silentHint}</span>}
-          <LiveElapsed
-            startMs={agentStartMs}
-            className="msg-wait-silent"
-            prefix={silentHint ? "· " : undefined}
-          />
         </WaitingDots>
       )}
       <AgentMessageAttachmentsAndErrors
@@ -380,6 +372,7 @@ function AgentMessageRow({
           isWaitingFirstToken={view.isWaitingFirstToken}
           hasLiveTrailingSteps={view.hasLiveTrailingSteps}
           silentHint={silentHint}
+          agentStartMs={agentStartMs}
           autoAllowBadge={
             isAutoAuthorizedGroupReply(m) ? (
               <AutoAllowWarningBadge
@@ -441,7 +434,6 @@ function AgentMessageRow({
           actions={actions}
           view={view}
           silentHint={silentHint}
-          agentStartMs={agentStartMs}
         />
       </div>
     </article>
