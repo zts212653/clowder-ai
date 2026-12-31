@@ -1,10 +1,5 @@
-import type { FriendView } from "./api/friends.ts";
 import type { CatGroupCat } from "./api/groups.ts";
-import type { Locale, Topic } from "./api/topicsTypes.ts";
-import {
-  extractFriendDeviceIdFromFriendThreadTopic,
-  isFriendThreadTopic,
-} from "./friendPrivacy.ts";
+import type { Locale } from "./api/topicsTypes.ts";
 import {
   extractHumanInitial,
   isRasterAvatarDataURL,
@@ -12,12 +7,10 @@ import {
   type HumanAvatarTone,
 } from "./humanAvatar.ts";
 import { tr } from "./i18n.ts";
-import { resolveEffectiveTopicForDisplay } from "./inbox.ts";
 import { formatSocialConversationSubtitle, formatWeChatTime } from "./mobileFriends.ts";
 import type { TrayFriendAlertStyle } from "./notifications.ts";
 import type { SidebarSocialItem } from "./sidebarCatGroups.ts";
-import { compareActivityTimestampsDesc, getTopicActivityTimestamp } from "./topicFilter.ts";
-import { getTopicDisplayTitle } from "./topicTitle.ts";
+import { compareActivityTimestampsDesc } from "./topicFilter.ts";
 
 export interface DesktopTraySocialItem {
   topicId: string;
@@ -25,7 +18,7 @@ export interface DesktopTraySocialItem {
   preview: string;
   time: string;
   unread: number;
-  kind: "friend" | "group" | "device";
+  kind: "friend" | "group";
   iconPng?: string;
 }
 
@@ -38,15 +31,9 @@ export interface DesktopTraySocialPayload {
   items?: DesktopTraySocialItem[];
 }
 
-export const DEVICE_TOPIC_EXTERNAL_KEY_PREFIX = "clowder:device:";
 const MAX_TRAY_SOCIAL_ITEMS = 8;
 const TRAY_AVATAR_CACHE_LIMIT = 64;
 const TRAY_AVATAR_CANVAS_PX = 64;
-
-export function isOwnedDeviceTopic(topic: Pick<Topic, "externalKey"> | null | undefined): boolean {
-  const key = topic?.externalKey?.trim() ?? "";
-  return key.startsWith(DEVICE_TOPIC_EXTERNAL_KEY_PREFIX) || key.startsWith("device:");
-}
 
 export type TrayAvatarCellSpec =
   | { kind: "image"; src: string }
@@ -57,8 +44,7 @@ export type TrayAvatarSpec =
   | { kind: "image"; key: string; src: string }
   | { kind: "emoji"; key: string; emoji: string }
   | { kind: "mono"; key: string; initial: string; tone: HumanAvatarTone | "theme" }
-  | { kind: "group"; key: string; cells: TrayAvatarCellSpec[] }
-  | { kind: "device"; key: string; initial: string };
+  | { kind: "group"; key: string; cells: TrayAvatarCellSpec[] };
 
 export interface TraySocialAlertDraft {
   topicId: string;
@@ -66,7 +52,7 @@ export interface TraySocialAlertDraft {
   preview: string;
   time: string;
   unread: number;
-  kind: "friend" | "group" | "device";
+  kind: "friend" | "group";
   activityAt: string;
   avatar: TrayAvatarSpec;
 }
@@ -143,43 +129,20 @@ function resolveGroupAvatarSpec(
   return { kind: "group", key: `grp:${cellKeys.join("|")}`, cells };
 }
 
-function formatDeviceOrThreadPreview(
-  tp: Topic,
-  displayName: string,
-  L: (zh: string, en: string) => string,
-): string {
-  const preview = (tp.lastMessagePreview ?? "").trim();
-  const sender = (tp.lastMessageSender ?? "").trim();
-  const sep = L("：", ": ");
-  if (preview) {
-    return sender && sender !== displayName.trim() ? `${sender}${sep}${preview}` : preview;
-  }
-  const note = (tp.needsReplyNote || tp.statusNote || "").trim();
-  if (note) return note;
-  return L("有新消息", "New message");
-}
-
 /**
- * Collects unread friend, cat-group, friend-thread, and owned-device chats for
- * the desktop tray avatar alert and hover popover, sorted strictly by recency
- * so the most recent sender appears on the tray icon.
+ * Collects unread 1v1 friend and cat-group chats for the desktop tray avatar
+ * alert and hover popover, sorted strictly by recency so the most recent sender
+ * appears on the tray icon. Workbench free topics (including incoming
+ * friend-thread and owned-device topics) remain on the numeric badge.
  */
 export function buildTraySocialAlertDrafts(args: {
   socialItems: readonly SidebarSocialItem[];
-  topics: readonly Topic[];
-  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
-  activeViewedTopicId?: string | null;
-  manuallyUnreadTopicId?: string | null;
   resolvedLocale: Locale;
   presetAvatarByAdapter?: ReadonlyMap<string, string>;
   nowMs?: number;
 }): TraySocialAlertBuildResult {
   const {
     socialItems,
-    topics,
-    friendsByDeviceId,
-    activeViewedTopicId = null,
-    manuallyUnreadTopicId = null,
     resolvedLocale,
     presetAvatarByAdapter,
     nowMs = Date.now(),
@@ -214,46 +177,6 @@ export function buildTraySocialAlertDrafts(args: {
       activityAt: item.activityAt,
       avatar,
     });
-  }
-
-  for (const tp of topics) {
-    if (tp.archived || tp.muted || topicIds.has(tp.id)) continue;
-    const isDevice = isOwnedDeviceTopic(tp);
-    const isThread = isFriendThreadTopic(tp);
-    if (!isDevice && !isThread) continue;
-    const eff = resolveEffectiveTopicForDisplay(tp, { activeViewedTopicId, manuallyUnreadTopicId });
-    const unreadCount = eff.unreadCount ?? 0;
-    if (unreadCount <= 0) continue;
-
-    topicIds.add(tp.id);
-    const activityAt = getTopicActivityTimestamp(tp);
-    if (isThread) {
-      const deviceId = extractFriendDeviceIdFromFriendThreadTopic(tp);
-      const friend = deviceId ? friendsByDeviceId?.get(deviceId) : undefined;
-      const name = friend?.name?.trim() || getTopicDisplayTitle(tp.title);
-      drafts.push({
-        topicId: tp.id,
-        name,
-        preview: formatDeviceOrThreadPreview(tp, name, L),
-        time: formatWeChatTime(activityAt, resolvedLocale, nowMs),
-        unread: unreadCount,
-        kind: "friend",
-        activityAt,
-        avatar: resolveHumanAvatarSpec(friend?.avatar, name, "?"),
-      });
-    } else {
-      const name = getTopicDisplayTitle(tp.title);
-      drafts.push({
-        topicId: tp.id,
-        name,
-        preview: formatDeviceOrThreadPreview(tp, name, L),
-        time: formatWeChatTime(activityAt, resolvedLocale, nowMs),
-        unread: unreadCount,
-        kind: "device",
-        activityAt,
-        avatar: { kind: "device", key: `dev:${extractHumanInitial(name, "D")}`, initial: extractHumanInitial(name, "D") },
-      });
-    }
   }
 
   drafts.sort((a, b) => {
@@ -410,19 +333,6 @@ export async function renderTrayAvatarPNG(spec: TrayAvatarSpec, dark: boolean): 
     ctx.fillText(spec.emoji, S / 2, S / 2 + 2);
   } else if (spec.kind === "mono") {
     drawMonoCell(ctx, 0, 0, S, spec.initial, spec.tone, dark);
-  } else if (spec.kind === "device") {
-    ctx.fillStyle = dark ? "#1e2e40" : "#e3effa";
-    ctx.fillRect(0, 0, S, S);
-    ctx.strokeStyle = dark ? "#8ec0f8" : "#2563ab";
-    ctx.lineWidth = 4;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    traceRoundedRect(ctx, 14, 16, 36, 24, 5);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(9, 46);
-    ctx.lineTo(55, 46);
-    ctx.stroke();
   } else if (spec.kind === "group") {
     ctx.fillStyle = dark ? "#263138" : "#deebef";
     ctx.fillRect(0, 0, S, S);
