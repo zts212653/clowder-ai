@@ -183,6 +183,9 @@ install:
 
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    ; Refresh Explorer's icon cache after overwriting the executable and shortcuts.
+    ; SHCNE_ASSOCCHANGED = 0x08000000, SHCNF_IDLIST = 0x0000.
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 
     !insertmacro wails.writeUninstaller
 SectionEnd

@@ -190,6 +190,11 @@ func TestNsisUpgradeContract(t *testing.T) {
 	if silentIdx < 0 || promptIdx < 0 || callIdx < 0 || !(silentIdx < promptIdx && promptIdx < callIdx) {
 		t.Errorf("expected IfSilent cancel < user confirmation < CloseRunningProcesses, got indices (%d, %d, %d)", silentIdx, promptIdx, callIdx)
 	}
+	shortcutIdx := strings.Index(src, `CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk"`)
+	notifyIdx := strings.Index(src, `shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)`)
+	if shortcutIdx < 0 || notifyIdx < 0 || notifyIdx <= shortcutIdx {
+		t.Errorf("expected SHChangeNotify icon refresh after CreateShortCut, got indices (%d, %d)", shortcutIdx, notifyIdx)
+	}
 	helper := read("close_running.ps1")
 	for _, want := range []string{"clowder-desktop.exe", "clowder.exe", "/system/quit", "/api/v1/local/shutdown", "Stop-Process"} {
 		if !strings.Contains(helper, want) {
