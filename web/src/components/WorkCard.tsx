@@ -3,7 +3,7 @@ import { workCardHoverOrigin, workCardSecondaryLabel, workDocPreview } from "../
 import { FileText, Film, Globe, Music, Play, Send } from "lucide-react";
 import { ChatBubbleIcon } from "../ui/ChatBubbleIcon";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { workVersionRawUrl, worksApi, type Agent, type Work, type WorkCover, type WorkVersion } from "../lib/api";
+import { workHTMLPreviewUrl, workVersionRawUrl, worksApi, type Agent, type Work, type WorkCover, type WorkVersion } from "../lib/api";
 import { openContextMenuFromEvent } from "../lib/contextMenu";
 import { useI18n } from "../lib/i18n";
 import { buildWorkContextMenuItems } from "../lib/works";
@@ -26,30 +26,30 @@ import {
 } from "../lib/workCardCover";
 import { computeHtmlThumbLayout, observeHtmlThumbVisibility } from "../lib/workThumbScale";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
-import { RelayImage, useRelayMediaUrl } from "../ui/RelayImage";
+import { RelayImage } from "../ui/RelayImage";
 import { formatRelativeWorkTime, formatWorkSize, getWorkKindLabel } from "../lib/workFormat";
 
 const AUDIO_WAVE_HEIGHTS = [16, 30, 42, 22, 38, 28, 18, 36, 44, 26, 20, 34, 24, 14];
 
-/** Lazy scaled preview for HTML works — mounts iframe near viewport and unmounts off-screen. */
+/** Lazy scaled preview for HTML works — local only (remote blobs lack server CSP headers). */
 function LazyHtmlThumb({ src, title }: { src: string; title: string }) {
+  const isRemote = relayClient.isRemoteMode();
   const hostRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [measured, setMeasured] = useState(false);
-  const { resolvedUrl } = useRelayMediaUrl(visible ? src : "");
-  const effectiveSrc = resolvedUrl;
 
   useEffect(() => {
+    if (isRemote) return;
     const el = hostRef.current;
     if (!el) return;
     return observeHtmlThumbVisibility(el, (nextVisible) => {
       setVisible((prev) => (prev === nextVisible ? prev : nextVisible));
     });
-  }, []);
+  }, [isRemote]);
 
   useLayoutEffect(() => {
     const el = hostRef.current;
-    if (!el || !visible) return;
+    if (isRemote || !el || !visible) return;
     let lastWidth = 0;
     let lastHeight = 0;
     const update = ({ width, height }: DOMRectReadOnly) => {
@@ -74,13 +74,13 @@ function LazyHtmlThumb({ src, title }: { src: string; title: string }) {
     const observer = new ResizeObserver(([entry]) => update(entry.contentRect));
     observer.observe(el);
     return () => observer.disconnect();
-  }, [visible]);
+  }, [isRemote, visible]);
 
   return (
     <div ref={hostRef} className="work-html-thumb-host">
-      {visible && measured && effectiveSrc ? (
+      {!isRemote && visible && measured && src ? (
         <iframe
-          src={effectiveSrc}
+          src={src}
           title={title}
           className="work-html-thumb-frame"
           sandbox="allow-scripts"
@@ -310,8 +310,8 @@ export function WorkCardThumbnail({ work }: { work: Work }) {
     return <RelayImage src={rawUrl} alt={work.title} loading="lazy" className={(latest?.itemCount ?? 0) > 1 ? "work-gallery-cover" : ""} />;
   }
 
-  if (work.kind === "html" && rawUrl) {
-    return <LazyHtmlThumb src={rawUrl} title={work.title} />;
+  if (work.kind === "html" && latest) {
+    return <LazyHtmlThumb src={workHTMLPreviewUrl(work.id, latest.version)} title={work.title} />;
   }
 
   if (work.kind === "doc") {

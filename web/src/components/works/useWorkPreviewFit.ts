@@ -18,6 +18,7 @@ interface UseWorkPreviewFitArgs {
   htmlMode: "preview" | "source";
   shouldProbeHtml: boolean;
   harmony: boolean;
+  remoteHtml?: boolean;
   textContent: string | null;
   resetKey: string;
 }
@@ -147,7 +148,7 @@ function useHtmlMetricsListener(
 }
 
 export function useWorkPreviewFit(args: UseWorkPreviewFitArgs) {
-  const { workId, workKind, activeWorkId, activeVersion, htmlMode, shouldProbeHtml, harmony, textContent, resetKey } = args;
+  const { workId, workKind, activeWorkId, activeVersion, htmlMode, shouldProbeHtml, harmony, remoteHtml = false, textContent, resetKey } = args;
   const htmlFrameId = useId();
   const stageRef = useRef<HTMLDivElement>(null);
   const htmlIframeRef = useRef<HTMLIFrameElement>(null);
@@ -199,9 +200,10 @@ export function useWorkPreviewFit(args: UseWorkPreviewFitArgs) {
 
   const htmlPreviewSrcDoc = useMemo(() => {
     if (!shouldProbeHtml || textContent === null) return null;
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const origin =
+      typeof window !== "undefined" && (harmony || !remoteHtml) ? window.location.origin : "";
     return buildWorkPreviewSrcDoc(textContent, htmlFrameId, origin, harmony);
-  }, [shouldProbeHtml, textContent, htmlFrameId, harmony]);
+  }, [shouldProbeHtml, textContent, htmlFrameId, harmony, remoteHtml]);
 
   const toggleWindowExpanded = () => {
     setFitMenuOpen(false);

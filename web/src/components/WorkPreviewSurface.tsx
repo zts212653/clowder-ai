@@ -251,13 +251,14 @@ function WorkPreviewStageContent(p: WorkPreviewStageContentProps) {
       {isHtmlPreview && (
         // Remount both ends of the one-shot channel on each read, including cached retries.
         <WorkPreviewHtmlStage
-          key={data.harmony ? data.textRevision : undefined}
+          key={data.harmony ? data.textRevision : data.retry}
           harmony={data.harmony}
+          remoteHtml={data.remoteHtml}
           work={work}
           activeVer={activeVer}
           rawUrl={rawUrl}
+          downloadUrl={p.downloadUrl}
           shouldProbeHtml={shouldProbeHtml}
-          textLoading={textLoading}
           textContent={textContent}
           fit={fit}
         />
@@ -354,7 +355,7 @@ function buildWorkSurfaceViewMeta({
   const externalPreviewUrl = resolveWorkOpenExternalUrl(
     activeKind === "html" ? workHTMLPreviewUrl(work.id, activeVer.version) : rawUrl,
   );
-  const canOpenDetached = !data.harmony && Boolean(externalPreviewUrl && !rawUrl.startsWith("blob:"));
+  const canOpenDetached = !data.remoteHtml && Boolean(externalPreviewUrl && !rawUrl.startsWith("blob:"));
   const handleOpenDetached = () => {
     if (!externalPreviewUrl) return;
     void openExternalLink(externalPreviewUrl);
@@ -563,6 +564,7 @@ export function WorkPreviewSurface(props: WorkPreviewSurfaceProps) {
     activeVersion: data.activeVer?.version,
     htmlMode,
     harmony: data.harmony,
+    remoteHtml: data.remoteHtml,
     shouldProbeHtml: data.shouldProbeHtml,
     textContent: data.textContent,
     resetKey: `${resetKey}:${data.retry}`,
