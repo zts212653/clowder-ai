@@ -204,7 +204,10 @@ export function evaluateBudget({ mode, tests = [], subtests = [], packages = [],
   const maxTestSec = round1(spec.maxTestSec * scale);
   const maxPackageSec = spec.maxPackageSec ? round1(spec.maxPackageSec * scale) : null;
   const maxPackageSerialSec = spec.maxPackageSerialSec ? round1(spec.maxPackageSerialSec * scale) : null;
-  const maxSuiteSec = spec.maxSuiteSec ? round1(spec.maxSuiteSec * scale) : null;
+  // suiteScale loosens only the whole-suite cap, for runner pools whose CPU speed varies a lot between jobs.
+  const suiteScale = profileCfg.suiteScale === undefined ? scale : profileCfg.suiteScale;
+  validatePositiveNumber(suiteScale, `profiles.${profile}.suiteScale`);
+  const maxSuiteSec = spec.maxSuiteSec ? round1(spec.maxSuiteSec * suiteScale) : null;
   const allowTests = spec.allowSlowTests || {};
   const allowPkgs = spec.allowSlowPackages || {};
   const allowSerialPkgs = spec.allowSerialPackages || {};
