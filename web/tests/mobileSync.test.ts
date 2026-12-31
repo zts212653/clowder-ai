@@ -742,17 +742,127 @@ test("mobile primary tabs render loading copy instead of false empty states whil
     }));
     assert.match(chatsFiltered, /常规项目话题/);
     assert.match(chatsFiltered, /好友来信协作事项/);
-    assert.match(chatsFiltered, /class="m-topic-friend"[^>]*title="好友来信"><span class="human-avatar-wrap"[^>]*width:20px/);
+    assert.match(chatsFiltered, /class="m-topic-friend"[^>]*title="好友来信"><span class="human-avatar-wrap"[^>]*width:46px/);
     assert.ok(chatsFiltered.indexOf("m-topic-friend") < chatsFiltered.indexOf("好友来信协作事项"));
     assert.doesNotMatch(chatsFiltered, /m-dot is-idle/);
     assert.match(chatsFiltered, /class="m-topic-avatar-empty"/);
-    assert.match(chatsFiltered, /class="agent-avatar-wrap"[^>]*width:20px/);
+    assert.match(chatsFiltered, /class="agent-avatar-wrap"[^>]*width:46px/);
     assert.equal((chatsFiltered.match(/working-ring/g) ?? []).length, 1);
     assert.match(chatsFiltered, /m-dot is-needs-reply/);
+    assert.match(chatsFiltered, /role="tab"[^>]*><span>全部<\/span>/);
+    assert.match(chatsFiltered, /role="tab"[^>]*><span>项目<\/span>/);
     assert.doesNotMatch(chatsFiltered, /好友事项/);
     assert.doesNotMatch(chatsFiltered, /好友与群聊/);
     assert.doesNotMatch(chatsFiltered, /猫咖核心群/);
     assert.doesNotMatch(chatsFiltered, /Felix/);
+
+    // B1 Projects directory tab surfaces status summaries and bound projects cleanly.
+    const chatsProjects = renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      view: { tab: "projects" },
+      onChangeView() {},
+      activeHost: host,
+      activeTopic: undefined,
+      topicPendingCounts: new Map(),
+      topics: [
+        makeTopic({
+          id: "t-proj",
+          title: "微信化改造",
+          status: "working",
+          unreadCount: 2,
+          projects: [{ id: "p-1", name: "clowder-ai", path: "/repo", createdAt: "" }],
+        }),
+      ],
+      projects: [{ id: "p-1", name: "clowder-ai", path: "/repo", createdAt: "" }],
+      agentById: new Map(),
+      hostConnecting: false,
+      hostDataLoading: false,
+      hostConfirmedOffline: false,
+      hostLoadError: "",
+      L,
+      onSelectTopic() {},
+      onOpenNewTopic() {},
+      onOpenDevices() {},
+      onRetryConnection() {},
+    }));
+    assert.match(chatsProjects, /干活中/);
+    assert.match(chatsProjects, /待你处理/);
+    assert.match(chatsProjects, /clowder-ai/);
+    assert.match(chatsProjects, /1 条话题 · 微信化改造/);
+
+    // MobileFriendsSheet Scheme B renders dual-tab header (消息 | 通讯录), 2x2 group collage, and clean stream without per-row online dots.
+    const { default: MobileFriendsSheet } = await vite.ssrLoadModule("/src/components/mobile/MobileFriendsSheet.tsx");
+    const friendsHtml = renderToStaticMarkup(React.createElement(MobileFriendsSheet, {
+      activeHost: host,
+      hostConnecting: false,
+      hostDataLoading: false,
+      hostConfirmedOffline: false,
+      hostLoadError: "",
+      agents: [],
+      topics: [
+        makeTopic({
+          id: "tp-g1",
+          externalKey: "clowder:group:g1",
+          title: "猫猫观察局",
+          lastMessageSender: "Felix",
+          lastMessagePreview: "测试末句摘要",
+        }),
+      ],
+      friendsSnapshot: {
+        deviceId: "dev-me",
+        lanListening: true,
+        relayConnected: true,
+        profile: { displayName: "我", exposedCatIds: ["cat-a"], defaultCatId: "cat-a" },
+        friends: [],
+        incomingRequests: [{ deviceId: "dev-req", name: "阿哲", fingerprint: "aa:bb", requestedAt: "2026-12-31T12:00:00Z" }],
+        outgoingRequests: [],
+      },
+      groupsSnapshot: {
+        myDeviceId: "dev-me",
+        hubAvailable: true,
+        groups: [
+          {
+            id: "g1",
+            topicId: "tp-g1",
+            hubUrl: "https://relay.example",
+            name: "猫猫观察局",
+            epoch: 1,
+            lastSyncedSeq: 1,
+            myCatIds: ["cat-a"],
+            wakePolicy: "confirm",
+            members: [
+              {
+                groupId: "g1",
+                deviceId: "dev-me",
+                displayName: "我",
+                cats: [
+                  { id: "c1", name: "斑斑", adapter: "antigravity" },
+                  { id: "c2", name: "砚砚", adapter: "codex" },
+                ],
+                online: true,
+                joinedAt: "",
+              },
+            ],
+            createdAt: "",
+            updatedAt: "",
+          },
+        ],
+      },
+      topicPendingCounts: new Map(),
+      onFriendsSnapshotChange() {},
+      onGroupsSnapshotChange() {},
+      onTopicsChange() {},
+      onOpenTopic() {},
+      onOpenFriendTopic() {},
+      onOpenDevices() {},
+      onRetryConnection() {},
+      showToast() {},
+    }));
+    assert.match(friendsHtml, /role="tab"[^>]*><span>消息<\/span>/);
+    assert.match(friendsHtml, /role="tab"[^>]*><span>通讯录<\/span>/);
+    assert.match(friendsHtml, /m-wx-tab-dot is-attn/);
+    assert.match(friendsHtml, /m-wx-grp-collage/);
+    assert.match(friendsHtml, /Felix：测试末句摘要/);
+    assert.doesNotMatch(friendsHtml, /m-fr-pills|m-fr-tag/);
 
     const inboxLoading = renderToStaticMarkup(React.createElement(MobileInboxTab, {
       hosts: [host], activeHost: host, agents: [], pendingByHost: {}, handledApprovals: [],

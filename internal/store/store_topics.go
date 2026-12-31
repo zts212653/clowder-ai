@@ -23,7 +23,7 @@ const topicSelectCols = `
 		   AND m.seq > t.last_read_seq),
 		CASE WHEN t.manual_unread != 0 THEN 1 ELSE 0 END
 	) AS unread_count,
-	t.lead_agent_id, t.endless_mode, t.endless_rounds, t.endless_goal, t.endless_goal_source, t.source_topic_id, ` + subtopicPredicateSQL + ` AS is_subtopic, t.source_message_id, t.spawn_depth, t.return_topic_id, t.return_agent_id, t.preferred_agent_ids_json, t.agent_efforts_json, t.pinned, t.muted, t.sort_order, t.archived_at, t.created_at, t.updated_at, t.last_activity_at`
+	t.lead_agent_id, t.endless_mode, t.endless_rounds, t.endless_goal, t.endless_goal_source, t.source_topic_id, ` + subtopicPredicateSQL + ` AS is_subtopic, t.source_message_id, t.spawn_depth, t.return_topic_id, t.return_agent_id, t.preferred_agent_ids_json, t.agent_efforts_json, t.pinned, t.muted, t.sort_order, t.archived_at, t.created_at, t.updated_at, t.last_activity_at, t.last_message_preview, t.last_message_sender`
 
 // topicActiveOrderClause keeps pinned topics anchored at the top in user-defined sort_order,
 // while unpinned topics automatically float by most recent real public interaction (last_activity_at).
@@ -267,10 +267,7 @@ func (s *Store) hydrateTopicsMeta(ctx context.Context, topics []Topic) error {
 		}
 		topics[i].ParticipantAgentIDs = mergeTopicParticipantIDs(topics[i], participantsByTopic[topics[i].ID])
 	}
-	if err := s.hydrateTopicAttentionTargets(ctx, topics); err != nil {
-		return err
-	}
-	return s.hydrateSocialTopicPreviews(ctx, topics)
+	return s.hydrateTopicAttentionTargets(ctx, topics)
 }
 
 func (s *Store) GetTopic(ctx context.Context, id string) (Topic, error) {
@@ -292,9 +289,6 @@ func (s *Store) GetTopic(ctx context.Context, id string) (Topic, error) {
 	}
 	t.ParticipantAgentIDs = mergeTopicParticipantIDs(t, msgAgents)
 	if err := s.hydrateTopicAttentionTarget(ctx, &t); err != nil {
-		return Topic{}, err
-	}
-	if err := s.hydrateSocialTopicPreview(ctx, &t); err != nil {
 		return Topic{}, err
 	}
 	return t, nil
@@ -713,15 +707,16 @@ func normalizeAgentEfforts(in map[string]string) map[string]string {
 }
 
 type topicScanScratch struct {
-	statusRaw, prefRaw, effortsRaw, archivedRaw, createdRaw, updatedRaw, lastActivityRaw string
-	endlessMode, pinned, muted                                                           int
-	dest                                                                                 [31]any
+	statusRaw, prefRaw, effortsRaw, archivedRaw, createdRaw, updatedRaw, lastActivityRaw, lastMsgPreview, lastMsgSender string
+	endlessMode, pinned, muted                                                                                          int
+	dest                                                                                                                [33]any
 }
 
 func (s *topicScanScratch) scanInto(r scanner, t *Topic) error {
-	s.dest = [31]any{
+	s.dest = [33]any{
 		&t.GroupName, &t.ID, &t.Title, &t.TitleSource, &t.ExternalKey, &t.ScheduleID, &s.statusRaw, &t.StatusNote, &t.NeedsReplyNote, &t.LastReadSeq, &t.UnreadCount,
 		&t.LeadAgentID, &s.endlessMode, &t.EndlessRounds, &t.EndlessGoal, &t.EndlessGoalSource, &t.SourceTopicID, &t.IsSubtopic, &t.SourceMessageID, &t.SpawnDepth, &t.ReturnTopicID, &t.ReturnAgentID, &s.prefRaw, &s.effortsRaw, &s.pinned, &s.muted, &t.SortOrder, &s.archivedRaw, &s.createdRaw, &s.updatedRaw, &s.lastActivityRaw,
+		&s.lastMsgPreview, &s.lastMsgSender,
 	}
 	if err := r.Scan(s.dest[:]...); err != nil {
 		return err
@@ -747,6 +742,9 @@ func (s *topicScanScratch) scanInto(r scanner, t *Topic) error {
 		if parsed, pErr := time.Parse(time.RFC3339Nano, s.archivedRaw); pErr == nil {
 			t.ArchivedAt = &parsed
 		}
+	} else {
+		t.LastMessagePreview = s.lastMsgPreview
+		t.LastMessageSender = s.lastMsgSender
 	}
 	t.CreatedAt, _ = time.Parse(time.RFC3339Nano, s.createdRaw)
 	t.UpdatedAt, _ = time.Parse(time.RFC3339Nano, s.updatedRaw)

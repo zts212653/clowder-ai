@@ -109,6 +109,8 @@ var columnMigrationStatements = []string{
 	`ALTER TABLE ingress_sources ADD COLUMN wake_check_cmd TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE ingress_sources ADD COLUMN wake_check_timeout_sec INTEGER NOT NULL DEFAULT 30`,
 	`ALTER TABLE ingress_sources ADD COLUMN wake_fallback_mode TEXT NOT NULL DEFAULT 'record'`,
+	`ALTER TABLE topics ADD COLUMN last_message_preview TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE topics ADD COLUMN last_message_sender TEXT NOT NULL DEFAULT ''`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -139,6 +141,9 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	if err := s.migrateTopicTitleHistoryBackfill(ctx); err != nil {
+		return err
+	}
+	if err := s.migrateTopicLastMessagePreviews(ctx); err != nil {
 		return err
 	}
 	s.migrateDropZombieTables(ctx)

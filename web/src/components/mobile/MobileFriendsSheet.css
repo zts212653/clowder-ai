@@ -1,216 +1,14 @@
-/* MobileFriendsSheet — Scheme B: WeChat-style Social Conversation Stream + Bottom Sheets */
-
-.m-fr-me-btn {
-  padding: 2px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  transition: transform 110ms ease-out;
-}
-
-.m-fr-me-btn:active {
-  transform: scale(0.95);
-}
-
-.m-fr-pills {
-  padding: 0 14px 8px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  flex-shrink: 0;
-  background: var(--canvas);
-}
-
-.m-fr-pill {
-  height: 31px;
-  padding: 0 12px;
-  border-radius: 999px;
-  background: var(--card);
-  box-shadow: var(--card-shadow);
-  color: var(--ink-2);
-  font-size: 0.89286rem;
-  font-weight: 550;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.m-fr-pill.is-active {
-  background: var(--ink-strong);
-  color: var(--paper);
-  box-shadow: none;
-}
-
-.m-fr-pill-cnt {
-  opacity: 0.72;
-  font-size: 0.82143rem;
-  font-variant-numeric: tabular-nums;
-}
-
-/* Conversation & directory rows */
-.m-fr-row-wrap {
-  display: flex;
-  align-items: center;
-  background: var(--card);
-}
-
-.m-fr-row-wrap.is-pinned {
-  background: var(--scene-bg);
-}
-
-.m-fr-row-main-btn {
-  flex: 1;
-  min-width: 0;
-  min-height: 58px;
-  padding: 9px 6px 9px 13px;
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  text-align: left;
-}
-
-.m-fr-row-wrap.is-stream .m-fr-row-main-btn {
-  padding: 9px 13px;
-}
-
-.m-fr-row-main-btn:active {
-  background: var(--hover);
-}
-
-.m-fr-row-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 5px;
-  flex-shrink: 0;
-  margin-left: 4px;
-}
-
-.m-fr-time {
-  font-size: 0.78571rem;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.m-fr-badge {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--blue-solid);
-  color: var(--blue-on-solid);
-  font-size: 0.75rem;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
-.m-fr-badge.is-attention {
-  background: var(--amber);
-}
-
-.m-fr-badge.is-error {
-  background: var(--danger);
-}
-
-.m-fr-tail-btn {
-  width: 36px;
-  height: 36px;
-  margin-right: 6px;
-  border-radius: 9px;
-  color: var(--ink-3);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.m-fr-tail-btn.is-primary {
-  color: var(--blue);
-}
-
-.m-fr-tail-btn:active {
-  background: var(--selected);
-  color: var(--ink-strong);
-}
-
-/* Stacked 2-cat avatar for Cat Groups */
-.m-fr-group-avas {
-  position: relative;
-  width: 38px;
-  height: 38px;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.m-fr-group-ava-a {
-  position: absolute;
-  left: 0;
-  top: 1px;
-  border-radius: 50%;
-  box-shadow: 0 0 0 1.5px var(--card);
-}
-
-.m-fr-group-ava-b {
-  position: absolute;
-  right: 0;
-  bottom: 1px;
-  border-radius: 50%;
-  box-shadow: 0 0 0 1.5px var(--card);
-}
-
-.m-fr-row-wrap.is-pinned .m-fr-group-ava-a,
-.m-fr-row-wrap.is-pinned .m-fr-group-ava-b {
-  box-shadow: 0 0 0 1.5px var(--scene-bg);
-}
+/* MobileFriendsSheet — Scheme B: WeChat Dual-Tab (Chats | Contacts) + Bottom Sheets */
 
 .m-fr-group-fallback {
   width: 38px;
   height: 38px;
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--subtle);
   color: var(--ink-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
-}
-
-.m-fr-tag {
-  font-size: 0.75rem;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--subtle);
-  color: var(--ink-2);
-  font-weight: 500;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.m-fr-tag.is-working {
-  background: var(--blue-tint);
-  color: var(--blue);
-}
-
-.m-dot.is-unread {
-  background: var(--blue-solid);
-}
-
-.m-fr-pin-ico {
-  color: var(--amber);
   flex-shrink: 0;
 }
 
@@ -228,16 +26,12 @@
   width: 9.5px;
   height: 9.5px;
   border-radius: 50%;
-  border: 2px solid var(--card);
+  border: 2px solid var(--paper);
   background: var(--dot-idle);
 }
 
 .m-fr-status-dot.is-online {
   background: var(--green);
-}
-
-.m-fr-status-dot.is-on-canvas {
-  border-color: var(--canvas);
 }
 
 .m-fr-filter-chip {
@@ -536,12 +330,5 @@
 @media (pointer: coarse) {
   .m-fr-text-input {
     font-size: 1.14286rem;
-  }
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .m-fr-row-main-btn:hover,
-  .m-fr-tail-btn:hover {
-    background: var(--hover);
   }
 }
