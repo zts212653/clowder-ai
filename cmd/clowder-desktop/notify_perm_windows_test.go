@@ -10,6 +10,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 	"golang.org/x/sys/windows"
 )
@@ -102,15 +103,22 @@ func TestEnsureWindowsShortcutAUMIDRoundTrip(t *testing.T) {
 	}
 
 	// 1. Create a new shortcut stamped with AppUserModel.ID and ToastActivatorCLSID.
-	if err := ensureWindowsShortcutAUMID(lnkPath, exePath, winToastAppID, &wantGUID); err != nil {
+	repaired, err := ensureWindowsShortcutAUMID(lnkPath, exePath, winToastAppID, &wantGUID)
+	if err != nil {
 		t.Fatalf("ensureWindowsShortcutAUMID(create) failed: %v", err)
 	}
-	gotID, gotGUID := mustReadShortcutAUMID(t, lnkPath)
+	if !repaired {
+		t.Fatalf("expected initial shortcut creation to report repaired=true")
+	}
+	gotID, gotGUID, gotTarget, gotIcon := mustReadShortcutMeta(t, lnkPath)
 	if gotID != winToastAppID {
 		t.Fatalf("AppUserModel.ID = %q, want %q", gotID, winToastAppID)
 	}
 	if gotGUID == nil || *gotGUID != wantGUID {
 		t.Fatalf("ToastActivatorCLSID = %v, want %v", gotGUID, wantGUID)
+	}
+	if !procutil.SamePath(gotTarget, exePath) || !procutil.SamePath(gotIcon, exePath) {
+		t.Fatalf("shortcut target=%q icon=%q, want %q", gotTarget, gotIcon, exePath)
 	}
 
 	// 2. Second call with identical values must be an idempotent no-op (mtime unchanged).
@@ -118,8 +126,12 @@ func TestEnsureWindowsShortcutAUMIDRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat shortcut: %v", err)
 	}
-	if err := ensureWindowsShortcutAUMID(lnkPath, exePath, winToastAppID, &wantGUID); err != nil {
+	repaired, err = ensureWindowsShortcutAUMID(lnkPath, exePath, winToastAppID, &wantGUID)
+	if err != nil {
 		t.Fatalf("ensureWindowsShortcutAUMID(idempotent) failed: %v", err)
+	}
+	if repaired {
+		t.Fatalf("expected idempotent call to report repaired=false")
 	}
 	infoAfter, err := os.Stat(lnkPath)
 	if err != nil {
@@ -134,21 +146,49 @@ func TestEnsureWindowsShortcutAUMIDRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse new guid: %v", err)
 	}
-	if err := ensureWindowsShortcutAUMID(lnkPath, exePath, winToastAppID, &newGUID); err != nil {
+	repaired, err = ensureWindowsShortcutAUMID(lnkPath, exePath, winToastAppID, &newGUID)
+	if err != nil {
 		t.Fatalf("ensureWindowsShortcutAUMID(update) failed: %v", err)
 	}
-	gotID2, gotGUID2 := mustReadShortcutAUMID(t, lnkPath)
+	if repaired {
+		t.Fatalf("expected GUID-only update to report repaired=false")
+	}
+	gotID2, gotGUID2, _, _ := mustReadShortcutMeta(t, lnkPath)
 	if gotID2 != winToastAppID || gotGUID2 == nil || *gotGUID2 != newGUID {
 		t.Fatalf("after update: id=%q guid=%v, want id=%q guid=%v", gotID2, gotGUID2, winToastAppID, newGUID)
 	}
+
+	// 4. Moving the executable to a new install path heals the stale shortcut target & icon.
+	movedDir := filepath.Join(dir, "moved")
+	if err := os.MkdirAll(movedDir, 0o755); err != nil {
+		t.Fatalf("mkdir moved: %v", err)
+	}
+	movedExe := filepath.Join(movedDir, "clowder-desktop.exe")
+	if err := os.WriteFile(movedExe, []byte("stub-v2"), 0o600); err != nil {
+		t.Fatalf("write moved exe: %v", err)
+	}
+	_ = os.Remove(exePath)
+	repaired, err = ensureWindowsShortcutAUMID(lnkPath, movedExe, winToastAppID, &newGUID)
+	if err != nil {
+		t.Fatalf("ensureWindowsShortcutAUMID(heal stale target) failed: %v", err)
+	}
+	if !repaired {
+		t.Fatalf("expected stale target rewrite to report repaired=true")
+	}
+	_, _, gotTarget3, gotIcon3 := mustReadShortcutMeta(t, lnkPath)
+	if !procutil.SamePath(gotTarget3, movedExe) || !procutil.SamePath(gotIcon3, movedExe) {
+		t.Fatalf("after healing stale target: target=%q icon=%q, want %q", gotTarget3, gotIcon3, movedExe)
+	}
 }
 
-func mustReadShortcutAUMID(t *testing.T, lnkPath string) (string, *windows.GUID) {
+func mustReadShortcutMeta(t *testing.T, lnkPath string) (string, *windows.GUID, string, string) {
 	t.Helper()
 	type res struct {
-		id   string
-		guid *windows.GUID
-		err  error
+		id     string
+		guid   *windows.GUID
+		target string
+		icon   string
+		err    error
 	}
 	ch := make(chan res, 1)
 	go func() {
@@ -183,6 +223,8 @@ func mustReadShortcutAUMID(t *testing.T, lnkPath string) (string, *windows.GUID)
 			return
 		}
 		runtime.KeepAlive(lnkPtr)
+		target := readShortcutPath(link)
+		icon, _ := readShortcutIconLocation(link)
 		ps, err := link.query(iidIPropertyStore)
 		if err != nil {
 			ch <- res{err: err}
@@ -190,11 +232,11 @@ func mustReadShortcutAUMID(t *testing.T, lnkPath string) (string, *windows.GUID)
 		}
 		defer ps.release()
 		id, g := readShortcutAUMID(ps)
-		ch <- res{id: id, guid: g}
+		ch <- res{id: id, guid: g, target: target, icon: icon}
 	}()
 	r := <-ch
 	if r.err != nil {
 		t.Fatalf("read shortcut %s: %v", lnkPath, r.err)
 	}
-	return r.id, r.guid
+	return r.id, r.guid, r.target, r.icon
 }

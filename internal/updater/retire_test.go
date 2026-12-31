@@ -165,3 +165,40 @@ func TestRetireWindowsBinaryMultiSlotAndCleanup(t *testing.T) {
 		t.Fatalf("expected empty .clowder-old dir to be removed after unlock, err=%v", err)
 	}
 }
+
+func TestRemoveRetiredWindowsBinariesRefreshesIconsOnlyWhenSwept(t *testing.T) {
+	dir := t.TempDir()
+	inst := &DesktopInstall{
+		Kind:       DesktopKindWinDir,
+		Path:       filepath.Join(dir, "clowder-desktop.exe"),
+		CLIBinPath: filepath.Join(dir, "clowder.exe"),
+	}
+	var notified []string
+	orig := notifyWindowsShellIconFn
+	notifyWindowsShellIconFn = func(p string) { notified = append(notified, p) }
+	t.Cleanup(func() { notifyWindowsShellIconFn = orig })
+
+	// Clean launch with no retired binaries must not spam Explorer icon refresh.
+	RemoveRetiredWindowsBinaries(inst)
+	if len(notified) != 0 {
+		t.Fatalf("expected no shell icon notify on clean launch, got %v", notified)
+	}
+
+	// Post-update launch with a retired binary sweeps it and notifies Explorer once.
+	retireDir := filepath.Join(dir, retiredDirName)
+	if err := os.MkdirAll(retireDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	retiredExe := filepath.Join(retireDir, "clowder-desktop.exe.0.old")
+	if err := os.WriteFile(retiredExe, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	RemoveRetiredWindowsBinaries(inst)
+	if _, err := os.Stat(retiredExe); !os.IsNotExist(err) {
+		t.Fatalf("expected retired binary to be removed, stat err=%v", err)
+	}
+	if len(notified) != 1 || notified[0] != inst.Path {
+		t.Fatalf("expected single shell icon notify for %q, got %v", inst.Path, notified)
+	}
+}

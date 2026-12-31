@@ -140,13 +140,18 @@ func pickRetiredFileSlot(retireDir, base string) string {
 // updaters. Locked files (still held by running processes) are silently skipped,
 // and `.clowder-old/` is removed once empty.
 func CleanRetiredWindowsFiles(dir string, legacyNames ...string) {
+	_ = cleanRetiredWindowsFiles(dir, legacyNames...)
+}
+
+func cleanRetiredWindowsFiles(dir string, legacyNames ...string) bool {
 	if strings.TrimSpace(dir) == "" {
-		return
+		return false
 	}
+	removed := false
 	for _, name := range legacyNames {
 		name = strings.TrimSpace(name)
-		if name != "" {
-			_ = procutil.Remove(filepath.Join(dir, name+".old"))
+		if name != "" && procutil.Remove(filepath.Join(dir, name+".old")) == nil {
+			removed = true
 		}
 	}
 	// Also sweep any legacy *.exe.old directly in dir when no explicit names were passed.
@@ -154,7 +159,9 @@ func CleanRetiredWindowsFiles(dir string, legacyNames ...string) {
 		if entries, err := os.ReadDir(dir); err == nil {
 			for _, e := range entries {
 				if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".exe.old") {
-					_ = procutil.Remove(filepath.Join(dir, e.Name()))
+					if procutil.Remove(filepath.Join(dir, e.Name())) == nil {
+						removed = true
+					}
 				}
 			}
 		}
@@ -162,15 +169,18 @@ func CleanRetiredWindowsFiles(dir string, legacyNames ...string) {
 	retireDir := filepath.Join(dir, retiredDirName)
 	entries, err := os.ReadDir(retireDir)
 	if err != nil {
-		return
+		return removed
 	}
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
 		}
-		_ = procutil.Remove(filepath.Join(retireDir, e.Name()))
+		if procutil.Remove(filepath.Join(retireDir, e.Name())) == nil {
+			removed = true
+		}
 	}
 	_ = procutil.Remove(retireDir) // succeeds only when empty
+	return removed
 }
 
 // RemoveRetiredMacApps removes any bundles in `.clowder-old/` next to appPath that no

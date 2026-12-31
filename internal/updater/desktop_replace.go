@@ -389,16 +389,25 @@ func stageReplacement(targetPath, newFilePath string) (string, error) {
 	return tmpPath, nil
 }
 
+var notifyWindowsShellIconFn = notifyWindowsShellIconUpdated
+
 // RemoveRetiredWindowsBinaries best-effort cleans `.clowder-old/` slots and legacy
 // `.old` files left behind when ReplaceFileAtomic swapped running Windows executables.
+// When retired binaries from a just-completed update are swept on the first launch of
+// the new executable, it also nudges Windows Explorer to refresh cached icons now that
+// the outgoing process has exited.
 func RemoveRetiredWindowsBinaries(install *DesktopInstall) {
 	if install == nil || install.Kind != DesktopKindWinDir {
 		return
 	}
+	removed := false
 	for _, p := range []string{install.Path, install.CLIBinPath} {
-		if strings.TrimSpace(p) != "" {
-			CleanRetiredWindowsFiles(filepath.Dir(p), filepath.Base(p))
+		if strings.TrimSpace(p) != "" && cleanRetiredWindowsFiles(filepath.Dir(p), filepath.Base(p)) {
+			removed = true
 		}
+	}
+	if removed && strings.TrimSpace(install.Path) != "" && notifyWindowsShellIconFn != nil {
+		notifyWindowsShellIconFn(install.Path)
 	}
 }
 

@@ -14,6 +14,8 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/opener"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -231,99 +233,140 @@ func prepareNativeNotifications(_ *notifications.NotificationService) {
 		return
 	}
 	lnkPath := filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", winToastAppID+".lnk")
-	if err := ensureWindowsShortcutAUMID(lnkPath, exe, winToastAppID, activator); err != nil {
+	repaired, err := ensureWindowsShortcutAUMID(lnkPath, exe, winToastAppID, activator)
+	if err != nil {
 		applog.Warn("desktop", "notify.shortcut_aumid_failed", "path", lnkPath, "err", err)
+	} else if repaired {
+		updater.NotifyWindowsShellIconUpdated(lnkPath)
 	}
 }
 
-func ensureWindowsShortcutAUMID(lnkPath, exePath, appID string, activator *windows.GUID) error {
-	done := make(chan error, 1)
+func ensureWindowsShortcutAUMID(lnkPath, exePath, appID string, activator *windows.GUID) (bool, error) {
+	type result struct {
+		repaired bool
+		err      error
+	}
+	done := make(chan result, 1)
 	go func() {
 		runtime.LockOSThread()
 		if hr, _, _ := procCoInitializeEx.Call(0, 0x2|0x4); hr == 0 || hr == 1 {
 			defer procCoUninitialize.Call()
 		}
-		done <- stampWindowsShortcutAUMID(lnkPath, exePath, appID, activator)
+		repaired, err := stampWindowsShortcutAUMID(lnkPath, exePath, appID, activator)
+		done <- result{repaired: repaired, err: err}
 	}()
-	return <-done
+	r := <-done
+	return r.repaired, r.err
 }
 
-func stampWindowsShortcutAUMID(lnkPath, exePath, appID string, activator *windows.GUID) error {
+func stampWindowsShortcutAUMID(lnkPath, exePath, appID string, activator *windows.GUID) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(lnkPath), 0o755); err != nil {
-		return err
+		return false, err
 	}
 	var link *wvObject
 	hr, _, _ := procCoCreateInstance.Call(word(&clsidShellLink), 0, winClsCtxInprocServer, word(&iidIShellLinkW), word(&link))
 	if int32(hr) < 0 || link == nil {
-		return fmt.Errorf("CoCreateInstance(ShellLink) HRESULT 0x%08x", uint32(hr))
+		return false, fmt.Errorf("CoCreateInstance(ShellLink) HRESULT 0x%08x", uint32(hr))
 	}
 	defer link.release()
 
 	pf, err := link.query(iidIPersistFile)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer pf.release()
 
 	lnkPtr, err := windows.UTF16PtrFromString(lnkPath)
 	if err != nil {
-		return err
+		return false, err
 	}
 	loaded := false
 	if _, statErr := os.Stat(lnkPath); statErr == nil && pf.call(5, uintptr(unsafe.Pointer(lnkPtr)), winSTGMReadWrite) == nil {
 		loaded = true
 	}
-	if !loaded {
+	targetDirty := !loaded
+	if loaded {
+		curPath := readShortcutPath(link)
+		curIcon, curIconIdx := readShortcutIconLocation(link)
+		if curPath == "" || !procutil.SamePath(curPath, exePath) {
+			targetDirty = true
+		} else if curIcon != "" && (!procutil.SamePath(curIcon, exePath) || curIconIdx != 0) {
+			targetDirty = true
+		}
+	}
+	if targetDirty {
 		exePtr, err := windows.UTF16PtrFromString(exePath)
 		if err != nil {
-			return err
+			return false, err
 		}
 		dirPtr, err := windows.UTF16PtrFromString(filepath.Dir(exePath))
 		if err != nil {
-			return err
+			return false, err
 		}
 		if err := link.call(20, uintptr(unsafe.Pointer(exePtr))); err != nil { // IShellLinkW::SetPath
-			return err
+			return false, err
 		}
-		_ = link.call(9, uintptr(unsafe.Pointer(dirPtr))) // IShellLinkW::SetWorkingDirectory
+		_ = link.call(9, uintptr(unsafe.Pointer(dirPtr)))     // IShellLinkW::SetWorkingDirectory
+		_ = link.call(17, uintptr(unsafe.Pointer(exePtr)), 0) // IShellLinkW::SetIconLocation
 		runtime.KeepAlive(exePtr)
 		runtime.KeepAlive(dirPtr)
 	}
 
 	ps, err := link.query(iidIPropertyStore)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer ps.release()
-	if loaded && shortcutMatchesAUMID(ps, appID, activator) {
-		return nil
+	if !targetDirty && loaded && shortcutMatchesAUMID(ps, appID, activator) {
+		return false, nil
 	}
 
 	appIDPtr, err := windows.UTF16PtrFromString(appID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	pvID := winPropVariant{vt: winVT_LPWSTR, val: unsafe.Pointer(appIDPtr)}
 	if err := ps.call(6, word(&pkeyAppUserModelID), word(&pvID)); err != nil {
-		return err
+		return false, err
 	}
 	runtime.KeepAlive(appIDPtr)
 	if activator != nil {
 		g := *activator
 		pvGUID := winPropVariant{vt: winVT_CLSID, val: unsafe.Pointer(&g)}
 		if err := ps.call(6, word(&pkeyToastActivatorCLSID), word(&pvGUID)); err != nil {
-			return err
+			return false, err
 		}
 		runtime.KeepAlive(&g)
 	}
 	if err := ps.call(7); err != nil { // IPropertyStore::Commit
-		return err
+		return false, err
 	}
 	if err := pf.call(6, uintptr(unsafe.Pointer(lnkPtr)), 1); err != nil { // IPersistFile::Save
-		return err
+		return false, err
 	}
 	runtime.KeepAlive(lnkPtr)
-	return nil
+	return targetDirty, nil
+}
+
+func readShortcutPath(link *wvObject) string {
+	buf := make([]uint16, 4096)
+	// IShellLinkW::GetPath is vtable slot 3 (fFlags=0 returns Win32 path without resolving).
+	if err := link.call(3, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0, 0); err != nil {
+		return ""
+	}
+	runtime.KeepAlive(buf)
+	return strings.TrimSpace(windows.UTF16ToString(buf))
+}
+
+func readShortcutIconLocation(link *wvObject) (string, int32) {
+	buf := make([]uint16, 4096)
+	var idx int32
+	// IShellLinkW::GetIconLocation is vtable slot 16.
+	if err := link.call(16, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&idx))); err != nil {
+		return "", 0
+	}
+	runtime.KeepAlive(buf)
+	return strings.TrimSpace(windows.UTF16ToString(buf)), idx
 }
 
 func shortcutMatchesAUMID(ps *wvObject, wantID string, wantActivator *windows.GUID) bool {
