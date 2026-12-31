@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 )
 
 const (
@@ -188,8 +190,8 @@ func (s *Store) buildMessageRowIDUnionSQL(ctx context.Context, terms []string, h
 		contentArgs = append(contentArgs, buildFTSTrigramQuery(ftsTerms))
 	} else {
 		likeConds := make([]string, 0, len(likeTerms))
-		for range likeTerms {
-			likeConds = append(likeConds, `LOWER(m2.content) LIKE ? ESCAPE '\'`)
+		for _, lt := range likeTerms {
+			likeConds = append(likeConds, sqliteutil.LowerFunc(lt)+`(m2.content) LIKE ? ESCAPE '\'`)
 		}
 		contentSelect = `SELECT f.rowid AS rid FROM messages_fts f JOIN messages m2 ON m2.rowid = f.rowid WHERE f.messages_fts MATCH ? AND ` + strings.Join(likeConds, " AND ")
 		contentArgs = append(contentArgs, buildFTSTrigramQuery(ftsTerms))
@@ -203,7 +205,7 @@ func (s *Store) buildMessageRowIDUnionSQL(ctx context.Context, terms []string, h
 	attConds := []string{`attachments_json != '' AND attachments_json != '[]'`}
 	attArgs := make([]any, 0, len(terms))
 	for _, t := range terms {
-		attConds = append(attConds, `LOWER(attachments_json) LIKE ? ESCAPE '\'`)
+		attConds = append(attConds, sqliteutil.LowerFunc(t)+`(attachments_json) LIKE ? ESCAPE '\'`)
 		attArgs = append(attArgs, "%"+escapeLike(strings.ToLower(t))+"%")
 	}
 	return contentSelect + ` UNION SELECT rowid AS rid FROM messages WHERE ` + strings.Join(attConds, " AND "), append(contentArgs, attArgs...), true

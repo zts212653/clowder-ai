@@ -390,10 +390,10 @@ func (s *Store) searchTopics(ctx context.Context, terms []string, opts SearchOpt
 		return []TopicSearchHit{}, nil
 	}
 	hasHistory := s.hasTitleHistoryCol.Load()
-	matchExpr := `LOWER(t.title || char(10) || t.group_name)`
+	rawExpr := `t.title || char(10) || t.group_name`
 	historySelect := `''`
 	if hasHistory {
-		matchExpr = `LOWER(t.title || char(10) || t.group_name || char(10) || t.title_history)`
+		rawExpr = `t.title || char(10) || t.group_name || char(10) || t.title_history`
 		historySelect = `t.title_history`
 	}
 
@@ -401,7 +401,7 @@ func (s *Store) searchTopics(ctx context.Context, terms []string, opts SearchOpt
 	var args []any
 
 	for _, term := range terms {
-		where = append(where, matchExpr+` LIKE ? ESCAPE '\'`)
+		where = append(where, sqliteutil.LowerFunc(term)+`(`+rawExpr+`) LIKE ? ESCAPE '\'`)
 		args = append(args, "%"+escapeLike(strings.ToLower(term))+"%")
 	}
 	if opts.ProjectID != "" {
@@ -564,12 +564,12 @@ func (s *Store) buildMessageTermPredicates(ctx context.Context, terms []string, 
 		contentConds = append(contentConds, `m.rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)`)
 		contentArgs = append(contentArgs, buildFTSTrigramQuery(ftsTerms))
 		for _, lt := range likeTerms {
-			contentConds = append(contentConds, `LOWER(m.content) LIKE ? ESCAPE '\'`)
+			contentConds = append(contentConds, sqliteutil.LowerFunc(lt)+`(m.content) LIKE ? ESCAPE '\'`)
 			contentArgs = append(contentArgs, "%"+escapeLike(strings.ToLower(lt))+"%")
 		}
 	} else {
 		for _, t := range terms {
-			contentConds = append(contentConds, `LOWER(m.content) LIKE ? ESCAPE '\'`)
+			contentConds = append(contentConds, sqliteutil.LowerFunc(t)+`(m.content) LIKE ? ESCAPE '\'`)
 			contentArgs = append(contentArgs, "%"+escapeLike(strings.ToLower(t))+"%")
 		}
 	}
@@ -578,7 +578,7 @@ func (s *Store) buildMessageTermPredicates(ctx context.Context, terms []string, 
 		attConds := []string{`m.attachments_json != '' AND m.attachments_json != '[]'`}
 		var attArgs []any
 		for _, t := range terms {
-			attConds = append(attConds, `LOWER(m.attachments_json) LIKE ? ESCAPE '\'`)
+			attConds = append(attConds, sqliteutil.LowerFunc(t)+`(m.attachments_json) LIKE ? ESCAPE '\'`)
 			attArgs = append(attArgs, "%"+escapeLike(strings.ToLower(t))+"%")
 		}
 		args := append(contentArgs, attArgs...)
