@@ -10,6 +10,7 @@ import {
   buildMentionAliasTable,
   findInlineTokensInText,
 } from "./composerHighlight.ts";
+import { isGroupHumanAgent } from "./groupMentions.ts";
 import { tr } from "./i18n.ts";
 import { getCached, setCached, VIEW_CACHE_KEYS } from "./viewCache.ts";
 
@@ -407,6 +408,37 @@ export function summarizeRoutingPreview(
     shortTag: "",
     tooltip: preview.reason ? localizeRoutingReason(preview.reason) : tr("选择要呼叫的成员", "Choose members to call"),
   };
+}
+
+/**
+ * Tooltip for the recipient trigger. Routing only covers cats, so a group draft that also names
+ * people lists the draft's own selection instead.
+ */
+export function resolveRecipientTooltip({
+  summary,
+  isCatGroup,
+  mentionedAll,
+  selectedAgents,
+  nameClipped,
+}: {
+  summary: RoutingPreviewSummary;
+  isCatGroup: boolean;
+  mentionedAll: boolean;
+  selectedAgents: Agent[];
+  nameClipped: boolean;
+}): string {
+  const namesPeople = isCatGroup && (mentionedAll || selectedAgents.some((a) => isGroupHumanAgent(a)));
+  if (summary.kind !== "empty" && !namesPeople) {
+    const name = summary.targets[0]?.displayName ?? "";
+    if (!nameClipped || summary.tooltip.includes(name)) return summary.tooltip;
+    return summary.tooltip ? `${name}\n${summary.tooltip}` : name;
+  }
+  const cats = selectedAgents.filter((a) => !isGroupHumanAgent(a));
+  if (mentionedAll && (!isCatGroup || cats.length === 0)) return tr("已选全体成员", "All members selected");
+  const names = (mentionedAll ? cats : selectedAgents).map((a) => a.displayName);
+  if (mentionedAll) names.unshift(tr("所有人", "Everyone"));
+  if (names.length === 0) return tr("选择要呼叫的成员", "Mention members");
+  return tr(`已选：${names.join("、")}`, `Selected: ${names.join(", ")}`);
 }
 
 export type RemoteRoutingPreviewPlan =

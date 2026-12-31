@@ -7,6 +7,7 @@ import {
   createRoutingPreviewScheduler,
   rememberRoutingFallback,
   resolvePendingRoutingPreview,
+  resolveRecipientTooltip,
   sameRoutingDecision,
   summarizeRoutingPreview,
 } from "../src/lib/routingPreview.ts";
@@ -407,17 +408,43 @@ test("createRoutingPreviewScheduler: aborts real request signals on draft change
   assert.equal(skipped, 1);
 });
 
-test("recipient tooltip stays empty unless it adds something the trigger does not show", () => {
-  const tip = (over: Partial<RoutingDecision>) =>
-    summarizeRoutingPreview(
-      { targetAgentIds: ["codex"], mode: "execute", critique: false, explicit: false, ...over },
-      AGENTS,
-    ).tooltip;
-  assert.equal(tip({ reason: "默认交给话题统筹" }), "");
-  assert.equal(tip({ reason: "默认交给可用成员" }), "");
-  assert.equal(tip({ explicit: true }), "");
-  assert.match(tip({ reason: "沿用上次 @ 的首位成员" }), /上次 @/);
-  assert.match(tip({ explicit: true, targetAgentIds: ["codex", "claude"] }), /、.+（串行）$/);
-  assert.match(tip({ targetAgentIds: ["codex", "claude"], mode: "ideate" }), /、/);
-  assert.match(tip({ layer: "layer1_steer" }), /^实时插话给 /);
+test("recipient tooltip only adds what the trigger does not show", () => {
+  const person = { ...AGENTS[0], id: "group-human:wang", name: "老王", displayName: "老王" };
+  const [cat, other] = AGENTS;
+  const pair = `${cat.displayName}、${other.displayName}`;
+  const tip = (
+    over: Partial<RoutingDecision>,
+    draft: { isCatGroup?: boolean; mentionedAll?: boolean; selectedAgents?: Agent[]; nameClipped?: boolean } = {},
+  ) =>
+    resolveRecipientTooltip({
+      summary: summarizeRoutingPreview(
+        { targetAgentIds: [cat.id], mode: "execute", critique: false, explicit: false, ...over },
+        AGENTS,
+      ),
+      isCatGroup: false, mentionedAll: false, selectedAgents: [], nameClipped: false, ...draft,
+    });
+  const lead = { reason: "默认交给话题统筹" };
+  const last = { reason: "沿用上次 @ 的首位成员" };
+  const steer = { layer: "layer1_steer" };
+  const none = { targetAgentIds: [] };
+  const both = { explicit: true, targetAgentIds: [cat.id, other.id] };
+  const group = { isCatGroup: true };
+  for (const [got, want] of [
+    [tip(lead), ""],
+    [tip({ explicit: true }), ""],
+    [tip(last), "沿用上次 @ 的首位成员"],
+    [tip(steer), `实时插话给 ${cat.displayName}`],
+    [tip(both), `${pair}（串行）`],
+    // A clipped name is completed without losing the reason.
+    [tip(lead, { nameClipped: true }), cat.displayName],
+    [tip(last, { nameClipped: true }), `${cat.displayName}\n沿用上次 @ 的首位成员`],
+    [tip(steer, { nameClipped: true }), `实时插话给 ${cat.displayName}`],
+    // Group people never appear in the routing summary.
+    [tip({ explicit: true }, { ...group, selectedAgents: [cat] }), ""],
+    [tip({ explicit: true }, { ...group, selectedAgents: [person, cat] }), `已选：老王、${cat.displayName}`],
+    [tip({ explicit: true }, { ...group, mentionedAll: true, selectedAgents: [person, cat] }), `已选：所有人、${cat.displayName}`],
+    [tip(none, { ...group, mentionedAll: true }), "已选全体成员"],
+    [tip(none, { ...group, selectedAgents: [person] }), "已选：老王"],
+    [tip(none), "选择要呼叫的成员"],
+  ]) assert.equal(got, want);
 });
