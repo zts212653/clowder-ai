@@ -46,7 +46,7 @@ export function WorkPreviewHtmlStage({
     <div className={scaledBox ? "work-fit-frame-wrap" : "work-fit-frame-plain"} style={scaledBox}>
       <iframe
         ref={fit.htmlIframeRef}
-        key={`${work.id}-${activeVer.version}`}
+        key={`frame-${work.id}-${activeVer.version}`}
         src={harmony ? "/work-frame.html" : fit.htmlPreviewSrcDoc === null ? rawUrl : undefined}
         srcDoc={harmony ? undefined : fit.htmlPreviewSrcDoc ?? undefined}
         title={work.title}
@@ -65,7 +65,7 @@ export function WorkPreviewHtmlStage({
         allow="fullscreen *"
       />
       {harmony && fit.htmlPreviewSrcDoc !== null && (
-        <WorkLinkPrompt key={`${work.id}-${activeVer.version}`} frame={fit.htmlIframeRef} html={fit.htmlPreviewSrcDoc} />
+        <WorkLinkPrompt key={`prompt-${work.id}-${activeVer.version}`} frame={fit.htmlIframeRef} html={fit.htmlPreviewSrcDoc} />
       )}
     </div>
   );
