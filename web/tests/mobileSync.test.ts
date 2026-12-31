@@ -452,12 +452,21 @@ test("mobile composer supports newline, separate camera modes, unrestricted file
       const makeSizedFile = (name: string, type: string, size: number) =>
         Object.defineProperty(new File(["x"], name, { type }), "size", { value: size });
       try {
-        const html = renderToStaticMarkup(React.createElement(MobileComposer, {
+        const { updateTopicDraft, getTopicDraft } = await vite.ssrLoadModule("/src/lib/draftStore.ts");
+        const composer = (connectionReady: boolean) => renderToStaticMarkup(React.createElement(MobileComposer, {
+          connectionReady,
           draftKey: "mobile-video-test", topicId: "tp-1", agents: [], harnesses: [], agentEfforts: {},
           onChangeAgentEfforts: async () => {}, activeAgents: [], isWorking: false, queue: null,
           onQueueChange: () => {}, onSend: async () => ({}), onCancel: async () => {},
           onFocusChange: () => {}, onToast: () => {}, onOpenLightbox: () => {},
         }));
+        updateTopicDraft("mobile-video-test", { text: "keep me", attachments: [] });
+        assert.match(composer(false), /class="m-send-btn"[^>]*disabled/);
+        const html = composer(true);
+        assert.match(html, /class="m-send-btn"/);
+        assert.doesNotMatch(html, /class="m-send-btn"[^>]*disabled/);
+        assert.equal(getTopicDraft("mobile-video-test").text, "keep me");
+        updateTopicDraft("mobile-video-test", { text: "", attachments: [] });
         assert.match(html, /<textarea[^>]*enterkeyhint="enter"/i, "mobile keyboards should offer a newline");
         const inputs = html.match(/<input[^>]*type="file"[^>]*>/gi) ?? [];
         const multi = inputs.find((tag) => /\bmultiple\b/i.test(tag));

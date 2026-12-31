@@ -240,14 +240,14 @@ function WorkPreviewHtmlStage({
   fit: ReturnType<typeof useWorkPreviewFit>;
 }) {
   const { L } = useI18n();
-  if (shouldProbeHtml && textLoading && textContent === null) {
+  const harmony = hasHarmonyActions();
+  if (shouldProbeHtml && (harmony || textLoading) && textContent === null) {
     return (
       <div className="works-empty" role="status">
         <p>{L("正在加载作品…", "Loading work…")}</p>
       </div>
     );
   }
-  const harmony = hasHarmonyActions();
   if (harmony && !shouldProbeHtml) {
     return <div className="works-empty" role="status">
       {L("作品超过 8 MB，请用上方下载按钮保存原文件", "Over 8 MB. Use Download above to save the original.")}
@@ -262,7 +262,7 @@ function WorkPreviewHtmlStage({
       <iframe
         ref={fit.htmlIframeRef}
         key={`${work.id}-${activeVer.version}`}
-        src={fit.htmlPreviewSrcDoc === null ? rawUrl : harmony ? "/work-frame.html" : undefined}
+        src={harmony ? "/work-frame.html" : fit.htmlPreviewSrcDoc === null ? rawUrl : undefined}
         srcDoc={harmony ? undefined : fit.htmlPreviewSrcDoc ?? undefined}
         title={work.title}
         className="work-detail-iframe"

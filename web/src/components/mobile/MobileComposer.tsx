@@ -84,6 +84,7 @@ interface FailedRecoverDraft {
 }
 
 interface UseMobileComposerSendOptions {
+  connectionReady: boolean;
   draftRef: React.MutableRefObject<{ text: string; attachments: DraftAttachment[]; quote?: MessageQuote }>;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   inputEpochRef: React.MutableRefObject<number>;
@@ -141,10 +142,11 @@ function useMobileComposerSend(opts: UseMobileComposerSendOptions) {
   const { L } = useI18n();
   const [sending, setSending] = useState(false);
   const [failedRecoverDraft, setFailedRecoverDraft] = useState<FailedRecoverDraft | null>(null);
+  const canSend = opts.connectionReady && !sending && !hasUploading && !hasErrorAttachment;
 
   const handleSend = useCallback(
     async (delivery?: DeliveryMode) => {
-      if (sending || hasUploading || hasErrorAttachment) return;
+      if (!canSend) return;
       const ta = inputRef.current;
       const raw = (ta ? ta.value : draftRef.current.text).trim();
       const attsSnapshot = draftRef.current.attachments.filter(
@@ -205,14 +207,14 @@ function useMobileComposerSend(opts: UseMobileComposerSendOptions) {
       }
     },
     [
-      sending, hasUploading, hasErrorAttachment, draftRef, inputRef, inputEpochRef,
+      canSend, draftRef, inputRef, inputEpochRef,
       composingRef, justEndedComposeRef, justEndedTimerRef, lastSentGuardRef, onDraftChange,
       onFocusChange, onSend, onToast, setFocused, setSelection, setDismissedTriggerKey,
       setInputEpoch, L,
     ],
   );
 
-  return { sending, failedRecoverDraft, setFailedRecoverDraft, handleSend };
+  return { canSend, sending, failedRecoverDraft, setFailedRecoverDraft, handleSend };
 }
 
 interface MobileComposerTextareaProps {
@@ -521,6 +523,7 @@ function useMobileComposerController(props: MobileComposerProps) {
     draft.attachments.some((a) => a.status === "ready" && a.server?.id);
 
   const sendState = useMobileComposerSend({
+    connectionReady: props.connectionReady,
     draftRef, inputRef, inputEpochRef, composingRef, justEndedComposeRef, justEndedTimerRef,
     lastSentGuardRef, hasUploading, hasErrorAttachment, onDraftChange, onFocusChange, onSend,
     onToast, setFocused, setSelection, setDismissedTriggerKey: mentions.setDismissedTriggerKey,
@@ -542,9 +545,9 @@ function useMobileComposerController(props: MobileComposerProps) {
     draft, onDraftChange, activeSheet, setActiveSheet, emojiOpen, setEmojiOpen, setEffortTabId, setSelection, setFocused,
     inputEpoch, inputRef, inputEpochRef, composingRef, justEndedComposeRef,
     justEndedTimerRef, lastSentGuardRef, attachments, routing, mentions, hasUploading, hasContent,
-    canSend: !sendState.sending && !hasUploading && !hasErrorAttachment && hasContent,
     queueAwareBusy: isWorking || routing.activeAgentItems.length > 0 || Boolean(queue?.paused),
     ...sendState,
+    canSend: sendState.canSend && hasContent,
   };
 }
 
@@ -651,7 +654,7 @@ export function MobileComposer(props: MobileComposerProps) {
             });
           }}
           queueAwareBusy={c.queueAwareBusy}
-          hasContent={c.hasContent} canSend={props.connectionReady && c.canSend} busySpinner={<Loader2 size={14} className="spin" />}
+          hasContent={c.hasContent} canSend={c.canSend} busySpinner={<Loader2 size={14} className="spin" />}
           isSendingOrUploading={c.sending || c.hasUploading}
           activeAgentCount={c.routing.activeAgentItems.length} endlessMode={endlessMode}
           onStopClick={() => (c.routing.activeAgentItems.length > 1 ? c.setActiveSheet("stop") : void onCancel(true))}

@@ -165,24 +165,26 @@ function useWorkTextContent({
   fallbackRefRef: RefObject<WorkCardRef | undefined>;
   setError: (err: string | null) => void;
 }) {
-  const [textContent, setTextContent] = useState<string | null>(null);
+  const textKey = work && activeVer && needsTextFetch ? workTextCacheKey(work.id, activeVer.version, hostId) : null;
+  const [read, setRead] = useState<{ key: string; content: string | null; error?: string } | null>(null);
   const [textLoading, setTextLoading] = useState(false);
   const textEpochRef = useRef(0);
 
   useEffect(() => {
-    if (!work || !activeVer || !needsTextFetch || !resolvedUrl) {
-      setTextContent(null);
+    if (!textKey || !resolvedUrl) {
+      setRead(null);
+      setTextLoading(false);
       return;
     }
     const epoch = ++textEpochRef.current;
     let cancelled = false;
-    const textKey = workTextCacheKey(work.id, activeVer.version, hostId);
     const cachedText = getCached<string>(textKey);
     if (cachedText !== undefined) {
-      setTextContent(cachedText);
+      setRead({ key: textKey, content: cachedText });
       setTextLoading(false);
       return;
     }
+    setRead(null);
     setTextLoading(true);
     const pinned = fallbackRefRef.current;
     void fetch(resolvedUrl)
@@ -195,7 +197,7 @@ function useWorkTextContent({
           bucketPrefix: VIEW_CACHE_KEYS.workTextPrefix,
           maxBucketEntries: 24,
         });
-        if (!cancelled && textEpochRef.current === epoch) setTextContent(txt);
+        if (!cancelled && textEpochRef.current === epoch) setRead({ key: textKey, content: txt });
       })
       .catch((e) => {
         if (!cancelled && textEpochRef.current === epoch) {
@@ -204,11 +206,14 @@ function useWorkTextContent({
             return;
           }
           const msg = e instanceof Error ? e.message : String(e);
-          setTextContent(
-            activeKind === "html" && htmlMode === "preview"
-              ? null
-              : tr(`加载内容失败：${msg}`, `Failed to load content: ${msg}`),
-          );
+          const preview = activeKind === "html" && htmlMode === "preview";
+          // Only regular web previews can fall back to a raw URL. Keep a retryable
+          // read error separate from the metadata request that can finish later.
+          setRead({
+            key: textKey,
+            content: preview ? null : tr(`加载内容失败：${msg}`, `Failed to load content: ${msg}`),
+            error: preview && hasHarmonyActions() ? msg : undefined,
+          });
         }
       })
       .finally(() => {
@@ -218,12 +223,9 @@ function useWorkTextContent({
       cancelled = true;
     };
   }, [
-    work?.id,
-    activeVer?.version,
+    textKey,
     activeKind,
-    needsTextFetch,
     resolvedUrl,
-    hostId,
     retry,
     fallbackRef?.workId,
     fallbackRef?.version,
@@ -232,7 +234,8 @@ function useWorkTextContent({
     setError,
   ]);
 
-  return { textContent, textLoading };
+  const current = read?.key === textKey ? read : null;
+  return { textContent: current?.content ?? null, textLoading, textError: current?.error };
 }
 
 function useWorkPreviewMutations({
@@ -356,7 +359,7 @@ export function useWorkPreviewData(args: UseWorkPreviewDataArgs) {
       (docKind === "text" || docKind === "markdown" || (activeKind === "html" && (htmlMode === "source" || shouldProbeHtml))),
   );
 
-  const { textContent, textLoading } = useWorkTextContent({
+  const { textContent, textLoading, textError } = useWorkTextContent({
     work, activeVer, activeKind, needsTextFetch, resolvedUrl: media.resolvedUrl,
     hostId, retry, htmlMode, fallbackRef, fallbackRefRef, setError: detail.setError,
   });
@@ -367,7 +370,7 @@ export function useWorkPreviewData(args: UseWorkPreviewDataArgs) {
   });
 
   return {
-    work, loading, error, setError: detail.setError, retry,
+    work, loading, error: error ?? textError ?? null, setError: detail.setError, retry,
     triggerRetry: () => setRetry((n) => n + 1),
     selectedVersion: detail.selectedVersion, setSelectedVersion: detail.setSelectedVersion,
     versions, activeVer, activeKind, titleDraft: detail.titleDraft, setTitleDraft: detail.setTitleDraft,
