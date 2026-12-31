@@ -11,9 +11,12 @@ import {
   setDesktopBridgeForTest,
 } from "../src/lib/desktopBridge.ts";
 import {
+  applyApprovalUpdate,
   buildInboxPendingEntries,
   countUnreadBadgeTopics,
   formatDocumentTitleWithBadge,
+  isApprovalSnapshotStale,
+  reconcileInboxApprovals,
   resolveTopicAttentionTargets,
   resolveTopicPrimaryAttentionMessageId,
   topicNeedsReadSync,
@@ -280,4 +283,32 @@ test("updateTopic and updateFriend reject legacy HTTP 200 responses that ignore 
   responseBody = { friends: [{ deviceId: "dev-b", name: "Bob", muted: true }] };
   const snap = await friendsApi.updateFriend("dev-b", { muted: true });
   assert.equal(snap.friends[0].muted, true);
+});
+
+test("reconcileInboxApprovals and applyApprovalUpdate prevent stale snapshots from resurrecting settled decisions", () => {
+  const pendingAt100 = makeApproval({
+    id: "apr-1",
+    topicId: "t-1",
+    kind: "decision",
+    status: "pending",
+    updatedAt: "2026-12-31T10:00:00.100Z",
+  });
+  const settledAt100 = { ...pendingAt100, status: "approved" as const, decidedBy: "手机端" };
+  const settledAt200 = { ...settledAt100, updatedAt: "2026-12-31T10:00:00.200Z" };
+  const revertedAt300 = { ...pendingAt100, updatedAt: "2026-12-31T10:00:00.300Z" };
+
+  // Settled beats older or equal-timestamp pending; strictly newer revert-to-pending is still allowed.
+  assert.equal(isApprovalSnapshotStale(settledAt200, pendingAt100), true);
+  assert.equal(isApprovalSnapshotStale(settledAt100, pendingAt100), true);
+  assert.equal(isApprovalSnapshotStale(pendingAt100, settledAt100), false);
+  assert.equal(isApprovalSnapshotStale(settledAt200, revertedAt300), false);
+
+  // Stale GET /inbox snapshot arriving after in-flight SSE approval_updated keeps apr-1 settled.
+  const reconciled = reconcileInboxApprovals([pendingAt100], [], [settledAt200]);
+  assert.deepEqual(reconciled.pending, []);
+  assert.deepEqual(reconciled.handled.map((a) => a.id), ["apr-1"]);
+
+  // Late stale pending SSE event never resurrects settled approval.
+  const afterStale = applyApprovalUpdate(reconciled, pendingAt100);
+  assert.equal(afterStale, reconciled);
 });

@@ -6,16 +6,22 @@ import {
   type Schedule,
   type Work,
 } from "../lib/api";
+import {
+  applyApprovalUpdate,
+  reconcileInboxApprovals,
+  type InboxApprovalsState,
+} from "../lib/inbox";
 import { collectActiveScheduleTopicIds } from "../lib/scheduleTopics";
 
 export function useWorkspaceSecondaryResources(
   setActiveWorkId: React.Dispatch<React.SetStateAction<string | null>>,
 ) {
   const [works, setWorks] = useState<Work[]>([]);
-  const [pendingApprovals, setPendingApprovals] = useState<Approval[]>([]);
+  const [{ pending: pendingApprovals, handled: handledApprovals }, setInboxApprovals] =
+    useState<InboxApprovalsState>({ pending: [], handled: [] });
   const pendingApprovalsRef = useRef<Approval[]>(pendingApprovals);
   pendingApprovalsRef.current = pendingApprovals;
-  const [handledApprovals, setHandledApprovals] = useState<Approval[]>([]);
+  const inFlightInboxRef = useRef<Approval[] | null>(null);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const schedulesRef = useRef<Schedule[]>(schedules);
   schedulesRef.current = schedules;
@@ -37,28 +43,30 @@ export function useWorkspaceSecondaryResources(
   }, []);
 
   const refreshInbox = useCallback(async () => {
+    const buffered: Approval[] = [];
+    inFlightInboxRef.current = buffered;
     try {
       const snap = await api.getInbox();
-      setPendingApprovals(snap.pendingApprovals ?? []);
-      setHandledApprovals(snap.handledApprovals ?? []);
+      if (inFlightInboxRef.current !== buffered) return;
+      inFlightInboxRef.current = null;
+      setInboxApprovals(
+        reconcileInboxApprovals(snap.pendingApprovals ?? [], snap.handledApprovals ?? [], buffered),
+      );
     } catch {
-      // ignore transient errors
+      if (inFlightInboxRef.current === buffered) inFlightInboxRef.current = null;
     }
   }, []);
 
   const upsertApproval = useCallback((a: Approval) => {
-    if (a.status === "pending") {
-      setPendingApprovals((prev) => [a, ...prev.filter((item) => item.id !== a.id)]);
-      setHandledApprovals((prev) => prev.filter((item) => item.id !== a.id));
-    } else {
-      setPendingApprovals((prev) => prev.filter((item) => item.id !== a.id));
-      setHandledApprovals((prev) => [a, ...prev.filter((item) => item.id !== a.id)].slice(0, 100));
-    }
+    inFlightInboxRef.current?.push(a);
+    setInboxApprovals((prev) => applyApprovalUpdate(prev, a));
   }, []);
 
   const removeTopicApprovals = useCallback((topicId: string) => {
-    setPendingApprovals((prev) => prev.filter((item) => item.topicId !== topicId));
-    setHandledApprovals((prev) => prev.filter((item) => item.topicId !== topicId));
+    setInboxApprovals((prev) => ({
+      pending: prev.pending.filter((item) => item.topicId !== topicId),
+      handled: prev.handled.filter((item) => item.topicId !== topicId),
+    }));
   }, []);
 
   const upsertWork = useCallback((w: Work) => {
