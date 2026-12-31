@@ -1,5 +1,5 @@
 import { after } from "node:test";
-import { createServer, type ViteDevServer } from "vite";
+import { createServer, createServerModuleRunner, type ViteDevServer } from "vite";
 import type { Agent, Approval, Message, Project, Topic } from "../src/lib/api.ts";
 
 export function makeProject(overrides: Partial<Project> = {}): Project {
@@ -177,16 +177,16 @@ export function installGlobals(patch: Record<string, unknown>): () => void {
 }
 
 let sharedVite: Promise<ViteDevServer> | null = null;
-let sharedViteUses = 0;
 
 after(async () => {
   const p = sharedVite;
   sharedVite = null;
-  sharedViteUses = 0;
   if (p) await p.then((v) => v.close()).catch(() => {});
 });
 
-export async function withViteSSR<T>(fn: (vite: ViteDevServer) => Promise<T>): Promise<T> {
+export async function withViteSSR<T>(
+  fn: (vite: Pick<ViteDevServer, "ssrLoadModule">) => Promise<T>,
+): Promise<T> {
   sharedVite ??= createServer({
     configFile: false,
     appType: "custom",
@@ -207,8 +207,16 @@ export async function withViteSSR<T>(fn: (vite: ViteDevServer) => Promise<T>): P
     }],
   });
   const vite = await sharedVite;
-  if (sharedViteUses++ > 0) vite.moduleGraph.invalidateAll();
-  return await fn(vite);
+  // Isolate module state per test via a fresh SSR ModuleRunner while reusing Vite's transform cache.
+  const runner = createServerModuleRunner(vite.environments.ssr, {
+    hmr: false,
+    sourcemapInterceptor: false,
+  });
+  try {
+    return await fn({ ssrLoadModule: (url) => runner.import(url) });
+  } finally {
+    await runner.close();
+  }
 }
 
 export function createMinimalReactDom(opts?: { getElementById?: (id: string) => unknown }) {
