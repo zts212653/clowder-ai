@@ -63,7 +63,7 @@ last_progress: R7
 
 test("renders 3 heterogeneous scenes cleanly with accurate locked count and tail stall alert", () => {
   const op = parseEvolutionMarkdown(OP_MD);
-  assert.equal(op.driftAlert.tone, "ok"); // 3 rounds < 4 effective-eval threshold; layer tag no longer triggers
+  assert.equal(op.driftAlert.tone, "ok");
   assert.equal(countLockedSteers(op.steers), 1);
   const opHtml = renderEvolutionHtml(op);
   assertCleanHtml(opHtml);
@@ -77,13 +77,6 @@ test("renders 3 heterogeneous scenes cleanly with accurate locked count and tail
   const skillsHtml = renderEvolutionHtml(parseEvolutionMarkdown("---\ntitle: Skills 演化\n---\n## 复验\n| mutator | judge | state | tone | detail |\n| --- | --- | --- | --- | --- |\n| A | B | 待独立盲评 | blue | 无假百分比 |\n"));
   assertCleanHtml(skillsHtml);
   assert.match(skillsHtml, /待独立盲评/);
-});
-
-test("tail drift alert clears after arch switch and treats baseline as progress", () => {
-  const f = (id, layer, result) => ({ id, layer, result });
-  assert.equal(detectDriftAlert([f("R5", "调参", "回退"), f("R6", "调参", "回退"), f("R7", "换架构", "未晋级"), f("R8", "升尺子", "回退")]).tone, "warn");
-  assert.equal(detectDriftAlert([f("R5", "调参", "回退"), f("R6", "调参", "回退"), f("R7", "调参", "未晋级"), f("R8", "换架构", "晋级"), { id: "R9", layer: "拆因", result: "判别完成", tests: "R8" }]).tone, "ok");
-  assert.equal(detectDriftAlert([f("R1", "调参", "基线"), f("R2", "调参", "回退"), f("R3", "调参", "未晋级")]).tone, "ok");
 });
 
 test("escapes XSS, strips BOM, colors negative verdicts non-green, and writes atomic output via CLI", () => {
@@ -109,9 +102,8 @@ test("escapes XSS, strips BOM, colors negative verdicts non-green, and writes at
 
 test("only a real gain ends a stalled tail and checks require real tests refs", () => {
   const mk = (id, layer, result, extra = {}) => ({ id, layer, result, ...extra });
-  const win = mk("W1", "换架构", "晋级", { note: "尚未做单变量验证" });
+  const win = mk("W1", "换架构", "晋级", { truth: "+1%", note: "尚未做单变量验证" });
   const sig = (...rows) => detectDriftAlert(rows).signal;
-  // Invalid ablation/check attempts (interrupted / HTTP 400 / fake ID / missing tests / empty / pending / failed / trailing fail) never clear [赢后拆因].
   assert.match(sig(win), /^\[赢后拆因\]/);
   for (const bad of [
     mk("C1", "拆因", "中断", { tests: "W1" }),
@@ -124,14 +116,11 @@ test("only a real gain ends a stalled tail and checks require real tests refs", 
     mk("F1", "调参", "未晋级"),
   ]) assert.match(sig(win, bad), /^\[赢后拆因\]/);
   assert.equal(sig(win, mk("C8", "拆因", "判别完成", { tests: "W1" })), "");
-  assert.equal(sig(mk("第 5 轮", "换架构", "晋级"), mk("第 6 轮", "拆因", "判别完成", { tests: "第 5 轮" })), "");
-  // Non-eval strings vs real numeric results; duplicate IDs do not forge 4-fail streaks; 拆因+晋级 counts as real breakthrough.
+  assert.equal(sig(mk("第 5 轮", "换架构", "晋级", { truth: "+1%" }), mk("第 6 轮", "拆因", "判别完成", { tests: "第 5 轮" })), "");
   const f = (id, result = "未晋级") => mk(id, "调参", result);
-  assert.match(sig(f("F1", "未晋级 400 例"), f("F2", "未晋级 1.400×"), f("F3", "未晋级，未测PMU"), f("F4")), /^\[纠偏告警\]/);
   assert.equal(sig(f("F1"), f("F2"), f("F3"), f("P0", "待晋级")), "");
-  assert.match(sig(mk("W2", "换架构", "晋级 400/400")), /^\[赢后拆因\]/);
+  assert.match(sig(mk("W2", "换架构", "晋级 400/400", { truth: "+1%" })), /^\[赢后拆因\]/);
   assert.equal(sig(f("DUP"), f("DUP"), f("DUP"), f("DUP")), "");
-  // [纠偏告警] and [修尺校准] clear on linked 判别完成 (incl. A/A 校准) and re-arm on subsequent failures.
   const streak = [f("R1"), f("R2"), f("R3"), f("R4")];
   assert.equal(sig(...streak, mk("D1", "拆因", "判别完成", { tests: "R4" })), "");
   assert.match(sig(...streak, mk("D1", "拆因", "判别完成", { tests: "R4" }), f("R5")), /^\[换族\].*6 轮/);
@@ -141,15 +130,15 @@ test("only a real gain ends a stalled tail and checks require real tests refs", 
   for (const mid of [[], [f("X2")]]) assert.doesNotMatch(sig(div("X1"), ...mid, div("X3"), mk("DX", "升尺子", "判别完成 A/A 校准", { tests: "X3" }), div("X4")), /修尺校准/);
   const multi = detectDriftAlert([div("X1"), f("X2"), div("X3")].map((r) => ({ ...r, scope: "A" })).concat(Array.from({ length: 6 }, (_, i) => mk("B" + i, "升尺子", "判别完成", { scope: "B" }))));
   assert.deepEqual(multi.signals.map((s) => s.split(" ", 2)), [["[换族]", "B"], ["[修尺校准]", "A"]]);
-  const winThenWin = [mk("W0", "换架构", "晋级"), ...streak, mk("W9", "拆因", "晋级")];
+  const winThenWin = [mk("W0", "换架构", "晋级", { truth: "+1%" }), ...streak, mk("W9", "拆因", "晋级", { truth: "+1%" })];
   assert.equal(sig(...winThenWin), "");
-  assert.match(renderEvolutionHtml(parseEvolutionMarkdown("## 轮次\n| id | layer | result |\n| --- | --- | --- |\n" + winThenWin.map((r) => `| ${r.id} | ${r.layer} | ${r.result} |\n`).join(""))), /2 次突破/);
-  const bloated = parseEvolutionMarkdown(`---\ntitle: 定长热窗\n---\n## 轮次\n| id | layer | result | tests |\n| --- | --- | --- | --- |\n| R1 | 拆因 | 判别完成 | R0 |\n${"\n".repeat(255)}`);
+  assert.match(renderEvolutionHtml(parseEvolutionMarkdown("## 轮次\n| id | layer | result | truth_delta |\n| --- | --- | --- | --- |\n" + winThenWin.map((r) => `| ${r.id} | ${r.layer} | ${r.result} | ${r.truth ?? ""} |\n`).join(""))), /2 次突破/);
+  const bloated = parseEvolutionMarkdown(`---\ntitle: 定长热窗\n---\n## 轮次\n| id | layer | result | tests |\n| --- | --- | --- | --- |\n| R1 | 拆因 | 判别完成 | R0 |\n${"长".repeat(11000)}`);
   assert.match(bloated.driftAlert.title, /账本膨胀/);
 });
 
 test("scoped interleavings are deterministic and missing scope pauses drift", () => {
-  const mk = (scope, id, result) => ({ id, scope, layer: "调参", result, note: "" });
+  const mk = (scope, id, result) => ({ id, scope, layer: "调参", result, truth: result === "晋级" ? "+1%" : "" });
   const permute = (queues, check) => {
     const idx = queues.map(() => 0), buf = [], total = queues.reduce((s, q) => s + q.length, 0);
     let n = 0;
@@ -166,27 +155,20 @@ test("scoped interleavings are deterministic and missing scope pauses drift", ()
   const want5 = detectDriftAlert(q5.flat()).signal;
   assert.match(want5, /^\[赢后拆因\] B /);
   assert.equal(permute(q5, (b) => assert.equal(detectDriftAlert(b).signal, want5)), 37800);
-  const q2 = ["B", "A"].map((s) => Array.from({ length: 4 }, (_, i) => mk(s, `${s}${i + 1}`, "未晋级")));
-  // 9!/(4!*5!) = 126 with 1 extra fail in A (deterministic by fail count then scope name).
-  q2[1].push(mk("A", "A5", "未晋级"));
-  const want2 = detectDriftAlert(q2.flat()).signal;
-  assert.match(want2, /^\[纠偏告警\] A /);
-  assert.equal(permute(q2, (b) => assert.equal(detectDriftAlert(b).signal, want2)), 126);
   const noScope = parseEvolutionMarkdown("## 轮次\n| id | result |\n| --- | --- |\n| R1 | 未晋级 |\n## 棘轮\n### 组\n| 题目 | 裁决 |\n| --- | --- |\n| 题A | 未晋级 |\n| 题B | 未晋级 |\n");
   assert.equal(noScope.driftAlert.missingScope, true);
   assert.equal(noScope.driftAlert.signal, "");
-  // Single-target with two unsealed epochs (e1 & e2) must still emit [纠偏告警], not missingScope.
-  const twoEp = parseEvolutionMarkdown("## 轮次\n| id | result |\n| --- | --- |\n| R1 | 未晋级 |\n| R2 | 未晋级 |\n| R3 | 未晋级 |\n| R4 | 未晋级 |\n## 棘轮\n### e1\n| c | 裁决 |\n| --- | --- |\n| a | 未晋级 |\n### e2\n| c | 裁决 |\n| --- | --- |\n| b | 未晋级 |\n");
+  const twoEp = parseEvolutionMarkdown("## 轮次\n| id | result |\n| --- | --- |\n| R1 | 未晋级 |\n| R2 | 未晋级 |\n| R3 | 未晋级 |\n| R4 | 未晋级 |\n| R5 | 未晋级 |\n| R6 | 未晋级 |\n## 棘轮\n### e1\n| c | 裁决 |\n| --- | --- |\n| a | 未晋级 |\n### e2\n| c | 裁决 |\n| --- | --- |\n| b | 未晋级 |\n");
   assert.equal(twoEp.driftAlert.missingScope, false);
-  assert.match(twoEp.driftAlert.signal, /^\[纠偏告警\]/);
-  // Exact spaced ID (#5 Bessel U59) clears [赢后拆因] across all 15,120 interleavings.
-  const qSpace = [["A", ["A1", "A2", "A3", "A4"].map((id) => mk("A", id, "未晋级"))], ["B", [mk("B", "#5 Bessel U59", "晋级"), { ...mk("B", "#6", "判别完成"), layer: "拆因", tests: "#5 Bessel U59" }]]].map(([, r]) => r);
+  assert.match(twoEp.driftAlert.signal, /^\[换族\]/);
+  // Exact spaced ID (#5 Bessel U59) clears [赢后拆因] across all 28 interleavings.
+  const qSpace = [["A", ["A1", "A2", "A3", "A4", "A5", "A6"].map((id) => mk("A", id, "未晋级"))], ["B", [mk("B", "#5 Bessel U59", "晋级"), { ...mk("B", "#6", "判别完成"), layer: "拆因", tests: "#5 Bessel U59" }]]].map(([, r]) => r);
   const wantSpace = detectDriftAlert(qSpace.flat()).signal;
-  assert.match(wantSpace, /^\[纠偏告警\] A /);
+  assert.match(wantSpace, /^\[换族\] A /);
   permute(qSpace, (b) => assert.equal(detectDriftAlert(b).signal, wantSpace));
 });
 
-test("empty rounds stay unknown alongside verification and the 200-line warning", () => {
+test("empty rounds stay unknown alongside verification and the 32 KiB warning", () => {
   assert.equal(parseEvolutionMarkdown("---\nlast_progress: PR #42 reviewed\n---\n").lastProgress, "PR #42 reviewed");
   const d = parseEvolutionMarkdown("---\nchampion_ref: RLSE #51\nsubtitle: Bessel #90\nstatus: RLSE #51 晋级\nstatus_tone: amber # green | amber\n---\n");
   assert.deepEqual([d.championRef, d.subtitle, d.status, d.statusTone], ["RLSE #51", "Bessel #90", "RLSE #51 晋级", "amber"]);
@@ -201,14 +183,14 @@ test("empty rounds stay unknown alongside verification and the 200-line warning"
       return run.stderr;
     };
     const rounds = "## 轮次\n| id | result |\n| --- | --- |\n";
-    const ok = rounds + "| R1 | 基线 |\n" + "x\n".repeat(196);
-    assert.equal(render(ok.replaceAll("\n", "\r\n")), "");
-    assert.equal(render(ok.trimEnd()), "");
-    assert.match(render(ok + "x"), /201/);
+    const base = rounds + "| R1 | 基线 |\n";
+    const ok = base + "x".repeat(32768 - Buffer.byteLength(base));
+    assert.equal(render(ok), "");
+    assert.match(render(ok + "x"), /32 KiB/);
     assert.match(render(rounds), /未知/);
-    const warnings = render("## 复验\n| state | detail |\n| --- | --- |\n| 待复验 | 冷启动重测 |\n" + "\n".repeat(197));
+    const warnings = render("## 复验\n| state | detail |\n| --- | --- |\n| 待复验 | 冷启动重测 |\n" + "长".repeat(11000));
     assert.match(warnings, /未知/);
-    assert.match(warnings, /201/);
+    assert.match(warnings, /32 KiB/);
     assert.match(fs.readFileSync(out, "utf8"), /冷启动重测/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -249,7 +231,7 @@ review_at: 2025-01-01T01:00:00Z`;
   assert.match(review(pr.replace("2025-01-01T01", "2999-01-01T01")), /未到期/);
   assert.match(review(pr.replace("01:00:00Z", "00:00:00Z")), /请核对/);
   const signals = (body) => review(pr, "A", body).split(/\r?\n/).slice(1).map((line) => line.split(" ")[0]);
-  const repair = "[账本自修信号]", ablate = "[赢后拆因]", drift = "[纠偏告警]";
+  const repair = "[账本自修信号]", ablate = "[赢后拆因]";
   const rounds = "## 轮次\n| id | result |\n| --- | --- |\n| R1 | 基线 |\n";
   const deltas = rounds.replace("result |", "result | proxy_delta | truth_delta |")
     .replace("--- | --- |", "--- | --- | --- | --- |").replace("基线 |", "基线 | +1% | +2% |");
@@ -273,20 +255,19 @@ review_at: 2025-01-01T01:00:00Z`;
   assert.deepEqual(signals(dead + ratchet), [repair]);
   assert.deepEqual(signals(rounds + verify + three), [repair]);
   assert.deepEqual(signals(rounds + "| R2 | 未晋级 |\n"), [repair]);
-  assert.deepEqual(signals(rounds + dead + ratchet + "\n".repeat(200)), [repair]);
+  assert.deepEqual(signals(rounds + dead + ratchet + "长".repeat(11000)), [repair]);
   assert.deepEqual(signals(OP_MD.slice(OP_MD.indexOf("## 约束锁尺"))), ["[先查真值规则]"]);
   const complete = rounds + dead + verify;
   for (const key of ["EndlessGoal: 旧目标", "endlessgoal:", "endlessgoal: A\nEndlessGoal: B", "endless_goal: A"]) {
     const output = review(pr + "\n" + key, "A", complete);
     assert.match(output, /^\[账本自修信号\].*endlessgoal.*顶栏/m);
   }
-  const combined = review(pr + "\nendlessgoal: A", "A", rounds + "\n".repeat(200));
+  const combined = review(pr + "\nendlessgoal: A", "A", rounds + "长".repeat(11000));
   assert.equal(combined.split(repair).length, 2);
   assert.match(combined, /^\[账本自修信号\].*死路.*endlessgoal/m);
   assert.deepEqual(signals(complete + three), []);
   assert.deepEqual(signals(complete + four), []);
-  const roundRows = (rows) => "## 轮次\n| id | layer | result | tests |\n| --- | --- | --- | --- |\n" + rows.map(([layer, result, tests = ""], i) => `| R${i + 1} | ${layer} | ${result} | ${tests} |\n`).join("");
-  assert.deepEqual(signals(roundRows([["调参", "未晋级"], ["换架构", "未晋级"], ["升尺子", "未晋级"], ["调参", "回退"]]) + dead), [drift]);
+  const roundRows = (rows) => "## 轮次\n| id | layer | result | tests | truth_delta |\n| --- | --- | --- | --- | --- |\n" + rows.map(([layer, result, tests = ""], i) => `| R${i + 1} | ${layer} | ${result} | ${tests} | ${result === "晋级" ? "+1%" : ""} |\n`).join("");
   assert.deepEqual(signals(roundRows([["调参", "未晋级"], ["换架构", "晋级"]]) + dead), [ablate]);
   assert.deepEqual(signals(roundRows([["调参", "未晋级"], ["换架构", "晋级"], ["拆因", "判别完成", "R2"]]) + dead), []);
   const withPrior = pr + "\nprior_refs: docs/priors.md#shared, docs/more.md";
@@ -332,7 +313,7 @@ test("missing rounds warn with sliding-window hint only when records exist", () 
     ["ratchet", "## 棘轮\n### e2\n| 候选 | 裁决 |\n| --- | --- |\n| R1 | 当前冠军 |\n", true],
     ["verification", "## 复验\n| state | detail |\n| --- | --- |\n| 待复验 | 冷启动重测 |\n", true],
     ["empty epoch", "## 棘轮\n### e1\n| 候选 | 裁决 |\n| --- | --- |\n", false],
-  ]) assert.equal(/每个活跃 scope.*6/.test(parseEvolutionMarkdown(md).driftAlert.body), expect, name);
+  ]) assert.equal(/每个活跃 scope.*8/.test(parseEvolutionMarkdown(md).driftAlert.body), expect, name);
 });
 
 const board = md => renderEvolutionHtml(parseEvolutionMarkdown(md));
@@ -462,7 +443,7 @@ test("short dates resolve by distinct natural day across trend tables", () => {
 });
 
 test("undated rounds center wins and sample labels without dropping cells", () => {
-  const render = n => board("## 轮次\n| id | result |\n|---|---|\n" + Array.from({ length: n }, (_, i) => `| R${i + 1} A&B | 晋级 |`).join("\n"));
+  const render = n => board("## 轮次\n| id | result | truth_delta |\n|---|---|---|\n" + Array.from({ length: n }, (_, i) => `| R${i + 1} A&B | 晋级 | +1 |`).join("\n"));
   assert.match(render(1), /class="traj-win [^"]+" style="left:50\.00%/);
   assert.deepEqual([...render(2).matchAll(/class="traj-win [^"]+" style="left:([\d.]+)%/g)].map(m => m[1]), ["25.00", "75.00"]);
   const cells = [...render(40).matchAll(/<div title="(R\d+) A&amp;B"><span>([^<]*)<\/span>/g)];
@@ -474,7 +455,7 @@ test("undated rounds center wins and sample labels without dropping cells", () =
 test("undated rounds with dated history and ambiguous year crossings fall back safely", () => {
   const mixed = board("## 历史突破\n| date | id | scope | truth_delta | note |\n|---|---|---|---|---|\n| 2026-12-24 | R0 | S | +1 | 早期 |\n## 轮次\n| id | epoch | result |\n|---|---|---|\n| R1 | e1 | 未晋级 |\n| R2 | e1 | 未晋级 |");
   assert.doesNotMatch(mixed, /每日已记录轮次|class="traj-bar-box"/);
-  const cross = "## 轮次\n| id | epoch | result |\n|---|---|---|\n| R0 | e1 12-30 | 基线 |\n| R1 | e1 12-31 | 晋级 |\n| R2 | e2 01-01 | 未晋级 |";
+  const cross = "## 轮次\n| id | epoch | result | truth_delta |\n|---|---|---|---|\n| R0 | e1 12-30 | 基线 |\n| R1 | e1 12-31 | 晋级 | +1 |\n| R2 | e2 01-01 | 未晋级 |";
   const resolved = board(`---\nevidence_at: 2027-01-01T12:00:00+08:00\n---\n${cross}`);
   assert.match(resolved, /每日已记录轮次/);
   assert.equal((resolved.match(/class="traj-bar-box"/g) || []).length, 3);
@@ -484,7 +465,7 @@ test("undated rounds with dated history and ambiguous year crossings fall back s
     assert.doesNotMatch(fallback, /每日已记录轮次|class="traj-bar-box"|最新轮刚突破/);
     assert.match(fallback, /此后已记录 1 轮未突破/);
   }
-  const explicit = board("---\nevidence_at: 2027-01-03T12:00:00+08:00\n---\n## 轮次\n| id | date | epoch | result |\n|---|---|---|---|\n| R1 | 01-02 | 2027-01-01 | 晋级 |\n| R2 | 01-03 | 2027-01-01 | 未晋级 |");
+  const explicit = board("---\nevidence_at: 2027-01-03T12:00:00+08:00\n---\n## 轮次\n| id | date | epoch | result | truth_delta |\n|---|---|---|---|---|\n| R1 | 01-02 | 2027-01-01 | 晋级 | +1 |\n| R2 | 01-03 | 2027-01-01 | 未晋级 |");
   assert.equal((explicit.match(/<b>1轮<\/b>/g) || []).length, 2);
   assert.doesNotMatch(explicit, /<span>01-01<\/span>|<b>2轮<\/b>/);
   const days30 = Array.from({ length: 30 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`).filter((_, i) => i % 3 !== 1);
@@ -593,20 +574,6 @@ test("two named runs show compact percentage changes and nearby targets on flat 
   assert.doesNotMatch(charts[1][0], /目标 90%/);
 });
 
-test("review distinguishes reaching a target from renewing a saturated winner", () => {
-  const readAlert = (rows, metric = "baseline: 0%\ncurrent: 100%\ntarget: 100%") =>
-    parseEvolutionMarkdown(`---\n${metric}\n---\n## 轮次\n| id | result | truth_delta |\n|---|---|---|\n${rows}`).driftAlert;
-  const first = "| R1 | 晋级 | +10% |\n";
-  for (const wins of ["WFZ", "WZFW", "WWFZ"]) {
-    const rows = [...wins].map((v, i) => `| R${i} | ${v === "F" ? "未晋级" : "晋级"} | ${v === "Z" ? "0%" : ""} |`).join("\n");
-    assert.deepEqual(readAlert(rows, "current: 105%\ntarget: 100%").signals.map((s) => s.split(" ")[0]), ["[修尺校准]"]);
-  }
-  assert.match(readAlert(first).signal, /^\[赢后拆因\]/);
-  assert.match(readAlert(first + "| R2 | 晋级新冠军 | 0.00% |").signal, /^\[修尺校准\]/);
-  assert.match(parseEvolutionMarkdown("---\nbaseline: 50%\ncurrent: 100%\ntarget: 100%\n---\n## 轮次\n| id | result |\n|---|---|\n| A | 晋级 80% |\n| B | 晋级 100% |").driftAlert.signal, /^\[赢后拆因\]/);
-  assert.match(readAlert("| A | 晋级 | -22ms |", "baseline: 50ms\ncurrent: 28ms\ntarget: 30ms").signal, /^\[赢后拆因\]/);
-});
-
 test("review checks rule references and local judge snapshots only when declared", (t) => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-judge-"));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
@@ -618,7 +585,7 @@ test("review checks rule references and local judge snapshots only when declared
     return execFileSync(process.execPath, [RENDER, "--review", "rsi/evolution.md"], { cwd, encoding: "utf8", windowsHide: true, env: { ...process.env, CLOWDER_TOPIC_ID: "A" } });
   };
   assert.match(review(), /^\[先查真值规则\]/m);
-  assert.match(review("", "| C | 未晋级 |\n| D | 未晋级 |"), /^\[纠偏告警\].*\[先查真值规则\]/m);
+  assert.match(review("", "| C | 未晋级 |\n| D | 未晋级 |\n| E | 未晋级 |\n| F | 未晋级 |"), /^\[换族\].*\[先查真值规则\]/m);
   assert.match(review("judge_ref: sub/eval/"), /^\[账本自修信号\].*judge_ref/m);
   for (const ref of ["", "missing.md"]) assert.match(review("truth_ref: " + ref), /truth_ref 为空/);
   const file = path.join(sub, "eval/rule.md");
@@ -706,53 +673,86 @@ test("review catches same-epoch rewrites and implicit judge changes against the 
   }
 });
 
-test("a family streak includes diagnostics, excludes interruptions and resets on a win", () => {
-  const signal = (rows) => parseEvolutionMarkdown("## 轮次\n| id | family | result | layer | tests |\n|---|---|---|---|---|\n" + rows.join("\n")).driftAlert.signal;
-  const fail = (i, family = "") => "| R" + i + " | " + family + " | 未晋级 |";
-  const scout = (i, family = "") => "| R" + i + " | " + family + " | 判别完成 | 取经 | R" + (i - 1) + " |";
-  const diag = (i) => "| R" + i + " | | 判别完成 | 升尺子 | R" + (i - 1) + " |";
-  const losses = [1, 2, 3].map((i) => fail(i, "fuse"));
-  const drift = [fail(1), diag(2), fail(3), fail(4), fail(5)];
-  const checked = [...drift, diag(6)];
-  const champion = ["| R10 | fuse | 晋级 |", "| R11 | fuse | 判别完成 | 拆因 | R10 |"];
-  const after = [...champion, fail(12, "fuse"), fail(13, "fuse")];
-  const renamed = [fail(1, "a"), diag(2), fail(3, "b"), fail(4, "c"), fail(5, "d"), diag(6)];
-  const rearm = [...renamed, scout(7), fail(8, "e"), diag(9), fail(10, "f"), diag(11), fail(12, "g")];
-  for (const [rows, expected] of [
-    [[...losses, scout(4)], /^$/],
-    [[...losses, scout(4, "fuse")], /^$/],
-    [[...losses, scout(4), scout(5), scout(6), fail(7, "fuse")], /^\[换族\].*「fuse」.*4 轮/],
-    [[...losses, scout(4, "B"), fail(5)], /^\[换族\].*「fuse」.*4 轮/],
-    [drift, /^\[纠偏告警\]/],
-    [checked, /^\[换族\].*6 轮/],
-    [[...checked, scout(7)], /^$/],
-    [[...checked, scout(7), fail(8)], /^\[纠偏告警\]/],
-    [[fail(1), fail(2), ...[3, 4, 5, 6].map(diag)], /^\[换族\].*6 轮/],
-    [after, /^$/],
-    [[...after, fail(14, "fuse")], /^\[换族\].*R12 → R14/],
-    [[champion[0], ...Array.from({ length: 7 }, (_, i) => "| R" + (11 + i) + " | | 判别完成 | 消融 | R10 |")], /^\[换族\].*6 轮/],
-    [renamed, /^\[换族\].*6 轮/],
-    [[fail(1, "A"), fail(2, "A"), diag(3), fail(4, "B"), fail(5, "B")], /^\[纠偏告警\]/],
-    [rearm, /^\[纠偏告警\]/],
-    [[...rearm, diag(13)], /^\[换族\].*R8 → R13/],
-    [[...renamed, "| R7 | | 未晋级 | 取经 | R6 |"], /^\[换族\].*7 轮/],
-    [[...losses, "| R4 | B | 未晋级 | 取经 | R3 |"], /^\[换族\].*「fuse」.*4 轮/],
-    [[...renamed, "| R7 | | 判别完成 | 未取经 | R6 |"], /^\[换族\].*7 轮/],
-    [["| W | | 晋级 |", "| C1 | | 中断 | 拆因 | W |", "| C2 | | 判别完成 | 拆因 | W |", ...[1, 2, 3, 4, 5].map(diag)], /^$/],
-  ]) assert.match(signal(rows), expected, rows.join("\n"));
-  const group = ["| A | fuse | 未晋级 |", "| B | fuse | 判别完成 |", "| C | fuse | 未晋级 |"];
-  assert.match(signal(group), /^\[换族\].*fuse/);
-  assert.match(signal([...group, "| D | | 未晋级 |"]), /^\[换族\].*fuse/);
-  assert.match(signal([...group, "| D | | 判别完成 | 取经 |", "| E | fuse | 未晋级 |"]), /^\[换族\].*fuse/);
-  assert.doesNotMatch(signal([...group, "| D | split | 未晋级 |"]), /换族/);
-  assert.doesNotMatch(signal([...group.slice(0, 2), "| C | fuse | 中断 |"]), /换族/);
-  assert.doesNotMatch(signal([...group.slice(0, 2), "| C | split | 未晋级 |"]), /换族/);
-  const win = ["| W | fuse | 晋级 |", "| X | fuse | 判别完成 | 拆因 | W |"];
-  assert.equal(signal([...group, ...win]), "");
-  const legacy = Array.from({ length: 6 }, (_, i) => `| D${i} | | 判别完成 |`);
-  assert.match(signal(legacy), /^\[换族\]/);
-  assert.match(signal(["| W | fuse | 晋级 | 拆因 |", ...legacy]), /^\[换族\]/);
-  assert.equal(signal([...legacy, ...win]), "");
+test("review through a temporary symlink matches the skill entry point", (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rsi-link-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const script = path.resolve(path.dirname(RENDER), "../../.agents/skills/rsi-evolution/scripts/render_report.mjs");
+  const link = path.join(tmp, "linked.mjs"), md = path.join(tmp, "ledger.md");
+  fs.writeFileSync(md, "---\ntopic_id: test\n---\n");
+  const review = (entry) => execFileSync(process.execPath, [entry, "--review", md], {
+    encoding: "utf8", windowsHide: true, env: { ...process.env, CLOWDER_TOPIC_ID: "test" },
+  });
+  try { fs.symlinkSync(script, link, "file"); } catch (err) {
+    if (process.platform === "win32" && err.code === "EPERM") return t.skip("symlink privilege unavailable");
+    throw err;
+  }
+  const out = review(script);
+  assert.match(out, /反馈不代表达标/);
+  assert.equal(review(link), out);
+});
+
+const metric = { baseline: "50ms", current: "28ms", target: "30ms" };
+const checkRows = (rows, meta) => detectDriftAlert(rows, 0, false, [], meta);
+const losses = (n, scope = "g") => Array.from({ length: n }, (_, i) =>
+  ({ id: "L" + i, scope, family: "f" + i, layer: "调参", result: "未晋级" }));
+
+test("saturation belongs to the selected metric scope, zero gains to the current epoch", () => {
+  assert.match(checkRows([{ id: "W", result: "晋级", truth: "-22ms" }], metric).signal, /已饱和/);
+  const rows = [...losses(1), ...losses(1, "live")], meta = { ...metric, metric_scope: "g" };
+  for (const a of [checkRows(rows, metric), checkRows(rows.slice(1), meta)]) {
+    assert.equal(a.missingMetricScope, true);
+    assert.equal(a.signal, "");
+  }
+  const scoped = parseEvolutionMarkdown("---\ncurrent: 100%\ntarget: 100%\nmetric_scope: g\n---\n## 轮次\n| id | scope | result |\n|---|---|---|\n| A | g | 未晋级 |\n| B | live | 未晋级 |");
+  assert.match(scoped.driftAlert.signal, /^\[修尺校准\] g .*已饱和/);
+  const zero = { id: "Z", scope: "g", result: "晋级", truth: "0%", epoch: "e1" };
+  const current = { ...meta, epoch: "e2" };
+  assert.doesNotMatch(checkRows([zero], current).signal, /零推进/);
+  assert.match(checkRows([zero, { ...zero, id: "Z2", epoch: "e2" }], current).signal, /已饱和.*Z2 真值零推进/);
+});
+
+test("scouting resets six-round advice but only a measured win resets eight-round stop", () => {
+  const base = losses(7), scout = { id: "S", scope: "g", layer: "取经", result: "判别完成" };
+  assert.match(detectDriftAlert(base).signal, /换族/);
+  const seven = [...base, scout, { ...scout, id: "X", result: "晋级" }, { ...scout, id: "I", layer: "调参", result: "中断" }];
+  assert.equal(detectDriftAlert(seven).signal, "");
+  const eight = [...seven, { ...base[0], id: "N", epoch: "e3" }, ...losses(6, "live")];
+  const a = checkRows(eight, { ...metric, metric_scope: "g" });
+  assert.equal(a.signals.length, 2);
+  assert.match(a.signals[0], /^\[元级停机复盘\] g 累计 8 轮.*已饱和/);
+  assert.match(a.signals[1], /^\[换族\] live /);
+  assert.match(detectDriftAlert([...eight, { ...base[0], id: "W", result: "晋级", truth: "+1%" }]).signal, /赢后拆因/);
+});
+
+test("every primary action retains unresolved calibration evidence once", () => {
+  const div = (id) => ({ id, scope: "g", layer: "换架构", result: "未晋级", proxy: "+1%", truth: "0" });
+  const diag = (id, layer, tests) => ({ id, scope: "g", layer, result: "判别完成", tests });
+  const rows = [...losses(18), diag("D1", "拆因"), diag("D2", "消融"), diag("D3", "消融"),
+    div("P8"), diag("C", "升尺子", "P8"), diag("D4", "消融"), div("P9 dev"), div("P10 host")];
+  const verify = (a, action) => {
+    assert.equal(a.signals.length, 1);
+    assert.ok(a.signal.startsWith("[" + action + "]"));
+    assert.match(a.signal, /P9 dev.*P10 host.*A\/A/);
+    assert.doesNotMatch(a.signal, /P8|A\/A.*A\/A/);
+  };
+  for (const [n, action] of [[5, "修尺校准"], [6, "换族"], [8, "元级停机复盘"], [26, "元级停机复盘"]])
+    verify(detectDriftAlert(rows.slice(-n)), action);
+  verify(checkRows(rows.slice(-2), metric), "修尺校准");
+  verify(detectDriftAlert([{ ...div("W"), result: "晋级", truth: "-22ms" },
+    ...["A", "B", "C", "D"].map(div), ...rows.slice(-2)]), "赢后拆因");
+});
+
+test("descending metric agrees across review and HTML with positive proxy", () => {
+  for (const [truth, action, count] of [["-22ms", /赢后拆因/, 1], ["0ms", /零推进/, 0], ["", /^$/, 0]]) {
+    const r = parseEvolutionMarkdown(`---\nbaseline: 50ms\ncurrent: 28ms\ntarget: 20ms\n---\n## 轮次
+| id | result | proxy_delta | truth_delta |
+|---|---|---|---|
+| W | 晋级 | +10% | ${truth} |`);
+    const html = renderEvolutionHtml(r);
+    assert.match(r.driftAlert.signal, action);
+    assert.ok(html.includes(count + " 次突破"));
+    assert.equal(html.includes("代理虚高 1 轮"), truth === "0ms");
+  }
 });
 
 test("CLI accepts two positionals or -o and rejects conflicts, same-path, and HTML input", (t) => {

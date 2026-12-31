@@ -476,7 +476,7 @@ func TestRSITurnDispatchAndParentScope(t *testing.T) {
 		if strings.Count(got.Prompt, "## 先验与线索") != tc.reviews || strings.Count(got.Prompt, "## 约束锁尺") != tc.reviews {
 			t.Errorf("unexpected ledger instructions: %s", got.Prompt)
 		}
-		if want := tc.tp.ID == child.ID && tc.goals == 1; want && !(strings.Contains(got.Prompt, "死路仅在交付/提交前查重") || strings.Contains(got.Prompt, "check dead ends only before final submission")) {
+		if want := tc.tp.ID == child.ID && tc.goals == 1; want && !(strings.Contains(got.Prompt, "[父级 RSI 终极目标与权限基线 · 只读遵循]") || strings.Contains(got.Prompt, "[Parent RSI end goal and permissions · read-only]")) {
 			t.Errorf("unexpected parent goal boundary: %s", got.Prompt)
 		}
 		if strings.Count(got.Prompt, "--review") != tc.reviews || strings.Count(got.Prompt, "HTTP_LIMIT") != tc.goals {

@@ -53,8 +53,8 @@ type turnPromptCopy struct {
 	titleAutoFmt               string
 }
 
-const zhPersistPriors = "\n自动换气会滑窗截断历史。统筹须当轮将人类提供的参考资料、外部经验、跨话题引用和工作区事实文档提炼进 rsi/evolution.md，约束入 ## 约束锁尺，事实、经验与高价值待验方向入 ## 先验与线索，禁止只留在聊天中。"
-const enPersistPriors = "\nAutomatic session resets truncate chat history. In the same turn, the lead must distill human references, external experience, cross-topic citations and workspace documents into rsi/evolution.md. Put constraints under ## 约束锁尺 and facts, lessons and promising hypotheses under ## 先验与线索. Never rely on chat alone."
+const zhPersistPriors = "\n自动换气会滑窗截断历史。统筹须当轮将人类原话、拍板与项目 AGENTS.md 约束入 ## 约束锁尺，将参考资料、外部经验、跨话题引用与待验方向入 ## 先验与线索，禁止只留在聊天中。"
+const enPersistPriors = "\nAutomatic session resets truncate chat history. In the same turn, put direct human constraints, approved decisions, and project AGENTS.md rules under ## 约束锁尺, and put references, external lessons, cross-topic citations, and hypotheses under ## 先验与线索. Never rely on chat alone."
 
 var zhTurnCopy = turnPromptCopy{
 	exhaustedPeersHead:         "[同伴额度提醒] 以下同伴当前额度已耗尽，请勿向其交接（handoff）、派单（topic spawn --to）或私聊（peer send），优先改派其他可用同伴或自行处理：\n",

@@ -31,8 +31,9 @@ const tableObjs = (lines) => {
 export const countLockedSteers = (steers) =>
   (steers ?? []).filter((s) => /已锁|已升代|已焊/.test(String(s?.state ?? "")) && !/待/.test(String(s?.state ?? ""))).length;
 
-export const MAX_HOT_LEDGER_LINES = 200;
-const KEEP_WINDOW = "单目标保留最近 10～15 轮，多目标每个活跃 scope 至少保留最近 6 个计入窗口的轮次及其间的晋级、取经与关联记录";
+export const MAX_HOT_LEDGER_BYTES = 32768;
+const KEEP_WINDOW = "单目标保留最近 10～15 轮，多目标每个活跃 scope 至少保留最近 8 个计入窗口的轮次及其间的晋级、取经与关联记录";
+const bloatHint = "主账本超过 32 KiB，先压 note 留证据路径与关联 ID，再归档至 rsi/archive/，禁截尾清零。" + KEEP_WINDOW + "。";
 const PENDING_RE = /待(?:独立)?(?:复验|盲评)/;
 const NEGATIVE_RE = /(?:[未无不]|没有)(?:能|获|取得)?(?:刷新)?(?:净收益|晋级|刷新|新冠军)|未通过|不通过|回退|退化|破底线|失败|驳回|淘汰|保留\s*(?:旧|原基线|#\d+|v\d+|baseline[-_ ]?\d+)/i;
 const NEGATIVE_G = new RegExp(NEGATIVE_RE.source, "gi");
@@ -49,13 +50,18 @@ const CAL_ONLY_RE = /校准|A\/A/i;
 const ABLATION_RE = /拆因|消融/;
 const testsRefs = (r) => String(r.tests || "").split(/[,;，；]+/).map((s) => s.trim()).filter(Boolean);
 
+const isClaimedWin = (r) => {
+  const res = String(r.result || "").trim();
+  return !!res && r.layer !== "取经" && !INVALID_EVAL_RE.test(res) && !NEGATIVE_RE.test(res) && /净收益|晋级|新冠军|刷新/.test(res);
+};
 function classifyRound(r, isFirst = false) {
   const res = String(r.result || "").trim();
   if (!res || INVALID_EVAL_RE.test(res)) return "nonEval";
-  if (!NEGATIVE_RE.test(res) && /净收益|晋级|新冠军|刷新/.test(res)) return measure(r.truth)?.n === 0 ? "fail" : "win";
+  if (isClaimedWin(r)) {
+    return measure(r.truth)?.n ? "win" : "fail";
+  }
   if (DIAG_DONE_RE.test(res) || CAL_ONLY_RE.test(res)) return "nonEval";
-  if (isFirst && /基线/.test(res)) return "base";
-  return "fail";
+  return isFirst && /基线/.test(res) ? "base" : "fail";
 }
 
 function isVerifiedCheck(c, requireAblation) {
@@ -65,11 +71,7 @@ function isVerifiedCheck(c, requireAblation) {
   return c._cls === "win" || DIAG_DONE_RE.test(res);
 }
 
-function hasValidCheck(rows, afterIdx, targetIds, requireAblation) {
-  const wanted = new Set(targetIds.map((id) => String(id || "").trim()).filter(Boolean));
-  if (!wanted.size) return false;
-  return rows.slice(afterIdx + 1).some((c) => isVerifiedCheck(c, requireAblation) && testsRefs(c).some((ref) => wanted.has(ref)));
-}
+const isProxyDiverged = (r, cls) => cls === "fail" && measure(r.proxy)?.n > 0 && measure(r.truth) !== null;
 
 function hasMultiTargetWithoutScope(rounds, epochs = [], verifications = []) {
   if (!rounds.length) return false;
@@ -95,91 +97,79 @@ function isMetricSaturated({ baseline, current, target }) {
 function evaluateScopeSignals(rounds, meta) {
   const byScope = new Map();
   for (const r of rounds) {
-    const key = String(r.scope || "").trim();
-    if (!byScope.has(key)) byScope.set(key, []);
-    byScope.get(key).push(r);
+    const k = String(r.scope || "").trim();
+    if (!byScope.has(k)) byScope.set(k, []);
+    byScope.get(k).push(r);
   }
-  const alerts = { saturated: [], ablate: [], ruler: [], cross: [], family: [], drift: [], truth: [] };
+  const alerts = { stop: [], saturated: [], ablate: [], ruler: [], cross: [], truth: [] };
+  const rawMetricScope = String(meta?.metric_scope ?? "").trim();
+  const metricSat = isMetricSaturated(meta ?? {}), curEpoch = String(meta?.epoch ?? "").trim();
+  const missingMetricScope = metricSat && (rawMetricScope ? !byScope.has(rawMetricScope) : byScope.size > 1);
   for (const [scope, rawRows] of byScope) {
-    const seen = new Set();
+    const seen = new Set(), label = scope || "当前目标";
     const rows = rawRows.filter((r) => {
       const id = String(r.id || "").trim();
-      if (!id || id === "R?") return true;
-      if (seen.has(id)) return false;
-      seen.add(id);
-      return true;
+      return !id || id === "R?" || (!seen.has(id) && seen.add(id));
     }).map((r, i) => ({ ...r, _cls: classifyRound(r, i === 0) }));
-    const label = scope || "当前目标";
-    if (byScope.size === 1 && isMetricSaturated(meta ?? {}) &&
-        rows.some((r) => measure(r.truth)?.n === 0 && classifyRound({ ...r, truth: "" }) === "win")) {
-      alerts.saturated.push({ scope, text: `[修尺校准] ${label} 主指标已饱和（current 已达 target）或真值零推进却仍在原尺子续封冠军；请将已饱和指标降为防退化底线，切换未饱和的主目标。` });
-    }
+    const isMetricOwner = rawMetricScope ? rawMetricScope === scope : byScope.size === 1;
+    const curZeroWins = rows.filter((r) => (!curEpoch || r.epoch === curEpoch) && measure(r.truth)?.n === 0 && isClaimedWin(r));
+    const satReasons = [], satActions = [];
+    if (metricSat && isMetricOwner) { satReasons.push("主指标已饱和（current 已达 target）"); satActions.push("将已饱和指标降为防退化底线，切换未饱和的主目标"); }
+    if (curZeroWins.length) { satReasons.push(`当前代 ${curZeroWins.map((r) => r.id).join("、")} 真值零推进却宣称晋级`); satActions.push("核实判据，勿以零增量续封冠军"); }
+    if (satReasons.length) alerts.saturated.push({ scope, text: `[修尺校准] ${label} ${satReasons.join("，且")}；请${satActions.join("，并")}。` });
     const winIdx = rows.findLastIndex((r) => r._cls === "win");
-    if (winIdx >= 0 && !ABLATION_RE.test(rows[winIdx].layer || "") && !hasValidCheck(rows, winIdx, [rows[winIdx].id], true)) {
+    const abIdx = winIdx < 0 ? -1 : rows.findIndex((r, i) => i > winIdx && isVerifiedCheck(r, true) && testsRefs(r).includes(rows[winIdx].id));
+    if (winIdx >= 0 && !ABLATION_RE.test(rows[winIdx].layer || "") && abIdx < 0) {
       alerts.ablate.push({ scope, text: `[赢后拆因] ${label} 最新有效轮 ${rows[winIdx].id} 实质晋级且未拆因；下轮限 1 轮本地低成本拆出最小增益主因（layer=拆因，tests=${rows[winIdx].id}）。` });
     }
-    const fails = rows.map((r, idx) => ({ r, idx })).filter(({ r, idx }) => idx > winIdx && r._cls === "fail");
+    const fails = rows.filter((r, i) => i > winIdx && r._cls === "fail");
     if (meta && !meta.truth_ref && fails.length >= 2) alerts.truth.push({ scope, text: `[先查真值规则] ${label} 已连续 ${fails.length} 轮未晋级且未声明 truth_ref；先读外部真值规则或官方样例并写入 YAML truth_ref 后再继续迭代。` });
-    const tail3 = [], isDiverged = (r) => measure(r.proxy)?.n > 0 && measure(r.truth)?.n <= 0;
+    const tail3 = [], isDiverged = (r) => isProxyDiverged(r, r._cls);
     for (const r of rows.slice(winIdx + 1)) {
       if (r._cls === "fail") { tail3.push(r); if (tail3.length > 3) tail3.shift(); }
       else if (isVerifiedCheck(r, false) && testsRefs(r).some((id) => tail3.some((d) => d.id === id && isDiverged(d)))) tail3.length = 0;
     }
-    if (tail3.filter(isDiverged).length >= 2) {
-      alerts.ruler.push({ scope, text: `[修尺校准] ${label} 近 ${tail3.length} 条有效未晋级轮出现 >=2 次本地改善但真实未进；先在授权下做最小 A/A 校准或对齐真分布，完成时 tests 关联背离轮 ID。` });
+    const ids = tail3.filter(isDiverged).map((r) => r.id);
+    if (ids.length >= 2) {
+      const reason = `本地改善但真实未进（${ids.join("、")}）`, action = "先在授权下做最小 A/A 校准或对齐真分布，完成时 tests 关联背离轮 ID。";
+      alerts.ruler.push({ scope, reason, action, text: `[修尺校准] ${label} ${reason}；${action}` });
     }
-    const drift = fails.length >= 4 && !hasValidCheck(rows, fails.at(-1).idx, fails.map(({ r }) => r.id), false);
     const scout = (r) => r?.layer === "取经" && isVerifiedCheck(r, false);
-    const abIdx = winIdx < 0 ? -1 : rows.findIndex((r, i) => i > winIdx && isVerifiedCheck(r, true) && testsRefs(r).includes(rows[winIdx].id));
     const nonWins = rows.filter((r, i) => i > winIdx && i !== abIdx && (r._cls === "fail" ||
       (r._cls === "nonEval" && !INVALID_EVAL_RE.test(r.result) && (DIAG_DONE_RE.test(r.result) || CAL_ONLY_RE.test(r.result)))));
-    const last = nonWins.at(-1), core = nonWins.filter((r) => !scout(r)), fresh = nonWins.slice(nonWins.findLastIndex(scout) + 1);
-    let fam = "", start = 0;
-    for (const [i, r] of core.entries()) {
-      if (r.layer !== "取经" && r.family && r.family !== fam) { fam = r.family; start = i; }
+    const last = nonWins.at(-1), core = nonWins.filter((r) => r.layer !== "取经"), fresh = nonWins.slice(nonWins.findLastIndex(scout) + 1);
+    const diagCount = fresh.filter((r) => r._cls !== "fail").length;
+    if (core.length >= 8) {
+      const why = [`累计 ${core.length} 轮未实质晋级（${core[0].id} → ${core.at(-1).id}，取经/换族/升代/归档不清零）`, ...satReasons].join("，且");
+      const todo = ["停止同路微调，先核对目标与底座并收口复盘", ...satActions].join("；");
+      alerts.stop.push({ scope, count: core.length, text: `[元级停机复盘] ${label} ${why}；${todo}，未得合规新方向前勿续派补丁。` });
     }
-    const tail = fam ? core.slice(start) : [], diagCount = fresh.filter((r) => r._cls !== "fail").length;
     if (fresh.length >= 6) {
       alerts.cross.push({ scope, count: fresh.length, text: `[换族] ${label} 本窗自上次晋级或有效取经起已连续 ${fresh.length} 轮未实质晋级（不论 family 是否改名，含 ${diagCount} 轮诊断/校准，${fresh[0].id} → ${last.id}）；暂停本地迭代，先完成 1 轮外部「取经」，再测未知变量或换机制族。` });
-    } else if (fresh.length && tail.length >= 3) {
-      alerts.family.push({ scope, text: `[换族] ${label} 思路族「${fam}」已连续 ${tail.length} 轮未实现真实晋级（含诊断轮，${tail[0].id} → ${last.id}）；停同族微调，转外部「取经」、测未知变量或切换其他思路族。` });
-    }
-    if (drift) {
-      alerts.drift.push({ scope, count: fails.length, text: `[纠偏告警] ${label} 连续 ${fails.length} 次有效评测未晋级（${fails[0].r.id} → ${fails.at(-1).r.id}）；先做最小 A/A 校准或推翻 1 条最高成本旧前提，下轮 tests 关联实际检验动作。` });
     }
   }
   for (const bucket of Object.values(alerts)) bucket.sort((a, b) => (b.count ?? 0) - (a.count ?? 0) || a.scope.localeCompare(b.scope));
-  return alerts;
+  return { ...alerts, missingMetricScope };
 }
 
-export function detectDriftAlert(rounds, lineCount = 0, hasRecords = false, epochs = [], meta, verifications = []) {
-  const bloatNote = lineCount > MAX_HOT_LEDGER_LINES
-    ? `主账本已膨胀至 ${lineCount} 行（热窗上限 ${MAX_HOT_LEDGER_LINES} 行）：请将旧代际归档至 rsi/archive/。`
-    : "";
-  if (hasMultiTargetWithoutScope(rounds, epochs, verifications)) {
-    return { tone: "warn", stagnant: false, missingScope: true, signal: "", title: "多子目标缺 scope 列：暂停跨目标漂移判定", body: ["请为 ## 轮次 补齐 scope 列。", bloatNote].filter(Boolean).join(" ") };
+export function detectDriftAlert(rounds, byteCount = 0, hasRecords = false, epochs = [], meta, verifications = []) {
+  const bloatNote = byteCount > MAX_HOT_LEDGER_BYTES ? bloatHint : "";
+  if (hasMultiTargetWithoutScope(rounds, epochs, verifications)) return { tone: "warn", stagnant: false, missingScope: true, signal: "", title: "多子目标缺 scope 列：暂停跨目标漂移判定", body: ["请为 ## 轮次 补齐 scope 列。", bloatNote].filter(Boolean).join(" ") };
+  const alerts = evaluateScopeSignals(rounds, meta), truthHint = alerts.truth[0]?.text, actions = new Map();
+  const rulers = new Map(alerts.ruler.map((r) => [r.scope, r]));
+  for (const key of ["stop", "saturated", "ablate", "cross", "ruler"]) for (const { scope, text } of alerts[key]) {
+    if (actions.has(scope)) continue;
+    const ruler = key !== "ruler" && rulers.get(scope);
+    actions.set(scope, ruler ? `${text} ${ruler.reason}；${ruler.action}` : text);
   }
-  const alerts = evaluateScopeSignals(rounds, meta);
-  const truthHint = alerts.truth[0]?.text, actions = new Map();
-  for (const key of ["saturated", "ablate", "cross", "ruler", "family", "drift"]) {
-    for (const { scope, text } of alerts[key]) if (!actions.has(scope)) actions.set(scope, text);
-  }
-  const signals = [...actions.values()], signal = signals[0] || "";
+  const { missingMetricScope } = alerts, signals = [...actions.values()], signal = signals[0] || "";
   if (signal) {
-    const stagnant = !signal.startsWith("[赢后拆因]");
     const [title, ...rest] = signal.split("；");
-    return { tone: "warn", stagnant, missingScope: false, signal, signals, truthHint, title, body: [rest.join("；"), bloatNote].filter(Boolean).join(" ") };
+    return { tone: "warn", stagnant: !signal.startsWith("[赢后拆因]"), missingScope: false, missingMetricScope, signal, signals, truthHint, title, body: [rest.join("；"), bloatNote].filter(Boolean).join(" ") };
   }
-  if (!rounds.length) {
-    const missingNote = hasRecords
-      ? "主账本缺少 ## 轮次 滑动窗口记录：归档时请" + KEEP_WINDOW + "。"
-      : "请核对轮次与独立复验。";
-    return { tone: "warn", stagnant: false, missingScope: false, signal: "", title: "停滞情况未知：缺少轮次记录", body: [missingNote, bloatNote].filter(Boolean).join(" ") };
-  }
-  if (bloatNote) {
-    return { tone: "warn", stagnant: false, missingScope: false, signal: "", truthHint, title: `账本膨胀 / 路径锁死预警：主账本 ${lineCount} 行超定长热窗`, body: bloatNote };
-  }
-  return { tone: "ok", stagnant: false, missingScope: false, signal: "", truthHint, title: "当前未触发停滞预警", body: "请结合多维证据与独立复验判断实际进展。" };
+  if (!rounds.length) return { tone: "warn", stagnant: false, missingScope: false, missingMetricScope, signal: "", title: "停滞情况未知：缺少轮次记录", body: [hasRecords ? "主账本缺少 ## 轮次 滑动窗口记录：归档时请" + KEEP_WINDOW + "。" : "请核对轮次与独立复验。", bloatNote].filter(Boolean).join(" ") };
+  if (bloatNote) return { tone: "warn", stagnant: false, missingScope: false, missingMetricScope, signal: "", truthHint, title: `账本膨胀 / 路径锁死预警：主账本 ${byteCount} B 超 32 KiB`, body: bloatNote };
+  return { tone: "ok", stagnant: false, missingScope: false, missingMetricScope, signal: "", truthHint, title: "当前未触发停滞预警", body: "请结合多维证据与独立复验判断实际进展。" };
 }
 
 function verdictTone(verdict) {
@@ -227,7 +217,7 @@ function parseHeader(markdown) {
   const src = String(markdown ?? "").replace(/^\uFEFF/, "");
   const fm = src.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
   const meta = Object.create(null);
-  const commentKeys = new Set(["status_tone", "topic_id", "evidence_at", "review_at", "baseline", "current", "target"]);
+  const commentKeys = new Set(["status_tone", "topic_id", "evidence_at", "review_at", "baseline", "current", "target", "metric_scope"]);
   if (fm) {
     for (const raw of fm[1].split(/\r?\n/)) {
       const m = raw.trim().match(/^([^:#]+):\s*(.*)$/);
@@ -255,7 +245,6 @@ export function parseEvolutionMarkdown(markdown) {
     date: (o.date || o.day || "").trim(), id: o.id || "R?", epoch: o.epoch || meta.epoch || "e1", layer: o.layer || "调参", result: o.result || "", note: o.note || "",
     scope: (o.scope || o.target || "").trim(), tests: (o.tests || "").trim(),
     family: (o.family || "").trim(), proxy: o.proxy_delta || "", truth: o.truth_delta || "",
-    lvl: /换架构|基线/.test(o.layer) ? "arch" : /升尺子/.test(o.layer) ? "ruler" : /拆因|消融|改势场|焊守卫/.test(o.layer) ? "guard" : "tune",
   }));
   const historyWins = tableObjs(sec(/历史突破|history/i)).map((o) => ({
     date: (o.date || o.day || "").trim(), id: (o.id || "").trim(), scope: (o.scope || o.target || "").trim(),
@@ -265,13 +254,13 @@ export function parseEvolutionMarkdown(markdown) {
   const verifications = tableObjs(sec(/复验|verify/i)).map((o) => ({ mutator: o.mutator || "未知变异者", judge: o.judge || "待指定复验者", state: o.state || "待独立复验", tone: tone(o.tone), detail: o.detail || "" }));
   const priorTones = new Map([["常驻事实", "purple"], ["待实测", "amber"], ["验证中", "amber"], ["已吸收", "green"], ["已证伪", "danger"]]);
   const priors = tableObjs(sec(/^先验与线索$/)).map((p) => ({ ...p, tone: tone(p.tone, priorTones.get(p.state)) }));
-  const lineCount = src ? src.replace(/\r?\n$/, "").split(/\r?\n/).length : 0;
+  const byteCount = Buffer.byteLength(src, "utf8");
   const hasRecords = epochs.some((e) => e.rows.length > 0) || verifications.length > 0 || rounds.length > 0;
   const hasDeadEndsSection = sections.some((s) => /死路|dead/i.test(s.title));
   const hasFailures = rounds.some((r) => !PENDING_RE.test(r.result) && NEGATIVE_RE.test(r.result))
     || epochs.some((e) => e.rows.some((r) => r.failed)) || verifications.some(isVerifyFailure);
   return {
-    meta, lineCount, hasRecords, hasDeadEndsSection, hasFailures,
+    meta, byteCount, hasRecords, hasDeadEndsSection, hasFailures,
     title: meta.title || "RSI 机制偏航透视报告",
     subtitle: meta.subtitle || "纯离线只读报告 · 会话即唯一控制面",
     status: meta.status || "观测中",
@@ -281,7 +270,7 @@ export function parseEvolutionMarkdown(markdown) {
     lastProgress: meta.last_progress || (rounds.at(-1)?.id ?? "暂无轮次"),
     steers: tableObjs(sec(/约束|steer/i)).map((o) => ({ seq: o.seq || "#?", source: o.source || "本机人类发言", state: o.state || "待消化", tone: tone(o.tone, "green"), quote: o.quote || "", effect: o.effect || "" })),
     rounds, historyWins,
-    driftAlert: detectDriftAlert(rounds, lineCount, hasRecords, epochs, meta, verifications),
+    driftAlert: detectDriftAlert(rounds, byteCount, hasRecords, epochs, meta, verifications),
     epochs,
     lineage: tableObjs(sec(/谱系|lineage/i)).map((o) => ({ id: o.id || "", parent: o.parent || "", label: o.label || o.id || "", state: o.state || "", tone: tone(o.tone) })),
     deadEnds: tableObjs(sec(/死路|dead/i)).map((o) => ({ title: o.title || "", badge: o.badge || "已记录", tone: tone(o.tone, "danger"), reason: o.reason || "", reopen: o.reopen || "" })),
@@ -424,13 +413,12 @@ function northStar({ baseline, current, target, metric }) {
 <div class="values">${labels.map(([label, value]) => `<div>${label}<b>${esc(value || "—")}</b></div>`).join("")}</div>${bar}`;
 }
 
-function roundVerdict(r, diverged) {
-  const cls = classifyRound(r, r._isFirst);
+function roundVerdict(r, cls, diverged) {
   if (cls === "nonEval") return "blue";
+  if (cls === "win") return "green";
   if (diverged) return "amber";
   if (/退化|证伪|回退|失败|破底线|驳回|淘汰|未通过|不通过/.test(r.result)) return "danger";
-  if (cls === "win") return "green";
-  if (cls === "base" || cls === "check") return "blue";
+  if (cls === "base") return "blue";
   return "amber";
 }
 
@@ -605,9 +593,8 @@ export function renderEvolutionHtml(d) {
   const locked = countLockedSteers(d.steers);
   const steers = d.steers.map((s) => `<div class="item"><div class="row"><span class="mono">${esc(s.seq)} · ${esc(s.source)}</span><span class="chip is-${s.tone}">${esc(s.state)}</span></div><div>「${esc(s.quote)}」</div><div class="note">${esc(s.effect)}</div></div>`).join("") || `<div class="note">暂无记录。</div>`;
   const rounds = d.rounds.map((r, i) => {
-    const diverged = measure(r.proxy)?.n > 0 && measure(r.truth)?.n <= 0;
-    const color = roundVerdict({ ...r, _isFirst: i === 0 }, diverged);
-    return { ...r, color, diverged: diverged && color === "amber" };
+    const cls = classifyRound(r, i === 0), diverged = isProxyDiverged(r, cls);
+    return { ...r, color: roundVerdict(r, cls, diverged), diverged };
   });
   const lineage = d.lineage.map((n) => `<div class="item"><div class="row"><span><span class="dot is-${n.tone}"></span><strong>${esc(n.label)}</strong></span>${n.state ? `<span class="chip is-${n.tone}">${esc(n.state)}</span>` : ""}</div><div class="meta">${n.parent ? `分叉自 ${esc(n.parent)}` : "主干起点"}</div></div>`).join("") || `<div class="note">暂无谱系节点。</div>`;
   const deads = d.deadEnds.map((x) => `<div class="item"><div class="row"><strong>${esc(x.title)}</strong><span class="chip is-${x.tone}">${esc(x.badge)}</span></div><div class="note">${esc(x.reason)}</div><div class="note">${esc(x.reopen)}</div></div>`).join("") || `<div class="note">暂无死路记录。</div>`;
@@ -755,15 +742,11 @@ function reviewLedger(input) {
   }
   if (report.deadEnds.some((d) => [d.title, d.reason, d.reopen].some((v) => v.length > 400))) repairHints.push("检测到 ## 死路 单条记录超 400 字，请按「假设族」拆分提炼并将旧细项归档至 rsi/archive/。");
   const missingDeadEnds = !report.hasDeadEndsSection || (report.hasFailures && !report.deadEnds.length);
-  if ((report.hasRecords && (!report.rounds.length || missingDeadEnds)) || report.lineCount > MAX_HOT_LEDGER_LINES) {
-    repairHints.push("请补齐 ## 轮次 与仍生效的 ## 死路，旧代归档至 rsi/archive/。" + KEEP_WINDOW + "。");
-  }
-  if (report.driftAlert.missingScope) {
-    repairHints.push("检测到多子目标但 ## 轮次 缺少 scope 列，请补齐 scope 列以恢复分目标判定。");
-  }
-  if ("endlessgoal" in report.meta || "endless_goal" in report.meta) {
-    repairHints.push("请清理 YAML 头部非契约字段 endlessgoal，始终以宿主注入的顶栏最新目标为准，避免过期目标副本借尸还魂。");
-  }
+  if (report.byteCount > MAX_HOT_LEDGER_BYTES) repairHints.push(bloatHint);
+  if (report.hasRecords && (!report.rounds.length || missingDeadEnds)) repairHints.push("请补齐 ## 轮次 与仍生效的 ## 死路，旧代归档至 rsi/archive/。" + KEEP_WINDOW + "。");
+  if (report.driftAlert.missingScope) repairHints.push("检测到多子目标但 ## 轮次 缺少 scope 列，请补齐 scope 列以恢复分目标判定。");
+  if (report.driftAlert.missingMetricScope) repairHints.push(`多子目标主指标已达标但缺少有效 metric_scope（当前：${report.meta.metric_scope || "未填"}），请在 YAML 声明 metric_scope 以归属主指标。`);
+  if ("endlessgoal" in report.meta || "endless_goal" in report.meta) repairHints.push("请清理 YAML 头部非契约字段 endlessgoal，始终以宿主注入的顶栏最新目标为准，避免过期目标副本借尸还魂。");
   if (repairHints.length) console.log("[账本自修信号] " + repairHints.join(" "));
   if (signals.length || truthHint) console.log([...signals, truthHint].filter(Boolean).join(" "));
 }
@@ -795,6 +778,6 @@ export function runCli(args = process.argv.slice(2)) {
   return { input, output, bytes: Buffer.byteLength(html, "utf8") };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  runCli();
-}
+const realPath = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+const normPath = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
+if (process.argv[1] && normPath(realPath(process.argv[1])) === normPath(realPath(fileURLToPath(import.meta.url)))) runCli();
