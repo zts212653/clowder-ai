@@ -947,8 +947,8 @@ table.data-grid tbody td:last-child { padding-right: 16px; }
 .data-pk-tag {
   font-weight: 600;
   border-radius: 999px;
-  background: var(--blue-tint);
-  color: var(--blue);
+  background: var(--subtle);
+  color: var(--ink-2);
 }
 
 .data-ddl-block {
