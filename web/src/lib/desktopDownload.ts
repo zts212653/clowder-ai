@@ -1,3 +1,4 @@
+import { hasHarmonyActions, openHarmonyLink, saveHarmonyBlob } from "./harmonyBridge.ts";
 import { isAndroidApp, saveAndroidDownloadBlob } from "./androidBridge.ts";
 import {
   revealDesktopDownload,
@@ -10,6 +11,31 @@ import { tr } from "./i18n.ts";
 import { relayClient } from "./relayClient.ts";
 import { responseToBlob } from "./relayLanStream.ts";
 import { toast } from "./toast.ts";
+
+export function installHarmonyLinks() {
+  const click = (event: MouseEvent) => {
+    if (!event.isTrusted || event.defaultPrevented || event.button !== 0 || !hasHarmonyActions()) return;
+    const a = (event.target as Element | null)?.closest?.<HTMLAnchorElement>("a[href]");
+    if (!a) return;
+    let url: URL;
+    try { url = new URL(a.href); } catch { return; }
+    if (a.hasAttribute("download") && (url.protocol === "blob:" || url.protocol === "data:" ||
+        (url.origin === location.origin && url.pathname.startsWith("/api/v1/")))) {
+      event.preventDefault();
+      event.stopPropagation();
+      const target = url.protocol === "https:" ? url.pathname + url.search : url.href;
+      void downloadFileFromHref(target, a.download);
+    } else if (url.origin !== location.origin && /^(https?|mailto|tel):$/.test(url.protocol)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!openHarmonyLink(url.href)) toast.error(tr("无法打开此链接", "Cannot open this link"));
+    }
+  };
+  // React lightboxes stop bubbling at the panel. Claim only supported anchors,
+  // before that boundary, and suppress any duplicate per-anchor save handlers.
+  document.addEventListener("click", click, true);
+  return () => document.removeEventListener("click", click, true);
+}
 
 function extractSameOriginApiPath(href: string, currentOrigin?: string): string | null {
   const trimmed = href.trim();
@@ -91,6 +117,17 @@ function presentDesktopDownloadResult(res: DesktopDownloadSaveResult, fallbackNa
  * standard object-URL anchor click in regular browsers.
  */
 export async function downloadBlobFile(blob: Blob, filename: string): Promise<boolean> {
+  if (hasHarmonyActions()) {
+    const result = await saveHarmonyBlob(blob, filename);
+    if (result === "saved") {
+      toast.success(tr("文件已保存", "File saved"));
+      return true;
+    }
+    if (result === "busy") toast.info(tr("请先完成上一次保存", "Finish the current save first"));
+    if (result === "too-large") toast.error(tr("文件超过 32 MB，请在电脑端保存", "Over 32 MB. Save on desktop."));
+    if (result === "save-error") toast.error(tr("文件保存失败，请重试", "Could not save file. Try again."));
+    return false;
+  }
   if (isAndroidApp()) {
     const res = await saveAndroidDownloadBlob(blob, filename);
     if (res.saved) {
@@ -144,6 +181,18 @@ export async function downloadFileFromHref(href: string, suggestedName?: string)
         ? err.message.trim()
         : tr("无法读取要下载的文件", "Failed to read file for download");
       toast.error(tr("下载失败", "Download failed"), { detail });
+      return false;
+    }
+  }
+
+  if (hasHarmonyActions()) {
+    if (!trimmed.startsWith("blob:") && !trimmed.startsWith("data:")) return openHarmonyLink(trimmed);
+    try {
+      const res = await fetch(trimmed);
+      if (!res.ok) throw new Error();
+      return await downloadBlobFile(await res.blob(), suggestedName ?? "");
+    } catch {
+      toast.error(tr("文件已失效，请重新打开预览", "Reopen the preview and retry"));
       return false;
     }
   }

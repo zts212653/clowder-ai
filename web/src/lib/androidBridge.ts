@@ -1,3 +1,5 @@
+import { dispatchMobileBack } from "./mobileBack.ts";
+
 // Thin JS <-> Kotlin bridge for the Clowder Android native shell.
 // Safe no-op in regular browsers and desktop Wails webviews.
 
@@ -111,7 +113,6 @@ const FILE_SAVE_TIMEOUT_MS = 45_000;
 const QR_SCAN_TIMEOUT_MS = 180_000;
 
 const eventListeners = new Set<(ev: AndroidNativeEvent) => void>();
-const backHandlers: Array<() => boolean> = [];
 const pendingFileSaves = new Map<
   string,
   { resolve: (res: AndroidDownloadResult) => void; timer: ReturnType<typeof setTimeout> }
@@ -235,16 +236,7 @@ export function installAndroidBridgeHooks(): void {
       dispatchNativeEvent(ev);
     }
   };
-  win.__clowderAndroidBack = (): boolean => {
-    for (let i = backHandlers.length - 1; i >= 0; i -= 1) {
-      try {
-        if (backHandlers[i]()) return true;
-      } catch {
-        // ignore handler error
-      }
-    }
-    return false;
-  };
+  win.__clowderAndroidBack = dispatchMobileBack;
 }
 
 export function subscribeAndroidEvents(fn: (ev: AndroidNativeEvent) => void): () => void {
@@ -252,15 +244,6 @@ export function subscribeAndroidEvents(fn: (ev: AndroidNativeEvent) => void): ()
   eventListeners.add(fn);
   return () => {
     eventListeners.delete(fn);
-  };
-}
-
-export function registerAndroidBackHandler(fn: () => boolean): () => void {
-  installAndroidBridgeHooks();
-  backHandlers.push(fn);
-  return () => {
-    const idx = backHandlers.lastIndexOf(fn);
-    if (idx >= 0) backHandlers.splice(idx, 1);
   };
 }
 
@@ -516,7 +499,6 @@ export async function fetchAndroidSharedFiles(
 
 export function resetAndroidBridgeForTest(): void {
   eventListeners.clear();
-  backHandlers.length = 0;
   for (const p of pendingFileSaves.values()) clearTimeout(p.timer);
   pendingFileSaves.clear();
   if (pendingQrScan) {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import React, { act } from "react";
+import { registerMobileBack } from "../src/lib/mobileBack.ts";
 import { createRoot } from "react-dom/client";
 import {
   acceptAndroidVideo,
@@ -13,7 +14,7 @@ import {
   isAndroidApp,
   isAndroidKeepAliveActive,
   prepareAndroidVideoCapture,
-  registerAndroidBackHandler,
+  installAndroidBridgeHooks,
   requestAndroidQrScan,
   resetAndroidBridgeForTest,
   saveAndroidDownloadBlob,
@@ -137,12 +138,13 @@ describe("androidBridge", () => {
 
   it("runs back handlers in LIFO order and stops on first consumer", () => {
     const { win } = installMockAndroidWindow();
+    installAndroidBridgeHooks();
     const order: string[] = [];
-    const u1 = registerAndroidBackHandler(() => {
+    const u1 = registerMobileBack(() => {
       order.push("base");
       return true;
     });
-    const u2 = registerAndroidBackHandler(() => {
+    const u2 = registerMobileBack(() => {
       order.push("modal");
       return false;
     });
@@ -151,6 +153,26 @@ describe("androidBridge", () => {
     u2();
     u1();
     assert.equal(win.__clowderAndroidBack?.(), false);
+  });
+
+  it("dismisses a visible dialog before falling back to the mobile shell", () => {
+    const { win } = installMockAndroidWindow();
+    const previous = globalThis.document;
+    const events: string[] = [];
+    const dialog = {
+      dispatchEvent(e: Event) { events.push(e.type); return true; },
+      close() { events.push("close"); },
+    };
+    installAndroidBridgeHooks();
+    const off = registerMobileBack(() => { events.push("shell"); return true; });
+    try {
+      globalThis.document = { querySelector: () => dialog } as unknown as Document;
+      assert.equal(win.__clowderAndroidBack?.(), true);
+      assert.deepEqual(events, ["cancel", "close"]);
+    } finally {
+      off();
+      globalThis.document = previous;
+    }
   });
 
   it("resolves QR scanner results and handles cancellation", async () => {

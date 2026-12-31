@@ -25,6 +25,15 @@ import { resolveWorkLiveSyncState } from "../src/lib/workPreviewSync.ts";
 import { makeWorkCenterTab } from "../src/lib/workbenchTabs.ts";
 import { buildWorkShareTargets } from "../src/lib/workShare.ts";
 
+test("Harmony HTML previews load only the bundled click helper and keep the sandbox CSP", () => {
+  const source = "<!doctype html><p>Trip</p>";
+  const doc = buildWorkPreviewSrcDoc(source, "map", "https://clowder.localhost", true);
+  assert.match(doc, /<script src="https:\/\/clowder\.localhost\/harmony-preview\.js"><\/script>/);
+  assert.match(doc, /connect-src 'none'/);
+  assert.doesNotMatch(buildWorkPreviewSrcDoc(source, "map", "https://example.com", true), /harmony-preview\.js/);
+  assert.doesNotMatch(buildWorkPreviewSrcDoc(source, "map", "https://clowder.localhost"), /harmony-preview\.js/);
+});
+
 const OFFICE = "application/vnd.openxmlformats-officedocument.";
 
 test("work preview CSP sandbox, base tag, metrics frameId guard, and external URL safety (ADR 008)", () => {

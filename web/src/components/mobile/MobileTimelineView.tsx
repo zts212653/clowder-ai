@@ -1,3 +1,4 @@
+import { useMobileDismiss } from "../../lib/mobileBack";
 import {
   ArrowDown,
   Lock,
@@ -419,6 +420,7 @@ function MobileTimelineFooter(props: MobileTimelineFooterProps) {
   return (
     <footer className="m-bottom">
       <MobileComposer
+        connectionReady={activeHost.statusKnown && activeHost.sessionReady}
         jumpBottomSlot={props.jumpBottomSlot}
         draftKey={`mobile:${activeHost.deviceId}:${activeTopic.id}`}
         topicId={activeTopic.id}
@@ -482,6 +484,7 @@ export function MobileTimelineView(props: MobileTimelineViewProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
   const closeAction = useCallback(() => setActiveActionMsgId(null), []);
+  useMobileDismiss(Boolean(activeActionMsgId), closeAction);
   const toggleAction = useCallback(
     (msgId: string) => setActiveActionMsgId((prev) => (prev === msgId ? null : msgId)),
     [],

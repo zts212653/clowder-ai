@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type Agent, type Work } from "../../../lib/api";
+import { useMobileDismiss } from "../../../lib/mobileBack";
 import { SearchField } from "../../../ui/SearchField";
 import { WorkPreviewSurface } from "../../WorkPreviewSurface";
 
@@ -44,6 +45,8 @@ export function MobileWorksPage({ agents, hostId, L, showToast, onSelectTopic }:
         w.kind.toLowerCase().includes(trimmed),
     );
   }, [works, q]);
+
+  useMobileDismiss(Boolean(selected), () => setSelected(null));
 
   if (selected) {
     return (

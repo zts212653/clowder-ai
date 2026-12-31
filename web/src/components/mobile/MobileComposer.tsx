@@ -1,3 +1,4 @@
+import { useMobileDismiss } from "../../lib/mobileBack";
 import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -43,6 +44,7 @@ import { useMobileInlineMentions } from "./useMobileInlineMentions";
 import "./MobileComposer.css";
 
 export interface MobileComposerProps {
+  connectionReady: boolean;
   jumpBottomSlot?: React.ReactNode;
   draftKey: string;
   topicId: string;
@@ -82,6 +84,7 @@ interface FailedRecoverDraft {
 }
 
 interface UseMobileComposerSendOptions {
+  connectionReady: boolean;
   draftRef: React.MutableRefObject<{ text: string; attachments: DraftAttachment[]; quote?: MessageQuote }>;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   inputEpochRef: React.MutableRefObject<number>;
@@ -139,10 +142,11 @@ function useMobileComposerSend(opts: UseMobileComposerSendOptions) {
   const { L } = useI18n();
   const [sending, setSending] = useState(false);
   const [failedRecoverDraft, setFailedRecoverDraft] = useState<FailedRecoverDraft | null>(null);
+  const canSend = opts.connectionReady && !sending && !hasUploading && !hasErrorAttachment;
 
   const handleSend = useCallback(
     async (delivery?: DeliveryMode) => {
-      if (sending || hasUploading || hasErrorAttachment) return;
+      if (!canSend) return;
       const ta = inputRef.current;
       const raw = (ta ? ta.value : draftRef.current.text).trim();
       const attsSnapshot = draftRef.current.attachments.filter(
@@ -203,14 +207,14 @@ function useMobileComposerSend(opts: UseMobileComposerSendOptions) {
       }
     },
     [
-      sending, hasUploading, hasErrorAttachment, draftRef, inputRef, inputEpochRef,
+      canSend, draftRef, inputRef, inputEpochRef,
       composingRef, justEndedComposeRef, justEndedTimerRef, lastSentGuardRef, onDraftChange,
       onFocusChange, onSend, onToast, setFocused, setSelection, setDismissedTriggerKey,
       setInputEpoch, L,
     ],
   );
 
-  return { sending, failedRecoverDraft, setFailedRecoverDraft, handleSend };
+  return { canSend, sending, failedRecoverDraft, setFailedRecoverDraft, handleSend };
 }
 
 interface MobileComposerTextareaProps {
@@ -519,6 +523,7 @@ function useMobileComposerController(props: MobileComposerProps) {
     draft.attachments.some((a) => a.status === "ready" && a.server?.id);
 
   const sendState = useMobileComposerSend({
+    connectionReady: props.connectionReady,
     draftRef, inputRef, inputEpochRef, composingRef, justEndedComposeRef, justEndedTimerRef,
     lastSentGuardRef, hasUploading, hasErrorAttachment, onDraftChange, onFocusChange, onSend,
     onToast, setFocused, setSelection, setDismissedTriggerKey: mentions.setDismissedTriggerKey,
@@ -540,9 +545,9 @@ function useMobileComposerController(props: MobileComposerProps) {
     draft, onDraftChange, activeSheet, setActiveSheet, emojiOpen, setEmojiOpen, setEffortTabId, setSelection, setFocused,
     inputEpoch, inputRef, inputEpochRef, composingRef, justEndedComposeRef,
     justEndedTimerRef, lastSentGuardRef, attachments, routing, mentions, hasUploading, hasContent,
-    canSend: !sendState.sending && !hasUploading && !hasErrorAttachment && hasContent,
     queueAwareBusy: isWorking || routing.activeAgentItems.length > 0 || Boolean(queue?.paused),
     ...sendState,
+    canSend: sendState.canSend && hasContent,
   };
 }
 
@@ -552,6 +557,10 @@ export function MobileComposer(props: MobileComposerProps) {
     queue, onQueueChange, onCancel, onFocusChange, onToast, onOpenLightbox,
   } = props;
   const c = useMobileComposerController(props);
+  const { L } = useI18n();
+  useMobileDismiss(Boolean(c.mentions.effectiveTrigger && !c.emojiOpen && c.activeSheet === "none"),
+    () => c.mentions.setDismissedTriggerKey(c.mentions.triggerKey));
+  useMobileDismiss(c.emojiOpen, () => c.setEmojiOpen(false));
 
   // Removing a focused textarea on disconnect may not dispatch blur.
   useEffect(() => () => onFocusChange(false), [onFocusChange]);
@@ -663,6 +672,7 @@ export function MobileComposer(props: MobileComposerProps) {
           c.onDraftChange((prev) => ({ ...prev, text: backspaceEmoteOrChar(prev.text) }));
         }}
         onSendSticker={async (sticker: LocalSticker) => {
+          if (!props.connectionReady) throw new Error(L("正在重连，请稍后发送", "Reconnecting. Try again shortly."));
           const att = await stickersApi.attachSticker(sticker.id, topicId);
           const quote = c.draft.quote;
           await props.onSend("", [att.id], c.queueAwareBusy ? "queue" : undefined, quote, [att]);

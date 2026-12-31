@@ -282,6 +282,8 @@ interface MobileRelayMainBodyProps {
 
 function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
   const { host, session, scroll, derived, L } = p;
+  // Search results unmount while the full-screen conversation is open.
+  const [search, setSearch] = useState({ hostId: "", query: "" });
   if (p.inTopicView) {
     return (
       <>
@@ -351,6 +353,9 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
   if (p.activeTab === "chats") {
     return (
       <MobileChatsTab
+        key={host.activeHostId}
+        searchQuery={search.hostId === host.activeHostId ? search.query : ""}
+        setSearchQuery={query => setSearch({ hostId: host.activeHostId, query })}
         topicPendingCounts={p.topicPendingCounts}
         activeHost={host.activeHost} activeTopic={session.activeTopic}
         topics={host.topics} projects={host.projects} agentById={host.agentById}

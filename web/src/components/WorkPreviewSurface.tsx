@@ -1,3 +1,4 @@
+import { WorkPreviewHtmlStage, WorkPreviewPdfStage } from "./works/WorkPreviewFrames";
 import { ChevronLeft, FileText, Music } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -220,61 +221,6 @@ function WorkPreviewMediaContent({
   );
 }
 
-function WorkPreviewHtmlStage({
-  work,
-  activeVer,
-  rawUrl,
-  shouldProbeHtml,
-  textLoading,
-  textContent,
-  fit,
-}: {
-  work: Work;
-  activeVer: WorkVersion;
-  rawUrl: string;
-  shouldProbeHtml: boolean;
-  textLoading: boolean;
-  textContent: string | null;
-  fit: ReturnType<typeof useWorkPreviewFit>;
-}) {
-  const { L } = useI18n();
-  if (shouldProbeHtml && textLoading && textContent === null) {
-    return (
-      <div className="works-empty" role="status">
-        <p>{L("正在加载作品…", "Loading work…")}</p>
-      </div>
-    );
-  }
-  const scaledBox =
-    fit.htmlFit.scaled && fit.htmlFit.scaledWidth && fit.htmlFit.scaledHeight
-      ? { width: fit.htmlFit.scaledWidth, height: fit.htmlFit.scaledHeight }
-      : undefined;
-  return (
-    <div className={scaledBox ? "work-fit-frame-wrap" : "work-fit-frame-plain"} style={scaledBox}>
-      <iframe
-        ref={fit.htmlIframeRef}
-        key={`${work.id}-${activeVer.version}`}
-        src={fit.htmlPreviewSrcDoc === null ? rawUrl : undefined}
-        srcDoc={fit.htmlPreviewSrcDoc ?? undefined}
-        title={work.title}
-        className="work-detail-iframe"
-        style={
-          fit.htmlFit.scaled && fit.htmlFit.virtualWidth && fit.htmlFit.virtualHeight
-            ? {
-                width: fit.htmlFit.virtualWidth,
-                height: fit.htmlFit.virtualHeight,
-                transform: `scale(${fit.htmlFit.scale})`,
-              }
-            : undefined
-        }
-        sandbox="allow-scripts allow-downloads"
-        allowFullScreen
-        allow="fullscreen *"
-      />
-    </div>
-  );
-}
-
 interface WorkPreviewStageContentProps {
   work: Work;
   activeVer: WorkVersion;
@@ -303,7 +249,10 @@ function WorkPreviewStageContent(p: WorkPreviewStageContentProps) {
   return (
     <>
       {isHtmlPreview && (
+        // Remount both ends of the one-shot channel on each read, including cached retries.
         <WorkPreviewHtmlStage
+          key={data.harmony ? data.textRevision : undefined}
+          harmony={data.harmony}
           work={work}
           activeVer={activeVer}
           rawUrl={rawUrl}
@@ -328,7 +277,7 @@ function WorkPreviewStageContent(p: WorkPreviewStageContentProps) {
         </div>
       )}
       {docKind === "pdf" && (
-        <iframe key={`${work.id}-${activeVer.version}-pdf`} src={rawUrl} title={work.title} className="work-detail-iframe" />
+        <WorkPreviewPdfStage work={work} activeVer={activeVer} rawUrl={rawUrl} />
       )}
       {docKind === "content_provider" && provider && (
         <PluginViewFrame
@@ -405,7 +354,7 @@ function buildWorkSurfaceViewMeta({
   const externalPreviewUrl = resolveWorkOpenExternalUrl(
     activeKind === "html" ? workHTMLPreviewUrl(work.id, activeVer.version) : rawUrl,
   );
-  const canOpenDetached = Boolean(externalPreviewUrl && !rawUrl.startsWith("blob:"));
+  const canOpenDetached = !data.harmony && Boolean(externalPreviewUrl && !rawUrl.startsWith("blob:"));
   const handleOpenDetached = () => {
     if (!externalPreviewUrl) return;
     void openExternalLink(externalPreviewUrl);
@@ -613,6 +562,7 @@ export function WorkPreviewSurface(props: WorkPreviewSurfaceProps) {
     activeWorkId: data.work?.id,
     activeVersion: data.activeVer?.version,
     htmlMode,
+    harmony: data.harmony,
     shouldProbeHtml: data.shouldProbeHtml,
     textContent: data.textContent,
     resetKey: `${resetKey}:${data.retry}`,

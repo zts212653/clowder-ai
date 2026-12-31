@@ -7,6 +7,7 @@ import {
   Search,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useMobileDismiss } from "../../lib/mobileBack";
 import {
   api,
   type Agent,
@@ -264,7 +265,7 @@ function MobileHeaderBanners({
           )}
           <span className="m-conn-bar-txt">
             {hostConnecting
-              ? L("正在重连中继…", "Reconnecting to relay…")
+              ? L("正在重连，恢复后可发送", "Reconnecting. Send when connected.")
               : hostConfirmedOffline
                 ? L(
                     `${activeHost.deviceName} 暂时离线，重连后自动同步`,
@@ -314,6 +315,9 @@ function MobileHeaderBanners({
 
 export function MobileHeader(props: MobileHeaderProps) {
   const [searchOpen, setSearchOpen] = useState(false);
+  const searching = Boolean(searchOpen && props.activeHost?.online && props.activeTopic);
+  const closeSearch = () => setSearchOpen(false);
+  useMobileDismiss(searching, closeSearch);
 
   useEffect(() => {
     setSearchOpen(false);
@@ -325,8 +329,8 @@ export function MobileHeader(props: MobileHeaderProps) {
         <button
           type="button"
           className="m-hdr-icon-btn m-head-back-btn"
-          onClick={props.onBack}
-          aria-label={props.L("返回对话列表", "Back to chats")}
+          onClick={searching ? closeSearch : props.onBack}
+          aria-label={searching ? props.L("关闭搜索", "Close search") : props.L("返回对话列表", "Back to chats")}
         >
           <ChevronLeft size={21} />
         </button>
@@ -389,12 +393,12 @@ export function MobileHeader(props: MobileHeaderProps) {
         </div>
       </header>
 
-      {searchOpen && props.activeHost?.online && props.activeTopic && (
+      {searching && props.activeTopic && (
         <MobileInTopicSearchBar
           topicId={props.activeTopic.id}
           agentById={props.agentById}
           L={props.L}
-          onClose={() => setSearchOpen(false)}
+          onClose={closeSearch}
           onSelectMessage={props.onSelectSearchMessage}
         />
       )}

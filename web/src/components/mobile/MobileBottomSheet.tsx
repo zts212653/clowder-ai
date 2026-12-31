@@ -13,6 +13,7 @@ import {
   computeSheetScrimOpacity,
   resolveSheetDragRelease,
 } from "../../lib/mobileSheet";
+import { useMobileDismiss } from "../../lib/mobileBack";
 import "./MobileBottomSheet.css";
 
 interface MobileBottomSheetProps {
@@ -366,6 +367,8 @@ export function MobileBottomSheet({
     open, dismissible, initialExpanded, sheetRef, dragOffsetRef,
     setExpanded, setDragOffsetY, setDragging, onClose,
   });
+
+  useMobileDismiss(open && dismissible, animateClose);
 
   const { didDragRef, dragRef, startDrag, moveDrag, endDrag } = useSheetDragHandlers({
     sheetRef, bodyRef, dismissible, expandable, expanded, closing, dragging, dragOffsetRef,
