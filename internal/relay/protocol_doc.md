@@ -77,6 +77,7 @@ All WebSocket frames are UTF-8 JSON `Envelope` objects (`op`, `deviceId`, `fromD
 
 ### 3.3 Server Push Notifications (S → C)
 - `{"op":"peer_mailbox_notify","deviceId":"<myId>"}` — new offline handshake packet arrived; fetch via `GET /relay/peers/mailbox`.
+- `{"op":"webhook_notify","deviceId":"<myId>"}` — new encrypted public webhook arrived; fetch via `GET /relay/webhooks/inbox`.
 - `{"op":"room_invite","payload":{"roomId":"...","fromDeviceId":"...","sealedInvite":"..."}}`
 - `{"op":"room_member","payload":{"roomId":"...","action":"joined|left","actorId":"...","target":"...","members":[...]}}`
 - `{"op":"room_msg","payload":{"roomId":"...","seq":1,"msgId":"...","senderDeviceId":"...","epoch":1,"ct":"...","createdAt":"..."}}`
@@ -144,6 +145,15 @@ Both upload endpoints verify `X-Clowder-Body-Sha256` against the raw encrypted r
   - Upload: `POST /relay/peer-files` (raw ciphertext bytes + `X-Clowder-Body-Sha256` + `X-Clowder-Recipient: <toDeviceId>` bound in signature) → `201 {"fileId","uploaderDeviceId","recipientDeviceId","sizeBytes","sha256","createdAt","expiresAt"}`
   - Download: `GET /relay/peer-files/{fileId}` (designated recipient only)
   - Burn after download: `DELETE /relay/peer-files/{fileId}` (designated recipient only; immediately removes metadata and `.enc` blob)
+
+### 4.5 Public Incoming Webhooks (`/wh/{token}` + `/relay/webhooks/*`)
+Devices register opaque route IDs paired with `sha256(token)` hashes (the relay never stores raw webhook tokens or plaintext payloads). External callers `POST {{HTTP_BASE}}/wh/{token}` without auth headers (capped at 64 KiB, rate-limited per IP and per token hash, always returning `202 {"accepted":true}` regardless of daemon online state). The relay encrypts each payload in RAM with a fresh ephemeral P-256 ECDH + AES-256-GCM key to the device's `signPub`, retains the newest 100 items per route in a 7-day ring buffer (tracking dropped count and first/last timestamps), and notifies online daemons via `webhook_notify`.
+
+- `PUT /relay/webhooks/routes/{routeId}` — Signed body `{"tokenHash":"<64-hex>"}` (idempotent register/rotate, max 16 routes/device)
+- `DELETE /relay/webhooks/routes/{routeId}` — Signed delete (cascades buffered ciphertexts)
+- `GET /relay/webhooks/routes` → `{"routes":["whr_..."]}`
+- `GET /relay/webhooks/inbox[?afterRoute=<id>&afterSeq=<N>]` → `{"routes":[{"routeId","droppedCount","droppedFirstAt","droppedLastAt","items":[{"id","seq","ct","receivedAt","expiresAt"}]}],"hasMore":false,"nextRoute":"...","nextSeq":0}` (512 KiB byte-bounded pages)
+- `POST /relay/webhooks/ack` — Signed body `{"itemIds":["whi_..."],"droppedAcks":[{"routeId","count"}]}` (burn consumed items and decrement acknowledged drop counters)
 
 ---
 

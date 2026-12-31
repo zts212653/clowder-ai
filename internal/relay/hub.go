@@ -34,6 +34,7 @@ type Hub struct {
 	offlineTimers       map[string]*time.Timer
 	invites             *blindInviteStore
 	mailbox             *peerMailboxStore
+	webhooks            *webhookStore
 	rooms               *RoomStore
 	telemetry           *TelemetryStore
 	telemetryLimit      *rateCounterLimiter
@@ -47,6 +48,8 @@ type Hub struct {
 	roomMsgDevLimit      *rateCounterLimiter
 	fileUploadCountLimit *rateCounterLimiter
 	fileUploadBytesLimit *rateCounterLimiter
+	webhookIPLimit       *rateCounterLimiter
+	webhookTokenLimit    *rateCounterLimiter
 	fanout               *peerFanoutGuard
 	conns                *connLimiter
 
@@ -152,6 +155,7 @@ func NewHub(token string, webFS fs.FS, version string) *Hub {
 		offlineTimers:        make(map[string]*time.Timer),
 		invites:              newBlindInviteStore(),
 		mailbox:              newPeerMailboxStore(),
+		webhooks:             newWebhookStore(),
 		roomReplays:          make(map[string]time.Time),
 		telemetryLimit:       newRateCounterLimiter(telemetryRateMaxPerIP, telemetryRateWindow),
 		telemetryAuthLimit:   newRateCounterLimiter(telemetryAuthRateMaxPerIP, telemetryAuthRateWindow),
@@ -161,6 +165,8 @@ func NewHub(token string, webFS fs.FS, version string) *Hub {
 		roomMsgDevLimit:      newRateCounterLimiter(DefaultRoomMsgMaxPerDevMin, time.Minute),
 		fileUploadCountLimit: newRateCounterLimiter(DefaultFileUploadMaxPerIPMin, time.Minute),
 		fileUploadBytesLimit: newRateCounterLimiter(DefaultFileUploadBytesPerIPDay, 24*time.Hour),
+		webhookIPLimit:       newRateCounterLimiter(DefaultWebhookIngestPerIPMin, time.Minute),
+		webhookTokenLimit:    newRateCounterLimiter(DefaultWebhookIngestPerTokenMin, time.Minute),
 		fanout:               newPeerFanoutGuard(),
 		conns:                &connLimiter{perIP: make(map[string]int), maxPerIP: DefaultMaxConnsPerIP, maxTotal: maxRelayConns},
 	}
@@ -189,6 +195,9 @@ func (h *Hub) EnableRooms(dir string, opts ...RoomStoreOptions) error {
 	}
 	if h.mailbox != nil {
 		h.mailbox.attachDB(rs.db)
+	}
+	if h.webhooks != nil {
+		h.webhooks.attachDB(rs.db)
 	}
 	if old != nil {
 		_ = old.Close()
@@ -255,6 +264,9 @@ func (h *Hub) Close() {
 	if h.mailbox != nil {
 		h.mailbox.attachDB(nil)
 	}
+	if h.webhooks != nil {
+		h.webhooks.attachDB(nil)
+	}
 	if rs != nil {
 		_ = rs.Close()
 	}
@@ -277,6 +289,7 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("DELETE /relay/invites/{id}", h.handleDeleteBlindInvite)
 	h.registerTelemetryRoutes(mux)
 	h.registerPeerMailboxRoutes(mux)
+	h.registerWebhookRoutes(mux)
 	h.registerRoomRoutes(mux)
 	h.registerCommunityRoutes(mux)
 	if h.webFS != nil {

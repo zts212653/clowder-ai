@@ -102,6 +102,13 @@ var columnMigrationStatements = []string{
 	`ALTER TABLE agents ADD COLUMN routes_json TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE agents ADD COLUMN route_policy TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE agent_sessions ADD COLUMN route_json TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE ingress_sources ADD COLUMN relay_enabled INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE ingress_sources ADD COLUMN relay_token TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE ingress_sources ADD COLUMN wake_pattern TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE ingress_sources ADD COLUMN wake_cooldown_sec INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE ingress_sources ADD COLUMN wake_check_cmd TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE ingress_sources ADD COLUMN wake_check_timeout_sec INTEGER NOT NULL DEFAULT 30`,
+	`ALTER TABLE ingress_sources ADD COLUMN wake_fallback_mode TEXT NOT NULL DEFAULT 'record'`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

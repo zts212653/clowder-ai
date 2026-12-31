@@ -26,12 +26,20 @@ export interface SourceDraft {
   hmacSecret: string;
   clearHmac: boolean;
   enabled: boolean;
+  relayEnabled: boolean;
+  wakePattern: string;
+  wakeCooldownSec: number;
+  wakeCheckCmd: string;
+  wakeCheckTimeoutSec: number;
+  wakeFallbackMode: EventMode;
 }
 
 export function blankDraft(): SourceDraft {
   return {
     id: "", name: "", defaultMode: "wake", defaultProjectId: "",
     defaultTargets: [], maxWakesText: "10", hmacSecret: "", clearHmac: false, enabled: true,
+    relayEnabled: false, wakePattern: "", wakeCooldownSec: 0,
+    wakeCheckCmd: "", wakeCheckTimeoutSec: 30, wakeFallbackMode: "record",
   };
 }
 
@@ -40,6 +48,12 @@ export function draftFromSource(src: IngressSource): SourceDraft {
     id: src.id, name: src.name, defaultMode: src.defaultMode,
     defaultProjectId: src.defaultProjectId ?? "", defaultTargets: [...(src.defaultTargets ?? [])],
     maxWakesText: String(src.maxWakesPerHour), hmacSecret: "", clearHmac: false, enabled: src.enabled,
+    relayEnabled: Boolean(src.relayEnabled),
+    wakePattern: src.wakePattern ?? "",
+    wakeCooldownSec: src.wakeCooldownSec ?? 0,
+    wakeCheckCmd: src.wakeCheckCmd ?? "",
+    wakeCheckTimeoutSec: src.wakeCheckTimeoutSec || 30,
+    wakeFallbackMode: src.wakeFallbackMode === "notify" ? "notify" : "record",
   };
 }
 
@@ -331,7 +345,7 @@ export function IngressDetailFooter({
 
 export function IngressSourceRow({
   src, idx, modeMeta, projects, agents, resolvedLocale, copiedKey,
-  endpointOf, curlOf, onOpenDetail, onCopy,
+  endpointOf, curlOf, relayCurlOf, onOpenDetail, onCopy,
 }: {
   src: IngressSource;
   idx: number;
@@ -342,6 +356,7 @@ export function IngressSourceRow({
   copiedKey: string;
   endpointOf: (id: string) => string;
   curlOf: (src: IngressSource) => string;
+  relayCurlOf: (url: string) => string;
   onOpenDetail: (src: IngressSource) => void;
   onCopy: (key: string, text: string) => void;
 }) {
@@ -351,6 +366,10 @@ export function IngressSourceRow({
   const targetAgents = (src.defaultTargets ?? [])
     .map((id) => agents.find((a) => a.id === id))
     .filter((a): a is Agent => Boolean(a));
+  const hasPublicUrl = Boolean(src.relayEnabled && src.relayWebhookUrl);
+  const hasWakeConditions = src.defaultMode === "wake" && Boolean(src.wakePattern || src.wakeCooldownSec || src.wakeCheckCmd);
+  const copyUrl = hasPublicUrl ? src.relayWebhookUrl! : endpointOf(src.id);
+  const copyCurl = hasPublicUrl ? relayCurlOf(src.relayWebhookUrl!) : curlOf(src);
 
   return (
     <div>
@@ -372,20 +391,27 @@ export function IngressSourceRow({
                 ))}
               </span>
             )}
+            {src.relayEnabled && <span className="ingress-micro-tag is-public">{L("公网", "Public")}</span>}
             {src.hasHmacSecret && <span className="ingress-micro-tag">HMAC</span>}
           </div>
           <div className="ingress-row-meta">
             <code>/api/v1/ingest/{src.id}</code>
             {projName && <span>· {projName}</span>}
+            {hasWakeConditions && <span>· {L("条件唤醒", "Conditional")}</span>}
             <span>· {src.maxWakesPerHour < 0 ? L("不限频", "Unlimited") : L(`${src.maxWakesPerHour} 次/时`, `${src.maxWakesPerHour}/hr`)}</span>
             <span>· {formatLastEvent(src.lastEventAt, resolvedLocale)}</span>
           </div>
         </div>
         <div className="ingress-row-actions" onClick={(e) => e.stopPropagation()}>
-          <button type="button" className="icon-btn" title={L("复制 Webhook URL", "Copy webhook URL")} onClick={() => onCopy(`url:${src.id}`, endpointOf(src.id))}>
+          <button
+            type="button"
+            className="icon-btn"
+            title={hasPublicUrl ? L("复制公网 Webhook URL", "Copy public webhook URL") : L("复制 Webhook URL", "Copy webhook URL")}
+            onClick={() => onCopy(`url:${src.id}`, copyUrl)}
+          >
             {copiedKey === `url:${src.id}` ? <Check size={13} /> : <Copy size={13} />}
           </button>
-          <button type="button" className="icon-btn" title={L("复制 curl 示例", "Copy curl example")} onClick={() => onCopy(`curl:${src.id}`, curlOf(src))}>
+          <button type="button" className="icon-btn" title={L("复制 curl 示例", "Copy curl example")} onClick={() => onCopy(`curl:${src.id}`, copyCurl)}>
             {copiedKey === `curl:${src.id}` ? <Check size={13} /> : <Terminal size={13} />}
           </button>
           <span className="ingress-row-chev"><ChevronRight size={15} /></span>

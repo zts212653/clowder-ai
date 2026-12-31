@@ -86,21 +86,28 @@ type EventMeta struct {
 
 // IngressSource configures one authenticated external event source (/api/v1/ingest/{id}).
 type IngressSource struct {
-	ID               string     `json:"id"`
-	Name             string     `json:"name"`
-	TokenPrefix      string     `json:"tokenPrefix,omitempty"`
-	HasToken         bool       `json:"hasToken"`
-	HasHMACSecret    bool       `json:"hasHmacSecret"`
-	DefaultProjectID string     `json:"defaultProjectId,omitempty"`
-	DefaultTopicID   string     `json:"defaultTopicId,omitempty"`
-	DefaultTargets   []string   `json:"defaultTargets,omitempty"`
-	DefaultMode      EventMode  `json:"defaultMode"`
-	MaxWakesPerHour  int        `json:"maxWakesPerHour"`
-	Enabled          bool       `json:"enabled"`
-	LastEventAt      *time.Time `json:"lastEventAt,omitempty"`
-	Truncated        bool       `json:"truncated,omitempty"`
-	CreatedAt        time.Time  `json:"createdAt"`
-	UpdatedAt        time.Time  `json:"updatedAt"`
+	ID                  string     `json:"id"`
+	Name                string     `json:"name"`
+	TokenPrefix         string     `json:"tokenPrefix,omitempty"`
+	HasToken            bool       `json:"hasToken"`
+	HasHMACSecret       bool       `json:"hasHmacSecret"`
+	DefaultProjectID    string     `json:"defaultProjectId,omitempty"`
+	DefaultTopicID      string     `json:"defaultTopicId,omitempty"`
+	DefaultTargets      []string   `json:"defaultTargets,omitempty"`
+	DefaultMode         EventMode  `json:"defaultMode"`
+	MaxWakesPerHour     int        `json:"maxWakesPerHour"`
+	Enabled             bool       `json:"enabled"`
+	RelayEnabled        bool       `json:"relayEnabled"`
+	RelayWebhookURL     string     `json:"relayWebhookUrl,omitempty"`
+	WakePattern         string     `json:"wakePattern,omitempty"`
+	WakeCooldownSec     int        `json:"wakeCooldownSec,omitempty"`
+	WakeCheckCmd        string     `json:"wakeCheckCmd,omitempty"`
+	WakeCheckTimeoutSec int        `json:"wakeCheckTimeoutSec,omitempty"`
+	WakeFallbackMode    EventMode  `json:"wakeFallbackMode,omitempty"`
+	LastEventAt         *time.Time `json:"lastEventAt,omitempty"`
+	Truncated           bool       `json:"truncated,omitempty"`
+	CreatedAt           time.Time  `json:"createdAt"`
+	UpdatedAt           time.Time  `json:"updatedAt"`
 }
 
 // IngressSourceSecret holds server-only credentials alongside the public IngressSource view.
@@ -108,6 +115,7 @@ type IngressSourceSecret struct {
 	IngressSource
 	TokenHash  string `json:"-"`
 	HMACSecret string `json:"-"`
+	RelayToken string `json:"-"`
 }
 
 // EventReceipt records idempotency deduplication and wake rate-limit history for ingested events.

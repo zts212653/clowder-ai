@@ -149,6 +149,94 @@
   flex-shrink: 0;
 }
 
+.ingress-micro-tag.is-public {
+  background: var(--green-tint);
+  color: var(--green);
+}
+
+.ingress-label-with-ico {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inset-row.ingress-relay-url-row {
+  height: auto;
+  min-height: 44px;
+  padding: 9px 13px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.ingress-relay-url-val {
+  display: block;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--subtle);
+  font-family: var(--font-code);
+  font-size: 0.89286rem;
+  color: var(--ink-strong);
+  word-break: break-all;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
+.inset-row.ingress-note-row {
+  height: auto;
+  min-height: 0;
+  padding: 8px 13px;
+}
+
+.ingress-sub-note {
+  font-size: 0.85714rem;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
+.inset-row.ingress-check-row {
+  height: auto;
+  min-height: 44px;
+  padding: 9px 13px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.ingress-check-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ingress-check-timeout {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ingress-check-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  background: var(--subtle);
+  padding: 7px 9px;
+  font-family: var(--font-code);
+  font-size: 0.89286rem;
+  line-height: 1.45;
+  color: var(--ink-strong);
+  resize: vertical;
+  outline: none;
+}
+
+.ingress-check-textarea:focus {
+  border-color: var(--blue);
+  background: var(--paper);
+}
+
 .ingress-row-meta {
   display: block;
   font-size: 0.92857rem;

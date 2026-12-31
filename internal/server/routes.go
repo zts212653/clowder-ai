@@ -398,6 +398,7 @@ func (s *Server) registerBuiltinMCPIngressAndUtilityRoutes() {
 	s.mux.HandleFunc("POST /api/v1/ingress/sources", s.handleCreateIngressSource)
 	s.mux.HandleFunc("PATCH /api/v1/ingress/sources/{id}", s.handleUpdateIngressSource)
 	s.mux.HandleFunc("POST /api/v1/ingress/sources/{id}/rotate-token", s.handleRotateIngressSourceToken)
+	s.mux.HandleFunc("POST /api/v1/ingress/sources/{id}/rotate-relay-token", s.handleRotateIngressRelayToken)
 	s.mux.HandleFunc("DELETE /api/v1/ingress/sources/{id}", s.handleDeleteIngressSource)
 
 	// Usage & Local Subscription Quotas

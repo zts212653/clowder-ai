@@ -121,7 +121,7 @@ func (m *Manager) SetPolicy(p Policy) {
 	m.mu.Lock()
 	prev := m.policy
 	m.policy = p
-	demand := m.demandPeerRelay
+	demand := m.demandPeerRelay || m.demandWebhookRelay
 	m.mu.Unlock()
 
 	managedDefault := p.DisableRemoteDevices && NormalizeRelayHTTPBase(p.DefaultRelayURL) != "" && EffectiveDefaultRelayURL(p) != ""
@@ -170,6 +170,56 @@ func (m *Manager) SetPolicy(p Policy) {
 func (m *Manager) EffectiveRelayURL() string {
 	cfg, _ := m.store.snapshot()
 	return effectiveRelayURLWithPolicy(cfg.RelayURL, m.Policy())
+}
+
+func (m *Manager) validateConfigUpdatePolicy(p Policy, enabled *bool, relayURL *string, token *string, deviceName *string) error {
+	resetOnly := isResetCustomRelayRequest(enabled, relayURL, token, deviceName)
+	if p.DisableRemoteDevices && !resetOnly {
+		return ErrRemoteDevicesDisabled
+	}
+	if p.DisablePublicRelay {
+		if relayURL != nil {
+			trimmed := strings.TrimSpace(*relayURL)
+			if trimmed != "" {
+				norm := NormalizeRelayHTTPBase(trimmed)
+				if norm != "" && DefaultRelayHTTPBase() != "" && norm == DefaultRelayHTTPBase() {
+					return ErrPublicRelayDisabled
+				}
+			}
+		}
+		curCfg, _ := m.store.snapshot()
+		candidateURL := curCfg.RelayURL
+		if relayURL != nil {
+			candidateURL = *relayURL
+		}
+		willEnable := !p.DisableRemoteDevices && curCfg.Enabled
+		if enabled != nil {
+			willEnable = *enabled
+		}
+		if willEnable && effectiveRelayURLWithPolicy(candidateURL, p) == "" {
+			return ErrPublicRelayDisabled
+		}
+	}
+	return nil
+}
+
+// PreviewConfig validates a pending relay configuration change and returns the resulting
+// effective relay base URL and auth token without persisting or altering active connections.
+func (m *Manager) PreviewConfig(enabled *bool, relayURL *string, token *string, deviceName *string) (string, string, error) {
+	p := m.Policy()
+	if err := m.validateConfigUpdatePolicy(p, enabled, relayURL, token, deviceName); err != nil {
+		return "", "", err
+	}
+	next, err := m.store.PreviewConfigWithPolicy(p, enabled, relayURL, token, deviceName)
+	if err != nil {
+		return "", "", err
+	}
+	effURL := effectiveRelayURLWithPolicy(next.RelayURL, p)
+	authToken := ""
+	if isCustomRelayURLWithPolicy(next.RelayURL, p) {
+		authToken = strings.TrimSpace(next.Token)
+	}
+	return effURL, authToken, nil
 }
 
 // ProbeRelayHealth checks whether baseURL responds as a healthy Clowder relay hub

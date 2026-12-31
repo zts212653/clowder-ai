@@ -225,6 +225,7 @@ export interface GlobalSSEHandlers {
   onWorkDeleted?: (d: { id: string; slug?: string; topicId?: string }) => void;
   onCommonsChanged?: (d: { updatedAt: string }) => void;
   onSchedulesChanged?: (d: { updatedAt: string }) => void;
+  onIngressSourcesChanged?: (d: { updatedAt: string }) => void;
   onCompanionUpdated?: (snap: CompanionSnapshot) => void;
   onApprovalUpdated?: (a: Approval) => void;
   onElevateSessionUpdated?: (ev: ElevateSessionEvent) => void;
@@ -284,6 +285,7 @@ const GLOBAL_SSE_DISPATCHERS: Record<string, (val: unknown) => void> = {
   work_deleted: (v) => dispatchGlobal((s, d) => s.onWorkDeleted?.(d), v as { id: string; slug?: string; topicId?: string }),
   commons_changed: (v) => dispatchGlobal((s, d) => s.onCommonsChanged?.(d), v as { updatedAt: string }),
   schedules_changed: (v) => dispatchGlobal((s, d) => s.onSchedulesChanged?.(d), v as { updatedAt: string }),
+  ingress_sources_changed: (v) => dispatchGlobal((s, d) => s.onIngressSourcesChanged?.(d), v as { updatedAt: string }),
   companion_updated: (v) => dispatchGlobal((s, d) => s.onCompanionUpdated?.(d), v as CompanionSnapshot),
   approval_updated: (v) => dispatchGlobal((s, d) => s.onApprovalUpdated?.(d), v as Approval),
   elevate_session_updated: (v) => dispatchGlobal((s, d) => s.onElevateSessionUpdated?.(d), v as ElevateSessionEvent),
@@ -389,6 +391,7 @@ function ensureSharedGlobalES(preserveOpenedOnce = false): void {
     "work_deleted",
     "commons_changed",
     "schedules_changed",
+    "ingress_sources_changed",
     "companion_updated",
     "approval_updated",
     "elevate_session_updated",

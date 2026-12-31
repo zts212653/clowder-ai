@@ -222,12 +222,8 @@ func (cs *configStore) UpdateConfig(enabled *bool, relayURL *string, token *stri
 	return cs.UpdateConfigWithPolicy(Policy{}, enabled, relayURL, token, deviceName)
 }
 
-// UpdateConfigWithPolicy updates relay config respecting the active host policy default relay URL.
-func (cs *configStore) UpdateConfigWithPolicy(p Policy, enabled *bool, relayURL *string, token *string, deviceName *string) (Config, error) {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-
-	next := cloneConfig(cs.cfg)
+func computeUpdatedConfig(cur Config, p Policy, enabled *bool, relayURL *string, token *string, deviceName *string) (Config, error) {
+	next := cloneConfig(cur)
 	if relayURL != nil {
 		trimmed := strings.TrimSpace(*relayURL)
 		if trimmed == "" {
@@ -268,6 +264,25 @@ func (cs *configStore) UpdateConfigWithPolicy(p Policy, enabled *bool, relayURL 
 			return Config{}, fmt.Errorf("请先填写中继服务器地址")
 		}
 		next.Enabled = *enabled
+	}
+	return next, nil
+}
+
+// PreviewConfigWithPolicy validates and computes the resulting relay config without persisting it.
+func (cs *configStore) PreviewConfigWithPolicy(p Policy, enabled *bool, relayURL *string, token *string, deviceName *string) (Config, error) {
+	cs.mu.RLock()
+	defer cs.mu.RUnlock()
+	return computeUpdatedConfig(cs.cfg, p, enabled, relayURL, token, deviceName)
+}
+
+// UpdateConfigWithPolicy updates relay config respecting the active host policy default relay URL.
+func (cs *configStore) UpdateConfigWithPolicy(p Policy, enabled *bool, relayURL *string, token *string, deviceName *string) (Config, error) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+
+	next, err := computeUpdatedConfig(cs.cfg, p, enabled, relayURL, token, deviceName)
+	if err != nil {
+		return Config{}, err
 	}
 	if err := cs.commitLocked(next); err != nil {
 		return Config{}, err

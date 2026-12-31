@@ -574,7 +574,11 @@ func (h *Hub) handlePeerMailboxAck(w http.ResponseWriter, r *http.Request) {
 var signedRelayHTTPClient = NewDirectFirstHTTPClient(peerMailboxHTTPTimeout)
 
 func (m *Manager) doSignedRelayJSON(ctx context.Context, method, reqPath string, bodyObj any, out any) (int, string, error) {
-	base := m.EffectiveRelayURL()
+	return m.doSignedRelayJSONAt(ctx, m.EffectiveRelayURL(), m.RelayAuthToken(), method, reqPath, bodyObj, out)
+}
+
+func (m *Manager) doSignedRelayJSONAt(ctx context.Context, baseURL, authToken, method, reqPath string, bodyObj any, out any) (int, string, error) {
+	base := NormalizeRelayHTTPBase(baseURL)
 	if base == "" {
 		return 0, "", ErrRelayDisconnected
 	}
@@ -610,7 +614,7 @@ func (m *Manager) doSignedRelayJSON(ctx context.Context, method, reqPath string,
 	if len(rawBody) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if tok := m.RelayAuthToken(); tok != "" {
+	if tok := strings.TrimSpace(authToken); tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	if err := SignRoomRequest(req, id, bodyHash); err != nil {

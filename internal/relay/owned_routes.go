@@ -313,6 +313,7 @@ var ownedNodeAllowPatterns = compileOwnedNodePatterns([]string{
 	"PATCH ingress/sources/{id}",
 	"DELETE ingress/sources/{id}",
 	"POST ingress/sources/{id}/rotate-token",
+	"POST ingress/sources/{id}/rotate-relay-token",
 	"GET usage/requests.csv",
 	"GET usage/settings",
 	"PUT usage/settings",

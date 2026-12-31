@@ -353,7 +353,7 @@ CREATE TABLE IF NOT EXISTS blind_invites (
 );
 
 CREATE INDEX IF NOT EXISTS idx_blind_invites_expires ON blind_invites(expires_at);
-`
+` + webhookSchemaDDL
 	if _, err := rs.db.Exec(schema); err != nil {
 		return err
 	}

@@ -28,6 +28,9 @@ func (s *Server) registerBuiltinApprovalHandlers() {
 	s.engine.RegisterApprovalHandler(&scheduleCreateApprovalHandler{server: s})
 	s.engine.RegisterApprovalHandler(&scheduleUpdateApprovalHandler{server: s})
 	s.engine.RegisterApprovalHandler(&scheduleDeleteApprovalHandler{server: s})
+	s.engine.RegisterApprovalHandler(&ingressCreateApprovalHandler{server: s})
+	s.engine.RegisterApprovalHandler(&ingressUpdateApprovalHandler{server: s})
+	s.engine.RegisterApprovalHandler(&ingressDeleteApprovalHandler{server: s})
 	s.engine.RegisterApprovalHandler(socialPublishProfileHandler{s})
 	s.engine.RegisterApprovalHandler(socialCreatePostHandler{s})
 	s.engine.RegisterApprovalHandler(socialCreateCommentHandler{s})
@@ -255,6 +258,24 @@ func (s *Server) guardApprovalResolve(w http.ResponseWriter, r *http.Request, id
 		if !isReject && (relay.IsRemoteTunnel(r.Context()) || !isLoopbackRequest(r)) {
 			writeErr(w, http.StatusForbidden, errors.New("Windows 管理员提权仅限本机桌面端批准（需确认系统 UAC），远程端可查看或拒绝"))
 			return true
+		}
+		return false
+	case ActionIngressCreate, ActionIngressUpdate, ActionIngressDelete:
+		if isAgentOrCLIRequest(r) {
+			writeErr(w, http.StatusForbidden, errors.New("外部事件源审批仅限人类操作，Agent/CLI 不能自行结算"))
+			return true
+		}
+		isReject := strings.EqualFold(strings.TrimSpace(decision), "reject")
+		if !isReject {
+			if ingressApprovalHasCheckCmd(approval.ActionType, approval.PayloadJSON) {
+				if relay.IsRemoteTunnel(r.Context()) || !isLoopbackRequest(r) {
+					writeErr(w, http.StatusForbidden, errors.New("包含本机检查脚本的事件源配置仅限本机桌面端批准，远程端可查看或拒绝"))
+					return true
+				}
+			} else if !isOwnerControlRequest(r) {
+				writeErr(w, http.StatusForbidden, errors.New("外部事件源配置仅限本机或同主权配对电脑批准，手机端可查看或拒绝"))
+				return true
+			}
 		}
 		return false
 	case friendSendAction, friendWakeAction, groupWakeAction, groupSendAction:

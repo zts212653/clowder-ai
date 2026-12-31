@@ -66,6 +66,11 @@ type serverRemoteState struct {
 	relayProbeInFlight  bool
 	relayProbeGen       uint64
 	relayProbeFn        func(ctx context.Context, baseURL string) bool
+	webhookRouteMu      sync.Mutex
+	webhookSyncMu       sync.Mutex
+	webhookSyncing      bool
+	webhookDirty        bool
+	webhookReconcile    bool
 }
 
 type serverMemoryState struct {
@@ -310,6 +315,31 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 	s.updateState.cliLoop = newCLIUpdateLoop(s)
 	s.initTelemetryReporter()
 	if eng != nil {
+		eng.SetEventCheckRunner(func(ctx context.Context, req engine.EventCheckRequest) engine.EventCheckResult {
+			res := scheduler.RunWebhookCheck(ctx, scheduler.WebhookCheckRequest{
+				SourceID:     req.SourceID,
+				SourceName:   req.SourceName,
+				EventType:    req.EventType,
+				Title:        req.Title,
+				URL:          req.URL,
+				TopicID:      req.TopicID,
+				ProjectPaths: req.ProjectPaths,
+				CheckCmd:     req.CheckCmd,
+				TimeoutSec:   req.TimeoutSec,
+				Stdin:        req.Stdin,
+				BatchCount:   req.BatchCount,
+				DroppedCount: req.DroppedCount,
+			})
+			return engine.EventCheckResult{
+				Status:     res.Status,
+				ExitCode:   res.ExitCode,
+				Stdout:     res.Stdout,
+				Stderr:     res.Stderr,
+				Summary:    res.Summary,
+				TimedOut:   res.TimedOut,
+				DurationMS: res.DurationMS,
+			}
+		})
 		eng.SetDefaultEffortLookup(s.lookupDefaultEffort)
 		eng.SetModelCanonicalizer(s.resolveCanonicalModel)
 		eng.SetEffortLevelsResolver(s.supportedAgentEffortLevels)
@@ -558,6 +588,7 @@ func (s *Server) StartScheduler() {
 		s.quotas.StartBackgroundRefresh()
 	}
 	if s.remoteState.relay != nil {
+		s.reconcileWebhookRelayDemand(s.lifeCtxOrBg())
 		s.remoteState.relay.Start()
 	}
 	if fm := s.friendsManager(); fm != nil {
