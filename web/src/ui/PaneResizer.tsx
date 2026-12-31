@@ -24,9 +24,16 @@ interface PaneResizerProps {
 const KEYBOARD_STEP_PX = 16;
 const KEYBOARD_FAST_STEP_PX = 32;
 
+function syncResizerGripY(el: HTMLDivElement, clientY: number) {
+  const rect = el.getBoundingClientRect();
+  const clamped = Math.max(30, Math.min(Math.max(30, rect.height - 30), clientY - rect.top));
+  el.style.setProperty("--resizer-y", `${Math.round(clamped)}px`);
+}
+
 function usePaneResizerDrag({
   side,
   reading,
+  trackGripY,
   width,
   clamp,
   onChange,
@@ -35,6 +42,7 @@ function usePaneResizerDrag({
 }: {
   side: "left" | "right";
   reading: boolean;
+  trackGripY: boolean;
   width: number;
   clamp: (v: number) => number;
   onChange: (nextWidth: number) => void;
@@ -81,6 +89,7 @@ function usePaneResizerDrag({
         if (e.button !== 0) return;
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
+        if (trackGripY) syncResizerGripY(e.currentTarget, e.clientY);
         dragRef.current = {
           pointerId: e.pointerId,
           startX: e.clientX,
@@ -93,6 +102,7 @@ function usePaneResizerDrag({
       onPointerMove: (e: PointerEvent<HTMLDivElement>) => {
         const st = dragRef.current;
         if (!st || st.pointerId !== e.pointerId) return;
+        if (trackGripY) syncResizerGripY(e.currentTarget, e.clientY);
         const next = clamp(paneDragWidth(st.startWidth, e.clientX - st.startX, side, reading));
         if (next !== st.latestWidth) {
           st.latestWidth = next;
@@ -128,13 +138,21 @@ export function PaneResizer({
 }: PaneResizerProps) {
   const { L } = useI18n();
   const reading = variant === "reading";
-  const variantClass = reading ? "is-reading" : variant === "gutter" ? "is-gutter" : "is-edge";
+  const gutter = variant === "gutter";
+  const variantClass = reading ? "is-reading" : gutter ? "is-gutter" : "is-edge";
   const clamp = (value: number) =>
     Math.max(minWidth, Math.min(Math.max(minWidth, maxWidth), Math.round(value)));
 
   const { dragging, pointerHandlers } = usePaneResizerDrag({
-    side, reading, width, clamp, onChange, onCommit, onReset,
+    side, reading, trackGripY: gutter, width, clamp, onChange, onCommit, onReset,
   });
+
+  const resolvedTitle =
+    tooltip !== undefined
+      ? tooltip
+      : gutter
+        ? undefined
+        : L(`${label}（双击恢复默认）`, `${label} (double-click to reset)`);
 
   return (
     <div
@@ -145,7 +163,7 @@ export function PaneResizer({
       aria-valuemax={Math.max(minWidth, maxWidth)}
       aria-valuenow={Math.round(width)}
       tabIndex={0}
-      title={tooltip ?? L(`${label}（双击恢复默认）`, `${label} (double-click to reset)`)}
+      title={resolvedTitle}
       className={`pane-resizer ${variantClass}${dragging ? " is-dragging" : ""}`}
       {...pointerHandlers}
       onKeyDown={(e) => {
@@ -166,6 +184,12 @@ export function PaneResizer({
           onCommit(next);
         }
       }}
-    />
+    >
+      {gutter && dragging && (
+        <span className="pane-resizer-readout" aria-hidden="true">
+          {Math.round(width)}px
+        </span>
+      )}
+    </div>
   );
 }

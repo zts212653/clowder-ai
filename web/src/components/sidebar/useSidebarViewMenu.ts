@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from "react";
+import { computeOverlayScrollMetrics } from "../../lib/paneWidth";
 import {
   computeSidebarViewMenuPosition,
   SIDEBAR_VIEW_MENU_WIDTH,
@@ -6,27 +7,78 @@ import {
 } from "../../lib/sidebarView";
 import type { TopicFilterState } from "../../lib/topicFilter";
 
-export function useSidebarScrollGutter(
-  sidebarRef: RefObject<HTMLElement | null>,
+const OVERLAY_SCROLL_HIDE_MS = 750;
+
+export function useSidebarOverlayScroll(
+  wrapRef: RefObject<HTMLDivElement | null>,
   listRef: RefObject<HTMLDivElement | null>,
-  width: number | undefined,
+  fadeTopRef: RefObject<HTMLDivElement | null>,
+  fadeBottomRef: RefObject<HTMLDivElement | null>,
+  thumbRef: RefObject<HTMLDivElement | null>,
   active: boolean,
 ) {
   useLayoutEffect(() => {
-    const sbEl = sidebarRef.current;
+    const wrapEl = wrapRef.current;
     const listEl = listRef.current;
-    if (!active || !sbEl || !listEl) return;
-    const syncGutter = () => {
-      const gutter = Math.max(0, Math.round(listEl.offsetWidth - listEl.clientWidth));
-      sbEl.style.setProperty("--sb-scroll-gutter", `${gutter}px`);
+    if (!active || !wrapEl || !listEl) return;
+
+    let rafId = 0;
+    let hideTimer: number | null = null;
+
+    const syncMetrics = () => {
+      rafId = 0;
+      const m = computeOverlayScrollMetrics(
+        listEl.scrollTop,
+        listEl.scrollHeight,
+        listEl.clientHeight,
+      );
+      fadeTopRef.current?.classList.toggle("is-visible", m.showTopFade);
+      fadeBottomRef.current?.classList.toggle("is-visible", m.showBottomFade);
+      const thumbEl = thumbRef.current;
+      if (thumbEl) {
+        thumbEl.style.height = m.thumbHeight > 0 ? `${m.thumbHeight}px` : "0px";
+        if (m.thumbHeight > 0) {
+          thumbEl.style.transform = `translateY(${m.thumbTop}px)`;
+        }
+      }
+      if (!m.scrollable) {
+        wrapEl.classList.remove("is-scrolling");
+      }
     };
-    syncGutter();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(syncGutter);
-    ro.observe(listEl);
-    ro.observe(sbEl);
-    return () => ro.disconnect();
-  }, [sidebarRef, listRef, width, active]);
+
+    const scheduleSync = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(syncMetrics);
+    };
+
+    const onScroll = () => {
+      scheduleSync();
+      if (listEl.scrollHeight > listEl.clientHeight + 1) {
+        wrapEl.classList.add("is-scrolling");
+        if (hideTimer !== null) window.clearTimeout(hideTimer);
+        hideTimer = window.setTimeout(() => {
+          hideTimer = null;
+          wrapEl.classList.remove("is-scrolling");
+        }, OVERLAY_SCROLL_HIDE_MS);
+      }
+    };
+
+    syncMetrics();
+    listEl.addEventListener("scroll", onScroll, { passive: true });
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleSync) : null;
+    ro?.observe(listEl);
+    const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(scheduleSync) : null;
+    mo?.observe(listEl, { childList: true, subtree: true });
+
+    return () => {
+      listEl.removeEventListener("scroll", onScroll);
+      ro?.disconnect();
+      mo?.disconnect();
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (hideTimer !== null) window.clearTimeout(hideTimer);
+      wrapEl.classList.remove("is-scrolling");
+    };
+  }, [wrapRef, listRef, fadeTopRef, fadeBottomRef, thumbRef, active]);
 }
 
 export function useSidebarViewMenu({

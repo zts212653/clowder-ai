@@ -34,6 +34,13 @@
   display: flex;
   overflow: hidden;
   position: relative;
+  transition: box-shadow 140ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .main-island {
+    transition: none;
+  }
 }
 
 .chat-col {

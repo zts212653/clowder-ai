@@ -28,7 +28,7 @@ import type { SidebarRowContext } from "./sidebar/SidebarTopicRows";
 import { useSidebarDrag } from "./sidebar/useSidebarDrag";
 import { useSidebarFeedback, useSidebarNavigation } from "./sidebar/useSidebarFeedback";
 import { useSidebarState } from "./sidebar/useSidebarState";
-import { useSidebarScrollGutter, useSidebarViewMenu } from "./sidebar/useSidebarViewMenu";
+import { useSidebarViewMenu } from "./sidebar/useSidebarViewMenu";
 import {
   SidebarNewTopicAction,
   SidebarOverlays,
@@ -471,7 +471,6 @@ function useSidebarController(props: SidebarProps) {
     props.onDeleteProject,
     props.onMarkTopicsRead,
   );
-  useSidebarScrollGutter(sidebarRef, listRef, props.width, !manual.batchList);
 
   const handleNotifyManualSortNeeded = useCallback(() => {
     const label = getSortLabel(state.viewPrefs.sortBy, resolvedLocale);
