@@ -30,10 +30,16 @@ test("parseVisualCron & serializeVisualCron round-trip 5 frequencies, normalize 
     assert.equal(serializeVisualCron(parsed), expr, `round-trip mismatch for ${expr}`);
   }
 
-  // Sunday 7, English weekday ranges, and wrap ranges normalize cleanly.
+  // Sunday 7, English weekday ranges, and Sunday-ending ranges normalize cleanly.
   assert.equal(serializeVisualCron(parseVisualCron("0 9 * * 7")!), "0 9 * * 0");
   assert.equal(serializeVisualCron(parseVisualCron("30 9 * * MON-FRI")!), "30 9 * * 1-5");
   assert.deepEqual(parseVisualCron("0 9 * * 5-7")?.days, [0, 5, 6]);
+  assert.deepEqual(parseVisualCron("0 9 * * SAT-SUN")?.days, [0, 6]);
+  assert.deepEqual(parseVisualCron("0 9 * * FRI-SUN")?.days, [0, 5, 6]);
+  assert.deepEqual(parseVisualCron("0 9 * * MON-SUN")?.days, [0, 1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(parseVisualCron("0 9 * * 6-0")?.days, [0, 6]);
+  assert.deepEqual(parseVisualCron("0 9 * * 7-0")?.days, [0]);
+  assert.deepEqual(parseVisualCron("0 9 * * SUN-SUN")?.days, [0]);
 
   // Complex, non-whitelist, @presets, and Vixie OR (dom + dow) must return null to avoid silent cron corruption.
   for (const complex of [
@@ -48,6 +54,8 @@ test("parseVisualCron & serializeVisualCron round-trip 5 frequencies, normalize 
     "0 9 * * 1#2",
     "0 9 * * * *",
     "99 * * * *",
+    "0 9 * * FRI-MON",
+    "0 9 * * 7-1",
   ]) {
     assert.equal(parseVisualCron(complex), null, `expected null for ${JSON.stringify(complex)}`);
   }
