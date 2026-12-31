@@ -757,3 +757,14 @@ func TestHostExtensionRelayPolicyAggregationAndToggle(t *testing.T) {
 		}
 	}
 }
+
+func TestSpeechManifestV1RejectedAndSupersededSkipped(t *testing.T) {
+	m := Manifest{SchemaVersion: 1, ID: "legacy-speech", Name: "Legacy Speech", Version: "1.0.0", Kind: "cli-harness", Binary: BinarySpec{Name: "legacy"}, Speech: &SpeechSpec{}}
+	if err := m.Validate(); err == nil {
+		t.Fatal("expected schemaVersion=1 manifest with speech to fail validation")
+	}
+	mgr := &Manager{order: []string{"old-speech"}, loaded: map[string]*loadedPlugin{"old-speech": {ID: "old-speech", Superseded: true, Manifest: Manifest{Speech: &SpeechSpec{}, Service: &ServiceSpec{}}}}}
+	if _, reason := mgr.ActiveSpeechPlugin(); reason != "plugin_missing" {
+		t.Fatalf("expected superseded speech plugin to be skipped as plugin_missing, got %q", reason)
+	}
+}

@@ -469,8 +469,8 @@ func (m *Manifest) Validate() error {
 		}
 		return nil
 	}
-	if m.Service != nil {
-		return fmt.Errorf("插件 %q 仅 schemaVersion=2 的 extension 插件支持声明 service", m.ID)
+	if m.Service != nil || m.Speech != nil {
+		return fmt.Errorf("插件 %q 仅 schemaVersion=2 的 extension 插件支持声明 service 或 speech", m.ID)
 	}
 	if m.Kind == "" {
 		m.Kind = "cli-harness"

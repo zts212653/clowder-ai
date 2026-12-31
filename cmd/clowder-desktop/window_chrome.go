@@ -57,6 +57,15 @@ func buildMainWindowOptionsForOS(goos, windowURL string, onReload ...func()) app
 	if len(onReload) > 0 {
 		reloadFn = onReload[0]
 	}
+	var perms map[application.PermissionType]application.Permission
+	if goos == "windows" {
+		// On Windows WebView2, setting any entry makes Wails skip SetGlobalPermission(Allow),
+		// so explicitly keep clipboard reads allowed for context-menu paste.
+		perms = map[application.PermissionType]application.Permission{
+			application.PermissionMicrophone:    application.PermissionDefault,
+			application.PermissionClipboardRead: application.PermissionAllow,
+		}
+	}
 	return application.WebviewWindowOptions{
 		Name:           "main",
 		Title:          "Clowder AI",
@@ -67,9 +76,7 @@ func buildMainWindowOptionsForOS(goos, windowURL string, onReload ...func()) app
 		MinHeight:      620,
 		Frameless:      goos == "windows",
 		EnableFileDrop: true,
-		Permissions: map[application.PermissionType]application.Permission{
-			application.PermissionMicrophone: application.PermissionDefault,
-		},
+		Permissions:    perms,
 		BackgroundColour: application.NewRGB(245, 241, 234),
 		Mac: application.MacWindow{
 			TitleBar: application.MacTitleBar{
