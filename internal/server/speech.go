@@ -62,7 +62,15 @@ func (s *Server) proxySpeech(w http.ResponseWriter, r *http.Request, method, tar
 			writeSpeechStatusFallback(w, missState, "", "")
 			return
 		}
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "语音插件未启用", "code": "not_ready"})
+		writeErrWithFields(w, http.StatusServiceUnavailable, errors.New("语音插件未启用"), map[string]any{"code": "not_ready"})
+		return
+	}
+	if !active.ServiceRunning {
+		if fallbackOnMissing {
+			writeSpeechStatusFallback(w, "error", active.PluginID, "语音插件服务未运行")
+			return
+		}
+		writeErrWithFields(w, http.StatusServiceUnavailable, errors.New("语音插件服务未运行"), map[string]any{"code": "not_ready"})
 		return
 	}
 	ep, err := readSpeechEndpoint(active.StateDir)
@@ -71,7 +79,7 @@ func (s *Server) proxySpeech(w http.ResponseWriter, r *http.Request, method, tar
 			writeSpeechStatusFallback(w, "error", active.PluginID, "语音插件服务尚未就绪")
 			return
 		}
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "语音插件服务尚未就绪", "code": "not_ready"})
+		writeErrWithFields(w, http.StatusServiceUnavailable, errors.New("语音插件服务尚未就绪"), map[string]any{"code": "not_ready"})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
@@ -92,7 +100,7 @@ func (s *Server) proxySpeech(w http.ResponseWriter, r *http.Request, method, tar
 			writeSpeechStatusFallback(w, "error", active.PluginID, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "code": "inference_failed"})
+		writeErrWithFields(w, http.StatusBadGateway, err, map[string]any{"code": "inference_failed"})
 		return
 	}
 	defer resp.Body.Close()

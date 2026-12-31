@@ -39,31 +39,43 @@ export async function startVoiceCapture(opts: {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true },
   });
-  const ctx = new AudioContext();
-  const src = ctx.createMediaStreamSource(stream);
-  const analyser = ctx.createAnalyser();
-  analyser.fftSize = 256;
-  src.connect(analyser);
-  const bins = new Uint8Array(analyser.frequencyBinCount);
-  const recorder = new MediaRecorder(stream);
+  let ctx: AudioContext | null = null;
+  let recorder: MediaRecorder;
+  let analyser: AnalyserNode;
+  let bins: Uint8Array<ArrayBuffer>;
   const chunks: Blob[] = [];
-  recorder.ondataavailable = (e) => {
-    if (e.data.size > 0) chunks.push(e.data);
-  };
-
   let raf = 0;
   let lastTick = 0;
   let released = false;
-  const maxTimer = window.setTimeout(opts.onAutoStop, opts.maxDurationMs);
+  let maxTimer = 0;
 
   const release = () => {
     if (released) return;
     released = true;
-    window.clearTimeout(maxTimer);
+    if (maxTimer) window.clearTimeout(maxTimer);
     if (raf) cancelAnimationFrame(raf);
     for (const t of stream.getTracks()) t.stop();
-    void ctx.close().catch(() => {});
+    if (ctx) void ctx.close().catch(() => {});
   };
+
+  try {
+    ctx = new AudioContext();
+    const src = ctx.createMediaStreamSource(stream);
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 256;
+    src.connect(analyser);
+    bins = new Uint8Array(analyser.frequencyBinCount);
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data);
+    };
+    recorder.start(250);
+  } catch (err) {
+    release();
+    throw err;
+  }
+
+  maxTimer = window.setTimeout(opts.onAutoStop, opts.maxDurationMs);
 
   const tick = (now: number) => {
     if (released) return;
@@ -79,8 +91,6 @@ export async function startVoiceCapture(opts: {
     }
     raf = requestAnimationFrame(tick);
   };
-
-  recorder.start(250);
   raf = requestAnimationFrame(tick);
 
   return {

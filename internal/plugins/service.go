@@ -97,7 +97,7 @@ func (s *ServiceSpec) stopTimeout() time.Duration {
 type desiredPluginService struct {
 	PluginID, Dir, Version, SettingsFile, StateDir, Fingerprint, PendingMsg string
 	Spec                                                                    ServiceSpec
-	ShouldRun                                                               bool
+	ShouldRun, IsSpeech                                                     bool
 }
 
 type managedService struct {
@@ -486,7 +486,9 @@ func buildServiceEnv(d desiredPluginService, env ServiceRuntimeEnv) []string {
 	for k, v := range d.Spec.Env {
 		procEnv = procutil.SetEnv(procEnv, k, v)
 	}
-	procEnv = netproxy.ApplyProxyEnv(procEnv, "https://huggingface.co")
+	if d.IsSpeech {
+		procEnv = netproxy.ApplyProxyEnv(procEnv, "https://huggingface.co")
+	}
 	return procEnv
 }
 
@@ -677,6 +679,7 @@ func (m *Manager) collectDesiredServices() map[string]desiredPluginService {
 		d := desiredPluginService{
 			PluginID: lp.ID, Dir: lp.Dir, Version: lp.Manifest.Version, Spec: *lp.Manifest.Service,
 			SettingsFile: m.settingsFilePath(lp.ID), StateDir: m.serviceStateDir(lp.ID),
+			IsSpeech: lp.Manifest.Speech != nil,
 		}
 		if lp.Enabled && lp.Err == "" && !lp.Superseded {
 			if len(lp.Manifest.Settings) > 0 {

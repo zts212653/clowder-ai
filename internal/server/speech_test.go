@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,9 +13,18 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
 )
+
+func TestSpeechHelperProcess(t *testing.T) {
+	if os.Getenv("GO_WANT_SPEECH_HELPER") != "1" {
+		return
+	}
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	os.Exit(0)
+}
 
 func TestSpeechManifestValidation(t *testing.T) {
 	noSvc := plugins.Manifest{
@@ -71,7 +81,8 @@ func TestSpeechRoutesProxyAndLimits(t *testing.T) {
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := `{"schemaVersion":2,"id":"voice-input","version":"0.1.0","name":"Voice","kind":"extension","service":{"command":["cmd","/c","echo"]},"speech":{"maxAudioBytes":1024,"maxDurationSeconds":60}}`
+	cmdJSON, _ := json.Marshal([]string{os.Args[0], "-test.run=TestSpeechHelperProcess"})
+	manifest := fmt.Sprintf(`{"schemaVersion":2,"id":"voice-input","version":"0.1.0","name":"Voice","kind":"extension","service":{"command":%s,"env":{"GO_WANT_SPEECH_HELPER":"1"}},"speech":{"maxAudioBytes":1024,"maxDurationSeconds":60}}`, string(cmdJSON))
 	if err := os.WriteFile(filepath.Join(srcDir, "clowder-plugin.json"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -91,13 +102,30 @@ func TestSpeechRoutesProxyAndLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 3. Status proxies with Bearer token
+	// 3. Stale endpoint.json is rejected while service is not running
+	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/speech/status", nil), http.StatusOK, &st)
+	if st["state"] != "error" || seenAuth != "" {
+		t.Fatalf("expected stale endpoint rejection before service starts, got st=%v auth=%q", st, seenAuth)
+	}
+
+	// 4. Start managed helper service and wait until running
+	pm.StartServices(plugins.ServiceRuntimeEnv{})
+	t.Cleanup(pm.StopServices)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if a, m := pm.ActiveSpeechPlugin(); m == "" && a.ServiceRunning {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	// 5. Status proxies with Bearer token once running
 	mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/speech/status", nil), http.StatusOK, &st)
 	if st["state"] != "ready" || seenAuth != "Bearer secret-tok" {
 		t.Fatalf("status=%v auth=%q", st, seenAuth)
 	}
 
-	// 4. Transcribe enforces maxAudioBytes (1024)
+	// 6. Transcribe enforces maxAudioBytes (1024)
 	reqTooBig := httptest.NewRequest(http.MethodPost, "/api/v1/speech/transcribe", strings.NewReader(strings.Repeat("a", 1025)))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, reqTooBig)
@@ -105,7 +133,7 @@ func TestSpeechRoutesProxyAndLimits(t *testing.T) {
 		t.Fatalf("want 413, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// 5. Transcribe forwards raw audio/wav
+	// 7. Transcribe forwards raw audio/wav
 	reqOK := httptest.NewRequest(http.MethodPost, "/api/v1/speech/transcribe", strings.NewReader("RIFFtest"))
 	reqOK.Header.Set("Content-Type", "audio/wav")
 	rec = httptest.NewRecorder()
