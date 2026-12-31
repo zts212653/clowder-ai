@@ -37,11 +37,27 @@ type ServiceSpec struct {
 	StopTimeoutSeconds int                 `json:"stopTimeoutSeconds,omitempty"`
 }
 
-// ServiceRuntimeEnv carries host runtime context injected into managed plugin services.
+// ServiceRuntimeEnv carries host runtime context injected into managed plugin services and hooks.
 type ServiceRuntimeEnv struct {
 	APIURL   string
 	DataPath string
 	CLIBin   string
+}
+
+func (env ServiceRuntimeEnv) apply(procEnv []string) []string {
+	for _, p := range [][2]string{{"CLOWDER_API_URL", env.APIURL}, {"CLOWDER_DATA_PATH", env.DataPath}, {"CLOWDER_BIN", env.CLIBin}} {
+		if p[1] != "" {
+			procEnv = procutil.SetEnv(procEnv, p[0], p[1])
+		}
+	}
+	return procEnv
+}
+
+// hostEnv is empty until StartServices receives the server's runtime context.
+func (m *Manager) hostEnv() ServiceRuntimeEnv {
+	m.services.mu.Lock()
+	defer m.services.mu.Unlock()
+	return m.services.env
 }
 
 // ServiceStatus is the public runtime state reported on PluginInfo.Service.
@@ -472,9 +488,8 @@ func clipServiceText(s string) string {
 }
 
 func buildServiceEnv(d desiredPluginService, env ServiceRuntimeEnv) []string {
-	procEnv := hookCommandEnv(os.Environ())
+	procEnv := env.apply(hookCommandEnv(os.Environ()))
 	pairs := [][2]string{
-		{"CLOWDER_API_URL", env.APIURL}, {"CLOWDER_DATA_PATH", env.DataPath}, {"CLOWDER_BIN", env.CLIBin},
 		{"CLOWDER_PLUGIN_ID", d.PluginID}, {"CLOWDER_PLUGIN_DIR", d.Dir}, {"CLOWDER_PLUGIN_VERSION", d.Version},
 		{"CLOWDER_PLUGIN_SETTINGS_FILE", d.SettingsFile}, {"CLOWDER_PLUGIN_STATE_DIR", d.StateDir},
 	}

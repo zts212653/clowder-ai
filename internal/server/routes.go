@@ -86,6 +86,7 @@ func (s *Server) registerSystemAndPlatformRoutes() {
 	s.mux.HandleFunc("DELETE /api/v1/plugins/{id}", s.handleRemovePlugin)
 	s.mux.HandleFunc("GET /api/v1/plugins/{id}/assets/{path...}", s.handlePluginAsset)
 	s.mux.HandleFunc("GET /api/v1/plugins/{id}/view/{path...}", s.handlePluginView)
+	s.mux.HandleFunc("POST /api/v1/plugins/{id}/view-request", s.handlePluginViewRequest)
 
 	// Local Speech Plugin proxy (strict loopback forwarding; browser never talks directly to daemon port)
 	s.mux.HandleFunc("GET /api/v1/speech/status", s.handleSpeechStatus)

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
@@ -32,7 +33,32 @@ type HookRequest struct {
 	BinPath   string `json:"binPath,omitempty"`
 	ConfigDir string `json:"configDir,omitempty"`
 	Payload   any    `json:"payload,omitempty"`
+
 	proxyURL  string
+	host      ServiceRuntimeEnv
+	maxOutput int // 0 means unlimited.
+}
+
+// cappedOutput keeps limit bytes of hook output (0 means all). Past that it stops the hook, or drops the rest without stop.
+type cappedOutput struct {
+	buf   bytes.Buffer
+	limit int
+	stop  func()
+	over  bool
+}
+
+func (c *cappedOutput) Write(p []byte) (int, error) {
+	room := c.limit - c.buf.Len()
+	if c.limit == 0 || len(p) <= room {
+		return c.buf.Write(p)
+	}
+	c.over = true
+	if c.stop == nil {
+		c.buf.Write(p[:room])
+		return len(p), nil
+	}
+	c.stop()
+	return 0, errors.New("hook output limit reached")
 }
 
 // HookResponse is read as JSON from the plugin hook process's stdout.
@@ -141,7 +167,7 @@ func invokeStreamingHook(
 
 	cmd := procutil.CommandContextTree(tctx, cmdArgs[0], cmdArgs[1:]...)
 	cmd.Dir = pluginDir
-	cmd.Env = hookCommandEnv(os.Environ())
+	cmd.Env = req.host.apply(hookCommandEnv(os.Environ()))
 	if req.proxyURL != "" {
 		cmd.Env = netproxy.ApplyProxyEnv(cmd.Env, req.proxyURL)
 	}
@@ -150,8 +176,14 @@ func invokeStreamingHook(
 		cmd.Env = procutil.WithNonInteractiveProbeEnv(cmd.Env)
 	}
 	cmd.Stdin = bytes.NewReader(inputBytes)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
+	output := cappedOutput{limit: req.maxOutput, stop: cancel}
+	var errOutput cappedOutput
+	stdout, stderr := &output.buf, &errOutput.buf
+	cmd.Stdout = &output
+	if req.maxOutput > 0 {
+		errOutput.limit = 8 << 10
+		cmd.WaitDelay = 2 * time.Second
+	}
 
 	var runErr error
 	if onStderrLine != nil {
@@ -180,10 +212,16 @@ func invokeStreamingHook(
 		wg.Wait()
 		runErr = cmd.Wait()
 	} else {
-		cmd.Stderr = &stderr
+		cmd.Stderr = &errOutput
 		runErr = cmd.Run()
+		if errors.Is(runErr, exec.ErrWaitDelay) {
+			runErr = nil // The hook has answered and exited. Only a background child still holds the pipes.
+		}
 	}
 
+	if output.over {
+		return nil, fmt.Errorf("plugin hook %s(%s) returned more than %d bytes", pluginID, req.Action, req.maxOutput)
+	}
 	if runErr != nil {
 		errMsg := strings.TrimSpace(stderr.String())
 		if errMsg == "" {

@@ -105,6 +105,8 @@ type Manager struct {
 	onReload       []func()
 	discover       *discoverState
 	services       *serviceSupervisor
+	viewMu         sync.Mutex
+	viewRequests   map[string]int
 }
 
 // DefaultPluginsDir returns `<dataDir>/plugins` next to the SQLite database path.

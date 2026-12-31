@@ -70,7 +70,7 @@
 ### 016：外部 CLI 插件体系（`internal/plugins` + 声明优先 + 语言无关 Hook + GitHub Topic 自动发现）
 将 `<dataDir>/plugins/<id>/` 建成统一外部插件槽：每个插件以 `clowder-plugin.json`（Schema v1 面向 CLI 成员接入，Schema v2 面向宿主扩展与工具生态包）一次性声明能力；标准 ACP CLI 零代码接入，私有格式、CLI 一键装升（`install_cli`/`check_latest`/`update_cli`）、直连用量管理（`fetch_usage`/`probe_quota`）与工具装卸生命周期（`install`/`update`/`uninstall`）通过语言无关的 `stdin JSON → stdout JSON` Hook 扩展。插件可通过 `skills` 与 `mcpServers` 统一向原生资源库贡献技能与 MCP 服务（由 `SetLibrarySyncer` → `SyncPluginResources` 单次原子对账，按 `pluginId` 所有权同步/撤回并保护用户同名条目）。6 大底层包（`runtime` / `accounts` / `library` / `usage` / `cliupdate` / `store`）暴露线程安全动态插件注册口，由 `internal/plugins.Manager` 统一同步并托管 `/api/v1/plugins/{id}/assets/*`。定制 CLI 独立分发于外部合集仓 `zts212653/clowder-ai-plugins`，支持 Git / 压缩包 / 本地目录安装与 `topic:clowder-plugin` 去中心化发现（优先 `dist/discover.json` 及 CDN 镜像，失败降级 GitHub Search API）。
 - **曾考虑的方案**：Go 原生 `.so` 动态库、嵌入 WASM/JS 引擎，或开放前端任意 React/JS 组件注入。因 `.so` 不兼容 Windows 且强绑定 Go 版本、内嵌引擎增加体积、前端注入破坏一致性与安全边界而否决。
-- **影响与约束**：插件 ID 严禁覆盖内置 CLI 与 `mock`；静态资产托管严格校验图片扩展名与符号链接防目录穿越；单个损坏插件仅标 `error` 隔离，绝不阻塞主服务启动或其他 CLI；官方与推荐插件应优先提供应用内一键下载安装、装卸生命周期与真实用量管理能力，而非仅放置官网下载外链。
+- **影响与约束**：插件 ID 严禁覆盖内置 CLI 与 `mock`；静态资产托管严格校验图片扩展名与符号链接防目录穿越；侧栏插件页只能经宿主叫本插件清单声明过的 `view_request`（动作名固定，页面给的内容只进 `payload.data`，须带回宿主放进页面网址的 `key`，回话只走页面随消息带来的 `MessagePort`，仅限本机，大小、时长与并发均有上限）；单个损坏插件仅标 `error` 隔离，绝不阻塞主服务启动或其他 CLI；官方与推荐插件应优先提供应用内一键下载安装、装卸生命周期与真实用量管理能力，而非仅放置官网下载外链。
 
 ### 017a：统一结构化审批底座与常驻收件箱（`approvals` 单表 + 侧栏轻抽屉 + 话题原位审批）
 好友外发 `friend.send` 沿用本机 API 与标准审批。好友默认自动放行，用户可按好友显式切换为「发送前问我」（未知非空策略同样先询问）。服务端从规范化载荷生成预览，正文最多 2,000 个 Unicode 码点。批准后核对来源话题仍可用，按完整设备 ID 发送，仅成功时写外发记录。

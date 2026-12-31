@@ -87,6 +87,7 @@ interface PluginFrameLatestProps {
   onInsertText?: (text: string) => void;
   onClose?: () => void;
   onOpenWork?: (workId: string, version?: number) => void;
+  pageKey?: string;
 }
 
 async function handlePluginOpenWorkIntent(
@@ -167,6 +168,12 @@ export async function dispatchPluginFrameIntent(
     }
     return reply(false, tr("当前挂点不支持该操作", "This action isn't supported in this slot"));
   }
+  if (intent === "callHook") {
+    if (props.mode !== "sidebar_nav") return reply(false, tr("当前挂点不支持该操作", "This action isn't supported in this slot"));
+    if (!props.pageKey || data.key !== props.pageKey) return reply(false, tr("只有插件自己的页面能这么做", "Only the plugin's own page can do this"));
+    const { result } = await api.sendPluginViewRequest(pluginId, data.data);
+    return reply(true, result ?? null);
+  }
   if (intent === "openWork") {
     return handlePluginOpenWorkIntent(data, pluginId, props, alive, reply, () => latest.current.onOpenWork);
   }
@@ -183,10 +190,12 @@ export function PluginViewFrame({ mode, pluginId, entry, title, className, sourc
     return () => obs.disconnect();
   }, []);
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const latest = useRef<PluginFrameLatestProps>({ mode, entry, source, onInsertText, onClose, onOpenWork });
-  latest.current = { mode, entry, source, onInsertText, onClose, onOpenWork };
+  // The sandbox lets a link in the page load another site into this same frame. Only the page we opened knows the key.
+  const [pageKey] = useState(() => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join(""));
+  const latest = useRef<PluginFrameLatestProps>({ mode, entry, source, onInsertText, onClose, onOpenWork, pageKey });
+  latest.current = { mode, entry, source, onInsertText, onClose, onOpenWork, pageKey };
   const entryPath = entry.split("/").filter((seg) => seg && seg !== "." && seg !== "..").map(encodeURIComponent).join("/");
-  const src = entryPath ? `/api/v1/plugins/${encodeURIComponent(pluginId)}/view/${entryPath}?theme=${theme}&uiStyle=${encodeURIComponent(uiStyle)}` : "";
+  const src = entryPath ? `/api/v1/plugins/${encodeURIComponent(pluginId)}/view/${entryPath}?theme=${theme}&uiStyle=${encodeURIComponent(uiStyle)}${mode === "sidebar_nav" ? `&key=${pageKey}` : ""}` : "";
   useEffect(() => {
     if (!src) return;
     const onMessage = (event: MessageEvent) => {
@@ -197,7 +206,13 @@ export function PluginViewFrame({ mode, pluginId, entry, title, className, sourc
       const { requestId } = data as Record<string, unknown>;
       if (typeof requestId !== "string" || !requestId || requestId.length > 128 || /\s/.test(requestId)) return;
       const alive = () => frameRef.current === frame && frame.isConnected && frame.contentWindow === win;
-      const reply = (ok: boolean, result: unknown) => { if (alive()) win.postMessage({ requestId, ok, result }, "*"); };
+      const [port] = event.ports;
+      const reply = (ok: boolean, result: unknown) => {
+        if (!alive()) return;
+        // A port stays with the page that made it. The window does not: by now another site may be in the page's place.
+        if (port) port.postMessage({ requestId, ok, result }); else win.postMessage({ requestId, ok, result }, "*");
+      };
+      if ((data as Record<string, unknown>).intent === "callHook" && !port) return reply(false, tr("请随消息带一个 MessagePort 接收回话", "Send a MessagePort with the message to receive the answer"));
       void dispatchPluginFrameIntent(data as Record<string, unknown>, pluginId, latest, alive, reply)
         .catch((err) => reply(false, err instanceof Error ? err.message : tr("操作失败，请稍后重试", "Action failed. Please try again.")));
     };

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/library"
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -414,6 +416,36 @@ func (s *Server) handleTestPluginSettings(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePluginViewRequest lets the host relay a plugin page's request to that plugin's own hook.
+// The sandboxed page cannot reach this route: its CSP blocks connections and its origin is "null".
+func (s *Server) handlePluginViewRequest(w http.ResponseWriter, r *http.Request) {
+	if relay.IsRemoteTunnel(r.Context()) || !isLoopbackRequest(r) {
+		writeErr(w, http.StatusForbidden, errors.New("插件页面请求仅限本机"))
+		return
+	}
+	pm := s.requirePlugins(w)
+	if pm == nil {
+		return
+	}
+	var req struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := decodeJSONWithLimit(r, &req, plugins.MaxViewRequestBytes); err != nil {
+		writeDecodeErr(w, err, "")
+		return
+	}
+	result, err := pm.ViewRequest(r.Context(), r.PathValue("id"), req.Data)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, plugins.ErrViewRequestBusy) {
+			status = http.StatusTooManyRequests
+		}
+		writeErr(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"result": result})
 }
 
 func (s *Server) handleRemovePlugin(w http.ResponseWriter, r *http.Request) {

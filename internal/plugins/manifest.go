@@ -420,7 +420,7 @@ func (m *Manifest) Validate() error {
 			}
 		}
 		if m.Host == nil {
-			if !hasLifecycleHook(m.Hook) && !hasSettingsOrToggleHook(m.Hook) {
+			if !hasLifecycleHook(m.Hook) && !hasSettingsOrToggleHook(m.Hook) && !m.Hook.SupportsAction(viewRequestAction) {
 				m.Hook = nil
 			}
 		} else if err := validateHostSpec(m.ID, m.Host); err != nil {

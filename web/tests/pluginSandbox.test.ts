@@ -138,6 +138,39 @@ test("PluginViewFrame sandbox, fullscreen boundary, and openWork capability enfo
   });
 });
 
+test("callHook sends page data only to the host-bound plugin and only from the sidebar page", async (t) => {
+  await withViteSSR(async (vite) => {
+    const { dispatchPluginFrameIntent } = await vite.ssrLoadModule("/src/ui/PluginViewFrame.tsx");
+    const calls: Array<{ url: string; method?: string; body: unknown }> = [];
+    t.after(installGlobals({
+      fetch: async (url: string, init: RequestInit) => {
+        calls.push({ url, method: init.method, body: JSON.parse(String(init.body)) });
+        return calls.length === 1
+          ? Response.json({ result: { saved: 1 } })
+          : Response.json({ error: "插件正在处理其他请求，请稍后再试" }, { status: 429 });
+      },
+    }));
+    const send = async (mode: string, key?: string, pageKey: string | undefined = "k1") => {
+      const replies: Array<{ ok: boolean; result: unknown }> = [];
+      await dispatchPluginFrameIntent(
+        { intent: "callHook", data: { star: "a" }, key, pluginId: "other", action: "uninstall" },
+        "reader",
+        { current: { mode, entry: "view/index.html", source: null, pageKey } },
+        () => true,
+        (ok: boolean, result: unknown) => replies.push({ ok, result }),
+      );
+      return replies;
+    };
+    for (const mode of ["content_provider", "composer_toolbar"]) assert.equal((await send(mode, "k1"))[0].ok, false);
+    // A site that a link loaded into the frame has no key.
+    for (const [key, pageKey] of [[undefined, "k1"], ["k2", "k1"], ["", ""]]) assert.equal((await send("sidebar_nav", key, pageKey))[0].ok, false);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(await send("sidebar_nav", "k1"), [{ ok: true, result: { saved: 1 } }]);
+    assert.deepEqual(calls, [{ url: "/api/v1/plugins/reader/view-request", method: "POST", body: { data: { star: "a" } } }]);
+    await assert.rejects(send("sidebar_nav", "k1"), /请稍后再试/);
+  });
+});
+
 test("resolveContentProviderSaveCopy fails closed on absent/disabled saveCopy and sanitizes injected MIME", () => {
   assert.equal(resolveContentProviderSaveCopy([OFFICE_PLUGIN], "genoffice", "dist/index.html", "报告.DOCX").allowed, false);
   const disabled: PluginInfo = {
