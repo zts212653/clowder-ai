@@ -129,8 +129,17 @@
   cursor: auto;
 }
 
+.msg-user-atts {
+  margin-top: 6px;
+  max-width: 100%;
+}
+
+.msg-user-atts.is-standalone {
+  margin-top: 0;
+}
+
 .msg-peer-atts {
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
 .dm-item-atts,
@@ -244,26 +253,6 @@
 .msg-att-img-fav.is-saved {
   background: var(--paper);
   color: var(--danger);
-}
-
-.msg-att-chip-copy {
-  width: 26px;
-  height: 100%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ink-3);
-  border-left: 1px solid var(--hairline);
-  flex-shrink: 0;
-}
-
-.msg-att-chip-copy:hover {
-  background: var(--hover);
-  color: var(--ink-strong);
-}
-
-.msg-att-chip-copy.is-copied {
-  color: var(--green);
 }
 
 @media (max-width: 560px) {

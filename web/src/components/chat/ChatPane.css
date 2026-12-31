@@ -984,8 +984,13 @@ button.dm-peer-topic:hover {
 .msg-att-files {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   margin-bottom: 6px;
+}
+
+.msg-att-imgs.is-right,
+.msg-att-files.is-right {
+  justify-content: flex-end;
 }
 
 .msg-att-imgs:last-child,
@@ -995,13 +1000,18 @@ button.dm-peer-topic:hover {
 
 .msg-att-img-btn {
   padding: 0;
-  border-radius: 8px;
+  border-radius: 11px;
   overflow: hidden;
   display: block;
-  background: var(--paper);
-  box-shadow: 0 0 0 1px var(--hairline);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
   max-width: 240px;
   max-height: 200px;
+  transition: box-shadow 140ms ease;
+}
+
+.msg-att-img-btn:hover {
+  box-shadow: 0 3px 10px rgba(15, 15, 15, 0.08), 0 0 0 1px var(--hairline-strong);
 }
 
 .msg-att-imgs.is-single .msg-att-img-btn {
@@ -1040,70 +1050,114 @@ button.dm-peer-topic:hover {
   padding: 2px 0;
 }
 
-.msg-att-chip {
-  display: inline-flex;
+.msg-att-card {
+  position: relative;
+  display: flex;
   align-items: center;
-  max-width: 280px;
-  height: 30px;
-  border-radius: 8px;
-  background: var(--paper);
-  box-shadow: 0 0 0 1px var(--hairline);
-  overflow: hidden;
+  width: 262px;
+  max-width: 100%;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  transition: box-shadow 140ms ease, background-color 140ms ease;
   user-select: none;
   -webkit-user-select: none;
-  cursor: default;
 }
 
-.msg-att-chip-main {
-  display: inline-flex;
+.msg-att-card:hover {
+  box-shadow: 0 3px 10px rgba(15, 15, 15, 0.075), 0 0 0 1px var(--hairline-strong);
+}
+
+:root[data-theme="dark"] .msg-att-card:hover {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36), 0 0 0 1px var(--hairline-strong);
+}
+
+.msg-att-card-main {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  height: 100%;
-  padding: 0 8px;
+  gap: 11px;
+  width: 100%;
   min-width: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  text-align: left;
   color: var(--ink-strong);
-  font-size: 0.85714rem;
   text-decoration: none;
 }
 
-.msg-att-chip-main:hover {
-  background: var(--hover);
+button.msg-att-card-main,
+a.msg-att-card-main {
+  cursor: pointer;
 }
 
-.msg-att-chip-ico {
-  color: var(--ink-3);
-  flex-shrink: 0;
+.msg-att-card-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.msg-att-chip-name {
-  font-size: 0.85714rem;
+.msg-att-card-name {
+  font-size: 0.96429rem;
+  font-weight: 560;
+  line-height: 1.32;
+  color: var(--ink-strong);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-width: 0;
 }
 
-.msg-att-chip-meta {
-  font-size: 0.78571rem;
+.msg-att-card-meta {
+  font-size: 0.85714rem;
+  line-height: 1.3;
   color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  flex-shrink: 0;
 }
 
-.msg-att-chip-dl {
+.msg-att-card-acts {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--card) 94%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.msg-att-card:hover .msg-att-card-acts,
+.msg-att-card:focus-within .msg-att-card-acts,
+.msg-att-card-acts.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.msg-att-card-act {
   width: 26px;
-  height: 100%;
+  height: 26px;
+  border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--ink-3);
-  border-left: 1px solid var(--hairline);
-  flex-shrink: 0;
+  color: var(--ink-2);
+  transition: background-color 110ms ease, color 110ms ease;
 }
 
-.msg-att-chip-dl:hover {
+.msg-att-card-act:hover {
   background: var(--hover);
   color: var(--ink-strong);
+}
+
+.msg-att-card-act.is-copied {
+  color: var(--green);
 }
 
 .msg-error-login-btn {

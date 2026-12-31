@@ -342,7 +342,9 @@ export function formatFileChipLabel(ref: CodePathRef): string {
 
 export interface LocalPathInsertInput {
   path: string;
+  name?: string;
   isDir?: boolean;
+  size?: number;
 }
 
 /**

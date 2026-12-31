@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import { api, type Attachment } from "../../lib/api";
+import { topicFileRawUrl } from "../../lib/api/workspace";
 import {
   formatInlineTokensInsertText,
-  formatLocalPathInsertText,
   type LocalPathInsertInput,
 } from "../../lib/composerHighlight";
 import {
@@ -11,6 +11,7 @@ import {
   type DraftAttachment,
   type TopicDraft,
 } from "../../lib/draftStore";
+import { normalizeLocalPathInput } from "../../lib/localFileBlocks";
 import {
   appendQuoteBlockToDraftText,
   formatQuoteBlockAppendText,
@@ -286,6 +287,7 @@ function useComposerTextInserters({
   onDraftChange,
   onSetSendError,
   onClearNotice,
+  enqueueLocalPaths,
 }: Pick<
   UseComposerAttachmentsArgs,
   | "draftKey"
@@ -297,7 +299,9 @@ function useComposerTextInserters({
   | "onDraftChange"
   | "onSetSendError"
   | "onClearNotice"
->) {
+> & {
+  enqueueLocalPaths: (items: readonly (string | LocalPathInsertInput)[]) => void;
+}) {
   const pickingFilesRef = useRef(false);
 
   const insertFormattedAtRange = useCallback(
@@ -342,15 +346,12 @@ function useComposerTextInserters({
   const insertLocalPathsAtRange = useCallback(
     (
       items: readonly (string | LocalPathInsertInput)[],
-      explicitRange?: { start: number; end: number },
+      _explicitRange?: { start: number; end: number },
     ) => {
       if (items.length === 0) return;
-      insertFormattedAtRange(
-        (before, after) => formatLocalPathInsertText(items, before, after),
-        explicitRange,
-      );
+      enqueueLocalPaths(items);
     },
-    [insertFormattedAtRange],
+    [enqueueLocalPaths],
   );
 
   const insertQuoteBlock = useCallback(
@@ -395,14 +396,14 @@ function useComposerTextInserters({
     void api
       .pickFiles()
       .then((res) => {
-        if (res.paths && res.paths.length > 0) insertLocalPathsAtRange(res.paths);
+        if (res.paths && res.paths.length > 0) enqueueLocalPaths(res.paths);
         else if (!res.canceled && res.unsupported) fileInputRef.current?.click();
       })
       .catch(() => fileInputRef.current?.click())
       .finally(() => {
         pickingFilesRef.current = false;
       });
-  }, [uploadFilesOnly, insertLocalPathsAtRange, fileInputRef]);
+  }, [uploadFilesOnly, enqueueLocalPaths, fileInputRef]);
 
   return { insertInlineTokensAtRange, insertLocalPathsAtRange, handlePickFilesClick };
 }
@@ -530,7 +531,65 @@ export function useComposerAttachments(args: UseComposerAttachmentsArgs) {
     [topicId, draftRef, onDraftChange, onSetSendError, onClearNotice, L],
   );
 
-  const inserters = useComposerTextInserters(args);
+  const enqueueLocalPaths = useCallback(
+    (rawItems: readonly (string | LocalPathInsertInput)[]) => {
+      if (rawItems.length === 0) return;
+      const normalized = rawItems
+        .map((it) => normalizeLocalPathInput(it))
+        .filter((it): it is NonNullable<typeof it> => it !== null);
+      if (normalized.length === 0) return;
+      onSetSendError("");
+      onClearNotice?.();
+      const existingPaths = new Set(
+        draftRef.current.attachments.map((a) => a.localPath?.path).filter(Boolean),
+      );
+      const unique = normalized.filter((it) => {
+        if (existingPaths.has(it.path)) return false;
+        existingPaths.add(it.path);
+        return true;
+      });
+      if (unique.length === 0) return;
+      const room = Math.max(0, MAX_ATTACHMENTS_PER_MSG - draftRef.current.attachments.length);
+      if (room === 0) {
+        onSetSendError(
+          L(
+            `单条消息最多附加 ${MAX_ATTACHMENTS_PER_MSG} 个文件`,
+            `Up to ${MAX_ATTACHMENTS_PER_MSG} files per message`,
+          ),
+        );
+        return;
+      }
+      if (unique.length > room) {
+        onSetSendError(
+          L(
+            `已截取前 ${room} 个文件（单条消息上限 ${MAX_ATTACHMENTS_PER_MSG} 个）`,
+            `Kept first ${room} files (limit ${MAX_ATTACHMENTS_PER_MSG} per message)`,
+          ),
+        );
+      }
+      const nextEntries: DraftAttachment[] = unique.slice(0, room).map((it) => ({
+        localId: makeLocalId(),
+        name: it.name,
+        size: it.size ?? 0,
+        mimeType: it.isImage ? "image/*" : "application/octet-stream",
+        isImage: it.isImage,
+        isText: false,
+        status: "ready",
+        previewUrl:
+          it.isImage && topicId && !relayClient.isRemoteMode()
+            ? topicFileRawUrl(topicId, it.path)
+            : undefined,
+        localPath: { path: it.path, ...(it.isDir ? { isDir: true } : {}) },
+      }));
+      onDraftChange((prev) => ({
+        ...prev,
+        attachments: [...prev.attachments, ...nextEntries],
+      }));
+    },
+    [topicId, draftRef, onDraftChange, onSetSendError, onClearNotice, L],
+  );
+
+  const inserters = useComposerTextInserters({ ...args, enqueueLocalPaths });
   const mutations = useComposerAttachmentMutations({ ...args, boundHostIdRef });
 
   const handlePasteClipboardPayload = (

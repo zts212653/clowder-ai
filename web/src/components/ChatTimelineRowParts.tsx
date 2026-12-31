@@ -25,6 +25,7 @@ import {
   type HumanDirectOutboundInfo,
 } from "../lib/friendDm";
 import { tr, useI18n } from "../lib/i18n";
+import { extractStandaloneLocalFileRefs } from "../lib/localFileBlocks";
 import { getUserPrimaryCopyMode } from "../lib/messageCopy";
 import { resolveQuoteJumpTargetId } from "../lib/messageQuote";
 import { formatMessageFullTime, formatMessageTime } from "../lib/messageTime";
@@ -437,6 +438,12 @@ export function UserMessageRow(props: UserMessageRowProps) {
         ? L("复制消息（含附件）", "Copy message & attachments")
         : L("复制消息", "Copy message");
   const directInfo = resolveHumanDirectOutboundInfo(m);
+  const allowLocalBlocks = !props.groupMembers && !directInfo;
+  const { remainingContent, localFiles } = allowLocalBlocks
+    ? extractStandaloneLocalFileRefs(m.content)
+    : { remainingContent: m.content, localFiles: [] };
+  const hasVisualAttachments = atts.length > 0 || localFiles.length > 0;
+  const hasTextBody = remainingContent.trim().length > 0;
   const stickerOnly = isStickerOnlyMessage(m.content, atts);
   const bubbleClass = [
     "msg-user",
@@ -466,7 +473,7 @@ export function UserMessageRow(props: UserMessageRowProps) {
           <UserMessageEar
             m={m}
             copyMode={copyMode}
-            hasAttachments={!optimistic && atts.length > 0}
+            hasAttachments={!optimistic && hasVisualAttachments}
             isCopied={isCopied}
             primaryCopyTitle={primaryCopyTitle}
             onCopyContent={props.onCopyContent}
@@ -492,28 +499,51 @@ export function UserMessageRow(props: UserMessageRowProps) {
                 }
               />
             )}
-            <div className="msg-user-bubble-line">
-              {optimistic && <OutgoingSendStatus messageId={m.id} />}
-              <div className={bubbleClass}>
-                <MessageAttachmentsStrip
-                  attachments={atts}
-                  onOpenFile={props.onOpenFile}
-                  onOpenLightbox={props.onOpenLightbox}
-                />
-                {m.content && (
-                  <MarkdownContent
-                    content={m.content}
+            {hasTextBody ? (
+              <>
+                <div className="msg-user-bubble-line">
+                  {optimistic && <OutgoingSendStatus messageId={m.id} />}
+                  <div className={bubbleClass}>
+                    <MarkdownContent
+                      content={remainingContent}
+                      topicId={topicId}
+                      agents={agents}
+                      works={works}
+                      compact
+                      onOpenFile={props.onOpenFile}
+                      onOpenWork={props.onOpenWork}
+                      onOpenLightbox={props.onOpenLightbox}
+                    />
+                  </div>
+                </div>
+                {hasVisualAttachments && (
+                  <MessageAttachmentsStrip
+                    attachments={atts}
+                    localFiles={localFiles}
                     topicId={topicId}
-                    agents={agents}
-                    works={works}
-                    compact
+                    align="right"
+                    className="msg-user-atts"
                     onOpenFile={props.onOpenFile}
-                    onOpenWork={props.onOpenWork}
                     onOpenLightbox={props.onOpenLightbox}
                   />
                 )}
-              </div>
-            </div>
+              </>
+            ) : (
+              hasVisualAttachments && (
+                <div className="msg-user-bubble-line">
+                  {optimistic && <OutgoingSendStatus messageId={m.id} />}
+                  <MessageAttachmentsStrip
+                    attachments={atts}
+                    localFiles={localFiles}
+                    topicId={topicId}
+                    align="right"
+                    className="msg-user-atts is-standalone"
+                    onOpenFile={props.onOpenFile}
+                    onOpenLightbox={props.onOpenLightbox}
+                  />
+                </div>
+              )
+            )}
           </div>
           <HumanAvatar
             name={selfName}
