@@ -24,9 +24,10 @@ type RegistryFile struct {
 }
 
 type RegistryEntry struct {
+	ThemeRevision    string `json:"themeRevision,omitempty"`
 	ID               string `json:"id"`
 	Enabled          bool   `json:"enabled"`
-	SourceType       string `json:"sourceType"` // "git" | "archive" | "local" | "manual"
+	SourceType       string `json:"sourceType"` // "git" | "archive" | "local" | "manual" | "theme-editor" | "theme-zip"
 	Source           string `json:"source,omitempty"`
 	Subpath          string `json:"subpath,omitempty"`
 	Ref              string `json:"ref,omitempty"`
@@ -69,6 +70,7 @@ type PluginInfo struct {
 	SettingsConfigured  *bool                 `json:"settingsConfigured,omitempty"`
 	SettingsMissing     []string              `json:"settingsMissing,omitempty"`
 	CanTestSettings     bool                  `json:"canTestSettings,omitempty"`
+	Theme               *ThemeSpec            `json:"theme,omitempty"`
 	UiSlots             []UISlotSpec          `json:"uiSlots,omitempty"`
 	ContentProviders    []ContentProviderSpec `json:"contentProviders,omitempty"`
 }
@@ -584,6 +586,9 @@ func (m *Manager) OpenView(id, rel string) (*os.File, string, bool, error) {
 		return nil, "", false, os.ErrNotExist
 	}
 	html, inStatic := false, false
+	if lp.Manifest.Theme != nil {
+		inStatic = rel == "theme.css" || themeAssetPath.MatchString(rel)
+	}
 	for _, s := range lp.Manifest.UiSlots {
 		html = html || rel == s.Entry
 		inStatic = inStatic || inViewScope(rel, s.Entry)
@@ -688,6 +693,7 @@ func (lp *loadedPlugin) toInfoWithSettings(stored storedSettingsFile) PluginInfo
 		info.CanTestSettings = mf.Hook.SupportsAction(settingsActionTest)
 	}
 	if status == "active" && mf.Kind == "extension" {
+		info.Theme = mf.Theme
 		info.UiSlots, info.ContentProviders = mf.UiSlots, mf.ContentProviders
 	}
 	return info

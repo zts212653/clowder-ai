@@ -324,6 +324,12 @@ export interface PluginInfo {
   settingsConfigured?: boolean;
   settingsMissing?: string[];
   canTestSettings?: boolean;
+  theme?: {
+    apiVersion: number;
+    wallpaper?: boolean;
+    compactNavigation?: boolean;
+    workbenchLabel?: boolean;
+  };
   uiSlots?: { slot: string; entry: string; title?: string }[];
   contentProviders?: {
     extensions: string[];

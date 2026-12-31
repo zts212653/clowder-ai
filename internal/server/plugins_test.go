@@ -41,6 +41,8 @@ func runGitIn(t *testing.T, dir string, args ...string) {
 }
 
 func TestPluginHTTPEndpointsAndAssetServing(t *testing.T) {
+	// Both exercise the same process-wide plugin registry.
+	t.Run("theme routes", testThemeRoutes)
 	srv, _, _ := newPluginTestServer(t)
 	h := srv.Handler()
 

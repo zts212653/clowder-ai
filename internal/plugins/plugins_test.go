@@ -27,6 +27,13 @@ func resetPluginRegistries(t *testing.T, runners *runtime.Registry) {
 }
 
 func TestDeclarativePluginFullPipelineAndAssetSafety(t *testing.T) {
+	// Both package types reload the process-wide runtime registry. Exercise them serially.
+	t.Run("theme package", testAppearancePackageLifecycle)
+	t.Run("theme transfer", testThemeTransfer)
+	t.Run("theme concurrent create", testThemeParallelCreate)
+	t.Run("theme registry integrity", testThemeRegistry)
+	t.Run("theme batch rollback", testThemeBatchConflict)
+
 	pluginsDir := t.TempDir()
 	runners := runtime.NewDefaultRegistry()
 	resetPluginRegistries(t, runners)

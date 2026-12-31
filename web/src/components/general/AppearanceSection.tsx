@@ -1,6 +1,7 @@
-import { AlertCircle, Cat, Check, Monitor, Moon, Sun, Terminal, WifiOff, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AlertCircle, Monitor, Moon, Plus, Sun, Upload, WifiOff, X } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { LocalePref, UIStyle } from "../../lib/api";
+import { selectAppearance, useAppearance, useThemePackages } from "../../lib/appearance";
 import {
   getBackendConnectionState,
   retryBackendConnection,
@@ -24,8 +25,17 @@ import {
 import { useI18n } from "../../lib/i18n";
 import type { NewTopicButtonPosition } from "../../lib/newTopicPrefs";
 import type { ThemePref } from "../../lib/settingsTypes";
+import { WallpaperSettings } from "./WallpaperSettings";
 import { RefreshSpinner } from "../../ui/WorkingIndicator";
 import { FontFamilyPicker } from "./FontFamilyPicker";
+
+import type { ThemeAction } from "../../lib/themeEditor";
+import { getActivePlugins } from "../../lib/activePlugins";
+import { relayClient } from "../../lib/relayClient";
+import { StyleCard, type ThemeCardActions } from "./StyleCard";
+import "./ThemeActions.css";
+
+const ThemeEditor = lazy(() => import("./ThemeEditor"));
 
 export interface AppearanceSectionProps {
   themePref: ThemePref;
@@ -44,28 +54,6 @@ export interface AppearanceSectionProps {
   onDismissUIStyleError: () => void;
 }
 
-function ThumbSidebar({ isNewTopicBottom }: { isNewTopicBottom: boolean }) {
-  return (
-    <div className={`general-thumb-sb${isNewTopicBottom ? " is-btn-bottom" : ""}`}>
-      {isNewTopicBottom ? (
-        <>
-          <div className="general-thumb-sb-lines">
-            <span className="general-thumb-dot" />
-            <span className="general-thumb-dot" />
-          </div>
-          <span className="general-thumb-dot is-on" />
-        </>
-      ) : (
-        <div className="general-thumb-sb-lines">
-          <span className="general-thumb-dot is-on" />
-          <span className="general-thumb-dot" />
-          <span className="general-thumb-dot" />
-        </div>
-      )}
-    </div>
-  );
-}
-
 interface StyleLookGridProps {
   themePref: ThemePref;
   uiStyle: UIStyle;
@@ -75,58 +63,40 @@ interface StyleLookGridProps {
   onSelectUIStyle: (style: UIStyle) => Promise<void> | void;
 }
 
-function StyleCard({
-  style,
-  active,
-  disabled,
-  isNewTopicBottom,
-  title,
-  name,
-  sub,
-  onSelect,
-}: {
-  style: UIStyle;
-  active: boolean;
-  disabled: boolean;
-  isNewTopicBottom: boolean;
-  title: string;
-  name: string;
-  sub: string;
-  onSelect: () => void;
-}) {
-  const isCat = style === "catcafe";
-  return (
-    <button
-      type="button"
-      className={`general-style-card${active ? " is-active" : ""}`}
-      aria-pressed={active}
-      disabled={disabled}
-      title={title}
-      onClick={onSelect}
-    >
-      <div className={`general-thumb ${isCat ? "general-thumb-cat" : "general-thumb-min"}`} aria-hidden="true">
-        <ThumbSidebar isNewTopicBottom={isNewTopicBottom} />
-        <div className="general-thumb-main">
-          <div className="general-thumb-msg">
-            <span className={`general-thumb-av ${isCat ? "is-cat" : "is-min"}`}>
-              {isCat ? <Cat size={9} strokeWidth={2.3} /> : <Terminal size={9} strokeWidth={2.3} />}
-            </span>
-            <span className="general-thumb-line" />
-          </div>
-          <span className="general-thumb-line is-short" />
-        </div>
-      </div>
-      <div className="general-style-foot">
-        <div className="general-style-copy">
-          <span className="general-style-name">{name}</span>
-          <span className="general-style-sub">{sub}</span>
-        </div>
-        <span className="general-check-mark" aria-hidden="true">
-          <Check size={10} strokeWidth={3} />
-        </span>
-      </div>
-    </button>
-  );
+function useThemeManagement() {
+  const { L } = useI18n();
+  const [canManage, setCanManage] = useState(false);
+  const [editing, setEditing] = useState<ThemeAction>();
+  const [notice, setNotice] = useState<{ text: string; id?: string; error?: boolean }>();
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (relayClient.isRemoteMode()) return;
+    const ctl = new AbortController();
+    void fetch("/api/v1/themes/capabilities", { signal: ctl.signal, mode: "same-origin", redirect: "error" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((v) => {
+        if (!ctl.signal.aborted) setCanManage(v?.editor === 1);
+      })
+      .catch(() => {});
+    return () => ctl.abort();
+  }, []);
+  const open = (action: ThemeAction, trigger: HTMLButtonElement | null) => {
+    // Some browsers do not focus a pointer-clicked button or a file chooser's launcher.
+    trigger?.focus({ preventScroll: true });
+    setNotice(undefined);
+    setEditing(action);
+  };
+  async function download(id: string) {
+    try {
+      const { downloadTheme } = await import("../../lib/themeEditor");
+      if (await downloadTheme(id))
+        setNotice({ text: L("已请求下载 ZIP，不含个人壁纸。", "ZIP download requested. Personal wallpaper is excluded.") });
+    } catch (error) {
+      setNotice({ text: String(error), error: true });
+    }
+  }
+  const manage: ThemeCardActions | undefined = canManage ? { open, download } : undefined;
+  return { manage, editing, setEditing, notice, setNotice, input, open };
 }
 
 function StyleLookGrid({
@@ -137,63 +107,136 @@ function StyleLookGrid({
   onChangeTheme,
   onSelectUIStyle,
 }: StyleLookGridProps) {
-  const { t } = useI18n();
+  const { t, L } = useI18n();
+  const themes = useThemePackages();
+  const importButton = useRef<HTMLButtonElement>(null);
+  const { manage, editing, setEditing, notice, setNotice, input, open } = useThemeManagement();
+  const { active, pending, failed, unavailable } = useAppearance();
   return (
-    <div className="general-look-grid">
-      <StyleCard
-        style="catcafe"
-        active={uiStyle === "catcafe"}
-        disabled={switchingStyle}
-        isNewTopicBottom={isNewTopicBottom}
-        title={t("general.style.catcafe.title")}
-        name={t("general.style.catcafe.name")}
-        sub={t("general.style.catcafe.sub")}
-        onSelect={() => void onSelectUIStyle("catcafe")}
-      />
-      <StyleCard
-        style="minimal"
-        active={uiStyle === "minimal"}
-        disabled={switchingStyle}
-        isNewTopicBottom={isNewTopicBottom}
-        title={t("general.style.minimal.title")}
-        name={t("general.style.minimal.name")}
-        sub={t("general.style.minimal.sub")}
-        onSelect={() => void onSelectUIStyle("minimal")}
-      />
-
-      <div className="general-theme-col" role="group" aria-label={t("general.theme.groupLabel")}>
-        <div className="general-theme-label">{t("general.theme.label")}</div>
-        <div className="general-theme-opts">
-          <button
-            type="button"
-            className={`general-theme-opt${themePref === "light" ? " is-active" : ""}`}
-            aria-pressed={themePref === "light"}
-            onClick={() => onChangeTheme("light")}
-          >
-            <Sun size={13} />
-            <span>{t("general.theme.light")}</span>
+    <>
+      {manage && (
+        <div className="theme-actions">
+          {notice && (
+            <span role={notice.error ? "alert" : "status"}>
+              {notice.text}
+              {notice.id && active?.id !== notice.id && themes.some((p) => p.id === notice.id) && (
+                <button type="button" className="btn" onClick={() => void selectAppearance(notice.id)}>
+                  {L("立即应用", "Apply now")}
+                </button>
+              )}
+            </span>
+          )}
+          <input
+            ref={input}
+            type="file"
+            hidden
+            accept=".zip,application/zip"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) open({ kind: "import", file }, importButton.current);
+            }}
+          />
+          <button type="button" className="btn" ref={importButton} onClick={() => input.current?.click()}>
+            <Upload size={14} />
+            {L("导入 ZIP", "Import ZIP")}
           </button>
           <button
             type="button"
-            className={`general-theme-opt${themePref === "dark" ? " is-active" : ""}`}
-            aria-pressed={themePref === "dark"}
-            onClick={() => onChangeTheme("dark")}
+            className="btn primary"
+            onClick={(e) => open({ kind: "new", template: true, id: uiStyle }, e.currentTarget)}
           >
-            <Moon size={13} />
-            <span>{t("general.theme.dark")}</span>
-          </button>
-          <button
-            type="button"
-            className={`general-theme-opt${themePref === "system" ? " is-active" : ""}`}
-            aria-pressed={themePref === "system"}
-            onClick={() => onChangeTheme("system")}
-          >
-            <Monitor size={13} />
-            <span>{t("general.theme.system")}</span>
+            <Plus size={14} />
+            {L("新建主题", "New theme")}
           </button>
         </div>
+      )}
+      {editing && (
+        <Suspense fallback={<span role="status">{L("加载编辑器…", "Loading editor…")}</span>}>
+          <ThemeEditor
+            action={editing}
+            onCancel={() => setEditing(undefined)}
+            onSaved={(id, name, apply, warning) => {
+              setEditing(undefined);
+              setNotice({ text: warning || L(`${name} 已保存`, `${name} saved`), id, error: !!warning });
+              if (apply && getActivePlugins().some((p) => p.id === id && p.theme?.apiVersion === 1))
+                void selectAppearance(id);
+            }}
+          />
+        </Suspense>
+      )}
+      <div
+        className={`general-look-grid${themes.length || manage ? " has-theme-packages" : ""}${manage ? " has-theme-editor" : ""}`}
+      >
+        {(["catcafe", "minimal"] as const).map(style => (
+          <StyleCard
+            key={style}
+            manage={manage}
+            style={style}
+            active={!active && uiStyle === style}
+            disabled={switchingStyle}
+            isNewTopicBottom={isNewTopicBottom}
+            title={t(`general.style.${style}.title`)}
+            name={t(`general.style.${style}.name`)}
+            sub={t(`general.style.${style}.sub`)}
+            onSelect={() => void onSelectUIStyle(style)}
+          />
+        ))}
+        {themes.map((p) => (
+          <StyleCard
+            manage={manage}
+            key={p.id}
+            plugin={p}
+            active={active?.id === p.id}
+            disabled={switchingStyle || pending === p.id}
+            isNewTopicBottom={isNewTopicBottom}
+            title={p.description || p.name}
+            name={p.name}
+            sub={
+              pending === p.id
+                ? t("general.style.switching")
+                : p.sourceType === "theme-editor"
+                  ? L("自建 · 仅本机", "Custom · This device")
+                  : L("主题包 · 只读", "Theme · Read only")
+            }
+            onSelect={() => void selectAppearance(p.id)}
+          />
+        ))}
+        {unavailable && !failed && (
+          <div role="status" className="general-style-feedback">
+            {L(
+              `当前版本暂时无法使用 ${unavailable.name}。已保留你的选择，恢复支持后会自动切回。`,
+              `${unavailable.name} is unavailable in this version. Your saved theme will return when supported.`,
+            )}
+          </div>
+        )}
+        {failed && (
+          <div role="alert" className="general-style-feedback">
+            {unavailable
+              ? L(
+                  `${failed} 暂时加载失败。已保留你的选择，点主题卡可重试。`,
+                  `Could not load ${failed}. Your choice is saved. Select the theme to retry.`,
+                )
+              : L(
+                  `${failed} 加载失败，请在插件中检查主题包。`,
+                  `Could not load ${failed}. Check the theme in Plugins.`,
+                )}
+          </div>
+        )}
+        <div className="general-theme-col" role="group" aria-label={t("general.theme.groupLabel")}>
+          <div className="general-theme-label">{t("general.theme.label")}</div>
+          <div className="general-theme-opts">
+            {([["light", Sun], ["dark", Moon], ["system", Monitor]] as const).map(([mode, Icon]) => (
+              <button key={mode} type="button" className={`general-theme-opt${themePref === mode ? " is-active" : ""}`}
+                aria-pressed={themePref === mode} onClick={() => onChangeTheme(mode)}>
+                <Icon size={13} />
+                <span>{t(`general.theme.${mode}`)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -408,6 +451,8 @@ export function AppearanceSection({
         onSelectUIStyle={onSelectUIStyle}
       />
 
+      <WallpaperSettings />
+
       {uiStyleError && (
         <StyleErrorBanner
           uiStyleError={uiStyleError}
@@ -422,10 +467,7 @@ export function AppearanceSection({
       <div className="inset-group">
         <FontSettingsGroup fonts={fonts} />
         <div className="inset-div" />
-        <NewTopicPositionRow
-          position={newTopicButtonPosition}
-          onChange={onChangeNewTopicButtonPosition}
-        />
+        <NewTopicPositionRow position={newTopicButtonPosition} onChange={onChangeNewTopicButtonPosition} />
       </div>
     </>
   );
@@ -480,10 +522,7 @@ function FontSliderRow({
           <div className="font-step-fill" style={{ width: `${pct}%` }} />
           <div className="font-step-ticks" aria-hidden="true">
             {ticks.map((v) => (
-              <span
-                key={v}
-                className={`font-step-tick${v === row.defaultVal ? " is-default" : ""}`}
-              />
+              <span key={v} className={`font-step-tick${v === row.defaultVal ? " is-default" : ""}`} />
             ))}
           </div>
           <input

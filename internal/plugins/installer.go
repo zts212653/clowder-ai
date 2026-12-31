@@ -203,6 +203,10 @@ func (m *Manager) commitInstalledPlugins(discovered []discoveredPlugin, only []s
 			skipped = append(skipped, fmt.Sprintf("%s（与内置 CLI 同名，已跳过）", id))
 			continue
 		}
+		if reg.Plugins[id].SourceType == themeOwned || strings.HasPrefix(id, "theme-") && hasThemeMetadata(m.dir, id) {
+			rollbackSwapped()
+			return nil, nil, ErrThemeConflict
+		}
 		backupDir, err := stagePluginDirSwap(m.dir, id, dp.Dir)
 		if err != nil {
 			rollbackSwapped()

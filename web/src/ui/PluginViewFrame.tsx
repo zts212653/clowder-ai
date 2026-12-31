@@ -20,7 +20,6 @@ export type { ActivePluginSlot } from "../lib/activePlugins";
 interface ContentSource { url: string; name: string; size?: number }
 const MAX_BYTES = 32 * 1024 * 1024;
 let booted = false;
-const initialPlugins = getActivePlugins();
 async function refreshPlugins() {
   if (relayClient.isRemoteMode()) return;
   const previous = getActivePlugins();
@@ -35,7 +34,8 @@ function subscribePlugins(cb: () => void) {
   if (!booted) {
     booted = true;
     subscribeGlobalEvents({
-      onReady: () => { if (getActivePlugins() === initialPlugins) void refreshPlugins(); },
+      // The plugin registry may have changed while the event stream was offline.
+      onReady: () => { void refreshPlugins(); },
       onPluginsUpdated: ({ plugins }) => syncActivePlugins(plugins ?? []),
     });
     void refreshPlugins();

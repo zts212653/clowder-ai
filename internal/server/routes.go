@@ -64,6 +64,13 @@ func (s *Server) registerSystemAndPlatformRoutes() {
 	s.mux.HandleFunc("DELETE /api/v1/harness-logins/{flowId}", s.handleCancelHarnessLogin)
 
 	// External CLI Plugins (manifest + language-agnostic hook + remote install/update + GitHub topic discovery)
+	s.mux.HandleFunc("GET /api/v1/themes/capabilities", s.handleTheme)
+	s.mux.HandleFunc("POST /api/v1/themes/inspect", s.handleTheme)
+	s.mux.HandleFunc("POST /api/v1/themes/import", s.handleTheme)
+	s.mux.HandleFunc("POST /api/v1/themes", s.handleTheme)
+	s.mux.HandleFunc("PUT /api/v1/themes/{id}", s.handleTheme)
+	s.mux.HandleFunc("GET /api/v1/themes/{id}/editor", s.handleTheme)
+	s.mux.HandleFunc("GET /api/v1/themes/{id}/export", s.handleTheme)
 	s.mux.HandleFunc("GET /api/v1/plugins", s.handleListPlugins)
 	s.mux.HandleFunc("GET /api/v1/plugins/discover", s.handleDiscoverPlugins)
 	s.mux.HandleFunc("POST /api/v1/plugins/install", s.handleInstallPlugin)

@@ -9,10 +9,12 @@ require (
 	github.com/fsnotify/fsnotify v1.9.0
 	github.com/google/uuid v1.6.0
 	github.com/tc-hib/winres v0.3.1
+	github.com/tdewolff/parse/v2 v2.8.3
 	github.com/wailsapp/wails/v3 v3.1.0
 	golang.org/x/image v0.45.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
+	golang.org/x/text v0.45.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.64.0
 )

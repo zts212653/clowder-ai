@@ -1,0 +1,116 @@
+.wallpaper-settings {
+  container: wallpaper / inline-size;
+  min-width: 0;
+}
+
+.wallpaper-controls {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr) minmax(206px, 30%);
+  grid-template-areas: "sample title actions" "sample label slider";
+  gap: 6px 16px;
+  align-items: center;
+  padding: 11px 16px;
+}
+
+.wallpaper-sample {
+  grid-area: sample;
+  align-self: stretch;
+  min-height: 70px;
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  background-color: var(--paper);
+  background-image: var(--air-wallpaper-preview, var(--air-wallpaper-image, none));
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.wallpaper-title { grid-area: title; }
+.wallpaper-label { grid-area: label; }
+
+.wallpaper-settings :is(.wallpaper-title, .wallpaper-label) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.wallpaper-settings .general-row-hint {
+  color: var(--ink-2);
+  white-space: normal;
+}
+
+.wallpaper-actions {
+  grid-area: actions;
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.wallpaper-reset, .btn.wallpaper-choose {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  font-size: .92857rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.wallpaper-reset { color: var(--ink-2); }
+.wallpaper-reset:hover:not(:disabled) { background: var(--hover); }
+.wallpaper-actions :disabled { cursor: wait; opacity: .65; }
+.wallpaper-slider {
+  grid-area: slider;
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  align-items: center;
+}
+
+.wallpaper-slider .font-step-track { min-width: 0; height: 30px; }
+.wallpaper-slider input[type="range"] { height: 30px; min-width: 0; }
+.wallpaper-slider output {
+  min-width: 3.25em;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  color: var(--ink-strong);
+  font-size: .96429rem;
+}
+.wallpaper-error {
+  color: var(--danger);
+  padding: 0 16px 10px;
+  font-size: .92857rem;
+}
+
+@container wallpaper (max-width: 640px) {
+  .wallpaper-controls {
+    grid-template-columns: 84px minmax(0, 1fr) minmax(155px, 38%);
+    gap: 6px 12px;
+    padding: 10px 13px;
+  }
+  .wallpaper-settings .general-row-hint, .wallpaper-reset span { display: none; }
+  .wallpaper-reset { width: 32px; flex: 0 0 32px; padding: 0; }
+}
+@container wallpaper (max-width: 460px) {
+  .wallpaper-controls {
+    grid-template-columns: 58px minmax(0, 1fr) max(46%, 132px);
+    grid-template-areas: "sample title actions" "label label slider";
+    gap: 8px;
+  }
+  .wallpaper-sample { min-height: 40px; border-radius: 7px; }
+  .wallpaper-actions { gap: 2px; }
+  .btn.wallpaper-choose { padding: 5px 8px; }
+  .wallpaper-slider { gap: 5px; }
+  .wallpaper-slider output { min-width: 3em; }
+  .wallpaper-settings .general-row-title { flex-shrink: 1; overflow-wrap: anywhere; }
+}
+@container wallpaper (max-width: 306px) {
+  .wallpaper-controls {
+    grid-template-areas: "sample actions" "label slider";
+    grid-template-columns: 34% minmax(0, 1fr);
+  }
+  .wallpaper-settings .wallpaper-title { display: none; }
+  .wallpaper-sample { max-width: 76px; }
+}

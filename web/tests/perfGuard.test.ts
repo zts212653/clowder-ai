@@ -16,6 +16,8 @@ const SUB_SECOND_INTERVAL_ALLOWLIST = new Set([
 // Explicit allowlist for components that render <iframe>.
 // List/grid cards must gate iframe mounting on viewport visibility (IntersectionObserver).
 const IFRAME_COMPONENT_ALLOWLIST = new Set([
+  // Only mounted for the single open theme editor. Script-free sample, no external navigation.
+  "components/general/ThemePreview.tsx",
   "components/WorkCard.tsx", // lazy-unmounted via observeHtmlThumbVisibility
   "components/works/WorkPreviewFrames.tsx", // single active work detail preview
   "components/CenterTabViewer.tsx", // single active center viewer tab
