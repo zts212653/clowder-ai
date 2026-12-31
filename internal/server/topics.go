@@ -207,13 +207,7 @@ func (s *Server) handleListTopics(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if activeByTopic := s.engine.ActivePublicAgentsByTopic(); len(activeByTopic) > 0 {
-		for i := range topics {
-			if active := activeByTopic[topics[i].ID]; len(active) > 0 {
-				topics[i].ActiveAgentIDs = active
-			}
-		}
-	}
+	s.engine.ProjectTopicViews(topics)
 	clipTopicsForRead(topics)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"topics":        topics,
@@ -383,8 +377,11 @@ func (s *Server) handleGetTopic(w http.ResponseWriter, r *http.Request) {
 		writeErrOrNotFound(w, http.StatusInternalServerError, err)
 		return
 	}
-	activeAgents := s.engine.ActivePublicAgents(tp.ID)
-	tp.ActiveAgentIDs = activeAgents
+	tp = s.engine.ProjectTopicView(tp)
+	activeAgents := tp.ActiveAgentIDs
+	if activeAgents == nil {
+		activeAgents = []string{}
+	}
 	clipTopicForRead(&tp)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"topic":             tp,
@@ -539,6 +536,7 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	updated = s.engine.ProjectTopicView(updated)
 	if restoring {
 		s.engine.PublishArchiveChange(r.Context(), updated)
 	} else {
@@ -546,7 +544,7 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		s.engine.Broker().Publish(updated.ID, ev)
 		s.engine.Broker().Publish(engine.GlobalTopicKey, ev)
 	}
-	updated = s.applyTopicEndlessTransition(r.Context(), wasEndless, prevLeadID, updated)
+	updated = s.engine.ProjectTopicView(s.applyTopicEndlessTransition(r.Context(), wasEndless, prevLeadID, updated))
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -660,6 +658,7 @@ func (s *Server) handleSetTopicProjects(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.forgetTopic(updated.ID)
+	updated = s.engine.ProjectTopicView(updated)
 	ev := engine.SSEEvent{Type: "topic_updated", Data: updated}
 	s.engine.Broker().Publish(updated.ID, ev)
 	s.engine.Broker().Publish(engine.GlobalTopicKey, ev)
@@ -692,7 +691,7 @@ func (s *Server) deleteTopicAndCleanup(ctx context.Context, tp store.Topic) erro
 		s.engine.Broker().Publish(engine.GlobalTopicKey, ev)
 		for _, childID := range directChildIDs {
 			if child, cErr := s.store.GetTopic(ctx, childID); cErr == nil {
-				childEv := engine.SSEEvent{Type: "topic_updated", Data: child}
+				childEv := engine.SSEEvent{Type: "topic_updated", Data: s.engine.ProjectTopicView(child)}
 				s.engine.Broker().Publish(child.ID, childEv)
 				s.engine.Broker().Publish(engine.GlobalTopicKey, childEv)
 			}

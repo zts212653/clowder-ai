@@ -204,6 +204,7 @@ export interface Topic {
   agentEfforts?: Record<string, string>;
   participantAgentIds?: string[];
   activeAgentIds?: string[];
+  crossTopicDmWorking?: boolean;
   pinned: boolean;
   muted?: boolean;
   sortOrder?: number;

@@ -114,7 +114,8 @@ func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
 		return Message{}, err
 	}
 
-	if err := touchTopicTimestampsTx(ctx, tx, m.TopicID, now, m.Channel == ChannelPublic); err != nil {
+	bumpActivity := m.Channel == ChannelPublic || (m.Channel == ChannelDM && m.PeerDirection == PeerDirIn)
+	if err := touchTopicTimestampsTx(ctx, tx, m.TopicID, now, bumpActivity); err != nil {
 		return Message{}, err
 	}
 	if err := tx.Commit(); err != nil {

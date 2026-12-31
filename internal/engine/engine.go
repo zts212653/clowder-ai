@@ -600,13 +600,13 @@ func remoteSlotsPublic(list []*remoteSlot) bool {
 }
 
 // ActiveAgentsByTopic returns a snapshot of currently busy agent IDs grouped by topic ID.
-func (e *Engine) ActiveAgentsByTopic() map[string][]string { return e.activeAgentsByTopic(false) }
-
-func (e *Engine) ActivePublicAgentsByTopic() map[string][]string { return e.activeAgentsByTopic(true) }
-
-func (e *Engine) activeAgentsByTopic(publicOnly bool) map[string][]string {
+func (e *Engine) ActiveAgentsByTopic() map[string][]string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.activeAgentsByTopicLocked(false)
+}
+
+func (e *Engine) activeAgentsByTopicLocked(publicOnly bool) map[string][]string {
 	byTopic := map[string]map[string]struct{}{}
 	add := func(topicID, agentID string) {
 		set, ok := byTopic[topicID]
@@ -721,7 +721,7 @@ func (e *Engine) AddTopicUpdatedHook(fn func(store.Topic)) {
 }
 
 func (e *Engine) publishTopicUpdated(tp store.Topic) {
-	tp.ActiveAgentIDs = e.ActivePublicAgents(tp.ID)
+	tp = e.ProjectTopicView(tp)
 	ev := SSEEvent{Type: "topic_updated", Data: tp}
 	e.broker.Publish(tp.ID, ev)
 	e.broker.Publish(GlobalTopicKey, ev)

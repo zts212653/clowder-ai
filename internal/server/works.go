@@ -506,7 +506,7 @@ func (s *Server) attachWorkCardToTopic(ctx context.Context, topicID, agentID, ag
 	}
 	s.engine.Broker().Publish(topicID, engine.SSEEvent{Type: "message_created", Data: msg})
 	if freshTopic, tErr := s.store.GetTopic(ctx, topicID); tErr == nil {
-		ev := engine.SSEEvent{Type: "topic_updated", Data: freshTopic}
+		ev := engine.SSEEvent{Type: "topic_updated", Data: s.engine.ProjectTopicView(freshTopic)}
 		s.engine.Broker().Publish(topicID, ev)
 		s.engine.Broker().Publish(engine.GlobalTopicKey, ev)
 	}

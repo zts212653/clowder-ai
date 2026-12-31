@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -507,5 +508,90 @@ func TestTopicMuteToggleRemoteAndInboxFilter(t *testing.T) {
 	getJSON(t, h, "/api/v1/inbox", &inbox)
 	if len(inbox.AttentionTopics) != 1 || inbox.AttentionTopics[0].ID != tpErr.ID {
 		t.Fatalf("expected unmuted error topic restored in attentionTopics, got %+v", inbox.AttentionTopics)
+	}
+}
+
+func TestTopicListAndGetReflectCrossTopicDMWorkingOrder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	started, release := make(chan struct{}), make(chan struct{})
+	var startOnce sync.Once
+	srv, st, eng, mock, _ := newMockTestServer(t,
+		store.Agent{ID: "claude", Name: "Claude", DisplayName: "Claude", Adapter: "mock", Available: true},
+		store.Agent{ID: "codex", Name: "Codex", DisplayName: "Codex", Adapter: "mock", Available: true},
+	)
+	mock.Handler = func(rctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		if strings.Contains(req.Prompt, "ping-old-topic") {
+			startOnce.Do(func() { close(started) })
+			select {
+			case <-release:
+			case <-rctx.Done():
+				return
+			}
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
+			return
+		}
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+	}
+	h := srv.Handler()
+
+	oldTP, err := st.CreateTopic(ctx, store.Topic{Title: "旧话题"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	midTP, err := st.CreateTopic(ctx, store.Topic{Title: "中间话题"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateMessage(ctx, store.Message{TopicID: midTP.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, Content: "middle", Status: store.StatusComplete}); err != nil {
+		t.Fatal(err)
+	}
+	newTP, err := st.CreateTopic(ctx, store.Topic{Title: "新话题"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateMessage(ctx, store.Message{TopicID: newTP.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, Content: "hello", Status: store.StatusComplete}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := eng.SendPeerDM(ctx, engine.PeerDMInput{
+		TopicID: oldTP.ID, FromTopicID: newTP.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "ping-old-topic",
+	}); err != nil {
+		t.Fatalf("SendPeerDM: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for cross-topic DM turn")
+	}
+
+	var listDuring struct {
+		Topics []store.Topic `json:"topics"`
+	}
+	getJSON(t, h, "/api/v1/topics", &listDuring)
+	if len(listDuring.Topics) < 3 || listDuring.Topics[0].ID != oldTP.ID || listDuring.Topics[0].Status != store.TopicWorking || !listDuring.Topics[0].CrossTopicDMWorking {
+		t.Fatalf("expected woken topic first & working in /api/v1/topics, got %+v", listDuring.Topics)
+	}
+
+	var getResp struct {
+		Topic store.Topic `json:"topic"`
+	}
+	getJSON(t, h, "/api/v1/topics/"+oldTP.ID, &getResp)
+	if getResp.Topic.Status != store.TopicWorking || !getResp.Topic.CrossTopicDMWorking {
+		t.Fatalf("expected working projection in /api/v1/topics/{id}, got %+v", getResp.Topic)
+	}
+
+	close(release)
+	eng.Wait()
+
+	var listAfter struct {
+		Topics []store.Topic `json:"topics"`
+	}
+	getJSON(t, h, "/api/v1/topics", &listAfter)
+	if len(listAfter.Topics) < 3 || listAfter.Topics[0].ID != newTP.ID || listAfter.Topics[1].ID != oldTP.ID || listAfter.Topics[2].ID != midTP.ID {
+		t.Fatalf("expected originator & woken topic ranked above untouched middle topic after DM reply, got %+v", listAfter.Topics)
+	}
+	if listAfter.Topics[1].Status != store.TopicIdle || listAfter.Topics[1].CrossTopicDMWorking {
+		t.Fatalf("expected woken topic back to idle after DM completes, got %+v", listAfter.Topics[1])
 	}
 }

@@ -281,6 +281,7 @@ func (e *Engine) SetTopicMuted(ctx context.Context, topicID string, muted bool) 
 	if err != nil {
 		return store.Topic{}, err
 	}
+	updated = e.ProjectTopicView(updated)
 	ev := SSEEvent{Type: "topic_updated", Data: updated}
 	e.broker.Publish(updated.ID, ev)
 	e.broker.Publish(GlobalTopicKey, ev)

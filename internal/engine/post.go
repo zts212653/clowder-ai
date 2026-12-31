@@ -659,7 +659,7 @@ func (e *Engine) DismissNeedsReply(ctx context.Context, topicID string) (store.T
 		return store.Topic{}, err
 	}
 	e.publishTopicUpdated(updated)
-	return updated, nil
+	return e.ProjectTopicView(updated), nil
 }
 
 // MarkTopicRead advances the human's read watermark without affecting sidebar sort order;
@@ -671,7 +671,7 @@ func (e *Engine) MarkTopicRead(ctx context.Context, topicID string, upToSeq int6
 	}
 	updated = e.clearGroupAttentionOnRead(ctx, updated)
 	e.publishTopicUpdated(updated)
-	return updated, nil
+	return e.ProjectTopicView(updated), nil
 }
 
 // MarkTopicsRead batch-marks topics as read without affecting sidebar sort order.
@@ -684,6 +684,7 @@ func (e *Engine) MarkTopicsRead(ctx context.Context, topicIDs []string) ([]store
 		updated[i] = e.clearGroupAttentionOnRead(ctx, tp)
 		e.publishTopicUpdated(updated[i])
 	}
+	e.ProjectTopicViews(updated)
 	return updated, nil
 }
 
@@ -694,7 +695,7 @@ func (e *Engine) MarkTopicUnread(ctx context.Context, topicID string) (store.Top
 		return store.Topic{}, err
 	}
 	e.publishTopicUpdated(updated)
-	return updated, nil
+	return e.ProjectTopicView(updated), nil
 }
 
 // interruptSlotForReplace cancels the currently running turn for (topicID, agentID)

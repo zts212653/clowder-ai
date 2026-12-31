@@ -132,6 +132,9 @@ func (e *Engine) deliverPeerDM(
 	if err != nil {
 		return PeerDMResult{}, err
 	}
+	if isCrossTopic && delivered == "steered" {
+		e.publishTopicSnapshot(toTopic.ID)
+	}
 	return PeerDMResult{
 		Message:    dmMsg,
 		OutMessage: outMsg,
@@ -283,4 +286,81 @@ func (e *Engine) resumePlannedDM(ctx context.Context, turn PlannedRestartTurn, s
 		return false
 	}
 	return true
+}
+
+func isCrossTopicDMTask(task queuedTask) bool {
+	return normalizeChannel(task.replyChannel) == store.ChannelDM &&
+		((task.replyToTopicID != "" && task.replyToTopicID != task.topicID) ||
+			task.trigger.PeerDirection == store.PeerDirIn)
+}
+
+func (s *agentSlot) isCrossTopicDM() bool {
+	if s.active != nil {
+		return s.activeCrossTopicDM
+	}
+	if len(s.queue) > 0 {
+		return isCrossTopicDMTask(s.queue[0])
+	}
+	return s.lastCrossTopicDM
+}
+
+func (e *Engine) hasActiveCrossTopicDMLocked(topicID string) bool {
+	for k, s := range e.slots {
+		if k.topicID == topicID && s.busy && s.isCrossTopicDM() {
+			return true
+		}
+	}
+	return false
+}
+
+func applyTopicRuntimeProjection(tp *store.Topic, activePublic []string, hasCrossDM bool) {
+	tp.ActiveAgentIDs = activePublic
+	if !tp.Archived && tp.Status != store.TopicWorking && hasCrossDM {
+		tp.Status = store.TopicWorking
+		tp.CrossTopicDMWorking = true
+	} else {
+		tp.CrossTopicDMWorking = false
+	}
+}
+
+// ProjectTopicView overlays live in-memory execution state onto a Topic snapshot
+// without mutating persisted SQLite topic status.
+func (e *Engine) ProjectTopicView(tp store.Topic) store.Topic {
+	if e == nil {
+		return tp
+	}
+	topics := []store.Topic{tp}
+	e.ProjectTopicViews(topics)
+	return topics[0]
+}
+
+// ProjectTopicViews overlays live in-memory execution state onto a slice of Topic
+// snapshots under a single lock acquisition.
+func (e *Engine) ProjectTopicViews(topics []store.Topic) {
+	if e == nil || len(topics) == 0 {
+		return
+	}
+	e.mu.Lock()
+	publicByTopic := e.activeAgentsByTopicLocked(true)
+	crossDMByTopic := map[string]bool{}
+	for k, s := range e.slots {
+		if s.busy && s.isCrossTopicDM() {
+			crossDMByTopic[k.topicID] = true
+		}
+	}
+	e.mu.Unlock()
+
+	for i := range topics {
+		tid := topics[i].ID
+		applyTopicRuntimeProjection(&topics[i], publicByTopic[tid], crossDMByTopic[tid])
+	}
+}
+
+func (e *Engine) publishTopicSnapshot(topicID string) {
+	if e == nil || strings.TrimSpace(topicID) == "" {
+		return
+	}
+	if tp, err := e.store.GetTopic(context.Background(), topicID); err == nil && !tp.Archived {
+		e.publishTopicUpdated(tp)
+	}
 }
