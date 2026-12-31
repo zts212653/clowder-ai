@@ -182,7 +182,7 @@ export function InstalledPluginDetail({
           {canInlineAuth && upd && onAuthenticateUpdate && (
             <button
               type="button"
-              className="btn primary btn-sm"
+              className="btn subtle btn-sm"
               disabled={isBusy || authBusy}
               onClick={() => onAuthenticateUpdate(p.id, upd)}
             >
@@ -212,7 +212,7 @@ export function InstalledPluginDetail({
           ))}
           <button
             type="button"
-            className="btn ghost btn-sm plg-danger-btn"
+            className="btn danger-ghost btn-sm"
             disabled={isBusy}
             onClick={() => onRemove(p)}
           >
@@ -315,14 +315,14 @@ function InstalledPluginRow({
           onKeyDown={(e) => e.stopPropagation()}
         >
           {p.supersededByBuiltin ? (
-            <button type="button" className="btn ghost btn-sm plg-danger-btn" disabled={isBusy} onClick={() => onRemove(p)}>
+            <button type="button" className="btn danger-ghost btn-sm" disabled={isBusy} onClick={() => onRemove(p)}>
               <Trash2 size={12} />
               <span>{removing ? L("卸载中…", "Removing…") : L("卸载旧插件", "Remove legacy")}</span>
             </button>
           ) : (
             <>
               {upd?.updateAvailable && (
-                <button type="button" className="btn primary btn-sm" disabled={isBusy} onClick={() => onUpdate(p.id)}>
+                <button type="button" className="btn subtle btn-sm" disabled={isBusy} onClick={() => onUpdate(p.id)}>
                   <ArrowUp size={13} />
                   <span>{updating ? L("更新中…", "Updating…") : L("更新", "Update")}</span>
                 </button>
@@ -340,7 +340,7 @@ function InstalledPluginRow({
               )}
               <button
                 type="button"
-                className={`toggle-switch plg-switch${p.enabled ? " is-on" : ""}`}
+                className={`toggle-switch${p.enabled ? " is-on" : ""}`}
                 ref={switchRef}
                 role="switch"
                 aria-checked={p.enabled}
@@ -428,7 +428,7 @@ function InstalledEmptyState({ onGoDiscover }: { onGoDiscover: () => void }) {
   const { L } = useI18n();
   return (
     <div className="plg-empty">
-      <Puzzle size={22} />
+      <Puzzle size={20} />
       <div className="plg-empty-title">{L("尚未安装外部插件", "No plugins installed yet")}</div>
       <div className="plg-empty-sub">
         {L(
@@ -438,7 +438,7 @@ function InstalledEmptyState({ onGoDiscover }: { onGoDiscover: () => void }) {
         <code>clowder-plugin</code>
         {L(" 标签的官方与社区插件。", ".")}
       </div>
-      <button type="button" className="btn ghost btn-sm plg-empty-cta" onClick={onGoDiscover}>
+      <button type="button" className="btn subtle btn-sm plg-empty-cta" onClick={onGoDiscover}>
         <Compass size={12} />
         <span>{L("浏览发现页", "Browse Discover")}</span>
       </button>

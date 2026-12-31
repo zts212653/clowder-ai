@@ -18,6 +18,10 @@
   min-width: 0;
 }
 
+.settings-head-left > .seg {
+  margin-left: 8px;
+}
+
 .settings-head-title {
   font-size: var(--text-lg);
   font-weight: 600;
@@ -27,8 +31,8 @@
 
 .settings-head-crumb {
   min-width: 0;
-  font-size: 1rem;
-  font-weight: 600;
+  font-size: var(--text-md);
+  font-weight: 500;
   line-height: 1.35;
   color: var(--ink-strong);
   overflow: hidden;
@@ -40,11 +44,11 @@
   height: 28px;
   padding: 0 7px 0 4px;
   margin-left: -6px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 1rem;
+  font-size: var(--text-md);
   font-weight: 500;
   line-height: 1.35;
   color: var(--ink-2);
@@ -58,7 +62,7 @@
 }
 
 .settings-head-sep {
-  font-size: 1rem;
+  font-size: var(--text-md);
   font-weight: 400;
   line-height: 1.35;
   color: var(--ink-3);

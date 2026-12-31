@@ -44,12 +44,12 @@ export function IngressRelayGroup({
         </span>
         <button
           type="button"
-          className={`ingress-toggle-pill${draft.relayEnabled ? "" : " is-off"}`}
+          role="switch"
+          aria-checked={draft.relayEnabled}
+          aria-label={L("中继公网 Webhook", "Public relay webhook")}
+          className={`toggle-switch${draft.relayEnabled ? " is-on" : ""}`}
           onClick={() => setDraft({ ...draft, relayEnabled: !draft.relayEnabled })}
-        >
-          <span className={`ingress-dot${draft.relayEnabled ? "" : " is-off"}`} />
-          <span>{draft.relayEnabled ? L("已开启", "On") : L("未开启", "Off")}</span>
-        </button>
+        />
       </div>
 
       {draft.relayEnabled && (

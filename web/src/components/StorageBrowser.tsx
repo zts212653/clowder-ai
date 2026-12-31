@@ -252,7 +252,7 @@ function StorageToolstrip(p: StorageBrowserProps) {
         )}
 
         <SearchField
-          variant="card"
+          variant="subtle"
           size="md"
           className="storage-search"
           value={query}
@@ -262,7 +262,7 @@ function StorageToolstrip(p: StorageBrowserProps) {
 
         <button
           type="button"
-          className="btn btn-sm storage-select-mode"
+          className="btn btn-sm subtle storage-select-mode"
           aria-pressed={selecting}
           disabled={busy}
           onClick={p.onToggleSelecting}
@@ -327,7 +327,7 @@ export function StorageBrowser(p: StorageBrowserProps) {
       ) : <StorageToolstrip {...p} />}
 
       {sortedRows.length > 0 ? (
-        <div className={`storage-rows storage-card${selecting ? " is-selecting" : ""}`}>
+        <div className={`storage-rows${selecting ? " is-selecting" : ""}`}>
           <div className="storage-grid-row storage-col-head">
             {renderSortHead("name", L("名称", "Name"))}
             <span>{L("状态", "Status")}</span>
@@ -369,8 +369,8 @@ export function StorageBrowser(p: StorageBrowserProps) {
           })}
         </div>
       ) : group === "worktrees" && !query && !only && !scanning && !worktreeCount && !snapshot?.worktreeCheckFailed ? (
-        <div className="storage-empty-matches storage-card">
-          <FolderSearch size={26} />
+        <div className="storage-empty-matches">
+          <FolderSearch size={20} />
           <b>
             {hasProjects
               ? L("关联目录及其一级子目录中未发现 Git 仓库", "No Git repositories in linked folders or their immediate children")
@@ -381,8 +381,8 @@ export function StorageBrowser(p: StorageBrowserProps) {
           </button>
         </div>
       ) : (
-        <div className="storage-empty-matches storage-card">
-          <FolderSearch size={26} />
+        <div className="storage-empty-matches">
+          <FolderSearch size={20} />
           <b>{L("没有匹配的项目", "No matching items")}</b>
           <button
             type="button"

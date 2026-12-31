@@ -148,6 +148,10 @@
   flex-wrap: wrap;
 }
 
+.agent-profile-pane .tpl-profile-bar {
+  margin-left: -8px;
+}
+
 .tpl-inline-panel {
   border: 1px solid var(--hairline);
   border-radius: 10px;

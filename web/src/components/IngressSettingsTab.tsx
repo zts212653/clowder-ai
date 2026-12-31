@@ -238,11 +238,11 @@ function useIngressCopyAndHelpers(freshToken: { sourceId: string; token: string 
     ],
     [L],
   );
-  const modeMeta = useMemo<Record<EventMode, { short: string; label: string; cls: string }>>(
+  const modeMeta = useMemo<Record<EventMode, { short: string; label: string }>>(
     () => ({
-      wake: { short: L("唤醒猫", "Wake"), label: L("唤醒猫处理", "Wake agent"), cls: "wake" },
-      record: { short: L("仅留痕", "Log only"), label: L("仅留痕", "Log only"), cls: "record" },
-      notify: { short: L("喊我", "Notify"), label: L("直接喊我", "Notify me"), cls: "notify" },
+      wake: { short: L("唤醒猫", "Wake"), label: L("唤醒猫处理", "Wake agent") },
+      record: { short: L("仅留痕", "Log only"), label: L("仅留痕", "Log only") },
+      notify: { short: L("喊我", "Notify"), label: L("直接喊我", "Notify me") },
     }),
     [L],
   );
@@ -289,14 +289,17 @@ function IngressEditorView({
         back={{ label: L("返回", "Back"), onClick: s.backToList }}
         title={isNew ? L("新建收件口", "New ingress") : src?.name} onClose={onClose}
         actions={!isNew && src ? (
-          <button type="button" className={`ingress-toggle-pill${s.draft.enabled ? "" : " is-off"}`} onClick={() => void m.handleQuickToggleEnabled()}>
-            <span className={`ingress-dot${s.draft.enabled ? "" : " is-off"}`} />
-            <span>{s.draft.enabled ? L("已启用", "Enabled") : L("已停用", "Disabled")}</span>
-          </button>
+          <>
+            <span className="sec-head-note">{s.draft.enabled ? L("已启用", "Enabled") : L("已停用", "Disabled")}</span>
+            <button
+              type="button" role="switch" aria-checked={s.draft.enabled} aria-label={L("启用收件口", "Enable ingress")}
+              className={`toggle-switch${s.draft.enabled ? " is-on" : ""}`} onClick={() => void m.handleQuickToggleEnabled()}
+            />
+          </>
         ) : undefined}
       />
       <div className="ingress-wrap">
-        <div className="ingress-scroll">
+        <div className="settings-body">
           {s.err && <div className="msg-error" style={{ marginLeft: 0 }}>{s.err}</div>}
           {!isNew && src && (
             <IngressTokenBanner
@@ -384,7 +387,7 @@ export function IngressSettingsTab({ agents, projects, onClose }: IngressSetting
         ) : undefined}
       />
       <div className="ingress-wrap">
-        <div className="ingress-scroll">
+        <div className="settings-body">
           {s.err && <div className="msg-error" style={{ marginLeft: 0 }}>{s.err}</div>}
           <IngressTokenBanner freshToken={s.freshToken} copiedKey={s.copiedKey} onCopy={s.copyText} onDismiss={() => s.setFreshToken(null)} />
           {s.loading ? (
@@ -394,12 +397,14 @@ export function IngressSettingsTab({ agents, projects, onClose }: IngressSetting
               <div className="empty-stage-ico"><Webhook size={20} /></div>
               <div className="empty-stage-title">{L("还没有外部 HTTP 收件口", "No HTTP event ingresses yet")}</div>
               <div className="empty-stage-desc">{L("为 GitHub、监控告警或第三方服务创建独立收件口，支持独立鉴权、幂等去重与唤醒限流。", "Create isolated endpoints for GitHub, alerts, or third-party webhooks with per-source auth, deduplication, and wake rate limits.")}</div>
-              <button type="button" className="btn primary" onClick={s.openNew}><Plus size={14} /><span>{L("新建收件口", "New ingress")}</span></button>
+              <div className="empty-stage-actions">
+                <button type="button" className="btn primary" onClick={s.openNew}><Plus size={14} /><span>{L("新建收件口", "New ingress")}</span></button>
+              </div>
               <div className="ingress-empty-foot">{L("对外暴露反代时只需转发", "When exposing via reverse proxy, only forward")} <code>/api/v1/ingest/*</code></div>
             </div>
           ) : (
             <>
-              <div className="inset-group ingress-list-group">
+              <div className="inset-group">
                 {s.sources.map((src, idx) => (
                   <IngressSourceRow
                     key={src.id} src={src} idx={idx} modeMeta={modeMeta} projects={projects}

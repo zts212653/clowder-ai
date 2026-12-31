@@ -254,7 +254,7 @@ export function StorageSummaryCard({
     : L("0 项", "0 items");
 
   return (
-    <section className="storage-card storage-summary">
+    <section className="storage-summary">
       {scanning && (
         <div className="storage-card-progress" aria-hidden="true">
           <div className="storage-card-progress-fill" />
@@ -325,7 +325,7 @@ export function StorageSummaryCard({
           </button>
           <button
             type="button"
-            className="btn btn-sm storage-rec-btn"
+            className="btn btn-sm subtle"
             disabled={!recommendedCount || busy || scanning}
             onClick={onSelectRecommended}
           >
@@ -349,7 +349,7 @@ export function StorageSummaryCard({
           {hasReadyAgent ? (
             <button
               type="button"
-              className="btn btn-sm soft"
+              className="btn btn-sm subtle"
               disabled={!canAnalyze || busy}
               onClick={onAnalyze}
             >

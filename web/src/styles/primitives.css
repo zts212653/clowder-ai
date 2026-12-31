@@ -383,6 +383,7 @@
   background: transparent;
   color: var(--ink-2);
   box-shadow: none;
+  font-weight: 400;
 }
 
 .btn.ghost:hover:not(:disabled) {
@@ -422,12 +423,14 @@
 
 .btn.danger-ghost {
   background: transparent;
-  color: var(--danger);
+  color: var(--ink-2);
   box-shadow: none;
+  font-weight: 400;
 }
 
 .btn.danger-ghost:hover:not(:disabled) {
   background: var(--danger-tint);
+  color: var(--danger);
 }
 
 .btn.danger-fill {
@@ -519,40 +522,6 @@
 
 .seg.seg-full .seg-btn {
   flex: 1;
-}
-
-/* 内容分组名：左边名字和一句范围，右边组内操作，压一条细线后直接接行 */
-.sec-head {
-  min-height: 40px;
-  margin-top: 32px;
-  padding: 4px 0;
-  border-bottom: 1px solid var(--hairline);
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  flex-shrink: 0;
-  font-size: var(--text-md);
-  font-weight: 500;
-  color: var(--ink-strong);
-}
-
-.sec-head:first-child {
-  margin-top: 0;
-}
-
-.sec-head-note {
-  font-size: var(--text-sm);
-  font-weight: 400;
-  color: var(--ink-2);
-}
-
-.sec-head-actions {
-  margin: 0 -8px 0 auto;
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
 }
 
 .agent-avatar-wrap {
@@ -1145,12 +1114,7 @@
 }
 
 .empty-stage-ico {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: var(--card);
-  box-shadow: var(--card-shadow);
-  color: var(--ink-2);
+  color: var(--ink-3);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1159,22 +1123,22 @@
 
 .empty-stage-title {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
+  font-size: var(--text-md);
+  font-weight: 500;
   color: var(--ink-strong);
 }
 
 .empty-stage-desc {
   margin: 0;
   max-width: 380px;
-  font-size: 0.89286rem;
-  line-height: 1.55;
-  color: var(--ink-3);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
 }
 
 .empty-stage-desc code {
   font-family: var(--font-code);
-  font-size: 0.85714rem;
+  font-size: inherit;
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--subtle);
@@ -1182,7 +1146,7 @@
 }
 
 .empty-stage-actions {
-  margin-top: 6px;
+  margin-top: 8px;
   display: flex;
   align-items: center;
   justify-content: center;

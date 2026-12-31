@@ -23,12 +23,6 @@ export function formatProtocolLabel(protocol: string, locale?: Locale): string {
     : tr("OpenAI 兼容", "OpenAI-compatible", locale);
 }
 
-export function keyDotClass(k: APIProviderKeyView): string {
-  if (k.probe?.invalid) return "is-danger";
-  if (k.active) return "is-green";
-  return "is-muted";
-}
-
 export function SyncHint({ targets, preset }: { targets: APIProviderTarget[]; preset: string }) {
   const { L } = useI18n();
   const [result, setResult] = useState("");
@@ -304,16 +298,15 @@ export function APIProviderKeyCard({
   const { L } = useI18n();
 
   return (
-    <div className="acct-card">
+    <div className="acct-card unit-box">
       <div className="acct-card-main">
         <div className="acct-card-top">
           <div className="acct-card-who">
-            <span className={`acct-dot ${keyDotClass(k)}`} />
             <div className="acct-card-name-wrap">
               <div className="acct-card-name-line">
                 <span className="acct-card-name" title={k.alias}>{k.alias}</span>
-                <span className="acct-chip is-neutral">{formatProtocolLabel(provider.protocol, resolvedLocale)}</span>
-                {k.active && <span className="acct-chip is-blue">{L("默认", "Default")}</span>}
+                <span className="acct-chip">{formatProtocolLabel(provider.protocol, resolvedLocale)}</span>
+                {k.active && <span className="acct-chip">{L("默认", "Default")}</span>}
                 {k.probe?.invalid && <span className="acct-chip is-danger">{L("无效", "Invalid")}</span>}
               </div>
               <div className="acct-card-email acct-mono-sub">{k.maskedKey}</div>
@@ -339,7 +332,7 @@ export function APIProviderKeyCard({
               </span>
             )}
             {!k.active && (
-              <button type="button" className="btn primary btn-sm" disabled={busyActiveKeyId !== ""} onClick={onSetActiveKey}>
+              <button type="button" className="btn btn-sm" disabled={busyActiveKeyId !== ""} onClick={onSetActiveKey}>
                 {busyActiveKeyId === k.id ? L("切换中...", "Switching…") : L("设为默认", "Set default")}
               </button>
             )}

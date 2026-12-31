@@ -83,7 +83,7 @@
     grid-template-areas: "sample title actions" "label label slider";
     gap: 8px;
   }
-  .wallpaper-sample { min-height: 40px; border-radius: 7px; }
+  .wallpaper-sample { min-height: 40px; border-radius: var(--r-sm); }
   .wallpaper-actions { gap: 2px; }
   .btn.wallpaper-choose { padding: 5px 8px; }
   .wallpaper-slider { gap: 5px; }
