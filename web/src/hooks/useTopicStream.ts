@@ -456,19 +456,19 @@ function useTopicPagination(params: {
   return { loadOlderMessages, loadMessagesToSeq, backfillToAnchor };
 }
 
-type LastReadSyncState = {
+export type LastReadSyncState = {
   topicId: string;
   seq: number;
   updatedAt: string;
   attempts: number;
 };
 
-function useAuthoritativeTopicRead(params: {
+export function useAuthoritativeTopicRead(params: {
   activeViewedTopicId: string | null;
   activeTopic: Topic | null;
   topics: Topic[];
   topicMessages: TopicMessagesState;
-  creatingNewTopicRef: React.RefObject<boolean>;
+  creatingNewTopicRef?: React.RefObject<boolean>;
   manuallyUnreadTopicId?: string | null;
   lastReadSyncRef: React.MutableRefObject<LastReadSyncState | null>;
   markReadIfVisible: (topicId: string, upToSeq?: number) => Promise<boolean> | boolean | void;
@@ -486,7 +486,7 @@ function useAuthoritativeTopicRead(params: {
   }, [activeViewedTopicId, topicMessages.topicId, topicMessages.authoritative, topicMessages.items]);
 
   useEffect(() => {
-    if (!activeViewedTopicId || creatingNewTopicRef.current) return;
+    if (!activeViewedTopicId || creatingNewTopicRef?.current) return;
     const clearLastSync = () => {
       if (lastReadSyncRef.current?.topicId === activeViewedTopicId) lastReadSyncRef.current = null;
     };

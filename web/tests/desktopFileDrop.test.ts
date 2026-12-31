@@ -330,3 +330,76 @@ test("social chat (forceUpload) uploads dropped files as attachments instead of 
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(staleComposer.added.length, 0);
 });
+
+test("dual chat drop targets route native and Windows drops exclusively by targetId", async (t) => {
+  const fakeWindow: Record<string, unknown> = {
+    chrome: {
+      webview: {
+        postMessage: () => {},
+        postMessageWithAdditionalObjects: () => {},
+      },
+    },
+  };
+  const leftTarget = makeFakeDropTarget("chat", "chat-pane-left");
+  const rightTarget = makeFakeDropTarget("chat", "chat-pane-right");
+  let pointHit: ReturnType<typeof makeFakeDropTarget> | null = rightTarget;
+  stubGlobals(t, fakeWindow, { elementFromPoint: () => pointHit });
+
+  // Simulate a bridge that omits targetId in its response: bridge wrapper must preserve hit/pending targetId.
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({ items: [{ path: "/tmp/secret.txt", name: "secret.txt", isDir: false }], target: "chat" }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    )) as typeof fetch;
+
+  setDesktopBridgeForTest({
+    bridgeUrl: "http://127.0.0.1:49997",
+    token: "desk-secret",
+    platform: "darwin",
+    canOpenSettings: true,
+    supportsFileDrop: true,
+  });
+
+  const leftHits: string[] = [];
+  const rightHits: string[] = [];
+  t.after(
+    subscribeDesktopFilesDropped((ev) => {
+      if (ev.target === "chat" && ev.targetId === "chat-pane-left") leftHits.push(ev.items[0].path);
+      if (ev.target === "chat" && ev.targetId === "chat-pane-right") rightHits.push(ev.items[0].path);
+    }),
+  );
+
+  const wails = fakeWindow._wails as { handlePlatformFileDrop: (f: unknown, x: number, y: number) => void };
+  // Drop on right pane -> only right pane receives it; left stays clean.
+  pointHit = rightTarget;
+  wails.handlePlatformFileDrop(["/tmp/secret.txt"], 900, 500);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(rightHits, ["/tmp/secret.txt"]);
+  assert.deepEqual(leftHits, []);
+
+  // Windows WebView2 drop when elementFromPoint misses -> falls back to pending targetId.
+  pointHit = null;
+  const winDrop = makeMutableDataTransfer([new File([new Uint8Array([1])], "win.txt", { type: "text/plain" })]);
+  handleComposerFileDrop({
+    dataTransfer: winDrop.dt,
+    clientX: 900,
+    clientY: 500,
+    target: "chat",
+    targetId: "chat-pane-right",
+    composer: makeFakeComposer().handle,
+    setNotice: () => {},
+    L: (zh) => zh,
+  });
+  winDrop.clear();
+  wails.handlePlatformFileDrop(["C:\\tmp\\win.txt"], 900, 500);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(rightHits.length, 2);
+  assert.deepEqual(leftHits, []);
+
+  // Drop on left pane -> only left pane receives it.
+  pointHit = leftTarget;
+  wails.handlePlatformFileDrop(["/tmp/public.txt"], 300, 500);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(leftHits.length, 1);
+  assert.equal(rightHits.length, 2);
+});

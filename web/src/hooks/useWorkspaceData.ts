@@ -106,11 +106,8 @@ function useTopicReadState(params: {
     }
   }, [knownTopicsRef, lastPingNoteByTopicRef, setTopics]);
 
-  const markReadIfVisible = useCallback(
+  const commitTopicRead = useCallback(
     async (topicId: string, upToSeq?: number): Promise<boolean> => {
-      if (manuallyUnreadTopicIdRef.current === topicId) return false;
-      const ctx = getCurrentFocusContext();
-      if (!ctx.windowFocused || ctx.viewedTopicId !== topicId) return false;
       try {
         const updated = await api.markTopicRead(topicId, upToSeq);
         syncKnownTopicRead(knownTopicsRef.current, updated, lastPingNoteByTopicRef.current);
@@ -120,7 +117,26 @@ function useTopicReadState(params: {
         return false;
       }
     },
-    [getCurrentFocusContext, knownTopicsRef, lastPingNoteByTopicRef, setTopics],
+    [knownTopicsRef, lastPingNoteByTopicRef, setTopics],
+  );
+
+  const markReadIfVisible = useCallback(
+    async (topicId: string, upToSeq?: number): Promise<boolean> => {
+      if (manuallyUnreadTopicIdRef.current === topicId) return false;
+      const ctx = getCurrentFocusContext();
+      if (!ctx.windowFocused || ctx.viewedTopicId !== topicId) return false;
+      return commitTopicRead(topicId, upToSeq);
+    },
+    [getCurrentFocusContext, commitTopicRead],
+  );
+
+  const markSecondaryTopicReadIfFocused = useCallback(
+    async (topicId: string, upToSeq?: number): Promise<boolean> => {
+      if (manuallyUnreadTopicIdRef.current === topicId) return false;
+      if (!getCurrentFocusContext().windowFocused) return false;
+      return commitTopicRead(topicId, upToSeq);
+    },
+    [getCurrentFocusContext, commitTopicRead],
   );
 
   const clearManualUnread = useCallback(() => {
@@ -137,6 +153,7 @@ function useTopicReadState(params: {
     handleMarkTopicRead,
     handleMarkTopicsRead,
     markReadIfVisible,
+    markSecondaryTopicReadIfFocused,
   };
 }
 

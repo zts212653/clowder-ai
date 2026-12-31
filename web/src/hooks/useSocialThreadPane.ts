@@ -23,6 +23,7 @@ import {
   collectDerivedPrivateTopics,
   getSocialThreadMaxWidth,
   resolveActiveThreadTopicId,
+  resolvePinnedThreadTopic,
   type SocialThreadViewMode,
 } from "../lib/socialThreadPane";
 import { toast } from "../lib/toast";
@@ -228,23 +229,32 @@ export function useSocialThreadPane(opts: UseSocialThreadPaneOptions) {
     if (prevSocialIdRef.current === socialTopicId) return;
     prevSocialIdRef.current = socialTopicId;
     if (open) {
-      const nextId = resolveActiveThreadTopicId({ derivedTopics, rememberedId: selectedByChat[socialTopicId], allTopics });
-      setViewMode(nextId ? "detail" : "list");
+      const nextId = resolveActiveThreadTopicId({
+        derivedTopics,
+        rememberedId: selectedByChat[socialTopicId],
+        allTopics,
+      });
+      if (nextId) {
+        setSelectedByChat((prev) =>
+          prev[socialTopicId] === nextId ? prev : { ...prev, [socialTopicId]: nextId },
+        );
+        setViewMode("detail");
+      } else {
+        setViewMode("list");
+      }
     }
   }, [isSocial, socialTopicId, open, derivedTopics, selectedByChat, allTopics]);
 
-  const activeThreadTopicId = useMemo(
-    () => (isSocial ? resolveActiveThreadTopicId({ derivedTopics, rememberedId: selectedByChat[socialTopicId], allTopics }) : null),
-    [isSocial, derivedTopics, selectedByChat, socialTopicId, allTopics],
+  const pinnedThreadTopicId = isSocial ? (selectedByChat[socialTopicId] ?? "").trim() || null : null;
+  const activeThreadTopic = useMemo(
+    () =>
+      resolvePinnedThreadTopic({
+        pinnedId: pinnedThreadTopicId,
+        derivedTopics,
+        allTopics,
+      }),
+    [pinnedThreadTopicId, derivedTopics, allTopics],
   );
-  const activeThreadTopic = useMemo(() => {
-    if (!activeThreadTopicId) return null;
-    return (
-      derivedTopics.find((t) => t.id === activeThreadTopicId) ??
-      allTopics.find((t) => t.id === activeThreadTopicId && !t.archived && !isSocialChatTopic(t)) ??
-      null
-    );
-  }, [activeThreadTopicId, derivedTopics, allTopics]);
 
   const actions = useSocialThreadActions({
     isSocial, socialTopicId, topicsRef: opts.topicsRef, knownTopicsRef: opts.knownTopicsRef,
@@ -269,9 +279,20 @@ export function useSocialThreadPane(opts: UseSocialThreadPaneOptions) {
       rememberedId: selectedByChat[socialTopicId],
       allTopics,
     });
-    setViewMode(resolved ? "detail" : "list");
+    if (resolved) {
+      setSelectedByChat((prev) =>
+        prev[socialTopicId] === resolved ? prev : { ...prev, [socialTopicId]: resolved },
+      );
+      setViewMode("detail");
+    } else {
+      setViewMode("list");
+    }
     setOpen(true);
   }, [isSocial, open, onCloseInspectorOrScene, derivedTopics, selectedByChat, socialTopicId, allTopics]);
+
+  const focusThreadComposer = useCallback(() => {
+    setFocusThreadComposerTick((n) => n + 1);
+  }, []);
 
   const closeThread = useCallback(() => setOpen(false), []);
   const openThreadList = useCallback(() => {
@@ -303,6 +324,7 @@ export function useSocialThreadPane(opts: UseSocialThreadPaneOptions) {
     effectiveWidth,
     maxWidth,
     focusThreadComposerTick,
+    focusThreadComposer,
     toggleThread,
     closeThread,
     openThreadList,

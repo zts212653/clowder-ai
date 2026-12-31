@@ -137,12 +137,13 @@ export function extractDroppedFiles(dt: DataTransfer): {
 }
 
 export function handleComposerFileDrop({
-  dataTransfer, clientX, clientY, target, composer, setNotice, L, forceUpload,
+  dataTransfer, clientX, clientY, target, targetId, composer, setNotice, L, forceUpload,
 }: {
   dataTransfer: DataTransfer;
   clientX: number;
   clientY: number;
   target: "chat" | "draft";
+  targetId?: string;
   composer: ComposerHandle | null;
   setNotice: (msg: string) => void;
   L: (zh: string, en: string) => string;
@@ -172,7 +173,7 @@ export function handleComposerFileDrop({
     return;
   }
   if (!canUseWindowsWebViewFileDrop()) return; // macOS / Linux native drop calls window._wails.handlePlatformFileDrop.
-  if (shouldUploadDirectly || !dispatchWindowsWebViewFileDrop({ rawFiles, clientX, clientY, target, fallback: applyFallback })) {
+  if (shouldUploadDirectly || !dispatchWindowsWebViewFileDrop({ rawFiles, clientX, clientY, target, targetId, fallback: applyFallback })) {
     applyFallback();
   }
 }

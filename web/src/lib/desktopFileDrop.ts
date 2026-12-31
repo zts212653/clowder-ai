@@ -16,6 +16,7 @@ export interface DesktopFilesDroppedEvent {
 
 interface PendingWindowsDrop {
   target: string;
+  targetId?: string;
   fallback: () => void;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -94,6 +95,7 @@ export function dispatchWindowsWebViewFileDrop(opts: {
   clientX: number;
   clientY: number;
   target: string;
+  targetId?: string;
   fallback: () => void;
 }): boolean {
   const webview = typeof window !== "undefined" ? (window as unknown as WailsDropWindow).chrome?.webview : undefined;
@@ -102,6 +104,7 @@ export function dispatchWindowsWebViewFileDrop(opts: {
   takePendingWindowsDrop();
   const pending: PendingWindowsDrop = {
     target: opts.target,
+    targetId: opts.targetId?.trim() || undefined,
     fallback: opts.fallback,
     timer: setTimeout(() => {
       if (pendingWindowsDrop !== pending) return;
@@ -153,7 +156,7 @@ export function installWailsFileDropBridge(opts: {
     }
     const hit = findDropTargetAtPoint(x, y);
     const target = hit?.getAttribute(DROP_TARGET_ATTR)?.trim() || pending?.target || "";
-    const targetId = hit?.id?.trim() || "";
+    const targetId = hit?.id?.trim() || pending?.targetId || "";
     if (!hit && !pending?.target) return;
 
     const deliverFallback = () => {
@@ -176,8 +179,15 @@ export function installWailsFileDropBridge(opts: {
       .resolveDroppedFiles(paths, target, targetId)
       .then((resolved) => {
         const ev = normalizeFilesDroppedEvent(resolved);
-        if (ev) opts.onFilesDropped(ev);
-        else deliverFallback();
+        if (ev) {
+          opts.onFilesDropped({
+            ...ev,
+            target: ev.target || target || undefined,
+            targetId: ev.targetId || targetId || undefined,
+          });
+        } else {
+          deliverFallback();
+        }
       })
       .catch(deliverFallback);
   };

@@ -13,7 +13,6 @@ import {
 } from "../lib/api";
 import {
   DESKTOP_MESSAGES_PAGE_LIMIT,
-  maxPositiveSeq,
   mergePrependedMessages,
   minPositiveSeq,
 } from "../lib/historyWindow";
@@ -35,6 +34,7 @@ import {
   type TopicActiveState,
   type TopicMessagesState,
 } from "./topicStreamEcho";
+import { useAuthoritativeTopicRead, type LastReadSyncState } from "./useTopicStream";
 
 const EMPTY_MESSAGES: Message[] = [];
 const EMPTY_STRING_LIST: string[] = [];
@@ -42,7 +42,11 @@ const EMPTY_ACTIVE_STATES: Record<string, ActiveAgentState> = {};
 
 export interface UseQuickTopicStreamOptions {
   topic: Topic | null;
+  topics: Topic[];
+  windowFocused: boolean;
+  manuallyUnreadTopicId?: string | null;
   senderName: string;
+  markReadIfVisible: (topicId: string, upToSeq?: number) => Promise<boolean> | boolean | void;
   onTopicUpdated?: (updated: Topic) => void;
   onTopicDeleted?: (topicId: string) => void;
 }
@@ -54,6 +58,7 @@ function useQuickTopicSubscription(params: {
   onTopicDeletedRef: React.RefObject<((topicId: string) => void) | undefined>;
   paginationEpochRef: React.MutableRefObject<number>;
   paginationLockRef: React.MutableRefObject<{ topicId: string; token: number } | null>;
+  lastReadSyncRef: React.MutableRefObject<LastReadSyncState | null>;
   controllerRef: React.MutableRefObject<ReturnType<typeof createTopicStreamController> | null>;
   retryRef: React.MutableRefObject<(() => void) | null>;
   setMessagesState: React.Dispatch<React.SetStateAction<TopicMessagesState>>;
@@ -63,11 +68,12 @@ function useQuickTopicSubscription(params: {
 }) {
   const {
     topicId, activeTopicIdRef, onTopicUpdatedRef, onTopicDeletedRef,
-    paginationEpochRef, paginationLockRef, controllerRef, retryRef,
+    paginationEpochRef, paginationLockRef, lastReadSyncRef, controllerRef, retryRef,
     setMessagesState, setActiveState, setQueue, setApprovals,
   } = params;
 
   useEffect(() => {
+    lastReadSyncRef.current = null;
     if (!topicId) {
       controllerRef.current = null;
       retryRef.current = null;
@@ -77,7 +83,8 @@ function useQuickTopicSubscription(params: {
     }
 
     let cancelled = false;
-    let initialSnapshotStarted = false;
+    let sseReadyOnce = false;
+    let initialFallbackTried = false;
     const topicCacheKey = `${VIEW_CACHE_KEYS.topicMessagesPrefix}${topicId}`;
     const cached = getCached<CachedTopicData>(topicCacheKey);
     paginationEpochRef.current += 1;
@@ -122,28 +129,39 @@ function useQuickTopicSubscription(params: {
     });
     controllerRef.current = controller;
 
-    const triggerInitial = () => {
-      if (cancelled || initialSnapshotStarted) return;
-      initialSnapshotStarted = true;
-      void controller.syncMessagesSnapshot();
+    const triggerFallback = () => {
+      if (cancelled || sseReadyOnce || initialFallbackTried) return;
+      initialFallbackTried = true;
+      void controller.syncMessagesSnapshot({ authoritative: false });
     };
     retryRef.current = () => {
       if (cancelled) return;
       setMessagesState((prev) => (prev.topicId === topicId ? { ...prev, loadError: false } : prev));
-      void controller.syncMessagesSnapshot();
+      void controller.syncMessagesSnapshot({ authoritative: sseReadyOnce });
     };
 
-    const fallbackTimer = window.setTimeout(triggerInitial, COLD_SSE_READY_FALLBACK_MS);
+    const fallbackTimer = window.setTimeout(triggerFallback, COLD_SSE_READY_FALLBACK_MS);
     const unsubscribe = subscribeTopicEvents(topicId, {
       onReady: () => {
+        if (cancelled) return;
         window.clearTimeout(fallbackTimer);
-        triggerInitial();
+        sseReadyOnce = true;
+        void controller.syncMessagesSnapshot({ authoritative: true });
       },
       onReconnect: () => {
-        if (!cancelled) void controller.syncMessagesSnapshot({ authoritative: true });
+        if (cancelled) return;
+        sseReadyOnce = true;
+        void controller.syncMessagesSnapshot({ authoritative: true, suspendAuthoritative: true });
       },
       onResync: () => {
-        if (!cancelled) void controller.syncMessagesSnapshot({ authoritative: true });
+        if (!cancelled) {
+          void controller.syncMessagesSnapshot({ authoritative: sseReadyOnce, suspendAuthoritative: true });
+        }
+      },
+      onError: () => {
+        if (cancelled || sseReadyOnce || initialFallbackTried) return;
+        window.clearTimeout(fallbackTimer);
+        triggerFallback();
       },
       ...buildCoreTopicMessageHandlers({ dispatchStreamEvent: controller.dispatchStreamEvent }),
       onTopicUpdated: (updated) => onTopicUpdatedRef.current?.(updated),
@@ -167,7 +185,7 @@ function useQuickTopicSubscription(params: {
     };
   }, [
     topicId, activeTopicIdRef, onTopicUpdatedRef, onTopicDeletedRef,
-    paginationEpochRef, paginationLockRef, controllerRef, retryRef,
+    paginationEpochRef, paginationLockRef, lastReadSyncRef, controllerRef, retryRef,
     setMessagesState, setActiveState, setQueue, setApprovals,
   ]);
 }
@@ -178,7 +196,11 @@ function useQuickTopicSubscription(params: {
  */
 export function useQuickTopicStream({
   topic,
+  topics,
+  windowFocused,
+  manuallyUnreadTopicId,
   senderName,
+  markReadIfVisible,
   onTopicUpdated,
   onTopicDeleted,
 }: UseQuickTopicStreamOptions) {
@@ -191,7 +213,7 @@ export function useQuickTopicStream({
   onTopicDeletedRef.current = onTopicDeleted;
 
   const [messagesState, setMessagesState] = useState<TopicMessagesState>({
-    topicId: null, items: [], loaded: false, hasMore: false, oldestSeq: 0, loadingOlder: false,
+    topicId: null, items: [], loaded: false, authoritative: false, hasMore: false, oldestSeq: 0, loadingOlder: false, syncEpoch: 0,
   });
   const [activeState, setActiveState] = useState<TopicActiveState>({
     topicId: null, agents: [], states: {},
@@ -201,12 +223,13 @@ export function useQuickTopicStream({
 
   const paginationEpochRef = useRef(0);
   const paginationLockRef = useRef<{ topicId: string; token: number } | null>(null);
+  const lastReadSyncRef = useRef<LastReadSyncState | null>(null);
   const controllerRef = useRef<ReturnType<typeof createTopicStreamController> | null>(null);
   const retryRef = useRef<(() => void) | null>(null);
 
   useQuickTopicSubscription({
     topicId, activeTopicIdRef, onTopicUpdatedRef, onTopicDeletedRef,
-    paginationEpochRef, paginationLockRef, controllerRef, retryRef,
+    paginationEpochRef, paginationLockRef, lastReadSyncRef, controllerRef, retryRef,
     setMessagesState, setActiveState, setQueue, setApprovals,
   });
 
@@ -217,15 +240,15 @@ export function useQuickTopicStream({
   const resolvedMessagesRef = useRef<readonly Message[]>(resolvedMessages);
   resolvedMessagesRef.current = resolvedMessages;
 
-  const latestSeq = maxPositiveSeq(resolvedMessages);
-  const lastMarkedRef = useRef<{ topicId: string; seq: number } | null>(null);
-  useEffect(() => {
-    if (!topicId || !topic || latestSeq <= 0) return;
-    if (lastMarkedRef.current?.topicId === topicId && lastMarkedRef.current.seq >= latestSeq) return;
-    if ((topic.unreadCount ?? 0) === 0 && (topic.lastReadSeq ?? 0) >= latestSeq) return;
-    lastMarkedRef.current = { topicId, seq: latestSeq };
-    void api.markTopicRead(topicId, latestSeq).then((u) => onTopicUpdatedRef.current?.(u)).catch(() => {});
-  }, [topicId, topic, latestSeq]);
+  useAuthoritativeTopicRead({
+    activeViewedTopicId: topicId && windowFocused ? topicId : null,
+    activeTopic: topic,
+    topics,
+    topicMessages: messagesState,
+    manuallyUnreadTopicId,
+    lastReadSyncRef,
+    markReadIfVisible,
+  });
 
   const scopeKey = topicId ? buildOptimisticScopeKey(relayClient.getActiveHostId(), topicId) : "";
   const pendingOutgoing = useOptimisticMessages(scopeKey);
