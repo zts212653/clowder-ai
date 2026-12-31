@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -106,6 +107,30 @@ func (e *Engine) topicDrainLock(topicID string) *sync.Mutex {
 		e.topicDrain.locks[topicID] = m
 	}
 	return m
+}
+
+// Pending triggers belong to a later turn, even if another target has already received them.
+func (e *Engine) pendingQueuedSourceIDsForAgent(ctx context.Context, topicID, agentID, currentTriggerID string) map[string]bool {
+	ids := make(map[string]bool)
+	qs, err := e.store.GetTopicQueueState(ctx, topicID)
+	if err != nil {
+		applog.Warn("engine", "queue.prompt_state_failed", "topic", applog.ShortID(topicID), "err", err)
+	}
+	for _, item := range qs.Items {
+		if item.SourceMessageID != "" && slices.Contains(item.PendingTargets, agentID) {
+			ids[item.SourceMessageID] = true
+		}
+	}
+	e.mu.Lock()
+	if s := e.slots[slotKey{topicID: topicID, agentID: agentID}]; s != nil {
+		for _, task := range s.queue {
+			ids[task.trigger.ID] = true
+		}
+	}
+	e.mu.Unlock()
+	delete(ids, "")
+	delete(ids, currentTriggerID)
+	return ids
 }
 
 func (e *Engine) buildQueueSnapshot(ctx context.Context, topicID string) (TopicQueueSnapshot, error) {

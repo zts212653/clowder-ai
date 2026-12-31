@@ -683,6 +683,10 @@ func newQuietDMFixture(t *testing.T) *quietDMFixture {
 	f := &quietDMFixture{started: make(chan struct{}), release: make(chan struct{})}
 	f.eng, f.st = setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, _ <-chan string, emit func(runtime.Event)) {
 		if req.Trigger != nil && req.Trigger.Channel == string(store.ChannelDM) {
+			if req.Trigger.Content != "DM-HOLD-BODY" {
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "DM-PROMPT:" + req.Prompt})
+				return
+			}
 			close(f.started)
 			select {
 			case <-f.release:
@@ -727,26 +731,47 @@ func TestPublicMessageQueuesBehindQuietDM(t *testing.T) {
 		t.Fatalf("no-@ message must route to public fallback claude: %+v", u3.Routing)
 	}
 	u1 := mustPostInput(t, f.eng, PostInput{TopicID: topicB.ID, Content: "@codex 公屏排队消息"})
-	if len(u1.Routing.SteeredAgentIDs) != 0 || len(u1.Routing.InterruptedAgentIDs) != 0 || u1.QueuedEntry == nil {
-		t.Fatalf("auto public msg must queue behind DM: routing=%+v queued=%+v", u1.Routing, u1.QueuedEntry)
-	}
-	if !strings.Contains(u1.Message.RoutingNote, "发送时 Codex 正在处理私聊，消息已排队") || strings.Contains(u1.Message.RoutingNote, "结束后自动回复") || strings.Contains(u1.Message.RoutingNote, "不支持回合中引导") {
-		t.Fatalf("unexpected DM queue routing note: %q", u1.Message.RoutingNote)
-	}
-	if seen, _ := f.st.ListSeenMessageIDs(ctx, topicB.ID, "codex"); seen[u1.Message.ID] {
-		t.Fatalf("queued public message must not be marked seen before DM ends")
-	}
 	u2 := mustPostInput(t, f.eng, PostInput{TopicID: topicB.ID, Content: "@codex 显式插话消息", Delivery: DeliverySteer})
-	if len(u2.Routing.SteeredAgentIDs) != 0 || u2.QueuedEntry == nil || !strings.Contains(u2.Message.RoutingNote, "发送时 Codex 正在处理私聊，消息已排队") {
-		t.Fatalf("explicit steer must queue behind DM: routing=%+v note=%q", u2.Routing, u2.Message.RoutingNote)
+	cancel := mustPostInput(t, f.eng, PostInput{TopicID: topicB.ID, Content: "@codex 取消的待办"})
+	for _, u := range []PostResult{u1, u2, cancel} {
+		if !u.Queued || u.Message.ID != "" || u.QueuedEntry == nil || !u.QueuedEntry.CanRecall() || len(u.Routing.SteeredAgentIDs)+len(u.Routing.InterruptedAgentIDs) != 0 {
+			t.Fatalf("expected recallable deferred message: %+v", u)
+		}
 	}
+	for _, m := range mustMessages(t, f.st, topicB.ID) {
+		if m.SenderType == store.SenderUser && m.ID != u3.Message.ID {
+			t.Fatalf("premature public message: %+v", m)
+		}
+	}
+	_, err = f.eng.DeleteTopicQueueEntry(ctx, topicB.ID, cancel.QueuedEntry.ID, false)
+	mustNoErr(t, err)
 	close(f.release)
 	f.eng.Wait()
 	if f.canceled.Load() {
 		t.Fatalf("DM turn must not be interrupted by public messages")
 	}
-	publicReplies := 0
+	publicReplies, queuedUsers := 0, 0
+	var firstID string
+	firstAnswered := false
 	for _, m := range mustMessages(t, f.st, topicB.ID) {
+		if strings.Contains(m.Content, "取消的待办") {
+			t.Fatalf("cancelled message resurfaced: %+v", m)
+		}
+		if m.SenderType == store.SenderUser && m.ID != u3.Message.ID {
+			queuedUsers++
+			if m.Content == u1.QueuedEntry.Content {
+				firstID = m.ID
+			}
+			if !strings.Contains(m.RoutingNote, "发送时 Codex 正在处理私聊，消息已排队") {
+				t.Fatalf("missing DM queue note: %+v", m)
+			}
+		}
+		if firstID != "" && m.TriggerMessageID == firstID {
+			firstAnswered = strings.Contains(m.Content, "公屏排队消息")
+			if strings.Contains(m.Content, "显式插话消息") {
+				t.Fatal("first prompt contains second queued message")
+			}
+		}
 		if m.SenderType == store.SenderAgent && m.Status == store.StatusComplete {
 			if m.Channel == store.ChannelDM && strings.HasPrefix(m.Content, "PUBLIC-REPLY:") {
 				t.Fatalf("public reply leaked into DM message: %q", m.Content)
@@ -756,8 +781,8 @@ func TestPublicMessageQueuesBehindQuietDM(t *testing.T) {
 			}
 		}
 	}
-	if publicReplies != 3 {
-		t.Fatalf("expected 3 public replies (2 queued + 1 immediate), got %d", publicReplies)
+	if !firstAnswered || queuedUsers != 2 || publicReplies != 3 {
+		t.Fatalf("first answered=%v queued users=%d public replies=%d", firstAnswered, queuedUsers, publicReplies)
 	}
 	mirrored := false
 	for _, m := range mustMessages(t, f.st, topicA.ID) {
@@ -770,6 +795,53 @@ func TestPublicMessageQueuesBehindQuietDM(t *testing.T) {
 	}
 	if !mirrored {
 		t.Fatalf("expected cross-topic DM reply mirrored to origin topic")
+	}
+}
+
+func TestQuietDMExcludesPendingTriggers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newQuietDMFixture(t)
+	tp := mustTopicTitle(t, f.st, "pending triggers")
+	f.startDM(t, tp.ID, "")
+	_, err := f.eng.SetTopicQueuePaused(ctx, tp.ID, true, "hold")
+	mustNoErr(t, err)
+	u := mustPostInput(t, f.eng, PostInput{TopicID: tp.ID, Content: "@codex pending-event", ExternalEvent: &store.EventMeta{}})
+	if u.Message.ID == "" || u.QueuedEntry == nil || u.QueuedEntry.SourceMessageID != u.Message.ID {
+		t.Fatalf("expected persisted event in queue: %+v", u)
+	}
+	for _, content := range []string{"second-dm", "third-dm"} {
+		m, err := f.st.CreateMessage(ctx, store.Message{TopicID: tp.ID, Channel: store.ChannelDM, SenderType: store.SenderAgent, AgentID: "claude", RecipientAgentID: "codex", Content: content, Status: store.StatusComplete})
+		mustNoErr(t, err)
+		mustNoErr(t, f.eng.enqueue(queuedTask{topicID: tp.ID, agentID: "codex", trigger: m, replyChannel: store.ChannelDM, replyToAgentID: "claude"}))
+	}
+	close(f.release)
+	f.eng.Wait()
+	seen, err := f.st.ListSeenMessageIDs(ctx, tp.ID, "codex")
+	mustNoErr(t, err)
+	if seen[u.Message.ID] {
+		t.Fatal("DM marked pending event seen")
+	}
+	dms := 0
+	for _, m := range mustMessages(t, f.st, tp.ID) {
+		if strings.HasPrefix(m.Content, "DM-PROMPT:") {
+			dms++
+			if strings.Contains(m.Content, "pending-event") || (dms == 1 && strings.Contains(m.Content, "third-dm")) {
+				t.Fatalf("premature delivery: %s", m.Content)
+			}
+		}
+	}
+	_, err = f.eng.SetTopicQueuePaused(ctx, tp.ID, false, "")
+	mustNoErr(t, err)
+	f.eng.Wait()
+	replies := 0
+	for _, m := range mustMessages(t, f.st, tp.ID) {
+		if m.TriggerMessageID == u.Message.ID && m.Channel != store.ChannelDM && strings.Contains(m.Content, "pending-event") {
+			replies++
+		}
+	}
+	if dms != 2 || replies != 1 {
+		t.Fatalf("DM prompts=%d public replies=%d", dms, replies)
 	}
 }
 

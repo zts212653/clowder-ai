@@ -354,6 +354,9 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 	ctx := tr.ctx
 	task := tr.task
 	allMsgs, _ := e.store.ListMessages(ctx, task.topicID, 0)
+	if pending := e.pendingQueuedSourceIDsForAgent(ctx, task.topicID, tr.agent.ID, task.trigger.ID); len(pending) > 0 {
+		allMsgs = slices.DeleteFunc(allMsgs, func(m store.Message) bool { return pending[m.ID] })
+	}
 	// Defer parallel verdicts before computing both the prompt and its read watermark.
 	if g := task.parallel; g != nil && tr.channel != store.ChannelDM {
 		triggerID := firstNonEmpty(g.triggerID, task.trigger.ID)
