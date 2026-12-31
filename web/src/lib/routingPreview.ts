@@ -11,6 +11,7 @@ import {
   findInlineTokensInText,
 } from "./composerHighlight.ts";
 import { tr } from "./i18n.ts";
+import { getCached, setCached, VIEW_CACHE_KEYS } from "./viewCache.ts";
 
 export interface RoutingPreviewSummary {
   kind: "explicit" | "steer" | "fallback" | "empty";
@@ -293,8 +294,8 @@ export type TopicRoutingMeta = Pick<
 function fallbackShortTag(reason: string | undefined, targetCount: number): string {
   const r = (reason ?? "").trim();
   if (r.includes("统筹") || /\blead\b/i.test(r)) return tr("统筹", "Lead");
-  if (r.includes("上次") || /\blast\b/i.test(r)) return tr("上次", "Last");
-  if (r.includes("最近") || /\brecent\b/i.test(r)) return tr("最近", "Recent");
+  // Keep the history-based selection reason in the tooltip only.
+  if (r.includes("上次") || r.includes("最近") || /\b(last|recent)\b/i.test(r)) return "";
   if (r.includes("#ideate") || targetCount >= 2) return tr("并行", "Parallel");
   return tr("默认", "Default");
 }
@@ -451,6 +452,51 @@ export interface RoutingPreviewRequestSnapshot {
   topicId: string;
   draftText: string;
   refreshKey: string;
+}
+
+interface ConfirmedFallback {
+  refreshKey: string;
+  leadAgentId: string;
+  fromEmptyDraft: boolean;
+  targetAgentIds: string[];
+  reason?: string;
+}
+
+function isSingleFallback(decision: RoutingDecision | null): decision is RoutingDecision {
+  return decision?.layer === "fallback" && !decision.explicit && decision.targetAgentIds.length === 1;
+}
+
+// Only the server sees mentions outside the loaded page. Keep its default
+// across edits, including an explicit mention that is subsequently removed.
+export function rememberRoutingFallback(
+  { topicId, draftText, refreshKey }: RoutingPreviewRequestSnapshot,
+  leadAgentId: string,
+  decision: RoutingDecision,
+): void {
+  if (!isSingleFallback(decision)) return;
+  const { targetAgentIds, reason } = decision;
+  const prefix = VIEW_CACHE_KEYS.topicRoutingPreviewPrefix;
+  setCached<ConfirmedFallback>(
+    prefix + topicId,
+    { refreshKey, leadAgentId, fromEmptyDraft: draftText === "", targetAgentIds, reason },
+    { bucketPrefix: prefix, maxBucketEntries: 24 },
+  );
+}
+
+export function resolvePendingRoutingPreview(
+  local: RoutingDecision | null,
+  request: RoutingPreviewRequestSnapshot,
+  leadAgentId: string,
+  messagesCount: number,
+): RoutingDecision | null {
+  if (!isSingleFallback(local)) return local;
+  const cached = getCached<ConfirmedFallback>(VIEW_CACHE_KEYS.topicRoutingPreviewPrefix + request.topicId);
+  if (!cached || cached.leadAgentId !== leadAgentId) return local;
+  // Preserve the first paint on topic switch while history is still loading.
+  const initial = messagesCount === 0 && request.draftText === "" && cached.fromEmptyDraft;
+  if (!initial && cached.refreshKey !== request.refreshKey) return local;
+  // Mode and critique come from the current draft, even during the debounce.
+  return { ...local, targetAgentIds: cached.targetAgentIds, reason: cached.reason };
 }
 
 export interface RoutingPreviewRunOptions {

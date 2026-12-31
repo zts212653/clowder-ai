@@ -6,16 +6,15 @@ import {
   computeDraftRoutingPreview,
   computeTopicRoutingPreview,
   createRoutingPreviewScheduler,
+  rememberRoutingFallback,
+  resolvePendingRoutingPreview,
   sameRoutingDecision,
+  type RoutingPreviewRequestSnapshot,
   type RoutingPreviewScheduler,
 } from "../../lib/routingPreview";
 import { useUIStyle } from "../../lib/uiStyle";
-import { getCached, setCached, VIEW_CACHE_KEYS } from "../../lib/viewCache";
 
-interface RemoteRoutingSnapshot {
-  topicId: string;
-  draftText: string;
-  refreshKey: string;
+interface RemoteRoutingSnapshot extends RoutingPreviewRequestSnapshot {
   decision: RoutingDecision;
 }
 
@@ -82,28 +81,19 @@ function useRemoteRoutingPreview({
       draftText,
       refreshKey: routingRefreshKey,
       fetchPreview: (tid, content, signal) => api.previewRouting(tid, content, signal),
-      onDecision: ({ topicId: snapshotTopicId, draftText: snapshotDraft, refreshKey: snapshotRefreshKey }, res) => {
-        setCached(
-          `${VIEW_CACHE_KEYS.topicRoutingPreviewPrefix}${snapshotTopicId}`,
-          { draftText: snapshotDraft, leadAgentId, decision: res },
-          { bucketPrefix: VIEW_CACHE_KEYS.topicRoutingPreviewPrefix, maxBucketEntries: 24 },
-        );
+      onDecision: (request, res) => {
+        rememberRoutingFallback(request, leadAgentId, res);
         setRemoteRoutingPreview((prev) => {
           if (
             prev &&
-            prev.topicId === snapshotTopicId &&
-            prev.draftText === snapshotDraft &&
-            prev.refreshKey === snapshotRefreshKey &&
+            prev.topicId === request.topicId &&
+            prev.draftText === request.draftText &&
+            prev.refreshKey === request.refreshKey &&
             sameRoutingDecision(prev.decision, res)
           ) {
             return prev;
           }
-          return {
-            topicId: snapshotTopicId,
-            draftText: snapshotDraft,
-            refreshKey: snapshotRefreshKey,
-            decision: res,
-          };
+          return { ...request, decision: res };
         });
       },
       onSkip: () => setRemoteRoutingPreview(null),
@@ -118,7 +108,6 @@ function resolveEffectiveTopicRouting({
   draftText,
   leadAgentId,
   routingRefreshKey,
-  activeAgentsCount,
   messagesCount,
   remoteRoutingPreview,
   localTopicRoutingPreview,
@@ -127,7 +116,6 @@ function resolveEffectiveTopicRouting({
   draftText: string;
   leadAgentId: string;
   routingRefreshKey: string;
-  activeAgentsCount: number;
   messagesCount: number;
   remoteRoutingPreview: RemoteRoutingSnapshot | null;
   localTopicRoutingPreview: RoutingDecision | null;
@@ -140,23 +128,10 @@ function resolveEffectiveTopicRouting({
   ) {
     return remoteRoutingPreview.decision;
   }
-  const cached = topicId
-    ? getCached<{ draftText: string; leadAgentId: string; decision: RoutingDecision }>(
-        `${VIEW_CACHE_KEYS.topicRoutingPreviewPrefix}${topicId}`,
-      )
-    : undefined;
-  if (
-    activeAgentsCount === 0 &&
-    draftText.trim() === "" &&
-    messagesCount === 0 &&
-    cached &&
-    cached.draftText === draftText &&
-    cached.leadAgentId === leadAgentId &&
-    cached.decision.layer !== "layer1_steer"
-  ) {
-    return cached.decision;
-  }
-  return localTopicRoutingPreview;
+  if (!topicId) return localTopicRoutingPreview;
+  return resolvePendingRoutingPreview(
+    localTopicRoutingPreview, { topicId, draftText, refreshKey: routingRefreshKey }, leadAgentId, messagesCount,
+  );
 }
 
 export function useComposerRoutingPreview({
@@ -232,7 +207,7 @@ export function useComposerRoutingPreview({
         ? localTopicRoutingPreview
         : resolveEffectiveTopicRouting({
             topicId, draftText, leadAgentId, routingRefreshKey,
-            activeAgentsCount: activeAgents.length, messagesCount: messages.length,
+            messagesCount: messages.length,
             remoteRoutingPreview, localTopicRoutingPreview,
           });
 
