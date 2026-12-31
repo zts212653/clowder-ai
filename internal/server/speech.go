@@ -16,9 +16,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
 )
 
-var speechLoopbackClient = &http.Client{
-	Transport: &http.Transport{Proxy: nil},
-}
+var speechLoopbackClient = &http.Client{Transport: &http.Transport{Proxy: nil}}
 
 type speechEndpoint struct {
 	Port  int    `json:"port"`
@@ -41,63 +39,51 @@ func readSpeechEndpoint(stateDir string) (speechEndpoint, error) {
 	return ep, nil
 }
 
-func writeSpeechStatusFallback(w http.ResponseWriter, state, pluginID, message string) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"state":              state,
-		"pluginId":           pluginID,
-		"maxAudioBytes":      plugins.DefaultSpeechMaxAudioBytes,
-		"maxDurationSeconds": plugins.DefaultSpeechMaxDurationSeconds,
-		"message":            message,
-	})
-}
-
-func (s *Server) proxySpeech(w http.ResponseWriter, r *http.Request, method, targetPath string, body []byte, contentType string, timeout time.Duration, fallbackOnMissing bool) {
-	if s.plugins == nil {
-		writeSpeechStatusFallback(w, "plugin_missing", "", "插件管理器未初始化")
+func writeSpeechFallback(w http.ResponseWriter, status int, fallbackOnMissing bool, state, pluginID, msg string) {
+	if fallbackOnMissing {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"state": state, "pluginId": pluginID, "message": msg,
+			"maxAudioBytes": plugins.DefaultSpeechMaxAudioBytes, "maxDurationSeconds": plugins.DefaultSpeechMaxDurationSeconds,
+		})
 		return
 	}
-	active, missState := s.plugins.ActiveSpeechPlugin()
-	if missState != "" {
-		if fallbackOnMissing {
-			writeSpeechStatusFallback(w, missState, "", "")
-			return
-		}
-		writeErrWithFields(w, http.StatusServiceUnavailable, errors.New("语音插件未启用"), map[string]any{"code": "not_ready"})
+	writeErrWithFields(w, status, errors.New(msg), map[string]any{"code": "not_ready"})
+}
+
+func (s *Server) proxySpeech(w http.ResponseWriter, r *http.Request, method, targetPath string, body []byte, ct string, timeout time.Duration, fallback bool) {
+	if s.plugins == nil {
+		writeSpeechFallback(w, http.StatusServiceUnavailable, fallback, "plugin_missing", "", "插件管理器未初始化")
+		return
+	}
+	active, miss := s.plugins.ActiveSpeechPlugin()
+	if miss != "" {
+		writeSpeechFallback(w, http.StatusServiceUnavailable, fallback, miss, "", "语音插件未启用")
 		return
 	}
 	if !active.ServiceRunning {
-		if fallbackOnMissing {
-			writeSpeechStatusFallback(w, "error", active.PluginID, "语音插件服务未运行")
-			return
-		}
-		writeErrWithFields(w, http.StatusServiceUnavailable, errors.New("语音插件服务未运行"), map[string]any{"code": "not_ready"})
+		writeSpeechFallback(w, http.StatusServiceUnavailable, fallback, "error", active.PluginID, "语音插件服务未运行")
 		return
 	}
 	ep, err := readSpeechEndpoint(active.StateDir)
 	if err != nil {
-		if fallbackOnMissing {
-			writeSpeechStatusFallback(w, "error", active.PluginID, "语音插件服务尚未就绪")
-			return
-		}
-		writeErrWithFields(w, http.StatusServiceUnavailable, errors.New("语音插件服务尚未就绪"), map[string]any{"code": "not_ready"})
+		writeSpeechFallback(w, http.StatusServiceUnavailable, fallback, "error", active.PluginID, "语音插件服务尚未就绪")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	url := fmt.Sprintf("http://127.0.0.1:%d%s", ep.Port, targetPath)
-	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://127.0.0.1:%d%s", ep.Port, targetPath), bytes.NewReader(body))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(ep.Token))
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
+	if ct != "" {
+		req.Header.Set("Content-Type", ct)
 	}
 	resp, err := speechLoopbackClient.Do(req)
 	if err != nil {
-		if fallbackOnMissing {
-			writeSpeechStatusFallback(w, "error", active.PluginID, err.Error())
+		if fallback {
+			writeSpeechFallback(w, http.StatusBadGateway, true, "error", active.PluginID, err.Error())
 			return
 		}
 		writeErrWithFields(w, http.StatusBadGateway, err, map[string]any{"code": "inference_failed"})
@@ -112,11 +98,9 @@ func (s *Server) proxySpeech(w http.ResponseWriter, r *http.Request, method, tar
 func (s *Server) handleSpeechStatus(w http.ResponseWriter, r *http.Request) {
 	s.proxySpeech(w, r, http.MethodGet, "/status", nil, "", 10*time.Second, true)
 }
-
 func (s *Server) handleSpeechPrepare(w http.ResponseWriter, r *http.Request) {
 	s.proxySpeech(w, r, r.Method, "/prepare", nil, "", 15*time.Second, false)
 }
-
 func (s *Server) handleSpeechTranscribe(w http.ResponseWriter, r *http.Request) {
 	maxBytes := plugins.DefaultSpeechMaxAudioBytes
 	if s.plugins != nil {
