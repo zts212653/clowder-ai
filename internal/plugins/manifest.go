@@ -226,6 +226,7 @@ type AccountsSpec struct {
 	TokenJSONField      string        `json:"tokenJsonField,omitempty"`
 	StripEnv            []string      `json:"stripEnv,omitempty"`
 	SymlinkHostItems    []string      `json:"symlinkHostItems,omitempty"`
+	IsolateDefaultHome  bool          `json:"isolateDefaultHome,omitempty"`
 }
 
 type UsageSpec struct {

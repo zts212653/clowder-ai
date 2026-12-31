@@ -376,7 +376,7 @@ func (s *Server) prepareIsolatedRouteBinding(
 	if active, ok := mgr.ActiveAccount(ctx, r.Adapter); ok {
 		activeID, accountLabel = active.ID, active.Alias
 	}
-	binding, err := prepareUnboundCodexOrLabel(ctx, mgr, agent.WithRoute(r), activeID, accountLabel, false, resetSession)
+	binding, err := prepareUnboundRuntimeOrLabel(ctx, mgr, agent.WithRoute(r), activeID, accountLabel, false, resetSession)
 	if err != nil {
 		return engine.TurnAccountBinding{}, err
 	}

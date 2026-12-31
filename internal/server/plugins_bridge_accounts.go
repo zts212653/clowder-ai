@@ -52,6 +52,7 @@ func applyPluginAccountsManifest(cfg *accounts.PluginDriverConfig, p plugins.Act
 	cfg.TokenJSONField = ac.TokenJSONField
 	cfg.StripEnv = append([]string(nil), ac.StripEnv...)
 	cfg.SymlinkHostItems = derivePluginSymlinkHostItems(p)
+	cfg.IsolateDefaultHome = ac.IsolateDefaultHome
 }
 
 func derivePluginSymlinkHostItems(p plugins.ActiveCLIPlugin) []string {
@@ -161,8 +162,8 @@ func attachPluginAccountHooks(p plugins.ActiveCLIPlugin, cfg *accounts.PluginDri
 		}
 	}
 	if m.Hook.SupportsAction("prepare_runtime") {
-		cfg.PrepareRuntimeHook = func(ctx context.Context, configDir string, acc accounts.Account, profileDir string) (map[string]string, []string, string, bool, error) {
-			return pluginHookPrepareRuntime(p, ctx, configDir, acc, profileDir)
+		cfg.PrepareRuntimeHook = func(ctx context.Context, configDir string, acc accounts.Account, profileDir string, concurrent bool) (map[string]string, []string, string, bool, error) {
+			return pluginHookPrepareRuntime(p, ctx, configDir, acc, profileDir, concurrent)
 		}
 	}
 	if m.Hook.SupportsAction("probe_quota") {
@@ -256,10 +257,10 @@ func pluginHookParseAccount(p plugins.ActiveCLIPlugin, ctx context.Context, rawC
 	return item.toAccount(p.Manifest.ID, time.Now().UTC()), true, nil
 }
 
-func pluginHookPrepareRuntime(p plugins.ActiveCLIPlugin, ctx context.Context, configDir string, acc accounts.Account, profileDir string) (map[string]string, []string, string, bool, error) {
+func pluginHookPrepareRuntime(p plugins.ActiveCLIPlugin, ctx context.Context, configDir string, acc accounts.Account, profileDir string, concurrent bool) (map[string]string, []string, string, bool, error) {
 	raw, err := p.InvokeHook(ctx, plugins.HookRequest{
 		Action: "prepare_runtime", ConfigDir: configDir,
-		Payload: map[string]any{"account": acc, "profileDir": profileDir},
+		Payload: map[string]any{"account": acc, "profileDir": profileDir, "concurrent": concurrent},
 	})
 	if err != nil {
 		return nil, nil, "", true, err

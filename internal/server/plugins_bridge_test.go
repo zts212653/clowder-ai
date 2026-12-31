@@ -89,11 +89,12 @@ func TestAttachPluginRegistriesFullDomainBridge(t *testing.T) {
 			},
 		},
 		Accounts: &plugins.AccountsSpec{
-			Kind:             "account",
-			CanTokenAdd:      true,
-			ConfigDirEnv:     "DEMOACP_HOME",
-			CredentialFile:   "cred.json",
-			SymlinkHostItems: []string{"settings.json"},
+			Kind:               "account",
+			CanTokenAdd:        true,
+			ConfigDirEnv:       "DEMOACP_HOME",
+			CredentialFile:     "cred.json",
+			SymlinkHostItems:   []string{"settings.json"},
+			IsolateDefaultHome: true,
 		},
 		Usage: &plugins.UsageSpec{
 			Mode:          "delegated",
@@ -157,6 +158,9 @@ func TestAttachPluginRegistriesFullDomainBridge(t *testing.T) {
 	}
 	if env["DEMOACP_HOME"] != profDir || syncBack == nil {
 		t.Fatalf("unexpected PrepareRuntime env=%v syncBack=%v", env, syncBack != nil)
+	}
+	if iso, ok := drv.(accounts.DefaultHomeIsolator); !ok || !iso.IsolateDefaultHome() {
+		t.Fatalf("expected demoacp driver to propagate IsolateDefaultHome=true")
 	}
 
 	foundQuota := false

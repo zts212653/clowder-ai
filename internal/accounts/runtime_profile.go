@@ -234,6 +234,75 @@ func (m *Manager) syncBackRuntimeAccount(drv AccountDriver, adp, accID, profileD
 	_, _ = m.syncHostCredentialIfActive(syncCtx, drv, latest, batchAuth, false)
 }
 
+// PrepareDefaultIsolatedRuntime returns an isolated config-home runtime for an unbound
+// turn when the adapter opts into default home isolation (built-in Codex or external
+// plugins declaring accounts.isolateDefaultHome=true). Returns ok=false for adapters
+// that run directly against the host home when unbound.
+func (m *Manager) PrepareDefaultIsolatedRuntime(
+	ctx context.Context,
+	adapter, preferredAccountID string,
+	stripAPIKeyEnv bool,
+) (PreparedRuntime, bool, error) {
+	adp := strings.ToLower(strings.TrimSpace(adapter))
+	drv, ok := m.Driver(adp)
+	if !ok {
+		return PreparedRuntime{}, false, nil
+	}
+	iso, ok := drv.(DefaultHomeIsolator)
+	if !ok || !iso.IsolateDefaultHome() {
+		return PreparedRuntime{}, false, nil
+	}
+	if adp == AdapterCodex {
+		prep, err := m.PrepareDefaultCodexRuntime(ctx, preferredAccountID, stripAPIKeyEnv)
+		return prep, true, err
+	}
+	if id := strings.TrimSpace(preferredAccountID); id != "" {
+		if prep, err := m.PrepareAccountRuntime(ctx, adp, id); err == nil {
+			if !stripAPIKeyEnv {
+				prep.StripEnv = nil
+			}
+			return prep, true, nil
+		}
+	}
+	defPrep, ok := drv.(defaultHomeRuntimePreparer)
+	if !ok {
+		return PreparedRuntime{}, false, nil
+	}
+	profileDir := m.accountProfileDir(adp, "default")
+	pmu := m.profileLock(profileDir)
+	pmu.Lock()
+	var (
+		extraEnv map[string]string
+		stripEnv []string
+	)
+	batch, err := m.runProfilePrepare(profileDir, nil, true, func(bool) error {
+		var perr error
+		extraEnv, stripEnv, perr = defPrep.PrepareDefaultRuntime(ctx, m, profileDir)
+		return perr
+	})
+	pmu.Unlock()
+	if err != nil {
+		return PreparedRuntime{}, true, fmt.Errorf("准备 %s 默认隔离环境失败: %w", adp, err)
+	}
+	if !stripAPIKeyEnv {
+		stripEnv = nil
+	}
+	var cleanupOnce sync.Once
+	cleanup := func() {
+		cleanupOnce.Do(func() {
+			pmu.Lock()
+			defer pmu.Unlock()
+			m.releaseProfileBatch(profileDir, batch)
+		})
+	}
+	return PreparedRuntime{
+		ProfileDir: profileDir,
+		ExtraEnv:   extraEnv,
+		StripEnv:   stripEnv,
+		Cleanup:    cleanup,
+	}, true, nil
+}
+
 // PrepareDefaultCodexRuntime materializes an isolated CODEX_HOME for Codex turns
 // when the member has no explicitly bound account, keeping Clowder conversations
 // out of the host ~/.codex session list while preserving host config, skills,

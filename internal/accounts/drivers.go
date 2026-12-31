@@ -61,6 +61,21 @@ type AccountDriver interface {
 	)
 }
 
+// DefaultHomeIsolator is optionally implemented by drivers whose default (unbound)
+// turns should run inside an isolated config home so Clowder sessions never pollute
+// the host CLI's own session list (e.g. Codex Desktop or external UI-backed CLIs).
+type DefaultHomeIsolator interface {
+	IsolateDefaultHome() bool
+}
+
+type defaultHomeRuntimePreparer interface {
+	PrepareDefaultRuntime(ctx context.Context, m *Manager, profileDir string) (
+		extraEnv map[string]string,
+		stripEnv []string,
+		err error,
+	)
+}
+
 // BuiltinDrivers returns the exhaustive set of multi-account drivers aligned with
 // runtime.BuiltinSpecs(). Adding a new CLI to runtime.BuiltinSpecs() without adding
 // its driver here immediately fails TestAllBuiltinHarnessesAccountParity.
