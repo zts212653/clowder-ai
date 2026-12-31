@@ -1,5 +1,5 @@
 import { Plus, SlidersHorizontal } from "lucide-react";
-import type { ComponentProps, RefObject } from "react";
+import { useRef, type ComponentProps, type RefObject } from "react";
 import type { Agent, Topic } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import {
@@ -17,6 +17,7 @@ import { FolderMoreRow, SidebarProjectGroups } from "./sidebar/SidebarProjectGro
 import { SidebarTopicRow, type SidebarRowContext } from "./sidebar/SidebarTopicRows";
 import { SidebarUnitsList } from "./sidebar/SidebarUnitsList";
 import type { useSidebarState } from "./sidebar/useSidebarState";
+import { useSidebarOverlayScroll } from "./sidebar/useSidebarViewMenu";
 import { SidebarViewMenu, getSortLabel } from "./SidebarViewMenu";
 import {
   TopicContextMenu,
@@ -399,6 +400,11 @@ export function SidebarTopicListArea({
   rowCtx: SidebarRowContext;
 }) {
   const { L } = useI18n();
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const fadeTopRef = useRef<HTMLDivElement | null>(null);
+  const fadeBottomRef = useRef<HTMLDivElement | null>(null);
+  const thumbRef = useRef<HTMLDivElement | null>(null);
+  useSidebarOverlayScroll(wrapRef, listRef, fadeTopRef, fadeBottomRef, thumbRef, !manual.batchList);
   const hasAnyTopicsInWorkspace =
     state.projectGroups.length > 0 || topicsCount > 0 || archivedTopicsCount > 0;
   const showMainSection =
@@ -410,45 +416,50 @@ export function SidebarTopicListArea({
     canReorderTopics;
 
   return (
-    <div className="sb-topic-list-wrap">
+    <div className="sb-topic-list-wrap" ref={wrapRef}>
       {manual.overlay}
       {manual.batchList || (
-        <div className="topic-list" ref={listRef}>
-          {!state.filterActive && !state.archivedOnly && showPinnedSection && (
-            <SidebarPinnedSection
-              pinnedItems={state.pinnedItems}
-              pinnedTree={state.pinnedTree}
-              urgentStyle={false}
-              enableDrag={canDragGlobalPinned}
-              collapsed={state.sectionCollapsed.pinned}
-              onToggleCollapsed={() => state.toggleSectionCollapsed("pinned")}
-              sectionRef={pinnedSectionRef}
-              rowCtx={rowCtx}
-            />
-          )}
-          {!hasAnyTopicsInWorkspace && !state.filterActive && (
-            <div className="sb-empty">
-              <span>{state.query.trim() ? L("没有匹配的话题", "No matching topics") : emptyTopicsLabel}</span>
-              <SidebarSearchAllAction query={state.query} onOpenSearch={onOpenSearch} />
-            </div>
-          )}
-          {showMainSection && (
-            <SidebarMainSection
-              state={state}
-              archivedTopicsLoading={archivedTopicsLoading}
-              showPinnedSection={showPinnedSection}
-              filterOpen={filterOpen}
-              setFilterOpen={setFilterOpen}
-              filterBtnRef={filterBtnRef}
-              pinnedSectionRef={pinnedSectionRef}
-              onNewTopicWithProject={onNewTopicWithProject}
-              onOpenSearch={onOpenSearch}
-              onJumpToPinned={onJumpToPinned}
-              manual={manual}
-              rowCtx={rowCtx}
-            />
-          )}
-        </div>
+        <>
+          <div className="sb-edge-fade is-top" ref={fadeTopRef} aria-hidden="true" />
+          <div className="topic-list" ref={listRef}>
+            {!state.filterActive && !state.archivedOnly && showPinnedSection && (
+              <SidebarPinnedSection
+                pinnedItems={state.pinnedItems}
+                pinnedTree={state.pinnedTree}
+                urgentStyle={false}
+                enableDrag={canDragGlobalPinned}
+                collapsed={state.sectionCollapsed.pinned}
+                onToggleCollapsed={() => state.toggleSectionCollapsed("pinned")}
+                sectionRef={pinnedSectionRef}
+                rowCtx={rowCtx}
+              />
+            )}
+            {!hasAnyTopicsInWorkspace && !state.filterActive && (
+              <div className="sb-empty">
+                <span>{state.query.trim() ? L("没有匹配的话题", "No matching topics") : emptyTopicsLabel}</span>
+                <SidebarSearchAllAction query={state.query} onOpenSearch={onOpenSearch} />
+              </div>
+            )}
+            {showMainSection && (
+              <SidebarMainSection
+                state={state}
+                archivedTopicsLoading={archivedTopicsLoading}
+                showPinnedSection={showPinnedSection}
+                filterOpen={filterOpen}
+                setFilterOpen={setFilterOpen}
+                filterBtnRef={filterBtnRef}
+                pinnedSectionRef={pinnedSectionRef}
+                onNewTopicWithProject={onNewTopicWithProject}
+                onOpenSearch={onOpenSearch}
+                onJumpToPinned={onJumpToPinned}
+                manual={manual}
+                rowCtx={rowCtx}
+              />
+            )}
+          </div>
+          <div className="sb-edge-fade is-bottom" ref={fadeBottomRef} aria-hidden="true" />
+          <div className="sb-overlay-thumb" ref={thumbRef} aria-hidden="true" />
+        </>
       )}
     </div>
   );

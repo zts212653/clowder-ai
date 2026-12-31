@@ -33,6 +33,7 @@ import {
   shouldAutoRevealSelection,
   splitPinnedTopics,
 } from "../src/lib/sidebarView.ts";
+import { computeOverlayScrollMetrics } from "../src/lib/paneWidth.ts";
 import { applyManualTopicOrder, compareTopicsBySort } from "../src/lib/topicFilter.ts";
 import { buildSidebarTreeRows, collectAttachedHiddenSubtopicIds, sidebarAnchorId } from "../src/lib/topicTree.ts";
 import { makeTopic, withViteSSR } from "./_helpers.ts";
@@ -837,4 +838,22 @@ test("flat sidebar windowing keeps active/shifted topics visible and releases au
   assert.equal(findFlatListTopicIndex(units, topics, true, "child-0"), 0);
   assert.equal(findFlatListTopicIndex(units, topics, true, "missing"), -1);
   assert.equal(findFlatListTopicIndex(units, topics, false, "t-75"), 75);
+});
+
+test("computeOverlayScrollMetrics handles overflow, fade thresholds, min thumb, and degenerate inputs", () => {
+  const cases = [
+    { args: [0, 400, 400] as const, expected: { scrollable: false, showTopFade: false, showBottomFade: false, thumbHeight: 0, thumbTop: 0 } },
+    { args: [0, 401, 400] as const, expected: { scrollable: false, showTopFade: false, showBottomFade: false, thumbHeight: 0, thumbTop: 0 } },
+    { args: [Number.NaN, 800, 400] as const, expected: { scrollable: false, showTopFade: false, showBottomFade: false, thumbHeight: 0, thumbTop: 0 } },
+    { args: [0, 800, 0] as const, expected: { scrollable: false, showTopFade: false, showBottomFade: false, thumbHeight: 0, thumbTop: 0 } },
+    { args: [0, 800, 400] as const, expected: { scrollable: true, showTopFade: false, showBottomFade: true, thumbHeight: 196, thumbTop: 4 } },
+    { args: [200, 800, 400] as const, expected: { scrollable: true, showTopFade: true, showBottomFade: true, thumbHeight: 196, thumbTop: 102 } },
+    { args: [400, 800, 400] as const, expected: { scrollable: true, showTopFade: true, showBottomFade: false, thumbHeight: 196, thumbTop: 200 } },
+    { args: [-20, 4000, 200] as const, expected: { scrollable: true, showTopFade: false, showBottomFade: true, thumbHeight: 32, thumbTop: 4 } },
+    { args: [9999, 4000, 200] as const, expected: { scrollable: true, showTopFade: true, showBottomFade: false, thumbHeight: 32, thumbTop: 164 } },
+    { args: [10, 100, 20] as const, expected: { scrollable: true, showTopFade: true, showBottomFade: true, thumbHeight: 12, thumbTop: 4 } },
+  ];
+  for (const { args, expected } of cases) {
+    assert.deepEqual(computeOverlayScrollMetrics(...args), expected, JSON.stringify(args));
+  }
 });

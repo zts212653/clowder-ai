@@ -122,3 +122,44 @@ export function paneDragWidth(start: number, dx: number, side: "left" | "right",
 export function showReadingHandles(contentWidth: number, overlay: boolean) {
   return !overlay && contentWidth > CHAT_WIDTH_SPEC.minWidth + 24;
 }
+
+export interface OverlayScrollMetrics {
+  scrollable: boolean;
+  showTopFade: boolean;
+  showBottomFade: boolean;
+  thumbHeight: number;
+  thumbTop: number;
+}
+
+const OVERLAY_TRACK_INSET_PX = 4;
+const OVERLAY_MIN_THUMB_PX = 32;
+const OVERLAY_FADE_THRESHOLD_PX = 4;
+
+export function computeOverlayScrollMetrics(
+  scrollTop: number,
+  scrollHeight: number,
+  clientHeight: number,
+): OverlayScrollMetrics {
+  if (
+    !Number.isFinite(scrollTop) ||
+    !Number.isFinite(scrollHeight) ||
+    !Number.isFinite(clientHeight) ||
+    clientHeight <= 0 ||
+    scrollHeight <= clientHeight + 1
+  ) {
+    return { scrollable: false, showTopFade: false, showBottomFade: false, thumbHeight: 0, thumbTop: 0 };
+  }
+  const maxScroll = scrollHeight - clientHeight;
+  const clampedTop = Math.max(0, Math.min(maxScroll, scrollTop));
+  const trackH = Math.max(0, clientHeight - OVERLAY_TRACK_INSET_PX * 2);
+  const thumbHeight =
+    trackH <= 0 ? 0 : Math.min(trackH, Math.max(OVERLAY_MIN_THUMB_PX, Math.round((clientHeight / scrollHeight) * trackH)));
+  const travel = Math.max(0, trackH - thumbHeight);
+  return {
+    scrollable: true,
+    showTopFade: clampedTop > OVERLAY_FADE_THRESHOLD_PX,
+    showBottomFade: maxScroll - clampedTop > OVERLAY_FADE_THRESHOLD_PX,
+    thumbHeight,
+    thumbTop: OVERLAY_TRACK_INSET_PX + Math.round((clampedTop / maxScroll) * travel),
+  };
+}

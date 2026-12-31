@@ -1,7 +1,6 @@
 /* Left Sidebar — project/topic tree & search bar */
 
 .sidebar {
-  --sb-scroll-gutter: 0px;
   width: 232px;
   flex-shrink: 0;
   display: flex;
@@ -10,16 +9,6 @@
   padding: 2px 0;
   user-select: none;
   overflow: hidden;
-}
-
-@supports selector(::-webkit-scrollbar) {
-  .sidebar {
-    --sb-scroll-gutter: 6px;
-  }
-}
-
-.sidebar > :not(.sb-topic-list-wrap) {
-  margin-right: var(--sb-scroll-gutter);
 }
 
 .sb-mute-btn.is-muted {
@@ -327,26 +316,71 @@
   flex: 1;
   min-height: 0;
   overflow-x: hidden;
-  overflow-y: scroll;
+  overflow-y: auto;
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 12px;
   padding-right: 0;
+  scrollbar-width: none;
 }
 
 .topic-list::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  display: none;
+  width: 0;
+  height: 0;
 }
 
-.topic-list::-webkit-scrollbar-thumb {
-  border-width: 1px;
+/* Quiet edge feather + scroll-only floating thumb (Plan C: zero resting scrollbar) */
+.sb-edge-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 14px;
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0;
+  transition: opacity 150ms ease;
 }
 
-.topic-list::-webkit-scrollbar-thumb:hover,
-.topic-list::-webkit-scrollbar-thumb:active {
-  border-width: 1px;
+.sb-edge-fade.is-top {
+  top: 0;
+  background: linear-gradient(to bottom, var(--shell), transparent);
+}
+
+.sb-edge-fade.is-bottom {
+  bottom: 0;
+  background: linear-gradient(to top, var(--shell), transparent);
+}
+
+.sb-edge-fade.is-visible {
+  opacity: 1;
+}
+
+.sb-overlay-thumb {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  width: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-strong) 24%, transparent);
+  pointer-events: none;
+  z-index: 5;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.sb-topic-list-wrap.is-scrolling .sb-overlay-thumb {
+  opacity: 1;
+  transition: opacity 80ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sb-edge-fade,
+  .sb-overlay-thumb,
+  .sb-topic-list-wrap.is-scrolling .sb-overlay-thumb {
+    transition: none;
+  }
 }
 
 .sb-empty {
