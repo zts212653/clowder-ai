@@ -346,7 +346,7 @@ export function CompanionLoopsTab(p: CompanionLoopsTabProps) {
               onPatchLoop={p.onPatchLoop}
               onDeleteLoop={p.onDeleteLoop}
               onQuoteLoop={p.onQuoteLoop}
-          onNewTopicFromLoop={p.onNewTopicFromLoop}
+              onNewTopicFromLoop={p.onNewTopicFromLoop}
               onOpenTopic={p.onOpenTopic}
             />
           ))

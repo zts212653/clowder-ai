@@ -76,7 +76,7 @@ export interface AppWorkspaceShellProps {
     setActiveTopicId: (id: string | null) => void;
     reportChatCanvasMounted: (topicId: string | null, expectedPrevId?: string) => void;
     setCreatingNewTopic: (v: boolean) => void;
-    loopDraft?: { key: string; title: string };
+    loopDraftKey?: string;
     newTopicFocusTick: number;
     newTopicPresetProject: { projectId: string | null; tick: number } | null;
     resolvingTopic: boolean;
@@ -94,7 +94,7 @@ export interface AppWorkspaceShellProps {
     openPluginSlot: (slotKey: string) => void;
     returnToChatView: () => void;
     toggleInboxDrawer: () => void;
-    startNewTopic: (projectId?: string | null, loop?: { key: string; title: string }) => void;
+    startNewTopic: (projectId?: string | null, loop?: string) => void;
   };
   activeTopic: Topic | null;
   activeTopicWorks: Work[];
@@ -163,7 +163,7 @@ function buildSidebarHandlers(props: Pick<SidebarSlotProps, "nav" | "workspace" 
       }
     },
     onInsertTopicRef: (t: Topic) => {
-      const targetDraftKey = nav.showDraftCanvas ? nav.loopDraft?.key ?? newTopicDraftKey(relayClient.getActiveHostId()) : nav.activeTopicId;
+      const targetDraftKey = nav.showDraftCanvas ? nav.loopDraftKey ?? newTopicDraftKey(relayClient.getActiveHostId()) : nav.activeTopicId;
       if (targetDraftKey) insertDraftInlineTokens(targetDraftKey, [buildTopicDeepLink(t.id)]);
     },
   };
@@ -541,7 +541,7 @@ function AppNewTopicDraftSlot({
   }, []);
   return (
     <NewTopicDraft
-      loopDraft={nav.loopDraft}
+      loopDraftKey={nav.loopDraftKey}
       projects={workspace.projects}
       agents={workspace.agents}
       harnesses={extras.harnesses}
@@ -659,7 +659,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
         if (getTopicDraft(key) === EMPTY_DRAFT) {
           updateTopicDraft(key, { text: loopDraftText(loop), attachments: [] });
         }
-        nav.startNewTopic(undefined, { key, title: loop.title });
+        nav.startNewTopic(undefined, key);
       }}
       activeTopic={topic}
       activeTopicWorks={activeTopicWorks}
@@ -735,7 +735,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
           renderTopicPane(activeTopic)
         ) : (
           <AppNewTopicDraftSlot
-            key={nav.loopDraft?.key}
+            key={nav.loopDraftKey}
             nav={nav}
             workspace={workspace}
             modals={modals}

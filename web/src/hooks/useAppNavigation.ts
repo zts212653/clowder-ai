@@ -60,9 +60,9 @@ export function useAppNavigationState(hostScope: string) {
     setMountedChatTopicId(topicId);
   }, []);
   const [creatingNewTopic, setCreatingNewTopic] = useState(initialNav.selection.creatingNewTopic);
-  const [loopDraft, setLoopDraft] = useState<{ key: string; title: string }>();
+  const [loopDraftKey, setLoopDraftKey] = useState<string>();
   useEffect(() => {
-    if (!creatingNewTopic) setLoopDraft(undefined);
+    if (!creatingNewTopic) setLoopDraftKey(undefined);
   }, [creatingNewTopic]);
   const [newTopicFocusTick, setNewTopicFocusTick] = useState(0);
   const [newTopicPresetProject, setNewTopicPresetProject] = useState<{
@@ -143,8 +143,8 @@ export function useAppNavigationState(hostScope: string) {
   }, [resetSecondaryViews]);
 
   const startNewTopic = useCallback(
-    (projectId?: string | null, loop?: typeof loopDraft) => {
-      setLoopDraft(loop);
+    (projectId?: string | null, loop?: typeof loopDraftKey) => {
+      setLoopDraftKey(loop);
       onLeaveSocialSpaceRef.current(false);
       setInboxOpen(false);
       resetSecondaryViews();
@@ -192,7 +192,7 @@ export function useAppNavigationState(hostScope: string) {
     activeWorkId: activeWork.id, setActiveWorkId,
     activeWorkVersion: activeWork.version, setActiveWorkVersion,
     activeTopicId, setActiveTopicId, mountedChatTopicId, reportChatCanvasMounted, creatingNewTopic, setCreatingNewTopic,
-    loopDraft: creatingNewTopic ? loopDraft : undefined, newTopicFocusTick, newTopicPresetProject,
+    loopDraftKey: creatingNewTopic ? loopDraftKey : undefined, newTopicFocusTick, newTopicPresetProject,
     activeTopicIdRef, creatingNewTopicRef, spaceMemoryRef, navFlagsRef,
     windowFocusedRef, closeRefPickerRef, onLeaveSocialSpaceRef,
     initialJump: initialNav.jump,

@@ -120,7 +120,7 @@ function useAppTopicCoordination(params: {
     setSettingsOpen(false);
   }, [setSettingsOpen, setInboxOpen]);
 
-  function startNewTopic(projectId?: string | null, loop?: typeof nav.loopDraft) {
+  function startNewTopic(projectId?: string | null, loop?: typeof nav.loopDraftKey) {
     if (projectId === undefined && activeTopic && !isCompanionDailyTopic(activeTopic) && !isSocialChatTopic(activeTopic)) {
       projectId = activeTopic.projects[0]?.id ?? null;
     }
@@ -355,7 +355,7 @@ function buildAppShellNavProp(params: {
     },
     activeTopicId: nav.activeTopicId, setActiveTopicId: nav.setActiveTopicId,
     reportChatCanvasMounted: nav.reportChatCanvasMounted,
-    setCreatingNewTopic: nav.setCreatingNewTopic, newTopicFocusTick: nav.newTopicFocusTick, loopDraft: nav.loopDraft,
+    setCreatingNewTopic: nav.setCreatingNewTopic, newTopicFocusTick: nav.newTopicFocusTick, loopDraftKey: nav.loopDraftKey,
     newTopicPresetProject: nav.newTopicPresetProject, resolvingTopic, showDraftCanvas,
     cliUpdatableCount, customDesktopTitlebar, openTopicById: rt.openTopicById,
     openWorkLibrary: nav.openWorkLibrary, openLibraryView: nav.openLibraryView,

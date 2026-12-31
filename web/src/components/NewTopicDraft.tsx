@@ -50,7 +50,7 @@ interface NewTopicDraftProps {
   works: Work[];
   companionGreeting?: CompanionDraftGreeting | null;
   onClearGreeting?: () => Promise<void> | void;
-  loopDraft?: { key: string; title: string };
+  loopDraftKey?: string;
   focusTick?: number;
   presetProject?: { projectId: string | null; tick: number } | null;
   onRegisterProjectPath: (dirPath: string) => Promise<Project>;
@@ -244,7 +244,6 @@ function useDraftFileDrop(composerRef: RefObject<ComposerHandle | null>) {
 
 interface DraftBottomDockProps {
   draftKey: string;
-  titleField?: React.ReactNode;
   composerRef: RefObject<ComposerHandle | null>;
   projects: Project[];
   selectedProject: Project | null;
@@ -275,7 +274,6 @@ function DraftBottomDock(d: DraftBottomDockProps) {
   return (
     <div className="draft-dock">
       <div className="draft-dock-inner">
-        {d.titleField}
         <div className="draft-context-row">
           <DraftDirectoryPicker
             projects={d.projects}
@@ -689,8 +687,7 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
   const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const recentWorks = useMemo(() => pickRecentWorks(works, 3), [works]);
   const [leadExplicitlyCleared, setLeadExplicitlyCleared] = useState(false);
-  const draftKey = props.loopDraft?.key ?? newTopicDraftKey(relayClient.getActiveHostId());
-  const [title, setTitle] = useState(props.loopDraft?.title ?? "");
+  const draftKey = props.loopDraftKey ?? newTopicDraftKey(relayClient.getActiveHostId());
   const [draft] = useTopicDraft(draftKey);
   const hasDraft = draft.text.trim().length > 0 || draft.attachments.length > 0;
   const [starterDismissed, setStarterDismissed] = useState(false);
@@ -704,7 +701,7 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
     writeLastNewTopicProjectId(effectiveProjectId);
     writeLastNewTopicLeadAgentId(sel.leadAgentId);
     await onCreateAndSend({
-      title: title.trim(), projectId: effectiveProjectId, leadAgentId: sel.leadAgentId,
+      title: "", projectId: effectiveProjectId, leadAgentId: sel.leadAgentId,
       endlessMode: Boolean(sel.leadAgentId && sel.endlessMode),
       agentEfforts: sel.agentEfforts, firstMessage: content, attachmentIds, snapshot,
     });
@@ -745,15 +742,6 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
       />
       <DraftBottomDock
         draftKey={draftKey}
-        titleField={props.loopDraft && (
-          <input
-            className="draft-loop-title"
-            aria-label={L("话题标题", "Topic title")}
-            placeholder={L("话题标题", "Topic title")}
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-          />
-        )}
         composerRef={composerRef}
         projects={projects}
         selectedProject={selectedProject}
