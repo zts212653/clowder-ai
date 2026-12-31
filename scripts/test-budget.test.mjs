@@ -113,11 +113,11 @@ test("createGoStreamParser keeps output that follows a passed test's report line
     const p = createGoStreamParser("github.com/meow-club/clowder-ai-air/");
     const events = [
       { Action: "run", Package: pkg, Test: "TestPeer" },
+      { Action: "run", Package: pkg, Test: "TestLate" },
       { Action: "output", Package: pkg, Test: "TestPeer", Output: "    peer log before report\n" },
       { Action: "output", Package: pkg, Test: "TestPeer", Output: "--- PASS: TestPeer (0.01s)\n" },
       { Action: "output", Package: pkg, Test: "TestPeer", Output: "panic: misattributed crash" },
       { Action: "pass", Package: pkg, Test: "TestPeer", Elapsed: 0.01 },
-      { Action: "run", Package: pkg, Test: "TestLate" },
       { Action: "output", Package: pkg, Test: "TestLate", Output: "--- SKIP: TestLate (0.00s)\n" },
       { Action: "skip", Package: pkg, Test: "TestLate", Elapsed: 0 },
       { Action: "output", Package: pkg, Test: "TestLate", Output: "fatal error: after skip event\n" },
@@ -133,6 +133,27 @@ test("createGoStreamParser keeps output that follows a passed test's report line
   assert.ok(!all.includes("peer log before report"));
   assert.ok(failLogs.every((s) => s.endsWith("\n")));
   assert.deepEqual(run("pass"), []);
+});
+
+test("createGoStreamParser drops trailing output once a later test frame starts", () => {
+  const failLogs = [];
+  const p = createGoStreamParser("github.com/meow-club/clowder-ai-air/");
+  const pkg = "github.com/meow-club/clowder-ai-air/internal/engine";
+  const events = [
+    { Action: "run", Package: pkg, Test: "TestEarly" },
+    { Action: "output", Package: pkg, Test: "TestEarly", Output: "--- PASS: TestEarly (0.00s)\n" },
+    { Action: "output", Package: pkg, Test: "TestEarly", Output: "stale background log\n" },
+    { Action: "pass", Package: pkg, Test: "TestEarly", Elapsed: 0 },
+    { Action: "cont", Package: pkg, Test: "TestCrash" },
+    { Action: "output", Package: pkg, Test: "TestCrash", Output: "--- PASS: TestCrash (0.00s)\n" },
+    { Action: "output", Package: pkg, Test: "TestCrash", Output: "panic: test timed out after 1s\n" },
+    { Action: "pass", Package: pkg, Test: "TestCrash", Elapsed: 0 },
+    { Action: "fail", Package: pkg, Elapsed: 1 },
+  ];
+  for (const ev of events) p.feedLine(JSON.stringify(ev), { onFailOutput: (txt) => failLogs.push(txt) });
+  const all = failLogs.join("");
+  assert.ok(all.includes("internal/engine::TestCrash 结果行之后仍有输出\npanic: test timed out after 1s\n"));
+  assert.ok(!all.includes("stale background log"));
 });
 
 test("createGoStreamParser stays quiet about finished tests when a package passes", () => {

@@ -86,8 +86,11 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
     }
 
     if (test) {
-      if (action === "run") {
-        runningTests.add(`${pkg}::${test}`);
+      if (action === "run" || action === "cont") {
+        // A new frame means earlier trailing output was not the package's last
+        // words (a crash or timeout ends the stream), so drop it to keep logs short.
+        trailingOutputs.delete(pkg);
+        if (action === "run") runningTests.add(`${pkg}::${test}`);
         return;
       }
       if (action === "pause" && !test.includes("/")) {
