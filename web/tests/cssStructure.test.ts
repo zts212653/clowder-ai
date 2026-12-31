@@ -203,16 +203,22 @@ test("every var(--token) without a fallback resolves to a defined custom propert
   // References with a fallback stay allowed: theme packages inject some tokens at runtime.
   const files = walkFiles(SRC_DIR, [".css", ".ts", ".tsx"]);
   const read = (file: string) => (file.endsWith(".css") ? stripCssComments(readCached(file)) : readCached(file));
-  const defined = new Set<string>();
-  for (const file of files) {
-    for (const m of read(file).matchAll(/(?<![\w-])(--[\w-]+)["'`]?\]?\s*:|setProperty\(\s*["'`](--[\w-]+)/g)) {
-      defined.add(m[1] ?? m[2]);
-    }
-  }
+  // The HTML preview iframe defines its own tokens, which the workbench cannot see (and vice versa).
+  const isSandbox = (file: string) => path.basename(file) === "htmlVisualSandbox.ts";
+  const scopes = [files.filter(isSandbox), files.filter((file) => !isSandbox(file))];
+  assert.equal(scopes[0].length, 1, "htmlVisualSandbox.ts moved; update the token scope above");
   const unknown: string[] = [];
-  for (const file of files) {
-    for (const m of read(file).matchAll(/var\(\s*(--[\w-]+)\s*\)/g)) {
-      if (!defined.has(m[1])) unknown.push(`${relSrc(file)}: ${m[1]}`);
+  for (const scope of scopes) {
+    const defined = new Set<string>();
+    for (const file of scope) {
+      for (const m of read(file).matchAll(/(?<![\w-])(--[\w-]+)["'`]?\]?\s*:|setProperty\(\s*["'`](--[\w-]+)/g)) {
+        defined.add(m[1] ?? m[2]);
+      }
+    }
+    for (const file of scope) {
+      for (const m of read(file).matchAll(/var\(\s*(--[\w-]+)\s*\)/g)) {
+        if (!defined.has(m[1])) unknown.push(`${relSrc(file)}: ${m[1]}`);
+      }
     }
   }
   assert.deepEqual(unknown, [], `Undefined CSS tokens (see styles/tokens.css):\n${unknown.join("\n")}`);
