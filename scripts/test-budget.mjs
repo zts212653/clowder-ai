@@ -21,6 +21,21 @@ export function shortPkgName(pkg, prefix = DEFAULT_MODULE_PREFIX) {
   return prefix && s.startsWith(prefix) ? s.slice(prefix.length) : s;
 }
 
+const withNewline = (s) => (s.endsWith("\n") ? s : `${s}\n`);
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function isOnlyFrameLines(text) {
+  return text.split("\n").every((l) => !l.trim() || /^\s*=== (RUN|PAUSE|CONT|NAME)\b/.test(l));
+}
+
+function outputAfterReport(text, test) {
+  const re = new RegExp(`^\\s*--- (PASS|SKIP): ${escapeRegExp(test)} .*$`, "gm");
+  let end = -1;
+  for (let m = re.exec(text); m; m = re.exec(text)) end = m.index + m[0].length;
+  if (end < 0) return "";
+  return text.slice(end).replace(/^\r?\n/, "");
+}
+
 export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
   const tests = [];
   const subtests = [];
@@ -28,6 +43,8 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
   const pausedTests = new Set();
   const serialByPkg = new Map();
   const testOutputs = new Map();
+  const runningTests = new Set();
+  const trailingOutputs = new Map();
   const pkgOutputs = new Map();
   const nonJsonLines = [];
   let failedTests = 0;
@@ -69,6 +86,13 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
     }
 
     if (test) {
+      if (action === "run" || action === "cont") {
+        // A new frame means earlier trailing output was not the package's last
+        // words (a crash or timeout ends the stream), so drop it to keep logs short.
+        trailingOutputs.delete(pkg);
+        if (action === "run") runningTests.add(`${pkg}::${test}`);
+        return;
+      }
       if (action === "pause" && !test.includes("/")) {
         pausedTests.add(`${pkg}::${test}`);
         return;
@@ -79,10 +103,20 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
         if (action === "fail") {
           failedTests++;
           if (out?.length) onFailOutput?.(out.join(""));
-        } else if (action === "skip" && !test.includes("/")) {
-          skippedTests++;
+        } else {
+          if (action === "skip" && !test.includes("/")) skippedTests++;
+          // With -parallel, test2json can attribute output printed after this
+          // test's "--- PASS/SKIP" line (e.g. a crash elsewhere) to this test
+          // before emitting its result. Keep it in case the package fails.
+          const trailing = out?.length ? outputAfterReport(out.join(""), test) : "";
+          if (trailing.trim()) {
+            const list = trailingOutputs.get(pkg) || [];
+            list.push({ key: k, text: trailing });
+            trailingOutputs.set(pkg, list);
+          }
         }
         testOutputs.delete(k);
+        runningTests.delete(k);
         if (action === "pass" || action === "fail") {
           const sec = round2(Number(ev.Elapsed) || 0);
           const parallel = pausedTests.has(k);
@@ -112,9 +146,25 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
       const joined = out.join("");
       const cached = Boolean(ev.Cached) || joined.includes("(cached)");
       const sec = round2(Number(ev.Elapsed) || 0);
+      const leftovers = takePackageLeftovers(pkg);
       if (action === "fail") {
         failedPackages++;
-        if (joined) onFailOutput?.(joined);
+        // A crashed test binary (e.g. a panic in a background goroutine) never
+        // reports results for the tests that were running, and go test -json
+        // attributes the crash output to whichever test it saw last. Surface
+        // all of it here so the root cause is not dropped.
+        for (const { key, text } of leftovers.trailing) {
+          onFailOutput?.(withNewline(`[test-budget:go] ${key} 结果行之后仍有输出\n${text}`));
+        }
+        for (const { key, text } of leftovers.unfinished) {
+          onFailOutput?.(withNewline(`[test-budget:go] ${key} 未上报结果即随包退出，以下为其输出\n${text}`));
+        }
+        if (leftovers.queued.length) {
+          const shown = leftovers.queued.slice(0, 20).map((k) => k.slice(pkg.length + 2));
+          const more = leftovers.queued.length > shown.length ? ` 等` : "";
+          onFailOutput?.(`[test-budget:go] ${pkg} 另有 ${leftovers.queued.length} 个单测未上报结果且无其他输出：${shown.join(", ")}${more}\n`);
+        }
+        if (joined) onFailOutput?.(withNewline(joined));
       }
       pkgOutputs.delete(pkg);
       if (action === "pass" || action === "fail") {
@@ -123,6 +173,30 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
         onPackageDone?.(rec);
       }
     }
+  }
+
+  function takePackageLeftovers(pkg) {
+    const keyPrefix = `${pkg}::`;
+    const trailing = trailingOutputs.get(pkg) || [];
+    trailingOutputs.delete(pkg);
+    const unfinished = [];
+    const queued = [];
+    for (const key of runningTests) {
+      if (!key.startsWith(keyPrefix)) continue;
+      const text = (testOutputs.get(key) || []).join("");
+      if (isOnlyFrameLines(text)) queued.push(key);
+      else unfinished.push({ key, text });
+      runningTests.delete(key);
+      testOutputs.delete(key);
+    }
+    // Output attributed to a test after its result event was already emitted.
+    for (const [key, out] of testOutputs) {
+      if (!key.startsWith(keyPrefix)) continue;
+      const text = out.join("");
+      if (text.trim()) trailing.push({ key, text });
+      testOutputs.delete(key);
+    }
+    return { trailing, unfinished, queued };
   }
 
   return {
@@ -454,8 +528,13 @@ async function runGo(opts, budget) {
   const goFailed = parsed.tests.filter((t) => t.failed).length;
   console.log(`[test-budget-counts:go] passed=${goPassed} skipped=${parsed.skippedTests} failed=${goFailed}`);
   if (opts.githubSummary) appendGithubSummary("go", evalRes, totalSec);
-  if (exitCode !== 0) process.exit(exitCode);
-  if (opts.enforce && !evalRes.passed) process.exit(1);
+  // Let pending stderr writes (failure logs) drain before exiting; process.exit()
+  // drops them when stderr is a slow pipe.
+  if (exitCode !== 0) {
+    process.exitCode = exitCode;
+    return;
+  }
+  if (opts.enforce && !evalRes.passed) process.exitCode = 1;
 }
 
 async function runWeb(opts, budget) {

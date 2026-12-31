@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   createGoStreamParser,
   evaluateBudget,
@@ -76,6 +78,144 @@ test("createGoStreamParser extracts top-level tests, tracks subtests, skips cach
   assert.equal(donePkgs.find((x) => x.pkg === "internal/store")?.sec, 5.5);
   assert.equal(donePkgs.find((x) => x.pkg === "internal/store")?.serialSec, 2.5);
 });
+
+test("createGoStreamParser surfaces output of tests left unfinished when the package binary crashes", () => {
+  const failLogs = [];
+  const p = createGoStreamParser("github.com/meow-club/clowder-ai-air/");
+  const pkg = "github.com/meow-club/clowder-ai-air/internal/engine";
+  const events = [
+    { Action: "run", Package: pkg, Test: "TestOK" },
+    { Action: "pass", Package: pkg, Test: "TestOK", Elapsed: 0 },
+    { Action: "run", Package: pkg, Test: "TestCrash" },
+    { Action: "output", Package: pkg, Test: "TestCrash", Output: "panic: background goroutine boom\n" },
+    { Action: "output", Package: pkg, Test: "TestCrash", Output: "goroutine 21 [running]:\n" },
+    { Action: "run", Package: pkg, Test: "TestParallelPeer" },
+    { Action: "pause", Package: pkg, Test: "TestParallelPeer" },
+    { Action: "output", Package: pkg, Output: `FAIL\t${pkg}\t9.983s\n` },
+    { Action: "fail", Package: pkg, Elapsed: 9.983 },
+  ];
+  for (const ev of events) p.feedLine(JSON.stringify(ev), { onFailOutput: (txt) => failLogs.push(txt) });
+  const res = p.result();
+  const all = failLogs.join("");
+  assert.equal(res.failedTests, 0);
+  assert.equal(res.failedPackages, 1);
+  assert.ok(all.includes("internal/engine::TestCrash 未上报结果即随包退出"));
+  assert.ok(all.includes("panic: background goroutine boom"));
+  assert.ok(all.includes("internal/engine 另有 1 个单测未上报结果且无其他输出：TestParallelPeer\n"));
+  assert.ok(!all.includes("TestOK"));
+  assert.ok(all.indexOf("panic: background goroutine boom") < all.indexOf(`FAIL\t${pkg}`));
+});
+
+test("createGoStreamParser keeps output that follows a passed test's report line when the package fails", () => {
+  const pkg = "github.com/meow-club/clowder-ai-air/internal/engine";
+  const run = (pkgAction) => {
+    const failLogs = [];
+    const p = createGoStreamParser("github.com/meow-club/clowder-ai-air/");
+    const events = [
+      { Action: "run", Package: pkg, Test: "TestPeer" },
+      { Action: "run", Package: pkg, Test: "TestLate" },
+      { Action: "output", Package: pkg, Test: "TestPeer", Output: "    peer log before report\n" },
+      { Action: "output", Package: pkg, Test: "TestPeer", Output: "--- PASS: TestPeer (0.01s)\n" },
+      { Action: "output", Package: pkg, Test: "TestPeer", Output: "panic: misattributed crash" },
+      { Action: "pass", Package: pkg, Test: "TestPeer", Elapsed: 0.01 },
+      { Action: "output", Package: pkg, Test: "TestLate", Output: "--- SKIP: TestLate (0.00s)\n" },
+      { Action: "skip", Package: pkg, Test: "TestLate", Elapsed: 0 },
+      { Action: "output", Package: pkg, Test: "TestLate", Output: "fatal error: after skip event\n" },
+      { Action: pkgAction, Package: pkg, Elapsed: 1 },
+    ];
+    for (const ev of events) p.feedLine(JSON.stringify(ev), { onFailOutput: (txt) => failLogs.push(txt) });
+    return failLogs;
+  };
+  const failLogs = run("fail");
+  const all = failLogs.join("");
+  assert.ok(all.includes("internal/engine::TestPeer 结果行之后仍有输出\npanic: misattributed crash\n"));
+  assert.ok(all.includes("internal/engine::TestLate 结果行之后仍有输出\nfatal error: after skip event\n"));
+  assert.ok(!all.includes("peer log before report"));
+  assert.ok(failLogs.every((s) => s.endsWith("\n")));
+  assert.deepEqual(run("pass"), []);
+});
+
+test("createGoStreamParser drops trailing output once a later test frame starts", () => {
+  const failLogs = [];
+  const p = createGoStreamParser("github.com/meow-club/clowder-ai-air/");
+  const pkg = "github.com/meow-club/clowder-ai-air/internal/engine";
+  const events = [
+    { Action: "run", Package: pkg, Test: "TestEarly" },
+    { Action: "output", Package: pkg, Test: "TestEarly", Output: "--- PASS: TestEarly (0.00s)\n" },
+    { Action: "output", Package: pkg, Test: "TestEarly", Output: "stale background log\n" },
+    { Action: "pass", Package: pkg, Test: "TestEarly", Elapsed: 0 },
+    { Action: "cont", Package: pkg, Test: "TestCrash" },
+    { Action: "output", Package: pkg, Test: "TestCrash", Output: "--- PASS: TestCrash (0.00s)\n" },
+    { Action: "output", Package: pkg, Test: "TestCrash", Output: "panic: test timed out after 1s\n" },
+    { Action: "pass", Package: pkg, Test: "TestCrash", Elapsed: 0 },
+    { Action: "fail", Package: pkg, Elapsed: 1 },
+  ];
+  for (const ev of events) p.feedLine(JSON.stringify(ev), { onFailOutput: (txt) => failLogs.push(txt) });
+  const all = failLogs.join("");
+  assert.ok(all.includes("internal/engine::TestCrash 结果行之后仍有输出\npanic: test timed out after 1s\n"));
+  assert.ok(!all.includes("stale background log"));
+});
+
+test("createGoStreamParser stays quiet about finished tests when a package passes", () => {
+  const failLogs = [];
+  const p = createGoStreamParser("github.com/meow-club/clowder-ai-air/");
+  const pkg = "github.com/meow-club/clowder-ai-air/internal/store";
+  const events = [
+    { Action: "run", Package: pkg, Test: "TestA" },
+    { Action: "run", Package: pkg, Test: "TestA/sub" },
+    { Action: "output", Package: pkg, Test: "TestA/sub", Output: "    log line\n" },
+    { Action: "pass", Package: pkg, Test: "TestA/sub", Elapsed: 0 },
+    { Action: "pass", Package: pkg, Test: "TestA", Elapsed: 0 },
+    { Action: "pass", Package: pkg, Elapsed: 0.1 },
+  ];
+  for (const ev of events) p.feedLine(JSON.stringify(ev), { onFailOutput: (txt) => failLogs.push(txt) });
+  assert.deepEqual(failLogs, []);
+});
+
+test(
+  "go mode keeps the full failure log when stderr is a slow pipe",
+  { skip: process.platform === "win32" ? "fake go binary relies on a POSIX shebang" : false },
+  async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "test-budget-fake-go-"));
+    try {
+      const pkg = "github.com/meow-club/clowder-ai-air/internal/engine";
+      const fakeGo = path.join(dir, "go");
+      const events = [
+        { Action: "run", Package: pkg, Test: "TestCrash" },
+        { Action: "output", Package: pkg, Test: "TestCrash", Output: `${"A".repeat(512 * 1024)}\n` },
+        { Action: "output", Package: pkg, Test: "TestCrash", Output: "panic: SENTINEL_PANIC\n" },
+        { Action: "output", Package: pkg, Output: `FAIL\t${pkg}\t1.000s\n` },
+        { Action: "fail", Package: pkg, Elapsed: 1 },
+      ];
+      fs.writeFileSync(
+        fakeGo,
+        `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(events.map((ev) => JSON.stringify(ev)).join("\n") + "\n")}, () => process.exit(1));\n`,
+        { mode: 0o755 },
+      );
+      const script = fileURLToPath(new URL("./test-budget.mjs", import.meta.url));
+      const child = spawn(process.execPath, [script, "go", "--", "./internal/engine"], {
+        env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}` },
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      const chunks = [];
+      child.stderr.once("data", (chunk) => {
+        chunks.push(chunk);
+        child.stderr.pause();
+        setTimeout(() => {
+          child.stderr.on("data", (c) => chunks.push(c));
+          child.stderr.resume();
+        }, 250);
+      });
+      const code = await new Promise((resolve) => child.on("close", resolve));
+      const stderr = Buffer.concat(chunks).toString("utf8");
+      assert.equal(code, 1);
+      assert.ok(stderr.includes("panic: SENTINEL_PANIC"), `stderr truncated at ${stderr.length} bytes`);
+      assert.ok(stderr.includes(`FAIL\t${pkg}`));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
 
 test("parseNodeTapLines parses top-level TAP durations and ignores nested subtest lines", () => {
   const tap = [
