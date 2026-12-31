@@ -422,18 +422,24 @@ func (s *Store) UpdateCatGroupMemberOnline(ctx context.Context, deviceID string,
 	return err
 }
 
-// HasGroupSeqMessage checks whether a remote group message seq has already been persisted to topicID.
-func (s *Store) HasGroupSeqMessage(ctx context.Context, topicID string, seq int64) (bool, error) {
-	if seq <= 0 || strings.TrimSpace(topicID) == "" {
+// HasGroupSeqMessage checks whether a remote group message seq or global msgId has already been
+// persisted to topicID (local auto-wake replies carry auth=auto in topicKey but still backfill externalId).
+func (s *Store) HasGroupSeqMessage(ctx context.Context, topicID string, seq int64, externalID string) (bool, error) {
+	tid := strings.TrimSpace(topicID)
+	ext := strings.TrimSpace(externalID)
+	if tid == "" || (seq <= 0 && ext == "") {
 		return false, nil
 	}
 	key := fmt.Sprintf("group_seq:%d", seq)
 	var exists int
 	err := s.db.QueryRowContext(ctx, `
 		SELECT 1 FROM messages
-		WHERE topic_id = ? AND json_valid(event_meta_json) AND json_extract(event_meta_json, '$.topicKey') = ?
+		WHERE topic_id = ? AND json_valid(event_meta_json) AND (
+			(? > 0 AND json_extract(event_meta_json, '$.topicKey') = ?)
+			OR (? != '' AND json_extract(event_meta_json, '$.externalId') = ?)
+		)
 		LIMIT 1
-	`, strings.TrimSpace(topicID), key).Scan(&exists)
+	`, tid, seq, key, ext, ext).Scan(&exists)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

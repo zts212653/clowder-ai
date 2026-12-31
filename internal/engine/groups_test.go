@@ -207,6 +207,51 @@ func TestDeliverGroupIncomingPreservesApostropheAndSanitizesMetaDelimiter(t *tes
 	}
 }
 
+func TestDeliverGroupIncomingDedupByExternalIDForAutoWakeReply(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	eng := New(st, nil)
+	tp, err := eng.EnsureGroupTopic(ctx, "rg_autowake_dedup", "自动唤醒去重群")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ① Local auto-wake reply carries TopicKey=auth=auto plus backfilled ExternalID (no group_seq).
+	if _, err := st.CreateMessage(ctx, store.Message{
+		TopicID: tp.ID, SenderType: store.SenderAgent, SenderName: "斑斑", Content: "自动回复",
+		EventMeta: &store.EventMeta{SourceID: "group:rg_autowake_dedup", EventType: GroupEventType, TopicKey: "auth=auto", ExternalID: "gm_auto_1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// ② Non-contiguous resync hits the same ExternalID (no group_seq:12) and must be skipped.
+	if dup, derr := eng.DeliverGroupIncoming(ctx, GroupIncomingDelivery{
+		GroupID: "rg_autowake_dedup", GroupName: "自动唤醒去重群", Seq: 12, MsgID: "gm_auto_1",
+		SenderKind: "cat", SenderName: "斑斑", Text: "自动回复",
+	}); derr != nil || dup.ID != "" {
+		t.Fatalf("expected auth=auto externalId duplicate to be skipped, got msg=%+v err=%v", dup, derr)
+	}
+	// ③ Empty MsgID inserts a message without ExternalID; a second empty MsgID + new seq inserts too.
+	for _, seq := range []int64{13, 14} {
+		msg, err := eng.DeliverGroupIncoming(ctx, GroupIncomingDelivery{
+			GroupID: "rg_autowake_dedup", GroupName: "自动唤醒去重群", Seq: seq, SenderKind: "human", SenderName: "群友", Text: "无外部ID消息",
+		})
+		if err != nil || msg.ID == "" {
+			t.Fatalf("expected empty MsgID seq=%d to insert, got %+v err=%v", seq, msg, err)
+		}
+	}
+	// ④ New MsgID + new Seq inserts normally.
+	created, err := eng.DeliverGroupIncoming(ctx, GroupIncomingDelivery{
+		GroupID: "rg_autowake_dedup", GroupName: "自动唤醒去重群", Seq: 15, MsgID: "gm_new_15", SenderKind: "human", SenderName: "群友", Text: "新消息",
+	})
+	if err != nil || created.ID == "" || created.EventMeta == nil || created.EventMeta.ExternalID != "gm_new_15" {
+		t.Fatalf("expected new msgId+seq to insert, got %+v err=%v", created, err)
+	}
+}
+
 func TestBusyGroupExternalAutoWakeStampsRotatedSegmentMeta(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
