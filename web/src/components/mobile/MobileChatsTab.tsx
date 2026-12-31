@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Folder,
   Infinity as InfinityIcon,
+  MessageSquare,
   Pin,
   Plus,
   Search,
@@ -106,6 +107,20 @@ interface ChatTree {
   toggle: (id: string) => void;
 }
 
+function resolveTopicRowAgent(t: Topic, agentById: Map<string, Agent>): Agent | undefined {
+  const ids = [
+    t.leadAgentId,
+    ...(t.activeAgentIds ?? []),
+    ...(t.preferredAgentIds ?? []),
+    ...(t.participantAgentIds ?? []),
+  ];
+  for (const id of ids) {
+    const agent = id ? agentById.get(id) : undefined;
+    if (agent) return agent;
+  }
+  return undefined;
+}
+
 function ChatTopicRow({
   topic: t,
   tree,
@@ -128,9 +143,9 @@ function ChatTopicRow({
   const parentTitle = t.isSubtopic && !depth ? tree.parents.get(t.sourceTopicId ?? "") : undefined;
   const count = tree.hidden.get(t.id)?.length ?? 0;
   const open = Boolean(tree.expanded[t.id]);
-  const topicLead = t.leadAgentId ? agentById.get(t.leadAgentId) : undefined;
   const primaryProj = t.projects[0];
   const isFriendThread = isFriendThreadTopic(t);
+  const rowAgent = isFriendThread ? undefined : resolveTopicRowAgent(t, agentById);
   const subText = primaryProj
     ? `${primaryProj.name}${t.needsReplyNote || t.statusNote ? ` · ${t.needsReplyNote || t.statusNote}` : ""}`
     : t.needsReplyNote ||
@@ -146,27 +161,23 @@ function ChatTopicRow({
         className={`m-bs-row${!t.muted && t.unreadCount > 0 ? " is-unread" : ""}`}
         onClick={() => onSelectTopic(t.id)}
       >
-        {topicLead ? (
-          <AgentAvatar agent={topicLead} size={AVATAR_SIZE.control} />
+        {isFriendThread ? (
+          <FriendThreadAvatar
+            topic={t}
+            friendsByDeviceId={friendsByDeviceId}
+            size={AVATAR_SIZE.control}
+            className="m-topic-friend"
+          />
+        ) : rowAgent ? (
+          <AgentAvatar agent={rowAgent} size={AVATAR_SIZE.control} />
         ) : (
-          <span className="m-bs-row-dotwrap">
-            {t.status === "working" ? (
-              <WorkingIndicator size={13} />
-            ) : (
-              <span className={`m-dot ${topicStatusClass(t.status)}`} />
-            )}
+          <span className="m-topic-avatar-empty" aria-hidden="true">
+            <MessageSquare size={11.5} />
           </span>
         )}
         <span className="m-bs-row-main">
           <span className="m-bs-row-title-line">
             {t.pinned && <Pin size={11} className="m-topic-pin-ico" />}
-            {isFriendThread && (
-              <FriendThreadAvatar
-                topic={t}
-                friendsByDeviceId={friendsByDeviceId}
-                className="m-topic-friend"
-              />
-            )}
             <span className="m-bs-row-title">
               {isFriendTopic(t) ? stripFriendTitlePrefix(getTopicDisplayTitle(t.title, L)) : getTopicDisplayTitle(t.title, L)}
             </span>
@@ -187,9 +198,9 @@ function ChatTopicRow({
           </span>
         ) : t.status === "working" ? (
           <WorkingIndicator size={12} />
-        ) : (
+        ) : t.status === "needs_reply" || t.status === "error" ? (
           <span className={`m-dot ${topicStatusClass(t.status)}`} />
-        )}
+        ) : null}
       </button>
       {count > 0 && (
         <button type="button" className="m-chat-children" aria-expanded={open}

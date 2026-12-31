@@ -722,12 +722,14 @@ test("mobile primary tabs render loading copy instead of false empty states whil
       topicPendingCounts: new Map(),
       topics: [
         makeTopic({ id: "t-work", title: "常规项目话题" }),
+        makeTopic({ id: "t-fallback", title: "无统筹干活话题", status: "working", participantAgentIds: ["cat-a"] }),
+        makeTopic({ id: "t-reply", title: "待回复话题", status: "needs_reply" }),
         makeTopic({ id: "t-group", title: "猫咖核心群", externalKey: "clowder:group:g1" }),
         makeTopic({ id: "t-direct", title: "好友 · Felix", externalKey: "clowder:friend:dev-felix" }),
         makeTopic({ id: "t-matter", title: "好友来信协作事项", externalKey: "clowder:friend-thread:dev-felix:ft1" }),
       ],
       projects: [],
-      agentById: new Map(),
+      agentById: new Map([["cat-a", { id: "cat-a", name: "cat-a", displayName: "斑斑", adapter: "antigravity" }]]),
       hostConnecting: false,
       hostDataLoading: false,
       hostConfirmedOffline: false,
@@ -740,8 +742,13 @@ test("mobile primary tabs render loading copy instead of false empty states whil
     }));
     assert.match(chatsFiltered, /常规项目话题/);
     assert.match(chatsFiltered, /好友来信协作事项/);
-    assert.match(chatsFiltered, /class="m-topic-friend"[^>]*title="好友来信"><span class="human-avatar-wrap"[^>]*width:16px/);
+    assert.match(chatsFiltered, /class="m-topic-friend"[^>]*title="好友来信"><span class="human-avatar-wrap"[^>]*width:20px/);
     assert.ok(chatsFiltered.indexOf("m-topic-friend") < chatsFiltered.indexOf("好友来信协作事项"));
+    assert.doesNotMatch(chatsFiltered, /m-dot is-idle/);
+    assert.match(chatsFiltered, /class="m-topic-avatar-empty"/);
+    assert.match(chatsFiltered, /class="agent-avatar-wrap"[^>]*width:20px/);
+    assert.equal((chatsFiltered.match(/working-ring/g) ?? []).length, 1);
+    assert.match(chatsFiltered, /m-dot is-needs-reply/);
     assert.doesNotMatch(chatsFiltered, /好友事项/);
     assert.doesNotMatch(chatsFiltered, /好友与群聊/);
     assert.doesNotMatch(chatsFiltered, /猫咖核心群/);
