@@ -1,4 +1,5 @@
 import type { Work, WorkVersion } from "../../lib/api";
+import { interceptRemoteDownloadClick } from "../../lib/desktopDownload";
 import { useI18n } from "../../lib/i18n";
 import type { useWorkPreviewFit } from "./useWorkPreviewFit";
 import { WorkLinkPrompt } from "./WorkLinkPrompt";
@@ -12,31 +13,55 @@ export function WorkPreviewPdfStage({ work, activeVer, rawUrl }: FrameProps) {
 export function WorkPreviewHtmlStage({
   work,
   harmony,
+  remoteHtml = false,
   activeVer,
   rawUrl,
+  downloadUrl = "",
   shouldProbeHtml,
-  textLoading,
   textContent,
   fit,
 }: FrameProps & {
   harmony: boolean;
+  remoteHtml?: boolean;
+  downloadUrl?: string;
   shouldProbeHtml: boolean;
-  textLoading: boolean;
+  textLoading?: boolean;
   textContent: string | null;
   fit: ReturnType<typeof useWorkPreviewFit>;
 }) {
   const { L } = useI18n();
-  if (shouldProbeHtml && (harmony || textLoading) && textContent === null) {
+  const inlineOnly = harmony || remoteHtml;
+  if (shouldProbeHtml && textContent === null) {
     return (
       <div className="works-empty" role="status">
         <p>{L("正在加载作品…", "Loading work…")}</p>
       </div>
     );
   }
-  if (harmony && !shouldProbeHtml) {
-    return <div className="works-empty" role="status">
-      {L("作品超过 8 MB，请用上方下载按钮保存原文件", "Over 8 MB. Use Download above to save the original.")}
-    </div>;
+  if (inlineOnly && (!shouldProbeHtml || fit.htmlPreviewSrcDoc === null)) {
+    const limitMB = harmony ? 8 : 16;
+    return (
+      <div className="works-empty" role="status">
+        <p>
+          {L(
+            `作品超过 ${limitMB} MB，请下载后查看原文件`,
+            `Over ${limitMB} MB. Download to view the original file.`,
+          )}
+        </p>
+        {downloadUrl && (
+          <a
+            className="work-act-btn is-primary"
+            href={downloadUrl}
+            download={activeVer.fileName}
+            onClick={(e) => {
+              interceptRemoteDownloadClick(e, downloadUrl, activeVer.fileName);
+            }}
+          >
+            {L("下载文件", "Download")}
+          </a>
+        )}
+      </div>
+    );
   }
   const scaledBox =
     fit.htmlFit.scaled && fit.htmlFit.scaledWidth && fit.htmlFit.scaledHeight

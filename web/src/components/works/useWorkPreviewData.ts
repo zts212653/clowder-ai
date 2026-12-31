@@ -28,6 +28,7 @@ import { workDetailCacheKey, workTextCacheKey } from "./workFormat";
 
 const HTML_PROBE_MAX_BYTES = 2 * 1024 * 1024;
 const HARMONY_HTML_MAX_BYTES = 8 * 1024 * 1024;
+const REMOTE_HTML_PREVIEW_MAX_BYTES = 16 * 1024 * 1024;
 
 interface UseWorkPreviewDataArgs {
   workId: string;
@@ -193,10 +194,12 @@ function useWorkTextContent({
         return res.text();
       })
       .then((txt) => {
-        setCached(textKey, txt, {
-          bucketPrefix: VIEW_CACHE_KEYS.workTextPrefix,
-          maxBucketEntries: 24,
-        });
+        if (txt.length <= HTML_PROBE_MAX_BYTES) {
+          setCached(textKey, txt, {
+            bucketPrefix: VIEW_CACHE_KEYS.workTextPrefix,
+            maxBucketEntries: 24,
+          });
+        }
         if (!cancelled && textEpochRef.current === epoch) setRead({ key: textKey, epoch, content: txt });
       })
       .catch((e) => {
@@ -207,8 +210,7 @@ function useWorkTextContent({
           }
           const msg = e instanceof Error ? e.message : String(e);
           const preview = activeKind === "html" && htmlMode === "preview";
-          // Only regular web previews can fall back to a raw URL. Keep a retryable
-          // read error separate from the metadata request that can finish later.
+          // Keep retryable HTML read errors separate from the metadata request that can finish later.
           setRead({
             key: textKey, epoch,
             content: preview ? null : tr(`加载内容失败：${msg}`, `Failed to load content: ${msg}`),
@@ -333,12 +335,23 @@ export function useWorkPreviewData(args: UseWorkPreviewDataArgs) {
       relayClient.isRelayOnlyMode() &&
       activeVer.sizeBytes > REMOTE_TUNNEL_MAX_VIDEO_BYTES,
   );
+  const harmony = useHarmonyActions();
+  const remoteHtml = harmony || relayClient.isRemoteMode();
+  const htmlInlineLimit = harmony
+    ? HARMONY_HTML_MAX_BYTES
+    : remoteHtml
+      ? REMOTE_HTML_PREVIEW_MAX_BYTES
+      : HTML_PROBE_MAX_BYTES;
+  const isHtmlPreview = Boolean(work && activeVer && activeKind === "html" && htmlMode === "preview");
+  const htmlTooLargeForInline = Boolean(isHtmlPreview && remoteHtml && activeVer && activeVer.sizeBytes > htmlInlineLimit);
+  const shouldProbeHtml = Boolean(isHtmlPreview && activeVer && activeVer.sizeBytes <= htmlInlineLimit);
   const mediaUrl =
     work &&
     activeVer &&
     !remoteVideoBlocked &&
+    !htmlTooLargeForInline &&
     (activeVer.itemCount ?? activeVer.items?.length ?? 0) <= 1
-      ? activeKind === "html" && htmlMode === "preview"
+      ? isHtmlPreview
         ? workHTMLPreviewUrl(work.id, activeVer.version)
         : workVersionRawUrl(work.id, activeVer.version)
       : null;
@@ -349,11 +362,6 @@ export function useWorkPreviewData(args: UseWorkPreviewDataArgs) {
       ? resolveWorkFileKind(activeVer.fileName, activeVer.mimeType, Boolean(provider))
       : null;
 
-  const harmony = useHarmonyActions();
-  const shouldProbeHtml = Boolean(
-    work && activeVer && activeKind === "html" && htmlMode === "preview" &&
-      activeVer.sizeBytes <= (harmony ? HARMONY_HTML_MAX_BYTES : HTML_PROBE_MAX_BYTES),
-  );
   const needsTextFetch = Boolean(
     work &&
       activeVer &&
@@ -371,11 +379,11 @@ export function useWorkPreviewData(args: UseWorkPreviewDataArgs) {
   });
 
   return {
-    work, loading, error: error ?? (harmony ? textError ?? null : null), setError: detail.setError, retry,
+    work, loading, error: error ?? textError ?? null, setError: detail.setError, retry,
     triggerRetry: () => setRetry((n) => n + 1),
     selectedVersion: detail.selectedVersion, setSelectedVersion: detail.setSelectedVersion,
     versions, activeVer, activeKind, titleDraft: detail.titleDraft, setTitleDraft: detail.setTitleDraft,
     commitTitle, deleteCurrentWork, media, remoteVideoBlocked, hostId,
-    provider, docKind, harmony, shouldProbeHtml, textContent, textLoading, textRevision,
+    provider, docKind, harmony, remoteHtml, shouldProbeHtml, textContent, textLoading, textRevision,
   };
 }

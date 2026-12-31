@@ -34,6 +34,20 @@ class LocalAssetServer(
             scheme.equals("http", true) &&
                 (authority.equals(HOST, true) || authority.equals("$HOST:80", true))
 
+        internal fun isAppBlobSubframe(scheme: String?, encodedSchemeSpecificPart: String?, mainFrame: Boolean): Boolean {
+            if (mainFrame || !scheme.equals("blob", true) || encodedSchemeSpecificPart.isNullOrEmpty()) return false
+            val sep = encodedSchemeSpecificPart.indexOf("://")
+            if (sep <= 0) return false
+            val slash = encodedSchemeSpecificPart.indexOf('/', sep + 3)
+            if (slash < 0 || slash == encodedSchemeSpecificPart.lastIndex) return false
+            val next = encodedSchemeSpecificPart[slash + 1]
+            if (next == '?' || next == '#') return false
+            return isAppOrigin(
+                encodedSchemeSpecificPart.substring(0, sep),
+                encodedSchemeSpecificPart.substring(sep + 3, slash),
+            )
+        }
+
         internal fun canOpenExternal(scheme: String?, mainFrame: Boolean, gesture: Boolean) =
             mainFrame && gesture && (scheme.equals("http", true) || scheme.equals("https", true))
 

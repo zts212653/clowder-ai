@@ -52,6 +52,32 @@ class ShellBoundaryTest {
     }
 
     @Test
+    fun onlySubframeAppOriginBlobsAreAllowedInsideWebView() {
+        val host = LocalAssetServer.HOST
+        assertTrue(LocalAssetServer.isAppBlobSubframe("blob", "http://$host/550e8400-e29b-41d4-a716-446655440000", false))
+        assertTrue(LocalAssetServer.isAppBlobSubframe("BLOB", "HTTP://$host:80/work-id", false))
+        assertFalse(LocalAssetServer.isAppBlobSubframe("blob", "http://$host/work-id", true))
+        for (bad in listOf(
+            "null/work-id",
+            "https://$host/work-id",
+            "http://$host:81/work-id",
+            "http://$host.evil/work-id",
+            "http://$host%2Fevil/work-id",
+            "http://user@$host/work-id",
+            "http://$host/",
+            "http://$host/?q=1",
+            "http://$host/#sec",
+            "http://$host",
+            "",
+            null,
+        )) {
+            assertFalse("should reject $bad", LocalAssetServer.isAppBlobSubframe("blob", bad, false))
+        }
+        assertFalse(LocalAssetServer.isAppBlobSubframe("javascript", "alert(1)", false))
+        assertFalse(LocalAssetServer.isAppBlobSubframe("data", "text/html,hi", false))
+    }
+
+    @Test
     fun pendingEventsEvictOldestAndDrainOnceInOrder() {
         val queue = PendingEvents()
         repeat(64) { assertNull(queue.add("$it")) }

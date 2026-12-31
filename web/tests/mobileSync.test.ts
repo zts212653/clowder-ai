@@ -906,16 +906,16 @@ test("withViteSSR isolates consecutive runs and evaluates a module once within a
   assert.equal(first, second);
 });
 
+const makeHtmlWork = (id: string, sizeBytes: number, fileName = "demo.html"): Work => ({
+  id, slug: id, kind: "html", title: "Example", latestVersion: 1, createdAt: "", updatedAt: "",
+  latest: { id: "v1", workId: id, version: 1, fileName, mimeType: "text/html", sizeBytes, createdAt: "" },
+});
+
 test("Harmony isolates the first HTML read, retries failures and renews the frame on reconnect or refresh", async () => {
   const dom = createMinimalReactDom();
   const restore = dom.install();
   const originalFetch = globalThis.fetch;
-  const work: Work = {
-    id: "example", slug: "example", kind: "html", title: "Example", latestVersion: 1,
-    createdAt: "", updatedAt: "",
-    latest: { id: "v1", workId: "example", version: 1, fileName: "demo.html",
-      mimeType: "text/html", sizeBytes: 100, createdAt: "" },
-  };
+  const work = makeHtmlWork("example", 100);
   try {
     await withViteSSR(async (vite) => {
       dom.doc.compatMode = "CSS1Compat";
@@ -948,7 +948,7 @@ test("Harmony isolates the first HTML read, retries failures and renews the fram
           textContent: data.textContent, shouldProbeHtml: data.shouldProbeHtml, harmony: data.harmony,
         });
         return initial ? React.createElement(WorkPreviewHtmlStage, {
-          work, activeVer: data.activeVer, rawUrl: "/raw", fit,
+          work, activeVer: data.activeVer!, rawUrl: "/raw", fit,
           harmony: data.harmony, textLoading: data.textLoading,
           shouldProbeHtml: data.shouldProbeHtml, textContent: data.textContent,
         }) : null;
@@ -965,17 +965,108 @@ test("Harmony isolates the first HTML read, retries failures and renews the fram
         assert.equal(data.error, null);
         assert.equal(data.textContent, "<p>ok</p>");
         assert.equal(reads, 2);
-        assert.match(fit.htmlPreviewSrcDoc, /harmony-preview\.js/);
+        assert.match(fit.htmlPreviewSrcDoc ?? "", /harmony-preview\.js/);
         const next = { postMessage() {} } as unknown as MessagePort;
         await act(async () => { connect({ data: "clowder:harmony", source: null, ports: [next] }); });
         assert.equal(data.harmony, false);
-        assert.doesNotMatch(fit.htmlPreviewSrcDoc, /harmony-preview\.js/);
+        assert.doesNotMatch(fit.htmlPreviewSrcDoc ?? "", /harmony-preview\.js/);
         await act(async () => { next.onmessage!(new MessageEvent("message", { data: "actions-v1" })); });
         assert.equal(data.harmony, true);
-        assert.match(fit.htmlPreviewSrcDoc, /harmony-preview\.js/);
+        assert.match(fit.htmlPreviewSrcDoc ?? "", /harmony-preview\.js/);
         const first = data.textRevision;
         await act(async () => { data.triggerRetry(); });
         assert.notEqual(data.textRevision, first, "a cached retry still needs a fresh one-shot frame");
+      } finally {
+        await act(async () => { root.unmount(); });
+      }
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("remote HTML works over 2 MiB keep srcDoc CSP sandbox without base hijack, surface read errors, and gate >16 MiB", async () => {
+  const dom = createMinimalReactDom();
+  const restore = dom.install();
+  const originalFetch = globalThis.fetch;
+  const large = makeHtmlWork("wk-3m", 3_208_566, "notes.html");
+  const huge = makeHtmlWork("wk-20m", 20 * 1024 * 1024, "notes.html");
+  try {
+    await withViteSSR(async (vite) => {
+      dom.doc.compatMode = "CSS1Compat";
+      dom.win.top = dom.win;
+      dom.win.location = { origin: "http://clowder.localhost", pathname: "/" };
+      const { WorkPreviewHtmlStage } = await vite.ssrLoadModule("/src/components/works/WorkPreviewFrames.tsx");
+      const { useWorkPreviewData } = await vite.ssrLoadModule("/src/components/works/useWorkPreviewData.ts");
+      const { useWorkPreviewFit } = await vite.ssrLoadModule("/src/components/works/useWorkPreviewFit.ts");
+      const { relayClient } = await vite.ssrLoadModule("/src/lib/relayClient.ts");
+      const { api } = await vite.ssrLoadModule("/src/lib/api.ts");
+      const { getCached } = await vite.ssrLoadModule("/src/lib/viewCache.ts");
+      const { workTextCacheKey } = await vite.ssrLoadModule("/src/lib/workFormat.ts");
+
+      const blobs = new Set<string>();
+      const acquired: string[] = [];
+      relayClient.isRemoteMode = () => true;
+      relayClient.getActiveHostId = () => "host-1";
+      relayClient.openSSE = () => () => {};
+      relayClient.acquireBlobUrl = (path: string) => {
+        acquired.push(path);
+        const url = `blob:http://clowder.localhost/${acquired.length}`;
+        blobs.add(url);
+        const resolved = { url, mimeType: "text/html", resized: false };
+        return { url: Promise.resolve(url), meta: Promise.resolve(resolved), resolved, release() {} };
+      };
+      api.getWork = async (id: string) => (id === huge.id ? huge : large);
+      let reads = 0;
+      const bigBody = `<!doctype html><html><head><title>Notes</title></head><body><a href="#c1">C1</a>${"x".repeat(2_100_000)}</body></html>`;
+      globalThis.fetch = async (input) => {
+        assert.ok(blobs.has(String(input)), `expected tunneled blob URL, got ${input}`);
+        return ++reads === 1 ? new Response(null, { status: 500 }) : new Response(bigBody);
+      };
+
+      let data!: ReturnType<typeof useWorkPreviewData>;
+      let fit!: ReturnType<typeof useWorkPreviewFit>;
+      const stage = (w: Work) => React.createElement(WorkPreviewHtmlStage, {
+        work: w, activeVer: data.activeVer!, rawUrl: data.media.resolvedUrl,
+        downloadUrl: `/api/v1/works/${w.id}/versions/1/raw?download=1`,
+        fit, harmony: data.harmony, remoteHtml: data.remoteHtml, shouldProbeHtml: data.shouldProbeHtml, textContent: data.textContent,
+      });
+      function Harness({ work, ssr = false }: { work: Work; ssr?: boolean }) {
+        data = useWorkPreviewData({ workId: work.id, initialWork: work, htmlMode: "preview" });
+        fit = useWorkPreviewFit({
+          workId: work.id, workKind: "html", htmlMode: "preview", resetKey: String(data.retry),
+          textContent: data.textContent, shouldProbeHtml: data.shouldProbeHtml, harmony: data.harmony, remoteHtml: data.remoteHtml,
+        });
+        return ssr ? stage(work) : null;
+      }
+
+      const pre = renderToStaticMarkup(React.createElement(Harness, { work: large, ssr: true }));
+      assert.doesNotMatch(pre, /<iframe/i);
+      assert.match(pre, /正在加载作品|Loading work/);
+
+      const root = createRoot(dom.container as unknown as HTMLElement);
+      try {
+        await act(async () => { root.render(React.createElement(Harness, { work: large })); });
+        assert.match(data.error ?? "", /500/);
+        await act(async () => { data.triggerRetry(); });
+        assert.equal(data.error, null);
+        assert.match(fit.htmlPreviewSrcDoc ?? "", /Content-Security-Policy.*connect-src 'none'/);
+        assert.doesNotMatch(fit.htmlPreviewSrcDoc ?? "", /<base\b/i);
+        assert.equal(getCached(workTextCacheKey(large.id, 1)), undefined);
+        const rendered = renderToStaticMarkup(stage(large));
+        assert.match(rendered, /sandbox="allow-scripts allow-downloads"/);
+        assert.match(rendered, /srcDoc="/);
+        assert.doesNotMatch(rendered, /\bsrc="blob:/);
+
+        acquired.length = 0;
+        await act(async () => { root.render(React.createElement(Harness, { work: huge })); });
+        assert.equal(data.shouldProbeHtml, false);
+        assert.deepEqual(acquired, []);
+        const hugeHtml = renderToStaticMarkup(stage(huge));
+        assert.doesNotMatch(hugeHtml, /<iframe/i);
+        assert.match(hugeHtml, /16 MB/);
+        assert.match(hugeHtml, /download="notes\.html"/);
       } finally {
         await act(async () => { root.unmount(); });
       }

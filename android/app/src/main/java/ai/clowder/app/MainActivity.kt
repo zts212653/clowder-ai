@@ -398,6 +398,9 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val uri = request.url ?: return true
             if (assetServer.isAppOrigin(uri)) return LocalAssetServer.isSharePath(uri.path)
+            if (LocalAssetServer.isAppBlobSubframe(uri.scheme, uri.encodedSchemeSpecificPart, request.isForMainFrame)) {
+                return false
+            }
             if (!uri.host.isNullOrBlank() &&
                 LocalAssetServer.canOpenExternal(uri.scheme, request.isForMainFrame, request.hasGesture())
             ) {
