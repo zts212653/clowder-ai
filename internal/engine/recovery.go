@@ -52,9 +52,6 @@ var (
 
 	defaultRetryCountdownTick = time.Second
 
-	sessionEntityNotFoundRe = regexp.MustCompile(
-		`(?i)\b(?:conversation|session|thread)\s+["'` + "`" + `]?[^\s"'` + "`" + `]+["'` + "`" + `]?\s+(?:not found|was not found|does not exist|expired|is invalid|invalid)\b`,
-	)
 	geminiModelNotFoundRe = regexp.MustCompile(
 		`(?i)\bmodels/[a-z0-9._-]+\s+(?:is\s+)?not\s+found\b`,
 	)
@@ -390,7 +387,7 @@ func ClassifyRuntimeError(err error, errText string) ClassifiedError {
 	if containsAny(lower, contextOverflowPatterns...) {
 		return ClassifiedError{Kind: ErrorKindContextOverflow, Summary: "上下文已超模型上限", Hint: "清理旧会话绑定后，下次将用新会话续接，仅保留部分历史。续跑前请核对已有文件、进程和任务进度"}
 	}
-	if errors.Is(err, runtime.ErrSessionExpired) || isSessionResumeError(raw) {
+	if errors.Is(err, runtime.ErrSessionExpired) {
 		return ClassifiedError{
 			Kind:           ErrorKindSessionExpired,
 			SessionExpired: true,
@@ -409,8 +406,16 @@ func ClassifyRuntimeError(err error, errText string) ClassifiedError {
 	if classified, ok := classifyFatalRuntimeError(raw, lower, isModelCatalogFetchFailure); ok {
 		return classified
 	}
-	if classified, ok := classifyRetryableRuntimeError(lower, isModelCatalogFetchFailure); ok {
+	if classified, ok := classifyRetryableRuntimeError(err, lower, isModelCatalogFetchFailure); ok {
 		return classified
+	}
+	if runtime.IsSessionMissingText(raw) {
+		return ClassifiedError{
+			Kind:           ErrorKindSessionExpired,
+			SessionExpired: true,
+			Summary:        "历史会话不可恢复",
+			Hint:           "将自动清理旧绑定并用完整历史重建",
+		}
 	}
 
 	return ClassifiedError{Kind: ErrorKindUnknown}
@@ -496,7 +501,7 @@ func classifyFatalRuntimeError(raw, lower string, isModelCatalogFetchFailure boo
 	return ClassifiedError{}, false
 }
 
-func classifyRetryableRuntimeError(lower string, isModelCatalogFetchFailure bool) (ClassifiedError, bool) {
+func classifyRetryableRuntimeError(err error, lower string, isModelCatalogFetchFailure bool) (ClassifiedError, bool) {
 	// Retryable: output/turn limit truncation (can safely continue from saved session).
 	if containsAny(lower, truncationErrorPatterns...) {
 		return ClassifiedError{
@@ -519,8 +524,9 @@ func classifyRetryableRuntimeError(lower string, isModelCatalogFetchFailure bool
 
 	// Retryable: transient upstream/transport errors, including Google/AGY
 	// intermittent `NOT_FOUND (code 404): Requested entity was not found.`,
-	// HTTP 5xx, gRPC unavailable/internal, TLS/EOF/stream drops.
-	if containsAny(lower, transientErrorPatterns...) || lower == "eof" || strings.HasSuffix(lower, " eof") || isModelCatalogFetchFailure {
+	// HTTP 5xx, gRPC unavailable/internal, TLS/EOF/stream drops, and abrupt
+	// subprocess disconnects without fatal stderr.
+	if containsAny(lower, transientErrorPatterns...) || lower == "eof" || strings.HasSuffix(lower, " eof") || isModelCatalogFetchFailure || errors.Is(err, runtime.ErrSteerClosed) {
 		return ClassifiedError{
 			Kind:      ErrorKindTransient,
 			Retryable: true,
@@ -530,34 +536,6 @@ func classifyRetryableRuntimeError(lower string, isModelCatalogFetchFailure bool
 	}
 
 	return ClassifiedError{}, false
-}
-
-func isSessionResumeError(errText string) bool {
-	raw := strings.TrimSpace(errText)
-	if raw == "" {
-		return false
-	}
-	if strings.Contains(strings.ToLower(raw), "failed to read session") || sessionEntityNotFoundRe.MatchString(raw) {
-		return true
-	}
-	lower := strings.ToLower(raw)
-	return containsAny(lower,
-		"no conversation found",
-		"session not found",
-		"session_not_found",
-		"thread not found",
-		"thread_not_found",
-		"conversation not found",
-		"conversation_not_found",
-		"unknown session",
-		"no such session",
-		"invalid session",
-		"invalid conversation",
-		"could not resume",
-		"failed to resume",
-		"unable to resume",
-		"session expired",
-	)
 }
 
 func containsAny(s string, needles ...string) bool {

@@ -120,6 +120,7 @@ func init() {
 			Method string
 			Params struct {
 				ThreadID, ExpectedTurnID string
+				ExcludeTurns             bool
 				ServiceTier              json.RawMessage
 				Config                   map[string]any
 			}
@@ -150,7 +151,12 @@ func init() {
 			}
 		case "thread/start", "thread/resume":
 			if req.Method == "thread/resume" {
+				if !req.Params.ExcludeTurns {
+					panic("thread/resume missing excludeTurns:true")
+				}
 				notify("turn/completed", childTurn)
+			} else if req.Params.ExcludeTurns {
+				panic("thread/start must not send excludeTurns")
 			}
 			reply(fmt.Sprintf(`{"thread":{"id":"th-root"},"serviceTier":%q}`, os.Getenv("RETURN_TIER")))
 		case "turn/start":

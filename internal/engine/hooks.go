@@ -16,7 +16,7 @@ const defaultGroupWorkingHeartbeat = 45 * time.Second
 // the composition root (library fallback instructions, companion memory, cat friends).
 type promptHooks struct {
 	fallbackInstructions func(adapter string) string
-	companionPrompt      func(agentID, topicID string) string
+	companionPrompt      func(agentID, topicID string) (string, bool)
 	friendsPrompt        func(loc i18n.Locale) string
 	devicesPrompt        func(loc i18n.Locale) string
 	groupPrompt          func(topicID string, loc i18n.Locale) string
@@ -123,8 +123,9 @@ func (e *Engine) SetFallbackInstructionsResolver(fn func(adapter string) string)
 }
 
 // SetCompanionPromptResolver registers an optional callback that returns living user
-// memories visible to agentID (plus open loops/CLI hints in the main-cat daily topic).
-func (e *Engine) SetCompanionPromptResolver(fn func(agentID, topicID string) string) {
+// memories visible to agentID (plus open loops/CLI hints in the main-cat daily topic)
+// and whether incremental resume-turn <environment_update> diffs should stay enabled.
+func (e *Engine) SetCompanionPromptResolver(fn func(agentID, topicID string) (string, bool)) {
 	e.hooks.mu.Lock()
 	e.hooks.prompts.companionPrompt = fn
 	e.hooks.mu.Unlock()

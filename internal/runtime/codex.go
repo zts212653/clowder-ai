@@ -15,11 +15,18 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
+const (
+	defaultCodexInitTimeout   = 15 * time.Second
+	defaultCodexResumeTimeout = 120 * time.Second
+)
+
 // CodexRunner invokes `codex app-server --stdio` (JSON-RPC 2.0) so active turns
 // natively support mid-turn `turn/steer` injection without interrupting execution.
 type CodexRunner struct {
-	Binary string   // defaults to "codex"
-	Args   []string // optional override for tests; defaults to app-server --stdio
+	Binary        string        // defaults to "codex"
+	Args          []string      // optional override for tests; defaults to app-server --stdio
+	InitTimeout   time.Duration // optional initialize/config/start timeout (default 15s)
+	ResumeTimeout time.Duration // optional thread/resume timeout for large rollouts (default 120s)
 }
 
 type codexAppServerHandle struct {
@@ -32,11 +39,13 @@ type codexAppServerHandle struct {
 }
 
 type codexRunSession struct {
-	ctx        context.Context
-	procCancel context.CancelFunc
-	eventsCh   chan Event
-	handle     *codexAppServerHandle
-	parser     *codexAppServerParser
+	ctx           context.Context
+	procCancel    context.CancelFunc
+	initTimeout   time.Duration
+	resumeTimeout time.Duration
+	eventsCh      chan Event
+	handle        *codexAppServerHandle
+	parser        *codexAppServerParser
 
 	sawError    atomic.Bool
 	sawTurnDone atomic.Bool
@@ -210,15 +219,26 @@ func (r *CodexRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error
 		}
 	}
 
+	initTimeout := r.InitTimeout
+	if initTimeout <= 0 {
+		initTimeout = defaultCodexInitTimeout
+	}
+	resumeTimeout := r.ResumeTimeout
+	if resumeTimeout <= 0 {
+		resumeTimeout = max(initTimeout, defaultCodexResumeTimeout)
+	}
+
 	eventsCh := make(chan Event, 64)
 	procCtx, procCancel := context.WithCancel(context.Background())
 	sess := &codexRunSession{
-		ctx:        ctx,
-		procCancel: procCancel,
-		eventsCh:   eventsCh,
-		handle:     &codexAppServerHandle{events: eventsCh},
-		parser:     &codexAppServerParser{isResume: req.SessionID != "", streamedItems: map[string]bool{}},
-		turnDoneCh: make(chan struct{}),
+		ctx:           ctx,
+		procCancel:    procCancel,
+		initTimeout:   initTimeout,
+		resumeTimeout: resumeTimeout,
+		eventsCh:      eventsCh,
+		handle:        &codexAppServerHandle{events: eventsCh},
+		parser:        &codexAppServerParser{isResume: req.SessionID != "", streamedItems: map[string]bool{}},
+		turnDoneCh:    make(chan struct{}),
 	}
 
 	args := r.Args
@@ -245,16 +265,17 @@ func (r *CodexRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error
 	})
 	defer guard.close()
 
-	// Handshake: initialize -> initialized -> thread/resume|start -> turn/start.
-	initCtx, initCancel := context.WithTimeout(ctx, 15*time.Second)
-	defer initCancel()
-
-	threadID, threadParams, err := sess.handshakeAndStartThread(initCtx, conn, req)
+	// Handshake: initialize -> initialized -> thread/resume|start -> turn/start,
+	// each with its own timeout so loading a large rollout never starves initialize or turn/start.
+	threadID, threadParams, err := sess.handshakeAndStartThread(conn, req)
 	if err != nil {
 		sess.abortConn(conn)
 		return nil, err
 	}
-	if err := sess.startTurn(initCtx, conn, req, threadID, threadParams); err != nil {
+	turnCtx, turnCancel := context.WithTimeout(ctx, sess.initTimeout)
+	err = sess.startTurn(turnCtx, conn, req, threadID, threadParams)
+	turnCancel()
+	if err != nil {
 		sess.abortConn(conn)
 		return nil, err
 	}
@@ -268,7 +289,10 @@ func (r *CodexRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error
 	return sess.handle, nil
 }
 
-func (s *codexRunSession) handshakeAndStartThread(initCtx context.Context, conn *jsonrpcConn, req RunRequest) (string, map[string]any, error) {
+func (s *codexRunSession) handshakeAndStartThread(conn *jsonrpcConn, req RunRequest) (string, map[string]any, error) {
+	initCtx, initCancel := context.WithTimeout(s.ctx, s.initTimeout)
+	defer initCancel()
+
 	if _, err := conn.Call(initCtx, "initialize", map[string]any{
 		"clientInfo": map[string]any{
 			"name":    "clowder",
@@ -286,7 +310,7 @@ func (s *codexRunSession) handshakeAndStartThread(initCtx context.Context, conn 
 		return "", nil, err
 	}
 
-	threadRaw, err := s.callThreadStartOrResume(initCtx, conn, req, threadParams)
+	threadRaw, err := s.callThreadStartOrResume(conn, req, threadParams)
 	if err != nil {
 		return "", nil, err
 	}
@@ -364,31 +388,45 @@ func buildCodexThreadParams(initCtx context.Context, conn *jsonrpcConn, req RunR
 	return threadParams, nil
 }
 
-func (s *codexRunSession) callThreadStartOrResume(initCtx context.Context, conn *jsonrpcConn, req RunRequest, threadParams map[string]any) (json.RawMessage, error) {
+func (s *codexRunSession) callThreadStartOrResume(conn *jsonrpcConn, req RunRequest, threadParams map[string]any) (json.RawMessage, error) {
 	if req.SessionID != "" {
 		s.handle.stateMu.Lock()
 		s.handle.threadID = req.SessionID
 		s.handle.stateMu.Unlock()
 		s.parser.SetRootThread(req.SessionID)
 		resumeParams := map[string]any{
-			"threadId": req.SessionID,
+			"threadId":     req.SessionID,
+			"excludeTurns": true,
 		}
 		for k, v := range threadParams {
 			resumeParams[k] = v
 		}
-		threadRaw, err := conn.Call(initCtx, "thread/resume", resumeParams)
+		resumeCtx, resumeCancel := context.WithTimeout(s.ctx, s.resumeTimeout)
+		threadRaw, err := conn.Call(resumeCtx, "thread/resume", resumeParams)
+		resumeCancel()
 		if err != nil {
 			if s.ctx.Err() != nil {
 				return nil, s.ctx.Err()
 			}
-			// Never silently fall back to a blank thread while the caller only sent
-			// incremental history; signal ErrSessionExpired so the engine rebuilds
-			// full topic context and retries on a fresh thread.
-			return nil, fmt.Errorf("%w: codex thread/resume %s: %v", ErrSessionExpired, req.SessionID, enrichCodexConfigLoadError(err, req))
+			// Only signal ErrSessionExpired when the server explicitly reports a missing,
+			// expired, or invalid thread/rollout; timeouts, crashes, config/auth/quota/5xx
+			// errors must preserve the persisted session binding for retry or human choice.
+			if isResumeRPCSessionMissing(err, false) {
+				return nil, fmt.Errorf("%w: codex thread/resume %s: %w", ErrSessionExpired, req.SessionID, err)
+			}
+			enriched := enrichCodexConfigLoadError(err, req)
+			if errors.Is(enriched, ErrSteerClosed) {
+				if tail := strings.TrimSpace(conn.StderrTail()); tail != "" {
+					return nil, fmt.Errorf("codex thread/resume %s: %s (%w)", req.SessionID, tail, enriched)
+				}
+			}
+			return nil, fmt.Errorf("codex thread/resume %s: %w", req.SessionID, enriched)
 		}
 		return threadRaw, nil
 	}
-	threadRaw, err := conn.Call(initCtx, "thread/start", threadParams)
+	startCtx, startCancel := context.WithTimeout(s.ctx, s.initTimeout)
+	threadRaw, err := conn.Call(startCtx, "thread/start", threadParams)
+	startCancel()
 	if err != nil {
 		return nil, fmt.Errorf("codex thread start: %w", enrichCodexConfigLoadError(err, req))
 	}

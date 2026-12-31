@@ -164,7 +164,7 @@ func (tr *turnRunner) applyRouteBinding(binding TurnAccountBinding, isFailover b
 		!strings.EqualFold(nextRoute.Model, prevRoute.Model) ||
 		!strings.EqualFold(nextRoute.ReasoningEffort, prevRoute.ReasoningEffort)
 	if promptChanged && e != nil {
-		tr.sysPrompt, tr.commonsSchema, tr.compCtx, tr.fallbackInstr, tr.lineage = tr.buildTurnSystemPrompt(
+		tr.sysPrompt, tr.commonsSchema, tr.compCtx, tr.compLive, tr.fallbackInstr, tr.lineage = tr.buildTurnSystemPrompt(
 			tr.agent, tr.tp, tr.allAgents, tr.apiURL, tr.dataPath, tr.turnLocale,
 		)
 	}

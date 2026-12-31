@@ -205,6 +205,10 @@ func runParityHelper(mode string) {
 		runPiRecoveryHelper(strings.TrimPrefix(mode, "pi-recovery-"))
 		return
 	}
+	if strings.HasPrefix(mode, "resume-matrix:") {
+		runResumeMatrixHelper(strings.TrimPrefix(mode, "resume-matrix:"))
+		return
+	}
 	if mode == "agy-env" {
 		f, err := os.OpenFile(os.Getenv("PARITY_FILE"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 		if err != nil {
@@ -589,5 +593,163 @@ func TestProbeCursorModelsArgsAndIsolatedWorkDir(t *testing.T) {
 	}
 	if _, err := os.Stat(gotParamCwd); !os.IsNotExist(err) {
 		t.Fatalf("probe workdir %q was not cleaned up: err=%v", gotParamCwd, err)
+	}
+}
+
+func runResumeMatrixHelper(scenario string) {
+	scan := bufio.NewScanner(os.Stdin)
+	reply := func(id int, result string) { fmt.Printf(`{"jsonrpc":"2.0","id":%d,"result":%s}`+"\n", id, result) }
+	fail := func(id, code int, msg string) {
+		fmt.Printf(`{"jsonrpc":"2.0","id":%d,"error":{"code":%d,"message":%q}}`+"\n", id, code, msg)
+	}
+	for scan.Scan() {
+		var q struct {
+			ID     int
+			Method string
+		}
+		if json.Unmarshal(scan.Bytes(), &q) != nil {
+			continue
+		}
+		switch q.Method {
+		case "initialize":
+			reply(q.ID, `{"protocolVersion":1,"userAgent":"fake","agentCapabilities":{"loadSession":true,"session_capabilities":{"resume":{}}}}`)
+		case "thread/resume", "session/resume", "session/load":
+			if q.Method == "session/resume" && scenario == "acp-fallback-slow" {
+				fail(q.ID, -32601, "method not found")
+				continue
+			}
+			switch scenario {
+			case "slow-ok", "acp-fallback-slow":
+				time.Sleep(700 * time.Millisecond)
+				if q.Method == "thread/resume" {
+					reply(q.ID, `{"thread":{"id":"sess-1"}}`)
+				} else {
+					reply(q.ID, `{"sessionId":"sess-1"}`)
+				}
+			case "timeout":
+				time.Sleep(2 * time.Second)
+			case "crash":
+				os.Exit(2)
+			case "mismatch":
+				if q.Method == "thread/resume" {
+					reply(q.ID, `{"thread":{"id":"different-id"}}`)
+				} else {
+					reply(q.ID, `{"sessionId":"different-id"}`)
+				}
+			case "no-rollout":
+				fail(q.ID, -32600, "no rollout found for thread id sess-1")
+			case "resource-not-found":
+				fail(q.ID, -32002, "Resource not found")
+			case "config-err":
+				fail(q.ID, -32000, "failed to load session: failed to load configuration: missing mcp")
+			case "http-503":
+				fail(q.ID, -32000, "failed to read session: HTTP 503 Service Unavailable")
+			case "fetch-failed":
+				fail(q.ID, -32000, "failed to resume: fetch failed")
+			case "invalid-key":
+				fail(q.ID, -32000, "failed to load session: invalid api key")
+			case "db-locked":
+				fail(q.ID, -32000, "failed to load session: database is locked")
+			case "rate-limit":
+				fail(q.ID, -32000, "HTTP 429 Too Many Requests: rate limit exceeded")
+			case "auth":
+				fail(q.ID, -32000, "Authentication required")
+			case "google-404":
+				fail(q.ID, -32002, "NOT_FOUND (code 404): Requested entity was not found.")
+			}
+		case "turn/start":
+			reply(q.ID, `{"turn":{"id":"turn-1"}}`)
+			fmt.Println(`{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"sess-1","turn":{"id":"turn-1","status":"completed"}}}`)
+			return
+		case "session/prompt":
+			reply(q.ID, `{"stopReason":"end_turn"}`)
+			return
+		}
+	}
+}
+
+func TestCodexAndACPResumeSemanticsAndTimeouts(t *testing.T) {
+	t.Parallel()
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name          string
+		acp           bool
+		scenario      string
+		wantOK        bool
+		wantExpired   bool
+		wantSentinel  error
+		initTimeout   time.Duration
+		resumeTimeout time.Duration
+	}{
+		// Split timeouts: slow resume (> initTimeout, < resumeTimeout) succeeds for both Codex and ACP (+ fallback).
+		{name: "codex slow resume exceeds initTimeout but succeeds within resumeTimeout", scenario: "slow-ok", wantOK: true, initTimeout: 500 * time.Millisecond, resumeTimeout: 3 * time.Second},
+		{name: "acp slow resume exceeds initTimeout but succeeds within resumeTimeout", acp: true, scenario: "slow-ok", wantOK: true, initTimeout: 500 * time.Millisecond, resumeTimeout: 3 * time.Second},
+		{name: "acp resume->load fallback gets fresh resumeTimeout", acp: true, scenario: "acp-fallback-slow", wantOK: true, initTimeout: 500 * time.Millisecond, resumeTimeout: 3 * time.Second},
+		// Non-expired errors MUST NOT wrap ErrSessionExpired.
+		{name: "codex resume timeout preserves session", scenario: "timeout", wantSentinel: context.DeadlineExceeded, initTimeout: 2 * time.Second, resumeTimeout: 250 * time.Millisecond},
+		{name: "acp resume timeout preserves session", acp: true, scenario: "timeout", wantSentinel: context.DeadlineExceeded, initTimeout: 2 * time.Second, resumeTimeout: 250 * time.Millisecond},
+		{name: "codex resume crash preserves session", scenario: "crash", wantSentinel: ErrSteerClosed},
+		{name: "acp resume crash preserves session", acp: true, scenario: "crash", wantSentinel: ErrSteerClosed},
+		{name: "codex config error preserves session", scenario: "config-err"},
+		{name: "codex 503 error preserves session", scenario: "http-503"},
+		{name: "codex fetch failed preserves session", scenario: "fetch-failed"},
+		{name: "codex invalid api key preserves session", scenario: "invalid-key"},
+		{name: "codex db locked preserves session", scenario: "db-locked"},
+		{name: "codex 429 error preserves session", scenario: "rate-limit"},
+		{name: "codex auth error preserves session", scenario: "auth"},
+		{name: "acp config error preserves session", acp: true, scenario: "config-err"},
+		{name: "acp 503 error preserves session", acp: true, scenario: "http-503"},
+		{name: "acp fetch failed preserves session", acp: true, scenario: "fetch-failed"},
+		{name: "acp invalid api key preserves session", acp: true, scenario: "invalid-key"},
+		{name: "acp db locked preserves session", acp: true, scenario: "db-locked"},
+		{name: "acp 429 error preserves session", acp: true, scenario: "rate-limit"},
+		{name: "acp auth error preserves session", acp: true, scenario: "auth"},
+		{name: "acp google transient 404 with -32002 preserves session", acp: true, scenario: "google-404"},
+		// True missing / mismatched sessions MUST return ErrSessionExpired.
+		{name: "codex no rollout found returns ErrSessionExpired", scenario: "no-rollout", wantExpired: true},
+		{name: "codex mismatched thread id returns ErrSessionExpired", scenario: "mismatch", wantExpired: true},
+		{name: "acp -32002 resource not found returns ErrSessionExpired", acp: true, scenario: "resource-not-found", wantExpired: true},
+		{name: "acp mismatched session id returns ErrSessionExpired", acp: true, scenario: "mismatch", wantExpired: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			req := RunRequest{
+				Cwd:              t.TempDir(),
+				SessionID:        "sess-1",
+				CodexServiceTier: "default",
+				Prompt:           "hi",
+				Env:              map[string]string{"GO_PARITY_HELPER": "resume-matrix:" + tc.scenario},
+			}
+			var h RunHandle
+			var runErr error
+			if tc.acp {
+				h, runErr = (&ACPRunner{Binary: bin, InitTimeout: tc.initTimeout, ResumeTimeout: tc.resumeTimeout}).Run(ctx, req)
+			} else {
+				h, runErr = (&CodexRunner{Binary: bin, InitTimeout: tc.initTimeout, ResumeTimeout: tc.resumeTimeout}).Run(ctx, req)
+			}
+			if tc.wantOK {
+				if runErr != nil {
+					t.Fatalf("expected resume success, got %v", runErr)
+				}
+				for range h.Events() {
+				}
+				return
+			}
+			if runErr == nil {
+				t.Fatalf("expected resume error, got nil")
+			}
+			if errors.Is(runErr, ErrSessionExpired) != tc.wantExpired {
+				t.Fatalf("errors.Is(ErrSessionExpired) = %v, want %v (err=%v)", errors.Is(runErr, ErrSessionExpired), tc.wantExpired, runErr)
+			}
+			if tc.wantSentinel != nil && !errors.Is(runErr, tc.wantSentinel) {
+				t.Fatalf("expected wrapped sentinel %v, got %v", tc.wantSentinel, runErr)
+			}
+		})
 	}
 }

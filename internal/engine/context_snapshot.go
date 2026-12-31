@@ -15,7 +15,11 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-const environmentSnapshotVersionPrefix = "v3:"
+const (
+	environmentSnapshotVersionPrefix = "v3:"
+	concurrentPeerKeyPrefix          = "cpeer:"
+	maxStickyConcurrentPeerKeys      = 16
+)
 
 type environmentInput struct {
 	self                 store.Agent
@@ -24,6 +28,7 @@ type environmentInput struct {
 	lineage              TopicLineageContext
 	commonsSchema        []string
 	companionMemory      string
+	liveCompanionMemory  bool // only true for main-cat daily companion topic; regular topics receive living memory on initial turn only
 	fallbackInstructions string
 	exhaustedPeers       []ExhaustedPeerHint
 	concurrentPeers      []ConcurrentPeerHint
@@ -40,6 +45,8 @@ type envPart struct {
 	inSystem                         bool // lives in SystemPrompt (skipped on initial <environment> and on NativeMutable resume)
 	hashOnly                         bool // delivered separately as a prompt prefix
 	liveRealtime                     bool // surfaced on legacy v1/v2 -> v3 migration turn when non-empty
+	initialOnly                      bool // delivered in initial <environment>, never re-pushed on resume <environment_update>
+	keyOnlyHash                      bool // hash records only key presence (=1), suppressing volatile field churn on resume
 }
 
 // BuildEnvironmentSnapshot captures all dynamic runtime environment state outside the
@@ -69,7 +76,18 @@ func BuildEnvironmentSnapshot(in environmentInput) environmentSnapshot {
 	}
 	if !isExternalPeer {
 		parts = appendSchemaSnapshotParts(parts, in.commonsSchema, in.loc, h)
-		parts = appendMemorySnapshotParts(parts, in.companionMemory, h)
+		if in.liveCompanionMemory {
+			parts = appendMemorySnapshotParts(parts, in.companionMemory, h)
+		} else if body := stripLeadingMemoryHeading(in.companionMemory); body != "" {
+			parts = append(parts, envPart{
+				key:         "mem",
+				group:       "mem",
+				zh:          "关于用户（活记忆）",
+				en:          "About the User (Living Memory)",
+				body:        body,
+				initialOnly: true,
+			})
+		}
 	}
 	libPrefix, libBody := formatEnvFallbackInstructions(in.fallbackInstructions, c)
 	parts = append(parts,
@@ -88,22 +106,29 @@ func BuildEnvironmentSnapshot(in environmentInput) environmentSnapshot {
 	for _, id := range quotaIDs {
 		parts = append(parts, envPart{key: "quota:" + id, group: "quota", zh: "同伴额度状态", en: "Teammate Quota"})
 	}
-	parts = append(parts,
-		envPart{key: "goal", hashOnly: true, body: formatEnvEndlessGoal(in.topic)},
-		envPart{key: "concurrent", group: "concurrent", zh: "同项目并发状态", en: "Same-Project Concurrent Activity", liveRealtime: true, body: formatConcurrentPeersNotice(in.concurrentPeers, in.loc)},
-	)
+	parts = append(parts, envPart{key: "goal", hashOnly: true, body: formatEnvEndlessGoal(in.topic)})
+	parts = appendConcurrentPeerSnapshotParts(parts, in.concurrentPeers, in.loc)
 
 	var hashBuf strings.Builder
 	hashBuf.Grow(len(environmentSnapshotVersionPrefix) + len(parts)*26)
 	hashBuf.WriteString(environmentSnapshotVersionPrefix)
 	var sum [sha256.Size]byte
 	var hexBuf [16]byte
-	for i, part := range parts {
-		if i > 0 {
+	wroteHash := false
+	for _, part := range parts {
+		if part.initialOnly {
+			continue
+		}
+		if wroteHash {
 			hashBuf.WriteByte(';')
 		}
+		wroteHash = true
 		hashBuf.WriteString(part.key)
 		hashBuf.WriteByte('=')
+		if part.keyOnlyHash {
+			hashBuf.WriteByte('1')
+			continue
+		}
 		hashCollapsedChunks(h, &sum, part.prefix, part.body)
 		hex.Encode(hexBuf[:], sum[:8])
 		hashBuf.Write(hexBuf[:])
@@ -131,7 +156,7 @@ func formatEnvRelationsTable(relations []store.TopicRelation, loc i18n.Locale) s
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString(i18n.Pick(loc, "| 关系 | 话题标题 | ID | 状态 |\n|---|---|---|---|\n", "| Relation | Title | ID | Status |\n|---|---|---|---|\n"))
+	b.WriteString(i18n.Pick(loc, "| 关系 | 话题标题 | ID |\n|---|---|---|\n", "| Relation | Title | ID |\n|---|---|---|\n"))
 	for _, rel := range relations {
 		roleLabel := i18n.Pick(loc, "同级", "Sibling")
 		switch rel.Role {
@@ -140,7 +165,7 @@ func formatEnvRelationsTable(relations []store.TopicRelation, loc i18n.Locale) s
 		case store.TopicRelChild:
 			roleLabel = i18n.Pick(loc, "下级", "Child")
 		}
-		fmt.Fprintf(&b, "| %s | %s | `%s` | `%s` |\n", roleLabel, strings.ReplaceAll(rel.Topic.Title, "|", "\\|"), rel.Topic.ID, rel.Topic.Status)
+		fmt.Fprintf(&b, "| %s | %s | `%s` |\n", roleLabel, strings.ReplaceAll(rel.Topic.Title, "|", "\\|"), rel.Topic.ID)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -315,6 +340,74 @@ func hashCollapsedChunks(h hash.Hash, sum *[sha256.Size]byte, chunks ...string) 
 	}, chunks...)
 	flush()
 	h.Sum(sum[:0])
+}
+
+func stripLeadingMemoryHeading(memory string) string {
+	trimmed := strings.TrimSpace(strings.ReplaceAll(memory, "\r\n", "\n"))
+	if trimmed == "" {
+		return ""
+	}
+	first, rest, hasRest := strings.Cut(trimmed, "\n")
+	t := strings.TrimSpace(first)
+	if t == "# 关于用户（活记忆）" || t == "# About the User (Living Memory)" {
+		if !hasRest {
+			return ""
+		}
+		return strings.TrimSpace(rest)
+	}
+	return trimmed
+}
+
+func formatConcurrentPeerLine(peer ConcurrentPeerHint, c *turnPromptCopy) string {
+	title := strings.TrimSpace(peer.Title)
+	if title == "" {
+		title = c.untitledTopic
+	}
+	parts := make([]string, 0, len(peer.ActiveAgents))
+	for _, a := range peer.ActiveAgents {
+		label := a.DisplayName
+		if label == "" {
+			label = a.AgentID
+		}
+		parts = append(parts, fmt.Sprintf(c.peerAgentFmt, label, a.AgentID))
+	}
+	return fmt.Sprintf(c.peerTopicLineFmt, title, peer.TopicID, strings.Join(parts, c.peerAgentSep))
+}
+
+func appendConcurrentPeerSnapshotParts(parts []envPart, peers []ConcurrentPeerHint, loc i18n.Locale) []envPart {
+	if len(peers) == 0 {
+		return parts
+	}
+	tc := turnCopyForLocale(loc)
+	sorted := make([]ConcurrentPeerHint, 0, len(peers))
+	seen := make(map[string]bool, len(peers))
+	for _, p := range peers {
+		tid := strings.TrimSpace(p.TopicID)
+		if tid == "" || seen[tid] {
+			continue
+		}
+		seen[tid] = true
+		p.TopicID = tid
+		sorted = append(sorted, p)
+	}
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].TopicID < sorted[j].TopicID })
+	for i, p := range sorted {
+		prefix := ""
+		if i == 0 {
+			prefix = tc.concurrentPeersHead
+		}
+		parts = append(parts, envPart{
+			key:          concurrentPeerKeyPrefix + p.TopicID,
+			group:        "concurrent",
+			zh:           "同项目并发状态",
+			en:           "Same-Project Concurrent Activity",
+			prefix:       prefix,
+			body:         formatConcurrentPeerLine(p, tc),
+			liveRealtime: true,
+			keyOnlyHash:  true,
+		})
+	}
+	return parts
 }
 
 // appendMemorySnapshotParts splits rendered living-memory / companion markdown into
@@ -516,18 +609,31 @@ func (s environmentSnapshot) forResumeTurn(previous string, loc i18n.Locale, mod
 			oldOrder = append(oldOrder, key)
 		}
 	}
+	partByKey := make(map[string]envPart, len(s.parts))
+	for _, part := range s.parts {
+		if !part.initialOnly {
+			partByKey[part.key] = part
+		}
+	}
 	curKeys := make(map[string]bool, len(s.parts))
-	for idx, entry := range strings.Split(strings.TrimPrefix(s.hash, environmentSnapshotVersionPrefix), ";") {
-		key, value, _ := strings.Cut(entry, "=")
+	for _, entry := range strings.Split(strings.TrimPrefix(s.hash, environmentSnapshotVersionPrefix), ";") {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
 		curKeys[key] = true
 		if old[key] == value {
 			continue
 		}
-		part := s.parts[idx]
-		if part.hashOnly || (part.inSystem && mode == runtime.SystemPromptNativeMutable) {
+		part, found := partByKey[key]
+		if !found || part.hashOnly || (part.inSystem && mode == runtime.SystemPromptNativeMutable) {
 			continue
 		}
 		prefix, body := part.prefix, part.body
+		if part.group == "concurrent" {
+			// Resume updates surface only newly seen sibling topics without repeating header copy.
+			prefix = ""
+		}
 		if strings.TrimSpace(body) == "" && strings.TrimSpace(prefix) == "" {
 			prefix, body = "", clearedEnvNotice(part.key, loc)
 		}
@@ -542,6 +648,44 @@ func (s environmentSnapshot) forResumeTurn(previous string, loc i18n.Locale, mod
 		}
 	}
 	return col.render("environment_update")
+}
+
+// commitHash returns the snapshot hash to persist after a resumed turn, retaining
+// previously announced concurrent sibling topic IDs (bounded) so brief idle/start
+// cycles of the same sibling topic do not re-trigger sticky <environment_update> spam.
+func (s environmentSnapshot) commitHash(previous string) string {
+	if !strings.HasPrefix(previous, environmentSnapshotVersionPrefix) {
+		return s.hash
+	}
+	curPeers := map[string]bool{}
+	for _, part := range s.parts {
+		if strings.HasPrefix(part.key, concurrentPeerKeyPrefix) {
+			curPeers[part.key] = true
+		}
+	}
+	var sticky []string
+	for _, entry := range strings.Split(strings.TrimPrefix(previous, environmentSnapshotVersionPrefix), ";") {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok && strings.HasPrefix(key, concurrentPeerKeyPrefix) && !curPeers[key] {
+			sticky = append(sticky, key+"=1")
+		}
+	}
+	if len(sticky) == 0 {
+		return s.hash
+	}
+	avail := maxStickyConcurrentPeerKeys - len(curPeers)
+	if avail <= 0 {
+		return s.hash
+	}
+	if len(sticky) > avail {
+		sticky = sticky[len(sticky)-avail:]
+	}
+	// Place older sticky IDs before currently active cpeer entries so LRU order (oldest -> newest) holds.
+	joined := strings.Join(sticky, ";")
+	if idx := strings.Index(s.hash, ";"+concurrentPeerKeyPrefix); idx >= 0 {
+		return s.hash[:idx] + ";" + joined + s.hash[idx:]
+	}
+	return s.hash + ";" + joined
 }
 
 func formatEnvEndlessGoal(topic store.Topic) string {
@@ -575,8 +719,6 @@ func clearedEnvNotice(key string, loc i18n.Locale) string {
 		return i18n.Pick(loc, "无（已取消统筹）", "None")
 	case "quota":
 		return i18n.Pick(loc, "全部同伴额度已恢复正常", "All teammates have quota available again")
-	case "concurrent":
-		return i18n.Pick(loc, "当前无其他同项目活跃话题", "No other active topics in the same project")
 	case "rel":
 		return i18n.Pick(loc, "当前无同族其他活跃话题", "No other active related topics")
 	case "lib":

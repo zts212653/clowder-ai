@@ -150,13 +150,12 @@ func (s *acpRunSession) openOrResumeSession(
 	req RunRequest,
 	cwd string,
 	initTimeout time.Duration,
+	resumeTimeout time.Duration,
 	initResp acpInit,
 	dirs []string,
 	sessionMetaParam map[string]any,
 ) (acpSessionMeta, error) {
 	var meta acpSessionMeta
-	sessCtx, sessCancel := context.WithTimeout(s.ctx, initTimeout)
-	defer sessCancel()
 
 	if req.SessionID != "" {
 		method := "session/load"
@@ -171,22 +170,30 @@ func (s *acpRunSession) openOrResumeSession(
 		if len(dirs) > 0 {
 			loadParams["additionalDirectories"] = dirs
 		}
-		raw, loadErr := conn.Call(sessCtx, method, loadParams)
-		if method == "session/resume" && initResp.AgentCapabilities.LoadSession && sessCtx.Err() == nil && retryLoad(loadErr) {
-			raw, loadErr = conn.Call(sessCtx, "session/load", loadParams)
+		callResume := func(m string) (json.RawMessage, error) {
+			callCtx, callCancel := context.WithTimeout(s.ctx, resumeTimeout)
+			defer callCancel()
+			return conn.Call(callCtx, m, loadParams)
+		}
+		raw, loadErr := callResume(method)
+		if method == "session/resume" && initResp.AgentCapabilities.LoadSession && s.ctx.Err() == nil && retryLoad(loadErr) {
+			method = "session/load"
+			raw, loadErr = callResume(method)
 		}
 		if loadErr != nil {
 			if s.ctx.Err() != nil {
 				return meta, s.ctx.Err()
 			}
-			if acpIsAuthError(loadErr) {
-				return meta, loadErr
+			if isResumeRPCSessionMissing(loadErr, true) {
+				return meta, fmt.Errorf("%w: %w", ErrSessionExpired, loadErr)
 			}
-			return meta, fmt.Errorf("%w: %w", ErrSessionExpired, loadErr)
+			return meta, acpStartupError(method, loadErr, conn.StderrTail())
 		}
 		_ = json.Unmarshal(raw, &meta)
 		if meta.SessionID == "" {
 			meta.SessionID = req.SessionID
+		} else if meta.SessionID != req.SessionID {
+			return meta, fmt.Errorf("%w: acp %s returned mismatched sessionId %s (want %s)", ErrSessionExpired, method, meta.SessionID, req.SessionID)
 		}
 	} else {
 		newParams := map[string]any{
@@ -199,7 +206,9 @@ func (s *acpRunSession) openOrResumeSession(
 		if len(dirs) > 0 {
 			newParams["additionalDirectories"] = dirs
 		}
+		sessCtx, sessCancel := context.WithTimeout(s.ctx, initTimeout)
 		raw, newErr := conn.Call(sessCtx, "session/new", newParams)
+		sessCancel()
 		if newErr != nil {
 			return meta, acpStartupError("session/new", newErr, conn.StderrTail())
 		}

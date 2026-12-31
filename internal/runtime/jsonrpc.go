@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,10 +20,31 @@ type pendingRPC struct {
 	// Called on the reader before the next notification, preserving wire order.
 	observe func(*rpcResponse)
 }
+type jsonrpcError struct {
+	Code    int
+	Message string
+	Data    string
+}
+
+func (e *jsonrpcError) Error() string {
+	switch {
+	case e.Message == "" && e.Data == "":
+		return fmt.Sprintf("rpc error %d", e.Code)
+	case e.Message == "":
+		return e.Data
+	case e.Data == "" || strings.Contains(e.Message, e.Data):
+		return e.Message
+	default:
+		return fmt.Sprintf("%s: %s", e.Message, e.Data)
+	}
+}
+
 type rpcResponse struct {
-	closed bool
-	Result json.RawMessage
-	Err    string
+	closed   bool
+	Result   json.RawMessage
+	Err      string
+	ErrObj   *jsonrpcError
+	ErrCause error
 }
 
 type jsonrpcHandlers struct {
@@ -102,6 +124,13 @@ func (c *jsonrpcConn) readLoop(handlers jsonrpcHandlers) {
 			break
 		}
 	}
+	if scanErr := scanner.Err(); scanErr != nil {
+		// Fail pending RPC calls immediately (e.g. bufio.ErrTooLong) and tear down
+		// the child process instead of hanging in waitAndFinish until timeout.
+		c.failPending(scanErr)
+		c.Close()
+		c.Kill()
+	}
 
 	waitErr := c.proc.waitAndFinish()
 	c.Close()
@@ -129,7 +158,12 @@ func (c *jsonrpcConn) dispatchLine(line []byte, handlers jsonrpcHandlers) bool {
 			if ok {
 				res := rpcResponse{Result: env.Result}
 				if env.Error != nil {
-					res.Err = formatJSONRPCError(env.Error.Code, env.Error.Message, env.Error.Data)
+					res.ErrObj = &jsonrpcError{
+						Code:    env.Error.Code,
+						Message: strings.TrimSpace(env.Error.Message),
+						Data:    extractJSONRPCErrorData(env.Error.Data),
+					}
+					res.Err = res.ErrObj.Error()
 				}
 				if ch.observe != nil {
 					ch.observe(&res)
@@ -177,23 +211,30 @@ func (c *jsonrpcConn) writeJSON(v any) error {
 	return err
 }
 
+func (c *jsonrpcConn) failPending(err error) {
+	c.pendingMu.Lock()
+	c.pendingClosed = true
+	for id, ch := range c.pending {
+		resp := rpcResponse{closed: true, Err: ErrSteerClosed.Error()}
+		if err != nil {
+			resp = rpcResponse{Err: err.Error(), ErrCause: err}
+		}
+		select {
+		case ch.ch <- resp:
+		default:
+		}
+		delete(c.pending, id)
+	}
+	c.pendingMu.Unlock()
+}
+
 func (c *jsonrpcConn) Close() {
 	// Never wait on writeMu here: a writer may be blocked on a full stdin pipe
 	// and is only released after Kill() tears down the process tree/pipe.
 	if c.closed.CompareAndSwap(false, true) && c.stdin != nil {
 		_ = c.stdin.Close()
 	}
-
-	c.pendingMu.Lock()
-	c.pendingClosed = true
-	for id, ch := range c.pending {
-		select {
-		case ch.ch <- rpcResponse{closed: true, Err: ErrSteerClosed.Error()}:
-		default:
-		}
-		delete(c.pending, id)
-	}
-	c.pendingMu.Unlock()
+	c.failPending(nil)
 }
 
 // StartCall registers and writes a JSON-RPC request synchronously, returning a
@@ -246,6 +287,12 @@ func (c *jsonrpcConn) Call(ctx context.Context, method string, params any) (json
 	case resp := <-ch:
 		if resp.closed {
 			return nil, ErrSteerClosed
+		}
+		if resp.ErrCause != nil {
+			return nil, resp.ErrCause
+		}
+		if resp.ErrObj != nil {
+			return nil, resp.ErrObj
 		}
 		if resp.Err != "" {
 			return nil, errors.New(resp.Err)
@@ -353,18 +400,11 @@ func (c *jsonrpcConn) StderrTail() string {
 }
 
 func formatJSONRPCError(code int, message string, data json.RawMessage) string {
-	msg := strings.TrimSpace(message)
-	detail := extractJSONRPCErrorData(data)
-	switch {
-	case msg == "" && detail == "":
-		return fmt.Sprintf("rpc error %d", code)
-	case msg == "":
-		return detail
-	case detail == "" || strings.Contains(msg, detail):
-		return msg
-	default:
-		return fmt.Sprintf("%s: %s", msg, detail)
-	}
+	return (&jsonrpcError{
+		Code:    code,
+		Message: strings.TrimSpace(message),
+		Data:    extractJSONRPCErrorData(data),
+	}).Error()
 }
 
 func extractJSONRPCErrorData(raw json.RawMessage) string {
@@ -390,4 +430,60 @@ func extractJSONRPCErrorData(raw json.RawMessage) string {
 		}
 	}
 	return string(trimmed)
+}
+
+var (
+	sessionEntityMissingRe = regexp.MustCompile(
+		`(?i)\b(?:conversation|session|thread|rollout)\s+["'` + "`" + `]?[^\s"'` + "`" + `]+["'` + "`" + `]?\s+(?:not found|was not found|does not exist|expired|has expired|is invalid|invalid)\b`,
+	)
+	sessionMissingPhrases = []string{
+		"no conversation found",
+		"no rollout found", "rollout not found", "rollout file not found", "missing rollout",
+		"session not found", "session_not_found",
+		"thread not found", "thread_not_found",
+		"conversation not found", "conversation_not_found",
+		"session does not exist", "thread does not exist", "conversation does not exist",
+		"unknown session", "unknown thread", "no such session", "no such thread",
+		"invalid session", "invalid conversation", "invalid thread",
+		"session expired", "thread expired", "session has expired", "thread has expired",
+	}
+)
+
+// IsSessionMissingText reports whether raw error text explicitly indicates that a
+// persisted CLI session/thread/rollout is missing, expired, or invalid.
+func IsSessionMissingText(errText string) bool {
+	raw := strings.TrimSpace(errText)
+	if raw == "" {
+		return false
+	}
+	if sessionEntityMissingRe.MatchString(raw) {
+		return true
+	}
+	lower := strings.ToLower(raw)
+	for _, phrase := range sessionMissingPhrases {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// isResumeRPCSessionMissing narrows ErrSessionExpired wrapping on JSON-RPC resume calls
+// (Codex thread/resume and ACP session/resume|session/load) to explicit missing/expired/invalid
+// session responses only, preserving timeouts, crashes, and transient/config/auth errors.
+func isResumeRPCSessionMissing(err error, allowResourceNotFoundCode bool) bool {
+	var rpcErr *jsonrpcError
+	if !errors.As(err, &rpcErr) || acpIsAuthError(err) {
+		return false
+	}
+	if IsSessionMissingText(rpcErr.Error()) {
+		return true
+	}
+	if !allowResourceNotFoundCode || rpcErr.Code != -32002 {
+		return false
+	}
+	low := strings.ToLower(rpcErr.Error())
+	return !strings.Contains(low, "requested entity was not found") &&
+		!strings.Contains(low, "transport error") &&
+		!strings.Contains(low, "model")
 }

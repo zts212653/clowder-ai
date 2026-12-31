@@ -85,8 +85,9 @@ func TestDynamicEnvironmentSnapshot(t *testing.T) {
 	if got := build(envIn).forResumeTurn(baseSnap.hash, i18n.LocaleZhCN, runtime.SystemPromptNativeMutable); got != "" {
 		t.Fatalf("non-lead must ignore teammate caution updates, got %q", got)
 	}
-	// Updating title, 1 teammate effort, 1 schema table, 1 memory item, and clearing quota/concurrent
-	// emits ONLY those deltas—even for NativeMutable (Codex/Pi)!
+	// Updating title, 1 teammate effort, 1 schema table, 1 memory item, and clearing quota/concurrent:
+	// - Regular (non-daily) topics never re-push living memory on resume, never emit concurrent cleared notices,
+	//   and suppress Activity / agent-handoff churn on already-announced concurrent sibling topics.
 	envIn.topic.Title = "新标题"
 	envIn.topic.AgentEfforts = map[string]string{"other": "high"}
 	envIn.commonsSchema = []string{"CREATE TABLE notes(id INT)", "CREATE TABLE lessons(id INT, tip TEXT)"}
@@ -95,19 +96,29 @@ func TestDynamicEnvironmentSnapshot(t *testing.T) {
 	envIn.concurrentPeers = nil
 	changedSnap := build(envIn)
 	diff := changedSnap.forResumeTurn(baseSnap.hash, i18n.LocaleZhCN, runtime.SystemPromptNativeMutable)
-	for _, want := range []string{"<environment_update>", "新标题", "队友猫", "(high)", "`lessons`(id, tip)", "新进度", "全部同伴额度已恢复正常", "当前无其他同项目活跃话题"} {
+	for _, want := range []string{"<environment_update>", "新标题", "队友猫", "(high)", "`lessons`(id, tip)", "全部同伴额度已恢复正常"} {
 		if !strings.Contains(diff, want) {
 			t.Fatalf("expected %q in incremental env diff:\n%s", want, diff)
 		}
 	}
-	for _, omit := range []string{"统筹猫", "LEAD_STR", "UPDATED_PRIVATE_CAUTION", "人物画像", "不变内容", "`notes`(id)"} {
+	for _, omit := range []string{"统筹猫", "LEAD_STR", "UPDATED_PRIVATE_CAUTION", "人物画像", "不变内容", "新进度", "`notes`(id)", "当前无其他同项目活跃话题", "编译中", "peer peek"} {
 		if strings.Contains(diff, omit) {
-			t.Fatalf("unexpected unchanged/private content %q in diff:\n%s", omit, diff)
+			t.Fatalf("unexpected unchanged/noisy/private content %q in diff:\n%s", omit, diff)
 		}
+	}
+	// Daily companion topic (liveCompanionMemory=true) still diffs living memory item-by-item on resume.
+	dailyOld := envIn
+	dailyOld.liveCompanionMemory = true
+	dailyOld.companionMemory = memOld
+	dailyNew := dailyOld
+	dailyNew.companionMemory = memNew
+	dailyDiff := build(dailyNew).forResumeTurn(build(dailyOld).hash, i18n.LocaleZhCN, runtime.SystemPromptNativeMutable)
+	if !strings.Contains(dailyDiff, "新进度") || strings.Contains(dailyDiff, "人物画像") {
+		t.Fatalf("daily topic living memory diff mismatch:\n%s", dailyDiff)
 	}
 	// Removing a teammate emits only the removal note.
 	envIn.allAgents = []store.Agent{self, lead}
-	removedDiff := build(envIn).forResumeTurn(changedSnap.hash, i18n.LocaleZhCN, runtime.SystemPromptNativeMutable)
+	removedDiff := build(envIn).forResumeTurn(changedSnap.commitHash(baseSnap.hash), i18n.LocaleZhCN, runtime.SystemPromptNativeMutable)
 	if !strings.Contains(removedDiff, "`other`（已不可用/已移除）") || strings.Contains(removedDiff, "统筹猫") {
 		t.Fatalf("unexpected removal diff:\n%s", removedDiff)
 	}
@@ -154,7 +165,8 @@ func TestEngineContextRefreshAndStaticSystemPromptCache(t *testing.T) {
 			libText := "LIBRARY_SENTINEL"
 			eng.SetFallbackInstructionsResolver(func(string) string { return libText })
 			memText := "# 关于用户（活记忆）\n- **偏好**：旧偏好"
-			eng.SetCompanionPromptResolver(func(string, string) string { return memText })
+			liveMemory := false
+			eng.SetCompanionPromptResolver(func(string, string) (string, bool) { return memText, liveMemory })
 
 			mock := runtime.NewMockRunner()
 			eng.runners.Register(adapter, mock)
@@ -193,8 +205,9 @@ func TestEngineContextRefreshAndStaticSystemPromptCache(t *testing.T) {
 				t.Fatalf("system prompt drifted with no changes")
 			}
 
-			// Volatile environment changes (topic rename + living memory update) MUST NOT mutate SystemPrompt
-			// (preserving Codex/Pi KV prefix cache) and MUST arrive via <environment_update> for BOTH claude & pi.
+			// Volatile environment changes (topic rename) MUST NOT mutate SystemPrompt
+			// (preserving Codex/Pi KV prefix cache) and MUST arrive via <environment_update>,
+			// while living memory updates stay silent on resumed regular topics.
 			tp.Title = "已改名的新标题"
 			if _, err := st.UpdateTopic(ctx, tp); err != nil {
 				t.Fatal(err)
@@ -212,11 +225,19 @@ func TestEngineContextRefreshAndStaticSystemPromptCache(t *testing.T) {
 			if sys3 != sys1 {
 				t.Fatalf("volatile title/memory mutated SystemPrompt (cache bust!)")
 			}
-			if !strings.Contains(req.Prompt, "已改名的新标题") || !strings.Contains(req.Prompt, "新偏好") {
-				t.Fatalf("expected title & memory delta in <environment_update>:\n%s", req.Prompt)
+			if !strings.Contains(req.Prompt, "已改名的新标题") || strings.Contains(req.Prompt, "新偏好") {
+				t.Fatalf("expected title delta without regular-topic memory push in <environment_update>:\n%s", req.Prompt)
 			}
-			// Next turn with no new changes emits no update.
+			// Next turn with another background living memory tweak emits no update on regular topic.
+			memText = "# 关于用户（活记忆）\n- **偏好**：后台微调"
 			turn(false)
+			// Daily companion topic (liveMemory=true) receives living memory deltas on resume while keeping SystemPrompt identical.
+			liveMemory = true
+			_, sysDaily := turn(true)
+			if !strings.Contains(req.Prompt, "后台微调") || sysDaily != sys1 {
+				t.Fatalf("daily topic must receive living memory update without busting SystemPrompt:\n%s", req.Prompt)
+			}
+			liveMemory = false
 
 			// Self personality update goes via <environment_update> for every CLI while SystemPrompt stays byte-identical.
 			tone := "PROFILE_SENTINEL"
@@ -249,5 +270,85 @@ func TestEnvironmentSnapshotQuotaRecovery(t *testing.T) {
 	}
 	if got := build(all[:3], h2).forResumeTurn(base.hash, i18n.LocaleZhCN, runtime.SystemPromptNativeMutable); strings.Contains(got, "额度已恢复可用") || !strings.Contains(got, "`p1`（已不可用/已移除）") {
 		t.Fatalf("removed exhausted member reported recovery:\n%s", got)
+	}
+}
+
+func TestEnvironmentUpdateLongSessionNoiseReduction(t *testing.T) {
+	t.Parallel()
+	self := store.Agent{ID: "self", Name: "self", DisplayName: "丰", Available: true}
+	tp := store.Topic{ID: "t-long", Title: "长程探索"}
+	baseMem := "# 关于用户（活记忆）\n- **人物画像**：固定底色\n- **近期项目与看法**："
+	peerA := func(agent, act string) ConcurrentPeerHint {
+		return ConcurrentPeerHint{TopicID: "t-peer-a", Title: "隔壁话题A", ActiveAgents: []ActiveAgentSnapshot{{AgentID: agent, DisplayName: agent, Activity: act}}}
+	}
+	peerNew := ConcurrentPeerHint{TopicID: "t-peer-new", Title: "新并发任务", ActiveAgents: []ActiveAgentSnapshot{{AgentID: "codex", DisplayName: "砚砚", Activity: "独立 worktree (wt-new)"}}}
+	makeRelations := func(status store.TopicStatus) TopicLineageContext {
+		rels := make([]store.TopicRelation, 18)
+		for i := range rels {
+			st := store.TopicIdle
+			if i == 0 {
+				st = status
+			}
+			rels[i] = store.TopicRelation{Role: store.TopicRelSibling, Topic: store.Topic{ID: "rel-" + string(rune('a'+i)), Title: "同族子话题", Status: st}}
+		}
+		return TopicLineageContext{Relations: rels}
+	}
+
+	initSnap := BuildEnvironmentSnapshot(environmentInput{
+		self:            self,
+		topic:           tp,
+		lineage:         makeRelations(store.TopicWorking),
+		companionMemory: baseMem + strings.Repeat("初", 380),
+		concurrentPeers: []ConcurrentPeerHint{peerA("antigravity", "独立 worktree (wt-a)")},
+		loc:             i18n.LocaleZhCN,
+	})
+	initBlock := initSnap.forInitialTurn(i18n.LocaleZhCN)
+	if !strings.Contains(initBlock, "固定底色") || !strings.Contains(initBlock, "隔壁话题A") || strings.Contains(initBlock, "独立 worktree") || strings.Contains(initBlock, "$CLOWDER_BIN") {
+		t.Fatalf("unexpected initial environment:\n%s", initBlock)
+	}
+
+	prevHash := initSnap.hash
+	updates, totalRunes := 0, 0
+	var newPeerUpdate string
+	for round := 1; round <= 100; round++ {
+		var peers []ConcurrentPeerHint
+		switch {
+		case round == 50:
+			peers = []ConcurrentPeerHint{peerA("codex", "Bash: go test"), peerNew}
+		case round%2 == 1:
+			agent := "antigravity"
+			if round%4 == 1 {
+				agent = "codex"
+			}
+			peers = []ConcurrentPeerHint{peerA(agent, "step-"+strings.Repeat("x", round%5))}
+		}
+		memVer := baseMem + strings.Repeat("新", 360) + "v" + strings.Repeat("1", round%45+1)
+		relStatus := store.TopicIdle
+		if round%2 == 1 {
+			relStatus = store.TopicWorking
+		}
+		snap := BuildEnvironmentSnapshot(environmentInput{
+			self:            self,
+			topic:           tp,
+			lineage:         makeRelations(relStatus),
+			companionMemory: memVer,
+			concurrentPeers: peers,
+			loc:             i18n.LocaleZhCN,
+		})
+		upd := snap.forResumeTurn(prevHash, i18n.LocaleZhCN, runtime.SystemPromptNativeMutable)
+		prevHash = snap.commitHash(prevHash)
+		if upd != "" {
+			updates++
+			totalRunes += len([]rune(upd))
+			if round == 50 {
+				newPeerUpdate = upd
+			}
+		}
+	}
+	if updates != 1 {
+		t.Fatalf("expected exactly 1 <environment_update> (for genuinely new sibling topic) over 100 noisy rounds, got %d (totalRunes=%d)", updates, totalRunes)
+	}
+	if !strings.Contains(newPeerUpdate, "新并发任务") || strings.Contains(newPeerUpdate, "隔壁话题A") || strings.Contains(newPeerUpdate, "独立 worktree") || strings.Contains(newPeerUpdate, "$CLOWDER_BIN") || len([]rune(newPeerUpdate)) > 120 {
+		t.Fatalf("new sibling topic update should be concise and noise-free, got (%d runes):\n%s", len([]rune(newPeerUpdate)), newPeerUpdate)
 	}
 }

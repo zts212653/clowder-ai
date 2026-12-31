@@ -86,11 +86,16 @@ func (r *ACPRunner) steerMode(i acpInit) acpSteerMode {
 }
 
 func retryLoad(err error) bool {
-	if err == nil || acpIsAuthError(err) {
+	var rpcErr *jsonrpcError
+	if !errors.As(err, &rpcErr) || acpIsAuthError(err) {
 		return false
 	}
+	if rpcErr.Code == -32601 || rpcErr.Code == -32002 {
+		return true
+	}
+	low := strings.ToLower(rpcErr.Error())
 	for _, hint := range []string{"-32601", "unsupported", "failed to read session", "-32002", "session not found", "method not found"} {
-		if strings.Contains(strings.ToLower(err.Error()), hint) {
+		if strings.Contains(low, hint) {
 			return true
 		}
 	}

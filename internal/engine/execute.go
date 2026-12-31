@@ -39,6 +39,7 @@ type turnRunner struct {
 	sysPrompt       string
 	commonsSchema   []string
 	compCtx         string
+	compLive        bool
 	fallbackInstr   string
 	lineage         TopicLineageContext
 	concurrentPeers []ConcurrentPeerHint
@@ -228,7 +229,7 @@ func (tr *turnRunner) prepare() bool {
 	tr.dataPath = dataPath
 
 	turnLocale := e.resolvedLocale(ctx)
-	sysPrompt, commonsSchema, compCtx, fallbackInstr, lineage := tr.buildTurnSystemPrompt(agent, tp, allAgents, apiURL, dataPath, turnLocale)
+	sysPrompt, commonsSchema, compCtx, compLive, fallbackInstr, lineage := tr.buildTurnSystemPrompt(agent, tp, allAgents, apiURL, dataPath, turnLocale)
 	var concurrentPeers []ConcurrentPeerHint
 	if apiURL != "" {
 		concurrentPeers = e.SameProjectActivePeers(ctx, tp, agentNames)
@@ -262,6 +263,7 @@ func (tr *turnRunner) prepare() bool {
 	tr.sysPrompt = sysPrompt
 	tr.commonsSchema = commonsSchema
 	tr.compCtx = compCtx
+	tr.compLive = compLive
 	tr.fallbackInstr = fallbackInstr
 	tr.lineage = lineage
 	tr.concurrentPeers = concurrentPeers
@@ -303,7 +305,7 @@ func (tr *turnRunner) buildTurnSystemPrompt(
 	allAgents []store.Agent,
 	apiURL, dataPath string,
 	turnLocale i18n.Locale,
-) (sysPrompt string, commonsSchema []string, compCtx, fallbackInstr string, lineage TopicLineageContext) {
+) (sysPrompt string, commonsSchema []string, compCtx string, compLive bool, fallbackInstr string, lineage TopicLineageContext) {
 	e := tr.e
 	ctx := tr.ctx
 
@@ -323,7 +325,9 @@ func (tr *turnRunner) buildTurnSystemPrompt(
 	sysPrompt = BuildSystemPromptWithLineageAndLocale(agent, tp, allAgents, apiURL != "", lineage, turnLocale)
 	// Dedicated friend and cat-group topics receive external peer input and must never receive the owner's living memories.
 	if ph.companionPrompt != nil && !isExternalPeer {
-		compCtx = strings.TrimSpace(ph.companionPrompt(agent.ID, tp.ID))
+		rawComp, live := ph.companionPrompt(agent.ID, tp.ID)
+		compCtx = strings.TrimSpace(rawComp)
+		compLive = live
 	}
 	if apiURL != "" && ph.devicesPrompt != nil && !isExternalPeer {
 		if devCtx := strings.TrimSpace(ph.devicesPrompt(turnLocale)); devCtx != "" {
@@ -346,7 +350,7 @@ func (tr *turnRunner) buildTurnSystemPrompt(
 			sysPrompt += "\n\n" + fdCtx
 		}
 	}
-	return sysPrompt, commonsSchema, compCtx, fallbackInstr, lineage
+	return sysPrompt, commonsSchema, compCtx, compLive, fallbackInstr, lineage
 }
 
 func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) {
@@ -448,6 +452,7 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 		lineage:              tr.lineage,
 		commonsSchema:        tr.commonsSchema,
 		companionMemory:      tr.compCtx,
+		liveCompanionMemory:  tr.compLive,
 		fallbackInstructions: tr.fallbackInstr,
 		exhaustedPeers:       tr.exhaustedPeers,
 		concurrentPeers:      tr.concurrentPeers,
@@ -458,6 +463,7 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 		res.Prompt = tr.env.forInitialTurn(tr.turnLocale) + res.Prompt
 	} else {
 		res.Prompt = tr.env.forResumeTurn(tr.sessLastContextHash, tr.turnLocale, tr.spec.SystemPromptMode) + res.Prompt
+		tr.env.hash = tr.env.commitHash(tr.sessLastContextHash)
 	}
 	isCrossTopicDM := isDMTurn && task.replyToTopicID != "" && task.replyToTopicID != task.topicID
 	if !isCrossTopicDM {

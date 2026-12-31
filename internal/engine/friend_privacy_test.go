@@ -65,8 +65,8 @@ func TestFriendDedicatedTopicSkipsCompanionLivingMemory(t *testing.T) {
 	t.Parallel()
 	st, eng := setupIngressTestEngine(t)
 	ctx := context.Background()
-	eng.SetCompanionPromptResolver(func(agentID, topicID string) string {
-		return "OWNER_LIVING_MEMORY_SECRET"
+	eng.SetCompanionPromptResolver(func(agentID, topicID string) (string, bool) {
+		return "OWNER_LIVING_MEMORY_SECRET", false
 	})
 	eng.SetFriendsPromptResolver(BuildFriendsSystemPrompt)
 	dataPath := filepath.Join(t.TempDir(), "clowder.db")
@@ -110,7 +110,7 @@ func TestFriendDedicatedTopicSkipsCompanionLivingMemory(t *testing.T) {
 	} {
 		// Even if an external topic has a lead set, teammate details must never leak.
 		tc.topic.LeadAgentID = agent.ID
-		prompt, schema, compCtx, fallback, lineage := tr.buildTurnSystemPrompt(agent, tc.topic, agents, "http://127.0.0.1:1", dataPath, i18n.LocaleZhCN)
+		prompt, schema, compCtx, _, fallback, lineage := tr.buildTurnSystemPrompt(agent, tc.topic, agents, "http://127.0.0.1:1", dataPath, i18n.LocaleZhCN)
 		envText := BuildEnvironmentSnapshot(environmentInput{
 			self: agent, topic: tc.topic, allAgents: agents, lineage: lineage,
 			commonsSchema: schema, companionMemory: compCtx, fallbackInstructions: fallback, loc: i18n.LocaleZhCN,
@@ -128,11 +128,11 @@ func TestFriendDedicatedTopicSkipsCompanionLivingMemory(t *testing.T) {
 			t.Fatalf("group topic L0 must omit conflicting non-wake @mention line")
 		}
 	}
-	threadPrompt, _, _, _, _ := tr.buildTurnSystemPrompt(agent, threadTopic, agents, "http://127.0.0.1:1", dataPath, i18n.LocaleZhCN)
+	threadPrompt, _, _, _, _, _ := tr.buildTurnSystemPrompt(agent, threadTopic, agents, "http://127.0.0.1:1", dataPath, i18n.LocaleZhCN)
 	if !strings.Contains(threadPrompt, "friend send <好友>") {
 		t.Fatalf("friend thread topic must retain friends CLI prompt:\n%s", threadPrompt)
 	}
-	workPrompt, workSchema, workCompCtx, workFallback, workLineage := tr.buildTurnSystemPrompt(agent, workTopic, agents, "http://127.0.0.1:1", dataPath, i18n.LocaleZhCN)
+	workPrompt, workSchema, workCompCtx, _, workFallback, workLineage := tr.buildTurnSystemPrompt(agent, workTopic, agents, "http://127.0.0.1:1", dataPath, i18n.LocaleZhCN)
 	workEnv := BuildEnvironmentSnapshot(environmentInput{
 		self: agent, topic: workTopic, allAgents: agents, lineage: workLineage,
 		commonsSchema: workSchema, companionMemory: workCompCtx, fallbackInstructions: workFallback, loc: i18n.LocaleZhCN,

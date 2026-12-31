@@ -31,7 +31,7 @@ func TestEngineSplitLocksConcurrentAccess(t *testing.T) {
 				eng.SetDefaultEffortLookup(func(context.Context, string, string) string { return "high" })
 				eng.SetAgentReadinessResolver(func(_ context.Context, agents []store.Agent) []store.Agent { return agents })
 				eng.SetFallbackInstructionsResolver(func(string) string { return "" })
-				eng.SetCompanionPromptResolver(func(string, string) string { return "" })
+				eng.SetCompanionPromptResolver(func(string, string) (string, bool) { return "", false })
 				eng.SetFriendsPromptResolver(func(i18n.Locale) string { return "" })
 				eng.SetAuthFailureObserver(func(store.Agent, string) {})
 				eng.SetQuotaExhaustedObserver(func(store.Agent, string) {})

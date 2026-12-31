@@ -121,40 +121,16 @@ func buildTurnPromptForChannel(
 	return result
 }
 
-func formatConcurrentPeersNotice(concurrentPeers []ConcurrentPeerHint, loc i18n.Locale) string {
-	if len(concurrentPeers) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	writeConcurrentPeers(&b, concurrentPeers, turnCopyForLocale(loc))
-	return strings.TrimRight(b.String(), "\n")
-}
-
 func writeConcurrentPeers(b *strings.Builder, concurrentPeers []ConcurrentPeerHint, c *turnPromptCopy) {
 	if len(concurrentPeers) == 0 {
 		return
 	}
 	b.WriteString(c.concurrentPeersHead)
 	for _, peer := range concurrentPeers {
-		title := strings.TrimSpace(peer.Title)
-		if title == "" {
-			title = c.untitledTopic
-		}
-		var parts []string
-		for _, a := range peer.ActiveAgents {
-			label := a.DisplayName
-			if label == "" {
-				label = a.AgentID
-			}
-			if a.Activity != "" {
-				parts = append(parts, fmt.Sprintf(c.peerAgentActFmt, label, a.AgentID, a.Activity))
-			} else {
-				parts = append(parts, fmt.Sprintf(c.peerAgentFmt, label, a.AgentID))
-			}
-		}
-		fmt.Fprintf(b, c.peerTopicLineFmt, title, peer.TopicID, strings.Join(parts, c.peerAgentSep))
+		b.WriteString(formatConcurrentPeerLine(peer, c))
+		b.WriteByte('\n')
 	}
-	b.WriteString(c.concurrentPeersFoot)
+	b.WriteByte('\n')
 }
 
 func filterTurnHistoryMessages(
@@ -259,24 +235,26 @@ func writeTurnHistorySection(
 		}
 		pending++
 	}
-	// Reserve space for the first request and newest public user inputs or receipts.
-	// Leave room for at least one ordinary entry even with a reduced budget.
+	// Reserve space for the first request plus a bounded set of newest direct human inputs
+	// and approval receipts so long agent reports cannot bury human intent while short human
+	// pings cannot crowd out the recent alternating human+agent derivation chain.
+	const (
+		maxReservedDirectHumans = 5
+		maxReservedReceipts     = 3
+	)
 	reserve := min(6000, historyBudgetRunes*3/10, max(0, historyBudgetRunes-perMsgBudgetRunes))
 	humanUsed := 0
 	humanSelected := make(map[*store.Message]bool)
-	addHuman := func(m *store.Message) bool {
-		if m.Channel == store.ChannelDM || seenIDs[m.ID] {
-			return true
+	isApprovalReceipt := func(m *store.Message) bool {
+		if m.Channel == store.ChannelDM || m.SenderType != store.SenderSystem || m.TriggerMessageID == "" {
+			return false
 		}
+		card := msgByID[m.TriggerMessageID]
+		return card != nil && card.ApprovalID != ""
+	}
+	addHuman := func(m *store.Message, receipt bool) bool {
 		limit := 1500
-		if !isDirectHumanMessage(*m) {
-			if m.SenderType != store.SenderSystem || m.TriggerMessageID == "" {
-				return true
-			}
-			card := msgByID[m.TriggerMessageID]
-			if card == nil || card.ApprovalID == "" {
-				return true
-			}
+		if receipt {
 			limit = maxPerMsgRunes
 		}
 		if perMsgBudgetRunes > 0 {
@@ -297,14 +275,36 @@ func writeTurnHistorySection(
 	}
 	if reserve > 0 {
 		for _, m := range filtered[start:] {
-			if isDirectHumanMessage(*m) && !seenIDs[m.ID] {
-				addHuman(m)
+			if m.Channel != store.ChannelDM && isDirectHumanMessage(*m) && !seenIDs[m.ID] {
+				addHuman(m, false)
 				break
 			}
 		}
-		for i := len(filtered) - 1; i >= start; i-- {
-			if !humanSelected[filtered[i]] && !addHuman(filtered[i]) {
-				break
+		directHumans, receipts := 0, 0
+		for i := len(filtered) - 1; i >= start && (directHumans < maxReservedDirectHumans || receipts < maxReservedReceipts); i-- {
+			m := filtered[i]
+			if humanSelected[m] || m.Channel == store.ChannelDM || seenIDs[m.ID] {
+				continue
+			}
+			switch {
+			case isDirectHumanMessage(*m):
+				if directHumans >= maxReservedDirectHumans {
+					continue
+				}
+				if addHuman(m, false) {
+					directHumans++
+				} else {
+					directHumans = maxReservedDirectHumans
+				}
+			case isApprovalReceipt(m):
+				if receipts >= maxReservedReceipts {
+					continue
+				}
+				if addHuman(m, true) {
+					receipts++
+				} else {
+					receipts = maxReservedReceipts
+				}
 			}
 		}
 	}
