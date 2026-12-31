@@ -643,7 +643,7 @@
   margin-top: 8px;
   padding: 8px 10px;
   border-radius: 8px;
-  background: var(--surface-subtle, var(--hover));
+  background: var(--hover);
   box-shadow: inset 0 0 0 1px var(--hairline);
   display: flex;
   flex-direction: column;
@@ -1081,7 +1081,7 @@
 
 .telemetry-preview-pre {
   margin: 0;
-  font-family: var(--mono);
+  font-family: var(--font-code);
   font-size: 0.78571rem;
   line-height: 1.45;
   color: var(--ink-2);

@@ -698,7 +698,7 @@ button.md-loop-ref:hover {
 .md-mention-chip.is-human {
   color: var(--ink-strong);
   background-color: var(--subtle);
-  box-shadow: 0 0 0 1px var(--line);
+  box-shadow: 0 0 0 1px var(--hairline-strong);
 }
 
 .md-mention-chip.is-mention-me {

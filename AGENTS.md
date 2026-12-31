@@ -7,7 +7,7 @@
 - 临时构建、UAT、截图和日志只放 `$env:CLOWDER_SCRATCH_DIR`（Unix 用 `$CLOWDER_SCRATCH_DIR`），回交前自清，合入后复核。
 - **本机更新 vs 发版**：日常前后端/CLI 合入 `main` 并清工位后在主区跑 `clowder update --from-source`（干活中自动保护；纯文档跳过）。**发版**（`vX.Y.Z` / `-beta.N`、`changelog.json`、`make release-local`、按需 `make deploy-relay`）见 [docs/RELEASE.md](docs/RELEASE.md)；**发版禁更或重启本机**。
 - **常用验证**：架构见 [DESIGN.md](DESIGN.md)；全量门禁 `make test`（`health-check` + `gofmt` + 前端 `oxlint`/类型/单测/首屏预算 + Win 交叉编译 + `go vet` + `go test -race ./...`）；Win 真机 `make test-windows`（增量 `make test-windows-changed`）；单二进制 `make build`。
-- **治理索引**：逃逸复盘 [docs/postmortem/README.md](docs/postmortem/README.md)；UI 返修 [docs/ui-review-cases.md](docs/ui-review-cases.md)；RSI 演进 [docs/rsi/README.md](docs/rsi/README.md)。
+- **治理索引**：逃逸复盘 [docs/postmortem/README.md](docs/postmortem/README.md)；界面规范 [docs/UI.md](docs/UI.md)（改界面先读）；UI 返修 [docs/ui-review-cases.md](docs/ui-review-cases.md)；RSI 演进 [docs/rsi/README.md](docs/rsi/README.md)。
 
 ## 全局硬红线
 
