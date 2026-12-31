@@ -36,6 +36,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -474,7 +475,15 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
             val topDp = kotlin.math.ceil(sys.top / density).toInt()
             val bottomDp = if (ime.bottom > 0) 0 else kotlin.math.ceil(sys.bottom / density).toInt()
             bridge.updateSafeInsets(topDp, bottomDp)
-            insets
+            // Consume IME insets already applied via rootContainer padding so child WebView
+            // does not double-shrink visualViewport on Android 11+.
+            if (ime != Insets.NONE) {
+                WindowInsetsCompat.Builder(insets)
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                    .build()
+            } else {
+                insets
+            }
         }
     }
 
