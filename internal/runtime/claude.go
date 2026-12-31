@@ -341,35 +341,53 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (RunHandle, erro
 		}
 	}()
 
+	// Start draining stdout before writing the initial frame: Windows anonymous
+	// pipes default to 4 KiB, so a CLI that emits >4 KiB of startup frames (e.g.
+	// SessionStart hook output) before reading stdin deadlocks with any >4 KiB prompt.
+	go streamClaudeOutput(ctx, procCtx, proc, procCancel, handle, parser, ch, done, resultClosed, &resultKillForced)
+
 	// Send initial prompt frame while keeping stdin open for mid-turn Steer().
 	if _, err := proc.stdin.Write(initialFrame); err != nil {
 		handle.closeStdin()
 		proc.killNow()
 		procCancel()
-		close(done)
-		_ = proc.waitAndFinish()
+		<-done
+		if ctx.Err() == nil {
+			if msg := strings.TrimSpace(parser.lastSyntheticAPIError); msg != "" {
+				return nil, fmt.Errorf("write claude initial prompt: %w: %s", err, msg)
+			}
+			if tail := proc.stderrTail.String(); tail != "" {
+				return nil, fmt.Errorf("write claude initial prompt: %w: %s", err, tail)
+			}
+		}
 		return nil, fmt.Errorf("write claude initial prompt: %w", err)
 	}
 
-	go streamClaudeOutput(ctx, proc, procCancel, handle, parser, ch, done, resultClosed, &resultKillForced)
 	return handle, nil
 }
 
-func streamClaudeOutput(ctx context.Context, proc *managedProcess, procCancel context.CancelFunc, handle *claudeRunHandle, parser *claudeStreamParser, ch chan Event, done, resultClosed chan struct{}, resultKillForced *atomic.Bool) {
+func streamClaudeOutput(ctx, procCtx context.Context, proc *managedProcess, procCancel context.CancelFunc, handle *claudeRunHandle, parser *claudeStreamParser, ch chan Event, done, resultClosed chan struct{}, resultKillForced *atomic.Bool) {
 	defer close(ch)
 	defer handle.closeStdin()
 	defer procCancel()
 	defer close(done)
 
 	emit := func(ev Event) {
-		emitEventUnlessCanceled(ctx, ch, ev)
+		if ctx.Err() != nil || procCtx.Err() != nil {
+			return
+		}
+		select {
+		case ch <- ev:
+		case <-ctx.Done():
+		case <-procCtx.Done():
+		}
 	}
 
 	scanner := bufio.NewScanner(proc.stdout)
 	scanner.Buffer(make([]byte, 64*1024), maxLineBytes)
 	var sawError, sawResult bool
 	for scanner.Scan() {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || procCtx.Err() != nil {
 			break
 		}
 		line := bytes.TrimSpace(scanner.Bytes())
@@ -391,6 +409,11 @@ func streamClaudeOutput(ctx context.Context, proc *managedProcess, procCancel co
 	}
 
 	waitErr := proc.waitAndFinish()
+
+	if procCtx.Err() != nil {
+		// Aborted before Run returned a handle; no consumer is reading ch.
+		return
+	}
 
 	if ctx.Err() != nil {
 		emitTerminalEvent(ch, Event{Kind: EventError, Err: "已取消执行"})

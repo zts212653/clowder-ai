@@ -34,6 +34,34 @@ func TestBlockedPipeCancelHelperProcess(t *testing.T) {
 		time.Sleep(60 * time.Second)
 		return
 	}
+	if mode == "claude-early-exit" {
+		_, _ = os.Stderr.WriteString("fatal startup error\n")
+		os.Exit(1)
+	}
+	if mode == "claude-startup-burst" {
+		// Emit >256 KiB of SessionStart hook events BEFORE reading stdin so both
+		// Windows (4 KiB) and Unix (64 KiB) pipes deadlock unless stdout is drained
+		// concurrently with the initial stdin write.
+		writeMsg(map[string]any{
+			"type":       "system",
+			"subtype":    "hook_response",
+			"hook_name":  "SessionStart:startup",
+			"hook_event": "SessionStart",
+			"output":     strings.Repeat("H", 256*1024),
+		})
+		scanner := bufio.NewScanner(os.Stdin)
+		scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
+		if !scanner.Scan() {
+			os.Exit(2)
+		}
+		writeMsg(map[string]any{"type": "system", "subtype": "init", "session_id": "burst-claude-1", "model": "mock"})
+		writeMsg(map[string]any{"type": "assistant", "message": map[string]any{
+			"id":      "msg_burst_1",
+			"content": []map[string]any{{"type": "text", "text": "ok"}},
+		}})
+		writeMsg(map[string]any{"type": "result", "subtype": "success", "is_error": false, "session_id": "burst-claude-1"})
+		return
+	}
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
 
@@ -278,6 +306,75 @@ func TestClaudeInitialFrameWriteBlockedCancelDoesNotHang(t *testing.T) {
 		}
 	case <-time.After(6 * time.Second):
 		t.Fatal("Claude Run hung on a blocked initial frame write after cancel")
+	}
+}
+
+func TestClaudeLargeStartupStdoutAndLargeInitialPromptDoesNotDeadlock(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	r := &ClaudeRunner{
+		Binary: os.Args[0],
+		Args:   []string{"-test.run=TestBlockedPipeCancelHelperProcess"},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	handle, err := r.Run(ctx, RunRequest{
+		Cwd:    tmpDir,
+		Prompt: strings.Repeat("P", 256*1024),
+		Env:    map[string]string{"BLOCKED_PIPE_CANCEL_HELPER": "claude-startup-burst"},
+	})
+	if err != nil {
+		t.Fatalf("Claude Run deadlocked or failed with large startup stdout + large prompt: %v", err)
+	}
+	var gotText strings.Builder
+	var sawDone bool
+	for ev := range handle.Events() {
+		switch ev.Kind {
+		case EventTextDelta:
+			gotText.WriteString(ev.Text)
+		case EventError:
+			t.Fatalf("unexpected error event: %s", ev.Err)
+		case EventDone:
+			sawDone = true
+		}
+	}
+	if !sawDone || gotText.String() != "ok" {
+		t.Fatalf("unexpected stream result: sawDone=%v text=%q", sawDone, gotText.String())
+	}
+}
+
+func TestClaudeInitialPromptWriteFailureSurfacesStderr(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	r := &ClaudeRunner{
+		Binary: os.Args[0],
+		Args:   []string{"-test.run=TestBlockedPipeCancelHelperProcess"},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	handle, err := r.Run(ctx, RunRequest{
+		Cwd:    tmpDir,
+		Prompt: strings.Repeat("E", 256*1024),
+		Env:    map[string]string{"BLOCKED_PIPE_CANCEL_HELPER": "claude-early-exit"},
+	})
+	if err == nil {
+		// On very fast exits where stdin write still landed in kernel buffer before close,
+		// drain events and verify the surfaced error event contains stderr.
+		var errMsg string
+		for ev := range handle.Events() {
+			if ev.Kind == EventError {
+				errMsg = ev.Err
+			}
+		}
+		if !strings.Contains(errMsg, "fatal startup error") {
+			t.Fatalf("expected fatal startup error in stream events, got %q", errMsg)
+		}
+		return
+	}
+	if !strings.Contains(err.Error(), "fatal startup error") {
+		t.Fatalf("expected stderr detail in Run error, got: %v", err)
 	}
 }
 
