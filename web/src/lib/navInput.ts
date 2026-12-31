@@ -3,12 +3,15 @@ import { dismissDialog } from "./mobileBack.ts";
 
 /** Layers that cover the page. Menus and popovers do not: they close on the press itself. */
 const COVERING_LAYER_SELECTOR =
-  '[aria-modal="true"], .modal-backdrop, .md-lightbox-backdrop, .is-window-fullscreen, .inbox-drawer';
+  '[aria-modal="true"], .modal-backdrop, .md-lightbox-backdrop, .inbox-drawer';
+
+/** Panes grown over the page. Escape typed inside one belongs to its editor or terminal. */
+const EXPANDED_PANE_SELECTOR = ".is-window-fullscreen, .scene-col.is-expanded";
 
 function topCoveringLayer(): HTMLElement | null {
   const last = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector)).at(-1);
   // Native dialogs sit in the browser's top layer, above everything else.
-  return last("dialog[open]") ?? last(COVERING_LAYER_SELECTOR) ?? null;
+  return last("dialog[open]") ?? last(COVERING_LAYER_SELECTOR) ?? last(EXPANDED_PANE_SELECTOR) ?? null;
 }
 
 /** Same as pressing Escape there, so each layer keeps its own rules (unsaved edits, busy states). */
@@ -18,7 +21,7 @@ function dismissLayer(layer: HTMLElement): void {
     return;
   }
   const active = document.activeElement;
-  const target = active && layer.contains(active) ? active : layer;
+  const target = active && layer.contains(active) && !layer.matches(EXPANDED_PANE_SELECTOR) ? active : layer;
   target.dispatchEvent(
     new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }),
   );

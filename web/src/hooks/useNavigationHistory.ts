@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { resetPlaces, stepPlace, visitPlace, type NavPlace } from "../lib/navHistory";
+import { forgetPlaces, resetPlaces, stepPlace, visitPlace, type NavPlace } from "../lib/navHistory";
 import { installNavInput } from "../lib/navInput";
 import type { SocialHubTab } from "../lib/socialPlaza";
+import { usePluginSlots } from "../ui/PluginViewFrame";
 import type { useAppNavigationState } from "./useAppNavigation";
 
 interface NavigationHistoryOptions {
@@ -9,27 +10,28 @@ interface NavigationHistoryOptions {
   /** The topic on screen or behind the current page; null while it is still loading. */
   activeTopicId: string | null;
   isActiveSocialChat: boolean;
+  /** Also true with no topics at all, when nobody asked for a new one. */
+  showDraftCanvas: boolean;
   openTopicById: (id: string) => void;
   openFriendsView: () => void;
   openSchedulesView: () => void;
   openUsageView: () => void;
 }
 
-function useCurrentPlace({ nav, activeTopicId, isActiveSocialChat }: NavigationHistoryOptions): NavPlace | null {
-  const { secondaryView, creatingNewTopic, activeWorkId, activeWorkVersion, friendsSubTab, loopDraftKey } = nav;
-  const presetProjectId = nav.newTopicPresetProject?.projectId;
+function useCurrentPlace({ nav, activeTopicId, isActiveSocialChat, showDraftCanvas }: NavigationHistoryOptions): NavPlace | null {
+  const { secondaryView, activeWorkId, activeWorkVersion, friendsSubTab, loopDraftKey } = nav;
   return useMemo(() => {
     if (secondaryView === "friends") {
       return { view: "friends", id: isActiveSocialChat ? activeTopicId : null, tab: friendsSubTab };
     }
     if (secondaryView === "works") return { view: "works", id: activeWorkId, version: activeWorkVersion };
     if (secondaryView) return { view: secondaryView, id: null };
-    if (creatingNewTopic) return { view: "new", id: loopDraftKey ?? null, projectId: presetProjectId };
+    if (showDraftCanvas) return { view: "new", id: loopDraftKey ?? null };
     // A friend's chat moves to the friends page right after it opens.
     return activeTopicId && !isActiveSocialChat ? { view: "topic", id: activeTopicId } : null;
   }, [
-    secondaryView, creatingNewTopic, activeWorkId, activeWorkVersion, friendsSubTab, loopDraftKey,
-    presetProjectId, activeTopicId, isActiveSocialChat,
+    secondaryView, showDraftCanvas, activeWorkId, activeWorkVersion, friendsSubTab, loopDraftKey,
+    activeTopicId, isActiveSocialChat,
   ]);
 }
 
@@ -76,13 +78,17 @@ export function useNavigationHistory(options: NavigationHistoryOptions): void {
   // Each paired device has its own topics, and the app remounts when switching between them.
   useLayoutEffect(() => resetPlaces, []);
 
-  const optionsRef = useRef(options);
-  optionsRef.current = options;
+  const pluginViews = usePluginSlots("sidebar_nav").map((slot) => `plugin:${slot.key}`);
+  const latestRef = useRef({ options, pluginViews });
+  latestRef.current = { options, pluginViews };
   useEffect(
     () =>
       installNavInput((step) => {
+        const latest = latestRef.current;
+        // A plugin can be turned off after its page was opened.
+        forgetPlaces(({ view }) => view.startsWith("plugin:") && !latest.pluginViews.includes(view));
         const target = stepPlace(step);
-        if (target) openPlace(target, optionsRef.current);
+        if (target) openPlace(target, latest.options);
       }),
     [],
   );

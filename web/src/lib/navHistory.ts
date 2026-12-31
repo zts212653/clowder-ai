@@ -49,12 +49,22 @@ export function stepPlace(step: -1 | 1): NavPlace | null {
   return target;
 }
 
+/** Adds to what the current place remembers, as long as that page is the one asking. */
+export function notePlace(view: string, details: Partial<NavPlace>): void {
+  const current = places[cursor];
+  if (current?.view === view) Object.assign(current, details);
+}
+
 /** Drops places that no longer exist, and the repeats that leaves side by side. */
-export function forgetPlaces(gone: (place: NavPlace) => boolean): void {
+export function forgetPlaces(gone: (place: NavPlace, isCurrent: boolean) => boolean): void {
   const kept: NavPlace[] = [];
   let nextCursor = -1;
   places.forEach((place, index) => {
-    if (!gone(place) && !isSamePlace(kept.at(-1), place)) kept.push(place);
+    if (!gone(place, index === cursor)) {
+      if (!isSamePlace(kept.at(-1), place)) kept.push(place);
+      // Of two repeats behind the user, the later one has the tab they left it on.
+      else if (index <= cursor) kept[kept.length - 1] = place;
+    }
     if (index <= cursor) nextCursor = kept.length - 1;
   });
   places = kept;
@@ -67,9 +77,7 @@ export function usePageTab<T extends string>(view: string, fallback: T) {
     const current = places[cursor];
     return current?.view === view && current.tab ? (current.tab as T) : fallback;
   });
-  useEffect(() => {
-    const current = places[cursor];
-    if (current?.view === view) current.tab = tab;
-  }, [view, tab]);
+  // Every render: the page can stay mounted while the place changes under it.
+  useEffect(() => notePlace(view, { tab }));
   return [tab, setTab] as const;
 }

@@ -587,9 +587,12 @@ function AppNewTopicDraftSlot({
           recoverFailedSend(created.id, draftForCreatedTopic(created.id, snapshot), error);
         }
         workspace.updateKnownTopic(created);
+        // The draft became this topic, so Back should not reopen it empty. If the user already left and
+        // is on a new draft, that one stays.
+        const draftId = nav.loopDraftKey ?? null;
+        forgetPlaces((place, isCurrent) =>
+          place.view === "new" && place.id === draftId && (mounted.current || !isCurrent));
         if (mounted.current) {
-          // The draft became this topic, so Back should not reopen it empty.
-          forgetPlaces((place) => place.view === "new");
           nav.setCreatingNewTopic(false);
           nav.setActiveTopicId(created.id);
         }

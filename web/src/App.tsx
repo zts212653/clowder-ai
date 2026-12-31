@@ -411,12 +411,6 @@ export function App() {
   );
   const cliUpdatableCount = getCLIUpdateBadgeCount(cliUpdateView);
 
-  useNavigationHistory({
-    nav, activeTopicId: rt.activeTopic?.id ?? null, isActiveSocialChat: rt.isActiveSocialChat,
-    openTopicById: rt.openTopicById, openFriendsView: rt.openFriendsView, openSchedulesView: rt.openSchedulesView,
-    openUsageView: () => openUsageViewFlow(rt.modals.clearQuotaTarget, nav.openUsageView),
-  });
-
   const { initialJump } = nav;
   const { requestFocusMessage } = rt.workbench;
   useEffect(() => {
@@ -505,6 +499,11 @@ export function App() {
     (!nav.creatingNewTopic && !rt.activeTopic && (!rt.workspace.topicsLoaded || Boolean(nav.activeTopicId))) ||
     (nav.chatViewActive && !nav.creatingNewTopic && rt.isActiveSocialChat);
   const showDraftCanvas = nav.chatViewActive && !resolvingTopic && (nav.creatingNewTopic || !rt.activeTopic);
+  useNavigationHistory({
+    nav, activeTopicId, isActiveSocialChat: rt.isActiveSocialChat, showDraftCanvas,
+    openTopicById: rt.openTopicById, openFriendsView: rt.openFriendsView, openSchedulesView: rt.openSchedulesView,
+    openUsageView: () => openUsageViewFlow(rt.modals.clearQuotaTarget, nav.openUsageView),
+  });
   const customDesktopTitlebar = hasCustomDesktopTitlebar();
   const desktopPlatform = getDesktopPlatform();
   const handleManageDevices = useCallback(() => {

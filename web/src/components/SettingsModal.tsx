@@ -38,6 +38,7 @@ import type { FeedbackDraft } from "../lib/feedback";
 import type { NewTopicButtonPosition } from "../lib/newTopicPrefs";
 import type { NotificationPrefs } from "../lib/notifications";
 import { getStyleCopy, useUIStyle } from "../lib/uiStyle";
+import { hasBlockingOverlay } from "../lib/dialogFocus";
 import { useDialogFocusTrap } from "../lib/useDialogFocusTrap";
 import { VIEW_CACHE_KEYS, fetchCached, getCached, setCached, subscribeCached, type HostRelayPolicyCache } from "../lib/viewCache";
 import { AccountsSettingsTab } from "./AccountsSettingsTab";
@@ -538,6 +539,7 @@ function SettingsTabContent(c: SettingsTabContentProps) {
 }
 
 function useSettingsModalNavigation({
+  dialogRef,
   initialTab,
   initialFocusAdapter,
   remoteDevicesDisabled,
@@ -545,6 +547,7 @@ function useSettingsModalNavigation({
   membersLeaveGuardRef,
   onClose,
 }: {
+  dialogRef: React.RefObject<HTMLDivElement | null>;
   initialTab: SettingsTab;
   initialFocusAdapter?: string;
   remoteDevicesDisabled: boolean;
@@ -623,12 +626,13 @@ function useSettingsModalNavigation({
           setOpenPop("none");
           return;
         }
+        if (dialogRef.current && hasBlockingOverlay(dialogRef.current, document.activeElement)) return;
         handleCloseModal();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [handleCloseModal, openPop, setOpenPop]);
+  }, [dialogRef, handleCloseModal, openPop, setOpenPop]);
 
   return {
     tab,
@@ -684,6 +688,7 @@ function useSettingsModalController(props: SettingsModalProps) {
   });
 
   const nav = useSettingsModalNavigation({
+    dialogRef,
     initialTab,
     initialFocusAdapter,
     remoteDevicesDisabled,

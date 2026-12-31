@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
-import { forgetPlaces, resetPlaces, stepPlace, visitPlace, type NavPlace } from "../src/lib/navHistory.ts";
+import { forgetPlaces, notePlace, resetPlaces, stepPlace, visitPlace, type NavPlace } from "../src/lib/navHistory.ts";
 import { installNavInput } from "../src/lib/navInput.ts";
 
 const place = (view: string, id: string | null = null, rest: Partial<NavPlace> = {}): NavPlace => ({ view, id, ...rest });
@@ -48,6 +48,25 @@ test("deleted topics are skipped and leave no repeated stop", () => {
   forgetPlaces((p) => p.id === "b");
   visitPlace(topic("c"));
   assert.deepEqual(names(-1), ["a"]);
+});
+
+test("repeats left by a deletion keep the tab last seen there", () => {
+  for (const p of [place("library", null, { tab: "mcp" }), topic("gone"), place("library", null, { tab: "skills" }), topic("a")]) {
+    visitPlace(p);
+  }
+  forgetPlaces((p) => p.id === "gone");
+  assert.equal(stepPlace(-1)?.tab, "skills");
+  assert.equal(stepPlace(-1), null);
+});
+
+test("what a page notes stays with its own place and survives leaving", () => {
+  visitPlace(place("new"));
+  notePlace("new", { projectId: "b" });
+  visitPlace(place("works"));
+  notePlace("new", { projectId: "late" });
+  assert.deepEqual(stepPlace(1), null);
+  assert.equal(stepPlace(-1)?.projectId, "b");
+  assert.equal(stepPlace(1)?.projectId, undefined);
 });
 
 test("only the latest 50 places are kept", () => {
