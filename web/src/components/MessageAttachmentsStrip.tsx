@@ -7,8 +7,10 @@ import {
   stickersApi,
   type Attachment,
 } from "../lib/api";
+import { topicFileRawUrl } from "../lib/api/workspace";
 import { downloadFileFromHref } from "../lib/desktopDownload";
 import { useI18n } from "../lib/i18n";
+import { formatFileExtLabel, type LocalFileBlockItem } from "../lib/localFileBlocks";
 import {
   copyImageUrlToClipboard,
   getAttachmentCopyText,
@@ -18,14 +20,37 @@ import {
 import { relayClient } from "../lib/relayClient";
 import { toast } from "../lib/toast";
 import { useFileActions } from "../ui/FileContextMenu";
-import { FileTypeIcon } from "../ui/FileTypeIcon";
+import { FileTypeBadge } from "../ui/FileTypeIcon";
 import { RelayImage } from "../ui/RelayImage";
-import { WorkingIndicator } from "../ui/WorkingIndicator";
 
 export function formatAttSize(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+interface ImageDisplayItem {
+  key: string;
+  name: string;
+  src: string;
+  fileRef?: string;
+  size?: number;
+  isSticker?: boolean;
+  canSaveSticker?: boolean;
+  attachment?: Attachment;
+  localPath?: string;
+}
+
+interface FileCardItem {
+  key: string;
+  name: string;
+  isDir?: boolean;
+  metaText: string;
+  resolvedPath?: string;
+  groupFile?: { groupId: string; fileId: string } | null;
+  downloadHref?: string;
+  copyText: string;
+  attachment?: Attachment;
 }
 
 function useAttachmentCopyFeedback() {
@@ -50,66 +75,72 @@ function useAttachmentCopyFeedback() {
     }, 1200);
   }, []);
 
-  const handleCopyImageAttachment = useCallback(
-    async (att: Attachment) => {
+  const handleCopyImageItem = useCallback(
+    async (item: ImageDisplayItem) => {
       let copied = false;
-      if (att.url) {
+      if (item.src) {
         try {
-          copied = await copyImageUrlToClipboard(att.url, api.fetchAttachment);
+          copied = await copyImageUrlToClipboard(item.src, api.fetchAttachment);
         } catch {
           copied = false;
         }
       }
       if (!copied) {
-        const fallbackText = getAttachmentCopyText(att);
+        const fallbackText = item.attachment
+          ? getAttachmentCopyText(item.attachment)
+          : item.fileRef || item.name;
         copied = await writeTextToClipboard(fallbackText);
-        if (copied) {
-          rememberCopiedUserMessage(fallbackText, "", [att]);
+        if (copied && item.attachment) {
+          rememberCopiedUserMessage(fallbackText, "", [item.attachment]);
         }
       }
       if (copied) {
-        flashAttachmentCopied(att.id);
+        flashAttachmentCopied(item.key);
       }
     },
     [flashAttachmentCopied],
   );
 
-  const handleCopyFileAttachment = useCallback(
-    async (att: Attachment) => {
-      const copied = await writeTextToClipboard(getAttachmentCopyText(att));
+  const handleCopyText = useCallback(
+    async (key: string, text: string) => {
+      const copied = await writeTextToClipboard(text);
       if (copied) {
-        flashAttachmentCopied(att.id);
+        flashAttachmentCopied(key);
       }
     },
     [flashAttachmentCopied],
   );
 
-  return { copiedAttId, handleCopyImageAttachment, handleCopyFileAttachment };
+  return { copiedAttId, handleCopyImageItem, handleCopyText };
 }
 
 function UserAttachmentImages({
-  imgAtts,
+  images,
+  align,
   copiedAttId,
   onOpenLightbox,
   onCopyImage,
+  onLocalImageError,
 }: {
-  imgAtts: Attachment[];
+  images: ImageDisplayItem[];
+  align: "left" | "right";
   copiedAttId: string | null;
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
-  onCopyImage: (att: Attachment) => Promise<void>;
+  onCopyImage: (item: ImageDisplayItem) => Promise<void>;
+  onLocalImageError: (path: string) => void;
 }) {
   const { L } = useI18n();
   const fileActions = useFileActions();
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
-  if (imgAtts.length === 0) return null;
+  if (images.length === 0) return null;
 
-  const handleSaveSticker = async (a: Attachment) => {
-    if (!a.url || savingId === a.id) return;
-    setSavingId(a.id);
+  const handleSaveSticker = async (item: ImageDisplayItem) => {
+    if (!item.src || savingId === item.key) return;
+    setSavingId(item.key);
     try {
-      const res = await stickersApi.saveStickerFromAttachment(a.url, a.name);
-      setSavedIds((prev) => ({ ...prev, [a.id]: true }));
+      const res = await stickersApi.saveStickerFromAttachment(item.src, item.name);
+      setSavedIds((prev) => ({ ...prev, [item.key]: true }));
       toast.success(
         res.duplicate
           ? L("该表情已经在收藏里了", "Already in your favorite stickers")
@@ -118,78 +149,92 @@ function UserAttachmentImages({
     } catch (err) {
       toast.error(err instanceof Error ? err.message : L("收藏表情失败", "Failed to save sticker"));
     } finally {
-      setSavingId((curr) => (curr === a.id ? null : curr));
+      setSavingId((curr) => (curr === item.key ? null : curr));
     }
   };
 
   return (
-    <div className={`msg-att-imgs${imgAtts.length === 1 ? " is-single" : ""}`}>
-      {imgAtts.map((a) => {
-        const isAttCopied = copiedAttId === a.id;
-        const isSaved = Boolean(savedIds[a.id]);
-        const isSticker = Boolean(a.isSticker);
+    <div
+      className={`msg-att-imgs${images.length === 1 ? " is-single" : ""}${align === "right" ? " is-right" : ""}`}
+    >
+      {images.map((item) => {
+        const isAttCopied = copiedAttId === item.key;
+        const isSaved = Boolean(savedIds[item.key]);
+        const isSticker = Boolean(item.isSticker);
+        const title = isSticker
+          ? item.name
+          : item.size && item.size > 0
+            ? `${item.name} (${formatAttSize(item.size)})`
+            : item.fileRef || item.name;
         return (
-          <div key={a.id} className={`msg-att-img-wrap${isSticker ? " is-sticker" : ""}`}>
+          <div key={item.key} className={`msg-att-img-wrap${isSticker ? " is-sticker" : ""}`}>
             <button
               type="button"
               className={`msg-att-img-btn${isSticker ? " is-sticker" : ""}`}
-              title={isSticker ? a.name : `${a.name} (${formatAttSize(a.size)})`}
-              onClick={() => onOpenLightbox({ src: a.url!, alt: a.name, fileRef: a.path })}
+              title={title}
+              onClick={() => onOpenLightbox({ src: item.src, alt: item.name, fileRef: item.fileRef })}
               onContextMenu={(e) => {
-                if (!a.path || !fileActions) return;
-                const downloadHref = a.url
-                  ? `${a.url}${a.url.includes("?") ? "&" : "?"}download=1`
+                if (!item.fileRef || !fileActions) return;
+                const downloadHref = item.attachment?.url
+                  ? `${item.attachment.url}${item.attachment.url.includes("?") ? "&" : "?"}download=1`
                   : undefined;
                 fileActions.openContextMenu(e, {
-                  fileRef: a.path,
-                  label: a.name,
-                  imageSrc: a.url,
+                  fileRef: item.fileRef,
+                  label: item.name,
+                  imageSrc: item.src,
                   downloadUrl: downloadHref,
                   onOpenLightbox: () =>
-                    onOpenLightbox({ src: a.url!, alt: a.name, fileRef: a.path }),
+                    onOpenLightbox({ src: item.src, alt: item.name, fileRef: item.fileRef }),
                 });
               }}
             >
-              <RelayImage src={a.url} alt={a.name} loading="lazy" />
+              <RelayImage
+                src={item.src}
+                alt={item.name}
+                loading="lazy"
+                onError={item.localPath ? () => onLocalImageError(item.localPath!) : undefined}
+              />
             </button>
             <div className={`msg-att-img-acts${isAttCopied || isSaved ? " is-visible" : ""}`}>
-              <button
-                type="button"
-                className={`msg-att-img-act msg-att-img-fav${isSaved ? " is-saved" : ""}`}
-                disabled={savingId === a.id}
-                title={
-                  isSaved
-                    ? L("已添加到收藏表情", "Saved to favorite stickers")
-                    : L("添加到收藏表情", "Add to favorite stickers")
-                }
-                aria-label={
-                  isSaved
-                    ? L("已添加到收藏表情", "Saved to favorite stickers")
-                    : L("添加到收藏表情", "Add to favorite stickers")
-                }
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleSaveSticker(a);
-                }}
-              >
-                <Heart size={12.5} fill={isSaved ? "currentColor" : "none"} />
-              </button>
+              {item.canSaveSticker && (
+                <button
+                  type="button"
+                  className={`msg-att-img-act msg-att-img-fav${isSaved ? " is-saved" : ""}`}
+                  disabled={savingId === item.key}
+                  title={
+                    isSaved
+                      ? L("已添加到收藏表情", "Saved to favorite stickers")
+                      : L("添加到收藏表情", "Add to favorite stickers")
+                  }
+                  aria-label={
+                    isSaved
+                      ? L("已添加到收藏表情", "Saved to favorite stickers")
+                      : L("添加到收藏表情", "Add to favorite stickers")
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleSaveSticker(item);
+                  }}
+                >
+                  <Heart size={12.5} fill={isSaved ? "currentColor" : "none"} />
+                </button>
+              )}
               <button
                 type="button"
                 className={`msg-att-img-act msg-att-img-copy${isAttCopied ? " is-copied" : ""}`}
                 title={
                   isAttCopied
                     ? L("已复制图片", "Image copied")
-                    : L(`复制图片 ${a.name}`, `Copy image ${a.name}`)
+                    : L(`复制图片 ${item.name}`, `Copy image ${item.name}`)
                 }
                 aria-label={
                   isAttCopied
                     ? L("已复制图片", "Image copied")
-                    : L(`复制图片 ${a.name}`, `Copy image ${a.name}`)
+                    : L(`复制图片 ${item.name}`, `Copy image ${item.name}`)
                 }
                 onClick={(e) => {
                   e.stopPropagation();
-                  void onCopyImage(a);
+                  void onCopyImage(item);
                 }}
               >
                 {isAttCopied ? <Check size={12.5} /> : <Copy size={12.5} />}
@@ -203,38 +248,43 @@ function UserAttachmentImages({
 }
 
 function UserAttachmentFiles({
-  fileAtts,
+  cards,
+  align,
   copiedAttId,
   onOpenFile,
-  onCopyFile,
+  onCopyText,
 }: {
-  fileAtts: Attachment[];
+  cards: FileCardItem[];
+  align: "left" | "right";
   copiedAttId: string | null;
   onOpenFile: (fileRef: string) => void;
-  onCopyFile: (att: Attachment) => Promise<void>;
+  onCopyText: (key: string, text: string) => Promise<void>;
 }) {
   const { L } = useI18n();
   const fileActions = useFileActions();
   const [openingId, setOpeningId] = useState<string | null>(null);
   const materializedPathsRef = useRef<Map<string, string>>(new Map());
-  if (fileAtts.length === 0) return null;
+  if (cards.length === 0) return null;
 
-  const openGroupAttachment = async (att: Attachment, groupFile: { groupId: string; fileId: string }) => {
+  const openGroupAttachment = async (
+    card: FileCardItem,
+    groupFile: { groupId: string; fileId: string },
+  ) => {
     if (relayClient.isRemoteMode()) {
-      if (att.url) onOpenFile(att.url);
+      if (card.attachment?.url) onOpenFile(card.attachment.url);
       return;
     }
-    const cached = materializedPathsRef.current.get(att.id);
+    const cached = materializedPathsRef.current.get(card.key);
     if (cached) {
       onOpenFile(cached);
       return;
     }
-    if (openingId === att.id) return;
-    setOpeningId(att.id);
+    if (openingId === card.key) return;
+    setOpeningId(card.key);
     try {
       const mat = await groupsApi.materializeGroupFile(groupFile.groupId, groupFile.fileId);
       if (mat.path) {
-        materializedPathsRef.current.set(att.id, mat.path);
+        materializedPathsRef.current.set(card.key, mat.path);
         onOpenFile(mat.path);
       } else {
         toast.error(L("该附件暂无法在猫咖内预览，请点击下载", "Preview unavailable; try downloading"));
@@ -246,120 +296,118 @@ function UserAttachmentFiles({
           : L("拉取附件失败，请稍后重试", "Failed to load attachment"),
       );
     } finally {
-      setOpeningId((curr) => (curr === att.id ? null : curr));
+      setOpeningId((curr) => (curr === card.key ? null : curr));
     }
   };
 
   return (
-    <div className="msg-att-files">
-      {fileAtts.map((a) => {
-        const isRemote = relayClient.isRemoteMode();
-        const parsedGroupFile = parseGroupFileAttachmentUrl(a.url);
-        const groupFile = isRemote ? parsedGroupFile : (!a.path ? parsedGroupFile : null);
-        const resolvedPath = isRemote && parsedGroupFile ? undefined : (a.path || materializedPathsRef.current.get(a.id));
-        const canOpenInViewer = Boolean(resolvedPath || groupFile);
-        const isOpening = openingId === a.id;
-        const isAttCopied = copiedAttId === a.id;
-        const downloadHref = a.url
-          ? `${a.url}${a.url.includes("?") ? "&" : "?"}download=1`
-          : undefined;
+    <div className={`msg-att-files${align === "right" ? " is-right" : ""}`}>
+      {cards.map((card) => {
+        const resolvedPath = card.resolvedPath || materializedPathsRef.current.get(card.key);
+        const canOpenInViewer = Boolean(resolvedPath || card.groupFile);
+        const isOpening = openingId === card.key;
+        const isAttCopied = copiedAttId === card.key;
         const copyLabel = isAttCopied
           ? L("已复制路径", "Path copied")
           : resolvedPath
             ? L("复制文件路径", "Copy file path")
             : L("复制文件名", "Copy file name");
-        const chipInner = (
+        const inner = (
           <>
-            {isOpening ? (
-              <WorkingIndicator size={12} tone="inherit" />
-            ) : (
-              <FileTypeIcon name={a.name} size={13.5} className="msg-att-chip-ico" />
-            )}
-            <span className="msg-att-chip-name">{a.name}</span>
-            <span className="msg-att-chip-meta">
-              {a.lines && a.lines > 0 ? L(`${a.lines} 行`, `${a.lines} lines`) : formatAttSize(a.size)}
+            <FileTypeBadge name={card.name} isDir={card.isDir} size="md" loading={isOpening} />
+            <span className="msg-att-card-info">
+              <span className="msg-att-card-name">{card.name}</span>
+              <span className="msg-att-card-meta">{card.metaText}</span>
             </span>
           </>
         );
         return (
           <div
-            key={a.id}
-            className="msg-att-chip"
+            key={card.key}
+            className="msg-att-card"
             onContextMenu={(e) => {
               if (!resolvedPath || !fileActions) return;
               fileActions.openContextMenu(e, {
                 fileRef: resolvedPath,
-                label: a.name,
-                downloadUrl: downloadHref,
+                label: card.name,
+                isDir: card.isDir,
+                downloadUrl: card.downloadHref,
               });
             }}
           >
             {canOpenInViewer ? (
               <button
                 type="button"
-                className="msg-att-chip-main"
+                className="msg-att-card-main"
                 disabled={isOpening}
                 aria-busy={isOpening || undefined}
                 title={
                   resolvedPath
-                    ? L(`点击预览 ${a.name}（右键更多操作）`, `Preview ${a.name} (right-click for more)`)
-                    : L(`点击在猫咖内安全预览 ${a.name}`, `Preview ${a.name} inside Clowder`)
+                    ? L(`点击预览 ${card.name}（右键更多操作）`, `Preview ${card.name} (right-click for more)`)
+                    : L(`点击在猫咖内安全预览 ${card.name}`, `Preview ${card.name} inside Clowder`)
                 }
                 onClick={() => {
                   if (resolvedPath) {
                     onOpenFile(resolvedPath);
-                  } else if (groupFile) {
-                    void openGroupAttachment(a, groupFile);
+                  } else if (card.groupFile) {
+                    void openGroupAttachment(card, card.groupFile);
                   }
                 }}
               >
-                {chipInner}
+                {inner}
               </button>
-            ) : downloadHref ? (
+            ) : card.downloadHref ? (
               <a
-                href={downloadHref}
-                download={a.name}
-                className="msg-att-chip-main"
-                title={L(`点击下载 ${a.name}`, `Download ${a.name}`)}
+                href={card.downloadHref}
+                download={card.name}
+                className="msg-att-card-main"
+                title={L(`点击下载 ${card.name}`, `Download ${card.name}`)}
                 onClick={(e) => {
-                  if (relayClient.isRemoteMode() && downloadHref.startsWith("/api/v1/")) {
+                  if (relayClient.isRemoteMode() && card.downloadHref!.startsWith("/api/v1/")) {
                     e.preventDefault();
-                    void downloadFileFromHref(downloadHref, a.name);
+                    void downloadFileFromHref(card.downloadHref!, card.name);
                   }
                 }}
               >
-                {chipInner}
+                {inner}
               </a>
             ) : (
-              <span className="msg-att-chip-main" title={`${a.name} (${formatAttSize(a.size)})`}>
-                {chipInner}
+              <span className="msg-att-card-main" title={`${card.name} (${card.metaText})`}>
+                {inner}
               </span>
             )}
-            <button
-              type="button"
-              className={`msg-att-chip-copy${isAttCopied ? " is-copied" : ""}`}
-              title={copyLabel}
-              aria-label={copyLabel}
-              onClick={() => void onCopyFile(a)}
-            >
-              {isAttCopied ? <Check size={12} /> : <Copy size={12} />}
-            </button>
-            {downloadHref && (
-              <a
-                href={downloadHref}
-                download={a.name}
-                className="msg-att-chip-dl"
-                title={L("下载文件", "Download file")}
+            <div className={`msg-att-card-acts${isAttCopied ? " is-visible" : ""}`}>
+              <button
+                type="button"
+                className={`msg-att-card-act${isAttCopied ? " is-copied" : ""}`}
+                title={copyLabel}
+                aria-label={copyLabel}
                 onClick={(e) => {
-                  if (relayClient.isRemoteMode() && downloadHref.startsWith("/api/v1/")) {
-                    e.preventDefault();
-                    void downloadFileFromHref(downloadHref, a.name);
-                  }
+                  e.stopPropagation();
+                  void onCopyText(card.key, card.copyText);
                 }}
               >
-                <Download size={12} />
-              </a>
-            )}
+                {isAttCopied ? <Check size={13} /> : <Copy size={13} />}
+              </button>
+              {card.downloadHref && (
+                <a
+                  href={card.downloadHref}
+                  download={card.name}
+                  className="msg-att-card-act"
+                  title={L("下载文件", "Download file")}
+                  aria-label={L("下载文件", "Download file")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (relayClient.isRemoteMode() && card.downloadHref!.startsWith("/api/v1/")) {
+                      e.preventDefault();
+                      void downloadFileFromHref(card.downloadHref!, card.name);
+                    }
+                  }}
+                >
+                  <Download size={13} />
+                </a>
+              )}
+            </div>
           </div>
         );
       })}
@@ -369,33 +417,118 @@ function UserAttachmentFiles({
 
 export function MessageAttachmentsStrip({
   attachments,
+  localFiles = [],
+  topicId,
+  align = "left",
   onOpenFile,
   onOpenLightbox,
   className,
 }: {
   attachments: Attachment[];
+  localFiles?: readonly LocalFileBlockItem[];
+  topicId?: string;
+  align?: "left" | "right";
   onOpenFile: (fileRef: string) => void;
   onOpenLightbox: (img: { src: string; alt?: string; fileRef?: string }) => void;
   className?: string;
 }) {
-  const { copiedAttId, handleCopyImageAttachment, handleCopyFileAttachment } =
-    useAttachmentCopyFeedback();
-  if (attachments.length === 0) return null;
-  const imgAtts = attachments.filter((a) => a.isImage && a.url);
-  const fileAtts = attachments.filter((a) => !a.isImage || !a.url);
+  const { L } = useI18n();
+  const { copiedAttId, handleCopyImageItem, handleCopyText } = useAttachmentCopyFeedback();
+  const [failedLocalImgs, setFailedLocalImgs] = useState<Record<string, true>>({});
+
+  if (attachments.length === 0 && localFiles.length === 0) return null;
+
+  const isRemote = relayClient.isRemoteMode();
+  const markLocalImgFailed = (path: string) => {
+    setFailedLocalImgs((prev) => (prev[path] ? prev : { ...prev, [path]: true }));
+  };
+
+  const images: ImageDisplayItem[] = [];
+  const cards: FileCardItem[] = [];
+
+  for (const a of attachments) {
+    if (a.isImage && a.url) {
+      images.push({
+        key: a.id,
+        name: a.name,
+        src: a.url,
+        fileRef: a.path || undefined,
+        size: a.size,
+        isSticker: Boolean(a.isSticker),
+        canSaveSticker: true,
+        attachment: a,
+      });
+      continue;
+    }
+    const parsedGroupFile = parseGroupFileAttachmentUrl(a.url);
+    const groupFile = isRemote ? parsedGroupFile : (!a.path ? parsedGroupFile : null);
+    const resolvedPath = isRemote && parsedGroupFile ? undefined : a.path || undefined;
+    const downloadHref = a.url
+      ? `${a.url}${a.url.includes("?") ? "&" : "?"}download=1`
+      : undefined;
+    const extLabel = formatFileExtLabel(a.name);
+    const sizePart =
+      a.lines && a.lines > 0 ? L(`${a.lines} 行`, `${a.lines} lines`) : formatAttSize(a.size);
+    const metaText = parsedGroupFile
+      ? `${extLabel} · ${sizePart} · ${L("已加密", "Encrypted")}`
+      : `${extLabel} · ${sizePart}`;
+    cards.push({
+      key: a.id,
+      name: a.name,
+      metaText,
+      resolvedPath,
+      groupFile,
+      downloadHref,
+      copyText: getAttachmentCopyText(a),
+      attachment: a,
+    });
+  }
+
+  for (const f of localFiles) {
+    const canPreviewLocalImage =
+      f.isImage && Boolean(topicId) && !isRemote && !failedLocalImgs[f.path];
+    if (canPreviewLocalImage && topicId) {
+      images.push({
+        key: `local:${f.path}`,
+        name: f.name,
+        src: topicFileRawUrl(topicId, f.path),
+        fileRef: f.path,
+        size: f.size,
+        canSaveSticker: false,
+        localPath: f.path,
+      });
+      continue;
+    }
+    const extLabel = formatFileExtLabel(f.name, f.isDir);
+    const parts = [extLabel];
+    if (f.size && f.size > 0) parts.push(formatAttSize(f.size));
+    parts.push(L("本机", "Local"));
+    cards.push({
+      key: `local:${f.path}`,
+      name: f.name,
+      isDir: f.isDir,
+      metaText: parts.join(" · "),
+      resolvedPath: f.path,
+      copyText: f.path,
+    });
+  }
+
   const content = (
     <>
       <UserAttachmentImages
-        imgAtts={imgAtts}
+        images={images}
+        align={align}
         copiedAttId={copiedAttId}
         onOpenLightbox={onOpenLightbox}
-        onCopyImage={handleCopyImageAttachment}
+        onCopyImage={handleCopyImageItem}
+        onLocalImageError={markLocalImgFailed}
       />
       <UserAttachmentFiles
-        fileAtts={fileAtts}
+        cards={cards}
+        align={align}
         copiedAttId={copiedAttId}
         onOpenFile={onOpenFile}
-        onCopyFile={handleCopyFileAttachment}
+        onCopyText={handleCopyText}
       />
     </>
   );

@@ -15,6 +15,7 @@ import {
   updateTopicDraft,
 } from "../../lib/draftStore";
 import { useI18n } from "../../lib/i18n";
+import { extractStandaloneLocalFileRefs } from "../../lib/localFileBlocks";
 import {
   copyUserMessageToClipboard,
   fetchAttachmentsAsFiles,
@@ -117,8 +118,15 @@ function useChatCopyAndReuse(
 
   const handleReuseUserMessage = useCallback(
     (m: Message) => {
-      if (m.content.trim()) {
-        handleFillComposer(m.content);
+      const canExtractLocal = !uploadFilesOnly && !relayClient.isRemoteMode();
+      const extracted = canExtractLocal
+        ? extractStandaloneLocalFileRefs(m.content)
+        : { remainingContent: m.content, localFiles: [] };
+      if (extracted.remainingContent.trim()) {
+        handleFillComposer(extracted.remainingContent);
+      }
+      if (extracted.localFiles.length > 0) {
+        composerRef.current?.insertLocalPaths(extracted.localFiles);
       }
       const atts = m.attachments ?? [];
       if (atts.length > 0) {

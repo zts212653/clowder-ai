@@ -1,6 +1,7 @@
 import { topicFileRawUrl, type Message } from "./api.ts";
 import { isSafeDataImageUrl, parseLocalFileRef, resolveRelativeFileRef } from "./fileRef.ts";
 import { tr } from "./i18n.ts";
+import { extractStandaloneLocalFileRefs } from "./localFileBlocks.ts";
 
 export interface LightboxImageItem {
   src: string;
@@ -155,6 +156,18 @@ export function collectTopicImages(messages: readonly Message[], topicId?: strin
 
     if (m.content) {
       const allowLocal = !(m.senderType === "event" && !m.eventMeta?.local);
+      if (topicId && m.senderType === "user" && !m.eventMeta) {
+        const { localFiles } = extractStandaloneLocalFileRefs(m.content);
+        for (const f of localFiles) {
+          if (f.isImage) {
+            pushUnique({
+              src: topicFileRawUrl(topicId, f.path),
+              alt: f.name,
+              fileRef: f.path,
+            });
+          }
+        }
+      }
       for (const img of extractMarkdownImages(m.content, topicId, undefined, { allowLocal })) {
         pushUnique(img);
       }

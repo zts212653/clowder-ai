@@ -20,6 +20,8 @@ export interface DraftAttachment {
   error?: string;
   previewUrl?: string;
   server?: Attachment;
+  /** Zero-copy local file/directory reference pasted/dropped/picked in a local work topic. */
+  localPath?: { path: string; isDir?: boolean };
   preserveOnRemove?: boolean;
   pastedText?: string;
   relayVideo?: { hostId: string; topicId: string };
@@ -83,6 +85,13 @@ function storedAttachments(items: DraftAttachment[]): DraftAttachment[] {
   const saved: DraftAttachment[] = [];
   for (const a of items) {
     if (a?.status === "ready" && a.server?.id) {
+      saved.push(persistedAttachment(a));
+    } else if (
+      a?.status === "ready" &&
+      a.localPath &&
+      typeof a.localPath.path === "string" &&
+      a.localPath.path.trim() !== ""
+    ) {
       saved.push(persistedAttachment(a));
     } else if (a?.relayVideo && (a.status === "uploading" || a.status === "error") &&
       typeof a.name === "string" && typeof a.mimeType === "string" && Number.isSafeInteger(a.size) &&
@@ -463,7 +472,10 @@ export function mergeRestoredDraft(current: TopicDraft, restored: TopicDraft): T
   const attachments = [...current.attachments];
   for (const a of restored.attachments) {
     const i = attachments.findIndex(
-      (b) => a.localId === b.localId || (a.server?.id && a.server.id === b.server?.id),
+      (b) =>
+        a.localId === b.localId ||
+        (a.server?.id && a.server.id === b.server?.id) ||
+        (a.localPath?.path && a.localPath.path === b.localPath?.path),
     );
     if (i < 0) attachments.push(a);
     else if (a.preserveOnRemove) attachments[i] = { ...attachments[i], preserveOnRemove: true };

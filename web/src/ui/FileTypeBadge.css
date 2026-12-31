@@ -1,0 +1,56 @@
+/* Shared semantic file-type badge used in Composer & ChatTimeline Scheme A file blocks */
+
+.ftype-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ink) 6.5%, transparent);
+  color: var(--ink-2);
+}
+
+.ftype-badge[data-size="sm"] {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+}
+
+.ftype-badge[data-size="md"] {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+}
+
+.ftype-badge[data-kind="pdf"] {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.ftype-badge[data-kind="sheet"] {
+  background: var(--green-tint);
+  color: var(--green);
+}
+
+.ftype-badge[data-kind="code"],
+.ftype-badge[data-kind="img"],
+.ftype-badge[data-kind="video"] {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.ftype-badge[data-kind="zip"],
+.ftype-badge[data-kind="audio"] {
+  background: var(--amber-tint);
+  color: var(--amber);
+}
+
+.ftype-badge[data-kind="doc"] {
+  background: var(--effort-5-bg);
+  color: var(--effort-5-ink);
+}
+
+.ftype-badge[data-kind="dir"] {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink-2);
+}

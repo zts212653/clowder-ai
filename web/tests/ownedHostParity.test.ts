@@ -239,6 +239,43 @@ test("owned-host parity P1 regressions: host-bound member flush, drop/draft/stic
         assert.equal(socialDraft.attachments[0]?.name, "冰美式.png");
         await act(async () => { socialRoot.unmount(); });
 
+        // 2b-local: Local work topic stores pasted/picked local paths as zero-copy draft file blocks.
+        let localTopicDraft = { text: "", attachments: [] as Array<{ name?: string; previewUrl?: string; localPath?: { path: string; isDir?: boolean } }> };
+        let localTopicHook: ReturnType<typeof useComposerAttachments> | null = null;
+        function LocalTopicHarness() {
+          const draftRef = React.useRef(localTopicDraft);
+          draftRef.current = localTopicDraft;
+          localTopicHook = useComposerAttachments({
+            draftKey: "work-topic-1",
+            topicId: "work-topic-1",
+            uploadFilesOnly: false,
+            draftRef: draftRef as never,
+            isFocusedRef: React.useRef(false),
+            editorRef: React.useRef(null),
+            fileInputRef: React.useRef(null),
+            onDraftChange: (updater) => {
+              localTopicDraft = typeof updater === "function" ? updater(localTopicDraft as never) : (updater as never);
+            },
+            onSetSendError: () => {},
+          });
+          return null;
+        }
+        const localTopicRoot = createRoot(dom.makeNode("div") as unknown as Element);
+        await act(async () => { localTopicRoot.render(React.createElement(LocalTopicHarness)); });
+        await act(async () => {
+          localTopicHook!.insertLocalPathsAtRange([
+            { path: "/Users/demo/Downloads/冰美式.png", name: "冰美式.png", isDir: false, size: 512 },
+            { path: "/Users/demo/Downloads/冰美式.png", name: "冰美式.png", isDir: false, size: 512 },
+            { path: "/Users/demo/repo/internal/friends", name: "friends", isDir: true },
+          ]);
+        });
+        assert.equal(localTopicDraft.text, "", "local paths should live in draft file blocks instead of polluting draft text");
+        assert.equal(localTopicDraft.attachments.length, 2, "duplicate local paths should be deduplicated");
+        assert.equal(localTopicDraft.attachments[0]?.localPath?.path, "/Users/demo/Downloads/冰美式.png");
+        assert.match(localTopicDraft.attachments[0]?.previewUrl ?? "", /\/api\/v1\/topics\/work-topic-1\/file\?path=.*raw=1/);
+        assert.equal(localTopicDraft.attachments[1]?.localPath?.isDir, true);
+        await act(async () => { localTopicRoot.unmount(); });
+
         // 2c. P1 #2: Late sticker pin response from Host A cannot overwrite Host B's sticker cache.
         mgr.activeHostId = "host-A";
         const pinPromise = stickersApi.pinSticker("stk-a");

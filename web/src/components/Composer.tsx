@@ -40,6 +40,7 @@ import {
   type DraftAttachment,
   type TopicDraft,
 } from "../lib/draftStore";
+import { prepareDraftSubmit } from "../lib/localFileBlocks";
 import { useI18n } from "../lib/i18n";
 import { isImeComposing } from "../lib/ime";
 import type { LightboxOpenRequest } from "../lib/topicImages";
@@ -99,6 +100,7 @@ interface ComposerProps {
   queue?: TopicQueueSnapshot | null;
   onQueueChange?: (next: TopicQueueSnapshot) => void;
   onSend: (content: string, attachmentIds: string[], delivery: DeliveryMode, snapshot: TopicDraft) => Promise<void>;
+  onOpenFile?: (fileRef: string) => void;
   onCancel?: (keepQueue?: boolean, agentId?: string) => Promise<void>;
   leftSlot?: ReactNode;
   autoFocus?: boolean;
@@ -396,6 +398,7 @@ function ComposerBoxContent(c: ComposerBoxContentProps) {
 
       <ComposerAttachmentsStrip
         attachments={draft.attachments}
+        onOpenFile={props.onOpenFile}
         onOpenLightbox={c.onOpenLightbox}
         onRemove={attachments.removeAttachment}
         onExpandPasted={attachments.expandPastedAttachment}
@@ -528,17 +531,10 @@ function useComposerSubmitState({
       ),
     [draft.text, availAgents, presets, works, effectiveTopicTitles, loopTitles],
   );
-  const readyAttachments = useMemo(
-    () => draft.attachments.filter((a) => a.status === "ready" && a.server?.id),
-    [draft.attachments],
-  );
+  const prepared = useMemo(() => prepareDraftSubmit(draft), [draft]);
   const hasUploading = draft.attachments.some((a) => a.status === "uploading");
   const hasErrorAttachment = draft.attachments.some((a) => a.status === "error");
-  const canSend =
-    !sending &&
-    !hasUploading &&
-    !hasErrorAttachment &&
-    (draft.text.trim().length > 0 || readyAttachments.length > 0);
+  const canSend = !sending && !hasUploading && !hasErrorAttachment && prepared.hasReady;
   const queueAwareBusy = variant === "chat" && (activeAgents.length > 0 || Boolean(queue?.paused));
 
   const handleSubmit = async (explicitDelivery?: DeliveryMode) => {
@@ -549,7 +545,7 @@ function useComposerSubmitState({
     await sendDraft(
       props.draftKey,
       draft,
-      () => onSend(draft.text.trim(), readyAttachments.map((a) => a.server!.id), delivery, draft),
+      () => onSend(prepared.content, prepared.serverIds, delivery, draft),
     );
   };
 
