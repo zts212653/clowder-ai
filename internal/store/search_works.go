@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 )
 
 // WorkSearchHit represents a matched item in the works library.
@@ -28,7 +30,7 @@ func (s *Store) searchWorks(ctx context.Context, terms []string, opts SearchOpti
 	var where []string
 	var args []any
 	for _, term := range terms {
-		where = append(where, `LOWER(w.title || char(10) || w.slug || char(10) || w.topic_title) LIKE ? ESCAPE '\'`)
+		where = append(where, sqliteutil.LowerFunc(term)+`(w.title || char(10) || w.slug || char(10) || w.topic_title) LIKE ? ESCAPE '\'`)
 		args = append(args, "%"+escapeLike(strings.ToLower(term))+"%")
 	}
 	if opts.ProjectID != "" {

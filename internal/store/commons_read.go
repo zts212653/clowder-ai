@@ -449,12 +449,15 @@ func buildCommonsSearchClause(cols []CommonsColumn, query string) (string, []any
 	if q == "" || len(cols) == 0 {
 		return "", nil
 	}
-	pat := escapeLikePattern(q)
+	pat, expr := escapeLikePattern(q), "CAST(%s AS TEXT)"
+	if fn := sqliteutil.LowerFunc(q); fn != "lower" {
+		pat, expr = escapeLikePattern(strings.ToLower(q)), fn+"(CAST(%s AS TEXT))"
+	}
 	parts := make([]string, 0, len(cols))
 	args := make([]any, 0, len(cols))
 	for _, c := range cols {
 		qc := quoteIdent(c.Name)
-		parts = append(parts, fmt.Sprintf("(typeof(%s) != 'blob' AND CAST(%s AS TEXT) LIKE ? ESCAPE '\\')", qc, qc))
+		parts = append(parts, fmt.Sprintf("(typeof(%s) != 'blob' AND "+expr+" LIKE ? ESCAPE '\\')", qc, qc))
 		args = append(args, pat)
 	}
 	return " WHERE " + strings.Join(parts, " OR "), args

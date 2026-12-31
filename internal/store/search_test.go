@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"path/filepath"
 	"testing"
@@ -264,6 +265,74 @@ func TestSearchSpawnSender(t *testing.T) {
 			if err != nil || len(res.Messages) != 1 || res.Messages[0].Seq != 1 {
 				t.Fatalf("dispatcher: %+v %v", res, err)
 			}
+		}
+	}
+}
+
+func TestSearchUnicodeCaseFolding(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "unicode.db")
+	st, err := OpenTest(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	tp, err := st.CreateTopic(ctx, Topic{Title: "Привет Über Αθήνα"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := st.CreateMessage(ctx, Message{
+		TopicID: tp.ID, Channel: ChannelPublic, SenderType: SenderUser, SenderName: "你",
+		Content: "Привет мир и Über и École", Attachments: []Attachment{{Name: "Москва.pdf"}}, Status: StatusComplete,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, _, err := st.PublishWork(ctx, PublishWorkParams{
+		Slug: "uber-spec", Title: "Привет Über Αθήνα Report", Kind: WorkKindDoc,
+		TopicID: tp.ID, TopicTitle: tp.Title, FileName: "report.md",
+	}, func(string, int) (string, int64, error) { return "v1/report.md", 12, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ro, err := OpenReadOnly(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+
+	for _, q := range []string{"Привет", "привет", "Über", "über", "Αθήνα", "αθήνα"} {
+		for _, reader := range []*Store{st, ro} {
+			res, err := reader.Search(ctx, SearchOptions{Query: q, IncludeWorks: true})
+			if err != nil || len(res.Topics) != 1 || res.Topics[0].TopicID != tp.ID || len(res.Works) != 1 || res.Works[0].WorkID != work.ID {
+				t.Fatalf("topic/work search %q: topics=%+v works=%+v err=%v", q, res.Topics, res.Works, err)
+			}
+		}
+		if works, err := st.ListWorks(ctx, ListWorksFilter{Query: q}); err != nil || len(works) != 1 || works[0].ID != work.ID {
+			t.Fatalf("ListWorks %q: res=%+v err=%v", q, works, err)
+		}
+	}
+	for _, opts := range []SearchOptions{
+		{Query: "Üb"},
+		{Query: "Üb", TopicID: tp.ID},
+		{Query: "üb", PerTopic: 1},
+		{Query: "Привет Üb", PerTopic: 1},
+		{Query: "Москва"},
+		{Query: "москва", TopicID: tp.ID},
+	} {
+		if res, err := st.Search(ctx, opts); err != nil || len(res.Messages) != 1 || res.Messages[0].MessageID != msg.ID {
+			t.Fatalf("message search %+v: res=%+v err=%v", opts, res.Messages, err)
+		}
+	}
+	var out bytes.Buffer
+	if err := RunCommons(ctx, dbPath, `CREATE TABLE notes(body TEXT); INSERT INTO notes VALUES ('Привет Über');`, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"привет", "Привет", "über", "Über"} {
+		if page, err := ReadCommonsTableRows(ctx, dbPath, "notes", CommonsRowsOptions{Query: q}); err != nil || page.TotalRows != 1 {
+			t.Fatalf("commons search %q: page=%+v err=%v", q, page, err)
 		}
 	}
 }

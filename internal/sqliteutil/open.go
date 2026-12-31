@@ -9,7 +9,18 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"unicode"
 )
+
+// LowerFunc returns "unicode_lower" when s has non-ASCII cased runes, else "lower".
+func LowerFunc(s string) string {
+	for _, r := range s {
+		if r > unicode.MaxASCII && (unicode.SimpleFold(r) != r || unicode.ToUpper(r) != r || unicode.ToLower(r) != r) {
+			return "unicode_lower"
+		}
+	}
+	return "lower"
+}
 
 // WALDSN builds the canonical WAL SQLite DSN with shared busy_timeout and journal size limit.
 func WALDSN(uri, options string) string {

@@ -14,7 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
-	_ "modernc.org/sqlite"
+	_ "github.com/meow-club/clowder-ai-air/internal/sqliteutil/unicodelower"
 )
 
 type Store struct {
@@ -418,8 +418,9 @@ func (s *Store) listItems(ctx context.Context, q, scope, state string) ([]ItemVi
 		args = append(args, scope)
 	}
 	for _, term := range strings.Fields(q) {
-		cond.WriteString(" AND (instr(lower(m.text),lower(?))>0 OR instr(lower(coalesce(json_extract(m.payload,'$.key'),'')),lower(?))>0)")
-		args = append(args, term, term)
+		lt := strings.ToLower(term)
+		cond.WriteString(" AND (instr(unicode_lower(m.text),?)>0 OR instr(unicode_lower(coalesce(json_extract(m.payload,'$.key'),'')),?)>0)")
+		args = append(args, lt, lt)
 	}
 	mems, err := queryMemories(ctx, s.db, "SELECT m.payload FROM memories m WHERE "+cond.String()+" ORDER BY m.updated DESC,m.rowid DESC LIMIT 500", args...)
 	return views(mems), err

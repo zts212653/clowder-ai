@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 )
 
 // PublishWorkParams holds metadata for creating or appending a new version to a work.
@@ -368,8 +369,8 @@ func (s *Store) ListWorks(ctx context.Context, f ListWorksFilter) ([]Work, error
 		args = append(args, string(f.Kind))
 	}
 	if q := strings.TrimSpace(f.Query); q != "" {
-		like := "%" + strings.ToLower(q) + "%"
-		conds = append(conds, `(LOWER(w.title) LIKE ? OR LOWER(w.slug) LIKE ? OR LOWER(w.topic_title) LIKE ? OR LOWER(w.project_name) LIKE ? OR LOWER(w.agent_name) LIKE ?)`)
+		like, fn := "%"+strings.ToLower(q)+"%", sqliteutil.LowerFunc(q)
+		conds = append(conds, `(`+fn+`(w.title) LIKE ? OR `+fn+`(w.slug) LIKE ? OR `+fn+`(w.topic_title) LIKE ? OR `+fn+`(w.project_name) LIKE ? OR `+fn+`(w.agent_name) LIKE ?)`)
 		args = append(args, like, like, like, like, like)
 	}
 

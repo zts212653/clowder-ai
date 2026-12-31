@@ -15,6 +15,7 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
+	_ "github.com/meow-club/clowder-ai-air/internal/sqliteutil/unicodelower"
 	sqlite "modernc.org/sqlite"
 )
 
