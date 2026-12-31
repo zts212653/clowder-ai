@@ -10,6 +10,7 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -272,4 +273,89 @@ func mustListMsgs(t *testing.T, st *store.Store, topicID string) []store.Message
 		t.Fatalf("list messages: %v", err)
 	}
 	return msgs
+}
+
+func TestFriendDirectOutOfBandSendDoesNotLeakOwnerReceipt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, hubURL := newTestFriendsHub(t)
+	srvA, stA, rmA, _ := setupFriendsTestServer(t, hubURL, "Leo")
+	srvB, stB, rmB, fmB := setupFriendsTestServer(t, hubURL, "好友B")
+	pairFriendsHTTP(t, srvA, rmA, srvB, rmB, "")
+	devA := rmA.Identity().DeviceID()
+	devB := rmB.Identity().DeviceID()
+	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/probe", "{}", http.StatusOK, nil)
+
+	var topicA store.Topic
+	postJSON(t, srvA.Handler(), "/api/v1/friends/"+devB+"/topic", "{}", http.StatusOK, &topicA)
+
+	rawRunner, err := srvB.runners.Get("mock")
+	mockB, ok := rawRunner.(*runtime.MockRunner)
+	if err != nil || !ok {
+		t.Fatalf("expected mock runner on B: err=%v", err)
+	}
+	const ownerReceipt = "已回复 Leo（提交给你确认后发送）：内部回执不应外泄"
+	wantSendStatus := http.StatusAccepted
+	var topicB store.Topic
+	mockB.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+		postJSON(t, srvB.Handler(), "/api/v1/friends/send", map[string]any{
+			"friend":  devA,
+			"text":    "真正发给 Leo 的答复",
+			"topicId": topicB.ID,
+			"agentId": "banban",
+		}, wantSendStatus, nil)
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: ownerReceipt})
+	}
+
+	// 1) Default ask_before_send: A @-mentions B's cat -> B approves friend.wake -> B's cat calls friend send (202)
+	//    and outputs an owner-facing receipt -> receipt stays local on B and NEVER appears in A's 1v1 topic.
+	postJSON(t, srvA.Handler(), "/api/v1/topics/"+topicA.ID+"/messages", map[string]string{
+		"content": "@好友B/斑斑 帮我确认一下",
+	}, http.StatusCreated, nil)
+	waitForCondition(t, 3*time.Second, "B friend topic created", func() bool {
+		tp, err := stB.GetTopicByExternalKey(ctx, store.FriendTopicExternalKey(devA))
+		if err != nil {
+			return false
+		}
+		topicB = tp
+		return true
+	})
+	var wakeApr store.Approval
+	waitForCondition(t, 3*time.Second, "B friend.wake approval created", func() bool {
+		list, _ := stB.ListApprovals(ctx, store.ApprovalFilter{TopicID: topicB.ID, Status: string(store.ApprovalPending)})
+		for _, a := range list {
+			if a.ActionType == friendWakeAction {
+				wakeApr = a
+				return true
+			}
+		}
+		return false
+	})
+	postJSON(t, srvB.Handler(), "/api/v1/approvals/"+wakeApr.ID+"/resolve", map[string]any{"decision": "approve"}, http.StatusOK, nil)
+	srvB.engine.Wait()
+	time.Sleep(100 * time.Millisecond)
+
+	for _, m := range mustListMsgs(t, stA, topicA.ID) {
+		if strings.Contains(m.Content, ownerReceipt) {
+			t.Fatalf("ask_before_send owner receipt leaked to A's 1v1 topic: %+v", m)
+		}
+	}
+
+	// 2) Auto policy: B's cat calls friend send (200) directly mid-turn and writes a closing receipt -> still must not leak.
+	wantSendStatus = http.StatusOK
+	autoPolicy := friends.ReplyPolicyAuto
+	if _, err := fmB.UpdateFriendFields(ctx, devA, nil, nil, &autoPolicy, nil, nil); err != nil {
+		t.Fatalf("set auto policy: %v", err)
+	}
+	postJSON(t, srvA.Handler(), "/api/v1/topics/"+topicA.ID+"/messages", map[string]string{
+		"content": "@好友B/斑斑 再帮我确认一次",
+	}, http.StatusCreated, nil)
+	srvB.engine.Wait()
+	time.Sleep(100 * time.Millisecond)
+
+	for _, m := range mustListMsgs(t, stA, topicA.ID) {
+		if strings.Contains(m.Content, ownerReceipt) {
+			t.Fatalf("auto-mode owner receipt leaked to A's 1v1 topic: %+v", m)
+		}
+	}
 }

@@ -110,6 +110,7 @@ type slotTurnState struct {
 	pendingThenExplicit  bool
 	pendingArchive       *pendingArchiveRequest
 	proposedApproval     bool
+	peerRepliedOutOfBand bool
 	finalizing           bool
 	cancelReason         string
 	cancelTopicNote      string

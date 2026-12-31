@@ -257,6 +257,22 @@ func (e *Engine) PublishFriendDirectNotice(topicID, text string) {
 	e.publishSystemNotice(topicID, text)
 }
 
+// MarkPeerReplySentOutOfBand marks an active turn in a peer-synced topic as having already
+// sent a reply via an out-of-band CLI command so its owner-facing closing summary is not
+// broadcast a second time to the remote peer or group.
+func (e *Engine) MarkPeerReplySentOutOfBand(topicID, agentID string) {
+	tid := strings.TrimSpace(topicID)
+	aid := strings.TrimSpace(agentID)
+	if tid == "" || aid == "" {
+		return
+	}
+	e.mu.Lock()
+	if s := e.slots[slotKey{topicID: tid, agentID: aid}]; s != nil && s.busy {
+		s.peerRepliedOutOfBand = true
+	}
+	e.mu.Unlock()
+}
+
 // friendDirectOutboundReplyTo derives a privacy-safe replyTo label when syncing a local cat's
 // reply to a P2P 1v1 friend. Incoming peer messages store our local friend remark in SenderName,
 // which MUST NEVER leak over the wire (ADR 020): peer-human triggers yield "" and peer-cat

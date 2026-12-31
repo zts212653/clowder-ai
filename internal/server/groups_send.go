@@ -59,6 +59,7 @@ var errGroupSendApprovalRequired = errors.New("group send requires owner approva
 type groupSendOpts struct {
 	approved        bool
 	isExplicitHuman bool
+	callerTopicID   string
 	// requiredMembers pins the broadcast to this exact allowed member set (e.g. a direct 1:1
 	// friend work share pinned to {self, friend}) so a concurrent room join cannot silently
 	// widen a single-friend send into a multi-person broadcast.
@@ -258,6 +259,9 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 			delivery := engineGroupDeliveryFromCatSend(g, rec.Seq, s.groupMyDeviceID(), wire, localAtts)
 			delivery.AutoAuth = !opts.approved
 			_, _ = s.engine.DeliverGroupIncoming(ctx, delivery)
+		}
+		if !opts.isExplicitHuman && strings.TrimSpace(text) != "" && (opts.callerTopicID == "" || opts.callerTopicID == g.TopicID) && s.engine != nil {
+			s.engine.MarkPeerReplySentOutOfBand(g.TopicID, ag.ID)
 		}
 		return rec.Seq, g.TopicID, nil
 	}

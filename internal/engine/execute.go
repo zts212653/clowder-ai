@@ -330,7 +330,8 @@ func (tr *turnRunner) buildTurnSystemPrompt(
 			sysPrompt += "\n\n" + devCtx
 		}
 	}
-	if apiURL != "" && ph.friendsPrompt != nil {
+	isPeerSynced := store.IsGroupTopicExternalKey(tp.ExternalKey) || store.IsFriendTopicExternalKey(tp.ExternalKey)
+	if apiURL != "" && ph.friendsPrompt != nil && !isPeerSynced {
 		if frCtx := strings.TrimSpace(ph.friendsPrompt(turnLocale)); frCtx != "" {
 			sysPrompt += "\n\n" + frCtx
 		}
