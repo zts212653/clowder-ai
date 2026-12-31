@@ -154,31 +154,27 @@
   flex-shrink: 0;
 }
 
+.lead-pill-av.is-endless-ring {
+  --endless-ring-color: var(--blue);
+}
+
+.lead-pill-av.is-endless-ring.is-retrying {
+  --endless-ring-color: var(--amber);
+}
+
 .lead-pill-av.is-endless-ring::after {
   content: "";
   position: absolute;
   inset: -2.5px;
   border-radius: 999px;
-  border: 1.5px solid var(--blue);
-  border-top-color: transparent;
+  border: 1.5px solid color-mix(in srgb, var(--endless-ring-color) 30%, transparent);
+  border-top-color: var(--endless-ring-color);
   animation: clowder-spin 1.8s linear infinite;
   pointer-events: none;
 }
 
 .lead-pill-av.is-endless-ring.is-retrying::after {
-  border-color: var(--amber);
-  border-top-color: transparent;
   animation-duration: 3.2s;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .lead-pill-av.is-endless-ring::after {
-    animation: none;
-    border-top-color: var(--blue);
-  }
-  .lead-pill-av.is-endless-ring.is-retrying::after {
-    border-top-color: var(--amber);
-  }
 }
 
 .lead-endless-btn {

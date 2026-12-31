@@ -53,6 +53,10 @@ html[data-desktop-chrome="windows"] {
     margin-inline: auto;
   }
 
+  .lead-pill-av.is-endless-ring::after {
+    border-color: var(--endless-ring-color);
+  }
+
   .timeline-switch-beam::after {
     left: 0;
     width: 100%;
@@ -89,6 +93,14 @@ html[data-desktop-chrome="windows"] {
   }
 
   .working-paw-toe { opacity: 0.85; }
+
+  .cli-progress-fill.is-indeterminate {
+    margin-inline: auto;
+  }
+
+  .lead-pill-av.is-endless-ring::after {
+    border-color: var(--endless-ring-color);
+  }
 
   .timeline-switch-beam::after {
     left: 0;

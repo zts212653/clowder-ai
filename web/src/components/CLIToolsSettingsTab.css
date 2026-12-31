@@ -550,6 +550,7 @@
 @media (prefers-reduced-motion: reduce) {
   .cli-progress-fill.is-indeterminate {
     animation: none;
+    margin-inline: auto;
   }
 }
 
