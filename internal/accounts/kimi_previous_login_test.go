@@ -11,6 +11,7 @@ import (
 )
 
 func TestKimiPreviousLoginsAreDisplayOnly(t *testing.T) {
+	t.Parallel()
 	m, _, _, _ := newIsolatedTestManager(t)
 	m.drivers = map[string]AccountDriver{AdapterKimi: kimiDriver{}}
 	dir := m.kimiHomeFn()
