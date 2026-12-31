@@ -216,7 +216,7 @@ export function SkillVariantDiffPanel({
                 {!isRef && vAgents.length > 0 && (
                   <button
                     type="button"
-                    className="btn btn-sm"
+                    className="btn ghost btn-sm"
                     disabled={preview === "loading"}
                     onClick={() => void handlePreview(v.id, vAgents[0])}
                   >
@@ -309,10 +309,10 @@ export function DiscoveredSkillsSection({
   };
 
   return (
-    <div className="lib-group">
-      <div className="lib-group-head">
+    <>
+      <div className="sec-head">
         <span>{L("本地外部发现（未入库）", "Discovered locally (not in library)")}</span>
-        <span className="lib-group-count">{groups.length}</span>
+        <span className="sec-head-note">{groups.length}</span>
       </div>
       <div className="lib-card">
         {groups.map((g) => {
@@ -337,7 +337,7 @@ export function DiscoveredSkillsSection({
                           {L(`${g.variants.length} 个版本有差异`, `${g.variants.length} variants differ`)}
                         </span>
                       ) : (
-                        <span className="lib-tag is-blue">{L("内容一致", "Identical")}</span>
+                        <span className="lib-tag">{L("内容一致", "Identical")}</span>
                       )}
                     </div>
                     {firstDesc && <div className="lib-sub is-clamp2">{firstDesc}</div>}
@@ -346,7 +346,7 @@ export function DiscoveredSkillsSection({
                     {needsDiff ? (
                       <button
                         type="button"
-                        className="btn btn-sm"
+                        className="btn ghost btn-sm"
                         onClick={() => toggleOpen(g.name)}
                       >
                         <span>{isOpen ? L("收起", "Collapse") : L("查看差异", "Compare")}</span>
@@ -356,14 +356,14 @@ export function DiscoveredSkillsSection({
                       <>
                         <button
                           type="button"
-                          className="btn btn-sm"
+                          className="btn ghost btn-sm"
                           onClick={() => toggleOpen(g.name)}
                         >
                           <span>{isOpen ? L("收起", "Hide") : L("预览", "Preview")}</span>
                         </button>
                         <button
                           type="button"
-                          className="btn primary btn-sm"
+                          className="btn subtle btn-sm"
                           disabled={busy || !canTakeoverSkillVariant(g, g.variants[0], g.agents, busy)}
                           onClick={() => void quickAdopt(g)}
                         >
@@ -399,6 +399,6 @@ export function DiscoveredSkillsSection({
           );
         })}
       </div>
-    </div>
+    </>
   );
 }

@@ -1,10 +1,10 @@
-import { ChevronRight, FileText } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type LibraryInstrSet, type LibraryViewData } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { AgentBrandIcon, groupTwinTargets, type TargetGroup } from "./LibraryAgentIcons";
 import { tildePath, type LibraryNotice, type RunLibraryMutation } from "./helpers";
-import { AddInstrSetControl, InstrSetRow } from "./InstructionsSetCards";
+import { InstrSetRow, InstrSetTemplates, NewInstrSetRow } from "./InstructionsSetCards";
 import {
   clearInstrOverrides,
   getDirtyInstrSets,
@@ -227,14 +227,14 @@ function InstrAgentsSection({
   const { L } = useI18n();
   return (
     <>
-      <div className="lib-group-head">
-        <span className="lib-group-label">Agents</span>
-        <span className="lib-group-note">
+      <div className="sec-head">
+        <span>Agents</span>
+        <span className="sec-head-note">
           {activeSetNames.length > 0
             ? L(`正在读取 ${activeSetNames.join("、")}`, `Reading ${activeSetNames.join(", ")}`)
             : L("当前所有指令集均已关闭", "All instruction sets are currently off")}
         </span>
-        <span className="lib-group-right">{L("只写标记块之间，保留你手写的内容", "Writes inside marker blocks only; preserves your edits")}</span>
+        <span className="sec-head-note is-end">{L("只写标记块之间，保留你手写的内容", "Writes inside marker blocks only; preserves your edits")}</span>
       </div>
 
       <div className="lib-card">
@@ -342,7 +342,6 @@ function InstructionsSetsCard({
   const { L } = useI18n();
   const [openSetId, setOpenSetId] = useState<string | null>(null);
   const [addingSet, setAddingSet] = useState(false);
-  const [newSetName, setNewSetName] = useState("");
   const [confirmRemoveSetId, setConfirmRemoveSetId] = useState<string | null>(null);
   const [confirmResetSetId, setConfirmResetSetId] = useState<string | null>(null);
 
@@ -353,12 +352,26 @@ function InstructionsSetsCard({
   );
 
   return (
-    <div className="lib-card lib-sets">
-      <div className="lib-cardhead">
-        <span className="lib-glyph"><FileText size={14} /></span>
-        <span className="lib-cardhead-title">{L("共享指令", "Shared Instructions")}</span>
-        <span className="lib-cardhead-note">Markdown · {isMac ? "⌘S" : "Ctrl+S"}</span>
+    <div className="lib-card">
+      <div className="sec-head">
+        <span>{L("共享指令", "Shared Instructions")}</span>
+        <span className="sec-head-note">Markdown · {isMac ? "⌘S" : "Ctrl+S"}</span>
+        <span className="sec-head-actions">
+          <button type="button" className="btn ghost btn-sm" disabled={addingSet} onClick={() => setAddingSet(true)}>
+            <Plus size={13} />
+            <span>{L("新建指令集", "New instruction set")}</span>
+          </button>
+        </span>
       </div>
+
+      {addingSet && (
+        <NewInstrSetRow
+          busy={busy}
+          onCreated={setOpenSetId}
+          onClose={() => setAddingSet(false)}
+          runMutation={runMutation}
+        />
+      )}
 
       {data.instrSets.map((s) => (
         <InstrSetRow
@@ -389,12 +402,8 @@ function InstructionsSetsCard({
         />
       ))}
 
-      <AddInstrSetControl
-        addingSet={addingSet}
-        setAddingSet={setAddingSet}
-        newSetName={newSetName}
-        setNewSetName={setNewSetName}
-        missingBuiltinTemplates={missingBuiltinTemplates}
+      <InstrSetTemplates
+        templates={missingBuiltinTemplates}
         busy={busy}
         onCreated={setOpenSetId}
         runMutation={runMutation}

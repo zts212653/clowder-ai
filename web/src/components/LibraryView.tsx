@@ -425,7 +425,7 @@ export function LibraryView({
       />
 
       {busy && (
-        <div className="lib-banner" role="status" style={{ margin: "10px 18px 0" }}>
+        <div className="lib-banner" role="status" style={{ margin: "8px 24px 0" }}>
           {L("资源库正在处理，请稍候…", "Processing library changes, please wait…")}
         </div>
       )}

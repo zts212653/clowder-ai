@@ -1,26 +1,5 @@
 /* LibraryAgentIcons — official agent brand icons, hand-mode & bar-mode agent pills */
 
-.lib-icon-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  display: inline-grid;
-  place-items: center;
-  color: var(--ink-3);
-  flex-shrink: 0;
-  transition: background 110ms ease, color 110ms ease;
-}
-
-.lib-icon-btn:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--ink-strong);
-}
-
-.lib-icon-btn.is-danger:hover:not(:disabled) {
-  background: var(--danger-tint);
-  color: var(--danger);
-}
-
 .lib-ic {
   display: inline-flex;
   align-items: center;
@@ -44,14 +23,10 @@
 }
 
 .lib-ic-fallback {
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   background: var(--subtle);
   color: var(--ink-2);
-  font-weight: 600;
-}
-
-.lib-row-brand {
-  margin-left: 2px;
+  font-weight: 500;
 }
 
 .lib-agents {
@@ -71,11 +46,11 @@
   width: 24px;
   height: 24px;
   padding: 0;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--lib-card-bg);
+  background: var(--paper);
   border: 1px solid var(--hairline);
   color: var(--ink-2);
   transition:
@@ -101,7 +76,7 @@
 }
 
 .lib-agents.is-hand .lib-ag.is-on {
-  background: var(--lib-card-bg);
+  background: var(--paper);
   border-color: var(--hairline-strong);
   box-shadow: 0 1px 2px rgba(15, 15, 15, 0.06);
 }
@@ -118,7 +93,7 @@
   background: transparent;
   border-color: transparent;
   box-shadow: none;
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   color: var(--ink-3);
 }
@@ -141,16 +116,11 @@
   box-shadow: 0 0 0 1.5px var(--paper);
 }
 
-/* Semantic 2: Detected external config (dashed blue border, soft blue tint, no online green dot) */
+/* Semantic 2: Detected external config (dashed border, icon keeps its colour, no online green dot) */
 .lib-agents.is-hand .lib-ag.is-detected,
 .lib-ag.is-detected {
-  background: var(--blue-tint);
-  border: 1px dashed color-mix(in srgb, var(--blue) 52%, transparent);
-}
-
-:root[data-theme="dark"] .lib-agents.is-hand .lib-ag.is-detected,
-:root[data-theme="dark"] .lib-ag.is-detected {
-  border-color: color-mix(in srgb, var(--blue) 68%, transparent);
+  background: transparent;
+  border: 1px dashed var(--hairline-strong);
 }
 
 .lib-agents.is-hand .lib-ag.is-detected .lib-ic,
@@ -249,11 +219,11 @@
   position: relative;
   height: 28px;
   padding: 0 9px 0 7px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   background: var(--subtle);
   border: 1px solid transparent;
@@ -289,7 +259,7 @@
 
 .lib-agents .lib-scope {
   color: var(--ink-2);
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 
@@ -321,10 +291,10 @@
 }
 
 .lib-agents .lib-ag.is-all[data-all].is-on {
-  background: color-mix(in srgb, var(--green) 12%, var(--paper));
-  color: var(--green);
-  border-color: color-mix(in srgb, var(--green) 35%, transparent);
-  font-weight: 600;
+  background: var(--selected);
+  color: var(--ink-strong);
+  border-color: transparent;
+  font-weight: 500;
 }
 
 .lib-sync-feedback {

@@ -1,5 +1,5 @@
 /* PageHeader — one 46px row for every full-page view: title, primary switch, right-side actions.
- * It is a query container (content width = panel width - 36px), so pages fold their own
+ * It is a query container (content width = panel width - 48px), so pages fold their own
  * actions with `@container page-head (...)` instead of wrapping onto a second row. */
 
 .page-head {
@@ -7,8 +7,7 @@
   height: 46px;
   flex-shrink: 0;
   min-width: 0;
-  padding: 0 18px;
-  border-bottom: 1px solid var(--hairline);
+  padding: 0 24px;
   background: var(--paper);
   display: flex;
   align-items: center;
@@ -16,7 +15,7 @@
 }
 
 .page-head-title {
-  font-size: 1.03571rem;
+  font-size: var(--text-lg);
   font-weight: 600;
   color: var(--ink-strong);
   white-space: nowrap;
@@ -28,8 +27,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.85714rem;
-  color: var(--ink-3);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
   font-variant-numeric: tabular-nums;
 }
 
@@ -48,7 +47,7 @@
 }
 
 .page-head-count {
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-weight: 400;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
@@ -60,6 +59,17 @@
   align-items: center;
   gap: 8px;
   flex-shrink: 1000;
+}
+
+/* 页头里的筛选不描边，和旁边的纯文字按钮一样轻 */
+.page-head-actions .sf-trigger.is-filter:not(.is-filtered) {
+  background: transparent;
+  box-shadow: none;
+}
+
+.page-head-actions .sf-trigger.is-filter:not(.is-filtered):hover:not(:disabled),
+.page-head-actions .sf-trigger.is-filter:not(.is-filtered).is-open {
+  background: var(--hover);
 }
 
 /* A resting filter is 26px plus its 1px outer ring; the filtered state has no ring. */

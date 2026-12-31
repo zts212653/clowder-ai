@@ -80,14 +80,14 @@ function McpLibraryServersSection({
   );
   return (
     <>
-      <div className="lib-group-head">
-        <span className="lib-group-label">{L("库内服务器", "Library Servers")}</span>
+      <div className="sec-head">
+        <span>{L("库内服务器", "Library Servers")}</span>
         {routerEnabled && (
-          <span className="lib-group-note">
+          <span className="sec-head-note">
             {L("点击行尾标签可一键切换「进路由 / 直连」", "Click a row pill to switch between Router and Direct")}
           </span>
         )}
-        <span className="lib-group-right">
+        <span className="sec-head-actions">
           {routerEnabled && (
             <button
               type="button"
@@ -100,7 +100,7 @@ function McpLibraryServersSection({
               <span>{routerRefreshing ? L("刷新中…", "Refreshing…") : L("刷新目录", "Refresh catalog")}</span>
             </button>
           )}
-          <button type="button" className="btn btn-sm" onClick={onAddNew}>
+          <button type="button" className="btn ghost btn-sm" onClick={onAddNew}>
             <Plus size={13} />
             <span>{L("添加 MCP", "Add MCP")}</span>
           </button>

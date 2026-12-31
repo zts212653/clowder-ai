@@ -292,7 +292,7 @@ export function McpFormModal({
               ? L(`编辑 MCP · ${form.editingName}`, `Edit MCP · ${form.editingName}`)
               : L("添加 MCP 服务器", "Add MCP Server")}
           </span>
-          <button type="button" className="lib-icon-btn" onClick={onClose}>
+          <button type="button" className="icon-btn" onClick={onClose}>
             <X size={15} />
           </button>
         </div>
