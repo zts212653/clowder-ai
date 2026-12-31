@@ -40,7 +40,7 @@ import { api, isSocialChatTopic, type Approval, type Topic, type Work } from "..
 import { toast } from "../../lib/toast";
 import { loopDraftText } from "../../lib/loopDraft";
 import { getTopicDraft, EMPTY_DRAFT, newTopicDraftKey, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure, updateTopicDraft } from "../../lib/draftStore";
-import { forgetPlaces } from "../../lib/navHistory";
+import { forgetSentDraft } from "../../lib/navHistory";
 import { relayClient } from "../../lib/relayClient";
 import { SIDEBAR_WIDTH_SPEC, writeSavedPaneWidth } from "../../lib/paneWidth";
 import {
@@ -587,11 +587,7 @@ function AppNewTopicDraftSlot({
           recoverFailedSend(created.id, draftForCreatedTopic(created.id, snapshot), error);
         }
         workspace.updateKnownTopic(created);
-        // The draft became this topic, so Back should not reopen it empty. If the user already left and
-        // is on a new draft, that one stays.
-        const draftId = nav.loopDraftKey ?? null;
-        forgetPlaces((place, isCurrent) =>
-          place.view === "new" && place.id === draftId && (mounted.current || !isCurrent));
+        forgetSentDraft(nav.loopDraftKey, mounted.current);
         if (mounted.current) {
           nav.setCreatingNewTopic(false);
           nav.setActiveTopicId(created.id);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
-import { forgetPlaces, notePlace, resetPlaces, stepPlace, visitPlace, type NavPlace } from "../src/lib/navHistory.ts";
+import { forgetPlaces, forgetSentDraft, notePlace, resetPlaces, stepPlace, visitPlace, type NavPlace } from "../src/lib/navHistory.ts";
 import { installNavInput } from "../src/lib/navInput.ts";
 
 const place = (view: string, id: string | null = null, rest: Partial<NavPlace> = {}): NavPlace => ({ view, id, ...rest });
@@ -67,6 +67,16 @@ test("what a page notes stays with its own place and survives leaving", () => {
   assert.deepEqual(stepPlace(1), null);
   assert.equal(stepPlace(-1)?.projectId, "b");
   assert.equal(stepPlace(1)?.projectId, undefined);
+});
+
+test("a sent draft is forgotten, but not the new one opened meanwhile", () => {
+  for (const p of [topic("a"), place("new"), place("works"), place("new")]) visitPlace(p);
+  forgetSentDraft(undefined, false);
+  assert.deepEqual(names(-1), ["works", "a"]);
+  assert.deepEqual(names(1), ["works", "new"]);
+  forgetSentDraft(undefined, true);
+  visitPlace(topic("sent"));
+  assert.deepEqual(names(-1), ["works", "a"]);
 });
 
 test("only the latest 50 places are kept", () => {

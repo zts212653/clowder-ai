@@ -71,6 +71,15 @@ export function forgetPlaces(gone: (place: NavPlace, isCurrent: boolean) => bool
   cursor = nextCursor;
 }
 
+/**
+ * A sent draft became a topic, so Back should not reopen it empty. If the user left meanwhile and
+ * is on a new draft, that one stays.
+ */
+export function forgetSentDraft(draftId: string | undefined, stillOpen: boolean): void {
+  forgetPlaces((place, isCurrent) =>
+    place.view === "new" && place.id === (draftId ?? null) && (stillOpen || !isCurrent));
+}
+
 /** Tab state of a page that Back and Forward return to. */
 export function usePageTab<T extends string>(view: string, fallback: T) {
   const [tab, setTab] = useState<T>(() => {
