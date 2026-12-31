@@ -105,7 +105,7 @@
   outline: none;
 }
 
-/* Keep keyboard focus rings inset inside overflow-hidden / content-visibility sidebar rows. */
+/* Keep keyboard focus rings inset inside overflow-hidden sidebar rows. */
 .sb-partner-card:focus-visible,
 .sb-partner-hit:focus-visible,
 .topic-row:focus-visible,
@@ -593,6 +593,8 @@
   color: var(--ink-strong);
 }
 
+/* No content-visibility: auto here. WebKit leaves a row blank once it is moved while focused
+   (a re-sort) and then blurred; folder windowing already bounds the row count. */
 .topic-row {
   position: relative;
   width: 100%;
@@ -603,8 +605,6 @@
   gap: 2px;
   text-align: left;
   cursor: pointer;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 34px;
 }
 
 .topic-row.is-compact {
@@ -682,7 +682,7 @@
   background: var(--selected);
 }
 
-/* Keep the marker inside the row's content-visibility paint boundary. */
+/* Keep the marker inside the row box so .topic-list never clips it. */
 :is(.topic-row, .sb-drag-unit, .sb-proj-group, .tg-section).is-drop-before::before,
 :is(.topic-row, .sb-drag-unit, .sb-proj-group, .tg-section).is-drop-after::after {
   content: "";
