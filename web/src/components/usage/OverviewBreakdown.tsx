@@ -96,16 +96,16 @@ function BreakdownModelsSection({
 }) {
   const { L } = useI18n();
   return (
-    <section>
-      <div className="usage-sec-head" style={{ marginBottom: 8 }}>
-        <button type="button" className="usage-sec-title" onClick={onToggleCollapse}>
-          {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+    <section className="unit-box">
+      <div className="sec-head">
+        <button type="button" className="usage-sec-title" aria-expanded={!collapsed} onClick={onToggleCollapse}>
           <span>{L("模型", "Models")}</span>
           <span className="usage-sec-count">{models.length}</span>
+          {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
         </button>
       </div>
       {!collapsed && (
-        <div className="usage-list">
+        <div>
           {models.map((m) => {
             const share = calcUsageShare(m.totals, totals);
             const priceLabel =
@@ -166,14 +166,14 @@ export function OverviewBreakdown({
 
   return (
     <>
-      <section>
-        <div className="usage-sec-head" style={{ marginBottom: 8 }}>
-          <button type="button" className="usage-sec-title" onClick={() => onToggleCollapse("agents")}>
-            {collapsed.agents ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+      <section className="unit-box">
+        <div className="sec-head">
+          <button type="button" className="usage-sec-title" aria-expanded={!collapsed.agents} onClick={() => onToggleCollapse("agents")}>
             <span>{L("成员", "Members")}</span>
             <span className="usage-sec-count">{agents.length}</span>
+            {collapsed.agents ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
           </button>
-          <div className="usage-sec-actions">
+          <div className="sec-head-actions">
             <div className="seg">
               {([["tokens", L("Token", "Tokens")], ["cost", L("花费", "Cost")], ["calls", L("调用", "Calls")], ["name", L("名称", "Name")]] as const).map(([k, lbl]) => (
                 <button key={k} type="button" className={`seg-btn${sortBy === k ? " is-active" : ""}`} onClick={() => onChangeSort(k)}>{lbl}</button>
@@ -182,7 +182,7 @@ export function OverviewBreakdown({
           </div>
         </div>
         {!collapsed.agents && (
-          <div className="usage-list">
+          <div>
             {agents.map((ag) => {
               const share = calcUsageShare(ag.totals, totals);
               return (
@@ -198,7 +198,7 @@ export function OverviewBreakdown({
                     </div>
                   </div>
                   <div className="usage-row-bar-box">
-                    <div className="usage-row-track"><div className="usage-row-fill" style={{ width: `${Math.max(2, Math.round(share * 100))}%`, background: ag.color || "var(--blue)" }} /></div>
+                    <div className="usage-row-track"><div className="usage-row-fill" style={{ width: `${Math.max(2, Math.round(share * 100))}%` }} /></div>
                     <span className="usage-row-share">{Math.round(share * 100)}%</span>
                   </div>
                   <BreakdownRowMetrics totalTokens={ag.totals.totalTokens} calls={ag.totals.calls} costUsd={ag.totals.costUsd} outputTokens={ag.totals.outputTokens} currency={currency} usdToCny={usdToCny} />
@@ -217,16 +217,16 @@ export function OverviewBreakdown({
       />
 
       {projects.length > 0 && (
-        <section>
-          <div className="usage-sec-head" style={{ marginBottom: 8 }}>
-            <button type="button" className="usage-sec-title" onClick={() => onToggleCollapse("projects")}>
-              {collapsed.projects ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+        <section className="unit-box">
+          <div className="sec-head">
+            <button type="button" className="usage-sec-title" aria-expanded={!collapsed.projects} onClick={() => onToggleCollapse("projects")}>
               <span>{L("项目", "Projects")}</span>
               <span className="usage-sec-count">{projects.length}</span>
+              {collapsed.projects ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
             </button>
           </div>
           {!collapsed.projects && (
-            <div className="usage-list">
+            <div>
               {projects.map((p) => {
                 const share = calcUsageShare(p.totals, totals);
                 return (
@@ -238,7 +238,7 @@ export function OverviewBreakdown({
                       </div>
                     </div>
                     <div className="usage-row-bar-box">
-                      <div className="usage-row-track"><div className="usage-row-fill" style={{ width: `${Math.max(2, Math.round(share * 100))}%`, background: "var(--green)" }} /></div>
+                      <div className="usage-row-track"><div className="usage-row-fill" style={{ width: `${Math.max(2, Math.round(share * 100))}%` }} /></div>
                       <span className="usage-row-share">{Math.round(share * 100)}%</span>
                     </div>
                     <BreakdownRowMetrics totalTokens={p.totals.totalTokens} calls={p.totals.calls} costUsd={p.totals.costUsd} outputTokens={p.totals.outputTokens} currency={currency} usdToCny={usdToCny} />

@@ -23,7 +23,7 @@ function TopicsHourlyCard({ byHour }: { byHour: NonNullable<UsageSummaryResponse
   const { L } = useI18n();
   const maxHourCalls = Math.max(1, ...byHour.map((h) => h.calls));
   return (
-    <section className="usage-card">
+    <section className="unit-box">
       <div className="usage-chart-header" style={{ marginBottom: 4 }}>
         <span className="usage-chart-title">{L("24 小时活跃分布", "24-Hour Activity")}</span>
         <span className="usage-chart-max">{L(`峰值 ${maxHourCalls} 次/时`, `Peak ${maxHourCalls}/hr`)}</span>
@@ -55,10 +55,10 @@ function TopicsMemberBreakdownCard({
   const { L } = useI18n();
   const maxAgentTokens = Math.max(1, ...byAgent.map((x) => x.totals.totalTokens));
   return (
-    <section className="usage-card">
+    <section className="unit-box">
       <div className="usage-chart-title">{L("成员贡献分布", "Member Breakdown")}</div>
       {byAgent.length === 0 ? (
-        <div style={{ padding: "24px 0", fontSize: "0.85714rem", color: "var(--ink-3)" }}>{L("暂无数据", "No data")}</div>
+        <div className="usage-empty">{L("暂无数据", "No data")}</div>
       ) : (
         <div className="usage-mini-bars">
           {byAgent.slice(0, 6).map((a) => (
@@ -71,7 +71,7 @@ function TopicsMemberBreakdownCard({
                 <span className="usage-mini-bar-val">{L(`${a.totals.calls} 次`, `${a.totals.calls} calls`)} · {fmtNum(a.totals.totalTokens)}</span>
               </div>
               <div className="usage-row-track">
-                <div className="usage-row-fill" style={{ width: `${Math.max(3, Math.round((a.totals.totalTokens / maxAgentTokens) * 100))}%`, background: a.color || "var(--blue)" }} />
+                <div className="usage-row-fill" style={{ width: `${Math.max(3, Math.round((a.totals.totalTokens / maxAgentTokens) * 100))}%` }} />
               </div>
             </div>
           ))}
@@ -98,10 +98,10 @@ function TopicsInsightCards({
 
   return (
     <div className="usage-insight-grid">
-      <section className="usage-card">
+      <section className="unit-box">
         <div className="usage-chart-title">{L("最耗话题 Top", "Top Topics")}</div>
         {topTopics.length === 0 ? (
-          <div style={{ padding: "24px 0", fontSize: "0.85714rem", color: "var(--ink-3)" }}>{L("暂无数据", "No data")}</div>
+          <div className="usage-empty">{L("暂无数据", "No data")}</div>
         ) : (
           <div className="usage-mini-bars">
             {topTopics.map((t) => (
@@ -121,10 +121,10 @@ function TopicsInsightCards({
 
       <TopicsHourlyCard byHour={summary?.byHour ?? []} />
 
-      <section className="usage-card">
+      <section className="unit-box">
         <div className="usage-chart-title">{L("项目消耗分布", "Top Projects")}</div>
         {topProjects.length === 0 ? (
-          <div style={{ padding: "24px 0", fontSize: "0.85714rem", color: "var(--ink-3)" }}>{L("暂无数据", "No data")}</div>
+          <div className="usage-empty">{L("暂无数据", "No data")}</div>
         ) : (
           <div className="usage-mini-bars">
             {topProjects.map((p) => (
@@ -134,7 +134,7 @@ function TopicsInsightCards({
                   <span className="usage-mini-bar-val">{fmtNum(p.totals.totalTokens)} · {fmtMoney(p.totals.costUsd, currency, usdToCny)}</span>
                 </div>
                 <div className="usage-row-track">
-                  <div className="usage-row-fill" style={{ width: `${Math.max(3, Math.round((p.totals.totalTokens / topProjMax) * 100))}%`, background: "var(--green)" }} />
+                  <div className="usage-row-fill" style={{ width: `${Math.max(3, Math.round((p.totals.totalTokens / topProjMax) * 100))}%` }} />
                 </div>
               </div>
             ))}
@@ -163,13 +163,11 @@ function TopicsListSection({
 }) {
   const { L } = useI18n();
   return (
-    <section>
-      <div className="usage-sec-head" style={{ marginBottom: 10 }}>
-        <span className="usage-sec-title" style={{ cursor: "default" }}>
-          {L("话题消耗清单", "Usage by Topic")}
-          <span className="usage-sec-count">{topics.length}</span>
-        </span>
-        <div className="usage-sec-actions">
+    <section className="unit-box">
+      <div className="sec-head">
+        <span>{L("话题消耗清单", "Usage by Topic")}</span>
+        <span className="sec-head-note">{topics.length}</span>
+        <div className="sec-head-actions">
           <div className="seg">
             {([["tokens", L("按 Token", "Tokens")], ["cost", L("按花费", "Cost")], ["calls", L("按回合", "Turns")]] as const).map(([k, lbl]) => (
               <button key={k} type="button" className={`seg-btn${sortKey === k ? " is-active" : ""}`} onClick={() => onChangeSort(k)}>{lbl}</button>
@@ -182,7 +180,7 @@ function TopicsListSection({
       {topics.length === 0 && !loading ? (
         <div className="usage-empty">{L("没有匹配的话题消耗记录", "No matching topic usage records")}</div>
       ) : (
-        <div className="usage-list">
+        <div>
           {topics.map((t) => {
             const share = totals && totals.totalTokens > 0 ? t.totals.totalTokens / totals.totalTokens : totals && totals.calls > 0 ? t.totals.calls / totals.calls : 0;
             return (
@@ -238,7 +236,7 @@ export function TopicsTab({
 
   return (
     <>
-      <section className="usage-kpi-strip">
+      <section className="usage-kpi-strip unit-box">
         <div className="usage-kpi-cell">
           <div className="usage-kpi-val">{summary?.activeTopics ?? 0}</div>
           <div className="usage-kpi-label">{L("活跃话题", "ACTIVE TOPICS")}</div>
