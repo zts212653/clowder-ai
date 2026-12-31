@@ -13,6 +13,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func isTextFileBusy(error) bool {
+	return false
+}
+
 func configureProcessGroup(cmd *exec.Cmd) {
 	procutil.HideWindow(cmd)
 	// Replace CommandContext's root-only cancellation for login and probes.

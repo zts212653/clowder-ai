@@ -158,13 +158,6 @@ func startManagedProcessWithStderr(
 		return nil, fmt.Errorf("CLI %q not found in PATH: %w", binary, err)
 	}
 
-	cmd := exec.Command(binary, args...)
-	if cwd != "" {
-		cmd.Dir = cwd
-	}
-	cmd.Env = WithAgyAutoUpdateDisabledIfAgy(binary, env)
-	configureProcessGroup(cmd)
-
 	stdinR, stdinW, stdoutR, stdoutW, stderrR, stderrW, err := openManagedPipes()
 	if err != nil {
 		if cleanup != nil {
@@ -176,8 +169,23 @@ func startManagedProcessWithStderr(
 	// Pass *os.File pipes directly so cmd.Wait() waits solely on the root process
 	// without closing parent read ends prematurely or blocking on stderr io.Copy
 	// when an orphaned grandchild inherits stdio handles.
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdinR, stdoutW, stderrW
-	startErr := cmd.Start()
+	// Retry transient Linux ETXTBSY when another goroutine forks while writing a script.
+	var cmd *exec.Cmd
+	var startErr error
+	for attempt := range 5 {
+		cmd = exec.Command(binary, args...) // catscoop:allow bounded retry for transient Linux ETXTBSY fork/exec race
+		if cwd != "" {
+			cmd.Dir = cwd
+		}
+		cmd.Env = WithAgyAutoUpdateDisabledIfAgy(binary, env)
+		configureProcessGroup(cmd)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = stdinR, stdoutW, stderrW
+		startErr = cmd.Start()
+		if !isTextFileBusy(startErr) || attempt == 4 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	_ = stdinR.Close()
 	_ = stdoutW.Close()
 	_ = stderrW.Close()
