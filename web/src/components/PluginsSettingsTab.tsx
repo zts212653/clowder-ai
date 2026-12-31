@@ -62,7 +62,7 @@ function PluginsHeaderActions({
       {updatableCount > 0 && (
         <button
           type="button"
-          className="btn primary btn-sm"
+          className="btn subtle btn-sm"
           disabled={updateBusy || discoverInstallBusy}
           onClick={onUpdateAll}
         >
@@ -193,8 +193,7 @@ function PluginsSettingsBody({
   handleReinstall: (p: PluginInfo) => void;
 }) {
   return (
-    <div className="plg-body">
-
+    <div className="settings-body plg-body">
       {view === "installed" ? (
         <InstalledPluginsView
           plugins={actions.plugins} pluginsDir={actions.pluginsDir} loading={actions.loading}

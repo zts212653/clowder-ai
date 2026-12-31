@@ -7,7 +7,7 @@ import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { RefreshSpinner } from "../../ui/WorkingIndicator";
 import { AccountManageDrawer } from "./AccountManageDrawer";
 import { QuotaDetails, QuotaSummary } from "./AccountQuotaBlocks";
-import { accountDotClass, fmtDateShort, fmtSourceLabel, type AddTabMode } from "./accountUtils";
+import { fmtDateShort, fmtSourceLabel, type AddTabMode } from "./accountUtils";
 
 export interface AccountCardProps {
   acc: AccountView;
@@ -50,11 +50,10 @@ function AccountCardIdentity({
           <ChevronDown size={14} />
         </button>
       )}
-      <span className={`acct-dot ${accountDotClass(acc)}`} />
       <div className="acct-card-name-wrap">
         <div className="acct-card-name-line">
           <span className="acct-card-name" title={acc.alias}>{acc.alias}</span>
-          {acc.active && <span className="acct-chip is-blue">{L("当前", "Active")}</span>}
+          {acc.active && <span className="acct-chip">{L("当前", "Active")}</span>}
           {acc.lapsed && <span className="acct-chip is-danger">{L("需重登", "Sign in")}</span>}
           {canFold && !isOpen && cap.supportsAutoSwitch && !acc.inPool && (
             <span className="acct-chip is-no-auto">{L("不自动切", "Auto-switch off")}</span>
@@ -62,7 +61,7 @@ function AccountCardIdentity({
         </div>
         {(!canFold || isOpen) && (acc.plan || showSubEmail) && (
           <div className="acct-card-meta-line">
-            {acc.plan && <span className="acct-chip is-neutral">{acc.plan}</span>}
+            {acc.plan && <span className="acct-chip">{acc.plan}</span>}
             {showSubEmail && <span className="acct-card-email" title={emailSub}>{emailSub}</span>}
           </div>
         )}
@@ -113,13 +112,13 @@ function AccountCardActions({
       {acc.lapsed && onReauth ? (
         <button
           type="button"
-          className="btn primary btn-sm"
+          className="btn btn-sm"
           onClick={() => onReauth(acc, acc.authKind === "setup_token" || acc.authKind === "api_key" ? "token" : "oauth")}
         >
           {L("重登", "Re-auth")}
         </button>
       ) : !acc.lapsed && !acc.active ? (
-        <button type="button" className="btn primary btn-sm" disabled={busySwitchId !== ""} onClick={() => onSwitch(acc.id)}>
+        <button type="button" className="btn btn-sm" disabled={busySwitchId !== ""} onClick={() => onSwitch(acc.id)}>
           {busySwitchId === acc.id ? L("切换中...", "Switching...") : L("设为当前", "Set active")}
         </button>
       ) : null}
@@ -229,7 +228,7 @@ export function AccountCard({
   }`;
 
   return (
-    <div id={"account-" + acc.id} className="acct-card">
+    <div id={"account-" + acc.id} className="acct-card unit-box">
       <div className="acct-card-main">
         <div className="acct-card-top">
           <AccountCardIdentity acc={acc} cap={cap} canFold={canFold} isOpen={isOpen} onToggleFold={onToggleFold} />

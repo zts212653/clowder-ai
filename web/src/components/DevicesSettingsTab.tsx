@@ -298,7 +298,7 @@ function DevicesRelaySubpage({
         }
       />
       <div className="devices-wrap">
-        <div className="devices-scroll">
+        <div className="settings-body">
           <DevicesRelayServerCard
             status={s.status} relayMode={s.relayMode} defaultRelayUrl={defaultRelayUrl}
             customRelayUrl={s.customRelayUrl} tokenInput={s.tokenInput} relayInputRef={s.relayInputRef}
@@ -338,7 +338,7 @@ function DevicesOverviewBody({
 
   return (
     <div className="devices-wrap">
-      <div className="devices-scroll">
+      <div className="settings-body">
         {s.status?.enabled && !s.status.connected && s.status.lastError && (
           <div className="devices-alert is-warn">
             <span className="devices-alert-text">{L(`中继连接异常：${s.status.lastError}`, `Relay connection error: ${s.status.lastError}`)}</span>

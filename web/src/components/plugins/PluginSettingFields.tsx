@@ -102,7 +102,7 @@ export function SettingFieldRow({
   let control;
   if (f.type === "boolean") {
     const checked = Boolean(value);
-    control = <button type="button" className={`toggle-switch plg-switch${checked ? " is-on" : ""}`} role="switch" aria-checked={checked} aria-label={f.label} disabled={disabled} onClick={() => onChange(!checked)} />;
+    control = <button type="button" className={`toggle-switch${checked ? " is-on" : ""}`} role="switch" aria-checked={checked} aria-label={f.label} disabled={disabled} onClick={() => onChange(!checked)} />;
   } else if (f.type === "select") {
     control = <SelectField variant="inset" align="right" ariaLabel={f.label} value={strVal} options={selectOptions} disabled={disabled} onChange={onChange} />;
   } else if (f.type === "agent") {
@@ -170,7 +170,7 @@ export function PluginSettingListSection({
             const itemId = typeof row._id === "string" && row._id ? row._id : `item_${idx + 1}`;
             const title = (typeof row.name === "string" && row.name.trim()) || `${itemLabel} #${idx + 1}`;
             return (
-              <div key={itemId} className="plg-list-item-card">
+              <div key={itemId}>
                 <div className="plg-list-item-head">
                   <span className="plg-list-item-title">{title}</span>
                   <button type="button" className="icon-btn plg-list-del-btn" disabled={disabled} title={L("删除", "Remove")} aria-label={L(`删除 ${title}`, `Remove ${title}`)} onClick={() => onChangeItems(items.filter((_, i) => i !== idx))}>

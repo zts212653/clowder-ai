@@ -34,6 +34,7 @@ function AdapterRailRow({
   isSelected: boolean;
   onSelect: (id: string) => void;
 }) {
+  const dotClass = adapterDotClass(items);
   return (
     <button
       type="button"
@@ -46,7 +47,7 @@ function AdapterRailRow({
       {items.length > 0 && (
         <span className="acct-cli-meta">
           {items.length > 1 && <span className="acct-cli-cnt">{items.length}</span>}
-          <span className={`acct-dot ${adapterDotClass(items)}`} />
+          {dotClass && <span className={`acct-dot ${dotClass}`} />}
         </span>
       )}
     </button>
@@ -65,7 +66,6 @@ function ProviderRailRow({
   const { L } = useI18n();
   const syncedCount = Object.values(prov.targets ?? {}).filter(Boolean).length;
   const hasInvalid = prov.keys.some((k) => k.active && k.probe?.invalid);
-  const dotCls = hasInvalid ? "is-danger" : syncedCount > 0 ? "is-green" : "is-muted";
   return (
     <button
       type="button"
@@ -77,7 +77,7 @@ function ProviderRailRow({
       <span className="acct-cli-name">{prov.name}</span>
       <span className="acct-cli-meta">
         {syncedCount > 0 && <span className="acct-cli-cnt">{L(`${syncedCount}端`, `${syncedCount}`)}</span>}
-        <span className={`acct-dot ${dotCls}`} />
+        {hasInvalid && <span className="acct-dot is-danger" />}
       </span>
     </button>
   );

@@ -197,7 +197,7 @@ function DiscoverPluginRow({
           ) : (
             <button
               type="button"
-              className="btn primary btn-sm"
+              className="btn subtle btn-sm"
               disabled={actionBusy}
               onClick={() => onInstall(item)}
             >
@@ -444,7 +444,7 @@ export function DiscoverPluginsView({
             src.authMessage ||
             L(`${src.name} 需要登录后才能浏览和安装插件`, `Sign in to ${src.name} to browse and install plugins`);
           return (
-            <div key={src.id} className="plg-notice is-auth" role="status">
+            <div key={src.id} className="plg-notice" role="status">
               <LogIn size={13} />
               <span>
                 {msg}

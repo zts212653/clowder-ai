@@ -8,7 +8,6 @@ import {
   CircleDot,
   Copy,
   ExternalLink,
-  Github,
   MessageSquarePlus,
   Sparkles,
   Users,
@@ -23,7 +22,6 @@ import {
   partitionFeedbackRecords,
   type FeedbackDraft,
   type FeedbackRecord,
-  type FeedbackType,
 } from "../lib/feedback.ts";
 import { writeTextToClipboard } from "../lib/messageCopy";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
@@ -35,12 +33,6 @@ export interface FallbackResult {
   url: string;
   markdown: string;
 }
-
-const TYPE_TONE_CLASS: Record<FeedbackType, string> = {
-  bug: "is-tone-bug",
-  feature: "is-tone-feature",
-  ux: "is-tone-ux",
-};
 
 function formatRecordTime(iso: string): string {
   const d = new Date(iso);
@@ -468,7 +460,7 @@ function FeedbackRecordRow({
       <div className="feedback-record-main">
         <span className="feedback-record-title" title={rec.title}>{rec.title}</span>
         <div className="feedback-record-meta">
-          <span className={`feedback-record-type ${TYPE_TONE_CLASS[rec.type] ?? "is-tone-bug"}`}>
+          <span className="feedback-record-type">
             {feedbackTypeLabel(rec.type)}
           </span>
           {rec.state === "open" && (
@@ -523,7 +515,6 @@ function FeedbackRecordRow({
 
 export function FeedbackRecordsCard({
   records,
-  isGitHub = true,
   syncing = false,
   removing = false,
   onOpenTopic,
@@ -550,22 +541,16 @@ export function FeedbackRecordsCard({
   );
 
   return (
-    <div className="inset-group feedback-card" aria-label={L("提交记录", "Submitted history")}>
-      <div className="feedback-records-header">
-        <div className="feedback-section-title">
-          {isGitHub ? <Github size={14} aria-hidden="true" /> : <MessageSquarePlus size={14} aria-hidden="true" />}
-          <span>{L("提交记录", "Submitted history")}</span>
-        </div>
+    <>
+      <div className="sec-head">
+        <span>{L("提交记录", "Submitted history")}</span>
         {onSync && active.length > 0 && (
-          <button
-            type="button"
-            className="feedback-link-btn feedback-records-sync-btn"
-            disabled={syncing || removing}
-            onClick={onSync}
-          >
-            <RefreshSpinner active={syncing} size={11} />
-            <span>{syncing ? L("同步中…", "Syncing…") : L("刷新状态", "Refresh status")}</span>
-          </button>
+          <div className="sec-head-actions">
+            <button type="button" className="btn btn-sm ghost" disabled={syncing || removing} onClick={onSync}>
+              <RefreshSpinner active={syncing} size={11} />
+              <span>{syncing ? L("同步中…", "Syncing…") : L("刷新状态", "Refresh status")}</span>
+            </button>
+          </div>
         )}
       </div>
       {records.length === 0 ? (
@@ -604,6 +589,6 @@ export function FeedbackRecordsCard({
           )}
         </>
       )}
-    </div>
+    </>
   );
 }

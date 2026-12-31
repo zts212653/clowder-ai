@@ -229,3 +229,58 @@
   font-size: 0.96429rem;
   color: var(--ink-3);
 }
+
+/* 内容分组名：左边名字和一句范围，右边组内操作，压一条细线后直接接行 */
+.sec-head {
+  min-height: 40px;
+  margin-top: 32px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  flex-shrink: 0;
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--ink-strong);
+}
+
+.sec-head:first-child {
+  margin-top: 0;
+}
+
+.sec-head.is-plain {
+  border-bottom: 0;
+}
+
+.sec-head-note {
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.sec-head-actions {
+  margin: 0 -8px 0 auto;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* 细框：框出各自独立的单元，只有一圈线，没有底色和阴影；框里不再套框 */
+.unit-box {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+}
+
+/* 框里是分组名加列表时，行高已经留了空，上下收紧 */
+.unit-box:has(> .sec-head) {
+  padding-block: 4px;
+}
+
+.unit-box > .sec-head:only-child {
+  border-bottom: 0;
+}

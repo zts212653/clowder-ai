@@ -376,25 +376,25 @@ export function PluginSettingsSubpage({
           </span>
         }
         actions={
-          <div className="plg-sub-head-toggle">
-            <span className="plg-sub-head-state">
+          <>
+            <span className="sec-head-note">
               {plugin.enabled ? L("已启用", "Enabled") : L("已停用", "Disabled")}
             </span>
             <button
               type="button"
-              className={`toggle-switch plg-switch${plugin.enabled ? " is-on" : ""}`}
+              className={`toggle-switch${plugin.enabled ? " is-on" : ""}`}
               role="switch"
               aria-checked={plugin.enabled}
               aria-label={plugin.enabled ? L(`禁用 ${plugin.name}`, `Disable ${plugin.name}`) : L(`启用 ${plugin.name}`, `Enable ${plugin.name}`)}
               disabled={isBusy}
               onClick={() => onToggle(plugin)}
             />
-          </div>
+          </>
         }
         onClose={onClose}
       />
 
-      <div className="plg-body">
+      <div className="settings-body">
         <PluginServiceStatusCard
           plugin={plugin}
           restarting={form.restarting}
@@ -402,13 +402,13 @@ export function PluginSettingsSubpage({
           onRestart={() => void form.handleRestartService()}
         />
 
-        <div className="plg-sub-group-label">
+        <div className="sec-head">
           {form.configured
             ? L("参数配置", "Configuration")
             : L("参数配置 · 填写必填项并保存后生效", "Configuration · Complete required fields to activate")}
         </div>
 
-        <div className="plg-sub-card">
+        <div>
           {form.loading ? (
             <div className="plg-sub-loading">{L("加载配置中…", "Loading configuration…")}</div>
           ) : (
@@ -452,7 +452,7 @@ export function PluginSettingsSubpage({
               {form.canTest && (
                 <button
                   type="button"
-                  className="btn ghost btn-sm plg-test-btn"
+                  className="btn subtle btn-sm"
                   disabled={form.formBusy}
                   onClick={() => void form.handleTest()}
                 >
@@ -480,10 +480,10 @@ export function PluginSettingsSubpage({
           </div>
         </div>
 
-        <div className="plg-sub-group-label plg-sub-group-gap">
+        <div className="sec-head">
           {L("插件信息与管理", "Plugin details")}
         </div>
-        <div className="plg-sub-card plg-sub-meta-card">
+        <div>
           <InstalledPluginDetail
             plugin={plugin}
             upd={upd}

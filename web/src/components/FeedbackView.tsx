@@ -172,14 +172,14 @@ function FeedbackFormFields({
     <>
       <div className="feedback-field" role="group" aria-label={L("问题类型", "Category")}>
         <span className="feedback-label">{L("问题类型", "Category")}</span>
-        <div className="feedback-type-group">
+        <div className="seg">
           {FEEDBACK_TYPE_OPTIONS.map((opt) => {
             const Icon = opt.value === "bug" ? Bug : opt.value === "feature" ? Lightbulb : Sparkles;
             return (
               <button
                 key={opt.value}
                 type="button"
-                className={`feedback-type-btn${draft.type === opt.value ? " is-active" : ""}`}
+                className={`seg-btn${draft.type === opt.value ? " is-active" : ""}`}
                 aria-pressed={draft.type === opt.value}
                 disabled={inputLocked}
                 onClick={() => patchDraft({ type: opt.value })}
@@ -712,7 +712,6 @@ export function FeedbackView({
       />
       <FeedbackRecordsCard
         records={c.records}
-        isGitHub={c.channel.isGitHub}
         syncing={c.recordsSyncing}
         removing={c.recordsRemoving}
         onOpenTopic={onOpenTopic}

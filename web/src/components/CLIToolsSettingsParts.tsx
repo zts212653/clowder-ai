@@ -67,7 +67,7 @@ export function CLIBatchSummaryBanners({
       {showBatchRunning && batch && (
         <div className="cli-summary-bar" role="status">
           <div className="cli-summary-copy">
-            <div className="cli-summary-line is-blue">
+            <div className="cli-summary-line">
               <WorkingIndicator tone="inherit" size={13} />
               <span>
                 {busyCLIs.length > 1
@@ -116,7 +116,7 @@ export function CLIBatchSummaryBanners({
 
       {showBatchPrompt && (
         <div className="cli-summary-bar" role="status">
-          <div className="cli-summary-line is-blue">
+          <div className="cli-summary-line">
             <ArrowUp size={13} />
             <span>
               {L(
@@ -293,7 +293,7 @@ export function CLIInstalledRow({
 
   return (
     <div className="cli-row-wrap" ref={isFocused ? focusRow : undefined} tabIndex={isFocused ? -1 : undefined}>
-      {idx > 0 && <div className="cli-inset-div" />}
+      {idx > 0 && <div className="inset-div" />}
       <div
         className="cli-row is-clickable" role="button" tabIndex={0} aria-expanded={expanded}
         onClick={onToggleExpand}
@@ -377,7 +377,7 @@ function CLIMissingRowActions({
             {copiedId === c.id ? <Check size={12} /> : <Copy size={12} />}
           </button>
         )}
-        <button type="button" className={isConfirming ? "btn soft btn-sm" : "btn primary btn-sm"} onClick={onToggleConfirm}>
+        <button type="button" className="btn btn-sm" aria-expanded={isConfirming} onClick={onToggleConfirm}>
           <Download size={12} /><span>{L("下载安装", "Install")}</span>
         </button>
       </>
@@ -522,7 +522,7 @@ export function CLIMissingRow({
 
   return (
     <div className="cli-row-wrap" ref={isFocused ? focusRow : undefined} tabIndex={isFocused ? -1 : undefined}>
-      {idx > 0 && <div className="cli-inset-div" />}
+      {idx > 0 && <div className="inset-div" />}
       <div className="cli-row">
         <span className="cli-icon-box"><HarnessGlyph adapter={c.id} size={16} /></span>
         <div className="cli-main">
