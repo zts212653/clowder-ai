@@ -100,7 +100,7 @@ export function TelemetryRow() {
             <span className="general-row-title">{L("匿名用量统计", "Anonymous usage stats")}</span>
             <button
               type="button"
-              className="general-reset-link"
+              className="btn ghost btn-sm"
               onClick={() => void handleTogglePreview()}
             >
               {previewOpen ? L("收起样本", "Hide sample") : L("查看发送内容", "Inspect payload")}

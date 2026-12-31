@@ -5,7 +5,7 @@
   max-width: 92vw;
   height: 820px;
   max-height: 88vh;
-  background: var(--elevated);
+  background: var(--paper);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-pop);
   display: flex;
@@ -17,31 +17,31 @@
   width: 212px;
   flex-shrink: 0;
   background: var(--shell);
-  padding: 18px 12px;
+  padding: 16px 12px;
   border-right: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 .settings-nav-title {
-  padding: 4px 12px 10px;
-  font-size: 0.92857rem;
-  font-weight: 600;
-  color: var(--ink-3);
+  padding: 4px 12px 8px;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--ink-2);
 }
 
 .settings-nav-item {
-  min-height: 38px;
+  min-height: 32px;
   padding: 0 12px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 1.03571rem;
+  gap: 8px;
+  font-size: var(--text-md);
   color: var(--ink-2);
   text-align: left;
   flex-shrink: 0;
@@ -80,7 +80,6 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--canvas);
 }
 
 .settings-content .field label {
@@ -99,11 +98,6 @@
 
 .settings-content .btn:not(.btn-sm) {
   min-height: 32px;
-  font-size: 0.92857rem;
-}
-
-.settings-content .seg:not(.seg-sm) .seg-btn {
-  min-height: 28px;
   font-size: 0.92857rem;
 }
 
@@ -135,10 +129,9 @@
   overflow-x: hidden;
   overflow-y: scroll;
   overscroll-behavior: contain;
-  padding: 20px 14px 24px 24px;
+  padding: 8px 22px 40px 32px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
 }
 
 .settings-body > * {

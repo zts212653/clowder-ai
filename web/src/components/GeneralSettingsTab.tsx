@@ -62,7 +62,7 @@ export function GeneralSettingsTab({
   onChangeNotificationPrefs,
 }: GeneralSettingsTabProps) {
   return (
-    <div className="settings-body settings-body-general">
+    <div className="settings-body">
       <UserProfileSection />
 
       <AppearanceSection

@@ -1,5 +1,5 @@
-import { AlertCircle, Monitor, Moon, Plus, Sun, Upload, WifiOff, X } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AlertCircle, Plus, Upload, WifiOff, X } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { LocalePref, UIStyle } from "../../lib/api";
 import { selectAppearance, useAppearance, useThemePackages } from "../../lib/appearance";
 import {
@@ -55,11 +55,10 @@ export interface AppearanceSectionProps {
 }
 
 interface StyleLookGridProps {
-  themePref: ThemePref;
+  management: ReturnType<typeof useThemeManagement>;
   uiStyle: UIStyle;
   isNewTopicBottom: boolean;
   switchingStyle: boolean;
-  onChangeTheme: (pref: ThemePref) => void;
   onSelectUIStyle: (style: UIStyle) => Promise<void> | void;
 }
 
@@ -99,58 +98,64 @@ function useThemeManagement() {
   return { manage, editing, setEditing, notice, setNotice, input, open };
 }
 
+function ThemeActions({ management, uiStyle }: { management: ReturnType<typeof useThemeManagement>; uiStyle: UIStyle }) {
+  const { L } = useI18n();
+  const themes = useThemePackages();
+  const importButton = useRef<HTMLButtonElement>(null);
+  const { active } = useAppearance();
+  const { notice, input, open } = management;
+  return (
+    <>
+      {notice && (
+        <span className="theme-notice" role={notice.error ? "alert" : "status"}>
+          {notice.text}
+          {notice.id && active?.id !== notice.id && themes.some((p) => p.id === notice.id) && (
+            <button type="button" className="btn btn-sm ghost" onClick={() => void selectAppearance(notice.id)}>
+              {L("立即应用", "Apply now")}
+            </button>
+          )}
+        </span>
+      )}
+      <input
+        ref={input}
+        type="file"
+        hidden
+        accept=".zip,application/zip"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) open({ kind: "import", file }, importButton.current);
+        }}
+      />
+      <button type="button" className="btn btn-sm ghost" ref={importButton} onClick={() => input.current?.click()}>
+        <Upload size={14} />
+        {L("导入 ZIP", "Import ZIP")}
+      </button>
+      <button
+        type="button"
+        className="btn btn-sm ghost"
+        onClick={(e) => open({ kind: "new", template: true, id: uiStyle }, e.currentTarget)}
+      >
+        <Plus size={14} />
+        {L("新建主题", "New theme")}
+      </button>
+    </>
+  );
+}
+
 function StyleLookGrid({
-  themePref,
+  management,
   uiStyle,
   isNewTopicBottom,
   switchingStyle,
-  onChangeTheme,
   onSelectUIStyle,
 }: StyleLookGridProps) {
   const { t, L } = useI18n();
   const themes = useThemePackages();
-  const importButton = useRef<HTMLButtonElement>(null);
-  const { manage, editing, setEditing, notice, setNotice, input, open } = useThemeManagement();
+  const { manage, editing, setEditing, setNotice } = management;
   const { active, pending, failed, unavailable } = useAppearance();
   return (
     <>
-      {manage && (
-        <div className="theme-actions">
-          {notice && (
-            <span role={notice.error ? "alert" : "status"}>
-              {notice.text}
-              {notice.id && active?.id !== notice.id && themes.some((p) => p.id === notice.id) && (
-                <button type="button" className="btn" onClick={() => void selectAppearance(notice.id)}>
-                  {L("立即应用", "Apply now")}
-                </button>
-              )}
-            </span>
-          )}
-          <input
-            ref={input}
-            type="file"
-            hidden
-            accept=".zip,application/zip"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = "";
-              if (file) open({ kind: "import", file }, importButton.current);
-            }}
-          />
-          <button type="button" className="btn" ref={importButton} onClick={() => input.current?.click()}>
-            <Upload size={14} />
-            {L("导入 ZIP", "Import ZIP")}
-          </button>
-          <button
-            type="button"
-            className="btn primary"
-            onClick={(e) => open({ kind: "new", template: true, id: uiStyle }, e.currentTarget)}
-          >
-            <Plus size={14} />
-            {L("新建主题", "New theme")}
-          </button>
-        </div>
-      )}
       {editing && (
         <Suspense fallback={<span role="status">{L("加载编辑器…", "Loading editor…")}</span>}>
           <ThemeEditor
@@ -165,9 +170,7 @@ function StyleLookGrid({
           />
         </Suspense>
       )}
-      <div
-        className={`general-look-grid${themes.length || manage ? " has-theme-packages" : ""}${manage ? " has-theme-editor" : ""}`}
-      >
+      <div className="general-look-grid">
         {(["catcafe", "minimal"] as const).map(style => (
           <StyleCard
             key={style}
@@ -223,20 +226,32 @@ function StyleLookGrid({
                 )}
           </div>
         )}
-        <div className="general-theme-col" role="group" aria-label={t("general.theme.groupLabel")}>
-          <div className="general-theme-label">{t("general.theme.label")}</div>
-          <div className="general-theme-opts">
-            {([["light", Sun], ["dark", Moon], ["system", Monitor]] as const).map(([mode, Icon]) => (
-              <button key={mode} type="button" className={`general-theme-opt${themePref === mode ? " is-active" : ""}`}
-                aria-pressed={themePref === mode} onClick={() => onChangeTheme(mode)}>
-                <Icon size={13} />
-                <span>{t(`general.theme.${mode}`)}</span>
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
     </>
+  );
+}
+
+function ThemeModeRow({ themePref, onChangeTheme }: { themePref: ThemePref; onChangeTheme: (pref: ThemePref) => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="inset-group">
+      <div className="general-inset-row">
+        <span className="general-row-title">{t("general.theme.label")}</span>
+        <div className="seg" role="group" aria-label={t("general.theme.groupLabel")}>
+          {(["light", "dark", "system"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              className={`seg-btn${themePref === mode ? " is-active" : ""}`}
+              aria-pressed={themePref === mode}
+              onClick={() => onChangeTheme(mode)}
+            >
+              {t(`general.theme.${mode}`)}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -339,50 +354,51 @@ function AppearanceSectionHeader({
   backendConn,
   fontsChanged,
   familyChanged,
+  children,
 }: {
   backendConn: ReturnType<typeof getBackendConnectionState>;
   fontsChanged: boolean;
   familyChanged: boolean;
+  children?: ReactNode;
 }) {
   const { t, L } = useI18n();
   return (
-    <div className="general-sec-head">
-      <span className="general-sec-title-wrap">
-        <span>{L("外观与显示", "Appearance & Display")}</span>
-        {backendConn.status !== "connected" && (
-          <span
-            className={`general-conn-chip${backendConn.status === "disconnected" ? " is-offline" : ""}`}
-            role="status"
-            aria-live="polite"
-          >
-            <WifiOff size={11} aria-hidden="true" />
-            <span>
-              {backendConn.status === "reconnecting"
-                ? t("general.appearance.connReconnecting")
-                : t("general.appearance.connLost")}
-            </span>
-            {backendConn.status === "disconnected" && (
-              <button
-                type="button"
-                className="general-conn-retry"
-                disabled={backendConn.checking}
-                onClick={() => void retryBackendConnection()}
-              >
-                {t("general.appearance.connRetry")}
-              </button>
-            )}
+    <div className="sec-head">
+      <span>{L("外观与显示", "Appearance & Display")}</span>
+      <span className="sec-head-note">{L("仅当前设备生效", "This device only")}</span>
+      {backendConn.status !== "connected" && (
+        <span
+          className={`general-conn-chip${backendConn.status === "disconnected" ? " is-offline" : ""}`}
+          role="status"
+          aria-live="polite"
+        >
+          <WifiOff size={11} aria-hidden="true" />
+          <span>
+            {backendConn.status === "reconnecting"
+              ? t("general.appearance.connReconnecting")
+              : t("general.appearance.connLost")}
           </span>
-        )}
-      </span>
-      <span className="general-sec-right">
+          {backendConn.status === "disconnected" && (
+            <button
+              type="button"
+              className="general-conn-retry"
+              disabled={backendConn.checking}
+              onClick={() => void retryBackendConnection()}
+            >
+              {t("general.appearance.connRetry")}
+            </button>
+          )}
+        </span>
+      )}
+      <span className="sec-head-actions">
         {fontsChanged && (
-          <button type="button" className="general-reset-link" onClick={() => setFonts(defaultFonts)}>
+          <button type="button" className="btn btn-sm ghost" onClick={() => setFonts(defaultFonts)}>
             {familyChanged
               ? L("恢复默认字体与字号", "Reset fonts & sizes")
               : L("恢复默认字号", "Reset font sizes")}
           </button>
         )}
-        <span className="general-sec-meta">{L("仅当前设备生效", "This device only")}</span>
+        {children}
       </span>
     </div>
   );
@@ -400,6 +416,7 @@ export function AppearanceSection({
   onChangeNewTopicButtonPosition,
   onDismissUIStyleError,
 }: AppearanceSectionProps) {
+  const management = useThemeManagement();
   const fonts = useSyncExternalStore(subscribeFonts, getFonts, getFonts);
   const fontsChanged = hasCustomFontPrefs(fonts);
   const familyChanged = Boolean(fonts.bodyFamily || fonts.codeFamily);
@@ -429,18 +446,17 @@ export function AppearanceSection({
         backendConn={backendConn}
         fontsChanged={fontsChanged}
         familyChanged={familyChanged}
-      />
+      >
+        {management.manage && <ThemeActions management={management} uiStyle={uiStyle} />}
+      </AppearanceSectionHeader>
 
       <StyleLookGrid
-        themePref={themePref}
+        management={management}
         uiStyle={uiStyle}
         isNewTopicBottom={newTopicButtonPosition === "bottom"}
         switchingStyle={switchingStyle}
-        onChangeTheme={onChangeTheme}
         onSelectUIStyle={onSelectUIStyle}
       />
-
-      <WallpaperSettings />
 
       {uiStyleError && (
         <StyleErrorBanner
@@ -453,6 +469,8 @@ export function AppearanceSection({
         />
       )}
 
+      <ThemeModeRow themePref={themePref} onChangeTheme={onChangeTheme} />
+      <WallpaperSettings />
       <div className="inset-group">
         <FontSettingsGroup fonts={fonts} />
         <div className="inset-div" />
@@ -474,21 +492,18 @@ interface FontRowSpec {
 function FontSliderRow({
   row,
   value,
-  onStep,
   onChange,
 }: {
   row: FontRowSpec;
   value: number;
-  onStep: (delta: number) => void;
   onChange: (next: number) => void;
 }) {
-  const { L } = useI18n();
   const pct = ((value - row.min) / (row.max - row.min)) * 100;
   const ticks: number[] = [];
   for (let v = row.min; v <= row.max; v += 1) ticks.push(v);
 
   return (
-    <div className="general-inset-row font-slider-row">
+    <div className="general-inset-row">
       <div className="general-row-copy">
         <div className="general-row-inline">
           <span className="general-row-title">{row.title}</span>
@@ -496,16 +511,6 @@ function FontSliderRow({
         </div>
       </div>
       <div className="font-slider-ctrl">
-        <button
-          type="button"
-          className="font-glyph is-sm"
-          disabled={value <= row.min}
-          aria-label={L(`减小${row.title}`, `Decrease ${row.title}`)}
-          title={L("减小 1px", "Decrease 1px")}
-          onClick={() => onStep(-1)}
-        >
-          A
-        </button>
         <div className="font-step-track">
           <div className="font-step-bg" />
           <div className="font-step-fill" style={{ width: `${pct}%` }} />
@@ -526,16 +531,6 @@ function FontSliderRow({
             onChange={(e) => onChange(Number(e.target.value))}
           />
         </div>
-        <button
-          type="button"
-          className="font-glyph is-lg"
-          disabled={value >= row.max}
-          aria-label={L(`增大${row.title}`, `Increase ${row.title}`)}
-          title={L("增大 1px", "Increase 1px")}
-          onClick={() => onStep(1)}
-        >
-          A
-        </button>
         <span className="font-val-pill">{value} px</span>
       </div>
     </div>
@@ -599,11 +594,6 @@ function FontSettingsGroup({ fonts }: { fonts: FontPrefs }) {
     },
   ];
 
-  const stepFont = (row: FontRowSpec, delta: number) => {
-    const next = Math.max(row.min, Math.min(row.max, fonts[row.field] + delta));
-    if (next !== fonts[row.field]) setFonts({ ...fonts, [row.field]: next });
-  };
-
   return (
     <>
       {rows.map((row, idx) => (
@@ -612,7 +602,6 @@ function FontSettingsGroup({ fonts }: { fonts: FontPrefs }) {
           <FontSliderRow
             row={row}
             value={fonts[row.field]}
-            onStep={(delta) => stepFont(row, delta)}
             onChange={(next) => setFonts({ ...fonts, [row.field]: next })}
           />
         </div>

@@ -468,31 +468,24 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 2px;
-  border-radius: 7px;
-  background: var(--hover);
   flex-shrink: 0;
 }
 
-:root[data-theme="dark"] .seg {
-  background: rgba(0, 0, 0, 0.26);
-}
-
 .seg-btn {
-  min-height: 26px;
-  padding: 0 11px;
-  border-radius: 5px;
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  font-size: 0.89286rem;
+  font-size: var(--text-md);
   font-weight: 400;
   line-height: 1;
   color: var(--ink-2);
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+  transition: background 120ms ease, color 120ms ease;
 }
 
 .seg-btn svg {
@@ -501,38 +494,23 @@
 
 .seg-btn:hover:not(:disabled) {
   color: var(--ink-strong);
+  background: var(--hover);
 }
 
-.seg-btn.is-active {
-  background: var(--card);
+.seg-btn.is-active,
+.seg-btn.is-active:hover:not(:disabled) {
+  background: var(--selected);
   color: var(--ink-strong);
   font-weight: 500;
-  box-shadow: 0 1px 2px rgba(15, 15, 15, 0.08), 0 0 0 0.5px var(--hairline);
-}
-
-:root[data-theme="dark"] .seg-btn.is-active {
-  background: rgba(255, 255, 255, 0.12);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
 .seg.seg-sm .seg-btn {
   min-height: 24px;
   padding: 0 8px;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   gap: 4px;
 }
 
-/* Quiet variant for content toolbars right under a page header, so only the header reads as navigation.
- * `:root` keeps it above the dark-theme `.seg` track. */
-:root .seg.seg-quiet {
-  padding: 0;
-  background: transparent;
-}
-
-.seg.seg-quiet .seg-btn.is-active {
-  background: var(--selected);
-  box-shadow: none;
-}
 
 .seg.seg-full {
   display: flex;
@@ -541,6 +519,40 @@
 
 .seg.seg-full .seg-btn {
   flex: 1;
+}
+
+/* 内容分组名：左边名字和一句范围，右边组内操作，压一条细线后直接接行 */
+.sec-head {
+  min-height: 40px;
+  margin-top: 32px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  flex-shrink: 0;
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--ink-strong);
+}
+
+.sec-head:first-child {
+  margin-top: 0;
+}
+
+.sec-head-note {
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.sec-head-actions {
+  margin: 0 -8px 0 auto;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .agent-avatar-wrap {
@@ -583,38 +595,28 @@
   box-shadow: 0 0 0 1.5px var(--elevated), 0 1px 3px rgba(0, 0, 0, 0.45);
 }
 
-.inset-group {
-  border-radius: 10px;
-  background: var(--card);
-  box-shadow: var(--card-shadow);
-}
-
-.inset-group .btn:not(.primary):not(.soft):not(.danger):not(.danger-ghost):not(.danger-fill):not(.ghost):not(.is-sent) {
-  background: var(--subtle);
-  box-shadow: none;
-}
-
-.inset-group .btn:not(.primary):not(.soft):not(.danger):not(.danger-ghost):not(.danger-fill):not(.ghost):not(.is-sent):hover:not(:disabled) {
-  background: var(--selected);
-}
-
-:root[data-theme="dark"] .inset-group .btn:not(.primary):not(.soft):not(.danger):not(.danger-ghost):not(.danger-fill):not(.ghost):not(.is-sent) {
-  background: rgba(255, 255, 255, 0.065);
-}
-
-:root[data-theme="dark"] .inset-group .btn:not(.primary):not(.soft):not(.danger):not(.danger-ghost):not(.danger-fill):not(.ghost):not(.is-sent):hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.11);
-}
-
 :root[data-theme="dark"] .field input,
 :root[data-theme="dark"] .field textarea,
 :root[data-theme="dark"] .field select {
   background: rgba(255, 255, 255, 0.048);
 }
 
+/* 设置行：直接落在纸面上，行间一条细线 */
+.inset-group + .inset-group {
+  border-top: 1px solid var(--hairline);
+}
+
+.inset-group .btn:not(.primary, .soft, .danger, .danger-ghost, .danger-fill, .ghost, .is-sent) {
+  background: var(--hover);
+  box-shadow: none;
+}
+
+.inset-group .btn:not(.primary, .soft, .danger, .danger-ghost, .danger-fill, .ghost, .is-sent):hover:not(:disabled) {
+  background: var(--selected);
+}
+
 .inset-row {
-  height: 40px;
-  padding: 0 13px;
+  min-height: 44px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -624,35 +626,35 @@
 .inset-div {
   height: 1px;
   background: var(--hairline);
-  margin: 0 13px;
 }
 
 .inset-label {
-  font-size: 0.92857rem;
-  color: var(--ink-2);
+  font-size: var(--text-md);
+  color: var(--ink-strong);
   flex-shrink: 0;
+  font-weight: 500;
 }
 
 .inset-hint {
-  padding: 0 13px 10px;
-  font-size: 0.82143rem;
-  line-height: 1.45;
-  color: var(--ink-3);
+  padding: 0 0 12px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
 }
 
 .inset-ghost-btn {
   min-height: 28px;
   padding: 2px 8px;
-  margin-right: -6px;
-  border-radius: 6px;
+  margin-right: -8px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
   white-space: nowrap;
-  font-size: 0.92857rem;
-  font-weight: 500;
-  color: var(--ink-strong);
+  font-size: var(--text-md);
+  font-weight: 400;
+  color: var(--ink-2);
 }
 
 .inset-ghost-btn > svg {
