@@ -106,13 +106,12 @@ function parseStrictInt(raw: string): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
-function parseDowToken(token: string): number | null {
+function parseDowValue(token: string): number | null {
   const clean = token.trim().toLowerCase();
   if (!clean) return null;
   if (clean in DOW_NAME_MAP) return DOW_NAME_MAP[clean];
   const n = parseStrictInt(clean);
-  if (n === null || n < 0 || n > 7) return null;
-  return n === 7 ? 0 : n;
+  return n !== null && n >= 0 && n <= 7 ? n : null;
 }
 
 function parseDowField(field: string): number[] | null {
@@ -121,29 +120,23 @@ function parseDowField(field: string): number[] | null {
   const set = new Set<number>();
   for (const part of clean.split(",")) {
     const token = part.trim();
-    if (!token) return null;
-    if (token.includes("/")) return null;
+    if (!token || token.includes("/")) return null;
     if (token.includes("-")) {
       const bounds = token.split("-");
       if (bounds.length !== 2) return null;
-      const start = parseDowToken(bounds[0]);
-      const endRaw = bounds[1].trim().toLowerCase();
-      if (start === null || !endRaw) return null;
-      // Preserve 7 as upper bound when written as range like 1-7 or 5-7.
-      const endNum = endRaw in DOW_NAME_MAP ? DOW_NAME_MAP[endRaw] : parseStrictInt(endRaw);
-      if (endNum === null || endNum < 0 || endNum > 7) return null;
-      const rawStart = bounds[0].trim().toLowerCase() in DOW_NAME_MAP
-        ? DOW_NAME_MAP[bounds[0].trim().toLowerCase()]
-        : parseStrictInt(bounds[0].trim().toLowerCase());
-      if (rawStart === null || rawStart > endNum) return null;
-      for (let d = rawStart; d <= endNum; d += 1) {
+      const start = parseDowValue(bounds[0]);
+      let end = parseDowValue(bounds[1]);
+      if (start === null || end === null) return null;
+      if (end === 0 && start > 0) end = 7;
+      if (start > end) return null;
+      for (let d = start; d <= end; d += 1) {
         set.add(d === 7 ? 0 : d);
       }
       continue;
     }
-    const val = parseDowToken(token);
+    const val = parseDowValue(token);
     if (val === null) return null;
-    set.add(val);
+    set.add(val === 7 ? 0 : val);
   }
   if (set.size === 0) return null;
   return [...set].sort((a, b) => a - b);
