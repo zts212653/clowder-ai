@@ -264,7 +264,7 @@ function MemberDetailPanel({
         )}
 
         <MemberHeroHeader
-          key={draft.id}
+          key={`hero-${draft.id}`}
           draft={draft} aliasesText={members.aliasesText} presets={presets} uiStyle={uiStyle}
           resolvedLocale={resolvedLocale} openPop={members.openPop} setOpenPop={members.setOpenPop}
           avatarGroup={members.avatarGroup} setAvatarGroup={members.setAvatarGroup}
@@ -310,7 +310,7 @@ function MemberDetailPanel({
 
         {members.memberDetailTab === "profile" ? (
           <AgentProfilePane
-            key={activeProfileAgent.id}
+            key={`profile-${activeProfileAgent.id}`}
             agent={activeProfileAgent} agents={agents} companion={companion}
             initialOpenRoleTemplates={initialOpenRoleTemplates}
             guardRef={profileGuardRef}
