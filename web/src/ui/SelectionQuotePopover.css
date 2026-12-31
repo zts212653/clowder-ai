@@ -50,7 +50,7 @@
 }
 
 :root[data-theme="dark"] .selection-quote-btn {
-  background: var(--surface, var(--paper));
+  background: var(--paper);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 

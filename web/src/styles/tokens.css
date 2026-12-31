@@ -74,6 +74,13 @@
   --r-md: 9px;
   --r-lg: 14px;
 
+  /* Type scale: 11 / 12 / 13 / 15 / 20 px at the default 14px root (docs/UI.md). */
+  --text-xs: 0.78571rem;
+  --text-sm: 0.85714rem;
+  --text-md: 0.92857rem;
+  --text-lg: 1.07143rem;
+  --text-xl: 1.42857rem;
+
   /* Z-index layers */
   --z-popover: 60;
   --z-modal: 80;
@@ -263,6 +270,11 @@ textarea {
   border: none;
   appearance: none;
   -webkit-appearance: none;
+}
+
+/* Icons drawn at Lucide's stock stroke of 2 go down to 1.75; any other explicit stroke is kept. */
+:where(.lucide[stroke-width="2"]) {
+  stroke-width: 1.75;
 }
 
 /* Global keyboard focus fallback — mouse clicks stay quiet while Tab navigation stays visible. */

@@ -68,4 +68,5 @@ web/                   # React 19 + Vite + TypeScript + 原生语义 CSS Token
 - 子系统架构决策（ADR 008–020）：[docs/ADR.md](docs/ADR.md)
 - 发版与中继部署：[docs/RELEASE.md](docs/RELEASE.md)
 - 重大逃逸事故档案：[docs/postmortem/README.md](docs/postmortem/README.md)
+- 界面规范：[docs/UI.md](docs/UI.md)
 - UI 返修案例库：[docs/ui-review-cases.md](docs/ui-review-cases.md)

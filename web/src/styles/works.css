@@ -420,7 +420,7 @@
 
 .works-list-source-missing,
 .work-meta-source.is-missing .work-meta-source-state {
-  font-family: var(--font-ui);
+  font-family: var(--font-body);
   font-size: 0.75rem;
   color: var(--amber);
   flex-shrink: 0;

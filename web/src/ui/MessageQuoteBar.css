@@ -3,7 +3,7 @@
   align-items: center;
   gap: 6px;
   padding: 6px 12px 6px 14px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--hairline);
   background: color-mix(in srgb, var(--subtle) 55%, transparent);
   border-top-left-radius: inherit;
   border-top-right-radius: inherit;
@@ -16,7 +16,7 @@
 .composer-quote-bar.is-compact {
   padding: 6px 10px;
   border-radius: var(--r-sm);
-  border: 1px solid var(--line);
+  border: 1px solid var(--hairline);
   margin-bottom: 6px;
 }
 

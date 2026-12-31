@@ -198,6 +198,26 @@ test("colocated component CSS and base layers do not accumulate dead classes", (
   assert.deepEqual(dead, [], `Unused CSS classes found:\n${dead.join("\n")}`);
 });
 
+test("every var(--token) without a fallback resolves to a defined custom property", () => {
+  // An unknown token silently drops the whole declaration (missing border, shadow or code font).
+  // References with a fallback stay allowed: theme packages inject some tokens at runtime.
+  const files = walkFiles(SRC_DIR, [".css", ".ts", ".tsx"]);
+  const read = (file: string) => (file.endsWith(".css") ? stripCssComments(readCached(file)) : readCached(file));
+  const defined = new Set<string>();
+  for (const file of files) {
+    for (const m of read(file).matchAll(/(?<![\w-])(--[\w-]+)["'`]?\]?\s*:|setProperty\(\s*["'`](--[\w-]+)/g)) {
+      defined.add(m[1] ?? m[2]);
+    }
+  }
+  const unknown: string[] = [];
+  for (const file of files) {
+    for (const m of read(file).matchAll(/var\(\s*(--[\w-]+)\s*\)/g)) {
+      if (!defined.has(m[1])) unknown.push(`${relSrc(file)}: ${m[1]}`);
+    }
+  }
+  assert.deepEqual(unknown, [], `Undefined CSS tokens (see styles/tokens.css):\n${unknown.join("\n")}`);
+});
+
 test("every overflow-y scroll container explicitly declares overflow-x", () => {
   const cssFiles = walkFiles(SRC_DIR, [".css"]);
   const violations: string[] = [];
