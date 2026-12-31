@@ -6,7 +6,8 @@
   justify-content: space-between;
   gap: 8px;
   min-height: 24px;
-  margin-top: 2px;
+  /* Eats into the 5px column gap: 2px from its own reply, so it never reads as part of the next item. */
+  margin-top: -3px;
 }
 
 .msg-footer-actions {
@@ -26,9 +27,9 @@
     opacity: 0;
   }
 
-  /* The hidden row overlaps the gap below instead of leaving a hole. */
+  /* The hidden row borrows from the 20px gap below instead of leaving a hole; 8px stays clear of the next item. */
   .msg-agent-row:not(:last-child) .msg-footer:last-child:not(:has(.msg-bring-back-btn)) {
-    margin-bottom: -24px;
+    margin-bottom: -12px;
   }
 }
 
