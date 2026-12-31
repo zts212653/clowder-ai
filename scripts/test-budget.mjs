@@ -28,6 +28,7 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
   const pausedTests = new Set();
   const serialByPkg = new Map();
   const testOutputs = new Map();
+  const runningTests = new Set();
   const pkgOutputs = new Map();
   const nonJsonLines = [];
   let failedTests = 0;
@@ -69,6 +70,10 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
     }
 
     if (test) {
+      if (action === "run") {
+        runningTests.add(`${pkg}::${test}`);
+        return;
+      }
       if (action === "pause" && !test.includes("/")) {
         pausedTests.add(`${pkg}::${test}`);
         return;
@@ -83,6 +88,7 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
           skippedTests++;
         }
         testOutputs.delete(k);
+        runningTests.delete(k);
         if (action === "pass" || action === "fail") {
           const sec = round2(Number(ev.Elapsed) || 0);
           const parallel = pausedTests.has(k);
@@ -112,8 +118,17 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
       const joined = out.join("");
       const cached = Boolean(ev.Cached) || joined.includes("(cached)");
       const sec = round2(Number(ev.Elapsed) || 0);
+      const unfinished = takeUnfinishedTests(pkg);
       if (action === "fail") {
         failedPackages++;
+        // A crashed test binary (e.g. a panic in a background goroutine) never
+        // reports pass/fail for the tests that were running; go test -json
+        // attributes the panic stack to those tests. Surface them here so the
+        // root cause is not dropped.
+        for (const { key, out } of unfinished) {
+          const body = out.length ? `，以下为其输出\n${out.join("")}` : "，无输出\n";
+          onFailOutput?.(`[test-budget:go] ${key} 未上报结果即随包退出${body}`);
+        }
         if (joined) onFailOutput?.(joined);
       }
       pkgOutputs.delete(pkg);
@@ -123,6 +138,20 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
         onPackageDone?.(rec);
       }
     }
+  }
+
+  function takeUnfinishedTests(pkg) {
+    const keyPrefix = `${pkg}::`;
+    const keys = new Set();
+    for (const k of runningTests) if (k.startsWith(keyPrefix)) keys.add(k);
+    for (const k of testOutputs.keys()) if (k.startsWith(keyPrefix)) keys.add(k);
+    const unfinished = [];
+    for (const key of keys) {
+      unfinished.push({ key, out: testOutputs.get(key) || [] });
+      runningTests.delete(key);
+      testOutputs.delete(key);
+    }
+    return unfinished;
   }
 
   return {

@@ -77,6 +77,49 @@ test("createGoStreamParser extracts top-level tests, tracks subtests, skips cach
   assert.equal(donePkgs.find((x) => x.pkg === "internal/store")?.serialSec, 2.5);
 });
 
+test("createGoStreamParser surfaces output of tests left unfinished when the package binary crashes", () => {
+  const failLogs = [];
+  const p = createGoStreamParser("github.com/meow-club/clowder-ai-air/");
+  const pkg = "github.com/meow-club/clowder-ai-air/internal/engine";
+  const events = [
+    { Action: "run", Package: pkg, Test: "TestOK" },
+    { Action: "pass", Package: pkg, Test: "TestOK", Elapsed: 0 },
+    { Action: "run", Package: pkg, Test: "TestCrash" },
+    { Action: "output", Package: pkg, Test: "TestCrash", Output: "panic: background goroutine boom\n" },
+    { Action: "output", Package: pkg, Test: "TestCrash", Output: "goroutine 21 [running]:\n" },
+    { Action: "run", Package: pkg, Test: "TestParallelPeer" },
+    { Action: "pause", Package: pkg, Test: "TestParallelPeer" },
+    { Action: "output", Package: pkg, Output: `FAIL\t${pkg}\t9.983s\n` },
+    { Action: "fail", Package: pkg, Elapsed: 9.983 },
+  ];
+  for (const ev of events) p.feedLine(JSON.stringify(ev), { onFailOutput: (txt) => failLogs.push(txt) });
+  const res = p.result();
+  const all = failLogs.join("");
+  assert.equal(res.failedTests, 0);
+  assert.equal(res.failedPackages, 1);
+  assert.ok(all.includes("internal/engine::TestCrash 未上报结果即随包退出"));
+  assert.ok(all.includes("panic: background goroutine boom"));
+  assert.ok(all.includes("internal/engine::TestParallelPeer 未上报结果即随包退出，无输出"));
+  assert.ok(!all.includes("TestOK"));
+  assert.ok(all.indexOf("panic: background goroutine boom") < all.indexOf(`FAIL\t${pkg}`));
+});
+
+test("createGoStreamParser stays quiet about finished tests when a package passes", () => {
+  const failLogs = [];
+  const p = createGoStreamParser("github.com/meow-club/clowder-ai-air/");
+  const pkg = "github.com/meow-club/clowder-ai-air/internal/store";
+  const events = [
+    { Action: "run", Package: pkg, Test: "TestA" },
+    { Action: "run", Package: pkg, Test: "TestA/sub" },
+    { Action: "output", Package: pkg, Test: "TestA/sub", Output: "    log line\n" },
+    { Action: "pass", Package: pkg, Test: "TestA/sub", Elapsed: 0 },
+    { Action: "pass", Package: pkg, Test: "TestA", Elapsed: 0 },
+    { Action: "pass", Package: pkg, Elapsed: 0.1 },
+  ];
+  for (const ev of events) p.feedLine(JSON.stringify(ev), { onFailOutput: (txt) => failLogs.push(txt) });
+  assert.deepEqual(failLogs, []);
+});
+
 test("parseNodeTapLines parses top-level TAP durations and ignores nested subtest lines", () => {
   const tap = [
     "TAP version 13",
