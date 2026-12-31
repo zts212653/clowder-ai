@@ -13,10 +13,18 @@ import (
 // In normal project topics, only non-empty memories visible to agentID are included.
 // In the main-cat daily topic, pending open loops and companion CLI hints are also included.
 func (m *Manager) BuildPromptContext(agentID, topicID string) string {
+	text, _ := m.BuildPromptContextWithMode(agentID, topicID)
+	return text
+}
+
+// BuildPromptContextWithMode returns the rendered living memory section along with whether
+// (agentID, topicID) is the main cat's persistent daily companion topic (which stays live-updated
+// on resume turns, whereas regular project topics only receive living memory on their initial turn).
+func (m *Manager) BuildPromptContextWithMode(agentID, topicID string) (string, bool) {
 	m.mu.Lock()
 	if err := m.loadLocked(); err != nil {
 		m.mu.Unlock()
-		return ""
+		return "", false
 	}
 	cfg := m.cfg
 	mems := append([]Memory{}, m.memories...)
@@ -50,7 +58,7 @@ func (m *Manager) BuildPromptContext(agentID, topicID string) string {
 		}
 		m.writeDailyCompanionSection(&b, loops, en)
 	}
-	return strings.TrimSpace(b.String())
+	return strings.TrimSpace(b.String()), isDaily && isMain
 }
 
 func writeLivingMemoriesSection(b *strings.Builder, visible []Memory, loc i18n.Locale, en, showMeta bool) {

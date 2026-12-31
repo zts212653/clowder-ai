@@ -53,6 +53,14 @@ func TestClassifyRuntimeError(t *testing.T) {
 		{name: "hard quota exhaustion with 429 must not retry", errText: `HTTP 429: insufficient_quota - You exceeded your current quota, please check your plan and billing details.`, wantKind: ErrorKindQuotaExhausted},
 		{name: "agy conversation id not found is session expired", errText: `conversation "d3c7567a-28be-42da-b002-694b5a4b8675" not found`, wantKind: ErrorKindSessionExpired, wantSessExpire: true},
 		{name: "wrapped ErrSessionExpired", err: fmt.Errorf("%w: codex thread/resume failed", runtime.ErrSessionExpired), wantKind: ErrorKindSessionExpired, wantSessExpire: true},
+		{name: "codex no rollout found is session expired", errText: `no rollout found for thread id 01999999-9999-7999-9999-999999999999`, wantKind: ErrorKindSessionExpired, wantSessExpire: true},
+		{name: "codex resume deadline exceeded is transient not expired", err: fmt.Errorf("codex thread/resume sess-1: %w", context.DeadlineExceeded), wantKind: ErrorKindTransient, wantRetryable: true},
+		{name: "codex resume abrupt exit ErrSteerClosed is transient not expired", err: fmt.Errorf("codex thread/resume sess-1: %w", runtime.ErrSteerClosed), wantKind: ErrorKindTransient, wantRetryable: true},
+		{name: "failed to read session with HTTP 503 is transient not expired", errText: `failed to read session: HTTP 503 Service Unavailable`, wantKind: ErrorKindTransient, wantRetryable: true},
+		{name: "failed to resume with fetch failed is transient not expired", errText: `failed to resume: fetch failed`, wantKind: ErrorKindTransient, wantRetryable: true},
+		{name: "failed to load session with invalid api key is auth not expired", errText: `failed to load session: invalid api key`, wantKind: ErrorKindAuth},
+		{name: "failed to load session with config error is unknown not expired", errText: `failed to load session: failed to load configuration: missing mcp`, wantKind: ErrorKindUnknown},
+		{name: "failed to load session with db locked is unknown not expired", errText: `failed to load session: database is locked`, wantKind: ErrorKindUnknown},
 		{name: "session id does not exist", errText: `session 'sess-123' does not exist`, wantKind: ErrorKindSessionExpired, wantSessExpire: true},
 		{name: "agy invalid model must not retry", errText: `invalid model selection (--model "bad"): model bad is not recognized as a known model`, wantKind: ErrorKindInvalidModel},
 		{
@@ -1150,6 +1158,50 @@ func TestContextOverflowRecovery(t *testing.T) {
 			}
 			if last := msgs[len(msgs)-1]; last.Status != want {
 				t.Errorf("status %s, want %s", last.Status, want)
+			}
+		})
+	}
+}
+
+func TestStartResumeTimeoutRetriesAndPreservesSession(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		failErr   error
+		failLimit int32
+		wantCalls int32
+		wantStat  store.MessageStatus
+	}{
+		{name: "timeout recovery keeps old session", failErr: fmt.Errorf("codex thread/resume keep-rollout-id: %w", context.DeadlineExceeded), failLimit: 1, wantCalls: 2, wantStat: store.StatusComplete},
+		{name: "exhausted timeout stops without wiping session", failErr: fmt.Errorf("codex thread/resume keep-rollout-id: %w", context.DeadlineExceeded), failLimit: 9, wantCalls: 3, wantStat: store.StatusError},
+		{name: "config load failure stops without wiping session", failErr: errors.New("acp session/load: failed to load session: failed to load configuration: missing mcp"), failLimit: 9, wantCalls: 1, wantStat: store.StatusError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			var calls atomic.Int32
+			eng, st := setupTestEngine(t, func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: req.SessionID})
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+			})
+			eng.SetTransientRetryDelays([]time.Duration{time.Millisecond, time.Millisecond})
+			runner, _ := eng.runners.Get("mock")
+			runner.(*runtime.MockRunner).BeforeRun = func(req runtime.RunRequest) error {
+				if req.SessionID != "keep-rollout-id" {
+					t.Errorf("session wiped: got %q", req.SessionID)
+				}
+				if calls.Add(1) <= tc.failLimit {
+					return tc.failErr
+				}
+				return nil
+			}
+			tp := mustTopicTitle(t, st, tc.name)
+			mustNoErr(t, st.UpsertAgentSession(ctx, store.AgentSession{TopicID: tp.ID, AgentID: "claude", CLISessionID: "keep-rollout-id"}))
+			mustPostWait(t, eng, tp.ID, "@claude continue")
+			sess, err := st.GetAgentSession(ctx, tp.ID, "claude")
+			msgs := mustMessages(t, st, tp.ID)
+			if calls.Load() != tc.wantCalls || err != nil || sess.CLISessionID != "keep-rollout-id" || msgs[len(msgs)-1].Status != tc.wantStat {
+				t.Fatalf("calls=%d sess=%+v status=%s err=%v", calls.Load(), sess, msgs[len(msgs)-1].Status, err)
 			}
 		})
 	}

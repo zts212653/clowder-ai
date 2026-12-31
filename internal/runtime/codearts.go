@@ -331,6 +331,9 @@ func openOrResumeCodeArtsSession(
 			}
 			return "", err
 		}
+		if got := strings.TrimSpace(sess.ID); got != "" && got != sid {
+			return "", fmt.Errorf("%w: codearts session resume returned mismatched id %s (want %s)", ErrSessionExpired, got, sid)
+		}
 	} else if err := codeartsAPIJSON(reqCtx, client, http.MethodPost, baseURL, authHeader, "/session", cwd, map[string]string{"title": "Clowder session"}, &sess); err != nil {
 		return "", err
 	}

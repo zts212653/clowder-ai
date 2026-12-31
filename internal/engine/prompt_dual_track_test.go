@@ -122,3 +122,48 @@ func TestHistoryDualReceipt(t *testing.T) {
 		t.Fatal(r.DeliveredMessageIDs)
 	}
 }
+
+func TestHistoryDualLongConversationShortHumanLongAgent(t *testing.T) {
+	t.Parallel()
+	msgs := []store.Message{
+		{ID: "first", Seq: 1, SenderType: store.SenderUser, Content: "初始核心目标：验证长程推导历史平衡"},
+		{ID: "card", Seq: 2, SenderType: store.SenderSystem, ApprovalID: "ap-1"},
+		{ID: "receipt", Seq: 3, SenderType: store.SenderSystem, TriggerMessageID: "card", Content: "拍板方案 B"},
+	}
+	seq := 4
+	for i := 1; i <= 200; i++ {
+		msgs = append(msgs,
+			store.Message{ID: fmt.Sprintf("u%d", i), Seq: int64(seq), SenderType: store.SenderUser, Content: fmt.Sprintf("第%d轮简短指令：继续推进并核对结论", i)},
+			store.Message{ID: fmt.Sprintf("a%d", i), Seq: int64(seq + 1), SenderType: store.SenderAgent, AgentID: "codex", Status: store.StatusComplete, Content: fmt.Sprintf("第%d轮详细推导结论：", i) + strings.Repeat("推", 2000)},
+		)
+		seq += 2
+	}
+
+	r := zhHistoryPrompt(t, msgs, store.Message{ID: "trigger", Seq: int64(seq)}, false, nil, maxHistoryRunes, maxPerMsgRunes)
+	checkHistoryBudget(t, r)
+	if !strings.Contains(r.Prompt, "初始核心目标") || !strings.Contains(r.Prompt, "拍板方案 B") {
+		t.Fatalf("opening goal or approval receipt lost:\n%s", r.Prompt[:min(len(r.Prompt), 400)])
+	}
+	var humanCount, agentCount int
+	for _, id := range r.DeliveredMessageIDs {
+		switch {
+		case strings.HasPrefix(id, "u"):
+			humanCount++
+		case strings.HasPrefix(id, "a"):
+			agentCount++
+		}
+	}
+	// Short human turns must not greedily burn the 6000-rune reserve on 100+ orphaned turns;
+	// freed budget must carry a continuous tail of recent alternating human+agent turns.
+	if humanCount > 15 {
+		t.Fatalf("too many orphaned human turns (%d) crowded cold history; agentCount=%d", humanCount, agentCount)
+	}
+	if agentCount < 7 {
+		t.Fatalf("expected >=7 recent agent replies preserved in 20k budget, got agentCount=%d humanCount=%d", agentCount, humanCount)
+	}
+	for i := 194; i <= 200; i++ {
+		if !containsID(r.DeliveredMessageIDs, fmt.Sprintf("u%d", i)) || !containsID(r.DeliveredMessageIDs, fmt.Sprintf("a%d", i)) {
+			t.Fatalf("missing recent alternating turn %d (delivered=%v)", i, r.DeliveredMessageIDs)
+		}
+	}
+}

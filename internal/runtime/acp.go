@@ -53,8 +53,10 @@ type ACPRunner struct {
 	// tool lifecycles (such as Antigravity `invoke_subagent`, which completes its ACP
 	// call immediately on dispatch while running in a child session).
 	NewToolObserver func(sessionID string, emit func(Event)) acpToolObserver
-	// InitTimeout optionally overrides the ACP initialize/session handshake timeout (default 30s).
+	// InitTimeout optionally overrides the ACP initialize/session/new handshake timeout (default 30s).
 	InitTimeout time.Duration
+	// ResumeTimeout optionally overrides the ACP session/resume and session/load timeout (default 120s).
+	ResumeTimeout time.Duration
 }
 
 type acpToolObserver interface {
@@ -362,6 +364,10 @@ func (r *ACPRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error) 
 	if initTimeout <= 0 {
 		initTimeout = 30 * time.Second
 	}
+	resumeTimeout := r.ResumeTimeout
+	if resumeTimeout <= 0 {
+		resumeTimeout = max(initTimeout, 120*time.Second)
+	}
 
 	// 1. Handshake: initialize.
 	initResp, err := sess.initializeConn(conn, initTimeout)
@@ -376,7 +382,7 @@ func (r *ACPRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error) 
 	sessionMetaParam := buildACPAgySystemPromptMeta(req, supportsAgySysPrompt)
 
 	// 2. Open or resume ACP session.
-	meta, err := sess.openOrResumeSession(conn, req, cwd, initTimeout, initResp, dirs, sessionMetaParam)
+	meta, err := sess.openOrResumeSession(conn, req, cwd, initTimeout, resumeTimeout, initResp, dirs, sessionMetaParam)
 	if err != nil {
 		sess.abortConn(conn)
 		return nil, err

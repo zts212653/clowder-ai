@@ -6,11 +6,9 @@ type turnPromptCopy struct {
 	exhaustedDefaultReason     string
 	concurrentPeersHead        string
 	untitledTopic              string
-	peerAgentActFmt            string
 	peerAgentFmt               string
 	peerAgentSep               string
 	peerTopicLineFmt           string
-	concurrentPeersFoot        string
 	activePeersFmt             string
 	activePeersSep             string
 	critiqueHint               string
@@ -60,13 +58,11 @@ var zhTurnCopy = turnPromptCopy{
 	exhaustedPeersHead:         "[同伴额度提醒] 以下同伴当前额度已耗尽，请勿向其交接（handoff）、派单（topic spawn --to）或私聊（peer send），优先改派其他可用同伴或自行处理：\n",
 	exhaustedPeerLineFmt:       "- %s（`%s`）：%s\n",
 	exhaustedDefaultReason:     "额度已耗尽",
-	concurrentPeersHead:        "[同项目并发提醒] 当前另有话题正在操作相同项目目录，改动公共文件前建议先查看进展或私聊对齐：\n",
+	concurrentPeersHead:        "[同项目并发提醒] 当前另有话题在同项目运行，改动公共文件前请先 peer peek 或 peer send 对齐：\n",
 	untitledTopic:              "未命名话题",
-	peerAgentActFmt:            "%s（`%s`：%s）",
 	peerAgentFmt:               "%s（`%s`）",
 	peerAgentSep:               "、",
-	peerTopicLineFmt:           "- 话题「%s」（ID: `%s`）：%s 正在干活\n",
-	concurrentPeersFoot:        "（看详情：`\"$CLOWDER_BIN\" peer peek <话题ID>`；跨话题私聊：`\"$CLOWDER_BIN\" peer send <成员ID> --topic <话题ID> \"消息\"`）\n\n",
+	peerTopicLineFmt:           "- 话题「%s」（ID: `%s`）：%s 正在干活",
 	activePeersFmt:             "[本话题并发状态] %s 正在回复中（尚未完成；本轮双方各自结束后系统不会自动续聊，如需对方审校、汇合或继续推进，请显式 handoff 给对方）。\n\n",
 	activePeersSep:             "、",
 	critiqueHint:               "[模式提示] 用户开启了 #critique：请直指问题、隐患与反例，不要客套。\n\n",
@@ -113,13 +109,11 @@ var enTurnCopy = turnPromptCopy{
 	exhaustedPeersHead:         "[Teammate Quota Notice] The following teammates are currently out of quota. Do NOT hand off (`handoff`), delegate (`topic spawn --to`), or DM (`peer send`) them; choose another available teammate or handle it yourself:\n",
 	exhaustedPeerLineFmt:       "- %s (`%s`): %s\n",
 	exhaustedDefaultReason:     "Quota exhausted",
-	concurrentPeersHead:        "[Same-Project Concurrent Activity] Other topics are currently active in the same project directory. Check progress or DM before editing shared files:\n",
+	concurrentPeersHead:        "[Same-Project Concurrent Activity] Other topics are active in the same project; use peer peek / peer send before editing shared files:\n",
 	untitledTopic:              "Untitled Topic",
-	peerAgentActFmt:            "%s (`%s`: %s)",
 	peerAgentFmt:               "%s (`%s`)",
 	peerAgentSep:               ", ",
-	peerTopicLineFmt:           "- Topic \"%s\" (ID: `%s`): %s working\n",
-	concurrentPeersFoot:        "(Inspect: `\"$CLOWDER_BIN\" peer peek <topicId>`; DM: `\"$CLOWDER_BIN\" peer send <agentId> --topic <topicId> \"message\"`)\n\n",
+	peerTopicLineFmt:           "- Topic \"%s\" (ID: `%s`): %s working",
 	activePeersFmt:             "[Concurrent Turn Status] %s currently replying (not finished yet; after each finishes, the system will not auto-continue—explicitly call handoff if you need review or follow-up).\n\n",
 	activePeersSep:             ", ",
 	critiqueHint:               "[Mode Hint] User enabled #critique: call out flaws, risks, and counterexamples directly without sugar-coating.\n\n",

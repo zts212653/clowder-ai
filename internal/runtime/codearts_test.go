@@ -204,6 +204,10 @@ func TestCodeArtsResumeSessionErrorClassification(t *testing.T) {
 			fmt.Fprint(w, `{"id":"ok-sess"}`)
 			return
 		}
+		if r.URL.Path == "/session/mismatch-sess" {
+			fmt.Fprint(w, `{"id":"other-sess"}`)
+			return
+		}
 		var code int
 		fmt.Sscanf(r.URL.Path, "/session/%d", &code)
 		w.WriteHeader(code)
@@ -230,6 +234,9 @@ func TestCodeArtsResumeSessionErrorClassification(t *testing.T) {
 	}
 	if sid, err := openOrResumeCodeArtsSession(ctx, client, srv.URL, "Basic x", "/w", "ok-sess"); err != nil || sid != "ok-sess" {
 		t.Fatalf("valid resume failed: sid=%q err=%v", sid, err)
+	}
+	if _, err := openOrResumeCodeArtsSession(ctx, client, srv.URL, "Basic x", "/w", "mismatch-sess"); !errors.Is(err, ErrSessionExpired) {
+		t.Fatalf("mismatched session id must return ErrSessionExpired, got %v", err)
 	}
 }
 
