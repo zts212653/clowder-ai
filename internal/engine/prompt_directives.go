@@ -366,9 +366,9 @@ func formatTopicTitleHintForTurn(topic store.Topic, isDM bool, loc i18n.Locale) 
 func formatParentGoalPrefix(rels []store.TopicRelation, loc i18n.Locale) string {
 	for _, rel := range rels {
 		if rel.Role == store.TopicRelParent && rel.Topic.EndlessMode && strings.TrimSpace(rel.Topic.EndlessGoal) != "" {
-			label := "[父级 RSI 终极目标与权限基线 · 只读遵循] 历史分工以本次派生任务范围为准，构思阶段不受旧实现锚定；死路仅在交付/提交前查重防重犯。"
+			label := "[父级 RSI 终极目标与权限基线 · 只读遵循] 历史分工以本次派生任务范围为准。"
 			if i18n.IsEnglish(loc) {
-				label = "[Parent RSI end goal and permissions · read-only] Follow these limits. The current subtask scope supersedes historical assignments. Do not anchor ideation on prior drafts; check dead ends only before final submission to avoid repeating disproven approaches."
+				label = "[Parent RSI end goal and permissions · read-only] Follow these limits; the current subtask scope supersedes historical assignments."
 			}
 			return label + "\n" + rel.Topic.EndlessGoal + "\n\n"
 		}
@@ -378,9 +378,9 @@ func formatParentGoalPrefix(rels []store.TopicRelation, loc i18n.Locale) string 
 
 // formatEndlessReviewCheck is the lead's pre-dispatch review instruction in endless mode.
 func formatEndlessReviewCheck(hasGoal bool, loc i18n.Locale) string {
-	check, persist := "实际派活前先只读运行 --review，按其各 scope 告警决策（首条为主动作，禁与派单串同一命令），并对照实时 <environment> 核对旧分工。无活可派或外部阻塞时回复不调用工具，保留连续空轮自动暂停。", zhPersistPriors
+	check, persist := "实际派活前对照实时 <environment> 核对在途分工；有账本先只读运行 --review。无活可派或外部阻塞时回复不调用工具，保留连续空轮自动暂停。", zhPersistPriors
 	if i18n.IsEnglish(loc) {
-		check, persist = "Before dispatch, run read-only --review first (never chain with dispatch), act on its per-scope signals (the first is the primary action), and check old assignments against live <environment>. If idle or externally blocked, reply without tools to preserve automatic pause after consecutive idle rounds.", enPersistPriors
+		check, persist = "Before dispatch, check active assignments against live <environment> and run read-only --review if a ledger exists. If idle or externally blocked, reply without tools to preserve automatic pause after consecutive idle rounds.", enPersistPriors
 	}
 	if hasGoal {
 		check += persist
