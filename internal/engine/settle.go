@@ -281,6 +281,23 @@ func (e *Engine) settleWorkingTopicIfIdle(topicID string) {
 	e.settleWorkingTopicIfIdleExcluding(topicID, "")
 }
 
+func (e *Engine) settleInterruptedDM(tp store.Topic, agentID string) {
+	ctx := context.Background()
+	if !tp.Archived && !e.busyOrEndlessPending(tp.ID, agentID) {
+		if updated, err := e.store.ClearInterruptedSubtopic(ctx, tp); err == nil && updated.Status == store.TopicIdle {
+			e.publishTopicUpdated(updated)
+			e.maybeNotifySpawnReturnOnIdle(ctx, updated, agentID, nil)
+		}
+	}
+}
+
+func (e *Engine) busyOrEndlessPending(topicID, excludeAgentID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, timerPending := e.endless.timers[topicID]
+	return e.topicHasBusyLocked(topicID, excludeAgentID) || timerPending
+}
+
 // settleWorkingTopicIfIdleExcluding settles a `working` topic once no slot other than
 // excludeAgentID remains busy (also used when a concurrent quiet DM outlives a public turn).
 func (e *Engine) settleWorkingTopicIfIdleExcluding(topicID, excludeAgentID string) {
@@ -289,11 +306,7 @@ func (e *Engine) settleWorkingTopicIfIdleExcluding(topicID, excludeAgentID strin
 	if err != nil || tp.Archived || tp.Status != store.TopicWorking {
 		return
 	}
-	e.mu.Lock()
-	_, timerPending := e.endless.timers[topicID]
-	stillBusy := e.topicHasBusyLocked(topicID, excludeAgentID) || timerPending
-	e.mu.Unlock()
-	if stillBusy {
+	if e.busyOrEndlessPending(topicID, excludeAgentID) {
 		return
 	}
 	if e.continueEndlessIfActive(topicID, excludeAgentID, nil) {

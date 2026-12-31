@@ -90,7 +90,7 @@ func TestPlannedRestartPrepareFlushesStreamsAndAtomicConsume(t *testing.T) {
 	waitSignal(t, progressEmitted, "timed out waiting for claude progress")
 	waitForAgentSSE(t, evCh, "tool_event", "claude")
 
-	// Start a quiet DM turn on codex to verify DM slots are excluded from the manifest.
+	// Start a quiet DM turn on codex to verify both channels survive a restart.
 	if _, err := eng.SendPeerDM(ctx, PeerDMInput{
 		TopicID: tp.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "私聊对一下细节",
 	}); err != nil {
@@ -102,8 +102,8 @@ func TestPlannedRestartPrepareFlushesStreamsAndAtomicConsume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PreparePlannedRestart: %v", err)
 	}
-	if len(manifest.Turns) != 1 {
-		t.Fatalf("expected exactly 1 public turn in manifest (DM excluded), got %+v", manifest.Turns)
+	if len(manifest.Turns) != 2 || manifest.Turns[1].Channel != store.ChannelDM || manifest.Turns[1].AgentID != "codex" {
+		t.Fatalf("expected public and private turns in manifest, got %+v", manifest.Turns)
 	}
 	turn := manifest.Turns[0]
 	if turn.TopicID != tp.ID || turn.AgentID != "claude" || turn.InterruptedMessageID == "" {
@@ -119,16 +119,30 @@ func TestPlannedRestartPrepareFlushesStreamsAndAtomicConsume(t *testing.T) {
 	eng.Wait()
 
 	finalMsg, err := st.GetMessage(ctx, turn.InterruptedMessageID)
-	if err != nil || finalMsg.Status != store.StatusInterrupted || !strings.Contains(finalMsg.ErrorText, "服务更新重启中") {
+	if err != nil || finalMsg.Status != store.StatusInterrupted || !strings.Contains(finalMsg.ErrorText, "服务即将退出") {
 		t.Fatalf("unexpected finalized msg: status=%q errText=%q err=%v", finalMsg.Status, finalMsg.ErrorText, err)
 	}
 
 	consumed, ok, err := ConsumePlannedRestartManifest(ctx, st)
-	if err != nil || !ok || len(consumed.Turns) != 1 || consumed.Turns[0].InterruptedMessageID != turn.InterruptedMessageID {
+	if err != nil || !ok || len(consumed.Turns) != 2 || consumed.Turns[1].Channel != store.ChannelDM || consumed.Turns[0].InterruptedMessageID != turn.InterruptedMessageID {
 		t.Fatalf("first ConsumePlannedRestartManifest failed: ok=%v err=%v consumed=%+v", ok, err, consumed)
 	}
 	if _, ok2, err2 := ConsumePlannedRestartManifest(ctx, st); err2 != nil || ok2 {
 		t.Fatalf("expected second consume to return ok=false (one-shot), got ok=%v err=%v", ok2, err2)
+	}
+	// Reopen, then quit again while the private continuation is running.
+	started := make(chan struct{})
+	next := newMockEngine(st, func(ctx context.Context, req runtime.RunRequest, _ func(runtime.Event)) {
+		close(started)
+		<-ctx.Done()
+	})
+	cleanupEngine(t, next)
+	next.RecoverPlannedRestartTurns(ctx, consumed, []string{tp.ID})
+	waitSignal(t, started, "DM continuation did not start")
+	fresh, err := next.PreparePlannedRestart(ctx, "desktop quit")
+	mustNoErr(t, err)
+	if len(fresh.Turns) != 1 || fresh.Turns[0].Channel != store.ChannelDM || fresh.Turns[0].InterruptedMessageID == "" || fresh.Turns[0].InterruptedMessageID == consumed.Turns[1].InterruptedMessageID {
+		t.Fatalf("second exit did not capture the resumed DM: %+v", fresh.Turns)
 	}
 }
 
@@ -307,7 +321,7 @@ func TestRecoverPlannedRestartTurnsSkipsAndResumes(t *testing.T) {
 	if !strings.Contains(cReq.Prompt, "[系统]") || !strings.Contains(cReq.Prompt, "不要重复执行已完成或带副作用的操作") {
 		t.Fatalf("expected system continuation prompt with safety guidance, got:\n%s", cReq.Prompt)
 	}
-	if strings.Contains(cReq.Prompt, "[用户]\n服务更新重启完成") {
+	if strings.Contains(cReq.Prompt, "[用户]\n服务重启完成") {
 		t.Fatalf("continuation message must NOT be disguised as user message:\n%s", cReq.Prompt)
 	}
 
@@ -696,7 +710,7 @@ func TestPlannedRestartTTLExpiryResetsActiveAndCancelReason(t *testing.T) {
 	eng.Wait()
 
 	agentMsg := persistedAgentMessage(t, st, tp.ID)
-	if strings.Contains(agentMsg.ErrorText, "服务更新重启中") || strings.Contains(agentMsg.ErrorText, "restarting for update") {
+	if strings.Contains(agentMsg.ErrorText, "服务即将退出") || strings.Contains(agentMsg.ErrorText, "Service stopping") {
 		t.Fatalf("unexpected planned-restart cancel reason after TTL expiry: %q", agentMsg.ErrorText)
 	}
 }

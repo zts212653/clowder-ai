@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -248,4 +249,38 @@ func (e *Engine) isAgentInActiveDMTurn(topicID, agentID string) bool {
 	defer e.mu.Unlock()
 	s := e.slots[slotKey{topicID: topicID, agentID: strings.TrimSpace(agentID)}]
 	return s != nil && s.busy && s.effectiveChannel() == store.ChannelDM
+}
+
+func (e *Engine) resumePlannedDM(ctx context.Context, turn PlannedRestartTurn, src *store.Message, name string, created map[string]bool) bool {
+	if src == nil || src.Status != store.StatusInterrupted || src.Channel != store.ChannelDM || src.AgentID != turn.AgentID {
+		return false
+	}
+	loc := e.resolvedLocale(ctx)
+	trigger := store.Message{
+		TopicID: turn.TopicID, Channel: store.ChannelDM, RecipientAgentID: turn.AgentID,
+		SenderType: store.SenderSystem, SenderName: i18n.Pick(loc, "系统", "System"), Status: store.StatusComplete,
+		Content: plannedRestartContinuationContent(loc, name), TriggerMessageID: src.ID,
+		RoutingNote: plannedRestartRoutingNote(loc), HopDepth: turn.HopDepth,
+	}
+	if src.PeerTopicID != "" {
+		trigger.PeerTopicID, trigger.PeerTopicTitle, trigger.PeerDirection = src.PeerTopicID, src.PeerTopicTitle, store.PeerDirIn
+	}
+	msg, err := e.store.CreateMessage(ctx, trigger)
+	if err != nil {
+		applog.Warn("engine", "planned_restart.create_dm_failed", "agent", turn.AgentID, "err", err)
+		return false
+	}
+	created[msg.ID] = true
+	e.broker.Publish(turn.TopicID, SSEEvent{Type: "message_created", Data: msg})
+	// A one-way reply deliberately has no recipient. Do not wake its sender again.
+	if err := e.enqueue(queuedTask{
+		topicID: turn.TopicID, agentID: turn.AgentID, trigger: msg,
+		replyChannel: store.ChannelDM, replyToAgentID: src.RecipientAgentID,
+		replyToTopicID: src.PeerTopicID, replyToTopicTitle: src.PeerTopicTitle,
+		routingNote: msg.RoutingNote, hopDepth: turn.HopDepth, resumedSourceMsgID: src.ID,
+	}); err != nil {
+		applog.Warn("engine", "planned_restart.enqueue_dm_failed", "agent", turn.AgentID, "err", err)
+		return false
+	}
+	return true
 }

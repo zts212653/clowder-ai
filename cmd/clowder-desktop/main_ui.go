@@ -180,12 +180,9 @@ func (s *desktopShell) createApplication(safeNotifier *safeNotificationService, 
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 		SingleInstance: singleInst,
-		ShouldQuit: func() bool {
-			s.quitting.Store(true)
-			return true
-		},
-		OnShutdown:   cleanupDesktop,
-		ErrorHandler: onError,
+		ShouldQuit:     s.shouldQuit,
+		OnShutdown:     cleanupDesktop,
+		ErrorHandler:   onError,
 	})
 	s.uiMu.Lock()
 	s.app = newApp
@@ -197,6 +194,18 @@ func (s *desktopShell) createApplication(safeNotifier *safeNotificationService, 
 	// Standard app menu ensures Cmd+C/V/X/A/Z/Q work properly inside macOS WKWebView.
 	newApp.Menu.Set(application.DefaultApplicationMenu())
 	return newApp
+}
+
+func (s *desktopShell) shouldQuit() bool {
+	s.uiMu.Lock()
+	ctrl := s.sysCtrl
+	s.uiMu.Unlock()
+	if !s.quitting.Load() && ctrl != nil {
+		go ctrl.RequestQuit()
+		return false
+	}
+	s.quitting.Store(true)
+	return true
 }
 
 func (s *desktopShell) initMainWindow(app *application.App, backendURL string) {
@@ -510,7 +519,7 @@ func (s *desktopShell) buildTrayMenu(
 	quitItem := trayMenu.Add(dt("退出 Clowder AI", "Quit Clowder AI"))
 	quitItem.OnClick(func(_ *application.Context) {
 		if sysCtrl != nil {
-			sysCtrl.RequestQuit()
+			go sysCtrl.RequestQuit()
 			return
 		}
 		s.quitting.Store(true)

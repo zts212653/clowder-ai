@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
 )
 
@@ -180,5 +182,59 @@ func TestDesktopQuitProtectionSkipsAttachedMode(t *testing.T) {
 	ctrl.RequestQuit()
 	if !quitCalled {
 		t.Fatal("expected attached desktop RequestQuit to quit immediately")
+	}
+}
+
+func TestDesktopSaveAndQuit(t *testing.T) {
+	t.Parallel()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/api/v1/local/planned-restart" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		if requests.Add(1) == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(handoff.PlannedRestartResult{Status: "prepared", CapturedTurns: 1})
+	}))
+	defer server.Close()
+	shell := &desktopShell{}
+	shell.backendCtrl = newDesktopBackendController(&backendTarget{URL: server.URL}, "", "", "", &shell.quitting)
+	ctrl := newDesktopSystemController(shell, nil, nil, nil, nil, nil, nil)
+	quits := 0
+	ctrl.quitAppFn = func() { quits++ }
+	ctrl.quitWithPlannedRestart()
+	if quits != 0 || requests.Load() != 1 {
+		t.Fatal("failed save quit the app")
+	}
+	ctrl.quitWithPlannedRestart()
+	if quits != 1 || requests.Load() != 2 {
+		t.Fatal("successful save did not quit")
+	}
+	ctrl.quitNow()
+	if quits != 2 || requests.Load() != 2 {
+		t.Fatal("direct quit prepared a restart")
+	}
+}
+
+func TestNativeQuitRequiresConfirmation(t *testing.T) {
+	t.Parallel()
+	shell := &desktopShell{}
+	ctrl := newDesktopSystemController(shell, nil, nil, nil, nil, nil, nil)
+	shell.sysCtrl = ctrl
+	checked := make(chan struct{}, 1)
+	ctrl.queryWorkingFn = func() []string { checked <- struct{}{}; return []string{"active"} }
+	if shell.shouldQuit() {
+		t.Fatal("native quit bypassed confirmation")
+	}
+	select {
+	case <-checked:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no active task query")
+	}
+	shell.quitting.Store(true)
+	if !shell.shouldQuit() {
+		t.Fatal("confirmed quit intercepted")
 	}
 }
