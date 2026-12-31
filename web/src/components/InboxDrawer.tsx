@@ -375,7 +375,7 @@ function InboxHandledRow({
     settledState === "custom_reply";
   const isSkipped = settledState === "skipped";
   const isUndone = settledState === "undone";
-  const chipClass = isExecFailed ? "is-error" : isPositive ? "is-approved" : "is-rejected";
+  const chipClass = isExecFailed ? " is-error" : isPositive ? " is-approved" : "";
   const chipText = isExecFailed
     ? L("执行失败", "Failed")
     : settledState === "auto_updated"
@@ -422,7 +422,7 @@ function InboxHandledRow({
           </span>
         </div>
         <div className="inbox-item-meta">
-          <span className={`inbox-kind-chip ${chipClass}`}>
+          <span className={`inbox-kind-chip${chipClass}`}>
             {isPositive ? (
               <Check size={10} />
             ) : isUndone ? (

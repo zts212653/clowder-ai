@@ -300,7 +300,7 @@ function CompanionMemoryMetaSection({
         </div>
       </div>
 
-      <div className="comp-inset-group">
+      <div>
         <div className="comp-inset-row">
           <div className="comp-inset-text">
             <span className="comp-inset-title">{L("允许主猫自动更新", "Allow Main Cat auto-updates")}</span>
