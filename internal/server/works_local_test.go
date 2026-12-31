@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -427,14 +428,25 @@ func BenchmarkPublishWorkFromLocal(b *testing.B) {
 			}
 			srcPath := filepath.Join(b.TempDir(), "bench.mp4")
 			createSizedVideoStub(b, srcPath, sizeMiB*1024*1024)
-			raw, _ := json.Marshal(map[string]any{"topicId": tp.ID, "path": srcPath, "slug": "bench-video", "silent": true})
 			h := srv.Handler()
 			// Warm up HTTP routing, SQLite statements/WAL, and initial work row creation so
 			// small-N streaming runs (e.g. 512MiB) measure steady-state allocations.
-			postJSON(b, h, "/api/v1/works/from-local", raw, http.StatusCreated, nil, withLocal)
+			warmupRaw, _ := json.Marshal(map[string]any{"topicId": tp.ID, "path": srcPath, "slug": "bench-video-warmup", "silent": true})
+			postJSON(b, h, "/api/v1/works/from-local", warmupRaw, http.StatusCreated, nil, withLocal)
+			// Use a distinct slug per iteration so B/op measures O(1) streaming publish rather
+			// than O(b.N) version-history accumulation that drifts with CI runner speed.
+			payloads := make([][]byte, b.N)
+			for i := 0; i < b.N; i++ {
+				payloads[i], _ = json.Marshal(map[string]any{
+					"topicId": tp.ID,
+					"path":    srcPath,
+					"slug":    fmt.Sprintf("bench-video-%d", i),
+					"silent":  true,
+				})
+			}
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				postJSON(b, h, "/api/v1/works/from-local", raw, http.StatusCreated, nil, withLocal)
+				postJSON(b, h, "/api/v1/works/from-local", payloads[i], http.StatusCreated, nil, withLocal)
 			}
 		})
 	}

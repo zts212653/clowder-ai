@@ -174,13 +174,14 @@ func (s *Store) listTopicsQuery(ctx context.Context, whereClause, orderClause st
 	// Cap the pointer slice by prefetchCap or the requested page size, and grow it
 	// lazily on the first row so empty lists stay allocation-light.
 	var ptrs []*Topic
+	var scan topicScanScratch
 	capHint := prefetchCap
 	if opts.Limit > 0 && opts.Limit < capHint {
 		capHint = opts.Limit
 	}
 	for rows.Next() {
-		t, err := scanTopicPtr(rows)
-		if err != nil {
+		t := &Topic{}
+		if err := scan.scanInto(rows, t); err != nil {
 			return nil, err
 		}
 		t.Rev = rev
@@ -218,14 +219,15 @@ func (s *Store) getTopicsByIDs(ctx context.Context, ids []string) ([]Topic, erro
 			return nil, err
 		}
 		rev := s.rev.Load()
+		var scan topicScanScratch
 		for rows.Next() {
-			tp, err := scanTopic(rows)
-			if err != nil {
+			topics = append(topics, Topic{})
+			tp := &topics[len(topics)-1]
+			if err := scan.scanInto(rows, tp); err != nil {
 				_ = rows.Close()
 				return nil, err
 			}
 			tp.Rev = rev
-			topics = append(topics, tp)
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close()
@@ -710,50 +712,60 @@ func normalizeAgentEfforts(in map[string]string) map[string]string {
 	return out
 }
 
-func scanTopic(r scanner) (Topic, error) {
-	t, err := scanTopicPtr(r)
-	if err != nil {
-		return Topic{}, err
-	}
-	return *t, nil
+type topicScanScratch struct {
+	statusRaw, prefRaw, effortsRaw, archivedRaw, createdRaw, updatedRaw, lastActivityRaw string
+	endlessMode, pinned, muted                                                           int
+	dest                                                                                 [31]any
 }
 
-func scanTopicPtr(r scanner) (*Topic, error) {
-	t := &Topic{}
-	var statusRaw, prefRaw, effortsRaw, archivedRaw, createdRaw, updatedRaw, lastActivityRaw string
-	var endlessMode, pinned, muted int
-	err := r.Scan(
-		&t.GroupName, &t.ID, &t.Title, &t.TitleSource, &t.ExternalKey, &t.ScheduleID, &statusRaw, &t.StatusNote, &t.NeedsReplyNote, &t.LastReadSeq, &t.UnreadCount,
-		&t.LeadAgentID, &endlessMode, &t.EndlessRounds, &t.EndlessGoal, &t.EndlessGoalSource, &t.SourceTopicID, &t.IsSubtopic, &t.SourceMessageID, &t.SpawnDepth, &t.ReturnTopicID, &t.ReturnAgentID, &prefRaw, &effortsRaw, &pinned, &muted, &t.SortOrder, &archivedRaw, &createdRaw, &updatedRaw, &lastActivityRaw,
-	)
-	if err != nil {
-		return nil, err
+func (s *topicScanScratch) scanInto(r scanner, t *Topic) error {
+	s.dest = [31]any{
+		&t.GroupName, &t.ID, &t.Title, &t.TitleSource, &t.ExternalKey, &t.ScheduleID, &s.statusRaw, &t.StatusNote, &t.NeedsReplyNote, &t.LastReadSeq, &t.UnreadCount,
+		&t.LeadAgentID, &s.endlessMode, &t.EndlessRounds, &t.EndlessGoal, &t.EndlessGoalSource, &t.SourceTopicID, &t.IsSubtopic, &t.SourceMessageID, &t.SpawnDepth, &t.ReturnTopicID, &t.ReturnAgentID, &s.prefRaw, &s.effortsRaw, &s.pinned, &s.muted, &t.SortOrder, &s.archivedRaw, &s.createdRaw, &s.updatedRaw, &s.lastActivityRaw,
 	}
-	t.Status = TopicStatus(statusRaw)
-	t.EndlessMode = endlessMode != 0
+	if err := r.Scan(s.dest[:]...); err != nil {
+		return err
+	}
+	t.Status = TopicStatus(s.statusRaw)
+	t.EndlessMode = s.endlessMode != 0
 	t.PreferredAgentIDs = []string{}
-	t.AgentEfforts = map[string]string{}
 	t.Projects = []Project{}
-	unmarshalJSON(prefRaw, &t.PreferredAgentIDs)
-	unmarshalJSON(effortsRaw, &t.AgentEfforts)
-	t.AgentEfforts = normalizeAgentEfforts(t.AgentEfforts)
-	t.Pinned = pinned != 0
-	t.Muted = muted != 0
-	if strings.TrimSpace(archivedRaw) != "" {
+	if s.prefRaw != "" && s.prefRaw != "[]" {
+		unmarshalJSON(s.prefRaw, &t.PreferredAgentIDs)
+	}
+	if s.effortsRaw == "" || s.effortsRaw == "{}" {
+		t.AgentEfforts = map[string]string{}
+	} else {
+		var raw map[string]string
+		unmarshalJSON(s.effortsRaw, &raw)
+		t.AgentEfforts = normalizeAgentEfforts(raw)
+	}
+	t.Pinned = s.pinned != 0
+	t.Muted = s.muted != 0
+	if strings.TrimSpace(s.archivedRaw) != "" {
 		t.Archived = true
-		if parsed, pErr := time.Parse(time.RFC3339Nano, archivedRaw); pErr == nil {
+		if parsed, pErr := time.Parse(time.RFC3339Nano, s.archivedRaw); pErr == nil {
 			t.ArchivedAt = &parsed
 		}
 	}
-	t.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdRaw)
-	t.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedRaw)
-	if strings.TrimSpace(lastActivityRaw) != "" {
-		if parsed, pErr := time.Parse(time.RFC3339Nano, lastActivityRaw); pErr == nil {
+	t.CreatedAt, _ = time.Parse(time.RFC3339Nano, s.createdRaw)
+	t.UpdatedAt, _ = time.Parse(time.RFC3339Nano, s.updatedRaw)
+	if strings.TrimSpace(s.lastActivityRaw) != "" {
+		if parsed, pErr := time.Parse(time.RFC3339Nano, s.lastActivityRaw); pErr == nil {
 			t.LastActivityAt = parsed
 		}
 	}
 	if t.LastActivityAt.IsZero() {
 		t.LastActivityAt = t.UpdatedAt
+	}
+	return nil
+}
+
+func scanTopic(r scanner) (Topic, error) {
+	var t Topic
+	var scan topicScanScratch
+	if err := scan.scanInto(r, &t); err != nil {
+		return Topic{}, err
 	}
 	return t, nil
 }

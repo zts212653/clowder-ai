@@ -44,6 +44,8 @@ type acpEventParser struct {
 	turnHasActivity   bool   // true once emitted prose, non-empty thinking, tool events, or images occur in this turn
 	pendingWarn       []byte // buffered error candidate (trailing "⚠..." / error-prefix line or whole-turn standalone intercept)
 	pendingIntercept  bool   // true when pendingWarn buffers a whole-turn standalone intercept candidate
+	updateEnv         acpUpdateEnvelope
+	updateInner       acpSessionUpdate
 }
 
 // acpContent decodes the common text chunk form ({"text": "..."} or "...") directly
@@ -99,36 +101,47 @@ type acpSessionUpdate struct {
 	Tool          string          `json:"tool"`
 	Kind          string          `json:"kind"`
 	Status        string          `json:"status"`
-	Model         string          `json:"model"`
 	RawInput      json.RawMessage `json:"rawInput"`
 	RawOutput     json.RawMessage `json:"rawOutput"`
 	Content       acpContent      `json:"content"`
 	Locations     []struct {
 		Path string `json:"path"`
 	} `json:"locations"`
-	InputTokens       int             `json:"inputTokens"`
-	OutputTokens      int             `json:"outputTokens"`
-	CachedReadTokens  int             `json:"cachedReadTokens"`
-	CachedInputTokens int             `json:"cachedInputTokens"`
-	CacheReadTokens   int             `json:"cacheReadTokens"`
-	CachedWriteTokens int             `json:"cachedWriteTokens"`
-	CacheWriteTokens  int             `json:"cacheWriteTokens"`
-	ReasoningTokens   int             `json:"reasoningTokens"`
-	ThoughtTokens     int             `json:"thoughtTokens"`
-	CostUSD           float64         `json:"costUsd"`
-	Cost              float64         `json:"cost"`
-	APIDurationMS     int64           `json:"apiDurationMs"`
-	DurationMS        int64           `json:"durationMs"`
-	CompactionID      string          `json:"compactionId"`
-	Summary           json.RawMessage `json:"summary"`
-	SummaryPreview    string          `json:"summary_preview"`
-	Error             json.RawMessage `json:"error"`
-	Reason            string          `json:"reason"`
-	TokensUsed        int             `json:"tokens_used"`
-	TokensBefore      int             `json:"tokens_before"`
-	TokensAfter       int             `json:"tokens_after"`
-	ElapsedMS         int64           `json:"elapsed_ms"`
-	Meta              map[string]any  `json:"_meta"`
+}
+
+type acpUpdateEnvelope struct {
+	SessionID      string            `json:"sessionId"`
+	SessionIDSnake string            `json:"session_id"`
+	Update         *acpSessionUpdate `json:"update"`
+}
+
+type acpUsageUpdate struct {
+	Model string         `json:"model"`
+	Meta  map[string]any `json:"_meta"`
+	acpPromptUsage
+}
+
+type acpSessionInfoUpdate struct {
+	Meta map[string]any `json:"_meta"`
+}
+
+func decodeACPUpdateBody[T any](params json.RawMessage, hasNested bool) (T, bool) {
+	if hasNested {
+		var env struct {
+			Update T `json:"update"`
+		}
+		if json.Unmarshal(params, &env) != nil {
+			var zero T
+			return zero, false
+		}
+		return env.Update, true
+	}
+	var flat T
+	if json.Unmarshal(params, &flat) != nil {
+		var zero T
+		return zero, false
+	}
+	return flat, true
 }
 
 func emitACPPromptResultUsage(result json.RawMessage, fallbackModel string, emit func(Event)) {
@@ -416,26 +429,23 @@ func (p *acpEventParser) ensureMaps() {
 }
 
 func (p *acpEventParser) HandleUpdate(params json.RawMessage, wantSessionID string, emit func(Event)) {
-	var outer struct {
-		SessionID      string            `json:"sessionId"`
-		SessionIDSnake string            `json:"session_id"`
-		Update         *acpSessionUpdate `json:"update"`
-		acpSessionUpdate
-	}
-	if err := json.Unmarshal(params, &outer); err != nil {
+	p.updateInner = acpSessionUpdate{}
+	p.updateEnv = acpUpdateEnvelope{Update: &p.updateInner}
+	if err := json.Unmarshal(params, &p.updateEnv); err != nil {
 		return
 	}
-	sid := firstNonEmptyStr(outer.SessionID, outer.SessionIDSnake)
+	sid := firstNonEmptyStr(p.updateEnv.SessionID, p.updateEnv.SessionIDSnake)
 	if wantSessionID != "" && sid != "" && sid != wantSessionID {
 		return
 	}
 
-	u := outer.Update
-	if u == nil {
-		u = &outer.acpSessionUpdate
-	}
-	if u.SessionUpdate == "" {
-		return
+	hasNested := p.updateEnv.Update != nil && p.updateEnv.Update.SessionUpdate != ""
+	u := &p.updateInner
+	if !hasNested {
+		p.updateInner = acpSessionUpdate{}
+		if err := json.Unmarshal(params, u); err != nil || u.SessionUpdate == "" {
+			return
+		}
 	}
 
 	switch u.SessionUpdate {
@@ -468,23 +478,29 @@ func (p *acpEventParser) HandleUpdate(params json.RawMessage, wantSessionID stri
 		p.flushPending(emit, true)
 		p.handleToolCallUpdate(u, emit)
 	case "usage_update":
-		p.handleUsageUpdate(u, emit)
+		if usage, ok := decodeACPUpdateBody[acpUsageUpdate](params, hasNested); ok {
+			p.handleUsageUpdate(&usage, emit)
+		}
 	case "compaction_update":
 		p.flushPending(emit, true)
-		p.handleCompactionUpdate(u, emit)
+		if comp, ok := decodeACPUpdateBody[acpCompactionUpdate](params, hasNested); ok {
+			p.handleCompactionUpdate(&comp, emit)
+		}
 	case "compaction_summary_chunk":
 		p.flushPending(emit, true)
 		p.handleCompactionSummaryChunk(u, emit)
 	case "session_info_update":
-		if u.Meta != nil {
-			if raw, ok := u.Meta["opencode/compaction"]; ok {
+		if info, ok := decodeACPUpdateBody[acpSessionInfoUpdate](params, hasNested); ok && info.Meta != nil {
+			if raw, ok := info.Meta["opencode/compaction"]; ok {
 				p.flushPending(emit, true)
 				p.handleOpenCodeMetaCompaction(raw, emit)
 			}
 		}
 	case "auto_compact_started", "auto_compact_completed", "auto_compact_failed", "auto_compact_cancelled":
 		p.flushPending(emit, true)
-		p.handleGrokAutoCompact(u, emit)
+		if comp, ok := decodeACPUpdateBody[acpCompactionUpdate](params, hasNested); ok {
+			p.handleGrokAutoCompact(u.SessionUpdate, &comp, emit)
+		}
 	}
 }
 
@@ -656,7 +672,7 @@ func (p *acpEventParser) resolveReadToolImage(u *acpSessionUpdate) *ToolImage {
 	}
 }
 
-func (p *acpEventParser) handleUsageUpdate(u *acpSessionUpdate, emit func(Event)) {
+func (p *acpEventParser) handleUsageUpdate(u *acpUsageUpdate, emit func(Event)) {
 	// Skip subagent-scoped duplicate usage frames when parent context is reported separately.
 	if u.Meta != nil {
 		if _, isSub := u.Meta["cognition.ai/subagent_context"]; isSub {

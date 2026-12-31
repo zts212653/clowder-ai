@@ -142,12 +142,13 @@ func decorateWorkURLs(w *store.Work) {
 	if w == nil {
 		return
 	}
+	prefix := "/api/v1/works/" + url.PathEscape(w.ID) + "/versions/"
 	if w.Latest != nil {
-		w.Latest.RawURL = fmt.Sprintf("/api/v1/works/%s/versions/%d/raw", url.PathEscape(w.ID), w.Latest.Version)
+		w.Latest.RawURL = prefix + strconv.Itoa(w.Latest.Version) + "/raw"
 		w.Latest.ItemCount = workVersionItemCount(*w.Latest)
 	}
 	for i := range w.Versions {
-		w.Versions[i].RawURL = fmt.Sprintf("/api/v1/works/%s/versions/%d/raw", url.PathEscape(w.ID), w.Versions[i].Version)
+		w.Versions[i].RawURL = prefix + strconv.Itoa(w.Versions[i].Version) + "/raw"
 		w.Versions[i].ItemCount = workVersionItemCount(w.Versions[i])
 	}
 }
@@ -378,13 +379,27 @@ func (s *Server) finalizeWorkPublication(ctx context.Context, topicID, agentID, 
 	if topicID != "" && !silent {
 		s.attachWorkCardToTopic(ctx, topicID, agentID, agentName, &work, &ver)
 	}
-	if fullWork, gErr := s.store.GetWork(ctx, work.ID); gErr == nil {
-		work = fullWork
+	if work.LatestVersion <= 1 {
+		vCopy := ver
+		work.Latest = &vCopy
+		work.Versions = []store.WorkVersion{ver}
+	} else if versions, vErr := s.store.ListWorkVersions(ctx, work.ID); vErr == nil {
+		work.Versions = versions
+		if len(versions) > 0 {
+			vCopy := versions[0]
+			work.Latest = &vCopy
+		}
 	}
 	s.decorateWork(&work)
-	cache := map[string]string{}
-	decorateWorkSource(&work, true, cache)
-	decorateWorkVersionSource(&ver, true, cache)
+	if len(work.Versions) == 1 && work.Latest != nil && work.Latest.SourcePath == ver.SourcePath && work.Versions[0].SourcePath == ver.SourcePath {
+		decorateWorkVersionSource(&ver, true, nil)
+		work.Latest.SourceStatus = ver.SourceStatus
+		work.Versions[0].SourceStatus = ver.SourceStatus
+	} else {
+		cache := map[string]string{}
+		decorateWorkSource(&work, true, cache)
+		decorateWorkVersionSource(&ver, true, cache)
+	}
 	s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{Type: "work_published", Data: work})
 	if open {
 		s.publishWorkOpenEvent(work, ver.Version, topicID)
