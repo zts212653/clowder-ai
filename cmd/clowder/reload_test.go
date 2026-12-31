@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -28,9 +27,7 @@ func TestHotReloadPreservesRunningSession(t *testing.T) {
 	binNew := buildVersionedTestBinary(t, tmpDir, "v2.0.0-new")
 
 	dbPath := filepath.Join(tmpDir, "clowder.db")
-	fakeHome := filepath.Join(tmpDir, "home")
-	_ = os.MkdirAll(fakeHome, 0o755)
-	isolatedEnv := append(os.Environ(), "HOME="+fakeHome)
+	isolatedEnv := isolatedCLITestEnv(t)
 
 	// Start old server on an ephemeral loopback port.
 	oldCmd := exec.Command(binOld, "serve", "--addr", "127.0.0.1:0", "--data", dbPath)
@@ -200,9 +197,7 @@ func TestHotReloadChainedPreservesRunningSession(t *testing.T) {
 	binV3 := buildVersionedTestBinary(t, tmpDir, "v3.0.0")
 
 	dbPath := filepath.Join(tmpDir, "clowder.db")
-	fakeHome := filepath.Join(tmpDir, "home")
-	_ = os.MkdirAll(fakeHome, 0o755)
-	isolatedEnv := append(os.Environ(), "HOME="+fakeHome)
+	isolatedEnv := isolatedCLITestEnv(t)
 
 	v1Cmd := exec.Command(binV1, "serve", "--addr", "127.0.0.1:0", "--data", dbPath)
 	v1Cmd.Env = append(append([]string(nil), isolatedEnv...), "CLOWDER_MOCK_DELAY_MS=2200")

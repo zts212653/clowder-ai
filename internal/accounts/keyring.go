@@ -14,7 +14,10 @@ import (
 	"unicode/utf8"
 )
 
-var errKeyringUnsupported = errors.New("os keyring not supported on this platform")
+var (
+	errKeyringUnsupported = errors.New("os keyring not supported on this platform")
+	disableHostKeychain   bool
+)
 
 // readKeyring retrieves a secret stored in the host OS credential store for (service, account).
 // It is strictly gated by m.allowKeychain so unit tests never leak into the developer's host store.

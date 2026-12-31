@@ -254,3 +254,44 @@ func TestOpenCodeGoUsageRefreshSharesWithSettings(t *testing.T) {
 	}
 	t.Fatal("missing provider")
 }
+
+func TestOpenCodeGoProbeRespectsCallerCancellationDuringDrain(t *testing.T) {
+	t.Parallel()
+	m, _ := newIsolatedProviderManager(t)
+	ctx := context.Background()
+	if _, err := m.CreateProvider(ctx, CreateAPIProviderRequest{Preset: "opencode-go", APIKey: "oc_sk_0123456789"}); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	m.httpClient = &http.Client{Transport: goProbeRedirect{srv.URL}}
+
+	reqCtx, cancel := context.WithCancel(ctx)
+	done := make(chan bool, 1)
+	go func() {
+		_, handled := m.ProbeBoundOpenCodeGo(reqCtx)
+		done <- handled
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		cancel()
+		t.Fatal("expected OpenCode Go probe to start")
+	}
+
+	cancel()
+	select {
+	case handled := <-done:
+		if !handled {
+			t.Fatal("expected ProbeBoundOpenCodeGo to report handled=true on cancellation")
+		}
+	case <-time.After(500 * time.Millisecond):
+		m.Close()
+		t.Fatal("ProbeBoundOpenCodeGo ignored caller cancellation and blocked drain")
+	}
+	m.Close()
+}

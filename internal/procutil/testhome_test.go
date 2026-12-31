@@ -3,6 +3,7 @@ package procutil
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -59,5 +60,53 @@ func TestIsolateTestHomeUnlessSkipsForHelperEnv(t *testing.T) {
 	defer cleanup()
 	if got := HostHomeDir(); !SamePath(got, origHost) {
 		t.Fatalf("helper env must skip home isolation, got %q want %q", got, origHost)
+	}
+}
+
+func TestIsolatedTestEnvSanitizesHostPathsAndSecrets(t *testing.T) {
+	t.Parallel()
+	homeDir := t.TempDir()
+	binDir := t.TempDir()
+	base := []string{
+		"HOME=/real/home",
+		"USERPROFILE=/real/win",
+		"HOMEDRIVE=C:",
+		`HOMEPATH=\Users\dev`,
+		"Path=/usr/bin:/opt/homebrew/bin",
+		"CURSOR_CONFIG_DIR=/real/.cursor",
+		"KERNEL_CONFIG_DIR=/real/.codeartsdoer",
+		"CODEX_HOME=/real/.codex",
+		"DEEPSEEK_API_KEY=sk-secret",
+		"CLOWDER_API_URL=http://127.0.0.1:3030",
+		"FUTURE_CLI_HOME=/real/.future",
+		"TMPDIR=/var/tmp",
+		`SystemRoot=C:\Windows`,
+	}
+	got := IsolatedTestEnv(base, homeDir, binDir, "CLOWDER_MOCK_DELAY_MS=500")
+	m := make(map[string]string, len(got))
+	pathCount := 0
+	for _, kv := range got {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(k, "PATH") {
+			pathCount++
+		}
+		m[k] = v
+	}
+	if pathCount != 1 || m["PATH"] != binDir {
+		t.Fatalf("expected single PATH=%q, got count=%d path=%q", binDir, pathCount, m["PATH"])
+	}
+	if m["HOME"] != homeDir || m["USERPROFILE"] != homeDir {
+		t.Fatalf("expected redirected home %q, got HOME=%q USERPROFILE=%q", homeDir, m["HOME"], m["USERPROFILE"])
+	}
+	if m["TMPDIR"] != "/var/tmp" || m["SystemRoot"] != `C:\Windows` || m["CLOWDER_MOCK_DELAY_MS"] != "500" {
+		t.Fatalf("unexpected allowlisted/extra vars: %+v", m)
+	}
+	for _, stripped := range []string{"HOMEDRIVE", "HOMEPATH", "CURSOR_CONFIG_DIR", "KERNEL_CONFIG_DIR", "CODEX_HOME", "DEEPSEEK_API_KEY", "CLOWDER_API_URL", "FUTURE_CLI_HOME"} {
+		if _, exists := m[stripped]; exists {
+			t.Fatalf("expected %s excluded from allowlisted isolated env", stripped)
+		}
 	}
 }

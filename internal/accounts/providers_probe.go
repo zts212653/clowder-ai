@@ -94,41 +94,55 @@ func (m *Manager) probeProviderKey(ctx context.Context, providerID, keyID string
 }
 
 func (m *Manager) probeGoKey(ctx context.Context, p APIProvider, k APIProviderKey, fromSettings bool) (APIProviderKeyProbe, error) {
+	if err := ctx.Err(); err != nil {
+		return APIProviderKeyProbe{}, err
+	}
 	cacheKey := providerKeyProbeCacheKey(p.ID, k.ID)
 	m.mu.Lock()
-	if f := m.goKeyFlights[cacheKey]; f != nil {
+	if m.closed {
 		m.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return APIProviderKeyProbe{}, ctx.Err()
-		case <-f.done:
-			return f.probe, nil
+		return APIProviderKeyProbe{}, context.Canceled
+	}
+	f := m.goKeyFlights[cacheKey]
+	if f == nil {
+		if m.goKeyFlights == nil {
+			m.goKeyFlights = make(map[string]*goKeyFlight)
 		}
+		f = &goKeyFlight{done: make(chan struct{})}
+		m.goKeyFlights[cacheKey] = f
+		m.bgWG.Add(1)
+		go func() {
+			defer m.bgWG.Done()
+			probe := m.probeProviderKeyHTTP(m.backgroundCtx(), p, k.APIKey)
+			m.mu.Lock()
+			// Both entry points publish this same result. A failed attempt has no new reading.
+			if prev := m.providerProbes[cacheKey]; probe.Error != "" && len(prev.Windows) > 0 {
+				probe.Windows = prev.Windows
+				probe.ReadAt = prev.ReadAt
+			}
+			f.probe = probe
+			if !m.closed {
+				m.providerProbes[cacheKey] = probe
+			}
+			notify := m.directQuotaObserver
+			closed := m.closed
+			delete(m.goKeyFlights, cacheKey)
+			m.mu.Unlock()
+			if fromSettings && notify != nil && !closed && m.backgroundCtx().Err() == nil {
+				if active, base := m.ActiveAPIProviderKey(p.Preset); active == k.APIKey && usage.IsOpenCodeGoURL(base) {
+					notify(goKeyCard(probe))
+				}
+			}
+			close(f.done)
+		}()
 	}
-	if m.goKeyFlights == nil {
-		m.goKeyFlights = make(map[string]*goKeyFlight)
-	}
-	f := &goKeyFlight{done: make(chan struct{})}
-	m.goKeyFlights[cacheKey] = f
 	m.mu.Unlock()
-	f.probe = m.probeProviderKeyHTTP(m.backgroundCtx(), p, k.APIKey)
-	m.mu.Lock()
-	// Both entry points publish this same result. A failed attempt has no new reading.
-	if prev := m.providerProbes[cacheKey]; f.probe.Error != "" && len(prev.Windows) > 0 {
-		f.probe.Windows = prev.Windows
-		f.probe.ReadAt = prev.ReadAt
+	select {
+	case <-ctx.Done():
+		return APIProviderKeyProbe{}, ctx.Err()
+	case <-f.done:
+		return f.probe, nil
 	}
-	m.providerProbes[cacheKey] = f.probe
-	notify := m.directQuotaObserver
-	delete(m.goKeyFlights, cacheKey)
-	close(f.done)
-	m.mu.Unlock()
-	if fromSettings && notify != nil {
-		if active, base := m.ActiveAPIProviderKey(p.Preset); active == k.APIKey && usage.IsOpenCodeGoURL(base) {
-			notify(goKeyCard(f.probe))
-		}
-	}
-	return f.probe, nil
 }
 
 func goKeyCard(probe APIProviderKeyProbe) usage.QuotaCard {

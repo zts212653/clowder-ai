@@ -812,12 +812,18 @@ func TestAutoProvisionAndSyncInstalledAgents(t *testing.T) {
 
 	// 1. Blank machine with 0 detected CLIs stays empty (does not fabricate broken agents)
 	// and does not permanently lock out future first-run provisioning.
+	if need, err := s.NeedsAutoProvisionAgents(ctx); err != nil || !need {
+		t.Fatalf("NeedsAutoProvisionAgents on blank store = (%v, %v), want (true, nil)", need, err)
+	}
 	created, err := s.AutoProvisionAgents(ctx, nil)
 	if err != nil {
 		t.Fatalf("AutoProvisionAgents(nil): %v", err)
 	}
 	if len(created) != 0 {
 		t.Fatalf("expected 0 agents when no CLI detected, got %+v", created)
+	}
+	if need, err := s.NeedsAutoProvisionAgents(ctx); err != nil || !need {
+		t.Fatalf("NeedsAutoProvisionAgents after empty probe = (%v, %v), want (true, nil)", need, err)
 	}
 	agents, err := s.ListAgents(ctx)
 	if err != nil || len(agents) != 0 {
@@ -841,10 +847,16 @@ func TestAutoProvisionAndSyncInstalledAgents(t *testing.T) {
 	}
 
 	// 3. If user deletes all agents later, restarting must NOT resurrect them.
+	if need, err := s.NeedsAutoProvisionAgents(ctx); err != nil || need {
+		t.Fatalf("NeedsAutoProvisionAgents with existing agents = (%v, %v), want (false, nil)", need, err)
+	}
 	for _, a := range created {
 		if err := s.DeleteAgent(ctx, a.ID); err != nil {
 			t.Fatalf("delete %s: %v", a.ID, err)
 		}
+	}
+	if need, err := s.NeedsAutoProvisionAgents(ctx); err != nil || need {
+		t.Fatalf("NeedsAutoProvisionAgents after deleting seeded agents = (%v, %v), want (false, nil)", need, err)
 	}
 	recreated, err := s.AutoProvisionAgents(ctx, []string{"claude", "codex"})
 	if err != nil {

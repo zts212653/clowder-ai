@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -453,5 +455,55 @@ func TestLocalServerClearPlannedRestartEndpoint(t *testing.T) {
 	}
 	if raw, err := inst.st.GetSetting(ctx, engine.PlannedRestartSettingKey); err != nil || raw != "" {
 		t.Fatalf("expected manifest deleted after ClearPlannedRestart, got raw=%q err=%v", raw, err)
+	}
+}
+
+func TestStartSkipsCLIProbeWhenAlreadyProvisionedOrSeeded(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	var probeCalls atomic.Int32
+	origDetect := detectReadyAdaptersFn
+	detectReadyAdaptersFn = func(context.Context) ([]string, []string, []string) {
+		probeCalls.Add(1)
+		return nil, []string{"kimi"}, []string{"kimi"}
+	}
+	defer func() { detectReadyAdaptersFn = origDetect }()
+
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "seeded.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := st.CreateAgent(ctx, store.Agent{
+		ID: "existing-agent", Name: "existing", DisplayName: "Existing", Adapter: "mock", Available: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+
+	// 1. Non-empty DB startup must not probe CLIs or emit misleading skip logs.
+	inst1, err := Start(ctx, Options{Addr: "127.0.0.1:0", DataPath: dbPath, Version: "test", SkipHandoverTake: true})
+	if err != nil {
+		t.Fatalf("Start non-empty DB: %v", err)
+	}
+	if err := inst1.st.DeleteAgent(ctx, created.ID); err != nil {
+		_ = inst1.Close(ctx)
+		t.Fatal(err)
+	}
+	_ = inst1.Close(ctx)
+
+	// 2. Empty DB with agents_auto_seeded="1" must also skip CLI probing on restart.
+	inst2, err := Start(ctx, Options{Addr: "127.0.0.1:0", DataPath: dbPath, Version: "test", SkipHandoverTake: true})
+	if err != nil {
+		t.Fatalf("Start seeded empty DB: %v", err)
+	}
+	_ = inst2.Close(ctx)
+
+	if got := probeCalls.Load(); got != 0 {
+		t.Fatalf("expected 0 CLI probes on initialized/seeded DB startups, got %d", got)
+	}
+	if rawLog, err := os.ReadFile(LogPath(dbPath)); err == nil && strings.Contains(string(rawLog), "skipped auto-provisioning") {
+		t.Fatalf("unexpected auto-provision skip log on already-initialized DB:\n%s", string(rawLog))
 	}
 }

@@ -108,35 +108,36 @@ func TestHandoverTimeoutAbortsPredecessorWhenSuccessorKeepsLock(t *testing.T) {
 	}
 }
 
-func TestSuccessorAbortsStartupWhenPredecessorClosesHandoverBeforeAck(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "clowder.db")
-
+func openPeerHandoverOffer(t *testing.T, dir, dbPath string) (net.Listener, *handoff.Offer) {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	defer ln.Close()
-	tcpLn := ln.(*net.TCPListener)
-
+	t.Cleanup(func() { _ = ln.Close() })
 	offer, err := handoff.Open(dir, dbPath)
 	if err != nil {
 		t.Fatalf("handoff.Open: %v", err)
 	}
-	defer offer.Close()
-
-	// Rewrite pointer PID to a distinct live PID so Take() does not skip self.
+	t.Cleanup(offer.Close)
 	ptrPath := filepath.Join(dir, "handover.json")
 	ptrRaw, err := os.ReadFile(ptrPath)
 	if err != nil {
 		t.Fatalf("read handover.json: %v", err)
 	}
-	// Replace self PID with parent PID.
-	updated := replaceFirstPID(string(ptrRaw), os.Getpid(), os.Getppid())
-	if err := os.WriteFile(ptrPath, []byte(updated), 0o600); err != nil {
+	if err := os.WriteFile(ptrPath, []byte(replaceFirstPID(string(ptrRaw), os.Getpid(), os.Getppid())), 0o600); err != nil {
 		t.Fatalf("write handover.json: %v", err)
 	}
+	return ln, offer
+}
+
+func TestSuccessorAbortsStartupWhenPredecessorClosesHandoverBeforeAck(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "clowder.db")
+
+	ln, offer := openPeerHandoverOffer(t, dir, dbPath)
+	tcpLn := ln.(*net.TCPListener)
 
 	// Predecessor accepts, gives listener FD, then immediately closes connection
 	// (simulating HandshakeTimeout) BEFORE successor calls Ack().
@@ -562,5 +563,52 @@ func TestHandoverStartDefersDispatchUntilWiredAndAcked(t *testing.T) {
 	}
 	if qs, err := inst.st.GetTopicQueueState(ctx, tp.ID); err != nil || len(qs.Items) != 0 {
 		t.Fatalf("expected persisted queue drained after Ack & wiring, got qs=%+v err=%v", qs, err)
+	}
+}
+
+func TestHandoverStartSkipsCLIProbeEvenOnBlankDB(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	var probeCalls atomic.Int32
+	origDetect := detectReadyAdaptersFn
+	detectReadyAdaptersFn = func(context.Context) ([]string, []string, []string) {
+		probeCalls.Add(1)
+		return nil, []string{"kimi"}, []string{"kimi"}
+	}
+	defer func() { detectReadyAdaptersFn = origDetect }()
+
+	ctx, dir := context.Background(), t.TempDir()
+	dbPath := filepath.Join(dir, "blank-handover.db")
+	ln, offer := openPeerHandoverOffer(t, dir, dbPath)
+
+	ackDone := make(chan error, 1)
+	go func() {
+		aCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		conn, err := offer.Accept(aCtx)
+		if err != nil {
+			ackDone <- err
+			return
+		}
+		defer conn.Close()
+		f, err := ln.(*net.TCPListener).File()
+		if err != nil {
+			ackDone <- err
+			return
+		}
+		_ = conn.Give(f, handoff.Meta{Addr: ln.Addr().String(), PID: os.Getppid(), Version: "old"})
+		_ = f.Close()
+		ackDone <- conn.AwaitAck(5 * time.Second)
+	}()
+
+	inst, err := Start(ctx, Options{Addr: ln.Addr().String(), DataPath: dbPath, Version: "new"})
+	if err != nil {
+		t.Fatalf("Start handover: %v", err)
+	}
+	defer inst.Close(ctx)
+	if err := <-ackDone; err != nil {
+		t.Fatalf("AwaitAck: %v", err)
+	}
+	if !inst.TookOver() || probeCalls.Load() != 0 {
+		t.Fatalf("tookOver=%v probeCalls=%d, want true / 0", inst.TookOver(), probeCalls.Load())
 	}
 }

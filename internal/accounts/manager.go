@@ -198,7 +198,7 @@ func NewManager(vaultPath string) *Manager {
 		traeCLIHomeFn:        defaultTraeCLIHome,
 		codeartsConfigDirFn:  defaultCodeArtsConfigDir,
 		magpieLoginsPathFn:   defaultMagpieLoginsPath,
-		allowKeychain:        flag.Lookup("test.v") == nil,
+		allowKeychain:        !disableHostKeychain && flag.Lookup("test.v") == nil,
 		writeVaultFn:         writeFileAtomic,
 		removeProfileFn:      procutil.RemoveAll,
 		runCmdFn:             runCmdDefault,

@@ -417,7 +417,13 @@ func quotaCapabilities(snap accounts.ListSnapshot) map[string]accounts.AdapterCa
 }
 
 func (a accountQuotaSource) RefreshAccountQuotas(ctx context.Context, provider, accountID string, force bool, ttl time.Duration, activeOnly bool) {
+	if ctx.Err() != nil {
+		return
+	}
 	snap := a.mgr.List(ctx)
+	if ctx.Err() != nil {
+		return
+	}
 	caps := quotaCapabilities(snap)
 	provider = usage.CanonicalQuotaProvider(provider)
 	var ids []string

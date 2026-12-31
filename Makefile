@@ -22,7 +22,19 @@ test: health-check test-fmt test-web test-windows-compile
 	node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/bench/contract.test.mjs scripts/gen-changelog.test.mjs scripts/health/health_scripts.test.mjs scripts/test-windows.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
 	node --test scripts/verify-public-release.test.mjs
 	go vet ./cmd/clowder ./internal/...
-	node scripts/test-budget.mjs go --profile local $(if $(filter 1 true yes,$(TEST_BUDGET_ENFORCE)),--enforce) -- -trimpath -race -parallel 4 ./...
+	@prebuilt="$${CLOWDER_TEST_PREBUILT_BIN:-}"; \
+	tmp=""; \
+	cleanup() { if [ -n "$$tmp" ]; then rm -rf "$$tmp"; fi; }; \
+	trap cleanup EXIT; \
+	trap 'cleanup; exit 130' INT; \
+	trap 'cleanup; exit 143' TERM; \
+	if [ -z "$$prebuilt" ] || [ ! -f "$$prebuilt" ]; then \
+		base="$${TMPDIR:-/tmp}"; \
+		tmp=$$(mktemp -d "$${base%/}/clowder-testbin.XXXXXX") || exit 1; \
+		prebuilt="$$tmp/clowder-testbin$$(go env GOEXE)"; \
+		go build -tags testversion -trimpath -o "$$prebuilt" ./cmd/clowder || exit 1; \
+	fi; \
+	CLOWDER_TEST_PREBUILT_BIN="$$prebuilt" node scripts/test-budget.mjs go --profile local $(if $(filter 1 true yes,$(TEST_BUDGET_ENFORCE)),--enforce) -- -trimpath -race -parallel 4 ./...
 
 test-fmt:
 	@unformatted=$$(gofmt -l *.go ./cmd ./internal ./scripts); \

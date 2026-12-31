@@ -44,21 +44,18 @@ func TestDaemonStartStatusUsesChildStateAddress(t *testing.T) {
 	old.Listener = occupied
 	old.Start()
 	defer old.Close()
-	home := t.TempDir()
-	for k, v := range map[string]string{
-		"PATH": t.TempDir(), "HOME": home, "USERPROFILE": home,
-		"APPDATA": filepath.Join(home, "Roaming"), "LOCALAPPDATA": filepath.Join(home, "Local"),
-		"DSH_HOME": filepath.Join(home, ".dsh"), "GROK_HOME": filepath.Join(home, ".grok"),
-		"DEEPSEEK_API_KEY": "", "XAI_API_KEY": "", "npm_config_cache": "",
-	} {
-		t.Setenv(k, v)
+	isolatedEnv := isolatedCLITestEnv(t)
+	runCLI := func(args ...string) ([]byte, error) {
+		cmd := exec.Command(bin, args...)
+		cmd.Env = isolatedEnv
+		return cmd.CombinedOutput()
 	}
 	dbPath := filepath.Join(t.TempDir(), "data", "clowder.db")
-	out, err := exec.Command(bin, "start", "--addr", oldAddr, "--data", dbPath).CombinedOutput()
+	out, err := runCLI("start", "--addr", oldAddr, "--data", dbPath)
 	if err != nil {
 		t.Fatalf("start failed: %v out=%s", err, out)
 	}
-	defer exec.Command(bin, "stop", "--data", dbPath).Run()
+	defer func() { _, _ = runCLI("stop", "--data", dbPath) }()
 	st, err := readServerState(dbPath)
 	_, actualPortText, _ := net.SplitHostPort(st.Addr)
 	actualPort, _ := strconv.Atoi(actualPortText)
@@ -69,7 +66,7 @@ func TestDaemonStartStatusUsesChildStateAddress(t *testing.T) {
 	if !strings.Contains(string(out), wantURL) || strings.Contains(string(out), normalizeLoopbackURL(oldAddr)) {
 		t.Fatalf("start output must report actual %s only: %s", wantURL, out)
 	}
-	statusOut, err := exec.Command(bin, "status", "--data", dbPath).CombinedOutput()
+	statusOut, err := runCLI("status", "--data", dbPath)
 	if err != nil || !strings.Contains(string(statusOut), wantURL) {
 		t.Fatalf("status must report actual %s: %v %s", wantURL, err, statusOut)
 	}
