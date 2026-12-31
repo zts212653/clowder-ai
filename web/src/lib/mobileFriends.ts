@@ -10,7 +10,7 @@ import { effectiveReplyPolicy } from "./friendPrivacy.ts";
 import { tr } from "./i18n.ts";
 import { buildSidebarSocialBuckets, type SidebarSocialItem } from "./sidebarCatGroups.ts";
 
-export type MobileFriendsSubTab = "chats" | "groups" | "friends" | "requests";
+export type MobileFriendsSubTab = "chats" | "contacts";
 
 export type MobileSocialConversationItem = SidebarSocialItem;
 

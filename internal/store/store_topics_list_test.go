@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -541,12 +540,19 @@ func TestListTopicsAndGetTopicSocialLastMessagePreview(t *testing.T) {
 		t.Fatalf("create attachment group topic: %v", err)
 	}
 
-	// Regular workspace topic should NOT hydrate LastMessagePreview.
+	// Regular workspace topic hydrates public preview and strips lightweight Markdown, while skipping DM.
 	if _, err := st.CreateMessage(ctx, Message{
-		TopicID: workTp.ID, Channel: ChannelPublic, SenderType: SenderUser,
-		Content: "workspace message", Status: StatusComplete,
+		TopicID: workTp.ID, Channel: ChannelPublic, SenderType: SenderAgent,
+		AgentID: "antigravity", SenderName: "斑斑",
+		Content: "## 总结\n**已合入** [main](https://example.com) 的 `B1` 改动", Status: StatusComplete,
 	}); err != nil {
 		t.Fatalf("seed work msg: %v", err)
+	}
+	if _, err := st.CreateMessage(ctx, Message{
+		TopicID: workTp.ID, Channel: ChannelDM, SenderType: SenderAgent,
+		AgentID: "codex", SenderName: "砚砚", Content: "内部私聊绝不可泄露", Status: StatusComplete,
+	}); err != nil {
+		t.Fatalf("seed work dm msg: %v", err)
 	}
 
 	// Group topic: public remote event -> newer internal DM + error/streaming MUST be skipped.
@@ -600,8 +606,8 @@ func TestListTopicsAndGetTopicSocialLastMessagePreview(t *testing.T) {
 	for _, tp := range listed {
 		byID[tp.ID] = tp
 	}
-	if byID[workTp.ID].LastMessagePreview != "" {
-		t.Fatalf("regular workspace topic should not hydrate preview, got %q", byID[workTp.ID].LastMessagePreview)
+	if got := byID[workTp.ID]; got.LastMessagePreview != "总结 已合入 main 的 B1 改动" || got.LastMessageSender != "斑斑" {
+		t.Fatalf("workspace preview mismatch: preview=%q sender=%q", got.LastMessagePreview, got.LastMessageSender)
 	}
 	if got := byID[groupTp.ID]; got.LastMessagePreview != "第一行 第二行 已合入 main" || got.LastMessageSender != "Felix" {
 		t.Fatalf("group preview mismatch: preview=%q sender=%q", got.LastMessagePreview, got.LastMessageSender)
@@ -623,7 +629,56 @@ func TestListTopicsAndGetTopicSocialLastMessagePreview(t *testing.T) {
 			gotGroup.LastMessagePreview, gotGroup.LastMessageSender, byID[groupTp.ID].LastMessagePreview, byID[groupTp.ID].LastMessageSender)
 	}
 
-	// Batch scale & index plan contract: 25 social topics execute 1 single preview query using idx_messages_topic_seq.
+	// Archived topics hide preview on read, and unarchiving immediately restores it.
+	if _, _, err := st.ArchiveTopicTx(ctx, workTp.ID, time.Now().UTC(), "test"); err != nil {
+		t.Fatalf("ArchiveTopicTx: %v", err)
+	}
+	archived, err := st.ListArchivedTopics(ctx)
+	if err != nil {
+		t.Fatalf("ListArchivedTopics: %v", err)
+	}
+	if len(archived) != 1 || archived[0].LastMessagePreview != "" {
+		t.Fatalf("archived topic should not expose preview, got %+v", archived)
+	}
+
+	// Streaming -> FinalizeMessage updates persisted topic preview atomically.
+	streamTp, err := st.CreateTopic(ctx, Topic{Title: "stream-preview"}, nil)
+	if err != nil {
+		t.Fatalf("create stream topic: %v", err)
+	}
+	streamMsg, err := st.CreateMessage(ctx, Message{
+		TopicID: streamTp.ID, Channel: ChannelPublic, SenderType: SenderAgent,
+		AgentID: "antigravity", SenderName: "斑斑", Content: "", Status: StatusStreaming,
+	})
+	if err != nil {
+		t.Fatalf("create streaming msg: %v", err)
+	}
+	streamMsg.Content = "**最终**搞定了"
+	streamMsg.Status = StatusComplete
+	if _, err := st.FinalizeMessage(ctx, streamMsg); err != nil {
+		t.Fatalf("FinalizeMessage: %v", err)
+	}
+	gotStream, err := st.GetTopic(ctx, streamTp.ID)
+	if err != nil || gotStream.LastMessagePreview != "最终搞定了" || gotStream.LastMessageSender != "斑斑" {
+		t.Fatalf("FinalizeMessage preview mismatch: tp=%+v err=%v", gotStream, err)
+	}
+
+	// Upgrade backfill: clearing persisted columns + flag and reopening repopulates previews.
+	if _, err := st.db.ExecContext(ctx, `UPDATE topics SET last_message_preview = '', last_message_sender = ''`); err != nil {
+		t.Fatalf("clear previews: %v", err)
+	}
+	if err := st.SetSetting(ctx, settingTopicPreviewsBackfilledV1, ""); err != nil {
+		t.Fatalf("clear backfill setting: %v", err)
+	}
+	if err := st.migrateTopicLastMessagePreviews(ctx); err != nil {
+		t.Fatalf("migrateTopicLastMessagePreviews: %v", err)
+	}
+	reloadedGroup, err := st.GetTopic(ctx, groupTp.ID)
+	if err != nil || reloadedGroup.LastMessagePreview != "第一行 第二行 已合入 main" || reloadedGroup.LastMessageSender != "Felix" {
+		t.Fatalf("backfill mismatch: tp=%+v err=%v", reloadedGroup, err)
+	}
+
+	// Scale contract: 25 additional topics read previews directly from topics in <= 3 O(1) queries.
 	ids := make([]string, 0, 25)
 	for i := 0; i < 25; i++ {
 		tp, err := st.CreateTopic(ctx, Topic{
@@ -645,23 +700,19 @@ func TestListTopicsAndGetTopicSocialLastMessagePreview(t *testing.T) {
 	}
 	qlog := wrapStoreWithQueryCounter(t, st)
 	qlog.reset()
-	previews, err := st.listSocialTopicPreviewsByIDs(ctx, ids)
+	scaleTopics, err := st.ListTopics(ctx)
 	if err != nil {
-		t.Fatalf("listSocialTopicPreviewsByIDs: %v", err)
+		t.Fatalf("ListTopics(scale): %v", err)
 	}
 	queries := qlog.snapshot()
-	if len(queries) != 1 {
-		t.Fatalf("expected O(1) 1 batch query for %d social topics, got %d", len(ids), len(queries))
+	if len(queries) > 3 {
+		t.Fatalf("expected <= 3 O(1) queries for ListTopics with persisted previews, got %d", len(queries))
 	}
-	if len(previews) != len(ids) || previews[ids[0]].preview != "msg-0-3" {
-		t.Fatalf("unexpected batch preview result: len=%d first=%+v", len(previews), previews[ids[0]])
+	scaleByID := make(map[string]Topic, len(scaleTopics))
+	for _, tp := range scaleTopics {
+		scaleByID[tp.ID] = tp
 	}
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
-	}
-	plan := explainQueryPlan(t, st, queries[0], args...)
-	if !strings.Contains(plan, "idx_messages_topic_seq") || strings.Contains(strings.ToUpper(plan), "SCAN M") {
-		t.Fatalf("social preview batch query must use idx_messages_topic_seq without scanning messages:\n%s\n%s", queries[0], plan)
+	if got := scaleByID[ids[0]]; got.LastMessagePreview != "msg-0-3" || got.LastMessageSender != "Peer" {
+		t.Fatalf("unexpected persisted preview result: %+v", got)
 	}
 }

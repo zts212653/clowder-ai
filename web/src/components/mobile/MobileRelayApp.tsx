@@ -367,12 +367,10 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
         topics={host.topics} projects={host.projects} agentById={host.agentById}
         friendsByDeviceId={derived.friendsByDeviceId}
         hostConnecting={derived.status.hostConnecting} hostDataLoading={host.hostDataLoading}
-        hostConfirmedOffline={derived.status.hostConfirmedOffline}
-        hostLoadError={host.hostLoadError} L={L}
+        hostConfirmedOffline={derived.status.hostConfirmedOffline} hostLoadError={host.hostLoadError} L={L}
         onSelectTopic={(tid, mid, targetSeq) => p.onOpenTopic(tid, undefined, mid, targetSeq)}
-        onOpenNewTopic={() => p.onOpenSheet("newTopic")}
-        onOpenDevices={() => p.onOpenSheet("devices")}
-        onRetryConnection={p.onRetryConnection}
+        onTopicsChange={host.setTopics} onOpenNewTopic={() => p.onOpenSheet("newTopic")}
+        onOpenDevices={() => p.onOpenSheet("devices")} onRetryConnection={p.onRetryConnection} showToast={p.showToast}
         pendingShare={p.pendingShare}
         onClearPendingShare={p.onClearPendingShare}
       />

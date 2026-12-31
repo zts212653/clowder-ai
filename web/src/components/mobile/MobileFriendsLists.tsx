@@ -2,17 +2,17 @@ import {
   AlertTriangle,
   Bell,
   BellOff,
+  ChevronRight,
   Mail,
   MailOpen,
   Pin,
   PinOff,
   Plus,
   SlidersHorizontal,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
-import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
-import { useCallback, useEffect, useRef } from "react";
 import {
   groupCatToAgent,
   type CatGroupView,
@@ -27,305 +27,442 @@ import {
   type MobileSocialConversationItem,
 } from "../../lib/mobileFriends";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
+import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { formatFriendStatusLabel } from "../FriendsView";
 import { MobileBottomSheet } from "./MobileBottomSheet";
+import { MobileWxScrollSearch, useLongPress } from "./MobileWeChatChrome";
 
-function GroupAvatarPair({ group }: { group: CatGroupView }) {
-  const cats = group.members.flatMap((m) => m.cats).slice(0, 2);
+export function GroupCollageAvatar({ group }: { group: CatGroupView }) {
+  const cats = group.members.flatMap((m) => m.cats).slice(0, 4);
   if (cats.length === 0) {
     return (
-      <span className="m-fr-group-fallback">
-        <Users size={17} strokeWidth={1.85} />
+      <span className="m-wx-grp-collage is-single" aria-hidden="true">
+        <Users size={18} strokeWidth={1.85} />
       </span>
     );
   }
   if (cats.length === 1) {
     return (
-      <span className="m-fr-group-avas">
-        <AgentAvatar agent={groupCatToAgent(cats[0])} size={AVATAR_SIZE.message} />
+      <span className="m-wx-grp-collage is-single">
+        <AgentAvatar
+          agent={groupCatToAgent(cats[0])}
+          size={AVATAR_SIZE.message}
+          showHarnessCorner={false}
+        />
       </span>
     );
   }
   return (
-    <span className="m-fr-group-avas">
-      <span className="m-fr-group-ava-a">
-        <AgentAvatar agent={groupCatToAgent(cats[0])} size={AVATAR_SIZE.control} />
-      </span>
-      <span className="m-fr-group-ava-b">
-        <AgentAvatar agent={groupCatToAgent(cats[1])} size={AVATAR_SIZE.control} />
-      </span>
+    <span className="m-wx-grp-collage">
+      {cats.map((cat, idx) => (
+        <span key={`${cat.id || cat.name}-${idx}`} className="m-wx-grp-cell">
+          <AgentAvatar
+            agent={groupCatToAgent(cat)}
+            size={AVATAR_SIZE.compact}
+            showHarnessCorner={false}
+          />
+        </span>
+      ))}
     </span>
   );
 }
 
-function renderConversationBadge(item: MobileSocialConversationItem, L: (zh: string, en: string) => string) {
+function renderConversationBadge(
+  item: MobileSocialConversationItem,
+  L: (zh: string, en: string) => string,
+) {
   if (item.muted) {
-    if (item.isNeedsReply) return <span className="muted-badge" aria-label={L("有人 @ 我（已免打扰）", "@Me (muted)")}>@</span>;
-    if (item.pendingApprovals > 0) return <span className="muted-badge is-pending">{item.pendingApprovals}</span>;
-    if (item.unread > 0 || item.isError) return <span className="muted-unread-dot" aria-label={L("有未读消息（已免打扰）", "Unread (muted)")} />;
+    if (item.isNeedsReply) {
+      return (
+        <span className="muted-badge" aria-label={L("有人 @ 我（已免打扰）", "@Me (muted)")}>
+          @
+        </span>
+      );
+    }
+    if (item.pendingApprovals > 0) {
+      return <span className="muted-badge is-pending">{item.pendingApprovals}</span>;
+    }
+    if (item.unread > 0 || item.isError) {
+      return (
+        <span
+          className="muted-unread-dot"
+          aria-label={L("有未读消息（已免打扰）", "Unread (muted)")}
+        />
+      );
+    }
     return null;
   }
   const unreadText = item.unread > 99 ? "99+" : String(item.unread);
-  if (item.isError) return <span className="m-fr-badge is-error">{item.unread > 0 ? unreadText : "!"}</span>;
-  if (item.isNeedsReply) return <span className="m-fr-badge is-attention">{item.unread > 0 ? `@ ${unreadText}` : "@"}</span>;
-  if (item.pendingApprovals > 0) return <span className="m-fr-badge is-attention">{item.unread > 0 ? unreadText : item.pendingApprovals}</span>;
-  if (item.unread > 0) return <span className="m-fr-badge">{unreadText}</span>;
+  if (item.isError) {
+    return <span className="m-wx-badge is-error">{item.unread > 0 ? unreadText : "!"}</span>;
+  }
+  if (item.isNeedsReply) {
+    return (
+      <span className="m-wx-badge is-error">
+        {item.unread > 0 ? unreadText : "@"}
+      </span>
+    );
+  }
+  if (item.pendingApprovals > 0) {
+    return (
+      <span className="m-wx-badge is-attention">
+        {item.unread > 0 ? unreadText : item.pendingApprovals}
+      </span>
+    );
+  }
+  if (item.unread > 0) {
+    return <span className="m-wx-badge">{unreadText}</span>;
+  }
   return null;
 }
 
-export function MobileChatsStream({
-  items,
-  query,
+function SocialStreamRow({
+  item,
   L,
   resolvedLocale,
   onOpenConversation,
   onOpenActions,
-  onOpenFriendsTab,
+  onStartLongPress,
+  onClearLongPress,
+  consumeLongPress,
 }: {
-  items: MobileSocialConversationItem[];
-  query: string;
+  item: MobileSocialConversationItem;
   L: (zh: string, en: string) => string;
   resolvedLocale: "zh-CN" | "en";
   onOpenConversation: (item: MobileSocialConversationItem) => void;
   onOpenActions: (item: MobileSocialConversationItem) => void;
-  onOpenFriendsTab: () => void;
+  onStartLongPress: (item: MobileSocialConversationItem) => void;
+  onClearLongPress: () => void;
+  consumeLongPress: () => boolean;
 }) {
-  const longPressTimerRef = useRef<number | null>(null);
-  const longPressedRef = useRef(false);
-  const clearLongPress = useCallback(() => {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-  }, []);
-  useEffect(() => clearLongPress, [clearLongPress]);
-
-  if (items.length === 0) {
-    return (
-      <div className="m-bs-group">
-        <div className="m-bs-empty">
-          {query.trim() ? (
-            L("没有匹配的猫友会话", "No matching conversations")
-          ) : (
-            <div className="m-fr-empty-stack">
-              <span>{L("还没有活跃的群聊或好友对话", "No active friend chats or groups yet")}</span>
-              <button type="button" className="btn subtle btn-sm" onClick={onOpenFriendsTab}>
-                {L("去好友列表发消息", "Browse friends")}
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
+  const timeLabel = formatWeChatTime(item.activityAt, resolvedLocale);
+  const subText = formatSocialConversationSubtitle(item, L);
+  const workingCatName = item.group?.working?.[0]?.catName?.trim() || "";
+  const unreadHighlight = !item.muted && (item.unread > 0 || item.hasAttention);
 
   return (
-    <div className="m-bs-group">
-      {items.map((item, idx) => {
-        const timeLabel = formatWeChatTime(item.activityAt, resolvedLocale);
-        const subText = formatSocialConversationSubtitle(item, L);
-        return (
-          <div key={item.key}>
-            {idx > 0 && <div className="m-bs-div" />}
-            <div className={`m-fr-row-wrap is-stream${item.pinned ? " is-pinned" : ""}`}>
-              <button
-                type="button"
-                className="m-fr-row-main-btn"
-                onClick={() => {
-                  if (longPressedRef.current) {
-                    longPressedRef.current = false;
-                    return;
-                  }
-                  onOpenConversation(item);
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  onOpenActions(item);
-                }}
-                onTouchStart={() => {
-                  longPressedRef.current = false;
-                  clearLongPress();
-                  longPressTimerRef.current = window.setTimeout(() => {
-                    longPressedRef.current = true;
-                    onOpenActions(item);
-                  }, 460);
-                }}
-                onTouchEnd={clearLongPress}
-                onTouchMove={clearLongPress}
-                onTouchCancel={clearLongPress}
-              >
-                {item.kind === "group" && item.group && !item.isDirect ? (
-                  <GroupAvatarPair group={item.group} />
-                ) : (
-                  <HumanAvatar
-                    name={item.name}
-                    avatar={item.friend?.avatar || item.peerAvatar}
-                    size={38}
-                    fallbackInitial="?"
-                    badge={
-                      item.friend ? (
-                        <span className={`m-fr-status-dot${item.friend.status !== "offline" ? " is-online" : ""}`} />
-                      ) : undefined
-                    }
-                  />
-                )}
-                <span className="m-bs-row-main">
-                  <span className="m-bs-row-title-line">
-                    {item.pinned && <Pin size={11.5} className="m-fr-pin-ico" aria-label={L("已置顶", "Pinned")} />}
-                    <span className="m-bs-row-title">{item.name}</span>
-                    {item.muted && <BellOff size={11.5} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
-                    {item.kind === "group" && !item.isDirect && <span className="m-fr-tag">{L("群", "Group")}</span>}
-                    {item.isWorking && (
-                      <span className="m-fr-tag is-working">
-                        <WorkingIndicator size={10} />
-                      </span>
-                    )}
-                  </span>
-                  <span className={`m-bs-row-sub${item.isError ? " is-err" : ""}`}>{subText}</span>
-                </span>
-                <span className="m-fr-row-meta">
-                  {timeLabel && <span className="m-fr-time">{timeLabel}</span>}
-                  {renderConversationBadge(item, L)}
-                </span>
-              </button>
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-export function MobileGroupsList({
-  groups,
-  conversationsByGroupId,
-  hubAvailable,
-  query,
-  L,
-  onOpenGroupChat,
-  onOpenGroupDrawer,
-  onOpenCreateGroup,
-}: {
-  groups: CatGroupView[];
-  conversationsByGroupId: ReadonlyMap<string, MobileSocialConversationItem>;
-  hubAvailable: boolean;
-  query: string;
-  L: (zh: string, en: string) => string;
-  onOpenGroupChat: (topicId: string) => void;
-  onOpenGroupDrawer: (groupId: string) => void;
-  onOpenCreateGroup: () => void;
-}) {
-  const q = query.trim().toLowerCase();
-  const visible = groups.filter(
-    (g) =>
-      !q ||
-      g.name.toLowerCase().includes(q) ||
-      g.members.some(
-        (m) =>
-          m.displayName.toLowerCase().includes(q) ||
-          m.cats.some((c) => c.name.toLowerCase().includes(q)),
-      ),
-  );
-
-  if (visible.length === 0) {
-    return (
-      <div className="m-bs-group">
-        <div className="m-bs-empty">
-          {q ? (
-            L("没有匹配的猫猫群", "No matching groups")
-          ) : (
-            <div className="m-fr-empty-stack">
-              <span>
-                {hubAvailable
-                  ? L("还没有加入猫猫群", "No Cat Groups yet")
-                  : L("当前仅内网直连，未开启中心群聊", "Cat Groups require relay hub")}
-              </span>
-              {hubAvailable && (
-                <button type="button" className="btn primary btn-sm" onClick={onOpenCreateGroup}>
-                  <Plus size={14} />
-                  <span>{L("拉一个猫猫群", "Start a Cat Group")}</span>
-                </button>
+    <div
+      className={`m-wx-row-wrap${item.pinned ? " is-pinned" : ""}${unreadHighlight ? " is-unread" : ""}`}
+    >
+      <button
+        type="button"
+        className="m-wx-row"
+        onClick={() => {
+          if (consumeLongPress()) return;
+          onOpenConversation(item);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onOpenActions(item);
+        }}
+        onTouchStart={() => onStartLongPress(item)}
+        onTouchEnd={onClearLongPress}
+        onTouchMove={onClearLongPress}
+        onTouchCancel={onClearLongPress}
+      >
+        {item.kind === "group" && item.group && !item.isDirect ? (
+          <GroupCollageAvatar group={item.group} />
+        ) : (
+          <HumanAvatar
+            name={item.name}
+            avatar={item.friend?.avatar || item.peerAvatar}
+            size={46}
+            fallbackInitial="?"
+          />
+        )}
+        <span className="m-wx-row-body">
+          <span className="m-wx-row-top">
+            <span className="m-wx-row-name-wrap">
+              {item.pinned && (
+                <Pin size={11.5} className="m-wx-pin-ico" aria-label={L("已置顶", "Pinned")} />
               )}
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="m-bs-group">
-      {visible.map((g, idx) => {
-        const conv = conversationsByGroupId.get(g.id);
-        const catNames = g.members.flatMap((m) => m.cats.map((c) => c.name)).slice(0, 3).join("、");
-        return (
-          <div key={g.id}>
-            {idx > 0 && <div className="m-bs-div" />}
-            <div className={`m-fr-row-wrap${conv?.pinned ? " is-pinned" : ""}`}>
-              <button
-                type="button"
-                className="m-fr-row-main-btn"
-                onClick={() => (g.topicId ? onOpenGroupChat(g.topicId) : onOpenGroupDrawer(g.id))}
-              >
-                <GroupAvatarPair group={g} />
-                <span className="m-bs-row-main">
-                  <span className="m-bs-row-title-line">
-                    {conv?.pinned && <Pin size={11.5} className="m-fr-pin-ico" />}
-                    <span className="m-bs-row-title">{g.name}</span>
-                    {conv?.muted && <BellOff size={11.5} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
-                  </span>
-                  <span className="m-bs-row-sub">
-                    {L(`${g.members.length} 人`, `${g.members.length} members`)}
-                    {catNames ? ` · ${catNames}` : ""}
-                  </span>
+              <span className="m-wx-row-name">{item.name}</span>
+              {item.muted && (
+                <BellOff
+                  size={11.5}
+                  className="muted-ico"
+                  aria-label={L("已开启消息免打扰", "Muted")}
+                />
+              )}
+            </span>
+            {timeLabel && <span className="m-wx-time">{timeLabel}</span>}
+          </span>
+          <span className="m-wx-row-bottom">
+            <span className="m-wx-row-sub">
+              {item.isError && (
+                <span className="m-wx-sub-tag is-err">{L("[出错]", "[Error]")}</span>
+              )}
+              {!item.isError && item.isNeedsReply && (
+                <span className="m-wx-sub-tag is-err">{L("[有人@我]", "[@Me]")}</span>
+              )}
+              {!item.isError && !item.isNeedsReply && item.isWorking && (
+                <span className="m-wx-sub-tag is-work">
+                  {workingCatName
+                    ? L(`[${workingCatName} 干活中]`, `[${workingCatName} working]`)
+                    : L("[干活中]", "[Working]")}
                 </span>
-                {conv && renderConversationBadge(conv, L)}
-              </button>
-              <button
-                type="button"
-                className="m-fr-tail-btn"
-                aria-label={L(`管理群：${g.name}`, `Manage ${g.name}`)}
-                onClick={() => onOpenGroupDrawer(g.id)}
-              >
-                <SlidersHorizontal size={15} />
-              </button>
-            </div>
-          </div>
-        );
-      })}
+              )}
+              <span>{subText}</span>
+            </span>
+            <span className="m-wx-tail">
+              {item.isWorking && <WorkingIndicator size={11} />}
+              {renderConversationBadge(item, L)}
+            </span>
+          </span>
+        </span>
+      </button>
     </div>
   );
 }
 
-export function MobileFriendsDirectory({
+export function MobileChatsStream({
+  items,
+  L,
+  resolvedLocale,
+  onOpenSearch,
+  onOpenConversation,
+  onOpenActions,
+  onOpenContactsTab,
+}: {
+  items: MobileSocialConversationItem[];
+  L: (zh: string, en: string) => string;
+  resolvedLocale: "zh-CN" | "en";
+  onOpenSearch: () => void;
+  onOpenConversation: (item: MobileSocialConversationItem) => void;
+  onOpenActions: (item: MobileSocialConversationItem) => void;
+  onOpenContactsTab: () => void;
+}) {
+  const lp = useLongPress(onOpenActions);
+
+  return (
+    <div className="m-wx-stream">
+      <MobileWxScrollSearch L={L} onOpen={onOpenSearch} />
+      {items.length === 0 ? (
+        <div className="m-bs-empty">
+          <div className="m-fr-empty-stack">
+            <span>{L("还没有活跃的群聊或好友对话", "No active friend chats or groups yet")}</span>
+            <button type="button" className="btn subtle btn-sm" onClick={onOpenContactsTab}>
+              {L("去通讯录发消息", "Browse contacts")}
+            </button>
+          </div>
+        </div>
+      ) : (
+        items.map((item) => (
+          <SocialStreamRow
+            key={item.key}
+            item={item}
+            L={L}
+            resolvedLocale={resolvedLocale}
+            onOpenConversation={onOpenConversation}
+            onOpenActions={onOpenActions}
+            onStartLongPress={lp.start}
+            onClearLongPress={lp.clear}
+            consumeLongPress={lp.consume}
+          />
+        ))
+      )}
+    </div>
+  );
+}
+
+export function MobileFriendsSearchResults({
+  conversations,
   friends,
   query,
+  L,
+  resolvedLocale,
+  onOpenConversation,
+  onOpenFriendDrawer,
+}: {
+  conversations: MobileSocialConversationItem[];
+  friends: FriendView[];
+  query: string;
+  L: (zh: string, en: string) => string;
+  resolvedLocale: "zh-CN" | "en";
+  onOpenConversation: (item: MobileSocialConversationItem) => void;
+  onOpenFriendDrawer: (deviceId: string) => void;
+}) {
+  const matchedFriends = filterMobileFriends(friends, query, false);
+  const noop = () => {};
+  const noLong = () => false;
+
+  if (conversations.length === 0 && matchedFriends.length === 0) {
+    return (
+      <div className="m-wx-stream">
+        <div className="m-bs-empty">{L("没有匹配的会话或好友", "No matching chats or friends")}</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="m-wx-stream">
+      {conversations.length > 0 && (
+        <>
+          <div className="m-wx-sec-hd">
+            <span>{L("会话", "Chats")}</span>
+            <span>{conversations.length}</span>
+          </div>
+          {conversations.map((item) => (
+            <SocialStreamRow
+              key={item.key}
+              item={item}
+              L={L}
+              resolvedLocale={resolvedLocale}
+              onOpenConversation={onOpenConversation}
+              onOpenActions={noop}
+              onStartLongPress={noop}
+              onClearLongPress={noop}
+              consumeLongPress={noLong}
+            />
+          ))}
+        </>
+      )}
+      {matchedFriends.length > 0 && (
+        <>
+          <div className="m-wx-sec-hd">
+            <span>{L("好友与权限", "Friends & permissions")}</span>
+            <span>{matchedFriends.length}</span>
+          </div>
+          <div className="m-wx-dir-group">
+            {matchedFriends.map((f) => {
+              const status = formatFriendStatusLabel(f.status, f.latencyMs, L);
+              const cats = f.cats.map((c) => c.name).slice(0, 2).join("、");
+              return (
+                <button
+                  key={f.deviceId}
+                  type="button"
+                  className="m-wx-dir-row"
+                  onClick={() => onOpenFriendDrawer(f.deviceId)}
+                >
+                  <HumanAvatar
+                    name={f.name}
+                    avatar={f.avatar}
+                    size={40}
+                    fallbackInitial="?"
+                    badge={
+                      <span
+                        className={`m-fr-status-dot${f.status !== "offline" ? " is-online" : ""}`}
+                      />
+                    }
+                  />
+                  <span className="m-wx-dir-body">
+                    <span className="m-wx-dir-name">
+                      <span>{f.name}</span>
+                    </span>
+                    <span className="m-wx-dir-sub">
+                      {status}
+                      {cats ? ` · ${cats}` : ""}
+                    </span>
+                  </span>
+                  <ChevronRight size={15} className="m-wx-dir-chev" />
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function MobileContactsDirectory({
+  friends,
+  groupsCount,
+  incomingCount,
+  firstRequesterName,
+  myName,
+  myAvatar,
+  exposedCatCount,
   autoOnly,
   openingDeviceId,
   L,
   onToggleAutoOnly,
+  onOpenRequestsDrawer,
+  onOpenGroupsDrawer,
+  onOpenMyCardDrawer,
   onOpenFriendDrawer,
   onOpenFriendChat,
 }: {
   friends: FriendView[];
-  query: string;
+  groupsCount: number;
+  incomingCount: number;
+  firstRequesterName: string;
+  myName: string;
+  myAvatar: string;
+  exposedCatCount: number;
   autoOnly: boolean;
   openingDeviceId: string | null;
   L: (zh: string, en: string) => string;
   onToggleAutoOnly: () => void;
+  onOpenRequestsDrawer: () => void;
+  onOpenGroupsDrawer: () => void;
+  onOpenMyCardDrawer: () => void;
   onOpenFriendDrawer: (deviceId: string) => void;
   onOpenFriendChat: (deviceId: string) => void;
 }) {
   const autoCount = friends.filter((f) => effectiveReplyPolicy(f.replyPolicy) === "auto").length;
   const activeAutoOnly = autoOnly && autoCount > 0;
-  const visible = filterMobileFriends(friends, query, activeAutoOnly);
+  const visible = filterMobileFriends(friends, "", activeAutoOnly);
 
   return (
-    <>
-      <div className="m-bs-sec">
-        <span>{L(`全部好友 · ${friends.length}`, `Friends · ${friends.length}`)}</span>
+    <div className="m-wx-dir-scroll">
+      <div className="m-wx-dir-group">
+        <button type="button" className="m-wx-dir-row" onClick={onOpenRequestsDrawer}>
+          <span className="m-wx-dir-ico is-amber">
+            <UserPlus size={18} strokeWidth={1.9} />
+          </span>
+          <span className="m-wx-dir-body">
+            <span className="m-wx-dir-name">
+              <span>{L("新的朋友", "New Friends")}</span>
+            </span>
+            <span className="m-wx-dir-sub">
+              {incomingCount > 0 && firstRequesterName
+                ? L(`${firstRequesterName} 请求加你为好友`, `${firstRequesterName} sent a friend request`)
+                : L("好友申请与敲门记录", "Friend requests & knocks")}
+            </span>
+          </span>
+          {incomingCount > 0 ? (
+            <span className="m-wx-badge is-error">{incomingCount}</span>
+          ) : (
+            <ChevronRight size={15} className="m-wx-dir-chev" />
+          )}
+        </button>
+
+        <button type="button" className="m-wx-dir-row" onClick={onOpenGroupsDrawer}>
+          <span className="m-wx-dir-ico is-green">
+            <Users size={18} strokeWidth={1.9} />
+          </span>
+          <span className="m-wx-dir-body">
+            <span className="m-wx-dir-name">
+              <span>{L("猫猫群", "Cat Groups")}</span>
+            </span>
+            <span className="m-wx-dir-sub">
+              {groupsCount > 0
+                ? L(`${groupsCount} 个端到端加密群聊`, `${groupsCount} E2EE cat groups`)
+                : L("拉一个端到端加密猫猫群", "Start an E2EE cat group")}
+            </span>
+          </span>
+          <ChevronRight size={15} className="m-wx-dir-chev" />
+        </button>
+
+        <button type="button" className="m-wx-dir-row" onClick={onOpenMyCardDrawer}>
+          <HumanAvatar name={myName} avatar={myAvatar} size={40} />
+          <span className="m-wx-dir-body">
+            <span className="m-wx-dir-name">
+              <span>{L("我的名片与接待猫", "My Card & Reception Cats")}</span>
+            </span>
+            <span className="m-wx-dir-sub">
+              {L(`已开放 ${exposedCatCount} 只猫 · 名片设置`, `${exposedCatCount} exposed cats · card settings`)}
+            </span>
+          </span>
+          <ChevronRight size={15} className="m-wx-dir-chev" />
+        </button>
+      </div>
+
+      <div className="m-wx-sec-hd">
+        <span>{L(`全部好友 · ${friends.length}`, `All Friends · ${friends.length}`)}</span>
         {autoCount > 0 && (
           <button
             type="button"
@@ -341,68 +478,166 @@ export function MobileFriendsDirectory({
       </div>
 
       {visible.length === 0 ? (
-        <div className="m-bs-group">
+        <div className="m-wx-dir-group">
           <div className="m-bs-empty">
-            {query.trim()
-              ? L("没有匹配的好友", "No matching friends")
-              : L("还没有好友，请在电脑端猫友页添加好友", "No friends yet — add friends from desktop")}
+            {L("还没有好友，请在电脑端猫友页添加好友", "No friends yet — add friends from desktop")}
           </div>
         </div>
       ) : (
-        <div className="m-bs-group">
-          {visible.map((f, idx) => {
+        <div className="m-wx-dir-group">
+          {visible.map((f) => {
             const isAuto = effectiveReplyPolicy(f.replyPolicy) === "auto";
             const status = formatFriendStatusLabel(f.status, f.latencyMs, L);
             const cats = f.cats.map((c) => c.name).slice(0, 2).join("、");
-            const suffix = f.cats.length > 2 ? L(` 等 ${f.cats.length} 猫`, ` +${f.cats.length - 2}`) : "";
+            const suffix =
+              f.cats.length > 2 ? L(` 等 ${f.cats.length} 猫`, ` +${f.cats.length - 2}`) : "";
             return (
-              <div key={f.deviceId}>
-                {idx > 0 && <div className="m-bs-div" />}
-                <div className="m-fr-row-wrap">
-                  <button
-                    type="button"
-                    className="m-fr-row-main-btn"
-                    onClick={() => onOpenFriendDrawer(f.deviceId)}
-                  >
-                    <HumanAvatar
-                      name={f.name}
-                      avatar={f.avatar}
-                      size={36}
-                      fallbackInitial="?"
-                      badge={<span className={`m-fr-status-dot${f.status !== "offline" ? " is-online" : ""}`} />}
-                    />
-                    <span className="m-bs-row-main">
-                      <span className="m-bs-row-title-line">
-                        <span className="m-bs-row-title">{f.name}</span>
-                        {f.muted && <BellOff size={11.5} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
-                        {isAuto && (
-                          <span className="m-fr-auto-mark" aria-label={L("自动放行", "Automatic")}>
-                            <AlertTriangle size={12.5} strokeWidth={2.05} />
-                          </span>
-                        )}
-                      </span>
-                      <span className="m-bs-row-sub">
-                        {status}
-                        {cats ? ` · ${cats}${suffix}` : ""}
-                      </span>
+              <div key={f.deviceId} className="m-wx-dir-row m-wx-dir-row-split">
+                <button
+                  type="button"
+                  className="m-wx-dir-row-main"
+                  onClick={() => onOpenFriendDrawer(f.deviceId)}
+                >
+                  <HumanAvatar
+                    name={f.name}
+                    avatar={f.avatar}
+                    size={40}
+                    fallbackInitial="?"
+                    badge={
+                      <span
+                        className={`m-fr-status-dot${f.status !== "offline" ? " is-online" : ""}`}
+                      />
+                    }
+                  />
+                  <span className="m-wx-dir-body">
+                    <span className="m-wx-dir-name">
+                      <span>{f.name}</span>
+                      {f.muted && (
+                        <BellOff
+                          size={11.5}
+                          className="muted-ico"
+                          aria-label={L("已开启消息免打扰", "Muted")}
+                        />
+                      )}
+                      {isAuto && (
+                        <span className="m-fr-auto-mark" aria-label={L("自动放行", "Automatic")}>
+                          <AlertTriangle size={12.5} strokeWidth={2.05} />
+                        </span>
+                      )}
                     </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="m-fr-tail-btn is-primary"
-                    disabled={openingDeviceId === f.deviceId}
-                    aria-label={L(`打开与 ${f.name} 的对话`, `Chat with ${f.name}`)}
-                    onClick={() => onOpenFriendChat(f.deviceId)}
-                  >
-                    <ChatBubbleIcon size={16} />
-                  </button>
-                </div>
+                    <span className="m-wx-dir-sub">
+                      {status}
+                      {cats ? ` · ${cats}${suffix}` : ""}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="m-wx-dir-chat-btn"
+                  disabled={openingDeviceId === f.deviceId}
+                  aria-label={L(`打开与 ${f.name} 的对话`, `Chat with ${f.name}`)}
+                  onClick={() => onOpenFriendChat(f.deviceId)}
+                >
+                  <ChatBubbleIcon size={16} />
+                </button>
               </div>
             );
           })}
         </div>
       )}
-    </>
+    </div>
+  );
+}
+
+export function MobileGroupsList({
+  groups,
+  conversationsByGroupId,
+  hubAvailable,
+  L,
+  onOpenGroupChat,
+  onOpenGroupDrawer,
+  onOpenCreateGroup,
+}: {
+  groups: CatGroupView[];
+  conversationsByGroupId: ReadonlyMap<string, MobileSocialConversationItem>;
+  hubAvailable: boolean;
+  L: (zh: string, en: string) => string;
+  onOpenGroupChat: (topicId: string) => void;
+  onOpenGroupDrawer: (groupId: string) => void;
+  onOpenCreateGroup: () => void;
+}) {
+  if (groups.length === 0) {
+    return (
+      <div className="m-bs-group">
+        <div className="m-bs-empty">
+          <div className="m-fr-empty-stack">
+            <span>
+              {hubAvailable
+                ? L("还没有加入猫猫群", "No Cat Groups yet")
+                : L("当前仅内网直连，未开启中心群聊", "Cat Groups require relay hub")}
+            </span>
+            {hubAvailable && (
+              <button type="button" className="btn primary btn-sm" onClick={onOpenCreateGroup}>
+                <Plus size={14} />
+                <span>{L("拉一个猫猫群", "Start a Cat Group")}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="m-bs-group">
+      {groups.map((g, idx) => {
+        const conv = conversationsByGroupId.get(g.id);
+        const catNames = g.members
+          .flatMap((m) => m.cats.map((c) => c.name))
+          .slice(0, 3)
+          .join("、");
+        return (
+          <div key={g.id}>
+            {idx > 0 && <div className="m-bs-div" />}
+            <div className="m-wx-dir-row m-wx-dir-row-split">
+              <button
+                type="button"
+                className="m-wx-dir-row-main"
+                onClick={() => (g.topicId ? onOpenGroupChat(g.topicId) : onOpenGroupDrawer(g.id))}
+              >
+                <GroupCollageAvatar group={g} />
+                <span className="m-wx-dir-body">
+                  <span className="m-wx-dir-name">
+                    {conv?.pinned && <Pin size={11.5} className="m-wx-pin-ico" />}
+                    <span>{g.name}</span>
+                    {conv?.muted && (
+                      <BellOff
+                        size={11.5}
+                        className="muted-ico"
+                        aria-label={L("已开启消息免打扰", "Muted")}
+                      />
+                    )}
+                  </span>
+                  <span className="m-wx-dir-sub">
+                    {L(`${g.members.length} 人`, `${g.members.length} members`)}
+                    {catNames ? ` · ${catNames}` : ""}
+                  </span>
+                </span>
+                {conv && renderConversationBadge(conv, L)}
+              </button>
+              <button
+                type="button"
+                className="m-wx-ico-btn"
+                aria-label={L(`管理群：${g.name}`, `Manage ${g.name}`)}
+                onClick={() => onOpenGroupDrawer(g.id)}
+              >
+                <SlidersHorizontal size={15} />
+              </button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -483,12 +718,17 @@ export function MobileConversationActionSheet({
                 </span>
                 <span className="m-bs-row-main">
                   <span className="m-bs-row-title">
-                    {item.muted ? L("取消消息免打扰", "Unmute notifications") : L("消息免打扰", "Mute notifications")}
+                    {item.muted
+                      ? L("取消消息免打扰", "Unmute notifications")
+                      : L("消息免打扰", "Mute notifications")}
                   </span>
                   <span className="m-bs-row-sub">
                     {item.muted
                       ? L("恢复未读红数与提醒", "Restore unread counts and alerts")
-                      : L("静音并隐藏全局红数，待审批与 @ 仍保留", "Hide alerts & global badges; keep approvals and @mentions")}
+                      : L(
+                          "静音并隐藏全局红数，待审批与 @ 仍保留",
+                          "Hide alerts & global badges; keep approvals and @mentions",
+                        )}
                   </span>
                 </span>
               </button>

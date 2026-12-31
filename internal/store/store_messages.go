@@ -115,7 +115,11 @@ func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error) {
 	}
 
 	bumpActivity := m.Channel == ChannelPublic || (m.Channel == ChannelDM && m.PeerDirection == PeerDirIn)
-	if err := touchTopicTimestampsTx(ctx, tx, m.TopicID, now, bumpActivity); err != nil {
+	var previewSender, previewText string
+	if isPreviewablePublicMessage(string(m.Channel), string(m.SenderType), string(m.Status)) {
+		previewSender, previewText = formatMessageTopicPreview(string(m.SenderType), m.SenderName, m.AgentID, m.Content, m.Attachments)
+	}
+	if err := touchTopicTimestampsTx(ctx, tx, m.TopicID, now, bumpActivity, previewText, previewSender); err != nil {
 		return Message{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -146,14 +150,28 @@ func marshalMessageMetaColumns(m Message) (usageJSON, actionJSON, eventMetaJSON,
 	return
 }
 
-func touchTopicTimestampsTx(ctx context.Context, tx *sql.Tx, topicID string, now time.Time, bumpActivity bool) error {
+func touchTopicTimestampsTx(ctx context.Context, tx *sql.Tx, topicID string, now time.Time, bumpActivity bool, previewText, previewSender string) error {
 	ts := formatSortableTimestamp(now)
-	if bumpActivity {
+	switch {
+	case bumpActivity && previewText != "":
+		_, err := tx.ExecContext(ctx,
+			`UPDATE topics SET updated_at = ?, last_activity_at = ?, last_message_preview = ?, last_message_sender = ? WHERE id = ?`,
+			ts, ts, previewText, previewSender, topicID,
+		)
+		return err
+	case bumpActivity:
 		_, err := tx.ExecContext(ctx, `UPDATE topics SET updated_at = ?, last_activity_at = ? WHERE id = ?`, ts, ts, topicID)
 		return err
+	case previewText != "":
+		_, err := tx.ExecContext(ctx,
+			`UPDATE topics SET updated_at = ?, last_message_preview = ?, last_message_sender = ? WHERE id = ?`,
+			ts, previewText, previewSender, topicID,
+		)
+		return err
+	default:
+		_, err := tx.ExecContext(ctx, `UPDATE topics SET updated_at = ? WHERE id = ?`, ts, topicID)
+		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE topics SET updated_at = ? WHERE id = ?`, ts, topicID)
-	return err
 }
 
 // NotifyVisiblePublicSeq records the highest visible public-timeline seq for a topic.
@@ -226,8 +244,15 @@ func (s *Store) DeleteMessage(ctx context.Context, messageID string) error {
 	if strings.TrimSpace(messageID) == "" {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM messages WHERE id = ?`, messageID)
-	return err
+	var topicID, channel, status string
+	_ = s.db.QueryRowContext(ctx, `SELECT topic_id, channel, status FROM messages WHERE id = ?`, messageID).Scan(&topicID, &channel, &status)
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM messages WHERE id = ?`, messageID); err != nil {
+		return err
+	}
+	if topicID != "" && status == string(StatusComplete) && (channel == "" || channel == string(ChannelPublic)) {
+		return refreshTopicPreviewExec(ctx, s.db, topicID)
+	}
+	return nil
 }
 
 func (s *Store) GetMessage(ctx context.Context, id string) (Message, error) {
@@ -254,7 +279,16 @@ func (s *Store) UpdateMessage(ctx context.Context, m Message) error {
 			m.Content, marshalJSON(m.Attachments, "[]"), m.Thinking, marshalBoundedToolEvents(m.ToolEvents), actionJSON,
 			m.RoutingNote, m.PingReason, string(m.Status), usageJSON, m.ErrorText, nowStr, m.ID,
 		)
-		return err
+		if err != nil {
+			return err
+		}
+		if m.Status == StatusComplete && (m.Channel == "" || m.Channel == ChannelPublic) {
+			if m.TopicID != "" {
+				return refreshTopicPreviewExec(ctx, s.db, m.TopicID)
+			}
+			return s.refreshTopicPreviewByMessageID(ctx, m.ID)
+		}
+		return nil
 	}
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE messages SET
@@ -402,8 +436,13 @@ func (s *Store) SealMessageSegment(ctx context.Context, m Message) (Message, err
 		return Message{}, err
 	}
 	bumpActivity := channelRaw == "" || channelRaw == string(ChannelPublic)
-	if err := touchTopicTimestampsTx(ctx, tx, m.TopicID, now, bumpActivity); err != nil {
+	if err := touchTopicTimestampsTx(ctx, tx, m.TopicID, now, bumpActivity, "", ""); err != nil {
 		return Message{}, err
+	}
+	if bumpActivity {
+		if err := refreshTopicPreviewExec(ctx, tx, m.TopicID); err != nil {
+			return Message{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Message{}, err
@@ -451,9 +490,9 @@ func (s *Store) FinalizeMessage(ctx context.Context, m Message) (Message, error)
 	defer func() { _ = tx.Rollback() }()
 
 	var currentSeq int64
-	var channelRaw, workRefsRaw, prevContent, prevThinking, prevToolsRaw, createdAtRaw string
-	if err := tx.QueryRowContext(ctx, `SELECT seq, channel, work_refs_json, content, thinking, tool_events_json, created_at FROM messages WHERE id = ?`, m.ID).
-		Scan(&currentSeq, &channelRaw, &workRefsRaw, &prevContent, &prevThinking, &prevToolsRaw, &createdAtRaw); err != nil {
+	var channelRaw, senderTypeRaw, senderNameRaw, agentIDRaw, workRefsRaw, prevContent, prevThinking, prevToolsRaw, createdAtRaw string
+	if err := tx.QueryRowContext(ctx, `SELECT seq, channel, sender_type, sender_name, agent_id, work_refs_json, content, thinking, tool_events_json, created_at FROM messages WHERE id = ?`, m.ID).
+		Scan(&currentSeq, &channelRaw, &senderTypeRaw, &senderNameRaw, &agentIDRaw, &workRefsRaw, &prevContent, &prevThinking, &prevToolsRaw, &createdAtRaw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Message{}, ErrNotFound
 		}
@@ -497,8 +536,22 @@ func (s *Store) FinalizeMessage(ctx context.Context, m Message) (Message, error)
 	}
 
 	bumpActivity := (channelRaw == "" || channelRaw == string(ChannelPublic)) && (m.Status == StatusComplete || m.Status == StatusError)
-	if err := touchTopicTimestampsTx(ctx, tx, m.TopicID, now, bumpActivity); err != nil {
+	var previewSender, previewText string
+	needRefresh := false
+	if isPreviewablePublicMessage(channelRaw, senderTypeRaw, string(m.Status)) {
+		if m.Seq >= maxSeq {
+			previewSender, previewText = formatMessageTopicPreview(senderTypeRaw, senderNameRaw, agentIDRaw, m.Content, m.Attachments)
+		} else {
+			needRefresh = true
+		}
+	}
+	if err := touchTopicTimestampsTx(ctx, tx, m.TopicID, now, bumpActivity, previewText, previewSender); err != nil {
 		return Message{}, err
+	}
+	if needRefresh {
+		if err := refreshTopicPreviewExec(ctx, tx, m.TopicID); err != nil {
+			return Message{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Message{}, err

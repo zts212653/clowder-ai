@@ -491,10 +491,13 @@ func (s *Store) UpdateMessageAttachments(ctx context.Context, messageID string, 
 	if attachments == nil {
 		attachments = []Attachment{}
 	}
-	_, err := s.db.ExecContext(ctx, `
+	id := strings.TrimSpace(messageID)
+	if _, err := s.db.ExecContext(ctx, `
 		UPDATE messages SET attachments_json = ?, updated_at = ? WHERE id = ?
-	`, marshalJSON(attachments, "[]"), formatSortableTimestamp(time.Now().UTC()), strings.TrimSpace(messageID))
-	return err
+	`, marshalJSON(attachments, "[]"), formatSortableTimestamp(time.Now().UTC()), id); err != nil {
+		return err
+	}
+	return s.refreshTopicPreviewByMessageID(ctx, id)
 }
 
 // UpdateMessageEventMeta updates the event_meta_json column on an existing message
