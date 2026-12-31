@@ -297,6 +297,7 @@ export function StorageEntryRow({
   open,
   selecting,
   selected,
+  outsideFilter,
   groupColor,
   groupLabel,
   agents,
@@ -321,6 +322,7 @@ export function StorageEntryRow({
   open: boolean;
   selecting: boolean;
   selected: boolean;
+  outsideFilter?: boolean;
   groupColor: string;
   groupLabel: string;
   agents: Agent[];
@@ -386,6 +388,7 @@ export function StorageEntryRow({
             </span>
             <span className="storage-name-wrap">
               <span className="storage-name" title={fullTitle}>
+                {outsideFilter && <span className="storage-prefix">{L("筛选外", "Filtered out")} · </span>}
                 {prefix && <span className="storage-prefix">{prefix} / </span>}
                 {title}
               </span>

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isOpenPRWorktree, buildCleanupReceipt, reviewStorageCount, worktreeLabel, activeCleanableStorageCount, applyStorageScanEvent, isEntryCached, isGroupCached, isStorageErrorVisible, shellCleanupCounts, storageErrorKey, storageUpdate, cleanableStorageCount, cleanupReason, groupSize, aggregateStorage, canRevealStorage, storageRepos, canPrioritize, mergedWorktrees, storageRows, storageSize, storageCategoryKey, storageEntryTier, storageDisplayParts, sortStorageRows } from "../src/lib/storage.ts";
+import { isOpenPRWorktree, buildCleanupReceipt, reviewStorageCount, worktreeLabel, activeCleanableStorageCount, applyStorageScanEvent, isEntryCached, isGroupCached, isStorageErrorVisible, shellCleanupCounts, storageErrorKey, storageUpdate, cleanableStorageCount, cleanupReason, groupSize, aggregateStorage, canRevealStorage, storageRepos, canPrioritize, mergedWorktrees, storageRows, storageSelection, storageSize, storageCategoryKey, storageEntryTier, storageDisplayParts, sortStorageRows } from "../src/lib/storage.ts";
 import { verifiedHeads, selectedRepository, canBrowseWorktree } from "../src/lib/worktree.ts";
 import type { WorktreeEntry, ProjectWorktrees, StorageSnapshot, StorageEntry } from "../src/lib/api.ts";
 
@@ -327,4 +327,20 @@ test("ranked storage display parts, tiers, sorting, and repoName search work tog
   assert.deepEqual(byModDesc.map(e => e.name), ["exp-v1", "Codex", "main", "empty-build"]);
   const byNameAsc = sortStorageRows([mainRepo, featureWt, unmeasuredCli], "name", false, "en-US");
   assert.deepEqual(byNameAsc.map(e => e.name), ["Codex", "main", "exp-v1"]);
+});
+
+test("storage selection reports only picked rows hidden by search, group or review filters", () => {
+  const log = { group: "clowder", category: "logs", name: "Log", path: "/server.log", cleanKind: "rotated_log", bytes: 2 } as StorageEntry;
+  const cache = { group: "build", category: "go", name: "Go", path: "/build", cleanKind: "shared_go_cache", bytes: 8 } as StorageEntry;
+  const rows = [log, cache, { ...log, path: "/other.log" }];
+  const picked = [log, cache];
+  const subset = (group: string, query: string, only: boolean | "review") => storageSelection(picked, storageRows(rows, group, query, only));
+  assert.deepEqual(subset("", "server", false), { hidden: [cache], bytes: 8 });
+  assert.deepEqual(subset("build", "", false), { hidden: [log], bytes: 2 });
+  assert.deepEqual(subset("", "", "review"), { hidden: [log], bytes: 2 });
+  assert.deepEqual(subset("", "no-results", false), { hidden: [log, cache], bytes: 10 });
+  assert.deepEqual(subset("", "", false), { hidden: [], bytes: 0 });
+  assert.deepEqual(storageSelection([], rows), { hidden: [], bytes: 0 });
+  assert.deepEqual(storageSelection(picked, [{ ...cache }, { ...log, modTime: 1 }]), { hidden: [log], bytes: 2 });
+  assert.deepEqual(picked, [log, cache]);
 });

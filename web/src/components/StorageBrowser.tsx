@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Check, CheckCheck, ChevronDown, FolderSearch, ListChecks, RefreshCw, X } from "lucide-react";
 import type { Agent, StorageEntry, StorageScanScope, StorageSnapshot } from "../lib/api";
-import { isEntryCached, storageCategoryKey, type StorageCategoryKey, type StorageSortKey } from "../lib/storage";
+import { isEntryCached, selectionKey, storageCategoryKey, type StorageCategoryKey, type StorageSortKey } from "../lib/storage";
 import { SearchField } from "../ui/SearchField";
 import { WorktreePRHint } from "../ui/WorktreePRHint";
-import { selectionKey } from "./StorageCleanup";
 import { StorageEntryRow } from "./StorageRow";
 import type { BilingualFn, StorageGroupInfo } from "./StorageSummary";
 
@@ -132,6 +131,7 @@ function StorageScopeMenu(p: StorageScopeMenuProps) {
 }
 
 export interface StorageBrowserProps {
+  selectionView?: { hidden: Set<string>; uncheckHidden: () => void };
   snapshot: StorageSnapshot | undefined;
   groups: StorageGroupInfo[];
   groupByKey: Map<StorageCategoryKey, StorageGroupInfo>;
@@ -315,7 +315,16 @@ export function StorageBrowser(p: StorageBrowserProps) {
 
   return (
     <div className="storage-browser">
-      <StorageToolstrip {...p} />
+      {p.selectionView ? (
+        <div className="storage-context-hint">
+          {L("全部已选项 · 取消勾选即可移出清单", "All selected items · Uncheck to remove from the list")}
+          {p.selectionView.hidden.size > 0 && p.selectionView.hidden.size < sortedRows.length && (
+            <button type="button" className="btn btn-sm" onClick={p.selectionView.uncheckHidden}>
+              {L(`取消筛选外 ${p.selectionView.hidden.size} 项勾选`, `Uncheck ${p.selectionView.hidden.size} hidden by filters`)}
+            </button>
+          )}
+        </div>
+      ) : <StorageToolstrip {...p} />}
 
       {sortedRows.length > 0 ? (
         <div className={`storage-rows storage-card${selecting ? " is-selecting" : ""}`}>
@@ -335,6 +344,7 @@ export function StorageBrowser(p: StorageBrowserProps) {
                 open={expanded.includes(e.path)}
                 selecting={selecting}
                 selected={selected.has(selectionKey(e))}
+                outsideFilter={p.selectionView?.hidden.has(selectionKey(e))}
                 groupColor={catInfo?.color ?? p.defaultColor}
                 groupLabel={catInfo?.label ?? ""}
                 agents={p.agents}
