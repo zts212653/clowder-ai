@@ -579,7 +579,8 @@
 
 .acct-quota-hint {
   font-size: 0.92857rem;
-  color: var(--ink-3);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 
 .acct-quota-hint.is-err {

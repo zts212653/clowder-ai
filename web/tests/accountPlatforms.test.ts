@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { AccountsSnapshot, AccountView, AdapterAccountCapability } from "../src/lib/api/accounts.ts";
+import type { AccountsSnapshot, AccountView, AdapterAccountCapability, APIProviderKeyView } from "../src/lib/api/accounts.ts";
 import {
-  canAddAccount, defaultAddModeFor, memberAccountOptions, platformAdapters, resolveRailSelection,
+  canAddAccount, defaultAddModeFor, memberAccountOptions, platformAdapters, quotaRefreshNotice, resolveRailSelection,
 } from "../src/components/accounts/accountUtils.ts";
+import { mergeAccountReadings } from "../src/lib/quotaTrend.ts";
 
 const bridge: AdapterAccountCapability = {
   id: "bridge", label: "Bridge", source: "plugin", installed: true, supported: true,
@@ -20,6 +21,39 @@ const account = (adapter: string, authKind = "api-key"): AccountView => ({
 const empty: AccountsSnapshot = {
   adapters: [], accounts: [], autoSwitch: {}, magpieAvailable: false, magpieImportCount: 0,
 };
+
+test("batch refresh reports stale windows and sign-in flags without counting a record twice", () => {
+  const quota = { windows: [{ name: "5h", usedPercent: 0 }], readAt: "2026-01-01T00:00:00Z" };
+  const current = { ...account("login"), quota: { ...quota, error: "renew later" } };
+  const old = [1, 2, 3].map(i => ({ ...current, id: String(i), active: false, lapsed: "sign in" }));
+  const result = quotaRefreshNotice({ ...empty, accounts: [current, ...old] });
+  assert.equal(result.tone, "warning");
+  assert.equal(result.title, "1 个账号额度未更新 · 3 条记录标为需重登");
+  assert.equal(quotaRefreshNotice({ ...empty, accounts: old }).tone, "warning");
+  const previous = { ...empty, accounts: [current] };
+  const clean = { ...empty, accounts: [{ ...current, quota }] };
+  assert.equal(quotaRefreshNotice(mergeAccountReadings(previous, clean)).tone, "warning");
+  const fresh = { ...quota, readAt: "2026-01-01T01:00:00Z" };
+  const next = { ...empty, accounts: [{ ...current, quota: fresh }] };
+  assert.equal(quotaRefreshNotice(mergeAccountReadings(previous, next)).tone, "success");
+});
+
+test("batch refresh considers only the active provider key and does not claim missing readings", () => {
+  const provider = {
+    id: "p", name: "p", preset: "", protocol: "openai", baseUrl: "", models: [], targets: {},
+    createdAt: "", updatedAt: "",
+  };
+  const key = { id: "k", bindingId: "", alias: "", maskedKey: "", active: true, createdAt: "", updatedAt: "" };
+  const inactive = { ...key, id: "old", active: false, probe: { error: "old" } };
+  const notice = (keys: APIProviderKeyView[]) =>
+    quotaRefreshNotice({ ...empty, providers: [{ ...provider, keys }] });
+  assert.equal(notice([inactive]).tone, "info");
+  assert.equal(notice([key]).tone, "warning");
+  assert.equal(notice([{ ...key, probe: { invalid: true } }]).tone, "warning");
+  assert.equal(notice([inactive, { ...key, probe: { status: "ok" } }]).tone, "success");
+  assert.equal(quotaRefreshNotice({ ...empty, accounts: [account(bridge.id)], adapters: [bridge] }).tone, "info");
+  assert.equal(quotaRefreshNotice({ ...empty, accounts: [account(bridge.id)], adapters: [{ ...bridge, supportsQuota: true }] }).tone, "warning");
+});
 
 test("runtime-only plugins have no empty account entry, even when selected on entry", () => {
   const snap = { ...empty, adapters: [bridge, oauth] };

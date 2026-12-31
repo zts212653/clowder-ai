@@ -54,11 +54,8 @@ function AccountCardIdentity({
       <div className="acct-card-name-wrap">
         <div className="acct-card-name-line">
           <span className="acct-card-name" title={acc.alias}>{acc.alias}</span>
-          {acc.active ? (
-            <span className="acct-chip is-blue">{L("当前", "Active")}</span>
-          ) : acc.lapsed ? (
-            <span className="acct-chip is-danger">{L("需重登", "Sign in")}</span>
-          ) : null}
+          {acc.active && <span className="acct-chip is-blue">{L("当前", "Active")}</span>}
+          {acc.lapsed && <span className="acct-chip is-danger">{L("需重登", "Sign in")}</span>}
           {canFold && !isOpen && cap.supportsAutoSwitch && !acc.inPool && (
             <span className="acct-chip is-no-auto">{L("不自动切", "Auto-switch off")}</span>
           )}
@@ -168,8 +165,16 @@ function AccountCardQuotaSection({
 }) {
   const { L } = useI18n();
   if (acc.lapsed) return null;
+  const stale = canFold && !!acc.quota?.error;
   return (
     <>
+      {stale && (
+        <div className="acct-quota-hint">
+          {L("以下为上次记录", "Showing previous values")}
+          {acc.quota?.readAt && ` · ${fmtDateShort(acc.quota.readAt)} ${quotaTime(acc.quota.readAt)}`}
+          {!refreshing && isOpen && <div>{acc.quota?.error}</div>}
+        </div>
+      )}
       {acc.quota?.windows && acc.quota.windows.length > 0 ? (
         isOpen ? (
           <QuotaDetails windows={acc.quota.windows} compact />
@@ -187,7 +192,7 @@ function AccountCardQuotaSection({
       )}
       {cap.supportsQuota && (
         <div className="acct-quota-footer">
-          {acc.quota?.readAt && (
+          {!acc.quota?.error && acc.quota?.readAt && (
             <span>
               {L("更新于 ", "Updated ")}
               {quotaTime(acc.quota.readAt)}
@@ -197,16 +202,9 @@ function AccountCardQuotaSection({
             L("更新中…", "Updating…")
           ) : (
             acc.quota?.error && (
-              <>
-                {canFold && (
-                  <span title={acc.quota.error}>
-                    {L("刷新失败，保留旧值", "Refresh failed, showing previous values")}
-                  </span>
-                )}
-                <button type="button" onClick={() => onRefreshOne(acc.id)}>
-                  {L("重试", "Retry")}
-                </button>
-              </>
+              <button type="button" onClick={() => onRefreshOne(acc.id)}>
+                {L("重试", "Retry")}
+              </button>
             )
           )}
           {canFold && onOpenTrend && (

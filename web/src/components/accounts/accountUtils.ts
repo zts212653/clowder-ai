@@ -6,6 +6,34 @@ import type {
   AdapterAccountCapability,
 } from "../../lib/api";
 import { tr } from "../../lib/i18n.ts";
+import type { ToastInput } from "../../lib/toast";
+
+// The batch endpoint returns a snapshot even when a probe failed or was skipped.
+// Describe its current state, without inferring a number of successful requests.
+export function quotaRefreshNotice(snap: AccountsSnapshot): ToastInput {
+  const supported = new Set(snap.adapters.filter(a => a.supportsQuota).map(a => a.id));
+  let signIn = 0, missing = 0, keys = 0, hasReading = false;
+  for (const a of snap.accounts) {
+    if (a.lapsed) signIn++;
+    else if (a.quota?.error || (!a.quota && supported.has(a.adapter))) missing++;
+    else if (a.quota) hasReading = true;
+  }
+  for (const provider of snap.providers ?? []) {
+    for (const key of provider.keys) {
+      if (!key.active) continue;
+      if (!key.probe || key.probe.error || key.probe.invalid) keys++;
+      else hasReading = true;
+    }
+  }
+  const issues = [
+    missing && tr(`${missing} 个账号额度未更新`, `Account quotas not updated (${missing})`),
+    signIn && tr(`${signIn} 条记录标为需重登`, `Marked for sign-in (${signIn})`),
+    keys && tr(`${keys} 个默认密钥状态未更新`, `Default keys not updated (${keys})`),
+  ].filter(Boolean);
+  if (issues.length) return { tone: "warning", title: issues.join(" · ") };
+  if (!hasReading) return { tone: "info", title: tr("暂无可用的额度记录", "No quota readings available") };
+  return { tone: "success", title: tr("额度检查完成", "Quota check complete") };
+}
 
 export type AddTabMode = "oauth" | "token" | "import";
 export type AddEntityKind = "account" | "provider";
