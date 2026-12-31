@@ -127,6 +127,57 @@ func readKimiFromDir(dir string) (Account, bool) {
 	}, true
 }
 
+// Old live imports hashed the file before trimming it for storage. These
+// unverified claims are only a display hint, never authority to change an
+// account, its credentials, its bindings, or its quota history.
+type kimiDisplayIdentity struct{ user, issuer, client string }
+
+func kimiLoginIdentity(a Account) (kimiDisplayIdentity, kimiStoredAuth, bool) {
+	var auth kimiStoredAuth
+	if a.Adapter != AdapterKimi || a.AuthKind != AuthKindOAuth || json.Unmarshal(a.Auth, &auth) != nil {
+		return kimiDisplayIdentity{}, auth, false
+	}
+	token, refresh, email, _, ok := clowderruntime.ParseKimiCredentialJSON([]byte(auth.Raw))
+	if !ok || token == "" || token != auth.APIKey || email != "" || auth.Email != "" {
+		return kimiDisplayIdentity{}, auth, false
+	}
+	claims := decodeJWTClaims(token)
+	id := kimiDisplayIdentity{strField(claims, "user_id"), strField(claims, "iss"), strField(claims, "client_id")}
+	return id, auth, id.user != "" && id.issuer != "" && id.client != "" &&
+		strField(decodeJWTClaims(refresh), "user_id") == id.user
+}
+
+func markPreviousKimiLogins(accounts []Account, views []AccountView, activeID string) {
+	if activeID == "" {
+		return
+	}
+	i := findAccountIndex(accounts, activeID, AdapterKimi)
+	if i < 0 || !views[i].Active || views[i].Lapsed != "" {
+		return
+	}
+	active := accounts[i]
+	id, auth, ok := kimiLoginIdentity(active)
+	if !ok || auth.Region != "mainland-cn" || active.User != "kimi-"+id.user {
+		return
+	}
+	for j, a := range accounts {
+		if a.Adapter != AdapterKimi || views[j].Active || a.Lapsed == "" || a.Source != "live" ||
+			a.Alias != "" || a.Email != "" || len(a.Profile) != 0 || !a.InPool || !a.SeenAt.Before(active.SeenAt) {
+			continue
+		}
+		old, stored, ok := kimiLoginIdentity(a)
+		if !ok || old != id || stored.Region != "" || (stored.File != "credentials.json" && stored.File != "auth.json") {
+			continue
+		}
+		for _, suffix := range []string{"", "\n", "\r\n"} {
+			if a.User == "kimi-"+shortHash([]byte(stored.Raw+suffix)) && a.ID == stableAccountID(AdapterKimi, a.User) {
+				views[j].PreviousLogin = true
+				break
+			}
+		}
+	}
+}
+
 func (kimiDriver) ReadLive(_ context.Context, m *Manager) ([]Account, string) {
 	acc, ok := readKimiFromDir(m.kimiHomeFn())
 	if !ok {

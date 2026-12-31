@@ -112,6 +112,7 @@ export interface AccountView {
   active: boolean;
   inPool: boolean;
   lapsed?: string;
+  previousLogin?: boolean;
   seenAt: string;
   updatedAt: string;
   quota?: AccountQuota;

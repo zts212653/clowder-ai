@@ -121,6 +121,8 @@ type AccountView struct {
 	SeenAt    time.Time     `json:"seenAt"`
 	UpdatedAt time.Time     `json:"updatedAt"`
 	Quota     *AccountQuota `json:"quota,omitempty"`
+
+	PreviousLogin bool `json:"previousLogin,omitempty"`
 }
 
 // APIProviderKey stores one secret API key under an APIProvider inside accounts.json (0600).

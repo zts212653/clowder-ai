@@ -320,6 +320,7 @@ func (m *Manager) list(ctx context.Context, forceRefresh, snapshot bool) ListSna
 	for _, a := range v.Accounts {
 		views = append(views, toAccountView(a, liveIDs[a.Adapter] == a.ID, quotasCopy[a.ID]))
 	}
+	markPreviousKimiLogins(v.Accounts, views, liveIDs[AdapterKimi])
 	sort.SliceStable(views, func(i, j int) bool {
 		oi, _ := m.adapterOrderIndex(views[i].Adapter)
 		oj, _ := m.adapterOrderIndex(views[j].Adapter)

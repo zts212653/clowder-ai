@@ -735,6 +735,11 @@
   color: var(--danger);
 }
 
+.acct-previous { font-size: 0.85714rem; color: var(--ink-2); }
+.acct-previous summary { cursor: pointer; padding: 8px 0; }
+.acct-previous-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.acct-previous-row > span { overflow-wrap: anywhere; }
+
 .acct-dismissed-bar {
   display: flex;
   align-items: center;
