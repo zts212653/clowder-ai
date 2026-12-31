@@ -75,7 +75,7 @@
   min-height: 0;
   background: var(--canvas);
   overflow-x: hidden;
-  overflow-y: auto;
+  overflow-y: scroll;
   padding: 22px 28px 32px;
 }
 
