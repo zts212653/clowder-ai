@@ -309,29 +309,24 @@ func (e *Engine) PublishApprovalUpdated(a store.Approval) { e.publishApprovalUpd
 
 func (e *Engine) reconcileTopicAfterApprovalChange(ctx context.Context, topicID string) {
 	tp, err := e.store.GetTopic(ctx, topicID)
-	if err != nil {
+	if err != nil || tp.Archived {
 		return
 	}
 	rem, err := e.store.CountPendingApprovalsByTopic(ctx, topicID)
-	if err != nil {
+	if err != nil || rem > 0 {
 		return
 	}
-	if rem > 0 {
-		return
-	}
-	if tp.Status == store.TopicError {
-		return
-	}
-	tp.NeedsReplyNote = ""
+	nextStatus, nextNote := tp.Status, tp.StatusNote
 	if tp.Status == store.TopicNeedsReply {
 		if len(e.ActivePublicAgents(topicID)) > 0 {
-			tp.Status = store.TopicWorking
+			nextStatus, nextNote = store.TopicWorking, ""
 		} else {
-			tp.Status = store.TopicIdle
-			tp.StatusNote = ""
+			nextStatus, nextNote = store.TopicIdle, ""
 		}
+	} else if tp.NeedsReplyNote == "" {
+		return
 	}
-	if updated, uErr := e.store.UpdateTopic(ctx, tp); uErr == nil {
+	if updated, uErr := e.store.UpdateTopicStatus(ctx, topicID, nextStatus, nextNote, ""); uErr == nil {
 		e.publishTopicUpdated(updated)
 	}
 }

@@ -63,8 +63,10 @@ func waitApprovalReceiptAndReply(t *testing.T, st *store.Store, topicID string, 
 
 func TestStructuredDecisionApprovalFlowAndIdempotency(t *testing.T) {
 	t.Parallel()
-	st, _, ts, tp := setupApprovalServerTest(t)
+	st, eng, ts, tp := setupApprovalServerTest(t)
 	h := ts.Config.Handler
+	globalCh, unsubGlobal := eng.Broker().Subscribe(engine.GlobalTopicKey)
+	defer unsubGlobal()
 
 	// 1. Submit structured decision card.
 	var created store.Approval
@@ -80,21 +82,30 @@ func TestStructuredDecisionApprovalFlowAndIdempotency(t *testing.T) {
 		t.Fatalf("expected pending approval with cardMessageId, got %+v", created)
 	}
 
-	// 2. Verify GET /api/v1/inbox surfaces the pending approval.
+	// 2. Verify GET /api/v1/inbox surfaces the pending approval, and put the topic into TopicError
+	//    keeping its pending NeedsReplyNote so remote resolution must clear both states.
 	var inbox struct {
 		PendingApprovals []store.Approval `json:"pendingApprovals"`
 		HandledApprovals []store.Approval `json:"handledApprovals"`
+		AttentionTopics  []store.Topic    `json:"attentionTopics"`
 	}
 	getJSON(t, h, "/api/v1/inbox", &inbox)
 	if len(inbox.PendingApprovals) != 1 || inbox.PendingApprovals[0].ID != created.ID {
 		t.Fatalf("expected 1 pending approval in inbox, got %+v", inbox.PendingApprovals)
 	}
+	curTP, err := st.GetTopic(context.Background(), tp.ID)
+	if err != nil || curTP.NeedsReplyNote == "" {
+		t.Fatalf("expected pending decision needsReplyNote, got %+v err=%v", curTP, err)
+	}
+	if _, err := st.UpdateTopicStatus(context.Background(), tp.ID, store.TopicError, "临时报错", curTP.NeedsReplyNote); err != nil {
+		t.Fatal(err)
+	}
 
-	// 3. Resolve decision with option + human note.
+	// 3. Resolve decision over remote tunnel (mobile) with option + human note.
 	var settled store.Approval
-	postJSON(t, h, "/api/v1/approvals/"+created.ID+"/resolve", map[string]any{
-		"decision": "choose", "option": "opt-1", "reason": "优先保护主服务稳定性",
-	}, http.StatusOK, &settled)
+	doJSON(t, h, http.MethodPost, "/api/v1/approvals/"+created.ID+"/resolve", map[string]any{
+		"decision": "choose", "option": "opt-1", "reason": "优先保护主服务稳定性", "decidedBy": "手机端",
+	}, http.StatusOK, &settled, withRemoteTunnel)
 	if settled.Status != store.ApprovalApproved || settled.ChosenOption != "15秒硬超时（推荐）" || settled.DecisionReason != "优先保护主服务稳定性" {
 		t.Fatalf("unexpected settled decision: %+v", settled)
 	}
@@ -108,8 +119,20 @@ func TestStructuredDecisionApprovalFlowAndIdempotency(t *testing.T) {
 		t.Fatalf("expected idempotent approved state, got %+v", dupSettled)
 	}
 
-	// 5. Verify receipt message written and proposing mock agent woken.
+	// 5. Verify global SSE broadcast, receipt + agent wakeup, and cleared inbox/topic state.
+	waitApprovalSSE(t, globalCh, created.ID, string(store.ApprovalApproved))
 	waitApprovalReceiptAndReply(t, st, tp.ID, "【拍板回执】")
+	eng.Wait()
+	inbox = struct {
+		PendingApprovals []store.Approval `json:"pendingApprovals"`
+		HandledApprovals []store.Approval `json:"handledApprovals"`
+		AttentionTopics  []store.Topic    `json:"attentionTopics"`
+	}{}
+	getJSON(t, h, "/api/v1/inbox", &inbox)
+	if len(inbox.PendingApprovals) != 0 || len(inbox.AttentionTopics) != 0 || len(inbox.HandledApprovals) != 1 {
+		t.Fatalf("expected cleared inbox after remote decision resolve, got pending=%d attention=%d handled=%d",
+			len(inbox.PendingApprovals), len(inbox.AttentionTopics), len(inbox.HandledApprovals))
+	}
 }
 
 func TestDecisionApprovalWorkRefsHTTPFlow(t *testing.T) {

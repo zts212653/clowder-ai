@@ -229,6 +229,16 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
   });
   nav.windowFocusedRef.current = focusState.windowFocused;
 
+  const prevWindowFocusedRef = useRef(focusState.windowFocused);
+  useEffect(() => {
+    const wasFocused = prevWindowFocusedRef.current;
+    prevWindowFocusedRef.current = focusState.windowFocused;
+    if (!wasFocused && focusState.windowFocused) {
+      void workspace.refreshInbox();
+      void workspace.refreshTopics();
+    }
+  }, [focusState.windowFocused, workspace.refreshInbox, workspace.refreshTopics]);
+
   const displayTopics = useMemo(
     () =>
       projectTopicsForDisplay(workspace.topics, {
@@ -288,12 +298,13 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
         const next = !prev;
         if (next) {
           void workspace.refreshInbox();
+          void workspace.refreshTopics();
           onOpenExtra?.();
         }
         return next;
       });
     },
-    [workspace.refreshInbox, nav.setInboxOpen],
+    [workspace.refreshInbox, workspace.refreshTopics, nav.setInboxOpen],
   );
 
   const { clearQuotaTarget } = modals;

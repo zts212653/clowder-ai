@@ -1,4 +1,4 @@
-import { isHiddenSubtopic } from "./topicFilter.ts";
+import { compareActivityTimestampsAsc, isHiddenSubtopic } from "./topicFilter.ts";
 import type { Approval, Message, Topic } from "./api";
 import { isGroupTopic } from "./api/groups.ts";
 import { isFriendTopic } from "./api/topicsTypes.ts";
@@ -18,6 +18,50 @@ export interface InboxPendingEntry {
   timestamp: string;
   approval?: Approval;
   topic?: Topic;
+}
+
+export function isApprovalSnapshotStale(
+  existing: Approval | undefined,
+  incoming: Approval,
+): boolean {
+  if (!existing) return false;
+  const cmp = compareActivityTimestampsAsc(incoming.updatedAt || "", existing.updatedAt || "");
+  return cmp < 0 || (cmp === 0 && existing.status !== "pending" && incoming.status === "pending");
+}
+
+export interface InboxApprovalsState {
+  pending: Approval[];
+  handled: Approval[];
+}
+
+export function applyApprovalUpdate(
+  state: InboxApprovalsState,
+  incoming: Approval,
+): InboxApprovalsState {
+  const existing =
+    state.pending.find((item) => item.id === incoming.id) ??
+    state.handled.find((item) => item.id === incoming.id);
+  if (isApprovalSnapshotStale(existing, incoming)) return state;
+  if (incoming.status === "pending") {
+    return {
+      pending: [incoming, ...state.pending.filter((item) => item.id !== incoming.id)],
+      handled: state.handled.filter((item) => item.id !== incoming.id),
+    };
+  }
+  return {
+    pending: state.pending.filter((item) => item.id !== incoming.id),
+    handled: [incoming, ...state.handled.filter((item) => item.id !== incoming.id)].slice(0, 100),
+  };
+}
+
+export function reconcileInboxApprovals(
+  snapPending: Approval[],
+  snapHandled: Approval[],
+  buffered: Iterable<Approval>,
+): InboxApprovalsState {
+  let state: InboxApprovalsState = { pending: snapPending, handled: snapHandled };
+  for (const a of buffered) state = applyApprovalUpdate(state, a);
+  return state;
 }
 
 /**
