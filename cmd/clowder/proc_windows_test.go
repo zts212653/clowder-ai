@@ -15,6 +15,7 @@ import (
 // process pair where the child stops its parent PID via stopServerProcess(parentPID, true),
 // verifies the parent actually exited, and writes a completion marker proving survival.
 func TestStopServerProcessDoesNotSelfTerminateChild(t *testing.T) {
+	t.Parallel()
 	if role := os.Getenv("CLOWDER_WIN_SELFKILL_ROLE"); role != "" {
 		switch role {
 		case "parent":

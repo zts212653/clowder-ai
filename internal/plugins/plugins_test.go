@@ -342,76 +342,57 @@ func TestResolveLaunchHookAndStreamingStderr(t *testing.T) {
 	if p == nil {
 		t.Fatal("launchhook plugin not loaded")
 	}
-	bin, args, extraEnv, err := p.resolveACPLaunch(context.Background(), runtime.RunRequest{})
-	if err != nil {
-		t.Fatalf("resolveACPLaunch failed: %v", err)
-	}
-	if bin != "/opt/custom/relay" || len(args) != 2 || args[0] != "-m" || args[1] != "relay_cli.acp_backend" || extraEnv["RELAY_ACP_MODE"] != "1" {
-		t.Fatalf("unexpected resolveACPLaunch result: bin=%q args=%v env=%v", bin, args, extraEnv)
-	}
-
 	scratchDir := filepath.Join(t.TempDir(), "fallback-default-scratch")
 	if err := os.MkdirAll(scratchDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	bin, args, extraEnv, err = p.resolveACPLaunch(context.Background(), runtime.RunRequest{
-		Cwd: scratchDir,
-		Env: map[string]string{"CLOWDER_SCRATCH_DIR": scratchDir},
-	})
-	if err != nil {
-		t.Fatalf("resolveACPLaunch scratch fallback failed: %v", err)
-	}
-	if bin != "launchhook" || len(args) != 1 || args[0] != "--acp" || extraEnv["HOOK_IS_SCRATCH"] != "true" || extraEnv["HOOK_CWD"] != scratchDir {
-		t.Fatalf("unexpected scratch resolveACPLaunch fallback: bin=%q args=%v env=%v", bin, args, extraEnv)
-	}
-
 	projectDir := filepath.Join(t.TempDir(), "fallback-default-project")
 	if err := os.MkdirAll(projectDir, 0o755); err != nil {
 		t.Fatal(err)
-	}
-	_, _, extraEnv, err = p.resolveACPLaunch(context.Background(), runtime.RunRequest{
-		Cwd: projectDir,
-		Env: map[string]string{"CLOWDER_SCRATCH_DIR": scratchDir},
-	})
-	if err != nil {
-		t.Fatalf("resolveACPLaunch project fallback failed: %v", err)
-	}
-	if extraEnv["HOOK_IS_SCRATCH"] != "false" || extraEnv["HOOK_CWD"] != projectDir {
-		t.Fatalf("unexpected project resolveACPLaunch payload: env=%v", extraEnv)
 	}
 
 	isolatedDir := filepath.Join(t.TempDir(), "fallback-default-isolated")
 	if err := os.MkdirAll(isolatedDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, _, extraEnv, err = p.resolveACPLaunch(context.Background(), runtime.RunRequest{
-		Cwd:       isolatedDir,
-		IsScratch: true,
-	})
-	if err != nil {
-		t.Fatalf("resolveACPLaunch isolated scratch fallback failed: %v", err)
-	}
-	if extraEnv["HOOK_IS_SCRATCH"] != "true" || extraEnv["HOOK_CWD"] != isolatedDir || extraEnv["HOOK_SCRATCH_DIR"] != isolatedDir {
-		t.Fatalf("unexpected isolated scratch resolveACPLaunch payload: env=%v", extraEnv)
-	}
 
-	var stderrLines []string
-	res, err := p.toActiveCLIPlugin().InvokeLongHook(context.Background(), 30*time.Second, HookRequest{Action: "install_cli"}, func(line string) {
-		stderrLines = append(stderrLines, line)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		bin, args, extraEnv, err := p.resolveACPLaunch(context.Background(), runtime.RunRequest{})
+		if err != nil || bin != "/opt/custom/relay" || len(args) != 2 || args[0] != "-m" || args[1] != "relay_cli.acp_backend" || extraEnv["RELAY_ACP_MODE"] != "1" {
+			t.Errorf("unexpected resolveACPLaunch result: bin=%q args=%v env=%v err=%v", bin, args, extraEnv, err)
+		}
 	})
-	if err != nil {
-		t.Fatalf("InvokeLongHook failed: %v", err)
-	}
-	if len(stderrLines) != 2 || stderrLines[0] != "PROGRESS:40:下载安装包" || stderrLines[1] != "PROGRESS:90:正在安装" {
-		t.Fatalf("unexpected stderr lines: %v", stderrLines)
-	}
-	var doc struct {
-		Arch      string `json:"arch"`
-		Installed bool   `json:"installed"`
-	}
-	if err := json.Unmarshal(res, &doc); err != nil || !doc.Installed || doc.Arch == "" {
-		t.Fatalf("unexpected install_cli result: %s err=%v", string(res), err)
-	}
+	wg.Go(func() {
+		_, _, extraEnv, err := p.resolveACPLaunch(context.Background(), runtime.RunRequest{Cwd: isolatedDir, IsScratch: true})
+		if err != nil || extraEnv["HOOK_IS_SCRATCH"] != "true" || extraEnv["HOOK_CWD"] != isolatedDir || extraEnv["HOOK_SCRATCH_DIR"] != isolatedDir {
+			t.Errorf("unexpected isolated scratch resolveACPLaunch payload: env=%v err=%v", extraEnv, err)
+		}
+	})
+	wg.Go(func() {
+		bin, args, extraEnv, err := p.resolveACPLaunch(context.Background(), runtime.RunRequest{Cwd: scratchDir, Env: map[string]string{"CLOWDER_SCRATCH_DIR": scratchDir}})
+		if err != nil || bin != "launchhook" || len(args) != 1 || args[0] != "--acp" || extraEnv["HOOK_IS_SCRATCH"] != "true" || extraEnv["HOOK_CWD"] != scratchDir {
+			t.Errorf("unexpected scratch resolveACPLaunch fallback: bin=%q args=%v env=%v err=%v", bin, args, extraEnv, err)
+		}
+	})
+	wg.Go(func() {
+		_, _, extraEnv, err := p.resolveACPLaunch(context.Background(), runtime.RunRequest{Cwd: projectDir, Env: map[string]string{"CLOWDER_SCRATCH_DIR": scratchDir}})
+		if err != nil || extraEnv["HOOK_IS_SCRATCH"] != "false" || extraEnv["HOOK_CWD"] != projectDir {
+			t.Errorf("unexpected project resolveACPLaunch payload: env=%v err=%v", extraEnv, err)
+		}
+	})
+	wg.Go(func() {
+		var stderrLines []string
+		res, err := p.toActiveCLIPlugin().InvokeLongHook(context.Background(), 30*time.Second, HookRequest{Action: "install_cli"}, func(line string) { stderrLines = append(stderrLines, line) })
+		var doc struct {
+			Arch      string `json:"arch"`
+			Installed bool   `json:"installed"`
+		}
+		if err != nil || len(stderrLines) != 2 || stderrLines[0] != "PROGRESS:40:下载安装包" || stderrLines[1] != "PROGRESS:90:正在安装" || json.Unmarshal(res, &doc) != nil || !doc.Installed || doc.Arch == "" {
+			t.Errorf("unexpected install_cli hook result: lines=%v res=%s err=%v", stderrLines, string(res), err)
+		}
+	})
+	wg.Wait()
 }
 
 func TestGitCollectionInstallCheckAndUpdate(t *testing.T) {
@@ -565,6 +546,7 @@ func TestGitCollectionInstallCheckAndUpdate(t *testing.T) {
 }
 
 func TestExtensionIcon(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -685,6 +667,7 @@ func TestLocalContentAndUnsupportedUpdates(t *testing.T) {
 }
 
 func TestBundledSeedWithSourceCheckAndUpdate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pluginsDir := t.TempDir()
 	bundledRoot := t.TempDir()

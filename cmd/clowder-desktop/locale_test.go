@@ -12,6 +12,7 @@ import (
 )
 
 func TestDesktopLocaleWatcherSyncsInitialAndSSE(t *testing.T) {
+	t.Parallel()
 	defer resetDesktopLocaleForTest()
 
 	pushCh := make(chan string, 2)
@@ -85,6 +86,7 @@ func TestDesktopLocaleWatcherSyncsInitialAndSSE(t *testing.T) {
 }
 
 func TestDesktopStringsSwitchWithLocale(t *testing.T) {
+	t.Parallel()
 	defer resetDesktopLocaleForTest()
 
 	setDesktopLocale(i18n.LocaleZhCN)

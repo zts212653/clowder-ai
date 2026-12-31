@@ -128,6 +128,7 @@ func TestFormatDarwinNavigationError(t *testing.T) {
 }
 
 func TestDarwinBrowserStopDuringStartup(t *testing.T) {
+	t.Parallel()
 	fn := newFakeDarwinBrowserNative()
 	h := &browserHost{tabs: map[string]*browserTab{}, native: fn}
 	stop := browserCommand{Action: "stop", TabID: "a"}
@@ -147,6 +148,7 @@ func TestDarwinBrowserStopDuringStartup(t *testing.T) {
 }
 
 func TestDarwinBrowserViewportOrderAndLayout(t *testing.T) {
+	t.Parallel()
 	fn := newFakeDarwinBrowserNative()
 	h := &browserHost{tabs: map[string]*browserTab{}, native: fn}
 	defer h.shutdown()
@@ -178,6 +180,7 @@ func TestDarwinBrowserViewportOrderAndLayout(t *testing.T) {
 }
 
 func TestDarwinBrowserCapacity(t *testing.T) {
+	t.Parallel()
 	for _, pinned := range []bool{false, true} {
 		fn := newFakeDarwinBrowserNative()
 		h := &browserHost{tabs: map[string]*browserTab{}, native: fn, started: true}
@@ -215,6 +218,7 @@ func TestDarwinBrowserCapacity(t *testing.T) {
 }
 
 func TestDarwinBrowserNavigationEventsAndReset(t *testing.T) {
+	t.Parallel()
 	fn := newFakeDarwinBrowserNative()
 	h := &browserHost{tabs: map[string]*browserTab{}, native: fn}
 	if _, err := h.command(browserCommand{Action: "create", TabID: "t1", URL: "https://example.org/"}); err != nil {
@@ -262,6 +266,7 @@ func (f *fakeDarwinBrowserNative) Answer(tab string, accept bool, text string) b
 }
 
 func TestDarwinManagedSession(t *testing.T) {
+	t.Parallel()
 	h := &browserHost{native: newFakeDarwinBrowserNative(), tabs: map[string]*browserTab{}, relayHost: relayHost{selected: map[string]int{}, backend: func() string { return "http://localhost:3030" }}}
 	r := browserRequest{Type: "call", Tool: "browser_navigate", SessionID: "one", TopicID: "topic"}
 	r.Args.URL = "http://127.0.0.1:3030"
@@ -334,6 +339,7 @@ func TestDarwinConsoleReadsNativeStore(t *testing.T) {
 }
 
 func TestDarwinMonotonicRevAndSyncControl(t *testing.T) {
+	t.Parallel()
 	fn := newFakeDarwinBrowserNative()
 	h := &browserHost{
 		native:    fn,
@@ -422,6 +428,7 @@ func TestDarwinMonotonicRevAndSyncControl(t *testing.T) {
 }
 
 func TestDarwinOneShotFrontAndKeepLimitDoNotDivergeOnSameRev(t *testing.T) {
+	t.Parallel()
 	ch := make(chan bridgeSSEEvent, 16)
 	h := &browserHost{
 		native: newFakeDarwinBrowserNative(),
@@ -525,6 +532,7 @@ func TestDarwinAgentDialogExpiresAtCollabHoldEnd(t *testing.T) {
 }
 
 func TestDarwinDialogAndSameDocumentNavigation(t *testing.T) {
+	t.Parallel()
 	h := &browserHost{native: newFakeDarwinBrowserNative(), tabs: map[string]*browserTab{}}
 	tab := &browserTab{host: h, browserState: browserState{TabID: "a", Owner: "s", URL: "https://example.org/"}}
 	h.addTab(tab)

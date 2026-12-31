@@ -132,8 +132,11 @@ function checkWaapiOptionsExpr(
   return false;
 }
 
-function findInfiniteAnimationViolations(filePath: string, sourceText: string): string[] {
-  const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true);
+const INFINITE_ANIM_HINT_RE = /\b(?:infinite|Infinity|POSITIVE_INFINITY|indefinite|animate(?:Transform|Motion)?)\b|<set\b/i;
+
+function findInfiniteAnimationViolations(filePath: string, sourceText: string, preParsed?: ts.SourceFile): string[] {
+  if (!INFINITE_ANIM_HINT_RE.test(sourceText)) return [];
+  const sf = preParsed ?? ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true);
   const violations: string[] = [];
   const constObjects = new Map<string, ts.ObjectLiteralExpression>();
 
@@ -314,8 +317,9 @@ interface SelfLoopRafHit {
   detail: string;
 }
 
-function findSelfLoopingRafCalls(filePath: string, sourceText: string): SelfLoopRafHit[] {
-  const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true);
+function findSelfLoopingRafCalls(filePath: string, sourceText: string, preParsed?: ts.SourceFile): SelfLoopRafHit[] {
+  if (!sourceText.includes("requestAnimationFrame")) return [];
+  const sf = preParsed ?? ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true);
   interface LexicalScope {
     parent: LexicalScope | null;
     bindings: Map<string, number>;
@@ -519,13 +523,24 @@ test("self-looping rAF guard catches concise arrows, useCallback loops, and mutu
   assert.equal(findSelfLoopingRafCalls("DisjointScopes.ts", okSameNameDifferentScopes).length, 0);
 });
 
+type CachedSrcFile = { rel: string; content: string; sf?: ts.SourceFile };
+let cachedSrcFiles: CachedSrcFile[] | null = null;
+function getSrcFiles(): CachedSrcFile[] {
+  return (cachedSrcFiles ??= (readdirSync(src, { recursive: true }) as string[])
+    .filter((f) => typeof f === "string" && (f.endsWith(".ts") || f.endsWith(".tsx")))
+    .map((f) => {
+      const rel = f.replaceAll("\\", "/");
+      return { rel, content: readFileSync(new URL(rel, src), "utf8") };
+    }));
+}
+const getParsedSrcFile = (e: CachedSrcFile): ts.SourceFile =>
+  (e.sf ??= ts.createSourceFile(e.rel, e.content, ts.ScriptTarget.Latest, true));
+
 test("web/src contains no unguarded inline, Web Animations, or SVG infinite animations", () => {
   const violations: string[] = [];
-  for (const file of readdirSync(src, { recursive: true })) {
-    if (typeof file !== "string" || (!file.endsWith(".ts") && !file.endsWith(".tsx"))) continue;
-    const rel = file.replaceAll("\\", "/");
-    const content = readFileSync(new URL(rel, src), "utf8");
-    violations.push(...findInfiniteAnimationViolations(rel, content));
+  for (const entry of getSrcFiles()) {
+    if (!INFINITE_ANIM_HINT_RE.test(entry.content)) continue;
+    violations.push(...findInfiniteAnimationViolations(entry.rel, entry.content, getParsedSrcFile(entry)));
   }
   assert.deepEqual(
     violations,
@@ -538,11 +553,9 @@ test("web/src restricts self-looping requestAnimationFrame to the explicit funct
   const unallowed: string[] = [];
   const matchedAllowlist = new Set<string>();
 
-  for (const file of readdirSync(src, { recursive: true })) {
-    if (typeof file !== "string" || (!file.endsWith(".ts") && !file.endsWith(".tsx"))) continue;
-    const rel = file.replaceAll("\\", "/");
-    const content = readFileSync(new URL(rel, src), "utf8");
-    for (const hit of findSelfLoopingRafCalls(rel, content)) {
+  for (const entry of getSrcFiles()) {
+    if (!entry.content.includes("requestAnimationFrame")) continue;
+    for (const hit of findSelfLoopingRafCalls(entry.rel, entry.content, getParsedSrcFile(entry))) {
       if (SELF_LOOP_RAF_ALLOWLIST.has(hit.key)) {
         matchedAllowlist.add(hit.key);
       } else {

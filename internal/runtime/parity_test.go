@@ -325,6 +325,7 @@ func TestACPParity(t *testing.T) {
 	bin, _ := os.Executable()
 	for mode, r := range map[string]Runner{"agy": &AntigravityRunner{Binary: bin}, "agy-empty": &AntigravityRunner{Binary: bin}, "opencode": &OpenCodeRunner{Binary: bin}, "kimi": &KimiRunner{Binary: bin}, "old": &KimiRunner{Binary: bin}} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			dir := t.TempDir()
@@ -454,6 +455,7 @@ func TestACPSessionAndSteerBoundaries(t *testing.T) {
 	bin, _ := os.Executable()
 	for _, mode := range []string{"legacy", "load", "cancel", "opencode"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			dir := t.TempDir()

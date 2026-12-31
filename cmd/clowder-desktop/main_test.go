@@ -59,6 +59,7 @@ func TestFilterDesktopArgsDropsMacOSPSN(t *testing.T) {
 }
 
 func TestResolveOrStartBackendAttachesToHealthyServer(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(healthHandler())
 	defer srv.Close()
 
@@ -79,6 +80,7 @@ func TestResolveOrStartBackendAttachesToHealthyServer(t *testing.T) {
 }
 
 func TestResolveOrStartBackendReattachesSurvivingManagedServerAsManaged(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(healthHandler())
 	defer srv.Close()
 
@@ -646,6 +648,7 @@ func TestHandleMainWindowClosing(t *testing.T) {
 }
 
 func TestRequestQuitDoesNotAssumeIdleOnRuntimeHTTP503(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = w.Write([]byte(`{"error":"temporarily unavailable"}`))
@@ -668,6 +671,7 @@ func TestRequestQuitDoesNotAssumeIdleOnRuntimeHTTP503(t *testing.T) {
 }
 
 func TestDesktopDoesNotClaimManagedOwnershipAcrossDifferentDataDirs(t *testing.T) {
+	t.Parallel()
 	dirA := t.TempDir()
 	dirB := t.TempDir()
 	dbB := filepath.Join(dirB, "clowder.db")

@@ -82,6 +82,7 @@ func TestMergeTimeIntervalsMS(t *testing.T) {
 }
 
 func TestTurnRunnerToolDurationUnionAndAPIDuration(t *testing.T) {
+	t.Parallel()
 	t.Run("parallel and serial tools record union duration without exceeding wall", func(t *testing.T) {
 		eng, st := setupTestEngine(t, func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
 			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-union"})

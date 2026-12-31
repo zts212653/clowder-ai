@@ -10,6 +10,7 @@ type postedMsg struct {
 }
 
 func TestWinFocusDeferrerActivateDefersFocusAndBlocksNestedSetFocus(t *testing.T) {
+	t.Parallel()
 	const mainHWND uintptr = 0x1001
 	var (
 		events       []string
@@ -97,6 +98,7 @@ func TestWinFocusDeferrerActivateDefersFocusAndBlocksNestedSetFocus(t *testing.T
 }
 
 func TestWinFocusDeferrerSetFocusOutsideActivatePassesThrough(t *testing.T) {
+	t.Parallel()
 	const mainHWND uintptr = 0x2002
 	d := newWinFocusDeferrer(winFocusOps{})
 	d.register(&trackedWin{hwnd: mainHWND})
@@ -107,6 +109,7 @@ func TestWinFocusDeferrerSetFocusOutsideActivatePassesThrough(t *testing.T) {
 }
 
 func TestWinFocusDeferrerInactiveCancelsPendingDeferredFocus(t *testing.T) {
+	t.Parallel()
 	const mainHWND uintptr = 0x3003
 	var (
 		posted     []postedMsg
@@ -142,6 +145,7 @@ func TestWinFocusDeferrerInactiveCancelsPendingDeferredFocus(t *testing.T) {
 }
 
 func TestWinFocusDeferrerGuardsAndEmbeddedBrowserYield(t *testing.T) {
+	t.Parallel()
 	const mainHWND uintptr = 0x4004
 	var (
 		posted         []postedMsg

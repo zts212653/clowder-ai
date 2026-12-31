@@ -72,6 +72,7 @@ func TestManifestSettingsValidation(t *testing.T) {
 }
 
 func TestPluginSettingsLifecycleRedactionAndHooks(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Fatalf("node is required for plugin settings hook test: %v", err)
 	}

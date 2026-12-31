@@ -379,6 +379,7 @@ func TestDeepSeekSnapshotUsage(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			usage := snapshotUsageEvent(t, runDeepSeekSnapshot(t, tc.scenario, tc.baseline))
 			if usage == nil || tc.want == nil {
 				if (usage != nil) != (tc.want != nil) {

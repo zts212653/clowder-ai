@@ -31,6 +31,7 @@ type dshLaunchPlan struct {
 	IsDesktop   bool
 	overlay     []any
 	acpConfig   map[string]string
+	cacheDir    string // optional override for bridge patch cache dir in tests
 }
 
 const dshPermissionKey = "DSH_PERMISSION_MODE"

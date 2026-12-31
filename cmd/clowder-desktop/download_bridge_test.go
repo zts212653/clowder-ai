@@ -16,6 +16,7 @@ import (
 )
 
 func TestWailsDownloadControllerSaveFromBackendExplicitName(t *testing.T) {
+	t.Parallel()
 	const payload = "<html><body><h1>PPT</h1></body></html>"
 	backendHits := 0
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -86,6 +87,7 @@ func TestWailsDownloadControllerSaveFromBackendExplicitName(t *testing.T) {
 }
 
 func TestWailsDownloadControllerSaveFromBackendInfersContentDispositionName(t *testing.T) {
+	t.Parallel()
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", url.PathEscape("统计报表-2026.csv")))
 		_, _ = w.Write([]byte("a,b\n1,2\n"))
@@ -116,6 +118,7 @@ func TestWailsDownloadControllerSaveFromBackendInfersContentDispositionName(t *t
 }
 
 func TestWailsDownloadControllerCancelDoesNotFetchBackend(t *testing.T) {
+	t.Parallel()
 	backendHits := 0
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		backendHits++
@@ -154,6 +157,7 @@ func TestIsDialogCancelledErrCrossPlatform(t *testing.T) {
 }
 
 func TestWailsDownloadControllerRejectsUnsafePathsAndCrossOriginRedirects(t *testing.T) {
+	t.Parallel()
 	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("evil"))
 	}))
@@ -190,6 +194,7 @@ func TestWailsDownloadControllerRejectsUnsafePathsAndCrossOriginRedirects(t *tes
 }
 
 func TestWailsDownloadControllerReaderAndSizeLimitAndBusyGuard(t *testing.T) {
+	t.Parallel()
 	destDir := t.TempDir()
 	destPath := filepath.Join(destDir, "diagram.svg")
 
@@ -261,6 +266,7 @@ func TestSanitizeDownloadFileNameCrossPlatform(t *testing.T) {
 }
 
 func TestDesktopBridgeDownloadRoutesAuthAndBootstrap(t *testing.T) {
+	t.Parallel()
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("hello-group-file"))
 	}))

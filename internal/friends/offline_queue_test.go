@@ -515,6 +515,7 @@ func TestRelayDisconnectedDoesNotMasqueradeAsFriendOffline(t *testing.T) {
 	_ = ln.Close()
 
 	rmA, fmA := startPersistentFriendHost(t, t.TempDir(), deadRelayURL, "Alice")
+	fmA.relayConnectWait = 80 * time.Millisecond
 	defer fmA.Close()
 	defer rmA.Close()
 

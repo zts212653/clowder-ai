@@ -3,6 +3,7 @@ package procutil
 import "testing"
 
 func TestPathHelpersCrossPlatform(t *testing.T) {
+	t.Parallel()
 	if !samePathForOS(`C:\Users\dev\repo`, `c:/users/dev/repo/`, "windows") {
 		t.Fatal("expected Windows paths with different drive/letter case and slashes to match")
 	}

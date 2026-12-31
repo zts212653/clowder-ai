@@ -17,6 +17,7 @@ import (
 )
 
 func TestPluginSourceAuthManifestAndSessionPersistence(t *testing.T) {
+	t.Parallel()
 	mf := Manifest{
 		SchemaVersion: ExtensionSchemaVer,
 		ID:            "corp-ext",

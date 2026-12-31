@@ -78,34 +78,20 @@ func TestDSHBridgeHelper(t *testing.T) {
 }
 
 func TestDSHBridgeSteer(t *testing.T) {
-	modes := []string{"ok", "no_active_turn", "turn_mismatch", "provider_rejected", "hello", "startup"}
-	if runtime.GOOS == "windows" {
-		modes = append(modes, "patch")
+	t.Parallel()
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, mode := range modes {
+	for _, mode := range []string{"ok", "no_active_turn", "turn_mismatch", "provider_rejected", "hello", "startup"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
-			for _, key := range []string{"LOCALAPPDATA", "XDG_CACHE_HOME", "HOME"} {
-				t.Setenv(key, root)
-			}
-			bin, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
-			plan := dshLaunchPlan{Binary: bin, DisplayPath: filepath.Join(root, "runtime", "cli", "bin", "dsh"), IsDesktop: true, Args: []string{"-test.run=^TestDSHBridgeHelper$", "--", "--profile", "acp"}}
+			plan := dshLaunchPlan{Binary: bin, DisplayPath: filepath.Join(root, "runtime", "cli", "bin", "dsh"), IsDesktop: true, Args: []string{"-test.run=^TestDSHBridgeHelper$", "--", "--profile", "acp"}, cacheDir: root}
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			if mode == "patch" {
-				blocker := filepath.Join(root, "not-a-dir")
-				if err := os.WriteFile(blocker, nil, 0600); err != nil {
-					t.Fatal(err)
-				}
-				for _, k := range []string{"LOCALAPPDATA", "TMP", "TEMP"} {
-					t.Setenv(k, blocker)
-				}
-			}
 			h, err := runDSH(ctx, RunRequest{Cwd: root, Prompt: "initial", Env: map[string]string{"GO_TEST_DSH_BRIDGE": mode}}, &ACPRunner{Binary: bin, Args: plan.Args}, plan)
-			if runtime.GOOS == "windows" && (mode == "hello" || mode == "startup" || mode == "patch") {
+			if runtime.GOOS == "windows" && (mode == "hello" || mode == "startup") {
 				if err == nil || h != nil {
 					t.Fatalf("unexpected launch: %v", err)
 				}
@@ -141,13 +127,39 @@ func TestDSHBridgeSteer(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			data, err := os.ReadFile(filepath.Join(root, "prompt.log"))
-			if err != nil || string(data) != "prompt\n" {
+			if data, err := os.ReadFile(filepath.Join(root, "prompt.log")); err != nil || string(data) != "prompt\n" {
 				t.Fatalf("prompt log %q: %v", data, err)
 			}
 			cancel()
 			for range h.Events() {
 			}
 		})
+	}
+}
+
+func TestDSHBridgeSteerPatchErrorWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("windows-only bridge patch failure check")
+	}
+	root := t.TempDir()
+	blocker := filepath.Join(root, "not-a-dir")
+	if err := os.WriteFile(blocker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"LOCALAPPDATA", "TMP", "TEMP"} {
+		t.Setenv(k, blocker)
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := dshLaunchPlan{Binary: bin, DisplayPath: filepath.Join(root, "runtime", "cli", "bin", "dsh"), IsDesktop: true, Args: []string{"-test.run=^TestDSHBridgeHelper$", "--", "--profile", "acp"}}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if h, err := runDSH(ctx, RunRequest{Cwd: root, Prompt: "initial", Env: map[string]string{"GO_TEST_DSH_BRIDGE": "patch"}}, &ACPRunner{Binary: bin, Args: plan.Args}, plan); err == nil || h != nil {
+		t.Fatalf("unexpected launch: %v", err)
+	}
+	if _, e := os.Stat(filepath.Join(root, "prompt.log")); !errors.Is(e, os.ErrNotExist) {
+		t.Fatalf("prompt: %v", e)
 	}
 }

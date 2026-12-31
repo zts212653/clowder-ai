@@ -132,6 +132,7 @@ const realGitHubNullableReleasePayload = `{
 // TestGitHubReleasePrimaryUpdateContract guards the default public GitHub
 // auto-update chain end to end against a complete upstream API payload.
 func TestGitHubReleasePrimaryUpdateContract(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {

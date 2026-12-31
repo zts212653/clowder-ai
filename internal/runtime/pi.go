@@ -24,9 +24,10 @@ const maxPiInlineImageBytes = 4 * 1024 * 1024
 // PiRunner invokes `pi --mode rpc` directly using Pi's native JSONL RPC protocol,
 // supporting session persistence, live model/thinking probing, inline images, and mid-turn Steer().
 type PiRunner struct {
-	Binary     string   // defaults to "pi"
-	SessionDir string   // optional override for --session-dir
-	Args       []string // optional override for tests
+	Binary       string        // defaults to "pi"
+	SessionDir   string        // optional override for --session-dir
+	Args         []string      // optional override for tests
+	stateTimeout time.Duration // optional override for initial get_state timeout in tests
 }
 
 type piRPCResponse struct {
@@ -50,16 +51,17 @@ type piRunHandle struct {
 }
 
 type piRunSession struct {
-	ctx        context.Context
-	proc       *managedProcess
-	procCancel context.CancelFunc
-	handle     *piRunHandle
-	parser     *piEventParser
-	eventsCh   chan Event
-	readerDone chan struct{}
-	settledCh  chan struct{}
-	settleOnce sync.Once
-	sawError   atomic.Bool
+	ctx          context.Context
+	proc         *managedProcess
+	procCancel   context.CancelFunc
+	handle       *piRunHandle
+	parser       *piEventParser
+	eventsCh     chan Event
+	readerDone   chan struct{}
+	settledCh    chan struct{}
+	stateTimeout time.Duration
+	settleOnce   sync.Once
+	sawError     atomic.Bool
 	// State recovery can publish concurrently with EOF or the cancellation fallback.
 	eventsMu     sync.RWMutex
 	eventsClosed bool
@@ -288,14 +290,15 @@ func (r *PiRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error) {
 		pending: map[string]chan piRPCResponse{},
 	}
 	sess := &piRunSession{
-		ctx:        ctx,
-		proc:       proc,
-		procCancel: procCancel,
-		handle:     handle,
-		parser:     &piEventParser{},
-		eventsCh:   eventsCh,
-		readerDone: make(chan struct{}),
-		settledCh:  make(chan struct{}),
+		ctx:          ctx,
+		proc:         proc,
+		procCancel:   procCancel,
+		handle:       handle,
+		parser:       &piEventParser{},
+		eventsCh:     eventsCh,
+		readerDone:   make(chan struct{}),
+		settledCh:    make(chan struct{}),
+		stateTimeout: r.stateTimeout,
 	}
 	guard := armStartupCancelProtection(ctx, handle, procCancel, func() {
 		abortCtx, cancel := context.WithTimeout(context.Background(), cancelGracePeriod)
@@ -478,7 +481,11 @@ func (s *piRunSession) runReaderLoop() {
 }
 
 func (s *piRunSession) captureState() bool {
-	stateCtx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+	timeout := s.stateTimeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	stateCtx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
 	resp, err := s.handle.request(stateCtx, "get_state", nil)
 	if err != nil || !s.isActive() {

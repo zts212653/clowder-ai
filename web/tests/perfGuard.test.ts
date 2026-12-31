@@ -92,6 +92,9 @@ export interface WebPerfScanResult {
 
 export function scanTsPerfSource(relPath: string, sourceText: string): WebPerfScanResult {
   const rel = normalizeRelPath(relPath);
+  if (!/(?:use(?:Layout)?Effect|setInterval|<iframe\b)/.test(sourceText)) {
+    return { effectLeaks: [], subSecondIntervals: [], iframeComponents: [] };
+  }
   const sf = ts.createSourceFile(
     rel,
     sourceText,
@@ -246,11 +249,23 @@ test("perf guard AST scanner detects effect leaks, sub-second intervals, and raw
   assert.deepEqual(clean.iframeComponents, []);
 });
 
-test("web/src effects that register setInterval or addEventListener always return a cleanup function", () => {
-  const leaks: string[] = [];
+let cachedRepoPerfScan: Map<string, WebPerfScanResult> | null = null;
+
+function getRepoPerfScan(): Map<string, WebPerfScanResult> {
+  if (cachedRepoPerfScan) return cachedRepoPerfScan;
+  const map = new Map<string, WebPerfScanResult>();
   for (const rel of listSrcFiles(/\.(ts|tsx)$/)) {
     const text = readFileSync(new URL(rel, srcRoot), "utf8");
-    leaks.push(...scanTsPerfSource(rel, text).effectLeaks);
+    map.set(rel, scanTsPerfSource(rel, text));
+  }
+  cachedRepoPerfScan = map;
+  return map;
+}
+
+test("web/src effects that register setInterval or addEventListener always return a cleanup function", () => {
+  const leaks: string[] = [];
+  for (const res of getRepoPerfScan().values()) {
+    leaks.push(...res.effectLeaks);
   }
   assert.deepEqual(leaks, [], `Found effect listener/interval leaks:\n${leaks.join("\n")}`);
 });
@@ -258,9 +273,8 @@ test("web/src effects that register setInterval or addEventListener always retur
 test("web/src restricts sub-second (<1000ms) setInterval timers to explicit allowlist", () => {
   const violations: string[] = [];
   const seenFiles = new Set<string>();
-  for (const rel of listSrcFiles(/\.(ts|tsx)$/)) {
-    const text = readFileSync(new URL(rel, srcRoot), "utf8");
-    const hits = scanTsPerfSource(rel, text).subSecondIntervals;
+  for (const [rel, res] of getRepoPerfScan()) {
+    const hits = res.subSecondIntervals;
     if (hits.length > 0) {
       seenFiles.add(rel);
       if (!SUB_SECOND_INTERVAL_ALLOWLIST.has(rel)) {
@@ -282,9 +296,9 @@ test("web/src restricts sub-second (<1000ms) setInterval timers to explicit allo
 test("web/src restricts <iframe> rendering to explicit allowlisted components", () => {
   const violations: string[] = [];
   const seenFiles = new Set<string>();
-  for (const rel of listSrcFiles(/\.tsx$/)) {
-    const text = readFileSync(new URL(rel, srcRoot), "utf8");
-    const hits = scanTsPerfSource(rel, text).iframeComponents;
+  for (const [rel, res] of getRepoPerfScan()) {
+    if (!rel.endsWith(".tsx")) continue;
+    const hits = res.iframeComponents;
     if (hits.length > 0) {
       seenFiles.add(rel);
       if (!IFRAME_COMPONENT_ALLOWLIST.has(rel)) {

@@ -241,6 +241,7 @@ func TestAntigravityACPWarningErrorEndToEnd(t *testing.T) {
 		{"custom-prefix", `[Session Error] {"error":{"message":"daily token limit reached"}}`, []string{"[Session Error]"}},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			runner := &ACPRunner{
@@ -1228,6 +1229,7 @@ func runPiRecoveryHelper(mode string) {
 }
 
 func TestPiRunnerRecovery(t *testing.T) {
+	t.Parallel()
 	bin, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -1240,6 +1242,9 @@ func TestPiRunnerRecovery(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 			defer cancel()
 			runner := PiRunner{Binary: bin, SessionDir: t.TempDir()}
+			if tc.mode == "cold" {
+				runner.stateTimeout = 150 * time.Millisecond
+			}
 			h, err := runner.Run(ctx, RunRequest{Prompt: "test", Env: map[string]string{"GO_PARITY_HELPER": "pi-recovery-" + tc.mode}})
 			if err != nil {
 				t.Fatal(err)

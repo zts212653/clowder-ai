@@ -29,6 +29,7 @@ func TestBrowserStateZeroValueSerialization(t *testing.T) {
 }
 
 func TestBrowserBounds(t *testing.T) {
+	t.Parallel()
 	c := browserCommand{Width: 1000, Height: 640, Rect: [4]float64{204, 38, 980, 620}}
 	for _, tc := range []struct {
 		width, height int32

@@ -11,6 +11,7 @@ import (
 )
 
 func TestDesktopBridgePluginAuthCaptureRoute(t *testing.T) {
+	t.Parallel()
 	br, err := startDesktopBridge("http://127.0.0.1:18280", nil, nil)
 	if err != nil {
 		t.Fatalf("startDesktopBridge: %v", err)

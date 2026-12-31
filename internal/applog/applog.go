@@ -68,6 +68,10 @@ type writerBox struct {
 	w io.Writer
 }
 
+type logTap struct {
+	fn func(line string)
+}
+
 var (
 	minLevel atomic.Int32
 
@@ -75,6 +79,7 @@ var (
 	// so stdLogBridge.Write—which runs while Go's std log mutex is held—never acquires
 	// any applog lock. Lock order is strictly: cfgMu -> std log mutex -> RotatingWriter.mu.
 	outWriter atomic.Pointer[writerBox]
+	testTaps  atomic.Pointer[[]*logTap]
 
 	cfgMu      sync.Mutex
 	activeRot  *RotatingWriter
@@ -199,6 +204,51 @@ func SetOutputForTest(w io.Writer) func() {
 	}
 }
 
+// AddOutputTapForTest registers a concurrency-safe log observer so parallel tests
+// can inspect emitted log lines without replacing the global output sink.
+func AddOutputTapForTest(fn func(line string)) func() {
+	if fn == nil {
+		return func() {}
+	}
+	tap := &logTap{fn: fn}
+	cfgMu.Lock()
+	var next []*logTap
+	if cur := testTaps.Load(); cur != nil {
+		next = append(make([]*logTap, 0, len(*cur)+1), *cur...)
+	}
+	next = append(next, tap)
+	testTaps.Store(&next)
+	cfgMu.Unlock()
+
+	return func() {
+		cfgMu.Lock()
+		if cur := testTaps.Load(); cur != nil {
+			filtered := make([]*logTap, 0, len(*cur))
+			for _, t := range *cur {
+				if t != tap {
+					filtered = append(filtered, t)
+				}
+			}
+			if len(filtered) == 0 {
+				testTaps.Store(nil)
+			} else {
+				testTaps.Store(&filtered)
+			}
+		}
+		cfgMu.Unlock()
+	}
+}
+
+func notifyTestTaps(line string) {
+	taps := testTaps.Load()
+	if taps == nil {
+		return
+	}
+	for _, t := range *taps {
+		t.fn(line)
+	}
+}
+
 // Debug emits a debug clue (disabled unless CLOWDER_LOG_LEVEL=debug).
 func Debug(component, event string, kv ...any) {
 	emit(LevelDebug, component, event, kv...)
@@ -258,6 +308,9 @@ func emit(level Level, component, event string, kv ...any) {
 
 	if w := currentWriter(); w != nil {
 		_, _ = w.Write(buf.Bytes())
+	}
+	if testTaps.Load() != nil {
+		notifyTestTaps(buf.String())
 	}
 }
 

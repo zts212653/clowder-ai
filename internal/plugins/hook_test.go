@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -106,21 +107,24 @@ func TestInvokeHookInjectsNonInteractiveGitEnv(t *testing.T) {
 		TimeoutSeconds: 15,
 	}
 	t.Setenv("BROWSER", "parent")
+	var (
+		wg  sync.WaitGroup
+		got map[string]string
+	)
 	for action, want := range map[string]string{"check_auth": "", "install_cli": "parent"} {
-		raw, err := invokeHook(context.Background(), t.TempDir(), "test-plugin", spec, HookRequest{Action: action})
-		var payload map[string]string
-		if err != nil || json.Unmarshal(raw, &payload) != nil || payload["BROWSER"] != want {
-			t.Fatalf("%s: %s %v", action, raw, err)
-		}
+		wg.Go(func() {
+			raw, err := invokeHook(context.Background(), t.TempDir(), "test-plugin", spec, HookRequest{Action: action})
+			var payload map[string]string
+			if err != nil || json.Unmarshal(raw, &payload) != nil || payload["BROWSER"] != want {
+				t.Errorf("%s: %s %v", action, raw, err)
+				return
+			}
+			if action == "install_cli" {
+				got = payload
+			}
+		})
 	}
-	raw, err := invokeHook(context.Background(), t.TempDir(), "test-plugin", spec, HookRequest{Action: "env_probe"})
-	if err != nil {
-		t.Fatalf("invokeHook failed: %v", err)
-	}
-	var got map[string]string
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatalf("unmarshal hook result %s: %v", string(raw), err)
-	}
+	wg.Wait()
 	if got["GIT_TERMINAL_PROMPT"] != "0" {
 		t.Fatalf("hook GIT_TERMINAL_PROMPT = %q, want 0", got["GIT_TERMINAL_PROMPT"])
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/meow-club/clowder-ai-air/internal/accounts"
@@ -295,6 +296,7 @@ func TestAttachPluginRegistriesSyncProvidersHook(t *testing.T) {
 }
 
 func TestPluginQuotaHookCapabilities(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		actions         []string
 		account, direct bool
@@ -317,6 +319,14 @@ func TestPluginQuotaHookCapabilities(t *testing.T) {
 			t.Errorf("unexpected quota capabilities for %v", tc.actions)
 		}
 	}
+}
+
+func runConcurrent(fns ...func()) {
+	var wg sync.WaitGroup
+	for _, fn := range fns {
+		wg.Go(fn)
+	}
+	wg.Wait()
 }
 
 func TestPluginCLIUpdateHooksBridge(t *testing.T) {
@@ -406,34 +416,34 @@ func TestPluginCLIUpdateHooksBridge(t *testing.T) {
 	if sp.LatestFunc == nil {
 		t.Fatal("expected LatestFunc to be wired")
 	}
-	latest, err := sp.LatestFunc(context.Background(), nil)
-	if err != nil || latest != "1.9.2" {
-		t.Fatalf("unexpected latest: %q err=%v", latest, err)
-	}
-
-	var steps []string
-	if err := sp.NativeInstall(context.Background(), nil, func(step string, pct int) {
-		steps = append(steps, fmt.Sprintf("%d:%s", pct, step))
-	}); err != nil {
-		t.Fatalf("NativeInstall failed: %v", err)
-	}
-	if len(steps) < 3 || steps[1] != "30:下载安装包" || steps[2] != "85:静默安装" {
-		t.Fatalf("unexpected install progress steps: %v", steps)
-	}
-
 	_, plan := cliupdate.DetectInstallPlan(context.Background(), *sp, "/opt/intranet-cli/bin/intranetcli", "1.9.1")
 	if plan == nil || plan.UpgradeFn == nil {
 		t.Fatalf("expected SelfUpgradeFn wired into plan.UpgradeFn: %+v", plan)
 	}
-	var upSteps []string
-	if err := plan.UpgradeFn(context.Background(), nil, func(step string, pct int) {
-		upSteps = append(upSteps, fmt.Sprintf("%d:%s", pct, step))
-	}); err != nil {
-		t.Fatalf("plan.UpgradeFn failed: %v", err)
-	}
-	if len(upSteps) < 2 || upSteps[1] != "50:升级中" {
-		t.Fatalf("unexpected upgrade progress steps: %v", upSteps)
-	}
+
+	runConcurrent(
+		func() {
+			if latest, err := sp.LatestFunc(context.Background(), nil); err != nil || latest != "1.9.2" {
+				t.Errorf("unexpected latest: %q err=%v", latest, err)
+			}
+		},
+		func() {
+			var steps []string
+			if err := sp.NativeInstall(context.Background(), nil, func(step string, pct int) { steps = append(steps, fmt.Sprintf("%d:%s", pct, step)) }); err != nil {
+				t.Errorf("NativeInstall failed: %v", err)
+			} else if len(steps) < 3 || steps[1] != "30:下载安装包" || steps[2] != "85:静默安装" {
+				t.Errorf("unexpected install progress steps: %v", steps)
+			}
+		},
+		func() {
+			var upSteps []string
+			if err := plan.UpgradeFn(context.Background(), nil, func(step string, pct int) { upSteps = append(upSteps, fmt.Sprintf("%d:%s", pct, step)) }); err != nil {
+				t.Errorf("plan.UpgradeFn failed: %v", err)
+			} else if len(upSteps) < 2 || upSteps[1] != "50:升级中" {
+				t.Errorf("unexpected upgrade progress steps: %v", upSteps)
+			}
+		},
+	)
 
 	// Verify update_cli hook also works when SelfCmd does not match the binary path.
 	spNoSelfCmd := *sp
@@ -725,25 +735,65 @@ func TestPluginIsolatedLoginAndCustomMCPHooksBridge(t *testing.T) {
 	AttachPluginRegistries(mgr)
 	mgr.Reload()
 
-	// 1. Isolated OAuth hooks work without configDirEnv or credentialFile.
+	// Run independent OAuth isolated-login hooks and custom MCP hooks concurrently.
 	accMgr := newTestAccountsManager(filepath.Join(t.TempDir(), "accounts.json"))
 	drv, ok := accMgr.Driver("customcli")
 	if !ok {
 		t.Fatal("customcli driver missing")
 	}
-	tmpDir, env, strip, err := drv.PrepareIsolatedLogin(accMgr)
-	if err != nil {
-		t.Fatalf("PrepareIsolatedLogin via hook failed: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
-	if env["XDG_DATA_HOME"] != tmpDir || len(strip) != 1 || strip[0] != "SECRET_KEY" {
-		t.Fatalf("unexpected isolated login env=%v strip=%v", env, strip)
-	}
-	_ = os.WriteFile(filepath.Join(tmpDir, "vault.txt"), []byte("tok-xyz"), 0o600)
-	acc, err := drv.ImportFromIsolatedDir(context.Background(), accMgr, tmpDir, "小号")
-	if err != nil || acc.User != "hookuser@example.com" || acc.Alias != "小号" {
-		t.Fatalf("ImportFromIsolatedDir via hook failed: acc=%+v err=%v", acc, err)
-	}
+	libDir := filepath.Join(t.TempDir(), "lib")
+	libMgr := library.NewManager(libDir, library.Options{HomeDir: homeDir, DisablePATH: true})
+
+	runConcurrent(
+		func() {
+			tmpDir, env, strip, err := drv.PrepareIsolatedLogin(accMgr)
+			if err != nil {
+				t.Errorf("PrepareIsolatedLogin via hook failed: %v", err)
+				return
+			}
+			defer os.RemoveAll(tmpDir)
+			if env["XDG_DATA_HOME"] != tmpDir || len(strip) != 1 || strip[0] != "SECRET_KEY" {
+				t.Errorf("unexpected isolated login env=%v strip=%v", env, strip)
+				return
+			}
+			_ = os.WriteFile(filepath.Join(tmpDir, "vault.txt"), []byte("tok-xyz"), 0o600)
+			if acc, err := drv.ImportFromIsolatedDir(context.Background(), accMgr, tmpDir, "小号"); err != nil || acc.User != "hookuser@example.com" || acc.Alias != "小号" {
+				t.Errorf("ImportFromIsolatedDir via hook failed: acc=%+v err=%v", acc, err)
+			}
+		},
+		func() {
+			view, err := libMgr.View()
+			if err != nil {
+				t.Errorf("View failed: %v", err)
+				return
+			}
+			foundPre := false
+			for _, d := range view.DiscoveredMCP {
+				if d.AgentID == "customcli" && d.Name == "preexisting" && d.Command == "/usr/bin/pre" {
+					foundPre = true
+				}
+			}
+			if !foundPre {
+				t.Errorf("read_mcp hook did not surface preexisting server: %+v", view.DiscoveredMCP)
+				return
+			}
+			if _, err := libMgr.UpsertMCP(library.MCPServer{Name: "added", Transport: "stdio", Command: "/bin/added", Agents: []string{"customcli"}}); err != nil {
+				t.Errorf("UpsertMCP via sync_mcp hook failed: %v", err)
+				return
+			}
+			if content, _ := os.ReadFile(mcpFile); !bytes.Contains(content, []byte("added=/bin/added")) || !bytes.Contains(content, []byte("preexisting=/usr/bin/pre")) {
+				t.Errorf("unexpected custom MCP file content after upsert: %s", string(content))
+				return
+			}
+			if _, err := libMgr.DeleteMCP("added"); err != nil {
+				t.Errorf("DeleteMCP via sync_mcp hook failed: %v", err)
+				return
+			}
+			if content, _ := os.ReadFile(mcpFile); bytes.Contains(content, []byte("added=")) || !bytes.Contains(content, []byte("preexisting=/usr/bin/pre")) {
+				t.Errorf("expected 'added' removed and 'preexisting' preserved: %s", string(content))
+			}
+		},
+	)
 
 	// Failure path must return error cleanly.
 	t.Setenv("CLOWDER_TEST_FAIL_ISO", "1")
@@ -751,35 +801,4 @@ func TestPluginIsolatedLoginAndCustomMCPHooksBridge(t *testing.T) {
 		t.Fatal("expected PrepareIsolatedLogin error when hook fails")
 	}
 	t.Setenv("CLOWDER_TEST_FAIL_ISO", "")
-
-	// 2. Custom MCP read_mcp + sync_mcp hooks cover discover, upsert, backup, and removal.
-	libDir := filepath.Join(t.TempDir(), "lib")
-	libMgr := library.NewManager(libDir, library.Options{HomeDir: homeDir, DisablePATH: true})
-	view, err := libMgr.View()
-	if err != nil {
-		t.Fatalf("View failed: %v", err)
-	}
-	foundPre := false
-	for _, d := range view.DiscoveredMCP {
-		if d.AgentID == "customcli" && d.Name == "preexisting" && d.Command == "/usr/bin/pre" {
-			foundPre = true
-		}
-	}
-	if !foundPre {
-		t.Fatalf("read_mcp hook did not surface preexisting server: %+v", view.DiscoveredMCP)
-	}
-	if _, err := libMgr.UpsertMCP(library.MCPServer{Name: "added", Transport: "stdio", Command: "/bin/added", Agents: []string{"customcli"}}); err != nil {
-		t.Fatalf("UpsertMCP via sync_mcp hook failed: %v", err)
-	}
-	content, _ := os.ReadFile(mcpFile)
-	if !bytes.Contains(content, []byte("added=/bin/added")) || !bytes.Contains(content, []byte("preexisting=/usr/bin/pre")) {
-		t.Fatalf("unexpected custom MCP file content after upsert: %s", string(content))
-	}
-	if _, err := libMgr.DeleteMCP("added"); err != nil {
-		t.Fatalf("DeleteMCP via sync_mcp hook failed: %v", err)
-	}
-	content, _ = os.ReadFile(mcpFile)
-	if bytes.Contains(content, []byte("added=")) || !bytes.Contains(content, []byte("preexisting=/usr/bin/pre")) {
-		t.Fatalf("expected 'added' removed and 'preexisting' preserved: %s", string(content))
-	}
 }

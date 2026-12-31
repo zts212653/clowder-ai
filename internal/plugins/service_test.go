@@ -382,28 +382,40 @@ func TestPluginServiceInPlaceContentUpdateAndBundledUpgrade(t *testing.T) {
 
 func TestPluginServiceFastSIGTERMAndGrandchildPipeCleanup(t *testing.T) {
 	t.Parallel()
-	t.Run("unix_sigterm_fast_stop", func(t *testing.T) {
-		if goruntime.GOOS == "windows" {
-			t.Skip("Unix SIGTERM test")
+	startSvc := func(t *testing.T, id string, stopSec int, extraEnv map[string]string) (*Manager, string) {
+		t.Helper()
+		pluginsDir, markerFile := t.TempDir(), filepath.Join(t.TempDir(), id+".marker")
+		env := map[string]string{"CLOWDER_TEST_MARKER_FILE": markerFile}
+		for k, v := range extraEnv {
+			env[k] = v
 		}
-		pluginsDir := t.TempDir()
-		markerFile := filepath.Join(t.TempDir(), "sigterm.marker")
-		writeTestServicePlugin(t, filepath.Join(pluginsDir, "sigterm-svc"), "sigterm-svc", "1.0.0", 10, map[string]string{
-			"CLOWDER_TEST_MARKER_FILE":  markerFile,
-			"CLOWDER_TEST_IGNORE_STDIN": "1",
-		}, false)
-
+		writeTestServicePlugin(t, filepath.Join(pluginsDir, id), id, "1.0.0", stopSec, env, false)
 		mgr := NewManager(pluginsDir, nil)
 		mgr.SetBundledDirs()
 		mgr.Reload()
 		t.Cleanup(mgr.StopServices)
-
 		mgr.StartServices(ServiceRuntimeEnv{APIURL: "http://127.0.0.1:3030"})
+		return mgr, markerFile
+	}
+	assertStopped := func(t *testing.T, hbFile, label string) {
+		t.Helper()
+		snap1, _ := os.ReadFile(hbFile)
+		time.Sleep(180 * time.Millisecond)
+		if snap2, _ := os.ReadFile(hbFile); string(snap1) != string(snap2) {
+			t.Fatalf("%s: grandchild survived: %q -> %q", label, string(snap1), string(snap2))
+		}
+	}
+
+	t.Run("unix_sigterm_fast_stop", func(t *testing.T) {
+		t.Parallel()
+		if goruntime.GOOS == "windows" {
+			t.Skip("Unix SIGTERM test")
+		}
+		mgr, markerFile := startSvc(t, "sigterm-svc", 10, map[string]string{"CLOWDER_TEST_IGNORE_STDIN": "1"})
 		waitForCondition(t, 5*time.Second, func() bool {
 			cur, _ := mgr.ListSnapshot()
 			return len(cur) == 1 && cur[0].Service != nil && cur[0].Service.State == "running"
 		})
-
 		start := time.Now()
 		mgr.StopServices()
 		if elapsed := time.Since(start); elapsed > 2*time.Second {
@@ -415,41 +427,20 @@ func TestPluginServiceFastSIGTERMAndGrandchildPipeCleanup(t *testing.T) {
 	})
 
 	t.Run("grandchild_holding_pipes_never_deadlocks", func(t *testing.T) {
-		pluginsDir := t.TempDir()
-		markerFile := filepath.Join(t.TempDir(), "gc.marker")
+		t.Parallel()
 		hbFile := filepath.Join(t.TempDir(), "gc.heartbeat")
-		writeTestServicePlugin(t, filepath.Join(pluginsDir, "gc-svc"), "gc-svc", "1.0.0", 5, map[string]string{
-			"CLOWDER_TEST_MARKER_FILE":          markerFile,
-			"CLOWDER_TEST_SPAWN_GRANDCHILD":     "1",
-			"CLOWDER_TEST_GRANDCHILD_HEARTBEAT": hbFile,
-		}, false)
-
-		mgr := NewManager(pluginsDir, nil)
-		mgr.SetBundledDirs()
-		mgr.Reload()
-		t.Cleanup(mgr.StopServices)
-
-		mgr.StartServices(ServiceRuntimeEnv{APIURL: "http://127.0.0.1:3030"})
-		waitForCondition(t, 5*time.Second, func() bool {
-			_, err := os.Stat(hbFile)
-			return err == nil
-		})
-
+		mgr, _ := startSvc(t, "gc-svc", 5, map[string]string{"CLOWDER_TEST_SPAWN_GRANDCHILD": "1", "CLOWDER_TEST_GRANDCHILD_HEARTBEAT": hbFile})
+		waitForCondition(t, 5*time.Second, func() bool { _, err := os.Stat(hbFile); return err == nil })
 		start := time.Now()
 		mgr.StopServices()
 		if elapsed := time.Since(start); elapsed > 3*time.Second {
 			t.Fatalf("StopServices deadlocked or took too long with grandchild holding pipes: %s", elapsed)
 		}
-		// Verify grandchild is actually dead (heartbeat stops updating).
-		snap1, _ := os.ReadFile(hbFile)
-		time.Sleep(180 * time.Millisecond)
-		snap2, _ := os.ReadFile(hbFile)
-		if string(snap1) != string(snap2) {
-			t.Fatalf("expected grandchild to be terminated after StopServices, heartbeat kept advancing: %q -> %q", string(snap1), string(snap2))
-		}
+		assertStopped(t, hbFile, "pipe_grandchild")
 	})
 
 	t.Run("detached_stdio_grandchild_killed_on_stop_and_self_exit", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			name     string
 			selfExit bool
@@ -458,30 +449,14 @@ func TestPluginServiceFastSIGTERMAndGrandchildPipeCleanup(t *testing.T) {
 			{"self_exit", true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				pluginsDir := t.TempDir()
-				markerFile := filepath.Join(t.TempDir(), "gc-detach.marker")
+				t.Parallel()
 				hbFile := filepath.Join(t.TempDir(), "gc-detach.hb")
-				env := map[string]string{
-					"CLOWDER_TEST_MARKER_FILE":          markerFile,
-					"CLOWDER_TEST_SPAWN_GRANDCHILD":     "1",
-					"CLOWDER_TEST_DETACH_GRANDCHILD":    "1",
-					"CLOWDER_TEST_GRANDCHILD_HEARTBEAT": hbFile,
-				}
+				env := map[string]string{"CLOWDER_TEST_SPAWN_GRANDCHILD": "1", "CLOWDER_TEST_DETACH_GRANDCHILD": "1", "CLOWDER_TEST_GRANDCHILD_HEARTBEAT": hbFile}
 				if tc.selfExit {
 					env["CLOWDER_TEST_SELF_EXIT"] = "1"
 				}
-				writeTestServicePlugin(t, filepath.Join(pluginsDir, "gc-detach"), "gc-detach", "1.0.0", 5, env, false)
-
-				mgr := NewManager(pluginsDir, nil)
-				mgr.SetBundledDirs()
-				mgr.Reload()
-				t.Cleanup(mgr.StopServices)
-
-				mgr.StartServices(ServiceRuntimeEnv{APIURL: "http://127.0.0.1:3030"})
-				waitForCondition(t, 5*time.Second, func() bool {
-					_, err := os.Stat(hbFile)
-					return err == nil
-				})
+				mgr, _ := startSvc(t, "gc-detach", 5, env)
+				waitForCondition(t, 5*time.Second, func() bool { _, err := os.Stat(hbFile); return err == nil })
 				if tc.selfExit {
 					waitForCondition(t, 5*time.Second, func() bool {
 						cur, _ := mgr.ListSnapshot()
@@ -490,30 +465,14 @@ func TestPluginServiceFastSIGTERMAndGrandchildPipeCleanup(t *testing.T) {
 				} else {
 					mgr.StopServices()
 				}
-				snap1, _ := os.ReadFile(hbFile)
-				time.Sleep(180 * time.Millisecond)
-				snap2, _ := os.ReadFile(hbFile)
-				if string(snap1) != string(snap2) {
-					t.Fatalf("%s: detached grandchild survived: %q -> %q", tc.name, string(snap1), string(snap2))
-				}
+				assertStopped(t, hbFile, tc.name)
 			})
 		}
 	})
 
 	t.Run("stdin_eof_flush_completes_before_sigterm", func(t *testing.T) {
-		pluginsDir := t.TempDir()
-		markerFile := filepath.Join(t.TempDir(), "flush.marker")
-		writeTestServicePlugin(t, filepath.Join(pluginsDir, "flush-svc"), "flush-svc", "1.0.0", 2, map[string]string{
-			"CLOWDER_TEST_MARKER_FILE":  markerFile,
-			"CLOWDER_TEST_SLOW_STOP_MS": "350",
-		}, false)
-
-		mgr := NewManager(pluginsDir, nil)
-		mgr.SetBundledDirs()
-		mgr.Reload()
-		t.Cleanup(mgr.StopServices)
-
-		mgr.StartServices(ServiceRuntimeEnv{APIURL: "http://127.0.0.1:3030"})
+		t.Parallel()
+		mgr, markerFile := startSvc(t, "flush-svc", 2, map[string]string{"CLOWDER_TEST_SLOW_STOP_MS": "350"})
 		waitForCondition(t, 5*time.Second, func() bool {
 			cur, _ := mgr.ListSnapshot()
 			return len(cur) == 1 && cur[0].Service != nil && cur[0].Service.State == "running"
@@ -568,80 +527,78 @@ func writeVersionedHookPlugin(t *testing.T, dir, id, ver, verLog string, failUpd
 func TestPluginServiceFailedUpdateHookRollsBackAndNeverRunsFailedVersion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	pluginsDir := t.TempDir()
-	badSrc := filepath.Join(t.TempDir(), "bad-src")
-	goodSrc := filepath.Join(t.TempDir(), "good-src")
-	badLog := filepath.Join(t.TempDir(), "bad-ver.log")
-	goodLog := filepath.Join(t.TempDir(), "good-ver.log")
-
-	writeVersionedHookPlugin(t, badSrc, "bad-bridge", "1.0.0", badLog, false)
-	writeVersionedHookPlugin(t, goodSrc, "good-bridge", "1.0.0", goodLog, false)
-
-	mgr := NewManager(pluginsDir, nil)
-	mgr.SetBundledDirs()
-	t.Cleanup(mgr.StopServices)
-
-	if _, err := mgr.Install(ctx, InstallRequest{Source: badSrc}); err != nil {
-		t.Fatalf("install bad v1: %v", err)
+	waitVer := func(t *testing.T, logPath, ver string) {
+		t.Helper()
+		want := "disk=" + ver + " env=" + ver
+		waitForCondition(t, 5*time.Second, func() bool { b, _ := os.ReadFile(logPath); return strings.Contains(string(b), want) })
 	}
-	if _, err := mgr.Install(ctx, InstallRequest{Source: goodSrc}); err != nil {
-		t.Fatalf("install good v1: %v", err)
-	}
-	mgr.StartServices(ServiceRuntimeEnv{APIURL: "http://127.0.0.1:3030"})
-	waitForCondition(t, 5*time.Second, func() bool {
-		b1, _ := os.ReadFile(badLog)
-		b2, _ := os.ReadFile(goodLog)
-		return strings.Contains(string(b1), "disk=1.0.0 env=1.0.0") && strings.Contains(string(b2), "disk=1.0.0 env=1.0.0")
-	})
-
-	// Upgrade source to v2.0.0 with a failing update hook.
-	writeVersionedHookPlugin(t, badSrc, "bad-bridge", "2.0.0", badLog, true)
-
-	// 1. Single Update: must fail, roll back to v1, and never run disk=2.0.0.
-	if _, _, err := mgr.Update(ctx, "bad-bridge"); err == nil {
-		t.Fatal("expected Update to fail when update hook returns ok=false")
-	}
-	waitForCondition(t, 5*time.Second, func() bool {
-		for _, p := range mgr.List() {
-			if p.ID == "bad-bridge" && p.Version == "1.0.0" && p.Service != nil && p.Service.State == "running" {
-				return true
+	runBadCase := func(t *testing.T, withGood bool, op func(t *testing.T, mgr *Manager, badSrc, goodSrc, goodLog string)) {
+		t.Helper()
+		pluginsDir, badSrc, badLog := t.TempDir(), filepath.Join(t.TempDir(), "bad-src"), filepath.Join(t.TempDir(), "bad-ver.log")
+		writeVersionedHookPlugin(t, badSrc, "bad-bridge", "1.0.0", badLog, false)
+		mgr := NewManager(pluginsDir, nil)
+		mgr.SetBundledDirs()
+		t.Cleanup(mgr.StopServices)
+		if _, err := mgr.Install(ctx, InstallRequest{Source: badSrc}); err != nil {
+			t.Fatalf("install bad v1: %v", err)
+		}
+		var goodSrc, goodLog string
+		if withGood {
+			goodSrc, goodLog = filepath.Join(t.TempDir(), "good-src"), filepath.Join(t.TempDir(), "good-ver.log")
+			writeVersionedHookPlugin(t, goodSrc, "good-bridge", "1.0.0", goodLog, false)
+			if _, err := mgr.Install(ctx, InstallRequest{Source: goodSrc}); err != nil {
+				t.Fatalf("install good v1: %v", err)
 			}
 		}
-		return false
-	})
-
-	// 2. Overwrite Install: must fail, roll back to v1, and never run disk=2.0.0.
-	if _, err := mgr.Install(ctx, InstallRequest{Source: badSrc}); err == nil {
-		t.Fatal("expected overwrite Install to fail when update hook returns ok=false")
-	}
-	waitForCondition(t, 5*time.Second, func() bool {
-		for _, p := range mgr.List() {
-			if p.ID == "bad-bridge" && p.Version == "1.0.0" && p.Service != nil && p.Service.State == "running" {
-				return true
-			}
+		mgr.StartServices(ServiceRuntimeEnv{APIURL: "http://127.0.0.1:3030"})
+		waitVer(t, badLog, "1.0.0")
+		if withGood {
+			waitVer(t, goodLog, "1.0.0")
 		}
-		return false
+		writeVersionedHookPlugin(t, badSrc, "bad-bridge", "2.0.0", badLog, true)
+		op(t, mgr, badSrc, goodSrc, goodLog)
+		waitForCondition(t, 5*time.Second, func() bool {
+			for _, p := range mgr.List() {
+				if p.ID == "bad-bridge" && p.Version == "1.0.0" && p.Service != nil && p.Service.State == "running" {
+					return true
+				}
+			}
+			return false
+		})
+		if badRuns, _ := os.ReadFile(badLog); strings.Contains(string(badRuns), "disk=2.0.0") {
+			t.Fatalf("failed v2.0.0 plugin code was executed despite update hook failure:\n%s", string(badRuns))
+		}
+		if diskVer, err := os.ReadFile(filepath.Join(pluginsDir, "bad-bridge", "version.txt")); err != nil || strings.TrimSpace(string(diskVer)) != "1.0.0" {
+			t.Fatalf("expected bad-bridge rolled back to 1.0.0 on disk, got %q err=%v", string(diskVer), err)
+		}
+	}
+	t.Run("single_update", func(t *testing.T) {
+		t.Parallel()
+		runBadCase(t, false, func(t *testing.T, mgr *Manager, _, _, _ string) {
+			if _, _, err := mgr.Update(ctx, "bad-bridge"); err == nil {
+				t.Fatal("expected Update to fail when update hook returns ok=false")
+			}
+		})
 	})
-
-	// 3. Batch UpdateAll: good-bridge updates to v2.0.0 cleanly while failed bad-bridge rolls back and never runs disk=2.0.0.
-	writeVersionedHookPlugin(t, goodSrc, "good-bridge", "2.0.0", goodLog, false)
-	updated, errs, _ := mgr.UpdateAll(ctx)
-	if len(updated) != 1 || updated[0].ID != "good-bridge" || len(errs) != 1 {
-		t.Fatalf("expected 1 updated (good-bridge) and 1 error (bad-bridge), got updated=%+v errs=%v", updated, errs)
-	}
-	waitForCondition(t, 5*time.Second, func() bool {
-		b, _ := os.ReadFile(goodLog)
-		return strings.Contains(string(b), "disk=2.0.0 env=2.0.0")
+	t.Run("overwrite_install", func(t *testing.T) {
+		t.Parallel()
+		runBadCase(t, false, func(t *testing.T, mgr *Manager, badSrc, _, _ string) {
+			if _, err := mgr.Install(ctx, InstallRequest{Source: badSrc}); err == nil {
+				t.Fatal("expected overwrite Install to fail when update hook returns ok=false")
+			}
+		})
 	})
-
-	badRuns, _ := os.ReadFile(badLog)
-	if strings.Contains(string(badRuns), "disk=2.0.0") {
-		t.Fatalf("failed v2.0.0 plugin code was executed despite update hook failure:\n%s", string(badRuns))
-	}
-	diskVer, err := os.ReadFile(filepath.Join(pluginsDir, "bad-bridge", "version.txt"))
-	if err != nil || strings.TrimSpace(string(diskVer)) != "1.0.0" {
-		t.Fatalf("expected bad-bridge rolled back to 1.0.0 on disk, got %q err=%v", string(diskVer), err)
-	}
+	t.Run("batch_update_all", func(t *testing.T) {
+		t.Parallel()
+		runBadCase(t, true, func(t *testing.T, mgr *Manager, _, goodSrc, goodLog string) {
+			writeVersionedHookPlugin(t, goodSrc, "good-bridge", "2.0.0", goodLog, false)
+			updated, errs, _ := mgr.UpdateAll(ctx)
+			if len(updated) != 1 || updated[0].ID != "good-bridge" || len(errs) != 1 {
+				t.Fatalf("expected 1 updated (good-bridge) and 1 error (bad-bridge), got updated=%+v errs=%v", updated, errs)
+			}
+			waitVer(t, goodLog, "2.0.0")
+		})
+	})
 }
 
 func TestPluginServiceRollbackPreservesConcurrentLifecycleOps(t *testing.T) {

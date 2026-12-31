@@ -225,6 +225,7 @@ args = [123, "bad"]
 }
 
 func TestPartialTakeoverPreservesUncheckedAndSurfacesLibraryDiff(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	mgr := NewManager(libDir, Options{HomeDir: home, DisablePATH: true})

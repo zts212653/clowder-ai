@@ -125,6 +125,7 @@ func TestAppUpdateAuthSessionPersistence(t *testing.T) {
 }
 
 func TestActiveAppUpdateProviderCheckAndDownload(t *testing.T) {
+	t.Parallel()
 	nodePath := findNodeForAppUpdateTest(t)
 	pluginsDir := filepath.Join(t.TempDir(), "plugins")
 	pluginDir := filepath.Join(pluginsDir, "forge-upd")
@@ -258,6 +259,7 @@ process.stdin.on("end", () => {
 }
 
 func TestPluginSharedBrowserAuthMergesAcrossCapabilitiesAndIsolatesPlugins(t *testing.T) {
+	t.Parallel()
 	pluginsDir := t.TempDir()
 
 	upd := ActiveAppUpdateProvider{PluginID: "corp-ext", PluginsDir: pluginsDir}

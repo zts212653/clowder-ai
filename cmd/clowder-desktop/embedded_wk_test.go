@@ -11,6 +11,7 @@ import (
 )
 
 func TestWKCapabilities(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"browser_upload", "browser_network", "browser_cookies", "browser_screenshot", "browser_console"} {
 		r := browserRequest{Tool: tool}
 		r.Args.FullPage = true
@@ -22,6 +23,7 @@ func TestWKCapabilities(t *testing.T) {
 	}
 }
 func TestWKViewportAndWait(t *testing.T) {
+	t.Parallel()
 	out := browserMap{}
 	r := browserRequest{Tool: "browser_screenshot"}
 	err := wkExecute(t.Context(), r, out, func(context.Context, string) (string, error) { return "iVBORw0KGgo=", nil })
@@ -38,6 +40,7 @@ func TestWKViewportAndWait(t *testing.T) {
 }
 
 func TestWKToolResults(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"browser_snapshot", "browser_evaluate", "browser_click", "browser_wait"} {
 		r := browserRequest{Tool: tool}
 		r.Args.Screenshot = tool == "browser_click"

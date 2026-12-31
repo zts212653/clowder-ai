@@ -16,6 +16,7 @@ import (
 )
 
 func TestFactoryResetBridgeGuards(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	target := &backendTarget{URL: "http://127.0.0.1:4321", Attached: true}
 	shell := &desktopShell{dataPath: filepath.Join(dir, "clowder.db"), backendCtrl: &desktopBackendController{target: target}}
@@ -73,6 +74,7 @@ func TestFactoryResetBridgeGuards(t *testing.T) {
 }
 
 func TestFactoryResetAbortsAndRollsBackWhenShutdownFails(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "clowder.db")
 
@@ -125,6 +127,7 @@ func TestFactoryResetAbortsAndRollsBackWhenShutdownFails(t *testing.T) {
 }
 
 func TestFactoryResetRejectsPortTakeoverByIndependentServer(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "clowder.db")
 
@@ -160,6 +163,7 @@ func TestFactoryResetRejectsPortTakeoverByIndependentServer(t *testing.T) {
 }
 
 func TestFactoryResetAbortsIfOwnershipLostBetweenBeginAndShutdown(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "clowder.db")
 

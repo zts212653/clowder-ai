@@ -17,6 +17,7 @@ import (
 )
 
 func TestBackendControllerRecoversDeadAttachedServerOnSamePort(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(healthHandler())
 	addr := strings.TrimPrefix(srv.URL, "http://")
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
@@ -97,6 +98,7 @@ func TestBackendControllerReportsNavigatedWhenPortChangesOnRecovery(t *testing.T
 }
 
 func TestBackendControllerSkipsRecoveryDuringHandoverOffer(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
 	initial := &backendTarget{URL: "http://127.0.0.1:1", Attached: true}
 
@@ -182,6 +184,7 @@ func TestBackendControllerShutdownManagedOnlyStopsManagedServer(t *testing.T) {
 }
 
 func TestShutdownManagedSkipsIndependentServerReusingSamePortAndReturnsErrorOnTimeout(t *testing.T) {
+	t.Parallel()
 	// 1. Cached managed target, but port is now served by an independent server (managedByDesktop=false).
 	var shutdownCalled atomic.Bool
 	indepSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -288,6 +291,7 @@ func TestRecoverNowFollowsBackendPortChangeAndBlocksDuplicateWhenStalled(t *test
 }
 
 func TestAttachedWatchdogAutoRecoversAfterOutage(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(healthHandler())
 	addr := strings.TrimPrefix(srv.URL, "http://")
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
@@ -336,6 +340,7 @@ func TestAttachedWatchdogAutoRecoversAfterOutage(t *testing.T) {
 }
 
 func TestDesktopBridgeBackendRecoverAndOriginUpdate(t *testing.T) {
+	t.Parallel()
 	br, err := startDesktopBridge("http://127.0.0.1:4242", nil, nil)
 	if err != nil {
 		t.Fatalf("startDesktopBridge: %v", err)

@@ -80,6 +80,7 @@ func TestDesktopAssetNameAndBundleDetection(t *testing.T) {
 }
 
 func TestUpdateDesktopFromGitHubReleaseZipAndChecksum(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	desktopPath := filepath.Join(tmp, "clowder-desktop.exe")
 	cliPath := filepath.Join(tmp, "clowder.exe")
@@ -602,6 +603,7 @@ func TestIsPrereleaseVersionAndNormalizeReleaseChannel(t *testing.T) {
 }
 
 func TestFetchReleaseForChannelStableAndBeta(t *testing.T) {
+	t.Parallel()
 	var releases []Release
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -702,6 +704,7 @@ func TestReleaseNotesFromChangelogForChannelFiltersPrereleases(t *testing.T) {
 }
 
 func TestEmbeddedChangelogAndSelectChangelog(t *testing.T) {
+	t.Parallel()
 	embedded := EmbeddedChangelog()
 	if len(embedded) == 0 {
 		t.Fatal("expected bundled changelog.json to contain releases")
@@ -770,6 +773,7 @@ func TestEmbeddedChangelogAndSelectChangelog(t *testing.T) {
 }
 
 func TestFetchReleaseAndReleasesAcceptNumericAndStringIDs(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
