@@ -384,15 +384,18 @@ func (s *acpRunSession) watchTurnLifecycle(conn *jsonrpcConn, sessionID string) 
 		s.handle.mu.Unlock()
 
 		if s.ctx.Err() != nil {
+			cancelErr := "已取消执行"
 			if s.parser != nil {
-				_ = s.parser.finishTurn(s.emitFinal)
+				if pendingErr := s.parser.finishTurn(s.emitFinal); pendingErr != "" {
+					cancelErr = pendingErr
+				}
 			}
 			if s.toolObserver != nil {
 				s.toolObserver.Finish(true, s.emitFinal)
 			}
 			s.syncObservedModel(s.emitFinal)
 			s.emitTurnUsage(sessionID)
-			s.emitFinal(Event{Kind: EventError, Err: "已取消执行"})
+			s.emitFinal(Event{Kind: EventError, Err: cancelErr})
 			s.emitFinal(Event{Kind: EventDone})
 			return
 		}
@@ -437,7 +440,13 @@ func (s *acpRunSession) watchTurnLifecycle(conn *jsonrpcConn, sessionID string) 
 		}
 		s.syncObservedModel(s.emitFinal)
 		s.emitTurnUsage(sessionID)
-		s.emitFinal(Event{Kind: EventError, Err: "已取消执行"})
+		cancelErr := "已取消执行"
+		if s.parser != nil && !s.sawError.Load() {
+			if pendingErr := s.parser.peekPendingError(); pendingErr != "" {
+				cancelErr = pendingErr
+			}
+		}
+		s.emitFinal(Event{Kind: EventError, Err: cancelErr})
 		s.emitFinal(Event{Kind: EventDone})
 	}
 }

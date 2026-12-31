@@ -158,16 +158,20 @@ func normalizeACPErrorTextPrefixes(raw []string) []string {
 }
 
 func matchesACPExtraErrorPrefix(line string, extraPrefixes []string) bool {
+	_, ok := stripACPExtraErrorPrefix(line, extraPrefixes)
+	return ok
+}
+
+func stripACPExtraErrorPrefix(line string, extraPrefixes []string) (string, bool) {
 	if len(extraPrefixes) == 0 || line == "" || strings.ContainsAny(line, "\r\n") {
-		return false
+		return "", false
 	}
-	lower := strings.ToLower(line)
 	for _, p := range extraPrefixes {
-		if strings.HasPrefix(lower, p) {
-			return true
+		if len(line) >= len(p) && strings.EqualFold(line[:len(p)], p) {
+			return strings.TrimSpace(line[len(p):]), true
 		}
 	}
-	return false
+	return "", false
 }
 
 func isACPPendingErrorLineCandidate(line string, extraPrefixes []string) bool {

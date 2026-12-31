@@ -15,6 +15,8 @@ type activeToolSpan struct {
 	modelMoved bool
 }
 
+const cliLongRetryAbortDelayMS = 2 * 60 * 1000 // abort CLI retry loops that sleep >= 2 minutes on quota/rate-limit
+
 type attemptStreamState struct {
 	attempt                 int
 	attemptUsage            *store.Usage
@@ -25,11 +27,34 @@ type attemptStreamState struct {
 	activeCLIRetryID        string
 	activeCLIRetryStart     time.Time
 	cliRetrySeq             int
+	lastRetryErr            string
+	stalledErr              string
 	activeCompactionID      string
 	activeCompactionStart   time.Time
 	activeCompactionTrigger string
 	activeCompactionTokens  int
 	compactionSeq           int
+}
+
+func shouldAbortCLIRetry(ev runtime.Event) (string, bool) {
+	if strings.EqualFold(strings.TrimSpace(ev.RetryPhase), "end") {
+		return "", false
+	}
+	errMsg := strings.TrimSpace(ev.Err)
+	if errMsg == "" {
+		errMsg = strings.TrimSpace(ev.Text)
+	}
+	if errMsg == "" {
+		return "", false
+	}
+	cls := ClassifyRuntimeError(nil, errMsg)
+	if cls.Kind == ErrorKindQuotaExhausted && isHardQuotaUnmistakable(errMsg) {
+		return errMsg, true
+	}
+	if ev.RetryDelayMS >= cliLongRetryAbortDelayMS && (cls.Kind == ErrorKindQuotaExhausted || cls.Kind == ErrorKindRateLimit) {
+		return errMsg, true
+	}
+	return "", false
 }
 
 func (st *attemptStreamState) markOpenToolsModelMoved() {
@@ -107,6 +132,20 @@ loop:
 			if !ok {
 				break loop
 			}
+			if ev.Kind == runtime.EventRetry {
+				if msg := strings.TrimSpace(ev.Err); msg != "" {
+					st.lastRetryErr = msg
+				}
+				if abortErr, shouldAbort := shouldAbortCLIRetry(ev); shouldAbort {
+					tr.errText = abortErr
+					tr.clearActiveHandle(handle)
+					if attemptCancel != nil {
+						attemptCancel()
+					}
+					tr.drainStalledEvents(evCh, st)
+					break loop
+				}
+			}
 			wd.onEvent(tr.dispatchAttemptEvent(st, ev))
 		case <-tickCh:
 			if detected := tr.checkStallTick(wd, st, attempt); detected != nil {
@@ -116,6 +155,7 @@ loop:
 					attemptCancel()
 				}
 				tr.drainStalledEvents(evCh, st)
+				stall.underlyingErr = firstNonEmpty(st.stalledErr, st.lastRetryErr)
 				break loop
 			}
 			tr.checkActiveSubtopicTick(wd)

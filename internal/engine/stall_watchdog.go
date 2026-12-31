@@ -47,11 +47,12 @@ func defaultTurnStallConfig() turnStallConfig {
 }
 
 type turnStallInfo struct {
-	toolPending bool
-	toolName    string
-	afterWake   bool
-	silentFor   time.Duration
-	threshold   time.Duration
+	toolPending   bool
+	toolName      string
+	afterWake     bool
+	silentFor     time.Duration
+	threshold     time.Duration
+	underlyingErr string
 }
 
 type turnStallWatchdog struct {
@@ -164,6 +165,10 @@ func (tr *turnRunner) drainStalledEvents(evCh <-chan runtime.Event, st *attemptS
 			}
 			if ev.Kind == runtime.EventUsage {
 				tr.handleUsageEvent(st, ev)
+			} else if ev.Kind == runtime.EventError && st.stalledErr == "" {
+				if msg := strings.TrimSpace(ev.Err); msg != "" && msg != "已取消执行" {
+					st.stalledErr = msg
+				}
 			}
 		case <-tr.ctx.Done():
 			return
@@ -177,6 +182,22 @@ func (tr *turnRunner) drainStalledEvents(evCh <-chan runtime.Event, st *attemptS
 // Model-wait stalls auto-recover once; tool-wait stalls stop immediately to avoid
 // re-executing side-effecting tool calls.
 func (tr *turnRunner) handleTurnStall(runReqSessID string, stall turnStallInfo) bool {
+	if underlying := strings.TrimSpace(stall.underlyingErr); underlying != "" {
+		cls := ClassifyRuntimeError(nil, underlying)
+		multiRoute := len(tr.primaryAgent.EffectiveRoutes()) > 1
+		if cls.Kind == ErrorKindQuotaExhausted || (multiRoute && cls.Kind == ErrorKindRateLimit) {
+			tr.errText = underlying
+			if tr.tryQuotaFailover(cls) {
+				return true
+			}
+			if cls.Kind == ErrorKindQuotaExhausted {
+				tr.errPhase = "执行出错"
+				tr.finalCls = cls
+				return false
+			}
+		}
+	}
+
 	reason := formatTurnStallError(stall)
 	canResume := tr.newSessID != ""
 	if !stall.toolPending && tr.stallRetries < maxTurnStallRetries && (canResume || !tr.hasModelProgress) {

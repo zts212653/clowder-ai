@@ -174,21 +174,45 @@ var (
 		"code 402",
 	}
 
-	// dailyQuotaExhaustedPatterns identify daily/TPD quota ceilings (English & Chinese)
-	// that indicate long-horizon exhaustion rather than transient QPM/concurrency throttling.
+	// dailyQuotaExhaustedPatterns identify daily/hourly (TPD/TPH) quota ceilings
+	// (English & Chinese) that indicate long-horizon exhaustion rather than transient
+	// QPM/concurrency throttling.
 	dailyQuotaExhaustedPatterns = []string{
 		"daily token limit",
 		"daily quota",
 		"daily usage limit",
+		"daily limit reached",
+		"daily limit exceeded",
 		"tokens per day",
 		"tpd limit",
 		"tpd quota",
+		"tpd exhausted",
+		"tpd exceeded",
+		"(tpd)",
+		"（tpd）",
+		"tpd上限",
+		"tpd 上限",
+		"hourly token limit",
+		"hourly quota",
+		"tokens per hour",
+		"tph limit",
+		"tph quota",
+		"(tph)",
+		"（tph）",
+		"tph上限",
+		"tph 上限",
 		"日token上限",
 		"日 token 上限",
+		"日token限额",
+		"日 token 限额",
 		"每日额度",
 		"每日配额",
 		"当日额度",
 		"当日配额",
+		"小时token上限",
+		"小时 token 上限",
+		"每小时额度",
+		"每小时配额",
 	}
 
 	quotaExhaustedPatterns = []string{
@@ -444,7 +468,7 @@ func classifyFatalRuntimeError(raw, lower string, isModelCatalogFetchFailure boo
 	// strip Claude Code's "(not your usage limit)" note and defer concurrency/QPS/RPM/TPM
 	// throttling to retryable ErrorKindRateLimit so simultaneous topics back off instead of
 	// locking the member out.
-	if containsAny(lower, hardBillingQuotaPatterns...) {
+	if containsAny(lower, hardBillingQuotaPatterns...) || containsAny(lower, dailyQuotaExhaustedPatterns...) {
 		return ClassifiedError{
 			Kind:    ErrorKindQuotaExhausted,
 			Summary: "配额或额度已用尽",
@@ -452,7 +476,7 @@ func classifyFatalRuntimeError(raw, lower string, isModelCatalogFetchFailure boo
 		}, true
 	}
 	quotaCheckLower := strings.ReplaceAll(lower, "(not your usage limit)", "")
-	if (containsAny(quotaCheckLower, quotaExhaustedPatterns...) || containsAny(quotaCheckLower, dailyQuotaExhaustedPatterns...)) && !containsAny(quotaCheckLower, concurrencyThrottlePatterns...) {
+	if containsAny(quotaCheckLower, quotaExhaustedPatterns...) && !containsAny(quotaCheckLower, concurrencyThrottlePatterns...) {
 		return ClassifiedError{
 			Kind:    ErrorKindQuotaExhausted,
 			Summary: "配额或额度已用尽",
