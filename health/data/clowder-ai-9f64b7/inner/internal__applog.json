@@ -1,1 +1,1 @@
-{"module":"internal/applog","lang":"go","nodes":[{"label":"applog.go","path":"internal/applog/applog.go","loc":481},{"label":"rotate.go","path":"internal/applog/rotate.go","loc":225}],"edges":[{"src":0,"dst":1,"runtime":true,"symbols":["NewRotatingWriter"]}]}
+{"module":"internal/applog","lang":"go","nodes":[{"label":"applog.go","path":"internal/applog/applog.go","loc":534},{"label":"rotate.go","path":"internal/applog/rotate.go","loc":225}],"edges":[{"src":0,"dst":1,"runtime":true,"symbols":["NewRotatingWriter"]}]}
