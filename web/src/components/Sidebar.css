@@ -64,15 +64,6 @@
   flex-shrink: 0;
 }
 
-.sb-inbox-badge.is-zero {
-  background: transparent;
-  color: var(--ink-3);
-  font-weight: 400;
-  line-height: 1;
-  padding: 0;
-  min-width: 0;
-}
-
 /* Companion floating partner card (Plan A: borderless micro-elevated card on --shell) */
 .sb-partner-card {
   --sb-partner-bg: var(--card);
@@ -931,11 +922,11 @@ body.is-dragging-topic * {
   min-width: 0;
   height: 32px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--paper);
   box-shadow: var(--shadow-island);
   color: var(--ink-strong);
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   font-weight: 500;
   display: inline-flex;
   align-items: center;
@@ -945,15 +936,12 @@ body.is-dragging-topic * {
 }
 
 .sb-new-topic-btn:hover {
-  background: var(--elevated);
-  color: var(--blue);
+  background: linear-gradient(var(--hover), var(--hover)), var(--paper);
 }
 
 .sb-new-topic-btn.is-active {
-  background: var(--blue-tint);
-  color: var(--blue);
+  background: var(--selected);
   box-shadow: none;
-  font-weight: 600;
 }
 
 /* Refined-B multi-level tag tree (quiet, guides appear only on list hover) */

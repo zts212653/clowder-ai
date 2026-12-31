@@ -175,7 +175,6 @@ export function WorktreePillTrigger({
           {extraWorkingCount > 0 && (
             <span className="working-avatar-more">+{extraWorkingCount}</span>
           )}
-          <span className="live-wt-sep" aria-hidden="true" />
           <span className="live-wt-ico is-blue" aria-hidden="true">
             <GitFork size={13} strokeWidth={1.9} />
           </span>
@@ -193,7 +192,6 @@ export function WorktreePillTrigger({
           <span className="live-wt-branch">{branchLabel}</span>
           {derivedCount > 0 && (
             <>
-              <span className="live-wt-sep" aria-hidden="true" />
               {peerWorkingAgents.length > 0 && (
                 <span className="wt-pill-peers">
                   {peerWorkingAgents.slice(0, 2).map((p) => (

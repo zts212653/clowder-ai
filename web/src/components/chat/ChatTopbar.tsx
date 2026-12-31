@@ -6,7 +6,7 @@ import {
   Pin,
   Search,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   isAgentReady,
   type Agent,
@@ -458,12 +458,6 @@ function NormalTopbarRight({
   | "onQuoteFile" | "onRemoveWorktrees" | "onJumpStreaming"
 > & { L: LocalizeFn }) {
   const showWorkbenchLabel = useAppearanceFeature("workbenchLabel");
-  const statusDismissible = topic.status === "needs_reply" || topic.status === "error";
-  const hasGitWorktrees = useMemo(
-    () => worktreeRepos.some((r) => r.isGitRepo && r.worktrees.length > 0),
-    [worktreeRepos],
-  );
-  const showLiveCapsule = hasGitWorktrees || topic.status === "working" || workingAgents.length > 0;
   const wbToggleLabel =
     openWorkbenchTabCount > 0
       ? L(
@@ -491,11 +485,6 @@ function NormalTopbarRight({
         onToggleEndless={onToggleEndless}
         onSaveEndlessGoal={onSaveEndlessGoal}
       />
-      {(agents.some((a) => isAgentReady(a)) || Boolean(topic.leadAgentId)) &&
-        (statusDismissible ||
-          showLiveCapsule ||
-          Boolean(onTogglePin && !topic.archived) ||
-          !sceneOpen) && <span className="topbar-divider" aria-hidden="true" />}
       <TopbarAttentionTag
         topic={topic}
         attentionCount={attentionCount}
@@ -629,7 +618,7 @@ export function ChatTopbar({
   return (
     <header
       className={`chat-topbar${!sceneOpen ? " is-scene-closed" : ""}`}
-      style={chatRightInset > 0 ? { paddingRight: `${18 + chatRightInset}px` } : undefined}
+      style={chatRightInset > 0 ? { paddingRight: `${16 + chatRightInset}px` } : undefined}
     >
       <div className="chat-topbar-left">
         <RemoteHostCrumb />

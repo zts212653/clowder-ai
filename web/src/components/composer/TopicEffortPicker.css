@@ -32,8 +32,8 @@
 }
 
 .topic-effort-trigger.is-overridden {
-  background: var(--_ef-bg, var(--blue-tint));
-  color: var(--_ef-ink, var(--blue));
+  background: var(--_ef-bg, var(--selected));
+  color: var(--_ef-ink, var(--ink-strong));
   font-weight: 500;
 }
 

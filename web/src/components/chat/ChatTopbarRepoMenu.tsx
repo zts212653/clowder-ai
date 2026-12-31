@@ -149,11 +149,7 @@ function RepoMenuTriggerButton({
       }
       onClick={onToggle}
     >
-      <Folder
-        size={13}
-        color={primaryProject ? "var(--blue)" : "var(--ink-3)"}
-        style={{ flexShrink: 0 }}
-      />
+      <Folder size={14} />
       {primaryProject ? (
         <>
           <span className="crumb-repo-name">{primaryProject.name}</span>

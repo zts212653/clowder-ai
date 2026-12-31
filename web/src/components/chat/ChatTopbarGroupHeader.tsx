@@ -277,7 +277,6 @@ export function GroupTopbarRight({
           })}
         </div>
       )}
-      <span className="topbar-divider" />
       {!isDirect && (
         <button
           type="button"

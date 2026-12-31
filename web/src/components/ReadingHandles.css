@@ -51,8 +51,13 @@
   width: 3px;
   height: 24px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--ink-strong) 22%, transparent);
   transition: background 140ms ease, height 140ms ease, width 120ms ease;
+}
+
+@media (hover: none) {
+  .is-reading::after {
+    background: color-mix(in srgb, var(--ink-strong) 22%, transparent);
+  }
 }
 
 :where(.composer-stage:hover) .is-reading::after {

@@ -55,8 +55,7 @@
   position: relative;
   z-index: 20;
   min-height: 46px;
-  padding: 0 18px;
-  border-bottom: 1px solid var(--hairline);
+  padding: 0 16px 0 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -108,8 +107,8 @@
   border: none;
   outline: none;
   background: transparent;
-  font-size: 0.96429rem;
-  font-weight: 600;
+  font-size: var(--text-md);
+  font-weight: 500;
   color: var(--ink-strong);
   padding: 3px 6px;
   border-radius: var(--r-sm);
@@ -139,8 +138,8 @@
   max-width: 100%;
   padding: 3px 6px;
   border-radius: var(--r-sm);
-  font-size: 0.96429rem;
-  font-weight: 600;
+  font-size: var(--text-md);
+  font-weight: 500;
   color: var(--ink-strong);
   text-align: left;
   overflow: hidden;
@@ -193,6 +192,10 @@
   .chat-topbar .crumb-extra {
     display: none;
   }
+
+  .chat-topbar .crumb-repo-btn > svg {
+    display: block;
+  }
 }
 
 @container chat-topbar (max-width: 440px) {
@@ -203,8 +206,7 @@
   .chat-topbar:has(.lineage-trigger) .chat-topbar-right > .icon-btn { width: 22px; }
   .chat-topbar:has(.lineage-trigger) .crumb-sep,
   .chat-topbar:has(.lineage-trigger) .status-tag-dismiss-btn span,
-  .chat-topbar:has(.lineage-trigger) :is(.status-tag-jump, .status-tag-label) span:not(.dot),
-  .chat-topbar .topbar-divider {
+  .chat-topbar:has(.lineage-trigger) :is(.status-tag-jump, .status-tag-label) span:not(.dot) {
     display: none;
   }
 }

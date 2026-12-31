@@ -101,6 +101,7 @@
 
 .lead-roster {
   flex-shrink: 0;
+  margin-right: 8px;
 }
 
 .lead-roster.is-busy {
@@ -116,14 +117,6 @@
   height: 20px;
   border-radius: 6px;
   color: var(--ink-3);
-  flex-shrink: 0;
-}
-
-.lead-icon-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--blue);
   flex-shrink: 0;
 }
 
@@ -144,6 +137,26 @@
 
 .lead-pill.is-endless {
   max-width: 340px;
+}
+
+.lead-pill.is-topbar {
+  padding: 0 6px 0 4px;
+  border-radius: var(--r-sm);
+  font-size: var(--text-md);
+}
+
+.lead-pill.is-topbar .lead-pill-clear {
+  order: -1;
+}
+
+.lead-pill.is-topbar:not(:hover) {
+  background: none;
+}
+
+@media (hover: hover) {
+  .lead-pill.is-topbar:not(:hover, :focus-within) :is(.lead-pill-clear, .lead-endless-btn:not(.is-on, .is-open)) {
+    opacity: 0;
+  }
 }
 
 .lead-pill-av {

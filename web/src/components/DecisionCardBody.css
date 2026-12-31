@@ -6,7 +6,16 @@
 }
 
 .inline-apr-card.is-decision-card.is-settled {
-  padding: 10px 14px;
+  padding: 12px 16px;
+  border-radius: var(--r-md);
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.is-settled .inline-apr-title {
+  font-size: var(--text-md);
+  font-weight: 400;
+  color: var(--ink-2);
 }
 
 .inline-apr-head.is-decision-head {
@@ -32,11 +41,12 @@
 
 .inline-apr-status.is-ok {
   color: var(--green);
+  font-weight: 500;
 }
 
 .inline-apr-status.is-muted {
   color: var(--ink-3);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .inline-apr-status.is-pending {
@@ -75,7 +85,6 @@
   flex-wrap: wrap;
 }
 
-.inline-apr-decision-settled.has-avatar,
 .inline-apr-decision-ctx.has-avatar {
   padding-left: 26px;
 }
@@ -99,10 +108,10 @@
 }
 
 .inline-apr-decision-val {
-  font-size: 0.96429rem;
-  font-weight: 550;
+  font-size: var(--text-md);
+  font-weight: 500;
   color: var(--ink-strong);
-  line-height: 1.42;
+  line-height: 1.5;
 }
 
 .inline-apr-decision-note {
@@ -430,12 +439,6 @@
   font-size: 0.89286rem;
 }
 
-.inline-apr-decision-foot-btns .btn.primary.is-compact:disabled {
-  background: var(--selected);
-  color: var(--ink-2);
-  opacity: 0.72;
-}
-
 .inline-apr-note-ico {
   width: 14px;
   height: 19px;
@@ -478,8 +481,7 @@
 }
 
 @media (max-width: 520px) {
-  .inline-apr-decision-ctx.has-avatar,
-  .inline-apr-decision-settled.has-avatar {
+  .inline-apr-decision-ctx.has-avatar {
     padding-left: 0;
   }
 

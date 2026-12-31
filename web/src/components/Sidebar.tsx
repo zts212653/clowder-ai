@@ -256,9 +256,9 @@ function SidebarTopNav({
         <Inbox size={15} strokeWidth={1.8} />
         <span>{t("nav.inbox")}</span>
         <span className="sb-inbox-right">
-          <span className={`sb-inbox-badge${inboxPendingCount === 0 ? " is-zero" : ""}`}>
-            {inboxPendingCount > 99 ? "99+" : inboxPendingCount}
-          </span>
+          {inboxPendingCount > 0 && (
+            <span className="sb-inbox-badge">{inboxPendingCount > 99 ? "99+" : inboxPendingCount}</span>
+          )}
         </span>
       </button>
     </div>

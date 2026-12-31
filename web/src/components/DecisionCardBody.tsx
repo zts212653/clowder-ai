@@ -103,7 +103,6 @@ function DecisionStatusText({
 
 function DecisionSettledCard({
   approval,
-  agent,
   approvalState,
   label,
   risks,
@@ -112,7 +111,7 @@ function DecisionSettledCard({
   onOpenWorkItem,
 }: Pick<
   DecisionCardBodyProps,
-  "approval" | "agent" | "approvalState" | "label" | "risks" | "rest" | "openedWorks" | "onOpenWorkItem"
+  "approval" | "approvalState" | "label" | "risks" | "rest" | "openedWorks" | "onOpenWorkItem"
 >) {
   const { L } = useI18n();
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -127,7 +126,6 @@ function DecisionSettledCard({
     <>
       <div className="inline-apr-head is-decision-head">
         <div className="inline-apr-head-left">
-          {agent && <AgentAvatar agent={agent} size={AVATAR_SIZE.inline} />}
           <span className="inline-apr-title">{approval.title}</span>
         </div>
         <div className="inline-apr-head-right">
@@ -146,7 +144,7 @@ function DecisionSettledCard({
         </div>
       </div>
 
-      <div className={`inline-apr-decision-settled${agent ? " has-avatar" : ""}`}>
+      <div className="inline-apr-decision-settled">
         <div className="inline-apr-decision-outcome">
           {approvalState === "approved" ? (
             <>

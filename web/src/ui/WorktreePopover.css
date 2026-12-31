@@ -65,9 +65,8 @@
 
 .live-wt-pill {
   height: 28px;
-  padding: 0 9px;
-  border-radius: 999px;
-  background: var(--subtle);
+  padding: 0 8px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -98,17 +97,6 @@
   background: rgba(59, 147, 236, 0.25);
 }
 
-.live-wt-sep {
-  width: 1px;
-  height: 11px;
-  background: var(--hairline-strong);
-  flex-shrink: 0;
-}
-
-.live-wt-pill.is-working .live-wt-sep {
-  background: rgba(35, 131, 226, 0.26);
-}
-
 .live-wt-ico,
 .wt-branch-ico {
   color: var(--ink-3);
@@ -126,8 +114,7 @@
 
 .live-wt-branch {
   font-family: var(--font-code);
-  font-size: 0.82143rem;
-  font-weight: 600;
+  font-size: var(--text-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -135,18 +122,8 @@
 }
 
 .live-wt-count {
-  height: 17px;
-  min-width: 17px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--paper);
   color: var(--ink-2);
-  font-size: 0.78571rem;
-  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   flex-shrink: 0;
 }
 
@@ -179,8 +156,7 @@
     gap: 5px;
   }
 
-  .live-wt-branch,
-  .live-wt-branch + .live-wt-sep {
+  .live-wt-branch {
     display: none;
   }
 }
