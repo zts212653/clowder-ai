@@ -168,7 +168,7 @@ export function HeatmapSection({
   const maxV = metric === "calls" ? heatmap.maxCalls : metric === "cost" ? heatmap.maxCost : heatmap.maxTokens;
 
   return (
-    <section className="usage-card">
+    <section className="unit-box">
       <div className="usage-chart-header">
         <div>
           <span className="usage-chart-title">{L("用量热力图", "Activity Heatmap")}</span>

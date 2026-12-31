@@ -73,67 +73,61 @@ function OverviewQuotasSection({
 
   return (
     <section className="usage-quota-section">
-      <div className="usage-sec-head" style={{ marginBottom: 10 }}>
-        <span className="usage-sec-title" style={{ cursor: "default" }}>
-          {L("本机订阅额度", "Local Quotas")}
-          <span className="usage-sec-count">{cards.length}</span>
-          <span className="usage-quota-legend" title={L("圆点滑块位置代表当前时间下按匀速消耗的预期比例", "Dot marker shows expected linear pace at the current time")}>
-            {L("圆点为匀速预期", "Dot = linear pace")}
-          </span>
-          {quotas?.refreshing && cards.length > 0 && (
-            <span className="usage-quota-legend" title={L("正在后台静默拉取最新订阅额度", "Refreshing latest quotas in the background")}>
-              {L("· 后台更新中…", "· Updating…")}
-            </span>
-          )}
+      <div className="sec-head is-plain">
+        <span>{L("本机订阅额度", "Local Quotas")}</span>
+        <span className="sec-head-note">{cards.length}</span>
+        <span className="sec-head-note" title={L("圆点滑块位置代表当前时间下按匀速消耗的预期比例", "Dot marker shows expected linear pace at the current time")}>
+          {L("圆点为匀速预期", "Dot = linear pace")}
         </span>
-        <div className="usage-sec-actions">
-          <button type="button" className="usage-pill-btn" onClick={onToggleQuotaMode} title={L("切换显示剩余比例或已用比例", "Toggle between remaining and used percentage")}>
+        {quotas?.refreshing && cards.length > 0 && (
+          <span className="sec-head-note" title={L("正在后台静默拉取最新订阅额度", "Refreshing latest quotas in the background")}>
+            {L("· 后台更新中…", "· Updating…")}
+          </span>
+        )}
+        <div className="sec-head-actions">
+          {showAddOpenCodeGo && (
+            <button type="button" className="btn ghost btn-sm" onClick={() => onOpenAccountSettings?.({ kind: "provider", preset: "opencode-go" })}>
+              <QuotaProviderIcon provider="opencode-go" size={14} />
+              <span>{L("添加 OpenCode Go", "Add OpenCode Go")}</span>
+            </button>
+          )}
+          {showAddAccount && (
+            <button type="button" className="btn ghost btn-sm" onClick={() => onOpenAccountSettings?.({ kind: "add" })}>
+              {L("去设置页添加账号", "Add an account in Settings")}
+            </button>
+          )}
+          <button type="button" className="btn ghost btn-sm" onClick={onToggleQuotaMode} title={L("切换显示剩余比例或已用比例", "Toggle between remaining and used percentage")}>
             {quotaShowRemaining ? L("显示剩余", "Remaining") : L("显示已用", "Used")}
           </button>
-          <button type="button" className={`usage-pill-btn${maskAccounts ? " is-active" : ""}`} onClick={onToggleMask} title={L("截图前隐藏账号邮箱", "Mask account emails before sharing screenshots")}>
+          <button type="button" className="btn ghost btn-sm" onClick={onToggleMask} title={L("截图前隐藏账号邮箱", "Mask account emails before sharing screenshots")}>
             {maskAccounts ? <EyeOff size={12.5} /> : <Eye size={12.5} />}
             <span>{maskAccounts ? L("已打码", "Masked") : L("隐藏账号", "Mask accounts")}</span>
           </button>
         </div>
       </div>
 
-      {onOpenAccountSettings && (showAddOpenCodeGo || showAddAccount) && (
-        <div className="usage-quota-actions">
-          {showAddOpenCodeGo && (
-            <button type="button" className="usage-pill-btn" onClick={() => onOpenAccountSettings({ kind: "provider", preset: "opencode-go" })}>
-              <QuotaProviderIcon provider="opencode-go" size={14} />
-              {L("添加 OpenCode Go", "Add OpenCode Go")}
-            </button>
-          )}
-          {showAddAccount && (
-            <button type="button" className="usage-pill-btn" onClick={() => onOpenAccountSettings({ kind: "add" })}>
-              {L("去设置页添加账号", "Add an account in Settings")}
-            </button>
-          )}
-        </div>
-      )}
       {reminders.length > 0 && <div className="usage-reset">
         {reminders.map(item => {
           const { card, w, key } = item;
           const label = card.alias || card.account;
-          return <div key={key + w.group} className="usage-quota-actions">
+          return <div key={key + w.group} className="usage-reset-row">
             <div>{[card.name, w.group, maskAccounts ? maskAccount(label) : label, fmtResetCountdown(w.resetsAt, nowMs),
               L("剩", "Left ") + Math.round(100 - w.usedPercent) + "%"].filter(Boolean).join(" · ")}
               <div className="usage-quota-legend">{failed === key && L("切号失败 · ", "Switch failed · ")}{L("切号会重置未绑号成员的会话缓存", "Switching clears unbound members’ session caches")}</div>
             </div>
-            <span className="usage-sec-actions">
-              <button className="usage-pill-btn is-active" disabled={busy} onClick={() => void activate(item)}>
+            <span className="usage-quota-acts">
+              <button className="btn subtle btn-sm" disabled={busy} onClick={() => void activate(item)}>
                 {failed === key ? L("重试切号", "Retry") : L("切到该号", "Switch")}
               </button>
-              <button className="usage-pill-btn" onClick={() => focusQuotaCard("quota-" + card.accountId)}>{L("查看卡片", "View card")}</button>
-              <button className="usage-pill-btn" aria-label={L("本周期不再提醒", "Dismiss this cycle")} onClick={() => markCycles("dismissed", [item])}>×</button>
+              <button className="btn ghost btn-sm" onClick={() => focusQuotaCard("quota-" + card.accountId)}>{L("查看卡片", "View card")}</button>
+              <button className="btn ghost btn-sm" aria-label={L("本周期不再提醒", "Dismiss this cycle")} onClick={() => markCycles("dismissed", [item])}>×</button>
             </span>
           </div>;
         })}
       </div>}
       <div className="usage-quotas-grid">
         {cards.length === 0 && quotasLoading ? (
-          <div className="usage-quota-card" style={{ color: "var(--ink-3)", fontSize: "0.89286rem" }}>
+          <div className="usage-quota-pending">
             {L("正在读取本机各 CLI 订阅额度…", "Loading local CLI subscription quotas…")}
           </div>
         ) : (
@@ -161,7 +155,7 @@ function OverviewKpiStrip({ summary, loading }: { summary: UsageSummaryResponse 
   const { L } = useI18n();
   const totals = summary?.totals;
   return (
-    <section className="usage-kpi-strip" aria-label={L("核心用量指标", "Key usage metrics")}>
+    <section className="usage-kpi-strip unit-box" aria-label={L("核心用量指标", "Key usage metrics")}>
       <div className="usage-kpi-cell">
         <div className="usage-kpi-val">{totals ? fmtNum(totals.totalTokens) : loading ? "…" : "0"}</div>
         <div className="usage-kpi-label">{L("TOKEN", "TOKENS")}</div>
@@ -216,8 +210,7 @@ function UsageCostCaveat({
   sources.push(`${priceSourceLabel("unpriced", L)} ${find(summary.priceSources, "unpriced")?.calls ?? 0} ${L("次", "calls")}`);
   return (
     <div
-      className="usage-sec-head"
-      style={{ fontSize: "0.85714rem", color: "var(--ink-3)", fontVariantNumeric: "tabular-nums", flexWrap: "wrap" }}
+      className="usage-note"
       title={L(
         "按当前单价设置重算；未计价调用按 $0 未计入。按量/订阅归属按当前账号推断，费用含 CLI 报价与目录标价估算。",
         "Recalculated from current price settings; unpriced calls count as $0 and are excluded. Billing kind is inferred from the current account; costs include CLI-reported and catalog list-price estimates.",
@@ -256,7 +249,7 @@ export function OverviewTab(props: OverviewTabProps) {
       <UsageCostCaveat summary={summary} currency={currency} usdToCny={usdToCny} />
       <OverviewBarChart buckets={summary?.buckets ?? []} hourly={summary?.hourly ?? false} currency={currency} usdToCny={usdToCny} onSelectBucket={onDrillDay} />
       {summary && summary.unpricedModels.length > 0 && (
-        <div className="usage-sec-head" style={{ fontSize: "0.85714rem", color: "var(--amber)" }}>
+        <div className="usage-note is-warn">
           <span>
             {L(
               `${summary.unpricedModels.length} 个模型暂无官方标价（${summary.unpricedModels.slice(0, 3).join("、")}${summary.unpricedModels.length > 3 ? "…" : ""}），可在下方模型清单点击单价标签自定义价格。`,
