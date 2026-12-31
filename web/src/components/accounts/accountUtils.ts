@@ -14,6 +14,8 @@ export function quotaRefreshNotice(snap: AccountsSnapshot): ToastInput {
   const supported = new Set(snap.adapters.filter(a => a.supportsQuota).map(a => a.id));
   let signIn = 0, missing = 0, keys = 0, hasReading = false;
   for (const a of snap.accounts) {
+    // Newer servers may identify an expired row as a previous login of the active account.
+    if (!a.active && a.lapsed && "previousLogin" in a && a.previousLogin === true) continue;
     if (a.lapsed) signIn++;
     else if (a.quota?.error || (!a.quota && supported.has(a.adapter))) missing++;
     else if (a.quota) hasReading = true;

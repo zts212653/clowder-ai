@@ -30,6 +30,10 @@ test("batch refresh reports stale windows and sign-in flags without counting a r
   assert.equal(result.tone, "warning");
   assert.equal(result.title, "1 个账号额度未更新 · 3 条记录标为需重登");
   assert.equal(quotaRefreshNotice({ ...empty, accounts: old }).tone, "warning");
+  const history = old.map(a => ({ ...a, previousLogin: true }));
+  assert.equal(quotaRefreshNotice({ ...empty, accounts: [current, ...history] }).title, "1 个账号额度未更新");
+  assert.equal(quotaRefreshNotice({ ...empty, accounts: [{ ...current, quota }, ...history] }).tone, "success");
+  assert.equal(quotaRefreshNotice({ ...empty, accounts: history }).tone, "info");
   const previous = { ...empty, accounts: [current] };
   const clean = { ...empty, accounts: [{ ...current, quota }] };
   assert.equal(quotaRefreshNotice(mergeAccountReadings(previous, clean)).tone, "warning");
