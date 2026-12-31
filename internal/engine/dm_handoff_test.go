@@ -305,3 +305,130 @@ func TestCrossTopicDMHandoffStillRejectedWithGuidance(t *testing.T) {
 		}
 	}
 }
+
+func TestPlannedRestartQuietDM(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"same", "cross", "one-way", "missing", "superseded", "wrong-agent", "public"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			eng, st := setupTestEngine(t, func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "resumed"})
+			})
+			tp := mustTopicTitle(t, st, "dm")
+			src := store.Message{TopicID: tp.ID, Channel: store.ChannelDM, SenderType: store.SenderAgent, AgentID: "codex", RecipientAgentID: "claude", Status: store.StatusInterrupted}
+			switch mode {
+			case "cross":
+				peer := mustTopicTitle(t, st, "peer")
+				src.PeerTopicID, src.PeerTopicTitle, src.PeerDirection = peer.ID, peer.Title, store.PeerDirOut
+			case "one-way":
+				src.RecipientAgentID = ""
+			case "wrong-agent":
+				src.AgentID = "claude"
+			case "public":
+				src.Channel = store.ChannelPublic
+			}
+			if mode != "missing" {
+				var err error
+				src, err = st.CreateMessage(ctx, src)
+				mustNoErr(t, err)
+			}
+			if mode == "superseded" {
+				_, err := st.CreateMessage(ctx, store.Message{TopicID: tp.ID, Channel: store.ChannelDM, SenderType: store.SenderAgent, AgentID: "claude", RecipientAgentID: "codex", Status: store.StatusComplete})
+				mustNoErr(t, err)
+			}
+			before := len(mustMessages(t, st, tp.ID))
+			manifest := PlannedRestartManifest{Turns: []PlannedRestartTurn{{TopicID: tp.ID, AgentID: "codex", Channel: store.ChannelDM, InterruptedMessageID: src.ID}}}
+			eng.RecoverPlannedRestartTurns(ctx, manifest, []string{tp.ID})
+			eng.Wait()
+			added := mustMessages(t, st, tp.ID)[before:]
+			if mode != "same" && mode != "cross" && mode != "one-way" {
+				if len(added) != 0 {
+					t.Fatal("unexpected recovery")
+				}
+				return
+			}
+			if len(added) != 2 || added[0].SenderType != store.SenderSystem || added[0].Channel != store.ChannelDM || added[0].RecipientAgentID != "codex" {
+				t.Fatalf("unexpected continuation %+v", added)
+			}
+			if m := added[1]; m.Channel != store.ChannelDM || m.Content != "resumed" || m.RecipientAgentID != src.RecipientAgentID || m.PeerTopicID != src.PeerTopicID {
+				t.Fatalf("wrong reply %+v", m)
+			}
+			if mode == "cross" {
+				if back := mustMessages(t, st, src.PeerTopicID); len(back) != 1 || back[0].PeerDirection != store.PeerDirIn || back[0].RecipientAgentID != "claude" {
+					t.Fatal("missing private reply")
+				}
+			}
+			peek, err := eng.PeekTopic(ctx, tp.ID, "third", tp.ID, 8)
+			mustNoErr(t, err)
+			if got := mustGetTopic(t, st, tp.ID); len(peek.RecentMessages) != 0 || got.UnreadCount != 0 || got.Status != store.TopicIdle {
+				t.Fatal("private recovery affected public state")
+			}
+		})
+	}
+}
+
+func TestQuietDMSettlesInterruptedSubtopic(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"resume", "public", "new-dm-error", "other-agent", "auth", "pending", "main", "new-error"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			var st *store.Store
+			var tp store.Topic
+			eng, db := setupTestEngine(t, func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+				if mode == "new-dm-error" {
+					if _, err := st.CreateMessage(ctx, store.Message{TopicID: tp.ID, SenderType: store.SenderAgent, AgentID: "codex", Channel: store.ChannelDM, Status: store.StatusError}); err != nil {
+						t.Error(err)
+					}
+				} else if mode == "new-error" {
+					_, err := st.UpdateTopicStatus(ctx, tp.ID, store.TopicError, "network", "")
+					if err != nil {
+						t.Error(err)
+					}
+				}
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
+			})
+			st = db
+			if mode == "main" {
+				tp = mustTopicTitle(t, st, "main")
+			} else {
+				tp = mustTopic(t, st, store.Topic{Title: "child", SourceTopicID: mustTopicTitle(t, st, "parent").ID})
+			}
+			agent, note, pending := "codex", "上次运行意外中断", ""
+			switch mode {
+			case "other-agent":
+				agent = "claude"
+			case "auth":
+				note = "登录或鉴权失效"
+			case "pending":
+				pending = "waiting"
+			case "new-error":
+				note = "旧实例异常退出，部分运行已中断"
+			}
+			channel := store.ChannelDM
+			if mode == "public" {
+				channel = store.ChannelPublic
+			}
+			_, err := st.CreateMessage(ctx, store.Message{TopicID: tp.ID, SenderType: store.SenderAgent, AgentID: agent, Channel: channel, Status: store.StatusInterrupted})
+			mustNoErr(t, err)
+			_, err = st.UpdateTopicStatus(ctx, tp.ID, store.TopicError, note, pending)
+			mustNoErr(t, err)
+			if mode == "resume" && mustGetTopic(t, st, tp.ID).AttentionMessageID != "" {
+				t.Fatal("private interruption exposed its message ID")
+			}
+			_, err = eng.SendPeerDM(ctx, PeerDMInput{TopicID: tp.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "continue"})
+			mustNoErr(t, err)
+			eng.Wait()
+			want := store.TopicError
+			if mode == "resume" || mode == "public" {
+				want, note = store.TopicIdle, ""
+			} else if mode == "new-error" {
+				note = "network"
+			}
+			if got := mustGetTopic(t, st, tp.ID); got.Status != want || got.StatusNote != note || got.NeedsReplyNote != pending {
+				t.Fatalf("unexpected status %s %q %q", got.Status, got.StatusNote, got.NeedsReplyNote)
+			}
+		})
+	}
+}

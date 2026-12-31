@@ -479,10 +479,7 @@ func (c *desktopSystemController) armManualIdleRestart(reason string) {
 func (c *desktopSystemController) executeManagedColdRestart(backendURL, reason string) error {
 	c.StopIdleWatcher()
 	if strings.TrimSpace(backendURL) != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		_, err := handoff.RequestPlannedRestart(ctx, backendURL, handoff.PlannedRestartRequest{Reason: reason})
-		cancel()
-		if err != nil {
+		if err := prepareDesktopRestart(backendURL, reason); err != nil {
 			log.Printf("warn: prepare planned restart before manual restart: %v", err)
 		}
 	}
@@ -628,6 +625,24 @@ func (c *desktopSystemController) RequestQuit() {
 	c.showQuitConfirmDialog(working, err)
 }
 
+func prepareDesktopRestart(url, reason string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, err := handoff.RequestPlannedRestart(ctx, url, handoff.PlannedRestartRequest{Reason: reason})
+	return err
+}
+
+func (c *desktopSystemController) quitWithPlannedRestart() {
+	url, attached := c.currentBackend()
+	if !attached {
+		if err := prepareDesktopRestart(url, "desktop quit"); err != nil {
+			c.showError(dt("保存续跑失败", "Could Not Save Tasks"), err.Error())
+			return
+		}
+	}
+	c.quitNow()
+}
+
 func (c *desktopSystemController) quitNow() {
 	c.StopIdleWatcher()
 	if c.quitAppFn != nil {
@@ -711,8 +726,8 @@ func (c *desktopSystemController) showQuitConfirmDialog(working []string, queryE
 	} else {
 		sample := formatTopicSample(working)
 		msg = dt(
-			fmt.Sprintf("当前有 %d 个话题正在后台运行（%s）。现在退出会中断这些任务，确定要退出吗？", len(working), sample),
-			fmt.Sprintf("%d topic(s) are currently running in the background (%s). Quitting now will interrupt them. Quit anyway?", len(working), sample),
+			fmt.Sprintf("当前有 %d 个话题正在后台运行（%s）。保存后，5 分钟内重新打开可自动续跑。直接退出会中断任务。", len(working), sample),
+			fmt.Sprintf("%d topic(s) are currently running in the background (%s). Save and reopen within 5 minutes to resume automatically. Quitting without saving interrupts these tasks.", len(working), sample),
 		)
 	}
 	application.InvokeAsync(func() {
@@ -723,10 +738,12 @@ func (c *desktopSystemController) showQuitConfirmDialog(working []string, queryE
 			dlg.AttachToWindow(c.mainWin)
 		}
 		cancelBtn := dlg.AddButton(dt("取消", "Cancel")).SetAsDefault().SetAsCancel()
-		quitBtn := dlg.AddButton(dt("仍要退出", "Quit Anyway"))
-		quitBtn.OnClick(func() {
-			c.quitNow()
-		})
+		quitLabel := dt("仍要退出", "Quit Anyway")
+		if queryErr == nil {
+			dlg.AddButton(dt("保存续跑并退出", "Save and Quit")).OnClick(func() { go c.quitWithPlannedRestart() })
+			quitLabel = dt("直接退出", "Quit Without Saving")
+		}
+		dlg.AddButton(quitLabel).OnClick(c.quitNow)
 		dlg.SetDefaultButton(cancelBtn)
 		dlg.SetCancelButton(cancelBtn)
 		dlg.Show()

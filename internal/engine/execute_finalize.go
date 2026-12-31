@@ -91,6 +91,9 @@ func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn boo
 			e.handlePostCompletionWithReturn(task.topicID, tr.agent, msg, tr.allAgents, "", sig.proposedApproval)
 			return status, suppressReturn
 		}
+		if tr.tp.Status == store.TopicError && tr.tp.IsSubtopic && tr.tp.AttentionAgentID == tr.agent.ID && tr.tp.NeedsReplyNote == "" {
+			e.settleInterruptedDM(tr.tp, tr.agent.ID)
+		}
 		e.settleWorkingTopicIfIdleExcluding(task.topicID, tr.agent.ID)
 		return status, suppressReturn
 	}

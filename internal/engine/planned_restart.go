@@ -17,7 +17,7 @@ import (
 
 const (
 	// PlannedRestartSettingKey is the one-shot short-TTL settings key used to carry
-	// active public turns across a planned cold restart/update (no extra SQLite table).
+	// active turns across a planned cold restart/update (no extra SQLite table).
 	PlannedRestartSettingKey = "planned_restart_handover"
 
 	// PlannedRestartTTL bounds how long a planned-restart handover manifest stays valid.
@@ -27,15 +27,16 @@ const (
 	defaultPlannedRestartStagger  = 250 * time.Millisecond
 )
 
-// PlannedRestartTurn records one active local public agent turn interrupted by a
+// PlannedRestartTurn records one active local agent turn interrupted by a
 // planned cold restart/update so the successor instance can safely resume it.
 type PlannedRestartTurn struct {
-	ParallelGroup        int    `json:"parallelGroup,omitempty"`
-	TopicID              string `json:"topicId"`
-	AgentID              string `json:"agentId"`
-	InterruptedMessageID string `json:"interruptedMessageId,omitempty"`
-	ReturnToAgentID      string `json:"returnToAgentId,omitempty"`
-	HopDepth             int    `json:"hopDepth,omitempty"`
+	Channel              store.MessageChannel `json:"channel,omitempty"`
+	ParallelGroup        int                  `json:"parallelGroup,omitempty"`
+	TopicID              string               `json:"topicId"`
+	AgentID              string               `json:"agentId"`
+	InterruptedMessageID string               `json:"interruptedMessageId,omitempty"`
+	ReturnToAgentID      string               `json:"returnToAgentId,omitempty"`
+	HopDepth             int                  `json:"hopDepth,omitempty"`
 }
 
 type PlannedRestartParallelGroup struct {
@@ -73,8 +74,8 @@ func (m PlannedRestartManifest) IsExpired(now time.Time) bool {
 func plannedRestartCancelMessage(loc i18n.Locale) string {
 	return i18n.Pick(
 		loc,
-		"服务更新重启中，新版本启动后将自动续接",
-		"Service restarting for update; will auto-resume after restart",
+		"服务即将退出，5 分钟内重开可自动续接",
+		"Service stopping. Reopen within 5 minutes to resume automatically.",
 	)
 }
 
@@ -90,7 +91,7 @@ func plannedRestartContinuationContent(loc i18n.Locale, agentDisplayName string)
 	return i18n.Pick(
 		loc,
 		fmt.Sprintf(
-			"服务更新重启完成，自动续接 @%s 被中断的回合：请先核对当前工作区文件、历史消息与已产生结果，不要重复执行已完成或带副作用的操作（如提交、删除、发版），直接从断点继续完成剩余工作；若已完成请简短汇报。",
+			"服务重启完成，自动续接 @%s 被中断的回合：请先核对当前工作区文件、历史消息与已产生结果，不要重复执行已完成或带副作用的操作（如提交、删除、发版），直接从断点继续完成剩余工作；若已完成请简短汇报。",
 			name,
 		),
 		fmt.Sprintf(
@@ -169,7 +170,7 @@ func (e *Engine) deleteExpiredPlannedRestartSetting() {
 }
 
 // PreparePlannedRestart synchronously flushes all active streams, snapshots currently
-// running local public turns (excluding upstream hot-handover slots), persists a
+// running local turns (excluding upstream hot-handover slots), persists a
 // one-shot short-TTL manifest into `settings`, and marks the engine so subsequent
 // shutdown cancellation records a clear planned-restart interruption reason.
 func (e *Engine) PreparePlannedRestart(ctx context.Context, reason string) (PlannedRestartManifest, error) {
@@ -191,7 +192,11 @@ func (e *Engine) PreparePlannedRestart(ctx context.Context, reason string) (Plan
 		if s == nil || !s.busy || s.active == nil {
 			continue
 		}
-		if s.effectiveChannel() != store.ChannelPublic {
+		if s.effectiveChannel() == store.ChannelDM {
+			turns = append(turns, PlannedRestartTurn{
+				Channel: store.ChannelDM, TopicID: k.topicID, AgentID: k.agentID,
+				InterruptedMessageID: s.activeMsgID, HopDepth: s.hopDepth,
+			})
 			continue
 		}
 		g := s.activeParallel
@@ -260,15 +265,10 @@ func (e *Engine) PreparePlannedRestart(ctx context.Context, reason string) (Plan
 		ParallelGroups: groups,
 	}
 	raw, err := json.Marshal(manifest)
-	if err != nil {
-		e.mu.Lock()
-		e.plannedRestart.active = prevActive
-		e.plannedRestart.reason = prevReason
-		e.plannedRestart.expiresAt = prevExpiresAt
-		e.mu.Unlock()
-		return PlannedRestartManifest{}, fmt.Errorf("marshal planned restart manifest: %w", err)
+	if err == nil {
+		err = e.store.SetSetting(ctx, PlannedRestartSettingKey, string(raw))
 	}
-	if err := e.store.SetSetting(ctx, PlannedRestartSettingKey, string(raw)); err != nil {
+	if err != nil {
 		e.mu.Lock()
 		e.plannedRestart.active = prevActive
 		e.plannedRestart.reason = prevReason
@@ -346,7 +346,7 @@ func ConsumePlannedRestartManifest(ctx context.Context, st *store.Store) (Planne
 	return manifest, true, nil
 }
 
-// RecoverPlannedRestartTurns asynchronously resumes eligible interrupted public turns
+// RecoverPlannedRestartTurns asynchronously resumes eligible interrupted turns
 // from a consumed planned-restart manifest with slight staggering so server startup is
 // never blocked. Single turn failures are logged and never abort other turns.
 func (e *Engine) RecoverPlannedRestartTurns(ctx context.Context, manifest PlannedRestartManifest, skipTopicIDs []string) {
@@ -534,7 +534,9 @@ func (e *Engine) runPlannedRestartRecovery(
 		}
 		if e.recoverOnePlannedRestartTurn(ctx, manifest, turn, skipTopics, manifestInterruptedMsgIDs, batchCreatedMsgIDs, g) {
 			dispatched++
-			delete(deferredEndless, turn.TopicID)
+			if turn.Channel != store.ChannelDM {
+				delete(deferredEndless, turn.TopicID)
+			}
 		} else {
 			skipped[turn.TopicID] = true
 			_ = e.store.DeleteDeferredApprovalsByMessages(ctx, turn.TopicID, []string{turn.InterruptedMessageID})
@@ -593,11 +595,14 @@ func (e *Engine) hasPendingQueueTarget(ctx context.Context, topicID, agentID str
 	return false, nil
 }
 
-func isSupersedingAfterRestart(m store.Message, agentID string) bool {
+func isSupersedingAfterRestart(m store.Message, turn PlannedRestartTurn) bool {
+	if turn.Channel == store.ChannelDM {
+		return m.Channel == store.ChannelDM && dmVisibleToAgent(m, turn.AgentID)
+	}
 	if m.Channel != store.ChannelPublic {
 		return false
 	}
-	if m.SenderType == store.SenderAgent && m.AgentID == agentID {
+	if m.SenderType == store.SenderAgent && m.AgentID == turn.AgentID {
 		return true
 	}
 	switch m.SenderType {
@@ -650,7 +655,7 @@ func (e *Engine) restartMessage(ctx context.Context, manifest PlannedRestartMani
 		if !manifest.CreatedAt.IsZero() && !m.CreatedAt.After(manifest.CreatedAt) {
 			continue
 		}
-		if isSupersedingAfterRestart(m, turn.AgentID) {
+		if isSupersedingAfterRestart(m, turn) {
 			return nil, false
 		}
 	}
@@ -682,7 +687,7 @@ func (e *Engine) recoverOnePlannedRestartTurn(
 		return false
 	}
 
-	if skipTopics[turn.TopicID] {
+	if skipTopics[turn.TopicID] && turn.Channel != store.ChannelDM {
 		return false
 	}
 
@@ -714,8 +719,11 @@ func (e *Engine) recoverOnePlannedRestartTurn(
 	if !ok {
 		return false
 	}
+	if turn.Channel == store.ChannelDM {
+		return e.resumePlannedDM(ctx, turn, interruptedMsg, ag.DisplayName, batchCreatedMsgIDs)
+	}
 	if interruptedMsg != nil {
-		if interruptedMsg.Status != store.StatusInterrupted {
+		if interruptedMsg.Channel != store.ChannelPublic || interruptedMsg.Status != store.StatusInterrupted {
 			return false
 		}
 		if strings.TrimSpace(interruptedMsg.ErrorText) == "" {
