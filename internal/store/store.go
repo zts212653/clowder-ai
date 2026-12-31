@@ -429,15 +429,17 @@ func boolToInt(v bool) int {
 
 // ClearInterruptedSubtopic clears only the startup interruption seen before the quiet turn.
 func (s *Store) ClearInterruptedSubtopic(ctx context.Context, tp Topic) (Topic, error) {
-	if tp.StatusNote != interruptedTopicStatusNote && tp.StatusNote != predecessorCrashTopicStatusNote {
+	if tp.AttentionAgentID == "" || (tp.StatusNote != interruptedTopicStatusNote && tp.StatusNote != predecessorCrashTopicStatusNote) {
 		return Topic{}, nil
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE topics AS t SET status='idle', status_note=''
 		WHERE id=? AND archived_at='' AND status='error' AND status_note=? AND needs_reply_note=''
 		  AND `+subtopicPredicateSQL+`
 		  AND NOT EXISTS (SELECT 1 FROM queue_entries WHERE topic_id=t.id)
-		  AND ?=(SELECT id FROM messages WHERE topic_id=t.id AND status IN ('error','interrupted') ORDER BY seq DESC LIMIT 1)`,
-		tp.ID, tp.StatusNote, tp.AttentionMessageID)
+		  AND (SELECT m.agent_id=? AND ((?<>'' AND m.id=?) OR (?='' AND m.channel='dm' AND m.status='interrupted'))
+		       FROM messages AS m WHERE m.topic_id=t.id AND m.status IN ('error','interrupted')
+		       ORDER BY m.seq DESC LIMIT 1)`,
+		tp.ID, tp.StatusNote, tp.AttentionAgentID, tp.AttentionMessageID, tp.AttentionMessageID, tp.AttentionMessageID)
 	if err != nil {
 		return Topic{}, err
 	}

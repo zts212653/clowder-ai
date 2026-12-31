@@ -370,14 +370,18 @@ func TestPlannedRestartQuietDM(t *testing.T) {
 
 func TestQuietDMSettlesInterruptedSubtopic(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"resume", "other-agent", "auth", "pending", "main", "new-error"} {
+	for _, mode := range []string{"resume", "public", "new-dm-error", "other-agent", "auth", "pending", "main", "new-error"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			var st *store.Store
 			var tp store.Topic
 			eng, db := setupTestEngine(t, func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
-				if mode == "new-error" {
+				if mode == "new-dm-error" {
+					if _, err := st.CreateMessage(ctx, store.Message{TopicID: tp.ID, SenderType: store.SenderAgent, AgentID: "codex", Channel: store.ChannelDM, Status: store.StatusError}); err != nil {
+						t.Error(err)
+					}
+				} else if mode == "new-error" {
 					_, err := st.UpdateTopicStatus(ctx, tp.ID, store.TopicError, "network", "")
 					if err != nil {
 						t.Error(err)
@@ -402,15 +406,22 @@ func TestQuietDMSettlesInterruptedSubtopic(t *testing.T) {
 			case "new-error":
 				note = "旧实例异常退出，部分运行已中断"
 			}
-			_, err := st.CreateMessage(ctx, store.Message{TopicID: tp.ID, SenderType: store.SenderAgent, AgentID: agent, Status: store.StatusInterrupted})
+			channel := store.ChannelDM
+			if mode == "public" {
+				channel = store.ChannelPublic
+			}
+			_, err := st.CreateMessage(ctx, store.Message{TopicID: tp.ID, SenderType: store.SenderAgent, AgentID: agent, Channel: channel, Status: store.StatusInterrupted})
 			mustNoErr(t, err)
 			_, err = st.UpdateTopicStatus(ctx, tp.ID, store.TopicError, note, pending)
 			mustNoErr(t, err)
+			if mode == "resume" && mustGetTopic(t, st, tp.ID).AttentionMessageID != "" {
+				t.Fatal("private interruption exposed its message ID")
+			}
 			_, err = eng.SendPeerDM(ctx, PeerDMInput{TopicID: tp.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "continue"})
 			mustNoErr(t, err)
 			eng.Wait()
 			want := store.TopicError
-			if mode == "resume" {
+			if mode == "resume" || mode == "public" {
 				want, note = store.TopicIdle, ""
 			} else if mode == "new-error" {
 				note = "network"
