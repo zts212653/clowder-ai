@@ -267,6 +267,9 @@ func TestProactiveGateAndDeltaOrganize(t *testing.T) {
 	var seenPrompt, seenCwd string
 	sr.fn = func(ctx context.Context, req runtime.RunRequest) {
 		seenPrompt, seenCwd = req.Prompt, req.Cwd
+		if !req.IsScratch {
+			t.Errorf("organizer run must mark temp workdir as scratch")
+		}
 		if entries, err := os.ReadDir(req.Cwd); err != nil || len(entries) != 0 {
 			t.Errorf("organizer cwd %q must be an existing empty dir: entries=%d err=%v", req.Cwd, len(entries), err)
 		}

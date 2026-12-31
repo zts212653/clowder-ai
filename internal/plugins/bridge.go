@@ -142,10 +142,14 @@ func (p *loadedPlugin) resolveACPLaunch(ctx context.Context, req runtime.RunRequ
 		var payload map[string]any
 		if cwd := strings.TrimSpace(req.Cwd); cwd != "" {
 			scratch := strings.TrimSpace(req.Env["CLOWDER_SCRATCH_DIR"])
+			isScratch := req.IsScratch || (scratch != "" && procutil.SamePath(cwd, scratch))
+			if isScratch && scratch == "" {
+				scratch = cwd
+			}
 			payload = map[string]any{
 				"cwd":        cwd,
 				"scratchDir": scratch,
-				"isScratch":  scratch != "" && procutil.SamePath(cwd, scratch),
+				"isScratch":  isScratch,
 			}
 		}
 		raw, err := invokeHook(ctx, p.Dir, m.ID, m.Hook, HookRequest{

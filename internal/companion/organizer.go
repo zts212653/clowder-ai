@@ -769,6 +769,7 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 		SystemPrompt:    sysPrompt,
 		Prompt:          userPrompt,
 		Cwd:             cwd,
+		IsScratch:       true,
 		Env:             cliEnv,
 		StripEnv:        stripEnv,
 	})

@@ -367,6 +367,9 @@ func TestTopicGroupSuggestReadOnly(t *testing.T) {
 	}
 
 	mock.Handler = func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		if !req.IsScratch {
+			t.Errorf("isolated completion must mark temp workdir as scratch")
+		}
 		for _, key := range []string{"CLOWDER_TOPIC_ID", "CLOWDER_MESSAGE_ID", "CLOWDER_AGENT_ID", "CLOWDER_VISUAL_DIR", "CLOWDER_SCRATCH_DIR", "CLOWDER_API_URL", "CLOWDER_DATA_PATH", "CLOWDER_BIN"} {
 			if !slices.Contains(req.StripEnv, key) {
 				t.Errorf("not stripped: %s", key)
