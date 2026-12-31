@@ -125,7 +125,7 @@ func (e *Engine) maybeNotifySpawnReturnOnIdle(ctx context.Context, tp store.Topi
 	}
 	if e.isDraining() {
 		if onDel := e.getOnDelegate(); onDel != nil && finalReply.ID != "" {
-			onDel(tp.ID, finalReply.AgentID, finalReply.ID)
+			onDel(tp.ID, finalReply.AgentID, finalReply.ID, "")
 		}
 		return
 	}
@@ -231,7 +231,7 @@ func (e *Engine) maybeNotifySpawnReturnOnError(ctx context.Context, topicID, fin
 	}
 	if e.isDraining() {
 		if onDel := e.getOnDelegate(); onDel != nil && errMsg.ID != "" {
-			onDel(tp.ID, finishingAgentID, errMsg.ID)
+			onDel(tp.ID, finishingAgentID, errMsg.ID, "")
 		}
 		return
 	}

@@ -97,6 +97,7 @@ type slotTurnState struct {
 	activeAdapter        string
 	activeAccountID      string
 	activeMsgID          string
+	activeTriggerID      string
 	activeSeg            *runSegment
 	activeParallel       *parallelGroup
 	activeReturnTo       string
@@ -129,6 +130,7 @@ type agentSlot struct {
 	queue            []queuedTask
 	lastMsgID        string
 	lastChannel      store.MessageChannel
+	lastReturnTo     string
 	lastCrossTopicDM bool
 	deferredArchive  *pendingArchiveRequest
 	slotTurnState
@@ -683,15 +685,22 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 		wasCrossTopicDM := s.lastCrossTopicDM || s.activeCrossTopicDM
 		s.busy = false
 		s.closeHandleReadyLocked()
-		lastMsgID := s.lastMsgID
+		lastMsgID, lastCh, lastReturnTo := s.lastMsgID, s.lastChannel, s.lastReturnTo
 		if lastMsgID == "" {
 			lastMsgID = s.activeMsgID
 		}
-		s.lastMsgID = ""
-		s.lastChannel = ""
-		s.lastCrossTopicDM = false
+		if lastCh == "" {
+			lastCh = s.activeChannel
+		}
+		if lastReturnTo == "" {
+			lastReturnTo = s.activeReturnTo
+		}
+		s.lastMsgID, s.lastChannel, s.lastReturnTo, s.lastCrossTopicDM = "", "", "", false
 		s.slotTurnState = slotTurnState{}
 		onDrained := e.handover.onSlotDrained
+		if e.handover.draining && lastMsgID != "" {
+			e.recordDrainedDuringHandoverLocked(key.topicID, key.agentID, lastMsgID, normalizeChannel(lastCh), lastReturnTo, false)
+		}
 		delete(e.slots, key)
 		stillBusy := e.topicHasBusyLocked(key.topicID, "")
 		stillCrossTopicDM := e.hasActiveCrossTopicDMLocked(key.topicID)
@@ -729,13 +738,13 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 	devID, devThreadID := extractDeviceTriggerContext(task.trigger)
 	prevCrossTopicDM := s.lastCrossTopicDM
 	nextCrossTopicDM := isCrossTopicDMTask(task)
-	s.lastChannel = ""
-	s.lastCrossTopicDM = false
+	s.lastChannel, s.lastReturnTo, s.lastCrossTopicDM = "", "", false
 	s.slotTurnState = slotTurnState{
 		active:               cancel,
 		handleReady:          handleReady,
 		activeChannel:        task.replyChannel,
 		activeCrossTopicDM:   nextCrossTopicDM,
+		activeTriggerID:      task.trigger.ID,
 		activeParallel:       task.parallel,
 		activeReturnTo:       task.returnToAgentID,
 		activeFriendDeviceID: friendDevID,
@@ -771,9 +780,7 @@ func (e *Engine) waitForPredecessorSlots(runCtx context.Context, key slotKey) bo
 func (e *Engine) resetSlotAfterTurn(s *agentSlot, task queuedTask, status store.MessageStatus, suppress bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	s.lastMsgID = s.activeMsgID
-	s.lastChannel = normalizeChannel(s.activeChannel)
-	s.lastCrossTopicDM = s.activeCrossTopicDM
+	s.lastMsgID, s.lastChannel, s.lastReturnTo, s.lastCrossTopicDM = s.activeMsgID, normalizeChannel(s.activeChannel), s.activeReturnTo, s.activeCrossTopicDM
 	s.closeHandleReadyLocked()
 	if s.deferredArchive != nil {
 		if s.deferredArchive.force {

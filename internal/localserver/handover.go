@@ -300,8 +300,8 @@ func (inst *Instance) finishHandoverDrain(
 		}
 	}
 
-	// Allow final slot_drained / message_done events to flush over the Unix bridge.
-	time.Sleep(80 * time.Millisecond)
+	// Wait for the successor to claim any buffered drain/delegate events before closing the bridge.
+	bridge.WaitFlushed(2 * time.Second)
 	bridge.Close()
 	offer.Close()
 

@@ -8,15 +8,18 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
 	"github.com/meow-club/clowder-ai-air/internal/server"
+	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
 func TestHandoverTimeoutAbortsPredecessorWhenSuccessorKeepsLock(t *testing.T) {
@@ -396,5 +399,168 @@ func TestHandoverStopsAndRollsBackPluginServices(t *testing.T) {
 	}
 	if !restarted {
 		t.Fatalf("expected handover rollback to restart plugin service (old PID %s)", firstPID)
+	}
+}
+
+func TestHandoverStartDefersDispatchUntilWiredAndAcked(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "clowder.db")
+
+	// Seed a topic with a streaming message, a completed handoff message, and a pending queue item.
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: "Start Order Guard", Status: store.TopicWorking}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	streamMsg, err := st.CreateMessage(ctx, store.Message{
+		TopicID: tp.ID, SenderType: store.SenderAgent, AgentID: "ghost", Content: "running", Status: store.StatusStreaming,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.EnqueueTopicEntry(ctx, store.QueueEntry{
+		TopicID: tp.ID, SourceType: store.QueueSourceUser, Content: "queued before ack",
+		PendingTargets: []string{"nonexistent-agent"}, Mode: "execute",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+
+	// Seed predecessor server.json so we can verify an aborted successor cleans up its own state on Ack failure.
+	if err := handoff.WriteState(dbPath, handoff.State{PID: os.Getppid(), Addr: "127.0.0.1:1", DataPath: dbPath}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Custom probe Unix HTTP server acting as predecessor drain bridge to count /events connects.
+	sockDir, err := os.MkdirTemp("/tmp", "clowder-ls-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	bridgeSock := filepath.Join(sockDir, "b")
+	bridgeLn, err := net.Listen("unix", bridgeSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridgeLn.Close()
+	var eventsHits atomic.Int32
+	ackCh := make(chan struct{}, 1)
+	bridgeSrv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/events" {
+			eventsHits.Add(1)
+		}
+		w.WriteHeader(http.StatusOK)
+	})}
+	go func() { _ = bridgeSrv.Serve(bridgeLn) }()
+	defer bridgeSrv.Close()
+
+	runHandoverAttempt := func(acceptAck bool) (*Instance, error) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		offer, err := handoff.Open(dir, dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer offer.Close()
+		ptrPath := filepath.Join(dir, "handover.json")
+		ptrRaw, err := os.ReadFile(ptrPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(ptrPath, []byte(replaceFirstPID(string(ptrRaw), os.Getpid(), os.Getppid())), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			aCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			conn, err := offer.Accept(aCtx)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			f, err := ln.(*net.TCPListener).File()
+			if err != nil {
+				return
+			}
+			_ = conn.Give(f, handoff.Meta{
+				Addr:       ln.Addr().String(),
+				PID:        os.Getppid(),
+				Version:    "old",
+				BridgeSock: bridgeSock,
+				ActiveSlots: []handoff.ActiveSlot{{
+					TopicID: tp.ID, AgentID: "ghost", MessageID: streamMsg.ID,
+				}},
+			})
+			_ = f.Close()
+			if acceptAck {
+				if err := conn.AwaitAck(5 * time.Second); err == nil {
+					select {
+					case ackCh <- struct{}{}:
+					default:
+					}
+				}
+			}
+		}()
+		return Start(ctx, Options{
+			Addr:             ln.Addr().String(),
+			DataPath:         dbPath,
+			Version:          "new",
+			ManagedByDesktop: true,
+		})
+	}
+
+	// 1. Ack fails: must abort BEFORE AttachUpstreams, ResumePersistedQueues, or store recovery,
+	// and remove its own pre-Ack server.json cleanly on shutdown.
+	if inst, err := runHandoverAttempt(false); err == nil {
+		_ = inst.Close(ctx)
+		t.Fatal("expected Start to fail when predecessor closes before Ack")
+	}
+	if eventsHits.Load() != 0 {
+		t.Fatalf("AttachUpstreams must not connect before Ack succeeds, got %d /events hit(s)", eventsHits.Load())
+	}
+	checkSt, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := checkSt.GetMessage(ctx, streamMsg.ID); err != nil || m.Status != store.StatusStreaming {
+		t.Fatalf("aborted successor mutated message status before Ack: msg=%+v err=%v", m, err)
+	}
+	if qs, err := checkSt.GetTopicQueueState(ctx, tp.ID); err != nil || qs.Paused || len(qs.Items) != 1 {
+		t.Fatalf("aborted successor mutated queue before Ack: qs=%+v err=%v", qs, err)
+	}
+	_ = checkSt.Close()
+	if state, err := handoff.ReadState(dbPath); err == nil && state.PID == os.Getpid() {
+		t.Fatalf("aborted successor left its own server.json behind: state=%+v", state)
+	}
+
+	// 2. Ack succeeds: publishes server.json before Ack, then attaches bridge and resumes persisted queue after service wiring & Ack.
+	inst, err := runHandoverAttempt(true)
+	if err != nil {
+		t.Fatalf("expected Start to succeed when predecessor accepts Ack: %v", err)
+	}
+	defer inst.Close(ctx)
+	inst.eng.Wait()
+
+	select {
+	case <-ackCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected predecessor AwaitAck to succeed")
+	}
+	if eventsHits.Load() == 0 {
+		t.Fatal("expected AttachUpstreams to connect to predecessor bridge after Ack")
+	}
+	if state, err := handoff.ReadState(dbPath); err != nil || state.PID != os.Getpid() {
+		t.Fatalf("expected successor server.json published for active instance, got state=%+v err=%v", state, err)
+	}
+	if qs, err := inst.st.GetTopicQueueState(ctx, tp.ID); err != nil || len(qs.Items) != 0 {
+		t.Fatalf("expected persisted queue drained after Ack & wiring, got qs=%+v err=%v", qs, err)
 	}
 }

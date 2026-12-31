@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -125,15 +126,17 @@ type engineTopicDrainLocks struct {
 
 // engineHandoverState groups drain, shutdown, and predecessor-bridge state guarded by Engine.mu.
 type engineHandoverState struct {
-	upstreams      []*upstreamBridge
-	nextUpstreamID int
-	seenDelegates  map[string]struct{}
-	draining       bool
-	shuttingDown   bool
-	resetPending   bool
-	shutdownCh     chan struct{}
-	onSlotDrained  func(topicID, agentID, msgID string)
-	onDelegate     func(topicID, speakerID, replyMsgID string)
+	upstreams             []*upstreamBridge
+	nextUpstreamID        int
+	seenDelegates         map[string]struct{}
+	pendingDelegates      map[string]int
+	drainedDuringHandover []handoff.ActiveSlot
+	draining              bool
+	shuttingDown          bool
+	resetPending          bool
+	shutdownCh            chan struct{}
+	onSlotDrained         func(topicID, agentID, msgID string)
+	onDelegate            func(topicID, speakerID, replyMsgID, returnToAgentID string)
 }
 
 // enginePlannedRestartState groups planned-restart state guarded by Engine.mu.
@@ -182,9 +185,8 @@ type engineSlotCoord struct {
 
 type Engine struct {
 	ingressMu     sync.Mutex
-	ingressTopics sync.Map       // topics with unresolved wake receipts
-	delegates     map[string]int // in-flight bridge delegates by topic, guarded by ingressMu
-	fastNotices   sync.Map       // [agent ID, CLI session ID]
+	ingressTopics sync.Map // topics with unresolved wake receipts
+	fastNotices   sync.Map // [agent ID, CLI session ID]
 	store         *store.Store
 	runners       *runtime.Registry
 	broker        *Broker
@@ -309,8 +311,9 @@ func New(st *store.Store, runners *runtime.Registry) *Engine {
 		slots:       map[slotKey]*agentSlot{},
 		remoteSlots: map[slotKey][]*remoteSlot{},
 		handover: engineHandoverState{
-			seenDelegates: map[string]struct{}{},
-			shutdownCh:    make(chan struct{}),
+			seenDelegates:    map[string]struct{}{},
+			pendingDelegates: map[string]int{},
+			shutdownCh:       make(chan struct{}),
 		},
 		plannedRestart: enginePlannedRestartState{
 			ttl:     PlannedRestartTTL,
