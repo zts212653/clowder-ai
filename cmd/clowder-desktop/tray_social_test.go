@@ -208,6 +208,17 @@ func TestWailsBadgeControllerSocialFlashAndThemePersistence(t *testing.T) {
 	if err := ctrl.Update(mutedReq); err != nil {
 		t.Fatalf("Update(muted): %v", err)
 	}
+	// Wait for any in-flight tray flush started by the flash loop to finish applying the steady icon.
+	waitDeadline := time.Now().Add(200 * time.Millisecond)
+	for time.Now().Before(waitDeadline) {
+		ctrl.mu.Lock()
+		flushing := ctrl.trayFlushing
+		ctrl.mu.Unlock()
+		if !flushing {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 	iconMu.Lock()
 	afterMuteCount := len(appliedIcons)
 	afterMuteIcon := appliedIcons[len(appliedIcons)-1]
