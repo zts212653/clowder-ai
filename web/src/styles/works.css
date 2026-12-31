@@ -316,11 +316,13 @@
   gap: 4px;
   height: 20px;
   padding: 0 6px;
-  border-radius: 5px;
-  font-size: 0.78571rem;
+  border-radius: 4px;
+  font-size: var(--text-xs);
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
+  background: var(--hover);
+  color: var(--ink-2);
 }
 
 .work-kind-html {
@@ -368,6 +370,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  container: works-list / inline-size;
 }
 
 .works-list-row {
@@ -381,6 +384,11 @@
   text-align: left;
 }
 
+.works-list-row > .work-kind-badge {
+  min-width: 3.5rem;
+  justify-content: center;
+}
+
 .works-list-row:hover {
   background: var(--hover);
 }
@@ -392,6 +400,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  flex-shrink: 0;
 }
 
 .works-list-source {
@@ -433,6 +442,16 @@
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+}
+
+/* 窄了先收源文件路径，再收话题名；标题和“已移走”留着 */
+@container works-list (max-width: 860px) {
+  .works-list-source:not(.is-missing),
+  .works-list-source-path { display: none; }
+}
+
+@container works-list (max-width: 520px) {
+  .works-list-topic { display: none; }
 }
 
 /* Empty State */
@@ -566,7 +585,7 @@
 }
 
 @media (max-width: 640px) {
-  .works-list-topic, .works-list-source { display: none; }
+  .works-list-source { display: none; }
   .works-list-row { gap: 6px; padding-inline: 4px; }
   .works-list-time { width: 56px; }
   .work-detail-head {
