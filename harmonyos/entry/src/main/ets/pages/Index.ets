@@ -1,10 +1,10 @@
 import { webview } from '@kit.ArkWeb';
-import { HOME, isHome, assetPath, mimeType } from '../Routes';
+import { HOME, isHome, assetPath, mimeType, APP_POLICY, WORK_POLICY } from '../Routes';
 
 import { common } from '@kit.AbilityKit';
 import { Phone } from '../Phone';
 
-function response(body: string | Resource, mime: string, status: number): WebResourceResponse {
+function response(body: string | Resource, mime: string, status: number, policy: string = APP_POLICY): WebResourceResponse {
   const result = new WebResourceResponse();
   result.setResponseCode(status);
   result.setReasonMessage(status === 200 ? 'OK' : 'Not Found');
@@ -15,7 +15,7 @@ function response(body: string | Resource, mime: string, status: number): WebRes
   result.setResponseHeader([
     { headerKey: 'Cache-Control', headerValue: 'no-store' },
     { headerKey: 'X-Content-Type-Options', headerValue: 'nosniff' },
-    { headerKey: 'Content-Security-Policy', headerValue: "script-src 'self'; object-src 'none'; base-uri 'none'" }
+    { headerKey: 'Content-Security-Policy', headerValue: policy }
   ]);
   result.setResponseData(body);
   return result;
@@ -28,6 +28,7 @@ function intercept(request: WebResourceRequest): WebResourceResponse {
   if (request.getRequestMethod() !== 'GET' || !path || (request.isMainFrame() && !isHome(url))) {
     return response('', 'text/plain', 404);
   }
+  if (path === 'work-frame.html') return response($rawfile('work-frame.html'), 'text/html', 200, WORK_POLICY);
   // Same discovery endpoint used by resolveRelayOrigin in the web client.
   if (path === 'api/v1/health') return response('{"mode":"relay"}', 'application/json', 200);
   const mime = mimeType(path);
@@ -41,6 +42,10 @@ struct Index {
   private controller: webview.WebviewController = new webview.WebviewController();
 
   private phone: Phone = new Phone();
+
+  onBackPress(): boolean {
+    return this.phone.back();
+  }
 
   aboutToDisappear(): void {
     this.phone.close();

@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+// This one-shot channel belongs to this document, not to a later iframe navigation.
+if (window !== parent && self.origin === "null") {
+  const channel = new MessageChannel();
+  channel.port1.onmessage = ({ data }) => {
+    channel.port1.close();
+    if (typeof data !== "string") return;
+    document.open();
+    document.write(data);
+    document.close();
+  };
+  parent.postMessage("work-frame-ready", "https://clowder.localhost", [channel.port2]);
+}
+</script>
