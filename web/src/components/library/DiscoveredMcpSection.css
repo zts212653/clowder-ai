@@ -62,10 +62,10 @@
 }
 
 .lib-diff-kv {
-  padding-left: 20px;
+  padding-left: 16px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   font-size: var(--text-xs);
   color: var(--ink-2);
   overflow-wrap: anywhere;
@@ -75,7 +75,7 @@
   font-family: var(--font-code);
   font-size: var(--text-xs);
   background: var(--hover);
-  padding: 1px 5px;
+  padding: 2px 6px;
   border-radius: 4px;
   color: var(--ink);
 }
@@ -83,7 +83,7 @@
 .lib-diff-targets {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 
 .lib-diff-checks {
@@ -96,7 +96,7 @@
 .lib-diff-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   height: 26px;
   padding: 0 8px 0 6px;
   border-radius: var(--r-sm);
@@ -118,7 +118,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 

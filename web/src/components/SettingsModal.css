@@ -129,7 +129,7 @@
   overflow-x: hidden;
   overflow-y: scroll;
   overscroll-behavior: contain;
-  padding: 8px 24px 40px 32px;
+  padding: 8px 24px 32px 32px;
   display: flex;
   flex-direction: column;
 }
@@ -168,7 +168,7 @@
   overflow-x: hidden;
   overflow-y: scroll;
   overscroll-behavior: contain;
-  padding: 8px 0 8px 20px;
+  padding: 8px 0 8px calc(32px - 12px);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -181,7 +181,7 @@
 .settings-rail-foot {
   position: relative;
   min-height: 48px;
-  padding: 8px 8px 8px 20px;
+  padding: 8px 8px 8px calc(32px - 12px);
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -400,9 +400,9 @@ body.is-reordering-members * {
   font-family: var(--font-body);
   font-size: var(--text-sm);
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.25;
   height: 19px;
-  padding: calc((19px - 1em) / 2) 5px;
+  padding: calc((19px - 1em) / 2) 6px;
   border-radius: 4px;
   color: var(--_ef-ink, var(--ink-2));
   background: var(--_ef-bg, var(--subtle));
@@ -427,7 +427,7 @@ body.is-reordering-members * {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   padding: 8px 8px 8px 12px;
   border-radius: var(--r-sm);
   background: var(--hover);
@@ -439,7 +439,7 @@ body.is-reordering-members * {
   flex: 1 1 200px;
   overflow-wrap: anywhere;
   min-width: 0;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .member-detail {
@@ -472,7 +472,7 @@ body.is-reordering-members * {
   justify-content: center;
   font-size: var(--text-md);
   color: var(--ink-3);
-  padding: 20px;
+  padding: 24px;
   text-align: center;
 }
 
@@ -491,9 +491,9 @@ body.is-reordering-members * {
 .member-name-seamless {
   font-size: var(--text-lg);
   font-weight: 500;
-  line-height: 1.35;
+  line-height: 1.25;
   color: var(--ink-strong);
-  padding: 3px 6px;
+  padding: 4px 6px;
   margin-left: -6px;
   border-radius: var(--r-sm);
 }
@@ -540,7 +540,7 @@ body.is-reordering-members * {
   font-family: var(--font-body);
   font-size: var(--text-sm);
   color: var(--ink-2);
-  margin-top: 1px;
+  margin-top: 2px;
 }
 
 .member-avatar-box {
@@ -590,10 +590,10 @@ body.is-reordering-members * {
 }
 
 .member-adv-body {
-  margin-top: 10px;
+  margin-top: 8px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .member-detail-foot {
@@ -602,16 +602,16 @@ body.is-reordering-members * {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 14px;
+  gap: 8px 12px;
   flex-shrink: 0;
   min-height: 48px;
   min-width: 0;
 }
 
 .member-delete-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; width: 100%; min-width: 0; }
-.member-delete-confirm-text { flex: 1 1 200px; min-width: 0; font-size: var(--text-sm); line-height: 1.45; color: var(--danger); overflow-wrap: anywhere; word-break: break-word; text-wrap: balance; }
+.member-delete-confirm-text { flex: 1 1 200px; min-width: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--danger); overflow-wrap: anywhere; word-break: break-word; text-wrap: balance; }
 .member-delete-confirm-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex-shrink: 0; }
-.member-foot-error { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 4px 8px; border-radius: var(--r-sm); background: var(--danger-tint); color: var(--danger); font-size: var(--text-sm); line-height: 1.35; }
+.member-foot-error { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 4px 8px; border-radius: var(--r-sm); background: var(--danger-tint); color: var(--danger); font-size: var(--text-sm); line-height: 1.5; }
 .member-foot-error-text { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 .member-foot-error-close { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; padding: 2px; border-radius: 4px; color: inherit; opacity: 0.78; cursor: pointer; }
 .member-foot-error-close:hover { opacity: 1; }
@@ -620,7 +620,7 @@ body.is-reordering-members * {
   display: inline-flex;
   align-items: center;
   font-size: var(--text-sm);
-  line-height: 1;
+  line-height: 1.25;
 }
 
 .member-autosave-saving {
@@ -660,9 +660,8 @@ body.is-reordering-members * {
 .member-acct-tag {
   font-size: var(--text-sm);
   font-weight: 500;
-  padding: 0 5px;
-  height: 17px;
-  line-height: 17px;
+  padding: 0 6px;
+  line-height: 1.5;
   border-radius: 4px;
   background: var(--hover);
   color: var(--ink-2);
@@ -681,7 +680,7 @@ body.is-reordering-members * {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .member-acct-opt-name,
@@ -702,13 +701,13 @@ body.is-reordering-members * {
 }
 
 .member-acct-empty {
-  padding: 7px 10px;
+  padding: 8px 12px;
   font-size: var(--text-md);
   color: var(--ink-3);
 }
 
 .member-discovered-box {
-  padding: 8px 8px 8px 20px;
+  padding: 8px 8px 8px calc(32px - 12px);
   border-top: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
@@ -804,7 +803,7 @@ body.is-reordering-members * {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .member-empty-glyphs {
@@ -917,10 +916,10 @@ body.is-reordering-members * {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   font-size: var(--text-sm);
   color: var(--ink-3);
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: var(--r-sm);
   transition: background 0.12s ease, color 0.12s ease;
 }
@@ -999,14 +998,14 @@ body.is-reordering-members * {
   .settings-modal .settings-nav-item {
     flex-shrink: 0;
     min-height: 34px;
-    padding: 0 10px;
+    padding: 0 12px;
     gap: 6px;
     font-size: var(--text-md);
     white-space: nowrap;
   }
 
   .settings-body {
-    padding: 14px 12px 18px 14px;
+    padding: 12px 12px 16px 16px;
   }
 
   .settings-grid-2 {

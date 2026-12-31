@@ -49,7 +49,7 @@
 .wallpaper-slider {
   grid-area: slider;
   display: flex;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   align-items: center;
 }
@@ -85,8 +85,8 @@
   }
   .wallpaper-sample { min-height: 40px; border-radius: var(--r-sm); }
   .wallpaper-actions { gap: 2px; }
-  .btn.wallpaper-choose { padding: 5px 8px; }
-  .wallpaper-slider { gap: 5px; }
+  .btn.wallpaper-choose { padding: 4px 8px; }
+  .wallpaper-slider { gap: 4px; }
   .wallpaper-slider output { min-width: 3em; }
   .wallpaper-settings .general-row-title { flex-shrink: 1; overflow-wrap: anywhere; }
 }

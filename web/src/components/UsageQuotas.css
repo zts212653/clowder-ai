@@ -74,7 +74,7 @@
 .usage-quota-meta {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -158,7 +158,7 @@
 .usage-quota-windows {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .usage-quota-group-label {
@@ -269,7 +269,7 @@
 .quota-trend button {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   border-radius: var(--r-sm);
   padding: 4px 6px;
   font: inherit;
@@ -278,14 +278,14 @@
 .quota-trend-head > button { padding-left: 0; margin-left: -4px; }
 .quota-trend button:hover { background: var(--hover); }
 .quota-trend button[aria-pressed=true] { color: var(--ink-strong); background: var(--selected); }
-.quota-trend-plot { position: relative; height: 112px; margin: 10px 3px 5px 36px; cursor: crosshair; }
+.quota-trend-plot { position: relative; height: 112px; margin: 8px 4px 4px 32px; cursor: crosshair; }
 .quota-trend-plot > span { position: absolute; right: calc(100% + 6px); white-space: nowrap; transform: translateY(-50%); }
 .quota-trend-plot svg { width: 100%; height: 100%; }
 .quota-trend-plot svg * { vector-effect: non-scaling-stroke; }
 .quota-trend-plot .usage-tooltip { top: 0; min-width: 0; max-width: 90%; }
-.quota-trend-dates { font-size: var(--text-xs); margin-bottom: 3px; }
+.quota-trend-dates { font-size: var(--text-xs); margin-bottom: 4px; }
 .quota-trend-key b { color: var(--ink); font-weight: 500; }
-.quota-trend-key i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; }
+.quota-trend-key i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; }
 
 .quota-error-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .quota-error-actions button { flex: none; color: var(--blue); background: none; border: 0; cursor: pointer; }

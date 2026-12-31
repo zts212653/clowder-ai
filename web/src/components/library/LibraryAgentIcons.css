@@ -88,7 +88,7 @@
 
 .lib-agents.is-hand .lib-ag.is-all {
   width: auto;
-  padding: 0 7px;
+  padding: 0 8px;
   margin-right: 2px;
   background: transparent;
   border-color: transparent;
@@ -218,7 +218,7 @@
 .lib-agents.is-bar .lib-ag {
   position: relative;
   height: 28px;
-  padding: 0 9px 0 7px;
+  padding: 0 8px 0 6px;
   border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
@@ -253,7 +253,7 @@
 }
 
 .lib-agents.is-bar .lib-ag.is-all {
-  padding: 0 9px;
+  padding: 0 8px;
   font-weight: 500;
 }
 

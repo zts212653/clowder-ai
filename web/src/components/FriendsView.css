@@ -28,7 +28,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 24px 24px;
+  padding: 24px;
   text-align: center;
   background: var(--paper);
 }
@@ -57,7 +57,7 @@
   max-width: 360px;
   font-size: var(--text-sm);
   color: var(--ink-3);
-  line-height: 1.6;
+  line-height: 1.5;
 }
 
 .friends-chat-empty-acts {
@@ -94,7 +94,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-top: 3px;
+  margin-top: 4px;
   padding: 2px 6px;
   margin-left: -6px;
   border-radius: var(--r-sm);
@@ -268,7 +268,7 @@
   background: var(--danger-tint);
   color: var(--danger);
   font-size: var(--text-sm);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .friends-row-sub-text {
@@ -316,7 +316,7 @@
 
 .friends-tag {
   font-size: var(--text-xs);
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: 4px;
   background: var(--subtle);
   color: var(--ink-2);
@@ -417,7 +417,7 @@
   color: var(--pass-watermark);
   transform: rotate(18deg);
   pointer-events: none;
-  line-height: 0;
+  display: flex;
 }
 
 .friends-pass-top {
@@ -442,7 +442,7 @@
   position: relative;
   text-align: left;
   padding: 8px 12px;
-  margin: 0 -10px;
+  margin: 0 -12px;
   border-radius: var(--r-md);
   transition: background 0.14s ease;
 }
@@ -470,7 +470,7 @@
   font-weight: 500;
   letter-spacing: 0.01em;
   word-break: break-all;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .friends-pass-code-hint {
@@ -589,7 +589,7 @@
 .friends-pass-qr-center img {
   width: 100%;
   height: 100%;
-  border-radius: 3.5px;
+  border-radius: 4px;
   display: block;
 }
 
@@ -628,7 +628,7 @@
   background: var(--card);
   border-radius: var(--r-md);
   box-shadow: var(--card-shadow);
-  padding: 12px 12px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -648,7 +648,7 @@
   color: var(--ink-strong);
   resize: none;
   outline: none;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .friends-add-input.is-short {

@@ -12,7 +12,7 @@
 }
 
 .lib-modal-head {
-  padding: 13px 16px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -44,7 +44,7 @@
 .lib-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .lib-field.is-full {
@@ -61,7 +61,7 @@
   margin: 0;
   font-family: var(--font-code);
   font-size: var(--text-sm);
-  line-height: 1.65;
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--ink);
@@ -70,13 +70,13 @@
 .lib-guide-steps {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .lib-guide-step {
   display: flex;
   align-items: flex-start;
-  gap: 11px;
+  gap: 12px;
 }
 
 .lib-step-badge {
@@ -90,7 +90,7 @@
   font-weight: 500;
   display: inline-grid;
   place-items: center;
-  margin-top: 1px;
+  margin-top: 2px;
 }
 
 .lib-step-badge.is-done {
@@ -103,7 +103,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .lib-guide-step-title {
@@ -117,7 +117,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding-bottom: 10px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -137,8 +137,8 @@
 .lib-guide-browser-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
+  gap: 6px;
+  padding: 4px 12px;
   border-radius: 999px;
   border: 1px solid var(--hairline);
   background: transparent;
@@ -184,7 +184,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: var(--r-sm);
   border: none;
   background: var(--subtle);
@@ -203,7 +203,7 @@
   justify-content: space-between;
   gap: 8px;
   margin: 4px 0 6px;
-  padding: 5px 6px 5px 10px;
+  padding: 4px 6px 4px 12px;
   border-radius: var(--r-sm);
   border: 1px solid var(--hairline);
   background: var(--subtle);

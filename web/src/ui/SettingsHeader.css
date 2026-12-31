@@ -2,12 +2,12 @@
 
 .settings-head {
   min-height: 56px;
-  padding: 8px 26px 8px 32px;
+  padding: 8px 24px 8px 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 10px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
@@ -33,7 +33,7 @@
   min-width: 0;
   font-size: var(--text-md);
   font-weight: 500;
-  line-height: 1.35;
+  line-height: 1.25;
   color: var(--ink-strong);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -42,7 +42,7 @@
 
 .settings-head-back {
   height: 28px;
-  padding: 0 7px 0 4px;
+  padding: 0 8px 0 4px;
   margin-left: -6px;
   border-radius: var(--r-sm);
   display: inline-flex;
@@ -50,7 +50,7 @@
   gap: 4px;
   font-size: var(--text-md);
   font-weight: 500;
-  line-height: 1.35;
+  line-height: 1.25;
   color: var(--ink-2);
   white-space: nowrap;
   flex-shrink: 0;
@@ -64,7 +64,7 @@
 .settings-head-sep {
   font-size: var(--text-md);
   font-weight: 400;
-  line-height: 1.35;
+  line-height: 1.25;
   color: var(--ink-3);
   opacity: 0.65;
   user-select: none;
@@ -84,7 +84,7 @@
 @media (max-width: 680px) {
   .settings-head {
     min-height: 48px;
-    padding: 8px 14px;
+    padding: 8px 16px;
     gap: 8px;
   }
 }
