@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -501,5 +502,132 @@ func TestReconnectPolicyBackoffCapAndDisconnectLogThrottle(t *testing.T) {
 		if !errors.Is(err, ErrRelayInvalidResponse) {
 			t.Fatalf("ws dial status=%d ct=%q: want ErrRelayInvalidResponse, got %v", tc.status, tc.ct, err)
 		}
+	}
+}
+
+func newTestStubPump(cap int) (*wsWritePump, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &wsWritePump{ctx: ctx, cancel: cancel, sendCh: make(chan []byte, cap)}, cancel
+}
+
+func TestHubWatchIndexLifecycleAndBroadcast(t *testing.T) {
+	t.Parallel()
+	hub := NewHub("", nil, "test-watch-index")
+	hub.SetOfflineGrace(0)
+
+	drain := func(p *wsWritePump) []Envelope {
+		var out []Envelope
+		for {
+			select {
+			case raw := <-p.sendCh:
+				var env Envelope
+				if err := json.Unmarshal(raw, &env); err != nil {
+					t.Fatalf("unmarshal envelope: %v", err)
+				}
+				out = append(out, env)
+			default:
+				return out
+			}
+		}
+	}
+
+	dPump1, dCancel1 := newTestStubPump(16)
+	defer dCancel1()
+	d1 := &hubDaemon{deviceID: "dev-a", deviceName: "A", writer: dPump1, cancel: dCancel1}
+	dPump2, dCancel2 := newTestStubPump(16)
+	defer dCancel2()
+	d2 := &hubDaemon{deviceID: "dev-b", deviceName: "B", writer: dPump2, cancel: dCancel2}
+	cPump, cCancel := newTestStubPump(16)
+	defer cCancel()
+	c1 := &hubClient{writer: cPump, cancel: cCancel}
+
+	hub.mu.Lock()
+	hub.daemons[d1.deviceID] = d1
+	hub.daemons[d2.deviceID] = d2
+	hub.clients[c1] = struct{}{}
+	hub.mu.Unlock()
+
+	// Deduplicates watch IDs, trims whitespace, ignores self on daemon watch, and sends snapshots.
+	hub.handleClientWatch(c1, []string{"dev-a", " dev-b ", "dev-a", ""})
+	if got := drain(cPump); len(got) != 2 || got[0].DeviceID != "dev-a" || got[1].DeviceID != "dev-b" {
+		t.Fatalf("client initial snapshots = %+v, want [dev-a, dev-b]", got)
+	}
+	hub.handleDaemonPeerWatch(d1, []string{"dev-a", "dev-b", "dev-b", ""})
+	if got := drain(dPump1); len(got) != 1 || got[0].Op != "peer_status" || got[0].DeviceID != "dev-b" {
+		t.Fatalf("daemon initial snapshots = %+v, want [dev-b]", got)
+	}
+
+	// Updating watch set prunes removed bucket and routes broadcasts strictly to current watchers.
+	hub.handleClientWatch(c1, []string{"dev-b", "dev-c"})
+	drain(cPump)
+	hub.broadcastDeviceStatus("dev-a", false, "A")
+	if got := drain(cPump); len(got) != 0 {
+		t.Fatalf("unwatched dev-a leaked to client: %+v", got)
+	}
+	hub.broadcastDeviceStatus("dev-b", true, "B")
+	if got := drain(cPump); len(got) != 1 || got[0].Op != "device_status" || got[0].DeviceID != "dev-b" {
+		t.Fatalf("client broadcast = %+v, want dev-b", got)
+	}
+	if got := drain(dPump1); len(got) != 1 || got[0].Op != "peer_status" || got[0].DeviceID != "dev-b" {
+		t.Fatalf("daemon broadcast = %+v, want dev-b", got)
+	}
+
+	// Evicting a daemon immediately removes its reverse-index entries; stale watch calls are ignored.
+	dPump1New, dCancel1New := newTestStubPump(16)
+	defer dCancel1New()
+	d1New := &hubDaemon{deviceID: "dev-a", deviceName: "A2", writer: dPump1New, cancel: dCancel1New}
+	if !hub.registerDaemon(d1New) {
+		t.Fatal("registerDaemon replacement failed")
+	}
+	hub.handleDaemonPeerWatch(d1, []string{"dev-b"}) // superseded daemon must not re-insert into index
+	hub.unregisterDaemon(d1, nil)
+	hub.unregisterClient(c1, nil)
+	hub.handleClientWatch(c1, []string{"dev-b"}) // unregistered client must not re-insert into index
+
+	hub.mu.RLock()
+	cwLen, dwLen := len(hub.clientWatchers), len(hub.daemonWatchers)
+	hub.mu.RUnlock()
+	if cwLen != 0 || dwLen != 0 {
+		t.Fatalf("watcher indexes leaked: clientWatchers=%d daemonWatchers=%d", cwLen, dwLen)
+	}
+}
+
+func BenchmarkHubBroadcastDeviceStatus(b *testing.B) {
+	for _, watchers := range []int{0, 2} {
+		b.Run("4000Online_"+strconv.Itoa(watchers)+"Watchers", func(b *testing.B) {
+			hub := NewHub("", nil, "bench")
+			var cancels []context.CancelFunc
+			defer func() {
+				for _, fn := range cancels {
+					fn()
+				}
+			}()
+
+			var active []*wsWritePump
+			hub.mu.Lock()
+			for i := 0; i < 4000; i++ {
+				id := "dev-" + strconv.Itoa(i)
+				p, cancel := newTestStubPump(4)
+				cancels = append(cancels, cancel)
+				d := &hubDaemon{deviceID: id, deviceName: id, writer: p, cancel: cancel}
+				hub.daemons[id] = d
+				if i > 0 && i <= watchers {
+					next := map[string]struct{}{"dev-0": {}}
+					replaceWatchers(hub.daemonWatchers, d, nil, next)
+					d.watched = next
+					active = append(active, p)
+				}
+			}
+			hub.mu.Unlock()
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				hub.broadcastDeviceStatus("dev-0", true, "dev-0")
+				for _, p := range active {
+					<-p.sendCh
+				}
+			}
+		})
 	}
 }
