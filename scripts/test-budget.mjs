@@ -483,7 +483,12 @@ async function runGo(opts, budget) {
   const goFailed = parsed.tests.filter((t) => t.failed).length;
   console.log(`[test-budget-counts:go] passed=${goPassed} skipped=${parsed.skippedTests} failed=${goFailed}`);
   if (opts.githubSummary) appendGithubSummary("go", evalRes, totalSec);
-  if (exitCode !== 0) process.exit(exitCode);
+  // Let pending stderr writes (failure logs) drain before exiting; process.exit()
+  // drops them when stderr is a slow pipe.
+  if (exitCode !== 0) {
+    process.exitCode = exitCode;
+    return;
+  }
   if (opts.enforce && !evalRes.passed) process.exit(1);
 }
 

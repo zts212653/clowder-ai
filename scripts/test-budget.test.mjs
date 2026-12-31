@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   createGoStreamParser,
   evaluateBudget,
@@ -119,6 +121,51 @@ test("createGoStreamParser stays quiet about finished tests when a package passe
   for (const ev of events) p.feedLine(JSON.stringify(ev), { onFailOutput: (txt) => failLogs.push(txt) });
   assert.deepEqual(failLogs, []);
 });
+
+test(
+  "go mode keeps the full failure log when stderr is a slow pipe",
+  { skip: process.platform === "win32" ? "fake go binary relies on a POSIX shebang" : false },
+  async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "test-budget-fake-go-"));
+    try {
+      const pkg = "github.com/meow-club/clowder-ai-air/internal/engine";
+      const fakeGo = path.join(dir, "go");
+      const events = [
+        { Action: "run", Package: pkg, Test: "TestCrash" },
+        { Action: "output", Package: pkg, Test: "TestCrash", Output: `${"A".repeat(512 * 1024)}\n` },
+        { Action: "output", Package: pkg, Test: "TestCrash", Output: "panic: SENTINEL_PANIC\n" },
+        { Action: "output", Package: pkg, Output: `FAIL\t${pkg}\t1.000s\n` },
+        { Action: "fail", Package: pkg, Elapsed: 1 },
+      ];
+      fs.writeFileSync(
+        fakeGo,
+        `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(events.map((ev) => JSON.stringify(ev)).join("\n") + "\n")}, () => process.exit(1));\n`,
+        { mode: 0o755 },
+      );
+      const script = fileURLToPath(new URL("./test-budget.mjs", import.meta.url));
+      const child = spawn(process.execPath, [script, "go", "--", "./internal/engine"], {
+        env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}` },
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      const chunks = [];
+      child.stderr.once("data", (chunk) => {
+        chunks.push(chunk);
+        child.stderr.pause();
+        setTimeout(() => {
+          child.stderr.on("data", (c) => chunks.push(c));
+          child.stderr.resume();
+        }, 250);
+      });
+      const code = await new Promise((resolve) => child.on("close", resolve));
+      const stderr = Buffer.concat(chunks).toString("utf8");
+      assert.equal(code, 1);
+      assert.ok(stderr.includes("panic: SENTINEL_PANIC"), `stderr truncated at ${stderr.length} bytes`);
+      assert.ok(stderr.includes(`FAIL\t${pkg}`));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
 
 test("parseNodeTapLines parses top-level TAP durations and ignores nested subtest lines", () => {
   const tap = [
