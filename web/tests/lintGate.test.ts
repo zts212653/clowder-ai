@@ -99,3 +99,57 @@ test("web/src forbids member Hook calls that bypass oxlint rules-of-hooks", () =
   }
   assert.deepEqual(violations, [], violations.join("\n"));
 });
+
+// Sibling elements sharing one key make React orphan the earlier one on update (its DOM is never removed),
+// and jsx-key only checks that a key exists. Keyed siblings must therefore start with distinct literals.
+export function findCollidableSiblingKeys(filePath: string, sourceText: string): string[] {
+  const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const violations: string[] = [];
+
+  const keyedElements = (node: ts.Node | undefined): { key: string; prefix: string; line: number }[] => {
+    if (!node) return [];
+    if (ts.isJsxExpression(node) || ts.isParenthesizedExpression(node)) return keyedElements(node.expression);
+    if (ts.isConditionalExpression(node)) return [...keyedElements(node.whenTrue), ...keyedElements(node.whenFalse)];
+    if (ts.isBinaryExpression(node)) return [...keyedElements(node.left), ...keyedElements(node.right)];
+    const opening = ts.isJsxElement(node) ? node.openingElement : ts.isJsxSelfClosingElement(node) ? node : null;
+    const attr = opening?.attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.getText(sf) === "key");
+    if (!attr || !ts.isJsxAttribute(attr) || !attr.initializer) return [];
+    const value = ts.isJsxExpression(attr.initializer) ? attr.initializer.expression : attr.initializer;
+    const prefix = !value ? "" : ts.isTemplateExpression(value) ? value.head.text : ts.isLiteralExpression(value) ? value.text : "";
+    return [{ key: attr.initializer.getText(sf), prefix, line: sf.getLineAndCharacterOfPosition(attr.getStart(sf)).line + 1 }];
+  };
+
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxElement(node) || ts.isJsxFragment(node)) {
+      const slots = node.children.map(keyedElements).filter((slot) => slot.length > 0);
+      slots.forEach((slot, i) => {
+        const earlier = slots.slice(0, i).flat();
+        for (const cur of slot) {
+          const clash = earlier.find((prev) => !prev.prefix || !cur.prefix || prev.prefix === cur.prefix);
+          if (clash) violations.push(`${filePath}:${cur.line}: key ${cur.key} may collide with sibling key ${clash.key} on line ${clash.line} (give each a distinct literal prefix, e.g. key={\`hero-\${id}\`})`);
+        }
+      });
+    }
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sf);
+  return violations;
+}
+
+test("web/src keeps statically keyed JSX siblings from sharing a key", () => {
+  const bad = "const A = () => <div><Hero key={draft.id} /><Tabs />{open ? <Profile key={agent.id} /> : <Runtime />}</div>;";
+  assert.equal(findCollidableSiblingKeys("Bad.tsx", bad).length, 1);
+
+  const ok = [
+    "const A = () => <div><Hero key={`hero-${id}`} />{open && <Profile key={`profile-${id}`} />}</div>;",
+    "const B = () => <div><Hero key={id} />{items.map((item) => <Row key={item.id} />)}</div>;",
+    "const C = () => <div>{open ? <Hero key={id} /> : <Profile key={id} />}</div>;",
+  ].join("\n");
+  assert.deepEqual(findCollidableSiblingKeys("Ok.tsx", ok), []);
+
+  const violations = listSrcCodeFiles(SRC_ROOT)
+    .filter((full) => full.endsWith(".tsx"))
+    .flatMap((full) => findCollidableSiblingKeys(path.relative(SRC_ROOT, full).replaceAll("\\", "/"), fs.readFileSync(full, "utf8")));
+  assert.deepEqual(violations, [], violations.join("\n"));
+});

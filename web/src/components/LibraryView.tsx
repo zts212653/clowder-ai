@@ -313,7 +313,7 @@ function LibraryTabContent({
     <>
       {tab === "instructions" && (
         <InstructionsTab
-          key={importSeq}
+          key={`instructions-${importSeq}`}
           data={data}
           busy={busy}
           setBusy={setBusy}
@@ -349,7 +349,7 @@ function LibraryTabContent({
       )}
       {tab === "projects" && (
         <ProjectsTab
-          key={importSeq}
+          key={`projects-${importSeq}`}
           data={data}
           workspaceProjects={workspaceProjects}
           busy={busy}
