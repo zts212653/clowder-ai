@@ -190,6 +190,7 @@ func TestCodexRunnerSteerAfterSubagentCompletion(t *testing.T) {
 		{"read-error", "th-root", "", "error", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			r := CodexRunner{Binary: os.Args[0]}

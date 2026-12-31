@@ -427,6 +427,7 @@ func TestViewConcurrentReadersAndWritersRaceFree(t *testing.T) {
 }
 
 func TestViewDoesNotSerializeUnderSlowTargetProbe(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
 		t.Fatal(err)

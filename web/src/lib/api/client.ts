@@ -162,20 +162,31 @@ export async function req<T>(path: string, init?: ReqOptions, hostId?: string): 
   let timedOut = false;
   let onCallerAbort: (() => void) | null = null;
 
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
   if (!isRemote && timeoutMs && timeoutMs > 0 && typeof AbortController !== "undefined") {
     controller = new AbortController();
-    if (callerSignal) {
-      if (callerSignal.aborted) {
-        controller.abort(callerSignal.reason);
-      } else {
-        onCallerAbort = () => controller?.abort(callerSignal.reason);
+    if (callerSignal?.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      if (callerSignal) {
+        onCallerAbort = () => {
+          clearTimer();
+          controller?.abort(callerSignal.reason);
+        };
         callerSignal.addEventListener("abort", onCallerAbort, { once: true });
       }
+      timer = setTimeout(() => {
+        timer = null;
+        timedOut = true;
+        controller?.abort();
+      }, timeoutMs);
     }
-    timer = setTimeout(() => {
-      timedOut = true;
-      controller?.abort();
-    }, timeoutMs);
   }
 
   let res: JsonResponse | undefined;
@@ -208,7 +219,7 @@ export async function req<T>(path: string, init?: ReqOptions, hostId?: string): 
     if (res && (!res.ok || !timedOut)) throw err;
     throw toRequestTransportError(err, isRemote, timedOut);
   } finally {
-    if (timer !== null) clearTimeout(timer);
+    clearTimer();
     if (callerSignal && onCallerAbort) {
       callerSignal.removeEventListener("abort", onCallerAbort);
     }

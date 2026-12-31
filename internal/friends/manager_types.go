@@ -643,3 +643,10 @@ func (m *Manager) sendRetryDelay() time.Duration {
 	}
 	return defaultSendOfflineRetryDelay
 }
+
+func (m *Manager) relayConnectWaitDur() time.Duration {
+	if m.relayConnectWait > 0 {
+		return m.relayConnectWait
+	}
+	return relayConnectWaitTimeout
+}

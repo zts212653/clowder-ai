@@ -10,7 +10,7 @@ import {
   hasAgentProfileContent,
   normalizeAgentProfile,
 } from "../src/lib/agentProfile.ts";
-import { ApiError } from "../src/lib/api/client.ts";
+import { ApiError, req } from "../src/lib/api/client.ts";
 import {
   buildVisibleAgentsPatch,
   countRunes,
@@ -148,4 +148,21 @@ test("parseProfileConflict and parseMemoryConflict only accept HTTP 409 with num
   assert.equal(parseMemoryConflict(new ApiError(409, "bad", undefined, undefined, undefined, { currentVersion: "5" })), null);
   assert.equal(countRunes("猫咖🐾"), 3);
   assert.equal(formatSnapshotTimestamp(undefined), "—");
+});
+
+test("api req clears timeout timer immediately when caller AbortSignal aborts before fetch settles", async (t) => {
+  let activeTimers = 0;
+  const origSet = globalThis.setTimeout, origClear = globalThis.clearTimeout;
+  t.mock.method(globalThis, "setTimeout", ((...a: Parameters<typeof setTimeout>) => { activeTimers += 1; return origSet(...a); }) as typeof setTimeout);
+  t.mock.method(globalThis, "clearTimeout", ((id?: ReturnType<typeof setTimeout>) => { if (id !== undefined) activeTimers -= 1; return origClear(id); }) as typeof clearTimeout);
+  const pending = Promise.withResolvers<Response>();
+  t.mock.method(globalThis, "fetch", () => pending.promise);
+
+  const ac = new AbortController();
+  const p = req("/api/v1/health", { timeoutMs: 15_000, signal: ac.signal }, "");
+  assert.equal(activeTimers, 1);
+  ac.abort(new DOMException("cancelled", "AbortError"));
+  assert.equal(activeTimers, 0);
+  pending.reject(ac.signal.reason);
+  await assert.rejects(p);
 });

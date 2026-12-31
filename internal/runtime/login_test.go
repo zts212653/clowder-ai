@@ -458,10 +458,14 @@ func TestProbeGeminiModels(t *testing.T) {
 }
 
 func TestLoginManagerACPLifecycle(t *testing.T) {
-	newACPMgr := func(t *testing.T, mode string, succeeded *atomic.Int32) *LoginManager {
+	t.Parallel()
+	acpHelperOpts := func(mode string) LoginStartOptions {
+		return LoginStartOptions{Prepare: func() (map[string]string, []string, error) {
+			return map[string]string{"GO_WANT_ACP_LOGIN_HELPER": "1", "ACP_LOGIN_HELPER_MODE": mode}, nil, nil
+		}}
+	}
+	newACPMgr := func(t *testing.T, succeeded *atomic.Int32) *LoginManager {
 		t.Helper()
-		t.Setenv("GO_WANT_ACP_LOGIN_HELPER", "1")
-		t.Setenv("ACP_LOGIN_HELPER_MODE", mode)
 		mgr := NewLoginManager(func(adapterID string) {
 			if adapterID == "devin" && succeeded != nil {
 				succeeded.Add(1)
@@ -509,9 +513,10 @@ func TestLoginManagerACPLifecycle(t *testing.T) {
 	}
 
 	t.Run("ok-shim", func(t *testing.T) {
+		t.Parallel()
 		var count atomic.Int32
-		mgr := newACPMgr(t, "ok-shim", &count)
-		start, err := mgr.Start("devin", "oauth")
+		mgr := newACPMgr(t, &count)
+		start, err := mgr.StartWithOptions("devin", "oauth", acpHelperOpts("ok-shim"))
 		if err != nil {
 			t.Fatalf("Start failed: %v", err)
 		}
@@ -531,9 +536,10 @@ func TestLoginManagerACPLifecycle(t *testing.T) {
 	})
 
 	t.Run("ok-browser-and-send-input-rejected", func(t *testing.T) {
+		t.Parallel()
 		var count atomic.Int32
-		mgr := newACPMgr(t, "ok-browser", &count)
-		start, err := mgr.Start("devin", "oauth")
+		mgr := newACPMgr(t, &count)
+		start, err := mgr.StartWithOptions("devin", "oauth", acpHelperOpts("ok-browser"))
 		if err != nil {
 			t.Fatalf("Start failed: %v", err)
 		}
@@ -560,8 +566,9 @@ func TestLoginManagerACPLifecycle(t *testing.T) {
 	})
 
 	t.Run("missing-method", func(t *testing.T) {
-		mgr := newACPMgr(t, "missing-method", nil)
-		start, err := mgr.Start("devin", "oauth")
+		t.Parallel()
+		mgr := newACPMgr(t, nil)
+		start, err := mgr.StartWithOptions("devin", "oauth", acpHelperOpts("missing-method"))
 		if err != nil {
 			t.Fatalf("Start failed: %v", err)
 		}
@@ -572,9 +579,10 @@ func TestLoginManagerACPLifecycle(t *testing.T) {
 	})
 
 	t.Run("fallback-plain-acp", func(t *testing.T) {
+		t.Parallel()
 		var count atomic.Int32
-		mgr := newACPMgr(t, "fallback-plain-acp", &count)
-		start, err := mgr.Start("devin", "oauth")
+		mgr := newACPMgr(t, &count)
+		start, err := mgr.StartWithOptions("devin", "oauth", acpHelperOpts("fallback-plain-acp"))
 		if err != nil {
 			t.Fatalf("Start failed: %v", err)
 		}
@@ -585,8 +593,9 @@ func TestLoginManagerACPLifecycle(t *testing.T) {
 	})
 
 	t.Run("rpc-error", func(t *testing.T) {
-		mgr := newACPMgr(t, "rpc-error", nil)
-		start, err := mgr.Start("devin", "oauth")
+		t.Parallel()
+		mgr := newACPMgr(t, nil)
+		start, err := mgr.StartWithOptions("devin", "oauth", acpHelperOpts("rpc-error"))
 		if err != nil {
 			t.Fatalf("Start failed: %v", err)
 		}
@@ -597,9 +606,12 @@ func TestLoginManagerACPLifecycle(t *testing.T) {
 	})
 
 	t.Run("restart waits for credential restoration", func(t *testing.T) {
-		mgr := newACPMgr(t, "hang-for-cancel", nil)
+		t.Parallel()
+		mgr := newACPMgr(t, nil)
 		var restored atomic.Bool
-		first, err := mgr.StartWithOptions("devin", "oauth", LoginStartOptions{Cleanup: func() { time.Sleep(50 * time.Millisecond); restored.Store(true) }})
+		firstOpts := acpHelperOpts("hang-for-cancel")
+		firstOpts.Cleanup = func() { time.Sleep(50 * time.Millisecond); restored.Store(true) }
+		first, err := mgr.StartWithOptions("devin", "oauth", firstOpts)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -608,7 +620,7 @@ func TestLoginManagerACPLifecycle(t *testing.T) {
 			if !restored.Load() {
 				t.Error("snapshot taken before previous cleanup")
 			}
-			return nil, nil, nil
+			return map[string]string{"GO_WANT_ACP_LOGIN_HELPER": "1", "ACP_LOGIN_HELPER_MODE": "hang-for-cancel"}, nil, nil
 		}})
 		if err != nil {
 			t.Fatal(err)
@@ -616,8 +628,9 @@ func TestLoginManagerACPLifecycle(t *testing.T) {
 		mgr.Cancel(second.FlowID)
 	})
 	t.Run("cancel", func(t *testing.T) {
-		mgr := newACPMgr(t, "hang-for-cancel", nil)
-		start, err := mgr.Start("devin", "oauth")
+		t.Parallel()
+		mgr := newACPMgr(t, nil)
+		start, err := mgr.StartWithOptions("devin", "oauth", acpHelperOpts("hang-for-cancel"))
 		if err != nil {
 			t.Fatalf("Start failed: %v", err)
 		}

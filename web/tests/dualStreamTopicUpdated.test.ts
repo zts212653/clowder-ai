@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import test, { type TestContext } from "node:test";
-import { createServer } from "vite";
+import test from "node:test";
 import type { Topic } from "../src/lib/api.ts";
+import { makeTopic as makeBaseTopic, withViteSSR } from "./_helpers.ts";
 import { DEFAULT_NOTIFICATION_PREFS, type DetectedAlert } from "../src/lib/notifications.ts";
 import {
   applyArchivedTopicDeleted,
@@ -16,58 +16,46 @@ import {
   type ArchivedTopicsCacheState,
 } from "../src/lib/topicFilter.ts";
 
-function makeTopic(overrides: Partial<Topic>): Topic {
-  return {
-    id: overrides.id ?? "t-dual",
-    title: overrides.title ?? "Dual Stream Topic",
-    agentIds: overrides.agentIds ?? ["codex"],
-    status: overrides.status ?? "idle",
-    statusNote: overrides.statusNote ?? "",
-    needsReplyNote: overrides.needsReplyNote ?? "",
-    unreadCount: overrides.unreadCount ?? 0,
-    lastReadSeq: overrides.lastReadSeq ?? 1,
-    createdAt: overrides.createdAt ?? "2026-12-24T10:00:00.000Z",
-    updatedAt: overrides.updatedAt ?? "2026-12-24T10:00:00.100Z",
-    pinned: overrides.pinned ?? false,
-    sortOrder: overrides.sortOrder ?? 0,
-    archived: overrides.archived ?? false,
+const makeTopic = (overrides: Partial<Topic>): Topic =>
+  makeBaseTopic({
+    id: "t-dual",
+    title: "Dual Stream Topic",
+    agentIds: ["codex"],
+    needsReplyNote: "",
+    lastReadSeq: 1,
+    createdAt: "2026-12-24T10:00:00.000Z",
+    updatedAt: "2026-12-24T10:00:00.100Z",
     ...overrides,
-  };
-}
-
-async function loadDualStreamHandlers(t: TestContext) {
-  const vite = await createServer({
-    configFile: false,
-    server: { middlewareMode: true, hmr: false, watch: null },
-    optimizeDeps: { noDiscovery: true },
-    esbuild: { jsx: "automatic" },
   });
-  t.after(() => vite.close());
-  const globalMod = await vite.ssrLoadModule("/src/hooks/useGlobalEventStream.ts");
-  const topicMod = await vite.ssrLoadModule("/src/hooks/useTopicStream.ts");
-  return {
-    handleTopicUpdatedEvent: globalMod.handleTopicUpdatedEvent as (
-      updated: Topic,
-      ctx: {
-        workspace: {
-          knownTopicsRef: { current: Map<string, Topic> };
-          externalTopicRef: { current: Topic | null };
-          initialTopicsSeededRef: { current: boolean };
-          suppressedStopUntilRef: { current: Map<string, number> };
-          lastPingNoteByTopicRef: { current: Map<string, string> };
-          updateKnownTopic: (updated: Topic) => void;
-        };
-        prefs: { notificationPrefsRef: { current: typeof DEFAULT_NOTIFICATION_PREFS } };
-        worktrees: { worktreeTopicRef: { current: string | null }; scheduleWorktreeRefresh: (id: string | null) => void };
-        dispatcherRef: { current: { dispatch: (alert: DetectedAlert) => void } | null };
-        getCurrentFocusContext: () => { windowFocused: boolean; viewedTopicId: string | null };
+
+async function loadDualStreamHandlers() {
+  return await withViteSSR(async (vite) => {
+    const globalMod = await vite.ssrLoadModule("/src/hooks/useGlobalEventStream.ts");
+    const topicMod = await vite.ssrLoadModule("/src/hooks/useTopicStream.ts");
+    return {
+      handleTopicUpdatedEvent: globalMod.handleTopicUpdatedEvent as (
+        updated: Topic,
+        ctx: {
+          workspace: {
+            knownTopicsRef: { current: Map<string, Topic> };
+            externalTopicRef: { current: Topic | null };
+            initialTopicsSeededRef: { current: boolean };
+            suppressedStopUntilRef: { current: Map<string, number> };
+            lastPingNoteByTopicRef: { current: Map<string, string> };
+            updateKnownTopic: (updated: Topic) => void;
+          };
+          prefs: { notificationPrefsRef: { current: typeof DEFAULT_NOTIFICATION_PREFS } };
+          worktrees: { worktreeTopicRef: { current: string | null }; scheduleWorktreeRefresh: (id: string | null) => void };
+          dispatcherRef: { current: { dispatch: (alert: DetectedAlert) => void } | null };
+          getCurrentFocusContext: () => { windowFocused: boolean; viewedTopicId: string | null };
+        },
+      ) => void,
+      buildTopicMetaEventHandlers: topicMod.buildTopicMetaEventHandlers as (params: Record<string, unknown>) => {
+        onTopicUpdated: (updated: Topic) => void;
+        onTopicDeleted: (payload: { topicId: string }) => void;
       },
-    ) => void,
-    buildTopicMetaEventHandlers: topicMod.buildTopicMetaEventHandlers as (params: Record<string, unknown>) => {
-      onTopicUpdated: (updated: Topic) => void;
-      onTopicDeleted: (payload: { topicId: string }) => void;
-    },
-  };
+    };
+  });
 }
 
 function createHarness(
@@ -202,8 +190,8 @@ function createHarness(
   };
 }
 
-test("topic cache lifecycle: archive/restore/refresh/delete/external/read/dual-SSE contracts", async (t) => {
-  const { handleTopicUpdatedEvent, buildTopicMetaEventHandlers } = await loadDualStreamHandlers(t);
+test("topic cache lifecycle: archive/restore/refresh/delete/external/read/dual-SSE contracts", async () => {
+  const { handleTopicUpdatedEvent, buildTopicMetaEventHandlers } = await loadDualStreamHandlers();
 
   // 1. .400 archived -> .250 working -> active refresh (archived not loaded) -> .250 working: never resurrects.
   {

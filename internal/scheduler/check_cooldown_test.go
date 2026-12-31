@@ -75,6 +75,7 @@ func TestCheckStatePathAndEnvIsolation(t *testing.T) {
 	wantState(t, formalState, "new-state")
 }
 func TestFormalCheckRestoresStateOnFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct{ name, kind string }{
 		{"check error restores old", "check"},

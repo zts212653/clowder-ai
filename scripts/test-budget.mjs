@@ -23,7 +23,10 @@ export function shortPkgName(pkg, prefix = DEFAULT_MODULE_PREFIX) {
 
 export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
   const tests = [];
+  const subtests = [];
   const packages = [];
+  const pausedTests = new Set();
+  const serialByPkg = new Map();
   const testOutputs = new Map();
   const pkgOutputs = new Map();
   const nonJsonLines = [];
@@ -66,6 +69,10 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
     }
 
     if (test) {
+      if (action === "pause" && !test.includes("/")) {
+        pausedTests.add(`${pkg}::${test}`);
+        return;
+      }
       if (action === "pass" || action === "fail" || action === "skip") {
         const k = `${pkg}::${test}`;
         const out = testOutputs.get(k);
@@ -76,14 +83,25 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
           skippedTests++;
         }
         testOutputs.delete(k);
-        if ((action === "pass" || action === "fail") && !test.includes("/")) {
-          tests.push({
+        if (action === "pass" || action === "fail") {
+          const sec = round2(Number(ev.Elapsed) || 0);
+          const parallel = pausedTests.has(k);
+          const rec = {
             key: k,
             pkg,
             test,
-            sec: round2(Number(ev.Elapsed) || 0),
+            sec,
+            parallel,
             failed: action === "fail",
-          });
+          };
+          if (test.includes("/")) {
+            subtests.push(rec);
+          } else {
+            tests.push(rec);
+            if (!parallel) {
+              serialByPkg.set(pkg, round2((serialByPkg.get(pkg) || 0) + sec));
+            }
+          }
         }
       }
       return;
@@ -100,7 +118,7 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
       }
       pkgOutputs.delete(pkg);
       if (action === "pass" || action === "fail") {
-        const rec = { pkg, sec, cached, failed: action === "fail" };
+        const rec = { pkg, sec, serialSec: round2(serialByPkg.get(pkg) || 0), cached, failed: action === "fail" };
         packages.push(rec);
         onPackageDone?.(rec);
       }
@@ -109,7 +127,7 @@ export function createGoStreamParser(prefix = DEFAULT_MODULE_PREFIX) {
 
   return {
     feedLine,
-    result: () => ({ tests, packages, failedTests, failedPackages, skippedTests, nonJsonLines }),
+    result: () => ({ tests, subtests, packages, failedTests, failedPackages, skippedTests, nonJsonLines }),
   };
 }
 
@@ -166,7 +184,7 @@ function validatePositiveNumber(v, label) {
   }
 }
 
-export function evaluateBudget({ mode, tests = [], packages = [], budget, profile = "local" }) {
+export function evaluateBudget({ mode, tests = [], subtests = [], packages = [], suiteSec = null, budget, profile = "local" }) {
   if (!budget || typeof budget !== "object") throw new Error("Missing test-budget configuration");
   const spec = budget[mode];
   if (!spec || typeof spec !== "object") throw new Error(`Missing test-budget.${mode} section`);
@@ -174,24 +192,40 @@ export function evaluateBudget({ mode, tests = [], packages = [], budget, profil
   if (spec.maxPackageSec !== undefined && spec.maxPackageSec !== null) {
     validatePositiveNumber(spec.maxPackageSec, `${mode}.maxPackageSec`);
   }
+  if (spec.maxPackageSerialSec !== undefined && spec.maxPackageSerialSec !== null) {
+    validatePositiveNumber(spec.maxPackageSerialSec, `${mode}.maxPackageSerialSec`);
+  }
+  if (spec.maxSuiteSec !== undefined && spec.maxSuiteSec !== null) {
+    validatePositiveNumber(spec.maxSuiteSec, `${mode}.maxSuiteSec`);
+  }
 
   const profileCfg = budget.profiles?.[profile] || {};
   const scale = typeof profileCfg.scale === "number" && profileCfg.scale > 0 ? profileCfg.scale : 1;
   const maxTestSec = round1(spec.maxTestSec * scale);
   const maxPackageSec = spec.maxPackageSec ? round1(spec.maxPackageSec * scale) : null;
+  const maxPackageSerialSec = spec.maxPackageSerialSec ? round1(spec.maxPackageSerialSec * scale) : null;
+  const maxSuiteSec = spec.maxSuiteSec ? round1(spec.maxSuiteSec * scale) : null;
   const allowTests = spec.allowSlowTests || {};
   const allowPkgs = spec.allowSlowPackages || {};
+  const allowSerialPkgs = spec.allowSerialPackages || {};
 
   for (const [k, v] of Object.entries(allowTests)) validatePositiveNumber(v, `${mode}.allowSlowTests[${k}]`);
   for (const [k, v] of Object.entries(allowPkgs)) validatePositiveNumber(v, `${mode}.allowSlowPackages[${k}]`);
+  for (const [k, v] of Object.entries(allowSerialPkgs)) validatePositiveNumber(v, `${mode}.allowSerialPackages[${k}]`);
 
   const violations = [];
   const tightenable = [];
+  const cachedPkgs = new Set(packages.filter((p) => p.cached).map((p) => p.pkg));
+  const liveTests = tests.filter((t) => !(t.pkg && cachedPkgs.has(t.pkg)));
+  const topByKey = new Map();
+  const violatedTop = new Set();
 
-  for (const t of tests) {
+  for (const t of liveTests) {
+    topByKey.set(t.key, t);
     const baseCap = allowTests[t.key];
     const limit = baseCap !== undefined ? round1(baseCap * scale) : maxTestSec;
     if (t.sec > limit) {
+      violatedTop.add(t.key);
       violations.push({
         kind: "slow-test",
         key: t.key,
@@ -202,6 +236,32 @@ export function evaluateBudget({ mode, tests = [], packages = [], budget, profil
       });
     } else if (baseCap !== undefined && t.sec > 0 && t.sec <= round1(maxTestSec * 0.8)) {
       tightenable.push(`${t.key}（实测 ${t.sec.toFixed(2)}s，已低于默认红线 ${maxTestSec.toFixed(1)}s，可移出白名单）`);
+    }
+  }
+
+  // Parallel subtests can report elapsed time while their parent test reports 0.00s.
+  // Enforce the same per-test budget on subtests so slow parallel subtests cannot slip through.
+  const displayTests = [...liveTests];
+  for (const st of subtests) {
+    if (st.pkg && cachedPkgs.has(st.pkg)) continue;
+    const topName = st.test ? st.test.split("/")[0] : "";
+    const parentKey = topName ? `${st.pkg}::${topName}` : "";
+    const parent = parentKey ? topByKey.get(parentKey) : null;
+    if (!parent || st.sec > parent.sec) {
+      displayTests.push(st);
+    }
+    if (parentKey && violatedTop.has(parentKey)) continue;
+    const baseCap = allowTests[st.key] ?? (parentKey ? allowTests[parentKey] : undefined);
+    const limit = baseCap !== undefined ? round1(baseCap * scale) : maxTestSec;
+    if (st.sec > limit) {
+      violations.push({
+        kind: "slow-test",
+        key: st.key,
+        sec: st.sec,
+        limit,
+        allowlisted: baseCap !== undefined,
+        message: `单条子测试超时：${st.key} 耗时 ${st.sec.toFixed(2)}s > 上限 ${limit.toFixed(1)}s${baseCap !== undefined ? "（已达白名单封顶）" : ""}`,
+      });
     }
   }
 
@@ -219,11 +279,42 @@ export function evaluateBudget({ mode, tests = [], packages = [], budget, profil
           allowlisted: baseCap !== undefined,
           message: `单包测试超时：${p.pkg} 耗时 ${p.sec.toFixed(2)}s > 上限 ${limit.toFixed(1)}s${baseCap !== undefined ? "（已达白名单封顶）" : ""}`,
         });
+      } else if (baseCap !== undefined && p.sec > 0 && p.sec <= round1(maxPackageSec * 0.8)) {
+        tightenable.push(`${p.pkg}（实测 ${p.sec.toFixed(2)}s，已低于默认单包红线 ${maxPackageSec.toFixed(1)}s，可移出白名单）`);
       }
     }
   }
 
-  const topTests = [...tests].sort((a, b) => b.sec - a.sec).slice(0, 8);
+  if (maxPackageSerialSec !== null) {
+    for (const p of packages) {
+      if (p.cached || typeof p.serialSec !== "number") continue;
+      const baseCap = allowSerialPkgs[p.pkg];
+      const limit = baseCap !== undefined ? round1(baseCap * scale) : maxPackageSerialSec;
+      if (p.serialSec > limit) {
+        violations.push({
+          kind: "serial-package",
+          key: p.pkg,
+          sec: p.serialSec,
+          limit,
+          allowlisted: baseCap !== undefined,
+          message: `单包串行累计超时：${p.pkg} 串行测试合计 ${p.serialSec.toFixed(2)}s > 上限 ${limit.toFixed(1)}s（请补 t.Parallel() 或解除不必要的全局状态耦合）`,
+        });
+      }
+    }
+  }
+
+  if (maxSuiteSec !== null && typeof suiteSec === "number" && Number.isFinite(suiteSec) && suiteSec > maxSuiteSec) {
+    violations.push({
+      kind: "slow-suite",
+      key: mode,
+      sec: round2(suiteSec),
+      limit: maxSuiteSec,
+      allowlisted: false,
+      message: `套件总耗时超时：${mode} 墙钟 ${suiteSec.toFixed(2)}s > 上限 ${maxSuiteSec.toFixed(1)}s`,
+    });
+  }
+
+  const topTests = [...displayTests].sort((a, b) => b.sec - a.sec).slice(0, 8);
   const topPackages = [...packages].filter((p) => !p.cached).sort((a, b) => b.sec - a.sec).slice(0, 6);
 
   return {
@@ -232,7 +323,7 @@ export function evaluateBudget({ mode, tests = [], packages = [], budget, profil
     tightenable,
     topTests,
     topPackages,
-    limits: { profile, scale, maxTestSec, maxPackageSec },
+    limits: { profile, scale, maxTestSec, maxPackageSec, maxPackageSerialSec, maxSuiteSec },
   };
 }
 
@@ -264,10 +355,11 @@ export function expandSimpleGlobs(args, cwd = process.cwd()) {
 function formatSummary(mode, evalRes, totalSec) {
   const { limits, topTests, topPackages, violations, tightenable } = evalRes;
   const lines = [];
-  const capDesc = limits.maxPackageSec
-    ? `单条≤${limits.maxTestSec}s · 单包≤${limits.maxPackageSec}s`
-    : `单条≤${limits.maxTestSec}s`;
-  lines.push(`[test-budget:${mode}] profile=${limits.profile} (${capDesc}) · wall=${totalSec.toFixed(1)}s · ${evalRes.passed ? "PASS" : `FAIL (${violations.length})`}`);
+  const capParts = [`单条≤${limits.maxTestSec}s`];
+  if (limits.maxPackageSec) capParts.push(`单包≤${limits.maxPackageSec}s`);
+  if (limits.maxPackageSerialSec) capParts.push(`单包串行≤${limits.maxPackageSerialSec}s`);
+  if (limits.maxSuiteSec) capParts.push(`总墙钟≤${limits.maxSuiteSec}s`);
+  lines.push(`[test-budget:${mode}] profile=${limits.profile} (${capParts.join(" · ")}) · wall=${totalSec.toFixed(1)}s · ${evalRes.passed ? "PASS" : `FAIL (${violations.length})`}`);
   if (topPackages.length > 0) {
     lines.push("  最慢包: " + topPackages.slice(0, 5).map((p) => `${p.pkg} ${p.sec.toFixed(1)}s`).join(" | "));
   }
@@ -353,7 +445,7 @@ async function runGo(opts, budget) {
 
   const totalSec = (Date.now() - t0) / 1000;
   const parsed = parser.result();
-  const evalRes = evaluateBudget({ mode: "go", tests: parsed.tests, packages: parsed.packages, budget, profile: opts.profile });
+  const evalRes = evaluateBudget({ mode: "go", tests: parsed.tests, subtests: parsed.subtests, packages: parsed.packages, suiteSec: totalSec, budget, profile: opts.profile });
   console.log(formatSummary("go", evalRes, totalSec));
   const goPassed = parsed.tests.filter((t) => !t.failed).length;
   const goFailed = parsed.tests.filter((t) => t.failed).length;
@@ -397,7 +489,7 @@ async function runWeb(opts, budget) {
   } else {
     console.log(`[web-tests] ${parsed.passCount} passed (${parsed.totalSec.toFixed(2)}s)`);
   }
-  const evalRes = evaluateBudget({ mode: "web", tests: parsed.tests, budget, profile: opts.profile });
+  const evalRes = evaluateBudget({ mode: "web", tests: parsed.tests, suiteSec: totalSec, budget, profile: opts.profile });
   console.log(formatSummary("web", evalRes, totalSec));
   const s = parsed.summary;
   console.log(`[test-budget-counts:web] passed=${s.passed ?? "null"} skipped=${s.skipped ?? "null"} failed=${s.failed ?? "null"}`);

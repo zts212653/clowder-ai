@@ -10,6 +10,7 @@ import (
 )
 
 func TestBrowserCallbackLifetime(t *testing.T) {
+	t.Parallel()
 	var got uintptr
 	c := callback(func(a uintptr, _ *wvObject) { got = a })
 	if unsafe.Offsetof(c.table) != 0 {
@@ -28,6 +29,7 @@ func TestBrowserCallbackLifetime(t *testing.T) {
 }
 
 func TestOptionsCrossInterfaceLifetime(t *testing.T) {
+	t.Parallel()
 	opts := newOptions()
 	query := func(c *wvCallback, index int) *wvCallback {
 		var out *wvCallback
@@ -53,6 +55,7 @@ func TestOptionsCrossInterfaceLifetime(t *testing.T) {
 }
 
 func TestBrowserStopDuringStartup(t *testing.T) {
+	t.Parallel()
 	h := browserHost{tabs: map[string]*browserTab{}, bridge: &desktopBridge{}, starting: true}
 	stop := browserCommand{Action: "stop", TabID: "a"}
 	if _, err := h.command(stop); err != nil {
@@ -71,6 +74,7 @@ func TestBrowserStopDuringStartup(t *testing.T) {
 }
 
 func TestBrowserViewportOrder(t *testing.T) {
+	t.Parallel()
 	h := browserHost{}
 	for _, cmd := range []browserCommand{{Action: "hide", Seq: 3}, {Action: "present", Seq: 2}} {
 		if _, err := h.command(cmd); err != nil {
@@ -83,6 +87,7 @@ func TestBrowserViewportOrder(t *testing.T) {
 }
 
 func TestBrowserCapacity(t *testing.T) {
+	t.Parallel()
 	for _, pinned := range []bool{false, true} {
 		h := &browserHost{tabs: map[string]*browserTab{}}
 		for i, id := range []string{"current", "pinned", "other"} {
@@ -114,6 +119,7 @@ func TestBrowserCapacity(t *testing.T) {
 }
 
 func TestEmbeddedBrowserOwnership(t *testing.T) {
+	t.Parallel()
 	h := &browserHost{relayHost: relayHost{selected: map[string]int{}}, bridge: &desktopBridge{}, tabs: map[string]*browserTab{}, starting: true}
 	user := &browserTab{host: h, browserState: browserState{TabID: "user", TopicID: "topic-a"}}
 	h.addTab(user)
@@ -172,6 +178,7 @@ func TestEmbeddedBrowserOwnership(t *testing.T) {
 }
 
 func TestEmbeddedBrowserTopicCollabHoldAndKeepLimit(t *testing.T) {
+	t.Parallel()
 	h := &browserHost{
 		relayHost: relayHost{selected: map[string]int{}},
 		bridge:    &desktopBridge{},
@@ -288,6 +295,7 @@ func TestEmbeddedBrowserTopicCollabHoldAndKeepLimit(t *testing.T) {
 }
 
 func TestEmbeddedBrowserUserTabTopicBinding(t *testing.T) {
+	t.Parallel()
 	h := &browserHost{
 		relayHost: relayHost{selected: map[string]int{}},
 		bridge:    &desktopBridge{},
@@ -330,6 +338,7 @@ func TestEmbeddedBrowserUserTabTopicBinding(t *testing.T) {
 }
 
 func TestEmbeddedBrowserCapacityProtectsBusyTabs(t *testing.T) {
+	t.Parallel()
 	h := &browserHost{tabs: map[string]*browserTab{}, starting: true, bridge: &desktopBridge{}}
 	now := time.Now()
 	add := func(id string, ageSeconds int, mut func(*browserTab)) {

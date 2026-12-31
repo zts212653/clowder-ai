@@ -92,6 +92,7 @@ func TestHostExtensionManifestValidation(t *testing.T) {
 }
 
 func TestBundledPluginsSeedToggleRemoveAndReinstall(t *testing.T) {
+	t.Parallel()
 	bundledDir := t.TempDir()
 	userDir := t.TempDir()
 	reinstallSrc := t.TempDir()
@@ -170,6 +171,7 @@ func TestBundledPluginsSeedToggleRemoveAndReinstall(t *testing.T) {
 }
 
 func TestNewerBundledSeedUpgradesStaleUserCopy(t *testing.T) {
+	t.Parallel()
 	bundledDir := t.TempDir()
 	userDir := t.TempDir()
 	localUpgradeSrc := t.TempDir()
@@ -272,6 +274,7 @@ func TestNewerBundledSeedUpgradesStaleUserCopy(t *testing.T) {
 }
 
 func TestMultipleBundledDirsPreferHigherSemverThenEarlierDir(t *testing.T) {
+	t.Parallel()
 	dirA := t.TempDir()
 	dirB := t.TempDir()
 	userDir := t.TempDir()
@@ -512,6 +515,7 @@ process.stdin.on("end", () => {
 }
 
 func TestExternalDiscoveredIconSanitizationAndInstalledFallback(t *testing.T) {
+	t.Parallel()
 	pngData := "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a})
 	svgData := "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>`))
 	badSVG := "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(`<svg><script>alert(1)</script></svg>`))
@@ -592,6 +596,7 @@ func TestExternalDiscoveredIconSanitizationAndInstalledFallback(t *testing.T) {
 }
 
 func TestHostExtensionSystemCAModeValidationAndToggle(t *testing.T) {
+	t.Parallel()
 	bad := Manifest{
 		SchemaVersion: ExtensionSchemaVer,
 		ID:            "bad-ca",
@@ -648,6 +653,7 @@ func TestHostExtensionSystemCAModeValidationAndToggle(t *testing.T) {
 }
 
 func TestHostExtensionRelayPolicyAggregationAndToggle(t *testing.T) {
+	t.Parallel()
 	pluginsDir := t.TempDir()
 	writePlugin := func(id string, relaySpec *HostRelaySpec) {
 		pdir := filepath.Join(pluginsDir, id)

@@ -15,6 +15,7 @@ import (
 )
 
 func TestDesktopAutoCheck(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	var enabled atomic.Bool
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -106,6 +107,7 @@ func TestDesktopQuitForRelaunchWatchdogForcesExitOnStall(t *testing.T) {
 }
 
 func TestDesktopUpdateChannelSelection(t *testing.T) {
+	t.Parallel()
 	channel := "stable"
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -206,6 +208,7 @@ func TestDesktopTryRestartNowPreparesPlannedRestartBeforeRelaunchAndClearsOnFail
 }
 
 func TestDesktopIdleAutoRestartTriggersOnceAllTopicsSettle(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "clowder.db")
 
 	var workingMu sync.Mutex

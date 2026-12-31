@@ -28,6 +28,7 @@ func openTestStore(t *testing.T) *store.Store {
 }
 
 func TestPricingCatalogAndCustomOverride(t *testing.T) {
+	t.Parallel()
 	p := NewPricer(nil)
 	// Bundled models.dev catalog must resolve major Claude/OpenAI/Gemini models.
 	mp, ok := p.Lookup("claude-sonnet-4-6")
@@ -62,6 +63,7 @@ func TestPricingCatalogAndCustomOverride(t *testing.T) {
 }
 
 func TestSummaryLedgerHeatmapAndCSV(t *testing.T) {
+	t.Parallel()
 	st := openTestStore(t)
 	ctx := context.Background()
 
@@ -416,6 +418,7 @@ func TestQuotaBackgroundRefreshLoopAndSingleflight(t *testing.T) {
 }
 
 func TestPricerTupleLookupCustomPriorityAndCatalogFallback(t *testing.T) {
+	t.Parallel()
 	catalog := NewPricer(nil)
 	bare, ok := catalog.Lookup("deepseek-v4-flash")
 	if !ok || bare.Input <= 0 || bare.Output <= 0 {
@@ -441,6 +444,7 @@ func TestPricerTupleLookupCustomPriorityAndCatalogFallback(t *testing.T) {
 }
 
 func TestTupleUsagePricingDisplayAndFilters(t *testing.T) {
+	t.Parallel()
 	const tuple = `["deepseek-official","deepseek-v4-flash"]`
 	custom := map[string]ModelPrice{"deepseek-official/deepseek-v4-flash": {Input: 1, Output: 2, CacheRead: 0.5, CacheWrite: 0.25}}
 	usage := &store.Usage{Model: tuple, Adapter: "deepseek", InputTokens: 1_000_000, OutputTokens: 500_000, CacheReadTokens: 1_000_000, CacheWriteTokens: 1_000_000}
@@ -608,6 +612,7 @@ func TestComputeTPSAcrossAdaptersAndLegacy(t *testing.T) {
 }
 
 func TestBuildSummaryAndLedgerPreserveDurationMSWithToolAndAPITPS(t *testing.T) {
+	t.Parallel()
 	st := openTestStore(t)
 	ctx := t.Context()
 	codexAg, err := st.CreateAgent(ctx, store.Agent{Name: "codex-cat", DisplayName: "Codex", Adapter: "codex", Model: "gpt-6.3-astra", Available: true})
@@ -739,6 +744,7 @@ func TestSanitizeCSVCell(t *testing.T) {
 }
 
 func TestWriteCSVNeutralizesFormulaInjection(t *testing.T) {
+	t.Parallel()
 	st := openTestStore(t)
 	ctx := context.Background()
 

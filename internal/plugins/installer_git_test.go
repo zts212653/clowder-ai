@@ -60,6 +60,7 @@ func TestInstallerNonInteractiveGitCommandAndEnv(t *testing.T) {
 }
 
 func TestInstallerGitCloneAndLSRemoteLocalRepo(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	srcRepo := filepath.Join(tmp, "src")
 	if err := os.MkdirAll(srcRepo, 0o755); err != nil {
@@ -111,6 +112,7 @@ func TestInstallerGitCloneAndLSRemoteLocalRepo(t *testing.T) {
 }
 
 func TestFetchPluginSourceDirRejectsUNCAndDeviceLocalPaths(t *testing.T) {
+	t.Parallel()
 	mgr := NewManager(t.TempDir(), nil)
 	badPaths := []string{
 		`\\192.0.2.1\share`,

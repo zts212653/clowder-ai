@@ -100,6 +100,7 @@ jobs:
         run: |
           printf 'gomodcache=%s\n' "$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
           printf 'gocache=%s\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          printf 'cache_day=%s\n' "$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
       - name: Cache Go modules
         if: steps.changes.outputs.go == 'true' || (matrix.shard == 'rest' && steps.changes.outputs.release_meta == 'true')
@@ -110,14 +111,21 @@ jobs:
           restore-keys: |
             gomod-${{ runner.os }}-
 
-      - name: Cache Go build artifacts (shard rolling)
-        if: steps.changes.outputs.go == 'true' || (matrix.shard == 'rest' && steps.changes.outputs.release_meta == 'true')
+      - name: Cache Go build artifacts (daily main snapshot)
+        if: steps.changes.outputs.go == 'true' && github.event_name == 'push'
         uses: actions/cache@v4
         with:
           path: ${{ steps.go-cache-dirs.outputs.gocache }}
-          key: gobuild-v2-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          key: gobuild-v3-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ steps.go-cache-dirs.outputs.cache_day }}
+
+      - name: Restore Go build artifacts (read-only on PR or release-meta)
+        if: (steps.changes.outputs.go == 'true' && github.event_name != 'push') || (steps.changes.outputs.go == 'false' && matrix.shard == 'rest' && steps.changes.outputs.release_meta == 'true')
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.go-cache-dirs.outputs.gocache }}
+          key: gobuild-v3-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ steps.go-cache-dirs.outputs.cache_day }}
           restore-keys: |
-            gobuild-v2-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-
+            gobuild-v3-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-
 
       - name: Verify changelog and release metadata
         if: matrix.shard == 'rest' && steps.changes.outputs.go == 'false' && steps.changes.outputs.release_meta == 'true'
@@ -151,7 +159,6 @@ jobs:
               rm -f "$RUNNER_TEMP/clowder-testbin"
               ;;
           esac
-          find "${{ steps.go-cache-dirs.outputs.gocache }}" -type f -mtime +1 -delete 2>/dev/null || true
 
   go-windows-shard:
     permissions:
@@ -160,7 +167,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [server-a, server-b, io, engine, rest]
+        shard: [server-a, server-b, io, engine, data, rest]
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -238,6 +245,7 @@ jobs:
         run: |
           printf 'gomodcache=%s\n' "$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
           printf 'gocache=%s\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          printf 'cache_day=%s\n' "$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
       - name: Cache Go modules
         if: steps.changes.outputs.go == 'true'
@@ -248,14 +256,21 @@ jobs:
           restore-keys: |
             gomod-${{ runner.os }}-
 
-      - name: Cache Go build artifacts (shard rolling)
-        if: steps.changes.outputs.go == 'true'
+      - name: Cache Go build artifacts (daily main snapshot)
+        if: steps.changes.outputs.go == 'true' && github.event_name == 'push'
         uses: actions/cache@v4
         with:
           path: ${{ steps.go-cache-dirs.outputs.gocache }}
-          key: gobuild-v2-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          key: gobuild-v3-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ steps.go-cache-dirs.outputs.cache_day }}
+
+      - name: Restore Go build artifacts (read-only on PR)
+        if: steps.changes.outputs.go == 'true' && github.event_name != 'push'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.go-cache-dirs.outputs.gocache }}
+          key: gobuild-v3-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-${{ steps.go-cache-dirs.outputs.cache_day }}
           restore-keys: |
-            gobuild-v2-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-
+            gobuild-v3-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('go.sum') }}-
 
       - name: Verify Windows installer upgrades
         if: matrix.shard == 'rest' && steps.changes.outputs.nsis == 'true'
@@ -330,11 +345,11 @@ jobs:
           $env:PATHEXT = ".EXE;.CMD;.BAT;.COM"
           switch ("${{ matrix.shard }}") {
             "server-a" {
-              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[A-L]" ./internal/server
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[A-P]" ./internal/server
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
             "server-b" {
-              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[^A-L]" ./internal/server
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 -run "^Test[^A-P]" ./internal/server
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
             "io" {
@@ -343,6 +358,10 @@ jobs:
             }
             "engine" {
               node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -parallel 4 ./internal/engine ./internal/runtime ./internal/plugins ./internal/friends
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            "data" {
+              node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -p 2 -parallel 4 ./internal/store ./internal/memory ./internal/companion ./internal/relay ./internal/storage ./internal/migration
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
             default {
@@ -355,18 +374,13 @@ jobs:
               go build -tags testversion -trimpath -o $prebuilt ./cmd/clowder
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               $env:CLOWDER_TEST_PREBUILT_BIN = $prebuilt
-              $restPkgs = @(go list ./cmd/clowder ./cmd/clowder-desktop ./internal/... | Where-Object { $_ -notmatch '/internal/(server|accounts|library|cliupdate|localserver|engine|runtime|plugins|friends)$' })
+              $restPkgs = @(go list ./cmd/clowder ./cmd/clowder-desktop ./internal/... | Where-Object { $_ -notmatch '/internal/(server|accounts|library|cliupdate|localserver|engine|runtime|plugins|friends|store|memory|companion|relay|storage|migration)$' })
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               node scripts/test-budget.mjs go --profile ci-windows --enforce --github-summary -- -p 2 -parallel 4 @restPkgs
               $testExit = $LASTEXITCODE
               Remove-Item $prebuilt -Force -ErrorAction SilentlyContinue
               if ($testExit -ne 0) { exit $testExit }
             }
-          }
-          $cutoff = (Get-Date).AddDays(-1)
-          $gocache = (go env GOCACHE)
-          if ($gocache -and (Test-Path $gocache)) {
-            Get-ChildItem -Path $gocache -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cutoff } | Remove-Item -Force -ErrorAction SilentlyContinue
           }
 
   go-test-linux-gate:
@@ -497,7 +511,7 @@ jobs:
             pnpm install
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          pnpm test
+          node ../scripts/test-budget.mjs web --profile ci-windows --enforce --github-summary -- tests/*.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   arch-guard:
@@ -708,6 +722,7 @@ jobs:
         run: |
           printf 'gomodcache=%s\n' "$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
           printf 'gocache=%s\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          printf 'cache_day=%s\n' "$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
       - name: Cache Go modules
         uses: actions/cache@v4
@@ -717,14 +732,21 @@ jobs:
           restore-keys: |
             gomod-${{ runner.os }}-
 
-      - name: Cache Go build artifacts (rolling)
+      - name: Cache Go build artifacts (daily main snapshot)
+        if: github.event_name == 'push'
         uses: actions/cache@v4
         with:
           path: ${{ steps.go-cache-dirs.outputs.gocache }}
-          key: gobuild-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          key: gobuild-v3-${{ runner.os }}-macos-${{ hashFiles('go.sum') }}-${{ steps.go-cache-dirs.outputs.cache_day }}
+
+      - name: Restore Go build artifacts (read-only on PR)
+        if: github.event_name != 'push'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.go-cache-dirs.outputs.gocache }}
+          key: gobuild-v3-${{ runner.os }}-macos-${{ hashFiles('go.sum') }}-${{ steps.go-cache-dirs.outputs.cache_day }}
           restore-keys: |
-            gobuild-${{ runner.os }}-${{ hashFiles('go.sum') }}-
-            gobuild-${{ runner.os }}-
+            gobuild-v3-${{ runner.os }}-macos-${{ hashFiles('go.sum') }}-
 
       - name: Vet, build and test macOS packages
         run: |

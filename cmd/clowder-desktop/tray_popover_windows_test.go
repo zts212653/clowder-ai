@@ -163,7 +163,7 @@ func TestWindowsTrayPopoverLifecycleAndPaint(t *testing.T) {
 		Items:       []trayPopoverItem{{TopicID: "t-1", Name: "小满", Preview: "hi", Time: "10:24", Unread: 2, Kind: "friend", IconPNG: avatar}},
 	})
 	waitVisible := func(want bool, msg string) {
-		deadline := time.Now().Add(800 * time.Millisecond)
+		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
 			if pop.isVisible() == want {
 				return

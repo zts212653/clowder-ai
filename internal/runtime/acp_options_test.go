@@ -2,12 +2,15 @@ package runtime
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +30,11 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 		return
 	}
 	defer os.Exit(0)
+
+	sessID := os.Getenv("ACP_OPTIONS_SESSION_ID")
+	if sessID == "" {
+		sessID = "acp-opt-sess"
+	}
 
 	logPath := os.Getenv("ACP_OPTIONS_LOG_FILE")
 	appendRecord := func(method string, params map[string]any) {
@@ -122,7 +130,7 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 					"jsonrpc": "2.0",
 					"id":      req.ID,
 					"result": map[string]any{
-						"sessionId": "acp-opt-sess",
+						"sessionId": sessID,
 						"models": map[string]any{
 							"currentModelId": "",
 							"availableModels": []map[string]any{
@@ -145,7 +153,7 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 					"jsonrpc": "2.0",
 					"id":      req.ID,
 					"result": map[string]any{
-						"sessionId": "acp-opt-sess",
+						"sessionId": sessID,
 						"models": map[string]any{
 							"currentModelId": "glm-5.4",
 							"availableModels": []map[string]any{
@@ -168,7 +176,7 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 					"jsonrpc": "2.0",
 					"id":      req.ID,
 					"result": map[string]any{
-						"sessionId": "acp-opt-sess",
+						"sessionId": sessID,
 						"configOptions": []map[string]any{
 							{
 								"id":           "mode",
@@ -193,7 +201,7 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 					"jsonrpc": "2.0",
 					"id":      req.ID,
 					"result": map[string]any{
-						"sessionId": "acp-opt-sess",
+						"sessionId": sessID,
 						"configOptions": []map[string]any{
 							{
 								"id":           "model",
@@ -209,7 +217,7 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 					"jsonrpc": "2.0",
 					"id":      req.ID,
 					"result": map[string]any{
-						"sessionId": "acp-opt-sess",
+						"sessionId": sessID,
 						"configOptions": []map[string]any{
 							{
 								"id":           "model",
@@ -229,7 +237,7 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 					"jsonrpc": "2.0",
 					"id":      req.ID,
 					"result": map[string]any{
-						"sessionId": "acp-opt-sess",
+						"sessionId": sessID,
 						"configOptions": []map[string]any{
 							{
 								"id":           "thinkingEffort",
@@ -248,7 +256,7 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 					"jsonrpc": "2.0",
 					"id":      req.ID,
 					"result": map[string]any{
-						"sessionId": "acp-opt-sess",
+						"sessionId": sessID,
 						"configOptions": []map[string]any{
 							{
 								"id":           "model",
@@ -422,7 +430,7 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 			switch scenario {
 			case "perm_questionnaire_reject_once":
 				permParams = map[string]any{
-					"sessionId": "acp-opt-sess",
+					"sessionId": sessID,
 					"toolCall": map[string]any{
 						"toolCallId": "choice-1",
 						"title":      "Choose a target",
@@ -438,7 +446,7 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 				}
 			case "perm_questionnaire_cancelled":
 				permParams = map[string]any{
-					"sessionId": "acp-opt-sess",
+					"sessionId": sessID,
 					"toolCall": map[string]any{
 						"toolCallId": "choice-2",
 						"title":      "Choose without reject_once",
@@ -452,7 +460,7 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 				}
 			case "perm_tool_single_allow_once":
 				permParams = map[string]any{
-					"sessionId": "acp-opt-sess",
+					"sessionId": sessID,
 					"toolCall": map[string]any{
 						"toolCallId": "tool-1",
 						"title":      "Run command",
@@ -466,7 +474,7 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 				}
 			case "perm_tool_allow_always":
 				permParams = map[string]any{
-					"sessionId": "acp-opt-sess",
+					"sessionId": sessID,
 					"toolCall": map[string]any{
 						"toolCallId": "tool-2",
 						"title":      "Edit file",
@@ -501,7 +509,7 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 				"jsonrpc": "2.0",
 				"method":  "session/update",
 				"params": map[string]any{
-					"sessionId": "acp-opt-sess",
+					"sessionId": sessID,
 					"update": map[string]any{
 						"sessionUpdate": "agent_message_chunk",
 						"content":       map[string]any{"type": "text", "text": "ok"},
@@ -517,16 +525,33 @@ func TestACPOptionsHelperProcess(t *testing.T) {
 	}
 }
 
+var acpOptionsSessionSeq atomic.Uint64
+
+func captureSessionLogs(sessionTag string) (func() string, func()) {
+	var mu sync.Mutex
+	var buf strings.Builder
+	needle := "session=" + sessionTag
+	stop := applog.AddOutputTapForTest(func(line string) {
+		if slices.Contains(strings.Fields(line), needle) {
+			mu.Lock()
+			buf.WriteString(line)
+			mu.Unlock()
+		}
+	})
+	return func() string { mu.Lock(); defer mu.Unlock(); return buf.String() }, stop
+}
+
 func runACPOptionsScenario(t *testing.T, scenario string, runnerMode string, req RunRequest) ([]acpOptionsTestRecord, []Event, string) {
 	t.Helper()
-	var logBuf bytes.Buffer
-	restoreLog := applog.SetOutputForTest(&logBuf)
-	defer restoreLog()
+	sessID := fmt.Sprintf("opt%d", acpOptionsSessionSeq.Add(1))
+	readLogs, stopLogs := captureSessionLogs(sessID)
+	defer stopLogs()
 
 	logFile := filepath.Join(t.TempDir(), "rpc.jsonl")
 	env := map[string]string{
 		"GO_WANT_ACP_OPTIONS_HELPER": scenario,
 		"ACP_OPTIONS_LOG_FILE":       logFile,
+		"ACP_OPTIONS_SESSION_ID":     sessID,
 	}
 	for k, v := range req.Env {
 		env[k] = v
@@ -571,7 +596,7 @@ func runACPOptionsScenario(t *testing.T, scenario string, runnerMode string, req
 		}
 		records = append(records, rec)
 	}
-	return records, events, logBuf.String()
+	return records, events, readLogs()
 }
 
 func findSetConfigCalls(records []acpOptionsTestRecord, configID string) []string {
@@ -589,9 +614,10 @@ func findSetConfigCalls(records []acpOptionsTestRecord, configID string) []strin
 	return values
 }
 
-// serial: runACPOptionsScenario redirects global applog output
 func TestACPOptionsRefreshConfigOptionsOnModelSwitch(t *testing.T) {
+	t.Parallel()
 	t.Run("applies new-model-only effort xhigh after model switch refreshes configOptions", func(t *testing.T) {
+		t.Parallel()
 		records, events, logs := runACPOptionsScenario(t, "model_switch_refreshes_config", "", RunRequest{
 			Model:           "MiniMax-M4",
 			ReasoningEffort: "xhigh",
@@ -620,6 +646,7 @@ func TestACPOptionsRefreshConfigOptionsOnModelSwitch(t *testing.T) {
 	})
 
 	t.Run("applies max even when old model currentValue was max because refreshed snapshot reset to default", func(t *testing.T) {
+		t.Parallel()
 		records, events, logs := runACPOptionsScenario(t, "model_switch_refreshes_config", "", RunRequest{
 			Model:           "MiniMax-M4",
 			ReasoningEffort: "max",
@@ -638,6 +665,7 @@ func TestACPOptionsRefreshConfigOptionsOnModelSwitch(t *testing.T) {
 	})
 
 	t.Run("preserves existing snapshot when model switch returns empty configOptions array", func(t *testing.T) {
+		t.Parallel()
 		records, events, logs := runACPOptionsScenario(t, "empty_config_options_reply", "", RunRequest{
 			Model:           "MiniMax-M4",
 			ReasoningEffort: "low",
@@ -663,6 +691,7 @@ func TestACPOptionsRefreshConfigOptionsOnModelSwitch(t *testing.T) {
 	})
 
 	t.Run("preserves existing snapshot when model switch omits configOptions field", func(t *testing.T) {
+		t.Parallel()
 		records, _, logs := runACPOptionsScenario(t, "omitted_config_options_reply", "", RunRequest{
 			Model:           "MiniMax-M4",
 			ReasoningEffort: "low",
@@ -676,6 +705,7 @@ func TestACPOptionsRefreshConfigOptionsOnModelSwitch(t *testing.T) {
 	})
 
 	t.Run("refreshes configOptions from session/set_model reply when present", func(t *testing.T) {
+		t.Parallel()
 		records, _, logs := runACPOptionsScenario(t, "flat_set_model_refreshes_config", "", RunRequest{
 			Model:           "MiniMax-M4",
 			ReasoningEffort: "xhigh",
@@ -689,6 +719,7 @@ func TestACPOptionsRefreshConfigOptionsOnModelSwitch(t *testing.T) {
 	})
 
 	t.Run("refreshes configOptions from mode switch before applying effort", func(t *testing.T) {
+		t.Parallel()
 		records, _, logs := runACPOptionsScenario(t, "mode_refreshes_config", "bypass", RunRequest{
 			ReasoningEffort: "xhigh",
 		})
@@ -704,9 +735,10 @@ func TestACPOptionsRefreshConfigOptionsOnModelSwitch(t *testing.T) {
 	})
 }
 
-// serial: runACPOptionsScenario redirects global applog output
 func TestACPOptionsEffortFailureAndMismatchWarnings(t *testing.T) {
+	t.Parallel()
 	t.Run("warns and reports actual effort when set_config_option returns RPC error", func(t *testing.T) {
+		t.Parallel()
 		records, events, logs := runACPOptionsScenario(t, "effort_set_rpc_error", "", RunRequest{
 			Model:           "MiniMax-M4",
 			ReasoningEffort: "xhigh",
@@ -729,6 +761,7 @@ func TestACPOptionsEffortFailureAndMismatchWarnings(t *testing.T) {
 	})
 
 	t.Run("warns and reports actual effort when server reply leaves currentValue unchanged", func(t *testing.T) {
+		t.Parallel()
 		records, events, logs := runACPOptionsScenario(t, "effort_not_applied", "", RunRequest{
 			Model:           "MiniMax-M4",
 			ReasoningEffort: "xhigh",
@@ -751,6 +784,7 @@ func TestACPOptionsEffortFailureAndMismatchWarnings(t *testing.T) {
 	})
 
 	t.Run("warns and reports actual effort when requested effort is unsupported on refreshed model", func(t *testing.T) {
+		t.Parallel()
 		records, events, logs := runACPOptionsScenario(t, "model_switch_refreshes_config", "", RunRequest{
 			Model:           "MiniMax-M4",
 			ReasoningEffort: "ultra",
@@ -773,6 +807,7 @@ func TestACPOptionsEffortFailureAndMismatchWarnings(t *testing.T) {
 	})
 
 	t.Run("warns and keeps current effort when requested low is unsupported", func(t *testing.T) {
+		t.Parallel()
 		records, events, logs := runACPOptionsScenario(t, "effort_low_unsupported", "", RunRequest{
 			ReasoningEffort: "low",
 		})
@@ -794,6 +829,7 @@ func TestACPOptionsEffortFailureAndMismatchWarnings(t *testing.T) {
 	})
 
 	t.Run("reports FromEffort when minimal is downgraded to low on model catalog", func(t *testing.T) {
+		t.Parallel()
 		records, events, _ := runACPOptionsScenario(t, "model_switch_refreshes_config", "", RunRequest{
 			Model:           "glm-5.4",
 			ReasoningEffort: "minimal",
@@ -813,6 +849,7 @@ func TestACPOptionsEffortFailureAndMismatchWarnings(t *testing.T) {
 	})
 
 	t.Run("warns when explicit effort is requested but server exposes no effort configOption", func(t *testing.T) {
+		t.Parallel()
 		_, events, logs := runACPOptionsScenario(t, "effort_option_missing", "", RunRequest{
 			Model:           "MiniMax-M4",
 			ReasoningEffort: "xhigh",
@@ -839,12 +876,11 @@ func extractPermissionOutcome(t *testing.T, reply map[string]any) (outcome strin
 	return outcome, optionID
 }
 
-// serial: redirects global applog output
 func TestBuildACPPermissionReply(t *testing.T) {
+	t.Parallel()
 	t.Run("rejects multi-choice questionnaire with reject_once instead of auto-picking first option", func(t *testing.T) {
-		var logBuf bytes.Buffer
-		restore := applog.SetOutputForTest(&logBuf)
-		defer restore()
+		readLogs, stop := captureSessionLogs("mvs_1234")
+		defer stop()
 
 		params := json.RawMessage(`{
 			"sessionId": "mvs_1234567890",
@@ -860,7 +896,7 @@ func TestBuildACPPermissionReply(t *testing.T) {
 		if outcome != "selected" || optID != "opt-cancel" {
 			t.Fatalf("got outcome=%q optionId=%q, want selected/opt-cancel", outcome, optID)
 		}
-		logs := logBuf.String()
+		logs := readLogs()
 		for _, want := range []string{
 			"acp.permission_questionnaire_rejected",
 			"session=mvs_1234",
@@ -906,15 +942,14 @@ func TestBuildACPPermissionReply(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				var logBuf bytes.Buffer
-				restore := applog.SetOutputForTest(&logBuf)
-				defer restore()
+				readLogs, stop := captureSessionLogs("sess-fal")
+				defer stop()
 
 				outcome, optID := extractPermissionOutcome(t, buildACPPermissionReply("sess-fallback-9999", json.RawMessage(tc.params)))
 				if outcome != "cancelled" || optID != "" {
 					t.Fatalf("got outcome=%q optionId=%q, want cancelled/empty", outcome, optID)
 				}
-				logs := logBuf.String()
+				logs := readLogs()
 				for _, want := range []string{
 					"acp.permission_questionnaire_rejected",
 					"session=sess-fal",
@@ -933,9 +968,8 @@ func TestBuildACPPermissionReply(t *testing.T) {
 	})
 
 	t.Run("auto-approves normal single allow_once tool permission", func(t *testing.T) {
-		var logBuf bytes.Buffer
-		restore := applog.SetOutputForTest(&logBuf)
-		defer restore()
+		readLogs, stop := captureSessionLogs("dsh-sess-1")
+		defer stop()
 
 		params := json.RawMessage(`{
 			"sessionId": "dsh-sess-1",
@@ -949,15 +983,14 @@ func TestBuildACPPermissionReply(t *testing.T) {
 		if outcome != "selected" || optID != "allow-1" {
 			t.Fatalf("got outcome=%q optionId=%q, want selected/allow-1", outcome, optID)
 		}
-		if strings.Contains(logBuf.String(), "acp.permission_questionnaire_rejected") {
-			t.Fatalf("unexpected questionnaire rejection log: %q", logBuf.String())
+		if logs := readLogs(); strings.Contains(logs, "acp.permission_questionnaire_rejected") {
+			t.Fatalf("unexpected questionnaire rejection log: %q", logs)
 		}
 	})
 
 	t.Run("auto-approves tool permission containing allow_always even with multiple allow_once", func(t *testing.T) {
-		var logBuf bytes.Buffer
-		restore := applog.SetOutputForTest(&logBuf)
-		defer restore()
+		readLogs, stop := captureSessionLogs("tool-sess")
+		defer stop()
 
 		params := json.RawMessage(`{
 			"sessionId": "tool-sess",
@@ -973,8 +1006,8 @@ func TestBuildACPPermissionReply(t *testing.T) {
 		if outcome != "selected" || optID != "always-1" {
 			t.Fatalf("got outcome=%q optionId=%q, want selected/always-1", outcome, optID)
 		}
-		if strings.Contains(logBuf.String(), "acp.permission_questionnaire_rejected") {
-			t.Fatalf("unexpected questionnaire rejection log: %q", logBuf.String())
+		if logs := readLogs(); strings.Contains(logs, "acp.permission_questionnaire_rejected") {
+			t.Fatalf("unexpected questionnaire rejection log: %q", logs)
 		}
 	})
 
@@ -1002,8 +1035,8 @@ func TestBuildACPPermissionReply(t *testing.T) {
 	})
 }
 
-// serial: runACPOptionsScenario redirects global applog output
 func TestACPRunnerPermissionQuestionnaireFallback(t *testing.T) {
+	t.Parallel()
 	findPermReply := func(t *testing.T, records []acpOptionsTestRecord) (string, string) {
 		t.Helper()
 		for _, rec := range records {
@@ -1016,6 +1049,7 @@ func TestACPRunnerPermissionQuestionnaireFallback(t *testing.T) {
 	}
 
 	t.Run("multi-choice questionnaire returns reject_once over JSON-RPC", func(t *testing.T) {
+		t.Parallel()
 		records, _, logs := runACPOptionsScenario(t, "perm_questionnaire_reject_once", "", RunRequest{})
 		outcome, optID := findPermReply(t, records)
 		if outcome != "selected" || optID != "choice-cancel" {
@@ -1027,6 +1061,7 @@ func TestACPRunnerPermissionQuestionnaireFallback(t *testing.T) {
 	})
 
 	t.Run("multi-choice questionnaire without reject_once returns cancelled over JSON-RPC", func(t *testing.T) {
+		t.Parallel()
 		records, _, logs := runACPOptionsScenario(t, "perm_questionnaire_cancelled", "", RunRequest{})
 		outcome, optID := findPermReply(t, records)
 		if outcome != "cancelled" || optID != "" {
@@ -1038,6 +1073,7 @@ func TestACPRunnerPermissionQuestionnaireFallback(t *testing.T) {
 	})
 
 	t.Run("single allow_once tool permission still auto-approves over JSON-RPC", func(t *testing.T) {
+		t.Parallel()
 		records, _, logs := runACPOptionsScenario(t, "perm_tool_single_allow_once", "", RunRequest{})
 		outcome, optID := findPermReply(t, records)
 		if outcome != "selected" || optID != "allow-1" {
@@ -1049,6 +1085,7 @@ func TestACPRunnerPermissionQuestionnaireFallback(t *testing.T) {
 	})
 
 	t.Run("allow_always tool permission still auto-approves over JSON-RPC", func(t *testing.T) {
+		t.Parallel()
 		records, _, logs := runACPOptionsScenario(t, "perm_tool_allow_always", "", RunRequest{})
 		outcome, optID := findPermReply(t, records)
 		if outcome != "selected" || optID != "allow-always-1" {
@@ -1060,8 +1097,8 @@ func TestACPRunnerPermissionQuestionnaireFallback(t *testing.T) {
 	})
 }
 
-// serial: runACPOptionsScenario redirects global applog output
 func TestFallbackACPDefaultModel(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		rawMeta   string
@@ -1133,47 +1170,51 @@ func TestFallbackACPDefaultModel(t *testing.T) {
 	}
 }
 
-// serial: runACPOptionsScenario redirects global applog output
 func TestACPRunnerPromptTriggerMeta(t *testing.T) {
+	t.Parallel()
 	trig := &TriggerMeta{
 		MessageID: "m-1", TopicID: "t-1", Channel: "public",
 		SenderType: "user", SenderName: "刘政东", Content: "@gemini 画一只猫", ExplicitMention: true,
 	}
 	for _, tc := range []struct {
+		name     string
 		scenario string
 		trigger  *TriggerMeta
 		wantMeta bool
 	}{
-		{"default", trig, false},
-		{"trigger_meta", nil, false},
-		{"trigger_meta", trig, true},
+		{"unsupported", "default", trig, false},
+		{"no_trigger", "trigger_meta", nil, false},
+		{"supported_with_trigger", "trigger_meta", trig, true},
 	} {
-		records, _, _ := runACPOptionsScenario(t, tc.scenario, "", RunRequest{Trigger: tc.trigger})
-		var params map[string]any
-		for _, rec := range records {
-			if rec.Method == "session/prompt" {
-				params = rec.Params
-				break
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			records, _, _ := runACPOptionsScenario(t, tc.scenario, "", RunRequest{Trigger: tc.trigger})
+			var params map[string]any
+			for _, rec := range records {
+				if rec.Method == "session/prompt" {
+					params = rec.Params
+					break
+				}
 			}
-		}
-		if params == nil {
-			t.Fatalf("%s: missing session/prompt", tc.scenario)
-		}
-		rawMeta, exists := params["_meta"]
-		if !tc.wantMeta {
-			if exists {
-				t.Errorf("%s: expected no _meta, got %+v", tc.scenario, rawMeta)
+			if params == nil {
+				t.Fatalf("%s: missing session/prompt", tc.scenario)
 			}
-			continue
-		}
-		meta, _ := rawMeta.(map[string]any)
-		clowderMeta, _ := meta["clowder"].(map[string]any)
-		got, _ := clowderMeta["trigger"].(map[string]any)
-		if got["messageId"] != "m-1" || got["topicId"] != "t-1" || got["channel"] != "public" ||
-			got["senderType"] != "user" || got["senderName"] != "刘政东" || got["content"] != trig.Content ||
-			got["explicitMention"] != true || got["groupMention"] != false {
-			t.Errorf("unexpected _meta.clowder.trigger: %+v", got)
-		}
+			rawMeta, exists := params["_meta"]
+			if !tc.wantMeta {
+				if exists {
+					t.Errorf("%s: expected no _meta, got %+v", tc.scenario, rawMeta)
+				}
+				return
+			}
+			meta, _ := rawMeta.(map[string]any)
+			clowderMeta, _ := meta["clowder"].(map[string]any)
+			got, _ := clowderMeta["trigger"].(map[string]any)
+			if got["messageId"] != "m-1" || got["topicId"] != "t-1" || got["channel"] != "public" ||
+				got["senderType"] != "user" || got["senderName"] != "刘政东" || got["content"] != trig.Content ||
+				got["explicitMention"] != true || got["groupMention"] != false {
+				t.Errorf("unexpected _meta.clowder.trigger: %+v", got)
+			}
+		})
 	}
 }
 
@@ -1206,9 +1247,10 @@ func TestResolveACPModelOptionSlugAndCase(t *testing.T) {
 	}
 }
 
-// serial: redirects global applog output
 func TestACPOptionsModelSwitchValidation(t *testing.T) {
+	t.Parallel()
 	t.Run("resolves bare model ID to provider-prefixed configOption value", func(t *testing.T) {
+		t.Parallel()
 		records, events, _ := runACPOptionsScenario(t, "prefixed_catalog", "", RunRequest{
 			Model: "alpha-pro-v1",
 		})
@@ -1240,6 +1282,7 @@ func TestACPOptionsModelSwitchValidation(t *testing.T) {
 		{"unapplied reply falls back to actual model", "model_not_applied", "acp.model_not_applied"},
 	} {
 		t.Run("non-strict "+tc.name, func(t *testing.T) {
+			t.Parallel()
 			_, events, logs := runACPOptionsScenario(t, tc.scenario, "", RunRequest{Model: "MiniMax-M4"})
 			if !strings.Contains(logs, tc.wantLog) {
 				t.Fatalf("expected %s in logs, got %q", tc.wantLog, logs)
@@ -1260,23 +1303,27 @@ func TestACPOptionsModelSwitchValidation(t *testing.T) {
 		})
 	}
 
-	t.Run("strict forwards unlisted custom-provider model when server accepts switch", func(t *testing.T) {
+	runStrict := func(t *testing.T, scenario, model string) (RunHandle, string, error) {
+		t.Helper()
 		logFile := filepath.Join(t.TempDir(), "rpc.jsonl")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		t.Cleanup(cancel)
 		runner := &ACPRunner{
 			Binary:                    os.Args[0],
 			Args:                      []string{"-test.run=^TestACPOptionsHelperProcess$"},
 			RequireModelOptionSuccess: true,
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		handle, err := runner.Run(ctx, RunRequest{
+		h, err := runner.Run(ctx, RunRequest{
 			Prompt: "hello",
-			Model:  "custom-provider/dynamic-model",
-			Env: map[string]string{
-				"GO_WANT_ACP_OPTIONS_HELPER": "prefixed_catalog",
-				"ACP_OPTIONS_LOG_FILE":       logFile,
-			},
+			Model:  model,
+			Env:    map[string]string{"GO_WANT_ACP_OPTIONS_HELPER": scenario, "ACP_OPTIONS_LOG_FILE": logFile},
 		})
+		return h, logFile, err
+	}
+
+	t.Run("strict forwards unlisted custom-provider model when server accepts switch", func(t *testing.T) {
+		t.Parallel()
+		handle, logFile, err := runStrict(t, "prefixed_catalog", "custom-provider/dynamic-model")
 		if err != nil {
 			t.Fatalf("expected unlisted custom-provider model to succeed when server applies it, got %v", err)
 		}
@@ -1302,30 +1349,14 @@ func TestACPOptionsModelSwitchValidation(t *testing.T) {
 	})
 
 	for _, tc := range []struct {
-		name     string
-		scenario string
-		model    string
+		name, scenario, model string
 	}{
 		{"rpc error", "model_set_rpc_error", "MiniMax-M4"},
 		{"unapplied reply", "model_not_applied", "MiniMax-M4"},
 	} {
 		t.Run("strict fails fast on "+tc.name, func(t *testing.T) {
-			logFile := filepath.Join(t.TempDir(), "rpc.jsonl")
-			runner := &ACPRunner{
-				Binary:                    os.Args[0],
-				Args:                      []string{"-test.run=^TestACPOptionsHelperProcess$"},
-				RequireModelOptionSuccess: true,
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			_, err := runner.Run(ctx, RunRequest{
-				Prompt: "hello",
-				Model:  tc.model,
-				Env: map[string]string{
-					"GO_WANT_ACP_OPTIONS_HELPER": tc.scenario,
-					"ACP_OPTIONS_LOG_FILE":       logFile,
-				},
-			})
+			t.Parallel()
+			_, logFile, err := runStrict(t, tc.scenario, tc.model)
 			if err == nil || !strings.Contains(err.Error(), "model switch failed") {
 				t.Fatalf("expected model switch failed error, got %v", err)
 			}

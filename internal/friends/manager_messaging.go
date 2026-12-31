@@ -331,7 +331,7 @@ func (m *Manager) dispatchViaRelay(
 		return nil, ViaOffline, 0, "", ErrFriendOffline
 	}
 	if waitForRelay && !m.relayMgr.Status().Connected {
-		waitDeadline := time.Now().Add(relayConnectWaitTimeout)
+		waitDeadline := time.Now().Add(m.relayConnectWaitDur())
 		for time.Now().Before(waitDeadline) {
 			if m.relayMgr.Status().Connected {
 				break

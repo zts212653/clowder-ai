@@ -120,6 +120,12 @@ func startProbeCmd(ctx context.Context, binPath string, args ...string) (*exec.C
 	cmd := exec.CommandContext(ctx, execBin, execArgs...)
 	cmd.Env = WithAgyAutoUpdateDisabledIfAgy(binPath, probeEnvForContext(ctx))
 	configureProcessGroup(cmd)
+	if goruntime.GOOS != "windows" && cmd.Cancel != nil {
+		cmd.Cancel = func() error {
+			killProcessTreeNow(cmd)
+			return nil
+		}
+	}
 	cleanup := func() {
 		killProcessTreeNow(cmd)
 		_ = cmd.Wait()

@@ -91,6 +91,7 @@ func TestFormatBadgeLabelAndTooltip(t *testing.T) {
 }
 
 func TestWailsBadgeControllerDarwinAndWindowsBehavior(t *testing.T) {
+	t.Parallel()
 	plat := &fakePlatformDockBadge{}
 	tray := &fakeTrayBadgeTarget{}
 	ctrl := &wailsBadgeController{
@@ -191,6 +192,7 @@ func TestBadgeClearAndRestore(t *testing.T) {
 }
 
 func TestRenderBadgePNG(t *testing.T) {
+	t.Parallel()
 	for _, label := range []string{"1", "8", "10", "88", "99", "99+"} {
 		data, err := renderBadgePNG(label)
 		if err != nil {
@@ -235,6 +237,7 @@ func TestRenderBadgePNG(t *testing.T) {
 }
 
 func TestDesktopBridgeBadgeEndpoint(t *testing.T) {
+	t.Parallel()
 	fn := &fakeNotifier{perm: permGranted}
 	b, err := startDesktopBridge("http://127.0.0.1:3030", fn, nil)
 	if err != nil {
@@ -312,6 +315,7 @@ func TestDesktopBridgeBadgeEndpoint(t *testing.T) {
 }
 
 func TestSmallBadgePNG(t *testing.T) {
+	t.Parallel()
 	coverage := func(img image.Image) float64 {
 		bounds := img.Bounds()
 		var total float64

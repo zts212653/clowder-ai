@@ -140,6 +140,7 @@ func TestDesktopReloadWindowURLRestoresBootstrapAndBustsCache(t *testing.T) {
 }
 
 func TestParseHexRGB(t *testing.T) {
+	t.Parallel()
 	r, g, b, err := parseHexRGB("#f5f1ea")
 	if err != nil || r != 0xf5 || g != 0xf1 || b != 0xea {
 		t.Fatalf("parseHexRGB(#f5f1ea) = (%d,%d,%d,%v)", r, g, b, err)
@@ -153,6 +154,7 @@ func TestParseHexRGB(t *testing.T) {
 }
 
 func TestDesktopBridgeWindowControlEndpointsAndSSE(t *testing.T) {
+	t.Parallel()
 	br, err := startDesktopBridge("http://127.0.0.1:4190", nil, nil)
 	if err != nil {
 		t.Fatalf("startDesktopBridge: %v", err)

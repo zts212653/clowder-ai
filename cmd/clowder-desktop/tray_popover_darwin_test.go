@@ -26,8 +26,8 @@ func TestDarwinTrayPopoverConcurrentLifecycleAndLateCallbacks(t *testing.T) {
 	realPop.Close()
 
 	for range 25 {
-		var freed, watchPostClose atomic.Bool
-		var uafHits, closes, postCloseHooks atomic.Int32
+		var freed atomic.Bool
+		var uafHits, closes, postCloseSelects atomic.Int32
 		dummy := new(int)
 		checkNative := func(native unsafe.Pointer) {
 			if native == nil || freed.Load() {
@@ -46,14 +46,13 @@ func TestDarwinTrayPopoverConcurrentLifecycleAndLateCallbacks(t *testing.T) {
 				freed.Store(true)
 			},
 		}}
-		onHook := func() {
-			if watchPostClose.Load() {
-				postCloseHooks.Add(1)
-			}
-		}
 		p.Attach(nil, trayPopoverHooks{
-			OnSelectTopic:   func(string) { onHook() },
-			OnTogglePrivacy: onHook,
+			OnSelectTopic: func(id string) {
+				if id == "post-close" {
+					postCloseSelects.Add(1)
+				}
+			},
+			OnTogglePrivacy: func() {},
 		})
 		hid := p.handleID
 		if hid == 0 {
@@ -69,7 +68,7 @@ func TestDarwinTrayPopoverConcurrentLifecycleAndLateCallbacks(t *testing.T) {
 				<-start
 				for range 30 {
 					if idx == 4 {
-						dispatchDarwinTrayPopoverSelect(hid, "t-1")
+						dispatchDarwinTrayPopoverSelect(hid, "pre-close")
 						dispatchDarwinTrayPopoverTogglePrivacy(hid)
 					} else {
 						p.Update(state)
@@ -89,17 +88,37 @@ func TestDarwinTrayPopoverConcurrentLifecycleAndLateCallbacks(t *testing.T) {
 		wg.Wait()
 
 		// Late callbacks and native ops after Close must be safe no-ops without panicking.
-		time.Sleep(2 * time.Millisecond)
-		watchPostClose.Store(true)
-		dispatchDarwinTrayPopoverSelect(hid, "t-1")
+		dispatchDarwinTrayPopoverSelect(hid, "post-close")
 		dispatchDarwinTrayPopoverTogglePrivacy(hid)
 		p.Update(state)
 		p.Hide()
 		time.Sleep(2 * time.Millisecond)
 
-		if uafHits.Load() != 0 || closes.Load() != 1 || postCloseHooks.Load() != 0 || lookupDarwinTrayPopover(hid) != nil {
-			t.Fatalf("lifecycle invariant broken: uaf=%d closes=%d postCloseHooks=%d leaked=%v",
-				uafHits.Load(), closes.Load(), postCloseHooks.Load(), lookupDarwinTrayPopover(hid) != nil)
+		if uafHits.Load() != 0 || closes.Load() != 1 || postCloseSelects.Load() != 0 || lookupDarwinTrayPopover(hid) != nil {
+			t.Fatalf("lifecycle invariant broken: uaf=%d closes=%d postCloseSelects=%d leaked=%v",
+				uafHits.Load(), closes.Load(), postCloseSelects.Load(), lookupDarwinTrayPopover(hid) != nil)
 		}
+	}
+
+	// Deterministic post-close hook suppression (zero pre-close goroutines in flight).
+	var lateHooks atomic.Int32
+	dummy := new(int)
+	p := &darwinTrayPopover{ops: darwinTrayPopoverNativeOps{
+		create: func(uintptr) unsafe.Pointer { return unsafe.Pointer(dummy) },
+		update: func(unsafe.Pointer, []byte) {},
+		hide:   func(unsafe.Pointer) {},
+		close:  func(unsafe.Pointer) {},
+	}}
+	p.Attach(nil, trayPopoverHooks{
+		OnSelectTopic:   func(string) { lateHooks.Add(1) },
+		OnTogglePrivacy: func() { lateHooks.Add(1) },
+	})
+	hid := p.handleID
+	p.Close()
+	dispatchDarwinTrayPopoverSelect(hid, "t-1")
+	dispatchDarwinTrayPopoverTogglePrivacy(hid)
+	time.Sleep(5 * time.Millisecond)
+	if lateHooks.Load() != 0 || lookupDarwinTrayPopover(hid) != nil {
+		t.Fatalf("post-close hook fired: lateHooks=%d leaked=%v", lateHooks.Load(), lookupDarwinTrayPopover(hid) != nil)
 	}
 }

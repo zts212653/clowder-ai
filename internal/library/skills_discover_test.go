@@ -34,6 +34,7 @@ func writeTestSkillDir(t *testing.T, dir, skillMD string, extra map[string]strin
 }
 
 func TestSkillsDiscoverIdenticalDiffAndNonNilJSON(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	claudeSkills := filepath.Join(home, ".claude", "skills")
@@ -129,6 +130,7 @@ func TestSkillsDiscoverPreviewTruncationAndSafety(t *testing.T) {
 }
 
 func TestSkillsDiscoverPartialTakeoverBackupAndLibraryReadOnlyDiff(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	claudeSkills := filepath.Join(home, ".claude", "skills")
@@ -275,6 +277,7 @@ func TestSkillsDiscoverSymlinkSamePhysicalDirFastPath(t *testing.T) {
 }
 
 func TestSkillsDiscoverHelperFileEditInvalidatesFingerprint(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	libDir := filepath.Join(home, ".clowder-l", "library")
 	claudeSkills := filepath.Join(home, ".claude", "skills")

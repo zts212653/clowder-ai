@@ -10,6 +10,7 @@ import (
 )
 
 func TestWindowsAppIconManagerReplacesAndCleansUpHandles(t *testing.T) {
+	t.Parallel()
 	var nextID uintptr = 100
 	var applied [][2]w32.HICON
 	var destroyed []w32.HICON
@@ -57,6 +58,7 @@ func TestWindowsAppIconManagerReplacesAndCleansUpHandles(t *testing.T) {
 }
 
 func TestWindowsAppIconManagerDestroysBigOnSmallFailure(t *testing.T) {
+	t.Parallel()
 	var destroyed []w32.HICON
 	mgr := &windowsAppIconManager{
 		createBig:   func(_ []byte) (w32.HICON, error) { return w32.HICON(777), nil },

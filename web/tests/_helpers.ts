@@ -1,3 +1,4 @@
+import { after } from "node:test";
 import { createServer, type ViteDevServer } from "vite";
 import type { Agent, Approval, Message, Project, Topic } from "../src/lib/api.ts";
 
@@ -175,8 +176,18 @@ export function installGlobals(patch: Record<string, unknown>): () => void {
   };
 }
 
+let sharedVite: Promise<ViteDevServer> | null = null;
+let sharedViteUses = 0;
+
+after(async () => {
+  const p = sharedVite;
+  sharedVite = null;
+  sharedViteUses = 0;
+  if (p) await p.then((v) => v.close()).catch(() => {});
+});
+
 export async function withViteSSR<T>(fn: (vite: ViteDevServer) => Promise<T>): Promise<T> {
-  const vite = await createServer({
+  sharedVite ??= createServer({
     configFile: false,
     appType: "custom",
     publicDir: false,
@@ -195,11 +206,9 @@ export async function withViteSSR<T>(fn: (vite: ViteDevServer) => Promise<T>): P
       },
     }],
   });
-  try {
-    return await fn(vite);
-  } finally {
-    await vite.close();
-  }
+  const vite = await sharedVite;
+  if (sharedViteUses++ > 0) vite.moduleGraph.invalidateAll();
+  return await fn(vite);
 }
 
 export function createMinimalReactDom(opts?: { getElementById?: (id: string) => unknown }) {

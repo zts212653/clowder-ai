@@ -16,6 +16,7 @@ import (
 )
 
 func TestNormalizeAuthBrowserRequestAndHelpers(t *testing.T) {
+	t.Parallel()
 	req, origin, host, err := normalizeAuthBrowserRequest(authBrowserRequest{
 		LoginURL:        "https://forge.example.com/project/download",
 		StorageKeys:     []string{"token", " token "},
@@ -49,6 +50,7 @@ func TestNormalizeAuthBrowserRequestAndHelpers(t *testing.T) {
 }
 
 func TestDesktopUpdaterPluginAuthRequiredAndInteractiveCapture(t *testing.T) {
+	t.Parallel()
 	nodePath := findNodeForDesktopTest(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -178,6 +180,7 @@ process.stdin.on("end", () => {
 }
 
 func TestDesktopUpdaterDownloadAuthRequiredTransitionsCleanlyAndClearsSession(t *testing.T) {
+	t.Parallel()
 	nodePath := findNodeForDesktopTest(t)
 	pluginsDir := filepath.Join(t.TempDir(), "plugins")
 	pluginDir := filepath.Join(pluginsDir, "custom-upd")

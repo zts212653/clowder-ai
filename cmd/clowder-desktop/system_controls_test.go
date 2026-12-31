@@ -14,6 +14,7 @@ import (
 )
 
 func TestDesktopBridgeSystemRoutes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "clowder.db")
 	shell := &desktopShell{dataPath: dbPath}

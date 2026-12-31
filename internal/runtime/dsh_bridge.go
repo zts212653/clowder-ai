@@ -143,7 +143,11 @@ func runDSH(ctx context.Context, req RunRequest, base *ACPRunner, plan dshLaunch
 		}
 		return h, nil
 	}
-	root, err := os.UserCacheDir()
+	root := plan.cacheDir
+	var err error
+	if root == "" {
+		root, err = os.UserCacheDir()
+	}
 	var patch string
 	if err == nil {
 		patch, err = writeDSHPatch(filepath.Join(root, "clowder", "dsh-bridge"), plan.overlay, plan.acpConfig)

@@ -13,33 +13,29 @@ import {
 
 const SRC_DIR = path.resolve(import.meta.dirname, "../src");
 
-function walkFiles(dir: string, exts: string[]): string[] {
-  const out: string[] = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      out.push(...walkFiles(full, exts));
-    } else if (exts.some((ext) => entry.name.endsWith(ext))) {
-      out.push(full);
-    }
-  }
-  return out.sort();
+function listTsxRelPaths(): string[] {
+  return (fs.readdirSync(SRC_DIR, { recursive: true }) as string[])
+    .filter((p) => typeof p === "string" && p.endsWith(".tsx"))
+    .map((p) => p.split(path.sep).join("/"))
+    .sort();
 }
 
-function relSrc(filePath: string): string {
-  return path.relative(SRC_DIR, filePath).split(path.sep).join("/");
-}
+const parsedSourceCache = new Map<string, ts.SourceFile>();
 
-function parseSource(relPath: string): ts.SourceFile {
+function parseSource(relPath: string, preReadText?: string): ts.SourceFile {
+  const cached = parsedSourceCache.get(relPath);
+  if (cached) return cached;
   const full = path.join(SRC_DIR, relPath);
-  const text = fs.readFileSync(full, "utf8");
-  return ts.createSourceFile(
+  const text = preReadText ?? fs.readFileSync(full, "utf8");
+  const sf = ts.createSourceFile(
     full,
     text,
     ts.ScriptTarget.Latest,
     true,
     full.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
+  parsedSourceCache.set(relPath, sf);
+  return sf;
 }
 
 function calleeName(expr: ts.Expression): string {
@@ -360,10 +356,11 @@ function exprReferencesApprovedDispatcher(expr: ts.Expression): boolean {
 test("AST guard: every onContextMenu handler routes through unified dispatchers (no bare stopPropagation or rogue popups)", () => {
   const violations: string[] = [];
 
-  for (const file of walkFiles(SRC_DIR, [".tsx"])) {
-    const rel = relSrc(file);
+  for (const rel of listTsxRelPaths()) {
     if (ALLOWED_SELF_SUPPRESS_CONTEXT_MENU_HOSTS.has(rel)) continue;
-    const sf = parseSource(rel);
+    const text = fs.readFileSync(path.join(SRC_DIR, rel), "utf8");
+    if (!text.includes("onContextMenu")) continue;
+    const sf = parseSource(rel, text);
 
     const visit = (n: ts.Node) => {
       if (ts.isJsxAttribute(n) && ts.isIdentifier(n.name) && n.name.text === "onContextMenu") {

@@ -102,6 +102,7 @@ func TestParseDarwinRunningApps(t *testing.T) {
 }
 
 func TestParseWindowsHelpers(t *testing.T) {
+	t.Parallel()
 	regOut := `
 HKEY_CURRENT_USER\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice
     ProgId    REG_SZ    MSEdgeHTM

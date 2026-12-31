@@ -69,7 +69,7 @@ func writeAntigravityTestGenMetaDB(t *testing.T, dbPath string, rows map[int64][
 		t.Fatalf("open test sqlite: %v", err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL DEFAULT 0)`); err != nil {
+	if _, err := db.Exec(`PRAGMA synchronous=OFF; PRAGMA journal_mode=MEMORY; CREATE TABLE IF NOT EXISTS gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL DEFAULT 0)`); err != nil {
 		t.Fatalf("create gen_metadata table: %v", err)
 	}
 	for idx, blob := range rows {

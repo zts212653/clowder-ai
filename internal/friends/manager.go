@@ -61,6 +61,7 @@ type Manager struct {
 	newThreadRateLimit    int
 	newThreadRateWindow   time.Duration
 	sendOfflineRetryDelay time.Duration
+	relayConnectWait      time.Duration
 
 	dataDir        string
 	attachmentsDir string

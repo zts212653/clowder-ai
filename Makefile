@@ -8,6 +8,7 @@ LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.bui
 INSTALL_DIR ?= $(HOME)/.local/bin
 WAILS3  ?= $(or $(shell command -v wails3 2>/dev/null),$(wildcard $(shell go env GOPATH)/bin/wails3),go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0)
 SKIP_WEB_BUILD ?= 0
+TEST_BUDGET_ENFORCE ?= 1
 WEB_BUILD_DEP := $(if $(filter 1 true yes,$(SKIP_WEB_BUILD)),,build-web)
 HOST_ARCH := $(shell go env GOARCH)
 MAC_ARCH ?= $(HOST_ARCH)

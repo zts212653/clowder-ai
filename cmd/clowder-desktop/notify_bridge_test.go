@@ -67,6 +67,7 @@ func (f *fakeNotifier) OpenSettings() error {
 }
 
 func TestDesktopBridgeWindowURLAndAuth(t *testing.T) {
+	t.Parallel()
 	fn := &fakeNotifier{perm: permDefault, requestResult: permGranted, canOpenSettings: true}
 	focused := false
 	b, err := startDesktopBridge("http://127.0.0.1:3030", fn, func() { focused = true })
@@ -307,6 +308,7 @@ func (f *fakeDesktopUpdateHandler) OpenReleasePage() error {
 }
 
 func TestDesktopBridgeUpdateEndpointsAndSSE(t *testing.T) {
+	t.Parallel()
 	fn := &fakeNotifier{perm: permGranted}
 	b, err := startDesktopBridge("http://127.0.0.1:3030", fn, nil)
 	if err != nil {
@@ -414,6 +416,7 @@ func TestDesktopBridgeUpdateEndpointsAndSSE(t *testing.T) {
 }
 
 func TestDesktopBridgeOpenExternalURL(t *testing.T) {
+	t.Parallel()
 	fn := &fakeNotifier{perm: permGranted}
 	b, err := startDesktopBridge("http://127.0.0.1:3030", fn, nil)
 	if err != nil {

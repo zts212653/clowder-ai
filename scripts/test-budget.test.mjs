@@ -18,28 +18,35 @@ const SAMPLE_BUDGET = {
   go: {
     maxTestSec: 4,
     maxPackageSec: 40,
+    maxPackageSerialSec: 6,
     allowSlowTests: {
       "cmd/clowder::TestHotReload": 10,
     },
     allowSlowPackages: {
       "internal/server": 70,
     },
+    allowSerialPackages: {
+      "internal/server": 12,
+    },
   },
   web: {
     maxTestSec: 1.5,
+    maxSuiteSec: 5.0,
     allowSlowTests: {},
   },
 };
 
-test("createGoStreamParser extracts top-level tests, skips subtests & cached packages, and surfaces failure logs", () => {
+test("createGoStreamParser extracts top-level tests, tracks subtests, skips cached packages, and surfaces failure logs", () => {
   const failLogs = [];
   const donePkgs = [];
   const p = createGoStreamParser("github.com/meow-club/clowder-ai-air/");
   const events = [
+    { Action: "pause", Package: "github.com/meow-club/clowder-ai-air/internal/store", Test: "TestFast" },
     { Action: "pass", Package: "github.com/meow-club/clowder-ai-air/internal/store", Test: "TestFast/sub1", Elapsed: 9.5 },
     { Action: "skip", Package: "github.com/meow-club/clowder-ai-air/internal/store", Test: "TestFast/skipsub", Elapsed: 0 },
     { Action: "skip", Package: "github.com/meow-club/clowder-ai-air/internal/store", Test: "TestSkippedTop", Elapsed: 0 },
     { Action: "pass", Package: "github.com/meow-club/clowder-ai-air/internal/store", Test: "TestFast", Elapsed: 1.25 },
+    { Action: "pass", Package: "github.com/meow-club/clowder-ai-air/internal/store", Test: "TestSerial", Elapsed: 2.5 },
     { Action: "output", Package: "github.com/meow-club/clowder-ai-air/internal/engine", Test: "TestBroken", Output: "    boom: assertion failed\n" },
     { Action: "fail", Package: "github.com/meow-club/clowder-ai-air/internal/engine", Test: "TestBroken", Elapsed: 0.42 },
     { Action: "output", Package: "github.com/meow-club/clowder-ai-air/internal/cached", Output: "ok  \tgithub.com/meow-club/clowder-ai-air/internal/cached\t(cached)\n" },
@@ -54,15 +61,20 @@ test("createGoStreamParser extracts top-level tests, skips subtests & cached pac
     });
   }
   const res = p.result();
-  assert.equal(res.tests.length, 2);
+  assert.equal(res.tests.length, 3);
+  assert.equal(res.subtests.length, 1);
+  assert.equal(res.subtests[0].key, "internal/store::TestFast/sub1");
+  assert.equal(res.subtests[0].sec, 9.5);
   assert.equal(res.tests[0].key, "internal/store::TestFast");
-  assert.equal(res.tests[0].sec, 1.25);
+  assert.equal(res.tests[0].parallel, true);
+  assert.equal(res.tests[1].parallel, false);
   assert.equal(res.failedTests, 1);
   assert.equal(res.failedPackages, 1);
   assert.equal(res.skippedTests, 1);
   assert.ok(failLogs.some((s) => s.includes("boom: assertion failed")));
   assert.equal(donePkgs.find((x) => x.pkg === "internal/cached")?.cached, true);
   assert.equal(donePkgs.find((x) => x.pkg === "internal/store")?.sec, 5.5);
+  assert.equal(donePkgs.find((x) => x.pkg === "internal/store")?.serialSec, 2.5);
 });
 
 test("parseNodeTapLines parses top-level TAP durations and ignores nested subtest lines", () => {
@@ -114,9 +126,11 @@ test("evaluateBudget enforces per-test, per-package, allowlist caps, and profile
     budget: SAMPLE_BUDGET,
     profile: "local",
     tests: [
-      { key: "internal/store::TestFast", sec: 3.9 },
-      { key: "cmd/clowder::TestHotReload", sec: 9.8 },
+      { key: "internal/store::TestFast", pkg: "internal/store", sec: 3.9 },
+      { key: "cmd/clowder::TestHotReload", pkg: "cmd/clowder", sec: 9.8 },
+      { key: "internal/engine::TestCachedStaleSlow", pkg: "internal/engine", sec: 99 },
     ],
+    subtests: [{ key: "internal/engine::TestCachedStaleSlow/sub", pkg: "internal/engine", test: "TestCachedStaleSlow/sub", sec: 99 }],
     packages: [
       { pkg: "internal/store", sec: 12, cached: false },
       { pkg: "internal/server", sec: 65, cached: false },
@@ -153,6 +167,28 @@ test("evaluateBudget enforces per-test, per-package, allowlist caps, and profile
   assert.equal(scaled.passed, true);
   assert.equal(scaled.limits.maxTestSec, 8);
   assert.equal(scaled.limits.maxPackageSec, 80);
+
+  // Parallel subtest slowness must be caught even when the parent reports 0.00s.
+  const slowSub = evaluateBudget({
+    mode: "go", budget: SAMPLE_BUDGET, profile: "local",
+    tests: [{ key: "internal/runtime::TestParent", pkg: "internal/runtime", test: "TestParent", sec: 0 }],
+    subtests: [{ key: "internal/runtime::TestParent/cold", pkg: "internal/runtime", test: "TestParent/cold", sec: 6.5 }],
+  });
+  assert.deepEqual(slowSub.violations.map((v) => `${v.kind}:${v.key}`), ["slow-test:internal/runtime::TestParent/cold"]);
+
+  // Per-package serial duration cap catches serial creep even when individual tests are short.
+  const slowSerial = evaluateBudget({
+    mode: "go", budget: SAMPLE_BUDGET, profile: "local",
+    packages: [{ pkg: "internal/runtime", sec: 10, serialSec: 7.5, cached: false }, { pkg: "internal/server", sec: 20, serialSec: 11, cached: false }],
+  });
+  assert.deepEqual(slowSerial.violations.map((v) => `${v.kind}:${v.key}`), ["serial-package:internal/runtime"]);
+
+  // Web suite wall-clock budget enforces total duration scaled by profile.
+  assert.deepEqual(
+    evaluateBudget({ mode: "web", budget: SAMPLE_BUDGET, profile: "local", tests: [{ key: "fast", sec: 0.2 }], suiteSec: 6.2 }).violations.map((v) => `${v.kind}:${v.key}`),
+    ["slow-suite:web"],
+  );
+  assert.equal(evaluateBudget({ mode: "web", budget: SAMPLE_BUDGET, profile: "ci-linux", tests: [{ key: "fast", sec: 0.2 }], suiteSec: 9.5 }).passed, true);
 
   // Invalid budget config must fail closed rather than silently disabling enforcement.
   assert.throws(() => evaluateBudget({ mode: "go", budget: { go: { maxTestSec: 0 } }, tests: [] }));

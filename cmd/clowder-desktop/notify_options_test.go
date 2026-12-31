@@ -138,6 +138,7 @@ func TestBuildNativeNotificationOptionsNonWindowsPreservesThreadIDAndEmoji(t *te
 }
 
 func TestBuildNativeNotificationOptionsValidationAndIDFallback(t *testing.T) {
+	t.Parallel()
 	if _, err := buildNativeNotificationOptions(notifySendRequest{Title: "   "}, "windows"); err == nil {
 		t.Fatal("expected error for blank title")
 	}

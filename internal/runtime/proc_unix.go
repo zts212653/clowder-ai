@@ -3,10 +3,15 @@
 package runtime
 
 import (
+	"errors"
 	"os/exec"
 	"syscall"
 	"time"
 )
+
+func isTextFileBusy(err error) bool {
+	return errors.Is(err, syscall.ETXTBSY)
+}
 
 func configureProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

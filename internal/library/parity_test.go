@@ -321,33 +321,43 @@ func TestDetectTargetsMatchesRuntimeSingleSourceOfTruth(t *testing.T) {
 	}
 
 	// 2. Every built-in runtime CLI must flip Installed in lockstep with runtime.IsAdapterInstalled.
+	// Use O(log N) bitmask passes instead of 2*N full DetectTargets scans so every distinct spec
+	// pair is separated by at least one bit without quadratic detection cost.
+	var binSpecs []runtime.AdapterSpec
 	for _, sp := range runtime.BuiltinSpecs() {
-		if sp.Binary == "" {
-			continue
+		if sp.Binary != "" {
+			binSpecs = append(binSpecs, sp)
 		}
-		tid := cliTargetIDForSpec(sp.ID)
-		if runtime.IsAdapterInstalled(sp.ID) {
-			t.Fatalf("expected runtime.IsAdapterInstalled(%q) == false before installing fake binary", sp.ID)
-		}
-
-		fakeBin := createFakeExecutable(t, binDir, sp.Binary)
-		if !runtime.IsAdapterInstalled(sp.ID) {
-			t.Fatalf("expected runtime.IsAdapterInstalled(%q) == true after placing %s", sp.ID, fakeBin)
+	}
+	for bit := 0; (1 << bit) < len(binSpecs)+1; bit++ {
+		var created []string
+		for idx, sp := range binSpecs {
+			if ((idx + 1) & (1 << bit)) != 0 {
+				created = append(created, createFakeExecutable(t, binDir, sp.Binary))
+			}
 		}
 		byID := targetMap(DetectTargets(home, true))
-		if tg := byID[tid]; tg == nil || !tg.Installed {
-			t.Errorf("spec %q installed via %s, but library target %q reported Installed=%v", sp.ID, fakeBin, tid, tg != nil && tg.Installed)
+		for idx, sp := range binSpecs {
+			want := ((idx + 1) & (1 << bit)) != 0
+			tid := cliTargetIDForSpec(sp.ID)
+			if got := runtime.IsAdapterInstalled(sp.ID); got != want {
+				t.Fatalf("bit %d: runtime.IsAdapterInstalled(%q) = %v, want %v", bit, sp.ID, got, want)
+			}
+			if tg := byID[tid]; tg == nil || tg.Installed != want {
+				t.Errorf("bit %d: spec %q (want Installed=%v), library target %q reported Installed=%v", bit, sp.ID, want, tid, tg != nil && tg.Installed)
+			}
 		}
-
-		if err := os.Remove(fakeBin); err != nil {
-			t.Fatal(err)
+		for _, p := range created {
+			if err := os.Remove(p); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if runtime.IsAdapterInstalled(sp.ID) {
-			t.Fatalf("expected runtime.IsAdapterInstalled(%q) == false after removing %s", sp.ID, fakeBin)
-		}
-		byID = targetMap(DetectTargets(home, true))
-		if tg := byID[tid]; tg != nil && tg.Installed {
-			t.Errorf("spec %q removed, but library target %q still reported Installed=true", sp.ID, tid)
+	}
+	byID := targetMap(DetectTargets(home, true))
+	for _, sp := range binSpecs {
+		tid := cliTargetIDForSpec(sp.ID)
+		if runtime.IsAdapterInstalled(sp.ID) || (byID[tid] != nil && byID[tid].Installed) {
+			t.Errorf("spec %q / target %q stayed installed after cleanup", sp.ID, tid)
 		}
 	}
 }
