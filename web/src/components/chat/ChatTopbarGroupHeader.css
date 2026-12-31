@@ -72,6 +72,47 @@
   white-space: nowrap;
 }
 
+.grp-topbar-thread-btn {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.85714rem;
+  font-weight: 500;
+  color: var(--ink-2);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.grp-topbar-thread-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.grp-topbar-thread-btn.is-active {
+  background: var(--selected);
+  color: var(--ink-strong);
+}
+
+.grp-topbar-thread-count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4.5px;
+  border-radius: 999px;
+  background: var(--blue-tint);
+  color: var(--blue);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
 @container chat-topbar (max-width: 860px) {
   .chat-topbar:has(.grp-topbar-working, .grp-topbar-warn, .grp-topbar-stack) .crumb-repo-name,
   .chat-topbar:has(.grp-topbar-working, .grp-topbar-warn, .grp-topbar-stack) .crumb-sep {
@@ -110,6 +151,14 @@
   }
 
   .grp-topbar-working-text {
+    display: none;
+  }
+
+  .grp-topbar-thread-btn {
+    padding: 0 7px;
+  }
+
+  .grp-topbar-thread-label {
     display: none;
   }
 }

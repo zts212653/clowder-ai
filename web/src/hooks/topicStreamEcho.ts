@@ -4,16 +4,26 @@ import {
   api,
   type ActiveAgentState,
   type Approval,
+  type Attachment,
+  type DeliveryMode,
   type Message,
+  type MessageQuote,
   type TopicQueueSnapshot,
   type subscribeTopicEvents,
 } from "../lib/api";
 import {
   DESKTOP_MESSAGES_PAGE_LIMIT,
+  maxPositiveSeq,
   mergePrependedMessages,
   minPositiveSeq,
   reconcilePagedSnapshot,
 } from "../lib/historyWindow";
+import {
+  buildOptimisticScopeKey,
+  sendOptimisticMessage,
+} from "../lib/optimisticMessages";
+import { relayClient } from "../lib/relayClient";
+import { toast } from "../lib/toast";
 import {
   applyMobileAgentStatusChange,
   reconcileTopicActiveAgentsSnapshot,
@@ -44,6 +54,94 @@ export interface TopicMessagesState {
 }
 
 export const SNAPSHOT_FETCH_TIMEOUT_MS = 15_000;
+export const COLD_SSE_READY_FALLBACK_MS = 1200;
+
+export function buildCoreTopicMessageHandlers(params: {
+  dispatchStreamEvent: (ev: TopicStreamEvent, touch?: StreamAgentTouch) => void;
+  onAfterMessageCreated?: (m: Message) => void;
+  onAfterMessageDone?: (done: Message) => void;
+}): Partial<Parameters<typeof subscribeTopicEvents>[1]> {
+  const { dispatchStreamEvent, onAfterMessageCreated, onAfterMessageDone } = params;
+  return {
+    onMessageCreated: (m) => {
+      dispatchStreamEvent({ type: "message_created", message: m });
+      onAfterMessageCreated?.(m);
+    },
+    onDelta: (d) =>
+      dispatchStreamEvent(
+        { type: "delta", delta: d },
+        { agentId: d.agentId, timestamp: d.timestamp, messageId: d.messageId },
+      ),
+    onToolEvent: (d) =>
+      dispatchStreamEvent(
+        { type: "tool_event", data: d },
+        { agentId: d.agentId, timestamp: d.event.timestamp, messageId: d.messageId },
+      ),
+    onToolProgress: (d) =>
+      dispatchStreamEvent(
+        { type: "tool_progress", data: d },
+        { agentId: d.agentId, timestamp: d.timestamp, messageId: d.messageId },
+      ),
+    onMessageWorksUpdated: ({ messageId, workRefs }) =>
+      dispatchStreamEvent({ type: "message_works_updated", data: { messageId, workRefs } }),
+    onMessageUsageUpdated: ({ messageId, usage }) =>
+      dispatchStreamEvent({ type: "message_usage_updated", data: { messageId, usage } }),
+    onMessageDone: (done) => {
+      dispatchStreamEvent({ type: "message_done", message: done });
+      onAfterMessageDone?.(done);
+    },
+    onMessageDeleted: ({ messageId }) =>
+      dispatchStreamEvent({ type: "message_deleted", messageId }),
+  };
+}
+
+export async function postTopicMessageWithOptimistic(params: {
+  topicId: string;
+  activeTopicIdRef: React.RefObject<string | null>;
+  resolvedMessagesRef: React.RefObject<readonly Message[]>;
+  senderName: string;
+  content: string;
+  attachmentIds: string[];
+  delivery?: DeliveryMode;
+  quote?: MessageQuote;
+  attachments?: Attachment[];
+  onSettled: (res: { message?: Message; queued?: boolean; queue?: TopicQueueSnapshot }) => void;
+}): Promise<void> {
+  const {
+    topicId, activeTopicIdRef, resolvedMessagesRef, senderName,
+    content, attachmentIds, delivery, quote, attachments, onSettled,
+  } = params;
+  if (delivery === "queue") {
+    onSettled(await api.postMessage(topicId, content, { attachmentIds, quote, delivery }));
+    return;
+  }
+  const targetHostId = relayClient.getActiveHostId();
+  const scopeKey = buildOptimisticScopeKey(targetHostId, topicId);
+  const getConfirmed = () =>
+    activeTopicIdRef.current === topicId && relayClient.getActiveHostId() === targetHostId
+      ? resolvedMessagesRef.current
+      : [];
+  const afterMaxSeq = maxPositiveSeq(getConfirmed());
+  sendOptimisticMessage({
+    scopeKey,
+    topicId,
+    afterMaxSeq,
+    getCurrentMaxSeq: () => maxPositiveSeq(getConfirmed()),
+    getConfirmedMessages: getConfirmed,
+    verifyUnsent: async () =>
+      (await api.listMessages(topicId, { compact: true, afterSeq: afterMaxSeq, limit: 20 })).messages ?? [],
+    senderName,
+    content,
+    attachments,
+    attachmentIds,
+    delivery,
+    quote,
+    post: () => api.postMessage(topicId, content, { attachmentIds, quote, delivery }),
+    onSettled,
+    onSavedError: (err) => toast.error(err.message),
+    onFailure: (msg) => toast.error(msg),
+  });
+}
 
 function isRetryableSnapshotError(err: unknown): boolean {
   if (err instanceof ApiError) {

@@ -308,6 +308,7 @@ function useChatTimelineEnv(viewProps: ChatTimelineViewProps): TimelineEnv {
   const canRequestLogin = Boolean(viewProps.timelineActions.onRequestHarnessLogin);
   const canSpawnFromMessage = Boolean(viewProps.timelineActions.onSpawnFromMessage);
   const canSelectTopic = Boolean(viewProps.timelineActions.onSelectTopic);
+  const canBringBackToChat = Boolean(viewProps.timelineActions.onBringBackToChat);
   const canTightenFriendPolicy = Boolean(viewProps.timelineActions.onTightenFriendPolicy);
   const canTightenGroupWakePolicy = Boolean(viewProps.timelineActions.onTightenGroupWakePolicy);
   const canOpenGroupSafetySettings = Boolean(viewProps.timelineActions.onOpenGroupSafetySettings);
@@ -334,6 +335,7 @@ function useChatTimelineEnv(viewProps: ChatTimelineViewProps): TimelineEnv {
       canRequestLogin,
       canSpawnFromMessage,
       canSelectTopic,
+      canBringBackToChat,
       canTightenFriendPolicy,
       canTightenGroupWakePolicy,
       canOpenGroupSafetySettings,
@@ -345,7 +347,7 @@ function useChatTimelineEnv(viewProps: ChatTimelineViewProps): TimelineEnv {
       viewProps.myDeviceId, viewProps.messageById, viewProps.orderedMessages,
       viewProps.friendsById,
       canQuoteMessage, canMentionGroupMember,
-      canResolveApproval, canRequestLogin, canSpawnFromMessage, canSelectTopic,
+      canResolveApproval, canRequestLogin, canSpawnFromMessage, canSelectTopic, canBringBackToChat,
       canTightenFriendPolicy, canTightenGroupWakePolicy, canOpenGroupSafetySettings,
     ],
   );

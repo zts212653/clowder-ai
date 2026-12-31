@@ -1,4 +1,4 @@
-import { Info } from "lucide-react";
+import { CornerUpLeft, Info } from "lucide-react";
 import { FriendGlassBoxRow } from "./FriendTimelineRows";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -123,6 +123,7 @@ function AgentMessageFooter({
   onCopyContent,
   onQuoteMessage,
   onSpawnFromMessage,
+  onBringBackToChat,
 }: {
   m: Message;
   isCopied: boolean;
@@ -134,16 +135,29 @@ function AgentMessageFooter({
   onCopyContent: (msgId: string, text: string) => void;
   onQuoteMessage?: (message: Message) => void;
   onSpawnFromMessage?: (message: Message) => void;
+  onBringBackToChat?: (message: Message) => void;
 }) {
   const { L } = useI18n();
+  const canBringBack = Boolean(onBringBackToChat && m.content.trim());
   const hasFooterActions =
     m.status !== "streaming" &&
-    (hasMetaInfo || Boolean(m.content) || Boolean(onQuoteMessage) || Boolean(onSpawnFromMessage));
+    (hasMetaInfo || Boolean(m.content) || Boolean(onQuoteMessage) || Boolean(onSpawnFromMessage) || canBringBack);
   if (!hasFooterActions) return null;
 
   return (
     <div className="msg-footer">
       <div className="msg-footer-actions">
+        {canBringBack && onBringBackToChat && (
+          <button
+            type="button"
+            className="msg-bring-back-btn"
+            title={L("填入左侧聊天输入框草稿（核对后手动发送）", "Fill left chat draft (review before sending)")}
+            onClick={() => onBringBackToChat(m)}
+          >
+            <CornerUpLeft size={12.5} strokeWidth={1.9} />
+            <span>{L("填入左侧聊天", "Send to chat draft")}</span>
+          </button>
+        )}
         <MessageCopyAndSpawnButtons
           m={m}
           isCopied={isCopied}
@@ -286,6 +300,7 @@ function AgentMessageTail({
         onCopyContent={actions.onCopyContent}
         onQuoteMessage={env.canQuoteMessage ? actions.onQuoteMessage : undefined}
         onSpawnFromMessage={env.canSpawnFromMessage ? actions.onSpawnFromMessage : undefined}
+        onBringBackToChat={env.canBringBackToChat ? actions.onBringBackToChat : undefined}
       />
       {view.isWaitingFirstToken && (
         <WaitingDots label={L("正在生成回复", "Generating reply")}>

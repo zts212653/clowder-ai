@@ -1,4 +1,4 @@
-import { AlertTriangle, PanelRight, Pin, UserPlus, Users } from "lucide-react";
+import { AlertTriangle, GitBranch, PanelLeft, PanelRight, Pin, UserPlus, Users } from "lucide-react";
 import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { useEffect, useRef, useState } from "react";
 import { groupCatToAgent, type CatGroupView, type FriendView } from "../../lib/api";
@@ -20,6 +20,8 @@ interface GroupTopbarLeftProps {
   myDeviceId?: string;
   friends?: readonly FriendView[];
   pinned: boolean;
+  showRailToggle?: boolean;
+  onToggleRail?: () => void;
   onRenameGroup: (name: string) => void;
   onTogglePin?: () => Promise<void>;
   onOpenInspector: () => void;
@@ -30,6 +32,8 @@ export function GroupTopbarLeft({
   myDeviceId,
   friends,
   pinned,
+  showRailToggle = false,
+  onToggleRail,
   onRenameGroup,
   onTogglePin,
   onOpenInspector,
@@ -65,6 +69,17 @@ export function GroupTopbarLeft({
 
   return (
     <div className="crumb-wrap">
+      {showRailToggle && onToggleRail && (
+        <button
+          type="button"
+          className="icon-btn"
+          title={L("展开对话列表", "Show conversations")}
+          aria-label={L("展开对话列表", "Show conversations")}
+          onClick={onToggleRail}
+        >
+          <PanelLeft size={15} strokeWidth={1.75} />
+        </button>
+      )}
       <button
         type="button"
         className="crumb-repo-btn"
@@ -138,6 +153,10 @@ interface GroupTopbarRightProps {
   group: CatGroupView;
   myDeviceId: string;
   sceneOpen: boolean;
+  privateThreadOpen?: boolean;
+  privateThreadCount?: number;
+  privateThreadWorking?: boolean;
+  onTogglePrivateThread?: () => void;
   onMentionCat: (mentionText: string) => void;
   onOpenInvite: () => void;
   onOpenSafetySettings?: () => void;
@@ -148,6 +167,10 @@ export function GroupTopbarRight({
   group,
   myDeviceId,
   sceneOpen,
+  privateThreadOpen = false,
+  privateThreadCount = 0,
+  privateThreadWorking = false,
+  onTogglePrivateThread,
   onMentionCat,
   onOpenInvite,
   onOpenSafetySettings,
@@ -263,6 +286,29 @@ export function GroupTopbarRight({
           onClick={onOpenInvite}
         >
           <UserPlus size={15} strokeWidth={1.75} />
+        </button>
+      )}
+      {onTogglePrivateThread && (
+        <button
+          type="button"
+          className={`grp-topbar-thread-btn${privateThreadOpen ? " is-active" : ""}`}
+          title={
+            privateThreadOpen
+              ? L("收起本聊私有话题栏（仅自己可见）", "Hide private side topics")
+              : L("打开本聊私有话题栏（仅自己可见）", "Open private side topics (visible only to you)")
+          }
+          aria-pressed={privateThreadOpen}
+          onClick={onTogglePrivateThread}
+        >
+          {privateThreadWorking ? (
+            <WorkingIndicator size={11} />
+          ) : (
+            <GitBranch size={13.5} strokeWidth={1.85} />
+          )}
+          <span className="grp-topbar-thread-label">{L("私有话题", "Side topics")}</span>
+          {privateThreadCount > 0 && (
+            <span className="grp-topbar-thread-count">{privateThreadCount}</span>
+          )}
         </button>
       )}
       <button

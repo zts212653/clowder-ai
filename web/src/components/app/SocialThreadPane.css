@@ -1,0 +1,327 @@
+/* SocialThreadPane — Slack-thread-style private side workspace inside 1v1 / Cat Group chats */
+
+.social-thread-pane {
+  flex-shrink: 0;
+  border-left: 1px solid var(--hairline);
+  background: var(--scene-bg);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  container: social-thread / inline-size;
+}
+
+.social-thread-head {
+  height: 46px;
+  padding: 0 10px 0 12px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.social-thread-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.social-thread-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.social-thread-back-btn {
+  height: 26px;
+  padding: 0 7px 0 5px;
+  border-radius: var(--r-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.89286rem;
+  font-weight: 500;
+  color: var(--ink-2);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.social-thread-back-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.social-thread-title {
+  font-size: 0.92857rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.social-thread-private-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--ink-2);
+  font-size: 0.78571rem;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.social-thread-anchor {
+  width: 100%;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--paper) 60%, var(--scene-bg));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82143rem;
+  color: var(--ink-2);
+  text-align: left;
+  flex-shrink: 0;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.social-thread-anchor:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.social-thread-anchor-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.social-thread-anchor-jump {
+  color: var(--blue);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.social-thread-list-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.social-thread-list {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 10px 10px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.social-thread-card {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: background 110ms ease;
+}
+
+.social-thread-card:hover {
+  background: var(--paper);
+}
+
+.social-thread-card-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.social-thread-card-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.92857rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.social-thread-card-time {
+  font-size: 0.78571rem;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.social-thread-card-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82143rem;
+  color: var(--ink-2);
+  min-width: 0;
+}
+
+.social-thread-card-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.social-thread-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 28px 20px;
+  gap: 8px;
+}
+
+.social-thread-empty-ico {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.social-thread-empty-title {
+  margin: 0;
+  font-size: 0.96429rem;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.social-thread-empty-desc {
+  margin: 0;
+  max-width: 260px;
+  font-size: 0.85714rem;
+  color: var(--ink-3);
+  line-height: 1.55;
+}
+
+.social-thread-list-foot {
+  padding: 8px 10px 12px;
+  flex-shrink: 0;
+}
+
+.social-thread-new-btn {
+  width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 9px;
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  color: var(--ink-strong);
+  font-size: 0.89286rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background 110ms ease;
+}
+
+.social-thread-new-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.social-thread-new-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.social-thread-detail {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.social-thread-detail > .chat-col {
+  min-height: 0;
+  background: transparent;
+}
+
+.social-thread-detail .timeline {
+  padding: 14px 14px 10px;
+}
+
+.social-thread-detail .timeline-inner {
+  max-width: none;
+}
+
+.social-thread-detail .composer-wrap {
+  padding: 6px 12px 12px;
+}
+
+.social-thread-detail .composer-stack {
+  max-width: none;
+}
+
+.social-thread-detail .empty-state {
+  margin-top: 8vh;
+  padding: 0 8px;
+}
+
+.social-thread-detail .empty-state h2 {
+  font-size: 1.07143rem;
+}
+
+.social-thread-detail .empty-state p {
+  font-size: 0.85714rem;
+}
+
+@container social-thread (max-width: 370px) {
+  .social-thread-private-label {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .social-thread-pane {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    width: min(100%, 420px) !important;
+    box-shadow: var(--shadow-panel);
+  }
+}

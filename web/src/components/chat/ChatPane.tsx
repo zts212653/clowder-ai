@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
   type RefObject,
 } from "react";
 import {
@@ -56,7 +57,9 @@ import type { TimelineActionsInput } from "../ChatTimelineContext";
 import {
   buildAgentRuntimeMetaMap,
   buildRoutingRefreshKey,
+  buildSpawnedByMessageMap,
   collectWorkingAgents,
+  findLastStreamingPublicMessage,
 } from "./chatDerived";
 import { ChatTimelineView } from "./ChatTimelineView";
 import { ChatMessageFinder } from "./ChatMessageFinder";
@@ -76,10 +79,13 @@ import type { BrowsingWorktree, RemoveWorktrees } from "../../ui/WorktreePopover
 import "./ChatPane.css";
 import "../CompanionPanel.css";
 
-interface ChatPaneProps extends ChatTopbarTopicActions {
-  readingWidth: number;
-  onReadingWidth: (width: number) => void;
+interface ChatPaneProps extends Partial<ChatTopbarTopicActions> {
+  readingWidth?: number;
+  onReadingWidth?: (width: number) => void;
   replyFoldMode?: ReplyFoldMode;
+  hideTopbar?: boolean;
+  topSlot?: ReactNode;
+  onBringBackToChat?: (message: Message) => void;
   topic: Topic;
   projects: Project[];
   messages: Message[];
@@ -128,11 +134,11 @@ interface ChatPaneProps extends ChatTopbarTopicActions {
   works?: Work[];
   onOpenWork: OpenWork;
   focusComposerTick?: number;
-  worktreeRepos: ProjectWorktrees[];
-  worktreesLoading: boolean;
-  onRefreshWorktrees: () => void | Promise<void>;
-  onBrowseWorktree: (wt: BrowsingWorktree) => void;
-  onRemoveWorktrees: RemoveWorktrees;
+  worktreeRepos?: ProjectWorktrees[];
+  worktreesLoading?: boolean;
+  onRefreshWorktrees?: () => void | Promise<void>;
+  onBrowseWorktree?: (wt: BrowsingWorktree) => void;
+  onRemoveWorktrees?: RemoveWorktrees;
   onRequestHarnessLogin?: (req: HarnessLoginRequest) => void;
   allTopics?: Topic[];
   onSpawnSubtopic?: (opts?: { parentTopic?: Topic; title?: string; sourceMessageId?: string }) => Promise<void>;
@@ -148,27 +154,6 @@ interface ChatPaneProps extends ChatTopbarTopicActions {
 const EMPTY_HARNESSES: DetectedHarness[] = [];
 const EMPTY_WORKS: Work[] = [];
 const EMPTY_TOPICS: Topic[] = [];
-
-function buildSpawnedByMessageMap(allTopics: Topic[], topicId: string): Map<string, Topic[]> {
-  const map = new Map<string, Topic[]>();
-  for (const t of allTopics) {
-    if (t.archived) continue;
-    if (t.sourceTopicId === topicId && t.sourceMessageId) {
-      const arr = map.get(t.sourceMessageId);
-      if (arr) arr.push(t);
-      else map.set(t.sourceMessageId, [t]);
-    }
-  }
-  return map;
-}
-
-function findLastStreamingPublicMessage(orderedMessages: Message[]): Message | null {
-  for (let i = orderedMessages.length - 1; i >= 0; i -= 1) {
-    const m = orderedMessages[i];
-    if (m.status === "streaming" && m.channel !== "dm") return m;
-  }
-  return null;
-}
 
 function useChatPaneDerived({
   topic,
@@ -318,12 +303,14 @@ function ChatComposerAndOverlays({
   return (
     <>
       <div className="composer-stage">
-        <ReadingHandles
-          hidden={chatRightInset > 0}
-          timeline={timelineRef}
-          preference={props.readingWidth}
-          onCommit={props.onReadingWidth}
-        />
+        {!props.hideTopbar && props.onReadingWidth && (
+          <ReadingHandles
+            hidden={chatRightInset > 0}
+            timeline={timelineRef}
+            preference={props.readingWidth ?? 720}
+            onCommit={props.onReadingWidth}
+          />
+        )}
         <Composer
           ref={composerRef}
           variant="chat"
@@ -400,6 +387,10 @@ interface ChatPaneSectionProps {
   onOpenLightbox: (req: LightboxOpenRequest) => void;
 }
 
+const NOOP = () => {};
+const NOOP_ASYNC = async () => {};
+const EMPTY_REMOVE_WORKTREES = async () => ({ removed: [], failed: [], repos: [] });
+
 function ChatPaneTopbarSlot({
   props,
   derived,
@@ -419,6 +410,7 @@ function ChatPaneTopbarSlot({
   onToggleFinder: () => void;
 }) {
   const { topic, projects, agents, sceneOpen } = props;
+  if (props.hideTopbar) return null;
   return (
     <>
       <ChatTopbar
@@ -439,15 +431,15 @@ function ChatPaneTopbarSlot({
         onToggleScene={props.onToggleScene}
         finderOpen={finderOpen}
         onToggleFinder={onToggleFinder}
-        onOpenFilesPanel={props.onOpenFilesPanel}
-        onAttachRefProject={props.onAttachRefProject}
-        onAttachRefPath={props.onAttachRefPath}
-        onRemoveProject={props.onRemoveProject}
+        onOpenFilesPanel={props.onOpenFilesPanel ?? NOOP}
+        onAttachRefProject={props.onAttachRefProject ?? NOOP_ASYNC}
+        onAttachRefPath={props.onAttachRefPath ?? NOOP_ASYNC}
+        onRemoveProject={props.onRemoveProject ?? NOOP_ASYNC}
         onDeleteProject={props.onDeleteProject}
-        onSetPrimaryProject={props.onSetPrimaryProject}
-        onRenameTopic={props.onRenameTopic}
+        onSetPrimaryProject={props.onSetPrimaryProject ?? NOOP_ASYNC}
+        onRenameTopic={props.onRenameTopic ?? NOOP}
         onTogglePin={props.onTogglePin}
-        onSetLeadAgent={props.onSetLeadAgent}
+        onSetLeadAgent={props.onSetLeadAgent ?? NOOP_ASYNC}
         onToggleEndless={props.onToggleEndless}
         onSaveEndlessGoal={props.onSaveEndlessGoal}
         rsiBoard={props.rsiBoard}
@@ -459,12 +451,12 @@ function ChatPaneTopbarSlot({
         onSpawnSubtopic={derived.isCompanionTopic ? undefined : props.onSpawnSubtopic}
         onDetachTopic={props.onDetachTopic}
         onSelectTopic={props.onSelectTopic}
-        worktreeRepos={props.worktreeRepos}
-        worktreesLoading={props.worktreesLoading}
-        onRefreshWorktrees={props.onRefreshWorktrees}
-        onBrowseWorktree={props.onBrowseWorktree}
+        worktreeRepos={props.worktreeRepos ?? []}
+        worktreesLoading={Boolean(props.worktreesLoading)}
+        onRefreshWorktrees={props.onRefreshWorktrees ?? NOOP}
+        onBrowseWorktree={props.onBrowseWorktree ?? NOOP}
         onQuoteFile={dragCopy.handleQuoteFile}
-        onRemoveWorktrees={props.onRemoveWorktrees}
+        onRemoveWorktrees={props.onRemoveWorktrees ?? EMPTY_REMOVE_WORKTREES}
         onJumpStreaming={
           derived.lastStreamingPublicMsg
             ? () => scroll.handleJumpToMessage(derived.lastStreamingPublicMsg!.id)
@@ -564,6 +556,7 @@ function ChatPaneTimelineSlot({
         ? derived.handleSpawnFromMessage
         : undefined,
     onSelectTopic: props.onSelectTopic,
+    onBringBackToChat: props.onBringBackToChat,
     onTightenFriendPolicy: props.onTightenFriendPolicy,
     onTightenGroupWakePolicy: props.groupCtx?.onTightenWakePolicy,
     onOpenGroupSafetySettings: props.groupCtx?.onOpenSafetySettings,
@@ -653,6 +646,7 @@ export function ChatPane(props: ChatPaneProps) {
   }, [topic.id]);
 
   useEffect(() => {
+    if (props.hideTopbar) return;
     return registerFindTarget({
       id: "chat:topic-finder",
       kind: "chat",
@@ -662,7 +656,7 @@ export function ChatPane(props: ChatPaneProps) {
         setFinderFocusTick((t) => t + 1);
       },
     });
-  }, []);
+  }, [props.hideTopbar]);
 
   useEffect(() => {
     if (props.focusComposerTick) composerRef.current?.focus();
@@ -739,7 +733,8 @@ export function ChatPane(props: ChatPaneProps) {
         finderOpen={finderOpen}
         onToggleFinder={() => setFinderOpen((v) => !v)}
       />
-      {finderOpen && (
+      {props.topSlot}
+      {!props.hideTopbar && finderOpen && (
         <ChatMessageFinder
           key={topic.id}
           topicId={topic.id}

@@ -48,6 +48,7 @@ interface FriendsViewProps {
   activeChatTopicId?: string | null;
   manuallyUnreadTopicId?: string | null;
   hubAvailable?: boolean;
+  hideRail?: boolean;
   chatSlot?: ReactNode;
   onSelectChatTopic?: (topicId: string) => void;
   onGroupCreated?: (topicId: string) => void;
@@ -363,6 +364,7 @@ export function FriendsView({
   activeChatTopicId = null,
   manuallyUnreadTopicId = null,
   hubAvailable = true,
+  hideRail = false,
   chatSlot = null,
   onSelectChatTopic,
   onGroupCreated,
@@ -454,32 +456,34 @@ export function FriendsView({
 
   return (
     <div className="friends-view">
-      <SocialRailPane
-        snapshot={snapshot}
-        socialState={socialState}
-        plazaAvailable={plazaAvailable}
-        hubAvailable={hubAvailable}
-        loading={actions.loading}
-        mobile={remoteMode}
-        activeTab={effectiveTab}
-        onActiveTabChange={handleTabChange}
-        socialItems={socialItems}
-        chatsUnreadCount={chatsUnreadCount}
-        activeChatTopicId={activeChatTopicId}
-        circles={resolvedCircles}
-        selection={sel.socialSelection}
-        query={railQuery}
-        loadingCard={actions.loadingCard}
-        onQueryChange={setRailQuery}
-        onSelect={sel.setSocialSelection}
-        onSelectChatTopic={(tid) => onSelectChatTopic?.(tid)}
-        onOpenTopicContextMenu={handleOpenTopicContextMenu}
-        onOpenFriendTopic={(id) => void actions.handleOpenTopic(id)}
-        onProbeFriend={(id) => void actions.handleProbe(id)}
-        onOpenCard={() => void actions.handleOpenCard()}
-        onOpenAdd={() => modals.setAddModalOpen(true)}
-        onOpenCreateGroup={hubAvailable ? () => modals.setCreateGroupOpen(true) : undefined}
-      />
+      {!hideRail && (
+        <SocialRailPane
+          snapshot={snapshot}
+          socialState={socialState}
+          plazaAvailable={plazaAvailable}
+          hubAvailable={hubAvailable}
+          loading={actions.loading}
+          mobile={remoteMode}
+          activeTab={effectiveTab}
+          onActiveTabChange={handleTabChange}
+          socialItems={socialItems}
+          chatsUnreadCount={chatsUnreadCount}
+          activeChatTopicId={activeChatTopicId}
+          circles={resolvedCircles}
+          selection={sel.socialSelection}
+          query={railQuery}
+          loadingCard={actions.loadingCard}
+          onQueryChange={setRailQuery}
+          onSelect={sel.setSocialSelection}
+          onSelectChatTopic={(tid) => onSelectChatTopic?.(tid)}
+          onOpenTopicContextMenu={handleOpenTopicContextMenu}
+          onOpenFriendTopic={(id) => void actions.handleOpenTopic(id)}
+          onProbeFriend={(id) => void actions.handleProbe(id)}
+          onOpenCard={() => void actions.handleOpenCard()}
+          onOpenAdd={() => modals.setAddModalOpen(true)}
+          onOpenCreateGroup={hubAvailable ? () => modals.setCreateGroupOpen(true) : undefined}
+        />
+      )}
 
       <FriendsMainContent
         effectiveTab={effectiveTab}
