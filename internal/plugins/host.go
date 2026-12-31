@@ -723,7 +723,7 @@ func (m *Manager) ActiveSpeechPlugin() (ActiveSpeechPlugin, string) {
 	var found *ActiveSpeechPlugin
 	for _, id := range m.order {
 		lp := m.loaded[id]
-		if lp == nil || lp.Manifest.Speech == nil {
+		if lp == nil || lp.Manifest.Speech == nil || lp.Superseded {
 			continue
 		}
 		if lp.Err != "" || !lp.Enabled || lp.Manifest.Service == nil {

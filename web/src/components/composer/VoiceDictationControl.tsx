@@ -99,6 +99,7 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
   }, [L, onInsertText, stopTick]);
 
   const onMicClick = async () => {
+    if (phase === "guide") { setError(""); cleanup(); return; }
     if (!micSupported || abortRef.current) return;
     const startScope = scopeRef.current, ac = new AbortController();
     abortRef.current = ac; setError(""); setPhase("starting");
@@ -125,17 +126,18 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
 
   useEffect(() => {
     if (phase === "idle") return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); cleanup(); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cleanup(); } };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [cleanup, phase]);
 
-  const callPrepare = (method: "POST" | "DELETE") => {
+  const callPrepare = (method: "POST" | "DELETE", btn?: HTMLButtonElement | null) => {
     const ac = abortRef.current; if (!ac) return;
-    if (method === "POST") setError("");
+    if (method === "POST") { if (btn) btn.disabled = true; setError(""); }
     void req<SpeechStatus>("/api/v1/speech/prepare", { method, signal: ac.signal }, "")
       .then((st) => { if (!owns(ac)) return; setStatus(st); if (method === "POST" && st.state === "preparing") void pollPrepare(ac); })
-      .catch((e) => { if (owns(ac)) setError((e as Error).message); });
+      .catch((e) => { if (owns(ac)) setError((e as Error).message); })
+      .finally(() => { if (method === "POST" && btn) btn.disabled = false; });
   };
 
   if (!hasSpeech) return null;
@@ -160,7 +162,9 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
           <p className="voice-pop-desc">
             {status.state === "unsupported"
               ? status.message || L("当前平台暂不支持本地离线语音", "Local offline speech is unsupported on this platform")
-              : L("本机离线处理，不保存听写历史，处理后清理临时文件。首次使用需下载约 260 MB 运行库与 SenseVoice 模型。", "Processed offline on this device with no history saved; temp files are cleaned afterward. First use downloads ~260 MB.")}
+              : status.totalBytes && status.totalBytes > 0
+                ? L(`本机离线处理，不保存听写历史，处理后清理临时文件。首次使用需下载约 ${fmtMB(status.totalBytes)} 运行库与 SenseVoice 模型。`, `Processed offline on this device with no history saved; temp files are cleaned afterward. First use downloads ~${fmtMB(status.totalBytes)}.`)
+                : L("本机离线处理，不保存听写历史，处理后清理临时文件。首次使用需下载运行库与 SenseVoice 模型。", "Processed offline on this device with no history saved; temp files are cleaned afterward. First use downloads the runtime and SenseVoice model.")}
           </p>
           {status.state === "preparing" && (
             <div className="voice-pop-prog">
@@ -172,9 +176,9 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
           <div className="voice-pop-actions">
             <button type="button" className="composer-tool-btn" onClick={() => { setError(""); cleanup(); }}>{L("取消", "Cancel")}</button>
             {status.state === "preparing"
-              ? <button type="button" className="btn btn-sm" onClick={() => callPrepare("DELETE")}>{L("中止下载", "Stop")}</button>
+              ? <button key="stop" type="button" className="btn btn-sm" onClick={() => callPrepare("DELETE")}>{L("中止下载", "Stop")}</button>
               : status.state !== "unsupported"
-                ? <button type="button" className="btn primary btn-sm" onClick={() => callPrepare("POST")}>{L("下载并准备", "Download & prepare")}</button>
+                ? <button key="start" type="button" className="btn primary btn-sm" onClick={(e) => callPrepare("POST", e.currentTarget)}>{L("下载并准备", "Download & prepare")}</button>
                 : null}
           </div>
         </div>

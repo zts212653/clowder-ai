@@ -80,6 +80,10 @@ func TestBuildMainWindowOptionsForOS(t *testing.T) {
 		t.Fatalf("macOS titlebar must use unified compact toolbar without separator: %+v", macOpts.Mac.TitleBar)
 	}
 
+	if len(macOpts.Permissions) != 0 {
+		t.Fatalf("macOS Permissions must be empty, got %+v", macOpts.Permissions)
+	}
+
 	winOpts := buildMainWindowOptionsForOS("windows", "http://127.0.0.1:4321")
 	if !winOpts.EnableFileDrop {
 		t.Fatalf("Windows window must enable native file drop for real local path resolution")
@@ -93,10 +97,15 @@ func TestBuildMainWindowOptionsForOS(t *testing.T) {
 	if winOpts.Windows.NonClientRegionSupport || winOpts.Windows.WebView2CompositionHosting {
 		t.Fatalf("Windows window must stay on HWND-hosted WebView2 (drag/resize use wails:drag & wails:resize:* across all WebView2 runtimes)")
 	}
+	if mic, ok := winOpts.Permissions[application.PermissionMicrophone]; !ok || mic != application.PermissionDefault {
+		t.Fatalf("Windows PermissionMicrophone = (%v,%v), want (PermissionDefault,true)", mic, ok)
+	} else if clip, ok := winOpts.Permissions[application.PermissionClipboardRead]; !ok || clip != application.PermissionAllow {
+		t.Fatalf("Windows PermissionClipboardRead = (%v,%v), want (PermissionAllow,true)", clip, ok)
+	}
 
 	linuxOpts := buildMainWindowOptionsForOS("linux", "http://127.0.0.1:4321")
-	if linuxOpts.Frameless {
-		t.Fatalf("Linux window should keep native OS decorations")
+	if linuxOpts.Frameless || len(linuxOpts.Permissions) != 0 {
+		t.Fatalf("Linux window must keep native decorations and empty Permissions, got %+v", linuxOpts.Permissions)
 	}
 	if !supportsCustomTitlebarForOS("darwin") || !supportsCustomTitlebarForOS("windows") || supportsCustomTitlebarForOS("linux") {
 		t.Fatalf("unexpected custom titlebar support matrix")
