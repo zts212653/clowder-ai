@@ -41,7 +41,8 @@ func TestParseWindowsProxyString(t *testing.T) {
 		t.Fatalf("DIRECT should return nil proxy, got %v, err=%v", p, err)
 	}
 
-	// Bypass rules: *.corp.internal and <local>
+	// Bypass rules: *.corp.internal, <local>, and IPv6 literals
+	ipv6URL, _ := url.Parse("http://[fd00::1]:8080/")
 	p, err = ParseWindowsProxyString("127.0.0.1:7890", "*.corp.internal;<local>", corpURL)
 	if err != nil || p != nil {
 		t.Fatalf("bypass wildcard should return nil, got %v, err=%v", p, err)
@@ -54,6 +55,15 @@ func TestParseWindowsProxyString(t *testing.T) {
 	if err != nil || p == nil || p.String() != "http://127.0.0.1:7890" {
 		t.Fatalf("non-bypassed github should use proxy, got %v, err=%v", p, err)
 	}
+	p, err = ParseWindowsProxyString("127.0.0.1:7890", "<local>", ipv6URL)
+	if err != nil || p == nil || p.String() != "http://127.0.0.1:7890" {
+		t.Fatalf("non-loopback IPv6 should not match <local>, got %v, err=%v", p, err)
+	}
+	for _, bypass := range []string{"fd00::1", "[fd00::1]", "[fd00::1]:8080"} {
+		if p, err := ParseWindowsProxyString("127.0.0.1:7890", bypass, ipv6URL); err != nil || p != nil {
+			t.Fatalf("Windows bypass %q should bypass %s, got %v, err=%v", bypass, ipv6URL, p, err)
+		}
+	}
 }
 
 func TestParseMacScutilProxy(t *testing.T) {
@@ -63,6 +73,8 @@ func TestParseMacScutilProxy(t *testing.T) {
     0 : *.local
     1 : 169.254/16
     2 : *.corp.internal
+    3 : fd00::1
+    4 : [fd00::2]
   }
   HTTPEnable : 1
   HTTPPort : 7890
@@ -77,6 +89,8 @@ func TestParseMacScutilProxy(t *testing.T) {
 	gh, _ := url.Parse("https://api.github.com/releases")
 	corp, _ := url.Parse("https://git.corp.internal/repo")
 	linkLocal, _ := url.Parse("http://169.254.12.34/")
+	ipv6Bare, _ := url.Parse("http://[fd00::1]:8080/")
+	ipv6Bracketed, _ := url.Parse("http://[fd00::2]:8080/")
 
 	if got := ParseMacScutilProxy(sample, gh); got == nil || got.String() != "http://127.0.0.1:7891" {
 		t.Fatalf("expected https proxy 7891, got %v", got)
@@ -86,6 +100,12 @@ func TestParseMacScutilProxy(t *testing.T) {
 	}
 	if got := ParseMacScutilProxy(sample, linkLocal); got != nil {
 		t.Fatalf("expected abbreviated CIDR 169.254/16 host to be bypassed, got %v", got)
+	}
+	if got := ParseMacScutilProxy(sample, ipv6Bare); got != nil {
+		t.Fatalf("expected bare IPv6 ExceptionsList host to be bypassed, got %v", got)
+	}
+	if got := ParseMacScutilProxy(sample, ipv6Bracketed); got != nil {
+		t.Fatalf("expected bracketed IPv6 ExceptionsList host to be bypassed, got %v", got)
 	}
 }
 
@@ -245,6 +265,66 @@ func TestProxyFuncPriorityAndLoopbackBypass(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:9999")
 	if got, err := proxyFuncWithDetector(ghReq, detector); err != nil || got == nil || got.String() != "http://127.0.0.1:9999" {
 		t.Fatalf("expected env proxy 9999 to take precedence, got %v (err=%v)", got, err)
+	}
+
+	// 6. IPv6 literals in NO_PROXY (bare, bracketed, with port, non-canonical) bypass HTTP_PROXY & system proxy.
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:7890")
+	ipv6Req, _ := http.NewRequest(http.MethodGet, "http://[fd00::1]:8080/health", nil)
+	for _, noProxy := range []string{"fd00::1", "[fd00::1]", "[fd00::1]:8080", "FD00:0:0:0::0001"} {
+		t.Setenv("NO_PROXY", noProxy)
+		detectCalls = 0
+		if got, err := proxyFuncWithDetector(ipv6Req, detector); err != nil || got != nil {
+			t.Fatalf("NO_PROXY=%q should bypass %s, got %v (err=%v)", noProxy, ipv6Req.URL, got, err)
+		}
+		if detectCalls != 0 {
+			t.Fatalf("NO_PROXY=%q hit should skip OS detector, got %d calls", noProxy, detectCalls)
+		}
+	}
+	t.Setenv("NO_PROXY", "fd00::2")
+	if got, err := proxyFuncWithDetector(ipv6Req, detector); err != nil || got == nil || got.String() != "http://127.0.0.1:7890" {
+		t.Fatalf("non-matching IPv6 NO_PROXY should use HTTP_PROXY, got %v (err=%v)", got, err)
+	}
+}
+
+func TestMatchesBypassRuleIPv6(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		host string
+		rule string
+		want bool
+	}{
+		{"fd00::1", "fd00::1", true},
+		{"fd00::1", "[fd00::1]", true},
+		{"fd00::1", "[fd00::1]:8080", true},
+		{"fd00::1", "http://[fd00::1]:8080", true},
+		{"fd00::1", "http://fd00::1", true},
+		{"fd00::1", "FD00:0000::0001", true},
+		{"fd00:0::1", "fd00::1", true},
+		{"[fd00::1]", "fd00::1", true},
+		{"fe80::1%en0", "fe80::1", true},
+		{"fe80::1%en0", "fe80::/10", true},
+		{"fd00::1", "fd00::/8", true},
+		{"fd00::1", "[fd00::]/8", true},
+		{"fd00:0::1", "fd00::*", true},
+		{"fd00::1", "[fd00::*]", true},
+		{"fd00::1", "*", true},
+		{"fd00::1", "fd00::2", false},
+		{"fd00::10", "fd00::1", false},
+		{"fd00::1", "[fd00::1", false},
+		{"fd00::1", "[]", false},
+		{"fd00::1", "<local>", false},
+		{"2001:db8::1", "<local>", false},
+		{"::1", "<local>", true},
+		{"127.0.0.1", "<local>", true},
+		{"127.example.com", "<local>", false},
+		{"10.0.0.1", "10.0.0.1:8080", true},
+		{"foo.10.0.0.1", "10.0.0.1", false},
+		{"api.github.com", ".github.com:443", true},
+	}
+	for _, tc := range cases {
+		if got := matchesBypassRule(tc.host, []string{tc.rule}); got != tc.want {
+			t.Errorf("matchesBypassRule(%q, [%q]) = %v, want %v", tc.host, tc.rule, got, tc.want)
+		}
 	}
 }
 
