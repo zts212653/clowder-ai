@@ -2192,7 +2192,7 @@ func TestEmptySplitTailDiscardPreservesHandoffReturnAndHooks(t *testing.T) {
 
 	// A non-human event steer right at EOF opens an empty split tail that must be discarded
 	// without dropping turn-success hooks or the single-handoff --then return to claude.
-	if _, err := eng.IngestEvent(ctx, EventInput{SourceID: "ci", TopicID: tp.ID, Targets: []string{"codex"}, Body: "ci-ping", Mode: store.EventModeWake}); err != nil {
+	if _, err := eng.IngestEvent(ctx, EventInput{SourceID: "ci", DefaultTopicID: tp.ID, DefaultTargets: []string{"codex"}, Body: "ci-ping", Mode: store.EventModeWake}); err != nil {
 		t.Fatal(err)
 	}
 	close(release)

@@ -5,16 +5,20 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/plugins"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -55,7 +59,7 @@ func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() boo
 		if cond() {
 			return
 		}
-		time.Sleep(25 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", desc)
 }
@@ -880,5 +884,396 @@ func TestRelayWebhookSwitchToUnsupportedOrTightRelayPreservesOldRelay(t *testing
 	}
 	if code1, code2 := postBody(s1.Source.RelayWebhookURL, "still-a1"), postBody(s2.Source.RelayWebhookURL, "still-a2"); code1 != http.StatusAccepted || code2 != http.StatusAccepted {
 		t.Fatalf("relay A routes damaged after tight-quota rejection: a1=%d a2=%d", code1, code2)
+	}
+}
+
+func TestPublicWebhookAndIngestStripUntrustedFieldsAndBlockProtectedDefaults(t *testing.T) {
+	t.Parallel()
+	srv, st, eng, _, _, rm := setupWebhookE2EServer(t)
+	h := srv.Handler()
+	ctx := context.Background()
+
+	if _, err := st.CreateAgent(ctx, store.Agent{ID: "claude", Name: "Claude", DisplayName: "Claude", Adapter: "mock", Available: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Reserved source IDs and protected defaultTopicId must be rejected on create.
+	for _, rid := range []string{"clowder", "plugin", "friend", "friend-thread", "group", "device"} {
+		if rec := doReq(t, h, http.MethodPost, "/api/v1/ingress/sources", map[string]any{"id": rid, "name": rid}); rec.Code != http.StatusBadRequest {
+			t.Fatalf("reserved source id %q expected 400, got %d", rid, rec.Code)
+		}
+	}
+	for _, key := range []string{
+		store.CompanionTopicExternalKey,
+		store.FriendTopicExternalKey("p1"),
+		store.GroupTopicExternalKey("g1"),
+		store.DeviceTopicExternalKey("d1"),
+		store.PluginExternalTopicKeyPrefix + "demo:r1",
+	} {
+		prot, _ := st.CreateTopic(ctx, store.Topic{Title: "Prot " + key, ExternalKey: key}, nil)
+		if rec := doReq(t, h, http.MethodPost, "/api/v1/ingress/sources", map[string]any{
+			"id": "bad-def", "name": "Bad", "defaultTopicId": prot.ID,
+		}); rec.Code != http.StatusBadRequest {
+			t.Fatalf("protected defaultTopicId %s expected 400, got %d", key, rec.Code)
+		}
+	}
+
+	// 2. Create a bound source pinned to boundTp / boundProj / codex.
+	boundProj, _ := st.EnsureProject(ctx, "bound", t.TempDir())
+	otherProj, _ := st.EnsureProject(ctx, "other", t.TempDir())
+	boundTp, _ := st.CreateTopic(ctx, store.Topic{Title: "Bound Topic"}, []string{boundProj.ID})
+	otherTp, _ := st.CreateTopic(ctx, store.Topic{Title: "Other Topic"}, []string{otherProj.ID})
+	evilPath := t.TempDir()
+
+	var created struct {
+		Source store.IngressSource `json:"source"`
+		Token  string              `json:"token"`
+	}
+	mustJSON(t, doReq(t, h, http.MethodPost, "/api/v1/ingress/sources", map[string]any{
+		"id": "sec-hook", "name": "SecHook", "defaultMode": "wake",
+		"defaultTopicId": boundTp.ID, "defaultProjectId": boundProj.ID,
+		"defaultTargets": []string{"codex"}, "relayEnabled": true,
+	}), http.StatusCreated, &created)
+	waitUntil(t, 5*time.Second, "relay connected", func() bool { return rm.Status().Connected })
+
+	malicious := map[string]any{
+		"topicId": otherTp.ID, "topicKey": "escape", "projectId": otherProj.ID,
+		"projectPath": evilPath, "targets": []string{"claude"}, "body": "untrusted attempt",
+	}
+
+	// 2a. Public /wh/{token} strips all routing/project/target overrides and delivers to boundTp/codex.
+	rawMal, _ := json.Marshal(malicious)
+	resp, err := http.Post(created.Source.RelayWebhookURL, "application/json", strings.NewReader(string(rawMal)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("public webhook POST expected 202, got %d", resp.StatusCode)
+	}
+	waitUntil(t, 5*time.Second, "webhook reply", func() bool { return countAgentReplies(ctx, st, boundTp.ID) == 1 })
+	eng.Wait()
+
+	afterWhMsgs, _ := st.ListMessages(ctx, boundTp.ID, 0)
+	whEvents, whCodex := 0, 0
+	for _, m := range afterWhMsgs {
+		if m.SenderType == store.SenderEvent {
+			whEvents++
+		} else if m.SenderType == store.SenderAgent {
+			if m.AgentID != "codex" {
+				t.Fatalf("public webhook woke unauthorized agent %q", m.AgentID)
+			}
+			whCodex++
+		}
+	}
+	if whEvents != 1 || whCodex != 1 {
+		t.Fatalf("public webhook positive delivery mismatch: events=%d codexReplies=%d", whEvents, whCodex)
+	}
+
+	// 2b. Authenticated /api/v1/ingest/{id} also strips all routing/project/target overrides.
+	var ingRes engine.EventResult
+	mustJSON(t, doReq(t, h, http.MethodPost, "/api/v1/ingest/sec-hook", malicious,
+		withHeader("Authorization", "Bearer "+created.Token)), http.StatusAccepted, &ingRes)
+	eng.Wait()
+	if ingRes.TopicID != boundTp.ID || len(ingRes.Targets) != 1 || ingRes.Targets[0] != "codex" {
+		t.Fatalf("ingest allowed override: %+v", ingRes)
+	}
+
+	if msgs, _ := st.ListMessages(ctx, otherTp.ID, 0); len(msgs) != 0 {
+		t.Fatalf("untrusted payloads leaked into otherTp: %d messages", len(msgs))
+	}
+	boundMsgs, _ := st.ListMessages(ctx, boundTp.ID, 0)
+	for _, m := range boundMsgs {
+		if m.SenderType == store.SenderAgent && m.AgentID != "codex" {
+			t.Fatalf("untrusted payload woke unauthorized agent %q", m.AgentID)
+		}
+	}
+	projs, _ := st.ListProjects(ctx)
+	for _, p := range projs {
+		if p.Path == evilPath {
+			t.Fatalf("untrusted payload registered evil projectPath %q", evilPath)
+		}
+	}
+}
+
+func TestRelayWebhookZeroSourcesSkipsLegacyRelayPolling(t *testing.T) {
+	t.Parallel()
+	srv, _, _, _ := newTestServer(t, store.Agent{ID: "codex", Name: "Codex", DisplayName: "Codex", Adapter: "mock", Available: true})
+	h := srv.Handler()
+
+	var webhookHits atomic.Int32
+	legacyMux := http.NewServeMux()
+	legacyMux.HandleFunc("GET /relay/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok","mode":"relay"}`))
+	})
+	legacyMux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/relay/webhooks/") {
+			webhookHits.Add(1)
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html><head><link rel="manifest" href="/site.webmanifest" /><title>猫咖 · Clowder</title></head><body><div id="root"></div></body></html>`))
+	})
+	legacyTS := httptest.NewServer(legacyMux)
+	t.Cleanup(legacyTS.Close)
+
+	rm, err := relay.NewManager(filepath.Join(t.TempDir(), "relay.json"), srv.Handler(), "v-e2e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rm.Close() })
+	u := legacyTS.URL
+	if _, err := rm.UpdateConfig(nil, &u, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	srv.SetRelayManager(rm)
+
+	// Reconcile/sync with 0 public webhook sources (even with a local-only source) must issue 0 relay webhook requests.
+	mustJSON(t, doReq(t, h, http.MethodPost, "/api/v1/ingress/sources", map[string]any{
+		"id": "local-src", "name": "Local", "defaultMode": "record", "relayEnabled": false,
+	}), http.StatusCreated, &struct{}{})
+	srv.triggerWebhookSync(true)
+	waitWebhookSyncIdle(t, srv)
+	mustJSON(t, doReq(t, h, http.MethodDelete, "/api/v1/ingress/sources/local-src", nil), http.StatusOK, &struct{}{})
+	if hits := webhookHits.Load(); hits != 0 {
+		t.Fatalf("expected 0 /relay/webhooks/* requests when no public source is enabled, got %d", hits)
+	}
+
+	// Explicitly enabling a public webhook against the legacy relay still returns 501 clearly.
+	if rec := doReq(t, h, http.MethodPost, "/api/v1/ingress/sources", map[string]any{
+		"id": "pub-src", "name": "Pub", "defaultMode": "record", "relayEnabled": true,
+	}); rec.Code != http.StatusNotImplemented {
+		t.Fatalf("expected 501 when enabling public webhook on legacy relay, got %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRelayWebhookSourceCreatedDuringInflightInboxFetchNotDeleted(t *testing.T) {
+	t.Parallel()
+	srv, st, eng, _ := newTestServer(t, store.Agent{
+		ID: "codex", Name: "Codex", DisplayName: "Codex", Adapter: "mock", Available: true,
+	})
+	h := srv.Handler()
+	ctx := context.Background()
+
+	// Wrap a real Hub so the first GET /relay/webhooks/inbox pauses while a new source B
+	// is created and receives its first POST; verify B is persisted and never deleted.
+	hub := relay.NewHub("", nil, "v-race")
+	t.Cleanup(func() { hub.Close() })
+	hubHandler := hub.Handler()
+
+	gateEntered := make(chan struct{})
+	releaseGate := make(chan struct{})
+	var gatedOnce atomic.Bool
+	var deleteHits atomic.Int32
+	gatedTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/relay/webhooks/routes/") {
+			deleteHits.Add(1)
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/relay/webhooks/inbox" && gatedOnce.CompareAndSwap(false, true) {
+			close(gateEntered)
+			<-releaseGate
+		}
+		hubHandler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(gatedTS.Close)
+
+	rm, err := relay.NewManager(filepath.Join(t.TempDir(), "relay-race.json"), srv.Handler(), "v-race")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rm.Close() })
+	u := gatedTS.URL
+	if _, err := rm.UpdateConfig(nil, &u, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	srv.SetRelayManager(rm)
+
+	var srcA, srcB struct {
+		Source store.IngressSource `json:"source"`
+	}
+	mustJSON(t, doReq(t, h, http.MethodPost, "/api/v1/ingress/sources", map[string]any{
+		"id": "src-a", "name": "SrcA", "defaultMode": "record", "relayEnabled": true,
+	}), http.StatusCreated, &srcA)
+	waitUntil(t, 5*time.Second, "relay connected", func() bool { return rm.Status().Connected })
+
+	// Trigger inbox fetch via source A notification and pause inside GET /relay/webhooks/inbox.
+	respA, err := http.Post(srcA.Source.RelayWebhookURL, "text/plain", strings.NewReader("from-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	respA.Body.Close()
+	select {
+	case <-gateEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for inflight inbox fetch gate")
+	}
+
+	// While inbox fetch is in flight, create enabled source B and POST its first message.
+	mustJSON(t, doReq(t, h, http.MethodPost, "/api/v1/ingress/sources", map[string]any{
+		"id": "src-b", "name": "SrcB", "defaultMode": "record", "relayEnabled": true,
+	}), http.StatusCreated, &srcB)
+	respB1, err := http.Post(srcB.Source.RelayWebhookURL, "text/plain", strings.NewReader("first-b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	respB1.Body.Close()
+	if respB1.StatusCode != http.StatusAccepted {
+		t.Fatalf("first POST to B expected 202, got %d", respB1.StatusCode)
+	}
+
+	// Release GET /relay/webhooks/inbox and wait for sync loop to settle.
+	close(releaseGate)
+	waitWebhookSyncIdle(t, srv)
+	eng.Wait()
+
+	if d := deleteHits.Load(); d != 0 {
+		t.Fatalf("inflight fetch must not delete newly created route B: deleteHits=%d", d)
+	}
+	tpB, err := st.GetTopicByExternalKey(ctx, "src-b:webhook")
+	if err != nil {
+		t.Fatalf("expected source B first message persisted: %v", err)
+	}
+	if msgs, _ := st.ListMessages(ctx, tpB.ID, 0); len(msgs) != 1 {
+		t.Fatalf("expected 1 persisted message for B, got %d", len(msgs))
+	}
+	respB2, err := http.Post(srcB.Source.RelayWebhookURL, "text/plain", strings.NewReader("second-b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	respB2.Body.Close()
+	if respB2.StatusCode != http.StatusAccepted {
+		t.Fatalf("second POST to B expected 202, got %d", respB2.StatusCode)
+	}
+}
+
+func TestSyncHostRelayPolicySwitchWebhookGuard(t *testing.T) {
+	t.Parallel()
+	srv, st, eng, _ := newTestServer(t, store.Agent{ID: "codex", Name: "Codex", DisplayName: "Codex", Adapter: "mock", Available: true})
+	h := srv.Handler()
+	ctx := context.Background()
+
+	newHubServer := func() (*relay.Hub, *httptest.Server) {
+		hub := relay.NewHub("", nil, "v-pol")
+		t.Cleanup(func() { hub.Close() })
+		ts := httptest.NewServer(hub.Handler())
+		t.Cleanup(ts.Close)
+		return hub, ts
+	}
+	_, tsA := newHubServer()
+	_, tsB := newHubServer()
+
+	// Legacy C accepts daemon WS/health normally but returns 405 for /relay/webhooks/* and /wh/*.
+	hubC := relay.NewHub("", nil, "v-legacy-c")
+	t.Cleanup(func() { hubC.Close() })
+	hubCHandler := hubC.Handler()
+	tsLegacyC := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/relay/webhooks/") || strings.HasPrefix(r.URL.Path, "/wh/") {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		hubCHandler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(tsLegacyC.Close)
+
+	tmpDir := t.TempDir()
+	extDir := filepath.Join(tmpDir, "plugins", "policy-relay")
+	if err := os.MkdirAll(extDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writePolicy := func(spec plugins.HostRelaySpec) {
+		mf, _ := json.Marshal(plugins.Manifest{
+			SchemaVersion: plugins.ExtensionSchemaVer, ID: "policy-relay", Name: "Policy Relay", Version: "1.0.0", Kind: "extension",
+			Host: &plugins.HostSpec{Relay: &spec},
+		})
+		if err := os.WriteFile(filepath.Join(extDir, plugins.ManifestFileName), mf, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePolicy(plugins.HostRelaySpec{DefaultRelayURL: tsA.URL})
+	pm := plugins.NewManager(filepath.Join(tmpDir, "plugins"), nil)
+	pm.Reload()
+
+	rm, err := relay.NewManager(filepath.Join(tmpDir, "relay.json"), srv.Handler(), "v-pol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rm.Close() })
+	srv.SetPluginsManager(pm)
+	srv.SetRelayManager(rm)
+
+	mustJSON(t, doReq(t, h, http.MethodPost, "/api/v1/ingress/sources", map[string]any{
+		"id": "pol-hook", "name": "PolHook", "defaultMode": "record", "relayEnabled": true,
+	}), http.StatusCreated, &struct{}{})
+	sec, _ := st.GetIngressSource(ctx, "pol-hook")
+
+	postStatus := func(u, body string) int {
+		resp, err := http.Post(u, "text/plain", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("POST %s: %v", u, err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	displayedURL := func() string {
+		var out struct {
+			Sources []store.IngressSource `json:"sources"`
+		}
+		mustJSON(t, doReq(t, h, http.MethodGet, "/api/v1/ingress/sources", nil), http.StatusOK, &out)
+		for _, s := range out.Sources {
+			if s.ID == "pol-hook" {
+				return s.RelayWebhookURL
+			}
+		}
+		return ""
+	}
+	countPolMsgs := func() int {
+		tp, err := st.GetTopicByExternalKey(ctx, "pol-hook:webhook")
+		if err != nil {
+			return 0
+		}
+		msgs, _ := st.ListMessages(ctx, tp.ID, 0)
+		return len(msgs)
+	}
+
+	// 1. Policy switches A -> B: pre-registers on B before revoking A; displayed URL and delivery follow B.
+	writePolicy(plugins.HostRelaySpec{DefaultRelayURL: tsB.URL})
+	pm.Reload()
+	if codeA, codeB := postStatus(tsA.URL+"/wh/"+sec.RelayToken, "stale-a"), postStatus(tsB.URL+"/wh/"+sec.RelayToken, "hello-b1"); codeA != http.StatusNotFound || codeB != http.StatusAccepted {
+		t.Fatalf("policy switch A->B expected A=404 B=202, got A=%d B=%d", codeA, codeB)
+	}
+	if got := displayedURL(); got != tsB.URL+"/wh/"+sec.RelayToken {
+		t.Fatalf("displayed URL after A->B = %q, want B", got)
+	}
+	waitUntil(t, 5*time.Second, "message persisted from B", func() bool { return countPolMsgs() == 1 })
+	eng.Wait()
+
+	// 2. Policy switches B -> legacy C (WS ok, webhooks 405, old B still permitted):
+	//    must keep B as active/displayed relay so deliveries to B continue to persist.
+	writePolicy(plugins.HostRelaySpec{DefaultRelayURL: tsLegacyC.URL})
+	pm.Reload()
+	if got := displayedURL(); got != tsB.URL+"/wh/"+sec.RelayToken {
+		t.Fatalf("displayed URL after rejected B->C must stay on B, got %q", got)
+	}
+	if codeB := postStatus(tsB.URL+"/wh/"+sec.RelayToken, "hello-b2"); codeB != http.StatusAccepted {
+		t.Fatalf("old B must remain 202 when legacy C rejected pre-registration, got %d", codeB)
+	}
+	waitUntil(t, 5*time.Second, "preserved B delivery", func() bool { return countPolMsgs() == 2 })
+	eng.Wait()
+	if n := countPolMsgs(); n != 2 {
+		t.Fatalf("message posted to preserved B must be consumed locally: got %d want 2", n)
+	}
+
+	// 3. Forced disable policy (DisablePublicRelay with no fallback URL) must still apply and revoke old B.
+	writePolicy(plugins.HostRelaySpec{DisablePublicRelay: true})
+	pm.Reload()
+	if got := displayedURL(); got != "" {
+		t.Fatalf("forced disable policy must clear displayed webhook URL, got %q", got)
+	}
+	if codeB := postStatus(tsB.URL+"/wh/"+sec.RelayToken, "after-disable"); codeB != http.StatusNotFound {
+		t.Fatalf("forced disable policy must revoke old B route (404), got %d", codeB)
 	}
 }

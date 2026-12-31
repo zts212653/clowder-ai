@@ -86,6 +86,10 @@ const (
 	EndlessGoalSourceAgent  = "agent"
 	EndlessGoalSourceManual = "manual"
 
+	// SystemTopicExternalKeyPrefix namespaces all host-managed internal topics
+	// (companion daily, friend 1v1/thread, cat group, owned device, v1 migration).
+	SystemTopicExternalKeyPrefix = "clowder:"
+
 	// CompanionTopicExternalKey uniquely identifies the singleton main-cat daily companion topic.
 	CompanionTopicExternalKey = "clowder:companion:daily"
 
@@ -474,6 +478,24 @@ func IsExternalContextTopicKey(externalKey string) bool {
 		}
 	}
 	return false
+}
+
+// IsSystemTopicExternalKey reports whether externalKey belongs to a host-owned
+// internal topic namespace (companion daily, friend 1v1/thread, cat group, owned
+// device, or any future clowder:* system topic).
+func IsSystemTopicExternalKey(externalKey string) bool {
+	k := strings.TrimSpace(externalKey)
+	return strings.HasPrefix(k, SystemTopicExternalKeyPrefix) ||
+		IsExternalPeerTopicKey(k) ||
+		IsDeviceTopicExternalKey(k) ||
+		k == CompanionTopicExternalKey
+}
+
+// IsProtectedIngressTopicKey reports whether externalKey belongs to a protected
+// internal or external-bridge topic that external ingress/webhook events must never
+// target or collide with (companion, friend, friend-thread, group, device, plugin).
+func IsProtectedIngressTopicKey(externalKey string) bool {
+	return IsSystemTopicExternalKey(externalKey) || IsExternalContextTopicKey(externalKey)
 }
 
 // GroupIDFromExternalKey extracts the group ID from a group topic's externalKey.

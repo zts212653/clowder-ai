@@ -82,8 +82,49 @@ func formatBatchOverflowWindow(firstISO, lastISO string) string {
 	return fmt.Sprintf("%s – %s", t1.Format("01-02 15:04"), t2.Format("01-02 15:04"))
 }
 
+const maxBatchWakeCheckBudget = 30 * time.Second
+
+type batchWakeContext struct {
+	set             bool
+	triggeredAt     time.Time
+	checkBudget     time.Duration
+	checkUsed       time.Duration
+	tp              store.Topic
+	msg             store.Message
+	sourceID        string
+	sourceName      string
+	in              EventInput
+	finalizeReceipt func(action string, woke bool)
+}
+
+func (e *Engine) replaceDeferredWake(c *batchWakeContext, next batchWakeContext) {
+	if c.set {
+		if c.tp.ID != next.tp.ID {
+			c.msg.RoutingNote = "同批离线通知已合并触发单次唤醒（仅留痕）"
+			_ = e.store.UpdateMessage(context.Background(), c.msg)
+			e.broker.Publish(c.tp.ID, SSEEvent{Type: "message_done", Data: c.msg})
+		}
+		if c.finalizeReceipt != nil {
+			c.finalizeReceipt("recorded", false)
+		}
+	}
+	next.set = true
+	if next.triggeredAt.IsZero() {
+		next.triggeredAt = time.Now().UTC()
+	}
+	next.checkBudget = c.checkBudget
+	next.checkUsed = c.checkUsed
+	*c = next
+}
+
+func batchWakeCheckBudget(timeoutSec int) time.Duration {
+	perItem := time.Duration(store.NormalizeWakeCheckTimeoutSec(timeoutSec)) * time.Second
+	return min(perItem*2, maxBatchWakeCheckBudget)
+}
+
 // IngestEventBatch persists an optional overflow summary followed by buffered events,
-// consolidating all matching wake triggers for this source batch into at most one wake.
+// consolidating all matching wake triggers for this source batch into at most one wake
+// while bounding total pre-flight check script runtime and honoring in-batch cooldown.
 func (e *Engine) IngestEventBatch(ctx context.Context, batch EventBatchInput) (EventBatchResult, error) {
 	sourceID, err := store.NormalizeIngressSourceID(batch.SourceID)
 	if err != nil {
@@ -106,14 +147,17 @@ func (e *Engine) IngestEventBatch(ctx context.Context, batch EventBatchInput) (E
 		}
 	}
 
-	var candidate deferredWakeCandidate
+	var batchWake batchWakeContext
+	if strings.TrimSpace(batch.WakeCheckCmd) != "" {
+		batchWake.checkBudget = batchWakeCheckBudget(batch.WakeCheckTimeoutSec)
+	}
 	for i, rawItem := range batch.Items {
 		if ctx.Err() != nil {
 			res.Failed += len(batch.Items) - i
 			break
 		}
 		item := prepareBatchEventInput(rawItem, sourceID, sourceName, defaultMode, batch)
-		oneRes, oneErr := e.ingestOneEvent(ctx, item, &candidate)
+		oneRes, oneErr := e.ingestOneEvent(ctx, item, &batchWake)
 		if oneErr != nil {
 			res.Failed++
 			continue
@@ -129,8 +173,8 @@ func (e *Engine) IngestEventBatch(ctx context.Context, batch EventBatchInput) (E
 		}
 	}
 
-	if candidate.set {
-		wRes, wErr := e.dispatchWakeEvent(ctx, candidate.tp, candidate.msg, candidate.sourceID, candidate.sourceName, candidate.in, candidate.finalizeReceipt)
+	if batchWake.set {
+		wRes, wErr := e.dispatchWakeEvent(ctx, batchWake.tp, batchWake.msg, batchWake.sourceID, batchWake.sourceName, batchWake.in, batchWake.finalizeReceipt)
 		if wErr == nil && (wRes.Action == "woken" || wRes.Action == "steered") {
 			res.Wakes++
 		}
@@ -182,6 +226,11 @@ func (e *Engine) ingestBatchOverflowSummary(
 
 func prepareBatchEventInput(item EventInput, sourceID, sourceName string, defaultMode store.EventMode, batch EventBatchInput) EventInput {
 	item.SourceID = sourceID
+	item.Local = false
+	item.TopicID = ""
+	item.ProjectID = ""
+	item.ProjectPath = ""
+	item.Targets = nil
 	if strings.TrimSpace(item.SourceName) == "" {
 		item.SourceName = sourceName
 	}
@@ -197,7 +246,9 @@ func prepareBatchEventInput(item EventInput, sourceID, sourceName string, defaul
 	if item.MaxWakesPerHour == 0 {
 		item.MaxWakesPerHour = batch.MaxWakesPerHour
 	}
-	if item.TopicID == "" && item.TopicKey == "" && item.DefaultTopicID == "" && batch.DefaultTopicKey != "" {
+	if strings.TrimSpace(item.DefaultTopicID) != "" {
+		item.TopicKey = ""
+	} else if item.TopicKey == "" && batch.DefaultTopicKey != "" {
 		item.TopicKey = batch.DefaultTopicKey
 	}
 	if strings.TrimSpace(string(item.Mode)) == "" {

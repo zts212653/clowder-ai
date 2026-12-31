@@ -60,6 +60,7 @@ func (e *Engine) evaluateWakeConditions(
 	sourceID, sourceName, title, matchText string,
 	in EventInput,
 	batchCount, droppedCount int,
+	batchWake *batchWakeContext,
 ) (bool, string) {
 	if pat := strings.TrimSpace(in.WakePattern); pat != "" {
 		re, err := regexp.Compile(pat)
@@ -72,7 +73,19 @@ func (e *Engine) evaluateWakeConditions(
 	}
 
 	if in.WakeCooldownSec > 0 {
-		if lastWake, ok, err := e.store.LastEventWakeAt(ctx, sourceID); err == nil && ok {
+		var lastWake time.Time
+		hasLastWake := false
+		if batchWake != nil && batchWake.set && !batchWake.triggeredAt.IsZero() {
+			lastWake = batchWake.triggeredAt
+			hasLastWake = true
+		}
+		if dbLast, ok, err := e.store.LastEventWakeAt(ctx, sourceID); err == nil && ok {
+			if !hasLastWake || dbLast.After(lastWake) {
+				lastWake = dbLast
+				hasLastWake = true
+			}
+		}
+		if hasLastWake {
 			elapsed := time.Since(lastWake)
 			cooldown := time.Duration(in.WakeCooldownSec) * time.Second
 			if elapsed < cooldown {
@@ -86,9 +99,31 @@ func (e *Engine) evaluateWakeConditions(
 	}
 
 	if cmdStr := strings.TrimSpace(in.WakeCheckCmd); cmdStr != "" {
+		if batchWake != nil && batchWake.set {
+			fallback, err := store.NormalizeWakeFallbackMode(in.WakeFallbackMode)
+			if err != nil || fallback == store.EventModeRecord {
+				return false, "同批离线通知已合并触发单次唤醒"
+			}
+		}
 		runner := e.getEventCheckRunner()
 		if runner == nil {
 			return false, "前置检查脚本执行器未就绪，已跳过唤醒"
+		}
+		checkCtx := ctx
+		timeoutSec := store.NormalizeWakeCheckTimeoutSec(in.WakeCheckTimeoutSec)
+		var cancel context.CancelFunc
+		var checkStart time.Time
+		if batchWake != nil && batchWake.checkBudget > 0 {
+			remaining := batchWake.checkBudget - batchWake.checkUsed
+			if remaining <= 0 {
+				return false, "离线批前置检查已达单批耗时上限，已降级"
+			}
+			checkCtx, cancel = context.WithTimeout(ctx, remaining)
+			defer cancel()
+			if remSec := max(1, int((remaining+time.Second-1)/time.Second)); remSec < timeoutSec {
+				timeoutSec = remSec
+			}
+			checkStart = time.Now()
 		}
 		var projectPaths []string
 		for _, p := range tp.Projects {
@@ -100,7 +135,7 @@ func (e *Engine) evaluateWakeConditions(
 		if len(stdinBytes) == 0 {
 			stdinBytes = []byte(matchText)
 		}
-		res := runner(ctx, EventCheckRequest{
+		res := runner(checkCtx, EventCheckRequest{
 			SourceID:     sourceID,
 			SourceName:   sourceName,
 			EventType:    in.EventType,
@@ -109,11 +144,14 @@ func (e *Engine) evaluateWakeConditions(
 			TopicID:      tp.ID,
 			ProjectPaths: projectPaths,
 			CheckCmd:     cmdStr,
-			TimeoutSec:   in.WakeCheckTimeoutSec,
+			TimeoutSec:   timeoutSec,
 			Stdin:        stdinBytes,
 			BatchCount:   batchCount,
 			DroppedCount: droppedCount,
 		})
+		if batchWake != nil && batchWake.checkBudget > 0 {
+			batchWake.checkUsed += time.Since(checkStart)
+		}
 		switch res.Status {
 		case "matched":
 			return true, ""

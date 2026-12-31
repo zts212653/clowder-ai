@@ -190,40 +190,29 @@ func matchesExplicitNameOrAlias(tok string, a store.Agent) bool {
 	return false
 }
 
-type deferredWakeCandidate struct {
-	set             bool
-	tp              store.Topic
-	msg             store.Message
-	sourceID        string
-	sourceName      string
-	in              EventInput
-	finalizeReceipt func(action string, woke bool)
-}
-
-func (e *Engine) replaceDeferredWake(c *deferredWakeCandidate, next deferredWakeCandidate) {
-	if c.set {
-		if c.tp.ID != next.tp.ID {
-			c.msg.RoutingNote = "同批离线通知已合并触发单次唤醒（仅留痕）"
-			_ = e.store.UpdateMessage(context.Background(), c.msg)
-			e.broker.Publish(c.tp.ID, SSEEvent{Type: "message_done", Data: c.msg})
-		}
-		if c.finalizeReceipt != nil {
-			c.finalizeReceipt("recorded", false)
-		}
-	}
-	*c = next
-	c.set = true
-}
-
 func (e *Engine) IngestEvent(ctx context.Context, in EventInput) (EventResult, error) {
 	res, err := e.ingestOneEvent(ctx, in, nil)
 	return res, err
 }
 
-func (e *Engine) ingestOneEvent(ctx context.Context, in EventInput, deferredWake *deferredWakeCandidate) (EventResult, error) {
+func (e *Engine) ingestOneEvent(ctx context.Context, in EventInput, batchWake *batchWakeContext) (EventResult, error) {
 	sourceID, err := store.NormalizeIngressSourceID(in.SourceID)
 	if err != nil {
 		return EventResult{}, err
+	}
+	if !in.Local && strings.TrimSpace(in.ProjectPath) != "" {
+		return EventResult{}, errors.New("projectPath is only allowed for local events")
+	}
+	if !in.Local {
+		// Remote/untrusted events cannot override source-level bindings or inject arbitrary
+		// local topic/project/target selectors.
+		in.TopicID = ""
+		in.ProjectID = ""
+		in.ProjectPath = ""
+		in.Targets = nil
+		if strings.TrimSpace(in.DefaultTopicID) != "" {
+			in.TopicKey = ""
+		}
 	}
 	sourceName := strings.TrimSpace(in.SourceName)
 	if sourceName == "" {
@@ -331,11 +320,11 @@ func (e *Engine) ingestOneEvent(ctx context.Context, in EventInput, deferredWake
 		if batchCount < 1 {
 			batchCount = 1
 		}
-		if matched, reason := e.evaluateWakeConditions(ctx, tp, sourceID, sourceName, title, content, in, batchCount, in.DroppedCount); !matched {
+		if matched, reason := e.evaluateWakeConditions(ctx, tp, sourceID, sourceName, title, content, in, batchCount, in.DroppedCount, batchWake); !matched {
 			return e.finalizeConditionFallback(ctx, tp, eventMsg, sourceName, title, body, in.WakeFallbackMode, reason, finalizeReceipt), nil
 		}
-		if deferredWake != nil {
-			e.replaceDeferredWake(deferredWake, deferredWakeCandidate{
+		if batchWake != nil {
+			e.replaceDeferredWake(batchWake, batchWakeContext{
 				tp:              tp,
 				msg:             eventMsg,
 				sourceID:        sourceID,
@@ -624,19 +613,55 @@ func (e *Engine) resolveEventTopic(
 	in EventInput,
 	title, body string,
 ) (store.Topic, bool, error) {
-	if tid := strings.TrimSpace(in.TopicID); tid != "" {
-		tp, err := e.store.GetTopic(ctx, tid)
-		if err != nil {
-			return store.Topic{}, false, fmt.Errorf("topic %q: %w", tid, err)
+	rejectProtected := func(tp store.Topic) (store.Topic, bool, error) {
+		if store.IsProtectedIngressTopicKey(tp.ExternalKey) {
+			return store.Topic{}, false, fmt.Errorf("topic %q is a protected internal topic and cannot receive external events", tp.ID)
 		}
 		return tp, false, nil
+	}
+	resolveDefaultTopic := func() (store.Topic, bool, error) {
+		defTID := strings.TrimSpace(in.DefaultTopicID)
+		if defTID == "" {
+			return store.Topic{}, false, nil
+		}
+		existing, err := e.store.GetTopic(ctx, defTID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return store.Topic{}, false, nil
+			}
+			return store.Topic{}, false, err
+		}
+		tp, _, err := rejectProtected(existing)
+		if err != nil {
+			return store.Topic{}, false, err
+		}
+		return tp, true, nil
+	}
+
+	if in.Local {
+		if tid := strings.TrimSpace(in.TopicID); tid != "" {
+			tp, err := e.store.GetTopic(ctx, tid)
+			if err != nil {
+				return store.Topic{}, false, fmt.Errorf("topic %q: %w", tid, err)
+			}
+			return rejectProtected(tp)
+		}
+	} else {
+		if tp, ok, err := resolveDefaultTopic(); err != nil {
+			return store.Topic{}, false, err
+		} else if ok {
+			return tp, false, nil
+		}
 	}
 
 	topicKey := strings.TrimSpace(in.TopicKey)
 	if topicKey != "" {
 		extKey := sourceID + ":" + topicKey
+		if store.IsProtectedIngressTopicKey(extKey) {
+			return store.Topic{}, false, fmt.Errorf("topic key %q collides with a protected internal namespace", extKey)
+		}
 		if existing, err := e.store.GetTopicByExternalKey(ctx, extKey); err == nil {
-			return existing, false, nil
+			return rejectProtected(existing)
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return store.Topic{}, false, err
 		}
@@ -661,16 +686,18 @@ func (e *Engine) resolveEventTopic(
 		if err != nil {
 			// Handle concurrent creation racing on the same external_key.
 			if existing, gErr := e.store.GetTopicByExternalKey(ctx, extKey); gErr == nil {
-				return existing, false, nil
+				return rejectProtected(existing)
 			}
 			return store.Topic{}, false, err
 		}
 		return created, true, nil
 	}
 
-	if defTID := strings.TrimSpace(in.DefaultTopicID); defTID != "" {
-		if existing, err := e.store.GetTopic(ctx, defTID); err == nil {
-			return existing, false, nil
+	if in.Local {
+		if tp, ok, err := resolveDefaultTopic(); err != nil {
+			return store.Topic{}, false, err
+		} else if ok {
+			return tp, false, nil
 		}
 	}
 
@@ -698,15 +725,17 @@ func (e *Engine) resolveEventTopic(
 }
 
 func (e *Engine) resolveEventProjectIDs(ctx context.Context, in EventInput) ([]string, error) {
-	if pid := strings.TrimSpace(in.ProjectID); pid != "" {
-		return []string{pid}, nil
-	}
-	if p := strings.TrimSpace(in.ProjectPath); p != "" {
-		proj, err := e.store.EnsureProject(ctx, "", p)
-		if err != nil {
-			return nil, err
+	if in.Local {
+		if pid := strings.TrimSpace(in.ProjectID); pid != "" {
+			return []string{pid}, nil
 		}
-		return []string{proj.ID}, nil
+		if p := strings.TrimSpace(in.ProjectPath); p != "" {
+			proj, err := e.store.EnsureProject(ctx, "", p)
+			if err != nil {
+				return nil, err
+			}
+			return []string{proj.ID}, nil
+		}
 	}
 	if pid := strings.TrimSpace(in.DefaultProjectID); pid != "" {
 		return []string{pid}, nil
@@ -723,11 +752,16 @@ func (e *Engine) resolveEventTargets(
 ) (targets []string, mode RoutingMode, routingNote string, reason string) {
 	mode = ModeIdeate
 
-	if explicit := resolveNamedTargets(in.Targets, agents); len(explicit) > 0 {
-		return explicit, ModeIdeate, "", "按事件指定目标唤醒"
+	if in.Local {
+		if explicit := resolveNamedTargets(in.Targets, agents); len(explicit) > 0 {
+			return explicit, ModeIdeate, "", "按事件指定目标唤醒"
+		}
 	}
-	if def := resolveNamedTargets(in.DefaultTargets, agents); len(def) > 0 {
-		return def, ModeIdeate, "", "按收件口默认目标唤醒"
+	if len(in.DefaultTargets) > 0 {
+		if def := resolveNamedTargets(in.DefaultTargets, agents); len(def) > 0 {
+			return def, ModeIdeate, "", "按收件口默认目标唤醒"
+		}
+		return nil, ModeIdeate, "", "收件口默认目标当前不可用，事件仅留痕"
 	}
 
 	// Check explicit @mentions inside the event body without falling back to arbitrary agents.

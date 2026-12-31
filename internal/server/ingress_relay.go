@@ -120,6 +120,7 @@ func (s *Server) syncSingleWebhookRoute(ctx context.Context, sec store.IngressSo
 	err := mgr.DeleteWebhookRoute(rctx, routeID)
 	s.reconcileWebhookRelayDemand(ctx)
 	if err != nil && !errors.Is(err, relay.ErrWebhookUnsupported) {
+		s.remoteState.webhookPendingCleanup.Store(true)
 		log.Printf("warn: delete relay webhook route %s failed: %v", sec.ID, err)
 	}
 	return nil
@@ -138,6 +139,7 @@ func (s *Server) deleteSingleWebhookRoute(ctx context.Context, sourceID string) 
 	rctx, cancel := context.WithTimeout(ctx, webhookRelayRouteTimeout)
 	defer cancel()
 	if err := mgr.DeleteWebhookRoute(rctx, routeID); err != nil && !errors.Is(err, relay.ErrWebhookUnsupported) {
+		s.remoteState.webhookPendingCleanup.Store(true)
 		log.Printf("warn: delete relay webhook route %s failed: %v", sourceID, err)
 	}
 }
@@ -166,19 +168,12 @@ func (s *Server) rollbackWebhookRoutesAt(baseURL, authToken string, routeIDs []s
 	}
 }
 
-// preRegisterWebhookRoutesForSwitch ensures every active local public webhook source can be
+// preRegisterActiveWebhookRoutes ensures every active local public webhook source can be
 // registered on the target relay BEFORE mutating relay config or revoking the old relay.
 // Returns the registered route IDs so callers can roll them back if config persistence fails.
-func (s *Server) preRegisterWebhookRoutesForSwitch(ctx context.Context, prevURL, nextURL, nextToken string) ([]string, error) {
+func (s *Server) preRegisterActiveWebhookRoutes(ctx context.Context, prevURL, nextURL, nextToken string, activeRoutes map[string]string) ([]string, error) {
 	mgr := s.remoteState.relay
-	if mgr == nil || s.store == nil || mgr.Identity() == nil || strings.TrimSpace(nextURL) == "" {
-		return nil, nil
-	}
-	activeRoutes, err := s.listActiveWebhookRoutes(ctx, mgr.Identity().DeviceID())
-	if err != nil {
-		return nil, err
-	}
-	if len(activeRoutes) == 0 {
+	if mgr == nil || strings.TrimSpace(nextURL) == "" || len(activeRoutes) == 0 {
 		return nil, nil
 	}
 	rctx, cancel := context.WithTimeout(ctx, webhookRelayFetchTimeout)
@@ -196,13 +191,88 @@ func (s *Server) preRegisterWebhookRoutesForSwitch(ctx context.Context, prevURL,
 	return registered, nil
 }
 
+// switchRelayWithWebhookGuard serializes relay endpoint switches under webhookRouteMu:
+// reads active public webhook routes once, pre-registers them on nextURL before switching,
+// preserves the old relay when pre-registration fails and the old relay is still allowed
+// to serve, rolls back on mutation failure, and revokes old routes when switched away.
+func (s *Server) switchRelayWithWebhookGuard(
+	ctx context.Context,
+	preview func() (nextURL, nextToken string, needSwitch bool, err error),
+	mustSwitchOnPreRegFail func(prevURL, nextURL string) bool,
+	apply func(prevURL, nextURL string, preRegErr error) error,
+) (preRegErr, applyErr error) {
+	mgr := s.remoteState.relay
+	if mgr == nil {
+		return nil, nil
+	}
+	s.remoteState.webhookRouteMu.Lock()
+	defer s.remoteState.webhookRouteMu.Unlock()
+
+	prevURL := mgr.EffectiveRelayURL()
+	prevToken := mgr.RelayAuthToken()
+	nextURL, nextToken, needSwitch, pErr := preview()
+	if pErr != nil || !needSwitch {
+		return nil, pErr
+	}
+
+	var activeRoutes map[string]string
+	if mgr.Identity() != nil && s.store != nil {
+		var err error
+		activeRoutes, err = s.listActiveWebhookRoutes(ctx, mgr.Identity().DeviceID())
+		if err != nil {
+			return err, nil
+		}
+	}
+	hasLocalRoutes := len(activeRoutes) > 0 || s.remoteState.webhookPendingCleanup.Load()
+
+	var preRegistered []string
+	if nextURL != "" && (prevURL != nextURL || prevToken != nextToken) && len(activeRoutes) > 0 {
+		var regErr error
+		preRegistered, regErr = s.preRegisterActiveWebhookRoutes(ctx, prevURL, nextURL, nextToken, activeRoutes)
+		if regErr != nil {
+			if mustSwitchOnPreRegFail == nil || !mustSwitchOnPreRegFail(prevURL, nextURL) {
+				if err := apply(prevURL, nextURL, regErr); err != nil {
+					return regErr, err
+				}
+				return regErr, nil
+			}
+			preRegErr = regErr
+			log.Printf("warn: pre-register relay webhook routes at %s failed during forced policy switch: %v", nextURL, regErr)
+		}
+	}
+
+	if err := apply(prevURL, nextURL, nil); err != nil {
+		if prevURL != nextURL {
+			s.rollbackWebhookRoutesAt(nextURL, nextToken, preRegistered)
+		}
+		return nil, err
+	}
+
+	switchedURL := mgr.EffectiveRelayURL()
+	if prevURL != "" && prevURL != switchedURL && hasLocalRoutes {
+		s.cleanupOldRelayWebhookRoutes(ctx, prevURL, prevToken)
+	}
+	return preRegErr, nil
+}
+
 func (s *Server) triggerWebhookSync(reconcileRoutes bool) {
+	s.enqueueWebhookSync(reconcileRoutes, false)
+}
+
+func (s *Server) triggerWebhookNotify() {
+	s.enqueueWebhookSync(false, true)
+}
+
+func (s *Server) enqueueWebhookSync(reconcileRoutes, forceFetch bool) {
 	if s.lifecycle.draining.Load() || s.remoteState.relay == nil {
 		return
 	}
 	s.remoteState.webhookSyncMu.Lock()
 	if reconcileRoutes {
 		s.remoteState.webhookReconcile = true
+	}
+	if forceFetch {
+		s.remoteState.webhookForceFetch = true
 	}
 	if s.remoteState.webhookSyncing {
 		s.remoteState.webhookDirty = true
@@ -221,6 +291,7 @@ func (s *Server) triggerWebhookSync(reconcileRoutes bool) {
 		s.remoteState.webhookSyncing = false
 		s.remoteState.webhookDirty = false
 		s.remoteState.webhookReconcile = false
+		s.remoteState.webhookForceFetch = false
 		s.remoteState.webhookSyncMu.Unlock()
 		return
 	}
@@ -237,14 +308,16 @@ func (s *Server) runWebhookSyncLoop(ctx context.Context) {
 	for {
 		s.remoteState.webhookSyncMu.Lock()
 		doReconcile := s.remoteState.webhookReconcile
+		forceFetch := s.remoteState.webhookForceFetch
 		s.remoteState.webhookReconcile = false
+		s.remoteState.webhookForceFetch = false
 		s.remoteState.webhookSyncMu.Unlock()
 
 		if ctx.Err() == nil && !s.lifecycle.draining.Load() {
 			if doReconcile {
 				s.reconcileAllWebhookRoutes(ctx)
 			}
-			s.syncRelayWebhooksOnce(ctx)
+			s.syncRelayWebhooks(ctx, forceFetch)
 		}
 
 		s.remoteState.webhookSyncMu.Lock()
@@ -294,6 +367,10 @@ func (s *Server) reconcileAllWebhookRoutes(parentCtx context.Context) {
 		return
 	}
 	mgr.SetDemandWebhookRelay(len(activeRoutes) > 0)
+	pendingCleanup := s.remoteState.webhookPendingCleanup.Load()
+	if len(activeRoutes) == 0 && !pendingCleanup {
+		return
+	}
 
 	for rid, tokenHash := range activeRoutes {
 		if ctx.Err() != nil {
@@ -309,23 +386,39 @@ func (s *Server) reconcileAllWebhookRoutes(parentCtx context.Context) {
 
 	remoteRoutes, err := mgr.ListWebhookRoutes(ctx)
 	if err != nil {
+		if errors.Is(err, relay.ErrWebhookUnsupported) && len(activeRoutes) == 0 {
+			s.remoteState.webhookPendingCleanup.Store(false)
+		}
 		return
 	}
+	allCleaned := true
 	for _, rid := range remoteRoutes {
 		if ctx.Err() != nil {
 			return
 		}
 		if _, ok := activeRoutes[rid]; !ok {
-			_ = mgr.DeleteWebhookRoute(ctx, rid)
+			if dErr := mgr.DeleteWebhookRoute(ctx, rid); dErr != nil && !errors.Is(dErr, relay.ErrWebhookUnsupported) {
+				allCleaned = false
+			}
 		}
+	}
+	if pendingCleanup && allCleaned {
+		s.remoteState.webhookPendingCleanup.Store(false)
 	}
 }
 
-// syncRelayWebhooksOnce fetches pending encrypted webhook batches using bounded network
+// syncRelayWebhooksOnce fetches pending encrypted webhook batches for active public sources.
+func (s *Server) syncRelayWebhooksOnce(parentCtx context.Context) {
+	s.syncRelayWebhooks(parentCtx, false)
+}
+
+// syncRelayWebhooks fetches pending encrypted webhook batches using bounded network
 // timeouts, ingests them with the parent lifecycle context (decoupled from network timeouts
 // so long-running local check scripts never abort sibling sources), and ACKs ONLY items
 // that were durably persisted, deduplicated, or deterministically rejected as poison.
-func (s *Server) syncRelayWebhooksOnce(parentCtx context.Context) {
+// When no public webhook source is locally enabled and forceFetch is false, it skips the
+// network round-trip completely to avoid probing relays unnecessarily.
+func (s *Server) syncRelayWebhooks(parentCtx context.Context, forceFetch bool) {
 	mgr := s.remoteState.relay
 	if mgr == nil || s.store == nil || s.engine == nil || mgr.EffectiveRelayURL() == "" {
 		return
@@ -333,6 +426,14 @@ func (s *Server) syncRelayWebhooksOnce(parentCtx context.Context) {
 	id := mgr.Identity()
 	if id == nil {
 		return
+	}
+
+	devID := id.DeviceID()
+	if !forceFetch {
+		active, err := s.listActiveWebhookRoutes(parentCtx, devID)
+		if err != nil || len(active) == 0 {
+			return
+		}
 	}
 
 	fetchCtx, fetchCancel := context.WithTimeout(parentCtx, webhookRelayFetchTimeout)
@@ -348,16 +449,6 @@ func (s *Server) syncRelayWebhooksOnce(parentCtx context.Context) {
 		return
 	}
 
-	secs, err := s.store.ListIngressSourceSecrets(parentCtx)
-	if err != nil {
-		return
-	}
-	devID := id.DeviceID()
-	byRoute := make(map[string]store.IngressSourceSecret, len(secs))
-	for _, sec := range secs {
-		byRoute[relay.WebhookRouteID(devID, sec.ID)] = sec
-	}
-
 	var ackItemIDs []string
 	var ackDrops []relay.WebhookDroppedAck
 
@@ -365,17 +456,20 @@ func (s *Server) syncRelayWebhooksOnce(parentCtx context.Context) {
 		if parentCtx.Err() != nil || s.lifecycle.draining.Load() {
 			break
 		}
-		sec, found := byRoute[rb.RouteID]
-		if !found || !sec.Enabled || !sec.RelayEnabled {
+		// Resolve current source state under webhookRouteMu (never held across batch ingest
+		// or check scripts) so sources created/enabled while FetchWebhookInbox was in flight
+		// are never mistaken for orphan routes and deleted.
+		sec, found, lErr := s.resolveOrDeleteWebhookRoute(parentCtx, mgr, devID, rb.RouteID)
+		if lErr != nil {
+			continue
+		}
+		if !found {
 			for _, it := range rb.Items {
 				ackItemIDs = append(ackItemIDs, it.ID)
 			}
 			if rb.DroppedCount > 0 {
 				ackDrops = append(ackDrops, relay.WebhookDroppedAck{RouteID: rb.RouteID, Count: rb.DroppedCount})
 			}
-			delCtx, delCancel := context.WithTimeout(parentCtx, webhookRelayRouteTimeout)
-			_ = mgr.DeleteWebhookRoute(delCtx, rb.RouteID)
-			delCancel()
 			continue
 		}
 
@@ -391,6 +485,28 @@ func (s *Server) syncRelayWebhooksOnce(parentCtx context.Context) {
 		_ = mgr.AckWebhookInbox(ackCtx, ackItemIDs, ackDrops)
 		ackCancel()
 	}
+}
+
+func (s *Server) resolveOrDeleteWebhookRoute(ctx context.Context, mgr *relay.Manager, devID, routeID string) (store.IngressSourceSecret, bool, error) {
+	s.remoteState.webhookRouteMu.Lock()
+	defer s.remoteState.webhookRouteMu.Unlock()
+
+	secs, err := s.store.ListIngressSourceSecrets(ctx)
+	if err != nil {
+		return store.IngressSourceSecret{}, false, err
+	}
+	for _, sec := range secs {
+		if relay.WebhookRouteID(devID, sec.ID) == routeID {
+			if sec.Enabled && sec.RelayEnabled {
+				return sec, true, nil
+			}
+			break
+		}
+	}
+	delCtx, delCancel := context.WithTimeout(ctx, webhookRelayRouteTimeout)
+	_ = mgr.DeleteWebhookRoute(delCtx, routeID)
+	delCancel()
+	return store.IngressSourceSecret{}, false, nil
 }
 
 func (s *Server) consumeRelayWebhookBatch(
@@ -567,9 +683,12 @@ func buildEventInputFromWebhook(
 	if idemKey == "" && strings.TrimSpace(relayItemID) != "" {
 		idemKey = "relay:" + strings.TrimSpace(relayItemID)
 	}
-	topicKey := strings.TrimSpace(p.TopicKey)
-	if strings.TrimSpace(p.TopicID) == "" && topicKey == "" && strings.TrimSpace(sec.DefaultTopicID) == "" {
-		topicKey = defaultWebhookTopicKey(sec)
+	topicKey := ""
+	if strings.TrimSpace(sec.DefaultTopicID) == "" {
+		topicKey = strings.TrimSpace(p.TopicKey)
+		if topicKey == "" {
+			topicKey = defaultWebhookTopicKey(sec)
+		}
 	}
 	return engine.EventInput{
 		SourceID:            sec.ID,
@@ -580,11 +699,7 @@ func buildEventInputFromWebhook(
 		Title:               p.Title,
 		Body:                p.Body,
 		URL:                 p.URL,
-		TopicID:             p.TopicID,
 		TopicKey:            topicKey,
-		ProjectID:           p.ProjectID,
-		ProjectPath:         p.ProjectPath,
-		Targets:             p.Targets,
 		Mode:                mode,
 		MaxWakesPerHour:     sec.MaxWakesPerHour,
 		DefaultProjectID:    sec.DefaultProjectID,

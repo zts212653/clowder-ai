@@ -113,6 +113,23 @@ func (m *Manager) Policy() Policy {
 	return p
 }
 
+// PreviewPolicy computes the effective relay URL and auth token that would become
+// active under policy p without mutating state or disk.
+func (m *Manager) PreviewPolicy(p Policy) (string, string) {
+	cfg, _ := m.store.snapshot()
+	customURL := cfg.RelayURL
+	token := cfg.Token
+	if p.DisableRemoteDevices && NormalizeRelayHTTPBase(p.DefaultRelayURL) != "" && EffectiveDefaultRelayURL(p) != "" {
+		customURL = ""
+		token = ""
+	}
+	nextURL := effectiveRelayURLWithPolicy(customURL, p)
+	if !isCustomRelayURLWithPolicy(customURL, p) {
+		token = ""
+	}
+	return nextURL, strings.TrimSpace(token)
+}
+
 // SetPolicy applies host-enforced restrictions on remote device access and built-in public relay usage.
 // In managed mode (remote devices disabled + plugin default relay), any stale persisted custom relayUrl/token
 // is automatically cleared back to the plugin default so users are never stranded without a UI tab to edit it.

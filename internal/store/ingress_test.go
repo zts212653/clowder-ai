@@ -19,6 +19,34 @@ func TestIngressSourceCRUDAndTopicExternalKey(t *testing.T) {
 	if _, err := NormalizeIngressSourceID("Bad/Id"); err == nil {
 		t.Fatalf("expected invalid source id to fail")
 	}
+	for _, reserved := range []string{"clowder", "CLOWDER", "plugin", "friend", "friend-thread", "group", "device", "subtopic"} {
+		if _, err := NormalizeIngressSourceID(reserved); err == nil {
+			t.Fatalf("expected reserved source id %q to be rejected", reserved)
+		}
+	}
+	for _, key := range []string{
+		CompanionTopicExternalKey,
+		FriendTopicExternalKey("dev-1"),
+		FriendThreadTopicExternalKey("dev-1", "thr-1"),
+		GroupTopicExternalKey("grp-1"),
+		DeviceTopicExternalKey("dev-2"),
+		PluginExternalTopicKeyPrefix + "demo:room:1",
+		"clowder:future:ns",
+	} {
+		if !IsProtectedIngressTopicKey(key) {
+			t.Fatalf("expected protected ingress topic key %q", key)
+		}
+	}
+	for _, p := range ExternalContextTopicKeyPrefixes() {
+		if !IsProtectedIngressTopicKey(p + "sample") {
+			t.Fatalf("ExternalContextTopicKeyPrefixes entry %q must be protected for ingress", p)
+		}
+	}
+	for _, normal := range []string{"", "github:pr/42", "ci:build-1"} {
+		if IsProtectedIngressTopicKey(normal) {
+			t.Fatalf("expected normal external key %q not protected", normal)
+		}
+	}
 
 	created, err := st.CreateIngressSource(ctx, IngressSourceSecret{
 		IngressSource: IngressSource{

@@ -481,7 +481,7 @@ func TestTurnRecordSkipsAgentSpawnedSubtopicHandoffScheduleEventAndSystemMigrati
 
 	// 5. External event ingestion must not record.
 	if _, err := eng.IngestEvent(ctx, EventInput{
-		SourceID: "github", SourceName: "GitHub", IdempotencyKey: "ev-1", EventType: "ci.failed", Title: "CI 失败", Body: "pipeline red", TopicKey: "pr/7", Targets: []string{"claude"}, Mode: store.EventModeWake,
+		SourceID: "github", SourceName: "GitHub", IdempotencyKey: "ev-1", EventType: "ci.failed", Title: "CI 失败", Body: "pipeline red", TopicKey: "pr/7", DefaultTargets: []string{"claude"}, Mode: store.EventModeWake,
 	}); err != nil {
 		t.Fatalf("ingest: %v", err)
 	}

@@ -43,7 +43,7 @@ func TestIngressReplyDelegation(t *testing.T) {
 				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: text})
 			})
 			topic = mustTopicTitle(t, st, "external").ID
-			res, err := eng.IngestEvent(ctx, EventInput{SourceID: "ci", TopicID: topic, Targets: []string{"claude"}, Body: "review", Mode: store.EventModeWake})
+			res, err := eng.IngestEvent(ctx, EventInput{SourceID: "ci", DefaultTopicID: topic, DefaultTargets: []string{"claude"}, Body: "review", Mode: store.EventModeWake})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -82,7 +82,7 @@ func TestIngressReplySteer(t *testing.T) {
 				t.Error("no steer")
 			}
 		})
-		in := EventInput{SourceID: "ci", Targets: []string{"claude"}, Body: "one", Mode: store.EventModeWake}
+		in := EventInput{SourceID: "ci", DefaultTargets: []string{"claude"}, Body: "one", Mode: store.EventModeWake}
 		first, err := eng.IngestEvent(ctx, in)
 		if err != nil {
 			t.Fatal(err)
@@ -117,7 +117,7 @@ func TestIngressReplySteer(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 		}
-		in.TopicID = first.TopicID
+		in.DefaultTopicID = first.TopicID
 		in.Body = "two"
 		in.SourceID = "other"
 		second, err := eng.IngestEvent(ctx, in)
@@ -507,7 +507,7 @@ func TestIngressReplyPendingHops(t *testing.T) {
 				}
 			})
 			topic := mustTopicTitle(t, st, "external").ID
-			res, err := eng.IngestEvent(ctx, EventInput{SourceID: "ci", TopicID: topic, Targets: []string{"claude"}, Body: "review", Mode: store.EventModeWake})
+			res, err := eng.IngestEvent(ctx, EventInput{SourceID: "ci", DefaultTopicID: topic, DefaultTargets: []string{"claude"}, Body: "review", Mode: store.EventModeWake})
 			if err != nil {
 				t.Fatal(err)
 			}

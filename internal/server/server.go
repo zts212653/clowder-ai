@@ -50,27 +50,29 @@ type serverLibraryState struct {
 }
 
 type serverRemoteState struct {
-	relay               *relay.Manager
-	friends             atomic.Pointer[friends.Manager]
-	groups              *friends.GroupManager
-	social              *friends.SocialManager
-	guardOnce           sync.Once
-	broadcastGuard      *friendBroadcastGuard
-	directGroupMu       sync.Mutex
-	reservedPortsMu     sync.RWMutex
-	reservedPorts       []int
-	relayProbeMu        sync.Mutex
-	relayProbeURL       string
-	relayProbeDone      bool
-	relayProbeReachable bool
-	relayProbeInFlight  bool
-	relayProbeGen       uint64
-	relayProbeFn        func(ctx context.Context, baseURL string) bool
-	webhookRouteMu      sync.Mutex
-	webhookSyncMu       sync.Mutex
-	webhookSyncing      bool
-	webhookDirty        bool
-	webhookReconcile    bool
+	relay                 *relay.Manager
+	friends               atomic.Pointer[friends.Manager]
+	groups                *friends.GroupManager
+	social                *friends.SocialManager
+	guardOnce             sync.Once
+	broadcastGuard        *friendBroadcastGuard
+	directGroupMu         sync.Mutex
+	reservedPortsMu       sync.RWMutex
+	reservedPorts         []int
+	relayProbeMu          sync.Mutex
+	relayProbeURL         string
+	relayProbeDone        bool
+	relayProbeReachable   bool
+	relayProbeInFlight    bool
+	relayProbeGen         uint64
+	relayProbeFn          func(ctx context.Context, baseURL string) bool
+	webhookRouteMu        sync.Mutex
+	webhookSyncMu         sync.Mutex
+	webhookSyncing        bool
+	webhookDirty          bool
+	webhookReconcile      bool
+	webhookForceFetch     bool
+	webhookPendingCleanup atomic.Bool
 }
 
 type serverMemoryState struct {

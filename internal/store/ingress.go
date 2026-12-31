@@ -19,15 +19,28 @@ const (
 )
 
 var (
-	ErrAlreadyExists = errors.New("already exists")
-	ingressIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
+	ErrAlreadyExists         = errors.New("already exists")
+	ingressIDPattern         = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
+	reservedIngressSourceIDs = map[string]struct{}{
+		"clowder":       {},
+		"plugin":        {},
+		"friend":        {},
+		"friend-thread": {},
+		"group":         {},
+		"device":        {},
+		"subtopic":      {},
+	}
 )
 
-// NormalizeIngressSourceID trims and lowercases an ingress source slug and validates its charset.
+// NormalizeIngressSourceID trims and lowercases an ingress source slug, validates
+// its charset, and rejects host-reserved ExternalKey/EventMeta namespaces.
 func NormalizeIngressSourceID(raw string) (string, error) {
 	id := strings.ToLower(strings.TrimSpace(raw))
 	if !ingressIDPattern.MatchString(id) {
 		return "", fmt.Errorf("invalid source id %q (must match ^[a-z0-9][a-z0-9_-]{0,47}$)", raw)
+	}
+	if _, reserved := reservedIngressSourceIDs[id]; reserved {
+		return "", fmt.Errorf("reserved source id %q cannot be used", id)
 	}
 	return id, nil
 }

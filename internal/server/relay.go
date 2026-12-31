@@ -26,7 +26,7 @@ func (s *Server) SetRelayManager(mgr *relay.Manager) {
 	if mgr != nil {
 		mgr.SetTunnelWSHandler(s.handleTunnelWS)
 		mgr.SetWebhookHandler(
-			func() { s.triggerWebhookSync(false) },
+			func() { s.triggerWebhookNotify() },
 			func() { s.triggerWebhookSync(true) },
 		)
 	}
@@ -166,27 +166,56 @@ func (s *Server) ensureDefaultRelayProbe() {
 func (s *Server) syncHostRelayPolicy() {
 	s.ensureDefaultRelayProbe()
 	policy := s.currentHostRelayPolicy()
-	if s.remoteState.relay != nil {
-		prev := s.remoteState.relay.Policy()
-		prevURL := s.remoteState.relay.EffectiveRelayURL()
-		prevToken := s.remoteState.relay.RelayAuthToken()
-		s.remoteState.relay.SetPolicy(policy)
-		nextURL := s.remoteState.relay.EffectiveRelayURL()
-		if (prev != policy || prevURL != nextURL) && s.engine != nil {
-			if fm := s.friendsManager(); fm != nil {
-				s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{
-					Type: "friends_updated",
-					Data: fm.Snapshot(context.Background()),
-				})
+	mgr := s.remoteState.relay
+	if mgr == nil {
+		return
+	}
+	changed := false
+	var prevPolicy relay.Policy
+	s.switchRelayWithWebhookGuard(
+		s.lifeCtxOrBg(),
+		func() (string, string, bool, error) {
+			prevPolicy = mgr.Policy()
+			prevURL := mgr.EffectiveRelayURL()
+			prevToken := mgr.RelayAuthToken()
+			nextURL, nextToken := mgr.PreviewPolicy(policy)
+			need := prevPolicy != policy || prevURL != nextURL || prevToken != nextToken
+			return nextURL, nextToken, need, nil
+		},
+		func(prevURL, nextURL string) bool {
+			return nextURL == "" || (policy.DisablePublicRelay && prevURL == relay.DefaultRelayHTTPBase())
+		},
+		func(prevURL, nextURL string, preRegErr error) error {
+			effective := policy
+			if preRegErr != nil && prevURL != "" {
+				// Old relay is still permitted to serve; keep its URL active so displayed
+				// webhook URLs remain consumable instead of switching to an unsupported relay.
+				if prevURL == relay.DefaultRelayHTTPBase() && !policy.DisablePublicRelay {
+					effective.DefaultRelayURL = ""
+				} else {
+					effective.DefaultRelayURL = prevURL
+				}
+				log.Printf("warn: keeping relay %s for active public webhooks because target %s failed pre-registration: %v", prevURL, nextURL, preRegErr)
 			}
-			if s.remoteState.groups != nil {
-				s.remoteState.groups.NotifyUpdated(context.Background())
+			if effective == prevPolicy && mgr.EffectiveRelayURL() == prevURL {
+				return nil
 			}
-			if prevURL != "" && prevURL != nextURL {
-				s.cleanupOldRelayWebhookRoutes(s.lifeCtxOrBg(), prevURL, prevToken)
-			}
-			s.triggerWebhookSync(true)
+			mgr.SetPolicy(effective)
+			changed = true
+			return nil
+		},
+	)
+	if changed && s.engine != nil {
+		if fm := s.friendsManager(); fm != nil {
+			s.engine.Broker().Publish(engine.GlobalTopicKey, engine.SSEEvent{
+				Type: "friends_updated",
+				Data: fm.Snapshot(context.Background()),
+			})
 		}
+		if s.remoteState.groups != nil {
+			s.remoteState.groups.NotifyUpdated(context.Background())
+		}
+		s.triggerWebhookSync(true)
 	}
 }
 
@@ -241,40 +270,32 @@ func (s *Server) handleUpdateRelayConfig(w http.ResponseWriter, r *http.Request)
 		// Empty string without explicit clearToken preserves existing stored token.
 		tokenArg = nil
 	}
-	nextURL, nextToken, err := s.remoteState.relay.PreviewConfig(body.Enabled, body.RelayURL, tokenArg, body.DeviceName)
-	if err != nil {
-		writeRelayError(w, err)
+	var status relay.StatusView
+	preRegErr, applyErr := s.switchRelayWithWebhookGuard(
+		r.Context(),
+		func() (string, string, bool, error) {
+			nextURL, nextToken, err := s.remoteState.relay.PreviewConfig(body.Enabled, body.RelayURL, tokenArg, body.DeviceName)
+			return nextURL, nextToken, true, err
+		},
+		nil,
+		func(_, _ string, preRegErr error) error {
+			if preRegErr != nil {
+				return nil
+			}
+			var err error
+			status, err = s.remoteState.relay.UpdateConfig(body.Enabled, body.RelayURL, tokenArg, body.DeviceName)
+			return err
+		},
+	)
+	if preRegErr != nil {
+		st, msgErr := webhookRelaySyncStatusAndErr(preRegErr)
+		writeErr(w, st, msgErr)
 		return
 	}
-
-	s.remoteState.webhookRouteMu.Lock()
-	prevURL := s.remoteState.relay.EffectiveRelayURL()
-	prevToken := s.remoteState.relay.RelayAuthToken()
-	var preRegistered []string
-	if nextURL != "" && (prevURL != nextURL || prevToken != nextToken) {
-		var regErr error
-		preRegistered, regErr = s.preRegisterWebhookRoutesForSwitch(r.Context(), prevURL, nextURL, nextToken)
-		if regErr != nil {
-			s.remoteState.webhookRouteMu.Unlock()
-			st, msgErr := webhookRelaySyncStatusAndErr(regErr)
-			writeErr(w, st, msgErr)
-			return
-		}
-	}
-	status, err := s.remoteState.relay.UpdateConfig(body.Enabled, body.RelayURL, tokenArg, body.DeviceName)
-	if err != nil {
-		if prevURL != nextURL {
-			s.rollbackWebhookRoutesAt(nextURL, nextToken, preRegistered)
-		}
-		s.remoteState.webhookRouteMu.Unlock()
-		writeRelayError(w, err)
+	if applyErr != nil {
+		writeRelayError(w, applyErr)
 		return
 	}
-	switchedURL := s.remoteState.relay.EffectiveRelayURL()
-	if prevURL != "" && prevURL != switchedURL {
-		s.cleanupOldRelayWebhookRoutes(r.Context(), prevURL, prevToken)
-	}
-	s.remoteState.webhookRouteMu.Unlock()
 
 	s.triggerWebhookSync(true)
 	if s.engine != nil {

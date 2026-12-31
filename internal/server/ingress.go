@@ -215,6 +215,10 @@ func (s *Server) handleIngestEvent(w http.ResponseWriter, r *http.Request) {
 		mode = reqMode
 	}
 
+	topicKey := ""
+	if strings.TrimSpace(src.DefaultTopicID) == "" {
+		topicKey = p.TopicKey
+	}
 	res, err := s.engine.IngestEvent(r.Context(), engine.EventInput{
 		SourceID:            src.ID,
 		SourceName:          src.Name,
@@ -224,11 +228,7 @@ func (s *Server) handleIngestEvent(w http.ResponseWriter, r *http.Request) {
 		Title:               p.Title,
 		Body:                p.Body,
 		URL:                 p.URL,
-		TopicID:             p.TopicID,
-		TopicKey:            p.TopicKey,
-		ProjectID:           p.ProjectID,
-		ProjectPath:         p.ProjectPath,
-		Targets:             p.Targets,
+		TopicKey:            topicKey,
 		Mode:                mode,
 		MaxWakesPerHour:     src.MaxWakesPerHour,
 		DefaultProjectID:    src.DefaultProjectID,
@@ -382,11 +382,15 @@ func (s *Server) validateIngressSourceDefaults(ctx context.Context, projectID, t
 		}
 	}
 	if tid := strings.TrimSpace(topicID); tid != "" {
-		if _, err := s.store.GetTopic(ctx, tid); err != nil {
+		tp, err := s.store.GetTopic(ctx, tid)
+		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				return http.StatusNotFound, fmt.Errorf("default topic %q not found", tid)
 			}
 			return http.StatusInternalServerError, err
+		}
+		if store.IsProtectedIngressTopicKey(tp.ExternalKey) {
+			return http.StatusBadRequest, fmt.Errorf("default topic %q is a protected internal topic and cannot be used for external events", tid)
 		}
 	}
 	if len(defaultTargets) > 0 && s.engine != nil {
@@ -612,11 +616,17 @@ func (s *Server) deleteIngressSourceWithRelay(ctx context.Context, id string) er
 	s.remoteState.webhookRouteMu.Lock()
 	defer s.remoteState.webhookRouteMu.Unlock()
 
+	existing, err := s.store.GetIngressSource(ctx, id)
+	if err != nil {
+		return err
+	}
 	if err := s.store.DeleteIngressSource(ctx, id); err != nil {
 		return err
 	}
 	s.ingestLimiter.Delete(id)
-	s.deleteSingleWebhookRoute(ctx, id)
+	if existing.RelayEnabled || strings.TrimSpace(existing.RelayToken) != "" {
+		s.deleteSingleWebhookRoute(ctx, id)
+	}
 	s.publishIngressSourcesChanged()
 	return nil
 }

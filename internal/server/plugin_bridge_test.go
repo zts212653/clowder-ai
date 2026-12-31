@@ -108,16 +108,22 @@ func TestPluginExternalTopicKeyAndUntrustedBridgeMessage(t *testing.T) {
 		t.Fatalf("expected externalEvent not to advance LastReadSeq, got %d", updatedTopic.LastReadSeq)
 	}
 
-	// 6. externalEvent cannot bypass into internal friend/group topics.
-	groupTp, err := st.CreateTopic(context.Background(), store.Topic{Title: "Cat Group", ExternalKey: store.GroupTopicExternalKey("g-peer")}, nil)
-	if err != nil {
-		t.Fatalf("CreateTopic group: %v", err)
-	}
-	spoofGroup := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3030/api/v1/topics/"+groupTp.ID+"/messages", bytes.NewBufferString(`{"senderName":"Bob","content":"hi","externalEvent":{"sourceId":"demo","eventType":"group_message"}}`))
-	spoofGroup.RemoteAddr = "127.0.0.1:12345"
-	spoofGroupRec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(spoofGroupRec, spoofGroup)
-	if spoofGroupRec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 when posting externalEvent to group topic, got %d: %s", spoofGroupRec.Code, spoofGroupRec.Body.String())
+	// 6. externalEvent cannot bypass into internal system topics (friend/group/device/companion).
+	for _, key := range []string{
+		store.GroupTopicExternalKey("g-peer"),
+		store.DeviceTopicExternalKey("dev-owned"),
+		store.CompanionTopicExternalKey,
+	} {
+		sysTp, err := st.CreateTopic(context.Background(), store.Topic{Title: "Sys " + key, ExternalKey: key}, nil)
+		if err != nil {
+			t.Fatalf("CreateTopic %s: %v", key, err)
+		}
+		spoof := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3030/api/v1/topics/"+sysTp.ID+"/messages", bytes.NewBufferString(`{"senderName":"Bob","content":"hi","externalEvent":{"sourceId":"demo","eventType":"group_message"}}`))
+		spoof.RemoteAddr = "127.0.0.1:12345"
+		spoofRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(spoofRec, spoof)
+		if spoofRec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 when posting externalEvent to %s, got %d: %s", key, spoofRec.Code, spoofRec.Body.String())
+		}
 	}
 }

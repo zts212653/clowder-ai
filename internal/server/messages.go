@@ -359,8 +359,8 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	var attachments []store.Attachment
 	tp, tpErr := s.store.GetTopic(r.Context(), topicID)
-	if externalEvent != nil && tpErr == nil && store.IsExternalPeerTopicKey(tp.ExternalKey) {
-		fail(http.StatusBadRequest, errors.New("externalEvent cannot be posted to friend or group topics"))
+	if externalEvent != nil && tpErr == nil && store.IsSystemTopicExternalKey(tp.ExternalKey) {
+		fail(http.StatusBadRequest, errors.New("externalEvent cannot be posted to protected system topics"))
 		return
 	}
 	if len(body.AttachmentIDs) > 0 {
