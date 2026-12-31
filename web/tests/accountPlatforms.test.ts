@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { FakeEventSource, createMinimalReactDom, withViteSSR } from "./_helpers.ts";
 import type { AccountsSnapshot, AccountView, AdapterAccountCapability, APIProviderKeyView } from "../src/lib/api/accounts.ts";
 import {
   canAddAccount, defaultAddModeFor, memberAccountOptions, platformAdapters, quotaRefreshNotice, resolveRailSelection,
@@ -42,12 +45,13 @@ test("batch refresh reports stale windows and sign-in flags without counting a r
   assert.equal(quotaRefreshNotice(mergeAccountReadings(previous, next)).tone, "success");
 });
 
+const provider = {
+  id: "p", name: "p", preset: "", protocol: "openai-completions", baseUrl: "", models: [], targets: {},
+  createdAt: "", updatedAt: "",
+};
+const key = { id: "k", bindingId: "", alias: "", maskedKey: "***", active: true, createdAt: "", updatedAt: "" };
+
 test("batch refresh considers only the active provider key and does not claim missing readings", () => {
-  const provider = {
-    id: "p", name: "p", preset: "", protocol: "openai", baseUrl: "", models: [], targets: {},
-    createdAt: "", updatedAt: "",
-  };
-  const key = { id: "k", bindingId: "", alias: "", maskedKey: "", active: true, createdAt: "", updatedAt: "" };
   const inactive = { ...key, id: "old", active: false, probe: { error: "old" } };
   const notice = (keys: APIProviderKeyView[]) =>
     quotaRefreshNotice({ ...empty, providers: [{ ...provider, keys }] });
@@ -107,4 +111,117 @@ test("member binding offers independent plugin keys without exposing built-in pr
   assert.deepEqual(memberAccountOptions(snap, native.id, "").adapterAccounts, []);
   assert.deepEqual(memberAccountOptions(snap, native.id, profile.id).adapterAccounts, [profile]);
   assert.equal(memberAccountOptions(snap, native.id, "").canManage, true);
+});
+
+test("account refresh reconciles background events, manual replies and intervening edits", async (t) => {
+  const dom = createMinimalReactDom();
+  const restore = dom.install();
+  FakeEventSource.reset();
+  try {
+    await withViteSSR(async (vite) => {
+      const { useAccountsSnapshot } = await vite.ssrLoadModule("/src/components/accounts/useAccountsSnapshot.ts");
+      const { api } = await vite.ssrLoadModule("/src/lib/api.ts");
+      const { getToasts, resetToastsForTest } = await vite.ssrLoadModule("/src/lib/toast.ts");
+      const snapshot = (minute: number, probe?: APIProviderKeyView["probe"]): AccountsSnapshot => {
+        const readAt = new Date(minute * 60000).toISOString();
+        const quota = { readAt, windows: [{ name: "5h", usedPercent: minute }] };
+        return {
+          ...empty, adapters: [oauth], accounts: [{ ...account(oauth.id, "oauth"), quota }],
+          providers: [{ ...provider, keys: [{ ...key, probe }] }],
+        };
+      };
+      const root = createRoot(dom.container as unknown as Element);
+      let state: ReturnType<typeof import("../src/components/accounts/useAccountsSnapshot.ts").useAccountsSnapshot>;
+      const onRequestAddModal = () => {};
+      function Probe() {
+        state = useAccountsSnapshot({ initialAdapter: oauth.id, onRequestAddModal });
+        return null;
+      }
+      api.listAccounts = async () => snapshot(0);
+      try {
+        await act(async () => root.render(createElement(Probe)));
+        const push = async (data: AccountsSnapshot | Promise<AccountsSnapshot>) => {
+          api.listAccounts = () => Promise.resolve(data);
+          await act(async () => { FakeEventSource.instances.at(-1)!.emit("usage_quotas_updated", {}); });
+        };
+        for (const [index, kind] of ["balance", "invalid", "single", "batch error", "single error"].entries()) {
+          await t.test(kind, async () => {
+            resetToastsForTest();
+            const pending = Promise.withResolvers<AccountsSnapshot>();
+            api.refreshAllAccountsQuota = () => pending.promise;
+            api.refreshAccountQuota = () => pending.promise.then(snapshot => ({ account: snapshot.accounts[0], snapshot }));
+            const single = kind.startsWith("single");
+            let refresh!: Promise<void>;
+            await act(async () => { refresh = single ? state.handleRefreshOne(oauth.id) : state.handleRefreshAll(); });
+            const minute = index * 2 + 1;
+            const intermediate = snapshot(minute, state.providers[0].keys[0].probe);
+            await push(intermediate);
+            assert.equal(state.accounts[0].quota?.readAt, intermediate.accounts[0].quota?.readAt);
+            const readAt = new Date((minute + 1) * 60000).toISOString();
+            const probe = kind === "invalid" ? { readAt, invalid: true, error: "401" } : { readAt, balance: "42" };
+            const failure = kind.endsWith("error");
+            await act(async () => {
+              if (failure) pending.reject(new Error("manual request failed"));
+              else pending.resolve(snapshot(single ? minute + 1 : minute, probe));
+              await refresh;
+            });
+            if (!failure && !single) assert.deepEqual(state.providers[0].keys[0].probe, probe);
+            if (!failure && single) assert.equal(state.accounts[0].quota?.readAt, readAt);
+            assert.equal(getToasts().length, 1);
+            assert.equal(getToasts()[0].tone, failure ? "error" : kind === "invalid" ? "warning" : "success");
+          });
+        }
+        await t.test("a late snapshot can have a fresher key but older accounts", async () => {
+          resetToastsForTest();
+          const initial = snapshot(10);
+          initial.accounts.push(account("removed"));
+          await push(initial);
+          const post = Promise.withResolvers<AccountsSnapshot>();
+          api.refreshAllAccountsQuota = () => post.promise;
+          let refresh!: Promise<void>;
+          await act(async () => { refresh = state.handleRefreshAll(); });
+          const latest = snapshot(12);
+          await push(latest);
+          const mixed = snapshot(10, { balance: "57", readAt: new Date(13 * 60000).toISOString() });
+          mixed.accounts = initial.accounts;
+          await act(async () => { post.resolve(mixed); await refresh; });
+          assert.deepEqual(state.accounts, latest.accounts);
+          assert.equal(state.providers[0].keys[0].probe?.balance, "57");
+          assert.equal(getToasts()[0].tone, "success");
+        });
+        for (const action of ["rename", "delete"]) {
+          await t.test(`${action} supersedes both pending reads`, async () => {
+            const post = Promise.withResolvers<AccountsSnapshot>();
+            const event = Promise.withResolvers<AccountsSnapshot>();
+            api.refreshAllAccountsQuota = () => post.promise;
+            let refresh!: Promise<void>;
+            await act(async () => { refresh = state.handleRefreshAll(); });
+            await push(event.promise);
+            const saved = action === "delete" ? empty : snapshot(14);
+            if (action === "delete") {
+              api.deleteAccount = async () => ({ snapshot: saved });
+              await act(async () => { await state.handleDelete(state.accounts[0]); });
+            } else {
+              saved.accounts[0].alias = "new label";
+              api.updateAccount = async () => ({ account: saved.accounts[0], snapshot: saved });
+              await act(async () => { await state.handleCommitAlias(state.accounts[0], "new label"); });
+            }
+            assert.deepEqual(state.accounts, saved.accounts);
+            resetToastsForTest();
+            await act(async () => { event.resolve(snapshot(10)); });
+            assert.deepEqual(state.accounts, saved.accounts);
+            await act(async () => { post.resolve(snapshot(11)); await refresh; });
+            assert.deepEqual(state.accounts, saved.accounts);
+            assert.equal(getToasts().length, 0);
+          });
+        }
+      } finally {
+        await act(async () => root.unmount());
+        resetToastsForTest();
+      }
+    });
+  } finally {
+    FakeEventSource.reset();
+    restore();
+  }
 });
