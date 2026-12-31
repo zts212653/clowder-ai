@@ -79,6 +79,10 @@ test("owned-host parity P1 regressions: host-bound member flush, drop/draft/stic
         }
         const bodyStr = typeof init?.body === "string" ? init.body : undefined;
         localCalls.push({ path: url, method: init?.method ?? "GET", body: bodyStr });
+        if (url.startsWith("/api/v1/attachments")) {
+          const att: Attachment = { id: "att-local", name: "冰美式.png", mimeType: "image/png", size: 4, isImage: true, isText: false, url: "/api/v1/attachments/att-local" };
+          return new Response(JSON.stringify(att), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
         const patch = bodyStr ? (JSON.parse(bodyStr) as Partial<Agent>) : {};
         return new Response(JSON.stringify(makeAgent({ accountId: "acc-local", ...patch })), { status: 200 });
       }) as typeof fetch;
@@ -191,6 +195,49 @@ test("owned-host parity P1 regressions: host-bound member flush, drop/draft/stic
         assert.equal(revokedBlobs, 1, "local preview blob URL must be revoked once upload completes");
         assert.equal(latestDraft.attachments[0]?.previewUrl, "/api/v1/attachments/att-a");
         await act(async () => { attRoot.unmount(); });
+
+        // 2b-social: Local social chat (uploadFilesOnly) picks/pastes real attachments instead of local paths.
+        mgr.activeHostId = "";
+        localCalls.length = 0;
+        let socialDraft = { text: "", attachments: [] as Array<{ name?: string; status: string }> };
+        let socialHook: ReturnType<typeof useComposerAttachments> | null = null;
+        let fileInputClicks = 0;
+        function SocialAttHarness() {
+          const draftRef = React.useRef(socialDraft);
+          draftRef.current = socialDraft;
+          socialHook = useComposerAttachments({
+            draftKey: "social-topic-1",
+            topicId: "social-topic-1",
+            uploadFilesOnly: true,
+            draftRef: draftRef as never,
+            isFocusedRef: React.useRef(false),
+            editorRef: React.useRef(null),
+            fileInputRef: React.useRef({ click: () => { fileInputClicks += 1; } } as unknown as HTMLInputElement),
+            onDraftChange: (updater) => {
+              socialDraft = typeof updater === "function" ? updater(socialDraft as never) : (updater as never);
+            },
+            onSetSendError: () => {},
+          });
+          return null;
+        }
+        const socialRoot = createRoot(dom.makeNode("div") as unknown as Element);
+        await act(async () => { socialRoot.render(React.createElement(SocialAttHarness)); });
+        await act(async () => { socialHook!.handlePickFilesClick(); });
+        assert.equal(fileInputClicks, 1, "social chat paperclip must open browser file upload picker");
+        assert.equal(localCalls.filter((c) => c.path.includes("local-paths")).length, 0);
+
+        await act(async () => {
+          socialHook!.handlePasteClipboardPayload({
+            files: [new File([new Uint8Array([137, 80, 78, 71])], "冰美式.png", { type: "image/png" })],
+            hasFileItems: true,
+          });
+        });
+        await drain();
+        assert.equal(localCalls.filter((c) => c.path.includes("local-paths")).length, 0, "social chat paste must not call readClipboardPaths");
+        assert.equal(socialDraft.text, "", "social chat paste must not insert local path text");
+        assert.equal(socialDraft.attachments[0]?.status, "ready");
+        assert.equal(socialDraft.attachments[0]?.name, "冰美式.png");
+        await act(async () => { socialRoot.unmount(); });
 
         // 2c. P1 #2: Late sticker pin response from Host A cannot overwrite Host B's sticker cache.
         mgr.activeHostId = "host-A";

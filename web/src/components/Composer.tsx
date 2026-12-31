@@ -85,6 +85,7 @@ interface ComposerProps {
   hasProjects?: boolean;
   isCatGroup?: boolean;
   isDirectFriendChat?: boolean;
+  uploadFilesOnly?: boolean;
   groupMembers?: readonly CatGroupMember[];
   agents: Agent[];
   works?: readonly Work[];
@@ -443,6 +444,7 @@ function ComposerBoxContent(c: ComposerBoxContentProps) {
         topicId={props.topicId}
         isCatGroup={props.isCatGroup ?? false}
         isDirectFriendChat={props.isDirectFriendChat ?? false}
+        uploadFilesOnly={Boolean(props.uploadFilesOnly || props.isCatGroup)}
         leftSlot={props.leftSlot}
         availAgents={c.availAgents}
         harnesses={props.harnesses ?? []}
@@ -633,8 +635,9 @@ function useComposerController(props: ComposerProps) {
     agents, availAgents, activeAgents,
   });
 
+  const uploadFilesOnly = Boolean(props.uploadFilesOnly || props.isCatGroup);
   const attachments = useComposerAttachments({
-    draftKey, topicId, draftRef: ed.draftRef, isFocusedRef: ed.isFocusedRef,
+    draftKey, topicId, uploadFilesOnly, draftRef: ed.draftRef, isFocusedRef: ed.isFocusedRef,
     editorRef: ed.editorRef, fileInputRef: ed.fileInputRef, onDraftChange: ed.onDraftChange,
     onSetSendError: ed.setSendError, onClearNotice: props.onClearNotice,
   });

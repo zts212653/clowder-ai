@@ -45,17 +45,23 @@ export function uploadDroppedItems(
   composer: ComposerHandle | null,
   setNotice: (msg: string) => void,
   L: (zh: string, en: string) => string,
+  options?: { isStale?: () => boolean },
 ): void {
   const originHostId = relayClient.getActiveHostId();
   void loadDroppedFiles(items).then(({ files, skippedDirs, failedCount }) => {
-    // Discard drop if user switched hosts while reading local files from disk.
-    if (relayClient.getActiveHostId() !== originHostId) return;
+    // Discard drop if user switched hosts or topics while reading local files from disk.
+    if (relayClient.getActiveHostId() !== originHostId || options?.isStale?.()) return;
     if (skippedDirs > 0) {
       setNotice(
-        L(
-          "跨设备暂不支持直接上传整个文件夹，请拖入具体图片或文件",
-          "Uploading folders across devices isn't supported yet — drop individual images or files instead",
-        ),
+        relayClient.isRemoteMode()
+          ? L(
+              "跨设备暂不支持直接上传整个文件夹，请拖入具体图片或文件",
+              "Uploading folders across devices isn't supported yet — drop individual images or files instead",
+            )
+          : L(
+              "当前对话暂不支持直接发送整个文件夹，请拖入具体图片或文件",
+              "Sending folders isn't supported in this chat — drop individual images or files instead",
+            ),
       );
     } else if (failedCount > 0 && files.length === 0) {
       setNotice(
@@ -71,23 +77,26 @@ export function uploadDroppedItems(
 }
 
 /**
- * Applies a desktop drop: agents on this computer get the path, while remote hosts and
- * transient files (macOS screenshot thumbnails) get the bytes as attachments.
+ * Applies a desktop drop: local-topic agents on this computer get the path, while remote hosts,
+ * cross-machine chats (friends/groups), and transient files (macOS screenshot thumbnails) upload
+ * the file bytes as real attachments.
  */
 export function applyDesktopDroppedItems(
   items: readonly DesktopDroppedPathItem[],
   composer: ComposerHandle | null,
   setNotice: (msg: string) => void,
   L: (zh: string, en: string) => string,
+  options?: { forceUpload?: boolean; isStale?: () => boolean },
 ): void {
-  const needsUpload = (item: DesktopDroppedPathItem) => relayClient.isRemoteMode() || Boolean(item.transient);
+  const forceUpload = relayClient.isRemoteMode() || Boolean(options?.forceUpload);
+  const needsUpload = (item: DesktopDroppedPathItem) => forceUpload || Boolean(item.transient);
   const uploads = items.filter(needsUpload);
   const paths = items.filter((item) => !needsUpload(item));
   if (paths.length > 0) {
     composer?.insertLocalPaths(paths);
     window.requestAnimationFrame(() => composer?.focus());
   }
-  if (uploads.length > 0) uploadDroppedItems(uploads, composer, setNotice, L);
+  if (uploads.length > 0) uploadDroppedItems(uploads, composer, setNotice, L, { isStale: options?.isStale });
 }
 
 export function extractDroppedFiles(dt: DataTransfer): {
@@ -128,7 +137,7 @@ export function extractDroppedFiles(dt: DataTransfer): {
 }
 
 export function handleComposerFileDrop({
-  dataTransfer, clientX, clientY, target, composer, setNotice, L,
+  dataTransfer, clientX, clientY, target, composer, setNotice, L, forceUpload,
 }: {
   dataTransfer: DataTransfer;
   clientX: number;
@@ -137,17 +146,21 @@ export function handleComposerFileDrop({
   composer: ComposerHandle | null;
   setNotice: (msg: string) => void;
   L: (zh: string, en: string) => string;
+  forceUpload?: boolean;
 }): void {
   // Capture File objects synchronously before the browser clears DataTransfer after drop returns.
   const { files, rawFiles, skippedDirs } = extractDroppedFiles(dataTransfer);
   const originHostId = relayClient.getActiveHostId();
   const isRemote = relayClient.isRemoteMode();
+  const shouldUploadDirectly = isRemote || Boolean(forceUpload);
   const applyFallback = () => {
     if (relayClient.getActiveHostId() !== originHostId) return;
     if (skippedDirs > 0) {
       setNotice(
-        isRemote
-          ? L("跨设备暂不支持直接上传整个文件夹，请拖入具体图片或文件", "Uploading folders across devices isn't supported yet — drop individual images or files instead")
+        shouldUploadDirectly
+          ? isRemote
+            ? L("跨设备暂不支持直接上传整个文件夹，请拖入具体图片或文件", "Uploading folders across devices isn't supported yet — drop individual images or files instead")
+            : L("当前对话暂不支持直接发送整个文件夹，请拖入具体图片或文件", "Sending folders isn't supported in this chat — drop individual images or files instead")
           : L("浏览器无法读取拖入的文件夹路径，请复制文件夹后粘贴，或使用桌面端直接拖入", "Browser cannot read dropped folder paths — copy and paste the folder path, or drag it in the desktop app"),
       );
     }
@@ -159,7 +172,7 @@ export function handleComposerFileDrop({
     return;
   }
   if (!canUseWindowsWebViewFileDrop()) return; // macOS / Linux native drop calls window._wails.handlePlatformFileDrop.
-  if (isRemote || !dispatchWindowsWebViewFileDrop({ rawFiles, clientX, clientY, target, fallback: applyFallback })) {
+  if (shouldUploadDirectly || !dispatchWindowsWebViewFileDrop({ rawFiles, clientX, clientY, target, fallback: applyFallback })) {
     applyFallback();
   }
 }

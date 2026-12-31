@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { Agent, DeliveryMode, DetectedHarness, LocalSticker, RoutingDecision } from "../../lib/api";
 import { isGroupHumanAgent, isGroupRemoteCatAgent } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
+import { relayClient } from "../../lib/relayClient";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { EmojiStickerPicker } from "../../ui/EmojiStickerPicker";
 import { MemberMentionPicker } from "./MemberMentionPicker";
@@ -17,6 +18,7 @@ interface ComposerActionBarProps {
   topicId?: string;
   isCatGroup?: boolean;
   isDirectFriendChat?: boolean;
+  uploadFilesOnly?: boolean;
   leftSlot?: ReactNode;
   availAgents: Agent[];
   harnesses: DetectedHarness[];
@@ -432,6 +434,7 @@ export function ComposerActionBar(props: ComposerActionBarProps) {
   const effortAgents = props.isCatGroup
     ? props.availAgents.filter((a) => !isGroupRemoteCatAgent(a) && !isGroupHumanAgent(a))
     : props.availAgents;
+  const attachBytesOnly = Boolean(props.uploadFilesOnly || props.isCatGroup || relayClient.isRemoteMode());
 
   return (
     <div className="composer-bar">
@@ -472,11 +475,19 @@ export function ComposerActionBar(props: ComposerActionBarProps) {
         <button
           type="button"
           className="composer-tool-btn"
-          title={L(
-            "引用本地文件或添加图片（支持直接粘贴文件路径、截图或拖拽）",
-            "Reference local files or attach images (paste paths, screenshots, or drag & drop)",
-          )}
-          aria-label={L("引用本地文件或添加图片", "Reference local files or attach images")}
+          title={
+            attachBytesOnly
+              ? L("发送文件或图片（支持粘贴或拖拽）", "Send files or images (paste or drag & drop)")
+              : L(
+                  "引用本地文件或添加图片（支持直接粘贴文件路径、截图或拖拽）",
+                  "Reference local files or attach images (paste paths, screenshots, or drag & drop)",
+                )
+          }
+          aria-label={
+            attachBytesOnly
+              ? L("发送文件或图片", "Send files or images")
+              : L("引用本地文件或添加图片", "Reference local files or attach images")
+          }
           onClick={props.onPickFilesClick}
         >
           <Paperclip size={14} />
