@@ -5,8 +5,12 @@ import {
   computeDraftRoutingPreview,
   computeTopicRoutingPreview,
   createRoutingPreviewScheduler,
+  rememberRoutingFallback,
+  resolvePendingRoutingPreview,
   sameRoutingDecision,
+  summarizeRoutingPreview,
 } from "../src/lib/routingPreview.ts";
+import { clearViewCache } from "../src/lib/viewCache.ts";
 
 const AGENTS: Agent[] = [
   {
@@ -203,6 +207,66 @@ test("computeTopicRoutingPreview: mirrors backend steer and fallback priority sy
 
   assert.equal(sameRoutingDecision(steer, { ...steer, targetAgentIds: ["codex"] }), true);
   assert.equal(sameRoutingDecision(steer, explicitSteer), false);
+});
+
+test("pending preview keeps the confirmed recipient and tooltip when the last @ is off page", (t) => {
+  t.after(clearViewCache);
+  const request = { topicId: "long", refreshKey: "idle", draftText: "" };
+  const history = [
+    { channel: "public", senderType: "user", content: "@gemini help", status: "complete" },
+    { channel: "public", senderType: "agent", agentId: "gemini", content: "ok", status: "complete" },
+    ...Array.from({ length: 30 }, () => [
+      { channel: "public", senderType: "user", content: "continue", status: "complete" },
+      { channel: "public", senderType: "agent", agentId: "codex", content: "done", status: "complete" },
+    ] as const).flat(),
+  ] as const;
+  const remote = computeTopicRoutingPreview({ agents: AGENTS, text: "", messages: history });
+  rememberRoutingFallback(request, "", remote);
+  const recent = computeTopicRoutingPreview({ agents: AGENTS, text: "", messages: history.slice(-60) });
+  const summary = summarizeRoutingPreview(recent, AGENTS);
+  assert.equal(summary.shortTag, "");
+  assert.match(summary.tooltip, /最近回复/);
+  for (const draftText of ["继", "继续", "继续 #3011", "mail me@codex.com", "`@codex`", ""]) {
+    const local = computeTopicRoutingPreview({ agents: AGENTS, text: draftText, messages: history.slice(-60) });
+    assert.deepEqual(local.targetAgentIds, ["codex"]);
+    const pending = resolvePendingRoutingPreview(local, { ...request, draftText }, "", 60);
+    assert.deepEqual(pending, remote);
+    assert.equal(summarizeRoutingPreview(pending, AGENTS).shortTag, "");
+    assert.match(summarizeRoutingPreview(pending, AGENTS).tooltip, /上次 @/);
+    const sameRecipient = { ...local, targetAgentIds: remote.targetAgentIds };
+    assert.deepEqual(resolvePendingRoutingPreview(sameRecipient, { ...request, draftText }, "", 60), remote);
+  }
+});
+
+test("pending preview respects mentions, active agents, modes and changes in routing context", (t) => {
+  t.after(clearViewCache);
+  const request = { topicId: "one", refreshKey: "idle", draftText: "" };
+  const preview = (text: string, activeAgents: string[] = []) => computeTopicRoutingPreview({
+    text, agents: AGENTS, activeAgents, preferredAgentIds: ["codex", "claude"],
+  });
+  const remote = computeTopicRoutingPreview({
+    text: "", agents: AGENTS, messages: [
+      { channel: "public", senderType: "user", content: "@gemini help", status: "complete" },
+    ],
+  });
+  rememberRoutingFallback(request, "", remote);
+  for (const [draftText, active] of [["@codex", []], ["@all", []], ["#ideate", []], ["", ["codex"]]] as const) {
+    const local = preview(draftText, [...active]);
+    const next = { ...request, draftText };
+    assert.equal(resolvePendingRoutingPreview(local, next, "", 60), local);
+    rememberRoutingFallback(next, "", local);
+  }
+  const draft = { ...request, draftText: "continue" };
+  const local = preview(draft.draftText);
+  assert.deepEqual(resolvePendingRoutingPreview(local, draft, "", 60), remote);
+  assert.equal(resolvePendingRoutingPreview(local, { ...draft, topicId: "two" }, "", 60), local);
+  assert.equal(resolvePendingRoutingPreview(local, { ...draft, refreshKey: "changed" }, "", 60), local);
+  assert.equal(resolvePendingRoutingPreview(local, draft, "claude", 60), local);
+  const critique = resolvePendingRoutingPreview(preview("#critique"), { ...draft, draftText: "#critique" }, "", 60);
+  assert.deepEqual(critique, { ...remote, critique: true });
+  assert.equal(summarizeRoutingPreview(preview("#ideate"), AGENTS).shortTag, "并行");
+  rememberRoutingFallback(draft, "", local);
+  assert.deepEqual(resolvePendingRoutingPreview(local, draft, "", 60), local);
 });
 
 test("computeTopicRoutingPreview: skips quota-exhausted agents on fallback while allowing explicit @mentions", () => {
