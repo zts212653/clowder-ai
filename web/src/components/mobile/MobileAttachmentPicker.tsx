@@ -1,7 +1,7 @@
 import { useHarmonyStatus } from "../../lib/harmonyBridge";
 import { Image as Photo, Camera, FolderOpen, Video, X } from "lucide-react";
-import { useEffect, useRef, type ChangeEventHandler } from "react";
-import { acceptAndroidVideo, isAndroidApp, prepareAndroidVideoCapture, registerAndroidBackHandler } from "../../lib/androidBridge";
+import { useRef, type ChangeEventHandler } from "react";
+import { acceptAndroidVideo, isAndroidApp, prepareAndroidVideoCapture } from "../../lib/androidBridge";
 import { getTopicDraft } from "../../lib/draftStore";
 import { getAttachmentUploadLimitBytes } from "../../lib/fileRef";
 import { useI18n } from "../../lib/i18n";
@@ -40,12 +40,6 @@ export function MobileAttachmentPicker({
     { ref: video, Icon: Video, label: L("录视频", "Record video") },
     { ref: files, Icon: FolderOpen, label: L("从相册或文件中选择", "Choose photos or files") },
   ];
-
-  useEffect(() => {
-    if (open && isAndroidApp()) {
-      return registerAndroidBackHandler(() => { onClose(); return true; });
-    }
-  }, [open, onClose]);
 
   const onVideo: ChangeEventHandler<HTMLInputElement> = (event) => {
     const name = event.target.files?.[0]?.name;

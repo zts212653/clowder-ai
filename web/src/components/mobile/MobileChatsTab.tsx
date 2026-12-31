@@ -1,5 +1,5 @@
 import { isHiddenSubtopic } from "../../lib/topicFilter";
-import { useHarmonyDismiss } from "../../lib/harmonyBridge";
+import { useMobileDismiss } from "../../lib/mobileBack";
 import {
   BellOff,
   Folder,
@@ -446,7 +446,7 @@ export function MobileChatsTab({
   onClearPendingShare,
 }: MobileChatsTabProps) {
   const searchInput = useRef<HTMLInputElement>(null);
-  useHarmonyDismiss(Boolean(searchQuery), () => {
+  useMobileDismiss(Boolean(searchQuery), () => {
     searchInput.current?.blur();
     setSearchQuery("");
   });

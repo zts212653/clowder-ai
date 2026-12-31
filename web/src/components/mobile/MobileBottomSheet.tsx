@@ -13,7 +13,7 @@ import {
   computeSheetScrimOpacity,
   resolveSheetDragRelease,
 } from "../../lib/mobileSheet";
-import { useHarmonyDismiss } from "../../lib/harmonyBridge";
+import { useMobileDismiss } from "../../lib/mobileBack";
 import "./MobileBottomSheet.css";
 
 interface MobileBottomSheetProps {
@@ -368,7 +368,7 @@ export function MobileBottomSheet({
     setExpanded, setDragOffsetY, setDragging, onClose,
   });
 
-  useHarmonyDismiss(open && dismissible, animateClose);
+  useMobileDismiss(open && dismissible, animateClose);
 
   const { didDragRef, dragRef, startDrag, moveDrag, endDrag } = useSheetDragHandlers({
     sheetRef, bodyRef, dismissible, expandable, expanded, closing, dragging, dragOffsetRef,

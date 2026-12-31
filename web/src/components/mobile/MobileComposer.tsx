@@ -1,4 +1,4 @@
-import { useHarmonyDismiss } from "../../lib/harmonyBridge";
+import { useMobileDismiss } from "../../lib/mobileBack";
 import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -558,9 +558,9 @@ export function MobileComposer(props: MobileComposerProps) {
   } = props;
   const c = useMobileComposerController(props);
   const { L } = useI18n();
-  useHarmonyDismiss(Boolean(c.mentions.effectiveTrigger && !c.emojiOpen && c.activeSheet === "none"),
+  useMobileDismiss(Boolean(c.mentions.effectiveTrigger && !c.emojiOpen && c.activeSheet === "none"),
     () => c.mentions.setDismissedTriggerKey(c.mentions.triggerKey));
-  useHarmonyDismiss(c.emojiOpen, () => c.setEmojiOpen(false));
+  useMobileDismiss(c.emojiOpen, () => c.setEmojiOpen(false));
 
   // Removing a focused textarea on disconnect may not dispatch blur.
   useEffect(() => () => onFocusChange(false), [onFocusChange]);

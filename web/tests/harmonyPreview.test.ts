@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Work } from "../src/lib/api.ts";
 import { createMinimalReactDom, withViteSSR } from "./_helpers.ts";
 
-test("Harmony waits for isolated HTML on first render and retries a failed read without a raw iframe", async () => {
+test("Harmony isolates the first HTML read, retries failures and renews the frame on reconnect or refresh", async () => {
   const dom = createMinimalReactDom();
   const restore = dom.install();
   const originalFetch = globalThis.fetch;
@@ -24,7 +24,8 @@ test("Harmony waits for isolated HTML on first render and retries a failed read 
       let connect!: (event: Partial<MessageEvent>) => void;
       dom.win.addEventListener = (type: string, fn: typeof connect) => { if (type === "message") connect = fn; };
       await vite.ssrLoadModule("/src/lib/harmonyBridge.ts");
-      const port = { postMessage() {} } as unknown as MessagePort;
+      dom.win.addEventListener = () => {}; // Other message listeners must not replace the bridge.
+      const port = { postMessage() {}, close() {} } as unknown as MessagePort;
       connect({ data: "clowder:harmony", source: null, ports: [port] });
       port.onmessage!(new MessageEvent("message", { data: "actions-v1" }));
       const { WorkPreviewSurface } = await vite.ssrLoadModule("/src/components/WorkPreviewSurface.tsx");
@@ -35,6 +36,7 @@ test("Harmony waits for isolated HTML on first render and retries a failed read 
       assert.match(html, /正在加载作品|Loading work/);
 
       const { useWorkPreviewData } = await vite.ssrLoadModule("/src/components/works/useWorkPreviewData.ts");
+      const { useWorkPreviewFit } = await vite.ssrLoadModule("/src/components/works/useWorkPreviewFit.ts");
       const { api } = await vite.ssrLoadModule("/src/lib/api.ts");
       api.getWork = async () => work;
       let reads = 0;
@@ -44,8 +46,13 @@ test("Harmony waits for isolated HTML on first render and retries a failed read 
         return ++reads === 1 ? new Response(null, { status: 503 }) : new Response("<p>ok</p>");
       };
       let data!: ReturnType<typeof useWorkPreviewData>;
+      let fit!: ReturnType<typeof useWorkPreviewFit>;
       function Harness() {
         data = useWorkPreviewData({ workId: work.id, initialWork: work, htmlMode: "preview" });
+        fit = useWorkPreviewFit({
+          workId: work.id, workKind: "html", htmlMode: "preview", resetKey: String(data.retry),
+          textContent: data.textContent, shouldProbeHtml: data.shouldProbeHtml, harmony: data.harmony,
+        });
         return null;
       }
       const root = createRoot(dom.container as unknown as HTMLElement);
@@ -56,6 +63,17 @@ test("Harmony waits for isolated HTML on first render and retries a failed read 
         assert.equal(data.error, null);
         assert.equal(data.textContent, "<p>ok</p>");
         assert.equal(reads, 2);
+        assert.match(fit.htmlPreviewSrcDoc, /harmony-preview\.js/);
+        const next = { postMessage() {} } as unknown as MessagePort;
+        await act(async () => { connect({ data: "clowder:harmony", source: null, ports: [next] }); });
+        assert.equal(data.harmony, false);
+        assert.doesNotMatch(fit.htmlPreviewSrcDoc, /harmony-preview\.js/);
+        await act(async () => { next.onmessage!(new MessageEvent("message", { data: "actions-v1" })); });
+        assert.equal(data.harmony, true);
+        assert.match(fit.htmlPreviewSrcDoc, /harmony-preview\.js/);
+        const first = data.textRevision;
+        await act(async () => { data.triggerRetry(); });
+        assert.notEqual(data.textRevision, first, "a cached retry still needs a fresh one-shot frame");
       } finally {
         await act(async () => { root.unmount(); });
       }

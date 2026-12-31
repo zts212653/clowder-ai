@@ -1,4 +1,7 @@
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
+import { tr } from "./i18n.ts";
+import { dispatchMobileBack } from "./mobileBack.ts";
+import { toast } from "./toast.ts";
 
 type Status = "absent" | "disabled" | "enabled";
 let status: Status = "absent";
@@ -19,6 +22,16 @@ export function isHarmonyApp(): boolean {
 // Older ArkWeb shells support pairing, but cannot save, handle links or serve work-frame.html.
 export function hasHarmonyActions(): boolean {
   return actionsReady;
+}
+
+export function useHarmonyActions() {
+  return useSyncExternalStore(subscribe, hasHarmonyActions, hasHarmonyActions);
+}
+
+function setActionsReady(ready: boolean) {
+  if (actionsReady === ready) return;
+  actionsReady = ready;
+  listeners.forEach(listener => listener());
 }
 
 export function useHarmonyStatus() {
@@ -46,45 +59,15 @@ export function scanHarmonyQr(onResult?: (text: string | null) => void, gallery 
   port.postMessage(gallery ? "album" : "scan");
 }
 
-let notice: ((kind: string) => void) | undefined;
-export function setHarmonyNotice(fn?: (kind: string) => void) {
-  notice = fn;
-}
-
-const backStack: Array<() => boolean> = [];
-
-export function registerHarmonyBack(handler: () => boolean, base = false) {
-  if (base) backStack.unshift(handler);
-  else backStack.push(handler);
-  return () => {
-    const at = backStack.lastIndexOf(handler);
-    if (at >= 0) backStack.splice(at, 1);
-  };
-}
-
-// An inline callback changing on re-render must not move a lower sheet to the top.
-export function useHarmonyDismiss(open: boolean, close: () => void) {
-  const latest = useRef(close);
-  useLayoutEffect(() => { latest.current = close; }, [close]);
-  useLayoutEffect(() => {
-    if (open) return registerHarmonyBack(() => { latest.current(); return true; });
-  }, [open]);
-}
-
-function back() {
-  const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
-  if (dialog) {
-    if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
-    return true;
-  }
-  return [...backStack].reverse().some(handler => handler());
-}
-
 export function openHarmonyLink(raw: string): boolean {
   if (!port || !actionsReady || raw.length > 4096 || /\p{Cc}/u.test(raw)) return false;
   try {
     const url = new URL(raw);
-    const decoded = decodeURIComponent(url.href);
+    // Match Phone.ets: decode just the ASCII and C1 bytes relevant to these checks.
+    // Pass the original query to the browser, including literal % and legacy encodings.
+    const decoded = /^https?:$/.test(url.protocol)
+      ? url.href.replace(/%(?:[0-7][0-9a-f]|c2%[89][0-9a-f])/gi, s => decodeURIComponent(s))
+      : decodeURIComponent(url.href);
     if (url.href.length > 4096 || /[\p{Cc}\\]|pairSecret|[?#&]pair=/iu.test(decoded)) return false;
     let target = url.href;
     if (url.protocol === "tel:") {
@@ -163,16 +146,16 @@ if (typeof window !== "undefined" && window.top === window &&
       scan = undefined;
     }
     port = next;
-    actionsReady = false;
+    setActionsReady(false);
     next.onmessage = ({ data }) => {
       if (port !== next) return;
       if (data === "actions-v1") {
         next.postMessage("actions-v1");
-        actionsReady = true;
+        setActionsReady(true);
       } else if (data === "open-error") {
-        notice?.(data);
+        toast.error(tr("无法打开链接，请检查是否安装了对应应用", "Could not open link. Check the associated app."));
       } else if (data === "back") {
-        next.postMessage(back() ? "handled" : "root");
+        next.postMessage(dispatchMobileBack() ? "handled" : "root");
       } else if (data === "pull") {
         void sendChunk(next);
       } else if (data === "saved" || data === "cancel-save" || data === "save-error" || data === "busy") {

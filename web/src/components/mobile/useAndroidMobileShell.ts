@@ -1,5 +1,6 @@
 import { installHarmonyLinks } from "../../lib/desktopDownload";
-import { harmonyAlert, registerHarmonyBack, useHarmonyStatus } from "../../lib/harmonyBridge";
+import { registerMobileBack } from "../../lib/mobileBack";
+import { harmonyAlert, useHarmonyActions, useHarmonyStatus } from "../../lib/harmonyBridge";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Topic } from "../../lib/api";
 import {
@@ -8,7 +9,6 @@ import {
   drainPendingAndroidEvents,
   fetchAndroidSharedFiles,
   isAndroidApp,
-  registerAndroidBackHandler,
   sendAndroidNotification,
   subscribeAndroidEvents,
   supportsAndroidSelfUpdate,
@@ -85,8 +85,7 @@ function useAndroidBackAndEvents(
       if (o.activeTab !== "chats") { o.setActiveTab("chats"); return true; }
       return false;
     };
-    if (isAndroidApp()) return registerAndroidBackHandler(handleBack);
-    return registerHarmonyBack(handleBack, true);
+    return registerMobileBack(handleBack, true);
   }, [optsRef]);
 
   useEffect(() => {
@@ -280,10 +279,10 @@ export function useAndroidMobileShell(opts: UseAndroidMobileShellOptions) {
   useAndroidBackAndEvents(optsRef, setPendingShare);
   useAndroidAlertsAndKeepAlive(opts);
   const harmony = useHarmonyStatus();
+  const actionsReady = useHarmonyActions();
   useEffect(() => {
-    if (harmony === "absent") return;
-    return installHarmonyLinks(text => optsRef.current.showToast(text));
-  }, [harmony]);
+    if (actionsReady) return installHarmonyLinks();
+  }, [actionsReady]);
   const previous = useRef<{ host: string; topics: Topic[] } | null>(null);
   useEffect(() => {
     if (harmony !== "enabled" || !opts.activeHost?.sessionReady) {

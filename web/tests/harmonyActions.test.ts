@@ -42,14 +42,16 @@ test("an older shell retains pairing without claiming unsupported actions", asyn
 });
 
 test("back consumes a preview, then the topic, then backgrounds the app", async t => {
-  const { api, emit, sent } = await setup(t);
+  const { emit, sent } = await setup(t);
   let topic = true, preview = true;
-  api.registerHarmonyBack(() => {
+  const { registerMobileBack } = await import("../src/lib/mobileBack.ts");
+  const offBase = registerMobileBack(() => {
     if (!topic) return false;
     topic = false;
     return true;
   }, true);
-  const off = api.registerHarmonyBack(() => { preview = false; return true; });
+  t.after(offBase);
+  const off = registerMobileBack(() => { preview = false; return true; });
   emit("back");
   assert.equal(preview, false);
   assert.equal(topic, true);
@@ -70,6 +72,27 @@ test("external links leave via the phone only, with no pairing or local URLs", a
   }
   assert.ok(api.openHarmonyLink("https://example.test/trip?q=1#map"));
   assert.deepEqual(sent, ["open:https://example.test/trip?q=1#map"]);
+});
+
+test("web links keep percent signs and legacy bytes without hiding encoded controls or pairing data", async t => {
+  const { api, sent } = await setup(t);
+  for (const tail of ["100%", "%D6%D0%CE%C4", "a@b.test", "%E4%B8%AD%"]) {
+    const href = "https://example.test/?q=" + tail;
+    assert.ok(api.openHarmonyLink(href), tail);
+    assert.equal(sent.pop(), "open:" + href);
+  }
+  for (const tail of ["%D6%0a", "%C2%85%", "%D6%5C", "100%&%70air%3Dsecret", "%D6pair%53ecret"]) {
+    assert.equal(api.openHarmonyLink("https://example.test/?q=" + tail), false, tail);
+  }
+  assert.deepEqual(sent, []);
+});
+
+test("native link errors use the shared toast even without a mounted click listener", async t => {
+  const { emit } = await setup(t);
+  const { getToasts, resetToastsForTest } = await import("../src/lib/toast.ts");
+  t.after(resetToastsForTest);
+  emit("open-error");
+  assert.match(getToasts()[0]?.title ?? "", /无法打开链接|Could not open link/);
 });
 
 test("phone numbers and email drafts are limited to safe system actions", async t => {
@@ -126,7 +149,7 @@ test("a work preview cannot swallow the download click at its panel boundary", a
   document.removeEventListener = (name, fn, capture) => {
     if (name === "click" && capture === true) captures.delete(fn);
   };
-  const off = installHarmonyLinks(() => {});
+  const off = installHarmonyLinks();
   assert.equal(captures.size, 1);
   const [click] = captures;
   let stopped = false;

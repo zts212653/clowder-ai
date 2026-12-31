@@ -1,5 +1,4 @@
 import { WorkLinkPrompt } from "./works/WorkLinkPrompt";
-import { hasHarmonyActions } from "../lib/harmonyBridge";
 import { ChevronLeft, FileText, Music } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -224,6 +223,7 @@ function WorkPreviewMediaContent({
 
 function WorkPreviewHtmlStage({
   work,
+  harmony,
   activeVer,
   rawUrl,
   shouldProbeHtml,
@@ -232,6 +232,7 @@ function WorkPreviewHtmlStage({
   fit,
 }: {
   work: Work;
+  harmony: boolean;
   activeVer: WorkVersion;
   rawUrl: string;
   shouldProbeHtml: boolean;
@@ -240,7 +241,6 @@ function WorkPreviewHtmlStage({
   fit: ReturnType<typeof useWorkPreviewFit>;
 }) {
   const { L } = useI18n();
-  const harmony = hasHarmonyActions();
   if (shouldProbeHtml && (harmony || textLoading) && textContent === null) {
     return (
       <div className="works-empty" role="status">
@@ -314,7 +314,10 @@ function WorkPreviewStageContent(p: WorkPreviewStageContentProps) {
   return (
     <>
       {isHtmlPreview && (
+        // Remount both ends of the one-shot channel on each read, including cached retries.
         <WorkPreviewHtmlStage
+          key={data.harmony ? data.textRevision : undefined}
+          harmony={data.harmony}
           work={work}
           activeVer={activeVer}
           rawUrl={rawUrl}
@@ -416,7 +419,7 @@ function buildWorkSurfaceViewMeta({
   const externalPreviewUrl = resolveWorkOpenExternalUrl(
     activeKind === "html" ? workHTMLPreviewUrl(work.id, activeVer.version) : rawUrl,
   );
-  const canOpenDetached = !hasHarmonyActions() && Boolean(externalPreviewUrl && !rawUrl.startsWith("blob:"));
+  const canOpenDetached = !data.harmony && Boolean(externalPreviewUrl && !rawUrl.startsWith("blob:"));
   const handleOpenDetached = () => {
     if (!externalPreviewUrl) return;
     void openExternalLink(externalPreviewUrl);
@@ -624,6 +627,7 @@ export function WorkPreviewSurface(props: WorkPreviewSurfaceProps) {
     activeWorkId: data.work?.id,
     activeVersion: data.activeVer?.version,
     htmlMode,
+    harmony: data.harmony,
     shouldProbeHtml: data.shouldProbeHtml,
     textContent: data.textContent,
     resetKey: `${resetKey}:${data.retry}`,

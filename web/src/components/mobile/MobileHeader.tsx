@@ -7,7 +7,7 @@ import {
   Search,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useHarmonyDismiss } from "../../lib/harmonyBridge";
+import { useMobileDismiss } from "../../lib/mobileBack";
 import {
   api,
   type Agent,
@@ -317,7 +317,7 @@ export function MobileHeader(props: MobileHeaderProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const searching = Boolean(searchOpen && props.activeHost?.online && props.activeTopic);
   const closeSearch = () => setSearchOpen(false);
-  useHarmonyDismiss(searching, closeSearch);
+  useMobileDismiss(searching, closeSearch);
 
   useEffect(() => {
     setSearchOpen(false);

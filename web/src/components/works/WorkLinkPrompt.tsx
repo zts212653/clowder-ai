@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { downloadBlobFile, downloadFileFromHref } from "../../lib/desktopDownload";
-import { hasHarmonyActions, openHarmonyLink, useHarmonyDismiss } from "../../lib/harmonyBridge";
+import { useMobileDismiss } from "../../lib/mobileBack";
+import { hasHarmonyActions, openHarmonyLink } from "../../lib/harmonyBridge";
 import { useI18n } from "../../lib/i18n";
 
 type Request = { href: string; name: string; blob?: Blob } | { error: true };
@@ -10,7 +11,7 @@ export function WorkLinkPrompt({ frame, html }: { frame: RefObject<HTMLIFrameEle
   const [request, setRequest] = useState<Request | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const [modalOpen, setModalOpen] = useState(false);
-  useHarmonyDismiss(modalOpen, () => {
+  useMobileDismiss(modalOpen, () => {
     // Consume a single back gesture even if a work ignores Escape.
     setModalOpen(false);
     frame.current?.contentWindow?.postMessage("work-dismiss", "*");
@@ -64,7 +65,7 @@ export function WorkLinkPrompt({ frame, html }: { frame: RefObject<HTMLIFrameEle
   const failed = "error" in request;
   return (
     <dialog ref={dialog} onClose={() => setRequest(null)}
-      style={{ width: "min(80vw, 24rem)", border: 0, borderRadius: 16, padding: 20 }}>
+      style={{ width: "min(80vw, 24rem)", border: 0, borderRadius: 16, padding: 20, background: "var(--paper)", color: "var(--ink)" }}>
       <strong>{failed ? L("无法处理此链接或文件", "Unsupported link or file")
         : request.name ? L("保存作品内的文件？", "Save file from preview?")
         : L("用浏览器打开作品内的链接？", "Open link in browser?")}</strong>

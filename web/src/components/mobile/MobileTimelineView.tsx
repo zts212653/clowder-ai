@@ -1,4 +1,4 @@
-import { useHarmonyDismiss } from "../../lib/harmonyBridge";
+import { useMobileDismiss } from "../../lib/mobileBack";
 import {
   ArrowDown,
   Lock,
@@ -484,7 +484,7 @@ export function MobileTimelineView(props: MobileTimelineViewProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
   const closeAction = useCallback(() => setActiveActionMsgId(null), []);
-  useHarmonyDismiss(Boolean(activeActionMsgId), closeAction);
+  useMobileDismiss(Boolean(activeActionMsgId), closeAction);
   const toggleAction = useCallback(
     (msgId: string) => setActiveActionMsgId((prev) => (prev === msgId ? null : msgId)),
     [],

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { hasHarmonyActions } from "../../lib/harmonyBridge";
+import { useHarmonyActions } from "../../lib/harmonyBridge";
 import { hasPinnedWork } from "../../lib/approvalCard";
 import {
   api,
@@ -166,7 +166,7 @@ function useWorkTextContent({
   setError: (err: string | null) => void;
 }) {
   const textKey = work && activeVer && needsTextFetch ? workTextCacheKey(work.id, activeVer.version, hostId) : null;
-  const [read, setRead] = useState<{ key: string; content: string | null; error?: string } | null>(null);
+  const [read, setRead] = useState<{ key: string; epoch: number; content: string | null; error?: string } | null>(null);
   const [textLoading, setTextLoading] = useState(false);
   const textEpochRef = useRef(0);
 
@@ -180,7 +180,7 @@ function useWorkTextContent({
     let cancelled = false;
     const cachedText = getCached<string>(textKey);
     if (cachedText !== undefined) {
-      setRead({ key: textKey, content: cachedText });
+      setRead({ key: textKey, epoch, content: cachedText });
       setTextLoading(false);
       return;
     }
@@ -197,7 +197,7 @@ function useWorkTextContent({
           bucketPrefix: VIEW_CACHE_KEYS.workTextPrefix,
           maxBucketEntries: 24,
         });
-        if (!cancelled && textEpochRef.current === epoch) setRead({ key: textKey, content: txt });
+        if (!cancelled && textEpochRef.current === epoch) setRead({ key: textKey, epoch, content: txt });
       })
       .catch((e) => {
         if (!cancelled && textEpochRef.current === epoch) {
@@ -210,9 +210,9 @@ function useWorkTextContent({
           // Only regular web previews can fall back to a raw URL. Keep a retryable
           // read error separate from the metadata request that can finish later.
           setRead({
-            key: textKey,
+            key: textKey, epoch,
             content: preview ? null : tr(`加载内容失败：${msg}`, `Failed to load content: ${msg}`),
-            error: preview && hasHarmonyActions() ? msg : undefined,
+            error: preview ? msg : undefined,
           });
         }
       })
@@ -235,7 +235,7 @@ function useWorkTextContent({
   ]);
 
   const current = read?.key === textKey ? read : null;
-  return { textContent: current?.content ?? null, textLoading, textError: current?.error };
+  return { textContent: current?.content ?? null, textLoading, textError: current?.error, textRevision: current?.epoch };
 }
 
 function useWorkPreviewMutations({
@@ -349,9 +349,10 @@ export function useWorkPreviewData(args: UseWorkPreviewDataArgs) {
       ? resolveWorkFileKind(activeVer.fileName, activeVer.mimeType, Boolean(provider))
       : null;
 
+  const harmony = useHarmonyActions();
   const shouldProbeHtml = Boolean(
     work && activeVer && activeKind === "html" && htmlMode === "preview" &&
-      activeVer.sizeBytes <= (hasHarmonyActions() ? HARMONY_HTML_MAX_BYTES : HTML_PROBE_MAX_BYTES),
+      activeVer.sizeBytes <= (harmony ? HARMONY_HTML_MAX_BYTES : HTML_PROBE_MAX_BYTES),
   );
   const needsTextFetch = Boolean(
     work &&
@@ -359,7 +360,7 @@ export function useWorkPreviewData(args: UseWorkPreviewDataArgs) {
       (docKind === "text" || docKind === "markdown" || (activeKind === "html" && (htmlMode === "source" || shouldProbeHtml))),
   );
 
-  const { textContent, textLoading, textError } = useWorkTextContent({
+  const { textContent, textLoading, textError, textRevision } = useWorkTextContent({
     work, activeVer, activeKind, needsTextFetch, resolvedUrl: media.resolvedUrl,
     hostId, retry, htmlMode, fallbackRef, fallbackRefRef, setError: detail.setError,
   });
@@ -370,11 +371,11 @@ export function useWorkPreviewData(args: UseWorkPreviewDataArgs) {
   });
 
   return {
-    work, loading, error: error ?? textError ?? null, setError: detail.setError, retry,
+    work, loading, error: error ?? (harmony ? textError ?? null : null), setError: detail.setError, retry,
     triggerRetry: () => setRetry((n) => n + 1),
     selectedVersion: detail.selectedVersion, setSelectedVersion: detail.setSelectedVersion,
     versions, activeVer, activeKind, titleDraft: detail.titleDraft, setTitleDraft: detail.setTitleDraft,
     commitTitle, deleteCurrentWork, media, remoteVideoBlocked, hostId,
-    provider, docKind, shouldProbeHtml, textContent, textLoading,
+    provider, docKind, harmony, shouldProbeHtml, textContent, textLoading, textRevision,
   };
 }

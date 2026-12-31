@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { hasHarmonyActions, useHarmonyDismiss } from "../../lib/harmonyBridge";
+import { useMobileDismiss } from "../../lib/mobileBack";
 import { useWindowFullscreenShell } from "../../ui/useWindowFullscreen";
 import type { WorkKind } from "../../lib/api";
 import {
@@ -17,6 +17,7 @@ interface UseWorkPreviewFitArgs {
   activeVersion?: number;
   htmlMode: "preview" | "source";
   shouldProbeHtml: boolean;
+  harmony: boolean;
   textContent: string | null;
   resetKey: string;
 }
@@ -146,7 +147,7 @@ function useHtmlMetricsListener(
 }
 
 export function useWorkPreviewFit(args: UseWorkPreviewFitArgs) {
-  const { workId, workKind, activeWorkId, activeVersion, htmlMode, shouldProbeHtml, textContent, resetKey } = args;
+  const { workId, workKind, activeWorkId, activeVersion, htmlMode, shouldProbeHtml, harmony, textContent, resetKey } = args;
   const htmlFrameId = useId();
   const stageRef = useRef<HTMLDivElement>(null);
   const htmlIframeRef = useRef<HTMLIFrameElement>(null);
@@ -156,8 +157,8 @@ export function useWorkPreviewFit(args: UseWorkPreviewFitArgs) {
   const [windowExpanded, setWindowExpanded] = useState(false);
   const [fitMode, setFitMode] = useState<WorkPreviewFitMode>("auto");
   const [fitMenuOpen, setFitMenuOpen] = useState(false);
-  useHarmonyDismiss(fitMenuOpen, () => setFitMenuOpen(false));
-  useHarmonyDismiss(windowExpanded, () => setWindowExpanded(false));
+  useMobileDismiss(fitMenuOpen, () => setFitMenuOpen(false));
+  useMobileDismiss(windowExpanded, () => setWindowExpanded(false));
   const [detectedWideWidth, setDetectedWideWidth] = useState<number | null>(null);
   const [measuredHeight, setMeasuredHeight] = useState<number>(0);
   const [fitHintDismissed, setFitHintDismissed] = useState(false);
@@ -199,8 +200,8 @@ export function useWorkPreviewFit(args: UseWorkPreviewFitArgs) {
   const htmlPreviewSrcDoc = useMemo(() => {
     if (!shouldProbeHtml || textContent === null) return null;
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    return buildWorkPreviewSrcDoc(textContent, htmlFrameId, origin, hasHarmonyActions());
-  }, [shouldProbeHtml, textContent, htmlFrameId]);
+    return buildWorkPreviewSrcDoc(textContent, htmlFrameId, origin, harmony);
+  }, [shouldProbeHtml, textContent, htmlFrameId, harmony]);
 
   const toggleWindowExpanded = () => {
     setFitMenuOpen(false);

@@ -1,4 +1,4 @@
-import { hasHarmonyActions, openHarmonyLink, saveHarmonyBlob, setHarmonyNotice } from "./harmonyBridge.ts";
+import { hasHarmonyActions, openHarmonyLink, saveHarmonyBlob } from "./harmonyBridge.ts";
 import { isAndroidApp, saveAndroidDownloadBlob } from "./androidBridge.ts";
 import {
   revealDesktopDownload,
@@ -12,11 +12,7 @@ import { relayClient } from "./relayClient.ts";
 import { responseToBlob } from "./relayLanStream.ts";
 import { toast } from "./toast.ts";
 
-let notifyHarmony: ((text: string) => void) | undefined;
-
-export function installHarmonyLinks(notify: (text: string) => void) {
-  notifyHarmony = notify;
-  setHarmonyNotice(() => notify(tr("无法打开链接，请检查是否安装了对应应用", "Could not open link. Check the associated app.")));
+export function installHarmonyLinks() {
   const click = (event: MouseEvent) => {
     if (!event.isTrusted || event.defaultPrevented || event.button !== 0 || !hasHarmonyActions()) return;
     const a = (event.target as Element | null)?.closest?.<HTMLAnchorElement>("a[href]");
@@ -32,17 +28,13 @@ export function installHarmonyLinks(notify: (text: string) => void) {
     } else if (url.origin !== location.origin && /^(https?|mailto|tel):$/.test(url.protocol)) {
       event.preventDefault();
       event.stopPropagation();
-      if (!openHarmonyLink(url.href)) notify(tr("无法打开此链接", "Cannot open this link"));
+      if (!openHarmonyLink(url.href)) toast.error(tr("无法打开此链接", "Cannot open this link"));
     }
   };
   // React lightboxes stop bubbling at the panel. Claim only supported anchors,
   // before that boundary, and suppress any duplicate per-anchor save handlers.
   document.addEventListener("click", click, true);
-  return () => {
-    document.removeEventListener("click", click, true);
-    notifyHarmony = undefined;
-    setHarmonyNotice();
-  };
+  return () => document.removeEventListener("click", click, true);
 }
 
 function extractSameOriginApiPath(href: string, currentOrigin?: string): string | null {
@@ -128,12 +120,12 @@ export async function downloadBlobFile(blob: Blob, filename: string): Promise<bo
   if (hasHarmonyActions()) {
     const result = await saveHarmonyBlob(blob, filename);
     if (result === "saved") {
-      notifyHarmony?.(tr("文件已保存", "File saved"));
+      toast.success(tr("文件已保存", "File saved"));
       return true;
     }
-    if (result === "busy") notifyHarmony?.(tr("请先完成上一次保存", "Finish the current save first"));
-    if (result === "too-large") notifyHarmony?.(tr("文件超过 32 MB，请在电脑端保存", "Over 32 MB. Save on desktop."));
-    if (result === "save-error") notifyHarmony?.(tr("文件保存失败，请重试", "Could not save file. Try again."));
+    if (result === "busy") toast.info(tr("请先完成上一次保存", "Finish the current save first"));
+    if (result === "too-large") toast.error(tr("文件超过 32 MB，请在电脑端保存", "Over 32 MB. Save on desktop."));
+    if (result === "save-error") toast.error(tr("文件保存失败，请重试", "Could not save file. Try again."));
     return false;
   }
   if (isAndroidApp()) {
@@ -200,7 +192,7 @@ export async function downloadFileFromHref(href: string, suggestedName?: string)
       if (!res.ok) throw new Error();
       return await downloadBlobFile(await res.blob(), suggestedName ?? "");
     } catch {
-      notifyHarmony?.(tr("文件已失效，请重新打开预览", "Reopen the preview and retry"));
+      toast.error(tr("文件已失效，请重新打开预览", "Reopen the preview and retry"));
       return false;
     }
   }
