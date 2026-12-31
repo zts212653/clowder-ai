@@ -2003,8 +2003,33 @@ func TestMessageUpdatedAtAndIncrementalPublicScan(t *testing.T) {
 			delta[0].MessageID, delta[1].MessageID, delta[2].MessageID)
 	}
 
-	// 2. Non-zero since consumes oldest-first in batches without ever jumping over middle messages.
 	batchSince := delta[len(delta)-1].EffectiveAt
+
+	// Editing a settled reply's metadata keeps its completion time, so it is not scanned again as new.
+	settled, err := s.GetMessage(ctx, streamFinalize.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := settled
+	edited.RoutingNote = "已立即启动 砚砚"
+	if err := s.UpdateMessage(ctx, edited); err != nil {
+		t.Fatalf("UpdateMessage on settled reply: %v", err)
+	}
+	if err := s.UpdateMessageEventMeta(ctx, settled.ID, &EventMeta{ExternalID: "room-1"}); err != nil {
+		t.Fatalf("UpdateMessageEventMeta: %v", err)
+	}
+	reloaded, err := s.GetMessage(ctx, settled.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.RoutingNote != edited.RoutingNote || reloaded.EventMeta == nil || !reloaded.UpdatedAt.Equal(settled.UpdatedAt) {
+		t.Fatalf("metadata edits must apply without moving completion time: before=%v after=%+v", settled.UpdatedAt, reloaded)
+	}
+	if cnt, err := s.CountCompletedPublicMessagesSince(ctx, batchSince); err != nil || cnt != 0 {
+		t.Fatalf("edited reply must not be rescanned, got cnt=%d err=%v", cnt, err)
+	}
+
+	// 2. Non-zero since consumes oldest-first in batches without ever jumping over middle messages.
 	var expectedIDs []string
 	for i := 0; i < 12; i++ {
 		time.Sleep(1 * time.Millisecond)

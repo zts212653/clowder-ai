@@ -382,4 +382,8 @@ test("stabilizeReconciledMessages reuses unchanged message & array identities an
   assert.equal(withNew[0], m1);
   assert.equal(withNew[1], m2);
   assert.equal(withNew[2], m3);
+
+  // A room message ID backfilled after completion leaves updatedAt alone, but must still come through.
+  const backfilled = { ...refreshSame[0], eventMeta: { sourceId: "group:g1", sourceName: "", eventType: "", externalId: "room-1" } };
+  assert.equal(stabilizeReconciledMessages(prev, [backfilled, refreshSame[1]])[0], backfilled);
 });

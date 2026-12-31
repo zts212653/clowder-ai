@@ -265,6 +265,7 @@ function canReuseMessageSnapshot(prev: Message, next: Message): boolean {
     prev.status !== next.status ||
     prev.content !== next.content ||
     (prev.updatedAt ?? "") !== (next.updatedAt ?? "") ||
+    (prev.eventMeta?.externalId ?? "") !== (next.eventMeta?.externalId ?? "") ||
     (prev.streamRev ?? 0) !== (next.streamRev ?? 0) ||
     (prev.errorText ?? "") !== (next.errorText ?? "") ||
     (prev.approvalId ?? "") !== (next.approvalId ?? "") ||
