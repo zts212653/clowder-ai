@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/netproxy"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
@@ -485,6 +486,7 @@ func buildServiceEnv(d desiredPluginService, env ServiceRuntimeEnv) []string {
 	for k, v := range d.Spec.Env {
 		procEnv = procutil.SetEnv(procEnv, k, v)
 	}
+	procEnv = netproxy.ApplyProxyEnv(procEnv, "https://huggingface.co")
 	return procEnv
 }
 

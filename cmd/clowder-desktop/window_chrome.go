@@ -67,6 +67,9 @@ func buildMainWindowOptionsForOS(goos, windowURL string, onReload ...func()) app
 		MinHeight:        620,
 		Frameless:        goos == "windows",
 		EnableFileDrop:   true,
+		Permissions: map[application.PermissionType]application.Permission{
+			application.PermissionMicrophone: application.PermissionDefault,
+		},
 		BackgroundColour: application.NewRGB(245, 241, 234),
 		Mac: application.MacWindow{
 			TitleBar: application.MacTitleBar{

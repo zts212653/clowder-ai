@@ -64,6 +64,7 @@ type PluginInfo struct {
 	HasHook             bool                  `json:"hasHook"`
 	HookActions         []string              `json:"hookActions,omitempty"`
 	HasService          bool                  `json:"hasService,omitempty"`
+	HasSpeech           bool                  `json:"hasSpeech,omitempty"`
 	Service             *ServiceStatus        `json:"service,omitempty"`
 	Capabilities        []string              `json:"capabilities,omitempty"`
 	Settings            []SettingFieldSpec    `json:"settings,omitempty"`
@@ -518,6 +519,49 @@ func (m *Manager) ActivePluginSources() []ActivePluginSource {
 	return out
 }
 
+// ActiveSpeechPlugin describes an enabled, healthy extension plugin that declares speech.
+type ActiveSpeechPlugin struct {
+	PluginID           string
+	StateDir           string
+	MaxAudioBytes      int64
+	MaxDurationSeconds int
+}
+
+// ActiveSpeechPlugin returns the active speech plugin, or a fallback state ("plugin_disabled" / "plugin_missing").
+func (m *Manager) ActiveSpeechPlugin() (ActiveSpeechPlugin, string) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	hasDisabled := false
+	for _, id := range m.order {
+		lp := m.loaded[id]
+		if lp == nil || lp.Manifest.Speech == nil {
+			continue
+		}
+		if lp.Err != "" || !lp.Enabled || lp.Manifest.Service == nil {
+			hasDisabled = true
+			continue
+		}
+		maxBytes := lp.Manifest.Speech.MaxAudioBytes
+		if maxBytes <= 0 {
+			maxBytes = DefaultSpeechMaxAudioBytes
+		}
+		maxSec := lp.Manifest.Speech.MaxDurationSeconds
+		if maxSec <= 0 {
+			maxSec = DefaultSpeechMaxDurationSeconds
+		}
+		return ActiveSpeechPlugin{
+			PluginID:           lp.ID,
+			StateDir:           m.serviceStateDir(lp.ID),
+			MaxAudioBytes:      maxBytes,
+			MaxDurationSeconds: maxSec,
+		}, ""
+	}
+	if hasDisabled {
+		return ActiveSpeechPlugin{}, "plugin_disabled"
+	}
+	return ActiveSpeechPlugin{}, "plugin_missing"
+}
+
 // ActiveAppUpdateProvider returns the first enabled, healthy extension plugin that declares host.appUpdate.
 func (m *Manager) ActiveAppUpdateProvider() (ActiveAppUpdateProvider, bool) {
 	m.mu.RLock()
@@ -681,6 +725,7 @@ func (lp *loadedPlugin) toInfoWithSettings(stored storedSettingsFile) PluginInfo
 		HasHook:             hasHook,
 		HookActions:         hookActions,
 		HasService:          mf.Service != nil,
+		HasSpeech:           mf.Speech != nil,
 		Capabilities:        caps,
 	}
 	if len(mf.Settings) > 0 && lp.Err == "" {
