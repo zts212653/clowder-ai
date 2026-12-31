@@ -118,6 +118,14 @@ function buildNavRailTitles(props: NavRailProps, isEn: boolean) {
   };
 }
 
+function NavRailBadge({ count }: { count: number }) {
+  return (
+    <span className="nav-rail-badge" aria-hidden="true">
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+}
+
 function NavRailPluginButtons({
   pluginSlots,
   activePluginKey,
@@ -161,7 +169,8 @@ function NavRailTools({
   const { isEn, t } = useI18n();
   const soon = useResetReminders().length > 0 && !props.usageActive;
   const friendsBadge = getFriendsNavBadgeCount(props);
-  const showWorkspaceDot = Boolean(props.friendsActive && (props.workspaceAttentionCount ?? 0) > 0);
+  // Every other view keeps the sidebar, whose inbox row already shows this count.
+  const workspaceBadge = props.friendsActive ? (props.workspaceAttentionCount ?? 0) : 0;
   const hasTopSpaceGroup = Boolean(props.onOpenWorkspace || props.onOpenFriends);
 
   return (
@@ -176,7 +185,7 @@ function NavRailTools({
           onClick={props.onOpenWorkspace}
         >
           <ChatBubbleIcon size={16} strokeWidth={1.85} />
-          {showWorkspaceDot && <span className="nav-rail-dot is-blue" aria-hidden="true" />}
+          {workspaceBadge > 0 && <NavRailBadge count={workspaceBadge} />}
         </button>
       )}
       {props.onOpenFriends && (
@@ -190,9 +199,7 @@ function NavRailTools({
         >
           <Users size={16} strokeWidth={1.85} />
           {friendsBadge > 0 ? (
-            <span className="nav-rail-badge" aria-hidden="true">
-              {friendsBadge > 99 ? "99+" : friendsBadge}
-            </span>
+            <NavRailBadge count={friendsBadge} />
           ) : (
             shouldShowFriendsNavDot(props) && (
               <span className="nav-rail-dot is-error" aria-hidden="true" />

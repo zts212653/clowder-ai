@@ -87,8 +87,8 @@
   height: 15px;
   padding: 0 4px;
   border-radius: 999px;
-  background: var(--danger);
-  color: #ffffff;
+  background: var(--blue-solid);
+  color: var(--blue-on-solid);
   font-size: 0.71429rem;
   font-weight: 600;
   line-height: 1;
