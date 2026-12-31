@@ -224,7 +224,7 @@
   display: inline-flex;
   border-radius: 50%;
   box-shadow: 0 0 0 1.5px var(--scene-bg);
-  margin-left: -5px;
+  margin-left: -6px;
 }
 
 .comp-ava-slot:first-child {
@@ -232,7 +232,7 @@
 }
 
 .comp-ava-more {
-  margin-left: 3px;
+  margin-left: 4px;
   font-size: var(--text-xs);
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
@@ -358,7 +358,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 5px;
+  margin-bottom: 4px;
 }
 
 .comp-textarea,
@@ -380,7 +380,7 @@
   padding: 8px 12px;
   border-radius: var(--r-sm);
   font-size: var(--text-md);
-  line-height: 1.58;
+  line-height: 1.5;
   resize: vertical;
   min-height: 118px;
 }
@@ -396,7 +396,7 @@
   border-radius: 999px;
   background: var(--hairline);
   overflow: hidden;
-  margin-top: 5px;
+  margin-top: 4px;
 }
 
 .comp-prog-fill {
@@ -415,9 +415,9 @@
 }
 
 .comp-field-error {
-  margin-top: 5px;
+  margin-top: 4px;
   font-size: var(--text-xs);
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--danger);
 }
 
@@ -433,7 +433,7 @@
 .comp-inset-text {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -564,7 +564,7 @@
 .comp-unready-sub {
   font-size: var(--text-sm);
   color: var(--ink-2);
-  line-height: 1.45;
+  line-height: 1.5;
   padding-left: 16px;
 }
 
@@ -604,7 +604,7 @@
 }
 
 .comp-quick-loop {
-  padding: 12px 12px;
+  padding: 12px;
   border-bottom: 1px solid var(--hairline);
   background: var(--canvas);
   display: flex;
@@ -614,7 +614,7 @@
 }
 
 .comp-loop-row {
-  padding: 12px 12px;
+  padding: 12px;
   border-bottom: 1px solid var(--hairline);
   display: flex;
   align-items: flex-start;
@@ -696,7 +696,7 @@
 .comp-loop-desc {
   font-size: var(--text-sm);
   color: var(--ink-2);
-  line-height: 1.48;
+  line-height: 1.5;
   margin-top: 2px;
   user-select: text;
   -webkit-user-select: text;
@@ -705,7 +705,7 @@
 
 .comp-loop-source {
   margin-top: 4px;
-  padding: 1px 4px;
+  padding: 2px 4px;
   margin-left: -4px;
   border-radius: 4px;
   font-size: var(--text-sm);
@@ -741,6 +741,7 @@
   margin-left: -6px;
 }
 
+/* 给底部浮着的更新提示让位，不算间距档位 */
 .comp-loops-body {
   padding-bottom: 64px;
   scroll-padding-bottom: 64px;
@@ -780,10 +781,10 @@
 }
 
 .comp-empty-note {
-  padding: 16px 16px;
+  padding: 16px;
   font-size: var(--text-sm);
   color: var(--ink-3);
-  line-height: 1.55;
+  line-height: 1.5;
 }
 
 .comp-tiny-btn {
@@ -840,7 +841,7 @@
   background: var(--elevated);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-pop);
-  padding: 12px 12px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -855,7 +856,7 @@
 /* Modal overlay (Portal) */
 .comp-modal {
   width: 410px;
-  padding: 16px 16px;
+  padding: 16px;
   gap: 12px;
 }
 

@@ -13,7 +13,7 @@
   height: 100%;
   width: 100%;
   display: flex;
-  padding: 10px 12px 12px 6px;
+  padding: 8px 12px 12px 6px;
   background: var(--shell);
   overflow: hidden;
 }
@@ -80,11 +80,11 @@
 .crumb-remote-host {
   height: 22px;
   max-width: 140px;
-  padding: 0 7px;
+  padding: 0 8px;
   border-radius: 6px;
   background: var(--blue-tint);
   color: var(--blue-hover);
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -110,7 +110,7 @@
   font-size: var(--text-md);
   font-weight: 500;
   color: var(--ink-strong);
-  padding: 3px 6px;
+  padding: 4px 6px;
   border-radius: var(--r-sm);
   min-width: 48px;
   max-width: 280px;
@@ -136,7 +136,7 @@
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
-  padding: 3px 6px;
+  padding: 4px 6px;
   border-radius: var(--r-sm);
   font-size: var(--text-md);
   font-weight: 500;
@@ -219,14 +219,14 @@
 
 .empty-state h2 {
   margin: 0 0 8px;
-  font-size: 1.28571rem;
+  font-size: var(--text-lg);
   font-weight: 600;
   color: var(--ink-strong);
 }
 
 .empty-state p {
-  margin: 0 0 18px;
-  font-size: 0.96429rem;
+  margin: 0 0 16px;
+  font-size: var(--text-md);
   color: var(--ink-3);
 }
 

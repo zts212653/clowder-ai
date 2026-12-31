@@ -76,7 +76,7 @@
 .general-conn-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font-size: var(--text-md);
   font-weight: 500;
   color: var(--ink-2);
@@ -87,7 +87,7 @@
 }
 
 .general-conn-retry {
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: 999px;
   font-size: var(--text-sm);
   font-weight: 500;
@@ -107,14 +107,14 @@
 .general-style-feedback {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 10px;
+  gap: 8px;
+  padding: 6px 12px;
   border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--danger) 8%, var(--paper));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 24%, transparent);
   color: var(--danger);
   font-size: var(--text-sm);
-  line-height: 1.4;
+  line-height: 1.5;
 }
 
 .general-style-feedback-icon {
@@ -278,10 +278,10 @@
 
 .general-thumb-sb {
   width: 30px;
-  padding: 5px 4px;
+  padding: 4px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   justify-content: flex-start;
   background: var(--th-sb);
   border-right: 1px solid var(--th-border);
@@ -294,13 +294,13 @@
 .general-thumb-sb-lines {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .general-thumb-dot {
   width: 11px;
   height: 3.5px;
-  border-radius: 2px;
+  border-radius: 999px;
   background: var(--th-dot);
 }
 
@@ -315,14 +315,14 @@
   padding: 6px 8px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   justify-content: center;
 }
 
 .general-thumb-msg {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .general-thumb-av {
@@ -346,14 +346,14 @@
 .general-thumb-line {
   flex: 1;
   height: 4.5px;
-  border-radius: 3px;
+  border-radius: 999px;
   background: var(--th-line);
 }
 
 .general-thumb-line.is-short {
   flex: none;
   width: 52%;
-  margin-left: 19px;
+  margin-left: calc(14px + 4px);
   background: var(--th-line-short);
 }
 
@@ -412,7 +412,7 @@
   display: inline-flex;
   align-items: center;
   height: 17px;
-  padding: 0 5px;
+  padding: 0 6px;
   border-radius: 4px;
   font-size: var(--text-sm);
   font-weight: 500;
@@ -454,7 +454,7 @@
 
 .general-restart-confirm {
   margin-top: 8px;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border-radius: var(--r-sm);
   background: var(--hover);
   box-shadow: inset 0 0 0 1px var(--hairline);
@@ -466,7 +466,7 @@
 .general-restart-confirm-text {
   font-size: var(--text-sm);
   color: var(--ink-2);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .general-restart-confirm-actions {
@@ -569,7 +569,7 @@
 .notify-perm-tag {
   font-size: var(--text-sm);
   color: var(--ink-3);
-  padding: 3px 8px;
+  padding: 4px 8px;
   border-radius: var(--r-sm);
   background: var(--hover);
   flex-shrink: 0;
@@ -720,7 +720,7 @@
 .font-step-tick.is-default {
   width: 3px;
   height: 8px;
-  border-radius: 2px;
+  border-radius: 999px;
   opacity: 0.52;
 }
 
@@ -835,11 +835,11 @@
 
 .telemetry-row-hint {
   white-space: normal;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .telemetry-preview-box {
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: var(--r-md);
   background: var(--subtle);
   max-height: 220px;
@@ -850,7 +850,7 @@
   margin: 0;
   font-family: var(--font-code);
   font-size: var(--text-xs);
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--ink-2);
   white-space: pre;
   cursor: auto;

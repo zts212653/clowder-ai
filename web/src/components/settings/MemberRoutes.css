@@ -72,7 +72,7 @@
 .member-route-line2 {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-wrap: wrap;
   font-size: var(--text-sm);
   color: var(--ink-2);
@@ -131,7 +131,7 @@
 }
 
 .member-route-item:not(:only-child) .member-route-editor {
-  padding-left: 28px;
+  padding-left: calc(20px + 8px);
 }
 
 .member-routes-note {

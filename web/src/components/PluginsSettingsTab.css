@@ -44,7 +44,7 @@
 .plg-pop-sub {
   font-size: var(--text-sm);
   color: var(--ink-2);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .plg-pop-form {
@@ -56,7 +56,7 @@
 .plg-pop-row {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 
 .plg-pop-foot {
@@ -113,7 +113,7 @@
 .plg-adv-fields {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 7px;
+  gap: 8px;
 }
 
 .plg-body {
@@ -175,14 +175,14 @@
 
 .plg-chip {
   height: 28px;
-  padding: 0 10px;
+  padding: 0 12px;
   border-radius: var(--r-sm);
   font-size: var(--text-md);
   color: var(--ink-2);
   background: transparent;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   transition: background 120ms ease, color 120ms ease;
 }
 
@@ -295,14 +295,14 @@
 .plg-disc-meta {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   margin-top: 2px;
 }
 
 .plg-tag {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   font-size: var(--text-sm);
   color: var(--ink-2);
 }
@@ -322,7 +322,7 @@
 .plg-actions {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
@@ -340,7 +340,7 @@
 
 /* Inline expand detail panel */
 .plg-expand {
-  padding: 0 0 16px 44px;
+  padding: 0 0 16px calc(32px + 12px);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -402,7 +402,7 @@
 .plg-sub-row-l {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
   flex: 0 0 180px;
 }
@@ -410,7 +410,7 @@
 .plg-sub-row-k {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   font-size: var(--text-md);
   color: var(--ink-strong);
   font-weight: 500;
@@ -424,7 +424,7 @@
 .plg-sub-row-sub {
   font-size: var(--text-sm);
   color: var(--ink-2);
-  line-height: 1.35;
+  line-height: 1.5;
 }
 
 .plg-sub-row-r {
@@ -500,7 +500,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
   padding: 12px 0;
   border-top: 1px solid var(--hairline);
@@ -522,9 +522,9 @@
 .plg-probe-line {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font-size: var(--text-sm);
-  line-height: 1.35;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
@@ -548,7 +548,7 @@
 .plg-svc-dot.is-error { background: var(--danger); }
 .plg-svc-state { font-size: var(--text-md); font-weight: 500; color: var(--ink-strong); }
 .plg-svc-msg { font-size: var(--text-sm); color: var(--ink-2); overflow-wrap: anywhere; }
-.plg-list-field { padding: 12px 0; border-top: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 10px; }
+.plg-list-field { padding: 12px 0; border-top: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 8px; }
 .plg-list-field:first-child { border-top: none; }
 .plg-list-field-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .plg-list-add-btn { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
@@ -577,7 +577,7 @@
 .plg-kv-grid {
   display: grid;
   grid-template-columns: 60px 1fr;
-  gap: 6px 10px;
+  gap: 6px 8px;
   align-items: center;
 }
 
@@ -632,7 +632,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .plg-exp-actions {
@@ -656,7 +656,7 @@
 .plg-repo-link {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   font-family: var(--font-code);
   font-size: var(--text-sm);
   color: var(--ink-2);
@@ -671,7 +671,7 @@
 .plg-stars {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   font-family: var(--font-code);
   font-size: var(--text-sm);
   color: var(--ink-2);
@@ -701,8 +701,8 @@
 .plg-disc-err {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 0 12px 44px;
+  gap: 8px;
+  padding: 0 0 12px calc(32px + 12px);
   font-size: var(--text-sm);
   color: var(--danger);
 }
@@ -733,7 +733,7 @@
 .plg-refresh-hint {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
   color: var(--ink-2);
 }
@@ -746,7 +746,7 @@
 }
 
 .plg-empty {
-  padding: 48px 16px;
+  padding: 32px 16px;
   text-align: center;
   color: var(--ink-3);
   display: flex;

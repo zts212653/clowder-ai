@@ -2,13 +2,13 @@
 
 .social-chat-row {
   width: 100%;
-  padding: 8px 8px;
+  padding: 8px;
   border-radius: var(--r-md);
   display: flex;
   align-items: center;
   gap: 8px;
   text-align: left;
-  margin-bottom: 1px;
+  margin-bottom: 2px;
   transition: background 120ms ease;
 }
 
@@ -51,7 +51,7 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  border-radius: 3.5px;
+  border-radius: 4px;
 }
 
 .social-chat-row-body {
@@ -147,7 +147,7 @@
   color: var(--blue-on-solid);
   font-size: var(--text-xs);
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.25;
   display: inline-flex;
   align-items: center;
   justify-content: center;

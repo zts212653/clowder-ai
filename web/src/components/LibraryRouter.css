@@ -3,7 +3,7 @@
 .lib-router-dots {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   padding: 0 4px;
 }
 

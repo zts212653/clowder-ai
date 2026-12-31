@@ -8,7 +8,7 @@
 
 .lib-skill-preview-box {
   margin-top: 6px;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border-radius: var(--r-sm);
   background: var(--subtle);
   display: flex;
@@ -28,7 +28,7 @@
   font-family: var(--font-code);
   font-size: var(--text-xs);
   background: var(--paper);
-  padding: 1px 5px;
+  padding: 2px 6px;
   border-radius: 4px;
 }
 
@@ -37,7 +37,7 @@
   overflow: auto;
   margin: 0;
   font-size: var(--text-xs);
-  line-height: 1.45;
+  line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

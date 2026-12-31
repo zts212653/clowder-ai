@@ -35,7 +35,7 @@
 /* Full-size pills in a 28px track, level with the 28px actions on the right.
  * Last resort in very narrow windows: the switch scrolls so the actions stay reachable. */
 .page-head-tabs {
-  padding: 1px;
+  padding: 2px;
   flex-shrink: 1;
   min-width: 0;
   overflow-x: auto;

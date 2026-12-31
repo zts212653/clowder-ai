@@ -31,13 +31,13 @@
   font-size: var(--text-md);
   font-weight: 500;
   color: var(--ink-strong);
-  line-height: 1.4;
+  line-height: 1.5;
 }
 
 .agent-profile-sync-sub {
   font-size: var(--text-xs);
   color: var(--ink-2);
-  line-height: 1.45;
+  line-height: 1.5;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -52,7 +52,7 @@
   align-items: center;
   gap: 2px;
   padding: 0;
-  border-radius: 3px;
+  border-radius: 4px;
   white-space: nowrap;
   transition: color 120ms ease;
 }
@@ -69,7 +69,7 @@
   justify-content: space-between;
   gap: 8px;
   font-size: var(--text-xs);
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--ink-2);
 }
 
@@ -250,7 +250,7 @@
   font-family: var(--font-body);
   font-size: var(--text-md);
   font-weight: 400;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--ink-strong);
   padding: 2px 0;
 }
@@ -262,7 +262,7 @@
 
 .agent-profile-field-hint {
   font-size: var(--text-xs);
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--ink-2);
 }
 
@@ -273,11 +273,11 @@
   background: transparent;
   font-family: var(--font-body);
   font-size: var(--text-md);
-  line-height: 1.55;
+  line-height: 1.5;
   color: var(--ink);
   resize: none;
   overflow: hidden;
-  padding: 1px 0;
+  padding: 2px 0;
   min-height: 24px;
 }
 
@@ -300,7 +300,7 @@
 
 .agent-profile-empty-desc {
   font-size: var(--text-sm);
-  line-height: 1.58;
+  line-height: 1.5;
   color: var(--ink-2);
 }
 
@@ -332,7 +332,7 @@
   background: var(--subtle);
   font-family: var(--font-code);
   font-size: var(--text-sm);
-  line-height: 1.55;
+  line-height: 1.5;
   color: var(--ink-2);
   white-space: pre-wrap;
   word-break: break-word;

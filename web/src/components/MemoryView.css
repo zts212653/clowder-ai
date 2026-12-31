@@ -25,7 +25,7 @@
 .mem-state { min-height: 220px; padding: 32px 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; color: var(--ink-3); font-size: var(--text-sm); }
 .mem-state.is-error { color: var(--danger); }
 .mem-state strong { color: var(--ink-strong); font-size: var(--text-md); font-weight: 500; }
-.mem-state > span { max-width: 460px; line-height: 1.6; overflow-wrap: anywhere; }
+.mem-state > span { max-width: 460px; line-height: 1.5; overflow-wrap: anywhere; }
 .mem-list { border-radius: var(--r-md); overflow: hidden; display: flex; flex-direction: column; border: 1px solid var(--hairline); }
 .mem-item { position: relative; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .mem-item + .mem-item { border-top: 1px solid var(--hairline); }
@@ -39,7 +39,7 @@
 .mem-owner > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mem-owner > svg { flex-shrink: 0; color: var(--ink-3); }
 .mem-time { margin-left: auto; font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
-.mem-item-text { margin: 0; font-size: var(--text-md); line-height: 1.65; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mem-item-text { margin: 0; font-size: var(--text-md); line-height: 1.5; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .mem-item-actions, .mem-form-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
 .mem-item-actions { margin-right: -8px; }
 .mem-item-actions.has-left { justify-content: space-between; }
@@ -62,14 +62,14 @@
 .dream-role-dot.is-archived { background: var(--amber); }
 .dream-role-dot.is-kept { background: var(--green); }
 .dream-role-dot.is-forgotten { background: var(--ink-3); }
-.dream-box-text { margin: 0; font-size: var(--text-sm); line-height: 1.58; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.dream-box-text { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .dream-box-hidden { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); color: var(--ink-3); padding: 2px 0; }
 .dream-legacy-hint { font-size: var(--text-sm); color: var(--ink-3); display: inline-flex; align-items: center; gap: 4px; }
-.mem-confirm { padding: 8px 12px; border-radius: var(--r-sm); background: var(--danger-tint); color: var(--danger); font-size: var(--text-sm); display: flex; align-items: center; justify-content: space-between; gap: 8px 8px; flex-wrap: wrap; }
+.mem-confirm { padding: 8px 12px; border-radius: var(--r-sm); background: var(--danger-tint); color: var(--danger); font-size: var(--text-sm); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .mem-confirm > span { flex: 1; min-width: 180px; line-height: 1.5; }
 .mem-form { padding: 12px; border-radius: var(--r-md); display: flex; flex-direction: column; gap: 8px; min-width: 0; border: 1px solid var(--hairline); }
 .mem-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
-.mem-textarea { width: 100%; min-width: 0; padding: 8px 8px; border-radius: var(--r-sm); border: 1px solid var(--hairline); background: transparent; color: var(--ink-strong); font-size: var(--text-sm); outline: none; resize: vertical; line-height: 1.6; overflow-x: hidden; overflow-wrap: anywhere; }
+.mem-textarea { width: 100%; min-width: 0; padding: 8px; border-radius: var(--r-sm); border: 1px solid var(--hairline); background: transparent; color: var(--ink-strong); font-size: var(--text-sm); outline: none; resize: vertical; line-height: 1.5; overflow-x: hidden; overflow-wrap: anywhere; }
 .mem-textarea:focus { border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue-tint); }
 .mem-avatar-pick { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .mem-avatar-btn { width: 32px; height: 32px; border-radius: var(--r-md); display: inline-flex; align-items: center; justify-content: center; opacity: 0.65; }
@@ -90,7 +90,7 @@
 }
 @media (max-width: 720px) {
   .mem-body { padding: 12px 12px 24px; }
-  .mem-item { padding: 12px 12px; }
+  .mem-item { padding: 12px; }
   .mem-item-actions { justify-content: flex-start; }
   .dream-compare { grid-template-columns: minmax(0, 1fr); }
 }
