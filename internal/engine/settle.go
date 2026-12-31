@@ -277,8 +277,8 @@ func (e *Engine) topicHasBusyLocked(topicID, excludeAgentID string) bool {
 // settleWorkingTopicIfIdle runs as a safety net when the last slot for a topic drains
 // (preventing a parallel sibling race where both slots see each other busy before
 // returning to drainSlot). It only transitions if the topic is still in `working`.
-func (e *Engine) settleWorkingTopicIfIdle(topicID string) {
-	e.settleWorkingTopicIfIdleExcluding(topicID, "")
+func (e *Engine) settleWorkingTopicIfIdle(topicID string) bool {
+	return e.settleWorkingTopicIfIdleExcluding(topicID, "")
 }
 
 func (e *Engine) settleInterruptedDM(tp store.Topic, agentID string) {
@@ -300,28 +300,31 @@ func (e *Engine) busyOrEndlessPending(topicID, excludeAgentID string) bool {
 
 // settleWorkingTopicIfIdleExcluding settles a `working` topic once no slot other than
 // excludeAgentID remains busy (also used when a concurrent quiet DM outlives a public turn).
-func (e *Engine) settleWorkingTopicIfIdleExcluding(topicID, excludeAgentID string) {
+func (e *Engine) settleWorkingTopicIfIdleExcluding(topicID, excludeAgentID string) bool {
 	ctx := context.Background()
 	tp, err := e.store.GetTopic(ctx, topicID)
 	if err != nil || tp.Archived || tp.Status != store.TopicWorking {
-		return
+		return false
 	}
 	if e.busyOrEndlessPending(topicID, excludeAgentID) {
-		return
+		return false
 	}
 	if e.continueEndlessIfActive(topicID, excludeAgentID, nil) {
-		return
+		return false
 	}
 	if tp.NeedsReplyNote != "" {
 		if updated, err := e.store.UpdateTopicStatus(ctx, topicID, store.TopicNeedsReply, tp.NeedsReplyNote, tp.NeedsReplyNote); err == nil {
 			e.publishTopicUpdated(updated)
+			return true
 		}
 	} else {
 		if updated, err := e.store.UpdateTopicStatus(ctx, topicID, store.TopicIdle, "", ""); err == nil {
 			e.publishTopicUpdated(updated)
 			e.maybeNotifySpawnReturnOnIdle(ctx, updated, excludeAgentID, nil)
+			return true
 		}
 	}
+	return false
 }
 
 // settleTopicWhenIdle transitions the topic once no other agents are running or queued.

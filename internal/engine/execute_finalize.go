@@ -705,6 +705,9 @@ func (tr *turnRunner) mirrorQuietDMReply(msg store.Message) {
 	targetStopEpoch := e.slotCoord.topicStopEpoch[replyTopicID]
 	e.mu.Unlock()
 	if !targetActive {
+		if isCrossReply {
+			e.publishTopicSnapshot(replyTopicID)
+		}
 		return
 	}
 
@@ -715,6 +718,9 @@ func (tr *turnRunner) mirrorQuietDMReply(msg store.Message) {
 		text:      replySteer,
 		seenMsgID: triggerMsg.ID,
 	}); ok {
+		if isCrossReply {
+			e.publishTopicSnapshot(replyTopicID)
+		}
 		return
 	}
 

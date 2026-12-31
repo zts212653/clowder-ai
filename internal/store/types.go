@@ -151,6 +151,7 @@ type Topic struct {
 	AgentEfforts        map[string]string `json:"agentEfforts"`
 	ParticipantAgentIDs []string          `json:"participantAgentIds"`
 	ActiveAgentIDs      []string          `json:"activeAgentIds,omitempty"`
+	CrossTopicDMWorking bool              `json:"crossTopicDmWorking,omitempty"`
 	Pinned              bool              `json:"pinned"`
 	Muted               bool              `json:"muted"`
 	SortOrder           int64             `json:"sortOrder"`

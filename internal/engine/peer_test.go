@@ -1097,6 +1097,130 @@ func TestQuietDMOutlivingPublicTurnPreservesSubtopicReturnAndEndless(t *testing.
 	})
 }
 
+func TestCrossTopicPeerDMProjectsWorkingAndBumpsActivity(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	var startedMu sync.Mutex
+	startedByContent := map[string]chan struct{}{
+		"wake-idle": make(chan struct{}),
+		"wake-err":  make(chan struct{}),
+		"same-dm":   make(chan struct{}),
+	}
+	releaseByContent := map[string]chan struct{}{
+		"wake-idle": make(chan struct{}),
+		"wake-err":  make(chan struct{}),
+		"same-dm":   make(chan struct{}),
+	}
+	eng, st := setupTestEngine(t, func(rctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		for _, key := range []string{"same-dm", "wake-err", "wake-idle"} {
+			if strings.Contains(req.Prompt, key) {
+				ch := startedByContent[key]
+				startedMu.Lock()
+				select {
+				case <-ch:
+				default:
+					close(ch)
+				}
+				startedMu.Unlock()
+				select {
+				case <-releaseByContent[key]:
+				case <-rctx.Done():
+					return
+				}
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "reply-" + key})
+				return
+			}
+		}
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+	})
+
+	oldIdle := mustTopicTitle(t, st, "旧空闲话题")
+	oldErr := mustTopic(t, st, store.Topic{Title: "旧报错话题", Status: store.TopicError, StatusNote: "旧报错原因"})
+	newer := mustTopicTitle(t, st, "最新活跃话题")
+	_, err := st.CreateMessage(ctx, store.Message{TopicID: newer.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser, Content: "最新公屏发言", Status: store.StatusComplete})
+	mustNoErr(t, err)
+	newer = mustGetTopic(t, st, newer.ID)
+
+	globalCh, unsub := eng.Broker().Subscribe(GlobalTopicKey)
+	defer unsub()
+
+	waitTopicSSE := func(topicID string, wantStatus store.TopicStatus, wantCrossDM bool) store.Topic {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case ev := <-globalCh:
+				if ev.Type != "topic_updated" {
+					continue
+				}
+				tp, ok := ev.Data.(store.Topic)
+				if ok && tp.ID == topicID && tp.Status == wantStatus && tp.CrossTopicDMWorking == wantCrossDM {
+					return tp
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for topic %s SSE status=%s crossDM=%v", topicID, wantStatus, wantCrossDM)
+			}
+		}
+	}
+
+	// 1. Cross-topic DM wakes an idle topic: shows working + bumps lastActivityAt to top without public leak/unread.
+	_, err = eng.SendPeerDM(ctx, PeerDMInput{TopicID: oldIdle.ID, FromTopicID: newer.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "wake-idle"})
+	mustNoErr(t, err)
+	waitSignal(t, startedByContent["wake-idle"], "wake-idle started")
+
+	workingEv := waitTopicSSE(oldIdle.ID, store.TopicWorking, true)
+	if len(workingEv.ActiveAgentIDs) != 0 || workingEv.UnreadCount != 0 || !workingEv.LastActivityAt.After(newer.LastActivityAt) {
+		t.Fatalf("unexpected working cross-topic DM event: %+v (newer.LastActivityAt=%v)", workingEv, newer.LastActivityAt)
+	}
+
+	// ListTopics + ProjectTopicViews ranks the woken topic first and marks it working.
+	listed, err := st.ListTopics(ctx)
+	mustNoErr(t, err)
+	eng.ProjectTopicViews(listed)
+	if listed[0].ID != oldIdle.ID || listed[0].Status != store.TopicWorking || !listed[0].CrossTopicDMWorking {
+		t.Fatalf("expected woken topic first & working in list, got %+v", listed[0])
+	}
+
+	// Clicking the topic to mark read mid-turn preserves the projected working status.
+	readTP, err := eng.MarkTopicRead(ctx, oldIdle.ID, 0)
+	mustNoErr(t, err)
+	if readTP.Status != store.TopicWorking || !readTP.CrossTopicDMWorking {
+		t.Fatalf("MarkTopicRead must preserve cross-topic DM working projection, got %+v", readTP)
+	}
+
+	close(releaseByContent["wake-idle"])
+	idleEv := waitTopicSSE(oldIdle.ID, store.TopicIdle, false)
+	if idleEv.UnreadCount != 0 {
+		t.Fatalf("expected 0 unread after cross-topic DM settles, got %+v", idleEv)
+	}
+	eng.Wait()
+
+	// 2. Cross-topic DM waking an errored topic projects working while active and restores the persisted error afterward.
+	_, err = eng.SendPeerDM(ctx, PeerDMInput{TopicID: oldErr.ID, FromTopicID: newer.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "wake-err"})
+	mustNoErr(t, err)
+	waitSignal(t, startedByContent["wake-err"], "wake-err started")
+	_ = waitTopicSSE(oldErr.ID, store.TopicWorking, true)
+	close(releaseByContent["wake-err"])
+	errEv := waitTopicSSE(oldErr.ID, store.TopicError, false)
+	if errEv.StatusNote != "旧报错原因" {
+		t.Fatalf("expected persisted error note restored after cross-topic DM, got %+v", errEv)
+	}
+	eng.Wait()
+
+	// 3. Same-topic DM keeps lastActivityAt unchanged and does not project crossTopicDmWorking.
+	beforeSame := mustGetTopic(t, st, oldIdle.ID)
+	_, err = eng.SendPeerDM(ctx, PeerDMInput{TopicID: oldIdle.ID, FromAgentID: "claude", ToAgentID: "codex", Content: "same-dm"})
+	mustNoErr(t, err)
+	waitSignal(t, startedByContent["same-dm"], "same-dm started")
+	projSame := eng.ProjectTopicView(mustGetTopic(t, st, oldIdle.ID))
+	if projSame.Status != store.TopicIdle || projSame.CrossTopicDMWorking || !projSame.LastActivityAt.Equal(beforeSame.LastActivityAt) {
+		t.Fatalf("same-topic DM must stay quiet and preserve lastActivityAt: got=%+v before=%v", projSame, beforeSame.LastActivityAt)
+	}
+	close(releaseByContent["same-dm"])
+	eng.Wait()
+}
+
 func TestSummarizeToolActivity(t *testing.T) {
 	t.Parallel()
 	longScript := "node -e '\nconst { spawn } = require(\"child_process\");\nconst p = spawn(\"/Applications/App/dsh\", [\"--profile\", \"acp\"]);\nconsole.log(p.pid);\n'"

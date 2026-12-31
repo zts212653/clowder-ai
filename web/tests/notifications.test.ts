@@ -200,6 +200,39 @@ test("detectTopicAlert: background round completion respects manual stop, pause,
   // Dismissing needs_reply back to idle never triggers done.
   const waiting = makeTopic({ status: "needs_reply", needsReplyNote: "请确认" });
   assert.equal(detectTopicAlert(waiting, makeTopic({ status: "idle" })), null);
+
+  // Cross-topic DM settling back to its persisted status never emits spurious done/repeat alerts,
+  // while genuine new errors or pings during the DM turn still alert.
+  const dmFromIdle = makeTopic({ status: "working", crossTopicDmWorking: true });
+  assert.equal(detectTopicAlert(dmFromIdle, makeTopic({ status: "idle" })), null);
+  assert.equal(
+    detectTopicAlert(
+      makeTopic({ status: "working", statusNote: "旧报错", crossTopicDmWorking: true }),
+      makeTopic({ status: "error", statusNote: "旧报错" }),
+    ),
+    null,
+  );
+  assert.equal(
+    detectTopicAlert(
+      makeTopic({ status: "working", crossTopicDmWorking: true }),
+      makeTopic({ status: "needs_reply", needsReplyNote: "" }),
+    ),
+    null,
+  );
+  assert.equal(
+    detectTopicAlert(
+      makeTopic({ status: "working", statusNote: "旧报错", crossTopicDmWorking: true }),
+      makeTopic({ status: "error", statusNote: "跨话题新报错" }),
+    )?.kind,
+    "error",
+  );
+  assert.equal(
+    detectTopicAlert(
+      dmFromIdle,
+      makeTopic({ status: "needs_reply", needsReplyNote: "私聊请确认" }),
+    )?.kind,
+    "ping",
+  );
 });
 
 test("detectWorkAlert & shouldCoalesceTopicAlert: work publish then immediate done coalesces", () => {

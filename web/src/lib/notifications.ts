@@ -287,12 +287,17 @@ export function detectTopicAlert(
   const prevStatusNote = (prev?.statusNote || "").trim();
   const nextStatusNote = (next.statusNote || "").trim();
 
+  const settledFromCrossTopicDM = Boolean(prev?.crossTopicDmWorking && !next.crossTopicDmWorking);
+
   // 1. Explicit @human ping or external `notify` event.
   // Fire immediately when `needsReplyNote` appears or changes (even while sibling agents are still running),
   // and do NOT re-fire when the topic subsequently settles into `needs_reply` with the same note.
   const noteAppearedOrChanged = nextNote !== "" && nextNote !== prevNote && nextNote !== (opts.lastPingNote || "");
   const enteredNeedsReplyWithoutNote =
-    next.status === "needs_reply" && prev?.status !== "needs_reply" && nextNote === "";
+    !settledFromCrossTopicDM &&
+    next.status === "needs_reply" &&
+    prev?.status !== "needs_reply" &&
+    nextNote === "";
 
   if (noteAppearedOrChanged || enteredNeedsReplyWithoutNote) {
     const body = nextNote || nextStatusNote || tr("需要你回复或拍板", "Needs your reply or decision");
@@ -309,7 +314,10 @@ export function detectTopicAlert(
   }
 
   // 2. Error / auth expiry.
-  const enteredError = next.status === "error" && prev?.status !== "error";
+  const enteredError =
+    next.status === "error" &&
+    prev?.status !== "error" &&
+    !(settledFromCrossTopicDM && nextStatusNote === prevStatusNote);
   const errorChanged =
     next.status === "error" && nextStatusNote !== "" && nextStatusNote !== prevStatusNote;
   if (enteredError || errorChanged) {
@@ -329,7 +337,7 @@ export function detectTopicAlert(
 
   // 3. Background round completed (working -> idle).
   if (prev && prev.status === "working" && next.status === "idle") {
-    if (opts.suppressedStop || opts.suppressedDone) return null;
+    if (settledFromCrossTopicDM || opts.suppressedStop || opts.suppressedDone) return null;
     if (nextStatusNote === "已暂停自动接力" || nextStatusNote === "Auto-handoff paused") return null;
     if (nextNote !== "") return null;
     return {

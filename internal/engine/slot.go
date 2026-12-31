@@ -124,12 +124,13 @@ type slotTurnState struct {
 }
 
 type agentSlot struct {
-	scratchDir      string
-	busy            bool
-	queue           []queuedTask
-	lastMsgID       string
-	lastChannel     store.MessageChannel
-	deferredArchive *pendingArchiveRequest
+	scratchDir       string
+	busy             bool
+	queue            []queuedTask
+	lastMsgID        string
+	lastChannel      store.MessageChannel
+	lastCrossTopicDM bool
+	deferredArchive  *pendingArchiveRequest
 	slotTurnState
 }
 
@@ -566,10 +567,12 @@ func (e *Engine) enqueue(task queuedTask) error {
 	} else {
 		s.queue = append(s.queue, task)
 	}
+	isCrossDM := isCrossTopicDMTask(task)
 	shouldStart := !s.busy
 	if shouldStart {
 		s.busy = true
 		s.lastChannel = normalizeChannel(task.replyChannel)
+		s.lastCrossTopicDM = isCrossDM
 		if s.handleReady == nil {
 			s.handleReady = make(chan struct{})
 		}
@@ -577,6 +580,9 @@ func (e *Engine) enqueue(task queuedTask) error {
 	}
 	e.mu.Unlock()
 
+	if isCrossDM {
+		e.publishTopicSnapshot(task.topicID)
+	}
 	if shouldStart {
 		go e.drainSlot(key, s)
 	}
@@ -674,6 +680,7 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 		e.interruptQueueLocked(s)
 	}
 	if len(s.queue) == 0 {
+		wasCrossTopicDM := s.lastCrossTopicDM || s.activeCrossTopicDM
 		s.busy = false
 		s.closeHandleReadyLocked()
 		lastMsgID := s.lastMsgID
@@ -682,10 +689,12 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 		}
 		s.lastMsgID = ""
 		s.lastChannel = ""
+		s.lastCrossTopicDM = false
 		s.slotTurnState = slotTurnState{}
 		onDrained := e.handover.onSlotDrained
 		delete(e.slots, key)
 		stillBusy := e.topicHasBusyLocked(key.topicID, "")
+		stillCrossTopicDM := e.hasActiveCrossTopicDMLocked(key.topicID)
 		skipSettle := e.handover.draining || e.handover.shuttingDown || e.slotCoord.pendingParallelFinals[key.topicID] > 0
 		e.mu.Unlock()
 		if onDrained != nil {
@@ -697,8 +706,12 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 		}
 		if !archived && !skipSettle {
 			e.tryDrainTopic(key.topicID)
+			settled := false
 			if !stillBusy {
-				e.settleWorkingTopicIfIdle(key.topicID)
+				settled = e.settleWorkingTopicIfIdle(key.topicID)
+			}
+			if wasCrossTopicDM && !stillCrossTopicDM && !settled {
+				e.publishTopicSnapshot(key.topicID)
 			}
 		}
 		e.recordIngressReplies(key.topicID)
@@ -714,12 +727,15 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 	}
 	friendDevID, friendThreadID := extractFriendTriggerContext(task.trigger)
 	devID, devThreadID := extractDeviceTriggerContext(task.trigger)
+	prevCrossTopicDM := s.lastCrossTopicDM
+	nextCrossTopicDM := isCrossTopicDMTask(task)
 	s.lastChannel = ""
+	s.lastCrossTopicDM = false
 	s.slotTurnState = slotTurnState{
 		active:               cancel,
 		handleReady:          handleReady,
 		activeChannel:        task.replyChannel,
-		activeCrossTopicDM:   task.replyChannel == store.ChannelDM && task.replyToTopicID != "" && task.replyToTopicID != task.topicID,
+		activeCrossTopicDM:   nextCrossTopicDM,
 		activeParallel:       task.parallel,
 		activeReturnTo:       task.returnToAgentID,
 		activeFriendDeviceID: friendDevID,
@@ -732,6 +748,9 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 		hopDepth:             task.hopDepth,
 	}
 	e.mu.Unlock()
+	if prevCrossTopicDM != nextCrossTopicDM {
+		e.publishTopicSnapshot(key.topicID)
+	}
 	return task, runCtx, cancel, true
 }
 
@@ -754,6 +773,7 @@ func (e *Engine) resetSlotAfterTurn(s *agentSlot, task queuedTask, status store.
 	defer e.mu.Unlock()
 	s.lastMsgID = s.activeMsgID
 	s.lastChannel = normalizeChannel(s.activeChannel)
+	s.lastCrossTopicDM = s.activeCrossTopicDM
 	s.closeHandleReadyLocked()
 	if s.deferredArchive != nil {
 		if s.deferredArchive.force {
