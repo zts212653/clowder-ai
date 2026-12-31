@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/BurntSushi/toml"
 )
 
 // ============================================================================
@@ -17,31 +19,35 @@ import (
 // ============================================================================
 
 type tomlSection struct {
-	header string // raw header line (trimmed)
-	key    string // parsed dotted table key without brackets, e.g. mcp_servers.obscura
-	start  int    // inclusive line index
-	end    int    // exclusive line index
+	key   string // parsed dotted table key without brackets, e.g. mcp_servers.obscura
+	start int    // inclusive line index
+	end   int    // exclusive line index
 }
 
 func parseTOMLSections(lines []string) []tomlSection {
 	var sections []tomlSection
+	var scan tomlScanState
 	for i, raw := range lines {
-		key, isArray, ok := parseTOMLTableHeader(raw)
-		if !ok {
-			continue
+		line := raw
+		if i == 0 {
+			line = strings.TrimPrefix(line, "\xef\xbb\xbf")
 		}
-		if len(sections) > 0 && sections[len(sections)-1].end == len(lines) {
-			sections[len(sections)-1].end = i
+		if scan.multiQuote == 0 && scan.delimDepth == 0 {
+			if key, isArray, ok := parseTOMLTableHeader(line); ok {
+				if len(sections) > 0 && sections[len(sections)-1].end == len(lines) {
+					sections[len(sections)-1].end = i
+				}
+				if !isArray {
+					sections = append(sections, tomlSection{
+						key:   key,
+						start: i,
+						end:   len(lines),
+					})
+				}
+				continue
+			}
 		}
-		if isArray {
-			continue
-		}
-		sections = append(sections, tomlSection{
-			header: strings.TrimSpace(raw),
-			key:    key,
-			start:  i,
-			end:    len(lines),
-		})
+		scan.scanLine(line)
 	}
 	return sections
 }
@@ -146,39 +152,86 @@ func isTOMLBareKeyChar(c byte) bool {
 	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
 }
 
-// tomlQuote is the lexer position relative to TOML string quotes.
-type tomlQuote uint8
+// tomlScanState tracks cross-line TOML lexical context (multiline strings and
+// unclosed array/inline-table brackets) so table headers and blank lines inside
+// multiline values are never misread or rewritten.
+type tomlScanState struct {
+	multiQuote byte // '"' inside """...""", '\'' inside '''...''', 0 outside
+	delimDepth int  // unclosed '[' or '{' depth outside strings/comments
+}
 
-const (
-	tomlBare tomlQuote = iota
-	tomlSingle
-	tomlDouble
-	tomlDoubleEscape // just after a backslash inside a basic (double-quoted) string
-)
-
-func (q tomlQuote) step(c byte) tomlQuote {
-	switch {
-	case q == tomlDoubleEscape:
-		return tomlDouble
-	case q == tomlDouble && c == '\\':
-		return tomlDoubleEscape
-	case q == tomlDouble && c == '"', q == tomlSingle && c == '\'':
-		return tomlBare
-	case q == tomlBare && c == '"':
-		return tomlDouble
-	case q == tomlBare && c == '\'':
-		return tomlSingle
+func (s *tomlScanState) scanLine(line string) {
+	for i := 0; i < len(line); {
+		if q := s.multiQuote; q != 0 {
+			if q == '"' && line[i] == '\\' {
+				i += 2
+				continue
+			}
+			if hasTripleQuote(line, i, q) {
+				i += 3
+				for extra := 0; extra < 2 && i < len(line) && line[i] == q; extra++ {
+					i++
+				}
+				s.multiQuote = 0
+				continue
+			}
+			i++
+			continue
+		}
+		switch c := line[i]; c {
+		case '#':
+			return
+		case '"', '\'':
+			if hasTripleQuote(line, i, c) {
+				s.multiQuote = c
+				i += 3
+			} else {
+				i = skipSingleLineTOMLString(line, i)
+			}
+		case '[', '{':
+			s.delimDepth++
+			i++
+		case ']', '}':
+			if s.delimDepth > 0 {
+				s.delimDepth--
+			}
+			i++
+		default:
+			i++
+		}
 	}
-	return q
+}
+
+func hasTripleQuote(s string, i int, q byte) bool {
+	return i+2 < len(s) && s[i] == q && s[i+1] == q && s[i+2] == q
+}
+
+func skipSingleLineTOMLString(s string, i int) int {
+	q := s[i]
+	i++
+	for i < len(s) {
+		if q == '"' && s[i] == '\\' {
+			i += 2
+			continue
+		}
+		if s[i] == q {
+			return i + 1
+		}
+		i++
+	}
+	return i
 }
 
 func stripTOMLComment(line string) string {
-	q := tomlBare
-	for i := 0; i < len(line); i++ {
-		if line[i] == '#' && q == tomlBare {
+	for i := 0; i < len(line); {
+		switch line[i] {
+		case '#':
 			return strings.TrimSpace(line[:i])
+		case '"', '\'':
+			i = skipSingleLineTOMLString(line, i)
+		default:
+			i++
 		}
-		q = q.step(line[i])
 	}
 	return strings.TrimSpace(line)
 }
@@ -390,6 +443,9 @@ func (m *Manager) syncTOMLMCPFile(path string, format mcpFormat, desired map[str
 
 	var lines []string
 	if strings.TrimSpace(norm) != "" {
+		if _, err := toml.Decode(strings.TrimPrefix(norm, "\xef\xbb\xbf"), &struct{}{}); err != nil {
+			return mcpFileSyncResult{}, fmt.Errorf("parse %s: %w", path, err)
+		}
 		lines = strings.Split(strings.TrimRight(norm, "\n"), "\n")
 	}
 
@@ -505,20 +561,7 @@ func mergeTOMLMCPLines(lines []string, desiredBlocks map[string][]string, writte
 }
 
 func formatTOMLOutput(outLines []string, useCRLF bool) string {
-	var compact []string
-	blankRun := 0
-	for _, l := range outLines {
-		if strings.TrimSpace(l) == "" {
-			blankRun++
-			if blankRun <= 1 {
-				compact = append(compact, "")
-			}
-		} else {
-			blankRun = 0
-			compact = append(compact, l)
-		}
-	}
-	next := strings.TrimRight(strings.Join(compact, "\n"), "\n")
+	next := strings.TrimRight(strings.Join(outLines, "\n"), "\n")
 	if next != "" {
 		next += "\n"
 	}
