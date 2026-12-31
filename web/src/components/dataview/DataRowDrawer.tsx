@@ -116,7 +116,10 @@ function useDataDrawerInteractions(
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { onClose(); return; }
+      if (e.key === "Escape") {
+        if (!document.querySelector(".modal-backdrop")) onClose();
+        return;
+      }
       if (!rowsPage) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;

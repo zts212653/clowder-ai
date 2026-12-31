@@ -8,6 +8,7 @@ import {
   type Topic,
 } from "../lib/api";
 import { applyProjectGroupToTopics, NO_PROJECT_GROUP_ID } from "../lib/sidebarView";
+import { forgetPlaces } from "../lib/navHistory";
 import type { FocusContext } from "../lib/notifications";
 import { createTopicRefreshCoalescer } from "../lib/topicRefreshCoalescer";
 import {
@@ -197,6 +198,7 @@ function useExternalTopicAndTitles(params: {
       .catch((err) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 404) {
+          forgetPlaces((place) => place.id === activeTopicId);
           setExternalTopic((prev) => (prev?.id === activeTopicId ? null : prev));
           setActiveTopicId((curr) =>
             curr !== activeTopicId
@@ -355,6 +357,7 @@ export function useWorkspaceData({
   }, [archivedTopicsLoadedRef, syncArchivedTopicUpdated]);
 
   const removeKnownTopic = useCallback((topicId: string) => {
+    forgetPlaces((place) => place.id === topicId);
     removeKnownTopicFromCache({
       knownTopicsRef, lastPingNoteByTopicRef, suppressedStopUntilRef,
       setTopics, setExternalTopic, syncArchivedTopicDeleted,

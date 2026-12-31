@@ -18,6 +18,7 @@ import { applyDesktopDroppedItems, handleComposerFileDrop } from "../lib/compose
 import { relayClient } from "../lib/relayClient";
 import { newTopicDraftKey, useTopicDraft, type TopicDraft } from "../lib/draftStore";
 import { useI18n } from "../lib/i18n";
+import { notePlace } from "../lib/navHistory";
 import {
   resolveEffectiveNewTopicProjectId,
   resolveInitialNewTopicLeadAgentId,
@@ -672,6 +673,10 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
     projects, agents, topics, presetProject, onRegisterProjectPath,
   });
   const drop = useDraftFileDrop(composerRef);
+  useEffect(
+    () => notePlace("new", { projectId: sel.selectedProjectId }),
+    [sel.selectedProjectId, props.loopDraftKey],
+  );
 
   useEffect(() => {
     if (focusTick > 0) composerRef.current?.focus();

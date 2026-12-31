@@ -211,7 +211,7 @@ function useUpdateModalState(update: AppUpdateViewState) {
     if (!modalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        e.stopPropagation();
+        e.preventDefault();
         closeUpdateModal();
       }
     };

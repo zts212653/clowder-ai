@@ -11,6 +11,7 @@ import {
   reconcileInboxApprovals,
   type InboxApprovalsState,
 } from "../lib/inbox";
+import { forgetPlaces } from "../lib/navHistory";
 import { collectActiveScheduleTopicIds } from "../lib/scheduleTopics";
 
 export function useWorkspaceSecondaryResources(
@@ -75,6 +76,7 @@ export function useWorkspaceSecondaryResources(
 
   const removeWork = useCallback(
     (workId: string) => {
+      forgetPlaces((place) => place.id === workId);
       setWorks((prev) => prev.filter((item) => item.id !== workId));
       setActiveWorkId((curr) => (curr === workId ? null : curr));
     },

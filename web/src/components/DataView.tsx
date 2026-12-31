@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Agent, CommonsColumn, CommonsOverview, CommonsRow, Project } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { usePageTab } from "../lib/navHistory";
 import { MemoryView } from "./MemoryView";
 import { PageHeader, PageHeaderTabs } from "../ui/PageHeader";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
@@ -57,7 +58,7 @@ export function DataView({
   onOpenMemberSettings,
 }: DataViewProps) {
   const { L, t } = useI18n();
-  const [tab, setTab] = useState<DataTab>(() => (memoryFocusTick > 0 ? "memory" : "commons"));
+  const [tab, setTab] = usePageTab<DataTab>("data", memoryFocusTick > 0 ? "memory" : "commons");
   // One header stays mounted across tabs; each panel portals its own actions into it.
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {

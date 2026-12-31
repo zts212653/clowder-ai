@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { type Agent, type Work, type WorkKind, type WorkVersion } from "../lib/api";
 import { openContextMenuFromEvent } from "../lib/contextMenu";
 import { useI18n } from "../lib/i18n";
+import { usePageTab } from "../lib/navHistory";
 import { relayClient } from "../lib/relayClient";
 import { buildWorkContextMenuItems, formatCompactSourcePath } from "../lib/works";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
@@ -345,7 +346,7 @@ export function WorksLibrary({
   onWorkDeleted,
   shareContext,
 }: WorksLibraryProps) {
-  const [kindFilter, setKindFilter] = useState<"all" | WorkKind>("all");
+  const [kindFilter, setKindFilter] = usePageTab<"all" | WorkKind>("works", "all");
   const [projectFilter, setProjectFilter] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
