@@ -183,9 +183,21 @@ func (s *Server) sendFriendMessageWithOpts(ctx context.Context, p friendSendPayl
 	}
 
 	isFriendTopic := false
-	if strings.TrimSpace(topicID) != "" && s.store != nil {
-		if tp, terr := s.store.GetTopic(ctx, topicID); terr == nil {
-			isFriendTopic = store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsFriendThreadTopicExternalKey(tp.ExternalKey)
+	markPeerTopicID := ""
+	if s.store != nil {
+		if strings.TrimSpace(topicID) != "" {
+			if tp, terr := s.store.GetTopic(ctx, topicID); terr == nil {
+				isFriendTopic = store.IsFriendTopicExternalKey(tp.ExternalKey) || store.IsFriendThreadTopicExternalKey(tp.ExternalKey)
+				if !directHuman && strings.TrimSpace(p.Text) != "" {
+					if peerID, perr := s.resolveDirectFriendDeviceIDForTopic(ctx, tp); perr == nil && peerID != "" && peerID == p.FriendDeviceID {
+						markPeerTopicID = tp.ID
+					}
+				}
+			}
+		} else if !directHuman && strings.TrimSpace(p.Text) != "" && strings.TrimSpace(p.FriendDeviceID) != "" {
+			if tp, terr := s.store.GetTopicByExternalKey(ctx, store.FriendTopicExternalKey(p.FriendDeviceID)); terr == nil && tp.ID != "" {
+				markPeerTopicID = tp.ID
+			}
 		}
 	}
 
@@ -218,6 +230,9 @@ func (s *Server) sendFriendMessageWithOpts(ctx context.Context, p friendSendPayl
 		return friends.SendResult{}, errors.New("friends manager unavailable")
 	}
 	res, err := fm.SendMessage(ctx, req)
+	if err == nil && markPeerTopicID != "" && s.engine != nil {
+		s.engine.MarkPeerReplySentOutOfBand(markPeerTopicID, agentID)
+	}
 	if record && (err == nil || !approved && errors.Is(err, friends.ErrFriendOffline)) {
 		_, recordErr := s.engine.RecordFriendOutbound(ctx, engine.FriendOutboundRecord{
 			TopicID:        topicID,

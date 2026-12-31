@@ -14,14 +14,19 @@ import (
 )
 
 type turnSlotSignals struct {
-	pingReason       string
-	proposedApproval bool
-	act              *store.ActionIntent
-	archive          *pendingArchiveRequest
-	explicit         bool
-	suppressReturn   bool
-	cancelReason     string
-	cancelTopicNote  string
+	pingReason           string
+	proposedApproval     bool
+	peerRepliedOutOfBand bool
+	act                  *store.ActionIntent
+	archive              *pendingArchiveRequest
+	explicit             bool
+	suppressReturn       bool
+	cancelReason         string
+	cancelTopicNote      string
+}
+
+func (s turnSlotSignals) suppressPeerBroadcast() bool {
+	return s.proposedApproval || s.pingReason != "" || s.peerRepliedOutOfBand
 }
 
 func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn bool) {
@@ -78,6 +83,7 @@ func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn boo
 		return status, suppressReturn
 	}
 	if tr.channel == store.ChannelDM {
+		tr.emitTurnCompletedHooks(msg, true)
 		if !sig.explicit || !actionTargetsInclude(sig.act, task.replyToAgentID) {
 			tr.mirrorQuietDMReply(msg)
 		}
@@ -90,6 +96,7 @@ func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn boo
 	}
 	if sig.archive != nil {
 		_ = e.store.DeleteDeferredApprovalsByMessages(context.Background(), task.topicID, sourceIDs)
+		tr.emitTurnCompletedHooks(msg, true)
 		tr.armDeferredArchive(sig.archive)
 		return status, true
 	}
@@ -97,6 +104,7 @@ func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn boo
 	if e.publishDeferredApprovalsForTurn(context.Background(), task.topicID, tr.agent.ID, msg.ID, sourceIDs) > 0 {
 		sig.proposedApproval, suppressReturn = true, true
 	}
+	tr.emitTurnCompletedHooks(msg, sig.suppressPeerBroadcast())
 	tr.completePublicTurn(msg, sig)
 	return status, suppressReturn
 }
@@ -129,14 +137,15 @@ func (tr *turnRunner) consumeSlotSignals() turnSlotSignals {
 	act := tr.slot.pendingAction
 	explicit := act != nil && (act.Action == "handoff" || act.Action == "parallel")
 	sig := turnSlotSignals{
-		pingReason:       tr.slot.pingReason,
-		proposedApproval: tr.slot.proposedApproval,
-		act:              act,
-		archive:          tr.slot.pendingArchive,
-		explicit:         explicit,
-		suppressReturn:   tr.slot.proposedApproval || tr.slot.pingReason != "" || explicit,
-		cancelReason:     tr.slot.cancelReason,
-		cancelTopicNote:  tr.slot.cancelTopicNote,
+		pingReason:           tr.slot.pingReason,
+		proposedApproval:     tr.slot.proposedApproval,
+		peerRepliedOutOfBand: tr.slot.peerRepliedOutOfBand,
+		act:                  act,
+		archive:              tr.slot.pendingArchive,
+		explicit:             explicit,
+		suppressReturn:       tr.slot.proposedApproval || tr.slot.pingReason != "" || explicit,
+		cancelReason:         tr.slot.cancelReason,
+		cancelTopicNote:      tr.slot.cancelTopicNote,
 	}
 	tr.slot.pendingAction = nil
 	tr.slot.pendingThenExplicit = false
@@ -318,7 +327,7 @@ func (tr *turnRunner) tryDiscardEmptySplitTail(
 		e.broker.Publish(task.topicID, SSEEvent{Type: "message_done", Data: prevMsg})
 	}
 	if prevMsg.ID != "" {
-		tr.emitTurnCompletedHooks(prevMsg)
+		tr.emitTurnCompletedHooks(prevMsg, sig.suppressPeerBroadcast() || deferArchive != nil)
 	}
 	if !published && (deferArchive == nil || !deferArchive.force) && tr.tryRecoverUnansweredHumanSteer(msg, unansweredSteerIDs, sig) {
 		return true, false
@@ -510,7 +519,6 @@ func (tr *turnRunner) applyFinalStatus(
 	default:
 		msg.Status = store.StatusComplete
 		msg.ErrorText = ""
-		tr.emitTurnCompletedHooks(*msg)
 		actName := ""
 		if act != nil {
 			actName = act.Action
@@ -530,12 +538,15 @@ func (tr *turnRunner) applyFinalStatus(
 	}
 }
 
-func (tr *turnRunner) emitTurnCompletedHooks(reply store.Message) {
+func (tr *turnRunner) emitTurnCompletedHooks(reply store.Message, suppressPeerBroadcast bool) {
 	tr.e.notifyTurnSuccess(tr.agent)
 	if tr.channel == store.ChannelDM {
 		return
 	}
 	tr.e.notifyPublicCompleted(tr.task.topicID)
+	if suppressPeerBroadcast {
+		return
+	}
 	if store.IsGroupTopicExternalKey(tr.tp.ExternalKey) {
 		replyTo := strings.TrimSpace(tr.task.trigger.SenderName)
 		tr.e.notifyGroupReply(context.Background(), tr.task.topicID, tr.agent, replyTo, reply)
