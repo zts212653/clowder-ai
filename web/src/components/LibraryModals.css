@@ -4,7 +4,7 @@
   width: min(640px, 92vw);
   max-height: 84vh;
   background: var(--paper);
-  border-radius: 14px;
+  border-radius: var(--r-lg);
   box-shadow: var(--shadow-pop);
   display: flex;
   flex-direction: column;
@@ -52,7 +52,7 @@
 }
 
 .lib-field label {
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   font-weight: 500;
 }
@@ -60,7 +60,7 @@
 .lib-pre {
   margin: 0;
   font-family: var(--font-code);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
@@ -86,8 +86,8 @@
   border-radius: 50%;
   background: var(--subtle);
   color: var(--ink-2);
-  font-size: 0.82143rem;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: 500;
   display: inline-grid;
   place-items: center;
   margin-top: 1px;
@@ -107,8 +107,8 @@
 }
 
 .lib-guide-step-title {
-  font-size: 0.92857rem;
-  font-weight: 600;
+  font-size: var(--text-md);
+  font-weight: 500;
   color: var(--ink-strong);
 }
 
@@ -122,7 +122,7 @@
 }
 
 .lib-guide-browsers-label {
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   flex: none;
 }
@@ -143,7 +143,7 @@
   border: 1px solid var(--hairline);
   background: transparent;
   color: var(--ink-2);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   cursor: pointer;
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
@@ -169,7 +169,7 @@
 }
 
 .lib-guide-browser-meta {
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   color: var(--green);
 }
 
@@ -185,11 +185,11 @@
   align-items: center;
   gap: 4px;
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   border: none;
   background: var(--subtle);
   color: var(--ink-2);
-  font-size: 0.82143rem;
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 
@@ -204,13 +204,13 @@
   gap: 8px;
   margin: 4px 0 6px;
   padding: 5px 6px 5px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--hairline);
   background: var(--subtle);
 }
 
 .lib-guide-url-text {
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   color: var(--ink-strong);
   user-select: all;
   -webkit-user-select: all;

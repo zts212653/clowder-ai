@@ -10,8 +10,8 @@ export function McpObservationPanel({ observations }: { observations?: LibraryMc
   if (!rows?.length) return null;
   return (
     <>
-      <div className="lib-group-head">
-        <span className="lib-group-label">{L("需要关注的配置", "Configurations to check")}</span>
+      <div className="sec-head">
+        <span>{L("需要关注的配置", "Configurations to check")}</span>
       </div>
       <div className="lib-card">
         {rows.map(({ row, tags }) => (

@@ -147,7 +147,7 @@ function SchedulesEmptyDetail({
             {L(`导入 Paseo (${unimportedPaseoCount})`, `Import Paseo (${unimportedPaseoCount})`)}
           </button>
         )}
-        <button type="button" className="btn primary btn-sm" onClick={onStartNew}>
+        <button type="button" className="btn subtle btn-sm" onClick={onStartNew}>
           <Plus size={14} /><span>{L("新建定时任务", "New Schedule")}</span>
         </button>
       </div>

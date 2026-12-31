@@ -86,7 +86,7 @@ function BuiltinBrowserPolicyFields({
           onChange={(next: number) => setMaxTabsDraft(String(next))}
         />
       </div>
-      <button type="button" className="btn btn-sm" disabled={busy} onClick={onSavePolicy}>
+      <button type="button" className="btn subtle btn-sm" disabled={busy} onClick={onSavePolicy}>
         {L("保存回收策略", "Save policy")}
       </button>
     </div>
@@ -170,7 +170,7 @@ function BuiltinBrowserDetail({
           </div>
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn ghost btn-sm"
             disabled={busy}
             onClick={() => void handleOpenBrowserGuide()}
           >
@@ -236,11 +236,11 @@ function BuiltinBrowserActions({
       {hasBrowserMCP ? (
         <>
           {connected ? (
-            <button type="button" className="btn btn-sm" disabled={busy} onClick={onToggleDetail}>
+            <button type="button" className="btn ghost btn-sm" disabled={busy} onClick={onToggleDetail}>
               {L("管理", "Manage")}
             </button>
           ) : (
-            <button type="button" className="btn btn-sm" disabled={busy} onClick={onOpenGuide}>
+            <button type="button" className="btn ghost btn-sm" disabled={busy} onClick={onOpenGuide}>
               <ExternalLink size={12} />
               <span>{L("安装引导", "Setup guide")}</span>
             </button>
@@ -256,11 +256,11 @@ function BuiltinBrowserActions({
               {L("清理", "Clean up")}
             </button>
           ) : (
-            <button type="button" className="btn btn-sm" onClick={onToggleDetail}>
+            <button type="button" className="btn ghost btn-sm" onClick={onToggleDetail}>
               {L("管理", "Manage")}
             </button>
           )}
-          <button type="button" className="btn primary btn-sm" disabled={busy} onClick={onAdd}>
+          <button type="button" className="btn subtle btn-sm" disabled={busy} onClick={onAdd}>
             <Plus size={13} />
             <span>{L("添加", "Add")}</span>
           </button>
@@ -291,7 +291,6 @@ function BuiltinBrowserSummary({
     <div className="lib-who">
       <div className="lib-name-line">
         <span className="lib-name">Clowder Browser</span>
-        <ChevronRight size={13} className="lib-browser-chev" aria-hidden="true" />
         {hasBrowserMCP && embeddedConnected && extensionConnected ? (
           <>
             <span className="lib-tag is-green">{L("内置浏览器", "Built-in browser")}</span>
@@ -309,7 +308,7 @@ function BuiltinBrowserSummary({
           <span className="lib-tag">{L("内置", "Built-in")}</span>
         )}
         {!hasBrowserMCP && residual && (
-          <span className="lib-tag is-blue">{L("检测到已有配置", "Existing config detected")}</span>
+          <span className="lib-tag">{L("检测到已有配置", "Existing config detected")}</span>
         )}
         {!hasBrowserMCP && residual?.stalePath && (
           <span className="lib-tag is-warn">{L("原安装路径已失效", "Previous path missing")}</span>
@@ -422,6 +421,7 @@ export function BuiltinBrowserRow({
           hasResidual={Boolean(residual)}
           onCleanupResidual={onCleanupResidual}
         />
+        <span className="lib-chev"><ChevronRight size={13} /></span>
       </div>
       {!hasBrowserMCP && residual && targetById && (
         <div className="lib-residual-foot">

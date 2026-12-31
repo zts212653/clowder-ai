@@ -36,7 +36,7 @@ export function OtherSyncErrorsCard({
         </b>
         <button
           type="button"
-          className="lib-icon-btn"
+          className="icon-btn"
           aria-label={L("关闭", "Dismiss")}
           onClick={onDismiss}
         >

@@ -382,7 +382,7 @@ function BrowserGuideModal({
       <div className="lib-modal" style={{ width: "min(520px, 100%)" }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head lib-modal-head">
           <span className="modal-title">{L("安装 Clowder Browser 扩展", "Install Clowder Browser Extension")}</span>
-          <button type="button" className="lib-icon-btn" onClick={onClose}>
+          <button type="button" className="icon-btn" onClick={onClose}>
             <X size={15} />
           </button>
         </div>
@@ -455,7 +455,7 @@ function BrowserUninstallModal({
       >
         <div className="modal-head lib-modal-head">
           <span className="modal-title">{L("卸载 Clowder Browser", "Uninstall Clowder Browser")}</span>
-          <button type="button" className="lib-icon-btn" onClick={() => setModal(null)}>
+          <button type="button" className="icon-btn" onClick={() => setModal(null)}>
             <X size={15} />
           </button>
         </div>

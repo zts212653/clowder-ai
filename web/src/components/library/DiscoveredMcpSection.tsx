@@ -232,7 +232,7 @@ export function DiffTargetFooter({
         </span>
         <button
           type="button"
-          className="btn primary btn-sm"
+          className="btn subtle btn-sm"
           disabled={!canSubmit}
           onClick={onSubmit}
         >
@@ -419,10 +419,10 @@ export function DiscoveredMcpSection({
 
   return (
     <>
-      <div className="lib-group-head">
-        <span className="lib-group-label">{L("在本机 Agent 中发现", "Discovered in Local Agents")}</span>
-        <span className="lib-group-count">{externalGroups.length}</span>
-        <span className="lib-group-right">{L("未入库 · 猫咖绝不主动修改", "Not in library · untouched by Clowder")}</span>
+      <div className="sec-head">
+        <span>{L("在本机 Agent 中发现", "Discovered in Local Agents")}</span>
+        <span className="sec-head-note">{externalGroups.length}</span>
+        <span className="sec-head-note is-end">{L("未入库 · 猫咖绝不主动修改", "Not in library · untouched by Clowder")}</span>
       </div>
       <div className="lib-card">
         {externalGroups.map((g) => {
@@ -449,7 +449,7 @@ export function DiscoveredMcpSection({
                           {L(`配置有差异（${g.variants.length} 个版本）`, `Diff (${g.variants.length} variants)`)}
                         </span>
                       ) : (
-                        <span className="lib-tag is-blue">
+                        <span className="lib-tag">
                           {L(`检测到 ${g.agents.length} 端配置`, `Detected in ${g.agents.length}`)}
                         </span>
                       )}
@@ -469,7 +469,7 @@ export function DiscoveredMcpSection({
                     {isDiff ? (
                       <button
                         type="button"
-                        className="btn btn-sm"
+                        className="btn ghost btn-sm"
                         onClick={() => toggleExpand(g.name)}
                       >
                         {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -478,7 +478,7 @@ export function DiscoveredMcpSection({
                     ) : (
                       <button
                         type="button"
-                        className="btn btn-sm"
+                        className="btn subtle btn-sm"
                         disabled={busy}
                         onClick={() => void handleQuickImport(g)}
                       >

@@ -260,6 +260,10 @@
   color: var(--ink-2);
 }
 
+.sec-head-note.is-end {
+  margin-left: auto;
+}
+
 .sec-head-actions {
   margin: 0 -8px 0 auto;
   display: inline-flex;

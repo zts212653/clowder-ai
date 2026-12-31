@@ -81,7 +81,7 @@ function ProjectResourceBlock({
                   {error && (
                     <div className="lib-sub lib-skill-error">
                       {error}{" "}
-                      <button type="button" className="btn btn-sm" disabled={busy}
+                      <button type="button" className="btn ghost btn-sm" disabled={busy}
                         onClick={() => onChangeItem(name, selectedByName[name] ?? [])}>
                         {L("重试", "Retry")}
                       </button>
@@ -145,7 +145,7 @@ function ProjectRowDetail({
         <div className="lib-detail-acts" style={{ justifyContent: "flex-end" }}>
           <button
             type="button"
-            className="btn primary btn-sm"
+            className="btn subtle btn-sm"
             disabled={busy || draftInstr === p.instr}
             onClick={async () => {
               const res = await runMutation(
@@ -234,15 +234,10 @@ function ProjectRow({
           </div>
           <div className="lib-sub is-mono">{tildePath(p.dir)}</div>
         </div>
-        <div className="lib-tags">
-          <span className="lib-tag">
-            {L(`指令 ${instrCount} · Skills ${skillCount} · MCP ${mcpCount}`, `Instr ${instrCount} · Skills ${skillCount} · MCP ${mcpCount}`)}
-          </span>
-        </div>
         <div className="lib-rowacts" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
-            className="lib-icon-btn is-danger"
+            className="icon-btn is-danger"
             title={L("移除项目配置并安全清理已写入文件", "Remove project overrides and clean up synced files")}
             aria-label={L(`移除项目 ${p.name}`, `Remove project ${p.name}`)}
             disabled={busy}
@@ -252,6 +247,11 @@ function ProjectRow({
           >
             <Trash2 size={13} />
           </button>
+        </div>
+        <div className="lib-tags">
+          <span className="lib-tag">
+            {L(`指令 ${instrCount} · Skills ${skillCount} · MCP ${mcpCount}`, `Instr ${instrCount} · Skills ${skillCount} · MCP ${mcpCount}`)}
+          </span>
         </div>
         <span className="lib-chev">
           <ChevronRight size={13} />
@@ -295,7 +295,7 @@ function ProjectAddCard({
     <div className="lib-card">
       <div className="lib-find-row">
         <input
-          className="lib-find-input"
+          className="lib-input lib-setname-grow"
           value={projPathInput}
           onChange={(e) => setProjPathInput(e.target.value)}
           placeholder={L("输入本机项目绝对路径...", "Enter absolute local project path...")}
@@ -317,7 +317,7 @@ function ProjectAddCard({
         </button>
         <button
           type="button"
-          className="btn primary btn-sm"
+          className="btn subtle btn-sm"
           disabled={busy || !projPathInput.trim()}
           onClick={async () => {
             const dir = projPathInput.trim();

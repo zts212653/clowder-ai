@@ -483,7 +483,7 @@ function WebSearchSourceCredentialField({
         {selectedSource.vendor !== "searxng" && (
           <button
             type="button"
-            className="lib-icon-btn"
+            className="icon-btn"
             title={showSecret ? L("隐藏 Key", "Hide key") : L("显示 Key", "Show key")}
             onClick={() => setShowSecret((v) => !v)}
           >

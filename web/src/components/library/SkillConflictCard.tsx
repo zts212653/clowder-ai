@@ -168,7 +168,7 @@ function ConflictTargetPopover({
         </span>
         <button
           type="button"
-          className="lib-icon-btn lib-conflict-push"
+          className="icon-btn lib-conflict-push"
           aria-label={L("关闭", "Close")}
           onClick={() => onClose(true)}
         >
@@ -266,7 +266,7 @@ function ConflictEntryRow({
         <div className="lib-conflict-row-acts">
           <button
             type="button"
-            className="btn primary btn-sm"
+            className="btn subtle btn-sm"
             disabled={busy}
             onClick={() => onExecute("takeover", group.entries)}
           >
@@ -422,7 +422,7 @@ export function SkillConflictBatchCard({
         )}
         <button
           type="button"
-          className={`lib-icon-btn${rowGroups.length < 2 ? " lib-conflict-push" : ""}`}
+          className={`icon-btn${rowGroups.length < 2 ? " lib-conflict-push" : ""}`}
           aria-label={L("关闭", "Dismiss")}
           onClick={onDismiss}
         >

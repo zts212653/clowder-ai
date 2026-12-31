@@ -120,6 +120,11 @@
   color: var(--ink-strong);
 }
 
+.icon-btn.is-danger:hover:not(:disabled) {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
 .icon-btn.is-active {
   background: var(--selected);
   color: var(--ink-strong);
