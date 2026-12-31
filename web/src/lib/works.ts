@@ -12,7 +12,7 @@ export interface WorkTokenRef {
   version?: number;
 }
 
-const WORK_TOKEN_RE = /^work:([A-Za-z0-9][A-Za-z0-9._-]{0,127})(?:@v([1-9]\d*))?$/;
+const WORK_TOKEN_RE = /^work:([\p{L}\p{N}][\p{L}\p{N}._-]{0,127})(?:@v([1-9]\d*))?$/u;
 
 export function formatWorkToken(slug: string, version?: number): string {
   const clean = slug.trim();

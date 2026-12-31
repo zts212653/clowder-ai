@@ -27,7 +27,7 @@ import {
   type OwnedNodeView,
 } from "./relayLanTunnel.ts";
 import {
-  parseTunneledMediaResponse,
+  fetchTunneledMedia,
   tryDirectLanStreamRequest,
 } from "./relayLanStream.ts";
 import { RelaySocketPool, relaySocketKey } from "./relaySocketPool.ts";
@@ -652,7 +652,10 @@ class RelayClientManager {
     const isIdempotent = payload.method === "GET" || payload.method === "HEAD";
     return runWithIdempotentRetry(
       isIdempotent,
-      (msg) => msg === formatRelayDropReason("relay_disconnected") || msg === formatRelayDropReason("session_closed"),
+      (msg) =>
+        msg === formatRelayDropReason("relay_disconnected") ||
+        msg === formatRelayDropReason("session_closed") ||
+        msg === formatRelayDropReason("decryption_failed"),
       async () =>
         dispatchTunneledHttpFrame(
           await this.ensureSession(deviceId),
@@ -702,7 +705,7 @@ class RelayClientManager {
   }
 
   async fetchMedia(path: string, deviceId?: string) {
-    return parseTunneledMediaResponse(await this.request(path, { method: "GET", stream: true }, deviceId));
+    return fetchTunneledMedia((p, init) => this.request(p, init, deviceId), path);
   }
 
   async fetchBlob(path: string, deviceId?: string): Promise<Blob> {

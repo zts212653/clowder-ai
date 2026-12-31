@@ -577,7 +577,7 @@ export function WorkPreviewSurface(props: WorkPreviewSurfaceProps) {
     return (
       <WorkPreviewUnavailableState
         pending={pending}
-        error={data.error}
+        error={data.error || media.error}
         mediaFailed={media.failed}
         fallbackRef={props.fallbackRef}
         onBack={props.onBack}

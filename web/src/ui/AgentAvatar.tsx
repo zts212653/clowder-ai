@@ -1,5 +1,5 @@
 import { ArrowLeftRight } from "lucide-react";
-import { useId } from "react";
+import { useId, useState } from "react";
 import type { Agent, DetectedHarness, Usage } from "../lib/api";
 import {
   formatAgentRuntimeParts,
@@ -11,6 +11,7 @@ import {
 } from "../lib/topicEffort";
 import { isRasterAvatarDataURL } from "../lib/humanAvatar";
 import { AVATAR_GLYPH_SENTINEL, findCatCafePreset, useUIStyle } from "../lib/uiStyle";
+import { RelayAssetImg } from "./RelayImage";
 
 export interface HarnessInfo {
   id: string;
@@ -443,6 +444,7 @@ export function HarnessGlyph({
   iconUrl?: string;
 }) {
   const uid = useId().replace(/:/g, "");
+  const [failedIcon, setFailedIcon] = useState("");
 
   if (adapter === "antigravity") return <AntigravityGlyph size={size} uid={uid} />;
   if (adapter === "gemini") return <GeminiGlyph size={size} uid={uid} />;
@@ -460,16 +462,17 @@ export function HarnessGlyph({
     );
   }
 
-  const dynamicIcon = iconUrl || HARNESS_MAP[adapter]?.iconUrl;
-  if (dynamicIcon) {
+  const dynamicIcon = iconUrl !== undefined ? iconUrl : HARNESS_MAP[adapter]?.iconUrl;
+  if (dynamicIcon && failedIcon !== dynamicIcon) {
     return (
-      <img
+      <RelayAssetImg
         src={dynamicIcon}
         width={size}
         height={size}
         alt=""
         draggable={false}
         aria-hidden="true"
+        onExhausted={() => setFailedIcon(dynamicIcon)}
         style={{ display: "block", objectFit: "contain", flexShrink: 0 }}
       />
     );
@@ -521,6 +524,7 @@ export function AgentAvatar({
   showHarnessCorner,
 }: AgentAvatarProps) {
   const { uiStyle, presets } = useUIStyle();
+  const [failedSrc, setFailedSrc] = useState("");
   const displayName = agent?.displayName || agent?.name || "A";
   const avatarVal = (agent?.avatar ?? "").trim();
   const adapter = agent?.adapter || "claude";
@@ -550,7 +554,8 @@ export function AgentAvatar({
     }
   }
 
-  const hasNonGlyphAvatar = Boolean(imgSrc || text);
+  const showImg = Boolean(imgSrc && failedSrc !== imgSrc);
+  const hasNonGlyphAvatar = Boolean(showImg || text);
   const shouldShowCorner =
     hasNonGlyphAvatar &&
     (showHarnessCorner !== undefined ? showHarnessCorner : size >= AVATAR_SIZE.list);
@@ -570,12 +575,16 @@ export function AgentAvatar({
           fontSize: isEmoji ? Math.round(size * 0.54) : Math.round(size * 0.38),
         }}
       >
-        {imgSrc ? (
-          <img src={imgSrc} alt={displayName} />
+        {showImg ? (
+          <RelayAssetImg src={imgSrc} alt={displayName} onExhausted={() => setFailedSrc(imgSrc)} />
         ) : text ? (
           <span>{text}</span>
         ) : (
-          <HarnessGlyph adapter={adapter} size={Math.round(size * 0.56)} />
+          <HarnessGlyph
+            adapter={adapter}
+            size={Math.round(size * 0.56)}
+            iconUrl={failedSrc.startsWith("/api/v1/plugins/") ? "" : undefined}
+          />
         )}
       </span>
 

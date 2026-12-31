@@ -461,6 +461,9 @@ func sanitizeFriendCatAvatar(raw string) string {
 				return ""
 			}
 		}
+		if strings.HasPrefix(s, "/avatars/family/") && strings.HasSuffix(s, ".png") {
+			s = strings.TrimSuffix(s, ".png") + ".webp"
+		}
 		return s
 	}
 	if strings.HasPrefix(s, "emoji:") {

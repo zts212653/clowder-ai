@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { DiscoveredPlugin, Locale, PluginInfo } from "../../lib/api";
 import { tr } from "../../lib/i18n";
+import { RelayAssetImg } from "../../ui/RelayImage";
 
 export type IconPlugin = PluginInfo | DiscoveredPlugin;
 
@@ -23,14 +24,14 @@ export function renderPluginIcon(
     );
   }
   return (
-    <img
+    <RelayAssetImg
       key={plugin.version}
       src={plugin.iconUrl}
       alt=""
       width={22}
       height={22}
       draggable={false}
-      onError={() => onFailure(plugin)}
+      onExhausted={() => onFailure(plugin)}
     />
   );
 }

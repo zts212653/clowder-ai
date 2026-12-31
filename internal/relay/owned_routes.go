@@ -151,7 +151,6 @@ var ownedNodeAllowPatterns = compileOwnedNodePatterns([]string{
 	"POST plugins/{id}/settings/test",
 	"POST plugins/{id}/service/restart",
 	"POST plugins/{id}/update",
-	"GET plugins/{id}/assets/{path...}",
 	"GET plugins/{id}/view/{path...}",
 	"GET accounts",
 	"POST accounts/switch",

@@ -111,15 +111,17 @@ export const FAMILY_AVATARS: readonly FamilyAvatarItem[] = FAMILY_AVATAR_SUBGROU
 
 const FAMILY_AVATAR_SRC_SET = new Set(FAMILY_AVATARS.map((item) => item.src));
 
-export function isFamilyAvatar(avatar: string | undefined | null): boolean {
+export function normalizeAvatarUrl(avatar: string | undefined | null): string {
   const value = (avatar ?? "").trim();
-  if (value === "") return false;
-  if (FAMILY_AVATAR_SRC_SET.has(value)) return true;
-  // Backward-compatible recognition for persisted legacy /avatars/family/*.png URLs.
   if (value.startsWith("/avatars/family/") && value.endsWith(".png")) {
-    return FAMILY_AVATAR_SRC_SET.has(`${value.slice(0, -4)}.webp`);
+    return `${value.slice(0, -4)}.webp`;
   }
-  return false;
+  return value;
+}
+
+export function isFamilyAvatar(avatar: string | undefined | null): boolean {
+  const value = normalizeAvatarUrl(avatar);
+  return value !== "" && FAMILY_AVATAR_SRC_SET.has(value);
 }
 
 export function getInitialAvatarGroup(avatar: string | undefined | null): AvatarGroupId {

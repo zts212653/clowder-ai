@@ -658,7 +658,7 @@ func TestSanitizeFriendCatAvatarAndExposedCats(t *testing.T) {
 		{"empty", "", ""},
 		{"glyph sentinel", "glyph:", "glyph:"},
 		{"builtin cat jpg", "/avatars/cats/claude.jpg", "/avatars/cats/claude.jpg"},
-		{"builtin family png", "/avatars/family/opus-45.png", "/avatars/family/opus-45.png"},
+		{"builtin family png normalized", "/avatars/family/opus-45.png", "/avatars/family/opus-45.webp"},
 		{"emoji preset", "emoji:🐾", "emoji:🐾"},
 		{"mono preset", "mono:斑", "mono:斑"},
 		{"empty emoji rejected", "emoji:   ", ""},

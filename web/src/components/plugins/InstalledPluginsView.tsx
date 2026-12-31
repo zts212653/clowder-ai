@@ -12,6 +12,7 @@ import {
 import { needsPluginReinstall } from "../../lib/pluginUpdates";
 import { findCatCafePreset, useUIStyle } from "../../lib/uiStyle";
 import { SelectField, type SelectOption } from "../../ui/SelectField";
+import { RelayAssetImg } from "../../ui/RelayImage";
 import { RefreshSpinner } from "../../ui/WorkingIndicator";
 import { compactSourceLabel, PluginIcon, repoWebURL } from "./PluginIcon";
 
@@ -114,7 +115,7 @@ function InstalledPluginMetaGrid({ plugin: p }: { plugin: PluginInfo }) {
           <div>
             <span className="plg-cat-chip">
               {(p.avatarUrl || catPreset?.avatar) && (
-                <img src={p.avatarUrl || catPreset?.avatar} alt="" width={18} height={18} draggable={false} />
+                <RelayAssetImg src={p.avatarUrl || catPreset?.avatar} alt="" width={18} height={18} draggable={false} />
               )}
               <span>
                 {catPreset

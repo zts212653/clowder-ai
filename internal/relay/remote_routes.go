@@ -116,6 +116,8 @@ func matchRemoteAPIV1Route(method string, rest []string) bool {
 		return matchRemoteStickerRoute(method, rest)
 	case "works":
 		return matchRemoteWorkRoute(method, rest)
+	case "plugins":
+		return method == http.MethodGet && len(rest) >= 4 && rest[2] == "assets"
 	case "topics":
 		return matchRemoteTopicRoute(method, rest)
 	default:
