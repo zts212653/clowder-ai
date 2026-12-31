@@ -594,11 +594,18 @@ func inspectAttachmentFile(attID, origName, fullPath, topicID string) store.Atta
 	isText := false
 	lines := 0
 	if !isImage && len(sample) > 0 {
-		checkLen := len(sample)
-		if checkLen > 8192 {
-			checkLen = 8192
+		checkSample := sample
+		if len(sample) > 8192 {
+			end := 8192
+			for i := end - (utf8.UTFMax - 1); i < end; i++ {
+				if _, size := utf8.DecodeRune(sample[i:]); i+size > end {
+					end = i
+					break
+				}
+			}
+			checkSample = sample[:end]
 		}
-		if bytes.IndexByte(sample[:checkLen], 0) < 0 && utf8.Valid(sample[:checkLen]) {
+		if bytes.IndexByte(checkSample, 0) < 0 && utf8.Valid(checkSample) {
 			isText = true
 			lines = bytes.Count(sample, []byte{'\n'}) + 1
 			if sample[len(sample)-1] == '\n' && lines > 1 {

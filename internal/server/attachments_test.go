@@ -57,8 +57,9 @@ func TestAttachmentUploadCommitPreviewSearchAndCleanup(t *testing.T) {
 		t.Fatalf("staged ct=%s", getStaged.Header().Get("Content-Type"))
 	}
 
-	// 2. Upload text file & delete discarded staged file
-	recTxt := uploadMultipartFile(t, h, "", "error-trace.log", []byte("line 1\nline 2\nline 3\n"))
+	// 2. Upload text file (valid multi-byte UTF-8 crossing the 8 KiB probe boundary) & delete discarded staged file
+	cjkLine := strings.Repeat("中", 8192/3+1)
+	recTxt := uploadMultipartFile(t, h, "", "error-trace.log", []byte(cjkLine+"\nline 2\nline 3\n"))
 	if recTxt.Code != http.StatusCreated {
 		t.Fatalf("upload txt status=%d body=%s", recTxt.Code, recTxt.Body.String())
 	}
@@ -67,8 +68,11 @@ func TestAttachmentUploadCommitPreviewSearchAndCleanup(t *testing.T) {
 		t.Fatalf("unexpected text metadata: %+v", txtAtt)
 	}
 
-	recTmp := uploadMultipartFile(t, h, "", "discard.txt", []byte("temp"))
+	recTmp := uploadMultipartFile(t, h, "", "discard.txt", []byte(cjkLine[:8192]))
 	mustDecodeJSON(t, recTmp.Body.Bytes(), &tmpAtt)
+	if tmpAtt.IsText || tmpAtt.Lines != 0 {
+		t.Fatalf("expected truncated invalid UTF-8 file to stay non-text: %+v", tmpAtt)
+	}
 	delReq(t, h, "/api/v1/attachments/"+tmpAtt.ID, http.StatusNoContent)
 	if _, err := os.Stat(tmpAtt.Path); !os.IsNotExist(err) {
 		t.Fatalf("expected staged file removed, stat err=%v", err)
