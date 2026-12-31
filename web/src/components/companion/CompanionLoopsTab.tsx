@@ -78,8 +78,7 @@ function CompanionQuickLoopForm({
             <button
               key={opt.key}
               type="button"
-              className={`comp-tiny-btn${qlPreset === opt.key ? " is-accent" : ""}`}
-              style={qlPreset === opt.key ? { background: "var(--blue-tint)" } : undefined}
+              className={`comp-tiny-btn${qlPreset === opt.key ? " is-active" : ""}`}
               onClick={() => onPresetChange(opt.key)}
             >
               {opt.label}
