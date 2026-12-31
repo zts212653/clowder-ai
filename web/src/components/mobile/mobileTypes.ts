@@ -34,7 +34,7 @@ export type MobileSheet =
   | "filePreview";
 
 export type ThemeChoice = "system" | "light" | "dark";
-export type TopicQuickFilter = "all" | "active" | "unread" | "needs_reply" | "pinned";
+export type TopicQuickFilter = "all" | "active" | "unread" | "needs_reply" | "pinned" | "subtopics";
 
 export interface MultiHostInboxEntry extends InboxPendingEntry {
   hostId: string;

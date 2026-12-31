@@ -630,6 +630,48 @@ test("mobile group attachments render image previews and open pathless group doc
   }
 });
 
+test("mobile chats expose nested topics without losing pinned, pending, filtered or orphaned rows", async () => {
+  await withViteSSR(async (vite) => {
+    const { MobileChatsTab } = await vite.ssrLoadModule("/src/components/mobile/MobileChatsTab.tsx");
+    const child = { isSubtopic: true, sourceTopicId: "root" };
+    const topics = [
+      makeTopic({ id: "root", title: "移动端", pinned: true }),
+      makeTopic({ ...child, id: "pc", title: "桌面端", status: "working" }),
+      makeTopic({ ...child, id: "test", sourceTopicId: "pc", title: "离线复验", unreadCount: 2 }),
+      makeTopic({ ...child, id: "pin", title: "置顶分支", pinned: true }),
+      makeTopic({ ...child, id: "pending", title: "待批准分支" }),
+      makeTopic({ ...child, id: "missing", sourceTopicId: "gone", title: "上级缺失" }),
+      makeTopic({ ...child, id: "old", title: "已归档分支", archived: true }),
+    ];
+    const render = (view = {}) => renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      activeHost: { deviceId: "test", online: true }, topics, agentById: new Map(), projects: [],
+      topicPendingCounts: new Map([["pending", 1]]), L: (zh: string) => zh,
+      view, onChangeView() {},
+    }));
+    const folded = render();
+    assert.match(folded, /展开「移动端」的子话题/);
+    assert.match(folded, /上级缺失/);
+    assert.doesNotMatch(folded, /桌面端|离线复验|已归档分支/);
+    const open = render({ expanded: { root: true, pc: true } });
+    assert.match(open, /移动端.*桌面端.*离线复验/s);
+    for (const title of ["置顶分支", "待批准分支", "离线复验"]) assert.equal(open.split(title).length, 2);
+    assert.doesNotMatch(open, /已归档分支/);
+    assert.match(render({ quick: "active" }), /桌面端/);
+    assert.match(render({ quick: "unread" }), /离线复验/);
+    assert.match(render({ quick: "subtopics" }), /离线复验/);
+    const result = render({ query: "离线" });
+    assert.match(result, /离线复验/);
+    assert.doesNotMatch(result, /置顶分支|已归档分支/);
+    const { MobileHeader } = await vite.ssrLoadModule("/src/components/mobile/MobileHeader.tsx");
+    const header = renderToStaticMarkup(React.createElement(MobileHeader, {
+      activeHost: { deviceId: "test", online: true, statusKnown: true }, activeTopic: topics[1],
+      agentById: new Map(), L: (zh: string) => zh, childCount: 1, hasParent: true, backToParent: true,
+    }));
+    assert.match(header, /aria-label="[^"]*桌面端[^"]*子话题 1/);
+    assert.match(header, /返回上级话题/);
+  });
+});
+
 test("mobile primary tabs render loading copy instead of false empty states while hostDataLoading is true", async () => {
   const host = {
     deviceId: "dev-1",
@@ -647,7 +689,7 @@ test("mobile primary tabs render loading copy instead of false empty states whil
       vite.ssrLoadModule("/src/components/mobile/MobileChatsTab.tsx"),
       vite.ssrLoadModule("/src/components/mobile/MobileInboxSheet.tsx"),
     ]);
-    const search = { searchQuery: "", setSearchQuery() {} };
+    const search = { view: {}, onChangeView() {} };
     const chatsLoading = renderToStaticMarkup(React.createElement(MobileChatsTab, {
       ...search,
       activeHost: host, activeTopic: undefined, topics: [], projects: [], agentById: new Map(),

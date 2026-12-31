@@ -1,14 +1,17 @@
 import { isHiddenSubtopic } from "../../lib/topicFilter";
+import { buildSidebarTreeRows, collectAttachedHiddenSubtopicIds, indexHiddenSubtopics, type HiddenSubtopicIndex } from "../../lib/topicTree";
 import { useMobileDismiss } from "../../lib/mobileBack";
 import {
   BellOff,
+  ChevronDown,
+  ChevronRight,
   Folder,
   Infinity as InfinityIcon,
   Pin,
   Plus,
   Search,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   isFriendThreadTopic,
@@ -31,9 +34,16 @@ import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { MobileHostPill, MobileOfflineBanner, MobileUnpairedEmpty } from "./MobileTabChrome";
 import { topicStatusClass, type TopicQuickFilter } from "./mobileTypes";
 
+export interface MobileChatsView {
+  query?: string;
+  quick?: TopicQuickFilter;
+  project?: string;
+  expanded?: Record<string, boolean>;
+}
+
 export interface MobileChatsTabProps {
-  searchQuery: string;
-  setSearchQuery: (query: string) => void;
+  view: MobileChatsView;
+  onChangeView: (view: MobileChatsView) => void;
   activeHost: RelayHostState | undefined;
   topicPendingCounts: ReadonlyMap<string, number>;
   activeTopic: Topic | undefined;
@@ -61,10 +71,9 @@ function filterTopicsBySelection(
   query: string,
   quickFilter: TopicQuickFilter,
   projectFilter: string,
-  pending: ReadonlyMap<string, number>,
 ): Topic[] {
   const q = query.trim().toLowerCase();
-  let list = topics.filter((t) => !t.archived && (q || !isHiddenSubtopic(t, pending)));
+  let list = topics.filter((t) => !t.archived);
   if (q) {
     return list.filter(
       (t) =>
@@ -86,12 +95,21 @@ function filterTopicsBySelection(
   else if (quickFilter === "needs_reply") {
     list = list.filter((t) => t.status === "needs_reply" || t.status === "error");
   } else if (quickFilter === "pinned") list = list.filter((t) => t.pinned);
+  else if (quickFilter === "subtopics") list = list.filter((t) => t.isSubtopic);
   return list;
+}
+
+interface ChatTree {
+  parents: ReadonlyMap<string, string>;
+  hidden: HiddenSubtopicIndex;
+  expanded: Record<string, boolean>;
+  toggle: (id: string) => void;
 }
 
 function ChatTopicRow({
   topic: t,
-  index,
+  tree,
+  depth,
   isSelected,
   agentById,
   friendsByDeviceId,
@@ -99,13 +117,17 @@ function ChatTopicRow({
   onSelectTopic,
 }: {
   topic: Topic;
-  index: number;
+  tree: ChatTree;
+  depth: number;
   isSelected: boolean;
   agentById: Map<string, Agent>;
   friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   L: (zh: string, en: string) => string;
   onSelectTopic: (tid: string) => void;
 }) {
+  const parentTitle = t.isSubtopic && !depth ? tree.parents.get(t.sourceTopicId ?? "") : undefined;
+  const count = tree.hidden.get(t.id)?.length ?? 0;
+  const open = Boolean(tree.expanded[t.id]);
   const topicLead = t.leadAgentId ? agentById.get(t.leadAgentId) : undefined;
   const primaryProj = t.projects[0];
   const isFriendThread = isFriendThreadTopic(t);
@@ -118,11 +140,10 @@ function ChatTopicRow({
         : L("纯讨论", "General"));
 
   return (
-    <div>
-      {index > 0 && <div className="m-bs-div" />}
+    <div className={`m-chat-branch${isSelected ? " is-selected" : ""}`} style={{ paddingInlineStart: depth * 16 }}>
       <button
         type="button"
-        className={`m-bs-row${isSelected ? " is-selected" : ""}${!t.muted && t.unreadCount > 0 ? " is-unread" : ""}`}
+        className={`m-bs-row${!t.muted && t.unreadCount > 0 ? " is-unread" : ""}`}
         onClick={() => onSelectTopic(t.id)}
       >
         {topicLead ? (
@@ -152,7 +173,10 @@ function ChatTopicRow({
             {t.muted && <BellOff size={11.5} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
             {t.endlessMode && <InfinityIcon size={12} className="m-topic-endless-ico" />}
           </span>
-          <span className={`m-bs-row-sub${t.status === "error" ? " is-err" : ""}`}>{subText}</span>
+          <span className={`m-bs-row-sub${t.status === "error" ? " is-err" : ""}`}>
+            {t.isSubtopic && L("子话题 · ", "Subtopic · ")}
+            {parentTitle && !t.needsReplyNote && !t.statusNote ? parentTitle : subText}
+          </span>
         </span>
         {t.unreadCount > 0 ? (
           <span
@@ -167,6 +191,17 @@ function ChatTopicRow({
           <span className={`m-dot ${topicStatusClass(t.status)}`} />
         )}
       </button>
+      {count > 0 && (
+        <button type="button" className="m-chat-children" aria-expanded={open}
+          aria-label={open
+            ? L(`收起「${t.title}」的子话题`, `Collapse subtopics of ${t.title}`)
+            : L(`展开「${t.title}」的子话题`, `Expand subtopics of ${t.title}`)}
+          onClick={() => tree.toggle(t.id)}
+        >
+          {L("子话题", "Subtopics")} {count}
+          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </button>
+      )}
     </div>
   );
 }
@@ -174,6 +209,7 @@ function ChatTopicRow({
 function ChatTopicSection({
   title,
   topics,
+  tree,
   activeTopicId,
   agentById,
   friendsByDeviceId,
@@ -182,6 +218,7 @@ function ChatTopicSection({
 }: {
   title?: string;
   topics: Topic[];
+  tree: ChatTree;
   activeTopicId: string | undefined;
   agentById: Map<string, Agent>;
   friendsByDeviceId?: ReadonlyMap<string, FriendView>;
@@ -189,6 +226,10 @@ function ChatTopicSection({
   onSelectTopic: (tid: string) => void;
 }) {
   if (topics.length === 0) return null;
+  const rows = tree.hidden.size ? buildSidebarTreeRows(topics, {}, activeTopicId, {
+    flatRoots: true, hiddenSubtopics: tree.hidden,
+    defaultCollapsedHidden: true, expandedHiddenParentIds: tree.expanded,
+  }).rows : topics.map(topic => ({ topic, visualDepth: 0 }));
 
   return (
     <>
@@ -199,17 +240,20 @@ function ChatTopicSection({
         </div>
       )}
       <div className="m-bs-group">
-        {topics.map((t, idx) => (
-          <ChatTopicRow
-            key={t.id}
-            topic={t}
-            index={idx}
-            isSelected={t.id === activeTopicId}
-            agentById={agentById}
-            friendsByDeviceId={friendsByDeviceId}
-            L={L}
-            onSelectTopic={onSelectTopic}
-          />
+        {rows.map(({ topic, visualDepth }, idx) => (
+          <Fragment key={topic.id}>
+            {idx > 0 && <div className="m-bs-div" />}
+            <ChatTopicRow
+              topic={topic}
+              tree={tree}
+              depth={visualDepth}
+              isSelected={topic.id === activeTopicId}
+              agentById={agentById}
+              friendsByDeviceId={friendsByDeviceId}
+              L={L}
+              onSelectTopic={onSelectTopic}
+            />
+          </Fragment>
         ))}
       </div>
     </>
@@ -291,6 +335,7 @@ function MobileChatsFilterBar({
 }) {
   const quickFilters: { id: TopicQuickFilter; label: string }[] = [
     { id: "all", label: L("全部", "All") },
+    { id: "subtopics", label: L("子话题", "Subtopics") },
     { id: "active", label: L("干活中", "Working") },
     { id: "needs_reply", label: L("待处理", "Attention") },
     { id: "unread", label: L("未读", "Unread") },
@@ -336,6 +381,7 @@ function MobileChatsFilterBar({
 
 function MobileChatsListBody({
   trimmedQuery,
+  tree,
   filteredTopics,
   pinnedTopics,
   regularTopics,
@@ -350,6 +396,7 @@ function MobileChatsListBody({
   onSelectTopic,
 }: {
   trimmedQuery: string;
+  tree: ChatTree;
   filteredTopics: Topic[];
   pinnedTopics: Topic[];
   regularTopics: Topic[];
@@ -369,6 +416,7 @@ function MobileChatsListBody({
         <ChatTopicSection
           title={L("匹配话题", "Matching topics")}
           topics={filteredTopics}
+          tree={tree}
           activeTopicId={activeTopicId}
           agentById={agentById}
           friendsByDeviceId={friendsByDeviceId}
@@ -404,6 +452,7 @@ function MobileChatsListBody({
       <ChatTopicSection
         title={L("置顶", "Pinned")}
         topics={pinnedTopics}
+        tree={tree}
         activeTopicId={activeTopicId}
         agentById={agentById}
         friendsByDeviceId={friendsByDeviceId}
@@ -413,6 +462,7 @@ function MobileChatsListBody({
       <ChatTopicSection
         title={pinnedTopics.length > 0 ? L("话题", "Topics") : undefined}
         topics={regularTopics}
+        tree={tree}
         activeTopicId={activeTopicId}
         agentById={agentById}
         friendsByDeviceId={friendsByDeviceId}
@@ -424,8 +474,8 @@ function MobileChatsListBody({
 }
 
 export function MobileChatsTab({
-  searchQuery,
-  setSearchQuery,
+  view,
+  onChangeView,
   topicPendingCounts,
   activeHost,
   activeTopic,
@@ -446,12 +496,12 @@ export function MobileChatsTab({
   onClearPendingShare,
 }: MobileChatsTabProps) {
   const searchInput = useRef<HTMLInputElement>(null);
+  const { query: searchQuery = "", quick: quickFilter = "all", project: projectFilter = "", expanded = {} } = view;
+  const setSearchQuery = (query: string) => onChangeView({ ...view, query });
   useMobileDismiss(Boolean(searchQuery), () => {
     searchInput.current?.blur();
     setSearchQuery("");
   });
-  const [quickFilter, setQuickFilter] = useState<TopicQuickFilter>("all");
-  const [projectFilter, setProjectFilter] = useState("");
   const [msgHits, setMsgHits] = useState<MessageSearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const searchSeqRef = useRef(0);
@@ -482,14 +532,18 @@ export function MobileChatsTab({
     return () => window.clearTimeout(timer);
   }, [trimmedQuery, activeHost?.deviceId, activeHost?.online]);
 
-  const filteredTopics = useMemo(
-    () => filterTopicsBySelection(topics, trimmedQuery, quickFilter, projectFilter, topicPendingCounts),
-    [topics, trimmedQuery, quickFilter, projectFilter, topicPendingCounts],
-  );
-  const { pinnedItems: pinnedTopics, regularItems: regularTopics } = useMemo(
-    () => splitPinnedTopics(filteredTopics, "activity"),
-    [filteredTopics],
-  );
+  const { filteredTopics, pinnedItems, regularItems, hidden, parents } = useMemo(() => {
+    const filteredTopics = filterTopicsBySelection(topics, trimmedQuery, quickFilter, projectFilter);
+    const parents = new Map(topics.filter(t => !t.archived && !isSocialChatTopic(t)).map(t => [t.id, getTopicDisplayTitle(t.title, L)]));
+    // Filters are flat. Only fold children reachable from a visible parent in All.
+    const group = !trimmedQuery && quickFilter === "all" && !projectFilter;
+    const candidates = group ? filteredTopics.filter(t => isHiddenSubtopic(t, topicPendingCounts)) : [];
+    const attached = collectAttachedHiddenSubtopicIds(
+      filteredTopics.filter(t => !isHiddenSubtopic(t, topicPendingCounts)), candidates,
+    );
+    const hidden = indexHiddenSubtopics(candidates.filter(t => attached.has(t.id)));
+    return { filteredTopics, parents, hidden, ...splitPinnedTopics(filteredTopics.filter(t => !attached.has(t.id))) };
+  }, [topics, trimmedQuery, quickFilter, projectFilter, topicPendingCounts, L]);
 
   return (
     <div className="m-tab-page">
@@ -546,14 +600,8 @@ export function MobileChatsTab({
               projectFilter={projectFilter}
               projects={projects}
               L={L}
-              onSelectQuick={(f) => {
-                setProjectFilter("");
-                setQuickFilter(f);
-              }}
-              onSelectProject={(pid) => {
-                setProjectFilter(pid);
-                setQuickFilter("all");
-              }}
+              onSelectQuick={quick => onChangeView({ expanded, quick })}
+              onSelectProject={project => onChangeView({ expanded, project })}
             />
           )}
 
@@ -595,8 +643,11 @@ export function MobileChatsTab({
             ) : <MobileChatsListBody
               trimmedQuery={trimmedQuery}
               filteredTopics={filteredTopics}
-              pinnedTopics={pinnedTopics}
-              regularTopics={regularTopics}
+              pinnedTopics={pinnedItems}
+              regularTopics={regularItems}
+              tree={{ parents, hidden, expanded, toggle: id => onChangeView({
+                ...view, expanded: { ...expanded, [id]: !expanded[id] },
+              }) }}
               msgHits={msgHits}
               searching={searching}
               hostConnecting={hostConnecting}

@@ -1,6 +1,6 @@
 import { Archive, BellOff, Check, Compass, Folder, Infinity as InfinityIcon, Pin, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, isGroupTopic, type Agent, type DetectedHarness, type Project, type Topic } from "../../lib/api";
+import { api, isGroupTopic, type Agent, type DetectedHarness, type Project, type Topic, type TopicRelation } from "../../lib/api";
 import { resolveEffectiveNewTopicProjectId } from "../../lib/newTopicPrefs";
 import type { RelayHostState } from "../../lib/relayClient";
 import { compareTopics, mergeTopicSnapshot, selectionAfterDelete } from "../../lib/topicFilter";
@@ -157,7 +157,7 @@ export function MobileNewTopicSheet({
 }
 
 export interface MobileTopicSettingsSheetProps {
-  onSelectTopic: (id: string) => void;
+  onSelectTopic: (id: string, role: TopicRelation["role"]) => void;
   open: boolean;
   activeTopic: Topic | undefined;
   topics: Topic[];
@@ -629,6 +629,18 @@ export function MobileTopicSettingsSheet({
     >
       {activeTopic && (
         <>
+          {relations.length > 0 && <>
+            <div className="m-bs-sec"><span>{L("关联话题", "Related topics")}</span><span>{relations.length}</span></div>
+            <div className="m-bs-group m-related-topics">
+              {relations.map(({ topic, role }) => (
+                <button key={topic.id} type="button" className="m-bs-row" onClick={() => { onClose(); onSelectTopic(topic.id, role); }}>
+                  <span className={`m-dot ${topicStatusClass(topic.status)}`} />
+                  <span className="m-bs-row-main"><span className="m-bs-row-title">{getTopicDisplayTitle(topic.title, L)}</span></span>
+                  <span className="m-bs-row-sub">{role === "parent" ? L("返回上级", "Back to parent") : role === "child" ? L("子话题", "Subtopic") : L("同级", "Sibling")}</span>
+                </button>
+              ))}
+            </div>
+          </>}
           {!isGroupTopic(activeTopic) && (
             <>
               <TopicLeadSection
@@ -645,18 +657,6 @@ export function MobileTopicSettingsSheet({
               <TopicProjectsSection projects={activeTopic.projects} L={L} />
             </>
           )}
-          {relations.length > 0 && <>
-            <div className="m-bs-sec"><span>{L("关联话题", "Related topics")}</span><span>{relations.length}</span></div>
-            <div className="m-bs-group m-related-topics">
-              {relations.map(({ topic, role }) => (
-                <button key={topic.id} type="button" className="m-bs-row" onClick={() => { onClose(); onSelectTopic(topic.id); }}>
-                  <span className={`m-dot ${topicStatusClass(topic.status)}`} />
-                  <span className="m-bs-row-main"><span className="m-bs-row-title">{getTopicDisplayTitle(topic.title, L)}</span></span>
-                  <span className="m-bs-row-sub">{role === "parent" ? L("返回上级", "Back to parent") : role === "child" ? L("子话题", "Subtopic") : L("同级", "Sibling")}</span>
-                </button>
-              ))}
-            </div>
-          </>}
           <TopicManageSection
             activeTopic={activeTopic} titleDraft={titleDraft}
             busy={actions.busy} L={L} onChangeTitle={setTitleDraft}

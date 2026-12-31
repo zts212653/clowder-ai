@@ -33,6 +33,37 @@
   flex-shrink: 0;
 }
 
+.m-chat-branch {
+  display: flex;
+  align-items: stretch;
+}
+
+.m-chat-branch.is-selected { background: var(--selected); }
+
+.m-chat-branch > .m-bs-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.m-chat-children {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px 0 6px;
+  color: var(--blue);
+  white-space: nowrap;
+  font-size: 0.85714rem;
+}
+
+.m-chat-children:active { background: var(--hover); }
+
+.m-head-relations {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--blue);
+}
+
 .m-head-back-btn {
   color: var(--ink);
 }
