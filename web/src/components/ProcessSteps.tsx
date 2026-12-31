@@ -633,8 +633,6 @@ export const ProcessSteps = memo(function ProcessSteps({
   for (const item of items) {
     if (item.kind === "tool" && item.status === "running") runningToolId = item.id;
   }
-  const fallbackStartMs = message.createdAt ? Date.parse(message.createdAt) : NaN;
-  const resolvedLiveStartMs = liveStartMs ?? (Number.isFinite(fallbackStartMs) ? fallbackStartMs : null);
   const collapsedLiveTail = buildLivePreviewText(items, summary.live, groupOpen, resolvedLocale);
 
   return (
@@ -652,7 +650,7 @@ export const ProcessSteps = memo(function ProcessSteps({
         {summary.live && silentHint && <span className="ps-summary-silent">{silentHint}</span>}
         {summary.live && (
           <LiveElapsed
-            startMs={resolvedLiveStartMs}
+            startMs={liveStartMs}
             className="ps-summary-meta"
             prefix={summary.meta || silentHint ? "· " : undefined}
           />

@@ -55,6 +55,33 @@
   white-space: nowrap;
 }
 
+/* Whole-turn time in the message header, paired with the start time: 23:26 · 16m24s. Darker while running. */
+.turn-elapsed {
+  flex-shrink: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.turn-elapsed.is-live {
+  color: var(--ink-2);
+}
+
+.m-msg-agent-head .turn-elapsed {
+  font-size: var(--text-xs);
+}
+
+.msg-agent-head .turn-elapsed {
+  margin-left: -4px;
+}
+
+.msg-agent-head .turn-elapsed::before {
+  content: "·";
+  margin-right: 4px;
+  color: var(--ink-3);
+}
+
 .ps-live-tail {
   margin: 0;
   padding: 6px 10px;

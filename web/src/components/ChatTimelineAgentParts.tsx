@@ -22,9 +22,9 @@ import { isProactiveRoutingNote, parseProactiveRoutingNote } from "../lib/compan
 import { useI18n } from "../lib/i18n";
 import { parseFriendEventTopicKey } from "../lib/friendDm";
 import { humanizeCron } from "../lib/scheduleCron";
+import { resolveStepStartMs } from "../lib/liveElapsed";
 import { isSettled, type ReplyFoldMode } from "../lib/messageFold";
 import {
-  formatStepDuration,
   partitionAgentProcessBlocks,
   splitLeadingProcessBlocks,
   type AgentProcessSegment,
@@ -40,6 +40,7 @@ import {
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
 import { useFileActions } from "../ui/FileContextMenu";
 import { HandoffNotice } from "./HandoffNotice";
+import { TurnElapsed } from "../ui/LiveElapsed";
 import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
 import { InlineApprovalCard } from "./InlineApprovalCard";
 import type { ApprovalResolver } from "./ChatTimelineContext";
@@ -58,6 +59,7 @@ export function AgentMessageHeader({
   isWaitingFirstToken,
   hasLiveTrailingSteps,
   silentHint,
+  agentStartMs,
   autoAllowBadge,
 }: {
   m: Message;
@@ -67,6 +69,7 @@ export function AgentMessageHeader({
   isWaitingFirstToken: boolean;
   hasLiveTrailingSteps: boolean;
   silentHint?: string;
+  agentStartMs: number | null;
   autoAllowBadge?: React.ReactNode;
 }) {
   const { L } = useI18n();
@@ -76,6 +79,7 @@ export function AgentMessageHeader({
         <span className="msg-sender">{ag?.displayName ?? m.senderName ?? m.agentId}</span>
         {autoAllowBadge}
         <MessageTime iso={m.createdAt} className="msg-meta" />
+        <TurnElapsed message={m} startMs={agentStartMs} />
         {m.status === "streaming" &&
           !isWaitingFirstToken &&
           !hasLiveTrailingSteps &&
@@ -198,7 +202,7 @@ function AgentTimelineBlockItem({
         hasBodyAfter={block.hasTrailingContent}
         showFooterMeta={block.isLastSteps}
         elapsedMs={block.elapsedMs}
-        liveStartMs={blockLive ? (block.startMs ?? props.agentStartMs) : undefined}
+        liveStartMs={blockLive ? resolveStepStartMs(block.startMs, props.agentStartMs) : null}
         silentHint={blockLive ? props.silentHint : undefined}
       />
     );
@@ -242,7 +246,6 @@ function AgentProcessFoldRegion({
     if (searchHit) setOpen(true);
   }, [searchHit]);
 
-  const durationText = formatStepDuration(segment.elapsedMs);
   const tools = segment.toolCallCount > 0 ? L(` · ${segment.toolCallCount} 次工具调用`, ` · ${segment.toolCallCount} tool call${segment.toolCallCount === 1 ? "" : "s"}`) : "";
   const summaryText = open
     ? `${L(`收起过程 · ${segment.stepCount} 步`, `Hide process · ${segment.stepCount} steps`)}${tools}`
@@ -264,7 +267,6 @@ function AgentProcessFoldRegion({
       >
         <ChevronRight size={13} className={`ps-chev${open ? " is-open" : ""}`} />
         <span className="ps-summary-text">{summaryText}</span>
-        {durationText && !segment.earlierStreaming && <span className="ps-summary-meta">{durationText}</span>}
       </button>
       {open && (
         <div className="msg-process-expanded">
