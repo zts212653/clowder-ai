@@ -39,7 +39,7 @@ function initTempGitRepo(t, initialFiles) {
   return { dir, git };
 }
 
-test("isNonTestSource classifies Go/Web/Android main sources symmetrically against tests", () => {
+test("isNonTestSource classifies Go/Web/Android/HarmonyOS main sources symmetrically against tests", () => {
   const cases = [
     ["internal/relay/daemon.go", true],
     ["web/src/App.tsx", true],
@@ -47,9 +47,23 @@ test("isNonTestSource classifies Go/Web/Android main sources symmetrically again
     ["android/app/src/main/java/ai/clowder/app/MainActivity.kt", true],
     ["android/app/src/main/res/xml/network_security_config.xml", true],
     ["android/app/src/main/AndroidManifest.xml", true],
+    ["harmonyos/entry/src/main/ets/Phone.ets", true],
+    ["harmonyos/entry/src/main/ets/pages/Index.ets", true],
+    ["harmonyos/entry/src/main/cpp/bridge.cpp", true],
+    ["harmonyos/entry/src/main/resources/rawfile/work-frame.html", true],
+    ["harmonyos/entry/src/main/module.json5", true],
+    ["harmonyos/entry/src/main/resources/rawfile/web/index.html", false],
+    ["harmonyos/entry/src/main/resources/rawfile/icon.png", false],
+    ["harmonyos/AppScope/app.json5", false],
     ["internal/relay/daemon_test.go", false],
     ["web/tests/app.test.ts", false],
     ["android/app/src/test/java/ai/clowder/app/ShellBoundaryTest.kt", false],
+    ["harmonyos/routes.test.mjs", false],
+    ["harmonyos/tests/work_frame.py", false],
+    ["harmonyos/entry/src/test/ets/Phone.test.ets", false],
+    ["harmonyos/entry/src/ohosTest/ets/Ability.ets", false],
+    ["harmonyos/oh_modules/pkg/index.ets", false],
+    ["harmonyos/.hvigor/cache/gen.ets", false],
     ["docs/ADR.md", false],
   ];
   for (const [rel, want] of cases) {
@@ -88,11 +102,12 @@ test("evaluateSemanticReviewWarning distinguishes soft advisories from hardBlock
   assert.deepEqual(nearCap.details.hardBlocks, ["near-cap-split"]);
 });
 
-test("scanSemanticReviewDelta detects routes, SQLite tables, Android main/test, sensitive boundaries, and near-cap split", (t) => {
+test("scanSemanticReviewDelta detects routes, SQLite tables, Android/HarmonyOS main/test, sensitive boundaries, and near-cap split", (t) => {
   const { dir, git } = initTempGitRepo(t, {
     "internal/server/routes.go": 'package server\nfunc r() { _ = "GET /api/v1/health" }\n',
     "internal/store/schema.go": "package store\nconst s = `CREATE TABLE topics (id TEXT);`\n",
     "android/app/src/main/java/A.kt": "class A\n",
+    "harmonyos/entry/src/main/ets/Phone.ets": "export class Phone {}\n",
   });
   // Seed one near-cap commit on main so a same-subsystem near-cap branch triggers near-cap-split.
   writeFiles(dir, { "internal/relay/base.go": "package relay\n" + "// line\n".repeat(610) });
@@ -119,10 +134,29 @@ test("scanSemanticReviewDelta detects routes, SQLite tables, Android main/test, 
   assert.ok(delta.sensitiveSubsystems.some((s) => s.name === "internal/relay" && s.net >= 440));
   assert.ok(delta.sensitiveSubsystems.some((s) => s.name === "android" && s.net >= 160));
   assert.ok(delta.sensitiveSubsystems.some((s) => s.name === "cmd/clowder-desktop" && s.net >= 160));
+  assert.ok(SENSITIVE_BOUNDARY_SUBSYSTEMS.has("harmonyos"));
   assert.ok(SENSITIVE_BOUNDARY_SUBSYSTEMS.has("cmd/clowder-desktop"));
   const warn = evaluateSemanticReviewWarning(delta);
   assert.ok(warn);
   assert.ok(warn.details.hardBlocks.includes("near-cap-split"));
+
+  // HarmonyOS PR (~193 biz LOC + ~275 test LOC) counts biz LOC accurately and does not trip test-bloat.
+  git("reset", "--hard", "main");
+  git("clean", "-fd");
+  writeFiles(dir, {
+    "harmonyos/entry/src/main/ets/Phone.ets": "export class Phone {\n" + "  x = 1;\n".repeat(176) + "}\n",
+    "harmonyos/entry/src/main/resources/rawfile/work-frame.html": "<!doctype html>\n".repeat(16),
+    "harmonyos/routes.test.mjs": "// t\n".repeat(75),
+    "harmonyos/tests/work_frame.py": "# t\n".repeat(200),
+  });
+  const harmonyDelta = scanSemanticReviewDelta(dir, { baseRef: "main" });
+  assert.equal(harmonyDelta.netBizLoc, 193);
+  assert.equal(harmonyDelta.testNetLoc, 275);
+  assert.ok(harmonyDelta.sensitiveSubsystems.some((s) => s.name === "harmonyos" && s.net === 193));
+  const harmonyWarn = evaluateSemanticReviewWarning(harmonyDelta);
+  assert.ok(harmonyWarn);
+  assert.deepEqual(harmonyWarn.details.hardBlocks, []);
+  assert.match(harmonyWarn.message, /harmonyos \+193/);
 
   // Sensitive desktop shell change alone stays a soft advisory (no hardBlocks).
   const desktopOnly = evaluateSemanticReviewWarning({
@@ -159,9 +193,13 @@ test("scanOversizedNativeFiles enforces 800 LOC and 32 KB limits across all repo
   const { dir, git } = initTempGitRepo(t, {
     ".catscoop.ratchet.json": JSON.stringify({ limits: { newFileMaxLoc: 800, newFileMaxKB: 32 } }),
     "android/app/src/main/java/ai/clowder/app/Ok.kt": "class Ok\n".repeat(800),
+    "harmonyos/entry/src/main/ets/Ok.ets": "// ok\n".repeat(800),
     "cmd/clowder-desktop/ok_darwin.m": "// ok\n".repeat(800),
     "android/app/src/test/java/ai/clowder/app/BigTest.kt": "// test\n".repeat(950),
     "android/app/src/androidTest/java/ai/clowder/app/UiTest.kt": "// androidTest\n".repeat(950),
+    "harmonyos/entry/src/ohosTest/ets/UiTest.ets": "// ohosTest\n".repeat(950),
+    "harmonyos/oh_modules/pkg/Gen.ets": "// oh_modules\n".repeat(950),
+    "harmonyos/.hvigor/cache/Gen.ets": "// hvigor\n".repeat(950),
     "cmd/clowder-desktop/tray_popover_darwin_test.m": "// native test\n".repeat(950),
     "android/app/build/generated/Gen.kt": "// gen\n".repeat(950),
     "vendor/lib/big.c": "// vendor\n".repeat(950),
@@ -169,10 +207,11 @@ test("scanOversizedNativeFiles enforces 800 LOC and 32 KB limits across all repo
   });
   assert.deepEqual(scanOversizedNativeFiles(dir), []);
 
-  // Exceeding 800 LOC or 32 KB in any production native language (.kt/.java/.m/.mm/.c/.cc/.cpp/.h/.hpp/.swift) is flagged.
+  // Exceeding 800 LOC or 32 KB in any production native language (.kt/.java/.ets/.m/.mm/.c/.cc/.cpp/.h/.hpp/.swift) is flagged.
   writeFiles(dir, {
     "android/app/src/main/java/ai/clowder/app/TooLong.kt": "// line\n".repeat(801),
     "android/app/src/main/java/ai/clowder/app/TooLong.java": "// line\n".repeat(801),
+    "harmonyos/entry/src/main/ets/TooLong.ets": "// line\n".repeat(801),
     "cmd/clowder-desktop/tray_popover_darwin.m": "// line\n".repeat(801),
     "cmd/clowder-desktop/helper_darwin.h": `static const char *S = "${"a".repeat(33 * 1024)}";\n`,
     "native/bridge.mm": "// line\n".repeat(801),
@@ -185,6 +224,7 @@ test("scanOversizedNativeFiles enforces 800 LOC and 32 KB limits across all repo
     "android/app/src/main/java/ai/clowder/app/TooLong.kt",
     "cmd/clowder-desktop/helper_darwin.h",
     "cmd/clowder-desktop/tray_popover_darwin.m",
+    "harmonyos/entry/src/main/ets/TooLong.ets",
     "ios/App/Tray.swift",
     "native/bridge.mm",
     "native/core.cpp",
@@ -197,9 +237,9 @@ test("scanOversizedNativeFiles enforces 800 LOC and 32 KB limits across all repo
   git("add", ".");
   git("commit", "-m", "add oversized native sources");
   const headSha = git("rev-parse", "HEAD").trim();
-  assert.equal(scanOversizedNativeFiles(dir, { commit: headSha }).length, 7);
+  assert.equal(scanOversizedNativeFiles(dir, { commit: headSha }).length, 8);
   const delta = scanSemanticReviewDelta(dir, { baseRef: "main", headRef: headSha });
-  assert.equal(delta.oversizedNativeFiles.length, 7);
+  assert.equal(delta.oversizedNativeFiles.length, 8);
   const warn = evaluateSemanticReviewWarning(delta);
   assert.ok(warn);
   assert.match(warn.message, /tray_popover_darwin\.m/);

@@ -5,9 +5,9 @@ import path from "node:path";
 
 const ADR_RULE_DOCS = new Set(["AGENTS.md", "docs/ADR.md"]);
 const NON_SOURCE_EXT_RE = /\.(?:md|mdx|txt|json|jsonc|jsonl|lock|yaml|yml|toml|ini|cfg|env|svg|png|jpe?g|gif|webp|ico|icns|bmp|woff2?|ttf|eot|otf|wasm|map|pdf|zip|tar|gz|tgz|dmg|exe|bin|db|sqlite|sqlite3|patch|diff)$/i;
-const TEST_PATH_RE = /(?:_test\.[^/]+$|(?:^|\/)(?:tests?|androidTest|iosTest|__tests__|testdata|fixtures)\/|\.(?:test|spec)\.[^/]+$)/i;
-const GENERATED_PATH_RE = /(?:^|\/)(?:dist|webdist|node_modules|vendor|build|out|\.git|\.gradle|DerivedData)\//;
-const NATIVE_SOURCE_EXT_RE = /\.(?:kt|java|m|mm|c|cc|cpp|h|hpp|swift)$/i;
+const TEST_PATH_RE = /(?:_test\.[^/]+$|(?:^|\/)(?:tests?|androidTest|iosTest|ohosTest|__tests__|testdata|fixtures)\/|\.(?:test|spec)\.[^/]+$)/i;
+const GENERATED_PATH_RE = /(?:^|\/)(?:dist|webdist|node_modules|oh_modules|vendor|build|out|\.git|\.gradle|\.hvigor|DerivedData)\//;
+const NATIVE_SOURCE_EXT_RE = /\.(?:kt|java|ets|m|mm|c|cc|cpp|h|hpp|swift)$/i;
 const HTTP_ROUTE_RE = /"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/[^"\r\n]*)"/g;
 
 const isInternalBizGo = (p) => p.startsWith("internal/") && p.endsWith(".go") && !p.endsWith("_test.go");
@@ -17,8 +17,10 @@ const isTestSource = (p) => !!p && !GENERATED_PATH_RE.test(p) && !NON_SOURCE_EXT
 
 export function isNonTestSource(filePath) {
   if (!filePath || GENERATED_PATH_RE.test(filePath) || TEST_PATH_RE.test(filePath) || NON_SOURCE_EXT_RE.test(filePath)) return false;
-  return /^(?:internal|cmd|web\/src|scripts|android\/app\/src\/main\/(?:java|kotlin|res\/xml))\//.test(filePath)
+  return /^(?:internal|cmd|web\/src|scripts|android\/app\/src\/main\/(?:java|kotlin|res\/xml)|harmonyos\/entry\/src\/main\/(?:ets|cpp))\//.test(filePath)
+    || /^harmonyos\/entry\/src\/main\/resources\/rawfile\/(?!web\/)/.test(filePath)
     || filePath === "android/app/src/main/AndroidManifest.xml"
+    || filePath === "harmonyos/entry/src/main/module.json5"
     || (!filePath.includes("/") && filePath.endsWith(".go"));
 }
 
@@ -245,7 +247,7 @@ export function formatOversizedNativeFindings(violations) {
 }
 export const SENSITIVE_BOUNDARY_SUBSYSTEMS = new Set([
   "internal/relay", "internal/friends", "internal/accounts", "internal/handoff", "internal/plugins",
-  "android", "cmd/clowder-desktop",
+  "android", "harmonyos", "cmd/clowder-desktop",
 ]);
 
 const topByNet = (map, key, limit = 3) =>
