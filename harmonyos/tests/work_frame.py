@@ -14,10 +14,10 @@ PAGE = """<!doctype html><body>
 <dialog>Guide</dialog>
 <button id="export" onclick="
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob(['trip']));
+  a.href = window.URL.createObjectURL(new Blob(['trip']));
   a.download = 'trip.txt';
   a.click();
-  URL.revokeObjectURL(a.href);
+  window.URL.revokeObjectURL(a.href);
 ">Export</button>
 <script>document.body.dataset.ready = "yes"</script>"""
 
