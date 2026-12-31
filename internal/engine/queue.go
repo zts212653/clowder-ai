@@ -556,7 +556,7 @@ func (e *Engine) launchQueueTargets(
 			handoffGoal:      item.HandoffGoal,
 			effortOverride:   effortOv,
 			returnToAgentID:  returnTo,
-			routingNote:      item.RoutingNote,
+			routingNote:      queueReplyRoutingNote(item),
 			hopDepth:         item.HopDepth,
 			requireStopEpoch: true,
 			stopEpoch:        stopEpoch,
@@ -599,6 +599,13 @@ func handoffMetaFromTrigger(sourceType store.QueueSourceType, trigger store.Mess
 		}
 	}
 	return effortOverride, returnTo
+}
+
+func queueReplyRoutingNote(entry store.QueueEntry) string {
+	if entry.SourceType == store.QueueSourceUser {
+		return ""
+	}
+	return entry.RoutingNote
 }
 
 func (e *Engine) buildQuotedSteerArgsForLocale(

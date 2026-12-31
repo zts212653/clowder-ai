@@ -342,6 +342,23 @@ func TestQueueDispatchNowAutoSteerOrInterrupt(t *testing.T) {
 	}
 }
 
+func TestQueuedUserNoteDoesNotLeakIntoInterruptReply(t *testing.T) {
+	t.Parallel()
+	f := newQuietDMFixture(t)
+	tp := mustTopicTitle(t, f.st, "队列备注不落入回复")
+	f.startDM(t, tp.ID, "")
+	u := mustPostInput(t, f.eng, PostInput{TopicID: tp.ID, Content: "@codex 排队后打断"})
+	disp, err := f.eng.DispatchTopicQueueEntry(context.Background(), tp.ID, u.QueuedEntry.ID, DispatchQueueInput{Targets: []DispatchTargetAction{{AgentID: "codex", Mode: DispatchModeInterrupt}}})
+	if err != nil || disp.Message == nil || !strings.Contains(disp.Message.RoutingNote, "已打断") {
+		t.Fatalf("interrupt dispatch: disp=%+v err=%v", disp, err)
+	}
+	f.eng.Wait()
+	msgs := mustMessages(t, f.st, tp.ID)
+	if reply := msgs[len(msgs)-1]; reply.SenderType != store.SenderAgent || reply.TriggerMessageID != disp.Message.ID || reply.RoutingNote != "" {
+		t.Fatalf("unexpected interrupt reply: %+v", reply)
+	}
+}
+
 func TestTryDrainTopicDoesNotLoseQueueEntryOnStop(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

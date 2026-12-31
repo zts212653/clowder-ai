@@ -179,7 +179,7 @@ func (e *Engine) enqueuePriorityQueueTarget(topicID, agentID string, entry store
 		handoffGoal:     entry.HandoffGoal,
 		effortOverride:  effortOv,
 		returnToAgentID: returnTo,
-		routingNote:     entry.RoutingNote,
+		routingNote:     queueReplyRoutingNote(entry),
 		hopDepth:        entry.HopDepth,
 		prioritize:      true,
 	})
