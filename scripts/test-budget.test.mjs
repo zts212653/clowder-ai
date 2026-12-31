@@ -101,9 +101,38 @@ test("createGoStreamParser surfaces output of tests left unfinished when the pac
   assert.equal(res.failedPackages, 1);
   assert.ok(all.includes("internal/engine::TestCrash 未上报结果即随包退出"));
   assert.ok(all.includes("panic: background goroutine boom"));
-  assert.ok(all.includes("internal/engine::TestParallelPeer 未上报结果即随包退出，无输出"));
+  assert.ok(all.includes("internal/engine 另有 1 个单测未上报结果且无其他输出：TestParallelPeer\n"));
   assert.ok(!all.includes("TestOK"));
   assert.ok(all.indexOf("panic: background goroutine boom") < all.indexOf(`FAIL\t${pkg}`));
+});
+
+test("createGoStreamParser keeps output that follows a passed test's report line when the package fails", () => {
+  const pkg = "github.com/meow-club/clowder-ai-air/internal/engine";
+  const run = (pkgAction) => {
+    const failLogs = [];
+    const p = createGoStreamParser("github.com/meow-club/clowder-ai-air/");
+    const events = [
+      { Action: "run", Package: pkg, Test: "TestPeer" },
+      { Action: "output", Package: pkg, Test: "TestPeer", Output: "    peer log before report\n" },
+      { Action: "output", Package: pkg, Test: "TestPeer", Output: "--- PASS: TestPeer (0.01s)\n" },
+      { Action: "output", Package: pkg, Test: "TestPeer", Output: "panic: misattributed crash" },
+      { Action: "pass", Package: pkg, Test: "TestPeer", Elapsed: 0.01 },
+      { Action: "run", Package: pkg, Test: "TestLate" },
+      { Action: "output", Package: pkg, Test: "TestLate", Output: "--- SKIP: TestLate (0.00s)\n" },
+      { Action: "skip", Package: pkg, Test: "TestLate", Elapsed: 0 },
+      { Action: "output", Package: pkg, Test: "TestLate", Output: "fatal error: after skip event\n" },
+      { Action: pkgAction, Package: pkg, Elapsed: 1 },
+    ];
+    for (const ev of events) p.feedLine(JSON.stringify(ev), { onFailOutput: (txt) => failLogs.push(txt) });
+    return failLogs;
+  };
+  const failLogs = run("fail");
+  const all = failLogs.join("");
+  assert.ok(all.includes("internal/engine::TestPeer 结果行之后仍有输出\npanic: misattributed crash\n"));
+  assert.ok(all.includes("internal/engine::TestLate 结果行之后仍有输出\nfatal error: after skip event\n"));
+  assert.ok(!all.includes("peer log before report"));
+  assert.ok(failLogs.every((s) => s.endsWith("\n")));
+  assert.deepEqual(run("pass"), []);
 });
 
 test("createGoStreamParser stays quiet about finished tests when a package passes", () => {
