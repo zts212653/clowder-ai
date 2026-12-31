@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -190,6 +191,23 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// writeNPMPrefixStub places an npm next to a fake global prefix so the npm
+// install plan resolves without depending on an npm on the host PATH. The stub
+// is never executed by these tests.
+func writeNPMPrefixStub(t *testing.T, prefix string) {
+	t.Helper()
+	stub := filepath.Join(prefix, "bin", "npm")
+	if goruntime.GOOS == "windows" {
+		stub = filepath.Join(prefix, "lib", "npm.cmd")
+	}
+	if err := os.MkdirAll(filepath.Dir(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stub, []byte("not executed by tests\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestServerCLIUpdateDismissWatermarkPersistenceAndPruning(t *testing.T) {
 	t.Parallel()
 	srv := newUpdateTestServer(t)
@@ -214,6 +232,7 @@ func TestServerCLIUpdateDismissWatermarkPersistenceAndPruning(t *testing.T) {
 
 	writePkgVer(claudeDir, claudeBin, "2.1.341")
 	writePkgVer(codexDir, codexBin, "0.49.0")
+	writeNPMPrefixStub(t, tmp)
 	claudeLatest, codexLatest := "2.1.348", "0.50.0"
 
 	mockHTTP := &http.Client{
@@ -330,6 +349,7 @@ func TestServerCLIUpdateAutoCheckDisabledSkipsRemoteOnStartup(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(claudeDir, "package.json"), []byte(`{"version":"2.1.341"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	writeNPMPrefixStub(t, tmp)
 
 	var remoteHits atomic.Int32
 	mockHTTP := &http.Client{
