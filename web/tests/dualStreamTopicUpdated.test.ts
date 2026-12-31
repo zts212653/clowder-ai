@@ -61,7 +61,12 @@ async function loadDualStreamHandlers() {
 function createHarness(
   handleTopicUpdatedEvent: Awaited<ReturnType<typeof loadDualStreamHandlers>>["handleTopicUpdatedEvent"],
   buildTopicMetaEventHandlers: Awaited<ReturnType<typeof loadDualStreamHandlers>>["buildTopicMetaEventHandlers"],
-  opts?: { archivedLoaded?: boolean; initialArchivedCount?: number; externalTopic?: Topic | null },
+  opts?: {
+    archivedLoaded?: boolean;
+    initialArchivedCount?: number;
+    externalTopic?: Topic | null;
+    worktreeTopicId?: string | null;
+  },
 ) {
   let topics: Topic[] = [];
   let externalTopic: Topic | null = opts?.externalTopic ?? null;
@@ -77,6 +82,7 @@ function createHarness(
   const suppressedStopUntilRef = { current: new Map<string, number>() };
   const lastPingNoteByTopicRef = { current: new Map<string, string>() };
   const dispatched: DetectedAlert[] = [];
+  const worktreeRefreshes: (string | null)[] = [];
 
   const cacheState = {
     knownTopicsRef,
@@ -115,7 +121,10 @@ function createHarness(
         updateKnownTopic,
       },
       prefs: { notificationPrefsRef: { current: DEFAULT_NOTIFICATION_PREFS } },
-      worktrees: { worktreeTopicRef: { current: null }, scheduleWorktreeRefresh: () => {} },
+      worktrees: {
+        worktreeTopicRef: { current: opts?.worktreeTopicId ?? null },
+        scheduleWorktreeRefresh: (id) => worktreeRefreshes.push(id),
+      },
       dispatcherRef: { current: { dispatch: (alert) => dispatched.push(alert) } },
       getCurrentFocusContext: () => ({ windowFocused: false, viewedTopicId: null }),
     });
@@ -127,7 +136,6 @@ function createHarness(
     creatingNewTopicRef: { current: false },
     promptedAuthMsgIdsRef: { current: new Set<string>() },
     fsTreeListenerRef: { current: null },
-    scheduleWorktreeRefresh: () => {},
     onTopicUpdated: sharedOnTopicUpdated,
     removeKnownTopic,
     topicsRef: { get current() { return topics; } },
@@ -171,6 +179,8 @@ function createHarness(
     globalOnTopicUpdated: sharedOnTopicUpdated,
     topicOnTopicUpdated: topicHandlers.onTopicUpdated,
     topicOnTopicDeleted: topicHandlers.onTopicDeleted,
+    topicOnAgentStatus: (topicHandlers as unknown as { onAgentStatus: (st: Record<string, unknown>) => void }).onAgentStatus,
+    getWorktreeRefreshes: () => worktreeRefreshes,
     updateKnownTopic,
     applyFetchedTopic,
     removeKnownTopic,
@@ -462,4 +472,24 @@ test("topic cache lifecycle: archive/restore/refresh/delete/external/read/dual-S
     assert.equal(h.getTopics().find((tp) => tp.id === "t-read-race")?.unreadCount, 0);
     assert.equal(h.getDispatched().length, 0);
   }
+});
+
+test("topic.updated only refreshes worktrees for current/same-project status, agent, or project changes", async () => {
+  const { handleTopicUpdatedEvent, buildTopicMetaEventHandlers } = await loadDualStreamHandlers();
+  const h = createHarness(handleTopicUpdatedEvent, buildTopicMetaEventHandlers, { worktreeTopicId: "t-cur" });
+  const p1 = { id: "p1", name: "repo", path: "/repo", createdAt: "" };
+  const p2 = { id: "p2", name: "other", path: "/other", createdAt: "" };
+  const cur = makeTopic({ id: "t-cur", status: "idle", projects: [p1], activeAgentIds: [], unreadCount: 0, lastReadSeq: 1 });
+  h.updateKnownTopic(cur);
+
+  // Unrelated project topic or read-only update on current topic must not refresh.
+  h.globalOnTopicUpdated(makeTopic({ id: "t-other", status: "working", projects: [p2], updatedAt: "2026-12-24T10:00:01.000Z" }));
+  h.globalOnTopicUpdated({ ...cur, unreadCount: 2, lastReadSeq: 3, updatedAt: "2026-12-24T10:00:02.000Z" });
+  assert.equal(h.getWorktreeRefreshes().length, 0);
+
+  // Same-project peer status change and current topic status change must refresh; onAgentStatus must not.
+  h.globalOnTopicUpdated(makeTopic({ id: "t-peer", status: "working", projects: [p1], updatedAt: "2026-12-24T10:00:03.000Z" }));
+  h.globalOnTopicUpdated({ ...cur, status: "working", activeAgentIds: ["codex"], updatedAt: "2026-12-24T10:00:04.000Z" });
+  h.topicOnAgentStatus({ agentId: "codex", status: "working" });
+  assert.deepEqual(h.getWorktreeRefreshes(), ["t-cur", "t-cur"]);
 });

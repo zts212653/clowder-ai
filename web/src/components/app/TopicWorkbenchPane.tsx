@@ -503,7 +503,7 @@ function TopicSceneSlot({
       topic={activeTopic}
       projects={workspace.projects}
       agents={workspace.agents}
-      worktreeRepos={worktrees.worktreeRepos}
+      worktreeRepos={worktrees.worktreeReposSnapshot}
       topicWorks={activeTopicWorks}
       watchClientId={stream.watchClientId}
       fsReconnectTick={stream.fsReconnectTick}

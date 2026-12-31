@@ -190,3 +190,90 @@ func (s *Store) DeleteProject(ctx context.Context, id string) error {
 	}
 	return tx.Commit()
 }
+
+// WorktreeSignalTopic is the slim topic projection needed for worktree attribution.
+type WorktreeSignalTopic struct {
+	ID                 string
+	Title              string
+	PrimaryProjectPath string
+}
+
+// ListWorktreeSignalTopics returns up to limit newest non-archived topics attached to any
+// project in projectIDs, without unread_count subqueries or full topic hydration.
+func (s *Store) ListWorktreeSignalTopics(ctx context.Context, projectIDs []string, limit int) ([]WorktreeSignalTopic, error) {
+	ph, args := sqlInPlaceholders(projectIDs)
+	if ph == "" {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 24
+	}
+	args = append(args, limit)
+	// perf:allow bounded matched project IDs for active topic worktree signals
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT t.id, t.title, COALESCE(
+			(SELECT p.path FROM topic_projects tp2 JOIN projects p ON p.id = tp2.project_id
+			 WHERE tp2.topic_id = t.id ORDER BY tp2.position ASC, tp2.added_at ASC, p.name ASC LIMIT 1), ''
+		)
+		FROM topics t
+		WHERE t.archived_at = ''
+		  AND EXISTS (SELECT 1 FROM topic_projects tp WHERE tp.topic_id = t.id AND tp.project_id IN (`+ph+`))
+		ORDER BY t.updated_at DESC, t.id ASC
+		LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]WorktreeSignalTopic, 0, min(limit, 24))
+	for rows.Next() {
+		var tp WorktreeSignalTopic
+		if err := rows.Scan(&tp.ID, &tp.Title, &tp.PrimaryProjectPath); err != nil {
+			return nil, err
+		}
+		out = append(out, tp)
+	}
+	return out, rows.Err()
+}
+
+// ListWorktreeLiveTopicsByIDs batch-loads slim topic titles and mounted projects for live
+// worktree attribution, avoiding per-slot GetTopic calls and unread_count subqueries.
+func (s *Store) ListWorktreeLiveTopicsByIDs(ctx context.Context, topicIDs []string) (map[string]Topic, error) {
+	ph, args := sqlInPlaceholders(topicIDs)
+	if ph == "" {
+		return map[string]Topic{}, nil
+	}
+	// perf:allow bounded active live-slot topic IDs
+	rows, err := s.db.QueryContext(ctx, `SELECT id, title FROM topics WHERE id IN (`+ph+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]Topic, len(args))
+	foundIDs := make([]string, 0, len(args))
+	for rows.Next() {
+		var tp Topic
+		if err := rows.Scan(&tp.ID, &tp.Title); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		out[tp.ID] = tp
+		foundIDs = append(foundIDs, tp.ID)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	_ = rows.Close()
+	if len(foundIDs) == 0 {
+		return out, nil
+	}
+	projMap, err := s.listProjectsForTopicIDs(ctx, foundIDs)
+	if err != nil {
+		return nil, err
+	}
+	for id, tp := range out {
+		tp.Projects = projMap[id]
+		out[id] = tp
+	}
+	return out, nil
+}

@@ -289,18 +289,14 @@ func TestEventAndScheduleRoutingUseSlimHistory(t *testing.T) {
 func TestWorktreeHistoricalSignalsBoundedToRecentWindow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "worktree-window.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer st.Close()
-	eng := New(st, runtime.NewDefaultRegistry())
+	eng, st := setupTestEngine(t, nil)
 
 	root := t.TempDir()
 	projDir := filepath.Join(root, "repo")
+	otherDir := filepath.Join(root, "other")
 	olderWT := filepath.Join(root, "repo-old-worktree")
 	newerWT := filepath.Join(root, "repo-new-worktree")
-	for _, dir := range []string{projDir, olderWT, newerWT} {
+	for _, dir := range []string{projDir, otherDir, olderWT, newerWT} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatalf("mkdir %s: %v", dir, err)
 		}
@@ -309,9 +305,19 @@ func TestWorktreeHistoricalSignalsBoundedToRecentWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureProject: %v", err)
 	}
+	otherProj, err := st.EnsureProject(ctx, "other", otherDir)
+	if err != nil {
+		t.Fatalf("EnsureProject other: %v", err)
+	}
 	tp, err := st.CreateTopic(ctx, store.Topic{Title: "worktree window"}, []string{proj.ID})
 	if err != nil {
 		t.Fatalf("CreateTopic: %v", err)
+	}
+	if _, err := st.CreateTopic(ctx, store.Topic{Title: "archived", Archived: true}, []string{proj.ID}); err != nil {
+		t.Fatalf("CreateTopic archived: %v", err)
+	}
+	if _, err := st.CreateTopic(ctx, store.Topic{Title: "other"}, []string{otherProj.ID}); err != nil {
+		t.Fatalf("CreateTopic other: %v", err)
 	}
 	// Old message (outside the newest 16) references an old worktree; recent one references the new worktree.
 	if _, err := st.CreateMessage(ctx, store.Message{
@@ -330,34 +336,40 @@ func TestWorktreeHistoricalSignalsBoundedToRecentWindow(t *testing.T) {
 	}
 	if _, err := st.CreateMessage(ctx, store.Message{
 		TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderAgent, AgentID: "claude",
-		Content: "cd \"" + newerWT + "\" && go test ./...", Status: store.StatusComplete,
+		Content: "cd \"" + newerWT + "\" && go test ./...", Thinking: "ignored thinking", Status: store.StatusComplete,
+		ToolEvents: []store.ToolEvent{
+			{ID: "r1", Type: "tool_result", ToolName: "Edit", Output: filepath.Join(otherDir, "ignored.go")},
+		},
 	}); err != nil {
 		t.Fatalf("seed new msg: %v", err)
 	}
 
-	topics, err := st.ListTopics(ctx)
+	// Verify includeHistory=false skips historical scans while includeHistory=true filters to active matching topics.
+	noHist, err := eng.PrepareWorktreeSignals(ctx, []string{projDir}, false)
 	if err != nil {
-		t.Fatalf("ListTopics: %v", err)
+		t.Fatalf("PrepareWorktreeSignals(false): %v", err)
 	}
-	agentMap := map[string]store.Agent{"claude": {ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "mock"}}
-	signals := map[worktreeSigKey]*WorktreeAgentSignal{}
-	if err := eng.mergeHistoricalWorktreeSignals(ctx, topics, agentMap, signals); err != nil {
-		t.Fatalf("mergeHistoricalWorktreeSignals: %v", err)
+	if sigs, err := noHist(); err != nil || len(sigs) != 0 {
+		t.Fatalf("expected 0 signals when includeHistory=false, got %+v err=%v", sigs, err)
 	}
-	sig := signals[worktreeSigKey{topicID: tp.ID, agentID: "claude"}]
-	if sig == nil {
-		t.Fatalf("expected historical signal for claude, got none")
+	withHist, err := eng.PrepareWorktreeSignals(ctx, []string{projDir}, true)
+	if err != nil {
+		t.Fatalf("PrepareWorktreeSignals(true): %v", err)
+	}
+	sigs, err := withHist()
+	if err != nil || len(sigs) != 1 || sigs[0].TopicID != tp.ID {
+		t.Fatalf("expected 1 active topic signal, got %+v err=%v", sigs, err)
 	}
 	hasNewer := false
-	for _, p := range sig.Paths {
+	for _, p := range sigs[0].Paths {
 		if p == newerWT {
 			hasNewer = true
 		}
-		if p == olderWT {
-			t.Fatalf("expected older worktree path outside newest %d messages to be ignored, got paths %v", maxHistoryMsgsPerScan, sig.Paths)
+		if p == olderWT || p == filepath.Join(otherDir, "ignored.go") {
+			t.Fatalf("unexpected leaked path %q in %v", p, sigs[0].Paths)
 		}
 	}
 	if !hasNewer {
-		t.Fatalf("expected newer worktree path in signal paths, got %v", sig.Paths)
+		t.Fatalf("expected newer worktree path in signal paths, got %v", sigs[0].Paths)
 	}
 }

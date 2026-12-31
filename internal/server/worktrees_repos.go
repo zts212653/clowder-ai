@@ -14,6 +14,32 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
+const worktreeStatusConcurrency = 8
+
+func runWorktreeWorkers(ctx context.Context, n int, fn func(i int)) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, worktreeStatusConcurrency)
+	for i := 0; i < n; i++ {
+		if ctx.Err() != nil {
+			break
+		}
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
+			return
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			if ctx.Err() != nil {
+				return
+			}
+			fn(i)
+		})
+	}
+	wg.Wait()
+}
+
 // Only exact attachments inherit sibling file access, as in topicWorktreeRoots.
 type discoveredRepo struct {
 	project   store.Project
@@ -28,6 +54,9 @@ func discoverRepos(ctx context.Context, projects []store.Project) ([]discoveredR
 	var repos []discoveredRepo
 	seen := map[string]int{}
 	for _, p := range projects {
+		if ctx.Err() != nil {
+			break
+		}
 		if procutil.IsUNCOrDevicePath(p.Path) || !filepath.IsAbs(strings.TrimSpace(p.Path)) || procutil.IsFilesystemRoot(p.Path) {
 			continue
 		}
@@ -83,6 +112,9 @@ func discoverRepos(ctx context.Context, projects []store.Project) ([]discoveredR
 			failures = append(failures, err)
 		}
 		for _, d := range children {
+			if ctx.Err() != nil {
+				break
+			}
 			if !d.IsDir() || d.Type()&os.ModeSymlink != 0 {
 				continue
 			}
@@ -105,13 +137,23 @@ type repoInspection struct {
 	signalErr   error
 }
 
-func (s *Server) prepareRepos(ctx context.Context, projects []store.Project, currentTopicID string) (repoInspection, error) {
-	repos, err := discoverRepos(ctx, projects)
-	var paths, authorized []string
-	for _, p := range projects {
-		if currentTopicID != "" {
-			authorized = append(authorized, canonicalPath(p.Path))
+func hasDerivedWorktree(repos []discoveredRepo) bool {
+	for _, r := range repos {
+		for _, w := range r.list {
+			if !w.IsMain {
+				return true
+			}
 		}
+	}
+	return false
+}
+
+func (s *Server) collectWorktreeSignals(ctx context.Context, projects []store.Project, repos []discoveredRepo, includeHistory bool) (func() ([]engine.WorktreeAgentSignal, error), error) {
+	if s.engine == nil || len(repos) == 0 {
+		return nil, nil
+	}
+	paths := make([]string, 0, len(projects)+len(repos)*2)
+	for _, p := range projects {
 		paths = append(paths, p.Path)
 	}
 	for _, r := range repos {
@@ -119,10 +161,20 @@ func (s *Server) prepareRepos(ctx context.Context, projects []store.Project, cur
 			paths = append(paths, w.Path)
 		}
 	}
-	inspection := repoInspection{repos: repos, authorized: authorized}
-	if s.engine != nil && len(repos) > 0 {
-		inspection.signals, inspection.signalErr = s.engine.PrepareWorktreeSignals(ctx, paths)
+	return s.engine.PrepareWorktreeSignals(ctx, paths, includeHistory)
+}
+
+func (s *Server) prepareRepos(ctx context.Context, projects []store.Project, currentTopicID string) (repoInspection, error) {
+	repos, err := discoverRepos(ctx, projects)
+	var authorized []string
+	if currentTopicID != "" {
+		authorized = make([]string, 0, len(projects))
+		for _, p := range projects {
+			authorized = append(authorized, canonicalPath(p.Path))
+		}
 	}
+	inspection := repoInspection{repos: repos, authorized: authorized}
+	inspection.signals, inspection.signalErr = s.collectWorktreeSignals(ctx, projects, repos, hasDerivedWorktree(repos))
 	return inspection, err
 }
 
@@ -137,8 +189,12 @@ func (inspection repoInspection) views(ctx context.Context, currentTopicID strin
 	if inspection.signals != nil {
 		signals, signalErr = inspection.signals()
 	}
+	canonCache := map[string]string{}
 	views := make([]projectWorktreesView, 0, len(inspection.repos))
 	for _, r := range inspection.repos {
+		if ctx.Err() != nil {
+			break
+		}
 		onlyPath := ""
 		if target != nil {
 			if target.ProjectID != r.project.ID || removalPathKey(target.RepoPath) != removalPathKey(r.path) {
@@ -159,34 +215,43 @@ func (inspection repoInspection) views(ctx context.Context, currentTopicID strin
 			if w.IsMain {
 				mainWT = w
 			}
-			canonByIdx[i] = canonicalPath(w.Path)
+			canonByIdx[i] = canonicalPathCached(w.Path, canonCache)
 		}
 		res.MainBranch = mainWT.Branch
-		buckets := attributeWorktreeSignals(rawList, canonByIdx, mainWT, signals, currentTopicID)
-		entries := make([]worktreeEntryView, len(rawList))
-		var wg sync.WaitGroup
-		slots := make(chan struct{}, 4)
-		for i, w := range rawList {
-			if onlyPath != "" && !w.IsMain && removalPathKey(w.Path) != onlyPath {
-				continue
+		remoteBase, remoteBaseHead := "", ""
+		if !mainWT.Detached && mainWT.Branch != "" {
+			remoteBase = mainWT.Branch
+			if len(rawList) > 2 && onlyPath == "" && ctx.Err() == nil {
+				if out, rErr := runGit(ctx, mainWT.Path, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+mainWT.Branch+"^{commit}"); rErr == nil {
+					remoteBaseHead = strings.TrimSpace(string(out))
+				}
+				if remoteBaseHead == "" || remoteBaseHead == mainWT.Head {
+					remoteBase = ""
+				}
 			}
-			slots <- struct{}{}
-			wg.Go(func() {
-				defer func() { <-slots }()
-				e := buildWorktreeEntryView(ctx, w, mainWT, buckets[i], signalErr, inspection.storageScan)
-				if currentTopicID != "" && !w.Prunable {
-					e.Browsable = r.exact
-					for _, root := range inspection.authorized {
-						if isPathWithin(canonByIdx[i], root) {
-							e.Browsable = true
-							break
-						}
+		}
+		buckets := attributeWorktreeSignals(rawList, canonByIdx, mainWT, signals, currentTopicID, canonCache)
+		entries := make([]worktreeEntryView, len(rawList))
+		runWorktreeWorkers(ctx, len(rawList), func(i int) {
+			w := rawList[i]
+			if onlyPath != "" && !w.IsMain && removalPathKey(w.Path) != onlyPath {
+				return
+			}
+			e := buildWorktreeEntryView(ctx, w, mainWT, remoteBase, remoteBaseHead, buckets[i], signalErr, inspection.storageScan)
+			if currentTopicID != "" && !w.Prunable {
+				e.Browsable = r.exact
+				for _, root := range inspection.authorized {
+					if isPathWithin(canonByIdx[i], root) {
+						e.Browsable = true
+						break
 					}
 				}
-				entries[i] = e
-			})
+			}
+			entries[i] = e
+		})
+		if ctx.Err() != nil {
+			break
 		}
-		wg.Wait()
 		filtered := entries[:0]
 		for _, e := range entries {
 			if e.Path != "" {

@@ -104,6 +104,19 @@ func canonicalPath(p string) string {
 	return procutil.PathKey(clean)
 }
 
+func canonicalPathCached(p string, cache map[string]string) string {
+	if cache != nil {
+		if c, ok := cache[p]; ok {
+			return c
+		}
+	}
+	c := canonicalPath(p)
+	if cache != nil {
+		cache[p] = c
+	}
+	return c
+}
+
 func parseGitWorktreePorcelain(raw string) []parsedWorktree {
 	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
 	var list []parsedWorktree
@@ -181,20 +194,21 @@ func listProjectGitWorktrees(ctx context.Context, projectPath string) (isGit boo
 	if procutil.IsUNCOrDevicePath(projectPath) {
 		return false, nil, nil
 	}
-	out, gErr := worktreeGitRunner(ctx, projectPath, "rev-parse", "--is-inside-work-tree")
+	if ctx.Err() != nil {
+		return false, nil, ctx.Err()
+	}
+	out, gErr := worktreeGitRunner(ctx, projectPath, "worktree", "list", "--porcelain")
 	if gErr != nil {
 		if _, err := worktreeLstat(filepath.Join(projectPath, ".git")); !os.IsNotExist(err) {
 			return false, nil, gErr
 		}
-	}
-	if gErr != nil || strings.TrimSpace(string(out)) != "true" {
 		return false, nil, nil
 	}
-	out, gErr = worktreeGitRunner(ctx, projectPath, "worktree", "list", "--porcelain")
-	if gErr != nil {
-		return true, nil, gErr
+	list := parseGitWorktreePorcelain(string(out))
+	if len(list) == 0 {
+		return false, nil, nil
 	}
-	return true, parseGitWorktreePorcelain(string(out)), nil
+	return true, list, nil
 }
 
 func formatAgentWorktreeActivity(displayName, rawActivity string) string {
@@ -225,15 +239,22 @@ func attributeWorktreeSignals(
 	mainWT parsedWorktree,
 	signals []engine.WorktreeAgentSignal,
 	currentTopicID string,
+	canonCache map[string]string,
 ) []worktreeAttrBucket {
 	buckets := make([]worktreeAttrBucket, len(rawList))
 	for i := range buckets {
 		buckets[i].seenAgent = map[string]int{}
 	}
+	if len(signals) == 0 {
+		return buckets
+	}
+	if canonCache == nil {
+		canonCache = map[string]string{}
+	}
 	mainDirName := filepath.Base(mainWT.Path)
 
 	for _, sig := range signals {
-		targetIdx := matchSignalToWorktree(rawList, canonByIdx, mainWT.Branch, mainDirName, sig)
+		targetIdx := matchSignalToWorktree(rawList, canonByIdx, mainWT.Branch, mainDirName, sig, canonCache)
 		if targetIdx < 0 {
 			continue
 		}
@@ -247,9 +268,10 @@ func matchSignalToWorktree(
 	canonByIdx []string,
 	mainBranch, mainDirName string,
 	sig engine.WorktreeAgentSignal,
+	canonCache map[string]string,
 ) int {
 	matchPath := func(candidate string, allowMain bool) int {
-		c := canonicalPath(candidate)
+		c := canonicalPathCached(candidate, canonCache)
 		if c == "" {
 			return -1
 		}
@@ -346,6 +368,7 @@ func buildWorktreeEntryView(
 	ctx context.Context,
 	w parsedWorktree,
 	mainWT parsedWorktree,
+	remoteBase, remoteBaseHead string,
 	b worktreeAttrBucket,
 	signalErr error, storageScan bool,
 ) worktreeEntryView {
@@ -379,7 +402,7 @@ func buildWorktreeEntryView(
 	if storageScan {
 		status = &storage.WorktreeStatus{}
 	}
-	lifecycle, removable := classifyWorktreeLifecycle(ctx, w, mainWT, hasWorking, signalErr, status)
+	lifecycle, removable := classifyWorktreeLifecycle(ctx, w, mainWT, remoteBase, remoteBaseHead, hasWorking, signalErr, status)
 	var unreferenced string
 	if storageScan && w.Detached && !w.IsMain && gitOID.MatchString(w.Head) && lifecycle != "working" {
 		if raw, err := runGit(ctx, w.Path, "rev-list", "--count", w.Head, "--not", "--branches", "--tags", "--remotes"); err == nil {
@@ -409,13 +432,14 @@ func classifyWorktreeLifecycle(
 	ctx context.Context,
 	w parsedWorktree,
 	mainWT parsedWorktree,
+	remoteBase, remoteBaseHead string,
 	hasWorking bool,
 	signalErr error, status *storage.WorktreeStatus,
 ) (string, bool) {
 	if w.IsMain {
 		return "main", false
 	}
-	if signalErr != nil {
+	if signalErr != nil || ctx.Err() != nil {
 		return "check_failed", false
 	}
 	if w.Locked {
@@ -446,11 +470,10 @@ func classifyWorktreeLifecycle(
 			return state, false
 		}
 	}
-	base := mainWT.Branch
-	if mainWT.Detached {
-		base = ""
+	if w.Head != "" && strings.Trim(w.Head, "0") != "" && (w.Head == mainWT.Head || (remoteBaseHead != "" && w.Head == remoteBaseHead)) {
+		return "merged", true
 	}
-	mergeErr := mainAncestor(ctx, mainWT.Path, w.Head, mainWT.Head, base)
+	mergeErr := mainAncestor(ctx, mainWT.Path, w.Head, mainWT.Head, remoteBase)
 	var exitErr *exec.ExitError
 	if mergeErr == nil {
 		return "merged", true
