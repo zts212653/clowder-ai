@@ -498,6 +498,18 @@
   flex-shrink: 0;
 }
 
+.m-topic-avatar-empty {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--subtle);
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 /* Filter Pills & Topic Settings / New Topic / File Preview Sheets */
 .m-filter-pills {
   display: flex;
