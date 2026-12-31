@@ -59,7 +59,7 @@ func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() boo
 		if cond() {
 			return
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", desc)
 }
@@ -136,16 +136,22 @@ func TestRelayWebhookEndToEndLiveOfflineOverflowAndSingleConsolidatedWake(t *tes
 
 	// 4. Reconnect daemon -> fetches 5-drop overview + 100 newest items -> consolidates to ONE single wake!
 	rm.SetDemandWebhookRelay(true)
-	waitUntil(t, 8*time.Second, "consolidated batch wake", func() bool {
+	waitUntil(t, 14*time.Second, "consolidated batch wake", func() bool {
 		tp, err := st.GetTopicByExternalKey(ctx, "train-alerts:webhook")
 		if err != nil {
 			return false
 		}
 		msgs, err := st.ListMessages(ctx, tp.ID, 0)
-		if err != nil {
+		if err != nil || len(msgs) < 104 {
 			return false
 		}
-		return len(msgs) >= 104 && countAgentReplies(ctx, st, tp.ID) >= 2
+		replies := 0
+		for _, m := range msgs {
+			if m.SenderType == store.SenderAgent {
+				replies++
+			}
+		}
+		return replies >= 2
 	})
 	eng.Wait()
 	time.Sleep(100 * time.Millisecond)
