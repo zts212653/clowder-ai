@@ -428,14 +428,6 @@
   }
 }
 
-.lib-switch.is-on {
-  background: var(--ink-strong);
-}
-
-:root[data-theme="dark"] .lib-switch.is-on::after {
-  background: var(--shell);
-}
-
 .lib-detail {
   padding: 4px 0 20px 32px;
   display: flex;

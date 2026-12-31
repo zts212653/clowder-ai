@@ -109,7 +109,7 @@ function ScheduleDetailHeader({
           </button>
         )}
         <button
-          type="button" className={`toggle-switch sched-switch${draft.enabled ? " is-on" : ""}`}
+          type="button" className={`toggle-switch${draft.enabled ? " is-on" : ""}`}
           aria-label={draft.enabled ? L("暂停定时任务", "Pause schedule") : L("启用定时任务", "Enable schedule")}
           onClick={() => editor.updateDraftImmediate((prev) => ({ ...prev, enabled: !prev.enabled }))}
         />

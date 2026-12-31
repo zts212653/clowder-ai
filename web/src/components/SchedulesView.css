@@ -164,11 +164,6 @@
   background: var(--amber);
 }
 
-/* Switch */
-.sched-switch.is-on {
-  background: var(--green);
-}
-
 /* Right Detail Workspace */
 .sched-detail {
   flex: 1;

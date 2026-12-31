@@ -153,7 +153,7 @@
 }
 
 .m-wb-switch.is-on {
-  background: var(--green);
+  background: var(--blue);
 }
 
 .m-wb-switch::after {

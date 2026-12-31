@@ -171,7 +171,7 @@ function McpServerRowActions({
         role="switch"
         aria-checked={!srv.disabled}
         aria-label={L(`开关 ${srv.name}`, `Toggle ${srv.name}`)}
-        className={`toggle-switch lib-switch${!srv.disabled ? " is-on" : ""}`}
+        className={`toggle-switch${!srv.disabled ? " is-on" : ""}`}
         disabled={busy}
         onClick={async () => {
           if (!srv.disabled && onDisable) {
