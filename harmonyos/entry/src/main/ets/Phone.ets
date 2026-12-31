@@ -86,18 +86,18 @@ export class Phone {
         return;
       }
       if (typeof msg !== 'string' || msg.startsWith('save:') || msg === 'abort-save') {
-        if (Phone.background && typeof msg === 'string' && msg.startsWith('save:')) {
-          port.postMessageEvent('save-error');
-          return;
-        }
-        await this.save.handle(msg, ctx, port);
+        await this.save.handle(msg, ctx, port, Phone.background);
         return;
       }
       if (msg.startsWith('open:') && !Phone.background) {
         const url = msg.substring(5);
         try {
           if (url.length > 4096) throw new Error('blocked');
-          const decoded = decodeURIComponent(url);
+          // Only ASCII and C1 controls affect these checks. Preserve legacy query bytes
+          // and literal percent signs in web URLs; keep mail and phone decoding strict.
+          const decoded = /^https?:\/\//i.test(url)
+            ? url.replace(/%(?:[0-7][0-9a-f]|c2%[89][0-9a-f])/gi, (s: string) => decodeURIComponent(s))
+            : decodeURIComponent(url);
           if (/[\x00-\x1f\x7f-\x9f\\]|pairSecret|[?#&]pair=/i.test(decoded)) throw new Error('blocked');
           const isPhone = /^tel:\+?\d{1,24}$/.test(url);
           const isMail = url.startsWith('mailto:') && /^mailto:[^\s/?#@:,]+@[^\s/?#@:,]+(?:\?[^#]*)?$/.test(decoded);
@@ -105,8 +105,9 @@ export class Phone {
             // Display the number or draft in its handler. Never place a call or send mail.
             await ctx.startAbility({ action: 'ohos.want.action.viewData', uri: url });
           } else {
-            if (!/^https?:\/\/[^/?#]+/i.test(url) || / /.test(url) || /@/.test(url.split('/')[2]) ||
-              /^https?:\/\/clowder\.localhost\.?([:/?#]|$)/i.test(url)) throw new Error('blocked');
+            const authority = url.replace(/^https?:\/\//i, '').split(/[/?#]/)[0];
+            if (!/^https?:\/\//i.test(url) || !authority || / /.test(url) || /[@%]/.test(authority) ||
+              /^clowder\.localhost\.?(:|$)/i.test(authority)) throw new Error('blocked');
             await ctx.openLink(url);
           }
         } catch (err) {

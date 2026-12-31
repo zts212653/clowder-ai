@@ -24,7 +24,8 @@ export class DocumentSave {
     }
   }
 
-  async handle(msg: webview.WebMessage, ctx: common.UIAbilityContext, port: webview.WebMessagePort): Promise<void> {
+  async handle(msg: webview.WebMessage, ctx: common.UIAbilityContext, port: webview.WebMessagePort,
+    background: boolean): Promise<void> {
     if (this.closed) return;
     if (msg === 'abort-save') {
       this.data = undefined;
@@ -35,6 +36,8 @@ export class DocumentSave {
       return;
     }
     try {
+      // Recheck on every chunk, including the last one that opens the system picker.
+      if (background) throw new Error('background');
       if (typeof msg === 'string') {
         if (this.data) {
           this.reply(port, 'busy');

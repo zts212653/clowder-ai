@@ -5,7 +5,7 @@ export const APP_POLICY = "script-src 'self'; object-src 'none'; base-uri 'none'
 // Only the bundled child frame gets scripting. It has an opaque origin and no network access.
 export const WORK_POLICY = "sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; " +
   "script-src 'unsafe-inline' https://clowder.localhost/harmony-preview.js; " +
-  "style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'";
+  "style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'";
 
 export function isHome(url: string): boolean {
   return url === HOME || url.startsWith(HOME + '#');
