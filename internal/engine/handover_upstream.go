@@ -8,10 +8,18 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
-	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
+
+type drainedUpstreamSlot struct {
+	topicID         string
+	agentID         string
+	messageID       string
+	channel         store.MessageChannel
+	returnToAgentID string
+	delegated       bool
+}
 
 // AttachUpstreams tracks active slots still draining across one or more upstream
 // predecessor instances and subscribes to each bridge synchronously before returning.
@@ -65,11 +73,12 @@ func (e *Engine) attachBridge(ctx context.Context, slots []handoff.ActiveSlot, s
 			continue
 		}
 		rs := &remoteSlot{
-			upstreamID: up.id,
-			messageID:  sl.MessageID,
-			channel:    normalizeChannel(store.MessageChannel(sl.Channel)),
-			client:     client,
-			done:       make(chan struct{}),
+			upstreamID:      up.id,
+			messageID:       sl.MessageID,
+			channel:         normalizeChannel(store.MessageChannel(sl.Channel)),
+			returnToAgentID: sl.ReturnToAgentID,
+			client:          client,
+			done:            make(chan struct{}),
 		}
 		up.slots[key] = rs
 		e.remoteSlots[key] = append(e.remoteSlots[key], rs)
@@ -170,25 +179,40 @@ func (e *Engine) handleBridgeEvent(up *upstreamBridge, ev handoff.BridgeEvent) {
 			e.recordIngressReplies(ev.TopicID)
 		}
 	case "delegate":
-		if e.isDraining() {
-			if onDel := e.getOnDelegate(); onDel != nil {
-				onDel(ev.TopicID, ev.SpeakerID, ev.ReplyMsgID)
-				return
+		returnTo := e.markUpstreamSlotDelegated(up, ev.TopicID, ev.SpeakerID, ev.ReturnToAgentID)
+		e.scheduleDelegatedPostCompletion(ev.TopicID, ev.SpeakerID, ev.ReplyMsgID, returnTo)
+	}
+}
+
+func (e *Engine) markUpstreamSlotDelegated(up *upstreamBridge, topicID, agentID, returnTo string) string {
+	if topicID == "" || agentID == "" {
+		return returnTo
+	}
+	key := slotKey{topicID: topicID, agentID: agentID}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	matched := false
+	if up != nil {
+		if rs := up.slots[key]; rs != nil {
+			rs.delegated = true
+			matched = true
+			if returnTo == "" && rs.returnToAgentID != "" {
+				returnTo = rs.returnToAgentID
 			}
 		}
-		if !e.markDelegateSeen(ev.ReplyMsgID) {
-			return
-		}
-		if !e.startTask() {
-			return
-		}
-		e.beginIngressDelegate(ev.TopicID)
-		go func() {
-			defer e.finishTask()
-			defer e.finishIngressDelegate(ev.TopicID)
-			e.handleDelegatedPostCompletion(ev.TopicID, ev.SpeakerID, ev.ReplyMsgID)
-		}()
 	}
+	for _, rs := range e.remoteSlots[key] {
+		if rs == nil {
+			continue
+		}
+		if !matched {
+			rs.delegated = true
+		}
+		if returnTo == "" && rs.returnToAgentID != "" {
+			returnTo = rs.returnToAgentID
+		}
+	}
+	return returnTo
 }
 
 func (e *Engine) removeUpstreamSlot(up *upstreamBridge, key slotKey, msgID string) bool {
@@ -227,85 +251,40 @@ func (e *Engine) removeUpstreamSlot(up *upstreamBridge, key slotKey, msgID strin
 		} else {
 			e.remoteSlots[key] = filtered
 		}
+		if e.handover.draining {
+			slotMsgID := msgID
+			if slotMsgID == "" {
+				slotMsgID = target.messageID
+			}
+			e.recordDrainedDuringHandoverLocked(key.topicID, key.agentID, slotMsgID, target.channel, target.returnToAgentID, false)
+		}
 	}
 	e.mu.Unlock()
 
 	if target != nil {
-		target.closeDone()
-		if msgID != "" && !e.isStopping() {
-			msg, err := e.store.GetMessage(context.Background(), msgID)
-			if err == nil {
-				if msg.Status == store.StatusComplete {
-					// Idempotent fallback when draining an older predecessor that predates deferred approvals.
-					e.publishDeferredApprovalsForTurn(context.Background(), key.topicID, key.agentID, msg.ID, []string{msg.ID})
-				} else if msg.Status == store.StatusInterrupted && msg.Channel != store.ChannelDM {
-					e.settleWorkingTopicIfIdle(key.topicID)
-				}
-			}
+		slotMsgID := msgID
+		if slotMsgID == "" {
+			slotMsgID = target.messageID
 		}
+		if !target.delegated && !e.isStopping() {
+			e.reconcileCompletedUpstreamSlot(key.topicID, key.agentID, slotMsgID, target.channel, target.returnToAgentID)
+		}
+		target.closeDone()
 		e.scheduleDrainTopic(key.topicID)
 		return true
 	}
 	return false
 }
 
-func (e *Engine) markDelegateSeen(replyMsgID string) bool {
-	if replyMsgID == "" {
-		return true
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.handover.seenDelegates == nil {
-		e.handover.seenDelegates = map[string]struct{}{}
-	}
-	if _, seen := e.handover.seenDelegates[replyMsgID]; seen {
-		return false
-	}
-	if len(e.handover.seenDelegates) >= 256 {
-		e.handover.seenDelegates = map[string]struct{}{}
-	}
-	e.handover.seenDelegates[replyMsgID] = struct{}{}
-	return true
-}
-
-func (e *Engine) handleDelegatedPostCompletion(topicID, speakerID, replyMsgID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	speaker, err := e.store.GetResolvedAgent(ctx, speakerID)
-	if err != nil {
-		return
-	}
-	reply, err := e.store.GetMessage(ctx, replyMsgID)
-	if err != nil {
-		return
-	}
-	if reply.Status == store.StatusError {
-		e.maybeNotifySpawnReturnOnError(ctx, topicID, speaker.ID, reply, reply.ErrorText)
-		return
-	}
-	if reply.SenderType != store.SenderAgent {
-		note := i18n.Pick(e.resolvedLocale(ctx), "插话发生在回合收尾，自动续跑回复", "Steer arrived at turn end; continuing in a new turn")
-		_ = e.dispatch(dispatchRequest{
-			topicID:       topicID,
-			targets:       []string{speaker.ID},
-			mode:          ModeExecute,
-			trigger:       reply,
-			critique:      hasTag(reply.Content, "critique"),
-			routingNote:   note,
-			prioritizeIDs: map[string]bool{speaker.ID: true},
-		})
-		return
-	}
-	suppressReturn := e.publishDeferredApprovalsForTurn(ctx, topicID, speaker.ID, reply.ID, []string{reply.ID}) > 0
-	allAgents, err := e.listResolvedAgents(ctx)
-	if err != nil {
-		return
-	}
-	e.handlePostCompletionWithReturn(topicID, speaker, reply, allAgents, "", suppressReturn)
-}
-
 func (e *Engine) detachUpstream(up *upstreamBridge) {
-	_, _ = e.clearUpstream(up)
+	_, _, toClose := e.clearUpstream(up)
+	closeRemoteSlots(toClose)
+}
+
+func closeRemoteSlots(slots []*remoteSlot) {
+	for _, rs := range slots {
+		rs.closeDone()
+	}
 }
 
 func (e *Engine) finishUpstreamDrain(up *upstreamBridge) {
@@ -314,55 +293,95 @@ func (e *Engine) finishUpstreamDrain(up *upstreamBridge) {
 		return
 	}
 	defer e.finishTask()
-	abandonedSlots, abandonedTopics := e.clearUpstream(up)
+	abandonedSlots, abandonedTopics, toClose := e.clearUpstream(up)
+	defer closeRemoteSlots(toClose)
 	if len(abandonedSlots) == 0 {
 		return
 	}
+	ctx := context.Background()
+	interruptInput := make([]store.InterruptedSlot, 0, len(abandonedSlots))
+	for _, sl := range abandonedSlots {
+		targetMsgID := sl.messageID
+		if resolved, ok, err := e.resolveUpstreamSlotMessage(ctx, sl.topicID, sl.agentID, sl.messageID, sl.channel); err == nil && ok && resolved.Status == store.StatusStreaming {
+			targetMsgID = resolved.ID
+		}
+		interruptInput = append(interruptInput, store.InterruptedSlot{
+			TopicID:   sl.topicID,
+			AgentID:   sl.agentID,
+			MessageID: targetMsgID,
+		})
+	}
 	// Mark only the specific streaming messages owned by this disconnected upstream;
 	// siblings running locally or on healthy upstream bridges remain untouched.
-	interruptedTopics := e.store.MarkSpecificStreamingMessagesInterrupted(context.Background(), abandonedSlots)
+	interruptedTopics := e.store.MarkSpecificStreamingMessagesInterrupted(ctx, interruptInput)
 	interruptedSet := make(map[string]struct{}, len(interruptedTopics))
 	for _, topicID := range interruptedTopics {
 		interruptedSet[topicID] = struct{}{}
-		if tp, err := e.store.GetTopic(context.Background(), topicID); err == nil {
+		if tp, err := e.store.GetTopic(ctx, topicID); err == nil {
 			e.publishTopicUpdated(tp)
 		}
 	}
-	// If all abandoned slots had already finalized before bridge EOF, settle any working
-	// topic cleanly when no other local or remote slot remains active.
-	for _, topicID := range abandonedTopics {
-		if _, ok := interruptedSet[topicID]; ok {
-			continue
+	// Reconcile any abandoned slots that had already finalized in SQLite before the
+	// bridge closed (or relay to next generation when draining). Scheduling a delegate
+	// synchronously increments pendingDelegates so settleWorkingTopicIfIdle below cannot
+	// prematurely mark the topic idle or consume a one-shot subtopic return hook.
+	draining := e.isDraining()
+	onSlotDrained := e.getOnSlotDrained()
+	for _, sl := range abandonedSlots {
+		if draining {
+			e.mu.Lock()
+			if e.handover.draining {
+				e.recordDrainedDuringHandoverLocked(sl.topicID, sl.agentID, sl.messageID, sl.channel, sl.returnToAgentID, false)
+			}
+			e.mu.Unlock()
 		}
-		e.settleWorkingTopicIfIdle(topicID)
+		if !sl.delegated {
+			e.reconcileCompletedUpstreamSlot(sl.topicID, sl.agentID, sl.messageID, sl.channel, sl.returnToAgentID)
+		}
+		if draining && onSlotDrained != nil {
+			onSlotDrained(sl.topicID, sl.agentID, sl.messageID)
+		}
 	}
-	// Every abandoned topic just changed shape (interrupted slots or a settled idle):
-	// re-evaluate ingress roots so external subscribers observe the terminal error or
-	// completion. While draining this only advances progress cursors; the terminal
-	// cursor is recorded by RecoverIngressReplies once the handover finishes.
+	// If all abandoned slots had already finalized before bridge EOF, drain queued items
+	// and settle any working topic cleanly when no other local/remote/delegate work remains.
+	if !draining {
+		for _, topicID := range abandonedTopics {
+			e.scheduleDrainTopic(topicID)
+			if _, ok := interruptedSet[topicID]; ok {
+				continue
+			}
+			e.settleWorkingTopicIfIdle(topicID)
+		}
+	}
+	// Every abandoned topic just changed shape (interrupted slots, reconciled delegate,
+	// or a settled idle): re-evaluate ingress roots so external subscribers observe the
+	// terminal error or completion. While draining this only advances progress cursors;
+	// the terminal cursor is recorded by RecoverIngressReplies once the handover finishes.
 	for _, topicID := range abandonedTopics {
 		e.recordIngressReplies(topicID)
 	}
 }
 
-func (e *Engine) clearUpstream(up *upstreamBridge) (abandonedSlots []store.InterruptedSlot, abandonedTopics []string) {
+func (e *Engine) clearUpstream(up *upstreamBridge) (abandonedSlots []drainedUpstreamSlot, abandonedTopics []string, toClose []*remoteSlot) {
 	if up == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	e.mu.Lock()
 	topicSeen := map[string]struct{}{}
-	var toClose []*remoteSlot
 	for k, rs := range up.slots {
-		msgID := ""
+		sl := drainedUpstreamSlot{
+			topicID: k.topicID,
+			agentID: k.agentID,
+			channel: store.ChannelPublic,
+		}
 		if rs != nil {
-			msgID = rs.messageID
+			sl.messageID = rs.messageID
+			sl.channel = normalizeChannel(rs.channel)
+			sl.returnToAgentID = rs.returnToAgentID
+			sl.delegated = rs.delegated
 			toClose = append(toClose, rs)
 		}
-		abandonedSlots = append(abandonedSlots, store.InterruptedSlot{
-			TopicID:   k.topicID,
-			AgentID:   k.agentID,
-			MessageID: msgID,
-		})
+		abandonedSlots = append(abandonedSlots, sl)
 		if _, ok := topicSeen[k.topicID]; !ok {
 			topicSeen[k.topicID] = struct{}{}
 			abandonedTopics = append(abandonedTopics, k.topicID)
@@ -395,15 +414,12 @@ func (e *Engine) clearUpstream(up *upstreamBridge) (abandonedSlots []store.Inter
 	if cancel != nil {
 		cancel()
 	}
-	for _, rs := range toClose {
-		rs.closeDone()
-	}
 	for _, sl := range abandonedSlots {
-		if sl.MessageID != "" {
-			e.unregisterStream(sl.MessageID)
+		if sl.messageID != "" {
+			e.unregisterStream(sl.messageID)
 		}
 	}
-	return abandonedSlots, abandonedTopics
+	return abandonedSlots, abandonedTopics, toClose
 }
 
 func (e *Engine) seedRemoteStream(messageID string) {

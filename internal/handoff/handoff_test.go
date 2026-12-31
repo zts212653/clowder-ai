@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -248,5 +249,87 @@ func TestDrainBridgeEventsAndControl(t *testing.T) {
 	}
 	if len(h.canceled) != 1 || h.canceled[0].TopicID != "t1" {
 		t.Fatalf("unexpected canceled calls: %+v", h.canceled)
+	}
+}
+
+func TestBridgeServerPreservesControlEventsUnderSSEFloodAndWaitsFlush(t *testing.T) {
+	t.Parallel()
+	dir, err := sockDir()
+	if err != nil {
+		t.Fatalf("sockDir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	bs, err := StartBridgeServer(filepath.Join(dir, "b"), nil)
+	if err != nil {
+		t.Fatalf("StartBridgeServer: %v", err)
+	}
+	defer bs.Close()
+
+	// Emit control events before and interleaved with >512 SSE deltas while no subscriber is connected.
+	bs.Emit(BridgeEvent{Kind: "delegate", TopicID: "t1", SpeakerID: "cat1", ReplyMsgID: "m1", ReturnToAgentID: "lead"})
+	for range maxBridgeBacklog + 120 {
+		bs.Emit(BridgeEvent{Kind: "sse", TopicID: "t1", EventType: "delta", EventData: json.RawMessage(`{"text":"x"}`)})
+	}
+	bs.Emit(BridgeEvent{Kind: "slot_drained", TopicID: "t1", AgentID: "cat1", MessageID: "m1"})
+	for range 40 {
+		bs.Emit(BridgeEvent{Kind: "sse", TopicID: "t1", EventType: "delta", EventData: json.RawMessage(`{"text":"y"}`)})
+	}
+
+	flushed := make(chan struct{})
+	go func() {
+		bs.WaitFlushed(3 * time.Second)
+		close(flushed)
+	}()
+	select {
+	case <-flushed:
+		t.Fatal("WaitFlushed returned before any subscriber claimed backlog")
+	case <-time.After(40 * time.Millisecond):
+	}
+
+	bc := NewBridgeClient(bs.SockPath())
+	defer bc.Close()
+	var mu sync.Mutex
+	var got []BridgeEvent
+	doneCh, err := bc.SubscribeEvents(context.Background(), func(ev BridgeEvent) {
+		mu.Lock()
+		got = append(got, ev)
+		mu.Unlock()
+	})
+	if err != nil {
+		t.Fatalf("SubscribeEvents: %v", err)
+	}
+
+	select {
+	case <-flushed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("WaitFlushed did not unblock after subscriber connected")
+	}
+
+	// Verify slow-subscriber buffer also preserves control events under SSE flood.
+	var slowBuf []BridgeEvent
+	slowBuf = appendBridgeEvent(slowBuf, BridgeEvent{Kind: "delegate", ReplyMsgID: "m2"}, maxBridgeSubBuffer)
+	for range maxBridgeSubBuffer + 60 {
+		slowBuf = appendBridgeEvent(slowBuf, BridgeEvent{Kind: "sse", EventType: "delta"}, maxBridgeSubBuffer)
+	}
+	slowBuf = appendBridgeEvent(slowBuf, BridgeEvent{Kind: "slot_drained", MessageID: "m2"}, maxBridgeSubBuffer)
+	if len(slowBuf) != maxBridgeSubBuffer || slowBuf[0].Kind != "delegate" || slowBuf[len(slowBuf)-1].Kind != "slot_drained" {
+		t.Fatalf("slow-subscriber buffer evicted control events: len=%d first=%+v last=%+v", len(slowBuf), slowBuf[0], slowBuf[len(slowBuf)-1])
+	}
+
+	bs.Close()
+	if err := <-doneCh; err != nil {
+		t.Fatalf("stream error: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	var ctrl []BridgeEvent
+	for _, ev := range got {
+		if ev.Kind != "sse" {
+			ctrl = append(ctrl, ev)
+		}
+	}
+	if len(ctrl) != 2 || ctrl[0].Kind != "delegate" || ctrl[0].ReplyMsgID != "m1" || ctrl[0].ReturnToAgentID != "lead" || ctrl[1].Kind != "slot_drained" || ctrl[1].MessageID != "m1" {
+		t.Fatalf("control events lost or reordered under SSE flood: %+v (total received=%d)", ctrl, len(got))
 	}
 }

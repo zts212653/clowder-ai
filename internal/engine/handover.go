@@ -14,12 +14,14 @@ import (
 )
 
 type remoteSlot struct {
-	upstreamID int
-	messageID  string
-	channel    store.MessageChannel
-	client     *handoff.BridgeClient
-	done       chan struct{}
-	doneOnce   sync.Once
+	upstreamID      int
+	messageID       string
+	channel         store.MessageChannel
+	returnToAgentID string
+	delegated       bool
+	client          *handoff.BridgeClient
+	done            chan struct{}
+	doneOnce        sync.Once
 }
 
 func (rs *remoteSlot) closeDone() {
@@ -50,10 +52,11 @@ func (e *Engine) localActiveSlotsLocked() []handoff.ActiveSlot {
 	for k, s := range e.slots {
 		if s != nil && s.busy {
 			out = append(out, handoff.ActiveSlot{
-				TopicID:   k.topicID,
-				AgentID:   k.agentID,
-				MessageID: s.activeMsgID,
-				Channel:   string(s.effectiveChannel()),
+				TopicID:         k.topicID,
+				AgentID:         k.agentID,
+				MessageID:       s.activeMsgID,
+				Channel:         string(s.effectiveChannel()),
+				ReturnToAgentID: s.activeReturnTo,
 			})
 		}
 	}
@@ -77,10 +80,11 @@ func (e *Engine) activeSlotsLocked() []handoff.ActiveSlot {
 				continue
 			}
 			out = append(out, handoff.ActiveSlot{
-				TopicID:   k.topicID,
-				AgentID:   k.agentID,
-				MessageID: rs.messageID,
-				Channel:   string(normalizeChannel(rs.channel)),
+				TopicID:         k.topicID,
+				AgentID:         k.agentID,
+				MessageID:       rs.messageID,
+				Channel:         string(normalizeChannel(rs.channel)),
+				ReturnToAgentID: rs.returnToAgentID,
 			})
 		}
 	}
@@ -88,12 +92,29 @@ func (e *Engine) activeSlotsLocked() []handoff.ActiveSlot {
 	return out
 }
 
-// SnapshotHandover atomically captures both locally executing slots and any still-draining
-// upstream bridges so chained hot handovers preserve multi-generation in-flight turns.
+// SnapshotHandover atomically captures both locally executing slots (plus any
+// slots that finished after EnterDrainMode and await successor post-completion)
+// and any still-draining upstream bridges so chained hot handovers preserve
+// multi-generation in-flight turns without dropping post-completion actions.
 func (e *Engine) SnapshotHandover() ([]handoff.ActiveSlot, []handoff.UpstreamBridge) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	local := e.localActiveSlotsLocked()
+	if len(e.handover.drainedDuringHandover) > 0 {
+		seen := make(map[slotKey]struct{}, len(local))
+		for _, sl := range local {
+			seen[slotKey{topicID: sl.TopicID, agentID: sl.AgentID}] = struct{}{}
+		}
+		for _, sl := range e.handover.drainedDuringHandover {
+			key := slotKey{topicID: sl.TopicID, agentID: sl.AgentID}
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			local = append(local, sl)
+		}
+		sortActiveSlots(local)
+	}
 	var upstreams []handoff.UpstreamBridge
 	for _, up := range e.handover.upstreams {
 		if up == nil {
@@ -108,10 +129,11 @@ func (e *Engine) SnapshotHandover() ([]handoff.ActiveSlot, []handoff.UpstreamBri
 				continue
 			}
 			slots = append(slots, handoff.ActiveSlot{
-				TopicID:   k.topicID,
-				AgentID:   k.agentID,
-				MessageID: rs.messageID,
-				Channel:   string(normalizeChannel(rs.channel)),
+				TopicID:         k.topicID,
+				AgentID:         k.agentID,
+				MessageID:       rs.messageID,
+				Channel:         string(normalizeChannel(rs.channel)),
+				ReturnToAgentID: rs.returnToAgentID,
 			})
 		}
 		if len(slots) == 0 {
@@ -124,6 +146,34 @@ func (e *Engine) SnapshotHandover() ([]handoff.ActiveSlot, []handoff.UpstreamBri
 		})
 	}
 	return local, upstreams
+}
+
+func (e *Engine) recordDrainedDuringHandoverLocked(topicID, agentID, msgID string, ch store.MessageChannel, returnTo string, fromDelegate bool) {
+	if topicID == "" || agentID == "" {
+		return
+	}
+	for i := range e.handover.drainedDuringHandover {
+		cur := &e.handover.drainedDuringHandover[i]
+		if cur.TopicID == topicID && cur.AgentID == agentID {
+			if fromDelegate || cur.MessageID == "" {
+				cur.MessageID = msgID
+			}
+			if ch != "" {
+				cur.Channel = string(normalizeChannel(ch))
+			}
+			if returnTo != "" {
+				cur.ReturnToAgentID = returnTo
+			}
+			return
+		}
+	}
+	e.handover.drainedDuringHandover = append(e.handover.drainedDuringHandover, handoff.ActiveSlot{
+		TopicID:         topicID,
+		AgentID:         agentID,
+		MessageID:       msgID,
+		Channel:         string(normalizeChannel(ch)),
+		ReturnToAgentID: returnTo,
+	})
 }
 
 func sortActiveSlots(slots []handoff.ActiveSlot) {
@@ -182,6 +232,7 @@ func (e *Engine) activeTopicIDsLocked() []string {
 func (e *Engine) EnterDrainMode(bridge *handoff.BridgeServer) {
 	e.mu.Lock()
 	e.handover.draining = true
+	e.handover.drainedDuringHandover = nil
 	e.handover.onSlotDrained = func(topicID, agentID, msgID string) {
 		if bridge != nil {
 			bridge.Emit(handoff.BridgeEvent{
@@ -192,13 +243,19 @@ func (e *Engine) EnterDrainMode(bridge *handoff.BridgeServer) {
 			})
 		}
 	}
-	e.handover.onDelegate = func(topicID, speakerID, replyMsgID string) {
+	e.handover.onDelegate = func(topicID, speakerID, replyMsgID, returnToAgentID string) {
+		e.mu.Lock()
+		if e.handover.draining {
+			e.recordDrainedDuringHandoverLocked(topicID, speakerID, replyMsgID, store.ChannelPublic, returnToAgentID, true)
+		}
+		e.mu.Unlock()
 		if bridge != nil {
 			bridge.Emit(handoff.BridgeEvent{
-				Kind:       "delegate",
-				TopicID:    topicID,
-				SpeakerID:  speakerID,
-				ReplyMsgID: replyMsgID,
+				Kind:            "delegate",
+				TopicID:         topicID,
+				SpeakerID:       speakerID,
+				ReplyMsgID:      replyMsgID,
+				ReturnToAgentID: returnToAgentID,
 			})
 		}
 	}
@@ -222,14 +279,24 @@ func (e *Engine) EnterDrainMode(bridge *handoff.BridgeServer) {
 	}
 }
 
-// ExitDrainMode reverts EnterDrainMode if a handover fails before the successor takes over.
+// ExitDrainMode reverts EnterDrainMode if a handover fails before the successor takes over,
+// reconciling any turns that finished and deferred post-completion during the failed attempt.
 func (e *Engine) ExitDrainMode() {
 	e.broker.SetTap(nil)
 	e.mu.Lock()
+	pending := e.handover.drainedDuringHandover
+	e.handover.drainedDuringHandover = nil
 	e.handover.draining = false
 	e.handover.onSlotDrained = nil
 	e.handover.onDelegate = nil
 	e.mu.Unlock()
+
+	if e.isStopping() {
+		return
+	}
+	for _, sl := range pending {
+		e.reconcileCompletedUpstreamSlot(sl.TopicID, sl.AgentID, sl.MessageID, normalizeChannel(store.MessageChannel(sl.Channel)), sl.ReturnToAgentID)
+	}
 }
 
 // NewDrainBridgeHandler returns a handoff.BridgeHandler backed by this engine
@@ -347,7 +414,7 @@ func (e *Engine) getOnSlotDrained() func(topicID, agentID, msgID string) {
 	return e.handover.onSlotDrained
 }
 
-func (e *Engine) getOnDelegate() func(topicID, speakerID, replyMsgID string) {
+func (e *Engine) getOnDelegate() func(topicID, speakerID, replyMsgID, returnToAgentID string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.handover.onDelegate

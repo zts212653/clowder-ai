@@ -24,6 +24,11 @@ type BridgeHandler interface {
 	QueueHandoff(ctx context.Context, req HandoffRequest) HandoffResponse
 }
 
+type bridgeSub struct {
+	buf    []BridgeEvent
+	notify chan struct{}
+}
+
 // BridgeServer runs on a private Unix socket in the draining predecessor, streaming
 // live SSE/drain events to the successor and accepting Steer/Cancel control calls.
 type BridgeServer struct {
@@ -31,15 +36,44 @@ type BridgeServer struct {
 	ln   net.Listener
 	srv  *http.Server
 
-	mu       sync.Mutex
-	closed   bool
-	backlog  []BridgeEvent
-	subs     map[chan BridgeEvent]struct{}
-	stopCh   chan struct{}
-	stopOnce sync.Once
+	mu               sync.Mutex
+	closed           bool
+	backlog          []BridgeEvent
+	backlogDrainedCh chan struct{}
+	subs             map[*bridgeSub]struct{}
+	stopCh           chan struct{}
+	stopOnce         sync.Once
 }
 
-const maxBridgeBacklog = 512
+const (
+	maxBridgeBacklog   = 512
+	maxBridgeSubBuffer = 256
+)
+
+func firstSSEIndex(buf []BridgeEvent) int {
+	for i := range buf {
+		if buf[i].Kind == "sse" {
+			return i
+		}
+	}
+	return -1
+}
+
+// appendBridgeEvent appends ev while bounding ephemeral SSE growth.
+// Control events ("delegate", "slot_drained") are never evicted or dropped.
+func appendBridgeEvent(buf []BridgeEvent, ev BridgeEvent, maxEvents int) []BridgeEvent {
+	if len(buf) >= maxEvents {
+		if idx := firstSSEIndex(buf); idx >= 0 {
+			copy(buf[idx:], buf[idx+1:])
+			buf[len(buf)-1] = ev
+			return buf
+		}
+		if ev.Kind == "sse" {
+			return buf
+		}
+	}
+	return append(buf, ev)
+}
 
 // StartBridgeServer binds a Unix socket at sockPath and serves drain bridge endpoints.
 func StartBridgeServer(sockPath string, handler BridgeHandler) (*BridgeServer, error) {
@@ -53,7 +87,7 @@ func StartBridgeServer(sockPath string, handler BridgeHandler) (*BridgeServer, e
 	bs := &BridgeServer{
 		sock:   sockPath,
 		ln:     ln,
-		subs:   map[chan BridgeEvent]struct{}{},
+		subs:   map[*bridgeSub]struct{}{},
 		stopCh: make(chan struct{}),
 	}
 
@@ -131,30 +165,41 @@ func (bs *BridgeServer) Emit(ev BridgeEvent) {
 		return
 	}
 	if len(bs.subs) == 0 {
-		if len(bs.backlog) >= maxBridgeBacklog {
-			// Keep the newest events while preserving drain/delegate control messages.
-			bs.backlog = append(bs.backlog[1:], ev)
-		} else {
-			bs.backlog = append(bs.backlog, ev)
-		}
+		bs.backlog = appendBridgeEvent(bs.backlog, ev, maxBridgeBacklog)
 		return
 	}
-	for ch := range bs.subs {
+	for sub := range bs.subs {
+		sub.buf = appendBridgeEvent(sub.buf, ev, maxBridgeSubBuffer)
 		select {
-		case ch <- ev:
+		case sub.notify <- struct{}{}:
 		default:
-			// Slow subscriber; for control events, make room by dropping oldest delta if possible.
-			if ev.Kind != "sse" {
-				select {
-				case <-ch:
-				default:
-				}
-				select {
-				case ch <- ev:
-				default:
-				}
-			}
 		}
+	}
+}
+
+// WaitFlushed waits up to timeout for a successor subscriber to claim any
+// buffered backlog events before the draining predecessor closes the bridge.
+func (bs *BridgeServer) WaitFlushed(timeout time.Duration) {
+	if bs == nil || timeout <= 0 {
+		return
+	}
+	bs.mu.Lock()
+	if bs.closed || len(bs.backlog) == 0 {
+		bs.mu.Unlock()
+		return
+	}
+	if bs.backlogDrainedCh == nil {
+		bs.backlogDrainedCh = make(chan struct{})
+	}
+	ch := bs.backlogDrainedCh
+	bs.mu.Unlock()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-ch:
+	case <-bs.stopCh:
+	case <-timer.C:
 	}
 }
 
@@ -165,7 +210,7 @@ func (bs *BridgeServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ch := make(chan BridgeEvent, 256)
+	sub := &bridgeSub{notify: make(chan struct{}, 1)}
 	bs.mu.Lock()
 	if bs.closed {
 		bs.mu.Unlock()
@@ -173,12 +218,16 @@ func (bs *BridgeServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	initial := bs.backlog
 	bs.backlog = nil
-	bs.subs[ch] = struct{}{}
+	if bs.backlogDrainedCh != nil {
+		close(bs.backlogDrainedCh)
+		bs.backlogDrainedCh = nil
+	}
+	bs.subs[sub] = struct{}{}
 	bs.mu.Unlock()
 
 	defer func() {
 		bs.mu.Lock()
-		delete(bs.subs, ch)
+		delete(bs.subs, sub)
 		bs.mu.Unlock()
 	}()
 
@@ -206,26 +255,39 @@ func (bs *BridgeServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	popBatch := func() []BridgeEvent {
+		bs.mu.Lock()
+		if len(sub.buf) == 0 {
+			bs.mu.Unlock()
+			return nil
+		}
+		batch := sub.buf
+		sub.buf = nil
+		bs.mu.Unlock()
+		return batch
+	}
+
 	for {
+		if batch := popBatch(); len(batch) > 0 {
+			for _, ev := range batch {
+				if !writeEv(ev) {
+					return
+				}
+			}
+			continue
+		}
 		select {
 		case <-r.Context().Done():
 			return
 		case <-bs.stopCh:
-			// Drain any final queued control events before closing stream.
-			for {
-				select {
-				case ev := <-ch:
-					if !writeEv(ev) {
-						return
-					}
-				default:
+			// Drain any final queued events before closing stream.
+			for _, ev := range popBatch() {
+				if !writeEv(ev) {
 					return
 				}
 			}
-		case ev := <-ch:
-			if !writeEv(ev) {
-				return
-			}
+			return
+		case <-sub.notify:
 		}
 	}
 }
@@ -267,9 +329,10 @@ type BridgeClient struct {
 func NewBridgeClient(sockPath string) *BridgeClient {
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
+			d := net.Dialer{Timeout: 3 * time.Second}
 			return d.DialContext(ctx, "unix", sockPath)
 		},
+		ResponseHeaderTimeout: 6 * time.Second,
 	}
 	return &BridgeClient{
 		sock:      sockPath,

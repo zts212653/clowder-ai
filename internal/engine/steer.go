@@ -231,7 +231,7 @@ func (tr *turnRunner) tryRecoverUnansweredHumanSteer(tailMsg store.Message, unan
 	_ = e.store.UnmarkMessagesSeen(ctx, task.topicID, tr.agent.ID, unmarkIDs)
 	if draining {
 		if onDel := e.getOnDelegate(); onDel != nil {
-			onDel(task.topicID, tr.agent.ID, steerMsg.ID)
+			onDel(task.topicID, tr.agent.ID, steerMsg.ID, task.returnToAgentID)
 			return true
 		}
 		return false

@@ -320,7 +320,7 @@ func (e *Engine) continueEndlessIfActive(topicID, finishingAgentID string, reply
 	if e.isDraining() {
 		if reply != nil && reply.ID != "" {
 			if onDel := e.getOnDelegate(); onDel != nil {
-				onDel(topicID, finishingAgentID, reply.ID)
+				onDel(topicID, finishingAgentID, reply.ID, "")
 				return true
 			}
 		}

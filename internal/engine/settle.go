@@ -37,9 +37,9 @@ func (e *Engine) resolveSingleHandoffReturnTarget(topicID, speakerID string, rep
 	return "", nil
 }
 
-func (e *Engine) maybeReturnSingleHandoff(topicID string, speaker store.Agent, reply store.Message, agents []store.Agent, explicitReturn string, suppressReturn bool) bool {
+func (e *Engine) maybeReturnSingleHandoffWithErr(topicID string, speaker store.Agent, reply store.Message, agents []store.Agent, explicitReturn string, suppressReturn bool) (bool, string, error) {
 	if suppressReturn || strings.TrimSpace(reply.PingReason) != "" {
-		return false
+		return false, "", nil
 	}
 	liveAgents := agents
 	if fresh, err := e.listResolvedAgents(context.Background()); err == nil && len(fresh) > 0 {
@@ -54,21 +54,21 @@ func (e *Engine) maybeReturnSingleHandoff(topicID string, speaker store.Agent, r
 			}
 			e.publishSystemNotice(topicID, fmt.Sprintf("@%s 当前%s，已跳过自动回传", matched.DisplayName, reason))
 		}
-		return false
+		return false, "", nil
 	}
 	if e.isDraining() {
 		if onDel := e.getOnDelegate(); onDel != nil {
-			onDel(topicID, speaker.ID, reply.ID)
-			return true
+			onDel(topicID, speaker.ID, reply.ID, returnTo)
+			return true, "", nil
 		}
 	}
 	e.resetEndlessNoToolStreak(topicID)
 	returnGoal := fmt.Sprintf("验收 %s 的产出，决定下一步推进或向人类统一汇报", speaker.DisplayName)
 	applog.Info("engine", "handoff.return", "topic", applog.ShortID(topicID), "from", speaker.ID, "to", returnTo, "hop", reply.HopDepth+1)
 	if err := e.dispatchHandoffReturn(topicID, returnTo, speaker.DisplayName, returnGoal, reply, reply.HopDepth+1); err != nil {
-		e.reportDeliveryFailure(topicID, fmt.Sprintf("回传 @%s 失败", returnTo), err, speaker.ID)
+		return true, fmt.Sprintf("回传 @%s 失败", returnTo), err
 	}
-	return true
+	return true, "", nil
 }
 
 func (e *Engine) reportDeliveryFailure(topicID, what string, err error, excludeAgentID string, idleKnown ...bool) {
@@ -159,19 +159,18 @@ func (e *Engine) dispatchHandoffReturn(topicID, returnTo, senderName, returnGoal
 	)
 }
 
-func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Agent, reply store.Message, agents []store.Agent, returnToAgentID string, suppressReturn bool) {
+func (e *Engine) dispatchPostCompletionExplicit(topicID string, speaker store.Agent, reply store.Message, agents []store.Agent, returnToAgentID string, suppressReturn bool) (handled bool, failWhat string, failErr error) {
 	// Explicit actions.
 	if reply.Action != nil {
 		switch reply.Action.Action {
 		case "handoff":
 			if len(reply.Action.Targets) == 0 {
-				e.settleTopicWhenIdleWithReply(topicID, speaker.ID, "", &reply)
-				return
+				return false, "", nil
 			}
 			if e.isDraining() {
 				if onDel := e.getOnDelegate(); onDel != nil {
-					onDel(topicID, speaker.ID, reply.ID)
-					return
+					onDel(topicID, speaker.ID, reply.ID, "")
+					return true, "", nil
 				}
 			}
 			applog.Info("engine", "handoff", "topic", applog.ShortID(topicID), "from", speaker.ID, "to", reply.Action.Targets[0], "mode", "handoff", "hop", reply.HopDepth+1)
@@ -197,18 +196,17 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 				fmt.Sprintf("enqueue handoff to %s", handoffTarget),
 				"",
 			); err != nil {
-				e.reportDeliveryFailure(topicID, fmt.Sprintf("交接 @%s 失败", handoffTarget), err, speaker.ID)
+				return true, fmt.Sprintf("交接 @%s 失败", handoffTarget), err
 			}
-			return
+			return true, "", nil
 		case "parallel":
 			if len(reply.Action.Targets) == 0 {
-				e.settleTopicWhenIdleWithReply(topicID, speaker.ID, "", &reply)
-				return
+				return false, "", nil
 			}
 			if e.isDraining() {
 				if onDel := e.getOnDelegate(); onDel != nil {
-					onDel(topicID, speaker.ID, reply.ID)
-					return
+					onDel(topicID, speaker.ID, reply.ID, "")
+					return true, "", nil
 				}
 			}
 			then := strings.TrimSpace(reply.Action.ThenNotify)
@@ -217,7 +215,7 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 			}
 			applog.Info("engine", "handoff", "topic", applog.ShortID(topicID), "from", speaker.ID, "to", strings.Join(reply.Action.Targets, ","), "mode", "parallel", "then", then, "hop", reply.HopDepth+1)
 			e.resetEndlessNoToolStreak(topicID)
-			_ = e.dispatch(dispatchRequest{
+			if err := e.dispatch(dispatchRequest{
 				topicID:        topicID,
 				targets:        reply.Action.Targets,
 				mode:           ModeIdeate,
@@ -227,13 +225,25 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 				hopDepth:       reply.HopDepth + 1,
 				thenNotify:     then,
 				dispatches:     reply.Action.Dispatches,
-			})
-			return
+			}); err != nil {
+				return true, fmt.Sprintf("并行交接 %s 失败", strings.Join(reply.Action.Targets, "、")), err
+			}
+			return true, "", nil
 		}
 	}
 
 	// Single-target handoff with --then auto-returns control to coordinator/caller on clean finish.
-	if e.maybeReturnSingleHandoff(topicID, speaker, reply, agents, returnToAgentID, suppressReturn) {
+	if handled, failWhat, failErr := e.maybeReturnSingleHandoffWithErr(topicID, speaker, reply, agents, returnToAgentID, suppressReturn); handled {
+		return true, failWhat, failErr
+	}
+	return false, "", nil
+}
+
+func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Agent, reply store.Message, agents []store.Agent, returnToAgentID string, suppressReturn bool) {
+	if handled, failWhat, failErr := e.dispatchPostCompletionExplicit(topicID, speaker, reply, agents, returnToAgentID, suppressReturn); handled {
+		if failErr != nil {
+			e.reportDeliveryFailure(topicID, failWhat, failErr, speaker.ID)
+		}
 		return
 	}
 
@@ -245,7 +255,7 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 }
 
 func (e *Engine) topicHasBusyLocked(topicID, excludeAgentID string) bool {
-	if e.slotCoord.pendingParallelFinals[topicID] > 0 {
+	if e.slotCoord.pendingParallelFinals[topicID] > 0 || e.handover.pendingDelegates[topicID] > 0 {
 		return true
 	}
 	for k, s := range e.slots {
@@ -337,8 +347,16 @@ func (e *Engine) settleTopicWhenIdle(topicID, finishingAgentID, fallbackNote str
 
 func (e *Engine) settleTopicWhenIdleWithReply(topicID, finishingAgentID, fallbackNote string, replyHint *store.Message) {
 	e.mu.Lock()
+	draining := e.handover.draining
+	onDel := e.handover.onDelegate
 	otherBusy := e.topicHasBusyLocked(topicID, finishingAgentID)
 	e.mu.Unlock()
+	if draining {
+		if !otherBusy && onDel != nil && replyHint != nil && replyHint.ID != "" {
+			onDel(topicID, finishingAgentID, replyHint.ID, "")
+		}
+		return
+	}
 
 	ctx := context.Background()
 	tp, err := e.store.GetTopic(ctx, topicID)
