@@ -576,8 +576,12 @@ async function runWeb(opts, budget) {
   const s = parsed.summary;
   console.log(`[test-budget-counts:web] passed=${s.passed ?? "null"} skipped=${s.skipped ?? "null"} failed=${s.failed ?? "null"}`);
   if (opts.githubSummary) appendGithubSummary("web", evalRes, totalSec);
-  if (exitCode !== 0) process.exit(exitCode);
-  if (opts.enforce && !evalRes.passed) process.exit(1);
+  // Same as runGo: let the failure log drain instead of cutting it off with process.exit().
+  if (exitCode !== 0) {
+    process.exitCode = exitCode;
+    return;
+  }
+  if (opts.enforce && !evalRes.passed) process.exitCode = 1;
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
