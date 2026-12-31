@@ -1,3 +1,4 @@
+import { DocumentSave } from './DocumentSave';
 import { common, wantAgent } from '@kit.AbilityKit';
 import { webview } from '@kit.ArkWeb';
 import { BusinessError, deviceInfo, power } from '@kit.BasicServicesKit';
@@ -18,7 +19,27 @@ export class Phone {
   private selecting: boolean = false;
   private pendingAlert: boolean = false;
 
+  private save: DocumentSave = new DocumentSave();
+  private actionsReady: boolean = false;
+  private backRequested: number = 0;
+
+  back(): boolean {
+    if (!this.actionsReady || !this.port) return false;
+    const now = Date.now();
+    if (now - this.backRequested < 800) return true;
+    try {
+      this.backRequested = now;
+      this.port.postMessageEvent('back');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   close(): void {
+    this.actionsReady = false;
+    this.backRequested = 0;
+    this.save.close();
     const port = this.port;
     this.port = undefined;
     try {
@@ -33,6 +54,7 @@ export class Phone {
       this.close();
       if (!isHome(controller.getUrl())) return;
       const ports = controller.createWebMessagePorts();
+      this.save = new DocumentSave();
       this.port = ports[0];
       ports[0].onMessageEvent((msg) => {
         if (ports[0] !== this.port) return;
@@ -50,6 +72,51 @@ export class Phone {
     port: webview.WebMessagePort, controller: webview.WebviewController): Promise<void> {
     try {
       if (!isHome(controller.getUrl())) return;
+      if (msg === 'actions-v1') {
+        // Keep system back enabled until the current document answers our offer.
+        this.actionsReady = true;
+        return;
+      }
+      if (msg === 'handled' || msg === 'root') {
+        const pending = this.backRequested;
+        this.backRequested = 0;
+        if (msg === 'root' && !Phone.background && pending && Date.now() - pending < 800) {
+          await ctx.moveAbilityToBackground();
+        }
+        return;
+      }
+      if (typeof msg !== 'string' || msg.startsWith('save:') || msg === 'abort-save') {
+        if (Phone.background && typeof msg === 'string' && msg.startsWith('save:')) {
+          port.postMessageEvent('save-error');
+          return;
+        }
+        await this.save.handle(msg, ctx, port);
+        return;
+      }
+      if (msg.startsWith('open:') && !Phone.background) {
+        const url = msg.substring(5);
+        try {
+          if (url.length > 4096) throw new Error('blocked');
+          const decoded = decodeURIComponent(url);
+          if (/[\x00-\x1f\x7f-\x9f\\]|pairSecret|[?#&]pair=/i.test(decoded)) throw new Error('blocked');
+          const isPhone = /^tel:\+?\d{1,24}$/.test(url);
+          const isMail = url.startsWith('mailto:') && /^mailto:[^\s/?#@:,]+@[^\s/?#@:,]+(?:\?[^#]*)?$/.test(decoded);
+          if (isPhone || isMail) {
+            // Display the number or draft in its handler. Never place a call or send mail.
+            await ctx.startAbility({ action: 'ohos.want.action.viewData', uri: url });
+          } else {
+            if (!/^https?:\/\/[^/?#]+/i.test(url) || / /.test(url) || /@/.test(url.split('/')[2]) ||
+              /^https?:\/\/clowder\.localhost\.?([:/?#]|$)/i.test(url)) throw new Error('blocked');
+            await ctx.openLink(url);
+          }
+        } catch (err) {
+          // viewData already opens the system "no available app" sheet.
+          const noHandler = (err as BusinessError).code === 16000019 &&
+            (url.startsWith('mailto:') || url.startsWith('tel:'));
+          if (!noHandler && this.port === port) port.postMessageEvent('open-error');
+        }
+        return;
+      }
       if ((msg === 'scan' || msg === 'album') && !this.scanning && !Phone.background) {
         this.scanning = true;
         let reply = 'cancel';
@@ -76,6 +143,7 @@ export class Phone {
         }
         if (this.port === port) port.postMessageEvent(reply);
       } else if (msg === 'enable' || msg === 'status') {
+        if (!this.actionsReady) port.postMessageEvent('actions-v1');
         if (msg === 'enable' && !Phone.background) {
           try {
             await notificationManager.requestEnableNotification(ctx);
