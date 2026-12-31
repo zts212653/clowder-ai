@@ -849,6 +849,21 @@ test("mobile topic session echoes sent messages and preserves live view & cache 
   }
 });
 
+test("withViteSSR isolates consecutive runs and evaluates a module once within a same-millisecond run", async (t) => {
+  const load = () => withViteSSR(async (vite) => {
+    const first = await vite.ssrLoadModule("/src/lib/harmonyBridge.ts");
+    await vite.ssrLoadModule("/src/lib/relayClientHelpers.ts");
+    const second = await vite.ssrLoadModule("/src/lib/harmonyBridge.ts");
+    return [first, second] as const;
+  });
+  const [warm] = await load();
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const [first, second] = await load();
+  assert.notEqual(first, warm);
+  assert.equal(first, second);
+});
+
 test("Harmony isolates the first HTML read, retries failures and renews the frame on reconnect or refresh", async () => {
   const dom = createMinimalReactDom();
   const restore = dom.install();
