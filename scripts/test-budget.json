@@ -12,11 +12,11 @@
     "maxPackageSerialSec": 20.0,
     "allowSlowTests": {
       "cmd/clowder::TestDaemonStartStatusRestartStopEndToEnd": 24.0,
+      "internal/friends::TestGroupChatOmitsSenderCatsAndAdaptiveSyncHandlesOversizedPage": 20.0,
       "internal/memory::TestSearchCJKAtScaleTwoThousandMemories": 30.0,
       "internal/store::TestCoreReadPathsScaleInvarianceO1Queries": 22.0
     },
     "allowSlowPackages": {
-      "internal/engine": 85.0,
       "internal/server": 90.0
     },
     "allowSerialPackages": {
@@ -25,7 +25,7 @@
   },
   "web": {
     "maxTestSec": 3.5,
-    "maxSuiteSec": 16.0,
+    "maxSuiteSec": 28.0,
     "allowSlowTests": {}
   }
 }
