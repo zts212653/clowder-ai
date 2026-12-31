@@ -419,7 +419,7 @@ function NormalTopbarCrumb({
         <button
           type="button"
           className="title-btn"
-          title={L("点击重命名话题", "Click to rename topic")}
+          title={L("重命名话题", "Rename topic")}
           onClick={() => {
             setTitleDraft(topic.title);
             setEditingTitle(true);

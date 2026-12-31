@@ -125,7 +125,7 @@ export function SidebarFilterChips({
             <button
               type="button"
               className="sb-filter-chip"
-              title={L("点击移除状态筛选", "Click to remove status filter")}
+              title={L("移除状态筛选", "Remove status filter")}
               onClick={() => onToggleStatus(filter.status as Exclude<TopicStatusFilter, "">)}
             >
               {m.dot && <span className="dot sb-chip-dot" style={{ background: m.dot }} />}
@@ -149,7 +149,7 @@ export function SidebarFilterChips({
             key={pid}
             type="button"
             className="sb-filter-chip"
-            title={L("点击移除项目筛选", "Click to remove project filter")}
+            title={L("移除项目筛选", "Remove project filter")}
             onClick={() => onToggleProject(pid)}
           >
             {pid === NO_PROJECT_FILTER ? <Inbox size={11} /> : <Folder size={11} />}
@@ -169,7 +169,7 @@ export function SidebarFilterChips({
             key={aid}
             type="button"
             className="sb-filter-chip"
-            title={L("点击移除成员筛选", "Click to remove member filter")}
+            title={L("移除成员筛选", "Remove member filter")}
             onClick={() => onToggleAgent(aid)}
           >
             <AgentAvatar agent={ag} size={AVATAR_SIZE.chip} />

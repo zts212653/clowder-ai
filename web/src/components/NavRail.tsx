@@ -82,17 +82,17 @@ function buildNavRailTitles(props: NavRailProps, isEn: boolean) {
     worksTitle: isEn
       ? worksCount > 0
         ? `Works · ${worksCount}`
-        : "Works Gallery"
+        : "Works"
       : worksCount > 0
         ? `作品 · ${worksCount}`
-        : "全局作品库",
+        : "作品",
     libraryTitle: isEn
       ? libraryCount > 0
-        ? `Library · ${libraryCount} (Instructions · Skills · MCP)`
-        : "Library (Instructions · Skills · MCP)"
+        ? `Library · ${libraryCount}`
+        : "Library"
       : libraryCount > 0
-        ? `资源库 · ${libraryCount}（指令集 · Skills · MCP）`
-        : "资源库（指令集 · Skills · MCP）",
+        ? `资源库 · ${libraryCount}`
+        : "资源库",
     dataTitle: buildDataNavTitle({ dataCount, dataLivePulse }, isEn),
     schedulesTitle: buildSchedulesNavTitle(
       { schedulesCount, schedulesRunning, schedulesErrorCount },
@@ -114,7 +114,7 @@ function buildNavRailTitles(props: NavRailProps, isEn: boolean) {
         : "Settings"
       : cliUpdatableCount > 0
         ? `设置（${cliUpdatableCount} 个 CLI 有新版本）`
-        : "设置（通用 · 成员 · 账号 · CLI 工具 · 外部事件）",
+        : "设置",
   };
 }
 
@@ -233,7 +233,7 @@ function NavRailTools({
       <button
         type="button"
         className={`nav-rail-btn${props.usageActive ? " is-selected" : ""}`}
-        title={soon ? (isEn ? "Unused quota resets soon" : "有闲置订阅额度即将重置") : isEn ? "Usage, cost & local quotas" : "用量、花费与本机订阅额度"}
+        title={soon ? (isEn ? "Unused quota resets soon" : "有闲置订阅额度即将重置") : t("nav.usage")}
         aria-label={t("nav.usage")}
         aria-current={props.usageActive ? "page" : undefined}
         onClick={props.onOpenUsage}

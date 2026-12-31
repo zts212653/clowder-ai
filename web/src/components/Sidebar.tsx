@@ -252,11 +252,6 @@ function SidebarTopNav({
         onClick={onToggleInbox}
         aria-expanded={inboxActive}
         aria-haspopup="dialog"
-        title={
-          isEn
-            ? "Inbox (approvals · decisions · @mentions · errors)"
-            : "收件箱（待审批 · 方案拍板 · @ 我 · 报错）"
-        }
       >
         <Inbox size={15} strokeWidth={1.8} />
         <span>{t("nav.inbox")}</span>

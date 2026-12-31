@@ -593,7 +593,7 @@ export function EventMessageRow({
             href={evUrl}
             target="_blank"
             rel="noreferrer"
-            title={L(`${evUrl}（右键更多操作）`, `${evUrl} (right-click for more)`)}
+            title={`${evUrl}\n${L("右键更多操作", "Right-click for more")}`}
             onContextMenu={(e) => {
               fileActions?.openLinkContextMenu(e, {
                 url: evUrl,

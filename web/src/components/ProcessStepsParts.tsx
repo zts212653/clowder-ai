@@ -130,15 +130,12 @@ function ToolImageTile({
       void openWebLink(img.url, { allowLocalPath: true });
     }
   };
-  const tooltip = img.path
-    ? L(`${img.path}（点击查看大图）`, `${img.path} (click to zoom)`)
-    : L(`${label}（点击查看大图）`, `${label} (click to zoom)`);
 
   return (
     <button
       type="button"
       className={`ps-media-tile${isSmall ? " is-small" : ""}`}
-      title={tooltip}
+      title={img.path || label}
       aria-label={L(`查看图片 ${label}`, `View image ${label}`)}
       onClick={(e) => {
         e.stopPropagation();

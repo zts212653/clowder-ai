@@ -538,12 +538,6 @@ function InboxDrawerList({
       return (
         <div className="inbox-empty">
           <div className="inbox-empty-title">{L("暂无待办", "All caught up")}</div>
-          <div className="inbox-empty-sub">
-            {L(
-              "所有审批提案、拍板选择与主动 @ 都会汇总在这里，点击即可跳转到原话题处理。",
-              "Approvals, decisions, and @mentions gather here. Click any item to jump straight to its topic.",
-            )}
-          </div>
         </div>
       );
     }
@@ -572,9 +566,6 @@ function InboxDrawerList({
     return (
       <div className="inbox-empty">
         <div className="inbox-empty-title">{L("暂无已处理记录", "No history yet")}</div>
-        <div className="inbox-empty-sub">
-          {L("自动更新以及你批准、拒绝或拍板过的记录会留档在这里。", "Auto-updates and past approvals or decisions will appear here.")}
-        </div>
       </div>
     );
   }

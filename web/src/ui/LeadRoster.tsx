@@ -243,8 +243,8 @@ function LeadSelectedPill({
     ? leadAgent.quotaExhaustedReason || L("额度已耗尽", "Quota exhausted")
     : "";
   const baseTitle = L(
-    `${leadAgent.displayName} 为本话题统筹（平时平等讨论，方案由其统一收口）`,
-    `${leadAgent.displayName} is the Topic Lead (coordinates tasks and drives closure)`,
+    "本话题统筹（负责分工和收口）",
+    "Topic Lead (coordinates tasks and drives closure)",
   );
   return (
     <div

@@ -600,14 +600,8 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
                 viewProps.loadingOlderMessages
                   ? L("正在加载更早记录…", "Loading earlier messages…")
                   : hiddenCount > 0
-                    ? L(
-                        `还有 ${hiddenCount} 条更早记录 · 点击或向上滚动加载`,
-                        `${hiddenCount} earlier messages · click or scroll up to load`,
-                      )
-                    : L(
-                        "加载更早记录 · 点击或向上滚动加载",
-                        "Load earlier messages · click or scroll up",
-                      )
+                    ? L(`还有 ${hiddenCount} 条更早记录`, `${hiddenCount} earlier messages`)
+                    : L("加载更早记录", "Load earlier messages")
               }
             />
           )}
@@ -620,10 +614,7 @@ export function ChatTimelineView(props: ChatTimelineViewProps) {
             <TimelineWindowGate
               gateRef={props.tailGateRef}
               onClick={props.onLoadNewer}
-              label={L(
-                `还有 ${hiddenTailCount} 条更新记录 · 点击或向下滚动加载`,
-                `${hiddenTailCount} newer messages · click or scroll down to load`,
-              )}
+              label={L(`还有 ${hiddenTailCount} 条更新记录`, `${hiddenTailCount} newer messages`)}
             />
           )}
         </div>

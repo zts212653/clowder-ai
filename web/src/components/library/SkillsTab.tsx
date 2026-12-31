@@ -501,10 +501,6 @@ export function SkillsTab({
 
   return (
     <>
-      <p className="lib-intro">
-        {L("统一存放与分发技能目录，点击下方图标可快速切换每个 Agent 的启用状态。", "Store and distribute skill directories in one place. Click agent icons below to toggle per-agent sync.")}
-      </p>
-
       <SkillsToolbar
         skillQuery={skillQuery}
         skillAgentFilter={skillAgentFilter}

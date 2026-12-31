@@ -86,7 +86,7 @@ export function MessageQuoteBar({
       <button
         type="button"
         className={cls}
-        title={L(`点击定位原消息：${senderLabel}${colon}${previewText}`, `Jump to quoted message: ${senderLabel}${colon}${previewText}`)}
+        title={`${senderLabel}${colon}${previewText}`}
         onClick={(e) => {
           e.stopPropagation();
           onJump();

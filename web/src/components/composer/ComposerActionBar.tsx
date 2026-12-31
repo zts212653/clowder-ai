@@ -479,14 +479,14 @@ export function ComposerActionBar(props: ComposerActionBarProps) {
             attachBytesOnly
               ? L("发送文件或图片（支持粘贴或拖拽）", "Send files or images (paste or drag & drop)")
               : L(
-                  "引用本地文件或添加图片（支持直接粘贴文件路径、截图或拖拽）",
-                  "Reference local files or attach images (paste paths, screenshots, or drag & drop)",
+                  "添加文件或图片（支持粘贴或拖拽）",
+                  "Add files or images (paste or drag & drop)",
                 )
           }
           aria-label={
             attachBytesOnly
               ? L("发送文件或图片", "Send files or images")
-              : L("引用本地文件或添加图片", "Reference local files or attach images")
+              : L("添加文件或图片", "Add files or images")
           }
           onClick={props.onPickFilesClick}
         >

@@ -21,11 +21,11 @@ export function buildDataNavTitle(
 
   return isEn
     ? state
-      ? `Data & Memory · ${state} (Shared DB · Long-tail memory · Dream log)`
-      : "Data & Memory (Shared DB · Long-tail memory · Dream log)"
+      ? `Data & Memory · ${state}`
+      : "Data & Memory"
     : state
-      ? `数据与记忆 · ${state}（共享库 · 长尾记忆 · 做梦日志）`
-      : "数据与记忆（共享库 · 长尾记忆 · 做梦日志）";
+      ? `数据与记忆 · ${state}`
+      : "数据与记忆";
 }
 
 export interface FriendsNavStatus {
@@ -64,10 +64,10 @@ export function buildWorkspaceNavTitle(
   return isEn
     ? inboxPendingCount > 0
       ? `Workspace · ${inboxPendingCount} pending`
-      : "Workspace · Topics & Projects"
+      : "Workspace"
     : inboxPendingCount > 0
       ? `工作台 · ${inboxPendingCount} 项待处理`
-      : "工作台 · 话题与项目";
+      : "工作台";
 }
 
 export function buildFriendsNavTitle(
@@ -145,5 +145,5 @@ export function buildSchedulesNavTitle(
         ? `定时任务 · ${errorCount} 项异常`
         : count > 0
           ? `定时任务 · ${count}`
-          : "定时任务（自动唤醒话题与执行记录）";
+          : "定时任务";
 }

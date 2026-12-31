@@ -521,13 +521,12 @@ function TreeCollapsedBadges({
         : row.descendantWorking
           ? L("（含干活中）", " (working)")
           : "";
-  const countTitle = L(`包含 ${n} 个子话题${tag}，点击展开`, `${n} subtopics${tag}, click to expand`);
   return (
     <button
       type="button"
       className={`sb-tree-sub-count${showUrgentCount ? " is-urgent" : row.descendantWorking ? " is-working" : ""}`}
-      title={countTitle}
-      aria-label={countTitle}
+      title={L(`${n} 个子话题${tag}`, `${n} subtopics${tag}`)}
+      aria-label={L(`展开 ${n} 个子话题${tag}`, `Expand ${n} subtopics${tag}`)}
       onClick={(e) => {
         e.stopPropagation();
         onExpand();

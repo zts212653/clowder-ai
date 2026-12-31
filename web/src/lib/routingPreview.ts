@@ -10,6 +10,7 @@ import {
   buildMentionAliasTable,
   findInlineTokensInText,
 } from "./composerHighlight.ts";
+import { isGroupHumanAgent } from "./groupMentions.ts";
 import { tr } from "./i18n.ts";
 import { getCached, setCached, VIEW_CACHE_KEYS } from "./viewCache.ts";
 
@@ -347,6 +348,7 @@ export function summarizeRoutingPreview(
   const allSelected =
     preview.explicit && availAgents.length > 1 && targets.length === availAgents.length;
   const names = targets.map((a) => a.displayName).join(tr("、", ", "));
+  const steerTooltip = tr(`实时插话给 ${names}`, `Steer ${names} live`);
 
   if (preview.explicit && targets.length > 0) {
     let shortTag = "";
@@ -356,13 +358,6 @@ export function summarizeRoutingPreview(
       shortTag = mode === "execute" ? tr("串行", "Serial") : tr("并行", "Parallel");
     }
     const modeLabel = mode === "execute" ? tr("串行", "serial") : tr("并行", "parallel");
-    const detail = steered
-      ? tr(`将实时插话给 ${names}`, `Will steer ${names} live`)
-      : allSelected
-        ? tr(`已呼叫全体成员（${modeLabel}）`, `Calling all members (${modeLabel})`)
-        : targets.length >= 2
-          ? tr(`已呼叫 ${names}（${modeLabel}）`, `Calling ${names} (${modeLabel})`)
-          : tr(`已呼叫 ${names}`, `Calling ${names}`);
     return {
       kind: "explicit",
       targets,
@@ -370,7 +365,11 @@ export function summarizeRoutingPreview(
       allSelected,
       mode,
       shortTag,
-      tooltip: tr(`${detail} · 点击调整成员`, `${detail} · Click to adjust members`),
+      tooltip: steered
+        ? steerTooltip
+        : targets.length >= 2
+          ? tr(`${names}（${modeLabel}）`, `${names} (${modeLabel})`)
+          : "",
     };
   }
 
@@ -382,19 +381,12 @@ export function summarizeRoutingPreview(
       allSelected: false,
       mode,
       shortTag: "",
-      tooltip: tr(
-        `将实时插话给正在干活的 ${names} · 点击可改 @ 其他成员`,
-        `Will steer active ${names} live · Click to @ other members`,
-      ),
+      tooltip: steerTooltip,
     };
   }
 
   if (targets.length > 0) {
     const shortTag = fallbackShortTag(preview.reason, targets.length);
-    const rawReason = preview.reason?.trim() ?? "";
-    const baseReason = rawReason
-      ? localizeRoutingReason(rawReason)
-      : tr(`默认发给 ${names}`, `Default to ${names}`);
     return {
       kind: "fallback",
       targets,
@@ -402,10 +394,8 @@ export function summarizeRoutingPreview(
       allSelected: false,
       mode,
       shortTag,
-      tooltip: tr(
-        `将发给 ${names}（${baseReason}）· 点击切换或 @ 指定成员`,
-        `Sending to ${names} (${baseReason}) · Click to switch or @ mention`,
-      ),
+      // The trigger already shows a single name and its tag; an empty tag means history-based.
+      tooltip: targets.length >= 2 ? names : shortTag ? "" : localizeRoutingReason(preview.reason?.trim() ?? ""),
     };
   }
 
@@ -418,6 +408,37 @@ export function summarizeRoutingPreview(
     shortTag: "",
     tooltip: preview.reason ? localizeRoutingReason(preview.reason) : tr("选择要呼叫的成员", "Choose members to call"),
   };
+}
+
+/**
+ * Tooltip for the recipient trigger. Routing only covers cats, so a group draft that also names
+ * people lists the draft's own selection instead.
+ */
+export function resolveRecipientTooltip({
+  summary,
+  isCatGroup,
+  mentionedAll,
+  selectedAgents,
+  nameClipped,
+}: {
+  summary: RoutingPreviewSummary;
+  isCatGroup: boolean;
+  mentionedAll: boolean;
+  selectedAgents: Agent[];
+  nameClipped: boolean;
+}): string {
+  const namesPeople = isCatGroup && (mentionedAll || selectedAgents.some((a) => isGroupHumanAgent(a)));
+  if (summary.kind !== "empty" && !namesPeople) {
+    const name = summary.targets[0]?.displayName ?? "";
+    if (!nameClipped || summary.tooltip.includes(name)) return summary.tooltip;
+    return summary.tooltip ? `${name}\n${summary.tooltip}` : name;
+  }
+  const cats = selectedAgents.filter((a) => !isGroupHumanAgent(a));
+  if (mentionedAll && (!isCatGroup || cats.length === 0)) return tr("已选全体成员", "All members selected");
+  const names = (mentionedAll ? cats : selectedAgents).map((a) => a.displayName);
+  if (mentionedAll) names.unshift(tr("所有人", "Everyone"));
+  if (names.length === 0) return tr("选择要呼叫的成员", "Mention members");
+  return tr(`已选：${names.join("、")}`, `Selected: ${names.join(", ")}`);
 }
 
 export type RemoteRoutingPreviewPlan =

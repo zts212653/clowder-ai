@@ -102,7 +102,7 @@ function CompanionMemoryRow({
         {len === 0
           ? mainAgentUnavailable
             ? L("主猫未就绪，自动整理已暂停", "Main Cat isn't ready — auto-organize paused")
-            : L("暂无记录，等聊天中自然浮现", "No notes yet — will fill in naturally as you chat")
+            : L("暂无记录", "No notes yet")
           : mem.content}
       </div>
     </div>

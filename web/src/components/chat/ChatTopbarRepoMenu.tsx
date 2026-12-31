@@ -44,7 +44,7 @@ function RepoSummaryRow({
         <button
           type="button"
           className="repo-role-badge is-ref is-clickable"
-          title={L("点击设为主目录", "Set as primary folder")}
+          title={L("设为主目录", "Set as primary folder")}
           onClick={(e) => {
             e.stopPropagation();
             void onSetPrimaryProject(repo.id);
@@ -142,10 +142,10 @@ function RepoMenuTriggerButton({
       title={
         primaryProject
           ? L(
-              `主目录：${primaryProject.path}（点击查看或附挂参考目录）`,
-              `Primary folder: ${primaryProject.path} (click to view or attach reference folders)`,
+              `主目录：${primaryProject.path}`,
+              `Primary folder: ${primaryProject.path}`,
             )
-          : L("当前未关联目录（点击挂载工作目录）", "No folder attached (click to attach)")
+          : L("挂载工作目录", "Attach a folder")
       }
       onClick={onToggle}
     >

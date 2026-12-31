@@ -140,56 +140,44 @@ export function renderPillInner(seg: HighlightSegment) {
 
 export function pillTitle(seg: HighlightSegment): string {
   if (seg.kind === "mention" && seg.agent) {
-    return tr(
-      `@${seg.agent.name}（Backspace 整颗删除）`,
-      `@${seg.agent.name} (Backspace to remove)`,
-    );
+    return "";
   }
   if (seg.kind === "file" && seg.fileRef) return seg.fileRef.raw;
   if (seg.kind === "work" && seg.workRef) {
     const ver = seg.workRef.version ? ` v${seg.workRef.version}` : "";
     return seg.work
       ? tr(
-          `作品「${seg.work.title}」(${seg.workRef.slug}${ver})（Backspace 整颗删除）`,
-          `Work "${seg.work.title}" (${seg.workRef.slug}${ver}) (Backspace to remove)`,
+          `作品「${seg.work.title}」(${seg.workRef.slug}${ver})`,
+          `Work "${seg.work.title}" (${seg.workRef.slug}${ver})`,
         )
       : tr(
-          `作品 ${seg.workRef.slug}${ver}（Backspace 整颗删除）`,
-          `Work ${seg.workRef.slug}${ver} (Backspace to remove)`,
+          `作品 ${seg.workRef.slug}${ver}`,
+          `Work ${seg.workRef.slug}${ver}`,
         );
   }
   if (seg.kind === "topic" && seg.topicRef) {
     if (seg.topicRef.messageId) {
       return seg.topicLabel
         ? tr(
-            `引用来源「${seg.topicLabel}」（Backspace 整颗删除）`,
-            `Quote source "${seg.topicLabel}" (Backspace to remove)`,
+            `引用来源「${seg.topicLabel}」`,
+            `Quote source "${seg.topicLabel}"`,
           )
-        : tr(
-            `引用原消息（Backspace 整颗删除）`,
-            `Quoted message (Backspace to remove)`,
-          );
+        : tr("引用原消息", "Quoted message");
     }
     return seg.topicLabel
       ? tr(
-          `话题「${seg.topicLabel}」(${seg.topicRef.raw})（Backspace 整颗删除）`,
-          `Topic "${seg.topicLabel}" (${seg.topicRef.raw}) (Backspace to remove)`,
+          `话题「${seg.topicLabel}」(${seg.topicRef.raw})`,
+          `Topic "${seg.topicLabel}" (${seg.topicRef.raw})`,
         )
-      : tr(
-          `${seg.topicRef.raw}（Backspace 整颗删除）`,
-          `${seg.topicRef.raw} (Backspace to remove)`,
-        );
+      : seg.topicRef.raw;
   }
   if (seg.kind === "loop" && seg.loopRef) {
     return seg.loopLabel
       ? tr(
-          `挂念「${seg.loopLabel}」（Backspace 整颗删除）`,
-          `Follow-up "${seg.loopLabel}" (Backspace to remove)`,
+          `挂念「${seg.loopLabel}」`,
+          `Follow-up "${seg.loopLabel}"`,
         )
-      : tr(
-          `${seg.loopRef.raw}（Backspace 整颗删除）`,
-          `${seg.loopRef.raw} (Backspace to remove)`,
-        );
+      : seg.loopRef.raw;
   }
   return seg.text;
 }

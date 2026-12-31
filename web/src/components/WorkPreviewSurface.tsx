@@ -271,7 +271,7 @@ function WorkPreviewStageContent(p: WorkPreviewStageContentProps) {
             src={rawUrl}
             onError={p.fallbackRef ? () => data.setError(L("图片加载失败", "Image failed to load")) : undefined}
             alt={work.title}
-            title={L("点击放大查看", "Click to zoom")}
+            title={L("放大查看", "Zoom in")}
             onClick={p.onOpenImageZoom}
           />
         </div>

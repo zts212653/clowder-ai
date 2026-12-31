@@ -165,17 +165,7 @@ function SceneTreeEntryRow({
         e.dataTransfer.setData("text/plain", quoteRef);
         e.dataTransfer.effectAllowed = "copy";
       }}
-      title={
-        entry.isDir
-          ? L(
-              `${entry.path}（可拖入对话引用，右键更多操作）`,
-              `${entry.path} (drag to quote, right-click for more)`,
-            )
-          : L(
-              `${entry.path}（点击预览，拖入对话或右键更多操作）`,
-              `${entry.path} (click to preview, drag to quote, right-click for more)`,
-            )
-      }
+      title={`${entry.path}\n${L("右键更多操作", "Right-click for more")}`}
       onClick={() => {
         if (entry.isDir) {
           shared.onToggleDir(entry.path);
@@ -468,7 +458,7 @@ function SceneMultiRepoList({
                 <button
                   type="button"
                   className="repo-role-badge is-ref is-clickable"
-                  title={L("点击设为主目录", "Set as primary workspace")}
+                  title={L("设为主目录", "Set as primary workspace")}
                   onClick={(e) => {
                     e.stopPropagation();
                     void onSetPrimaryProject(repo.id);

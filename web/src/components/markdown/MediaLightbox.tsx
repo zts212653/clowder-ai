@@ -312,7 +312,7 @@ export interface SvgInlineFrameProps {
 export function SvgInlineFrame({ className, html, width, height, onClick }: SvgInlineFrameProps) {
   const { L } = useI18n();
   return (
-    <div className={className} onClick={onClick} title={L("点击放大查看", "Click to zoom")}>
+    <div className={className} onClick={onClick} title={L("放大查看", "Zoom in")}>
       <div
         className="md-svg-frame"
         style={

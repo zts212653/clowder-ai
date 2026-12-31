@@ -74,7 +74,7 @@ export function TopbarAttentionTag({
             <button
               type="button"
               className="status-tag-jump"
-              title={L(`${note}（点击定位到对应位置）`, `${note} (click to jump to message)`)}
+              title={note}
               onClick={onJumpAttention}
             >
               <span className="dot" style={{ background: st.color }} />

@@ -436,7 +436,7 @@ export function CompanionMemoryEditor(props: CompanionMemoryEditorProps) {
           <textarea
             className={`comp-textarea${d.isOverLimit ? " is-over" : ""}`}
             aria-invalid={d.isOverLimit || undefined} disabled={d.inputsDisabled} value={d.draftContent}
-            placeholder={L("暂无记录，等聊天中自然浮现", "No notes yet — will fill in naturally as you chat")}
+            placeholder={L("暂无记录", "No notes yet")}
             onChange={(e) => { d.setDraftContent(e.target.value); if (d.saveError) d.setSaveError(null); }}
           />
           <div className="comp-prog-track"><div className={`comp-prog-fill${d.isOverLimit ? " is-over" : ""}`} style={{ width: `${d.pct}%` }} /></div>

@@ -123,7 +123,7 @@ export function GroupTopbarLeft({
         <button
           type="button"
           className="title-btn"
-          title={L("点击修改群名", "Click to rename group")}
+          title={L("修改群名", "Rename group")}
           onClick={() => setEditing(true)}
         >
           {displayName}

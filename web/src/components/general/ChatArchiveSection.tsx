@@ -110,9 +110,7 @@ function ReplyFoldRow({ replyFoldMode, onChangeReplyFoldMode }: ChatArchiveSecti
         <div className="general-row-inline">
           <span className="general-row-title">{L("长回复显示", "Long replies")}</span>
           <span className="general-row-hint">
-            {replyFoldMode === "expanded"
-              ? L("本机 · 默认完整展开，可在底部收起", "This device · Always expand; collapse from footer")
-              : L("本机 · 新回复首次展开，历史折叠", "This device · Expand new replies once; fold older ones")}
+            {L("仅本机", "This device only")}
           </span>
         </div>
       </div>
@@ -272,7 +270,7 @@ function AutoPinNewTopicRow() {
     : state === "saving" ? L("保存中…", "Saving…")
     : state === "loadError" ? L("全局 · 暂未读取到配置", "Global · Unable to load setting")
     : enabled ? L("全局 · 置顶话题不自动归档", "Global · Pinned topics skip auto-archive")
-    : L("全局 · 新话题默认不置顶", "Global · New topics stay unpinned");
+    : L("全局", "Global");
 
   return (
     <div className="general-inset-row">
@@ -351,17 +349,12 @@ function AutoArchiveRow() {
           <span className="general-row-hint">
             {!autoArchiveLoaded
               ? L("读取配置中…", "Loading settings…")
-              : autoArchive.enabled
-                ? autoArchive.eligibleCount > 0
-                  ? L(
-                      `全局 · 超过 ${autoArchive.days} 天收纳（当前 ${autoArchive.eligibleCount} 个已超期）`,
-                      `Global · After ${autoArchive.days} idle days (${autoArchive.eligibleCount} ready)`,
-                    )
-                  : L(
-                      `全局 · 超过 ${autoArchive.days} 天无新消息自动收纳`,
-                      `Global · Archive after ${autoArchive.days} idle days`,
-                    )
-                : L("全局 · 已关闭，仅手动归档", "Global · Off, manual archive only")}
+              : autoArchive.enabled && autoArchive.eligibleCount > 0
+                ? L(
+                    `全局 · 超过 ${autoArchive.days} 天收纳（当前 ${autoArchive.eligibleCount} 个已超期）`,
+                    `Global · After ${autoArchive.days} idle days (${autoArchive.eligibleCount} ready)`,
+                  )
+                : L("全局", "Global")}
           </span>
         </div>
         {autoArchiveFeedback && <div className="general-row-feedback">{autoArchiveFeedback}</div>}

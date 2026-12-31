@@ -239,7 +239,7 @@ function FileTabMediaBody({
         <RelayImage
           src={data.rawUrl}
           alt={data.name}
-          title={L("点击放大查看（右键更多操作）", "Click to zoom (right-click for more)")}
+          title={L("放大查看（右键更多操作）", "Zoom in (right-click for more)")}
           className="center-viewer-img"
           onClick={onOpenLightbox}
           onContextMenu={(e) => {
