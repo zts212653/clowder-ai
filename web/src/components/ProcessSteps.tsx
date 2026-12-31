@@ -287,10 +287,7 @@ function ProcessStepInputSection({
             <button
               type="button"
               className="ps-diff-meta"
-              title={L(
-                `点击打开 ${formattedInput.diffPath}（右键更多操作）`,
-                `Click to open ${formattedInput.diffPath} (right-click for more)`,
-              )}
+              title={`${formattedInput.diffPath}\n${L("右键更多操作", "Right-click for more")}`}
               onClick={() => onOpenFile(formattedInput.diffPath!)}
               onContextMenu={(e) => {
                 fileActions?.openContextMenu(e, { fileRef: formattedInput.diffPath! });

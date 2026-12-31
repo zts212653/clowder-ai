@@ -236,9 +236,6 @@ function SoundAndScopeRows({ notificationPrefs, onChangeNotificationPrefs }: Sou
         >
           <div className="general-row-inline">
             <span className="general-row-title">{L("提示音", "Alert sound")}</span>
-            <span className="general-row-hint">
-              {L("区分 @你 / 报错 / 完工 / 交稿", "Distinct tones per event type")}
-            </span>
           </div>
         </div>
         <div className="seg">
@@ -280,11 +277,6 @@ function SoundAndScopeRows({ notificationPrefs, onChangeNotificationPrefs }: Sou
         >
           <div className="general-row-inline">
             <span className="general-row-title">{L("提醒时机", "When to notify")}</span>
-            <span className="general-row-hint">
-              {notificationPrefs.scope === "unfocused"
-                ? L("切出当前话题时触发", "Only when away from the topic")
-                : L("当前与后台均提醒", "Always, including active topic")}
-            </span>
           </div>
         </div>
         <div className="seg">

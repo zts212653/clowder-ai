@@ -166,10 +166,7 @@ function SceneChangeFileRow({
       tabIndex={0}
       draggable
       className={`tree-row scene-change-row${indented ? " is-indented" : ""}${isSelected ? " is-selected" : ""}`}
-      title={L(
-        `${file.path}（可拖入对话引用，右键更多操作）`,
-        `${file.path} (drag to quote, right-click for more)`,
-      )}
+      title={`${file.path}\n${L("右键更多操作", "Right-click for more")}`}
       onClick={() => onOpenDiff(tab)}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {

@@ -306,20 +306,9 @@ function NewTopicPositionRow({
   const { L } = useI18n();
   return (
     <div className="general-inset-row">
-      <div
-        className="general-row-copy"
-        title={L(
-          "选择左侧栏「新话题」按钮的摆放位置，仅当前设备生效",
-          "Choose where the New Topic button sits in the sidebar (this device only)",
-        )}
-      >
+      <div className="general-row-copy">
         <div className="general-row-inline">
           <span className="general-row-title">{L("「新话题」按钮位置", "“New Topic” button position")}</span>
-          <span className="general-row-hint">
-            {position === "top"
-              ? L("左上角对齐主流工具", "Top-left like standard apps")
-              : L("左下角贴近输入区", "Bottom-left near the composer")}
-          </span>
         </div>
       </div>
       <div className="general-row-ctrl">

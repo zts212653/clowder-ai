@@ -406,3 +406,18 @@ test("createRoutingPreviewScheduler: aborts real request signals on draft change
   assert.equal(calls.length, 4);
   assert.equal(skipped, 1);
 });
+
+test("recipient tooltip stays empty unless it adds something the trigger does not show", () => {
+  const tip = (over: Partial<RoutingDecision>) =>
+    summarizeRoutingPreview(
+      { targetAgentIds: ["codex"], mode: "execute", critique: false, explicit: false, ...over },
+      AGENTS,
+    ).tooltip;
+  assert.equal(tip({ reason: "默认交给话题统筹" }), "");
+  assert.equal(tip({ reason: "默认交给可用成员" }), "");
+  assert.equal(tip({ explicit: true }), "");
+  assert.match(tip({ reason: "沿用上次 @ 的首位成员" }), /上次 @/);
+  assert.match(tip({ explicit: true, targetAgentIds: ["codex", "claude"] }), /、.+（串行）$/);
+  assert.match(tip({ targetAgentIds: ["codex", "claude"], mode: "ideate" }), /、/);
+  assert.match(tip({ layer: "layer1_steer" }), /^实时插话给 /);
+});

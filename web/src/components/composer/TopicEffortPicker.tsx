@@ -26,7 +26,6 @@ interface TopicEffortPickerProps {
 
 function resolveEffortTriggerDisplay({
   targetAgents,
-  primary,
   primaryOverride,
   primaryGlobal,
   primaryEffective,
@@ -34,7 +33,6 @@ function resolveEffortTriggerDisplay({
   L,
 }: {
   targetAgents: Agent[];
-  primary: Agent;
   primaryOverride: string;
   primaryGlobal: string;
   primaryEffective: string;
@@ -57,28 +55,7 @@ function resolveEffortTriggerDisplay({
     triggerText = L(`已调 ${overriddenTargetCount} 位`, `${overriddenTargetCount} custom`);
   }
 
-  const triggerTitle =
-    targetAgents.length <= 1
-      ? primaryOverride
-        ? L(
-            `${primary.displayName} 本话题思考强度：${formatEffortShort(primaryOverride)}（点击调整或恢复默认）`,
-            `${primary.displayName} topic effort: ${formatEffortShort(primaryOverride)} (click to change or reset)`,
-          )
-        : primaryEffective
-          ? L(
-              `${primary.displayName} 本话题思考强度：默认（${formatEffortShort(primaryEffective)}）（点击临时调整）`,
-              `${primary.displayName} topic effort: default (${formatEffortShort(primaryEffective)}) (click to override for this topic)`,
-            )
-          : L(
-              `${primary.displayName} 本话题思考强度：跟随默认（点击临时调整）`,
-              `${primary.displayName} topic effort: default (click to override for this topic)`,
-            )
-      : L(
-          "调整本话题成员思考强度（不改全局设置）",
-          "Override reasoning effort for this topic (does not change global settings)",
-        );
-
-  return { triggerText, showInfinityOnTrigger, triggerTitle };
+  return { triggerText, showInfinityOnTrigger };
 }
 
 function TopicEffortAgentTabs({
@@ -315,8 +292,8 @@ export function TopicEffortPicker({
   const anyTargetOverridden = overriddenTargetCount > 0;
   const hiddenOverrideCount = popoverAgents.length - targetAgents.length;
   const primaryTier = primaryState.tier;
-  const { triggerText, showInfinityOnTrigger, triggerTitle } = resolveEffortTriggerDisplay({
-    targetAgents, primary, primaryOverride, primaryGlobal, primaryEffective, overriddenTargetCount, L,
+  const { triggerText, showInfinityOnTrigger } = resolveEffortTriggerDisplay({
+    targetAgents, primaryOverride, primaryGlobal, primaryEffective, overriddenTargetCount, L,
   });
 
   return (
@@ -327,7 +304,7 @@ export function TopicEffortPicker({
         data-effort-tier={targetAgents.length <= 1 ? (primaryTier ?? undefined) : undefined}
         aria-expanded={open}
         aria-haspopup="dialog"
-        title={triggerTitle}
+        title={L("思考强度", "Reasoning effort")}
         onClick={() => {
           if (!open) setActiveTabId(primary.id);
           setOpen((v) => !v);

@@ -439,8 +439,8 @@ export function InstructionsTab({
     <>
       <p className="lib-intro">
         {L(
-          "写一次，开启中的指令在猫咖对话里默认生效；下方开启的 Agent 还会同步写入各自的全局指令文件（不会重复注入）。数据目录：",
-          "Write once — enabled instructions apply in Clowder chats by default, and also sync to each enabled agent's global instruction file without duplicating. Data dir: ",
+          "开启中的指令默认在猫咖生效，并同步至下方开启的 Agent。数据目录：",
+          "Enabled instructions apply in Clowder by default and sync to the agents enabled below. Data dir: ",
         )}
         <span className="lib-mono">{tildePath(data.dir)}</span>
       </p>

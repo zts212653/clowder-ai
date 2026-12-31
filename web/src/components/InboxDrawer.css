@@ -270,11 +270,6 @@
   color: var(--ink);
 }
 
-.inbox-empty-sub {
-  font-size: 0.85714rem;
-  line-height: 1.5;
-}
-
 .inbox-host-filters {
   display: flex;
   align-items: center;

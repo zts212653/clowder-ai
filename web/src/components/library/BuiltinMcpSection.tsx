@@ -593,8 +593,8 @@ export function BuiltinMcpSection(props: BuiltinMcpSectionProps & { applyView: (
     <>
       <div className="lib-group-head">
         <span className="lib-group-label">{L("猫咖内置 MCP", "Built-in Clowder MCP")}</span>
-        <span className="lib-group-right">
-          {pendingResiduals.length >= 2 && (
+        {pendingResiduals.length >= 2 && (
+          <span className="lib-group-right">
             <button
               type="button"
               className="btn primary btn-sm"
@@ -604,9 +604,8 @@ export function BuiltinMcpSection(props: BuiltinMcpSectionProps & { applyView: (
               <Plus size={12} />
               <span>{L(`全部添加（${pendingResiduals.length}）`, `Add all (${pendingResiduals.length})`)}</span>
             </button>
-          )}
-          <span>{L("随猫咖自带 · 一键添加、引导安装与完整卸载", "Bundled with Clowder · one-click install, setup & removal")}</span>
-        </span>
+          </span>
+        )}
       </div>
       <div className="lib-card">
         <BuiltinBrowserRow

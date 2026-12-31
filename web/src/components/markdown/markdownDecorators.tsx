@@ -220,7 +220,7 @@ export function renderTopicRefChip(
   const deepLink = buildTopicDeepLink(topicId, messageId);
   const titleText = messageId
     ? ctx.onSelectTopic
-      ? ctx.L(`点击跳回原消息「${label}」`, `Jump to original message “${label}”`)
+      ? ctx.L(`跳回原消息「${label}」`, `Jump to original message “${label}”`)
       : ctx.L(`引用来源「${label}」`, `Quote source “${label}”`)
     : ctx.onSelectTopic
       ? ctx.L(`打开话题「${label}」(${deepLink})`, `Open topic “${label}” (${deepLink})`)
@@ -423,11 +423,11 @@ export function renderInlineCodeNode(
       const verText = ver !== undefined && ver > 0 ? `v${ver}` : "";
       const tip = matchedWork
         ? ctx.L(
-            `点击打开作品「${matchedWork.title}」${verText ? ` (${verText})` : ""}`,
+            `打开作品「${matchedWork.title}」${verText ? ` (${verText})` : ""}`,
             `Open work “${matchedWork.title}”${verText ? ` (${verText})` : ""}`,
           )
         : ctx.L(
-            `点击打开作品 ${workRef.slug}${verText ? ` (${verText})` : ""}`,
+            `打开作品 ${workRef.slug}${verText ? ` (${verText})` : ""}`,
             `Open work ${workRef.slug}${verText ? ` (${verText})` : ""}`,
           );
       if (ctx.onOpenWork) {
@@ -465,10 +465,7 @@ export function renderInlineCodeNode(
           <button
             type="button"
             className="md-file-ref"
-            title={ctx.L(
-              `点击打开 ${parsed.displayPath}（右键更多操作）`,
-              `Open ${parsed.displayPath} (right-click for more)`,
-            )}
+            title={`${parsed.displayPath}\n${ctx.L("右键更多操作", "Right-click for more")}`}
             onClick={() => ctx.onOpenFile?.(resolvedRaw)}
             onContextMenu={(e) => {
               ctx.fileActions?.openContextMenu(e, {
@@ -516,10 +513,7 @@ function renderFileLinkNode(
   const mediaKind = classifyFileRefMediaKind(fileRef);
   const fileTitle =
     title ||
-    ctx.L(
-      `点击打开 ${parsed.displayPath}（右键更多操作）`,
-      `Open ${parsed.displayPath} (right-click for more)`,
-    );
+    `${parsed.displayPath}\n${ctx.L("右键更多操作", "Right-click for more")}`;
   const handleContextMenu = (e: React.MouseEvent) => {
     ctx.fileActions?.openContextMenu(e, {
       fileRef,
@@ -674,7 +668,7 @@ export function renderLinkNode(
         className={mergedClass}
         title={
           title ||
-          (href ? ctx.L(`${href}（右键更多操作）`, `${href} (right-click for more)`) : undefined)
+          (href ? `${href}\n${ctx.L("右键更多操作", "Right-click for more")}` : undefined)
         }
         target="_blank"
         rel="noopener noreferrer"
@@ -757,7 +751,7 @@ export function renderImageNode(
       title={
         title ||
         (!insideLink && (resolved.localFileRef || isRemoteImg)
-          ? ctx.L("点击放大预览（右键更多操作）", "Click to zoom (right-click for more)")
+          ? ctx.L("放大查看（右键更多操作）", "Zoom in (right-click for more)")
           : undefined)
       }
       loading="lazy"

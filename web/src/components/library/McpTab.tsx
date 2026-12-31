@@ -288,8 +288,8 @@ function McpTabMainContent({
     <>
       <p className="lib-intro">
         {L(
-          "添加一次，按各 Agent 原生格式安全写回（Claude JSON / Codex TOML / DSH YAML Patch 等），绝不覆盖自有配置。",
-          "Add once — safely synced in each agent's native format (Claude JSON, Codex TOML, DSH YAML Patch, etc.) without overwriting your own entries.",
+          "按各 Agent 原生格式增量写回，不覆盖自有配置。",
+          "Merged into each agent's native config without overwriting your own entries.",
         )}
       </p>
 

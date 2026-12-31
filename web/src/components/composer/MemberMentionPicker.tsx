@@ -1,5 +1,5 @@
 import { AtSign, Check, Users } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { Agent, DetectedHarness, RoutingDecision } from "../../lib/api";
 import { isGroupHumanAgent, isGroupRemoteCatAgent } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
@@ -58,6 +58,21 @@ function AvatarStack({
   );
 }
 
+/** Offers the full name only when the trigger clips it. */
+function TriggerName({ label }: { label: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    setClipped(Boolean(el && el.scrollWidth > el.clientWidth));
+  }, [label]);
+  return (
+    <span ref={ref} className="mention-picker-name" title={clipped ? label : undefined}>
+      {label}
+    </span>
+  );
+}
+
 function MentionTriggerContent({
   agents,
   summary,
@@ -91,7 +106,7 @@ function MentionTriggerContent({
           <AtSign size={13} className="mention-picker-ico is-accent" />
         )}
         <AvatarStack agents={stackAgents} overflowCount={overflowCount} selected />
-        <span className="mention-picker-name">{targetNameLabel(explicitTargets, isAllExplicit)}</span>
+        <TriggerName label={targetNameLabel(explicitTargets, isAllExplicit)} />
         {summary.kind === "explicit" && summary.shortTag && (
           <span className="mention-picker-meta">· {summary.shortTag}</span>
         )}
@@ -104,7 +119,7 @@ function MentionTriggerContent({
         <span className="mention-steer-dot" aria-hidden="true" />
         <span className="mention-picker-prefix is-steer">{L("插话", "Steer")}</span>
         <AvatarStack agents={stackAgents} overflowCount={overflowCount} />
-        <span className="mention-picker-name">{targetNameLabel(summary.targets, false)}</span>
+        <TriggerName label={targetNameLabel(summary.targets, false)} />
       </>
     );
   }
@@ -113,7 +128,7 @@ function MentionTriggerContent({
       <>
         <span className="mention-picker-prefix">{L("发给", "To")}</span>
         <AvatarStack agents={stackAgents} overflowCount={overflowCount} />
-        <span className="mention-picker-name">{targetNameLabel(summary.targets, false)}</span>
+        <TriggerName label={targetNameLabel(summary.targets, false)} />
         {summary.shortTag && <span className="mention-picker-meta">· {summary.shortTag}</span>}
       </>
     );
@@ -363,11 +378,11 @@ function resolveMentionTriggerTitle(
   L: (zh: string, en: string) => string,
 ): string {
   if (summary.kind !== "empty") return summary.tooltip;
-  if (mentionedAll) return L("已呼叫：全体成员（点击调整）", "Mentioning: All members (click to change)");
+  if (mentionedAll) return L("已选全体成员", "All members selected");
   if (selectedAgents.length > 0) {
     return L(
-      `已呼叫：${selectedAgents.map((a) => a.displayName).join("、")}（点击调整）`,
-      `Mentioning: ${selectedAgents.map((a) => a.displayName).join(", ")} (click to change)`,
+      `已选：${selectedAgents.map((a) => a.displayName).join("、")}`,
+      `Selected: ${selectedAgents.map((a) => a.displayName).join(", ")}`,
     );
   }
   return L("选择要呼叫的成员", "Mention members");
@@ -481,7 +496,7 @@ export function MemberMentionPicker({
         className={open ? `${view.triggerClass} is-open` : view.triggerClass}
         aria-expanded={open}
         aria-haspopup="menu"
-        title={triggerTitle}
+        title={triggerTitle || undefined}
         onClick={() => setOpen((v) => !v)}
       >
         <MentionTriggerContent

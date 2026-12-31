@@ -368,13 +368,13 @@ test("social conversation subtitles, search reconciliation, and NavRail badge he
   assert.match(buildWorkspaceNavTitle(3, false), /3 项待处理/);
   assert.match(buildWorkspaceNavTitle(0, true), /Workspace/);
   for (const [status, isEn, want] of [
-    [{}, false, "数据与记忆（共享库 · 长尾记忆 · 做梦日志）"],
-    [{ dataCount: 3 }, false, "数据与记忆 · 3 张表（共享库 · 长尾记忆 · 做梦日志）"],
-    [{ dataCount: 2, dataLivePulse: true }, false, "数据与记忆 · 2 张表 · 刚有写入（共享库 · 长尾记忆 · 做梦日志）"],
-    [{ dataLivePulse: true }, false, "数据与记忆 · 刚有写入（共享库 · 长尾记忆 · 做梦日志）"],
-    [{}, true, "Data & Memory (Shared DB · Long-tail memory · Dream log)"],
-    [{ dataCount: 1 }, true, "Data & Memory · 1 table (Shared DB · Long-tail memory · Dream log)"],
-    [{ dataCount: 4, dataLivePulse: true }, true, "Data & Memory · 4 tables · updated (Shared DB · Long-tail memory · Dream log)"],
+    [{}, false, "数据与记忆"],
+    [{ dataCount: 3 }, false, "数据与记忆 · 3 张表"],
+    [{ dataCount: 2, dataLivePulse: true }, false, "数据与记忆 · 2 张表 · 刚有写入"],
+    [{ dataLivePulse: true }, false, "数据与记忆 · 刚有写入"],
+    [{}, true, "Data & Memory"],
+    [{ dataCount: 1 }, true, "Data & Memory · 1 table"],
+    [{ dataCount: 4, dataLivePulse: true }, true, "Data & Memory · 4 tables · updated"],
   ] as const) {
     assert.equal(buildDataNavTitle(status, isEn), want);
   }
