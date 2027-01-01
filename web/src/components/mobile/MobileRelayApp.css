@@ -23,7 +23,7 @@
 /* Quiet Borderless Paper Header */
 .m-header {
   min-height: calc(52px + var(--safe-top, 0px));
-  padding: calc(6px + var(--safe-top, 0px)) 10px 6px 8px;
+  padding: calc(6px + var(--safe-top, 0px)) 12px 6px 8px;
   border-bottom: 1px solid var(--hairline);
   background: var(--paper);
   display: flex;
@@ -52,7 +52,7 @@
   gap: 2px;
   text-align: left;
   padding: 2px 4px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
 }
 
 .m-head-txt:active {
@@ -62,26 +62,26 @@
 .m-head-title-line {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
   width: 100%;
 }
 
 .m-head-title {
-  font-size: 1.07143rem;
+  font-size: var(--text-lg);
   font-weight: 600;
   color: var(--ink-strong);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 1.3;
+  line-height: 1.25;
 }
 
 .m-head-sub {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: 0.82143rem;
+  gap: 4px;
+  font-size: var(--text-sm);
   line-height: 1.25;
   color: var(--ink-3);
   min-width: 0;
@@ -159,7 +159,7 @@
   position: relative;
   width: 32px;
   height: 32px;
-  border-radius: 9px;
+  border-radius: var(--r-md);
   background: var(--subtle);
   color: var(--ink-2);
   display: inline-flex;
@@ -198,13 +198,13 @@
 /* Subtle Non-Destructive Connection & Status Banners */
 .m-conn-bar,
 .m-status-bar {
-  padding: 6px 14px;
+  padding: 6px 16px;
   background: var(--subtle);
   border-bottom: 1px solid var(--hairline);
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 0.85714rem;
+  gap: 8px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   flex-shrink: 0;
 }
@@ -234,7 +234,7 @@
   min-width: 0;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   color: inherit;
   font: inherit;
   text-align: left;
@@ -247,7 +247,7 @@
 .m-msg-row.is-jump-highlight,
 .m-msg-group-human.is-jump-highlight,
 .m-msg-user-wrap.is-jump-highlight {
-  border-radius: 10px;
+  border-radius: var(--r-md);
   animation: msg-jump-flash 1.6s ease-out;
 }
 
@@ -257,10 +257,10 @@
 
 .m-conn-bar-btn,
 .m-status-bar-btn {
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: inherit;
-  padding: 2px 9px;
+  padding: 2px 8px;
   border-radius: 999px;
   background: color-mix(in srgb, currentColor 11%, transparent);
   flex-shrink: 0;
@@ -282,7 +282,7 @@
   overflow-y: auto;
   overflow-anchor: none;
   overscroll-behavior: contain;
-  padding: 14px 15px 18px;
+  padding: 12px 16px 16px;
   background: var(--paper);
 }
 
@@ -291,7 +291,7 @@
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .m-load-more-wrap {
@@ -301,11 +301,11 @@
 
 .m-load-more-btn {
   height: 30px;
-  padding: 0 14px;
+  padding: 0 16px;
   border-radius: 999px;
   background: var(--subtle);
   color: var(--ink-2);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   font-weight: 500;
 }
 
@@ -315,9 +315,9 @@
 
 .m-empty-topic-hint {
   text-align: center;
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   color: var(--ink-3);
-  padding: 40px 16px;
+  padding: 32px 16px;
 }
 
 .m-jump-bottom {
@@ -326,17 +326,17 @@
   bottom: 12px;
   height: 32px;
   min-width: 32px;
-  padding: 0 10px;
+  padding: 0 12px;
   border-radius: 999px;
   background: var(--elevated);
   color: var(--ink-strong);
   box-shadow: var(--shadow-pop);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   z-index: 15;
 }
 
@@ -359,7 +359,7 @@
   margin-left: auto;
   height: 28px;
   min-width: 28px;
-  padding: 0 7px;
+  padding: 0 8px;
 }
 
 .m-composer-bar.is-busy { --jump-label: none; }
@@ -394,14 +394,14 @@
   align-items: center;
   justify-content: center;
   text-align: center;
-  gap: 10px;
+  gap: 8px;
   padding: 24px;
 }
 
 .m-empty-ico {
   width: 48px;
   height: 48px;
-  border-radius: 14px;
+  border-radius: var(--r-lg);
   background: var(--card);
   box-shadow: var(--card-shadow);
   color: var(--ink-2);
@@ -411,18 +411,18 @@
 }
 
 .m-empty-center h2 {
-  font-size: 1.14286rem;
+  font-size: var(--text-lg);
   font-weight: 600;
   color: var(--ink-strong);
   margin: 0;
 }
 
 .m-empty-center p {
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   color: var(--ink-3);
   max-width: 290px;
   margin: 0 0 6px;
-  line-height: 1.54;
+  line-height: 1.5;
 }
 
 .m-empty-btns {
@@ -457,7 +457,7 @@
 .m-topic-avatar-empty {
   width: 46px;
   height: 46px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--subtle);
   color: var(--ink-3);
   display: inline-flex;
@@ -470,22 +470,22 @@
 .m-filter-pills {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   overflow-x: auto;
   flex-shrink: 0;
 }
 
 .m-filter-pill {
   height: 29px;
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: 999px;
   background: var(--subtle);
   color: var(--ink-2);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -506,13 +506,13 @@
 }
 
 .m-lead-avatar-cell {
-  padding: 9px 6px 8px;
-  border-radius: 11px;
+  padding: 8px 6px;
+  border-radius: var(--r-md);
   background: var(--subtle);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   opacity: 0.76;
   transition: opacity 120ms ease, background 120ms ease;
 }
@@ -529,7 +529,7 @@
 }
 
 .m-lead-avatar-name {
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink-strong);
   max-width: 100%;
@@ -539,7 +539,7 @@
 }
 
 .m-goal-box {
-  padding: 10px 13px;
+  padding: 8px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -551,10 +551,10 @@
 .m-paste-pair input {
   border: none;
   outline: none;
-  border-radius: 9px;
+  border-radius: var(--r-md);
   background: var(--subtle);
   color: var(--ink-strong);
-  font-size: 0.96429rem;
+  font-size: var(--text-md);
 }
 
 .m-goal-input:focus-visible,
@@ -565,29 +565,29 @@
 .m-goal-input {
   width: 100%;
   resize: none;
-  padding: 8px 10px;
-  line-height: 1.45;
+  padding: 8px 12px;
+  line-height: 1.5;
 }
 
 .m-rename-row {
-  padding: 9px 13px;
+  padding: 8px 12px;
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
 .m-role-pill {
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--blue);
   background: var(--blue-tint);
-  padding: 2px 7px;
-  border-radius: 6px;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
   flex-shrink: 0;
 }
 
 .m-form-card {
-  padding: 13px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -600,7 +600,7 @@
 }
 
 .m-form-label {
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink-2);
 }
@@ -609,13 +609,13 @@
   flex: 1;
   min-width: 0;
   height: 36px;
-  padding: 0 11px;
+  padding: 0 12px;
 }
 
 .m-proj-pick-list {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   max-height: 220px;
   overflow-x: hidden;
   overflow-y: auto;
@@ -623,11 +623,11 @@
 
 .m-proj-pick-item {
   min-height: 38px;
-  padding: 7px 10px;
-  border-radius: 9px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
   background: var(--subtle);
   color: var(--ink-strong);
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -657,7 +657,7 @@
 
 .m-file-path-bar {
   font-family: var(--font-code);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   padding: 0 4px;
   word-break: break-all;
@@ -665,7 +665,7 @@
 
 .m-file-code-card {
   background: var(--card);
-  border-radius: 12px;
+  border-radius: var(--r-md);
   box-shadow: var(--card-shadow);
   overflow-x: auto;
   padding: 8px 0;
@@ -674,14 +674,14 @@
 .m-file-code {
   margin: 0;
   font-family: var(--font-code);
-  font-size: 0.85714rem;
-  line-height: 1.55;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   color: var(--ink-strong);
 }
 
 .m-file-line {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   padding: 0 12px 0 8px;
 }
 
@@ -703,8 +703,8 @@
 
 .m-file-img-wrap {
   background: var(--card);
-  border-radius: 12px;
-  padding: 10px;
+  border-radius: var(--r-md);
+  padding: 8px;
   display: flex;
   justify-content: center;
 }
@@ -712,7 +712,7 @@
 .m-file-img {
   max-width: 100%;
   max-height: 60dvh;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   object-fit: contain;
 }
 
@@ -723,17 +723,17 @@
   gap: 6px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  padding: 2px 2px 3px;
+  padding: 2px 2px 4px;
   flex-shrink: 0;
 }
 
 .m-dev-pill {
   height: 31px;
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: 999px;
   background: var(--card);
   box-shadow: var(--card-shadow);
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-2);
   display: inline-flex;
@@ -752,9 +752,9 @@
 /* Inbox Approval Cards */
 .m-inbox-card {
   background: var(--card);
-  border-radius: 12px;
+  border-radius: var(--r-md);
   box-shadow: var(--card-shadow);
-  padding: 11px 13px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -771,7 +771,7 @@
 }
 
 .m-inbox-host {
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -780,12 +780,12 @@
 }
 
 .m-inbox-kind {
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--amber);
   background: var(--amber-tint);
-  padding: 1px 7px;
-  border-radius: 5px;
+  padding: 2px 8px;
+  border-radius: 4px;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -801,20 +801,20 @@
 }
 
 .m-inbox-card-title {
-  font-size: 0.96429rem;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--ink-strong);
   text-align: left;
-  line-height: 1.42;
+  line-height: 1.5;
 }
 
 .m-inbox-card > .inline-apr-card {
-  padding: 11px;
+  padding: 12px;
 }
 
 .m-inbox-topic-link {
   color: var(--blue);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   flex-shrink: 0;
 }
 
@@ -830,7 +830,7 @@
   width: 100%;
   aspect-ratio: 1 / 1;
   max-height: 240px;
-  border-radius: 12px;
+  border-radius: var(--r-md);
   overflow: hidden;
   background: #000000;
   flex-shrink: 0;
@@ -852,11 +852,11 @@
   flex: 1;
   min-width: 0;
   height: 36px;
-  padding: 0 11px;
-  border-radius: 10px;
+  padding: 0 12px;
+  border-radius: var(--r-md);
   background: var(--card);
   box-shadow: var(--card-shadow);
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
 }
 
 .m-paste-pair input:focus-visible {
@@ -865,11 +865,11 @@
 
 .m-dev-row {
   min-height: 46px;
-  padding: 8px 13px;
+  padding: 8px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .m-dev-row.is-selected {
@@ -881,14 +881,14 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   text-align: left;
 }
 
 .m-dev-row-ico {
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--subtle);
   color: var(--ink-2);
   display: inline-flex;
@@ -901,20 +901,20 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.96429rem;
+  font-size: var(--text-md);
   font-weight: 500;
   color: var(--ink-strong);
 }
 
 .m-dev-label {
-  font-size: 0.96429rem;
+  font-size: var(--text-md);
   font-weight: 500;
   color: var(--ink-strong);
 }
 
 .m-dev-fp {
   font-family: var(--font-code);
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   color: var(--ink-3);
 }
 
@@ -923,18 +923,18 @@
 }
 
 .m-dev-update-pill {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--blue);
   background: var(--blue-tint);
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .m-dev-update-progress {
-  margin: 0 13px 10px;
+  margin: 0 12px 8px;
   height: 4px;
   border-radius: 999px;
   background: var(--subtle);
@@ -949,13 +949,13 @@
 }
 
 .m-dev-update-notes {
-  margin: 0 13px 10px;
-  padding: 8px 10px 8px 22px;
-  border-radius: 9px;
+  margin: 0 12px 8px;
+  padding: 8px 12px 8px 24px;
+  border-radius: var(--r-md);
   background: var(--scene-bg);
   color: var(--ink-2);
-  font-size: 0.82143rem;
-  line-height: 1.48;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   display: flex;
   flex-direction: column;
   gap: 4px;
