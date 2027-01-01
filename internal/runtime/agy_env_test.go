@@ -26,6 +26,16 @@ func TestAgyUpdateEnv(t *testing.T) {
 	if !slices.Equal(WithAgyAutoUpdateDisabled(env), append(append(keep, want), "GODEBUG=tlsmlkem=0")) || !slices.Equal(before, env) {
 		t.Fatal("incorrect merge or mutated input")
 	}
+	for _, tt := range []struct{ input, want string }{
+		{"GODEBUG=foo=1", "GODEBUG=foo=1,tlsmlkem=0"},
+		{"GODEBUG=foo=1,tlsmlkem=1", "GODEBUG=foo=1,tlsmlkem=1"},
+		{"godebug=foo=1", "GODEBUG=foo=1,tlsmlkem=0"},
+	} {
+		got := WithAgyAutoUpdateDisabled([]string{tt.input})
+		if !slices.Contains(got, tt.want) || len(got) != 2 {
+			t.Fatalf("WithAgyAutoUpdateDisabled(%q) = %#v, want %q", tt.input, got, tt.want)
+		}
+	}
 	for _, bin := range []string{"agy", "/usr/bin/AGY.EXE", "C:\\bin\\agy.Cmd", "agy.bat"} {
 		if !slices.Equal(WithAgyAutoUpdateDisabledIfAgy(bin, []string{}), []string{want, "GODEBUG=tlsmlkem=0"}) {
 			t.Error(bin)
@@ -39,6 +49,7 @@ func TestAgyUpdateEnv(t *testing.T) {
 }
 
 func TestMergeAgyGoDebug(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, input, want string
 	}{
@@ -81,7 +92,9 @@ func TestAgyChildEnvironment(t *testing.T) {
 			"if [ \"${BROWSER+x}\" = \"x\" ] && [ -z \"$BROWSER\" ] && [ \"$CI\" = \"1\" ] && [ \"$NO_BROWSER\" = \"1\" ]; then\n" +
 			"  prefix=\"silent \"\n" +
 			"fi\n" +
-			"printf '%s%s %s%s\\n' \"$prefix\" \"$" + AgyDisableAutoUpdateEnv + "\" \"$*\" \"$" + AntigravityGeminiDirEnv + "\" >> \"$PARITY_FILE\"\n"
+			"suffix=\"\"\n" +
+			"if [ \"$PARITY_GODEBUG\" = \"1\" ]; then suffix=\" GODEBUG=$GODEBUG\"; fi\n" +
+			"printf '%s%s %s%s%s\\n' \"$prefix\" \"$" + AgyDisableAutoUpdateEnv + "\" \"$*\" \"$" + AntigravityGeminiDirEnv + "\" \"$suffix\" >> \"$PARITY_FILE\"\n"
 		exe = filepath.Join(dir, "helper")
 		agy = filepath.Join(dir, "agy.exe")
 		if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
@@ -94,6 +107,7 @@ func TestAgyChildEnvironment(t *testing.T) {
 	file := filepath.Join(dir, "record")
 	t.Setenv("GO_PARITY_HELPER", "agy-env")
 	t.Setenv("PARITY_FILE", file)
+	t.Setenv("GODEBUG", "")
 	t.Setenv(AgyDisableAutoUpdateEnv, "1")
 	t.Setenv(AntigravityGeminiDirEnv, "")
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -135,15 +149,21 @@ func TestAgyChildEnvironment(t *testing.T) {
 		req := RunRequest{Cwd: dir, Prompt: "test"}
 		want := "true acp --dangerously-skip-permissions"
 		if bound {
-			req.Env = map[string]string{AntigravityGeminiDirEnv: dir, "agy_cli_disable_auto_update": "false"}
+			req.Env = map[string]string{AntigravityGeminiDirEnv: dir, "agy_cli_disable_auto_update": "false", "GODEBUG": "tlsmlkem=1"}
 			want += " --gemini-dir " + dir + " --app-data-dir antigravity-cli"
 		}
+		t.Setenv("PARITY_GODEBUG", "1")
 		h, _ := (&AntigravityRunner{Binary: exe}).Run(ctx, req)
 		if h != nil {
 			for range h.Events() {
 			}
 		}
-		check(want)
+		if bound {
+			check(want + " GODEBUG=tlsmlkem=1")
+		} else {
+			check(want + " GODEBUG=tlsmlkem=0")
+		}
+		t.Setenv("PARITY_GODEBUG", "")
 		if bound && req.Env[AntigravityGeminiDirEnv] != dir {
 			t.Fatal("caller environment mutated")
 		}

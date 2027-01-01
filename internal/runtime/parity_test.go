@@ -218,7 +218,11 @@ func runParityHelper(mode string) {
 		if browser, ok := os.LookupEnv("BROWSER"); ok && browser == "" && os.Getenv("CI") == "1" && os.Getenv("NO_BROWSER") == "1" {
 			fmt.Fprint(f, "silent ")
 		}
-		fmt.Fprintln(f, os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE"), strings.Join(os.Args[1:], " ")+os.Getenv(AntigravityGeminiDirEnv))
+		suffix := ""
+		if os.Getenv("PARITY_GODEBUG") == "1" {
+			suffix = " GODEBUG=" + os.Getenv("GODEBUG")
+		}
+		fmt.Fprintln(f, os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE"), strings.Join(os.Args[1:], " ")+os.Getenv(AntigravityGeminiDirEnv)+suffix)
 		return
 	}
 	if mode == "argv" {
