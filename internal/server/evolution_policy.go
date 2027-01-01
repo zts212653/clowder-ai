@@ -32,15 +32,25 @@ func (s *Server) decideEvolutionApprovalCreate(ctx context.Context, tp store.Top
 	if err != nil {
 		return engine.ApprovalCreateCard, evolutionReject(http.StatusBadRequest, "evolution_invalid_payload", "进化提案载荷格式无效")
 	}
-	state, err := s.readEvolutionTarget(ctx, payload.TargetType, payload.TargetID, payload.Field)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return engine.ApprovalCreateCard, evolutionReject(http.StatusConflict, "evolution_target_missing", "提案目标已不存在")
+	var state evolutionTargetState
+	if payload.Create {
+		if _, err := s.companionMgr(); err != nil {
+			if errors.Is(err, errCompanionNotConfigured) {
+				return engine.ApprovalCreateCard, evolutionReject(http.StatusInternalServerError, "companion_unconfigured", err.Error())
+			}
+			return engine.ApprovalCreateCard, evolutionReject(http.StatusBadRequest, "evolution_target_invalid", err.Error())
 		}
-		if errors.Is(err, errCompanionNotConfigured) {
-			return engine.ApprovalCreateCard, evolutionReject(http.StatusInternalServerError, "companion_unconfigured", err.Error())
+	} else {
+		state, err = s.readEvolutionTarget(ctx, payload.TargetType, payload.TargetID, payload.Field)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return engine.ApprovalCreateCard, evolutionReject(http.StatusConflict, "evolution_target_missing", "提案目标已不存在")
+			}
+			if errors.Is(err, errCompanionNotConfigured) {
+				return engine.ApprovalCreateCard, evolutionReject(http.StatusInternalServerError, "companion_unconfigured", err.Error())
+			}
+			return engine.ApprovalCreateCard, evolutionReject(http.StatusBadRequest, "evolution_target_invalid", err.Error())
 		}
-		return engine.ApprovalCreateCard, evolutionReject(http.StatusBadRequest, "evolution_target_invalid", err.Error())
 	}
 	if store.IsExternalContextTopicKey(tp.ExternalKey) {
 		return engine.ApprovalCreateCard, evolutionReject(http.StatusForbidden, "evolution_evidence_untrusted", "好友或群聊话题不参与自动进化，已跳过")
@@ -52,13 +62,15 @@ func (s *Server) decideEvolutionApprovalCreate(ctx context.Context, tp store.Top
 	for field := range payload.Changes {
 		state.Pinned = state.Pinned || state.Profile.ProtectedField(field)
 	}
-	if payload.Delete || state.Locked || state.Pinned {
+	if payload.Create || payload.Delete || state.Locked || state.Pinned {
 		// Explicit evidence cannot turn a receipt or a background pass into a user turn.
 		source, trusted := s.evolutionTriggerEvidence(ctx, map[string]store.Topic{tp.ID: tp}, tp, record.SourceMessageID, organizeActive, organizeIDs, since, time.Now().UTC())
 		if !organizeActive && trusted && source.SenderType == store.SenderUser {
 			return engine.ApprovalCreateCard, nil
 		}
 		switch {
+		case payload.Create:
+			return engine.ApprovalCreateCard, evolutionReject(http.StatusLocked, "evolution_create_forbidden", "后台整理禁止新建活记忆，已跳过")
 		case payload.Delete:
 			return engine.ApprovalCreateCard, evolutionReject(http.StatusLocked, "evolution_delete_forbidden", "后台整理禁止删除活记忆，已跳过")
 		case state.Locked:

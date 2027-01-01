@@ -2,6 +2,7 @@ import type { EvolutionDetailResponse } from "./api/topicsTypes.ts";
 
 // Only confirm a version whose contents were returned together in the same detail snapshot.
 export function evolutionReviewVersion(detail: Pick<EvolutionDetailResponse, "payload" | "currentVersion" | "currentText" | "profileConflict" | "targetMissing">): number | undefined {
+  if (detail.payload.create) return detail.targetMissing ? undefined : 0;
   if (detail.targetMissing || detail.currentVersion == null) return undefined;
   if (detail.payload.targetType === "memory") {
     return detail.currentText == null ? undefined : detail.currentVersion;
@@ -115,6 +116,7 @@ export function formatEvolutionUndoBlockedReason(
     case "snapshot_missing": return L("改前快照已不在保留窗口内，无法自动恢复。", "The previous snapshot is no longer available for safe rollback.");
     case "evolution_target_missing": return L("目标条目已被删除或不存在，无法撤回。", "The target entry no longer exists.");
     case "delete_not_undoable": return L("永久删除活记忆无法一键撤回。", "Permanent deletion of working memory cannot be undone.");
+    case "remote_delete_forbidden": return L("撤回新建会永久删除这条活记忆，请回本机电脑操作。", "Undoing creation permanently deletes this working memory. Please use the local desktop.");
     case "approval_changed": return L("记录状态已变化，请刷新后重试。", "Record state changed. Refresh and try again.");
     default: return L("当前状态不支持撤回。", "This record cannot be undone in its current state.");
   }
@@ -148,6 +150,9 @@ export function classifyEvolutionUndoError(
 ): EvolutionUndoErrorResult {
   if (status === 404 || code === "evolution_target_missing") {
     return { blockedReason: "evolution_target_missing", message: formatEvolutionUndoBlockedReason("evolution_target_missing", L, opts) };
+  }
+  if (status === 403 && code === "remote_delete_forbidden") {
+    return { blockedReason: code, message: formatEvolutionUndoBlockedReason(code, L, opts) };
   }
   if (status === 409) {
     if (code === "auto_rollback_manual_override" || code === "undo_version_conflict") {

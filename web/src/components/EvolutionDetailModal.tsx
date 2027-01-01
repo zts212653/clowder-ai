@@ -145,13 +145,15 @@ function LegacyHost403Banner({ rawMessage, retryCount }: { rawMessage: string; r
 }
 
 function EvolutionFooter({
-  approval, detail, isRemoteContext, isPending, isDelete, isUndone, legacyBlock403, hasActionError, canManage,
+  approval, detail, isRemoteContext, isPending, isCreate, isCreated, isDelete, isUndone, legacyBlock403, hasActionError, canManage,
   retryCount, busy, reviewBlocked, onRetry, onResolve, onUndo, onManage, onJumpTopic, onClose, L,
 }: {
   approval: Approval;
   detail: EvolutionDetailResponse | null;
   isRemoteContext: boolean;
   isPending: boolean;
+  isCreate: boolean;
+  isCreated: boolean;
   isDelete: boolean;
   isUndone: boolean;
   legacyBlock403: boolean;
@@ -173,7 +175,7 @@ function EvolutionFooter({
   const canApprove = !legacyBlock403 && reviewVersion != null && isPending && !(isDelete && isRemoteContext);
   const hint = legacyBlock403 || hasActionError || isUndone ? ""
     : detail && !detail.undoable && detail.undoBlockedReason && !isPending ? formatEvolutionUndoBlockedReason(detail.undoBlockedReason, L, { canManage })
-      : showUndo ? L("撤回后将恢复到改前版本", "Restores the previous version") : "";
+      : showUndo ? (isCreated ? L("撤回后将删除这条新建的活记忆", "Deletes this newly created working memory") : L("撤回后将恢复到改前版本", "Restores the previous version")) : "";
   return (
     <div className="evo-foot">
       {hint && <div className="evo-foot-hint">{hint}</div>}
@@ -190,7 +192,8 @@ function EvolutionFooter({
             </button>
             {canApprove && (
               <button type="button" className="btn primary" disabled={busy !== null || reviewBlocked} onClick={() => onResolve("approve")}>
-                {busy === "approve" ? L("执行中…", "Applying…") : isDelete
+                {busy === "approve" ? L("执行中…", "Applying…") : isCreate
+                  ? L("批准并新建", "Approve & create") : isDelete
                   ? L("确认永久删除当前内容", "Permanently delete current content") : reviewVersion !== detail.payload.baseVersion
                   ? L("用建议替换当前内容并批准", "Replace current content and approve")
                   : L("批准并执行", "Approve & apply")}
@@ -386,6 +389,8 @@ export function EvolutionDetailModal({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
+  const isCreate = Boolean(detail?.payload.create);
+  const isCreated = Boolean(parsedExec?.created);
   const title = detail?.targetLabel || approval.title || formatEvolutionTargetFallback(detail?.payload.targetType ?? parsedExec?.targetType, L);
   const versionLabel = legacy403 ? "" : formatEvolutionVersionLabel({
     baseVersion: detail?.payload.baseVersion,
@@ -394,21 +399,27 @@ export function EvolutionDetailModal({
     failed: showNotApplied,
     remote: isRemoteContext,
   }, L);
-  const canManage = !isRemoteContext && Boolean(onManageTarget && detail?.payload.targetType && detail.payload.targetId && !detail.targetMissing);
+  const manageTargetId = isCreate ? parsedExec?.targetId : detail?.payload.targetId;
+  const canManage = !isRemoteContext && Boolean(onManageTarget && detail?.payload.targetType && manageTargetId && !detail.targetMissing);
   const showNotLatestJump = detail?.undoBlockedReason === "auto_rollback_not_latest" && canManage;
   const currentVersion = detail?.currentVersion ?? conflict?.currentVersion;
   const currentContent = detail?.currentText ?? conflict?.currentContent;
-  const reviewMemory = isPending && detail?.payload.targetType === "memory" && currentVersion !== detail.payload.baseVersion;
+  const reviewMemory = !isCreate && isPending && detail?.payload.targetType === "memory" && currentVersion !== detail.payload.baseVersion;
   const currentState = resolveEvolutionCurrentContentState({
     isUndone, targetMissing: detail?.targetMissing, currentVersion, currentContent,
     undoVersion: parsedExec?.undoVersion, hasConflict: Boolean(conflict),
   }, L);
   const pinCurrentTop = reviewMemory || (isPending && detail?.profileConflict) || currentState.isRestored || Boolean(conflict) || Boolean(actionError && !isPending);
-  const diffHeading = isDelete
-    ? (isPending ? L("将删除的内容", "Content to delete") : L("提议删除的内容", "Proposed deletion"))
-    : isPending || approvalState === "rejected" ? L("拟修改内容", "Proposed changes")
-      : isUndone || Boolean(conflict) ? L("原更新内容", "Original update")
-        : isFailed ? L("拟议改动（未生效）", "Proposed changes (not applied)") : L("内容变化", "Changes");
+  const diffHeading = isCreate
+    ? (isPending ? L("拟新建初始内容", "Proposed initial content") : L("新建初始内容", "Initial content"))
+    : isDelete
+      ? (isPending ? L("将删除的内容", "Content to delete") : L("提议删除的内容", "Proposed deletion"))
+      : isPending || approvalState === "rejected" ? L("拟修改内容", "Proposed changes")
+        : isUndone || Boolean(conflict) ? L("原更新内容", "Original update")
+          : isFailed ? L("拟议改动（未生效）", "Proposed changes (not applied)") : L("内容变化", "Changes");
+  const createVisLabel = !detail?.payload.visibleAgents?.length || detail.payload.visibleAgents.includes("*")
+    ? L("全部猫猫", "All cats")
+    : detail.payload.visibleAgents.join("、");
 
   const modal = (
     <div className="evo-scrim" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -441,7 +452,7 @@ export function EvolutionDetailModal({
                 </div>
               ) : detail ? (
                 <>
-                  {isUndone && !actionError && <div className="evo-banner is-info" role="status">{L("已撤回，改前内容已恢复。", "Undone. Previous content restored.")}</div>}
+                  {isUndone && !actionError && <div className="evo-banner is-info" role="status">{isCreated ? L("已撤回，这条新建的活记忆已删除。", "Undone. Newly created working memory deleted.") : L("已撤回，改前内容已恢复。", "Undone. Previous content restored.")}</div>}
                   {actionError && (
                     <div className={`evo-banner${conflict ? " is-warn" : " is-danger"}`} role="alert">
                       <div className="evo-banner-title"><AlertCircle size={13} />{actionError}{conflict ? L("（409）", " (409)") : ""}</div>
@@ -463,6 +474,12 @@ export function EvolutionDetailModal({
                   {isPending && detail.profileConflict && (
                     <div className="evo-banner is-warn">{L("起草后画像有改动，请核对当前内容再批准。", "This profile changed. Review current text before approving.")}</div>
                   )}
+                  {isCreate && (
+                    <div className="evo-banner">
+                      <div>{L("整理提示：", "Prompt: ")}{detail.payload.prompt}</div>
+                      <div>{L(`可见：${createVisLabel} · 上限 ${detail.payload.maxChars ?? 160} 字`, `Visible: ${createVisLabel} · Limit ${detail.payload.maxChars ?? 160} chars`)}</div>
+                    </div>
+                  )}
                   {detail.payload.fields?.map(field => {
                     const current = detail.currentFields?.[field];
                     const base = detail.payload.bases?.[field] ?? "";
@@ -474,7 +491,12 @@ export function EvolutionDetailModal({
                       {current !== undefined && (changed || !isPending) &&
                         <EvolutionCurrentTextBox label={L("当前内容", "Current content")} content={current} open={changed} />}
                     </div>;
-                  }) ?? <EvolutionDiffView beforeText={(reviewMemory ? detail.currentText : detail.payload.baseText) ?? ""} afterText={detail.payload.afterText ?? ""} isDelete={isDelete} heading={diffHeading} failed={showNotApplied} />}
+                  }) ?? (isCreate && !detail.payload.afterText ? (
+                    <div className="evo-section">
+                      <div className="evo-section-head"><span>{diffHeading}</span></div>
+                      <div className="evo-diff-box">{L("初始内容留空", "Empty initial content")}</div>
+                    </div>
+                  ) : <EvolutionDiffView beforeText={(reviewMemory ? detail.currentText : detail.payload.baseText) ?? ""} afterText={detail.payload.afterText ?? ""} isDelete={isDelete} heading={diffHeading} failed={showNotApplied} />)}
                   {!detail.payload.changes && currentState.show && !pinCurrentTop && <EvolutionCurrentTextBox label={currentState.label} content={currentContent!} open={false} />}
                   <EvolutionEvidenceList details={detail.evidenceDetails ?? []} agents={agents} onJump={onJumpToMessage ? (tid, mid) => { onJumpToMessage(tid, mid); onClose(); } : undefined} />
                 </>
@@ -491,6 +513,8 @@ export function EvolutionDetailModal({
           detail={detail}
           isRemoteContext={isRemoteContext}
           isPending={isPending}
+          isCreate={isCreate}
+          isCreated={isCreated}
           isDelete={isDelete}
           isUndone={isUndone}
           legacyBlock403={legacy403 !== null}
@@ -502,7 +526,7 @@ export function EvolutionDetailModal({
           onRetry={() => void ctrl.loadDetail("retry")}
           onResolve={(d) => void ctrl.handleResolve(d)}
           onUndo={() => void ctrl.handleUndo(canManage)}
-          onManage={showNotLatestJump ? () => { onManageTarget!(detail!.payload.targetType, detail!.payload.targetId); onClose(); } : undefined}
+          onManage={showNotLatestJump && manageTargetId ? () => { onManageTarget!(detail!.payload.targetType, manageTargetId); onClose(); } : undefined}
           onJumpTopic={approval.topicId && onJumpToMessage ? () => { onJumpToMessage(approval.topicId, approval.cardMessageId || approval.sourceMessageId || undefined); onClose(); } : undefined}
           onClose={onClose}
           L={L}

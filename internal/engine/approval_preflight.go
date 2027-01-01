@@ -51,10 +51,10 @@ func SanitizeApprovalForPublic(a store.Approval) store.Approval {
 	switch a.ActionType {
 	case ActionEvolutionApply:
 		a.ExecError = ""
-		a.PayloadJSON = filterJSONFields(a.PayloadJSON, "targetType", "targetId", "field", "fields", "baseVersion")
+		a.PayloadJSON = filterJSONFields(a.PayloadJSON, "targetType", "targetId", "field", "fields", "baseVersion", "create")
 		if strings.TrimSpace(a.ExecResultJSON) != "" {
 			a.ExecResultJSON = filterJSONFields(a.ExecResultJSON, "targetType", "targetId", "field",
-				"beforeSnapshotVersion", "afterVersion", "beforeEmpty", "deleted", "undone", "undoVersion")
+				"beforeSnapshotVersion", "afterVersion", "beforeEmpty", "created", "deleted", "undone", "undoVersion")
 		}
 		return a
 	case store.ActionFeedbackDraft:

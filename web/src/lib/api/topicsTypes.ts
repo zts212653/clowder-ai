@@ -503,6 +503,11 @@ export interface EvolutionPayload {
   baseText?: string;
   afterText: string;
   sources?: string[];
+  create?: boolean;
+  title?: string;
+  prompt?: string;
+  maxChars?: number;
+  visibleAgents?: string[];
   delete?: boolean;
   evidence?: { topicId?: string; messageId?: string }[];
 }
@@ -513,6 +518,7 @@ export interface EvolutionExecResult {
   beforeSnapshotVersion: number;
   afterVersion: number;
   beforeEmpty?: boolean;
+  created?: boolean;
   deleted?: boolean;
   undone?: boolean;
   undoVersion?: number;

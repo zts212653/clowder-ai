@@ -430,6 +430,20 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 	if len(pendingDel) != 2 {
 		t.Fatalf("interactive agent memory rm should keep 1 latest pending card per target (2 total), got %+v", pendingDel)
 	}
+	// 1c-2. Agent CLI memory add submits pending authorization card without creating the memory yet.
+	out.Reset()
+	if err := runCompanionCLI([]string{"memory", "add", "工程实践", "--prompt", "提炼迭代速度原则", "--max-chars", "300", "--visible", "*", "--content", "快跑快验", "--evidence", evidenceArg}, "", &out); err != nil {
+		t.Fatalf("agent interactive memory add: %v", err)
+	}
+	if !strings.Contains(out.String(), "等待人类批准") || strings.Contains(out.String(), "已新建记忆") {
+		t.Fatalf("agent interactive memory add must create authorization card: %s", out.String())
+	}
+	afterAddSnap, _ := compMgr.Snapshot(ctx)
+	for _, m := range afterAddSnap.Memories {
+		if m.Title == "工程实践" {
+			t.Fatalf("agent memory add must not create memory before approval: %+v", m)
+		}
+	}
 
 	// 1d. Stripped CLOWDER_AGENT_ID with --evidence or partial CLOWDER_TOPIC_ID fails closed.
 	t.Setenv("CLOWDER_AGENT_ID", "")
@@ -439,6 +453,7 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 		agentCLI    bool
 		args        []string
 	}{
+		{"mem-add-ev", "", false, []string{"memory", "add", "工程实践", "--evidence", evidenceArg}},
 		{"mem-set-ev", "", false, []string{"memory", "set", locked.ID, "--content", "x", "--expected-version", "1", "--evidence", evidenceArg}},
 		{"mem-clear-ev", "", false, []string{"memory", "clear", locked.ID, "--expected-version", "1", "--evidence", evidenceArg}},
 		{"mem-rm-ev", "", false, []string{"memory", "rm", locked.ID, "--evidence", evidenceArg}},
@@ -460,6 +475,15 @@ func TestCompanionMemorySetOverLimitAndOrganizerHotColdCLI(t *testing.T) {
 	}
 	if hist, err := compMgr.GetMemoryHistory(ctx, locked.ID); err != nil || len(hist.History) != 0 {
 		t.Fatalf("failed-closed CLI writes must not touch locked memory: hist=%+v err=%v", hist, err)
+	}
+	// 1e. Direct human CLI (no CLOWDER_AGENT_ID/TOPIC/MESSAGE or --evidence) creates memory directly.
+	t.Setenv("CLOWDER_TOPIC_ID", "")
+	out.Reset()
+	if err := runCompanionCLI([]string{"memory", "add", "手动直建记忆", "--max-chars", "240", "--content", "人类直建"}, "", &out); err != nil {
+		t.Fatalf("human CLI memory add failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "已新建记忆") {
+		t.Fatalf("human CLI memory add output mismatch: %s", out.String())
 	}
 	t.Setenv("CLOWDER_AGENT_ID", "antigravity")
 	t.Setenv("CLOWDER_TOPIC_ID", snap.Config.TopicID)
