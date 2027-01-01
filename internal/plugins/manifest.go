@@ -356,6 +356,16 @@ func (m *Manifest) Validate() error {
 		m.Version = "0.0.0"
 	}
 	m.Kind = strings.ToLower(strings.TrimSpace(m.Kind))
+	if err := m.validateCommonAssets(); err != nil {
+		return err
+	}
+	if m.SchemaVersion == ExtensionSchemaVer {
+		return m.validateExtension()
+	}
+	return m.validateCLIHarness()
+}
+
+func (m *Manifest) validateCommonAssets() error {
 	if m.Theme != nil {
 		if m.SchemaVersion != ExtensionSchemaVer || m.Kind != "extension" || m.Theme.APIVersion != 1 {
 			return fmt.Errorf("插件 %q 需要 schemaVersion 2、kind extension 和 theme.apiVersion 1", m.ID)
@@ -392,83 +402,92 @@ func (m *Manifest) Validate() error {
 		}
 		m.Settings = settings
 	}
-	if m.SchemaVersion == ExtensionSchemaVer {
-		if m.Kind != "extension" {
-			return fmt.Errorf("插件 %q 的 schemaVersion=2 仅支持 kind extension", m.ID)
-		}
-		m.Color = strings.TrimSpace(m.Color)
-		m.CatCafe, m.ConfigDir, m.Binary, m.Runtime = nil, nil, BinarySpec{}, RuntimeSpec{}
-		m.Auth, m.Library, m.Accounts, m.Usage, m.CLIUpdate = nil, nil, nil, nil, nil
-		if m.Service != nil {
-			if err := validateServiceSpec(m.ID, m.Service); err != nil {
-				return err
-			}
-		}
-		if m.Speech != nil {
-			if m.Service == nil {
-				return fmt.Errorf("插件 %q 声明了 speech 但缺少 service", m.ID)
-			}
-			if m.Speech.MaxAudioBytes <= 0 {
-				m.Speech.MaxAudioBytes = DefaultSpeechMaxAudioBytes
-			} else if m.Speech.MaxAudioBytes > maxSpeechAudioBytes {
-				return fmt.Errorf("插件 %q 的 speech.maxAudioBytes 超出上限", m.ID)
-			}
-			if m.Speech.MaxDurationSeconds <= 0 {
-				m.Speech.MaxDurationSeconds = DefaultSpeechMaxDurationSeconds
-			} else if m.Speech.MaxDurationSeconds > maxSpeechDurationSeconds {
-				return fmt.Errorf("插件 %q 的 speech.maxDurationSeconds 超出上限", m.ID)
-			}
-		}
-		if m.Host == nil {
-			if !hasLifecycleHook(m.Hook) && !hasSettingsOrToggleHook(m.Hook) {
-				m.Hook = nil
-			}
-		} else if err := validateHostSpec(m.ID, m.Host); err != nil {
+	return nil
+}
+
+func (m *Manifest) validateExtension() error {
+	if m.Kind != "extension" {
+		return fmt.Errorf("插件 %q 的 schemaVersion=2 仅支持 kind extension", m.ID)
+	}
+	m.Color = strings.TrimSpace(m.Color)
+	m.CatCafe, m.ConfigDir, m.Binary, m.Runtime = nil, nil, BinarySpec{}, RuntimeSpec{}
+	m.Auth, m.Library, m.Accounts, m.Usage, m.CLIUpdate = nil, nil, nil, nil, nil
+	if m.Service != nil {
+		if err := validateServiceSpec(m.ID, m.Service); err != nil {
 			return err
 		}
-		entries, slots, exts := map[string]bool{}, map[string]bool{}, map[string]bool{}
-		for i := range m.UiSlots {
-			s := &m.UiSlots[i]
-			if (s.Slot != "composer_toolbar" && s.Slot != "sidebar_nav") || strings.TrimSpace(s.Title) == "" || path.Ext(s.Entry) != ".html" || slots[s.Slot] || entries[s.Entry] || !validViewPath(s.Entry) {
-				return fmt.Errorf("插件 %q 的 uiSlots[%d] 无效或重复", m.ID, i)
-			}
-			slots[s.Slot], entries[s.Entry] = true, true
-		}
-		for i := range m.ContentProviders {
-			p := &m.ContentProviders[i]
-			if strings.TrimSpace(p.Title) == "" || path.Ext(p.Entry) != ".html" || entries[p.Entry] || len(p.Extensions) == 0 || !validViewPath(p.Entry) {
-				return fmt.Errorf("插件 %q 的 contentProviders[%d] 无效或重复", m.ID, i)
-			}
-			entries[p.Entry] = true
-			providerExts := make(map[string]bool, len(p.Extensions))
-			for j, ext := range p.Extensions {
-				ext = strings.ToLower(strings.TrimSpace(ext))
-				if !validContentExtRe.MatchString(ext) || exts[ext] {
-					return fmt.Errorf("插件 %q 的扩展名 %q 无效或重复", m.ID, ext)
-				}
-				p.Extensions[j] = ext
-				exts[ext] = true
-				providerExts[ext] = true
-			}
-			if p.SaveCopy != nil {
-				if err := validateContentSaveCopy(m.ID, i, p.SaveCopy, providerExts); err != nil {
-					return err
-				}
-			} else if providerExts[".docx"] {
-				// Backward compatibility for legacy schemaVersion=2 manifests written before
-				// declarative saveCopy existed: preserve only the legacy DOCX save-copy capability
-				// without granting save-copy to other extensions or unrelated readers.
-				p.SaveCopy = &ContentSaveCopySpec{
-					Enabled:    true,
-					Extensions: []string{".docx"},
-					MimeTypes: map[string]string{
-						".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-					},
-				}
-			}
-		}
-		return nil
 	}
+	if m.Speech != nil {
+		if m.Service == nil {
+			return fmt.Errorf("插件 %q 声明了 speech 但缺少 service", m.ID)
+		}
+		if m.Speech.MaxAudioBytes <= 0 {
+			m.Speech.MaxAudioBytes = DefaultSpeechMaxAudioBytes
+		} else if m.Speech.MaxAudioBytes > maxSpeechAudioBytes {
+			return fmt.Errorf("插件 %q 的 speech.maxAudioBytes 超出上限", m.ID)
+		}
+		if m.Speech.MaxDurationSeconds <= 0 {
+			m.Speech.MaxDurationSeconds = DefaultSpeechMaxDurationSeconds
+		} else if m.Speech.MaxDurationSeconds > maxSpeechDurationSeconds {
+			return fmt.Errorf("插件 %q 的 speech.maxDurationSeconds 超出上限", m.ID)
+		}
+	}
+	if m.Host == nil {
+		if !hasLifecycleHook(m.Hook) && !hasSettingsOrToggleHook(m.Hook) {
+			m.Hook = nil
+		}
+	} else if err := validateHostSpec(m.ID, m.Host); err != nil {
+		return err
+	}
+	return m.validateExtensionViews()
+}
+
+func (m *Manifest) validateExtensionViews() error {
+	entries, slots, exts := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for i := range m.UiSlots {
+		s := &m.UiSlots[i]
+		if (s.Slot != "composer_toolbar" && s.Slot != "sidebar_nav") || strings.TrimSpace(s.Title) == "" || path.Ext(s.Entry) != ".html" || slots[s.Slot] || entries[s.Entry] || !validViewPath(s.Entry) {
+			return fmt.Errorf("插件 %q 的 uiSlots[%d] 无效或重复", m.ID, i)
+		}
+		slots[s.Slot], entries[s.Entry] = true, true
+	}
+	for i := range m.ContentProviders {
+		p := &m.ContentProviders[i]
+		if strings.TrimSpace(p.Title) == "" || path.Ext(p.Entry) != ".html" || entries[p.Entry] || len(p.Extensions) == 0 || !validViewPath(p.Entry) {
+			return fmt.Errorf("插件 %q 的 contentProviders[%d] 无效或重复", m.ID, i)
+		}
+		entries[p.Entry] = true
+		providerExts := make(map[string]bool, len(p.Extensions))
+		for j, ext := range p.Extensions {
+			ext = strings.ToLower(strings.TrimSpace(ext))
+			if !validContentExtRe.MatchString(ext) || exts[ext] {
+				return fmt.Errorf("插件 %q 的扩展名 %q 无效或重复", m.ID, ext)
+			}
+			p.Extensions[j] = ext
+			exts[ext] = true
+			providerExts[ext] = true
+		}
+		if p.SaveCopy != nil {
+			if err := validateContentSaveCopy(m.ID, i, p.SaveCopy, providerExts); err != nil {
+				return err
+			}
+		} else if providerExts[".docx"] {
+			// Backward compatibility for legacy schemaVersion=2 manifests written before
+			// declarative saveCopy existed: preserve only the legacy DOCX save-copy capability
+			// without granting save-copy to other extensions or unrelated readers.
+			p.SaveCopy = &ContentSaveCopySpec{
+				Enabled:    true,
+				Extensions: []string{".docx"},
+				MimeTypes: map[string]string{
+					".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+				},
+			}
+		}
+	}
+	return nil
+}
+
+func (m *Manifest) validateCLIHarness() error {
 	if m.Service != nil || m.Speech != nil {
 		return fmt.Errorf("插件 %q 仅 schemaVersion=2 的 extension 插件支持声明 service 或 speech", m.ID)
 	}

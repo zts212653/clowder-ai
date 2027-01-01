@@ -86,3 +86,24 @@ func TestDenseShortWindowBudget(t *testing.T) {
 		t.Fatal("dense samples must retain endpoints within budget")
 	}
 }
+
+func TestFormatWindowSpan(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		secs int64
+		want string
+	}{
+		{0, "窗口"},
+		{-60, "窗口"},
+		{18000, "5 小时"},
+		{604800, "7 天"},
+		{2 * 86400, "2 天"},
+		{3 * 3600, "3 小时"},
+		{900, "15 分钟"},
+	}
+	for _, tc := range cases {
+		if got := FormatWindowSpan(tc.secs); got != tc.want {
+			t.Errorf("FormatWindowSpan(%d) = %q, want %q", tc.secs, got, tc.want)
+		}
+	}
+}

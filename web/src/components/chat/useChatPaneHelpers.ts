@@ -1,6 +1,28 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import type { Attachment, DeliveryMode, MessageQuote } from "../../lib/api";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  isCompanionDailyTopic,
+  isFriendTopic,
+  type Agent,
+  type Attachment,
+  type CompanionSnapshot,
+  type DeliveryMode,
+  type DetectedHarness,
+  type Message,
+  type MessageQuote,
+  type Topic,
+  type Work,
+} from "../../lib/api";
+import { useI18n } from "../../lib/i18n";
+import { collectTopicImages } from "../../lib/topicImages";
+import { computeTopicRelations } from "../../lib/topicTree";
 import type { TopicDraft } from "../Composer";
+import {
+  buildAgentRuntimeMetaMap,
+  buildSpawnedByMessageMap,
+  collectWorkingAgents,
+  findLastStreamingPublicMessage,
+  isEndlessRetrying,
+} from "./chatDerived";
 
 export function useSceneOverlayInset(
   chatColRef: RefObject<HTMLElement | null>,
@@ -108,5 +130,108 @@ export function useChatSendCallbacks(
     handleOpenFile,
     handleSendWithScroll,
     handleSendFromVisual,
+  };
+}
+
+export function useTopicEntryReadState(topic: Topic) {
+  const entryReadStateRef = useRef<{ topicId: string; hadUnread: boolean; lastReadSeq: number }>({
+    topicId: topic.id,
+    hadUnread: (topic.unreadCount ?? 0) > 0,
+    lastReadSeq: topic.lastReadSeq ?? 0,
+  });
+  if (entryReadStateRef.current.topicId !== topic.id) {
+    entryReadStateRef.current = {
+      topicId: topic.id,
+      hadUnread: (topic.unreadCount ?? 0) > 0,
+      lastReadSeq: topic.lastReadSeq ?? 0,
+    };
+  }
+  return entryReadStateRef.current;
+}
+
+export function useChatPaneDerived({
+  topic,
+  messages,
+  orderedMessages,
+  agents,
+  harnesses,
+  activeAgents,
+  works,
+  allTopics,
+  companionSnapshot,
+  onSpawnSubtopic,
+}: {
+  topic: Topic;
+  messages: Message[];
+  orderedMessages: Message[];
+  agents: Agent[];
+  harnesses: DetectedHarness[];
+  activeAgents: string[];
+  works: Work[];
+  allTopics: Topic[];
+  companionSnapshot: CompanionSnapshot | null;
+  onSpawnSubtopic?: (opts?: { parentTopic?: Topic; title?: string; sourceMessageId?: string }) => Promise<void>;
+}) {
+  const { L } = useI18n();
+  const isCompanionTopic = isCompanionDailyTopic(topic, companionSnapshot?.config.topicId);
+  const isFriendTopicView = isFriendTopic(topic);
+  const companionMainAgent = isCompanionTopic
+    ? agents.find((a) => a.id === companionSnapshot?.config.mainAgentId) ??
+      agents.find((a) => a.id === topic.leadAgentId) ??
+      agents[0] ??
+      null
+    : null;
+  const topicImages = useMemo(() => collectTopicImages(messages, topic.id), [messages, topic.id]);
+  const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
+  const agentEffortsKey = useMemo(() => {
+    const efforts = topic.agentEfforts;
+    if (!efforts) return "";
+    const entries = Object.entries(efforts).sort(([a], [b]) => a.localeCompare(b));
+    return entries.length > 0 ? JSON.stringify(entries) : "";
+  }, [topic.agentEfforts]);
+  const agentEffortsRef = useRef(topic.agentEfforts);
+  agentEffortsRef.current = topic.agentEfforts;
+  const agentRuntimeMetaById = useMemo(
+    () => buildAgentRuntimeMetaMap(agents, harnesses, agentEffortsKey ? agentEffortsRef.current : undefined),
+    [agents, harnesses, agentEffortsKey],
+  );
+  const worksById = useMemo(() => new Map(works.map((w) => [w.id, w])), [works]);
+  const messageById = useMemo(
+    () => new Map(orderedMessages.map((m) => [m.id, m])),
+    [orderedMessages],
+  );
+  const workingAgents = useMemo(
+    () => collectWorkingAgents(activeAgents, orderedMessages, agentMap),
+    [activeAgents, orderedMessages, agentMap],
+  );
+  const lastStreamingPublicMsg = useMemo(
+    () => findLastStreamingPublicMessage(orderedMessages),
+    [orderedMessages],
+  );
+  const endlessRetrying = isEndlessRetrying(topic, lastStreamingPublicMsg);
+  const topicRelations = useMemo(() => computeTopicRelations(topic, allTopics), [topic, allTopics]);
+  const parentRelation = topicRelations.find((r) => r.role === "parent") ?? null;
+  const spawnedByMessage = useMemo(
+    () => buildSpawnedByMessageMap(allTopics, topic.id),
+    [allTopics, topic.id],
+  );
+  const handleSpawnFromMessage = useCallback(
+    (msg: Message) => {
+      if (!onSpawnSubtopic || isCompanionTopic) return;
+      const snippet = msg.content
+        .replace(/```[\s\S]*?```/g, " ")
+        .replace(/[#>*`[\]()]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 16);
+      void onSpawnSubtopic({ title: snippet || L("新子话题", "New subtopic"), sourceMessageId: msg.id });
+    },
+    [onSpawnSubtopic, isCompanionTopic, L],
+  );
+
+  return {
+    isCompanionTopic, isFriendTopicView, companionMainAgent, topicImages, agentMap, agentRuntimeMetaById,
+    worksById, messageById, workingAgents, lastStreamingPublicMsg, endlessRetrying,
+    topicRelations, parentRelation, spawnedByMessage, handleSpawnFromMessage,
   };
 }
