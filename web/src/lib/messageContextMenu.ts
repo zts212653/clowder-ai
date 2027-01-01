@@ -41,9 +41,13 @@ export interface BuildMessageContextMenuInput {
   actions: MessageContextMenuActions;
 }
 
-function resolveMessageMentionHandle(
+/**
+ * The `@` handle for whoever sent this message, shared by the context menu and avatar/name clicks.
+ * Empty when a mention would reach nobody, e.g. the sender has left the group.
+ */
+export function resolveMessageMentionHandle(
   classified: ReturnType<typeof classifyTimelineMessage>,
-  message: Message,
+  message: Pick<Message, "agentId">,
   input: Pick<
     BuildMessageContextMenuInput,
     "agentMap" | "mentionAgents" | "groupMembers" | "activeGroup" | "myDeviceId"
@@ -87,6 +91,8 @@ function resolveMessageMentionHandle(
   }
 
   if (classified.kind === "agent" && message.agentId) {
+    // The backend only wakes my cats that are in this group.
+    if (input.activeGroup && !input.activeGroup.myCatIds.includes(message.agentId)) return "";
     const mentionMatch = input.mentionAgents?.find((a) => a.id === message.agentId);
     if (mentionMatch?.name.trim()) return mentionMatch.name.trim();
     if (!input.activeGroup) {

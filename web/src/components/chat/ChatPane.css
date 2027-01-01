@@ -579,7 +579,8 @@ button.dm-peer-topic:hover {
   min-width: 0;
 }
 
-.msg-agent-row > .agent-avatar-wrap {
+.msg-agent-row > .agent-avatar-wrap,
+.msg-peer-mention-btn > .agent-avatar-wrap {
   margin-top: 1px;
 }
 

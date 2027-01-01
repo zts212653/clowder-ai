@@ -5,10 +5,6 @@ import {
   type Message,
   type Topic,
 } from "../lib/api";
-import {
-  formatGroupHumanMentionHandle,
-  resolveGroupMemberOwnerTags,
-} from "../lib/groupMentions";
 import { useI18n } from "../lib/i18n";
 import { isSettled } from "../lib/messageFold";
 import {
@@ -28,6 +24,7 @@ import {
   MessageTime,
   MessageQuoteAndSpawnButtons,
   SpawnedTopicLinks,
+  SpeakerMention,
 } from "./ChatTimelineRowParts";
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
 import { MarkdownContent } from "./markdown/MarkdownContent";
@@ -104,16 +101,7 @@ function PeerMessageEar({
   );
 }
 
-function GroupSpeakerAvatar({
-  group,
-  peerMentionHandle,
-  onMention,
-}: {
-  group: TimelineSpeaker;
-  peerMentionHandle: string;
-  onMention: (handle: string) => void;
-}) {
-  const { L } = useI18n();
+function GroupSpeakerAvatar({ group, clickable }: { group: TimelineSpeaker; clickable: boolean }) {
   if (group.kind !== "human") {
     return (
       <AgentAvatar
@@ -123,30 +111,13 @@ function GroupSpeakerAvatar({
       />
     );
   }
-  if (peerMentionHandle) {
-    return (
-      <button
-        type="button"
-        className="msg-peer-mention-btn"
-        title={L(`点击 @${peerMentionHandle}`, `Click to @${peerMentionHandle}`)}
-        onClick={() => onMention(peerMentionHandle)}
-      >
-        <HumanAvatar
-          name={group.ownerName}
-          avatar={group.ownerAvatar}
-          size={AVATAR_SIZE.message}
-          className="msg-peer-avatar"
-        />
-      </button>
-    );
-  }
   return (
     <HumanAvatar
       name={group.ownerName}
       avatar={group.ownerAvatar}
       size={AVATAR_SIZE.message}
       className="msg-peer-avatar"
-      title={group.ownerName}
+      title={clickable ? undefined : group.ownerName}
     />
   );
 }
@@ -161,6 +132,7 @@ export interface GroupSpeakerRowProps {
   env: TimelineEnv;
   actions: TimelineActions;
   group: TimelineSpeaker;
+  mentionHandle: string;
   catFooter?: ReactNode;
 }
 
@@ -174,31 +146,16 @@ export function GroupSpeakerRow({
   env,
   actions,
   group,
+  mentionHandle,
   catFooter,
 }: GroupSpeakerRowProps) {
-  const { L, resolvedLocale } = useI18n();
+  const { resolvedLocale } = useI18n();
   const atts = m.attachments ?? [];
   const isCat = group.kind !== "human";
   const senderLabel = isCat ? group.catName : group.ownerName;
   const showGroupAutoBadge = group.kind === "cat" && isAutoAuthorizedGroupReply(m);
   const groupAlreadyTightened = env.activeGroup?.wakePolicy === "confirm";
   const hasTime = Boolean(formatTime(m.createdAt));
-  const canMentionPeerHuman = Boolean(
-    group.kind === "human" &&
-      env.canMentionGroupMember &&
-      env.activeGroup &&
-      !env.activeGroup.isDirect &&
-      group.deviceId &&
-      group.deviceId !== env.myDeviceId,
-  );
-  const peerMentionHandle =
-    canMentionPeerHuman && group.kind === "human"
-      ? formatGroupHumanMentionHandle(
-          (env.groupMembers
-            ? resolveGroupMemberOwnerTags(env.groupMembers).get(group.deviceId)
-            : undefined) ?? group.ownerName,
-        )
-      : "";
   const quoteTargetId = m.quote
     ? resolveQuoteJumpTargetId(m.quote, env.messageById, env.orderedMessages)
     : null;
@@ -245,26 +202,15 @@ export function GroupSpeakerRow({
       id={`msg-${m.id}`}
       data-scroll-anchor={m.id}
     >
-      <GroupSpeakerAvatar
-        group={group}
-        peerMentionHandle={peerMentionHandle}
-        onMention={actions.onMentionGroupMember}
-      />
+      <SpeakerMention part="avatar" mentionHandle={mentionHandle} onMention={actions.onMentionGroupMember}>
+        <GroupSpeakerAvatar group={group} clickable={Boolean(mentionHandle)} />
+      </SpeakerMention>
       <div className="msg-agent-col">
         <div className="msg-agent-head">
           <div className="msg-agent-head-left">
-            {peerMentionHandle ? (
-              <button
-                type="button"
-                className="msg-sender msg-sender-btn"
-                title={L(`点击 @${peerMentionHandle}`, `Click to @${peerMentionHandle}`)}
-                onClick={() => actions.onMentionGroupMember(peerMentionHandle)}
-              >
-                {senderLabel}
-              </button>
-            ) : (
-              <span className="msg-sender">{senderLabel}</span>
-            )}
+            <SpeakerMention part="name" mentionHandle={mentionHandle} onMention={actions.onMentionGroupMember}>
+              {senderLabel}
+            </SpeakerMention>
             {group.kind === "dispatch" && <span className="runtime-model-kbd">{group.label}</span>}
             {showGroupAutoBadge && (
               <AutoAllowWarningBadge

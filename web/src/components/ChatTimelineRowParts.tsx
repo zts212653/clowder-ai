@@ -8,7 +8,7 @@ import {
   Reply,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   STATUS_META,
   type Agent,
@@ -50,6 +50,34 @@ export {
   formatMessageFullTime as formatFullTime,
   formatMessageTime as formatTime,
 };
+
+/** A speaker's avatar or name; clicking it @mentions them, or it stays plain when there is no handle. */
+export function SpeakerMention({
+  part,
+  mentionHandle,
+  onMention,
+  children,
+}: {
+  part: "avatar" | "name";
+  mentionHandle: string;
+  onMention: (handle: string) => void;
+  children: ReactNode;
+}) {
+  const { L } = useI18n();
+  if (!mentionHandle) {
+    return part === "name" ? <span className="msg-sender">{children}</span> : children;
+  }
+  return (
+    <button
+      type="button"
+      className={part === "name" ? "msg-sender msg-sender-btn" : "msg-peer-mention-btn"}
+      title={L(`点击 @${mentionHandle}`, `Click to @${mentionHandle}`)}
+      onClick={() => onMention(mentionHandle)}
+    >
+      {children}
+    </button>
+  );
+}
 
 export function MessageTime({
   iso,

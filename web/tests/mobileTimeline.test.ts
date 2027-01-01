@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { CatGroupMember } from "../src/lib/api/groups.ts";
+import type { CatGroupMember, CatGroupView } from "../src/lib/api/groups.ts";
+import type { Message } from "../src/lib/api.ts";
+import { buildGroupTimelineMentionAgents } from "../src/lib/groupMentions.ts";
 import type { TimelineItem } from "../src/lib/messagePresentation.ts";
 import {
   annotateMobileTimelineItems,
@@ -330,42 +332,43 @@ test("MobileTimelineView renders Scheme A silent bubbles, merged peer headers, p
     assert.match(mobileDmHtml, /<button type="button" class="m-dm-peer-btn">关联工作话题<\/button>/);
     assert.equal(mobileDmHtml.includes("打开与"), false);
 
+    const desktopProps = {
+      actions: {
+        onToggleBody: () => {},
+        onOpenFile: () => {},
+        onFillComposer: () => {},
+        onSendFromVisual: () => {},
+        onCopyContent: () => {},
+        onCopyUserMessage: () => {},
+        onReuseUserMessage: () => {},
+        onJumpToMessage: () => {},
+        onOpenWork: () => {},
+        onOpenLightbox: () => {},
+        onSelectTopic: () => {},
+      },
+      env: {
+        topicId: "tp-g",
+        replyFoldMode: "none",
+        agents: [catAgent],
+        mentionAgents: [catAgent],
+        agentMap: agentById,
+        works: [],
+        worksById: new Map(),
+        canQuoteMessage: false,
+        canMentionGroupMember: false,
+        canResolveApproval: false,
+        canRequestLogin: false,
+        canSpawnFromMessage: false,
+        canSelectTopic: true,
+        canTightenFriendPolicy: false,
+        canTightenGroupWakePolicy: false,
+        canOpenGroupSafetySettings: false,
+      },
+    };
     const desktopDmHtml = renderToStaticMarkup(
       React.createElement(
         ChatTimelineProvider,
-        {
-          actions: {
-            onToggleBody: () => {},
-            onOpenFile: () => {},
-            onFillComposer: () => {},
-            onSendFromVisual: () => {},
-            onCopyContent: () => {},
-            onCopyUserMessage: () => {},
-            onReuseUserMessage: () => {},
-            onJumpToMessage: () => {},
-            onOpenWork: () => {},
-            onOpenLightbox: () => {},
-            onSelectTopic: () => {},
-          },
-          env: {
-            topicId: "tp-g",
-            replyFoldMode: "none",
-            agents: [catAgent],
-            mentionAgents: [catAgent],
-            agentMap: agentById,
-            works: [],
-            worksById: new Map(),
-            canQuoteMessage: false,
-            canMentionGroupMember: false,
-            canResolveApproval: false,
-            canRequestLogin: false,
-            canSpawnFromMessage: false,
-            canSelectTopic: true,
-            canTightenFriendPolicy: false,
-            canTightenGroupWakePolicy: false,
-            canOpenGroupSafetySettings: false,
-          },
-        },
+        desktopProps,
         React.createElement(TimelineDmGroupRow, {
           groupId: "g-dm",
           messages: [friendDm, localDm],
@@ -376,6 +379,38 @@ test("MobileTimelineView renders Scheme A silent bubbles, merged peer headers, p
     assert.match(desktopDmHtml, /<span class="dm-peer-topic"[^>]*>久梦未觉 · 斑斑 \(腾讯云中继 · 40ms\)<\/span>/);
     assert.match(desktopDmHtml, /<button type="button" class="dm-peer-topic"[^>]*>关联工作话题<\/button>/);
     assert.equal(desktopDmHtml.includes("打开与"), false);
+
+    // Desktop group rows: avatar and name @mention people and cats alike, unless the speaker is out of the group.
+    const { TimelineMessageRow } = (await vite.ssrLoadModule("/src/components/ChatTimelineRow.tsx")) as typeof import("../src/components/ChatTimelineRow.tsx");
+    const mentionTargets = (message: Message, overrides: Partial<CatGroupView> | null) => {
+      const activeGroup = overrides && ({ myCatIds: ["banban"], members: groupMembers, ...overrides } as CatGroupView);
+      const env = {
+        ...desktopProps.env,
+        activeGroup,
+        groupMembers: activeGroup?.members,
+        myDeviceId: "dev-me",
+        mentionAgents: activeGroup ? buildGroupTimelineMentionAgents(activeGroup, "dev-me", [catAgent]) : [catAgent],
+        canMentionGroupMember: true,
+      };
+      const row = React.createElement(TimelineMessageRow, {
+        message, isLead: false, isHighlighted: false, isCopied: false, searchHit: false,
+      });
+      const rowHtml = renderToStaticMarkup(React.createElement(ChatTimelineProvider, { ...desktopProps, env }, row));
+      return [...rowHtml.matchAll(/<button type="button" class="msg-(?:peer-mention|sender msg-sender)-btn" title="点击 @([^"]+)"/g)].map((hit) => hit[1]);
+    };
+    const mentionCases: [string, Message, Partial<CatGroupView> | null, string][] = [
+      ["peer human", peerMsg1, {}, "chenkehao"],
+      ["peer cat", remoteCatMsg, {}, "Landy/海盐"],
+      ["my cat", agentMsg, {}, "斑斑"],
+      ["peer cat in 1:1", remoteCatMsg, { isDirect: true }, "Landy/海盐"],
+      ["peer human in 1:1", peerMsg1, { isDirect: true }, ""],
+      ["peer cat that left", remoteCatMsg, { members: groupMembers.slice(0, 1) }, ""],
+      ["my cat that left", agentMsg, { myCatIds: [] }, ""],
+      ["cat in a work topic", agentMsg, null, ""],
+    ];
+    for (const [label, message, overrides, handle] of mentionCases) {
+      assert.deepEqual(mentionTargets(message, overrides), handle ? [handle, handle] : [], label);
+    }
 
     // Offline 1v1 P2P direct user message must surface errorText + red "!" + resend action on mobile.
     const { MobileUserMessage } = (await vite.ssrLoadModule("/src/components/mobile/MobileUserMessage.tsx")) as {

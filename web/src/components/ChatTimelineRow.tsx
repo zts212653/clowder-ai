@@ -21,6 +21,7 @@ import {
   classifyTimelineMessage,
   type TimelineItem,
 } from "../lib/messagePresentation";
+import { resolveMessageMentionHandle } from "../lib/messageContextMenu";
 import { buildMessageTimeline } from "../lib/messageTimeline";
 import { formatDrawerModelLine } from "../lib/topicEffort";
 import { useAgentSilenceHint } from "../lib/useAgentSilenceHint";
@@ -50,6 +51,7 @@ import { GroupSpeakerRow, MessageCopyAndSpawnButtons } from "./ChatTimelineGroup
 import "./ChatTimelineRow.css";
 import {
   resolveReplyRefInfo,
+  SpeakerMention,
   UserMessageRow,
 } from "./ChatTimelineRowParts";
 import { WaitingDots } from "../ui/WorkingIndicator";
@@ -338,12 +340,14 @@ function AgentMessageRow({
   actions,
   silentHint,
   agentStartMs,
+  mentionHandle,
 }: {
   props: TimelineMessageRowProps;
   env: TimelineEnv;
   actions: TimelineActions;
   silentHint?: string;
   agentStartMs: number | null;
+  mentionHandle: string;
 }) {
   const { L } = useI18n();
   const m = props.message;
@@ -358,15 +362,29 @@ function AgentMessageRow({
       id={`msg-${m.id}`}
       data-scroll-anchor={m.id}
     >
-      <AgentAvatar
-        agent={view.ag ?? buildFallbackAgentAvatar(m)}
-        size={AVATAR_SIZE.message}
-        showHarnessCorner
-      />
+      <SpeakerMention
+        part="avatar"
+        mentionHandle={mentionHandle}
+        onMention={actions.onMentionGroupMember}
+      >
+        <AgentAvatar
+          agent={view.ag ?? buildFallbackAgentAvatar(m)}
+          size={AVATAR_SIZE.message}
+          showHarnessCorner
+        />
+      </SpeakerMention>
       <div className="msg-agent-col">
         <AgentMessageHeader
           m={m}
-          ag={view.ag}
+          sender={
+            <SpeakerMention
+              part="name"
+              mentionHandle={mentionHandle}
+              onMention={actions.onMentionGroupMember}
+            >
+              {view.ag?.displayName ?? m.senderName ?? m.agentId}
+            </SpeakerMention>
+          }
           isLead={props.isLead}
           msgRuntime={view.msgRuntime}
           isWaitingFirstToken={view.isWaitingFirstToken}
@@ -453,6 +471,10 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
     groupMembers: env.groupMembers,
     locale: resolvedLocale,
   });
+  const mentionHandle =
+    env.activeGroup && env.canMentionGroupMember
+      ? resolveMessageMentionHandle(classified, m, env)
+      : "";
   const isAgentStreaming = classified.kind === "agent" && m.status === "streaming";
   const agentLastEventMs = isAgentStreaming
     ? resolveAgentLastEventMs(props.agentRuntimeState, m)
@@ -525,6 +547,7 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
         env={env}
         actions={actions}
         group={classified.group}
+        mentionHandle={mentionHandle}
         catFooter={
           <AgentMessageFooter
             m={m}
@@ -599,6 +622,7 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
       actions={actions}
       silentHint={silentHint}
       agentStartMs={agentStartMs}
+      mentionHandle={mentionHandle}
     />
   );
 });
