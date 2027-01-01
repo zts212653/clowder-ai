@@ -1,8 +1,8 @@
 import { Compass, Infinity as InfinityIcon, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { isAgentReady, type Agent, type DetectedHarness } from "../lib/api";
+import { isAgentReady, type Agent } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { AVATAR_SIZE, AgentAvatar, resolveFormattedAgentRuntime } from "./AgentAvatar";
+import { AVATAR_SIZE, AgentAvatar } from "./AgentAvatar";
 import { EndlessGoalPopover, FreshLoopPopover } from "./LeadRosterEndless";
 import "./LeadRoster.css";
 
@@ -15,8 +15,6 @@ export interface RsiBoardShortcut {
 interface LeadRosterProps {
   topicId?: string;
   agents: Agent[];
-  harnesses?: DetectedHarness[];
-  agentEfforts?: Record<string, string>;
   leadAgentId: string;
   endlessMode?: boolean;
   endlessRounds?: number;
@@ -27,15 +25,12 @@ interface LeadRosterProps {
   freshLoopRounds?: number;
   freshLoopPrompt?: string;
   rsiBoard?: RsiBoardShortcut | null;
-  placement: "hero" | "topbar";
   popUp?: boolean;
   onSelect: (agentId: string) => void | Promise<void>;
   onToggleEndless?: (enabled: boolean) => void | Promise<void>;
   onSaveEndlessGoal?: (goal: string) => void | Promise<void>;
   onUpdateFreshLoop?: (patch: { freshLoopMode?: boolean; freshLoopPrompt?: string }) => void | Promise<void>;
 }
-
-const MAX_INLINE_OTHERS = 5;
 
 function useDismissCandidates(
   open: boolean,
@@ -61,112 +56,10 @@ function useDismissCandidates(
   }, [open, rosterRef, onClose]);
 }
 
-function LeadOverflowMenu({
-  overflowOthers,
-  harnesses,
-  agentEfforts,
-  hasLead,
-  busy,
-  popUp,
-  onPick,
-}: {
-  overflowOthers: Agent[];
-  harnesses: DetectedHarness[];
-  agentEfforts?: Record<string, string>;
-  hasLead: boolean;
-  busy: boolean;
-  popUp: boolean;
-  onPick: (agentId: string) => void;
-}) {
-  const { L } = useI18n();
-  const [moreOpen, setMoreOpen] = useState(false);
-  const moreRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!moreOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (moreRef.current && !moreRef.current.contains(e.target as Node)) setMoreOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMoreOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [moreOpen]);
-
-  return (
-    <div className="proj-add-wrap" ref={moreRef}>
-      <button
-        type="button"
-        disabled={busy}
-        className={`lead-av-btn lead-av-more${hasLead ? " is-dim" : ""}`}
-        title={L("更多成员", "More members")}
-        aria-label={L("更多可选统筹成员", "More Lead candidates")}
-        aria-expanded={moreOpen}
-        onClick={() => setMoreOpen((v) => !v)}
-      >
-        +{overflowOthers.length}
-      </button>
-      {moreOpen && (
-        <div
-          className={`proj-popover${popUp ? " is-up" : ""}`}
-          style={{ left: "auto", right: 0, width: 296 }}
-        >
-          {overflowOthers.map((a) => {
-            const spec = resolveFormattedAgentRuntime(a, harnesses, agentEfforts?.[a.id]);
-            const quotaHint = a.quotaExhausted
-              ? a.quotaExhaustedReason || L("额度已耗尽", "Quota exhausted")
-              : "";
-            return (
-              <button
-                key={a.id}
-                type="button"
-                className={`proj-pop-item lead-pop-member-row${quotaHint ? " is-quota-exhausted" : ""}`}
-                title={quotaHint ? `${spec.fullText} · ${quotaHint}` : spec.fullText}
-                onClick={() => {
-                  setMoreOpen(false);
-                  onPick(a.id);
-                }}
-              >
-                <span className="lead-pop-member-left">
-                  <AgentAvatar agent={a} size={AVATAR_SIZE.control} showHarnessCorner />
-                  <span className="lead-pop-member-stack">
-                    <span className="lead-pop-member-name">
-                      {a.displayName}
-                      {quotaHint && (
-                        <span className="lead-quota-tag">{L("额度耗尽", "Quota out")}</span>
-                      )}
-                    </span>
-                    <span className="lead-pop-member-model">{spec.shortModelPart}</span>
-                  </span>
-                </span>
-                {spec.effortPart && (
-                  <span
-                    className={`runtime-effort-kbd is-compact${spec.effortSource === "topic" ? " is-overridden" : ""}`}
-                    data-effort-tier={spec.effortTier ?? undefined}
-                    title={spec.effortTitle || undefined}
-                  >
-                    {spec.effortPart}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function LeadEndlessButton({
   endlessMode,
   endlessRounds,
   endlessRetrying,
-  placement,
   hasGoalPopover,
   goalOpen,
   busy,
@@ -176,7 +69,6 @@ function LeadEndlessButton({
   endlessMode: boolean;
   endlessRounds: number;
   endlessRetrying: boolean;
-  placement: "hero" | "topbar";
   hasGoalPopover: boolean;
   goalOpen: boolean;
   busy: boolean;
@@ -219,7 +111,7 @@ function LeadEndlessButton({
       onClick={onEndlessClick}
     >
       <InfinityIcon size={12.5} strokeWidth={endlessMode ? 2.2 : 1.85} />
-      {endlessMode ? (
+      {endlessMode && (
         <span className="lead-endless-label">
           {endlessRetrying
             ? L("重试", "Retry")
@@ -227,8 +119,6 @@ function LeadEndlessButton({
               ? L(`第${endlessRounds}轮`, `R${endlessRounds}`)
               : L("RSI", "RSI")}
         </span>
-      ) : (
-        placement === "hero" && <span className="lead-endless-label">{L("RSI", "RSI")}</span>
       )}
       {hasGoalPopover && <span className="lead-endless-dot" aria-hidden="true" />}
     </button>
@@ -291,7 +181,6 @@ interface LeadSelectedPillProps {
   freshLoopMode: boolean;
   freshLoopRounds: number;
   rsiBoard?: RsiBoardShortcut | null;
-  placement: "hero" | "topbar";
   hasGoalPopover: boolean;
   goalOpen: boolean;
   freshOpen: boolean;
@@ -300,7 +189,7 @@ interface LeadSelectedPillProps {
   freshBtnRef: RefObject<HTMLButtonElement | null>;
   hasEndlessToggle: boolean;
   hasFreshLoop: boolean;
-  /** Topbar only: the other cats stay folded until the Lead is clicked. */
+  /** The other cats stay folded until the Lead is clicked. */
   picker?: Omit<LeadPickerProps, "label" | "children">;
   onEndlessClick: () => void;
   onFreshClick: () => void;
@@ -315,7 +204,6 @@ function LeadSelectedPill({
   freshLoopMode,
   freshLoopRounds,
   rsiBoard,
-  placement,
   hasGoalPopover,
   goalOpen,
   freshOpen,
@@ -337,8 +225,8 @@ function LeadSelectedPill({
     "本话题统筹（负责分工和收口）",
     "Topic Lead (coordinates tasks and drives closure)",
   );
-  // Topbar: actions lead the pill so revealing them never moves the avatar or its neighbours.
   const loopActive = endlessMode || freshLoopMode;
+  // Actions lead the pill so revealing them never moves the avatar or its neighbours.
   const actions = (
     <>
       {hasFreshLoop && (
@@ -356,7 +244,6 @@ function LeadSelectedPill({
           endlessMode={endlessMode}
           endlessRounds={endlessRounds}
           endlessRetrying={endlessRetrying}
-          placement={placement}
           hasGoalPopover={hasGoalPopover}
           goalOpen={goalOpen}
           busy={busy}
@@ -364,7 +251,7 @@ function LeadSelectedPill({
           onEndlessClick={onEndlessClick}
         />
       )}
-      {placement === "topbar" && endlessMode && rsiBoard && (
+      {endlessMode && rsiBoard && (
         <button
           type="button"
           className={`lead-endless-btn lead-board-btn is-on${endlessRetrying ? " is-retrying" : ""}`}
@@ -411,10 +298,10 @@ function LeadSelectedPill({
   );
   return (
     <div
-      className={`lead-pill${placement === "topbar" ? " is-topbar" : ""}${loopActive ? " is-endless" : ""}${endlessMode && endlessRetrying ? " is-retrying" : ""}${quotaHint ? " is-quota-exhausted" : ""}`}
+      className={`lead-pill${loopActive ? " is-endless" : ""}${endlessMode && endlessRetrying ? " is-retrying" : ""}${quotaHint ? " is-quota-exhausted" : ""}`}
       title={quotaHint ? `${baseTitle} · ${quotaHint}` : baseTitle}
     >
-      {placement === "topbar" && actions}
+      {actions}
       {picker ? (
         <LeadPicker
           {...picker}
@@ -425,7 +312,6 @@ function LeadSelectedPill({
       ) : (
         identity
       )}
-      {placement === "hero" && actions}
     </div>
   );
 }
@@ -436,13 +322,14 @@ interface LeadPickerProps {
   label: string;
   candidates: Agent[];
   open: boolean;
+  popUp: boolean;
   busy: boolean;
   onToggle: () => void;
   onPick: (agentId: string) => void;
 }
 
-/** Opens in place: the card's first row lies exactly over the button, so the two read as one box growing down. */
-function LeadPicker({ children, label, candidates, open, busy, onToggle, onPick }: LeadPickerProps) {
+/** Opens in place: the Lead's own row lies exactly over the button, so the two read as one box growing. */
+function LeadPicker({ children, label, candidates, open, popUp, busy, onToggle, onPick }: LeadPickerProps) {
   const { L } = useI18n();
   return (
     <span className="lead-pick-wrap">
@@ -450,7 +337,7 @@ function LeadPicker({ children, label, candidates, open, busy, onToggle, onPick 
         {children}
       </button>
       {open && (
-        <span className="lead-pick-card">
+        <span className={`lead-pick-card${popUp ? " is-up" : ""}`}>
           <span className="lead-pick is-current" aria-hidden="true" onClick={onToggle}>
             {children}
           </span>
@@ -481,64 +368,6 @@ function LeadPicker({ children, label, candidates, open, busy, onToggle, onPick 
         </span>
       )}
     </span>
-  );
-}
-
-function LeadOtherAvatars({
-  others,
-  harnesses,
-  agentEfforts,
-  hasLead,
-  busy,
-  popUp,
-  onPick,
-}: {
-  others: Agent[];
-  harnesses: DetectedHarness[];
-  agentEfforts?: Record<string, string>;
-  hasLead: boolean;
-  busy: boolean;
-  popUp: boolean;
-  onPick: (agentId: string) => void;
-}) {
-  const { L } = useI18n();
-  if (others.length === 0) return null;
-  const hasOverflow = others.length > MAX_INLINE_OTHERS;
-  const visibleOthers = hasOverflow ? others.slice(0, MAX_INLINE_OTHERS - 1) : others;
-  const overflowOthers = hasOverflow ? others.slice(MAX_INLINE_OTHERS - 1) : [];
-  return (
-    <div className="lead-avatar-row">
-      {visibleOthers.map((a) => {
-        const quotaHint = a.quotaExhausted
-          ? a.quotaExhaustedReason || L("额度已耗尽", "Quota exhausted")
-          : "";
-        const baseTitle = L(`设 ${a.displayName} 为本话题统筹`, `Set ${a.displayName} as Topic Lead`);
-        return (
-          <button
-            key={a.id}
-            type="button"
-            disabled={busy}
-            className={`lead-av-btn${hasLead ? " is-dim" : ""}${quotaHint ? " is-quota-exhausted" : ""}`}
-            title={quotaHint ? `${baseTitle} · ${quotaHint}` : baseTitle}
-            aria-label={quotaHint ? `${baseTitle} (${quotaHint})` : baseTitle}
-            onClick={() => onPick(a.id)}
-          >
-            <AgentAvatar agent={a} size={AVATAR_SIZE.control} />
-          </button>
-        );
-      })}
-      {overflowOthers.length > 0 && (
-        <LeadOverflowMenu
-          overflowOthers={overflowOthers}
-          harnesses={harnesses}
-          agentEfforts={agentEfforts}
-          hasLead={hasLead}
-          busy={busy}
-          popUp={popUp}
-          onPick={onPick}
-        />
-      )}
-    </div>
   );
 }
 
@@ -590,19 +419,17 @@ function useLeadRosterActions({
 }
 
 /**
- * Scheme B direct member-avatar roster for topic coordinator ("统筹"):
- * - Unset: quiet Compass icon + equal-weight member avatars (1-click sets coordinator).
- * - Set: selected member expands into a pill; its actions show on hover, remaining members step back beside it.
- * - Topbar: only the Lead (or "Equal") stays; clicking it unfolds the candidates below.
- * - Zero "统筹" text badge clutter; role is communicated via tooltips.
+ * Who leads this topic ("统筹"), shared by the chat topbar and the new-topic page:
+ * - Only the Lead (or "Equal") stays; clicking it unfolds the candidates, downwards or upwards (`popUp`).
+ * - The loop switches and "remove Lead" need a Lead, so they live in its pill and show on hover.
  */
 export function LeadRoster(props: LeadRosterProps) {
   const {
-    topicId, agents, harnesses = [], agentEfforts, leadAgentId,
+    topicId, agents, leadAgentId,
     endlessMode = false, endlessRounds = 0, endlessRetrying = false,
     endlessGoal = "", endlessGoalSource = "",
     freshLoopMode = false, freshLoopRounds = 0, freshLoopPrompt = "",
-    rsiBoard = null, placement, popUp = false,
+    rsiBoard = null, popUp = false,
     onSelect, onToggleEndless, onSaveEndlessGoal, onUpdateFreshLoop,
   } = props;
   const { L } = useI18n();
@@ -613,9 +440,8 @@ export function LeadRoster(props: LeadRosterProps) {
   const rosterRef = useRef<HTMLDivElement>(null);
   const endlessBtnRef = useRef<HTMLButtonElement>(null);
   const freshBtnRef = useRef<HTMLButtonElement>(null);
-  const isTopbar = placement === "topbar";
-  const hasGoalPopover = isTopbar && endlessMode && Boolean(onSaveEndlessGoal);
-  const hasFreshLoop = isTopbar && Boolean(onUpdateFreshLoop);
+  const hasGoalPopover = endlessMode && Boolean(onSaveEndlessGoal);
+  const hasFreshLoop = Boolean(onUpdateFreshLoop);
 
   useEffect(closePanel, [closePanel, topicId, endlessMode, leadAgentId]);
   useDismissCandidates(panel === "candidates", rosterRef, closePanel);
@@ -638,6 +464,7 @@ export function LeadRoster(props: LeadRosterProps) {
   const picker = {
     candidates: others,
     open: panel === "candidates",
+    popUp,
     busy,
     onToggle: () => togglePanel("candidates"),
     onPick: (id: string) => void handlePick(id),
@@ -646,7 +473,7 @@ export function LeadRoster(props: LeadRosterProps) {
   return (
     <div
       ref={rosterRef}
-      className={`lead-roster${isTopbar ? " is-topbar" : " is-hero"}${panel === "candidates" ? " is-open" : ""}${busy ? " is-busy" : ""}`}
+      className={`lead-roster${panel === "candidates" ? " is-open" : ""}${busy ? " is-busy" : ""}`}
       role="group"
       aria-label={L("本话题统筹成员", "Topic Lead")}
     >
@@ -659,7 +486,6 @@ export function LeadRoster(props: LeadRosterProps) {
           freshLoopMode={freshLoopMode}
           freshLoopRounds={freshLoopRounds}
           rsiBoard={rsiBoard}
-          placement={placement}
           hasGoalPopover={hasGoalPopover}
           goalOpen={panel === "goal"}
           freshOpen={panel === "fresh"}
@@ -668,7 +494,7 @@ export function LeadRoster(props: LeadRosterProps) {
           freshBtnRef={freshBtnRef}
           hasEndlessToggle={Boolean(onToggleEndless)}
           hasFreshLoop={hasFreshLoop}
-          picker={isTopbar && others.length > 0 ? picker : undefined}
+          picker={others.length > 0 ? picker : undefined}
           onEndlessClick={() => {
             if (hasGoalPopover) {
               togglePanel("goal");
@@ -680,33 +506,13 @@ export function LeadRoster(props: LeadRosterProps) {
           onFreshClick={() => togglePanel("fresh")}
           onClearLead={() => void handlePick("")}
         />
-      ) : isTopbar ? (
+      ) : (
         <LeadPicker {...picker} label={L("平等，设一只猫为统筹", "Equal. Choose a Lead")}>
           <span className="lead-equal-ico">
             <Compass size={14} />
           </span>
           <span className="lead-pill-name">{L("平等", "Equal")}</span>
         </LeadPicker>
-      ) : (
-        <span
-          className="lead-roster-hint"
-          title={L("点击右侧头像指定本话题统筹（可选）", "Click an avatar to set a Topic Lead (optional)")}
-          aria-hidden="true"
-        >
-          <Compass size={14} />
-        </span>
-      )}
-
-      {!isTopbar && (
-        <LeadOtherAvatars
-          others={others}
-          harnesses={harnesses}
-          agentEfforts={agentEfforts}
-          hasLead={Boolean(leadAgent)}
-          busy={busy}
-          popUp={popUp}
-          onPick={(id) => void handlePick(id)}
-        />
       )}
 
       {hasGoalPopover && panel === "goal" && onSaveEndlessGoal && (

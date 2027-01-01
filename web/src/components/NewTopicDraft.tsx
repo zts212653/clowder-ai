@@ -39,6 +39,15 @@ import { LeadRoster } from "../ui/LeadRoster";
 import { WorkCard } from "./WorkCard";
 import "./NewTopicDraft.css";
 
+/** RSI and Fresh Loop exclude each other, and both need a Lead. */
+interface DraftLoop {
+  endlessMode: boolean;
+  freshLoopMode: boolean;
+  freshLoopPrompt: string;
+}
+
+const NO_LOOP: DraftLoop = { endlessMode: false, freshLoopMode: false, freshLoopPrompt: "" };
+
 interface NewTopicDraftProps {
   projects: Project[];
   agents: Agent[];
@@ -67,7 +76,7 @@ interface NewTopicDraftProps {
     title: string;
     projectId: string | null;
     leadAgentId: string;
-    endlessMode?: boolean;
+    loop: DraftLoop;
     agentEfforts?: Record<string, string>;
     firstMessage: string;
     attachmentIds: string[];
@@ -256,7 +265,7 @@ interface DraftBottomDockProps {
   topicTitles?: ReadonlyMap<string, string>;
   onEnsureTopicTitles?: (topicIds: readonly string[]) => void;
   leadAgentId: string;
-  endlessMode: boolean;
+  loop: DraftLoop;
   agentEfforts: Record<string, string>;
   dropNotice: string;
   onClearDropNotice: () => void;
@@ -266,7 +275,7 @@ interface DraftBottomDockProps {
   onDeleteProject?: (p: Project) => Promise<void>;
   leadHint?: string;
   onSelectLead: (nextId: string) => void;
-  onToggleEndless: (enabled: boolean) => void;
+  onChangeLoop: (patch: Partial<DraftLoop>) => void;
   onChangeEfforts: (next: Record<string, string>) => void;
   onSend: (content: string, attachmentIds: string[], _delivery: DeliveryMode, snapshot: TopicDraft) => Promise<void>;
 }
@@ -295,14 +304,12 @@ function DraftBottomDock(d: DraftBottomDockProps) {
           {d.leadHint && <span className="draft-no-agents-sub">{d.leadHint}</span>}
           <LeadRoster
             agents={d.agents}
-            harnesses={d.harnesses}
-            agentEfforts={d.agentEfforts}
             leadAgentId={d.leadAgentId}
-            endlessMode={d.endlessMode}
-            placement="hero"
+            {...d.loop}
             popUp
             onSelect={d.onSelectLead}
-            onToggleEndless={d.onToggleEndless}
+            onToggleEndless={(endlessMode) => d.onChangeLoop({ endlessMode })}
+            onUpdateFreshLoop={d.onChangeLoop}
           />
         </div>
 
@@ -347,7 +354,7 @@ function useNewTopicDraftSelection({
   const [leadAgentId, setLeadAgentId] = useState(() =>
     resolveInitialNewTopicLeadAgentId({ agents, topics }),
   );
-  const [endlessMode, setEndlessMode] = useState(false);
+  const [loop, setLoop] = useState(NO_LOOP);
   const [agentEfforts, setAgentEfforts] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -385,15 +392,23 @@ function useNewTopicDraftSelection({
   const selectLead = (nextId: string) => {
     userPickedLeadRef.current = true;
     setLeadAgentId(nextId);
-    if (!nextId) setEndlessMode(false);
+    if (!nextId) setLoop((cur) => ({ ...cur, endlessMode: false, freshLoopMode: false }));
     writeLastNewTopicLeadAgentId(nextId);
   };
+  const changeLoop = (patch: Partial<DraftLoop>) =>
+    setLoop((cur) => ({
+      ...cur,
+      ...(patch.freshLoopMode && { endlessMode: false }),
+      ...(patch.endlessMode && { freshLoopMode: false }),
+      ...patch,
+    }));
 
   return {
     selectedProjectId,
     leadAgentId,
-    endlessMode,
-    setEndlessMode,
+    loop,
+    changeLoop,
+    resetLoop: () => setLoop(NO_LOOP),
     agentEfforts,
     setAgentEfforts,
     pickProject,
@@ -707,10 +722,10 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
     writeLastNewTopicLeadAgentId(sel.leadAgentId);
     await onCreateAndSend({
       title: "", projectId: effectiveProjectId, leadAgentId: sel.leadAgentId,
-      endlessMode: Boolean(sel.leadAgentId && sel.endlessMode),
+      loop: sel.leadAgentId ? sel.loop : NO_LOOP,
       agentEfforts: sel.agentEfforts, firstMessage: content, attachmentIds, snapshot,
     });
-    sel.setEndlessMode(false);
+    sel.resetLoop();
     sel.setAgentEfforts({});
   };
 
@@ -758,7 +773,7 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
         topicTitles={props.topicTitles}
         onEnsureTopicTitles={props.onEnsureTopicTitles}
         leadAgentId={sel.leadAgentId}
-        endlessMode={sel.endlessMode}
+        loop={sel.loop}
         agentEfforts={sel.agentEfforts}
         dropNotice={drop.dropNotice}
         onClearDropNotice={() => drop.setDropNotice("")}
@@ -767,13 +782,13 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
         onPickNone={sel.pickNone}
         onDeleteProject={props.onDeleteProject}
         leadHint={readyAgents.length >= 2 && !sel.leadAgentId && !leadExplicitlyCleared
-          ? L("点头像选统筹，复杂任务由它安排分工和复核", "Pick a lead to delegate & review complex tasks")
+          ? L("选个统筹，复杂任务由它安排分工和复核", "Pick a lead to delegate & review complex tasks")
           : undefined}
         onSelectLead={(id) => {
           setLeadExplicitlyCleared(!id);
           sel.selectLead(id);
         }}
-        onToggleEndless={sel.setEndlessMode}
+        onChangeLoop={sel.changeLoop}
         onChangeEfforts={sel.setAgentEfforts}
         onSend={handleSend}
       />

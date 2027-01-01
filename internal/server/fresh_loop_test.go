@@ -109,3 +109,67 @@ func TestHTTPFreshLoopValidationMutualExclusionAndToggle(t *testing.T) {
 	}
 	eng.Wait()
 }
+
+// The new-topic page turns Fresh Loop on while creating the topic, then posts the first message.
+func TestHTTPFreshLoopEnabledAtCreationDeliversFirstMessageOnce(t *testing.T) {
+	t.Parallel()
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "fresh-loop-create.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	if _, err := st.CreateAgent(context.Background(), store.Agent{
+		ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "mock", Available: true,
+	}); err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+
+	prompts := make(chan string, 16)
+	mock := runtime.NewMockRunner()
+	mock.Handler = func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		select {
+		case prompts <- req.Prompt:
+		default:
+		}
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+	}
+	reg := runtime.NewDefaultRegistry()
+	reg.Register("mock", mock)
+	eng := engine.New(st, reg)
+	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 0)
+	srv := New(st, eng, reg)
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	post := func(path, body string, out any) {
+		resp, err := http.Post(ts.URL+path, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("post %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= http.StatusBadRequest {
+			t.Fatalf("post %s: status %d", path, resp.StatusCode)
+		}
+		_ = json.NewDecoder(resp.Body).Decode(out)
+	}
+	var tp store.Topic
+	post("/api/v1/topics", `{"title":"冷启","leadAgentId":"claude","freshLoopMode":true,"freshLoopPrompt":"GUIDE"}`, &tp)
+	var sent map[string]any
+	post("/api/v1/topics/"+tp.ID+"/messages", `{"content":"FIRST"}`, &sent)
+
+	for round, wantFirst := range []bool{true, false} {
+		select {
+		case got := <-prompts:
+			if !strings.Contains(got, "GUIDE") || strings.Contains(got, "FIRST") != wantFirst {
+				t.Fatalf("round %d: want guide and first message=%v, got %q", round+1, wantFirst, got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("round %d never started", round+1)
+		}
+	}
+	if _, err := st.SetTopicFreshLoopMode(context.Background(), tp.ID, false); err != nil {
+		t.Fatalf("stop loop: %v", err)
+	}
+	eng.Wait()
+}

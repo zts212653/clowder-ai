@@ -84,7 +84,7 @@ function useEndlessGoalPopoverPosition(
   onCancelEdit: () => void,
   onClose: () => void,
 ) {
-  const [goalPos, setGoalPos] = useState<{ top: number; right: number; width: number } | null>(null);
+  const [goalPos, setGoalPos] = useState<{ top?: number; bottom?: number; right: number; width: number } | null>(null);
 
   const updateGoalPos = useCallback(() => {
     const btn = anchorRef.current;
@@ -93,8 +93,10 @@ function useEndlessGoalPopoverPosition(
     const vw = window.innerWidth;
     const width = Math.min(392, Math.max(260, vw - 24));
     const right = Math.max(12, Math.min(vw - width - 12, vw - rect.right));
-    const top = Math.min(window.innerHeight - 120, rect.bottom + 8);
-    setGoalPos({ top, right, width });
+    const vh = window.innerHeight;
+    // The new-topic page keeps the button at the bottom: open upwards there.
+    const vertical = rect.top > vh / 2 ? { bottom: vh - rect.top + 8 } : { top: Math.min(vh - 120, rect.bottom + 8) };
+    setGoalPos({ ...vertical, right, width });
   }, [anchorRef]);
 
   useLayoutEffect(() => {
@@ -287,7 +289,7 @@ export function EndlessGoalPopover({
       className="endless-goal-popover"
       role="dialog"
       aria-label={L("RSI 模式与话题目标", "RSI mode & topic goal")}
-      style={{ top: goalPos.top, right: goalPos.right, width: goalPos.width }}
+      style={goalPos}
     >
       <div className="endless-goal-head">
         <div className="endless-goal-head-title">
@@ -425,7 +427,7 @@ export function FreshLoopPopover({
       className="endless-goal-popover"
       role="dialog"
       aria-label={L("冷启循环与引导词", "Fresh Loop & prompt")}
-      style={{ top: pos.top, right: pos.right, width: pos.width }}
+      style={pos}
     >
       <div className="endless-goal-head">
         <div className="endless-goal-head-title">
