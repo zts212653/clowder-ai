@@ -5,7 +5,6 @@ import {
   Copy,
   Laptop,
   Link2,
-  Lock,
   Monitor,
   Pencil,
   QrCode,
@@ -71,9 +70,9 @@ export function DevicesRelayServerCard({
   const { L } = useI18n();
   return (
     <>
-      <div className="devices-sec-head">
+      <div className="sec-head">
         <span>{L("中继服务器", "Relay Server")}</span>
-        <span className="devices-sec-meta">{L("本机主动出站，无需公网 IP", "Outbound from this host — no public IP needed")}</span>
+        <span className="sec-head-note">{L("本机主动出站，无需公网 IP", "Outbound from this host — no public IP needed")}</span>
       </div>
 
       <div className="inset-group">
@@ -128,7 +127,7 @@ export function DevicesRelayServerCard({
                   onKeyDown={(e) => { if (e.key === "Enter" && canSubmitSub) { e.preventDefault(); onSubmit(); } }}
                 />
                 {status?.usingCustom && status?.hasToken && (
-                  <button type="button" className="devices-inline-btn" disabled={saving} onClick={onClearToken}>
+                  <button type="button" className="btn btn-sm ghost" disabled={saving} onClick={onClearToken}>
                     {L("清除", "Clear")}
                   </button>
                 )}
@@ -158,11 +157,9 @@ export function DevicesRelayIdentityAndDeploy({
   const { L } = useI18n();
   return (
     <>
-      <div className="devices-sec-head">
+      <div className="sec-head">
         <span>{L("本机身份", "Host Identity")}</span>
-        <span className="devices-e2ee-badge">
-          <Lock size={11} /><span>{L("端到端加密（中继零明文）", "End-to-end encrypted (zero-knowledge relay)")}</span>
-        </span>
+        <span className="sec-head-note">{L("端到端加密（中继零明文）", "End-to-end encrypted (zero-knowledge relay)")}</span>
       </div>
 
       <div className="inset-group">
@@ -196,9 +193,9 @@ export function DevicesRelayIdentityAndDeploy({
 
       {relayMode === "custom" && (
         <>
-          <div className="devices-sec-head">
+          <div className="sec-head">
             <span>{L("自建中继部署命令", "Self-hosted Relay Command")}</span>
-            <span className="devices-sec-meta">{L("Linux 单二进制 + HTTPS 反代", "Single Linux binary + HTTPS reverse proxy")}</span>
+            <span className="sec-head-note">{L("Linux 单二进制 + HTTPS 反代", "Single Linux binary + HTTPS reverse proxy")}</span>
           </div>
           <div className="inset-group devices-deploy-card">
             <div className="devices-cmd-row">
@@ -241,7 +238,7 @@ export function DevicesHostCard({
   return (
     <div className="devices-host-card">
       <div className="devices-host-left">
-        <span className="devices-host-ico"><Laptop size={17} /></span>
+        <span className="devices-host-ico"><Laptop size={18} /></span>
         <div className="devices-host-txt">
           <input
             type="text" className="devices-host-name" value={deviceName} placeholder={L("本机名称", "Host name")}
@@ -270,7 +267,7 @@ export function DevicesHostCard({
       </div>
 
       <div className="devices-host-right">
-        <button type="button" className="devices-config-btn" onClick={onOpenRelaySubpage}>
+        <button type="button" className="btn btn-sm subtle" onClick={onOpenRelaySubpage}>
           <span>{L("中继设置", "Relay settings")}</span><ChevronRight size={14} />
         </button>
         <button
@@ -387,15 +384,15 @@ export function DevicesConnectedHostsSection({
 
   return (
     <>
-      <div className="devices-sec-head">
+      <div className="sec-head">
         <span>{L("已连接的其他电脑", "Linked Computers")}</span>
-        <div className="devices-sec-actions">
-          {hosts.length > 0 && (
-            <span className="devices-sec-meta">{L(`${hosts.length} 台`, `${hosts.length}`)}</span>
-          )}
+        {hosts.length > 0 && (
+          <span className="sec-head-note">{L(`${hosts.length} 台`, `${hosts.length}`)}</span>
+        )}
+        <div className="sec-head-actions">
           <button
             type="button"
-            className="devices-inline-btn"
+            className="btn btn-sm ghost"
             onClick={() => {
               setLinkError("");
               setLinkOpen((v) => !v);
@@ -467,7 +464,7 @@ export function DevicesConnectedHostsSection({
                 {idx > 0 && <div className="inset-div" />}
                 <div className="devices-client-row">
                   <div className="devices-client-left">
-                    <span className="devices-client-ico"><Monitor size={14} /></span>
+                    <span className="devices-client-ico"><Monitor size={16} /></span>
                     <div className="devices-client-text">
                       <span className="devices-linked-name">
                         <span>{h.deviceName}</span>
@@ -535,9 +532,9 @@ export function DevicesPairedClientsList({
   const { L } = useI18n();
   return (
     <>
-      <div className="devices-sec-head">
+      <div className="sec-head">
         <span>{L("已接入本机的设备", "Connected Clients")}</span>
-        <span className="devices-sec-meta">{L(`${clients.length} 台`, `${clients.length}`)}</span>
+        <span className="sec-head-note">{L(`${clients.length} 台`, `${clients.length}`)}</span>
       </div>
       <div className="inset-group">
         {clients.map((c, idx) => {
@@ -551,7 +548,7 @@ export function DevicesPairedClientsList({
               <div className="devices-client-row">
                 <div className="devices-client-left">
                   <span className="devices-client-ico">
-                    {isDesktop ? <Laptop size={14} /> : <Smartphone size={14} />}
+                    {isDesktop ? <Laptop size={16} /> : <Smartphone size={16} />}
                   </span>
                   <div className="devices-client-text">
                     <input
@@ -613,13 +610,13 @@ export function DevicesEmptyStage({ pairingBusy, onStartPair }: { pairingBusy: b
   const { L } = useI18n();
   return (
     <div className="empty-stage">
-      <span className="empty-stage-ico"><Smartphone size={18} /></span>
+      <span className="empty-stage-ico"><Smartphone size={20} /></span>
       <div className="empty-stage-title">{L("让手机或其他电脑远程接管本机", "Access this computer from your phone or other computers")}</div>
       <div className="empty-stage-desc">
         {L("生成一次性配对二维码或链接，手机扫码或另一台猫咖粘贴即可经端到端加密直连，彻底无需加好友。", "Generate a one-time QR code or link to connect your phone or another Clowder computer over E2EE.")}
       </div>
       <div className="empty-stage-actions">
-        <button type="button" className="btn primary" disabled={pairingBusy} onClick={onStartPair}>
+        <button type="button" className="btn subtle" disabled={pairingBusy} onClick={onStartPair}>
           <QrCode size={14} /><span>{pairingBusy ? L("生成中…", "Generating…") : L("生成配对二维码", "Generate pairing QR")}</span>
         </button>
       </div>

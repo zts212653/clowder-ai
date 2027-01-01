@@ -1,21 +1,9 @@
 /* MCP Router (Plan A: top strip + inline route pill + agent push subpage) */
 
-.lib-router-row {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 11px 14px;
-}
-
-.lib-glyph.is-router-on {
-  background: var(--blue-tint);
-  color: var(--blue);
-}
-
 .lib-router-dots {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   padding: 0 4px;
 }
 
@@ -35,8 +23,8 @@
 .lib-route-pill {
   height: 24px;
   padding: 0 8px;
-  border-radius: 6px;
-  font-size: 0.82143rem;
+  border-radius: var(--r-sm);
+  font-size: var(--text-xs);
   font-weight: 500;
   display: inline-flex;
   align-items: center;
@@ -47,21 +35,16 @@
 }
 
 .lib-route-pill.is-router {
-  background: var(--blue-tint);
-  color: var(--blue);
-}
-
-.lib-route-pill.is-router:hover:not(:disabled) {
-  filter: brightness(0.95);
+  background: var(--selected);
+  color: var(--ink-strong);
 }
 
 .lib-route-pill.is-direct {
-  background: var(--subtle);
   color: var(--ink-2);
 }
 
-.lib-route-pill.is-direct:hover:not(:disabled) {
-  background: var(--selected);
+.lib-route-pill:hover:not(:disabled) {
+  background: var(--hover);
   color: var(--ink-strong);
 }
 
@@ -70,39 +53,8 @@
   cursor: default;
 }
 
-.lib-subpage-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 2px 2px 4px;
-  flex-wrap: wrap;
-}
-
 .lib-subpage-back {
-  height: 26px;
-  padding: 0 8px 0 4px;
-  border-radius: 6px;
-  font-size: 0.89286rem;
-  color: var(--ink-2);
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.lib-subpage-back:hover {
-  background: var(--hover);
-  color: var(--ink-strong);
-}
-
-.lib-subpage-crumb {
-  font-size: 0.89286rem;
-  color: var(--ink-3);
-}
-
-.lib-subpage-title {
-  font-size: 0.96429rem;
-  font-weight: 600;
-  color: var(--ink-strong);
+  margin-left: -8px;
 }
 
 @media (max-width: 768px) {

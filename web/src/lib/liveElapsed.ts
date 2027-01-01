@@ -22,6 +22,18 @@ export function resolveAgentStartMs(
 }
 
 /**
+ * Start timestamp for a live step's own counter. The message header already counts from the
+ * turn start, so the first step (same start, same number) returns null instead of repeating it.
+ */
+export function resolveStepStartMs(
+  stepStartMs: number | undefined,
+  turnStartMs: number | null | undefined,
+): number | null {
+  if (stepStartMs === undefined) return null;
+  return turnStartMs == null || stepStartMs > turnStartMs ? stepStartMs : null;
+}
+
+/**
  * Formats live wall-clock elapsed time in whole seconds (e.g. "3s", "1m14s", "1h5m"),
  * returning "" before thresholdMs or when startMs is invalid/in the future.
  */
@@ -43,6 +55,27 @@ export function formatLiveElapsed(
   const m = Math.floor(totalSec / 60);
   const s = totalSec % 60;
   return `${m}m${s}s`;
+}
+
+type SettledFields = Pick<Message, "status" | "createdAt" | "updatedAt" | "usage">;
+
+/** When a message was done: its completion time if that is known and real, else when it was created. */
+export function resolveSettledAt(message: SettledFields): string {
+  // A restart marks leftovers interrupted at boot, long after work stopped. Only turns that
+  // wound down on their own carry usage.durationMs.
+  const unreliable =
+    message.status === "streaming" || (message.status === "interrupted" && !message.usage?.durationMs);
+  const end = parseIsoMs(message.updatedAt);
+  const ran = !unreliable && end !== null && end > (parseIsoMs(message.createdAt) ?? Infinity);
+  return ran ? message.updatedAt! : message.createdAt;
+}
+
+/**
+ * Final wall-clock time of a settled turn, measured from the same createdAt anchor as the live
+ * counter. "" under 1s, which also covers rows written in one go with no run behind them.
+ */
+export function formatSettledElapsed(message: SettledFields): string {
+  return formatLiveElapsed(parseIsoMs(message.createdAt), Date.parse(resolveSettledAt(message)), 1000);
 }
 
 interface ElapsedTickerOptions {

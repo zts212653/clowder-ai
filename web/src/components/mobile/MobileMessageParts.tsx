@@ -21,6 +21,7 @@ import { formatLocaleTag, useI18n } from "../../lib/i18n";
 import { humanizeCron } from "../../lib/scheduleCron";
 import { resolveQuoteJumpTargetId } from "../../lib/messageQuote";
 import { MessageQuoteBar } from "../../ui/MessageQuoteBar";
+import { resolveStepStartMs } from "../../lib/liveElapsed";
 import { buildMessageTimeline } from "../../lib/messageTimeline";
 import { formatDrawerModelLine } from "../../lib/topicEffort";
 import type { EffortTier } from "../../lib/topicEffort";
@@ -36,7 +37,7 @@ import { InlineApprovalCard } from "../InlineApprovalCard";
 import { MarkdownContent } from "../markdown/MarkdownContent";
 import { MessageWorkCard, type OpenWork } from "../../ui/MessageWorkCard";
 import { ProcessSteps } from "../ProcessSteps";
-import { LiveElapsed } from "../../ui/LiveElapsed";
+import { TurnElapsed } from "../../ui/LiveElapsed";
 import { useTopicLinkContext } from "../../ui/TopicLinkContext";
 import { isRichSystemMessageContent, RichSystemNotice } from "../RichSystemNotice";
 import { SystemMessageNotice } from "../SystemMessageNotice";
@@ -309,6 +310,7 @@ interface MobileAgentMessageHeaderProps {
   msgRuntime: ReturnType<typeof resolveMessageRuntime>;
   showSilenceInHead: boolean;
   silentHint?: string;
+  agentStartMs: number | null;
 }
 
 function MobileAgentMessageHeader({
@@ -321,6 +323,7 @@ function MobileAgentMessageHeader({
   msgRuntime,
   showSilenceInHead,
   silentHint,
+  agentStartMs,
 }: MobileAgentMessageHeaderProps) {
   const { L } = useI18n();
   const showAutoWarn = isAutoAuthorizedGroupReply(msg);
@@ -368,6 +371,7 @@ function MobileAgentMessageHeader({
           )}
         </div>
       )}
+      <TurnElapsed message={msg} startMs={agentStartMs} />
     </div>
   );
 }
@@ -393,7 +397,7 @@ function MobileAgentTimelineBlocks({
   worksList?: Work[];
   modelLine: string;
   silentHint?: string;
-  agentStartMs?: number | null;
+  agentStartMs: number | null;
   openWork: OpenWork;
   onOpenFile: (path: string) => void;
   onFillComposer: (text: string) => void;
@@ -421,7 +425,7 @@ function MobileAgentTimelineBlocks({
               hasBodyAfter={block.hasTrailingContent}
               showFooterMeta={block.isLastSteps}
               elapsedMs={block.elapsedMs}
-              liveStartMs={blockLive ? (block.startMs ?? agentStartMs) : undefined}
+              liveStartMs={blockLive ? resolveStepStartMs(block.startMs, agentStartMs) : null}
               silentHint={blockLive ? silentHint : undefined}
             />
           );
@@ -507,7 +511,7 @@ export type MobileAgentMessageProps = MobileMessageSharedProps & {
   copied: boolean;
   infoOpen: boolean;
   silentHint?: string;
-  agentStartMs?: number | null;
+  agentStartMs: number | null;
   groupMembers?: readonly CatGroupMember[];
   orderedMessages?: readonly Message[];
   onToggleInfo: () => void;
@@ -555,6 +559,7 @@ export function MobileAgentMessage(props: MobileAgentMessageProps) {
         msgRuntime={msgRuntime}
         showSilenceInHead={msg.status === "streaming" && !isWaitingFirstToken && !hasLiveTrailingSteps}
         silentHint={silentHint}
+        agentStartMs={agentStartMs}
       />
       {routing.plainNote && <div className="m-msg-route-note">{routing.plainNote}</div>}
       {msg.quote && (
@@ -582,11 +587,6 @@ export function MobileAgentMessage(props: MobileAgentMessageProps) {
               ? L(`正在思考… · ${silentHint}`, `Thinking… · ${silentHint}`)
               : L("正在思考…", "Thinking…")}
           </span>
-          <LiveElapsed
-            startMs={agentStartMs}
-            className="ps-summary-meta"
-            prefix={silentHint ? "· " : undefined}
-          />
         </div>
       )}
       <MobileAgentTimelineBlocks

@@ -289,7 +289,7 @@ function CompanionMemoryMetaSection({
           <span>{L("整理要求", "Organize prompt")}</span>
           <span>{L("字数上限", "Character limit")}</span>
         </div>
-        <div style={{ display: "flex", gap: 7 }}>
+        <div style={{ display: "flex", gap: 8 }}>
           <input className="comp-input" style={{ flex: 1 }} disabled={inputsDisabled} value={draftPrompt} onChange={(e) => onChangePrompt(e.target.value)} />
           <NumberField
             value={draftMaxChars} min={60} max={1200} step={20} unit={L("字", "chars")} variant="card"
@@ -300,7 +300,7 @@ function CompanionMemoryMetaSection({
         </div>
       </div>
 
-      <div className="comp-inset-group">
+      <div>
         <div className="comp-inset-row">
           <div className="comp-inset-text">
             <span className="comp-inset-title">{L("允许主猫自动更新", "Allow Main Cat auto-updates")}</span>

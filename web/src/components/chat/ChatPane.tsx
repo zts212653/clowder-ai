@@ -76,7 +76,7 @@ import type { HarnessLoginRequest } from "../../ui/HarnessLoginModal";
 import { ImageLightbox } from "../markdown/FilePreviewModal";
 import type { OpenWork } from "../../ui/MessageWorkCard";
 import { ReadingHandles } from "../ReadingHandles";
-import type { BrowsingWorktree, RemoveWorktrees } from "../../ui/WorktreePopover";
+import type { BrowsingWorktree, RemoveWorktrees, SyncWorktrees } from "../../ui/WorktreePopover";
 import "./ChatPane.css";
 import "../CompanionPanel.css";
 
@@ -136,8 +136,7 @@ interface ChatPaneProps extends Partial<ChatTopbarTopicActions> {
   onOpenWork: OpenWork;
   focusComposerTick?: number;
   worktreeRepos?: ProjectWorktrees[];
-  worktreesLoading?: boolean;
-  onRefreshWorktrees?: () => void | Promise<void>;
+  onSyncWorktrees?: SyncWorktrees;
   onBrowseWorktree?: (wt: BrowsingWorktree) => void;
   onRemoveWorktrees?: RemoveWorktrees;
   onRequestHarnessLogin?: (req: HarnessLoginRequest) => void;
@@ -454,8 +453,7 @@ function ChatPaneTopbarSlot({
         onDetachTopic={props.onDetachTopic}
         onSelectTopic={props.onSelectTopic}
         worktreeRepos={props.worktreeRepos ?? []}
-        worktreesLoading={Boolean(props.worktreesLoading)}
-        onRefreshWorktrees={props.onRefreshWorktrees ?? NOOP}
+        onSyncWorktrees={props.onSyncWorktrees}
         onBrowseWorktree={props.onBrowseWorktree ?? NOOP}
         onQuoteFile={dragCopy.handleQuoteFile}
         onRemoveWorktrees={props.onRemoveWorktrees ?? EMPTY_REMOVE_WORKTREES}

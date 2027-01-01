@@ -30,7 +30,7 @@
   top: 4px;
   bottom: 4px;
   width: 20px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   pointer-events: auto;
   display: flex;
   align-items: center;
@@ -51,8 +51,13 @@
   width: 3px;
   height: 24px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--ink-strong) 22%, transparent);
   transition: background 140ms ease, height 140ms ease, width 120ms ease;
+}
+
+@media (hover: none) {
+  .is-reading::after {
+    background: color-mix(in srgb, var(--ink-strong) 22%, transparent);
+  }
 }
 
 :where(.composer-stage:hover) .is-reading::after {
@@ -72,7 +77,7 @@
 
 .is-reading:focus-visible {
   background: var(--blue-tint);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 55%, transparent);
 }
 

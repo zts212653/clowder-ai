@@ -13,7 +13,7 @@
   height: 100%;
   width: 100%;
   display: flex;
-  padding: 10px 12px 12px 6px;
+  padding: 8px 12px 12px 6px;
   background: var(--shell);
   overflow: hidden;
 }
@@ -55,8 +55,7 @@
   position: relative;
   z-index: 20;
   min-height: 46px;
-  padding: 0 18px;
-  border-bottom: 1px solid var(--hairline);
+  padding: 0 16px 0 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -81,11 +80,11 @@
 .crumb-remote-host {
   height: 22px;
   max-width: 140px;
-  padding: 0 7px;
-  border-radius: 6px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
   background: var(--blue-tint);
   color: var(--blue-hover);
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -108,10 +107,10 @@
   border: none;
   outline: none;
   background: transparent;
-  font-size: 0.96429rem;
-  font-weight: 600;
+  font-size: var(--text-md);
+  font-weight: 500;
   color: var(--ink-strong);
-  padding: 3px 6px;
+  padding: 4px 6px;
   border-radius: var(--r-sm);
   min-width: 48px;
   max-width: 280px;
@@ -137,10 +136,10 @@
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
-  padding: 3px 6px;
+  padding: 4px 6px;
   border-radius: var(--r-sm);
-  font-size: 0.96429rem;
-  font-weight: 600;
+  font-size: var(--text-md);
+  font-weight: 500;
   color: var(--ink-strong);
   text-align: left;
   overflow: hidden;
@@ -176,7 +175,7 @@
 }
 
 .chat-topbar-left:has(.chat-locate-btn, .title-input.is-editing) {
-  flex-basis: min(15rem, 100%);
+  flex-basis: min(19rem, 100%);
   min-height: 36px;
 }
 
@@ -199,6 +198,13 @@
   }
 }
 
+/* While the project name is shown, a long title must not squeeze its button under the separator. */
+@container chat-topbar (width > 560px) {
+  .crumb-wrap:has(.chat-locate-btn) .crumb-repo-wrap {
+    min-width: 5em;
+  }
+}
+
 @container chat-topbar (max-width: 560px) {
   .chat-topbar .crumb-repo-wrap {
     flex-shrink: 0;
@@ -208,6 +214,10 @@
   .chat-topbar .crumb-repo-name,
   .chat-topbar .crumb-extra {
     display: none;
+  }
+
+  .chat-topbar .crumb-repo-btn > svg {
+    display: block;
   }
 }
 
@@ -219,8 +229,7 @@
   .chat-topbar:has(.lineage-trigger) .chat-topbar-right > .icon-btn { width: 22px; }
   .chat-topbar:has(.lineage-trigger) .crumb-sep,
   .chat-topbar:has(.lineage-trigger) .status-tag-dismiss-btn span,
-  .chat-topbar:has(.lineage-trigger) :is(.status-tag-jump, .status-tag-label) span:not(.dot),
-  .chat-topbar .topbar-divider {
+  .chat-topbar:has(.lineage-trigger) :is(.status-tag-jump, .status-tag-label) span:not(.dot) {
     display: none;
   }
 }
@@ -247,6 +256,26 @@
   .crumb-wrap:has(.chat-locate-btn) .crumb-repo-wrap {
     margin-left: 0;
   }
+
+  /* In the browser the sidebar controls occupy the first row. Keep the title and target together below. */
+  .island-lead ~ * .crumb-wrap:has(.chat-locate-btn) {
+    margin-left: -24px;
+    padding-top: calc(28px + 12px);
+  }
+
+  .island-lead ~ * .crumb-wrap:has(.chat-locate-btn) .title-btn {
+    max-width: 36px;
+  }
+
+  .island-lead ~ * .crumb-wrap:has(.chat-locate-btn) .crumb-repo-wrap {
+    position: absolute;
+    top: 10px;
+    margin-left: 24px;
+  }
+
+  .island-lead ~ * .crumb-wrap:has(.chat-locate-btn) .crumb-repo-btn {
+    padding-inline: 4px;
+  }
 }
 
 .empty-state {
@@ -257,13 +286,72 @@
 
 .empty-state h2 {
   margin: 0 0 8px;
-  font-size: 1.28571rem;
+  font-size: var(--text-lg);
   font-weight: 600;
   color: var(--ink-strong);
 }
 
 .empty-state p {
-  margin: 0 0 18px;
-  font-size: 0.96429rem;
+  margin: 0 0 16px;
+  font-size: var(--text-md);
   color: var(--ink-3);
+}
+
+/* 内容分组名：左边名字和一句范围，右边组内操作，压一条细线后直接接行 */
+.sec-head {
+  min-height: 40px;
+  margin-top: 32px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  flex-shrink: 0;
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--ink-strong);
+}
+
+.sec-head:first-child {
+  margin-top: 0;
+}
+
+.sec-head.is-plain {
+  border-bottom: 0;
+}
+
+.sec-head-note {
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.sec-head-note.is-end {
+  margin-left: auto;
+}
+
+.sec-head-actions {
+  margin: 0 -8px 0 auto;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* 细框：框出各自独立的单元，只有一圈线，没有底色和阴影；框里不再套框 */
+.unit-box {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+}
+
+/* 框里是分组名加列表时，行高已经留了空，上下收紧 */
+.unit-box:has(> .sec-head) {
+  padding-block: 4px;
+}
+
+.unit-box > .sec-head:only-child {
+  border-bottom: 0;
 }

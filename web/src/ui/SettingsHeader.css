@@ -2,17 +2,12 @@
 
 .settings-head {
   min-height: 56px;
-  padding: 8px 24px;
-  background: var(--canvas);
-  border-bottom: 1px solid var(--hairline);
+  padding: 8px 24px 8px 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 10px;
-  font-size: 1.28571rem;
-  font-weight: 600;
-  color: var(--ink-strong);
+  gap: 8px;
   flex-shrink: 0;
 }
 
@@ -23,17 +18,22 @@
   min-width: 0;
 }
 
+.settings-head-left > .seg {
+  margin-left: 8px;
+}
+
 .settings-head-title {
-  font-size: 1.28571rem;
+  font-size: var(--text-lg);
   font-weight: 600;
   white-space: nowrap;
+  color: var(--ink-strong);
 }
 
 .settings-head-crumb {
   min-width: 0;
-  font-size: 1rem;
-  font-weight: 600;
-  line-height: 1.35;
+  font-size: var(--text-md);
+  font-weight: 500;
+  line-height: 1.25;
   color: var(--ink-strong);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -42,15 +42,15 @@
 
 .settings-head-back {
   height: 28px;
-  padding: 0 7px 0 4px;
+  padding: 0 8px 0 4px;
   margin-left: -6px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 1rem;
+  font-size: var(--text-md);
   font-weight: 500;
-  line-height: 1.35;
+  line-height: 1.25;
   color: var(--ink-2);
   white-space: nowrap;
   flex-shrink: 0;
@@ -62,9 +62,9 @@
 }
 
 .settings-head-sep {
-  font-size: 1rem;
+  font-size: var(--text-md);
   font-weight: 400;
-  line-height: 1.35;
+  line-height: 1.25;
   color: var(--ink-3);
   opacity: 0.65;
   user-select: none;
@@ -84,7 +84,7 @@
 @media (max-width: 680px) {
   .settings-head {
     min-height: 48px;
-    padding: 8px 14px;
+    padding: 8px 16px;
     gap: 8px;
   }
 }

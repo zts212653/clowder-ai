@@ -28,11 +28,13 @@ export function useAndroidUpdateState(): AndroidUpdateState | null {
 export function MobileHostPill({
   activeHost,
   hostConnecting,
+  variant = "pill",
   L,
   onOpenDevices,
 }: {
   activeHost: RelayHostState | undefined;
   hostConnecting: boolean;
+  variant?: "pill" | "inline";
   L: (zh: string, en: string) => string;
   onOpenDevices: () => void;
 }) {
@@ -41,7 +43,7 @@ export function MobileHostPill({
   return (
     <button
       type="button"
-      className="m-host-pill"
+      className={`m-host-pill${variant === "inline" ? " is-inline" : ""}`}
       onClick={onOpenDevices}
       aria-label={
         hasUpdate

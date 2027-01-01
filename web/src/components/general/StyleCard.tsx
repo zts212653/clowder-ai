@@ -1,4 +1,4 @@
-import { Cat, Check, Copy, Download, Pencil, Terminal } from "lucide-react";
+import { Cat, Copy, Download, Pencil, Terminal } from "lucide-react";
 import type { PluginInfo, UIStyle } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import type { ThemeAction } from "../../lib/themeEditor";
@@ -75,14 +75,9 @@ export function StyleCard({
           <span className="general-thumb-line is-short" />
         </div>
       </div>
-      <div className="general-style-foot">
-        <div className="general-style-copy">
-          <span className="general-style-name">{name}</span>
-          <span className="general-style-sub">{sub}</span>
-        </div>
-        <span className="general-check-mark" aria-hidden="true">
-          <Check size={10} strokeWidth={3} />
-        </span>
+      <div className="general-style-copy">
+        <span className="general-style-name">{name}</span>
+        <span className="general-style-sub">{sub}</span>
       </div>
     </button>
   );
@@ -93,13 +88,13 @@ export function StyleCard({
       {card}
       <div className="theme-card-actions">
         {plugin?.sourceType === "theme-editor" && (
-          <button type="button" className="btn ghost" onClick={(e) => manage.open({ kind: "edit", id }, e.currentTarget)}>
+          <button type="button" className="btn btn-sm ghost" onClick={(e) => manage.open({ kind: "edit", id }, e.currentTarget)}>
             <Pencil size={13} />
             {L("编辑", "Edit")}
           </button>
         )}
         <button
-          type="button" className="btn ghost"
+          type="button" className="btn btn-sm ghost"
           onClick={(e) => manage.open({ kind: "copy", id, template: !!style }, e.currentTarget)}
         >
           <Copy size={13} />
@@ -107,7 +102,7 @@ export function StyleCard({
         </button>
         {plugin && (
           <button
-            type="button" className="btn ghost"
+            type="button" className="btn btn-sm ghost"
             onClick={() => manage.download(id)}
             title={L("导出 ZIP，不含个人壁纸", "Export ZIP without personal wallpaper")}
           >

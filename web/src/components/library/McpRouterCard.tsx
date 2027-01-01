@@ -53,7 +53,7 @@ function McpRouterAgentControls({
           );
         })}
       </div>
-      <button type="button" className="btn btn-sm" onClick={onOpenSubpage}>
+      <button type="button" className="btn ghost btn-sm" onClick={onOpenSubpage}>
         <span>{L("按端配置", "Per-agent")}</span>
         <ChevronRight size={13} />
       </button>
@@ -78,8 +78,8 @@ export function McpRouterCard({
   const { L } = useI18n();
   return (
     <div className="lib-card">
-      <div className="lib-router-row">
-        <span className={`lib-glyph${routerEnabled ? " is-router-on" : ""}`}>
+      <div className="lib-row lib-router-row">
+        <span className="lib-glyph">
           <Router size={14} />
         </span>
         <div className="lib-who">
@@ -124,7 +124,7 @@ export function McpRouterCard({
             role="switch"
             aria-checked={routerEnabled}
             aria-label={L("开关 MCP 聚合路由", "Toggle MCP Router")}
-            className={`toggle-switch lib-switch${routerEnabled ? " is-on" : ""}`}
+            className={`toggle-switch${routerEnabled ? " is-on" : ""}`}
             disabled={busy}
             onClick={() => {
               const next = !routerEnabled;

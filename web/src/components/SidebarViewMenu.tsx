@@ -374,7 +374,7 @@ function SidebarViewMenuMainRows({
         <span className="sb-view-row-val">
           {hiddenSubtopicsCount > 0 && <span className="sb-filter-cnt">{hiddenSubtopicsCount}</span>}
           <span
-            className={`sb-view-switch${viewPrefs.showHiddenSubtopics ? " is-on" : ""}`}
+            className={`toggle-switch${viewPrefs.showHiddenSubtopics ? " is-on" : ""}`}
             aria-hidden="true"
           />
         </span>
@@ -391,7 +391,7 @@ function SidebarViewMenuMainRows({
         <span>{L("只看已归档", "Archived only")}</span>
         <span className="sb-view-row-val">
           {archivedCount > 0 && <span className="sb-filter-cnt">{archivedCount}</span>}
-          <span className={`sb-view-switch${archivedOnly ? " is-on" : ""}`} aria-hidden="true" />
+          <span className={`toggle-switch${archivedOnly ? " is-on" : ""}`} aria-hidden="true" />
         </span>
       </button>
 

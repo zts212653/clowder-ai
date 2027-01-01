@@ -8,7 +8,7 @@ import {
   Reply,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   STATUS_META,
   type Agent,
@@ -50,6 +50,51 @@ export {
   formatMessageFullTime as formatFullTime,
   formatMessageTime as formatTime,
 };
+
+export interface SpeakerMentionState {
+  /** `@` handle to insert on click; empty renders plain. */
+  handle: string;
+  /** Why this speaker cannot be mentioned; empty when there is nothing to explain. */
+  blocked: string;
+}
+
+/** A speaker's avatar or name; clicking it @mentions them. */
+export function SpeakerMention({
+  part,
+  mention,
+  onMention,
+  children,
+}: {
+  part: "avatar" | "name";
+  mention: SpeakerMentionState;
+  onMention: (handle: string) => void;
+  children: ReactNode;
+}) {
+  const { L } = useI18n();
+  const isName = part === "name";
+  if (!mention.handle) {
+    if (!isName && !mention.blocked) return children;
+    return (
+      <span
+        className={isName ? "msg-sender" : "msg-speaker-avatar"}
+        title={mention.blocked || undefined}
+        data-tooltip-on-press={mention.blocked ? "" : undefined}
+      >
+        {children}
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={isName ? "msg-sender msg-sender-btn" : "msg-speaker-avatar msg-peer-mention-btn"}
+      title={L(`点击 @${mention.handle}`, `Click to @${mention.handle}`)}
+      onClick={() => onMention(mention.handle)}
+    >
+      {children}
+    </button>
+  );
+}
 
 export function MessageTime({
   iso,
@@ -191,7 +236,7 @@ export function SpawnedTopicLinks({
           >
             <CornerDownRight size={11.5} className="msg-spawned-ico" />
             {st.status === "working" ? (
-              <WorkingIndicator size={11} />
+              <WorkingIndicator dotSlot size={11} />
             ) : (
               <span className="dot" style={{ background: meta.color }} />
             )}

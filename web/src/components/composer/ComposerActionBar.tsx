@@ -9,6 +9,7 @@ import { EmojiStickerPicker } from "../../ui/EmojiStickerPicker";
 import { MemberMentionPicker } from "./MemberMentionPicker";
 import { PluginViewFrame, usePluginSlots } from "../../ui/PluginViewFrame";
 import { TopicEffortPicker } from "./TopicEffortPicker";
+import { VoiceDictationControl } from "./VoiceDictationControl";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { queueShortcutLabel } from "./composerUtils";
 
@@ -515,6 +516,11 @@ export function ComposerActionBar(props: ComposerActionBarProps) {
           onInsertText={props.onInsertText}
         />
         {showPluginSep && <span className="composer-right-sep" aria-hidden="true" />}
+        <VoiceDictationControl
+          draftKey={props.draftKey}
+          topicId={props.topicId}
+          onInsertText={props.onInsertText}
+        />
         <ComposerSendControls
           hasRunning={hasRunning}
           showOnlyStop={showOnlyStop}

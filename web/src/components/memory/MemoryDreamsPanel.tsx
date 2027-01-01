@@ -51,9 +51,9 @@ export interface MemoryDreamsPanelProps {
 }
 
 function dreamReasonClass(reason?: string): string {
-  if (reason === "correction") return "is-reason-correction";
-  if (reason === "manual") return "is-reason-manual";
-  return "is-reason-idle";
+  if (reason === "correction") return " is-reason-correction";
+  if (reason === "manual") return " is-reason-manual";
+  return "";
 }
 
 function MemoryDreamsEmptyState({
@@ -287,7 +287,7 @@ function MemoryDreamRunCard({
     <article className="mem-item">
       <div className="mem-item-head">
         <div className="mem-tags">
-          <span className={`mem-tag ${dreamReasonClass(run.reason)}`}>
+          <span className={`mem-tag${dreamReasonClass(run.reason)}`}>
             <ReasonIcon size={11} />
             {memoryDreamReasonLabel(run.reason)}
           </span>

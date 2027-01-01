@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
+
+	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
 )
 
 // Search parses the query in memory and leaves stored data untouched. Every
@@ -15,9 +18,9 @@ import (
 type searchSegment struct {
 	han     bool
 	terms   []string // Han: rune bigrams (or the single rune)
-	tokens  []string // word: ASCII alphanumeric tokens for the FTS5 phrase
+	tokens  []string // word: Unicode word tokens for the FTS5 phrase
 	raw     string   // word: lowercased literal
-	literal bool     // word: require the hyphen/dotted literal with ASCII boundaries
+	literal bool     // word: require the hyphen/dotted literal with word boundaries
 }
 
 type searchPlan struct {
@@ -74,7 +77,7 @@ func parseSearchPlan(query string) searchPlan {
 			i++
 		}
 		raw := strings.TrimFunc(string(runes[start:i]), func(r rune) bool {
-			return r != '-' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+			return r != '-' && !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.Is(unicode.Mn, r)
 		})
 		tokens := wordTokens(raw)
 		if len(tokens) == 0 || len(plan.segments) >= 64 || seen["w:"+raw] {
@@ -90,40 +93,52 @@ func parseSearchPlan(query string) searchPlan {
 	return plan
 }
 
-// wordTokens splits a lowercased word into ASCII alphanumeric tokens, matching
-// the word boundary rules used for scoring.
+// wordTokens splits a lowercased word into Unicode word tokens, matching the
+// word boundary rules used for scoring and FTS5 unicode61 tokenization.
 func wordTokens(raw string) []string {
-	return strings.FieldsFunc(raw, func(r rune) bool { return !isASCIIAlnumRune(r) })
+	toks := strings.FieldsFunc(raw, func(r rune) bool { return !isWordRune(r) })
+	return slices.DeleteFunc(toks, func(tok string) bool {
+		return strings.IndexFunc(tok, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) < 0
+	})
 }
 
 func ftsPhrase(tokens []string) string {
 	return `"` + strings.Join(tokens, " ") + `"`
 }
 
-func isASCIIAlnum(b byte) bool {
-	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+// isWordRune reports whether r belongs to a space-delimited word token.
+// Unspaced/agglutinative scripts (Han, Kana, Hangul, Southeast Asian) and
+// modifier letters (e.g. 'ー', '々') stay outside word tokens so they act as
+// boundaries and keep bigram/substring recall.
+func isWordRune(r rune) bool {
+	if r <= unicode.MaxASCII {
+		return (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+	}
+	return (unicode.In(r, unicode.Lu, unicode.Ll, unicode.Lt, unicode.Lo, unicode.Nd, unicode.Mn)) &&
+		!unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
 }
 
-func isASCIIAlnumRune(r rune) bool {
-	return (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
-}
-
-// phraseInText reports whether tokens occur consecutively as whole ASCII
-// alphanumeric words. Han characters are separators, so 13860210 matches
-// 已于13860210启用 without matching 138602100 or 中文内的 project for pr.
+// phraseInText reports whether tokens occur consecutively as whole Unicode
+// words. Han characters are separators, so 13860210 matches 已于13860210启用
+// without matching 138602100 or 中文内的 project for pr.
 func phraseInText(text string, tokens []string) bool {
 	if len(tokens) == 0 {
 		return false
 	}
 	next := 0
 	for i := 0; i < len(text); {
-		if !isASCIIAlnum(text[i]) {
-			i++
+		r, size := utf8.DecodeRuneInString(text[i:])
+		if !isWordRune(r) {
+			i += size
 			continue
 		}
-		j := i
-		for j < len(text) && isASCIIAlnum(text[j]) {
-			j++
+		j := i + size
+		for j < len(text) {
+			r2, s2 := utf8.DecodeRuneInString(text[j:])
+			if !isWordRune(r2) {
+				break
+			}
+			j += s2
 		}
 		tok := text[i:j]
 		i = j
@@ -145,9 +160,9 @@ func phraseInText(text string, tokens []string) bool {
 	return false
 }
 
-// literalInText reports whether lit occurs in text with ASCII alphanumeric
-// boundaries, so UTF-8 does not match UTF-80 and --effort does not match a
-// bare effort.
+// literalInText reports whether lit occurs in text with Unicode word
+// boundaries, so UTF-8 does not match UTF-80, --effort does not match a bare
+// effort, and ber does not match über.
 func literalInText(text, lit string) bool {
 	if lit == "" {
 		return false
@@ -159,12 +174,13 @@ func literalInText(text, lit string) bool {
 		}
 		start := from + idx
 		end := start + len(lit)
-		leftOK := start == 0 || !isASCIIAlnum(text[start-1])
-		rightOK := end >= len(text) || !isASCIIAlnum(text[end])
-		if leftOK && rightOK {
+		prev, _ := utf8.DecodeLastRuneInString(text[:start])
+		next, _ := utf8.DecodeRuneInString(text[end:])
+		if (start == 0 || !isWordRune(prev)) && (end >= len(text) || !isWordRune(next)) {
 			return true
 		}
-		from = start + 1
+		_, size := utf8.DecodeRuneInString(text[start:])
+		from = start + max(size, 1)
 	}
 	return false
 }
@@ -241,7 +257,7 @@ func searchQuerySQL(a Actor, q Query, plan searchPlan) (string, []any) {
 		wordText = append(wordText, seg.raw)
 		keyTerms = append(keyTerms, seg.raw)
 	}
-	fallback, fallbackArgs := searchFallbackClause(hanText, wordText, keyTerms)
+	fallback, fallbackArgs := searchFallbackClause(hanText, wordText, keyTerms, sqliteutil.LowerFunc(q.Query))
 	const cols = "SELECT m.rowid, m.text, coalesce(json_extract(m.payload,'$.key'),''), m.updated FROM memories m"
 	scanArm := cols + " NOT INDEXED WHERE " + cond + " AND " + fallback
 	scanArgs := append(append([]any{}, args...), fallbackArgs...)
@@ -269,7 +285,7 @@ func likeContains(term string) string {
 	return b.String()
 }
 
-func searchFallbackClause(hanText, wordText, keyTerms []string) (string, []any) {
+func searchFallbackClause(hanText, wordText, keyTerms []string, lowerFn string) (string, []any) {
 	args := make([]any, 0, len(hanText)+len(wordText)+len(keyTerms))
 	parts := make([]string, 0, 3)
 	if len(hanText) > 0 {
@@ -283,17 +299,22 @@ func searchFallbackClause(hanText, wordText, keyTerms []string) (string, []any) 
 	if len(wordText) > 0 {
 		or := make([]string, len(wordText))
 		for i, term := range wordText {
-			// LIKE is ASCII case-insensitive without materializing lower(text)
-			// for every row; Han bytes are unchanged by it.
-			or[i] = `m.text LIKE ? ESCAPE '\'`
-			args = append(args, likeContains(term))
+			if lowerFn != "lower" {
+				or[i] = "instr(" + lowerFn + "(m.text),?)>0"
+				args = append(args, term)
+			} else {
+				// LIKE is ASCII case-insensitive without materializing lower(text)
+				// for every row; Han bytes are unchanged by it.
+				or[i] = `m.text LIKE ? ESCAPE '\'`
+				args = append(args, likeContains(term))
+			}
 		}
 		parts = append(parts, "("+strings.Join(or, " OR ")+")")
 	}
 	if len(keyTerms) > 0 {
 		or := make([]string, len(keyTerms))
 		for i, term := range keyTerms {
-			or[i] = "instr(lower(json_extract(m.payload,'$.key')),?)>0"
+			or[i] = "instr(" + lowerFn + "(json_extract(m.payload,'$.key')),?)>0"
 			args = append(args, term)
 		}
 		parts = append(parts, `(instr(m.payload,'"key"')>0 AND (`+strings.Join(or, " OR ")+"))")
@@ -439,8 +460,8 @@ func (s *Store) Search(ctx context.Context, a Actor, q Query) ([]Memory, error) 
 // Korean text), so non-Han/non-ASCII phrasing does not regress to no results.
 func (s *Store) searchExact(ctx context.Context, a Actor, q Query) ([]Memory, error) {
 	cond, args := visibleCond(a, q)
-	lower := strings.ToLower(q.Query)
-	cond += " AND (instr(lower(m.text),?)>0 OR instr(lower(coalesce(json_extract(m.payload,'$.key'),'')),?)>0)"
+	lower, fn := strings.ToLower(q.Query), sqliteutil.LowerFunc(q.Query)
+	cond += " AND (instr(" + fn + "(m.text),?)>0 OR instr(" + fn + "(coalesce(json_extract(m.payload,'$.key'),'')),?)>0)"
 	args = append(args, lower, lower)
 	return queryMemories(ctx, s.db, "SELECT m.payload FROM memories m WHERE "+cond+" ORDER BY m.updated DESC,m.rowid DESC LIMIT ?", append(args, q.Limit)...)
 }

@@ -271,7 +271,7 @@ function SkillRow({
               {failedAgents.size > 0 && (
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="btn ghost btn-sm"
                   disabled={busy}
                   onClick={onRetrySync}
                 >
@@ -281,7 +281,7 @@ function SkillRow({
               {diffGroup && (
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="btn ghost btn-sm"
                   onClick={() => setShowDiff((v) => !v)}
                 >
                   <span>{showDiff ? L("收起", "Collapse") : L("查看差异", "Compare")}</span>
@@ -290,7 +290,7 @@ function SkillRow({
               )}
               <button
                 type="button"
-                className="lib-icon-btn"
+                className="icon-btn"
                 title={L("查看 SKILL.md", "View SKILL.md")}
                 aria-label={L(`查看 ${sk.name} 的 SKILL.md`, `View SKILL.md for ${sk.name}`)}
                 onClick={() => onPreview(sk.name)}
@@ -299,7 +299,7 @@ function SkillRow({
               </button>
               <button
                 type="button"
-                className="lib-icon-btn is-danger"
+                className="icon-btn is-danger"
                 title={L("删除技能（自动备份）", "Delete skill (auto-backed up)")}
                 aria-label={L(`删除技能 ${sk.name}`, `Delete skill ${sk.name}`)}
                 disabled={busy}
@@ -351,7 +351,7 @@ function SkillPreviewModal({
       <div className="lib-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head lib-modal-head">
           <span className="modal-title">{skillPreview.name} · SKILL.md</span>
-          <button type="button" className="lib-icon-btn" onClick={onClose}>
+          <button type="button" className="icon-btn" onClick={onClose}>
             <X size={15} />
           </button>
         </div>

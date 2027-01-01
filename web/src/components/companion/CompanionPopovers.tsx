@@ -37,7 +37,7 @@ export function CompanionRhythmPopover({
           gap: 8,
         }}
       >
-        <span style={{ fontSize: "0.89286rem", color: "var(--ink)" }}>
+        <span style={{ fontSize: "var(--text-sm)", color: "var(--ink)" }}>
           {L("后台自动整理", "Auto-organize in background")}
         </span>
         <button
@@ -56,7 +56,7 @@ export function CompanionRhythmPopover({
           gap: 8,
         }}
       >
-        <span style={{ fontSize: "0.89286rem", color: "var(--ink)" }}>
+        <span style={{ fontSize: "var(--text-sm)", color: "var(--ink)" }}>
           {L("感知本机外部 CLI 会话", "Read local external CLI sessions")}
         </span>
         <button
@@ -87,7 +87,7 @@ export function CompanionRhythmPopover({
             </button>
           ))}
         </div>
-        <div style={{ fontSize: "0.78571rem", color: "var(--ink-3)", marginTop: 4 }}>
+        <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-3)", marginTop: 4 }}>
           {L(
             "仅在有新对话、新见闻/外部 CLI 增量或挂念到期时触发，无动静不耗额度。",
             "Only runs on new chats, clips/external CLI updates, or due follow-ups — zero idle quota usage.",
@@ -115,7 +115,7 @@ export function CompanionRhythmPopover({
             </button>
           ))}
         </div>
-        <div style={{ fontSize: "0.78571rem", color: "var(--ink-3)", marginTop: 4 }}>
+        <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-3)", marginTop: 4 }}>
           {L(
             `默认安静，且两次主动开口至少间隔 ${config.proactiveCooldownHours} 小时。`,
             `Quiet by default, with at least ${config.proactiveCooldownHours}h between proactive check-ins.`,

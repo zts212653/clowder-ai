@@ -6,11 +6,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/BurntSushi/toml"
 )
 
 func TestParseTOMLSectionsArrayTableBoundaries(t *testing.T) {
 	t.Parallel()
-	raw := `[mcp_servers.demo]
+	raw := "\xef\xbb\xbf" + `[mcp_servers.demo]
 command = "npx"
 args = ["-y", "demo"]
 
@@ -22,6 +24,10 @@ name = "r1"
 
 [[nested."quoted.part"]] # comment with ] inside
 enabled = true
+matrix = [
+  ["a"],
+  ["b"]
+]
 
 [ui]
 theme = "quiet"
@@ -89,9 +95,40 @@ func TestTOMLArrayTablesPreservedAcrossAddUpdateRemoveAndTakeover(t *testing.T) 
 		t.Fatal(err)
 	}
 	codexPath := filepath.Join(codexDir, "config.toml")
-	orig := `[mcp_servers.demo]
+	const prefix = `model = "gpt-5"
+developer_instructions = """
+Example:
+
+
+` + "   " + `
+[mcp_servers.demo]
+[mcp_servers.extra]
+\"\"\"
+line cont \
+quoted """"
+literal_instructions = '''
+[mcp_servers.demo]
+C:\path\'''
+literal_5q = '''
+[mcp_servers.extra]
+end'''''
+inline_triple = """[mcp_servers.extra]""" # comment """
+q1 = '"""'
+q2 = "'''"
+prompts = [
+  """
+[mcp_servers.demo]
+""", """
+[mcp_servers.extra]
+"""
+]
+
+`
+	orig := prefix + `[mcp_servers.demo]
 command = "npx"
-args = ["-y", "demo"]
+args = ["-y", """
+[fake]
+"""]
 
 [[rules]] # inline comment
 name = "r1"
@@ -108,13 +145,19 @@ theme = "quiet"
 
 	mgr := NewManager(libDir, Options{HomeDir: home, DisablePATH: true})
 
-	assertArrayTablesIntact := func(stage string) {
+	assertArrayTablesIntact := func(stage string, wantServers ...string) {
 		t.Helper()
 		b, err := os.ReadFile(codexPath)
 		if err != nil {
 			t.Fatalf("%s: read config.toml: %v", stage, err)
 		}
 		got := string(b)
+		if _, err := toml.Decode(got, &struct{}{}); err != nil {
+			t.Fatalf("%s: invalid TOML: %v\n%s", stage, err, got)
+		}
+		if !strings.HasPrefix(got, prefix) {
+			t.Fatalf("%s: multiline prefix altered:\n%s", stage, got)
+		}
 		for _, want := range []string{
 			"[[rules]] # inline comment",
 			`name = "r1"`,
@@ -127,13 +170,21 @@ theme = "quiet"
 				t.Fatalf("%s: config.toml lost %q:\n%s", stage, want, got)
 			}
 		}
+		parsed := readTOMLMCPServersParsed(got)
+		gotNames := make([]string, len(parsed))
+		for i, p := range parsed {
+			gotNames[i] = p.Server.Name
+		}
+		if !slices.Equal(gotNames, wantServers) {
+			t.Fatalf("%s: parsed MCP servers = %v, want %v\n%s", stage, gotNames, wantServers, got)
+		}
 	}
 
 	// 1. Takeover existing demo (must preserve [[rules]] blocks immediately following it).
 	if _, err := mgr.TakeoverDiscoveredMCP("demo", "codex", "", []string{"codex"}); err != nil {
 		t.Fatalf("TakeoverDiscoveredMCP failed: %v", err)
 	}
-	assertArrayTablesIntact("after takeover")
+	assertArrayTablesIntact("after takeover", "demo")
 
 	// 2. Update demo via UpsertMCP.
 	if _, err := mgr.UpsertMCP(MCPServer{
@@ -145,7 +196,7 @@ theme = "quiet"
 	}); err != nil {
 		t.Fatalf("UpsertMCP update demo failed: %v", err)
 	}
-	assertArrayTablesIntact("after update")
+	assertArrayTablesIntact("after update", "demo")
 	if b, _ := os.ReadFile(codexPath); !strings.Contains(string(b), `"demo2"`) {
 		t.Fatalf("expected demo2 after update:\n%s", string(b))
 	}
@@ -160,23 +211,13 @@ theme = "quiet"
 	}); err != nil {
 		t.Fatalf("UpsertMCP add extra failed: %v", err)
 	}
-	assertArrayTablesIntact("after add extra")
-	if b, _ := os.ReadFile(codexPath); !strings.Contains(string(b), "[mcp_servers.extra]") {
-		t.Fatalf("expected extra section after add:\n%s", string(b))
-	}
+	assertArrayTablesIntact("after add extra", "demo", "extra")
 
 	// 4. Remove demo (must remove only [mcp_servers.demo], keeping [[rules]], [ui], and [mcp_servers.extra]).
 	if _, err := mgr.DeleteMCP("demo"); err != nil {
 		t.Fatalf("DeleteMCP(demo) failed: %v", err)
 	}
-	assertArrayTablesIntact("after delete demo")
-	b, _ := os.ReadFile(codexPath)
-	if strings.Contains(string(b), "[mcp_servers.demo]") {
-		t.Fatalf("demo section should be removed:\n%s", string(b))
-	}
-	if !strings.Contains(string(b), "[mcp_servers.extra]") {
-		t.Fatalf("extra section should remain:\n%s", string(b))
-	}
+	assertArrayTablesIntact("after delete demo", "extra")
 }
 
 func TestTOMLArrayTableAtEOFAndAfterSubtablePreserved(t *testing.T) {
@@ -474,5 +515,31 @@ func TestTOMLWriteBackPreservesCommentsUnrelatedSectionsAndCRLF(t *testing.T) {
 	got = assertPreserved("after delete")
 	if strings.Contains(got, "lit.tool") {
 		t.Fatalf("deleted server should be removed:\n%s", got)
+	}
+}
+
+func TestSyncTOMLMCPFileRejectsMalformedTOML(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"unclosed_array", "[mcp_servers.demo]\ncommand = \"npx\"\nargs = [\"a\"\n\n[profiles.work]\nmodel = \"gpt-5\"\n"},
+		{"unclosed_multiline", "[mcp_servers.demo]\ncommand = \"\"\"\nnpx\n\n[mcp_servers.personal]\ncommand = \"keep\"\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, home := setupTestEnv(t)
+			p := filepath.Join(home, ".codex", "config.toml")
+			if err := os.WriteFile(p, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := mgr.syncTOMLMCPFile(p, fmtCodex, nil, map[string]bool{"demo": true}, mcpSyncOpts{}); err == nil {
+				t.Fatalf("expected parse error for malformed TOML")
+			}
+			if got, err := os.ReadFile(p); err != nil || string(got) != tc.body {
+				t.Fatalf("malformed file must remain untouched, err=%v got:\n%s", err, got)
+			}
+		})
 	}
 }

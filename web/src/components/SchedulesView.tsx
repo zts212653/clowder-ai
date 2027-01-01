@@ -17,7 +17,7 @@ import { ScheduleCheckCard } from "./schedules/ScheduleCheckCard";
 import { ScheduleRail } from "./schedules/ScheduleRail";
 import { ScheduleRulesCard } from "./schedules/ScheduleRulesCard";
 import { ScheduleRunsList } from "./schedules/ScheduleRunsList";
-import { buildScheduleSubtitle, statusDotClass } from "./schedules/scheduleUtils";
+import { buildScheduleSubtitle } from "./schedules/scheduleUtils";
 import { useScheduleEditor } from "./schedules/useScheduleEditor";
 import "./SchedulesView.css";
 
@@ -82,9 +82,7 @@ function ScheduleDetailHeader({
     <div className="sched-detail-head">
       <div className="sched-title-col">
         <div className="sched-name-wrap">
-          {selectedSchedule?.lastStatus === "running"
-            ? <WorkingIndicator size={12} />
-            : <span className={selectedSchedule ? statusDotClass(selectedSchedule) : "sched-dot is-enabled"} />}
+          {selectedSchedule?.lastStatus === "running" && <WorkingIndicator size={12} />}
           <input
             className="sched-name-input" value={draft.name}
             placeholder={L("输入定时任务名称（如：每日夜间教训复盘）", "Schedule name (e.g. Nightly retrospective)")}
@@ -109,7 +107,7 @@ function ScheduleDetailHeader({
           </button>
         )}
         <button
-          type="button" className={`toggle-switch sched-switch${draft.enabled ? " is-on" : ""}`}
+          type="button" className={`toggle-switch${draft.enabled ? " is-on" : ""}`}
           aria-label={draft.enabled ? L("暂停定时任务", "Pause schedule") : L("启用定时任务", "Enable schedule")}
           onClick={() => editor.updateDraftImmediate((prev) => ({ ...prev, enabled: !prev.enabled }))}
         />
@@ -132,7 +130,7 @@ function SchedulesEmptyDetail({
 }) {
   const { L } = useI18n();
   return (
-    <div className="empty-stage sched-empty">
+    <div className="empty-stage">
       <div className="empty-stage-ico"><Clock size={20} /></div>
       <div className="empty-stage-title">{L("还没有定时任务", "No schedules yet")}</div>
       <div className="empty-stage-desc">
@@ -147,7 +145,7 @@ function SchedulesEmptyDetail({
             {L(`导入 Paseo (${unimportedPaseoCount})`, `Import Paseo (${unimportedPaseoCount})`)}
           </button>
         )}
-        <button type="button" className="btn primary btn-sm" onClick={onStartNew}>
+        <button type="button" className="btn subtle btn-sm" onClick={onStartNew}>
           <Plus size={14} /><span>{L("新建定时任务", "New Schedule")}</span>
         </button>
       </div>
@@ -255,16 +253,18 @@ export function SchedulesView({
         importing={editor.importing} onImportPaseo={() => void editor.handleImportPaseo()} onStartNew={editor.handleStartNew}
       />
       <div className="sched-layout">
-        <ScheduleRail
-          draft={draft}
-          schedules={schedules}
-          selectedId={editor.selectedId}
-          agentMap={agentMap}
-          onSelect={editor.handleSelect}
-          onRunScheduleNow={handleRunScheduleNow}
-          onToggleScheduleEnabled={handleToggleScheduleEnabled}
-          onJumpToTopic={onJumpToTopic}
-        />
+        {(schedules.length > 0 || draft) && (
+          <ScheduleRail
+            draft={draft}
+            schedules={schedules}
+            selectedId={editor.selectedId}
+            agentMap={agentMap}
+            onSelect={editor.handleSelect}
+            onRunScheduleNow={handleRunScheduleNow}
+            onToggleScheduleEnabled={handleToggleScheduleEnabled}
+            onJumpToTopic={onJumpToTopic}
+          />
+        )}
         <div className="sched-detail">
           {!draft ? (
             <SchedulesEmptyDetail

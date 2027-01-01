@@ -7,48 +7,43 @@
   flex-shrink: 0;
   white-space: nowrap;
   height: 24px;
-  padding: 0 7px;
-  border-radius: 6px;
-  border: 1px solid var(--hairline);
-  background: transparent;
-  color: var(--ink-3);
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  background: var(--hover);
+  color: var(--ink-2);
   font-family: inherit;
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 
 .usage-price-btn:hover {
-  background: var(--hover);
+  background: var(--selected);
   color: var(--ink-strong);
-  border-color: var(--hairline-strong);
 }
 
 .usage-price-btn.is-custom {
-  color: var(--blue);
-  border-color: rgba(35, 131, 226, 0.28);
-  background: var(--blue-tint);
+  color: var(--ink-strong);
 }
 
 .usage-price-btn.is-unpriced {
   color: var(--amber);
-  border-color: rgba(196, 127, 23, 0.35);
   background: var(--amber-tint);
 }
 
 .usage-modal-backdrop {
-  padding: 20px;
+  padding: 24px;
 }
 
 .usage-modal {
   width: 100%;
   max-width: 420px;
   border: 1px solid var(--hairline-strong);
-  padding: 18px 20px;
+  padding: 16px;
 }
 
 .usage-modal-sub {
-  font-size: 0.85714rem;
-  color: var(--ink-3);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
   line-height: 1.5;
 }
 
@@ -59,7 +54,7 @@
 }
 
 .usage-field label {
-  font-size: 0.82143rem;
+  font-size: var(--text-xs);
   color: var(--ink-2);
   font-weight: 500;
 }

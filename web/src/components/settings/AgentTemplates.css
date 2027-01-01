@@ -1,7 +1,7 @@
 .tpl-picker {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .tpl-chip-row {
@@ -14,13 +14,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 5px 11px;
+  padding: 4px 12px;
   border-radius: 999px;
   border: 1px solid var(--hairline);
   background: var(--paper);
   color: var(--ink);
-  font-size: calc(var(--font-size-ui) - 1.5px);
-  line-height: 1.2;
+  font-size: var(--text-sm);
+  line-height: 1.25;
   cursor: pointer;
   transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
 }
@@ -38,7 +38,7 @@
 
 .tpl-preview-card {
   border: 1px solid var(--hairline);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--subtle);
   overflow: hidden;
 }
@@ -46,9 +46,9 @@
 .tpl-preview-row {
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr);
-  gap: 10px;
-  padding: 9px 12px;
-  font-size: calc(var(--font-size-ui) - 1.5px);
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: var(--text-sm);
   line-height: 1.5;
   border-bottom: 1px solid var(--hairline);
 }
@@ -69,8 +69,8 @@
 
 .tpl-note {
   margin: 0;
-  font-size: calc(var(--font-size-ui) - 2px);
-  line-height: 1.45;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   color: var(--ink-2);
 }
 
@@ -78,14 +78,14 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
-  border-radius: 10px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
   border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--hairline));
   background: var(--amber-tint);
 }
 
 .tpl-compare-title {
-  font-size: calc(var(--font-size-ui) - 2px);
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink);
 }
@@ -98,16 +98,16 @@
 
 .tpl-compare-col {
   min-width: 0;
-  padding: 8px 10px;
-  border-radius: 8px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
   background: var(--paper);
   border: 1px solid var(--hairline);
-  font-size: calc(var(--font-size-ui) - 2px);
-  line-height: 1.45;
+  font-size: var(--text-sm);
+  line-height: 1.5;
 }
 
 .tpl-compare-col-head {
-  font-size: max(11px, calc(var(--font-size-ui) - 3px));
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--ink-2);
   margin-bottom: 4px;
@@ -121,7 +121,7 @@
 
 .tpl-confirm-check {
   display: flex;
-  font-size: calc(var(--font-size-ui) - 1.5px);
+  font-size: var(--text-sm);
 }
 
 .tpl-actions {
@@ -132,12 +132,12 @@
 }
 
 .tpl-error {
-  padding: 8px 10px;
-  border-radius: 8px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
   border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--hairline));
   background: var(--danger-tint);
   color: var(--danger);
-  font-size: calc(var(--font-size-ui) - 1.5px);
+  font-size: var(--text-sm);
 }
 
 .tpl-profile-bar {
@@ -148,20 +148,24 @@
   flex-wrap: wrap;
 }
 
+.agent-profile-pane .tpl-profile-bar {
+  margin-left: -8px;
+}
+
 .tpl-inline-panel {
   border: 1px solid var(--hairline);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--paper);
   padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 @media (max-width: 680px) {
   .tpl-preview-row {
     grid-template-columns: 1fr;
-    gap: 3px;
+    gap: 4px;
   }
   .tpl-compare-grid {
     grid-template-columns: 1fr;

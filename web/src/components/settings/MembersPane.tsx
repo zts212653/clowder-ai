@@ -68,17 +68,17 @@ function MemberDetailTabs({
 }) {
   const { L } = useI18n();
   return (
-    <div className="member-detail-tabs" role="tablist" aria-label={L("成员详情页签", "Member detail tabs")}>
+    <div className="seg member-detail-tabs" role="tablist" aria-label={L("成员详情页签", "Member detail tabs")}>
       <button
         type="button" role="tab" aria-selected={activeTab === "config"}
-        className={`member-detail-tab${activeTab === "config" ? " is-active" : ""}`}
+        className={`seg-btn${activeTab === "config" ? " is-active" : ""}`}
         onClick={onSelectConfig}
       >
         <span>{L("运行配置", "Runtime")}</span>
       </button>
       <button
         type="button" role="tab" aria-selected={activeTab === "profile"}
-        className={`member-detail-tab${activeTab === "profile" ? " is-active" : ""}`}
+        className={`seg-btn${activeTab === "profile" ? " is-active" : ""}`}
         onClick={onSelectProfile}
       >
         <span>{memberProfileTabLabel}</span>
@@ -246,15 +246,15 @@ function MemberDetailPanel({
               {L("已从默认成员中隐藏：", "Hidden from default members: ")}
               {hint || selectedAgent.runtimeUnavailableReason || L("未登录或缺少有效凭证", "Not signed in or missing valid credentials")}
             </span>
-            <span style={{ display: "flex", gap: 10 }}>
+            <span style={{ display: "flex", gap: 8 }}>
               {hint && (
-                <button type="button" className="member-unready-action" disabled={scanning}
+                <button type="button" className="btn btn-sm subtle" disabled={scanning}
                   onClick={() => void refreshHarnessesThenNotify(() => loadHarnesses(true), onAgentsChanged)}>
                   {L("重新检测", "Check again")}
                 </button>
               )}
               <button
-                type="button" className="member-unready-action"
+                type="button" className="btn btn-sm subtle"
                 onClick={() => onSelectTab(currentHarness?.installed === false ? "cli" : "accounts", draft.adapter)}
               >
                 {hint ? L("账号设置", "Accounts") : currentHarness?.installed === false ? L("去安装", "Install") : L("去配置", "Configure")}

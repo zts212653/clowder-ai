@@ -42,10 +42,11 @@ type Hello struct {
 
 // ActiveSlot identifies an Agent turn still executing in the predecessor during drain.
 type ActiveSlot struct {
-	TopicID   string `json:"topicId"`
-	AgentID   string `json:"agentId"`
-	MessageID string `json:"messageId,omitempty"`
-	Channel   string `json:"channel,omitempty"`
+	TopicID         string `json:"topicId"`
+	AgentID         string `json:"agentId"`
+	MessageID       string `json:"messageId,omitempty"`
+	Channel         string `json:"channel,omitempty"`
+	ReturnToAgentID string `json:"returnToAgentId,omitempty"`
 }
 
 // UpstreamBridge identifies a draining predecessor's Unix bridge socket and the
@@ -107,14 +108,15 @@ func (m Meta) AllActiveSlots() []ActiveSlot {
 // BridgeEvent is streamed from the draining predecessor to the successor over the
 // local Unix bridge socket (GET /events, NDJSON).
 type BridgeEvent struct {
-	Kind       string          `json:"kind"` // "sse" | "slot_drained" | "delegate"
-	TopicID    string          `json:"topicId,omitempty"`
-	AgentID    string          `json:"agentId,omitempty"`
-	MessageID  string          `json:"messageId,omitempty"`
-	EventType  string          `json:"eventType,omitempty"`
-	EventData  json.RawMessage `json:"eventData,omitempty"`
-	SpeakerID  string          `json:"speakerId,omitempty"`
-	ReplyMsgID string          `json:"replyMsgId,omitempty"`
+	Kind            string          `json:"kind"` // "sse" | "slot_drained" | "delegate"
+	TopicID         string          `json:"topicId,omitempty"`
+	AgentID         string          `json:"agentId,omitempty"`
+	MessageID       string          `json:"messageId,omitempty"`
+	EventType       string          `json:"eventType,omitempty"`
+	EventData       json.RawMessage `json:"eventData,omitempty"`
+	SpeakerID       string          `json:"speakerId,omitempty"`
+	ReplyMsgID      string          `json:"replyMsgId,omitempty"`
+	ReturnToAgentID string          `json:"returnToAgentId,omitempty"`
 }
 
 // SteerAttachment mirrors runtime.Attachment for JSON forwarding over the drain bridge.

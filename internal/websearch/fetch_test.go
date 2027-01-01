@@ -295,3 +295,46 @@ func TestHTMLToMarkdownAndFetchRespectContext(t *testing.T) {
 		}
 	})
 }
+
+func TestFetchUTF8TruncationAtBodyLimit(t *testing.T) {
+	t.Parallel()
+	const n = maxFetchBodyBytes
+	cjk := strings.Repeat("中", n/3+1)
+	cases := []struct {
+		name, mime, body string
+		wantTotal        int
+		wantLast         string
+	}{
+		{"cjk_markdown_cut", "text/markdown; charset=utf-8", cjk, n / 3, "中"},
+		{"emoji_json_cut", "application/json", `"` + strings.Repeat("😀", n/4) + `"`, n / 4, "😀"},
+		{"complete_rune_at_limit", "text/plain", "aa" + cjk[3:] + "!", 2 + n/3, "中"},
+		{"exact_eof_incomplete", "text/plain", cjk[:n], 0, ""},
+		{"cross_limit_corrupt", "text/plain", cjk[:n] + "!", 0, ""},
+		{"invalid_prefix", "text/plain", "\xff" + cjk, 0, ""},
+		{"surrogate_at_limit", "application/xml", cjk[:n-2] + "\xed\xa0\x80", 0, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.mime)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			svc := &Service{allowPrivateFetch: true}
+			got, err := svc.Fetch(context.Background(), FetchRequest{URL: srv.URL, Offset: max(0, tc.wantTotal-1), MaxChars: 1})
+			if tc.wantLast == "" {
+				if err == nil || !strings.Contains(err.Error(), "binary or non-UTF-8 response") {
+					t.Fatalf("err = %v, want binary or non-UTF-8 response", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			if got.TotalChars != tc.wantTotal || got.Text != tc.wantLast {
+				t.Fatalf("got TotalChars=%d last=%q, want %d %q", got.TotalChars, got.Text, tc.wantTotal, tc.wantLast)
+			}
+		})
+	}
+}

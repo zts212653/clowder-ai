@@ -15,6 +15,7 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/sqliteutil"
+	_ "github.com/meow-club/clowder-ai-air/internal/sqliteutil/unicodelower"
 	sqlite "modernc.org/sqlite"
 )
 
@@ -43,6 +44,7 @@ type Store struct {
 	publicSeqMu          sync.Mutex
 	publicMaxSeq         map[string]int64
 	profileWriteMu       sync.Mutex
+	topicListCapHint     atomic.Int32
 	rev                  atomic.Int64
 }
 

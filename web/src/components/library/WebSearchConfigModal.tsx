@@ -368,7 +368,7 @@ function WebSearchModalHeader({
             </button>
           ))}
         </div>
-        <button type="button" className="lib-icon-btn" onClick={onClose} aria-label={L("关闭", "Close")}>
+        <button type="button" className="icon-btn" onClick={onClose} aria-label={L("关闭", "Close")}>
           <X size={15} />
         </button>
       </div>

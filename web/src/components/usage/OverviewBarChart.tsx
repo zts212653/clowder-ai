@@ -135,7 +135,7 @@ export function OverviewBarChart({
   const hovered = hoverIdx !== null ? buckets[hoverIdx] : null;
 
   return (
-    <section className="usage-card">
+    <section className="unit-box">
       <div className="usage-chart-wrap" onMouseLeave={() => setHoverIdx(null)}>
         <div className="usage-chart-header">
           <div>

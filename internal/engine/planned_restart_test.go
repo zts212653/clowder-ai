@@ -661,7 +661,12 @@ func TestPlannedRestartParallel(t *testing.T) {
 				}
 			}
 			if scenario == "missing" || scenario == "invalid" {
-				if cur := mustGetTopic(t, st, tp.ID); cur.Status != store.TopicIdle {
+				cur := mustGetTopic(t, st, tp.ID)
+				if scenario == "invalid" {
+					if cur.Status != store.TopicError || !strings.Contains(cur.StatusNote, "并行汇总回传 @claude 失败") {
+						t.Errorf("missing coordinator failure: %s %s", cur.Status, cur.StatusNote)
+					}
+				} else if cur.Status != store.TopicIdle {
 					t.Errorf("status=%s", cur.Status)
 				}
 			}

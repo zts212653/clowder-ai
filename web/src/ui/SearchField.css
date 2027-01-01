@@ -24,25 +24,25 @@
 .srch-field.is-sm {
   height: 28px;
   min-height: 28px;
-  padding: 0 7px 0 8px;
+  padding: 0 8px;
   gap: 6px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
 }
 
 .srch-field.is-md {
   height: 32px;
   min-height: 32px;
-  padding: 0 8px 0 10px;
-  gap: 7px;
-  border-radius: 8px;
+  padding: 0 8px 0 12px;
+  gap: 8px;
+  border-radius: var(--r-sm);
 }
 
 .srch-field.is-lg {
   height: 36px;
   min-height: 36px;
-  padding: 0 10px;
-  gap: 7px;
-  border-radius: 10px;
+  padding: 0 12px;
+  gap: 8px;
+  border-radius: var(--r-md);
 }
 
 /* Variant: card (floating white card on canvas/toolbars, paired with SelectField filter) */
@@ -105,11 +105,11 @@
   outline: none;
   background: transparent;
   color: var(--ink-strong);
-  font-size: 0.89286rem;
+  font-size: var(--text-md);
 }
 
 .srch-field.is-lg .srch-input {
-  font-size: 0.96429rem;
+  font-size: var(--text-md);
 }
 
 .srch-input::placeholder {
@@ -119,7 +119,7 @@
 .srch-clear {
   width: 18px;
   height: 18px;
-  border-radius: 5px;
+  border-radius: 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;

@@ -305,12 +305,22 @@ func (s *Service) Fetch(ctx context.Context, req FetchRequest) (FetchResponse, e
 	if mediaType == "" {
 		mediaType = "text/plain"
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFetchBodyBytes))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFetchBodyBytes+utf8.UTFMax-1))
 	if err != nil {
 		return FetchResponse{}, err
 	}
 	if err := fetchCtx.Err(); err != nil {
 		return FetchResponse{}, err
+	}
+	if len(body) > maxFetchBodyBytes {
+		end := maxFetchBodyBytes
+		for i := end - (utf8.UTFMax - 1); i < end; i++ {
+			if _, size := utf8.DecodeRune(body[i:]); i+size > end {
+				end = i
+				break
+			}
+		}
+		body = body[:end]
 	}
 
 	var full string

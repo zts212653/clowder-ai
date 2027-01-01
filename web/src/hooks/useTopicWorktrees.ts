@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { BrowsingWorktree } from "../ui/WorktreePopover";
 import { api, type ProjectWorktrees, type Topic } from "../lib/api";
+import { nextWorktreeRequestSeq, stripWorktreeDetail } from "../lib/worktree";
 import { tr } from "../lib/i18n";
 import { relayClient } from "../lib/relayClient";
 
@@ -26,14 +27,14 @@ export function useTopicWorktrees({
     topicId: string;
     projectsKey: string;
     repos: ProjectWorktrees[];
+    seq: number;
   } | null>(null);
-  const [worktreesLoading, setWorktreesLoading] = useState(false);
   const [browseWorktree, setBrowseWorktree] = useState<BrowsingWorktree | null>(null);
   const worktreeRefreshTimerRef = useRef<number | null>(null);
   const worktreeTopicRef = useRef<string | null>(null);
-  const inFlightRef = useRef<{ topicId: string; controller: AbortController } | null>(null);
+  const inFlightRef = useRef<{ topicId: string; controller: AbortController; seq: number } | null>(null);
   const pendingRefreshTopicRef = useRef<string | null>(null);
-  const loadWorktreesRef = useRef<(topicId: string | null, silent?: boolean) => Promise<void>>(async () => {});
+  const loadWorktreesRef = useRef<(topicId: string | null) => Promise<void>>(async () => {});
 
   const canLoadWorktrees = useSyncExternalStore(
     (cb) => relayClient.subscribe(cb),
@@ -56,11 +57,19 @@ export function useTopicWorktrees({
     worktreeRefreshTimerRef.current = window.setTimeout(() => {
       worktreeRefreshTimerRef.current = null;
       if (allowedTopicIdRef.current !== topicId) return;
-      void loadWorktreesRef.current(topicId, true);
+      void loadWorktreesRef.current(topicId);
     }, WORKTREE_REFRESH_DEBOUNCE_MS);
   }, []);
 
-  const loadWorktrees = useCallback(async (topicId: string | null, silent = false) => {
+  const commitWorktrees = useCallback((targetTopicId: string, projectsKey: string, repos: ProjectWorktrees[], seq: number) => {
+    setWorktreeState((prev) =>
+      prev && prev.topicId === targetTopicId && prev.projectsKey === projectsKey && prev.seq > seq
+        ? prev
+        : { topicId: targetTopicId, projectsKey, repos, seq },
+    );
+  }, []);
+
+  const loadWorktrees = useCallback(async (topicId: string | null) => {
     if (!topicId || allowedTopicIdRef.current !== topicId || !relayClient.isFullControlMode()) return;
     const currentInFlight = inFlightRef.current;
     if (currentInFlight) {
@@ -77,21 +86,18 @@ export function useTopicWorktrees({
 
     const controller = new AbortController();
     const requestProjectsKey = activeProjectPathsKeyRef.current;
-    inFlightRef.current = { topicId, controller };
-    if (!silent) setWorktreesLoading(true);
+    const seq = nextWorktreeRequestSeq();
+    inFlightRef.current = { topicId, controller, seq };
     try {
-      const repos = await api.getTopicWorktrees(topicId, controller.signal);
+      const repos = await api.getTopicWorktrees(topicId, controller.signal, { summary: true });
       if (!controller.signal.aborted && worktreeTopicRef.current === topicId) {
-        setWorktreeState({ topicId, projectsKey: requestProjectsKey, repos });
+        commitWorktrees(topicId, requestProjectsKey, repos, seq);
       }
     } catch {
       // keep last known worktree snapshot on transient errors / aborts
     } finally {
       if (inFlightRef.current?.controller === controller) {
         inFlightRef.current = null;
-      }
-      if (!silent && !controller.signal.aborted && worktreeTopicRef.current === topicId) {
-        setWorktreesLoading(false);
       }
       if (
         !controller.signal.aborted &&
@@ -102,15 +108,26 @@ export function useTopicWorktrees({
         scheduleWorktreeRefresh(topicId);
       }
     }
-  }, [scheduleWorktreeRefresh]);
+  }, [commitWorktrees, scheduleWorktreeRefresh]);
   loadWorktreesRef.current = loadWorktrees;
+
+  const syncWorktrees = useCallback((targetTopicId: string, projectsKey: string, repos: ProjectWorktrees[], seq = nextWorktreeRequestSeq()) => {
+    if (worktreeTopicRef.current !== targetTopicId || activeProjectPathsKeyRef.current !== projectsKey) return;
+    if (inFlightRef.current?.topicId === targetTopicId && inFlightRef.current.seq < seq) {
+      inFlightRef.current.controller.abort();
+      inFlightRef.current = null;
+      if (pendingRefreshTopicRef.current === targetTopicId) {
+        pendingRefreshTopicRef.current = null;
+        scheduleWorktreeRefresh(targetTopicId);
+      }
+    }
+    commitWorktrees(targetTopicId, projectsKey, stripWorktreeDetail(repos), seq);
+  }, [commitWorktrees, scheduleWorktreeRefresh]);
 
   useLayoutEffect(() => {
     allowedTopicIdRef.current = viewingActiveChat ? topicId : null;
-    const sameTopic = worktreeTopicRef.current === topicId;
     worktreeTopicRef.current = topicId;
-    setWorktreesLoading(false);
-    if (viewingActiveChat && topicId && canLoadWorktrees) void loadWorktrees(topicId, sameTopic);
+    if (viewingActiveChat && topicId && canLoadWorktrees) void loadWorktrees(topicId);
     return () => {
       allowedTopicIdRef.current = null;
       if (worktreeRefreshTimerRef.current !== null) {
@@ -130,14 +147,16 @@ export function useTopicWorktrees({
   const handleRemoveWorktrees = useCallback(
     async (projectId: string, paths: string[], verifiedHeads?: Record<string, string>) => {
       if (!activeTopic) throw new Error(tr("话题已关闭", "Topic closed"));
-      const res = await api.removeTopicWorktrees(activeTopic.id, { projectId, paths, verifiedHeads });
-      if (worktreeTopicRef.current === activeTopic.id) {
-        setWorktreeState({ topicId: activeTopic.id, projectsKey: activeProjectPathsKeyRef.current, repos: res.repos });
-        if (browseWorktree && res.removed.includes(browseWorktree.path)) setBrowseWorktree(null);
+      const reqTopicId = activeTopic.id;
+      const reqProjectsKey = activeProjectPathsKeyRef.current;
+      const res = await api.removeTopicWorktrees(reqTopicId, { projectId, paths, verifiedHeads });
+      syncWorktrees(reqTopicId, reqProjectsKey, res.repos);
+      if (worktreeTopicRef.current === reqTopicId && browseWorktree && res.removed.includes(browseWorktree.path)) {
+        setBrowseWorktree(null);
       }
       return res;
     },
-    [activeTopic, browseWorktree],
+    [activeTopic, browseWorktree, syncWorktrees],
   );
 
   const worktreeReposSnapshot =
@@ -149,11 +168,11 @@ export function useTopicWorktrees({
   return {
     worktreeRepos,
     worktreeReposSnapshot,
-    worktreesLoading,
     browseWorktree,
     setBrowseWorktree,
     worktreeTopicRef,
     loadWorktrees,
+    syncWorktrees,
     scheduleWorktreeRefresh,
     handleRemoveWorktrees,
   };

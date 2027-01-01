@@ -119,12 +119,13 @@ function walkTsxFiles(dir: string): string[] {
 
 test("tokens.css strips native OS borders from text inputs and every classed text input defines border styling", () => {
   const tokensCss = stripCssComments(fs.readFileSync(path.join(SRC_DIR, "styles/tokens.css"), "utf8"));
-  const resetRule = parseRules(tokensCss).find(
-    (r) => r.selector.includes('input:not([type="checkbox"])') && r.selector.includes("textarea"),
-  );
-  assert.ok(resetRule, "styles/tokens.css must reset native border/appearance on text inputs and textareas");
+  // 重置必须写在 :where() 里（零权重），否则会盖掉组件自己声明的边框。
+  const resetSelector = `:where(input:not(${["checkbox", "radio", "range", "color", "file"].map((t) => `[type="${t}"]`).join(", ")}), textarea)`;
+  const resetRule = parseRules(tokensCss).find((r) => r.selector === resetSelector);
+  assert.ok(resetRule, "styles/tokens.css must reset native border/appearance on text inputs and textareas via :where()");
   assert.match(resetRule.body, /\bborder\s*:\s*none\b/);
   assert.match(resetRule.body, /\bappearance\s*:\s*none\b/);
+  assert.doesNotMatch(resetRule.body, /!important/);
 
   const allCss = walkCssFiles(SRC_DIR)
     .map((f) => stripCssComments(fs.readFileSync(f, "utf8")))

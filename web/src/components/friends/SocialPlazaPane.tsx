@@ -345,12 +345,12 @@ function SocialPlazaHeader({
       </div>
 
       <div className="social-u-tabs">
-        <div className="social-u-tabs-left" role="tablist">
+        <div className="seg" role="tablist">
           <button
             type="button"
             role="tab"
             aria-selected={subTab === "feed"}
-            className={`social-u-tab${subTab === "feed" ? " is-active" : ""}`}
+            className={`seg-btn${subTab === "feed" ? " is-active" : ""}`}
             onClick={() => onSelectSubTab("feed")}
           >
             {L("动态", "Posts")}
@@ -359,7 +359,7 @@ function SocialPlazaHeader({
             type="button"
             role="tab"
             aria-selected={subTab === "people"}
-            className={`social-u-tab${subTab === "people" ? " is-active" : ""}`}
+            className={`seg-btn${subTab === "people" ? " is-active" : ""}`}
             onClick={() => onSelectSubTab("people")}
           >
             {L("人", "People")}
@@ -369,7 +369,7 @@ function SocialPlazaHeader({
         <div className="social-inline-acts">
           <div className="social-plaza-search">
             <SearchField
-              variant="card"
+              variant="subtle"
               size="sm"
               value={plazaSearchDraft}
               onChange={(v) => {

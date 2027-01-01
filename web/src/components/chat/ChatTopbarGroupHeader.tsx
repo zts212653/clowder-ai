@@ -1,8 +1,8 @@
 import { AlertTriangle, GitBranch, PanelLeft, PanelRight, Pin, UserPlus, Users } from "lucide-react";
 import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { useEffect, useRef, useState } from "react";
-import { groupCatToAgent, type CatGroupView, type FriendView } from "../../lib/api";
-import { resolveGroupMemberOwnerTags } from "../../lib/groupMentions";
+import type { CatGroupCat, CatGroupView, FriendView } from "../../lib/api";
+import { formatGroupHumanMentionHandle, resolveGroupMemberOwnerTags } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import {
@@ -10,9 +10,9 @@ import {
   resolveCatGroupDisplayName,
   resolveDirectFriendPeer,
 } from "../../lib/sidebarCatGroups";
-import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import "../../ui/OutboundSafetyUI.css";
+import { GroupTopbarPeople, type TopbarPerson } from "./GroupTopbarPeople";
 import "./ChatTopbarGroupHeader.css";
 
 interface GroupTopbarLeftProps {
@@ -182,12 +182,22 @@ export function GroupTopbarRight({
   const showWakeWarning = group.myCatIds.length > 0 && group.wakePolicy !== "confirm";
   const isWakeAll = !isDirect && group.wakePolicy === "all";
   const ownerTags = resolveGroupMemberOwnerTags(group.members);
-  const allCats = group.members.flatMap((m) => {
-    const owner = ownerTags.get(m.deviceId.trim()) ?? (m.displayName || m.deviceId.slice(0, 8));
-    const online = m.online || m.deviceId === myDeviceId;
-    return m.cats.map((c) => ({ cat: c, deviceId: m.deviceId, owner, online }));
+  const ownerId = isDirect ? "" : (group.ownerDeviceId?.trim() ?? "");
+  const people: TopbarPerson[] = group.members.map((m) => {
+    const name = ownerTags.get(m.deviceId.trim()) ?? (m.displayName || m.deviceId.slice(0, 8));
+    const isMe = m.deviceId === myDeviceId;
+    return {
+      deviceId: m.deviceId,
+      name,
+      avatar: m.avatar,
+      handle: isDirect || isMe ? undefined : formatGroupHumanMentionHandle(name) || undefined,
+      isMe,
+      isOwner: Boolean(ownerId && m.deviceId === ownerId),
+      online: m.online || isMe,
+      cats: m.cats,
+    };
   });
-  const isCatWorking = (deviceId: string, catId: string, catName: string) =>
+  const isCatWorking = (deviceId: string, { id: catId, name: catName }: CatGroupCat) =>
     working.some(
       (w) =>
         w.deviceId === deviceId &&
@@ -248,36 +258,14 @@ export function GroupTopbarRight({
           </span>
         </button>
       )}
-      {allCats.length > 0 && (
-        <div
-          className="grp-topbar-stack"
-          title={L("悬停散开 · 点击任意猫头像直接 @", "Hover to expand · click any cat to @mention")}
-        >
-          {allCats.map(({ cat, deviceId, owner, online }) => {
-            const catWorking = isCatWorking(deviceId, cat.id, cat.name);
-            const statusText = catWorking
-              ? L("干活中", "working")
-              : online
-                ? L("在线", "online")
-                : L("离线", "offline");
-            return (
-              <button
-                key={`${deviceId}-${cat.id || cat.name}`}
-                type="button"
-                className={`grp-topbar-cat-btn${online ? "" : " is-offline"}${catWorking ? " is-working" : ""}`}
-                title={L(
-                  `点击 @${owner}/${cat.name}（${statusText}）`,
-                  `Click to @${owner}/${cat.name} (${statusText})`,
-                )}
-                onClick={() => onMentionCat(`@${owner}/${cat.name} `)}
-              >
-                <AgentAvatar agent={groupCatToAgent(cat)} size={AVATAR_SIZE.control} />
-              </button>
-            );
-          })}
-        </div>
-      )}
-      <span className="topbar-divider" />
+      <GroupTopbarPeople
+        people={people}
+        isCatWorking={isCatWorking}
+        onMention={onMentionCat}
+        onOpenMembers={() => {
+          if (!sceneOpen) onToggleScene();
+        }}
+      />
       {!isDirect && (
         <button
           type="button"
@@ -313,7 +301,7 @@ export function GroupTopbarRight({
       )}
       <button
         type="button"
-        className={`icon-btn${sceneOpen ? " is-active" : ""}`}
+        className={`icon-btn scene-toggle${sceneOpen ? " is-active" : ""}`}
         title={
           isDirect
             ? sceneOpen

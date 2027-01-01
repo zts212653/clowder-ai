@@ -4,19 +4,19 @@
   padding: 2px 0 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .m-wb-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .m-wb-tile {
   background: var(--card);
-  border-radius: 14px;
-  padding: 13px 14px;
+  border-radius: var(--r-lg);
+  padding: 12px 16px;
   box-shadow: var(--card-shadow);
   text-align: left;
   display: flex;
@@ -43,13 +43,13 @@
 }
 
 .m-wb-tile-name {
-  font-size: 0.96429rem;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--ink-strong);
 }
 
 .m-wb-tile-sub {
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   color: var(--ink-3);
 }
 
@@ -68,7 +68,7 @@
 }
 
 .m-wb-card {
-  padding: 14px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -82,19 +82,19 @@
 }
 
 .m-wb-card-title {
-  font-size: 0.96429rem;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--ink-strong);
 }
 
 .m-wb-sub {
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .m-wb-badge {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 999px;
@@ -115,12 +115,12 @@
 
 .m-wb-textarea {
   width: 100%;
-  padding: 10px 12px;
-  border-radius: 10px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
   background: var(--canvas);
   color: var(--ink-strong);
-  font-size: 0.96429rem;
-  line-height: 1.55;
+  font-size: var(--text-md);
+  line-height: 1.5;
   resize: vertical;
   border: 1px solid var(--hairline);
 }
@@ -138,7 +138,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   color: var(--ink);
 }
 
@@ -153,7 +153,7 @@
 }
 
 .m-wb-switch.is-on {
-  background: var(--green);
+  background: var(--blue);
 }
 
 .m-wb-switch::after {
@@ -190,8 +190,8 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 0;
+  gap: 8px;
+  padding: 8px 0;
 }
 
 .m-wb-snap-meta {
@@ -199,17 +199,17 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .m-wb-snap-ver {
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink-strong);
 }
 
 .m-wb-snap-txt {
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -243,7 +243,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 11px 14px;
+  padding: 12px 16px;
 }
 
 .m-wb-sch-main {
@@ -258,18 +258,18 @@
 .m-wb-avatar-pick {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 8px;
 }
 
 .m-wb-avatar-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px 4px 5px;
+  padding: 4px 12px 4px 6px;
   border-radius: 999px;
   background: var(--canvas);
   color: var(--ink-2);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
 }
 
 .m-wb-avatar-btn.is-picked {
@@ -285,20 +285,20 @@
 .m-wb-agent-hd {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .m-wb-mem-row {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 11px 14px;
+  padding: 12px 16px;
 }
 
 .m-wb-mem-text {
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   color: var(--ink-strong);
-  line-height: 1.48;
+  line-height: 1.5;
   word-break: break-word;
 }
 
@@ -309,8 +309,8 @@
 }
 
 .m-wb-stat-val {
-  font-size: 1.14286rem;
-  font-weight: 650;
+  font-size: var(--text-lg);
+  font-weight: 600;
   color: var(--ink-strong);
   margin-top: 2px;
 }
@@ -320,12 +320,12 @@
   align-items: center;
   gap: 4px;
   color: var(--blue);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 
 .m-wb-db-row {
-  padding: 10px 14px;
+  padding: 8px 16px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -334,7 +334,7 @@
 .m-wb-db-kv {
   display: flex;
   gap: 8px;
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
 }
 
 .m-wb-db-k {
@@ -358,7 +358,7 @@
 .m-wb-subbar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--hairline);
   background: var(--paper);
@@ -368,7 +368,7 @@
 .m-wb-subbar-title {
   flex: 1;
   min-width: 0;
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--ink-strong);
   white-space: nowrap;

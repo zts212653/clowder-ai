@@ -85,9 +85,65 @@ func TestParseCronAndNext(t *testing.T) {
 	}
 
 	// Invalid expressions
-	for _, bad := range []string{"", "* * *", "60 * * * *", "0 25 * * *", "0 0 * 13 *", "0 0 * * */0", "0 0 10-5 * *"} {
+	for _, bad := range []string{
+		"", "* * *", "60 * * * *", "0 25 * * *", "0 0 * 13 *", "0 0 * * */0",
+		"0 0 10-5 * *", "50-0 * * * *", "0 22-0 * * *", "0 9 * * FRI-MON", "0 9 * * 7-1",
+	} {
 		if _, err := ParseCron(bad); err == nil {
 			t.Errorf("expected error for invalid cron %q", bad)
+		}
+	}
+}
+
+func TestParseCronSundayRanges(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		expr string
+		want []time.Weekday
+	}{
+		{"0 9 * * SAT-SUN", []time.Weekday{time.Sunday, time.Saturday}},
+		{"0 9 * * sat-sun", []time.Weekday{time.Sunday, time.Saturday}},
+		{"0 9 * * 6-0", []time.Weekday{time.Sunday, time.Saturday}},
+		{"0 9 * * FRI-SUN", []time.Weekday{time.Sunday, time.Friday, time.Saturday}},
+		{"0 9 * * 5-0", []time.Weekday{time.Sunday, time.Friday, time.Saturday}},
+		{"0 9 * * MON-SUN", []time.Weekday{time.Sunday, time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday}},
+		{"0 9 * * 1-0", []time.Weekday{time.Sunday, time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday}},
+		{"0 9 * * MON-SUN/2", []time.Weekday{time.Sunday, time.Monday, time.Wednesday, time.Friday}},
+		{"0 9 * * FRI-SUN/2", []time.Weekday{time.Sunday, time.Friday}},
+		{"0 9 * * SAT-SUN/2", []time.Weekday{time.Saturday}},
+		{"0 9 * * SUN-SUN", []time.Weekday{time.Sunday}},
+		{"0 9 * * 7-0", []time.Weekday{time.Sunday}},
+		{"0 9 * * 7-SUN", []time.Weekday{time.Sunday}},
+		{"0 9 * * SUN-7", []time.Weekday{time.Sunday, time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday}},
+		{"0 9 * * SUN-FRI", []time.Weekday{time.Sunday, time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday}},
+	} {
+		c, err := ParseCron(tc.expr)
+		if err != nil {
+			t.Fatalf("ParseCron(%q) unexpected error: %v", tc.expr, err)
+		}
+		var wantMask fieldMask
+		for _, wd := range tc.want {
+			wantMask |= fieldMask(1) << uint(wd)
+		}
+		if c.dow != wantMask {
+			t.Errorf("ParseCron(%q) dow mask = %07b, want %07b", tc.expr, c.dow, wantMask)
+		}
+	}
+
+	// Verify Next firing sequence for SAT-SUN: Fri -> Sat -> Sun -> next Sat.
+	c, err := ParseCron("0 9 * * SAT-SUN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC) // Friday
+	for _, want := range []time.Time{
+		time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC), // Saturday
+		time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC), // Sunday
+		time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC), // next Saturday
+	} {
+		cur = c.Next(cur, time.UTC)
+		if !cur.Equal(want) {
+			t.Fatalf("SAT-SUN Next = %v (%s), want %v (%s)", cur, cur.Weekday(), want, want.Weekday())
 		}
 	}
 }

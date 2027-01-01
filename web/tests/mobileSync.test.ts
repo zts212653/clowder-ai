@@ -630,6 +630,46 @@ test("mobile group attachments render image previews and open pathless group doc
   }
 });
 
+test("mobile branches preserve filtered matches and cap large families in chats and settings", async () => {
+  await withViteSSR(async (vite) => {
+    const { MobileChatsTab } = await vite.ssrLoadModule("/src/components/mobile/MobileChatsTab.tsx");
+    const { MobileTopicSettingsSheet } = await vite.ssrLoadModule("/src/components/mobile/MobileTopicSettingsSheet.tsx");
+    const projects = [{ id: "p", name: "项目甲", path: "/repo", createdAt: "" }];
+    const root = makeTopic({ id: "root", title: "父话题", pinned: true, projects });
+    const child = { projects, sourceTopicId: root.id, isSubtopic: true };
+    const topics = [root, ...Array.from({ length: 40 }, (_, i) =>
+      makeTopic({ ...child, id: String(i), title: `历史分支${i}`, unreadCount: 5 })),
+      makeTopic({ ...child, id: "live", title: "活跃分支", status: "working", lastMessagePreview: "进度" }),
+    ];
+    const L = (zh: string) => zh;
+    const render = (view: object, list = topics) => renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      view, topics: list, projects, L, activeHost: { deviceId: "test", online: true },
+      agentById: new Map(), topicPendingCounts: new Map(), onChangeView() {},
+    }));
+    for (const view of [{ drill: { kind: "project", key: "p", title: "项目甲" } }, { quick: "pinned" }]) {
+      const folded = render(view);
+      assert.match(folded, /1 个子会话干活中.*1\/41/s);
+      assert.doesNotMatch(folded, /活跃分支|<button[^>]*>(?:(?!<\/button>).)*<button/s);
+      const open = render({ ...view, expanded: { root: true } });
+      assert.match(open, /活跃分支.*历史分支.*还有 26 条/s);
+      assert.equal(open.match(/历史分支/g)?.length, 14);
+    }
+    const directory = render({ tab: "projects" });
+    assert.match(directory, /1 条话题 · 父话题.*m-wx-work-dot/s);
+    assert.doesNotMatch(directory, /99\+/);
+    const active = { quick: "active", searchOpen: true, drill: { kind: "project", key: "other" } };
+    assert.match(render(active), /活跃分支.*↳ 父话题.*进度/s);
+    const working = render(active, [{ ...root, status: "working" }, ...topics.slice(1)]);
+    assert.match(working, /aria-expanded="true".*活跃分支/s);
+    assert.doesNotMatch(working, /历史分支/);
+    const sheet = renderToStaticMarkup(React.createElement(MobileTopicSettingsSheet, {
+      open: true, activeTopic: root, topics, readyAgents: [], harnesses: [], L,
+    }));
+    assert.match(sheet, /活跃分支.*历史分支.*还有 26 条/s);
+    assert.equal(sheet.match(/历史分支/g)?.length, 14);
+  });
+});
+
 test("mobile chats expose nested topics without losing pinned, pending, filtered or orphaned rows", async () => {
   await withViteSSR(async (vite) => {
     const { MobileChatsTab } = await vite.ssrLoadModule("/src/components/mobile/MobileChatsTab.tsx");
@@ -722,12 +762,14 @@ test("mobile primary tabs render loading copy instead of false empty states whil
       topicPendingCounts: new Map(),
       topics: [
         makeTopic({ id: "t-work", title: "常规项目话题" }),
+        makeTopic({ id: "t-fallback", title: "无统筹干活话题", status: "working", participantAgentIds: ["cat-a"] }),
+        makeTopic({ id: "t-reply", title: "待回复话题", status: "needs_reply" }),
         makeTopic({ id: "t-group", title: "猫咖核心群", externalKey: "clowder:group:g1" }),
         makeTopic({ id: "t-direct", title: "好友 · Felix", externalKey: "clowder:friend:dev-felix" }),
         makeTopic({ id: "t-matter", title: "好友来信协作事项", externalKey: "clowder:friend-thread:dev-felix:ft1" }),
       ],
       projects: [],
-      agentById: new Map(),
+      agentById: new Map([["cat-a", { id: "cat-a", name: "cat-a", displayName: "斑斑", adapter: "antigravity" }]]),
       hostConnecting: false,
       hostDataLoading: false,
       hostConfirmedOffline: false,
@@ -740,12 +782,127 @@ test("mobile primary tabs render loading copy instead of false empty states whil
     }));
     assert.match(chatsFiltered, /常规项目话题/);
     assert.match(chatsFiltered, /好友来信协作事项/);
-    assert.match(chatsFiltered, /class="m-topic-friend"[^>]*title="好友来信"><span class="human-avatar-wrap"[^>]*width:16px/);
+    assert.match(chatsFiltered, /class="m-topic-friend"[^>]*title="好友来信"><span class="human-avatar-wrap"[^>]*width:46px/);
     assert.ok(chatsFiltered.indexOf("m-topic-friend") < chatsFiltered.indexOf("好友来信协作事项"));
+    assert.doesNotMatch(chatsFiltered, /m-dot is-idle/);
+    assert.match(chatsFiltered, /class="m-topic-avatar-empty"/);
+    assert.match(chatsFiltered, /class="agent-avatar-wrap"[^>]*width:46px/);
+    assert.equal((chatsFiltered.match(/working-ring/g) ?? []).length, 1);
+    assert.match(chatsFiltered, /m-dot is-needs-reply/);
+    assert.match(chatsFiltered, /role="tab"[^>]*><span>全部<\/span>/);
+    assert.match(chatsFiltered, /role="tab"[^>]*><span>项目<\/span>/);
     assert.doesNotMatch(chatsFiltered, /好友事项/);
     assert.doesNotMatch(chatsFiltered, /好友与群聊/);
     assert.doesNotMatch(chatsFiltered, /猫咖核心群/);
     assert.doesNotMatch(chatsFiltered, /Felix/);
+
+    // B1 Projects directory tab surfaces status summaries and bound projects cleanly.
+    const chatsProjects = renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      view: { tab: "projects" },
+      onChangeView() {},
+      activeHost: host,
+      activeTopic: undefined,
+      topicPendingCounts: new Map(),
+      topics: [
+        makeTopic({
+          id: "t-proj",
+          title: "微信化改造",
+          status: "working",
+          unreadCount: 2,
+          projects: [{ id: "p-1", name: "clowder-ai", path: "/repo", createdAt: "" }],
+        }),
+      ],
+      projects: [{ id: "p-1", name: "clowder-ai", path: "/repo", createdAt: "" }],
+      agentById: new Map(),
+      hostConnecting: false,
+      hostDataLoading: false,
+      hostConfirmedOffline: false,
+      hostLoadError: "",
+      L,
+      onSelectTopic() {},
+      onOpenNewTopic() {},
+      onOpenDevices() {},
+      onRetryConnection() {},
+    }));
+    assert.match(chatsProjects, /干活中/);
+    assert.match(chatsProjects, /待你处理/);
+    assert.match(chatsProjects, /clowder-ai/);
+    assert.match(chatsProjects, /1 条话题 · 微信化改造/);
+
+    // MobileFriendsSheet Scheme B renders dual-tab header (消息 | 通讯录), 2x2 group collage, and clean stream without per-row online dots.
+    const { default: MobileFriendsSheet } = await vite.ssrLoadModule("/src/components/mobile/MobileFriendsSheet.tsx");
+    const friendsHtml = renderToStaticMarkup(React.createElement(MobileFriendsSheet, {
+      activeHost: host,
+      hostConnecting: false,
+      hostDataLoading: false,
+      hostConfirmedOffline: false,
+      hostLoadError: "",
+      agents: [],
+      topics: [
+        makeTopic({
+          id: "tp-g1",
+          externalKey: "clowder:group:g1",
+          title: "猫猫观察局",
+          lastMessageSender: "Felix",
+          lastMessagePreview: "测试末句摘要",
+        }),
+      ],
+      friendsSnapshot: {
+        deviceId: "dev-me",
+        lanListening: true,
+        relayConnected: true,
+        profile: { displayName: "我", exposedCatIds: ["cat-a"], defaultCatId: "cat-a" },
+        friends: [],
+        incomingRequests: [{ deviceId: "dev-req", name: "阿哲", fingerprint: "aa:bb", requestedAt: "2026-12-31T12:00:00Z" }],
+        outgoingRequests: [],
+      },
+      groupsSnapshot: {
+        myDeviceId: "dev-me",
+        hubAvailable: true,
+        groups: [
+          {
+            id: "g1",
+            topicId: "tp-g1",
+            hubUrl: "https://relay.example",
+            name: "猫猫观察局",
+            epoch: 1,
+            lastSyncedSeq: 1,
+            myCatIds: ["cat-a"],
+            wakePolicy: "confirm",
+            members: [
+              {
+                groupId: "g1",
+                deviceId: "dev-me",
+                displayName: "我",
+                cats: [
+                  { id: "c1", name: "斑斑", adapter: "antigravity" },
+                  { id: "c2", name: "砚砚", adapter: "codex" },
+                ],
+                online: true,
+                joinedAt: "",
+              },
+            ],
+            createdAt: "",
+            updatedAt: "",
+          },
+        ],
+      },
+      topicPendingCounts: new Map(),
+      onFriendsSnapshotChange() {},
+      onGroupsSnapshotChange() {},
+      onTopicsChange() {},
+      onOpenTopic() {},
+      onOpenFriendTopic() {},
+      onOpenDevices() {},
+      onRetryConnection() {},
+      showToast() {},
+    }));
+    assert.match(friendsHtml, /role="tab"[^>]*><span>消息<\/span>/);
+    assert.match(friendsHtml, /role="tab"[^>]*><span>通讯录<\/span>/);
+    assert.match(friendsHtml, /m-wx-tab-dot is-attn/);
+    assert.match(friendsHtml, /m-wx-grp-collage/);
+    assert.match(friendsHtml, /Felix：测试末句摘要/);
+    assert.doesNotMatch(friendsHtml, /m-fr-pills|m-fr-tag/);
 
     const inboxLoading = renderToStaticMarkup(React.createElement(MobileInboxTab, {
       hosts: [host], activeHost: host, agents: [], pendingByHost: {}, handledApprovals: [],
@@ -906,16 +1063,16 @@ test("withViteSSR isolates consecutive runs and evaluates a module once within a
   assert.equal(first, second);
 });
 
+const makeHtmlWork = (id: string, sizeBytes: number, fileName = "demo.html"): Work => ({
+  id, slug: id, kind: "html", title: "Example", latestVersion: 1, createdAt: "", updatedAt: "",
+  latest: { id: "v1", workId: id, version: 1, fileName, mimeType: "text/html", sizeBytes, createdAt: "" },
+});
+
 test("Harmony isolates the first HTML read, retries failures and renews the frame on reconnect or refresh", async () => {
   const dom = createMinimalReactDom();
   const restore = dom.install();
   const originalFetch = globalThis.fetch;
-  const work: Work = {
-    id: "example", slug: "example", kind: "html", title: "Example", latestVersion: 1,
-    createdAt: "", updatedAt: "",
-    latest: { id: "v1", workId: "example", version: 1, fileName: "demo.html",
-      mimeType: "text/html", sizeBytes: 100, createdAt: "" },
-  };
+  const work = makeHtmlWork("example", 100);
   try {
     await withViteSSR(async (vite) => {
       dom.doc.compatMode = "CSS1Compat";
@@ -948,7 +1105,7 @@ test("Harmony isolates the first HTML read, retries failures and renews the fram
           textContent: data.textContent, shouldProbeHtml: data.shouldProbeHtml, harmony: data.harmony,
         });
         return initial ? React.createElement(WorkPreviewHtmlStage, {
-          work, activeVer: data.activeVer, rawUrl: "/raw", fit,
+          work, activeVer: data.activeVer!, rawUrl: "/raw", fit,
           harmony: data.harmony, textLoading: data.textLoading,
           shouldProbeHtml: data.shouldProbeHtml, textContent: data.textContent,
         }) : null;
@@ -965,17 +1122,108 @@ test("Harmony isolates the first HTML read, retries failures and renews the fram
         assert.equal(data.error, null);
         assert.equal(data.textContent, "<p>ok</p>");
         assert.equal(reads, 2);
-        assert.match(fit.htmlPreviewSrcDoc, /harmony-preview\.js/);
+        assert.match(fit.htmlPreviewSrcDoc ?? "", /harmony-preview\.js/);
         const next = { postMessage() {} } as unknown as MessagePort;
         await act(async () => { connect({ data: "clowder:harmony", source: null, ports: [next] }); });
         assert.equal(data.harmony, false);
-        assert.doesNotMatch(fit.htmlPreviewSrcDoc, /harmony-preview\.js/);
+        assert.doesNotMatch(fit.htmlPreviewSrcDoc ?? "", /harmony-preview\.js/);
         await act(async () => { next.onmessage!(new MessageEvent("message", { data: "actions-v1" })); });
         assert.equal(data.harmony, true);
-        assert.match(fit.htmlPreviewSrcDoc, /harmony-preview\.js/);
+        assert.match(fit.htmlPreviewSrcDoc ?? "", /harmony-preview\.js/);
         const first = data.textRevision;
         await act(async () => { data.triggerRetry(); });
         assert.notEqual(data.textRevision, first, "a cached retry still needs a fresh one-shot frame");
+      } finally {
+        await act(async () => { root.unmount(); });
+      }
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+  }
+});
+
+test("remote HTML works over 2 MiB keep srcDoc CSP sandbox without base hijack, surface read errors, and gate >16 MiB", async () => {
+  const dom = createMinimalReactDom();
+  const restore = dom.install();
+  const originalFetch = globalThis.fetch;
+  const large = makeHtmlWork("wk-3m", 3_208_566, "notes.html");
+  const huge = makeHtmlWork("wk-20m", 20 * 1024 * 1024, "notes.html");
+  try {
+    await withViteSSR(async (vite) => {
+      dom.doc.compatMode = "CSS1Compat";
+      dom.win.top = dom.win;
+      dom.win.location = { origin: "http://clowder.localhost", pathname: "/" };
+      const { WorkPreviewHtmlStage } = await vite.ssrLoadModule("/src/components/works/WorkPreviewFrames.tsx");
+      const { useWorkPreviewData } = await vite.ssrLoadModule("/src/components/works/useWorkPreviewData.ts");
+      const { useWorkPreviewFit } = await vite.ssrLoadModule("/src/components/works/useWorkPreviewFit.ts");
+      const { relayClient } = await vite.ssrLoadModule("/src/lib/relayClient.ts");
+      const { api } = await vite.ssrLoadModule("/src/lib/api.ts");
+      const { getCached } = await vite.ssrLoadModule("/src/lib/viewCache.ts");
+      const { workTextCacheKey } = await vite.ssrLoadModule("/src/lib/workFormat.ts");
+
+      const blobs = new Set<string>();
+      const acquired: string[] = [];
+      relayClient.isRemoteMode = () => true;
+      relayClient.getActiveHostId = () => "host-1";
+      relayClient.openSSE = () => () => {};
+      relayClient.acquireBlobUrl = (path: string) => {
+        acquired.push(path);
+        const url = `blob:http://clowder.localhost/${acquired.length}`;
+        blobs.add(url);
+        const resolved = { url, mimeType: "text/html", resized: false };
+        return { url: Promise.resolve(url), meta: Promise.resolve(resolved), resolved, release() {} };
+      };
+      api.getWork = async (id: string) => (id === huge.id ? huge : large);
+      let reads = 0;
+      const bigBody = `<!doctype html><html><head><title>Notes</title></head><body><a href="#c1">C1</a>${"x".repeat(2_100_000)}</body></html>`;
+      globalThis.fetch = async (input) => {
+        assert.ok(blobs.has(String(input)), `expected tunneled blob URL, got ${input}`);
+        return ++reads === 1 ? new Response(null, { status: 500 }) : new Response(bigBody);
+      };
+
+      let data!: ReturnType<typeof useWorkPreviewData>;
+      let fit!: ReturnType<typeof useWorkPreviewFit>;
+      const stage = (w: Work) => React.createElement(WorkPreviewHtmlStage, {
+        work: w, activeVer: data.activeVer!, rawUrl: data.media.resolvedUrl,
+        downloadUrl: `/api/v1/works/${w.id}/versions/1/raw?download=1`,
+        fit, harmony: data.harmony, remoteHtml: data.remoteHtml, shouldProbeHtml: data.shouldProbeHtml, textContent: data.textContent,
+      });
+      function Harness({ work, ssr = false }: { work: Work; ssr?: boolean }) {
+        data = useWorkPreviewData({ workId: work.id, initialWork: work, htmlMode: "preview" });
+        fit = useWorkPreviewFit({
+          workId: work.id, workKind: "html", htmlMode: "preview", resetKey: String(data.retry),
+          textContent: data.textContent, shouldProbeHtml: data.shouldProbeHtml, harmony: data.harmony, remoteHtml: data.remoteHtml,
+        });
+        return ssr ? stage(work) : null;
+      }
+
+      const pre = renderToStaticMarkup(React.createElement(Harness, { work: large, ssr: true }));
+      assert.doesNotMatch(pre, /<iframe/i);
+      assert.match(pre, /正在加载作品|Loading work/);
+
+      const root = createRoot(dom.container as unknown as HTMLElement);
+      try {
+        await act(async () => { root.render(React.createElement(Harness, { work: large })); });
+        assert.match(data.error ?? "", /500/);
+        await act(async () => { data.triggerRetry(); });
+        assert.equal(data.error, null);
+        assert.match(fit.htmlPreviewSrcDoc ?? "", /Content-Security-Policy.*connect-src 'none'/);
+        assert.doesNotMatch(fit.htmlPreviewSrcDoc ?? "", /<base\b/i);
+        assert.equal(getCached(workTextCacheKey(large.id, 1)), undefined);
+        const rendered = renderToStaticMarkup(stage(large));
+        assert.match(rendered, /sandbox="allow-scripts allow-downloads"/);
+        assert.match(rendered, /srcDoc="/);
+        assert.doesNotMatch(rendered, /\bsrc="blob:/);
+
+        acquired.length = 0;
+        await act(async () => { root.render(React.createElement(Harness, { work: huge })); });
+        assert.equal(data.shouldProbeHtml, false);
+        assert.deepEqual(acquired, []);
+        const hugeHtml = renderToStaticMarkup(stage(huge));
+        assert.doesNotMatch(hugeHtml, /<iframe/i);
+        assert.match(hugeHtml, /16 MB/);
+        assert.match(hugeHtml, /download="notes\.html"/);
       } finally {
         await act(async () => { root.unmount(); });
       }

@@ -29,10 +29,10 @@
   background: #1f1f1d;
   color: #f6f6f3;
   border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 7px;
-  padding: 5px 9px;
-  font-size: 0.85714rem;
-  line-height: 1.45;
+  border-radius: var(--r-sm);
+  padding: 4px 8px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   box-shadow:
     0 6px 18px rgba(0, 0, 0, 0.22),
     0 1px 3px rgba(0, 0, 0, 0.14);
@@ -62,7 +62,7 @@
 .clowder-tooltip-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 
 .clowder-tooltip-main {
@@ -72,10 +72,10 @@
 }
 
 .clowder-tooltip-sub {
-  margin-top: 1px;
-  font-size: 0.78571rem;
+  margin-top: 2px;
+  font-size: var(--text-xs);
   font-weight: 400;
-  line-height: 1.4;
+  line-height: 1.5;
   color: rgba(246, 246, 243, 0.64);
   white-space: pre-line;
   word-break: break-word;
@@ -87,10 +87,10 @@
   align-items: center;
   gap: 2px;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", var(--font-code), sans-serif;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 500;
-  line-height: 1;
-  padding: 2px 5px;
+  line-height: 1.25;
+  padding: 2px 6px;
   border-radius: 4px;
   white-space: nowrap;
   flex-shrink: 0;

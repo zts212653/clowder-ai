@@ -2,8 +2,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 9px 12px;
+  gap: 8px;
+  padding: 8px 0;
   flex-wrap: wrap;
 }
 
@@ -17,7 +17,7 @@
 }
 
 .lib-subrow-title {
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-strong);
   display: flex;
@@ -27,8 +27,8 @@
 }
 
 .lib-subrow-desc {
-  font-size: 0.82143rem;
-  color: var(--ink-3);
+  font-size: var(--text-xs);
+  color: var(--ink-2);
   margin-top: 2px;
   overflow-wrap: anywhere;
 }

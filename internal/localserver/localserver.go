@@ -222,7 +222,10 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 		return nil, fmt.Errorf("open store: %w", err)
 	}
 
-	allTakenSlots, plannedManifest := recoverStoreOnStart(ctx, st, taken)
+	var plannedManifest *engine.PlannedRestartManifest
+	if taken == nil {
+		_, plannedManifest = recoverStoreOnStart(ctx, st, nil)
+	}
 
 	reg, pluginMgr, err := bootstrapRuntimeAndAgents(ctx, st, absData, opts.SeedCwdProject)
 	if err != nil {
@@ -247,7 +250,7 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 	baseURL := NormalizeLoopbackURL(actualAddr)
 	cliBin := resolveStartCLIBin(opts.CLIBinPath)
 
-	eng, bridgeCancel := initStartEngine(ctx, st, reg, baseURL, cliBin, absData, taken, plannedManifest)
+	eng := initStartEngine(st, reg, baseURL, cliBin, absData)
 	mainPort := listenPortFrom(ln, actualAddr)
 	srv, startedAt := wireStartServer(ctx, st, eng, reg, pluginMgr, absData, baseURL, cliBin, ver, mainPort)
 	srv.SetBuildDate(opts.BuildDate)
@@ -260,10 +263,9 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	inst := newStartInstance(actualAddr, baseURL, absData, ver, pid, opts.ManagedByDesktop, dirLock, ln, st, eng, srv, httpSrv, bridgeCancel, logCloser, opts.Handover, taken)
+	inst := newStartInstance(actualAddr, baseURL, absData, ver, pid, opts.ManagedByDesktop, dirLock, ln, st, eng, srv, httpSrv, nil, logCloser, opts.Handover, taken)
 	inst.startedAt = startedAt
-	inst.publishState()
-	if err := launchStartInstance(inst, taken, allTakenSlots, plannedManifest); err != nil {
+	if err := launchStartInstance(ctx, inst, taken, plannedManifest); err != nil {
 		return nil, err
 	}
 	return inst, nil
@@ -400,28 +402,13 @@ func resolveStartCLIBin(override string) string {
 }
 
 func initStartEngine(
-	ctx context.Context,
 	st *store.Store,
 	reg *runtime.Registry,
 	baseURL, cliBin, absData string,
-	taken *handoff.Taken,
-	plannedManifest *engine.PlannedRestartManifest,
-) (*engine.Engine, context.CancelFunc) {
+) *engine.Engine {
 	eng := engine.New(st, reg)
 	eng.SetCLIEnv(baseURL, cliBin, absData)
-
-	bridgeCtx, bridgeCancel := context.WithCancel(context.Background())
-	if taken != nil {
-		if bridges := taken.Meta.AllBridges(); len(bridges) > 0 {
-			eng.AttachUpstreams(bridgeCtx, bridges)
-		}
-		eng.ResumePersistedQueues(ctx)
-	} else if plannedManifest != nil {
-		eng.ResumePersistedQueues(ctx)
-	} else if pausedIDs := eng.PausePendingQueuesOnStartup(ctx); len(pausedIDs) > 0 {
-		log.Printf("paused leftover pending queue(s) on %d topic(s) after restart", len(pausedIDs))
-	}
-	return eng, bridgeCancel
+	return eng
 }
 
 func listenPortFrom(ln net.Listener, actualAddr string) int {
@@ -512,28 +499,55 @@ func newStartInstance(
 	return inst
 }
 
-func launchStartInstance(inst *Instance, taken *handoff.Taken, allTakenSlots []handoff.ActiveSlot, plannedManifest *engine.PlannedRestartManifest) error {
-	go func() {
-		log.Printf("Clowder AI %s listening on %s (db: %s)", inst.version, inst.url, inst.dataPath)
-		if err := inst.httpSrv.Serve(inst.ln); err != nil && err != http.ErrServerClosed && !inst.handedOff.Load() {
-			inst.serveCh <- err
-		}
-		close(inst.serveCh)
-	}()
+func launchStartInstance(ctx context.Context, inst *Instance, taken *handoff.Taken, plannedManifest *engine.PlannedRestartManifest) error {
+	serveHTTP := func() {
+		go func() {
+			log.Printf("Clowder AI %s listening on %s (db: %s)", inst.version, inst.url, inst.dataPath)
+			if err := inst.httpSrv.Serve(inst.ln); err != nil && err != http.ErrServerClosed && !inst.handedOff.Load() {
+				inst.serveCh <- err
+			}
+			close(inst.serveCh)
+		}()
+	}
 
 	if taken != nil {
+		// Publish server.json before Ack so callers reading state immediately after
+		// POST /api/v1/local/handover returns 200 already see the successor PID.
+		// If Ack fails, inst.Close() removes our server.json and the predecessor's
+		// retakeServerLock() restores its own.
+		inst.publishState()
 		if ackErr := taken.Ack(); ackErr != nil {
 			// Predecessor timed out or aborted the handover before accepting our Ack.
-			// Never continue serving or start background schedulers on a shared socket/DB:
-			// close cleanly, release server.lock, and let the caller exit so only one engine lives.
+			// Abort before store recovery, attaching bridges, serving HTTP, or starting
+			// queues/schedulers so only one engine lives.
 			log.Printf("error: hot handover ack failed (%v); aborting successor startup to prevent split-brain", ackErr)
+			_ = inst.ln.Close()
 			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_ = inst.Close(closeCtx)
 			cancel()
 			return fmt.Errorf("hot handover ack failed: %w", ackErr)
 		}
+		allTakenSlots, _ := recoverStoreOnStart(ctx, inst.st, taken)
+		bridgeCtx, bridgeCancel := context.WithCancel(context.Background())
+		inst.bridgeCancel = bridgeCancel
+		if bridges := taken.Meta.AllBridges(); len(bridges) > 0 {
+			inst.eng.AttachUpstreams(bridgeCtx, bridges)
+		}
+		serveHTTP()
+		inst.eng.ResumePersistedQueues(ctx)
 		log.Printf("hot handover complete: took over %s from pid %d (%d draining slot(s))",
 			inst.addr, taken.Meta.PID, len(allTakenSlots))
+	} else {
+		if plannedManifest == nil {
+			if pausedIDs := inst.eng.PausePendingQueuesOnStartup(ctx); len(pausedIDs) > 0 {
+				log.Printf("paused leftover pending queue(s) on %d topic(s) after restart", len(pausedIDs))
+			}
+		}
+		inst.publishState()
+		serveHTTP()
+		if plannedManifest != nil {
+			inst.eng.ResumePersistedQueues(ctx)
+		}
 	}
 
 	inst.srv.StartScheduler()

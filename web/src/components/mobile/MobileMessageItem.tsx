@@ -1,4 +1,4 @@
-import { DevicePeerTopicChip, FriendGlassBoxRow, FriendPeerTopicChip, resolveDmGroupSummary } from "../FriendTimelineRows";
+import { DevicePeerTopicChip, DmGroupTime, FriendGlassBoxRow, FriendPeerTopicChip, resolveDmGroupSummary } from "../FriendTimelineRows";
 import { ChevronRight } from "lucide-react";
 import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { memo, useMemo, useState } from "react";
@@ -15,6 +15,7 @@ import {
 } from "../../lib/api";
 import { resolveAgentLastEventMs } from "../../lib/agentSilence";
 import { resolveAgentStartMs } from "../../lib/liveElapsed";
+import { TurnElapsed } from "../../ui/LiveElapsed";
 import { extractFriendDeviceId, isAutoAuthorizedFriendOutbound } from "../../lib/friendDm";
 import { isDeviceDMMessage, isFriendDMMessage } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
@@ -373,6 +374,7 @@ function MobileDmEntryCard({
             />
           )}
           <span className="m-msg-agent-time">{formatMsgTime(dm.createdAt)}</span>
+          <TurnElapsed message={dm} />
         </span>
       </div>
       {dm.content && (
@@ -425,6 +427,7 @@ export const MobileDmGroupRow = memo(function MobileDmGroupRow({
         <span className="m-dm-title">{foldTitle}</span>
         {streaming && <span className="m-dm-live">{L("沟通中…", "Chatting…")}</span>}
         {preview && <span className="m-dm-preview">· {preview}</span>}
+        <DmGroupTime messages={messages} />
       </summary>
       <div className="m-dm-list">
         {messages.map((dm) => (

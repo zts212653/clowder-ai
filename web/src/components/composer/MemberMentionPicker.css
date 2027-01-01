@@ -10,12 +10,13 @@
 
 .mention-picker-trigger {
   height: 28px;
+  margin-left: -8px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   background: transparent;
   white-space: nowrap;
@@ -32,7 +33,7 @@
   background: var(--paper);
   color: var(--ink-strong);
   box-shadow: 0 0 0 1px var(--hairline-strong);
-  padding: 0 8px 0 7px;
+  padding: 0 8px;
   --stack-ring: var(--paper);
 }
 
@@ -61,7 +62,7 @@
 
 .mention-stack-item {
   display: inline-flex;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   box-shadow: 0 0 0 1.5px var(--stack-ring);
   margin-left: -4px;
   position: relative;
@@ -82,12 +83,12 @@
 .mention-stack-more {
   height: 20px;
   min-width: 20px;
-  padding: 0 5px;
+  padding: 0 6px;
   margin-left: -4px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--subtle);
   box-shadow: 0 0 0 1.5px var(--stack-ring);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--ink-2);
   display: inline-flex;
@@ -97,15 +98,15 @@
 }
 
 .mention-picker-trigger.is-preview {
-  padding: 0 8px 0 7px;
-  gap: 5px;
+  padding: 0 8px;
+  gap: 4px;
 }
 
 .mention-picker-trigger.is-steer {
   background: var(--green-tint);
   color: var(--ink-strong);
-  padding: 0 8px 0 7px;
-  gap: 5px;
+  padding: 0 8px;
+  gap: 4px;
 }
 
 .mention-picker-trigger.is-steer:hover {
@@ -131,7 +132,7 @@
 }
 
 .mention-picker-prefix {
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   flex-shrink: 0;
 }
@@ -142,7 +143,7 @@
 }
 
 .mention-picker-name {
-  font-size: 0.89286rem;
+  font-size: var(--text-md);
   font-weight: 500;
   color: var(--ink);
   max-width: 116px;
@@ -158,16 +159,16 @@
 }
 
 .mention-picker-meta {
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   flex-shrink: 0;
 }
 
 .member-pop-default {
-  font-size: 0.71429rem;
+  font-size: var(--text-xs);
   font-weight: 500;
-  line-height: 15px;
-  padding: 0.5px 5px;
+  line-height: 1.25;
+  padding: 2px 6px;
   border-radius: 4px;
   color: var(--blue);
   background: var(--blue-tint);
@@ -176,10 +177,10 @@
 }
 
 .member-pop-quota-tag {
-  font-size: 0.71429rem;
+  font-size: var(--text-xs);
   font-weight: 500;
-  line-height: 15px;
-  padding: 0.5px 5px;
+  line-height: 1.25;
+  padding: 2px 6px;
   border-radius: 4px;
   color: var(--amber);
   background: var(--amber-tint);
@@ -197,9 +198,9 @@
   width: 326px;
   max-width: calc(100vw - 24px);
   background: var(--elevated);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   box-shadow: var(--shadow-pop);
-  padding: 5px;
+  padding: 4px;
   z-index: 50;
 }
 
@@ -213,7 +214,7 @@
 
 .member-pop-head {
   padding: 4px 8px 6px;
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   color: var(--ink-2);
   display: flex;
@@ -222,9 +223,9 @@
 }
 
 .member-pop-clear {
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   color: var(--blue);
-  padding: 1px 5px;
+  padding: 2px 6px;
   border-radius: 4px;
 }
 
@@ -245,13 +246,13 @@
 .member-pop-row {
   width: 100%;
   min-height: 34px;
-  padding: 5px 8px;
-  border-radius: 7px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   color: var(--ink-strong);
   text-align: left;
 }
@@ -272,7 +273,7 @@
 .member-pop-left {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
   flex: 1;
 }
@@ -280,7 +281,7 @@
 .member-pop-stack {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
   flex: 1;
 }
@@ -305,8 +306,8 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 0.78571rem;
-  line-height: 1.35;
+  font-size: var(--text-xs);
+  line-height: 1.25;
   color: var(--ink-2);
   white-space: nowrap;
   min-width: 0;
@@ -345,7 +346,7 @@
 .member-pop-all-ico {
   width: 20px;
   height: 20px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--blue-tint);
   color: var(--blue);
   display: inline-flex;

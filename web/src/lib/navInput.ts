@@ -8,7 +8,7 @@ const COVERING_LAYER_SELECTOR =
 /** Panes grown over the page. Escape typed inside one belongs to its editor or terminal. */
 const EXPANDED_PANE_SELECTOR = ".is-window-fullscreen, .scene-col.is-expanded";
 
-function topCoveringLayer(): HTMLElement | null {
+export function topCoveringLayer(): HTMLElement | null {
   const last = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector)).at(-1);
   // Native dialogs sit in the browser's top layer, above everything else.
   return last("dialog[open]") ?? last(COVERING_LAYER_SELECTOR) ?? last(EXPANDED_PANE_SELECTOR) ?? null;

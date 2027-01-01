@@ -64,6 +64,7 @@ type PluginInfo struct {
 	HasHook             bool                  `json:"hasHook"`
 	HookActions         []string              `json:"hookActions,omitempty"`
 	HasService          bool                  `json:"hasService,omitempty"`
+	HasSpeech           bool                  `json:"hasSpeech,omitempty"`
 	Service             *ServiceStatus        `json:"service,omitempty"`
 	Capabilities        []string              `json:"capabilities,omitempty"`
 	Settings            []SettingFieldSpec    `json:"settings,omitempty"`
@@ -681,6 +682,7 @@ func (lp *loadedPlugin) toInfoWithSettings(stored storedSettingsFile) PluginInfo
 		HasHook:             hasHook,
 		HookActions:         hookActions,
 		HasService:          mf.Service != nil,
+		HasSpeech:           mf.Speech != nil,
 		Capabilities:        caps,
 	}
 	if len(mf.Settings) > 0 && lp.Err == "" {

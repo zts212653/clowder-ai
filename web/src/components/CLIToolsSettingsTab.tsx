@@ -99,7 +99,7 @@ function CLIToolsHeaderActions({
   return (
     <>
       <button
-        type="button" className="cli-autocheck-pill" disabled={savingAuto}
+        type="button" className="btn ghost btn-sm" disabled={savingAuto}
         title={L("开启后后台每 15 分钟静默检测本机 CLI 新版本，仅提醒不自动升级", "Silently checks local CLIs for updates every 15 minutes (notifies only, never auto-upgrades)")}
         onClick={onToggleAuto}
       >
@@ -181,13 +181,13 @@ function CLIToolsListSections({
   const { L } = useI18n();
   return (
     <>
-      <div className="cli-sec-head">
+      <div className="sec-head">
         <span>{L(`已安装（${vm.installed.length}）`, `Installed (${vm.installed.length})`)}</span>
-        <span className="cli-sec-hint">{L("点击条目查看路径与升级命令", "Click a row to view path and upgrade command")}</span>
+        <span className="sec-head-note">{L("点击条目查看路径与升级命令", "Click a row to view path and upgrade command")}</span>
       </div>
 
       {vm.installed.length > 0 ? (
-        <div className="cli-inset-group">
+        <div className="inset-group">
           {vm.installed.map((c, idx) => (
             <CLIInstalledRow
               key={c.id} c={c} idx={idx} expanded={expandedId === c.id}
@@ -208,13 +208,13 @@ function CLIToolsListSections({
 
       {vm.missing.length > 0 && (
         <>
-          <button type="button" className="cli-missing-toggle" aria-expanded={vm.isMissingExpanded} onClick={() => setShowMissing((v) => !v)}>
+          <button type="button" className="sec-head cli-missing-toggle" aria-expanded={vm.isMissingExpanded} onClick={() => setShowMissing((v) => !v)}>
             <ChevronDown size={12} className={`cli-missing-chev${vm.isMissingExpanded ? " is-open" : ""}`} />
             <span>{L(`未安装（${vm.missing.length}）`, `Not installed (${vm.missing.length})`)}</span>
           </button>
 
           {vm.isMissingExpanded && (
-            <div className="cli-inset-group is-missing">
+            <div className="inset-group cli-missing-group">
               {vm.missing.map((c, idx) => {
                 const isInstalling = c.state === "installing" || c.state === "verifying";
                 return (
@@ -273,7 +273,7 @@ export function CLIToolsSettingsTab({
         }
       />
 
-      <div className="cli-body">
+      <div className="settings-body">
         <CLIBatchSummaryBanners
           actionError={actionError} batch={snapshot.batch} busyCLIs={vm.busyCLIs} updatable={vm.updatable}
           anyBusy={vm.anyBusy} showBatchRunning={vm.showBatchRunning} showBatchResult={vm.showBatchResult}

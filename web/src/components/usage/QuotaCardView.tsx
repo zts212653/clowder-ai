@@ -142,20 +142,22 @@ function QuotaCardHeader({
         </div>
       </div>
       <div className="usage-quota-right">
-        {card.accountId && onOpenAccountSettings && (
-          <button type="button" className="usage-pill-btn" onClick={() => onOpenAccountSettings({ kind: "account", id: card.accountId! })}>
-            {L("管理", "Manage")}
+        <div className="usage-quota-acts">
+          {card.accountId && onOpenAccountSettings && (
+            <button type="button" className="btn ghost btn-sm" onClick={() => onOpenAccountSettings({ kind: "account", id: card.accountId! })}>
+              {L("管理", "Manage")}
+            </button>
+          )}
+          {card.provider === "opencode-go" && onOpenAccountSettings && (
+            <button type="button" className="btn ghost btn-sm" onClick={() => onOpenAccountSettings({ kind: "provider", preset: card.provider })}>
+              {L("管理密钥", "Manage keys")}
+            </button>
+          )}
+          <button type="button" className="icon-btn" title={L("立即刷新该账号额度", "Refresh this account quota")} onClick={onRefresh} disabled={refreshing}>
+            <RefreshSpinner active={refreshing} size={14} />
           </button>
-        )}
-        {card.provider === "opencode-go" && onOpenAccountSettings && (
-          <button type="button" className="usage-pill-btn" onClick={() => onOpenAccountSettings({ kind: "provider", preset: card.provider })}>
-            {L("管理密钥", "Manage keys")}
-          </button>
-        )}
+        </div>
         {card.balance && <span className="usage-quota-balance">{card.balance}</span>}
-        <button type="button" className="icon-btn" style={{ width: 26, height: 26 }} title={L("立即刷新该账号额度", "Refresh this account quota")} onClick={onRefresh} disabled={refreshing}>
-          <RefreshSpinner active={refreshing} size={12.5} />
-        </button>
       </div>
     </div>
   );
@@ -197,7 +199,7 @@ export function QuotaCardView({
   }, [card.account, card.alias, maskAccountName]);
 
   return (
-    <div className="usage-quota-card" id={card.accountId ? "quota-" + card.accountId : undefined}>
+    <div className="usage-quota-card unit-box" id={card.accountId ? "quota-" + card.accountId : undefined}>
       <QuotaCardHeader
         card={card}
         accountDisplay={accountDisplay}
@@ -231,14 +233,13 @@ export function QuotaCardView({
 
       {grouped.length > 0 && <QuotaWindowList grouped={grouped} nowMs={nowMs} showRemaining={showRemaining} hasAnyPace={hasAnyPace} />}
 
-      <QuotaTrendChart card={card} nowMs={nowMs} showRemaining={showRemaining} />
-      {card.readAt && (
+      <QuotaTrendChart card={card} nowMs={nowMs} showRemaining={showRemaining} foot={card.readAt && (
         <div className="usage-quota-foot">
           <span>{L(`更新于 ${quotaTime(card.readAt)}`, `Updated ${quotaTime(card.readAt)}`)}</span>
           {(refreshing || bgRefreshing) && <span>{L("更新中…", "Updating…")}</span>}
-          {card.until && <span>{L(`有效至 ${card.until.slice(0, 10)}`, `Valid until ${card.until.slice(0, 10)}`)}</span>}
+          {card.until && <span className="usage-quota-until">{L(`有效至 ${card.until.slice(0, 10)}`, `Valid until ${card.until.slice(0, 10)}`)}</span>}
         </div>
-      )}
+      )} />
     </div>
   );
 }

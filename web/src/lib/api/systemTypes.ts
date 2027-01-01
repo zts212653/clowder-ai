@@ -318,6 +318,7 @@ export interface PluginInfo {
   hasHook: boolean;
   hookActions?: string[];
   hasService?: boolean;
+  hasSpeech?: boolean;
   service?: PluginServiceStatus;
   capabilities?: string[];
   settings?: PluginSettingField[];

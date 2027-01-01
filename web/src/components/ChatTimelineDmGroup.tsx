@@ -11,11 +11,12 @@ import {
 } from "../lib/friendDm";
 import { effectiveReplyPolicy, isDeviceDMMessage, isFriendDMMessage } from "../lib/friendPrivacy";
 import { useI18n } from "../lib/i18n";
+import { TurnElapsed } from "../ui/LiveElapsed";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
 import { useTimelineActions, useTimelineEnv } from "./ChatTimelineContext";
 import { MessageAttachmentsStrip, MessageTime } from "./ChatTimelineRowParts";
-import { DevicePeerTopicChip, FriendPeerTopicChip, resolveDmGroupSummary } from "./FriendTimelineRows";
+import { DevicePeerTopicChip, DmGroupTime, FriendPeerTopicChip, resolveDmGroupSummary } from "./FriendTimelineRows";
 import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 
@@ -204,6 +205,7 @@ function TimelineDmItem({
           />
         )}
         <MessageTime iso={dm.createdAt} className="msg-meta" />
+        <TurnElapsed message={dm} />
         {dm.status === "streaming" && (
           <span className="msg-meta" style={{ color: "var(--blue)" }}>
             {L("回复中…", "Replying…")}
@@ -285,6 +287,7 @@ export const TimelineDmGroupRow = memo(
           <span className="dm-title">{foldTitle}</span>
           {streaming && <span className="dm-live">{L("沟通中…", "Chatting…")}</span>}
           {preview && <span className="dm-preview">· {preview}</span>}
+          <DmGroupTime messages={props.messages} />
         </summary>
         <div className="dm-list">
           {props.messages.map((dm, idx) => {

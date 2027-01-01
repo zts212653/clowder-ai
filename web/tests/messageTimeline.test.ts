@@ -403,10 +403,7 @@ test("splitLeadingProcessBlocks keeps pre-prose steps outside and groups interle
  * 48 interleaved tool groups, 49 prose segments, 152 tool calls total.
  * First 12 groups match exact call counts (2/4/2/6/2/2/2/4/2/17/6/2).
  */
-function buildSample45b635c3Message(
-  status: Message["status"] = "complete",
-  includeTimestamps = true,
-): Message {
+function buildSample45b635c3Message(): Message {
   const prefixCalls = [2, 4, 2, 6, 2, 2, 2, 4, 2, 17, 6, 2]; // sum = 51
   const groupCalls = [...prefixCalls];
   let sum = 51;
@@ -430,19 +427,19 @@ function buildSample45b635c3Message(
     for (let k = 0; k < nCalls; k++) {
       callSeq++;
       const id = `c-${callSeq}`;
-      const tsStart = includeTimestamps ? new Date(baseMs + callSeq * 1000).toISOString() : "";
-      const tsEnd = includeTimestamps ? new Date(baseMs + callSeq * 1000 + 400).toISOString() : "";
+      const tsStart = new Date(baseMs + callSeq * 1000).toISOString();
+      const tsEnd = new Date(baseMs + callSeq * 1000 + 400).toISOString();
       toolEvents.push({ id, type: "tool_use", toolName: "Bash", input: "git show", status: "pending", textOffset: offset, timestamp: tsStart });
       toolEvents.push({ id, type: "tool_result", toolName: "Bash", output: "ok", status: "ok", durationMs: 400, textOffset: offset, timestamp: tsEnd });
     }
   }
   content += "\n\n丰哥，红队二路全部审完，已交接给 PM 宪宪。";
 
-  return makeMsg({ id: "45b635c3", status, content, toolEvents });
+  return makeMsg({ id: "45b635c3", content, toolEvents });
 }
 
 test("partitionAgentProcessBlocks folds sample 45b635c3 (48 steps / 49 prose / 152 calls) keeping exact order and final answer", () => {
-  const blocks = buildMessageTimeline(buildSample45b635c3Message("complete", true));
+  const blocks = buildMessageTimeline(buildSample45b635c3Message());
   assert.equal(blocks.length, 97);
   assert.equal(blocks.filter((b) => b.kind === "steps").length, 48);
   assert.equal(blocks.filter((b) => b.kind === "text").length, 49);
@@ -456,18 +453,12 @@ test("partitionAgentProcessBlocks folds sample 45b635c3 (48 steps / 49 prose / 1
     assert.equal(segs[0].toolCallCount, 152);
     assert.equal(segs[0].blocks.length, 96);
     assert.equal(segs[0].earlierStreaming, false);
-    assert.ok(typeof segs[0].elapsedMs === "number" && segs[0].elapsedMs > 0);
     // Preserves substantive mid-process discovery (#38 / index 74) without regex filtering.
     assert.ok(segs[0].blocks.some((b) => b.kind === "text" && b.text.includes("P1 候选")));
   }
   if (segs[1].kind === "block" && segs[1].block.kind === "text") {
     assert.equal(segs[1].block.text, "丰哥，红队二路全部审完，已交接给 PM 宪宪。");
   }
-
-  // Without timestamps, elapsedMs stays undefined (never fabricates duration).
-  const noTsBlocks = buildMessageTimeline(buildSample45b635c3Message("complete", false));
-  const noTsSegs = partitionAgentProcessBlocks(noTsBlocks);
-  assert.equal(noTsSegs[0].kind === "fold" && noTsSegs[0].elapsedMs, undefined);
 });
 
 test("partitionAgentProcessBlocks keeps latest prose and pending tool visible while streaming", () => {

@@ -48,7 +48,7 @@ export interface WorktreeEntry {
   branch: string;
   head?: string;
   isMain: boolean;
-  lifecycle: "main" | "working" | "pending" | "dirty" | "unmerged" | "merged" | "locked" | "check_failed";
+  lifecycle: "main" | "working" | "pending" | "dirty" | "unmerged" | "merged" | "locked" | "check_failed" | "";
   removable: boolean;
   prunable?: boolean;
   topicId?: string;
@@ -253,9 +253,9 @@ export const workspaceApi = {
       `/api/v1/topics/${encodeURIComponent(topicId)}/fs/search?${qs.toString()}`,
     );
   },
-  getTopicWorktrees: (topicId: string, signal?: AbortSignal) =>
+  getTopicWorktrees: (topicId: string, signal?: AbortSignal, opts?: { summary?: boolean }) =>
     req<{ repos: ProjectWorktrees[] }>(
-      `/api/v1/topics/${encodeURIComponent(topicId)}/worktrees`,
+      `/api/v1/topics/${encodeURIComponent(topicId)}/worktrees${opts?.summary ? "?summary=1" : ""}`,
       signal ? { signal } : undefined,
     ).then((r) => r.repos),
   verifyTopicWorktrees: (topicId: string, projectId: string, repoPath: string, signal: AbortSignal) =>

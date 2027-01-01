@@ -93,7 +93,7 @@ function UsageTopbar({
         <span className="usage-cost-val">≈ {heroCost}</span>
         <span className="usage-cost-note">{L("标价", "Est.")}</span>
       </div>
-      <button type="button" className="usage-pill-btn" onClick={onToggleCurrency} title={L("切换显示币种（USD / CNY）", "Switch currency (USD / CNY)")}>
+      <button type="button" className="btn ghost btn-sm" onClick={onToggleCurrency} title={L("切换显示币种（USD / CNY）", "Switch currency (USD / CNY)")}>
         {currency === "USD" ? "$ USD" : "¥ CNY"}
       </button>
       <UsageRangeSelect filterState={filterState} />

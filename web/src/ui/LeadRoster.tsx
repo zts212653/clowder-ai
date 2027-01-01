@@ -246,23 +246,9 @@ function LeadSelectedPill({
     "本话题统筹（负责分工和收口）",
     "Topic Lead (coordinates tasks and drives closure)",
   );
-  return (
-    <div
-      className={`lead-pill${endlessMode ? " is-endless" : ""}${endlessMode && endlessRetrying ? " is-retrying" : ""}${quotaHint ? " is-quota-exhausted" : ""}`}
-      title={quotaHint ? `${baseTitle} · ${quotaHint}` : baseTitle}
-    >
-      <span
-        className={`lead-pill-av${endlessMode ? " is-endless-ring" : ""}${endlessMode && endlessRetrying ? " is-retrying" : ""}`}
-      >
-        <AgentAvatar agent={leadAgent} size={AVATAR_SIZE.compact} />
-      </span>
-      <span className="lead-pill-name">{leadAgent.displayName}</span>
-      {quotaHint && (
-        <span className="lead-quota-dot" title={quotaHint} aria-label={quotaHint} />
-      )}
-      <span className="lead-icon-mark" aria-label={L("统筹", "Lead")}>
-        <Compass size={13} />
-      </span>
+  // Topbar: actions lead the pill so revealing them never moves the avatar or its neighbours.
+  const actions = (
+    <>
       {hasEndlessToggle && (
         <LeadEndlessButton
           endlessMode={endlessMode}
@@ -306,6 +292,24 @@ function LeadSelectedPill({
       >
         <X size={11} />
       </button>
+    </>
+  );
+  return (
+    <div
+      className={`lead-pill${placement === "topbar" ? " is-topbar" : ""}${endlessMode ? " is-endless" : ""}${endlessMode && endlessRetrying ? " is-retrying" : ""}${quotaHint ? " is-quota-exhausted" : ""}`}
+      title={quotaHint ? `${baseTitle} · ${quotaHint}` : baseTitle}
+    >
+      {placement === "topbar" && actions}
+      <span
+        className={`lead-pill-av${endlessMode ? " is-endless-ring" : ""}${endlessMode && endlessRetrying ? " is-retrying" : ""}`}
+      >
+        <AgentAvatar agent={leadAgent} size={AVATAR_SIZE.compact} />
+      </span>
+      <span className="lead-pill-name">{leadAgent.displayName}</span>
+      {quotaHint && (
+        <span className="lead-quota-dot" title={quotaHint} aria-label={quotaHint} />
+      )}
+      {placement === "hero" && actions}
     </div>
   );
 }
@@ -419,9 +423,9 @@ function useLeadRosterActions({
 /**
  * Scheme B direct member-avatar roster for topic coordinator ("统筹"):
  * - Unset: quiet Compass icon + equal-weight member avatars (1-click sets coordinator).
- * - Set: selected member expands into a subtle pill with Compass icon + clear button,
+ * - Set: selected member expands into a pill; its actions show on hover,
  *   remaining members step back cleanly beside it (stacked and fanning on hover in topbar).
- * - Zero "统筹" text badge clutter; role is communicated via the Compass icon and tooltips.
+ * - Zero "统筹" text badge clutter; role is communicated via tooltips.
  */
 export function LeadRoster(props: LeadRosterProps) {
   const {

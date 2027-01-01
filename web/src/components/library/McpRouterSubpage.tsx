@@ -50,7 +50,7 @@ function McpRouterAgentRow({
 
   return (
     <div className="lib-row">
-      <span className="lib-glyph" style={{ background: "transparent" }}>
+      <span className="lib-glyph">
         <AgentBrandIcon id={id} name={g.primary.name} iconUrl={g.primary.iconUrl} size={18} />
       </span>
       <div className="lib-who">
@@ -113,14 +113,13 @@ export function McpRouterSubpage({
 
   return (
     <>
-      <div className="lib-subpage-head">
-        <button type="button" className="lib-subpage-back" onClick={onBack}>
+      <div className="sec-head">
+        <button type="button" className="btn ghost btn-sm lib-subpage-back" onClick={onBack}>
           <ChevronLeft size={14} />
           <span>MCP</span>
         </button>
-        <span className="lib-subpage-crumb">/</span>
-        <span className="lib-subpage-title">{L("按端路由策略", "Per-Agent Routing")}</span>
-        <span className="lib-group-right">
+        <span>{L("按端路由策略", "Per-Agent Routing")}</span>
+        <span className="sec-head-actions">
           <button
             type="button"
             className="btn ghost btn-sm"
@@ -137,7 +136,7 @@ export function McpRouterSubpage({
         </span>
       </div>
 
-      <p className="lib-intro" style={{ marginTop: 0 }}>
+      <p className="lib-intro">
         {L(
           "决定每个本机 CLI 如何接收库内 MCP：无原生懒加载的端推荐「按需搜索」，只暴露 find_tools + call_tool；自带懒加载的端可选「聚合透传」或「全部直连」。",
           "Choose how each local CLI receives library MCPs: CLIs without native lazy loading work best with On-Demand (find_tools + call_tool); lazy-loading CLIs can use Passthrough or Direct.",

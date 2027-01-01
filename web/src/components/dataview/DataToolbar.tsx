@@ -177,7 +177,7 @@ export function DataToolbar({
           <span className="data-meta">{activeTableSummary.rowCount >= 0 ? L(`${activeTableSummary.rowCount} 行`, `${activeTableSummary.rowCount} rows`) : L("异常", "Error")}</span>
         )}
 
-        <div className="seg seg-sm seg-quiet" role="tablist" aria-label={L("视图模式", "View mode")}>
+        <div className="seg seg-sm" role="tablist" aria-label={L("视图模式", "View mode")}>
           <button type="button" role="tab" aria-selected={mode === "data"} className={`seg-btn${mode === "data" ? " is-active" : ""}`} onClick={() => onChangeMode("data")}>{L("数据", "Data")}</button>
           <button type="button" role="tab" aria-selected={mode === "schema"} className={`seg-btn${mode === "schema" ? " is-active" : ""}`} onClick={() => onChangeMode("schema")}>{L("结构", "Schema")}</button>
         </div>
@@ -186,7 +186,7 @@ export function DataToolbar({
       {mode === "data" && (
         <div className="data-toolbar-right">
           <SearchField variant="subtle" size="sm" className="data-row-search" value={searchInput} onChange={onChangeSearch} onClear={onClearSearch} placeholder={L("搜本表内容...", "Search rows…")} ariaLabel={L("搜本表内容", "Search rows")} />
-          <div className="seg seg-sm seg-quiet" role="group" aria-label={L("行高显示", "Row density")}>
+          <div className="seg seg-sm" role="group" aria-label={L("行高显示", "Row density")}>
             <button type="button" className={`seg-btn${!wrapRows ? " is-active" : ""}`} onClick={() => onChangeWrapRows(false)} title={L("单行紧凑显示", "Single-line compact view")}>{L("紧凑", "Compact")}</button>
             <button type="button" className={`seg-btn${wrapRows ? " is-active" : ""}`} onClick={() => onChangeWrapRows(true)} title={L("长文本双行折行显示", "Wrap long text across two lines")}>{L("双行折行", "Wrap")}</button>
           </div>

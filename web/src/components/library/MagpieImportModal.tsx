@@ -35,12 +35,12 @@ export function MagpieImportModal({
       >
         <div className="modal-head lib-modal-head">
           <span className="modal-title">{L("从 Magpie 导入并接管资源库", "Import & Take Over Library from Magpie")}</span>
-          <button type="button" className="lib-icon-btn" onClick={() => setMagpieModal(null)}>
+          <button type="button" className="icon-btn" onClick={() => setMagpieModal(null)}>
             <X size={15} />
           </button>
         </div>
         <div className="modal-body lib-modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ fontSize: "0.92857rem" }}>
+          <div style={{ fontSize: "var(--text-md)" }}>
             {L(
               <>已扫描 <span className="lib-mono">{tildePath(magpieModal.preview?.sourceDir)}</span>：</>,
               <>Scanned <span className="lib-mono">{tildePath(magpieModal.preview?.sourceDir)}</span>:</>,

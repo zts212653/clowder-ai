@@ -2,8 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { formatMessageFullTime, formatMessageTime } from "../src/lib/messageTime.ts";
+import { formatMessageFullTime, formatMessageTime, formatMessageTimeRange } from "../src/lib/messageTime.ts";
 import { withViteSSR } from "./_helpers.ts";
+
+test("formatMessageTimeRange dates the end only when it falls on another day", () => {
+  const now = new Date(2026, 11, 29, 23, 30);
+  const range = (a: Date, b: Date) => formatMessageTimeRange(a.toISOString(), b.toISOString(), now, "zh-CN");
+  assert.equal(range(new Date(2026, 11, 29, 10, 12, 5), new Date(2026, 11, 29, 10, 12, 50)), "10:12");
+  assert.equal(range(new Date(2026, 11, 29, 10, 12), new Date(2026, 11, 29, 10, 16)), "10:12–10:16");
+  assert.equal(range(new Date(2026, 11, 28, 22, 16), new Date(2026, 11, 28, 22, 27)), "12/28 22:16–22:27");
+  assert.equal(range(new Date(2026, 11, 28, 23, 58), new Date(2026, 11, 29, 0, 3)), "12/28 23:58 – 00:03");
+  assert.equal(formatMessageTimeRange("", "", now, "zh-CN"), "");
+});
 
 test("formatMessageTime omits date on same day and includes date for other days and years", () => {
   const now = new Date(2026, 11, 29, 11, 30, 0);

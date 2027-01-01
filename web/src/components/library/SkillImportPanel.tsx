@@ -31,10 +31,10 @@ export function SkillImportPanel({
   const isLongExisting = Boolean(pendingReplace && pendingReplace.existing.length > 3);
 
   return (
-    <div className="lib-card lib-import-card">
+    <div className="lib-card">
       <div className="lib-find-row">
         <input
-          className="lib-find-input"
+          className="lib-input lib-setname-grow"
           autoFocus
           value={skillSource}
           onChange={(e) => onSourceChange(e.target.value)}
@@ -60,7 +60,7 @@ export function SkillImportPanel({
         </button>
         <button
           type="button"
-          className="btn primary btn-sm"
+          className="btn subtle btn-sm"
           disabled={busy || !skillSource.trim() || Boolean(pendingReplace)}
           onClick={() => onImport(skillSource)}
         >

@@ -2,8 +2,11 @@ import { memo, useEffect, useState } from "react";
 import {
   LIVE_ELAPSED_THRESHOLD_MS,
   formatLiveElapsed,
+  formatSettledElapsed,
+  resolveAgentStartMs,
   subscribeElapsedTick,
 } from "../lib/liveElapsed";
+import type { Message } from "../lib/api";
 
 export interface LiveElapsedProps {
   startMs?: number | null;
@@ -40,3 +43,21 @@ export const LiveElapsed = memo(function LiveElapsed({
   if (!text) return null;
   return <span className={className}>{prefix ? `${prefix}${text}` : text}</span>;
 });
+
+/**
+ * Whole-turn time in a message header: counts from 0s while running, so nothing beside it
+ * shifts later, then rests in the same place at the final figure.
+ */
+export function TurnElapsed({
+  message,
+  startMs = message.status === "streaming" ? resolveAgentStartMs(null, message) : null,
+}: {
+  message: Message;
+  startMs?: number | null;
+}) {
+  if (startMs !== null) {
+    return <LiveElapsed startMs={startMs} thresholdMs={0} className="turn-elapsed is-live" />;
+  }
+  const text = formatSettledElapsed(message);
+  return text ? <span className="turn-elapsed">{text}</span> : null;
+}

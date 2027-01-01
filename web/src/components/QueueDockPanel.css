@@ -3,7 +3,7 @@
 .qdock-tray {
   position: relative;
   background: var(--subtle);
-  border-radius: 14px 14px 0 0;
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
   box-shadow: 0 0 0 1px var(--hairline);
   overflow: hidden;
   display: flex;
@@ -12,7 +12,7 @@
 
 .qdock-head {
   height: 34px;
-  padding: 0 10px 0 10px;
+  padding: 0 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -22,13 +22,13 @@
 .qdock-head-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   flex: 1;
   height: 26px;
   padding: 0 4px;
-  border-radius: 6px;
-  font-size: 0.89286rem;
+  border-radius: var(--r-sm);
+  font-size: var(--text-sm);
   color: var(--ink-2);
   text-align: left;
   transition: background 110ms ease, color 110ms ease;
@@ -58,7 +58,7 @@
 .qdock-collapsed-preview {
   min-width: 0;
   flex: 1;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -77,21 +77,21 @@
 }
 
 .qdock-avatars > * + * {
-  margin-left: -5px;
+  margin-left: -6px;
 }
 
 .qdock-head-acts {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
 .qdock-act-btn {
   height: 24px;
-  padding: 0 7px;
-  border-radius: 6px;
-  font-size: 0.85714rem;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--text-sm);
   color: var(--ink-2);
   display: inline-flex;
   align-items: center;
@@ -125,8 +125,8 @@
   padding: 6px 12px;
   background: var(--amber-tint);
   color: var(--amber);
-  font-size: 0.85714rem;
-  line-height: 1.45;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   border-top: 1px solid var(--hairline);
 }
 
@@ -148,7 +148,7 @@
   gap: 8px;
   min-height: 34px;
   padding: 4px 6px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   position: relative;
   transition: background 110ms ease;
 }
@@ -192,12 +192,12 @@
 }
 
 .qdock-src {
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-weight: 500;
-  padding: 1px 6px;
-  border-radius: 5px;
+  padding: 2px 6px;
+  border-radius: 4px;
   flex-shrink: 0;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .qdock-src.is-user {
@@ -223,7 +223,7 @@
 .qdock-text {
   flex: 1;
   min-width: 0;
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -233,17 +233,17 @@
 .qdock-att-chip {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 0.78571rem;
+  gap: 4px;
+  font-size: var(--text-xs);
   color: var(--ink-3);
-  padding: 1px 5px;
+  padding: 2px 6px;
   border-radius: 4px;
   background: var(--hover);
   flex-shrink: 0;
 }
 
 .qdock-wait-hint {
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   flex-shrink: 0;
   white-space: nowrap;

@@ -149,14 +149,76 @@ func TestSearchQueryOnlyNonASCIIExactFallback(t *testing.T) {
 	actor := Actor{Agent: "agent-a", Project: filepath.Join(t.TempDir(), "pa")}
 
 	jp := save(t, svc, actor, Input{Text: "メモリ ルール の 記録", Scope: ScopeProject})
+	jpGlued := save(t, svc, actor, Input{Text: "メモリのルール", Scope: ScopeProject})
 	save(t, svc, actor, Input{Text: "メモリ 整理 記録", Scope: ScopeProject})
 	got := searchIDs(t, svc, actor, Query{Query: "メモリ ルール", Limit: 10})
 	must(t, len(got) == 1 && got[0] == jp.ID, "japanese kana exact fallback %v", got)
+	got = searchIDs(t, svc, actor, Query{Query: "メモリの", Limit: 10})
+	must(t, len(got) == 1 && got[0] == jpGlued.ID, "unspaced kana substring %v", got)
 
 	kr := save(t, svc, actor, Input{Text: "메모리 정리 규칙", Scope: ScopeProject})
+	krParticle := save(t, svc, actor, Input{Text: "메모리를 정리한다", Scope: ScopeProject})
 	save(t, svc, actor, Input{Text: "정리 규칙", Scope: ScopeProject})
 	got = searchIDs(t, svc, actor, Query{Query: "메모리 정리", Limit: 10})
 	must(t, len(got) == 1 && got[0] == kr.ID, "korean hangul exact fallback %v", got)
+	got = searchIDs(t, svc, actor, Query{Query: "메모리", Limit: 10})
+	must(t, containsID(got, kr.ID) && containsID(got, krParticle.ID), "korean particle substring %v", got)
+
+	roman := save(t, svc, actor, Input{Text: "Chapter Ⅷ", Scope: ScopeProject})
+	for _, q := range []string{"Ⅷ", "ⅷ"} {
+		got = searchIDs(t, svc, actor, Query{Query: q, Limit: 10})
+		must(t, len(got) == 1 && got[0] == roman.ID, "cased non-word exact fallback %q -> %v", q, got)
+	}
+}
+
+func TestSearchUnicodeCaseAndBoundaries(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	actor := Actor{Agent: "agent-a", Project: filepath.Join(t.TempDir(), "pa")}
+
+	for _, tc := range []struct {
+		in      Input
+		queries []string
+		misses  []string
+	}{
+		{Input{Text: "Привет мир", Scope: ScopeProject}, []string{"Привет мир", "привет мир", "ПРИВЕТ МИР", "Привет"}, []string{"Приветствие"}},
+		{Input{Text: "привет мир", Scope: ScopeProject}, []string{"привет мир", "Привет мир"}, nil},
+		{Input{Text: "Москва", Scope: ScopeProject}, []string{"Москва", "москва", "МОСКВА"}, nil},
+		{Input{Text: "москва", Scope: ScopeProject}, []string{"москва", "Москва"}, nil},
+		{Input{Text: "Αθήνα", Scope: ScopeProject}, []string{"Αθήνα", "αθήνα", "ΑΘΉΝΑ"}, nil},
+		{Input{Text: "Über", Scope: ScopeProject}, []string{"Über", "über", "ÜBER"}, []string{"ber", "Uber", "Übermensch"}},
+		{Input{Text: "École", Scope: ScopeProject}, []string{"École", "école", "ÉCOLE"}, []string{"cole", "Ecole"}},
+		{Input{Text: "İstanbul", Scope: ScopeProject}, []string{"İstanbul", "istanbul"}, nil},
+		{Input{Text: "U\u0308ber", Scope: ScopeProject}, []string{"U\u0308ber", "u\u0308ber"}, nil},
+		{Input{Text: "关于Москва的说明", Scope: ScopeProject}, []string{"Москва", "москва"}, nil},
+		{Input{Text: "统一Über规范", Scope: ScopeProject}, []string{"Über", "über"}, []string{"ber"}},
+		{Input{Text: "设置--Über参数", Scope: ScopeProject}, []string{"--Über", "--über"}, []string{"--Übermensch"}},
+		{Input{Text: "capital note", Kind: KindRule, Scope: ScopeProject, Key: "Москва.rule"}, []string{"Москва", "москва", "Москва.rule", "москва.rule"}, nil},
+		{Input{Text: "port note", Kind: KindRule, Scope: ScopeProject, Key: "Über.port"}, []string{"Über", "über", "Über.port", "über.port"}, []string{"ber"}},
+	} {
+		svc := openSvc(t, t.TempDir())
+		saved := save(t, svc, actor, tc.in)
+		for _, q := range tc.queries {
+			got := searchIDs(t, svc, actor, Query{Query: q, Limit: 10})
+			must(t, len(got) == 1 && got[0] == saved.ID, "Search(stored=%+v, q=%q) = %v", tc.in, q, got)
+			items, err := svc.ListItems(ctx, q, ScopeProject)
+			must(t, err == nil && len(items) == 1 && items[0].ID == saved.ID, "ListItems(stored=%+v, q=%q) = %+v err=%v", tc.in, q, items, err)
+		}
+		for _, miss := range tc.misses {
+			got := searchIDs(t, svc, actor, Query{Query: miss, Limit: 10})
+			must(t, len(got) == 0, "Search(stored=%+v, miss=%q) = %v", tc.in, miss, got)
+		}
+	}
+
+	// Whole-word negative boundaries and multi-word Cyrillic ranking.
+	svc := openSvc(t, t.TempDir())
+	exact := save(t, svc, actor, Input{Text: "Привет мир", Scope: ScopeProject})
+	partial := save(t, svc, actor, Input{Text: "Привет Москва", Scope: ScopeProject})
+	save(t, svc, actor, Input{Text: "Приветствие и ber и Übermensch", Scope: ScopeProject})
+	got := searchIDs(t, svc, actor, Query{Query: "Привет мир", Limit: 10})
+	must(t, len(got) == 2 && got[0] == exact.ID && got[1] == partial.ID, "Cyrillic multi-word ranking %v", got)
+	got = searchIDs(t, svc, actor, Query{Query: "Über", Limit: 10})
+	must(t, len(got) == 0, "Über must not match ber or Übermensch: %v", got)
 }
 
 func TestSearchQueryOnlyLeavesDatabaseUntouched(t *testing.T) {

@@ -483,7 +483,7 @@ function WebSearchSourceCredentialField({
         {selectedSource.vendor !== "searxng" && (
           <button
             type="button"
-            className="lib-icon-btn"
+            className="icon-btn"
             title={showSecret ? L("隐藏 Key", "Hide key") : L("显示 Key", "Show key")}
             onClick={() => setShowSecret((v) => !v)}
           >
@@ -618,7 +618,7 @@ export function WebSearchSourceDetailPane({
           role="switch"
           aria-checked={selectedSource.enabled}
           aria-label={L(`开关 ${selectedSource.name}`, `Toggle ${selectedSource.name}`)}
-          className={`toggle-switch lib-switch${selectedSource.enabled ? " is-on" : ""}`}
+          className={`toggle-switch${selectedSource.enabled ? " is-on" : ""}`}
           disabled={saving}
           onClick={() => onToggle(selectedSource)}
         />

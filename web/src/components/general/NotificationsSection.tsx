@@ -393,9 +393,9 @@ export function NotificationsSection({
 
   return (
     <>
-      <div className="general-sec-head general-sec-gap">
+      <div className="sec-head">
         <span>{L("通知与提醒", "Notifications & Alerts")}</span>
-        <span className="general-sec-meta">{L("仅当前设备生效", "This device only")}</span>
+        <span className="sec-head-note">{L("仅当前设备生效", "This device only")}</span>
       </div>
 
       {notificationPrefs.muted && (

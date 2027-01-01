@@ -59,6 +59,7 @@ func TestTopicWorktreesDiscoveryAttributionAndRemove(t *testing.T) {
 	}
 	mustRunGit(t, mainRepo, "add", "README.md")
 	mustRunGit(t, mainRepo, "commit", "-m", "initial")
+	mustRunGit(t, mainRepo, "remote", "add", "origin", "https://github.com/acme/demo-repo.git")
 
 	// 1. Clean merged worktree (points to main HEAD, no edits -> removable)
 	wtMerged := filepath.Join(base, "demo-repo-merged")
@@ -139,22 +140,13 @@ func TestTopicWorktreesDiscoveryAttributionAndRemove(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	// GET /api/v1/topics/{id}/worktrees
-	resp, err := http.Get(ts.URL + "/api/v1/topics/" + tp.ID + "/worktrees")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
-	}
-	var payload struct {
+	// GET /api/v1/topics/{id}/worktrees (full) & ?summary=1 (skip per-worktree git status/merge-base/githubOrigin).
+	var payload, sumPayload struct {
 		Repos []projectWorktreesView `json:"repos"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		t.Fatal(err)
-	}
-	if len(payload.Repos) != 1 || !payload.Repos[0].IsGitRepo {
+	endpoint := "/api/v1/topics/" + tp.ID + "/worktrees"
+	getJSON(t, srv.Handler(), endpoint, &payload, withLocal)
+	if len(payload.Repos) != 1 || !payload.Repos[0].IsGitRepo || !payload.Repos[0].GitHub {
 		t.Fatalf("unexpected repos payload: %+v", payload.Repos)
 	}
 	wts := payload.Repos[0].Worktrees
@@ -182,6 +174,23 @@ func TestTopicWorktreesDiscoveryAttributionAndRemove(t *testing.T) {
 	}
 	if pendingWT.TopicID != tp.ID || !pendingWT.IsCurrentTopic || len(pendingWT.Agents) != 1 || pendingWT.Agents[0].AgentID != "claude" {
 		t.Fatalf("expected automatic topic+agent attribution on feat/worktree-panel, got: %+v", pendingWT)
+	}
+
+	getJSON(t, srv.Handler(), endpoint+"?summary=1", &sumPayload, withLocal)
+	if len(sumPayload.Repos) != 1 || sumPayload.Repos[0].GitHub || len(sumPayload.Repos[0].Worktrees) != 4 {
+		t.Fatalf("unexpected summary payload: %+v", sumPayload.Repos)
+	}
+	for _, w := range sumPayload.Repos[0].Worktrees {
+		wantLC := ""
+		if w.IsMain {
+			wantLC = "main"
+		}
+		if w.Lifecycle != wantLC || w.Removable {
+			t.Fatalf("unexpected summary worktree state: %+v", w)
+		}
+		if w.Branch == "feat/worktree-panel" && (w.TopicID != tp.ID || !w.IsCurrentTopic || !w.Browsable || len(w.Agents) != 1) {
+			t.Fatalf("summary lost attribution/browsable metadata: %+v", w)
+		}
 	}
 
 	// Verify file preview inside linked worktree is permitted.

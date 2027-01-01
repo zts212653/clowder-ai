@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/netproxy"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 )
@@ -31,6 +32,7 @@ type HookRequest struct {
 	BinPath   string `json:"binPath,omitempty"`
 	ConfigDir string `json:"configDir,omitempty"`
 	Payload   any    `json:"payload,omitempty"`
+	proxyURL  string
 }
 
 // HookResponse is read as JSON from the plugin hook process's stdout.
@@ -140,6 +142,9 @@ func invokeStreamingHook(
 	cmd := procutil.CommandContextTree(tctx, cmdArgs[0], cmdArgs[1:]...)
 	cmd.Dir = pluginDir
 	cmd.Env = hookCommandEnv(os.Environ())
+	if req.proxyURL != "" {
+		cmd.Env = netproxy.ApplyProxyEnv(cmd.Env, req.proxyURL)
+	}
 	switch req.Action {
 	case "probe_models", "check_auth", "probe_quota", "fetch_usage", "check_latest", "feedback_status", "feedback_sync", "app_update_check", "discover_plugins", "resolve_plugin_ref":
 		cmd.Env = procutil.WithNonInteractiveProbeEnv(cmd.Env)

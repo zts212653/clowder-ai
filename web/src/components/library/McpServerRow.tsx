@@ -115,11 +115,11 @@ function McpServerRowActions({
     <div className="lib-row-end">
       <div className={isBuiltInMemory ? "lib-rowacts is-visible" : "lib-rowacts"}>
         {manage ? (
-          <button type="button" className="btn btn-sm" onClick={manage}>{L("管理", "Manage")}</button>
+          <button type="button" className="btn ghost btn-sm" onClick={manage}>{L("管理", "Manage")}</button>
         ) : (
           <button
             type="button"
-            className="lib-icon-btn"
+            className="icon-btn"
             title={L("编辑", "Edit")}
             aria-label={L(`编辑 ${srv.name}`, `Edit ${srv.name}`)}
             onClick={() => onEdit(srv)}
@@ -129,7 +129,7 @@ function McpServerRowActions({
         )}
         <button
           type="button"
-          className="lib-icon-btn is-danger"
+          className="icon-btn is-danger"
           title={deleteTitle}
           aria-label={
             isArtifacts
@@ -171,7 +171,7 @@ function McpServerRowActions({
         role="switch"
         aria-checked={!srv.disabled}
         aria-label={L(`开关 ${srv.name}`, `Toggle ${srv.name}`)}
-        className={`toggle-switch lib-switch${!srv.disabled ? " is-on" : ""}`}
+        className={`toggle-switch${!srv.disabled ? " is-on" : ""}`}
         disabled={busy}
         onClick={async () => {
           if (!srv.disabled && onDisable) {

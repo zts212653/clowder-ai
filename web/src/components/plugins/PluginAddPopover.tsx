@@ -84,7 +84,7 @@ function PluginAddForm({
           <span>{L("指定子目录或分支", "Subpath or git ref")}</span>
         </button>
         {view !== "discover" && (
-          <button type="button" className="plg-pop-link" onClick={onGoDiscover}>
+          <button type="button" className="btn ghost btn-sm" onClick={onGoDiscover}>
             {L("去发现页浏览 →", "Browse Discover →")}
           </button>
         )}

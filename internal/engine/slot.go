@@ -97,6 +97,7 @@ type slotTurnState struct {
 	activeAdapter        string
 	activeAccountID      string
 	activeMsgID          string
+	activeTriggerID      string
 	activeSeg            *runSegment
 	activeParallel       *parallelGroup
 	activeReturnTo       string
@@ -129,6 +130,7 @@ type agentSlot struct {
 	queue            []queuedTask
 	lastMsgID        string
 	lastChannel      store.MessageChannel
+	lastReturnTo     string
 	lastCrossTopicDM bool
 	deferredArchive  *pendingArchiveRequest
 	slotTurnState
@@ -426,7 +428,15 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 	defer func() {
 		e.mu.Lock()
 		idle := e.releaseParallelFinalLocked(topicID)
+		stopped := e.slotCoord.topicStopEpoch[topicID] != g.stopEpoch
 		e.mu.Unlock()
+		if stopped {
+			// Releasing the last slot after a stop is not successful completion.
+			if idle {
+				e.settleWorkingTopic(topicID, "", true)
+			}
+			return
+		}
 		if returnErr != nil {
 			e.reportDeliveryFailure(topicID, fmt.Sprintf("并行汇总回传 @%s 失败", returnTarget), returnErr, "", idle)
 		} else if idle {
@@ -452,35 +462,7 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 		return
 	}
 	rawThen := strings.TrimSpace(g.thenNotify)
-	target := rawThen
-	var skipNotice string
-	returnOutcome := "none"
-	switch {
-	case strings.EqualFold(target, "human"):
-		target = ""
-		returnOutcome = "human"
-	case target == "":
-		returnOutcome = "none"
-	case g.suppressReturn:
-		target = ""
-		returnOutcome = "suppressed"
-	default:
-		ag, err := e.getResolvedAgent(ctx, target)
-		if err != nil || !ag.IsCallable() {
-			target = ""
-			returnOutcome = "unavailable"
-		} else if ag.QuotaExhausted {
-			reason := strings.TrimSpace(ag.QuotaExhaustedReason)
-			if reason == "" {
-				reason = "额度已耗尽"
-			}
-			skipNotice = fmt.Sprintf("@%s 当前%s，已跳过自动汇总回传。", ag.DisplayName, reason)
-			target = ""
-			returnOutcome = "quota_exhausted"
-		} else {
-			returnOutcome = "agent"
-		}
-	}
+	target, returnOutcome, targetErr := e.resolveParallelReturn(ctx, rawThen, g.suppressReturn)
 	statuses := make([]store.MessageStatus, len(g.targets))
 	for i, id := range g.targets {
 		statuses[i] = g.outcomes[id]
@@ -490,8 +472,6 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 	case target != "":
 		content = fmt.Sprintf("%s。交由 @%s 汇总收口。", content, target)
 		hop++
-	case skipNotice != "":
-		content = fmt.Sprintf("%s。%s", content, skipNotice)
 	case returnOutcome == "human":
 		content = fmt.Sprintf("%s。各方已回复完毕，待人类查看。", content)
 	}
@@ -500,6 +480,9 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 	e.mu.Unlock()
 	if stopped {
 		return
+	}
+	if targetErr != nil {
+		returnTarget, returnErr = rawThen, targetErr
 	}
 	applog.Info("engine", "parallel.finish",
 		"topic", applog.ShortID(topicID),
@@ -683,15 +666,22 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 		wasCrossTopicDM := s.lastCrossTopicDM || s.activeCrossTopicDM
 		s.busy = false
 		s.closeHandleReadyLocked()
-		lastMsgID := s.lastMsgID
+		lastMsgID, lastCh, lastReturnTo := s.lastMsgID, s.lastChannel, s.lastReturnTo
 		if lastMsgID == "" {
 			lastMsgID = s.activeMsgID
 		}
-		s.lastMsgID = ""
-		s.lastChannel = ""
-		s.lastCrossTopicDM = false
+		if lastCh == "" {
+			lastCh = s.activeChannel
+		}
+		if lastReturnTo == "" {
+			lastReturnTo = s.activeReturnTo
+		}
+		s.lastMsgID, s.lastChannel, s.lastReturnTo, s.lastCrossTopicDM = "", "", "", false
 		s.slotTurnState = slotTurnState{}
 		onDrained := e.handover.onSlotDrained
+		if e.handover.draining && lastMsgID != "" {
+			e.recordDrainedDuringHandoverLocked(key.topicID, key.agentID, lastMsgID, normalizeChannel(lastCh), lastReturnTo, false)
+		}
 		delete(e.slots, key)
 		stillBusy := e.topicHasBusyLocked(key.topicID, "")
 		stillCrossTopicDM := e.hasActiveCrossTopicDMLocked(key.topicID)
@@ -729,13 +719,13 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 	devID, devThreadID := extractDeviceTriggerContext(task.trigger)
 	prevCrossTopicDM := s.lastCrossTopicDM
 	nextCrossTopicDM := isCrossTopicDMTask(task)
-	s.lastChannel = ""
-	s.lastCrossTopicDM = false
+	s.lastChannel, s.lastReturnTo, s.lastCrossTopicDM = "", "", false
 	s.slotTurnState = slotTurnState{
 		active:               cancel,
 		handleReady:          handleReady,
 		activeChannel:        task.replyChannel,
 		activeCrossTopicDM:   nextCrossTopicDM,
+		activeTriggerID:      task.trigger.ID,
 		activeParallel:       task.parallel,
 		activeReturnTo:       task.returnToAgentID,
 		activeFriendDeviceID: friendDevID,
@@ -771,9 +761,7 @@ func (e *Engine) waitForPredecessorSlots(runCtx context.Context, key slotKey) bo
 func (e *Engine) resetSlotAfterTurn(s *agentSlot, task queuedTask, status store.MessageStatus, suppress bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	s.lastMsgID = s.activeMsgID
-	s.lastChannel = normalizeChannel(s.activeChannel)
-	s.lastCrossTopicDM = s.activeCrossTopicDM
+	s.lastMsgID, s.lastChannel, s.lastReturnTo, s.lastCrossTopicDM = s.activeMsgID, normalizeChannel(s.activeChannel), s.activeReturnTo, s.activeCrossTopicDM
 	s.closeHandleReadyLocked()
 	if s.deferredArchive != nil {
 		if s.deferredArchive.force {

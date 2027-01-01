@@ -73,13 +73,12 @@ function CompanionQuickLoopForm({
         }}
       />
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-        <div style={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
           {loopDueOptions.map((opt) => (
             <button
               key={opt.key}
               type="button"
-              className={`comp-tiny-btn${qlPreset === opt.key ? " is-accent" : ""}`}
-              style={qlPreset === opt.key ? { background: "var(--blue-tint)" } : undefined}
+              className={`comp-tiny-btn${qlPreset === opt.key ? " is-active" : ""}`}
               onClick={() => onPresetChange(opt.key)}
             >
               {opt.label}

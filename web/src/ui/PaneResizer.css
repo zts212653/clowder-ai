@@ -48,14 +48,14 @@
   top: var(--resizer-y, 50%);
   right: 12px;
   transform: translateY(-50%);
-  padding: 2px 7px;
-  border-radius: 6px;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
   background: var(--elevated);
   color: var(--ink-strong);
   font-family: var(--font-code);
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1.25;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;

@@ -491,22 +491,26 @@ func (s *Store) UpdateMessageAttachments(ctx context.Context, messageID string, 
 	if attachments == nil {
 		attachments = []Attachment{}
 	}
-	_, err := s.db.ExecContext(ctx, `
+	id := strings.TrimSpace(messageID)
+	if _, err := s.db.ExecContext(ctx, `
 		UPDATE messages SET attachments_json = ?, updated_at = ? WHERE id = ?
-	`, marshalJSON(attachments, "[]"), formatSortableTimestamp(time.Now().UTC()), strings.TrimSpace(messageID))
-	return err
+	`, marshalJSON(attachments, "[]"), formatSortableTimestamp(time.Now().UTC()), id); err != nil {
+		return err
+	}
+	return s.refreshTopicPreviewByMessageID(ctx, id)
 }
 
 // UpdateMessageEventMeta updates the event_meta_json column on an existing message
-// (used when a running group turn is steered by an external auto-wake before producing output).
+// (used when a running group turn is steered by an external auto-wake before producing output,
+// and to backfill the room message ID after a reply is sent). Leaves updated_at, the settle time, alone.
 func (s *Store) UpdateMessageEventMeta(ctx context.Context, messageID string, meta *EventMeta) error {
 	raw := ""
 	if meta != nil {
 		raw = marshalJSON(meta, "")
 	}
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE messages SET event_meta_json = ?, updated_at = ? WHERE id = ?
-	`, raw, formatSortableTimestamp(time.Now().UTC()), strings.TrimSpace(messageID))
+		UPDATE messages SET event_meta_json = ? WHERE id = ?
+	`, raw, strings.TrimSpace(messageID))
 	return err
 }
 

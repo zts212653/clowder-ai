@@ -122,7 +122,7 @@ function BuiltinWebSearchRow({
               {L(`${wsEnabled.length} / ${wsSources.length} 启用`, `${wsEnabled.length} / ${wsSources.length} enabled`)}
             </span>
             {!hasWebSearchMCP && residual && (
-              <span className="lib-tag is-blue">{L("检测到已有配置", "Existing config detected")}</span>
+              <span className="lib-tag">{L("检测到已有配置", "Existing config detected")}</span>
             )}
             {!hasWebSearchMCP && residual?.stalePath && (
               <span className="lib-tag is-warn">{L("原安装路径已失效", "Previous path missing")}</span>
@@ -134,7 +134,7 @@ function BuiltinWebSearchRow({
         <div className="lib-browser-acts" onClick={(e) => e.stopPropagation()}>
           {hasWebSearchMCP ? (
             <>
-              <button type="button" className="btn btn-sm" onClick={() => setWebSearchOpen(true)}>
+              <button type="button" className="btn ghost btn-sm" onClick={() => setWebSearchOpen(true)}>
                 {L("管理", "Manage")}
               </button>
               <button
@@ -158,13 +158,13 @@ function BuiltinWebSearchRow({
                   {L("清理", "Clean up")}
                 </button>
               ) : (
-                <button type="button" className="btn btn-sm" onClick={() => setWebSearchOpen(true)}>
+                <button type="button" className="btn ghost btn-sm" onClick={() => setWebSearchOpen(true)}>
                   {L("管理", "Manage")}
                 </button>
               )}
               <button
                 type="button"
-                className="btn primary btn-sm"
+                className="btn subtle btn-sm"
                 disabled={busy}
                 onClick={() => void handleEnableBuiltInWebSearch()}
               >
@@ -222,7 +222,7 @@ function BuiltinMemoryRow({
             <span className="lib-name">Clowder Memory</span>
             <span className="lib-tag">{L("内置", "Built-in")}</span>
             {!synced && residual && (
-              <span className="lib-tag is-blue">{L("检测到已有配置", "Existing config detected")}</span>
+              <span className="lib-tag">{L("检测到已有配置", "Existing config detected")}</span>
             )}
             {!synced && residual?.stalePath && (
               <span className="lib-tag is-warn">{L("原安装路径已失效", "Previous path missing")}</span>
@@ -251,7 +251,7 @@ function BuiltinMemoryRow({
               {L("清理", "Clean up")}
             </button>
           ) : (
-            <button type="button" className="btn btn-sm" onClick={openMemory}>
+            <button type="button" className="btn ghost btn-sm" onClick={openMemory}>
               {L("管理", "Manage")}
             </button>
           )}
@@ -267,7 +267,7 @@ function BuiltinMemoryRow({
           ) : (
             <button
               type="button"
-              className="btn primary btn-sm"
+              className="btn subtle btn-sm"
               disabled={busy}
               onClick={() => void toggleBuiltInMemory(true)}
             >
@@ -403,7 +403,7 @@ function BuiltinArtifactsRow({
             <span className="lib-tag">{L("内置", "Built-in")}</span>
             <span className="lib-tag is-green">{L("本机可用", "Available locally")}</span>
             {!artifacts && residual && (
-              <span className="lib-tag is-blue">{L("检测到已有配置", "Existing config detected")}</span>
+              <span className="lib-tag">{L("检测到已有配置", "Existing config detected")}</span>
             )}
             {!artifacts && residual?.stalePath && (
               <span className="lib-tag is-warn">{L("原安装路径已失效", "Previous path missing")}</span>
@@ -440,12 +440,12 @@ function BuiltinArtifactsRow({
               {L("清理", "Clean up")}
             </button>
           ) : (
-            <button type="button" className="btn btn-sm" onClick={onOpenWorks}>
+            <button type="button" className="btn ghost btn-sm" onClick={onOpenWorks}>
               {L("管理", "Manage")}
             </button>
           )}
           {(!hasCLI || (artifacts && artifacts.agents?.length > 0 && !assigned.length)) && (
-            <button type="button" className="btn btn-sm" onClick={onOpenCLITools}>
+            <button type="button" className="btn ghost btn-sm" onClick={onOpenCLITools}>
               {L("前往 CLI 工具", "Go to CLI tools")}
             </button>
           )}
@@ -462,7 +462,7 @@ function BuiltinArtifactsRow({
             hasCLI && (
               <button
                 type="button"
-                className="btn primary btn-sm"
+                className="btn subtle btn-sm"
                 disabled={busy}
                 onClick={() => void toggleArtifacts(true)}
               >
@@ -591,13 +591,13 @@ export function BuiltinMcpSection(props: BuiltinMcpSectionProps & { applyView: (
 
   return (
     <>
-      <div className="lib-group-head">
-        <span className="lib-group-label">{L("猫咖内置 MCP", "Built-in Clowder MCP")}</span>
+      <div className="sec-head">
+        <span>{L("猫咖内置 MCP", "Built-in Clowder MCP")}</span>
         {pendingResiduals.length >= 2 && (
-          <span className="lib-group-right">
+          <span className="sec-head-actions">
             <button
               type="button"
-              className="btn primary btn-sm"
+              className="btn ghost btn-sm"
               disabled={props.busy}
               onClick={() => void handleAddAllResiduals()}
             >

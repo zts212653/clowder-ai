@@ -9,26 +9,43 @@ import (
 // Broker events are wakeups only. A dropped notification never changes replay.
 func IngressStreamKey(source string) string { return "ingress:" + source }
 
-// A bridge can report slot_drained before the delegated goroutine has
-// registered its next slot. Keep the chain open across that gap.
-func (e *Engine) beginIngressDelegate(topic string) {
-	e.ingressMu.Lock()
-	defer e.ingressMu.Unlock()
-	if e.delegates == nil {
-		e.delegates = make(map[string]int)
+// A bridge can report slot_drained or EOF before the delegated goroutine has
+// registered its next slot. Keep both topic settlement and ingress chains open
+// across that gap under e.mu.
+func (e *Engine) beginPendingDelegateLocked(topic string) {
+	if topic == "" {
+		return
 	}
-	e.delegates[topic]++
+	if e.handover.pendingDelegates == nil {
+		e.handover.pendingDelegates = map[string]int{}
+	}
+	e.handover.pendingDelegates[topic]++
+}
+
+func (e *Engine) endPendingDelegate(topic string) bool {
+	if topic == "" {
+		return false
+	}
+	e.mu.Lock()
+	if e.handover.pendingDelegates[topic] > 0 {
+		e.handover.pendingDelegates[topic]--
+	}
+	last := e.handover.pendingDelegates[topic] == 0
+	if last {
+		delete(e.handover.pendingDelegates, topic)
+	}
+	e.mu.Unlock()
+	return last
+}
+
+func (e *Engine) beginIngressDelegate(topic string) {
+	e.mu.Lock()
+	e.beginPendingDelegateLocked(topic)
+	e.mu.Unlock()
 }
 
 func (e *Engine) finishIngressDelegate(topic string) {
-	e.ingressMu.Lock()
-	e.delegates[topic]--
-	last := e.delegates[topic] == 0
-	if last {
-		delete(e.delegates, topic)
-	}
-	e.ingressMu.Unlock()
-	if last {
+	if e.endPendingDelegate(topic) {
 		e.recordIngressReplies(topic)
 	}
 }
@@ -39,7 +56,7 @@ func (e *Engine) recordIngressReplies(topic string) {
 	}
 	e.ingressMu.Lock()
 	defer e.ingressMu.Unlock()
-	settled := e.delegates[topic] == 0 && !e.IsTopicBusy(topic) && !e.isDraining() && !e.isPlannedRestartActive()
+	settled := !e.IsTopicBusy(topic) && !e.isDraining() && !e.isPlannedRestartActive()
 	sources, pending, err := e.store.RecordIngressReplies(context.Background(), topic, settled)
 	if err != nil {
 		applog.Warn("engine", "ingress.reply_failed", "err", err)

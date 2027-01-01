@@ -2,21 +2,21 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px 6px 14px;
-  border-bottom: 1px solid var(--line);
+  padding: 6px 12px 6px 16px;
+  border-bottom: 1px solid var(--hairline);
   background: color-mix(in srgb, var(--subtle) 55%, transparent);
   border-top-left-radius: inherit;
   border-top-right-radius: inherit;
-  font-size: 0.85714rem;
-  line-height: 1.4;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   color: var(--ink-2);
   min-width: 0;
 }
 
 .composer-quote-bar.is-compact {
-  padding: 6px 10px;
+  padding: 6px 12px;
   border-radius: var(--r-sm);
-  border: 1px solid var(--line);
+  border: 1px solid var(--hairline);
   margin-bottom: 6px;
 }
 
@@ -28,7 +28,7 @@
 .composer-quote-body {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
   flex: 1;
   overflow: hidden;
@@ -77,15 +77,15 @@
 .msg-quote-ref {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   max-width: 100%;
   width: fit-content;
   padding: 2px 8px;
   margin-bottom: 4px;
   border-radius: var(--r-sm);
   background: var(--subtle);
-  font-size: 0.85714rem;
-  line-height: 1.45;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   color: var(--ink-3);
   text-align: left;
   transition: color 0.12s ease, background 0.12s ease;
@@ -96,9 +96,9 @@
 }
 
 .msg-quote-ref.is-compact {
-  font-size: 0.85714rem;
-  padding: 2px 7px;
-  margin-bottom: 3px;
+  font-size: var(--text-sm);
+  padding: 2px 8px;
+  margin-bottom: 4px;
 }
 
 .msg-quote-ref.is-jumpable {

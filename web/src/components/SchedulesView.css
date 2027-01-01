@@ -16,10 +16,11 @@
 .sched-island {
   flex-direction: column;
   background: var(--paper);
+  container: sched / inline-size;
 }
 
 .sched-save-pill {
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   display: inline-flex;
   align-items: center;
@@ -37,7 +38,7 @@
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  line-height: 1.35;
+  line-height: 1.5;
   overflow: hidden;
   overflow-wrap: anywhere;
 }
@@ -67,14 +68,14 @@
 .sched-rail-item {
   width: 100%;
   flex-shrink: 0;
-  padding: 8px 9px;
-  border-radius: 7px;
+  padding: 8px;
+  border-radius: var(--r-sm);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   text-align: left;
   cursor: pointer;
-  transition: background 100ms ease;
+  transition: background 120ms ease;
 }
 
 .sched-rail-item:hover {
@@ -88,14 +89,14 @@
 .sched-rail-top {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
 }
 
 .sched-rail-name {
   flex: 1;
   min-width: 0;
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   font-weight: 500;
   color: var(--ink-strong);
   white-space: nowrap;
@@ -104,7 +105,7 @@
 }
 
 .sched-rail-item.is-selected .sched-rail-name {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .sched-rail-item.is-paused .sched-rail-name {
@@ -123,8 +124,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-left: 14px;
-  font-size: 0.82143rem;
+  padding-left: 16px;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
@@ -135,7 +136,7 @@
 }
 
 .sched-rail-avatars > * + * {
-  margin-left: -5px;
+  margin-left: -6px;
 }
 
 /* Status dots */
@@ -164,11 +165,6 @@
   background: var(--amber);
 }
 
-/* Switch */
-.sched-switch.is-on {
-  background: var(--green);
-}
-
 /* Right Detail Workspace */
 .sched-detail {
   flex: 1;
@@ -176,15 +172,16 @@
   min-height: 0;
   overflow-x: hidden;
   overflow-y: scroll;
-  padding: 20px 18px 32px 26px;
-  background: var(--canvas);
+  padding: 24px 24px 32px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
-.sched-empty {
-  background: var(--canvas);
+.sched-detail > :not(.empty-stage) {
+  width: 100%;
+  max-width: 920px;
+  margin-inline: auto;
 }
 
 .sched-detail-head {
@@ -192,7 +189,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
 }
 
 .sched-title-col {
@@ -214,12 +211,12 @@
   flex: 1;
   min-width: 0;
   height: 30px;
-  padding: 0 7px;
-  margin-left: -7px;
-  border-radius: 6px;
+  padding: 0 8px;
+  margin-left: calc(-8px - 1px);
+  border-radius: var(--r-sm);
   border: 1px solid transparent;
   background: transparent;
-  font-size: 1.14286rem;
+  font-size: var(--text-lg);
   font-weight: 600;
   color: var(--ink-strong);
   outline: none;
@@ -241,9 +238,8 @@
   gap: 6px;
   width: fit-content;
   max-width: 100%;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
-  padding-left: 15px;
 }
 
 .sched-subtitle.is-error {
@@ -256,7 +252,7 @@
   width: 20px;
   height: 20px;
   justify-content: center;
-  border-radius: 5px;
+  border-radius: 4px;
 }
 .sched-error-dismiss:hover:not(:disabled) { color: var(--danger); background: var(--danger-tint); }
 .sched-error-dismiss:focus-visible { outline: 1.5px solid var(--blue); }
@@ -273,29 +269,28 @@
 /* Variant B: Apple System Settings / IngressSettingsTab Inset Grouped Rows */
 .sched-inset-group {
   flex-shrink: 0;
-  background: var(--card);
-  box-shadow: var(--card-shadow);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   overflow: hidden;
+  border: 1px solid var(--hairline);
 }
 
 .sched-inset-row {
   min-height: 42px;
-  padding: 7px 14px;
+  padding: 8px 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
 }
 
 .sched-inset-div {
   height: 1px;
   background: var(--hairline);
-  margin: 0 14px;
+  margin: 0 16px;
 }
 
 .sched-inset-label {
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   color: var(--ink);
   flex-shrink: 0;
   display: flex;
@@ -304,7 +299,7 @@
 }
 
 .sched-inset-hint {
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
 }
 
@@ -320,17 +315,17 @@
 .sched-inset-input {
   height: 27px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--hairline-strong);
-  background: var(--canvas);
-  font-size: 0.89286rem;
+  background: transparent;
+  font-size: var(--text-sm);
   color: var(--ink-strong);
   outline: none;
 }
 
 .sched-inset-input.is-mono {
   font-family: var(--font-code);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
 }
 
 .sched-inset-input:focus {
@@ -340,9 +335,9 @@
 /* Segmented mini switch */
 .sched-toggle-chip {
   height: 25px;
-  padding: 0 9px;
-  border-radius: 6px;
-  font-size: 0.85714rem;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--text-sm);
   color: var(--ink-2);
   background: var(--subtle);
   display: inline-flex;
@@ -360,22 +355,22 @@
 }
 
 .sched-link {
-  font-size: 0.85714rem;
-  color: var(--blue);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
 }
 
 .sched-link:hover {
-  text-decoration: underline;
+  color: var(--ink-strong);
 }
 
 /* Avatar picker (per AGENTS.md: always use AgentAvatar, never plain text pills) */
 .sched-av-grid {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -425,15 +420,15 @@
 /* Project chips inside inset row */
 .sched-path-tag {
   height: 25px;
-  padding: 0 7px 0 8px;
-  border-radius: 6px;
+  padding: 0 8px 0 8px;
+  border-radius: var(--r-sm);
   background: var(--subtle);
   font-family: var(--font-code);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   max-width: 100%;
 }
 
@@ -449,7 +444,7 @@
 
 /* Prompt Inset Card (no resize triangle, paper feel) */
 .sched-prompt-wrap {
-  padding: 10px 14px 12px;
+  padding: 12px 16px 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -465,7 +460,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
 }
 
@@ -484,8 +479,8 @@
 
 .sched-prompt-ta {
   overflow-wrap: anywhere;
-  font-size: 0.96429rem;
-  line-height: 1.65;
+  font-size: var(--text-md);
+  line-height: 1.5;
   min-height: 88px;
   max-height: 320px;
 }
@@ -509,8 +504,8 @@
 .sched-timeout-field {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 0.85714rem;
+  gap: 4px;
+  font-size: var(--text-sm);
   color: var(--ink-3);
 }
 
@@ -525,25 +520,25 @@
 .sched-check-ta {
   overflow-x: auto;
   font-family: var(--font-code);
-  font-size: 0.89286rem;
-  line-height: 1.55;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   min-height: 54px;
   max-height: 200px;
 }
 
 .sched-check-result {
-  padding: 10px 14px 12px;
+  padding: 12px 16px 12px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
   background: var(--canvas);
 }
 
 .sched-check-result-head {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 0.85714rem;
+  gap: 8px;
+  font-size: var(--text-sm);
   min-width: 0;
   flex-wrap: wrap;
 }
@@ -559,7 +554,7 @@
 
 .sched-check-result-meta {
   font-family: var(--font-code);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   min-width: 0;
   overflow: hidden;
@@ -577,12 +572,11 @@
 
 .sched-check-out {
   margin: 0;
-  padding: 8px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--hairline);
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
   background: var(--card);
   font-family: var(--font-code);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   line-height: 1.5;
   color: var(--ink);
   white-space: pre-wrap;
@@ -614,8 +608,8 @@
 }
 
 .sched-runs-title {
-  font-size: 0.85714rem;
-  font-weight: 600;
+  font-size: var(--text-sm);
+  font-weight: 500;
   color: var(--ink-3);
   margin-bottom: 2px;
 }
@@ -624,10 +618,10 @@
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 6px 8px;
-  border-radius: 6px;
-  font-size: 0.89286rem;
+  border-radius: var(--r-sm);
+  font-size: var(--text-sm);
 }
 
 .sched-run-row:hover {
@@ -636,7 +630,7 @@
 
 .sched-run-time {
   font-family: var(--font-code);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   flex-shrink: 0;
 }
@@ -653,8 +647,8 @@
 .sched-chip {
   height: 20px;
   padding: 0 6px;
-  border-radius: 5px;
-  font-size: 0.78571rem;
+  border-radius: 4px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
   background: var(--card);
   box-shadow: inset 0 0 0 1px var(--hairline);
@@ -668,12 +662,12 @@
 .tp-inline {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-wrap: wrap;
 }
 
 .tp-unit {
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 
@@ -686,19 +680,19 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 0 3px;
+  padding: 0 4px;
   height: 28px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: var(--subtle);
   font-variant-numeric: tabular-nums;
 }
 
 .tp-time-pair .sf-trigger {
   min-height: 24px;
-  padding: 0 5px;
+  padding: 0 4px;
   background: transparent;
   font-family: var(--font-code);
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
 }
 
 .tp-time-pair .sf-trigger:hover {
@@ -707,9 +701,9 @@
 
 .tp-time-colon {
   font-family: var(--font-code);
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
-  padding: 0 1px;
+  padding: 0 2px;
 }
 
 .tp-weekly-ctrl {
@@ -719,16 +713,16 @@
 .tp-weekdays {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   flex-wrap: wrap;
 }
 
 .tp-day-btn,
 .tp-quick-btn {
   height: 26px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   color: var(--ink-2);
-  transition: background 100ms ease, color 100ms ease;
+  transition: background 120ms ease, color 120ms ease;
 }
 
 .tp-day-btn:hover,
@@ -739,24 +733,23 @@
 
 .tp-day-btn {
   min-width: 26px;
-  padding: 0 5px;
-  font-size: 0.85714rem;
+  padding: 0 4px;
+  font-size: var(--text-sm);
   font-weight: 500;
-  background: var(--subtle);
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
 .tp-day-btn.is-on {
-  background: var(--blue-tint);
-  color: var(--blue);
-  font-weight: 600;
+  background: var(--selected);
+  color: var(--ink-strong);
+  font-weight: 500;
 }
 
 .tp-quick-btn {
   padding: 0 8px;
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   background: transparent;
 }
 
@@ -779,14 +772,14 @@
 }
 
 .tp-notice {
-  margin: 0 14px 9px;
-  padding: 7px 10px;
-  border-radius: 7px;
-  font-size: 0.85714rem;
+  margin: 0 16px 8px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  font-size: var(--text-sm);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -816,8 +809,8 @@
 
 .tp-notice-code {
   font-family: var(--font-code);
-  font-size: 0.82143rem;
-  padding: 1px 5px;
+  font-size: var(--text-sm);
+  padding: 2px 4px;
   border-radius: 4px;
   background: var(--hover);
   color: var(--ink-strong);
@@ -831,7 +824,7 @@
 }
 
 .tp-preview-strip {
-  padding: 8px 14px;
+  padding: 8px 16px;
   background: var(--scene-bg);
   border-top: 1px solid var(--hairline);
   display: flex;
@@ -839,7 +832,7 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
 }
 
 .tp-preview-label {
@@ -853,7 +846,7 @@
 
 .tp-preview-note {
   color: var(--ink-3);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
 }
 
 .tp-preview-times {
@@ -863,7 +856,7 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   font-family: var(--font-code);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
@@ -883,11 +876,11 @@
   align-items: center;
   gap: 8px;
   color: var(--danger);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   flex-wrap: wrap;
 }
 
-@media (max-width: 640px) {
+@container sched (max-width: 720px) {
   .sched-layout {
     flex-direction: column;
   }
@@ -902,7 +895,7 @@
     flex-direction: row;
     overflow-x: auto;
     overflow-y: hidden;
-    padding: 8px 10px;
+    padding: 8px 12px;
     gap: 6px;
   }
 
@@ -910,27 +903,27 @@
     width: auto;
     min-width: 175px;
     background: var(--paper);
-    box-shadow: var(--card-shadow);
+    border: 1px solid var(--hairline);
   }
 
   .sched-detail {
-    padding: 14px 12px 22px;
+    padding: 16px 12px 24px;
   }
 
   .sched-detail-head {
     flex-direction: column;
     align-items: stretch;
-    gap: 10px;
+    gap: 8px;
   }
 
   .sched-title-col { width: 100%; }
-  .sched-head-actions { padding-left: 15px; flex-wrap: wrap; }
+  .sched-head-actions { flex-wrap: wrap; }
 
   .sched-inset-row {
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
-    padding: 10px 12px;
+    padding: 12px;
   }
 
   .sched-inset-ctrl,
@@ -940,11 +933,11 @@
   }
 
   .tp-notice {
-    margin: 0 12px 9px;
+    margin: 0 12px 8px;
   }
 
   .tp-preview-strip {
-    padding: 9px 12px;
+    padding: 8px 12px;
     flex-direction: column;
     align-items: flex-start;
     gap: 6px;

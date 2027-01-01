@@ -60,10 +60,8 @@ export function UserProfileSection() {
 
   return (
     <>
-      <div className="general-sec-head">
-        <span className="general-sec-title-wrap">
-          <span>{L("我的资料", "My Profile")}</span>
-        </span>
+      <div className="sec-head">
+        <span>{L("我的资料", "My Profile")}</span>
         {savedFlash && (
           <span className="general-profile-saved">
             <Check size={12} strokeWidth={2.3} />

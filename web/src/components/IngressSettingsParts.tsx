@@ -114,7 +114,7 @@ export function IngressTokenBanner({
           <strong>{freshToken.sourceId}</strong> {L("新 Token（仅展示一次，请立即保存）", "new token (shown once — save it now)")}
         </span>
         <div className="ingress-inline-actions">
-          <button type="button" className="btn primary btn-sm" onClick={() => onCopy("fresh-token", freshToken.token)}>
+          <button type="button" className="btn subtle btn-sm" onClick={() => onCopy("fresh-token", freshToken.token)}>
             {copied ? <Check size={12} /> : <Copy size={12} />}
             <span>{copied ? L("已复制", "Copied") : L("复制 Token", "Copy token")}</span>
           </button>
@@ -204,7 +204,7 @@ export function IngressRoutingGroup({
   setDraft: (d: SourceDraft) => void;
   projects: Project[];
   availableAgents: Agent[];
-  modeMeta: Record<EventMode, { short: string; label: string; cls: string }>;
+  modeMeta: Record<EventMode, { short: string; label: string }>;
   maxWakesPresets: { value: number; label: string; sub: string }[];
   onToggleTarget: (agentId: string) => void;
 }) {
@@ -319,7 +319,7 @@ export function IngressDetailFooter({
             <button type="button" className="btn ghost btn-sm" onClick={onCancelDelete}>{L("取消", "Cancel")}</button>
           </div>
         ) : (
-          <button type="button" className="btn ghost btn-sm ingress-del-btn" onClick={onAskDelete}>
+          <button type="button" className="btn danger-ghost btn-sm" onClick={onAskDelete}>
             <Trash2 size={13} /><span>{L("删除收件口", "Delete ingress")}</span>
           </button>
         )
@@ -349,7 +349,7 @@ export function IngressSourceRow({
 }: {
   src: IngressSource;
   idx: number;
-  modeMeta: Record<EventMode, { short: string; label: string; cls: string }>;
+  modeMeta: Record<EventMode, { short: string; label: string }>;
   projects: Project[];
   agents: Agent[];
   resolvedLocale: Locale;
@@ -383,7 +383,7 @@ export function IngressSourceRow({
           <div className="ingress-row-top">
             <span className={`ingress-dot${src.enabled ? "" : " is-off"}`} />
             <span className="ingress-row-name">{src.name}</span>
-            <span className={`ingress-mode-pill is-${mm.cls}`}>{mm.short}</span>
+            <span className="ingress-mode-pill">{mm.short}</span>
             {targetAgents.length > 0 && (
               <span className="ingress-row-avatars" title={L(`默认唤醒：${targetAgents.map((a) => a.displayName).join("、")}`, `Default wake: ${targetAgents.map((a) => a.displayName).join(", ")}`)}>
                 {targetAgents.map((a) => (
@@ -391,7 +391,7 @@ export function IngressSourceRow({
                 ))}
               </span>
             )}
-            {src.relayEnabled && <span className="ingress-micro-tag is-public">{L("公网", "Public")}</span>}
+            {src.relayEnabled && <span className="ingress-micro-tag">{L("公网", "Public")}</span>}
             {src.hasHmacSecret && <span className="ingress-micro-tag">HMAC</span>}
           </div>
           <div className="ingress-row-meta">
@@ -440,7 +440,7 @@ export function IngressLocalCliDock({
           <code className="ingress-cli-inline">{localCliExample}</code>
         </div>
         <div className="ingress-inline-actions">
-          <button type="button" className="btn btn-sm" onClick={onCopy}>
+          <button type="button" className="btn btn-sm ghost" onClick={onCopy}>
             {copiedKey === "cli-example" ? <Check size={12} /> : <Copy size={12} />}
             <span>{copiedKey === "cli-example" ? L("已复制", "Copied") : L("复制命令", "Copy command")}</span>
           </button>

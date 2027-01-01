@@ -25,16 +25,16 @@
   min-height: 28px;
   max-width: 100%;
   min-width: 0;
-  font-size: 0.89286rem;
-  line-height: 1.45;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   color: var(--ink-3);
   text-align: left;
 }
 
 .handoff-trigger {
-  margin-left: -5px;
-  padding: 3px 7px 3px 5px;
-  border-radius: 7px;
+  margin-left: -6px;
+  padding: 4px 8px 4px 6px;
+  border-radius: var(--r-sm);
   transition: background 0.12s ease, color 0.12s ease;
 }
 
@@ -48,10 +48,10 @@
   align-items: center;
   gap: 4px;
   height: 24px;
-  padding: 0 7px;
+  padding: 0 8px;
   margin-left: auto;
   border-radius: var(--r-sm);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   flex-shrink: 0;
   transition: background 0.12s ease, color 0.12s ease;
@@ -107,21 +107,21 @@
 
 .handoff-sep {
   color: var(--ink-3);
-  margin: 0 1px;
+  margin: 0 2px;
 }
 
 .handoff-more {
-  padding: 0 5px;
+  padding: 0 6px;
   border-radius: 4px;
   background: var(--hover);
   color: var(--ink-2);
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
 
 .handoff-body {
-  margin: 4px 0 2px 19px;
-  padding: 9px 2px 10px;
+  margin: 4px 0 2px 16px;
+  padding: 8px 2px;
   border-top: 1px solid var(--hairline);
   border-bottom: 1px solid var(--hairline);
   max-height: min(380px, 45dvh);
@@ -131,8 +131,8 @@
   user-select: text;
   -webkit-user-select: text;
   overflow-wrap: anywhere;
-  font-size: max(12px, calc(var(--font-size-content) - 2px));
-  line-height: 1.66;
+  font-size: max(12px, var(--font-size-content) - 2px);
+  line-height: 1.5;
   color: var(--ink-2);
 }
 
@@ -148,11 +148,11 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 6px 8px;
   margin-bottom: 8px;
-  padding-bottom: 7px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--hairline);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
 }
 

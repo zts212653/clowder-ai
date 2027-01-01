@@ -135,6 +135,9 @@ func parseField(spec string, minVal, maxVal int, names map[string]int, wrapSeven
 			if err != nil {
 				return 0, false, err
 			}
+			if wrapSevenToZero && hi == 0 && lo > 0 {
+				hi = 7
+			}
 			if lo > hi {
 				return 0, false, fmt.Errorf("range start %d > end %d", lo, hi)
 			}

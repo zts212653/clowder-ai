@@ -28,13 +28,13 @@
 
 .vf-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .vf-field { flex: 1 1 170px; min-width: 120px; }
-.vf-controls { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; margin-left: auto; }
+.vf-controls { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: auto; }
 
 .vf-count {
   min-width: 44px;
-  padding: 0 5px;
+  padding: 0 6px;
   text-align: right;
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   color: var(--ink-2);
   white-space: nowrap;
@@ -44,7 +44,7 @@
 .vf-btn {
   width: 26px;
   height: 26px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -57,5 +57,5 @@
 .vf-btn.is-active { background: var(--blue-tint); color: var(--blue); }
 
 .vf-sep { width: 1px; height: 14px; margin: 0 2px; background: var(--hairline-strong); flex-shrink: 0; }
-.vf-notice { display: flex; align-items: center; gap: 5px; font-size: 0.78571rem; line-height: 1.4; color: var(--ink-2); }
+.vf-notice { display: flex; align-items: center; gap: 4px; font-size: var(--text-xs); line-height: 1.5; color: var(--ink-2); }
 .vf-notice-ico { color: var(--amber); flex-shrink: 0; }

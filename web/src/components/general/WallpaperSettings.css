@@ -7,16 +7,16 @@
   display: grid;
   grid-template-columns: 116px minmax(0, 1fr) minmax(206px, 30%);
   grid-template-areas: "sample title actions" "sample label slider";
-  gap: 6px 16px;
+  gap: 4px 16px;
   align-items: center;
-  padding: 11px 16px;
+  padding: 12px 0;
 }
 
 .wallpaper-sample {
   grid-area: sample;
   align-self: stretch;
   min-height: 70px;
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   box-shadow: inset 0 0 0 1px var(--hairline);
   background-color: var(--paper);
   background-image: var(--air-wallpaper-preview, var(--air-wallpaper-image, none));
@@ -34,7 +34,6 @@
 }
 
 .wallpaper-settings .general-row-hint {
-  color: var(--ink-2);
   white-space: normal;
 }
 
@@ -46,25 +45,11 @@
   align-items: center;
 }
 
-.wallpaper-reset, .btn.wallpaper-choose {
-  display: inline-flex;
-  gap: 5px;
-  align-items: center;
-  justify-content: center;
-  min-height: 32px;
-  padding: 5px 10px;
-  border-radius: 9px;
-  font-size: .92857rem;
-  font-weight: 500;
-  line-height: 1.35;
-}
-.wallpaper-reset { color: var(--ink-2); }
-.wallpaper-reset:hover:not(:disabled) { background: var(--hover); }
 .wallpaper-actions :disabled { cursor: wait; opacity: .65; }
 .wallpaper-slider {
   grid-area: slider;
   display: flex;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   align-items: center;
 }
@@ -75,23 +60,22 @@
   min-width: 3.25em;
   font-variant-numeric: tabular-nums;
   text-align: end;
-  color: var(--ink-strong);
-  font-size: .96429rem;
+  color: var(--ink-2);
+  font-size: var(--text-md);
 }
 .wallpaper-error {
   color: var(--danger);
-  padding: 0 16px 10px;
-  font-size: .92857rem;
+  padding: 0 0 12px;
+  font-size: var(--text-sm);
 }
 
 @container wallpaper (max-width: 640px) {
   .wallpaper-controls {
     grid-template-columns: 84px minmax(0, 1fr) minmax(155px, 38%);
     gap: 6px 12px;
-    padding: 10px 13px;
   }
   .wallpaper-settings .general-row-hint, .wallpaper-reset span { display: none; }
-  .wallpaper-reset { width: 32px; flex: 0 0 32px; padding: 0; }
+  .btn.wallpaper-reset { width: 28px; padding: 0; }
 }
 @container wallpaper (max-width: 460px) {
   .wallpaper-controls {
@@ -99,10 +83,10 @@
     grid-template-areas: "sample title actions" "label label slider";
     gap: 8px;
   }
-  .wallpaper-sample { min-height: 40px; border-radius: 7px; }
+  .wallpaper-sample { min-height: 40px; border-radius: var(--r-sm); }
   .wallpaper-actions { gap: 2px; }
-  .btn.wallpaper-choose { padding: 5px 8px; }
-  .wallpaper-slider { gap: 5px; }
+  .btn.wallpaper-choose { padding: 4px 8px; }
+  .wallpaper-slider { gap: 4px; }
   .wallpaper-slider output { min-width: 3em; }
   .wallpaper-settings .general-row-title { flex-shrink: 1; overflow-wrap: anywhere; }
 }

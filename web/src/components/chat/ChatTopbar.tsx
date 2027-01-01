@@ -7,7 +7,7 @@ import {
   Pin,
   Search,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   isAgentReady,
   type Agent,
@@ -30,7 +30,7 @@ import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { LeadRoster, type RsiBoardShortcut } from "../../ui/LeadRoster";
 import { TopicLineagePopover } from "../../ui/TopicLineagePopover";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
-import { WorktreePopover, type BrowsingWorktree, type RemoveWorktrees } from "../../ui/WorktreePopover";
+import { WorktreePopover, type BrowsingWorktree, type RemoveWorktrees, type SyncWorktrees } from "../../ui/WorktreePopover";
 import { ChatTopbarRepoMenu } from "./ChatTopbarRepoMenu";
 import { GroupTopbarLeft, GroupTopbarRight } from "./ChatTopbarGroupHeader";
 import { TopbarAttentionTag } from "./TopbarAttentionTag";
@@ -93,8 +93,7 @@ interface ChatTopbarProps extends ChatTopbarTopicActions {
   onDetachTopic?: () => Promise<void>;
   onSelectTopic?: (topicId: string) => void;
   worktreeRepos: ProjectWorktrees[];
-  worktreesLoading: boolean;
-  onRefreshWorktrees: () => void | Promise<void>;
+  onSyncWorktrees?: SyncWorktrees;
   onBrowseWorktree: (wt: BrowsingWorktree) => void;
   onQuoteFile: (refText: string) => void;
   onRemoveWorktrees: RemoveWorktrees;
@@ -463,7 +462,7 @@ function NormalTopbarRight({
   topic, agents, harnesses, workingAgents, endlessRetrying, rsiBoard, sceneOpen,
   openWorkbenchTabCount, onToggleScene, finderOpen = false, onToggleFinder, onTogglePin,
   onSetLeadAgent, onToggleEndless, onSaveEndlessGoal, onDismissStatus, attentionCount = 0,
-  onJumpAttention, onSelectTopic, worktreeRepos, worktreesLoading, onRefreshWorktrees,
+  onJumpAttention, onSelectTopic, worktreeRepos, onSyncWorktrees,
   onBrowseWorktree, onQuoteFile, onRemoveWorktrees, onJumpStreaming, L,
 }: Pick<
   ChatTopbarProps,
@@ -471,16 +470,10 @@ function NormalTopbarRight({
   | "sceneOpen" | "openWorkbenchTabCount" | "onToggleScene" | "finderOpen" | "onToggleFinder"
   | "onTogglePin" | "onSetLeadAgent" | "onToggleEndless" | "onSaveEndlessGoal"
   | "onDismissStatus" | "attentionCount" | "onJumpAttention" | "onSelectTopic"
-  | "worktreeRepos" | "worktreesLoading" | "onRefreshWorktrees" | "onBrowseWorktree"
+  | "worktreeRepos" | "onSyncWorktrees" | "onBrowseWorktree"
   | "onQuoteFile" | "onRemoveWorktrees" | "onJumpStreaming"
 > & { L: LocalizeFn }) {
   const showWorkbenchLabel = useAppearanceFeature("workbenchLabel");
-  const statusDismissible = topic.status === "needs_reply" || topic.status === "error";
-  const hasGitWorktrees = useMemo(
-    () => worktreeRepos.some((r) => r.isGitRepo && r.worktrees.length > 0),
-    [worktreeRepos],
-  );
-  const showLiveCapsule = hasGitWorktrees || topic.status === "working" || workingAgents.length > 0;
   const wbToggleLabel =
     openWorkbenchTabCount > 0
       ? L(
@@ -508,11 +501,6 @@ function NormalTopbarRight({
         onToggleEndless={onToggleEndless}
         onSaveEndlessGoal={onSaveEndlessGoal}
       />
-      {(agents.some((a) => isAgentReady(a)) || Boolean(topic.leadAgentId)) &&
-        (statusDismissible ||
-          showLiveCapsule ||
-          Boolean(onTogglePin && !topic.archived) ||
-          !sceneOpen) && <span className="topbar-divider" aria-hidden="true" />}
       <TopbarAttentionTag
         topic={topic}
         attentionCount={attentionCount}
@@ -525,13 +513,13 @@ function NormalTopbarRight({
       )}
       {onToggleFinder && <FinderToggleButton open={finderOpen} onToggle={onToggleFinder} L={L} />}
       <WorktreePopover
+        key={`${topic.id}\0${topic.projects.map((p) => p.path).join("\0")}`}
         topic={topic}
         agents={agents}
         workingAgents={workingAgents}
         isRouting={topic.status === "working" && workingAgents.length === 0}
         repos={worktreeRepos}
-        loading={worktreesLoading}
-        onRefresh={onRefreshWorktrees}
+        onSyncWorktrees={onSyncWorktrees}
         onSelectTopic={(tid) => onSelectTopic?.(tid)}
         onBrowseWorktree={onBrowseWorktree}
         onQuotePath={onQuoteFile}
@@ -541,7 +529,7 @@ function NormalTopbarRight({
       {!sceneOpen && (
         <button
           type="button"
-          className={`icon-btn${openWorkbenchTabCount > 0 ? " has-wb-badge" : ""}`}
+          className={`icon-btn${openWorkbenchTabCount > 0 ? " has-wb-badge" : ""}${showWorkbenchLabel ? "" : " scene-toggle"}`}
           title={wbToggleLabel}
           aria-label={wbToggleLabel}
           onClick={onToggleScene}
@@ -630,8 +618,7 @@ export function ChatTopbar({
   onDetachTopic,
   onSelectTopic,
   worktreeRepos,
-  worktreesLoading,
-  onRefreshWorktrees,
+  onSyncWorktrees,
   onBrowseWorktree,
   onQuoteFile,
   onRemoveWorktrees,
@@ -647,7 +634,7 @@ export function ChatTopbar({
   return (
     <header
       className={`chat-topbar${!sceneOpen ? " is-scene-closed" : ""}`}
-      style={chatRightInset > 0 ? { paddingRight: `${18 + chatRightInset}px` } : undefined}
+      style={chatRightInset > 0 ? { paddingRight: `${16 + chatRightInset}px` } : undefined}
     >
       <div className="chat-topbar-left">
         <RemoteHostCrumb />
@@ -702,7 +689,7 @@ export function ChatTopbar({
             {onToggleFinder && <FinderToggleButton open={finderOpen} onToggle={onToggleFinder} L={L} />}
             <button
               type="button"
-              className={`icon-btn${sceneOpen ? " is-active" : ""}`}
+              className={`icon-btn scene-toggle${sceneOpen ? " is-active" : ""}`}
               title={companionToggleLabel}
               aria-label={companionToggleLabel}
               onClick={onToggleScene}
@@ -756,8 +743,7 @@ export function ChatTopbar({
             onJumpAttention={onJumpAttention}
             onSelectTopic={onSelectTopic}
             worktreeRepos={worktreeRepos}
-            worktreesLoading={worktreesLoading}
-            onRefreshWorktrees={onRefreshWorktrees}
+            onSyncWorktrees={onSyncWorktrees}
             onBrowseWorktree={onBrowseWorktree}
             onQuoteFile={onQuoteFile}
             onRemoveWorktrees={onRemoveWorktrees}

@@ -25,7 +25,7 @@ export function WallpaperPicker({ onChoose, busy, hasImage = false }: {
           e.currentTarget.value = "";
           if (file) onChoose(file);
         }} />
-      <button type="button" className="btn wallpaper-choose" disabled={busy} onClick={() => input.current?.click()}>
+      <button type="button" className="btn btn-sm wallpaper-choose" disabled={busy} onClick={() => input.current?.click()}>
         <ImagePlus size={15} aria-hidden="true" />
         {busy ? L("处理中…", "Loading…") : choose}
       </button>
@@ -58,7 +58,7 @@ function WallpaperControls() {
           {(hasImage || transparency > 0 || error) && (
             <button
               type="button"
-              className="wallpaper-reset"
+              className="btn btn-sm ghost wallpaper-reset"
               aria-label={reset}
               title={reset}
               disabled={busy}

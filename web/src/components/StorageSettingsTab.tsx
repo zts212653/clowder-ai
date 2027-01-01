@@ -269,7 +269,7 @@ function StorageNotices({
         <small className="storage-muted-note">{L("已取消扫描", "Scan canceled")}</small>
       )}
       {scanning && snapshot && !hasSummary && (
-        <div className="storage-card storage-initial-scan" role="status">
+        <div className="storage-initial-scan" role="status">
           <WorkingIndicator size={15} />
           <strong>{scanScopeLabel(snapshot.scan?.scope, snapshot.scan?.current, snapshot.scan?.full, L)}</strong>
           <ScanProgress snapshot={snapshot} update={progress} />

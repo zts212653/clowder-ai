@@ -53,6 +53,7 @@ type Manifest struct {
 	CLIUpdate        *CLIUpdateSpec        `json:"cliUpdate,omitempty"`
 	Hook             *HookSpec             `json:"hook,omitempty"`
 	Service          *ServiceSpec          `json:"service,omitempty"`
+	Speech           *SpeechSpec           `json:"speech,omitempty"`
 	Host             *HostSpec             `json:"host,omitempty"`
 	Skills           []string              `json:"skills,omitempty"`
 	MCPServers       []BundledMCPManifest  `json:"mcpServers,omitempty"`
@@ -76,6 +77,19 @@ type ThemeSpec struct {
 }
 
 var themeAssetPath = regexp.MustCompile(`^assets/[a-zA-Z0-9_-][a-zA-Z0-9._-]*\.(woff2|png|webp|svg)$`)
+
+const (
+	DefaultSpeechMaxAudioBytes      int64 = 8 << 20
+	DefaultSpeechMaxDurationSeconds       = 120
+	maxSpeechAudioBytes             int64 = 32 << 20
+	maxSpeechDurationSeconds              = 600
+)
+
+// SpeechSpec declares a local speech-to-text capability exposed by an extension service.
+type SpeechSpec struct {
+	MaxAudioBytes      int64 `json:"maxAudioBytes,omitempty"`
+	MaxDurationSeconds int   `json:"maxDurationSeconds,omitempty"`
+}
 
 type UISlotSpec struct {
 	Slot  string `json:"slot"`
@@ -390,6 +404,21 @@ func (m *Manifest) Validate() error {
 				return err
 			}
 		}
+		if m.Speech != nil {
+			if m.Service == nil {
+				return fmt.Errorf("插件 %q 声明了 speech 但缺少 service", m.ID)
+			}
+			if m.Speech.MaxAudioBytes <= 0 {
+				m.Speech.MaxAudioBytes = DefaultSpeechMaxAudioBytes
+			} else if m.Speech.MaxAudioBytes > maxSpeechAudioBytes {
+				return fmt.Errorf("插件 %q 的 speech.maxAudioBytes 超出上限", m.ID)
+			}
+			if m.Speech.MaxDurationSeconds <= 0 {
+				m.Speech.MaxDurationSeconds = DefaultSpeechMaxDurationSeconds
+			} else if m.Speech.MaxDurationSeconds > maxSpeechDurationSeconds {
+				return fmt.Errorf("插件 %q 的 speech.maxDurationSeconds 超出上限", m.ID)
+			}
+		}
 		if m.Host == nil {
 			if !hasLifecycleHook(m.Hook) && !hasSettingsOrToggleHook(m.Hook) {
 				m.Hook = nil
@@ -440,8 +469,8 @@ func (m *Manifest) Validate() error {
 		}
 		return nil
 	}
-	if m.Service != nil {
-		return fmt.Errorf("插件 %q 仅 schemaVersion=2 的 extension 插件支持声明 service", m.ID)
+	if m.Service != nil || m.Speech != nil {
+		return fmt.Errorf("插件 %q 仅 schemaVersion=2 的 extension 插件支持声明 service 或 speech", m.ID)
 	}
 	if m.Kind == "" {
 		m.Kind = "cli-harness"

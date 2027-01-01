@@ -1,6 +1,6 @@
 import { WorkingIndicator } from "../ui/WorkingIndicator";
 import {
-  AlertCircle, ArrowUp, Bell, BellOff, CheckCircle2, FileText, Globe, RefreshCw, Search,
+  AlertCircle, ArrowUp, Bell, BellOff, CheckCircle2, FileText, Globe, PanelRight, RefreshCw, Search,
 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import {
@@ -20,10 +20,23 @@ import { subscribeSyncedDesktopWindowState } from "../lib/desktopSystem";
 import { getBrandIconSrc, getThemeDarkSnapshot, subscribeThemeDark } from "../lib/notifications";
 import { projectTitlebarUpdate, type TitlebarUpdateTone } from "../lib/titlebarUpdate";
 import { useI18n } from "../lib/i18n";
+import type { SidebarCollapse } from "../lib/sidebarCollapse";
+import { SidebarToggle } from "./SidebarToggle";
 import "./DesktopTitlebar.css";
+
+interface ScenePaneToggleProps {
+  /** False on pages without a right pane. */
+  available: boolean;
+  open: boolean;
+  tabCount: number;
+  toggle: () => void;
+}
 
 interface DesktopTitlebarProps {
   platform: string;
+  prefs: SidebarCollapse;
+  onNewTopic: () => void;
+  scenePane: ScenePaneToggleProps;
   notificationsMuted: boolean;
   onToggleMute: () => void;
   onOpenSearch: () => void;
@@ -192,7 +205,30 @@ function useDesktopWindowState() {
   return winState;
 }
 
-function DesktopTitlebarLeft({ isMac }: { isMac: boolean }) {
+function ScenePaneToggle({ available, open, tabCount, toggle }: ScenePaneToggleProps) {
+  const { L } = useI18n();
+  const label = open
+    ? L("收起右侧栏", "Hide right panel")
+    : tabCount > 0
+      ? L(`展开右侧栏（${tabCount} 个已打开标签）`, `Show right panel (${tabCount} open tabs)`)
+      : L("展开右侧栏", "Show right panel");
+  return (
+    <button
+      type="button"
+      className={`dt-tool-btn dt-fade${available ? "" : " is-hidden"}`}
+      data-no-drag="true"
+      title={label}
+      aria-label={label}
+      aria-expanded={open}
+      onClick={toggle}
+    >
+      <PanelRight size={14} />
+      {!open && tabCount > 0 && <span className="dt-tab-dot" aria-hidden="true" />}
+    </button>
+  );
+}
+
+function DesktopTitlebarLeft({ isMac, children }: { isMac: boolean; children: ReactNode }) {
   const isDark = useSyncExternalStore(subscribeThemeDark, getThemeDarkSnapshot, () => false);
   return (
     <div className="dt-left">
@@ -211,6 +247,7 @@ function DesktopTitlebarLeft({ isMac }: { isMac: boolean }) {
           <span className="dt-brand-name">Clowder AI</span>
         </div>
       )}
+      {children}
     </div>
   );
 }
@@ -222,6 +259,7 @@ function DesktopTitlebarRightActions({
   isWindows,
   maximised,
   hostSwitcher,
+  scenePane,
   onHandleUpdate,
   onOpenQuickBrowser,
   onToggleMute,
@@ -232,6 +270,7 @@ function DesktopTitlebarRightActions({
   isWindows: boolean;
   maximised: boolean;
   hostSwitcher?: ReactNode;
+  scenePane: ScenePaneToggleProps;
   onHandleUpdate: () => void;
   onOpenQuickBrowser?: () => void;
   onToggleMute: () => void;
@@ -239,39 +278,43 @@ function DesktopTitlebarRightActions({
   const { L } = useI18n();
   return (
     <div className="dt-right">
-      {view && <DesktopTitlebarUpdatePill view={view} onHandleUpdate={onHandleUpdate} />}
+      <div className={`dt-right-main${scenePane.available ? " has-corner" : ""}`}>
+        {view && <DesktopTitlebarUpdatePill view={view} onHandleUpdate={onHandleUpdate} />}
 
-      {onOpenQuickBrowser && (
+        {onOpenQuickBrowser && (
+          <button
+            type="button"
+            className="dt-tool-btn"
+            data-no-drag="true"
+            title={L(`随手看网页（${quickBrowserShortcutLabel}）`, `Quick browser (${quickBrowserShortcutLabel})`)}
+            aria-label={L(`随手看网页（${quickBrowserShortcutLabel}）`, `Quick browser (${quickBrowserShortcutLabel})`)}
+            onClick={onOpenQuickBrowser}
+          >
+            <Globe size={14} />
+          </button>
+        )}
+
+        {hostSwitcher}
+
         <button
           type="button"
-          className="dt-tool-btn"
+          className={`dt-tool-btn${notificationsMuted ? " is-muted" : ""}`}
           data-no-drag="true"
-          title={L(`随手看网页（${quickBrowserShortcutLabel}）`, `Quick browser (${quickBrowserShortcutLabel})`)}
-          aria-label={L(`随手看网页（${quickBrowserShortcutLabel}）`, `Quick browser (${quickBrowserShortcutLabel})`)}
-          onClick={onOpenQuickBrowser}
+          title={
+            notificationsMuted
+              ? L("提醒已静音 · 点击恢复桌面通知与提示音", "Notifications muted · Click to unmute")
+              : L("临时静音（暂停桌面通知与提示音）", "Mute notifications and alert sound")
+          }
+          aria-label={notificationsMuted ? L("恢复提醒", "Unmute notifications") : L("临时静音", "Mute notifications")}
+          aria-pressed={notificationsMuted}
+          onClick={onToggleMute}
         >
-          <Globe size={14} />
+          {notificationsMuted ? <BellOff size={14} /> : <Bell size={14} />}
         </button>
-      )}
-
-      {hostSwitcher}
-
-      <button
-        type="button"
-        className={`dt-tool-btn${notificationsMuted ? " is-muted" : ""}`}
-        data-no-drag="true"
-        title={
-          notificationsMuted
-            ? L("提醒已静音 · 点击恢复桌面通知与提示音", "Notifications muted · Click to unmute")
-            : L("临时静音（暂停桌面通知与提示音）", "Mute notifications and alert sound")
-        }
-        aria-label={notificationsMuted ? L("恢复提醒", "Unmute notifications") : L("临时静音", "Mute notifications")}
-        aria-pressed={notificationsMuted}
-        onClick={onToggleMute}
-      >
-        {notificationsMuted ? <BellOff size={14} /> : <Bell size={14} />}
-      </button>
-
+      </div>
+      <div className="dt-corner">
+        <ScenePaneToggle {...scenePane} />
+      </div>
       {isWindows && <DesktopWindowControls maximised={maximised} />}
     </div>
   );
@@ -279,6 +322,9 @@ function DesktopTitlebarRightActions({
 
 export function DesktopTitlebar({
   platform,
+  prefs,
+  onNewTopic,
+  scenePane,
   notificationsMuted,
   onToggleMute,
   onOpenSearch,
@@ -371,7 +417,9 @@ export function DesktopTitlebar({
         onMouseDown={handleMouseDown}
         onDoubleClick={handleDoubleClick}
       >
-        <DesktopTitlebarLeft isMac={isMac} />
+        <DesktopTitlebarLeft isMac={isMac}>
+          <SidebarToggle titlebar prefs={prefs} onNewTopic={onNewTopic} />
+        </DesktopTitlebarLeft>
 
         <button
           type="button"
@@ -395,6 +443,7 @@ export function DesktopTitlebar({
           isWindows={isWindows}
           maximised={winState.maximised}
           hostSwitcher={hostSwitcher}
+          scenePane={scenePane}
           onHandleUpdate={handleUpdate}
           onOpenQuickBrowser={onOpenQuickBrowser}
           onToggleMute={onToggleMute}

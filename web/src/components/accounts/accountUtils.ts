@@ -111,26 +111,11 @@ export function maxUsedPercent(acc: AccountView): number | null {
   return maxPct;
 }
 
-export function accountDotClass(acc: AccountView): string {
-  if (acc.lapsed) return "is-danger";
-  if (acc.active) {
-    const pct = maxUsedPercent(acc);
-    if (pct !== null && pct >= 80) return "is-amber";
-    return "is-blue";
-  }
-  return acc.inPool ? "is-green" : "is-muted";
-}
-
+/** 只有要处理的状态才亮点：需重登是红，当前账号额度过八成是黄。 */
 export function adapterDotClass(items: AccountView[]): string {
-  if (items.length === 0) return "is-muted";
   if (items.some((a) => a.lapsed)) return "is-danger";
   const active = items.find((a) => a.active);
-  if (active) {
-    const pct = maxUsedPercent(active);
-    if (pct !== null && pct >= 80) return "is-amber";
-    return "is-blue";
-  }
-  return "is-green";
+  return active && (maxUsedPercent(active) ?? 0) >= 80 ? "is-amber" : "";
 }
 
 export function defaultAddModeFor(cap?: AdapterAccountCapability): AddTabMode {

@@ -324,7 +324,7 @@ function RouteInlineEditor({
         />
       )}
       {(hint || (currentHarness?.id === "deepseek" && currentHarness.authStatus === "logged_out")) && (
-        <div className="acct-quota-hint" style={{ display: "flex", alignItems: "center", gap: 10, paddingInline: 14 }}>
+        <div className="acct-quota-hint" style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span style={{ minWidth: 0, flex: 1, overflowWrap: "anywhere" }}>
             {hint || L("未检测到本机模型或服务商", "No local model or provider detected")}
           </span>
@@ -367,7 +367,7 @@ function MemberRouteItem({
           aria-expanded={expanded}
           onClick={onToggleExpand}
         >
-          <span className={`member-route-idx${idx === 0 ? " is-primary" : ""}`}>
+          <span className="member-route-idx">
             {idx === 0 ? L("主", "1") : idx + 1}
           </span>
           <HarnessGlyph adapter={route.adapter} size={15} />
@@ -401,38 +401,39 @@ function MemberRouteItem({
           </span>
         </button>
 
-        <div className="member-route-actions">
-          <button
-            type="button"
-            className="member-route-icon-btn"
-            title={L("上移", "Move up")}
-            aria-label={L("上移路由", "Move route up")}
-            disabled={idx === 0}
-            onClick={() => onMove(-1)}
-          >
-            <ArrowUp size={13} />
-          </button>
-          <button
-            type="button"
-            className="member-route-icon-btn"
-            title={L("下移", "Move down")}
-            aria-label={L("下移路由", "Move route down")}
-            disabled={idx === total - 1}
-            onClick={() => onMove(1)}
-          >
-            <ArrowDown size={13} />
-          </button>
-          <button
-            type="button"
-            className="member-route-icon-btn is-danger"
-            title={L("移除", "Remove")}
-            aria-label={L("移除路由", "Remove route")}
-            disabled={total <= 1}
-            onClick={onDelete}
-          >
-            <Trash2 size={13} />
-          </button>
-        </div>
+        {total > 1 && (
+          <div className="member-route-actions">
+            <button
+              type="button"
+              className="member-route-icon-btn"
+              title={L("上移", "Move up")}
+              aria-label={L("上移路由", "Move route up")}
+              disabled={idx === 0}
+              onClick={() => onMove(-1)}
+            >
+              <ArrowUp size={13} />
+            </button>
+            <button
+              type="button"
+              className="member-route-icon-btn"
+              title={L("下移", "Move down")}
+              aria-label={L("下移路由", "Move route down")}
+              disabled={idx === total - 1}
+              onClick={() => onMove(1)}
+            >
+              <ArrowDown size={13} />
+            </button>
+            <button
+              type="button"
+              className="member-route-icon-btn is-danger"
+              title={L("移除", "Remove")}
+              aria-label={L("移除路由", "Remove route")}
+              onClick={onDelete}
+            >
+              <Trash2 size={13} />
+            </button>
+          </div>
+        )}
       </div>
 
       {expanded && (
@@ -563,65 +564,65 @@ export function MemberRuntimeCard({
 
   return (
     <>
-      <div className="member-routes-head">
-        <div className="member-routes-title">
+      <section>
+        <div className="sec-head is-plain">
           <span>{L("运行路由", "Runtime routes")}</span>
-          <span className="member-routes-sub">
+          <span className="sec-head-note">
             {L("按顺位主用，撞限流依次顺延", "Uses primary first; fails over on rate limits")}
           </span>
+          <div className="sec-head-actions">
+            {routes.length > 1 && (
+              <div className="seg seg-sm" role="group" aria-label={L("新话题选路策略", "New topic routing strategy")}>
+                <button
+                  type="button"
+                  className={`seg-btn${policy === "priority" ? " is-active" : ""}`}
+                  aria-pressed={policy === "priority"}
+                  onClick={() => commitRoutes(routes, "priority")}
+                >
+                  {L("按顺位", "Priority")}
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn${policy === "balance" ? " is-active" : ""}`}
+                  aria-pressed={policy === "balance"}
+                  onClick={() => commitRoutes(routes, "balance")}
+                >
+                  {L("同模型均衡", "Balance same model")}
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm ghost"
+              disabled={routes.length >= MAX_AGENT_ROUTES}
+              onClick={handleAddRoute}
+            >
+              <Plus size={14} />
+              <span>{L("添加路由", "Add route")}</span>
+            </button>
+          </div>
         </div>
-        <div className="member-routes-controls">
-          {routes.length > 1 && (
-            <div className="seg seg-sm" role="group" aria-label={L("新话题选路策略", "New topic routing strategy")}>
-              <button
-                type="button"
-                className={`seg-btn${policy === "priority" ? " is-active" : ""}`}
-                aria-pressed={policy === "priority"}
-                onClick={() => commitRoutes(routes, "priority")}
-              >
-                {L("按顺位", "Priority")}
-              </button>
-              <button
-                type="button"
-                className={`seg-btn${policy === "balance" ? " is-active" : ""}`}
-                aria-pressed={policy === "balance"}
-                onClick={() => commitRoutes(routes, "balance")}
-              >
-                {L("同模型均衡", "Balance same model")}
-              </button>
-            </div>
-          )}
-          <button
-            type="button"
-            className="member-route-add-btn"
-            disabled={routes.length >= MAX_AGENT_ROUTES}
-            onClick={handleAddRoute}
-          >
-            <Plus size={13} />
-            <span>{L("添加路由", "Add route")}</span>
-          </button>
-        </div>
-      </div>
 
-      <div className="inset-group member-routes-card">
-        {routes.map((route, idx) => (
-          <MemberRouteItem
-            key={idx}
-            route={route}
-            idx={idx}
-            total={routes.length}
-            expanded={editingIdx === idx}
-            env={routeEnv}
-            onToggleExpand={() => {
-              setOpenPop("none");
-              setEditingIdx((cur) => (cur === idx ? null : idx));
-            }}
-            onMove={(dir) => handleMoveRoute(idx, dir)}
-            onDelete={() => handleDeleteRoute(idx)}
-            onChangeRoute={(next) => handleUpdateRoute(idx, next)}
-          />
-        ))}
-      </div>
+        <div className="unit-box member-routes">
+          {routes.map((route, idx) => (
+            <MemberRouteItem
+              key={idx}
+              route={route}
+              idx={idx}
+              total={routes.length}
+              expanded={editingIdx === idx}
+              env={routeEnv}
+              onToggleExpand={() => {
+                setOpenPop("none");
+                setEditingIdx((cur) => (cur === idx ? null : idx));
+              }}
+              onMove={(dir) => handleMoveRoute(idx, dir)}
+              onDelete={() => handleDeleteRoute(idx)}
+              onChangeRoute={(next) => handleUpdateRoute(idx, next)}
+            />
+          ))}
+        </div>
+      </section>
 
       <div className="member-routes-note">
         {L(

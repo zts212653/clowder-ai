@@ -4,8 +4,11 @@ import test from "node:test";
 import {
   createElapsedTicker,
   formatLiveElapsed,
+  formatSettledElapsed,
   LIVE_ELAPSED_THRESHOLD_MS,
   resolveAgentStartMs,
+  resolveSettledAt,
+  resolveStepStartMs,
 } from "../src/lib/liveElapsed.ts";
 
 test("formatLiveElapsed hides sub-threshold/invalid values and formats whole seconds, minutes, and hours cleanly", () => {
@@ -42,6 +45,35 @@ test("resolveAgentStartMs aligns with message createdAt first and falls back to 
     Date.parse("2026-12-30T10:00:01.000Z"),
   );
   assert.equal(resolveAgentStartMs(undefined, null), null);
+});
+
+test("resolveStepStartMs shows a step's own time only once it differs from the header total", () => {
+  assert.equal(resolveStepStartMs(1_000, 1_000), null);
+  assert.equal(resolveStepStartMs(undefined, 1_000), null);
+  assert.equal(resolveStepStartMs(5_000, 1_000), 5_000);
+  assert.equal(resolveStepStartMs(5_000, null), 5_000);
+});
+
+test("formatSettledElapsed keeps the total after a turn ends and never trusts a restart's timestamp", () => {
+  const base = { createdAt: "2026-12-31T23:26:00.000Z", updatedAt: "2026-12-31T23:42:24.900Z" };
+  assert.equal(formatSettledElapsed({ ...base, status: "complete" }), "16m24s");
+  assert.equal(formatSettledElapsed({ ...base, status: "error" }), "16m24s");
+  assert.equal(formatSettledElapsed({ ...base, status: "streaming" }), "");
+  assert.equal(formatSettledElapsed({ ...base, status: "interrupted" }), "");
+  assert.equal(formatSettledElapsed({ ...base, status: "interrupted", usage: { durationMs: 984_900 } }), "16m24s");
+  // Go sends a zero time when the row was never updated.
+  assert.equal(formatSettledElapsed({ ...base, status: "complete", updatedAt: "0001-01-01T00:00:00Z" }), "");
+  assert.equal(formatSettledElapsed({ ...base, status: "complete", updatedAt: undefined }), "");
+  assert.equal(formatSettledElapsed({ ...base, status: "complete", updatedAt: base.createdAt }), "");
+});
+
+test("resolveSettledAt keeps sub-second completions that the duration label hides", () => {
+  const createdAt = "2026-12-31T10:12:59.400Z";
+  const updatedAt = "2026-12-31T10:13:00.000Z";
+  assert.equal(formatSettledElapsed({ status: "complete", createdAt, updatedAt }), "");
+  assert.equal(resolveSettledAt({ status: "complete", createdAt, updatedAt }), updatedAt);
+  assert.equal(resolveSettledAt({ status: "interrupted", createdAt, updatedAt }), createdAt);
+  assert.equal(resolveSettledAt({ status: "complete", createdAt, updatedAt: "0001-01-01T00:00:00Z" }), createdAt);
 });
 
 test("createElapsedTicker shares one 1s interval, pauses when hidden, and cleans up on idle", () => {

@@ -131,6 +131,7 @@ func discoverRepos(ctx context.Context, projects []store.Project) ([]discoveredR
 
 type repoInspection struct {
 	storageScan bool
+	summary     bool
 	repos       []discoveredRepo
 	authorized  []string
 	signals     func() ([]engine.WorktreeAgentSignal, error)
@@ -219,7 +220,7 @@ func (inspection repoInspection) views(ctx context.Context, currentTopicID strin
 		}
 		res.MainBranch = mainWT.Branch
 		remoteBase, remoteBaseHead := "", ""
-		if !mainWT.Detached && mainWT.Branch != "" {
+		if !inspection.summary && !mainWT.Detached && mainWT.Branch != "" {
 			remoteBase = mainWT.Branch
 			if len(rawList) > 2 && onlyPath == "" && ctx.Err() == nil {
 				if out, rErr := runGit(ctx, mainWT.Path, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+mainWT.Branch+"^{commit}"); rErr == nil {
@@ -237,7 +238,7 @@ func (inspection repoInspection) views(ctx context.Context, currentTopicID strin
 			if onlyPath != "" && !w.IsMain && removalPathKey(w.Path) != onlyPath {
 				return
 			}
-			e := buildWorktreeEntryView(ctx, w, mainWT, remoteBase, remoteBaseHead, buckets[i], signalErr, inspection.storageScan)
+			e := buildWorktreeEntryView(ctx, w, mainWT, remoteBase, remoteBaseHead, buckets[i], signalErr, inspection.storageScan, inspection.summary)
 			if currentTopicID != "" && !w.Prunable {
 				e.Browsable = r.exact
 				for _, root := range inspection.authorized {

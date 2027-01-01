@@ -106,7 +106,7 @@ function RequestsFilterBar({
       )}
       <div className="usage-spacer" />
       <SearchField variant="card" size="sm" className="usage-search" placeholder={L("搜索话题、模型、成员…", "Search topics, models, members…")} value={filterQ} onChange={onChangeQ} />
-      <a className="usage-pill-btn" href={csvUrl} download style={{ textDecoration: "none" }}>
+      <a className="btn ghost btn-sm" href={csvUrl} download>
         <Download size={12.5} /><span>{L("导出 CSV", "Export CSV")}</span>
       </a>
     </div>
@@ -116,10 +116,10 @@ function RequestsFilterBar({
 function RequestsSpeedTable({ speeds }: { speeds: UsageLedgerResponse["speeds"] }) {
   const { L } = useI18n();
   return (
-    <section className="usage-card" style={{ padding: 0, overflow: "hidden" }}>
-      <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--hairline)" }}>
-        <span className="usage-chart-title">{L("模型速度排行", "Model Speed")}</span>
-        <span className="usage-chart-sub">{L("输出 ≥ 20 tokens 的成功回合中位数（有耗时记录时扣除工具等待）", "Median across completed turns with ≥ 20 output tokens (excludes tool wait when recorded)")}</span>
+    <section className="unit-box">
+      <div className="sec-head is-plain">
+        <span>{L("模型速度排行", "Model Speed")}</span>
+        <span className="sec-head-note">{L("输出 ≥ 20 tokens 的成功回合中位数（有耗时记录时扣除工具等待）", "Median across completed turns with ≥ 20 output tokens (excludes tool wait when recorded)")}</span>
       </div>
       <table className="usage-table">
         <thead>
@@ -135,10 +135,10 @@ function RequestsSpeedTable({ speeds }: { speeds: UsageLedgerResponse["speeds"] 
           {speeds.map((sp) => (
             <tr key={sp.model}>
               <td>
-                <span style={{ fontWeight: 550, color: "var(--ink-strong)" }}>{sp.displayName || sp.model}</span>
-                {sp.adapter && <span style={{ marginLeft: 6, fontSize: "0.78571rem", color: "var(--ink-3)" }}>{sp.adapter}</span>}
+                <span style={{ fontWeight: 500, color: "var(--ink-strong)" }}>{sp.displayName || sp.model}</span>
+                {sp.adapter && <span style={{ marginLeft: 6, fontSize: "var(--text-sm)", color: "var(--ink-3)" }}>{sp.adapter}</span>}
               </td>
-              <td className="is-num" style={{ fontWeight: 600, color: "var(--ink-strong)" }}>{sp.medianTps} tok/s</td>
+              <td className="is-num" style={{ fontWeight: 500, color: "var(--ink-strong)" }}>{sp.medianTps} tok/s</td>
               <td className="is-num">{fmtDuration(sp.medianTtftMs)}</td>
               <td className="is-num">{fmtNum(sp.avgOutput)}</td>
               <td className="is-num">{sp.samples}</td>
@@ -164,9 +164,9 @@ function RequestsLedgerSection({
   const limit = ledger?.limit ?? 50;
 
   return (
-    <section>
+    <section className="unit-box">
       {!ledgerError && (
-        <div className="usage-pager" style={{ marginBottom: 6 }}>
+        <div className="usage-pager">
           <span>
             {L("共 ", "Total ")}<strong>{fmtExact(totalRows)}</strong>{L(" 条调用", " calls")}
             {ledger ? L(` · 总 Token ${fmtNum(ledger.totals.totalTokens)} · 估算 ${fmtMoney(ledger.totals.costUsd, currency, usdToCny)}`, ` · ${fmtNum(ledger.totals.totalTokens)} tokens · Est. ${fmtMoney(ledger.totals.costUsd, currency, usdToCny)}`) : ""}
@@ -178,7 +178,7 @@ function RequestsLedgerSection({
       {ledgerError ? (
         <div role="alert" className="usage-empty" style={{ overflowWrap: "anywhere" }}>
           {L("调用明细加载失败", "Failed to load requests")} · {ledgerError}{" "}
-          <button type="button" className="usage-pill-btn" onClick={onRetry}>{L("重试", "Retry")}</button>
+          <button type="button" className="btn ghost btn-sm" onClick={onRetry}>{L("重试", "Retry")}</button>
         </div>
       ) : loading && !ledger ? null : rows.length === 0 ? (
         <div className="usage-empty">{L("没有符合筛选条件的调用记录", "No matching request records")}</div>
@@ -189,7 +189,7 @@ function RequestsLedgerSection({
               <tr>
                 <th>{L("时间", "Time")}</th><th>{L("话题", "Topic")}</th><th>{L("成员", "Member")}</th><th>{L("模型", "Model")}</th>
                 <th className="is-num">{L("输入 / 缓存", "In / Cache")}</th><th className="is-num">{L("输出", "Out")}</th>
-                <th className="is-num">{L("耗时 / 速度", "Time / Speed")}</th><th className="is-num">{L("花费", "Cost")}</th><th>{L("状态", "Status")}</th>
+                <th className="is-num">{L("耗时 / 速度", "Time / Speed")}</th><th className="is-num">{L("花费", "Cost")}</th><th className="is-num">{L("状态", "Status")}</th>
               </tr>
             </thead>
             <tbody>
@@ -206,11 +206,11 @@ function RequestsLedgerSection({
       )}
 
       {totalRows > limit && (
-        <div className="usage-pager" style={{ marginTop: 10 }}>
+        <div className="usage-pager">
           <span>{L(`第 ${offset + 1} – ${Math.min(totalRows, offset + rows.length)} 条，共 ${totalRows} 条`, `Showing ${offset + 1}–${Math.min(totalRows, offset + rows.length)} of ${totalRows}`)}</span>
           <div style={{ display: "flex", gap: 6 }}>
-            <button type="button" className="usage-pill-btn" disabled={offset <= 0} onClick={() => onChangeOffset(Math.max(0, offset - limit))}>{L("上一页", "Previous")}</button>
-            <button type="button" className="usage-pill-btn" disabled={offset + limit >= totalRows} onClick={() => onChangeOffset(offset + limit)}>{L("下一页", "Next")}</button>
+            <button type="button" className="btn ghost btn-sm" disabled={offset <= 0} onClick={() => onChangeOffset(Math.max(0, offset - limit))}>{L("上一页", "Previous")}</button>
+            <button type="button" className="btn ghost btn-sm" disabled={offset + limit >= totalRows} onClick={() => onChangeOffset(offset + limit)}>{L("下一页", "Next")}</button>
           </div>
         </div>
       )}
@@ -369,13 +369,13 @@ function LedgerTableRow({
         <td className="is-num">{fmtNum(row.outputTokens)}</td>
         <td className="is-num" style={{ whiteSpace: "nowrap" }}>
           {fmtDuration(row.durationMs)}
-          {row.tps > 0 && <span style={{ color: "var(--ink-3)", marginLeft: 5 }}>{row.tps}t/s</span>}
+          {row.tps > 0 && <span style={{ color: "var(--ink-3)", marginLeft: 4 }}>{row.tps}t/s</span>}
         </td>
-        <td className="is-num" style={{ fontWeight: 550 }}>
+        <td className="is-num" style={{ fontWeight: 500 }}>
           {fmtMoney(row.costUsd, currency, usdToCny)}
         </td>
-        <td>
-          <span className={`usage-status-pill ${isErr ? "is-err" : "is-ok"}`}>
+        <td className="is-num">
+          <span className={`usage-status-pill${isErr ? " is-err" : ""}`}>
             {row.status === "complete"
               ? L("成功", "OK")
               : row.status === "interrupted"

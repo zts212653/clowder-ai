@@ -168,7 +168,7 @@ export function HeatmapSection({
   const maxV = metric === "calls" ? heatmap.maxCalls : metric === "cost" ? heatmap.maxCost : heatmap.maxTokens;
 
   return (
-    <section className="usage-card">
+    <section className="unit-box">
       <div className="usage-chart-header">
         <div>
           <span className="usage-chart-title">{L("用量热力图", "Activity Heatmap")}</span>
@@ -200,7 +200,7 @@ export function HeatmapSection({
                 <span key={m.key} className="usage-heat-month" style={{ left: m.col * 14 }}>{m.label}</span>
               ))}
             </div>
-            <div className="usage-heat-grid" style={{ gridTemplateColumns: `repeat(${Math.max(1, layout.colCount)}, 11px)` }}>
+            <div className="usage-heat-grid" style={{ gridTemplateColumns: `repeat(${Math.max(1, layout.colCount)}, 12px)` }}>
               {layout.cells.map(({ day, label, col, row }) => (
                 <button
                   key={day.date} type="button"

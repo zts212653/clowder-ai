@@ -25,7 +25,7 @@
 .dt-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
   flex-shrink: 1;
 }
@@ -37,15 +37,15 @@
 }
 
 .desktop-titlebar.is-fullscreen .dt-mac-traffic-spacer {
-  width: 0;
+  display: none;
 }
 
 .dt-brand {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   padding-left: 2px;
-  font-size: min(0.89286rem, 14px);
+  font-size: min(var(--text-md), 14px);
   font-weight: 600;
   color: var(--ink-2);
   transition: opacity 140ms ease;
@@ -71,15 +71,15 @@
   justify-self: center;
   height: 25px;
   width: clamp(210px, 30vw, 330px);
-  padding: 0 8px 0 9px;
-  border-radius: 7px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
   background: rgba(55, 53, 47, 0.055);
   color: var(--ink-3);
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: min(0.85714rem, 14px);
+  font-size: min(var(--text-sm), 14px);
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
 }
@@ -130,13 +130,13 @@
 .dt-search-kbd {
   flex-shrink: 0;
   height: 17px;
-  padding: 0 5px;
+  padding: 0 6px;
   border-radius: 4px;
   font-family: var(--font-code);
-  font-size: min(0.75rem, 14px);
+  font-size: min(var(--text-xs), 14px);
   display: inline-flex;
   align-items: center;
-  line-height: 1;
+  line-height: 1.25;
   color: var(--ink-3);
   background: rgba(55, 53, 47, 0.055);
 }
@@ -150,8 +150,33 @@
   align-items: center;
   justify-self: end;
   height: 100%;
+  min-width: 0;
+  padding-left: calc(26px + 4px); /* room for the slide below */
+}
+
+.dt-right-main {
+  display: flex;
+  align-items: center;
   gap: 4px;
   min-width: 0;
+  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* The corner holds the right pane's toggle on chat pages. Elsewhere it fades out while its neighbours ease into the
+   corner. Only opacity and transform change, so a busy page switch cannot make it stutter. */
+.dt-right-main.has-corner {
+  transform: translateX(calc(-26px - 4px));
+}
+
+.dt-corner {
+  position: relative;
+  width: 0;
+  height: 26px;
+}
+
+.dt-corner > .dt-tool-btn {
+  position: absolute;
+  right: 0;
 }
 
 .dt-update {
@@ -172,7 +197,7 @@
 
 .dt-update-main {
   gap: 4px; padding: 0 6px; min-width: 0;
-  font-size: min(0.82143rem, 14px); font-weight: 600; line-height: 1;
+  font-size: min(var(--text-sm), 14px); font-weight: 600; line-height: 1.25;
   font-variant-numeric: tabular-nums;
 }
 
@@ -193,7 +218,7 @@
 .dt-tool-btn {
   width: 26px;
   height: 26px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -202,8 +227,35 @@
   transition: background 120ms ease, color 120ms ease;
 }
 
+/* Fading in waits for the neighbours to clear the corner; fading out finishes before they arrive. */
+.dt-tool-btn.dt-fade {
+  transition: background 120ms ease, color 120ms ease, opacity 120ms ease 80ms, visibility 0s 80ms;
+}
+
+.dt-tool-btn.dt-fade.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 100ms ease, visibility 0s 100ms;
+}
+
+.dt-tab-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* The title bar holds these on desktop. */
+.desktop-frame .scene-toggle {
+  display: none;
+}
+
 .desktop-titlebar.is-win .dt-win-controls {
-  margin-left: 4px;
+  margin-left: 8px;
 }
 
 .dt-tool-btn:hover {
@@ -285,7 +337,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dt-update button { transition: none; }
+  .dt-update button, .dt-right-main, .dt-tool-btn.dt-fade, .dt-tool-btn.dt-fade.is-hidden { transition: none; }
 }
 
 /* Windows frameless 8-direction resize hit zones (active when not maximised/fullscreen) */

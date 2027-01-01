@@ -1,14 +1,9 @@
-import { Check, Crown, UserMinus, UserPlus } from "lucide-react";
-import {
-  groupCatToAgent,
-  type CatGroupMember,
-  type CatGroupView,
-  type FriendView,
-} from "../../lib/api";
+import { Check, UserPlus } from "lucide-react";
+import type { CatGroupMember, CatGroupView, FriendView } from "../../lib/api";
 import { resolveGroupMemberOwnerTags } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
-import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { HumanAvatar } from "../../ui/HumanAvatar";
+import { OwnerCatsRow } from "../../ui/OwnerCats";
 
 export type MobileMemberAction = {
   kind: "kick" | "transfer";
@@ -40,62 +35,39 @@ function MobileGroupMemberRow({
   const { L } = useI18n();
   return (
     <div className="m-fr-member-block">
-      <div className="m-fr-member-top">
-        <HumanAvatar
-          name={label}
-          avatar={member.avatar}
-          size={26}
-          badge={<span className={`m-fr-status-dot${member.online || isMe ? " is-online" : ""}`} />}
-        />
-        <span className="m-bs-row-title m-fr-member-name">
-          {label}
-          {isMe ? L("（我）", " (You)") : ""}
-        </span>
-        {isMemberOwner && (
-          <span className="m-fr-owner-tag">{L("群主", "Owner")}</span>
-        )}
-        <span className="m-bs-row-sub">
-          {member.online || isMe ? L("在线", "Online") : L("离线", "Offline")}
-        </span>
-        {isOwner && !isMe && (
-          <div className="m-fr-member-acts">
-            <button
-              type="button"
-              className="m-fr-member-act-btn"
-              disabled={busy}
-              aria-label={L(`将群主转让给 ${label}`, `Transfer ownership to ${label}`)}
-              onClick={() =>
-                onSelectMemberAction({ kind: "transfer", deviceId: member.deviceId, label })
-              }
-            >
-              <Crown size={14} />
-            </button>
-            <button
-              type="button"
-              className="m-fr-member-act-btn is-danger"
-              disabled={busy}
-              aria-label={L(`将 ${label} 移出群聊`, `Remove ${label}`)}
-              onClick={() =>
-                onSelectMemberAction({ kind: "kick", deviceId: member.deviceId, label })
-              }
-            >
-              <UserMinus size={14} />
-            </button>
-          </div>
-        )}
-      </div>
-      <div className="m-fr-chip-wrap">
-        {member.cats.length > 0 ? (
-          member.cats.map((c) => (
-            <span key={`${member.deviceId}-${c.id || c.name}`} className="m-fr-cat-chip">
-              <AgentAvatar agent={groupCatToAgent(c)} size={AVATAR_SIZE.compact} />
-              <span>{c.name}</span>
-            </span>
-          ))
-        ) : (
-          <span className="m-bs-row-sub">{L("未带猫", "No cats")}</span>
-        )}
-      </div>
+      <OwnerCatsRow
+        owner={label}
+        avatar={member.avatar}
+        online={member.online || isMe}
+        isMe={isMe}
+        tag={isMemberOwner ? <span className="oc-tag">{L("群主", "Owner")}</span> : undefined}
+        actions={
+          isOwner && !isMe ? (
+            <>
+              <button
+                type="button"
+                className="btn subtle btn-sm"
+                disabled={busy}
+                aria-label={L(`将群主转让给 ${label}`, `Transfer ownership to ${label}`)}
+                onClick={() => onSelectMemberAction({ kind: "transfer", deviceId: member.deviceId, label })}
+              >
+                {L("转让群主", "Transfer ownership")}
+              </button>
+              <button
+                type="button"
+                className="btn subtle btn-sm"
+                disabled={busy}
+                aria-label={L(`将 ${label} 移出群聊`, `Remove ${label}`)}
+                onClick={() => onSelectMemberAction({ kind: "kick", deviceId: member.deviceId, label })}
+              >
+                {L("移出群聊", "Remove")}
+              </button>
+            </>
+          ) : undefined
+        }
+        cats={member.cats}
+        onCollapse={activeAction && !busy ? () => onSelectMemberAction(null) : undefined}
+      />
       {activeAction && (
         <div className="m-fr-member-confirm">
           <span className="m-bs-row-sub">

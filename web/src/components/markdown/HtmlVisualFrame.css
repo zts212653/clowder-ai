@@ -21,8 +21,8 @@
   align-items: center;
   gap: 6px;
   max-width: calc(100% - 12px);
-  padding: 3px 5px;
-  border-radius: 8px;
+  padding: 4px 6px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--hairline-strong);
   background: var(--paper);
   box-shadow: 0 2px 8px rgba(15, 15, 15, 0.08);
@@ -58,11 +58,11 @@
 .md-visual-wrap.is-frameless .md-visual-confirm {
   margin-bottom: 6px;
   border: 1px solid var(--hairline);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
 }
 
 .md-visual-stage {
-  padding: 12px 14px;
+  padding: 12px 16px;
 }
 
 .md-visual-stage.is-clamped {
@@ -81,7 +81,7 @@
   position: relative;
   display: flex;
   justify-content: center;
-  margin-top: -36px;
+  margin-top: calc(-28px - 8px);
   padding: 16px 0 2px;
   background: linear-gradient(to bottom, transparent, var(--paper) 68%);
 }
@@ -97,12 +97,12 @@
   align-items: center;
   gap: 4px;
   height: 24px;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px solid var(--hairline-strong);
   border-radius: 999px;
   background: var(--paper);
   color: var(--ink-2);
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   cursor: pointer;
 }
@@ -113,8 +113,8 @@
 }
 
 .md-visual-state {
-  padding: 18px 14px;
-  font-size: 0.89286rem;
+  padding: 16px;
+  font-size: var(--text-sm);
   color: var(--ink-3);
 }
 
@@ -127,10 +127,10 @@
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
-  padding: 6px 10px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--hairline);
   background: var(--amber-tint);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-strong);
 }
 
@@ -144,7 +144,7 @@
 .md-visual-notice-text {
   flex: 1;
   min-width: 0;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .md-visual-notice-btn {
@@ -167,11 +167,11 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 7px 11px;
+  gap: 8px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--hairline);
   background: var(--blue-tint);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-strong);
 }
 
@@ -192,10 +192,10 @@
 .md-confirm-send {
   height: 22px;
   padding: 0 8px;
-  border-radius: 5px;
+  border-radius: 4px;
   background: var(--blue-solid);
   color: var(--blue-on-solid);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   display: inline-flex;
   align-items: center;

@@ -1,4 +1,5 @@
-import { ChevronRight, Plus, RotateCcw } from "lucide-react";
+import { ChevronRight, RotateCcw } from "lucide-react";
+import { useState } from "react";
 import {
   api,
   type LibraryInstrSet,
@@ -41,7 +42,7 @@ function InstrSetFooterActions({
           <>
             <button
               type="button"
-              className="btn primary btn-sm"
+              className="btn danger btn-sm"
               disabled={busy}
               onClick={async () => {
                 onSetConfirmReset(false);
@@ -282,7 +283,7 @@ export function InstrSetRow(props: InstrSetRowProps) {
               role="switch"
               aria-checked={s.on}
               aria-label={L(`开关 ${s.name || "默认全局指令"}`, `Toggle ${s.name || "Default Global Instructions"}`)}
-              className={`toggle-switch lib-switch${s.on ? " is-on" : ""}`}
+              className={`toggle-switch${s.on ? " is-on" : ""}`}
               disabled={busy}
               onClick={(e) => {
                 e.stopPropagation();
@@ -319,115 +320,88 @@ export function InstrSetRow(props: InstrSetRowProps) {
   );
 }
 
-export interface AddInstrSetControlProps {
-  addingSet: boolean;
-  setAddingSet: (val: boolean) => void;
-  newSetName: string;
-  setNewSetName: (val: string) => void;
-  missingBuiltinTemplates: NonNullable<LibraryViewData["builtinInstrTemplates"]>;
+interface NewInstrSetRowProps {
   busy: boolean;
   onCreated: (id: string) => void;
+  onClose: () => void;
   runMutation: RunLibraryMutation;
 }
 
-export function AddInstrSetControl({
-  addingSet,
-  setAddingSet,
-  newSetName,
-  setNewSetName,
-  missingBuiltinTemplates,
-  busy,
-  onCreated,
-  runMutation,
-}: AddInstrSetControlProps) {
+export function NewInstrSetRow({ busy, onCreated, onClose, runMutation }: NewInstrSetRowProps) {
   const { L } = useI18n();
-  const submitCreate = async () => {
-    const name = newSetName.trim();
+  const [draftName, setDraftName] = useState("");
+  const name = draftName.trim();
+  const submit = async () => {
     if (!name || busy) return;
     const res = await runMutation(
       () => api.createLibraryInstrSet({ name, text: "", on: true }),
       L(`已创建指令集「${name}」`, `Created instruction set "${name}"`),
     );
-    if (res) {
-      const created = res.view.instrSets.find((x) => x.name === name);
-      if (created) onCreated(created.id);
-      setNewSetName("");
-      setAddingSet(false);
-    }
+    if (!res) return;
+    const created = res.view.instrSets.find((x) => x.name === name);
+    if (created) onCreated(created.id);
+    onClose();
   };
 
-  if (addingSet) {
-    return (
-      <div className="lib-row lib-setnew">
-        <input
-          className="lib-input lib-setname-grow"
-          autoFocus
-          value={newSetName}
-          onChange={(e) => setNewSetName(e.target.value)}
-          onKeyDown={(e) => {
-            if (isImeComposing(e)) return;
-            if (e.key === "Escape") {
-              setAddingSet(false);
-              setNewSetName("");
-            } else if (e.key === "Enter") {
-              void submitCreate();
-            }
-          }}
-          placeholder={L("输入名称，例如：代码风格、人物画像...", "Enter a name, e.g. Coding Style, Persona...")}
-        />
-        <button
-          type="button"
-          className="btn ghost btn-sm"
-          onClick={() => { setAddingSet(false); setNewSetName(""); }}
-        >
-          {L("取消", "Cancel")}
-        </button>
-        <button
-          type="button"
-          className="btn primary btn-sm"
-          disabled={busy || !newSetName.trim()}
-          onClick={() => void submitCreate()}
-        >
-          {L("添加", "Add")}
-        </button>
-      </div>
-    );
-  }
+  return (
+    <div className="lib-setnew">
+      <input
+        className="lib-input lib-setname-grow"
+        autoFocus
+        value={draftName}
+        onChange={(e) => setDraftName(e.target.value)}
+        onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
+          if (e.key === "Escape") onClose();
+          else if (e.key === "Enter") void submit();
+        }}
+        placeholder={L("输入名称，例如：代码风格、人物画像...", "Enter a name, e.g. Coding Style, Persona...")}
+      />
+      <button type="button" className="btn ghost btn-sm" onClick={onClose}>
+        {L("取消", "Cancel")}
+      </button>
+      <button type="button" className="btn subtle btn-sm" disabled={busy || !name} onClick={() => void submit()}>
+        {L("添加", "Add")}
+      </button>
+    </div>
+  );
+}
 
+interface InstrSetTemplatesProps {
+  templates: NonNullable<LibraryViewData["builtinInstrTemplates"]>;
+  busy: boolean;
+  onCreated: (id: string) => void;
+  runMutation: RunLibraryMutation;
+}
+
+export function InstrSetTemplates({ templates, busy, onCreated, runMutation }: InstrSetTemplatesProps) {
+  const { L } = useI18n();
+  if (templates.length === 0) return null;
   return (
     <div className="lib-setadd">
-      <button type="button" className="lib-action-link" onClick={() => setAddingSet(true)}>
-        <Plus size={13} />
-        <span>{L("新建指令集", "New instruction set")}</span>
-      </button>
-      {missingBuiltinTemplates.length > 0 && (
-        <div className="lib-setadd-presets">
-          <span className="lib-setadd-presets-label">{L("内置模板：", "Built-in templates:")}</span>
-          {missingBuiltinTemplates.map((tpl) => {
-            const tplName = L(tpl.name, tpl.nameEn || tpl.name);
-            const tplSummary = L(tpl.summary, tpl.summaryEn || tpl.summary);
-            return (
-              <button
-                key={tpl.id}
-                type="button"
-                className="lib-action-link is-preset"
-                disabled={busy}
-                title={tplSummary}
-                onClick={async () => {
-                  const res = await runMutation(
-                    () => api.restoreLibraryBuiltinInstrSet(tpl.id),
-                    L(`已添加内置指令集「${tplName}」`, `Added built-in instruction set "${tplName}"`),
-                  );
-                  if (res) onCreated(tpl.id);
-                }}
-              >
-                <RotateCcw size={12} />
-                <span>{tplName}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+      <span>{L("内置模板：", "Built-in templates:")}</span>
+      {templates.map((tpl) => {
+        const tplName = L(tpl.name, tpl.nameEn || tpl.name);
+        return (
+          <button
+            key={tpl.id}
+            type="button"
+            className="btn ghost btn-sm"
+            disabled={busy}
+            title={L(tpl.summary, tpl.summaryEn || tpl.summary)}
+            onClick={async () => {
+              const res = await runMutation(
+                () => api.restoreLibraryBuiltinInstrSet(tpl.id),
+                L(`已添加内置指令集「${tplName}」`, `Added built-in instruction set "${tplName}"`),
+              );
+              if (res) onCreated(tpl.id);
+            }}
+          >
+            <RotateCcw size={12} />
+            <span>{tplName}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

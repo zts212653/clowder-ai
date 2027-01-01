@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -181,10 +182,25 @@ func IsLoopbackTarget(u *url.URL) bool {
 	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "::1" {
 		return true
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+	if ip := parseHostIP(host); ip != nil && ip.IsLoopback() {
 		return true
 	}
 	return false
+}
+
+func parseHostIP(s string) net.IP {
+	addr, err := netip.ParseAddr(s)
+	if err != nil {
+		return nil
+	}
+	return net.IP(addr.WithZone("").AsSlice())
+}
+
+func unwrapIPv6Brackets(s string) string {
+	if len(s) > 2 && s[0] == '[' && s[len(s)-1] == ']' && strings.Contains(s, ":") {
+		return s[1 : len(s)-1]
+	}
+	return s
 }
 
 func normalizeProxyURL(raw, defaultScheme string) (*url.URL, error) {
@@ -207,7 +223,8 @@ func matchesBypassRule(host string, rules []string) bool {
 	if h == "" {
 		return true
 	}
-	hostIP := net.ParseIP(h)
+	h = unwrapIPv6Brackets(h)
+	hostIP := parseHostIP(h)
 	for _, raw := range rules {
 		rule := strings.ToLower(strings.TrimSpace(raw))
 		if rule == "" {
@@ -215,25 +232,43 @@ func matchesBypassRule(host string, rules []string) bool {
 		}
 		if rule == "<local>" {
 			// Windows/macOS "<local>" matches simple hostnames without dots and loopback.
-			if !strings.Contains(h, ".") || h == "localhost" || strings.HasPrefix(h, "127.") {
+			if (hostIP == nil && !strings.Contains(h, ".")) || (hostIP != nil && hostIP.IsLoopback()) {
 				return true
 			}
 			continue
 		}
-		if hostIP != nil && strings.Contains(rule, "/") && matchesCIDR(hostIP, rule) {
-			return true
+		// Strip optional scheme from bypass rule (e.g. "http://[fd00::1]:8080").
+		if _, rest, ok := strings.Cut(rule, "://"); ok {
+			rule = rest
 		}
-		// Strip optional scheme or port from bypass rule.
-		if idx := strings.Index(rule, "://"); idx >= 0 {
-			rule = rule[idx+3:]
-		}
-		if colon := strings.LastIndex(rule, ":"); colon > 0 && !strings.Contains(rule, "]") {
-			rule = rule[:colon]
-		}
-		if strings.Contains(rule, "*") {
-			if wildcardMatch(rule, h) {
+		if strings.Contains(rule, "/") {
+			if hostIP != nil && matchesCIDR(hostIP, rule) {
 				return true
 			}
+			continue
+		}
+		// Strip optional :port via net.SplitHostPort (handles host:port and [ipv6]:port
+		// without mangling bare IPv6 literals), then unwrap bracketed IPv6 literals.
+		if rhost, _, err := net.SplitHostPort(rule); err == nil {
+			rule = rhost
+		}
+		rule = unwrapIPv6Brackets(rule)
+		if rule == "" {
+			continue
+		}
+		if ruleIP := parseHostIP(rule); ruleIP != nil {
+			if hostIP != nil && hostIP.Equal(ruleIP) {
+				return true
+			}
+			continue
+		}
+		if strings.Contains(rule, "*") {
+			if wildcardMatch(rule, h) || (hostIP != nil && wildcardMatch(rule, hostIP.String())) {
+				return true
+			}
+			continue
+		}
+		if hostIP != nil {
 			continue
 		}
 		domain := strings.TrimPrefix(rule, ".")
@@ -247,14 +282,18 @@ func matchesBypassRule(host string, rules []string) bool {
 	return false
 }
 
-// matchesCIDR matches ip against standard CIDR ("10.0.0.0/8", "fe80::/10") as well
-// as macOS scutil abbreviated IPv4 CIDR ("169.254/16", "10/8").
+// matchesCIDR matches ip against standard CIDR ("10.0.0.0/8", "fe80::/10", "[fd00::]/8")
+// as well as macOS scutil abbreviated IPv4 CIDR ("169.254/16", "10/8").
 func matchesCIDR(ip net.IP, rule string) bool {
-	if _, ipNet, err := net.ParseCIDR(rule); err == nil {
+	addrPart, maskPart, ok := strings.Cut(rule, "/")
+	if !ok {
+		return false
+	}
+	addrPart = unwrapIPv6Brackets(addrPart)
+	if _, ipNet, err := net.ParseCIDR(addrPart + "/" + maskPart); err == nil {
 		return ipNet.Contains(ip)
 	}
-	addrPart, maskPart, ok := strings.Cut(rule, "/")
-	if !ok || strings.Contains(addrPart, ":") {
+	if strings.Contains(addrPart, ":") {
 		return false
 	}
 	octets := strings.Split(addrPart, ".")

@@ -231,6 +231,61 @@ func TestParallelReturnFailurePreservesWorkingStateWhenBusy(t *testing.T) {
 	}
 }
 
+func TestParallelUnavailableCoordinator(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"offline", "quota", "busy", "stopped"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newParallelFailureFixture(t)
+			// Allow delivery so an accidental dispatch cannot look like a readiness failure.
+			if _, err := f.rawDB.Exec("DROP TRIGGER test_reject_handoff_enqueue"); err != nil {
+				t.Fatal(err)
+			}
+			f.eng.SetAgentReadinessResolver(func(_ context.Context, agents []store.Agent) []store.Agent {
+				for i := range agents {
+					if agents[i].ID == "codex" {
+						agents[i].RuntimeUnavailable = mode != "quota"
+						agents[i].QuotaExhausted = mode == "quota"
+					}
+				}
+				return agents
+			})
+			f.eng.mu.Lock()
+			switch mode {
+			case "busy":
+				f.eng.slots[slotKey{f.sub.ID, "other"}] = &agentSlot{busy: true}
+			case "stopped":
+				f.eng.slotCoord.topicStopEpoch[f.sub.ID]++
+			}
+			f.eng.mu.Unlock()
+			f.runGroup(t, "codex")
+			f.eng.Wait()
+			if pending, err := f.st.GetTopicQueueState(t.Context(), f.sub.ID); err != nil || len(pending.Items) != 0 || f.pendingFinals() != 0 {
+				t.Fatalf("unexpected pending work: %+v err=%v", pending, err)
+			}
+			notices := f.countFailureNotices(t)
+			summary := findSystemSummary(mustMessages(t, f.st, f.sub.ID))
+			tp := mustGetTopic(t, f.st, f.sub.ID)
+			success, failure := f.sourceReceipts(t)
+			if mode == "stopped" {
+				if notices != 0 || summary != "" || success != 0 || failure != 0 || tp.Status != store.TopicIdle {
+					t.Fatalf("stopped group: status=%s notices=%d summary=%q parent success=%d failure=%d", tp.Status, notices, summary, success, failure)
+				}
+				return
+			}
+			if notices != 1 || success != 0 || !strings.Contains(summary, "@gemini 成功") || !strings.Contains(summary, "@claude 成功") || strings.Contains(summary, "交由") {
+				t.Fatalf("status=%s notices=%d parent success=%d failure=%d summary=%q", tp.Status, notices, success, failure, summary)
+			}
+			if mode == "busy" {
+				if tp.Status != store.TopicWorking || failure != 0 || tp.ReturnTopicID != f.src.ID {
+					t.Fatal("concurrent work lost its status or return hook")
+				}
+			} else if tp.Status != store.TopicError || failure != 1 || tp.ReturnTopicID != "" {
+				t.Fatalf("expected one error return, got status=%s failure=%d hook=%q", tp.Status, failure, tp.ReturnTopicID)
+			}
+		})
+	}
+}
+
 // TestParallelGroupNormalSuccessReleasesAndReturns proves the success path still
 // settles, releases the count to zero, and consumes the success return hook once.
 func TestParallelGroupNormalSuccessReleasesAndReturns(t *testing.T) {

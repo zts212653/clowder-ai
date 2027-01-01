@@ -4,7 +4,7 @@
   width: min(640px, 92vw);
   max-height: 84vh;
   background: var(--paper);
-  border-radius: 14px;
+  border-radius: var(--r-lg);
   box-shadow: var(--shadow-pop);
   display: flex;
   flex-direction: column;
@@ -12,7 +12,7 @@
 }
 
 .lib-modal-head {
-  padding: 13px 16px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -44,7 +44,7 @@
 .lib-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .lib-field.is-full {
@@ -52,7 +52,7 @@
 }
 
 .lib-field label {
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   font-weight: 500;
 }
@@ -60,8 +60,8 @@
 .lib-pre {
   margin: 0;
   font-family: var(--font-code);
-  font-size: 0.85714rem;
-  line-height: 1.65;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--ink);
@@ -70,13 +70,13 @@
 .lib-guide-steps {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .lib-guide-step {
   display: flex;
   align-items: flex-start;
-  gap: 11px;
+  gap: 12px;
 }
 
 .lib-step-badge {
@@ -86,11 +86,11 @@
   border-radius: 50%;
   background: var(--subtle);
   color: var(--ink-2);
-  font-size: 0.82143rem;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: 500;
   display: inline-grid;
   place-items: center;
-  margin-top: 1px;
+  margin-top: 2px;
 }
 
 .lib-step-badge.is-done {
@@ -103,12 +103,12 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .lib-guide-step-title {
-  font-size: 0.92857rem;
-  font-weight: 600;
+  font-size: var(--text-md);
+  font-weight: 500;
   color: var(--ink-strong);
 }
 
@@ -117,12 +117,12 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding-bottom: 10px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--hairline);
 }
 
 .lib-guide-browsers-label {
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   flex: none;
 }
@@ -137,13 +137,13 @@
 .lib-guide-browser-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
+  gap: 6px;
+  padding: 4px 12px;
   border-radius: 999px;
   border: 1px solid var(--hairline);
   background: transparent;
   color: var(--ink-2);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   cursor: pointer;
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
@@ -169,7 +169,7 @@
 }
 
 .lib-guide-browser-meta {
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   color: var(--green);
 }
 
@@ -184,12 +184,12 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 6px;
-  border-radius: 5px;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
   border: none;
   background: var(--subtle);
   color: var(--ink-2);
-  font-size: 0.82143rem;
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 
@@ -203,14 +203,14 @@
   justify-content: space-between;
   gap: 8px;
   margin: 4px 0 6px;
-  padding: 5px 6px 5px 10px;
-  border-radius: 8px;
+  padding: 4px 6px 4px 12px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--hairline);
   background: var(--subtle);
 }
 
 .lib-guide-url-text {
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   color: var(--ink-strong);
   user-select: all;
   -webkit-user-select: all;

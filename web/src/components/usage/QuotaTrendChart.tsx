@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { UsageQuotaCard } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { buildQuotaTrendModel, trendReading, type TrendRange } from "../../lib/quotaTrend";
@@ -12,16 +12,17 @@ interface Props {
   card: UsageQuotaCard;
   showRemaining: boolean;
   nowMs: number;
+  foot?: ReactNode;
 }
 
-export function QuotaTrendChart({ card, showRemaining, nowMs }: Props) {
+export function QuotaTrendChart({ card, showRemaining, nowMs, foot }: Props) {
   const { L } = useI18n();
   const [open, setOpen] = useState(false);
   const [range, setRange] = useState<TrendRange>("cycle");
   const [group, setGroup] = useState<string>();
   const [hover, setHover] = useState<{ x: number; y: number }>();
   const numeric = (card.windows ?? []).filter(w => !w.display && Number.isFinite(w.usedPercent));
-  if (!numeric.length) return null;
+  if (!numeric.length) return foot;
   const groups = [...new Set(numeric.map(w => w.group ?? ""))];
   const current = group !== undefined && groups.includes(group) ? group : groups[0];
   const windows = numeric.filter(w => (w.group ?? "") === current);
@@ -86,14 +87,15 @@ export function QuotaTrendChart({ card, showRemaining, nowMs }: Props) {
           {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           {showRemaining ? L("剩余额度走势", "Quota trend") : L("已用额度走势", "Usage trend")}
         </button>
-        {open && <div>{ranges.map(r => <button type="button" key={r} aria-pressed={range === r}
-          onClick={() => setRange(r)}>{labels[r]}</button>)}</div>}
+        {open ? <div>{ranges.map(r => <button type="button" key={r} aria-pressed={range === r}
+          onClick={() => setRange(r)}>{labels[r]}</button>)}</div> : foot}
       </div>
       {open && groups.length > 1 && <div className="quota-trend-groups">
         {groups.map(g => <button type="button" key={g} aria-pressed={g === current}
           onClick={() => setGroup(g)}>{g || L("其他", "Other")}</button>)}
       </div>}
       {model && renderPlot(model)}
+      {open && foot}
     </div>
   );
 }

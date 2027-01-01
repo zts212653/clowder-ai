@@ -33,6 +33,7 @@ export function useSidebarNavigation(
   listRef: RefObject<HTMLDivElement | null>,
   locateTopicRef: MutableRefObject<LocateSidebarTopic | null> | undefined,
   allowSelection: boolean,
+  hidden: boolean,
 ) {
   const lastSelection = useRef<SidebarSelectionKey | null>(null);
   const { selectedTopicId, useProjectGroups, locate, target, setLocate } = state;
@@ -49,8 +50,9 @@ export function useSidebarNavigation(
 
   useImperativeHandle(locateTopicRef, () => state.requestLocateTopic, [state.requestLocateTopic]);
 
-  // Scroll on navigation or explicit reveal only. Background updates may change the visible anchor.
+  // Scroll on navigation or explicit reveal only. A hidden list must wait until it is visible.
   useLayoutEffect(() => {
+    if (hidden) return;
     const next = { selectedId, useProjectGroups };
     const auto = shouldAutoRevealSelection(lastSelection.current, next);
     if (lastSelection.current?.selectedId !== selectedId) clearHighlight();
@@ -93,7 +95,7 @@ export function useSidebarNavigation(
       timer.current = window.setTimeout(clearHighlight, 1500);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [selectedId, useProjectGroups, locate, hasTarget, clearHighlight, setLocate]);
+  }, [selectedId, useProjectGroups, locate, hasTarget, clearHighlight, setLocate, hidden]);
 }
 
 export function useSidebarFeedback({

@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Agent, UsageLedgerResponse } from "../../lib/api";
+import { getFonts, subscribeFonts } from "../../lib/fontPrefs";
 import { useI18n } from "../../lib/i18n";
 import {
   bucketTime,
@@ -53,7 +54,7 @@ function SplitTrendHeader({
         </div>
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span style={{ fontSize: "0.82143rem", color: "var(--ink-3)" }}>{L("拆分维度", "Group by")}</span>
+        <span className="usage-chart-sub">{L("拆分维度", "Group by")}</span>
         <div className="seg">
           {([["model", L("模型", "Model")], ["agent", L("成员", "Member")], ["project", L("项目", "Project")]] as const).map(([id, lbl]) => (
             <button key={id} type="button" className={`seg-btn${splitBy === id ? " is-active" : ""}`} onClick={() => onChangeSplitBy(id)}>{lbl}</button>
@@ -206,7 +207,7 @@ export function SplitTrendSection({
 }: SplitTrendSectionProps) {
   const buckets = ledger.buckets;
   const series = useMemo(
-    () => trendSeries(ledger.series, metric).map((s, i) => ({ ...s, color: s.color || SERIES_PALETTE[i % SERIES_PALETTE.length] })),
+    () => trendSeries(ledger.series, metric).map((s, i) => ({ ...s, color: (s.isOther && s.color) || SERIES_PALETTE[i % SERIES_PALETTE.length] })),
     [ledger.series, metric],
   );
   const plot = useRef<HTMLDivElement>(null);
@@ -243,7 +244,13 @@ export function SplitTrendSection({
   );
   const format = (v: number) => (metric === "cost" ? fmtMoney(v, currency, usdToCny) : metric === "tokens" ? fmtNum(v) : fmtExact(v));
   const axis = (v: number) => (metric === "cost" ? format(v) : fmtNum(v));
-  const left = Math.max(42, ...ticks.map((t) => axis(t).length * 7 + 10));
+  const fonts = useSyncExternalStore(subscribeFonts, getFonts, getFonts);
+  const [tickWidth, setTickWidth] = useState(0);
+  useLayoutEffect(() => {
+    const labels = plot.current!.querySelectorAll<SVGTextElement>('text[text-anchor="end"]');
+    setTickWidth(Math.max(0, ...Array.from(labels, (label) => label.getComputedTextLength())));
+  }, [ticks, metric, currency, usdToCny, fonts]);
+  const left = Math.max(42, tickWidth + 14);
   const width = Math.max(1, size.width - left - 6);
   const bottom = Math.max(10, size.height - 22);
   const slot = width / buckets.length;
@@ -255,7 +262,7 @@ export function SplitTrendSection({
   const tipLeft = anchor + 12 + tipWidth <= size.width ? anchor + 12 : Math.max(0, anchor - tipWidth - 12);
 
   return (
-    <section className="usage-card">
+    <section className="unit-box">
       <SplitTrendHeader
         metric={metric} onChangeMetric={onChangeMetric} style={style}
         onChangeStyle={onChangeStyle} splitBy={splitBy} onChangeSplitBy={onChangeSplitBy}

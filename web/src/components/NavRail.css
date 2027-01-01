@@ -1,15 +1,20 @@
 /* Slim Left Navigation Rail (44px) — workspace tools, plugins & settings */
 
 .nav-rail {
-  width: 44px;
+  width: 43px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   padding: 2px 6px 2px 0;
+  user-select: none;
+}
+
+/* Only the sidebar needs a divider; next to the main card, the card edge separates the rail. */
+.nav-rail.is-divided {
+  width: 44px;
   margin-right: 6px;
   border-right: 1px solid var(--hairline);
-  user-select: none;
 }
 
 .nav-rail-tools {
@@ -47,7 +52,7 @@
   position: relative;
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: var(--r-md);
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -67,7 +72,7 @@
   box-shadow: var(--shadow-island);
 }
 
-/* Stay inside the 44px rail (38px content width) so overflow-x: hidden never clips the ring. */
+/* Stay inside the rail (37px content width) so overflow-x: hidden never clips the ring. */
 .nav-rail-btn:focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: -1px;
@@ -89,9 +94,9 @@
   border-radius: 999px;
   background: var(--blue-solid);
   color: var(--blue-on-solid);
-  font-size: 0.71429rem;
+  font-size: var(--text-xs);
   font-weight: 600;
-  line-height: 1;
+  line-height: 1.25;
   display: inline-flex;
   align-items: center;
   justify-content: center;
