@@ -143,14 +143,14 @@ func (m *claudeStreamMessage) contentBlocks() []claudeContentBlock {
 }
 
 type claudeStreamRateLimit struct {
-	RateLimitType      string  `json:"rateLimitType"`
-	RateLimitTypeSnake string  `json:"rate_limit_type"`
-	Utilization        float64 `json:"utilization"`
-	ResetsAt           int64   `json:"resetsAt"`
-	ResetsAtSnake      int64   `json:"resets_at"`
-	Status             string  `json:"status"`
-	IsUsingOverage     *bool   `json:"isUsingOverage"`
-	IsUsingOverageSnk  *bool   `json:"is_using_overage"`
+	RateLimitType      string   `json:"rateLimitType"`
+	RateLimitTypeSnake string   `json:"rate_limit_type"`
+	Utilization        *float64 `json:"utilization"`
+	ResetsAt           int64    `json:"resetsAt"`
+	ResetsAtSnake      int64    `json:"resets_at"`
+	Status             string   `json:"status"`
+	IsUsingOverage     *bool    `json:"isUsingOverage"`
+	IsUsingOverageSnk  *bool    `json:"is_using_overage"`
 }
 
 func newClaudeStreamParser() *claudeStreamParser {
@@ -227,6 +227,13 @@ func (p *claudeStreamParser) handleRateLimitEvent(rl *claudeStreamRateLimit) {
 	if kind == "" {
 		kind = strings.TrimSpace(rl.RateLimitTypeSnake)
 	}
+	// "allowed" frames name a window but omit utilization. Absent is not 0%, so drop the window.
+	var utilization float64
+	if rl.Utilization != nil {
+		utilization = *rl.Utilization
+	} else {
+		kind = ""
+	}
 	resetsAt := rl.ResetsAt
 	if resetsAt == 0 {
 		resetsAt = rl.ResetsAtSnake
@@ -238,7 +245,7 @@ func (p *claudeStreamParser) handleRateLimitEvent(rl *claudeStreamRateLimit) {
 	if (kind != "" || overage != nil) && p.onRateLimit != nil {
 		p.onRateLimit(ClaudeRateLimitInfo{
 			RateLimitType:  kind,
-			Utilization:    rl.Utilization,
+			Utilization:    utilization,
 			ResetsAt:       resetsAt,
 			Status:         strings.TrimSpace(rl.Status),
 			IsUsingOverage: overage,

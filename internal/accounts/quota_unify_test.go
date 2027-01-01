@@ -281,8 +281,20 @@ func TestClaudePassiveHostOnlyAndRateLimitKeepsTimestamp(t *testing.T) {
 		t.Fatal("missing host observer")
 	}
 	observe(clowderruntime.ClaudeRateLimitInfo{RateLimitType: "five_hour", Utilization: 0.32})
+	var first time.Time
+	for _, a := range m.Snapshot().Accounts {
+		if a.ID == host.ID && a.Quota != nil && a.Quota.ReadAt != nil {
+			first = *a.Quota.ReadAt
+		}
+	}
+	var notified []AccountView
+	m.SetQuotaObserver(func(_ context.Context, batch []AccountView) { notified = append(notified, batch...) })
 	active := true
 	observe(clowderruntime.ClaudeRateLimitInfo{IsUsingOverage: &active})
+	if len(notified) != 1 || notified[0].Quota == nil || len(notified[0].Quota.Windows) != 0 {
+		t.Fatalf("event without a reading must notify without windows to record: %+v", notified)
+	}
+	m.SetQuotaObserver(nil)
 	for _, a := range m.Snapshot().Accounts {
 		if a.ID == host.ID && (a.Quota == nil || len(a.Quota.Windows) != 2 || a.Quota.Windows[1].Display == "") {
 			t.Fatal("overage not visible")
@@ -299,8 +311,8 @@ func TestClaudePassiveHostOnlyAndRateLimitKeepsTimestamp(t *testing.T) {
 			stamp = a.Quota.ReadAt
 		}
 	}
-	if stamp == nil {
-		t.Fatal("missing host reading")
+	if stamp == nil || !stamp.Equal(first) {
+		t.Fatalf("event without a reading must keep the last one and its timestamp: %v, want %v", stamp, first)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }))
 	defer srv.Close()
