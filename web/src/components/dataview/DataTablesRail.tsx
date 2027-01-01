@@ -7,6 +7,9 @@ import { PaneResizer, useObservedParentWidth, usePersistedPaneWidth } from "../.
 import { formatBytes, formatUpdatedTime } from "./dataViewUtils";
 import { SearchField } from "../../ui/SearchField";
 
+/** Below this the whole list is visible at a glance, so a filter would only take up space. */
+const TABLE_FILTER_MIN = 9;
+
 export interface DataTablesRailProps {
   overview: CommonsOverview;
   selectedTable: string;
@@ -20,7 +23,7 @@ function DataRailGroup({
   selectedTable,
   onSelectTable,
 }: {
-  label: string;
+  label?: string;
   kind: "table" | "view";
   items: CommonsOverview["tables"];
   selectedTable: string;
@@ -31,10 +34,7 @@ function DataRailGroup({
   const Icon = kind === "table" ? Table2 : Eye;
   return (
     <>
-      <div className="data-group-label">
-        <span>{label}</span>
-        <span>{items.length}</span>
-      </div>
+      {label && <div className="data-group-label">{label}</div>}
       {items.map((t) => (
         <button
           key={t.name}
@@ -74,6 +74,8 @@ export function DataTablesRail({ overview, selectedTable, onSelectTable }: DataT
     };
   }, [overview.tables, tableFilter]);
 
+  const grouped = new Set(overview.tables.map((t) => t.type)).size > 1;
+
   const railRef = useRef<HTMLElement>(null);
   const parentWidth = useObservedParentWidth(railRef);
   const rail = usePersistedPaneWidth(
@@ -96,31 +98,32 @@ export function DataTablesRail({ overview, selectedTable, onSelectTable }: DataT
       />
       <div className="data-rail-head">
         <span className="data-title">{L("数据表", "Tables")}</span>
-        <span className="data-meta">{L(`${overview.tables.length} 项`, `${overview.tables.length}`)}</span>
       </div>
 
-      <div className="data-rail-search">
-        <SearchField
-          variant="subtle"
-          size="sm"
-          fullWidth
-          value={tableFilter}
-          onChange={setTableFilter}
-          placeholder={L("筛选表名...", "Filter tables…")}
-          ariaLabel={L("筛选表名", "Filter tables")}
-        />
-      </div>
+      {(overview.tables.length >= TABLE_FILTER_MIN || tableFilter) && (
+        <div className="data-rail-search">
+          <SearchField
+            variant="subtle"
+            size="sm"
+            fullWidth
+            value={tableFilter}
+            onChange={setTableFilter}
+            placeholder={L("筛选表名...", "Filter tables…")}
+            ariaLabel={L("筛选表名", "Filter tables")}
+          />
+        </div>
+      )}
 
       <div className="data-rail-list">
         <DataRailGroup
-          label={L("表", "Tables")}
+          label={grouped ? L("表", "Tables") : undefined}
           kind="table"
           items={filteredTables}
           selectedTable={selectedTable}
           onSelectTable={onSelectTable}
         />
         <DataRailGroup
-          label={L("视图", "Views")}
+          label={grouped ? L("视图", "Views") : undefined}
           kind="view"
           items={filteredViews}
           selectedTable={selectedTable}

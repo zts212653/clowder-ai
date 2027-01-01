@@ -35,9 +35,11 @@ interface SchedulesViewProps {
 }
 
 function SchedulesTopbar({
-  schedulesCount, activeCount, saveState, saveError, unimportedPaseoCount, importing, onImportPaseo, onStartNew,
+  schedulesCount, showActions, activeCount, saveState, saveError, unimportedPaseoCount, importing, onImportPaseo, onStartNew,
 }: {
   schedulesCount: number;
+  /** Off on the empty page, whose own buttons do the same. */
+  showActions: boolean;
   activeCount: number;
   saveState: "idle" | "saving" | "saved" | "error";
   saveError: string;
@@ -50,19 +52,21 @@ function SchedulesTopbar({
   return (
     <PageHeader
       title={L("定时任务", "Schedules")}
-      meta={schedulesCount > 0 ? L(`${activeCount} / ${schedulesCount} 项启用中`, `${activeCount} / ${schedulesCount} active`) : L("共 0 项", "0 schedules")}
+      meta={schedulesCount > 0 ? L(`${activeCount} / ${schedulesCount} 项启用中`, `${activeCount} / ${schedulesCount} active`) : undefined}
     >
       {saveState === "saving" && <span className="sched-save-pill">{L("保存中…", "Saving…")}</span>}
       {saveState === "saved" && <span className="sched-save-pill is-ok"><Check size={12} /><span>{L("已自动保存", "Saved")}</span></span>}
       {saveState === "error" && <span className="sched-save-pill is-error" title={saveError}>{saveError}</span>}
-      {unimportedPaseoCount > 0 && (
+      {showActions && unimportedPaseoCount > 0 && (
         <button type="button" className="btn btn-sm" disabled={importing} onClick={onImportPaseo}>
           {L(`导入 Paseo (${unimportedPaseoCount})`, `Import Paseo (${unimportedPaseoCount})`)}
         </button>
       )}
-      <button type="button" className="btn primary btn-sm" onClick={onStartNew}>
-        <Plus size={14} /><span>{L("新建定时任务", "New Schedule")}</span>
-      </button>
+      {showActions && (
+        <button type="button" className="btn primary btn-sm" onClick={onStartNew}>
+          <Plus size={14} /><span>{L("新建定时任务", "New Schedule")}</span>
+        </button>
+      )}
     </PageHeader>
   );
 }
@@ -133,12 +137,6 @@ function SchedulesEmptyDetail({
     <div className="empty-stage">
       <div className="empty-stage-ico"><Clock size={20} /></div>
       <div className="empty-stage-title">{L("还没有定时任务", "No schedules yet")}</div>
-      <div className="empty-stage-desc">
-        {L(
-          "到点后会自动往对应话题发送指令并唤醒成员，运行中在左栏亮蓝点、完成后亮未读提醒。",
-          "Sends prompts and wakes members in the target topic on schedule — shows a live dot while running and an unread badge when done.",
-        )}
-      </div>
       <div className="sched-inset-ctrl">
         {unimportedPaseoCount > 0 && (
           <button type="button" className="btn btn-sm" onClick={onImportPaseo}>
@@ -248,7 +246,7 @@ export function SchedulesView({
   return (
     <section className="sched-island" aria-label={L("定时任务", "Schedules")}>
       <SchedulesTopbar
-        schedulesCount={schedules.length} activeCount={activeCount} saveState={editor.saveState}
+        schedulesCount={schedules.length} showActions={schedules.length > 0 || Boolean(draft)} activeCount={activeCount} saveState={editor.saveState}
         saveError={editor.saveError} unimportedPaseoCount={unimportedPaseoCount}
         importing={editor.importing} onImportPaseo={() => void editor.handleImportPaseo()} onStartNew={editor.handleStartNew}
       />

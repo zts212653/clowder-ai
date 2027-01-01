@@ -403,7 +403,6 @@ function CommonsDataView({
   const data = useCommonsData({ mode, refreshRevision, onTableCountChange, onFlashLabel: prefs.flashLabel });
   const view = useCommonsViewDerived(data);
 
-  const loading = data.overviewLoading && !data.overview;
   const { stale, blank } = describeReadFailure({
     mode, selectedTable: data.selectedTable,
     hasOverview: Boolean(data.overview), overviewErr: data.overviewErr,
@@ -419,15 +418,12 @@ function CommonsDataView({
         text: <>{L("刷新失败", "Refresh failed")}<span className="data-live-kept">{L("（保留旧值）", " (cached)")}</span></>,
         title: L(`刷新失败（保留旧值）：${stale}`, `Refresh failed (cached): ${stale}`),
       }
-    : {
-        tone: prefs.localUpdatedLabel ? " is-updated" : "",
-        dot: loading ? " is-idle" : "",
-        text: loading ? L("正在读取…", "Loading…") : prefs.localUpdatedLabel ?? L("自动同步中", "Live sync"),
-        title: L("共享 SQLite · 只读，监听 workspace.db 变更自动刷新", "Shared SQLite, read-only. Watches workspace.db for live updates"),
-      };
+    : prefs.localUpdatedLabel
+      ? { tone: " is-updated", dot: "", text: prefs.localUpdatedLabel, title: undefined }
+      : null;
   const headerActions = actionsSlot && createPortal(
     <>
-      {!blank && (
+      {!blank && livePill && (
         <span className={`data-live-pill${livePill.tone}`} title={livePill.title}>
           <span className={`data-live-dot${livePill.dot}`} /><span>{livePill.text}</span>
         </span>

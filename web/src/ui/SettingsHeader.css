@@ -81,6 +81,17 @@
   max-width: 100%;
 }
 
+/* A switch resting in its normal state waits until the header is hovered or focused. */
+@media (hover: hover) {
+  .settings-head .is-hover-only {
+    transition: opacity 120ms ease;
+  }
+
+  .settings-head:not(:hover, :has(:focus-visible)) .is-hover-only {
+    opacity: 0;
+  }
+}
+
 @media (max-width: 680px) {
   .settings-head {
     min-height: 48px;

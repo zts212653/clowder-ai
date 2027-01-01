@@ -11,7 +11,6 @@ interface CompanionMemoriesListProps {
   memories: CompanionMemory[];
   recentSet: Set<string>;
   catFilter: string;
-  mainAgentUnavailable?: boolean;
   onCatFilterChange: (next: string) => void;
   onSelectMemory: (id: string) => void;
   onToggleVisPopover: (id: string) => void;
@@ -22,7 +21,6 @@ function CompanionMemoryRow({
   agents,
   agentById,
   isFresh,
-  mainAgentUnavailable,
   onSelectMemory,
   onToggleVisPopover,
 }: {
@@ -30,7 +28,6 @@ function CompanionMemoryRow({
   agents: Agent[];
   agentById: Map<string, Agent>;
   isFresh: boolean;
-  mainAgentUnavailable?: boolean;
   onSelectMemory: (id: string) => void;
   onToggleVisPopover: (id: string) => void;
 }) {
@@ -56,7 +53,7 @@ function CompanionMemoryRow({
     >
       <div className="comp-mem-top">
         <div className="comp-mem-left">
-          <span className="comp-mem-title">{mem.title}</span>
+          <span className={`comp-mem-title${len === 0 ? " is-empty" : ""}`}>{mem.title}</span>
           {isFresh && <span className="comp-fresh-pill">{L("刚更新", "Updated")}</span>}
           {mem.syncCli && (
             <span className="comp-meta-ico" title={L("已同步到外部 CLI", "Synced to external CLIs")}>
@@ -80,7 +77,7 @@ function CompanionMemoryRow({
           </span>
           <button
             type="button"
-            className="comp-ava-stack"
+            className={`comp-ava-stack${visIds.length === agents.length ? " is-everyone" : ""}`}
             title={L("点击调整可见成员", "Click to adjust visible members")}
             onClick={() => onToggleVisPopover(mem.id)}
           >
@@ -98,13 +95,7 @@ function CompanionMemoryRow({
           </button>
         </div>
       </div>
-      <div className={`comp-mem-preview${len === 0 ? " is-empty" : ""}`}>
-        {len === 0
-          ? mainAgentUnavailable
-            ? L("主猫未就绪，自动整理已暂停", "Main Cat isn't ready — auto-organize paused")
-            : L("暂无记录", "No notes yet")
-          : mem.content}
-      </div>
+      {len > 0 && <div className="comp-mem-preview">{mem.content}</div>}
     </div>
   );
 }
@@ -116,20 +107,11 @@ export function CompanionMemoriesList({
   memories,
   recentSet,
   catFilter,
-  mainAgentUnavailable,
   onCatFilterChange,
   onSelectMemory,
   onToggleVisPopover,
 }: CompanionMemoriesListProps) {
   const { L } = useI18n();
-  const filterStatusLabel =
-    catFilter === "all"
-      ? L(`全部 · ${totalCount}`, `All · ${totalCount}`)
-      : L(
-          `${agentById.get(catFilter)?.displayName ?? catFilter}可见 ${memories.length} / ${totalCount}`,
-          `Visible to ${agentById.get(catFilter)?.displayName ?? catFilter}: ${memories.length} / ${totalCount}`,
-        );
-
   return (
     <>
       <div className="comp-catbar">
@@ -153,13 +135,8 @@ export function CompanionMemoriesList({
               <AgentAvatar agent={ag} size={AVATAR_SIZE.control} />
             </button>
           ))}
-        </div>
-        <div className="comp-catbar-status">
-          <span>{filterStatusLabel}</span>
           {catFilter !== "all" && (
-            <button type="button" className="comp-tiny-btn" onClick={() => onCatFilterChange("all")}>
-              {L("重置", "Reset")}
-            </button>
+            <span className="comp-catbar-count">{L(`可见 ${memories.length} / ${totalCount}`, `${memories.length} / ${totalCount} visible`)}</span>
           )}
         </div>
       </div>
@@ -172,7 +149,6 @@ export function CompanionMemoriesList({
             agents={agents}
             agentById={agentById}
             isFresh={recentSet.has(mem.id)}
-            mainAgentUnavailable={mainAgentUnavailable}
             onSelectMemory={onSelectMemory}
             onToggleVisPopover={onToggleVisPopover}
           />

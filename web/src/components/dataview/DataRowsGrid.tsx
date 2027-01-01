@@ -33,6 +33,8 @@ function DataGridFooter({
 }) {
   const { L } = useI18n();
   const totalRows = rowsPage?.totalRows ?? 0;
+  // Keep the pager while paged past the end, or a shrinking table would strand the user on an empty page.
+  if (totalRows <= PAGE_SIZE && offset === 0 && !debouncedQuery) return null;
   const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
   const totalPages = Math.max(1, Math.ceil(totalRows / PAGE_SIZE));
   const rangeStart = totalRows === 0 ? 0 : offset + 1;
@@ -102,11 +104,11 @@ export function DataRowsGrid({
                   <th
                     key={col.name}
                     className={idx === 0 ? "data-sticky-col" : undefined}
+                    title={col.type || undefined}
                     onClick={() => onSort(col.name)}
                   >
                     <span className="data-th-inner">
                       <span>{col.name}</span>
-                      {col.type && <span className="data-th-type">{col.type}</span>}
                       {isSorted && (sortDir === "asc" ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
                     </span>
                   </th>

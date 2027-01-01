@@ -326,7 +326,7 @@ function CompanionPanelHeader({
           onClick={onSelectMemories}
         >
           <span>{L("记忆", "Memory")}</span>
-          <span className="scene-tab-count">{memoriesCount}</span>
+          {memoriesCount > 0 && <span className="scene-tab-count">{memoriesCount}</span>}
         </button>
         <button
           type="button"
@@ -336,7 +336,7 @@ function CompanionPanelHeader({
           onClick={onSelectLoops}
         >
           <span>{L("挂念", "Follow-ups")}</span>
-          <span className="scene-tab-count">{pendingLoopsCount}</span>
+          {pendingLoopsCount > 0 && <span className="scene-tab-count">{pendingLoopsCount}</span>}
         </button>
         <button
           type="button"
@@ -521,7 +521,6 @@ function CompanionPanelBody(p: CompanionPanelBodyProps) {
           memories={p.filteredMemories}
           recentSet={p.recentSet}
           catFilter={p.catFilter}
-          mainAgentUnavailable={p.mainAgentUnavailable}
           onCatFilterChange={p.onCatFilterChange}
           onSelectMemory={p.onSelectMemory}
           onToggleVisPopover={p.onToggleVisPopover}

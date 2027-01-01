@@ -173,7 +173,7 @@ export function DataToolbar({
           />
         )}
 
-        {activeTableSummary && (
+        {!railOpen && activeTableSummary && (
           <span className="data-meta">{activeTableSummary.rowCount >= 0 ? L(`${activeTableSummary.rowCount} 行`, `${activeTableSummary.rowCount} rows`) : L("异常", "Error")}</span>
         )}
 

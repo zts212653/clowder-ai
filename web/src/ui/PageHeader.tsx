@@ -72,7 +72,7 @@ export function PageHeaderTabs<T extends string>({ ariaLabel, items, value, onCh
             onClick={() => onChange(item.id)}
           >
             {item.label}
-            {item.count !== undefined && <span className="page-head-count">{item.count}</span>}
+            {!!item.count && <span className="page-head-count">{item.count}</span>}
           </button>
         );
       })}
