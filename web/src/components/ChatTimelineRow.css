@@ -101,9 +101,15 @@
   max-width: 100%;
 }
 
-.msg-peer-mention-btn {
+.msg-speaker-avatar {
   display: inline-flex;
-  align-items: center;
+}
+
+.msg-speaker-avatar > .agent-avatar-wrap {
+  margin-top: 1px;
+}
+
+.msg-peer-mention-btn {
   padding: 0;
   border-radius: 999px;
   cursor: pointer;

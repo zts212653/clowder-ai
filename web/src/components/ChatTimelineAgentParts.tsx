@@ -53,7 +53,7 @@ import { SystemMessageNotice } from "./SystemMessageNotice";
 
 export function AgentMessageHeader({
   m,
-  ag,
+  sender,
   isLead,
   msgRuntime,
   isWaitingFirstToken,
@@ -63,7 +63,7 @@ export function AgentMessageHeader({
   autoAllowBadge,
 }: {
   m: Message;
-  ag?: Agent;
+  sender: React.ReactNode;
   isLead: boolean;
   msgRuntime: ReturnType<typeof resolveMessageRuntime>;
   isWaitingFirstToken: boolean;
@@ -76,7 +76,7 @@ export function AgentMessageHeader({
   return (
     <div className="msg-agent-head">
       <div className="msg-agent-head-left">
-        <span className="msg-sender">{ag?.displayName ?? m.senderName ?? m.agentId}</span>
+        {sender}
         {autoAllowBadge}
         <MessageTime iso={m.createdAt} className="msg-meta" />
         <TurnElapsed message={m} startMs={agentStartMs} />

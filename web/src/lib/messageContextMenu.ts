@@ -41,9 +41,13 @@ export interface BuildMessageContextMenuInput {
   actions: MessageContextMenuActions;
 }
 
-function resolveMessageMentionHandle(
+/**
+ * The `@` handle for whoever sent this message, shared by the context menu and avatar/name clicks.
+ * Empty when a mention would reach nobody, e.g. the sender has left the group.
+ */
+export function resolveMessageMentionHandle(
   classified: ReturnType<typeof classifyTimelineMessage>,
-  message: Message,
+  message: Pick<Message, "agentId">,
   input: Pick<
     BuildMessageContextMenuInput,
     "agentMap" | "mentionAgents" | "groupMembers" | "activeGroup" | "myDeviceId"
@@ -65,7 +69,7 @@ function resolveMessageMentionHandle(
     return formatGroupHumanMentionHandle(ownerTag);
   }
 
-  if (classified.kind === "group_cat") {
+  if (classified.kind === "group_cat" && classified.group.deviceId !== input.myDeviceId) {
     const prefix = `${GROUP_REMOTE_CAT_ID_PREFIX}${classified.group.deviceId}:`;
     const catId = classified.group.catAgent.id?.trim() ?? "";
     const exactId = catId && !catId.startsWith("remote-") ? `${prefix}${catId}` : "";
@@ -86,11 +90,20 @@ function resolveMessageMentionHandle(
     return matched?.name.trim() ?? "";
   }
 
-  if (classified.kind === "agent" && message.agentId) {
-    const mentionMatch = input.mentionAgents?.find((a) => a.id === message.agentId);
+  // My own cat: a reply is an agent message, a CLI group send arrives as a group event.
+  const myCatId =
+    classified.kind === "group_cat"
+      ? classified.group.catAgent.id
+      : classified.kind === "agent"
+        ? message.agentId
+        : "";
+  if (myCatId) {
+    // The backend only wakes my cats that are in this group.
+    if (input.activeGroup && !input.activeGroup.myCatIds.includes(myCatId)) return "";
+    const mentionMatch = input.mentionAgents?.find((a) => a.id === myCatId);
     if (mentionMatch?.name.trim()) return mentionMatch.name.trim();
     if (!input.activeGroup) {
-      const ag = input.agentMap.get(message.agentId);
+      const ag = input.agentMap.get(myCatId);
       return ag?.name.trim() || "";
     }
   }
