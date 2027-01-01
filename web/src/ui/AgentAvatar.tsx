@@ -516,12 +516,14 @@ interface AgentAvatarProps {
   size: AvatarSizeTier;
   agent?: Pick<Agent, "displayName" | "name" | "avatar" | "color" | "adapter">;
   showHarnessCorner?: boolean;
+  shape?: "rounded" | "circle";
 }
 
 export function AgentAvatar({
   agent,
   size,
   showHarnessCorner,
+  shape = "rounded",
 }: AgentAvatarProps) {
   const { uiStyle, presets } = useUIStyle();
   const [failedSrc, setFailedSrc] = useState("");
@@ -559,7 +561,7 @@ export function AgentAvatar({
   const shouldShowCorner =
     hasNonGlyphAvatar &&
     (showHarnessCorner !== undefined ? showHarnessCorner : size >= AVATAR_SIZE.list);
-  const radius = Math.max(6, Math.round(size * 0.27));
+  const radius = shape === "circle" ? "50%" : Math.max(6, Math.round(size * 0.27));
   const cornerSize = Math.max(11, Math.min(18, Math.round(size * 0.44)));
 
   return (
