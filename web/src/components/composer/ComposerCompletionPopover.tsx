@@ -50,7 +50,8 @@ function MentionCandidateRow({
       type="button"
       className={`mention-item${item.agent ? " is-member" : ""}${selected ? " is-selected" : ""}${quotaHint ? " is-quota-exhausted" : ""}`}
       title={itemTitle}
-      onMouseEnter={onHover}
+      // Rows can move under a stationary pointer when group presence changes.
+      onMouseMove={selected ? undefined : onHover}
       onMouseDown={(e) => {
         e.preventDefault();
         onSelect();

@@ -518,13 +518,14 @@ export function useComposerCompletion(args: UseComposerCompletionArgs) {
   const activeCount =
     activeKind === "mention" ? mentionCandidates.length : activeKind === "hash" ? hashCandidates.length : 0;
   // Presence can move a highlighted group member or cat while the menu is open.
+  const isGroupMention = isCatGroup && activeKind === "mention";
   const indexOf = (value: number | string) =>
     typeof value === "number" ? value : Math.max(0, mentionCandidates.findIndex((item) => item.id === value));
   const safeActiveIdx = activeCount > 0 ? Math.min(indexOf(highlight), activeCount - 1) : 0;
   const setActiveIdx = (next: number | ((index: number) => number)) => {
     setHighlight((prev) => {
       const index = typeof next === "function" ? next(indexOf(prev)) : next;
-      return isCatGroup && activeKind === "mention" ? mentionCandidates[index]?.id ?? 0 : index;
+      return isGroupMention ? mentionCandidates[index]?.id ?? 0 : index;
     });
   };
   const showUnmatchedMentionHint =
@@ -533,9 +534,10 @@ export function useComposerCompletion(args: UseComposerCompletionArgs) {
     mentionQuery.trim().length > 0 &&
     mentionCandidates.length === 0;
 
-  useEffect(() => {
-    setHighlight(0);
-  }, [effectiveTrigger?.kind, effectiveTrigger?.start, effectiveTrigger?.query]);
+  useLayoutEffect(() => {
+    // Pin the first result just like an arrow-key selection. A reorder alone must not reset it.
+    setActiveIdx(0);
+  }, [topicId, effectiveTrigger?.kind, effectiveTrigger?.start, effectiveTrigger?.query, isGroupMention]);
 
   useEffect(() => {
     const pop = popoverRef.current;
