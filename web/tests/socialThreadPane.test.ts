@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import ts from "typescript";
 import { makeTopic } from "./_helpers.ts";
+import {
+  DATA_RAIL_WIDTH_SPEC,
+  GROUP_INSPECTOR_WIDTH_SPEC,
+  SCENE_WIDTH_SPEC,
+  SCHED_RAIL_WIDTH_SPEC,
+  SIDEBAR_WIDTH_SPEC,
+  SOCIAL_RAIL_WIDTH_SPEC,
+  paneDragWidth,
+} from "../src/lib/paneWidth.ts";
 import {
   SOCIAL_THREAD_COLLAPSE_RAIL_BREAKPOINT_PX,
   SOCIAL_THREAD_WIDTH_SPEC,
@@ -10,12 +22,14 @@ import {
   collectDerivedPrivateTopics,
   countDerivedPrivateTopicsBySocialId,
   formatSourceMessageSnippet,
+  getSocialRailMaxWidth,
   getSocialThreadMaxWidth,
   pushMobileTopicPath,
   resolveActiveThreadTopicId,
   resolveDirectSocialPeerDeviceId,
   resolvePinnedThreadTopic,
   shouldCollapseSocialRailForThread,
+  shouldOverlaySocialThreadPane,
 } from "../src/lib/socialThreadPane.ts";
 
 test("collectDerivedPrivateTopics filters archived/social topics and sorts working & recent first", () => {
@@ -220,6 +234,8 @@ test("narrow viewport rail collapse and width clamping respect bounds", () => {
 
   assert.ok(getSocialThreadMaxWidth(1440, true) <= SOCIAL_THREAD_WIDTH_SPEC.maxWidth);
   assert.ok(getSocialThreadMaxWidth(1440, false) >= getSocialThreadMaxWidth(1440, true));
+  // Resizing the left social rail dynamically adjusts the right side pane's ceiling.
+  assert.ok(getSocialThreadMaxWidth(1440, true, 400) < getSocialThreadMaxWidth(1440, true, 240));
   assert.equal(getSocialThreadMaxWidth(500, true), SOCIAL_THREAD_WIDTH_SPEC.minWidth);
   assert.equal(getSocialThreadMaxWidth(0, true), SOCIAL_THREAD_WIDTH_SPEC.maxWidth);
 });
@@ -242,4 +258,103 @@ test("title, source snippet, and bring-back draft formatting handle edge inputs"
   assert.equal(appendBringBackDraftText("", "  查完了  "), "查完了");
   assert.equal(appendBringBackDraftText("先说结论：", "查完了"), "先说结论：\n\n查完了");
   assert.equal(appendBringBackDraftText("原草稿", "   "), "原草稿");
+});
+
+test("all persisted pane width specs have distinct keys, valid bounds, and symmetric drag directions", () => {
+  const specs = [
+    SIDEBAR_WIDTH_SPEC,
+    SCENE_WIDTH_SPEC,
+    SOCIAL_RAIL_WIDTH_SPEC,
+    GROUP_INSPECTOR_WIDTH_SPEC,
+    SCHED_RAIL_WIDTH_SPEC,
+    DATA_RAIL_WIDTH_SPEC,
+    SOCIAL_THREAD_WIDTH_SPEC,
+  ];
+  assert.equal(new Set(specs.map((s) => s.storageKey)).size, specs.length);
+  for (const s of specs) {
+    assert.ok(s.minWidth > 0 && s.minWidth < s.defaultWidth && s.defaultWidth < s.maxWidth, s.storageKey);
+  }
+  // Left-side rail widens when dragging right; right-side pane widens when dragging left.
+  assert.equal(paneDragWidth(288, +40, "left", false), 328);
+  assert.equal(paneDragWidth(404, -40, "right", false), 444);
+  // Wide viewports allow expanding the right thread pane past the old 640px cap up to 960px.
+  assert.equal(getSocialThreadMaxWidth(2200, true, 288), 960);
+  // Narrow viewports cap left social rail when right thread pane is open so center chat stays usable.
+  assert.equal(getSocialRailMaxWidth(900, true), SOCIAL_RAIL_WIDTH_SPEC.minWidth);
+  assert.equal(getSocialRailMaxWidth(900, false), SOCIAL_RAIL_WIDTH_SPEC.maxWidth);
+  assert.equal(getSocialRailMaxWidth(1040, true), 320);
+  // When both left rail and right thread cannot leave comfortable center width, thread switches to overlay.
+  assert.equal(shouldOverlaySocialThreadPane(900, true, 220), false);
+  assert.equal(shouldOverlaySocialThreadPane(781, false, 220), false);
+  assert.equal(shouldOverlaySocialThreadPane(781, true, 220), true);
+  assert.equal(shouldOverlaySocialThreadPane(760, false, 220), true);
+});
+
+test("AST guard: directly-mounted edge PaneResizers sit inside a positioned host element", () => {
+  const srcRoot = path.resolve(import.meta.dirname, "../src");
+  const walk = (dir: string, ext: string, out: string[] = []): string[] => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full, ext, out);
+      else if (entry.name.endsWith(ext)) out.push(full);
+    }
+    return out;
+  };
+  const allCss = walk(srcRoot, ".css")
+    .map((f) => fs.readFileSync(f, "utf8"))
+    .join("\n");
+
+  const violations: string[] = [];
+  let hostedCount = 0;
+
+  for (const file of walk(srcRoot, ".tsx")) {
+    const text = fs.readFileSync(file, "utf8");
+    if (!text.includes("PaneResizer")) continue;
+    const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const visit = (node: ts.Node) => {
+      if (
+        (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) &&
+        node.tagName.getText(sf) === "PaneResizer"
+      ) {
+        const isEdge = node.attributes.properties.some(
+          (p) =>
+            ts.isJsxAttribute(p) &&
+            p.name.getText(sf) === "variant" &&
+            p.initializer &&
+            ts.isStringLiteral(p.initializer) &&
+            p.initializer.text === "edge",
+        );
+        if (isEdge) {
+          let cur: ts.Node | undefined = ts.isJsxOpeningElement(node) ? node.parent.parent : node.parent;
+          while (
+            cur &&
+            (ts.isJsxExpression(cur) ||
+              ts.isBinaryExpression(cur) ||
+              ts.isConditionalExpression(cur) ||
+              ts.isParenthesizedExpression(cur))
+          ) {
+            cur = cur.parent;
+          }
+          const rel = path.relative(srcRoot, file);
+          if (!cur || ts.isJsxFragment(cur)) {
+            violations.push(`${rel}: edge PaneResizer is orphaned inside a JSX fragment instead of its <aside>`);
+          } else if (ts.isJsxElement(cur)) {
+            hostedCount += 1;
+            const clsAttr = cur.openingElement.attributes.properties.find(
+              (p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && p.name.getText(sf) === "className",
+            );
+            const cls = clsAttr?.initializer && ts.isStringLiteral(clsAttr.initializer) ? clsAttr.initializer.text.split(/\s+/)[0] : "";
+            if (cls && !new RegExp(`\\.${cls}\\s*\\{[^}]*position\\s*:\\s*(?:relative|absolute|fixed)`).test(allCss)) {
+              violations.push(`${rel}: host .${cls} for edge PaneResizer lacks position: relative/absolute`);
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+
+  assert.ok(hostedCount > 0, "expected directly-mounted edge PaneResizer hosts");
+  assert.deepEqual(violations, []);
 });

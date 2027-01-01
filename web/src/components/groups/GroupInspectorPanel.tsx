@@ -1,5 +1,5 @@
 import { BellOff, Check, Crown, LogOut, Plus, RefreshCw, UserMinus, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   api,
   type Agent,
@@ -13,6 +13,7 @@ import {
   resolveGroupMemberOwnerTags,
 } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
+import { GROUP_INSPECTOR_WIDTH_SPEC } from "../../lib/paneWidth";
 import {
   isDirectFriendGroup,
   resolveCatGroupDisplayName,
@@ -21,6 +22,7 @@ import {
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { OwnerCatsRow } from "../../ui/OwnerCats";
 import { AutoAllowDangerModal } from "../../ui/OutboundSafetyUI";
+import { PaneResizer, useObservedParentWidth, usePersistedPaneWidth } from "../../ui/PaneResizer";
 import { GroupCreateModal } from "./GroupCreateModal";
 import "./GroupInspectorPanel.css";
 
@@ -547,21 +549,7 @@ export function GroupInspectorPanel({
   const [pendingPolicy, setPendingPolicy] = useState<"friends" | "all" | null>(null);
   const [safetyFlash, setSafetyFlash] = useState(false);
   const safetySecRef = useRef<HTMLDivElement>(null);
-  const {
-    busy,
-    syncing,
-    memberAction,
-    memberActionErr,
-    leaveErr,
-    clearLeaveErr,
-    openMemberAction,
-    closeMemberAction,
-    toggleMyCat,
-    setWakePolicy,
-    handleSync,
-    handleConfirmMemberAction,
-    handleLeave,
-  } = useGroupInspectorActions({ group, onSnapshotChange, onGroupUpdated, onLeftGroup, L });
+  const actions = useGroupInspectorActions({ group, onSnapshotChange, onGroupUpdated, onLeftGroup, L });
 
   useEffect(() => {
     if (!focusSafetyTick) return;
@@ -572,10 +560,21 @@ export function GroupInspectorPanel({
   }, [focusSafetyTick]);
 
   const availableAgents = agents.filter((a) => a.available);
+  const asideRef = useRef<HTMLElement>(null);
+  const parentWidth = useObservedParentWidth(asideRef);
+  const isOverlay = typeof window !== "undefined" && window.innerWidth <= 1080;
+  const effectiveMax = parentWidth > 0 ? (isOverlay ? parentWidth : parentWidth - 320) : undefined;
+  const pane = usePersistedPaneWidth(GROUP_INSPECTOR_WIDTH_SPEC, effectiveMax);
 
   return (
     <>
-      <aside className="grp-scene-col">
+      <aside ref={asideRef} className="grp-scene-col" style={{ "--pane-w": `${pane.width}px` } as CSSProperties}>
+        <PaneResizer
+          side="right"
+          variant="edge"
+          {...pane.resizerProps}
+          label={isDirect ? L("调整对话信息栏宽度", "Resize chat info panel") : L("调整群成员栏宽度", "Resize group members panel")}
+        />
         <div className="grp-scene-head">
           <span className="grp-scene-title">
             <span>{isDirect ? L("对话信息", "Chat Info") : L("群成员", "Members")}</span>
@@ -585,8 +584,8 @@ export function GroupInspectorPanel({
             <button
               type="button"
               className="icon-btn"
-              onClick={() => void handleSync()}
-              disabled={syncing}
+              onClick={() => void actions.handleSync()}
+              disabled={actions.syncing}
               title={isDirect ? L("立即同步对话消息", "Sync messages") : L("立即同步群消息", "Sync group messages")}
             >
               <RefreshCw size={14} />
@@ -603,24 +602,24 @@ export function GroupInspectorPanel({
             myDeviceId={myDeviceId}
             isDirect={isDirect}
             isOwner={isOwner}
-            busy={busy}
+            busy={actions.busy}
             onOpenInvite={() => setInviteOpen(true)}
             onMentionCat={onMentionCat}
-            onRequestMemberAction={openMemberAction}
+            onRequestMemberAction={actions.openMemberAction}
           />
 
           <GroupMyCatsSection
             isDirect={isDirect}
             availableAgents={availableAgents}
             myCatIds={group.myCatIds}
-            busy={busy}
-            onToggle={(agentId) => void toggleMyCat(agentId)}
+            busy={actions.busy}
+            onToggle={(agentId) => void actions.toggleMyCat(agentId)}
           />
 
           <GroupWakePolicySection
             wakePolicy={group.wakePolicy}
             isDirect={isDirect}
-            busy={busy}
+            busy={actions.busy}
             safetyFlash={safetyFlash}
             safetySecRef={safetySecRef}
             onSelect={(val) => {
@@ -629,11 +628,11 @@ export function GroupInspectorPanel({
                 setPendingPolicy(val);
                 return;
               }
-              void setWakePolicy(val);
+              void actions.setWakePolicy(val);
             }}
           />
 
-          {onToggleMute && <GroupMuteSection muted={muted} busy={busy} onToggle={onToggleMute} />}
+          {onToggleMute && <GroupMuteSection muted={muted} busy={actions.busy} onToggle={onToggleMute} />}
 
           <div className="grp-scene-sec">
             <p className="grp-foot-note">
@@ -650,9 +649,9 @@ export function GroupInspectorPanel({
             <button
               type="button"
               className="grp-leave-btn"
-              disabled={busy}
+              disabled={actions.busy}
               onClick={() => {
-                clearLeaveErr();
+                actions.clearLeaveErr();
                 setLeaveConfirmOpen(true);
               }}
             >
@@ -680,24 +679,24 @@ export function GroupInspectorPanel({
           displayName={displayName}
           isDirect={isDirect}
           isOwner={isOwner}
-          busy={busy}
-          error={leaveErr}
+          busy={actions.busy}
+          error={actions.leaveErr}
           onClose={() => {
-            clearLeaveErr();
+            actions.clearLeaveErr();
             setLeaveConfirmOpen(false);
           }}
-          onConfirm={() => void handleLeave(() => setLeaveConfirmOpen(false))}
+          onConfirm={() => void actions.handleLeave(() => setLeaveConfirmOpen(false))}
         />
       )}
 
-      {!isDirect && memberAction && (
+      {!isDirect && actions.memberAction && (
         <GroupMemberActionModal
-          target={memberAction}
+          target={actions.memberAction}
           displayName={displayName}
-          busy={busy}
-          error={memberActionErr}
-          onClose={closeMemberAction}
-          onConfirm={() => void handleConfirmMemberAction()}
+          busy={actions.busy}
+          error={actions.memberActionErr}
+          onClose={actions.closeMemberAction}
+          onConfirm={() => void actions.handleConfirmMemberAction()}
         />
       )}
 
@@ -705,12 +704,12 @@ export function GroupInspectorPanel({
         open={pendingPolicy !== null}
         kind={isDirect ? "direct_friends" : pendingPolicy === "all" ? "group_all" : "group_friends"}
         targetName={displayName}
-        busy={busy}
+        busy={actions.busy}
         onCancel={() => setPendingPolicy(null)}
         onConfirm={async () => {
           if (!pendingPolicy) return;
           const next = pendingPolicy;
-          await setWakePolicy(next);
+          await actions.setWakePolicy(next);
           setPendingPolicy(null);
         }}
       />

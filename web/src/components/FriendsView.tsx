@@ -14,6 +14,7 @@ import {
 } from "../lib/socialPlaza";
 import { toast } from "../lib/toast";
 import { useUserProfile } from "../lib/uiStyle";
+import type { PersistedPaneWidth } from "../ui/PaneResizer";
 import { TopicContextMenu, type TopicContextMenuState } from "../ui/TopicContextMenu";
 export { FriendDetailPane } from "./friends/FriendDetailPane";
 export { MyProfilePane } from "./friends/MyProfilePane";
@@ -50,6 +51,7 @@ interface FriendsViewProps {
   manuallyUnreadTopicId?: string | null;
   hubAvailable?: boolean;
   hideRail?: boolean;
+  railResize?: PersistedPaneWidth;
   chatSlot?: ReactNode;
   onSelectChatTopic?: (topicId: string) => void;
   onGroupCreated?: (topicId: string) => void;
@@ -371,6 +373,7 @@ export function FriendsView({
   manuallyUnreadTopicId = null,
   hubAvailable = true,
   hideRail = false,
+  railResize,
   chatSlot = null,
   onSelectChatTopic,
   onGroupCreated,
@@ -487,6 +490,7 @@ export function FriendsView({
           onOpenCard={() => void actions.handleOpenCard()}
           onOpenAdd={() => modals.setAddModalOpen(true)}
           onOpenCreateGroup={hubAvailable ? () => modals.setCreateGroupOpen(true) : undefined}
+          railResize={railResize}
         />
       )}
 

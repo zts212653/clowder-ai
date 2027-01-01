@@ -63,14 +63,7 @@
   z-index: 35;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .pane-resizer.is-gutter::after,
-  .pane-resizer.is-edge::after {
-    transition: none;
-  }
-}
-
-/* Edge variant: overlays the left hairline of ScenePanel */
+/* Edge variant: overlays the inner hairline of a right-side panel (left: 0) or straddles a left-side rail border (.is-left -> right: -3px) */
 .pane-resizer.is-edge {
   position: absolute;
   top: 0;
@@ -78,6 +71,11 @@
   left: 0;
   width: 6px;
   z-index: 25;
+}
+
+.pane-resizer.is-edge.is-left {
+  left: auto;
+  right: -3px;
 }
 
 .pane-resizer.is-edge::after {
@@ -89,6 +87,11 @@
   width: 2px;
   background: transparent;
   transition: background 140ms ease;
+}
+
+.pane-resizer.is-edge.is-left::after {
+  left: auto;
+  right: 2px;
 }
 
 .pane-resizer.is-edge:hover::after {
@@ -106,6 +109,13 @@
 
 .pane-resizer.is-edge.is-dragging::after {
   background: color-mix(in srgb, var(--blue) 58%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pane-resizer.is-gutter::after,
+  .pane-resizer.is-edge::after {
+    transition: none;
+  }
 }
 
 body.is-col-resizing,

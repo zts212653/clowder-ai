@@ -729,18 +729,13 @@
   cursor: not-allowed;
 }
 
-@media (max-width: 1240px) {
-  .friends-chat-stage > .grp-scene-col {
-    width: 264px;
-  }
-}
-
 @media (max-width: 1080px) {
   .friends-chat-stage > .grp-scene-col {
     position: absolute;
     top: 0;
     right: 0;
     bottom: 0;
+    max-width: 100%;
     z-index: 30;
     box-shadow: var(--shadow-panel);
   }

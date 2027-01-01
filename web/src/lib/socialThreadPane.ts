@@ -6,7 +6,7 @@ import {
   extractFriendDeviceIdFromTopic,
   isSocialChatTopic,
 } from "./friendPrivacy.ts";
-import { clampPaneWidth, type PaneWidthSpec } from "./paneWidth.ts";
+import { SOCIAL_RAIL_WIDTH_SPEC, clampPaneWidth, type PaneWidthSpec } from "./paneWidth.ts";
 import { resolveDirectFriendPeer } from "./sidebarCatGroups.ts";
 import { compareActivityTimestampsDesc, getTopicActivityTimestamp } from "./topicFilter.ts";
 
@@ -16,7 +16,7 @@ export const SOCIAL_THREAD_WIDTH_SPEC: PaneWidthSpec = {
   storageKey: "clowder-social-thread-width",
   defaultWidth: 404,
   minWidth: 320,
-  maxWidth: 640,
+  maxWidth: 960,
 };
 
 /**
@@ -26,11 +26,45 @@ export const SOCIAL_THREAD_WIDTH_SPEC: PaneWidthSpec = {
  */
 export const SOCIAL_THREAD_COLLAPSE_RAIL_BREAKPOINT_PX = 1120;
 
-export function getSocialThreadMaxWidth(viewportWidth: number, railVisible: boolean): number {
+const SOCIAL_CHROME_PX = 80;
+const SOCIAL_CHAT_MIN_PX = 320;
+const SOCIAL_DUAL_PANE_CENTER_MIN_PX = 260;
+
+export function getSocialRailMaxWidth(viewportWidth: number, threadOpen: boolean): number {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+    return SOCIAL_RAIL_WIDTH_SPEC.maxWidth;
+  }
+  const reserved = SOCIAL_CHROME_PX + SOCIAL_CHAT_MIN_PX + (threadOpen ? SOCIAL_THREAD_WIDTH_SPEC.minWidth : 0);
+  return clampPaneWidth(
+    Math.max(SOCIAL_RAIL_WIDTH_SPEC.minWidth, Math.floor(viewportWidth - reserved)),
+    SOCIAL_RAIL_WIDTH_SPEC,
+  );
+}
+
+export function shouldOverlaySocialThreadPane(
+  viewportWidth: number,
+  railVisible: boolean,
+  railWidth = SOCIAL_RAIL_WIDTH_SPEC.defaultWidth,
+): boolean {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) return false;
+  if (viewportWidth <= 760) return true;
+  if (!railVisible) return false;
+  return (
+    viewportWidth - SOCIAL_CHROME_PX - Math.max(0, Math.round(railWidth)) - SOCIAL_THREAD_WIDTH_SPEC.minWidth <
+    SOCIAL_DUAL_PANE_CENTER_MIN_PX
+  );
+}
+
+export function getSocialThreadMaxWidth(
+  viewportWidth: number,
+  railVisible: boolean,
+  railWidth = SOCIAL_RAIL_WIDTH_SPEC.defaultWidth,
+): number {
   if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) {
     return SOCIAL_THREAD_WIDTH_SPEC.maxWidth;
   }
-  const reservedChrome = railVisible ? 44 + 288 + 320 + 36 : 44 + 300 + 36;
+  const effectiveRail = Math.max(0, Math.round(railWidth));
+  const reservedChrome = railVisible ? SOCIAL_CHROME_PX + effectiveRail + SOCIAL_CHAT_MIN_PX : 44 + 300 + 36;
   return clampPaneWidth(
     Math.max(SOCIAL_THREAD_WIDTH_SPEC.minWidth, Math.floor(viewportWidth - reservedChrome)),
     SOCIAL_THREAD_WIDTH_SPEC,
