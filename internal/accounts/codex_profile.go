@@ -239,7 +239,7 @@ func (codexDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, pr
 	origAuth := cloneRaw(rawAuth)
 	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
 		latest, ok := readFileTrimmed(authPath)
-		if !ok || rawEqual(latest, origAuth) {
+		if !ok || jsonRawEqual(latest, origAuth) {
 			return nil, nil, false
 		}
 		if _, _, valid := parseCodexAuth(latest); !valid {

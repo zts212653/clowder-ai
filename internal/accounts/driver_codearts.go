@@ -292,12 +292,12 @@ func (codeartsDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account,
 	if _, wrapped := authObj["inferhub-provider"]; !wrapped {
 		authPayload = map[string]any{"inferhub-provider": authObj}
 	}
-	authBytes, err := json.MarshalIndent(authPayload, "", "  ")
+	authBytes, err := marshalJSONIndent(authPayload)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	authPath := filepath.Join(env["KERNEL_DATA_DIR"], "auth.json")
-	if err := writeProfileAuth(m, profileDir, authPath, append(authBytes, '\n')); err != nil {
+	if err := writeProfileAuth(m, profileDir, authPath, authBytes); err != nil {
 		return nil, nil, nil, err
 	}
 	origRaw := append([]byte(nil), bytes.TrimSpace(authBytes)...)
@@ -307,7 +307,7 @@ func (codeartsDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account,
 			return nil, nil, false
 		}
 		trimmed := bytes.TrimSpace(cur)
-		if len(trimmed) == 0 || bytes.Equal(trimmed, origRaw) || !json.Valid(trimmed) {
+		if len(trimmed) == 0 || jsonRawEqual(trimmed, origRaw) || !json.Valid(trimmed) {
 			return nil, nil, false
 		}
 		return json.RawMessage(trimmed), nil, true

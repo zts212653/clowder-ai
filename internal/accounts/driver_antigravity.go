@@ -502,7 +502,7 @@ func enrichAntigravityQuotaPlan(ctx context.Context, m *Manager, acc Account, is
 	} else if probeCLIDir != "" {
 		if refreshed, ok := readAgyTokenFileInDir(probeCLIDir); ok {
 			authRaw = refreshed
-			if !rawEqual(refreshed, acc.Auth) {
+			if !jsonRawEqual(refreshed, acc.Auth) {
 				q.UpdatedAuth = cloneRaw(refreshed)
 			}
 		}
@@ -556,7 +556,7 @@ func (antigravityDriver) PrepareRuntime(_ context.Context, m *Manager, acc Accou
 	origAuth := cloneRaw(rawAuth)
 	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
 		latest, ok := readAgyTokenFileInDir(cliDir)
-		if !ok || rawEqual(latest, origAuth) {
+		if !ok || jsonRawEqual(latest, origAuth) {
 			return nil, nil, false
 		}
 		return latest, nil, true

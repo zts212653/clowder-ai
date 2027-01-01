@@ -120,8 +120,8 @@ func (geminiDriver) WriteLive(_ context.Context, m *Manager, acc Account) error 
 			_ = json.Unmarshal(raw, &doc)
 			doc["active"] = acc.Email
 		}
-		if out, err := json.MarshalIndent(doc, "", "  "); err == nil {
-			_ = writeFileAtomic(gaPath, append(out, '\n'), 0o600)
+		if out, err := marshalJSONIndent(doc); err == nil {
+			_ = writeFileAtomic(gaPath, out, 0o600)
 		}
 	}
 	settingsPath := filepath.Join(dir, "settings.json")
@@ -263,15 +263,15 @@ func (geminiDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, p
 		return nil, nil, nil, err
 	}
 	if acc.Email != "" {
-		if out, err := json.MarshalIndent(map[string]any{"active": acc.Email, "old": []string{}}, "", "  "); err == nil {
-			_ = writeFileAtomic(filepath.Join(geminiDir, "google_accounts.json"), append(out, '\n'), 0o600)
+		if out, err := marshalJSONIndent(map[string]any{"active": acc.Email, "old": []string{}}); err == nil {
+			_ = writeFileAtomic(filepath.Join(geminiDir, "google_accounts.json"), out, 0o600)
 		}
 	}
 
 	origAuth := cloneRaw(rawAuth)
 	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
 		latest, ok := readFileTrimmed(credPath)
-		if !ok || rawEqual(latest, origAuth) {
+		if !ok || jsonRawEqual(latest, origAuth) {
 			return nil, nil, false
 		}
 		return latest, nil, true
