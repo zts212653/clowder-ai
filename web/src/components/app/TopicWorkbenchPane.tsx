@@ -13,7 +13,7 @@ import type { useAppModals } from "../../hooks/useAppModals";
 import type { useAppPreferences } from "../../hooks/useAppPreferences";
 import type { useCompanionAndExtras } from "../../hooks/useCompanionAndExtras";
 import { postTopicMessageWithOptimistic } from "../../hooks/topicStreamEcho";
-import { useSocialThreadPane } from "../../hooks/useSocialThreadPane";
+import { useSocialThreadPane, type PreferredSocialThreadHint } from "../../hooks/useSocialThreadPane";
 import type { useTopicActions } from "../../hooks/useTopicActions";
 import type { useTopicStream } from "../../hooks/useTopicStream";
 import type { useTopicWorkbench } from "../../hooks/useTopicWorkbench";
@@ -80,7 +80,8 @@ export interface TopicWorkbenchPaneProps {
   onTogglePin: (topic: Topic) => Promise<void>;
   onToggleMute: (topic: Topic) => Promise<void>;
   openingFriendDeviceId?: string | null;
-  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
+  onOpenFriendChat?: (deviceId: string, sourceTopicId?: string) => void | Promise<unknown>;
+  preferredSocialThreadHint?: PreferredSocialThreadHint | null;
   onChatCanvasMounted?: (topicId: string | null, expectedPrevId?: string) => void;
   windowFocused?: boolean;
   socialRailVisible?: boolean;
@@ -439,6 +440,7 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
     onCloseInspectorOrScene: closeInspectorOrScene,
     onFocusLeftComposer: focusLeftComposer,
     onOpenStateChange: onSocialThreadOpenChange,
+    preferredThreadHint: props.preferredSocialThreadHint,
   });
 
   const socialTopicLinkValue = useMemo(

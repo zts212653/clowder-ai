@@ -137,21 +137,84 @@
   gap: 6px;
 }
 
-.social-thread-card {
-  width: 100%;
-  padding: 8px 12px;
+.social-thread-card-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
   border-radius: var(--r-md);
   background: var(--card);
   box-shadow: var(--card-shadow);
+  transition: background 110ms ease;
+}
+
+.social-thread-card-wrap:hover {
+  background: var(--paper);
+}
+
+.social-thread-card {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
   text-align: left;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  transition: background 110ms ease;
 }
 
-.social-thread-card:hover {
-  background: var(--paper);
+.social-thread-card-open {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  color: var(--ink-3);
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.social-thread-card-open:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+@media (hover: hover) {
+  .social-thread-card-open {
+    position: absolute;
+    top: 7px;
+    right: 8px;
+    opacity: 0;
+    pointer-events: none;
+    background: var(--paper);
+  }
+
+  .social-thread-card-wrap:hover .social-thread-card-open,
+  .social-thread-card-wrap:focus-within .social-thread-card-open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .social-thread-card-wrap:hover .social-thread-card-time,
+  .social-thread-card-wrap:focus-within .social-thread-card-time {
+    opacity: 0;
+  }
+}
+
+@media (hover: none) {
+  .social-thread-card {
+    padding-right: 4px;
+  }
+
+  .social-thread-card-open {
+    margin-right: 6px;
+  }
+}
+
+.social-thread-origin-tag {
+  font-size: var(--text-xs);
+  line-height: 1.3;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--ink-2);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .social-thread-card-top {

@@ -1,7 +1,8 @@
 import { Archive, ArrowUpRight, BellOff, Check, Compass, Folder, Infinity as InfinityIcon, Pin, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, isGroupTopic, type Agent, type DetectedHarness, type Project, type Topic, type TopicRelation } from "../../lib/api";
+import { api, isFriendThreadTopic, isGroupTopic, type Agent, type DetectedHarness, type Project, type Topic, type TopicRelation } from "../../lib/api";
 import type { FriendThreadPeer } from "../../lib/friendPrivacy";
+import { collectDerivedPrivateTopics } from "../../lib/socialThreadPane";
 import { resolveEffectiveNewTopicProjectId } from "../../lib/newTopicPrefs";
 import type { RelayHostState } from "../../lib/relayClient";
 import { compareTopics, mergeTopicSnapshot, selectionAfterDelete } from "../../lib/topicFilter";
@@ -172,22 +173,25 @@ export interface MobileTopicSettingsSheetProps {
   onArchivedFallback: (nextTopicId: string) => void;
   showToast: (msg: string) => void;
   friendPeer?: FriendThreadPeer;
+  directFriendDeviceId?: string;
   openingFriend?: boolean;
   hostOnline?: boolean;
-  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
+  onOpenFriendChat?: (deviceId: string, sourceTopicId?: string) => void | Promise<unknown>;
 }
 
 function TopicFriendPeerSection({
+  topicId,
   friendPeer,
   openingFriend = false,
   hostOnline = true,
   onOpenFriendChat,
   L,
 }: {
+  topicId: string;
   friendPeer?: FriendThreadPeer;
   openingFriend?: boolean;
   hostOnline?: boolean;
-  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
+  onOpenFriendChat?: (deviceId: string, sourceTopicId?: string) => void | Promise<unknown>;
   L: (zh: string, en: string) => string;
 }) {
   if (!friendPeer || friendPeer.kind === "none" || friendPeer.kind === "loading") return null;
@@ -218,7 +222,7 @@ function TopicFriendPeerSection({
           className="m-bs-row"
           disabled={openingFriend || !hostOnline || !onOpenFriendChat}
           aria-busy={openingFriend || undefined}
-          onClick={() => void onOpenFriendChat?.(friendPeer.deviceId)}
+          onClick={() => void onOpenFriendChat?.(friendPeer.deviceId, topicId)}
         >
           <HumanAvatar
             name={friendPeer.name}
@@ -681,14 +685,26 @@ export function MobileTopicSettingsSheet({
   onArchivedFallback,
   showToast,
   friendPeer,
+  directFriendDeviceId,
   openingFriend,
   hostOnline,
   onOpenFriendChat,
 }: MobileTopicSettingsSheetProps) {
   const [limit, setLimit] = useState(15);
   useEffect(() => setLimit(15), [open, activeTopic?.id]);
-  const relations = open && activeTopic ? computeTopicRelations(activeTopic, topics) : [];
-  const rank = ({ role, topic }: TopicRelation) =>
+  const relations: Array<{ topic: Topic; role: TopicRelation["role"] | "friend_thread" }> = open && activeTopic
+    ? computeTopicRelations(activeTopic, topics)
+    : [];
+  if (open && activeTopic && directFriendDeviceId) {
+    const seen = new Set(relations.map((r) => r.topic.id));
+    for (const ft of collectDerivedPrivateTopics(topics, activeTopic.id, directFriendDeviceId)) {
+      if (isFriendThreadTopic(ft) && !seen.has(ft.id)) {
+        seen.add(ft.id);
+        relations.push({ topic: ft, role: "friend_thread" });
+      }
+    }
+  }
+  const rank = ({ role, topic }: { role: TopicRelation["role"] | "friend_thread"; topic: Topic }) =>
     role === "parent" ? 0 : role === "sibling" ? 3 : topic.status === "working" ? 1 : 2;
   relations.sort((a, b) => rank(a) - rank(b));
   const remaining = relations.length - limit;
@@ -716,6 +732,7 @@ export function MobileTopicSettingsSheet({
       {activeTopic && (
         <>
           <TopicFriendPeerSection
+            topicId={activeTopic.id}
             friendPeer={friendPeer}
             openingFriend={openingFriend}
             hostOnline={hostOnline}
@@ -726,10 +743,18 @@ export function MobileTopicSettingsSheet({
             <div className="m-bs-sec"><span>{L("关联话题", "Related topics")}</span><span>{relations.length}</span></div>
             <div className="m-bs-group m-related-topics">
               {relations.slice(0, limit).map(({ topic, role }) => (
-                <button key={topic.id} type="button" className="m-bs-row" onClick={() => { onClose(); onSelectTopic(topic.id, role); }}>
+                <button key={topic.id} type="button" className="m-bs-row" onClick={() => { onClose(); onSelectTopic(topic.id, role === "friend_thread" ? "child" : role); }}>
                   <span className={`m-dot ${topicStatusClass(topic.status)}`} />
                   <span className="m-bs-row-main"><span className="m-bs-row-title">{getTopicDisplayTitle(topic.title, L)}</span></span>
-                  <span className="m-bs-row-sub">{role === "parent" ? L("返回上级", "Back to parent") : role === "child" ? L("子话题", "Subtopic") : L("同级", "Sibling")}</span>
+                  <span className="m-bs-row-sub">
+                    {role === "parent"
+                      ? L("返回上级", "Back to parent")
+                      : role === "friend_thread"
+                        ? L("好友来信", "Friend")
+                        : role === "child"
+                          ? L("子话题", "Subtopic")
+                          : L("同级", "Sibling")}
+                  </span>
                 </button>
               ))}
               {remaining > 0 && (

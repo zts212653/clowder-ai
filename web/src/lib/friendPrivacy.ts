@@ -174,7 +174,12 @@ export function formatOpenFriendChatError(
 export interface FriendChatOpenerDeps {
   ensureFriendTopic: (deviceId: string) => Promise<Topic>;
   getActiveHostId: () => string;
-  onOpened: (topic: Topic, requestHostId: string, isCurrent: () => boolean) => void | Promise<void>;
+  onOpened: (
+    topic: Topic,
+    requestHostId: string,
+    isCurrent: () => boolean,
+    sourceTopicId?: string,
+  ) => void | Promise<void>;
   onError?: (err: unknown) => void;
   onBusyChange?: (deviceId: string | null) => void;
 }
@@ -182,22 +187,27 @@ export interface FriendChatOpenerDeps {
 /** Latest-wins friend 1v1 opener: dedupes same-recipient clicks while letting a newer recipient or host switch supersede. */
 export function createFriendChatOpener(deps: FriendChatOpenerDeps) {
   let seq = 0;
-  let inFlight: { seq: number; hostId: string; deviceId: string } | null = null;
+  let inFlight: { seq: number; hostId: string; deviceId: string; sourceTopicId?: string } | null = null;
 
   return {
-    async open(deviceId: string): Promise<boolean> {
+    async open(deviceId: string, sourceTopicId?: string): Promise<boolean> {
       const cleanId = deviceId.trim();
       if (!cleanId) return false;
+      const cleanSourceId = sourceTopicId?.trim() || undefined;
       const requestHostId = deps.getActiveHostId();
-      if (inFlight && inFlight.hostId === requestHostId && inFlight.deviceId === cleanId) return false;
+      if (inFlight && inFlight.hostId === requestHostId && inFlight.deviceId === cleanId) {
+        if (cleanSourceId) inFlight.sourceTopicId = cleanSourceId;
+        return false;
+      }
       const mySeq = ++seq;
       const isCurrent = () => inFlight?.seq === mySeq && deps.getActiveHostId() === requestHostId;
-      inFlight = { seq: mySeq, hostId: requestHostId, deviceId: cleanId };
+      const current = { seq: mySeq, hostId: requestHostId, deviceId: cleanId, sourceTopicId: cleanSourceId };
+      inFlight = current;
       deps.onBusyChange?.(cleanId);
       try {
         const topic = await deps.ensureFriendTopic(cleanId);
         if (!isCurrent()) return false;
-        await deps.onOpened(topic, requestHostId, isCurrent);
+        await deps.onOpened(topic, requestHostId, isCurrent, current.sourceTopicId);
         return isCurrent();
       } catch (err) {
         if (isCurrent()) deps.onError?.(err);

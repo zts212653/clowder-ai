@@ -64,7 +64,7 @@ interface SidebarProps {
   companionTopic?: Topic | null;
   onOpenCompanion?: () => void;
   friends?: FriendView[];
-  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
+  onOpenFriendChat?: (deviceId: string, sourceTopicId?: string) => void | Promise<unknown>;
   topicPendingCounts?: Map<string, number>;
   activeScheduleTopicIds?: Set<string>;
   notificationsMuted?: boolean;
@@ -683,8 +683,8 @@ export function Sidebar(props: SidebarProps) {
         ctxMenuTopic={menuTopic}
         ctxMenuFriendPeerName={menuFriendPeer?.kind === "friend" ? menuFriendPeer.name : undefined}
         onOpenFriendChat={
-          menuFriendPeer?.kind === "friend" && props.onOpenFriendChat
-            ? () => void props.onOpenFriendChat!(menuFriendPeer.deviceId)
+          menuFriendPeer?.kind === "friend" && menuTopic && props.onOpenFriendChat
+            ? () => void props.onOpenFriendChat!(menuFriendPeer.deviceId, menuTopic.id)
             : undefined
         }
         activeTopicId={props.activeTopicId}
