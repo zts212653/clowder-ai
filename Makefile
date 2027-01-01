@@ -280,6 +280,10 @@ deploy-relay: $(RELAY_BUILD_DEP)
 	@test -n "$(RELAY_HOST)" || (echo "Set RELAY_HOST to the relay SSH host" >&2; exit 1)
 ifneq ($(PREBUILT_BIN),)
 	@test -s "$(PREBUILT_BIN)" || (echo "missing or empty PREBUILT_BIN: $(PREBUILT_BIN)" >&2; exit 1)
+	@info=$$(go version -m "$(PREBUILT_BIN)" 2>/dev/null || true); \
+	printf '%s\n' "$$info" | grep -Eq '^[[:space:]]+build[[:space:]]+GOOS=linux$$' && \
+	printf '%s\n' "$$info" | grep -Eq '^[[:space:]]+build[[:space:]]+GOARCH=amd64$$' || \
+	(echo "PREBUILT_BIN must be a linux/amd64 Go binary: $(PREBUILT_BIN)" >&2; exit 1)
 	scp "$(PREBUILT_BIN)" "$(RELAY_HOST):/tmp/clowder-linux-amd64"
 else
 	@test -f internal/server/webdist/index.html || (echo "missing internal/server/webdist/index.html (run build-web first)" >&2; exit 1)

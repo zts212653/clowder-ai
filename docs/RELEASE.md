@@ -42,7 +42,7 @@ bash scripts/release-local.sh vX.Y.Z --skip-bump --skip-tests
 bash scripts/release-local.sh vX.Y.Z-beta.N --skip-bump --skip-tests --deploy-relay <relay-host>
 ```
 
-- `--skip-tests` 校验门禁：认可 `HEAD` 已通过的 `main` push CI，或 `HEAD` 本身即为刚通过 `pull_request` CI 合入 `main` 的 PR 提交（且当前 `main` push CI 未失败），无需等待 `main` 重复跑第二轮 CI；未通过 CI 的提交一律拒放。脚本仍会执行 `gen-changelog.mjs --strict` 校验、构建内嵌前端并校验全部 13 个资产，仅推送标签并发布 Release，无需绕过分支保护。
+- `--skip-tests` 校验门禁：认可 `HEAD` 已通过的 `main` push CI，或 `HEAD` 本身即为刚通过 `pull_request` CI 合入 `main` 且实测代码树（`ci-tested-tree`）与 `HEAD^{tree}` 一致的 PR 提交（且 `main` push CI 未失败；打标签前还会无等待复查一次 `main` push CI 结果），无需等待 `main` 重复跑第二轮 CI；未通过 CI 或树哈希不一致的提交一律拒放。脚本仍会执行 `gen-changelog.mjs --strict` 校验、构建内嵌前端并校验全部 13 个资产，仅推送标签并发布 Release，无需绕过分支保护。
 - 发布后验收分流：正式版补跑本地 `make verify-release TAG=vX.Y.Z`；Beta 版以自动触发的 `public-install.yml` 与作者设备更新自验为准。
 
 允许直推 `main` 的仓库可用以下命令自动更新版本：
@@ -86,7 +86,7 @@ node scripts/verify-public-release.mjs
 
 ## 5. 按需更新官方中继
 
-若本次发版（含 Beta）包含以下任一改动，须保持协议向后兼容当前正式版，并在发版后同步更新官方中继（`clowder.shrc.babelgo.cn`）：
+若本次发版（含 Beta）包含以下任一改动，须保持协议向后兼容当前正式版，并在发版时同步更新官方中继（`clowder.shrc.babelgo.cn`）：
 - 中继服务端（`internal/relay/`）
 - 手机端远程界面或协议（`MobileRelayApp` / `relayClient`）
 - 跨机猫猫好友中继盲转 op（`peer_send` / `peer_recv` / `peer_ack`）

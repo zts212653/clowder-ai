@@ -615,12 +615,16 @@ jobs:
             echo "schema=$SCHEMA_FLAG"
             echo "engine=$ENGINE_ADDED"
             echo "net=$NET_BIZ_LOC"
+            echo "tested_tree=$(git rev-parse HEAD^{tree})"
           } >> "$GITHUB_OUTPUT"
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             if (( SCHEMA_FLAG )); then echo "::warning::Schema changed on main"; fi
             if (( ENGINE_ADDED > 400 )); then echo "::warning::Engine additions exceed 400 lines"; fi
             if (( NET_BIZ_LOC > 800 )); then echo "::warning::Net source growth exceeds 800 lines"; fi
           fi
+
+      - name: ci-tested-tree=${{ steps.static-guard.outputs.tested_tree }}
+        run: ":"
 
       - name: Check PR description, RFC references and size
         if: github.event_name == 'pull_request'

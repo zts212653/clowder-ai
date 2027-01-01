@@ -77,21 +77,24 @@ cleanup() {
 }
 
 verify_skip_tests_ci() {
-  local repo="$1" head_sha="$2"
+  local repo="$1" head_sha="$2" head_tree="${3:-}"
+  if [ -z "${head_tree}" ]; then
+    head_tree="$(git rev-parse "${head_sha}^{tree}")"
+  fi
   if ! command -v gh >/dev/null 2>&1; then
     echo "Missing required tool 'gh' to verify CI before --skip-tests." >&2
     return 1
   fi
-  python3 - "${repo}" "${head_sha}" <<'PY'
-import json, subprocess, sys
+  python3 - "${repo}" "${head_sha}" "${head_tree}" <<'PY'
+import json, re, subprocess, sys
 
-repo, head_sha = sys.argv[1], sys.argv[2]
+repo, head_sha, head_tree = sys.argv[1], sys.argv[2], sys.argv[3]
 
 def fail(msg):
     sys.stderr.write(f"Refusing --skip-tests: {msg}\n")
     sys.exit(1)
 
-def gh_json(args, label):
+def gh_json(args, label, expect=list):
     p = subprocess.run(["gh", *args], capture_output=True, text=True)
     if p.returncode != 0:
         if p.stderr:
@@ -101,7 +104,7 @@ def gh_json(args, label):
         data = json.loads(p.stdout)
     except Exception:
         fail(f"unexpected {label} response in {repo}.")
-    if not isinstance(data, list):
+    if not isinstance(data, expect):
         fail(f"unexpected {label} response in {repo}.")
     return data
 
@@ -118,7 +121,8 @@ for r in push_runs:
             sys.exit(0)
         fail(f"main push CI for {head_sha} concluded '{c}' in {repo}.")
 
-# 2) If main push CI has not completed yet, accept exact merged PR commit on main whose latest PR CI succeeded.
+# 2) If main push CI has not completed yet, accept exact merged PR commit on main whose latest PR CI succeeded
+#    AND recorded ci-tested-tree matching HEAD^{tree}.
 pulls = gh_json(["api", f"repos/{repo}/commits/{head_sha}/pulls"], f"merged PR for {head_sha}")
 pr = next(
     (
@@ -137,15 +141,50 @@ if not pr:
 
 pr_num, pr_head = pr["number"], pr["head"]["sha"]
 pr_runs = gh_json(
-    ["run", "list", "--repo", repo, "--workflow", "ci.yml", "--event", "pull_request", "--commit", pr_head, "--limit", "5", "--json", "status,conclusion"],
+    ["run", "list", "--repo", repo, "--workflow", "ci.yml", "--event", "pull_request", "--commit", pr_head, "--limit", "5", "--json", "databaseId,status,conclusion"],
     f"pull_request CI for PR #{pr_num} ({pr_head})",
 )
 latest = pr_runs[0] if pr_runs and isinstance(pr_runs[0], dict) else None
-if latest and latest.get("status") == "completed" and latest.get("conclusion") == "success":
-    print(f"  ✓ Verified via merged PR #{pr_num} pull_request CI ({pr_head[:7]} -> {head_sha[:7]})")
-    sys.exit(0)
-state = "missing" if not latest else f"not_pass:{latest.get('status') or 'unknown'}:{latest.get('conclusion') or 'none'}"
-fail(f"HEAD {head_sha} (PR #{pr_num}, head {pr_head}) has no passing latest pull_request CI run ({state}) and no completed main push CI in {repo}.")
+if not (latest and latest.get("status") == "completed" and latest.get("conclusion") == "success"):
+    state = "missing" if not latest else f"not_pass:{latest.get('status') or 'unknown'}:{latest.get('conclusion') or 'none'}"
+    fail(f"HEAD {head_sha} (PR #{pr_num}, head {pr_head}) has no passing latest pull_request CI run ({state}) and no completed main push CI in {repo}.")
+
+run_id = latest.get("databaseId")
+if not isinstance(run_id, int):
+    fail(f"PR #{pr_num} pull_request CI run is missing databaseId in {repo}.")
+
+jobs_resp = gh_json(["api", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"], f"jobs for CI run {run_id}", expect=dict)
+jobs = jobs_resp.get("jobs")
+if not isinstance(jobs, list):
+    fail(f"unexpected jobs payload for CI run {run_id} in {repo}.")
+
+arch_job = next(
+    (
+        j for j in jobs
+        if isinstance(j, dict)
+        and j.get("name") == "arch-guard"
+        and j.get("status") == "completed"
+        and j.get("conclusion") == "success"
+    ),
+    None,
+)
+tested_tree = ""
+if arch_job and isinstance(arch_job.get("steps"), list):
+    for step in arch_job["steps"]:
+        if isinstance(step, dict) and step.get("status") == "completed" and step.get("conclusion") == "success":
+            name = step.get("name") or ""
+            if name.startswith("ci-tested-tree="):
+                cand = name[len("ci-tested-tree="):].strip()
+                if re.fullmatch(r"[0-9a-f]{40}", cand):
+                    tested_tree = cand
+                    break
+
+if not tested_tree:
+    fail(f"PR #{pr_num} CI run {run_id} has no ci-tested-tree marker for {head_sha}; wait for main push CI or run make test.")
+if tested_tree != head_tree:
+    fail(f"PR #{pr_num} CI run {run_id} tested tree {tested_tree[:8]}, which differs from HEAD tree {head_tree[:8]} (main advanced before merge); wait for main push CI or run make test.")
+
+print(f"  ✓ Verified via merged PR #{pr_num} pull_request CI ({pr_head[:7]} -> {head_sha[:7]}, tree {head_tree[:8]})")
 PY
 }
 
@@ -159,7 +198,7 @@ run_upload_and_relay() {
   RELAY_SEC=0
 
   if [ -n "${relay_host}" ]; then
-    RELAY_LOG_TMP="$(mktemp "${TMPDIR:-/tmp}/clowder-relay-deploy-${tag}.XXXXXX.log")"
+    RELAY_LOG_TMP="$(mktemp "${TMPDIR:-/tmp}/clowder-relay-deploy-${tag}.log.XXXXXX")"
     relay_start="$(date +%s)"
     (make deploy-relay RELAY_HOST="${relay_host}" PREBUILT_BIN="${relay_bin}") </dev/null > "${RELAY_LOG_TMP}" 2>&1 &
     RELAY_PID=$!
@@ -346,7 +385,7 @@ prepare_release_notes() {
     exit 1
   fi
 
-  RENDERED_NOTES_TMP="$(mktemp "${TMPDIR:-/tmp}/clowder-release-notes-${TAG}.XXXXXX.md")"
+  RENDERED_NOTES_TMP="$(mktemp "${TMPDIR:-/tmp}/clowder-release-notes-${TAG}.md.XXXXXX")"
 
   if [ -z "${NOTES_FILE}" ] && [ -z "${NOTES_INLINE}" ]; then
     if ! command -v node >/dev/null 2>&1; then
@@ -476,13 +515,21 @@ fi
 START_TS="$(date +%s)"
 
 # 1. Pre-release tests
+VERIFIED_HEAD_SHA=""
+VERIFIED_HEAD_TREE=""
+VERIFIED_VIA_PR_CI=0
 if [ "${SKIP_TESTS}" -eq 0 ]; then
   log_step "Running pre-release tests (make test)"
   make test
 elif [ "${DRY_RUN}" -eq 0 ]; then
-  HEAD_SHA="$(git rev-parse HEAD)"
-  log_step "Verifying remote CI success for ${HEAD_SHA} (--skip-tests)"
-  verify_skip_tests_ci "${REPO}" "${HEAD_SHA}"
+  VERIFIED_HEAD_SHA="$(git rev-parse HEAD)"
+  VERIFIED_HEAD_TREE="$(git rev-parse "HEAD^{tree}")"
+  log_step "Verifying remote CI success for ${VERIFIED_HEAD_SHA} (--skip-tests)"
+  ci_verify_out="$(verify_skip_tests_ci "${REPO}" "${VERIFIED_HEAD_SHA}" "${VERIFIED_HEAD_TREE}")"
+  printf '%s\n' "${ci_verify_out}"
+  if [[ "${ci_verify_out}" == *"merged PR #"* ]]; then
+    VERIFIED_VIA_PR_CI=1
+  fi
 fi
 
 # 2. Bump static version metadata (5 files) and commit on main
@@ -729,7 +776,12 @@ if [ "${DRY_RUN}" -eq 1 ]; then
   exit 0
 fi
 
-# 10. Tag, push branch + tag, and publish GitHub Release atomically via Draft + parallel upload (+ optional relay deploy)
+# 10. Re-check push CI if Step 1 relied on PR CI, then tag, push, and publish atomically
+if [ "${SKIP_TESTS}" -eq 1 ] && [ "${VERIFIED_VIA_PR_CI}" -eq 1 ]; then
+  log_step "Re-checking main push CI status for ${VERIFIED_HEAD_SHA} before tagging"
+  verify_skip_tests_ci "${REPO}" "${VERIFIED_HEAD_SHA}" "${VERIFIED_HEAD_TREE}"
+fi
+
 if [ -n "${DEPLOY_RELAY_HOST}" ]; then
   log_step "Tagging ${TAG}, pushing to origin, uploading ${#ASSET_PATHS[@]} assets (${UPLOAD_JOBS}x parallel) to ${REPO}, and deploying relay ${DEPLOY_RELAY_HOST} in parallel"
 else

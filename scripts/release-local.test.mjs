@@ -19,7 +19,7 @@ function mkFakeBin(t, scripts) {
   return dir;
 }
 
-function runVerifyCI(t, fixture, headSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") {
+function runVerifyCI(t, fixture, headSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", headTree = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") {
   const binDir = mkFakeBin(t, {
     gh: `#!/usr/bin/env python3
 import json, os, sys
@@ -35,7 +35,9 @@ if args[:2] == ["run", "list"]:
         sys.exit(1)
     print(entry if isinstance(entry, str) else json.dumps(entry))
 elif args[:1] == ["api"]:
-    entry = fx.get("pulls", [])
+    endpoint = args[1] if len(args) > 1 else ""
+    key = "jobs" if "/actions/runs/" in endpoint else "pulls"
+    entry = fx.get(key, [] if key == "pulls" else {"jobs": []})
     if isinstance(entry, dict) and entry.get("fail"):
         sys.stderr.write(entry.get("stderr", "gh api error\\n"))
         sys.exit(1)
@@ -47,7 +49,7 @@ else:
   });
   return spawnSync(
     "bash",
-    ["-c", 'set -euo pipefail; source "$1"; verify_skip_tests_ci "owner/repo" "$2"', "_", scriptPath, headSha],
+    ["-c", 'set -euo pipefail; source "$1"; verify_skip_tests_ci "owner/repo" "$2" "$3"', "_", scriptPath, headSha, headTree],
     {
       cwd: repoRoot,
       encoding: "utf8",
@@ -83,38 +85,50 @@ test("release-local.sh passes bash -n, --help, arg validation, and --render-note
   assert.match(rendered.stdout, /Clowder-AI_v9\.9\.9-beta\.1_darwin_arm64\.dmg/);
   assert.match(rendered.stdout, /缩短发版流程耗时/);
 
-  const latestVer = JSON.parse(fs.readFileSync(path.join(repoRoot, "changelog.json"), "utf8")).releases?.[0]?.version;
-  if (latestVer) {
-    const fromChangelog = spawnSync("bash", [scriptPath, `v${latestVer}`, "--render-notes-only"], { cwd: repoRoot, encoding: "utf8" });
-    assert.equal(fromChangelog.status, 0, fromChangelog.stderr);
-    assert.match(fromChangelog.stdout, /### 客户端下载/);
-  }
+  const entries = JSON.parse(fs.readFileSync(path.join(repoRoot, "changelog.json"), "utf8"));
+  const latestVer = Array.isArray(entries) ? entries[0]?.version : undefined;
+  assert.ok(latestVer, "changelog.json root array should have at least one version entry");
+  const fromChangelog = spawnSync("bash", [scriptPath, `v${latestVer}`, "--render-notes-only"], { cwd: repoRoot, encoding: "utf8" });
+  assert.equal(fromChangelog.status, 0, fromChangelog.stderr);
+  assert.match(fromChangelog.stdout, /### 客户端下载/);
 });
 
-test("verify_skip_tests_ci accepts main push CI and merged PR CI while rejecting unsafe states", (t) => {
+test("verify_skip_tests_ci accepts main push CI and tree-matched merged PR CI while rejecting unsafe states", (t) => {
   const head = "1111111111111111111111111111111111111111";
   const prHead = "2222222222222222222222222222222222222222";
+  const headTree = "046254b9b2af54e36db3e32e885c37bd77452905";
+  const staleTree = "0f5dbad600000000000000000000000000000000";
   const mergedPR = [{ number: 3100, base: { ref: "main" }, merged_at: "2027-01-01T03:06:01Z", merge_commit_sha: head, head: { sha: prHead } }];
-  const passRun = [{ status: "completed", conclusion: "success" }];
-  const failRun = [{ status: "completed", conclusion: "failure" }];
-  const pendingRun = [{ status: "in_progress", conclusion: "" }];
+  const passRun = [{ databaseId: 53079767132, status: "completed", conclusion: "success" }];
+  const failRun = [{ databaseId: 53079767133, status: "completed", conclusion: "failure" }];
+  const pendingRun = [{ databaseId: 53079767134, status: "in_progress", conclusion: "" }];
+  const jobsWithTree = (tree) => ({
+    jobs: [{
+      name: "arch-guard",
+      status: "completed",
+      conclusion: "success",
+      steps: tree ? [{ name: `ci-tested-tree=${tree}`, status: "completed", conclusion: "success" }] : [],
+    }],
+  });
 
   const cases = [
     { name: "main push CI succeeded", fx: { "runs:push": passRun }, ok: true, match: /Verified via main push CI/ },
-    { name: "main push CI failed overrides green PR CI", fx: { "runs:push": failRun, pulls: mergedPR, "runs:pull_request": passRun }, ok: false, match: /concluded 'failure'/ },
-    { name: "main push CI pending + merged PR CI succeeded", fx: { "runs:push": pendingRun, pulls: mergedPR, [`runs:pull_request:${prHead}`]: passRun }, ok: true, match: /Verified via merged PR #3100 pull_request CI/ },
-    { name: "no push CI yet + rebase-merged PR CI succeeded", fx: { "runs:push": [], pulls: mergedPR, [`runs:pull_request:${prHead}`]: passRun }, ok: true, match: /Verified via merged PR #3100 pull_request CI/ },
-    { name: "intermediate commit of rebase-merged PR rejected", fx: { "runs:push": [], pulls: [{ ...mergedPR[0], merge_commit_sha: "3333333333333333333333333333333333333333" }], "runs:pull_request": passRun }, ok: false, match: /not a merged PR commit/ },
-    { name: "closed unmerged PR rejected", fx: { "runs:push": [], pulls: [{ ...mergedPR[0], merged_at: null }], "runs:pull_request": passRun }, ok: false, match: /not a merged PR commit/ },
-    { name: "PR merged to non-main branch rejected", fx: { "runs:push": [], pulls: [{ ...mergedPR[0], base: { ref: "dev" } }], "runs:pull_request": passRun }, ok: false, match: /not a merged PR commit/ },
-    { name: "merged PR with failing latest pull_request CI rejected", fx: { "runs:push": pendingRun, pulls: mergedPR, "runs:pull_request": [...failRun, ...passRun] }, ok: false, match: /not_pass:completed:failure/ },
-    { name: "merged PR with in_progress pull_request CI rejected", fx: { "runs:push": [], pulls: mergedPR, "runs:pull_request": pendingRun }, ok: false, match: /not_pass:in_progress:none/ },
+    { name: "main push CI failed overrides green PR CI", fx: { "runs:push": failRun, pulls: mergedPR, "runs:pull_request": passRun, jobs: jobsWithTree(headTree) }, ok: false, match: /concluded 'failure'/ },
+    { name: "main push CI pending + tree-matched merged PR CI succeeded", fx: { "runs:push": pendingRun, pulls: mergedPR, [`runs:pull_request:${prHead}`]: passRun, jobs: jobsWithTree(headTree) }, ok: true, match: /Verified via merged PR #3100 pull_request CI \(2222222 -> 1111111, tree 046254b9\)/ },
+    { name: "no push CI yet + tree-matched rebase-merged PR CI succeeded", fx: { "runs:push": [], pulls: mergedPR, [`runs:pull_request:${prHead}`]: passRun, jobs: jobsWithTree(headTree) }, ok: true, match: /Verified via merged PR #3100 pull_request CI/ },
+    { name: "merged PR CI tested stale tree before main advanced rejected", fx: { "runs:push": pendingRun, pulls: mergedPR, [`runs:pull_request:${prHead}`]: passRun, jobs: jobsWithTree(staleTree) }, ok: false, match: /tested tree 0f5dbad6, which differs from HEAD tree 046254b9/ },
+    { name: "merged PR CI missing ci-tested-tree marker rejected", fx: { "runs:push": pendingRun, pulls: mergedPR, [`runs:pull_request:${prHead}`]: passRun, jobs: jobsWithTree("") }, ok: false, match: /no ci-tested-tree marker/ },
+    { name: "intermediate commit of rebase-merged PR rejected", fx: { "runs:push": [], pulls: [{ ...mergedPR[0], merge_commit_sha: "3333333333333333333333333333333333333333" }], "runs:pull_request": passRun, jobs: jobsWithTree(headTree) }, ok: false, match: /not a merged PR commit/ },
+    { name: "closed unmerged PR rejected", fx: { "runs:push": [], pulls: [{ ...mergedPR[0], merged_at: null }], "runs:pull_request": passRun, jobs: jobsWithTree(headTree) }, ok: false, match: /not a merged PR commit/ },
+    { name: "PR merged to non-main branch rejected", fx: { "runs:push": [], pulls: [{ ...mergedPR[0], base: { ref: "dev" } }], "runs:pull_request": passRun, jobs: jobsWithTree(headTree) }, ok: false, match: /not a merged PR commit/ },
+    { name: "merged PR with failing latest pull_request CI rejected", fx: { "runs:push": pendingRun, pulls: mergedPR, "runs:pull_request": [...failRun, ...passRun], jobs: jobsWithTree(headTree) }, ok: false, match: /not_pass:completed:failure/ },
+    { name: "merged PR with in_progress pull_request CI rejected", fx: { "runs:push": [], pulls: mergedPR, "runs:pull_request": pendingRun, jobs: jobsWithTree(headTree) }, ok: false, match: /not_pass:in_progress:none/ },
     { name: "merged PR with missing pull_request CI rejected", fx: { "runs:push": [], pulls: mergedPR, "runs:pull_request": [] }, ok: false, match: /missing/ },
     { name: "direct push without PR or push CI rejected", fx: { "runs:push": [], pulls: { fail: true, stderr: "HTTP 422\n" } }, ok: false, match: /failed to query merged PR/ },
   ];
 
   for (const tc of cases) {
-    const res = runVerifyCI(t, tc.fx, head);
+    const res = runVerifyCI(t, tc.fx, head, headTree);
     assert.equal(res.status === 0, tc.ok, `${tc.name}: stdout=${res.stdout} stderr=${res.stderr}`);
     assert.match(tc.ok ? res.stdout : res.stderr, tc.match, tc.name);
   }
