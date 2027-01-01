@@ -17,25 +17,27 @@ test("worktree scans follow chat visibility without losing cleanup receipts", as
     }) as unknown as HTMLElement);
     t.after(async () => { await act(async () => root.unmount()); restore(); });
     const scans: string[] = [];
+    const summaryFlags: boolean[] = [];
     const pending = Promise.withResolvers<unknown[]>();
     const removal = Promise.withResolvers<unknown>();
     let signal: AbortSignal | undefined;
-    api.getTopicWorktrees = async (id: string, abort: AbortSignal) => {
+    api.getTopicWorktrees = async (id: string, abort: AbortSignal, opts?: { summary?: boolean }) => {
       scans.push(id);
+      summaryFlags.push(Boolean(opts?.summary));
       signal = abort;
       return id === "B" ? pending.promise : [{ projectId: "p1" }];
     };
     api.removeTopicWorktrees = () => removal.promise;
     let state: ReturnType<typeof import("../src/hooks/useTopicWorktrees.ts").useTopicWorktrees>;
-    function Probe({ id, visible, tick }: { id: string; visible: boolean; tick: number }) {
+    function Probe({ id, visible, tick, path }: { id: string; visible: boolean; tick: number; path?: string }) {
       state = useTopicWorktrees({
-        activeTopic: makeTopic({ id, projects: [makeProject()] }), activeTopicId: id,
+        activeTopic: makeTopic({ id, projects: [makeProject(path ? { path } : {})] }), activeTopicId: id,
         creatingNewTopic: false, viewingActiveChat: visible, fsReconnectTick: tick,
       });
       return null;
     }
-    const render = async (id: string, visible: boolean, tick = 0) => {
-      await act(async () => root.render(createElement(Probe, { id, visible, tick })));
+    const render = async (id: string, visible: boolean, tick = 0, path?: string) => {
+      await act(async () => root.render(createElement(Probe, { id, visible, tick, path })));
     };
     await render("A", true);
     const { loadWorktrees, scheduleWorktreeRefresh } = state!;
@@ -80,8 +82,9 @@ test("worktree scans follow chat visibility without losing cleanup receipts", as
     const pending2 = Promise.withResolvers<unknown[]>();
     let bSignal2: AbortSignal | undefined;
     const origGet = api.getTopicWorktrees;
-    api.getTopicWorktrees = async (id: string, abort: AbortSignal) => {
+    api.getTopicWorktrees = async (id: string, abort: AbortSignal, opts?: { summary?: boolean }) => {
       scans.push(id);
+      summaryFlags.push(Boolean(opts?.summary));
       bSignal2 = abort;
       return pending2.promise;
     };
@@ -91,8 +94,35 @@ test("worktree scans follow chat visibility without losing cleanup receipts", as
     assert.deepEqual(scans, ["A", "A", "A", "A", "B"]);
     await act(async () => { t.mock.timers.tick(1); });
     assert.deepEqual(scans, ["A", "A", "A", "A", "B", "B"]);
+    assert.equal(summaryFlags.every(Boolean), true);
     await render("B", false, 2);
     assert.equal(bSignal2?.aborted, true);
+
+    // syncWorktrees strips cleanup metadata and aborts an in-flight summary; stale remove receipt under old projects is ignored.
+    const pending3 = Promise.withResolvers<unknown[]>();
+    let cSignal: AbortSignal | undefined;
+    api.getTopicWorktrees = async (_id: string, abort: AbortSignal) => { cSignal = abort; return pending3.promise; };
+    await render("C", true, 2);
+    const fullRow = [{ projectId: "p1", repoPath: "/repo", isGitRepo: true, github: true, worktrees: [{ path: "/wt", branch: "two", head: "h1", isMain: false, lifecycle: "merged", removable: true, agents: [] }] }];
+    await act(async () => state!.syncWorktrees("C", "/workspace/clowder", fullRow as never));
+    assert.equal(cSignal?.aborted, true);
+    assert.equal(state!.worktreeRepos[0].github, false);
+    assert.equal(state!.worktreeRepos[0].worktrees[0].lifecycle, "");
+    assert.equal(state!.worktreeRepos[0].worktrees[0].removable, false);
+    await act(async () => { pending3.resolve([{ projectId: "p1", repoPath: "/repo", worktrees: [{ path: "/wt", branch: "one" }] }]); });
+    assert.equal(state!.worktreeRepos[0].worktrees[0].branch, "two");
+    // Removal receipt returning after the topic's attached projects changed must not overwrite under the new key.
+    const removal2 = Promise.withResolvers<unknown>();
+    api.removeTopicWorktrees = () => removal2.promise;
+    const staleReceipt = state!.handleRemoveWorktrees("p1", ["/wt"]);
+    api.getTopicWorktrees = async () => [{ projectId: "p1", repoPath: "/new", worktrees: [] }];
+    await render("C", true, 2, "/tmp/project-new");
+    await act(async () => {
+      removal2.resolve({ repos: [{ projectId: "p1", repoPath: "/old", worktrees: [] }], removed: ["/wt"] });
+      await staleReceipt;
+    });
+    assert.equal(state!.worktreeRepos[0]?.repoPath, "/new");
+
     api.getTopicWorktrees = origGet;
     await act(async () => { pending2.resolve([]); });
   });
@@ -164,8 +194,8 @@ test("open worktree popover checks PRs once per HEAD and keeps proofs across ref
   });
 });
 
-test("worktree cleanup confirmation only covers the exact targets the user saw", async () => {
-  const { confirmedPaths, worktreeKey } = await import("../src/lib/worktree.ts");
+test("worktree cleanup confirmation and topbar branch selection stay consistent across summary and detail", async () => {
+  const { confirmedPaths, pickCurrentTopicWorktree, worktreeKey } = await import("../src/lib/worktree.ts");
   const row = (path: string, head = "h1", branch = "fix/a") => ({ path, head, branch }) as WorktreeEntry;
   const keys = [row("/a"), row("/b")].map(worktreeKey);
   assert.deepEqual(confirmedPaths(keys, [row("/b"), row("/a"), row("/late")]), ["/a", "/b"]);
@@ -173,6 +203,138 @@ test("worktree cleanup confirmation only covers the exact targets the user saw",
   assert.equal(confirmedPaths(keys, [row("/a"), row("/b", "h2")]), null);
   assert.equal(confirmedPaths(keys, [row("/a"), row("/b", "h1", "fix/other")]), null);
   assert.equal(confirmedPaths(null, [row("/a")]), null);
+
+  const main = { path: "/repo", branch: "main", isMain: true, lifecycle: "main", removable: false, agents: [] } as unknown as WorktreeEntry;
+  const alpha = { path: "/wt-a", branch: "feat/alpha", isMain: false, isCurrentTopic: true, lifecycle: "", removable: false, agents: [] } as unknown as WorktreeEntry;
+  const beta = { path: "/wt-b", branch: "feat/beta", isMain: false, isCurrentTopic: true, lifecycle: "", removable: false, agents: [] } as unknown as WorktreeEntry;
+  // Summary vs detail order (dirty beta sorted ahead of merged alpha) must pick the same topbar branch.
+  assert.equal(pickCurrentTopicWorktree([alpha, beta], main)?.branch, "feat/alpha");
+  assert.equal(pickCurrentTopicWorktree([{ ...beta, lifecycle: "dirty" }, { ...alpha, lifecycle: "merged" }], main)?.branch, "feat/alpha");
+  // Active current-topic worktree always wins regardless of branch name or lifecycle.
+  const activeBeta = { ...beta, agents: [{ agentId: "a1", displayName: "A", adapter: "mock", working: true }] };
+  assert.equal(pickCurrentTopicWorktree([alpha, activeBeta], main)?.branch, "feat/beta");
+  assert.equal(pickCurrentTopicWorktree([{ ...alpha, isCurrentTopic: false }], main)?.branch, "main");
+});
+
+test("open worktree popover overlays detail by identity, resists stale detail overtaking newer summary, and isolates cross-topic receipts", async (t) => {
+  await withViteSSR(async (vite) => {
+    const { useTopicWorktrees } = await vite.ssrLoadModule("/src/hooks/useTopicWorktrees.ts");
+    const { useWorktreeDetail } = await vite.ssrLoadModule("/src/ui/WorktreePopover.tsx");
+    const { confirmedPaths, worktreeKey } = await vite.ssrLoadModule("/src/lib/worktree.ts");
+    const { api } = await vite.ssrLoadModule("/src/lib/api.ts");
+    const restore = installGlobals({ window: globalThis, HTMLIFrameElement: class {}, IS_REACT_ACT_ENVIRONMENT: true });
+    const root = createRoot(Object.assign(new EventTarget(), {
+      nodeType: 1, tagName: "DIV", ownerDocument: new EventTarget(),
+    }) as unknown as HTMLElement);
+    t.after(async () => { await act(async () => root.unmount()); restore(); });
+
+    const makeRepo = (
+      branch: string,
+      lifecycle: WorktreeEntry["lifecycle"],
+      removable: boolean,
+      opts: { working?: boolean; head?: string; mainHead?: string; extra?: WorktreeEntry[] } = {},
+    ) => [{
+      projectId: "p1", projectName: "app", projectPath: "/workspace/clowder", repoPath: "/repo", repoName: "app",
+      isGitRepo: true, github: lifecycle !== "", mainBranch: "main",
+      worktrees: [
+        { path: "/repo", dirName: "repo", branch: "main", head: opts.mainHead ?? "m1", isMain: true, lifecycle: "main", removable: false, agents: [] },
+        { path: "/wt", dirName: "wt", branch, head: opts.head ?? "h1", isMain: false, lifecycle, removable, agents: opts.working ? [{ agentId: "a1", displayName: "A", adapter: "mock", working: true }] : [] },
+        ...(opts.extra ?? []),
+      ],
+    }];
+    const calls: { topicId: string; summary: boolean; signal: AbortSignal; reply: PromiseWithResolvers<unknown[]> }[] = [];
+    api.getTopicWorktrees = (topicId: string, signal: AbortSignal, opts?: { summary?: boolean }) => {
+      const reply = Promise.withResolvers<unknown[]>();
+      calls.push({ topicId, summary: Boolean(opts?.summary), signal, reply });
+      return reply.promise;
+    };
+
+    let wt!: ReturnType<typeof import("../src/hooks/useTopicWorktrees.ts").useTopicWorktrees>;
+    let detail!: ReturnType<typeof import("../src/ui/WorktreePopover.tsx").useWorktreeDetail>;
+    function Probe({ open, topicId, tick }: { open: boolean; topicId: string; tick: number }) {
+      const topic = makeTopic({ id: topicId, projects: [makeProject()] });
+      wt = useTopicWorktrees({ activeTopic: topic, activeTopicId: topicId, viewingActiveChat: true, creatingNewTopic: false, fsReconnectTick: 0 });
+      detail = useWorktreeDetail(open, topicId, "/workspace/clowder", tick, wt.worktreeRepos, wt.syncWorktrees);
+      return null;
+    }
+    const render = (open: boolean, topicId: string, tick = 0) =>
+      act(async () => root.render(createElement(Probe, { open, topicId, tick })));
+    const row = () => detail.detailRepos![0].worktrees[1];
+
+    // 1. Initial background summary loads "one" (summary=true); opening loads full detail "done" and syncs equal-count switch.
+    await render(false, "A");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].summary, true);
+    await act(async () => calls[0].reply.resolve(makeRepo("one", "", false)));
+    assert.equal(wt.worktreeRepos[0].worktrees[1].branch, "one");
+
+    await render(true, "A");
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].summary, false);
+    assert.equal(detail.detailRepos, null);
+    await act(async () => calls[1].reply.resolve(makeRepo("done", "merged", true)));
+    assert.equal(wt.worktreeRepos[0].worktrees[1].branch, "done");
+    assert.equal(wt.worktreeRepos[0].worktrees[1].removable, false);
+    assert.equal(row().removable, true);
+    const confirmKey = worktreeKey(row());
+
+    // 2. Forward order: identical idle summary preserves detail & confirmation; switching branch (same HEAD) or becoming active invalidates it.
+    await act(async () => { void wt.loadWorktrees("A"); });
+    await act(async () => calls[2].reply.resolve(makeRepo("done", "", false)));
+    assert.equal(row().removable, true);
+    assert.deepEqual(confirmedPaths([confirmKey], detail.detailRepos![0].worktrees.filter((w) => w.removable)), ["/wt"]);
+
+    await act(async () => { void wt.loadWorktrees("A"); });
+    await act(async () => calls[3].reply.resolve(makeRepo("next", "", false)));
+    assert.equal(row().branch, "next");
+    assert.equal(row().removable, false);
+    assert.equal(confirmedPaths([confirmKey], detail.detailRepos![0].worktrees.filter((w) => w.removable)), null);
+
+    await act(async () => { void wt.loadWorktrees("A"); });
+    await act(async () => calls[4].reply.resolve(makeRepo("done", "", false, { working: true })));
+    assert.equal(row().removable, false);
+
+    // 3. Reverse order (slow detail vs newer summary): slow detail started BEFORE newer summary must NEVER revert "next" back to "done".
+    await render(false, "A");
+    await render(true, "A");
+    const slowDetail = calls[5];
+    assert.equal(slowDetail.summary, false);
+    const otherRow = (lc: WorktreeEntry["lifecycle"]) => ({ path: "/wt-other", dirName: "wt-other", branch: "feat/other", head: "h2", isMain: false, lifecycle: lc, removable: false, agents: [] } as WorktreeEntry);
+    await act(async () => { void wt.loadWorktrees("A"); });
+    const newerSummary = calls[6];
+    assert.equal(newerSummary.summary, true);
+    await act(async () => newerSummary.reply.resolve(makeRepo("next", "", false, { extra: [otherRow("")] })));
+    assert.equal(wt.worktreeRepos[0].worktrees[1].branch, "next");
+    // Slow detail returns late with stale "done/merged/true" + unchanged "other/unmerged".
+    await act(async () => slowDetail.reply.resolve(makeRepo("done", "merged", true, { extra: [otherRow("unmerged")] })));
+    assert.equal(wt.worktreeRepos[0].worktrees[1].branch, "next");
+    assert.equal(row().branch, "next");
+    assert.equal(row().lifecycle, "");
+    assert.equal(row().removable, false);
+    assert.equal(confirmedPaths([confirmKey], detail.detailRepos![0].worktrees.filter((w) => w.removable)), null);
+    assert.equal(detail.detailRepos![0].worktrees[2].lifecycle, "unmerged");
+
+    // Main HEAD moving invalidates prior detail for that repo.
+    await act(async () => { void wt.loadWorktrees("A"); });
+    await act(async () => calls[7].reply.resolve(makeRepo("done", "", false, { mainHead: "m2", extra: [otherRow("")] })));
+    assert.equal(detail.detailRepos![0].worktrees[2].lifecycle, "");
+
+    // 4. Switching to topic B starts B's detail fetch; a late topic-A removal receipt must NOT abort B.
+    await render(true, "B");
+    const bDetail = calls.findLast((c) => c.topicId === "B" && !c.summary)!;
+    await act(async () => detail.applyDetail("A", "/workspace/clowder", makeRepo("done", "unmerged", false, { head: "h9" }) as never));
+    assert.equal(bDetail.signal.aborted, false);
+    await act(async () => bDetail.reply.resolve(makeRepo("done", "merged", true)));
+    assert.equal(row().removable, true);
+
+    // 5. Closing aborts in-flight detail fetch and drops stale detail.
+    await render(true, "B", 1);
+    const closingDetail = calls.at(-1)!;
+    await render(false, "B", 1);
+    assert.equal(closingDetail.signal.aborted, true);
+    await act(async () => closingDetail.reply.resolve(makeRepo("done", "merged", true)));
+    assert.equal(detail.detailRepos, null);
+  });
 });
 
 test("multi-worktree change grouping prioritizes current topic, preserves committed-only hints, and collapses clean repos", async () => {
@@ -268,7 +430,7 @@ test("scene git changes issues 1 status call on topic switch and refreshes git s
     await render("C", [makeProject({ id: "p3", path: "/repo/sub" })]);
     assert.equal(gitState.changeCount, 1);
     gitReply = [{ projectId: "p3", isGitRepo: true, files: [{ relPath: "sub.ts" }, { relPath: "sub2.ts" }] }];
-    await act(async () => { await wtState.loadWorktrees("C", true); });
+    await act(async () => { await wtState.loadWorktrees("C"); });
     assert.equal(gitState.changeCount, 2);
 
     // 3. Plain non-git dir skips empty refreshes, then adding a Git repo refreshes immediately.
@@ -276,7 +438,7 @@ test("scene git changes issues 1 status call on topic switch and refreshes git s
     gitReply = [{ projectId: "p4", isGitRepo: false, files: [] }];
     await render("D", [makeProject({ id: "p4", path: "/plain" })]);
     const callsBefore = gitCalls.length;
-    await act(async () => { await wtState.loadWorktrees("D", true); });
+    await act(async () => { await wtState.loadWorktrees("D"); });
     assert.equal(gitCalls.length, callsBefore);
     wtReply = [{ projectId: "p5", isGitRepo: true, worktrees: [] }];
     gitReply = [{ projectId: "p4", isGitRepo: false, files: [] }, { projectId: "p5", isGitRepo: true, files: [{ relPath: "new.ts" }] }];

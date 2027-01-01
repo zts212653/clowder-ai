@@ -1,7 +1,8 @@
 import { api, ApiError, type PRHint, type RemoveWorktreesResult } from "../lib/api";
 import { branchReceipt, WorktreePRHint } from "./WorktreePRHint";
-import { confirmedPaths, selectedRepository, verifiedHeads, worktreeKey } from "../lib/worktree";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { confirmedPaths, mergeWorktreeDetail, nextWorktreeRequestSeq, pickCurrentTopicWorktree, selectedRepository, verifiedHeads, worktreeKey } from "../lib/worktree";
+import { relayClient } from "../lib/relayClient";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   Agent,
   ProjectWorktrees,
@@ -25,6 +26,7 @@ import "./WorktreePopover.css";
 export type { BrowsingWorktree };
 
 export type RemoveWorktrees = (projectId: string, paths: string[], verifiedHeads?: Record<string, string>) => Promise<RemoveWorktreesResult>;
+export type SyncWorktrees = (topicId: string, projectsKey: string, repos: ProjectWorktrees[], seq?: number) => void;
 
 interface WorktreePopoverProps {
   topic: Topic;
@@ -32,8 +34,7 @@ interface WorktreePopoverProps {
   workingAgents: Agent[];
   isRouting: boolean;
   repos: ProjectWorktrees[];
-  loading: boolean;
-  onRefresh: () => void | Promise<void>;
+  onSyncWorktrees?: SyncWorktrees;
   onSelectTopic: (topicId: string) => void;
   onBrowseWorktree: (wt: BrowsingWorktree) => void;
   onQuotePath: (refText: string) => void;
@@ -74,6 +75,68 @@ function usePopoverDismiss(open: boolean, wrapRef: React.RefObject<HTMLDivElemen
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [open, wrapRef]);
+}
+
+/** Full per-worktree git inspection runs only while the popover is open; latest summary list always drives identity/activity. */
+export function useWorktreeDetail(
+  open: boolean,
+  topicId: string,
+  projectsKey: string,
+  refreshTick: number,
+  summaryRepos: ProjectWorktrees[],
+  onSyncWorktrees?: SyncWorktrees,
+) {
+  const [detail, setDetail] = useState<{ topicId: string; projectsKey: string; repos: ProjectWorktrees[] } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const ref = useRef({ abort: null as AbortController | null, onSyncWorktrees, open, topicId, projectsKey });
+  ref.current = { ...ref.current, onSyncWorktrees, open, topicId, projectsKey };
+
+  useEffect(() => {
+    const cur = ref.current;
+    if (!open || !relayClient.isFullControlMode()) {
+      cur.abort?.abort();
+      cur.abort = null;
+      setDetail(null);
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const seq = nextWorktreeRequestSeq();
+    cur.abort?.abort();
+    cur.abort = controller;
+    setDetail((prev) => (prev?.topicId === topicId && prev.projectsKey === projectsKey ? prev : null));
+    setLoading(true);
+    api.getTopicWorktrees(topicId, controller.signal).then((repos) => {
+      if (controller.signal.aborted) return;
+      setDetail({ topicId, projectsKey, repos });
+      ref.current.onSyncWorktrees?.(topicId, projectsKey, repos, seq);
+    }).catch(() => {
+      // keep summary or last detail snapshot on transient errors / aborts
+    }).finally(() => {
+      if (ref.current.abort === controller) ref.current.abort = null;
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => {
+      controller.abort();
+      if (ref.current.abort === controller) ref.current.abort = null;
+    };
+  }, [open, topicId, projectsKey, refreshTick]);
+
+  const applyDetail = useCallback((targetTopicId: string, targetProjectsKey: string, repos: ProjectWorktrees[]) => {
+    const cur = ref.current;
+    if (!cur.open || cur.topicId !== targetTopicId || cur.projectsKey !== targetProjectsKey) return;
+    cur.abort?.abort();
+    cur.abort = null;
+    setLoading(false);
+    setDetail({ topicId: targetTopicId, projectsKey: targetProjectsKey, repos });
+  }, []);
+
+  const matched = open && detail?.topicId === topicId && detail.projectsKey === projectsKey ? detail : null;
+  const detailRepos = useMemo(
+    () => (matched ? mergeWorktreeDetail(summaryRepos, matched.repos) : null),
+    [matched, summaryRepos],
+  );
+  return { detailRepos, loading, applyDetail };
 }
 
 /** Local git cannot see squash merges, so ask GitHub about unmerged branches while the popover is open. */
@@ -262,7 +325,7 @@ function WorktreePopoverDialog({
 function deriveRepoWorktreeSlices(activeRepo: ProjectWorktrees, filter: WorktreeFilter, agents: Agent[]) {
   const mainWt = activeRepo.worktrees.find((w) => w.isMain) ?? activeRepo.worktrees[0];
   const derived = activeRepo.worktrees.filter((w) => !w.isMain);
-  const currentTopicWt = derived.find((w) => w.isCurrentTopic) ?? mainWt;
+  const currentTopicWt = pickCurrentTopicWorktree(derived, mainWt);
   const activeCount = derived.filter((w) => w.agents.some((a) => a.working)).length;
   const removableList = derived.filter((w) => w.removable);
   const peerWorkingAgents = collectPeerWorkingAgents(activeRepo.worktrees, currentTopicWt?.path, agents);
@@ -274,33 +337,27 @@ function deriveRepoWorktreeSlices(activeRepo: ProjectWorktrees, filter: Worktree
   return { mainWt, derived, currentTopicWt, activeCount, removableList, peerWorkingAgents, filteredDerived };
 }
 
-function useWorktreePopoverState(topic: Topic, repos: ProjectWorktrees[], loading: boolean, onRefresh: () => void | Promise<void>) {
+function useWorktreePopoverState(topic: Topic, repos: ProjectWorktrees[], onSyncWorktrees?: SyncWorktrees) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<WorktreeFilter>("all");
   const [selectedRepoId, setSelectedRepoId] = useState<string>("");
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
   // Freeze the confirmed targets: verification may add rows while the user is deciding.
   const [cleanAllKeys, setCleanAllKeys] = useState<string[] | null>(null);
-  // A refresh merged into a silent scan never toggles `loading`, so count the clicks as well.
   const [refreshTick, setRefreshTick] = useState(0);
   const [busyPath, setBusyPath] = useState<string | null>(null);
   const [removeErr, setRemoveErr] = useState<string | null>(null);
   const [kept, setKept] = useState<string[]>([]);
   const popRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const projectsKey = useMemo(() => topic.projects.map((p) => p.path).join("\0"), [topic.projects]);
 
-  const gitRepos = useMemo(() => repos.filter((r) => r.isGitRepo && r.worktrees.length > 0), [repos]);
+  const { detailRepos, loading: detailLoading, applyDetail } = useWorktreeDetail(open, topic.id, projectsKey, refreshTick, repos, onSyncWorktrees);
+  const displayRepos = detailRepos ?? repos;
+  const gitRepos = useMemo(() => displayRepos.filter((r) => r.isGitRepo && r.worktrees.length > 0), [displayRepos]);
   const selected = selectedRepository(gitRepos, selectedRepoId);
-  const { activeRepo, hint, verifying } = usePRVerification(open && !loading, topic.id, selected, refreshTick);
+  const { activeRepo, hint, verifying } = usePRVerification(open && Boolean(detailRepos) && !detailLoading, topic.id, selected, 0);
   usePopoverAlignment(open, popRef, selected);
-
-  useEffect(() => {
-    setOpen(false);
-    setFilter("all");
-    setConfirmKey(null);
-    setCleanAllKeys(null);
-    setRemoveErr(null);
-  }, [topic.id]);
 
   usePopoverDismiss(open, wrapRef, () => {
     setOpen(false);
@@ -315,12 +372,10 @@ function useWorktreePopoverState(topic: Topic, repos: ProjectWorktrees[], loadin
     setConfirmKey(null);
     setCleanAllKeys(null);
     setRemoveErr(null);
-    if (next) void onRefresh();
   };
 
   const handleRefresh = () => {
     setRefreshTick((n) => n + 1);
-    void onRefresh();
   };
 
   const handleSelectRepo = (repoPath: string) => {
@@ -334,16 +389,17 @@ function useWorktreePopoverState(topic: Topic, repos: ProjectWorktrees[], loadin
 
   return {
     open, setOpen, filter, setFilter, confirmKey, setConfirmKey, cleanAllKeys, setCleanAllKeys,
-    busyPath, setBusyPath, removeErr, setRemoveErr, kept, setKept, popRef, wrapRef,
-    gitRepos, activeRepo, hint, verifying, handleToggle, handleRefresh, handleSelectRepo,
+    busyPath, setBusyPath, removeErr, setRemoveErr, kept, setKept, popRef, wrapRef, projectsKey,
+    gitRepos, activeRepo, hint, refreshing: detailLoading || verifying, applyDetail,
+    handleToggle, handleRefresh, handleSelectRepo,
   };
 }
 
 export function WorktreePopover({
-  topic, agents, workingAgents, isRouting, repos, loading,
-  onRefresh, onSelectTopic, onBrowseWorktree, onQuotePath, onRemoveWorktrees, onJumpStreaming,
+  topic, agents, workingAgents, isRouting, repos,
+  onSyncWorktrees, onSelectTopic, onBrowseWorktree, onQuotePath, onRemoveWorktrees, onJumpStreaming,
 }: WorktreePopoverProps) {
-  const st = useWorktreePopoverState(topic, repos, loading, onRefresh);
+  const st = useWorktreePopoverState(topic, repos, onSyncWorktrees);
 
   if (!st.activeRepo) {
     return <WorktreeFallbackPill workingAgents={workingAgents} isRouting={isRouting} onJumpStreaming={onJumpStreaming} />;
@@ -357,10 +413,13 @@ export function WorktreePopover({
 
   const handleRemove = async (paths: string[]) => {
     if (!st.activeRepo || paths.length === 0 || st.busyPath) return;
+    const reqTopicId = topic.id;
+    const reqProjectsKey = st.projectsKey;
     st.setBusyPath(paths.length === 1 ? paths[0] : "__all__");
     st.setRemoveErr(null);
     try {
       const result = await onRemoveWorktrees(st.activeRepo.projectId, paths, verifiedHeads(slices.derived));
+      st.applyDetail(reqTopicId, reqProjectsKey, result.repos);
       st.setKept((result.results ?? []).filter(r => r.branchStatus === "kept").map(r => (slices.derived.find(w => w.path === r.path)?.branch || shortenHomePath(r.path)) + " · " + branchReceipt(r)));
       st.setRemoveErr(result.failed.map(f => f.error).join("；") || null);
       st.setConfirmKey(null);
@@ -398,7 +457,7 @@ export function WorktreePopover({
           activeCount={slices.activeCount}
           removableList={slices.removableList}
           filter={st.filter}
-          refreshing={loading || st.verifying}
+          refreshing={st.refreshing}
           busyPath={st.busyPath}
           confirmKey={st.confirmKey}
           cleanAllPaths={cleanAllPaths}
