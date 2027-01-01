@@ -57,6 +57,22 @@ func TestBackgroundLeftPromptRespectsQueuedOutcome(t *testing.T) {
 				}
 				if tc.steer {
 					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "先看一眼。"})
+					waitUntil(t, 2*time.Second, func() bool {
+						eng.mu.Lock()
+						slot := eng.slots[slotKey{topicID: topicID, agentID: "claude"}]
+						var seg *runSegment
+						if slot != nil {
+							seg = slot.activeSeg
+						}
+						eng.mu.Unlock()
+						if seg == nil {
+							return false
+						}
+						seg.mu.Lock()
+						progressed := seg.hasProgress
+						seg.mu.Unlock()
+						return progressed
+					}, "engine ingests pre-steer delta")
 					mustPost(t, eng, topicID, "@claude 补充一句")
 					<-steerCh
 				}
