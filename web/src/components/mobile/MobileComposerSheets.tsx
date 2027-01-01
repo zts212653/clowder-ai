@@ -77,7 +77,7 @@ function MobileMentionAgentList({
                   <span className="m-bs-row-title">{a.displayName}</span>
                   {!isHuman && !isRemoteCat && spec.effortPart && (
                     <span
-                      className={`runtime-effort-kbd is-compact${spec.effortSource === "topic" ? " is-overridden" : ""}`}
+                      className={`runtime-effort-kbd${spec.effortSource === "topic" ? " is-overridden" : ""}`}
                       data-effort-tier={spec.effortTier ?? undefined}
                       title={spec.effortTitle || undefined}
                     >
@@ -293,7 +293,7 @@ function MobileEffortAgentTabs({
             <span className="m-effort-agent-name">{a.displayName}</span>
             {eff.tabLabel && (
               <span
-                className={`runtime-effort-kbd is-compact${eff.override ? " is-overridden" : ""}`}
+                className={`runtime-effort-kbd${eff.override ? " is-overridden" : ""}`}
                 data-effort-tier={eff.tier ?? undefined}
                 title={eff.title || undefined}
               >

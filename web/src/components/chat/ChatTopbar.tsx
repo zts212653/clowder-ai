@@ -11,7 +11,6 @@ import {
   type Agent,
   type CatGroupView,
   type CompanionSnapshot,
-  type DetectedHarness,
   type FriendView,
   type Project,
   type ProjectWorktrees,
@@ -25,7 +24,7 @@ import { isImeComposing } from "../../lib/ime";
 import { relayClient } from "../../lib/relayClient";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
-import { LeadRoster, type RsiBoardShortcut } from "../../ui/LeadRoster";
+import { LoopTag, type RsiBoardShortcut } from "../../ui/LoopTag";
 import { TopicLineagePopover } from "../../ui/TopicLineagePopover";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { WorktreePopover, type BrowsingWorktree, type RemoveWorktrees, type SyncWorktrees } from "../../ui/WorktreePopover";
@@ -48,6 +47,13 @@ export interface ChatGroupContext {
   onTightenWakePolicy?: (groupId: string) => Promise<void>;
 }
 
+export interface FreshLoopPatch {
+  freshLoopMode?: boolean;
+  freshLoopPrompt?: string;
+  /** Fresh Loop needs a Lead, so turning it on among equals also names one. */
+  leadAgentId?: string;
+}
+
 export interface ChatTopbarTopicActions {
   onOpenFilesPanel: (openAttachPicker?: boolean) => void;
   onAttachRefProject: (projectId: string) => Promise<void>;
@@ -60,10 +66,9 @@ export interface ChatTopbarTopicActions {
   onToggleMute?: () => Promise<void>;
   hasActiveSchedule?: boolean;
   onOpenSchedules?: () => void;
-  onSetLeadAgent: (agentId: string) => Promise<void>;
-  onToggleEndless?: (enabled: boolean) => Promise<void>;
+  onToggleEndless?: (enabled: boolean, leadAgentId?: string) => Promise<void>;
   onSaveEndlessGoal?: (goal: string) => Promise<void>;
-  onUpdateFreshLoop?: (patch: { freshLoopMode?: boolean; freshLoopPrompt?: string }) => Promise<void>;
+  onUpdateFreshLoop?: (patch: FreshLoopPatch) => Promise<void>;
   rsiBoard?: RsiBoardShortcut | null;
 }
 
@@ -71,7 +76,6 @@ interface ChatTopbarProps extends ChatTopbarTopicActions {
   topic: Topic;
   projects: Project[];
   agents: Agent[];
-  harnesses: DetectedHarness[];
   workingAgents: Agent[];
   endlessRetrying: boolean;
   isCompanionTopic: boolean;
@@ -278,6 +282,7 @@ function NormalTopbarCrumb({
   onSelectTopic,
   onSpawnSubtopic,
   onDetachTopic,
+  loopTag,
   attentionTag,
   L,
 }: {
@@ -298,6 +303,7 @@ function NormalTopbarCrumb({
   onSelectTopic?: (topicId: string) => void;
   onSpawnSubtopic?: (opts?: { parentTopic?: Topic; title?: string; sourceMessageId?: string }) => Promise<void>;
   onDetachTopic?: () => Promise<void>;
+  loopTag?: ReactNode;
   attentionTag?: ReactNode;
   L: LocalizeFn;
 }) {
@@ -424,23 +430,62 @@ function NormalTopbarCrumb({
           onDetachTopic={onDetachTopic}
         />
       )}
+      {loopTag}
       {attentionTag}
     </div>
   );
 }
 
+function TopicLoopTag({
+  topic, agents, endlessRetrying, rsiBoard, onToggleEndless, onSaveEndlessGoal, onUpdateFreshLoop,
+}: Pick<
+  ChatTopbarProps,
+  | "topic" | "agents" | "endlessRetrying" | "rsiBoard"
+  | "onToggleEndless" | "onSaveEndlessGoal" | "onUpdateFreshLoop"
+>) {
+  const leadName = agents.find((a) => a.id === topic.leadAgentId)?.displayName ?? "";
+  if (topic.endlessMode && onToggleEndless && onSaveEndlessGoal) {
+    return (
+      <LoopTag
+        key={`${topic.id}:rsi`}
+        kind="rsi"
+        rounds={topic.endlessRounds ?? 0}
+        retrying={endlessRetrying}
+        text={topic.endlessGoal ?? ""}
+        locked={topic.endlessGoalSource === "manual"}
+        leadName={leadName}
+        board={rsiBoard}
+        onStop={() => onToggleEndless(false)}
+        onSave={onSaveEndlessGoal}
+      />
+    );
+  }
+  if (topic.freshLoopMode && onUpdateFreshLoop) {
+    return (
+      <LoopTag
+        key={`${topic.id}:fresh`}
+        kind="fresh"
+        rounds={topic.freshLoopRounds ?? 0}
+        text={topic.freshLoopPrompt ?? ""}
+        leadName={leadName}
+        onStop={() => onUpdateFreshLoop({ freshLoopMode: false })}
+        onSave={(freshLoopPrompt) => onUpdateFreshLoop({ freshLoopPrompt })}
+      />
+    );
+  }
+  return null;
+}
+
 function NormalTopbarRight({
-  topic, agents, harnesses, workingAgents, endlessRetrying, rsiBoard, sceneOpen,
+  topic, agents, workingAgents, sceneOpen,
   openWorkbenchTabCount, onToggleScene, finderOpen = false, onToggleFinder,
-  onToggleMute, hasActiveSchedule = false, onOpenSchedules,
-  onSetLeadAgent, onToggleEndless, onSaveEndlessGoal, onUpdateFreshLoop, onSelectTopic, worktreeRepos, onSyncWorktrees,
+  onToggleMute, hasActiveSchedule = false, onOpenSchedules, onSelectTopic, worktreeRepos, onSyncWorktrees,
   onBrowseWorktree, onQuoteFile, onRemoveWorktrees, onJumpStreaming, L,
 }: Pick<
   ChatTopbarProps,
-  | "topic" | "agents" | "harnesses" | "workingAgents" | "endlessRetrying" | "rsiBoard"
+  | "topic" | "agents" | "workingAgents"
   | "sceneOpen" | "openWorkbenchTabCount" | "onToggleScene" | "finderOpen" | "onToggleFinder"
-  | "onToggleMute" | "hasActiveSchedule" | "onOpenSchedules"
-  | "onSetLeadAgent" | "onToggleEndless" | "onSaveEndlessGoal" | "onUpdateFreshLoop" | "onSelectTopic"
+  | "onToggleMute" | "hasActiveSchedule" | "onOpenSchedules" | "onSelectTopic"
   | "worktreeRepos" | "onSyncWorktrees" | "onBrowseWorktree"
   | "onQuoteFile" | "onRemoveWorktrees" | "onJumpStreaming"
 > & { L: LocalizeFn }) {
@@ -455,27 +500,6 @@ function NormalTopbarRight({
 
   return (
     <>
-      <LeadRoster
-        topicId={topic.id}
-        agents={agents}
-        harnesses={harnesses}
-        agentEfforts={topic.agentEfforts}
-        leadAgentId={topic.leadAgentId}
-        endlessMode={Boolean(topic.endlessMode)}
-        endlessRounds={topic.endlessRounds ?? 0}
-        endlessRetrying={endlessRetrying}
-        endlessGoal={topic.endlessGoal ?? ""}
-        endlessGoalSource={topic.endlessGoalSource ?? ""}
-        freshLoopMode={Boolean(topic.freshLoopMode)}
-        freshLoopRounds={topic.freshLoopRounds ?? 0}
-        freshLoopPrompt={topic.freshLoopPrompt ?? ""}
-        rsiBoard={rsiBoard}
-        placement="topbar"
-        onSelect={onSetLeadAgent}
-        onToggleEndless={onToggleEndless}
-        onSaveEndlessGoal={onSaveEndlessGoal}
-        onUpdateFreshLoop={onUpdateFreshLoop}
-      />
       <TopbarElevateTag topicId={topic.id} L={L} />
       {!topic.archived && (
         <TopbarTopicStateChips
@@ -557,7 +581,6 @@ export function ChatTopbar({
   topic,
   projects,
   agents,
-  harnesses,
   workingAgents,
   endlessRetrying,
   isCompanionTopic,
@@ -582,7 +605,6 @@ export function ChatTopbar({
   onToggleMute,
   hasActiveSchedule,
   onOpenSchedules,
-  onSetLeadAgent,
   onToggleEndless,
   onSaveEndlessGoal,
   onUpdateFreshLoop,
@@ -671,6 +693,17 @@ export function ChatTopbar({
             onSelectTopic={onSelectTopic}
             onSpawnSubtopic={onSpawnSubtopic}
             onDetachTopic={onDetachTopic}
+            loopTag={
+              <TopicLoopTag
+                topic={topic}
+                agents={agents}
+                endlessRetrying={endlessRetrying}
+                rsiBoard={rsiBoard}
+                onToggleEndless={onToggleEndless}
+                onSaveEndlessGoal={onSaveEndlessGoal}
+                onUpdateFreshLoop={onUpdateFreshLoop}
+              />
+            }
             attentionTag={attentionTag}
             L={L}
           />
@@ -713,10 +746,7 @@ export function ChatTopbar({
           <NormalTopbarRight
             topic={topic}
             agents={agents}
-            harnesses={harnesses}
             workingAgents={workingAgents}
-            endlessRetrying={endlessRetrying}
-            rsiBoard={rsiBoard}
             sceneOpen={sceneOpen}
             openWorkbenchTabCount={openWorkbenchTabCount}
             onToggleScene={onToggleScene}
@@ -725,10 +755,6 @@ export function ChatTopbar({
             onToggleMute={onToggleMute}
             hasActiveSchedule={hasActiveSchedule}
             onOpenSchedules={onOpenSchedules}
-            onSetLeadAgent={onSetLeadAgent}
-            onToggleEndless={onToggleEndless}
-            onSaveEndlessGoal={onSaveEndlessGoal}
-            onUpdateFreshLoop={onUpdateFreshLoop}
             onSelectTopic={onSelectTopic}
             worktreeRepos={worktreeRepos}
             onSyncWorktrees={onSyncWorktrees}

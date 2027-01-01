@@ -57,6 +57,8 @@ import "./ChatPane.css";
 import "../CompanionPanel.css";
 
 interface ChatPaneProps extends Partial<ChatTopbarTopicActions> {
+  /** An empty id removes the Lead. */
+  onSetLeadAgent?: (agentId: string) => Promise<void>;
   readingWidth?: number;
   onReadingWidth?: (width: number) => void;
   replyFoldMode?: ReplyFoldMode;
@@ -139,7 +141,6 @@ interface ChatPaneSectionProps {
   scroll: ReturnType<typeof useChatTimelineScroll>;
   dragCopy: ReturnType<typeof useChatDragAndCopy>;
   cbs: ReturnType<typeof useChatSendCallbacks>;
-  harnesses: DetectedHarness[];
   works: Work[];
   chatRightInset: number;
   attentionCount: number;
@@ -158,7 +159,6 @@ function ChatPaneTopbarSlot({
   derived,
   scroll,
   dragCopy,
-  harnesses,
   chatRightInset,
   attentionCount,
   onJumpAttention,
@@ -166,7 +166,7 @@ function ChatPaneTopbarSlot({
   onToggleFinder,
 }: Pick<
   ChatPaneSectionProps,
-  "props" | "derived" | "scroll" | "dragCopy" | "harnesses" | "chatRightInset" | "attentionCount" | "onJumpAttention"
+  "props" | "derived" | "scroll" | "dragCopy" | "chatRightInset" | "attentionCount" | "onJumpAttention"
 > & {
   finderOpen: boolean;
   onToggleFinder: () => void;
@@ -179,7 +179,6 @@ function ChatPaneTopbarSlot({
         topic={topic}
         projects={projects}
         agents={agents}
-        harnesses={harnesses}
         workingAgents={derived.workingAgents}
         endlessRetrying={derived.endlessRetrying}
         isCompanionTopic={derived.isCompanionTopic}
@@ -204,7 +203,6 @@ function ChatPaneTopbarSlot({
         onToggleMute={props.onToggleMute}
         hasActiveSchedule={props.hasActiveSchedule}
         onOpenSchedules={props.onOpenSchedules}
-        onSetLeadAgent={props.onSetLeadAgent ?? NOOP_ASYNC}
         onToggleEndless={props.onToggleEndless}
         onSaveEndlessGoal={props.onSaveEndlessGoal}
         onUpdateFreshLoop={props.onUpdateFreshLoop}
@@ -254,7 +252,7 @@ function ChatPaneTimelineSlot({
   searchId,
   composerRef,
   onOpenLightbox,
-}: Omit<ChatPaneSectionProps, "chatRightInset" | "attentionCount" | "onJumpAttention" | "harnesses"> & {
+}: Omit<ChatPaneSectionProps, "chatRightInset" | "attentionCount" | "onJumpAttention"> & {
   composerRef: React.RefObject<ComposerHandle | null>;
 }) {
   const { topic, messages, messagesLoaded, agents } = props;
@@ -385,6 +383,7 @@ export function ChatPane(props: ChatPaneProps) {
   const {
     topic, messages, messagesLoaded, agents, harnesses = EMPTY_HARNESSES, activeAgents,
     sceneOpen, works = EMPTY_WORKS, allTopics = EMPTY_TOPICS, companionSnapshot = null,
+    onUpdateFreshLoop,
   } = props;
   const [lightboxImg, setLightboxImg] = useState<LightboxOpenRequest | null>(null);
   const [finderOpen, setFinderOpen] = useState(false);
@@ -488,7 +487,6 @@ export function ChatPane(props: ChatPaneProps) {
         derived={derived}
         scroll={scroll}
         dragCopy={dragCopy}
-        harnesses={harnesses}
         chatRightInset={chatRightInset}
         attentionCount={attentionTargets.length}
         onJumpAttention={attentionTargets.length > 0 ? handleJumpAttention : undefined}
@@ -527,6 +525,24 @@ export function ChatPane(props: ChatPaneProps) {
         harnesses={harnesses}
         works={works}
         groupCtx={props.groupCtx}
+        lead={
+          props.onSetLeadAgent && props.onToggleEndless && !props.groupCtx && !derived.isCompanionTopic
+            ? {
+                leadAgent: derived.agentMap.get(topic.leadAgentId) ?? null,
+                rsi: Boolean(topic.endlessMode),
+                rsiRetrying: derived.endlessRetrying,
+                onSetLead: props.onSetLeadAgent,
+                onToggleRsi: props.onToggleEndless,
+                fresh: onUpdateFreshLoop && {
+                  on: Boolean(topic.freshLoopMode),
+                  prompt: topic.freshLoopPrompt ?? "",
+                  onStart: (freshLoopPrompt, leadAgentId) =>
+                    onUpdateFreshLoop({ freshLoopMode: true, freshLoopPrompt, ...(leadAgentId ? { leadAgentId } : {}) }),
+                  onStop: () => onUpdateFreshLoop({ freshLoopMode: false }),
+                },
+              }
+            : undefined
+        }
         uploadFilesOnly={uploadFilesOnly}
         hideTopbar={props.hideTopbar}
         readingWidth={props.readingWidth}

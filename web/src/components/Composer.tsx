@@ -56,6 +56,7 @@ import {
 } from "./composer/composerUtils";
 import { useComposerAttachments } from "./composer/useComposerAttachments";
 import { useComposerCompletion } from "./composer/useComposerCompletion";
+import type { RecipientLeadControls } from "./composer/MemberMentionPicker";
 import { useComposerRoutingPreview } from "./composer/useComposerRoutingPreview";
 import { ImageLightbox } from "./markdown/FilePreviewModal";
 import { QueueDockPanel } from "./QueueDockPanel";
@@ -79,6 +80,7 @@ interface ComposerProps {
   draftKey: string;
   topicId?: string;
   leadAgentId?: string;
+  lead?: RecipientLeadControls;
   preferredAgentIds?: readonly string[];
   participantAgentIds?: readonly string[];
   messages?: readonly Message[];
@@ -450,6 +452,7 @@ function ComposerBoxContent(c: ComposerBoxContentProps) {
         uploadFilesOnly={Boolean(props.uploadFilesOnly || props.isCatGroup)}
         leftSlot={props.leftSlot}
         availAgents={c.availAgents}
+        lead={props.lead}
         harnesses={props.harnesses ?? []}
         agentEfforts={props.agentEfforts}
         onChangeAgentEfforts={props.onChangeAgentEfforts}

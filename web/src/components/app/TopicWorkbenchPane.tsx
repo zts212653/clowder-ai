@@ -3,6 +3,7 @@ import { InboxFeedback } from "../ApprovalWorks";
 import { FeedbackDraftOpenerContext } from "../FeedbackDraftApproval";
 import { EvolutionDetailOpenerContext } from "../EvolutionApprovalParts";
 import { ChatPane } from "../chat/ChatPane";
+import type { FreshLoopPatch } from "../chat/ChatTopbar";
 import { FileActionProvider } from "../../ui/FileContextMenu";
 import { SaveWorkProvider } from "../../ui/SaveWork";
 import { TopicLinkProvider, useTopicLinkContext } from "../../ui/TopicLinkContext";
@@ -121,13 +122,17 @@ function buildTopicChatHandlers(
       writeLastNewTopicLeadAgentId(leadAgentId);
       workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, { leadAgentId }));
     },
-    onToggleEndless: async (endlessMode: boolean) => {
-      workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, { endlessMode }));
+    onToggleEndless: async (endlessMode: boolean, leadAgentId?: string) => {
+      if (leadAgentId) writeLastNewTopicLeadAgentId(leadAgentId);
+      workspace.updateKnownTopic(
+        await api.updateTopic(activeTopic.id, leadAgentId ? { endlessMode, leadAgentId } : { endlessMode }),
+      );
     },
     onSaveEndlessGoal: async (endlessGoal: string) => {
       workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, { endlessGoal }));
     },
-    onUpdateFreshLoop: async (patch: { freshLoopMode?: boolean; freshLoopPrompt?: string }) => {
+    onUpdateFreshLoop: async (patch: FreshLoopPatch) => {
+      if (patch.leadAgentId) writeLastNewTopicLeadAgentId(patch.leadAgentId);
       workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, patch));
     },
     onSetAgentEfforts: async (agentEfforts: Record<string, string>) => {

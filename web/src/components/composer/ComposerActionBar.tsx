@@ -6,7 +6,7 @@ import { useI18n } from "../../lib/i18n";
 import { relayClient } from "../../lib/relayClient";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { EmojiStickerPicker } from "../../ui/EmojiStickerPicker";
-import { MemberMentionPicker } from "./MemberMentionPicker";
+import { MemberMentionPicker, type RecipientLeadControls } from "./MemberMentionPicker";
 import { PluginViewFrame, usePluginSlots } from "../../ui/PluginViewFrame";
 import { TopicEffortPicker } from "./TopicEffortPicker";
 import { VoiceDictationControl } from "./VoiceDictationControl";
@@ -22,6 +22,7 @@ interface ComposerActionBarProps {
   uploadFilesOnly?: boolean;
   leftSlot?: ReactNode;
   availAgents: Agent[];
+  lead?: RecipientLeadControls;
   harnesses: DetectedHarness[];
   agentEfforts?: Record<string, string>;
   onChangeAgentEfforts?: (next: Record<string, string>) => void | Promise<void>;
@@ -452,7 +453,9 @@ export function ComposerActionBar(props: ComposerActionBarProps) {
       <div className="composer-left-tools">
         {props.leftSlot}
         <MemberMentionPicker
+          key={props.draftKey}
           agents={props.availAgents}
+          lead={props.lead}
           isCatGroup={props.isCatGroup}
           isDirectFriendChat={props.isDirectFriendChat}
           harnesses={props.harnesses}

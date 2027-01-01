@@ -14,6 +14,7 @@ import { useI18n } from "../../lib/i18n";
 import { isDirectFriendGroup } from "../../lib/sidebarCatGroups";
 import type { LightboxOpenRequest, resolveLightboxGallery } from "../../lib/topicImages";
 import { Composer, type ComposerHandle, type TopicDraft } from "../Composer";
+import type { RecipientLeadControls } from "../composer/MemberMentionPicker";
 import { ImageLightbox } from "../markdown/FilePreviewModal";
 import { ReadingHandles } from "../ReadingHandles";
 import { buildRoutingRefreshKey } from "./chatDerived";
@@ -28,6 +29,7 @@ export interface ChatComposerStageProps {
   harnesses: DetectedHarness[];
   works: Work[];
   groupCtx?: ChatGroupContext | null;
+  lead?: RecipientLeadControls;
   uploadFilesOnly: boolean;
   hideTopbar?: boolean;
   readingWidth?: number;
@@ -60,6 +62,7 @@ export function ChatComposerStage({
   harnesses,
   works,
   groupCtx,
+  lead,
   uploadFilesOnly,
   hideTopbar,
   readingWidth,
@@ -104,6 +107,7 @@ export function ChatComposerStage({
           draftKey={topic.id}
           topicId={topic.id}
           leadAgentId={topic.leadAgentId}
+          lead={lead}
           preferredAgentIds={topic.preferredAgentIds}
           participantAgentIds={topic.participantAgentIds}
           messages={messages}

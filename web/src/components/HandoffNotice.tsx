@@ -67,7 +67,7 @@ export function HandoffNotice({ action, messageStatus, agentMap, onToggle, ...ma
       )}
       {effortLabel && (
         <span
-          className="runtime-effort-kbd is-compact"
+          className="runtime-effort-kbd"
           data-effort-tier={resolveEffortTier(effort ?? "") ?? undefined}
           title={formatEffortBadgeTooltip({ effort: effort ?? "", source: "turn", overridden: true }) || undefined}
         >
@@ -127,7 +127,7 @@ export function HandoffNotice({ action, messageStatus, agentMap, onToggle, ...ma
                       {member(d.target)}
                       {dEffort && (
                         <span
-                          className="runtime-effort-kbd is-compact"
+                          className="runtime-effort-kbd"
                           data-effort-tier={resolveEffortTier(d.effort ?? "") ?? undefined}
                           title={formatEffortBadgeTooltip({ effort: d.effort ?? "", source: "turn", overridden: true }) || undefined}
                         >

@@ -734,9 +734,16 @@
 .msg-runtime-group {
   display: inline-flex;
   align-items: center;
-  gap: inherit;
   min-width: 0;
   max-width: 100%;
+}
+
+.msg-author-group {
+  gap: inherit;
+}
+
+.msg-runtime-group {
+  gap: 4px;
 }
 
 .msg-runtime-group:empty {
@@ -770,47 +777,37 @@
   color: var(--amber);
 }
 
+/* Reads on from the model name: same size and weight, told apart by its tier color alone. */
 .runtime-effort-kbd {
   position: relative;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 4px;
-  height: 20px;
-  min-width: 22px;
-  padding: 0 6px;
-  border-radius: 4px;
-  background: var(--_ef-bg, var(--selected));
-  color: var(--_ef-ink, var(--ink));
+  color: var(--_ef-ink, var(--ink-2));
   font-size: var(--text-xs);
-  font-weight: 500;
-  line-height: 1.25;
+  font-weight: 400;
+  line-height: inherit;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
-.runtime-effort-kbd.is-compact {
-  height: 18px;
-  min-width: 20px;
-  padding: 0 6px;
-  font-size: var(--text-xs);
+.msg-runtime-group > .runtime-effort-kbd {
+  font-size: var(--text-sm);
 }
 
 .runtime-effort-kbd.is-rerouted {
-  background: var(--amber-tint);
   color: var(--amber);
 }
 
 .runtime-effort-kbd.is-overridden::after {
   content: "";
   position: absolute;
-  top: -2px;
-  right: -2px;
-  width: 5px;
-  height: 5px;
+  top: 2px;
+  right: -6px;
+  width: 4px;
+  height: 4px;
   border-radius: 999px;
   background: var(--blue);
-  box-shadow: 0 0 0 1.5px var(--elevated);
 }
 
 .runtime-effort-kbd.is-rerouted.is-overridden::after {

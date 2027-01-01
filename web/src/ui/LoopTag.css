@@ -1,0 +1,167 @@
+/* LoopTag — round, board and goal (or prompt) of a topic running RSI or Fresh Loop, beside its title */
+
+.loop-tag {
+  --_loop-ink: var(--blue);
+  margin-left: 4px;
+  background: var(--blue-tint);
+  color: var(--_loop-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.loop-tag.is-retrying,
+.loop-pop.is-retrying {
+  --_loop-ink: var(--amber);
+}
+
+.loop-tag.is-retrying {
+  background: var(--amber-tint);
+}
+
+.loop-tag-board {
+  min-height: 24px;
+  padding: 0 8px 0 6px;
+  border-left: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: inherit;
+  white-space: pre;
+  transition: background 0.12s ease;
+}
+
+.loop-tag .status-tag-jump {
+  padding-right: 8px;
+}
+
+.loop-tag-board:hover,
+.loop-tag .status-tag-jump.is-open {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.loop-pop {
+  --_loop-ink: var(--blue);
+  position: fixed;
+  z-index: var(--z-popover);
+  padding: 4px;
+  border-radius: var(--r-md);
+  background: var(--elevated);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink);
+}
+
+.loop-pop-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  color: var(--ink-strong);
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.loop-pop-switch:hover {
+  background: var(--hover);
+}
+
+.loop-pop-switch > svg {
+  flex-shrink: 0;
+  color: var(--_loop-ink);
+}
+
+.loop-pop-round {
+  color: var(--ink-3);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.loop-pop.is-retrying .loop-pop-round {
+  color: var(--amber);
+}
+
+.loop-pop-switch .toggle-switch {
+  margin-left: auto;
+}
+
+.loop-text {
+  display: block;
+  width: calc(100% - 16px);
+  max-height: min(260px, 42vh);
+  margin: 4px 8px 8px;
+  padding: 8px 12px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-radius: var(--r-sm);
+  background: var(--hover);
+  color: var(--ink);
+  font-size: var(--text-md);
+  line-height: 1.5;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+  transition: background 120ms ease;
+}
+
+.loop-text:hover {
+  background: var(--selected);
+}
+
+.loop-text.is-empty {
+  color: var(--ink-3);
+}
+
+.loop-text-lock {
+  float: right;
+  margin: 4px 0 0 8px;
+  color: var(--ink-3);
+}
+
+.loop-text-editor {
+  margin: 4px 8px 8px;
+}
+
+.loop-text-input {
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  max-height: min(280px, 44vh);
+  padding: 8px 12px;
+  border: 0;
+  outline: none;
+  resize: vertical;
+  border-radius: var(--r-sm);
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--blue);
+  color: var(--ink-strong);
+  font-size: var(--text-md);
+  line-height: 1.5;
+}
+
+.loop-text-error {
+  margin-top: 6px;
+  color: var(--danger);
+  font-size: var(--text-sm);
+}
+
+.loop-text-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* The round shrinks to its icon first, then the board drops its label, then the board itself goes. */
+@container chat-topbar (max-width: 440px) {
+  .loop-tag-board-name {
+    display: none;
+  }
+}
+
+@container chat-topbar (max-width: 300px) {
+  .loop-tag-board {
+    display: none;
+  }
+}

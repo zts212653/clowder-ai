@@ -1,7 +1,7 @@
 /* MemberMentionPicker — collapsed @-mention avatar stack & dropdown */
 
+/* Not positioned: the menu hangs off .composer-bar, so a narrow chat column narrows it instead of clipping it. */
 .mention-picker-wrap {
-  position: relative;
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
@@ -188,20 +188,22 @@
   flex-shrink: 0;
 }
 
-.member-pop-row.is-quota-exhausted .member-pop-left > :first-child {
+.member-pop-row.is-dimmed .member-pop-pick > :first-child {
   opacity: 0.62;
 }
 
 .member-pop {
   position: absolute;
   left: 0;
-  width: 326px;
-  max-width: calc(100vw - 24px);
+  width: 352px;
+  /* In a small window the workbench lies over the chat; stay clear of it, less the 36px the bar already sits in. */
+  max-width: calc(100% - max(0px, var(--scene-overlay-inset, 0px) - 36px));
   background: var(--elevated);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-pop);
   padding: 4px;
   z-index: 50;
+  container: member-pop / inline-size;
 }
 
 .member-pop.is-up {
@@ -213,16 +215,31 @@
 }
 
 .member-pop-head {
-  padding: 4px 8px 6px;
+  min-height: 32px;
+  margin-bottom: 2px;
+  padding: 0 8px;
   font-size: var(--text-xs);
   font-weight: 500;
   color: var(--ink-2);
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 12px;
+}
+
+.member-pop-to {
+  margin-right: auto;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+}
+
+.member-pop-to em {
+  font-style: normal;
+  color: var(--ink-3);
 }
 
 .member-pop-clear {
+  margin-left: 4px;
   font-size: var(--text-xs);
   color: var(--blue);
   padding: 2px 6px;
@@ -233,8 +250,80 @@
   background: var(--blue-tint);
 }
 
+.member-pop-loop {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.member-pop-loop:is(:hover, .is-pending) {
+  color: var(--ink-strong);
+}
+
+/* The rarer of the two: it waits for the pointer to reach the header. */
+.member-pop-loop.is-fresh {
+  transition: opacity 100ms ease;
+}
+
+@media (hover: hover) {
+  .member-pop-head:not(:hover, :has(:focus-visible)) .member-pop-loop.is-fresh:not(.is-on, .is-pending) {
+    opacity: 0;
+  }
+}
+
+.member-pop-loop > svg {
+  color: var(--ink-3);
+}
+
+.member-pop-loop.is-on,
+.member-pop-loop.is-on > svg {
+  color: var(--blue);
+}
+
+.member-pop-loop.is-on.is-retrying,
+.member-pop-loop.is-on.is-retrying > svg {
+  color: var(--amber);
+}
+
+.member-pop-loop .toggle-switch {
+  margin-left: 2px;
+}
+
+/* The prompt lies over the list it replaces, so the switch that opened it stays under the pointer. */
+.member-pop.is-writing {
+  min-height: 220px;
+}
+
+.member-pop.is-writing > :not(.member-pop-head, .member-pop-prompt) {
+  visibility: hidden;
+}
+
+.member-pop-prompt {
+  position: absolute;
+  inset: 38px 4px 4px;
+  display: flex;
+}
+
+.member-pop-prompt .loop-text-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.member-pop-prompt .loop-text-input {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  resize: none;
+}
+
 .member-pop-list {
-  max-height: 312px;
+  max-height: 320px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -244,13 +333,13 @@
 }
 
 .member-pop-row {
+  position: relative;
   width: 100%;
   min-height: 34px;
   padding: 4px 8px;
   border-radius: var(--r-sm);
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   font-size: var(--text-md);
   color: var(--ink-strong);
@@ -262,6 +351,10 @@
   padding: 6px 8px;
 }
 
+.member-pop-row.is-all {
+  margin-top: 2px;
+}
+
 .member-pop-row:hover {
   background: var(--hover);
 }
@@ -270,12 +363,23 @@
   background: var(--selected);
 }
 
-.member-pop-left {
+.member-pop-pick {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
   flex: 1;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+/* The whole row picks the cat; only the Lead button sits above it. */
+.member-pop-pick::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
 }
 
 .member-pop-stack {
@@ -332,15 +436,62 @@
   min-width: 0;
 }
 
-.member-pop-right {
-  display: inline-flex;
+/* State and action share one cell, right-aligned, so swapping them moves nothing else in the row. */
+.member-pop-lead {
+  position: relative;
+  display: grid;
   align-items: center;
-  gap: 6px;
+  justify-items: end;
   flex-shrink: 0;
+  min-width: 64px;
+  height: 32px;
+  white-space: nowrap;
 }
 
-.member-pop-row.is-selected .runtime-effort-kbd[data-effort-tier="0"] {
-  background: var(--paper);
+.member-pop-lead > span {
+  grid-area: 1 / 1;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.25;
+  transition: opacity 100ms ease, background 100ms ease, color 100ms ease;
+}
+
+.member-pop-lead > .is-state {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.member-pop-lead > .is-act {
+  opacity: 0;
+  background: color-mix(in srgb, var(--ink-strong) 7%, transparent);
+  color: var(--ink-2);
+}
+
+.member-pop-row:is(:hover, :has(:focus-visible)):not(.is-settled) .member-pop-lead > .is-act {
+  opacity: 1;
+}
+
+.member-pop-row:is(:hover, :has(:focus-visible)):not(.is-settled) .member-pop-lead > .is-state {
+  opacity: 0;
+}
+
+.member-pop-lead:hover > .is-act {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.member-pop-row.is-lead .member-pop-lead:hover > .is-act {
+  background: color-mix(in srgb, var(--ink-strong) 13%, transparent);
+  color: var(--ink-strong);
+}
+
+/* Touch has nothing to hover, so the action stays out. */
+@media (hover: none) {
+  .member-pop-row:not(.is-lead) .member-pop-lead > .is-act {
+    opacity: 1;
+  }
 }
 
 .member-pop-all-ico {
@@ -360,8 +511,17 @@
   flex-shrink: 0;
 }
 
-.member-pop-sep {
-  height: 1px;
-  background: var(--hairline);
-  margin: 4px;
+/* Short on room, the name and model matter most: the avatar already carries the CLI's mark, the trigger the route. */
+@container member-pop (max-width: 320px) {
+  .member-pop-harness,
+  .member-pop-x,
+  .member-pop-to em {
+    display: none;
+  }
+}
+
+@container member-pop (max-width: 240px) {
+  .member-pop-default {
+    display: none;
+  }
 }

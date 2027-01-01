@@ -441,7 +441,7 @@ const ALLOWED_USER_SELECT_CHROME_RULES = new Set<string>([
 const ALLOWED_CURSOR_TEXT_RULES = new Set<string>([
   "styles/layout.css::.title-btn",
   "components/Composer.css::.rich-composer-editor",
-  "ui/LeadRoster.css::.endless-goal-read",
+  "ui/LoopTag.css::.loop-text",
 ]);
 
 test("CSS guard: desktop default-deny text selection contract on root", () => {

@@ -63,7 +63,7 @@ const OUTLINE_NONE_EXEMPT_SELECTORS = new Set([
   // Always-visible active editing controls with persistent var(--blue) border/shadow.
   "components/Sidebar.css::.topic-row-rename-input",
   "components/scene/ScenePanel.css::.tree-create-input",
-  "ui/LeadRoster.css::.endless-goal-ta",
+  "ui/LoopTag.css::.loop-text-input",
   // Embedded rich/multiline editors whose outer card owns the :focus-within treatment.
   "components/Composer.css::.rich-composer-editor",
   "components/mobile/MobileComposer.css::.m-composer-input",

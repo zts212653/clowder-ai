@@ -588,10 +588,6 @@
   min-width: 0;
 }
 
-.mention-item.is-selected .runtime-effort-kbd[data-effort-tier="0"] {
-  background: var(--paper);
-}
-
 .mention-item-sub.is-hash {
   font-size: var(--text-xs);
 }

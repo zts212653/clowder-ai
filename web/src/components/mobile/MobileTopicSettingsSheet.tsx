@@ -301,7 +301,7 @@ function TopicLeadSection({
                 <span className="m-lead-avatar-name">{a.displayName}</span>
                 {spec.effortPart && (
                   <span
-                    className="runtime-effort-kbd is-compact"
+                    className="runtime-effort-kbd"
                     data-effort-tier={spec.effortTier ?? undefined}
                   >
                     {spec.effortPart}

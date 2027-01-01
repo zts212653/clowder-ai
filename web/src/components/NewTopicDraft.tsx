@@ -35,7 +35,6 @@ import { DraftNoAgentsBanner } from "./DraftNoAgentsBanner";
 import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 import { FolderPickerPopover, shortenHomePath } from "../ui/FolderPickerPopover";
 import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
-import { LeadRoster } from "../ui/LeadRoster";
 import { WorkCard } from "./WorkCard";
 import "./NewTopicDraft.css";
 
@@ -293,17 +292,6 @@ function DraftBottomDock(d: DraftBottomDockProps) {
             }
           />
           {d.leadHint && <span className="draft-no-agents-sub">{d.leadHint}</span>}
-          <LeadRoster
-            agents={d.agents}
-            harnesses={d.harnesses}
-            agentEfforts={d.agentEfforts}
-            leadAgentId={d.leadAgentId}
-            endlessMode={d.endlessMode}
-            placement="hero"
-            popUp
-            onSelect={d.onSelectLead}
-            onToggleEndless={d.onToggleEndless}
-          />
         </div>
 
         <Composer
@@ -312,6 +300,15 @@ function DraftBottomDock(d: DraftBottomDockProps) {
           draftKey={d.draftKey}
           autoFocus
           leadAgentId={d.leadAgentId}
+          lead={{
+            leadAgent: d.agents.find((a) => a.id === d.leadAgentId) ?? null,
+            rsi: d.endlessMode,
+            onSetLead: d.onSelectLead,
+            onToggleRsi: (enabled, leadAgentId) => {
+              if (leadAgentId) d.onSelectLead(leadAgentId);
+              d.onToggleEndless(enabled);
+            },
+          }}
           agents={d.agents}
           works={d.works}
           topicTitles={d.topicTitles}
@@ -657,7 +654,7 @@ function DraftStageContent({
 /**
  * Paper-first new-topic draft canvas (bottom-anchored dock matching ChatPane):
  * - Upper stage shows the greeting, optional CLI onboarding bar, and recent published works
- * - Bottom dock keeps directory context, coordinator roster, and Composer aligned at the bottom
+ * - Bottom dock keeps directory context and Composer aligned at the bottom
  *   so clicking "+ 新话题" at bottom-left moves naturally right without vertical travel or jump on send.
  */
 export function NewTopicDraft(props: NewTopicDraftProps) {
@@ -767,7 +764,7 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
         onPickNone={sel.pickNone}
         onDeleteProject={props.onDeleteProject}
         leadHint={readyAgents.length >= 2 && !sel.leadAgentId && !leadExplicitlyCleared
-          ? L("点头像选统筹，复杂任务由它安排分工和复核", "Pick a lead to delegate & review complex tasks")
+          ? L("在「发给」里设一只统筹，复杂任务由它安排分工和复核", "Make one cat the Lead under \"To\" to delegate & review complex tasks")
           : undefined}
         onSelectLead={(id) => {
           setLeadExplicitlyCleared(!id);

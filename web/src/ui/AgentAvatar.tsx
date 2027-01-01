@@ -623,7 +623,7 @@ export function AgentRuntimeBadges({
       )}
       {msgRuntime.effortBadge && (
         <span
-          className={`runtime-effort-kbd is-compact${msgRuntime.effortOverridden ? " is-overridden" : ""}${msgRuntime.isEffortFallback ? " is-rerouted" : ""}`}
+          className={`runtime-effort-kbd${msgRuntime.effortOverridden ? " is-overridden" : ""}${msgRuntime.isEffortFallback ? " is-rerouted" : ""}`}
           data-effort-tier={msgRuntime.isEffortFallback ? undefined : (msgRuntime.effortTier ?? undefined)}
           title={msgRuntime.effortTitle || msgRuntime.line || msgRuntime.effortBadge}
         >
