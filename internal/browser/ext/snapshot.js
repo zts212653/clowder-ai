@@ -25,6 +25,13 @@ const INTERACTIVE_ROLES = new Set([
   "summary",
 ]);
 
+const INTERACTIVE_DESCEND_ROLES = new Set([
+  "listbox",
+  "combobox",
+  "treeitem",
+  "gridcell",
+]);
+
 const LANDMARK_ROLES = new Set([
   "heading",
   "main",
@@ -43,6 +50,8 @@ const LANDMARK_ROLES = new Set([
   "listitem",
   "img",
 ]);
+
+const CONTAINER_REF_ROLES = new Set(["dialog", "alertdialog", "img", "region"]);
 
 const SKIP_ROLES = new Set([
   "none",
@@ -97,18 +106,7 @@ function formatLine(role, name, ref, props, val) {
   return parts.join(" ");
 }
 
-/**
- * Capture an accessibility tree snapshot via CDP, assign short refs, and store
- * ref -> { backendDOMNodeId, frameId, role, name } in `refStore`.
- */
-export async function captureSnapshot(sendCDP, opts = {}) {
-  const interactiveOnly = Boolean(opts.interactive);
-  const maxChars = Math.max(1000, Math.min(200000, Number(opts.maxChars) || 60000));
-  const rootRef = opts.ref || "";
-  const prevRefs = opts.prevRefs || new Map();
-
-  // Gather frame tree to also inspect cross-origin/child frames
-  let frames = [{ id: "" }];
+async function collectFrameTree(sendCDP) {
   try {
     const ft = await sendCDP("Page.getFrameTree");
     const list = [];
@@ -118,11 +116,14 @@ export async function captureSnapshot(sendCDP, opts = {}) {
       for (const ch of node.childFrames || []) walkFrames(ch);
     };
     walkFrames(ft.frameTree);
-    if (list.length > 0) frames = list;
+    if (list.length > 0) return list;
   } catch {
     // Fallback to main frame only
   }
+  return [{ id: "" }];
+}
 
+function createRefAssigner(prevRefs) {
   const refStore = new Map();
   let refSeq = 0;
 
@@ -147,6 +148,125 @@ export async function captureSnapshot(sendCDP, opts = {}) {
     return ref;
   };
 
+  return { refStore, assignRef };
+}
+
+function walkAXTree(startNodeId, baseIndent, frame, byId, ctx) {
+  const walkChildren = (node, nextDepth) => {
+    for (const cid of node.childIds || []) walk(cid, nextDepth);
+  };
+
+  const walk = (nodeId, depth) => {
+    if (ctx.isTruncated()) return;
+    const node = byId.get(nodeId);
+    if (!node) return;
+    if (node.ignored) {
+      walkChildren(node, depth);
+      return;
+    }
+
+    const role = axVal(node.role);
+    const name = cleanText(axVal(node.name), 200);
+    const val = cleanText(axVal(node.value), 140);
+    const props = propMap(node);
+    const isInteractive = INTERACTIVE_ROLES.has(role);
+    const hasBackend = typeof node.backendDOMNodeId === "number" && node.backendDOMNodeId > 0;
+
+    if (role === "RootWebArea") {
+      if (depth === baseIndent && frame.parentId && name) {
+        ctx.pushLine(depth, `iframe ${JSON.stringify(name)}`);
+        walkChildren(node, depth + 1);
+      } else {
+        walkChildren(node, depth);
+      }
+      return;
+    }
+
+    if (SKIP_ROLES.has(role)) {
+      walkChildren(node, depth);
+      return;
+    }
+
+    if (ctx.interactiveOnly) {
+      if (isInteractive || role === "heading") {
+        const ref = isInteractive && hasBackend
+          ? ctx.assignRef(frame.id, node.backendDOMNodeId, role, name)
+          : "";
+        ctx.pushLine(depth, formatLine(role, name, ref, props, val));
+        walkChildren(node, depth + 1);
+      } else {
+        walkChildren(node, depth);
+      }
+      return;
+    }
+
+    if (isInteractive) {
+      const ref = hasBackend ? ctx.assignRef(frame.id, node.backendDOMNodeId, role, name) : "";
+      ctx.pushLine(depth, formatLine(role, name, ref, props, val));
+      // Still descend in case interactive container holds controls (e.g. listbox/row)
+      if (INTERACTIVE_DESCEND_ROLES.has(role)) walkChildren(node, depth + 1);
+      return;
+    }
+
+    if (role === "StaticText") {
+      if (name) ctx.pushLine(depth, `text ${JSON.stringify(name)}`);
+      return;
+    }
+
+    if (LANDMARK_ROLES.has(role) || name) {
+      // Assign ref to notable containers with backendDOMNodeId so ref-scoped snapshots/scroll/screenshot work
+      const ref = hasBackend && CONTAINER_REF_ROLES.has(role)
+        ? ctx.assignRef(frame.id, node.backendDOMNodeId, role, name)
+        : "";
+      ctx.pushLine(depth, formatLine(role, name, ref, props, val));
+      walkChildren(node, depth + 1);
+      return;
+    }
+
+    walkChildren(node, depth);
+  };
+
+  walk(startNodeId, baseIndent);
+}
+
+async function renderFrameSnapshot(sendCDP, frame, baseIndent, ctx) {
+  if (ctx.isTruncated()) return;
+  let res;
+  try {
+    res = await sendCDP(
+      "Accessibility.getFullAXTree",
+      frame.id ? { frameId: frame.id } : {},
+    );
+  } catch {
+    return;
+  }
+  const nodes = res?.nodes || [];
+  if (!nodes.length) return;
+
+  const byId = new Map();
+  for (const n of nodes) byId.set(n.nodeId, n);
+
+  let startNode = nodes[0];
+  if (ctx.targetRootBackendId) {
+    if ((frame.id || "") !== ctx.targetRootFrameId) return;
+    const found = nodes.find((n) => n.backendDOMNodeId === ctx.targetRootBackendId);
+    if (!found) return;
+    startNode = found;
+  }
+
+  walkAXTree(startNode.nodeId, baseIndent, frame, byId, ctx);
+}
+
+/**
+ * Capture an accessibility tree snapshot via CDP, assign short refs, and store
+ * ref -> { backendDOMNodeId, frameId, role, name } in `refStore`.
+ */
+export async function captureSnapshot(sendCDP, opts = {}) {
+  const interactiveOnly = Boolean(opts.interactive);
+  const maxChars = Math.max(1000, Math.min(200000, Number(opts.maxChars) || 60000));
+  const rootRef = opts.ref || "";
+  const prevRefs = opts.prevRefs || new Map();
+
   let targetRootBackendId = null;
   let targetRootFrameId = null;
   if (rootRef) {
@@ -158,127 +278,34 @@ export async function captureSnapshot(sendCDP, opts = {}) {
     targetRootFrameId = existing.frameId || "";
   }
 
+  const frames = await collectFrameTree(sendCDP);
+  const { refStore, assignRef } = createRefAssigner(prevRefs);
   const lines = [];
   let charCount = 0;
   let truncated = false;
 
-  const pushLine = (indent, text) => {
-    if (truncated) return;
-    const line = `${"  ".repeat(Math.min(indent, 14))}- ${text}`;
-    if (charCount + line.length + 1 > maxChars) {
-      truncated = true;
-      return;
-    }
-    lines.push(line);
-    charCount += line.length + 1;
-  };
-
-  const renderFrame = async (frame, baseIndent) => {
-    if (truncated) return;
-    let res;
-    try {
-      res = await sendCDP(
-        "Accessibility.getFullAXTree",
-        frame.id ? { frameId: frame.id } : {},
-      );
-    } catch {
-      return;
-    }
-    const nodes = res?.nodes || [];
-    if (!nodes.length) return;
-
-    const byId = new Map();
-    for (const n of nodes) byId.set(n.nodeId, n);
-
-    let startNode = nodes[0];
-    if (targetRootBackendId) {
-      if ((frame.id || "") !== targetRootFrameId) return;
-      const found = nodes.find((n) => n.backendDOMNodeId === targetRootBackendId);
-      if (!found) return;
-      startNode = found;
-    }
-
-    const walk = (nodeId, depth) => {
+  const ctx = {
+    interactiveOnly,
+    targetRootBackendId,
+    targetRootFrameId,
+    assignRef,
+    isTruncated: () => truncated,
+    pushLine: (indent, text) => {
       if (truncated) return;
-      const node = byId.get(nodeId);
-      if (!node) return;
-      if (node.ignored) {
-        for (const cid of node.childIds || []) walk(cid, depth);
+      const line = `${"  ".repeat(Math.min(indent, 14))}- ${text}`;
+      if (charCount + line.length + 1 > maxChars) {
+        truncated = true;
         return;
       }
-
-      const role = axVal(node.role);
-      const name = cleanText(axVal(node.name), 200);
-      const val = cleanText(axVal(node.value), 140);
-      const props = propMap(node);
-      const isInteractive = INTERACTIVE_ROLES.has(role);
-      const isHeading = role === "heading";
-      const isStaticText = role === "StaticText";
-      const hasBackend = typeof node.backendDOMNodeId === "number" && node.backendDOMNodeId > 0;
-
-      if (role === "RootWebArea") {
-        if (depth === baseIndent && frame.parentId && name) {
-          pushLine(depth, `iframe ${JSON.stringify(name)}`);
-          for (const cid of node.childIds || []) walk(cid, depth + 1);
-          return;
-        }
-        for (const cid of node.childIds || []) walk(cid, depth);
-        return;
-      }
-
-      if (SKIP_ROLES.has(role)) {
-        for (const cid of node.childIds || []) walk(cid, depth);
-        return;
-      }
-
-      if (interactiveOnly) {
-        if (isInteractive || isHeading) {
-          const ref = isInteractive && hasBackend
-            ? assignRef(frame.id, node.backendDOMNodeId, role, name)
-            : "";
-          pushLine(depth, formatLine(role, name, ref, props, val));
-          for (const cid of node.childIds || []) walk(cid, depth + 1);
-          return;
-        }
-        for (const cid of node.childIds || []) walk(cid, depth);
-        return;
-      }
-
-      if (isInteractive) {
-        const ref = hasBackend ? assignRef(frame.id, node.backendDOMNodeId, role, name) : "";
-        pushLine(depth, formatLine(role, name, ref, props, val));
-        // Still descend in case interactive container holds controls (e.g. listbox/row)
-        if (role === "listbox" || role === "combobox" || role === "treeitem" || role === "gridcell") {
-          for (const cid of node.childIds || []) walk(cid, depth + 1);
-        }
-        return;
-      }
-
-      if (isStaticText) {
-        if (name) pushLine(depth, `text ${JSON.stringify(name)}`);
-        return;
-      }
-
-      if (LANDMARK_ROLES.has(role) || name) {
-        // Assign ref to notable containers with backendDOMNodeId so ref-scoped snapshots/scroll/screenshot work
-        const ref = hasBackend && (role === "dialog" || role === "alertdialog" || role === "img" || role === "region")
-          ? assignRef(frame.id, node.backendDOMNodeId, role, name)
-          : "";
-        pushLine(depth, formatLine(role, name, ref, props, val));
-        for (const cid of node.childIds || []) walk(cid, depth + 1);
-        return;
-      }
-
-      for (const cid of node.childIds || []) walk(cid, depth);
-    };
-
-    walk(startNode.nodeId, baseIndent);
+      lines.push(line);
+      charCount += line.length + 1;
+    },
   };
 
   for (let i = 0; i < frames.length; i++) {
     const f = frames[i];
     if (f.url === "about:blank" && i > 0) continue;
-    await renderFrame(f, i === 0 ? 0 : 1);
+    await renderFrameSnapshot(sendCDP, f, i === 0 ? 0 : 1, ctx);
   }
 
   if (truncated) {

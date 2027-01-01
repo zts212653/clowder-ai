@@ -4,18 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
-	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
-	"github.com/meow-club/clowder-ai-air/internal/procutil"
-	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -375,6 +370,18 @@ func (m *Manager) scheduleRetryBackoffLocked(now time.Time, manual bool) (time.D
 	return backoff, m.consecutiveFailures
 }
 
+func (m *Manager) recordOrganizeFailureLocked(loc i18n.Locale, now time.Time, manual bool, err error) (friendlyMsg, logDetail string, backoff time.Duration, failures int) {
+	friendlyMsg, detail := formatOrganizeFailure(loc, err)
+	m.cfg.LastOrganizeError = friendlyMsg
+	m.cfg.LastOrganizeErrorDetail = detail
+	backoff, failures = m.scheduleRetryBackoffLocked(now, manual)
+	logDetail = detail
+	if logDetail == "" {
+		logDetail = friendlyMsg
+	}
+	return friendlyMsg, logDetail, backoff, failures
+}
+
 func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.Locale, start time.Time, scannedAt string, digestedCaptureIDs []string, extCLIScannedAt string, turnStats organizerTurnStats, res *OrganizeResult, runErr *error) {
 	now := m.nowFn()
 	m.mu.Lock()
@@ -406,14 +413,8 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 			*runErr = interrupted
 		}
 	case *runErr != nil:
-		friendlyMsg, detail := formatOrganizeFailure(loc, *runErr)
-		m.cfg.LastOrganizeError = friendlyMsg
-		m.cfg.LastOrganizeErrorDetail = detail
-		backoff, failures = m.scheduleRetryBackoffLocked(now, manual)
-		logDetail = detail
-		if logDetail == "" {
-			logDetail = friendlyMsg
-		}
+		var friendlyMsg string
+		friendlyMsg, logDetail, backoff, failures = m.recordOrganizeFailureLocked(loc, now, manual, *runErr)
 		if manual {
 			*runErr = errors.New(friendlyMsg)
 		}
@@ -427,14 +428,7 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 			if digestedCount > 0 {
 				if err := atomicWriteJSON(m.capturesPath(), nextCaptures); err != nil {
 					persistErr := fmt.Errorf("保存见闻消化状态失败: %w", err)
-					friendlyMsg, detail := formatOrganizeFailure(loc, persistErr)
-					m.cfg.LastOrganizeError = friendlyMsg
-					m.cfg.LastOrganizeErrorDetail = detail
-					backoff, failures = m.scheduleRetryBackoffLocked(now, manual)
-					logDetail = detail
-					if logDetail == "" {
-						logDetail = friendlyMsg
-					}
+					_, logDetail, backoff, failures = m.recordOrganizeFailureLocked(loc, now, manual, persistErr)
 					*runErr = persistErr
 					*res = OrganizeResult{}
 					_ = m.saveConfigLocked()
@@ -457,14 +451,7 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 		nextCfg.LastOrganizeSummary = summary
 		if err := atomicWriteJSON(m.configPath(), nextCfg); err != nil {
 			persistErr := fmt.Errorf("保存主猫整理状态失败: %w", err)
-			friendlyMsg, detail := formatOrganizeFailure(loc, persistErr)
-			m.cfg.LastOrganizeError = friendlyMsg
-			m.cfg.LastOrganizeErrorDetail = detail
-			backoff, failures = m.scheduleRetryBackoffLocked(now, manual)
-			logDetail = detail
-			if logDetail == "" {
-				logDetail = friendlyMsg
-			}
+			_, logDetail, backoff, failures = m.recordOrganizeFailureLocked(loc, now, manual, persistErr)
 			// Roll back captures disk state if config save failed while captures succeeded?
 			// Keeping captures pending in memory avoids silently dropping progress; attempt restore.
 			if digestedCount > 0 {
@@ -565,81 +552,6 @@ func (m *Manager) collectLoopTopicMessages(ctx context.Context, loops []OpenLoop
 	return loopTopicMsgs
 }
 
-func recentClosedLoops(loops []OpenLoop, lastOrganizedAt string) []OpenLoop {
-	since, _ := time.Parse(time.RFC3339, lastOrganizedAt)
-	type closedLoop struct {
-		loop OpenLoop
-		at   time.Time
-	}
-	var closed []closedLoop
-	for _, lp := range loops {
-		if lp.Status != "done" {
-			continue
-		}
-		if at, err := time.Parse(time.RFC3339, lp.UpdatedAt); err == nil && !at.Before(since) {
-			closed = append(closed, closedLoop{lp, at})
-		}
-	}
-	sort.SliceStable(closed, func(i, j int) bool { return closed[i].at.After(closed[j].at) })
-	selected := make([]OpenLoop, 0, min(20, len(closed)))
-	for _, item := range closed[:min(20, len(closed))] {
-		selected = append(selected, item.loop)
-	}
-	return selected
-}
-
-// organizerLoopSelection mirrors the loops that organizerContext renders: every pending
-// (non-done) loop plus the most recently closed ones after the last organize pass (≤20).
-// Only those loops enter the organizer prompt, so only their source topics need a lookup.
-func organizerLoopSelection(loops []OpenLoop, lastOrganizedAt string) []OpenLoop {
-	selected := make([]OpenLoop, 0, len(loops))
-	for _, lp := range loops {
-		if lp.Status != "done" {
-			selected = append(selected, lp)
-		}
-	}
-	return append(selected, recentClosedLoops(loops, lastOrganizedAt)...)
-}
-
-// promptSafeLoops returns a copy of loops with source topic titles replaced by the live
-// title of an ordinary local topic (friend/group/deleted topics and lookup failures clear
-// any stored title). The copy is shared by organizerContext and buildOrganizerPrompts so a
-// stored snapshot can never leak a title from a topic outside the allowed scope.
-func (m *Manager) promptSafeLoops(ctx context.Context, loops []OpenLoop, lastOrganizedAt string) []OpenLoop {
-	if len(loops) == 0 {
-		return loops
-	}
-	selected := organizerLoopSelection(loops, lastOrganizedAt)
-	ids := make([]string, 0, len(selected))
-	seen := make(map[string]struct{}, len(selected))
-	for _, lp := range selected {
-		tid := strings.TrimSpace(lp.SourceTopicID)
-		if tid == "" {
-			continue
-		}
-		if _, ok := seen[tid]; ok {
-			continue
-		}
-		seen[tid] = struct{}{}
-		ids = append(ids, tid)
-	}
-	trusted, err := m.store.TopicTitlesByIDs(ctx, ids)
-	out := make([]OpenLoop, len(loops))
-	copy(out, loops)
-	for i := range out {
-		if strings.TrimSpace(out[i].SourceTopicTitle) == "" {
-			continue
-		}
-		// Only a title proven by a successful batch read may render; on error clear all.
-		title := ""
-		if err == nil {
-			title = trusted[strings.TrimSpace(out[i].SourceTopicID)]
-		}
-		out[i].SourceTopicTitle = title
-	}
-	return out
-}
-
 func summarizeOrganizeInputs(deltaMsgs []store.RecentCrossTopicMessage, loopTopicMsgs map[string][]store.RecentCrossTopicMessage) (int, time.Time) {
 	topicSeen := map[string]bool{}
 	var latestEffective time.Time
@@ -656,145 +568,4 @@ func summarizeOrganizeInputs(deltaMsgs []store.RecentCrossTopicMessage, loopTopi
 		}
 	}
 	return len(topicSeen), latestEffective
-}
-
-func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st organizeRunState, agent store.Agent, deltaMsgs []store.RecentCrossTopicMessage, loopTopicMsgs map[string][]store.RecentCrossTopicMessage, pendingCaptures []Capture, extSessions []ExternalCLISessionSummary, since time.Time) (organizerTurnStats, error) {
-	if agent.ID == "" {
-		var err error
-		agent, err = m.store.GetAgent(ctx, st.cfg.MainAgentID)
-		if err != nil {
-			return organizerTurnStats{}, fmt.Errorf("未找到主猫 %q: %w", st.cfg.MainAgentID, err)
-		}
-	}
-	runner, rErr := m.runners.Get(agent.Adapter)
-	if rErr != nil {
-		return organizerTurnStats{}, fmt.Errorf("主猫适配器 %q 不可用: %w", agent.Adapter, rErr)
-	}
-
-	allAgents, _ := m.store.ListResolvedAgents(ctx)
-	lessonsSnap, _ := store.ReadCommonsLessonsSnapshot(ctx, m.store.Path(), maxLessonRecurring, maxLessonRecent)
-	// Redact source titles that belong to friend/group topics before building prompts
-	// (pending lists, closed-loop context and per-loop sections all render stored titles).
-	promptLoops := m.promptSafeLoops(ctx, st.loops, st.cfg.LastOrganizedAt)
-	sysPrompt, userPrompt := buildOrganizerPrompts(m.nowFn(), loc, st.cfg, st.mems, promptLoops, allAgents, deltaMsgs, loopTopicMsgs, pendingCaptures, extSessions, lessonsSnap)
-	m.mu.Lock()
-	socialHook := m.socialPromptFn
-	m.mu.Unlock()
-	if socialHook != nil {
-		if extra := strings.TrimSpace(socialHook(ctx, loc)); extra != "" {
-			userPrompt += "\n\n" + extra
-		}
-	}
-	userPrompt = organizerContext(loc, st.version, st.startedAt, st.cfg.LastOrganizedAt, promptLoops) + userPrompt
-	promptRunes := utf8.RuneCountInString(sysPrompt) + utf8.RuneCountInString(userPrompt)
-
-	runCtx, cancel := context.WithTimeout(ctx, organizerTimeout)
-	defer cancel()
-
-	var cliEnv map[string]string
-	stripEnv := []string{engine.FriendThreadIDEnv, engine.FriendDeviceIDEnv, engine.DeviceThreadIDEnv, engine.DeviceIDEnv, "CLOWDER_MESSAGE_ID"}
-	var cleanup func()
-	if m.engine != nil {
-		cliEnv = m.engine.BuildCLISubprocessEnv(st.cfg.TopicID, agent.ID)
-		binding, err := m.engine.ResolveTurnAccountBinding(runCtx, agent)
-		if err != nil {
-			return organizerTurnStats{PromptRunes: promptRunes}, err
-		}
-		if binding != nil {
-			if binding.Route != nil {
-				agent = agent.WithRoute(*binding.Route)
-				if nextRunner, rErr := m.runners.Get(agent.Adapter); rErr == nil {
-					runner = nextRunner
-				}
-			}
-			if cliEnv == nil {
-				cliEnv = map[string]string{}
-			}
-			for k, v := range binding.ExtraEnv {
-				cliEnv[k] = v
-			}
-			stripEnv = append(stripEnv, binding.StripEnv...)
-			cleanup = binding.Cleanup
-		}
-	}
-	scopeMsgIDs := map[string]bool{}
-	earliest := time.Time{}
-	recordScope := func(msgs []store.RecentCrossTopicMessage) {
-		for _, dm := range msgs {
-			if dm.MessageID != "" {
-				scopeMsgIDs[dm.MessageID] = true
-			}
-			if eff := effectiveMessageTime(dm); !eff.IsZero() && (earliest.IsZero() || eff.Before(earliest)) {
-				earliest = eff
-			}
-		}
-	}
-	recordScope(deltaMsgs)
-	for _, msgs := range loopTopicMsgs {
-		recordScope(msgs)
-	}
-	evidenceSince := since
-	if !earliest.IsZero() && (evidenceSince.IsZero() || earliest.Before(evidenceSince)) {
-		evidenceSince = earliest
-	}
-	m.mu.Lock()
-	m.organizeScopeMsgIDs = scopeMsgIDs
-	m.organizeScopeSince = evidenceSince
-	m.organizeScopeActive = true
-	m.mu.Unlock()
-	defer func() {
-		m.mu.Lock()
-		m.organizeScopeActive = false
-		m.organizeScopeMsgIDs = nil
-		m.organizeScopeSince = time.Time{}
-		m.mu.Unlock()
-	}()
-	if cleanup != nil {
-		defer cleanup()
-	}
-
-	rawCwd, err := os.MkdirTemp("", "clowder-companion-organize-*")
-	if err != nil {
-		return organizerTurnStats{PromptRunes: promptRunes}, fmt.Errorf("companion organize workdir: %w", err)
-	}
-	defer func() { _ = procutil.RemoveAll(rawCwd) }()
-	cwd := rawCwd
-	if resolved, rerr := procutil.EvalPath(rawCwd); rerr == nil && resolved != "" {
-		cwd = resolved
-	}
-	handle, err := runner.Run(runCtx, runtime.RunRequest{
-		AgentID:         agent.ID,
-		Model:           agent.Model,
-		ReasoningEffort: organizerReasoningEffort(agent.ReasoningEffort),
-		SystemPrompt:    sysPrompt,
-		Prompt:          userPrompt,
-		Cwd:             cwd,
-		IsScratch:       true,
-		Env:             cliEnv,
-		StripEnv:        stripEnv,
-	})
-	if err != nil {
-		m.reportOrganizerAuthFailure(agent, err)
-		return organizerTurnStats{PromptRunes: promptRunes}, err
-	}
-	stats, err := organizerResult(runCtx, handle.Events())
-	stats.PromptRunes = promptRunes
-	if err != nil {
-		m.reportOrganizerAuthFailure(agent, err)
-		return stats, err
-	}
-	if m.engine != nil {
-		m.engine.ReportTurnSuccess(agent)
-	}
-	return stats, nil
-}
-
-func (m *Manager) reportOrganizerAuthFailure(agent store.Agent, err error) {
-	if m.engine == nil || err == nil {
-		return
-	}
-	cls := engine.ClassifyRuntimeError(err, "")
-	if cls.Kind == engine.ErrorKindAuth {
-		m.engine.ReportAuthFailure(agent, cls.Summary)
-	}
 }
