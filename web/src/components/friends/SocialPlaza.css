@@ -450,14 +450,6 @@
   color: var(--effort-5-ink);
 }
 
-.social-card-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 2px;
-}
-
 .social-inline-acts {
   display: inline-flex;
   align-items: center;

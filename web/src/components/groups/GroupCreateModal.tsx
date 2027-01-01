@@ -2,7 +2,6 @@ import { Check, X } from "lucide-react";
 import { useState } from "react";
 import {
   api,
-  groupCatToAgent,
   type Agent,
   type CatGroupSnapshot,
   type CatGroupView,
@@ -11,6 +10,7 @@ import {
 import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { HumanAvatar } from "../../ui/HumanAvatar";
+import { CatPeek, OnlineDot } from "../../ui/OwnerCats";
 import "./GroupInspectorPanel.css";
 
 interface GroupCreateModalProps {
@@ -48,35 +48,34 @@ function GroupFriendPickList({
     <>
       {candidates.map((f) => {
         const picked = Boolean(pickedFriends[f.deviceId]);
+        const online = f.status !== "offline";
         return (
           <button
             key={f.deviceId}
             type="button"
-            className={`grp-modal-row${picked ? " is-picked" : ""}`}
+            className={`oc-line grp-pick${picked ? " is-picked" : ""}${online ? "" : " is-offline"}`}
+            aria-pressed={picked}
             onClick={() => onToggle(f.deviceId)}
           >
-            <HumanAvatar
-              name={f.name}
-              avatar={f.avatar}
-              size={24}
-              badge={<span className={`grp-h-dot${f.status !== "offline" ? " is-online" : ""}`} />}
-            />
-            <span className="grp-modal-row-meta">
-              <span className="grp-modal-row-name">{f.name}</span>
-              <span className="grp-modal-row-sub">
-                {f.status === "offline"
-                  ? L("离线（上线自动入群）", "Offline (auto-joins online)")
-                  : L("在线", "Online")}
-              </span>
+            <span className="oc-owner">
+              <HumanAvatar
+                name={f.name}
+                avatar={f.avatar}
+                size={24}
+                badge={
+                  picked ? (
+                    <span className="grp-pick-check">
+                      <Check size={12} strokeWidth={2.5} />
+                    </span>
+                  ) : online ? (
+                    <OnlineDot />
+                  ) : undefined
+                }
+              />
+              <span className="oc-owner-name">{f.name}</span>
             </span>
-            <span className="grp-cat-stack">
-              {(f.cats ?? []).slice(0, 3).map((c) => (
-                <span key={c.id || c.name}>
-                  <AgentAvatar agent={groupCatToAgent(c)} size={AVATAR_SIZE.compact} />
-                </span>
-              ))}
-            </span>
-            {picked && <Check size={14} strokeWidth={2.2} className="grp-check-ico" />}
+            {picked && !online && <span className="grp-pick-note">{L("上线后入群", "Joins when online")}</span>}
+            <CatPeek cats={f.cats ?? []} />
           </button>
         );
       })}
