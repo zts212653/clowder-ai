@@ -428,7 +428,15 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 	defer func() {
 		e.mu.Lock()
 		idle := e.releaseParallelFinalLocked(topicID)
+		stopped := e.slotCoord.topicStopEpoch[topicID] != g.stopEpoch
 		e.mu.Unlock()
+		if stopped {
+			// Releasing the last slot after a stop is not successful completion.
+			if idle {
+				e.settleWorkingTopic(topicID, "", true)
+			}
+			return
+		}
 		if returnErr != nil {
 			e.reportDeliveryFailure(topicID, fmt.Sprintf("并行汇总回传 @%s 失败", returnTarget), returnErr, "", idle)
 		} else if idle {
@@ -455,7 +463,7 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 	}
 	rawThen := strings.TrimSpace(g.thenNotify)
 	target := rawThen
-	var skipNotice string
+	var targetErr error
 	returnOutcome := "none"
 	switch {
 	case strings.EqualFold(target, "human"):
@@ -469,14 +477,14 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 	default:
 		ag, err := e.getResolvedAgent(ctx, target)
 		if err != nil || !ag.IsCallable() {
+			targetErr = err
+			if targetErr == nil {
+				targetErr = errors.New("接收成员不可用")
+			}
 			target = ""
 			returnOutcome = "unavailable"
 		} else if ag.QuotaExhausted {
-			reason := strings.TrimSpace(ag.QuotaExhaustedReason)
-			if reason == "" {
-				reason = "额度已耗尽"
-			}
-			skipNotice = fmt.Sprintf("@%s 当前%s，已跳过自动汇总回传。", ag.DisplayName, reason)
+			targetErr = fmt.Errorf("当前%s，已跳过自动汇总回传", quotaExhaustedReason(ag, e.resolvedLocale(ctx)))
 			target = ""
 			returnOutcome = "quota_exhausted"
 		} else {
@@ -492,8 +500,6 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 	case target != "":
 		content = fmt.Sprintf("%s。交由 @%s 汇总收口。", content, target)
 		hop++
-	case skipNotice != "":
-		content = fmt.Sprintf("%s。%s", content, skipNotice)
 	case returnOutcome == "human":
 		content = fmt.Sprintf("%s。各方已回复完毕，待人类查看。", content)
 	}
@@ -502,6 +508,9 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 	e.mu.Unlock()
 	if stopped {
 		return
+	}
+	if targetErr != nil {
+		returnTarget, returnErr = rawThen, targetErr
 	}
 	applog.Info("engine", "parallel.finish",
 		"topic", applog.ShortID(topicID),

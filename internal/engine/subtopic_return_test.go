@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -370,6 +371,128 @@ func TestSpawnThenConcurrentSubtopicsQueueSerially(t *testing.T) {
 	}
 	if qs, _ := st.GetTopicQueueState(ctx, src.ID); len(qs.Items) != 0 {
 		t.Fatalf("expected source queue fully drained, got %+v", qs.Items)
+	}
+}
+
+func TestSpawnReturnParentUnavailable(t *testing.T) {
+	for _, mode := range []string{"offline", "quota", "queue-rejected", "queue-rejected-error"} {
+		t.Run(mode, func(t *testing.T) {
+			db := filepath.Join(t.TempDir(), "return.db")
+			st := openTestStore(t, db)
+			seedAgents(t, st, defaultTestAgents()...)
+			var finished atomic.Bool
+			eng := newMockEngine(st, func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+				if req.AgentID != "codex" {
+					t.Errorf("unexpected wake: %s", req.AgentID)
+					return
+				}
+				finished.Store(true)
+				if mode == "queue-rejected-error" {
+					emit(runtime.Event{Kind: runtime.EventError, Err: "检查未通过"})
+				} else {
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "核验已经完成"})
+				}
+			})
+			cleanupEngine(t, eng)
+			eng.SetTransientRetryDelays(nil)
+			eng.SetAgentReadinessResolver(func(_ context.Context, agents []store.Agent) []store.Agent {
+				for i := range agents {
+					if agents[i].ID == "claude" && finished.Load() {
+						agents[i].QuotaExhausted = mode == "quota"
+						agents[i].RuntimeUnavailable = mode == "offline"
+					}
+				}
+				return agents
+			})
+			root := mustTopic(t, st, store.Topic{Title: "接收结果", LeadAgentID: "claude"})
+			if strings.HasPrefix(mode, "queue-rejected") {
+				execRawSQL(t, db, `CREATE TRIGGER reject_return BEFORE INSERT ON queue_entries
+					WHEN NEW.source_type = 'system' BEGIN SELECT RAISE(ABORT, 'test rejection'); END`)
+			}
+			sub := mustSpawn(t, eng, SpawnSubtopicRequest{SourceTopicID: root.ID, Title: "检查", Targets: []string{"codex"}, ThenNotify: "claude", Prompt: "执行检查"}).Topic
+			eng.Wait()
+			tp := mustGetTopic(t, st, root.ID)
+			msgs := mustMessages(t, st, root.ID)
+			q, err := st.GetTopicQueueState(t.Context(), root.ID)
+			t.Logf("parent=%s messages=%d pending=%d note=%q", tp.Status, len(msgs), len(q.Items), tp.NeedsReplyNote)
+			if err != nil || len(q.Items) != 0 || len(msgs) != 1 || tp.Status != store.TopicNeedsReply || mustGetTopic(t, st, sub.ID).ReturnTopicID != "" {
+				t.Fatalf("expected one durable receipt without pending wake: %v", err)
+			}
+			want, reason := "核验已经完成", "接收成员不可用"
+			switch mode {
+			case "quota":
+				reason = "额度已耗尽"
+			case "queue-rejected", "queue-rejected-error":
+				reason = "回传入队失败"
+			}
+			if mode == "queue-rejected-error" {
+				want = "检查未通过"
+			}
+			m := msgs[0]
+			if m.SenderType != store.SenderSystem || !strings.Contains(m.Content, sub.ID) || !strings.Contains(m.Content, want) || !strings.Contains(m.RoutingNote, reason) || tp.NeedsReplyNote != m.RoutingNote {
+				t.Fatalf("missing result or delivery explanation: %q %q", m.Content, m.RoutingNote)
+			}
+		})
+	}
+}
+
+func TestSpawnThenSingleReviewerReadiness(t *testing.T) {
+	for _, mode := range []string{"ready", "quota", "offline"} {
+		t.Run(mode, func(t *testing.T) {
+			var workerDone atomic.Bool
+			var coordinator, parent atomic.Int32
+			eng, st := setupReturnTestEngine(t, func(e *Engine, ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+				text := "收到回执"
+				switch req.AgentID {
+				case "codex":
+					if coordinator.Add(1) == 1 {
+						_, err := e.QueueHandoff(ctx, QueueHandoffInput{TopicID: req.Env["CLOWDER_TOPIC_ID"], FromAgentID: "codex", Targets: []string{"gemini"}, Goal: "执行检查", ThenNotify: "codex"})
+						if err != nil {
+							t.Error(err)
+						}
+						text = "已派发"
+					} else {
+						text = "复核通过"
+					}
+				case "gemini":
+					workerDone.Store(true)
+					text = "执行完成，尚未复核"
+				case "claude":
+					parent.Add(1)
+				}
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: text})
+			})
+			eng.SetAgentReadinessResolver(func(_ context.Context, agents []store.Agent) []store.Agent {
+				for i := range agents {
+					if agents[i].ID == "codex" && workerDone.Load() {
+						agents[i].QuotaExhausted = mode == "quota"
+						agents[i].RuntimeUnavailable = mode == "offline"
+					}
+				}
+				return agents
+			})
+			src := mustTopic(t, st, store.Topic{Title: "父话题", LeadAgentID: "claude"})
+			sub := mustSpawn(t, eng, SpawnSubtopicRequest{SourceTopicID: src.ID, Title: "验收子话题", Targets: []string{"codex"}, ThenNotify: "claude", Prompt: "安排检查并复核"}).Topic
+			eng.Wait()
+			final := mustGetTopic(t, st, sub.ID)
+			var receipts []string
+			for _, m := range mustMessages(t, st, src.ID) {
+				if m.SenderType == store.SenderSystem {
+					receipts = append(receipts, m.Content)
+				}
+			}
+			t.Logf("status=%s coordinator=%d parent=%d receipts=%q", final.Status, coordinator.Load(), parent.Load(), receipts)
+			if !workerDone.Load() || parent.Load() != 1 || len(receipts) != 1 || final.ReturnTopicID != "" || final.ReturnAgentID != "" {
+				t.Fatal("expected exactly one parent receipt and wake, and consumed return hook")
+			}
+			if mode == "ready" {
+				if final.Status != store.TopicIdle || coordinator.Load() != 2 || !strings.Contains(receipts[0], "复核通过") {
+					t.Fatal("review result did not reach parent")
+				}
+			} else if final.Status != store.TopicError || coordinator.Load() != 1 || !strings.Contains(receipts[0], "回传 @codex 失败") || strings.Contains(receipts[0], "已完成收口") {
+				t.Fatal("missing or misleading failure receipt")
+			}
+		})
 	}
 }
 
