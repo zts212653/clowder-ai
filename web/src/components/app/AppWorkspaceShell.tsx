@@ -1,31 +1,12 @@
-import React, { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavRail } from "../NavRail";
 import { NewTopicDraft } from "../NewTopicDraft";
 import { PaneResizer, usePersistedPaneWidth } from "../../ui/PaneResizer";
-import { PluginViewFrame } from "../../ui/PluginViewFrame";
 import { Sidebar } from "../Sidebar";
 import { SidebarToggle } from "../SidebarToggle";
 import type { LocateSidebarTopic } from "../../lib/sidebarView";
-
-const DataView = lazy(() =>
-  import("../DataView").then((m) => ({ default: m.DataView })),
-);
-const LibraryView = lazy(() =>
-  import("../LibraryView").then((m) => ({ default: m.LibraryView })),
-);
-const UsagePage = lazy(() =>
-  import("../UsagePage").then((m) => ({ default: m.UsagePage })),
-);
-const WorksLibrary = lazy(() =>
-  import("../WorksLibrary").then((m) => ({ default: m.WorksLibrary })),
-);
-const FriendsView = lazy(() =>
-  import("../FriendsView").then((m) => ({ default: m.FriendsView })),
-);
-const SchedulesView = lazy(() =>
-  import("../SchedulesView").then((m) => ({ default: m.SchedulesView })),
-);
 import { AppModals } from "./AppModals";
+import { AppSecondaryView, type AppSecondaryNav } from "./AppSecondaryView";
 import { WorkspaceFrame } from "./WorkspaceFrame";
 import { TopicWorkbenchPane } from "./TopicWorkbenchPane";
 import type { useAppModals } from "../../hooks/useAppModals";
@@ -42,7 +23,16 @@ import type { useTopicWorktrees } from "../../hooks/useTopicWorktrees";
 import type { useWorkspaceData } from "../../hooks/useWorkspaceData";
 import { api, isSocialChatTopic, type Approval, type Topic, type Work } from "../../lib/api";
 import { loopDraftText } from "../../lib/loopDraft";
-import { getTopicDraft, EMPTY_DRAFT, newTopicDraftKey, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure, updateTopicDraft } from "../../lib/draftStore";
+import {
+  EMPTY_DRAFT,
+  draftForCreatedTopic,
+  getTopicDraft,
+  insertDraftInlineTokens,
+  newTopicDraftKey,
+  recoverFailedSend,
+  reportTopicRefreshFailure,
+  updateTopicDraft,
+} from "../../lib/draftStore";
 import { forgetSentDraft } from "../../lib/navHistory";
 import { relayClient } from "../../lib/relayClient";
 import { SIDEBAR_WIDTH_SPEC, SOCIAL_RAIL_WIDTH_SPEC, writeSavedPaneWidth } from "../../lib/paneWidth";
@@ -51,37 +41,19 @@ import {
   getSocialRailMaxWidth,
   shouldCollapseSocialRailForThread,
 } from "../../lib/socialThreadPane";
-import type { SidebarSocialItem } from "../../lib/sidebarCatGroups";
-import type { SocialHubTab } from "../../lib/socialPlaza";
 import { buildTopicDeepLink } from "../../lib/topicLink";
 
 export interface AppWorkspaceShellProps {
-  nav: {
+  nav: AppSecondaryNav & {
     chatViewActive: boolean;
     worksOpen: boolean;
-    libraryOpen: boolean;
     libraryCount: number;
-    setLibraryCount: (n: number) => void;
-    usageOpen: boolean;
-    dataOpen: boolean;
-    schedulesOpen: boolean;
-    friendsOpen: boolean;
-    friendsSubTab: SocialHubTab;
-    setFriendsSubTab: (tab: SocialHubTab) => void;
-    friendsUnreadCount: number;
     friendsHasAttention: boolean;
-    socialItems: SidebarSocialItem[];
-    activeSidebarSlot: { key: string; pluginId: string; entry: string; title: string } | null;
-    clearPluginNav: () => void;
     inboxOpen: boolean;
     setInboxOpen: React.Dispatch<React.SetStateAction<boolean>>;
     inboxButtonRef: React.RefObject<HTMLButtonElement | null>;
     activeInboxKey: string | null;
     setActiveInboxKey: (key: string) => void;
-    activeWorkId: string | null;
-    activeWorkVersion: number | null;
-    setActiveWork: (id: string | null, version?: number | null) => void;
-    activeTopicId: string | null;
     setActiveTopicId: (id: string | null) => void;
     reportChatCanvasMounted: (topicId: string | null, expectedPrevId?: string) => void;
     setCreatingNewTopic: (v: boolean) => void;
@@ -92,12 +64,9 @@ export interface AppWorkspaceShellProps {
     showDraftCanvas: boolean;
     cliUpdatableCount: number;
     customDesktopTitlebar: boolean;
-    openTopicById: (id: string, topicHint?: Pick<Topic, "externalKey"> | null) => void;
-    openWorkLibrary: (workId?: string | null, version?: number | null) => void;
     openLibraryView: () => void;
     openUsageView: () => void;
     openDataView: () => void;
-    openLibraryMemory: () => void;
     openSchedulesView: () => void;
     openFriendsView: () => void;
     openPluginSlot: (slotKey: string) => void;
@@ -129,42 +98,35 @@ type SidebarSlotProps = Pick<
   AppWorkspaceShellProps,
   "nav" | "workspace" | "displayTopics" | "prefs" | "modals" | "extras" | "actions" | "windowState" | "inboxPendingCount" | "topHostSwitcher"
 > & {
+  onOpenCompanion: () => void;
   onTogglePin: (t: Topic) => Promise<void>;
   onToggleMuteTopic: (t: Topic) => Promise<void>;
   onOpenFriendChat: (deviceId: string, sourceTopicId?: string) => Promise<boolean>;
   locateTopicRef: React.MutableRefObject<LocateSidebarTopic | null>;
 };
 
-function buildSidebarHandlers(props: Pick<SidebarSlotProps, "nav" | "workspace" | "extras">) {
-  const { nav, workspace, extras } = props;
-  return {
-    onOpenCompanion: () => {
-      void (async () => {
-        let snap = extras.companion;
-        if (!snap || !snap.config.topicId) {
-          try {
-            snap = await api.getCompanion();
-            extras.setCompanion(snap);
-          } catch {
-            return;
-          }
-        }
-        const tid = snap.config.topicId;
-        if (!tid) return;
-        if (!workspace.topics.some((t) => t.id === tid)) await workspace.refreshTopics();
-        nav.openTopicById(tid);
-      })();
-    },
-    onRenameTopic: async (t: Topic, nextTitle: string) => {
-      const trimmed = nextTitle.trim();
-      if (!trimmed) return;
-      workspace.updateKnownTopic(await api.updateTopic(t.id, { title: trimmed }));
-    },
-    onInsertTopicRef: (t: Topic) => {
-      const targetDraftKey = nav.showDraftCanvas ? nav.loopDraftKey ?? newTopicDraftKey(relayClient.getActiveHostId()) : nav.activeTopicId;
-      if (targetDraftKey) insertDraftInlineTokens(targetDraftKey, [buildTopicDeepLink(t.id)]);
-    },
-  };
+async function openCompanionTopic(
+  extras: AppWorkspaceShellProps["extras"],
+  workspace: AppWorkspaceShellProps["workspace"],
+  nav: Pick<AppWorkspaceShellProps["nav"], "openTopicById">,
+  promptText?: string,
+) {
+  let snap = extras.companion;
+  if (!snap || !snap.config.topicId) {
+    try {
+      snap = await api.getCompanion();
+      extras.setCompanion(snap);
+    } catch {
+      return;
+    }
+  }
+  const tid = snap.config.topicId;
+  if (!tid) return;
+  if (!workspace.topics.some((t) => t.id === tid)) await workspace.refreshTopics();
+  if (promptText !== undefined) {
+    updateTopicDraft(tid, (prev) => ({ ...prev, text: promptText }));
+  }
+  nav.openTopicById(tid);
 }
 
 function AppSidebarSlot({
@@ -178,12 +140,12 @@ function AppSidebarSlot({
   windowState,
   inboxPendingCount,
   topHostSwitcher,
+  onOpenCompanion,
   onTogglePin,
   onToggleMuteTopic,
   onOpenFriendChat,
   locateTopicRef,
 }: SidebarSlotProps) {
-  const handlers = buildSidebarHandlers({ nav, workspace, extras });
   const companionTopic = extras.companion?.config.topicId
     ? workspace.topics.find((t) => t.id === extras.companion?.config.topicId) ?? null
     : null;
@@ -213,7 +175,7 @@ function AppSidebarSlot({
         inboxButtonRef={nav.inboxButtonRef}
         companion={extras.companion}
         companionTopic={companionTopic}
-        onOpenCompanion={handlers.onOpenCompanion}
+        onOpenCompanion={onOpenCompanion}
         friends={extras.friendsSnapshot?.friends}
         onOpenFriendChat={onOpenFriendChat}
         topicPendingCounts={windowState.topicPendingCounts}
@@ -229,21 +191,30 @@ function AppSidebarSlot({
         onTogglePin={onTogglePin}
         onToggleMuteTopic={onToggleMuteTopic}
         locateTopicRef={locateTopicRef}
-        onRenameTopic={handlers.onRenameTopic}
-        onInsertTopicRef={handlers.onInsertTopicRef}
+        onRenameTopic={async (t, nextTitle) => {
+          const trimmed = nextTitle.trim();
+          if (!trimmed) return;
+          workspace.updateKnownTopic(await api.updateTopic(t.id, { title: trimmed }));
+        }}
+        onInsertTopicRef={(t) => {
+          const targetDraftKey = nav.showDraftCanvas
+            ? nav.loopDraftKey ?? newTopicDraftKey(relayClient.getActiveHostId())
+            : nav.activeTopicId;
+          if (targetDraftKey) insertDraftInlineTokens(targetDraftKey, [buildTopicDeepLink(t.id)]);
+        }}
         onMarkTopicUnread={(t) => void workspace.handleMarkTopicUnread(t)}
         onMarkTopicRead={(t) => void workspace.handleMarkTopicRead(t)}
         onMarkTopicsRead={(ids) => workspace.handleMarkTopicsRead(ids)}
         manuallyUnreadTopicId={workspace.manuallyUnreadTopicId}
-        onReorderTopics={(ids) => actions.handleReorderTopics(ids)}
+        onReorderTopics={actions.handleReorderTopics}
         onArchiveTopic={(t) => void actions.handleArchiveTopic(t)}
         onUnarchiveTopic={(t) => void actions.handleUnarchiveTopic(t.id)}
         onDeleteTopic={(t) => void actions.handleDeleteTopicPermanently(t.id)}
         onSpawnSubtopic={(src) => void actions.handleSpawnSubtopic(src)}
         onDetachTopic={(t) => void actions.handleDetachTopic(t)}
-        onNewTopicWithProject={(projectId) => nav.startNewTopic(projectId)}
+        onNewTopicWithProject={nav.startNewTopic}
         onDeleteProject={actions.handleDeleteProject}
-        onOpenSearch={(q) => modals.openSearch(q)}
+        onOpenSearch={modals.openSearch}
         onSearchQueryChange={modals.setSidebarQuery}
       />
 
@@ -265,217 +236,6 @@ function AppSidebarSlot({
         />
       )}
     </>
-  );
-}
-
-type SecondaryViewProps = Pick<
-  AppWorkspaceShellProps,
-  "nav" | "workspace" | "modals" | "extras" | "workbench" | "actions"
-> & {
-  socialChatSlot: React.ReactNode;
-  hideSocialRail: boolean;
-  socialRail: ReturnType<typeof usePersistedPaneWidth>;
-  onSocialChatSelected: () => void;
-  onTogglePin: (t: Topic) => Promise<void>;
-  onToggleMuteTopic: (t: Topic) => Promise<void>;
-  openingFriendDeviceId: string | null;
-  onOpenFriendChat: (deviceId: string, sourceTopicId?: string) => Promise<boolean>;
-};
-
-function AppKnowledgeSecondaryView({
-  nav,
-  workspace,
-  modals,
-  extras,
-  actions,
-  jumpToTopic,
-}: Omit<
-  SecondaryViewProps,
-  "workbench" | "socialChatSlot" | "hideSocialRail" | "onSocialChatSelected" | "onTogglePin" | "onToggleMuteTopic"
-> & {
-  jumpToTopic: (topicId: string, msgId?: string) => void;
-}) {
-  if (nav.dataOpen) {
-    return (
-      <DataView
-        onOpenStorage={() => {
-          modals.setSettingsInitialTab("storage");
-          modals.setSettingsOpen(true);
-        }}
-        refreshRevision={extras.commonsRevision}
-        onTableCountChange={extras.setCommonsTableCount}
-        agents={workspace.agents}
-        projects={workspace.projects}
-        memorySettingsTick={extras.memorySettingsTick}
-        onMemorySettingsConsumed={() => extras.setMemorySettingsTick(0)}
-        memoryFocusTick={extras.memoryFocusTick}
-        onMemoryFocusConsumed={extras.consumeMemoryFocus}
-        onOpenMemberSettings={() => modals.openMemberSettings()}
-      />
-    );
-  }
-  if (nav.usageOpen) {
-    return (
-      <UsagePage
-        quotaTarget={modals.quotaTarget}
-        onQuotaLocated={modals.clearQuotaTarget}
-        onOpenAccountSettings={(target) => {
-          modals.setSettingsProvider(target);
-          modals.setSettingsInitialTab("accounts");
-          modals.setSettingsOpen(true);
-        }}
-        agents={workspace.agents}
-        onJumpToTopic={jumpToTopic}
-      />
-    );
-  }
-  if (nav.libraryOpen) {
-    return (
-      <LibraryView
-        workspaceProjects={workspace.projects}
-        onSummaryChange={nav.setLibraryCount}
-        agents={workspace.agents}
-        onOpenMemorySettings={() => {
-          extras.setMemorySettingsTick((n) => n + 1);
-          nav.openLibraryMemory();
-        }}
-        onOpenMemory={nav.openLibraryMemory}
-        onOpenWorks={() => nav.openWorkLibrary()}
-        onOpenCLITools={() => {
-          modals.setSettingsFocusMemberAdd(false);
-          modals.setSettingsInitialTab("cli");
-          modals.setSettingsOpen(true);
-        }}
-      />
-    );
-  }
-  const catGroupsHubAvailable = extras.groupsSnapshot
-    ? extras.groupsSnapshot.hubAvailable !== false
-    : !(extras.friendsSnapshot?.publicRelayDisabled && !extras.friendsSnapshot?.relayUrl);
-  const directFriendUsesGroup = catGroupsHubAvailable && !extras.groupsSnapshot?.preferDirectFriendTopic;
-  return (
-    <WorksLibrary
-      works={workspace.works}
-      agents={workspace.agents}
-      activeWorkId={nav.activeWorkId}
-      activeWorkVersion={nav.activeWorkVersion}
-      onSelectWork={(workId, version) => nav.setActiveWork(workId, version ?? null)}
-      onJumpToTopic={jumpToTopic}
-      onOpenPreviewPlugins={modals.openPreviewPlugins}
-      onQuoteWork={actions.handleQuoteWork}
-      onWorkUpdated={workspace.upsertWork}
-      onWorkDeleted={workspace.removeWork}
-      shareContext={{
-        friends: extras.friendsSnapshot?.friends ?? [],
-        catGroups: extras.groupsSnapshot?.groups ?? [],
-        myDeviceId: extras.groupsSnapshot?.myDeviceId ?? extras.friendsSnapshot?.deviceId ?? "",
-        catGroupsHubAvailable: directFriendUsesGroup,
-        onJumpToTopic: jumpToTopic,
-      }}
-    />
-  );
-}
-
-function AppSecondaryView(props: SecondaryViewProps) {
-  const {
-    nav, workspace, extras, workbench, actions,
-    socialChatSlot, hideSocialRail, socialRail, onSocialChatSelected, onTogglePin, onToggleMuteTopic,
-    openingFriendDeviceId, onOpenFriendChat,
-  } = props;
-  const jumpToTopic = (topicId: string, msgId?: string) => {
-    nav.openTopicById(topicId);
-    workbench.setSceneExpanded(false);
-    workbench.requestFocusMessage(topicId, msgId);
-  };
-
-  if (nav.activeSidebarSlot) {
-    return (
-      <PluginViewFrame
-        mode="sidebar_nav"
-        pluginId={nav.activeSidebarSlot.pluginId}
-        entry={nav.activeSidebarSlot.entry}
-        title={nav.activeSidebarSlot.title}
-        onClose={nav.clearPluginNav}
-      />
-    );
-  }
-  if (nav.friendsOpen) {
-    const catGroupsHubAvailable = extras.groupsSnapshot
-      ? extras.groupsSnapshot.hubAvailable !== false
-      : !(extras.friendsSnapshot?.publicRelayDisabled && !extras.friendsSnapshot?.relayUrl);
-    return (
-      <Suspense fallback={null}>
-        <FriendsView
-          agents={workspace.agents}
-          snapshot={extras.friendsSnapshot}
-          onSnapshotChange={extras.setFriendsSnapshot}
-          activeTab={nav.friendsSubTab}
-          onActiveTabChange={nav.setFriendsSubTab}
-          socialItems={nav.socialItems}
-          chatsUnreadCount={nav.friendsUnreadCount}
-          activeChatTopicId={nav.activeTopicId}
-          manuallyUnreadTopicId={workspace.manuallyUnreadTopicId}
-          hubAvailable={catGroupsHubAvailable}
-          hideRail={hideSocialRail}
-          railResize={socialRail}
-          chatSlot={socialChatSlot}
-          onSelectChatTopic={(tid) => {
-            onSocialChatSelected();
-            nav.openTopicById(tid);
-          }}
-          onGroupCreated={(tid) => {
-            void extras.refreshGroups();
-            void workspace.refreshTopics();
-            nav.openTopicById(tid, { externalKey: "clowder:group:" });
-          }}
-          onTogglePinTopic={onTogglePin}
-          onToggleMuteTopic={onToggleMuteTopic}
-          onMarkTopicUnread={(t) => void workspace.handleMarkTopicUnread(t)}
-          onMarkTopicRead={(t) => void workspace.handleMarkTopicRead(t)}
-          onArchiveTopic={(t) => void actions.handleArchiveTopic(t)}
-          onDeleteTopic={(t) => void actions.handleDeleteTopicPermanently(t.id)}
-          openingFriendDeviceId={openingFriendDeviceId}
-          onOpenFriendTopic={async (deviceId) => { await onOpenFriendChat(deviceId); }}
-          onScoutInCompanion={async (promptText) => {
-            let snap = extras.companion;
-            if (!snap || !snap.config.topicId) {
-              try {
-                snap = await api.getCompanion();
-                extras.setCompanion(snap);
-              } catch {
-                return;
-              }
-            }
-            const tid = snap.config.topicId;
-            if (!tid) return;
-            if (!workspace.topics.some((t) => t.id === tid)) await workspace.refreshTopics();
-            updateTopicDraft(tid, (prev) => ({ ...prev, text: promptText }));
-            nav.openTopicById(tid);
-          }}
-        />
-      </Suspense>
-    );
-  }
-  if (nav.schedulesOpen) {
-    return (
-      <Suspense fallback={null}>
-        <SchedulesView
-          agents={workspace.agents}
-          projects={workspace.projects}
-          topics={workspace.topics}
-          schedules={workspace.schedules}
-          paseoAvailable={workspace.paseoAvailable}
-          refreshRevision={workspace.schedulesRevision}
-          onRefresh={workspace.refreshSchedules}
-          onJumpToTopic={jumpToTopic}
-        />
-      </Suspense>
-    );
-  }
-  return (
-    <Suspense fallback={null}>
-      <AppKnowledgeSecondaryView {...props} jumpToTopic={jumpToTopic} />
-    </Suspense>
   );
 }
 
@@ -534,9 +294,7 @@ function AppNavRailSlot({
           multiHost.openLocalDevicesSettings(() => modals.openSettingsTab("devices"));
           return;
         }
-        modals.setSettingsFocusMemberAdd(false);
-        modals.setSettingsInitialTab("general");
-        modals.setSettingsOpen(true);
+        modals.openSettingsTab("general");
       }}
     />
   );
@@ -576,16 +334,11 @@ function AppNewTopicDraftSlot({
       onRegisterProjectPath={actions.handleRegisterProjectPath}
       onDeleteProject={actions.handleDeleteProject}
       onAgentsChanged={workspace.refreshAgents}
-      onOpenMemberSettings={() => {
-        modals.setSettingsFocusMemberAdd(false);
-        modals.setSettingsMemberOpenTemplates(false);
-        modals.setSettingsInitialTab("members");
-        modals.setSettingsOpen(true);
-      }}
-      onOpenMemberTemplates={(memberId) => modals.openMemberTemplates(memberId)}
-      onOpenSettingsTab={(tab, focusAdapter) => modals.openSettingsTab(tab, focusAdapter)}
-      onRequestHarnessLogin={(req) => modals.setLoginRequest(req)}
-      onOpenWork={(workId, version) => nav.openWorkLibrary(workId, version)}
+      onOpenMemberSettings={() => modals.openSettingsTab("members")}
+      onOpenMemberTemplates={modals.openMemberTemplates}
+      onOpenSettingsTab={modals.openSettingsTab}
+      onRequestHarnessLogin={modals.setLoginRequest}
+      onOpenWork={nav.openWorkLibrary}
       onOpenWorks={() => nav.openWorkLibrary(null, null)}
       onCreateAndSend={async ({
         title, projectId, leadAgentId, endlessMode, agentEfforts, firstMessage, attachmentIds, snapshot,
@@ -724,6 +477,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
           windowState={windowState}
           inboxPendingCount={inboxPendingCount}
           topHostSwitcher={topHostSwitcher}
+          onOpenCompanion={() => void openCompanionTopic(extras, workspace, nav)}
           onTogglePin={handleTogglePin}
           onToggleMuteTopic={handleToggleMuteTopic}
           onOpenFriendChat={openFriendChat}
@@ -752,6 +506,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
             onToggleMuteTopic={handleToggleMuteTopic}
             openingFriendDeviceId={openingFriendDeviceId}
             onOpenFriendChat={openFriendChat}
+            onScoutInCompanion={(promptText) => openCompanionTopic(extras, workspace, nav, promptText)}
           />
         ) : nav.resolvingTopic ? null : !nav.showDraftCanvas && activeTopic && !isSocialChatTopic(activeTopic) ? (
           renderTopicPane(activeTopic)
@@ -776,7 +531,8 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
         inboxButtonRef={nav.inboxButtonRef}
         customDesktopTitlebar={nav.customDesktopTitlebar}
         openTopicById={nav.openTopicById}
-        usageActive={nav.usageOpen} openUsageView={nav.openUsageView}
+        usageActive={nav.usageOpen}
+        openUsageView={nav.openUsageView}
         openWorkLibrary={nav.openWorkLibrary}
         onMigrationStarted={onMigrationStarted}
         workspace={workspace}

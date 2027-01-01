@@ -1,4 +1,3 @@
-import { Upload } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -8,11 +7,8 @@ import {
   useState,
   type CSSProperties,
   type ReactNode,
-  type RefObject,
 } from "react";
 import {
-  isCompanionDailyTopic,
-  isFriendTopic,
   isSocialChatTopic,
   type ActiveAgentState,
   type Agent,
@@ -32,51 +28,31 @@ import {
 } from "../../lib/api";
 import { setTopicDraftQuote } from "../../lib/draftStore";
 import { registerFindTarget } from "../../lib/findShortcut";
-import {
-  buildGroupComposerAgents,
-  buildGroupTimelineMentionAgents,
-} from "../../lib/groupMentions";
-import { buildQuoteFromMessage } from "../../lib/messageQuote";
-import { isDirectFriendGroup } from "../../lib/sidebarCatGroups";
+import { buildGroupTimelineMentionAgents } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
-import { useUserProfile } from "../../lib/uiStyle";
-import type { ApprovalResolver } from "../ChatTimelineContext";
 import { resolveTopicAttentionTargets } from "../../lib/inbox";
-import {
-  DEFAULT_REPLY_FOLD_MODE,
-  type ReplyFoldMode,
-} from "../../lib/messageFold";
-import {
-  collectTopicImages,
-  resolveLightboxGallery,
-  type LightboxOpenRequest,
-} from "../../lib/topicImages";
-import { computeTopicRelations } from "../../lib/topicTree";
-import { ChatArchivedBanner } from "./ChatArchivedBanner";
-import { useChatSendCallbacks, useSceneOverlayInset } from "./useChatPaneHelpers";
-import type { TimelineActionsInput } from "../ChatTimelineContext";
-import {
-  buildAgentRuntimeMetaMap,
-  buildRoutingRefreshKey,
-  buildSpawnedByMessageMap,
-  collectWorkingAgents,
-  findLastStreamingPublicMessage,
-} from "./chatDerived";
-import { ChatTimelineView } from "./ChatTimelineView";
-import { ChatMessageFinder } from "./ChatMessageFinder";
-import {
-  ChatTopbar,
-  type ChatGroupContext,
-  type ChatTopbarTopicActions,
-} from "./ChatTopbar";
-import { useChatDragAndCopy } from "./useChatDragAndCopy";
-import { useChatTimelineScroll, type SeqLoader } from "./useChatTimelineScroll";
-import { Composer, type ComposerHandle, type TopicDraft } from "../Composer";
+import { DEFAULT_REPLY_FOLD_MODE, type ReplyFoldMode } from "../../lib/messageFold";
+import { buildQuoteFromMessage } from "../../lib/messageQuote";
+import { resolveLightboxGallery, type LightboxOpenRequest } from "../../lib/topicImages";
+import { useUserProfile } from "../../lib/uiStyle";
 import type { HarnessLoginRequest } from "../../ui/HarnessLoginModal";
-import { ImageLightbox } from "../markdown/FilePreviewModal";
 import type { OpenWork } from "../../ui/MessageWorkCard";
-import { ReadingHandles } from "../ReadingHandles";
 import type { BrowsingWorktree, RemoveWorktrees, SyncWorktrees } from "../../ui/WorktreePopover";
+import type { ApprovalResolver, TimelineActionsInput } from "../ChatTimelineContext";
+import type { ComposerHandle } from "../Composer";
+import { ChatArchivedBanner } from "./ChatArchivedBanner";
+import { ChatComposerStage } from "./ChatComposerStage";
+import { ChatMessageFinder } from "./ChatMessageFinder";
+import { ChatTimelineView } from "./ChatTimelineView";
+import { ChatTopbar, type ChatGroupContext, type ChatTopbarTopicActions } from "./ChatTopbar";
+import { useChatDragAndCopy } from "./useChatDragAndCopy";
+import {
+  useChatPaneDerived,
+  useChatSendCallbacks,
+  useSceneOverlayInset,
+  useTopicEntryReadState,
+} from "./useChatPaneHelpers";
+import { useChatTimelineScroll, type SeqLoader } from "./useChatTimelineScroll";
 import "./ChatPane.css";
 import "../CompanionPanel.css";
 
@@ -156,222 +132,6 @@ interface ChatPaneProps extends Partial<ChatTopbarTopicActions> {
 const EMPTY_HARNESSES: DetectedHarness[] = [];
 const EMPTY_WORKS: Work[] = [];
 const EMPTY_TOPICS: Topic[] = [];
-
-function useChatPaneDerived({
-  topic,
-  messages,
-  orderedMessages,
-  agents,
-  harnesses,
-  activeAgents,
-  works,
-  allTopics,
-  companionSnapshot,
-  onSpawnSubtopic,
-}: {
-  topic: Topic;
-  messages: Message[];
-  orderedMessages: Message[];
-  agents: Agent[];
-  harnesses: DetectedHarness[];
-  activeAgents: string[];
-  works: Work[];
-  allTopics: Topic[];
-  companionSnapshot: CompanionSnapshot | null;
-  onSpawnSubtopic?: (opts?: { parentTopic?: Topic; title?: string; sourceMessageId?: string }) => Promise<void>;
-}) {
-  const { L } = useI18n();
-  const isCompanionTopic = isCompanionDailyTopic(topic, companionSnapshot?.config.topicId);
-  const isFriendTopicView = isFriendTopic(topic);
-  const companionMainAgent = useMemo(
-    () =>
-      isCompanionTopic
-        ? agents.find((a) => a.id === companionSnapshot?.config.mainAgentId) ??
-          agents.find((a) => a.id === topic.leadAgentId) ??
-          agents[0] ??
-          null
-        : null,
-    [isCompanionTopic, agents, companionSnapshot?.config.mainAgentId, topic.leadAgentId],
-  );
-  const topicImages = useMemo(() => collectTopicImages(messages, topic.id), [messages, topic.id]);
-  const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
-  const agentEffortsKey = useMemo(() => {
-    const efforts = topic.agentEfforts;
-    if (!efforts) return "";
-    const entries = Object.entries(efforts).sort(([a], [b]) => a.localeCompare(b));
-    return entries.length > 0 ? JSON.stringify(entries) : "";
-  }, [topic.agentEfforts]);
-  const agentEffortsRef = useRef(topic.agentEfforts);
-  agentEffortsRef.current = topic.agentEfforts;
-  const agentRuntimeMetaById = useMemo(
-    () => buildAgentRuntimeMetaMap(agents, harnesses, agentEffortsKey ? agentEffortsRef.current : undefined),
-    [agents, harnesses, agentEffortsKey],
-  );
-  const worksById = useMemo(() => new Map(works.map((w) => [w.id, w])), [works]);
-  const messageById = useMemo(
-    () => new Map(orderedMessages.map((m) => [m.id, m])),
-    [orderedMessages],
-  );
-  const workingAgents = useMemo(
-    () => collectWorkingAgents(activeAgents, orderedMessages, agentMap),
-    [activeAgents, orderedMessages, agentMap],
-  );
-  const lastStreamingPublicMsg = useMemo(
-    () => findLastStreamingPublicMessage(orderedMessages),
-    [orderedMessages],
-  );
-  const endlessRetrying = Boolean(
-    topic.endlessMode &&
-      lastStreamingPublicMsg?.toolEvents?.some(
-        (ev) => ev.type === "tool_use" && ev.status === "pending" && ev.toolName === "自动重试",
-      ),
-  );
-  const topicRelations = useMemo(() => computeTopicRelations(topic, allTopics), [topic, allTopics]);
-  const parentRelation = useMemo(
-    () => topicRelations.find((r) => r.role === "parent") ?? null,
-    [topicRelations],
-  );
-  const spawnedByMessage = useMemo(
-    () => buildSpawnedByMessageMap(allTopics, topic.id),
-    [allTopics, topic.id],
-  );
-  const handleSpawnFromMessage = useCallback(
-    (msg: Message) => {
-      if (!onSpawnSubtopic || isCompanionTopic) return;
-      const snippet = msg.content
-        .replace(/```[\s\S]*?```/g, " ")
-        .replace(/[#>*`[\]()]/g, " ")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 16);
-      void onSpawnSubtopic({ title: snippet || L("新子话题", "New subtopic"), sourceMessageId: msg.id });
-    },
-    [onSpawnSubtopic, isCompanionTopic, L],
-  );
-
-  return {
-    isCompanionTopic, isFriendTopicView, companionMainAgent, topicImages, agentMap, agentRuntimeMetaById,
-    worksById, messageById, workingAgents, lastStreamingPublicMsg, endlessRetrying,
-    topicRelations, parentRelation, spawnedByMessage, handleSpawnFromMessage,
-  };
-}
-
-function ChatComposerAndOverlays({
-  props,
-  composerRef,
-  timelineRef,
-  chatRightInset,
-  harnesses,
-  works,
-  dragCopy,
-  lightboxImg,
-  resolvedLightbox,
-  onSendWithScroll,
-  onOpenFile,
-  onCloseLightbox,
-}: {
-  props: ChatPaneProps;
-  composerRef: RefObject<ComposerHandle | null>;
-  timelineRef: RefObject<HTMLDivElement | null>;
-  chatRightInset: number;
-  harnesses: DetectedHarness[];
-  works: Work[];
-  dragCopy: ReturnType<typeof useChatDragAndCopy>;
-  lightboxImg: LightboxOpenRequest | null;
-  resolvedLightbox: ReturnType<typeof resolveLightboxGallery> | null;
-  onSendWithScroll: (
-    content: string,
-    attachmentIds: string[],
-    delivery?: DeliveryMode,
-    snapshot?: TopicDraft,
-  ) => Promise<void>;
-  onOpenFile: (ref: string) => void;
-  onCloseLightbox: () => void;
-}) {
-  const { L } = useI18n();
-  const { topic, messages, agents, activeAgents } = props;
-  const isCatGroup = Boolean(props.groupCtx);
-  const uploadFilesOnly = isCatGroup || isSocialChatTopic(topic);
-  const isDirectFriendChat = Boolean(
-    props.groupCtx && isDirectFriendGroup(props.groupCtx.group, props.groupCtx.myDeviceId),
-  );
-  const composerAgents = useMemo(
-    () =>
-      props.groupCtx
-        ? buildGroupComposerAgents(props.groupCtx.group, props.groupCtx.myDeviceId, agents)
-        : agents,
-    [props.groupCtx, agents],
-  );
-  return (
-    <>
-      <div className="composer-stage">
-        {!props.hideTopbar && props.onReadingWidth && (
-          <ReadingHandles
-            hidden={chatRightInset > 0}
-            timeline={timelineRef}
-            preference={props.readingWidth ?? 720}
-            onCommit={props.onReadingWidth}
-          />
-        )}
-        <Composer
-          ref={composerRef}
-          variant="chat"
-          draftKey={topic.id}
-          topicId={topic.id}
-          leadAgentId={topic.leadAgentId}
-          preferredAgentIds={topic.preferredAgentIds}
-          participantAgentIds={topic.participantAgentIds}
-          messages={messages}
-          routingRefreshKey={buildRoutingRefreshKey(topic, activeAgents, messages, composerAgents)}
-          hasProjects={topic.projects.length > 0}
-          agents={composerAgents}
-          isCatGroup={isCatGroup}
-          isDirectFriendChat={isDirectFriendChat}
-          uploadFilesOnly={uploadFilesOnly}
-          groupMembers={props.groupCtx?.group.members}
-          works={works}
-          harnesses={harnesses}
-          agentEfforts={topic.agentEfforts ?? {}}
-          onChangeAgentEfforts={props.onSetAgentEfforts}
-          activeAgents={activeAgents}
-          endlessMode={Boolean(topic.endlessMode && topic.status === "working")}
-          queue={props.queue ?? null}
-          onQueueChange={props.onQueueChange}
-          onSend={onSendWithScroll}
-          onOpenFile={onOpenFile}
-          onCancel={props.onCancel}
-          notice={dragCopy.dropNotice}
-          onClearNotice={() => dragCopy.setDropNotice("")}
-        />
-      </div>
-
-      {dragCopy.dragMode !== "none" && (
-        <div className="drop-overlay">
-          <div className="drop-overlay-card">
-            <Upload size={22} />
-            <span>
-              {dragCopy.dragMode === "ref"
-                ? L("松手插入引用到输入框", "Drop to insert reference into composer")
-                : L("松手添加图片或文件到消息", "Drop to attach images or files")}
-            </span>
-          </div>
-        </div>
-      )}
-
-      {lightboxImg && resolvedLightbox && (
-        <ImageLightbox
-          src={lightboxImg.src}
-          alt={lightboxImg.alt}
-          fileRef={lightboxImg.fileRef}
-          items={resolvedLightbox.items}
-          initialIndex={resolvedLightbox.initialIndex}
-          onOpenFile={onOpenFile}
-          onClose={onCloseLightbox}
-        />
-      )}
-    </>
-  );
-}
 
 interface ChatPaneSectionProps {
   props: ChatPaneProps;
@@ -468,7 +228,7 @@ function ChatPaneTopbarSlot({
         openingFriendDeviceId={props.openingFriendDeviceId}
         onOpenFriendChat={props.onOpenFriendChat}
         groupCtx={props.groupCtx}
-        onMentionGroupCat={(text) => dragCopy.handleQuoteFile(text)}
+        onMentionGroupCat={dragCopy.handleQuoteFile}
       />
       <ChatArchivedBanner
         topicId={topic.id}
@@ -618,22 +378,6 @@ function ChatPaneTimelineSlot({
   );
 }
 
-function useTopicEntryReadState(topic: Topic) {
-  const entryReadStateRef = useRef<{ topicId: string; hadUnread: boolean; lastReadSeq: number }>({
-    topicId: topic.id,
-    hadUnread: (topic.unreadCount ?? 0) > 0,
-    lastReadSeq: topic.lastReadSeq ?? 0,
-  });
-  if (entryReadStateRef.current.topicId !== topic.id) {
-    entryReadStateRef.current = {
-      topicId: topic.id,
-      hadUnread: (topic.unreadCount ?? 0) > 0,
-      lastReadSeq: topic.lastReadSeq ?? 0,
-    };
-  }
-  return entryReadStateRef.current;
-}
-
 export function ChatPane(props: ChatPaneProps) {
   const {
     topic, messages, messagesLoaded, agents, harnesses = EMPTY_HARNESSES, activeAgents,
@@ -772,13 +516,25 @@ export function ChatPane(props: ChatPaneProps) {
         composerRef={composerRef}
         onOpenLightbox={setLightboxImg}
       />
-      <ChatComposerAndOverlays
-        props={props}
+      <ChatComposerStage
+        topic={topic}
+        messages={messages}
+        agents={agents}
+        activeAgents={activeAgents}
+        harnesses={harnesses}
+        works={works}
+        groupCtx={props.groupCtx}
+        uploadFilesOnly={uploadFilesOnly}
+        hideTopbar={props.hideTopbar}
+        readingWidth={props.readingWidth}
+        onReadingWidth={props.onReadingWidth}
+        onSetAgentEfforts={props.onSetAgentEfforts}
+        queue={props.queue}
+        onQueueChange={props.onQueueChange}
+        onCancel={props.onCancel}
         composerRef={composerRef}
         timelineRef={scroll.timelineRef}
         chatRightInset={chatRightInset}
-        harnesses={harnesses}
-        works={works}
         dragCopy={dragCopy}
         lightboxImg={lightboxImg}
         resolvedLightbox={resolvedLightbox}

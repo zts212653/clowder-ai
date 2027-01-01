@@ -101,3 +101,12 @@ export function findLastStreamingPublicMessage(orderedMessages: Message[]): Mess
   }
   return null;
 }
+
+export function isEndlessRetrying(topic: Topic, lastStreamingPublicMsg: Message | null): boolean {
+  return Boolean(
+    topic.endlessMode &&
+      lastStreamingPublicMsg?.toolEvents?.some(
+        (ev) => ev.type === "tool_use" && ev.status === "pending" && ev.toolName === "自动重试",
+      ),
+  );
+}
