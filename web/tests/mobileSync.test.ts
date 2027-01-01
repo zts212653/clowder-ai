@@ -630,6 +630,46 @@ test("mobile group attachments render image previews and open pathless group doc
   }
 });
 
+test("mobile branches preserve filtered matches and cap large families in chats and settings", async () => {
+  await withViteSSR(async (vite) => {
+    const { MobileChatsTab } = await vite.ssrLoadModule("/src/components/mobile/MobileChatsTab.tsx");
+    const { MobileTopicSettingsSheet } = await vite.ssrLoadModule("/src/components/mobile/MobileTopicSettingsSheet.tsx");
+    const projects = [{ id: "p", name: "项目甲", path: "/repo", createdAt: "" }];
+    const root = makeTopic({ id: "root", title: "父话题", pinned: true, projects });
+    const child = { projects, sourceTopicId: root.id, isSubtopic: true };
+    const topics = [root, ...Array.from({ length: 40 }, (_, i) =>
+      makeTopic({ ...child, id: String(i), title: `历史分支${i}`, unreadCount: 5 })),
+      makeTopic({ ...child, id: "live", title: "活跃分支", status: "working", lastMessagePreview: "进度" }),
+    ];
+    const L = (zh: string) => zh;
+    const render = (view: object, list = topics) => renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      view, topics: list, projects, L, activeHost: { deviceId: "test", online: true },
+      agentById: new Map(), topicPendingCounts: new Map(), onChangeView() {},
+    }));
+    for (const view of [{ drill: { kind: "project", key: "p", title: "项目甲" } }, { quick: "pinned" }]) {
+      const folded = render(view);
+      assert.match(folded, /1 个子会话干活中.*1\/41/s);
+      assert.doesNotMatch(folded, /活跃分支|<button[^>]*>(?:(?!<\/button>).)*<button/s);
+      const open = render({ ...view, expanded: { root: true } });
+      assert.match(open, /活跃分支.*历史分支.*还有 26 条/s);
+      assert.equal(open.match(/历史分支/g)?.length, 14);
+    }
+    const directory = render({ tab: "projects" });
+    assert.match(directory, /1 条话题 · 父话题.*m-wx-work-dot/s);
+    assert.doesNotMatch(directory, /99\+/);
+    const active = { quick: "active", searchOpen: true, drill: { kind: "project", key: "other" } };
+    assert.match(render(active), /活跃分支.*↳ 父话题.*进度/s);
+    const working = render(active, [{ ...root, status: "working" }, ...topics.slice(1)]);
+    assert.match(working, /aria-expanded="true".*活跃分支/s);
+    assert.doesNotMatch(working, /历史分支/);
+    const sheet = renderToStaticMarkup(React.createElement(MobileTopicSettingsSheet, {
+      open: true, activeTopic: root, topics, readyAgents: [], harnesses: [], L,
+    }));
+    assert.match(sheet, /活跃分支.*历史分支.*还有 26 条/s);
+    assert.equal(sheet.match(/历史分支/g)?.length, 14);
+  });
+});
+
 test("mobile chats expose nested topics without losing pinned, pending, filtered or orphaned rows", async () => {
   await withViteSSR(async (vite) => {
     const { MobileChatsTab } = await vite.ssrLoadModule("/src/components/mobile/MobileChatsTab.tsx");

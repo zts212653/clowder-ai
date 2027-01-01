@@ -527,7 +527,35 @@
   flex-shrink: 0;
 }
 
+/* Match the sibling chip's padding and icons without reducing the title's width. */
+.m-wx-chip-space {
+  visibility: hidden;
+  min-width: 44px;
+  padding-inline-start: 25px;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.m-wx-chip-space::before { content: attr(data-count); }
+.m-wx-row-wrap:has(> .m-wx-sub-chip[aria-expanded="true"]) .m-wx-chip-space {
+  padding-inline-start: 38px;
+}
+
 .m-wx-sub-chip {
+  position: absolute;
+  inset-inline-end: 16px;
+  bottom: 2px;
+  min-width: 44px;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.m-wx-sub-chip > span {
+  min-width: 44px;
+  justify-content: center;
   height: 20px;
   padding: 0 6px;
   border-radius: 5px;
@@ -541,7 +569,26 @@
   flex-shrink: 0;
 }
 
-.m-wx-sub-chip:active {
+.m-wx-sub-chip.is-working > span {
+  background: var(--green-tint);
+  color: var(--green);
+}
+
+.m-wx-more-row {
+  display: flex;
+  justify-content: space-between;
+  padding-inline: 74px 16px;
+  color: var(--blue);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-wx-more-row > button {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.m-wx-sub-chip:active > span {
   background: var(--selected);
   color: var(--ink-strong);
 }
