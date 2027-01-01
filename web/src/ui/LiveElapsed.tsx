@@ -3,6 +3,7 @@ import {
   LIVE_ELAPSED_THRESHOLD_MS,
   formatLiveElapsed,
   formatSettledElapsed,
+  resolveAgentStartMs,
   subscribeElapsedTick,
 } from "../lib/liveElapsed";
 import type { Message } from "../lib/api";
@@ -47,7 +48,13 @@ export const LiveElapsed = memo(function LiveElapsed({
  * Whole-turn time in a message header: counts from 0s while running, so nothing beside it
  * shifts later, then rests in the same place at the final figure.
  */
-export function TurnElapsed({ message, startMs }: { message: Message; startMs: number | null }) {
+export function TurnElapsed({
+  message,
+  startMs = message.status === "streaming" ? resolveAgentStartMs(null, message) : null,
+}: {
+  message: Message;
+  startMs?: number | null;
+}) {
   if (startMs !== null) {
     return <LiveElapsed startMs={startMs} thresholdMs={0} className="turn-elapsed is-live" />;
   }

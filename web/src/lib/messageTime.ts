@@ -28,6 +28,16 @@ export function formatMessageTime(
   });
 }
 
+/** "10:12–10:16" within a day, both ends dated across days, a single time when they read the same. */
+export function formatMessageTimeRange(startIso: string, endIso: string, now: Date = new Date(), locale?: Locale): string {
+  const start = formatMessageTime(startIso, now, locale);
+  const end = formatMessageTime(endIso, now, locale);
+  if (!start || !end || start === end) return start || end;
+  const endDate = new Date(endIso);
+  const sameDay = new Date(startIso).toDateString() === endDate.toDateString();
+  return sameDay ? `${start}–${formatMessageTime(endIso, endDate, locale)}` : `${start} – ${end}`;
+}
+
 export function formatMessageFullTime(iso: string, locale?: Locale): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";

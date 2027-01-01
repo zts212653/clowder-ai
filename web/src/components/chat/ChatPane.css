@@ -412,6 +412,8 @@
   font-weight: 500;
   color: var(--ink-strong);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dm-live {
@@ -421,11 +423,11 @@
 }
 
 .dm-preview {
+  flex: 1 1 0;
   color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-width: 0;
 }
 
 .dm-list {

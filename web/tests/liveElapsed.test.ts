@@ -7,6 +7,7 @@ import {
   formatSettledElapsed,
   LIVE_ELAPSED_THRESHOLD_MS,
   resolveAgentStartMs,
+  resolveSettledAt,
   resolveStepStartMs,
 } from "../src/lib/liveElapsed.ts";
 
@@ -64,6 +65,15 @@ test("formatSettledElapsed keeps the total after a turn ends and never trusts a 
   assert.equal(formatSettledElapsed({ ...base, status: "complete", updatedAt: "0001-01-01T00:00:00Z" }), "");
   assert.equal(formatSettledElapsed({ ...base, status: "complete", updatedAt: undefined }), "");
   assert.equal(formatSettledElapsed({ ...base, status: "complete", updatedAt: base.createdAt }), "");
+});
+
+test("resolveSettledAt keeps sub-second completions that the duration label hides", () => {
+  const createdAt = "2026-12-31T10:12:59.400Z";
+  const updatedAt = "2026-12-31T10:13:00.000Z";
+  assert.equal(formatSettledElapsed({ status: "complete", createdAt, updatedAt }), "");
+  assert.equal(resolveSettledAt({ status: "complete", createdAt, updatedAt }), updatedAt);
+  assert.equal(resolveSettledAt({ status: "interrupted", createdAt, updatedAt }), createdAt);
+  assert.equal(resolveSettledAt({ status: "complete", createdAt, updatedAt: "0001-01-01T00:00:00Z" }), createdAt);
 });
 
 test("createElapsedTicker shares one 1s interval, pauses when hidden, and cleans up on idle", () => {

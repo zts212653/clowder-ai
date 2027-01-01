@@ -68,18 +68,34 @@
   color: var(--ink-2);
 }
 
-.m-msg-agent-head .turn-elapsed {
+.m-msg-agent-head .turn-elapsed,
+.m-msg-agent-time + .turn-elapsed {
   font-size: var(--text-xs);
 }
 
-.msg-agent-head .turn-elapsed {
+.msg-meta + .turn-elapsed {
   margin-left: -4px;
 }
 
-.msg-agent-head .turn-elapsed::before {
+.m-msg-agent-time + .turn-elapsed {
+  margin-left: -2px;
+}
+
+.msg-meta + .turn-elapsed::before,
+.m-msg-agent-time + .turn-elapsed::before {
   content: "·";
   margin-right: 4px;
   color: var(--ink-3);
+}
+
+/* When a folded DM exchange happened, at the right end of its summary row. */
+.dm-fold-time {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 8px;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .ps-live-tail {

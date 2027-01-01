@@ -768,6 +768,7 @@
 }
 
 .m-dm-preview {
+  flex: 1 1 0;
   color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -805,6 +806,10 @@
   font-weight: 600;
   color: var(--ink-strong);
   flex-wrap: wrap;
+}
+
+.m-dm-item-head .m-msg-agent-time {
+  margin-right: 0;
 }
 
 .m-dm-peer-btn {
