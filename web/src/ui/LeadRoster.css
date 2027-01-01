@@ -539,19 +539,27 @@
   top: -4px;
   left: -4px;
   z-index: 40;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: min(360px, 60vh);
   padding: 4px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   border-radius: var(--r-md);
   background: var(--elevated);
   box-shadow: var(--shadow-pop);
   color: var(--ink);
   font-weight: 400;
+}
+
+/* Only the candidates scroll; the Lead's own row stays over its button. */
+.lead-pick-card,
+.lead-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lead-pick-list {
+  max-height: min(326px, 60vh);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .lead-pick-card .lead-pick {
@@ -562,7 +570,7 @@
   font-weight: 500;
 }
 
-.lead-pick-card > button:hover {
+.lead-pick-list > .lead-pick:hover {
   background: var(--hover);
 }
 

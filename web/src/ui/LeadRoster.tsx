@@ -1,5 +1,5 @@
 import { Compass, Infinity as InfinityIcon, RefreshCw, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { isAgentReady, type Agent, type DetectedHarness } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar, resolveFormattedAgentRuntime } from "./AgentAvatar";
@@ -40,16 +40,16 @@ const MAX_INLINE_OTHERS = 5;
 function useDismissCandidates(
   open: boolean,
   rosterRef: RefObject<HTMLDivElement | null>,
-  setOpen: (open: boolean) => void,
+  onClose: () => void,
 ) {
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (!rosterRef.current?.contains(e.target as Node)) setOpen(false);
+      if (!rosterRef.current?.contains(e.target as Node)) onClose();
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      setOpen(false);
+      onClose();
       rosterRef.current?.querySelector<HTMLElement>(".lead-pick")?.focus();
     };
     document.addEventListener("mousedown", onPointerDown);
@@ -58,7 +58,7 @@ function useDismissCandidates(
       document.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, rosterRef, setOpen]);
+  }, [open, rosterRef, onClose]);
 }
 
 function LeadOverflowMenu({
@@ -454,26 +454,30 @@ function LeadPicker({ children, label, candidates, open, busy, onToggle, onPick 
           <span className="lead-pick is-current" aria-hidden="true" onClick={onToggle}>
             {children}
           </span>
-          {candidates.map((a) => {
-            const quotaHint = a.quotaExhausted
-              ? a.quotaExhaustedReason || L("额度已耗尽", "Quota exhausted")
-              : "";
-            const title = L(`设 ${a.displayName} 为本话题统筹`, `Set ${a.displayName} as Topic Lead`);
-            return (
-              <button
-                key={a.id}
-                type="button"
-                disabled={busy}
-                className={`lead-pick${quotaHint ? " is-quota-exhausted" : ""}`}
-                title={quotaHint ? `${title} · ${quotaHint}` : title}
-                onClick={() => onPick(a.id)}
-              >
-                <AgentAvatar agent={a} size={AVATAR_SIZE.compact} />
-                <span className="lead-pill-name">{a.displayName}</span>
-                {quotaHint && <span className="lead-quota-dot" />}
-              </button>
-            );
-          })}
+          <span className="lead-pick-list">
+            {candidates.map((a) => {
+              const quotaHint = a.quotaExhausted
+                ? a.quotaExhaustedReason || L("额度已耗尽", "Quota exhausted")
+                : "";
+              const baseTitle = L(`设 ${a.displayName} 为本话题统筹`, `Set ${a.displayName} as Topic Lead`);
+              const title = quotaHint ? `${baseTitle} · ${quotaHint}` : baseTitle;
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  disabled={busy}
+                  className={`lead-pick${quotaHint ? " is-quota-exhausted" : ""}`}
+                  title={title}
+                  aria-label={title}
+                  onClick={() => onPick(a.id)}
+                >
+                  <AgentAvatar agent={a} size={AVATAR_SIZE.compact} />
+                  <span className="lead-pill-name">{a.displayName}</span>
+                  {quotaHint && <span className="lead-quota-dot" />}
+                </button>
+              );
+            })}
+          </span>
         </span>
       )}
     </span>
@@ -481,8 +485,7 @@ function LeadPicker({ children, label, candidates, open, busy, onToggle, onPick 
 }
 
 function LeadOtherAvatars({
-  visibleOthers,
-  overflowOthers,
+  others,
   harnesses,
   agentEfforts,
   hasLead,
@@ -490,8 +493,7 @@ function LeadOtherAvatars({
   popUp,
   onPick,
 }: {
-  visibleOthers: Agent[];
-  overflowOthers: Agent[];
+  others: Agent[];
   harnesses: DetectedHarness[];
   agentEfforts?: Record<string, string>;
   hasLead: boolean;
@@ -500,7 +502,10 @@ function LeadOtherAvatars({
   onPick: (agentId: string) => void;
 }) {
   const { L } = useI18n();
-  if (visibleOthers.length === 0) return null;
+  if (others.length === 0) return null;
+  const hasOverflow = others.length > MAX_INLINE_OTHERS;
+  const visibleOthers = hasOverflow ? others.slice(0, MAX_INLINE_OTHERS - 1) : others;
+  const overflowOthers = hasOverflow ? others.slice(MAX_INLINE_OTHERS - 1) : [];
   return (
     <div className="lead-avatar-row">
       {visibleOthers.map((a) => {
@@ -542,13 +547,13 @@ function useLeadRosterActions({
   endlessMode,
   onSelect,
   onToggleEndless,
-  setGoalOpen,
+  onEndlessOff,
 }: {
   leadAgentId: string;
   endlessMode: boolean;
   onSelect: LeadRosterProps["onSelect"];
   onToggleEndless: LeadRosterProps["onToggleEndless"];
-  setGoalOpen: (open: boolean) => void;
+  onEndlessOff: () => void;
 }) {
   const [busy, setBusy] = useState(false);
 
@@ -575,7 +580,7 @@ function useLeadRosterActions({
         setBusy(true);
         await result;
       }
-      if (!target) setGoalOpen(false);
+      if (!target) onEndlessOff();
     } finally {
       setBusy(false);
     }
@@ -601,9 +606,10 @@ export function LeadRoster(props: LeadRosterProps) {
     onSelect, onToggleEndless, onSaveEndlessGoal, onUpdateFreshLoop,
   } = props;
   const { L } = useI18n();
-  const [goalOpen, setGoalOpen] = useState(false);
-  const [freshOpen, setFreshOpen] = useState(false);
-  const [candidatesOpen, setCandidatesOpen] = useState(false);
+  // One at a time: they hang from neighbouring buttons and would cover each other.
+  const [panel, setPanel] = useState<"goal" | "fresh" | "candidates" | null>(null);
+  const togglePanel = (next: typeof panel) => setPanel((cur) => (cur === next ? null : next));
+  const closePanel = useCallback(() => setPanel(null), []);
   const rosterRef = useRef<HTMLDivElement>(null);
   const endlessBtnRef = useRef<HTMLButtonElement>(null);
   const freshBtnRef = useRef<HTMLButtonElement>(null);
@@ -611,13 +617,8 @@ export function LeadRoster(props: LeadRosterProps) {
   const hasGoalPopover = isTopbar && endlessMode && Boolean(onSaveEndlessGoal);
   const hasFreshLoop = isTopbar && Boolean(onUpdateFreshLoop);
 
-  useEffect(() => {
-    setGoalOpen(false);
-    setFreshOpen(false);
-  }, [topicId, endlessMode]);
-
-  useEffect(() => setCandidatesOpen(false), [topicId, leadAgentId]);
-  useDismissCandidates(candidatesOpen, rosterRef, setCandidatesOpen);
+  useEffect(closePanel, [closePanel, topicId, endlessMode, leadAgentId]);
+  useDismissCandidates(panel === "candidates", rosterRef, closePanel);
 
   const availAgents = useMemo(() => agents.filter((a) => isAgentReady(a)), [agents]);
   const leadAgent = useMemo(
@@ -629,26 +630,23 @@ export function LeadRoster(props: LeadRosterProps) {
     [availAgents, leadAgent],
   );
   const { busy, handlePick, handleToggleEndless } = useLeadRosterActions({
-    leadAgentId, endlessMode, onSelect, onToggleEndless, setGoalOpen,
+    leadAgentId, endlessMode, onSelect, onToggleEndless, onEndlessOff: closePanel,
   });
 
   if (availAgents.length === 0 && !leadAgent) return null;
 
   const picker = {
     candidates: others,
-    open: candidatesOpen,
+    open: panel === "candidates",
     busy,
-    onToggle: () => setCandidatesOpen((v) => !v),
+    onToggle: () => togglePanel("candidates"),
     onPick: (id: string) => void handlePick(id),
   };
-  const hasOverflow = others.length > MAX_INLINE_OTHERS;
-  const visibleOthers = hasOverflow ? others.slice(0, MAX_INLINE_OTHERS - 1) : others;
-  const overflowOthers = hasOverflow ? others.slice(MAX_INLINE_OTHERS - 1) : [];
 
   return (
     <div
       ref={rosterRef}
-      className={`lead-roster${isTopbar ? " is-topbar" : " is-hero"}${candidatesOpen ? " is-open" : ""}${busy ? " is-busy" : ""}`}
+      className={`lead-roster${isTopbar ? " is-topbar" : " is-hero"}${panel === "candidates" ? " is-open" : ""}${busy ? " is-busy" : ""}`}
       role="group"
       aria-label={L("本话题统筹成员", "Topic Lead")}
     >
@@ -663,8 +661,8 @@ export function LeadRoster(props: LeadRosterProps) {
           rsiBoard={rsiBoard}
           placement={placement}
           hasGoalPopover={hasGoalPopover}
-          goalOpen={goalOpen}
-          freshOpen={freshOpen}
+          goalOpen={panel === "goal"}
+          freshOpen={panel === "fresh"}
           busy={busy}
           endlessBtnRef={endlessBtnRef}
           freshBtnRef={freshBtnRef}
@@ -672,14 +670,14 @@ export function LeadRoster(props: LeadRosterProps) {
           hasFreshLoop={hasFreshLoop}
           picker={isTopbar && others.length > 0 ? picker : undefined}
           onEndlessClick={() => {
-            setFreshOpen(false);
-            if (hasGoalPopover) setGoalOpen((v) => !v);
-            else void handleToggleEndless();
+            if (hasGoalPopover) {
+              togglePanel("goal");
+              return;
+            }
+            closePanel();
+            void handleToggleEndless();
           }}
-          onFreshClick={() => {
-            setGoalOpen(false);
-            setFreshOpen((v) => !v);
-          }}
+          onFreshClick={() => togglePanel("fresh")}
           onClearLead={() => void handlePick("")}
         />
       ) : isTopbar ? (
@@ -701,8 +699,7 @@ export function LeadRoster(props: LeadRosterProps) {
 
       {!isTopbar && (
         <LeadOtherAvatars
-          visibleOthers={visibleOthers}
-          overflowOthers={overflowOthers}
+          others={others}
           harnesses={harnesses}
           agentEfforts={agentEfforts}
           hasLead={Boolean(leadAgent)}
@@ -712,7 +709,7 @@ export function LeadRoster(props: LeadRosterProps) {
         />
       )}
 
-      {hasGoalPopover && goalOpen && onSaveEndlessGoal && (
+      {hasGoalPopover && panel === "goal" && onSaveEndlessGoal && (
         <EndlessGoalPopover
           anchorRef={endlessBtnRef}
           endlessRounds={endlessRounds}
@@ -720,20 +717,20 @@ export function LeadRoster(props: LeadRosterProps) {
           endlessGoal={endlessGoal}
           endlessGoalSource={endlessGoalSource}
           busy={busy}
-          onClose={() => setGoalOpen(false)}
+          onClose={closePanel}
           onStopEndless={() => void handleToggleEndless(false)}
           onSaveEndlessGoal={onSaveEndlessGoal}
         />
       )}
 
-      {hasFreshLoop && freshOpen && onUpdateFreshLoop && (
+      {hasFreshLoop && panel === "fresh" && onUpdateFreshLoop && (
         <FreshLoopPopover
           anchorRef={freshBtnRef}
           freshLoopMode={freshLoopMode}
           freshLoopRounds={freshLoopRounds}
           freshLoopPrompt={freshLoopPrompt}
           busy={busy}
-          onClose={() => setFreshOpen(false)}
+          onClose={closePanel}
           onUpdateFreshLoop={onUpdateFreshLoop}
         />
       )}
