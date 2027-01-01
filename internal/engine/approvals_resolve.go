@@ -69,6 +69,7 @@ func (e *Engine) ResolveApproval(ctx context.Context, in ResolveApprovalInput) (
 				if canceled, cChanged, cErr := e.store.CancelApprovalCAS(ctx, id, store.ApprovalDeletedAgentCancelReason); cErr == nil && cChanged {
 					e.publishApprovalUpdated(canceled)
 					e.reconcileTopicAfterApprovalChange(ctx, canceled.TopicID)
+					e.resumeFreshLoopIfIdle(ctx, canceled.TopicID)
 				}
 				return store.Approval{}, fmt.Errorf("%w: %s", ErrApprovalProposerDeleted, proposerID)
 			} else if gErr != nil {
@@ -271,8 +272,12 @@ func (e *Engine) publishApprovalReceipt(ctx context.Context, settled store.Appro
 	}
 	e.broker.Publish(settled.TopicID, SSEEvent{Type: "message_created", Data: receiptMsg})
 
+	woke := false
 	if targetAgent := strings.TrimSpace(settled.AgentID); targetAgent != "" {
-		e.deliverApprovalReceiptToAgent(settled, receiptMsg, receiptText, targetAgent)
+		woke = e.deliverApprovalReceiptToAgent(settled, receiptMsg, receiptText, targetAgent)
+	}
+	if !woke {
+		e.resumeFreshLoopIfIdle(ctx, settled.TopicID)
 	}
 }
 
@@ -292,6 +297,7 @@ func (e *Engine) CancelApproval(ctx context.Context, approvalID, reason string) 
 	if changed {
 		e.publishApprovalUpdated(settled)
 		e.reconcileTopicAfterApprovalChange(ctx, settled.TopicID)
+		e.resumeFreshLoopIfIdle(ctx, settled.TopicID)
 	}
 	return settled, nil
 }
@@ -331,16 +337,16 @@ func (e *Engine) reconcileTopicAfterApprovalChange(ctx context.Context, topicID 
 	}
 }
 
-func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMsg store.Message, receiptText, targetAgent string) {
+func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMsg store.Message, receiptText, targetAgent string) bool {
 	if settled.IsSkippedDecision() {
-		return
+		return false
 	}
 	// Never wake or steer a cat inside a peer-synced topic (cat group or P2P 1v1 friend chat)
 	// for action approval receipts: any resulting public reply is broadcast to remote peers.
 	if settled.Kind == store.ApprovalKindAction {
 		if tp, err := e.store.GetTopic(context.Background(), settled.TopicID); err == nil &&
 			(store.IsGroupTopicExternalKey(tp.ExternalKey) || store.IsFriendTopicExternalKey(tp.ExternalKey)) {
-			return
+			return false
 		}
 	}
 	// 1. If the proposing agent is actively running a public turn in this topic right now,
@@ -355,15 +361,15 @@ func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMs
 		splitSegment: true,
 		deferSplit:   true,
 	}); ok {
-		return
+		return true
 	}
 	// 2. Otherwise wake according to wakePolicy.
 	if !approvalShouldWake(settled) {
-		return
+		return false
 	}
 	// Preserve historical approval attribution and receipt, but skip waking a deleted proposing agent.
 	if !e.agentStillExists(targetAgent) {
-		return
+		return false
 	}
 	loc := e.resolvedLocale(context.Background())
 	note := i18n.Pick(loc, "人类已完成审批/拍板，请按回执结果继续处理", "The user has resolved the approval/decision—proceed according to the receipt.")
@@ -383,6 +389,7 @@ func (e *Engine) deliverApprovalReceiptToAgent(settled store.Approval, receiptMs
 		trigger:     receiptMsg,
 		handoffGoal: note,
 	})
+	return true
 }
 
 func approvalShouldWake(settled store.Approval) bool {

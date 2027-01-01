@@ -161,6 +161,21 @@ func (e *Engine) StartEndlessTopic(ctx context.Context, topicID string) (bool, e
 	return e.startLoopTopic(ctx, topicID, false)
 }
 
+func (e *Engine) updateLoopTopicStatus(ctx context.Context, topicID string, freshLoop bool, status store.TopicStatus, note string) (store.Topic, bool, error) {
+	if freshLoop {
+		return e.store.UpdateTopicStatusIfFreshLoop(ctx, topicID, status, note)
+	}
+	return e.store.UpdateTopicStatusIfEndless(ctx, topicID, status, note)
+}
+
+func (e *Engine) hasPendingFreshLoopApproval(ctx context.Context, topicID string, freshLoop bool) bool {
+	if !freshLoop {
+		return false
+	}
+	n, err := e.store.CountPendingApprovalsByTopic(ctx, topicID)
+	return err != nil || n > 0
+}
+
 func (e *Engine) startLoopTopic(ctx context.Context, topicID string, freshLoop bool) (bool, error) {
 	tp, err := e.store.GetTopic(ctx, topicID)
 	if err != nil {
@@ -171,6 +186,9 @@ func (e *Engine) startLoopTopic(ctx context.Context, topicID string, freshLoop b
 		active = tp.FreshLoopMode && tp.Status != store.TopicNeedsReply
 	}
 	if tp.Archived || !active || strings.TrimSpace(tp.LeadAgentID) == "" {
+		return false, nil
+	}
+	if e.hasPendingFreshLoopApproval(ctx, topicID, freshLoop) {
 		return false, nil
 	}
 	qs, err := e.store.GetTopicQueueState(ctx, topicID)
@@ -188,14 +206,12 @@ func (e *Engine) startLoopTopic(ctx context.Context, topicID string, freshLoop b
 	if busy {
 		return false, nil
 	}
-	if !freshLoop {
-		if n, cErr := e.store.CountPendingReturnSubtopics(ctx, topicID); cErr == nil && n > 0 {
-			loc := e.resolvedLocale(ctx)
-			if saved, ok, uErr := e.store.UpdateTopicStatusIfEndless(ctx, topicID, store.TopicWorking, i18n.Pick(loc, fmt.Sprintf("等待 %d 个子话题回传", n), fmt.Sprintf("Waiting for %d subtopic return(s)", n))); uErr == nil && ok {
-				e.publishTopicUpdated(saved)
-			}
-			return false, nil
+	if n, cErr := e.store.CountPendingReturnSubtopics(ctx, topicID); cErr == nil && n > 0 {
+		loc := e.resolvedLocale(ctx)
+		if saved, ok, uErr := e.updateLoopTopicStatus(ctx, topicID, freshLoop, store.TopicWorking, i18n.Pick(loc, fmt.Sprintf("等待 %d 个子话题回传", n), fmt.Sprintf("Waiting for %d subtopic return(s)", n))); uErr == nil && ok {
+			e.publishTopicUpdated(saved)
 		}
+		return false, nil
 	}
 	loc := e.resolvedLocale(ctx)
 	lead, err := e.getResolvedAgent(ctx, tp.LeadAgentID)
@@ -245,16 +261,12 @@ func (e *Engine) startLoopTopic(ctx context.Context, topicID string, freshLoop b
 		}
 	}
 	round = maxInt(1, round)
+	note := i18n.Pick(loc, fmt.Sprintf("%s RSI 进行中（第 %d 轮）", lead.DisplayName, round), fmt.Sprintf("%s in RSI mode (round %d)", lead.DisplayName, round))
 	if freshLoop {
-		note := i18n.Pick(loc, fmt.Sprintf("%s 冷启循环进行中（第 %d 轮）", lead.DisplayName, round), fmt.Sprintf("%s in Fresh Loop (round %d)", lead.DisplayName, round))
-		if saved, ok, uErr := e.store.UpdateTopicStatusIfFreshLoop(ctx, topicID, store.TopicWorking, note); uErr == nil && ok {
-			e.publishTopicUpdated(saved)
-		}
-	} else {
-		note := i18n.Pick(loc, fmt.Sprintf("%s RSI 进行中（第 %d 轮）", lead.DisplayName, round), fmt.Sprintf("%s in RSI mode (round %d)", lead.DisplayName, round))
-		if saved, ok, uErr := e.store.UpdateTopicStatusIfEndless(ctx, topicID, store.TopicWorking, note); uErr == nil && ok {
-			e.publishTopicUpdated(saved)
-		}
+		note = i18n.Pick(loc, fmt.Sprintf("%s 冷启循环进行中（第 %d 轮）", lead.DisplayName, round), fmt.Sprintf("%s in Fresh Loop (round %d)", lead.DisplayName, round))
+	}
+	if saved, ok, uErr := e.updateLoopTopicStatus(ctx, topicID, freshLoop, store.TopicWorking, note); uErr == nil && ok {
+		e.publishTopicUpdated(saved)
 	}
 	if err := e.scheduleLoopDispatch(topicID, lead.ID, lead.DisplayName, trigger, round, freshLoop, freshLoop, 0, startEpoch); err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -366,7 +378,7 @@ func (e *Engine) continueEndlessIfActive(topicID, finishingAgentID string, reply
 	if !tp.EndlessMode && !freshLoop {
 		return false
 	}
-	if freshLoop && tp.Status == store.TopicNeedsReply {
+	if freshLoop && (tp.Status == store.TopicNeedsReply || e.hasPendingFreshLoopApproval(ctx, topicID, true)) {
 		return false
 	}
 
@@ -396,17 +408,15 @@ func (e *Engine) continueEndlessIfActive(topicID, finishingAgentID string, reply
 		return false
 	}
 	loc := e.resolvedLocale(ctx)
-	if !freshLoop {
-		if n, cErr := e.store.CountPendingReturnSubtopics(ctx, topicID); cErr == nil && n > 0 {
-			e.resetEndlessNoToolStreak(topicID)
-			if !e.endlessEpochCurrent(topicID, startEpoch) {
-				return true
-			}
-			if saved, ok, uErr := e.store.UpdateTopicStatusIfEndless(ctx, topicID, store.TopicWorking, i18n.Pick(loc, fmt.Sprintf("等待 %d 个子话题回传", n), fmt.Sprintf("Waiting for %d subtopic return(s)", n))); uErr == nil && ok {
-				e.publishTopicUpdated(saved)
-			}
+	if n, cErr := e.store.CountPendingReturnSubtopics(ctx, topicID); cErr == nil && n > 0 {
+		e.resetEndlessNoToolStreak(topicID)
+		if !e.endlessEpochCurrent(topicID, startEpoch) {
 			return true
 		}
+		if saved, ok, uErr := e.updateLoopTopicStatus(ctx, topicID, freshLoop, store.TopicWorking, i18n.Pick(loc, fmt.Sprintf("等待 %d 个子话题回传", n), fmt.Sprintf("Waiting for %d subtopic return(s)", n))); uErr == nil && ok {
+			e.publishTopicUpdated(saved)
+		}
+		return true
 	}
 	if qs, qErr := e.store.GetTopicQueueState(ctx, topicID); qErr == nil && !qs.Paused && len(qs.Items) > 0 {
 		e.resetEndlessNoToolStreak(topicID)
@@ -526,27 +536,19 @@ func (e *Engine) launchNextEndlessRound(
 	freshSession := freshLoop || (tuning.sessionResetKeep > 0 && tp.EndlessRounds > 1 && tp.EndlessRounds%tuning.sessionResetKeep == 0)
 
 	loc := e.resolvedLocale(ctx)
-	var (
-		saved         store.Topic
-		updatedActive bool
-		uErr          error
-		nextRound     int
+	nextRound := tp.EndlessRounds
+	statusNote := i18n.Pick(loc,
+		fmt.Sprintf("%s RSI 进行中（第 %d 轮）", lead.DisplayName, nextRound),
+		fmt.Sprintf("%s in RSI mode (round %d)", lead.DisplayName, nextRound),
 	)
 	if freshLoop {
 		nextRound = tp.FreshLoopRounds
-		statusNote := i18n.Pick(loc,
+		statusNote = i18n.Pick(loc,
 			fmt.Sprintf("%s 冷启循环进行中（第 %d 轮）", lead.DisplayName, nextRound),
 			fmt.Sprintf("%s in Fresh Loop (round %d)", lead.DisplayName, nextRound),
 		)
-		saved, updatedActive, uErr = e.store.UpdateTopicStatusIfFreshLoop(ctx, topicID, store.TopicWorking, statusNote)
-	} else {
-		nextRound = tp.EndlessRounds
-		statusNote := i18n.Pick(loc,
-			fmt.Sprintf("%s RSI 进行中（第 %d 轮）", lead.DisplayName, nextRound),
-			fmt.Sprintf("%s in RSI mode (round %d)", lead.DisplayName, nextRound),
-		)
-		saved, updatedActive, uErr = e.store.UpdateTopicStatusIfEndless(ctx, topicID, store.TopicWorking, statusNote)
 	}
+	saved, updatedActive, uErr := e.updateLoopTopicStatus(ctx, topicID, freshLoop, store.TopicWorking, statusNote)
 	if uErr != nil || !updatedActive {
 		return
 	}
@@ -722,5 +724,19 @@ func (e *Engine) isTopicEndlessActive(ctx context.Context, topicID string) bool 
 	if err != nil {
 		return false
 	}
-	return !tp.Archived && tp.EndlessMode && strings.TrimSpace(tp.LeadAgentID) != ""
+	return !tp.Archived && (tp.EndlessMode || tp.FreshLoopMode) && strings.TrimSpace(tp.LeadAgentID) != ""
+}
+
+// resumeWaitingParentLoop re-evaluates an autonomous parent loop (RSI or Fresh Loop)
+// waiting on sub's return when sub stops or archives without emitting a return message.
+func (e *Engine) resumeWaitingParentLoop(ctx context.Context, sub store.Topic) {
+	parentID := strings.TrimSpace(sub.ReturnTopicID)
+	if parentID == "" || parentID == sub.ID || e.isShuttingDownOrPlannedRestart() || e.isDraining() {
+		return
+	}
+	if qs, qErr := e.store.GetTopicQueueState(ctx, parentID); qErr == nil && qs.Paused {
+		return
+	}
+	e.tryDrainTopic(parentID)
+	e.continueEndlessIfActive(parentID, "", nil)
 }

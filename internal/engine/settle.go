@@ -362,6 +362,8 @@ func (e *Engine) settleWorkingTopic(topicID, excludeAgentID string, stopped bool
 			e.publishTopicUpdated(updated)
 			if !stopped {
 				e.maybeNotifySpawnReturnOnIdle(ctx, updated, excludeAgentID, nil)
+			} else {
+				e.resumeWaitingParentLoop(ctx, updated)
 			}
 			return true
 		}

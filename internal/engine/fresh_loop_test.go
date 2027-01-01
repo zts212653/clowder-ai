@@ -12,6 +12,42 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
+func emitFreshLoopStep(emit func(runtime.Event), sessID, text string) {
+	if sessID != "" {
+		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: sessID})
+	}
+	emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t-" + sessID, ToolName: "shell", ToolInput: "echo step"})
+	emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "t-" + sessID, ToolName: "shell", ToolOutput: "ok", ToolStatus: "ok"})
+	if text != "" {
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: text})
+	}
+}
+
+func startFreshLoopTopic(t *testing.T, eng *Engine, st *store.Store, title, prompt string, idOut *string) store.Topic {
+	t.Helper()
+	ctx := context.Background()
+	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 15)
+	tp := mustTopic(t, st, store.Topic{Title: title, LeadAgentID: "claude"})
+	if idOut != nil {
+		*idOut = tp.ID
+	}
+	_, _ = st.SetTopicFreshLoopPrompt(ctx, tp.ID, prompt)
+	_, _ = st.SetTopicFreshLoopMode(ctx, tp.ID, true)
+	if started, err := eng.StartFreshLoopTopic(ctx, tp.ID); err != nil || !started {
+		t.Fatalf("StartFreshLoopTopic: started=%v err=%v", started, err)
+	}
+	return tp
+}
+
+func waitFreshLoopSettled(t *testing.T, eng *Engine, st *store.Store, topicID, desc string) {
+	t.Helper()
+	waitUntil(t, 15*time.Second, func() bool {
+		cur, err := st.GetTopic(context.Background(), topicID)
+		return err == nil && !cur.FreshLoopMode && cur.Status == store.TopicIdle
+	}, desc)
+	eng.Wait()
+}
+
 func TestFreshLoopRestartsSessionDropsHistoryAndDeliversHumanOnce(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
@@ -29,10 +65,7 @@ func TestFreshLoopRestartsSessionDropsHistoryAndDeliversHumanOnce(t *testing.T) 
 		sessions = append(sessions, req.SessionID)
 		mu.Unlock()
 
-		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: fmt.Sprintf("fresh-sess-%d", n)})
-		emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: fmt.Sprintf("t-%d", n), ToolName: "shell", ToolInput: "echo step"})
-		emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: fmt.Sprintf("t-%d", n), ToolName: "shell", ToolOutput: "ok", ToolStatus: "ok"})
-		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: fmt.Sprintf("ROUND_%d_PLAN_DO_NOT_INHERIT", n)})
+		emitFreshLoopStep(emit, fmt.Sprintf("fresh-sess-%d", n), fmt.Sprintf("ROUND_%d_PLAN_DO_NOT_INHERIT", n))
 
 		if n == 2 || n >= 4 {
 			// Pause loop cleanly at the end of round 2 / round 4 without racing stepDelay.
@@ -61,11 +94,7 @@ func TestFreshLoopRestartsSessionDropsHistoryAndDeliversHumanOnce(t *testing.T) 
 		t.Fatalf("StartFreshLoopTopic: started=%v err=%v", started, err)
 	}
 
-	waitUntil(t, 15*time.Second, func() bool {
-		cur, gErr := st.GetTopic(context.Background(), tp.ID)
-		return gErr == nil && !cur.FreshLoopMode && cur.Status == store.TopicIdle
-	}, "phase 1 stopped after 2 rounds")
-	eng.Wait()
+	waitFreshLoopSettled(t, eng, st, tp.ID, "phase 1 stopped after 2 rounds")
 
 	// Re-enable Fresh Loop and post a human interjection — it must appear once (round 3) and vanish on round 4.
 	if _, err := st.SetTopicFreshLoopMode(context.Background(), tp.ID, true); err != nil {
@@ -73,11 +102,7 @@ func TestFreshLoopRestartsSessionDropsHistoryAndDeliversHumanOnce(t *testing.T) 
 	}
 	mustPost(t, eng, tp.ID, "HUMAN_STEER_CLOUD_VIEW")
 
-	waitUntil(t, 15*time.Second, func() bool {
-		cur, gErr := st.GetTopic(context.Background(), tp.ID)
-		return gErr == nil && !cur.FreshLoopMode && cur.Status == store.TopicIdle
-	}, "phase 2 stopped after 4 total rounds")
-	eng.Wait()
+	waitFreshLoopSettled(t, eng, st, tp.ID, "phase 2 stopped after 4 total rounds")
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -119,14 +144,7 @@ func TestFreshLoopPausesAfterThreeToollessRounds(t *testing.T) {
 		calls++
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "无工具纯文字汇报"})
 	})
-	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 15)
-
-	tp := mustTopic(t, st, store.Topic{Title: "冷启空轮熔断", LeadAgentID: "claude"})
-	_, _ = st.SetTopicFreshLoopPrompt(context.Background(), tp.ID, "只做一步")
-	_, _ = st.SetTopicFreshLoopMode(context.Background(), tp.ID, true)
-	if started, err := eng.StartFreshLoopTopic(context.Background(), tp.ID); err != nil || !started {
-		t.Fatalf("StartFreshLoopTopic: started=%v err=%v", started, err)
-	}
+	tp := startFreshLoopTopic(t, eng, st, "冷启空轮熔断", "只做一步", nil)
 
 	waitUntil(t, 15*time.Second, func() bool {
 		cur, err := st.GetTopic(context.Background(), tp.ID)
@@ -157,10 +175,7 @@ func TestFreshLoopSteerEmptyTailRecoversWithMessageAndFreshSession(t *testing.T)
 		sessions = append(sessions, req.SessionID)
 		mu.Unlock()
 
-		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: fmt.Sprintf("fl-empty-%d", n)})
-		emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: fmt.Sprintf("t-%d", n), ToolName: "shell", ToolInput: "echo step"})
-		emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: fmt.Sprintf("t-%d", n), ToolName: "shell", ToolOutput: "ok", ToolStatus: "ok"})
-		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: fmt.Sprintf("round-%d-out", n)})
+		emitFreshLoopStep(emit, fmt.Sprintf("fl-empty-%d", n), fmt.Sprintf("round-%d-out", n))
 		if n == 1 {
 			select {
 			case firstDelta <- struct{}{}:
@@ -177,15 +192,7 @@ func TestFreshLoopSteerEmptyTailRecoversWithMessageAndFreshSession(t *testing.T)
 			_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
 		}
 	})
-	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 15)
-
-	tp := mustTopic(t, st, store.Topic{Title: "空尾补跑", LeadAgentID: "claude"})
-	topicID = tp.ID
-	_, _ = st.SetTopicFreshLoopPrompt(context.Background(), tp.ID, "BOOTSTRAP_EMPTY_TAIL")
-	_, _ = st.SetTopicFreshLoopMode(context.Background(), tp.ID, true)
-	if started, err := eng.StartFreshLoopTopic(context.Background(), tp.ID); err != nil || !started {
-		t.Fatalf("StartFreshLoopTopic: started=%v err=%v", started, err)
-	}
+	tp := startFreshLoopTopic(t, eng, st, "空尾补跑", "BOOTSTRAP_EMPTY_TAIL", &topicID)
 	<-firstDelta
 
 	if _, err := eng.PostUserMessage(context.Background(), PostInput{
@@ -194,11 +201,7 @@ func TestFreshLoopSteerEmptyTailRecoversWithMessageAndFreshSession(t *testing.T)
 		t.Fatalf("PostUserMessage steer A: %v", err)
 	}
 
-	waitUntil(t, 15*time.Second, func() bool {
-		cur, err := st.GetTopic(context.Background(), tp.ID)
-		return err == nil && !cur.FreshLoopMode && cur.Status == store.TopicIdle
-	}, "empty-tail recovery + follow-up round settled")
-	eng.Wait()
+	waitFreshLoopSettled(t, eng, st, tp.ID, "empty-tail recovery + follow-up round settled")
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -235,10 +238,7 @@ func TestFreshLoopUnansweredSteerThenInterruptPreservesBoth(t *testing.T) {
 		sessions = append(sessions, req.SessionID)
 		mu.Unlock()
 
-		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: fmt.Sprintf("fl-int-%d", n)})
-		emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: fmt.Sprintf("t-%d", n), ToolName: "shell", ToolInput: "echo step"})
-		emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: fmt.Sprintf("t-%d", n), ToolName: "shell", ToolOutput: "ok", ToolStatus: "ok"})
-		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: fmt.Sprintf("round-%d-out", n)})
+		emitFreshLoopStep(emit, fmt.Sprintf("fl-int-%d", n), fmt.Sprintf("round-%d-out", n))
 		if n == 1 {
 			select {
 			case firstDelta <- struct{}{}:
@@ -260,15 +260,7 @@ func TestFreshLoopUnansweredSteerThenInterruptPreservesBoth(t *testing.T) {
 			_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
 		}
 	})
-	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 15)
-
-	tp := mustTopic(t, st, store.Topic{Title: "未答再打断", LeadAgentID: "claude"})
-	topicID = tp.ID
-	_, _ = st.SetTopicFreshLoopPrompt(context.Background(), tp.ID, "BOOTSTRAP_STEER_INT")
-	_, _ = st.SetTopicFreshLoopMode(context.Background(), tp.ID, true)
-	if started, err := eng.StartFreshLoopTopic(context.Background(), tp.ID); err != nil || !started {
-		t.Fatalf("StartFreshLoopTopic: started=%v err=%v", started, err)
-	}
+	tp := startFreshLoopTopic(t, eng, st, "未答再打断", "BOOTSTRAP_STEER_INT", &topicID)
 	<-firstDelta
 
 	if _, err := eng.PostUserMessage(context.Background(), PostInput{
@@ -284,11 +276,7 @@ func TestFreshLoopUnansweredSteerThenInterruptPreservesBoth(t *testing.T) {
 		t.Fatalf("PostUserMessage interrupt B: %v", err)
 	}
 
-	waitUntil(t, 15*time.Second, func() bool {
-		cur, err := st.GetTopic(context.Background(), tp.ID)
-		return err == nil && !cur.FreshLoopMode && cur.Status == store.TopicIdle
-	}, "interrupt replacement + next round settled")
-	eng.Wait()
+	waitFreshLoopSettled(t, eng, st, tp.ID, "interrupt replacement + next round settled")
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -323,10 +311,7 @@ func TestFreshLoopQueueDispatchSteerDoesNotReplayNextRound(t *testing.T) {
 		prompts = append(prompts, req.Prompt)
 		mu.Unlock()
 
-		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: fmt.Sprintf("fl-qsteer-%d", n)})
-		emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: fmt.Sprintf("t-%d", n), ToolName: "shell", ToolInput: "echo step"})
-		emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: fmt.Sprintf("t-%d", n), ToolName: "shell", ToolOutput: "ok", ToolStatus: "ok"})
-		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: fmt.Sprintf("round-%d-out", n)})
+		emitFreshLoopStep(emit, fmt.Sprintf("fl-qsteer-%d", n), fmt.Sprintf("round-%d-out", n))
 		if n == 1 {
 			select {
 			case firstDelta <- struct{}{}:
@@ -344,15 +329,7 @@ func TestFreshLoopQueueDispatchSteerDoesNotReplayNextRound(t *testing.T) {
 			_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
 		}
 	})
-	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 15)
-
-	tp := mustTopic(t, st, store.Topic{Title: "队列转插话", LeadAgentID: "claude"})
-	topicID = tp.ID
-	_, _ = st.SetTopicFreshLoopPrompt(context.Background(), tp.ID, "BOOTSTRAP_QSTEER")
-	_, _ = st.SetTopicFreshLoopMode(context.Background(), tp.ID, true)
-	if started, err := eng.StartFreshLoopTopic(context.Background(), tp.ID); err != nil || !started {
-		t.Fatalf("StartFreshLoopTopic: started=%v err=%v", started, err)
-	}
+	tp := startFreshLoopTopic(t, eng, st, "队列转插话", "BOOTSTRAP_QSTEER", &topicID)
 	<-firstDelta
 
 	posted, err := eng.PostUserMessage(context.Background(), PostInput{
@@ -367,11 +344,7 @@ func TestFreshLoopQueueDispatchSteerDoesNotReplayNextRound(t *testing.T) {
 		t.Fatalf("DispatchTopicQueueEntry(DispatchModeSteer): %v", err)
 	}
 
-	waitUntil(t, 15*time.Second, func() bool {
-		cur, err := st.GetTopic(context.Background(), tp.ID)
-		return err == nil && !cur.FreshLoopMode && cur.Status == store.TopicIdle
-	}, "queue steer + next round settled")
-	eng.Wait()
+	waitFreshLoopSettled(t, eng, st, tp.ID, "queue steer + next round settled")
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -402,10 +375,7 @@ func TestFreshLoopDefaultAutoInterjectionDefersToNextFreshRound(t *testing.T) {
 		prompts = append(prompts, req.Prompt)
 		mu.Unlock()
 
-		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: fmt.Sprintf("fl-auto-%d", n)})
-		emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: fmt.Sprintf("t-%d", n), ToolName: "shell", ToolInput: "echo step"})
-		emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: fmt.Sprintf("t-%d", n), ToolName: "shell", ToolOutput: "ok", ToolStatus: "ok"})
-		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: fmt.Sprintf("round-%d-out", n)})
+		emitFreshLoopStep(emit, fmt.Sprintf("fl-auto-%d", n), fmt.Sprintf("round-%d-out", n))
 		if n == 1 {
 			select {
 			case firstDelta <- struct{}{}:
@@ -425,15 +395,7 @@ func TestFreshLoopDefaultAutoInterjectionDefersToNextFreshRound(t *testing.T) {
 			_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
 		}
 	})
-	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 15)
-
-	tp := mustTopic(t, st, store.Topic{Title: "默认下轮带一次", LeadAgentID: "claude"})
-	topicID = tp.ID
-	_, _ = st.SetTopicFreshLoopPrompt(context.Background(), tp.ID, "BOOTSTRAP_AUTO")
-	_, _ = st.SetTopicFreshLoopMode(context.Background(), tp.ID, true)
-	if started, err := eng.StartFreshLoopTopic(context.Background(), tp.ID); err != nil || !started {
-		t.Fatalf("StartFreshLoopTopic: started=%v err=%v", started, err)
-	}
+	tp := startFreshLoopTopic(t, eng, st, "默认下轮带一次", "BOOTSTRAP_AUTO", &topicID)
 	<-firstDelta
 
 	if _, err := eng.PostUserMessage(context.Background(), PostInput{
@@ -443,11 +405,7 @@ func TestFreshLoopDefaultAutoInterjectionDefersToNextFreshRound(t *testing.T) {
 	}
 	close(releaseRound1)
 
-	waitUntil(t, 15*time.Second, func() bool {
-		cur, err := st.GetTopic(context.Background(), tp.ID)
-		return err == nil && !cur.FreshLoopMode && cur.Status == store.TopicIdle
-	}, "auto next-round delivery + follow-up settled")
-	eng.Wait()
+	waitFreshLoopSettled(t, eng, st, tp.ID, "auto next-round delivery + follow-up settled")
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -483,10 +441,7 @@ func TestFreshLoopCancelledQueuedAutoIsNotExecuted(t *testing.T) {
 		prompts = append(prompts, req.Prompt)
 		mu.Unlock()
 
-		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: fmt.Sprintf("fl-cancelq-%d", n)})
-		emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: fmt.Sprintf("t-%d", n), ToolName: "shell", ToolInput: "echo step"})
-		emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: fmt.Sprintf("t-%d", n), ToolName: "shell", ToolOutput: "ok", ToolStatus: "ok"})
-		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: fmt.Sprintf("round-%d-out", n)})
+		emitFreshLoopStep(emit, fmt.Sprintf("fl-cancelq-%d", n), fmt.Sprintf("round-%d-out", n))
 		if n == 1 {
 			select {
 			case firstDelta <- struct{}{}:
@@ -502,15 +457,7 @@ func TestFreshLoopCancelledQueuedAutoIsNotExecuted(t *testing.T) {
 			_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
 		}
 	})
-	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 15)
-
-	tp := mustTopic(t, st, store.Topic{Title: "取消排队不执行", LeadAgentID: "claude"})
-	topicID = tp.ID
-	_, _ = st.SetTopicFreshLoopPrompt(context.Background(), tp.ID, "BOOTSTRAP_CANCELQ")
-	_, _ = st.SetTopicFreshLoopMode(context.Background(), tp.ID, true)
-	if started, err := eng.StartFreshLoopTopic(context.Background(), tp.ID); err != nil || !started {
-		t.Fatalf("StartFreshLoopTopic: started=%v err=%v", started, err)
-	}
+	tp := startFreshLoopTopic(t, eng, st, "取消排队不执行", "BOOTSTRAP_CANCELQ", &topicID)
 	<-firstDelta
 
 	posted, err := eng.PostUserMessage(context.Background(), PostInput{
@@ -524,11 +471,7 @@ func TestFreshLoopCancelledQueuedAutoIsNotExecuted(t *testing.T) {
 	}
 	close(releaseRound1)
 
-	waitUntil(t, 15*time.Second, func() bool {
-		cur, err := st.GetTopic(context.Background(), tp.ID)
-		return err == nil && !cur.FreshLoopMode && cur.Status == store.TopicIdle
-	}, "round 2 settled without cancelled entry")
-	eng.Wait()
+	waitFreshLoopSettled(t, eng, st, tp.ID, "round 2 settled without cancelled entry")
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -557,10 +500,7 @@ func TestFreshLoopDispatchNowBPreservesEarlierQueuedA(t *testing.T) {
 		prompts = append(prompts, req.Prompt)
 		mu.Unlock()
 
-		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: fmt.Sprintf("fl-ab-%d", n)})
-		emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: fmt.Sprintf("t-%d", n), ToolName: "shell", ToolInput: "echo step"})
-		emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: fmt.Sprintf("t-%d", n), ToolName: "shell", ToolOutput: "ok", ToolStatus: "ok"})
-		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: fmt.Sprintf("round-%d-out", n)})
+		emitFreshLoopStep(emit, fmt.Sprintf("fl-ab-%d", n), fmt.Sprintf("round-%d-out", n))
 		if n == 1 {
 			select {
 			case firstDelta <- struct{}{}:
@@ -577,15 +517,7 @@ func TestFreshLoopDispatchNowBPreservesEarlierQueuedA(t *testing.T) {
 			_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
 		}
 	})
-	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 15)
-
-	tp := mustTopic(t, st, store.Topic{Title: "插队B不跳过A", LeadAgentID: "claude"})
-	topicID = tp.ID
-	_, _ = st.SetTopicFreshLoopPrompt(context.Background(), tp.ID, "BOOTSTRAP_AB")
-	_, _ = st.SetTopicFreshLoopMode(context.Background(), tp.ID, true)
-	if started, err := eng.StartFreshLoopTopic(context.Background(), tp.ID); err != nil || !started {
-		t.Fatalf("StartFreshLoopTopic: started=%v err=%v", started, err)
-	}
+	tp := startFreshLoopTopic(t, eng, st, "插队B不跳过A", "BOOTSTRAP_AB", &topicID)
 	<-firstDelta
 
 	resA, err := eng.PostUserMessage(context.Background(), PostInput{
@@ -606,11 +538,7 @@ func TestFreshLoopDispatchNowBPreservesEarlierQueuedA(t *testing.T) {
 		t.Fatalf("DispatchTopicQueueEntry(B, Now): %v", err)
 	}
 
-	waitUntil(t, 15*time.Second, func() bool {
-		cur, err := st.GetTopic(context.Background(), tp.ID)
-		return err == nil && !cur.FreshLoopMode && cur.Status == store.TopicIdle
-	}, "A drained in round 2 and round 3 settled")
-	eng.Wait()
+	waitFreshLoopSettled(t, eng, st, tp.ID, "A drained in round 2 and round 3 settled")
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -625,5 +553,279 @@ func TestFreshLoopDispatchNowBPreservesEarlierQueuedA(t *testing.T) {
 	}
 	if strings.Contains(prompts[2], "QUEUED_AUTO_A") || strings.Contains(prompts[2], "QUEUED_AUTO_B") {
 		t.Fatalf("round 3 replayed A or B:\n%s", prompts[2])
+	}
+}
+
+func TestFreshLoopApprovalReceiptSkipGuardAndHandoffReturn(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("decision receipt delivered once and skip resumes loop", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		var prompts, sessions []string
+		var topicID string
+		var card1, card2 store.Approval
+		var callNum int
+		var eng *Engine
+		var st *store.Store
+
+		eng, st = setupEngineWithSelf(t, func(eng *Engine, runCtx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			mu.Lock()
+			callNum++
+			n := callNum
+			prompts = append(prompts, req.Prompt)
+			sessions = append(sessions, req.SessionID)
+			mu.Unlock()
+
+			emitFreshLoopStep(emit, fmt.Sprintf("fl-apr-%d", n), "")
+			switch n {
+			case 1:
+				var err error
+				card1, err = eng.CreateApproval(runCtx, CreateApprovalInput{
+					TopicID: topicID, FromAgentID: "claude", Kind: store.ApprovalKindDecision, Title: "选方案",
+					Options: []store.ApprovalOption{{ID: "opt-a", Label: "方案A"}, {ID: "opt-b", Label: "方案B"}},
+				})
+				if err != nil {
+					t.Errorf("create card1: %v", err)
+				}
+			case 3:
+				var err error
+				card2, err = eng.CreateApproval(runCtx, CreateApprovalInput{
+					TopicID: topicID, FromAgentID: "claude", Kind: store.ApprovalKindDecision, Title: "可跳过问题",
+				})
+				if err != nil {
+					t.Errorf("create card2: %v", err)
+				}
+			case 4:
+				_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
+			}
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: fmt.Sprintf("ROUND_%d_OUTPUT", n)})
+		})
+		tp := startFreshLoopTopic(t, eng, st, "冷启拍板闭环", "BOOTSTRAP_APPROVAL", &topicID)
+		waitUntil(t, 10*time.Second, func() bool {
+			cur, err := st.GetTopic(ctx, tp.ID)
+			return err == nil && cur.Status == store.TopicNeedsReply && card1.ID != ""
+		}, "paused on decision card 1")
+
+		// Even if topic status was forced idle before restart, pending approval must block StartFreshLoopTopic.
+		_, _ = st.UpdateTopicStatus(ctx, tp.ID, store.TopicIdle, "", "")
+		if started, err := eng.StartFreshLoopTopic(ctx, tp.ID); err != nil || started {
+			t.Fatalf("pending approval must block StartFreshLoopTopic, got started=%v err=%v", started, err)
+		}
+
+		// Resolving card1 wakes lead with choice + note once; round 3 must not replay it.
+		if _, err := eng.ResolveApproval(ctx, ResolveApprovalInput{
+			ApprovalID: card1.ID, Decision: "choose", Option: "opt-b", Reason: "优先低成本",
+		}); err != nil {
+			t.Fatalf("ResolveApproval choose: %v", err)
+		}
+		waitUntil(t, 10*time.Second, func() bool {
+			cur, err := st.GetTopic(ctx, tp.ID)
+			return err == nil && cur.Status == store.TopicNeedsReply && card2.ID != ""
+		}, "paused on decision card 2")
+
+		// Skipping card2 must resume Fresh Loop cleanly to round 4 instead of stranding in idle.
+		if _, err := eng.ResolveApproval(ctx, ResolveApprovalInput{ApprovalID: card2.ID, Decision: "skip"}); err != nil {
+			t.Fatalf("ResolveApproval skip: %v", err)
+		}
+		waitFreshLoopSettled(t, eng, st, tp.ID, "round 4 resumed after skip and settled")
+
+		mu.Lock()
+		defer mu.Unlock()
+		if len(prompts) != 4 {
+			t.Fatalf("expected 4 rounds, got %d", len(prompts))
+		}
+		for i, s := range sessions {
+			if s != "" {
+				t.Fatalf("round %d resumed session %q", i+1, s)
+			}
+		}
+		if !strings.Contains(prompts[1], "方案B") || !strings.Contains(prompts[1], "优先低成本") {
+			t.Fatalf("round 2 lost decision receipt:\n%s", prompts[1])
+		}
+		if strings.Contains(prompts[1], "ROUND_1_OUTPUT") {
+			t.Fatalf("round 2 leaked round 1 output:\n%s", prompts[1])
+		}
+		if strings.Contains(prompts[2], "方案B") || strings.Contains(prompts[2], "优先低成本") {
+			t.Fatalf("round 3 replayed decision receipt:\n%s", prompts[2])
+		}
+	})
+
+	t.Run("peer handoff return and subtopic return wait and deliver once", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		var leadPrompts []string
+		var topicID, subID string
+		var leadCalls int
+		var eng *Engine
+		var st *store.Store
+
+		eng, st = setupEngineWithSelf(t, func(eng *Engine, runCtx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			emitFreshLoopStep(emit, "s-"+req.AgentID, "")
+			if req.AgentID == "codex" {
+				if strings.Contains(req.Prompt, "SUBTOPIC_WORK") {
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "SUBTOPIC_RESULT_99"})
+					return
+				}
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "CODEX_REVIEW_FINDING_42"})
+				return
+			}
+			mu.Lock()
+			leadCalls++
+			n := leadCalls
+			leadPrompts = append(leadPrompts, req.Prompt)
+			mu.Unlock()
+			switch n {
+			case 1:
+				if _, err := eng.QueueHandoff(runCtx, QueueHandoffInput{
+					TopicID: topicID, FromAgentID: "claude", Targets: []string{"codex"}, Goal: "审校一下", ThenNotify: "claude",
+				}); err != nil {
+					t.Errorf("QueueHandoff: %v", err)
+				}
+			case 2:
+				// Create a pending return subtopic while round 2 finishes; parent must wait instead of spinning.
+				sub, err := st.CreateTopic(ctx, store.Topic{
+					Title: "子话题", Status: store.TopicWorking, IsSubtopic: true,
+					SourceTopicID: topicID, ReturnTopicID: topicID, ReturnAgentID: "claude",
+				}, nil)
+				if err != nil {
+					t.Errorf("create subtopic: %v", err)
+				}
+				mu.Lock()
+				subID = sub.ID
+				mu.Unlock()
+			case 4:
+				_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
+			}
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: fmt.Sprintf("LEAD_ROUND_%d", n)})
+		})
+		tp := startFreshLoopTopic(t, eng, st, "冷启协同闭环", "BOOTSTRAP_COLLAB", &topicID)
+
+		waitUntil(t, 10*time.Second, func() bool {
+			cur, err := st.GetTopic(ctx, tp.ID)
+			return err == nil && strings.Contains(cur.StatusNote, "等待 1 个子话题回传")
+		}, "parent waiting for pending subtopic return")
+		time.Sleep(40 * time.Millisecond)
+		mu.Lock()
+		callsWhileWaiting := leadCalls
+		curSubID := subID
+		mu.Unlock()
+		if callsWhileWaiting != 2 {
+			t.Fatalf("parent spun while waiting for subtopic: leadCalls=%d", callsWhileWaiting)
+		}
+
+		// Finish subtopic so it returns cleanly to the waiting Fresh Loop lead.
+		mustPost(t, eng, curSubID, "@codex SUBTOPIC_WORK")
+		waitFreshLoopSettled(t, eng, st, tp.ID, "subtopic returned and round 4 settled")
+
+		mu.Lock()
+		defer mu.Unlock()
+		if len(leadPrompts) != 4 {
+			t.Fatalf("expected 4 lead rounds, got %d", len(leadPrompts))
+		}
+		if !strings.Contains(leadPrompts[1], "CODEX_REVIEW_FINDING_42") {
+			t.Fatalf("round 2 lost peer handoff return:\n%s", leadPrompts[1])
+		}
+		if strings.Contains(leadPrompts[2], "CODEX_REVIEW_FINDING_42") || !strings.Contains(leadPrompts[2], "SUBTOPIC_RESULT_99") {
+			t.Fatalf("round 3 must contain subtopic return without replaying peer handoff:\n%s", leadPrompts[2])
+		}
+		if strings.Contains(leadPrompts[3], "SUBTOPIC_RESULT_99") {
+			t.Fatalf("round 4 replayed subtopic return:\n%s", leadPrompts[3])
+		}
+	})
+
+	t.Run("manual stop of sole spawned subtopic resumes waiting parent without fake return", func(t *testing.T) {
+		t.Parallel()
+		subStarted := make(chan struct{}, 1)
+		var mu sync.Mutex
+		var topicID, subID string
+		var leadCalls int
+		var eng *Engine
+		var st *store.Store
+
+		eng, st = setupEngineWithSelf(t, func(eng *Engine, runCtx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			if req.AgentID == "codex" {
+				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "s-sub"})
+				select {
+				case subStarted <- struct{}{}:
+				default:
+				}
+				<-runCtx.Done()
+				return
+			}
+			mu.Lock()
+			leadCalls++
+			n := leadCalls
+			mu.Unlock()
+			emitFreshLoopStep(emit, fmt.Sprintf("fl-stopsub-%d", n), fmt.Sprintf("ROUND_%d", n))
+			if n == 1 {
+				res, err := eng.SpawnSubtopic(runCtx, SpawnSubtopicRequest{
+					SourceTopicID: topicID, FromAgentID: "claude", Title: "手停子线",
+					Targets: []string{"codex"}, ThenNotify: "claude", Prompt: "长任务",
+				})
+				if err != nil {
+					t.Errorf("SpawnSubtopic: %v", err)
+					return
+				}
+				mu.Lock()
+				subID = res.Topic.ID
+				mu.Unlock()
+			} else {
+				_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
+			}
+		})
+		tp := startFreshLoopTopic(t, eng, st, "子线手停不死等", "BOOTSTRAP_STOPSUB", &topicID)
+
+		<-subStarted
+		waitUntil(t, 10*time.Second, func() bool {
+			cur, err := st.GetTopic(ctx, tp.ID)
+			return err == nil && strings.Contains(cur.StatusNote, "等待 1 个子话题回传")
+		}, "parent waiting on spawned subtopic")
+
+		mu.Lock()
+		curSubID := subID
+		mu.Unlock()
+		if err := eng.StopRunning(curSubID, ""); err != nil {
+			t.Fatalf("StopRunning(sub): %v", err)
+		}
+		waitFreshLoopSettled(t, eng, st, tp.ID, "parent resumed round 2 after manual subtopic stop")
+
+		mu.Lock()
+		gotCalls := leadCalls
+		mu.Unlock()
+		if gotCalls != 2 {
+			t.Fatalf("expected parent to run 2 rounds, got %d", gotCalls)
+		}
+		for _, m := range mustMessages(t, st, tp.ID) {
+			if m.SenderType == store.SenderSystem {
+				t.Fatalf("manual subtopic stop must not emit return message to parent, got %+v", m)
+			}
+		}
+	})
+}
+
+func TestFreshLoopTransientErrorUsesEndlessBackoff(t *testing.T) {
+	t.Parallel()
+	var attempts int
+	var topicID string
+	var eng *Engine
+	var st *store.Store
+
+	eng, st = setupEngineWithSelf(t, func(eng *Engine, runCtx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		attempts++
+		if attempts <= 3 {
+			emit(runtime.Event{Kind: runtime.EventError, Err: "connection reset by peer"})
+			return
+		}
+		emitFreshLoopStep(emit, "", "recovered")
+		_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
+	})
+	// Normal topics cap transient retries at len(retryDelays)=2; Fresh Loop must use endless backoff past 3 failures.
+	eng.SetTransientRetryDelays([]time.Duration{2 * time.Millisecond, 2 * time.Millisecond})
+	tp := startFreshLoopTopic(t, eng, st, "冷启瞬态退避", "BOOTSTRAP_RETRY", &topicID)
+	waitFreshLoopSettled(t, eng, st, tp.ID, "recovered after 3 transient failures")
+	if attempts != 4 {
+		t.Fatalf("expected 4 attempts (3 transient failures + 1 success), got %d", attempts)
 	}
 }

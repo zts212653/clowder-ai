@@ -58,6 +58,9 @@ func (h *windowsElevateApprovalHandler) Validate(_ context.Context, tp store.Top
 	if h.server == nil || h.server.elevate == nil || !h.server.elevate.Supported() {
 		return engine.ApprovalValidation{}, elevate.ErrUnsupported
 	}
+	if tp.EndlessMode || tp.FreshLoopMode {
+		return engine.ApprovalValidation{}, errors.New("当前话题处于自动循环模式，禁止使用管理员提权")
+	}
 	var in windowsElevatePayload
 	if err := json.Unmarshal([]byte(strings.TrimSpace(string(raw))), &in); err != nil {
 		return engine.ApprovalValidation{}, errors.New("Windows 管理员提权参数格式无效")
@@ -119,8 +122,8 @@ func (h *windowsElevateApprovalHandler) Preflight(ctx context.Context, approval 
 	if err != nil {
 		return err
 	}
-	if tp.EndlessMode {
-		return errors.New("当前话题已切换为 RSI 模式，禁止批准或启动管理员提权")
+	if tp.EndlessMode || tp.FreshLoopMode {
+		return errors.New("当前话题已切换为自动循环模式，禁止批准或启动管理员提权")
 	}
 	return nil
 }
@@ -338,8 +341,8 @@ func (s *Server) handleElevateRun(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("话题已归档，无法执行管理员提权命令"))
 		return
 	}
-	if tp.EndlessMode {
-		writeErr(w, http.StatusBadRequest, errors.New("当前话题处于 RSI 模式，禁止使用管理员提权"))
+	if tp.EndlessMode || tp.FreshLoopMode {
+		writeErr(w, http.StatusBadRequest, errors.New("当前话题处于自动循环模式，禁止使用管理员提权"))
 		return
 	}
 	req, err := normalizeElevatePayload(tp, windowsElevatePayload{

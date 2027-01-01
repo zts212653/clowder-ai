@@ -692,7 +692,7 @@ func (e *Engine) recoverOnePlannedRestartTurn(
 	}
 
 	tp, err := e.store.GetTopic(ctx, turn.TopicID)
-	if err != nil || tp.Archived {
+	if err != nil || tp.Archived || (turn.Channel != store.ChannelDM && e.hasPendingFreshLoopApproval(ctx, turn.TopicID, tp.FreshLoopMode)) {
 		return false
 	}
 
