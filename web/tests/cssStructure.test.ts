@@ -224,6 +224,64 @@ test("every var(--token) without a fallback resolves to a defined custom propert
   assert.deepEqual(unknown, [], `Undefined CSS tokens (see styles/tokens.css):\n${unknown.join("\n")}`);
 });
 
+// Scale from docs/UI.md. Alignment offsets go through calc(), relative sizes (em, %) stay out of scope.
+const SCALE: Array<[props: RegExp, value: RegExp]> = [
+  [/^font-weight$/, /^(400|500|600|inherit)$/],
+  [/^line-height$/, /^(0|1\.25|1\.5|1\.68|inherit)$/],
+  // em sizes live inside message text, which follows the reader's own font-size setting.
+  [/^font-size$/, /^(inherit|0|var\(--(text|font-size)-.+|max\(1[126]px, var\(--font-size-\w+\)( - [12]px)?\)|min\(var\(--text-.+|(0\.8|0\.867|1|1\.167|1\.333)em)$/],
+  [/^border(-\w+){0,2}-radius$/, /^(0|4px|50%|999px|inherit|var\(--r-(sm|md|lg)\)|calc\(.+)$/],
+  [/^(row-gap|column-gap|gap|(padding|margin)(-[\w-]+)?)$/, /^(-?(2|4|6|8|12|16|24|32)px|0|(?!.*(px|rem)$).+|\w*\(.+)$/],
+];
+
+const offScale = (prop: string, raw: string): boolean => {
+  const value = raw.replace("!important", "").trim();
+  if (prop === "font") {
+    const m = value.match(/^(?:(\d+)\s+)?([^\s/]+)(?:\s*\/\s*([\d.]+))?\s/);
+    return m ? offScale("font-size", m[2]) || offScale("font-weight", m[1] ?? "400") || offScale("line-height", m[3] ?? "1.5") : value !== "inherit";
+  }
+  const rule = SCALE.find(([props]) => props.test(prop));
+  // Shorthands are checked side by side; a function call counts as one side.
+  const sides = prop === "font-size" ? [value] : value.match(/(?:[^\s()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))+/g);
+  return !!rule && !!sides?.some((side) => !rule[1].test(side));
+};
+
+/** Text of every `style={…}` attribute, braces balanced. */
+const inlineStyles = (tsx: string): string[] =>
+  [...tsx.matchAll(/\bstyle=\{/g)].map(({ index }) => {
+    let depth = 0;
+    let end = index + "style=".length;
+    do depth += tsx[end] === "{" ? 1 : tsx[end] === "}" ? -1 : 0;
+    while (++end < tsx.length && depth > 0);
+    return tsx.slice(index, end);
+  });
+
+test("type, radius and spacing values stay on the docs/UI.md scale", () => {
+  const violations: string[] = [];
+  for (const file of walkFiles(SRC_DIR, [".css"])) {
+    const css = stripCssComments(readCached(file));
+    for (const d of css.matchAll(/(?<![\w-])([a-z][a-z-]*)\s*:\s*([^;{}]+)(?=[;}])/g)) {
+      const sel = css.slice(0, css.lastIndexOf("{", d.index)).split(/[{};]/).pop()!.replace(/\s+/g, " ").trim();
+      // iOS zooms the page when a focused field is under 16px.
+      if (d[1] === "font-size" && d[2].trim() === "1.14286rem" && /input|textarea/.test(sel)) continue;
+      if (offScale(d[1], d[2])) violations.push(`${relSrc(file)}: ${sel} { ${d[0].trim()} }`);
+    }
+  }
+  for (const file of walkFiles(SRC_DIR, [".tsx"])) {
+    for (const m of inlineStyles(readCached(file)).join("\n").matchAll(/\b(fontSize|fontWeight|lineHeight|borderRadius|gap|rowGap|columnGap|(?:padding|margin)[A-Z]?[a-z]*)\s*:\s*((?:"[^"]*"|'[^']*'|[^,}])+)/g)) {
+      const prop = m[1].replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+      // Either branch of a ternary counts; computed sizes do not.
+      for (const branch of m[2].split(/[?:]/)) {
+        const [, text, num] = branch.trim().match(/^(?:["'](.+)["']|(-?[\d.]+))$/) ?? [];
+        if (!text && !num) continue;
+        const unitless = prop === "font-weight" || prop === "line-height" || num === "0";
+        if (offScale(prop, text ?? `${num}${unitless ? "" : "px"}`)) violations.push(`${relSrc(file)}: ${m[0].trim()}`);
+      }
+    }
+  }
+  assert.deepEqual(violations, [], `Off-scale values (see docs/UI.md):\n${violations.join("\n")}`);
+});
+
 test("every overflow-y scroll container explicitly declares overflow-x", () => {
   const cssFiles = walkFiles(SRC_DIR, [".css"]);
   const violations: string[] = [];
