@@ -23,7 +23,7 @@
 
 .center-viewer-bar {
   min-height: 40px;
-  padding: 6px 14px;
+  padding: 6px 16px;
   border-bottom: 1px solid var(--hairline);
   background: var(--subtle);
   display: flex;
@@ -45,7 +45,7 @@
 
 .center-viewer-path {
   font-family: var(--font-code);
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-strong);
   overflow: hidden;
@@ -54,7 +54,7 @@
 }
 
 .center-viewer-info {
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   white-space: nowrap;
   flex-shrink: 0;
@@ -66,7 +66,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
   max-width: 100%;
   flex: 0 1 auto;
@@ -80,12 +80,12 @@
 .center-viewer-btn {
   height: 26px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
   gap: 4px;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-2);
   text-decoration: none;
@@ -120,7 +120,7 @@
 .center-viewer-icon-btn {
   width: 26px;
   height: 26px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -151,12 +151,12 @@
 .center-viewer-doc {
   max-width: 760px;
   margin: 0 auto;
-  padding: 24px 32px 48px;
+  padding: 24px 32px 32px;
 }
 
 .center-viewer-img-wrap,
 .center-viewer-media-wrap {
-  padding: 28px;
+  padding: 24px;
   min-height: 100%;
   display: flex;
   align-items: center;
@@ -167,7 +167,7 @@
   max-width: 100%;
   max-height: calc(100vh - 180px);
   object-fit: contain;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   cursor: zoom-in;
 }
 
@@ -186,7 +186,7 @@
 
 .center-viewer-fallback {
   min-height: 100%;
-  padding: 40px 24px;
+  padding: 32px 24px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -200,25 +200,25 @@
 }
 
 .center-viewer-fallback-title {
-  font-size: 1.03571rem;
+  font-size: var(--text-lg);
   font-weight: 600;
   color: var(--ink-strong);
 }
 
 .center-viewer-fallback-sub {
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   max-width: 440px;
-  line-height: 1.55;
+  line-height: 1.5;
 }
 
 .center-viewer-fallback-path {
   font-family: var(--font-code);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   background: var(--subtle);
-  padding: 4px 10px;
-  border-radius: 6px;
+  padding: 4px 12px;
+  border-radius: var(--r-sm);
   max-width: min(100%, 560px);
   overflow-wrap: anywhere;
   user-select: text;
@@ -231,17 +231,17 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
-  margin-top: 10px;
+  margin-top: 8px;
 }
 
 .center-viewer-action-pill {
   height: 30px;
   padding: 0 12px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-strong);
   background: var(--subtle);
@@ -269,17 +269,17 @@
 .center-viewer-dir {
   max-width: 720px;
   margin: 0 auto;
-  padding: 20px 24px 36px;
+  padding: 16px 24px 32px;
 }
 
 .center-viewer-dir-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--ink-strong);
-  padding-bottom: 10px;
+  padding-bottom: 8px;
   margin-bottom: 8px;
   border-bottom: 1px solid var(--hairline);
 }
@@ -292,18 +292,18 @@
 .center-viewer-dir-list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .center-viewer-dir-row {
   width: 100%;
   height: 32px;
-  padding: 0 10px;
-  border-radius: 6px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   color: var(--ink-strong);
   text-align: left;
   transition: background 100ms ease;
@@ -325,7 +325,7 @@
   align-items: center;
   gap: 4px;
   font-family: var(--font-code);
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -339,9 +339,9 @@
 
 .git-status-badge {
   font-family: var(--font-code);
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-weight: 600;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: 4px;
   flex-shrink: 0;
 }
@@ -370,9 +370,9 @@
 .diff-branch-pill,
 .diff-scope-pill {
   font-family: var(--font-code);
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-weight: 500;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: 4px;
   white-space: nowrap;
   flex-shrink: 0;
@@ -395,14 +395,14 @@
 .git-diff-sbs {
   font-family: var(--font-code);
   font-size: var(--font-size-code);
-  line-height: 1.55;
+  line-height: 1.5;
   padding: 8px 0;
 }
 
 .git-diff-line {
   display: flex;
   align-items: flex-start;
-  padding: 0 14px 0 8px;
+  padding: 0 16px 0 8px;
   white-space: pre;
   min-width: fit-content;
 }
@@ -473,7 +473,7 @@
 .git-diff-sbs-full {
   grid-column: 1 / -1;
   min-width: 0;
-  padding: 0 14px 0 8px;
+  padding: 0 16px 0 8px;
   white-space: pre;
 }
 
@@ -488,7 +488,7 @@
   display: flex;
   align-items: flex-start;
   min-width: 0;
-  padding: 0 10px 0 8px;
+  padding: 0 12px 0 8px;
   white-space: pre;
 }
 

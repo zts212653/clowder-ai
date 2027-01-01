@@ -384,7 +384,7 @@ function SceneSearchResultsList({
             );
           })}
           {searchTruncated && (
-            <div className="tree-meta" style={{ paddingLeft: 10 }}>
+            <div className="tree-meta" style={{ paddingLeft: 12 }}>
               {L(
                 `结果较多，仅展示前 ${searchResults.length} 项`,
                 `Showing first ${searchResults.length} results`,

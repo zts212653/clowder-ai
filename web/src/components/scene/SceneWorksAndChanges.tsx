@@ -487,7 +487,7 @@ function SceneChangeFilesBlock({
         />
       ))}
       {repo.filesTruncated && (
-        <div className="tree-meta" style={{ paddingLeft: indented ? 22 : 10 }}>
+        <div className="tree-meta" style={{ paddingLeft: indented ? 24 : 12 }}>
           {L(
             `仅展示前 ${files.length} 个变更文件（共 ${repo.totalFiles ?? files.length} 个）`,
             `Showing first ${files.length} of ${repo.totalFiles ?? files.length} changed files`,
