@@ -293,6 +293,20 @@ pre {
   cursor: auto;
 }
 
+/* A scroller shows its thumb only while the pointer is inside it. `:hover::-webkit-scrollbar-thumb`
+ * never repaints on enter/leave in Chromium or WebKit, so the state travels through a colour that the
+ * thumb reads. Registered as non-inherited, otherwise hovering a pane would light up every scroller in it.
+ */
+@property --scrollbar-shown {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+
+*:hover {
+  --scrollbar-shown: var(--scrollbar-thumb);
+}
+
 /* Quiet floating scrollbars on fine-pointer desktop environments only.
  * On touch devices (Android WebView / mobile browsers), applying custom ::-webkit-scrollbar
  * disables native 0px overlay scrollbars and steals an 8px right-side layout gutter.
@@ -320,7 +334,8 @@ pre {
 
   ::-webkit-scrollbar-thumb,
   *::-webkit-scrollbar-thumb {
-    background-color: var(--scrollbar-thumb);
+    --scrollbar-shown: inherit;
+    background-color: var(--scrollbar-shown);
     background-clip: content-box;
     border: 2px solid transparent;
     border-radius: 999px;
@@ -343,6 +358,10 @@ pre {
   @supports not selector(::-webkit-scrollbar) {
     * {
       scrollbar-width: thin;
+      scrollbar-color: transparent transparent;
+    }
+
+    *:hover {
       scrollbar-color: var(--scrollbar-thumb) transparent;
     }
   }

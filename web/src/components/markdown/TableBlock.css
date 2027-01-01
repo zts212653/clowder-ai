@@ -45,6 +45,11 @@
     height: 10px;
   }
 
+  /* Docked outside the scrolling table, so it follows the hover of the whole block. */
+  .md-table-outer:hover > .md-table-xscroll {
+    --scrollbar-shown: var(--scrollbar-thumb);
+  }
+
   .md-table-xscroll-inner {
     height: 1px;
     pointer-events: none;

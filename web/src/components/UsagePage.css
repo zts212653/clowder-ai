@@ -492,7 +492,6 @@
   max-height: var(--legend-height);
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-width: thin;
   display: flex;
   flex-direction: column;
   gap: 6px;
