@@ -372,6 +372,21 @@ button.chat-topbar-meta-chip:disabled {
   .chat-topbar .crumb-wrap > :is(.crumb-repo-wrap, .crumb-sep) {
     display: none;
   }
+
+  /* The friend's avatar can take up the entire visible strip beside the sidebar toggle. */
+  .crumb-wrap:has(> .crumb-friend-btn) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    justify-items: start;
+  }
+
+  .crumb-wrap > .crumb-friend-btn {
+    grid-column: 1 / -1;
+  }
+
+  .crumb-friend-btn ~ :is(.title-btn, .title-input) {
+    padding-inline: 0;
+  }
 }
 
 .empty-state {
