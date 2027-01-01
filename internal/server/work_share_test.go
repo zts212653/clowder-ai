@@ -11,7 +11,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/friends"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
@@ -58,9 +57,7 @@ func TestWorkShareToFriendLANApprovalAndLargeHTMLPreview(t *testing.T) {
 	if _, err := fmB.UpdateProfile(ctx, nil, nil, nil, nil, &lanOn, &portZero, nil); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); (!rmA.Status().Connected || !rmB.Status().Connected) && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitRelayConnected(t, rmA, rmB)
 	cardB, err := fmB.GetCard(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -227,10 +224,6 @@ func TestWorkShareToGroupAndMaterializeHTMLPreview(t *testing.T) {
 	seedTrustedFriendOnServer(t, srvA, stA, rmA, rmB, "泽丰")
 	seedTrustedFriendOnServer(t, srvB, stB, rmB, rmA, "政东")
 	hA, hB := srvA.Handler(), srvB.Handler()
-
-	for deadline := time.Now().Add(5 * time.Second); (!rmA.Status().Connected || !rmB.Status().Connected) && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond)
-	}
 
 	created, err := gmA.CreateGroup(ctx, "PPT分享群", []string{"cat-a"}, []friends.InviteTarget{{
 		DeviceID: rmB.Identity().DeviceID(),

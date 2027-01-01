@@ -143,17 +143,18 @@ type fsWatcher struct {
 	debounceWindow   time.Duration
 	recoveryInterval time.Duration
 
-	mu         sync.Mutex
-	watcher    *fsnotify.Watcher
-	clients    map[string]*clientWatchState
-	connCount  map[string]int
-	dirs       map[string]*watchedDirState
-	byRealPath map[string]map[string]struct{}
-	dirty      map[string]bool // cleanPath -> needsReattach
-	debounceCh chan struct{}
-	closed     bool
-	stopCh     chan struct{}
-	doneCh     chan struct{}
+	mu             sync.Mutex
+	watcher        *fsnotify.Watcher
+	watcherInitErr bool
+	clients        map[string]*clientWatchState
+	connCount      map[string]int
+	dirs           map[string]*watchedDirState
+	byRealPath     map[string]map[string]struct{}
+	dirty          map[string]bool // cleanPath -> needsReattach
+	debounceCh     chan struct{}
+	closed         bool
+	stopCh         chan struct{}
+	doneCh         chan struct{}
 }
 
 func newFSWatcher(publish func(topicID string, ev engine.SSEEvent)) *fsWatcher {
@@ -170,7 +171,7 @@ func newFSWatcherWithIntervals(
 	if recoveryInterval <= 0 {
 		recoveryInterval = fsRecoveryInterval
 	}
-	fw := &fsWatcher{
+	return &fsWatcher{
 		publish:          publish,
 		debounceWindow:   debounceWindow,
 		recoveryInterval: recoveryInterval,
@@ -183,14 +184,19 @@ func newFSWatcherWithIntervals(
 		stopCh:           make(chan struct{}),
 		doneCh:           make(chan struct{}),
 	}
-	w, err := fsnotify.NewWatcher()
-	if err == nil {
-		fw.watcher = w
-		go fw.loop()
-	} else {
-		close(fw.doneCh)
+}
+
+func (fw *fsWatcher) ensureWatcherLocked() {
+	if fw.watcher != nil || fw.watcherInitErr || fw.closed {
+		return
 	}
-	return fw
+	w, err := fsnotify.NewWatcher()
+	if err != nil {
+		fw.watcherInitErr = true
+		return
+	}
+	fw.watcher = w
+	go fw.loop(w)
 }
 
 func (fw *fsWatcher) Close() error {
@@ -204,10 +210,10 @@ func (fw *fsWatcher) Close() error {
 	close(fw.stopCh)
 	fw.mu.Unlock()
 
-	var err error
-	if w != nil {
-		err = w.Close()
+	if w == nil {
+		return nil
 	}
+	err := w.Close()
 	<-fw.doneCh
 	return err
 }
@@ -290,6 +296,8 @@ func (fw *fsWatcher) SetClientWatches(clientID, topicID string, rawPaths []strin
 			}
 		}
 	}
+
+	fw.ensureWatcherLocked()
 
 	// Attach watches BEFORE reading listings so concurrent FS changes are captured.
 	for _, p := range ordered {
@@ -480,7 +488,7 @@ func (fw *fsWatcher) triggerDebounce() {
 	}
 }
 
-func (fw *fsWatcher) loop() {
+func (fw *fsWatcher) loop(w *fsnotify.Watcher) {
 	defer close(fw.doneCh)
 
 	var debounceTimer *time.Timer
@@ -506,12 +514,12 @@ func (fw *fsWatcher) loop() {
 		select {
 		case <-fw.stopCh:
 			return
-		case ev, ok := <-fw.watcher.Events:
+		case ev, ok := <-w.Events:
 			if !ok {
 				return
 			}
 			fw.handleFSEvent(ev)
-		case _, ok := <-fw.watcher.Errors:
+		case _, ok := <-w.Errors:
 			if !ok {
 				return
 			}

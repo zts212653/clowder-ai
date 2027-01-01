@@ -358,7 +358,7 @@ func TestQuotaSnapshotIncludesSecondaryAccountsAcrossHarnesses(t *testing.T) {
 func TestQuotaHistorySSEAndDefaults(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(":memory:")
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +469,7 @@ func TestAccountQuotaSharedAcrossEndpoints(t *testing.T) {
 	}
 	stopLeader()
 	wg.Go(func() { mgr.MaybeAutoSwitchForModel(ctx, adapter, "", false) })
-	waiter, cancel := context.WithTimeout(ctx, time.Second)
+	waiter, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	_, waitErr := mgr.ProbeQuota(waiter, id)
 	cancel()
 	if !errors.Is(waitErr, context.DeadlineExceeded) {

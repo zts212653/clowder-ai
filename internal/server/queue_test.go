@@ -16,7 +16,7 @@ import (
 
 func TestQueueHTTPAPIControlFlow(t *testing.T) {
 	t.Parallel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "srv-queue.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "srv-queue.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

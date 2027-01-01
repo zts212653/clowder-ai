@@ -101,9 +101,7 @@ func TestFriendAntiSpamEndToEndFlow(t *testing.T) {
 	}
 	srvB.SetSocialManager(smB)
 
-	for deadline := time.Now().Add(5 * time.Second); (!rmA.Status().Connected || !rmB.Status().Connected || !rmC.Status().Connected) && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitRelayConnected(t, rmA, rmB, rmC)
 
 	cardB, err := fmB.GetCard(ctx)
 	if err != nil {

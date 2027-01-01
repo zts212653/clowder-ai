@@ -19,7 +19,7 @@ import (
 
 func TestWebSearchHTTPConfigEnableAndUninstall(t *testing.T) {
 	t.Parallel()
-	st, err := store.Open(":memory:")
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestWebSearchHTTPConfigEnableAndUninstall(t *testing.T) {
 
 func TestWebSearchDirectAndTestErrorMapping(t *testing.T) {
 	t.Parallel()
-	st, err := store.Open(":memory:")
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

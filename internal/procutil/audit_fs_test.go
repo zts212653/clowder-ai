@@ -341,7 +341,7 @@ func TestGoTestsParallelAudit(t *testing.T) {
 var serialQualifiedCalls = map[string]bool{
 	"os.Unsetenv": true, "os.Chdir": true, "os.Clearenv": true, "os.Exit": true,
 	"applog.SetOutputForTest": true, "applog.SetLevel": true, "applog.Init": true, "applog.InitFile": true,
-	"i18n.SetHostLocaleForTest": true,
+	"i18n.SetHostLocaleForTest": true, "procutil.IsolateTestHomeWith": true,
 }
 
 func auditPackageTestParallelism(fset *token.FileSet, prodFiles []*ast.File, testFiles []parsedRepoGoFile) []string {

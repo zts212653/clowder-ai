@@ -12,6 +12,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -24,18 +25,31 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// Subprocess test helpers exit via syscall.Exit to skip TSan's 1000ms
+	// atexit_sleep_ms delay on os.Exit(0) under -race while keeping full race
+	// detection on all actual test runs.
 	if os.Getenv("CLOWDER_FAKE_GH") == "1" {
-		os.Exit(runFakeGH())
+		syscall.Exit(runFakeGH())
 	}
 	if cli := os.Getenv("GO_WANT_MANAGED_PROBE_CLI"); cli != "" {
-		os.Exit(runManagedProbeCLIHelper(cli))
+		syscall.Exit(runManagedProbeCLIHelper(cli))
 	}
-	restoreHome := procutil.IsolateTestHomeUnless(
-		"CLOWDER_PLUGIN_HOOK_HELPER",
-		"CLOWDER_TEST_CLI_HOOK",
-		"CLOWDER_TEST_EXT_HOOKS",
-		"CLOWDER_FEEDBACK_HOOK_HELPER",
-	)
+	if os.Getenv("CLOWDER_PLUGIN_HOOK_HELPER") == "1" {
+		syscall.Exit(runPluginSyncProvidersHookHelper())
+	}
+	if os.Getenv("CLOWDER_TEST_CLI_HOOK") == "1" {
+		syscall.Exit(runPluginCLIUpdateHookHelper())
+	}
+	if os.Getenv("CLOWDER_TEST_EXT_HOOKS") == "1" {
+		syscall.Exit(runPluginExtHooksHelper())
+	}
+	if os.Getenv("GO_WANT_SPEECH_HELPER") == "1" {
+		syscall.Exit(runSpeechHelper())
+	}
+	if os.Getenv("CLOWDER_FEEDBACK_HOOK_HELPER") == "1" {
+		syscall.Exit(runFeedbackHookHelper())
+	}
+	restoreHome := procutil.IsolateTestHome()
 	restore := i18n.SetHostLocaleForTest(i18n.LocaleZhCN)
 	code := m.Run()
 	restore()
@@ -603,14 +617,10 @@ func TestFeedbackHistoryWriteFailureStillReturnsIssueLink(t *testing.T) {
 	assertNoStrings(t, "history error leak", fmt.Sprint(resp), blocker, "not a directory")
 }
 
-func TestHelperFeedbackHook(t *testing.T) {
-	t.Parallel()
-	if os.Getenv("CLOWDER_FEEDBACK_HOOK_HELPER") != "1" {
-		return
-	}
+func runFeedbackHookHelper() int {
 	var req plugins.HookRequest
 	if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
-		t.Fatal(err)
+		return 2
 	}
 	switch req.Action {
 	case "feedback_status":
@@ -620,7 +630,7 @@ func TestHelperFeedbackHook(t *testing.T) {
 	default:
 		fmt.Println(`{"ok":false,"error":"unknown"}`)
 	}
-	os.Exit(0)
+	return 0
 }
 
 func TestFeedbackHostPluginOverridesStatusSubmitAndPrompt(t *testing.T) {
@@ -635,7 +645,7 @@ func TestFeedbackHostPluginOverridesStatusSubmitAndPrompt(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv("CLOWDER_FEEDBACK_HOOK_HELPER", "1")
-		hookCmd = []string{exe, "-test.run=^TestHelperFeedbackHook$"}
+		hookCmd = []string{exe}
 	} else {
 		hookCmd = []string{filepath.Join(dir, "plugins", "forge-fb", "hook.sh")}
 		extra["hook.sh"] = `#!/bin/sh

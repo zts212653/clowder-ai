@@ -469,6 +469,7 @@ func TestScheduleDeleteAndPauseCancelInFlightCheck(t *testing.T) {
 	}
 
 	t.Run("DELETE mid-check cancels script and creates no topic", func(t *testing.T) {
+		t.Parallel()
 		st, eng, ts := setup(t)
 		wd := t.TempDir()
 		marker := filepath.Join(wd, "delete-race.marker")
@@ -502,6 +503,7 @@ func TestScheduleDeleteAndPauseCancelInFlightCheck(t *testing.T) {
 	})
 
 	t.Run("PATCH enabled=false mid-check cancels script and marks skipped", func(t *testing.T) {
+		t.Parallel()
 		st, eng, ts := setup(t)
 		wd := t.TempDir()
 		marker := filepath.Join(wd, "disable-race.marker")
@@ -535,6 +537,7 @@ func TestScheduleDeleteAndPauseCancelInFlightCheck(t *testing.T) {
 	})
 
 	t.Run("approval schedule.delete and schedule.update(enabled=false) cancel mid-check", func(t *testing.T) {
+		t.Parallel()
 		st, eng, ts := setup(t)
 		ctx := context.Background()
 		hostTopic, err := st.CreateTopic(ctx, store.Topic{Title: "审批宿主话题"}, nil)

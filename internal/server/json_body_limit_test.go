@@ -237,7 +237,7 @@ func TestJSONBodyLimitReturns413AcrossWriteEndpoints(t *testing.T) {
 	t.Parallel()
 	tmp := t.TempDir()
 	dbPath := filepath.Join(tmp, "clowder.db")
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTest(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -35,20 +36,11 @@ func isolateExternalLoginTestEnv(t *testing.T) string {
 		t.Fatal(err)
 	}
 
-	for key, val := range map[string]string{
-		"PATH": binDir, "HOME": home, "USERPROFILE": home,
-		"XDG_DATA_HOME":       filepath.Join(home, ".local", "share"),
-		"XDG_CONFIG_HOME":     filepath.Join(home, ".config"),
-		"APPDATA":             filepath.Join(home, "AppData", "Roaming"),
-		"LOCALAPPDATA":        filepath.Join(home, "AppData", "Local"),
-		"PI_CODING_AGENT_DIR": piDir,
-	} {
-		t.Setenv(key, val)
-	}
+	procutil.IsolateTestHomeWith(home, t.Setenv)
+	t.Setenv("PATH", binDir)
+	t.Setenv("PI_CODING_AGENT_DIR", piDir)
 	for _, key := range strings.Fields(
-		"CODEX_HOME CLAUDE_CONFIG_DIR GROK_HOME KIMI_SHARE_DIR GEMINI_CLI_HOME DSH_HOME " +
-			"NPM_CONFIG_PREFIX NVM_DIR NVM_HOME NVM_SYMLINK FNM_DIR PNPM_HOME VOLTA_HOME GROK_BIN_DIR " +
-			"KIMI_INSTALL_DIR ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN " +
+		"VOLTA_HOME ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN " +
 			"OPENAI_API_KEY CODEX_API_KEY GEMINI_API_KEY GOOGLE_API_KEY OPENROUTER_API_KEY " +
 			"DEEPSEEK_API_KEY KIMI_API_KEY MOONSHOT_API_KEY XAI_API_KEY ZHIPU_API_KEY ZAI_API_KEY",
 	) {
@@ -74,6 +66,7 @@ func TestExternalPiLoginInvalidatesHarnessesAndReadiness(t *testing.T) {
 	ctx := context.Background()
 	piDir := isolateExternalLoginTestEnv(t)
 	srv, st := newTestSecurityServer(t)
+	srv.harnessState.detectFn = nil
 	mgr := newTestAccountsManager(filepath.Join(t.TempDir(), "accounts.json"))
 	srv.SetAccountsManager(mgr)
 

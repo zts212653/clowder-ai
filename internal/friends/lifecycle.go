@@ -226,7 +226,7 @@ func (m *GroupManager) HandlePeerOnlineChange(deviceID string, online bool) {
 	}
 	ctx, cancel := context.WithTimeout(bgCtx, 3*time.Second)
 	defer cancel()
-	if err := m.store.UpdateCatGroupMemberOnline(ctx, deviceID, online); err == nil {
+	if changed, err := m.store.UpdateCatGroupMemberOnline(ctx, deviceID, online); err == nil && changed {
 		m.notifyUpdated(ctx)
 	}
 }

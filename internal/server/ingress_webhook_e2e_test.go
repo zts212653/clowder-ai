@@ -80,7 +80,20 @@ func countAgentReplies(ctx context.Context, st *store.Store, topicID string) int
 
 func TestRelayWebhookEndToEndLiveOfflineOverflowAndSingleConsolidatedWake(t *testing.T) {
 	t.Parallel()
-	srv, st, eng, _, hubTS, rm := setupWebhookE2EServer(t)
+	srv, st, eng, hub, hubTS, rm := setupWebhookE2EServer(t)
+	// Use a small ring-buffer cap here so this E2E verifies overflow, drop summary, and single
+	// consolidated wake without repeating 105 serial crypto+SQLite round-trips (full 100-cap
+	// ring-buffer retention is covered in internal/relay/webhooks_test.go).
+	const (
+		offlineCap   = 15
+		offlineDrops = 5
+		offlineTotal = offlineCap + offlineDrops
+	)
+	hub.SetWebhookOptions(relay.WebhookOptions{
+		MaxItemsPerRoute:  offlineCap,
+		IngestPerIPMin:    500,
+		IngestPerTokenMin: 500,
+	})
 	h := srv.Handler()
 	ctx := context.Background()
 
@@ -117,12 +130,12 @@ func TestRelayWebhookEndToEndLiveOfflineOverflowAndSingleConsolidatedWake(t *tes
 	})
 	eng.Wait()
 
-	// 3. Simulate offline period: stop outbound relay connection, push 105 messages (> 100 cap).
+	// 3. Simulate offline period: stop outbound relay connection, push offlineTotal messages (> offlineCap).
 	rm.SetDemandWebhookRelay(false)
 	waitUntil(t, 5*time.Second, "relay disconnected", func() bool { return !rm.Status().Connected })
 	waitWebhookSyncIdle(t, srv)
 
-	for i := 1; i <= 105; i++ {
+	for i := 1; i <= offlineTotal; i++ {
 		body := fmt.Sprintf(`{"service":"gpu","seq":%d,"status":"ERROR"}`, i)
 		r, err := http.Post(created.Source.RelayWebhookURL, "application/json", strings.NewReader(body))
 		if err != nil {
@@ -134,7 +147,7 @@ func TestRelayWebhookEndToEndLiveOfflineOverflowAndSingleConsolidatedWake(t *tes
 		}
 	}
 
-	// 4. Reconnect daemon -> fetches 5-drop overview + 100 newest items -> consolidates to ONE single wake!
+	// 4. Reconnect daemon -> fetches 5-drop overview + offlineCap newest items -> consolidates to ONE single wake!
 	rm.SetDemandWebhookRelay(true)
 	waitUntil(t, 14*time.Second, "consolidated batch wake", func() bool {
 		tp, err := st.GetTopicByExternalKey(ctx, "train-alerts:webhook")
@@ -142,7 +155,7 @@ func TestRelayWebhookEndToEndLiveOfflineOverflowAndSingleConsolidatedWake(t *tes
 			return false
 		}
 		msgs, err := st.ListMessages(ctx, tp.ID, 0)
-		if err != nil || len(msgs) < 104 {
+		if err != nil || len(msgs) < offlineCap+4 {
 			return false
 		}
 		replies := 0
@@ -154,7 +167,7 @@ func TestRelayWebhookEndToEndLiveOfflineOverflowAndSingleConsolidatedWake(t *tes
 		return replies >= 2
 	})
 	eng.Wait()
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
 
 	tp, err := st.GetTopicByExternalKey(ctx, "train-alerts:webhook")
 	if err != nil {
@@ -170,22 +183,30 @@ func TestRelayWebhookEndToEndLiveOfflineOverflowAndSingleConsolidatedWake(t *tes
 	}
 	foundOverview := false
 	keptCount := 0
+	var allEventBodies strings.Builder
 	for _, m := range msgs {
 		if m.SenderType != store.SenderEvent {
 			continue
 		}
-		if strings.Contains(m.Content, "离线期间共收到 105 条消息") && strings.Contains(m.Content, "已丢弃最早的 5 条") {
+		if strings.Contains(m.Content, fmt.Sprintf("离线期间共收到 %d 条消息", offlineTotal)) &&
+			strings.Contains(m.Content, fmt.Sprintf("已丢弃最早的 %d 条", offlineDrops)) {
 			foundOverview = true
 		}
 		if strings.Contains(m.Content, `"service": "gpu"`) {
 			keptCount++
+			allEventBodies.WriteString(m.Content)
 		}
 	}
 	if !foundOverview {
 		t.Fatalf("expected offline overflow overview message in topic")
 	}
-	if keptCount != 100 {
-		t.Fatalf("expected 100 retained buffered events persisted, got %d", keptCount)
+	if keptCount != offlineCap {
+		t.Fatalf("expected %d retained buffered events persisted, got %d", offlineCap, keptCount)
+	}
+	bodyText := allEventBodies.String()
+	if strings.Contains(bodyText, `"seq": 1,`) || strings.Contains(bodyText, `"seq": 5,`) ||
+		!strings.Contains(bodyText, `"seq": 6,`) || !strings.Contains(bodyText, fmt.Sprintf(`"seq": %d,`, offlineTotal)) {
+		t.Fatalf("expected oldest %d dropped (seq 1..5) and newest %d retained (seq 6..%d)", offlineDrops, offlineCap, offlineTotal)
 	}
 
 	// Relay inbox must be burned empty after consumption.
@@ -533,9 +554,11 @@ func TestRelayWebhookBlock1ExactAckAndLargeInboxE2E(t *testing.T) {
 	}
 
 	// 1b. Push 24 x ~50 KiB notifications (>1.6 MiB total JSON, >1 MiB client read cap) + 1 small sibling message offline.
+	// Carry the bulk in a structured JSON field so relay ciphertext/pagination stays >1.6 MiB without
+	// flooding SQLite FTS5 trigram tokenization with 1.2 MiB of synthetic padding.
 	pad := strings.Repeat("Z", 50*1024)
 	for i := 1; i <= 24; i++ {
-		postWh(srcOK.Source.RelayWebhookURL, fmt.Sprintf("build-%03d %s", i, pad))
+		postWh(srcOK.Source.RelayWebhookURL, fmt.Sprintf(`{"body":"build-%03d","pad":%q}`, i, pad))
 	}
 	postWh(srcFail.Source.RelayWebhookURL, "tiny-sibling-after-oversized-batch")
 

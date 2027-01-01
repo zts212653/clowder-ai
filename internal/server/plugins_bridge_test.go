@@ -191,10 +191,7 @@ func TestAttachPluginRegistriesFullDomainBridge(t *testing.T) {
 	}
 }
 
-func TestHelperPluginSyncProvidersHook(t *testing.T) {
-	if os.Getenv("CLOWDER_PLUGIN_HOOK_HELPER") != "1" {
-		return
-	}
+func runPluginSyncProvidersHookHelper() int {
 	var req struct {
 		Action    string `json:"action"`
 		ConfigDir string `json:"configDir"`
@@ -208,7 +205,7 @@ func TestHelperPluginSyncProvidersHook(t *testing.T) {
 	}
 	if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
 		fmt.Printf(`{"ok":false,"error":%q}`+"\n", err.Error())
-		os.Exit(0)
+		return 0
 	}
 	if req.Action == "sync_providers" {
 		_ = os.MkdirAll(req.ConfigDir, 0o755)
@@ -222,10 +219,10 @@ func TestHelperPluginSyncProvidersHook(t *testing.T) {
 		}
 		b, _ := json.Marshal(map[string]any{"ok": true, "result": map[string]any{"owned": owned}})
 		fmt.Println(string(b))
-		os.Exit(0)
+		return 0
 	}
 	fmt.Printf(`{"ok":false,"error":"unsupported action %s"}`+"\n", req.Action)
-	os.Exit(0)
+	return 0
 }
 
 func TestAttachPluginRegistriesSyncProvidersHook(t *testing.T) {
@@ -260,7 +257,7 @@ func TestAttachPluginRegistriesSyncProvidersHook(t *testing.T) {
 			ConfigDir:           plugins.ConfigDirSpec{Env: "HOOKEDCLI_DIR"},
 		},
 		Hook: &plugins.HookSpec{
-			Command: []string{exe, "-test.run=^TestHelperPluginSyncProvidersHook$"},
+			Command: []string{exe},
 			Actions: []string{"sync_providers"},
 		},
 	}
@@ -333,28 +330,28 @@ func runConcurrent(fns ...func()) {
 	wg.Wait()
 }
 
-func TestPluginCLIUpdateHooksBridge(t *testing.T) {
-	if os.Getenv("CLOWDER_TEST_CLI_HOOK") == "1" {
-		var req plugins.HookRequest
-		if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
-			os.Exit(2)
-		}
-		switch req.Action {
-		case "check_latest":
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "result": map[string]any{"version": "1.9.2"}})
-		case "install_cli":
-			fmt.Fprintln(os.Stderr, "PROGRESS:30:下载安装包")
-			fmt.Fprintln(os.Stderr, "PROGRESS:85:静默安装")
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "result": map[string]any{"installed": true}})
-		case "update_cli":
-			fmt.Fprintln(os.Stderr, "PROGRESS:50:升级中")
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "result": map[string]any{"updated": true}})
-		default:
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": false, "error": "unexpected action " + req.Action})
-		}
-		os.Exit(0)
+func runPluginCLIUpdateHookHelper() int {
+	var req plugins.HookRequest
+	if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
+		return 2
 	}
+	switch req.Action {
+	case "check_latest":
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "result": map[string]any{"version": "1.9.2"}})
+	case "install_cli":
+		fmt.Fprintln(os.Stderr, "PROGRESS:30:下载安装包")
+		fmt.Fprintln(os.Stderr, "PROGRESS:85:静默安装")
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "result": map[string]any{"installed": true}})
+	case "update_cli":
+		fmt.Fprintln(os.Stderr, "PROGRESS:50:升级中")
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "result": map[string]any{"updated": true}})
+	default:
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": false, "error": "unexpected action " + req.Action})
+	}
+	return 0
+}
 
+func TestPluginCLIUpdateHooksBridge(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -385,7 +382,7 @@ func TestPluginCLIUpdateHooksBridge(t *testing.T) {
 			},
 		},
 		Hook: &plugins.HookSpec{
-			Command: []string{exe, "-test.run=^TestPluginCLIUpdateHooksBridge$"},
+			Command: []string{exe},
 			Actions: []string{"check_latest", "install_cli", "update_cli"},
 		},
 	}
@@ -610,91 +607,91 @@ func TestPluginUnifiedConfigLibraryKeyPathAndAutoSymlinks(t *testing.T) {
 	}
 }
 
-func TestPluginIsolatedLoginAndCustomMCPHooksBridge(t *testing.T) {
-	if os.Getenv("CLOWDER_TEST_EXT_HOOKS") == "1" {
-		var req plugins.HookRequest
-		if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
-			os.Exit(2)
-		}
-		payload, _ := req.Payload.(map[string]any)
-		switch req.Action {
-		case "prepare_isolated_login":
-			if os.Getenv("CLOWDER_TEST_FAIL_ISO") == "1" {
-				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": false, "error": "boom"})
-				os.Exit(0)
-			}
-			tmp, _ := payload["tempDir"].(string)
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
-				"ok":     true,
-				"result": map[string]any{"extraEnv": map[string]string{"XDG_DATA_HOME": tmp}, "stripEnv": []string{"SECRET_KEY"}},
-			})
-		case "import_isolated_login":
-			tmp, _ := payload["tempDir"].(string)
-			alias, _ := payload["alias"].(string)
-			raw, _ := os.ReadFile(filepath.Join(tmp, "vault.txt"))
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
-				"ok": true,
-				"result": map[string]any{
-					"user":  "hookuser@example.com",
-					"alias": alias,
-					"auth":  map[string]string{"raw": strings.TrimSpace(string(raw))},
-				},
-			})
-		case "read_mcp":
-			p, _ := payload["path"].(string)
-			raw, _ := os.ReadFile(p)
-			var srvs []library.MCPServer
-			for _, ln := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-				if name, cmd, ok := strings.Cut(ln, "="); ok && name != "" {
-					srvs = append(srvs, library.MCPServer{Name: name, Transport: "stdio", Command: cmd})
-				}
-			}
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "result": map[string]any{"servers": srvs}})
-		case "sync_mcp":
-			p, _ := payload["path"].(string)
-			desired, _ := payload["desired"].(map[string]any)
-			ownedRaw, _ := payload["owned"].([]any)
-			ownedSet := map[string]bool{}
-			for _, o := range ownedRaw {
-				if s, ok := o.(string); ok {
-					ownedSet[s] = true
-				}
-			}
-			existing := map[string]string{}
-			if b, err := os.ReadFile(p); err == nil {
-				for _, ln := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-					if k, v, ok := strings.Cut(ln, "="); ok && k != "" {
-						existing[k] = v
-					}
-				}
-			}
-			for name := range ownedSet {
-				if _, want := desired[name]; !want {
-					delete(existing, name)
-				}
-			}
-			var written []string
-			for name, v := range desired {
-				if mp, ok := v.(map[string]any); ok {
-					cmd, _ := mp["command"].(string)
-					existing[name] = cmd
-					written = append(written, name)
-				}
-			}
-			var lines []string
-			for k, v := range existing {
-				lines = append(lines, k+"="+v)
-			}
-			_ = os.MkdirAll(filepath.Dir(p), 0o755)
-			_ = os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
-				"ok":     true,
-				"result": map[string]any{"written": written, "changed": true},
-			})
-		}
-		os.Exit(0)
+func runPluginExtHooksHelper() int {
+	var req plugins.HookRequest
+	if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
+		return 2
 	}
+	payload, _ := req.Payload.(map[string]any)
+	switch req.Action {
+	case "prepare_isolated_login":
+		if os.Getenv("CLOWDER_TEST_FAIL_ISO") == "1" {
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": false, "error": "boom"})
+			return 0
+		}
+		tmp, _ := payload["tempDir"].(string)
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"ok":     true,
+			"result": map[string]any{"extraEnv": map[string]string{"XDG_DATA_HOME": tmp}, "stripEnv": []string{"SECRET_KEY"}},
+		})
+	case "import_isolated_login":
+		tmp, _ := payload["tempDir"].(string)
+		alias, _ := payload["alias"].(string)
+		raw, _ := os.ReadFile(filepath.Join(tmp, "vault.txt"))
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"ok": true,
+			"result": map[string]any{
+				"user":  "hookuser@example.com",
+				"alias": alias,
+				"auth":  map[string]string{"raw": strings.TrimSpace(string(raw))},
+			},
+		})
+	case "read_mcp":
+		p, _ := payload["path"].(string)
+		raw, _ := os.ReadFile(p)
+		var srvs []library.MCPServer
+		for _, ln := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			if name, cmd, ok := strings.Cut(ln, "="); ok && name != "" {
+				srvs = append(srvs, library.MCPServer{Name: name, Transport: "stdio", Command: cmd})
+			}
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "result": map[string]any{"servers": srvs}})
+	case "sync_mcp":
+		p, _ := payload["path"].(string)
+		desired, _ := payload["desired"].(map[string]any)
+		ownedRaw, _ := payload["owned"].([]any)
+		ownedSet := map[string]bool{}
+		for _, o := range ownedRaw {
+			if s, ok := o.(string); ok {
+				ownedSet[s] = true
+			}
+		}
+		existing := map[string]string{}
+		if b, err := os.ReadFile(p); err == nil {
+			for _, ln := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+				if k, v, ok := strings.Cut(ln, "="); ok && k != "" {
+					existing[k] = v
+				}
+			}
+		}
+		for name := range ownedSet {
+			if _, want := desired[name]; !want {
+				delete(existing, name)
+			}
+		}
+		var written []string
+		for name, v := range desired {
+			if mp, ok := v.(map[string]any); ok {
+				cmd, _ := mp["command"].(string)
+				existing[name] = cmd
+				written = append(written, name)
+			}
+		}
+		var lines []string
+		for k, v := range existing {
+			lines = append(lines, k+"="+v)
+		}
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		_ = os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"ok":     true,
+			"result": map[string]any{"written": written, "changed": true},
+		})
+	}
+	return 0
+}
 
+func TestPluginIsolatedLoginAndCustomMCPHooksBridge(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -727,7 +724,7 @@ func TestPluginIsolatedLoginAndCustomMCPHooksBridge(t *testing.T) {
 		Library:       &plugins.LibrarySpec{MCPPath: "servers.kv"},
 		Accounts:      &plugins.AccountsSpec{Kind: "account", CanOAuthAdd: true},
 		Hook: &plugins.HookSpec{
-			Command: []string{exe, "-test.run=^TestPluginIsolatedLoginAndCustomMCPHooksBridge$"},
+			Command: []string{exe},
 			Actions: []string{"prepare_isolated_login", "import_isolated_login", "read_mcp", "sync_mcp"},
 		},
 	}

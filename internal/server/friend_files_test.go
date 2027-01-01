@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
@@ -44,9 +43,7 @@ func TestFriendSendFilesServerE2EWorkTopicAndApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for deadline := time.Now().Add(5 * time.Second); (!rmA.Status().Connected || !rmB.Status().Connected) && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitRelayConnected(t, rmA, rmB)
 	cardB, err := fmB.GetCard(ctx)
 	if err != nil {
 		t.Fatal(err)

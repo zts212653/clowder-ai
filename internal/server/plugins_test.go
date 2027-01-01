@@ -428,7 +428,7 @@ func TestPluginDiscoveryWarmStopsOnClose(t *testing.T) {
 	pluginsDir := filepath.Join(filepath.Dir(dbPath), "plugins")
 	srv.SetPluginsManager(plugins.NewManager(pluginsDir, srv.runners))
 
-	srv.WarmPluginDiscovery()
+	srv.warmPluginDiscovery(0)
 	select {
 	case <-started:
 	case <-time.After(5 * time.Second):

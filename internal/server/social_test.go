@@ -33,7 +33,7 @@ func setupSocialTestEnv(t *testing.T) (*Server, *httptest.Server, *relay.Hub, st
 
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "clowder.db")
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTest(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

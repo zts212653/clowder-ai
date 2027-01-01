@@ -19,11 +19,9 @@
     },
     "allowSlowPackages": {
       "internal/engine": 75.0,
-      "internal/server": 95.0
+      "internal/server": 75.0
     },
-    "allowSerialPackages": {
-      "internal/server": 45.0
-    }
+    "allowSerialPackages": {}
   },
   "web": {
     "maxTestSec": 3.5,

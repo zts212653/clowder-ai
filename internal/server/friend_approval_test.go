@@ -28,9 +28,7 @@ func TestFriendSendApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); (!rm.Status().Connected || !rmA.Status().Connected) && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitRelayConnected(t, rmA, rm)
 	if _, err = fm.AddByInput(ctx, peerCard.FriendID, "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -205,9 +203,7 @@ func TestFriendSendApprovalFreezesThreadAtSubmission(t *testing.T) {
 
 	srvA, stA, rmA, fmA := setupFriendsTestServer(t, hs.URL, "政东")
 	srvB, stB, rmB, fmB := setupFriendsTestServer(t, hs.URL, "泽丰")
-	for deadline := time.Now().Add(5 * time.Second); (!rmA.Status().Connected || !rmB.Status().Connected) && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitRelayConnected(t, rmA, rmB)
 	cardB, err := fmB.GetCard(ctx)
 	if err != nil {
 		t.Fatal(err)

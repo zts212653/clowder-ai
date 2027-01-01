@@ -126,6 +126,20 @@ func IsolatedTestEnv(baseEnv []string, homeDir, binDir string, extra ...string) 
 	return append(out, extra...)
 }
 
+// IsolateTestHomeWith redirects home, XDG, Windows profile, and all CLI config
+// override environment variables to home using the caller-provided setter
+// (typically t.Setenv in per-test helpers), sharing the single source of truth
+// with IsolateTestHome.
+func IsolateTestHomeWith(home string, setenv func(key, value string)) string {
+	for _, kv := range testHomeSetVars(home) {
+		setenv(kv[0], kv[1])
+	}
+	for _, k := range testHomeClearVars {
+		setenv(k, "")
+	}
+	return home
+}
+
 // IsolateTestHomeUnless skips IsolateTestHome when any helperEnv is "1".
 // Subprocess test helpers that os.Exit before m.Run finishes must skip
 // isolation so they do not leak clowder-test-home-* directories on every run.

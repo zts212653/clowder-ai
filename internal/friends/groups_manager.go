@@ -321,8 +321,7 @@ func (m *GroupManager) localProfile(ctx context.Context) (string, string, []stor
 	return strings.TrimSpace(name), store.SanitizeUserAvatarLenient(avatar), sanitizeGroupCatsWithBudget(cats, false)
 }
 
-func (m *GroupManager) filterMyCats(ctx context.Context, selectedIDs []string) []store.CatGroupCat {
-	_, _, all := m.localProfile(ctx)
+func filterGroupCats(all []store.CatGroupCat, selectedIDs []string) []store.CatGroupCat {
 	if len(selectedIDs) == 0 {
 		return []store.CatGroupCat{}
 	}
@@ -337,6 +336,11 @@ func (m *GroupManager) filterMyCats(ctx context.Context, selectedIDs []string) [
 		}
 	}
 	return sanitizeGroupCats(out)
+}
+
+func (m *GroupManager) filterMyCats(ctx context.Context, selectedIDs []string) []store.CatGroupCat {
+	_, _, all := m.localProfile(ctx)
+	return filterGroupCats(all, selectedIDs)
 }
 
 func (m *GroupManager) doHubJSON(ctx context.Context, hubURL, method, reqPath string, reqBody any, out any) error {
@@ -392,11 +396,9 @@ func (m *GroupManager) doHubJSON(ctx context.Context, hubURL, method, reqPath st
 	return nil
 }
 
-func (m *GroupManager) resolvedMembers(ctx context.Context, g store.CatGroup) []store.CatGroupMember {
+func (m *GroupManager) resolvedMembersWithProfile(ctx context.Context, g store.CatGroup, myID, myName, myAvatar string, allCats []store.CatGroupCat) []store.CatGroupMember {
 	members, _ := m.store.ListCatGroupMembers(ctx, g.ID)
-	myID := m.myDeviceID()
-	myName, myAvatar, _ := m.localProfile(ctx)
-	myCats := m.filterMyCats(ctx, g.MyCatIDs)
+	myCats := filterGroupCats(allCats, g.MyCatIDs)
 	foundMe := false
 	for i := range members {
 		if members[i].DeviceID == myID {
@@ -422,6 +424,12 @@ func (m *GroupManager) resolvedMembers(ctx context.Context, g store.CatGroup) []
 	return members
 }
 
+func (m *GroupManager) resolvedMembers(ctx context.Context, g store.CatGroup) []store.CatGroupMember {
+	myID := m.myDeviceID()
+	myName, myAvatar, allCats := m.localProfile(ctx)
+	return m.resolvedMembersWithProfile(ctx, g, myID, myName, myAvatar, allCats)
+}
+
 // ResolvedMembers returns group members with the local host's display name and exposed cats freshly resolved.
 func (m *GroupManager) ResolvedMembers(ctx context.Context, g store.CatGroup) []store.CatGroupMember {
 	return m.resolvedMembers(ctx, g)
@@ -443,9 +451,14 @@ func (m *GroupManager) Snapshot(ctx context.Context) GroupSnapshotView {
 		}
 	}
 	myID := m.myDeviceID()
+	var myName, myAvatar string
+	var allCats []store.CatGroupCat
+	if len(groups) > 0 {
+		myName, myAvatar, allCats = m.localProfile(ctx)
+	}
 	views := make([]GroupView, 0, len(groups))
 	for _, g := range groups {
-		members := m.resolvedMembers(ctx, g)
+		members := m.resolvedMembersWithProfile(ctx, g, myID, myName, myAvatar, allCats)
 		isDirect := m.IsDirectChatWithMembers(g, members)
 		ownerID := ""
 		if !isDirect {

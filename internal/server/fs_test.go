@@ -294,7 +294,7 @@ func TestHTTPTopicFSCreateErrorSanitization(t *testing.T) {
 
 func setupTopicServerWithRepo(t *testing.T, repoDir string) (*httptest.Server, store.Topic, func()) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

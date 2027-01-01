@@ -18,12 +18,9 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/plugins"
 )
 
-func TestSpeechHelperProcess(t *testing.T) {
-	if os.Getenv("GO_WANT_SPEECH_HELPER") != "1" {
-		return
-	}
+func runSpeechHelper() int {
 	_, _ = io.Copy(io.Discard, os.Stdin)
-	os.Exit(0)
+	return 0
 }
 
 func TestSpeechManifestValidation(t *testing.T) {
@@ -82,7 +79,7 @@ func TestSpeechRoutesProxyAndLimits(t *testing.T) {
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmdJSON, _ := json.Marshal([]string{os.Args[0], "-test.run=TestSpeechHelperProcess"})
+	cmdJSON, _ := json.Marshal([]string{os.Args[0]})
 	manifest := fmt.Sprintf(`{"schemaVersion":2,"id":"voice-input","version":"0.1.0","name":"Voice","kind":"extension","service":{"command":%s,"env":{"GO_WANT_SPEECH_HELPER":"1"}},"speech":{"maxAudioBytes":1024,"maxDurationSeconds":60}}`, string(cmdJSON))
 	if err := os.WriteFile(filepath.Join(srcDir, "clowder-plugin.json"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)

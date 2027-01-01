@@ -20,7 +20,7 @@ import (
 )
 
 func TestStorageEndpoints(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestStorageEndpoints(t *testing.T) {
 
 func storageRepo(t *testing.T, repo string) *Server {
 	t.Helper()
-	st, err := store.Open(":memory:")
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestStorageRechecksGitBeforeRemoval(t *testing.T) {
 	if err := s.storageRemover()(ctx, scanned, &storage.BranchResult{}); !errors.Is(err, storage.ErrUnsafe) {
 		t.Fatal("missing ignored item accepted", err)
 	}
-	broken, err := store.Open(":memory:")
+	broken, err := store.OpenTest(filepath.Join(t.TempDir(), "broken.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,6 +334,7 @@ func TestStorageTierRemoval(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"keep", "dirty", "detached"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			repo := t.TempDir()
 			tree := filepath.Join(t.TempDir(), "feature")
@@ -404,7 +405,7 @@ func TestStorageTierRemoval(t *testing.T) {
 
 func TestStorageLinkedParentScratchParity(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(":memory:")
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

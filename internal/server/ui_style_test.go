@@ -12,7 +12,7 @@ import (
 )
 
 func TestUIStyleAPIAndAgentIdentityLifecycle(t *testing.T) {
-	defer i18n.SetHostLocaleForTest(i18n.LocaleZhCN)()
+	t.Parallel()
 	srv, _, eng, _ := newTestServer(t,
 		store.Agent{ID: "claude", Name: "Claude", DisplayName: "Claude", Adapter: "claude", Available: true, Avatar: "/avatars/family/custom/photo.png"},
 		store.Agent{ID: "codex", Name: "Codex", DisplayName: "Codex", Adapter: "codex", Available: true},
@@ -136,7 +136,7 @@ func TestUIStyleAPIAndAgentIdentityLifecycle(t *testing.T) {
 }
 
 func TestAgentNameUniquenessGuard(t *testing.T) {
-	defer i18n.SetHostLocaleForTest(i18n.LocaleZhCN)()
+	t.Parallel()
 	srv, _, _, _ := newTestServer(t, store.Agent{
 		ID: "antigravity", Name: "Antigravity", DisplayName: "Antigravity", Adapter: "antigravity", Available: true,
 	})
@@ -186,7 +186,7 @@ func TestAgentNameUniquenessGuard(t *testing.T) {
 }
 
 func TestSwitchHarnessPreservesDefaultAgentNameAndStyleSwitchDedup(t *testing.T) {
-	defer i18n.SetHostLocaleForTest(i18n.LocaleZhCN)()
+	t.Parallel()
 	srv, _, _, _ := newTestServer(t,
 		store.Agent{ID: "antigravity", Name: "Antigravity", DisplayName: "Antigravity", Adapter: "antigravity", Available: true},
 		store.Agent{ID: "devin", Name: "Devin", DisplayName: "Devin", Adapter: "devin", Available: true},
