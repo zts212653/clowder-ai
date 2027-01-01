@@ -48,6 +48,32 @@ func TestClaudeStreamParserHandlesReplayStringContent(t *testing.T) {
 	if len(replayed) != 1 {
 		t.Fatalf("expected subagent replay ignored, got %v", replayed)
 	}
+
+	// Nor may a background-task notification, or it would pass for a steer still in flight.
+	p.HandleLine([]byte(`{"type":"user","isReplay":true,"uuid":"u3","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>"}}`), emit)
+	if len(replayed) != 1 {
+		t.Fatalf("expected task notification replay ignored, got %v", replayed)
+	}
+}
+
+func TestClaudeStreamParserEmptyTaskNotificationResultIsNotTurnEnd(t *testing.T) {
+	t.Parallel()
+	const origin = `"origin":{"kind":"task-notification","runId":"r1"}`
+	for name, tc := range map[string]struct {
+		line string
+		want bool
+	}{
+		"stale or merged notification": {`{"type":"result","subtype":"success","num_turns":0,` + origin + `}`, false},
+		"reply to a notification":      {`{"type":"result","subtype":"success","num_turns":1,` + origin + `}`, true},
+		"failed notification":          {`{"type":"result","subtype":"error_during_execution","num_turns":0,` + origin + `}`, true},
+		"notification, no num_turns":   {`{"type":"result","subtype":"success",` + origin + `}`, true},
+		"user turn":                    {`{"type":"result","subtype":"success","num_turns":2}`, true},
+		"no num_turns, no origin":      {`{"type":"result","subtype":"success"}`, true},
+	} {
+		if got := newClaudeStreamParser().HandleLine([]byte(tc.line), func(Event) {}); got != tc.want {
+			t.Errorf("%s: turn end = %v, want %v", name, got, tc.want)
+		}
+	}
 }
 
 func TestClaudeRunHandleReplayAccountingCrossPlatform(t *testing.T) {

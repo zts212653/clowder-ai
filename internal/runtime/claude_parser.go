@@ -70,6 +70,16 @@ type claudeStreamEnvelope struct {
 	CompactMetadataCamel   *claudeCompactMetadata     `json:"compactMetadata"`
 	CompactResult          string                     `json:"compact_result"`
 	CompactError           string                     `json:"compact_error"`
+	NumTurns               *int                       `json:"num_turns"`
+	Origin                 struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+}
+
+// fromBackgroundTask reports frames Claude raised itself because a background task
+// ended, as opposed to frames answering something we wrote to stdin.
+func (env *claudeStreamEnvelope) fromBackgroundTask() bool {
+	return env.Origin.Kind == "task-notification"
 }
 
 type claudeCompactMetadata struct {
@@ -213,6 +223,10 @@ func (p *claudeStreamParser) HandleLine(line []byte, emit func(Event)) bool {
 	case "user":
 		p.handleUserEvent(&env, emit)
 	case "result":
+		// A merged or stale task notification closes with an empty result; the turn goes on.
+		if env.fromBackgroundTask() && env.Subtype == "success" && !env.IsError && env.NumTurns != nil && *env.NumTurns == 0 {
+			return false
+		}
 		p.handleResultEvent(&env, emit)
 		return true
 	}
@@ -547,7 +561,7 @@ func (p *claudeStreamParser) handleAssistantEvent(env *claudeStreamEnvelope, emi
 func (p *claudeStreamParser) handleUserEvent(env *claudeStreamEnvelope, emit func(Event)) {
 	parentID := strings.TrimSpace(env.ParentToolUseID)
 	if parentID == "" && env.IsReplay {
-		if p.onUserReplay != nil {
+		if p.onUserReplay != nil && !env.fromBackgroundTask() {
 			p.onUserReplay(strings.TrimSpace(env.UUID))
 		}
 		return
