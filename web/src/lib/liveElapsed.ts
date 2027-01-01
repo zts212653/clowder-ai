@@ -57,18 +57,25 @@ export function formatLiveElapsed(
   return `${m}m${s}s`;
 }
 
+type SettledFields = Pick<Message, "status" | "createdAt" | "updatedAt" | "usage">;
+
+/** When a message was done: its completion time if that is known and real, else when it was created. */
+export function resolveSettledAt(message: SettledFields): string {
+  // A restart marks leftovers interrupted at boot, long after work stopped. Only turns that
+  // wound down on their own carry usage.durationMs.
+  const unreliable =
+    message.status === "streaming" || (message.status === "interrupted" && !message.usage?.durationMs);
+  const end = parseIsoMs(message.updatedAt);
+  const ran = !unreliable && end !== null && end > (parseIsoMs(message.createdAt) ?? Infinity);
+  return ran ? message.updatedAt! : message.createdAt;
+}
+
 /**
  * Final wall-clock time of a settled turn, measured from the same createdAt anchor as the live
  * counter. "" under 1s, which also covers rows written in one go with no run behind them.
  */
-export function formatSettledElapsed(
-  message: Pick<Message, "status" | "createdAt" | "updatedAt" | "usage">,
-): string {
-  if (message.status === "streaming") return "";
-  // A restart marks leftovers interrupted at boot, long after work stopped. Only turns that
-  // wound down on their own carry usage.durationMs.
-  if (message.status === "interrupted" && !message.usage?.durationMs) return "";
-  return formatLiveElapsed(parseIsoMs(message.createdAt), parseIsoMs(message.updatedAt) ?? Number.NaN, 1000);
+export function formatSettledElapsed(message: SettledFields): string {
+  return formatLiveElapsed(parseIsoMs(message.createdAt), Date.parse(resolveSettledAt(message)), 1000);
 }
 
 interface ElapsedTickerOptions {

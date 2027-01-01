@@ -13,7 +13,7 @@ import {
   resolveFriendOutboundAvatar,
 } from "../lib/friendPrivacy";
 import { useI18n } from "../lib/i18n";
-import { formatSettledElapsed } from "../lib/liveElapsed";
+import { resolveSettledAt } from "../lib/liveElapsed";
 import { formatMessageFullTime, formatMessageTimeRange } from "../lib/messageTime";
 import { relayClient } from "../lib/relayClient";
 import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
@@ -197,8 +197,7 @@ export function DmGroupTime({ messages }: { messages: readonly Message[] }) {
   }
   const start = messages[0]?.createdAt ?? "";
   const last = messages[messages.length - 1];
-  const end = (last && formatSettledElapsed(last) ? last.updatedAt : last?.createdAt) ?? "";
-  const text = formatMessageTimeRange(start, end, new Date(), resolvedLocale);
+  const text = last ? formatMessageTimeRange(start, resolveSettledAt(last), new Date(), resolvedLocale) : "";
   if (!text) return null;
   return (
     <time className="dm-fold-time msg-meta" dateTime={start} title={formatMessageFullTime(start, resolvedLocale)}>
