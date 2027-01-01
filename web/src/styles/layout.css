@@ -254,7 +254,7 @@ button.crumb-friend-btn:hover:not(:disabled) .crumb-friend-arrow {
 }
 
 /* Extra breadcrumbs need more room before the toolbar wraps. */
-.chat-topbar-left:has(.chat-locate-btn, .title-input.is-editing):has(.lineage-trigger, .crumb-friend-btn, .crumb-remote-host) {
+.chat-topbar-left:has(.chat-locate-btn, .title-input.is-editing):has(.lineage-trigger, .crumb-friend-btn, .crumb-remote-host, .status-tag) {
   flex-basis: min(19rem, 100%);
 }
 

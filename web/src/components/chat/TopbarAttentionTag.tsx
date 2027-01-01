@@ -4,7 +4,7 @@ import { formatElevateRemaining, useElevateTopicSession } from "../../lib/elevat
 
 type LocalizeFn = (zh: string, en: string) => string;
 
-function TopbarElevateTag({ topicId, L }: { topicId: string; L: LocalizeFn }) {
+export function TopbarElevateTag({ topicId, L }: { topicId: string; L: LocalizeFn }) {
   const { active, remainingSec, revoking, revoke } = useElevateTopicSession(topicId, true);
   if (!active) return null;
   const revokeLabel = L("立即收回管理员权限", "Revoke elevated session now");
@@ -53,54 +53,38 @@ export function TopbarAttentionTag({
   onDismissStatus: () => Promise<void>;
   L: LocalizeFn;
 }) {
-  const showAttention = topic.status === "needs_reply" || topic.status === "error";
-  const st = STATUS_META[topic.status] ?? STATUS_META.idle;
-  const isError = topic.status === "error";
+  if (topic.status !== "needs_reply" && topic.status !== "error") return null;
+  const st = STATUS_META[topic.status];
   const note = topic.needsReplyNote || topic.statusNote || st.label;
-  const dismissText = isError ? L("忽略", "Dismiss") : L("已知晓", "Dismiss");
-  const dismissTitle = isError
+  const dismissTitle = topic.status === "error"
     ? L("忽略此报错提示，恢复空闲", "Dismiss this error notice")
     : L("标为已知晓，移出待我回复", "Mark as acknowledged");
+  const label = (
+    <>
+      <span className="dot" style={{ background: st.color }} />
+      <span>{st.label}</span>
+    </>
+  );
 
   return (
-    <>
-      <TopbarElevateTag topicId={topic.id} L={L} />
-      {showAttention && (
-        <div
-          className="status-tag is-dismissible is-split"
-          style={{ background: st.tint, color: st.ink }}
-        >
-          {onJumpAttention ? (
-            <button
-              type="button"
-              className="status-tag-jump"
-              title={note}
-              onClick={onJumpAttention}
-            >
-              <span className="dot" style={{ background: st.color }} />
-              <span>
-                {st.label}
-                {attentionCount > 1 ? ` · ${attentionCount}` : ""}
-              </span>
-            </button>
-          ) : (
-            <span className="status-tag-label" title={note}>
-              <span className="dot" style={{ background: st.color }} />
-              <span>{st.label}</span>
-            </span>
-          )}
-          <button
-            type="button"
-            className="status-tag-dismiss-btn"
-            title={dismissTitle}
-            aria-label={dismissTitle}
-            onClick={() => void onDismissStatus()}
-          >
-            <span>{dismissText}</span>
-            <X size={11} />
-          </button>
-        </div>
+    <div className="status-tag is-split" style={{ background: st.tint, color: st.ink }}>
+      {onJumpAttention ? (
+        <button type="button" className="status-tag-jump" title={note} onClick={onJumpAttention}>
+          {label}
+        </button>
+      ) : (
+        <span className="status-tag-label" title={note}>{label}</span>
       )}
-    </>
+      <button
+        type="button"
+        className="status-tag-count"
+        title={dismissTitle}
+        aria-label={dismissTitle}
+        onClick={() => void onDismissStatus()}
+      >
+        <span>{Math.max(1, attentionCount)}</span>
+        <X size={12} />
+      </button>
+    </div>
   );
 }

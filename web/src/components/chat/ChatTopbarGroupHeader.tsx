@@ -1,6 +1,6 @@
 import { AlertTriangle, GitBranch, PanelLeft, PanelRight, Pin, UserPlus, Users } from "lucide-react";
 import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CatGroupCat, CatGroupView, FriendView } from "../../lib/api";
 import { formatGroupHumanMentionHandle, resolveGroupMemberOwnerTags } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
@@ -25,6 +25,7 @@ interface GroupTopbarLeftProps {
   onRenameGroup: (name: string) => void;
   onTogglePin?: () => Promise<void>;
   onOpenInspector: () => void;
+  attentionTag?: ReactNode;
 }
 
 export function GroupTopbarLeft({
@@ -37,6 +38,7 @@ export function GroupTopbarLeft({
   onRenameGroup,
   onTogglePin,
   onOpenInspector,
+  attentionTag,
 }: GroupTopbarLeftProps) {
   const { L } = useI18n();
   const isDirect = isDirectFriendGroup(group, myDeviceId);
@@ -145,6 +147,7 @@ export function GroupTopbarLeft({
           <Pin size={13.5} strokeWidth={1.8} fill={pinned ? "currentColor" : "none"} />
         </button>
       )}
+      {attentionTag}
     </div>
   );
 }

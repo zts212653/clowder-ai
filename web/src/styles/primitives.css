@@ -162,6 +162,7 @@
 }
 
 .status-tag.is-split {
+  flex-shrink: 0;
   padding: 0;
   gap: 0;
   overflow: hidden;
@@ -211,6 +212,48 @@
 .status-tag-dismiss-btn:hover {
   opacity: 1;
   background: rgba(0, 0, 0, 0.06);
+}
+
+/* The count is also the dismiss button: hovering or focusing the tag swaps the number for an ×. */
+.status-tag-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 6px 0 2px;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.status-tag-count:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.status-tag-count > * {
+  grid-area: 1 / 1;
+  transition: opacity 0.12s ease;
+}
+
+.status-tag-count > svg,
+.status-tag:is(:hover, :has(:focus-visible)) > .status-tag-count > span {
+  opacity: 0;
+}
+
+.status-tag:is(:hover, :has(:focus-visible)) > .status-tag-count > svg {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .status-tag-count > svg {
+    opacity: 1;
+  }
+
+  .status-tag-count > span {
+    opacity: 0;
+  }
 }
 
 @keyframes msg-jump-flash {
