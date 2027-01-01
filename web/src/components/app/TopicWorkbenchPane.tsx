@@ -53,6 +53,7 @@ import {
   selectTab,
   setSceneOpen as setWorkbenchSceneOpen,
 } from "../../lib/workbenchTabs";
+import { getScenePane } from "./scenePane";
 import { TopicRightPaneSlot } from "./TopicRightPaneSlot";
 
 const GroupCreateModal = lazy(() =>
@@ -97,14 +98,7 @@ function buildTopicChatHandlers(
 ) {
   const { activeTopic, workspace, prefs, modals, extras, workbench, stream, worktrees } = props;
   return {
-    onToggleScene: () => {
-      if (workbench.showCompanion) {
-        extras.setCompanionPanelOpen((v) => !v);
-        return;
-      }
-      workbench.setSceneExpanded(false);
-      workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(curr, !curr.sceneOpen));
-    },
+    scenePane: getScenePane(activeTopic.id, workbench, extras),
     onOpenFilesPanel: (openAttachPicker = false) => {
       workbench.setSceneExpanded(false);
       workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(selectTab(curr), true));
@@ -273,12 +267,12 @@ function TopicChatSlot(
       activeAgentStates={stream.resolvedActiveAgentStates}
       queue={stream.topicQueue}
       onQueueChange={stream.setTopicQueue}
-      sceneOpen={workbench.showCompanion ? extras.companionPanelOpen : workbench.sceneOpen}
-      openWorkbenchTabCount={workbench.showCompanion ? 0 : workbench.workbenchTabs.length}
+      sceneOpen={h.scenePane.open}
+      openWorkbenchTabCount={h.scenePane.tabCount}
       onOpenFileTab={(fileRef) =>
         workbench.openWorkbenchTab(activeTopic.id, makeFileCenterTab(fileRef, activeTopic.projects))
       }
-      onToggleScene={h.onToggleScene}
+      onToggleScene={h.scenePane.toggle}
       onOpenFilesPanel={h.onOpenFilesPanel}
       onAttachRefProject={actions.handleAttachRefProject}
       onAttachRefPath={actions.handleAttachRefPath}

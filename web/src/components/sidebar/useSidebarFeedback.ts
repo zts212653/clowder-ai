@@ -28,6 +28,7 @@ export function useSidebarNavigation(
   listRef: RefObject<HTMLDivElement | null>,
   locateTopicRef: MutableRefObject<((topic: Topic) => void) | null> | undefined,
   allowSelection: boolean,
+  hidden: boolean,
 ) {
   const lastSelection = useRef<SidebarSelectionKey | null>(null);
   const { selectedTopicId, useProjectGroups, locateTargetId, target, setLocateTargetId } = state;
@@ -45,7 +46,9 @@ export function useSidebarNavigation(
   useImperativeHandle(locateTopicRef, () => state.requestLocateTopic, [state.requestLocateTopic]);
 
   // Only navigation changes the scroll position. Pin updates can change the visible anchor.
+  // A hidden list cannot scroll, so a topic opened meanwhile is revealed once the list is back.
   useLayoutEffect(() => {
+    if (hidden) return;
     const next = { selectedId, useProjectGroups };
     const auto = shouldAutoRevealSelection(lastSelection.current, next);
     if (!target) {
@@ -70,7 +73,7 @@ export function useSidebarNavigation(
       timer.current = window.setTimeout(clearHighlight, 1500);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [selectedId, useProjectGroups, locateTargetId, hasTarget]);
+  }, [selectedId, useProjectGroups, locateTargetId, hasTarget, hidden]);
 }
 
 export function useSidebarFeedback({

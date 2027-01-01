@@ -25,6 +25,7 @@ import {
 import "./NavRail.css";
 
 interface NavRailProps {
+  sidebarCollapsed?: boolean;
   workspaceActive?: boolean;
   workspaceAttentionCount?: number;
   worksActive: boolean;
@@ -157,6 +158,8 @@ function NavRailPluginButtons({
   );
 }
 
+const hasSidebar = (props: NavRailProps) => !props.friendsActive && !props.sidebarCollapsed;
+
 function NavRailTools({
   props,
   titles,
@@ -169,8 +172,8 @@ function NavRailTools({
   const { isEn, t } = useI18n();
   const soon = useResetReminders().length > 0 && !props.usageActive;
   const friendsBadge = getFriendsNavBadgeCount(props);
-  // Every other view keeps the sidebar, whose inbox row already shows this count.
-  const workspaceBadge = props.friendsActive ? (props.workspaceAttentionCount ?? 0) : 0;
+  // While the sidebar is visible, its inbox row already shows this count.
+  const workspaceBadge = hasSidebar(props) ? 0 : (props.workspaceAttentionCount ?? 0);
   const hasTopSpaceGroup = Boolean(props.onOpenWorkspace || props.onOpenFriends);
 
   return (
@@ -286,7 +289,7 @@ export function NavRail(props: NavRailProps) {
   const titles = buildNavRailTitles(props, isEn);
 
   return (
-    <nav className="nav-rail" aria-label={L("主功能导航", "Main navigation")}>
+    <nav className={`nav-rail${hasSidebar(props) ? " is-divided" : ""}`} aria-label={L("主功能导航", "Main navigation")}>
       <NavRailTools
         props={props}
         titles={titles}

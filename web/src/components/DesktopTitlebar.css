@@ -25,7 +25,7 @@
 .dt-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
   flex-shrink: 1;
 }
@@ -37,7 +37,7 @@
 }
 
 .desktop-titlebar.is-fullscreen .dt-mac-traffic-spacer {
-  width: 0;
+  display: none;
 }
 
 .dt-brand {
@@ -150,8 +150,33 @@
   align-items: center;
   justify-self: end;
   height: 100%;
+  min-width: 0;
+  padding-left: calc(26px + 4px); /* room for the slide below */
+}
+
+.dt-right-main {
+  display: flex;
+  align-items: center;
   gap: 4px;
   min-width: 0;
+  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* The corner holds the right pane's toggle on chat pages. Elsewhere it fades out while its neighbours ease into the
+   corner. Only opacity and transform change, so a busy page switch cannot make it stutter. */
+.dt-right-main.has-corner {
+  transform: translateX(calc(-26px - 4px));
+}
+
+.dt-corner {
+  position: relative;
+  width: 0;
+  height: 26px;
+}
+
+.dt-corner > .dt-tool-btn {
+  position: absolute;
+  right: 0;
 }
 
 .dt-update {
@@ -202,8 +227,35 @@
   transition: background 120ms ease, color 120ms ease;
 }
 
+/* Fading in waits for the neighbours to clear the corner; fading out finishes before they arrive. */
+.dt-tool-btn.dt-fade {
+  transition: background 120ms ease, color 120ms ease, opacity 120ms ease 80ms, visibility 0s 80ms;
+}
+
+.dt-tool-btn.dt-fade.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 100ms ease, visibility 0s 100ms;
+}
+
+.dt-tab-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* The title bar holds these on desktop. */
+.desktop-frame .scene-toggle {
+  display: none;
+}
+
 .desktop-titlebar.is-win .dt-win-controls {
-  margin-left: 4px;
+  margin-left: 8px;
 }
 
 .dt-tool-btn:hover {
@@ -285,7 +337,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dt-update button { transition: none; }
+  .dt-update button, .dt-right-main, .dt-tool-btn.dt-fade, .dt-tool-btn.dt-fade.is-hidden { transition: none; }
 }
 
 /* Windows frameless 8-direction resize hit zones (active when not maximised/fullscreen) */

@@ -4,6 +4,7 @@ import { NewTopicDraft } from "../NewTopicDraft";
 import { PaneResizer } from "../../ui/PaneResizer";
 import { PluginViewFrame } from "../../ui/PluginViewFrame";
 import { Sidebar } from "../Sidebar";
+import { SidebarToggle } from "../SidebarToggle";
 
 const DataView = lazy(() =>
   import("../DataView").then((m) => ({ default: m.DataView })),
@@ -192,6 +193,7 @@ function AppSidebarSlot({
         projects={workspace.projects}
         unassignedTopicGroups={workspace.unassignedTopicGroups}
         width={prefs.effectiveSidebarWidth}
+        hidden={prefs.sidebarCollapsed}
         topics={displayTopics}
         archivedTopics={workspace.archivedTopics}
         archivedTopicsCount={workspace.archivedTopicsCount}
@@ -239,21 +241,23 @@ function AppSidebarSlot({
         onSearchQueryChange={modals.setSidebarQuery}
       />
 
-      <PaneResizer
-        side="left"
-        variant="gutter"
-        width={prefs.effectiveSidebarWidth}
-        defaultWidth={SIDEBAR_WIDTH_SPEC.defaultWidth}
-        minWidth={SIDEBAR_WIDTH_SPEC.minWidth}
-        maxWidth={prefs.sidebarMaxWidth}
-        label={prefs.i18nCtxValue.L("调整侧边栏宽度", "Resize sidebar")}
-        onChange={(next) => {
-          nav.setInboxOpen(false);
-          prefs.setSidebarWidthPref(next);
-        }}
-        onCommit={(finalWidth) => prefs.setSidebarWidthPref(writeSavedPaneWidth(SIDEBAR_WIDTH_SPEC, finalWidth))}
-        onReset={() => prefs.setSidebarWidthPref(writeSavedPaneWidth(SIDEBAR_WIDTH_SPEC, SIDEBAR_WIDTH_SPEC.defaultWidth))}
-      />
+      {!prefs.sidebarCollapsed && (
+        <PaneResizer
+          side="left"
+          variant="gutter"
+          width={prefs.effectiveSidebarWidth}
+          defaultWidth={SIDEBAR_WIDTH_SPEC.defaultWidth}
+          minWidth={SIDEBAR_WIDTH_SPEC.minWidth}
+          maxWidth={prefs.sidebarMaxWidth}
+          label={prefs.i18nCtxValue.L("调整侧边栏宽度", "Resize sidebar")}
+          onChange={(next) => {
+            nav.setInboxOpen(false);
+            prefs.setSidebarWidthPref(next);
+          }}
+          onCommit={(finalWidth) => prefs.setSidebarWidthPref(writeSavedPaneWidth(SIDEBAR_WIDTH_SPEC, finalWidth))}
+          onReset={() => prefs.setSidebarWidthPref(writeSavedPaneWidth(SIDEBAR_WIDTH_SPEC, SIDEBAR_WIDTH_SPEC.defaultWidth))}
+        />
+      )}
     </>
   );
 }
@@ -471,16 +475,18 @@ function AppSecondaryView(props: SecondaryViewProps) {
 function AppNavRailSlot({
   nav,
   workspace,
+  prefs,
   modals,
   extras,
   multiHost,
   inboxPendingCount,
-}: Pick<AppWorkspaceShellProps, "nav" | "workspace" | "modals" | "extras" | "multiHost" | "inboxPendingCount">) {
+}: Pick<AppWorkspaceShellProps, "nav" | "workspace" | "prefs" | "modals" | "extras" | "multiHost" | "inboxPendingCount">) {
   const toggleView = (active: boolean, open: () => void) =>
     active ? nav.returnToChatView() : open();
 
   return (
     <NavRail
+      sidebarCollapsed={prefs.sidebarCollapsed}
       workspaceActive={nav.chatViewActive}
       workspaceAttentionCount={inboxPendingCount}
       worksActive={nav.worksOpen}
@@ -624,7 +630,12 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
     socialThreadOpen &&
     prefs.viewportWidth <= SOCIAL_THREAD_COLLAPSE_RAIL_BREAKPOINT_PX;
   const { L } = prefs.i18nCtxValue;
+  const locateInSidebar = (t: Topic) => {
+    prefs.setSidebarCollapsed(false);
+    sidebarLocateRef.current?.(t);
+  };
   const handleTogglePin = async (t: Topic) => {
+    const notice = { id: "sidebar:pin-toggle", placement: "below-topbar" } as const;
     try {
       const updated = await api.updateTopic(t.id, { pinned: !t.pinned });
       workspace.updateKnownTopic(updated);
@@ -632,43 +643,31 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       const isSocialChat = isSocialChatTopic(updated);
       const title = updated.pinned ? L("已置顶", "Pinned") : L("已取消置顶", "Unpinned");
       const label = updated.pinned && !isSocialChat ? L("去置顶区", "Go to Pinned") : L("定位", "Locate");
-      toast.dismiss("sidebar:pin-toggle");
+      toast.dismiss(notice.id);
       toast.success(title, {
-        id: "sidebar:pin-toggle",
-        placement: "below-topbar",
+        ...notice,
         durationMs: isSocialChat ? 2600 : 5200,
-        action: isSocialChat ? undefined : { label, onClick: () => sidebarLocateRef.current?.(updated) },
+        action: isSocialChat ? undefined : { label, onClick: () => locateInSidebar(updated) },
       });
     } catch {
-      toast.dismiss("sidebar:pin-toggle");
-      toast.error(L("置顶操作失败，请重试", "Failed to update pin. Retry."), {
-        id: "sidebar:pin-toggle",
-        placement: "below-topbar",
-      });
+      toast.dismiss(notice.id);
+      toast.error(L("置顶操作失败，请重试", "Failed to update pin. Retry."), notice);
     }
   };
   const handleToggleMuteTopic = async (t: Topic) => {
+    const notice = { id: "sidebar:mute-toggle", placement: "below-topbar" } as const;
     try {
       const updated = await api.updateTopic(t.id, { muted: !t.muted });
       workspace.updateKnownTopic(updated);
-      toast.dismiss("sidebar:mute-toggle");
+      toast.dismiss(notice.id);
       toast.success(
-        updated.muted
-          ? L("已开启消息免打扰", "Notifications muted")
-          : L("已恢复消息提醒", "Notifications unmuted"),
-        { id: "sidebar:mute-toggle", placement: "below-topbar", durationMs: 2400 },
+        updated.muted ? L("已开启消息免打扰", "Notifications muted") : L("已恢复消息提醒", "Notifications unmuted"),
+        { ...notice, durationMs: 2400 },
       );
     } catch (err) {
-      toast.dismiss("sidebar:mute-toggle");
-      toast.error(
-        err instanceof Error && err.message
-          ? err.message
-          : L("免打扰设置失败，请重试", "Failed to update mute setting. Retry."),
-        {
-          id: "sidebar:mute-toggle",
-          placement: "below-topbar",
-        },
-      );
+      const fallback = L("免打扰设置失败，请重试", "Failed to update mute setting. Retry.");
+      toast.dismiss(notice.id);
+      toast.error(err instanceof Error && err.message ? err.message : fallback, notice);
     }
   };
 
@@ -713,14 +712,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
 
   return (
     <WorkspaceFrame className="app-shell">
-      <AppNavRailSlot
-        nav={nav}
-        workspace={workspace}
-        modals={modals}
-        extras={extras}
-        multiHost={multiHost}
-        inboxPendingCount={inboxPendingCount}
-      />
+      <AppNavRailSlot {...props} />
 
       {!nav.friendsOpen && (
         <AppSidebarSlot
@@ -744,6 +736,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
         className="main-island"
         style={{ "--reading-pref": prefs.readingWidth + "px" } as React.CSSProperties}
       >
+        {!nav.customDesktopTitlebar && <SidebarToggle prefs={prefs} onNewTopic={() => nav.startNewTopic()} />}
         {hasSecondaryView ? (
           <AppSecondaryView
             nav={nav}

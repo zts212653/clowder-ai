@@ -8,6 +8,7 @@ import {
 } from "react";
 import { AppWorkspaceShell } from "./components/app/AppWorkspaceShell";
 import { DesktopTitlebar } from "./components/DesktopTitlebar";
+import { getScenePane } from "./components/app/scenePane";
 import { IcedAmericanoHost } from "./components/IcedAmericanoHost";
 import { HostSwitcher } from "./components/HostSwitcher";
 import { GlobalContextMenu } from "./ui/GlobalContextMenu";
@@ -181,7 +182,7 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
     getCurrentFocusContext: nav.getCurrentFocusContext,
     isInSocialSpace,
   });
-  const prefs = useAppPreferences({ onAgentsSnapshot: workspace.setAgents });
+  const prefs = useAppPreferences({ onAgentsSnapshot: workspace.setAgents, friendsOpen: nav.friendsOpen });
   const modals = useAppModals();
 
   const { openTopicById, extrasGroupsRef } = useSocialSpaceRouter({
@@ -525,6 +526,11 @@ export function App() {
       void multiHost.refreshOtherHostsInbox();
     });
 
+  // Only a chat has a right pane. Resolving counts as a chat so switching topics never blinks the toggle.
+  const chatOnPage = nav.friendsOpen
+    ? nav.friendsSubTab === "chats" && rt.isActiveSocialChat
+    : nav.chatViewActive && !showDraftCanvas;
+
   const shellContent = (
     <AppWorkspaceShell
       nav={shellNav}
@@ -562,6 +568,9 @@ export function App() {
             <div className="desktop-frame">
               <DesktopTitlebar
                 platform={desktopPlatform}
+                prefs={rt.prefs}
+                onNewTopic={() => rt.startNewTopic()}
+                scenePane={{ ...getScenePane(activeTopicId, rt.workbench, rt.extras), available: chatOnPage }}
                 notificationsMuted={rt.prefs.notificationPrefs.muted}
                 onToggleMute={() =>
                   rt.prefs.setNotificationPrefs((prev) => ({ ...prev, muted: !prev.muted }))

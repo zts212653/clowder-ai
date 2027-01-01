@@ -59,6 +59,7 @@ import {
   writeCachedUIStyle,
   writeCachedUserProfile,
 } from "../lib/uiStyle";
+import { useSidebarCollapse } from "./useSidebarCollapse";
 
 function readInitialTheme(): ThemePref {
   const saved = localStorage.getItem("clowder-theme");
@@ -68,6 +69,7 @@ function readInitialTheme(): ThemePref {
 
 export interface UseAppPreferencesOptions {
   onAgentsSnapshot: (agents: Agent[]) => void;
+  friendsOpen: boolean;
 }
 
 function useAppPreferenceEffects(params: {
@@ -244,7 +246,7 @@ function useUIStyleAndLocale(onAgentsSnapshot: (agents: Agent[]) => void) {
   };
 }
 
-export function useAppPreferences({ onAgentsSnapshot }: UseAppPreferencesOptions) {
+export function useAppPreferences({ onAgentsSnapshot, friendsOpen }: UseAppPreferencesOptions) {
   const [themePref, setThemePref] = useState<ThemePref>(readInitialTheme);
   const [newTopicButtonPosition, setNewTopicButtonPosition] = useState<NewTopicButtonPosition>(
     () => readNewTopicButtonPosition(),
@@ -293,7 +295,11 @@ export function useAppPreferences({ onAgentsSnapshot }: UseAppPreferencesOptions
 
   const sidebarMaxWidth = getEffectiveSidebarMaxWidth(viewportWidth);
   const effectiveSidebarWidth = clampPaneWidth(sidebarWidthPref, SIDEBAR_WIDTH_SPEC, sidebarMaxWidth);
-  const sceneMaxWidth = getEffectiveSceneMaxWidth(viewportWidth, effectiveSidebarWidth);
+  const sidebarCollapse = useSidebarCollapse(viewportWidth, friendsOpen);
+  const sceneMaxWidth = getEffectiveSceneMaxWidth(
+    viewportWidth,
+    sidebarCollapse.sidebarCollapsed ? 0 : effectiveSidebarWidth,
+  );
   const comfortableReaderWidth = Math.min(sceneMaxWidth, Math.max(480, Math.round(viewportWidth * 0.44)));
 
   return {
@@ -301,6 +307,6 @@ export function useAppPreferences({ onAgentsSnapshot }: UseAppPreferencesOptions
     replyFoldMode, handleChangeReplyFoldMode, viewportWidth, sidebarWidthPref, setSidebarWidthPref,
     defaultSceneWidthPref, readingWidth, setReadingWidth, hostOS,
     notificationPrefs, setNotificationPrefs, notificationPrefsRef,
-    ...styleLocale, sidebarMaxWidth, effectiveSidebarWidth, sceneMaxWidth, comfortableReaderWidth,
+    ...styleLocale, ...sidebarCollapse, sidebarMaxWidth, effectiveSidebarWidth, sceneMaxWidth, comfortableReaderWidth,
   };
 }

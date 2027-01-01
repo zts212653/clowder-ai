@@ -32,7 +32,7 @@ export interface StorageLike {
   setItem(key: string, value: string): void;
 }
 
-function getDefaultStorage(): StorageLike | null {
+export function getDefaultStorage(): StorageLike | null {
   try {
     return typeof window !== "undefined" ? window.localStorage : null;
   } catch {

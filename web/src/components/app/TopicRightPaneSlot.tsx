@@ -16,6 +16,7 @@ import type { useSocialThreadPane } from "../../hooks/useSocialThreadPane";
 import { PaneResizer } from "../../ui/PaneResizer";
 import { ScenePanel } from "../scene/ScenePanel";
 import { SceneRunning } from "../scene/SceneRunning";
+import { getScenePane } from "./scenePane";
 import { WorkbenchTabContent } from "./WorkbenchTabContent";
 import type { TopicWorkbenchPaneProps } from "./TopicWorkbenchPane";
 
@@ -149,12 +150,7 @@ function TopicSceneSlot({
       onRemoveProject={actions.handleRemoveProject}
       onDeleteProject={actions.handleDeleteProject}
       onSetPrimaryProject={actions.handleSetPrimaryProject}
-      onClose={() => {
-        workbench.setSceneExpanded(false);
-        if (extras.companion?.config.topicId === activeTopic.id) extras.setCompanionPanelOpen(false);
-        workbench.applyTopicWorkbench(activeTopic.id, (curr) => setWorkbenchSceneOpen(curr, false));
-        workbench.setRefPickerOpen(false);
-      }}
+      onClose={getScenePane(activeTopic.id, workbench, extras).close}
       revealTarget={workbench.revealTreeTarget}
       browseWorktree={worktrees.browseWorktree}
       onBrowseWorktree={(wt) => {

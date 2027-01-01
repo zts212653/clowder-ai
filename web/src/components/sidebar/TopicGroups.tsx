@@ -567,6 +567,7 @@ export function useTopicGroups(
     ),
     saveGroupOrder,
     moveTopicToGroup,
+    closePopup: ui.open,
     context: (t: Topic, organizeAll: boolean) => {
       const project = projects.find((p) => p.id === getPrimaryProjectId(t)) ?? t.projects[0];
       if (organizeAll) organize(project, undefined, [t.id]);

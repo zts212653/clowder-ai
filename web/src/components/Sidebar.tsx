@@ -93,6 +93,8 @@ interface SidebarProps {
   topHostSwitcher?: ReactNode;
   newTopicButtonPosition?: NewTopicButtonPosition;
   width?: number;
+  /** Stays mounted while hidden, so filters, groups and scroll position survive. */
+  hidden?: boolean;
 }
 
 function SidebarTopNav({
@@ -432,7 +434,8 @@ function useSidebarController(props: SidebarProps) {
   });
   onReorderTopicsRef.current = props.onReorderTopics ? feedback.handleReorderSafe : undefined;
 
-  useSidebarNavigation(state, listRef, props.locateTopicRef, isTopicSelectionAllowed);
+  const hidden = props.hidden ?? false;
+  useSidebarNavigation(state, listRef, props.locateTopicRef, isTopicSelectionAllowed, hidden);
 
   const openTopicContextMenuAt = useCallback(
     (topic: Topic, x: number, y: number, returnFocusEl?: HTMLElement | null) => {
@@ -466,6 +469,14 @@ function useSidebarController(props: SidebarProps) {
     props.onDeleteProject,
     props.onMarkTopicsRead,
   );
+  // These menus render outside the sidebar and would outlive it.
+  const { closePopup } = manual;
+  useEffect(() => {
+    if (!hidden) return;
+    setCtxMenu(null);
+    setFilterOpen(false);
+    closePopup();
+  }, [hidden, setFilterOpen, closePopup]);
 
   const handleNotifyManualSortNeeded = useCallback(() => {
     const label = getSortLabel(state.viewPrefs.sortBy, resolvedLocale);
@@ -573,7 +584,7 @@ export function Sidebar(props: SidebarProps) {
     <aside
       className="sidebar"
       ref={ctrl.sidebarRef}
-      style={props.width !== undefined ? { width: props.width } : undefined}
+      style={{ width: props.width, display: props.hidden ? "none" : undefined }}
     >
       {props.topHostSwitcher}
       {!hideTopSearchBar && (
