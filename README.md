@@ -112,7 +112,7 @@
 | 类别 | 内置支持与扩展能力 |
 | :--- | :--- |
 | **内置 10 款主流 AI CLI** | **Claude Code** · **Codex** · **Antigravity** · **Pi** · **Kimi Code** · **OpenCode** · **DeepSeek (DSH)** · **Grok** · **Devin** · **Gemini CLI** |
-| **零代码外部扩展** | 支持通过 [clowder-ai-plugins](https://github.com/zts212653/clowder-ai-plugins) 与 `clowder plugin` 接入任意社区 ACP CLI |
+| **外部插件生态** | 官方维护 [clowder-ai-plugins](https://github.com/zts212653/clowder-ai-plugins)（外部 CLI 成员与功能扩展），并支持全 GitHub `clowder-plugin` 公开仓库自动发现；个人开发插件只需公开仓库打标签即可收录，无需提 PR |
 | **底层架构** | 纯 **Go + SQLite（WAL）** 单二进制内嵌 React 19 前端，无 Docker / Redis 负担；Unix 下支持 `SCM_RIGHTS` 零中断热重启，更新不打断正在干活的猫 |
 
 ---
@@ -240,7 +240,7 @@ cd web && pnpm install && pnpm dev
 ## 反馈与社区
 
 - **功能建议与问题反馈**：欢迎前往 [GitHub Issues](https://github.com/zts212653/clowder-ai/issues) 提交。
-- **外部 CLI 插件生态**：见 [clowder-ai-plugins](https://github.com/zts212653/clowder-ai-plugins)。
+- **插件生态与接口需求**：官方插件仓与全网发现说明见 [clowder-ai-plugins](https://github.com/zts212653/clowder-ai-plugins)（开发者可直接在自己的公开 GitHub 仓库打上 `clowder-plugin` 标签发布；如需新的宿主接口或能力，欢迎到本仓或插件仓提 Issue，经评估后合入主干）。
 - **旧版 v1 归档**：v2 重构前的旧版代码（Electron + Redis）归档于 [`legacy/v1`](https://github.com/zts212653/clowder-ai/tree/legacy/v1) 分支与 [`v1-final`](https://github.com/zts212653/clowder-ai/tree/v1-final) 标签，原插件仓已更名为 [cat-cafe-plugins](https://github.com/zts212653/cat-cafe-plugins)，迁移说明见 [#2491](https://github.com/zts212653/clowder-ai/issues/2491)。
 - **社区与致谢**：本项目认可并支持 [LINUX DO](https://linux.do/) 社区的真诚、友善、团结、专业精神，感谢社区为开源开发者提供交流与分享的平台。
 
