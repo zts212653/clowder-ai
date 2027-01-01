@@ -1,0 +1,18 @@
+/* Browser only. Same row, size and edge distance as the workbench toggle in the opposite corner. */
+.island-lead {
+  position: absolute;
+  top: 9px;
+  left: 8px;
+  z-index: 21; /* above .chat-topbar, below an expanded .scene-col */
+  display: flex;
+  gap: 8px;
+}
+
+/* Every page is a direct child of the island with its header on the first row. */
+.island-lead ~ * > :is(.chat-topbar, .page-head, .work-detail-head, .plugin-panel-head) {
+  padding-left: calc(8px + 28px + 8px);
+}
+
+.island-lead.is-collapsed ~ * > :is(.chat-topbar, .page-head, .work-detail-head, .plugin-panel-head) {
+  padding-left: calc(8px + 28px + 8px + 28px + 8px);
+}

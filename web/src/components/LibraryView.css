@@ -821,6 +821,12 @@
     display: none;
   }
 
+  .app-shell:has(.lib-island, .works-island) > .nav-rail {
+    width: 43px;
+    margin-right: 0;
+    border-right: 0;
+  }
+
   .lib-memory .lib-browser-acts {
     margin-left: auto;
   }

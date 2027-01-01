@@ -512,7 +512,7 @@ function NormalTopbarRight({
       {!sceneOpen && (
         <button
           type="button"
-          className={`icon-btn${openWorkbenchTabCount > 0 ? " has-wb-badge" : ""}`}
+          className={`icon-btn${openWorkbenchTabCount > 0 ? " has-wb-badge" : ""}${showWorkbenchLabel ? "" : " scene-toggle"}`}
           title={wbToggleLabel}
           aria-label={wbToggleLabel}
           onClick={onToggleScene}
@@ -670,7 +670,7 @@ export function ChatTopbar({
             {onToggleFinder && <FinderToggleButton open={finderOpen} onToggle={onToggleFinder} L={L} />}
             <button
               type="button"
-              className={`icon-btn${sceneOpen ? " is-active" : ""}`}
+              className={`icon-btn scene-toggle${sceneOpen ? " is-active" : ""}`}
               title={companionToggleLabel}
               aria-label={companionToggleLabel}
               onClick={onToggleScene}

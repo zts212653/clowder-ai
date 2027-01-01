@@ -362,7 +362,7 @@ function SceneWorkbenchWindowControls({
       )}
       <button
         type="button"
-        className="icon-btn"
+        className="icon-btn scene-toggle"
         title={L("收起工作台", "Collapse panel")}
         aria-label={L("收起工作台", "Collapse panel")}
         onClick={onClose}

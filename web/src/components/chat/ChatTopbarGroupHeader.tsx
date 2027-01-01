@@ -301,7 +301,7 @@ export function GroupTopbarRight({
       )}
       <button
         type="button"
-        className={`icon-btn${sceneOpen ? " is-active" : ""}`}
+        className={`icon-btn scene-toggle${sceneOpen ? " is-active" : ""}`}
         title={
           isDirect
             ? sceneOpen
