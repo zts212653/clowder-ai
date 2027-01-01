@@ -95,20 +95,19 @@ export interface CompanionSidebarStatusInput {
   working?: boolean;
   unread?: boolean;
   mainAgentUnavailable?: boolean;
-  lastOrganizeSummary?: string | null;
   isEn: boolean;
 }
 
+/** Empty when nothing is going on: the card only speaks up for something worth a look. */
 export function buildCompanionSidebarStatus({
   organizing,
   working,
   unread,
   mainAgentUnavailable,
-  lastOrganizeSummary,
   isEn,
 }: CompanionSidebarStatusInput): string {
   if (organizing) {
-    return isEn ? "Organizing memories…" : "正在整理记忆…";
+    return isEn ? "Organizing memories" : "正在整理记忆";
   }
   if (working) {
     return isEn ? "Working…" : "回复中…";
@@ -119,11 +118,7 @@ export function buildCompanionSidebarStatus({
   if (mainAgentUnavailable) {
     return isEn ? "Main Cat not ready · auto-organize paused" : "主猫未就绪 · 自动整理已暂停";
   }
-  const cleanSummary = normalizeInlineLabel(lastOrganizeSummary ?? "");
-  if (cleanSummary) {
-    return cleanSummary;
-  }
-  return isEn ? "Chat anytime — I'll remember for you" : "平时聊聊天，我来记住你";
+  return "";
 }
 
 export function buildCompanionSidebarTooltip({
@@ -142,12 +137,11 @@ export function buildCompanionSidebarTooltip({
       ? `${title}\nNo Main Cat yet · Set up a member to start`
       : `${title}\n尚未配置主猫 · 点击去配置添加成员`;
   }
-  const cleanStatus =
-    normalizeInlineLabel(statusText ?? "") ||
-    (isEn ? "Chat anytime — I'll remember for you" : "平时聊聊天，我来记住你");
+  const cleanStatus = normalizeInlineLabel(statusText ?? "");
+  const suffix = cleanStatus ? ` · ${cleanStatus}` : "";
   return isEn
-    ? `${title}\nMain Cat: ${cleanName} · ${cleanStatus}`
-    : `${title}\n常驻主猫：${cleanName} · ${cleanStatus}`;
+    ? `${title}\nMain Cat: ${cleanName}${suffix}`
+    : `${title}\n常驻主猫：${cleanName}${suffix}`;
 }
 
 export function buildCompanionTopbarTooltip(displayName: string, isEn: boolean): string {

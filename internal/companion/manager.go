@@ -55,6 +55,7 @@ type Manager struct {
 	memories            []Memory
 	loops               []OpenLoop
 	captures            []Capture
+	organizeRuns        []OrganizeRun
 	sessionDirs         *runtime.SessionScanDirs
 	organizing          bool
 	organizeScopeMsgIDs map[string]bool
@@ -232,6 +233,7 @@ func (m *Manager) loadLocked() error {
 			m.captures[i].Status = "pending"
 		}
 	}
+	m.organizeRuns = loadJSONFile[[]OrganizeRun](m.organizeRunsPath(), nil)
 	m.loaded = true
 	return nil
 }

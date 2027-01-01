@@ -59,6 +59,7 @@ var relayRoutePolicyTable = map[string]relayRoutePolicy{
 	"GET /api/v1/companion":                        relayPolicyAllowed,
 	"PATCH /api/v1/companion/config":               relayPolicyAllowed,
 	"POST /api/v1/companion/organize":              relayPolicyAllowed,
+	"GET /api/v1/companion/organize-runs":          relayPolicyAllowed,
 	"POST /api/v1/companion/memories":              relayPolicyAllowed,
 	"PATCH /api/v1/companion/memories/{id}":        relayPolicyAllowed,
 	"GET /api/v1/companion/memories/{id}/history":  relayPolicyAllowed,

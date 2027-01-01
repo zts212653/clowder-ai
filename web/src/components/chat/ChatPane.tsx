@@ -39,6 +39,7 @@ import type { HarnessLoginRequest } from "../../ui/HarnessLoginModal";
 import type { OpenWork } from "../../ui/MessageWorkCard";
 import type { BrowsingWorktree, RemoveWorktrees, SyncWorktrees } from "../../ui/WorktreePopover";
 import type { ApprovalResolver, TimelineActionsInput } from "../ChatTimelineContext";
+import { useCompanionOrganizeRuns } from "./useCompanionOrganizeRuns";
 import type { ComposerHandle } from "../Composer";
 import { ChatArchivedBanner } from "./ChatArchivedBanner";
 import { ChatComposerStage } from "./ChatComposerStage";
@@ -120,6 +121,7 @@ interface ChatPaneProps extends Partial<ChatTopbarTopicActions> {
   onSpawnSubtopic?: (opts?: { parentTopic?: Topic; title?: string; sourceMessageId?: string }) => Promise<void>;
   onDetachTopic?: () => Promise<void>;
   companionSnapshot?: CompanionSnapshot | null;
+  onOpenCompanionMemory?: (memoryId: string) => void;
   friendsSnapshot?: FriendsSnapshot | null;
   openingFriendDeviceId?: string | null;
   onOpenFriendChat?: (deviceId: string, sourceTopicId?: string) => void | Promise<unknown>;
@@ -180,7 +182,6 @@ function ChatPaneTopbarSlot({
         workingAgents={derived.workingAgents}
         endlessRetrying={derived.endlessRetrying}
         isCompanionTopic={derived.isCompanionTopic}
-        companionSnapshot={props.companionSnapshot ?? null}
         companionMainAgent={derived.companionMainAgent}
         onSwitchCompanionMainCat={props.onSwitchCompanionMainCat}
         onOpenMemberSettings={props.onOpenMemberSettings}
@@ -301,6 +302,8 @@ function ChatPaneTimelineSlot({
     },
     [dragCopy],
   );
+  const companionSnapshot = derived.isCompanionTopic ? (props.companionSnapshot ?? null) : null;
+  const organizeRuns = useCompanionOrganizeRuns(companionSnapshot);
   const timelineActions: TimelineActionsInput = {
     onToggleBody: scroll.releaseBottomPin,
     onOpenFile: cbs.handleOpenFile,
@@ -374,6 +377,11 @@ function ChatPaneTimelineSlot({
       onQuoteSelection={dragCopy.handleQuoteBlock}
       disableTurnHotkeys={Boolean(props.hideTopbar)}
       timelineActions={timelineActions}
+      companionOrganize={
+        companionSnapshot
+          ? { ...organizeRuns, memories: companionSnapshot.memories, onOpenMemory: props.onOpenCompanionMemory }
+          : null
+      }
     />
   );
 }

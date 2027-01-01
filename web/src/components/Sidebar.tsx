@@ -23,6 +23,7 @@ import { freeTopicProject, NO_PROJECT_GROUP_ID, type LocateSidebarTopic } from "
 import { getTopicDisplayTitle } from "../lib/topicTitle";
 import { getStyleCopy, useUIStyle } from "../lib/uiStyle";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
+import { PartnerStatusLine } from "./sidebar/PartnerStatusLine";
 import { SidebarSearchStrip } from "./sidebar/SidebarFilterChips";
 import { restoreTopicProjectFocus, TopicProjectDialog } from "./sidebar/TopicProjectDialog";
 import type { SidebarRowContext } from "./sidebar/SidebarTopicRows";
@@ -147,13 +148,15 @@ function SidebarTopNav({
   const companionUnread = companionUnreadCount > 0;
   const companionMuted = Boolean(companionTopic?.muted);
   const companionWorking = companionTopic?.status === "working";
+  const companionOrganizing = Boolean(companion?.organizing);
+  // One paw per card: while memories are being organized, the status line already has it.
+  const companionReplying = companionWorking && !companionOrganizing;
   const companionMainUnavailable = Boolean(companionMainAgent && !isAgentReady(companionMainAgent));
   const companionStatusText = buildCompanionSidebarStatus({
-    organizing: companion?.organizing,
+    organizing: companionOrganizing,
     working: companionWorking,
     unread: companionUnread,
     mainAgentUnavailable: companionMainUnavailable,
-    lastOrganizeSummary: companion?.config.lastOrganizeSummary,
     isEn,
   });
   const companionTooltip = buildCompanionSidebarTooltip({
@@ -178,29 +181,19 @@ function SidebarTopNav({
                 size={AVATAR_SIZE.list}
                 showHarnessCorner={false}
               />
-              <span
-                className={`sb-companion-dot${companion?.organizing ? " is-organizing is-breathing" : ""}`}
-                aria-hidden="true"
-              />
+              <span className="sb-companion-dot" aria-hidden="true" />
             </span>
-            <span className="sb-partner-body">
+            <span className={`sb-partner-body${companionStatusText ? "" : " is-quiet"}`}>
               <span className="sb-partner-top">
                 <span className="sb-partner-title">{L("伙伴", "Companion")}</span>
                 <span className="sb-partner-catname">{companionMainAgent.displayName}</span>
               </span>
-              <span
-                className={`sb-partner-sub${
-                  companion?.organizing
-                    ? " is-organizing"
-                    : companionUnread
-                      ? " is-unread"
-                      : ""
-                }`}
-              >
-                {companionStatusText}
-              </span>
+              <PartnerStatusLine
+                text={companionStatusText}
+                tone={companionOrganizing ? "is-organizing" : companionUnread ? "is-unread" : ""}
+              />
             </span>
-            {(companionWorking || (companionUnread && !companionMuted)) && (
+            {(companionReplying || (companionUnread && !companionMuted)) && (
               <span className="sb-partner-right">
                 {companionUnread && !companionMuted && (
                   <span
@@ -210,7 +203,7 @@ function SidebarTopNav({
                     {companionUnreadCount > 99 ? "99+" : companionUnreadCount}
                   </span>
                 )}
-                {companionWorking && <WorkingIndicator size={12} />}
+                {companionReplying && <WorkingIndicator size={12} />}
               </span>
             )}
           </button>
@@ -243,7 +236,9 @@ function SidebarTopNav({
                 </button>
               </span>
               <span className="sb-partner-sub">
-                {L("未配置主猫，点击右侧去设置", "No Main Cat yet — click Set up")}
+                <span className="sb-partner-sub-text">
+                  {L("未配置主猫，点击右侧去设置", "No Main Cat yet — click Set up")}
+                </span>
               </span>
             </span>
           </div>

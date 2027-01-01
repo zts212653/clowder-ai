@@ -4,7 +4,6 @@ import type { Agent } from "../../lib/api";
 import { sanitizeCompanionReadinessReason } from "../../lib/companionDisplay";
 import { useI18n } from "../../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
-import { RefreshSpinner } from "../../ui/WorkingIndicator";
 
 interface CompanionStatusStripProps {
   missingMembers: boolean;
@@ -149,15 +148,8 @@ export function CompanionStatusStrip({
       />
     );
   }
-  if (organizing) {
-    return (
-      <div className="comp-reflect-strip comp-busy" role="status">
-        <RefreshSpinner active size={13} />
-        {L("正在整理记忆…", "Organizing memory…")}
-      </div>
-    );
-  }
-  if (organizeError) {
+  // While a pass runs, the chat beside this panel and the refresh button already say so.
+  if (organizeError && !organizing) {
     return (
       <div className="comp-reflect-strip comp-failure" role="status">
         <span>

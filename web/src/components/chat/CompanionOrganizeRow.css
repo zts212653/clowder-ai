@@ -1,0 +1,103 @@
+/* Organize records in the companion chat. The line itself is the shared `.sys-anchor`. */
+.org-row .sys-anchor-inner {
+  align-items: center;
+  animation: orgFade 200ms ease;
+}
+
+.org-time {
+  color: var(--ink-3);
+}
+
+.sys-anchor .org-time {
+  margin-right: 4px;
+}
+
+.org-live {
+  color: var(--blue);
+}
+
+.org-name {
+  font: inherit;
+  font-weight: 500;
+  text-align: inherit;
+  color: var(--ink-strong);
+}
+
+button.org-name:hover {
+  color: var(--blue);
+}
+
+.org-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font: inherit;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.org-more:hover {
+  color: var(--ink-2);
+  background: var(--hover);
+}
+
+.org-more > svg {
+  transition: transform 200ms ease;
+}
+
+.org-row.is-open .org-more > svg {
+  transform: rotate(180deg);
+}
+
+.org-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, max-content);
+  gap: 6px 16px;
+  width: max-content;
+  max-width: 100%;
+  margin: 8px auto 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
+  animation: orgFade 200ms ease;
+}
+
+.org-list .org-name {
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.org-list button.org-name:hover {
+  color: var(--blue);
+}
+
+.org-what {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.org-older {
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin-left: -4px;
+}
+
+@keyframes orgFade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .org-row .sys-anchor-inner,
+  .org-list {
+    animation: none;
+  }
+
+  .org-more > svg {
+    transition: none;
+  }
+}

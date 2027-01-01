@@ -339,6 +339,10 @@ function TopicChatSlot(
       }
       onDetachTopic={async () => actions.handleDetachTopic(activeTopic)}
       companionSnapshot={isCompanionActiveTopic ? extras.companion : null}
+      onOpenCompanionMemory={(id) => {
+        extras.setCompanionPanelOpen(true);
+        extras.setFocusCompanionMemoryId(id);
+      }}
       friendsSnapshot={extras.friendsSnapshot}
       openingFriendDeviceId={props.openingFriendDeviceId}
       onOpenFriendChat={props.onOpenFriendChat}

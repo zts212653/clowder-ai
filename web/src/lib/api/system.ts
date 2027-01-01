@@ -22,6 +22,7 @@ import type {
   CompanionMemoryRestoreInput,
   CompanionOpenLoop,
   CompanionOrganizeResult,
+  CompanionOrganizeRun,
   CompanionSnapshot,
   HealthSnapshot,
   LegacyDetectResponse,
@@ -308,6 +309,8 @@ export const systemApi = {
       `/api/v1/companion/organize${asyncMode ? "?async=1" : ""}`,
       { method: "POST" },
     ),
+  listCompanionOrganizeRuns: () =>
+    req<{ runs: CompanionOrganizeRun[] }>("/api/v1/companion/organize-runs"),
   createCompanionMemory: (body: {
     title: string;
     prompt: string;

@@ -16,7 +16,6 @@ html[data-desktop-chrome="windows"] {
   .mention-steer-dot,
   .m-dot.is-working,
   .sched-dot.is-running,
-  .sb-companion-dot.is-breathing,
   .working-routing-dots i,
   .wt-agent-working-dot,
   .timeline-switch-beam::after,
@@ -31,7 +30,6 @@ html[data-desktop-chrome="windows"] {
 
   .mention-steer-dot,
   .dot.is-breathing,
-  .sb-companion-dot.is-breathing,
   .wt-agent-working-dot,
   .sched-dot.is-running,
   .m-dot.is-working {
@@ -81,7 +79,6 @@ html[data-desktop-chrome="windows"] {
   .mention-steer-dot,
   .m-dot.is-working,
   .sched-dot.is-running,
-  .sb-companion-dot.is-breathing,
   .working-routing-dots i,
   .wt-agent-working-dot,
   .timeline-switch-beam::after,

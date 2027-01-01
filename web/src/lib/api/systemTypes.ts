@@ -145,6 +145,17 @@ export interface CompanionConfig {
   greeting?: CompanionDraftGreeting | null;
 }
 
+/** One finished organize pass; `at` is when it finished. */
+export interface CompanionOrganizeRun {
+  at: string;
+  memoryIds?: string[];
+  profileIds?: string[];
+  loopsAdded?: number;
+  loopsUpdated?: number;
+  loopsClosed?: number;
+  captures?: number;
+}
+
 export interface CompanionMemorySnapshot {
   version: number;
   savedAt: string;

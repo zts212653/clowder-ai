@@ -474,10 +474,6 @@
   flex-shrink: 0;
 }
 
-.comp-busy {
-  justify-content: flex-start;
-}
-
 .comp-failure {
   flex-wrap: wrap;
   color: var(--danger);

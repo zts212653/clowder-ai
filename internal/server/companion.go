@@ -172,6 +172,15 @@ func (s *Server) handleOrganizeCompanion(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) handleListCompanionOrganizeRuns(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
+	runs, err := mgr.ListOrganizeRuns(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
+}
+
 func (s *Server) handleCreateCompanionMemory(w http.ResponseWriter, r *http.Request, mgr *companion.Manager) {
 	if isAgentOrCLIRequest(r) {
 		writeCompanionMemoryErr(w, companion.ErrMemoryLocked)
