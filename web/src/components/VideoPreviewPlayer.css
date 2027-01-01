@@ -4,7 +4,7 @@
   max-width: min(100%, 960px);
   aspect-ratio: 16 / 9;
   max-height: calc(100vh - 180px);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   overflow: hidden;
   background: var(--subtle);
   border: 1px solid var(--hairline);
@@ -12,7 +12,7 @@
 
 .video-preview-stage.is-work {
   max-height: calc(100vh - 210px);
-  border-radius: 10px;
+  border-radius: var(--r-md);
 }
 
 .video-preview-el {
@@ -30,7 +30,7 @@
   align-items: center;
   justify-content: center;
   padding: 16px;
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   background: var(--subtle);
   pointer-events: none;
@@ -40,9 +40,9 @@
   position: absolute;
   top: 12px;
   right: 12px;
-  padding: 4px 10px;
+  padding: 4px 12px;
   border-radius: 999px;
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: #fff;
   background: rgba(15, 23, 42, 0.72);
@@ -61,7 +61,7 @@
 
   .video-preview-actions .center-viewer-action-pill,
   .video-preview-actions .work-act-btn {
-    padding: 0 10px;
-    font-size: 0.82143rem;
+    padding: 0 12px;
+    font-size: var(--text-sm);
   }
 }

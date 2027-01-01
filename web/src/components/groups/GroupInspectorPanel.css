@@ -13,7 +13,7 @@
 
 .grp-scene-head {
   height: 46px;
-  padding: 0 10px 0 14px;
+  padding: 0 12px 0 16px;
   border-bottom: 1px solid var(--hairline);
   display: flex;
   align-items: center;
@@ -26,7 +26,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.96429rem;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--ink-strong);
 }
@@ -45,7 +45,7 @@
 }
 
 .grp-scene-sec {
-  padding: 12px 14px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
@@ -60,7 +60,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink-3);
 }
@@ -68,10 +68,10 @@
 .grp-link-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   padding: 2px 6px;
-  border-radius: 5px;
-  font-size: 0.85714rem;
+  border-radius: 4px;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--blue);
 }
@@ -83,7 +83,7 @@
 .grp-member-act-btn {
   width: 22px;
   height: 22px;
-  border-radius: 5px;
+  border-radius: 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -102,7 +102,7 @@
 
 .grp-modal-err {
   margin: 0;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--danger);
 }
 
@@ -114,14 +114,14 @@
 
 .grp-cat-chip {
   height: 25px;
-  padding: 0 8px 0 3px;
+  padding: 0 8px 0 4px;
   border-radius: 999px;
   background: var(--hover);
   color: var(--ink);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .grp-cat-chip:hover {
@@ -150,11 +150,11 @@
   margin: 0 -8px;
   height: 30px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.89286rem;
+  font-size: var(--text-md);
   color: var(--ink);
   text-align: left;
 }
@@ -172,20 +172,20 @@
 
 .grp-foot-note {
   margin: 0;
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
-  line-height: 1.55;
+  line-height: 1.5;
 }
 
 .grp-leave-btn {
   width: 100%;
   height: 30px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--danger);
 }
@@ -215,7 +215,7 @@
 }
 
 .grp-cat-stack > span {
-  margin-left: -5px;
+  margin-left: -6px;
   display: inline-flex;
 }
 
@@ -231,19 +231,19 @@
 
 .grp-modal-desc {
   margin: 0;
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
-  line-height: 1.55;
+  line-height: 1.5;
 }
 
 .grp-modal-sec {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 
 .grp-modal-sec-label {
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-3);
 }
@@ -251,7 +251,7 @@
 .grp-modal-list {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   max-height: 220px;
   overflow-x: hidden;
   overflow-y: auto;
@@ -260,17 +260,17 @@
 .grp-modal-empty {
   padding: 12px 8px;
   text-align: center;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
 }
 
 .grp-modal-row {
   width: 100%;
-  padding: 7px 9px;
-  border-radius: 8px;
+  padding: 8px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   text-align: left;
 }
 
@@ -290,7 +290,7 @@
 }
 
 .grp-modal-row-name {
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   font-weight: 500;
   color: var(--ink-strong);
   overflow: hidden;
@@ -299,7 +299,7 @@
 }
 
 .grp-modal-row-sub {
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   color: var(--ink-3);
 }
 
@@ -309,7 +309,7 @@
 }
 
 .grp-modal-err {
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--danger);
 }
 

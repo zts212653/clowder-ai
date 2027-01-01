@@ -9,7 +9,6 @@
 
 .grp-topbar-stack > .oc-heads {
   --oc-seat: var(--paper);
-  --oc-radius: var(--r-sm);
   --oc-step: 22px;
   align-self: stretch;
   height: auto;
@@ -17,6 +16,7 @@
 
 /* 头像之间只有 2px，干活的圈正好占满这道缝 */
 .grp-topbar-person > .oc-face {
+  border-radius: var(--r-sm);
   box-shadow: none;
 }
 
@@ -74,11 +74,11 @@
   gap: 6px;
   height: 26px;
   max-width: 240px;
-  padding: 0 9px 0 8px;
+  padding: 0 8px;
   border-radius: 999px;
   background: var(--blue-tint);
   color: var(--blue);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   flex-shrink: 1;
   min-width: 0;
@@ -92,12 +92,12 @@
 
 .grp-topbar-thread-btn {
   height: 28px;
-  padding: 0 9px;
-  border-radius: 7px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 0.85714rem;
+  gap: 4px;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-2);
   white-space: nowrap;
@@ -118,13 +118,13 @@
 .grp-topbar-thread-count {
   min-width: 16px;
   height: 16px;
-  padding: 0 4.5px;
+  padding: 0 4px;
   border-radius: 999px;
   background: var(--blue-tint);
   color: var(--blue);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 600;
-  line-height: 1;
+  line-height: 1.25;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -142,7 +142,7 @@
   }
 
   .chat-topbar:has(.grp-topbar-working, .grp-topbar-warn, .grp-topbar-stack) .chat-topbar-right {
-    gap: 5px;
+    gap: 4px;
   }
 
   .grp-topbar-working {
@@ -165,7 +165,7 @@
   }
 
   .grp-topbar-working {
-    padding: 0 7px;
+    padding: 0 8px;
   }
 
   .grp-topbar-working-text {
@@ -173,7 +173,7 @@
   }
 
   .grp-topbar-thread-btn {
-    padding: 0 7px;
+    padding: 0 8px;
   }
 
   .grp-topbar-thread-label {

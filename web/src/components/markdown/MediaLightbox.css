@@ -8,12 +8,12 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: 16px;
 }
 
 .md-lightbox-panel {
   background: var(--paper);
-  border-radius: 12px;
+  border-radius: var(--r-md);
   box-shadow: var(--shadow-pop);
   width: min(94vw, 1120px);
   max-height: 90vh;
@@ -34,7 +34,7 @@
 
 .md-lightbox-bar {
   height: 40px;
-  padding: 0 12px 0 14px;
+  padding: 0 12px 0 16px;
   border-bottom: 1px solid var(--hairline);
   display: flex;
   align-items: center;
@@ -51,7 +51,7 @@
 }
 
 .md-lightbox-title {
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--ink-strong);
   overflow: hidden;
@@ -70,7 +70,7 @@
   min-width: 46px;
   justify-content: center;
   font-family: var(--font-code);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -127,7 +127,7 @@
 .md-lightbox-iframe-wrap {
   flex: 1;
   min-height: 0;
-  padding: 14px;
+  padding: 12px;
 }
 
 .md-visual-iframe-full {

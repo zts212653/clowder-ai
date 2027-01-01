@@ -2,11 +2,11 @@
 
 .sys-short {
   align-self: center;
-  font-size: 0.85714rem;
-  line-height: 1.45;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   color: var(--ink-3);
   text-align: center;
-  padding: 1px 6px;
+  padding: 2px 6px;
   user-select: text;
   -webkit-user-select: text;
   cursor: auto;
@@ -15,12 +15,12 @@
 .sys-anchor {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   min-width: 0;
   padding: 2px 0;
-  font-size: 0.89286rem;
-  line-height: 1.48;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   color: var(--ink-3);
 }
 
@@ -69,7 +69,7 @@
 
 .sys-ico {
   flex-shrink: 0;
-  margin-top: 3px;
+  margin-top: calc((1.5em - 13px) / 2);
 }
 
 .sys-ico.is-ok {
@@ -99,7 +99,7 @@
 }
 
 .sys-anchor-primary {
-  font-weight: 550;
+  font-weight: 500;
   color: var(--ink-strong);
 }
 
@@ -111,9 +111,9 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
-  padding: 0 5px;
+  padding: 0 6px;
   margin-left: 4px;
   border-radius: 4px;
   white-space: nowrap;
@@ -134,9 +134,9 @@
   width: 100%;
   min-width: 0;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--subtle);
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   line-height: 1.5;
   color: var(--ink-2);
 }
@@ -154,14 +154,14 @@
 
 .sys-notice-title {
   color: var(--ink-strong);
-  font-weight: 550;
+  font-weight: 500;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
 .sys-notice-status {
   color: var(--danger);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .sys-notice-err {

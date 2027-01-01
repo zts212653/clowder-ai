@@ -4,7 +4,7 @@
   justify-content: center;
   flex-shrink: 0;
   color: var(--ink-3);
-  line-height: 1;
+  line-height: 1.25;
 }
 
 .msg-send-fail-btn {
@@ -19,9 +19,9 @@
   flex-shrink: 0;
   background: var(--danger-solid);
   color: #fff;
-  font-size: 0.85714rem;
-  font-weight: 700;
-  line-height: 1;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.25;
   cursor: pointer;
   transition: background 120ms ease, transform 100ms ease;
 }
@@ -29,7 +29,7 @@
 .msg-send-fail-btn.is-compact {
   width: 20px;
   height: 20px;
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
 }
 
 .msg-send-fail-btn:hover {
