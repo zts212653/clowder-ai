@@ -287,8 +287,14 @@ func TestClaudePassiveHostOnlyAndRateLimitKeepsTimestamp(t *testing.T) {
 			first = *a.Quota.ReadAt
 		}
 	}
+	var notified []AccountView
+	m.SetQuotaObserver(func(_ context.Context, batch []AccountView) { notified = append(notified, batch...) })
 	active := true
 	observe(clowderruntime.ClaudeRateLimitInfo{IsUsingOverage: &active})
+	if len(notified) != 1 || notified[0].Quota == nil || len(notified[0].Quota.Windows) != 0 {
+		t.Fatalf("event without a reading must notify without windows to record: %+v", notified)
+	}
+	m.SetQuotaObserver(nil)
 	for _, a := range m.Snapshot().Accounts {
 		if a.ID == host.ID && (a.Quota == nil || len(a.Quota.Windows) != 2 || a.Quota.Windows[1].Display == "") {
 			t.Fatal("overage not visible")

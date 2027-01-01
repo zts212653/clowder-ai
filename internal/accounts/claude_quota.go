@@ -276,6 +276,9 @@ func (m *Manager) observeClaudeRateLimit(owner string, info clowderruntime.Claud
 	if err == nil && notify != nil {
 		sample := toAccountView(v.Accounts[i], true, q)
 		sample.Quota = &q
+		if info.RateLimitType == "" {
+			sample.Quota = &AccountQuota{} // signals login recovery without recording the old reading as a new trend point
+		}
 		notify(context.Background(), []AccountView{sample})
 	}
 }
