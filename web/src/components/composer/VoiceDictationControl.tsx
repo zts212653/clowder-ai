@@ -178,7 +178,7 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
       else setNotice(L("未听清语音，草稿未改动", "No speech detected; draft unchanged"));
     } catch (e) {
       if (owns(ac) && (e as Error).name !== "AbortError" && scopeRef.current === startScope) {
-        if ((e as Error).name === "TimeoutError") { setError(L("\\u8bed\\u97f3\\u8f6c\\u5199\\u8d85\\u65f6\\uff0c\\u8bf7\\u91cd\\u8bd5", "Voice transcription timed out")); return; }
+        if ((e as Error).name === "TimeoutError") { setError(L("语音转写超时，请重试", "Voice transcription timed out")); return; }
         setError((e as Error).message || L("语音转写失败", "Transcription failed"));
       }
     } finally {
