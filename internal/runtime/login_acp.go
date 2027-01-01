@@ -115,7 +115,8 @@ func dialACPAuthConn(
 ) (*jsonrpcConn, []acpAuthMethod, error) {
 	dialAndInit := func(callArgs []string) (*jsonrpcConn, []acpAuthMethod, error) {
 		conn, err := startJSONRPCConn(ctx, binPath, callArgs, homeDir, env, nil, jsonrpcHandlers{
-			OnStderr: f.ingestACPChunk,
+			OnNotification: f.ingestACPNotification,
+			OnStderr:       f.ingestACPChunk,
 		})
 		if err != nil {
 			return nil, nil, err
@@ -221,13 +222,28 @@ func (f *loginFlow) ingestACPChunk(chunk string) {
 
 	shimURL, _ := parseAuthURL(full)
 	if shimURL != "" {
-		f.shimIntercepted = true
-		f.snap.BrowserLaunched = false
-		if f.snap.AuthURL == "" || len(shimURL) > len(f.snap.AuthURL) {
-			f.snap.AuthURL = shimURL
-		}
-		if f.snap.Status == "starting" {
-			f.snap.Status = "waiting"
+		f.recordInterceptedAuthURLLocked(shimURL)
+	}
+}
+
+func (f *loginFlow) ingestACPNotification(method string, params json.RawMessage) bool {
+	if len(params) == 0 || !strings.Contains(strings.ToLower(method), "auth") {
+		return false
+	}
+	var payload struct {
+		AuthURL  string `json:"authUrl"`
+		AuthURL2 string `json:"auth_url"`
+		URL      string `json:"url"`
+	}
+	if json.Unmarshal(params, &payload) != nil {
+		return false
+	}
+	for _, cand := range []string{payload.AuthURL, payload.AuthURL2, payload.URL} {
+		u := strings.TrimSpace(cand)
+		if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+			f.recordInterceptedAuthURL(u)
+			break
 		}
 	}
+	return false
 }

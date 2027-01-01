@@ -186,12 +186,19 @@ func (m *LoginManager) StartWithOptions(adapterID, methodID string, opts LoginSt
 	} else {
 		env = WithAgyAutoUpdateDisabledIfAgy(binPath, env)
 	}
-	homeDir, _ := os.UserHomeDir()
+	workDir, _ := os.UserHomeDir()
+	// When isolated login overrides HOME to a dedicated temp dir, run the login CLI
+	// there too so project-scoped configs under host $HOME cannot leak into auth.
+	if isoHome := strings.TrimSpace(extra["HOME"]); isoHome != "" {
+		if st, statErr := os.Stat(isoHome); statErr == nil && st.IsDir() {
+			workDir = isoHome
+		}
+	}
 
 	if strings.TrimSpace(chosen.ACPAuthMethod) != "" {
-		return m.startACPLoginFlow(ctx, cancel, adapterID, spec, binPath, homeDir, chosen, env, shimDir, opts), nil
+		return m.startACPLoginFlow(ctx, cancel, adapterID, spec, binPath, workDir, chosen, env, shimDir, opts), nil
 	}
-	return m.startCLILoginFlow(ctx, cancel, adapterID, spec, binPath, homeDir, chosen, env, shimDir, opts)
+	return m.startCLILoginFlow(ctx, cancel, adapterID, spec, binPath, workDir, chosen, env, shimDir, opts)
 }
 
 func (m *LoginManager) resolveLoginTarget(adapterID, methodID string) (AdapterSpec, string, AuthMethodSpec, error) {

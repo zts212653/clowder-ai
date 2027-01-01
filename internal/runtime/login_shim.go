@@ -82,12 +82,24 @@ func (f *loginFlow) syncCapturedShimURL() {
 	if latest == "" {
 		return
 	}
+	f.recordInterceptedAuthURL(latest)
+}
+
+func (f *loginFlow) recordInterceptedAuthURL(rawURL string) {
+	u := strings.TrimSpace(rawURL)
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		return
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.recordInterceptedAuthURLLocked(u)
+}
+
+func (f *loginFlow) recordInterceptedAuthURLLocked(u string) {
 	f.shimIntercepted = true
 	f.snap.BrowserLaunched = false
-	if f.snap.AuthURL == "" || len(latest) > len(f.snap.AuthURL) {
-		f.snap.AuthURL = latest
+	if f.snap.AuthURL == "" || len(u) > len(f.snap.AuthURL) {
+		f.snap.AuthURL = u
 	}
 	if f.snap.Status == "starting" {
 		f.snap.Status = "waiting"

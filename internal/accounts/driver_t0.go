@@ -83,21 +83,6 @@ func qwenDriver() AccountDriver {
 	}
 }
 
-func codebuddyDriver() AccountDriver {
-	return fileBackedDriver{
-		id:               AdapterCodeBuddy,
-		tokenLabel:       "CodeBuddy API Key / credentials.json",
-		tokenPlaceholder: "cb_...",
-		tokenHint:        "粘贴 CODEBUDDY_API_KEY 或使用上方微信 / Google / GitHub 登录。",
-		hostDirFn:        func(m *Manager) string { return m.codebuddyConfigDirFn() },
-		configDirEnv:     "CODEBUDDY_CONFIG_DIR",
-		credFile:         "credentials.json",
-		tokenEnv:         "CODEBUDDY_API_KEY",
-		stripEnv:         []string{"CODEBUDDY_API_KEY", "CODEBUDDY_AUTH_TOKEN"},
-		symlinkItems:     []string{"CODEBUDDY.md", "CODEBUDDY.mdc", ".mcp.json", "mcp.json", "skills", "settings.json"},
-	}
-}
-
 func traeDriver() AccountDriver {
 	return fileBackedDriver{
 		id:               AdapterTrae,
@@ -277,11 +262,6 @@ func (d fileBackedDriver) PrepareRuntime(_ context.Context, m *Manager, acc Acco
 			env := map[string]string{d.tokenEnv: strings.TrimSpace(key)}
 			for _, extra := range d.extraTokenEnvs {
 				env[extra] = strings.TrimSpace(key)
-			}
-			if d.id == AdapterCodeBuddy {
-				if ie, ok := obj["internetEnvironment"].(string); ok && strings.TrimSpace(ie) != "" {
-					env["CODEBUDDY_INTERNET_ENVIRONMENT"] = strings.TrimSpace(ie)
-				}
 			}
 			return env, append([]string(nil), d.stripEnv...), nil, nil
 		}

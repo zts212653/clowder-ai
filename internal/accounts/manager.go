@@ -102,6 +102,7 @@ type Manager struct {
 	cursorConfigDirFn    func() string
 	qwenHomeFn           func() string
 	codebuddyConfigDirFn func() string
+	codebuddyAuthPathFn  func() string
 	traeHomeFn           func() string
 	traeCLIHomeFn        func() string
 	codeartsConfigDirFn  func() string
@@ -194,6 +195,7 @@ func NewManager(vaultPath string) *Manager {
 		cursorConfigDirFn:    defaultCursorConfigDir,
 		qwenHomeFn:           defaultQwenHome,
 		codebuddyConfigDirFn: defaultCodeBuddyConfigDir,
+		codebuddyAuthPathFn:  defaultCodeBuddyAuthPath,
 		traeHomeFn:           defaultTraeHome,
 		traeCLIHomeFn:        defaultTraeCLIHome,
 		codeartsConfigDirFn:  defaultCodeArtsConfigDir,

@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -88,12 +89,44 @@ type acpConfigOptionItem struct {
 	Options     []acpSelectChoice `json:"options"`
 }
 
+type acpScalarString string
+
+func (s *acpScalarString) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*s = ""
+		return nil
+	}
+	var str string
+	if json.Unmarshal(trimmed, &str) == nil {
+		*s = acpScalarString(str)
+		return nil
+	}
+	*s = acpScalarString(trimmed)
+	return nil
+}
+
 type acpConfigOption struct {
 	ID           string                `json:"id"`
 	Name         string                `json:"name"`
 	Category     string                `json:"category"`
 	CurrentValue string                `json:"currentValue"`
 	Options      []acpConfigOptionItem `json:"options"`
+}
+
+// UnmarshalJSON decodes currentValue via acpScalarString so boolean ACP options
+// (such as CodeBuddy's `_codebuddy.ai/multitask`) never fail session metadata decoding.
+func (o *acpConfigOption) UnmarshalJSON(data []byte) error {
+	type alias acpConfigOption
+	aux := struct {
+		*alias
+		CurrentValue acpScalarString `json:"currentValue"`
+	}{alias: (*alias)(o)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	o.CurrentValue = string(aux.CurrentValue)
+	return nil
 }
 
 type acpFlatModel struct {

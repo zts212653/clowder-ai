@@ -108,6 +108,9 @@ func TestAllExtraDriversRoundTripSwitch(t *testing.T) {
 	m.cursorConfigDirFn = func() string { return filepath.Join(tmp, "cursor") }
 	m.qwenHomeFn = func() string { return filepath.Join(tmp, "qwen") }
 	m.codebuddyConfigDirFn = func() string { return filepath.Join(tmp, "codebuddy") }
+	m.codebuddyAuthPathFn = func() string {
+		return filepath.Join(tmp, "codebuddy", clowderruntime.CodeBuddyAuthFileName)
+	}
 	m.traeHomeFn = func() string { return filepath.Join(tmp, "trae") }
 	m.traeCLIHomeFn = func() string { return filepath.Join(tmp, "trae", "cli") }
 	m.codeartsConfigDirFn = func() string { return filepath.Join(tmp, "codearts") }
@@ -256,6 +259,9 @@ func TestAllBuiltinHarnessesPrepareAccountRuntime(t *testing.T) {
 	m.cursorConfigDirFn = func() string { return filepath.Join(tmp, "cursor") }
 	m.qwenHomeFn = func() string { return filepath.Join(tmp, "qwen") }
 	m.codebuddyConfigDirFn = func() string { return filepath.Join(tmp, "codebuddy") }
+	m.codebuddyAuthPathFn = func() string {
+		return filepath.Join(tmp, "codebuddy", clowderruntime.CodeBuddyAuthFileName)
+	}
 	m.traeHomeFn = func() string { return filepath.Join(tmp, "trae") }
 	m.traeCLIHomeFn = func() string { return filepath.Join(tmp, "trae", "cli") }
 	m.codeartsConfigDirFn = func() string { return filepath.Join(tmp, "codearts") }

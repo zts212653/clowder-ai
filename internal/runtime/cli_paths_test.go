@@ -119,3 +119,21 @@ func TestDefaultSessionScanDirsIncludesAccountProfilesAndHostHome(t *testing.T) 
 		t.Fatalf("expected ExtraAntigravityDirs=[%q], got %v", agyProfileBrain, dirs.ExtraAntigravityDirs)
 	}
 }
+
+func TestCodeBuddyAuthPathForGOOS(t *testing.T) {
+	t.Parallel()
+	home := filepath.Join(t.TempDir(), "u")
+	cases := []struct {
+		goos string
+		want string
+	}{
+		{"darwin", filepath.Join(home, "Library", "Application Support", "CodeBuddyExtension", "Data", "Public", "auth", CodeBuddyAuthFileName)},
+		{"windows", filepath.Join(home, "AppData", "Local", "CodeBuddyExtension", "Data", "Public", "auth", CodeBuddyAuthFileName)},
+		{"linux", filepath.Join(home, ".local", "share", "CodeBuddyExtension", "Data", "Public", "auth", CodeBuddyAuthFileName)},
+	}
+	for _, tc := range cases {
+		if got := codeBuddyAuthPathForGOOS(home, tc.goos); got != tc.want {
+			t.Errorf("codeBuddyAuthPathForGOOS(%q) = %q, want %q", tc.goos, got, tc.want)
+		}
+	}
+}

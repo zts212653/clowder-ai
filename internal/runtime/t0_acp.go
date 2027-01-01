@@ -356,23 +356,125 @@ func checkQwenAuth(ctx context.Context, _ string) AuthStatus {
 	return AuthStatus{State: AuthStateLoggedOut, Detail: "未登录"}
 }
 
+// CodeBuddyAuthSession captures the parsed identity and OAuth token fields from
+// CodeBuddy CLI's native Tencent-Cloud.coding-copilot.info session file.
+type CodeBuddyAuthSession struct {
+	UID              string
+	Nickname         string
+	EnterpriseID     string
+	EnterpriseName   string
+	PhoneNumber      string
+	AccessToken      string
+	RefreshToken     string
+	Domain           string
+	InternetEnv      string
+	ExpiresAt        int64
+	RefreshExpiresAt int64
+}
+
+// CodeBuddyInternetEnvForDomain maps a CodeBuddy session auth.domain to its
+// CODEBUDDY_INTERNET_ENVIRONMENT value (matching CodeBuddy CLI's product.json).
+func CodeBuddyInternetEnvForDomain(domain string) string {
+	host := strings.ToLower(strings.TrimSpace(domain))
+	if host == "" {
+		return ""
+	}
+	if i := strings.Index(host, "://"); i >= 0 {
+		host = host[i+3:]
+	}
+	if i := strings.IndexAny(host, "/:?#"); i >= 0 {
+		host = host[:i]
+	}
+	switch host {
+	case "copilot.tencent.com", "staging-copilot.tencent.com",
+		"www.codebuddy.cn", "staging.codebuddy.cn",
+		"www.workbuddy.cn", "staging.workbuddy.cn":
+		return "internal"
+	case "www.codebuddy.ai", "staging-codebuddy.tencent.com":
+		return "external"
+	case "tencent.sso.copilot.tencent.com", "tencent.sso.copilot-staging.tencent.com",
+		"tencent.sso.codebuddy.cn", "tencent.staging-sso.codebuddy.cn":
+		return "ioa"
+	}
+	switch {
+	case strings.HasSuffix(host, ".sso.copilot.tencent.com"),
+		strings.HasSuffix(host, ".sso.copilot-staging.tencent.com"),
+		strings.HasSuffix(host, ".copilot.qq.com"),
+		strings.HasSuffix(host, ".copilot-staging.qq.com"):
+		return "cloudhosted"
+	case strings.HasSuffix(host, ".codebuddy.cn"), strings.HasSuffix(host, ".workbuddy.cn"):
+		return "internal"
+	case strings.HasSuffix(host, ".codebuddy.ai"):
+		return "external"
+	default:
+		return ""
+	}
+}
+
+// ParseCodeBuddyAuthSession decodes CodeBuddy CLI's native auth session JSON.
+func ParseCodeBuddyAuthSession(raw []byte) (CodeBuddyAuthSession, bool) {
+	cleaned := bytes.TrimSpace(StripJSONC(raw))
+	if len(cleaned) == 0 {
+		return CodeBuddyAuthSession{}, false
+	}
+	var doc struct {
+		Account struct {
+			UID            string `json:"uid"`
+			Nickname       string `json:"nickname"`
+			EnterpriseID   string `json:"enterpriseId"`
+			EnterpriseName string `json:"enterpriseName"`
+			PhoneNumber    string `json:"phoneNumber"`
+		} `json:"account"`
+		Auth struct {
+			AccessToken      string `json:"accessToken"`
+			RefreshToken     string `json:"refreshToken"`
+			Domain           string `json:"domain"`
+			ExpiresAt        int64  `json:"expiresAt"`
+			RefreshExpiresAt int64  `json:"refreshExpiresAt"`
+		} `json:"auth"`
+	}
+	if json.Unmarshal(cleaned, &doc) != nil {
+		return CodeBuddyAuthSession{}, false
+	}
+	access := strings.TrimSpace(doc.Auth.AccessToken)
+	refresh := strings.TrimSpace(doc.Auth.RefreshToken)
+	if access == "" && refresh == "" {
+		return CodeBuddyAuthSession{}, false
+	}
+	dom := strings.TrimSpace(doc.Auth.Domain)
+	return CodeBuddyAuthSession{
+		UID:              strings.TrimSpace(doc.Account.UID),
+		Nickname:         strings.TrimSpace(doc.Account.Nickname),
+		EnterpriseID:     strings.TrimSpace(doc.Account.EnterpriseID),
+		EnterpriseName:   strings.TrimSpace(doc.Account.EnterpriseName),
+		PhoneNumber:      strings.TrimSpace(doc.Account.PhoneNumber),
+		AccessToken:      access,
+		RefreshToken:     refresh,
+		Domain:           dom,
+		InternetEnv:      CodeBuddyInternetEnvForDomain(dom),
+		ExpiresAt:        doc.Auth.ExpiresAt,
+		RefreshExpiresAt: doc.Auth.RefreshExpiresAt,
+	}, true
+}
+
 func checkCodeBuddyAuth(ctx context.Context, _ string) AuthStatus {
 	getenv := probeGetenv(ctx)
 	if envKey := firstEnvPresent(getenv, "CODEBUDDY_API_KEY", "CODEBUDDY_AUTH_TOKEN"); envKey != "" {
 		return AuthStatus{State: AuthStateLoggedIn, Account: envKey}
 	}
-	dir := codebuddyConfigDir(getenv)
-	if dir == "" {
-		return AuthStatus{State: AuthStateUnknown}
-	}
-	if raw, err := os.ReadFile(filepath.Join(dir, "credentials.json")); err == nil && len(bytes.TrimSpace(raw)) > 0 {
-		var doc map[string]any
-		if json.Unmarshal(raw, &doc) == nil && extractStringField(doc, "apiKey", "api_key", "accessToken", "access_token", "token") != "" {
-			return AuthStatus{State: AuthStateLoggedIn, Account: extractStringField(doc, "email", "username", "user")}
+	if authPath := codebuddyAuthPath(getenv); authPath != "" {
+		if _, err := os.Stat(authPath + ".logged-out"); err == nil {
+			return AuthStatus{State: AuthStateLoggedOut, Detail: "未登录"}
 		}
-	}
-	if entries, err := os.ReadDir(filepath.Join(dir, "local_storage")); err == nil && len(entries) > 0 {
-		return AuthStatus{State: AuthStateLoggedIn}
+		if raw, err := os.ReadFile(authPath); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+			if sess, ok := ParseCodeBuddyAuthSession(raw); ok {
+				account := sess.Nickname
+				if account == "" {
+					account = sess.UID
+				}
+				return AuthStatus{State: AuthStateLoggedIn, Account: account}
+			}
+		}
 	}
 	return AuthStatus{State: AuthStateLoggedOut, Detail: "未登录"}
 }
