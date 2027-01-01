@@ -398,10 +398,14 @@ test("MobileTimelineView renders Scheme A silent bubbles, merged peer headers, p
       const rowHtml = renderToStaticMarkup(React.createElement(ChatTimelineProvider, { ...desktopProps, env }, row));
       return [...rowHtml.matchAll(/<(?:button type="button"|span) class="msg-(?:speaker-avatar|sender)[^"]*" title="([^"]+)"/g)].map((hit) => hit[1]);
     };
+    const myCliMsg = groupCatMsg("c2", 6, atMin(-1), "dev-me", "我", "斑斑", "用命令发到群里。");
+    const withMe = (cats: CatGroupMember["cats"]) => [...groupMembers, { deviceId: "dev-me", displayName: "我", cats }];
     const mentionCases: [string, Message, Partial<CatGroupView> | null, string][] = [
       ["peer human", peerMsg1, {}, "点击 @chenkehao"],
       ["peer cat", remoteCatMsg, {}, "点击 @Landy/海盐"],
       ["my cat", agentMsg, {}, "点击 @斑斑"],
+      ["my cat via CLI send", myCliMsg, { members: withMe([{ id: "banban", name: "斑斑" }]) }, "点击 @斑斑"],
+      ["my cat via CLI send, since removed", myCliMsg, { members: withMe([]), myCatIds: [] }, "这只猫不在群聊内"],
       ["peer cat in 1:1", remoteCatMsg, { isDirect: true }, "点击 @Landy/海盐"],
       ["peer human in 1:1", peerMsg1, { isDirect: true }, ""],
       ["peer cat that left", remoteCatMsg, { members: groupMembers.slice(0, 1) }, "这只猫不在群聊内"],

@@ -257,8 +257,9 @@ function attachGlobalTooltipListeners(
     activateTarget(target, true);
   };
 
-  const onFocusOut = () => {
-    if (refs.activeElRef.current) hideTooltip(true);
+  const onFocusOut = (e: FocusEvent) => {
+    // Blurring something else (e.g. the composer) must not drop the tooltip under the pointer.
+    if (e.target instanceof Node && refs.activeElRef.current?.contains(e.target)) hideTooltip(true);
   };
 
   const onPointerDown = (e: PointerEvent) => {
