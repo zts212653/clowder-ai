@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type switchLog struct {
@@ -412,5 +414,239 @@ func TestConcurrentSaveImportedAndSwitchDoNotShareLiveIDsMap(t *testing.T) {
 	}
 	if importOK.Load() == 0 {
 		t.Fatal("expected at least one successful concurrent saveImportedAccount")
+	}
+}
+
+func TestJSONRawEqualSemantic(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		a, b string
+		want bool
+	}{
+		{"html_escaped_vs_raw", `{"url":"https://a.test/?x=1\u0026y=2\u003c3\u003e4"}`, `{"url":"https://a.test/?x=1&y=2<3>4"}`, true},
+		{"reordered_keys_and_whitespace", "{\n  \"b\": 2,\n  \"a\": \"x&y\"\n}", `{"a":"x\u0026y","b":2}`, true},
+		{"different_int64_precision", `{"id":9007199254740993}`, `{"id":9007199254740992}`, false},
+		{"trailing_garbage_rejected", `{"a":1} trailing`, `{"a":1}`, false},
+		{"null_vs_empty", `null`, ``, false},
+		{"both_empty", `   `, ``, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := jsonRawEqual(json.RawMessage(tc.a), json.RawMessage(tc.b)); got != tc.want {
+				t.Fatalf("jsonRawEqual(%s, %s) = %v, want %v", tc.a, tc.b, got, tc.want)
+			}
+		})
+	}
+}
+
+func newCountedCodeBuddyManager(t *testing.T, vaultPath, cbDir, cbAuth string, seedVault bool) (*Manager, *atomic.Int32, *switchLog) {
+	t.Helper()
+	m, _, _, _ := newIsolatedTestManager(t)
+	t.Cleanup(m.Close)
+	if vaultPath != "" {
+		m.vaultPath = vaultPath
+	}
+	m.codebuddyConfigDirFn = func() string { return cbDir }
+	m.codebuddyAuthPathFn = func() string { return cbAuth }
+	if seedVault {
+		if err := m.writeVaultLocked(VaultFile{Version: 1, ProvidersSeeded: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var writes atomic.Int32
+	origWrite := m.writeVaultFn
+	m.writeVaultFn = func(path string, data []byte, perm os.FileMode) error {
+		writes.Add(1)
+		return origWrite(path, data, perm)
+	}
+	var log switchLog
+	m.OnSwitch(log.add)
+	return m, &writes, &log
+}
+
+func TestSyncLiveHTMLCharsIdempotentAndLegacyEscapedVault(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cbDir := filepath.Join(t.TempDir(), "codebuddy")
+	cbAuth := filepath.Join(cbDir, "auth.json")
+	m, writes, log := newCountedCodeBuddyManager(t, "", cbDir, cbAuth, true)
+
+	hostAuth := `{"account":{"uid":"uid-html-1","nickname":"Alice","avatar":"https://cdn.example.com/a?x=1&y=2&tag=<ok>"},"auth":{"accessToken":"cb-tok-1","refreshToken":"cb-ref-1","domain":"www.codebuddy.cn","expiresAt":4102444800000}}`
+	writeTestFile(t, cbAuth, []byte(hostAuth))
+
+	if snap := m.List(ctx); len(snap.Accounts) != 1 || !snap.Accounts[0].Active || writes.Load() != 1 {
+		t.Fatalf("first sync got accounts=%+v writes=%d, want 1 active & 1 write", snap.Accounts, writes.Load())
+	}
+	log.want(t, SwitchEvent{Adapter: AdapterCodeBuddy, Reason: SwitchReasonCredentialRefresh})
+
+	diskRaw, err := os.ReadFile(m.vaultPath)
+	if err != nil {
+		t.Fatalf("read vault: %v", err)
+	}
+	for _, esc := range []string{`\u0026`, `\u003c`, `\u003e`} {
+		if strings.Contains(string(diskRaw), esc) {
+			t.Fatalf("vault file contains HTML-escaped %s:\n%s", esc, string(diskRaw))
+		}
+	}
+
+	m.ListFresh(ctx)
+	m.ListFresh(ctx)
+	if got := writes.Load(); got != 1 {
+		t.Fatalf("vault writes after repeated ListFresh = %d, want 1", got)
+	}
+	log.want(t)
+
+	// Legacy vault with \u0026/\u003c/\u003e must reload and sync with 0 writes and 0 SwitchEvents.
+	legacyDisk := strings.NewReplacer("&", `\u0026`, "<", `\u003c`, ">", `\u003e`).Replace(string(diskRaw))
+	writeTestFile(t, m.vaultPath, []byte(legacyDisk))
+
+	m2, writes2, log2 := newCountedCodeBuddyManager(t, m.vaultPath, cbDir, cbAuth, false)
+	if snap2 := m2.List(ctx); len(snap2.Accounts) != 1 || !snap2.Accounts[0].Active {
+		t.Fatalf("legacy vault reload lost active account: %+v", snap2.Accounts)
+	}
+	m2.ListFresh(ctx)
+	if got := writes2.Load(); got != 0 {
+		t.Fatalf("legacy vault writes = %d, want 0", got)
+	}
+	log2.want(t)
+}
+
+type blockingReadLiveDriver struct {
+	AccountDriver
+	calls   atomic.Int32
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (d *blockingReadLiveDriver) ReadLive(ctx context.Context, m *Manager) ([]Account, string) {
+	if d.calls.Add(1) == 1 {
+		close(d.entered)
+	}
+	<-d.release
+	return d.AccountDriver.ReadLive(ctx, m)
+}
+
+func TestListConcurrentLiveProbeCoalescing(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cbDir := filepath.Join(t.TempDir(), "codebuddy")
+	cbAuth := filepath.Join(cbDir, "auth.json")
+	m, writes, log := newCountedCodeBuddyManager(t, "", cbDir, cbAuth, true)
+	writeTestFile(t, cbAuth, []byte(`{"account":{"uid":"uid-coal-1","nickname":"Coal"},"auth":{"accessToken":"cb-tok-c","refreshToken":"cb-ref-c","domain":"www.codebuddy.cn","expiresAt":4102444800000}}`))
+
+	drv := &blockingReadLiveDriver{AccountDriver: m.drivers[AdapterCodeBuddy], entered: make(chan struct{}), release: make(chan struct{})}
+	m.drivers[AdapterCodeBuddy] = drv
+
+	const callers = 6
+	var wg sync.WaitGroup
+	snaps := make([]ListSnapshot, callers)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		snaps[0] = m.List(ctx)
+	}()
+	select {
+	case <-drv.entered:
+	case <-time.After(2 * time.Second):
+		close(drv.release)
+		t.Fatal("timed out waiting for first List to enter ReadLive")
+	}
+	for i := 1; i < callers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			snaps[idx] = m.List(ctx)
+		}(i)
+	}
+	time.Sleep(30 * time.Millisecond)
+	close(drv.release)
+	wg.Wait()
+
+	for i, s := range snaps {
+		if len(s.Accounts) != 1 || !s.Accounts[0].Active {
+			t.Fatalf("caller %d got accounts %+v, want 1 active", i, s.Accounts)
+		}
+	}
+	if drv.calls.Load() != 1 || writes.Load() != 1 {
+		t.Fatalf("concurrent List calls=%d writes=%d, want 1/1", drv.calls.Load(), writes.Load())
+	}
+	log.want(t, SwitchEvent{Adapter: AdapterCodeBuddy, Reason: SwitchReasonCredentialRefresh})
+}
+
+func TestProviderSyncPreservesLegacyEscapedHostAuthIDs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	adapterStats := func(snap ListSnapshot, adapter string) (count int, activeID string) {
+		for _, a := range snap.Accounts {
+			if a.Adapter == adapter {
+				count++
+				if a.Active {
+					activeID = a.ID
+				}
+			}
+		}
+		return count, activeID
+	}
+	cases := []struct {
+		name    string
+		adapter string
+		req     CreateAPIProviderRequest
+		pathFn  func(*Manager) string
+	}{
+		{
+			name:    "opencode_legacy_query_url",
+			adapter: AdapterOpenCode,
+			req: CreateAPIProviderRequest{
+				Name: "Custom GW", Preset: "custom",
+				BaseURL: "https://gw.example.test/v1?region=cn&tenant=team",
+				APIKey:  "sk-gw-123456", Targets: map[string]bool{AdapterOpenCode: true},
+			},
+			pathFn: func(m *Manager) string { return m.opencodeAuthPathFn() },
+		},
+		{
+			name:    "pi_api_key_with_ampersand",
+			adapter: AdapterPi,
+			req: CreateAPIProviderRequest{
+				Name: "Pi Custom", Preset: "custom",
+				BaseURL: "https://api.example.test/v1",
+				APIKey:  "fixture&example", Targets: map[string]bool{AdapterPi: true},
+			},
+			pathFn: func(m *Manager) string { return filepath.Join(m.piAgentDirFn(), "auth.json") },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, tmp := newIsolatedProviderManager(t)
+			t.Cleanup(m.Close)
+			m.opencodeDBPathFn = func() string { return filepath.Join(tmp, "opencode", "opencode.db") }
+			if _, err := m.CreateProvider(ctx, tc.req); err != nil {
+				t.Fatalf("CreateProvider seed: %v", err)
+			}
+			authPath := tc.pathFn(m)
+			legacyBytes, err := json.MarshalIndent(readJSONObjectFile(authPath), "", "  ")
+			if err != nil {
+				t.Fatalf("marshal legacy host auth: %v", err)
+			}
+			writeTestFile(t, authPath, append(legacyBytes, '\n'))
+
+			_, beforeID := adapterStats(m.ListFresh(ctx), tc.adapter)
+			if beforeID == "" {
+				t.Fatalf("expected active %s account before unrelated provider sync", tc.adapter)
+			}
+			var log switchLog
+			m.OnSwitch(log.add)
+			if _, err := m.CreateProvider(ctx, CreateAPIProviderRequest{
+				Name: "Unrelated", Preset: "custom", BaseURL: "https://other.example.test/v1", APIKey: "sk-other-123456",
+			}); err != nil {
+				t.Fatalf("CreateProvider unrelated: %v", err)
+			}
+			count, activeID := adapterStats(m.ListFresh(ctx), tc.adapter)
+			if count != 1 || activeID != beforeID {
+				t.Fatalf("%s accounts after unrelated CreateProvider: count=%d activeID=%q, want 1/%q", tc.adapter, count, activeID, beforeID)
+			}
+			log.want(t)
+		})
 	}
 }

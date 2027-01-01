@@ -499,10 +499,6 @@ func cloneRaw(b []byte) json.RawMessage {
 	return json.RawMessage(out)
 }
 
-func rawEqual(a, b []byte) bool {
-	return bytes.Equal(bytes.TrimSpace(a), bytes.TrimSpace(b))
-}
-
 func readFileTrimmed(path string) ([]byte, bool) {
 	raw, err := os.ReadFile(path)
 	if err != nil {

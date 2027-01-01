@@ -221,7 +221,7 @@ func (grokDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, isAct
 		refreshed = true
 		if fresh, freshRaw, fok := refreshGrokAccountAuth(ctx, m, acc, isActive); fok {
 			cred = fresh
-			if !rawEqual(freshRaw, acc.Auth) {
+			if !jsonRawEqual(freshRaw, acc.Auth) {
 				updatedAuth = freshRaw
 			}
 		}
@@ -233,7 +233,7 @@ func (grokDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, isAct
 	if status == http.StatusUnauthorized && !refreshed {
 		if fresh, freshRaw, fok := refreshGrokAccountAuth(ctx, m, acc, isActive); fok && fresh.Key != "" {
 			cred = fresh
-			if !rawEqual(freshRaw, acc.Auth) {
+			if !jsonRawEqual(freshRaw, acc.Auth) {
 				updatedAuth = freshRaw
 			}
 			st, status, fetchErr = clowderruntime.FetchGrokBilling(reqCtx, m.httpClient, m.grokBaseURL, cred.Key)
@@ -332,7 +332,7 @@ func (grokDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, pro
 	origAuth := cloneRaw(rawAuth)
 	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
 		latest, ok := readFileTrimmed(authPath)
-		if !ok || rawEqual(latest, origAuth) {
+		if !ok || jsonRawEqual(latest, origAuth) {
 			return nil, nil, false
 		}
 		return latest, nil, true

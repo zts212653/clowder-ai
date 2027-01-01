@@ -252,11 +252,10 @@ func (m *Manager) writeClaudeSettingsToken(claudeDir, token string) error {
 		envMap["CLAUDE_CODE_OAUTH_TOKEN"] = strings.TrimSpace(token)
 		doc["env"] = envMap
 	}
-	out, err := json.MarshalIndent(doc, "", "  ")
+	out, err := marshalJSONIndent(doc)
 	if err != nil {
 		return err
 	}
-	out = append(out, '\n')
 	return writeFileAtomic(path, out, 0o600)
 }
 
@@ -379,11 +378,10 @@ func (m *Manager) writeClaudeOAuthLive(ctx context.Context, claudeDir string, au
 		dec.UseNumber()
 		if err := dec.Decode(&acctObj); err == nil {
 			doc["oauthAccount"] = acctObj
-			out, err := json.MarshalIndent(doc, "", "  ")
+			out, err := marshalJSONIndent(doc)
 			if err != nil {
 				return err
 			}
-			out = append(out, '\n')
 			if err := writeFileAtomic(pPath, out, 0o600); err != nil {
 				return fmt.Errorf("write .claude.json: %w", err)
 			}
@@ -674,8 +672,8 @@ func copyClaudeSettingsWithoutToken(hostDir, profileDir string) {
 			doc["env"] = envMap
 		}
 	}
-	if out, err := json.MarshalIndent(doc, "", "  "); err == nil {
-		_ = writeFileAtomic(filepath.Join(profileDir, "settings.json"), append(out, '\n'), 0o600)
+	if out, err := marshalJSONIndent(doc); err == nil {
+		_ = writeFileAtomic(filepath.Join(profileDir, "settings.json"), out, 0o600)
 	}
 }
 
@@ -717,9 +715,9 @@ func mergeClaudeProfileJSON(hostProfilePath, dstProfilePath string, accProfile [
 	if len(doc) == 0 {
 		return nil
 	}
-	out, err := json.MarshalIndent(doc, "", "  ")
+	out, err := marshalJSONIndent(doc)
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(dstProfilePath, append(out, '\n'), 0o600)
+	return writeFileAtomic(dstProfilePath, out, 0o600)
 }

@@ -7,10 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"flag"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +60,7 @@ type Manager struct {
 	capsCacheTTL           time.Duration
 	liveSyncedAt           time.Time
 	liveSyncSpecSig        string
+	liveProbeFlight        chan struct{}
 	cachedLiveIDs          map[string]string
 	lastConfirmedActiveIDs map[string]string
 	cachedDismissedLive    map[string]int
@@ -481,15 +484,25 @@ func (m *Manager) readVaultLocked() VaultFile {
 	return v
 }
 
+func marshalJSONIndent(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 func (m *Manager) writeVaultLocked(v VaultFile) error {
 	if m.vaultPath == "" {
 		return nil
 	}
-	out, err := json.MarshalIndent(v, "", "  ")
+	out, err := marshalJSONIndent(v)
 	if err != nil {
 		return err
 	}
-	out = append(out, '\n')
 	if err := m.writeVaultFn(m.vaultPath, out, 0o600); err != nil {
 		return err
 	}
@@ -514,6 +527,20 @@ func timePtrEqual(a, b *time.Time) bool {
 	return a.Equal(*b)
 }
 
+func decodeJSONCanonical(raw []byte) (any, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, false
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return nil, false
+	}
+	return v, true
+}
+
 func jsonRawEqual(a, b json.RawMessage) bool {
 	ta := bytes.TrimSpace(a)
 	tb := bytes.TrimSpace(b)
@@ -523,11 +550,12 @@ func jsonRawEqual(a, b json.RawMessage) bool {
 	if bytes.Equal(ta, tb) {
 		return true
 	}
-	var ca, cb bytes.Buffer
-	if json.Compact(&ca, ta) == nil && json.Compact(&cb, tb) == nil {
-		return bytes.Equal(ca.Bytes(), cb.Bytes())
+	va, okA := decodeJSONCanonical(ta)
+	vb, okB := decodeJSONCanonical(tb)
+	if !okA || !okB {
+		return false
 	}
-	return false
+	return reflect.DeepEqual(va, vb)
 }
 
 func accountsSemanticallyEqual(a, b Account) bool {

@@ -163,7 +163,7 @@ func (opencodeDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account,
 	origAuth := cloneRaw(rawAuth)
 	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
 		latest, ok := readFileTrimmed(authPath)
-		if !ok || rawEqual(latest, origAuth) {
+		if !ok || jsonRawEqual(latest, origAuth) {
 			return nil, nil, false
 		}
 		return latest, nil, true
@@ -409,7 +409,7 @@ func (piDriver) PrepareRuntime(_ context.Context, m *Manager, acc Account, profi
 	origAuth := cloneRaw(rawAuth)
 	syncBack := func(_ context.Context) (json.RawMessage, json.RawMessage, bool) {
 		latest, ok := readFileTrimmed(authPath)
-		if !ok || rawEqual(latest, origAuth) {
+		if !ok || jsonRawEqual(latest, origAuth) {
 			return nil, nil, false
 		}
 		return latest, nil, true

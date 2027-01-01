@@ -294,7 +294,49 @@ func (m *Manager) list(ctx context.Context, forceRefresh, snapshot bool) ListSna
 	v := m.readVaultLocked()
 	m.mu.Lock()
 	liveIDs, dismissedLive, cacheHit := m.tryCachedLiveForListLocked(sig, forceRefresh, snapshot)
+	var waitFlight, myFlight chan struct{}
+	if !cacheHit && !forceRefresh && !snapshot {
+		if m.liveProbeFlight != nil {
+			waitFlight = m.liveProbeFlight
+		} else {
+			myFlight = make(chan struct{})
+			m.liveProbeFlight = myFlight
+		}
+	}
 	m.mu.Unlock()
+	if waitFlight != nil {
+		m.vaultMu.Unlock()
+		canceled := false
+		select {
+		case <-waitFlight:
+		case <-ctx.Done():
+			canceled = true
+		}
+		m.vaultMu.Lock()
+		v = m.readVaultLocked()
+		m.mu.Lock()
+		liveIDs, dismissedLive, cacheHit = m.tryCachedLiveForListLocked(sig, forceRefresh, snapshot)
+		if !cacheHit && canceled {
+			liveIDs, dismissedLive, cacheHit = maps.Clone(m.cachedLiveIDs), maps.Clone(m.cachedDismissedLive), true
+		} else if !cacheHit && !forceRefresh && !snapshot && m.liveProbeFlight == nil {
+			myFlight = make(chan struct{})
+			m.liveProbeFlight = myFlight
+		}
+		m.mu.Unlock()
+	}
+	finishFlight := func() {
+		if myFlight == nil {
+			return
+		}
+		m.mu.Lock()
+		if m.liveProbeFlight == myFlight {
+			m.liveProbeFlight = nil
+		}
+		m.mu.Unlock()
+		close(myFlight)
+		myFlight = nil
+	}
+	defer finishFlight()
 	var switchEvents []SwitchEvent
 	if !cacheHit {
 		m.vaultMu.Unlock()
@@ -311,6 +353,7 @@ func (m *Manager) list(ctx context.Context, forceRefresh, snapshot bool) ListSna
 	probesCopy := maps.Clone(m.providerProbes)
 	m.mu.Unlock()
 	m.vaultMu.Unlock()
+	finishFlight()
 	// Cold snapshots discover identity only. Switch hooks also schedule network probes.
 	if !snapshot {
 		m.notifySwitchEvents(switchEvents)
