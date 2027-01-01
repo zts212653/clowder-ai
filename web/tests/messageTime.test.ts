@@ -96,7 +96,7 @@ test("MessageTime renders semantic <time> with non-today date text and full time
   const expectedTitle = formatMessageFullTime(oldIso, "zh-CN");
 
   await withViteSSR(async (server) => {
-    const parts = await server.ssrLoadModule("/src/components/ChatTimelineRowParts.tsx");
+    const parts = await server.ssrLoadModule("/src/ui/MessageTime.tsx");
     const html = renderToStaticMarkup(
       React.createElement(parts.MessageTime, { iso: oldIso, className: "msg-meta" }),
     );

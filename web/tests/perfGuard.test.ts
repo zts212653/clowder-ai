@@ -101,7 +101,7 @@ export function scanTsPerfSource(relPath: string, sourceText: string): WebPerfSc
     rel,
     sourceText,
     ts.ScriptTarget.Latest,
-    true,
+    false,
     rel.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
 

@@ -1,5 +1,7 @@
-import { after } from "node:test";
-import { createServer, createServerModuleRunner, type ViteDevServer } from "vite";
+import fs from "node:fs";
+import { createRequire, registerHooks } from "node:module";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Agent, Approval, Message, Project, Topic } from "../src/lib/api.ts";
 
 export function makeProject(overrides: Partial<Project> = {}): Project {
@@ -176,47 +178,141 @@ export function installGlobals(patch: Record<string, unknown>): () => void {
   };
 }
 
-let sharedVite: Promise<ViteDevServer> | null = null;
+const WEB_ROOT = path.resolve(import.meta.dirname, "..");
+const SSR_RUN_PREFIX = "?__ssr_run=";
+const STYLE_SPECIFIER_RE = /\.(?:css|less|scss|sass|styl)(?:\?.*)?$/;
+const ASSET_SPECIFIER_RE = /\.(?:svg|png|jpe?g|webp|gif|ico)(?:\?.*)?$/;
+const EXT_CANDIDATES = ["", ".ts", ".tsx", ".mts", ".js", ".jsx"];
+const INDEX_CANDIDATES = ["index.ts", "index.tsx", "index.js"];
 
-after(async () => {
-  const p = sharedVite;
-  sharedVite = null;
-  if (p) await p.then((v) => v.close()).catch(() => {});
-});
+let ssrHooksInstalled = false;
+let ssrRunSeq = 0;
+let cachedEsbuild: { transformSync: (input: string, opts: Record<string, unknown>) => { code: string } } | null = null;
+const resolvedPathCache = new Map<string, string | null>();
+const tsxTransformCache = new Map<string, string>();
+
+function getEsbuild() {
+  if (!cachedEsbuild) {
+    const req = createRequire(import.meta.url);
+    cachedEsbuild = createRequire(req.resolve("vite"))("esbuild") as typeof cachedEsbuild;
+  }
+  return cachedEsbuild!;
+}
+
+let esbuildInitialized = false;
+function transformTsx(filePath: string, source: string): string {
+  const esbuild = getEsbuild();
+  const opts = {
+    loader: filePath.endsWith(".tsx") ? "tsx" : "jsx",
+    jsx: "automatic",
+    target: "node22",
+    format: "esm",
+    sourcefile: filePath,
+  };
+  if (esbuildInitialized) return esbuild.transformSync(source, opts).code;
+  // Keep esbuild's long-lived Go service single-threaded so concurrent test workers don't spawn N*CPU Go threads.
+  esbuildInitialized = true;
+  const prevGoMaxProcs = process.env.GOMAXPROCS;
+  if (!prevGoMaxProcs) process.env.GOMAXPROCS = "1";
+  try {
+    return esbuild.transformSync(source, opts).code;
+  } finally {
+    if (!prevGoMaxProcs) delete process.env.GOMAXPROCS;
+  }
+}
+
+function resolveLocalFile(basePath: string): string | null {
+  const cached = resolvedPathCache.get(basePath);
+  if (cached !== undefined) return cached;
+  for (const ext of EXT_CANDIDATES) {
+    const candidate = basePath + ext;
+    if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) {
+      resolvedPathCache.set(basePath, candidate);
+      return candidate;
+    }
+  }
+  for (const indexName of INDEX_CANDIDATES) {
+    const candidate = path.join(basePath, indexName);
+    if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) {
+      resolvedPathCache.set(basePath, candidate);
+      return candidate;
+    }
+  }
+  resolvedPathCache.set(basePath, null);
+  return null;
+}
+
+function ensureSSRHooks(): void {
+  if (ssrHooksInstalled) return;
+  ssrHooksInstalled = true;
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const parentUrl = context.parentURL ?? "";
+      const runIdx = parentUrl.indexOf(SSR_RUN_PREFIX);
+      if (runIdx < 0) return nextResolve(specifier, context);
+      const runTag = parentUrl.slice(runIdx);
+      if (STYLE_SPECIFIER_RE.test(specifier)) {
+        return { url: "data:text/javascript,export default '';", shortCircuit: true };
+      }
+      if (ASSET_SPECIFIER_RE.test(specifier)) {
+        return { url: `data:text/javascript,export default ${JSON.stringify(specifier)};`, shortCircuit: true };
+      }
+      if (specifier.startsWith("/src/")) {
+        const qIdx = specifier.indexOf("?");
+        const clean = qIdx >= 0 ? specifier.slice(0, qIdx) : specifier;
+        const resolved = resolveLocalFile(path.join(WEB_ROOT, clean.slice(1)));
+        if (resolved) return { url: pathToFileURL(resolved).href + runTag, shortCircuit: true };
+      }
+      if ((specifier.startsWith("./") || specifier.startsWith("../")) && parentUrl.startsWith("file://")) {
+        const parentFile = fileURLToPath(parentUrl.slice(0, runIdx));
+        const qIdx = specifier.indexOf("?");
+        const clean = qIdx >= 0 ? specifier.slice(0, qIdx) : specifier;
+        const resolved = resolveLocalFile(path.resolve(path.dirname(parentFile), clean));
+        if (resolved) return { url: pathToFileURL(resolved).href + runTag, shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+    load(url, context, nextLoad) {
+      const runIdx = url.indexOf(SSR_RUN_PREFIX);
+      if (runIdx >= 0 && url.startsWith("file://")) {
+        const cleanUrl = url.slice(0, runIdx);
+        const filePath = fileURLToPath(cleanUrl);
+        if (filePath.endsWith(".tsx") || filePath.endsWith(".jsx")) {
+          let code = tsxTransformCache.get(filePath);
+          if (code === undefined) {
+            code = transformTsx(filePath, fs.readFileSync(filePath, "utf8"));
+            tsxTransformCache.set(filePath, code);
+          }
+          return { format: "module", source: code, shortCircuit: true };
+        }
+        if (filePath.endsWith(".ts") || filePath.endsWith(".mts")) {
+          return nextLoad(cleanUrl, context);
+        }
+      }
+      return nextLoad(url, context);
+    },
+  });
+}
+
+export interface SSRModuleLoader {
+  // oxlint-disable-next-line typescript/no-explicit-any
+  ssrLoadModule: (url: string) => Promise<Record<string, any>>;
+}
 
 export async function withViteSSR<T>(
-  fn: (vite: Pick<ViteDevServer, "ssrLoadModule">) => Promise<T>,
+  fn: (vite: SSRModuleLoader) => Promise<T>,
 ): Promise<T> {
-  sharedVite ??= createServer({
-    configFile: false,
-    appType: "custom",
-    publicDir: false,
-    logLevel: "silent",
-    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    optimizeDeps: { noDiscovery: true },
-    esbuild: { jsx: "automatic", sourcemap: false },
-    plugins: [{
-      name: "ssr-test-skip-css",
-      enforce: "pre",
-      resolveId(source) {
-        if (/\.(?:css|less|scss|sass|styl)(?:\?.*)?$/.test(source)) return "\0empty-style";
-      },
-      load(id) {
-        if (id === "\0empty-style") return "export default '';";
-      },
-    }],
+  ensureSSRHooks();
+  const runTag = `${SSR_RUN_PREFIX}${++ssrRunSeq}`;
+  return await fn({
+    ssrLoadModule: (url) => {
+      const raw = url.startsWith("/src/")
+        ? path.join(WEB_ROOT, url.slice(1))
+        : path.resolve(import.meta.dirname, url);
+      const resolved = resolveLocalFile(raw) ?? raw;
+      return import(`${pathToFileURL(resolved).href}${runTag}`);
+    },
   });
-  const vite = await sharedVite;
-  // Isolate module state per test via a fresh SSR ModuleRunner while reusing Vite's transform cache.
-  const runner = createServerModuleRunner(vite.environments.ssr, {
-    hmr: false,
-    sourcemapInterceptor: false,
-  });
-  try {
-    return await fn({ ssrLoadModule: (url) => runner.import(url) });
-  } finally {
-    await runner.close();
-  }
 }
 
 export function createMinimalReactDom(opts?: { getElementById?: (id: string) => unknown }) {

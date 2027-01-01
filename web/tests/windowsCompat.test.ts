@@ -25,30 +25,39 @@ test("formatFileChipLabel extracts basename for both POSIX and Windows paths", (
   );
 });
 
-test("UI components never hardcode bare macOS command symbol without cross-platform fallback", () => {
-  const srcRoot = path.resolve(import.meta.dirname, "..", "src");
-  const violations: string[] = [];
+const SRC_ROOT = path.resolve(import.meta.dirname, "..", "src");
+let cachedSrcEntries: Array<{ rel: string; lines: string[] }> | null = null;
 
-  function walk(dir: string) {
+function getSrcEntries(): Array<{ rel: string; lines: string[] }> {
+  if (cachedSrcEntries) return cachedSrcEntries;
+  const out: Array<{ rel: string; lines: string[] }> = [];
+  const walk = (dir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(full);
-        continue;
+      } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
+        out.push({
+          rel: path.relative(SRC_ROOT, full),
+          lines: fs.readFileSync(full, "utf8").split(/\r?\n/),
+        });
       }
-      if (!entry.name.endsWith(".ts") && !entry.name.endsWith(".tsx")) {
-        continue;
-      }
-      const lines = fs.readFileSync(full, "utf8").split(/\r?\n/);
-      lines.forEach((line, idx) => {
-        if (line.includes("⌘") && !line.includes("Ctrl+") && !line.includes("isMac")) {
-          violations.push(`${path.relative(srcRoot, full)}:${idx + 1}: ${line.trim()}`);
-        }
-      });
     }
-  }
+  };
+  walk(SRC_ROOT);
+  cachedSrcEntries = out;
+  return out;
+}
 
-  walk(srcRoot);
+test("UI components never hardcode bare macOS command symbol without cross-platform fallback", () => {
+  const violations: string[] = [];
+  for (const { rel, lines } of getSrcEntries()) {
+    lines.forEach((line, idx) => {
+      if (line.includes("⌘") && !line.includes("Ctrl+") && !line.includes("isMac")) {
+        violations.push(`${rel}:${idx + 1}: ${line.trim()}`);
+      }
+    });
+  }
   assert.deepEqual(
     violations,
     [],
@@ -57,29 +66,14 @@ test("UI components never hardcode bare macOS command symbol without cross-platf
 });
 
 test("UI components never hardcode bare macOS '访达' without cross-platform fallback", () => {
-  const srcRoot = path.resolve(import.meta.dirname, "..", "src");
   const violations: string[] = [];
-
-  function walk(dir: string) {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(full);
-        continue;
+  for (const { rel, lines } of getSrcEntries()) {
+    lines.forEach((line, idx) => {
+      if (line.includes("访达") && !line.includes("isMac") && !line.includes("darwin")) {
+        violations.push(`${rel}:${idx + 1}: ${line.trim()}`);
       }
-      if (!entry.name.endsWith(".ts") && !entry.name.endsWith(".tsx")) {
-        continue;
-      }
-      const lines = fs.readFileSync(full, "utf8").split(/\r?\n/);
-      lines.forEach((line, idx) => {
-        if (line.includes("访达") && !line.includes("isMac") && !line.includes("darwin")) {
-          violations.push(`${path.relative(srcRoot, full)}:${idx + 1}: ${line.trim()}`);
-        }
-      });
-    }
+    });
   }
-
-  walk(srcRoot);
   assert.deepEqual(
     violations,
     [],
@@ -179,7 +173,8 @@ function createsLexicalScope(node: ts.Node): boolean {
 }
 
 export function findImportMetaUrlPathnameViolations(filePath: string, sourceText: string): string[] {
-  const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true);
+  if (!sourceText.includes("import")) return [];
+  const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, false);
   const violations: string[] = [];
   const scopes: Map<string, VarBindingKind>[] = [new Map()];
 

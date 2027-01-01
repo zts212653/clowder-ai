@@ -7,6 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   createGoStreamParser,
+  defaultWebConcurrency,
   evaluateBudget,
   expandSimpleGlobs,
   parseNodeTapLines,
@@ -378,6 +379,14 @@ test("evaluateBudget enforces per-test, per-package, allowlist caps, and profile
     assert.throws(() => evaluateBudget({ mode: "web", budget: { ...SAMPLE_BUDGET, profiles: { slow: { scale: 1, suiteScale } } }, profile: "slow" }), /suiteScale/);
   }
   assert.throws(() => evaluateBudget({ mode: "go", budget: { go: { maxTestSec: 0 } }, tests: [] }));
+});
+
+test("defaultWebConcurrency caps high-core hosts without starving small CI runners", () => {
+  assert.equal(defaultWebConcurrency(2), 2);
+  assert.equal(defaultWebConcurrency(4), 3);
+  assert.equal(defaultWebConcurrency(8), 6);
+  assert.equal(defaultWebConcurrency(12), 6);
+  assert.equal(defaultWebConcurrency(0), 3);
 });
 
 test("expandSimpleGlobs expands wildcard patterns deterministically across platforms", () => {

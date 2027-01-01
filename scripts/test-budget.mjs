@@ -9,6 +9,7 @@
  */
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -537,10 +538,21 @@ async function runGo(opts, budget) {
   if (opts.enforce && !evalRes.passed) process.exitCode = 1;
 }
 
+export function defaultWebConcurrency(cpus = os.availableParallelism()) {
+  const n = Number.isFinite(cpus) && cpus > 0 ? Math.floor(cpus) : 4;
+  return Math.min(6, Math.max(2, n - 1));
+}
+
 async function runWeb(opts, budget) {
   const expanded = expandSimpleGlobs(opts.cmdArgs);
   const hasReporter = expanded.some((a) => a.startsWith("--test-reporter"));
-  const nodeArgs = ["--test", ...(hasReporter ? [] : ["--test-reporter=tap"]), ...expanded];
+  const hasConcurrency = expanded.some((a) => a === "--test-concurrency" || a.startsWith("--test-concurrency="));
+  const nodeArgs = [
+    "--test",
+    ...(hasReporter ? [] : ["--test-reporter=tap"]),
+    ...(hasConcurrency ? [] : [`--test-concurrency=${defaultWebConcurrency()}`]),
+    ...expanded,
+  ];
   const t0 = Date.now();
   const lines = [];
 
