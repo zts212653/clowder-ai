@@ -5,6 +5,7 @@ import { PaneResizer } from "../../ui/PaneResizer";
 import { PluginViewFrame } from "../../ui/PluginViewFrame";
 import { Sidebar } from "../Sidebar";
 import { SidebarToggle } from "../SidebarToggle";
+import type { LocateSidebarTopic } from "../../lib/sidebarView";
 
 const DataView = lazy(() =>
   import("../DataView").then((m) => ({ default: m.DataView })),
@@ -128,7 +129,7 @@ type SidebarSlotProps = Pick<
 > & {
   onTogglePin: (t: Topic) => Promise<void>;
   onToggleMuteTopic: (t: Topic) => Promise<void>;
-  locateTopicRef: React.MutableRefObject<((topic: Topic) => void) | null>;
+  locateTopicRef: React.MutableRefObject<LocateSidebarTopic | null>;
 };
 
 function buildSidebarHandlers(props: Pick<SidebarSlotProps, "nav" | "workspace" | "extras">) {
@@ -614,7 +615,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
     nav.activeSidebarSlot || nav.friendsOpen || nav.schedulesOpen ||
     nav.dataOpen || nav.usageOpen || nav.libraryOpen || nav.worksOpen,
   );
-  const sidebarLocateRef = useRef<((topic: Topic) => void) | null>(null);
+  const sidebarLocateRef = useRef<LocateSidebarTopic | null>(null);
   const [socialThreadOpen, setSocialThreadOpen] = useState(false);
   const [narrowSocialRailOpen, setNarrowSocialRailOpen] = useState(false);
   useEffect(() => {
@@ -630,9 +631,9 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
     socialThreadOpen &&
     prefs.viewportWidth <= SOCIAL_THREAD_COLLAPSE_RAIL_BREAKPOINT_PX;
   const { L } = prefs.i18nCtxValue;
-  const locateInSidebar = (t: Topic) => {
-    prefs.setSidebarCollapsed(false);
-    sidebarLocateRef.current?.(t);
+  const locateInSidebar: LocateSidebarTopic = (topic, mode) => {
+    if (prefs.sidebarCollapsed) prefs.setSidebarCollapsed(false);
+    sidebarLocateRef.current?.(topic, mode);
   };
   const handleTogglePin = async (t: Topic) => {
     const notice = { id: "sidebar:pin-toggle", placement: "below-topbar" } as const;
@@ -694,6 +695,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       openTopicById={nav.openTopicById}
       openWorkLibrary={nav.openWorkLibrary}
       onOpenTopic={onOpenTopic}
+      onLocateTopic={nav.friendsOpen ? undefined : (target) => locateInSidebar(target, "exact")}
       onTogglePin={handleTogglePin}
       onToggleMute={handleToggleMuteTopic}
       onChatCanvasMounted={nav.reportChatCanvasMounted}

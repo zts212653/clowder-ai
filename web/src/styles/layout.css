@@ -168,6 +168,22 @@
   min-width: 0;
 }
 
+/* Allow a crowded toolbar to wrap as a unit before it squeezes out the title. */
+.chat-topbar:has(.chat-locate-btn, .title-input.is-editing) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.chat-topbar-left:has(.chat-locate-btn, .title-input.is-editing) {
+  flex-basis: min(19rem, 100%);
+  min-height: 36px;
+}
+
+.chat-topbar-left:has(.chat-locate-btn, .title-input.is-editing) + .chat-topbar-right {
+  margin-left: auto;
+  min-height: 36px;
+}
+
 @container chat-topbar (max-width: 720px) {
   .chat-topbar-left {
     gap: 6px;
@@ -179,6 +195,13 @@
 
   .chat-topbar .crumb-repo-wrap {
     max-width: 140px;
+  }
+}
+
+/* While the project name is shown, a long title must not squeeze its button under the separator. */
+@container chat-topbar (width > 560px) {
+  .crumb-wrap:has(.chat-locate-btn) .crumb-repo-wrap {
+    min-width: 5em;
   }
 }
 
@@ -208,6 +231,50 @@
   .chat-topbar:has(.lineage-trigger) .status-tag-dismiss-btn span,
   .chat-topbar:has(.lineage-trigger) :is(.status-tag-jump, .status-tag-label) span:not(.dot) {
     display: none;
+  }
+}
+
+/* With the workbench overlaid, only the start of the header may be uncovered. */
+@container chat-topbar (max-width: 216px) {
+  .crumb-wrap:has(.chat-locate-btn) > .crumb-sep {
+    display: none;
+  }
+
+  .crumb-wrap:has(.chat-locate-btn) .title-btn {
+    order: -1;
+    margin-left: -16px;
+    padding-inline: 0;
+    max-width: 40px;
+  }
+
+  .chat-locate-btn {
+    order: -1;
+    width: 24px;
+  }
+
+  /* The folder now follows the locate button. Its leading offset would overlap it. */
+  .crumb-wrap:has(.chat-locate-btn) .crumb-repo-wrap {
+    margin-left: 0;
+  }
+
+  /* In the browser the sidebar controls occupy the first row. Keep the title and target together below. */
+  .island-lead ~ * .crumb-wrap:has(.chat-locate-btn) {
+    margin-left: -24px;
+    padding-top: calc(28px + 12px);
+  }
+
+  .island-lead ~ * .crumb-wrap:has(.chat-locate-btn) .title-btn {
+    max-width: 36px;
+  }
+
+  .island-lead ~ * .crumb-wrap:has(.chat-locate-btn) .crumb-repo-wrap {
+    position: absolute;
+    top: 10px;
+    margin-left: 24px;
+  }
+
+  .island-lead ~ * .crumb-wrap:has(.chat-locate-btn) .crumb-repo-btn {
+    padding-inline: 4px;
   }
 }
 

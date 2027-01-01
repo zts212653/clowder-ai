@@ -18,7 +18,7 @@ import {
   DEFAULT_NEW_TOPIC_BUTTON_POSITION,
   type NewTopicButtonPosition,
 } from "../lib/newTopicPrefs";
-import { freeTopicProject, NO_PROJECT_GROUP_ID } from "../lib/sidebarView";
+import { freeTopicProject, NO_PROJECT_GROUP_ID, type LocateSidebarTopic } from "../lib/sidebarView";
 import { getTopicDisplayTitle } from "../lib/topicTitle";
 import { getStyleCopy, useUIStyle } from "../lib/uiStyle";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
@@ -72,7 +72,7 @@ interface SidebarProps {
   onNewTopic: () => void;
   onTogglePin: (t: Topic) => void | Promise<void>;
   onToggleMuteTopic?: (t: Topic) => void | Promise<void>;
-  locateTopicRef?: MutableRefObject<((topic: Topic) => void) | null>;
+  locateTopicRef?: MutableRefObject<LocateSidebarTopic | null>;
   onRenameTopic?: (t: Topic, nextTitle: string) => void | Promise<void>;
   onInsertTopicRef?: (t: Topic) => void;
   onMarkTopicUnread?: (t: Topic) => void;
