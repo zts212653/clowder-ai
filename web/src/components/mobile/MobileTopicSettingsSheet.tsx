@@ -605,7 +605,13 @@ export function MobileTopicSettingsSheet({
   onArchivedFallback,
   showToast,
 }: MobileTopicSettingsSheetProps) {
+  const [limit, setLimit] = useState(15);
+  useEffect(() => setLimit(15), [open, activeTopic?.id]);
   const relations = open && activeTopic ? computeTopicRelations(activeTopic, topics) : [];
+  const rank = ({ role, topic }: TopicRelation) =>
+    role === "parent" ? 0 : role === "sibling" ? 3 : topic.status === "working" ? 1 : 2;
+  relations.sort((a, b) => rank(a) - rank(b));
+  const remaining = relations.length - limit;
   const { titleDraft, setTitleDraft, endlessGoalDraft, setEndlessGoalDraft } =
     useTopicSettingsDrafts(open, activeTopic);
   const actions = useTopicSettingsActions({
@@ -632,13 +638,18 @@ export function MobileTopicSettingsSheet({
           {relations.length > 0 && <>
             <div className="m-bs-sec"><span>{L("关联话题", "Related topics")}</span><span>{relations.length}</span></div>
             <div className="m-bs-group m-related-topics">
-              {relations.map(({ topic, role }) => (
+              {relations.slice(0, limit).map(({ topic, role }) => (
                 <button key={topic.id} type="button" className="m-bs-row" onClick={() => { onClose(); onSelectTopic(topic.id, role); }}>
                   <span className={`m-dot ${topicStatusClass(topic.status)}`} />
                   <span className="m-bs-row-main"><span className="m-bs-row-title">{getTopicDisplayTitle(topic.title, L)}</span></span>
                   <span className="m-bs-row-sub">{role === "parent" ? L("返回上级", "Back to parent") : role === "child" ? L("子话题", "Subtopic") : L("同级", "Sibling")}</span>
                 </button>
               ))}
+              {remaining > 0 && (
+                <button type="button" className="m-bs-row" onClick={() => setLimit(limit + 30)}>
+                  {L(`展开更多（还有 ${remaining} 条）`, `Show more (${remaining} left)`)}
+                </button>
+              )}
             </div>
           </>}
           {!isGroupTopic(activeTopic) && (

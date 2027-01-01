@@ -35,6 +35,7 @@ import {
   collectAttachedHiddenSubtopicIds,
   indexHiddenSubtopics,
   type HiddenSubtopicIndex,
+  type SidebarTreeRow,
 } from "../../lib/topicTree";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { FriendThreadAvatar } from "../../ui/HumanAvatar";
@@ -90,6 +91,7 @@ export interface MobileChatsTabProps {
 interface ChatTree {
   parents: ReadonlyMap<string, string>;
   hidden: HiddenSubtopicIndex;
+  defaultCollapsed: boolean;
   expanded: Record<string, boolean>;
   toggle: (id: string) => void;
 }
@@ -133,7 +135,7 @@ function formatTopicSubtitle(
   hideProject: boolean,
   L: (zh: string, en: string) => string,
 ): { projectPrefix: string; body: string } {
-  const projectPrefix = !hideProject ? t.projects[0]?.name ?? "" : "";
+  const projectPrefix = parentTitle ? `↳ ${parentTitle}` : !hideProject ? t.projects[0]?.name ?? "" : "";
   const preview = (t.lastMessagePreview ?? "").trim();
   const rawSender = (t.lastMessageSender ?? "").trim();
   const senderAgent = rawSender ? agentById.get(rawSender) : undefined;
@@ -144,16 +146,15 @@ function formatTopicSubtitle(
     const sep = L("：", ": ");
     return { projectPrefix, body: senderLabel ? `${senderLabel}${sep}${preview}` : preview };
   }
-  if (t.isSubtopic && parentTitle && !note) return { projectPrefix, body: `${L("子话题 · ", "Subtopic · ")}${parentTitle}` };
   if (note) return { projectPrefix, body: note };
+  if (!parentTitle && hideProject && t.projects.length) return { projectPrefix: "", body: "" };
   if (projectPrefix) return { projectPrefix: "", body: projectPrefix };
   return { projectPrefix: "", body: isSocialChatTopic(t) ? L("好友与群聊", "Friends & Groups") : L("纯讨论", "General") };
 }
 
 function ChatTopicRow({
-  topic: t,
+  row,
   tree,
-  depth,
   isSelected,
   hideProject,
   agentById,
@@ -163,9 +164,8 @@ function ChatTopicRow({
   onSelectTopic,
   onOpenActions,
 }: {
-  topic: Topic;
+  row: SidebarTreeRow;
   tree: ChatTree;
-  depth: number;
   isSelected: boolean;
   hideProject?: boolean;
   agentById: Map<string, Agent>;
@@ -175,10 +175,10 @@ function ChatTopicRow({
   onSelectTopic: (tid: string) => void;
   onOpenActions?: (topic: Topic) => void;
 }) {
+  const { topic: t, visualDepth: depth, descendantCount: count, descendantWorking, descendantWorkingCount, collapsed } = row;
   const lp = useLongPress(onOpenActions);
   const parentTitle = t.isSubtopic && !depth ? tree.parents.get(t.sourceTopicId ?? "") : undefined;
-  const count = tree.hidden.get(t.id)?.length ?? 0;
-  const open = Boolean(tree.expanded[t.id]);
+  const label = descendantWorking ? `${descendantWorkingCount}/${count}` : count;
   const isFriendThread = isFriendThreadTopic(t);
   const rowAgent = isFriendThread ? undefined : resolveTopicRowAgent(t, agentById);
   const timeLabel = formatWeChatTime(t.lastActivityAt || t.updatedAt, resolvedLocale);
@@ -197,12 +197,10 @@ function ChatTopicRow({
       className={`m-wx-row-wrap${t.pinned ? " is-pinned" : ""}${isSelected ? " is-selected" : ""}${unreadHighlight ? " is-unread" : ""}`}
       style={depth > 0 ? { paddingInlineStart: depth * 18 } : undefined}
     >
-      <div
-        role="button"
-        tabIndex={0}
+      <button
+        type="button"
         className="m-wx-row"
         onClick={handleActivate}
-        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handleActivate(); } }}
         onContextMenu={(e) => { if (onOpenActions) { e.preventDefault(); onOpenActions(t); } }}
         onTouchStart={() => lp.start(t)}
         onTouchEnd={lp.clear}
@@ -237,23 +235,15 @@ function ChatTopicRow({
                   {workingLabel ? L(`[${workingLabel} 干活中]`, `[${workingLabel} working]`) : L("[干活中]", "[Working]")}
                 </span>
               )}
+              {t.status === "idle" && descendantWorking && (
+                <span className="m-wx-sub-tag is-work">
+                  {L(`[${descendantWorkingCount} 个子会话干活中]`, `[${descendantWorkingCount} subtopics working]`)}
+                </span>
+              )}
               {projectPrefix && (<><span className="m-wx-sub-proj">{projectPrefix}</span>{" · "}</>)}
               <span>{body}</span>
             </span>
             <span className="m-wx-tail">
-              {count > 0 && (
-                <button
-                  type="button"
-                  className="m-wx-sub-chip"
-                  aria-expanded={open}
-                  aria-label={open ? L(`收起「${t.title}」的子话题`, `Collapse subtopics of ${t.title}`) : L(`展开「${t.title}」的子话题`, `Expand subtopics of ${t.title}`)}
-                  onClick={(e) => { e.stopPropagation(); tree.toggle(t.id); }}
-                >
-                  <CornerDownRight size={11} />
-                  <span>{count}</span>
-                  {open && <ChevronDown size={11} />}
-                </button>
-              )}
               {t.unreadCount > 0 ? (
                 <span
                   className={t.muted ? "muted-unread-dot" : `m-wx-badge${t.status === "error" ? " is-error" : t.status === "needs_reply" ? " is-attention" : ""}`}
@@ -261,15 +251,27 @@ function ChatTopicRow({
                 >
                   {t.muted ? null : t.unreadCount > 99 ? "99+" : t.unreadCount}
                 </span>
-              ) : t.status === "working" ? (
+              ) : t.status === "working" && !descendantWorking ? (
                 <WorkingIndicator size={12} />
               ) : t.status === "needs_reply" || t.status === "error" ? (
                 <span className={`m-dot ${topicStatusClass(t.status)}`} />
               ) : null}
+              {count > 0 && <span aria-hidden="true" className="m-wx-chip-space" data-count={label} />}
             </span>
           </span>
         </span>
-      </div>
+      </button>
+      {count > 0 && (
+        <button
+          type="button"
+          className={`m-wx-sub-chip${descendantWorking ? " is-working" : ""}`}
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? L(`展开「${t.title}」的子话题`, `Expand subtopics of ${t.title}`) : L(`收起「${t.title}」的子话题`, `Collapse subtopics of ${t.title}`)}
+          onClick={() => tree.toggle(t.id)}
+        >
+          <span><CornerDownRight size={11} />{label}{!collapsed && <ChevronDown size={11} />}</span>
+        </button>
+      )}
     </div>
   );
 }
@@ -286,36 +288,56 @@ function ChatTopicRows(props: {
   onSelectTopic: (tid: string) => void;
   onOpenActions?: (topic: Topic) => void;
 }) {
-  if (props.topics.length === 0) return null;
-  const rows = props.tree.hidden.size
-    ? buildSidebarTreeRows(props.topics, {}, props.activeTopicId, {
-        flatRoots: true,
-        hiddenSubtopics: props.tree.hidden,
-        defaultCollapsedHidden: true,
-        expandedHiddenParentIds: props.tree.expanded,
-      }).rows
-    : props.topics.map((topic) => ({ topic, visualDepth: 0 }));
-  return (
-    <>
-      {rows.map(({ topic, visualDepth }) => (
-        <Fragment key={topic.id}>
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const { L } = props;
+  const tree = {
+    ...props.tree,
+    toggle: (id: string) => {
+      if (limits[id]) setLimits({ ...limits, [id]: 15 });
+      props.tree.toggle(id);
+    },
+  };
+  const { units } = buildSidebarTreeRows(props.topics, tree.defaultCollapsed ? {} : tree.expanded, props.activeTopicId, {
+    flatRoots: true,
+    hiddenSubtopics: tree.hidden,
+    defaultCollapsedHidden: tree.defaultCollapsed,
+    expandedHiddenParentIds: tree.expanded,
+    prioritizeActiveChildren: true,
+  });
+  return units.map(({ key, rows }) => {
+    const id = rows[0].topic.id;
+    const limit = limits[id] ?? 15;
+    const remaining = rows.length - 1 - limit;
+    return (
+      <Fragment key={key}>
+        {rows.slice(0, limit + 1).map((row) => (
           <ChatTopicRow
-            topic={topic}
-            tree={props.tree}
-            depth={visualDepth}
-            isSelected={topic.id === props.activeTopicId}
+            key={row.key}
+            row={row}
+            tree={tree}
+            isSelected={row.topic.id === props.activeTopicId}
             hideProject={props.hideProject}
             agentById={props.agentById}
             friendsByDeviceId={props.friendsByDeviceId}
             resolvedLocale={props.resolvedLocale}
-            L={props.L}
+            L={L}
             onSelectTopic={props.onSelectTopic}
             onOpenActions={props.onOpenActions}
           />
-        </Fragment>
-      ))}
-    </>
-  );
+        ))}
+        {rows.length > 16 && (
+          <div className="m-wx-more-row">
+            {remaining > 0 && (
+              <button type="button" onClick={() => setLimits({ ...limits, [id]: limit + 30 })}>
+                {L(`展开更多（还有 ${remaining} 条）`, `Show more (${remaining} left)`)}
+              </button>
+            )}
+            <button type="button" onClick={() => tree.toggle(id)}>{L("收起", "Collapse")}</button>
+          </div>
+        )}
+      </Fragment>
+    );
+  });
 }
 
 function MobileChatsSearchPane({
@@ -475,9 +497,10 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
   } = props;
   const { resolvedLocale } = useI18n();
   const searchInput = useRef<HTMLInputElement>(null);
-  const { tab = "all", drill = null, searchOpen = false, query = "", quick = "all", project = "", expanded = {} } = view;
+  const { tab = "all", searchOpen = false, query = "", quick = "all", project = "", expanded = {} } = view;
   const trimmedQuery = query.trim();
   const inSearchMode = searchOpen || Boolean(trimmedQuery);
+  const drill = inSearchMode ? null : view.drill;
   const [msgHits, setMsgHits] = useState<MessageSearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const searchSeqRef = useRef(0);
@@ -506,15 +529,18 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
 
   const effectiveQuick: TopicQuickFilter = drill?.kind === "status" ? (drill.key as TopicQuickFilter) : quick;
   const effectiveProject = drill?.kind === "project" ? drill.key : project;
+  const defaultCollapsed = effectiveQuick === "all" || effectiveQuick === "pinned";
   const { filteredTopics, orderedTopics, hidden, parents } = useMemo(() => {
     const filtered = filterTopicsBySelection(topics, trimmedQuery, effectiveQuick, effectiveProject);
     const parentMap = new Map(topics.filter((t) => !t.archived && !isSocialChatTopic(t)).map((t) => [t.id, getTopicDisplayTitle(t.title, L)]));
-    const group = !trimmedQuery && effectiveQuick === "all" && !effectiveProject;
-    const candidates = group ? filtered.filter((t) => isHiddenSubtopic(t, topicPendingCounts)) : [];
-    const attached = collectAttachedHiddenSubtopicIds(filtered.filter((t) => !isHiddenSubtopic(t, topicPendingCounts)), candidates);
+    const pool = defaultCollapsed ? topics : filtered;
+    const candidates = trimmedQuery ? [] : pool.filter((t) => parentMap.has(t.id) && isHiddenSubtopic(t, topicPendingCounts));
+    const ids = new Set(filtered.map((t) => t.id));
+    const anchors = filtered.filter((t) => !isHiddenSubtopic(t, topicPendingCounts) || !ids.has(t.sourceTopicId ?? ""));
+    const attached = collectAttachedHiddenSubtopicIds(anchors, candidates);
     const { pinnedItems, regularItems } = splitPinnedTopics(filtered.filter((t) => !attached.has(t.id)));
     return { filteredTopics: filtered, orderedTopics: [...pinnedItems, ...regularItems], hidden: indexHiddenSubtopics(candidates.filter((t) => attached.has(t.id))), parents: parentMap };
-  }, [topics, trimmedQuery, effectiveQuick, effectiveProject, topicPendingCounts, L]);
+  }, [topics, trimmedQuery, effectiveQuick, effectiveProject, defaultCollapsed, topicPendingCounts, L]);
 
   const projectDot = useMemo(() => {
     let working = false;
@@ -526,7 +552,13 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
     return working ? ("active" as const) : undefined;
   }, [topics]);
 
-  const tree: ChatTree = { parents, hidden, expanded, toggle: (id) => onChangeView({ ...view, expanded: { ...expanded, [id]: !expanded[id] } }) };
+  // Status filters start open. Keep their collapse overrides separate from normal expansions.
+  const prefix = defaultCollapsed ? "" : `${effectiveQuick}:`;
+  const tree: ChatTree = {
+    parents, hidden, defaultCollapsed,
+    expanded: prefix ? Object.fromEntries([...hidden.keys()].map((id) => [id, expanded[prefix + id]])) : expanded,
+    toggle: (id) => onChangeView({ ...view, expanded: { ...expanded, [prefix + id]: !expanded[prefix + id] } }),
+  };
 
   return (
     <div className="m-tab-page">
@@ -602,7 +634,7 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
               onSelectTopic={onSelectTopic} onOpenActions={actions.open}
             />
           ) : tab === "projects" && !drill ? (
-            <MobileProjectsDirectory topics={topics} projects={projects} L={L} onDrill={(d) => onChangeView({ ...view, tab: "projects", drill: d })} />
+            <MobileProjectsDirectory topicPendingCounts={topicPendingCounts} topics={topics} projects={projects} L={L} onDrill={(d) => onChangeView({ ...view, tab: "projects", drill: d })} />
           ) : (
             <div className="m-wx-stream">
               {!drill && <MobileWxScrollSearch L={L} onOpen={() => onChangeView({ ...view, searchOpen: true })} />}

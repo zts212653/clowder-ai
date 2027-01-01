@@ -20,6 +20,7 @@ import {
   type Project,
   type Topic,
 } from "../../lib/api";
+import { isHiddenSubtopic } from "../../lib/topicFilter";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
@@ -86,6 +87,7 @@ export function MessageSearchHitsSection({
 }
 
 export function MobileProjectsDirectory({
+  topicPendingCounts,
   topics,
   projects,
   L,
@@ -94,6 +96,7 @@ export function MobileProjectsDirectory({
   topics: Topic[];
   projects: Project[];
   L: (zh: string, en: string) => string;
+  topicPendingCounts: ReadonlyMap<string, number>;
   onDrill: (drill: MobileChatsDrill) => void;
 }) {
   const workspaceTopics = useMemo(
@@ -104,7 +107,8 @@ export function MobileProjectsDirectory({
   const attentionCount = workspaceTopics.filter(
     (t) => t.status === "needs_reply" || t.status === "error",
   ).length;
-  const generalCount = workspaceTopics.filter((t) => t.projects.length === 0).length;
+  const visible = (t: Topic) => !isHiddenSubtopic(t, topicPendingCounts);
+  const generalCount = workspaceTopics.filter((t) => visible(t) && t.projects.length === 0).length;
 
   return (
     <div className="m-wx-dir-scroll">
@@ -162,9 +166,10 @@ export function MobileProjectsDirectory({
           <div className="m-bs-empty">{L("还没有添加代码项目", "No projects yet")}</div>
         ) : (
           projects.map((p) => {
-            const pTopics = workspaceTopics.filter((t) => t.projects.some((tp) => tp.id === p.id));
+            const members = workspaceTopics.filter((t) => t.projects.some((tp) => tp.id === p.id));
+            const pTopics = members.filter(visible);
             const pUnread = pTopics.reduce((sum, t) => sum + (t.muted ? 0 : t.unreadCount), 0);
-            const pWorking = pTopics.some((t) => t.status === "working");
+            const pWorking = members.some((t) => t.status === "working");
             const latest = pTopics[0];
             return (
               <button

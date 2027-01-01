@@ -20,6 +20,7 @@ export interface SidebarTreeRow {
   quiet?: boolean;
   descendantCount: number;
   descendantWorking: boolean;
+  descendantWorkingCount: number;
   descendantUrgent: boolean;
   descendantActive: boolean;
   descendantUnread: number;
@@ -50,6 +51,7 @@ export interface BuildSidebarTreeOptions {
   defaultCollapsedHidden?: boolean;
   expandedHiddenParentIds?: Readonly<Record<string, boolean>>;
   flatRoots?: boolean;
+  prioritizeActiveChildren?: boolean;
 }
 
 export interface BuiltSidebarTree {
@@ -133,7 +135,7 @@ function computeDescendantAgg(
   quietHidden = false,
 ) {
   let count = 0;
-  let working = false;
+  let working = 0;
   let urgent = false;
   let active = false;
   let unread = 0;
@@ -141,7 +143,7 @@ function computeDescendantAgg(
     const child = node.subtreeNodes[i];
     const tp = child.topic;
     count++;
-    if (tp.status === "working") working = true;
+    if (tp.status === "working") working++;
     if (activeTopicId && tp.id === activeTopicId) active = true;
     if (quietHidden && child.hidden) continue;
     if (!tp.muted) {
@@ -294,7 +296,7 @@ export function buildSidebarTreeRows(
       (defaultCollapsed ? !expandedHidden?.[node.topic.id] : Boolean(collapsedParentIds[node.topic.id]));
     const agg = hasChildren
       ? computeDescendantAgg(node, activeTopicId, unreadExcludeTopicId, quietHidden)
-      : { count: 0, working: false, urgent: false, active: false, unread: 0 };
+      : { count: 0, working: 0, urgent: false, active: false, unread: 0 };
 
     targetRows.push({
       key: `topic:${node.topic.id}`,
@@ -306,21 +308,22 @@ export function buildSidebarTreeRows(
       defaultCollapsed,
       quiet: quietHidden && node.hidden,
       descendantCount: agg.count,
-      descendantWorking: agg.working,
+      descendantWorking: agg.working > 0,
+      descendantWorkingCount: agg.working,
       descendantUrgent: agg.urgent,
       descendantActive: agg.active,
       descendantUnread: agg.unread,
     });
 
     if (hasChildren && !collapsed) {
-      const sortedKids = [...node.children].sort((a, b) =>
-        compareTreeSortMeta(
-          computeTreeNodeMeta(a, sortBy, quietHidden),
-          computeTreeNodeMeta(b, sortBy, quietHidden),
-          sortBy,
-        ),
-      );
-      for (const kid of sortedKids) walkNode(kid, depth + 1, targetRows);
+      const sortedKids = node.children.map((kid) => ({
+        kid,
+        working: options?.prioritizeActiveChildren && kid.subtreeNodes.some((n) => n.topic.status === "working"),
+        meta: computeTreeNodeMeta(kid, sortBy, quietHidden),
+      })).sort((a, b) => a.working !== b.working
+        ? (a.working ? -1 : 1)
+        : compareTreeSortMeta(a.meta, b.meta, sortBy));
+      for (const { kid } of sortedKids) walkNode(kid, depth + 1, targetRows);
     }
   };
 
