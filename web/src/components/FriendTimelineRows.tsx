@@ -13,10 +13,13 @@ import {
   resolveFriendOutboundAvatar,
 } from "../lib/friendPrivacy";
 import { useI18n } from "../lib/i18n";
+import { formatSettledElapsed } from "../lib/liveElapsed";
+import { formatMessageFullTime, formatMessageTimeRange } from "../lib/messageTime";
 import { relayClient } from "../lib/relayClient";
 import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { MessageAttachmentsStrip, MessageTime, summarizeDMPreview } from "./ChatTimelineRowParts";
+import { TurnElapsed } from "../ui/LiveElapsed";
 import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 
@@ -177,6 +180,30 @@ export function FriendGlassBoxRow({
       )}
       {m.errorText && <div className="msg-error">{m.errorText}</div>}
     </div>
+  );
+}
+
+/** When a folded DM exchange happened: first to last activity, or start and elapsed while a reply runs. */
+export function DmGroupTime({ messages }: { messages: readonly Message[] }) {
+  const { resolvedLocale } = useI18n();
+  const running = messages.find((dm) => dm.status === "streaming");
+  if (running) {
+    return (
+      <span className="dm-fold-time">
+        <MessageTime iso={running.createdAt} className="msg-meta" />
+        <TurnElapsed message={running} />
+      </span>
+    );
+  }
+  const start = messages[0]?.createdAt ?? "";
+  const last = messages[messages.length - 1];
+  const end = (last && formatSettledElapsed(last) ? last.updatedAt : last?.createdAt) ?? "";
+  const text = formatMessageTimeRange(start, end, new Date(), resolvedLocale);
+  if (!text) return null;
+  return (
+    <time className="dm-fold-time msg-meta" dateTime={start} title={formatMessageFullTime(start, resolvedLocale)}>
+      {text}
+    </time>
   );
 }
 
