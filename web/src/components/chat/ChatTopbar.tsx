@@ -31,7 +31,7 @@ import { LeadRoster, type RsiBoardShortcut } from "../../ui/LeadRoster";
 import { TopicLineagePopover } from "../../ui/TopicLineagePopover";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { WorktreePopover, type BrowsingWorktree, type RemoveWorktrees, type SyncWorktrees } from "../../ui/WorktreePopover";
-import { ChatTopbarRepoMenu } from "./ChatTopbarRepoMenu";
+import { ChatTopbarRepoMenu, FriendThreadBreadcrumb } from "./ChatTopbarRepoMenu";
 import { GroupTopbarLeft, GroupTopbarRight } from "./ChatTopbarGroupHeader";
 import { TopbarAttentionTag } from "./TopbarAttentionTag";
 
@@ -98,6 +98,9 @@ interface ChatTopbarProps extends ChatTopbarTopicActions {
   onQuoteFile: (refText: string) => void;
   onRemoveWorktrees: RemoveWorktrees;
   onJumpStreaming?: () => void;
+  friends?: readonly FriendView[] | null;
+  openingFriendDeviceId?: string | null;
+  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
   groupCtx?: ChatGroupContext | null;
   onMentionGroupCat?: (mentionText: string) => void;
 }
@@ -293,6 +296,9 @@ function CompanionTopbarLeft({
 function NormalTopbarCrumb({
   topic,
   projects,
+  friends,
+  openingFriendDeviceId,
+  onOpenFriendChat,
   parentRelation,
   topicRelations,
   onOpenFilesPanel,
@@ -310,6 +316,9 @@ function NormalTopbarCrumb({
 }: {
   topic: Topic;
   projects: Project[];
+  friends?: readonly FriendView[] | null;
+  openingFriendDeviceId?: string | null;
+  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
   parentRelation: TopicRelation | null;
   topicRelations: TopicRelation[];
   onOpenFilesPanel: (openAttachPicker?: boolean) => void;
@@ -375,6 +384,13 @@ function NormalTopbarCrumb({
       <span className="crumb-sep" aria-hidden="true">
         /
       </span>
+
+      <FriendThreadBreadcrumb
+        topic={topic}
+        friends={friends}
+        openingFriendDeviceId={openingFriendDeviceId}
+        onOpenFriendChat={onOpenFriendChat}
+      />
 
       {parentRelation && onSelectTopic && (() => {
         const parentTitle = getTopicDisplayTitle(parentRelation.topic.title, L);
@@ -623,6 +639,9 @@ export function ChatTopbar({
   onQuoteFile,
   onRemoveWorktrees,
   onJumpStreaming,
+  friends,
+  openingFriendDeviceId,
+  onOpenFriendChat,
   groupCtx,
   onMentionGroupCat,
 }: ChatTopbarProps) {
@@ -665,6 +684,9 @@ export function ChatTopbar({
           <NormalTopbarCrumb
             topic={topic}
             projects={projects}
+            friends={friends}
+            openingFriendDeviceId={openingFriendDeviceId}
+            onOpenFriendChat={onOpenFriendChat}
             parentRelation={parentRelation}
             topicRelations={topicRelations}
             onOpenFilesPanel={onOpenFilesPanel}

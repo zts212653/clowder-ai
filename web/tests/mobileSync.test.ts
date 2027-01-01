@@ -892,7 +892,7 @@ test("mobile primary tabs render loading copy instead of false empty states whil
       onGroupsSnapshotChange() {},
       onTopicsChange() {},
       onOpenTopic() {},
-      onOpenFriendTopic() {},
+      onOpenFriendChat: async () => false,
       onOpenDevices() {},
       onRetryConnection() {},
       showToast() {},
@@ -918,6 +918,77 @@ test("mobile primary tabs render loading copy instead of false empty states whil
       refreshAllHostsInbox: async () => {}, showToast() {}, onOpenEvolution() {},
     }));
     assert.match(inboxEmpty, /全部待办已清空/);
+
+    // Friend-thread 1v1 jump contracts across desktop breadcrumb, context menu, mobile header & settings sheet.
+    const { FriendThreadBreadcrumb } = await vite.ssrLoadModule("/src/components/chat/ChatTopbarRepoMenu.tsx");
+    const { TopicContextPrimaryActions } = await vite.ssrLoadModule("/src/ui/TopicContextMenu.tsx");
+    const { MobileHeader } = await vite.ssrLoadModule("/src/components/mobile/MobileHeader.tsx");
+    const { MobileTopicSettingsSheet } = await vite.ssrLoadModule("/src/components/mobile/MobileTopicSettingsSheet.tsx");
+    const { resolveFriendThreadPeer } = await vite.ssrLoadModule("/src/lib/friendPrivacy.ts");
+    const felixFriend = {
+      deviceId: "dev-felix", friendId: "FELIX-1", fingerprint: "fp", name: "Felix",
+      lanAddrs: [], manualLanAddrs: [], cats: [], addedAt: "", status: "relay" as const,
+    };
+    const ftTopic = makeTopic({ id: "t-ft", title: "内源优选PPT v5审阅", externalKey: "clowder:friend-thread:dev-felix:ft_1" });
+    const normalTopic = makeTopic({ id: "t-normal", title: "普通工作话题" });
+
+    assert.equal(renderToStaticMarkup(React.createElement(FriendThreadBreadcrumb, { topic: normalTopic, friends: [felixFriend], onOpenFriendChat() {} })), "");
+    const crumbActive = renderToStaticMarkup(React.createElement(FriendThreadBreadcrumb, { topic: ftTopic, friends: [felixFriend], onOpenFriendChat() {} }));
+    assert.match(crumbActive, /<button[^>]*class="crumb-friend-btn"[^>]*aria-label="打开与 Felix 的 1v1 对话"/);
+    assert.match(crumbActive, /crumb-friend-dot/);
+    assert.match(crumbActive, /crumb-friend-arrow/);
+    const crumbBusy = renderToStaticMarkup(React.createElement(FriendThreadBreadcrumb, { topic: ftTopic, friends: [felixFriend], openingFriendDeviceId: "dev-felix", onOpenFriendChat() {} }));
+    assert.match(crumbBusy, /disabled=""/);
+    assert.match(crumbBusy, /aria-busy="true"/);
+    const crumbRemoved = renderToStaticMarkup(React.createElement(FriendThreadBreadcrumb, { topic: ftTopic, friends: [], onOpenFriendChat() {} }));
+    assert.match(crumbRemoved, /<span[^>]*class="crumb-friend-btn is-removed"/);
+    assert.match(crumbRemoved, /已移除好友/);
+    assert.doesNotMatch(crumbRemoved, /<button/);
+
+    const ctxWithFriend = renderToStaticMarkup(React.createElement(TopicContextPrimaryActions, {
+      topic: ftTopic, friendPeerName: "Felix", onOpenFriendChat() {}, onClose() {}, onChooseProject() {}, onGroup() {},
+      onTogglePin() {}, onStartRename() {}, onNotify() {}, scheduleCloseSub() {},
+    }));
+    assert.match(ctxWithFriend, /打开与 Felix 的对话/);
+    const ctxWithoutFriend = renderToStaticMarkup(React.createElement(TopicContextPrimaryActions, {
+      topic: normalTopic, onClose() {}, onChooseProject() {}, onGroup() {},
+      onTogglePin() {}, onStartRename() {}, onNotify() {}, scheduleCloseSub() {},
+    }));
+    assert.doesNotMatch(ctxWithoutFriend, /打开与 .* 的对话/);
+
+    const activePeer = resolveFriendThreadPeer(ftTopic, [felixFriend]);
+    const removedPeer = resolveFriendThreadPeer(ftTopic, []);
+    const hdrFriend = renderToStaticMarkup(React.createElement(MobileHeader, {
+      backToParent: false, childCount: 0, hasParent: false, activeHost: host, activeTopic: ftTopic,
+      leadAgent: undefined, agentById: new Map(), hostLoadError: "", hostConnecting: false,
+      hostConfirmedOffline: false, hasLoadedContent: true, statusDismissible: false, headerDotClass: "is-on",
+      resolvedLocale: "zh-CN", L, onBack() {}, onOpenTopicSettings() {}, onRetryConnection() {},
+      onDismissStatus() {}, onSelectSearchMessage() {}, friendPeer: activePeer, onOpenFriendChat() {},
+    }));
+    assert.match(hdrFriend, /class="m-hdr-friend-btn"/);
+    assert.match(hdrFriend, /打开与 Felix 的 1v1 对话/);
+    const hdrRemoved = renderToStaticMarkup(React.createElement(MobileHeader, {
+      backToParent: false, childCount: 0, hasParent: false, activeHost: host, activeTopic: ftTopic,
+      leadAgent: undefined, agentById: new Map(), hostLoadError: "", hostConnecting: false,
+      hostConfirmedOffline: false, hasLoadedContent: true, statusDismissible: false, headerDotClass: "is-on",
+      resolvedLocale: "zh-CN", L, onBack() {}, onOpenTopicSettings() {}, onRetryConnection() {},
+      onDismissStatus() {}, onSelectSearchMessage() {}, friendPeer: removedPeer, onOpenFriendChat() {},
+    }));
+    assert.doesNotMatch(hdrRemoved, /m-hdr-friend-btn/);
+
+    const settingsFriend = renderToStaticMarkup(React.createElement(MobileTopicSettingsSheet, {
+      open: true, activeTopic: ftTopic, topics: [ftTopic], leadAgent: undefined, readyAgents: [],
+      harnesses: [], L, onClose() {}, setTopics() {}, onSelectTopic() {}, onArchivedFallback() {},
+      showToast() {}, friendPeer: activePeer, hostOnline: true, onOpenFriendChat() {},
+    }));
+    assert.match(settingsFriend, /打开与 Felix 的 1v1 对话/);
+    const settingsRemoved = renderToStaticMarkup(React.createElement(MobileTopicSettingsSheet, {
+      open: true, activeTopic: ftTopic, topics: [ftTopic], leadAgent: undefined, readyAgents: [],
+      harnesses: [], L, onClose() {}, setTopics() {}, onSelectTopic() {}, onArchivedFallback() {},
+      showToast() {}, friendPeer: removedPeer, hostOnline: true, onOpenFriendChat() {},
+    }));
+    assert.match(settingsRemoved, /已移除好友/);
+    assert.doesNotMatch(settingsRemoved, /打开与 .* 的 1v1 对话/);
   });
 });
 

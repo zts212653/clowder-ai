@@ -145,6 +145,8 @@ interface ChatPaneProps extends Partial<ChatTopbarTopicActions> {
   onDetachTopic?: () => Promise<void>;
   companionSnapshot?: CompanionSnapshot | null;
   friendsSnapshot?: FriendsSnapshot | null;
+  openingFriendDeviceId?: string | null;
+  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
   onTightenFriendPolicy?: (deviceId: string) => Promise<void>;
   groupCtx?: ChatGroupContext | null;
   onSwitchCompanionMainCat?: (agentId: string) => Promise<void>;
@@ -462,6 +464,9 @@ function ChatPaneTopbarSlot({
             ? () => scroll.handleJumpToMessage(derived.lastStreamingPublicMsg!.id)
             : undefined
         }
+        friends={props.friendsSnapshot ? props.friendsSnapshot.friends : null}
+        openingFriendDeviceId={props.openingFriendDeviceId}
+        onOpenFriendChat={props.onOpenFriendChat}
         groupCtx={props.groupCtx}
         onMentionGroupCat={(text) => dragCopy.handleQuoteFile(text)}
       />

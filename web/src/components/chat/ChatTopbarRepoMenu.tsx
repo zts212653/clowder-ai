@@ -1,8 +1,10 @@
-import { Folder, FolderPlus, X } from "lucide-react";
+import { ArrowUpRight, Folder, FolderPlus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Project, Topic } from "../../lib/api";
+import type { FriendView, Project, Topic } from "../../lib/api";
+import { resolveFriendThreadPeer } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
 import { FolderPickerPopover, shortenHomePath } from "../../ui/FolderPickerPopover";
+import { HumanAvatar } from "../../ui/HumanAvatar";
 
 function RepoSummaryRow({
   repo,
@@ -248,5 +250,64 @@ export function ChatTopbarRepoMenu({
         />
       )}
     </div>
+  );
+}
+
+export function FriendThreadBreadcrumb({
+  topic,
+  friends,
+  openingFriendDeviceId,
+  onOpenFriendChat,
+}: {
+  topic: Topic;
+  friends?: readonly FriendView[] | null;
+  openingFriendDeviceId?: string | null;
+  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
+}) {
+  const { L } = useI18n();
+  const peer = resolveFriendThreadPeer(topic, friends);
+  if (peer.kind === "none" || peer.kind === "loading") return null;
+  if (peer.kind === "removed") {
+    return (
+      <>
+        <span
+          className="crumb-friend-btn is-removed"
+          title={L("该好友已移除，无法打开 1v1 对话", "This friend was removed; 1v1 chat is unavailable")}
+        >
+          <HumanAvatar size={16} shape="circle" fallbackInitial="?" />
+          <span className="crumb-friend-name">{L("已移除好友", "Removed friend")}</span>
+        </span>
+        <span className="crumb-sep" aria-hidden="true">/</span>
+      </>
+    );
+  }
+  const opening = openingFriendDeviceId === peer.deviceId;
+  const label = peer.online
+    ? L(`打开与 ${peer.name} 的 1v1 对话`, `Open 1v1 chat with ${peer.name}`)
+    : L(`打开与 ${peer.name} 的 1v1 对话（当前离线）`, `Open 1v1 chat with ${peer.name} (offline)`);
+  return (
+    <>
+      <button
+        type="button"
+        className={`crumb-friend-btn${opening ? " is-opening" : ""}`}
+        title={label}
+        aria-label={label}
+        aria-busy={opening || undefined}
+        disabled={opening || !onOpenFriendChat}
+        onClick={() => void onOpenFriendChat?.(peer.deviceId)}
+      >
+        <HumanAvatar
+          name={peer.name}
+          avatar={peer.friend.avatar}
+          size={16}
+          shape="circle"
+          fallbackInitial="?"
+          badge={peer.online ? <span className="crumb-friend-dot" aria-hidden="true" /> : undefined}
+        />
+        <span className="crumb-friend-name">{peer.name}</span>
+        <ArrowUpRight size={11.5} strokeWidth={2} className="crumb-friend-arrow" aria-hidden="true" />
+      </button>
+      <span className="crumb-sep" aria-hidden="true">/</span>
+    </>
   );
 }

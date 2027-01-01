@@ -24,11 +24,14 @@ import {
   buildReplyPolicyTransition,
 } from "../src/components/friends/friendsUtils.ts";
 import {
+  createFriendChatOpener,
   effectiveReplyPolicy,
+  formatOpenFriendChatError,
   isFlatFriendTopicMessage,
   openFriendTopicIfHostActive,
   parseFriendDeviceIdFromPeerTopic,
   resolveFriendOutboundAvatar,
+  resolveFriendThreadPeer,
 } from "../src/lib/friendPrivacy.ts";
 import { makeAgent, makeMessage, makeTopic } from "./_helpers.ts";
 
@@ -382,4 +385,124 @@ test("managed relay settings row: shown only when remote devices disabled with d
     "当前自定义 10.0.0.2:9001 · 默认 10.0.0.2:9000",
   );
   assert.equal(formatManagedRelayHint(base, "网络失败", L), "网络失败");
+});
+
+test("resolveFriendThreadPeer and formatOpenFriendChatError handle normal, loading, removed, online, and offline states", () => {
+  const felix = makeFriend({ deviceId: "dev-felix", name: "Felix", status: "relay" });
+  const offlinePeer = makeFriend({ deviceId: "dev-off", name: "  ", deviceName: "Yuki-PC", status: "offline" });
+  const threadTopic = makeTopic({ id: "t-ft", title: "PPT审阅", externalKey: "clowder:friend-thread:dev-felix:ft_1" });
+
+  assert.deepEqual(resolveFriendThreadPeer(makeTopic({ id: "t-normal" }), [felix]), { kind: "none" });
+  assert.deepEqual(resolveFriendThreadPeer(makeTopic({ id: "t-p2p", externalKey: "clowder:friend:dev-felix" }), [felix]), { kind: "none" });
+  assert.deepEqual(resolveFriendThreadPeer(makeTopic({ id: "t-bad", externalKey: "clowder:friend-thread:nocolon" }), [felix]), { kind: "none" });
+  assert.deepEqual(resolveFriendThreadPeer(threadTopic, null), { kind: "loading", deviceId: "dev-felix" });
+  assert.deepEqual(resolveFriendThreadPeer(threadTopic, []), { kind: "removed", deviceId: "dev-felix" });
+
+  const byArray = resolveFriendThreadPeer(threadTopic, [felix]);
+  assert.equal(byArray.kind, "friend");
+  if (byArray.kind === "friend") {
+    assert.equal(byArray.name, "Felix");
+    assert.equal(byArray.online, true);
+  }
+  const byMap = resolveFriendThreadPeer(
+    makeTopic({ id: "t-off", externalKey: "clowder:friend-thread:dev-off:ft_2" }),
+    new Map([[offlinePeer.deviceId, offlinePeer]]),
+  );
+  assert.equal(byMap.kind, "friend");
+  if (byMap.kind === "friend") {
+    assert.equal(byMap.name, "Yuki-PC");
+    assert.equal(byMap.online, false);
+  }
+
+  const Lzh = (zh: string, _en: string) => zh;
+  const Len = (_zh: string, en: string) => en;
+  assert.equal(formatOpenFriendChatError(new Error("friend not found"), Lzh), "该好友已移除，无法打开对话");
+  assert.equal(formatOpenFriendChatError(new Error("friend not found"), Len), "This friend was removed and can't be opened.");
+  assert.equal(formatOpenFriendChatError(new Error("relay down"), Lzh), "relay down");
+  assert.equal(formatOpenFriendChatError(null, Len), "Failed to open friend chat. Please try again.");
+});
+
+test("createFriendChatOpener dedupes same recipient, lets newer recipient/host supersede even across async onOpened, and suppresses stale errors", async () => {
+  let activeHost = "host-a";
+  const busyTrace: Array<string | null> = [];
+  const opened: Array<{ topicId: string; hostId: string }> = [];
+  const errors: unknown[] = [];
+
+  const pendingEnsure = new Map<string, { res: (tp: ReturnType<typeof makeTopic>) => void; rej: (err: Error) => void }>();
+  let releaseFelixRefresh: (() => void) | null = null;
+  const ensureCalls: string[] = [];
+
+  const opener = createFriendChatOpener({
+    ensureFriendTopic: (deviceId) => {
+      ensureCalls.push(deviceId);
+      if (deviceId === "dev-slow" || deviceId === "dev-slow-err") {
+        return new Promise((res, rej) => { pendingEnsure.set(deviceId, { res, rej }); });
+      }
+      if (deviceId === "dev-err") {
+        return Promise.reject(new Error("friend not found"));
+      }
+      return Promise.resolve(makeTopic({ id: `chat-${deviceId}`, externalKey: `clowder:friend:${deviceId}` }));
+    },
+    getActiveHostId: () => activeHost,
+    onOpened: async (tp, reqHost, isCurrent) => {
+      if (tp.id === "chat-dev-felix-refresh") {
+        await new Promise<void>((r) => { releaseFelixRefresh = r; });
+      }
+      if (isCurrent()) opened.push({ topicId: tp.id, hostId: reqHost });
+    },
+    onError: (err) => { errors.push(err); },
+    onBusyChange: (id) => { busyTrace.push(id); },
+  });
+
+  // 1. Same-recipient duplicate click is deduped while in flight.
+  const slowP = opener.open("dev-slow");
+  assert.equal(await opener.open("dev-slow"), false);
+  assert.deepEqual(ensureCalls, ["dev-slow"]);
+
+  // 2. Selecting a DIFFERENT recipient supersedes Felix: Yuki opens and late Felix is ignored.
+  assert.equal(await opener.open("dev-yuki"), true);
+  assert.deepEqual(ensureCalls, ["dev-slow", "dev-yuki"]);
+  assert.deepEqual(opened, [{ topicId: "chat-dev-yuki", hostId: "host-a" }]);
+
+  pendingEnsure.get("dev-slow")!.res(makeTopic({ id: "chat-stale-felix", externalKey: "clowder:friend:dev-slow" }));
+  assert.equal(await slowP, false);
+  assert.deepEqual(opened, [{ topicId: "chat-dev-yuki", hostId: "host-a" }]);
+
+  // 3. Stale rejection from superseded recipient does not surface an error.
+  const slowErrP = opener.open("dev-slow-err");
+  assert.equal(await opener.open("dev-yuki"), true);
+  pendingEnsure.get("dev-slow-err")!.rej(new Error("stale timeout"));
+  assert.equal(await slowErrP, false);
+  assert.equal(errors.length, 0);
+
+  // 4. Async onOpened refresh check: if Yuki supersedes Felix mid-refresh, Felix never hijacks navigation.
+  const felixRefreshP = opener.open("dev-felix-refresh");
+  await Promise.resolve();
+  assert.equal(await opener.open("dev-yuki2"), true);
+  releaseFelixRefresh!();
+  assert.equal(await felixRefreshP, false);
+  assert.deepEqual(
+    opened.map((o) => o.topicId),
+    ["chat-dev-yuki", "chat-dev-yuki", "chat-dev-yuki2"],
+  );
+
+  // 5. Switching hosts unblocks calls on new host and drops stale host results/errors.
+  const hostASlowP = opener.open("dev-slow");
+  activeHost = "host-b";
+  assert.equal(await opener.open("dev-b"), true);
+  assert.deepEqual(opened.at(-1), { topicId: "chat-dev-b", hostId: "host-b" });
+  pendingEnsure.get("dev-slow")!.res(makeTopic({ id: "chat-stale-host-a", externalKey: "clowder:friend:dev-slow" }));
+  assert.equal(await hostASlowP, false);
+  assert.deepEqual(opened.at(-1), { topicId: "chat-dev-b", hostId: "host-b" });
+
+  // 6. Active-host error surfaces once; error after reset is suppressed.
+  assert.equal(await opener.open("dev-err"), false);
+  assert.equal(errors.length, 1);
+
+  const lateErrP = opener.open("dev-slow-err");
+  opener.reset();
+  pendingEnsure.get("dev-slow-err")!.rej(new Error("stale after reset"));
+  assert.equal(await lateErrP, false);
+  assert.equal(errors.length, 1);
+  assert.equal(busyTrace.at(-1), null);
 });

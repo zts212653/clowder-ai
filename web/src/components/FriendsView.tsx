@@ -39,6 +39,7 @@ interface FriendsViewProps {
   agents: Agent[];
   snapshot: FriendsSnapshot | null;
   onSnapshotChange: (next: FriendsSnapshot) => void;
+  openingFriendDeviceId?: string | null;
   onOpenFriendTopic: (deviceId: string) => void | Promise<void>;
   onScoutInCompanion?: (promptText: string) => void | Promise<void>;
   activeTab: SocialHubTab;
@@ -127,6 +128,8 @@ function FriendsMainContent({
   sel,
   actions,
   modals,
+  openingFriendDeviceId,
+  onOpenFriendTopic,
   onTabChange,
   onSocialStateChange,
   onSnapshotChange,
@@ -148,6 +151,8 @@ function FriendsMainContent({
   sel: ReturnType<typeof useFriendsViewSelection>;
   actions: ReturnType<typeof useFriendsActions>;
   modals: ReturnType<typeof useFriendsViewModalsState>;
+  openingFriendDeviceId: string | null;
+  onOpenFriendTopic: (deviceId: string) => void | Promise<void>;
   onTabChange: (tab: SocialHubTab) => void;
   onSocialStateChange: ReturnType<typeof useSocialPlazaState>["setSocialState"];
   onSnapshotChange: (next: FriendsSnapshot) => void;
@@ -193,7 +198,7 @@ function FriendsMainContent({
             refreshTick={refreshTick}
             loadingCard={actions.loadingCard}
             probingId={actions.probingId}
-            openingTopicId={actions.openingTopicId}
+            openingTopicId={openingFriendDeviceId}
             busyRequestId={actions.busyRequestId}
             onOpenCard={() => void actions.handleOpenCard()}
             onCopyText={(text, ok) => void actions.handleCopyText(text, ok)}
@@ -203,7 +208,7 @@ function FriendsMainContent({
             onRejectRequest={(id) => void actions.handleRejectRequest(id)}
             onCancelRequest={(id) => void actions.handleCancelRequest(id)}
             onProbe={(id) => void actions.handleProbe(id)}
-            onOpenTopic={(id) => void actions.handleOpenTopic(id)}
+            onOpenTopic={(id) => void onOpenFriendTopic(id)}
             onSocialStateChange={onSocialStateChange}
             onSelectSocial={sel.setSocialSelection}
             onSelectFriend={sel.selectFriendById}
@@ -355,6 +360,7 @@ export function FriendsView({
   agents,
   snapshot,
   onSnapshotChange,
+  openingFriendDeviceId = null,
   onOpenFriendTopic,
   onScoutInCompanion,
   activeTab,
@@ -422,7 +428,6 @@ export function FriendsView({
   const actions = useFriendsActions({
     snapshot,
     onSnapshotChange,
-    onOpenFriendTopic,
     onSelectFriend: (id) => selectFriendRef.current(id),
     flashNotice,
   });
@@ -477,7 +482,7 @@ export function FriendsView({
           onSelect={sel.setSocialSelection}
           onSelectChatTopic={(tid) => onSelectChatTopic?.(tid)}
           onOpenTopicContextMenu={handleOpenTopicContextMenu}
-          onOpenFriendTopic={(id) => void actions.handleOpenTopic(id)}
+          onOpenFriendTopic={(id) => void onOpenFriendTopic(id)}
           onProbeFriend={(id) => void actions.handleProbe(id)}
           onOpenCard={() => void actions.handleOpenCard()}
           onOpenAdd={() => modals.setAddModalOpen(true)}
@@ -501,6 +506,8 @@ export function FriendsView({
         sel={sel}
         actions={actions}
         modals={modals}
+        openingFriendDeviceId={openingFriendDeviceId}
+        onOpenFriendTopic={onOpenFriendTopic}
         onTabChange={handleTabChange}
         onSocialStateChange={setSocialState}
         onSnapshotChange={onSnapshotChange}

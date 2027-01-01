@@ -12,6 +12,7 @@ import {
   FolderInput,
   ListTree,
   Link2,
+  MessageCircle,
   MessageSquarePlus,
   Pencil,
   Pin,
@@ -50,6 +51,8 @@ interface TopicContextMenuProps {
   canInsertToComposer: boolean;
   isManuallyUnread?: boolean;
   onClose: () => void;
+  friendPeerName?: string;
+  onOpenFriendChat?: () => void;
   onTogglePin: (t: Topic) => void;
   onToggleMute?: (t: Topic) => void;
   onStartRename: (t: Topic) => void;
@@ -293,6 +296,8 @@ interface TopicContextPrimaryActionsProps {
   onChooseProject: () => void;
   topic: Topic;
   onClose: () => void;
+  friendPeerName?: string;
+  onOpenFriendChat?: () => void;
   onGroup: (topic: Topic, organize: boolean) => void;
   onTogglePin: (t: Topic) => void;
   onToggleMute?: (t: Topic) => void;
@@ -306,6 +311,8 @@ interface TopicContextPrimaryActionsProps {
 export function TopicContextPrimaryActions({
   topic,
   onClose,
+  friendPeerName,
+  onOpenFriendChat,
   onChooseProject,
   onGroup,
   onTogglePin,
@@ -323,6 +330,13 @@ export function TopicContextPrimaryActions({
   const busy = topic.status === "working";
   return (
     <div className="topic-ctx-group">
+      {friendPeerName && onOpenFriendChat && (
+        <button type="button" role="menuitem" className="topic-ctx-item"
+          onMouseEnter={scheduleCloseSub} onClick={() => { onClose(); onOpenFriendChat(); }}>
+          <MessageCircle size={14} className="topic-ctx-ico" />
+          <span className="topic-ctx-label">{L(`打开与 ${friendPeerName} 的对话`, `Open chat with ${friendPeerName}`)}</span>
+        </button>
+      )}
       {activeLocalTopic && !isCompanionDailyTopic(topic) && !relayClient.isRestrictedRemoteMode() && (
         <button type="button" role="menuitem" className="topic-ctx-item" onMouseEnter={scheduleCloseSub}
           disabled={busy} title={busy ? L("请等话题空闲后再操作", "Wait until the topic is idle.") : undefined}
@@ -715,6 +729,8 @@ export function TopicContextMenu(props: TopicContextMenuProps) {
         <TopicContextPrimaryActions
           topic={topic}
           onClose={onClose}
+          friendPeerName={props.friendPeerName}
+          onOpenFriendChat={props.onOpenFriendChat}
           onGroup={props.onGroup}
           onChooseProject={() => props.onChooseProject(menu)}
           onTogglePin={props.onTogglePin}
