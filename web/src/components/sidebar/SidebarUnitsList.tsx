@@ -4,6 +4,7 @@ import type { SidebarTopUnit } from "../../lib/topicTree";
 import {
   SidebarTopicRow,
   type PinnedOriginMeta,
+  type SidebarIndentLevel,
   type SidebarRowContext,
   type UnitDragMeta,
 } from "./SidebarTopicRows";
@@ -15,7 +16,7 @@ interface SidebarUnitsSharedProps {
   allowCrossGroup?: boolean;
   disableDrag?: boolean;
   urgentStyle?: boolean;
-  showMultiProjectHint: boolean;
+  indentLevel?: SidebarIndentLevel;
   pinnedOriginFor?: (topic: Topic) => PinnedOriginMeta | undefined;
   ctx: SidebarRowContext;
 }
@@ -80,18 +81,28 @@ function SidebarUnitItem(
     unit: SidebarTopUnit;
     zoneUnits: SidebarTopUnit[];
     zoneIdx: number;
+    hasTreeBranches: boolean;
   },
 ) {
-  const { unit, groupId, urgentStyle = false, showMultiProjectHint, pinnedOriginFor, ctx } = props;
+  const {
+    unit,
+    groupId,
+    urgentStyle = false,
+    hasTreeBranches,
+    indentLevel = 0,
+    pinnedOriginFor,
+    ctx,
+  } = props;
   const unitDrag = buildUnitDragMeta(props);
 
   if (unit.kind === "topic" && unit.topic) {
     return (
       <SidebarTopicRow
         topic={unit.topic}
+        hasTreeBranches={hasTreeBranches}
+        indentLevel={indentLevel}
         urgentStyle={urgentStyle}
         unitDrag={unitDrag}
-        showMultiProjectHint={showMultiProjectHint}
         pinnedOrigin={pinnedOriginFor?.(unit.topic)}
         ctx={ctx}
       />
@@ -103,9 +114,10 @@ function SidebarUnitItem(
       key={`${groupId}:${row.key}`}
       topic={row.topic}
       treeRow={row}
+      hasTreeBranches={hasTreeBranches}
+      indentLevel={indentLevel}
       urgentStyle={false}
       unitDrag={row.depth === 0 ? unitDrag : undefined}
-      showMultiProjectHint={showMultiProjectHint}
       pinnedOrigin={row.depth === 0 ? pinnedOriginFor?.(row.topic) : undefined}
       ctx={ctx}
     />

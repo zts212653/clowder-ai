@@ -340,10 +340,19 @@ function buildTopicGroupRenderers({
     void save(proj, "PATCH", { fromName, toName }, toName);
   const createGroup = (proj: Project, n: string) => void save(proj, "POST", { name: n }, n);
 
+  const isMenuOpen = (projectId: string, groupName?: string) =>
+    Boolean(
+      ui.panel &&
+        ui.panel.mode !== "edit" &&
+        ui.panel.project?.id === projectId &&
+        (ui.panel.name ?? "") === (groupName ?? ""),
+    );
+
   const actions = (project: Project, name?: string) => (
     <TopicGroupActionButton
       project={project}
       name={name}
+      expanded={isMenuOpen(project.id, name)}
       triggerRef={ui.triggerRef}
       onOpenPanel={(next) => ui.open(next)}
     />
@@ -390,6 +399,7 @@ function buildTopicGroupRenderers({
       error={ui.error}
       busy={ui.busy}
       hasProjectTopics={hasTopics(project)}
+      menuOpen={isMenuOpen(project.id, name)}
       actionButton={actions(project, name)}
       onOpenContextMenu={(e) => {
         e.preventDefault();
@@ -430,7 +440,7 @@ function buildTopicGroupRenderers({
       />
     ) : null;
 
-  return { actions, openFolderMenu, section, popupNode };
+  return { actions, isMenuOpen, openFolderMenu, section, popupNode };
 }
 
 export function useTopicGroups(
@@ -517,7 +527,7 @@ export function useTopicGroups(
     save,
     L,
   });
-  const { actions, openFolderMenu, section, popupNode } = buildTopicGroupRenderers({
+  const { actions, isMenuOpen, openFolderMenu, section, popupNode } = buildTopicGroupRenderers({
     ui,
     pool,
     projectGroups,
@@ -545,6 +555,7 @@ export function useTopicGroups(
       return v ? <SuggestProgressButton task={v} onClick={() => void openSmart(project)} /> : null;
     },
     actions,
+    isMenuOpen,
     openFolderMenu,
     section,
     batchList: ui.batch && activeBatchProject && (

@@ -31,7 +31,7 @@ import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { WorktreePopover, type BrowsingWorktree, type RemoveWorktrees, type SyncWorktrees } from "../../ui/WorktreePopover";
 import { ChatTopbarRepoMenu, FriendThreadBreadcrumb } from "./ChatTopbarRepoMenu";
 import { GroupTopbarLeft, GroupTopbarRight } from "./ChatTopbarGroupHeader";
-import { TopbarAttentionTag, TopbarElevateTag } from "./TopbarAttentionTag";
+import { TopbarAttentionTag, TopbarElevateTag, TopbarTopicStateChips } from "./TopbarAttentionTag";
 
 export interface ChatGroupContext {
   group: CatGroupView;
@@ -57,6 +57,9 @@ export interface ChatTopbarTopicActions {
   onSetPrimaryProject: (projectId: string) => Promise<void>;
   onRenameTopic: (title: string) => void;
   onTogglePin?: () => Promise<void>;
+  onToggleMute?: () => Promise<void>;
+  hasActiveSchedule?: boolean;
+  onOpenSchedules?: () => void;
   onSetLeadAgent: (agentId: string) => Promise<void>;
   onToggleEndless?: (enabled: boolean) => Promise<void>;
   onSaveEndlessGoal?: (goal: string) => Promise<void>;
@@ -428,12 +431,14 @@ function NormalTopbarCrumb({
 function NormalTopbarRight({
   topic, agents, harnesses, workingAgents, endlessRetrying, rsiBoard, sceneOpen,
   openWorkbenchTabCount, onToggleScene, finderOpen = false, onToggleFinder,
+  onToggleMute, hasActiveSchedule = false, onOpenSchedules,
   onSetLeadAgent, onToggleEndless, onSaveEndlessGoal, onSelectTopic, worktreeRepos, onSyncWorktrees,
   onBrowseWorktree, onQuoteFile, onRemoveWorktrees, onJumpStreaming, L,
 }: Pick<
   ChatTopbarProps,
   | "topic" | "agents" | "harnesses" | "workingAgents" | "endlessRetrying" | "rsiBoard"
   | "sceneOpen" | "openWorkbenchTabCount" | "onToggleScene" | "finderOpen" | "onToggleFinder"
+  | "onToggleMute" | "hasActiveSchedule" | "onOpenSchedules"
   | "onSetLeadAgent" | "onToggleEndless" | "onSaveEndlessGoal" | "onSelectTopic"
   | "worktreeRepos" | "onSyncWorktrees" | "onBrowseWorktree"
   | "onQuoteFile" | "onRemoveWorktrees" | "onJumpStreaming"
@@ -467,6 +472,15 @@ function NormalTopbarRight({
         onSaveEndlessGoal={onSaveEndlessGoal}
       />
       <TopbarElevateTag topicId={topic.id} L={L} />
+      {!topic.archived && (
+        <TopbarTopicStateChips
+          muted={Boolean(topic.muted)}
+          hasActiveSchedule={hasActiveSchedule}
+          onToggleMute={onToggleMute}
+          onOpenSchedules={onOpenSchedules}
+          L={L}
+        />
+      )}
       {onToggleFinder && <FinderToggleButton open={finderOpen} onToggle={onToggleFinder} L={L} />}
       <WorktreePopover
         key={`${topic.id}\0${topic.projects.map((p) => p.path).join("\0")}`}
@@ -560,6 +574,9 @@ export function ChatTopbar({
   onSetPrimaryProject,
   onRenameTopic,
   onTogglePin,
+  onToggleMute,
+  hasActiveSchedule,
+  onOpenSchedules,
   onSetLeadAgent,
   onToggleEndless,
   onSaveEndlessGoal,
@@ -699,6 +716,9 @@ export function ChatTopbar({
             onToggleScene={onToggleScene}
             finderOpen={finderOpen}
             onToggleFinder={onToggleFinder}
+            onToggleMute={onToggleMute}
+            hasActiveSchedule={hasActiveSchedule}
+            onOpenSchedules={onOpenSchedules}
             onSetLeadAgent={onSetLeadAgent}
             onToggleEndless={onToggleEndless}
             onSaveEndlessGoal={onSaveEndlessGoal}

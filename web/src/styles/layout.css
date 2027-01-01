@@ -240,6 +240,37 @@ button.crumb-friend-btn:hover:not(:disabled) .crumb-friend-arrow {
   min-width: 0;
 }
 
+.chat-topbar-meta-chip {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  background: var(--subtle);
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.25;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+button.chat-topbar-meta-chip:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+button.chat-topbar-meta-chip:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.chat-topbar-meta-chip.is-static {
+  cursor: default;
+}
+
 /* Allow a crowded toolbar to wrap as a unit before it squeezes out the title. */
 .chat-topbar:has(.crumb-repo-wrap) {
   flex-wrap: wrap;
@@ -312,6 +343,14 @@ button.crumb-friend-btn:hover:not(:disabled) .crumb-friend-arrow {
 
   .chat-topbar .crumb-repo-btn > svg {
     display: block;
+  }
+
+  .chat-topbar-meta-chip {
+    padding: 0 6px;
+  }
+
+  .chat-topbar-meta-chip span {
+    display: none;
   }
 }
 

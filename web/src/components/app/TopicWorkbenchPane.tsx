@@ -78,6 +78,7 @@ export interface TopicWorkbenchPaneProps {
   onOpenTopic: (topicId: string) => void;
   onTogglePin: (topic: Topic) => Promise<void>;
   onToggleMute: (topic: Topic) => Promise<void>;
+  onOpenSchedules?: () => void;
   openingFriendDeviceId?: string | null;
   onOpenFriendChat?: (deviceId: string, sourceTopicId?: string) => void | Promise<unknown>;
   preferredSocialThreadHint?: PreferredSocialThreadHint | null;
@@ -115,6 +116,7 @@ function buildTopicChatHandlers(
       await workspace.refreshTopics();
     },
     onTogglePin: () => props.onTogglePin(activeTopic),
+    onToggleMute: () => props.onToggleMute(activeTopic),
     onSetLeadAgent: async (leadAgentId: string) => {
       writeLastNewTopicLeadAgentId(leadAgentId);
       workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, { leadAgentId }));
@@ -285,6 +287,9 @@ function TopicChatSlot(
       onSetPrimaryProject={actions.handleSetPrimaryProject}
       onRenameTopic={handleRename}
       onTogglePin={h.onTogglePin}
+      onToggleMute={h.onToggleMute}
+      hasActiveSchedule={workspace.activeScheduleTopicIds.has(activeTopic.id)}
+      onOpenSchedules={props.onOpenSchedules}
       onSetLeadAgent={h.onSetLeadAgent}
       onToggleEndless={h.onToggleEndless}
       onSaveEndlessGoal={h.onSaveEndlessGoal}

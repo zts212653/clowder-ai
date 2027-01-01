@@ -116,11 +116,13 @@ export function TopicGroupNameForm({
 export function TopicGroupActionButton({
   project,
   name,
+  expanded = false,
   triggerRef,
   onOpenPanel,
 }: {
   project: Project;
   name?: string;
+  expanded?: boolean;
   triggerRef: MutableRefObject<HTMLButtonElement | null>;
   onOpenPanel: (next: TopicGroupPanel) => void;
 }) {
@@ -142,8 +144,10 @@ export function TopicGroupActionButton({
   return (
     <button
       type="button"
-      className="tg-more"
+      className={`tg-more${expanded ? " is-active" : ""}`}
       aria-label={L("分组操作", "Group actions")}
+      aria-haspopup="menu"
+      aria-expanded={expanded}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={show}
       onContextMenu={show}
@@ -169,6 +173,7 @@ export function TopicGroupSection({
   error,
   busy,
   hasProjectTopics,
+  menuOpen = false,
   actionButton,
   onOpenContextMenu,
   onCloseEdit,
@@ -192,6 +197,7 @@ export function TopicGroupSection({
   error: string;
   busy: boolean;
   hasProjectTopics: boolean;
+  menuOpen?: boolean;
   actionButton: ReactNode;
   onOpenContextMenu: (e: React.MouseEvent) => void;
   onCloseEdit: () => void;
@@ -227,6 +233,9 @@ export function TopicGroupSection({
       )
     : undefined;
 
+  const showCollapsedUrgent = closed && Boolean(indicators?.hasUrgent);
+  const urgentTitle = L("包含待回复或出错话题", "Contains topics awaiting reply or with errors");
+
   return (
     <div
       data-drag-zone={dragCfg && dragCfg.total > 1 ? dragCfg.zoneId : undefined}
@@ -249,7 +258,7 @@ export function TopicGroupSection({
         </div>
       ) : (
         <div
-          className={`tg-head${showCollapsedUnread ? " has-unread-collapsed" : ""}`}
+          className={`tg-head${showCollapsedUnread ? " has-unread-collapsed" : ""}${menuOpen ? " is-menu-open" : ""}`}
           onContextMenu={onOpenContextMenu}
         >
           <button
@@ -282,21 +291,24 @@ export function TopicGroupSection({
               <ChevronRight size={11} className="sb-fold-arrow" />
             </span>
             <span className="tg-name" title={name}>{name}</span>
-            {closed && (
+            {closed && (showCollapsedUnread || showCollapsedUrgent || indicators?.hasWorking) && (
               <span className="tg-meta">
-                {indicators?.hasUrgent ? (
+                {showCollapsedUnread ? (
+                  <span
+                    className={`sb-folder-unread${showCollapsedUrgent ? " is-attention" : ""}`}
+                    title={showCollapsedUrgent ? `${collapsedUnreadTitle} · ${urgentTitle}` : collapsedUnreadTitle}
+                  >
+                    {unreadCount > 99 ? "99+" : unreadCount}
+                  </span>
+                ) : showCollapsedUrgent ? (
                   <span
                     className="dot"
                     style={{ background: "var(--amber)" }}
-                    title={L("包含待回复或出错话题", "Contains topics awaiting reply or with errors")}
+                    title={urgentTitle}
                   />
-                ) : indicators?.hasWorking ? (
-                  <WorkingIndicator size={11} title={L("包含干活中话题", "Contains working topics")} />
                 ) : null}
-                {showCollapsedUnread && (
-                  <span className="sb-folder-unread" title={collapsedUnreadTitle}>
-                    {unreadCount > 99 ? "99+" : unreadCount}
-                  </span>
+                {indicators?.hasWorking && (
+                  <WorkingIndicator size={12} title={L("包含干活中话题", "Contains working topics")} />
                 )}
               </span>
             )}

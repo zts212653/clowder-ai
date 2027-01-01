@@ -54,11 +54,13 @@
 }
 .tg-head {
   height: 29px;
+  padding: 0 6px 0 16px;
   gap: 4px;
 }
 .tg-head:hover,
+.tg-head.is-menu-open,
 .tg-rows label:hover {
-  background: var(--hairline);
+  background: var(--hover);
 }
 .tg-head .tg-name,
 .tg-tip span,
@@ -100,16 +102,26 @@
   border-radius: 4px;
   color: var(--ink-3);
 }
-.tg-more:hover {
-  background: var(--hover);
+body:not(.is-dragging-topic) .tg-head:is(:hover, :focus-visible, :has(:focus-visible), .is-menu-open) .tg-meta {
+  display: none;
+}
+.tg-more:hover,
+.tg-more.is-active {
+  background: var(--selected);
   color: var(--ink-strong);
 }
 /* Out of flow at rest so it leaves no gap, yet still focusable for the keyboard and focus return. */
 @media (hover: hover) {
-  :is(.sb-proj-group-row, .tg-head):not(:hover, :has(:focus-visible)) > .tg-more {
+  :is(.sb-proj-group-row, .tg-head):not(:hover, :has(:focus-visible), .is-menu-open) > .tg-more,
+  body.is-dragging-topic :is(.sb-proj-group-row, .tg-head) > .tg-more {
     position: absolute;
     opacity: 0;
     pointer-events: none;
+  }
+}
+@media (hover: none) {
+  .tg-head:hover .tg-meta {
+    display: inline-flex;
   }
 }
 .tg-all-pinned-note {
@@ -117,12 +129,12 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 4px 8px;
+  padding: 4px 8px 4px 24px;
   font-size: var(--text-xs);
   color: var(--ink-3);
 }
 .tg-section > .tg-all-pinned-note {
-  padding-left: 24px;
+  padding-left: 32px;
 }
 .tg-all-pinned-link {
   font-size: var(--text-xs);
@@ -139,7 +151,7 @@
   color: var(--ink-2);
 }
 .tg-empty {
-  margin-left: 16px;
+  margin-left: 24px;
 }
 .tg-rows label {
   margin-bottom: 2px;
@@ -192,7 +204,7 @@
 
 .tg-members {
   position: relative;
-  padding-left: 16px;
+  padding-left: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -200,12 +212,16 @@
 .tg-members::before {
   content: "";
   position: absolute;
-  left: calc(6px + 7px);
+  left: calc(16px + 7px);
   top: 4px;
   bottom: 4px;
   width: 1px;
-  background: var(--hairline);
+  background: transparent;
   pointer-events: none;
+  transition: background 140ms ease;
+}
+.tg-section:hover .tg-members::before {
+  background: var(--hairline);
 }
 :is(.tg-panel, .tg-inline) input:focus {
   outline: none;
@@ -217,7 +233,7 @@
 .tg-panel button + form {
   border-top: 1px solid var(--hairline);
 }
-.sb-proj-group-row > .tg-more {
+.sb-proj-group-row .tg-more {
   flex: none;
 }
 

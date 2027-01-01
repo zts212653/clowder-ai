@@ -455,6 +455,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       onOpenTopic={onOpenTopic}
       onTogglePin={handleTogglePin}
       onToggleMute={handleToggleMuteTopic}
+      onOpenSchedules={nav.openSchedulesView}
       openingFriendDeviceId={openingFriendDeviceId}
       onOpenFriendChat={openFriendChat}
       preferredSocialThreadHint={preferredThreadHint}
