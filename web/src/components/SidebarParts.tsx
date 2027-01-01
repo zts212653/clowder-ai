@@ -279,12 +279,10 @@ export function SidebarMainSection({
       : state.useProjectGroups
         ? L("项目", "Projects")
         : L("全部话题", "All topics");
-  const mainSectionCount =
+  const filteredCount =
     state.archivedOnly && archivedTopicsLoading && state.pool.length === 0
       ? "…"
-      : state.filterActive
-        ? `${state.mainList.length}/${state.pool.length}`
-        : `${state.regularVisibleCount}`;
+      : `${state.mainList.length}/${state.pool.length}`;
 
   return (
     <div className="sb-section">
@@ -294,7 +292,7 @@ export function SidebarMainSection({
             <span className="sb-section-head-title" title={mainSectionTitle}>
               {mainSectionTitle}
             </span>
-            <span className="sb-count">{mainSectionCount}</span>
+            {state.filterActive && <span className="sb-count">{filteredCount}</span>}
           </span>
           {state.viewPrefs.showHiddenSubtopics && !state.archivedOnly && (
             <span

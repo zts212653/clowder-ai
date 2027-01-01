@@ -25,14 +25,12 @@ const HOVER_DELAY_MS = 160;
 const POPOVER_MAX_WIDTH = 260;
 
 function SidebarPinnedHeader({
-  count,
   canCollapse,
   isCollapsed,
   summary,
   onToggleCollapsed,
   L,
 }: {
-  count: number;
   canCollapse: boolean;
   isCollapsed: boolean;
   summary: SidebarSectionSummary;
@@ -54,11 +52,10 @@ function SidebarPinnedHeader({
           title={isCollapsed ? L("展开置顶", "Expand Pinned") : L("折叠置顶", "Collapse Pinned")}
           onClick={onToggleCollapsed}
         >
+          <span className="sb-section-head-title">{L("置顶", "Pinned")}</span>
           <span className={`sb-section-chevron${isCollapsed ? "" : " is-open"}`} aria-hidden="true">
             <ChevronRight size={11} />
           </span>
-          <span className="sb-section-head-title">{L("置顶", "Pinned")}</span>
-          <span className="sb-count">{count}</span>
           {showSummary && (
             <span className="sb-section-summary">
               {summary.hasWorking && <WorkingIndicator size={11} />}
@@ -86,7 +83,6 @@ function SidebarPinnedHeader({
             <span className="sb-section-head-title" title={L("置顶", "Pinned")}>
               {L("置顶", "Pinned")}
             </span>
-            <span className="sb-count">{count}</span>
           </span>
         </span>
       )}
@@ -247,7 +243,6 @@ export function SidebarPinnedSection({
       ref={sectionRef}
     >
       <SidebarPinnedHeader
-        count={pinnedItems.length}
         canCollapse={canCollapseSection}
         isCollapsed={isCollapsed}
         summary={summary}

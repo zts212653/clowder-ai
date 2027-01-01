@@ -460,18 +460,12 @@ function useSidebarDerivedViews({
   );
   const defaultCollapsedHidden = !viewPrefs.showHiddenSubtopics;
 
-  const { regularTreeRoots, regularVisibleCount } = useMemo(() => {
-    if (!hiddenIndex || !viewPrefs.showHiddenSubtopics) {
-      return { regularTreeRoots: regularItems, regularVisibleCount: regularItems.length };
-    }
+  const regularTreeRoots = useMemo(() => {
+    if (!hiddenIndex || !viewPrefs.showHiddenSubtopics) return regularItems;
     const visibleAnchors = mainList.filter((t) => !isHiddenSubtopic(t, topicPendingCounts));
     const attachedIds = collectAttachedHiddenSubtopicIds(visibleAnchors, hiddenIndex);
-    const pinnedAttachedIds = collectAttachedHiddenSubtopicIds(pinnedItems, hiddenIndex);
-    return {
-      regularTreeRoots: regularItems.filter((t) => !attachedIds.has(t.id)),
-      regularVisibleCount: regularItems.filter((t) => !pinnedAttachedIds.has(t.id)).length,
-    };
-  }, [hiddenIndex, viewPrefs.showHiddenSubtopics, mainList, pinnedItems, regularItems, topicPendingCounts]);
+    return regularItems.filter((t) => !attachedIds.has(t.id));
+  }, [hiddenIndex, viewPrefs.showHiddenSubtopics, mainList, regularItems, topicPendingCounts]);
 
   const sharedTreeOpts = useMemo(
     () => ({
@@ -547,7 +541,6 @@ function useSidebarDerivedViews({
     pinnedItems,
     pinnedTree,
     regularItems,
-    regularVisibleCount,
     hiddenSubtopicsCount: hiddenSubtopics.length,
     useProjectGroups,
     projectGroups,
@@ -731,7 +724,6 @@ export function useSidebarState({
     pinnedItems: derived.pinnedItems,
     pinnedTree: derived.pinnedTree,
     regularItems: derived.regularItems,
-    regularVisibleCount: derived.regularVisibleCount,
     hiddenSubtopicsCount: derived.hiddenSubtopicsCount,
     useProjectGroups: derived.useProjectGroups,
     projectGroups: derived.projectGroups,

@@ -4,17 +4,17 @@
 
 ---
 
-## 1. 侧栏数字对齐与分区计数
+## 1. 侧栏只留需要处理的数字
 
-- **复现条件**：侧栏同时展示置顶、项目分组、手动分组与收件箱，切换窄栏并出现多位数计数。
+- **复现条件**：侧栏同时展示置顶、项目分组、手动分组与收件箱，切换窄栏并出现多位数未读。
 - **反例与正例**：
-  - 反例：各分区计数字号/色阶不一、收件箱右侧留出空占位导致列轴错位；或误将「全侧栏数字强制贴右」套用到分区标题。
-  - 正例：普通行计数统一复用 `.sb-count`；分区计数按 `#137` 约定紧跟分区标题，收件箱不留右侧空占位以保持操作列纵轴对齐。
-- **同屏对照**：横向比较同屏的置顶、项目、手动分组与收件箱行的数字字号、色阶、`tabular-nums` 与右列操作图标纵轴。
+  - 反例：给每个分区和项目标上话题总数，和未读角标抢注意力；收件箱或项目行右侧留出空占位，导致角标列错位。
+  - 正例：总数一律不写（推翻 `#137` 的分区计数约定），只留未读、待处理角标和筛选结果的 `x/y`；折叠箭头、筛选和「⋯」悬停才出，平时不占宽度，角标贴右对齐。
+- **同屏对照**：横向比较同屏的置顶、项目、手动分组与收件箱行的角标字号、色阶、`tabular-nums` 与右缘纵轴；项目名与话题标题左缘对齐。
 - **自动守卫与人工复验**：
   - 源码：[../web/src/components/Sidebar.css](../web/src/components/Sidebar.css)、[../web/src/components/SidebarParts.tsx](../web/src/components/SidebarParts.tsx)、[../web/src/components/sidebar/SidebarProjectGroups.tsx](../web/src/components/sidebar/SidebarProjectGroups.tsx)、[../web/src/components/sidebar/TopicGroupsViews.tsx](../web/src/components/sidebar/TopicGroupsViews.tsx)
   - 测试：[../web/tests/sidebarView.test.ts](../web/tests/sidebarView.test.ts) → `project groups exclude extracted pinned topics from counts and cap nested tree depth at 1`
-  - 边界：**仍需人工复验**窄栏、多位数下的实际字号、色阶与右列纵轴对齐。
+  - 边界：**仍需人工复验**窄栏、多位数下的实际字号、色阶与右列纵轴对齐，以及悬停前后文字不跳动。
 - **来源**：PR [`#128`](https://github.com/meow-club/clowder-ai-air/pull/128)（[`e944cc31`](https://github.com/meow-club/clowder-ai-air/commit/e944cc31)）、PR [`#137`](https://github.com/meow-club/clowder-ai-air/pull/137)（[`31ccd045`](https://github.com/meow-club/clowder-ai-air/commit/31ccd045)）
 
 ## 2. 缺前置引导闭环

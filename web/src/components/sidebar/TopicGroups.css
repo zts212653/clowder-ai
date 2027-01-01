@@ -88,16 +88,8 @@
   gap: 4px;
   flex-shrink: 0;
 }
-.tg-ico,
-.tg-twisty {
+.tg-ico {
   color: var(--ink-3);
-  flex-shrink: 0;
-}
-.tg-twisty {
-  transition: transform 110ms ease;
-}
-.tg-twisty.is-open {
-  transform: rotate(90deg);
 }
 .tg-more {
   width: 22px;
@@ -111,6 +103,14 @@
 .tg-more:hover {
   background: var(--hover);
   color: var(--ink-strong);
+}
+/* Out of flow at rest so it leaves no gap, yet still focusable for the keyboard and focus return. */
+@media (hover: hover) {
+  :is(.sb-proj-group-row, .tg-head):not(:hover, :has(:focus-visible)) > .tg-more {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 .tg-all-pinned-note {
   display: flex;
@@ -200,7 +200,7 @@
 .tg-members::before {
   content: "";
   position: absolute;
-  left: 11px;
+  left: calc(6px + 7px);
   top: 4px;
   bottom: 4px;
   width: 1px;

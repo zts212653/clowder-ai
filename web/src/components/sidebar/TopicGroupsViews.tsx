@@ -1,6 +1,7 @@
 import {
   ChevronRight,
   Ellipsis,
+  Folder,
   FolderOpen,
   Plus,
 } from "lucide-react";
@@ -276,27 +277,29 @@ export function TopicGroupSection({
               toggle();
             }}
           >
-            <ChevronRight size={11} className={`tg-twisty${closed ? "" : " is-open"}`} />
-            <FolderOpen size={13} className="tg-ico" />
-            <span className="tg-name" title={name}>{name}</span>
-            <span className="tg-meta">
-              {closed && indicators?.hasUrgent ? (
-                <span
-                  className="dot"
-                  style={{ background: "var(--amber)" }}
-                  title={L("包含待回复或出错话题", "Contains topics awaiting reply or with errors")}
-                />
-              ) : closed && indicators?.hasWorking ? (
-                <WorkingIndicator size={11} title={L("包含干活中话题", "Contains working topics")} />
-              ) : null}
-              {showCollapsedUnread ? (
-                <span className="sb-folder-unread" title={collapsedUnreadTitle}>
-                  {unreadCount > 99 ? "99+" : unreadCount}
-                </span>
-              ) : (
-                <span className="sb-count">{topics.length}</span>
-              )}
+            <span className={`sb-fold-slot${closed ? "" : " is-open"}`}>
+              {closed ? <Folder size={13} className="tg-ico" /> : <FolderOpen size={13} className="tg-ico" />}
+              <ChevronRight size={11} className="sb-fold-arrow" />
             </span>
+            <span className="tg-name" title={name}>{name}</span>
+            {closed && (
+              <span className="tg-meta">
+                {indicators?.hasUrgent ? (
+                  <span
+                    className="dot"
+                    style={{ background: "var(--amber)" }}
+                    title={L("包含待回复或出错话题", "Contains topics awaiting reply or with errors")}
+                  />
+                ) : indicators?.hasWorking ? (
+                  <WorkingIndicator size={11} title={L("包含干活中话题", "Contains working topics")} />
+                ) : null}
+                {showCollapsedUnread && (
+                  <span className="sb-folder-unread" title={collapsedUnreadTitle}>
+                    {unreadCount > 99 ? "99+" : unreadCount}
+                  </span>
+                )}
+              </span>
+            )}
           </button>
           {actionButton}
         </div>
