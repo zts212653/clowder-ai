@@ -1,24 +1,27 @@
-/* OwnerCats — 人在左、他的猫在右。人是圆角方头像，猫是圆头像；离线时一家一起变淡。 */
+/* OwnerCats — 人在左、他的猫在右。人是圆角方头像，猫是圆头像；离线时一家一起变淡。
+   放在不是 --scene-bg 的底上时，由外层给 --oc-surface。 */
 
 .oc-row {
-  --oc-seat: var(--scene-bg);
   margin: 0 -6px;
 }
 
 .oc-line {
+  --oc-seat: var(--oc-surface, var(--scene-bg));
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 36px;
+  height: var(--oc-height, 36px);
   padding: 0 6px;
   border-radius: var(--r-sm);
   background: var(--oc-seat);
   transition: background 120ms ease;
 }
 
-.oc-line:hover,
-.oc-line:focus-within {
-  --oc-seat: color-mix(in srgb, var(--ink-strong) 5%, var(--scene-bg));
+@media (hover: hover) {
+  .oc-line:hover,
+  .oc-line:focus-within {
+    --oc-seat: color-mix(in srgb, var(--ink-strong) 5%, var(--oc-surface, var(--scene-bg)));
+  }
 }
 
 /* ── 人 ── */
@@ -103,6 +106,7 @@
 }
 
 .oc-tail {
+  --oc-ring: var(--oc-seat, var(--oc-surface, var(--paper)));
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -144,6 +148,49 @@
   transform: none;
 }
 
+/* 卡片底部那一行：猫靠左，名字写在右侧。宽度留够，展开前后点的是同一块 */
+.oc-fold-line {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.oc-tail.is-start {
+  align-self: stretch;
+  height: auto;
+  min-width: 96px;
+  margin: 0 auto 0 0;
+}
+
+.is-start[aria-expanded="true"] .oc-more {
+  margin-left: -2px;
+}
+
+/* 有悬停的地方指到就有名字，不用再放箭头 */
+@media (hover: hover) {
+  .is-start[aria-expanded="false"] .is-plain {
+    display: none;
+  }
+}
+
+.oc-fold-line + .oc-grid {
+  margin: 8px -6px 0;
+}
+
+.is-start .oc-names {
+  order: 1;
+}
+
+.is-start .oc-names > span {
+  right: auto;
+  left: 6px;
+}
+
+.is-start .oc-names > span.is-on {
+  margin: 0 0 0 6px;
+}
+
 /* 每个按钮只盖住那只猫露出来的部分，动的是里面的头，指到谁就是谁 */
 .oc-heads {
   display: inline-flex;
@@ -165,8 +212,8 @@
   position: absolute;
   right: 0;
   top: calc(50% - 10px);
-  box-shadow: 0 0 0 2px var(--oc-seat);
-  background: var(--oc-seat);
+  box-shadow: 0 0 0 2px var(--oc-ring);
+  background: var(--oc-ring);
   transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 120ms ease;
 }
 
@@ -193,8 +240,10 @@
   }
 }
 
-.oc-owner:hover ~ .oc-tail .oc-face {
-  animation: oc-nod 200ms cubic-bezier(0.2, 0.8, 0.2, 1) calc(var(--i, 0) * 40ms);
+@media (hover: hover) {
+  .oc-owner:hover ~ .oc-tail .oc-face {
+    animation: oc-nod 200ms cubic-bezier(0.2, 0.8, 0.2, 1) calc(var(--i, 0) * 40ms);
+  }
 }
 
 .oc-more {
@@ -221,8 +270,23 @@
   inset: -8px -6px -8px -2px;
 }
 
-.oc-more:hover {
-  color: var(--ink-strong);
+@media (hover: hover) {
+  .oc-more:hover {
+    color: var(--ink-strong);
+  }
+}
+
+.oc-more.is-plain {
+  background: none;
+  color: var(--ink-3);
+}
+
+/* 只看不点时的余数，不做成按钮的样子 */
+.oc-rest {
+  margin-left: 6px;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
 }
 
 /* ── 展开后的两列 ── */
@@ -252,6 +316,13 @@
   animation: oc-name-in 200ms ease;
 }
 
+.oc-fold-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: calc(6px + 24px + 8px);
+  padding-bottom: 8px;
+}
+
 .oc-cell {
   display: flex;
   align-items: center;
@@ -265,9 +336,11 @@
   transition: background 120ms ease;
 }
 
-.oc-cell:hover {
-  background: var(--hover);
-  color: var(--ink-strong);
+@media (hover: hover) {
+  button.oc-cell:hover {
+    background: var(--hover);
+    color: var(--ink-strong);
+  }
 }
 
 .oc-cell-name {

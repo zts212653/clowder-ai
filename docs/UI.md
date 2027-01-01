@@ -46,7 +46,7 @@
 | 切换 | `.seg`，不再另做下划线标签 |
 | 表单 | `SelectField` · `SearchField` · `NumberField` · `Checkbox` · `.toggle-switch` |
 | 成员 | `AgentAvatar` |
-| 人和他的猫 | `OwnerCatsRow`：一家一行，人在左、猫在右 |
+| 人和他的猫 | `OwnerCatsRow`：一家一行，人在左、猫在右；整行可点的行里用 `CatPeek`，卡片底部用 `CatFold`；手机没有悬停，点开看名字 |
 | 菜单 | `.custom-pop` |
 | 弹窗 | `.modal` |
 | 空状态 | `.empty-stage`：一个图标、一句话、一个按钮 |

@@ -3,6 +3,7 @@ import type { FriendsSnapshot } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { formatRelativeWorkTime } from "../../lib/workFormat";
 import { HumanAvatar } from "../../ui/HumanAvatar";
+import { CatFold } from "../../ui/OwnerCats";
 
 export interface SocialKnocksPaneProps {
   plazaAvailable?: boolean;
@@ -102,12 +103,7 @@ export function SocialKnocksPane({
                   </p>
                 )}
 
-                <div className="social-card-foot">
-                  <span className="social-author-time">
-                    {req.cats.length > 0
-                      ? L(`开放 ${req.cats.length} 只猫`, `${req.cats.length} exposed cats`)
-                      : ""}
-                  </span>
+                <CatFold owner={req.name} cats={req.cats}>
                   <div className="social-inline-acts">
                     {!remoteMode && onBlockRequest && (
                       <button
@@ -140,7 +136,7 @@ export function SocialKnocksPane({
                       <span>{L("同意", "Accept")}</span>
                     </button>
                   </div>
-                </div>
+                </CatFold>
               </article>
             );
           })}

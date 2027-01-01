@@ -16,6 +16,7 @@
   width: 100%;
   max-width: 540px;
   max-height: 78dvh;
+  --oc-surface: var(--canvas);
   background: var(--canvas);
   border-radius: var(--r-lg) var(--r-lg) 0 0;
   box-shadow: 0 -10px 32px rgba(15, 15, 15, 0.16);
