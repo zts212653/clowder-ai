@@ -328,16 +328,16 @@ interface LeadPickerProps {
   onPick: (agentId: string) => void;
 }
 
-/** Opens in place: the Lead's own row lies exactly over the button, so the two read as one box growing. */
+/** The Lead stays put; the others hang in a menu of their own, as wide as the button and face under face. */
 function LeadPicker({ children, label, candidates, open, popUp, busy, onToggle, onPick }: LeadPickerProps) {
   const { L } = useI18n();
   // Opening upwards: a long draft pushes the button towards the top, so stop at the edge of the page.
   const fitAbove = useCallback(
-    (list: HTMLSpanElement | null) => {
-      const page = popUp ? list?.closest("section") : null;
-      if (!list || !page) return;
-      const room = list.getBoundingClientRect().bottom - page.getBoundingClientRect().top - 12;
-      list.style.maxHeight = `min(326px, 60vh, ${room}px)`;
+    (menu: HTMLSpanElement | null) => {
+      const page = popUp ? menu?.closest("section") : null;
+      if (!menu || !page) return;
+      const room = menu.getBoundingClientRect().bottom - page.getBoundingClientRect().top - 8;
+      menu.style.maxHeight = `min(326px, 60vh, ${room}px)`;
     },
     [popUp],
   );
@@ -347,34 +347,29 @@ function LeadPicker({ children, label, candidates, open, popUp, busy, onToggle, 
         {children}
       </button>
       {open && (
-        <span className={`lead-pick-card${popUp ? " is-up" : ""}`}>
-          <span className="lead-pick is-current" aria-hidden="true" onClick={onToggle}>
-            {children}
-          </span>
-          <span className="lead-pick-list" ref={fitAbove}>
-            {candidates.map((a) => {
-              const quotaHint = a.quotaExhausted
-                ? a.quotaExhaustedReason || L("额度已耗尽", "Quota exhausted")
-                : "";
-              const baseTitle = L(`设 ${a.displayName} 为本话题统筹`, `Set ${a.displayName} as Topic Lead`);
-              const title = quotaHint ? `${baseTitle} · ${quotaHint}` : baseTitle;
-              return (
-                <button
-                  key={a.id}
-                  type="button"
-                  disabled={busy}
-                  className={`lead-pick${quotaHint ? " is-quota-exhausted" : ""}`}
-                  title={title}
-                  aria-label={title}
-                  onClick={() => onPick(a.id)}
-                >
-                  <AgentAvatar agent={a} size={AVATAR_SIZE.compact} />
-                  <span className="lead-pill-name">{a.displayName}</span>
-                  {quotaHint && <span className="lead-quota-dot" />}
-                </button>
-              );
-            })}
-          </span>
+        <span className={`custom-pop lead-pick-menu${popUp ? " is-up" : ""}`} ref={fitAbove}>
+          {candidates.map((a) => {
+            const quotaHint = a.quotaExhausted
+              ? a.quotaExhaustedReason || L("额度已耗尽", "Quota exhausted")
+              : "";
+            const baseTitle = L(`设 ${a.displayName} 为本话题统筹`, `Set ${a.displayName} as Topic Lead`);
+            const title = quotaHint ? `${baseTitle} · ${quotaHint}` : baseTitle;
+            return (
+              <button
+                key={a.id}
+                type="button"
+                disabled={busy}
+                className={`lead-pick${quotaHint ? " is-quota-exhausted" : ""}`}
+                title={title}
+                aria-label={title}
+                onClick={() => onPick(a.id)}
+              >
+                <AgentAvatar agent={a} size={AVATAR_SIZE.compact} />
+                <span className="lead-pill-name">{a.displayName}</span>
+                {quotaHint && <span className="lead-quota-dot" />}
+              </button>
+            );
+          })}
         </span>
       )}
     </span>

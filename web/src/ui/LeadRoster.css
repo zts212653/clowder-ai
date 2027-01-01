@@ -380,15 +380,9 @@
 }
 
 /* Darker than the pill around it: this part is a button of its own. */
-.lead-pick-wrap > .lead-pick:hover,
-.lead-pick.is-current {
+.lead-pick-wrap > .lead-pick:is(:hover, [aria-expanded="true"]) {
   background: var(--selected-strong);
   color: var(--ink-strong);
-}
-
-/* The pill's own tint no longer shows through once the card lies over it. */
-.lead-pill .lead-pick.is-current {
-  background: linear-gradient(var(--selected), var(--selected)), var(--selected-strong);
 }
 
 /* As wide as a face, so the label sits over the names below. */
@@ -399,61 +393,40 @@
   color: var(--ink-3);
 }
 
-/* Every row is as wide as the widest name; the first one lands on the button it covers. */
-.lead-pick-card {
-  position: absolute;
-  top: -4px;
-  left: -4px;
-  z-index: 40;
-  padding: 4px;
-  border-radius: var(--r-md);
-  background: var(--elevated);
-  box-shadow: var(--shadow-pop);
-  color: var(--ink);
-  font-weight: 400;
-}
-
-/* Opening upwards it also grows leftwards, so a long name never runs off the page. */
-.lead-pick-card.is-up {
-  top: auto;
-  right: -4px;
-  bottom: -4px;
-  left: auto;
-  flex-direction: column-reverse;
-}
-
-/* Only the candidates scroll; the Lead's own row stays over its button. */
-.lead-pick-card,
-.lead-pick-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.lead-pick-list {
+/* Its edges line up with the button's, and so do the faces and names inside. */
+.custom-pop.lead-pick-menu {
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 100%;
   max-height: min(326px, 60vh);
+  padding: 2px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  color: var(--ink);
 }
 
-.lead-pick-card .lead-pick {
-  flex-shrink: 0;
+/* Opening upwards it grows leftwards, so a long name never runs off the page. */
+.custom-pop.lead-pick-menu.is-up {
+  top: auto;
+  right: 0;
+  bottom: calc(100% + 6px);
+  left: auto;
 }
 
-.lead-pick-card .is-current {
-  font-weight: 500;
+.lead-pick-menu .lead-pick {
+  padding: 0 6px 0 4px;
 }
 
-.lead-pick-list > .lead-pick:hover {
+.lead-pick-menu .lead-pick:hover {
   background: var(--hover);
 }
 
-.lead-pick-card .lead-pill-name {
+.lead-pick-menu .lead-pill-name {
   max-width: 140px;
 }
 
-.lead-pick-card .is-quota-exhausted > :first-child {
+.lead-pick-menu .is-quota-exhausted > :first-child {
   opacity: 0.56;
 }
 
@@ -472,7 +445,7 @@
     display: none;
   }
 
-  .lead-pick-card .lead-pill-name {
+  .lead-pick-menu .lead-pill-name {
     max-width: 72px;
   }
 }
