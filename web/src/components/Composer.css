@@ -927,14 +927,15 @@
   flex-shrink: 0;
 }
 
-.voice-bar { position: absolute; inset: 0; z-index: 20; container-type: inline-size; display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; background: var(--composer-surface, var(--paper)); }
+.composer-box > .composer-bar { order: 2; }
+.voice-bar, .voice-err { order: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; padding: 6px 8px; border-radius: var(--r-md); background: var(--hover); font-size: var(--text-sm); line-height: 1.5; }
+.voice-bar.is-starting { background: var(--blue-tint); color: var(--blue); }
+.voice-wait-text, .voice-err-text { min-width: 0; flex: 1 1 180px; }
 .voice-wave { color: var(--blue); width: 60px; height: 20px; min-width: 0; flex: 0 1 60px; }
 .voice-meta { font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
-.voice-src { margin-left: auto; font-size: var(--text-xs); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.voice-bar > .composer-stop-icon-btn { margin-left: auto; }
-.voice-src + .composer-stop-icon-btn { margin-left: 0; }
-@container (max-width: 280px) { .voice-src { display: none; } .voice-src + .composer-stop-icon-btn { margin-left: auto; } }
-@container (max-width: 200px) { .voice-wave { display: none; } }
+.voice-src { font-size: var(--text-xs); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.voice-actions { margin-left: auto; display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.voice-done-btn { display: inline-flex; align-items: center; gap: 4px; }
 .voice-pop { left: auto; right: 0; min-width: 280px; }
 .voice-pop-title { font-size: var(--text-md); font-weight: 600; color: var(--ink-strong); }
 .voice-pop-desc, .voice-pop-err { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
@@ -944,10 +945,10 @@
 .voice-pop-bar > span { display: block; height: 100%; background: var(--blue-solid); }
 .voice-pop-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .voice-pop-actions > .composer-tool-btn { width: auto; padding: 0 8px; font-size: var(--text-sm); }
-.voice-err { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; border-radius: var(--r-sm); background: var(--danger-tint); color: var(--danger); font-size: var(--text-sm); }
+.voice-err { background: var(--danger-tint); color: var(--danger); }
 @media (max-width: 600px) {
-  .composer-stage:has(.voice-bar), .composer-stage:has(.voice-pop) { z-index: 40; }
-  .voice-bar { position: fixed; top: auto; left: 12px; right: 12px; bottom: calc(12px + var(--safe-bottom, 0px)); height: 42px; padding: 0 8px; gap: 6px; border-radius: var(--r-md); box-shadow: var(--shadow-pop); }
+  .composer-stage:has(.voice-pop) { z-index: 40; }
+  .voice-src { display: none; }
   .voice-pop { position: fixed; top: auto; left: 12px; right: 12px; bottom: calc(60px + var(--safe-bottom, 0px)); min-width: 0; max-width: none; }
 }
 

@@ -1,7 +1,9 @@
-import { Mic, Square, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, Mic } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { getActivePlugins, subscribeActivePlugins } from "../../lib/activePlugins";
 import { req } from "../../lib/api/client";
+import { getDesktopPlatform } from "../../lib/desktopBridge";
 import { useI18n } from "../../lib/i18n";
 import { relayClient } from "../../lib/relayClient";
 import type { VoiceCaptureHandle } from "../../lib/voiceAudio";
@@ -14,6 +16,10 @@ const BAR_COUNT = 12;
 const fmtSec = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 const fmtMB = (b = 0) => `${Math.round(b / 1048576)} MB`;
 const localSpeechActive = () => !relayClient.isRemoteMode() && getActivePlugins().some((p) => p.hasSpeech);
+const isPermDenied = (e: unknown) => {
+  const err = e as { name?: string; message?: string };
+  return err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError" || /permission denied|notallowed/i.test(err?.message ?? "");
+};
 
 export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
   draftKey: string; topicId?: string; onInsertText: (text: string) => void;
@@ -24,9 +30,11 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
   const [status, setStatus] = useState<SpeechStatus | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState("");
+  const [showStarting, setShowStarting] = useState(false);
   const scope = `${draftKey}\0${topicId ?? ""}`;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
+  const micBtnRef = useRef<HTMLButtonElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const captureRef = useRef<VoiceCaptureHandle | null>(null);
   const barsRef = useRef<(SVGRectElement | null)[]>([]);
@@ -45,6 +53,11 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
 
   useEffect(() => cleanup, [cleanup, scope]);
   useEffect(() => { if (!hasSpeech) { cleanup(); setError(""); setStatus(null); } }, [cleanup, hasSpeech]);
+  useEffect(() => {
+    if (phase !== "starting") { setShowStarting(false); return; }
+    const id = window.setTimeout(() => setShowStarting(true), 300);
+    return () => window.clearTimeout(id);
+  }, [phase]);
   const owns = (ac: AbortController) => abortRef.current === ac && !ac.signal.aborted;
   const updateBars = useCallback((lvl: number) => {
     const t = Date.now() / 130;
@@ -119,17 +132,30 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
       const t0 = Date.now();
       tickRef.current = window.setInterval(() => setElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
     } catch (e) {
-      if (owns(ac) && (e as Error).name !== "AbortError") setError((e as Error).message || L("无法访问麦克风", "Microphone unavailable"));
+      if (owns(ac) && (e as Error).name !== "AbortError") {
+        setError(isPermDenied(e)
+          ? L("麦克风权限被拒，未录音；请先在系统或应用设置中允许后再试", "Microphone permission denied; nothing was recorded. Allow access in system or app settings, then try again.")
+          : (e as Error).message || L("无法访问麦克风", "Microphone unavailable"));
+      }
       if (abortRef.current === ac) { abortRef.current = null; setPhase("idle"); }
     }
   };
 
   useEffect(() => {
     if (phase === "idle") return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cleanup(); } };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [cleanup, phase]);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cleanup(); return; }
+      if (e.key !== "Enter" || (phase !== "recording" && phase !== "transcribing")) return;
+      const box = micBtnRef.current?.closest(".composer-box");
+      const target = e.target as HTMLElement | null;
+      if (!box || !target || !box.contains(target) || target.closest("button")) return;
+      if (e.isComposing || e.keyCode === 229 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault(); e.stopPropagation();
+      if (phase === "recording") void stopAndTranscribe();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [cleanup, phase, stopAndTranscribe]);
 
   const callPrepare = (method: "POST" | "DELETE", btn?: HTMLButtonElement | null) => {
     const ac = abortRef.current; if (!ac) return;
@@ -144,16 +170,24 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
   const pct = status?.totalBytes ? Math.min(100, Math.round(((status.downloadedBytes ?? 0) / status.totalBytes) * 100)) : 0;
   const label = status?.providerLabel || L("本地 · SenseVoice", "Local · SenseVoice");
   const guideErr = error || (status?.state === "error" ? status.message || "" : "");
+  const boxEl = micBtnRef.current?.closest<HTMLElement>(".composer-box") ?? null;
+  const inBox = (node: ReactNode) => (boxEl ? createPortal(node, boxEl) : node);
+  const waitHint = getDesktopPlatform() === "windows"
+    ? L("↖ 请在窗口左上角提示中点「允许」使用麦克风", "↖ Click \"Allow\" in the prompt at the top-left of the window")
+    : L("正在等待麦克风授权…", "Waiting for microphone permission…");
 
   return (
     <>
-      <button type="button" className={`composer-tool-btn${phase === "guide" ? " is-active" : ""}`} disabled={!micSupported}
+      <button ref={micBtnRef} type="button" className={`composer-tool-btn${phase === "guide" ? " is-active" : ""}`} disabled={!micSupported}
         title={micSupported ? L("本地语音输入", "Local voice input") : L("本机/桌面端/HTTPS 可用；手机端请用系统键盘听写", "Requires localhost, desktop app, or HTTPS")}
         aria-label={L("语音输入", "Voice input")} onClick={() => void onMicClick()}><Mic size={14} /></button>
-      {error && phase === "idle" && (
+      {error && phase === "idle" && inBox(
         <div className="voice-err" role="alert">
-          <span>{error}</span>
-          <button type="button" className="composer-tool-btn" aria-label={L("关闭", "Close")} onClick={() => setError("")}><X size={12} /></button>
+          <span className="voice-err-text">{error}</span>
+          <div className="voice-actions">
+            <button type="button" className="btn btn-sm ghost" onClick={() => setError("")}>{L("关闭", "Close")}</button>
+            <button type="button" className="btn btn-sm" onClick={() => void onMicClick()}>{L("重新尝试", "Try again")}</button>
+          </div>
         </div>
       )}
       {phase === "guide" && status && (
@@ -183,17 +217,29 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
           </div>
         </div>
       )}
-      {(phase === "recording" || phase === "transcribing") && (
+      {phase === "starting" && showStarting && inBox(
+        <div className="voice-bar is-starting" role="status" aria-live="polite">
+          <span className="voice-wait-text">{waitHint}</span>
+          <div className="voice-actions">
+            <button type="button" className="btn btn-sm" onClick={cleanup}>{L("取消等待", "Cancel")}</button>
+          </div>
+        </div>
+      )}
+      {(phase === "recording" || phase === "transcribing") && inBox(
         <div className="voice-bar" role="status" aria-live="polite">
-          <button type="button" className="composer-tool-btn" aria-label={L("取消录音", "Cancel recording")} title="Esc" onClick={cleanup}><X size={14} /></button>
           <svg className="voice-wave" viewBox={`0 0 ${BAR_COUNT * 5} 20`} aria-hidden="true">
             {Array.from({ length: BAR_COUNT }, (_, i) => <rect key={i} ref={(el) => { barsRef.current[i] = el; }} x={i * 5 + 1} y={8} width={3} height={4} rx={1.5} fill="currentColor" />)}
           </svg>
-          <span className="voice-meta">{phase === "transcribing" ? L("正在离线转写…", "Transcribing…") : `${fmtSec(elapsed)} / ${fmtSec(maxSec)}`}</span>
+          <span className="voice-meta">{phase === "transcribing" ? L("正在整理文字…", "Finishing text…") : `${fmtSec(elapsed)} / ${fmtSec(maxSec)}`}</span>
           <span className="voice-src">{label}</span>
-          {phase === "recording" && (
-            <button type="button" className="composer-stop-icon-btn" aria-label={L("停止并转写", "Stop and transcribe")} onClick={() => void stopAndTranscribe()}><Square size={10} fill="currentColor" strokeWidth={0} /></button>
-          )}
+          <div className="voice-actions">
+            <button type="button" className="btn btn-sm ghost" title="Esc" onClick={cleanup}>{L("取消听写", "Cancel dictation")}</button>
+            {phase === "recording" && (
+              <button type="button" className="btn primary btn-sm voice-done-btn" onClick={() => void stopAndTranscribe()}>
+                <Check size={14} aria-hidden="true" /><span>{L("完成听写", "Finish dictation")}</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
     </>
