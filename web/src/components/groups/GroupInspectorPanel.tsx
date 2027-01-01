@@ -2,7 +2,6 @@ import { BellOff, Check, Crown, LogOut, Plus, RefreshCw, UserMinus, X } from "lu
 import { useEffect, useRef, useState } from "react";
 import {
   api,
-  groupCatToAgent,
   type Agent,
   type CatGroupSnapshot,
   type CatGroupView,
@@ -20,7 +19,7 @@ import {
   resolveDirectFriendPeer,
 } from "../../lib/sidebarCatGroups";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
-import { HumanAvatar } from "../../ui/HumanAvatar";
+import { OwnerCatsRow } from "../../ui/OwnerCats";
 import { AutoAllowDangerModal } from "../../ui/OutboundSafetyUI";
 import { GroupCreateModal } from "./GroupCreateModal";
 import "./GroupInspectorPanel.css";
@@ -79,7 +78,7 @@ function GroupMembersSection({
           </button>
         )}
       </div>
-      <div className="grp-member-list">
+      <div>
         {group.members.map((m) => {
           const isMe = m.deviceId === myDeviceId;
           const isMemberOwner = Boolean(ownerId && m.deviceId === ownerId);
@@ -88,101 +87,43 @@ function GroupMembersSection({
           const humanHandle = formatGroupHumanMentionHandle(ownerTag);
           const canMentionHuman = !isDirect && !isMe && Boolean(humanHandle);
           return (
-            <div key={m.deviceId} className="grp-member-row">
-              <div className="grp-member-top">
-                {canMentionHuman ? (
-                  <button
-                    type="button"
-                    className="grp-member-mention-btn"
-                    title={L(`点击 @${humanHandle}`, `Click to @${humanHandle}`)}
-                    onClick={() => onMentionCat(`@${humanHandle} `)}
-                  >
-                    <HumanAvatar
-                      name={displayName}
-                      avatar={m.avatar}
-                      size={24}
-                      badge={<span className={`grp-h-dot${m.online ? " is-online" : ""}`} />}
-                    />
-                    <span className="grp-member-name">{ownerTag}</span>
-                  </button>
-                ) : (
+            <OwnerCatsRow
+              key={m.deviceId}
+              owner={ownerTag}
+              avatar={m.avatar}
+              online={m.online || isMe}
+              isMe={isMe}
+              handle={canMentionHuman ? humanHandle : undefined}
+              tag={isMemberOwner ? <span className="oc-tag">{L("群主", "Owner")}</span> : undefined}
+              actions={
+                isOwner && !isMe ? (
                   <>
-                    <HumanAvatar
-                      name={displayName}
-                      avatar={m.avatar}
-                      size={24}
-                      badge={<span className={`grp-h-dot${m.online || isMe ? " is-online" : ""}`} />}
-                    />
-                    <span className="grp-member-name">
-                      {ownerTag}
-                      {isMe ? L("（我）", " (You)") : ""}
-                    </span>
-                  </>
-                )}
-                {isMemberOwner && (
-                  <span className="grp-owner-tag">{L("群主", "Owner")}</span>
-                )}
-                <div className="grp-member-tail">
-                  <span className="grp-member-status">
-                    {m.online || isMe ? L("在线", "Online") : L("离线", "Offline")}
-                  </span>
-                  {isOwner && !isMe && (
-                    <div className="grp-member-actions">
-                      <button
-                        type="button"
-                        className="grp-member-act-btn"
-                        disabled={busy}
-                        title={L("转让群主", "Transfer ownership")}
-                        aria-label={L(`将群主转让给 ${ownerTag}`, `Transfer ownership to ${ownerTag}`)}
-                        onClick={() =>
-                          onRequestMemberAction({
-                            kind: "transfer",
-                            deviceId: m.deviceId,
-                            label: ownerTag,
-                          })
-                        }
-                      >
-                        <Crown size={13} strokeWidth={1.9} />
-                      </button>
-                      <button
-                        type="button"
-                        className="grp-member-act-btn is-danger"
-                        disabled={busy}
-                        title={L("移出群聊", "Remove member")}
-                        aria-label={L(`将 ${ownerTag} 移出群聊`, `Remove ${ownerTag} from group`)}
-                        onClick={() =>
-                          onRequestMemberAction({
-                            kind: "kick",
-                            deviceId: m.deviceId,
-                            label: ownerTag,
-                          })
-                        }
-                      >
-                        <UserMinus size={13} strokeWidth={1.9} />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-              <div className="grp-member-cats">
-                {m.cats.length > 0 ? (
-                  m.cats.map((c) => (
                     <button
-                      key={`${m.deviceId}-${c.id || c.name}`}
                       type="button"
-                      className="grp-cat-chip is-selected"
-                      onClick={() => onMentionCat(`@${ownerTag}/${c.name} `)}
-                      title={L(`点击 @${ownerTag}/${c.name}`, `Click to @${ownerTag}/${c.name}`)}
+                      className="grp-member-act-btn"
+                      disabled={busy}
+                      title={L("转让群主", "Transfer ownership")}
+                      aria-label={L(`将群主转让给 ${ownerTag}`, `Transfer ownership to ${ownerTag}`)}
+                      onClick={() => onRequestMemberAction({ kind: "transfer", deviceId: m.deviceId, label: ownerTag })}
                     >
-                      <AgentAvatar agent={groupCatToAgent(c)} size={AVATAR_SIZE.compact} />
-                      <span>{c.name}</span>
+                      <Crown size={14} strokeWidth={1.75} />
                     </button>
-                  ))
-                ) : (
-                  <span className="grp-member-nocat">{L("未带猫", "No cats")}</span>
-                )}
-              </div>
-            </div>
+                    <button
+                      type="button"
+                      className="grp-member-act-btn is-danger"
+                      disabled={busy}
+                      title={L("移出群聊", "Remove member")}
+                      aria-label={L(`将 ${ownerTag} 移出群聊`, `Remove ${ownerTag} from group`)}
+                      onClick={() => onRequestMemberAction({ kind: "kick", deviceId: m.deviceId, label: ownerTag })}
+                    >
+                      <UserMinus size={14} strokeWidth={1.75} />
+                    </button>
+                  </>
+                ) : undefined
+              }
+              cats={m.cats}
+              onMention={onMentionCat}
+            />
           );
         })}
       </div>

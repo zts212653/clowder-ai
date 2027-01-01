@@ -80,87 +80,6 @@
   background: var(--blue-tint);
 }
 
-.grp-member-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.grp-member-row {
-  padding: 6px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.grp-member-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.grp-member-mention-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 2px 6px 2px 2px;
-  margin: -2px 0 -2px -2px;
-  border-radius: var(--r-sm);
-  cursor: pointer;
-  transition: background 0.12s ease;
-}
-
-.grp-member-mention-btn:hover {
-  background: var(--selected);
-}
-
-.grp-member-name {
-  font-size: 0.92857rem;
-  font-weight: 500;
-  color: var(--ink-strong);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.grp-owner-tag {
-  font-size: 0.71429rem;
-  font-weight: 500;
-  color: var(--ink-3);
-  background: var(--hover);
-  padding: 1px 5px;
-  border-radius: 4px;
-  flex-shrink: 0;
-}
-
-.grp-member-tail {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.grp-member-status {
-  font-size: 0.82143rem;
-  color: var(--ink-3);
-  flex-shrink: 0;
-}
-
-.grp-member-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  opacity: 0.55;
-  transition: opacity 0.12s ease;
-}
-
-.grp-member-row:hover .grp-member-actions,
-.grp-member-row:focus-within .grp-member-actions {
-  opacity: 1;
-}
-
 .grp-member-act-btn {
   width: 22px;
   height: 22px;
@@ -185,18 +104,6 @@
   margin: 0;
   font-size: 0.85714rem;
   color: var(--danger);
-}
-
-.grp-member-cats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding-left: 30px;
-}
-
-.grp-member-nocat {
-  font-size: 0.82143rem;
-  color: var(--ink-3);
 }
 
 .grp-cat-chips {

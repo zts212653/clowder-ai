@@ -1,53 +1,71 @@
-/* ChatTopbarGroupHeader — 049 overlapped cat avatar stack & 050 working indicator */
+/* ChatTopbarGroupHeader — 一排群成员，指到谁下面浮出他和他的猫 */
 
 .grp-topbar-stack {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 6px;
-  border-radius: 999px;
-  transition: background 120ms ease;
-}
-
-.grp-topbar-stack:hover {
-  background: var(--hover);
-}
-
-.grp-topbar-cat-btn {
   position: relative;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  margin-left: -6px;
-  padding: 0;
-  border-radius: 50%;
-  transition: margin 150ms ease, transform 130ms ease, opacity 120ms ease;
+  align-self: stretch;
 }
 
-.grp-topbar-cat-btn:first-child {
-  margin-left: 0;
+.grp-topbar-stack > .oc-heads {
+  --oc-seat: var(--paper);
+  --oc-radius: var(--r-sm);
+  --oc-step: 22px;
+  align-self: stretch;
+  height: auto;
 }
 
-.grp-topbar-stack:hover .grp-topbar-cat-btn {
-  margin-left: 4px;
+/* 头像之间只有 2px，干活的圈正好占满这道缝 */
+.grp-topbar-person > .oc-face {
+  box-shadow: none;
 }
 
-.grp-topbar-stack:hover .grp-topbar-cat-btn:first-child {
-  margin-left: 0;
+.grp-topbar-person.is-working > .oc-face {
+  box-shadow: 0 0 0 2px var(--blue);
 }
 
-.grp-topbar-cat-btn:hover {
-  transform: translateY(-1px) scale(1.08);
-  z-index: 4;
+.grp-topbar-card {
+  top: 100%;
+  left: 0;
+  width: max-content;
+  min-width: 148px;
+  max-height: min(420px, 60vh);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-4px);
+  transition: opacity 120ms ease, transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 120ms;
 }
 
-.grp-topbar-cat-btn.is-offline {
-  opacity: 0.42;
-}
-
-.grp-topbar-cat-btn.is-working {
-  z-index: 2;
+.grp-topbar-card.is-open {
   opacity: 1;
-  box-shadow: 0 0 0 1.5px var(--paper), 0 0 0 3px var(--blue);
+  visibility: visible;
+  transform: none;
+  transition-delay: 0s;
+}
+
+.grp-topbar-card > .oc-cell {
+  --oc-seat: var(--elevated);
+}
+
+.grp-topbar-card .is-static {
+  pointer-events: none;
+}
+
+.grp-topbar-card .oc-grid {
+  grid-template-columns: repeat(2, minmax(112px, auto));
+}
+
+.grp-topbar-card .oc-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .grp-topbar-card {
+    transition: none;
+  }
 }
 
 .grp-topbar-working {
