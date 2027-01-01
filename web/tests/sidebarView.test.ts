@@ -768,41 +768,90 @@ test("friend threads merge into free topics or bound projects and render right-s
         ctx,
       }),
     );
-    assert.match(urgentFriendHtml, /class="topic-row-friend-dot"/);
+    assert.match(urgentFriendHtml, /class="topic-row-friend"/);
+    assert.match(urgentFriendHtml, /class="topic-row-status-dot is-attention"/);
+
+    // Working state keeps the friend avatar on the left and puts the kneading paw on the far right.
+    const workingFriendHtml = renderToStaticMarkup(
+      React.createElement(SidebarTopicRow, {
+        topic: { ...friendFree, status: "working", unreadCount: 2 },
+        urgentStyle: false,
+        ctx,
+      }),
+    );
+    assert.match(workingFriendHtml, /class="topic-row-friend"/);
+    assert.ok(
+      workingFriendHtml.indexOf("topic-row-unread") < workingFriendHtml.indexOf("working-ring"),
+      "single-slot badge must sit to the left of the far-right working paw",
+    );
 
     const regularHtml = renderToStaticMarkup(
       React.createElement(SidebarTopicRow, { topic: freeRegular, urgentStyle: false, ctx }),
     );
     assert.doesNotMatch(regularHtml, /topic-row-friend/);
 
-    // One trailing badge per row: unread count wins, pending approvals only tint it amber;
-    // muted rows degrade plain unread to a quiet grey dot while still surfacing pending approval count.
-    const badgeCases: [unread: number, pending: number, archived: boolean, muted: boolean, expected: string[]][] = [
-      [0, 0, false, false, []],
-      [3, 0, false, false, ['topic-row-unread" title="3 条未读消息">3']],
-      [0, 2, false, false, ['topic-row-unread is-attention" title="2 项待审批/拍板">2']],
-      [3, 1, false, false, ['topic-row-unread is-attention" title="1 项待审批/拍板 · 3 条未读消息">3']],
-      [0, 2, true, false, []],
-      [4, 0, false, true, ['muted-unread-dot" title="4 条未读消息" aria-label="4 条未读消息">']],
-      [4, 1, false, true, ['topic-row-unread is-attention" title="1 项待审批/拍板 · 4 条未读消息">1']],
+    // Right-hand single slot priority: pending > needs_reply (unless muted) > error > unread (unless muted) > collapsed sub-count.
+    // Static switches (muted/schedule/RSI/pin) stay off the sidebar row; muted rows use quiet title styling without grey dots.
+    const slotCases: [
+      status: Topic["status"],
+      unread: number,
+      pending: number,
+      archived: boolean,
+      muted: boolean,
+      expected: string[],
+    ][] = [
+      ["idle", 0, 0, false, false, []],
+      ["idle", 3, 0, false, false, ['topic-row-unread" title="3 条未读消息">3']],
+      ["needs_reply", 0, 0, false, false, ['topic-row-status-dot is-attention" title="等你回复" aria-label="等你回复">']],
+      ["needs_reply", 3, 0, false, false, ['topic-row-status-dot is-attention" title="等你回复" aria-label="等你回复">']],
+      ["error", 3, 0, false, false, ['topic-row-status-dot is-error" title="出错了" aria-label="出错了">']],
+      ["error", 0, 0, false, true, ['topic-row-status-dot is-error" title="出错了" aria-label="出错了">']],
+      ["needs_reply", 0, 2, false, false, ['topic-row-unread is-attention" title="2 项待审批/拍板">2']],
+      ["needs_reply", 3, 1, false, false, ['topic-row-unread is-attention" title="1 项待审批/拍板 · 3 条未读消息">1']],
+      ["needs_reply", 0, 2, true, false, []],
+      ["needs_reply", 4, 0, false, true, []],
+      ["idle", 4, 0, false, true, []],
+      ["needs_reply", 4, 1, false, true, ['topic-row-unread is-attention" title="1 项待审批/拍板">1']],
     ];
-    for (const [unreadCount, pending, archived, muted, expected] of badgeCases) {
-      // urgentStyle: the two-line "needs reply" row used while filtering follows the same rule.
-      for (const urgentStyle of [false, true]) {
+    for (const [status, unreadCount, pending, archived, muted, expected] of slotCases) {
+      const urgentModes = status === "needs_reply" || status === "error" ? [false, true] : [false];
+      for (const urgentStyle of urgentModes) {
         const html = renderToStaticMarkup(
           React.createElement(SidebarTopicRow, {
-            topic: { ...freeRegular, unreadCount, archived, muted, status: "needs_reply" },
+            topic: { ...freeRegular, status, unreadCount, archived, muted, pinned: true, endlessMode: true },
             urgentStyle,
-            ctx: { ...ctx, topicPendingCounts: new Map([[freeRegular.id, pending]]) },
+            ctx: {
+              ...ctx,
+              activeScheduleTopicIds: new Set([freeRegular.id]),
+              topicPendingCounts: new Map([[freeRegular.id, pending]]),
+            },
           }),
         );
         assert.equal(html.includes("topic-row-sub"), urgentStyle);
-        assert.equal(html.includes("muted-ico"), muted && !archived);
+        assert.equal(html.includes("is-muted"), muted && !archived);
+        assert.doesNotMatch(html, /muted-ico|muted-unread-dot|topic-row-clock|topic-row-endless|topic-row-pin/);
         if (muted) assert.doesNotMatch(html, /is-unread/);
-        const badges = [...html.matchAll(/<span class="((?:topic-row-(?:unread|pending)|muted-unread-dot)[^<]*)</g)].map((m) => m[1]);
-        assert.deepEqual(badges, expected, JSON.stringify({ unreadCount, pending, archived, muted, urgentStyle }));
+        const badges = [
+          ...html.matchAll(/<span class="((?:topic-row-(?:unread|status-dot))[^<]*)</g),
+        ].map((m) => m[1]);
+        assert.deepEqual(badges, expected, JSON.stringify({ status, unreadCount, pending, archived, muted, urgentStyle }));
       }
     }
+
+    // Hanging-chevron indentation aligns sibling titles and caps 3-level nesting width.
+    const { computeTopicRowIndent } = await vite.ssrLoadModule("/src/components/sidebar/SidebarTopicRows.tsx");
+    assert.deepEqual(computeTopicRowIndent(undefined, false, 0), { padLeft: 8, twistyLeft: 0, guides: [] });
+    assert.deepEqual(computeTopicRowIndent(undefined, false, 1), { padLeft: 22, twistyLeft: 0, guides: [] });
+    assert.deepEqual(computeTopicRowIndent(undefined, false, 2), { padLeft: 30, twistyLeft: 0, guides: [] });
+    assert.deepEqual(computeTopicRowIndent(undefined, true, 0), { padLeft: 22, twistyLeft: 2, guides: [] });
+    assert.deepEqual(
+      computeTopicRowIndent({ visualDepth: 1 } as never, true, 1),
+      { padLeft: 42, twistyLeft: 22, guides: [18] },
+    );
+    assert.deepEqual(
+      computeTopicRowIndent({ visualDepth: 3 } as never, true, 2),
+      { padLeft: 60, twistyLeft: 40, guides: [24, 38] },
+    );
   });
 });
 

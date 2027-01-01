@@ -201,6 +201,9 @@ function ChatPaneTopbarSlot({
         onSetPrimaryProject={props.onSetPrimaryProject ?? NOOP_ASYNC}
         onRenameTopic={props.onRenameTopic ?? NOOP}
         onTogglePin={props.onTogglePin}
+        onToggleMute={props.onToggleMute}
+        hasActiveSchedule={props.hasActiveSchedule}
+        onOpenSchedules={props.onOpenSchedules}
         onSetLeadAgent={props.onSetLeadAgent ?? NOOP_ASYNC}
         onToggleEndless={props.onToggleEndless}
         onSaveEndlessGoal={props.onSaveEndlessGoal}

@@ -24,6 +24,7 @@ import "./SidebarProjectGroups.css";
 
 interface ManualGroupRenderer {
   actions: (project: Project) => ReactNode;
+  isMenuOpen?: (projectId: string, groupName?: string) => boolean;
   openFolderMenu?: (project: Project | undefined, x: number, y: number) => void;
   progress: (project: Project) => ReactNode;
   saveGroupOrder?: (project: Project, nextOrder: string[]) => void;
@@ -205,7 +206,7 @@ function UngroupedDropArea({
             groupId={group.id}
             project={group.project}
             allowCrossGroup={canCrossGroup}
-            showMultiProjectHint
+            indentLevel={1}
             ctx={rowCtx}
           />
           <FolderMoreRow
@@ -304,7 +305,7 @@ function ProjectGroupBody({
               allowCrossGroup={canCrossGroup}
               disableDrag={!canDragSections || !group.project}
               urgentStyle={filterActive}
-              showMultiProjectHint={false}
+              indentLevel={2}
               ctx={rowCtx}
             />
             <FolderMoreRow
@@ -371,9 +372,13 @@ function ProjectGroupHeaderRow({
       )
     : undefined;
 
+  const isMenuOpen = Boolean(group.project && manual.isMenuOpen?.(group.project.id));
+  const showCollapsedUrgent = group.collapsed && group.hasUrgent;
+  const urgentTitle = L("包含待回复或出错话题", "Contains topics awaiting reply or with errors");
+
   return (
     <div
-      className={`sb-proj-group-row${showCollapsedUnread ? " has-unread-collapsed" : ""}${projHasActiveCollapsed ? " has-active-collapsed" : ""}`}
+      className={`sb-proj-group-row${showCollapsedUnread ? " has-unread-collapsed" : ""}${projHasActiveCollapsed ? " has-active-collapsed" : ""}${isMenuOpen ? " is-menu-open" : ""}`}
       onPointerDown={
         projDraggable
           ? (e) =>
@@ -431,21 +436,24 @@ function ProjectGroupHeaderRow({
       <span className="sb-proj-group-name" title={group.name}>
         {group.name}
       </span>
-      {group.collapsed && (
+      {group.collapsed && (showCollapsedUnread || showCollapsedUrgent || group.hasWorking) && (
         <span className="sb-proj-group-meta">
-          {group.hasUrgent ? (
+          {showCollapsedUnread ? (
+            <span
+              className={`sb-folder-unread${showCollapsedUrgent ? " is-attention" : ""}`}
+              title={showCollapsedUrgent ? `${collapsedUnreadTitle} · ${urgentTitle}` : collapsedUnreadTitle}
+            >
+              {group.unreadCount > 99 ? "99+" : group.unreadCount}
+            </span>
+          ) : showCollapsedUrgent ? (
             <span
               className="dot"
               style={{ background: "var(--amber)" }}
-              title={L("包含待回复或出错话题", "Contains topics awaiting reply or with errors")}
+              title={urgentTitle}
             />
-          ) : group.hasWorking ? (
-            <WorkingIndicator size={11} title={L("包含干活中话题", "Contains working topics")} />
           ) : null}
-          {showCollapsedUnread && (
-            <span className="sb-folder-unread" title={collapsedUnreadTitle}>
-              {group.unreadCount > 99 ? "99+" : group.unreadCount}
-            </span>
+          {group.hasWorking && (
+            <WorkingIndicator size={12} title={L("包含干活中话题", "Contains working topics")} />
           )}
         </span>
       )}

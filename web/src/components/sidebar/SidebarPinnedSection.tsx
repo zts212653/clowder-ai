@@ -17,6 +17,7 @@ import { SidebarUnitsList } from "./SidebarUnitsList";
 interface PinnedHoverPreview {
   title: string;
   origin: string;
+  statusMeta: string;
   left: number;
   top: number;
 }
@@ -58,7 +59,6 @@ function SidebarPinnedHeader({
           </span>
           {showSummary && (
             <span className="sb-section-summary">
-              {summary.hasWorking && <WorkingIndicator size={11} />}
               {summary.hasError ? (
                 <span className="sb-group-unread is-error">
                   {summary.totalUnread > 0 ? unreadText : "!"}
@@ -74,6 +74,7 @@ function SidebarPinnedHeader({
               ) : summary.totalUnread > 0 ? (
                 <span className="sb-group-unread">{unreadText}</span>
               ) : null}
+              {summary.hasWorking && <WorkingIndicator size={12} />}
             </span>
           )}
         </button>
@@ -125,6 +126,11 @@ export function SidebarPinnedSection({
     setPreview((prev) => (prev === null ? prev : null));
   }, []);
 
+  const descendantCountById = useMemo(
+    () => new Map(pinnedTree.rows.map((r) => [r.topic.id, r.descendantCount])),
+    [pinnedTree.rows],
+  );
+
   const schedulePreview = useCallback(
     (el: HTMLElement, topic: Topic, originTooltip: string) => {
       if (hoverTimerRef.current !== null) {
@@ -135,16 +141,24 @@ export function SidebarPinnedSection({
         const rect = el.getBoundingClientRect();
         if (rect.width === 0 || rect.right + 160 > window.innerWidth) return;
         const left = Math.min(rect.right + 10, window.innerWidth - POPOVER_MAX_WIDTH - 8);
-        const top = Math.max(8, Math.min(rect.top - 4, window.innerHeight - 72));
+        const top = Math.max(8, Math.min(rect.top - 4, window.innerHeight - 92));
+        const subCount = descendantCountById.get(topic.id) ?? 0;
+        const statusParts = [
+          rowCtx.activeScheduleTopicIds?.has(topic.id) ? L("定时任务", "Scheduled") : "",
+          topic.muted && !topic.archived ? L("已免打扰", "Muted") : "",
+          topic.endlessMode && !topic.archived ? L("RSI 模式", "RSI mode") : "",
+          subCount > 0 ? L(`${subCount} 个子话题`, `${subCount} subtopics`) : "",
+        ].filter(Boolean);
         setPreview({
           title: getTopicDisplayTitle(topic.title, L),
           origin: originTooltip,
+          statusMeta: statusParts.join(" · "),
           left,
           top,
         });
       }, HOVER_DELAY_MS);
     },
-    [L],
+    [L, descendantCountById, rowCtx.activeScheduleTopicIds],
   );
 
   const pinnedIdsKey = useMemo(() => pinnedItems.map((t) => t.id).join(","), [pinnedItems]);
@@ -199,7 +213,6 @@ export function SidebarPinnedSection({
       groupId="__global__"
       disableDrag={!enableDrag}
       urgentStyle={urgentStyle}
-      showMultiProjectHint={false}
       pinnedOriginFor={(topic) => ({
         ...formatPinnedOriginInfo(topic),
         showDuplicateTag: duplicateTitleIds.has(topic.id),
@@ -224,6 +237,9 @@ export function SidebarPinnedSection({
           <Folder size={11} className="sb-pinned-popover-ico" aria-hidden="true" />
           <span className="sb-pinned-popover-origin">{preview.origin}</span>
         </div>
+        {preview.statusMeta && (
+          <div className="sb-pinned-popover-status">{preview.statusMeta}</div>
+        )}
       </div>,
       document.body,
     );

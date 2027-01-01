@@ -1,4 +1,4 @@
-import { BellOff, Cat, Inbox, Plus } from "lucide-react";
+import { Cat, Inbox, Plus } from "lucide-react";
 import { type MutableRefObject, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   isAgentReady,
@@ -200,18 +200,17 @@ function SidebarTopNav({
                 {companionStatusText}
               </span>
             </span>
-            {(companionWorking || companionUnread || companionMuted) && (
+            {(companionWorking || (companionUnread && !companionMuted)) && (
               <span className="sb-partner-right">
-                {companionWorking && <WorkingIndicator size={11} />}
-                {companionMuted && <BellOff size={11} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
-                {companionUnread && (
+                {companionUnread && !companionMuted && (
                   <span
-                    className={companionMuted ? "muted-unread-dot" : "sb-inbox-badge"}
+                    className="sb-inbox-badge"
                     aria-label={L(`${companionUnreadCount} 条未读消息`, `${companionUnreadCount} unread`)}
                   >
-                    {companionMuted ? null : companionUnreadCount > 99 ? "99+" : companionUnreadCount}
+                    {companionUnreadCount > 99 ? "99+" : companionUnreadCount}
                   </span>
                 )}
+                {companionWorking && <WorkingIndicator size={12} />}
               </span>
             )}
           </button>

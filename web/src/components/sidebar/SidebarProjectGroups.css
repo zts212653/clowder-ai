@@ -1,3 +1,50 @@
+/* Project grouping view & inline folder expand/collapse controls */
+
+.sb-proj-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sb-proj-group-row {
+  position: relative;
+  height: 29px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.sb-proj-group-row:hover,
+.sb-proj-group-row.is-menu-open {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.sb-proj-group-row.has-unread-collapsed .sb-proj-group-ico {
+  color: var(--ink-2);
+}
+
+.sb-proj-group-row.has-active-collapsed {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.sb-proj-group-row.has-active-collapsed .sb-proj-group-ico {
+  color: var(--ink-strong);
+}
+
+.sb-proj-group-row.has-unread-collapsed .sb-proj-group-name,
+.sb-proj-group-row.has-active-collapsed .sb-proj-group-name {
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
 /* Folder icon and fold arrow share one slot: hovering or focusing the row swaps in the arrow. */
 .sb-fold-slot {
   width: 14px;
@@ -41,6 +88,74 @@ button.sb-fold-slot:hover {
   }
 }
 
+.sb-proj-group-ico {
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.sb-proj-group-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-proj-group-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+body:not(.is-dragging-topic) .sb-proj-group-row:is(:hover, :focus-visible, :has(:focus-visible), .is-menu-open) .sb-proj-group-meta {
+  display: none;
+}
+
+body:not(.is-dragging-topic) .sb-proj-group-row:is(:hover, :focus-visible, :has(:focus-visible), .is-menu-open) .topic-row-actions {
+  display: inline-flex;
+}
+
+@media (hover: none) {
+  .sb-proj-group-row .topic-row-actions {
+    display: inline-flex;
+  }
+
+  .sb-proj-group-row:hover .sb-proj-group-meta {
+    display: inline-flex;
+  }
+}
+
+.sb-proj-group-body {
+  position: relative;
+  padding-left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sb-proj-group-body::before {
+  content: "";
+  position: absolute;
+  left: calc(6px + 7px);
+  top: 4px;
+  bottom: 4px;
+  width: 1px;
+  background: transparent;
+  pointer-events: none;
+  transition: background 140ms ease;
+}
+
+.sb-proj-group:hover .sb-proj-group-body::before {
+  background: var(--hairline);
+}
+
 /* Quiet inline expand/collapse control for truncated project & section folders */
 
 .sb-folder-more-row {
@@ -49,6 +164,14 @@ button.sb-fold-slot:hover {
   gap: 4px;
   min-height: 27px;
   margin-top: 2px;
+}
+
+.sb-proj-group-body .sb-folder-more-row {
+  padding-left: 16px;
+}
+
+.tg-members .sb-folder-more-row {
+  padding-left: 24px;
 }
 
 .sb-folder-more-btn {

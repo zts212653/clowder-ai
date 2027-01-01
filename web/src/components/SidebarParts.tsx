@@ -189,7 +189,6 @@ function SidebarMainBody({
           units={visibleWindow.items}
           hasTreeBranches={state.builtTree.hasTreeBranches}
           groupId="__all__"
-          showMultiProjectHint={false}
           ctx={rowCtx}
         />
         {renderFlatMoreRow(visibleWindow)}
