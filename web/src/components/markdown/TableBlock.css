@@ -50,6 +50,12 @@
     --scrollbar-shown: var(--scrollbar-thumb);
   }
 
+  @supports not selector(::-webkit-scrollbar) {
+    .md-table-outer:hover > .md-table-xscroll {
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+    }
+  }
+
   .md-table-xscroll-inner {
     height: 1px;
     pointer-events: none;

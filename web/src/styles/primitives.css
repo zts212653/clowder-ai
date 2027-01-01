@@ -214,9 +214,12 @@
   background: rgba(0, 0, 0, 0.06);
 }
 
-/* The count is also the dismiss button: hovering or focusing the tag swaps the number for an ×. */
+/* The count is also the dismiss button. With a pointer, hovering or focusing the tag swaps the number for an ×;
+   touch has nothing to hover, so both stay side by side. */
 .status-tag-count {
   display: inline-grid;
+  grid-auto-flow: column;
+  column-gap: 2px;
   place-items: center;
   min-width: 24px;
   min-height: 24px;
@@ -232,27 +235,19 @@
   background: rgba(0, 0, 0, 0.06);
 }
 
-.status-tag-count > * {
-  grid-area: 1 / 1;
-  transition: opacity 0.12s ease;
-}
-
-.status-tag-count > svg,
-.status-tag:is(:hover, :has(:focus-visible)) > .status-tag-count > span {
-  opacity: 0;
-}
-
-.status-tag:is(:hover, :has(:focus-visible)) > .status-tag-count > svg {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .status-tag-count > svg {
-    opacity: 1;
+@media (hover: hover) {
+  .status-tag-count > * {
+    grid-area: 1 / 1;
+    transition: opacity 0.12s ease;
   }
 
-  .status-tag-count > span {
+  .status-tag-count > svg,
+  .status-tag:is(:hover, :has(:focus-visible)) > .status-tag-count > span {
     opacity: 0;
+  }
+
+  .status-tag:is(:hover, :has(:focus-visible)) > .status-tag-count > svg {
+    opacity: 1;
   }
 }
 

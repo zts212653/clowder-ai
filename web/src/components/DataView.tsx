@@ -429,7 +429,7 @@ function CommonsDataView({
         </span>
       )}
       <button type="button" className="icon-btn data-refresh-btn" title={L("立即刷新", "Refresh now")} aria-label={L("立即刷新", "Refresh now")} onClick={() => void view.handleManualRefresh()}>
-        <RefreshSpinner active={view.manualSpinning} size={14} />
+        <RefreshSpinner active={view.manualSpinning || (data.overviewLoading && !data.overview)} size={14} />
       </button>
       {storageButton}
     </>,
