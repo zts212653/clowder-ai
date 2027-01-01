@@ -2,7 +2,7 @@
 .sb-view-pop {
   position: fixed;
   width: min(244px, calc(100vw - 16px));
-  padding: 5px;
+  padding: 4px;
   z-index: var(--z-popover);
 }
 
@@ -11,14 +11,14 @@
   width: 100%;
   min-width: 0;
   min-height: 32px;
-  padding: 4px 9px;
-  border-radius: 7px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   white-space: nowrap;
-  font-size: 0.89286rem;
+  font-size: var(--text-md);
   color: var(--ink-strong);
   text-align: left;
   transition: background 90ms ease;
@@ -39,7 +39,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   flex-shrink: 0;
 }
@@ -66,7 +66,7 @@
   min-width: 152px;
   width: max-content;
   max-width: min(240px, calc(100vw - 16px));
-  padding: 5px;
+  padding: 4px;
   z-index: calc(var(--z-popover) + 5);
 }
 
@@ -103,14 +103,14 @@
 .sb-view-sub-opt {
   width: 100%;
   min-height: 30px;
-  padding: 4px 9px;
-  border-radius: 7px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   white-space: nowrap;
-  font-size: 0.89286rem;
+  font-size: var(--text-md);
   color: var(--ink);
   text-align: left;
   transition: background 90ms ease, color 90ms ease;
@@ -147,18 +147,18 @@
 .sb-filter-status-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 3px;
-  padding: 1px 2px;
+  gap: 4px;
+  padding: 2px;
 }
 
 .sb-filter-status-opt {
   height: 27px;
-  padding: 0 7px;
-  border-radius: 6px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink);
   text-align: left;
 }
@@ -176,7 +176,7 @@
 
 .sb-filter-cnt {
   margin-left: auto;
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
@@ -187,12 +187,12 @@
   overflow-y: scroll;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .sb-filter-proj-row {
   height: 28px;
-  gap: 7px;
+  gap: 8px;
 }
 
 .sb-filter-proj-row.is-active {
@@ -229,14 +229,14 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  padding: 3px 6px 4px;
+  padding: 4px 6px;
 }
 
 .sb-filter-avatar-btn {
   position: relative;
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -274,15 +274,15 @@
   align-items: center;
   justify-content: space-between;
   padding: 4px 6px 2px;
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
 }
 
 .sb-filter-reset-link {
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--blue);
-  padding: 2px 5px;
+  padding: 2px 6px;
   border-radius: 4px;
 }
 

@@ -43,9 +43,9 @@
 .dt-brand {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   padding-left: 2px;
-  font-size: min(0.89286rem, 14px);
+  font-size: min(var(--text-md), 14px);
   font-weight: 600;
   color: var(--ink-2);
   transition: opacity 140ms ease;
@@ -71,15 +71,15 @@
   justify-self: center;
   height: 25px;
   width: clamp(210px, 30vw, 330px);
-  padding: 0 8px 0 9px;
-  border-radius: 7px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
   background: rgba(55, 53, 47, 0.055);
   color: var(--ink-3);
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: min(0.85714rem, 14px);
+  font-size: min(var(--text-sm), 14px);
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
 }
@@ -130,13 +130,13 @@
 .dt-search-kbd {
   flex-shrink: 0;
   height: 17px;
-  padding: 0 5px;
+  padding: 0 6px;
   border-radius: 4px;
   font-family: var(--font-code);
-  font-size: min(0.75rem, 14px);
+  font-size: min(var(--text-xs), 14px);
   display: inline-flex;
   align-items: center;
-  line-height: 1;
+  line-height: 1.25;
   color: var(--ink-3);
   background: rgba(55, 53, 47, 0.055);
 }
@@ -172,7 +172,7 @@
 
 .dt-update-main {
   gap: 4px; padding: 0 6px; min-width: 0;
-  font-size: min(0.82143rem, 14px); font-weight: 600; line-height: 1;
+  font-size: min(var(--text-sm), 14px); font-weight: 600; line-height: 1.25;
   font-variant-numeric: tabular-nums;
 }
 
@@ -193,7 +193,7 @@
 .dt-tool-btn {
   width: 26px;
   height: 26px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
