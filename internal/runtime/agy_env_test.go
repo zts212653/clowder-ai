@@ -13,6 +13,7 @@ import (
 
 func TestAgyUpdateEnv(t *testing.T) {
 	const want = "AGY_CLI_DISABLE_AUTO_UPDATE=true"
+	t.Setenv("GODEBUG", "")
 	t.Setenv(AgyDisableAutoUpdateEnv, "1")
 	t.Setenv("AGY_TEST_KEEP", "yes")
 	got := WithAgyAutoUpdateDisabled(nil)
@@ -22,11 +23,11 @@ func TestAgyUpdateEnv(t *testing.T) {
 	keep := []string{"PATH=x", "HOME=h", "USERPROFILE=p", "HTTPS_PROXY=x", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1"}
 	env := append(slices.Clone(keep), want, "agy_cli_disable_auto_update=1", "AGY_CLI_DISABLE_AUTO_UPDATE=false", "Agy_CLI_DISABLE_AUTO_UPDATE=")
 	before := slices.Clone(env)
-	if !slices.Equal(WithAgyAutoUpdateDisabled(env), append(keep, want)) || !slices.Equal(before, env) {
+	if !slices.Equal(WithAgyAutoUpdateDisabled(env), append(append(keep, want), "GODEBUG=tlsmlkem=0")) || !slices.Equal(before, env) {
 		t.Fatal("incorrect merge or mutated input")
 	}
 	for _, bin := range []string{"agy", "/usr/bin/AGY.EXE", "C:\\bin\\agy.Cmd", "agy.bat"} {
-		if !slices.Equal(WithAgyAutoUpdateDisabledIfAgy(bin, []string{}), []string{want}) {
+		if !slices.Equal(WithAgyAutoUpdateDisabledIfAgy(bin, []string{}), []string{want, "GODEBUG=tlsmlkem=0"}) {
 			t.Error(bin)
 		}
 	}
@@ -34,6 +35,23 @@ func TestAgyUpdateEnv(t *testing.T) {
 		if WithAgyAutoUpdateDisabledIfAgy(bin, nil) != nil || !slices.Equal(WithAgyAutoUpdateDisabledIfAgy(bin, env), before) {
 			t.Error(bin)
 		}
+	}
+}
+
+func TestMergeAgyGoDebug(t *testing.T) {
+	for _, tt := range []struct {
+		name, input, want string
+	}{
+		{"empty", "", "tlsmlkem=0"},
+		{"append", "foo=1", "foo=1,tlsmlkem=0"},
+		{"keep", "foo=1,tlsmlkem=1", "foo=1,tlsmlkem=1"},
+		{"drop empty", "foo=1,,", "foo=1,tlsmlkem=0"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := mergeAgyGoDebug(tt.input); got != tt.want {
+				t.Fatalf("mergeAgyGoDebug(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
 	}
 }
 

@@ -246,7 +246,10 @@ func probeAntigravityModels(ctx context.Context, binPath string) (probedModelsRe
 	tctx, cancel := context.WithTimeout(ctx, modelProbeTimeout)
 	defer cancel()
 	acpArgs, acpCtx, homeCtx := antigravityProbeContext(tctx)
-	if res, ok := probeACPModels(acpCtx, binPath, acpArgs, map[string]string{AgyDisableAutoUpdateEnv: AgyDisableAutoUpdateValue}); ok {
+	if res, ok := probeACPModels(acpCtx, binPath, acpArgs, map[string]string{
+		AgyDisableAutoUpdateEnv: AgyDisableAutoUpdateValue,
+		"GODEBUG":               mergeAgyGoDebug(probeEnvLookup(acpCtx, "GODEBUG")),
+	}); ok {
 		return res, true
 	}
 	if tctx.Err() != nil {

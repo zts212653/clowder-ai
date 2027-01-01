@@ -28,12 +28,39 @@ const (
 	AgyDisableAutoUpdateValue = "true" // agy ignores "1" and still starts --bg-updater.
 )
 
+func mergeAgyGoDebug(existing string) string {
+	parts := make([]string, 0, 2)
+	hasTLSMLKEM := false
+	for _, raw := range strings.Split(existing, ",") {
+		part := strings.TrimSpace(raw)
+		if part == "" {
+			continue
+		}
+		parts = append(parts, part)
+		key, _, _ := strings.Cut(part, "=")
+		if strings.TrimSpace(key) == "tlsmlkem" {
+			hasTLSMLKEM = true
+		}
+	}
+	if !hasTLSMLKEM {
+		parts = append(parts, "tlsmlkem=0")
+	}
+	return strings.Join(parts, ",")
+}
+
 // WithAgyAutoUpdateDisabled prevents agy's detached updater from opening a terminal.
 func WithAgyAutoUpdateDisabled(env []string) []string {
 	if env == nil {
 		env = os.Environ()
 	}
-	return ApplyExtraEnv(env, map[string]string{AgyDisableAutoUpdateEnv: AgyDisableAutoUpdateValue})
+	out := ApplyExtraEnv(env, map[string]string{AgyDisableAutoUpdateEnv: AgyDisableAutoUpdateValue})
+	for _, kv := range out {
+		key, value, ok := strings.Cut(kv, "=")
+		if ok && strings.EqualFold(key, "GODEBUG") {
+			return ApplyExtraEnv(out, map[string]string{"GODEBUG": mergeAgyGoDebug(value)})
+		}
+	}
+	return ApplyExtraEnv(out, map[string]string{"GODEBUG": mergeAgyGoDebug("")})
 }
 
 func WithAgyAutoUpdateDisabledIfAgy(binary string, env []string) []string {
@@ -76,11 +103,21 @@ func (r *AntigravityRunner) Run(ctx context.Context, req RunRequest) (RunHandle,
 	}
 	origReq := req
 	cleanEnv := make(map[string]string, len(req.Env)+1)
+	goDebug := ""
+	goDebugSet := false
 	for k, v := range req.Env {
+		if strings.EqualFold(k, "GODEBUG") {
+			goDebug, goDebugSet = v, true
+			continue
+		}
 		if k != AntigravityGeminiDirEnv && !strings.EqualFold(k, AgyDisableAutoUpdateEnv) {
 			cleanEnv[k] = v
 		}
 	}
+	if !goDebugSet {
+		goDebug = os.Getenv("GODEBUG")
+	}
+	cleanEnv["GODEBUG"] = mergeAgyGoDebug(goDebug)
 	cleanEnv[AgyDisableAutoUpdateEnv] = AgyDisableAutoUpdateValue
 	req.Env = cleanEnv
 	acp := &ACPRunner{
