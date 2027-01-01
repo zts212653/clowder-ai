@@ -39,6 +39,16 @@ export function downsampleMono(input: Float32Array, fromRate: number, toRate = T
   return out;
 }
 
+export async function withAbortTimeout<T>(signal: AbortSignal, timeoutMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+  const ctrl = new AbortController(); let timedOut = false;
+  const onAbort = () => ctrl.abort(); signal.addEventListener("abort", onAbort, { once: true });
+  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
+  try { return await run(ctrl.signal); }
+  catch (e) { if (timedOut && !signal.aborted) throw new DOMException("Timed out", "TimeoutError"); throw e; }
+  finally { clearTimeout(timer); signal.removeEventListener("abort", onAbort); }
+}
+
 export function findCutIndex(
   samples: Float32Array,
   minSamples = Math.round(CUT_MIN_SECONDS * TARGET_SAMPLE_RATE),
@@ -69,6 +79,7 @@ export class SegmentBuffer {
     this.cutMaxSamples = Math.round(CUT_MAX_SECONDS * sampleRate);
   }
   push(pcm: Float32Array): void { if (pcm.length > 0) { this.chunks.push(pcm); this.total += pcm.length; } }
+  private toTarget(pcm: Float32Array): Float32Array { return this.sampleRate === TARGET_SAMPLE_RATE ? pcm : downsampleMono(pcm, this.sampleRate); }
   private merge(): Float32Array {
     if (this.chunks.length === 1) return this.chunks[0];
     const out = new Float32Array(this.total);
@@ -78,16 +89,16 @@ export class SegmentBuffer {
     return out;
   }
   snapshot(): Blob | null {
-    return this.total < this.minPreviewSamples ? null : encodeWavPcm16(downsampleMono(this.merge(), this.sampleRate), TARGET_SAMPLE_RATE);
+    return this.total < this.minPreviewSamples ? null : encodeWavPcm16(this.toTarget(this.merge()), TARGET_SAMPLE_RATE);
   }
   takeSealed(): Blob | null {
     if (this.total < this.cutMaxSamples) return null;
     const merged = this.merge();
-    const normalized = downsampleMono(merged, this.sampleRate);
+    const normalized = this.toTarget(merged);
     const cut = findCutIndex(normalized);
     if (cut <= 0) return null;
     const rawCut = Math.min(merged.length, Math.max(1, Math.round(cut * this.sampleRate / TARGET_SAMPLE_RATE)));
-    const head = downsampleMono(merged.subarray(0, rawCut), this.sampleRate);
+    const head = normalized.subarray(0, cut);
     const tail = merged.slice(rawCut);
     this.chunks = tail.length > 0 ? [tail] : [];
     this.total = tail.length;
@@ -95,7 +106,7 @@ export class SegmentBuffer {
   }
   flush(): Blob | null {
     if (this.total === 0) return null;
-    const wav = encodeWavPcm16(downsampleMono(this.merge(), this.sampleRate), TARGET_SAMPLE_RATE);
+    const wav = encodeWavPcm16(this.toTarget(this.merge()), TARGET_SAMPLE_RATE);
     this.chunks = []; this.total = 0;
     return wav;
   }

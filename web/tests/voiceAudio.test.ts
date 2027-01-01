@@ -1,6 +1,28 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { downsampleMono, encodeWavPcm16, findCutIndex, SegmentBuffer, silentWav, TARGET_SAMPLE_RATE } from "../src/lib/voiceAudio.ts";
+import { downsampleMono, encodeWavPcm16, findCutIndex, SegmentBuffer, silentWav, TARGET_SAMPLE_RATE, withAbortTimeout } from "../src/lib/voiceAudio.ts";
+import { req, subscribeApiNetworkErrors } from "../src/lib/api/client.ts";
+
+describe("voice request timeout contract", () => {
+  it("keeps local timeout and parent cancellation out of global network errors", async () => {
+    const oldFetch = globalThis.fetch;
+    globalThis.fetch = async (_input, init) => await new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+    });
+    let networkErrors = 0;
+    const unsubscribe = subscribeApiNetworkErrors(() => { networkErrors++; });
+    try {
+      await assert.rejects(withAbortTimeout(new AbortController().signal, 10, (signal) => req("/timeout", { signal }, "")), { name: "TimeoutError" });
+      const parent = new AbortController();
+      const cancelled = withAbortTimeout(parent.signal, 1000, (signal) => req("/cancel", { signal }, ""));
+      parent.abort();
+      await assert.rejects(cancelled, { name: "AbortError" });
+      const already = new AbortController(); already.abort();
+      await assert.rejects(withAbortTimeout(already.signal, 1000, async () => "never"), { name: "AbortError" });
+      assert.equal(networkErrors, 0);
+    } finally { unsubscribe(); globalThis.fetch = oldFetch; }
+  });
+});
 
 describe("encodeWavPcm16", () => {
   it("writes a valid 44-byte RIFF/WAVE 16kHz mono PCM16 header and clamps samples", async () => {

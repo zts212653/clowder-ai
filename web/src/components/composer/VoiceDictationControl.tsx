@@ -17,21 +17,12 @@ const fmtSec = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${
 const fmtMB = (b = 0) => `${Math.round(b / 1048576)} MB`;
 const localSpeechActive = () => !relayClient.isRemoteMode() && getActivePlugins().some((p) => p.hasSpeech);
 const joinSeg = (a: string, b: string) => (!a ? b : !b ? a : /[a-z0-9]$/i.test(a) && /^[a-z0-9]/i.test(b) ? `${a} ${b}` : `${a}${b}`);
-const withTimeout = async <T,>(signal: AbortSignal, timeoutMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> => {
-  const ctrl = new AbortController();
-  let timedOut = false;
-  const onAbort = () => ctrl.abort();
-  signal.addEventListener("abort", onAbort, { once: true });
-  if (signal.aborted) ctrl.abort();
-  const timer = window.setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
-  try { return await run(ctrl.signal); }
-  catch (e) { if (timedOut && !signal.aborted) throw new Error("Speech request timed out"); throw e; }
-  finally { window.clearTimeout(timer); signal.removeEventListener("abort", onAbort); }
-};
-const transcribeWav = (wav: Blob, signal: AbortSignal, timeoutMs = 120000) => withTimeout(signal, timeoutMs, (requestSignal) =>
-  req<{ text?: string }>("/api/v1/speech/transcribe", {
+const transcribeWav = async (wav: Blob, signal: AbortSignal, timeoutMs = 120000) => {
+  const { withAbortTimeout } = await import("../../lib/voiceAudio");
+  return withAbortTimeout(signal, timeoutMs, (requestSignal) => req<{ text?: string }>("/api/v1/speech/transcribe", {
     method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav, signal: requestSignal,
   }, "").then((res) => (res.text ?? "").trim()));
+};
 
 async function pollSpeechPrepare(ac: AbortController, owns: (a: AbortController) => boolean,
   onStatus: (st: SpeechStatus) => void, onReady: () => void, onErr: (e: unknown) => void) {
@@ -187,6 +178,7 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
       else setNotice(L("未听清语音，草稿未改动", "No speech detected; draft unchanged"));
     } catch (e) {
       if (owns(ac) && (e as Error).name !== "AbortError" && scopeRef.current === startScope) {
+        if ((e as Error).name === "TimeoutError") { setError(L("\\u8bed\\u97f3\\u8f6c\\u5199\\u8d85\\u65f6\\uff0c\\u8bf7\\u91cd\\u8bd5", "Voice transcription timed out")); return; }
         setError((e as Error).message || L("语音转写失败", "Transcription failed"));
       }
     } finally {
