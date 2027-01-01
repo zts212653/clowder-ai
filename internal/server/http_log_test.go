@@ -124,3 +124,38 @@ func TestWriteErrMapsCanceled5xxTo499WithoutAffectingTimeoutOr4xx(t *testing.T) 
 		t.Fatalf("db-closed-500 expected request.5xx and redacted raw log, got: %s", buf.String())
 	}
 }
+
+func TestHTTPLogMiddlewareSkipsSlowWarnForPartialContent(t *testing.T) {
+	var buf bytes.Buffer
+	restore := applog.SetOutputForTest(&buf)
+	defer restore()
+	orig := slowHTTPThreshold
+	slowHTTPThreshold = 0
+	defer func() { slowHTTPThreshold = orig }()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ok", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("/api/v1/works/w1/versions/1/raw", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusPartialContent) })
+	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	h := httpLogMiddleware(mux)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ok", nil))
+	if !strings.Contains(buf.String(), "WRN [http] request.slow") {
+		t.Fatalf("expected slow warn for 200 path, got: %s", buf.String())
+	}
+	for _, tc := range []struct {
+		path string
+		code int
+	}{
+		{"/api/v1/works/w1/versions/1/raw", http.StatusPartialContent},
+		{"/events", http.StatusOK},
+	} {
+		buf.Reset()
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rec.Code != tc.code || strings.Contains(buf.String(), "request.slow") {
+			t.Fatalf("%s got status=%d, unexpected request.slow log: %s", tc.path, rec.Code, buf.String())
+		}
+	}
+}
