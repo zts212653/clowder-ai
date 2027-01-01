@@ -41,3 +41,27 @@ run_make desktop-macos
 [[ ! bin/clowder -ef before-desktop && $(cat clowder-desktop.old) == old ]] || fail "Desktop build overwrote live binaries"
 cmp bin/clowder "bin/Clowder AI.app/Contents/Resources/bin/clowder"
 cmp bin/clowder-desktop "bin/Clowder AI.app/Contents/MacOS/clowder-desktop"
+
+# deploy-relay with PREBUILT_BIN reuses the binary without invoking go or deleting the source file.
+cat > bin/scp <<'SCP'
+#!/bin/sh
+printf '%s\n' "$@" > "$SCP_LOG"
+SCP
+cat > bin/ssh <<'SSH'
+#!/bin/sh
+printf '%s\n' "$@" > "$SSH_LOG"
+SSH
+chmod +x bin/scp bin/ssh
+export SCP_LOG="$work/scp.log" SSH_LOG="$work/ssh.log"
+echo prebuilt-relay > "relay bin"
+FAIL_BUILD=1 make -s -f "$makefile" deploy-relay RELAY_HOST=relay-host PREBUILT_BIN="relay bin"
+grep -qx "relay bin" "$SCP_LOG" || fail "deploy-relay PREBUILT_BIN did not upload prebuilt binary"
+grep -qx "relay-host:/tmp/clowder-linux-amd64" "$SCP_LOG" || fail "deploy-relay PREBUILT_BIN wrong scp destination"
+grep -qx "relay-host" "$SSH_LOG" || fail "deploy-relay PREBUILT_BIN did not run remote restart"
+[[ $(cat "relay bin") == prebuilt-relay ]] || fail "deploy-relay PREBUILT_BIN modified or deleted source binary"
+if make -s -f "$makefile" deploy-relay RELAY_HOST=relay-host PREBUILT_BIN="missing-bin" 2>/dev/null; then
+  fail "deploy-relay accepted missing PREBUILT_BIN"
+fi
+run_make deploy-relay RELAY_HOST=relay-host
+grep -qx "bin/clowder-linux-amd64" "$SCP_LOG" || fail "default deploy-relay did not build and upload bin/clowder-linux-amd64"
+[[ ! -e bin/clowder-linux-amd64 ]] || fail "default deploy-relay left bin/clowder-linux-amd64 behind"

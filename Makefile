@@ -19,7 +19,7 @@ LINUX_ARCH ?= amd64
 
 test: health-check test-fmt test-web test-windows-compile
 	bash scripts/test-build.sh
-	node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/bench/contract.test.mjs scripts/gen-changelog.test.mjs scripts/health/health_scripts.test.mjs scripts/test-windows.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
+	node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/bench/contract.test.mjs scripts/gen-changelog.test.mjs scripts/health/health_scripts.test.mjs scripts/release-local.test.mjs scripts/test-windows.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs
 	node --test scripts/verify-public-release.test.mjs
 	go vet ./cmd/clowder ./internal/...
 	@prebuilt="$${CLOWDER_TEST_PREBUILT_BIN:-}"; \
@@ -258,9 +258,9 @@ android-apk: android-sync-web
 android-install: android-apk
 	adb install -r "bin/Clowder-AI-android-$(ANDROID_VARIANT).apk"
 
-# Fast single-machine local multi-platform release (macOS + Windows + Linux + 6 CLI binaries -> GitHub Release).
+# Fast single-machine local multi-platform release (macOS + Windows + Linux + Android + 4 CLI binaries -> GitHub Release).
 # Reads release notes from changelog.json automatically. Tags with '-' suffix (e.g. v2.1.0-beta.1) publish as Pre-release.
-# Usage: make release-local TAG=v2.1.0 | TAG=v2.1.0-beta.1 [FLAGS="--win-smoke-host windows-host --win-smoke-jump relay-host"]
+# Usage: make release-local TAG=v2.1.0 | TAG=v2.1.0-beta.1 [FLAGS="--skip-bump --skip-tests --deploy-relay relay-host"]
 release-local:
 	@test -n "$(TAG)" || (echo "usage: make release-local TAG=v2.0.6 [FLAGS='--dry-run']" >&2; exit 1)
 	bash scripts/release-local.sh "$(TAG)" $(if $(NOTES_FILE),--notes-file "$(NOTES_FILE)") $(FLAGS)
@@ -271,16 +271,24 @@ verify-release:
 	node scripts/verify-public-release.mjs $(if $(TAG),--tag "$(TAG)")
 
 # Cross-compile linux/amd64 clowder (with embedded webdist) and deploy to the official relay host.
-# Usage: make deploy-relay RELAY_HOST=relay-host [SKIP_WEB_BUILD=1]
+# Pass PREBUILT_BIN=path/to/clowder to reuse an already built linux/amd64 binary without rebuilding web or Go.
+# Usage: make deploy-relay RELAY_HOST=relay-host [SKIP_WEB_BUILD=1] [PREBUILT_BIN=path/to/clowder]
 RELAY_HOST ?=
-deploy-relay: $(WEB_BUILD_DEP)
+PREBUILT_BIN ?=
+RELAY_BUILD_DEP := $(if $(PREBUILT_BIN),,$(WEB_BUILD_DEP))
+deploy-relay: $(RELAY_BUILD_DEP)
 	@test -n "$(RELAY_HOST)" || (echo "Set RELAY_HOST to the relay SSH host" >&2; exit 1)
+ifneq ($(PREBUILT_BIN),)
+	@test -s "$(PREBUILT_BIN)" || (echo "missing or empty PREBUILT_BIN: $(PREBUILT_BIN)" >&2; exit 1)
+	scp "$(PREBUILT_BIN)" "$(RELAY_HOST):/tmp/clowder-linux-amd64"
+else
 	@test -f internal/server/webdist/index.html || (echo "missing internal/server/webdist/index.html (run build-web first)" >&2; exit 1)
 	mkdir -p bin
 	$(call atomic,bin/clowder-linux-amd64,CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o "$$tmp" ./cmd/clowder)
 	scp bin/clowder-linux-amd64 "$(RELAY_HOST):/tmp/clowder-linux-amd64"
-	ssh "$(RELAY_HOST)" 'set -euo pipefail; sudo install -m 0755 /tmp/clowder-linux-amd64 /usr/local/bin/.clowder.tmp; sudo mv -f /usr/local/bin/.clowder.tmp /usr/local/bin/clowder; rm -f /tmp/clowder-linux-amd64; sudo systemctl restart clowder-relay.service; sleep 1; sudo systemctl is-active clowder-relay.service; curl -fsS http://127.0.0.1:8787/relay/health; echo ""'
 	rm -f bin/clowder-linux-amd64
+endif
+	ssh "$(RELAY_HOST)" 'set -euo pipefail; sudo install -m 0755 /tmp/clowder-linux-amd64 /usr/local/bin/.clowder.tmp; sudo mv -f /usr/local/bin/.clowder.tmp /usr/local/bin/clowder; rm -f /tmp/clowder-linux-amd64; sudo systemctl restart clowder-relay.service; sleep 1; sudo systemctl is-active clowder-relay.service; curl -fsS http://127.0.0.1:8787/relay/health; echo ""'
 
 # Query anonymous usage telemetry on the official relay host.
 # Usage: make telemetry RELAY_HOST=relay-host [FLAGS="--days 14 --limit 0 --include-test --json --prune-test"]
