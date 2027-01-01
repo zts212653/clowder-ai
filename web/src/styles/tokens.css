@@ -239,7 +239,7 @@ body,
   color: var(--ink);
   font-family: var(--font-body);
   font-size: var(--font-size-ui);
-  line-height: 1.58;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   user-select: none;
