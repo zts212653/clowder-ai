@@ -233,14 +233,19 @@
 
   .crumb-wrap:has(.chat-locate-btn) .title-btn {
     order: -1;
-    margin-left: -10px;
-    padding-inline: 2px;
-    max-width: 44px;
+    margin-left: -16px;
+    padding-inline: 0;
+    max-width: 40px;
   }
 
   .chat-locate-btn {
     order: -1;
     width: 24px;
+  }
+
+  /* The folder now follows the locate button. Its leading offset would overlap it. */
+  .crumb-wrap:has(.chat-locate-btn) .crumb-repo-wrap {
+    margin-left: 0;
   }
 }
 
