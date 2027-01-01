@@ -232,6 +232,7 @@ func TestParallelReturnFailurePreservesWorkingStateWhenBusy(t *testing.T) {
 }
 
 func TestParallelUnavailableCoordinator(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"offline", "quota", "busy", "stopped"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newParallelFailureFixture(t)

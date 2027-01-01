@@ -66,6 +66,29 @@ func (e *Engine) maybeReturnSingleHandoffWithErr(topicID string, speaker store.A
 	return true, "", nil
 }
 
+// An intentionally omitted return is distinct from an unreachable coordinator.
+func (e *Engine) resolveParallelReturn(ctx context.Context, target string, suppressed bool) (string, string, error) {
+	switch {
+	case strings.EqualFold(target, "human"):
+		return "", "human", nil
+	case target == "":
+		return "", "none", nil
+	case suppressed:
+		return "", "suppressed", nil
+	}
+	ag, err := e.getResolvedAgent(ctx, target)
+	if err != nil {
+		return "", "unavailable", err
+	}
+	if !ag.IsCallable() {
+		return "", "unavailable", fmt.Errorf("接收成员不可用")
+	}
+	if ag.QuotaExhausted {
+		return "", "quota_exhausted", fmt.Errorf("当前%s，已跳过自动汇总回传", quotaExhaustedReason(ag, e.resolvedLocale(ctx)))
+	}
+	return target, "agent", nil
+}
+
 func (e *Engine) reportHandoffFailure(topicID, what string, err error, excludeAgentID string, reply store.Message) {
 	if note := e.reportDeliveryFailure(topicID, what, err, excludeAgentID); note != "" && reply.Channel == store.ChannelPublic {
 		e.maybeNotifySpawnReturnOnError(context.Background(), topicID, excludeAgentID, reply, note)

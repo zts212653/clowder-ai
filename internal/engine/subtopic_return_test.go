@@ -375,6 +375,7 @@ func TestSpawnThenConcurrentSubtopicsQueueSerially(t *testing.T) {
 }
 
 func TestSpawnReturnParentUnavailable(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"offline", "quota", "queue-rejected", "queue-rejected-error"} {
 		t.Run(mode, func(t *testing.T) {
 			db := filepath.Join(t.TempDir(), "return.db")
@@ -437,6 +438,7 @@ func TestSpawnReturnParentUnavailable(t *testing.T) {
 }
 
 func TestSpawnThenSingleReviewerReadiness(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"ready", "quota", "offline"} {
 		t.Run(mode, func(t *testing.T) {
 			var workerDone atomic.Bool

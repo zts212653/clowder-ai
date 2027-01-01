@@ -462,35 +462,7 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 		return
 	}
 	rawThen := strings.TrimSpace(g.thenNotify)
-	target := rawThen
-	var targetErr error
-	returnOutcome := "none"
-	switch {
-	case strings.EqualFold(target, "human"):
-		target = ""
-		returnOutcome = "human"
-	case target == "":
-		returnOutcome = "none"
-	case g.suppressReturn:
-		target = ""
-		returnOutcome = "suppressed"
-	default:
-		ag, err := e.getResolvedAgent(ctx, target)
-		if err != nil || !ag.IsCallable() {
-			targetErr = err
-			if targetErr == nil {
-				targetErr = errors.New("接收成员不可用")
-			}
-			target = ""
-			returnOutcome = "unavailable"
-		} else if ag.QuotaExhausted {
-			targetErr = fmt.Errorf("当前%s，已跳过自动汇总回传", quotaExhaustedReason(ag, e.resolvedLocale(ctx)))
-			target = ""
-			returnOutcome = "quota_exhausted"
-		} else {
-			returnOutcome = "agent"
-		}
-	}
+	target, returnOutcome, targetErr := e.resolveParallelReturn(ctx, rawThen, g.suppressReturn)
 	statuses := make([]store.MessageStatus, len(g.targets))
 	for i, id := range g.targets {
 		statuses[i] = g.outcomes[id]
