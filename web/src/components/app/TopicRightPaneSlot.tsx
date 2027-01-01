@@ -201,6 +201,7 @@ export function TopicRightPaneSlot({
           manuallyUnreadTopicId={workspace.manuallyUnreadTopicId}
           width={threadPane.effectiveWidth}
           maxWidth={threadPane.maxWidth}
+          overlay={threadPane.overlay}
           spawning={threadPane.spawning}
           focusComposerTick={threadPane.focusThreadComposerTick}
           agents={workspace.agents}

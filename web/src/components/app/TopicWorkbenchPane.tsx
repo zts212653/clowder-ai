@@ -85,6 +85,7 @@ export interface TopicWorkbenchPaneProps {
   onChatCanvasMounted?: (topicId: string | null, expectedPrevId?: string) => void;
   windowFocused?: boolean;
   socialRailVisible?: boolean;
+  socialRailWidth?: number;
   showSocialRailToggle?: boolean;
   onToggleSocialRail?: () => void;
   onSocialThreadOpenChange?: (open: boolean) => void;
@@ -433,6 +434,7 @@ export function TopicWorkbenchPane(props: TopicWorkbenchPaneProps) {
     knownTopicsRef: workspace.knownTopicsRef,
     viewportWidth: prefs.viewportWidth,
     railVisible: socialRailVisible,
+    socialRailWidth: props.socialRailWidth,
     sceneOpen: workbench.sceneOpen,
     openTopicById,
     onUpdateKnownTopic: workspace.updateKnownTopic,

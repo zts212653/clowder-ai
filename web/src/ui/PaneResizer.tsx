@@ -1,7 +1,67 @@
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent, type RefObject } from "react";
 import { useI18n } from "../lib/i18n";
-import { paneDragWidth } from "../lib/paneWidth";
+import {
+  clampPaneWidth,
+  paneDragWidth,
+  readSavedPaneWidth,
+  writeSavedPaneWidth,
+  type PaneWidthSpec,
+} from "../lib/paneWidth";
 import "./PaneResizer.css";
+
+export function useObservedParentWidth(ref: RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const parent = ref.current?.parentElement;
+    if (!parent) return;
+    const sync = () => setWidth(Math.round(parent.clientWidth));
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(parent);
+    return () => ro.disconnect();
+  }, [ref]);
+  return width;
+}
+
+export interface PersistedPaneWidth {
+  width: number;
+  maxWidth: number;
+  resizerProps: {
+    width: number;
+    defaultWidth: number;
+    minWidth: number;
+    maxWidth: number;
+    onChange: (nextWidth: number) => void;
+    onCommit: (finalWidth: number) => void;
+    onReset: () => void;
+  };
+}
+
+export function usePersistedPaneWidth(spec: PaneWidthSpec, effectiveMax?: number): PersistedPaneWidth {
+  const [rawWidth, setRawWidth] = useState(() => readSavedPaneWidth(spec));
+  const maxWidth = Math.max(
+    spec.minWidth,
+    Math.min(spec.maxWidth, Math.floor(effectiveMax ?? spec.maxWidth)),
+  );
+  const width = clampPaneWidth(rawWidth, spec, maxWidth);
+  const onChange = useCallback((next: number) => setRawWidth(next), []);
+  const onCommit = useCallback((final: number) => setRawWidth(writeSavedPaneWidth(spec, final)), [spec]);
+  const onReset = useCallback(() => setRawWidth(writeSavedPaneWidth(spec, spec.defaultWidth)), [spec]);
+  return {
+    width,
+    maxWidth,
+    resizerProps: {
+      width,
+      defaultWidth: spec.defaultWidth,
+      minWidth: spec.minWidth,
+      maxWidth,
+      onChange,
+      onCommit,
+      onReset,
+    },
+  };
+}
 
 interface PaneResizerProps {
   /** Which side of the workspace the resized pane lives on.
@@ -139,7 +199,13 @@ export function PaneResizer({
   const { L } = useI18n();
   const reading = variant === "reading";
   const gutter = variant === "gutter";
-  const variantClass = reading ? "is-reading" : gutter ? "is-gutter" : "is-edge";
+  const variantClass = reading
+    ? "is-reading"
+    : gutter
+      ? "is-gutter"
+      : side === "left"
+        ? "is-edge is-left"
+        : "is-edge";
   const clamp = (value: number) =>
     Math.max(minWidth, Math.min(Math.max(minWidth, maxWidth), Math.round(value)));
 

@@ -27,7 +27,9 @@
 
 /* Collapsible Left Rail: Table & View Directory */
 .data-rail {
-  width: 196px;
+  position: relative;
+  width: var(--pane-w, 196px);
+  max-width: 100%;
   flex-shrink: 0;
   background: var(--scene-bg);
   border-right: 1px solid var(--hairline);
@@ -988,9 +990,6 @@ table.data-grid tbody td:last-child { padding-right: 16px; }
 .data-empty-path:hover { background: var(--hover); color: var(--ink-strong); }
 
 @media (max-width: 960px) {
-  .data-rail {
-    width: 172px;
-  }
   .data-drawer-grid {
     grid-template-columns: 1fr;
   }

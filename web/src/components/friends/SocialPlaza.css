@@ -1,7 +1,8 @@
 /* Cat Social — Variant A WeChat Dual-Pane Minimal Hub (288px left rail) */
 
 .social-rail {
-  width: 288px;
+  position: relative;
+  width: var(--pane-w, 288px);
   flex-shrink: 0;
   background: var(--paper);
   border-right: 1px solid var(--hairline);
@@ -939,12 +940,6 @@
   color: var(--danger);
 }
 
-@media (max-width: 1180px) {
-  .social-rail {
-    width: 252px;
-  }
-}
-
 @media (max-width: 900px) {
   .social-member-grid {
     grid-template-columns: 1fr;
@@ -957,6 +952,9 @@
     max-height: 260px;
     border-right: none;
     border-bottom: 1px solid var(--hairline);
+  }
+  .social-rail > .pane-resizer {
+    display: none;
   }
   .social-forum-head,
   .social-forum-row {

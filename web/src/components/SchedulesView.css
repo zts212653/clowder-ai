@@ -45,7 +45,8 @@
 
 /* Left Rail (clean directory without duplicate switches) */
 .sched-rail {
-  width: 228px;
+  position: relative;
+  width: var(--pane-w, 228px);
   flex-shrink: 0;
   background: var(--scene-bg);
   border-right: 1px solid var(--hairline);
@@ -889,6 +890,10 @@
     width: 100%;
     border-right: none;
     border-bottom: 1px solid var(--hairline);
+  }
+
+  .sched-rail > .pane-resizer {
+    display: none;
   }
 
   .sched-rail-list {

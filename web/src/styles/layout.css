@@ -295,7 +295,7 @@ button.crumb-friend-btn:hover:not(:disabled) .crumb-friend-arrow {
   }
 
   .chat-topbar .crumb-friend-btn {
-    padding: 0 5px;
+    padding: 0 4px;
     gap: 0;
   }
 

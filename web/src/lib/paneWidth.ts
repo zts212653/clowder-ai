@@ -19,6 +19,34 @@ export const SCENE_WIDTH_SPEC: PaneWidthSpec = {
   maxWidth: 2560,
 };
 
+export const SOCIAL_RAIL_WIDTH_SPEC: PaneWidthSpec = {
+  storageKey: "clowder-social-rail-width",
+  defaultWidth: 288,
+  minWidth: 220,
+  maxWidth: 440,
+};
+
+export const GROUP_INSPECTOR_WIDTH_SPEC: PaneWidthSpec = {
+  storageKey: "clowder-group-inspector-width",
+  defaultWidth: 296,
+  minWidth: 240,
+  maxWidth: 520,
+};
+
+export const SCHED_RAIL_WIDTH_SPEC: PaneWidthSpec = {
+  storageKey: "clowder-sched-rail-width",
+  defaultWidth: 228,
+  minWidth: 188,
+  maxWidth: 400,
+};
+
+export const DATA_RAIL_WIDTH_SPEC: PaneWidthSpec = {
+  storageKey: "clowder-data-rail-width",
+  defaultWidth: 196,
+  minWidth: 168,
+  maxWidth: 380,
+};
+
 // Layout geometry constants matching layout.css, NavRail.css & ScenePanel.css
 // 6px left pad + 44px NavRail + 6px rail margin + 12px sidebar resizer gutter + 12px right pad
 const SHELL_HORIZONTAL_CHROME_PX = 80;

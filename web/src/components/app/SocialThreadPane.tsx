@@ -64,6 +64,7 @@ export interface SocialThreadPaneProps {
   manuallyUnreadTopicId?: string | null;
   width: number;
   maxWidth: number;
+  overlay?: boolean;
   spawning: boolean;
   focusComposerTick: number;
   agents: Agent[];
@@ -429,7 +430,7 @@ function SocialThreadDetailView(props: {
 export function SocialThreadPane(props: SocialThreadPaneProps) {
   const {
     socialTopic, socialChatTitle, socialMessages, viewMode, derivedTopics, activeThreadTopic,
-    allTopics, hostOS, windowFocused, manuallyUnreadTopicId, width, maxWidth, spawning,
+    allTopics, hostOS, windowFocused, manuallyUnreadTopicId, width, maxWidth, overlay = false, spawning,
     focusComposerTick, agents, harnesses, works, approvalsById,
     replyFoldMode = DEFAULT_REPLY_FOLD_MODE, onShowList, onSelectThreadTopic, onCreateThread,
     onOpenInWorkspace, onClose, onJumpToSocialMessage, onBringBackToChat, onFocusThreadComposer,
@@ -448,25 +449,27 @@ export function SocialThreadPane(props: SocialThreadPaneProps) {
     viewMode === "detail" && activeThreadTopic !== null && !isSocialChatTopic(activeThreadTopic);
 
   return (
-    <>
-      <PaneResizer
-        side="right"
-        variant="edge"
-        width={width}
-        defaultWidth={SOCIAL_THREAD_WIDTH_SPEC.defaultWidth}
-        minWidth={SOCIAL_THREAD_WIDTH_SPEC.minWidth}
-        maxWidth={maxWidth}
-        label={L("调整右侧私有话题栏宽度", "Resize private side topic panel")}
-        onChange={(next) => onResizeWidth(next, false)}
-        onCommit={(finalWidth) => onResizeWidth(finalWidth, true)}
-        onReset={onResetWidth}
-      />
-      <aside
-        className="social-thread-pane"
-        style={{ width }}
-        aria-label={L("本聊私有工作话题", "Private side topics")}
-      >
-        <header className="social-thread-head">
+    <aside
+      className="social-thread-pane"
+      data-overlay={overlay ? "true" : undefined}
+      style={overlay ? undefined : { width }}
+      aria-label={L("本聊私有工作话题", "Private side topics")}
+    >
+      {!overlay && (
+        <PaneResizer
+          side="right"
+          variant="edge"
+          width={width}
+          defaultWidth={SOCIAL_THREAD_WIDTH_SPEC.defaultWidth}
+          minWidth={SOCIAL_THREAD_WIDTH_SPEC.minWidth}
+          maxWidth={maxWidth}
+          label={L("调整右侧私有话题栏宽度", "Resize private side topic panel")}
+          onChange={(next) => onResizeWidth(next, false)}
+          onCommit={(finalWidth) => onResizeWidth(finalWidth, true)}
+          onReset={onResetWidth}
+        />
+      )}
+      <header className="social-thread-head">
           <div className="social-thread-head-left">
             {showingDetail && activeThreadTopic ? (
               <>
@@ -588,6 +591,5 @@ export function SocialThreadPane(props: SocialThreadPaneProps) {
           />
         )}
       </aside>
-    </>
   );
 }
