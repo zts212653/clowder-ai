@@ -263,7 +263,9 @@ func (m *Manager) observeClaudeRateLimit(owner string, info clowderruntime.Claud
 		windows = append(windows, usage.QuotaWindow{Name: w.Name, Group: w.Group, UsedPercent: w.UsedPercent, SpanSeconds: w.SpanSeconds, ResetsAt: w.ResetsAt, Display: w.Display})
 	}
 	q.Windows = convertUsageWindows(usage.MergeClaudeRateLimit(windows, info, now))
-	q.ReadAt = &now
+	if info.RateLimitType != "" {
+		q.ReadAt = &now // without a reading, keep the old timestamp so the next probe is not delayed
+	}
 	q.Error = ""
 	v.Accounts[i].LastQuota = &q
 	m.quotas[id] = q

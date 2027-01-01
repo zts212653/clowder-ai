@@ -27,7 +27,7 @@ const (
 // ClaudeRateLimitInfo carries passive quota telemetry emitted by Claude Code's
 // `rate_limit_event` stream frames (derived from Anthropic's unified rate-limit headers).
 type ClaudeRateLimitInfo struct {
-	RateLimitType  string
+	RateLimitType  string  // empty when the frame carried no utilization reading
 	Utilization    float64 // 0..1 fraction (or 0..100 if > 1)
 	ResetsAt       int64   // Unix seconds
 	Status         string  // allowed | allowed_warning | rejected

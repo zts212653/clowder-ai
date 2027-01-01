@@ -513,6 +513,16 @@ func TestClaudeStreamParserRateLimitObserver(t *testing.T) {
 	if len(seen) != 1 || seen[0].RateLimitType != "five_hour" || seen[0].Utilization != 0.34 || seen[0].ResetsAt != 1790000000 {
 		t.Fatalf("unexpected rate limit observation: %+v", seen)
 	}
+	// Real claude 2.1.358 "allowed" frame: names the window but omits utilization, which must not read as 0%.
+	line = []byte(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1799222400,"rateLimitType":"seven_day","overageStatus":"rejected","isUsingOverage":false,"unifiedWindows":{"seven_day":{"utilization":0.03,"resetsAt":1799222400,"status":"allowed"}}}}`)
+	p.HandleLine(line, func(Event) {})
+	if len(seen) != 2 || seen[1].RateLimitType != "" || seen[1].IsUsingOverage == nil {
+		t.Fatalf("frame without utilization must not report a window: %+v", seen)
+	}
+	p.HandleLine([]byte(`{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","utilization":0}}`), func(Event) {})
+	if len(seen) != 3 || seen[2].RateLimitType != "five_hour" || seen[2].Utilization != 0 {
+		t.Fatalf("explicit 0 is a real reading: %+v", seen)
+	}
 }
 
 func TestMarshalClaudeUserFrameWithImageAttachments(t *testing.T) {
