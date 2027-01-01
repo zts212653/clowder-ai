@@ -64,4 +64,28 @@ describe("voiceAudio live helpers", () => {
     assert.ok(tail && tail.size > 44);
     assert.equal(seg.flush(), null);
   });
+
+  it("resamples contiguous 128-frame chunks at the merge boundary", async () => {
+    for (const rate of [48000, 44100]) {
+      const chunks = Array.from({ length: 12 }, (_, n) => {
+        const chunk = new Float32Array(128);
+        for (let i = 0; i < chunk.length; i++) chunk[i] = (n * 128 + i) / 2000;
+        return chunk;
+      });
+      const all = new Float32Array(chunks.length * 128);
+      chunks.forEach((chunk, i) => all.set(chunk, i * 128));
+      const seg = new SegmentBuffer(rate);
+      chunks.forEach((chunk) => seg.push(chunk));
+      const wav = seg.flush();
+      assert.ok(wav);
+      const expected = downsampleMono(all, rate, TARGET_SAMPLE_RATE);
+      assert.equal(wav!.size, 44 + expected.length * 2);
+      const view = new DataView(await wav!.arrayBuffer());
+      assert.equal(view.getUint32(24, true), TARGET_SAMPLE_RATE);
+      for (let i = 0; i < expected.length; i++) {
+        const sample = expected[i] < 0 ? expected[i] * 0x8000 : expected[i] * 0x7fff;
+        assert.equal(view.getInt16(44 + i * 2, true), Math.trunc(sample));
+      }
+    }
+  });
 });

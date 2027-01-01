@@ -17,10 +17,21 @@ const fmtSec = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${
 const fmtMB = (b = 0) => `${Math.round(b / 1048576)} MB`;
 const localSpeechActive = () => !relayClient.isRemoteMode() && getActivePlugins().some((p) => p.hasSpeech);
 const joinSeg = (a: string, b: string) => (!a ? b : !b ? a : /[a-z0-9]$/i.test(a) && /^[a-z0-9]/i.test(b) ? `${a} ${b}` : `${a}${b}`);
-const transcribeWav = async (wav: Blob, signal: AbortSignal, timeoutMs = 120000) =>
-  ((await req<{ text?: string }>("/api/v1/speech/transcribe", {
-    method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav, signal, timeoutMs,
-  }, "")).text ?? "").trim();
+const withTimeout = async <T,>(signal: AbortSignal, timeoutMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const onAbort = () => ctrl.abort();
+  signal.addEventListener("abort", onAbort, { once: true });
+  if (signal.aborted) ctrl.abort();
+  const timer = window.setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
+  try { return await run(ctrl.signal); }
+  catch (e) { if (timedOut && !signal.aborted) throw new Error("Speech request timed out"); throw e; }
+  finally { window.clearTimeout(timer); signal.removeEventListener("abort", onAbort); }
+};
+const transcribeWav = (wav: Blob, signal: AbortSignal, timeoutMs = 120000) => withTimeout(signal, timeoutMs, (requestSignal) =>
+  req<{ text?: string }>("/api/v1/speech/transcribe", {
+    method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav, signal: requestSignal,
+  }, "").then((res) => (res.text ?? "").trim()));
 
 async function pollSpeechPrepare(ac: AbortController, owns: (a: AbortController) => boolean,
   onStatus: (st: SpeechStatus) => void, onReady: () => void, onErr: (e: unknown) => void) {
@@ -87,6 +98,7 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
   const previewAcRef = useRef<AbortController | null>(null);
   const previewTimerRef = useRef<number | null>(null);
   const pendingSealedRef = useRef<Blob | null>(null);
+  const previewBodyRef = useRef<HTMLDivElement | null>(null);
   const committedRef = useRef("");
   const captureRef = useRef<VoiceCaptureHandle | null>(null);
   const barsRef = useRef<(SVGRectElement | null)[]>([]);
@@ -95,6 +107,7 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
   const micSupported = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
 
   useEffect(() => subscribeActivePlugins(() => setHasSpeech(localSpeechActive())), []);
+  useEffect(() => { const el = previewBodyRef.current; if (el) el.scrollTop = el.scrollHeight; }, [committedText, activeText]);
   const stopTick = useCallback(() => { if (tickRef.current != null) { window.clearInterval(tickRef.current); tickRef.current = null; } }, []);
   const stopPreview = useCallback(() => {
     if (previewTimerRef.current != null) { window.clearTimeout(previewTimerRef.current); previewTimerRef.current = null; }
@@ -256,7 +269,7 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
       )}
       <VoiceStatusStrip phase={phase} showStarting={showStarting} error={error} notice={notice}
         committedText={committedText} activeText={activeText} elapsed={elapsed}
-        maxSec={maxSec} label={label} barsRef={barsRef} L={L} inBox={inBox}
+        maxSec={maxSec} label={label} barsRef={barsRef} previewBodyRef={previewBodyRef} L={L} inBox={inBox}
         onClearError={() => { setError(""); setNotice(""); }} onRetry={() => void onMicClick()}
         onCancel={cleanup} onFinish={() => void stopAndTranscribe()} />
     </>
@@ -300,10 +313,11 @@ function VoiceGuidePopover({ status, label, error, L, onCancel, onPrepare }: {
   );
 }
 
-function VoiceStatusStrip({ phase, showStarting, error, notice, committedText, activeText, elapsed, maxSec, label, barsRef, L, inBox, onClearError, onRetry, onCancel, onFinish }: {
+function VoiceStatusStrip({ phase, showStarting, error, notice, committedText, activeText, elapsed, maxSec, label, barsRef, previewBodyRef, L, inBox, onClearError, onRetry, onCancel, onFinish }: {
   phase: Phase; showStarting: boolean; error: string; notice: string; committedText: string; activeText: string;
   elapsed: number; maxSec: number; label: string;
-  barsRef: React.MutableRefObject<(SVGRectElement | null)[]>; L: LocalizeFn; inBox: (node: ReactNode) => ReactNode;
+  barsRef: React.MutableRefObject<(SVGRectElement | null)[]>; previewBodyRef: React.MutableRefObject<HTMLDivElement | null>;
+  L: LocalizeFn; inBox: (node: ReactNode) => ReactNode;
   onClearError: () => void; onRetry: () => void; onCancel: () => void; onFinish: () => void;
 }) {
   if ((error || notice) && phase === "idle") {
@@ -336,7 +350,7 @@ function VoiceStatusStrip({ phase, showStarting, error, notice, committedText, a
     <div className="voice-stack">
       <div className="voice-preview" role="region" aria-label={L("听写预览", "Dictation preview")}>
         <div className="voice-preview-head">{phase === "transcribing" ? L("听写内容（已关麦，待填入）", "Dictation captured (inserting soon)") : L("听写内容（待确认，不改草稿）", "Dictation preview (draft unchanged)")}</div>
-        <div className="voice-preview-body" aria-live="polite">
+        <div ref={previewBodyRef} className="voice-preview-body" aria-live="polite">
           {hasText ? <>{committedText && <span>{committedText}</span>}{activeText && <span className="voice-preview-active">{committedText && /[a-z0-9]$/i.test(committedText) && /^[a-z0-9]/i.test(activeText) ? ` ${activeText}` : activeText}</span>}</>
             : <span className="voice-preview-empty">{phase === "transcribing" ? L("正在整理最后一段文字…", "Finishing last segment…") : L("正在聆听，可直接开口或随时点完成…", "Listening — speak now or click Finish anytime…")}</span>}
         </div>
