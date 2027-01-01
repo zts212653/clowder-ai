@@ -336,13 +336,14 @@ button.crumb-friend-btn:hover:not(:disabled) .crumb-friend-arrow {
 
   .crumb-wrap:has(.chat-locate-btn) {
     display: grid;
-    grid-template-columns: [folder] 28px [title] 32px 28px auto;
+    /* Only 76px may be visible. Start the title below the folder and wrap extra controls. */
+    grid-template-columns: [folder title] 32px 28px;
     margin-left: -16px;
   }
 
   /* In browsers the sidebar toggle occupies the first cell. */
   .island-lead ~ * .crumb-wrap:has(.chat-locate-btn) {
-    grid-template-columns: [title] 32px [folder] 28px max-content 1fr;
+    grid-template-columns: [title] 32px [folder] 28px;
     grid-template-rows: 36px auto;
     margin-left: -32px;
   }
