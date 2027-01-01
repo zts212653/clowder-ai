@@ -154,7 +154,7 @@
 }
 
 @media (hover: hover) {
-  .lead-pill.is-topbar:not(:hover, :focus-within) :is(.lead-pill-clear, .lead-endless-btn:not(.is-on, .is-open)) {
+  .lead-roster.is-topbar:not(:hover, :focus-within, .is-open) :is(.lead-pill-clear, .lead-endless-btn:not(.is-on, .is-open)) {
     opacity: 0;
   }
 }
@@ -487,9 +487,91 @@
   color: var(--ink-strong);
 }
 
-.lead-avatar-stack {
+.lead-pick-wrap {
+  position: relative;
   display: inline-flex;
+  min-width: 0;
+}
+
+/* Fills the pill to its edge. */
+.lead-pill > .lead-pick-wrap {
+  margin-right: -6px;
+}
+
+.lead-pick {
+  display: flex;
   align-items: center;
+  gap: 6px;
+  height: 26px;
+  min-width: 0;
+  padding: 0 8px 0 6px;
+  border-radius: var(--r-sm);
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-md);
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+/* Darker than the pill around it: this part is a button of its own. */
+.lead-pick-wrap > .lead-pick:hover,
+.lead-pick.is-current {
+  background: var(--selected-strong);
+  color: var(--ink-strong);
+}
+
+/* The pill's own tint no longer shows through once the card lies over it. */
+.lead-pill .lead-pick.is-current {
+  background: linear-gradient(var(--selected), var(--selected)), var(--selected-strong);
+}
+
+/* As wide as a face, so the label sits over the names below. */
+.lead-equal-ico {
+  display: inline-flex;
+  justify-content: center;
+  width: 18px;
+  color: var(--ink-3);
+}
+
+/* Every row is as wide as the widest name; the first one lands on the button it covers. */
+.lead-pick-card {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: min(360px, 60vh);
+  padding: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--r-md);
+  background: var(--elevated);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink);
+  font-weight: 400;
+}
+
+.lead-pick-card .lead-pick {
+  flex-shrink: 0;
+}
+
+.lead-pick-card .is-current {
+  font-weight: 500;
+}
+
+.lead-pick-card > button:hover {
+  background: var(--hover);
+}
+
+.lead-pick-card .lead-pill-name {
+  max-width: 140px;
+}
+
+.lead-pick-card .is-quota-exhausted > :first-child {
+  opacity: 0.56;
 }
 
 .lead-av-btn {
@@ -499,7 +581,7 @@
   justify-content: center;
   border-radius: var(--r-sm);
   padding: 0;
-  transition: transform 120ms ease, opacity 120ms ease, margin 140ms ease;
+  transition: transform 120ms ease, opacity 120ms ease;
 }
 
 .lead-av-btn:hover {
@@ -517,26 +599,6 @@
 
 .lead-av-btn.is-dim:hover {
   opacity: 1;
-}
-
-.lead-avatar-stack .lead-av-btn {
-  border-radius: var(--r-sm);
-  box-shadow: 0 0 0 1.5px var(--paper);
-  margin-left: -4px;
-}
-
-.lead-avatar-stack .lead-av-btn:first-child {
-  margin-left: 0;
-}
-
-.lead-avatar-stack:hover .lead-av-btn,
-.lead-avatar-stack:focus-within .lead-av-btn {
-  margin-left: 4px;
-}
-
-.lead-avatar-stack:hover .lead-av-btn:first-child,
-.lead-avatar-stack:focus-within .lead-av-btn:first-child {
-  margin-left: 0;
 }
 
 .lead-av-more {
@@ -565,26 +627,18 @@
     gap: 4px;
   }
 
-  .lead-pill-name {
+  :is(.lead-pill, .lead-pick-wrap > .lead-pick) > .lead-pill-name {
     display: none;
   }
 
-  .lead-avatar-stack:not(:hover):not(:focus-within) .lead-av-btn:not(:first-child) {
-    margin-left: -6px;
+  .lead-pick-card .lead-pill-name {
+    max-width: 72px;
   }
 }
 
 @container chat-topbar (max-width: 440px) {
   .lead-board-prefix {
     display: none;
-  }
-
-  .lead-pill + .lead-avatar-stack {
-    display: none;
-  }
-
-  .lead-avatar-stack:not(:hover):not(:focus-within) .lead-av-btn:not(:first-child) {
-    margin-left: -8px;
   }
 }
 
