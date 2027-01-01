@@ -19,7 +19,9 @@ func TestFreshLoopRestartsSessionDropsHistoryAndDeliversHumanOnce(t *testing.T) 
 	var topicID string
 	var callNum int
 
-	eng, st := setupEngineWithSelf(t, func(eng *Engine, ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+	var eng *Engine
+	var st *store.Store
+	eng, st = setupEngineWithSelf(t, func(eng *Engine, ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
 		mu.Lock()
 		callNum++
 		n := callNum
@@ -32,17 +34,9 @@ func TestFreshLoopRestartsSessionDropsHistoryAndDeliversHumanOnce(t *testing.T) 
 		emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: fmt.Sprintf("t-%d", n), ToolName: "shell", ToolOutput: "ok", ToolStatus: "ok"})
 		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: fmt.Sprintf("ROUND_%d_PLAN_DO_NOT_INHERIT", n)})
 
-		if n == 2 {
-			// Pause loop right after round 2 completes so we can cleanly post a human interjection.
-			go func() {
-				time.Sleep(15 * time.Millisecond)
-				eng.Cancel(topicID, "")
-			}()
-		} else if n >= 4 {
-			go func() {
-				time.Sleep(15 * time.Millisecond)
-				eng.Cancel(topicID, "")
-			}()
+		if n == 2 || n >= 4 {
+			// Pause loop cleanly at the end of round 2 / round 4 without racing stepDelay.
+			_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
 		}
 	})
 	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 10*time.Millisecond, 5*time.Millisecond, 15)
@@ -151,10 +145,11 @@ func TestFreshLoopSteerEmptyTailRecoversWithMessageAndFreshSession(t *testing.T)
 	var mu sync.Mutex
 	var prompts, sessions []string
 	var callNum int
-	var engRef *Engine
 	var topicID string
+	var eng *Engine
+	var st *store.Store
 
-	eng, st := setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
+	eng, st = setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
 		mu.Lock()
 		callNum++
 		n := callNum
@@ -179,13 +174,9 @@ func TestFreshLoopSteerEmptyTailRecoversWithMessageAndFreshSession(t *testing.T)
 			return
 		}
 		if n >= 3 {
-			go func() {
-				time.Sleep(15 * time.Millisecond)
-				engRef.Cancel(topicID, "")
-			}()
+			_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
 		}
 	})
-	engRef = eng
 	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 15)
 
 	tp := mustTopic(t, st, store.Topic{Title: "空尾补跑", LeadAgentID: "claude"})
@@ -232,10 +223,11 @@ func TestFreshLoopUnansweredSteerThenInterruptPreservesBoth(t *testing.T) {
 	var mu sync.Mutex
 	var prompts, sessions []string
 	var callNum int
-	var engRef *Engine
 	var topicID string
+	var eng *Engine
+	var st *store.Store
 
-	eng, st := setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
+	eng, st = setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
 		mu.Lock()
 		callNum++
 		n := callNum
@@ -265,13 +257,9 @@ func TestFreshLoopUnansweredSteerThenInterruptPreservesBoth(t *testing.T) {
 			return
 		}
 		if n >= 3 {
-			go func() {
-				time.Sleep(15 * time.Millisecond)
-				engRef.Cancel(topicID, "")
-			}()
+			_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
 		}
 	})
-	engRef = eng
 	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 15)
 
 	tp := mustTopic(t, st, store.Topic{Title: "未答再打断", LeadAgentID: "claude"})
@@ -324,10 +312,11 @@ func TestFreshLoopQueueDispatchSteerDoesNotReplayNextRound(t *testing.T) {
 	var mu sync.Mutex
 	var prompts []string
 	var callNum int
-	var engRef *Engine
 	var topicID string
+	var eng *Engine
+	var st *store.Store
 
-	eng, st := setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
+	eng, st = setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
 		mu.Lock()
 		callNum++
 		n := callNum
@@ -352,13 +341,9 @@ func TestFreshLoopQueueDispatchSteerDoesNotReplayNextRound(t *testing.T) {
 			return
 		}
 		if n >= 2 {
-			go func() {
-				time.Sleep(15 * time.Millisecond)
-				engRef.Cancel(topicID, "")
-			}()
+			_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
 		}
 	})
-	engRef = eng
 	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 15)
 
 	tp := mustTopic(t, st, store.Topic{Title: "队列转插话", LeadAgentID: "claude"})
@@ -406,10 +391,11 @@ func TestFreshLoopDefaultAutoInterjectionDefersToNextFreshRound(t *testing.T) {
 	var prompts []string
 	var steeredInRound1 bool
 	var callNum int
-	var engRef *Engine
 	var topicID string
+	var eng *Engine
+	var st *store.Store
 
-	eng, st := setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
+	eng, st = setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
 		mu.Lock()
 		callNum++
 		n := callNum
@@ -436,13 +422,9 @@ func TestFreshLoopDefaultAutoInterjectionDefersToNextFreshRound(t *testing.T) {
 			return
 		}
 		if n >= 3 {
-			go func() {
-				time.Sleep(15 * time.Millisecond)
-				engRef.Cancel(topicID, "")
-			}()
+			_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
 		}
 	})
-	engRef = eng
 	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 15)
 
 	tp := mustTopic(t, st, store.Topic{Title: "默认下轮带一次", LeadAgentID: "claude"})
@@ -490,10 +472,11 @@ func TestFreshLoopCancelledQueuedAutoIsNotExecuted(t *testing.T) {
 	var mu sync.Mutex
 	var prompts []string
 	var callNum int
-	var engRef *Engine
 	var topicID string
+	var eng *Engine
+	var st *store.Store
 
-	eng, st := setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
+	eng, st = setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
 		mu.Lock()
 		callNum++
 		n := callNum
@@ -516,13 +499,9 @@ func TestFreshLoopCancelledQueuedAutoIsNotExecuted(t *testing.T) {
 			return
 		}
 		if n >= 2 {
-			go func() {
-				time.Sleep(15 * time.Millisecond)
-				engRef.Cancel(topicID, "")
-			}()
+			_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
 		}
 	})
-	engRef = eng
 	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 15)
 
 	tp := mustTopic(t, st, store.Topic{Title: "取消排队不执行", LeadAgentID: "claude"})
@@ -567,10 +546,11 @@ func TestFreshLoopDispatchNowBPreservesEarlierQueuedA(t *testing.T) {
 	var mu sync.Mutex
 	var prompts []string
 	var callNum int
-	var engRef *Engine
 	var topicID string
+	var eng *Engine
+	var st *store.Store
 
-	eng, st := setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
+	eng, st = setupSteerTestEngine(t, func(ctx context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
 		mu.Lock()
 		callNum++
 		n := callNum
@@ -594,13 +574,9 @@ func TestFreshLoopDispatchNowBPreservesEarlierQueuedA(t *testing.T) {
 			return
 		}
 		if n >= 3 {
-			go func() {
-				time.Sleep(15 * time.Millisecond)
-				engRef.Cancel(topicID, "")
-			}()
+			_, _ = st.SetTopicFreshLoopMode(context.Background(), topicID, false)
 		}
 	})
-	engRef = eng
 	eng.SetEndlessTuningForTest([]time.Duration{5 * time.Millisecond}, 5*time.Millisecond, 5*time.Millisecond, 15)
 
 	tp := mustTopic(t, st, store.Topic{Title: "插队B不跳过A", LeadAgentID: "claude"})
