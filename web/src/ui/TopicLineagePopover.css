@@ -166,6 +166,11 @@
     max-width: 104px;
   }
 
+  /* The status tag takes the parent's room; the lineage menu still leads back to it. */
+  .crumb-wrap:has(> .status-tag) > :is(.crumb-parent-btn, .crumb-parent-btn + .crumb-sep) {
+    display: none;
+  }
+
   .lineage-pop-wrap {
     position: static;
   }

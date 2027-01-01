@@ -121,12 +121,6 @@
   max-width: 146px;
 }
 
-.live-wt-count {
-  color: var(--ink-2);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
 .wt-pill-peers,
 .wt-agents {
   display: inline-flex;

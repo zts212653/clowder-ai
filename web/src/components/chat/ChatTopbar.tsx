@@ -4,10 +4,9 @@ import {
   LocateFixed,
   Monitor,
   PanelRight,
-  Pin,
   Search,
 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   isAgentReady,
   type Agent,
@@ -33,7 +32,7 @@ import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { WorktreePopover, type BrowsingWorktree, type RemoveWorktrees, type SyncWorktrees } from "../../ui/WorktreePopover";
 import { ChatTopbarRepoMenu, FriendThreadBreadcrumb } from "./ChatTopbarRepoMenu";
 import { GroupTopbarLeft, GroupTopbarRight } from "./ChatTopbarGroupHeader";
-import { TopbarAttentionTag } from "./TopbarAttentionTag";
+import { TopbarAttentionTag, TopbarElevateTag } from "./TopbarAttentionTag";
 
 export interface ChatGroupContext {
   group: CatGroupView;
@@ -106,40 +105,6 @@ interface ChatTopbarProps extends ChatTopbarTopicActions {
 }
 
 type LocalizeFn = (zh: string, en: string) => string;
-
-function ChatPinButton({
-  pinned,
-  onTogglePin,
-  L,
-}: {
-  pinned: boolean;
-  onTogglePin: () => Promise<void>;
-  L: LocalizeFn;
-}) {
-  const [busy, setBusy] = useState(false);
-
-  return (
-    <button
-      type="button"
-      className={`icon-btn chat-pin-btn${pinned ? " is-pinned" : ""}`}
-      title={pinned ? L("取消置顶此话题", "Unpin topic") : L("置顶此话题", "Pin topic")}
-      aria-label={pinned ? L("取消置顶此话题", "Unpin topic") : L("置顶此话题", "Pin topic")}
-      aria-pressed={pinned}
-      disabled={busy}
-      onClick={async () => {
-        if (busy) return;
-        setBusy(true);
-        try {
-          await onTogglePin();
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <Pin size={13.5} strokeWidth={1.8} fill={pinned ? "currentColor" : "none"} />
-    </button>
-  );
-}
 
 function CompanionTopbarLeft({
   topicId,
@@ -312,6 +277,7 @@ function NormalTopbarCrumb({
   onSelectTopic,
   onSpawnSubtopic,
   onDetachTopic,
+  attentionTag,
   L,
 }: {
   topic: Topic;
@@ -332,6 +298,7 @@ function NormalTopbarCrumb({
   onSelectTopic?: (topicId: string) => void;
   onSpawnSubtopic?: (opts?: { parentTopic?: Topic; title?: string; sourceMessageId?: string }) => Promise<void>;
   onDetachTopic?: () => Promise<void>;
+  attentionTag?: ReactNode;
   L: LocalizeFn;
 }) {
   const [titleDraft, setTitleDraft] = useState(topic.title);
@@ -470,22 +437,21 @@ function NormalTopbarCrumb({
           onDetachTopic={onDetachTopic}
         />
       )}
+      {attentionTag}
     </div>
   );
 }
 
 function NormalTopbarRight({
   topic, agents, harnesses, workingAgents, endlessRetrying, rsiBoard, sceneOpen,
-  openWorkbenchTabCount, onToggleScene, finderOpen = false, onToggleFinder, onTogglePin,
-  onSetLeadAgent, onToggleEndless, onSaveEndlessGoal, onDismissStatus, attentionCount = 0,
-  onJumpAttention, onSelectTopic, worktreeRepos, onSyncWorktrees,
+  openWorkbenchTabCount, onToggleScene, finderOpen = false, onToggleFinder,
+  onSetLeadAgent, onToggleEndless, onSaveEndlessGoal, onSelectTopic, worktreeRepos, onSyncWorktrees,
   onBrowseWorktree, onQuoteFile, onRemoveWorktrees, onJumpStreaming, L,
 }: Pick<
   ChatTopbarProps,
   | "topic" | "agents" | "harnesses" | "workingAgents" | "endlessRetrying" | "rsiBoard"
   | "sceneOpen" | "openWorkbenchTabCount" | "onToggleScene" | "finderOpen" | "onToggleFinder"
-  | "onTogglePin" | "onSetLeadAgent" | "onToggleEndless" | "onSaveEndlessGoal"
-  | "onDismissStatus" | "attentionCount" | "onJumpAttention" | "onSelectTopic"
+  | "onSetLeadAgent" | "onToggleEndless" | "onSaveEndlessGoal" | "onSelectTopic"
   | "worktreeRepos" | "onSyncWorktrees" | "onBrowseWorktree"
   | "onQuoteFile" | "onRemoveWorktrees" | "onJumpStreaming"
 > & { L: LocalizeFn }) {
@@ -517,16 +483,7 @@ function NormalTopbarRight({
         onToggleEndless={onToggleEndless}
         onSaveEndlessGoal={onSaveEndlessGoal}
       />
-      <TopbarAttentionTag
-        topic={topic}
-        attentionCount={attentionCount}
-        onJumpAttention={onJumpAttention}
-        onDismissStatus={onDismissStatus}
-        L={L}
-      />
-      {onTogglePin && !topic.archived && (
-        <ChatPinButton pinned={Boolean(topic.pinned)} onTogglePin={onTogglePin} L={L} />
-      )}
+      <TopbarElevateTag topicId={topic.id} L={L} />
       {onToggleFinder && <FinderToggleButton open={finderOpen} onToggle={onToggleFinder} L={L} />}
       <WorktreePopover
         key={`${topic.id}\0${topic.projects.map((p) => p.path).join("\0")}`}
@@ -649,6 +606,15 @@ export function ChatTopbar({
   const companionToggleLabel = sceneOpen
     ? L("收起右侧记忆与挂念", "Hide memory & follow-ups")
     : L("展开右侧记忆与挂念", "Show memory & follow-ups");
+  const attentionTag = (
+    <TopbarAttentionTag
+      topic={topic}
+      attentionCount={attentionCount}
+      onJumpAttention={onJumpAttention}
+      onDismissStatus={onDismissStatus}
+      L={L}
+    />
+  );
 
   return (
     <header
@@ -679,6 +645,7 @@ export function ChatTopbar({
             onRenameGroup={onRenameTopic}
             onTogglePin={onTogglePin}
             onOpenInspector={onToggleScene}
+            attentionTag={attentionTag}
           />
         ) : (
           <NormalTopbarCrumb
@@ -700,6 +667,7 @@ export function ChatTopbar({
             onSelectTopic={onSelectTopic}
             onSpawnSubtopic={onSpawnSubtopic}
             onDetachTopic={onDetachTopic}
+            attentionTag={attentionTag}
             L={L}
           />
         )}
@@ -721,13 +689,7 @@ export function ChatTopbar({
           </>
         ) : groupCtx ? (
           <>
-            <TopbarAttentionTag
-              topic={topic}
-              attentionCount={attentionCount}
-              onJumpAttention={onJumpAttention}
-              onDismissStatus={onDismissStatus}
-              L={L}
-            />
+            <TopbarElevateTag topicId={topic.id} L={L} />
             {onToggleFinder && <FinderToggleButton open={finderOpen} onToggle={onToggleFinder} L={L} />}
             <GroupTopbarRight
               group={groupCtx.group}
@@ -756,13 +718,9 @@ export function ChatTopbar({
             onToggleScene={onToggleScene}
             finderOpen={finderOpen}
             onToggleFinder={onToggleFinder}
-            onTogglePin={onTogglePin}
             onSetLeadAgent={onSetLeadAgent}
             onToggleEndless={onToggleEndless}
             onSaveEndlessGoal={onSaveEndlessGoal}
-            onDismissStatus={onDismissStatus}
-            attentionCount={attentionCount}
-            onJumpAttention={onJumpAttention}
             onSelectTopic={onSelectTopic}
             worktreeRepos={worktreeRepos}
             onSyncWorktrees={onSyncWorktrees}

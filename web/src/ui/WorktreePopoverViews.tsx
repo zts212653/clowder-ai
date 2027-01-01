@@ -179,7 +179,6 @@ export function WorktreePillTrigger({
             <GitFork size={13} strokeWidth={1.9} />
           </span>
           <span className="live-wt-branch">{branchLabel}</span>
-          {derivedCount > 0 && <span className="live-wt-count">{derivedCount}</span>}
         </>
       ) : (
         <>
@@ -190,27 +189,22 @@ export function WorktreePillTrigger({
             <GitFork size={13} strokeWidth={1.9} />
           </span>
           <span className="live-wt-branch">{branchLabel}</span>
-          {derivedCount > 0 && (
-            <>
-              {peerWorkingAgents.length > 0 && (
-                <span className="wt-pill-peers">
-                  {peerWorkingAgents.slice(0, 2).map((p) => (
-                    <span
-                      key={`${p.agent.id}:${p.branch}`}
-                      className="wt-pill-peer-av"
-                      title={L(
-                        `${p.agent.displayName} 活跃于 ${p.branch}`,
-                        `${p.agent.displayName} active on ${p.branch}`,
-                      )}
-                    >
-                      <AgentAvatar agent={p.agent} size={AVATAR_SIZE.compact} />
-                      <span className="wt-agent-working-dot is-sm" />
-                    </span>
-                  ))}
+          {derivedCount > 0 && peerWorkingAgents.length > 0 && (
+            <span className="wt-pill-peers">
+              {peerWorkingAgents.slice(0, 2).map((p) => (
+                <span
+                  key={`${p.agent.id}:${p.branch}`}
+                  className="wt-pill-peer-av"
+                  title={L(
+                    `${p.agent.displayName} 活跃于 ${p.branch}`,
+                    `${p.agent.displayName} active on ${p.branch}`,
+                  )}
+                >
+                  <AgentAvatar agent={p.agent} size={AVATAR_SIZE.compact} />
+                  <span className="wt-agent-working-dot is-sm" />
                 </span>
-              )}
-              <span className="live-wt-count">{derivedCount}</span>
-            </>
+              ))}
+            </span>
           )}
         </>
       )}

@@ -705,7 +705,7 @@ export const STATUS_META: Record<
     },
     color: "var(--amber)",
     tint: "var(--amber-tint)",
-    ink: "#8a5708",
+    ink: "color-mix(in srgb, var(--amber) 65%, var(--ink-strong))",
   },
   error: {
     get label() {
@@ -713,7 +713,7 @@ export const STATUS_META: Record<
     },
     color: "var(--danger)",
     tint: "var(--danger-tint)",
-    ink: "#b32626",
+    ink: "color-mix(in srgb, var(--danger) 80%, var(--ink-strong))",
   },
   working: {
     get label() {
