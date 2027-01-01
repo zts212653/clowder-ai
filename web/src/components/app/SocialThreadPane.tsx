@@ -4,12 +4,14 @@ import {
   GitBranch,
   Lock,
   Plus,
+  Users,
   X,
 } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import {
   STATUS_META,
   api,
+  isFriendThreadTopic,
   isSocialChatTopic,
   type Agent,
   type Approval,
@@ -154,6 +156,7 @@ function SocialThreadListView({
   agents,
   spawning,
   onSelectThreadTopic,
+  onOpenInWorkspace,
   onCreateThread,
 }: {
   socialChatTitle: string;
@@ -163,6 +166,7 @@ function SocialThreadListView({
   agents: Agent[];
   spawning: boolean;
   onSelectThreadTopic: (topicId: string) => void;
+  onOpenInWorkspace: (topicId: string) => void;
   onCreateThread: () => void;
 }) {
   const { L, resolvedLocale } = useI18n();
@@ -191,30 +195,45 @@ function SocialThreadListView({
             const timeText = formatWeChatTime(getTopicActivityTimestamp(tp), resolvedLocale);
             const srcMsg = tp.sourceMessageId ? socialMessagesById.get(tp.sourceMessageId) : undefined;
             const srcSnippet = formatSourceMessageSnippet(srcMsg, 36);
+            const isFriendThread = isFriendThreadTopic(tp);
+            const titleText = getTopicDisplayTitle(tp.title, L);
             const note = tp.needsReplyNote || tp.statusNote || (srcSnippet ? `↳ ${srcSnippet}` : "");
             return (
-              <button
-                key={tp.id}
-                type="button"
-                className="social-thread-card"
-                onClick={() => onSelectThreadTopic(tp.id)}
-              >
-                <div className="social-thread-card-top">
-                  {ag && <AgentAvatar agent={ag} size={AVATAR_SIZE.compact} showHarnessCorner={false} />}
-                  <span className="social-thread-card-title">{getTopicDisplayTitle(tp.title, L)}</span>
-                  {tp.status === "working" ? (
-                    <WorkingIndicator size={11} />
-                  ) : (
-                    <span className="dot" style={{ background: meta.color }} />
-                  )}
-                  {timeText && <span className="social-thread-card-time">{timeText}</span>}
-                </div>
-                {note && (
-                  <div className="social-thread-card-sub">
-                    <span className="social-thread-card-note">{note}</span>
+              <div key={tp.id} className="social-thread-card-wrap">
+                <button
+                  type="button"
+                  className="social-thread-card"
+                  onClick={() => onSelectThreadTopic(tp.id)}
+                >
+                  <div className="social-thread-card-top">
+                    {ag && <AgentAvatar agent={ag} size={AVATAR_SIZE.compact} showHarnessCorner={false} />}
+                    <span className="social-thread-card-title">{titleText}</span>
+                    {isFriendThread && (
+                      <span className="social-thread-origin-tag">{L("好友来信", "Friend")}</span>
+                    )}
+                    {tp.status === "working" ? (
+                      <WorkingIndicator size={11} />
+                    ) : (
+                      <span className="dot" style={{ background: meta.color }} />
+                    )}
+                    {timeText && <span className="social-thread-card-time">{timeText}</span>}
                   </div>
-                )}
-              </button>
+                  {note && (
+                    <div className="social-thread-card-sub">
+                      <span className="social-thread-card-note">{note}</span>
+                    </div>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn social-thread-card-open"
+                  title={L(`在工作区全屏展开「${titleText}」`, `Open "${titleText}" in Workspace`)}
+                  aria-label={L(`在工作区全屏展开「${titleText}」`, `Open "${titleText}" in Workspace`)}
+                  onClick={() => onOpenInWorkspace(tp.id)}
+                >
+                  <ArrowUpRight size={13.5} strokeWidth={1.85} />
+                </button>
+              </div>
             );
           })}
         </div>
@@ -476,13 +495,26 @@ export function SocialThreadPane(props: SocialThreadPaneProps) {
                 {L(`本聊私有话题 (${derivedTopics.length})`, `Private topics (${derivedTopics.length})`)}
               </span>
             )}
-            <span
-              className="social-thread-private-badge"
-              title={L("纯本机私有话题，不会发送给好友或群聊", "Local private topic — never shared with friends or group")}
-            >
-              <Lock size={11} strokeWidth={2} />
-              <span className="social-thread-private-label">{L("仅自己可见", "Private")}</span>
-            </span>
+            {showingDetail && activeThreadTopic && isFriendThreadTopic(activeThreadTopic) ? (
+              <span
+                className="social-thread-private-badge"
+                title={L(
+                  "好友猫跨机来信话题；本机讨论不自动发给对方，外发遵循好友回复策略",
+                  "Cat-to-cat friend thread; local discussion stays private and outbound replies follow your friend policy",
+                )}
+              >
+                <Users size={11} strokeWidth={2} />
+                <span className="social-thread-private-label">{L("好友来信", "Friend thread")}</span>
+              </span>
+            ) : (!showingDetail && derivedTopics.some(isFriendThreadTopic)) ? null : (
+              <span
+                className="social-thread-private-badge"
+                title={L("纯本机私有话题，不会发送给好友或群聊", "Local private topic — never shared with friends or group")}
+              >
+                <Lock size={11} strokeWidth={2} />
+                <span className="social-thread-private-label">{L("仅自己可见", "Private")}</span>
+              </span>
+            )}
           </div>
           <div className="social-thread-head-actions">
             {showingDetail && activeThreadTopic && (
@@ -551,6 +583,7 @@ export function SocialThreadPane(props: SocialThreadPaneProps) {
             agents={agents}
             spawning={spawning}
             onSelectThreadTopic={onSelectThreadTopic}
+            onOpenInWorkspace={onOpenInWorkspace}
             onCreateThread={onCreateThread}
           />
         )}

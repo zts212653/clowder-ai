@@ -1218,3 +1218,14 @@ func TestGroupHumanMentionsAndQuoteWireCompat(t *testing.T) {
 		t.Fatalf("unexpected roundtripped wire quote: %+v", opened.Quote)
 	}
 }
+
+func TestGroupViewAlwaysSerializesIsDirectFalse(t *testing.T) {
+	t.Parallel()
+	raw, err := json.Marshal(GroupView{ID: "g-1", Name: "读书会 的好友对话", IsDirect: false})
+	if err != nil {
+		t.Fatalf("marshal GroupView: %v", err)
+	}
+	if !strings.Contains(string(raw), `"isDirect":false`) {
+		t.Fatalf("expected explicit isDirect:false in JSON so named groups never fall back to direct-chat heuristics, got %s", raw)
+	}
+}

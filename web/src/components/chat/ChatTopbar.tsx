@@ -100,7 +100,7 @@ interface ChatTopbarProps extends ChatTopbarTopicActions {
   onJumpStreaming?: () => void;
   friends?: readonly FriendView[] | null;
   openingFriendDeviceId?: string | null;
-  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
+  onOpenFriendChat?: (deviceId: string, sourceTopicId?: string) => void | Promise<unknown>;
   groupCtx?: ChatGroupContext | null;
   onMentionGroupCat?: (mentionText: string) => void;
 }
@@ -318,7 +318,7 @@ function NormalTopbarCrumb({
   projects: Project[];
   friends?: readonly FriendView[] | null;
   openingFriendDeviceId?: string | null;
-  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
+  onOpenFriendChat?: (deviceId: string, sourceTopicId?: string) => void | Promise<unknown>;
   parentRelation: TopicRelation | null;
   topicRelations: TopicRelation[];
   onOpenFilesPanel: (openAttachPicker?: boolean) => void;

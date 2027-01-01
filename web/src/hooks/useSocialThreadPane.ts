@@ -23,12 +23,19 @@ import {
   collectDerivedPrivateTopics,
   getSocialThreadMaxWidth,
   resolveActiveThreadTopicId,
+  resolveDirectSocialPeerDeviceId,
   resolvePinnedThreadTopic,
   type SocialThreadViewMode,
 } from "../lib/socialThreadPane";
 import { toast } from "../lib/toast";
 
 export type { SocialThreadViewMode };
+
+export interface PreferredSocialThreadHint {
+  socialTopicId: string;
+  threadTopicId: string;
+  seq: number;
+}
 
 export interface UseSocialThreadPaneOptions {
   activeTopic: Topic;
@@ -47,6 +54,7 @@ export interface UseSocialThreadPaneOptions {
   onCloseInspectorOrScene: () => void;
   onFocusLeftComposer: () => void;
   onOpenStateChange?: (open: boolean) => void;
+  preferredThreadHint?: PreferredSocialThreadHint | null;
 }
 
 function resolveSocialChatTitle(
@@ -186,27 +194,48 @@ export function useSocialThreadPane(opts: UseSocialThreadPaneOptions) {
   const {
     activeTopic, activeGroup, myDeviceId, friends, allTopics,
     viewportWidth, railVisible, sceneOpen, onCloseInspectorOrScene, onOpenStateChange,
+    preferredThreadHint,
   } = opts;
   const isSocial = isSocialChatTopic(activeTopic);
   const socialTopicId = isSocial ? activeTopic.id : "";
+  const directFriendDeviceId = useMemo(
+    () => (isSocial ? resolveDirectSocialPeerDeviceId(activeTopic, activeGroup, myDeviceId) : ""),
+    [isSocial, activeTopic, activeGroup, myDeviceId],
+  );
 
   const [open, setOpen] = useState(false);
   const [viewMode, setViewMode] = useState<SocialThreadViewMode>("detail");
-  const [selectedByChat, setSelectedByChat] = useState<Record<string, string>>({});
+  const [selectedByChat, setSelectedByChat] = useState<Record<string, string>>(() =>
+    preferredThreadHint && preferredThreadHint.socialTopicId === socialTopicId && preferredThreadHint.threadTopicId
+      ? { [socialTopicId]: preferredThreadHint.threadTopicId }
+      : {},
+  );
   const [widthPref, setWidthPref] = useState<number>(() => readSavedPaneWidth(SOCIAL_THREAD_WIDTH_SPEC));
   const [focusThreadComposerTick, setFocusThreadComposerTick] = useState(0);
 
   const prevSocialIdRef = useRef(socialTopicId);
   const prevSceneOpenRef = useRef(sceneOpen);
+  const appliedHintSeqRef = useRef(preferredThreadHint?.seq ?? 0);
   const derivedTopics = useMemo(
-    () => (isSocial ? collectDerivedPrivateTopics(allTopics, socialTopicId) : []),
-    [isSocial, allTopics, socialTopicId],
+    () => (isSocial ? collectDerivedPrivateTopics(allTopics, socialTopicId, directFriendDeviceId) : []),
+    [isSocial, allTopics, socialTopicId, directFriendDeviceId],
   );
   const derivedWorking = useMemo(() => derivedTopics.some((t) => t.status === "working"), [derivedTopics]);
   const socialChatTitle = useMemo(
     () => (isSocial ? resolveSocialChatTitle(activeTopic, activeGroup, myDeviceId, friends) : ""),
     [isSocial, activeTopic, activeGroup, myDeviceId, friends],
   );
+
+  useEffect(() => {
+    if (!preferredThreadHint || preferredThreadHint.seq === appliedHintSeqRef.current) return;
+    if (preferredThreadHint.socialTopicId !== socialTopicId || !preferredThreadHint.threadTopicId) return;
+    appliedHintSeqRef.current = preferredThreadHint.seq;
+    setSelectedByChat((prev) =>
+      prev[socialTopicId] === preferredThreadHint.threadTopicId
+        ? prev
+        : { ...prev, [socialTopicId]: preferredThreadHint.threadTopicId },
+    );
+  }, [preferredThreadHint, socialTopicId]);
 
   useEffect(() => {
     onOpenStateChange?.(isSocial && open);

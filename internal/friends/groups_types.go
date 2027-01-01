@@ -140,7 +140,7 @@ type GroupView struct {
 	LastSyncedSeq         int64                    `json:"lastSyncedSeq"`
 	MyCatIDs              []string                 `json:"myCatIds"`
 	WakePolicy            store.CatGroupWakePolicy `json:"wakePolicy"`
-	IsDirect              bool                     `json:"isDirect,omitempty"`
+	IsDirect              bool                     `json:"isDirect"`
 	OwnerDeviceID         string                   `json:"ownerDeviceId,omitempty"`
 	Members               []store.CatGroupMember   `json:"members"`
 	Working               []WorkingPayload         `json:"working,omitempty"`

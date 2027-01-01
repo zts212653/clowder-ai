@@ -262,7 +262,7 @@ export function FriendThreadBreadcrumb({
   topic: Topic;
   friends?: readonly FriendView[] | null;
   openingFriendDeviceId?: string | null;
-  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
+  onOpenFriendChat?: (deviceId: string, sourceTopicId?: string) => void | Promise<unknown>;
 }) {
   const { L } = useI18n();
   const peer = resolveFriendThreadPeer(topic, friends);
@@ -294,7 +294,7 @@ export function FriendThreadBreadcrumb({
         aria-label={label}
         aria-busy={opening || undefined}
         disabled={opening || !onOpenFriendChat}
-        onClick={() => void onOpenFriendChat?.(peer.deviceId)}
+        onClick={() => void onOpenFriendChat?.(peer.deviceId, topic.id)}
       >
         <HumanAvatar
           name={peer.name}

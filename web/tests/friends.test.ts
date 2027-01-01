@@ -425,7 +425,7 @@ test("resolveFriendThreadPeer and formatOpenFriendChatError handle normal, loadi
 test("createFriendChatOpener dedupes same recipient, lets newer recipient/host supersede even across async onOpened, and suppresses stale errors", async () => {
   let activeHost = "host-a";
   const busyTrace: Array<string | null> = [];
-  const opened: Array<{ topicId: string; hostId: string }> = [];
+  const opened: Array<{ topicId: string; hostId: string; sourceTopicId?: string }> = [];
   const errors: unknown[] = [];
 
   const pendingEnsure = new Map<string, { res: (tp: ReturnType<typeof makeTopic>) => void; rej: (err: Error) => void }>();
@@ -444,29 +444,36 @@ test("createFriendChatOpener dedupes same recipient, lets newer recipient/host s
       return Promise.resolve(makeTopic({ id: `chat-${deviceId}`, externalKey: `clowder:friend:${deviceId}` }));
     },
     getActiveHostId: () => activeHost,
-    onOpened: async (tp, reqHost, isCurrent) => {
+    onOpened: async (tp, reqHost, isCurrent, sourceTopicId) => {
       if (tp.id === "chat-dev-felix-refresh") {
         await new Promise<void>((r) => { releaseFelixRefresh = r; });
       }
-      if (isCurrent()) opened.push({ topicId: tp.id, hostId: reqHost });
+      if (isCurrent()) opened.push({ topicId: tp.id, hostId: reqHost, sourceTopicId });
     },
     onError: (err) => { errors.push(err); },
     onBusyChange: (id) => { busyTrace.push(id); },
   });
 
-  // 1. Same-recipient duplicate click is deduped while in flight.
-  const slowP = opener.open("dev-slow");
-  assert.equal(await opener.open("dev-slow"), false);
+  // 1. Same-recipient duplicate click is deduped while in flight, while keeping the latest sourceTopicId.
+  const slowP = opener.open("dev-slow", "tp-src-felix");
+  assert.equal(await opener.open("dev-slow", "tp-src-felix-2"), false);
   assert.deepEqual(ensureCalls, ["dev-slow"]);
 
-  // 2. Selecting a DIFFERENT recipient supersedes Felix: Yuki opens and late Felix is ignored.
-  assert.equal(await opener.open("dev-yuki"), true);
-  assert.deepEqual(ensureCalls, ["dev-slow", "dev-yuki"]);
-  assert.deepEqual(opened, [{ topicId: "chat-dev-yuki", hostId: "host-a" }]);
+  // 1b. Same-recipient dedupe resolves with the updated sourceTopicId when not superseded.
+  pendingEnsure.get("dev-slow")!.res(makeTopic({ id: "chat-felix", externalKey: "clowder:friend:dev-slow" }));
+  assert.equal(await slowP, true);
+  assert.deepEqual(opened, [{ topicId: "chat-felix", hostId: "host-a", sourceTopicId: "tp-src-felix-2" }]);
+  opened.length = 0;
+
+  // 2. Selecting a DIFFERENT recipient supersedes Felix: Yuki opens with Yuki's sourceTopicId and late Felix is ignored.
+  const slowP2 = opener.open("dev-slow", "tp-src-felix");
+  assert.equal(await opener.open("dev-yuki", "tp-src-yuki"), true);
+  assert.deepEqual(ensureCalls, ["dev-slow", "dev-slow", "dev-yuki"]);
+  assert.deepEqual(opened, [{ topicId: "chat-dev-yuki", hostId: "host-a", sourceTopicId: "tp-src-yuki" }]);
 
   pendingEnsure.get("dev-slow")!.res(makeTopic({ id: "chat-stale-felix", externalKey: "clowder:friend:dev-slow" }));
-  assert.equal(await slowP, false);
-  assert.deepEqual(opened, [{ topicId: "chat-dev-yuki", hostId: "host-a" }]);
+  assert.equal(await slowP2, false);
+  assert.deepEqual(opened, [{ topicId: "chat-dev-yuki", hostId: "host-a", sourceTopicId: "tp-src-yuki" }]);
 
   // 3. Stale rejection from superseded recipient does not surface an error.
   const slowErrP = opener.open("dev-slow-err");
@@ -476,7 +483,7 @@ test("createFriendChatOpener dedupes same recipient, lets newer recipient/host s
   assert.equal(errors.length, 0);
 
   // 4. Async onOpened refresh check: if Yuki supersedes Felix mid-refresh, Felix never hijacks navigation.
-  const felixRefreshP = opener.open("dev-felix-refresh");
+  const felixRefreshP = opener.open("dev-felix-refresh", "tp-src-felix2");
   await Promise.resolve();
   assert.equal(await opener.open("dev-yuki2"), true);
   releaseFelixRefresh!();
@@ -490,10 +497,10 @@ test("createFriendChatOpener dedupes same recipient, lets newer recipient/host s
   const hostASlowP = opener.open("dev-slow");
   activeHost = "host-b";
   assert.equal(await opener.open("dev-b"), true);
-  assert.deepEqual(opened.at(-1), { topicId: "chat-dev-b", hostId: "host-b" });
+  assert.deepEqual(opened.at(-1), { topicId: "chat-dev-b", hostId: "host-b", sourceTopicId: undefined });
   pendingEnsure.get("dev-slow")!.res(makeTopic({ id: "chat-stale-host-a", externalKey: "clowder:friend:dev-slow" }));
   assert.equal(await hostASlowP, false);
-  assert.deepEqual(opened.at(-1), { topicId: "chat-dev-b", hostId: "host-b" });
+  assert.deepEqual(opened.at(-1), { topicId: "chat-dev-b", hostId: "host-b", sourceTopicId: undefined });
 
   // 6. Active-host error surfaces once; error after reset is suppressed.
   assert.equal(await opener.open("dev-err"), false);

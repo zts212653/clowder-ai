@@ -51,7 +51,7 @@ export interface MobileHeaderProps {
   onSelectSearchMessage: (messageId: string, targetSeq?: number) => void;
   friendPeer?: FriendThreadPeer;
   openingFriend?: boolean;
-  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
+  onOpenFriendChat?: (deviceId: string, sourceTopicId?: string) => void | Promise<unknown>;
 }
 
 function MobileHeaderTitle({
@@ -377,7 +377,7 @@ export function MobileHeader(props: MobileHeaderProps) {
               className={`m-hdr-friend-btn${props.openingFriend ? " is-opening" : ""}`}
               disabled={props.openingFriend}
               aria-busy={props.openingFriend || undefined}
-              onClick={() => void props.onOpenFriendChat?.(friendPeer.deviceId)}
+              onClick={() => void props.onOpenFriendChat?.(friendPeer.deviceId, props.activeTopic?.id)}
               aria-label={props.L(
                 `打开与 ${friendPeer.name} 的 1v1 对话`,
                 `Open 1v1 chat with ${friendPeer.name}`,
