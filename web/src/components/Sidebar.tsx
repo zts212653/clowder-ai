@@ -452,12 +452,6 @@ function useSidebarController(props: SidebarProps) {
     [openTopicContextMenuAt],
   );
   const closeTopicContextMenu = useCallback(() => setCtxMenu(null), []);
-  // Both menus render outside the sidebar and would outlive it.
-  useEffect(() => {
-    if (!hidden) return;
-    setCtxMenu(null);
-    setFilterOpen(false);
-  }, [hidden, setFilterOpen]);
 
   const manual = useTopicGroups(
     state.mainList,
@@ -475,6 +469,14 @@ function useSidebarController(props: SidebarProps) {
     props.onDeleteProject,
     props.onMarkTopicsRead,
   );
+  // These menus render outside the sidebar and would outlive it.
+  const { closePopup } = manual;
+  useEffect(() => {
+    if (!hidden) return;
+    setCtxMenu(null);
+    setFilterOpen(false);
+    closePopup();
+  }, [hidden, setFilterOpen, closePopup]);
 
   const handleNotifyManualSortNeeded = useCallback(() => {
     const label = getSortLabel(state.viewPrefs.sortBy, resolvedLocale);

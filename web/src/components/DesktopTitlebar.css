@@ -235,6 +235,7 @@
 .dt-tool-btn.dt-fade.is-hidden {
   opacity: 0;
   visibility: hidden;
+  pointer-events: none;
   transition: opacity 100ms ease, visibility 0s 100ms;
 }
 
@@ -336,7 +337,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dt-update button, .dt-right-main, .dt-tool-btn.dt-fade { transition: none; }
+  .dt-update button, .dt-right-main, .dt-tool-btn.dt-fade, .dt-tool-btn.dt-fade.is-hidden { transition: none; }
 }
 
 /* Windows frameless 8-direction resize hit zones (active when not maximised/fullscreen) */

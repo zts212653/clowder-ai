@@ -6,20 +6,31 @@ import { setSceneOpen } from "../../lib/workbenchTabs";
 export function getScenePane(
   topicId: string | null,
   workbench: ReturnType<typeof useTopicWorkbench>,
-  extras: Pick<ReturnType<typeof useCompanionAndExtras>, "companionPanelOpen" | "setCompanionPanelOpen">,
+  extras: Pick<
+    ReturnType<typeof useCompanionAndExtras>,
+    "companion" | "companionPanelOpen" | "setCompanionPanelOpen"
+  >,
 ) {
   const { showCompanion } = workbench;
+  const open = showCompanion ? extras.companionPanelOpen : workbench.sceneOpen;
+  const setOpen = (next: boolean) => {
+    if (topicId) workbench.applyTopicWorkbench(topicId, (curr) => setSceneOpen(curr, next));
+  };
+  const close = () => {
+    workbench.setSceneExpanded(false);
+    // The workbench covers companion memory on that topic; closing it must not reveal the memory pane.
+    if (topicId && extras.companion?.config.topicId === topicId) extras.setCompanionPanelOpen(false);
+    setOpen(false);
+    workbench.setRefPickerOpen(false);
+  };
   return {
-    open: showCompanion ? extras.companionPanelOpen : workbench.sceneOpen,
+    open,
     tabCount: showCompanion ? 0 : workbench.workbenchTabs.length,
+    close,
     toggle: () => {
-      if (showCompanion) {
-        extras.setCompanionPanelOpen((v) => !v);
-        return;
-      }
-      if (!topicId) return;
-      workbench.setSceneExpanded(false);
-      workbench.applyTopicWorkbench(topicId, (curr) => setSceneOpen(curr, !curr.sceneOpen));
+      if (open) close();
+      else if (showCompanion) extras.setCompanionPanelOpen(true);
+      else setOpen(true);
     },
   };
 }
