@@ -55,7 +55,7 @@
 }
 
 .settings-body.storage-body {
-  padding: 8px calc(var(--st-side) - 8px) 40px var(--st-side);
+  padding: 8px calc(var(--st-side) - 8px) 32px var(--st-side);
   color: var(--ink);
   font-size: var(--text-md);
   font-variant-numeric: tabular-nums;

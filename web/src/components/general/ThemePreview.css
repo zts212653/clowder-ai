@@ -5,7 +5,7 @@ body {
   overflow: hidden;
 }
 body {
-  font: 1rem/1.6 var(--font-body, system-ui);
+  font: var(--text-md)/1.5 var(--font-body, system-ui);
   color: var(--ink);
 }
 .sample {
@@ -32,15 +32,15 @@ body {
 }
 .sample aside {
   padding: 16px 12px;
-  gap: 13px;
+  gap: 12px;
   background: color-mix(in srgb, var(--shell) 78%, transparent);
   border-right: 1px solid var(--hairline);
 }
 .sample .sb-new-topic-btn {
-  padding: 7px 12px;
+  padding: 8px 12px;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   background: var(--card);
   border-radius: var(--r-md);
   color: var(--ink);
@@ -50,11 +50,11 @@ body {
   height: 15px;
 }
 .sample small {
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 .sample nav {
-  padding: 7px;
+  padding: 8px;
   border-radius: var(--r-sm);
   background: var(--selected, var(--blue-tint));
   color: var(--ink-strong);
@@ -69,14 +69,14 @@ body {
   background: color-mix(in srgb, var(--paper) 50%, transparent);
 }
 .sample header {
-  padding: 13px 18px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--hairline);
   color: var(--ink-strong);
 }
 .sample section {
   flex: 1;
   overflow: auto;
-  padding: 18px;
+  padding: 16px;
 }
 .sample article,
 .sample footer {
@@ -86,8 +86,8 @@ body {
 .sample article {
   max-width: 660px;
   background: color-mix(in srgb, var(--card) 84%, transparent);
-  padding: 13px 16px;
-  margin-bottom: 14px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
 }
 .sample .mine {
   background: var(--blue-tint);
@@ -99,8 +99,8 @@ body {
   color: var(--blue);
 }
 .sample pre {
-  font: 0.92857rem/1.6 var(--font-code, monospace);
-  padding: 10px;
+  font: var(--text-md)/1.5 var(--font-code, monospace);
+  padding: 8px;
   background: var(--subtle);
   border-radius: var(--r-sm);
   margin-bottom: 0;
@@ -109,8 +109,8 @@ body {
 }
 .sample footer {
   background: var(--card);
-  margin: 10px 18px 16px;
-  padding: 10px 12px;
+  margin: 8px 16px 16px;
+  padding: 8px 12px;
   display: flex;
   align-items: end;
   gap: 8px;
@@ -127,7 +127,7 @@ body {
   background: var(--blue-solid);
   color: var(--blue-on-solid, white);
   border-radius: var(--r-sm);
-  padding: 4px 14px;
+  padding: 4px 16px;
 }
 .sample .hint {
   display: block;
@@ -142,7 +142,7 @@ body {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    padding: 5px 10px;
+    padding: 4px 12px;
   }
   .sample aside :is(small, nav),
   .sample header,
@@ -156,17 +156,17 @@ body {
   .sample section,
   .sample article,
   .sample footer {
-    padding: 6px 10px;
+    padding: 6px 12px;
   }
   .sample article {
     margin: 0;
   }
   .sample pre {
     margin: 4px 0 0;
-    padding: 3px 6px;
+    padding: 4px 6px;
   }
   .sample footer {
-    margin: 4px 10px 8px;
+    margin: 4px 12px 8px;
     align-items: center;
   }
   .sample textarea {

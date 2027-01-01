@@ -351,14 +351,14 @@
 .usage-row-track {
   flex: 1;
   height: 4px;
-  border-radius: 99px;
+  border-radius: 999px;
   background: var(--hairline);
   overflow: hidden;
 }
 
 .usage-row-fill {
   height: 100%;
-  border-radius: 99px;
+  border-radius: 999px;
   background: var(--blue);
 }
 
@@ -466,7 +466,7 @@
 
 .usage-trend-plot text {
   fill: var(--ink-3);
-  font: 11px monospace;
+  font: var(--text-xs) var(--font-code);
 }
 
 .usage-trend-plot .usage-tooltip {

@@ -686,7 +686,7 @@
   left: 0;
   right: 0;
   height: 3px;
-  border-radius: 99px;
+  border-radius: 999px;
   background: var(--hairline-strong);
 }
 
@@ -694,7 +694,7 @@
   position: absolute;
   left: 0;
   height: 3px;
-  border-radius: 99px;
+  border-radius: 999px;
   background: var(--ink-strong);
 }
 

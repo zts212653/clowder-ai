@@ -230,7 +230,7 @@ export function ModelPickerList({
       )}
 
       {!scanning && totalMatched === 0 && !showDefaultRow && (
-        <div className="custom-pop-empty" style={{ textAlign: "center", padding: "14px 8px" }}>
+        <div className="custom-pop-empty" style={{ textAlign: "center", padding: "12px 8px" }}>
           {L("没有匹配的模型", "No matching models")}
         </div>
       )}

@@ -17,11 +17,11 @@
 .sb-nav-item {
   height: 32px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.96429rem;
+  font-size: var(--text-md);
   font-weight: 500;
   color: var(--ink);
   width: 100%;
@@ -528,7 +528,7 @@
 .work-crumb-back {
   height: 28px;
   padding: 0 8px 0 4px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -555,7 +555,7 @@
   max-width: 420px;
   height: 28px;
   padding: 0 6px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   font-size: var(--text-lg);
   font-weight: 600;
   color: var(--ink-strong);
@@ -694,7 +694,7 @@
   min-width: 0;
   min-height: 30px;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   justify-content: space-between;

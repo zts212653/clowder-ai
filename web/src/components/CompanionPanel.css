@@ -741,10 +741,10 @@
   margin-left: -6px;
 }
 
-/* 给底部浮着的更新提示让位，不算间距档位 */
+/* 给底部浮着的更新提示让位：提示高 32，上下各留 16 */
 .comp-loops-body {
-  padding-bottom: 64px;
-  scroll-padding-bottom: 64px;
+  padding-bottom: calc(32px + 16px * 2);
+  scroll-padding-bottom: calc(32px + 16px * 2);
 }
 
 .comp-loop-row.is-done.is-highlighted { opacity: 0.92; }

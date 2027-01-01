@@ -4,11 +4,11 @@
   flex: 1;
   min-height: 0;
   min-width: 0;
-  padding: 10px;
-  gap: 10px;
+  padding: 8px;
+  gap: 8px;
   font-variant-numeric: tabular-nums;
   color: var(--ink-2);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
 }
 
 .work-gallery-tools,
@@ -80,7 +80,7 @@
 .work-gallery-thumbs {
   overflow: auto;
   flex: none;
-  padding: 3px;
+  padding: 4px;
 }
 
 .work-gallery-thumbs button {
@@ -91,9 +91,9 @@
   flex: none;
   width: 54px;
   height: 54px;
-  padding: 3px;
+  padding: 4px;
   border: 1px solid var(--hairline);
-  border-radius: 7px;
+  border-radius: var(--r-sm);
 }
 
 .work-gallery-thumbs button:hover {
@@ -108,7 +108,7 @@
   display: grid;
   flex: 1;
   grid-template-columns: repeat(auto-fill, minmax(min(130px, 100%), 1fr));
-  gap: 10px;
+  gap: 8px;
   align-content: start;
 }
 

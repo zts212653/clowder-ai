@@ -205,11 +205,11 @@ function WorkPreviewMediaContent({
         />
       ) : (
         <div className="work-detail-audio-card">
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Music size={18} style={{ color: "var(--blue)" }} />
             <div style={{ minWidth: 0 }}>
               <div style={{ fontWeight: 600, color: "var(--ink-strong)" }}>{work.title}</div>
-              <div style={{ fontSize: "0.85714rem", color: "var(--ink-3)" }}>
+              <div style={{ fontSize: "var(--text-sm)", color: "var(--ink-3)" }}>
                 {activeVer.fileName} · {formatWorkSize(activeVer.sizeBytes)}
               </div>
             </div>

@@ -73,7 +73,7 @@ function CompanionQuickLoopForm({
         }}
       />
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-        <div style={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
           {loopDueOptions.map((opt) => (
             <button
               key={opt.key}

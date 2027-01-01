@@ -21,12 +21,12 @@
 .work-doc-ext-badge {
   display: inline-flex;
   align-items: center;
-  padding: 1px 5px;
+  padding: 2px 6px;
   border-radius: 4px;
   font-family: var(--font-code);
-  font-size: 0.71429rem;
+  font-size: var(--text-xs);
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.25;
   background: var(--amber-tint);
   color: var(--amber);
 }
@@ -40,15 +40,15 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.92857rem;
-  line-height: 16px;
+  font-size: var(--text-md);
+  line-height: 1.25;
   font-weight: 600;
 }
 
 .work-doc-thumb-foot,
 .work-doc-thumb-size {
   color: var(--ink-3);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-weight: 400;
 }
 
@@ -71,13 +71,13 @@
 }
 
 .work-doc-thumb-lead {
-  font-size: clamp(0.92857rem, 4cqw, 1.14286rem);
-  font-weight: 650;
-  line-height: 1.4;
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: 1.5;
 }
 
 .work-doc-thumb-copy {
-  font-size: clamp(0.85714rem, 3.5cqw, 1rem);
+  font-size: var(--text-sm);
   line-height: 1.5;
   color: var(--ink-2);
   white-space: pre-line;
@@ -101,9 +101,9 @@
 }
 
 @container (height < 122px) {
-  .work-doc-thumb-page { gap: 3px; padding-block: 8px; }
+  .work-doc-thumb-page { gap: 4px; padding-block: 8px; }
   .work-doc-thumb-copy { -webkit-line-clamp: 2; }
-  .work-doc-thumb-foot { font-size: 0.78571rem; }
+  .work-doc-thumb-foot { font-size: var(--text-xs); }
 }
 
 /* PPTX summary slide cover & video first-second frame cover */
@@ -113,15 +113,15 @@
   padding: 0 6% 8%; background: var(--paper); color: var(--ink-strong); text-align: left;
 }
 .work-slide-thumb-title {
-  font-size: clamp(0.92857rem, 6cqw, 1.35rem); font-weight: 650; line-height: 1.36; text-wrap: balance;
+  font-size: var(--text-lg); font-weight: 600; line-height: 1.25; text-wrap: balance;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
 }
 .work-slide-thumb-sub {
-  margin-top: 6px; font-size: clamp(0.78571rem, 4cqw, 0.92857rem); opacity: 0.76;
+  margin-top: 6px; font-size: var(--text-xs); opacity: 0.76;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; overflow-wrap: anywhere;
 }
 .work-slide-thumb-count {
-  position: absolute; right: 10px; bottom: 7px; font-size: 0.78571rem; opacity: 0.72; font-variant-numeric: tabular-nums;
+  position: absolute; right: 10px; bottom: 7px; font-size: var(--text-xs); opacity: 0.72; font-variant-numeric: tabular-nums;
 }
 .work-video-thumb {
   position: relative; width: 100%; height: 100%;
@@ -134,14 +134,14 @@
 .work-video-thumb.is-portrait img { object-fit: contain; }
 .work-video-badge {
   position: absolute; right: 8px; bottom: 7px; display: inline-flex; align-items: center; gap: 4px;
-  padding: 2px 6px; border-radius: 5px; background: rgba(16, 16, 16, 0.78); color: #ffffff;
-  font-size: 0.78571rem; line-height: 1.3; font-variant-numeric: tabular-nums;
+  padding: 2px 6px; border-radius: 4px; background: rgba(16, 16, 16, 0.78); color: #ffffff;
+  font-size: var(--text-xs); line-height: 1.25; font-variant-numeric: tabular-nums;
 }
 .work-media-thumb-name {
-  font-size: 0.82143rem; color: var(--ink-3); max-width: 100%; padding: 0 8px;
+  font-size: var(--text-sm); color: var(--ink-3); max-width: 100%; padding: 0 8px;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; text-align: center;
 }
-.work-media-thumb-size { font-size: 0.78571rem; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.work-media-thumb-size { font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 
 /* Hover floating actions on editorial WorkCard */
 .work-card-wrap {
@@ -172,12 +172,12 @@
 .work-card-act-btn {
   height: 26px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   background: var(--paper);
   color: var(--ink);
