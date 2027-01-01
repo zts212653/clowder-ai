@@ -25,6 +25,7 @@ import {
   MessageQuoteAndSpawnButtons,
   SpawnedTopicLinks,
   SpeakerMention,
+  type SpeakerMentionState,
 } from "./ChatTimelineRowParts";
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
 import { MarkdownContent } from "./markdown/MarkdownContent";
@@ -132,7 +133,7 @@ export interface GroupSpeakerRowProps {
   env: TimelineEnv;
   actions: TimelineActions;
   group: TimelineSpeaker;
-  mentionHandle: string;
+  mention: SpeakerMentionState;
   catFooter?: ReactNode;
 }
 
@@ -146,7 +147,7 @@ export function GroupSpeakerRow({
   env,
   actions,
   group,
-  mentionHandle,
+  mention,
   catFooter,
 }: GroupSpeakerRowProps) {
   const { resolvedLocale } = useI18n();
@@ -202,13 +203,13 @@ export function GroupSpeakerRow({
       id={`msg-${m.id}`}
       data-scroll-anchor={m.id}
     >
-      <SpeakerMention part="avatar" mentionHandle={mentionHandle} onMention={actions.onMentionGroupMember}>
-        <GroupSpeakerAvatar group={group} clickable={Boolean(mentionHandle)} />
+      <SpeakerMention part="avatar" mention={mention} onMention={actions.onMentionGroupMember}>
+        <GroupSpeakerAvatar group={group} clickable={Boolean(mention.handle)} />
       </SpeakerMention>
       <div className="msg-agent-col">
         <div className="msg-agent-head">
           <div className="msg-agent-head-left">
-            <SpeakerMention part="name" mentionHandle={mentionHandle} onMention={actions.onMentionGroupMember}>
+            <SpeakerMention part="name" mention={mention} onMention={actions.onMentionGroupMember}>
               {senderLabel}
             </SpeakerMention>
             {group.kind === "dispatch" && <span className="runtime-model-kbd">{group.label}</span>}

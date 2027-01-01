@@ -51,28 +51,45 @@ export {
   formatMessageTime as formatTime,
 };
 
-/** A speaker's avatar or name; clicking it @mentions them, or it stays plain when there is no handle. */
+export interface SpeakerMentionState {
+  /** `@` handle to insert on click; empty renders plain. */
+  handle: string;
+  /** Why this speaker cannot be mentioned; empty when there is nothing to explain. */
+  blocked: string;
+}
+
+/** A speaker's avatar or name; clicking it @mentions them. */
 export function SpeakerMention({
   part,
-  mentionHandle,
+  mention,
   onMention,
   children,
 }: {
   part: "avatar" | "name";
-  mentionHandle: string;
+  mention: SpeakerMentionState;
   onMention: (handle: string) => void;
   children: ReactNode;
 }) {
   const { L } = useI18n();
-  if (!mentionHandle) {
-    return part === "name" ? <span className="msg-sender">{children}</span> : children;
+  const isName = part === "name";
+  if (!mention.handle) {
+    if (!isName && !mention.blocked) return children;
+    return (
+      <span
+        className={isName ? "msg-sender" : "msg-speaker-avatar"}
+        title={mention.blocked || undefined}
+        data-tooltip-on-press={mention.blocked ? "" : undefined}
+      >
+        {children}
+      </span>
+    );
   }
   return (
     <button
       type="button"
-      className={part === "name" ? "msg-sender msg-sender-btn" : "msg-peer-mention-btn"}
-      title={L(`点击 @${mentionHandle}`, `Click to @${mentionHandle}`)}
-      onClick={() => onMention(mentionHandle)}
+      className={isName ? "msg-sender msg-sender-btn" : "msg-speaker-avatar msg-peer-mention-btn"}
+      title={L(`点击 @${mention.handle}`, `Click to @${mention.handle}`)}
+      onClick={() => onMention(mention.handle)}
     >
       {children}
     </button>

@@ -380,9 +380,9 @@ test("MobileTimelineView renders Scheme A silent bubbles, merged peer headers, p
     assert.match(desktopDmHtml, /<button type="button" class="dm-peer-topic"[^>]*>关联工作话题<\/button>/);
     assert.equal(desktopDmHtml.includes("打开与"), false);
 
-    // Desktop group rows: avatar and name @mention people and cats alike, unless the speaker is out of the group.
+    // Desktop group rows: avatar and name @mention people and cats alike; cats out of reach say why instead.
     const { TimelineMessageRow } = (await vite.ssrLoadModule("/src/components/ChatTimelineRow.tsx")) as typeof import("../src/components/ChatTimelineRow.tsx");
-    const mentionTargets = (message: Message, overrides: Partial<CatGroupView> | null) => {
+    const speakerTitles = (message: Message, overrides: Partial<CatGroupView> | null) => {
       const activeGroup = overrides && ({ myCatIds: ["banban"], members: groupMembers, ...overrides } as CatGroupView);
       const env = {
         ...desktopProps.env,
@@ -396,20 +396,21 @@ test("MobileTimelineView renders Scheme A silent bubbles, merged peer headers, p
         message, isLead: false, isHighlighted: false, isCopied: false, searchHit: false,
       });
       const rowHtml = renderToStaticMarkup(React.createElement(ChatTimelineProvider, { ...desktopProps, env }, row));
-      return [...rowHtml.matchAll(/<button type="button" class="msg-(?:peer-mention|sender msg-sender)-btn" title="点击 @([^"]+)"/g)].map((hit) => hit[1]);
+      return [...rowHtml.matchAll(/<(?:button type="button"|span) class="msg-(?:speaker-avatar|sender)[^"]*" title="([^"]+)"/g)].map((hit) => hit[1]);
     };
     const mentionCases: [string, Message, Partial<CatGroupView> | null, string][] = [
-      ["peer human", peerMsg1, {}, "chenkehao"],
-      ["peer cat", remoteCatMsg, {}, "Landy/海盐"],
-      ["my cat", agentMsg, {}, "斑斑"],
-      ["peer cat in 1:1", remoteCatMsg, { isDirect: true }, "Landy/海盐"],
+      ["peer human", peerMsg1, {}, "点击 @chenkehao"],
+      ["peer cat", remoteCatMsg, {}, "点击 @Landy/海盐"],
+      ["my cat", agentMsg, {}, "点击 @斑斑"],
+      ["peer cat in 1:1", remoteCatMsg, { isDirect: true }, "点击 @Landy/海盐"],
       ["peer human in 1:1", peerMsg1, { isDirect: true }, ""],
-      ["peer cat that left", remoteCatMsg, { members: groupMembers.slice(0, 1) }, ""],
-      ["my cat that left", agentMsg, { myCatIds: [] }, ""],
+      ["peer cat that left", remoteCatMsg, { members: groupMembers.slice(0, 1) }, "这只猫不在群聊内"],
+      ["my cat that left", agentMsg, { myCatIds: [] }, "这只猫不在群聊内"],
+      ["my cat closed in 1:1", agentMsg, { myCatIds: [], isDirect: true }, "这只猫不在对话内"],
       ["cat in a work topic", agentMsg, null, ""],
     ];
-    for (const [label, message, overrides, handle] of mentionCases) {
-      assert.deepEqual(mentionTargets(message, overrides), handle ? [handle, handle] : [], label);
+    for (const [label, message, overrides, title] of mentionCases) {
+      assert.deepEqual(speakerTitles(message, overrides), title ? [title, title] : [], label);
     }
 
     // Offline 1v1 P2P direct user message must surface errorText + red "!" + resend action on mobile.

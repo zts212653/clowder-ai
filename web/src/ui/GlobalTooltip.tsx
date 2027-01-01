@@ -218,14 +218,14 @@ function createTooltipLifecycle(
     refs.activeElRef.current = null;
   };
 
-  return { stashedTitles, hideTooltip, activateTarget, dismissVisibleOnly, cleanup };
+  return { stashedTitles, hideTooltip, activateTarget, revealTarget, dismissVisibleOnly, cleanup };
 }
 
 function attachGlobalTooltipListeners(
   refs: TooltipControllerRefs,
   setTipState: React.Dispatch<React.SetStateAction<ActiveTooltipState>>,
 ) {
-  const { stashedTitles, hideTooltip, activateTarget, dismissVisibleOnly, cleanup } =
+  const { stashedTitles, hideTooltip, activateTarget, revealTarget, dismissVisibleOnly, cleanup } =
     createTooltipLifecycle(refs, setTipState);
 
   const onPointerOver = (e: PointerEvent) => {
@@ -261,7 +261,14 @@ function attachGlobalTooltipListeners(
     if (refs.activeElRef.current) hideTooltip(true);
   };
 
-  const onPointerDown = () => {
+  const onPointerDown = (e: PointerEvent) => {
+    // Inert elements that explain why they are inert answer the press itself.
+    const inert = e.target instanceof Element ? e.target.closest("[data-tooltip-on-press]") : null;
+    if (inert) {
+      activateTarget(inert, true);
+      revealTarget(inert);
+      return;
+    }
     // Keep native title suppressed while the pointer remains over the clicked
     // element so the browser won't pop a native tooltip after clicking.
     if (refs.activeElRef.current || refs.visibleRef.current) dismissVisibleOnly();

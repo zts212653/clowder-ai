@@ -52,6 +52,7 @@ import "./ChatTimelineRow.css";
 import {
   resolveReplyRefInfo,
   SpeakerMention,
+  type SpeakerMentionState,
   UserMessageRow,
 } from "./ChatTimelineRowParts";
 import { WaitingDots } from "../ui/WorkingIndicator";
@@ -340,14 +341,14 @@ function AgentMessageRow({
   actions,
   silentHint,
   agentStartMs,
-  mentionHandle,
+  mention,
 }: {
   props: TimelineMessageRowProps;
   env: TimelineEnv;
   actions: TimelineActions;
   silentHint?: string;
   agentStartMs: number | null;
-  mentionHandle: string;
+  mention: SpeakerMentionState;
 }) {
   const { L } = useI18n();
   const m = props.message;
@@ -364,7 +365,7 @@ function AgentMessageRow({
     >
       <SpeakerMention
         part="avatar"
-        mentionHandle={mentionHandle}
+        mention={mention}
         onMention={actions.onMentionGroupMember}
       >
         <AgentAvatar
@@ -379,7 +380,7 @@ function AgentMessageRow({
           sender={
             <SpeakerMention
               part="name"
-              mentionHandle={mentionHandle}
+              mention={mention}
               onMention={actions.onMentionGroupMember}
             >
               {view.ag?.displayName ?? m.senderName ?? m.agentId}
@@ -461,7 +462,7 @@ function AgentMessageRow({
 const EMPTY_MODEL_DETAILS: string[] = [];
 
 export const TimelineMessageRow = memo(function TimelineMessageRow(props: TimelineMessageRowProps) {
-  const { resolvedLocale } = useI18n();
+  const { L, resolvedLocale } = useI18n();
   const env = useTimelineEnv();
   const actions = useTimelineActions();
   const m = props.message;
@@ -471,10 +472,17 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
     groupMembers: env.groupMembers,
     locale: resolvedLocale,
   });
-  const mentionHandle =
-    env.activeGroup && env.canMentionGroupMember
-      ? resolveMessageMentionHandle(classified, m, env)
-      : "";
+  const group = env.canMentionGroupMember ? env.activeGroup : null;
+  const mentionHandle = group ? resolveMessageMentionHandle(classified, m, env) : "";
+  const isCat = classified.kind === "group_cat" || classified.kind === "agent";
+  const mention: SpeakerMentionState = {
+    handle: mentionHandle,
+    blocked: !group || mentionHandle || !isCat
+      ? ""
+      : group.isDirect
+        ? L("这只猫不在对话内", "This cat isn't in the chat")
+        : L("这只猫不在群聊内", "This cat isn't in the group"),
+  };
   const isAgentStreaming = classified.kind === "agent" && m.status === "streaming";
   const agentLastEventMs = isAgentStreaming
     ? resolveAgentLastEventMs(props.agentRuntimeState, m)
@@ -547,7 +555,7 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
         env={env}
         actions={actions}
         group={classified.group}
-        mentionHandle={mentionHandle}
+        mention={mention}
         catFooter={
           <AgentMessageFooter
             m={m}
@@ -622,7 +630,7 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
       actions={actions}
       silentHint={silentHint}
       agentStartMs={agentStartMs}
-      mentionHandle={mentionHandle}
+      mention={mention}
     />
   );
 });
