@@ -146,7 +146,7 @@
   background: var(--elevated);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-pop);
-  overflow: hidden;
+  overflow: hidden auto;
   color: var(--ink);
 }
 

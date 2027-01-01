@@ -84,7 +84,7 @@ function useEndlessGoalPopoverPosition(
   onCancelEdit: () => void,
   onClose: () => void,
 ) {
-  const [goalPos, setGoalPos] = useState<{ top?: number; bottom?: number; right: number; width: number } | null>(null);
+  const [goalPos, setGoalPos] = useState<{ top?: number; bottom?: number; maxHeight?: number; right: number; width: number } | null>(null);
 
   const updateGoalPos = useCallback(() => {
     const btn = anchorRef.current;
@@ -95,7 +95,10 @@ function useEndlessGoalPopoverPosition(
     const right = Math.max(12, Math.min(vw - width - 12, vw - rect.right));
     const vh = window.innerHeight;
     // The new-topic page keeps the button at the bottom: open upwards there.
-    const vertical = rect.top > vh / 2 ? { bottom: vh - rect.top + 8 } : { top: Math.min(vh - 120, rect.bottom + 8) };
+    const vertical =
+      rect.top > vh / 2
+        ? { bottom: vh - rect.top + 8, maxHeight: rect.top - 16 }
+        : { top: Math.min(vh - 120, rect.bottom + 8) };
     setGoalPos({ ...vertical, right, width });
   }, [anchorRef]);
 

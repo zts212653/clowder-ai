@@ -331,6 +331,16 @@ interface LeadPickerProps {
 /** Opens in place: the Lead's own row lies exactly over the button, so the two read as one box growing. */
 function LeadPicker({ children, label, candidates, open, popUp, busy, onToggle, onPick }: LeadPickerProps) {
   const { L } = useI18n();
+  // Opening upwards: a long draft pushes the button towards the top, so stop at the edge of the page.
+  const fitAbove = useCallback(
+    (list: HTMLSpanElement | null) => {
+      const page = popUp ? list?.closest("section") : null;
+      if (!list || !page) return;
+      const room = list.getBoundingClientRect().bottom - page.getBoundingClientRect().top - 12;
+      list.style.maxHeight = `min(326px, 60vh, ${room}px)`;
+    },
+    [popUp],
+  );
   return (
     <span className="lead-pick-wrap">
       <button type="button" className="lead-pick" aria-expanded={open} aria-label={label} onClick={onToggle}>
@@ -341,7 +351,7 @@ function LeadPicker({ children, label, candidates, open, popUp, busy, onToggle, 
           <span className="lead-pick is-current" aria-hidden="true" onClick={onToggle}>
             {children}
           </span>
-          <span className="lead-pick-list">
+          <span className="lead-pick-list" ref={fitAbove}>
             {candidates.map((a) => {
               const quotaHint = a.quotaExhausted
                 ? a.quotaExhaustedReason || L("额度已耗尽", "Quota exhausted")

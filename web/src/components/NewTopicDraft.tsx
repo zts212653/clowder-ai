@@ -40,12 +40,7 @@ import { WorkCard } from "./WorkCard";
 import "./NewTopicDraft.css";
 
 /** RSI and Fresh Loop exclude each other, and both need a Lead. */
-interface DraftLoop {
-  endlessMode: boolean;
-  freshLoopMode: boolean;
-  freshLoopPrompt: string;
-}
-
+type DraftLoop = Required<Pick<Topic, "endlessMode" | "freshLoopMode" | "freshLoopPrompt">>;
 const NO_LOOP: DraftLoop = { endlessMode: false, freshLoopMode: false, freshLoopPrompt: "" };
 
 interface NewTopicDraftProps {
@@ -275,7 +270,7 @@ interface DraftBottomDockProps {
   onDeleteProject?: (p: Project) => Promise<void>;
   leadHint?: string;
   onSelectLead: (nextId: string) => void;
-  onChangeLoop: (patch: Partial<DraftLoop>) => void;
+  onChangeLoop?: (patch: Partial<DraftLoop>) => void;
   onChangeEfforts: (next: Record<string, string>) => void;
   onSend: (content: string, attachmentIds: string[], _delivery: DeliveryMode, snapshot: TopicDraft) => Promise<void>;
 }
@@ -308,7 +303,7 @@ function DraftBottomDock(d: DraftBottomDockProps) {
             {...d.loop}
             popUp
             onSelect={d.onSelectLead}
-            onToggleEndless={(endlessMode) => d.onChangeLoop({ endlessMode })}
+            onToggleEndless={d.onChangeLoop && ((endlessMode) => d.onChangeLoop?.({ endlessMode }))}
             onUpdateFreshLoop={d.onChangeLoop}
           />
         </div>
@@ -351,9 +346,12 @@ function useNewTopicDraftSelection({
       ? presetProject.projectId
       : resolveInitialNewTopicProjectId({ projects, topics }),
   );
-  const [leadAgentId, setLeadAgentId] = useState(() =>
+  const [chosenLeadId, setLeadAgentId] = useState(() =>
     resolveInitialNewTopicLeadAgentId({ agents, topics }),
   );
+  // A cat that was deleted or lost its login no longer leads, whether it was picked or the default.
+  const leadAgentId =
+    agents.length === 0 || agents.some((a) => a.id === chosenLeadId && isAgentReady(a)) ? chosenLeadId : "";
   const [loop, setLoop] = useState(NO_LOOP);
   const [agentEfforts, setAgentEfforts] = useState<Record<string, string>>({});
 
@@ -372,6 +370,12 @@ function useNewTopicDraftSelection({
       setLeadAgentId(resolveInitialNewTopicLeadAgentId({ agents, topics }));
     }
   }, [agents, topics]);
+  // A restricted remote host refuses any loop setting, even a prompt that is only saved.
+  const canLoop = !relayClient.isRestrictedRemoteMode();
+  // No Lead, no loop: the next Lead must not inherit one the user can no longer see.
+  useEffect(() => {
+    if (!leadAgentId) setLoop((cur) => ({ ...cur, endlessMode: false, freshLoopMode: false }));
+  }, [leadAgentId]);
 
   const pickProject = (p: Project) => {
     userPickedProjectRef.current = true;
@@ -392,23 +396,20 @@ function useNewTopicDraftSelection({
   const selectLead = (nextId: string) => {
     userPickedLeadRef.current = true;
     setLeadAgentId(nextId);
-    if (!nextId) setLoop((cur) => ({ ...cur, endlessMode: false, freshLoopMode: false }));
     writeLastNewTopicLeadAgentId(nextId);
   };
   const changeLoop = (patch: Partial<DraftLoop>) =>
     setLoop((cur) => ({
       ...cur,
-      ...(patch.freshLoopMode && { endlessMode: false }),
-      ...(patch.endlessMode && { freshLoopMode: false }),
+      ...((patch.endlessMode || patch.freshLoopMode) && { endlessMode: false, freshLoopMode: false }),
       ...patch,
     }));
 
   return {
     selectedProjectId,
     leadAgentId,
-    loop,
-    changeLoop,
-    resetLoop: () => setLoop(NO_LOOP),
+    loop: canLoop && leadAgentId ? loop : NO_LOOP,
+    changeLoop: canLoop ? changeLoop : undefined,
     agentEfforts,
     setAgentEfforts,
     pickProject,
@@ -722,10 +723,10 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
     writeLastNewTopicLeadAgentId(sel.leadAgentId);
     await onCreateAndSend({
       title: "", projectId: effectiveProjectId, leadAgentId: sel.leadAgentId,
-      loop: sel.leadAgentId ? sel.loop : NO_LOOP,
+      loop: sel.loop,
       agentEfforts: sel.agentEfforts, firstMessage: content, attachmentIds, snapshot,
     });
-    sel.resetLoop();
+    sel.changeLoop?.(NO_LOOP);
     sel.setAgentEfforts({});
   };
 
