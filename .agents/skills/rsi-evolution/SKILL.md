@@ -13,7 +13,7 @@ description: 仅限 RSI 话题统筹（Lead）在主话题主持演进、维护 
 ## 二、科学双环
 1. **隔离与复验**：写可证伪假设，从干净 `champion_ref`（`git:<sha>`/worktree/`snap:<id>`）分叉；跑输记推翻前提与重开条件入 `## 死路` 后回退。变异者≠裁判（统筹禁改被测源码），未复验标 `待独立复验`。本地裁判锁 `eval/` 或 `judge/`（或 `judge_ref`），变动须升代重测；离线门禁仅守公开契约与安全，禁把旧实现或考题细则焊成答案。
 2. **晋级与修尺**：仅裁判判胜且终验非零实测（`truth_delta ≠ 0`）计晋级并清零停机计数（改 `layer`/`family`/升代/取经/归档均不清零）；仅数据集、目标或底线重构时升代。开局写 `truth_ref`；饱和指标降底线切未饱和主目标；已评未胜却代理升且有真测值时做最小 A/A 校准；晋级下拍限 1 轮本地 `拆因`。
-3. **黑盒并行与批派**：独立探索用 `clowder topic spawn` 黑盒派单（禁微操图纸、子室禁无穷）；独占资源按有限批次带 `review_at` 派单，到批即释锁 `--then` 回交（禁定时看门狗）；复核成本 ≤ 单次真源评测。
+3. **黑盒并行与批派**：独立探索用 `clowder topic spawn` 黑盒派单（禁微操图纸、子室禁无穷）；独占资源按有限批次带 `review_at` 派单，到批即释锁 `--then` 回交（禁定时看门狗、禁用内置 `schedule` 闹钟或连环后台回调吊长主控单回合，派完当波正常收口等 `--then` 合批唤醒）；复核成本 ≤ 单次真源评测。
 
 ## 三、`rsi/evolution.md` 与 `--review`
 YAML 键：`title/subtitle/status/status_tone/champion_ref/epoch/topic_id`，可选 `metric/baseline/current/target/metric_scope`（多目标配 `metric_scope`；同代仅收紧 `target`）、`evidence_at/review_at/evidence_ref/last_progress`（RFC3339 带时区，仅新实证更新 `evidence_at`）、`prior_refs/truth_ref/judge_ref`。
