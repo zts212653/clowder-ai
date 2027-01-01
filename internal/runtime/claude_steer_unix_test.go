@@ -244,6 +244,41 @@ exit 0
 		}
 	})
 
+	t.Run("stale task notification on resume does not start the exit grace", func(t *testing.T) {
+		script := filepath.Join(t.TempDir(), "fake-claude-stale.sh")
+		body := `#!/bin/sh
+IFS= read -r _l1 || exit 1
+printf '{"type":"result","subtype":"success","num_turns":0,"origin":{"kind":"task-notification"}}\n'
+printf '{"type":"user","isReplay":true,"uuid":"u1","message":{"role":"user","content":"p"}}\n'
+sleep 0.6
+printf '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"WORKED"}]}}\n'
+printf '{"type":"result","subtype":"success","num_turns":1}\n'
+IFS= read -r _eof && exit 2
+exit 0
+`
+		if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+			t.Fatalf("write script: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h, err := (&ClaudeRunner{Binary: script, resultExitGrace: 150 * time.Millisecond}).Run(ctx, RunRequest{Prompt: "p", SessionID: "sess-1"})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		var out strings.Builder
+		for ev := range h.Events() {
+			switch ev.Kind {
+			case EventTextDelta:
+				out.WriteString(ev.Text)
+			case EventError:
+				t.Fatalf("unexpected error: %s", ev.Err)
+			}
+		}
+		if out.String() != "WORKED" {
+			t.Fatalf("turn was cut short, got %q", out.String())
+		}
+	})
+
 	t.Run("lingering child after result is killed cleanly without error", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		script := filepath.Join(tmpDir, "fake-claude-linger.sh")
