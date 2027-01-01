@@ -1,5 +1,5 @@
 import { AlertTriangle, BellOff, Compass, Plus, QrCode, Sparkles, UserPlus, Users } from "lucide-react";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import type { CommunityCircle, FriendsSnapshot, SocialStateView, Topic } from "../../lib/api";
 import { openContextMenuFromEvent, type ContextMenuEntry } from "../../lib/contextMenu";
 import { effectiveReplyPolicy } from "../../lib/friendPrivacy";
@@ -14,6 +14,7 @@ import {
   type SocialSelection,
 } from "../../lib/socialPlaza";
 import { useUserProfile } from "../../lib/uiStyle";
+import { PaneResizer, type PersistedPaneWidth } from "../../ui/PaneResizer";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 import { SearchField } from "../../ui/SearchField";
 import { formatFriendStatusLabel } from "./friendsUtils";
@@ -44,6 +45,7 @@ export interface SocialRailPaneProps {
   onOpenCard: () => void;
   onOpenAdd: () => void;
   onOpenCreateGroup?: () => void;
+  railResize?: PersistedPaneWidth;
 }
 
 function SocialPlazaCirclesSection({
@@ -481,6 +483,7 @@ export function SocialRailPane({
   onOpenCard,
   onOpenAdd,
   onOpenCreateGroup,
+  railResize,
 }: SocialRailPaneProps) {
   const { L } = useI18n();
   const { userProfile } = useUserProfile();
@@ -522,7 +525,18 @@ export function SocialRailPane({
             : L("筛好友…", "Filter friends…");
 
   return (
-    <aside className="social-rail">
+    <aside
+      className="social-rail"
+      style={railResize ? ({ "--pane-w": `${railResize.width}px` } as CSSProperties) : undefined}
+    >
+      {railResize && (
+        <PaneResizer
+          side="left"
+          variant="edge"
+          {...railResize.resizerProps}
+          label={L("调整好友与群聊列表宽度", "Resize friends & chats list")}
+        />
+      )}
       <div className="social-rail-head">
         <div className="social-rail-search">
           <SearchField

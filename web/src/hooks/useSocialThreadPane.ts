@@ -25,6 +25,7 @@ import {
   resolveActiveThreadTopicId,
   resolveDirectSocialPeerDeviceId,
   resolvePinnedThreadTopic,
+  shouldOverlaySocialThreadPane,
   type SocialThreadViewMode,
 } from "../lib/socialThreadPane";
 import { toast } from "../lib/toast";
@@ -47,6 +48,7 @@ export interface UseSocialThreadPaneOptions {
   knownTopicsRef: React.RefObject<Map<string, Topic>>;
   viewportWidth: number;
   railVisible: boolean;
+  socialRailWidth?: number;
   sceneOpen: boolean;
   openTopicById: (id: string) => void;
   onUpdateKnownTopic: (topic: Topic) => void;
@@ -193,7 +195,7 @@ function useSocialThreadActions(params: {
 export function useSocialThreadPane(opts: UseSocialThreadPaneOptions) {
   const {
     activeTopic, activeGroup, myDeviceId, friends, allTopics,
-    viewportWidth, railVisible, sceneOpen, onCloseInspectorOrScene, onOpenStateChange,
+    viewportWidth, railVisible, socialRailWidth, sceneOpen, onCloseInspectorOrScene, onOpenStateChange,
     preferredThreadHint,
   } = opts;
   const isSocial = isSocialChatTopic(activeTopic);
@@ -293,7 +295,8 @@ export function useSocialThreadPane(opts: UseSocialThreadPaneOptions) {
     setOpen, setViewMode, setSelectedByChat, setFocusThreadComposerTick,
   });
 
-  const maxWidth = getSocialThreadMaxWidth(viewportWidth, railVisible);
+  const overlay = shouldOverlaySocialThreadPane(viewportWidth, railVisible, socialRailWidth);
+  const maxWidth = getSocialThreadMaxWidth(viewportWidth, railVisible, socialRailWidth);
   const effectiveWidth = clampPaneWidth(widthPref, SOCIAL_THREAD_WIDTH_SPEC, maxWidth);
 
   const toggleThread = useCallback(() => {
@@ -350,6 +353,7 @@ export function useSocialThreadPane(opts: UseSocialThreadPaneOptions) {
     derivedCount: derivedTopics.length,
     derivedWorking,
     activeThreadTopic,
+    overlay,
     effectiveWidth,
     maxWidth,
     focusThreadComposerTick,

@@ -1,7 +1,8 @@
 /* GroupInspectorPanel & GroupCreateModal — native ScenePanel / CompanionPanel hairline style */
 
 .grp-scene-col {
-  width: 296px;
+  position: relative;
+  width: var(--pane-w, 296px);
   flex-shrink: 0;
   border-left: 1px solid var(--hairline);
   background: var(--scene-bg);

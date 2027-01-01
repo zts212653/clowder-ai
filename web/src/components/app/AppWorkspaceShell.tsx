@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavRail } from "../NavRail";
 import { NewTopicDraft } from "../NewTopicDraft";
-import { PaneResizer } from "../../ui/PaneResizer";
+import { PaneResizer, usePersistedPaneWidth } from "../../ui/PaneResizer";
 import { PluginViewFrame } from "../../ui/PluginViewFrame";
 import { Sidebar } from "../Sidebar";
 import { SidebarToggle } from "../SidebarToggle";
@@ -45,9 +45,10 @@ import { loopDraftText } from "../../lib/loopDraft";
 import { getTopicDraft, EMPTY_DRAFT, newTopicDraftKey, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure, updateTopicDraft } from "../../lib/draftStore";
 import { forgetSentDraft } from "../../lib/navHistory";
 import { relayClient } from "../../lib/relayClient";
-import { SIDEBAR_WIDTH_SPEC, writeSavedPaneWidth } from "../../lib/paneWidth";
+import { SIDEBAR_WIDTH_SPEC, SOCIAL_RAIL_WIDTH_SPEC, writeSavedPaneWidth } from "../../lib/paneWidth";
 import {
   SOCIAL_THREAD_COLLAPSE_RAIL_BREAKPOINT_PX,
+  getSocialRailMaxWidth,
   shouldCollapseSocialRailForThread,
 } from "../../lib/socialThreadPane";
 import type { SidebarSocialItem } from "../../lib/sidebarCatGroups";
@@ -273,6 +274,7 @@ type SecondaryViewProps = Pick<
 > & {
   socialChatSlot: React.ReactNode;
   hideSocialRail: boolean;
+  socialRail: ReturnType<typeof usePersistedPaneWidth>;
   onSocialChatSelected: () => void;
   onTogglePin: (t: Topic) => Promise<void>;
   onToggleMuteTopic: (t: Topic) => Promise<void>;
@@ -377,7 +379,7 @@ function AppKnowledgeSecondaryView({
 function AppSecondaryView(props: SecondaryViewProps) {
   const {
     nav, workspace, extras, workbench, actions,
-    socialChatSlot, hideSocialRail, onSocialChatSelected, onTogglePin, onToggleMuteTopic,
+    socialChatSlot, hideSocialRail, socialRail, onSocialChatSelected, onTogglePin, onToggleMuteTopic,
     openingFriendDeviceId, onOpenFriendChat,
   } = props;
   const jumpToTopic = (topicId: string, msgId?: string) => {
@@ -415,6 +417,7 @@ function AppSecondaryView(props: SecondaryViewProps) {
           manuallyUnreadTopicId={workspace.manuallyUnreadTopicId}
           hubAvailable={catGroupsHubAvailable}
           hideRail={hideSocialRail}
+          railResize={socialRail}
           chatSlot={socialChatSlot}
           onSelectChatTopic={(tid) => {
             onSocialChatSelected();
@@ -633,6 +636,8 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
     nav.friendsSubTab === "chats" &&
     socialThreadOpen &&
     prefs.viewportWidth <= SOCIAL_THREAD_COLLAPSE_RAIL_BREAKPOINT_PX;
+  const socialRailMaxWidth = getSocialRailMaxWidth(prefs.viewportWidth, socialThreadOpen);
+  const socialRail = usePersistedPaneWidth(SOCIAL_RAIL_WIDTH_SPEC, socialRailMaxWidth);
   const { L } = prefs.i18nCtxValue;
   const locateInSidebar: LocateSidebarTopic = (topic, mode) => {
     if (prefs.sidebarCollapsed) prefs.setSidebarCollapsed(false);
@@ -691,6 +696,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       onChatCanvasMounted={nav.reportChatCanvasMounted}
       windowFocused={windowState.windowFocused}
       socialRailVisible={!hideSocialRail}
+      socialRailWidth={socialRail.width}
       showSocialRailToggle={showSocialRailToggle}
       onToggleSocialRail={() => setNarrowSocialRailOpen((v) => !v)}
       onSocialThreadOpenChange={setSocialThreadOpen}
@@ -740,6 +746,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
             actions={actions}
             socialChatSlot={socialChatSlot}
             hideSocialRail={hideSocialRail}
+            socialRail={socialRail}
             onSocialChatSelected={() => setNarrowSocialRailOpen(false)}
             onTogglePin={handleTogglePin}
             onToggleMuteTopic={handleToggleMuteTopic}

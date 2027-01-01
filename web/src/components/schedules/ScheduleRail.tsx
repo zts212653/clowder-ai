@@ -1,10 +1,13 @@
+import { useRef, type CSSProperties } from "react";
 import { BellOff } from "lucide-react";
 import type { Agent, Schedule } from "../../lib/api";
 import { openContextMenuFromEvent, type ContextMenuEntry } from "../../lib/contextMenu";
 import { useI18n } from "../../lib/i18n";
+import { SCHED_RAIL_WIDTH_SPEC } from "../../lib/paneWidth";
 import { writeTextToClipboard } from "../../lib/messageCopy";
 import { toast } from "../../lib/toast";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
+import { PaneResizer, useObservedParentWidth, usePersistedPaneWidth } from "../../ui/PaneResizer";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { formatCountdown, humanizeCron, statusDotClass, type DraftState } from "./scheduleUtils";
 
@@ -30,9 +33,21 @@ export function ScheduleRail({
   onJumpToTopic,
 }: ScheduleRailProps) {
   const { L, resolvedLocale } = useI18n();
+  const railRef = useRef<HTMLElement>(null);
+  const parentWidth = useObservedParentWidth(railRef);
+  const rail = usePersistedPaneWidth(
+    SCHED_RAIL_WIDTH_SPEC,
+    parentWidth > 0 ? Math.floor(parentWidth * 0.45) : undefined,
+  );
 
   return (
-    <aside className="sched-rail">
+    <aside ref={railRef} className="sched-rail" style={{ "--pane-w": `${rail.width}px` } as CSSProperties}>
+      <PaneResizer
+        side="left"
+        variant="edge"
+        {...rail.resizerProps}
+        label={L("调整定时任务列表宽度", "Resize schedules list")}
+      />
       <div className="sched-rail-list">
         {draft?.isNew && (
           <div className="sched-rail-item is-selected">

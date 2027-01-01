@@ -1,7 +1,9 @@
 import { Eye, Table2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type CSSProperties } from "react";
 import type { CommonsOverview } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import { DATA_RAIL_WIDTH_SPEC } from "../../lib/paneWidth";
+import { PaneResizer, useObservedParentWidth, usePersistedPaneWidth } from "../../ui/PaneResizer";
 import { formatBytes, formatUpdatedTime } from "./dataViewUtils";
 import { SearchField } from "../../ui/SearchField";
 
@@ -72,8 +74,26 @@ export function DataTablesRail({ overview, selectedTable, onSelectTable }: DataT
     };
   }, [overview.tables, tableFilter]);
 
+  const railRef = useRef<HTMLElement>(null);
+  const parentWidth = useObservedParentWidth(railRef);
+  const rail = usePersistedPaneWidth(
+    DATA_RAIL_WIDTH_SPEC,
+    parentWidth > 0 ? Math.floor(parentWidth * 0.45) : undefined,
+  );
+
   return (
-    <aside className="data-rail" aria-label={L("数据表列表", "Tables list")}>
+    <aside
+      ref={railRef}
+      className="data-rail"
+      style={{ "--pane-w": `${rail.width}px` } as CSSProperties}
+      aria-label={L("数据表列表", "Tables list")}
+    >
+      <PaneResizer
+        side="left"
+        variant="edge"
+        {...rail.resizerProps}
+        label={L("调整数据表目录宽度", "Resize tables list")}
+      />
       <div className="data-rail-head">
         <span className="data-title">{L("数据表", "Tables")}</span>
         <span className="data-meta">{L(`${overview.tables.length} 项`, `${overview.tables.length}`)}</span>
