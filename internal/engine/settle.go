@@ -27,14 +27,10 @@ func (e *Engine) resolveSingleHandoffReturnTarget(topicID, speakerID string, rep
 	}
 	for _, a := range agents {
 		if a.ID == candidate && a.IsCallable() {
-			cp := a
-			if a.QuotaExhausted {
-				return "", &cp
-			}
-			return a.ID, &cp
+			return a.ID, &a
 		}
 	}
-	return "", nil
+	return candidate, nil
 }
 
 func (e *Engine) maybeReturnSingleHandoffWithErr(topicID string, speaker store.Agent, reply store.Message, agents []store.Agent, explicitReturn string, suppressReturn bool) (bool, string, error) {
@@ -42,18 +38,11 @@ func (e *Engine) maybeReturnSingleHandoffWithErr(topicID string, speaker store.A
 		return false, "", nil
 	}
 	liveAgents := agents
-	if fresh, err := e.listResolvedAgents(context.Background()); err == nil && len(fresh) > 0 {
+	if fresh, err := e.listResolvedAgents(context.Background()); err == nil {
 		liveAgents = fresh
 	}
 	returnTo, matched := e.resolveSingleHandoffReturnTarget(topicID, speaker.ID, reply, explicitReturn, liveAgents)
 	if returnTo == "" {
-		if matched != nil && matched.QuotaExhausted {
-			reason := strings.TrimSpace(matched.QuotaExhaustedReason)
-			if reason == "" {
-				reason = "额度已耗尽"
-			}
-			e.publishSystemNotice(topicID, fmt.Sprintf("@%s 当前%s，已跳过自动回传", matched.DisplayName, reason))
-		}
 		return false, "", nil
 	}
 	if e.isDraining() {
@@ -61,6 +50,12 @@ func (e *Engine) maybeReturnSingleHandoffWithErr(topicID string, speaker store.A
 			onDel(topicID, speaker.ID, reply.ID, returnTo)
 			return true, "", nil
 		}
+	}
+	if matched == nil {
+		return true, fmt.Sprintf("回传 @%s 失败", returnTo), fmt.Errorf("接收成员不可用")
+	}
+	if matched.QuotaExhausted {
+		return true, fmt.Sprintf("回传 @%s 失败", returnTo), fmt.Errorf("当前%s，已跳过自动回传", quotaExhaustedReason(*matched, e.resolvedLocale(context.Background())))
 	}
 	e.resetEndlessNoToolStreak(topicID)
 	returnGoal := fmt.Sprintf("验收 %s 的产出，决定下一步推进或向人类统一汇报", speaker.DisplayName)
@@ -71,7 +66,36 @@ func (e *Engine) maybeReturnSingleHandoffWithErr(topicID string, speaker store.A
 	return true, "", nil
 }
 
-func (e *Engine) reportDeliveryFailure(topicID, what string, err error, excludeAgentID string, idleKnown ...bool) {
+// An intentionally omitted return is distinct from an unreachable coordinator.
+func (e *Engine) resolveParallelReturn(ctx context.Context, target string, suppressed bool) (string, string, error) {
+	switch {
+	case strings.EqualFold(target, "human"):
+		return "", "human", nil
+	case target == "":
+		return "", "none", nil
+	case suppressed:
+		return "", "suppressed", nil
+	}
+	ag, err := e.getResolvedAgent(ctx, target)
+	if err != nil {
+		return "", "unavailable", err
+	}
+	if !ag.IsCallable() {
+		return "", "unavailable", fmt.Errorf("接收成员不可用")
+	}
+	if ag.QuotaExhausted {
+		return "", "quota_exhausted", fmt.Errorf("当前%s，已跳过自动汇总回传", quotaExhaustedReason(ag, e.resolvedLocale(ctx)))
+	}
+	return target, "agent", nil
+}
+
+func (e *Engine) reportHandoffFailure(topicID, what string, err error, excludeAgentID string, reply store.Message) {
+	if note := e.reportDeliveryFailure(topicID, what, err, excludeAgentID); note != "" && reply.Channel == store.ChannelPublic {
+		e.maybeNotifySpawnReturnOnError(context.Background(), topicID, excludeAgentID, reply, note)
+	}
+}
+
+func (e *Engine) reportDeliveryFailure(topicID, what string, err error, excludeAgentID string, idleKnown ...bool) string {
 	idle := len(idleKnown) > 0 && idleKnown[0]
 	if len(idleKnown) == 0 {
 		e.mu.Lock()
@@ -83,7 +107,9 @@ func (e *Engine) reportDeliveryFailure(topicID, what string, err error, excludeA
 	e.publishSystemNotice(topicID, text)
 	if idle {
 		e.updateTopicStatus(topicID, store.TopicError, text)
+		return text
 	}
+	return ""
 }
 
 // deliverOrQueueTargets routes each target to the persistent queue when the topic
@@ -242,7 +268,7 @@ func (e *Engine) dispatchPostCompletionExplicit(topicID string, speaker store.Ag
 func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Agent, reply store.Message, agents []store.Agent, returnToAgentID string, suppressReturn bool) {
 	if handled, failWhat, failErr := e.dispatchPostCompletionExplicit(topicID, speaker, reply, agents, returnToAgentID, suppressReturn); handled {
 		if failErr != nil {
-			e.reportDeliveryFailure(topicID, failWhat, failErr, speaker.ID)
+			e.reportHandoffFailure(topicID, failWhat, failErr, speaker.ID, reply)
 		}
 		return
 	}
@@ -311,6 +337,10 @@ func (e *Engine) busyOrEndlessPending(topicID, excludeAgentID string) bool {
 // settleWorkingTopicIfIdleExcluding settles a `working` topic once no slot other than
 // excludeAgentID remains busy (also used when a concurrent quiet DM outlives a public turn).
 func (e *Engine) settleWorkingTopicIfIdleExcluding(topicID, excludeAgentID string) bool {
+	return e.settleWorkingTopic(topicID, excludeAgentID, false)
+}
+
+func (e *Engine) settleWorkingTopic(topicID, excludeAgentID string, stopped bool) bool {
 	ctx := context.Background()
 	tp, err := e.store.GetTopic(ctx, topicID)
 	if err != nil || tp.Archived || tp.Status != store.TopicWorking {
@@ -319,7 +349,7 @@ func (e *Engine) settleWorkingTopicIfIdleExcluding(topicID, excludeAgentID strin
 	if e.busyOrEndlessPending(topicID, excludeAgentID) {
 		return false
 	}
-	if e.continueEndlessIfActive(topicID, excludeAgentID, nil) {
+	if !stopped && e.continueEndlessIfActive(topicID, excludeAgentID, nil) {
 		return false
 	}
 	if tp.NeedsReplyNote != "" {
@@ -330,7 +360,9 @@ func (e *Engine) settleWorkingTopicIfIdleExcluding(topicID, excludeAgentID strin
 	} else {
 		if updated, err := e.store.UpdateTopicStatus(ctx, topicID, store.TopicIdle, "", ""); err == nil {
 			e.publishTopicUpdated(updated)
-			e.maybeNotifySpawnReturnOnIdle(ctx, updated, excludeAgentID, nil)
+			if !stopped {
+				e.maybeNotifySpawnReturnOnIdle(ctx, updated, excludeAgentID, nil)
+			}
 			return true
 		}
 	}

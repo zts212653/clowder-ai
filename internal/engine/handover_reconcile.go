@@ -415,7 +415,7 @@ func (e *Engine) runDelegatedPostCompletion(topicID, speakerID, replyMsgID, retu
 	if handled, failWhat, failErr := e.tryReconcileParallelWorker(ctx, topicID, speaker, reply, suppressReturn); handled {
 		if failErr != nil {
 			release()
-			e.reportDeliveryFailure(topicID, failWhat, failErr, "")
+			e.reportHandoffFailure(topicID, failWhat, failErr, "", reply)
 		}
 		return
 	}
@@ -469,7 +469,7 @@ func (e *Engine) runDelegatedPostCompletion(topicID, speakerID, replyMsgID, retu
 	if handled, failWhat, failErr := e.dispatchPostCompletionExplicit(topicID, speaker, reply, allAgents, returnToAgentID, suppressReturn); handled {
 		if failErr != nil {
 			release()
-			e.reportDeliveryFailure(topicID, failWhat, failErr, "")
+			e.reportHandoffFailure(topicID, failWhat, failErr, "", reply)
 		}
 		return
 	}

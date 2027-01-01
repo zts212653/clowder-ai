@@ -282,38 +282,11 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 	senderName := i18n.Pick(loc, "子话题回传", "Subtopic Return")
 	ag, aErr := e.getResolvedAgent(ctx, returnAgentID)
 	if aErr != nil || !ag.IsCallable() || ag.QuotaExhausted {
-		retTP, err = e.visibleTopic(ctx, retTP)
-		if err != nil {
-			return retTP, err
-		}
-		returnTopicID = retTP.ID
-		note := routingNote
+		reason := i18n.Pick(loc, "接收成员不可用，已跳过自动唤醒", "Recipient unavailable; auto-wake skipped")
 		if aErr == nil && ag.QuotaExhausted {
-			note = joinNotes(note, quotaSkipWakeNote([]store.Agent{ag}, loc))
+			reason = quotaSkipWakeNote([]store.Agent{ag}, loc)
 		}
-		msg, mErr := e.store.CreateMessage(ctx, store.Message{
-			TopicID:     returnTopicID,
-			Channel:     store.ChannelPublic,
-			SenderType:  store.SenderSystem,
-			SenderName:  senderName,
-			Content:     content,
-			EventMeta:   subtopicReturnEventMeta(e.activePublicStreamingMessageID(returnTopicID)),
-			RoutingNote: note,
-			Status:      store.StatusComplete,
-		})
-		if mErr != nil {
-			return retTP, mErr
-		}
-		e.broker.Publish(returnTopicID, SSEEvent{Type: "message_created", Data: msg})
-		status := store.TopicNeedsReply
-		if len(e.ActivePublicAgents(returnTopicID)) > 0 {
-			status = store.TopicWorking
-		}
-		updated, err := e.store.UpdateTopicStatus(ctx, returnTopicID, status, note, note)
-		if err == nil {
-			e.publishTopicUpdated(updated)
-		}
-		return retTP, err
+		return e.postUnclaimedReturn(ctx, retTP, senderName, content, joinNotes(routingNote, reason))
 	}
 
 	if urgent || !retTP.EndlessMode {
@@ -334,11 +307,47 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 		HandoffGoal:    goal,
 		RoutingNote:    routingNote,
 	}); err != nil {
-		return retTP, err
+		applog.Warn("engine", "subtopic.return_enqueue_failed", "returnTopic", applog.ShortID(returnTopicID), "err", err)
+		reason := i18n.Pick(loc, "回传入队失败，未自动唤醒成员", "Return could not be queued; no automatic wake")
+		return e.postUnclaimedReturn(ctx, retTP, senderName, content, joinNotes(routingNote, reason))
 	}
 	e.publishQueueUpdated(returnTopicID)
 	e.tryDrainTopic(returnTopicID)
 	return retTP, nil
+}
+
+// Preserve the one-shot receipt when automatic delivery cannot start.
+func (e *Engine) postUnclaimedReturn(ctx context.Context, target store.Topic, senderName, content, note string) (store.Topic, error) {
+	tp, err := e.visibleTopic(ctx, target)
+	if err != nil {
+		return tp, err
+	}
+	if tp.Archived {
+		return tp, store.ErrNotFound
+	}
+	msg, err := e.store.CreateMessage(ctx, store.Message{
+		TopicID:     tp.ID,
+		Channel:     store.ChannelPublic,
+		SenderType:  store.SenderSystem,
+		SenderName:  senderName,
+		Content:     content,
+		EventMeta:   subtopicReturnEventMeta(e.activePublicStreamingMessageID(tp.ID)),
+		RoutingNote: note,
+		Status:      store.StatusComplete,
+	})
+	if err != nil {
+		return tp, err
+	}
+	e.broker.Publish(tp.ID, SSEEvent{Type: "message_created", Data: msg})
+	status := store.TopicNeedsReply
+	if len(e.ActivePublicAgents(tp.ID)) > 0 {
+		status = store.TopicWorking
+	}
+	updated, err := e.store.UpdateTopicStatus(ctx, tp.ID, status, note, note)
+	if err == nil {
+		e.publishTopicUpdated(updated)
+	}
+	return tp, err
 }
 
 // tryDeliverSpawnReturnLiveSteer attempts one live mid-turn Steer when the target is
