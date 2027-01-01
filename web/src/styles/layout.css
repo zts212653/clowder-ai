@@ -328,6 +328,13 @@ button.crumb-friend-btn:hover:not(:disabled) .crumb-friend-arrow {
   }
 }
 
+/* The bar stops shrinking at 200px, so beyond that the workbench covers it. Give what is left to the title. */
+@container chat-topbar (max-width: 216px) {
+  .chat-topbar .crumb-wrap > :is(.crumb-repo-wrap, .crumb-sep) {
+    display: none;
+  }
+}
+
 .empty-state {
   max-width: 440px;
   margin: 14vh auto 0;
