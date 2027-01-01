@@ -1,3 +1,46 @@
+/* Folder icon and fold arrow share one slot: hovering or focusing the row swaps in the arrow. */
+.sb-fold-slot {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+button.sb-fold-slot:hover {
+  color: var(--ink-strong);
+}
+
+.sb-fold-slot > svg {
+  grid-area: 1 / 1;
+  transition: opacity 120ms ease, transform 110ms ease;
+}
+
+.sb-fold-slot.is-open > .sb-fold-arrow {
+  transform: rotate(90deg);
+}
+
+.sb-fold-arrow,
+:is(.sb-proj-group-row, .tg-head):is(:hover, :has(:focus-visible)) .sb-fold-slot > :not(.sb-fold-arrow) {
+  opacity: 0;
+}
+
+:is(.sb-proj-group-row, .tg-head):is(:hover, :has(:focus-visible)) .sb-fold-arrow {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .sb-fold-arrow {
+    opacity: 1;
+  }
+
+  .sb-fold-slot > :not(.sb-fold-arrow) {
+    opacity: 0;
+  }
+}
+
 /* Quiet inline expand/collapse control for truncated project & section folders */
 
 .sb-folder-more-row {
@@ -28,17 +71,11 @@
   color: var(--ink-2);
 }
 
-.sb-folder-more-ico {
-  flex-shrink: 0;
-  opacity: 0.8;
-}
-
 .sb-folder-more-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 
 .sb-folder-collapse-btn {

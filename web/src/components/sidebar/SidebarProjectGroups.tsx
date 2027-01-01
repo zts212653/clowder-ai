@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, ChevronUp, Folder, Plus } from "lucide-react";
+import { ChevronRight, Folder, Plus } from "lucide-react";
 import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import type { ReactNode } from "react";
 import type { Project, Topic } from "../../lib/api";
@@ -81,7 +81,6 @@ export function FolderMoreRow({
           onClick={onCollapse}
           onKeyDown={onMoreKeyDown}
         >
-          <ChevronUp size={12} className="sb-folder-more-ico" />
           <span className="sb-folder-more-label">{L("收起", "Show less")}</span>
         </button>
       </div>
@@ -105,10 +104,7 @@ export function FolderMoreRow({
         onClick={onExpandMore}
         onKeyDown={onMoreKeyDown}
       >
-        <ChevronDown size={12} className="sb-folder-more-ico" />
-        <span className="sb-folder-more-label">
-          {L(`显示更多（还有 ${hiddenTopicCount} 条）`, `Show more (${hiddenTopicCount} left)`)}
-        </span>
+        <span className="sb-folder-more-label">{L("显示更多", "Show more")}</span>
       </button>
       {canCollapse && (
         <button
@@ -418,41 +414,41 @@ function ProjectGroupHeaderRow({
     >
       <button
         type="button"
-        className={`sb-tree-twisty${group.collapsed ? "" : " is-open"}`}
+        className={`sb-fold-slot${group.collapsed ? "" : " is-open"}`}
         aria-label={group.collapsed ? L("展开项目", "Expand project") : L("折叠项目", "Collapse project")}
         onClick={(e) => {
           e.stopPropagation();
           onToggleProjectCollapsed(group.id);
         }}
       >
-        <ChevronRight size={11} />
+        {isUnassigned ? (
+          <ChatBubbleIcon size={13} className="sb-proj-group-ico" />
+        ) : (
+          <Folder size={13} className="sb-proj-group-ico" />
+        )}
+        <ChevronRight size={11} className="sb-fold-arrow" />
       </button>
-      {isUnassigned ? (
-        <ChatBubbleIcon size={13} className="sb-proj-group-ico" />
-      ) : (
-        <Folder size={13} className="sb-proj-group-ico" />
-      )}
       <span className="sb-proj-group-name" title={group.name}>
         {group.name}
       </span>
-      <span className="sb-proj-group-meta">
-        {group.collapsed && group.hasUrgent ? (
-          <span
-            className="dot"
-            style={{ background: "var(--amber)" }}
-            title={L("包含待回复或出错话题", "Contains topics awaiting reply or with errors")}
-          />
-        ) : group.collapsed && group.hasWorking ? (
-          <WorkingIndicator size={11} title={L("包含干活中话题", "Contains working topics")} />
-        ) : null}
-        {showCollapsedUnread ? (
-          <span className="sb-folder-unread" title={collapsedUnreadTitle}>
-            {group.unreadCount > 99 ? "99+" : group.unreadCount}
-          </span>
-        ) : (
-          <span className="sb-count">{group.count}</span>
-        )}
-      </span>
+      {group.collapsed && (
+        <span className="sb-proj-group-meta">
+          {group.hasUrgent ? (
+            <span
+              className="dot"
+              style={{ background: "var(--amber)" }}
+              title={L("包含待回复或出错话题", "Contains topics awaiting reply or with errors")}
+            />
+          ) : group.hasWorking ? (
+            <WorkingIndicator size={11} title={L("包含干活中话题", "Contains working topics")} />
+          ) : null}
+          {showCollapsedUnread && (
+            <span className="sb-folder-unread" title={collapsedUnreadTitle}>
+              {group.unreadCount > 99 ? "99+" : group.unreadCount}
+            </span>
+          )}
+        </span>
+      )}
       {!archivedOnly && onNewTopicWithProject && (
         <div className="topic-row-actions" onClick={(e) => e.stopPropagation()}>
           <button
@@ -470,11 +466,7 @@ function ProjectGroupHeaderRow({
           </button>
         </div>
       )}
-      {group.project ? (
-        manual.actions(group.project)
-      ) : (
-        <span className="sb-right-slot" aria-hidden="true" />
-      )}
+      {group.project && manual.actions(group.project)}
     </div>
   );
 }
