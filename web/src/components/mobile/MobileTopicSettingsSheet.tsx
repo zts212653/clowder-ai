@@ -1,10 +1,12 @@
-import { Archive, BellOff, Check, Compass, Folder, Infinity as InfinityIcon, Pin, Plus, X } from "lucide-react";
+import { Archive, ArrowUpRight, BellOff, Check, Compass, Folder, Infinity as InfinityIcon, Pin, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, isGroupTopic, type Agent, type DetectedHarness, type Project, type Topic, type TopicRelation } from "../../lib/api";
+import type { FriendThreadPeer } from "../../lib/friendPrivacy";
 import { resolveEffectiveNewTopicProjectId } from "../../lib/newTopicPrefs";
 import type { RelayHostState } from "../../lib/relayClient";
 import { compareTopics, mergeTopicSnapshot, selectionAfterDelete } from "../../lib/topicFilter";
 import { AVATAR_SIZE, AgentAvatar, resolveFormattedAgentRuntime } from "../../ui/AgentAvatar";
+import { HumanAvatar } from "../../ui/HumanAvatar";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { computeTopicRelations } from "../../lib/topicTree";
 import { topicStatusClass } from "./mobileTypes";
@@ -169,6 +171,80 @@ export interface MobileTopicSettingsSheetProps {
   setTopics: React.Dispatch<React.SetStateAction<Topic[]>>;
   onArchivedFallback: (nextTopicId: string) => void;
   showToast: (msg: string) => void;
+  friendPeer?: FriendThreadPeer;
+  openingFriend?: boolean;
+  hostOnline?: boolean;
+  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
+}
+
+function TopicFriendPeerSection({
+  friendPeer,
+  openingFriend = false,
+  hostOnline = true,
+  onOpenFriendChat,
+  L,
+}: {
+  friendPeer?: FriendThreadPeer;
+  openingFriend?: boolean;
+  hostOnline?: boolean;
+  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
+  L: (zh: string, en: string) => string;
+}) {
+  if (!friendPeer || friendPeer.kind === "none" || friendPeer.kind === "loading") return null;
+  if (friendPeer.kind === "removed") {
+    return (
+      <>
+        <div className="m-bs-sec"><span>{L("好友来信", "Friend thread")}</span></div>
+        <div className="m-bs-group">
+          <div className="m-dev-row">
+            <HumanAvatar size={28} shape="circle" fallbackInitial="?" />
+            <div className="m-bs-row-main">
+              <span className="m-bs-row-title">{L("已移除好友", "Removed friend")}</span>
+              <span className="m-bs-row-sub">
+                {L("该好友已移除，无法打开 1v1 对话", "This friend was removed; 1v1 chat is unavailable")}
+              </span>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+  return (
+    <>
+      <div className="m-bs-sec"><span>{L("好友来信", "Friend thread")}</span></div>
+      <div className="m-bs-group">
+        <button
+          type="button"
+          className="m-bs-row"
+          disabled={openingFriend || !hostOnline || !onOpenFriendChat}
+          aria-busy={openingFriend || undefined}
+          onClick={() => void onOpenFriendChat?.(friendPeer.deviceId)}
+        >
+          <HumanAvatar
+            name={friendPeer.name}
+            avatar={friendPeer.friend.avatar}
+            size={28}
+            shape="circle"
+            fallbackInitial="?"
+            badge={friendPeer.online ? <span className="m-bs-friend-dot" aria-hidden="true" /> : undefined}
+          />
+          <span className="m-bs-row-main">
+            <span className="m-bs-row-title">
+              {L(`打开与 ${friendPeer.name} 的 1v1 对话`, `Open 1v1 chat with ${friendPeer.name}`)}
+            </span>
+            <span className="m-bs-row-sub">
+              {!hostOnline
+                ? L("电脑离线，连上后可直达对话", "Computer offline — connect to open chat")
+                : friendPeer.online
+                  ? L("在线 · 直达人与人私聊", "Online · Jump to direct 1v1 chat")
+                  : L("当前离线 · 可查看记录或留言", "Offline · View history or leave a message")}
+            </span>
+          </span>
+          <ArrowUpRight size={15} className="m-bs-row-sub" aria-hidden="true" />
+        </button>
+      </div>
+    </>
+  );
 }
 
 function TopicLeadSection({
@@ -604,6 +680,10 @@ export function MobileTopicSettingsSheet({
   setTopics,
   onArchivedFallback,
   showToast,
+  friendPeer,
+  openingFriend,
+  hostOnline,
+  onOpenFriendChat,
 }: MobileTopicSettingsSheetProps) {
   const [limit, setLimit] = useState(15);
   useEffect(() => setLimit(15), [open, activeTopic?.id]);
@@ -635,6 +715,13 @@ export function MobileTopicSettingsSheet({
     >
       {activeTopic && (
         <>
+          <TopicFriendPeerSection
+            friendPeer={friendPeer}
+            openingFriend={openingFriend}
+            hostOnline={hostOnline}
+            onOpenFriendChat={onOpenFriendChat}
+            L={L}
+          />
           {relations.length > 0 && <>
             <div className="m-bs-sec"><span>{L("关联话题", "Related topics")}</span><span>{relations.length}</span></div>
             <div className="m-bs-group m-related-topics">

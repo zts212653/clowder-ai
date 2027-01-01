@@ -103,6 +103,78 @@
   white-space: nowrap;
 }
 
+.crumb-friend-btn {
+  height: 26px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-md);
+  color: var(--ink-2);
+  white-space: nowrap;
+  flex-shrink: 0;
+  min-width: 0;
+  transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+button.crumb-friend-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.crumb-friend-btn.is-opening {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.crumb-friend-btn.is-removed {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.crumb-friend-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crumb-friend-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 1.5px var(--paper);
+}
+
+.crumb-friend-arrow {
+  flex-shrink: 0;
+  color: var(--ink-3);
+  opacity: 0.72;
+  transition: transform 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+button.crumb-friend-btn:hover:not(:disabled) .crumb-friend-arrow {
+  color: var(--blue);
+  opacity: 1;
+  transform: translate(1px, -1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crumb-friend-btn,
+  .crumb-friend-arrow {
+    transition: none;
+  }
+
+  button.crumb-friend-btn:hover:not(:disabled) .crumb-friend-arrow {
+    transform: none;
+  }
+}
+
 .title-input {
   border: none;
   outline: none;
@@ -196,6 +268,10 @@
   .chat-topbar .crumb-repo-wrap {
     max-width: 140px;
   }
+
+  .chat-topbar .crumb-friend-name {
+    max-width: 96px;
+  }
 }
 
 /* While the project name is shown, a long title must not squeeze its button under the separator. */
@@ -212,8 +288,15 @@
   }
 
   .chat-topbar .crumb-repo-name,
-  .chat-topbar .crumb-extra {
+  .chat-topbar .crumb-extra,
+  .chat-topbar .crumb-friend-name,
+  .chat-topbar .crumb-friend-arrow {
     display: none;
+  }
+
+  .chat-topbar .crumb-friend-btn {
+    padding: 0 5px;
+    gap: 0;
   }
 
   .chat-topbar .crumb-repo-btn > svg {

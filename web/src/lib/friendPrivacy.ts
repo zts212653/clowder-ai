@@ -1,3 +1,4 @@
+import type { FriendView } from "./api/friends.ts";
 import {
   FRIEND_TOPIC_EXTERNAL_KEY_PREFIX,
   GROUP_TOPIC_EXTERNAL_KEY_PREFIX,
@@ -131,4 +132,89 @@ export function openFriendTopicIfHostActive({
   setTopics((prev) => upsertFriendTopic(prev, topic));
   selectTopic(topic.id);
   return true;
+}
+
+export type FriendThreadPeer =
+  | { kind: "none" }
+  | { kind: "loading"; deviceId: string }
+  | { kind: "removed"; deviceId: string }
+  | { kind: "friend"; deviceId: string; friend: FriendView; name: string; online: boolean };
+
+/** Resolves the peer friend metadata for an incoming cat-friend thread topic (`clowder:friend-thread:*`). */
+export function resolveFriendThreadPeer(
+  topic: Pick<Topic, "externalKey"> | null | undefined,
+  friends: readonly FriendView[] | ReadonlyMap<string, FriendView> | null | undefined,
+): FriendThreadPeer {
+  const deviceId = extractFriendDeviceIdFromFriendThreadTopic(topic);
+  if (!deviceId) return { kind: "none" };
+  if (friends == null) return { kind: "loading", deviceId };
+  const friend = Array.isArray(friends)
+    ? friends.find((f) => f.deviceId === deviceId)
+    : (friends as ReadonlyMap<string, FriendView>).get(deviceId);
+  if (!friend) return { kind: "removed", deviceId };
+  const name =
+    friend.name.trim() ||
+    friend.deviceName?.trim() ||
+    friend.friendId?.trim() ||
+    deviceId;
+  return { kind: "friend", deviceId, friend, name, online: friend.status !== "offline" };
+}
+
+export function formatOpenFriendChatError(
+  err: unknown,
+  L: (zh: string, en: string) => string,
+): string {
+  const msg = err instanceof Error ? err.message.trim() : "";
+  if (/friend not found/i.test(msg)) {
+    return L("该好友已移除，无法打开对话", "This friend was removed and can't be opened.");
+  }
+  return msg || L("打开好友对话失败，请重试", "Failed to open friend chat. Please try again.");
+}
+
+export interface FriendChatOpenerDeps {
+  ensureFriendTopic: (deviceId: string) => Promise<Topic>;
+  getActiveHostId: () => string;
+  onOpened: (topic: Topic, requestHostId: string, isCurrent: () => boolean) => void | Promise<void>;
+  onError?: (err: unknown) => void;
+  onBusyChange?: (deviceId: string | null) => void;
+}
+
+/** Latest-wins friend 1v1 opener: dedupes same-recipient clicks while letting a newer recipient or host switch supersede. */
+export function createFriendChatOpener(deps: FriendChatOpenerDeps) {
+  let seq = 0;
+  let inFlight: { seq: number; hostId: string; deviceId: string } | null = null;
+
+  return {
+    async open(deviceId: string): Promise<boolean> {
+      const cleanId = deviceId.trim();
+      if (!cleanId) return false;
+      const requestHostId = deps.getActiveHostId();
+      if (inFlight && inFlight.hostId === requestHostId && inFlight.deviceId === cleanId) return false;
+      const mySeq = ++seq;
+      const isCurrent = () => inFlight?.seq === mySeq && deps.getActiveHostId() === requestHostId;
+      inFlight = { seq: mySeq, hostId: requestHostId, deviceId: cleanId };
+      deps.onBusyChange?.(cleanId);
+      try {
+        const topic = await deps.ensureFriendTopic(cleanId);
+        if (!isCurrent()) return false;
+        await deps.onOpened(topic, requestHostId, isCurrent);
+        return isCurrent();
+      } catch (err) {
+        if (isCurrent()) deps.onError?.(err);
+        return false;
+      } finally {
+        if (inFlight?.seq === mySeq) {
+          inFlight = null;
+          deps.onBusyChange?.(null);
+        }
+      }
+    },
+    reset() {
+      seq++;
+      if (inFlight !== null) {
+        inFlight = null;
+        deps.onBusyChange?.(null);
+      }
+    },
+  };
 }

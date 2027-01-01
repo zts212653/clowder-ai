@@ -31,15 +31,15 @@ import { TopicWorkbenchPane } from "./TopicWorkbenchPane";
 import type { useAppModals } from "../../hooks/useAppModals";
 import type { useAppPreferences } from "../../hooks/useAppPreferences";
 import type { useCompanionAndExtras } from "../../hooks/useCompanionAndExtras";
+import { useFriendChatOpener } from "../../hooks/useFriendChatOpener";
 import type { DesktopMultiHostState } from "../../hooks/useDesktopMultiHost";
 import type { useDesktopWindowAndBadges } from "../../hooks/useDesktopWindowAndBadges";
-import type { useTopicActions } from "../../hooks/useTopicActions";
+import { createTopicPinMuteHandlers, type useTopicActions } from "../../hooks/useTopicActions";
 import type { useTopicStream } from "../../hooks/useTopicStream";
 import type { useTopicWorkbench } from "../../hooks/useTopicWorkbench";
 import type { useTopicWorktrees } from "../../hooks/useTopicWorktrees";
 import type { useWorkspaceData } from "../../hooks/useWorkspaceData";
 import { api, isSocialChatTopic, type Approval, type Topic, type Work } from "../../lib/api";
-import { toast } from "../../lib/toast";
 import { loopDraftText } from "../../lib/loopDraft";
 import { getTopicDraft, EMPTY_DRAFT, newTopicDraftKey, insertDraftInlineTokens, draftForCreatedTopic, recoverFailedSend, reportTopicRefreshFailure, updateTopicDraft } from "../../lib/draftStore";
 import { forgetSentDraft } from "../../lib/navHistory";
@@ -129,6 +129,7 @@ type SidebarSlotProps = Pick<
 > & {
   onTogglePin: (t: Topic) => Promise<void>;
   onToggleMuteTopic: (t: Topic) => Promise<void>;
+  onOpenFriendChat: (deviceId: string) => Promise<boolean>;
   locateTopicRef: React.MutableRefObject<LocateSidebarTopic | null>;
 };
 
@@ -177,6 +178,7 @@ function AppSidebarSlot({
   topHostSwitcher,
   onTogglePin,
   onToggleMuteTopic,
+  onOpenFriendChat,
   locateTopicRef,
 }: SidebarSlotProps) {
   const handlers = buildSidebarHandlers({ nav, workspace, extras });
@@ -210,7 +212,8 @@ function AppSidebarSlot({
         companion={extras.companion}
         companionTopic={companionTopic}
         onOpenCompanion={handlers.onOpenCompanion}
-        friends={extras.friendsSnapshot?.friends ?? []}
+        friends={extras.friendsSnapshot?.friends}
+        onOpenFriendChat={onOpenFriendChat}
         topicPendingCounts={windowState.topicPendingCounts}
         activeScheduleTopicIds={workspace.activeScheduleTopicIds}
         notificationsMuted={prefs.notificationPrefs.muted}
@@ -272,6 +275,8 @@ type SecondaryViewProps = Pick<
   onSocialChatSelected: () => void;
   onTogglePin: (t: Topic) => Promise<void>;
   onToggleMuteTopic: (t: Topic) => Promise<void>;
+  openingFriendDeviceId: string | null;
+  onOpenFriendChat: (deviceId: string) => Promise<boolean>;
 };
 
 function AppKnowledgeSecondaryView({
@@ -372,6 +377,7 @@ function AppSecondaryView(props: SecondaryViewProps) {
   const {
     nav, workspace, extras, workbench, actions,
     socialChatSlot, hideSocialRail, onSocialChatSelected, onTogglePin, onToggleMuteTopic,
+    openingFriendDeviceId, onOpenFriendChat,
   } = props;
   const jumpToTopic = (topicId: string, msgId?: string) => {
     nav.openTopicById(topicId);
@@ -424,12 +430,8 @@ function AppSecondaryView(props: SecondaryViewProps) {
           onMarkTopicRead={(t) => void workspace.handleMarkTopicRead(t)}
           onArchiveTopic={(t) => void actions.handleArchiveTopic(t)}
           onDeleteTopic={(t) => void actions.handleDeleteTopicPermanently(t.id)}
-          onOpenFriendTopic={async (deviceId) => {
-            const tp = await api.ensureFriendTopic(deviceId);
-            workspace.updateKnownTopic(tp);
-            await Promise.all([workspace.refreshTopics(), extras.refreshGroups()]);
-            nav.openTopicById(tp.id, tp);
-          }}
+          openingFriendDeviceId={openingFriendDeviceId}
+          onOpenFriendTopic={async (deviceId) => { await onOpenFriendChat(deviceId); }}
           onScoutInCompanion={async (promptText) => {
             let snap = extras.companion;
             if (!snap || !snap.config.topicId) {
@@ -635,42 +637,20 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
     if (prefs.sidebarCollapsed) prefs.setSidebarCollapsed(false);
     sidebarLocateRef.current?.(topic, mode);
   };
-  const handleTogglePin = async (t: Topic) => {
-    const notice = { id: "sidebar:pin-toggle", placement: "below-topbar" } as const;
-    try {
-      const updated = await api.updateTopic(t.id, { pinned: !t.pinned });
-      workspace.updateKnownTopic(updated);
-      await workspace.refreshTopics();
-      const isSocialChat = isSocialChatTopic(updated);
-      const title = updated.pinned ? L("已置顶", "Pinned") : L("已取消置顶", "Unpinned");
-      const label = updated.pinned && !isSocialChat ? L("去置顶区", "Go to Pinned") : L("定位", "Locate");
-      toast.dismiss(notice.id);
-      toast.success(title, {
-        ...notice,
-        durationMs: isSocialChat ? 2600 : 5200,
-        action: isSocialChat ? undefined : { label, onClick: () => locateInSidebar(updated) },
-      });
-    } catch {
-      toast.dismiss(notice.id);
-      toast.error(L("置顶操作失败，请重试", "Failed to update pin. Retry."), notice);
-    }
-  };
-  const handleToggleMuteTopic = async (t: Topic) => {
-    const notice = { id: "sidebar:mute-toggle", placement: "below-topbar" } as const;
-    try {
-      const updated = await api.updateTopic(t.id, { muted: !t.muted });
-      workspace.updateKnownTopic(updated);
-      toast.dismiss(notice.id);
-      toast.success(
-        updated.muted ? L("已开启消息免打扰", "Notifications muted") : L("已恢复消息提醒", "Notifications unmuted"),
-        { ...notice, durationMs: 2400 },
-      );
-    } catch (err) {
-      const fallback = L("免打扰设置失败，请重试", "Failed to update mute setting. Retry.");
-      toast.dismiss(notice.id);
-      toast.error(err instanceof Error && err.message ? err.message : fallback, notice);
-    }
-  };
+  const { openFriendChat, openingDeviceId: openingFriendDeviceId } = useFriendChatOpener({
+    L,
+    onOpened: async (tp, _requestHostId, isCurrent) => {
+      workspace.updateKnownTopic(tp);
+      await Promise.allSettled([workspace.refreshTopics(), extras.refreshGroups()]);
+      if (isCurrent()) nav.openTopicById(tp.id, tp);
+    },
+  });
+  const { handleTogglePin, handleToggleMuteTopic } = createTopicPinMuteHandlers({
+    updateKnownTopic: workspace.updateKnownTopic,
+    refreshTopics: workspace.refreshTopics,
+    locateInSidebar,
+    L,
+  });
 
   const renderTopicPane = (topic: Topic) => (
     <TopicWorkbenchPane
@@ -698,6 +678,8 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       onLocateTopic={nav.friendsOpen ? undefined : (target) => locateInSidebar(target, "exact")}
       onTogglePin={handleTogglePin}
       onToggleMute={handleToggleMuteTopic}
+      openingFriendDeviceId={openingFriendDeviceId}
+      onOpenFriendChat={openFriendChat}
       onChatCanvasMounted={nav.reportChatCanvasMounted}
       windowFocused={windowState.windowFocused}
       socialRailVisible={!hideSocialRail}
@@ -730,6 +712,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
           topHostSwitcher={topHostSwitcher}
           onTogglePin={handleTogglePin}
           onToggleMuteTopic={handleToggleMuteTopic}
+          onOpenFriendChat={openFriendChat}
           locateTopicRef={sidebarLocateRef}
         />
       )}
@@ -752,6 +735,8 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
             onSocialChatSelected={() => setNarrowSocialRailOpen(false)}
             onTogglePin={handleTogglePin}
             onToggleMuteTopic={handleToggleMuteTopic}
+            openingFriendDeviceId={openingFriendDeviceId}
+            onOpenFriendChat={openFriendChat}
           />
         ) : nav.resolvingTopic ? null : !nav.showDraftCanvas && activeTopic && !isSocialChatTopic(activeTopic) ? (
           renderTopicPane(activeTopic)

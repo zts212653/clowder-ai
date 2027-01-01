@@ -52,7 +52,8 @@ export interface MobileFriendsSheetProps {
   onGroupsSnapshotChange: (next: CatGroupSnapshot) => void;
   onTopicsChange: React.Dispatch<React.SetStateAction<Topic[]>>;
   onOpenTopic: (topicId: string) => void;
-  onOpenFriendTopic: (topic: Topic) => void;
+  onOpenFriendChat: (deviceId: string) => Promise<boolean>;
+  openingFriendDeviceId?: string | null;
   onOpenDevices: () => void;
   onRetryConnection: () => void;
   showToast: (msg: string) => void;
@@ -69,17 +70,17 @@ type ActiveDrawer =
   | { kind: "actions"; itemKey: string };
 
 function useMobileFriendsActions({
-  onFriendsSnapshotChange, onTopicsChange, onOpenTopic, onOpenFriendTopic, setDrawer, showToast, L,
+  onFriendsSnapshotChange, onTopicsChange, onOpenTopic, onOpenFriendChat, openingFriendDeviceId, setDrawer, showToast, L,
 }: {
   onFriendsSnapshotChange: (next: FriendsSnapshot) => void;
   onTopicsChange: React.Dispatch<React.SetStateAction<Topic[]>>;
   onOpenTopic: (topicId: string) => void;
-  onOpenFriendTopic: (topic: Topic) => void;
+  onOpenFriendChat: (deviceId: string) => Promise<boolean>;
+  openingFriendDeviceId?: string | null;
   setDrawer: (next: ActiveDrawer) => void;
   showToast: (msg: string) => void;
   L: (zh: string, en: string) => string;
 }) {
-  const [openingDeviceId, setOpeningDeviceId] = useState<string | null>(null);
   const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
 
@@ -88,16 +89,9 @@ function useMobileFriendsActions({
   }, [showToast, L]);
 
   const openFriendChat = useCallback(async (deviceId: string) => {
-    if (openingDeviceId) return;
-    setOpeningDeviceId(deviceId);
-    try {
-      const topic = await api.ensureFriendTopic(deviceId);
-      setDrawer(null);
-      onOpenFriendTopic(topic);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : L("打开对话失败", "Failed to open chat"));
-    } finally { setOpeningDeviceId(null); }
-  }, [openingDeviceId, onOpenFriendTopic, setDrawer, showToast, L]);
+    const ok = await onOpenFriendChat(deviceId);
+    if (ok) setDrawer(null);
+  }, [onOpenFriendChat, setDrawer]);
 
   const openConversation = useCallback((item: MobileSocialConversationItem) => {
     if (item.topicId) onOpenTopic(item.topicId);
@@ -176,7 +170,7 @@ function useMobileFriendsActions({
   }, [busyRequestId, onFriendsSnapshotChange, showToast, L]);
 
   return {
-    openingDeviceId, busyRequestId, actionBusy, copyText, openFriendChat, openConversation,
+    openingDeviceId: openingFriendDeviceId ?? null, busyRequestId, actionBusy, copyText, openFriendChat, openConversation,
     togglePin, applyMute, toggleRead, saveProfile,
     acceptRequest: (id: string) => void handleRequest(id, true),
     rejectRequest: (id: string) => void handleRequest(id, false),
@@ -473,12 +467,12 @@ export default function MobileFriendsSheet(props: MobileFriendsSheetProps) {
   const {
     activeHost, hostConnecting, hostDataLoading, hostConfirmedOffline, hostLoadError,
     agents, friendsSnapshot, groupsSnapshot, onFriendsSnapshotChange, onGroupsSnapshotChange,
-    onTopicsChange, onOpenTopic, onOpenFriendTopic, onOpenDevices, onRetryConnection, showToast,
+    onTopicsChange, onOpenTopic, onOpenFriendChat, openingFriendDeviceId, onOpenDevices, onRetryConnection, showToast,
   } = props;
   const { L, resolvedLocale } = useI18n();
   const { userProfile } = useUserProfile();
   const [drawer, setDrawer] = useState<ActiveDrawer>(null);
-  const actions = useMobileFriendsActions({ onFriendsSnapshotChange, onTopicsChange, onOpenTopic, onOpenFriendTopic, setDrawer, showToast, L });
+  const actions = useMobileFriendsActions({ onFriendsSnapshotChange, onTopicsChange, onOpenTopic, onOpenFriendChat, openingFriendDeviceId, setDrawer, showToast, L });
   const view = useMobileFriendsViewState(props);
 
   const incomingRequests = friendsSnapshot?.incomingRequests ?? [];
