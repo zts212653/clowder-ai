@@ -1,4 +1,9 @@
 export const TARGET_SAMPLE_RATE = 16000;
+const MIN_PREVIEW_SAMPLES = Math.round(0.3 * TARGET_SAMPLE_RATE);
+const CUT_MIN_SAMPLES = Math.round(6.5 * TARGET_SAMPLE_RATE);
+const CUT_MAX_SAMPLES = Math.round(8.0 * TARGET_SAMPLE_RATE);
+const CUT_WIN_SAMPLES = Math.round(0.1 * TARGET_SAMPLE_RATE);
+const WORKLET_CODE = `class P extends AudioWorkletProcessor{process(i){const c=i[0]?.[0];if(c)this.port.postMessage(c.slice());return true}}registerProcessor("clowder-pcm",P);`;
 
 export function encodeWavPcm16(samples: Float32Array, sampleRate = TARGET_SAMPLE_RATE): Blob {
   const buf = new ArrayBuffer(44 + samples.length * 2);
@@ -16,7 +21,83 @@ export function encodeWavPcm16(samples: Float32Array, sampleRate = TARGET_SAMPLE
   return new Blob([buf], { type: "audio/wav" });
 }
 
-export interface VoiceCaptureHandle { stop: () => Promise<Blob>; cancel: () => void; }
+export const silentWav = (seconds = 0.1): Blob =>
+  encodeWavPcm16(new Float32Array(Math.max(1, Math.round(seconds * TARGET_SAMPLE_RATE))), TARGET_SAMPLE_RATE);
+
+export function downsampleMono(input: Float32Array, fromRate: number, toRate = TARGET_SAMPLE_RATE): Float32Array {
+  if (fromRate === toRate || input.length === 0) return input.slice();
+  const ratio = fromRate / toRate;
+  const outLen = Math.max(1, Math.round(input.length / ratio));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const idx = Math.min(input.length - 1, Math.floor(pos));
+    const next = Math.min(input.length - 1, idx + 1);
+    const frac = pos - idx;
+    out[i] = input[idx] + (input[next] - input[idx]) * frac;
+  }
+  return out;
+}
+
+export function findCutIndex(
+  samples: Float32Array,
+  minSamples = CUT_MIN_SAMPLES,
+  maxSamples = CUT_MAX_SAMPLES,
+  winSamples = CUT_WIN_SAMPLES,
+): number {
+  if (samples.length < maxSamples) return 0;
+  const step = Math.max(1, Math.floor(winSamples / 2));
+  let bestIdx = maxSamples;
+  let bestEnergy = Infinity;
+  for (let start = minSamples; start + winSamples <= maxSamples; start += step) {
+    let e = 0;
+    for (let j = start; j < start + winSamples; j++) e += samples[j] * samples[j];
+    if (e < bestEnergy) { bestEnergy = e; bestIdx = start + Math.floor(winSamples / 2); }
+  }
+  return bestIdx;
+}
+
+export class SegmentBuffer {
+  private chunks: Float32Array[] = [];
+  private total = 0;
+  push(pcm: Float32Array): void { if (pcm.length > 0) { this.chunks.push(pcm); this.total += pcm.length; } }
+  private merge(): Float32Array {
+    if (this.chunks.length === 1) return this.chunks[0];
+    const out = new Float32Array(this.total);
+    let off = 0;
+    for (const c of this.chunks) { out.set(c, off); off += c.length; }
+    this.chunks = [out];
+    return out;
+  }
+  snapshot(): Blob | null {
+    return this.total < MIN_PREVIEW_SAMPLES ? null : encodeWavPcm16(this.merge(), TARGET_SAMPLE_RATE);
+  }
+  takeSealed(): Blob | null {
+    if (this.total < CUT_MAX_SAMPLES) return null;
+    const merged = this.merge();
+    const cut = findCutIndex(merged);
+    if (cut <= 0) return null;
+    const head = merged.subarray(0, cut);
+    const tail = merged.slice(cut);
+    this.chunks = tail.length > 0 ? [tail] : [];
+    this.total = tail.length;
+    return encodeWavPcm16(head, TARGET_SAMPLE_RATE);
+  }
+  flush(): Blob | null {
+    if (this.total === 0) return null;
+    const wav = encodeWavPcm16(this.merge(), TARGET_SAMPLE_RATE);
+    this.chunks = []; this.total = 0;
+    return wav;
+  }
+}
+
+export interface VoiceCaptureHandle {
+  snapshotSegment: () => Blob | null;
+  takeSealedSegment: () => Blob | null;
+  stop: () => Promise<Blob | null>;
+  cancel: () => void;
+}
+
 const abortErr = () => new DOMException("Aborted", "AbortError");
 
 export async function startVoiceCapture(opts: {
@@ -28,69 +109,60 @@ export async function startVoiceCapture(opts: {
   if (opts.signal.aborted) { for (const t of stream.getTracks()) t.stop(); throw abortErr(); }
 
   let ctx: AudioContext | null = null;
-  let recorder: MediaRecorder;
-  let analyser: AnalyserNode;
-  let bins: Uint8Array<ArrayBuffer>;
-  const chunks: Blob[] = [];
+  let node: AudioWorkletNode | null = null;
+  let gain: GainNode | null = null;
+  const seg = new SegmentBuffer();
   let maxTimer = 0, tracksStopped = false, ctxClosed = false;
 
   const stopTracks = () => {
     if (tracksStopped) return;
     tracksStopped = true;
     if (maxTimer) { window.clearTimeout(maxTimer); maxTimer = 0; }
+    if (node) { node.port.onmessage = null; try { node.disconnect(); } catch { /* noop */ } }
+    if (gain) { try { gain.disconnect(); } catch { /* noop */ } }
     for (const t of stream.getTracks()) t.stop();
   };
   const closeCtx = () => { if (!ctxClosed && ctx) { ctxClosed = true; void ctx.close().catch(() => {}); } };
-  const onAbort = () => { stopTracks(); if (recorder && recorder.state !== "inactive") recorder.stop(); closeCtx(); };
+  const onAbort = () => { stopTracks(); closeCtx(); };
   const cleanupAll = () => { opts.signal.removeEventListener("abort", onAbort); stopTracks(); closeCtx(); };
 
   try {
     ctx = new AudioContext();
+    const blobUrl = URL.createObjectURL(new Blob([WORKLET_CODE], { type: "application/javascript" }));
+    try { await ctx.audioWorklet.addModule(blobUrl); } finally { URL.revokeObjectURL(blobUrl); }
+    if (opts.signal.aborted) throw abortErr();
     const src = ctx.createMediaStreamSource(stream);
-    analyser = ctx.createAnalyser();
-    analyser.fftSize = 256;
-    src.connect(analyser);
-    bins = new Uint8Array(analyser.frequencyBinCount);
-    recorder = new MediaRecorder(stream);
-    recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) chunks.push(e.data);
+    node = new AudioWorkletNode(ctx, "clowder-pcm");
+    gain = ctx.createGain();
+    gain.gain.value = 0;
+    const rate = ctx.sampleRate;
+    node.port.onmessage = (ev: MessageEvent<Float32Array>) => {
       if (tracksStopped) return;
-      analyser.getByteTimeDomainData(bins);
+      const pcm = downsampleMono(ev.data, rate, TARGET_SAMPLE_RATE);
+      seg.push(pcm);
       let sum = 0;
-      for (let i = 0; i < bins.length; i++) { const d = (bins[i] - 128) / 128; sum += d * d; }
-      opts.onLevel(Math.min(1, Math.sqrt(sum / bins.length) * 3.5));
+      for (let i = 0; i < pcm.length; i++) sum += pcm[i] * pcm[i];
+      opts.onLevel(Math.min(1, Math.sqrt(sum / Math.max(1, pcm.length)) * 3.5));
     };
+    src.connect(node);
+    node.connect(gain);
+    gain.connect(ctx.destination);
     opts.signal.addEventListener("abort", onAbort, { once: true });
-    recorder.start(100);
   } catch (err) { cleanupAll(); throw err; }
 
   if (opts.signal.aborted) { onAbort(); cleanupAll(); throw abortErr(); }
   maxTimer = window.setTimeout(opts.onAutoStop, opts.maxDurationMs);
 
   return {
+    snapshotSegment: () => seg.snapshot(),
+    takeSealedSegment: () => seg.takeSealed(),
     cancel() { onAbort(); cleanupAll(); },
     async stop() {
       try {
-        await new Promise<void>((res) => {
-          if (recorder.state === "inactive") return res();
-          recorder.addEventListener("stop", () => res(), { once: true });
-          recorder.stop();
-        });
-        // Release microphone hardware and animation loop BEFORE decoding/resampling.
+        // Release microphone hardware BEFORE returning unsealed tail segment.
         stopTracks();
         if (opts.signal.aborted) throw abortErr();
-        const raw = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-        const decoded = await ctx!.decodeAudioData(await raw.arrayBuffer());
-        if (opts.signal.aborted) throw abortErr();
-        const targetLen = Math.max(1, Math.round(decoded.duration * TARGET_SAMPLE_RATE));
-        const off = new OfflineAudioContext(1, targetLen, TARGET_SAMPLE_RATE);
-        const bufSrc = off.createBufferSource();
-        bufSrc.buffer = decoded;
-        bufSrc.connect(off.destination);
-        bufSrc.start(0);
-        const rendered = await off.startRendering();
-        if (opts.signal.aborted) throw abortErr();
-        return encodeWavPcm16(rendered.getChannelData(0), TARGET_SAMPLE_RATE);
+        return seg.flush();
       } finally { cleanupAll(); }
     },
   };

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { encodeWavPcm16, TARGET_SAMPLE_RATE } from "../src/lib/voiceAudio.ts";
+import { downsampleMono, encodeWavPcm16, findCutIndex, SegmentBuffer, silentWav, TARGET_SAMPLE_RATE } from "../src/lib/voiceAudio.ts";
 
 describe("encodeWavPcm16", () => {
   it("writes a valid 44-byte RIFF/WAVE 16kHz mono PCM16 header and clamps samples", async () => {
@@ -25,5 +25,43 @@ describe("encodeWavPcm16", () => {
     assert.equal(view.getInt16(44, true), -32768);
     assert.equal(view.getInt16(48, true), 0);
     assert.equal(view.getInt16(52, true), 32767);
+  });
+});
+
+describe("voiceAudio live helpers", () => {
+  it("silentWav emits 16kHz zero-sample PCM16 WAV", async () => {
+    const wav = silentWav(0.1);
+    assert.equal(wav.size, 44 + 1600 * 2);
+    const view = new DataView(await wav.arrayBuffer());
+    assert.equal(view.getUint32(24, true), 16000);
+    assert.equal(view.getInt16(44, true), 0);
+  });
+
+  it("downsampleMono resamples 48kHz to 16kHz", () => {
+    const out = downsampleMono(new Float32Array(4800).fill(0.25), 48000, 16000);
+    assert.equal(out.length, 1600);
+    assert.ok(Math.abs(out[800] - 0.25) < 1e-5);
+  });
+
+  it("findCutIndex picks quietest 100ms window in [6.5s, 8.0s]", () => {
+    const buf = new Float32Array(8 * 16000).fill(0.5);
+    buf.fill(0, 7 * 16000, 7.2 * 16000);
+    const cut = findCutIndex(buf);
+    assert.ok(cut >= 7 * 16000 && cut <= 7.2 * 16000, `cut=${cut}`);
+  });
+
+  it("SegmentBuffer gates preview <0.3s and preserves tail on seal/flush", () => {
+    const seg = new SegmentBuffer();
+    seg.push(new Float32Array(4000));
+    assert.equal(seg.snapshot(), null);
+    seg.push(new Float32Array(2000));
+    assert.equal(seg.snapshot()?.size, 44 + 6000 * 2);
+    assert.equal(seg.takeSealed(), null);
+    seg.push(new Float32Array(8 * 16000));
+    const sealed = seg.takeSealed();
+    assert.ok(sealed && sealed.size > 44 + 6.5 * 16000 * 2 && sealed.size <= 44 + 8 * 16000 * 2);
+    const tail = seg.flush();
+    assert.ok(tail && tail.size > 44);
+    assert.equal(seg.flush(), null);
   });
 });
