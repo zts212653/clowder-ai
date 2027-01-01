@@ -369,7 +369,7 @@ function LedgerTableRow({
         <td className="is-num">{fmtNum(row.outputTokens)}</td>
         <td className="is-num" style={{ whiteSpace: "nowrap" }}>
           {fmtDuration(row.durationMs)}
-          {row.tps > 0 && <span style={{ color: "var(--ink-3)", marginLeft: 5 }}>{row.tps}t/s</span>}
+          {row.tps > 0 && <span style={{ color: "var(--ink-3)", marginLeft: 4 }}>{row.tps}t/s</span>}
         </td>
         <td className="is-num" style={{ fontWeight: 500 }}>
           {fmtMoney(row.costUsd, currency, usdToCny)}

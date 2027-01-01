@@ -338,7 +338,7 @@ export function WorkCardThumbnail({ work }: { work: Work }) {
       </div>
       <span
         style={{
-          fontSize: "0.82143rem",
+          fontSize: "var(--text-sm)",
           color: "var(--ink-3)",
           display: "inline-flex",
           alignItems: "center",

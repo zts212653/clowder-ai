@@ -246,7 +246,7 @@ function MemberDetailPanel({
               {L("已从默认成员中隐藏：", "Hidden from default members: ")}
               {hint || selectedAgent.runtimeUnavailableReason || L("未登录或缺少有效凭证", "Not signed in or missing valid credentials")}
             </span>
-            <span style={{ display: "flex", gap: 10 }}>
+            <span style={{ display: "flex", gap: 8 }}>
               {hint && (
                 <button type="button" className="btn btn-sm subtle" disabled={scanning}
                   onClick={() => void refreshHarnessesThenNotify(() => loadHarnesses(true), onAgentsChanged)}>

@@ -324,7 +324,7 @@ function RouteInlineEditor({
         />
       )}
       {(hint || (currentHarness?.id === "deepseek" && currentHarness.authStatus === "logged_out")) && (
-        <div className="acct-quota-hint" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div className="acct-quota-hint" style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span style={{ minWidth: 0, flex: 1, overflowWrap: "anywhere" }}>
             {hint || L("未检测到本机模型或服务商", "No local model or provider detected")}
           </span>

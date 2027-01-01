@@ -5,7 +5,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 18px 14px;
+  padding: 16px;
   background: rgba(34, 24, 17, 0.58);
   overflow-y: auto;
   overflow-x: hidden;
@@ -60,8 +60,8 @@
   flex-direction: column;
   align-items: center;
   width: min(92vw, 372px);
-  padding: 18px 18px 20px;
-  border-radius: 22px;
+  padding: 16px;
+  border-radius: var(--r-lg);
   background: radial-gradient(ellipse at 50% 42%, #fffcf6 0%, #fcf7ec 55%, #f4eddd 100%);
   box-shadow: 0 22px 54px rgba(24, 16, 10, 0.34);
   overflow: hidden;
@@ -81,7 +81,7 @@
 
 .ia-making-caption {
   margin: 8px 0 0;
-  font-size: 0.93rem;
+  font-size: var(--text-md);
   font-weight: 500;
   color: #775d47;
   letter-spacing: 0.4px;
@@ -105,7 +105,7 @@
   background: #fffdf6;
   border: 1px solid rgba(53, 96, 82, 0.22);
   color: #2f5548;
-  font-size: 0.89rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   box-shadow: 0 6px 18px rgba(28, 19, 12, 0.2);
 }
@@ -147,10 +147,10 @@
 
 .ia-flip-hint {
   margin: 12px 0 0;
-  padding: 4px 11px;
+  padding: 4px 12px;
   border-radius: 999px;
   background: rgba(34, 24, 17, 0.48);
-  font-size: 0.86rem;
+  font-size: var(--text-sm);
   color: #fffaf0;
   text-align: center;
 }
@@ -169,12 +169,12 @@
   justify-content: center;
   gap: 6px;
   height: 38px;
-  padding: 0 14px;
+  padding: 0 16px;
   border: 1px solid rgba(255, 250, 240, 0.22);
   border-radius: 999px;
   background: rgba(255, 252, 245, 0.94);
   color: #4a3425;
-  font-size: 0.93rem;
+  font-size: var(--text-md);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;

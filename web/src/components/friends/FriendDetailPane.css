@@ -569,9 +569,9 @@
 
 .fd-note-foot {
   position: absolute;
-  left: 11px;
-  right: 11px;
-  bottom: 5px;
+  left: 12px;
+  right: 12px;
+  bottom: 4px;
   display: flex;
   align-items: center;
   justify-content: space-between;

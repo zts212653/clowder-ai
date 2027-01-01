@@ -435,7 +435,7 @@ export function CompanionReadDetail({
       </div>
       <div className="comp-read-detail-body">
         {headerTitle && <div className="comp-read-detail-title">{headerTitle}</div>}
-        <div className="comp-read-meta" style={headerTitle ? { marginTop: -6 } : undefined}>
+        <div className="comp-read-meta" style={headerTitle ? { marginTop: -8 } : undefined}>
           <span>{formatReadSource(capture.source, L)}</span>
           <span>·</span>
           <span>{formatRelativeTime(capture.createdAt, resolvedLocale)}</span>

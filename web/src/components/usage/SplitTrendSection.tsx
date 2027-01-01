@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Agent, UsageLedgerResponse } from "../../lib/api";
+import { getFonts, subscribeFonts } from "../../lib/fontPrefs";
 import { useI18n } from "../../lib/i18n";
 import {
   bucketTime,
@@ -243,7 +244,13 @@ export function SplitTrendSection({
   );
   const format = (v: number) => (metric === "cost" ? fmtMoney(v, currency, usdToCny) : metric === "tokens" ? fmtNum(v) : fmtExact(v));
   const axis = (v: number) => (metric === "cost" ? format(v) : fmtNum(v));
-  const left = Math.max(42, ...ticks.map((t) => axis(t).length * 7 + 10));
+  const fonts = useSyncExternalStore(subscribeFonts, getFonts, getFonts);
+  const [tickWidth, setTickWidth] = useState(0);
+  useLayoutEffect(() => {
+    const labels = plot.current!.querySelectorAll<SVGTextElement>('text[text-anchor="end"]');
+    setTickWidth(Math.max(0, ...Array.from(labels, (label) => label.getComputedTextLength())));
+  }, [ticks, metric, currency, usdToCny, fonts]);
+  const left = Math.max(42, tickWidth + 14);
   const width = Math.max(1, size.width - left - 6);
   const bottom = Math.max(10, size.height - 22);
   const slot = width / buckets.length;

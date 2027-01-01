@@ -74,7 +74,7 @@
 .data-table-item {
   height: 30px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -191,7 +191,7 @@
   gap: 6px;
   height: 28px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   color: var(--ink-strong);
   max-width: 240px;
 }
@@ -286,7 +286,7 @@
 .data-col-check-row {
   height: 28px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -804,7 +804,7 @@ table.data-grid tbody td:last-child { padding-right: 16px; }
   width: 100%;
   border-collapse: collapse;
   font-size: var(--text-sm);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   overflow: hidden;
   border: 1px solid var(--hairline);
 }
@@ -879,7 +879,7 @@ table.data-grid tbody td:last-child { padding-right: 16px; }
 .data-pager-btn {
   height: 24px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   font-size: var(--text-sm);
   color: var(--ink-2);
   background: var(--subtle);
