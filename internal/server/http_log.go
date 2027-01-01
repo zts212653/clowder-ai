@@ -160,7 +160,7 @@ func httpLogMiddleware(next http.Handler) http.Handler {
 					"contentLength", r.ContentLength,
 					"dur", dur,
 				)
-			} else if dur >= slowHTTPThreshold && !isLongLivedHTTPPath(r.URL.Path) {
+			} else if dur >= slowHTTPThreshold && cw.status != http.StatusPartialContent && !isLongLivedHTTPPath(r.URL.Path) {
 				applog.Warn("http", "request.slow",
 					"method", r.Method,
 					"path", r.URL.Path,

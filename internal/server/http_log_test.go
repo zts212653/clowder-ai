@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 )
@@ -59,6 +61,28 @@ func TestHTTPLogMiddlewareCaptures5xxAndPanicSkips2xx(t *testing.T) {
 	if !strings.Contains(buf.String(), "ERR [http] panic method=GET path=/boom") || !strings.Contains(buf.String(), "unexpected nil pointer") {
 		t.Fatalf("unexpected panic log: %s", buf.String())
 	}
+
+	// Slow 200 logs request.slow; slow 206 partial content stays silent.
+	synctest.Test(t, func(t *testing.T) {
+		mux.HandleFunc("/slow-200", func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(slowHTTPThreshold)
+			w.WriteHeader(http.StatusOK)
+		})
+		mux.HandleFunc("/slow-206", func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(slowHTTPThreshold)
+			w.WriteHeader(http.StatusPartialContent)
+		})
+		buf.Reset()
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/slow-200", nil))
+		if !strings.Contains(buf.String(), "WRN [http] request.slow") {
+			t.Fatalf("expected slow warn for 200, got: %s", buf.String())
+		}
+		buf.Reset()
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/slow-206", nil))
+		if strings.Contains(buf.String(), "request.slow") {
+			t.Fatalf("206 partial content should not log request.slow, got: %s", buf.String())
+		}
+	})
 }
 
 func TestWriteErrMapsCanceled5xxTo499WithoutAffectingTimeoutOr4xx(t *testing.T) {
