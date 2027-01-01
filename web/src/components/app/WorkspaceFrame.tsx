@@ -24,7 +24,7 @@ export function WorkspaceFrame({ className, children }: { className: string; chi
       data-topics-open={enabled && open ? "" : undefined}
       onClick={enabled && open ? (event) => {
         if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
-        if (event.target.closest(".topic-row, .sb-new-topic-btn, .sb-partner-hit, .nav-rail-btn")) {
+        if (event.target.closest(".topic-row, .sb-new-topic-btn, .sb-partner-hit, .nav-rail-btn:not(.nav-rail-locate)")) {
           setOpen(false);
         }
       } : undefined}

@@ -241,28 +241,28 @@ button.crumb-friend-btn:hover:not(:disabled) .crumb-friend-arrow {
 }
 
 /* Allow a crowded toolbar to wrap as a unit before it squeezes out the title. */
-.chat-topbar:has(.chat-locate-btn, .title-input.is-editing) {
+.chat-topbar:has(.crumb-repo-wrap) {
   flex-wrap: wrap;
   row-gap: 0;
 }
 
-.chat-topbar-left:has(.chat-locate-btn, .title-input.is-editing) {
-  flex-basis: min(12rem, 100%);
+.chat-topbar-left:has(.crumb-repo-wrap) {
+  flex-basis: min(10rem, 100%);
   flex-wrap: wrap;
   column-gap: 12px;
   min-height: 36px;
 }
 
 /* Extra breadcrumbs need more room before the toolbar wraps. */
-.chat-topbar-left:has(.chat-locate-btn, .title-input.is-editing):has(.lineage-trigger, .crumb-friend-btn, .crumb-remote-host, .status-tag) {
-  flex-basis: min(19rem, 100%);
+.chat-topbar-left:has(.crumb-repo-wrap):has(.lineage-trigger, .crumb-friend-btn, .crumb-remote-host, .status-tag) {
+  flex-basis: min(17rem, 100%);
 }
 
-.crumb-remote-host + .crumb-wrap:has(.chat-locate-btn, .title-input.is-editing) {
-  flex-basis: min(22rem, 100%);
+.crumb-remote-host + .crumb-wrap:has(.crumb-repo-wrap) {
+  flex-basis: min(20rem, 100%);
 }
 
-.chat-topbar-left:has(.chat-locate-btn, .title-input.is-editing) + .chat-topbar-right {
+.chat-topbar-left:has(.crumb-repo-wrap) + .chat-topbar-right {
   margin-left: auto;
   min-height: 36px;
 }
@@ -287,7 +287,7 @@ button.crumb-friend-btn:hover:not(:disabled) .crumb-friend-arrow {
 
 /* While the project name is shown, a long title must not squeeze its button under the separator. */
 @container chat-topbar (width > 560px) {
-  .crumb-wrap:has(.chat-locate-btn) .crumb-repo-wrap {
+  .chat-topbar .crumb-repo-wrap {
     min-width: 5em;
   }
 }
@@ -325,41 +325,6 @@ button.crumb-friend-btn:hover:not(:disabled) .crumb-friend-arrow {
   .chat-topbar:has(.lineage-trigger) .status-tag-dismiss-btn span,
   .chat-topbar:has(.lineage-trigger) :is(.status-tag-jump, .status-tag-label) span:not(.dot) {
     display: none;
-  }
-}
-
-/* Keep the folder, title and target within the uncovered edge of the chat. */
-@container chat-topbar (max-width: 216px) {
-  .chat-topbar-left:has(.chat-locate-btn) .crumb-remote-host {
-    max-width: 56px;
-  }
-
-  .crumb-wrap:has(.chat-locate-btn) {
-    display: grid;
-    /* Only 76px may be visible. Start the title below the folder and wrap extra controls. */
-    grid-template-columns: [folder title] 32px 28px;
-    margin-left: -16px;
-  }
-
-  /* In browsers the sidebar toggle occupies the first cell. */
-  .island-lead ~ * .crumb-wrap:has(.chat-locate-btn) {
-    grid-template-columns: [title] 32px [folder] 28px;
-    grid-template-rows: 36px auto;
-    margin-left: -32px;
-  }
-
-  .crumb-wrap:has(.chat-locate-btn) > .crumb-sep {
-    display: none;
-  }
-
-  .crumb-wrap:has(.chat-locate-btn) .crumb-repo-wrap {
-    grid-column: folder;
-    margin-left: 0;
-  }
-
-  .crumb-wrap:has(.chat-locate-btn) .title-btn {
-    grid-column: title;
-    padding-inline: 0;
   }
 }
 

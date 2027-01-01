@@ -13,6 +13,7 @@ import type { useAppModals } from "../../hooks/useAppModals";
 import type { useAppPreferences } from "../../hooks/useAppPreferences";
 import type { useCompanionAndExtras } from "../../hooks/useCompanionAndExtras";
 import { useFriendChatOpener } from "../../hooks/useFriendChatOpener";
+import { useLocateTopic } from "../../hooks/useLocateTopic";
 import type { PreferredSocialThreadHint } from "../../hooks/useSocialThreadPane";
 import type { DesktopMultiHostState } from "../../hooks/useDesktopMultiHost";
 import type { useDesktopWindowAndBadges } from "../../hooks/useDesktopWindowAndBadges";
@@ -21,7 +22,7 @@ import type { useTopicStream } from "../../hooks/useTopicStream";
 import type { useTopicWorkbench } from "../../hooks/useTopicWorkbench";
 import type { useTopicWorktrees } from "../../hooks/useTopicWorktrees";
 import type { useWorkspaceData } from "../../hooks/useWorkspaceData";
-import { api, isSocialChatTopic, type Approval, type Topic, type Work } from "../../lib/api";
+import { api, isCompanionDailyTopic, isSocialChatTopic, type Approval, type Topic, type Work } from "../../lib/api";
 import { loopDraftText } from "../../lib/loopDraft";
 import {
   EMPTY_DRAFT,
@@ -247,7 +248,10 @@ function AppNavRailSlot({
   extras,
   multiHost,
   inboxPendingCount,
-}: Pick<AppWorkspaceShellProps, "nav" | "workspace" | "prefs" | "modals" | "extras" | "multiHost" | "inboxPendingCount">) {
+  onLocateTopic,
+}: Pick<AppWorkspaceShellProps, "nav" | "workspace" | "prefs" | "modals" | "extras" | "multiHost" | "inboxPendingCount"> & {
+  onLocateTopic?: () => void;
+}) {
   const toggleView = (active: boolean, open: () => void) =>
     active ? nav.returnToChatView() : open();
 
@@ -289,6 +293,7 @@ function AppNavRailSlot({
       onOpenPluginSlot={(slot) =>
         toggleView(nav.activeSidebarSlot?.key === slot.key, () => nav.openPluginSlot(slot.key))
       }
+      onLocateTopic={onLocateTopic}
       onOpenSettings={() => {
         if (multiHost.isRestrictedRemote) {
           multiHost.openLocalDevicesSettings(() => modals.openSettingsTab("devices"));
@@ -396,6 +401,14 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
     if (prefs.sidebarCollapsed) prefs.setSidebarCollapsed(false);
     sidebarLocateRef.current?.(topic, mode);
   };
+  const topicWithRow =
+    nav.chatViewActive && !nav.showDraftCanvas && !isSocialChatTopic(activeTopic) &&
+    !isCompanionDailyTopic(activeTopic, extras.companion?.config.topicId)
+      ? activeTopic
+      : null;
+  const onLocateTopic = useLocateTopic({
+    topic: topicWithRow, workspace, prefs, locate: (topic) => locateInSidebar(topic, "exact"),
+  });
   const [preferredThreadHint, setPreferredThreadHint] = useState<PreferredSocialThreadHint | null>(null);
   const threadHintSeqRef = useRef(0);
   const { openFriendChat, openingDeviceId: openingFriendDeviceId } = useFriendChatOpener({
@@ -440,7 +453,6 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       openTopicById={nav.openTopicById}
       openWorkLibrary={nav.openWorkLibrary}
       onOpenTopic={onOpenTopic}
-      onLocateTopic={nav.friendsOpen ? undefined : (target) => locateInSidebar(target, "exact")}
       onTogglePin={handleTogglePin}
       onToggleMute={handleToggleMuteTopic}
       openingFriendDeviceId={openingFriendDeviceId}
@@ -463,7 +475,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
 
   return (
     <WorkspaceFrame className="app-shell">
-      <AppNavRailSlot {...props} />
+      <AppNavRailSlot {...props} onLocateTopic={onLocateTopic} />
 
       {!nav.friendsOpen && (
         <AppSidebarSlot

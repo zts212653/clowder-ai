@@ -5,6 +5,7 @@ import {
   Clock,
   Database,
   Layers,
+  LocateFixed,
   Puzzle,
   Settings,
   Users,
@@ -57,6 +58,7 @@ interface NavRailProps {
   onOpenSchedules: () => void;
   onOpenFriends?: () => void;
   onOpenPluginSlot?: (slot: ActivePluginSlot) => void;
+  onLocateTopic?: () => void;
   onOpenSettings: () => void;
 }
 
@@ -282,6 +284,7 @@ export function NavRail(props: NavRailProps) {
   const {
     settingsOpen = false,
     cliUpdatableCount = 0,
+    onLocateTopic,
     onOpenSettings,
   } = props;
   const pluginSlots = usePluginSlots("sidebar_nav");
@@ -297,6 +300,18 @@ export function NavRail(props: NavRailProps) {
       />
 
       <div className="nav-rail-bottom">
+        {onLocateTopic && (
+          <button
+            type="button"
+            className="nav-rail-btn nav-rail-locate"
+            title={L("在侧栏定位当前话题", "Reveal current topic in sidebar")}
+            aria-label={L("在侧栏定位当前话题", "Reveal current topic in sidebar")}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onLocateTopic}
+          >
+            <LocateFixed size={16} strokeWidth={1.85} aria-hidden="true" />
+          </button>
+        )}
         <button
           type="button"
           className={`nav-rail-btn${settingsOpen ? " is-selected" : ""}`}
