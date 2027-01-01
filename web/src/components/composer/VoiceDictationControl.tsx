@@ -19,10 +19,14 @@ const localSpeechActive = () => !relayClient.isRemoteMode() && getActivePlugins(
 const SPEECH_DEPS: DictationDeps = {
   status: (signal) => req<SpeechStatus>("/api/v1/speech/status", { signal }, ""),
   prepare: (method, signal) => req<SpeechStatus>("/api/v1/speech/prepare", { method, signal }, ""),
-  transcribe: async (wav, signal, timeoutMs = 120000) =>
-    ((await req<{ text?: string }>("/api/v1/speech/transcribe", {
-      method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav, signal, timeoutMs,
-    }, "")).text ?? "").trim(),
+  transcribe: async (wav, signal, timeoutMs = 120000) => {
+    const { withAbortTimeout } = await import("../../lib/voiceAudio");
+    return withAbortTimeout(signal, timeoutMs, (requestSignal) =>
+      req<{ text?: string }>("/api/v1/speech/transcribe", {
+        method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav, signal: requestSignal,
+      }, "").then((res) => (res.text ?? "").trim()),
+    );
+  },
   loadAudio: () => import("../../lib/voiceAudio"),
 };
 
@@ -33,6 +37,7 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
   const hasSpeech = useSyncExternalStore(subscribeActivePlugins, localSpeechActive);
   const [snap, setSnap] = useState<DictationState>(IDLE_DICTATION);
   const micBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previewBodyRef = useRef<HTMLDivElement | null>(null);
   const barsRef = useRef<(SVGRectElement | null)[]>([]);
   const scope = `${draftKey}\0${topicId ?? ""}`;
   const micSupported = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
@@ -63,6 +68,10 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
 
   const [session] = useState(() => createVoiceSession(() => rtRef.current, SPEECH_DEPS));
 
+  useEffect(() => {
+    const el = previewBodyRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [snap.committedText, snap.activeText]);
   useEffect(() => () => session.cancel(), [session, scope]);
   useEffect(() => {
     if (!hasSpeech) session.cancel({ clearError: true, clearStatus: true });
@@ -108,7 +117,7 @@ export function VoiceDictationControl({ draftKey, topicId, onInsertText }: {
         <VoiceGuidePopover status={snap.status} label={label} error={snap.error} L={L}
           onCancel={() => session.cancel({ clearError: true })} onPrepare={handlePrepare} />
       )}
-      <VoiceStatusStrip snap={snap} label={label} barsRef={barsRef} L={L} inBox={inBox}
+      <VoiceStatusStrip snap={snap} label={label} barsRef={barsRef} previewBodyRef={previewBodyRef} L={L} inBox={inBox}
         onClearError={session.clearFeedback} onRetry={() => void session.start(micSupported)}
         onCancel={() => session.cancel()} onFinish={() => void session.finish()} />
     </>
@@ -150,9 +159,11 @@ function VoiceGuidePopover({ status, label, error, L, onCancel, onPrepare }: {
   );
 }
 
-function VoiceStatusStrip({ snap, label, barsRef, L, inBox, onClearError, onRetry, onCancel, onFinish }: {
+function VoiceStatusStrip({ snap, label, barsRef, previewBodyRef, L, inBox, onClearError, onRetry, onCancel, onFinish }: {
   snap: DictationState; label: string;
-  barsRef: React.MutableRefObject<(SVGRectElement | null)[]>; L: LocalizeFn; inBox: (node: ReactNode) => ReactNode;
+  barsRef: React.MutableRefObject<(SVGRectElement | null)[]>;
+  previewBodyRef: React.MutableRefObject<HTMLDivElement | null>;
+  L: LocalizeFn; inBox: (node: ReactNode) => ReactNode;
   onClearError: () => void; onRetry: () => void; onCancel: () => void; onFinish: () => void;
 }) {
   const { phase, showStarting, error, notice, committedText, activeText, elapsed, status } = snap;
@@ -187,7 +198,7 @@ function VoiceStatusStrip({ snap, label, barsRef, L, inBox, onClearError, onRetr
     <div className="voice-stack">
       <div className="voice-preview" role="region" aria-label={L("听写预览", "Dictation preview")}>
         <div className="voice-preview-head">{phase === "transcribing" ? L("听写内容（已关麦，待填入）", "Dictation captured (inserting soon)") : L("听写内容（待确认，不改草稿）", "Dictation preview (draft unchanged)")}</div>
-        <div className="voice-preview-body" aria-live="polite">
+        <div ref={previewBodyRef} className="voice-preview-body" aria-live="polite">
           {hasText ? <>{committedText && <span>{committedText}</span>}{activeText && <span className="voice-preview-active">{needsSpaceBetween(committedText, activeText) ? ` ${activeText}` : activeText}</span>}</>
             : <span className="voice-preview-empty">{phase === "transcribing" ? L("正在整理最后一段文字…", "Finishing last segment…") : L("正在聆听，可直接开口或随时点完成…", "Listening — speak now or click Finish anytime…")}</span>}
         </div>

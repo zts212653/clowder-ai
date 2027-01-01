@@ -181,5 +181,25 @@ describe("voiceDictationSession", () => {
     await denied.start(true);
     assert.equal(denied.getState().phase, "idle");
     assert.match(denied.getState().error, /麦克风权限被拒/);
+
+    const timedOut = createVoiceSession(
+      () => makeRuntime(),
+      baseDeps({
+        previewDelayMs: 5000,
+        transcribe: async () => {
+          const err = new Error("timed out");
+          err.name = "TimeoutError";
+          throw err;
+        },
+        loadAudio: async () => ({
+          silentWav: () => blob("silent"),
+          startVoiceCapture: async () => ({ ...noopCapture(), stop: async () => blob("tail") }),
+        }),
+      }),
+    );
+    await timedOut.start(true);
+    await timedOut.finish();
+    assert.equal(timedOut.getState().phase, "idle");
+    assert.match(timedOut.getState().error, /语音转写超时/);
   });
 });

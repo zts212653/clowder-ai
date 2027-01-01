@@ -213,7 +213,13 @@ async function finishSession(ctx: SessionCtx) {
     else emit(ctx, { notice: ctx.rt().L("未听清语音，草稿未改动", "No speech detected; draft unchanged") });
   } catch (e) {
     if (isAlive(ctx, run) && (e as Error).name !== "AbortError") {
-      emit(ctx, { error: (e as Error).message || ctx.rt().L("语音转写失败", "Transcription failed") });
+      const { L } = ctx.rt();
+      emit(ctx, {
+        error:
+          (e as Error).name === "TimeoutError"
+            ? L("语音转写超时，请重试", "Voice transcription timed out")
+            : (e as Error).message || L("语音转写失败", "Transcription failed"),
+      });
     }
   } finally {
     if (ctx.run === run) {

@@ -247,8 +247,19 @@ button.crumb-friend-btn:hover:not(:disabled) .crumb-friend-arrow {
 }
 
 .chat-topbar-left:has(.chat-locate-btn, .title-input.is-editing) {
-  flex-basis: min(19rem, 100%);
+  flex-basis: min(12rem, 100%);
+  flex-wrap: wrap;
+  column-gap: 12px;
   min-height: 36px;
+}
+
+/* Extra breadcrumbs need more room before the toolbar wraps. */
+.chat-topbar-left:has(.chat-locate-btn, .title-input.is-editing):has(.lineage-trigger, .crumb-friend-btn, .crumb-remote-host) {
+  flex-basis: min(19rem, 100%);
+}
+
+.crumb-remote-host + .crumb-wrap:has(.chat-locate-btn, .title-input.is-editing) {
+  flex-basis: min(22rem, 100%);
 }
 
 .chat-topbar-left:has(.chat-locate-btn, .title-input.is-editing) + .chat-topbar-right {
@@ -317,47 +328,38 @@ button.crumb-friend-btn:hover:not(:disabled) .crumb-friend-arrow {
   }
 }
 
-/* With the workbench overlaid, only the start of the header may be uncovered. */
+/* Keep the folder, title and target within the uncovered edge of the chat. */
 @container chat-topbar (max-width: 216px) {
+  .chat-topbar-left:has(.chat-locate-btn) .crumb-remote-host {
+    max-width: 56px;
+  }
+
+  .crumb-wrap:has(.chat-locate-btn) {
+    display: grid;
+    /* Only 76px may be visible. Start the title below the folder and wrap extra controls. */
+    grid-template-columns: [folder title] 32px 28px;
+    margin-left: -16px;
+  }
+
+  /* In browsers the sidebar toggle occupies the first cell. */
+  .island-lead ~ * .crumb-wrap:has(.chat-locate-btn) {
+    grid-template-columns: [title] 32px [folder] 28px;
+    grid-template-rows: 36px auto;
+    margin-left: -32px;
+  }
+
   .crumb-wrap:has(.chat-locate-btn) > .crumb-sep {
     display: none;
   }
 
-  .crumb-wrap:has(.chat-locate-btn) .title-btn {
-    order: -1;
-    margin-left: -16px;
-    padding-inline: 0;
-    max-width: 40px;
-  }
-
-  .chat-locate-btn {
-    order: -1;
-    width: 24px;
-  }
-
-  /* The folder now follows the locate button. Its leading offset would overlap it. */
   .crumb-wrap:has(.chat-locate-btn) .crumb-repo-wrap {
+    grid-column: folder;
     margin-left: 0;
   }
 
-  /* In the browser the sidebar controls occupy the first row. Keep the title and target together below. */
-  .island-lead ~ * .crumb-wrap:has(.chat-locate-btn) {
-    margin-left: -24px;
-    padding-top: calc(28px + 12px);
-  }
-
-  .island-lead ~ * .crumb-wrap:has(.chat-locate-btn) .title-btn {
-    max-width: 36px;
-  }
-
-  .island-lead ~ * .crumb-wrap:has(.chat-locate-btn) .crumb-repo-wrap {
-    position: absolute;
-    top: 10px;
-    margin-left: 24px;
-  }
-
-  .island-lead ~ * .crumb-wrap:has(.chat-locate-btn) .crumb-repo-btn {
-    padding-inline: 4px;
+  .crumb-wrap:has(.chat-locate-btn) .title-btn {
+    grid-column: title;
+    padding-inline: 0;
   }
 }
 

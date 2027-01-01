@@ -1,6 +1,28 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { downsampleMono, encodeWavPcm16, findCutIndex, SegmentBuffer, silentWav, TARGET_SAMPLE_RATE } from "../src/lib/voiceAudio.ts";
+import { downsampleMono, encodeWavPcm16, findCutIndex, SegmentBuffer, silentWav, TARGET_SAMPLE_RATE, withAbortTimeout } from "../src/lib/voiceAudio.ts";
+import { req, subscribeApiNetworkErrors } from "../src/lib/api/client.ts";
+
+describe("voice request timeout contract", () => {
+  it("keeps local timeout and parent cancellation out of global network errors", async () => {
+    const oldFetch = globalThis.fetch;
+    globalThis.fetch = async (_input, init) => await new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+    });
+    let networkErrors = 0;
+    const unsubscribe = subscribeApiNetworkErrors(() => { networkErrors++; });
+    try {
+      await assert.rejects(withAbortTimeout(new AbortController().signal, 10, (signal) => req("/timeout", { signal }, "")), { name: "TimeoutError" });
+      const parent = new AbortController();
+      const cancelled = withAbortTimeout(parent.signal, 1000, (signal) => req("/cancel", { signal }, ""));
+      parent.abort();
+      await assert.rejects(cancelled, { name: "AbortError" });
+      const already = new AbortController(); already.abort();
+      await assert.rejects(withAbortTimeout(already.signal, 1000, async () => "never"), { name: "AbortError" });
+      assert.equal(networkErrors, 0);
+    } finally { unsubscribe(); globalThis.fetch = oldFetch; }
+  });
+});
 
 describe("encodeWavPcm16", () => {
   it("writes a valid 44-byte RIFF/WAVE 16kHz mono PCM16 header and clamps samples", async () => {
@@ -63,5 +85,29 @@ describe("voiceAudio live helpers", () => {
     const tail = seg.flush();
     assert.ok(tail && tail.size > 44);
     assert.equal(seg.flush(), null);
+  });
+
+  it("resamples contiguous 128-frame chunks at the merge boundary", async () => {
+    for (const rate of [48000, 44100]) {
+      const chunks = Array.from({ length: 12 }, (_, n) => {
+        const chunk = new Float32Array(128);
+        for (let i = 0; i < chunk.length; i++) chunk[i] = (n * 128 + i) / 2000;
+        return chunk;
+      });
+      const all = new Float32Array(chunks.length * 128);
+      chunks.forEach((chunk, i) => all.set(chunk, i * 128));
+      const seg = new SegmentBuffer(rate);
+      chunks.forEach((chunk) => seg.push(chunk));
+      const wav = seg.flush();
+      assert.ok(wav);
+      const expected = downsampleMono(all, rate, TARGET_SAMPLE_RATE);
+      assert.equal(wav!.size, 44 + expected.length * 2);
+      const view = new DataView(await wav!.arrayBuffer());
+      assert.equal(view.getUint32(24, true), TARGET_SAMPLE_RATE);
+      for (let i = 0; i < expected.length; i++) {
+        const sample = expected[i] < 0 ? expected[i] * 0x8000 : expected[i] * 0x7fff;
+        assert.equal(view.getInt16(44 + i * 2, true), Math.trunc(sample));
+      }
+    }
   });
 });
