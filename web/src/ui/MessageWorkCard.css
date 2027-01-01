@@ -10,12 +10,12 @@
 .msg-work-card {
   min-width: 0;
   height: 58px;
-  padding: 0 12px 0 10px;
+  padding: 0 12px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   border: 1px solid var(--hairline);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--paper);
   text-align: left;
   color: var(--ink-2);
@@ -43,7 +43,7 @@
   display: grid;
   place-items: center;
   background: color-mix(in srgb, currentColor 10%, transparent);
-  border-radius: 7px;
+  border-radius: var(--r-sm);
 }
 
 .msg-work-info {
@@ -60,15 +60,15 @@
 }
 
 .msg-work-title {
-  font-size: 0.96429rem;
-  line-height: 1.41;
+  font-size: var(--text-md);
+  line-height: 1.5;
   font-weight: 600;
   color: var(--ink-strong);
 }
 
 .msg-work-meta {
   font-variant-numeric: tabular-nums;
-  font-size: 0.85714rem;
-  line-height: 1.41;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   color: var(--ink-2);
 }

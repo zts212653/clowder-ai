@@ -90,7 +90,7 @@
   position: relative;
   display: inline-flex;
   flex-shrink: 0;
-  border-radius: var(--oc-radius, 50%);
+  border-radius: 50%;
   pointer-events: none;
 }
 

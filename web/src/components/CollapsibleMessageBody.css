@@ -6,7 +6,7 @@
 .reply-natural {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -40,7 +40,7 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding-bottom: 1px;
+  padding-bottom: 2px;
   border: 0;
   background: linear-gradient(
     to bottom,
@@ -54,7 +54,7 @@
 
 .reply-collapse-pill {
   display: flex;
-  margin: 10px auto 2px;
+  margin: 8px auto 2px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -77,12 +77,12 @@
   gap: 4px;
   height: 25px;
   white-space: nowrap;
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: 999px;
   background: var(--elevated);
   box-shadow: 0 1px 3px rgba(15, 15, 15, 0.06), 0 0 0 1px var(--hairline);
   color: var(--ink-2);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   font-weight: 500;
 }
 

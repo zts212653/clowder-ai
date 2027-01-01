@@ -52,7 +52,7 @@
   box-shadow: 0 2px 10px rgba(15, 15, 15, 0.07), 0 0 0 1px rgba(15, 15, 15, 0.06);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   color: var(--ink-strong, #171715);
 }
 
@@ -70,7 +70,7 @@
 
 .img-lb-counter {
   font-family: var(--font-code);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   color: var(--ink-3, rgba(55, 53, 47, 0.55));
   flex-shrink: 0;
@@ -110,7 +110,7 @@
   justify-content: center;
   gap: 4px;
   font-family: inherit;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
@@ -147,7 +147,7 @@
 
 .img-lb-pct {
   font-family: var(--font-code);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   min-width: 44px;
 }
@@ -156,7 +156,7 @@
   width: 1px;
   height: 15px;
   background: var(--hairline, rgba(55, 53, 47, 0.12));
-  margin: 0 3px;
+  margin: 0 4px;
   flex-shrink: 0;
 }
 
@@ -195,7 +195,7 @@
 
 .img-lb-pad {
   margin: auto;
-  padding: 12px 68px;
+  padding: 12px calc(18px + 40px + 12px);
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -215,7 +215,7 @@
   max-width: min(80vw, 1140px);
   max-height: 70vh;
   object-fit: contain;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   box-shadow:
     0 24px 64px rgba(15, 15, 15, 0.16),
     0 4px 14px rgba(15, 15, 15, 0.07),
@@ -301,10 +301,10 @@
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   max-width: min(92vw, 760px);
   padding: 6px 8px;
-  border-radius: 12px;
+  border-radius: var(--r-md);
   background: color-mix(in srgb, var(--paper, #ffffff) 78%, transparent);
   box-shadow: 0 4px 18px rgba(15, 15, 15, 0.08), 0 0 0 1px rgba(15, 15, 15, 0.06);
   backdrop-filter: blur(14px);
@@ -328,7 +328,7 @@
   height: 40px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   overflow: hidden;
   background: rgba(55, 53, 47, 0.08);
   opacity: 0.56;
@@ -375,13 +375,13 @@
   .img-lb-meta {
     max-width: calc(100vw - 156px);
     height: 32px;
-    padding: 0 10px;
-    font-size: 0.85714rem;
+    padding: 0 12px;
+    font-size: var(--text-sm);
   }
 
   .img-lb-actions {
     height: 32px;
-    padding: 0 3px;
+    padding: 0 4px;
   }
 
   .img-lb-hide-mobile {
@@ -417,7 +417,7 @@
   .img-lb-strip {
     max-width: calc(100vw - 24px);
     gap: 6px;
-    padding: 5px 6px;
+    padding: 4px 6px;
   }
 
   .img-lb-thumb {

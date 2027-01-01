@@ -6,15 +6,15 @@
   justify-content: space-between;
   gap: 8px;
   min-height: 24px;
-  /* Eats into the 5px column gap: 2px from its own reply, so it never reads as part of the next item. */
-  margin-top: -3px;
+  /* Eats into the 4px column gap: 2px from its own reply, so it never reads as part of the next item. */
+  margin-top: -2px;
 }
 
 .msg-footer-actions {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  margin-left: -5px;
+  margin-left: calc((14px - 24px) / 2);
 }
 
 .msg-footer-actions > :is(.msg-icon-btn, .msg-info-wrap) {
@@ -27,21 +27,21 @@
     opacity: 0;
   }
 
-  /* The hidden row borrows from the 20px gap below instead of leaving a hole; 8px stays clear of the next item. */
+  /* The hidden row borrows from the 24px gap below instead of leaving a hole; 8px stays clear of the next item. */
   .msg-agent-row:not(:last-child) .msg-footer:last-child:not(:has(.msg-bring-back-btn)) {
-    margin-bottom: -12px;
+    margin-bottom: -16px;
   }
 }
 
 .msg-bring-back-btn {
   height: 24px;
-  padding: 0 9px;
-  margin-left: 5px;
+  padding: 0 8px;
+  margin-left: 6px;
   margin-right: 4px;
   border-radius: var(--r-sm);
   background: var(--blue-tint);
   color: var(--blue);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   display: inline-flex;
   align-items: center;
@@ -68,12 +68,12 @@
   display: flex;
   align-items: flex-start;
   justify-content: flex-end;
-  gap: 11px;
+  gap: 12px;
   min-width: 0;
-  /* Cap width on the row-level wrapper (bubble + 11px gap + 36px avatar) rather than
+  /* Cap width on the row-level wrapper (bubble + 12px gap + 36px avatar) rather than
      putting a percentage max-width on .msg-user inside this shrink-to-fit flex box,
      which would shrink even short messages by ~24% and force premature line wraps. */
-  max-width: min(calc(76% + 47px), 667px);
+  max-width: min(calc(76% + 48px), 668px);
 }
 
 .msg-user-main > .msg-user,
@@ -88,7 +88,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 7px;
+  gap: 8px;
   max-width: 100%;
   min-width: 0;
 }
@@ -105,8 +105,8 @@
   display: inline-flex;
 }
 
-.msg-speaker-avatar > .agent-avatar-wrap {
-  margin-top: 1px;
+:is(.msg-agent-row, .msg-speaker-avatar) > .agent-avatar-wrap {
+  margin-top: 2px;
 }
 
 .msg-peer-mention-btn {
@@ -133,7 +133,7 @@
 
 .msg-user-avatar,
 .msg-peer-avatar {
-  margin-top: 1px;
+  margin-top: 2px;
 }
 
 .msg-peer-row {
@@ -156,10 +156,10 @@
   --reply-fold-bg: var(--subtle);
   max-width: 100%;
   background: var(--subtle);
-  border-radius: 12px;
-  padding: 10px 14px;
+  border-radius: var(--r-lg);
+  padding: 8px 16px;
   font-size: var(--font-size-content);
-  line-height: 1.62;
+  line-height: 1.68;
   color: var(--ink);
   word-break: break-word;
   user-select: text;
@@ -187,7 +187,7 @@
 
 .msg-block > .msg-user-note,
 .msg-block > .msg-spawned-links.is-user {
-  padding-right: 47px;
+  padding-right: calc(36px + 12px);
 }
 
 .msg-user-ear,
@@ -224,8 +224,8 @@
   display: inline-flex;
   align-items: center;
   height: 24px;
-  font-size: 0.82143rem;
-  line-height: 1;
+  font-size: var(--text-sm);
+  line-height: 1.25;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -268,7 +268,7 @@
 .msg-att-img-act {
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -307,7 +307,7 @@
 
   .msg-user-ear {
     padding-bottom: 0;
-    padding-right: 44px;
+    padding-right: calc(36px + 8px);
   }
 
   .msg-peer-row {
@@ -322,34 +322,34 @@
 
   .msg-peer-ear {
     padding-bottom: 0;
-    margin-left: -5px;
+    margin-left: calc((14px - 24px) / 2);
   }
 
   .msg-block > .msg-user-note,
   .msg-block > .msg-spawned-links.is-user {
-    padding-right: 44px;
+    padding-right: calc(36px + 8px);
   }
 }
 
 /* Quiet inline links for subtopics spawned from a specific message */
 .msg-proactive-pill {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   color: var(--blue);
   background: var(--blue-tint);
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: 999px;
-  line-height: 1.45;
+  line-height: 1.25;
 }
 
 .msg-proactive-cue {
   display: inline-flex;
   align-items: center;
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   background: var(--subtle);
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   margin-bottom: 6px;
 }
 
@@ -370,8 +370,8 @@
   gap: 6px;
   height: 24px;
   padding: 0 8px;
-  border-radius: 6px;
-  font-size: 0.85714rem;
+  border-radius: var(--r-sm);
+  font-size: var(--text-sm);
   color: var(--ink-2);
   background: transparent;
   transition: background 120ms ease, color 120ms ease;
@@ -397,7 +397,7 @@
 
 .msg-sched-check {
   margin-top: 2px;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 
@@ -413,12 +413,12 @@
 
 .msg-sched-check-pre {
   margin: 6px 0 0;
-  padding: 8px 10px;
-  border-radius: 6px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--hairline);
   background: var(--paper);
   font-family: var(--font-code);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   line-height: 1.5;
   color: var(--ink);
   white-space: pre-wrap;
@@ -432,11 +432,11 @@
 .msg-direct-act {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   height: 22px;
-  padding: 0 7px;
-  border-radius: 5px;
-  font-size: 0.78571rem;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: var(--text-xs);
   font-weight: 500;
   color: var(--ink-2);
   background: var(--subtle);
@@ -465,15 +465,15 @@
 
 .dm-resend-done {
   margin-left: auto;
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   color: var(--ink-3);
 }
 
 .dm-resend-error {
   margin-top: 2px;
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--danger);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .msg-user.is-friend-direct {
@@ -494,7 +494,7 @@
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px;
 }
 
 .msg-user-note.is-friend-direct {
@@ -526,7 +526,7 @@
 .msg-direct-err {
   width: 100%;
   text-align: right;
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   color: var(--danger);
 }
 
@@ -534,9 +534,9 @@
 .friend-glass-row {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 9px 12px;
-  border-radius: 9px;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
   background: var(--subtle);
   border: 1px solid var(--hairline);
   min-width: 0;
@@ -549,18 +549,18 @@
 .friend-glass-head {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 0.85714rem;
+  gap: 8px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   min-width: 0;
   flex-wrap: wrap;
 }
 
 .friend-glass-dir {
-  font-size: 0.78571rem;
-  font-weight: 550;
-  padding: 1px 6px;
-  border-radius: 5px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 4px;
   flex-shrink: 0;
 }
 
@@ -577,8 +577,8 @@
 .friend-glass-who {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-weight: 550;
+  gap: 4px;
+  font-weight: 500;
   color: var(--ink-strong);
   min-width: 0;
   overflow: hidden;
@@ -597,14 +597,14 @@
 
 .friend-glass-time {
   margin-left: auto;
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 
 .friend-glass-body {
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   line-height: 1.5;
   color: var(--ink);
   min-width: 0;
@@ -614,7 +614,7 @@
 .dm-peer-topic.is-device {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   max-width: none;
   padding: 2px 8px;
   color: var(--blue);
@@ -637,7 +637,7 @@
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
-  padding-left: 5px;
+  padding-left: 6px;
   margin-left: 2px;
   border-left: 1px solid color-mix(in srgb, var(--blue) 22%, transparent);
   font-weight: 600;

@@ -38,7 +38,7 @@
     padding-top: 2px;
     background: var(--paper);
     border-top: 1px solid var(--hairline);
-    border-radius: 0 0 6px 6px;
+    border-radius: 0 0 var(--r-sm) var(--r-sm);
   }
 
   .md-table-xscroll::-webkit-scrollbar {

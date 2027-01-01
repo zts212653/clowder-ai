@@ -20,8 +20,8 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding: 12px 10px 12px 6px;
-  border-radius: 10px;
+  padding: 12px 12px 12px 6px;
+  border-radius: var(--r-md);
   cursor: pointer;
 }
 
@@ -33,7 +33,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 7px;
+  gap: 8px;
   max-height: min(360px, 54vh);
   overflow: hidden;
 }
@@ -108,7 +108,7 @@
   max-width: min(284px, calc(100vw - 80px));
   max-height: min(480px, 72vh);
   background: var(--elevated);
-  border-radius: 12px;
+  border-radius: var(--r-md);
   box-shadow: var(--shadow-pop);
   display: flex;
   flex-direction: column;
@@ -116,12 +116,12 @@
 }
 
 .chat-turn-rail-head {
-  padding: 9px 12px 7px;
+  padding: 8px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   border-bottom: 1px solid var(--hairline);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
@@ -138,18 +138,18 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 5px;
+  padding: 4px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .chat-turn-rail-load-more {
   width: 100%;
-  padding: 6px 9px;
-  margin-bottom: 3px;
-  border-radius: 7px;
-  font-size: 0.82143rem;
+  padding: 6px 8px;
+  margin-bottom: 4px;
+  border-radius: var(--r-sm);
+  font-size: var(--text-sm);
   color: var(--ink-3);
   text-align: center;
   transition: background-color 110ms ease, color 110ms ease;
@@ -167,8 +167,8 @@
 
 .chat-turn-rail-row {
   width: 100%;
-  padding: 6px 9px;
-  border-radius: 7px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -186,7 +186,7 @@
 
 .chat-turn-rail-num {
   width: 19px;
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   color: var(--ink-3);
   flex-shrink: 0;
@@ -201,8 +201,8 @@
 .chat-turn-rail-text {
   flex: 1;
   min-width: 0;
-  font-size: 0.89286rem;
-  line-height: 1.38;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
@@ -231,7 +231,7 @@
 }
 
 .chat-turn-rail-foot {
-  padding: 5px;
+  padding: 4px;
   border-top: 1px solid var(--hairline);
   display: flex;
   align-items: center;
@@ -242,8 +242,8 @@
 .chat-turn-rail-foot-btn {
   height: 26px;
   padding: 0 8px;
-  border-radius: 6px;
-  font-size: 0.85714rem;
+  border-radius: var(--r-sm);
+  font-size: var(--text-sm);
   color: var(--ink-2);
   display: inline-flex;
   align-items: center;

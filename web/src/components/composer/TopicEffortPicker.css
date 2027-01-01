@@ -9,12 +9,12 @@
 
 .topic-effort-trigger {
   height: 28px;
-  padding: 0 7px;
-  border-radius: 7px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   background: transparent;
   white-space: nowrap;
@@ -66,9 +66,9 @@
   min-width: 278px;
   max-width: min(360px, calc(100vw - 32px));
   background: var(--elevated);
-  border-radius: 11px;
+  border-radius: var(--r-md);
   box-shadow: var(--shadow-pop);
-  padding: 8px 10px 10px;
+  padding: 8px 12px;
   z-index: 50;
   display: flex;
   flex-direction: column;
@@ -84,12 +84,12 @@
 
 .topic-effort-tab {
   height: 26px;
-  padding: 0 8px 0 5px;
-  border-radius: 7px;
+  padding: 0 8px 0 6px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 0.85714rem;
+  gap: 4px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   background: var(--subtle);
   transition: background 120ms ease, color 120ms ease;
@@ -114,7 +114,7 @@
 }
 
 .topic-effort-tab-val {
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   color: var(--_ef-ink, var(--ink-3));
 }
 
@@ -126,7 +126,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .topic-effort-head-who {
@@ -135,7 +135,7 @@
   gap: 6px;
   min-width: 0;
   flex: 1;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-strong);
 }
@@ -148,11 +148,11 @@
 }
 
 .topic-effort-reset {
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   white-space: nowrap;
-  padding: 2px 5px;
-  border-radius: 5px;
+  padding: 2px 6px;
+  border-radius: 4px;
 }
 
 .topic-effort-reset.is-active {
@@ -169,19 +169,19 @@
   flex-wrap: wrap;
   gap: 2px;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--subtle);
 }
 
 .topic-effort-pill {
   height: 26px;
-  padding: 0 9px;
-  border-radius: 6px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-2);
   white-space: nowrap;

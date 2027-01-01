@@ -2,7 +2,7 @@
 
 .inline-apr-card.is-decision-card {
   gap: 0;
-  padding: 12px 15px;
+  padding: 12px 16px;
 }
 
 .inline-apr-card.is-decision-card.is-settled {
@@ -33,8 +33,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 0.85714rem;
-  font-weight: 550;
+  font-size: var(--text-sm);
+  font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -60,11 +60,11 @@
 .inline-apr-expand-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   height: 24px;
   padding: 0 6px;
-  border-radius: 5px;
-  font-size: 0.85714rem;
+  border-radius: 4px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   white-space: nowrap;
   flex-shrink: 0;
@@ -92,7 +92,7 @@
 .inline-apr-decision-outcome {
   display: flex;
   align-items: baseline;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   flex: 1 1 auto;
   flex-wrap: wrap;
@@ -115,9 +115,9 @@
 }
 
 .inline-apr-decision-note {
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
-  line-height: 1.48;
+  line-height: 1.5;
   white-space: pre-wrap;
 }
 
@@ -127,13 +127,13 @@
 }
 
 .inline-apr-decision-note.is-primary {
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   color: var(--ink-strong);
 }
 
 .inline-apr-decision-archive {
-  margin-top: 9px;
-  padding-top: 9px;
+  margin-top: 8px;
+  padding-top: 8px;
   border-top: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
@@ -149,16 +149,16 @@
 .inline-apr-archive-opt {
   display: flex;
   align-items: baseline;
-  gap: 7px;
-  font-size: 0.89286rem;
+  gap: 8px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
-  line-height: 1.45;
+  line-height: 1.5;
   padding: 2px 0;
 }
 
 .inline-apr-archive-opt.is-picked {
   color: var(--ink-strong);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .inline-apr-archive-dot {
@@ -179,14 +179,14 @@
 
 /* Pending decision context (clamped summary + compact work chips) */
 .inline-apr-decision-ctx {
-  margin-top: 5px;
+  margin-top: 4px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 
 .inline-apr-decision-summary {
-  font-size: 0.89286rem;
+  font-size: var(--text-md);
   color: var(--ink-2);
   line-height: 1.5;
   display: -webkit-box;
@@ -205,7 +205,7 @@
 
 /* Single-surface hairline options (zero nested cards) */
 .inline-apr-decision-opts {
-  margin-top: 10px;
+  margin-top: 8px;
   border-top: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
@@ -215,12 +215,12 @@
   position: relative;
   width: calc(100% + 16px);
   margin: 0 -8px;
-  padding: 9px 8px;
-  border-radius: 7px;
+  padding: 8px;
+  border-radius: var(--r-sm);
   text-align: left;
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: calc(16px + 8px - 14px);
   transition: background 110ms ease;
 }
 
@@ -262,7 +262,7 @@
   height: 14px;
   border-radius: 50%;
   border: 1.5px solid var(--ink-3);
-  margin-top: 3px;
+  margin-top: calc((var(--text-md) * 1.5 - 14px) / 2);
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -283,23 +283,23 @@
 }
 
 .inline-apr-opt-label {
-  font-size: 0.96429rem;
-  font-weight: 550;
+  font-size: var(--text-md);
+  font-weight: 500;
   color: var(--ink-strong);
-  line-height: 1.4;
+  line-height: 1.5;
 }
 
 .inline-apr-opt-desc {
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   margin-top: 2px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .inline-apr-rec {
   margin-left: 6px;
-  font-size: 0.82143rem;
-  font-weight: 550;
+  font-size: var(--text-sm);
+  font-weight: 500;
   color: var(--blue);
   white-space: nowrap;
 }
@@ -307,11 +307,11 @@
 /* Clearly labeled compact tradeoffs & risks section */
 .inline-apr-decision-risks {
   margin-top: 6px;
-  padding-top: 7px;
+  padding-top: 8px;
   border-top: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .inline-apr-decision-archive .inline-apr-decision-risks {
@@ -322,7 +322,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--amber);
 }
@@ -331,8 +331,8 @@
   display: flex;
   align-items: baseline;
   gap: 6px;
-  font-size: 0.85714rem;
-  line-height: 1.45;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   color: var(--ink-2);
 }
 
@@ -352,8 +352,8 @@
 
 /* Unified single-row decision footer (inline note + ghost skip + compact submit) */
 .inline-apr-decision-foot {
-  margin-top: 9px;
-  padding-top: 9px;
+  margin-top: 8px;
+  padding-top: 8px;
   border-top: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
@@ -378,10 +378,10 @@
   min-width: 0;
   display: flex;
   align-items: flex-start;
-  gap: 7px;
-  padding: 5px 8px;
+  gap: calc(16px + 8px - 14px);
+  padding: 4px 8px;
   margin-left: -8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   box-shadow: inset 0 0 0 1px transparent;
   transition: box-shadow 0.12s ease, background-color 0.12s ease;
 }
@@ -403,19 +403,18 @@
 .inline-apr-decision-foot-btns {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding-bottom: 1px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
 .inline-apr-ghost-btn {
   min-height: 28px;
-  padding: 0 9px;
+  padding: 0 8px;
   border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-2);
   white-space: nowrap;
@@ -435,8 +434,8 @@
 
 .inline-apr-decision-foot-btns .btn.primary.is-compact {
   min-height: 28px;
-  padding: 0 11px;
-  font-size: 0.89286rem;
+  padding: 0 12px;
+  font-size: var(--text-sm);
 }
 
 .inline-apr-note-ico {
@@ -465,8 +464,8 @@
   background: transparent;
   padding: 0;
   margin: 0;
-  font-size: 0.92857rem;
-  line-height: 1.48;
+  font-size: var(--text-md);
+  line-height: 1.5;
   color: var(--ink-strong);
   outline: none;
   resize: none;
@@ -503,7 +502,6 @@
   .inline-apr-decision-foot-btns {
     width: 100%;
     justify-content: flex-end;
-    padding-bottom: 0;
   }
 
   .inline-apr-note-input {
