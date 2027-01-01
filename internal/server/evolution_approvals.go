@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -22,18 +23,23 @@ type evolutionEvidence struct {
 	MessageID string `json:"messageId,omitempty"`
 }
 type evolutionPayload struct {
-	Fields      []string            `json:"fields,omitempty"`
-	Changes     map[string]*string  `json:"changes,omitempty"`
-	Bases       map[string]string   `json:"bases,omitempty"`
-	TargetType  string              `json:"targetType"`
-	TargetID    string              `json:"targetId"`
-	Field       string              `json:"field,omitempty"`
-	BaseVersion int64               `json:"baseVersion"`
-	BaseText    string              `json:"baseText,omitempty"`
-	AfterText   string              `json:"afterText"`
-	Sources     []string            `json:"sources,omitempty"`
-	Delete      bool                `json:"delete,omitempty"`
-	Evidence    []evolutionEvidence `json:"evidence,omitempty"`
+	Fields        []string            `json:"fields,omitempty"`
+	Changes       map[string]*string  `json:"changes,omitempty"`
+	Bases         map[string]string   `json:"bases,omitempty"`
+	TargetType    string              `json:"targetType"`
+	TargetID      string              `json:"targetId"`
+	Field         string              `json:"field,omitempty"`
+	BaseVersion   int64               `json:"baseVersion"`
+	BaseText      string              `json:"baseText,omitempty"`
+	AfterText     string              `json:"afterText"`
+	Sources       []string            `json:"sources,omitempty"`
+	Delete        bool                `json:"delete,omitempty"`
+	Create        bool                `json:"create,omitempty"`
+	Title         string              `json:"title,omitempty"`
+	Prompt        string              `json:"prompt,omitempty"`
+	MaxChars      int                 `json:"maxChars,omitempty"`
+	VisibleAgents []string            `json:"visibleAgents,omitempty"`
+	Evidence      []evolutionEvidence `json:"evidence,omitempty"`
 }
 type evolutionExecResult struct {
 	TargetType            string `json:"targetType"`
@@ -42,6 +48,7 @@ type evolutionExecResult struct {
 	BeforeSnapshotVersion int64  `json:"beforeSnapshotVersion"`
 	AfterVersion          int64  `json:"afterVersion"`
 	BeforeEmpty           bool   `json:"beforeEmpty,omitempty"`
+	Created               bool   `json:"created,omitempty"`
 	Deleted               bool   `json:"deleted,omitempty"`
 	Undone                bool   `json:"undone,omitempty"`
 	UndoVersion           int64  `json:"undoVersion,omitempty"`
@@ -83,6 +90,26 @@ func (h *evolutionApplyHandler) Validate(ctx context.Context, topic store.Topic,
 			summary = fmt.Sprintf("v%d · %d 项 · %s", payload.BaseVersion, len(labels), strings.Join(labels, "、"))
 		}
 	}
+	if payload.Create {
+		title = "新建活记忆：" + payload.Title
+		visLabel := formatEvolutionVisibleAgents(payload.VisibleAgents)
+		afterRunes := utf8.RuneCountInString(payload.AfterText)
+		initLabel := "留空"
+		if afterRunes > 0 {
+			initLabel = fmt.Sprintf("初始 %d 字", afterRunes)
+		}
+		summary = fmt.Sprintf("上限 %d 字 · 可见 %s · %s", payload.MaxChars, visLabel, initLabel)
+		title, _ = store.ClipRunes(title, store.MaxTitleRunes)
+		return engine.ApprovalValidation{
+			Title: title, Summary: summary, OverrideMetadata: true, NormalizedPayload: encoded,
+			Preview: []store.ApprovalPreviewRow{
+				{Label: "目标", Value: state.Label},
+				{Label: "范围与上限", Value: fmt.Sprintf("可见 %s · 上限 %d 字", visLabel, payload.MaxChars)},
+				{Label: "初始内容", Value: initLabel},
+				{Label: "保护状态", Value: "新建活记忆需本人授权"},
+			},
+		}, nil
+	}
 	if payload.Delete {
 		title = "删除活记忆：" + state.Display
 		summary = fmt.Sprintf("永久删除该活记忆（当前 %d 字）", utf8.RuneCountInString(state.Text))
@@ -110,6 +137,10 @@ func (h *evolutionApplyHandler) Validate(ctx context.Context, topic store.Topic,
 func (h *evolutionApplyHandler) Preflight(ctx context.Context, approval store.Approval, req engine.ApprovalPreflightRequest) error {
 	payload, err := parseEvolutionPayload(approval.PayloadJSON)
 	if err != nil {
+		return err
+	}
+	if payload.Create {
+		_, err := h.server.companionMgr()
 		return err
 	}
 	expected := payload.BaseVersion
@@ -142,6 +173,27 @@ func (h *evolutionApplyHandler) Execute(ctx context.Context, approval store.Appr
 	payload, err := parseEvolutionPayload(approval.PayloadJSON)
 	if err != nil {
 		return nil, "", err
+	}
+	if payload.Create {
+		mgr, err := h.server.companionMgr()
+		if err != nil {
+			return nil, "", err
+		}
+		created, err := mgr.CreateMemory(ctx, companion.CreateMemoryInput{
+			Title:         payload.Title,
+			Prompt:        payload.Prompt,
+			MaxChars:      payload.MaxChars,
+			VisibleAgents: payload.VisibleAgents,
+			Content:       payload.AfterText,
+			Sources:       payload.Sources,
+		})
+		if err != nil {
+			return nil, "", err
+		}
+		return &evolutionExecResult{
+			TargetType: "memory", TargetID: created.ID, AfterVersion: created.Version,
+			BeforeEmpty: true, Created: true,
+		}, fmt.Sprintf("已新建活记忆「%s」（%s）", created.Title, created.ID), nil
 	}
 	opts := engine.ResolveOptionsFromContext(ctx)
 	expected := payload.BaseVersion
@@ -251,6 +303,9 @@ func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMess
 		return evolutionPayload{}, evolutionTargetState{}, errors.New("进化提案载荷格式无效")
 	}
 	in.TargetType, in.TargetID, in.Field = strings.ToLower(strings.TrimSpace(in.TargetType)), strings.TrimSpace(in.TargetID), strings.ToLower(strings.TrimSpace(in.Field))
+	if in.Create {
+		return s.normalizeEvolutionCreatePayload(ctx, in, probe)
+	}
 	if in.TargetType != "profile" && in.TargetType != "memory" {
 		return evolutionPayload{}, evolutionTargetState{}, fmt.Errorf("不支持的 targetType %q（仅支持 profile / memory）", in.TargetType)
 	}
@@ -350,6 +405,90 @@ func (s *Server) normalizeEvolutionPayload(ctx context.Context, raw json.RawMess
 		payload.Sources = normalizeStringList(append(append([]string{}, state.Sources...), in.Sources...))
 	}
 	return payload, state, nil
+}
+func formatEvolutionVisibleAgents(vis []string) string {
+	if len(vis) == 0 || slices.Contains(vis, companion.AllAgentsToken) {
+		return "全部猫猫"
+	}
+	return strings.Join(vis, "、")
+}
+func (s *Server) normalizeEvolutionCreatePayload(ctx context.Context, in evolutionPayload, probe map[string]json.RawMessage) (evolutionPayload, evolutionTargetState, error) {
+	if in.TargetType != "memory" {
+		return evolutionPayload{}, evolutionTargetState{}, errors.New("仅支持新建活记忆（targetType=memory）")
+	}
+	if in.TargetID != "" || in.Field != "" || in.Changes != nil || in.Delete {
+		return evolutionPayload{}, evolutionTargetState{}, errors.New("新建活记忆不接受 targetId、field、changes 或 delete")
+	}
+	if _, err := s.companionMgr(); err != nil {
+		if errors.Is(err, errCompanionNotConfigured) {
+			return evolutionPayload{}, evolutionTargetState{}, evolutionReject(http.StatusInternalServerError, "companion_unconfigured", err.Error())
+		}
+		return evolutionPayload{}, evolutionTargetState{}, err
+	}
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		return evolutionPayload{}, evolutionTargetState{}, errors.New("记忆名称不能为空")
+	}
+	if err := store.CheckMaxRunes("title", title, store.MaxTitleRunes); err != nil {
+		return evolutionPayload{}, evolutionTargetState{}, err
+	}
+	prompt := strings.TrimSpace(in.Prompt)
+	if err := store.CheckMaxRunes("prompt", prompt, store.MaxPromptRunes); err != nil {
+		return evolutionPayload{}, evolutionTargetState{}, err
+	}
+	if prompt == "" {
+		prompt = "从平时聊天中自然提炼关键规律，无依据时保持留空。"
+	}
+	maxChars := in.MaxChars
+	if maxChars == 0 {
+		maxChars = companion.DefaultMaxChars
+	} else if maxChars < companion.MinMaxChars || maxChars > companion.MaxMaxChars {
+		return evolutionPayload{}, evolutionTargetState{}, fmt.Errorf("字数上限需在 %d–%d 字之间", companion.MinMaxChars, companion.MaxMaxChars)
+	}
+	var afterText string
+	if rawAfter, ok := probe["afterText"]; ok && strings.TrimSpace(string(rawAfter)) != "null" {
+		if json.Unmarshal(rawAfter, &afterText) != nil {
+			return evolutionPayload{}, evolutionTargetState{}, errors.New("afterText 必须提供字符串")
+		}
+		afterText = strings.TrimSpace(afterText)
+	}
+	if err := store.CheckMaxBytes("content", afterText, store.MaxSchedulePromptBytes); err != nil {
+		return evolutionPayload{}, evolutionTargetState{}, err
+	}
+	if n := utf8.RuneCountInString(afterText); n > maxChars {
+		return evolutionPayload{}, evolutionTargetState{}, fmt.Errorf("活记忆内容超出字数上限（当前 %d 字，上限 %d 字）", n, maxChars)
+	}
+	if strings.Contains(title, "<!-- clowder:") || strings.Contains(prompt, "<!-- clowder:") || strings.Contains(afterText, "<!-- clowder:") {
+		return evolutionPayload{}, evolutionTargetState{}, evolutionReject(http.StatusBadRequest, "evolution_marker_escape", "内容包含保留标记，已拒绝")
+	}
+	vis := normalizeStringList(in.VisibleAgents)
+	if len(vis) == 0 || slices.Contains(vis, companion.AllAgentsToken) {
+		vis = []string{companion.AllAgentsToken}
+	} else {
+		for _, aid := range vis {
+			if _, err := s.store.GetAgent(ctx, aid); err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					return evolutionPayload{}, evolutionTargetState{}, fmt.Errorf("%w: 成员 %q", store.ErrNotFound, aid)
+				}
+				return evolutionPayload{}, evolutionTargetState{}, err
+			}
+		}
+	}
+	sources := normalizeStringList(in.Sources)
+	if len(sources) > 0 {
+		if err := store.CheckMaxRuneList("sources", sources, store.MaxTitleRunes); err != nil {
+			return evolutionPayload{}, evolutionTargetState{}, err
+		}
+	}
+	evidence, evErr := normalizeEvolutionEvidence(in.Evidence)
+	if evErr != nil {
+		return evolutionPayload{}, evolutionTargetState{}, evErr
+	}
+	payload := evolutionPayload{
+		TargetType: "memory", Create: true, Title: title, Prompt: prompt,
+		MaxChars: maxChars, VisibleAgents: vis, AfterText: afterText, Sources: sources, Evidence: evidence,
+	}
+	return payload, evolutionTargetState{Label: "活记忆 · " + title, Display: title, MaxChars: maxChars}, nil
 }
 func normalizeEvolutionEvidence(in []evolutionEvidence) ([]evolutionEvidence, error) {
 	out := make([]evolutionEvidence, 0, len(in))
@@ -539,7 +678,18 @@ func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	resp := map[string]any{"approval": approval, "payload": payload, "undoable": false}
-	if state, stateErr := s.readEvolutionTarget(r.Context(), payload.TargetType, payload.TargetID, payload.Field); stateErr == nil {
+	var execRes evolutionExecResult
+	if strings.TrimSpace(approval.ExecResultJSON) != "" {
+		resp["execResult"] = json.RawMessage(approval.ExecResultJSON)
+		_ = json.Unmarshal([]byte(approval.ExecResultJSON), &execRes)
+	}
+	targetID := payload.TargetID
+	if payload.Create && execRes.TargetID != "" {
+		targetID = execRes.TargetID
+	}
+	if payload.Create && targetID == "" {
+		resp["targetLabel"] = "活记忆 · " + payload.Title
+	} else if state, stateErr := s.readEvolutionTarget(r.Context(), payload.TargetType, targetID, payload.Field); stateErr == nil {
 		resp["currentVersion"], resp["targetLabel"] = state.Version, state.Label
 		if len(payload.Changes) > 0 {
 			resp["currentFields"] = payload.currentFields(state.Profile)
@@ -555,9 +705,6 @@ func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Reque
 	} else {
 		resp["targetMissing"] = true
 	}
-	if strings.TrimSpace(approval.ExecResultJSON) != "" {
-		resp["execResult"] = json.RawMessage(approval.ExecResultJSON)
-	}
 	check, checkErr := s.checkEvolutionUndo(r.Context(), approval)
 	if checkErr != nil {
 		writeErr(w, http.StatusInternalServerError, checkErr)
@@ -569,116 +716,4 @@ func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Reque
 	}
 	resp["evidenceDetails"] = s.evolutionEvidenceDetails(r.Context(), payload)
 	writeJSON(w, http.StatusOK, resp)
-}
-func (s *Server) handleUndoApproval(w http.ResponseWriter, r *http.Request) {
-	if s.rejectAgentOrCLIRequest(w, r, "撤回进化提案仅限人类界面操作，Agent/CLI 不能自行操作") {
-		return
-	}
-	id := strings.TrimSpace(r.PathValue("id"))
-	approval, err := s.store.GetApproval(r.Context(), id)
-	if err != nil {
-		writeErrOrNotFoundMsg(w, http.StatusNotFound, err, "审批单不存在")
-		return
-	}
-	check, err := s.checkEvolutionUndo(r.Context(), approval)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	switch check.Reason {
-	case "":
-	case "approval_not_undoable":
-		writeErrWithFields(w, http.StatusConflict, errors.New("仅已批准并成功执行的进化提案可撤回"), map[string]any{"code": "approval_not_undoable"})
-		return
-	case "delete_not_undoable":
-		writeErrWithFields(w, http.StatusConflict, errors.New("永久删除活记忆无法撤回"), map[string]any{"code": "delete_not_undoable"})
-		return
-	case "already_undone":
-		writeErrWithFields(w, http.StatusConflict, errors.New("该进化提案已撤回"), map[string]any{"code": "already_undone"})
-		return
-	case "auto_rollback_not_latest":
-		writeErrWithFields(w, http.StatusConflict, errors.New("仅允许撤回最近一次自动写入"), map[string]any{"code": "auto_rollback_not_latest"})
-		return
-	case "evolution_target_missing":
-		writeErrWithFields(w, http.StatusNotFound, errors.New("提案目标已不存在，无法撤回"), map[string]any{"code": "evolution_target_missing"})
-		return
-	case "auto_rollback_manual_override", "undo_version_conflict":
-		writeErrWithFields(w, http.StatusConflict, errors.New("目标内容已变化，无法撤回"), map[string]any{
-			"code": check.Reason, "currentVersion": check.State.Version, "currentContent": check.State.Text,
-		})
-		return
-	case "snapshot_missing":
-		writeErrWithFields(w, http.StatusConflict, errors.New("改前快照不存在，无法安全撤回"), map[string]any{"code": "snapshot_missing"})
-		return
-	}
-	if !check.Undoable {
-		writeErrWithFields(w, http.StatusConflict, errors.New("仅已批准并成功执行的进化提案可撤回"), map[string]any{"code": "approval_not_undoable"})
-		return
-	}
-	result := check.Result
-	exp := result.AfterVersion
-	var newVersion int64
-	if result.TargetType == "profile" {
-		snap := result.BeforeSnapshotVersion
-		updated, uErr := s.store.RestoreAgentProfile(r.Context(), result.TargetID, store.ProfileRestoreRequest{SnapshotVersion: &snap, ExpectedVersion: exp, Field: result.Field})
-		if errors.Is(uErr, store.ErrNotFound) && result.BeforeEmpty {
-			patch := store.AgentProfilePatch{ExpectedVersion: &exp, Clear: result.Field == ""}
-			if result.Field != "" {
-				setProfilePatchField(&patch, result.Field, new(string))
-			}
-			updated, uErr = s.store.UpdateAgentProfile(r.Context(), result.TargetID, patch)
-			newVersion = updated.Profile.Version
-		} else if uErr == nil {
-			newVersion = updated.Profile.Version
-		}
-		err = uErr
-	} else {
-		if mgr, mErr := s.companionMgr(); mErr != nil {
-			err = mErr
-		} else {
-			snap := result.BeforeSnapshotVersion
-			updated, uErr := mgr.RestoreMemory(r.Context(), result.TargetID, companion.RestoreMemoryInput{SnapshotVersion: &snap, ExpectedVersion: &exp})
-			if errors.Is(uErr, companion.ErrMemorySnapshotNotFound) && result.BeforeEmpty {
-				empty := ""
-				updated, uErr = mgr.UpdateMemory(r.Context(), result.TargetID, companion.UpdateMemoryInput{Content: &empty, ExpectedVersion: &exp})
-			}
-			if uErr == nil {
-				newVersion = updated.Version
-			}
-			err = uErr
-		}
-	}
-	if err != nil {
-		if errors.Is(err, store.ErrAgentProfileConflict) || errors.Is(err, companion.ErrMemoryVersionConflict) {
-			fields := map[string]any{"code": "undo_version_conflict"}
-			if st, sErr := s.readEvolutionTarget(r.Context(), result.TargetType, result.TargetID, result.Field); sErr == nil {
-				fields["currentVersion"], fields["currentContent"] = st.Version, st.Text
-			}
-			writeErrWithFields(w, http.StatusConflict, errors.New("目标内容已变化，无法撤回"), fields)
-		} else if errors.Is(err, store.ErrNotFound) || errors.Is(err, companion.ErrMemorySnapshotNotFound) {
-			writeErrWithFields(w, http.StatusConflict, errors.New("改前快照不存在，无法安全撤回"), map[string]any{"code": "snapshot_missing"})
-		} else {
-			writeErr(w, http.StatusInternalServerError, err)
-		}
-		return
-	}
-	result.Undone, result.UndoVersion = true, newVersion
-	nextResult, err := json.Marshal(result)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	updatedApproval, changed, err := s.store.UpdateApprovalResultCAS(r.Context(), id, approval.ExecResultJSON, string(nextResult))
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	if !changed {
-		writeErrWithFields(w, http.StatusConflict, errors.New("审批状态已变化，撤回未记录"), map[string]any{"code": "approval_changed"})
-		return
-	}
-	if s.engine != nil {
-		s.engine.PublishApprovalUpdated(updatedApproval)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"approval": engine.SanitizeApprovalForPublic(updatedApproval), "undoVersion": newVersion})
 }

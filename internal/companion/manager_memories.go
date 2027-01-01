@@ -68,6 +68,11 @@ func (m *Manager) CreateMemory(ctx context.Context, in CreateMemoryInput) (Memor
 	if err := store.CheckMaxBytes("content", in.Content, store.MaxSchedulePromptBytes); err != nil {
 		return Memory{}, err
 	}
+	if len(in.Sources) > 0 {
+		if err := store.CheckMaxRuneList("sources", in.Sources, store.MaxTitleRunes); err != nil {
+			return Memory{}, err
+		}
+	}
 	maxChars := clampMaxChars(in.MaxChars)
 	trimmedContent := strings.TrimSpace(in.Content)
 	if err := checkMemoryContentLimit(m.resolvedLocale(ctx), "", trimmedContent, maxChars); err != nil {
@@ -100,6 +105,10 @@ func (m *Manager) CreateMemory(ctx context.Context, in CreateMemoryInput) (Memor
 	if prompt == "" {
 		prompt = "从平时聊天中自然提炼关键规律，无依据时保持留空。"
 	}
+	sources := dedupeStrings(in.Sources)
+	if sources == nil {
+		sources = []string{}
+	}
 	nowStr := m.nowFn().UTC().Format(time.RFC3339)
 	mem := Memory{
 		ID:            shortID("mem_"),
@@ -111,7 +120,7 @@ func (m *Manager) CreateMemory(ctx context.Context, in CreateMemoryInput) (Memor
 		SyncCLI:       syncCLI,
 		Version:       1,
 		Content:       trimmedContent,
-		Sources:       []string{},
+		Sources:       sources,
 		UpdatedAt:     nowStr,
 		SortOrder:     maxOrder + 1,
 	}

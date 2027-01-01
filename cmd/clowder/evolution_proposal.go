@@ -19,7 +19,10 @@ type evolutionDraft struct {
 	TargetType, TargetID, AfterText string
 	Changes                         map[string]string
 	BaseVersion                     int64
-	Delete                          bool
+	Create, Delete                  bool
+	Title, Prompt                   string
+	MaxChars                        int
+	VisibleAgents                   []string
 	Sources, Evidences              []string
 }
 
@@ -50,17 +53,36 @@ func createEvolutionProposal(apiBase string, d evolutionDraft) (store.Approval, 
 	if topicID == "" {
 		return store.Approval{}, fmt.Errorf("Agent 写入必须携带 CLOWDER_TOPIC_ID 以提交 evolution.apply 提案")
 	}
-	payload := map[string]any{"targetType": d.TargetType, "targetId": d.TargetID, "baseVersion": d.BaseVersion}
-	if d.Delete {
-		payload["delete"] = true
-	} else if len(d.Changes) > 1 {
-		payload["changes"] = d.Changes
-	} else if len(d.Changes) == 1 {
-		for k, v := range d.Changes {
-			payload["field"], payload["afterText"] = k, v
+	payload := map[string]any{"targetType": d.TargetType}
+	if d.Create {
+		payload["create"] = true
+		payload["title"] = d.Title
+		if strings.TrimSpace(d.Prompt) != "" {
+			payload["prompt"] = d.Prompt
+		}
+		if d.MaxChars > 0 {
+			payload["maxChars"] = d.MaxChars
+		}
+		if len(d.VisibleAgents) > 0 {
+			payload["visibleAgents"] = d.VisibleAgents
+		}
+		if d.AfterText != "" {
+			payload["afterText"] = d.AfterText
 		}
 	} else {
-		payload["afterText"] = d.AfterText
+		payload["targetId"] = d.TargetID
+		payload["baseVersion"] = d.BaseVersion
+		if d.Delete {
+			payload["delete"] = true
+		} else if len(d.Changes) > 1 {
+			payload["changes"] = d.Changes
+		} else if len(d.Changes) == 1 {
+			for k, v := range d.Changes {
+				payload["field"], payload["afterText"] = k, v
+			}
+		} else {
+			payload["afterText"] = d.AfterText
+		}
 	}
 	if len(d.Sources) > 0 {
 		payload["sources"] = d.Sources

@@ -207,6 +207,7 @@ type CreateMemoryInput struct {
 	AutoUpdate    *bool    `json:"autoUpdate,omitempty"`
 	SyncCLI       *bool    `json:"syncCli,omitempty"`
 	Content       string   `json:"content,omitempty"`
+	Sources       []string `json:"sources,omitempty"`
 }
 
 // UpdateMemoryInput selectively updates a living memory item.

@@ -27,6 +27,10 @@ test("memory review submits the displayed version, never a stale draft or an unr
   assert.equal(evolutionReviewVersion(snapshot), 5);
   assert.equal(evolutionReviewVersion({ ...snapshot, currentVersion: 6, currentText: "" }), 6);
   assert.equal(evolutionReviewVersion({ ...snapshot, payload: { ...payload, delete: true } }), 5);
+  assert.equal(evolutionReviewVersion({ payload: { targetType: "memory", targetId: "", baseVersion: 0, afterText: "", create: true, title: "工程实践" } }), 0);
+  assert.equal(evolutionReviewVersion({ payload: { targetType: "memory", targetId: "", baseVersion: 0, afterText: "", create: true, title: "工程实践" }, targetMissing: true }), undefined);
+  assert.match(formatEvolutionUndoBlockedReason("remote_delete_forbidden", L), /永久删除/);
+  assert.equal(classifyEvolutionUndoError(403, "remote_delete_forbidden", "", undefined, L).blockedReason, "remote_delete_forbidden");
   assert.equal(evolutionReviewVersion({ ...snapshot, currentText: undefined }), undefined);
   assert.equal(evolutionReviewVersion({ ...snapshot, targetMissing: true }), undefined);
   const profile = { ...snapshot, payload: { ...payload, targetType: "profile" } };

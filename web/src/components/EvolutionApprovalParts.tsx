@@ -69,8 +69,8 @@ export function EvolutionApprovalFooter({
     <div className="inline-apr-foot">
       <span className="inline-apr-gate-hint">
         {L(
-          "目标受保护（锁定 / 固定 / 删除），请先查看详情再批准或拒绝",
-          "Protected target (locked / pinned / delete) — review details before approving or rejecting",
+          "目标受保护（新建 / 锁定 / 固定 / 删除），请先查看详情再批准或拒绝",
+          "Protected target (create / locked / pinned / delete) — review details before approving or rejecting",
         )}
       </span>
       <div className="inline-apr-btns">

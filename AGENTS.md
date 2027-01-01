@@ -64,7 +64,7 @@
 | `014` | 零中断热交接（`internal/handoff`） | loopback 限定；Unix `SCM_RIGHTS` 排空交接、Win 回退空闲重启；新增迁移向后兼容 |
 | `015` | 定时调度（`internal/scheduler`） | 错过 >2 分钟跳过不补跑；热交接 `SetDraining` 即停表防双跑；不建 `schedule_runs` 表 |
 | `016` | 外部插件（`internal/plugins`） | 插件 ID 禁覆盖内置 CLI/`mock`；静态资产验扩展名与软链；坏插件隔离不阻塞启动 |
-| `017a` | 审批与收件箱（`approvals`） | 收件箱组合查询零聚合表；高危/持久副作用禁绕过 `approvals` CAS；活记忆/画像进化开放静默、锁/定/删后台 `423`/当面原位弹卡顶替（缺证 `403`/冲突 `409`）；E2EE 手机开放活记忆/画像/定时与 `evolution.apply`，永久删/`feedback`/凭证/终端限本机与同主权配对电脑，本地 OS/MCP/UAC 严留本机、拦 Agent/CLI（详 `docs/ADR.md`） |
+| `017a` | 审批与收件箱（`approvals`） | 收件箱组合查询零聚合表；高危/持久副作用禁绕过 `approvals` CAS；活记忆/画像进化开放静默、新建/锁/定/删后台 `423`/当面原位弹卡顶替（缺证 `403`/冲突 `409`）；E2EE 手机开放活记忆/画像/定时与 `evolution.apply`，永久删/`feedback`/凭证/终端限本机与同主权配对电脑，本地 OS/MCP/UAC 严留本机、拦 Agent/CLI（详 `docs/ADR.md`） |
 | `017b` | 持久化话题队列（`queue_entries`） | 投递即扣减零墓碑；`dm`/无穷续跑不入队面板；未传 `delivery` 保持 `auto` 兼容 |
 | `018` | 主猫日常与活记忆（`internal/companion`） | 零新表文件真源；锁定记忆硬拒 Agent 写回（`423`）；热交接 `SetDraining` 同步停表 |
 | `019` | 成员协作画像（`agents.profile_json`） | 零新表；常规 `PATCH /agents/{id}` 禁覆写 `profile_json`；锁定态硬拒写回（`423`） |

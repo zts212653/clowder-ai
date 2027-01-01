@@ -69,6 +69,7 @@ func printCompanionUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage:")
 	fmt.Fprintln(w, "  clowder companion list [--json]")
 	fmt.Fprintln(w, "  clowder companion organize [--json]")
+	fmt.Fprintln(w, "  clowder companion memory add <title> [--prompt <text>] [--max-chars <N>] [--visible <*|id1,id2>] [--content <text>] [--sources <a,b>] [--evidence <topicId:messageId>] [--json]")
 	fmt.Fprintln(w, "  clowder companion memory set <id> --content <text> --expected-version <N> --evidence <topicId:messageId> [--sources <a,b>] [--json]")
 	fmt.Fprintln(w, "  clowder companion memory clear <id> --expected-version <N> --evidence <topicId:messageId> [--json]")
 	fmt.Fprintln(w, "  clowder companion memory rm <id>... [--api <url>] [--json]")
@@ -227,13 +228,70 @@ func runCompanionMemoryCLI(args []string, defaultDB string, out io.Writer) error
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
+	case "add", "create":
+		return runCompanionMemoryAddCLI(rest, defaultDB, out)
 	case "set", "clear":
 		return runCompanionMemoryWriteCLI(sub == "clear", rest, defaultDB, out)
 	case "rm", "remove", "delete", "del":
 		return runCompanionMemoryRemoveCLI(rest, defaultDB, out)
 	default:
-		return fmt.Errorf("unknown memory subcommand %q (expected: set | clear | rm)", sub)
+		return fmt.Errorf("unknown memory subcommand %q (expected: add | set | clear | rm)", sub)
 	}
+}
+
+func runCompanionMemoryAddCLI(rest []string, defaultDB string, out io.Writer) error {
+	fs := flag.NewFlagSet("companion memory add", flag.ContinueOnError)
+	fs.SetOutput(out)
+	apiFlag := fs.String("api", "", "Clowder API base URL")
+	promptFlag := fs.String("prompt", "", "Distillation prompt for periodic organizer")
+	maxCharsFlag := fs.Int("max-chars", 0, "Character limit (60-1200, default 160)")
+	visibleFlag := fs.String("visible", companion.AllAgentsToken, `Visible agents ("*" for all, or comma-separated agent IDs)`)
+	contentFlag := fs.String("content", "", "Optional initial content")
+	sourcesRaw := fs.String("sources", "", "Comma-separated source topic titles")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	var evidenceFlags stringSliceFlag
+	fs.Var(&evidenceFlags, "evidence", `Source evidence in "topicId:messageId" form (repeatable)`)
+	valueFlags := flagPairSet("api", "prompt", "max-chars", "visible", "content", "sources", "evidence")
+	if err := fs.Parse(reorderFlagsFirst(rest, valueFlags, flagPairSet("json", "h", "help"))); err != nil {
+		return err
+	}
+	title := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	if title == "" {
+		return fmt.Errorf("missing memory title (usage: clowder companion memory add <title> [--prompt \"...\"] [--max-chars 300] [--visible \"*\"] [--content \"...\"])")
+	}
+	visible := dedupeNonEmptyStrings(strings.Split(*visibleFlag, ","))
+	if len(visible) == 0 {
+		visible = []string{companion.AllAgentsToken}
+	}
+	var sources []string
+	if strings.TrimSpace(*sourcesRaw) != "" {
+		sources = dedupeNonEmptyStrings(strings.Split(*sourcesRaw, ","))
+	}
+	base := resolvePeerAPIURL(*apiFlag, defaultDB)
+	byAgent, err := resolveEvolutionActorMode(false, evidenceFlags)
+	if err != nil {
+		return err
+	}
+	if byAgent {
+		_, err := submitEvolutionDraft(base, evolutionDraft{
+			TargetType: "memory", Create: true, Title: title, Prompt: *promptFlag,
+			MaxChars: *maxCharsFlag, VisibleAgents: visible, AfterText: *contentFlag,
+			Sources: sources, Evidences: evidenceFlags,
+		}, out, *asJSON)
+		return err
+	}
+	var mem companion.Memory
+	if err := companionDoJSON(http.MethodPost, base+"/api/v1/companion/memories", companion.CreateMemoryInput{
+		Title: title, Prompt: *promptFlag, MaxChars: *maxCharsFlag,
+		VisibleAgents: visible, Content: *contentFlag, Sources: sources,
+	}, nil, &mem); err != nil {
+		return err
+	}
+	if *asJSON {
+		return json.NewEncoder(out).Encode(mem)
+	}
+	fmt.Fprintf(out, "已新建记忆 %s（%s）\n", mem.ID, mem.Title)
+	return nil
 }
 
 func runCompanionMemoryWriteCLI(clear bool, rest []string, defaultDB string, out io.Writer) error {

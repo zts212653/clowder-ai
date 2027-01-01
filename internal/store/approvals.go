@@ -617,12 +617,40 @@ func (s *Store) UpdateApprovalResultCAS(ctx context.Context, id, expectedResultJ
 // CoveredEvolutionApprovals returns only pending drafts whose entire field set is replaced.
 func (s *Store) CoveredEvolutionApprovals(ctx context.Context, raw string) ([]string, error) {
 	type target struct {
-		TargetType, TargetID, Field string
-		Changes                     map[string]json.RawMessage
+		TargetType, TargetID, Field, Title string
+		Create                             bool
+		Changes                            map[string]json.RawMessage
 	}
 	var next target
 	if err := json.Unmarshal([]byte(raw), &next); err != nil {
 		return nil, err
+	}
+	if next.Create {
+		rows, err := s.db.QueryContext(ctx, `
+			SELECT id, payload_json FROM approvals
+			WHERE status = 'pending' AND action_type = 'evolution.apply'
+			  AND json_extract(payload_json, '$.targetType') = ?
+			  AND json_extract(payload_json, '$.create') = 1`, next.TargetType)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var ids []string
+		wantTitle := strings.TrimSpace(next.Title)
+		for rows.Next() {
+			var id, payload string
+			if err := rows.Scan(&id, &payload); err != nil {
+				return nil, err
+			}
+			var old target
+			if err := json.Unmarshal([]byte(payload), &old); err != nil {
+				return nil, err
+			}
+			if old.Create && strings.TrimSpace(old.Title) == wantTitle {
+				ids = append(ids, id)
+			}
+		}
+		return ids, rows.Err()
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, payload_json FROM approvals
@@ -642,6 +670,9 @@ func (s *Store) CoveredEvolutionApprovals(ctx context.Context, raw string) ([]st
 		var old target
 		if err := json.Unmarshal([]byte(payload), &old); err != nil {
 			return nil, err
+		}
+		if old.Create {
+			continue
 		}
 		if len(old.Changes) == 0 {
 			old.Changes = map[string]json.RawMessage{old.Field: nil}

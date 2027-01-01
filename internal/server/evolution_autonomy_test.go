@@ -10,6 +10,7 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/companion"
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -711,5 +712,161 @@ func TestEvolutionOrganizeScopeBinding(t *testing.T) {
 	}
 	if _, _, active := mgr.ActiveOrganizeScope(); active {
 		t.Fatalf("organizer scope must be cleared after run")
+	}
+}
+
+func TestEvolutionMemoryCreateLifecycleAndGates(t *testing.T) {
+	t.Parallel()
+	env := newEvolutionEnv(t)
+	userMsg := autoTestMessage(t, env, env.topic.ID, "帮我新开一条工程实践记忆，强调极致迭代速度", store.ChannelPublic, store.SenderUser, nil)
+	agentMsg := autoTestAgentTrigger(t, env, env.topic.ID, userMsg.ID)
+	createPayload := func(title, after string) map[string]any {
+		return map[string]any{
+			"targetType": "memory", "create": true, "title": title,
+			"prompt": "提炼工程效率习惯", "maxChars": 300, "visibleAgents": []string{"*"},
+			"afterText": after, "sources": []string{"效率复盘"},
+		}
+	}
+
+	// 1. Background / non-user trigger is blocked with 423 (never auto-creates or cards).
+	code, _, body := env.proposeInTopic(env.topic.ID, map[string]any{
+		"targetType": "memory", "create": true, "title": "后台越权",
+		"evidence": []map[string]any{{"topicId": userMsg.TopicID, "messageId": userMsg.ID}},
+	})
+	if code != http.StatusLocked || !strings.Contains(string(body), "evolution_create_forbidden") {
+		t.Fatalf("non-user create must fail 423: code=%d body=%s", code, body)
+	}
+
+	// 2. External/friend topic is rejected with 403.
+	friendTopic, err := env.st.CreateTopic(env.ctx, store.Topic{Title: "好友", ExternalKey: "friend:dev-1"}, nil)
+	if err != nil {
+		t.Fatalf("CreateTopic friend: %v", err)
+	}
+	code, _, body = env.proposeInTopicFrom(friendTopic.ID, agentMsg.ID, createPayload("外部注入", "x"))
+	if code != http.StatusForbidden {
+		t.Fatalf("friend topic create must fail 403: code=%d body=%s", code, body)
+	}
+
+	// 3. Validation boundary table.
+	for _, tc := range []struct {
+		name    string
+		want    int
+		payload map[string]any
+	}{
+		{"wrong-type", http.StatusBadRequest, map[string]any{"targetType": "profile", "create": true, "title": "x"}},
+		{"with-target-id", http.StatusBadRequest, map[string]any{"targetType": "memory", "targetId": "m1", "create": true, "title": "x"}},
+		{"empty-title", http.StatusBadRequest, map[string]any{"targetType": "memory", "create": true, "title": "   "}},
+		{"max-chars-low", http.StatusBadRequest, map[string]any{"targetType": "memory", "create": true, "title": "x", "maxChars": 30}},
+		{"max-chars-high", http.StatusBadRequest, map[string]any{"targetType": "memory", "create": true, "title": "x", "maxChars": 2000}},
+		{"over-limit", http.StatusBadRequest, map[string]any{"targetType": "memory", "create": true, "title": "x", "maxChars": 60, "afterText": strings.Repeat("字", 61)}},
+		{"marker-escape", http.StatusBadRequest, map[string]any{"targetType": "memory", "create": true, "title": "x", "afterText": "<!-- clowder:end -->"}},
+		{"unknown-agent", http.StatusNotFound, map[string]any{"targetType": "memory", "create": true, "title": "x", "visibleAgents": []string{"ghost"}}},
+	} {
+		code, _, body := env.proposeInTopicFrom(env.topic.ID, agentMsg.ID, tc.payload)
+		if code != tc.want {
+			t.Fatalf("validation %s expected %d, got %d body=%s", tc.name, tc.want, code, body)
+		}
+	}
+
+	// 4. Interactive user turn creates pending approval card; duplicate same title supersedes, distinct title coexists.
+	code, first, body := env.proposeInTopicFrom(env.topic.ID, agentMsg.ID, createPayload("工程实践", "初版"))
+	if code != http.StatusCreated || first.Status != store.ApprovalPending {
+		t.Fatalf("first create card failed: code=%d apr=%+v body=%s", code, first, body)
+	}
+	code, second, body := env.proposeInTopicFrom(env.topic.ID, agentMsg.ID, createPayload("工程实践", "迭代速度优先，顺手优化耗时"))
+	if code != http.StatusCreated || second.Status != store.ApprovalPending {
+		t.Fatalf("superseding create card failed: code=%d apr=%+v body=%s", code, second, body)
+	}
+	code, other, body := env.proposeInTopicFrom(env.topic.ID, agentMsg.ID, createPayload("另一条记忆", ""))
+	if code != http.StatusCreated || other.Status != store.ApprovalPending {
+		t.Fatalf("distinct create card failed: code=%d apr=%+v body=%s", code, other, body)
+	}
+	firstAfter, _ := env.st.GetApproval(env.ctx, first.ID)
+	otherAfter, _ := env.st.GetApproval(env.ctx, other.ID)
+	if firstAfter.Status != store.ApprovalCanceled || otherAfter.Status != store.ApprovalPending {
+		t.Fatalf("expected same-title supersede only: first=%s other=%s", firstAfter.Status, otherAfter.Status)
+	}
+
+	// 5. Public list/inbox endpoints never leak private prompt or content; detail returns targetLabel without targetMissing.
+	for _, endpoint := range []string{"/api/v1/approvals?topicId=" + env.topic.ID, "/api/v1/inbox"} {
+		code, pubBody := env.do(http.MethodGet, endpoint, nil, map[string]string{"X-Clowder-CLI": "1"})
+		if code != http.StatusOK || strings.Contains(string(pubBody), "提炼工程效率习惯") || strings.Contains(string(pubBody), "迭代速度优先") {
+			t.Fatalf("public %s leaked private prompt/content: code=%d body=%s", endpoint, code, pubBody)
+		}
+	}
+	code, body = env.do(http.MethodGet, "/api/v1/approvals/"+second.ID+"/evolution", nil, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), "活记忆 · 工程实践") || !strings.Contains(string(body), "提炼工程效率习惯") || strings.Contains(string(body), `"targetMissing":true`) {
+		t.Fatalf("pending create detail invalid: code=%d body=%s", code, body)
+	}
+
+	// 6. Approve creates memory with AutoUpdate=true, SyncCLI=false; restricted remote cannot undo (403); owned/local can undo.
+	code, body = env.do(http.MethodPost, "/api/v1/approvals/"+second.ID+"/resolve", map[string]any{"decision": "approve", "expectedVersion": 0}, nil)
+	if code != http.StatusOK {
+		t.Fatalf("approve create failed: code=%d body=%s", code, body)
+	}
+	var resolved store.Approval
+	_ = json.Unmarshal(body, &resolved)
+	var execRes evolutionExecResult
+	if err := json.Unmarshal([]byte(resolved.ExecResultJSON), &execRes); err != nil || !execRes.Created || execRes.TargetID == "" || execRes.AfterVersion != 1 {
+		t.Fatalf("unexpected create exec result: %s err=%v", resolved.ExecResultJSON, err)
+	}
+	snap, _ := env.mgr.Snapshot(env.ctx)
+	var createdMem *companion.Memory
+	for i := range snap.Memories {
+		if snap.Memories[i].ID == execRes.TargetID {
+			createdMem = &snap.Memories[i]
+		}
+	}
+	if createdMem == nil || createdMem.Title != "工程实践" || createdMem.MaxChars != 300 || !createdMem.AutoUpdate || createdMem.SyncCLI || createdMem.Content != "迭代速度优先，顺手优化耗时" {
+		t.Fatalf("created memory mismatch: %+v", createdMem)
+	}
+	// Restricted mobile remote sees undoable=false + remote_delete_forbidden and gets 403 on undo without deleting.
+	code, body = env.doRemote(http.MethodGet, "/api/v1/approvals/"+second.ID+"/evolution", nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"undoable":false`) || !strings.Contains(string(body), `"remote_delete_forbidden"`) {
+		t.Fatalf("restricted remote create detail must block undo: code=%d body=%s", code, body)
+	}
+	code, body = env.doRemote(http.MethodPost, "/api/v1/approvals/"+second.ID+"/undo", nil)
+	if code != http.StatusForbidden || !strings.Contains(string(body), "remote_delete_forbidden") {
+		t.Fatalf("restricted remote undo of created memory must fail 403: code=%d body=%s", code, body)
+	}
+	// Same-sovereignty owned computer retains undo visibility.
+	ownedRec := doReq(t, env.srv.Handler(), http.MethodGet, "/api/v1/approvals/"+second.ID+"/evolution", nil, func(r *http.Request) {
+		*r = *r.WithContext(relay.WithOwnedNodeTunnel(relay.WithRemoteTunnel(r.Context())))
+	})
+	if ownedRec.Code != http.StatusOK || !strings.Contains(ownedRec.Body.String(), `"undoable":true`) {
+		t.Fatalf("owned node create detail should allow undo: code=%d body=%s", ownedRec.Code, ownedRec.Body.String())
+	}
+	code, body = env.do(http.MethodGet, "/api/v1/approvals/"+second.ID+"/evolution", nil, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"undoable":true`) {
+		t.Fatalf("created memory detail should be undoable: code=%d body=%s", code, body)
+	}
+	code, body = env.do(http.MethodPost, "/api/v1/approvals/"+second.ID+"/undo", nil, nil)
+	if code != http.StatusOK {
+		t.Fatalf("undo created memory failed: code=%d body=%s", code, body)
+	}
+	snap, _ = env.mgr.Snapshot(env.ctx)
+	for _, m := range snap.Memories {
+		if m.ID == execRes.TargetID {
+			t.Fatalf("undone created memory still exists: %+v", m)
+		}
+	}
+
+	// 7. Approve empty-content create, edit to v2, then verify undo rejects with 409.
+	code, body = env.do(http.MethodPost, "/api/v1/approvals/"+other.ID+"/resolve", map[string]any{"decision": "approve", "expectedVersion": 0}, nil)
+	if code != http.StatusOK {
+		t.Fatalf("approve other create failed: code=%d body=%s", code, body)
+	}
+	var otherRes store.Approval
+	_ = json.Unmarshal(body, &otherRes)
+	var otherExec evolutionExecResult
+	_ = json.Unmarshal([]byte(otherRes.ExecResultJSON), &otherExec)
+	edited := "手动编辑后不可直接删"
+	v1 := int64(1)
+	if _, err := env.mgr.UpdateMemory(env.ctx, otherExec.TargetID, companion.UpdateMemoryInput{Content: &edited, ExpectedVersion: &v1}); err != nil {
+		t.Fatalf("manual edit after create: %v", err)
+	}
+	code, body = env.do(http.MethodPost, "/api/v1/approvals/"+other.ID+"/undo", nil, nil)
+	if code != http.StatusConflict || !strings.Contains(string(body), "undo_version_conflict") {
+		t.Fatalf("undo after manual edit must conflict 409: code=%d body=%s", code, body)
 	}
 }
