@@ -11,7 +11,6 @@ import {
   type Agent,
   type CatGroupView,
   type CompanionSnapshot,
-  type DetectedHarness,
   type FriendView,
   type Project,
   type ProjectWorktrees,
@@ -71,7 +70,6 @@ interface ChatTopbarProps extends ChatTopbarTopicActions {
   topic: Topic;
   projects: Project[];
   agents: Agent[];
-  harnesses: DetectedHarness[];
   workingAgents: Agent[];
   endlessRetrying: boolean;
   isCompanionTopic: boolean;
@@ -430,14 +428,14 @@ function NormalTopbarCrumb({
 }
 
 function NormalTopbarRight({
-  topic, agents, harnesses, workingAgents, endlessRetrying, rsiBoard, sceneOpen,
+  topic, agents, workingAgents, endlessRetrying, rsiBoard, sceneOpen,
   openWorkbenchTabCount, onToggleScene, finderOpen = false, onToggleFinder,
   onToggleMute, hasActiveSchedule = false, onOpenSchedules,
   onSetLeadAgent, onToggleEndless, onSaveEndlessGoal, onUpdateFreshLoop, onSelectTopic, worktreeRepos, onSyncWorktrees,
   onBrowseWorktree, onQuoteFile, onRemoveWorktrees, onJumpStreaming, L,
 }: Pick<
   ChatTopbarProps,
-  | "topic" | "agents" | "harnesses" | "workingAgents" | "endlessRetrying" | "rsiBoard"
+  | "topic" | "agents" | "workingAgents" | "endlessRetrying" | "rsiBoard"
   | "sceneOpen" | "openWorkbenchTabCount" | "onToggleScene" | "finderOpen" | "onToggleFinder"
   | "onToggleMute" | "hasActiveSchedule" | "onOpenSchedules"
   | "onSetLeadAgent" | "onToggleEndless" | "onSaveEndlessGoal" | "onUpdateFreshLoop" | "onSelectTopic"
@@ -458,8 +456,6 @@ function NormalTopbarRight({
       <LeadRoster
         topicId={topic.id}
         agents={agents}
-        harnesses={harnesses}
-        agentEfforts={topic.agentEfforts}
         leadAgentId={topic.leadAgentId}
         endlessMode={Boolean(topic.endlessMode)}
         endlessRounds={topic.endlessRounds ?? 0}
@@ -470,7 +466,6 @@ function NormalTopbarRight({
         freshLoopRounds={topic.freshLoopRounds ?? 0}
         freshLoopPrompt={topic.freshLoopPrompt ?? ""}
         rsiBoard={rsiBoard}
-        placement="topbar"
         onSelect={onSetLeadAgent}
         onToggleEndless={onToggleEndless}
         onSaveEndlessGoal={onSaveEndlessGoal}
@@ -557,7 +552,6 @@ export function ChatTopbar({
   topic,
   projects,
   agents,
-  harnesses,
   workingAgents,
   endlessRetrying,
   isCompanionTopic,
@@ -713,7 +707,6 @@ export function ChatTopbar({
           <NormalTopbarRight
             topic={topic}
             agents={agents}
-            harnesses={harnesses}
             workingAgents={workingAgents}
             endlessRetrying={endlessRetrying}
             rsiBoard={rsiBoard}

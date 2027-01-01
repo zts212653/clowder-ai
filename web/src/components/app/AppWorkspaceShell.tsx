@@ -346,10 +346,10 @@ function AppNewTopicDraftSlot({
       onOpenWork={nav.openWorkLibrary}
       onOpenWorks={() => nav.openWorkLibrary(null, null)}
       onCreateAndSend={async ({
-        title, projectId, leadAgentId, endlessMode, agentEfforts, firstMessage, attachmentIds, snapshot,
+        title, projectId, leadAgentId, loop, agentEfforts, firstMessage, attachmentIds, snapshot,
       }) => {
         const created = await api.createTopic({
-          title: title || "", leadAgentId, endlessMode,
+          title: title || "", leadAgentId, ...loop,
           projectIds: projectId ? [projectId] : [], agentEfforts,
         });
         try {

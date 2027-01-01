@@ -139,7 +139,6 @@ interface ChatPaneSectionProps {
   scroll: ReturnType<typeof useChatTimelineScroll>;
   dragCopy: ReturnType<typeof useChatDragAndCopy>;
   cbs: ReturnType<typeof useChatSendCallbacks>;
-  harnesses: DetectedHarness[];
   works: Work[];
   chatRightInset: number;
   attentionCount: number;
@@ -158,7 +157,6 @@ function ChatPaneTopbarSlot({
   derived,
   scroll,
   dragCopy,
-  harnesses,
   chatRightInset,
   attentionCount,
   onJumpAttention,
@@ -166,7 +164,7 @@ function ChatPaneTopbarSlot({
   onToggleFinder,
 }: Pick<
   ChatPaneSectionProps,
-  "props" | "derived" | "scroll" | "dragCopy" | "harnesses" | "chatRightInset" | "attentionCount" | "onJumpAttention"
+  "props" | "derived" | "scroll" | "dragCopy" | "chatRightInset" | "attentionCount" | "onJumpAttention"
 > & {
   finderOpen: boolean;
   onToggleFinder: () => void;
@@ -179,7 +177,6 @@ function ChatPaneTopbarSlot({
         topic={topic}
         projects={projects}
         agents={agents}
-        harnesses={harnesses}
         workingAgents={derived.workingAgents}
         endlessRetrying={derived.endlessRetrying}
         isCompanionTopic={derived.isCompanionTopic}
@@ -254,7 +251,7 @@ function ChatPaneTimelineSlot({
   searchId,
   composerRef,
   onOpenLightbox,
-}: Omit<ChatPaneSectionProps, "chatRightInset" | "attentionCount" | "onJumpAttention" | "harnesses"> & {
+}: Omit<ChatPaneSectionProps, "chatRightInset" | "attentionCount" | "onJumpAttention"> & {
   composerRef: React.RefObject<ComposerHandle | null>;
 }) {
   const { topic, messages, messagesLoaded, agents } = props;
@@ -488,7 +485,6 @@ export function ChatPane(props: ChatPaneProps) {
         derived={derived}
         scroll={scroll}
         dragCopy={dragCopy}
-        harnesses={harnesses}
         chatRightInset={chatRightInset}
         attentionCount={attentionTargets.length}
         onJumpAttention={attentionTargets.length > 0 ? handleJumpAttention : undefined}

@@ -39,6 +39,10 @@ import { LeadRoster } from "../ui/LeadRoster";
 import { WorkCard } from "./WorkCard";
 import "./NewTopicDraft.css";
 
+/** RSI and Fresh Loop exclude each other, and both need a Lead. */
+type DraftLoop = Required<Pick<Topic, "endlessMode" | "freshLoopMode" | "freshLoopPrompt">>;
+const NO_LOOP: DraftLoop = { endlessMode: false, freshLoopMode: false, freshLoopPrompt: "" };
+
 interface NewTopicDraftProps {
   projects: Project[];
   agents: Agent[];
@@ -67,7 +71,7 @@ interface NewTopicDraftProps {
     title: string;
     projectId: string | null;
     leadAgentId: string;
-    endlessMode?: boolean;
+    loop: DraftLoop;
     agentEfforts?: Record<string, string>;
     firstMessage: string;
     attachmentIds: string[];
@@ -256,7 +260,7 @@ interface DraftBottomDockProps {
   topicTitles?: ReadonlyMap<string, string>;
   onEnsureTopicTitles?: (topicIds: readonly string[]) => void;
   leadAgentId: string;
-  endlessMode: boolean;
+  loop: DraftLoop;
   agentEfforts: Record<string, string>;
   dropNotice: string;
   onClearDropNotice: () => void;
@@ -266,7 +270,7 @@ interface DraftBottomDockProps {
   onDeleteProject?: (p: Project) => Promise<void>;
   leadHint?: string;
   onSelectLead: (nextId: string) => void;
-  onToggleEndless: (enabled: boolean) => void;
+  onChangeLoop?: (patch: Partial<DraftLoop>) => void;
   onChangeEfforts: (next: Record<string, string>) => void;
   onSend: (content: string, attachmentIds: string[], _delivery: DeliveryMode, snapshot: TopicDraft) => Promise<void>;
 }
@@ -295,14 +299,12 @@ function DraftBottomDock(d: DraftBottomDockProps) {
           {d.leadHint && <span className="draft-no-agents-sub">{d.leadHint}</span>}
           <LeadRoster
             agents={d.agents}
-            harnesses={d.harnesses}
-            agentEfforts={d.agentEfforts}
             leadAgentId={d.leadAgentId}
-            endlessMode={d.endlessMode}
-            placement="hero"
+            {...d.loop}
             popUp
             onSelect={d.onSelectLead}
-            onToggleEndless={d.onToggleEndless}
+            onToggleEndless={d.onChangeLoop && ((endlessMode) => d.onChangeLoop?.({ endlessMode }))}
+            onUpdateFreshLoop={d.onChangeLoop}
           />
         </div>
 
@@ -344,10 +346,13 @@ function useNewTopicDraftSelection({
       ? presetProject.projectId
       : resolveInitialNewTopicProjectId({ projects, topics }),
   );
-  const [leadAgentId, setLeadAgentId] = useState(() =>
+  const [chosenLeadId, setLeadAgentId] = useState(() =>
     resolveInitialNewTopicLeadAgentId({ agents, topics }),
   );
-  const [endlessMode, setEndlessMode] = useState(false);
+  // A cat that was deleted or lost its login no longer leads, whether it was picked or the default.
+  const leadAgentId =
+    agents.length === 0 || agents.some((a) => a.id === chosenLeadId && isAgentReady(a)) ? chosenLeadId : "";
+  const [loop, setLoop] = useState(NO_LOOP);
   const [agentEfforts, setAgentEfforts] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -365,6 +370,12 @@ function useNewTopicDraftSelection({
       setLeadAgentId(resolveInitialNewTopicLeadAgentId({ agents, topics }));
     }
   }, [agents, topics]);
+  // A restricted remote host refuses any loop setting, even a prompt that is only saved.
+  const canLoop = !relayClient.isRestrictedRemoteMode();
+  // No Lead, no loop: the next Lead must not inherit one the user can no longer see.
+  useEffect(() => {
+    if (!leadAgentId) setLoop((cur) => ({ ...cur, endlessMode: false, freshLoopMode: false }));
+  }, [leadAgentId]);
 
   const pickProject = (p: Project) => {
     userPickedProjectRef.current = true;
@@ -385,15 +396,20 @@ function useNewTopicDraftSelection({
   const selectLead = (nextId: string) => {
     userPickedLeadRef.current = true;
     setLeadAgentId(nextId);
-    if (!nextId) setEndlessMode(false);
     writeLastNewTopicLeadAgentId(nextId);
   };
+  const changeLoop = (patch: Partial<DraftLoop>) =>
+    setLoop((cur) => ({
+      ...cur,
+      ...((patch.endlessMode || patch.freshLoopMode) && { endlessMode: false, freshLoopMode: false }),
+      ...patch,
+    }));
 
   return {
     selectedProjectId,
     leadAgentId,
-    endlessMode,
-    setEndlessMode,
+    loop: canLoop && leadAgentId ? loop : NO_LOOP,
+    changeLoop: canLoop ? changeLoop : undefined,
     agentEfforts,
     setAgentEfforts,
     pickProject,
@@ -707,10 +723,10 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
     writeLastNewTopicLeadAgentId(sel.leadAgentId);
     await onCreateAndSend({
       title: "", projectId: effectiveProjectId, leadAgentId: sel.leadAgentId,
-      endlessMode: Boolean(sel.leadAgentId && sel.endlessMode),
+      loop: sel.loop,
       agentEfforts: sel.agentEfforts, firstMessage: content, attachmentIds, snapshot,
     });
-    sel.setEndlessMode(false);
+    sel.changeLoop?.(NO_LOOP);
     sel.setAgentEfforts({});
   };
 
@@ -758,7 +774,7 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
         topicTitles={props.topicTitles}
         onEnsureTopicTitles={props.onEnsureTopicTitles}
         leadAgentId={sel.leadAgentId}
-        endlessMode={sel.endlessMode}
+        loop={sel.loop}
         agentEfforts={sel.agentEfforts}
         dropNotice={drop.dropNotice}
         onClearDropNotice={() => drop.setDropNotice("")}
@@ -767,13 +783,13 @@ export function NewTopicDraft(props: NewTopicDraftProps) {
         onPickNone={sel.pickNone}
         onDeleteProject={props.onDeleteProject}
         leadHint={readyAgents.length >= 2 && !sel.leadAgentId && !leadExplicitlyCleared
-          ? L("点头像选统筹，复杂任务由它安排分工和复核", "Pick a lead to delegate & review complex tasks")
+          ? L("选个统筹，复杂任务由它安排分工和复核", "Pick a lead to delegate & review complex tasks")
           : undefined}
         onSelectLead={(id) => {
           setLeadExplicitlyCleared(!id);
           sel.selectLead(id);
         }}
-        onToggleEndless={sel.setEndlessMode}
+        onChangeLoop={sel.changeLoop}
         onChangeEfforts={sel.setAgentEfforts}
         onSend={handleSend}
       />
