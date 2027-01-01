@@ -45,17 +45,17 @@ func (e *Engine) maybeReturnSingleHandoffWithErr(topicID string, speaker store.A
 	if returnTo == "" {
 		return false, "", nil
 	}
-	if matched == nil {
-		return true, fmt.Sprintf("回传 @%s 失败", returnTo), fmt.Errorf("接收成员不可用")
-	}
-	if matched.QuotaExhausted {
-		return true, fmt.Sprintf("回传 @%s 失败", returnTo), fmt.Errorf("当前%s，已跳过自动回传", quotaExhaustedReason(*matched, e.resolvedLocale(context.Background())))
-	}
 	if e.isDraining() {
 		if onDel := e.getOnDelegate(); onDel != nil {
 			onDel(topicID, speaker.ID, reply.ID, returnTo)
 			return true, "", nil
 		}
+	}
+	if matched == nil {
+		return true, fmt.Sprintf("回传 @%s 失败", returnTo), fmt.Errorf("接收成员不可用")
+	}
+	if matched.QuotaExhausted {
+		return true, fmt.Sprintf("回传 @%s 失败", returnTo), fmt.Errorf("当前%s，已跳过自动回传", quotaExhaustedReason(*matched, e.resolvedLocale(context.Background())))
 	}
 	e.resetEndlessNoToolStreak(topicID)
 	returnGoal := fmt.Sprintf("验收 %s 的产出，决定下一步推进或向人类统一汇报", speaker.DisplayName)
