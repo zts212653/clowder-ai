@@ -680,6 +680,18 @@ func TestIngestACPChunkIgnoresNoiseAndExtractsShimURL(t *testing.T) {
 	if snap2.AuthURL != "https://accounts.google.com/o/oauth2/v2/auth?state=123" || snap2.BrowserLaunched || snap2.Status != "waiting" {
 		t.Fatalf("expected file-captured shim URL, got %+v", snap2)
 	}
+
+	// ACP auth URL notification (e.g. CodeBuddy `_codebuddy.ai/authUrl`) is captured in-band.
+	f3 := &loginFlow{snap: LoginFlowSnapshot{Status: "starting", BrowserLaunched: true}}
+	f3.ingestACPNotification("session/update", []byte(`{"url":"https://example.com/ignored"}`))
+	if f3.snapshot().AuthURL != "" {
+		t.Fatalf("non-auth notification should not set AuthURL: %+v", f3.snapshot())
+	}
+	f3.ingestACPNotification("_codebuddy.ai/authUrl", []byte(`{"authUrl":"https://copilot.tencent.com/login?platform=CLI&state=abc","provider":"external"}`))
+	snap3 := f3.snapshot()
+	if snap3.AuthURL != "https://copilot.tencent.com/login?platform=CLI&state=abc" || snap3.BrowserLaunched || snap3.Status != "waiting" {
+		t.Fatalf("expected ACP notification authUrl with BrowserLaunched=false, got %+v", snap3)
+	}
 }
 
 func TestAntigravityProbeFailures(t *testing.T) {
@@ -745,6 +757,98 @@ func TestCheckCopilotAuthAndStripJSONC(t *testing.T) {
 			got := checkCopilotAuth(ctx, "")
 			if got.State != tc.wantState || got.Account != tc.wantAccount {
 				t.Fatalf("checkCopilotAuth = %+v, want state=%q account=%q", got, tc.wantState, tc.wantAccount)
+			}
+		})
+	}
+}
+
+func TestCheckCodeBuddyAuthAndDomains(t *testing.T) {
+	t.Parallel()
+	for domain, want := range map[string]string{
+		"www.codebuddy.cn":                  "internal",
+		"copilot.tencent.com":               "internal",
+		"www.codebuddy.ai":                  "external",
+		"tencent.sso.codebuddy.cn":          "ioa",
+		"acme.sso.copilot.tencent.com":      "cloudhosted",
+		"https://www.codebuddy.cn/v2/login": "internal",
+		"":                                  "",
+	} {
+		if got := CodeBuddyInternetEnvForDomain(domain); got != want {
+			t.Errorf("CodeBuddyInternetEnvForDomain(%q) = %q, want %q", domain, got, want)
+		}
+	}
+
+	strip := []string{"CODEBUDDY_API_KEY", "CODEBUDDY_AUTH_TOKEN"}
+	sessionJSON := `{"account":{"uid":"u-1","nickname":"Alice"},"auth":{"accessToken":"tok-1","domain":"www.codebuddy.cn"}}`
+	cases := []struct {
+		name        string
+		env         map[string]string
+		setup       func(home, cfgDir string)
+		wantState   string
+		wantAccount string
+	}{
+		{name: "empty home", wantState: AuthStateLoggedOut},
+		{
+			name: "local_storage alone is not logged in",
+			setup: func(_, cfgDir string) {
+				_ = os.MkdirAll(filepath.Join(cfgDir, "local_storage"), 0o700)
+				_ = os.WriteFile(filepath.Join(cfgDir, "local_storage", "entry_cfg.info"), []byte(`"internal"`), 0o600)
+			},
+			wantState: AuthStateLoggedOut,
+		},
+		{
+			name: "native session info file",
+			setup: func(home, _ string) {
+				p := CodeBuddyAuthPathForHome(home)
+				_ = os.MkdirAll(filepath.Dir(p), 0o700)
+				_ = os.WriteFile(p, []byte(sessionJSON), 0o600)
+			},
+			wantState: AuthStateLoggedIn, wantAccount: "Alice",
+		},
+		{
+			name: "logged-out marker overrides session file",
+			setup: func(home, _ string) {
+				p := CodeBuddyAuthPathForHome(home)
+				_ = os.MkdirAll(filepath.Dir(p), 0o700)
+				_ = os.WriteFile(p, []byte(sessionJSON), 0o600)
+				_ = os.WriteFile(p+".logged-out", []byte("marker"), 0o600)
+			},
+			wantState: AuthStateLoggedOut,
+		},
+		{
+			name:      "env auth token",
+			env:       map[string]string{"CODEBUDDY_AUTH_TOKEN": "jwt-tok"},
+			wantState: AuthStateLoggedIn, wantAccount: "CODEBUDDY_AUTH_TOKEN",
+		},
+		{
+			name: "pluginSecrets credentials.json does not count as logged in",
+			setup: func(_, cfgDir string) {
+				_ = os.MkdirAll(cfgDir, 0o700)
+				_ = os.WriteFile(filepath.Join(cfgDir, "credentials.json"), []byte(`{"pluginSecrets":{"demo":"secret"}}`), 0o600)
+			},
+			wantState: AuthStateLoggedOut,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			cfgDir := filepath.Join(home, ".codebuddy")
+			if tc.setup != nil {
+				tc.setup(home, cfgDir)
+			}
+			extra := map[string]string{
+				"HOME":                 home,
+				"USERPROFILE":          home,
+				"CODEBUDDY_CONFIG_DIR": cfgDir,
+			}
+			for k, v := range tc.env {
+				extra[k] = v
+			}
+			ctx := withProbeEnv(context.Background(), ProbeEnvOverrides{ExtraEnv: extra, StripEnv: strip})
+			got := checkCodeBuddyAuth(ctx, "")
+			if got.State != tc.wantState || got.Account != tc.wantAccount {
+				t.Fatalf("checkCodeBuddyAuth = %+v, want state=%q account=%q", got, tc.wantState, tc.wantAccount)
 			}
 		})
 	}

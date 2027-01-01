@@ -189,11 +189,55 @@ func qwenHomeDir(getenv func(string) string) string {
 	return envOrHomeSubdir(getenv, "QWEN_HOME", ".qwen")
 }
 
+// CodeBuddyAuthFileName is the native OAuth session file written by CodeBuddy Code CLI
+// under CodeBuddyExtension/Data/Public/auth/ inside the OS user data directory.
+const CodeBuddyAuthFileName = "Tencent-Cloud.coding-copilot.info"
+
 // CodeBuddyConfigDir resolves the active CodeBuddy Code directory (CODEBUDDY_CONFIG_DIR or ~/.codebuddy).
 func CodeBuddyConfigDir() string { return codebuddyConfigDir(os.Getenv) }
 
 func codebuddyConfigDir(getenv func(string) string) string {
 	return envOrHomeSubdir(getenv, "CODEBUDDY_CONFIG_DIR", ".codebuddy")
+}
+
+// CodeBuddyAuthPath resolves the active host CodeBuddy OAuth session file path.
+func CodeBuddyAuthPath() string { return codebuddyAuthPath(nil) }
+
+// CodeBuddyAuthPathForHome returns the CodeBuddy OAuth session file path under home,
+// matching CodeBuddy CLI's FilePathServiceImpl layout on macOS, Windows, and Linux.
+func CodeBuddyAuthPathForHome(home string) string {
+	home = strings.TrimSpace(home)
+	if home == "" {
+		return ""
+	}
+	return codeBuddyAuthPathForGOOS(home, goruntime.GOOS)
+}
+
+func codebuddyAuthPath(getenv func(string) string) string {
+	var home string
+	if getenv != nil {
+		if goruntime.GOOS == "windows" {
+			home = strings.TrimSpace(getenv("USERPROFILE"))
+		}
+		if home == "" {
+			home = strings.TrimSpace(getenv("HOME"))
+		}
+	}
+	if home == "" {
+		home = procutil.HostHomeDir()
+	}
+	return CodeBuddyAuthPathForHome(home)
+}
+
+func codeBuddyAuthPathForGOOS(home, goos string) string {
+	switch goos {
+	case "darwin":
+		return filepath.Join(home, "Library", "Application Support", "CodeBuddyExtension", "Data", "Public", "auth", CodeBuddyAuthFileName)
+	case "windows":
+		return filepath.Join(home, "AppData", "Local", "CodeBuddyExtension", "Data", "Public", "auth", CodeBuddyAuthFileName)
+	default:
+		return filepath.Join(home, ".local", "share", "CodeBuddyExtension", "Data", "Public", "auth", CodeBuddyAuthFileName)
+	}
 }
 
 // TraeHomeDir resolves the active TRAE shared configuration directory (TRAE_HOME, TRAEX_HOME, or ~/.trae).

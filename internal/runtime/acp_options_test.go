@@ -1366,3 +1366,18 @@ func TestACPOptionsModelSwitchValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestParseACPSessionModelsHandlesBooleanConfigOptions(t *testing.T) {
+	t.Parallel()
+	raw := []byte(`{
+		"sessionId": "s1",
+		"configOptions": [
+			{"type":"select","id":"model","category":"model","currentValue":"hy4std","options":[{"value":"hy4std","name":"Hy4"},{"value":"deepseek-v4.1-flash","name":"DeepSeek"}]},
+			{"type":"boolean","id":"multitask","category":"_codebuddy.ai/multitask","currentValue":false}
+		]
+	}`)
+	res, ok := parseACPSessionModels(raw)
+	if !ok || len(res.Options) != 2 || res.DefaultModel != "hy4std" {
+		t.Fatalf("parseACPSessionModels = (ok=%v, res=%+v), want 2 models with default hy4std", ok, res)
+	}
+}
