@@ -318,8 +318,7 @@ function TopicChatSlot(
       works={workspace.works}
       onOpenWork={workbench.openWorkView}
       worktreeRepos={worktrees.worktreeRepos}
-      worktreesLoading={worktrees.worktreesLoading}
-      onRefreshWorktrees={() => worktrees.loadWorktrees(activeTopic.id, false)}
+      onSyncWorktrees={worktrees.syncWorktrees}
       onBrowseWorktree={h.onBrowseWorktree}
       onRemoveWorktrees={worktrees.handleRemoveWorktrees}
       onRequestHarnessLogin={(req) => modals.setLoginRequest(req)}

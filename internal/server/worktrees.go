@@ -39,7 +39,7 @@ type worktreeEntryView struct {
 	Branch         string              `json:"branch"`
 	Head           string              `json:"head,omitempty"`
 	IsMain         bool                `json:"isMain"`
-	Lifecycle      string              `json:"lifecycle"` // main | working | dirty | unmerged | merged | locked | check_failed
+	Lifecycle      string              `json:"lifecycle"` // "" (summary) | main | working | dirty | unmerged | merged | locked | check_failed
 	Removable      bool                `json:"removable"`
 	Prunable       bool                `json:"prunable,omitempty"`
 	TopicID        string              `json:"topicId,omitempty"`
@@ -370,7 +370,7 @@ func buildWorktreeEntryView(
 	mainWT parsedWorktree,
 	remoteBase, remoteBaseHead string,
 	b worktreeAttrBucket,
-	signalErr error, storageScan bool,
+	signalErr error, storageScan, summary bool,
 ) worktreeEntryView {
 	agents := b.agents
 	if agents == nil {
@@ -398,15 +398,20 @@ func buildWorktreeEntryView(
 		activity = fmt.Sprintf("%s 正在并行处理", strings.Join(names, " · "))
 	}
 
-	var status *storage.WorktreeStatus
-	if storageScan {
-		status = &storage.WorktreeStatus{}
-	}
-	lifecycle, removable := classifyWorktreeLifecycle(ctx, w, mainWT, remoteBase, remoteBaseHead, hasWorking, signalErr, status)
-	var unreferenced string
-	if storageScan && w.Detached && !w.IsMain && gitOID.MatchString(w.Head) && lifecycle != "working" {
-		if raw, err := runGit(ctx, w.Path, "rev-list", "--count", w.Head, "--not", "--branches", "--tags", "--remotes"); err == nil {
-			unreferenced = strings.TrimSpace(string(raw))
+	var (
+		lifecycle, unreferenced string
+		removable               bool
+		status                  *storage.WorktreeStatus
+	)
+	if !summary || w.IsMain {
+		if storageScan {
+			status = &storage.WorktreeStatus{}
+		}
+		lifecycle, removable = classifyWorktreeLifecycle(ctx, w, mainWT, remoteBase, remoteBaseHead, hasWorking, signalErr, status)
+		if storageScan && w.Detached && !w.IsMain && gitOID.MatchString(w.Head) && lifecycle != "working" {
+			if raw, err := runGit(ctx, w.Path, "rev-list", "--count", w.Head, "--not", "--branches", "--tags", "--remotes"); err == nil {
+				unreferenced = strings.TrimSpace(string(raw))
+			}
 		}
 	}
 	return worktreeEntryView{
@@ -557,8 +562,9 @@ func (s *Server) handleTopicWorktrees(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	repos := s.inspectRepos(r.Context(), tp.Projects, tp.ID)
-	writeJSON(w, http.StatusOK, map[string]any{"repos": repos})
+	inspection, _ := s.prepareRepos(r.Context(), tp.Projects, tp.ID)
+	inspection.summary = r.URL.Query().Get("summary") == "1"
+	writeJSON(w, http.StatusOK, map[string]any{"repos": inspection.views(r.Context(), tp.ID, nil)})
 }
 
 func (s *Server) handleRemoveTopicWorktrees(w http.ResponseWriter, r *http.Request) {
