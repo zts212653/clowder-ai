@@ -45,6 +45,7 @@
 .sb-inbox-badge {
   min-width: 16px;
   height: 16px;
+  margin-inline: calc((22px - 16px) / 2);
   padding: 0 4px;
   border-radius: 999px;
   background: var(--blue-solid);
@@ -211,10 +212,9 @@
 }
 
 .sb-partner-right {
-  margin-left: auto;
+  margin-inline: auto -4px;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
   flex-shrink: 0;
 }
 
@@ -409,7 +409,7 @@
 
 .sb-section-head {
   height: 24px;
-  padding: 0 6px 0 8px;
+  padding: 0 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -420,7 +420,7 @@
 }
 
 .sb-section-toggle {
-  flex: 1; min-width: 0; height: 100%; padding: 0 6px 0 4px; margin-left: -4px; border-radius: 4px;
+  flex: 1; min-width: 0; height: 100%; padding: 0 4px; margin: 0 -4px; border-radius: 4px;
   display: inline-flex; align-items: center; gap: 4px; color: inherit; font: inherit; text-align: left;
   transition: background 100ms ease, color 100ms ease;
 }
@@ -436,7 +436,7 @@
 /* Collapsed keeps its arrow: nothing else says there are rows underneath. */
 :is(.sb-section-toggle:is(:hover, :focus-visible), .sb-section-head.is-collapsed) .sb-section-chevron { opacity: 1; }
 @media (hover: none) { .sb-section-chevron { opacity: 1; } }
-.sb-section-summary { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.sb-section-summary { margin-left: auto; display: inline-flex; align-items: center; flex-shrink: 0; }
 
 .sb-pinned-head {
   height: 24px;
@@ -797,13 +797,26 @@ body.is-dragging-topic * {
 .topic-row-trail {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   flex-shrink: 0;
 }
 
+/* Row tails sit on a grid of 22px cells, 2px apart. Paws, dots, counts and the hover buttons are each
+   centered in a cell, so nothing shifts sideways between rows or when the buttons replace the marks. */
+:is(.topic-row-trail, .sb-proj-group-meta, .tg-meta, .sb-section-summary, .sb-partner-right) {
+  gap: 2px;
+}
+
+:is(.topic-row-trail, .sb-proj-group-meta, .tg-meta, .sb-section-summary, .sb-partner-right) > .working-ring {
+  margin-inline: calc((22px - 12px) / 2);
+}
+
+:is(.topic-row-trail, .sb-proj-group-meta, .tg-meta) > :is(.topic-row-status-dot, .dot) {
+  margin-inline: calc((22px - 7px) / 2);
+}
+
 .topic-row-status-dot {
-  width: 6.5px;
-  height: 6.5px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   flex-shrink: 0;
 }
@@ -822,8 +835,9 @@ body.is-dragging-topic * {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 17px;
+  min-width: 20px;
   height: 17px;
+  margin-inline: calc((22px - 20px) / 2);
   padding: 0 6px;
   border-radius: 999px;
   background: var(--blue-tint);
@@ -985,7 +999,6 @@ body:not(.is-dragging-topic) .topic-row:not(.is-renaming):is(:hover, :focus-visi
   box-shadow: none;
 }
 
-/* Refined-B multi-level tag tree (quiet, guides appear only on list hover) */
 .sb-pinned-section,
 .sb-tag-tree,
 .sb-unit-list,
@@ -1040,10 +1053,16 @@ body:not(.is-dragging-topic) .topic-row:not(.is-renaming):is(:hover, :focus-visi
   pointer-events: none;
 }
 
+/* The row background spans the full width, so a guide would cut through it. */
+.topic-row:is(:hover, .is-selected, .is-ctx-open, .is-located, .has-active-collapsed) > .sb-tree-guide {
+  display: none;
+}
+
 .sb-tree-sub-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: 22px;
   height: 17px;
   padding: 0 2px;
   border-radius: 4px;

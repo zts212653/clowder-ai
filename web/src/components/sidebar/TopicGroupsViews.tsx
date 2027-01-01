@@ -152,7 +152,7 @@ export function TopicGroupActionButton({
       onClick={show}
       onContextMenu={show}
     >
-      <Ellipsis size={15} />
+      <Ellipsis size={12} />
     </button>
   );
 }

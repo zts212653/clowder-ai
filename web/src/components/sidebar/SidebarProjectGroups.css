@@ -9,7 +9,7 @@
 .sb-proj-group-row {
   position: relative;
   height: 29px;
-  padding: 0 6px;
+  padding: 0 8px 0 6px;
   border-radius: var(--r-sm);
   display: flex;
   align-items: center;
@@ -106,7 +106,6 @@ button.sb-fold-slot:hover {
 .sb-proj-group-meta {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   font-size: var(--text-xs);
   font-weight: 400;
   color: var(--ink-3);
@@ -133,27 +132,9 @@ body:not(.is-dragging-topic) .sb-proj-group-row:is(:hover, :focus-visible, :has(
 }
 
 .sb-proj-group-body {
-  position: relative;
-  padding-left: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-
-.sb-proj-group-body::before {
-  content: "";
-  position: absolute;
-  left: calc(6px + 7px);
-  top: 4px;
-  bottom: 4px;
-  width: 1px;
-  background: transparent;
-  pointer-events: none;
-  transition: background 140ms ease;
-}
-
-.sb-proj-group:hover .sb-proj-group-body::before {
-  background: var(--hairline);
 }
 
 /* Quiet inline expand/collapse control for truncated project & section folders */
