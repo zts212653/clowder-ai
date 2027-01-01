@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -297,6 +298,10 @@ func (tr *turnRunner) notifyCoordinatorDM(content, logEvent string, parentOnly b
 	if err != nil || dst.Archived || !dst.EndlessMode {
 		return
 	}
+	qs, qErr := e.store.GetTopicQueueState(ctx, dst.ID)
+	if qErr != nil || qs.Paused {
+		return
+	}
 	id, msg := dst.LeadAgentID, store.Message{TopicID: dst.ID, Channel: store.ChannelDM, SenderType: store.SenderSystem, SenderName: i18n.Pick(tr.turnLocale, "系统", "System"), Status: store.StatusComplete}
 	if dst.ID != tp.ID {
 		id = firstNonEmpty(tp.ReturnAgentID, id)
@@ -315,9 +320,20 @@ func (tr *turnRunner) notifyCoordinatorDM(content, logEvent string, parentOnly b
 	msg, err = e.store.CreateMessage(ctx, msg)
 	if err == nil {
 		e.broker.Publish(dst.ID, SSEEvent{Type: "message_created", Data: msg})
-		_, err = e.dispatchPeerDMTask(queuedTask{topicID: dst.ID, agentID: id, trigger: msg, replyChannel: store.ChannelDM, requireStopEpoch: true, stopEpoch: epoch}, msg.Content, msg.ID)
+		if !parentOnly || (!e.isAgentActive(dst.ID, id) && !queueHasTarget(qs.Items, id)) {
+			_, err = e.dispatchPeerDMTask(queuedTask{topicID: dst.ID, agentID: id, trigger: msg, replyChannel: store.ChannelDM, requireStopEpoch: true, stopEpoch: epoch}, msg.Content, msg.ID)
+		}
 	}
 	if err != nil {
 		applog.Warn("engine", logEvent, "err", err)
 	}
+}
+
+func queueHasTarget(items []store.QueueEntry, agentID string) bool {
+	for _, item := range items {
+		if slices.Contains(item.PendingTargets, agentID) {
+			return true
+		}
+	}
+	return false
 }

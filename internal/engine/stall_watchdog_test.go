@@ -474,16 +474,19 @@ func TestTurnStallCoordinatorNotice(t *testing.T) {
 
 func TestTurnActiveSubtopicCoordinatorCheckpoint(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []string{"child", "ordinary-parent", "same"} {
+	for _, tc := range []string{"child", "ordinary-parent", "same", "paused-parent", "busy-parent", "queued-parent"} {
 		t.Run(tc, func(t *testing.T) {
 			t.Parallel()
 			clk := newFakeStallClock(time.Now())
 			release, noticed := make(chan struct{}), make(chan struct{}, 2)
+			started := make(chan string, 4)
 			var parent store.Topic
 			var db *store.Store
 			eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-				if req.AgentID == "claude" {
+				isDM := req.Trigger != nil && req.Trigger.Channel == string(store.ChannelDM)
+				if req.AgentID == "claude" || (req.AgentID == "codex" && (tc == "busy-parent" || tc == "queued-parent") && !isDM) {
 					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "working"})
+					started <- req.AgentID
 					select {
 					case <-ctx.Done():
 						t.Error("worker interrupted")
@@ -505,16 +508,45 @@ func TestTurnActiveSubtopicCoordinatorCheckpoint(t *testing.T) {
 			eng.SetTurnStallConfigForTest(0, 0, 0, 0, 10*time.Millisecond, clk.Now)
 			eng.stallCfg.activeSubtopicCheckInterval = 30 * time.Minute
 			parent = mustTopic(t, st, store.Topic{Title: "parent", LeadAgentID: "codex", EndlessMode: tc != "ordinary-parent"})
+			if tc == "paused-parent" {
+				if _, err := st.SetTopicQueuePaused(context.Background(), parent.ID, true, "manual"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc == "busy-parent" || tc == "queued-parent" {
+				mustPost(t, eng, parent.ID, "@codex run")
+				waitSignal(t, started, "parent worker")
+			}
 			worker := parent
 			if tc != "same" {
 				worker = mustTopic(t, st, store.Topic{Title: "sub", IsSubtopic: true, SourceTopicID: parent.ID, ReturnTopicID: parent.ID, ReturnAgentID: "codex"})
 			}
 			mustPost(t, eng, worker.ID, "@claude run")
-			waitSignal(t, clk.readCh, "worker clock")
+			if tc == "busy-parent" {
+				waitSignal(t, started, "parent claude worker")
+			} else if tc == "queued-parent" {
+				waitSignal(t, started, "worker claude")
+				sysEntry(t, st, parent.ID, "待合批回传", "目标", "codex", 0)
+			} else {
+				waitSignal(t, clk.readCh, "worker clock")
+			}
 			clk.AdvanceAndWait(t, 30*time.Minute+7*time.Second)
 			clk.AdvanceAndWait(t, 0) // Let the ticker observe the same instant after the worker event.
 			if tc == "child" {
 				waitSignal(t, noticed, "checkpoint while worker is still running")
+			}
+			if tc == "busy-parent" || tc == "queued-parent" {
+				waitUntil(t, time.Second, func() bool {
+					for _, m := range mustMessages(t, st, parent.ID) {
+						if m.Channel == store.ChannelDM && m.SenderType == store.SenderSystem {
+							return true
+						}
+					}
+					return false
+				}, "checkpoint DM")
+				if len(noticed) != 0 {
+					t.Fatalf("unexpected wakeups: %d", len(noticed))
+				}
 			}
 			close(release)
 			eng.Wait()
@@ -530,7 +562,7 @@ func TestTurnActiveSubtopicCoordinatorCheckpoint(t *testing.T) {
 					}
 				}
 			}
-			if !finished || count > 1 || (count == 1) != (tc == "child") {
+			if (tc != "paused-parent" && !finished) || count > 1 || (count == 1) != (tc == "child" || tc == "busy-parent" || tc == "queued-parent") || ((tc == "busy-parent" || tc == "queued-parent") && len(noticed) != 0) {
 				t.Fatalf("finished=%v notices=%d", finished, count)
 			}
 		})
