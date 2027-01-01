@@ -33,47 +33,45 @@ const PROTOCOL_CJK_ALLOWLIST: Record<string, ReadonlySet<string>> = {
   ]),
 };
 
-function walkTsFiles(dir: string, out: string[] = []): string[] {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      walkTsFiles(full, out);
-    } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
-      out.push(full);
+const SRC_ROOT = path.resolve(import.meta.dirname, "..", "src");
+
+type SrcEntry = { full: string; rel: string; source: string };
+let cachedSrcEntries: SrcEntry[] | null = null;
+
+function getSrcEntries(): SrcEntry[] {
+  if (cachedSrcEntries) return cachedSrcEntries;
+  const out: SrcEntry[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
+        out.push({
+          full,
+          rel: path.relative(SRC_ROOT, full).replace(/\\/g, "/"),
+          source: fs.readFileSync(full, "utf8"),
+        });
+      }
     }
-  }
+  };
+  walk(SRC_ROOT);
+  cachedSrcEntries = out;
   return out;
 }
 
-function isInsideLocaleTernary(node: ts.Node, sf: ts.SourceFile): boolean {
-  let cur: ts.Node | undefined = node.parent;
-  while (cur) {
-    if (ts.isConditionalExpression(cur)) {
-      const condText = cur.condition.getText(sf);
-      if (/\b(isEn|resolvedLocale|locale)\b/.test(condText)) {
-        return true;
-      }
-    }
-    cur = cur.parent;
-  }
-  return false;
-}
-
 test("frontend source contains no bare CJK user-facing literals outside i18n helpers", () => {
-  const srcRoot = path.resolve(import.meta.dirname, "..", "src");
   const violations: string[] = [];
 
-  for (const full of walkTsFiles(srcRoot)) {
-    const rel = path.relative(srcRoot, full).replace(/\\/g, "/");
+  for (const { full, rel, source } of getSrcEntries()) {
     if (DICTIONARY_FILES.has(rel)) continue;
     const allowed = PROTOCOL_CJK_ALLOWLIST[rel];
-    const source = fs.readFileSync(full, "utf8");
     if (!CJK_RE.test(source)) continue;
     const sf = ts.createSourceFile(
       full,
       source,
       ts.ScriptTarget.Latest,
-      true,
+      false,
       full.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
     );
 
@@ -89,6 +87,12 @@ test("frontend source contains no bare CJK user-facing literals outside i18n hel
           return;
         }
       }
+      if (
+        ts.isConditionalExpression(node) &&
+        /\b(isEn|resolvedLocale|locale)\b/.test(node.condition.getText(sf))
+      ) {
+        return;
+      }
 
       if (
         ts.isStringLiteral(node) ||
@@ -99,7 +103,7 @@ test("frontend source contains no bare CJK user-facing literals outside i18n hel
         ts.isJsxText(node)
       ) {
         const text = node.text;
-        if (CJK_RE.test(text) && !isInsideLocaleTernary(node, sf)) {
+        if (CJK_RE.test(text)) {
           const trimmed = text.trim();
           if (!allowed?.has(trimmed)) {
             const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
@@ -121,7 +125,6 @@ test("frontend source contains no bare CJK user-facing literals outside i18n hel
 });
 
 test("frontend source never hardcodes zh-CN in date/number/collation formatting", () => {
-  const srcRoot = path.resolve(import.meta.dirname, "..", "src");
   const violations: string[] = [];
   const FORMAT_METHODS = new Set([
     "toLocaleString",
@@ -130,16 +133,14 @@ test("frontend source never hardcodes zh-CN in date/number/collation formatting"
     "localeCompare",
   ]);
 
-  for (const full of walkTsFiles(srcRoot)) {
-    const rel = path.relative(srcRoot, full).replace(/\\/g, "/");
+  for (const { full, rel, source } of getSrcEntries()) {
     if (rel === "lib/i18n.ts") continue;
-    const source = fs.readFileSync(full, "utf8");
     if (!source.includes("zh-CN")) continue;
     const sf = ts.createSourceFile(
       full,
       source,
       ts.ScriptTarget.Latest,
-      true,
+      false,
       full.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
     );
 

@@ -18,7 +18,7 @@ export function findUnsupportedHookCalls(filePath: string, sourceText: string): 
     filePath,
     sourceText,
     ts.ScriptTarget.Latest,
-    true,
+    false,
     filePath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
   const violations: string[] = [];
@@ -52,17 +52,30 @@ export function findUnsupportedHookCalls(filePath: string, sourceText: string): 
   return violations;
 }
 
-function listSrcCodeFiles(dir: string): string[] {
-  const out: string[] = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      out.push(...listSrcCodeFiles(full));
-    } else if (/\.(?:tsx?|[mc]ts)$/.test(entry.name)) {
-      out.push(full);
+type SrcCodeEntry = { full: string; rel: string; source: string };
+let cachedSrcCodeEntries: SrcCodeEntry[] | null = null;
+
+function getSrcCodeEntries(): SrcCodeEntry[] {
+  if (cachedSrcCodeEntries) return cachedSrcCodeEntries;
+  const out: SrcCodeEntry[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (/\.(?:tsx?|[mc]ts)$/.test(entry.name)) {
+        out.push({
+          full,
+          rel: path.relative(SRC_ROOT, full).replaceAll("\\", "/"),
+          source: fs.readFileSync(full, "utf8"),
+        });
+      }
     }
-  }
-  return out.sort();
+  };
+  walk(SRC_ROOT);
+  out.sort((a, b) => a.full.localeCompare(b.full));
+  cachedSrcCodeEntries = out;
+  return out;
 }
 
 test("web/src forbids member Hook calls that bypass oxlint rules-of-hooks", () => {
@@ -92,9 +105,7 @@ test("web/src forbids member Hook calls that bypass oxlint rules-of-hooks", () =
   assert.deepEqual(findUnsupportedHookCalls("Good.tsx", okSample), []);
 
   const violations: string[] = [];
-  for (const full of listSrcCodeFiles(SRC_ROOT)) {
-    const rel = path.relative(SRC_ROOT, full).replaceAll("\\", "/");
-    const source = fs.readFileSync(full, "utf8");
+  for (const { rel, source } of getSrcCodeEntries()) {
     violations.push(...findUnsupportedHookCalls(rel, source));
   }
   assert.deepEqual(violations, [], violations.join("\n"));
@@ -104,7 +115,7 @@ test("web/src forbids member Hook calls that bypass oxlint rules-of-hooks", () =
 // and jsx-key only checks that a key exists. Keyed siblings must therefore start with distinct literals.
 export function findCollidableSiblingKeys(filePath: string, sourceText: string): string[] {
   if (sourceText.split(/key\s*[=/](?!=)/, 3).length < 3) return []; // "/" covers comments before "="
-  const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
   const violations: string[] = [];
 
   const keyedElements = (node: ts.Node | undefined): { key: string; prefix: string; line: number }[] => {
@@ -149,8 +160,8 @@ test("web/src keeps statically keyed JSX siblings from sharing a key", () => {
   ].join("\n");
   assert.deepEqual(findCollidableSiblingKeys("Ok.tsx", ok), []);
 
-  const violations = listSrcCodeFiles(SRC_ROOT)
-    .filter((full) => full.endsWith(".tsx"))
-    .flatMap((full) => findCollidableSiblingKeys(path.relative(SRC_ROOT, full).replaceAll("\\", "/"), fs.readFileSync(full, "utf8")));
+  const violations = getSrcCodeEntries()
+    .filter(({ full }) => full.endsWith(".tsx"))
+    .flatMap(({ rel, source }) => findCollidableSiblingKeys(rel, source));
   assert.deepEqual(violations, [], violations.join("\n"));
 });

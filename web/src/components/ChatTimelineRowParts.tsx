@@ -29,6 +29,7 @@ import { extractStandaloneLocalFileRefs } from "../lib/localFileBlocks";
 import { getUserPrimaryCopyMode } from "../lib/messageCopy";
 import { resolveQuoteJumpTargetId } from "../lib/messageQuote";
 import { formatMessageFullTime, formatMessageTime } from "../lib/messageTime";
+import { MessageTime } from "../ui/MessageTime";
 import {
   dismissOptimisticMessage,
   isOptimisticMessageId,
@@ -96,23 +97,7 @@ export function SpeakerMention({
   );
 }
 
-export function MessageTime({
-  iso,
-  className,
-}: {
-  iso: string;
-  className?: string;
-}) {
-  const { resolvedLocale } = useI18n();
-  const timeText = formatMessageTime(iso, new Date(), resolvedLocale);
-  if (!timeText) return null;
-  const fullTime = formatMessageFullTime(iso, resolvedLocale);
-  return (
-    <time className={className} dateTime={iso} title={fullTime || undefined}>
-      {timeText}
-    </time>
-  );
-}
+export { MessageTime };
 
 export function summarizeDMPreview(text: string): string {
   const first = text.replace(/\s+/g, " ").trim();

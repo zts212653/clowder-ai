@@ -31,7 +31,7 @@ function parseSource(relPath: string, preReadText?: string): ts.SourceFile {
     full,
     text,
     ts.ScriptTarget.Latest,
-    true,
+    false,
     full.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
   parsedSourceCache.set(relPath, sf);

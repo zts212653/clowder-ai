@@ -91,7 +91,7 @@ test("every CSS file under web/src is imported by at least one TS/TSX module", (
 
   const imported = new Set<string>();
   for (const codeFile of codeFiles) {
-    const content = fs.readFileSync(codeFile, "utf8");
+    const content = readCached(codeFile);
     const dir = path.dirname(codeFile);
     for (const m of content.matchAll(/import\s+(?:\w+\s+from\s+)?["']([^"']+\.css)(?:\?inline)?["']/g)) {
       const spec = m[1];
@@ -261,10 +261,11 @@ test("type, radius and spacing values stay on the docs/UI.md scale", () => {
   for (const file of walkFiles(SRC_DIR, [".css"])) {
     const css = stripCssComments(readCached(file));
     for (const d of css.matchAll(/(?<![\w-])([a-z][a-z-]*)\s*:\s*([^;{}]+)(?=[;}])/g)) {
+      if (!offScale(d[1], d[2])) continue;
       const sel = css.slice(0, css.lastIndexOf("{", d.index)).split(/[{};]/).pop()!.replace(/\s+/g, " ").trim();
       // iOS zooms the page when a focused field is under 16px.
       if (d[1] === "font-size" && d[2].trim() === "1.14286rem" && /input|textarea/.test(sel)) continue;
-      if (offScale(d[1], d[2])) violations.push(`${relSrc(file)}: ${sel} { ${d[0].trim()} }`);
+      violations.push(`${relSrc(file)}: ${sel} { ${d[0].trim()} }`);
     }
   }
   for (const file of walkFiles(SRC_DIR, [".tsx"])) {
