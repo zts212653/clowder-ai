@@ -1,7 +1,7 @@
 .modal.sg {
   width: 540px;
   max-height: 90dvh;
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
 }
 .sg
   :is(
@@ -24,8 +24,8 @@
 }
 .sg button {
   justify-content: center;
-  border-radius: 6px;
-  padding: 6px 9px;
+  border-radius: var(--r-sm);
+  padding: 6px 8px;
   white-space: nowrap;
 }
 .sg button:where(:not(.toggle-switch)):hover,
@@ -46,14 +46,14 @@
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 .sg-config {
   padding: 2px;
 }
 .sg-options,
 .sg-head {
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   padding: 4px;
 }
 .sg-options button {
@@ -83,9 +83,9 @@
   box-shadow: inset 0 0 0 3px var(--paper);
 }
 .sg small {
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-2);
-  line-height: 1.6;
+  line-height: 1.5;
 }
 .sg .sg-link {
   color: var(--blue);
@@ -127,7 +127,7 @@
   color: var(--ink);
   background: var(--paper);
   border: 1px solid var(--hairline);
-  border-radius: 5px;
+  border-radius: 4px;
   padding: 4px;
 }
 .sg-head strong,
@@ -137,7 +137,7 @@
   white-space: nowrap;
 }
 .sg-topic {
-  padding: 7px 4px 7px 31px;
+  padding: 8px 4px 8px calc(4px + 19px + 8px);
 }
 .sg-topic .sf-trigger {
   width: 35%;
@@ -167,7 +167,7 @@
   display: grid;
   gap: 12px;
   padding: 16px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--subtle);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -180,11 +180,11 @@
 }
 .sg .sg-fast {
   color: var(--green);
-  font-size: 0.78571rem;
-  line-height: 1.2;
+  font-size: var(--text-xs);
+  line-height: 1.25;
   font-weight: 500;
   background: var(--green-tint);
-  padding: 1px 4px;
+  padding: 2px 4px;
   border-radius: 4px;
 }
 .sg-line,
@@ -204,7 +204,7 @@
   font-family: var(--font-code);
   background: var(--paper);
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 .sg-steps [data-past="true"] {
   color: var(--ink-2);
@@ -212,7 +212,7 @@
 .sg-steps {
   color: var(--ink-3);
   justify-content: space-between;
-  font-size: 0.85em;
+  font-size: var(--text-xs);
 }
 .sg-steps [aria-current="true"],
 .sg-reopen {
@@ -223,9 +223,9 @@
   align-items: center;
   gap: 6px;
   text-align: left;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   padding: 4px 8px 4px 6px;
-  font-size: 0.9em;
+  font-size: var(--text-sm);
 }
 .sg-reopen:hover {
   background: var(--hover);
@@ -235,7 +235,7 @@
 }
 .sg-meter {
   height: 5px;
-  border-radius: 5px;
+  border-radius: 4px;
   background: var(--hairline);
   overflow: hidden;
 }
@@ -246,7 +246,7 @@
 }
 @media (max-width: 480px) {
   .sg-progress {
-    padding: 10px;
+    padding: 8px;
   }
   .sg footer button,
   .sg button.sg-link {
@@ -257,7 +257,7 @@
 .sg-auto {
   display: grid;
   gap: 6px;
-  padding-block: 10px;
+  padding-block: 8px;
   border-block: 1px solid var(--hairline);
   overflow-wrap: anywhere;
 }

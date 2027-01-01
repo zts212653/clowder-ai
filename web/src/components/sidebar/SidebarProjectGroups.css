@@ -5,7 +5,7 @@
   align-items: center;
   gap: 4px;
   min-height: 27px;
-  margin-top: 1px;
+  margin-top: 2px;
 }
 
 .sb-folder-more-btn {
@@ -13,11 +13,11 @@
   min-width: 0;
   height: 27px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 0.82143rem;
+  gap: 4px;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   text-align: left;
   transition: background 100ms ease, color 100ms ease;
@@ -44,9 +44,9 @@
 .sb-folder-collapse-btn {
   flex-shrink: 0;
   height: 25px;
-  padding: 0 7px;
-  border-radius: 5px;
-  font-size: 0.78571rem;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: var(--text-xs);
   color: var(--ink-3);
   transition: background 100ms ease, color 100ms ease;
 }

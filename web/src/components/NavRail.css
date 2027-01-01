@@ -47,7 +47,7 @@
   position: relative;
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: var(--r-md);
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -89,9 +89,9 @@
   border-radius: 999px;
   background: var(--blue-solid);
   color: var(--blue-on-solid);
-  font-size: 0.71429rem;
+  font-size: var(--text-xs);
   font-weight: 600;
-  line-height: 1;
+  line-height: 1.25;
   display: inline-flex;
   align-items: center;
   justify-content: center;

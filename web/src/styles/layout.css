@@ -81,7 +81,7 @@
   height: 22px;
   max-width: 140px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--blue-tint);
   color: var(--blue-hover);
   font-size: var(--text-xs);
