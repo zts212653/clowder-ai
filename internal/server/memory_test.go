@@ -88,7 +88,7 @@ func mockServerDreamProposals(prompt string, markers ...string) string {
 
 func TestMemoryHTTPContractCompleterDreamAutoExtractAndPersistence(t *testing.T) {
 	root, ctx := t.TempDir(), context.Background()
-	st, err := store.Open(filepath.Join(root, "clowder.db"))
+	st, err := store.OpenTest(filepath.Join(root, "clowder.db"))
 	memTestMust(t, err == nil, "open: %v", err)
 	defer st.Close()
 	projADir, projBDir := filepath.Join(root, "proj-a"), filepath.Join(root, "proj-b")
@@ -392,7 +392,7 @@ func TestMemoryUIProjectWriteRecalledBySameProjectCLIAndIsolated(t *testing.T) {
 func TestMemoryServerConcurrentOpenReplaceClose(t *testing.T) {
 	t.Parallel()
 	root, ctx := t.TempDir(), context.Background()
-	st, err := store.Open(filepath.Join(root, "clowder.db"))
+	st, err := store.OpenTest(filepath.Join(root, "clowder.db"))
 	memTestMust(t, err == nil, "open store: %v", err)
 	defer st.Close()
 	eng := engine.New(st, runtime.NewDefaultRegistry())
@@ -458,7 +458,7 @@ func TestMemoryServerConcurrentOpenReplaceClose(t *testing.T) {
 func TestMemoryProjectKeySkipsProjectScanForAbsolutePathsAndPropagatesErrors(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	st, err := store.Open(filepath.Join(root, "clowder.db"))
+	st, err := store.OpenTest(filepath.Join(root, "clowder.db"))
 	memTestMust(t, err == nil, "open store: %v", err)
 	memTestMust(t, st.Close() == nil, "close store")
 	srv := &Server{store: st}
@@ -472,7 +472,7 @@ func TestMemoryProjectKeySkipsProjectScanForAbsolutePathsAndPropagatesErrors(t *
 
 func TestMemoryHandover(t *testing.T) {
 	t.Parallel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "clowder.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +582,7 @@ func TestMemoryDreamConflictCodesDoNotExposeWrappedDetails(t *testing.T) {
 func TestMemoryDreamHTTPBudgetTimeoutCancelAndNoReplay(t *testing.T) {
 	t.Parallel()
 	root, ctx := t.TempDir(), context.Background()
-	st, err := store.Open(filepath.Join(root, "clowder.db"))
+	st, err := store.OpenTest(filepath.Join(root, "clowder.db"))
 	memTestMust(t, err == nil, "open store: %v", err)
 	defer st.Close()
 	projADir, projBDir := filepath.Join(root, "proj-a"), filepath.Join(root, "proj-b")
@@ -817,7 +817,7 @@ func TestMemoryDreamDetailAndRollbackHTTP(t *testing.T) {
 func TestMemoryAutoExtractUsesResolvedLocale(t *testing.T) {
 	t.Parallel()
 	root, ctx := t.TempDir(), context.Background()
-	st, err := store.Open(filepath.Join(root, "clowder.db"))
+	st, err := store.OpenTest(filepath.Join(root, "clowder.db"))
 	memTestMust(t, err == nil, "open: %v", err)
 	defer st.Close()
 	projDir := filepath.Join(root, "proj")

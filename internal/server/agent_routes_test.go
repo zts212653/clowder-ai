@@ -185,7 +185,7 @@ func TestAgentRoutesBalanceSameModelOnlyAndTopicStickiness(t *testing.T) {
 func TestAgentRoutesMultiHopFailoverAcrossAccountModelAndCLI(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "failover.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "failover.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestAgentRoutesMultiHopFailoverAcrossAccountModelAndCLI(t *testing.T) {
 func TestAgentRoutesNoReplayAfterToolUse(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "tool-replay.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "tool-replay.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +415,7 @@ func TestAgentRoutesBalanceFailoverAndSessionPromptIsolation(t *testing.T) {
 		{ID: "acc-dead", Adapter: accounts.AdapterAntigravity, Alias: "Dead", Auth: authRaw, InPool: true, LastQuota: makeQuota(100, 100)},
 	})
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "isolation.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "isolation.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,6 +455,7 @@ func TestAgentRoutesBalanceFailoverAndSessionPromptIsolation(t *testing.T) {
 	})
 
 	eng := engine.New(st, reg)
+	eng.SetAccountLaunchStagger(0)
 	eng.SetFallbackInstructionsResolver(func(adapter string) string {
 		return "CLI_ONLY_" + strings.ToUpper(adapter)
 	})
@@ -583,7 +584,7 @@ func TestSingleRoutePiQuotaReportedOnce(t *testing.T) {
 	ctx := context.Background()
 	mgr := setupMultiRouteAccountVault(t, nil)
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "pi-quota.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "pi-quota.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -652,7 +653,7 @@ func TestProbeLessMultiRouteSameAccountModelScopedCooldownAndFailover(t *testing
 		accounts.RegisterPluginDrivers(nil)
 	})
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "probeless-routes.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "probeless-routes.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -676,6 +677,7 @@ func TestProbeLessMultiRouteSameAccountModelScopedCooldownAndFailover(t *testing
 	})
 
 	eng := engine.New(st, reg)
+	eng.SetAccountLaunchStagger(0)
 	srv := New(st, eng, reg)
 	defer srv.Close()
 	srv.harnessState.mu.Lock()

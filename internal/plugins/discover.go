@@ -292,19 +292,12 @@ func (m *Manager) Discover(ctx context.Context, opts DiscoverOptions) DiscoverRe
 	return DiscoverResponse{Topic: DiscoverTopic, Source: "github", Plugins: []DiscoveredPlugin{}}
 }
 
-// WarmDiscoverCache preloads the plugin discovery cache shortly after startup when no fresh
-// cache is available. Callers own the goroutine and must pass a lifecycle context so shutdown
-// cancels the delay and fetch before the cache directory can be recreated.
+// WarmDiscoverCache preloads the plugin discovery cache when no fresh cache is available.
+// Callers own scheduling/delay and must pass a lifecycle context so shutdown cancels any
+// in-flight fetch before the cache directory can be recreated.
 func (m *Manager) WarmDiscoverCache(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
-	}
-	timer := time.NewTimer(1500 * time.Millisecond)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return
-	case <-timer.C:
 	}
 	if ctx.Err() != nil {
 		return

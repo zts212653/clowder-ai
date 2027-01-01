@@ -82,6 +82,7 @@ func testThemeRoutes(t *testing.T) {
 	req("POST", "/import", mw.FormDataContentType(), inspect.Header().Get("ETag"), bytes.NewReader(body.Bytes()), 409)
 	req("POST", "/inspect", "text/plain", "", strings.NewReader("x"), 422)
 	var large bytes.Buffer
+	large.Grow(plugins.ThemeUploadLimit + 1024)
 	big := multipart.NewWriter(&large)
 	stream, err := big.CreateFormFile("file", "large.zip")
 	if err != nil {

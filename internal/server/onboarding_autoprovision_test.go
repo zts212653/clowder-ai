@@ -42,7 +42,7 @@ func TestOnboardingAutoProvisionLifecycle(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("blank install auto-provisions once on valid token account", func(t *testing.T) {
-		st, err := store.Open(filepath.Join(t.TempDir(), "blank.db"))
+		st, err := store.OpenTest(filepath.Join(t.TempDir(), "blank.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -129,7 +129,7 @@ func TestOnboardingAutoProvisionLifecycle(t *testing.T) {
 	})
 
 	t.Run("existing members prevent auto-provision from adding more", func(t *testing.T) {
-		st, err := store.Open(filepath.Join(t.TempDir(), "existing.db"))
+		st, err := store.OpenTest(filepath.Join(t.TempDir(), "existing.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -166,7 +166,7 @@ func TestOnboardingAutoProvisionLifecycle(t *testing.T) {
 	})
 
 	t.Run("auto-provision preserves logged_in-first adapter order when persisting", func(t *testing.T) {
-		st, err := store.Open(filepath.Join(t.TempDir(), "order.db"))
+		st, err := store.OpenTest(filepath.Join(t.TempDir(), "order.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -189,7 +189,7 @@ func TestOnboardingAutoProvisionLifecycle(t *testing.T) {
 	})
 
 	t.Run("empty rediscover does not provision agents or consume one-shot marker", func(t *testing.T) {
-		st, err := store.Open(filepath.Join(t.TempDir(), "empty-rediscover.db"))
+		st, err := store.OpenTest(filepath.Join(t.TempDir(), "empty-rediscover.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -241,7 +241,7 @@ func TestOnboardingAutoProvisionLifecycle(t *testing.T) {
 	})
 
 	t.Run("uninstalled adapter is skipped by auto-provision hook", func(t *testing.T) {
-		st, err := store.Open(filepath.Join(t.TempDir(), "uninstalled.db"))
+		st, err := store.OpenTest(filepath.Join(t.TempDir(), "uninstalled.db"))
 		if err != nil {
 			t.Fatal(err)
 		}

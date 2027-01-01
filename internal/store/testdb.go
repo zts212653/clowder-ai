@@ -70,7 +70,7 @@ func OpenTest(dbPath string) (*Store, error) {
 	}
 	s := &Store{path: dbPath}
 	s.rev.Store(initialTopicRev())
-	db, err := openSQLiteWithRev(sqliteutil.WALDSN("file:"+dbPath, "_pragma=foreign_keys(ON)&_pragma=synchronous(OFF)"), &s.rev)
+	db, err := openSQLiteWithRev(sqliteutil.WALDSN(sqliteutil.FileURI(dbPath), "_pragma=foreign_keys(ON)&_pragma=synchronous(OFF)&_pragma=temp_store(MEMORY)"), &s.rev)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}

@@ -19,7 +19,7 @@ import (
 
 func TestHTTPEndlessModeValidationTogglePingBlockAndCancel(t *testing.T) {
 	t.Parallel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "endless-http.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "endless-http.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestHTTPEndlessModeValidationTogglePingBlockAndCancel(t *testing.T) {
 
 func TestHTTPEndlessGoalManualLockAndClear(t *testing.T) {
 	t.Parallel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "endless-goal-http.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "endless-goal-http.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

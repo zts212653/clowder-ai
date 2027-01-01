@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -30,17 +31,12 @@ func newIsolatedHarnessServer(t *testing.T) (*Server, *engine.Engine, string, st
 			t.Fatal(err)
 		}
 	}
-	for k, v := range map[string]string{
-		"PATH": binDir, "HOME": homeDir, "USERPROFILE": homeDir,
-		"XDG_DATA_HOME": filepath.Join(homeDir, ".local", "share"), "XDG_CONFIG_HOME": filepath.Join(homeDir, ".config"),
-		"APPDATA": filepath.Join(homeDir, "AppData", "Roaming"), "LOCALAPPDATA": filepath.Join(homeDir, "AppData", "Local"),
-	} {
-		t.Setenv(k, v)
-	}
-	for _, k := range strings.Fields("CODEX_HOME CLAUDE_CONFIG_DIR GROK_HOME KIMI_SHARE_DIR GEMINI_CLI_HOME DSH_HOME DSH_DESKTOP_ROOT GROK_BIN_DIR KIMI_INSTALL_DIR NVM_DIR NVM_HOME NVM_SYMLINK FNM_DIR PNPM_HOME VOLTA_HOME NPM_CONFIG_PREFIX PI_CODING_AGENT_DIR ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY CODEX_API_KEY GEMINI_API_KEY GOOGLE_API_KEY OPENROUTER_API_KEY DEEPSEEK_API_KEY KIMI_API_KEY MOONSHOT_API_KEY XAI_API_KEY") {
+	procutil.IsolateTestHomeWith(homeDir, t.Setenv)
+	t.Setenv("PATH", binDir)
+	for _, k := range strings.Fields("VOLTA_HOME ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY CODEX_API_KEY GEMINI_API_KEY GOOGLE_API_KEY OPENROUTER_API_KEY DEEPSEEK_API_KEY KIMI_API_KEY MOONSHOT_API_KEY XAI_API_KEY") {
 		t.Setenv(k, "")
 	}
-	st, err := store.Open(":memory:")
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

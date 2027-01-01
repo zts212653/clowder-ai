@@ -406,7 +406,7 @@ func TestDeleteAgentApprovalGuardsAndScheduleAgentValidation(t *testing.T) {
 func TestDeleteRunningAgentCancelsTurnAndAvoidsGhostSessionWriteback(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "running.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "running.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -21,7 +21,7 @@ func TestCommonsEndpointsAndLiveWatcher(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "clowder.db")
 
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTest(dbPath)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestCommonsReadDoesNotTriggerWatcherLoop(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "clowder.db")
 
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTest(dbPath)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -299,7 +299,7 @@ func TestCommonsWatcherImmediateFirstCreateWithoutPriorOverview(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "clowder.db")
 
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTest(dbPath)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -346,7 +346,7 @@ func TestCommonsWatcherLifecycleFromEmptyAndDropToZero(t *testing.T) {
 		t.Fatalf("MkdirAll empty .commons: %v", err)
 	}
 
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTest(dbPath)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

@@ -677,4 +677,58 @@ func TestIngestEventBatchCooldownAndCheckBudget(t *testing.T) {
 			t.Fatalf("expected budget cutoff (<=2 calls, <=4s, 8 acks): calls=%d elapsed=%s res=%+v", calls, elapsed, res)
 		}
 	})
+
+	t.Run("mid-batch target disable leaves subsequent item unacked for retry", func(t *testing.T) {
+		t.Parallel()
+		st, eng := setupIngressTestEngine(t)
+		items := makeItems("avail", 2)
+		var calls atomic.Int32
+		eng.SetEventCheckRunner(func(rctx context.Context, _ EventCheckRequest) EventCheckResult {
+			if calls.Add(1) == 1 {
+				ag, err := st.GetAgent(rctx, "codex")
+				if err != nil {
+					t.Errorf("get codex: %v", err)
+					return EventCheckResult{Status: "error"}
+				}
+				ag.Available = false
+				if _, err := st.UpdateAgent(rctx, ag); err != nil {
+					t.Errorf("disable codex: %v", err)
+					return EventCheckResult{Status: "error"}
+				}
+				return EventCheckResult{Status: "skipped"}
+			}
+			return EventCheckResult{Status: "matched"}
+		})
+
+		batch := EventBatchInput{
+			SourceID: "avail-src", DefaultMode: store.EventModeWake, DefaultTopicKey: "webhook",
+			DefaultTargets: []string{"codex"}, WakeCheckCmd: "true", Items: items,
+		}
+		res, err := eng.IngestEventBatch(ctx, batch)
+		if err != nil {
+			t.Fatalf("first batch: %v", err)
+		}
+		eng.Wait()
+		if len(res.AckedIndexes) != 1 || res.AckedIndexes[0] != 0 || res.Failed != 1 || res.Wakes != 0 {
+			t.Fatalf("expected only index 0 acked and index 1 left for retry, got %+v", res)
+		}
+
+		ag, err := st.GetAgent(ctx, "codex")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ag.Available = true
+		if _, err := st.UpdateAgent(ctx, ag); err != nil {
+			t.Fatal(err)
+		}
+		batch.Items = items[1:]
+		retryRes, err := eng.IngestEventBatch(ctx, batch)
+		if err != nil {
+			t.Fatalf("retry batch: %v", err)
+		}
+		eng.Wait()
+		if len(retryRes.AckedIndexes) != 1 || retryRes.Failed != 0 || retryRes.Wakes != 1 {
+			t.Fatalf("expected retried item to wake once after re-enabling target, got %+v", retryRes)
+		}
+	})
 }

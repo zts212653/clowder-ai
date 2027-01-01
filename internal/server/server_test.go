@@ -346,6 +346,7 @@ func TestSyncDetectedAgentsAPI(t *testing.T) {
 	}
 
 	srv, _, _, _ := newTestServer(t)
+	srv.harnessState.detectFn = nil
 	type syncResp struct {
 		Created                []store.Agent `json:"created"`
 		Agents                 []store.Agent `json:"agents"`
@@ -435,7 +436,7 @@ func TestPatchTopicTitleValidation(t *testing.T) {
 func TestHTTPListMessagesHydratesActiveStreamAndRev(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "hydrate-http.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "hydrate-http.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -717,6 +718,7 @@ func TestCreateTopicIgnoresStaleProjectID(t *testing.T) {
 func TestServerCloseCancelsAndReapsAsyncHarnessRefresh(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	srv, _, _, _ := newTestServer(t)
+	srv.harnessState.detectFn = nil
 
 	srv.triggerAsyncHarnessRefresh(true, 10*time.Second)
 	srv.WarmHarnesses(context.Background())
@@ -772,7 +774,7 @@ func (r *blockingMockRunner) Run(ctx context.Context, _ runtime.RunRequest) (run
 func TestListTopicsIncludesActiveAgentIDs(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(":memory:")
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -21,7 +21,7 @@ import (
 
 func newSSETestServer(t *testing.T) *Server {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "sse.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "sse.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

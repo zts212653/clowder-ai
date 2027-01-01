@@ -73,6 +73,7 @@ func waitRelayConnected(t *testing.T, rms ...*relay.Manager) {
 			return
 		}
 	}
+	t.Fatalf("timed out waiting for %d relay manager(s) to connect", len(rms))
 }
 
 func pairFriendsHTTP(t *testing.T, srvA *Server, rmA *relay.Manager, srvB *Server, rmB *relay.Manager, note string) friends.FriendCard {

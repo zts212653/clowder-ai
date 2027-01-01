@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
-	"image/color"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -177,11 +176,14 @@ func TestServerCatGroupsHTTPAndEncryptedFileFlow(t *testing.T) {
 
 	// 4a. GET /api/v1/groups/{id}/files reports undownloaded before materialize, ignores >4 MiB text history,
 	// omits fake group fileId on web-uploaded local attachments, and reflects live disk cache deletion.
-	bigText := strings.Repeat("长消息正文用于压测4MiB响应上限-", 900)
-	for i := 0; i < 160; i++ {
+	// Keep >64 KiB in Content (>8x the 8 KiB response cap) and >4 MiB in Thinking so full topic
+	// history exceeds 4 MiB without burning seconds tokenizing 4.5M dummy FTS5 trigrams under -race.
+	bigContent := "长消息正文压测-" + strings.Repeat("a", 4096)
+	bigThinking := strings.Repeat("t", 280*1024)
+	for i := 0; i < 16; i++ {
 		if _, err := stB.CreateMessage(context.Background(), store.Message{
 			TopicID: snapB.Groups[0].TopicID, SenderType: store.SenderEvent, SenderName: "压测成员",
-			Content: bigText, Status: store.StatusComplete,
+			Content: bigContent, Thinking: bigThinking, Status: store.StatusComplete,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -1962,10 +1964,16 @@ func TestGroupSecurityBoundariesFailClosedPreviewAndResize(t *testing.T) {
 		t.Fatal(err)
 	}
 	img := image.NewRGBA(image.Rect(0, 0, 2400, 1400))
+	row := make([]byte, img.Stride)
+	for x := 0; x < 2400; x++ {
+		off := x * 4
+		row[off] = uint8((x * 7) & 0xff)
+		row[off+1] = uint8((x * 11) & 0xff)
+		row[off+2] = uint8((x * 3) & 0xff)
+		row[off+3] = 255
+	}
 	for y := 0; y < 1400; y++ {
-		for x := 0; x < 2400; x++ {
-			img.SetRGBA(x, y, color.RGBA{R: uint8((x*7 + y*13) & 0xff), G: uint8((x*11 ^ y*5) & 0xff), B: uint8((x + y*3) & 0xff), A: 255})
-		}
+		copy(img.Pix[y*img.Stride:(y+1)*img.Stride], row)
 	}
 	var pngBuf bytes.Buffer
 	enc := png.Encoder{CompressionLevel: png.NoCompression}

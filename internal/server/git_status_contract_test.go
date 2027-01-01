@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -34,16 +35,23 @@ func runTestGit(t *testing.T, dir string, args ...string) string {
 }
 
 func TestInspectGitRepoStatusSubprocessBudgetAndNoCache(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// 1. Non-git directory runs exactly 1 git command and reports IsGitRepo=false without error.
 	nonGitDir := t.TempDir()
 	// Prevent git from walking above the temp dir into a stray ancestor repo
 	// (e.g. %USERPROFILE%\.git on Windows where %TEMP% lives under %USERPROFILE%).
-	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(nonGitDir))
+	ceilingDir := filepath.Dir(nonGitDir)
 	var calls [][]string
 	countingRunner := func(ctx context.Context, dir string, args ...string) ([]byte, error) {
 		calls = append(calls, append([]string(nil), args...))
+		if dir == nonGitDir {
+			fullArgs := append([]string{"-C", dir, "-c", "core.quotepath=false", "-c", "core.fsmonitor=false"}, args...)
+			cmd := procutil.CommandContext(ctx, "git", fullArgs...)
+			cmd.Env = append(gitCommandEnv(), "GIT_CEILING_DIRECTORIES="+ceilingDir)
+			return cmd.Output()
+		}
 		return runGit(ctx, dir, args...)
 	}
 	nonGitStatus := inspectGitRepoStatusWithRunner(ctx, store.Project{ID: "p0", Name: "nogit", Path: nonGitDir}, countingRunner)

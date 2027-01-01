@@ -95,9 +95,15 @@ func (s *Server) StopPluginServices() {
 	s.plugins.StopServices()
 }
 
-// WarmPluginDiscovery preloads the plugin discovery cache on the server lifecycle
-// background wait group so Close cancels the warm delay and reaps it before returning.
+const defaultPluginWarmDiscoverDelay = 1500 * time.Millisecond
+
+// WarmPluginDiscovery preloads the plugin discovery cache shortly after startup on the
+// server lifecycle background wait group so Close cancels the delay and reaps it before returning.
 func (s *Server) WarmPluginDiscovery() {
+	s.warmPluginDiscovery(defaultPluginWarmDiscoverDelay)
+}
+
+func (s *Server) warmPluginDiscovery(delay time.Duration) {
 	pm := s.plugins
 	if pm == nil {
 		return
@@ -112,6 +118,15 @@ func (s *Server) WarmPluginDiscovery() {
 	s.lifecycle.mu.Unlock()
 	go func() {
 		defer s.lifecycle.bgWG.Done()
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+			}
+		}
 		pm.WarmDiscoverCache(ctx)
 	}()
 }

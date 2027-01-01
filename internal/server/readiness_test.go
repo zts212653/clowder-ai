@@ -20,7 +20,7 @@ import (
 func TestEvaluateAgentsReadinessAndRoutingIsolation(t *testing.T) {
 	isolateAccountsTestEnv(t)
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "readiness.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "readiness.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,8 +167,8 @@ func TestEvaluateAgentsReadinessAndRoutingIsolation(t *testing.T) {
 }
 
 func TestEvaluateAgentsQuotaExhaustionAwareness(t *testing.T) {
-	isolateAccountsTestEnv(t)
-	st, err := store.Open(filepath.Join(t.TempDir(), "quota-readiness.db"))
+	t.Parallel()
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "quota-readiness.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestEvaluateAgentsQuotaExhaustionAwareness(t *testing.T) {
 
 func TestProbeLessAdapterUsesShortProgressiveCooldownAndAutoExpires(t *testing.T) {
 	isolateAccountsTestEnv(t)
-	st, err := store.Open(filepath.Join(t.TempDir(), "probeless-quota.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "probeless-quota.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,8 +481,8 @@ func TestProbeLessAdapterUsesShortProgressiveCooldownAndAutoExpires(t *testing.T
 }
 
 func TestTurnSuccessRefreshesDefaultAuth(t *testing.T) {
-	isolateAccountsTestEnv(t)
-	st, err := store.Open(filepath.Join(t.TempDir(), "readiness.db"))
+	t.Parallel()
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "readiness-turn.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -556,11 +556,10 @@ func TestTurnSuccessRefreshesDefaultAuth(t *testing.T) {
 	}
 }
 
-// serial: mutates process environment via isolateAccountsTestEnv
 func TestReconcileQuotaObserverRecoversUnavailableMember(t *testing.T) {
-	isolateAccountsTestEnv(t)
+	t.Parallel()
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "readiness-recover.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "readiness-recover.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -619,9 +618,8 @@ func TestReconcileQuotaObserverRecoversUnavailableMember(t *testing.T) {
 	}
 }
 
-// serial: mutates process environment via isolateAccountsTestEnv
 func TestQuotaIsolationAndConfirmedHeadroomGuards(t *testing.T) {
-	isolateAccountsTestEnv(t)
+	t.Parallel()
 	now := time.Now().UTC()
 	ctx := context.Background()
 

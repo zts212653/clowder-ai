@@ -296,6 +296,7 @@ func (cw *commonsWatcher) loop(initialState commonsFileState) {
 	}
 	defer stopTimer()
 
+	commonsBase := filepath.Base(cw.commonsDir)
 	for {
 		select {
 		case <-cw.stopCh:
@@ -305,8 +306,15 @@ func (cw *commonsWatcher) loop(initialState commonsFileState) {
 				return
 			}
 			cleanName := filepath.Clean(ev.Name)
+			base := filepath.Base(cleanName)
+			sameCommonsBase := strings.EqualFold(base, commonsBase)
+			// Fast-path skip unrelated sibling files (clowder.db, logs, temp files)
+			// before resolving symlinks via procutil.SamePath.
+			if !sameCommonsBase && !isCommonsDBFile(base) {
+				continue
+			}
 			// Event in parentDir concerning the .commons directory itself
-			if procutil.SamePath(cleanName, cw.commonsDir) {
+			if sameCommonsBase && procutil.SamePath(cleanName, cw.commonsDir) {
 				if ev.Op&(fsnotify.Create|fsnotify.Rename) != 0 {
 					cw.reattachCommonsDir()
 					armDebounce()
@@ -317,7 +325,7 @@ func (cw *commonsWatcher) loop(initialState commonsFileState) {
 				continue
 			}
 			// Event inside .commons directory: only trigger on workspace.db* files (skip daily snapshots)
-			if procutil.SamePath(filepath.Dir(cleanName), cw.commonsDir) && isCommonsDBFile(cleanName) {
+			if isCommonsDBFile(base) && procutil.SamePath(filepath.Dir(cleanName), cw.commonsDir) {
 				if ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename|fsnotify.Remove) != 0 {
 					armDebounce()
 				}

@@ -82,7 +82,7 @@ func TestTopicWorktreesDiscoveryAttributionAndRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st, err := store.Open(":memory:")
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -583,7 +583,7 @@ func TestWorktreeBareLayoutMixedParentAndCancellation(t *testing.T) {
 	wt := filepath.Join(parent, "repo-wt")
 	mustRunGit(t, child, "worktree", "add", "-b", "feat/mixed", wt)
 
-	st, err := store.Open(":memory:")
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

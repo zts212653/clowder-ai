@@ -412,14 +412,19 @@ func (s *Store) ListCatGroupMembers(ctx context.Context, groupID string) ([]CatG
 	return s.queryCatGroupMembers(ctx, `WHERE group_id = ? ORDER BY joined_at ASC`, strings.TrimSpace(groupID))
 }
 
-// UpdateCatGroupMemberOnline updates the online bit for a device across all joined groups.
-func (s *Store) UpdateCatGroupMemberOnline(ctx context.Context, deviceID string, online bool) error {
+// UpdateCatGroupMemberOnline updates the online bit for a device across all joined groups
+// and reports whether any member row actually changed state.
+func (s *Store) UpdateCatGroupMemberOnline(ctx context.Context, deviceID string, online bool) (bool, error) {
 	onlineInt := 0
 	if online {
 		onlineInt = 1
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE cat_group_members SET online = ? WHERE device_id = ?`, onlineInt, strings.TrimSpace(deviceID))
-	return err
+	res, err := s.db.ExecContext(ctx, `UPDATE cat_group_members SET online = ? WHERE device_id = ? AND online != ?`, onlineInt, strings.TrimSpace(deviceID), onlineInt)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 // HasGroupSeqMessage checks whether a remote group message seq or global msgId has already been

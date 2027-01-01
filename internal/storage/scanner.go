@@ -563,16 +563,19 @@ func goCache(p string) bool {
 	if fi, err := os.Lstat(p); err != nil || link(fi) || !fi.IsDir() {
 		return false
 	}
+	readme := filepath.Join(p, "README")
+	if fi, err := os.Lstat(readme); err != nil || link(fi) || !fi.Mode().IsRegular() || fi.Size() > 1024 {
+		return false
+	}
+	b, err := os.ReadFile(readme)
+	if err != nil || !strings.HasPrefix(string(b), "This directory holds cached build artifacts from the Go build system.\n") || !strings.Contains(string(b), "go clean -cache") {
+		return false
+	}
 	for i := range 256 {
 		fi, err := os.Lstat(filepath.Join(p, fmt.Sprintf("%02x", i)))
 		if err != nil || link(fi) || !fi.IsDir() {
 			return false
 		}
 	}
-	readme := filepath.Join(p, "README")
-	if fi, err := os.Lstat(readme); err != nil || link(fi) || !fi.Mode().IsRegular() || fi.Size() > 1024 {
-		return false
-	}
-	b, err := os.ReadFile(readme)
-	return err == nil && strings.HasPrefix(string(b), "This directory holds cached build artifacts from the Go build system.\n") && strings.Contains(string(b), "go clean -cache")
+	return true
 }

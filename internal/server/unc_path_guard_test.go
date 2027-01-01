@@ -24,7 +24,7 @@ func newUNCGuardTestServer(t *testing.T) (*Server, *store.Store, string, *httpte
 	t.Helper()
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "clowder.db")
-	st, err := store.Open(dbPath)
+	st, err := store.OpenTest(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

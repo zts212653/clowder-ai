@@ -31,7 +31,7 @@ func TestTelemetryEndpointsAndRelayEndToEnd(t *testing.T) {
 
 	t.Setenv("CLOWDER_TELEMETRY_URL", relayTS.URL+"/relay/telemetry")
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "clowder.db"))
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

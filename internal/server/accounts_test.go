@@ -45,19 +45,7 @@ func TestLocalizeAccountQuotaFailure(t *testing.T) {
 
 func isolateAccountsTestEnv(t *testing.T) string {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
-	for _, k := range []string{
-		"CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME", "KIMI_CODE_HOME", "KIMI_SHARE_DIR",
-		"GEMINI_CLI_HOME", "DSH_HOME", "PI_CODING_AGENT_DIR",
-	} {
-		t.Setenv(k, "")
-	}
-	return home
+	return procutil.IsolateTestHomeWith(t.TempDir(), t.Setenv)
 }
 
 func TestAccountsRESTEndpointsAndSecretRedaction(t *testing.T) {
@@ -177,7 +165,7 @@ func TestAccountsAPIProvidersHTTP(t *testing.T) {
 	t.Setenv("DSH_HOME", filepath.Join(tmp, "dsh"))
 	t.Setenv("XDG_DATA_HOME", filepath.Join(tmp, "xdg"))
 
-	st, err := store.Open(":memory:")
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +263,7 @@ func TestUnboundCodexAgentRunsWithIsolatedCodexHome(t *testing.T) {
 	}
 	t.Setenv("CODEX_HOME", hostCodexHome)
 
-	st, err := store.Open(":memory:")
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "clowder.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

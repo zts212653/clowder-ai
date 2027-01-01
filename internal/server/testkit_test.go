@@ -79,6 +79,11 @@ func newMockTestServer(t testing.TB, agents ...store.Agent) (*Server, *store.Sto
 	reg.Register("mock", mock)
 	eng := engine.New(st, reg)
 	srv := New(st, eng, reg)
+	// Keep unit tests isolated from host PATH CLI probes unless explicitly opted in.
+	// Return a non-empty mock skeleton so cold-cache waiters observe a warm probe once.
+	srv.harnessState.detectFn = func(context.Context) []runtime.DetectedHarness {
+		return []runtime.DetectedHarness{{ID: "mock", Installed: true}}
+	}
 	if srv.quotas != nil {
 		srv.quotas.SetHTTPClient(offlineTestHTTPClient)
 	}
