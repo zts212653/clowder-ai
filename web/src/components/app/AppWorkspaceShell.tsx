@@ -695,7 +695,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       openTopicById={nav.openTopicById}
       openWorkLibrary={nav.openWorkLibrary}
       onOpenTopic={onOpenTopic}
-      onLocateTopic={nav.friendsOpen ? undefined : () => locateInSidebar(topic, "exact")}
+      onLocateTopic={nav.friendsOpen ? undefined : (target) => locateInSidebar(target, "exact")}
       onTogglePin={handleTogglePin}
       onToggleMute={handleToggleMuteTopic}
       onChatCanvasMounted={nav.reportChatCanvasMounted}

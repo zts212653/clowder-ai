@@ -625,11 +625,18 @@ export function useSidebarState({
   });
 
   const [locate, setLocate] = useState<{ id: string; exact: boolean } | null>(null);
+  const findSidebarTopic = useCallback((id: string | null) =>
+    topics.find((t) => t.id === id && !t.archived) ?? archivedTopics.find((t) => t.id === id),
+    [topics, archivedTopics],
+  );
   const requestLocateTopic: LocateSidebarTopic = (topic, mode = "anchor") => {
     const exact = mode === "exact";
     // Loading the archive may finish after the user has navigated away.
     if (exact && (!isTopicSelectionAllowed || topic.id !== selectedId)) return;
-    const target = exact ? topic : sidebarLocateTarget(topic.id, topics, topicPendingCounts, anchorOpts);
+    // Match the sidebar's read state even while the server still reports unread messages.
+    const target = exact
+      ? (findSidebarTopic(topic.id) ?? topic)
+      : sidebarLocateTarget(topic.id, topics, topicPendingCounts, anchorOpts);
     if (!target || isSocialChatTopic(target)) return;
     const { query, filter, filterActive } = filterState;
     const nextQuery = matchesTopicQuery(target, query) ? query : "";
@@ -657,10 +664,7 @@ export function useSidebarState({
   };
   const locateTargetId = locate?.id ?? null;
   const targetId = locateTargetId ?? anchorTopicId;
-  const target = useMemo(() => topics.find((t) => t.id === targetId && !t.archived)
-    ?? archivedTopics.find((t) => t.id === targetId),
-    [topics, archivedTopics, targetId],
-  );
+  const target = useMemo(() => findSidebarTopic(targetId), [findSidebarTopic, targetId]);
 
   const lookup = useSidebarLookupMeta(
     topics,

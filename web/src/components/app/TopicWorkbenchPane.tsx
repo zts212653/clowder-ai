@@ -76,7 +76,7 @@ export interface TopicWorkbenchPaneProps {
   openTopicById: (id: string) => void;
   openWorkLibrary: (workId?: string | null, version?: number | null) => void;
   onOpenTopic: (topicId: string) => void;
-  onLocateTopic?: () => void;
+  onLocateTopic?: (topic: Topic) => void;
   onTogglePin: (topic: Topic) => Promise<void>;
   onToggleMute: (topic: Topic) => Promise<void>;
   onChatCanvasMounted?: (topicId: string | null, expectedPrevId?: string) => void;
@@ -91,6 +91,32 @@ type TopicChatSlotProps = Omit<
   TopicWorkbenchPaneProps,
   "openWorkLibrary" | "onOpenTopic"
 >;
+
+function useLocateTopic({ activeTopic, workspace, prefs, onLocateTopic }: TopicChatSlotProps) {
+  const request = useRef(0);
+  const enabled = Boolean(onLocateTopic);
+  // Leaving the topic or hiding the sidebar cancels the reveal, but not the shared archive load.
+  useLayoutEffect(() => () => {
+    request.current++;
+  }, [activeTopic.id, activeTopic.archived, enabled]);
+  useLayoutEffect(() => {
+    if (prefs.sidebarCollapsed) request.current++;
+  }, [prefs.sidebarCollapsed]);
+
+  if (!onLocateTopic) return undefined;
+  return async () => {
+    if (!activeTopic.archived) return onLocateTopic(activeTopic);
+    const serial = ++request.current;
+    toast.dismiss("sidebar:locate-archive");
+    const archived = await workspace.ensureArchivedTopicsLoaded();
+    if (serial !== request.current) return;
+    const target = archived.find((t) => t.id === activeTopic.id);
+    if (target) return onLocateTopic(target);
+    toast.info(prefs.i18nCtxValue.L("未找到归档话题，请重试", "Archived topic unavailable. Try again."), {
+      id: "sidebar:locate-archive", placement: "below-topbar",
+    });
+  };
+}
 
 function buildTopicChatHandlers(
   props: TopicChatSlotProps,
@@ -111,20 +137,6 @@ function buildTopicChatHandlers(
       workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, { title: trimmed }));
       await workspace.refreshTopics();
     },
-    onLocateTopic: props.onLocateTopic && (async () => {
-      if (activeTopic.archived) {
-        toast.dismiss("sidebar:locate-archive");
-        const archived = await workspace.ensureArchivedTopicsLoaded();
-        if (activeTopicIdRef.current !== activeTopic.id) return;
-        if (!archived.some((t) => t.id === activeTopic.id)) {
-          toast.info(prefs.i18nCtxValue.L("未找到归档话题，请重试", "Archived topic unavailable. Try again."), {
-            id: "sidebar:locate-archive", placement: "below-topbar",
-          });
-          return;
-        }
-      }
-      props.onLocateTopic?.();
-    }),
     onTogglePin: () => props.onTogglePin(activeTopic),
     onSetLeadAgent: async (leadAgentId: string) => {
       writeLastNewTopicLeadAgentId(leadAgentId);
@@ -220,6 +232,7 @@ function TopicChatSlot(
     () => mergeOptimisticMessages(stream.resolvedTopicMessages, pendingOutgoing),
     [stream.resolvedTopicMessages, pendingOutgoing],
   );
+  const onLocateTopic = useLocateTopic(props);
   const h = buildTopicChatHandlers(props, resolvedMessagesRef, activeTopicIdRef);
   const isCompanionActiveTopic = isCompanionDailyTopic(
     activeTopic,
@@ -295,7 +308,7 @@ function TopicChatSlot(
       onDeleteProject={actions.handleDeleteProject}
       onSetPrimaryProject={actions.handleSetPrimaryProject}
       onRenameTopic={handleRename}
-      onLocateTopic={h.onLocateTopic}
+      onLocateTopic={onLocateTopic}
       onTogglePin={h.onTogglePin}
       onSetLeadAgent={h.onSetLeadAgent}
       onToggleEndless={h.onToggleEndless}

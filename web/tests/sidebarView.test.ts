@@ -35,6 +35,7 @@ import {
   type LocateSidebarTopic,
   splitPinnedTopics,
 } from "../src/lib/sidebarView.ts";
+import { projectTopicsForDisplay } from "../src/lib/inbox.ts";
 import { computeOverlayScrollMetrics } from "../src/lib/paneWidth.ts";
 import { applyManualTopicOrder, compareTopicsBySort } from "../src/lib/topicFilter.ts";
 import { buildSidebarTreeRows, collectAttachedHiddenSubtopicIds, sidebarAnchorId } from "../src/lib/topicTree.ts";
@@ -874,15 +875,19 @@ test("explicit reveal reaches the selected child while pin feedback keeps its ne
       const child = makeTopic({ id: "child", isSubtopic: true, sourceTopicId: "h" });
       const orphan = makeTopic({ id: "other", isSubtopic: true, sourceTopicId: "missing" });
       const archived = makeTopic({ id: "old", archived: true });
-      const topics = [makeTopic({ id: "root" }), parent, hidden, child, orphan];
+      const current = makeTopic({ id: "root", unreadCount: 1 });
+      const topics = [current, parent, hidden, child, orphan];
       let state!: ReturnType<typeof useSidebarState>;
-      function Harness({ id }: { id: string }) {
+      function Harness({ id, manual }: { id: string; manual: boolean }) {
+        const manuallyUnreadTopicId = manual ? id : null;
         state = useSidebarState({
-          topics, archivedTopics: [archived], activeTopicId: id, projects: [], agents: [], companionTopicId: "",
+          topics: projectTopicsForDisplay(topics, { activeViewedTopicId: id, manuallyUnreadTopicId }),
+          archivedTopics: [archived], activeTopicId: id, manuallyUnreadTopicId, projects: [], agents: [], companionTopicId: "",
         });
         return null;
       }
-      const select = (id: string) => act(async () => { root.render(React.createElement(Harness, { id })); });
+      const select = (id: string, manual = false) =>
+        act(async () => { root.render(React.createElement(Harness, { id, manual })); });
       await select(child.id);
       await act(async () => { state.requestLocateTopic(child); });
       assert.equal(state.locateTargetId, parent.id);
@@ -901,7 +906,7 @@ test("explicit reveal reaches the selected child while pin feedback keeps its ne
       await act(async () => { state.requestLocateTopic(archived, "exact"); });
       assert.equal(state.filter.status, "working", "a late archive response cannot change the new selection");
       await select(archived.id);
-      await act(async () => { state.requestLocateTopic(archived, "exact"); });
+      await act(async () => { state.requestLocateTopic({ ...archived, title: "stale" }, "exact"); });
       assert.equal(state.query, "Topic");
       assert.equal(state.archivedOnly, true);
       assert.deepEqual(state.regularItems, [archived]);
@@ -910,6 +915,21 @@ test("explicit reveal reaches the selected child while pin feedback keeps its ne
       await act(async () => { state.requestLocateTopic(parent, "exact"); });
       assert.equal(state.archivedOnly, false);
       assert.ok(!state.regularItems.includes(orphan));
+
+      // The active topic may still be unread on the server while the sidebar already shows it as read.
+      await select(current.id);
+      await act(async () => { state.toggleStatus("unread"); });
+      assert.ok(!state.regularItems.some((t) => t.id === current.id));
+      await act(async () => { state.requestLocateTopic(current, "exact"); });
+      assert.equal(state.filter.status, "");
+      assert.ok(state.regularItems.some((t) => t.id === current.id && t.unreadCount === 0));
+
+      // An explicit mark-unread has the opposite projection and must keep a matching filter.
+      await select(parent.id, true);
+      await act(async () => { state.toggleStatus("unread"); });
+      await act(async () => { state.requestLocateTopic(parent, "exact"); });
+      assert.equal(state.filter.status, "unread");
+      assert.ok(state.regularItems.some((t) => t.id === parent.id));
     });
   } finally {
     await act(async () => root.unmount());
