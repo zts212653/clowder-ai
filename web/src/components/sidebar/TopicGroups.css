@@ -54,7 +54,7 @@
 }
 .tg-head {
   height: 29px;
-  padding: 0 6px 0 16px;
+  padding: 0 8px 0 16px;
   gap: 4px;
 }
 .tg-head:hover,
@@ -87,7 +87,6 @@
 .tg-meta {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
   flex-shrink: 0;
 }
 .tg-ico {
@@ -100,7 +99,7 @@
   padding: 0;
   justify-content: center;
   border-radius: 4px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 body:not(.is-dragging-topic) .tg-head:is(:hover, :focus-visible, :has(:focus-visible), .is-menu-open) .tg-meta {
   display: none;
@@ -203,25 +202,9 @@ body:not(.is-dragging-topic) .tg-head:is(:hover, :focus-visible, :has(:focus-vis
 }
 
 .tg-members {
-  position: relative;
-  padding-left: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-.tg-members::before {
-  content: "";
-  position: absolute;
-  left: calc(16px + 7px);
-  top: 4px;
-  bottom: 4px;
-  width: 1px;
-  background: transparent;
-  pointer-events: none;
-  transition: background 140ms ease;
-}
-.tg-section:hover .tg-members::before {
-  background: var(--hairline);
 }
 :is(.tg-panel, .tg-inline) input:focus {
   outline: none;
@@ -234,7 +217,7 @@ body:not(.is-dragging-topic) .tg-head:is(:hover, :focus-visible, :has(:focus-vis
   border-top: 1px solid var(--hairline);
 }
 .sb-proj-group-row .tg-more {
-  flex: none;
+  margin-left: -2px;
 }
 
 .tg-section {
