@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
@@ -196,6 +197,7 @@ func TestPeerSyncedTopicSuppressesOwnerFacingReceipts(t *testing.T) {
 			var createdApprovalID string
 			var mu sync.Mutex
 			var broadcasts []string
+			broadcastCh := make(chan string, 1)
 
 			eng, st := setupSteerTestEngine(t, func(runCtx context.Context, _ runtime.RunRequest, _ <-chan string, emit func(runtime.Event)) {
 				switch tc.mode {
@@ -235,6 +237,10 @@ func TestPeerSyncedTopicSuppressesOwnerFacingReceipts(t *testing.T) {
 				mu.Lock()
 				broadcasts = append(broadcasts, m.Content)
 				mu.Unlock()
+				select {
+				case broadcastCh <- m.Content:
+				default:
+				}
 			}
 			var tp store.Topic
 			var err error
@@ -254,15 +260,20 @@ func TestPeerSyncedTopicSuppressesOwnerFacingReceipts(t *testing.T) {
 			eng.WakeGroupLocalCats(ctx, tp.ID, "Leo", src, []string{"claude"})
 			eng.Wait()
 
-			mu.Lock()
-			got := append([]string(nil), broadcasts...)
-			mu.Unlock()
 			if tc.wantBroadcast {
-				if len(got) != 1 || got[0] != "正常对外回复" {
-					t.Fatalf("expected 1 normal broadcast, got %+v", got)
+				select {
+				case msg := <-broadcastCh:
+					if msg != "正常对外回复" {
+						t.Fatalf("expected normal broadcast, got %q", msg)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("expected 1 normal broadcast, timed out waiting for async reply hook")
 				}
 				return
 			}
+			mu.Lock()
+			got := append([]string(nil), broadcasts...)
+			mu.Unlock()
 			if len(got) != 0 {
 				t.Fatalf("owner-facing turn (%s) leaked to remote peer: %+v", tc.name, got)
 			}
