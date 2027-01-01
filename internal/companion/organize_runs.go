@@ -11,6 +11,9 @@ import (
 // maxOrganizeRuns bounds organize_runs.json; the oldest records are evicted first.
 const maxOrganizeRuns = 500
 
+// organizeRunTime keeps milliseconds, so a pass sorts after a message sent in the same second.
+const organizeRunTime = "2006-01-02T15:04:05.000Z07:00"
+
 // OrganizeRun is one finished organize pass kept for the companion chat timeline.
 // It lives beside the other companion files instead of in `messages`, so a background
 // pass never touches unread counts, topic previews, or the main cat's chat context.
@@ -26,7 +29,7 @@ type OrganizeRun struct {
 
 func newOrganizeRun(at time.Time, res OrganizeResult) OrganizeRun {
 	return OrganizeRun{
-		At:           at.UTC().Format(time.RFC3339),
+		At:           at.UTC().Format(organizeRunTime),
 		MemoryIDs:    res.UpdatedIDs,
 		ProfileIDs:   res.UpdatedProfileIDs,
 		LoopsAdded:   res.LoopsAdded,

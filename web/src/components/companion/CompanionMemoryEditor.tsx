@@ -30,6 +30,11 @@ interface CompanionMemoryEditorProps {
   agents: Agent[];
   mainAgent?: Agent;
   onBack: () => void;
+  /** Reports whether leaving now would lose something. */
+  onBlockedChange: (blocked: boolean) => void;
+  /** The panel was asked to show something else and waits for the draft to be settled. */
+  jumpHeld: boolean;
+  onCancelJump: () => void;
   onMemoryUpdated: (updated: CompanionMemory) => void;
   onPatchMemory: (id: string, patch: MemoryPatch) => Promise<CompanionMemory>;
   onDeleteMemory: (id: string) => Promise<void>;
@@ -47,8 +52,8 @@ const makeMemorySig = (m: Pick<CompanionMemory, "id" | "title" | "content" | "pr
   JSON.stringify([m.id, m.title, m.content, m.prompt, m.maxChars, m.version ?? 0]);
 
 function useCompanionMemoryDraft({
-  memory, agents, onBack, onMemoryUpdated, onPatchMemory,
-}: Pick<CompanionMemoryEditorProps, "memory" | "agents" | "onBack" | "onMemoryUpdated" | "onPatchMemory">) {
+  memory, agents, onBack, onBlockedChange, jumpHeld, onCancelJump, onMemoryUpdated, onPatchMemory,
+}: Omit<CompanionMemoryEditorProps, "mainAgent" | "onDeleteMemory">) {
   const { L, resolvedLocale } = useI18n();
   const [draftTitle, setDraftTitle] = useState(memory.title);
   const [draftContent, setDraftContent] = useState(memory.content);
@@ -205,13 +210,29 @@ function useCompanionMemoryDraft({
     if (!blocked && confirmBack) setConfirmBack(false);
   }, [blocked, confirmBack]);
 
+  useEffect(() => {
+    onBlockedChange(blocked);
+    return () => onBlockedChange(false);
+  }, [blocked, onBlockedChange]);
+
+  const handleStay = () => {
+    setConfirmBack(false);
+    onCancelJump();
+  };
+
+  /** Once the draft is settled a held jump goes ahead by itself; otherwise return to the list. */
+  const handleLeave = () => {
+    setConfirmBack(false);
+    if (!jumpHeld) onBack();
+  };
+
   const guardHint = L("请先保存或放弃当前修改", "Save or discard your current changes first");
   return {
     draftTitle, setDraftTitle, draftContent, setDraftContent, draftPrompt, setDraftPrompt,
-    draftMaxChars, setDraftMaxChars, saving, saveError, setSaveError, conflict, confirmBack, setConfirmBack,
+    draftMaxChars, setDraftMaxChars, saving, saveError, setSaveError, conflict, confirmLeave: confirmBack || jumpHeld,
     isDirty, blocked, inputsDisabled, titleEmpty, charCount, overBy, isOverLimit, pct, guardHint, history,
     sendPatch, handleRestore, handleSaveDraft, handleDiscard, handleKeepLatest,
-    handleOverwriteConflict, handleToggleAgent, handleRequestBack,
+    handleOverwriteConflict, handleToggleAgent, handleRequestBack, handleStay, handleLeave,
   };
 }
 
@@ -339,8 +360,13 @@ function CompanionMemoryMetaSection({
   );
 }
 
+/** A jump from the chat can arrive while the editor is scrolled past the question. */
+const revealGuard = (el: HTMLElement | null) => {
+  el?.scrollIntoView({ block: "nearest" });
+};
+
 export function CompanionMemoryEditor(props: CompanionMemoryEditorProps) {
-  const { memory, agents, mainAgent, onBack, onDeleteMemory } = props;
+  const { memory, agents, mainAgent, onDeleteMemory } = props;
   const { L, resolvedLocale } = useI18n();
   const presets = useMemo(() => getMemoryMaxCharsPresets(resolvedLocale), [resolvedLocale]);
   const d = useCompanionMemoryDraft(props);
@@ -358,24 +384,24 @@ export function CompanionMemoryEditor(props: CompanionMemoryEditorProps) {
       />
 
       <div className="comp-sub-body">
-        {d.confirmBack && (
-          <div className="agent-profile-switch-guard" role="alertdialog" aria-label={L("返回前确认", "Confirm leaving editor")}>
-            <span>{L("当前记忆有未保存修改或冲突，返回前请选择处理方式", "This memory has unsaved changes or a conflict before leaving")}</span>
+        {d.confirmLeave && (
+          <div ref={revealGuard} className="agent-profile-switch-guard" role="alertdialog" aria-label={L("离开前确认", "Confirm leaving editor")}>
+            <span>{L("当前记忆有未保存修改或冲突，离开前请选择处理方式", "This memory has unsaved changes or a conflict before leaving")}</span>
             <div className="agent-profile-switch-actions">
-              <button type="button" className="btn subtle btn-sm" disabled={d.saving} onClick={() => d.setConfirmBack(false)}>
+              <button type="button" className="btn subtle btn-sm" disabled={d.saving} onClick={d.handleStay}>
                 {L("留在本页", "Stay here")}
               </button>
-              <button type="button" className="btn subtle btn-sm" disabled={d.saving} onClick={() => { d.handleDiscard(); d.setConfirmBack(false); onBack(); }}>
-                {L("放弃草稿并返回", "Discard & back")}
+              <button type="button" className="btn subtle btn-sm" disabled={d.saving} onClick={() => { d.handleDiscard(); d.handleLeave(); }}>
+                {L("放弃草稿并离开", "Discard & leave")}
               </button>
-              <button type="button" className="btn primary btn-sm" disabled={saveBlocked} onClick={() => { void d.handleSaveDraft().then((ok) => { if (ok) { d.setConfirmBack(false); onBack(); } }); }}>
-                {d.saving ? L("保存中…", "Saving…") : L("保存并返回", "Save & back")}
+              <button type="button" className="btn primary btn-sm" disabled={saveBlocked} onClick={() => { void d.handleSaveDraft().then((ok) => { if (ok) d.handleLeave(); }); }}>
+                {d.saving ? L("保存中…", "Saving…") : L("保存并离开", "Save & leave")}
               </button>
             </div>
           </div>
         )}
 
-        {d.isDirty && !d.conflict && !d.confirmBack && (
+        {d.isDirty && !d.conflict && !d.confirmLeave && (
           <div className="hist-guard-hint" role="status">{d.guardHint}</div>
         )}
 

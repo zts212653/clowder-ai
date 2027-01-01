@@ -22,6 +22,14 @@ func TestOrganizeRunsRecordOnlyMeaningfulPassesAndSurviveReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Nothing to go through yet: only the pass the user started leaves a record.
+	for _, manual := range []bool{false, true} {
+		if res, err := mgr.OrganizeNow(ctx, manual); err != nil || !res.Skipped {
+			t.Fatalf("organize without input manual=%v: res=%+v err=%v", manual, res, err)
+		}
+	}
+	empty := now.UTC().Format(organizeRunTime)
+
 	pass := func(manual bool, edit func(ctx context.Context)) {
 		t.Helper()
 		*now = now.Add(time.Hour)
@@ -51,12 +59,13 @@ func TestOrganizeRunsRecordOnlyMeaningfulPassesAndSurviveReload(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	first := now.UTC().Format(time.RFC3339)
+	first := now.UTC().Format(organizeRunTime)
 	pass(false, nil) // a background pass that changed nothing leaves no record
 	pass(true, nil)  // the user asked for this one, so it always does
 	want := []OrganizeRun{
+		{At: empty},
 		{At: first, MemoryIDs: []string{"northstar"}, ProfileIDs: []string{"codex"}, LoopsAdded: 1},
-		{At: now.UTC().Format(time.RFC3339)},
+		{At: now.UTC().Format(organizeRunTime)},
 	}
 
 	reloaded := NewManager(mgr.Dir(), st, nil, nil)

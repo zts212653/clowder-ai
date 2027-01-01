@@ -310,7 +310,7 @@ export const systemApi = {
       { method: "POST" },
     ),
   listCompanionOrganizeRuns: () =>
-    req<{ runs: CompanionOrganizeRun[] }>("/api/v1/companion/organize-runs"),
+    req<{ runs: CompanionOrganizeRun[] }>("/api/v1/companion/organize-runs", { timeoutMs: 8_000 }),
   createCompanionMemory: (body: {
     title: string;
     prompt: string;
