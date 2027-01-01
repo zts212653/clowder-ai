@@ -35,16 +35,215 @@ Options:
   --notes <markdown>         Optional inline Markdown override (defaults to changelog.json)
   --render-notes-only        Render and validate the full release body (from changelog.json or override) to stdout and exit
   --dry-run                  Build and verify all 13 assets locally without committing, tagging, pushing, or publishing
-  --skip-tests               Skip pre-release Go & web unit tests
+  --skip-tests               Skip local make test when HEAD already passed main push CI or merged PR CI
   --skip-bump                Use current HEAD without bumping versions or pushing main
   --repo <owner/repo>        GitHub repository (default: derived from git remote 'origin')
   --upload-jobs <N>          Parallel GitHub Release asset upload concurrency (default: 6)
+  --deploy-relay <host>      Optional SSH relay host to deploy prebuilt linux/amd64 binary in parallel with asset upload
   --win-smoke-host <host>    Optional SSH Windows host (e.g. windows-host) to run live static-UI smoke test on clowder.exe
   --win-smoke-jump <host>    Optional SSH ProxyJump host (e.g. relay-host) for --win-smoke-host
   -h, --help                 Show this help
 EOF
 }
 
+RENDERED_NOTES_TMP=""
+WV2_BOOTSTRAPPER="build/desktop/windows/nsis/MicrosoftEdgeWebview2Setup.exe"
+HAD_WV2=0
+RELAY_PID=""
+RELAY_LOG_TMP=""
+START_TS=0
+UPLOAD_SEC=0
+RELAY_SEC=0
+
+log_step() {
+  local elapsed=$(( $(date +%s) - START_TS ))
+  printf '\n[%02ds] ==> %s\n' "${elapsed}" "$1"
+}
+
+cleanup() {
+  if [ -n "${RELAY_PID:-}" ] && kill -0 "${RELAY_PID}" 2>/dev/null; then
+    kill "${RELAY_PID}" 2>/dev/null || true
+    wait "${RELAY_PID}" 2>/dev/null || true
+  fi
+  if [ "${HAD_WV2}" -eq 0 ] && [ -f "${WV2_BOOTSTRAPPER}" ]; then
+    rm -f "${WV2_BOOTSTRAPPER}"
+  fi
+  if [ -n "${RENDERED_NOTES_TMP:-}" ] && [ -f "${RENDERED_NOTES_TMP}" ]; then
+    rm -f "${RENDERED_NOTES_TMP}"
+  fi
+  if [ -n "${RELAY_LOG_TMP:-}" ] && [ -f "${RELAY_LOG_TMP}" ]; then
+    rm -f "${RELAY_LOG_TMP}"
+  fi
+}
+
+verify_skip_tests_ci() {
+  local repo="$1" head_sha="$2" head_tree="${3:-}"
+  if [ -z "${head_tree}" ]; then
+    head_tree="$(git rev-parse "${head_sha}^{tree}")"
+  fi
+  if ! command -v gh >/dev/null 2>&1; then
+    echo "Missing required tool 'gh' to verify CI before --skip-tests." >&2
+    return 1
+  fi
+  python3 - "${repo}" "${head_sha}" "${head_tree}" <<'PY'
+import json, re, subprocess, sys
+
+repo, head_sha, head_tree = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def fail(msg):
+    sys.stderr.write(f"Refusing --skip-tests: {msg}\n")
+    sys.exit(1)
+
+def gh_json(args, label, expect=list):
+    p = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if p.returncode != 0:
+        if p.stderr:
+            sys.stderr.write(p.stderr)
+        fail(f"failed to query {label} in {repo}.")
+    try:
+        data = json.loads(p.stdout)
+    except Exception:
+        fail(f"unexpected {label} response in {repo}.")
+    if not isinstance(data, expect):
+        fail(f"unexpected {label} response in {repo}.")
+    return data
+
+# 1) Accept completed main push CI with conclusion=success; hard-reject if latest completed push CI failed.
+push_runs = gh_json(
+    ["run", "list", "--repo", repo, "--workflow", "ci.yml", "--event", "push", "--branch", "main", "--commit", head_sha, "--limit", "5", "--json", "status,conclusion"],
+    f"main push CI for {head_sha}",
+)
+for r in push_runs:
+    if isinstance(r, dict) and r.get("status") == "completed":
+        c = r.get("conclusion") or "unknown"
+        if c == "success":
+            print(f"  ✓ Verified via main push CI ({head_sha[:7]})")
+            sys.exit(0)
+        fail(f"main push CI for {head_sha} concluded '{c}' in {repo}.")
+
+# 2) If main push CI has not completed yet, accept exact merged PR commit on main whose latest PR CI succeeded
+#    AND recorded ci-tested-tree matching HEAD^{tree}.
+pulls = gh_json(["api", f"repos/{repo}/commits/{head_sha}/pulls"], f"merged PR for {head_sha}")
+pr = next(
+    (
+        p for p in pulls
+        if isinstance(p, dict)
+        and (p.get("base") or {}).get("ref") == "main"
+        and p.get("merged_at")
+        and p.get("merge_commit_sha") == head_sha
+        and (p.get("head") or {}).get("sha")
+        and p.get("number") is not None
+    ),
+    None,
+)
+if not pr:
+    fail(f"HEAD {head_sha} has no completed main push CI and is not a merged PR commit on main in {repo}.")
+
+pr_num, pr_head = pr["number"], pr["head"]["sha"]
+pr_runs = gh_json(
+    ["run", "list", "--repo", repo, "--workflow", "ci.yml", "--event", "pull_request", "--commit", pr_head, "--limit", "5", "--json", "databaseId,status,conclusion"],
+    f"pull_request CI for PR #{pr_num} ({pr_head})",
+)
+latest = pr_runs[0] if pr_runs and isinstance(pr_runs[0], dict) else None
+if not (latest and latest.get("status") == "completed" and latest.get("conclusion") == "success"):
+    state = "missing" if not latest else f"not_pass:{latest.get('status') or 'unknown'}:{latest.get('conclusion') or 'none'}"
+    fail(f"HEAD {head_sha} (PR #{pr_num}, head {pr_head}) has no passing latest pull_request CI run ({state}) and no completed main push CI in {repo}.")
+
+run_id = latest.get("databaseId")
+if not isinstance(run_id, int):
+    fail(f"PR #{pr_num} pull_request CI run is missing databaseId in {repo}.")
+
+jobs_resp = gh_json(["api", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"], f"jobs for CI run {run_id}", expect=dict)
+jobs = jobs_resp.get("jobs")
+if not isinstance(jobs, list):
+    fail(f"unexpected jobs payload for CI run {run_id} in {repo}.")
+
+arch_job = next(
+    (
+        j for j in jobs
+        if isinstance(j, dict)
+        and j.get("name") == "arch-guard"
+        and j.get("status") == "completed"
+        and j.get("conclusion") == "success"
+    ),
+    None,
+)
+tested_tree = ""
+if arch_job and isinstance(arch_job.get("steps"), list):
+    for step in arch_job["steps"]:
+        if isinstance(step, dict) and step.get("status") == "completed" and step.get("conclusion") == "success":
+            name = step.get("name") or ""
+            if name.startswith("ci-tested-tree="):
+                cand = name[len("ci-tested-tree="):].strip()
+                if re.fullmatch(r"[0-9a-f]{40}", cand):
+                    tested_tree = cand
+                    break
+
+if not tested_tree:
+    fail(f"PR #{pr_num} CI run {run_id} has no ci-tested-tree marker for {head_sha}; wait for main push CI or run make test.")
+if tested_tree != head_tree:
+    fail(f"PR #{pr_num} CI run {run_id} tested tree {tested_tree[:8]}, which differs from HEAD tree {head_tree[:8]} (main advanced before merge); wait for main push CI or run make test.")
+
+print(f"  ✓ Verified via merged PR #{pr_num} pull_request CI ({pr_head[:7]} -> {head_sha[:7]}, tree {head_tree[:8]})")
+PY
+}
+
+run_upload_and_relay() {
+  local tag="$1" repo="$2" upload_jobs="$3" relay_host="$4" relay_bin="$5"
+  shift 5
+  local max_attempts="${CLOWDER_UPLOAD_MAX_ATTEMPTS:-3}"
+  local relay_start=0 upload_start upload_rc=0 relay_rc=0
+  RELAY_PID=""
+  RELAY_LOG_TMP=""
+  RELAY_SEC=0
+
+  if [ -n "${relay_host}" ]; then
+    RELAY_LOG_TMP="$(mktemp "${TMPDIR:-/tmp}/clowder-relay-deploy-${tag}.log.XXXXXX")"
+    relay_start="$(date +%s)"
+    (make deploy-relay RELAY_HOST="${relay_host}" PREBUILT_BIN="${relay_bin}") </dev/null > "${RELAY_LOG_TMP}" 2>&1 &
+    RELAY_PID=$!
+  fi
+
+  upload_start="$(date +%s)"
+  printf '%s\0' "$@" | xargs -0 -P "${upload_jobs}" -n 1 bash -c '
+    set -euo pipefail
+    tag="$1"; repo="$2"; max_attempts="$3"; fp="$4"; name="$(basename "$fp")"; attempt=1
+    while [ "$attempt" -le "$max_attempts" ]; do
+      if gh release upload "$tag" "$fp" --clobber -R "$repo" >/dev/null 2>&1; then
+        printf "  ✓ uploaded %s\n" "$name"
+        exit 0
+      fi
+      if [ "$attempt" -lt "$max_attempts" ]; then
+        printf "  ↻ retry (%d/%d) %s...\n" "$((attempt + 1))" "$max_attempts" "$name" >&2
+        sleep $((attempt * 2))
+      fi
+      attempt=$((attempt + 1))
+    done
+    printf "  ✗ failed to upload %s after %d attempts\n" "$name" "$max_attempts" >&2
+    exit 1
+  ' _ "${tag}" "${repo}" "${max_attempts}" || upload_rc=$?
+  UPLOAD_SEC=$(( $(date +%s) - upload_start ))
+
+  if [ -n "${RELAY_PID}" ]; then
+    wait "${RELAY_PID}" || relay_rc=$?
+    RELAY_SEC=$(( $(date +%s) - relay_start ))
+    RELAY_PID=""
+    if [ "${relay_rc}" -eq 0 ]; then
+      printf '  ✓ deployed relay %s (%ss)\n' "${relay_host}" "${RELAY_SEC}"
+      sed 's/^/    /' "${RELAY_LOG_TMP}"
+    else
+      printf '  ✗ failed to deploy relay %s (%ss)\n' "${relay_host}" "${RELAY_SEC}" >&2
+      sed 's/^/    /' "${RELAY_LOG_TMP}" >&2
+      [ "${upload_rc}" -eq 0 ] && printf '  ! retry relay deploy manually: make deploy-relay RELAY_HOST=%s PREBUILT_BIN=%s\n' "${relay_host}" "${relay_bin}" >&2
+    fi
+    rm -f "${RELAY_LOG_TMP}"
+    RELAY_LOG_TMP=""
+  fi
+
+  [ "${upload_rc}" -eq 0 ] && [ "${relay_rc}" -eq 0 ]
+}
+
+main() {
 if [ $# -lt 1 ]; then
   usage >&2
   exit 1
@@ -61,6 +260,7 @@ NOTES_FILE=""
 NOTES_INLINE=""
 REPO=""
 UPLOAD_JOBS=6
+DEPLOY_RELAY_HOST=""
 WIN_SMOKE_HOST=""
 WIN_SMOKE_JUMP=""
 
@@ -110,6 +310,10 @@ while [ $# -gt 0 ]; do
       UPLOAD_JOBS="${2:?--upload-jobs requires a positive integer}"
       shift 2
       ;;
+    --deploy-relay)
+      DEPLOY_RELAY_HOST="${2:?--deploy-relay requires SSH host}"
+      shift 2
+      ;;
     --win-smoke-host)
       WIN_SMOKE_HOST="${2:?--win-smoke-host requires SSH host}"
       shift 2
@@ -140,6 +344,10 @@ if ! [[ "${UPLOAD_JOBS}" =~ ^[1-9][0-9]*$ ]]; then
   echo "Invalid --upload-jobs '${UPLOAD_JOBS}' (expected positive integer)" >&2
   exit 1
 fi
+if [[ "${DEPLOY_RELAY_HOST}" == -* ]]; then
+  echo "Invalid --deploy-relay host '${DEPLOY_RELAY_HOST}' (must not start with '-')" >&2
+  exit 1
+fi
 
 if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
   echo "Invalid release tag '${TAG}' (expected vX.Y.Z or vX.Y.Z-beta.N)" >&2
@@ -152,45 +360,14 @@ if [[ "${APP_VER}" == *-* ]]; then
   IS_PRERELEASE=1
 fi
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
+export PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}"
 
-if [ "$(uname -s)" != "Darwin" ]; then
-  echo "scripts/release-local.sh is designed to run on macOS (for native macOS .dmg + cross-compiled Windows/Linux)." >&2
-  exit 1
+if [ -f "${WV2_BOOTSTRAPPER}" ]; then
+  HAD_WV2=1
 fi
-
-# Resolve toolchains.
-GOPATH_BIN="$(go env GOPATH)/bin"
-export PATH="${GOPATH_BIN}:/opt/homebrew/bin:/usr/local/bin:${PATH}"
-
-for tool in go pnpm zip tar shasum makensis wails3; do
-  if ! command -v "${tool}" >/dev/null 2>&1; then
-    echo "Missing required tool '${tool}' in PATH." >&2
-    case "${tool}" in
-      makensis) echo "  Install with: brew install makensis" >&2 ;;
-      wails3)   echo "  Install with: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0" >&2 ;;
-    esac
-    exit 1
-  fi
-done
-if [ "${DRY_RUN}" -eq 0 ] && ! command -v gh >/dev/null 2>&1; then
-  echo "Missing required tool 'gh' (GitHub CLI) for publishing release." >&2
-  exit 1
-fi
-
-# Load local Android release signing config (~/.config/clowder/android-signing.env) when not already in env.
-ANDROID_SIGNING_ENV="${CLOWDER_ANDROID_SIGNING_ENV:-${HOME}/.config/clowder/android-signing.env}"
-if [ -z "${CLOWDER_ANDROID_KEYSTORE:-}" ] && [ -f "${ANDROID_SIGNING_ENV}" ]; then
-  set -a
-  # shellcheck disable=SC1090
-  . "${ANDROID_SIGNING_ENV}"
-  set +a
-fi
-if [ -z "${CLOWDER_ANDROID_KEYSTORE:-}" ] || [ ! -f "${CLOWDER_ANDROID_KEYSTORE}" ]; then
-  echo "Missing Android release signing keystore (set CLOWDER_ANDROID_KEYSTORE or configure ${ANDROID_SIGNING_ENV})." >&2
-  exit 1
-fi
+trap cleanup EXIT
 
 if [ -z "${REPO}" ]; then
   ORIGIN_URL="$(git remote get-url origin 2>/dev/null || true)"
@@ -202,14 +379,13 @@ fi
 
 # Assemble and strictly validate user-facing Chinese release notes (HeiNote style:
 # reads changelog.json via scripts/gen-changelog.mjs by default, or accepts --notes-file/--notes override).
-RENDERED_NOTES_TMP=""
 prepare_release_notes() {
   if [ -n "${NOTES_FILE}" ] && [ -n "${NOTES_INLINE}" ]; then
     echo "Specify only one of --notes-file or --notes." >&2
     exit 1
   fi
 
-  RENDERED_NOTES_TMP="$(mktemp "${TMPDIR:-/tmp}/clowder-release-notes-${TAG}.XXXXXX.md")"
+  RENDERED_NOTES_TMP="$(mktemp "${TMPDIR:-/tmp}/clowder-release-notes-${TAG}.md.XXXXXX")"
 
   if [ -z "${NOTES_FILE}" ] && [ -z "${NOTES_INLINE}" ]; then
     if ! command -v node >/dev/null 2>&1; then
@@ -275,8 +451,44 @@ EOF
 if [ "${RENDER_NOTES_ONLY}" -eq 1 ]; then
   prepare_release_notes
   cat "${RENDERED_NOTES_TMP}"
-  rm -f "${RENDERED_NOTES_TMP}"
   exit 0
+fi
+
+if [ "$(uname -s)" != "Darwin" ]; then
+  echo "scripts/release-local.sh is designed to run on macOS (for native macOS .dmg + cross-compiled Windows/Linux)." >&2
+  exit 1
+fi
+
+# Resolve toolchains.
+GOPATH_BIN="$(go env GOPATH)/bin"
+export PATH="${GOPATH_BIN}:${PATH}"
+
+for tool in go pnpm zip tar shasum makensis wails3; do
+  if ! command -v "${tool}" >/dev/null 2>&1; then
+    echo "Missing required tool '${tool}' in PATH." >&2
+    case "${tool}" in
+      makensis) echo "  Install with: brew install makensis" >&2 ;;
+      wails3)   echo "  Install with: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0" >&2 ;;
+    esac
+    exit 1
+  fi
+done
+if [ "${DRY_RUN}" -eq 0 ] && ! command -v gh >/dev/null 2>&1; then
+  echo "Missing required tool 'gh' (GitHub CLI) for publishing release." >&2
+  exit 1
+fi
+
+# Load local Android release signing config (~/.config/clowder/android-signing.env) when not already in env.
+ANDROID_SIGNING_ENV="${CLOWDER_ANDROID_SIGNING_ENV:-${HOME}/.config/clowder/android-signing.env}"
+if [ -z "${CLOWDER_ANDROID_KEYSTORE:-}" ] && [ -f "${ANDROID_SIGNING_ENV}" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "${ANDROID_SIGNING_ENV}"
+  set +a
+fi
+if [ -z "${CLOWDER_ANDROID_KEYSTORE:-}" ] || [ ! -f "${CLOWDER_ANDROID_KEYSTORE}" ]; then
+  echo "Missing Android release signing keystore (set CLOWDER_ANDROID_KEYSTORE or configure ${ANDROID_SIGNING_ENV})." >&2
+  exit 1
 fi
 
 if [ "${DRY_RUN}" -eq 0 ] || [ -n "${NOTES_FILE}" ] || [ -n "${NOTES_INLINE}" ]; then
@@ -301,40 +513,22 @@ if [ "${DRY_RUN}" -eq 0 ]; then
 fi
 
 START_TS="$(date +%s)"
-log_step() {
-  local elapsed=$(( $(date +%s) - START_TS ))
-  printf '\n[%02ds] ==> %s\n' "${elapsed}" "$1"
-}
-
-WV2_BOOTSTRAPPER="build/desktop/windows/nsis/MicrosoftEdgeWebview2Setup.exe"
-HAD_WV2=0
-if [ -f "${WV2_BOOTSTRAPPER}" ]; then
-  HAD_WV2=1
-fi
-cleanup() {
-  if [ "${HAD_WV2}" -eq 0 ] && [ -f "${WV2_BOOTSTRAPPER}" ]; then
-    rm -f "${WV2_BOOTSTRAPPER}"
-  fi
-  if [ -n "${RENDERED_NOTES_TMP}" ] && [ -f "${RENDERED_NOTES_TMP}" ]; then
-    rm -f "${RENDERED_NOTES_TMP}"
-  fi
-}
-trap cleanup EXIT
 
 # 1. Pre-release tests
+VERIFIED_HEAD_SHA=""
+VERIFIED_HEAD_TREE=""
+VERIFIED_VIA_PR_CI=0
 if [ "${SKIP_TESTS}" -eq 0 ]; then
   log_step "Running pre-release tests (make test)"
   make test
 elif [ "${DRY_RUN}" -eq 0 ]; then
-  HEAD_SHA="$(git rev-parse HEAD)"
-  log_step "Verifying remote main push CI success for ${HEAD_SHA} (--skip-tests)"
-  if ! command -v gh >/dev/null 2>&1; then
-    echo "Missing required tool 'gh' to verify CI before --skip-tests." >&2
-    exit 1
-  fi
-  if [ "$(gh run list --repo "${REPO}" --workflow ci.yml --event push --branch main --commit "${HEAD_SHA}" --limit 1 --json conclusion --jq '.[0].conclusion')" != "success" ]; then
-    echo "Refusing --skip-tests: HEAD ${HEAD_SHA} has no successful push CI run on main in ${REPO}." >&2
-    exit 1
+  VERIFIED_HEAD_SHA="$(git rev-parse HEAD)"
+  VERIFIED_HEAD_TREE="$(git rev-parse "HEAD^{tree}")"
+  log_step "Verifying remote CI success for ${VERIFIED_HEAD_SHA} (--skip-tests)"
+  ci_verify_out="$(verify_skip_tests_ci "${REPO}" "${VERIFIED_HEAD_SHA}" "${VERIFIED_HEAD_TREE}")"
+  printf '%s\n' "${ci_verify_out}"
+  if [[ "${ci_verify_out}" == *"merged PR #"* ]]; then
+    VERIFIED_VIA_PR_CI=1
   fi
 fi
 
@@ -483,7 +677,10 @@ ANDROID_PID=$!
 wait "${MAC_PID}"
 wait "${WIN_PID}"
 wait "${ANDROID_PID}"
-rm -rf "${CLI_STAGE_DIR}"
+RELAY_BIN="${CLI_STAGE_DIR}/linux_amd64/clowder"
+if [ -z "${DEPLOY_RELAY_HOST}" ] || [ "${DRY_RUN}" -eq 1 ]; then
+  rm -rf "${CLI_STAGE_DIR}"
+fi
 
 # 8. Optional Windows live smoke test on a remote Windows host (e.g. windows-host)
 if [ -n "${WIN_SMOKE_HOST}" ]; then
@@ -562,17 +759,34 @@ for name in "${EXPECTED_ASSETS[@]}"; do
   fi
   ASSET_PATHS+=("${fp}")
 done
+if [ -n "${DEPLOY_RELAY_HOST}" ] && [ "${DRY_RUN}" -eq 0 ] && [ ! -s "${RELAY_BIN}" ]; then
+  echo "Missing or empty prebuilt relay binary: ${RELAY_BIN}" >&2
+  exit 1
+fi
 ls -lh "${OUT_DIR}"
 
 if [ "${DRY_RUN}" -eq 1 ]; then
   TOTAL_SEC=$(( $(date +%s) - START_TS ))
   echo ""
-  echo "DRY RUN SUCCESS: built and verified all ${#ASSET_PATHS[@]} assets for ${TAG} in ${TOTAL_SEC}s (${OUT_DIR})"
+  if [ -n "${DEPLOY_RELAY_HOST}" ]; then
+    echo "DRY RUN SUCCESS: built and verified all ${#ASSET_PATHS[@]} assets for ${TAG} in ${TOTAL_SEC}s (${OUT_DIR}; skipped --deploy-relay ${DEPLOY_RELAY_HOST})"
+  else
+    echo "DRY RUN SUCCESS: built and verified all ${#ASSET_PATHS[@]} assets for ${TAG} in ${TOTAL_SEC}s (${OUT_DIR})"
+  fi
   exit 0
 fi
 
-# 10. Tag, push branch + tag, and publish GitHub Release atomically via Draft + parallel upload
-log_step "Tagging ${TAG}, pushing to origin, and uploading ${#ASSET_PATHS[@]} assets (${UPLOAD_JOBS}x parallel) to ${REPO}"
+# 10. Re-check push CI if Step 1 relied on PR CI, then tag, push, and publish atomically
+if [ "${SKIP_TESTS}" -eq 1 ] && [ "${VERIFIED_VIA_PR_CI}" -eq 1 ]; then
+  log_step "Re-checking main push CI status for ${VERIFIED_HEAD_SHA} before tagging"
+  verify_skip_tests_ci "${REPO}" "${VERIFIED_HEAD_SHA}" "${VERIFIED_HEAD_TREE}"
+fi
+
+if [ -n "${DEPLOY_RELAY_HOST}" ]; then
+  log_step "Tagging ${TAG}, pushing to origin, uploading ${#ASSET_PATHS[@]} assets (${UPLOAD_JOBS}x parallel) to ${REPO}, and deploying relay ${DEPLOY_RELAY_HOST} in parallel"
+else
+  log_step "Tagging ${TAG}, pushing to origin, and uploading ${#ASSET_PATHS[@]} assets (${UPLOAD_JOBS}x parallel) to ${REPO}"
+fi
 if ! git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
   git tag -a "${TAG}" -m "Release ${TAG}"
 fi
@@ -615,28 +829,8 @@ for p in paths:
 PY
 )
 
-UPLOAD_START="$(date +%s)"
-printf '%s\0' "${SORTED_ASSETS[@]}" | xargs -0 -P "${UPLOAD_JOBS}" -n 1 bash -c '
-  set -euo pipefail
-  tag="$1"
-  repo="$2"
-  fp="$3"
-  name="$(basename "$fp")"
-  for attempt in 1 2 3; do
-    if gh release upload "$tag" "$fp" --clobber -R "$repo" >/dev/null 2>&1; then
-      printf "  ✓ uploaded %s\n" "$name"
-      exit 0
-    fi
-    if [ "$attempt" -lt 3 ]; then
-      printf "  ↻ retry (%d/3) %s...\n" "$((attempt + 1))" "$name" >&2
-      sleep $((attempt * 2))
-    fi
-  done
-  printf "  ✗ failed to upload %s after 3 attempts\n" "$name" >&2
-  exit 1
-' _ "${TAG}" "${REPO}"
+run_upload_and_relay "${TAG}" "${REPO}" "${UPLOAD_JOBS}" "${DEPLOY_RELAY_HOST}" "${RELAY_BIN}" "${SORTED_ASSETS[@]}"
 
-UPLOAD_SEC=$(( $(date +%s) - UPLOAD_START ))
 REMOTE_COUNT="$(gh release view "${TAG}" -R "${REPO}" --json assets --jq '.assets | length')"
 if [ "${REMOTE_COUNT}" -lt "${#ASSET_PATHS[@]}" ]; then
   echo "Expected at least ${#ASSET_PATHS[@]} uploaded assets on ${TAG}, found ${REMOTE_COUNT}." >&2
@@ -673,6 +867,19 @@ CHANNEL_LABEL="stable"
 if [ "${IS_PRERELEASE}" -eq 1 ]; then
   CHANNEL_LABEL="beta/prerelease"
 fi
+RELAY_SUMMARY=""
+if [ -n "${DEPLOY_RELAY_HOST}" ]; then
+  RELAY_SUMMARY=", relay ${RELAY_SEC}s"
+fi
 echo ""
-echo "RELEASE PUBLISHED (${CHANNEL_LABEL}): ${TAG} (${REMOTE_COUNT} assets, upload ${UPLOAD_SEC}s, total ${TOTAL_SEC}s) -> https://github.com/${REPO}/releases/tag/${TAG}"
-echo "Post-release anonymous verification: node scripts/verify-public-release.mjs --tag ${TAG}"
+echo "RELEASE PUBLISHED (${CHANNEL_LABEL}): ${TAG} (${REMOTE_COUNT} assets, upload ${UPLOAD_SEC}s${RELAY_SUMMARY}, total ${TOTAL_SEC}s) -> https://github.com/${REPO}/releases/tag/${TAG}"
+if [ "${IS_PRERELEASE}" -eq 1 ]; then
+  echo "Post-release verification (beta): auto-triggered public-install.yml (ubuntu + windows); manual fallback: make verify-release TAG=${TAG}"
+else
+  echo "Post-release verification (stable): make verify-release TAG=${TAG}"
+fi
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi

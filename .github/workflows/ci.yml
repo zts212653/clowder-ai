@@ -82,7 +82,7 @@ jobs:
         run: |
           bash scripts/test-build.sh
           node scripts/gen-changelog.mjs --check
-          node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/health_scripts.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs scripts/gen-changelog.test.mjs
+          node --test internal/runtime/dsh-turn-bridge.test.mjs scripts/health/health_scripts.test.mjs scripts/release-local.test.mjs scripts/rsi/render_report.test.mjs scripts/test-budget.test.mjs scripts/gen-changelog.test.mjs
           # Semantic review runs with full history in arch-guard.
           node scripts/catscoop.mjs check --ci --format github --summary-file "$GITHUB_STEP_SUMMARY"
 
@@ -615,12 +615,16 @@ jobs:
             echo "schema=$SCHEMA_FLAG"
             echo "engine=$ENGINE_ADDED"
             echo "net=$NET_BIZ_LOC"
+            echo "tested_tree=$(git rev-parse HEAD^{tree})"
           } >> "$GITHUB_OUTPUT"
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             if (( SCHEMA_FLAG )); then echo "::warning::Schema changed on main"; fi
             if (( ENGINE_ADDED > 400 )); then echo "::warning::Engine additions exceed 400 lines"; fi
             if (( NET_BIZ_LOC > 800 )); then echo "::warning::Net source growth exceeds 800 lines"; fi
           fi
+
+      - name: ci-tested-tree=${{ steps.static-guard.outputs.tested_tree }}
+        run: ":"
 
       - name: Check PR description, RFC references and size
         if: github.event_name == 'pull_request'
