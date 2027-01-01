@@ -129,6 +129,9 @@ type RunRequest struct {
 	Attachments      []Attachment
 	Env              map[string]string
 	StripEnv         []string
+	// BackgroundPrompt is consulted whenever the turn is about to end with background tasks
+	// still running; a non-empty result is sent to the agent as one more message.
+	BackgroundPrompt func(running []string) string
 }
 
 // RunHandle represents an active agent turn: callers consume normalized events from

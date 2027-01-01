@@ -29,6 +29,7 @@ type claudeStreamParser struct {
 	maxCostUSD              float64
 	onRateLimit             func(ClaudeRateLimitInfo)
 	onUserReplay            func(uuid string)
+	background              claudeBackground
 }
 
 type claudeStreamEnvelope struct {
@@ -72,8 +73,11 @@ type claudeStreamEnvelope struct {
 	CompactError           string                     `json:"compact_error"`
 	NumTurns               *int                       `json:"num_turns"`
 	Origin                 struct {
-		Kind string `json:"kind"`
+		Kind  string `json:"kind"`
+		RunID string `json:"runId"`
 	} `json:"origin"`
+	RunID string          `json:"run_id"`
+	Tasks json.RawMessage `json:"tasks"`
 }
 
 // fromBackgroundTask reports frames Claude raised itself because a background task
@@ -208,6 +212,7 @@ func (p *claudeStreamParser) HandleLine(line []byte, emit func(Event)) bool {
 	if err := json.Unmarshal(line, &env); err != nil {
 		return false
 	}
+	p.background.observe(&env)
 
 	switch env.Type {
 	case "rate_limit_event":
@@ -223,9 +228,10 @@ func (p *claudeStreamParser) HandleLine(line []byte, emit func(Event)) bool {
 	case "user":
 		p.handleUserEvent(&env, emit)
 	case "result":
-		// A merged or stale task notification closes with an empty result; the turn goes on.
+		// A merged or stale task notification closes with an empty result; the turn goes on,
+		// unless it is only being held open for that very notification.
 		if env.fromBackgroundTask() && env.Subtype == "success" && !env.IsError && env.NumTurns != nil && *env.NumTurns == 0 {
-			return false
+			return p.background.held
 		}
 		p.handleResultEvent(&env, emit)
 		return true

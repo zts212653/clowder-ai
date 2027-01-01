@@ -29,6 +29,15 @@ func (s turnSlotSignals) suppressPeerBroadcast() bool {
 	return s.proposedApproval || s.pingReason != "" || s.peerRepliedOutOfBand
 }
 
+// sourceMsgIDs lists every message this turn's approval cards may hang on: its own
+// segments plus the interrupted message it resumes.
+func (tr *turnRunner) sourceMsgIDs(segMsgIDs []string) []string {
+	if tr.task.resumedSourceMsgID == "" {
+		return segMsgIDs
+	}
+	return append(append([]string(nil), segMsgIDs...), tr.task.resumedSourceMsgID)
+}
+
 func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn bool) {
 	e := tr.e
 	task := tr.task
@@ -39,10 +48,7 @@ func (tr *turnRunner) finalize() (status store.MessageStatus, suppressReturn boo
 	sig := tr.consumeSlotSignals()
 	suppressReturn = sig.suppressReturn
 
-	sourceIDs := allSegMsgIDs
-	if task.resumedSourceMsgID != "" {
-		sourceIDs = append(append([]string(nil), allSegMsgIDs...), task.resumedSourceMsgID)
-	}
+	sourceIDs := tr.sourceMsgIDs(allSegMsgIDs)
 	if didSplit && !segHasProgress && tr.errText == "" && tr.ctx.Err() == nil {
 		if discarded, pub := tr.tryDiscardEmptySplitTail(msg, allSegMsgIDs, sourceIDs, unansweredSteerIDs, sig); discarded {
 			return store.StatusComplete, suppressReturn || pub

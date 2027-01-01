@@ -75,6 +75,10 @@ type claudeRunHandle struct {
 	sentMessages     int
 	replayedMessages int
 	pendingSteers    map[string]struct{}
+	reportTimer      *time.Timer                   // deadline for a follow-up on a finished background task
+	backgroundPrompt func(running []string) string // RunRequest.BackgroundPrompt
+	resultClosed     chan struct{}                 // closed when a result, not a cancel, ends the turn
+	endOnce          sync.Once
 }
 
 func (h *claudeRunHandle) Events() <-chan Event {
@@ -98,6 +102,7 @@ func (h *claudeRunHandle) Steer(ctx context.Context, text string, attachments ..
 	if _, err := h.stdin.Write(frame); err != nil {
 		return err
 	}
+	h.stopReportTimerLocked()
 	if h.pendingSteers == nil {
 		h.pendingSteers = map[string]struct{}{}
 	}
@@ -128,9 +133,14 @@ func (h *claudeRunHandle) finishResult(isError bool) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if isError || !h.sawInitialReplay || len(h.pendingSteers) == 0 {
-		return h.closeStdin()
+		return h.endTurnLocked()
 	}
 	return false
+}
+
+func (h *claudeRunHandle) endTurnLocked() bool {
+	h.endOnce.Do(func() { close(h.resultClosed) })
+	return h.closeStdin()
 }
 
 func (h *claudeRunHandle) closeStdin() bool {
@@ -293,10 +303,12 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (RunHandle, erro
 
 	ch := make(chan Event, 64)
 	handle := &claudeRunHandle{
-		events:        ch,
-		stdin:         proc.stdin,
-		sentMessages:  1,
-		pendingSteers: map[string]struct{}{},
+		events:           ch,
+		stdin:            proc.stdin,
+		sentMessages:     1,
+		pendingSteers:    map[string]struct{}{},
+		backgroundPrompt: req.BackgroundPrompt,
+		resultClosed:     make(chan struct{}),
 	}
 	parser.onUserReplay = handle.markUserReplay
 	exitGrace := r.resultExitGrace
@@ -304,7 +316,6 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (RunHandle, erro
 		exitGrace = defaultClaudeResultExitGrace
 	}
 	done := make(chan struct{})
-	resultClosed := make(chan struct{})
 	var resultKillForced atomic.Bool
 	cancelWait := func() {
 		// Snapshot descendants before closing stdin so Store/MSIX children
@@ -325,7 +336,7 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (RunHandle, erro
 		select {
 		case <-ctx.Done():
 			cancelWait()
-		case <-resultClosed:
+		case <-handle.resultClosed:
 			timer := time.NewTimer(exitGrace)
 			defer timer.Stop()
 			select {
@@ -344,7 +355,7 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (RunHandle, erro
 	// Start draining stdout before writing the initial frame: Windows anonymous
 	// pipes default to 4 KiB, so a CLI that emits >4 KiB of startup frames (e.g.
 	// SessionStart hook output) before reading stdin deadlocks with any >4 KiB prompt.
-	go streamClaudeOutput(ctx, procCtx, proc, procCancel, handle, parser, ch, done, resultClosed, &resultKillForced)
+	go streamClaudeOutput(ctx, procCtx, proc, procCancel, handle, parser, ch, done, exitGrace, &resultKillForced)
 
 	// Send initial prompt frame while keeping stdin open for mid-turn Steer().
 	if _, err := proc.stdin.Write(initialFrame); err != nil {
@@ -366,7 +377,7 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (RunHandle, erro
 	return handle, nil
 }
 
-func streamClaudeOutput(ctx, procCtx context.Context, proc *managedProcess, procCancel context.CancelFunc, handle *claudeRunHandle, parser *claudeStreamParser, ch chan Event, done, resultClosed chan struct{}, resultKillForced *atomic.Bool) {
+func streamClaudeOutput(ctx, procCtx context.Context, proc *managedProcess, procCancel context.CancelFunc, handle *claudeRunHandle, parser *claudeStreamParser, ch chan Event, done chan struct{}, exitGrace time.Duration, resultKillForced *atomic.Bool) {
 	defer close(ch)
 	defer handle.closeStdin()
 	defer procCancel()
@@ -385,7 +396,7 @@ func streamClaudeOutput(ctx, procCtx context.Context, proc *managedProcess, proc
 
 	scanner := bufio.NewScanner(proc.stdout)
 	scanner.Buffer(make([]byte, 64*1024), maxLineBytes)
-	var sawError, sawResult bool
+	var sawError bool
 	for scanner.Scan() {
 		if ctx.Err() != nil || procCtx.Err() != nil {
 			break
@@ -395,20 +406,26 @@ func streamClaudeOutput(ctx, procCtx context.Context, proc *managedProcess, proc
 			continue
 		}
 		isResult := parser.HandleLine(line, func(ev Event) {
-			if ev.Kind == EventError {
+			switch ev.Kind {
+			case EventError:
 				sawError = true
+			case EventSessionInit:
+				handle.markQueryStarted()
 			}
 			emit(ev)
 		})
-		if isResult {
-			sawResult = true
-			if handle.finishResult(parser.lastResultIsError) {
-				close(resultClosed)
-			}
+		if isResult && (parser.lastResultIsError || !handle.holdForBackground(&parser.background, exitGrace)) {
+			handle.finishResult(parser.lastResultIsError)
 		}
 	}
 
 	waitErr := proc.waitAndFinish()
+	sawResult := false
+	select {
+	case <-handle.resultClosed:
+		sawResult = true
+	default:
+	}
 
 	if procCtx.Err() != nil {
 		// Aborted before Run returned a handle; no consumer is reading ch.

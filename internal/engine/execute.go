@@ -109,6 +109,7 @@ type turnRunner struct {
 	triedRouteIndices  []int
 	transientRetries   int
 	emptyReplyRetries  int
+	askedBackground    bool
 	stallRetries       int
 	currentPrompt      string
 	currentTriggerMeta *runtime.TriggerMeta
@@ -715,6 +716,7 @@ func (tr *turnRunner) runAttempts() {
 			Attachments:      tr.currentAttachments,
 			Env:              tr.runEnv,
 			StripEnv:         runStripEnv,
+			BackgroundPrompt: tr.backgroundLeftPrompt,
 		})
 		if runErr != nil {
 			attemptCancel()
