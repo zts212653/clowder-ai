@@ -193,6 +193,9 @@ func (tr *turnRunner) handleSessionInit(st *attemptStreamState, ev runtime.Event
 	}
 	now := time.Now().UTC()
 	if ev.SessionID != "" {
+		if ev.SessionID == tr.newSessID {
+			tr.seg.markSegSep() // re-announced: Claude starts another answer within the same turn
+		}
 		tr.newSessID = ev.SessionID
 		if ev.SessionID != tr.persistedSessID {
 			activeRoute := tr.activeRoute

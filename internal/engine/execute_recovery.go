@@ -32,6 +32,34 @@ func (tr *turnRunner) handleStartError(runReqSessID string, runErr error) bool {
 	return false
 }
 
+// hasQueuedOutcome reports whether the turn already arranged what follows it: a handoff, a
+// ping or an approval card (which a successor process may have staged during a hot update).
+func (tr *turnRunner) hasQueuedOutcome() bool {
+	tr.e.mu.Lock()
+	queued := tr.slot.pendingAction != nil || tr.slot.pingReason != "" || tr.slot.proposedApproval
+	tr.e.mu.Unlock()
+	if queued {
+		return true
+	}
+	tr.seg.mu.Lock()
+	sourceIDs := tr.sourceMsgIDs(tr.seg.msgIDsLocked())
+	tr.seg.mu.Unlock()
+	ids, err := tr.e.store.ListDeferredApprovalIDsByMessages(context.Background(), tr.task.topicID, tr.agent.ID, sourceIDs)
+	return err == nil && len(ids) > 0
+}
+
+// backgroundLeftPrompt asks the agent, once per turn, to settle background tasks that would
+// outlive it. With an outcome queued it stays quiet: should the extra answer fail, that
+// outcome would be lost.
+func (tr *turnRunner) backgroundLeftPrompt(running []string) string {
+	if tr.askedBackground || tr.hasQueuedOutcome() {
+		return ""
+	}
+	tr.askedBackground = true
+	c := turnCopyForLocale(tr.turnLocale)
+	return fmt.Sprintf(c.backgroundLeftFmt, len(running), strings.Join(running, c.targetSep))
+}
+
 // handleEmptyReplyGuard checks for silent premature STOP where the model finishes
 // with no visible reply text and no explicit non-prose side effect.
 // Returns true if an automatic retry attempt should proceed.
@@ -40,21 +68,15 @@ func (tr *turnRunner) handleEmptyReplyGuard() bool {
 		return false
 	}
 	tr.e.mu.Lock()
-	hasSideEffect := tr.slot.pendingAction != nil ||
-		tr.slot.pingReason != "" ||
-		tr.slot.proposedApproval ||
-		len(tr.slot.dmSentTargets) > 0
+	hasSideEffect := len(tr.slot.dmSentTargets) > 0
 	tr.e.mu.Unlock()
 	if !hasSideEffect {
 		if curID := tr.seg.currentMsgID(); curID != "" {
-			if fresh, gErr := tr.e.store.GetMessage(context.Background(), curID); gErr == nil && len(fresh.WorkRefs) > 0 {
-				hasSideEffect = true
-			} else if ids, dErr := tr.e.store.ListDeferredApprovalIDsByMessages(context.Background(), tr.task.topicID, tr.agent.ID, []string{curID}); dErr == nil && len(ids) > 0 {
-				hasSideEffect = true
-			}
+			fresh, gErr := tr.e.store.GetMessage(context.Background(), curID)
+			hasSideEffect = gErr == nil && len(fresh.WorkRefs) > 0
 		}
 	}
-	if hasSideEffect {
+	if hasSideEffect || tr.hasQueuedOutcome() {
 		return false
 	}
 

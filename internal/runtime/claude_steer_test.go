@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -74,6 +75,18 @@ func TestClaudeStreamParserEmptyTaskNotificationResultIsNotTurnEnd(t *testing.T)
 			t.Errorf("%s: turn end = %v, want %v", name, got, tc.want)
 		}
 	}
+
+	// It does settle a turn held open for that report, until Claude moves on to a new message.
+	p := newClaudeStreamParser()
+	p.background.held = true
+	empty := []byte(`{"type":"result","subtype":"success","num_turns":0,` + origin + `}`)
+	if !p.HandleLine(empty, func(Event) {}) {
+		t.Error("empty report left the held turn hanging")
+	}
+	p.HandleLine([]byte(`{"type":"user","isReplay":true,"uuid":"u","message":{"role":"user","content":"steer"}}`), func(Event) {})
+	if p.HandleLine(empty, func(Event) {}) {
+		t.Error("empty report cut off the answer to a steer")
+	}
 }
 
 func TestClaudeRunHandleReplayAccountingCrossPlatform(t *testing.T) {
@@ -96,6 +109,7 @@ func TestClaudeRunHandleReplayAccountingCrossPlatform(t *testing.T) {
 		stdin:         pw,
 		sentMessages:  1,
 		pendingSteers: map[string]struct{}{},
+		resultClosed:  make(chan struct{}),
 	}
 
 	h.markUserReplay(uuid.NewString())
@@ -124,8 +138,22 @@ func TestClaudeRunHandleReplayAccountingCrossPlatform(t *testing.T) {
 		t.Fatalf("expected stdin still open while steer-2 is pending")
 	}
 
-	// Replaying steer-2 drains pendingSteers -> finishResult closes stdin cleanly once.
+	// A steer arriving while the turn waits for a background report lifts that deadline.
 	h.markUserReplay(steer2UUID)
+	if !h.holdForBackground(&claudeBackground{unreported: map[string]bool{"run": true}}, 50*time.Millisecond) {
+		t.Fatalf("expected the turn to wait for the unreported task")
+	}
+	if err := h.Steer(context.Background(), "steer-3"); err != nil {
+		t.Fatalf("Steer 3 failed: %v", err)
+	}
+	steer3UUID := <-uuidsCh
+	time.Sleep(100 * time.Millisecond)
+	if h.closed.Load() {
+		t.Fatalf("background deadline cut off an unanswered steer")
+	}
+
+	// Replaying the last steer drains pendingSteers -> finishResult closes stdin cleanly once.
+	h.markUserReplay(steer3UUID)
 	if !h.finishResult(false) || !h.closed.Load() {
 		t.Fatalf("expected stdin closed once all steers replayed")
 	}

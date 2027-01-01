@@ -49,6 +49,7 @@ type turnPromptCopy struct {
 	goalDraftFmt               string
 	newTopicFallback           string
 	titleAutoFmt               string
+	backgroundLeftFmt          string
 }
 
 const zhPersistPriors = "\n自动换气会滑窗截断历史。统筹须当轮将人类原话、拍板与项目 AGENTS.md 约束入 ## 约束锁尺，将参考资料、外部经验、跨话题引用与待验方向入 ## 先验与线索，禁止只留在聊天中。"
@@ -103,6 +104,7 @@ var zhTurnCopy = turnPromptCopy{
 	goalDraftFmt:               "[RSI 模式 · 首次起草初始任务基线]\n当前尚未设定持久目标。请结合上下文调用 `%s topic goal \"目标文本\"`（多行可用 stdin 传 `-`，建议 3–6 行精炼）：仅锚定不可变的外部终极目标、硬验收容差与安全边界，严禁写入具体成员分工、临时顶班安排或局部实验配方（动态分工随实时 <environment> 自主调整）。提交后作为初始任务基线注入，冲突时以人类最新公屏原话与 evolution.md 约束锁尺为准。" + zhPersistPriors,
 	newTopicFallback:           "新话题",
 	titleAutoFmt:               "[话题标题] 当前标题为「%s」（自动占位）。请在本轮调用 `%s topic title \"简短准确标题\"`（建议 4–16 字）为其命名。",
+	backgroundLeftFmt:          "[猫咖] 这一轮马上结束，但还有 %d 个后台任务在跑：%s。结束后你收不到它们的结果，也不会被叫醒。需要结果：现在就在前台等它跑完，再给结论。不需要结果（例如常驻服务）：用一句话说明哪些还开着。前面说过的内容不用重复。",
 }
 
 var enTurnCopy = turnPromptCopy{
@@ -154,4 +156,5 @@ var enTurnCopy = turnPromptCopy{
 	goalDraftFmt:               "[RSI Mode · Draft Initial Task Baseline]\nNo persistent goal is set yet. Call `%s topic goal \"goal text\"` (or pipe via stdin `-`) with 3–6 crisp lines: anchor only the immutable external end goal, hard acceptance tolerances, and safety boundaries—never member assignments, temporary staffing, or local experiment recipes (dynamic staffing adapts from live <environment>). Once submitted it is injected as the initial task baseline; on conflict, latest human public corrections and evolution.md locked constraints prevail." + enPersistPriors,
 	newTopicFallback:           "New Topic",
 	titleAutoFmt:               "[Topic Title] Current title is \"%s\" (auto placeholder). Call `%s topic title \"Short Accurate Title\"` (3–8 words) in this turn to name it.",
+	backgroundLeftFmt:          "[Clowder] This turn is about to end, but %d background task(s) are still running: %s. Once it ends you will not receive their results, and nothing will wake you up. If you need a result: wait for it in the foreground now, then give your conclusion. If you do not (e.g. a long-running service): say in one sentence what is still running. Do not repeat what you already said.",
 }

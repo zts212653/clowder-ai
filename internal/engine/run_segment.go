@@ -600,15 +600,20 @@ func (seg *runSegment) flushSignal() <-chan struct{} {
 	return seg.flushCh
 }
 
+func (seg *runSegment) msgIDsLocked() []string {
+	ids := make([]string, len(seg.tracks))
+	for i := range seg.tracks {
+		ids[i] = seg.tracks[i].msgID
+	}
+	return ids
+}
+
 func (seg *runSegment) finish() (msg store.Message, initialSeq int64, content, thinking string, tools []store.ToolEvent, hasProgress, didSplit bool, allMsgIDs, unansweredSteerIDs []string) {
 	seg.mu.Lock()
 	defer seg.mu.Unlock()
 	seg.closed = true
 	content, thinking, tools, _ = seg.sb.snapshot()
-	ids := make([]string, len(seg.tracks))
-	for i := range seg.tracks {
-		ids[i] = seg.tracks[i].msgID
-	}
+	ids := seg.msgIDsLocked()
 	steers := append([]string(nil), seg.unansweredSteerIDs...)
 	return seg.msg, seg.initialSeq, content, thinking, tools, seg.hasProgress, seg.didSplit, ids, steers
 }
