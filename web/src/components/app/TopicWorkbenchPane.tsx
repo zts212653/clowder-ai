@@ -127,6 +127,9 @@ function buildTopicChatHandlers(
     onSaveEndlessGoal: async (endlessGoal: string) => {
       workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, { endlessGoal }));
     },
+    onUpdateFreshLoop: async (patch: { freshLoopMode?: boolean; freshLoopPrompt?: string }) => {
+      workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, patch));
+    },
     onSetAgentEfforts: async (agentEfforts: Record<string, string>) => {
       workspace.updateKnownTopic(await api.updateTopic(activeTopic.id, { agentEfforts }));
     },
@@ -293,6 +296,7 @@ function TopicChatSlot(
       onSetLeadAgent={h.onSetLeadAgent}
       onToggleEndless={h.onToggleEndless}
       onSaveEndlessGoal={h.onSaveEndlessGoal}
+      onUpdateFreshLoop={h.onUpdateFreshLoop}
       rsiBoard={rsiBoard}
       onSetAgentEfforts={h.onSetAgentEfforts}
       onSend={h.onSend}

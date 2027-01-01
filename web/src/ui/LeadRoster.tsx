@@ -1,9 +1,9 @@
-import { Compass, Infinity as InfinityIcon, X } from "lucide-react";
+import { Compass, Infinity as InfinityIcon, RefreshCw, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { isAgentReady, type Agent, type DetectedHarness } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar, resolveFormattedAgentRuntime } from "./AgentAvatar";
-import { EndlessGoalPopover } from "./LeadRosterEndless";
+import { EndlessGoalPopover, FreshLoopPopover } from "./LeadRosterEndless";
 import "./LeadRoster.css";
 
 export interface RsiBoardShortcut {
@@ -23,12 +23,16 @@ interface LeadRosterProps {
   endlessRetrying?: boolean;
   endlessGoal?: string;
   endlessGoalSource?: "agent" | "manual" | "";
+  freshLoopMode?: boolean;
+  freshLoopRounds?: number;
+  freshLoopPrompt?: string;
   rsiBoard?: RsiBoardShortcut | null;
   placement: "hero" | "topbar";
   popUp?: boolean;
   onSelect: (agentId: string) => void | Promise<void>;
   onToggleEndless?: (enabled: boolean) => void | Promise<void>;
   onSaveEndlessGoal?: (goal: string) => void | Promise<void>;
+  onUpdateFreshLoop?: (patch: { freshLoopMode?: boolean; freshLoopPrompt?: string }) => void | Promise<void>;
 }
 
 const MAX_INLINE_OTHERS = 5;
@@ -207,19 +211,73 @@ function LeadEndlessButton({
   );
 }
 
+function LeadFreshLoopButton({
+  freshLoopMode,
+  freshLoopRounds,
+  freshOpen,
+  busy,
+  freshBtnRef,
+  onFreshClick,
+}: {
+  freshLoopMode: boolean;
+  freshLoopRounds: number;
+  freshOpen: boolean;
+  busy: boolean;
+  freshBtnRef: RefObject<HTMLButtonElement | null>;
+  onFreshClick: () => void;
+}) {
+  const { L } = useI18n();
+  const title = freshLoopMode
+    ? L(
+        `冷启循环运行中${freshLoopRounds > 0 ? `（第 ${freshLoopRounds} 轮）` : ""} · 点击修改引导词或关闭`,
+        `Fresh Loop active${freshLoopRounds > 0 ? ` (Round ${freshLoopRounds})` : ""} · Click to edit prompt or stop`,
+      )
+    : L(
+        "冷启循环：每轮重启新会话，只喂引导词与新人类插话",
+        "Fresh Loop: restarts a clean session each round with only your prompt and new human messages",
+      );
+  return (
+    <button
+      ref={freshBtnRef}
+      type="button"
+      className={`lead-endless-btn${freshLoopMode ? " is-on" : ""}${freshOpen ? " is-open" : ""}`}
+      disabled={busy}
+      aria-expanded={freshOpen}
+      aria-haspopup="dialog"
+      title={title}
+      aria-label={freshLoopMode ? L("管理冷启循环", "Manage Fresh Loop") : L("配置并开启冷启循环", "Configure Fresh Loop")}
+      onClick={onFreshClick}
+    >
+      <RefreshCw size={12.5} strokeWidth={freshLoopMode ? 2.2 : 1.85} />
+      {freshLoopMode && (
+        <span className="lead-endless-label">
+          {freshLoopRounds > 0 ? L(`第${freshLoopRounds}轮`, `R${freshLoopRounds}`) : L("冷启", "Fresh")}
+        </span>
+      )}
+      {freshLoopMode && <span className="lead-endless-dot" aria-hidden="true" />}
+    </button>
+  );
+}
+
 interface LeadSelectedPillProps {
   leadAgent: Agent;
   endlessMode: boolean;
   endlessRounds: number;
   endlessRetrying: boolean;
+  freshLoopMode: boolean;
+  freshLoopRounds: number;
   rsiBoard?: RsiBoardShortcut | null;
   placement: "hero" | "topbar";
   hasGoalPopover: boolean;
   goalOpen: boolean;
+  freshOpen: boolean;
   busy: boolean;
   endlessBtnRef: RefObject<HTMLButtonElement | null>;
+  freshBtnRef: RefObject<HTMLButtonElement | null>;
   hasEndlessToggle: boolean;
+  hasFreshLoop: boolean;
   onEndlessClick: () => void;
+  onFreshClick: () => void;
   onClearLead: () => void;
 }
 
@@ -228,14 +286,20 @@ function LeadSelectedPill({
   endlessMode,
   endlessRounds,
   endlessRetrying,
+  freshLoopMode,
+  freshLoopRounds,
   rsiBoard,
   placement,
   hasGoalPopover,
   goalOpen,
+  freshOpen,
   busy,
   endlessBtnRef,
+  freshBtnRef,
   hasEndlessToggle,
+  hasFreshLoop,
   onEndlessClick,
+  onFreshClick,
   onClearLead,
 }: LeadSelectedPillProps) {
   const { L } = useI18n();
@@ -247,8 +311,19 @@ function LeadSelectedPill({
     "Topic Lead (coordinates tasks and drives closure)",
   );
   // Topbar: actions lead the pill so revealing them never moves the avatar or its neighbours.
+  const loopActive = endlessMode || freshLoopMode;
   const actions = (
     <>
+      {hasFreshLoop && (
+        <LeadFreshLoopButton
+          freshLoopMode={freshLoopMode}
+          freshLoopRounds={freshLoopRounds}
+          freshOpen={freshOpen}
+          busy={busy}
+          freshBtnRef={freshBtnRef}
+          onFreshClick={onFreshClick}
+        />
+      )}
       {hasEndlessToggle && (
         <LeadEndlessButton
           endlessMode={endlessMode}
@@ -296,12 +371,12 @@ function LeadSelectedPill({
   );
   return (
     <div
-      className={`lead-pill${placement === "topbar" ? " is-topbar" : ""}${endlessMode ? " is-endless" : ""}${endlessMode && endlessRetrying ? " is-retrying" : ""}${quotaHint ? " is-quota-exhausted" : ""}`}
+      className={`lead-pill${placement === "topbar" ? " is-topbar" : ""}${loopActive ? " is-endless" : ""}${endlessMode && endlessRetrying ? " is-retrying" : ""}${quotaHint ? " is-quota-exhausted" : ""}`}
       title={quotaHint ? `${baseTitle} · ${quotaHint}` : baseTitle}
     >
       {placement === "topbar" && actions}
       <span
-        className={`lead-pill-av${endlessMode ? " is-endless-ring" : ""}${endlessMode && endlessRetrying ? " is-retrying" : ""}`}
+        className={`lead-pill-av${loopActive ? " is-endless-ring" : ""}${endlessMode && endlessRetrying ? " is-retrying" : ""}`}
       >
         <AgentAvatar agent={leadAgent} size={AVATAR_SIZE.compact} />
       </span>
@@ -431,17 +506,23 @@ export function LeadRoster(props: LeadRosterProps) {
   const {
     topicId, agents, harnesses = [], agentEfforts, leadAgentId,
     endlessMode = false, endlessRounds = 0, endlessRetrying = false,
-    endlessGoal = "", endlessGoalSource = "", rsiBoard = null, placement, popUp = false,
-    onSelect, onToggleEndless, onSaveEndlessGoal,
+    endlessGoal = "", endlessGoalSource = "",
+    freshLoopMode = false, freshLoopRounds = 0, freshLoopPrompt = "",
+    rsiBoard = null, placement, popUp = false,
+    onSelect, onToggleEndless, onSaveEndlessGoal, onUpdateFreshLoop,
   } = props;
   const { L } = useI18n();
   const [goalOpen, setGoalOpen] = useState(false);
+  const [freshOpen, setFreshOpen] = useState(false);
   const endlessBtnRef = useRef<HTMLButtonElement>(null);
+  const freshBtnRef = useRef<HTMLButtonElement>(null);
   const isTopbar = placement === "topbar";
   const hasGoalPopover = isTopbar && endlessMode && Boolean(onSaveEndlessGoal);
+  const hasFreshLoop = isTopbar && Boolean(onUpdateFreshLoop);
 
   useEffect(() => {
     setGoalOpen(false);
+    setFreshOpen(false);
   }, [topicId, endlessMode]);
 
   const availAgents = useMemo(() => agents.filter((a) => isAgentReady(a)), [agents]);
@@ -475,16 +556,26 @@ export function LeadRoster(props: LeadRosterProps) {
           endlessMode={endlessMode}
           endlessRounds={endlessRounds}
           endlessRetrying={endlessRetrying}
+          freshLoopMode={freshLoopMode}
+          freshLoopRounds={freshLoopRounds}
           rsiBoard={rsiBoard}
           placement={placement}
           hasGoalPopover={hasGoalPopover}
           goalOpen={goalOpen}
+          freshOpen={freshOpen}
           busy={busy}
           endlessBtnRef={endlessBtnRef}
+          freshBtnRef={freshBtnRef}
           hasEndlessToggle={Boolean(onToggleEndless)}
+          hasFreshLoop={hasFreshLoop}
           onEndlessClick={() => {
+            setFreshOpen(false);
             if (hasGoalPopover) setGoalOpen((v) => !v);
             else void handleToggleEndless();
+          }}
+          onFreshClick={() => {
+            setGoalOpen(false);
+            setFreshOpen((v) => !v);
           }}
           onClearLead={() => void handlePick("")}
         />
@@ -521,6 +612,18 @@ export function LeadRoster(props: LeadRosterProps) {
           onClose={() => setGoalOpen(false)}
           onStopEndless={() => void handleToggleEndless(false)}
           onSaveEndlessGoal={onSaveEndlessGoal}
+        />
+      )}
+
+      {hasFreshLoop && freshOpen && onUpdateFreshLoop && (
+        <FreshLoopPopover
+          anchorRef={freshBtnRef}
+          freshLoopMode={freshLoopMode}
+          freshLoopRounds={freshLoopRounds}
+          freshLoopPrompt={freshLoopPrompt}
+          busy={busy}
+          onClose={() => setFreshOpen(false)}
+          onUpdateFreshLoop={onUpdateFreshLoop}
         />
       )}
     </div>

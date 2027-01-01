@@ -397,6 +397,7 @@ func (s *Store) ArchiveTopicTx(ctx context.Context, topicID string, archivedAt t
 		SET archived_at = ?,
 		    pinned = 0,
 		    endless_mode = 0,
+		    fresh_loop_mode = 0,
 		    needs_reply_note = '',
 		    status = ?,
 		    status_note = '',

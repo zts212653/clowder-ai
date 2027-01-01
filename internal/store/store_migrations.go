@@ -111,6 +111,10 @@ var columnMigrationStatements = []string{
 	`ALTER TABLE ingress_sources ADD COLUMN wake_fallback_mode TEXT NOT NULL DEFAULT 'record'`,
 	`ALTER TABLE topics ADD COLUMN last_message_preview TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE topics ADD COLUMN last_message_sender TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE topics ADD COLUMN fresh_loop_mode INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE topics ADD COLUMN fresh_loop_rounds INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE topics ADD COLUMN fresh_loop_prompt TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE topics ADD COLUMN fresh_loop_user_seq INTEGER NOT NULL DEFAULT 0`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

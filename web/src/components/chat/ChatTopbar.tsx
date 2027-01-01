@@ -63,6 +63,7 @@ export interface ChatTopbarTopicActions {
   onSetLeadAgent: (agentId: string) => Promise<void>;
   onToggleEndless?: (enabled: boolean) => Promise<void>;
   onSaveEndlessGoal?: (goal: string) => Promise<void>;
+  onUpdateFreshLoop?: (patch: { freshLoopMode?: boolean; freshLoopPrompt?: string }) => Promise<void>;
   rsiBoard?: RsiBoardShortcut | null;
 }
 
@@ -432,14 +433,14 @@ function NormalTopbarRight({
   topic, agents, harnesses, workingAgents, endlessRetrying, rsiBoard, sceneOpen,
   openWorkbenchTabCount, onToggleScene, finderOpen = false, onToggleFinder,
   onToggleMute, hasActiveSchedule = false, onOpenSchedules,
-  onSetLeadAgent, onToggleEndless, onSaveEndlessGoal, onSelectTopic, worktreeRepos, onSyncWorktrees,
+  onSetLeadAgent, onToggleEndless, onSaveEndlessGoal, onUpdateFreshLoop, onSelectTopic, worktreeRepos, onSyncWorktrees,
   onBrowseWorktree, onQuoteFile, onRemoveWorktrees, onJumpStreaming, L,
 }: Pick<
   ChatTopbarProps,
   | "topic" | "agents" | "harnesses" | "workingAgents" | "endlessRetrying" | "rsiBoard"
   | "sceneOpen" | "openWorkbenchTabCount" | "onToggleScene" | "finderOpen" | "onToggleFinder"
   | "onToggleMute" | "hasActiveSchedule" | "onOpenSchedules"
-  | "onSetLeadAgent" | "onToggleEndless" | "onSaveEndlessGoal" | "onSelectTopic"
+  | "onSetLeadAgent" | "onToggleEndless" | "onSaveEndlessGoal" | "onUpdateFreshLoop" | "onSelectTopic"
   | "worktreeRepos" | "onSyncWorktrees" | "onBrowseWorktree"
   | "onQuoteFile" | "onRemoveWorktrees" | "onJumpStreaming"
 > & { L: LocalizeFn }) {
@@ -465,11 +466,15 @@ function NormalTopbarRight({
         endlessRetrying={endlessRetrying}
         endlessGoal={topic.endlessGoal ?? ""}
         endlessGoalSource={topic.endlessGoalSource ?? ""}
+        freshLoopMode={Boolean(topic.freshLoopMode)}
+        freshLoopRounds={topic.freshLoopRounds ?? 0}
+        freshLoopPrompt={topic.freshLoopPrompt ?? ""}
         rsiBoard={rsiBoard}
         placement="topbar"
         onSelect={onSetLeadAgent}
         onToggleEndless={onToggleEndless}
         onSaveEndlessGoal={onSaveEndlessGoal}
+        onUpdateFreshLoop={onUpdateFreshLoop}
       />
       <TopbarElevateTag topicId={topic.id} L={L} />
       {!topic.archived && (
@@ -580,6 +585,7 @@ export function ChatTopbar({
   onSetLeadAgent,
   onToggleEndless,
   onSaveEndlessGoal,
+  onUpdateFreshLoop,
   rsiBoard,
   onDismissStatus,
   attentionCount,
@@ -722,6 +728,7 @@ export function ChatTopbar({
             onSetLeadAgent={onSetLeadAgent}
             onToggleEndless={onToggleEndless}
             onSaveEndlessGoal={onSaveEndlessGoal}
+            onUpdateFreshLoop={onUpdateFreshLoop}
             onSelectTopic={onSelectTopic}
             worktreeRepos={worktreeRepos}
             onSyncWorktrees={onSyncWorktrees}

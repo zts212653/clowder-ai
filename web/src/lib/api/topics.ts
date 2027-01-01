@@ -222,6 +222,8 @@ export const topicsApi = {
     leadAgentId?: string;
     endlessMode?: boolean;
     endlessGoal?: string;
+    freshLoopMode?: boolean;
+    freshLoopPrompt?: string;
     pinned?: boolean;
     projectIds?: string[];
     projectPaths?: string[];

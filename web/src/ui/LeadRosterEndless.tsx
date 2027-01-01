@@ -1,4 +1,4 @@
-import { Check, Lock, Target } from "lucide-react";
+import { Check, Lock, RefreshCw, Target } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../lib/i18n";
@@ -344,6 +344,187 @@ export function EndlessGoalPopover({
             onStartEdit={() => edit.startEdit(endlessGoal)}
           />
         )}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export interface FreshLoopPopoverProps {
+  anchorRef: RefObject<HTMLButtonElement | null>;
+  freshLoopMode: boolean;
+  freshLoopRounds: number;
+  freshLoopPrompt: string;
+  busy: boolean;
+  onClose: () => void;
+  onUpdateFreshLoop: (patch: { freshLoopMode?: boolean; freshLoopPrompt?: string }) => void | Promise<void>;
+}
+
+export function FreshLoopPopover({
+  anchorRef,
+  freshLoopMode,
+  freshLoopRounds,
+  freshLoopPrompt,
+  busy,
+  onClose,
+  onUpdateFreshLoop,
+}: FreshLoopPopoverProps) {
+  const { L } = useI18n();
+  const popRef = useRef<HTMLDivElement>(null);
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  const [draft, setDraft] = useState(freshLoopPrompt);
+  const [saving, setSaving] = useState(false);
+  const [errMsg, setErrMsg] = useState("");
+  const [savedFlash, setSavedFlash] = useState(false);
+  const flashTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setDraft(freshLoopPrompt);
+  }, [freshLoopPrompt]);
+
+  useEffect(() => {
+    const ta = taRef.current;
+    if (!ta) return;
+    ta.focus();
+    const end = ta.value.length;
+    ta.setSelectionRange(end, end);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    };
+  }, []);
+
+  const pos = useEndlessGoalPopoverPosition(anchorRef, popRef, false, onClose, onClose);
+  if (!pos) return null;
+
+  const runPatch = async (patch: { freshLoopMode?: boolean; freshLoopPrompt?: string }, closeAfter: boolean) => {
+    if (saving || busy) return;
+    setSaving(true);
+    setErrMsg("");
+    try {
+      await onUpdateFreshLoop(patch);
+      if (closeAfter) {
+        onClose();
+        return;
+      }
+      setSavedFlash(true);
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = window.setTimeout(() => setSavedFlash(false), 2200);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : L("操作失败，请重试", "Action failed, please try again"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return createPortal(
+    <div
+      ref={popRef}
+      className="endless-goal-popover"
+      role="dialog"
+      aria-label={L("冷启循环与引导词", "Fresh Loop & prompt")}
+      style={{ top: pos.top, right: pos.right, width: pos.width }}
+    >
+      <div className="endless-goal-head">
+        <div className="endless-goal-head-title">
+          <RefreshCw size={14} strokeWidth={2} className="endless-goal-ico" />
+          <span>
+            {L("冷启循环", "Fresh Loop")}
+            {freshLoopMode && freshLoopRounds > 0
+              ? L(` · 第 ${freshLoopRounds} 轮`, ` · Round ${freshLoopRounds}`)
+              : ""}
+          </span>
+        </div>
+        {freshLoopMode && (
+          <button
+            type="button"
+            className="endless-goal-stop-btn"
+            disabled={busy || saving}
+            onClick={() => void runPatch({ freshLoopMode: false }, true)}
+          >
+            {L("关闭循环", "Stop")}
+          </button>
+        )}
+      </div>
+
+      <div className="endless-goal-body">
+        <div className="endless-goal-label-row">
+          <span className="endless-goal-label">{L("每轮引导词", "Per-round prompt")}</span>
+          <span className={`endless-goal-badge ${freshLoopMode ? "is-human" : "is-empty"}`}>
+            {freshLoopMode ? L("运行中", "Running") : L("未开启", "Off")}
+          </span>
+        </div>
+
+        <div className="endless-goal-editor">
+          <textarea
+            ref={taRef}
+            className="endless-goal-ta"
+            value={draft}
+            disabled={saving || busy}
+            placeholder={L(
+              "写下每轮重启新会话时喂给统筹的文字（例如指示它读哪份文档、怎么推进）…",
+              "Write the text fed to a fresh Lead session each round (e.g. which docs to read and how to proceed)…",
+            )}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                e.preventDefault();
+                void runPatch(
+                  freshLoopMode ? { freshLoopPrompt: draft } : { freshLoopPrompt: draft, freshLoopMode: true },
+                  !freshLoopMode,
+                );
+              }
+            }}
+          />
+          {errMsg && <div className="endless-goal-err">{errMsg}</div>}
+          <div className="endless-goal-actions">
+            {savedFlash ? (
+              <span className="endless-goal-saved">
+                <Check size={12} strokeWidth={2.3} />
+                {L("已保存，下轮生效", "Saved for next round")}
+              </span>
+            ) : (
+              <span className="endless-goal-foot">
+                {L(
+                  `每轮清空上下文，只喂这段字与新人类插话 · ${isMac ? "⌘↵" : "Ctrl+↵"}`,
+                  `Clears context each round; feeds this text + new human input · ${isMac ? "⌘↵" : "Ctrl+↵"}`,
+                )}
+              </span>
+            )}
+            <div className="endless-goal-btn-row">
+              {!freshLoopMode && (
+                <button
+                  type="button"
+                  className="btn ghost btn-sm"
+                  disabled={saving || busy}
+                  onClick={() => void runPatch({ freshLoopPrompt: draft }, false)}
+                >
+                  {L("仅保存", "Save")}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn primary btn-sm"
+                disabled={saving || busy}
+                onClick={() =>
+                  void runPatch(
+                    freshLoopMode ? { freshLoopPrompt: draft } : { freshLoopPrompt: draft, freshLoopMode: true },
+                    !freshLoopMode,
+                  )
+                }
+              >
+                {saving
+                  ? L("处理中…", "Saving…")
+                  : freshLoopMode
+                    ? L("保存引导词", "Save prompt")
+                    : L("开启循环", "Start loop")}
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>,
     document.body,

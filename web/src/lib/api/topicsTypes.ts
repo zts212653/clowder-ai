@@ -193,6 +193,9 @@ export interface Topic {
   endlessRounds?: number;
   endlessGoal?: string;
   endlessGoalSource?: "agent" | "manual" | "";
+  freshLoopMode?: boolean;
+  freshLoopRounds?: number;
+  freshLoopPrompt?: string;
   projects: Project[];
   isSubtopic?: boolean;
   sourceTopicId?: string;

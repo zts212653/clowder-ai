@@ -105,7 +105,7 @@ func (s *Store) DeleteAgentWithCleanup(ctx context.Context, id string) (AgentDel
 
 func cleanupTopicsForDeletedAgentTx(ctx context.Context, tx *sql.Tx, id, now string, cleanup *AgentDeleteCleanup) error {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, lead_agent_id, endless_mode, endless_rounds, return_topic_id, return_agent_id,
+		SELECT id, lead_agent_id, endless_mode, endless_rounds, fresh_loop_mode, return_topic_id, return_agent_id,
 		       preferred_agent_ids_json, agent_efforts_json
 		FROM topics
 		WHERE lead_agent_id = ?
@@ -122,6 +122,7 @@ func cleanupTopicsForDeletedAgentTx(ctx context.Context, tx *sql.Tx, id, now str
 		leadID        string
 		endlessMode   int
 		endlessRounds int
+		freshLoopMode int
 		returnTopicID string
 		returnAgentID string
 		prefRaw       string
@@ -131,7 +132,7 @@ func cleanupTopicsForDeletedAgentTx(ctx context.Context, tx *sql.Tx, id, now str
 	for rows.Next() {
 		var r topicRow
 		if err := rows.Scan(
-			&r.id, &r.leadID, &r.endlessMode, &r.endlessRounds,
+			&r.id, &r.leadID, &r.endlessMode, &r.endlessRounds, &r.freshLoopMode,
 			&r.returnTopicID, &r.returnAgentID, &r.prefRaw, &r.effortsRaw,
 		); err != nil {
 			_ = rows.Close()
@@ -150,8 +151,9 @@ func cleanupTopicsForDeletedAgentTx(ctx context.Context, tx *sql.Tx, id, now str
 		if r.leadID == id {
 			r.leadID = ""
 			changed = true
-			if r.endlessMode != 0 {
+			if r.endlessMode != 0 || r.freshLoopMode != 0 {
 				r.endlessMode = 0
+				r.freshLoopMode = 0
 				cleanup.EndlessDisabledIDs = append(cleanup.EndlessDisabledIDs, r.id)
 			}
 		}
@@ -180,12 +182,12 @@ func cleanupTopicsForDeletedAgentTx(ctx context.Context, tx *sql.Tx, id, now str
 		}
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE topics
-			SET lead_agent_id = ?, endless_mode = ?, endless_rounds = ?,
+			SET lead_agent_id = ?, endless_mode = ?, endless_rounds = ?, fresh_loop_mode = ?,
 			    return_topic_id = ?, return_agent_id = ?,
 			    preferred_agent_ids_json = ?, agent_efforts_json = ?,
 			    updated_at = ?
 			WHERE id = ?`,
-			r.leadID, r.endlessMode, r.endlessRounds,
+			r.leadID, r.endlessMode, r.endlessRounds, r.freshLoopMode,
 			r.returnTopicID, r.returnAgentID,
 			marshalJSON(pref, "[]"), marshalJSON(efforts, "{}"),
 			now, r.id,

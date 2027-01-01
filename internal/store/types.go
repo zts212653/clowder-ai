@@ -140,6 +140,10 @@ type Topic struct {
 	EndlessRounds       int               `json:"endlessRounds"`
 	EndlessGoal         string            `json:"endlessGoal,omitempty"`
 	EndlessGoalSource   string            `json:"endlessGoalSource,omitempty"`
+	FreshLoopMode       bool              `json:"freshLoopMode"`
+	FreshLoopRounds     int               `json:"freshLoopRounds"`
+	FreshLoopPrompt     string            `json:"freshLoopPrompt,omitempty"`
+	FreshLoopUserSeq    int64             `json:"-"`
 	Projects            []Project         `json:"projects"`
 	IsSubtopic          bool              `json:"isSubtopic,omitempty"`
 	SourceTopicID       string            `json:"sourceTopicId,omitempty"`

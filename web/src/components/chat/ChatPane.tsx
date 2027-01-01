@@ -207,6 +207,7 @@ function ChatPaneTopbarSlot({
         onSetLeadAgent={props.onSetLeadAgent ?? NOOP_ASYNC}
         onToggleEndless={props.onToggleEndless}
         onSaveEndlessGoal={props.onSaveEndlessGoal}
+        onUpdateFreshLoop={props.onUpdateFreshLoop}
         rsiBoard={props.rsiBoard}
         onDismissStatus={props.onDismissStatus}
         attentionCount={attentionCount}

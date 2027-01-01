@@ -72,15 +72,18 @@ type turnRunner struct {
 	flushDone chan struct{}
 	flushOnce sync.Once
 
-	promptRes              TurnPromptResult
-	seenAtStart            int64
-	initialRequestedSessID string
-	requestedSessID        string
-	newSessID              string
-	persistedSessID        string
-	sessLastEffort         string
-	sessLastContextHash    string
-	recordedLastEffort     string
+	promptRes                 TurnPromptResult
+	seenAtStart               int64
+	isFreshLoopTurn           bool
+	freshLoopDeliveredUserSeq int64
+	freshLoopAttachments      []runtime.Attachment
+	initialRequestedSessID    string
+	requestedSessID           string
+	newSessID                 string
+	persistedSessID           string
+	sessLastEffort            string
+	sessLastContextHash       string
+	recordedLastEffort        string
 
 	accUsage              store.Usage
 	hasAccUsage           bool
@@ -271,8 +274,7 @@ func (tr *turnRunner) prepare() bool {
 	tr.exhaustedPeers = exhaustedPeers
 	tr.spec = spec
 	tr.channel = normalizeChannel(task.replyChannel)
-	tr.requestedSessID = sess.CLISessionID
-	tr.persistedSessID = sess.CLISessionID
+	tr.initFreshLoopTurn(tp, agent.ID, sess.CLISessionID)
 	tr.requestedModel = strings.TrimSpace(agent.Model)
 	tr.retryDelays = e.getTransientRetryDelays()
 	tr.rateLimitRetryDelays = e.getRateLimitRetryDelays()
@@ -396,41 +398,46 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 		}
 	}
 	isDMTurn := tr.channel == store.ChannelDM
-	res := buildTurnPromptForChannel(
-		tr.agent,
-		tr.agentNames,
-		allMsgs,
-		seenIDs,
-		cliSessID != "",
-		task.trigger,
-		tr.channel,
-		task.critique,
-		task.handoffGoal,
-		maxHistoryRunes, maxPerMsgRunes, tr.turnLocale, e.formatExternalEventPromptForLocale,
-	)
 	latestTP := tr.tp
 	if fresh, gErr := e.store.GetTopic(ctx, task.topicID); gErr == nil {
 		latestTP = fresh
 	}
-	if refHints := e.resolveReferencedTopicHints(ctx, task.topicID, task.trigger.Content); len(refHints) > 0 {
-		if refBlock := formatReferencedTopicsBlockForLocale(refHints, tr.turnLocale); refBlock != "" {
-			res.Prompt += "\n\n" + refBlock
+	var res TurnPromptResult
+	if tr.isFreshLoopTurn {
+		res = tr.prepareFreshLoopPrompt(latestTP, allMsgs, isDMTurn)
+	} else {
+		res = buildTurnPromptForChannel(
+			tr.agent,
+			tr.agentNames,
+			allMsgs,
+			seenIDs,
+			cliSessID != "",
+			task.trigger,
+			tr.channel,
+			task.critique,
+			task.handoffGoal,
+			maxHistoryRunes, maxPerMsgRunes, tr.turnLocale, e.formatExternalEventPromptForLocale,
+		)
+		if refHints := e.resolveReferencedTopicHints(ctx, task.topicID, task.trigger.Content); len(refHints) > 0 {
+			if refBlock := formatReferencedTopicsBlockForLocale(refHints, tr.turnLocale); refBlock != "" {
+				res.Prompt += "\n\n" + refBlock
+			}
 		}
-	}
-	if hint := formatTopicTitleHintForTurn(latestTP, isDMTurn, tr.turnLocale); hint != "" {
-		res.Prompt += "\n\n" + hint
-	}
-	review := latestTP.EndlessMode && !isDMTurn && latestTP.LeadAgentID != "" && tr.agent.ID == latestTP.LeadAgentID
-	hasGoal := strings.TrimSpace(latestTP.EndlessGoal) != ""
-	var endlessHints []string
-	if task.endlessRound > 0 {
-		endlessHints = append(endlessHints, formatEndlessRoundHint(task.endlessRound, task.endlessFreshSession, hasGoal, tr.turnLocale))
-	}
-	if review {
-		endlessHints = append(endlessHints, formatEndlessReviewCheck(hasGoal, tr.turnLocale))
-	}
-	if len(endlessHints) > 0 {
-		res.Prompt += "\n\n" + strings.Join(endlessHints, "\n")
+		if hint := formatTopicTitleHintForTurn(latestTP, isDMTurn, tr.turnLocale); hint != "" {
+			res.Prompt += "\n\n" + hint
+		}
+		review := latestTP.EndlessMode && !isDMTurn && latestTP.LeadAgentID != "" && tr.agent.ID == latestTP.LeadAgentID
+		hasGoal := strings.TrimSpace(latestTP.EndlessGoal) != ""
+		var endlessHints []string
+		if task.endlessRound > 0 {
+			endlessHints = append(endlessHints, formatEndlessRoundHint(task.endlessRound, task.endlessFreshSession, hasGoal, tr.turnLocale))
+		}
+		if review {
+			endlessHints = append(endlessHints, formatEndlessReviewCheck(hasGoal, tr.turnLocale))
+		}
+		if len(endlessHints) > 0 {
+			res.Prompt += "\n\n" + strings.Join(endlessHints, "\n")
+		}
 	}
 	if langHint := formatTurnLanguageDirective(tr.turnLocale, isDMTurn); langHint != "" {
 		if strings.TrimSpace(res.Prompt) != "" {
@@ -467,7 +474,7 @@ func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) 
 		tr.env.hash = tr.env.commitHash(tr.sessLastContextHash)
 	}
 	isCrossTopicDM := isDMTurn && task.replyToTopicID != "" && task.replyToTopicID != task.topicID
-	if !isCrossTopicDM {
+	if !isCrossTopicDM && !tr.isFreshLoopTurn {
 		if !latestTP.EndlessMode && cliSessID == "" {
 			res.Prompt = formatParentGoalPrefix(tr.lineage.Relations, tr.turnLocale) + res.Prompt
 		}
@@ -577,7 +584,11 @@ func (tr *turnRunner) createMessageAndPrepareEnv() (store.Message, bool) {
 		tr.baseRunEnv = maps.Clone(tr.runEnv)
 	}
 
-	tr.baseTriggerAttachments = toRuntimeAttachments(task.trigger.Attachments)
+	if tr.isFreshLoopTurn {
+		tr.baseTriggerAttachments = append([]runtime.Attachment(nil), tr.freshLoopAttachments...)
+	} else {
+		tr.baseTriggerAttachments = toRuntimeAttachments(task.trigger.Attachments)
+	}
 	if task.trigger.SenderType == store.SenderUser && task.trigger.Content != "" {
 		refDirs, refImgs := extractReferencedLocalPaths(task.trigger.Content, tr.cwd, tr.additionalDirs, tr.baseTriggerAttachments)
 		if len(refDirs) > 0 {

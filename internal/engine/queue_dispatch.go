@@ -199,13 +199,21 @@ func (e *Engine) dispatchSingleQueueTarget(
 	if busy && (act.Mode == DispatchModeNow || act.Mode == DispatchModeSteer) {
 		// Probe live handle directly rather than short-circuiting on static adapter table,
 		// so mock runners and plugin adapters that implement Steer work seamlessly.
-		if ok, _ := e.steerPublic(topicID, act.AgentID, steerPayload, "", rtAttachments...); ok {
+		// Register the steer token BEFORE h.Steer and materialize the queue message inside
+		// onDelivered so fast replies bind to the real steer message without empty-tail races.
+		var matErr error
+		ok, _ := e.steerPublicDeferred(topicID, act.AgentID, steerPayload, func() (string, error) {
 			msg, mErr := e.ensureQueueMessageMaterialized(ctx, entry, state)
 			if mErr != nil {
-				return mErr
+				matErr = mErr
+				return "", mErr
 			}
-			_ = e.store.MarkMessagesSeen(ctx, topicID, act.AgentID, []string{msg.ID})
-			e.commitSteerSegment(topicID, act.AgentID, msg.ID)
+			return msg.ID, nil
+		}, rtAttachments...)
+		if matErr != nil {
+			return matErr
+		}
+		if ok {
 			state.steeredIDs = append(state.steeredIDs, act.AgentID)
 			state.consumedIDs = append(state.consumedIDs, act.AgentID)
 			return nil
