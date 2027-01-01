@@ -487,7 +487,13 @@ export const SANDBOX_BASE_STYLE = `@layer clowder-base {
   .ui-mono { font-family: var(--font-mono); }
   .ui-num { font-variant-numeric: tabular-nums; }
 
-  /* Subtle scrollbars */
+  /* Subtle scrollbars, shown while the pointer is inside (same mechanism as tokens.css) */
+  @property --scrollbar-shown {
+    syntax: "<color>";
+    inherits: false;
+    initial-value: transparent;
+  }
+  *:hover { --scrollbar-shown: var(--scrollbar-thumb); }
   ::-webkit-scrollbar,
   *::-webkit-scrollbar {
     width: 8px;
@@ -507,7 +513,8 @@ export const SANDBOX_BASE_STYLE = `@layer clowder-base {
   }
   ::-webkit-scrollbar-thumb,
   *::-webkit-scrollbar-thumb {
-    background-color: var(--scrollbar-thumb);
+    --scrollbar-shown: inherit;
+    background-color: var(--scrollbar-shown);
     background-clip: content-box;
     border: 2px solid transparent;
     border-radius: 999px;
@@ -527,8 +534,9 @@ export const SANDBOX_BASE_STYLE = `@layer clowder-base {
   @supports not selector(::-webkit-scrollbar) {
     * {
       scrollbar-width: thin;
-      scrollbar-color: var(--scrollbar-thumb) transparent;
+      scrollbar-color: transparent transparent;
     }
+    *:hover { scrollbar-color: var(--scrollbar-thumb) transparent; }
   }
 }`;
 
