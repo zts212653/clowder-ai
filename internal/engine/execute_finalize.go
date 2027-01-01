@@ -308,7 +308,11 @@ func (tr *turnRunner) tryDiscardEmptySplitTail(
 	}
 
 	e.unregisterStream(msg.ID)
-	tr.persistCompletedSession(tr.seenAtStart, allSegMsgIDs, msg.ID)
+	if tr.isFreshLoopTurn {
+		tr.finalizeFreshLoopTurn(true)
+	} else {
+		tr.persistCompletedSession(tr.seenAtStart, allSegMsgIDs, msg.ID)
+	}
 	e.broker.Publish(task.topicID, SSEEvent{Type: "message_deleted", Data: map[string]any{"messageId": msg.ID}})
 	var prevMsg store.Message
 	for i := len(allSegMsgIDs) - 1; i >= 0; i-- {
@@ -598,6 +602,11 @@ func (tr *turnRunner) persistCompletedSession(watermark int64, allSegMsgIDs []st
 func (tr *turnRunner) persistSessionBinding(msg store.Message, initialSeq int64, didSplit bool, allSegMsgIDs []string) {
 	e := tr.e
 	task := tr.task
+
+	if tr.isFreshLoopTurn {
+		tr.finalizeFreshLoopTurn(msg.Status == store.StatusComplete)
+		return
+	}
 
 	if tr.finalCls.Kind == ErrorKindContextOverflow {
 		tr.clearSessionBinding()

@@ -61,6 +61,7 @@ type runSegment struct {
 	tracks                 []segTrack
 	activeEventMeta        *store.EventMeta
 	unansweredSteerIDs     []string
+	answeredSteerIDs       []string
 	toolUseIDs             map[string]bool
 	lastFlushedContentRev  int64
 	lastFlushedThinkingRev int64
@@ -330,14 +331,17 @@ func (seg *runSegment) prepareForOutputLocked() {
 		}
 	}
 	seg.hasProgress = true
-	seg.unansweredSteerIDs = nil
+	if len(seg.unansweredSteerIDs) > 0 {
+		seg.answeredSteerIDs = append(seg.answeredSteerIDs, seg.unansweredSteerIDs...)
+		seg.unansweredSteerIDs = nil
+	}
 	if seg.channel == store.ChannelPublic {
 		seg.eng.store.NotifyVisiblePublicSeq(seg.topicID, seg.msg.Seq)
 	}
 }
 
 func (seg *runSegment) beginSteerWithMeta(steerMsgID string, meta *store.EventMeta, deferSplit bool) uint64 {
-	if seg == nil || strings.TrimSpace(steerMsgID) == "" {
+	if seg == nil {
 		return 0
 	}
 	seg.mu.Lock()
@@ -395,7 +399,29 @@ func (seg *runSegment) commitSteerWithMeta(tok uint64, steerMsgID string, meta *
 	}()
 	seg.mu.Lock()
 	defer seg.mu.Unlock()
-	if seg.closed || seg.channel != store.ChannelPublic {
+	if seg.channel != store.ChannelPublic {
+		return false
+	}
+	if seg.closed {
+		if tok != 0 {
+			if rec := seg.findSteerLocked(tok); rec != nil && rec.state == steerPending && rec.msgID == "" {
+				rec.msgID = steerMsgID
+				rec.state = steerCommitted
+				rec.meta = cloneEventMeta(meta)
+				if rec.bound {
+					resolvedSealed = seg.resolveTentativeSegmentsLocked()
+					seg.answeredSteerIDs = append(seg.answeredSteerIDs, steerMsgID)
+					// The turn already finalized before deferred materialization finished;
+					// commit the Fresh Loop watermark here so the answered steer is not replayed.
+					if tp, err := seg.eng.store.GetTopic(context.Background(), seg.topicID); err == nil && tp.FreshLoopMode && tp.LeadAgentID == seg.agentID {
+						if m, mErr := seg.eng.store.GetMessage(context.Background(), steerMsgID); mErr == nil && m.TopicID == seg.topicID && isDirectHumanMessage(m) {
+							_ = seg.eng.store.AdvanceTopicFreshLoopUserSeq(context.Background(), seg.topicID, m.Seq)
+						}
+					}
+					return true
+				}
+			}
+		}
 		return false
 	}
 	clonedMeta := cloneEventMeta(meta)
@@ -405,11 +431,13 @@ func (seg *runSegment) commitSteerWithMeta(tok uint64, steerMsgID string, meta *
 		if rec == nil || rec.state != steerPending {
 			return true
 		}
+		rec.msgID = steerMsgID
 		rec.state = steerCommitted
 		rec.meta = clonedMeta
 	}
 
 	if tok != 0 && rec.bound {
+		seg.answeredSteerIDs = append(seg.answeredSteerIDs, steerMsgID)
 		resolvedSealed = seg.resolveTentativeSegmentsLocked()
 		if tok > seg.committedSteerTok {
 			seg.committedSteerTok = tok
@@ -438,6 +466,7 @@ func (seg *runSegment) commitSteerWithMeta(tok uint64, steerMsgID string, meta *
 
 	// Async queue steering is materialized after successful delivery.
 	if tok == 0 && steerSeq > 0 && seg.msg.Seq > steerSeq {
+		seg.answeredSteerIDs = append(seg.answeredSteerIDs, steerMsgID)
 		if clonedMeta != nil {
 			seg.applyEventMetaToCurrentLocked(clonedMeta)
 		}
@@ -504,7 +533,10 @@ func (seg *runSegment) appendToolResult(ev store.ToolEvent) (msgID string, rev i
 		seg.promoteIfEmptyLocked()
 	}
 	seg.hasProgress = true
-	seg.unansweredSteerIDs = nil
+	if len(seg.unansweredSteerIDs) > 0 {
+		seg.answeredSteerIDs = append(seg.answeredSteerIDs, seg.unansweredSteerIDs...)
+		seg.unansweredSteerIDs = nil
+	}
 	if seg.channel == store.ChannelPublic {
 		seg.eng.store.NotifyVisiblePublicSeq(seg.topicID, seg.msg.Seq)
 	}
@@ -606,6 +638,15 @@ func (seg *runSegment) msgIDsLocked() []string {
 		ids[i] = seg.tracks[i].msgID
 	}
 	return ids
+}
+
+func (seg *runSegment) answeredSteers() []string {
+	if seg == nil {
+		return nil
+	}
+	seg.mu.Lock()
+	defer seg.mu.Unlock()
+	return append([]string(nil), seg.answeredSteerIDs...)
 }
 
 func (seg *runSegment) finish() (msg store.Message, initialSeq int64, content, thinking string, tools []store.ToolEvent, hasProgress, didSplit bool, allMsgIDs, unansweredSteerIDs []string) {

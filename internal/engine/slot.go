@@ -35,6 +35,7 @@ type queuedTask struct {
 	replyToTopicTitle   string
 	endlessRound        int
 	endlessFreshSession bool
+	freshLoop           bool
 	groupAutoWake       bool
 	skipTriggerMeta     bool
 	prioritize          bool
@@ -619,7 +620,7 @@ func (e *Engine) drainSlot(key slotKey, s *agentSlot) {
 		status, suppress := store.StatusInterrupted, false
 		if !aborted {
 			e.applySubtopicReturnEndless(runCtx, &task)
-			if task.endlessFreshSession {
+			if task.endlessFreshSession || task.freshLoop {
 				_ = e.store.ClearAgentSession(runCtx, task.topicID, task.agentID)
 			}
 			status, suppress = e.executeTask(runCtx, s, task)

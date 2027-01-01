@@ -119,7 +119,7 @@ export function ChatComposerStage({
           agentEfforts={topic.agentEfforts ?? {}}
           onChangeAgentEfforts={onSetAgentEfforts}
           activeAgents={activeAgents}
-          endlessMode={Boolean(topic.endlessMode && topic.status === "working")}
+          endlessMode={Boolean((topic.endlessMode || topic.freshLoopMode) && topic.status === "working")}
           queue={queue ?? null}
           onQueueChange={onQueueChange}
           onSend={onSendWithScroll}

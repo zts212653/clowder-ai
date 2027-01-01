@@ -620,6 +620,15 @@ func (e *Engine) steerRemote(req steerRequest) (bool, error) {
 			continue
 		}
 		if resp.OK {
+			if req.onDelivered != nil {
+				msgID, dErr := req.onDelivered()
+				if dErr != nil {
+					return false, dErr
+				}
+				if strings.TrimSpace(msgID) != "" {
+					_ = e.store.MarkMessagesSeen(context.Background(), req.topicID, req.agentID, []string{msgID})
+				}
+			}
 			return true, nil
 		}
 		if resp.NotPublic {

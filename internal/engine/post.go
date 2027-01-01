@@ -145,7 +145,9 @@ func (e *Engine) PostUserMessage(ctx context.Context, in PostInput) (PostResult,
 			note = dmQueueNote(e.resolvedLocale(ctx), deliveryTargetNames(agents, targets))
 		}
 	}
-	if in.ExternalEvent == nil && len(targets) > 0 && (delivery == DeliveryQueue || note != "") {
+	freshLoopDefer := in.ExternalEvent == nil && !in.SystemGenerated && delivery == DeliveryAuto &&
+		tp.FreshLoopMode && tp.LeadAgentID != "" && len(targets) == 1 && targets[0] == tp.LeadAgentID
+	if in.ExternalEvent == nil && len(targets) > 0 && (delivery == DeliveryQueue || note != "" || freshLoopDefer) {
 		if res, deferred, dErr := e.tryDeferQueuedUserMessage(ctx, in, content, routing, note); dErr != nil || deferred {
 			return res, dErr
 		}
@@ -286,6 +288,10 @@ func (e *Engine) updateTopicOnUserPost(
 	if updated, uErr := e.store.UpdateTopic(ctx, tp); uErr == nil {
 		if updated.EndlessMode && updated.EndlessRounds == 0 && strings.TrimSpace(updated.LeadAgentID) != "" {
 			if bumped, ok, bErr := e.store.IncrementTopicEndlessRound(ctx, updated.ID, updated.LeadAgentID); bErr == nil && ok {
+				updated = bumped
+			}
+		} else if updated.FreshLoopMode && updated.FreshLoopRounds == 0 && strings.TrimSpace(updated.LeadAgentID) != "" {
+			if bumped, ok, bErr := e.store.IncrementTopicFreshLoopRound(ctx, updated.ID, updated.LeadAgentID); bErr == nil && ok {
 				updated = bumped
 			}
 		}

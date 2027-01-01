@@ -92,7 +92,7 @@ func (s *Store) SetTopicEndlessMode(ctx context.Context, topicID string, enabled
 	now := formatSortableTimestamp(s.nowUTC())
 	query := `UPDATE topics SET endless_mode = 0, updated_at = ? WHERE id = ?`
 	if enabled {
-		query = `UPDATE topics SET endless_mode = 1, updated_at = ? WHERE id = ? AND lead_agent_id != '' AND archived_at = ''`
+		query = `UPDATE topics SET endless_mode = 1, fresh_loop_mode = 0, updated_at = ? WHERE id = ? AND lead_agent_id != '' AND archived_at = ''`
 	}
 	res, err := s.db.ExecContext(ctx, query, now, topicID)
 	if err != nil {
@@ -209,6 +209,131 @@ func (s *Store) UpdateTopicStatusIfEndless(ctx context.Context, topicID string, 
 // ListActiveEndlessTopics returns all non-archived topics with endless_mode enabled and a coordinator assigned.
 func (s *Store) ListActiveEndlessTopics(ctx context.Context) ([]Topic, error) {
 	return s.listTopicsQuery(ctx, `WHERE t.archived_at = '' AND t.endless_mode = 1 AND t.lead_agent_id != ''`, `ORDER BY t.updated_at DESC`, TopicListOptions{}, topicAttentionPrefetchCap)
+}
+
+// SetTopicFreshLoopMode toggles independent Fresh Loop mode. Enabling atomically disables
+// endless_mode (mutually exclusive) and initializes fresh_loop_user_seq to the topic's current
+// max message seq so pre-existing history is not replayed into the first fresh round.
+func (s *Store) SetTopicFreshLoopMode(ctx context.Context, topicID string, enabled bool) (Topic, error) {
+	now := formatSortableTimestamp(s.nowUTC())
+	var (
+		res sql.Result
+		err error
+	)
+	if enabled {
+		res, err = s.db.ExecContext(ctx,
+			`UPDATE topics
+			 SET fresh_loop_mode = 1,
+			     endless_mode = 0,
+			     fresh_loop_user_seq = CASE WHEN fresh_loop_mode = 0 THEN COALESCE((SELECT MAX(seq) FROM messages WHERE topic_id = ?), 0) ELSE fresh_loop_user_seq END,
+			     updated_at = ?
+			 WHERE id = ? AND lead_agent_id != '' AND archived_at = ''`,
+			topicID, now, topicID,
+		)
+	} else {
+		res, err = s.db.ExecContext(ctx, `UPDATE topics SET fresh_loop_mode = 0, updated_at = ? WHERE id = ?`, now, topicID)
+	}
+	if err != nil {
+		return Topic{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		if !enabled {
+			return Topic{}, ErrNotFound
+		}
+		var lead, archived string
+		qErr := s.db.QueryRowContext(ctx, `SELECT lead_agent_id, archived_at FROM topics WHERE id = ?`, topicID).Scan(&lead, &archived)
+		if errors.Is(qErr, sql.ErrNoRows) {
+			return Topic{}, ErrNotFound
+		}
+		if qErr != nil {
+			return Topic{}, qErr
+		}
+		if strings.TrimSpace(archived) != "" {
+			return Topic{}, errors.New("话题已归档，无法开启冷启循环")
+		}
+		return Topic{}, errors.New("开启冷启循环必须先指定统筹成员")
+	}
+	return s.GetTopic(ctx, topicID)
+}
+
+func (s *Store) SetTopicFreshLoopPrompt(ctx context.Context, topicID, prompt string) (Topic, error) {
+	prompt = strings.TrimSpace(strings.ReplaceAll(prompt, "\r\n", "\n"))
+	if err := CheckMaxRunes("freshLoopPrompt", prompt, MaxPromptRunes); err != nil {
+		return Topic{}, err
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE topics SET fresh_loop_prompt = ?, updated_at = ? WHERE id = ?`,
+		prompt, formatSortableTimestamp(s.nowUTC()), topicID,
+	); err != nil {
+		return Topic{}, err
+	}
+	return s.GetTopic(ctx, topicID)
+}
+
+func (s *Store) IncrementTopicFreshLoopRound(ctx context.Context, topicID, expectedLeadID string) (Topic, bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE topics SET fresh_loop_rounds = fresh_loop_rounds + 1, updated_at = ? WHERE id = ? AND fresh_loop_mode = 1 AND archived_at = '' AND lead_agent_id = ?`,
+		formatSortableTimestamp(s.nowUTC()), topicID, expectedLeadID,
+	)
+	if err != nil {
+		return Topic{}, false, err
+	}
+	affected, _ := res.RowsAffected()
+	if affected == 0 {
+		return Topic{}, false, nil
+	}
+	tp, err := s.GetTopic(ctx, topicID)
+	return tp, err == nil, err
+}
+
+func (s *Store) AdvanceTopicFreshLoopUserSeq(ctx context.Context, topicID string, seq int64) error {
+	if seq <= 0 {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE topics SET fresh_loop_user_seq = CASE WHEN fresh_loop_user_seq < ? THEN ? ELSE fresh_loop_user_seq END WHERE id = ?`,
+		seq, seq, topicID,
+	)
+	return err
+}
+
+func (s *Store) PauseFreshLoopTopicIfActive(ctx context.Context, topicID, expectedLeadID string, afterSeq int64, note string) (Topic, bool, error) {
+	now := formatSortableTimestamp(s.nowUTC())
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE topics SET fresh_loop_mode = 0, status = ?, status_note = ?, needs_reply_note = ?, updated_at = ? WHERE id = ? AND fresh_loop_mode = 1 AND lead_agent_id = ? AND archived_at = '' AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.topic_id = topics.id AND m.seq > ? AND m.sender_type = 'user' AND m.agent_id = '' AND m.channel IN ('', 'public'))`,
+		string(TopicNeedsReply), note, note, now, topicID, expectedLeadID, afterSeq,
+	)
+	if err != nil {
+		return Topic{}, false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Topic{}, false, nil
+	}
+	tp, err := s.GetTopic(ctx, topicID)
+	return tp, err == nil, err
+}
+
+func (s *Store) UpdateTopicStatusIfFreshLoop(ctx context.Context, topicID string, status TopicStatus, statusNote string) (Topic, bool, error) {
+	if err := ValidateTopicStatus(status); err != nil {
+		return Topic{}, false, err
+	}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE topics SET status = ?, status_note = ?, needs_reply_note = '', updated_at = ? WHERE id = ? AND fresh_loop_mode = 1 AND archived_at = ''`,
+		string(status), statusNote, formatSortableTimestamp(s.nowUTC()), topicID,
+	)
+	if err != nil {
+		return Topic{}, false, err
+	}
+	affected, _ := res.RowsAffected()
+	if affected == 0 {
+		return Topic{}, false, nil
+	}
+	tp, err := s.GetTopic(ctx, topicID)
+	return tp, err == nil, err
+}
+
+func (s *Store) ListActiveFreshLoopTopics(ctx context.Context) ([]Topic, error) {
+	return s.listTopicsQuery(ctx, `WHERE t.archived_at = '' AND t.fresh_loop_mode = 1 AND t.lead_agent_id != ''`, `ORDER BY t.updated_at DESC`, TopicListOptions{}, topicAttentionPrefetchCap)
 }
 
 // TouchTopicActivity bumps a topic's last_activity_at (and updated_at) on real human/public

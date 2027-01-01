@@ -23,7 +23,7 @@ const topicSelectCols = `
 		   AND m.seq > t.last_read_seq),
 		CASE WHEN t.manual_unread != 0 THEN 1 ELSE 0 END
 	) AS unread_count,
-	t.lead_agent_id, t.endless_mode, t.endless_rounds, t.endless_goal, t.endless_goal_source, t.source_topic_id, ` + subtopicPredicateSQL + ` AS is_subtopic, t.source_message_id, t.spawn_depth, t.return_topic_id, t.return_agent_id, t.preferred_agent_ids_json, t.agent_efforts_json, t.pinned, t.muted, t.sort_order, t.archived_at, t.created_at, t.updated_at, t.last_activity_at, t.last_message_preview, t.last_message_sender`
+	t.lead_agent_id, t.endless_mode, t.endless_rounds, t.endless_goal, t.endless_goal_source, t.fresh_loop_mode, t.fresh_loop_rounds, t.fresh_loop_prompt, t.fresh_loop_user_seq, t.source_topic_id, ` + subtopicPredicateSQL + ` AS is_subtopic, t.source_message_id, t.spawn_depth, t.return_topic_id, t.return_agent_id, t.preferred_agent_ids_json, t.agent_efforts_json, t.pinned, t.muted, t.sort_order, t.archived_at, t.created_at, t.updated_at, t.last_activity_at, t.last_message_preview, t.last_message_sender`
 
 // topicActiveOrderClause keeps pinned topics anchored at the top in user-defined sort_order,
 // while unpinned topics automatically float by most recent real public interaction (last_activity_at).
@@ -489,6 +489,9 @@ func validateTopicFields(t Topic) error {
 	if err := CheckMaxRunes("endlessGoal", t.EndlessGoal, MaxSummaryRunes); err != nil {
 		return err
 	}
+	if err := CheckMaxRunes("freshLoopPrompt", t.FreshLoopPrompt, MaxPromptRunes); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -558,9 +561,9 @@ func insertTopicRowTx(ctx context.Context, tx *sql.Tx, t Topic, archivedAtRaw st
 	t.AgentEfforts = normalizeAgentEfforts(t.AgentEfforts)
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO topics (
-			id, title, title_source, external_key, schedule_id, status, status_note, needs_reply_note, last_read_seq, lead_agent_id, endless_mode, endless_rounds, endless_goal, endless_goal_source, source_topic_id, source_message_id, spawn_depth, return_topic_id, return_agent_id, preferred_agent_ids_json, agent_efforts_json, pinned, muted, sort_order, archived_at, created_at, updated_at, last_activity_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.ID, t.Title, strings.TrimSpace(t.TitleSource), strings.TrimSpace(t.ExternalKey), strings.TrimSpace(t.ScheduleID), string(t.Status), t.StatusNote, t.NeedsReplyNote, t.LastReadSeq, t.LeadAgentID, boolToInt(t.EndlessMode), t.EndlessRounds, strings.TrimSpace(t.EndlessGoal), strings.TrimSpace(t.EndlessGoalSource), strings.TrimSpace(t.SourceTopicID), strings.TrimSpace(t.SourceMessageID), max(0, t.SpawnDepth), strings.TrimSpace(t.ReturnTopicID), strings.TrimSpace(t.ReturnAgentID), marshalJSON(t.PreferredAgentIDs, "[]"), marshalJSON(t.AgentEfforts, "{}"),
+			id, title, title_source, external_key, schedule_id, status, status_note, needs_reply_note, last_read_seq, lead_agent_id, endless_mode, endless_rounds, endless_goal, endless_goal_source, fresh_loop_mode, fresh_loop_rounds, fresh_loop_prompt, fresh_loop_user_seq, source_topic_id, source_message_id, spawn_depth, return_topic_id, return_agent_id, preferred_agent_ids_json, agent_efforts_json, pinned, muted, sort_order, archived_at, created_at, updated_at, last_activity_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.ID, t.Title, strings.TrimSpace(t.TitleSource), strings.TrimSpace(t.ExternalKey), strings.TrimSpace(t.ScheduleID), string(t.Status), t.StatusNote, t.NeedsReplyNote, t.LastReadSeq, t.LeadAgentID, boolToInt(t.EndlessMode), t.EndlessRounds, strings.TrimSpace(t.EndlessGoal), strings.TrimSpace(t.EndlessGoalSource), boolToInt(t.FreshLoopMode), t.FreshLoopRounds, strings.TrimSpace(t.FreshLoopPrompt), t.FreshLoopUserSeq, strings.TrimSpace(t.SourceTopicID), strings.TrimSpace(t.SourceMessageID), max(0, t.SpawnDepth), strings.TrimSpace(t.ReturnTopicID), strings.TrimSpace(t.ReturnAgentID), marshalJSON(t.PreferredAgentIDs, "[]"), marshalJSON(t.AgentEfforts, "{}"),
 		boolToInt(t.Pinned), boolToInt(t.Muted), t.SortOrder, archivedAtRaw, formatSortableTimestamp(now), formatSortableTimestamp(now), formatSortableTimestamp(t.LastActivityAt),
 	)
 	return err
@@ -734,14 +737,14 @@ func normalizeAgentEfforts(in map[string]string) map[string]string {
 
 type topicScanScratch struct {
 	statusRaw, prefRaw, effortsRaw, archivedRaw, createdRaw, updatedRaw, lastActivityRaw, lastMsgPreview, lastMsgSender string
-	endlessMode, pinned, muted                                                                                          int
-	dest                                                                                                                [33]any
+	endlessMode, freshLoopMode, pinned, muted                                                                           int
+	dest                                                                                                                [37]any
 }
 
 func (s *topicScanScratch) scanInto(r scanner, t *Topic) error {
-	s.dest = [33]any{
+	s.dest = [37]any{
 		&t.GroupName, &t.ID, &t.Title, &t.TitleSource, &t.ExternalKey, &t.ScheduleID, &s.statusRaw, &t.StatusNote, &t.NeedsReplyNote, &t.LastReadSeq, &t.UnreadCount,
-		&t.LeadAgentID, &s.endlessMode, &t.EndlessRounds, &t.EndlessGoal, &t.EndlessGoalSource, &t.SourceTopicID, &t.IsSubtopic, &t.SourceMessageID, &t.SpawnDepth, &t.ReturnTopicID, &t.ReturnAgentID, &s.prefRaw, &s.effortsRaw, &s.pinned, &s.muted, &t.SortOrder, &s.archivedRaw, &s.createdRaw, &s.updatedRaw, &s.lastActivityRaw,
+		&t.LeadAgentID, &s.endlessMode, &t.EndlessRounds, &t.EndlessGoal, &t.EndlessGoalSource, &s.freshLoopMode, &t.FreshLoopRounds, &t.FreshLoopPrompt, &t.FreshLoopUserSeq, &t.SourceTopicID, &t.IsSubtopic, &t.SourceMessageID, &t.SpawnDepth, &t.ReturnTopicID, &t.ReturnAgentID, &s.prefRaw, &s.effortsRaw, &s.pinned, &s.muted, &t.SortOrder, &s.archivedRaw, &s.createdRaw, &s.updatedRaw, &s.lastActivityRaw,
 		&s.lastMsgPreview, &s.lastMsgSender,
 	}
 	if err := r.Scan(s.dest[:]...); err != nil {
@@ -749,6 +752,7 @@ func (s *topicScanScratch) scanInto(r scanner, t *Topic) error {
 	}
 	t.Status = TopicStatus(s.statusRaw)
 	t.EndlessMode = s.endlessMode != 0
+	t.FreshLoopMode = s.freshLoopMode != 0
 	t.PreferredAgentIDs = []string{}
 	t.Projects = []Project{}
 	if s.prefRaw != "" && s.prefRaw != "[]" {

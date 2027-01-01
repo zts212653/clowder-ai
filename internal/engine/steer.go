@@ -45,6 +45,7 @@ type steerRequest struct {
 	localOnly    bool
 	eventMeta    *store.EventMeta
 	allowSlot    func(*agentSlot) bool
+	onDelivered  func() (string, error)
 }
 
 // steerPublic steers only into an active public-channel turn with segment splitting.
@@ -52,6 +53,13 @@ type steerRequest struct {
 func (e *Engine) steerPublic(topicID, agentID, text, seenMsgID string, attachments ...runtime.Attachment) (bool, error) {
 	return e.steerActive(steerRequest{
 		topicID: topicID, agentID: agentID, text: text, seenMsgID: seenMsgID,
+		attachments: attachments, publicOnly: true, splitSegment: true,
+	})
+}
+
+func (e *Engine) steerPublicDeferred(topicID, agentID, text string, onDelivered func() (string, error), attachments ...runtime.Attachment) (bool, error) {
+	return e.steerActive(steerRequest{
+		topicID: topicID, agentID: agentID, text: text, onDelivered: onDelivered,
 		attachments: attachments, publicOnly: true, splitSegment: true,
 	})
 }
@@ -143,7 +151,7 @@ func (e *Engine) steerLocal(req steerRequest) (bool, error) {
 	}
 
 	var steerTok uint64
-	if req.splitSegment && seg != nil {
+	if req.splitSegment && seg != nil && (strings.TrimSpace(req.seenMsgID) != "" || req.onDelivered != nil) {
 		steerTok = seg.beginSteerWithMeta(req.seenMsgID, req.eventMeta, req.deferSplit)
 	}
 	steerCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
@@ -159,7 +167,17 @@ func (e *Engine) steerLocal(req steerRequest) (bool, error) {
 		}
 		return false, err
 	}
-	if req.splitSegment && seg != nil {
+	if req.onDelivered != nil {
+		msgID, dErr := req.onDelivered()
+		if dErr != nil {
+			if steerTok != 0 {
+				seg.cancelSteer(steerTok)
+			}
+			return false, dErr
+		}
+		req.seenMsgID = msgID
+	}
+	if req.splitSegment && seg != nil && strings.TrimSpace(req.seenMsgID) != "" {
 		if !seg.commitSteerWithMeta(steerTok, req.seenMsgID, req.eventMeta) {
 			return false, runtime.ErrSteerClosed
 		}
@@ -169,19 +187,6 @@ func (e *Engine) steerLocal(req steerRequest) (bool, error) {
 		_ = e.store.MarkMessagesSeen(context.Background(), req.topicID, req.agentID, []string{req.seenMsgID})
 	}
 	return true, nil
-}
-
-func (e *Engine) commitSteerSegment(topicID, agentID, msgID string) {
-	if strings.TrimSpace(msgID) == "" {
-		return
-	}
-	e.mu.Lock()
-	var seg *runSegment
-	if s := e.slots[slotKey{topicID: topicID, agentID: agentID}]; s != nil && s.busy {
-		seg = s.activeSeg
-	}
-	e.mu.Unlock()
-	seg.commitSteerWithMeta(0, msgID, nil)
 }
 
 func (tr *turnRunner) tryRecoverUnansweredHumanSteer(tailMsg store.Message, unansweredSteerIDs []string, sig turnSlotSignals) bool {
@@ -532,7 +537,7 @@ func (e *Engine) stopRunning(topicID, agentID string, keepQueue bool) error {
 		if err != nil {
 			return err
 		}
-		lead = tp.LeadAgentID == agentID && tp.EndlessMode
+		lead = tp.LeadAgentID == agentID && (tp.EndlessMode || tp.FreshLoopMode)
 	}
 	e.mu.Lock()
 	var cancels []context.CancelFunc
@@ -614,6 +619,13 @@ func (e *Engine) stopRunning(topicID, agentID string, keepQueue bool) error {
 		if stopErr != nil {
 			err = errors.Join(err, stopErr)
 			continue
+		}
+		if tp.FreshLoopMode {
+			if tp2, flErr := e.store.SetTopicFreshLoopMode(ctx, id, false); flErr != nil {
+				err = errors.Join(err, flErr)
+			} else {
+				tp = tp2
+			}
 		}
 		if tp.Archived {
 			continue

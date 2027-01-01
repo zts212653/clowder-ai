@@ -246,6 +246,8 @@ func (s *Server) handleCreateTopic(w http.ResponseWriter, r *http.Request) {
 		LeadAgentID       *string           `json:"leadAgentId"`
 		EndlessMode       bool              `json:"endlessMode"`
 		EndlessGoal       string            `json:"endlessGoal"`
+		FreshLoopMode     bool              `json:"freshLoopMode"`
+		FreshLoopPrompt   string            `json:"freshLoopPrompt"`
 		Pinned            *bool             `json:"pinned"`
 		ProjectIDs        []string          `json:"projectIds"`
 		ProjectPaths      []string          `json:"projectPaths"`
@@ -282,8 +284,16 @@ func (s *Server) handleCreateTopic(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if relay.IsRestrictedRemoteTunnel(r.Context()) && (body.EndlessMode || strings.TrimSpace(body.EndlessGoal) != "") {
-		writePermissionDenied(w, "remote tunnel is not allowed to enable RSI/endless mode or set its goal")
+	if err := store.CheckMaxRunes("freshLoopPrompt", body.FreshLoopPrompt, store.MaxPromptRunes); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if body.EndlessMode && body.FreshLoopMode {
+		writeErr(w, http.StatusBadRequest, errors.New("RSI 模式与冷启循环不能同时开启"))
+		return
+	}
+	if relay.IsRestrictedRemoteTunnel(r.Context()) && (body.EndlessMode || strings.TrimSpace(body.EndlessGoal) != "" || body.FreshLoopMode || strings.TrimSpace(body.FreshLoopPrompt) != "") {
+		writePermissionDenied(w, "remote tunnel is not allowed to enable autonomous loop mode or set its prompt")
 		return
 	}
 
@@ -298,6 +308,10 @@ func (s *Server) handleCreateTopic(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.EndlessMode && leadID == "" {
 		writeErr(w, http.StatusBadRequest, errors.New("开启无穷模式必须先指定统筹成员"))
+		return
+	}
+	if body.FreshLoopMode && leadID == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("开启冷启循环必须先指定统筹成员"))
 		return
 	}
 	preferredAgentIDs, err := s.validateTopicPreferredAgentIDs(r.Context(), body.PreferredAgentIDs, nil)
@@ -330,6 +344,7 @@ func (s *Server) handleCreateTopic(w http.ResponseWriter, r *http.Request) {
 	if endlessGoal != "" {
 		endlessGoalSource = store.EndlessGoalSourceManual
 	}
+	freshLoopPrompt := strings.TrimSpace(strings.ReplaceAll(body.FreshLoopPrompt, "\r\n", "\n"))
 	pinned := false
 	if body.Pinned != nil {
 		pinned = *body.Pinned
@@ -351,6 +366,8 @@ func (s *Server) handleCreateTopic(w http.ResponseWriter, r *http.Request) {
 		EndlessMode:       body.EndlessMode,
 		EndlessGoal:       endlessGoal,
 		EndlessGoalSource: endlessGoalSource,
+		FreshLoopMode:     body.FreshLoopMode,
+		FreshLoopPrompt:   freshLoopPrompt,
 		Pinned:            pinned,
 		SourceTopicID:     sourceTopicID,
 		SourceMessageID:   sourceMessageID,
@@ -397,6 +414,8 @@ type topicUpdatePayload struct {
 	LeadAgentID       *string            `json:"leadAgentId"`
 	EndlessMode       *bool              `json:"endlessMode"`
 	EndlessGoal       *string            `json:"endlessGoal"`
+	FreshLoopMode     *bool              `json:"freshLoopMode"`
+	FreshLoopPrompt   *string            `json:"freshLoopPrompt"`
 	PreferredAgentIDs []string           `json:"preferredAgentIds"`
 	AgentEfforts      map[string]string  `json:"agentEfforts"`
 	Pinned            *bool              `json:"pinned"`
@@ -413,6 +432,8 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 	}
 
 	wasEndless := existing.EndlessMode
+	wasFreshLoop := existing.FreshLoopMode
+	prevFreshPrompt := strings.TrimSpace(existing.FreshLoopPrompt)
 	prevLeadID := existing.LeadAgentID
 	var body topicUpdatePayload
 	if err := decodeJSON(r, &body); err != nil {
@@ -420,8 +441,8 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	leadCleared := body.LeadAgentID != nil && strings.TrimSpace(*body.LeadAgentID) == ""
-	if relay.IsRestrictedRemoteTunnel(r.Context()) && (body.EndlessMode != nil || body.EndlessGoal != nil || (wasEndless && leadCleared)) {
-		writePermissionDenied(w, "remote tunnel is not allowed to change RSI/endless control fields")
+	if relay.IsRestrictedRemoteTunnel(r.Context()) && (body.EndlessMode != nil || body.EndlessGoal != nil || body.FreshLoopMode != nil || body.FreshLoopPrompt != nil || ((wasEndless || wasFreshLoop) && leadCleared)) {
+		writePermissionDenied(w, "remote tunnel is not allowed to change autonomous loop control fields")
 		return
 	}
 	if body.LeadAgentID != nil {
@@ -446,30 +467,10 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	modeChange, targetMode := false, wasEndless
-	if body.EndlessMode != nil {
-		modeChange, targetMode = true, *body.EndlessMode
-	} else if leadCleared && wasEndless {
-		modeChange, targetMode = true, false
-	}
-	goalChanged := body.EndlessGoal != nil
-	nextGoal := ""
-	if goalChanged {
-		nextGoal = strings.TrimSpace(strings.ReplaceAll(*body.EndlessGoal, "\r\n", "\n"))
-		if err := store.CheckMaxRunes("endlessGoal", nextGoal, store.MaxSummaryRunes); err != nil {
-			writeErr(w, http.StatusBadRequest, err)
-			return
-		}
-	}
-	if modeChange && targetMode {
-		if (body.Archived != nil && *body.Archived) || (body.Archived == nil && existing.Archived) {
-			writeErr(w, http.StatusBadRequest, errors.New("话题已归档，无法开启 RSI 模式"))
-			return
-		}
-		if (body.LeadAgentID != nil && strings.TrimSpace(*body.LeadAgentID) == "") || (body.LeadAgentID == nil && strings.TrimSpace(existing.LeadAgentID) == "") {
-			writeErr(w, http.StatusBadRequest, errors.New("开启 RSI 模式必须先指定统筹成员"))
-			return
-		}
+	loopPatch, err := validateTopicLoopPatch(existing, body, leadCleared)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
 	}
 	if err := applyTopicUpdatePatch(&existing, body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -513,22 +514,10 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	if modeChange {
-		updated, err = s.store.SetTopicEndlessMode(r.Context(), id, targetMode)
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, err)
-			return
-		}
-		if targetMode {
-			s.revokeElevateTopic(id)
-		}
-	}
-	if goalChanged {
-		updated, err = s.store.SetTopicEndlessGoalManual(r.Context(), id, nextGoal)
-		if err != nil {
-			writeStoreErr(w, err)
-			return
-		}
+	updated, err = s.applyTopicLoopPatch(r.Context(), id, updated, loopPatch)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
 	}
 	if body.Muted != nil {
 		if err := s.syncTopicMutedWithFriend(r.Context(), updated); err != nil {
@@ -544,7 +533,7 @@ func (s *Server) handleUpdateTopic(w http.ResponseWriter, r *http.Request) {
 		s.engine.Broker().Publish(updated.ID, ev)
 		s.engine.Broker().Publish(engine.GlobalTopicKey, ev)
 	}
-	updated = s.engine.ProjectTopicView(s.applyTopicEndlessTransition(r.Context(), wasEndless, prevLeadID, updated))
+	updated = s.engine.ProjectTopicView(s.applyTopicLoopTransitions(r.Context(), wasEndless, wasFreshLoop, prevLeadID, prevFreshPrompt, updated))
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -599,15 +588,13 @@ func applyTopicUpdatePatch(existing *store.Topic, body topicUpdatePayload) error
 func (s *Server) applyTopicEndlessTransition(ctx context.Context, wasEndless bool, prevLeadID string, updated store.Topic) store.Topic {
 	leadChanged := updated.EndlessMode && updated.LeadAgentID != "" && updated.LeadAgentID != prevLeadID
 	if (!wasEndless && updated.EndlessMode) || leadChanged {
-		if leadChanged {
-			s.engine.CancelEndlessTimer(updated.ID)
-		}
+		s.engine.CancelEndlessTimer(updated.ID)
 		if _, sErr := s.engine.StartEndlessTopic(context.Background(), updated.ID); sErr == nil {
 			if refreshed, gErr := s.store.GetTopic(ctx, updated.ID); gErr == nil {
 				return refreshed
 			}
 		}
-	} else if wasEndless && !updated.EndlessMode {
+	} else if wasEndless && !updated.EndlessMode && !updated.FreshLoopMode {
 		s.engine.OnEndlessDisabled(updated.ID)
 		if refreshed, gErr := s.store.GetTopic(ctx, updated.ID); gErr == nil {
 			return refreshed
