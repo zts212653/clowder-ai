@@ -32,6 +32,7 @@ import type { useAppModals } from "../../hooks/useAppModals";
 import type { useAppPreferences } from "../../hooks/useAppPreferences";
 import type { useCompanionAndExtras } from "../../hooks/useCompanionAndExtras";
 import { useFriendChatOpener } from "../../hooks/useFriendChatOpener";
+import type { PreferredSocialThreadHint } from "../../hooks/useSocialThreadPane";
 import type { DesktopMultiHostState } from "../../hooks/useDesktopMultiHost";
 import type { useDesktopWindowAndBadges } from "../../hooks/useDesktopWindowAndBadges";
 import { createTopicPinMuteHandlers, type useTopicActions } from "../../hooks/useTopicActions";
@@ -129,7 +130,7 @@ type SidebarSlotProps = Pick<
 > & {
   onTogglePin: (t: Topic) => Promise<void>;
   onToggleMuteTopic: (t: Topic) => Promise<void>;
-  onOpenFriendChat: (deviceId: string) => Promise<boolean>;
+  onOpenFriendChat: (deviceId: string, sourceTopicId?: string) => Promise<boolean>;
   locateTopicRef: React.MutableRefObject<LocateSidebarTopic | null>;
 };
 
@@ -276,7 +277,7 @@ type SecondaryViewProps = Pick<
   onTogglePin: (t: Topic) => Promise<void>;
   onToggleMuteTopic: (t: Topic) => Promise<void>;
   openingFriendDeviceId: string | null;
-  onOpenFriendChat: (deviceId: string) => Promise<boolean>;
+  onOpenFriendChat: (deviceId: string, sourceTopicId?: string) => Promise<boolean>;
 };
 
 function AppKnowledgeSecondaryView({
@@ -637,12 +638,18 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
     if (prefs.sidebarCollapsed) prefs.setSidebarCollapsed(false);
     sidebarLocateRef.current?.(topic, mode);
   };
+  const [preferredThreadHint, setPreferredThreadHint] = useState<PreferredSocialThreadHint | null>(null);
+  const threadHintSeqRef = useRef(0);
   const { openFriendChat, openingDeviceId: openingFriendDeviceId } = useFriendChatOpener({
     L,
-    onOpened: async (tp, _requestHostId, isCurrent) => {
+    onOpened: async (tp, _requestHostId, isCurrent, sourceTopicId) => {
       workspace.updateKnownTopic(tp);
       await Promise.allSettled([workspace.refreshTopics(), extras.refreshGroups()]);
-      if (isCurrent()) nav.openTopicById(tp.id, tp);
+      if (!isCurrent()) return;
+      if (sourceTopicId) {
+        setPreferredThreadHint({ socialTopicId: tp.id, threadTopicId: sourceTopicId, seq: ++threadHintSeqRef.current });
+      }
+      nav.openTopicById(tp.id, tp);
     },
   });
   const { handleTogglePin, handleToggleMuteTopic } = createTopicPinMuteHandlers({
@@ -680,6 +687,7 @@ export function AppWorkspaceShell(props: AppWorkspaceShellProps) {
       onToggleMute={handleToggleMuteTopic}
       openingFriendDeviceId={openingFriendDeviceId}
       onOpenFriendChat={openFriendChat}
+      preferredSocialThreadHint={preferredThreadHint}
       onChatCanvasMounted={nav.reportChatCanvasMounted}
       windowFocused={windowState.windowFocused}
       socialRailVisible={!hideSocialRail}

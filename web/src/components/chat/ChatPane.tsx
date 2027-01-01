@@ -146,7 +146,7 @@ interface ChatPaneProps extends Partial<ChatTopbarTopicActions> {
   companionSnapshot?: CompanionSnapshot | null;
   friendsSnapshot?: FriendsSnapshot | null;
   openingFriendDeviceId?: string | null;
-  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
+  onOpenFriendChat?: (deviceId: string, sourceTopicId?: string) => void | Promise<unknown>;
   onTightenFriendPolicy?: (deviceId: string) => Promise<void>;
   groupCtx?: ChatGroupContext | null;
   onSwitchCompanionMainCat?: (agentId: string) => Promise<void>;

@@ -1,9 +1,21 @@
 import { Inbox, LayoutGrid, Users } from "lucide-react";
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import { api, groupIdFromTopic, isGroupTopic, type Agent, type Approval } from "../../lib/api";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, groupIdFromTopic, isFriendTopic, isGroupTopic, type Agent, type Approval, type Topic } from "../../lib/api";
 import { useFriendChatOpener } from "../../hooks/useFriendChatOpener";
-import { openFriendTopicIfHostActive, type FriendThreadPeer } from "../../lib/friendPrivacy";
+import {
+  extractFriendDeviceIdFromTopic,
+  openFriendTopicIfHostActive,
+  type FriendThreadPeer,
+} from "../../lib/friendPrivacy";
+import { buildGroupComposerAgents, buildGroupTimelineMentionAgents } from "../../lib/groupMentions";
 import { relayClient } from "../../lib/relayClient";
+import {
+  buildVirtualDirectFriendGroup,
+  isDirectFriendGroup,
+  isVirtualFriendDirectGroup,
+  resolveDirectFriendPeer,
+} from "../../lib/sidebarCatGroups";
+import { pushMobileTopicPath, resolveDirectSocialPeerDeviceId } from "../../lib/socialThreadPane";
 import type { LightboxOpenRequest, resolveLightboxGallery } from "../../lib/topicImages";
 import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { GlobalToast } from "../../ui/GlobalToast";
@@ -54,22 +66,103 @@ export function useMobileEvolutionDetail(
   return { target, setTarget, open };
 }
 
+export function useMobileActiveGroup(
+  activeTopic: Topic | undefined,
+  host: ReturnType<typeof useMobileHostSync>,
+  showToast: (msg: string) => void,
+  L: (zh: string, en: string) => string,
+) {
+  const myDeviceId = host.groupsSnapshot?.myDeviceId ?? host.friendsSnapshot?.deviceId ?? "";
+  const activeGroup = useMemo(() => {
+    const gid = groupIdFromTopic(activeTopic);
+    if (gid) return host.groupsSnapshot?.groups.find((g) => g.id === gid) ?? null;
+    if (activeTopic && isFriendTopic(activeTopic)) {
+      const peerId = extractFriendDeviceIdFromTopic(activeTopic);
+      return buildVirtualDirectFriendGroup({
+        topic: activeTopic,
+        friend: host.friendsSnapshot?.friends.find((f) => f.deviceId === peerId),
+        myDeviceId,
+        myName: host.friendsSnapshot?.profile.displayName,
+        myAvatar: host.friendsSnapshot?.profile.avatar,
+        localAgents: host.agents,
+        globalExposedCatIds: host.friendsSnapshot?.profile.exposedCatIds,
+      });
+    }
+    return null;
+  }, [activeTopic, host.groupsSnapshot, host.friendsSnapshot, host.agents, myDeviceId]);
+
+  const handleTightenGroupPolicy = useMemo(() => {
+    if (!activeGroup) return undefined;
+    if (isVirtualFriendDirectGroup(activeGroup)) {
+      const peerId = activeTopic ? extractFriendDeviceIdFromTopic(activeTopic) : "";
+      if (!peerId) return undefined;
+      return async () => {
+        const nextSnap = await api.updateFriend(peerId, { replyPolicy: "ask_before_send" });
+        host.setFriendsSnapshot(nextSnap);
+        showToast(L("已切回「发送前问我」", 'Switched to "Ask before sending"'));
+      };
+    }
+    const gid = activeGroup.id;
+    return async () => {
+      const updated = await api.updateGroup(gid, { wakePolicy: "confirm" });
+      host.setGroupsSnapshot((prev) =>
+        prev ? { ...prev, groups: prev.groups.map((g) => (g.id === updated.id ? updated : g)) } : prev,
+      );
+      showToast(L("已切回「每次先提示再运行」", 'Switched to "Ask before running"'));
+    };
+  }, [activeGroup, activeTopic, host.setGroupsSnapshot, host.setFriendsSnapshot, showToast, L]);
+
+  const activeGroupIsDirect = Boolean(activeGroup && isDirectFriendGroup(activeGroup, myDeviceId));
+  const directFriendDeviceId = useMemo(
+    () => resolveDirectSocialPeerDeviceId(activeTopic, activeGroup, myDeviceId),
+    [activeTopic, activeGroup, myDeviceId],
+  );
+  const activeTopicTitleOverride = useMemo(() => {
+    if (!activeGroup) return undefined;
+    const peer = resolveDirectFriendPeer(activeGroup, myDeviceId, host.friendsSnapshot?.friends);
+    return peer?.label || undefined;
+  }, [activeGroup, myDeviceId, host.friendsSnapshot?.friends]);
+  const mobileTimelineMentionAgents = useMemo(
+    () => (activeGroup ? buildGroupTimelineMentionAgents(activeGroup, myDeviceId, host.agents) : host.agents),
+    [activeGroup, myDeviceId, host.agents],
+  );
+  const mobileComposerAgents = useMemo(
+    () => (activeGroup ? buildGroupComposerAgents(activeGroup, myDeviceId, host.agents) : host.agents),
+    [activeGroup, myDeviceId, host.agents],
+  );
+
+  return {
+    activeGroup,
+    myDeviceId,
+    handleTightenGroupPolicy,
+    activeGroupIsDirect,
+    directFriendDeviceId,
+    activeTopicTitleOverride,
+    mobileTimelineMentionAgents,
+    mobileComposerAgents,
+  };
+}
+
 export function useMobileFriendChatOpener(opts: {
   host: ReturnType<typeof useMobileHostSync>;
-  openTopic: (topicId: string) => void;
+  selectTopic: (topicId: string) => void;
+  setTopicPath: React.Dispatch<React.SetStateAction<string[]>>;
   showToast: (msg: string) => void;
   L: (zh: string, en: string) => string;
 }) {
   return useFriendChatOpener({
     L: opts.L,
     onError: opts.showToast,
-    onOpened: (topic, requestHostId) => {
+    onOpened: (topic, requestHostId, _isCurrent, sourceTopicId) => {
       const opened = openFriendTopicIfHostActive({
         requestHostId,
         activeHostId: relayClient.getActiveHostId(),
         topic,
         setTopics: opts.host.setTopics,
-        selectTopic: opts.openTopic,
+        selectTopic: (tid) => {
+          opts.selectTopic(tid);
+          opts.setTopicPath((prev) => pushMobileTopicPath(prev, tid, sourceTopicId));
+        },
       });
       if (opened && isGroupTopic(topic)) {
         const gid = groupIdFromTopic(topic);
@@ -164,8 +257,9 @@ export interface MobileRelayOverlaysProps {
   onSelectRelated: MobileTopicSettingsSheetProps["onSelectTopic"];
   onSelectTopic: (tid: string, hostId?: string, focusMessageId?: string) => void;
   friendPeer?: FriendThreadPeer;
+  directFriendDeviceId?: string;
   openingFriendDeviceId?: string | null;
-  onOpenFriendChat?: (deviceId: string) => Promise<boolean>;
+  onOpenFriendChat?: (deviceId: string, sourceTopicId?: string) => Promise<boolean>;
 }
 
 export function MobileRelayOverlays(props: MobileRelayOverlaysProps) {
@@ -186,6 +280,7 @@ export function MobileRelayOverlays(props: MobileRelayOverlaysProps) {
         open={sheet === "topicSettings"} activeTopic={session.activeTopic} topics={host.topics}
         leadAgent={leadAgent} readyAgents={host.readyAgents} harnesses={host.harnesses} L={L}
         friendPeer={props.friendPeer}
+        directFriendDeviceId={props.directFriendDeviceId}
         openingFriend={Boolean(props.friendPeer?.kind === "friend" && props.openingFriendDeviceId === props.friendPeer.deviceId)}
         hostOnline={Boolean(host.activeHost?.online)}
         onOpenFriendChat={props.onOpenFriendChat}

@@ -6,11 +6,14 @@ import {
   SOCIAL_THREAD_WIDTH_SPEC,
   appendBringBackDraftText,
   buildSpawnedThreadTitle,
+  canMobileBackToTopic,
   collectDerivedPrivateTopics,
   countDerivedPrivateTopicsBySocialId,
   formatSourceMessageSnippet,
   getSocialThreadMaxWidth,
+  pushMobileTopicPath,
   resolveActiveThreadTopicId,
+  resolveDirectSocialPeerDeviceId,
   resolvePinnedThreadTopic,
   shouldCollapseSocialRailForThread,
 } from "../src/lib/socialThreadPane.ts";
@@ -63,6 +66,96 @@ test("collectDerivedPrivateTopics filters archived/social topics and sorts worki
   const counts = countDerivedPrivateTopicsBySocialId(topics);
   assert.deepEqual(counts.get(socialId), { count: 3, working: true });
   assert.deepEqual(counts.get("tp-group-2"), { count: 1, working: false });
+});
+
+test("1v1 direct chats unify friend-thread topics into derived private topics and mobile back stack", () => {
+  const directGroup = {
+    id: "grp-direct-felix",
+    topicId: "tp-1v1-felix",
+    name: "好友对话",
+    isDirect: true,
+    members: [
+      { groupId: "grp-direct-felix", deviceId: "dev-me", displayName: "政东", cats: [], online: true, joinedAt: "" },
+      { groupId: "grp-direct-felix", deviceId: "dev-felix", displayName: "Felix", cats: [], online: true, joinedAt: "" },
+    ],
+  };
+  const namedGroup = {
+    id: "grp-team",
+    topicId: "tp-group-team",
+    name: "三人讨论组",
+    isDirect: false,
+    members: [
+      ...directGroup.members,
+      { groupId: "grp-team", deviceId: "dev-yuki", displayName: "Yuki", cats: [], online: true, joinedAt: "" },
+    ],
+  };
+  const directTopic = makeTopic({ id: "tp-1v1-felix", externalKey: "clowder:group:grp-direct-felix" });
+  const p2pTopic = makeTopic({ id: "tp-p2p-felix", externalKey: "clowder:friend:dev-felix" });
+  const groupTopic = makeTopic({ id: "tp-group-team", externalKey: "clowder:group:grp-team" });
+
+  assert.equal(resolveDirectSocialPeerDeviceId(directTopic, directGroup, "dev-me"), "dev-felix");
+  assert.equal(resolveDirectSocialPeerDeviceId(p2pTopic, null, "dev-me"), "dev-felix");
+  assert.equal(resolveDirectSocialPeerDeviceId(groupTopic, namedGroup, "dev-me"), "");
+  assert.equal(resolveDirectSocialPeerDeviceId(makeTopic({ id: "tp-work" }), null, "dev-me"), "");
+
+  const felixThread = makeTopic({
+    id: "tp-ft-felix",
+    title: "内源优选PPT v5审阅",
+    externalKey: "clowder:friend-thread:dev-felix:ft_1",
+    status: "working",
+    lastActivityAt: "2027-01-01T11:00:00.000Z",
+  });
+  const felixArchivedThread = makeTopic({
+    id: "tp-ft-felix-old",
+    externalKey: "clowder:friend-thread:dev-felix:ft_old",
+    archived: true,
+  });
+  const yukiThread = makeTopic({
+    id: "tp-ft-yuki",
+    externalKey: "clowder:friend-thread:dev-yuki:ft_2",
+  });
+  const forkedSubtopic = makeTopic({
+    id: "tp-fork",
+    sourceTopicId: "tp-1v1-felix",
+    status: "idle",
+    lastActivityAt: "2027-01-01T12:00:00.000Z",
+  });
+  const bothMatched = makeTopic({
+    id: "tp-both",
+    sourceTopicId: "tp-1v1-felix",
+    externalKey: "clowder:friend-thread:dev-felix:ft_both",
+    status: "idle",
+    lastActivityAt: "2027-01-01T11:30:00.000Z",
+  });
+
+  const unified = collectDerivedPrivateTopics(
+    [directTopic, felixThread, felixArchivedThread, yukiThread, forkedSubtopic, bothMatched],
+    directTopic.id,
+    "dev-felix",
+  );
+  assert.deepEqual(
+    unified.map((t) => t.id),
+    ["tp-ft-felix", "tp-fork", "tp-both"],
+  );
+  // Multi-person groups without directFriendDeviceId do not pull in friend-thread topics.
+  assert.deepEqual(
+    collectDerivedPrivateTopics([groupTopic, felixThread, yukiThread], groupTopic.id, ""),
+    [],
+  );
+
+  // Mobile back-stack permits bidirectional return between 1v1 chat and its peer's friend-threads.
+  assert.equal(canMobileBackToTopic(directTopic, felixThread, [directGroup], "dev-me"), true);
+  assert.equal(canMobileBackToTopic(felixThread, directTopic, [directGroup], "dev-me"), true);
+  assert.equal(canMobileBackToTopic(p2pTopic, felixThread, [], "dev-me"), true);
+  assert.equal(canMobileBackToTopic(directTopic, yukiThread, [directGroup], "dev-me"), false);
+  assert.equal(canMobileBackToTopic(directTopic, felixArchivedThread, [directGroup], "dev-me"), false);
+  assert.equal(canMobileBackToTopic(forkedSubtopic, directTopic, [directGroup], "dev-me"), true);
+
+  // Mobile path stack preserves return stack from current topic without creating ping-pong loops.
+  assert.deepEqual(pushMobileTopicPath(["tp-ft-felix"], "tp-1v1-felix", "tp-ft-felix"), ["tp-ft-felix", "tp-1v1-felix"]);
+  assert.deepEqual(pushMobileTopicPath(["tp-ft-felix", "tp-1v1-felix"], "tp-ft-felix", "tp-1v1-felix"), ["tp-ft-felix"]);
+  assert.deepEqual(pushMobileTopicPath(["tp-other"], "tp-1v1-felix", "tp-ft-felix"), ["tp-1v1-felix"]);
+  assert.deepEqual(pushMobileTopicPath(["tp-ft-felix"], "tp-1v1-felix"), ["tp-1v1-felix"]);
 });
 
 test("resolveActiveThreadTopicId prefers valid remembered topic and falls back to first derived", () => {

@@ -283,7 +283,9 @@ export function GroupTopbarRight({
           title={
             privateThreadOpen
               ? L("收起本聊私有话题栏（仅自己可见）", "Hide private side topics")
-              : L("打开本聊私有话题栏（仅自己可见）", "Open private side topics (visible only to you)")
+              : isDirect
+                ? L("打开与该好友关联的私有话题与来信话题", "Open private side topics & friend threads")
+                : L("打开本聊私有话题栏（仅自己可见）", "Open private side topics (visible only to you)")
           }
           aria-pressed={privateThreadOpen}
           onClick={onTogglePrivateThread}

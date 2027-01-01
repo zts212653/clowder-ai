@@ -1,7 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, groupIdFromTopic, isFriendTopic, type Approval, type Topic } from "../../lib/api";
-import { extractFriendDeviceIdFromTopic, resolveFriendThreadPeer } from "../../lib/friendPrivacy";
-import { buildGroupComposerAgents, buildGroupTimelineMentionAgents } from "../../lib/groupMentions";
+import { type Approval } from "../../lib/api";
+import { resolveFriendThreadPeer } from "../../lib/friendPrivacy";
 import { I18nContext } from "../../lib/i18n";
 import { resolveTopicAttentionTargets } from "../../lib/inbox";
 import { groupTimelineItems } from "../../lib/messagePresentation";
@@ -9,14 +8,13 @@ import {
   buildMobileFriendSections,
   computeMobileFriendsBadge,
 } from "../../lib/mobileFriends";
-import {
-  buildVirtualDirectFriendGroup,
-  isDirectFriendGroup,
-  isVirtualFriendDirectGroup,
-  resolveDirectFriendPeer,
-} from "../../lib/sidebarCatGroups";
 import { relayClient } from "../../lib/relayClient";
 import { shouldOpenDevicesSheetOnBoot } from "../../lib/relayClientHelpers";
+import {
+  canMobileBackToTopic,
+  collectDerivedPrivateTopics,
+  pushMobileTopicPath,
+} from "../../lib/socialThreadPane";
 import { collectTopicImages, resolveLightboxGallery, type LightboxOpenRequest } from "../../lib/topicImages";
 import { computeTopicRelations } from "../../lib/topicTree";
 import { UIStyleContext } from "../../lib/uiStyle";
@@ -32,7 +30,13 @@ import { MobileChatsTab, type MobileChatsView } from "./MobileChatsTab";
 import { useMobileFilePreview } from "./MobileFilePreviewSheet";
 import { MobileHeader } from "./MobileHeader";
 import { MobileInboxTab } from "./MobileInboxSheet";
-import { MobileRelayOverlays, MobileTabBar, useMobileEvolutionDetail, useMobileFriendChatOpener } from "./MobileRelayOverlays";
+import {
+  MobileRelayOverlays,
+  MobileTabBar,
+  useMobileActiveGroup,
+  useMobileEvolutionDetail,
+  useMobileFriendChatOpener,
+} from "./MobileRelayOverlays";
 import { MobileTabLoadingFallback } from "./MobileTabChrome";
 import { MobileTimelineView } from "./MobileTimelineView";
 import {
@@ -236,6 +240,7 @@ interface MobileRelayMainBodyProps {
   myDeviceId?: string;
   activeGroupWakePolicy?: string;
   activeGroupIsDirect?: boolean;
+  directFriendDeviceId?: string;
   activeTopicTitleOverride?: string;
   onTightenGroupPolicy?: () => Promise<void>;
   composerFocused: boolean;
@@ -247,7 +252,7 @@ interface MobileRelayMainBodyProps {
   L: (zh: string, en: string) => string;
   onExitTopic: () => void;
   onOpenTopic: (tid: string, hostId?: string, focusMessageId?: string, focusTargetSeq?: number) => void;
-  onOpenFriendChat: (deviceId: string) => Promise<boolean>;
+  onOpenFriendChat: (deviceId: string, sourceTopicId?: string) => Promise<boolean>;
   openingFriendDeviceId: string | null;
   onOpenEvolution: (apr: Approval, opts?: EvolutionDetailOpenOptions) => void;
   onOpenSheet: (s: MobileSheet) => void;
@@ -268,11 +273,16 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
   const [chats, setChats] = useState<{ hostId: string; view: MobileChatsView }>({ hostId: "", view: {} });
   const relations = useMemo(() => p.inTopicView && session.activeTopic
     ? computeTopicRelations(session.activeTopic, host.topics) : [], [p.inTopicView, session.activeTopic, host.topics]);
+  const linkedTopicCount = useMemo(() => {
+    const childCount = relations.filter((r) => r.role === "child").length;
+    if (!p.inTopicView || !session.activeTopic || !p.directFriendDeviceId) return childCount;
+    return collectDerivedPrivateTopics(host.topics, session.activeTopic.id, p.directFriendDeviceId).length;
+  }, [relations, p.inTopicView, session.activeTopic, p.directFriendDeviceId, host.topics]);
   if (p.inTopicView) {
     return (
       <>
         <MobileHeader
-          backToParent={p.backToParent} childCount={relations.filter(r => r.role === "child").length}
+          backToParent={p.backToParent} childCount={linkedTopicCount}
           hasParent={relations.some(r => r.role === "parent")}
           activeHost={host.activeHost} hostCount={host.snap.hosts.length} activeTopic={session.activeTopic}
           topicTitleOverride={p.activeTopicTitleOverride} leadAgent={derived.leadAgent}
@@ -420,78 +430,6 @@ function MobileRelayMainBody(p: MobileRelayMainBodyProps) {
   );
 }
 
-function useMobileActiveGroup(
-  activeTopic: Topic | undefined,
-  host: ReturnType<typeof useMobileHostSync>,
-  showToast: (msg: string) => void,
-  L: (zh: string, en: string) => string,
-) {
-  const myDeviceId = host.groupsSnapshot?.myDeviceId ?? host.friendsSnapshot?.deviceId ?? "";
-  const activeGroup = useMemo(() => {
-    const gid = groupIdFromTopic(activeTopic);
-    if (gid) return host.groupsSnapshot?.groups.find((g) => g.id === gid) ?? null;
-    if (activeTopic && isFriendTopic(activeTopic)) {
-      const peerId = extractFriendDeviceIdFromTopic(activeTopic);
-      return buildVirtualDirectFriendGroup({
-        topic: activeTopic,
-        friend: host.friendsSnapshot?.friends.find((f) => f.deviceId === peerId),
-        myDeviceId,
-        myName: host.friendsSnapshot?.profile.displayName,
-        myAvatar: host.friendsSnapshot?.profile.avatar,
-        localAgents: host.agents,
-        globalExposedCatIds: host.friendsSnapshot?.profile.exposedCatIds,
-      });
-    }
-    return null;
-  }, [activeTopic, host.groupsSnapshot, host.friendsSnapshot, host.agents, myDeviceId]);
-
-  const handleTightenGroupPolicy = useMemo(() => {
-    if (!activeGroup) return undefined;
-    if (isVirtualFriendDirectGroup(activeGroup)) {
-      const peerId = activeTopic ? extractFriendDeviceIdFromTopic(activeTopic) : "";
-      if (!peerId) return undefined;
-      return async () => {
-        const nextSnap = await api.updateFriend(peerId, { replyPolicy: "ask_before_send" });
-        host.setFriendsSnapshot(nextSnap);
-        showToast(L("已切回「发送前问我」", 'Switched to "Ask before sending"'));
-      };
-    }
-    const gid = activeGroup.id;
-    return async () => {
-      const updated = await api.updateGroup(gid, { wakePolicy: "confirm" });
-      host.setGroupsSnapshot((prev) =>
-        prev ? { ...prev, groups: prev.groups.map((g) => (g.id === updated.id ? updated : g)) } : prev,
-      );
-      showToast(L("已切回「每次先提示再运行」", 'Switched to "Ask before running"'));
-    };
-  }, [activeGroup, activeTopic, host.setGroupsSnapshot, host.setFriendsSnapshot, showToast, L]);
-
-  const activeGroupIsDirect = Boolean(activeGroup && isDirectFriendGroup(activeGroup, myDeviceId));
-  const activeTopicTitleOverride = useMemo(() => {
-    if (!activeGroup) return undefined;
-    const peer = resolveDirectFriendPeer(activeGroup, myDeviceId, host.friendsSnapshot?.friends);
-    return peer?.label || undefined;
-  }, [activeGroup, myDeviceId, host.friendsSnapshot?.friends]);
-  const mobileTimelineMentionAgents = useMemo(
-    () => (activeGroup ? buildGroupTimelineMentionAgents(activeGroup, myDeviceId, host.agents) : host.agents),
-    [activeGroup, myDeviceId, host.agents],
-  );
-  const mobileComposerAgents = useMemo(
-    () => (activeGroup ? buildGroupComposerAgents(activeGroup, myDeviceId, host.agents) : host.agents),
-    [activeGroup, myDeviceId, host.agents],
-  );
-
-  return {
-    activeGroup,
-    myDeviceId,
-    handleTightenGroupPolicy,
-    activeGroupIsDirect,
-    activeTopicTitleOverride,
-    mobileTimelineMentionAgents,
-    mobileComposerAgents,
-  };
-}
-
 export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
   const [activeTab, setActiveTab] = useState<MobileTab>("chats");
   const [topicPath, setTopicPath] = useState<string[]>([]);
@@ -541,11 +479,25 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
     requestFocusMessage(session.activeTopic.id, attentionTargets[idx]);
   }, [session.activeTopic?.id, attentionTargets, requestFocusMessage]);
 
+  const derived = useMobileRelayDerived(host, session, timelineItems, lightboxImg);
+  const {
+    activeGroup, myDeviceId, handleTightenGroupPolicy, activeGroupIsDirect, directFriendDeviceId,
+    activeTopicTitleOverride, mobileTimelineMentionAgents, mobileComposerAgents,
+  } = useMobileActiveGroup(session.activeTopic, host, showToast, L);
+
   const selectMobileTopic = session.selectTopic;
-  // Back retraces a drill-down, but a direct list/search hit returns straight to the list.
+  // Back retraces a drill-down (parent-child or 1v1 <-> friend-thread), while direct list hits exit to the list.
   const parentId = topicPath.at(-2);
-  const backToParent = Boolean(parentId && topicPath.at(-1) === session.activeTopic?.id && parentId === session.activeTopic?.sourceTopicId &&
-    host.topics.some(t => t.id === parentId && !t.archived));
+  const backToParent = Boolean(
+    parentId &&
+    topicPath.at(-1) === session.activeTopic?.id &&
+    canMobileBackToTopic(
+      session.activeTopic,
+      host.topics.find((t) => t.id === parentId),
+      host.groupsSnapshot?.groups,
+      myDeviceId,
+    ),
+  );
   const exitTopic = () => {
     if (backToParent && parentId) {
       selectMobileTopic(parentId);
@@ -561,7 +513,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
     [selectMobileTopic, requestFocusMessage],
   );
   const { openFriendChat, openingDeviceId: openingFriendDeviceId } = useMobileFriendChatOpener({
-    host, openTopic: openTopicFullScreen, showToast, L,
+    host, selectTopic: selectMobileTopic, setTopicPath, showToast, L,
   });
 
   const { filePreview, handleOpenFilePreview } = useMobileFilePreview(session.activeTopic?.id, L, setSheet);
@@ -581,17 +533,6 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
     relayClient.wakeAndVerify();
     void host.loadActiveHostData();
   }, [host.loadActiveHostData]);
-
-  const derived = useMobileRelayDerived(host, session, timelineItems, lightboxImg);
-  const {
-    activeGroup,
-    myDeviceId,
-    handleTightenGroupPolicy,
-    activeGroupIsDirect,
-    activeTopicTitleOverride,
-    mobileTimelineMentionAgents,
-    mobileComposerAgents,
-  } = useMobileActiveGroup(session.activeTopic, host, showToast, L);
   const mobileTopicTitles = useMemo(() => new Map(host.topics.map((t) => [t.id, t.title])), [host.topics]);
   const mobileTopicLinkCtxValue = useMemo(
     () => ({
@@ -622,6 +563,7 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
                 myDeviceId={myDeviceId}
                 activeGroupWakePolicy={activeGroup?.wakePolicy}
                 activeGroupIsDirect={activeGroupIsDirect}
+                directFriendDeviceId={directFriendDeviceId}
                 activeTopicTitleOverride={activeTopicTitleOverride}
                 onTightenGroupPolicy={handleTightenGroupPolicy}
                 composerFocused={composerFocused} externalFillRequest={externalFillRequest}
@@ -658,11 +600,12 @@ export function MobileRelayApp({ initialPairError }: MobileRelayAppProps) {
                 setLightboxImg={setLightboxImg} handleOpenFilePreview={handleOpenFilePreview}
                 showToast={showToast} onSelectTopic={openTopicFullScreen}
                 friendPeer={derived.activeFriendPeer}
+                directFriendDeviceId={directFriendDeviceId}
                 openingFriendDeviceId={openingFriendDeviceId}
                 onOpenFriendChat={openFriendChat}
                 onSelectRelated={(tid, role) => {
                   selectMobileTopic(tid);
-                  if (role === "child") setTopicPath([...topicPath, tid]);
+                  if (role === "child") setTopicPath((prev) => pushMobileTopicPath(prev, tid, prev.at(-1)));
                   else if (role === "sibling") setTopicPath([...topicPath.slice(0, -1), tid]);
                   else setTopicPath(tid === parentId ? topicPath.slice(0, -1) : [tid]);
                 }}

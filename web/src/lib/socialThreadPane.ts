@@ -1,6 +1,13 @@
+import type { CatGroupView } from "./api/groups.ts";
 import type { Message, Topic } from "./api/topicsTypes.ts";
-import { isSocialChatTopic } from "./friendPrivacy.ts";
+import { isFriendTopic } from "./api/topicsTypes.ts";
+import {
+  extractFriendDeviceIdFromFriendThreadTopic,
+  extractFriendDeviceIdFromTopic,
+  isSocialChatTopic,
+} from "./friendPrivacy.ts";
 import { clampPaneWidth, type PaneWidthSpec } from "./paneWidth.ts";
+import { resolveDirectFriendPeer } from "./sidebarCatGroups.ts";
 import { compareActivityTimestampsDesc, getTopicActivityTimestamp } from "./topicFilter.ts";
 
 export type SocialThreadViewMode = "list" | "detail";
@@ -40,19 +47,79 @@ export function shouldCollapseSocialRailForThread(
 }
 
 /**
- * Collects non-archived private work topics spawned from a specific 1v1 or Cat Group topic,
- * ordered with active/attention topics and most recently active topics first.
+ * Resolves the peer friend device ID for a 1:1 direct chat (P2P `clowder:friend:*` or
+ * 2-person direct Cat Group). Returns "" for multi-person groups or non-social topics.
+ */
+export function resolveDirectSocialPeerDeviceId(
+  topic: Pick<Topic, "externalKey"> | null | undefined,
+  group: Pick<CatGroupView, "isDirect" | "name" | "members"> | null | undefined,
+  myDeviceId?: string,
+): string {
+  const directPeerId = group ? resolveDirectFriendPeer(group, myDeviceId)?.deviceId : "";
+  if (directPeerId) return directPeerId;
+  if (topic && isFriendTopic(topic)) {
+    return extractFriendDeviceIdFromTopic(topic);
+  }
+  return "";
+}
+
+/**
+ * Updates mobile `topicPath` when jumping to `targetId`. When `fromTopicId` matches the top of the
+ * stack, preserves a loop-free return stack (popping if `targetId` is already the previous entry);
+ * otherwise resets to a single-entry root stack `[targetId]`.
+ */
+export function pushMobileTopicPath(
+  prev: readonly string[],
+  targetId: string,
+  fromTopicId?: string,
+): string[] {
+  if (fromTopicId && prev.at(-1) === fromTopicId) {
+    return prev.at(-2) === targetId ? prev.slice(0, -1) : [...prev.filter((id) => id !== targetId), targetId];
+  }
+  return [targetId];
+}
+
+/**
+ * Reports whether mobile Back from `activeTopic` should pop to `parentTopic` instead of exiting
+ * to the conversation list: true for normal parent-child subtopics and bidirectional 1:1 ↔ friend-thread jumps.
+ */
+export function canMobileBackToTopic(
+  activeTopic: Pick<Topic, "id" | "sourceTopicId" | "externalKey"> | null | undefined,
+  parentTopic: Pick<Topic, "id" | "archived" | "externalKey"> | null | undefined,
+  groups: readonly Pick<CatGroupView, "id" | "topicId" | "isDirect" | "name" | "members">[] | undefined,
+  myDeviceId?: string,
+): boolean {
+  if (!activeTopic || !parentTopic || parentTopic.archived) return false;
+  if (parentTopic.id === activeTopic.sourceTopicId) return true;
+  const findGroup = (tp: Pick<Topic, "id">) => groups?.find((g) => g.topicId === tp.id) ?? null;
+  const activePeer = resolveDirectSocialPeerDeviceId(activeTopic, findGroup(activeTopic), myDeviceId);
+  if (activePeer && extractFriendDeviceIdFromFriendThreadTopic(parentTopic) === activePeer) return true;
+  const parentPeer = resolveDirectSocialPeerDeviceId(parentTopic, findGroup(parentTopic), myDeviceId);
+  if (parentPeer && extractFriendDeviceIdFromFriendThreadTopic(activeTopic) === parentPeer) return true;
+  return false;
+}
+
+/**
+ * Collects non-archived private work topics linked to a 1v1 or Cat Group topic:
+ * - manually spawned subtopics (`sourceTopicId === socialTopicId`)
+ * - for 1:1 direct chats, active cat-to-cat incoming thread topics from that peer (`directFriendDeviceId`)
+ * Ordered with active/working and most recently active topics first.
  */
 export function collectDerivedPrivateTopics(
   topics: readonly Topic[],
   socialTopicId: string,
+  directFriendDeviceId?: string,
 ): Topic[] {
   const cleanId = socialTopicId.trim();
-  if (!cleanId) return [];
+  const cleanPeerId = (directFriendDeviceId ?? "").trim();
+  if (!cleanId && !cleanPeerId) return [];
   const out: Topic[] = [];
   for (const t of topics) {
     if (t.archived || isSocialChatTopic(t)) continue;
-    if ((t.sourceTopicId ?? "").trim() === cleanId) out.push(t);
+    const isSpawnedChild = Boolean(cleanId) && (t.sourceTopicId ?? "").trim() === cleanId;
+    const isPeerFriendThread =
+      Boolean(cleanPeerId) && extractFriendDeviceIdFromFriendThreadTopic(t) === cleanPeerId;
+    if (isSpawnedChild || isPeerFriendThread) out.push(t);
   }
   out.sort((a, b) => {
     const aWorking = a.status === "working" ? 1 : 0;
