@@ -222,14 +222,12 @@ func adjustElapsedWindows(card QuotaCard, now time.Time) QuotaCard {
 	return out
 }
 
-func formatWindowSpan(secs int64) string {
+// FormatWindowSpan formats a quota window duration in canonical Chinese labels
+// (translated to English via localize.go when needed).
+func FormatWindowSpan(secs int64) string {
 	switch {
 	case secs <= 0:
-		return "Window"
-	case secs == 18000:
-		return "5 小时"
-	case secs == 604800:
-		return "7 天"
+		return "窗口"
 	case secs%86400 == 0:
 		return fmt.Sprintf("%d 天", secs/86400)
 	case secs%3600 == 0:

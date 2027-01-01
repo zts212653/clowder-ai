@@ -227,7 +227,7 @@ func parseKimiCodeUsageJSON(body []byte) ([]QuotaWindow, bool) {
 			d = l.Window
 		}
 		spanSecs := kimiWindowSpanSeconds(l.Window)
-		name := formatWindowSpan(spanSecs)
+		name := FormatWindowSpan(spanSecs)
 		if spanSecs == 30*86400 {
 			name = "月度"
 		}

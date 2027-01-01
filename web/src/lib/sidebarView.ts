@@ -32,152 +32,44 @@ export {
   type FolderVisibleWindow,
 } from "./sidebarFolderWindow.ts";
 
-export type TopicGroupBy = "none" | "project";
+export {
+  computeSidebarViewMenuPosition,
+  DEFAULT_SIDEBAR_VIEW_PREFS,
+  readCollapsedProjectIds,
+  readSidebarProjectOrder,
+  readSidebarViewPrefs,
+  SIDEBAR_VIEW_MENU_WIDTH,
+  SIDEBAR_VIEW_SUBMENU_WIDTH,
+  writeCollapsedProjectIds,
+  writeSidebarProjectOrder,
+  writeSidebarViewPrefs,
+  type SidebarViewMenuAnchorRect,
+  type SidebarViewMenuPosition,
+  type SidebarViewPrefs,
+  type TopicGroupBy,
+} from "./sidebarPrefs.ts";
 
-export interface SidebarViewPrefs {
-  groupBy: TopicGroupBy;
-  sortBy: TopicSortBy;
-  showHiddenSubtopics: boolean;
-}
-
-export const DEFAULT_SIDEBAR_VIEW_PREFS: SidebarViewPrefs = {
-  groupBy: "none",
-  sortBy: "activity",
-  showHiddenSubtopics: false,
-};
+export {
+  beginReorderAttempt,
+  canDragCrossGroupInProject,
+  canDragProjectGroups,
+  canDragUnitInZone,
+  collectReorderedTopicIdsForZone,
+  createReorderRollbackTracker,
+  mergeReorderedProjectOrder,
+  restoreTopicSortOrders,
+  settleReorderFailure,
+  settleReorderSuccess,
+  type ReorderRollbackTracker,
+} from "./sidebarReorder.ts";
 
 export const NO_PROJECT_GROUP_ID = "__none__";
 export const PROJECT_GROUP_MAX_NEST_DEPTH = 1;
 
-export const SIDEBAR_VIEW_MENU_WIDTH = 244;
-export const SIDEBAR_VIEW_SUBMENU_WIDTH = 152;
-const SIDEBAR_VIEW_SUBMENU_GAP = 6;
-const SIDEBAR_VIEW_POPOVER_GAP = 6;
-const SIDEBAR_VIEW_MARGIN_X = 8;
-const SIDEBAR_VIEW_MARGIN_Y = 12;
-
-export interface SidebarViewMenuAnchorRect {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-}
-
-export interface SidebarViewMenuPosition {
-  left: number;
-  top: number;
-  flipSubLeft: boolean;
-  subBelow: boolean;
-}
-
-/**
- * Anchors the sidebar view/filter popover directly beneath its trigger button
- * (right-aligned to the trigger so downward pointer motion lands on the
- * right-hand controls and cascading submenus). On sidebars narrower than the
- * popover, keeps the left edge aligned to the sidebar so it stays beneath the
- * trigger without covering the left NavRail.
- */
-export function computeSidebarViewMenuPosition(
-  anchor: SidebarViewMenuAnchorRect,
-  opts: {
-    menuWidth?: number;
-    menuHeight?: number;
-    sidebarLeft?: number | null;
-    viewportWidth: number;
-    viewportHeight: number;
-  },
-): SidebarViewMenuPosition {
-  const vw = Math.max(1, Math.round(opts.viewportWidth));
-  const vh = Math.max(1, Math.round(opts.viewportHeight));
-  const menuWidth =
-    opts.menuWidth && opts.menuWidth > 0 ? opts.menuWidth : SIDEBAR_VIEW_MENU_WIDTH;
-  const menuHeight =
-    opts.menuHeight && opts.menuHeight > 0 ? opts.menuHeight : 180;
-
-  const maxLeft = Math.max(SIDEBAR_VIEW_MARGIN_X, vw - menuWidth - SIDEBAR_VIEW_MARGIN_X);
-  const minLeft =
-    typeof opts.sidebarLeft === "number" && Number.isFinite(opts.sidebarLeft)
-      ? Math.max(SIDEBAR_VIEW_MARGIN_X, Math.min(Math.round(opts.sidebarLeft), maxLeft))
-      : SIDEBAR_VIEW_MARGIN_X;
-
-  const preferredLeft = Math.round(anchor.right - menuWidth);
-  const left = Math.max(minLeft, Math.min(preferredLeft, maxLeft));
-
-  const maxTop = Math.max(SIDEBAR_VIEW_MARGIN_Y, vh - menuHeight - SIDEBAR_VIEW_MARGIN_Y);
-  const preferredTop = Math.round(anchor.bottom + SIDEBAR_VIEW_POPOVER_GAP);
-  const top = Math.max(SIDEBAR_VIEW_MARGIN_Y, Math.min(preferredTop, maxTop));
-
-  const submenuFootprint = SIDEBAR_VIEW_SUBMENU_GAP + SIDEBAR_VIEW_SUBMENU_WIDTH;
-  const rightSpace = vw - SIDEBAR_VIEW_MARGIN_X - (left + menuWidth);
-  const leftSpace = left - SIDEBAR_VIEW_MARGIN_X;
-  const flipSubLeft = rightSpace < submenuFootprint && leftSpace >= submenuFootprint;
-
-  const subBelow = rightSpace < submenuFootprint && !flipSubLeft;
-  return { left, top, flipSubLeft, subBelow };
-}
-
-const VIEW_PREFS_STORAGE_KEY = "clowder.sidebarViewPrefs.v1";
-const PROJECT_ORDER_STORAGE_KEY = "clowder.sidebarProjectOrder.v1";
-const COLLAPSED_PROJECTS_STORAGE_KEY = "clowder.collapsedProjectIds.v1";
-
-export function readSidebarViewPrefs(): SidebarViewPrefs {
-  try {
-    const raw = window.localStorage.getItem(VIEW_PREFS_STORAGE_KEY);
-    if (!raw) return DEFAULT_SIDEBAR_VIEW_PREFS;
-    const parsed = JSON.parse(raw) as Partial<SidebarViewPrefs>;
-    const groupBy: TopicGroupBy = parsed.groupBy === "project" ? "project" : "none";
-    const sortBy: TopicSortBy =
-      parsed.sortBy === "created" || parsed.sortBy === "manual" ? parsed.sortBy : "activity";
-    return { groupBy, sortBy, showHiddenSubtopics: Boolean(parsed.showHiddenSubtopics) };
-  } catch {
-    return DEFAULT_SIDEBAR_VIEW_PREFS;
-  }
-}
-
-export function writeSidebarViewPrefs(prefs: SidebarViewPrefs): void {
-  try {
-    window.localStorage.setItem(VIEW_PREFS_STORAGE_KEY, JSON.stringify(prefs));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-export function readSidebarProjectOrder(): string[] {
-  try {
-    const raw = window.localStorage.getItem(PROJECT_ORDER_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((x): x is string => typeof x === "string" && x.trim() !== "")
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-export function writeSidebarProjectOrder(order: string[]): void {
-  try {
-    window.localStorage.setItem(PROJECT_ORDER_STORAGE_KEY, JSON.stringify(order));
-  } catch {
-    // ignore
-  }
-}
-
-export function readCollapsedProjectIds(): Record<string, boolean> {
-  try {
-    const raw = window.localStorage.getItem(COLLAPSED_PROJECTS_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
-  } catch {
-    return {};
-  }
-}
-
-export function writeCollapsedProjectIds(map: Record<string, boolean>): void {
-  try {
-    window.localStorage.setItem(COLLAPSED_PROJECTS_STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // ignore
-  }
+function pushToMap<T>(map: Map<string, T[]>, key: string, item: T): void {
+  const list = map.get(key);
+  if (list) list.push(item);
+  else map.set(key, [item]);
 }
 
 /**
@@ -201,7 +93,11 @@ export function applyProjectGroupToTopics(
 ): Topic[] {
   return list.map((t) =>
     getPrimaryProjectId(t) === project.id
-      ? { ...t, projects: project.id === NO_PROJECT_GROUP_ID ? t.projects : [project, ...t.projects.slice(1)], groupName: changes.get(t.id) ?? t.groupName }
+      ? {
+          ...t,
+          projects: project.id === NO_PROJECT_GROUP_ID ? t.projects : [project, ...t.projects.slice(1)],
+          groupName: changes.get(t.id) ?? t.groupName,
+        }
       : t,
   );
 }
@@ -287,27 +183,11 @@ export function findFolderUnreadSummary(
   projectId: string | null | undefined,
   groupName?: string,
 ): FolderUnreadSummary {
-  const targetId = projectId || NO_PROJECT_GROUP_ID;
-  const group = projectGroups.find((g) => g.id === targetId);
-  if (!group) {
-    return { unreadCount: 0, unreadTopicCount: 0, unreadTopicIds: [] };
-  }
-  if (groupName) {
-    const section = group.sections.find((s) => s.name === groupName);
-    if (!section) {
-      return { unreadCount: 0, unreadTopicCount: 0, unreadTopicIds: [] };
-    }
-    return {
-      unreadCount: section.unreadCount,
-      unreadTopicCount: section.unreadTopicCount,
-      unreadTopicIds: section.unreadTopicIds,
-    };
-  }
-  return {
-    unreadCount: group.unreadCount,
-    unreadTopicCount: group.unreadTopicCount,
-    unreadTopicIds: group.unreadTopicIds,
-  };
+  const group = projectGroups.find((g) => g.id === (projectId || NO_PROJECT_GROUP_ID));
+  const target = groupName ? group?.sections.find((s) => s.name === groupName) : group;
+  return target
+    ? { unreadCount: target.unreadCount, unreadTopicCount: target.unreadTopicCount, unreadTopicIds: target.unreadTopicIds }
+    : { unreadCount: 0, unreadTopicCount: 0, unreadTopicIds: [] };
 }
 
 /**
@@ -332,81 +212,6 @@ export function splitPinnedTopics(
 }
 
 /**
- * Restores only `sortOrder` from a prior snapshot while preserving concurrent SSE updates
- * to title, status, unread counts, and other fields.
- */
-export function restoreTopicSortOrders(
-  topics: Topic[],
-  prevSortOrderById: Map<string, number>,
-): Topic[] {
-  return [...topics]
-    .map((t) =>
-      prevSortOrderById.has(t.id) ? { ...t, sortOrder: prevSortOrderById.get(t.id)! } : t,
-    )
-    .sort((a, b) => compareTopicsBySort(a, b, "activity"));
-}
-
-export interface ReorderRollbackTracker {
-  latestSeq: number;
-  confirmedSeq: number;
-  baseline: Map<string, number> | null;
-}
-
-export function createReorderRollbackTracker(): ReorderRollbackTracker {
-  return { latestSeq: 0, confirmedSeq: 0, baseline: null };
-}
-
-export function beginReorderAttempt(
-  tracker: ReorderRollbackTracker,
-  currentTopics: Topic[],
-): number {
-  const seq = ++tracker.latestSeq;
-  if (!tracker.baseline) {
-    tracker.baseline = new Map(currentTopics.map((t) => [t.id, t.sortOrder ?? 0]));
-  } else {
-    for (const t of currentTopics) {
-      if (!tracker.baseline.has(t.id)) {
-        tracker.baseline.set(t.id, t.sortOrder ?? 0);
-      }
-    }
-  }
-  return seq;
-}
-
-export function settleReorderSuccess(
-  tracker: ReorderRollbackTracker,
-  seq: number,
-  savedTopics: Topic[],
-): boolean {
-  if (seq <= tracker.confirmedSeq) {
-    return false;
-  }
-  tracker.confirmedSeq = seq;
-  if (seq === tracker.latestSeq) {
-    tracker.baseline = null;
-    return true;
-  }
-  if (tracker.baseline) {
-    for (const t of savedTopics) {
-      tracker.baseline.set(t.id, t.sortOrder ?? 0);
-    }
-  }
-  return false;
-}
-
-export function settleReorderFailure(
-  tracker: ReorderRollbackTracker,
-  seq: number,
-): Map<string, number> | null {
-  if (seq !== tracker.latestSeq) {
-    return null;
-  }
-  const rollback = tracker.baseline;
-  tracker.baseline = null;
-  return rollback;
-}
-
-/**
  * Identifies pinned topics whose trimmed case-insensitive title collides with
  * another pinned topic so only colliding rows show an inline project disambiguator.
  */
@@ -414,10 +219,7 @@ export function collectDuplicatePinnedTitleIds(pinnedTopics: Topic[]): Set<strin
   const byTitle = new Map<string, string[]>();
   for (const t of pinnedTopics) {
     const normTitle = t.title.trim().toLowerCase();
-    if (!normTitle) continue;
-    const list = byTitle.get(normTitle);
-    if (list) list.push(t.id);
-    else byTitle.set(normTitle, [t.id]);
+    if (normTitle) pushToMap(byTitle, normTitle, t.id);
   }
   const dupIds = new Set<string>();
   for (const ids of byTitle.values()) {
@@ -434,16 +236,15 @@ export function formatPinnedOriginInfo(topic: Topic): {
   extraCount: number;
   tooltip: string;
 } {
+  const freeLabel = tr("自由话题", "Free Topics");
   const hasProject = topic.projects.length > 0 && Boolean(topic.projects[0]?.id);
-  const baseName = hasProject
-    ? topic.projects[0].name || topic.projects[0].id
-    : tr("自由话题", "Free Topics");
+  const baseName = hasProject ? topic.projects[0].name || topic.projects[0].id : freeLabel;
   const extraCount = hasProject ? Math.max(0, topic.projects.length - 1) : 0;
   const groupName = topic.groupName?.trim() || "";
   const label = groupName ? `${baseName} · ${groupName}` : baseName;
   const fullProjects = hasProject
     ? topic.projects.map((p) => p.name || p.id).join(" + ")
-    : tr("自由话题", "Free Topics");
+    : freeLabel;
   const tooltip = groupName ? `${fullProjects} · ${groupName}` : fullProjects;
   return { shortLabel: baseName, label, extraCount, tooltip };
 }
@@ -466,16 +267,9 @@ export function buildSidebarProjectGroups(
   for (const t of opts.pinnedTopics ?? []) {
     if (t.archived) continue;
     const pid = getPrimaryProjectId(t);
-    const pList = pinnedByProjectList.get(pid);
-    if (pList) pList.push(t);
-    else pinnedByProjectList.set(pid, [t]);
+    pushToMap(pinnedByProjectList, pid, t);
     const gname = t.groupName?.trim() || "";
-    if (gname) {
-      const skey = `${pid}::${gname}`;
-      const sList = pinnedBySectionList.get(skey);
-      if (sList) sList.push(t);
-      else pinnedBySectionList.set(skey, [t]);
-    }
+    if (gname) pushToMap(pinnedBySectionList, `${pid}::${gname}`, t);
   }
 
   for (const t of topics) {
@@ -603,75 +397,6 @@ export function buildSidebarProjectGroups(
   });
 
   return groups;
-}
-
-export function canDragProjectGroups(
-  view: Pick<SidebarViewPrefs, "groupBy">,
-  opts: { filterActive: boolean; query: string; archivedOnly: boolean },
-): boolean {
-  if (opts.filterActive || opts.archivedOnly || opts.query.trim() !== "") return false;
-  return view.groupBy === "project";
-}
-
-export const canDragCrossGroupInProject = canDragProjectGroups;
-
-export function canDragUnitInZone(
-  pinned: boolean,
-  view: Pick<SidebarViewPrefs, "sortBy">,
-  opts: { filterActive: boolean; query: string; archivedOnly: boolean },
-): boolean {
-  if (opts.filterActive || opts.archivedOnly || opts.query.trim() !== "") return false;
-  if (view.sortBy === "manual") return true;
-  return pinned;
-}
-
-/**
- * Flatten topic IDs from a reordered zone of SidebarTopUnits.
- * Pinned zones reorder `pinTopicIds`; unpinned zones reorder `allTopicIds`
- * (deduplicated so first-mounted branch anchors multi-tagged topics deterministically).
- */
-export function collectReorderedTopicIdsForZone(
-  reorderedUnits: SidebarTopUnit[],
-  pinnedZone: boolean,
-): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const unit of reorderedUnits) {
-    const ids = pinnedZone ? unit.pinTopicIds : unit.allTopicIds;
-    for (const id of ids) {
-      if (!seen.has(id)) {
-        seen.add(id);
-        out.push(id);
-      }
-    }
-  }
-  return out;
-}
-
-/**
- * Merge a reordered slice of visible project IDs into the persisted projectOrder array,
- * retaining any temporarily hidden/archived projects at their relative positions.
- */
-export function mergeReorderedProjectOrder(
-  prevOrder: string[],
-  visibleReorderedIds: string[],
-): string[] {
-  const visibleSet = new Set(visibleReorderedIds);
-  const out: string[] = [];
-  let cursor = 0;
-  for (const id of prevOrder) {
-    if (visibleSet.has(id)) {
-      if (cursor < visibleReorderedIds.length) {
-        out.push(visibleReorderedIds[cursor++]);
-      }
-    } else {
-      out.push(id);
-    }
-  }
-  while (cursor < visibleReorderedIds.length) {
-    out.push(visibleReorderedIds[cursor++]);
-  }
-  return out;
 }
 
 export function selectedGroupTopics(

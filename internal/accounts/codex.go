@@ -21,6 +21,7 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	clowderruntime "github.com/meow-club/clowder-ai-air/internal/runtime"
+	"github.com/meow-club/clowder-ai-air/internal/usage"
 )
 
 type codexAuthPayload struct {
@@ -442,7 +443,7 @@ func buildCodexQuotaResult(id codexIdentity, data codexWhamUsageResp, updatedAut
 
 func convertCodexWindow(w codexWhamWindow, now time.Time) QuotaWindow {
 	out := QuotaWindow{
-		Name:        formatWindowSpan(w.LimitWindowSeconds),
+		Name:        usage.FormatWindowSpan(w.LimitWindowSeconds),
 		UsedPercent: math.Min(100, math.Max(0, math.Round(w.UsedPercent*10)/10)),
 		SpanSeconds: w.LimitWindowSeconds,
 	}
@@ -454,23 +455,6 @@ func convertCodexWindow(w codexWhamWindow, now time.Time) QuotaWindow {
 		out.ResetsAt = &t
 	}
 	return out
-}
-
-func formatWindowSpan(secs int64) string {
-	switch {
-	case secs <= 0:
-		return "窗口"
-	case secs == 18000:
-		return "5 小时"
-	case secs == 604800:
-		return "7 天"
-	case secs%86400 == 0:
-		return fmt.Sprintf("%d 天", secs/86400)
-	case secs%3600 == 0:
-		return fmt.Sprintf("%d 小时", secs/3600)
-	default:
-		return fmt.Sprintf("%d 分钟", secs/60)
-	}
 }
 
 func decodeJWTClaims(tok string) map[string]any {
