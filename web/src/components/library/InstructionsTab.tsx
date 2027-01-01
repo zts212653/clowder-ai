@@ -229,11 +229,9 @@ function InstrAgentsSection({
     <>
       <div className="sec-head">
         <span>Agents</span>
-        <span className="sec-head-note">
-          {activeSetNames.length > 0
-            ? L(`正在读取 ${activeSetNames.join("、")}`, `Reading ${activeSetNames.join(", ")}`)
-            : L("当前所有指令集均已关闭", "All instruction sets are currently off")}
-        </span>
+        {activeSetNames.length === 0 && (
+          <span className="sec-head-note">{L("当前所有指令集均已关闭", "All instruction sets are currently off")}</span>
+        )}
         <span className="sec-head-note is-end">{L("只写标记块之间，保留你手写的内容", "Writes inside marker blocks only; preserves your edits")}</span>
       </div>
 
@@ -345,8 +343,6 @@ function InstructionsSetsCard({
   const [confirmRemoveSetId, setConfirmRemoveSetId] = useState<string | null>(null);
   const [confirmResetSetId, setConfirmResetSetId] = useState<string | null>(null);
 
-  const isMac =
-    typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const builtinSummaries = new Map(
     (data.builtinInstrTemplates ?? []).map((tpl) => [tpl.id, L(tpl.summary, tpl.summaryEn || tpl.summary)]),
   );
@@ -355,7 +351,6 @@ function InstructionsSetsCard({
     <div className="lib-card">
       <div className="sec-head">
         <span>{L("共享指令", "Shared Instructions")}</span>
-        <span className="sec-head-note">Markdown · {isMac ? "⌘S" : "Ctrl+S"}</span>
         <span className="sec-head-actions">
           <button type="button" className="btn ghost btn-sm" disabled={addingSet} onClick={() => setAddingSet(true)}>
             <Plus size={13} />

@@ -161,14 +161,8 @@ function CLIInstalledRightControl({
       </button>
     );
   }
-  if (c.latest && c.version) {
-    return (
-      <span className="cli-status-ok">
-        <Check size={12} />
-        <span>{L("已最新", "Up to date")}</span>
-      </span>
-    );
-  }
+  // Up to date is the normal case; only rows that need something say so.
+  if (c.latest && c.version) return null;
   if (c.command) {
     return (
       <button

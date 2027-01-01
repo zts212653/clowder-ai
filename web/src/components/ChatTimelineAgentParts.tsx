@@ -250,8 +250,8 @@ function AgentProcessFoldRegion({
   const summaryText = open
     ? `${L(`收起过程 · ${segment.stepCount} 步`, `Hide process · ${segment.stepCount} steps`)}${tools}`
     : segment.earlierStreaming
-      ? `${L(`已折叠前序 ${segment.stepCount} 步过程`, `Collapsed ${segment.stepCount} earlier steps`)}${tools}`
-      : `${L(`已折叠 ${segment.stepCount} 步过程`, `Collapsed ${segment.stepCount} steps`)}${tools}`;
+      ? `${L(`前序 ${segment.stepCount} 步过程`, `${segment.stepCount} earlier steps`)}${tools}`
+      : `${L(`${segment.stepCount} 步过程`, `${segment.stepCount} steps`)}${tools}`;
 
   return (
     <div className="msg-process-fold">

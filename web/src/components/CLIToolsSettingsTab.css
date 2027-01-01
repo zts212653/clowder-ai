@@ -228,15 +228,6 @@
   flex-shrink: 0;
 }
 
-.cli-status-ok {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--text-sm);
-  color: var(--ink-2);
-  white-space: nowrap;
-}
-
 .cli-status-muted {
   font-size: var(--text-sm);
   color: var(--ink-2);

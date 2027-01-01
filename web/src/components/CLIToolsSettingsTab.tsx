@@ -99,7 +99,7 @@ function CLIToolsHeaderActions({
   return (
     <>
       <button
-        type="button" className="btn ghost btn-sm" disabled={savingAuto}
+        type="button" className={`btn ghost btn-sm${autoCheck ? " is-hover-only" : ""}`} disabled={savingAuto}
         title={L("开启后后台每 15 分钟静默检测本机 CLI 新版本，仅提醒不自动升级", "Silently checks local CLIs for updates every 15 minutes (notifies only, never auto-upgrades)")}
         onClick={onToggleAuto}
       >
@@ -182,8 +182,7 @@ function CLIToolsListSections({
   return (
     <>
       <div className="sec-head">
-        <span>{L(`已安装（${vm.installed.length}）`, `Installed (${vm.installed.length})`)}</span>
-        <span className="sec-head-note">{L("点击条目查看路径与升级命令", "Click a row to view path and upgrade command")}</span>
+        <span>{L("已安装", "Installed")}</span>
       </div>
 
       {vm.installed.length > 0 ? (
@@ -210,7 +209,7 @@ function CLIToolsListSections({
         <>
           <button type="button" className="sec-head cli-missing-toggle" aria-expanded={vm.isMissingExpanded} onClick={() => setShowMissing((v) => !v)}>
             <ChevronDown size={12} className={`cli-missing-chev${vm.isMissingExpanded ? " is-open" : ""}`} />
-            <span>{L(`未安装（${vm.missing.length}）`, `Not installed (${vm.missing.length})`)}</span>
+            <span>{L("未安装", "Not installed")}</span>
           </button>
 
           {vm.isMissingExpanded && (
