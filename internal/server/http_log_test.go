@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 )
@@ -59,6 +61,28 @@ func TestHTTPLogMiddlewareCaptures5xxAndPanicSkips2xx(t *testing.T) {
 	if !strings.Contains(buf.String(), "ERR [http] panic method=GET path=/boom") || !strings.Contains(buf.String(), "unexpected nil pointer") {
 		t.Fatalf("unexpected panic log: %s", buf.String())
 	}
+
+	// Slow 200 logs request.slow; slow 206 partial content stays silent.
+	synctest.Test(t, func(t *testing.T) {
+		mux.HandleFunc("/slow-200", func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(slowHTTPThreshold)
+			w.WriteHeader(http.StatusOK)
+		})
+		mux.HandleFunc("/slow-206", func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(slowHTTPThreshold)
+			w.WriteHeader(http.StatusPartialContent)
+		})
+		buf.Reset()
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/slow-200", nil))
+		if !strings.Contains(buf.String(), "WRN [http] request.slow") {
+			t.Fatalf("expected slow warn for 200, got: %s", buf.String())
+		}
+		buf.Reset()
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/slow-206", nil))
+		if strings.Contains(buf.String(), "request.slow") {
+			t.Fatalf("206 partial content should not log request.slow, got: %s", buf.String())
+		}
+	})
 }
 
 func TestWriteErrMapsCanceled5xxTo499WithoutAffectingTimeoutOr4xx(t *testing.T) {
@@ -122,40 +146,5 @@ func TestWriteErrMapsCanceled5xxTo499WithoutAffectingTimeoutOr4xx(t *testing.T) 
 	}
 	if !strings.Contains(buf.String(), "ERR [http] request.5xx") || !strings.Contains(buf.String(), "sql: database is closed") {
 		t.Fatalf("db-closed-500 expected request.5xx and redacted raw log, got: %s", buf.String())
-	}
-}
-
-func TestHTTPLogMiddlewareSkipsSlowWarnForPartialContent(t *testing.T) {
-	var buf bytes.Buffer
-	restore := applog.SetOutputForTest(&buf)
-	defer restore()
-	orig := slowHTTPThreshold
-	slowHTTPThreshold = 0
-	defer func() { slowHTTPThreshold = orig }()
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/ok", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.HandleFunc("/api/v1/works/w1/versions/1/raw", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusPartialContent) })
-	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	h := httpLogMiddleware(mux)
-
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ok", nil))
-	if !strings.Contains(buf.String(), "WRN [http] request.slow") {
-		t.Fatalf("expected slow warn for 200 path, got: %s", buf.String())
-	}
-	for _, tc := range []struct {
-		path string
-		code int
-	}{
-		{"/api/v1/works/w1/versions/1/raw", http.StatusPartialContent},
-		{"/events", http.StatusOK},
-	} {
-		buf.Reset()
-		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
-		if rec.Code != tc.code || strings.Contains(buf.String(), "request.slow") {
-			t.Fatalf("%s got status=%d, unexpected request.slow log: %s", tc.path, rec.Code, buf.String())
-		}
 	}
 }

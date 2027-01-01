@@ -14,9 +14,10 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 )
 
-var slowHTTPThreshold = 5 * time.Second
-
-const maxCapturedErrBytes = 256
+const (
+	slowHTTPThreshold   = 5 * time.Second
+	maxCapturedErrBytes = 256
+)
 
 type rawResponseWriterCtxKey struct{}
 
