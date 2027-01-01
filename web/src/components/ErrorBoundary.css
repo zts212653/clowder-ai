@@ -15,15 +15,15 @@
   background: var(--paper);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-island);
-  padding: 28px 28px 24px;
+  padding: 24px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .crash-title {
   margin: 0;
-  font-size: 1.21429rem;
+  font-size: var(--text-lg);
   font-weight: 600;
   color: var(--ink-strong);
   letter-spacing: -0.01em;
@@ -31,18 +31,18 @@
 
 .crash-desc {
   margin: 0;
-  font-size: 0.96429rem;
-  line-height: 1.6;
+  font-size: var(--text-md);
+  line-height: 1.5;
   color: var(--ink-2);
 }
 
 .crash-summary {
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: var(--r-sm);
   background: var(--danger-tint);
   color: var(--danger);
   font-family: var(--font-code);
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   line-height: 1.5;
   word-break: break-word;
   user-select: text;
@@ -64,7 +64,7 @@
 
 .crash-details-toggle {
   cursor: pointer;
-  font-size: 0.89286rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   user-select: none;
 }
@@ -74,7 +74,7 @@
 }
 
 .crash-pre {
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   padding: 12px;
   max-height: 260px;
   overflow: auto;
@@ -82,7 +82,7 @@
   background: var(--subtle);
   color: var(--ink-2);
   font-family: var(--font-code);
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;

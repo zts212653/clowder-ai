@@ -13,7 +13,7 @@
   flex: 1;
   min-width: 0;
   height: 4px;
-  border-radius: 99px;
+  border-radius: 999px;
   background: var(--hairline);
 }
 
@@ -24,13 +24,13 @@
 .quota-bar-clip {
   position: absolute;
   inset: 0;
-  border-radius: 99px;
+  border-radius: 999px;
   overflow: hidden;
 }
 
 .quota-bar-fill {
   height: 100%;
-  border-radius: 99px;
+  border-radius: 999px;
   transition: width 0.25s ease;
 }
 
@@ -52,7 +52,7 @@
   width: 10px;
   height: 10px;
   transform: translate(-50%, -50%);
-  border-radius: 99px;
+  border-radius: 999px;
   background: var(--quota-bar-halo, var(--paper));
   border: 2px solid var(--ink-2);
   transition: left 0.25s ease, border-color 0.2s ease;

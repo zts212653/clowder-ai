@@ -770,7 +770,7 @@
   right: -2px;
   width: 5px;
   height: 5px;
-  border-radius: 99px;
+  border-radius: 999px;
   background: var(--blue);
   box-shadow: 0 0 0 1.5px var(--elevated);
 }
@@ -848,7 +848,7 @@
 }
 
 .custom-pop-sec {
-  padding: 4px 8px 4px;
+  padding: 4px 8px;
   font-size: var(--text-xs);
   font-weight: 500;
   color: var(--ink-3);
@@ -874,7 +874,7 @@
   min-width: 0;
   min-height: 30px;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   gap: 8px;

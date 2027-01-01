@@ -3,7 +3,7 @@
 .sf-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   border: 1px solid transparent;
   min-width: 0;
   max-width: 100%;
@@ -49,7 +49,7 @@
 }
 
 .sf-trigger-sub {
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-weight: 400;
   color: var(--ink-3);
   overflow: hidden;
@@ -111,11 +111,11 @@
 /* Variant: filter (toolbar filter capsule) */
 .sf-trigger.is-filter {
   min-height: 26px;
-  padding: 0 7px 0 9px;
-  border-radius: 6px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
   background: var(--card);
   box-shadow: var(--card-shadow);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   font-weight: 400;
   color: var(--ink-2);
   max-width: 196px;
@@ -139,7 +139,7 @@
   box-shadow: none;
   color: var(--blue);
   font-weight: 500;
-  padding-right: 5px;
+  padding-right: 6px;
 }
 
 .sf-trigger.is-filter.is-filtered:hover:not(:disabled) {
@@ -155,12 +155,12 @@
 /* Variant: inset (Apple inset-row sibling of NumberField is-inset) */
 .sf-trigger.is-inset {
   min-height: 28px;
-  padding: 0 7px 0 9px;
+  padding: 0 8px;
   margin-right: -4px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: transparent;
   box-shadow: none;
-  font-size: 0.89286rem;
+  font-size: var(--text-md);
   font-weight: 500;
   color: var(--ink-strong);
   max-width: 240px;
@@ -188,11 +188,11 @@
 /* Variant: action (lightweight inline adder like "+ 工作区项目…") */
 .sf-trigger.is-action {
   min-height: 26px;
-  padding: 0 7px 0 9px;
-  border-radius: 6px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
   background: var(--subtle);
   box-shadow: inset 0 0 0 1px var(--hairline);
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   font-weight: 400;
   color: var(--ink-2);
   max-width: 180px;
@@ -213,11 +213,11 @@
 /* Variant: field (recessed form input for modals & cards) */
 .sf-trigger.is-field {
   min-height: 32px;
-  padding: 0 9px 0 10px;
-  border-radius: 8px;
+  padding: 0 8px 0 12px;
+  border-radius: var(--r-sm);
   background: var(--subtle);
   box-shadow: inset 0 0 0 1px var(--hairline);
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   font-weight: 500;
   color: var(--ink-strong);
 }
@@ -237,7 +237,7 @@
   position: fixed;
   z-index: 110;
   max-width: min(320px, calc(100vw - 16px));
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--elevated);
   box-shadow: var(--shadow-pop);
   display: flex;
@@ -247,18 +247,18 @@
 }
 
 .sf-footer {
-  padding: 8px 10px 10px;
+  padding: 8px 12px;
   border-top: 1px solid var(--hairline);
   flex-shrink: 0;
 }
 
 .sf-search {
   height: 34px;
-  padding: 0 9px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--hairline);
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   color: var(--ink-3);
   flex-shrink: 0;
 }
@@ -278,7 +278,7 @@
   border: none;
   outline: none;
   background: transparent;
-  font-size: 0.89286rem;
+  font-size: var(--text-md);
   color: var(--ink-strong);
   caret-color: var(--blue);
   padding: 0;
@@ -306,10 +306,12 @@
 
 .sf-kbd {
   font-family: var(--font-code);
-  font-size: 0.71429rem;
+  font-size: var(--text-xs);
   padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
   height: 16px;
-  line-height: 16px;
+  line-height: 1.25;
   border-radius: 4px;
   background: var(--subtle);
   color: var(--ink-3);
@@ -324,20 +326,20 @@
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .sf-opt {
   width: 100%;
   min-height: 30px;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   text-align: left;
-  font-size: 0.89286rem;
+  font-size: var(--text-md);
   color: var(--ink);
   flex-shrink: 0;
 }
@@ -376,7 +378,7 @@
 
 .sf-opt-meta {
   font-family: var(--font-code);
-  font-size: 0.78571rem;
+  font-size: var(--text-xs);
   font-weight: 400;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
@@ -393,8 +395,8 @@
 }
 
 .sf-empty {
-  padding: 14px 10px;
+  padding: 12px;
   text-align: center;
-  font-size: 0.85714rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
 }
