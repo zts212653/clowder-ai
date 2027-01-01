@@ -2,6 +2,7 @@ import { Check, UserPlus } from "lucide-react";
 import type { CatGroupMember, CatGroupView, FriendView } from "../../lib/api";
 import { resolveGroupMemberOwnerTags } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
+import { friendsOnlineFirst, groupMembersOnlineFirst } from "../../lib/socialPresence";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 import { OwnerCatsRow } from "../../ui/OwnerCats";
 
@@ -157,7 +158,7 @@ export function GroupMembersDrawerSection({
 
       {!isDirect && inviteOpen && invitableFriends.length > 0 && (
         <div className="m-bs-group">
-          {invitableFriends.map((f, idx) => {
+          {friendsOnlineFirst(invitableFriends).map((f, idx) => {
             const picked = Boolean(pickedInvite[f.deviceId]);
             return (
               <div key={f.deviceId}>
@@ -196,7 +197,7 @@ export function GroupMembersDrawerSection({
       )}
 
       <div className="m-bs-group">
-        {group.members.map((m, idx) => {
+        {groupMembersOnlineFirst(group.members, myDeviceId).map((m, idx) => {
           const isMe = m.deviceId === myDeviceId;
           const isMemberOwner = Boolean(ownerId && m.deviceId === ownerId);
           const label = ownerTags.get(m.deviceId.trim()) ?? (m.displayName || m.deviceId.slice(0, 8));

@@ -481,7 +481,7 @@ export function useComposerCompletion(args: UseComposerCompletionArgs) {
   } = args;
   const { presets } = useUIStyle();
   const { L } = useI18n();
-  const [activeIdx, setActiveIdx] = useState(0);
+  const [highlight, setHighlight] = useState<number | string>(0);
   const popoverRef = useRef<HTMLDivElement>(null);
 
   const { triggerKey, effectiveTrigger, setDismissedKey } = useCompletionTriggerState(
@@ -517,7 +517,16 @@ export function useComposerCompletion(args: UseComposerCompletionArgs) {
     mentionCandidates.length > 0 ? "mention" : hashCandidates.length > 0 ? "hash" : null;
   const activeCount =
     activeKind === "mention" ? mentionCandidates.length : activeKind === "hash" ? hashCandidates.length : 0;
-  const safeActiveIdx = activeCount > 0 ? Math.min(activeIdx, activeCount - 1) : 0;
+  // Presence can move a highlighted group member or cat while the menu is open.
+  const indexOf = (value: number | string) =>
+    typeof value === "number" ? value : Math.max(0, mentionCandidates.findIndex((item) => item.id === value));
+  const safeActiveIdx = activeCount > 0 ? Math.min(indexOf(highlight), activeCount - 1) : 0;
+  const setActiveIdx = (next: number | ((index: number) => number)) => {
+    setHighlight((prev) => {
+      const index = typeof next === "function" ? next(indexOf(prev)) : next;
+      return isCatGroup && activeKind === "mention" ? mentionCandidates[index]?.id ?? 0 : index;
+    });
+  };
   const showUnmatchedMentionHint =
     effectiveTrigger?.kind === "mention" &&
     mentionQuery !== null &&
@@ -525,7 +534,7 @@ export function useComposerCompletion(args: UseComposerCompletionArgs) {
     mentionCandidates.length === 0;
 
   useEffect(() => {
-    setActiveIdx(0);
+    setHighlight(0);
   }, [effectiveTrigger?.kind, effectiveTrigger?.start, effectiveTrigger?.query]);
 
   useEffect(() => {

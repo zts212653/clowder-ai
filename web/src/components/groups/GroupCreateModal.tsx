@@ -8,6 +8,7 @@ import {
   type FriendView,
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import { friendsOnlineFirst } from "../../lib/socialPresence";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { HumanAvatar } from "../../ui/HumanAvatar";
 import { CatPeek, OnlineDot } from "../../ui/OwnerCats";
@@ -46,7 +47,7 @@ function GroupFriendPickList({
   }
   return (
     <>
-      {candidates.map((f) => {
+      {friendsOnlineFirst(candidates).map((f) => {
         const picked = Boolean(pickedFriends[f.deviceId]);
         const online = f.status !== "offline";
         return (

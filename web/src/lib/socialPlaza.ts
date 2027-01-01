@@ -12,6 +12,7 @@ import {
   type SocialStateView,
 } from "./api.ts";
 import { countUnicodeRunes } from "./friendPrivacy.ts";
+import { friendsOnlineFirst } from "./socialPresence.ts";
 import { fetchCached, setCached, VIEW_CACHE_KEYS } from "./viewCache.ts";
 
 export type SocialPlazaMode = "plaza" | "friends_only" | "loading";
@@ -324,13 +325,14 @@ export function filterCirclesByQuery(
 
 export function filterFriendsByQuery(friends: FriendView[], query: string): FriendView[] {
   const q = query.trim().toLowerCase();
-  if (!q) return friends;
-  return friends.filter(
+  if (!q) return friendsOnlineFirst(friends);
+  const matches = friends.filter(
     (f) =>
       f.name.toLowerCase().includes(q) ||
       (f.deviceName ?? "").toLowerCase().includes(q) ||
       f.friendId.toLowerCase().includes(q),
   );
+  return friendsOnlineFirst(matches);
 }
 
 export function parseSocialTagsInput(raw: string): string[] {

@@ -1,5 +1,6 @@
 import { groupCatToAgent, type Agent, type CatGroupMember, type CatGroupView } from "./api.ts";
 import { ALL_GROUP_MENTION_TOKENS } from "./composerHighlight.ts";
+import { groupMembersOnlineFirst } from "./socialPresence.ts";
 
 export const GROUP_REMOTE_CAT_ID_PREFIX = "group-cat:";
 export const GROUP_HUMAN_ID_PREFIX = "group-human:";
@@ -129,6 +130,15 @@ export function buildGroupComposerAgents(
   localAgents: readonly Agent[],
 ): Agent[] {
   const myId = myDeviceId.trim();
+  return buildScopedAgents(group, myId, localAgents, groupMembersOnlineFirst(group.members, myId));
+}
+
+function buildScopedAgents(
+  group: CatGroupView,
+  myId: string,
+  localAgents: readonly Agent[],
+  displayMembers: readonly CatGroupMember[],
+): Agent[] {
   const isDirect = Boolean(group.isDirect);
   const myCatSet = new Set(group.myCatIds.map((id) => id.trim()).filter(Boolean));
   const localById = new Map(localAgents.map((a) => [a.id, a]));
@@ -162,7 +172,7 @@ export function buildGroupComposerAgents(
   const out: Agent[] = [];
 
   if (!isDirect) {
-    for (const m of group.members) {
+    for (const m of displayMembers) {
       const dev = m.deviceId.trim();
       if (!dev || dev === myId) continue;
       const owner = ownerTags.get(dev) ?? ((m.displayName || "").trim() || dev.slice(0, 8));
@@ -202,7 +212,7 @@ export function buildGroupComposerAgents(
     });
   }
 
-  for (const m of group.members) {
+  for (const m of displayMembers) {
     if (m.deviceId === myId) continue;
     const owner = ownerTags.get(m.deviceId.trim()) ?? ((m.displayName || "").trim() || m.deviceId.slice(0, 8));
     for (const c of m.cats) {
@@ -254,7 +264,7 @@ export function buildGroupTimelineMentionAgents(
   localAgents: readonly Agent[],
 ): Agent[] {
   const myId = myDeviceId.trim();
-  const scoped = buildGroupComposerAgents(group, myId, localAgents);
+  const scoped = buildScopedAgents(group, myId, localAgents, group.members);
   const includedIds = new Set(scoped.map((a) => a.id));
   const ownerTags = resolveGroupMemberOwnerTags(group.members);
   const myOwner = ownerTags.get(myId) ?? "";

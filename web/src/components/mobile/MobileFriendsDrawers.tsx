@@ -19,6 +19,7 @@ import {
   type FriendView,
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import { friendsOnlineFirst } from "../../lib/socialPresence";
 import {
   isDirectFriendGroup,
   resolveDirectFriendPeer,
@@ -640,7 +641,7 @@ export function MobileCreateGroupDrawer({
         </div>
       ) : (
         <div className="m-bs-group">
-          {friends.map((f, idx) => {
+          {friendsOnlineFirst(friends).map((f, idx) => {
             const picked = Boolean(pickedFriends[f.deviceId]);
             return (
               <div key={f.deviceId}>

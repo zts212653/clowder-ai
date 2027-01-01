@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CatGroupCat, CatGroupView, FriendView } from "../../lib/api";
 import { formatGroupHumanMentionHandle, resolveGroupMemberOwnerTags } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
+import { groupMembersOnlineFirst } from "../../lib/socialPresence";
 import { isImeComposing } from "../../lib/ime";
 import {
   isDirectFriendGroup,
@@ -186,7 +187,7 @@ export function GroupTopbarRight({
   const isWakeAll = !isDirect && group.wakePolicy === "all";
   const ownerTags = resolveGroupMemberOwnerTags(group.members);
   const ownerId = isDirect ? "" : (group.ownerDeviceId?.trim() ?? "");
-  const people: TopbarPerson[] = group.members.map((m) => {
+  const people: TopbarPerson[] = groupMembersOnlineFirst(group.members, myDeviceId).map((m) => {
     const name = ownerTags.get(m.deviceId.trim()) ?? (m.displayName || m.deviceId.slice(0, 8));
     const isMe = m.deviceId === myDeviceId;
     return {

@@ -18,6 +18,9 @@ import {
   getFriendsNavBadgeCount,
   shouldShowFriendsNavDot,
 } from "../src/lib/navRail.ts";
+import { buildGroupComposerAgents, buildGroupTimelineMentionAgents } from "../src/lib/groupMentions.ts";
+import { filterFriendsByQuery } from "../src/lib/socialPlaza.ts";
+import { groupMembersOnlineFirst } from "../src/lib/socialPresence.ts";
 import { makeTopic } from "./_helpers.ts";
 
 function makeFriend(overrides: Partial<FriendView> = {}): FriendView {
@@ -61,6 +64,51 @@ function makeGroup(overrides: Partial<CatGroupView> = {}): CatGroupView {
     ...overrides,
   };
 }
+
+test("friend directories keep LAN and relay together before offline matches without changing the snapshot", () => {
+  const friends = [
+    makeFriend({ name: "team-a", status: "offline" }),
+    makeFriend({ name: "team-b", status: "relay" }),
+    makeFriend({ name: "team-c", status: "lan" }),
+    makeFriend({ name: "team-d", status: "offline" }),
+    makeFriend({ name: "other", status: "relay" }),
+  ];
+  Object.freeze(friends);
+  for (const list of [filterFriendsByQuery, (fs: FriendView[], q: string) => filterMobileFriends(fs, q, false)]) {
+    assert.deepEqual(list(friends, "team").map((f) => f.name), ["team-b", "team-c", "team-a", "team-d"]);
+    assert.deepEqual(list(friends, "").map((f) => f.name), ["team-b", "team-c", "other", "team-a", "team-d"]);
+  }
+});
+
+test("members stay with their cats and self matches the online badge even if presence is stale", () => {
+  const [self] = makeGroup().members;
+  const offline = { ...self, deviceId: "other", online: false, cats: [] };
+  const me = { ...self, online: false };
+  const peer = { ...self, deviceId: "peer", cats: [{ id: "c", name: "Blue" }] };
+  const members = Object.freeze([offline, me, peer]);
+  const sorted = groupMembersOnlineFirst(members, me.deviceId);
+  assert.deepEqual(sorted, [me, peer, offline]);
+  assert.equal(sorted[1].cats, peer.cats);
+  assert.deepEqual(groupMembersOnlineFirst(members, "unknown"), [peer, offline, me]);
+  assert.deepEqual(groupMembersOnlineFirst([], me.deviceId), []);
+});
+
+test("group mention choices show online people and their cats first without reordering timeline identities", () => {
+  const member = (deviceId: string, online: boolean) => ({
+    groupId: "grp-1", deviceId, online, joinedAt: "", displayName: deviceId,
+    cats: [{ id: "cat", name: "Mimi" }],
+  });
+  const group = makeGroup({ members: [member("A", false), member("B", true), member("C", true)] });
+  Object.freeze(group.members);
+  const names = () => buildGroupComposerAgents(group, "dev-me", []).map((a) => a.name);
+  const timeline = () => buildGroupTimelineMentionAgents(group, "dev-me", []).map((a) => a.id);
+  const original = timeline();
+  assert.deepEqual(names(), ["B", "C", "A", "B/Mimi", "C/Mimi", "A/Mimi"]);
+  group.members[0].online = true;
+  group.members[1].online = false;
+  assert.deepEqual(names(), ["A", "C", "B", "A/Mimi", "C/Mimi", "B/Mimi"]);
+  assert.deepEqual(timeline(), original);
+});
 
 test("buildMobileFriendSections separates groups/1v1 chats from friend-thread matters and anchors pinned items", () => {
   const g1 = makeGroup({ id: "g1", topicId: "tp-g1", name: "猫猫观察局" });
