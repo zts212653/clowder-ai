@@ -17,7 +17,7 @@
   max-width: 540px;
   max-height: 78dvh;
   background: var(--canvas);
-  border-radius: 20px 20px 0 0;
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
   box-shadow: 0 -10px 32px rgba(15, 15, 15, 0.16);
   display: flex;
   flex-direction: column;
@@ -57,7 +57,7 @@
 }
 
 .m-bs-handle-wrap {
-  padding: 10px 0 6px;
+  padding: 8px 0 6px;
   display: flex;
   justify-content: center;
   flex-shrink: 0;
@@ -77,7 +77,7 @@
 }
 
 .m-bs-head {
-  padding: 2px 14px 10px 16px;
+  padding: 2px 16px 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -87,7 +87,7 @@
 
 .m-bs-head h3 {
   margin: 0;
-  font-size: 1.10714rem;
+  font-size: var(--text-lg);
   font-weight: 600;
   color: var(--ink-strong);
   overflow: hidden;
@@ -109,20 +109,20 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 2px 14px 10px;
+  padding: 2px 16px 8px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .m-bs-footer {
   flex-shrink: 0;
-  padding: 8px 14px 0;
+  padding: 8px 16px 0;
 }
 
 .m-bs-sec {
   padding: 2px 4px 0;
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink-3);
   display: flex;
@@ -132,7 +132,7 @@
 
 .m-bs-group {
   background: var(--card);
-  border-radius: 12px;
+  border-radius: var(--r-md);
   box-shadow: var(--card-shadow);
   overflow: hidden;
   flex-shrink: 0;
@@ -143,16 +143,16 @@
 .m-bs-div {
   height: 1px;
   background: var(--hairline);
-  margin: 0 13px;
+  margin: 0 12px;
 }
 
 .m-bs-row {
   width: 100%;
   min-height: 46px;
-  padding: 9px 13px;
+  padding: 8px 12px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   text-align: left;
 }
 
@@ -167,7 +167,7 @@
 .m-bs-row-ico {
   width: 26px;
   height: 26px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--subtle);
   color: var(--ink-2);
   display: inline-flex;
@@ -201,13 +201,13 @@
 .m-bs-row-title-line {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
 }
 
 .m-bs-row-title {
   min-width: 0;
-  font-size: 0.96429rem;
+  font-size: var(--text-md);
   font-weight: 500;
   color: var(--ink-strong);
   overflow: hidden;
@@ -220,7 +220,7 @@
 }
 
 .m-bs-row-sub {
-  font-size: 0.82143rem;
+  font-size: var(--text-sm);
   color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -232,9 +232,9 @@
 }
 
 .m-bs-empty {
-  padding: 28px 16px;
+  padding: 24px 16px;
   text-align: center;
-  font-size: 0.92857rem;
+  font-size: var(--text-md);
   color: var(--ink-3);
 }
 
