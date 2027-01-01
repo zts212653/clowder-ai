@@ -6,6 +6,7 @@ import {
   Folder,
   Mail,
   MailOpen,
+  MessageCircle,
   Pin,
   PinOff,
   Search,
@@ -202,6 +203,9 @@ export function MobileProjectsDirectory({
 export function MobileTopicActionSheet({
   topic,
   busy,
+  friendPeerName,
+  openingFriend = false,
+  onOpenFriendChat,
   L,
   onClose,
   onTogglePin,
@@ -211,6 +215,9 @@ export function MobileTopicActionSheet({
 }: {
   topic: Topic | null;
   busy: boolean;
+  friendPeerName?: string;
+  openingFriend?: boolean;
+  onOpenFriendChat?: () => void;
   L: (zh: string, en: string) => string;
   onClose: () => void;
   onTogglePin: (t: Topic) => void;
@@ -235,6 +242,17 @@ export function MobileTopicActionSheet({
     >
       {topic && (
         <div className="m-bs-group">
+          {friendPeerName && onOpenFriendChat && (
+            <>
+              <button type="button" className="m-bs-row" disabled={busy || openingFriend} aria-busy={openingFriend || undefined} onClick={onOpenFriendChat}>
+                <span className="m-bs-row-ico"><MessageCircle size={15} /></span>
+                <span className="m-bs-row-main">
+                  <span className="m-bs-row-title">{L(`打开与 ${friendPeerName} 的对话`, `Open chat with ${friendPeerName}`)}</span>
+                </span>
+              </button>
+              <div className="m-bs-div" />
+            </>
+          )}
           <button type="button" className="m-bs-row" disabled={busy} onClick={() => onTogglePin(topic)}>
             <span className="m-bs-row-ico">{topic.pinned ? <PinOff size={15} /> : <Pin size={15} />}</span>
             <span className="m-bs-row-main">

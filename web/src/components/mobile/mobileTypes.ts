@@ -10,6 +10,7 @@ import type {
 import { syncAndroidSystemBars } from "../../lib/androidBridge";
 import { tr } from "../../lib/i18n";
 import type { InboxPendingEntry } from "../../lib/inbox";
+import type { RelayHostState } from "../../lib/relayClient";
 
 export interface MobileRelayAppProps {
   initialPairError?: string;
@@ -105,4 +106,33 @@ export function topicStatusLabel(
   if (status === "needs_reply") return tr("等你回复", "Needs reply", locale);
   if (status === "error") return tr("出错了", "Error", locale);
   return tr("在线", "Online", locale);
+}
+
+export function deriveMobileShellStatus(
+  activeHost: RelayHostState | undefined,
+  activeTopic: Topic | undefined,
+  effectiveActiveAgentsCount: number,
+  topicsCount: number,
+  timelineCount: number,
+) {
+  const isWorking = activeTopic?.status === "working" || effectiveActiveAgentsCount > 0;
+  const statusDismissible = activeTopic?.status === "needs_reply" || activeTopic?.status === "error";
+  const hostConnecting = Boolean(activeHost && !activeHost.statusKnown);
+  const hostConfirmedOffline = Boolean(activeHost && activeHost.statusKnown && !activeHost.online);
+  const hasLoadedContent = timelineCount > 0 || topicsCount > 0;
+  const headerDotClass = hostConnecting
+    ? "is-working"
+    : !activeHost?.online
+      ? "is-idle"
+      : activeTopic && activeTopic.status !== "idle"
+        ? topicStatusClass(activeTopic.status)
+        : "is-on";
+  return {
+    isWorking,
+    statusDismissible,
+    hostConnecting,
+    hostConfirmedOffline,
+    hasLoadedContent,
+    headerDotClass,
+  };
 }

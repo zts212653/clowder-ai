@@ -13,6 +13,7 @@ import {
   buildCompanionSidebarStatus,
   buildCompanionSidebarTooltip,
 } from "../lib/companionDisplay";
+import { resolveFriendThreadPeer } from "../lib/friendPrivacy";
 import { useI18n } from "../lib/i18n";
 import {
   DEFAULT_NEW_TOPIC_BUTTON_POSITION,
@@ -63,6 +64,7 @@ interface SidebarProps {
   companionTopic?: Topic | null;
   onOpenCompanion?: () => void;
   friends?: FriendView[];
+  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
   topicPendingCounts?: Map<string, number>;
   activeScheduleTopicIds?: Set<string>;
   notificationsMuted?: boolean;
@@ -527,6 +529,7 @@ function useSidebarController(props: SidebarProps) {
     closeTopicContextMenu,
     manual,
     rowCtx,
+    friendsByDeviceId,
   };
 }
 
@@ -556,6 +559,7 @@ export function Sidebar(props: SidebarProps) {
   const topicsById = useMemo(() => new Map(props.topics.map((tp) => [tp.id, tp])), [props.topics]);
   const { ctxMenu, closeTopicContextMenu, sidebarRef } = ctrl;
   const menuTopic = resolveContextMenuTopic(ctxMenu, topicsById, archivedTopics);
+  const menuFriendPeer = menuTopic && props.friends ? resolveFriendThreadPeer(menuTopic, ctrl.friendsByDeviceId) : null;
   useLayoutEffect(() => {
     if (!ctxMenu || menuTopic) return;
     closeTopicContextMenu();
@@ -677,6 +681,12 @@ export function Sidebar(props: SidebarProps) {
         manualContext={ctrl.manual.context}
         ctxMenu={menuTopic ? ctxMenu : null}
         ctxMenuTopic={menuTopic}
+        ctxMenuFriendPeerName={menuFriendPeer?.kind === "friend" ? menuFriendPeer.name : undefined}
+        onOpenFriendChat={
+          menuFriendPeer?.kind === "friend" && props.onOpenFriendChat
+            ? () => void props.onOpenFriendChat!(menuFriendPeer.deviceId)
+            : undefined
+        }
         activeTopicId={props.activeTopicId}
         chatViewActive={chatViewActive}
         newTopicActive={newTopicActive}

@@ -127,6 +127,75 @@
   flex-shrink: 0;
 }
 
+.m-hdr-friend-btn {
+  height: 32px;
+  padding: 0 8px 0 6px;
+  border-radius: var(--r-md);
+  background: var(--subtle);
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  max-width: 112px;
+  flex-shrink: 0;
+  transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.m-hdr-friend-btn:active {
+  background: var(--selected);
+  color: var(--ink-strong);
+}
+
+.m-hdr-friend-btn.is-opening {
+  opacity: 0.6;
+}
+
+.m-hdr-friend-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 56px;
+}
+
+.m-hdr-friend-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 1.5px var(--subtle);
+}
+
+.m-hdr-friend-arrow {
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.m-bs-friend-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 1.5px var(--card);
+}
+
+@media (max-width: 380px) {
+  .m-hdr-friend-name {
+    display: none;
+  }
+
+  .m-hdr-friend-btn {
+    padding: 0 6px;
+  }
+}
+
 .m-dot {
   width: 6.5px;
   height: 6.5px;

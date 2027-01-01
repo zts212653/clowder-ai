@@ -23,6 +23,7 @@ import {
   type Topic,
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
+import { resolveFriendThreadPeer } from "../../lib/friendPrivacy";
 import { useMobileDismiss } from "../../lib/mobileBack";
 import { formatWeChatTime } from "../../lib/mobileFriends";
 import type { RelayHostState } from "../../lib/relayClient";
@@ -79,6 +80,8 @@ export interface MobileChatsTabProps {
   hostLoadError: string;
   L: (zh: string, en: string) => string;
   onSelectTopic: (tid: string, focusMessageId?: string, focusTargetSeq?: number) => void;
+  onOpenFriendChat?: (deviceId: string) => Promise<boolean> | void;
+  openingFriendDeviceId?: string | null;
   onTopicsChange?: React.Dispatch<React.SetStateAction<Topic[]>>;
   onOpenNewTopic: () => void;
   onOpenDevices: () => void;
@@ -654,7 +657,24 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
       )}
 
       <MobileTopicActionSheet
-        topic={actions.actionTopic} busy={actions.busy} L={L} onClose={actions.close}
+        topic={actions.actionTopic}
+        busy={actions.busy}
+        {...(() => {
+          const peer =
+            activeHost?.online && actions.actionTopic && friendsByDeviceId
+              ? resolveFriendThreadPeer(actions.actionTopic, friendsByDeviceId)
+              : null;
+          if (peer?.kind !== "friend" || !props.onOpenFriendChat) return {};
+          return {
+            friendPeerName: peer.name,
+            openingFriend: props.openingFriendDeviceId === peer.deviceId,
+            onOpenFriendChat: () => {
+              actions.close();
+              void props.onOpenFriendChat?.(peer.deviceId);
+            },
+          };
+        })()}
+        L={L} onClose={actions.close}
         onTogglePin={actions.togglePin} onToggleRead={actions.toggleRead}
         onToggleMute={actions.toggleMute} onArchive={actions.archive}
       />

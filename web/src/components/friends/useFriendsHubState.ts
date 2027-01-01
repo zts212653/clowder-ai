@@ -82,20 +82,17 @@ function useFriendsCardAndCopy(
 export function useFriendsActions({
   snapshot,
   onSnapshotChange,
-  onOpenFriendTopic,
   onSelectFriend,
   flashNotice,
 }: {
   snapshot: FriendsSnapshot | null;
   onSnapshotChange: (next: FriendsSnapshot) => void;
-  onOpenFriendTopic: (deviceId: string) => void | Promise<void>;
   onSelectFriend: (deviceId: string) => void;
   flashNotice: (text: string, isError?: boolean) => void;
 }) {
   const { L } = useI18n();
   const [loading, setLoading] = useState(!snapshot);
   const [probingId, setProbingId] = useState<string | null>(null);
-  const [openingTopicId, setOpeningTopicId] = useState<string | null>(null);
   const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
   const refreshSeqRef = useRef(0);
 
@@ -208,24 +205,9 @@ export function useFriendsActions({
     [onSnapshotChange, flashNotice, L],
   );
 
-  const handleOpenTopic = useCallback(
-    async (deviceId: string) => {
-      setOpeningTopicId(deviceId);
-      try {
-        await onOpenFriendTopic(deviceId);
-      } catch (err) {
-        flashNotice(err instanceof Error ? err.message : L("打开对话失败", "Failed to open chat"), true);
-      } finally {
-        setOpeningTopicId(null);
-      }
-    },
-    [onOpenFriendTopic, flashNotice, L],
-  );
-
   return {
     loading,
     probingId,
-    openingTopicId,
     busyRequestId,
     ...cardAndCopy,
     refresh,
@@ -234,7 +216,6 @@ export function useFriendsActions({
     handleRejectRequest,
     handleCancelRequest,
     handleProbe,
-    handleOpenTopic,
   };
 }
 

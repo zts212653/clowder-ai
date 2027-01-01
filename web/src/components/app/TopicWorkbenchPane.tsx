@@ -79,6 +79,8 @@ export interface TopicWorkbenchPaneProps {
   onLocateTopic?: (topic: Topic) => void;
   onTogglePin: (topic: Topic) => Promise<void>;
   onToggleMute: (topic: Topic) => Promise<void>;
+  openingFriendDeviceId?: string | null;
+  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
   onChatCanvasMounted?: (topicId: string | null, expectedPrevId?: string) => void;
   windowFocused?: boolean;
   socialRailVisible?: boolean;
@@ -356,6 +358,8 @@ function TopicChatSlot(
       onDetachTopic={async () => actions.handleDetachTopic(activeTopic)}
       companionSnapshot={isCompanionActiveTopic ? extras.companion : null}
       friendsSnapshot={extras.friendsSnapshot}
+      openingFriendDeviceId={props.openingFriendDeviceId}
+      onOpenFriendChat={props.onOpenFriendChat}
       onTightenFriendPolicy={onTightenFriendPolicy}
       groupCtx={
         effectiveGroup

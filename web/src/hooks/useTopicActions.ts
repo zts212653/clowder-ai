@@ -2,6 +2,7 @@ import { useCallback, useRef } from "react";
 import {
   api,
   isCompanionDailyTopic,
+  isSocialChatTopic,
   type Project,
   type Topic,
   type Work,
@@ -354,4 +355,58 @@ export function useTopicActions(options: UseTopicActionsOptions) {
     ...projectActions,
     ...lifecycleActions,
   };
+}
+
+export function createTopicPinMuteHandlers(opts: {
+  updateKnownTopic: (topic: Topic) => void;
+  refreshTopics: () => Promise<void>;
+  locateInSidebar: (topic: Topic) => void;
+  L: (zh: string, en: string) => string;
+}) {
+  const { updateKnownTopic, refreshTopics, locateInSidebar, L } = opts;
+  const handleTogglePin = async (t: Topic) => {
+    try {
+      const updated = await api.updateTopic(t.id, { pinned: !t.pinned });
+      updateKnownTopic(updated);
+      await refreshTopics();
+      const isSocialChat = isSocialChatTopic(updated);
+      const title = updated.pinned ? L("已置顶", "Pinned") : L("已取消置顶", "Unpinned");
+      const label = updated.pinned && !isSocialChat ? L("去置顶区", "Go to Pinned") : L("定位", "Locate");
+      toast.dismiss("sidebar:pin-toggle");
+      toast.success(title, {
+        id: "sidebar:pin-toggle",
+        placement: "below-topbar",
+        durationMs: isSocialChat ? 2600 : 5200,
+        action: isSocialChat ? undefined : { label, onClick: () => locateInSidebar(updated) },
+      });
+    } catch {
+      toast.dismiss("sidebar:pin-toggle");
+      toast.error(L("置顶操作失败，请重试", "Failed to update pin. Retry."), {
+        id: "sidebar:pin-toggle",
+        placement: "below-topbar",
+      });
+    }
+  };
+  const handleToggleMuteTopic = async (t: Topic) => {
+    try {
+      const updated = await api.updateTopic(t.id, { muted: !t.muted });
+      updateKnownTopic(updated);
+      toast.dismiss("sidebar:mute-toggle");
+      toast.success(
+        updated.muted
+          ? L("已开启消息免打扰", "Notifications muted")
+          : L("已恢复消息提醒", "Notifications unmuted"),
+        { id: "sidebar:mute-toggle", placement: "below-topbar", durationMs: 2400 },
+      );
+    } catch (err) {
+      toast.dismiss("sidebar:mute-toggle");
+      toast.error(
+        err instanceof Error && err.message
+          ? err.message
+          : L("免打扰设置失败，请重试", "Failed to update mute setting. Retry."),
+        { id: "sidebar:mute-toggle", placement: "below-topbar" },
+      );
+    }
+  };
+  return { handleTogglePin, handleToggleMuteTopic };
 }

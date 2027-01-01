@@ -1,6 +1,9 @@
 import { Inbox, LayoutGrid, Users } from "lucide-react";
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import type { Agent, Approval } from "../../lib/api";
+import { api, groupIdFromTopic, isGroupTopic, type Agent, type Approval } from "../../lib/api";
+import { useFriendChatOpener } from "../../hooks/useFriendChatOpener";
+import { openFriendTopicIfHostActive, type FriendThreadPeer } from "../../lib/friendPrivacy";
+import { relayClient } from "../../lib/relayClient";
 import type { LightboxOpenRequest, resolveLightboxGallery } from "../../lib/topicImages";
 import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { GlobalToast } from "../../ui/GlobalToast";
@@ -49,6 +52,35 @@ export function useMobileEvolutionDetail(
     }
   }, [activeHostId, activeHost?.deviceName, target, showToast, L]);
   return { target, setTarget, open };
+}
+
+export function useMobileFriendChatOpener(opts: {
+  host: ReturnType<typeof useMobileHostSync>;
+  openTopic: (topicId: string) => void;
+  showToast: (msg: string) => void;
+  L: (zh: string, en: string) => string;
+}) {
+  return useFriendChatOpener({
+    L: opts.L,
+    onError: opts.showToast,
+    onOpened: (topic, requestHostId) => {
+      const opened = openFriendTopicIfHostActive({
+        requestHostId,
+        activeHostId: relayClient.getActiveHostId(),
+        topic,
+        setTopics: opts.host.setTopics,
+        selectTopic: opts.openTopic,
+      });
+      if (opened && isGroupTopic(topic)) {
+        const gid = groupIdFromTopic(topic);
+        if (gid && !opts.host.groupsSnapshot?.groups.some((g) => g.id === gid)) {
+          void api.getGroups().then((snap) => {
+            if (relayClient.getActiveHostId() === requestHostId) opts.host.setGroupsSnapshot(snap);
+          }).catch(() => {});
+        }
+      }
+    },
+  });
 }
 
 export function MobileTabBar({
@@ -131,6 +163,9 @@ export interface MobileRelayOverlaysProps {
   onArchivedFallback: (nextTopicId: string) => void;
   onSelectRelated: MobileTopicSettingsSheetProps["onSelectTopic"];
   onSelectTopic: (tid: string, hostId?: string, focusMessageId?: string) => void;
+  friendPeer?: FriendThreadPeer;
+  openingFriendDeviceId?: string | null;
+  onOpenFriendChat?: (deviceId: string) => Promise<boolean>;
 }
 
 export function MobileRelayOverlays(props: MobileRelayOverlaysProps) {
@@ -150,6 +185,10 @@ export function MobileRelayOverlays(props: MobileRelayOverlaysProps) {
       <MobileTopicSettingsSheet
         open={sheet === "topicSettings"} activeTopic={session.activeTopic} topics={host.topics}
         leadAgent={leadAgent} readyAgents={host.readyAgents} harnesses={host.harnesses} L={L}
+        friendPeer={props.friendPeer}
+        openingFriend={Boolean(props.friendPeer?.kind === "friend" && props.openingFriendDeviceId === props.friendPeer.deviceId)}
+        hostOnline={Boolean(host.activeHost?.online)}
+        onOpenFriendChat={props.onOpenFriendChat}
         onClose={closeSheet} setTopics={host.setTopics}
         onSelectTopic={props.onSelectRelated} onArchivedFallback={onArchivedFallback}
         showToast={showToast}

@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   BellOff,
   ChevronDown,
   ChevronLeft,
@@ -8,6 +9,7 @@ import {
   Search,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import type { FriendThreadPeer } from "../../lib/friendPrivacy";
 import { useMobileDismiss } from "../../lib/mobileBack";
 import {
   api,
@@ -18,6 +20,7 @@ import {
 } from "../../lib/api";
 import type { RelayHostState } from "../../lib/relayClient";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
+import { HumanAvatar } from "../../ui/HumanAvatar";
 import { SearchField } from "../../ui/SearchField";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { topicStatusClass, topicStatusLabel } from "./mobileTypes";
@@ -46,6 +49,9 @@ export interface MobileHeaderProps {
   onDismissStatus: () => void;
   onJumpAttention?: () => void;
   onSelectSearchMessage: (messageId: string, targetSeq?: number) => void;
+  friendPeer?: FriendThreadPeer;
+  openingFriend?: boolean;
+  onOpenFriendChat?: (deviceId: string) => void | Promise<unknown>;
 }
 
 function MobileHeaderTitle({
@@ -333,6 +339,11 @@ export function MobileHeader(props: MobileHeaderProps) {
     setSearchOpen(false);
   }, [props.activeTopic?.id]);
 
+  const friendPeer =
+    props.activeHost?.online && props.activeTopic && props.friendPeer?.kind === "friend"
+      ? props.friendPeer
+      : null;
+
   return (
     <>
       <header className="m-header">
@@ -360,6 +371,34 @@ export function MobileHeader(props: MobileHeaderProps) {
         />
 
         <div className="m-head-right">
+          {friendPeer && props.onOpenFriendChat && (
+            <button
+              type="button"
+              className={`m-hdr-friend-btn${props.openingFriend ? " is-opening" : ""}`}
+              disabled={props.openingFriend}
+              aria-busy={props.openingFriend || undefined}
+              onClick={() => void props.onOpenFriendChat?.(friendPeer.deviceId)}
+              aria-label={props.L(
+                `打开与 ${friendPeer.name} 的 1v1 对话`,
+                `Open 1v1 chat with ${friendPeer.name}`,
+              )}
+              title={props.L(
+                `打开与 ${friendPeer.name} 的 1v1 对话`,
+                `Open 1v1 chat with ${friendPeer.name}`,
+              )}
+            >
+              <HumanAvatar
+                name={friendPeer.name}
+                avatar={friendPeer.friend.avatar}
+                size={18}
+                shape="circle"
+                fallbackInitial="?"
+                badge={friendPeer.online ? <span className="m-hdr-friend-dot" aria-hidden="true" /> : undefined}
+              />
+              <span className="m-hdr-friend-name">{friendPeer.name}</span>
+              <ArrowUpRight size={12} strokeWidth={2} className="m-hdr-friend-arrow" aria-hidden="true" />
+            </button>
+          )}
           {props.activeHost?.online && props.activeTopic && (
             <button
               type="button"

@@ -474,6 +474,8 @@ export function SidebarOverlays({
   manualContext,
   ctxMenu,
   ctxMenuTopic,
+  ctxMenuFriendPeerName,
+  onOpenFriendChat,
   activeTopicId,
   chatViewActive,
   newTopicActive,
@@ -501,6 +503,8 @@ export function SidebarOverlays({
   manualContext: (t: Topic, organizeAll: boolean) => void;
   ctxMenu: TopicContextMenuState | null;
   ctxMenuTopic?: Topic;
+  ctxMenuFriendPeerName?: string;
+  onOpenFriendChat?: () => void;
   activeTopicId: string | null;
   chatViewActive: boolean;
   newTopicActive: boolean;
@@ -554,6 +558,8 @@ export function SidebarOverlays({
         onGroup={manualContext}
         menu={ctxMenu}
         liveTopic={ctxMenuTopic}
+        friendPeerName={ctxMenuFriendPeerName}
+        onOpenFriendChat={onOpenFriendChat}
         canInsertToComposer={Boolean(
           onInsertTopicRef &&
             ctxMenu &&
