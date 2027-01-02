@@ -24,6 +24,7 @@ import { copyUserMessageToClipboard, writeTextToClipboard } from "../../lib/mess
 import { classifyTimelineMessage } from "../../lib/messagePresentation";
 import type { MobileBubbleGroupPosition } from "../../lib/mobileTimeline";
 import { useAgentSilenceHint } from "../../lib/useAgentSilenceHint";
+import { hasPendingScheduleWait } from "../../lib/processStepsModel";
 import { workQuote } from "../../lib/works";
 import { MarkdownContent } from "../markdown/MarkdownContent";
 import { LightboxShell } from "../markdown/MediaLightbox";
@@ -148,7 +149,8 @@ export const MobileMessageItem = memo(function MobileMessageItem(props: MobileMe
   const isAgentStreaming = classified.kind === "agent" && msg.status === "streaming";
   const agentLastEventMs = isAgentStreaming ? resolveAgentLastEventMs(agentRuntimeState, msg) : null;
   const agentStartMs = isAgentStreaming ? resolveAgentStartMs(agentRuntimeState, msg) : null;
-  const silentHint = useAgentSilenceHint(isAgentStreaming, agentLastEventMs);
+  const isScheduleWaiting = isAgentStreaming && hasPendingScheduleWait(msg.toolEvents);
+  const silentHint = useAgentSilenceHint(isAgentStreaming && !isScheduleWaiting, agentLastEventMs);
   const worksList = useMemo(
     () => (worksById ? Array.from(worksById.values()) : undefined),
     [worksById],

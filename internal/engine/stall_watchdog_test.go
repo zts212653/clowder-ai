@@ -775,3 +775,102 @@ func TestTurnStallWithUnderlyingQuotaErrorFailsOverInsteadOfSameRouteRetry(t *te
 		})
 	}
 }
+
+func TestStallWatchdogRespectsScheduledWaitAfterModelMoved(t *testing.T) {
+	t.Parallel()
+
+	t.Run("one_shot_timer_survives_model_and_tool_timeouts_until_due_plus_grace", func(t *testing.T) {
+		t.Parallel()
+		base := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+		now := base
+		cfg := turnStallConfig{
+			modelTimeout:  10 * time.Minute,
+			toolTimeout:   30 * time.Minute,
+			wakeGrace:     2 * time.Minute,
+			wakeJump:      60 * time.Second,
+			checkInterval: 15 * time.Second,
+			now:           func() time.Time { return now },
+		}
+		wd := newTurnStallWatchdog(cfg)
+		st := &attemptStreamState{
+			toolSpans: map[string]*activeToolSpan{
+				"call-sched": {startedAt: base, modelMoved: true}, // model already emitted summary text
+			},
+			toolUses: map[string]toolUseRecord{
+				"call-sched": {name: "Run schedule", input: `{"DurationSeconds":2100,"Prompt":"check job"}`},
+			},
+		}
+		tr := &turnRunner{task: queuedTask{topicID: "t1"}, agent: store.Agent{ID: "antigravity", Adapter: "antigravity"}}
+
+		// Advance in 15s ticks through 10m (model timeout), 30m (tool timeout), and 44m (< 35m+10m grace).
+		for step := 1; step <= 44*4; step++ {
+			now = base.Add(time.Duration(step) * 15 * time.Second)
+			if got := tr.checkStallTick(wd, st, 0); got != nil {
+				t.Fatalf("unexpected stall at %v: %+v", now.Sub(base), got)
+			}
+		}
+		// At 45m (35m DurationSeconds + 10m grace), an unclosed broken timer must still be caught as tool stall.
+		now = base.Add(45 * time.Minute)
+		got := tr.checkStallTick(wd, st, 0)
+		if got == nil || !got.toolPending || got.toolName != "Run schedule" {
+			t.Fatalf("expected tool stall at 45m, got %+v", got)
+		}
+	})
+
+	t.Run("cron_schedule_never_stalls", func(t *testing.T) {
+		t.Parallel()
+		base := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+		now := base
+		wd := newTurnStallWatchdog(turnStallConfig{
+			modelTimeout: 10 * time.Minute, toolTimeout: 30 * time.Minute,
+			checkInterval: 15 * time.Second, now: func() time.Time { return now },
+		})
+		st := &attemptStreamState{
+			toolSpans: map[string]*activeToolSpan{"c1": {startedAt: base, modelMoved: true}},
+			toolUses:  map[string]toolUseRecord{"c1": {name: "Run schedule", input: `{"CronExpression":"*/15 * * * *","Prompt":"patrol"}`}},
+		}
+		tr := &turnRunner{task: queuedTask{topicID: "t1"}, agent: store.Agent{ID: "antigravity", Adapter: "antigravity"}}
+		now = base.Add(2 * time.Hour)
+		if got := tr.checkStallTick(wd, st, 0); got != nil {
+			t.Fatalf("cron schedule must not trigger stall, got %+v", got)
+		}
+	})
+
+	t.Run("e2e_engine_completes_after_scheduled_wait_exceeds_model_timeout", func(t *testing.T) {
+		t.Parallel()
+		st := openTestStore(t, "")
+		reg := runtime.NewDefaultRegistry()
+		reg.Register("mock", &runtime.MockRunner{Handler: func(ctx context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-sched"})
+			emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "s1", ToolName: "Run schedule", ToolInput: `{"DurationSeconds":0.25,"Prompt":"wake"}`})
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "已挂定时等待…"})
+			select {
+			case <-time.After(220 * time.Millisecond):
+			case <-ctx.Done():
+				return
+			}
+			emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "s1", ToolName: "Run schedule", ToolStatus: "ok"})
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "\n定时唤醒完成"})
+		}})
+		if _, err := st.CreateAgent(context.Background(), store.Agent{
+			ID: "antigravity", Name: "antigravity", DisplayName: "斑斑", Adapter: "mock", Available: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		eng := New(st, reg)
+		cleanupEngine(t, eng)
+		eng.SetTurnStallConfigForTest(60*time.Millisecond, 120*time.Millisecond, 100*time.Millisecond, time.Second, 15*time.Millisecond, nil)
+
+		tp := mustTopicTitle(t, st, "schedule-wait-e2e")
+		mustPostWait(t, eng, tp.ID, "@antigravity 定时巡检")
+
+		if got := mustGetTopic(t, st, tp.ID).Status; got != store.TopicIdle {
+			t.Fatalf("expected topic idle after scheduled wait completed, got %s", got)
+		}
+		msgs := mustMessages(t, st, tp.ID)
+		last := msgs[len(msgs)-1]
+		if last.Status != store.StatusComplete || !strings.Contains(last.Content, "定时唤醒完成") {
+			t.Fatalf("unexpected final message: status=%s content=%q err=%q", last.Status, last.Content, last.ErrorText)
+		}
+	})
+}

@@ -34,8 +34,67 @@ export type ProcessItem =
       status: "running" | "ok" | "error";
       exitCode?: number;
       durationMs?: number;
+      timestamp?: string;
       count?: number;
     };
+
+export function isScheduleWaitTool(toolName: string): boolean {
+  const norm = toolName.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const withoutRun = norm.startsWith("run_") ? norm.slice(4) : norm;
+  return withoutRun === "schedule";
+}
+
+function formatScheduleDurationShort(seconds: number): string {
+  const totalSec = Math.max(1, Math.round(seconds));
+  if (totalSec < 60) return `${totalSec}s`;
+  const totalMin = Math.round(totalSec / 60);
+  if (totalMin < 60) return `${totalMin}m`;
+  const hrs = Math.floor(totalMin / 60);
+  const rem = totalMin % 60;
+  return rem > 0 ? `${hrs}h${rem}m` : `${hrs}h`;
+}
+
+export function formatScheduleWaitSummary(
+  rawInput: string,
+  timestamp?: string,
+  locale?: Locale,
+): string {
+  try {
+    const parsed = JSON.parse(rawInput) as { DurationSeconds?: unknown; CronExpression?: unknown };
+    if (typeof parsed.DurationSeconds === "number" && Number.isFinite(parsed.DurationSeconds) && parsed.DurationSeconds > 0) {
+      const startMs = timestamp ? Date.parse(timestamp) : Number.NaN;
+      if (Number.isFinite(startMs)) {
+        const wake = new Date(startMs + parsed.DurationSeconds * 1000);
+        const hh = String(wake.getHours()).padStart(2, "0");
+        const mm = String(wake.getMinutes()).padStart(2, "0");
+        return tr(`定时等待中 · 预计 ${hh}:${mm} 唤醒`, `Waiting for timer · ~${hh}:${mm}`, locale);
+      }
+      const dur = formatScheduleDurationShort(parsed.DurationSeconds);
+      return tr(`定时等待中 · ${dur}`, `Waiting for timer · ${dur}`, locale);
+    }
+    if (typeof parsed.CronExpression === "string" && parsed.CronExpression.trim()) {
+      const expr = parsed.CronExpression.trim();
+      return tr(`定时等待中（${expr}）`, `Waiting for schedule (${expr})`, locale);
+    }
+  } catch {
+    // fall through to generic waiting label
+  }
+  return tr("定时等待中…", "Waiting for timer…", locale);
+}
+
+export function hasPendingScheduleWait(events?: ToolEvent[]): boolean {
+  if (!events || events.length === 0) return false;
+  const open = new Set<string>();
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+    if (ev.type === "tool_use" && isScheduleWaitTool(ev.toolName)) {
+      open.add(ev.id || `sched-${i}`);
+    } else if (ev.type === "tool_result" && ev.id) {
+      open.delete(ev.id);
+    }
+  }
+  return open.size > 0;
+}
 
 export interface DiffLine {
   kind: "ctx" | "add" | "del";
@@ -481,7 +540,7 @@ export function buildProcessTimeline(
         target: skipTargetSummary ? "" : summarizeToolTarget(ev.toolName, ev.input ?? "", locale),
         rawInput: ev.input ?? "", rawOutput: ev.output ?? "",
         status: isStreaming ? "running" : ev.status === "error" ? "error" : "ok",
-        exitCode: ev.exitCode, durationMs: ev.durationMs,
+        exitCode: ev.exitCode, durationMs: ev.durationMs, timestamp: ev.timestamp,
         count: ev.count && ev.count > 1 ? ev.count : undefined,
       });
       unmatchedToolUseIdx.add(idx);
@@ -617,6 +676,13 @@ export function summarizeProcessTimeline(
     return summarizeLiveSubagents(runningSubagents, counts.subagent, phrases, locale);
   }
   if (live && runningTool) {
+    if (isScheduleWaitTool(runningTool.toolName)) {
+      return {
+        text: formatScheduleWaitSummary(runningTool.rawInput, runningTool.timestamp, locale),
+        meta: phrases.length > 0 ? phrases.join(" · ") : "",
+        live: true,
+      };
+    }
     if (runningTool.category === "compaction") {
       return {
         text: tr("正在压缩上下文…", "Compacting context…", locale),

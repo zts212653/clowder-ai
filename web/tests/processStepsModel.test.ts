@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   buildProcessTimeline,
   formatInputPayload,
+  formatScheduleWaitSummary,
+  hasPendingScheduleWait,
   summarizeProcessTimeline,
   summarizeToolTarget,
 } from "../src/lib/processStepsModel.ts";
@@ -196,4 +198,36 @@ test("summarizeProcessTimeline expands aggregated count on slimmed summary event
   assert.equal(zh.text, "运行了 7 个命令、读取了 4 个文件、编辑了 1 个文件 并 压缩了 2 次上下文");
   assert.equal(zh.meta, "4.2s");
   assert.equal(zh.live, false);
+});
+
+test("schedule wait tool shows calm waiting label and suppresses silence hint until tool_result arrives", () => {
+  const startIso = "2027-01-02T03:58:00.000Z";
+  const events = [
+    {
+      id: "call-sched-1",
+      type: "tool_use" as const,
+      toolName: "Run schedule",
+      input: JSON.stringify({ DurationSeconds: 420, Prompt: "巡检四炮进度" }),
+      status: "pending" as const,
+      timestamp: startIso,
+    },
+  ];
+  assert.equal(hasPendingScheduleWait(events), true);
+
+  const liveItems = buildProcessTimeline({ status: "streaming", toolEvents: events }, "zh");
+  const expectedWake = new Date(Date.parse(startIso) + 420 * 1000);
+  const hhmm = `${String(expectedWake.getHours()).padStart(2, "0")}:${String(expectedWake.getMinutes()).padStart(2, "0")}`;
+  const zhSummary = summarizeProcessTimeline(liveItems, true, true, 0, "zh");
+  assert.equal(zhSummary.live, true);
+  assert.equal(zhSummary.text, `定时等待中 · 预计 ${hhmm} 唤醒`);
+  assert.equal(summarizeProcessTimeline(liveItems, true, true, 0, "en").text, `Waiting for timer · ~${hhmm}`);
+
+  assert.equal(formatScheduleWaitSummary(JSON.stringify({ CronExpression: "*/15 * * * *" }), undefined, "zh"), "定时等待中（*/15 * * * *）");
+  assert.equal(formatScheduleWaitSummary(JSON.stringify({ DurationSeconds: 2100 }), undefined, "en"), "Waiting for timer · 35m");
+
+  const closedEvents = [
+    ...events,
+    { id: "call-sched-1", type: "tool_result" as const, toolName: "Run schedule", status: "ok" as const, durationMs: 420000, timestamp: "" },
+  ];
+  assert.equal(hasPendingScheduleWait(closedEvents), false);
 });
