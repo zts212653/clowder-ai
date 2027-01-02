@@ -11,7 +11,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { scanOversizedNativeFiles, formatOversizedNativeFindings } from "./health/review_warn.mjs";
 
-const VERSION = "v0.7.1";
+const VERSION = "v0.7.4";
 const REPO = "liu-zhengdong/catscoop";
 const RELEASE_BASE = (process.env.CATSCOOP_RELEASE_BASE || `https://github.com/${REPO}/releases/download/${VERSION}`).replace(/\/+$/, "");
 
