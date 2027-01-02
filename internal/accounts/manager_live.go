@@ -71,7 +71,12 @@ func (m *Manager) probeAllDriversLive(ctx context.Context) []liveProbeResult {
 	return results
 }
 
-func (m *Manager) cachedLiveIDLocked(adapter string) string { return m.live.active[adapter] }
+func (m *Manager) cachedLiveID(adapter string) string {
+	m.mu.Lock()
+	id := m.live.active[adapter]
+	m.mu.Unlock()
+	return id
+}
 
 func (m *Manager) isLastConfirmedActive(adapter, accountID string) bool {
 	m.mu.Lock()
@@ -111,6 +116,23 @@ func (m *Manager) withLiveVault(ctx context.Context, fn func(v *VaultFile, liveI
 	m.vaultMu.Unlock()
 	m.notifySwitchEvents(switchEvents)
 	return err
+}
+
+// syncLiveAccount merges current host credentials into the vault and returns
+// the matching account along with its live-active status.
+func (m *Manager) syncLiveAccount(ctx context.Context, accountID, adapterFilter string) (acc Account, active bool, ok bool) {
+	_ = m.withLiveVault(ctx, func(v *VaultFile, liveIDs map[string]string, _ *[]SwitchEvent, changed bool) error {
+		if changed {
+			_ = m.writeVaultLocked(*v)
+		}
+		if idx := findAccountIndex(v.Accounts, accountID, adapterFilter); idx >= 0 {
+			acc = v.Accounts[idx]
+			active = liveIDs[acc.Adapter] == acc.ID
+			ok = true
+		}
+		return nil
+	})
+	return acc, active, ok
 }
 
 // applyLiveProbeLocked merges already-probed host CLI credentials into v.

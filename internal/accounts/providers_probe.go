@@ -105,7 +105,7 @@ func (m *Manager) probeGoKey(ctx context.Context, p APIProvider, k APIProviderKe
 	pm := &m.providers
 	life := m.backgroundCtx()
 	pm.mu.Lock()
-	if life.Err() != nil {
+	if pm.closed || life.Err() != nil {
 		pm.mu.Unlock()
 		return APIProviderKeyProbe{}, context.Canceled
 	}
@@ -127,13 +127,14 @@ func (m *Manager) probeGoKey(ctx context.Context, p APIProvider, k APIProviderKe
 				probe.ReadAt = prev.ReadAt
 			}
 			f.probe = probe
-			if life.Err() == nil {
+			closed := pm.closed
+			if !closed && life.Err() == nil {
 				pm.probes[cacheKey] = probe
 			}
 			notify := pm.observe
 			delete(pm.flights, cacheKey)
 			pm.mu.Unlock()
-			if fromSettings && notify != nil && life.Err() == nil {
+			if fromSettings && notify != nil && !closed && life.Err() == nil {
 				if active, base := m.ActiveAPIProviderKey(p.Preset); active == k.APIKey && usage.IsOpenCodeGoURL(base) {
 					notify(goKeyCard(probe))
 				}

@@ -19,10 +19,17 @@ var ErrProviderNotFound = errors.New("API provider not found")
 type providerManager struct {
 	writeMu  sync.Mutex
 	mu       sync.Mutex
+	closed   bool
 	probes   map[string]APIProviderKeyProbe
 	onChange func(string)
 	flights  map[string]*goKeyFlight
 	observe  func(usage.QuotaCard)
+}
+
+func (pm *providerManager) close() {
+	pm.mu.Lock()
+	pm.closed = true
+	pm.mu.Unlock()
 }
 
 func (m *Manager) OnProviderChange(fn func(string)) {
@@ -53,16 +60,16 @@ func (m *Manager) commitProviders(v VaultFile, syncHost bool) error {
 			return err
 		}
 	}
-	m.vaultMu.Lock()
-	defer m.vaultMu.Unlock()
-	latest, err := m.loadVault()
-	if err != nil {
-		return err
+	return m.replaceVaultProviders(v.Providers, v.ProvidersSeeded, v.ProviderApplied)
+}
+
+func (m *Manager) discoverProviders() {
+	m.providers.writeMu.Lock()
+	defer m.providers.writeMu.Unlock()
+	v := m.readVault()
+	if m.seedProvidersFromHost(&v) {
+		_ = m.commitProviders(v, false)
 	}
-	latest.Providers = v.Providers
-	latest.ProvidersSeeded = v.ProvidersSeeded
-	latest.ProviderApplied = v.ProviderApplied
-	return m.writeVaultLocked(latest)
 }
 
 func findProviderIdx(providers []APIProvider, id string) int {

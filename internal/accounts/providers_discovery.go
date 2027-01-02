@@ -198,12 +198,3 @@ func inferPresetFromHostKey(hostKey string) (preset, id, name, baseURL, protocol
 		return "custom", slug, hostKey, "", ProviderProtocolOpenAI
 	}
 }
-
-func (m *Manager) discoverProviders() {
-	m.providers.writeMu.Lock()
-	defer m.providers.writeMu.Unlock()
-	v := m.readVault()
-	if m.seedProvidersFromHost(&v) {
-		_ = m.commitProviders(v, false)
-	}
-}

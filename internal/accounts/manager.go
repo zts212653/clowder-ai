@@ -211,8 +211,6 @@ func (m *Manager) isClosed() bool {
 	return closed
 }
 
-func (m *Manager) isClosedLocked() bool { return m.closed }
-
 // Close cancels in-flight background quota probes and waits for them to exit so
 // vault files cannot be written after shutdown or handover.
 func (m *Manager) Close() {
@@ -224,13 +222,12 @@ func (m *Manager) Close() {
 	m.closed = true
 	m.mu.Unlock()
 	m.vaultMu.Unlock()
-	// Provider jobs check lifeCtx under their own lock before joining bgWG.
+	// Provider jobs check closed under their own lock before joining bgWG.
 	// Close admission on both paths before waiting for either group.
-	m.providers.mu.Lock()
+	m.providers.close()
 	if m.lifeCancel != nil {
 		m.lifeCancel()
 	}
-	m.providers.mu.Unlock()
 	m.bgWG.Wait()
 }
 
@@ -507,6 +504,43 @@ func (m *Manager) writeVaultLocked(v VaultFile) error {
 	return nil
 }
 
+// persistRefreshedAccountAuth writes rotated OAuth credentials back to the vault
+// only when the account still matches expectedAuth.
+func (m *Manager) persistRefreshedAccountAuth(adp, accID string, expectedAuth, newAuth, newProf json.RawMessage) (latest Account, wrote, updated bool) {
+	m.vaultMu.Lock()
+	defer m.vaultMu.Unlock()
+	v := m.readVaultLocked()
+	j := findAccountIndex(v.Accounts, accID, adp)
+	if j < 0 || !jsonRawEqual(v.Accounts[j].Auth, expectedAuth) {
+		return Account{}, false, false
+	}
+	if jsonRawEqual(newAuth, v.Accounts[j].Auth) && (len(bytes.TrimSpace(newProf)) == 0 || jsonRawEqual(newProf, v.Accounts[j].Profile)) {
+		return Account{}, false, false
+	}
+	v.Accounts[j].Auth = cloneRaw(newAuth)
+	if len(bytes.TrimSpace(newProf)) > 0 {
+		v.Accounts[j].Profile = cloneRaw(newProf)
+	}
+	v.Accounts[j].UpdatedAt = time.Now().UTC()
+	wrote = m.writeVaultLocked(v) == nil
+	return v.Accounts[j], wrote, true
+}
+
+// replaceVaultProviders merges only the provider-owned sections into the latest
+// vault file so concurrent account updates are preserved.
+func (m *Manager) replaceVaultProviders(providers []APIProvider, seeded bool, applied map[string][]string) error {
+	m.vaultMu.Lock()
+	defer m.vaultMu.Unlock()
+	latest, err := m.loadVault()
+	if err != nil {
+		return err
+	}
+	latest.Providers = providers
+	latest.ProvidersSeeded = seeded
+	latest.ProviderApplied = applied
+	return m.writeVaultLocked(latest)
+}
+
 func stableAccountID(adapter, user string) string {
 	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(adapter)) + ":" + strings.ToLower(strings.TrimSpace(user))))
 	return adapter + "-" + hex.EncodeToString(sum[:6])
@@ -671,6 +705,19 @@ func (m *Manager) getHTTPClient() *http.Client {
 	return c
 }
 
+func (m *Manager) SetQuotaObserver(fn func(context.Context, []AccountView)) {
+	m.mu.Lock()
+	m.quotaObserver = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) getQuotaObserver() func(context.Context, []AccountView) {
+	m.mu.Lock()
+	fn := m.quotaObserver
+	m.mu.Unlock()
+	return fn
+}
+
 func (m *Manager) quotaFor(id string) AccountQuota {
 	m.mu.Lock()
 	q := m.quotas[id]
@@ -678,14 +725,41 @@ func (m *Manager) quotaFor(id string) AccountQuota {
 	return q
 }
 
-func (m *Manager) quotaLocked(id string) AccountQuota { return m.quotas[id] }
-
-func (m *Manager) lookupQuotaLocked(id string) (AccountQuota, bool) {
+func (m *Manager) lookupQuota(id string) (AccountQuota, bool) {
+	m.mu.Lock()
 	q, ok := m.quotas[id]
+	m.mu.Unlock()
 	return q, ok
 }
 
-func (m *Manager) setQuotaLocked(id string, q AccountQuota) { m.quotas[id] = q }
+func (m *Manager) setQuota(id string, q AccountQuota) {
+	m.mu.Lock()
+	m.quotas[id] = q
+	m.mu.Unlock()
+}
+
+func (m *Manager) setQuotas(updates map[string]AccountQuota) {
+	m.mu.Lock()
+	for id, q := range updates {
+		m.quotas[id] = q
+	}
+	m.mu.Unlock()
+}
+
+func (m *Manager) snapshotAdapterQuotas(adp string, accounts []Account) (liveID string, quotas map[string]AccountQuota, closed bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	liveID = m.live.active[adp]
+	quotas = make(map[string]AccountQuota, len(accounts))
+	for _, acc := range accounts {
+		if q, ok := m.quotas[acc.ID]; ok {
+			quotas[acc.ID] = q
+		} else if acc.LastQuota != nil {
+			quotas[acc.ID] = *acc.LastQuota
+		}
+	}
+	return liveID, quotas, m.closed
+}
 
 func (m *Manager) deleteQuota(id string) {
 	m.mu.Lock()

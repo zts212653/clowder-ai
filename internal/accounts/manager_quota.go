@@ -32,12 +32,6 @@ type quotaJob struct {
 	stale    bool
 }
 
-func (m *Manager) SetQuotaObserver(fn func(context.Context, []AccountView)) {
-	m.mu.Lock()
-	m.quotaObserver = fn
-	m.mu.Unlock()
-}
-
 func (m *Manager) ProbeQuota(ctx context.Context, id string) (AccountView, error) {
 	return m.ProbeQuotaWithOptions(ctx, id, true, 0)
 }
@@ -157,28 +151,24 @@ func (m *Manager) runQuotaJobs(parent context.Context, jobs []*quotaJob) {
 		return
 	}
 	v := m.readVaultLocked()
-	applied := 0
-	m.mu.Lock()
+	updates := make(map[string]AccountQuota, len(jobs))
 	for _, j := range jobs {
-		m.applyQuotaJobResultLocked(&v, j)
-		if j.err == nil && !j.stale {
-			applied++
+		if q, ok := m.applyQuotaJobResultLocked(&v, j); ok {
+			updates[j.acc.ID] = q
 		}
 	}
-	m.mu.Unlock()
 	var writeErr error
-	if applied > 0 {
+	if len(updates) > 0 {
+		m.setQuotas(updates)
 		writeErr = m.writeVaultLocked(v)
 	}
-	m.mu.Lock()
-	observe := m.quotaObserver
+	observe := m.getQuotaObserver()
 	for _, j := range jobs {
 		if j.err == nil && !j.stale {
 			j.err = writeErr
 		}
 		delete(m.probeInFlight, j.acc.ID)
 	}
-	m.mu.Unlock()
 	m.vaultMu.Unlock()
 
 	var committed []AccountView
@@ -201,11 +191,11 @@ func (m *Manager) runQuotaJobs(parent context.Context, jobs []*quotaJob) {
 	}
 }
 
-func (m *Manager) applyQuotaJobResultLocked(v *VaultFile, j *quotaJob) {
+func (m *Manager) applyQuotaJobResultLocked(v *VaultFile, j *quotaJob) (AccountQuota, bool) {
 	i := findAccountIndex(v.Accounts, j.acc.ID, "")
 	if i < 0 {
 		j.err = fmt.Errorf("未找到账号 %q", j.acc.ID)
-		return
+		return AccountQuota{}, false
 	}
 	// If the account's credential changed while this probe was in flight (e.g. concurrent
 	// re-login or token rotation), discard the stale probe result instead of overwriting vault/host.
@@ -213,8 +203,8 @@ func (m *Manager) applyQuotaJobResultLocked(v *VaultFile, j *quotaJob) {
 		j.stale = true
 		j.q.UpdatedAuth = nil
 		j.acc = v.Accounts[i]
-		j.view = toAccountView(j.acc, j.active, m.quotaLocked(j.acc.ID))
-		return
+		j.view = toAccountView(j.acc, j.active, m.quotaFor(j.acc.ID))
+		return AccountQuota{}, false
 	}
 	acc, q, markLapsed := j.acc, j.q, j.lapsed
 	now := time.Now().UTC()
@@ -246,7 +236,7 @@ func (m *Manager) applyQuotaJobResultLocked(v *VaultFile, j *quotaJob) {
 		}
 	}
 	if q.Error != "" && !markLapsed {
-		if prev, had := m.lookupQuotaLocked(acc.ID); had && (len(prev.Windows) > 0 || prev.Balance != "") && len(q.Windows) == 0 {
+		if prev, had := m.lookupQuota(acc.ID); had && (len(prev.Windows) > 0 || prev.Balance != "") && len(q.Windows) == 0 {
 			prev.Error = q.Error
 			q = prev
 		}
@@ -255,9 +245,59 @@ func (m *Manager) applyQuotaJobResultLocked(v *VaultFile, j *quotaJob) {
 	qPersist.UpdatedAuth = nil
 	v.Accounts[i].LastQuota = &qPersist
 
-	m.setQuotaLocked(acc.ID, q)
 	j.acc = v.Accounts[i]
 	j.view = toAccountView(j.acc, j.active, q)
+	return q, true
+}
+
+func (m *Manager) commitClaudeRateLimit(id string, liveAuth, liveProf []byte, info clowderruntime.ClaudeRateLimitInfo, now time.Time) {
+	var acc Account
+	var q AccountQuota
+	var notify func(context.Context, []AccountView)
+	var ok bool
+	var err error
+	m.vaultMu.Lock()
+	v := m.readVaultLocked()
+	i := findAccountIndex(v.Accounts, id, AdapterClaude)
+	cached := m.cachedLiveID(AdapterClaude)
+	if id != "" && i >= 0 && v.Accounts[i].Adapter == AdapterClaude && (cached == "" || cached == id) {
+		if len(bytes.TrimSpace(liveAuth)) > 0 && !jsonRawEqual(v.Accounts[i].Auth, liveAuth) {
+			v.Accounts[i].Auth = cloneRaw(liveAuth)
+			v.Accounts[i].UpdatedAt = now
+		}
+		if len(bytes.TrimSpace(liveProf)) > 0 && !jsonRawEqual(v.Accounts[i].Profile, liveProf) {
+			v.Accounts[i].Profile = cloneRaw(liveProf)
+			v.Accounts[i].UpdatedAt = now
+		}
+		v.Accounts[i].Lapsed = ""
+		q = m.quotaFor(id)
+		var windows []usage.QuotaWindow
+		for _, w := range q.Windows {
+			windows = append(windows, usage.QuotaWindow{Name: w.Name, Group: w.Group, UsedPercent: w.UsedPercent, SpanSeconds: w.SpanSeconds, ResetsAt: w.ResetsAt, Display: w.Display})
+		}
+		q.Windows = convertUsageWindows(usage.MergeClaudeRateLimit(windows, info, now))
+		if info.RateLimitType != "" {
+			q.ReadAt = &now // without a reading, keep the old timestamp so the next probe is not delayed
+		}
+		q.Error = ""
+		v.Accounts[i].LastQuota = &q
+		m.setQuota(id, q)
+		acc = v.Accounts[i]
+		notify = m.getQuotaObserver()
+		ok = true
+	}
+	if ok {
+		err = m.writeVaultLocked(v)
+	}
+	m.vaultMu.Unlock()
+	if ok && err == nil && notify != nil {
+		sample := toAccountView(acc, true, q)
+		sample.Quota = &q
+		if info.RateLimitType == "" {
+			sample.Quota = &AccountQuota{} // signals login recovery without recording the old reading as a new trend point
+		}
+		notify(context.Background(), []AccountView{sample})
+	}
 }
 
 func (m *Manager) ProbeAll(ctx context.Context) ListSnapshot {
@@ -497,13 +537,7 @@ func (m *Manager) checkAgentQuotaGroupStatus(adapter, accountID, modelGroup stri
 	}
 
 	v := m.readVault()
-	m.mu.Lock()
-	if m.isClosedLocked() {
-		m.mu.Unlock()
-		return AgentQuotaStatus{}
-	}
 	autoSwitch := v.AutoSwitch[adp]
-	liveID := m.cachedLiveIDLocked(adp)
 	var matching []Account
 	for _, acc := range v.Accounts {
 		if acc.Adapter != adp || isStaleDSHYAMLAccount(acc) {
@@ -511,15 +545,10 @@ func (m *Manager) checkAgentQuotaGroupStatus(adapter, accountID, modelGroup stri
 		}
 		matching = append(matching, acc)
 	}
-	quotas := make(map[string]AccountQuota, len(matching))
-	for _, acc := range matching {
-		if q, ok := m.lookupQuotaLocked(acc.ID); ok {
-			quotas[acc.ID] = q
-		} else if acc.LastQuota != nil {
-			quotas[acc.ID] = *acc.LastQuota
-		}
+	liveID, quotas, closed := m.snapshotAdapterQuotas(adp, matching)
+	if closed {
+		return AgentQuotaStatus{}
 	}
-	m.mu.Unlock()
 
 	target, ok := selectTargetAccount(matching, accID, liveID)
 	if !ok {
@@ -595,19 +624,12 @@ func (m *Manager) AccountHasAuthoritativeQuota(adapter, accountID string) bool {
 				piAccs = append(piAccs, acc)
 			}
 		}
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		target, ok := selectTargetAccount(piAccs, accID, m.cachedLiveIDLocked(AdapterPi))
+		liveID, quotas, _ := m.snapshotAdapterQuotas(AdapterPi, piAccs)
+		target, ok := selectTargetAccount(piAccs, accID, liveID)
 		if !ok {
 			return false
 		}
-		qPlan := ""
-		if q, exists := m.lookupQuotaLocked(target.ID); exists {
-			qPlan = q.Plan
-		} else if target.LastQuota != nil {
-			qPlan = target.LastQuota.Plan
-		}
-		return IsPiGoogleAIUltraAccount(target.Plan, qPlan, target.User)
+		return IsPiGoogleAIUltraAccount(target.Plan, quotas[target.ID].Plan, target.User)
 	}
 	if m != nil {
 		if drv, ok := m.Driver(adp); ok {
