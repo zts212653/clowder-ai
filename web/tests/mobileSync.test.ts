@@ -480,10 +480,14 @@ test("mobile composer supports newline, separate camera modes, unrestricted file
           assert.doesNotMatch(capture, /\bmultiple\b/);
         }
         const directPickerHtml = renderToStaticMarkup(
-          React.createElement(MobileAttachmentPicker, { open: true, onClose: () => {}, onChange: () => {} }),
+          React.createElement(MobileAttachmentPicker, { open: true, onClose: () => {}, onChange: () => {}, onToggleExpand: () => {} }),
         );
         assert.doesNotMatch(directPickerHtml, /Infinity/i, "direct mode picker must not render Infinity MB");
         assert.match(directPickerHtml, /不限制单个文件大小/);
+        assert.match(directPickerHtml, /class="m-plus-tray"/);
+        assert.match(directPickerHtml, /全屏稿纸/);
+        assert.match(html, /class="m-composer-grab"[^>]*aria-expanded="false"/);
+        assert.match(html, /class="m-composer-combo"/);
         relayOnlyMode = true;
         const relayPickerHtml = renderToStaticMarkup(
           React.createElement(MobileAttachmentPicker, { open: true, onClose: () => {}, onChange: () => {} }),

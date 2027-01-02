@@ -1,5 +1,5 @@
 import { useMobileDismiss } from "../../lib/mobileBack";
-import { Loader2 } from "lucide-react";
+import { Loader2, Maximize2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   stickersApi,
@@ -28,6 +28,7 @@ import { MessageQuoteBar } from "../../ui/MessageQuoteBar";
 import { MobileAttachmentPicker } from "./MobileAttachmentPicker";
 import {
   MobileComposerAttachmentStrip,
+  MobileComposerExpandChrome,
   MobileComposerInlineMentions,
   MobileComposerRecoverBar,
   MobileComposerToolbar,
@@ -39,6 +40,7 @@ import {
   MobileStopAgentsSheet,
 } from "./MobileComposerSheets";
 import { useMobileComposerAttachments } from "./useMobileComposerAttachments";
+import { useMobileComposerExpandDrag } from "./useMobileComposerExpand";
 import { useMobileComposerRouting } from "./useMobileComposerRouting";
 import { useMobileInlineMentions } from "./useMobileInlineMentions";
 import "./MobileComposer.css";
@@ -99,6 +101,7 @@ interface UseMobileComposerSendOptions {
   onSend: MobileComposerProps["onSend"];
   onToast: (msg: string) => void;
   setFocused: (v: boolean) => void;
+  setExpanded: (v: boolean) => void;
   setSelection: (s: { start: number; end: number }) => void;
   setDismissedTriggerKey: (k: string | null) => void;
   setInputEpoch: (n: number) => void;
@@ -137,7 +140,7 @@ function useMobileComposerSend(opts: UseMobileComposerSendOptions) {
   const {
     draftRef, inputRef, inputEpochRef, composingRef, justEndedComposeRef, justEndedTimerRef,
     lastSentGuardRef, hasUploading, hasErrorAttachment, onDraftChange, onFocusChange, onSend,
-    onToast, setFocused, setSelection, setDismissedTriggerKey, setInputEpoch,
+    onToast, setFocused, setExpanded, setSelection, setDismissedTriggerKey, setInputEpoch,
   } = opts;
   const { L } = useI18n();
   const [sending, setSending] = useState(false);
@@ -167,6 +170,7 @@ function useMobileComposerSend(opts: UseMobileComposerSendOptions) {
       }
 
       setFocused(false);
+      setExpanded(false);
       onFocusChange(false);
       setSelection({ start: 0, end: 0 });
       setDismissedTriggerKey(null);
@@ -209,7 +213,7 @@ function useMobileComposerSend(opts: UseMobileComposerSendOptions) {
     [
       canSend, draftRef, inputRef, inputEpochRef,
       composingRef, justEndedComposeRef, justEndedTimerRef, lastSentGuardRef, onDraftChange,
-      onFocusChange, onSend, onToast, setFocused, setSelection, setDismissedTriggerKey,
+      onFocusChange, onSend, onToast, setFocused, setExpanded, setSelection, setDismissedTriggerKey,
       setInputEpoch, L,
     ],
   );
@@ -390,6 +394,9 @@ function useMobileComposerSyncEffects({
   topicId,
   draftKey,
   inputEpoch,
+  expanded,
+  isLongDraft,
+  dragHeightPx,
   inputRef,
   composingRef,
   justEndedComposeRef,
@@ -397,6 +404,7 @@ function useMobileComposerSyncEffects({
   lastSentGuardRef,
   onDraftChange,
   onUploadFiles,
+  onLongDraftChange,
   onResetState,
 }: {
   externalFillRequest?: { id: number; text: string; files?: File[] } | null;
@@ -404,6 +412,9 @@ function useMobileComposerSyncEffects({
   topicId: string;
   draftKey: string;
   inputEpoch: number;
+  expanded: boolean;
+  isLongDraft: boolean;
+  dragHeightPx: number | null;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   composingRef: React.MutableRefObject<boolean>;
   justEndedComposeRef: React.MutableRefObject<boolean>;
@@ -411,6 +422,7 @@ function useMobileComposerSyncEffects({
   lastSentGuardRef: React.MutableRefObject<{ raw: string; guardUntil: number }>;
   onDraftChange: ReturnType<typeof useTopicDraft>[1];
   onUploadFiles: (files: File[]) => void;
+  onLongDraftChange: (long: boolean) => void;
   onResetState: () => void;
 }) {
   const lastAppliedFillIdRef = useRef<number | null>(null);
@@ -459,9 +471,20 @@ function useMobileComposerSyncEffects({
   useEffect(() => {
     const ta = inputRef.current;
     if (!ta) return;
+    if (expanded) {
+      ta.style.height = "";
+      onLongDraftChange(draftText.length >= 60 || draftText.includes("\n"));
+      return;
+    }
+    if (dragHeightPx !== null) {
+      ta.style.height = `${dragHeightPx}px`;
+      return;
+    }
     ta.style.height = "auto";
-    ta.style.height = `${Math.min(132, Math.max(24, ta.scrollHeight))}px`;
-  }, [draftText, topicId, inputEpoch, inputRef]);
+    const sh = ta.scrollHeight;
+    ta.style.height = `${Math.min(168, Math.max(24, sh))}px`;
+    onLongDraftChange(sh >= 72);
+  }, [draftText, topicId, inputEpoch, expanded, isLongDraft, dragHeightPx, inputRef, onLongDraftChange]);
 }
 
 function useMobileComposerController(props: MobileComposerProps) {
@@ -476,6 +499,8 @@ function useMobileComposerController(props: MobileComposerProps) {
   const [effortTabId, setEffortTabId] = useState("");
   const [selection, setSelection] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
   const [focused, setFocused] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [isLongDraft, setIsLongDraft] = useState(false);
   const [inputEpoch, setInputEpoch] = useState(0);
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -522,30 +547,96 @@ function useMobileComposerController(props: MobileComposerProps) {
     draft.text.trim().length > 0 ||
     draft.attachments.some((a) => a.status === "ready" && a.server?.id);
 
+  const expandDrag = useMobileComposerExpandDrag(inputRef, expanded, setExpanded);
+
   const sendState = useMobileComposerSend({
     connectionReady: props.connectionReady,
     draftRef, inputRef, inputEpochRef, composingRef, justEndedComposeRef, justEndedTimerRef,
     lastSentGuardRef, hasUploading, hasErrorAttachment, onDraftChange, onFocusChange, onSend,
-    onToast, setFocused, setSelection, setDismissedTriggerKey: mentions.setDismissedTriggerKey,
+    onToast, setFocused, setExpanded, setSelection, setDismissedTriggerKey: mentions.setDismissedTriggerKey,
     setInputEpoch,
   });
 
   useMobileComposerSyncEffects({
-    externalFillRequest, draftText: draft.text, topicId, draftKey, inputEpoch, inputRef,
+    externalFillRequest, draftText: draft.text, topicId, draftKey, inputEpoch, expanded, isLongDraft,
+    dragHeightPx: expandDrag.dragHeightPx, inputRef,
     composingRef, justEndedComposeRef, justEndedTimerRef, lastSentGuardRef, onDraftChange,
     onUploadFiles: attachments.uploadFiles,
+    onLongDraftChange: setIsLongDraft,
     onResetState: () => {
       sendState.setFailedRecoverDraft(null);
       setActiveSheet("none");
       setEmojiOpen(false);
+      setExpanded(false);
     },
   });
 
+  const { L } = useI18n();
+  const queueAwareBusy = isWorking || routing.activeAgentItems.length > 0 || Boolean(queue?.paused);
+
+  const clearQuote = useCallback(() => {
+    onDraftChange((prev) => {
+      if (!prev.quote) return prev;
+      const { quote: _drop, ...rest } = prev;
+      return rest;
+    });
+  }, [onDraftChange]);
+
+  const restoreFailedDraft = useCallback(() => {
+    const failed = sendState.failedRecoverDraft;
+    if (!failed) return;
+    onDraftChange({
+      text: failed.text,
+      attachments: failed.attachments,
+      ...(failed.quote ? { quote: failed.quote } : {}),
+    });
+    sendState.setFailedRecoverDraft(null);
+    window.setTimeout(() => inputRef.current?.focus(), 20);
+  }, [sendState, onDraftChange]);
+
+  const handleFocusStateChange = useCallback((f: boolean) => {
+    setFocused(f);
+    if (f) {
+      setEmojiOpen(false);
+      setActiveSheet((prev) => (prev === "attachment" ? "none" : prev));
+    }
+    onFocusChange(f);
+  }, [onFocusChange]);
+
+  const togglePlus = useCallback(() => {
+    const nextOpen = activeSheet !== "attachment";
+    if (nextOpen && !attachments.getUploadRoom()) return;
+    inputRef.current?.blur();
+    setEmojiOpen(false);
+    setActiveSheet(nextOpen ? "attachment" : "none");
+  }, [activeSheet, attachments]);
+
+  const toggleEmoji = useCallback(() => {
+    setEmojiOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        inputRef.current?.blur();
+        setActiveSheet((sheet) => (sheet === "attachment" ? "none" : sheet));
+      }
+      return next;
+    });
+  }, []);
+
+  const sendSticker = useCallback(async (sticker: LocalSticker) => {
+    if (!props.connectionReady) throw new Error(L("正在重连，请稍后发送", "Reconnecting. Try again shortly."));
+    const att = await stickersApi.attachSticker(sticker.id, topicId);
+    const quote = draftRef.current.quote;
+    await onSend("", [att.id], queueAwareBusy ? "queue" : undefined, quote, [att]);
+    if (quote) clearQuote();
+  }, [props.connectionReady, L, topicId, onSend, queueAwareBusy, clearQuote]);
+
   return {
-    draft, onDraftChange, activeSheet, setActiveSheet, emojiOpen, setEmojiOpen, setEffortTabId, setSelection, setFocused,
+    draft, onDraftChange, activeSheet, setActiveSheet, emojiOpen, setEmojiOpen, setEffortTabId,
+    setSelection, setFocused, expanded, setExpanded, isLongDraft, expandDrag,
     inputEpoch, inputRef, inputEpochRef, composingRef, justEndedComposeRef,
     justEndedTimerRef, lastSentGuardRef, attachments, routing, mentions, hasUploading, hasContent,
-    queueAwareBusy: isWorking || routing.activeAgentItems.length > 0 || Boolean(queue?.paused),
+    queueAwareBusy, clearQuote, restoreFailedDraft, handleFocusStateChange, togglePlus, toggleEmoji,
+    sendSticker,
     ...sendState,
     canSend: sendState.canSend && hasContent,
   };
@@ -561,146 +652,143 @@ export function MobileComposer(props: MobileComposerProps) {
   useMobileDismiss(Boolean(c.mentions.effectiveTrigger && !c.emojiOpen && c.activeSheet === "none"),
     () => c.mentions.setDismissedTriggerKey(c.mentions.triggerKey));
   useMobileDismiss(c.emojiOpen, () => c.setEmojiOpen(false));
+  useMobileDismiss(c.activeSheet === "attachment", () => c.setActiveSheet("none"));
+  useMobileDismiss(c.expanded && !c.emojiOpen && c.activeSheet === "none", () => c.setExpanded(false));
 
   // Removing a focused textarea on disconnect may not dispatch blur.
   useEffect(() => () => onFocusChange(false), [onFocusChange]);
 
+  const plusOpen = c.activeSheet === "attachment";
+  const wrapClass = `m-composer-wrap${c.expanded ? " is-expanded" : ""}${c.expandDrag.dragging ? " is-dragging" : ""}`;
+  const boxClass = `m-composer-box${c.isLongDraft ? " is-long" : ""}${c.expandDrag.dragging ? " is-dragging" : ""}`;
+
   return (
-    <div className="m-composer-wrap">
-      {c.failedRecoverDraft && (
-        <MobileComposerRecoverBar
-          reason={c.failedRecoverDraft.reason}
-          onRestore={() => {
-            c.onDraftChange({
-              text: c.failedRecoverDraft!.text,
-              attachments: c.failedRecoverDraft!.attachments,
-              ...(c.failedRecoverDraft!.quote ? { quote: c.failedRecoverDraft!.quote } : {}),
-            });
-            c.setFailedRecoverDraft(null);
-            window.setTimeout(() => c.inputRef.current?.focus(), 20);
-          }}
-          onDismiss={() => c.setFailedRecoverDraft(null)}
-        />
+    <>
+      {c.expanded && (
+        <div className="m-composer-backdrop" aria-hidden="true" onClick={() => c.setExpanded(false)} />
       )}
-      <MobileComposerQueueDock
-        topicId={topicId} draftKey={draftKey} queue={queue}
-        onQueueChange={onQueueChange} onDraftChange={c.onDraftChange} onToast={onToast}
-      />
-      {c.mentions.effectiveTrigger && (
-        <MobileComposerInlineMentions
-          candidates={c.mentions.candidates}
-          onSelect={c.mentions.applyInlineMention}
-        />
-      )}
-      <div className="m-composer-box">
-        {c.draft.quote && (
-          <MessageQuoteBar
-            variant="composer"
-            compact
-            quote={c.draft.quote}
-            groupMembers={props.groupMembers}
-            onClear={() =>
-              c.onDraftChange((prev) => {
-                if (!prev.quote) return prev;
-                const { quote: _drop, ...rest } = prev;
-                return rest;
-              })
-            }
+      <div
+        className={wrapClass}
+        style={
+          c.expanded && c.expandDrag.dragOffsetY > 0
+            ? { transform: `translate3d(0, ${c.expandDrag.dragOffsetY}px, 0)` }
+            : undefined
+        }
+      >
+        {c.failedRecoverDraft && (
+          <MobileComposerRecoverBar
+            reason={c.failedRecoverDraft.reason}
+            onRestore={c.restoreFailedDraft}
+            onDismiss={() => c.setFailedRecoverDraft(null)}
           />
         )}
-        <MobileComposerAttachmentStrip
-          attachments={c.draft.attachments} uploadingSpinner={<Loader2 size={12} className="spin" />}
-          onOpenLightbox={onOpenLightbox} onRemove={c.attachments.removeDraftAttachment}
-          onRetry={c.attachments.retryDraftAttachment}
+        {!c.expanded && (
+          <MobileComposerQueueDock
+            topicId={topicId} draftKey={draftKey} queue={queue}
+            onQueueChange={onQueueChange} onDraftChange={c.onDraftChange} onToast={onToast}
+          />
+        )}
+        {c.mentions.effectiveTrigger && (
+          <MobileComposerInlineMentions
+            candidates={c.mentions.candidates}
+            onSelect={c.mentions.applyInlineMention}
+          />
+        )}
+        <div className={boxClass}>
+          <MobileComposerExpandChrome
+            expanded={c.expanded}
+            charCount={c.draft.text.length}
+            grabHandlers={c.expandDrag.grabHandlers}
+            onCollapse={() => c.setExpanded(false)}
+          />
+          {c.draft.quote && (
+            <MessageQuoteBar
+              variant="composer"
+              compact
+              quote={c.draft.quote}
+              groupMembers={props.groupMembers}
+              onClear={c.clearQuote}
+            />
+          )}
+          <MobileComposerAttachmentStrip
+            attachments={c.draft.attachments} uploadingSpinner={<Loader2 size={12} className="spin" />}
+            onOpenLightbox={onOpenLightbox} onRemove={c.attachments.removeDraftAttachment}
+            onRetry={c.attachments.retryDraftAttachment}
+          />
+          <div className="m-composer-input-row">
+            <MobileComposerTextarea
+              draftKey={draftKey} inputEpoch={c.inputEpoch} inputEpochRef={c.inputEpochRef}
+              inputRef={c.inputRef} queueAwareBusy={c.queueAwareBusy} value={c.draft.text}
+              composingRef={c.composingRef} justEndedComposeRef={c.justEndedComposeRef}
+              justEndedTimerRef={c.justEndedTimerRef} lastSentGuardRef={c.lastSentGuardRef}
+              hasActiveTrigger={Boolean(c.mentions.effectiveTrigger)} triggerKey={c.mentions.triggerKey}
+              onFocusStateChange={c.handleFocusStateChange}
+              onDraftChange={c.onDraftChange} onSelectionChange={c.setSelection}
+              onPaste={c.attachments.handlePaste}
+              onDismissTrigger={(k) => c.mentions.setDismissedTriggerKey(k)}
+            />
+            {!c.expanded && c.isLongDraft && (
+              <button
+                type="button"
+                className="m-expand-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => c.setExpanded(true)}
+                title={L("全屏编辑长文", "Expand editor")}
+                aria-label={L("全屏编辑长文", "Expand editor")}
+              >
+                <Maximize2 size={14} />
+              </button>
+            )}
+          </div>
+          <MobileComposerToolbar
+            jumpBottomSlot={c.expanded ? undefined : props.jumpBottomSlot}
+            hasExplicitMention={c.routing.hasExplicitMention} mentionedAll={c.routing.mentionedAll}
+            stackAgents={c.routing.stackAgents} stackOverflow={c.routing.stackOverflow}
+            routingShortLabel={c.routing.routingShortLabel}
+            onOpenMentionSheet={() => c.setActiveSheet("mention")}
+            primaryEffortDisplay={c.routing.primaryEffortDisplay}
+            onOpenEffortSheet={() => {
+              c.setEffortTabId(c.routing.primaryEffortAgent?.id ?? "");
+              c.setActiveSheet("effort");
+            }}
+            plusOpen={plusOpen}
+            onPickFiles={c.togglePlus}
+            emojiOpen={c.emojiOpen}
+            onToggleEmoji={c.toggleEmoji}
+            queueAwareBusy={c.queueAwareBusy}
+            hasContent={c.hasContent} canSend={c.canSend} busySpinner={<Loader2 size={14} className="spin" />}
+            isSendingOrUploading={c.sending || c.hasUploading}
+            activeAgentCount={c.routing.activeAgentItems.length} endlessMode={endlessMode}
+            onStopClick={() => (c.routing.activeAgentItems.length > 1 ? c.setActiveSheet("stop") : void onCancel(true))}
+            onSend={(delivery) => void c.handleSend(delivery)}
+          />
+        </div>
+        <EmojiStickerPicker
+          variant="mobile"
+          open={c.emojiOpen}
+          onClose={() => c.setEmojiOpen(false)}
+          onInsertToken={(token) => c.onDraftChange((prev) => ({ ...prev, text: prev.text + token }))}
+          onBackspace={() => c.onDraftChange((prev) => ({ ...prev, text: backspaceEmoteOrChar(prev.text) }))}
+          onSendSticker={c.sendSticker}
         />
-        <MobileComposerTextarea
-          draftKey={draftKey} inputEpoch={c.inputEpoch} inputEpochRef={c.inputEpochRef}
-          inputRef={c.inputRef} queueAwareBusy={c.queueAwareBusy} value={c.draft.text}
-          composingRef={c.composingRef} justEndedComposeRef={c.justEndedComposeRef}
-          justEndedTimerRef={c.justEndedTimerRef} lastSentGuardRef={c.lastSentGuardRef}
-          hasActiveTrigger={Boolean(c.mentions.effectiveTrigger)} triggerKey={c.mentions.triggerKey}
-          onFocusStateChange={(f) => {
-            c.setFocused(f);
-            if (f) c.setEmojiOpen(false);
-            onFocusChange(f);
-          }}
-          onDraftChange={c.onDraftChange} onSelectionChange={c.setSelection}
-          onPaste={c.attachments.handlePaste}
-          onDismissTrigger={(k) => c.mentions.setDismissedTriggerKey(k)}
+        <MobileAttachmentPicker
+          key={draftKey}
+          draftKey={draftKey}
+          open={plusOpen}
+          onClose={() => c.setActiveSheet("none")}
+          onChange={c.attachments.handleFileInputChange}
+          onToggleExpand={() => c.setExpanded((v) => !v)}
         />
-        <MobileComposerToolbar
-          jumpBottomSlot={props.jumpBottomSlot}
-          hasExplicitMention={c.routing.hasExplicitMention} mentionedAll={c.routing.mentionedAll}
-          stackAgents={c.routing.stackAgents} stackOverflow={c.routing.stackOverflow}
-          routingShortLabel={c.routing.routingShortLabel}
-          onOpenMentionSheet={() => c.setActiveSheet("mention")}
-          primaryEffortDisplay={c.routing.primaryEffortDisplay}
-          onOpenEffortSheet={() => {
-            c.setEffortTabId(c.routing.primaryEffortAgent?.id ?? "");
-            c.setActiveSheet("effort");
-          }}
-          onPickFiles={() => {
-            if (!c.attachments.getUploadRoom()) return;
-            c.inputRef.current?.blur();
-            c.setEmojiOpen(false);
-            c.setActiveSheet("attachment");
-          }}
-          emojiOpen={c.emojiOpen}
-          onToggleEmoji={() => {
-            c.setEmojiOpen((prev) => {
-              const next = !prev;
-              if (next) c.inputRef.current?.blur();
-              return next;
-            });
-          }}
-          queueAwareBusy={c.queueAwareBusy}
-          hasContent={c.hasContent} canSend={c.canSend} busySpinner={<Loader2 size={14} className="spin" />}
-          isSendingOrUploading={c.sending || c.hasUploading}
-          activeAgentCount={c.routing.activeAgentItems.length} endlessMode={endlessMode}
-          onStopClick={() => (c.routing.activeAgentItems.length > 1 ? c.setActiveSheet("stop") : void onCancel(true))}
-          onSend={(delivery) => void c.handleSend(delivery)}
+        <MobileComposerSheetsGroup
+          activeSheet={c.activeSheet}
+          isCatGroup={props.isCatGroup ?? false}
+          isDirectFriendChat={props.isDirectFriendChat ?? false}
+          routing={c.routing} harnesses={harnesses}
+          agentEfforts={agentEfforts} endlessMode={endlessMode}
+          onClose={() => c.setActiveSheet("none")} onSelectEffortTab={c.setEffortTabId}
+          onChangeAgentEfforts={onChangeAgentEfforts} onCancel={onCancel}
         />
       </div>
-      <EmojiStickerPicker
-        variant="mobile"
-        open={c.emojiOpen}
-        onClose={() => c.setEmojiOpen(false)}
-        onInsertToken={(token) => {
-          c.onDraftChange((prev) => ({ ...prev, text: prev.text + token }));
-        }}
-        onBackspace={() => {
-          c.onDraftChange((prev) => ({ ...prev, text: backspaceEmoteOrChar(prev.text) }));
-        }}
-        onSendSticker={async (sticker: LocalSticker) => {
-          if (!props.connectionReady) throw new Error(L("正在重连，请稍后发送", "Reconnecting. Try again shortly."));
-          const att = await stickersApi.attachSticker(sticker.id, topicId);
-          const quote = c.draft.quote;
-          await props.onSend("", [att.id], c.queueAwareBusy ? "queue" : undefined, quote, [att]);
-          if (quote) {
-            c.onDraftChange((prev) => {
-              if (!prev.quote) return prev;
-              const { quote: _drop, ...rest } = prev;
-              return rest;
-            });
-          }
-        }}
-      />
-      <MobileAttachmentPicker
-        key={draftKey}
-        draftKey={draftKey}
-        open={c.activeSheet === "attachment"}
-        onClose={() => c.setActiveSheet("none")}
-        onChange={c.attachments.handleFileInputChange}
-      />
-      <MobileComposerSheetsGroup
-        activeSheet={c.activeSheet}
-        isCatGroup={props.isCatGroup ?? false}
-        isDirectFriendChat={props.isDirectFriendChat ?? false}
-        routing={c.routing} harnesses={harnesses}
-        agentEfforts={agentEfforts} endlessMode={endlessMode}
-        onClose={() => c.setActiveSheet("none")} onSelectEffortTab={c.setEffortTabId}
-        onChangeAgentEfforts={onChangeAgentEfforts} onCancel={onCancel}
-      />
-    </div>
+    </>
   );
 }

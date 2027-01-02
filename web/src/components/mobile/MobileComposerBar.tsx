@@ -7,14 +7,15 @@ import {
   Film,
   Infinity as InfinityIcon,
   ListPlus,
-  Paperclip,
+  Minimize2,
+  Plus,
   RotateCcw,
   Smile,
   Square,
   Users,
   X,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import type { PointerEventHandler, ReactNode } from "react";
 import type { Agent, DeliveryMode } from "../../lib/api";
 import type { DraftAttachment } from "../../lib/draftStore";
 import { classifyFileRefMediaKind } from "../../lib/fileRef";
@@ -27,6 +28,58 @@ import { HumanAvatar } from "../../ui/HumanAvatar";
 import { RelayImage } from "../../ui/RelayImage";
 import { formatAttSize } from "./MobileMessageParts";
 import type { PrimaryEffortDisplay } from "./useMobileComposerRouting";
+
+export function MobileComposerExpandChrome({
+  expanded,
+  charCount,
+  grabHandlers,
+  onCollapse,
+}: {
+  expanded: boolean;
+  charCount: number;
+  grabHandlers: {
+    onPointerDown: PointerEventHandler<HTMLButtonElement>;
+    onPointerMove: PointerEventHandler<HTMLButtonElement>;
+    onPointerUp: PointerEventHandler<HTMLButtonElement>;
+    onPointerCancel: PointerEventHandler<HTMLButtonElement>;
+  };
+  onCollapse: () => void;
+}) {
+  const { L } = useI18n();
+  return (
+    <>
+      <button
+        type="button"
+        className="m-composer-grab"
+        aria-label={
+          expanded
+            ? L("收起全屏输入", "Collapse full-screen editor")
+            : L("上拉或点击全屏输入", "Drag up or tap for full-screen editor")
+        }
+        aria-expanded={expanded}
+        {...grabHandlers}
+      >
+        <span className="m-composer-grab-bar" />
+      </button>
+      {expanded && (
+        <div className="m-composer-exp-head">
+          <span className="m-composer-exp-meta">
+            {L(`${charCount} 字`, `${charCount} chars`)}
+          </span>
+          <button
+            type="button"
+            className="m-expand-btn"
+            onClick={onCollapse}
+            title={L("收起全屏", "Collapse")}
+            aria-label={L("收起全屏", "Collapse")}
+          >
+            <Minimize2 size={14} />
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
 
 export function MobileComposerRecoverBar({
   reason,
@@ -206,6 +259,7 @@ interface MobileComposerToolbarProps {
   onOpenMentionSheet: () => void;
   primaryEffortDisplay: PrimaryEffortDisplay | null;
   onOpenEffortSheet: () => void;
+  plusOpen?: boolean;
   onPickFiles: () => void;
   emojiOpen?: boolean;
   onToggleEmoji?: () => void;
@@ -229,6 +283,7 @@ function MobileComposerLeftControls({
   onOpenMentionSheet,
   primaryEffortDisplay,
   onOpenEffortSheet,
+  plusOpen,
   onPickFiles,
   emojiOpen,
   onToggleEmoji,
@@ -242,6 +297,7 @@ function MobileComposerLeftControls({
   | "onOpenMentionSheet"
   | "primaryEffortDisplay"
   | "onOpenEffortSheet"
+  | "plusOpen"
   | "onPickFiles"
   | "emojiOpen"
   | "onToggleEmoji"
@@ -256,73 +312,68 @@ function MobileComposerLeftControls({
     : L("添加附件：拍照、录视频或选择文件（直连无限制）", "Add attachment: take a photo, record video or choose files (unlimited over direct connection)");
   return (
     <div className="m-composer-left">
-      <button
-        type="button"
-        className={`m-mention-trigger${hasExplicitMention ? " is-explicit" : ""}`}
-        onClick={onOpenMentionSheet}
-        title={L("选择呼叫成员", "Choose members to call")}
-        aria-label={L("选择呼叫成员", "Choose members to call")}
-      >
-        {hasExplicitMention &&
-          (mentionedAll ? (
-            <Users size={12} className="m-mention-ico" />
-          ) : (
-            <AtSign size={12} className="m-mention-ico" />
-          ))}
-        {stackAgents.length > 1 && (
-          <span className="m-mention-count">
-            {!hasExplicitMention && <Users size={12} />}
-            {stackAgents.length + stackOverflow}
-          </span>
-        )}
-        <span className="m-av-stack">
-          {stackAgents.map((a) => (
-            <span key={a.id} className="m-av-stack-item">
-              {isGroupHumanAgent(a) ? (
-                <HumanAvatar name={a.displayName || a.name} avatar={a.avatar} size={AVATAR_SIZE.compact} />
-              ) : (
-                <AgentAvatar agent={a} size={AVATAR_SIZE.compact} />
-              )}
-            </span>
-          ))}
-          {stackOverflow > 0 && <span className="m-av-stack-more">+{stackOverflow}</span>}
-        </span>
-        {routingShortLabel && (
-          <span className={`m-mention-tag${hasExplicitMention ? " is-explicit" : ""}`}>
-            {routingShortLabel}
-          </span>
-        )}
-      </button>
-
-      {primaryEffortDisplay && (
+      <div className="m-composer-combo">
         <button
           type="button"
-          className={`m-effort-trigger${primaryEffortDisplay.overridden ? " is-overridden" : ""}`}
-          data-effort-tier={primaryEffortDisplay.tier ?? undefined}
-          onClick={onOpenEffortSheet}
-          title={L("调整本话题思考强度", "Adjust reasoning effort for this topic")}
-          aria-label={L(
-            `本话题思考强度：${primaryEffortDisplay.label}`,
-            `Topic reasoning effort: ${primaryEffortDisplay.label}`,
-          )}
+          className={`m-mention-trigger${hasExplicitMention ? " is-explicit" : ""}`}
+          onClick={onOpenMentionSheet}
+          title={L("选择呼叫成员", "Choose members to call")}
+          aria-label={L("选择呼叫成员", "Choose members to call")}
         >
-          {primaryEffortDisplay.isPersistent && <InfinityIcon size={12} />}
-          <span>{primaryEffortDisplay.label}</span>
-          {primaryEffortDisplay.overridden && <span className="m-effort-dot" />}
-          <ChevronDown size={10.5} className="m-effort-chev" />
+          {hasExplicitMention &&
+            (mentionedAll ? (
+              <Users size={12} className="m-mention-ico" />
+            ) : (
+              <AtSign size={12} className="m-mention-ico" />
+            ))}
+          {stackAgents.length > 1 && (
+            <span className="m-mention-count">
+              {!hasExplicitMention && <Users size={12} />}
+              {stackAgents.length + stackOverflow}
+            </span>
+          )}
+          <span className="m-av-stack">
+            {stackAgents.map((a) => (
+              <span key={a.id} className="m-av-stack-item">
+                {isGroupHumanAgent(a) ? (
+                  <HumanAvatar name={a.displayName || a.name} avatar={a.avatar} size={AVATAR_SIZE.compact} />
+                ) : (
+                  <AgentAvatar agent={a} size={AVATAR_SIZE.compact} />
+                )}
+              </span>
+            ))}
+            {stackOverflow > 0 && <span className="m-av-stack-more">+{stackOverflow}</span>}
+          </span>
+          {routingShortLabel && (
+            <span className={`m-mention-tag${hasExplicitMention ? " is-explicit" : ""}`}>
+              {routingShortLabel}
+            </span>
+          )}
         </button>
-      )}
 
-      <button
-        type="button"
-        className="m-tool-btn"
-        onClick={onPickFiles}
-        aria-haspopup="dialog"
-        title={uploadHint}
-        aria-label={uploadHint}
-      >
-        <Paperclip size={15} />
-      </button>
+        {primaryEffortDisplay && (
+          <>
+            <span className="m-composer-combo-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className={`m-effort-trigger${primaryEffortDisplay.overridden ? " is-overridden" : ""}`}
+              data-effort-tier={primaryEffortDisplay.tier ?? undefined}
+              onClick={onOpenEffortSheet}
+              title={L("调整本话题思考强度", "Adjust reasoning effort for this topic")}
+              aria-label={L(
+                `本话题思考强度：${primaryEffortDisplay.label}`,
+                `Topic reasoning effort: ${primaryEffortDisplay.label}`,
+              )}
+            >
+              {primaryEffortDisplay.isPersistent && <InfinityIcon size={12} />}
+              <span>{primaryEffortDisplay.label}</span>
+              {primaryEffortDisplay.overridden && <span className="m-effort-dot" />}
+              <ChevronDown size={10.5} className="m-effort-chev" />
+            </button>
+          </>
+        )}
+      </div>
+
       {onToggleEmoji && (
         <button
           type="button"
@@ -332,9 +383,19 @@ function MobileComposerLeftControls({
           aria-label={L("表情与收藏贴纸", "Emotes & Stickers")}
           aria-expanded={Boolean(emojiOpen)}
         >
-          <Smile size={15.5} />
+          <Smile size={16} />
         </button>
       )}
+      <button
+        type="button"
+        className={`m-tool-btn${plusOpen ? " is-active" : ""}`}
+        onClick={onPickFiles}
+        aria-expanded={Boolean(plusOpen)}
+        title={uploadHint}
+        aria-label={uploadHint}
+      >
+        <Plus size={16} />
+      </button>
     </div>
   );
 }
@@ -475,6 +536,7 @@ export function MobileComposerToolbar(props: MobileComposerToolbarProps) {
         onOpenMentionSheet={props.onOpenMentionSheet}
         primaryEffortDisplay={props.primaryEffortDisplay}
         onOpenEffortSheet={props.onOpenEffortSheet}
+        plusOpen={props.plusOpen}
         onPickFiles={props.onPickFiles}
         emojiOpen={props.emojiOpen}
         onToggleEmoji={props.onToggleEmoji}

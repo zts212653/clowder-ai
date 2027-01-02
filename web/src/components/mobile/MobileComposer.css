@@ -1,13 +1,71 @@
 /* MobileComposer — Input surface, attachments, inline mentions, queue dock, effort & stop sheets */
 
 .m-composer-wrap {
-  padding: 6px 12px 8px;
+  padding: 4px 12px 6px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   max-width: 744px;
   margin: 0 auto;
   width: 100%;
+}
+
+.m-composer-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--scrim);
+  z-index: 58;
+}
+
+.m-composer-wrap.is-expanded {
+  position: fixed;
+  inset: calc(24px + var(--safe-top, 0px)) 0 0 0;
+  z-index: 62;
+  max-width: 744px;
+  margin: 0 auto;
+  padding: 0 0 var(--safe-bottom, 0px);
+  background: var(--paper);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.m-composer-wrap.is-expanded.is-dragging {
+  transition: none;
+}
+
+.m-composer-wrap.is-expanded .m-composer-box {
+  flex: 1;
+  min-height: 0;
+  border-radius: 0;
+  background: var(--paper);
+  box-shadow: none;
+  padding: 4px 16px 8px;
+  gap: 8px;
+}
+
+.m-composer-wrap.is-expanded .m-composer-input-row {
+  flex: 1;
+  min-height: 0;
+}
+
+.m-composer-wrap.is-expanded .m-composer-input {
+  height: 100%;
+  min-height: 140px;
+  max-height: none;
+  line-height: 1.68;
+}
+
+.m-composer-wrap.is-expanded .m-inline-mentions,
+.m-composer-wrap.is-expanded .m-recover-bar {
+  margin: 6px 12px 0;
+}
+
+.m-composer-wrap.is-expanded .m-plus-tray,
+.m-composer-wrap.is-expanded .ep-mobile-tray {
+  margin: 0 12px 8px;
+  width: auto;
 }
 
 .m-recover-bar {
@@ -190,16 +248,81 @@
   width: 100%;
   border-radius: var(--r-lg);
   background: var(--subtle);
-  padding: 8px 12px;
+  padding: 2px 12px 6px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
   transition: background 140ms ease, box-shadow 140ms ease;
 }
 
 .m-composer-box:focus-within {
   background: var(--card);
   box-shadow: var(--card-shadow);
+}
+
+.m-composer-grab {
+  width: 100%;
+  height: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  cursor: ns-resize;
+  flex-shrink: 0;
+}
+
+.m-composer-grab-bar {
+  width: 28px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--hairline-strong);
+  transition: width 140ms ease, background 140ms ease;
+}
+
+.m-composer-box.is-long .m-composer-grab-bar,
+.m-composer-box.is-dragging .m-composer-grab-bar {
+  width: 40px;
+  background: var(--blue);
+}
+
+.m-composer-exp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--hairline);
+  flex-shrink: 0;
+}
+
+.m-composer-exp-meta {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-composer-input-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.m-expand-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  background: var(--hover);
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.m-expand-btn:active {
+  background: var(--selected);
+  color: var(--ink-strong);
 }
 
 .m-att-strip {
@@ -298,6 +421,8 @@
 }
 
 .m-composer-input {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   border: none;
   outline: none;
@@ -307,7 +432,7 @@
   font-size: var(--font-size-content);
   line-height: 1.5;
   min-height: 24px;
-  max-height: 132px;
+  max-height: 168px;
 }
 
 .m-composer-input::placeholder {
@@ -319,6 +444,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  padding-top: 4px;
 }
 
 .m-composer-left {
@@ -330,11 +456,29 @@
   overflow: hidden;
 }
 
+.m-composer-combo {
+  height: 28px;
+  border-radius: 999px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--hairline);
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.m-composer-combo-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--hairline-strong);
+  flex-shrink: 0;
+}
+
 .m-mention-trigger {
   overflow: hidden;
-  height: 30px;
+  height: 28px;
   padding: 0 8px 0 4px;
-  border-radius: var(--r-sm);
+  border-radius: 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -361,7 +505,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 78px;
+  max-width: 72px;
 }
 
 .m-mention-count {
@@ -380,7 +524,7 @@
   }
 }
 
-@media (max-width: 400px) {
+@media (max-width: 350px) {
   .m-composer-bar.is-busy .m-mention-tag { display: none; }
 
   .m-composer-bar.is-busy .m-mention-count {
@@ -423,8 +567,8 @@
 
 .m-effort-trigger {
   height: 28px;
-  padding: 0 8px;
-  border-radius: var(--r-sm);
+  padding: 0 8px 0 6px;
+  border-radius: 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -640,11 +784,70 @@
   color: var(--danger);
 }
 
+.m-plus-tray {
+  width: 100%;
+  border-radius: var(--r-lg);
+  background: var(--canvas);
+  box-shadow: var(--card-shadow);
+  padding: 12px 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m-plus-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.m-plus-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.m-plus-tile-ico {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  color: var(--ink-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.m-plus-tile:active .m-plus-tile-ico {
+  background: var(--selected);
+}
+
+.m-plus-tile-lbl {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.m-plus-hint {
+  text-align: center;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .m-mention-trigger:hover,
   .m-effort-trigger:hover,
-  .m-tool-btn:hover {
+  .m-tool-btn:hover,
+  .m-expand-btn:hover {
     background: var(--hover);
+  }
+
+  .m-composer-grab:hover .m-composer-grab-bar {
+    width: 40px;
+    background: var(--blue);
   }
 }
 

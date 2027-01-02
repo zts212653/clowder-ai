@@ -1,29 +1,29 @@
 import { useHarmonyStatus } from "../../lib/harmonyBridge";
-import { Image as Photo, Camera, FolderOpen, Video, X } from "lucide-react";
+import { Image as Photo, Camera, FolderOpen, Maximize2, Video } from "lucide-react";
 import { useRef, type ChangeEventHandler } from "react";
 import { acceptAndroidVideo, isAndroidApp, prepareAndroidVideoCapture } from "../../lib/androidBridge";
 import { getTopicDraft } from "../../lib/draftStore";
 import { getAttachmentUploadLimitBytes } from "../../lib/fileRef";
 import { useI18n } from "../../lib/i18n";
 import { relayClient } from "../../lib/relayClient";
-import { MobileBottomSheet } from "./MobileBottomSheet";
 
 export function MobileAttachmentPicker({
   open,
   draftKey,
   onClose,
   onChange,
+  onToggleExpand,
 }: {
   open: boolean;
   draftKey?: string;
   onClose: () => void;
   onChange: ChangeEventHandler<HTMLInputElement>;
+  onToggleExpand?: () => void;
 }) {
   const { L } = useI18n();
   const photo = useRef<HTMLInputElement>(null);
   const video = useRef<HTMLInputElement>(null);
   const files = useRef<HTMLInputElement>(null);
-  const title = L("添加附件", "Add attachment");
   const limitBytes = getAttachmentUploadLimitBytes(relayClient.isRelayOnlyMode());
   const limitHint = Number.isFinite(limitBytes)
     ? L(
@@ -32,14 +32,6 @@ export function MobileAttachmentPicker({
       )
     : L("直连模式不限制单个文件大小", "No file size limit over direct connection");
   const harmony = useHarmonyStatus() !== "absent";
-  const options = harmony ? [
-    { ref: photo, Icon: Photo, label: L("从相册选择图片", "Choose photos") },
-    { ref: files, Icon: FolderOpen, label: L("选择文件", "Choose files") },
-  ] : [
-    { ref: photo, Icon: Camera, label: L("拍照", "Take photo") },
-    { ref: video, Icon: Video, label: L("录视频", "Record video") },
-    { ref: files, Icon: FolderOpen, label: L("从相册或文件中选择", "Choose photos or files") },
-  ];
 
   const onVideo: ChangeEventHandler<HTMLInputElement> = (event) => {
     const name = event.target.files?.[0]?.name;
@@ -51,51 +43,74 @@ export function MobileAttachmentPicker({
     if (added?.name === name) acceptAndroidVideo(draftKey, name);
   };
 
-  // The sheet closes on selection. Keep the inputs mounted until the native picker returns.
+  const triggerFileInput = (ref: React.RefObject<HTMLInputElement | null>) => {
+    if (ref === video && draftKey && isAndroidApp()) {
+      const { activeHostId, hosts } = relayClient.getSnapshot();
+      const direct = hosts.some(
+        (h) => h.deviceId === activeHostId && h.online && h.sessionReady && h.via === "lan",
+      );
+      prepareAndroidVideoCapture(draftKey, direct && draftKey.startsWith(`mobile:${activeHostId}:`));
+    }
+    ref.current?.click();
+    onClose();
+  };
+
+  const tiles = harmony
+    ? [
+        { id: "photo", Icon: Photo, label: L("相册", "Photos"), onClick: () => triggerFileInput(photo) },
+        { id: "files", Icon: FolderOpen, label: L("文件", "Files"), onClick: () => triggerFileInput(files) },
+      ]
+    : [
+        { id: "files", Icon: FolderOpen, label: L("相册/文件", "Files"), onClick: () => triggerFileInput(files) },
+        { id: "photo", Icon: Camera, label: L("拍照", "Camera"), onClick: () => triggerFileInput(photo) },
+        { id: "video", Icon: Video, label: L("录视频", "Video"), onClick: () => triggerFileInput(video) },
+      ];
+
+  if (onToggleExpand) {
+    tiles.push({
+      id: "expand",
+      Icon: Maximize2,
+      label: L("全屏稿纸", "Full screen"),
+      onClick: () => {
+        onClose();
+        onToggleExpand();
+      },
+    });
+  }
+
+  // The tray closes on selection. Keep the inputs mounted until the native picker returns.
   return (
     <>
-      <input hidden type="file" accept="image/*" multiple={harmony} capture={harmony ? undefined : "environment"} ref={photo} onChange={onChange} />
+      <input
+        hidden
+        type="file"
+        accept="image/*"
+        multiple={harmony}
+        capture={harmony ? undefined : "environment"}
+        ref={photo}
+        onChange={onChange}
+      />
       <input hidden type="file" accept="video/*" capture="environment" ref={video} onChange={onVideo} />
       <input hidden type="file" multiple ref={files} onChange={onChange} />
-      <MobileBottomSheet
-        open={open}
-        onClose={onClose}
-        expandable={false}
-        ariaLabel={title}
-        header={
-          <>
-            <h3>{title}</h3>
-            <button type="button" className="icon-btn" onClick={onClose} aria-label={L("关闭", "Close")}>
-              <X size={16} />
-            </button>
-          </>
-        }
-      >
-        <div className="m-bs-group">
-          {options.map(({ ref, Icon, label }, index) => (
-            <div key={label}>
-              {index > 0 && <div className="m-bs-div" />}
-              <button
-                type="button"
-                className="m-bs-row"
-                onClick={() => {
-                  if (ref === video && draftKey && isAndroidApp()) {
-                    const { activeHostId, hosts } = relayClient.getSnapshot();
-                    const direct = hosts.some(h => h.deviceId === activeHostId && h.online && h.sessionReady && h.via === "lan");
-                    prepareAndroidVideoCapture(draftKey, direct && draftKey.startsWith(`mobile:${activeHostId}:`));
-                  }
-                  ref.current?.click();
-                  onClose();
-                }}
-              >
-                <span className="m-bs-row-ico"><Icon size={16} /></span>
-                <span className="m-bs-row-title">{label}</span>
+      {open && (
+        <div
+          className="m-plus-tray"
+          role="region"
+          aria-label={L("添加附件与工具", "Attachments and tools")}
+        >
+          <div className="m-plus-grid">
+            {tiles.map(({ id, Icon, label, onClick }) => (
+              <button key={id} type="button" className="m-plus-tile" onClick={onClick}>
+                <span className="m-plus-tile-ico">
+                  <Icon size={20} />
+                </span>
+                <span className="m-plus-tile-lbl">{label}</span>
               </button>
-            </div>
-          ))}
+            ))}
+          </div>
+          <div className="m-plus-hint">{limitHint}</div>
         </div>
-        <div className="m-bs-sec">{limitHint}</div>
-      </MobileBottomSheet>
+      )}
     </>
   );
 }
