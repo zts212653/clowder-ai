@@ -18,7 +18,7 @@ import {
   type Project,
   type Topic,
 } from "../../lib/api";
-import { isHiddenSubtopic } from "../../lib/topicFilter";
+import { isAttentionTopic, isHiddenSubtopic } from "../../lib/topicFilter";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
@@ -255,7 +255,7 @@ export function summarizeRailBucket(
   let unread = 0;
   for (const t of list) {
     if (t.status === "working") working++;
-    if (t.status === "needs_reply" || t.status === "error") attention++;
+    if (isAttentionTopic(t, topicPendingCounts)) attention++;
     if (!t.muted && t.unreadCount > 0 && !isHiddenSubtopic(t, topicPendingCounts)) {
       unread += t.unreadCount;
     }

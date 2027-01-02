@@ -14,7 +14,7 @@ import { useI18n } from "../../lib/i18n";
 import { resolveFriendThreadPeer } from "../../lib/friendPrivacy";
 import { useMobileDismiss } from "../../lib/mobileBack";
 import type { RelayHostState } from "../../lib/relayClient";
-import { isHiddenSubtopic, mergeTopicListByRead, upsertActiveTopic } from "../../lib/topicFilter";
+import { isAttentionTopic, isHiddenSubtopic, mergeTopicListByRead, upsertActiveTopic } from "../../lib/topicFilter";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { collectAttachedHiddenSubtopicIds, indexHiddenSubtopics } from "../../lib/topicTree";
 import { SearchField } from "../../ui/SearchField";
@@ -71,7 +71,13 @@ export interface MobileChatsTabProps {
   onClearPendingShare?: () => void;
 }
 
-function filterTopicsBySelection(topics: Topic[], query: string, quick: TopicQuickFilter, rail: string): Topic[] {
+function filterTopicsBySelection(
+  topics: Topic[],
+  query: string,
+  quick: TopicQuickFilter,
+  rail: string,
+  pending?: ReadonlyMap<string, number>,
+): Topic[] {
   const q = query.trim().toLowerCase();
   let list = topics.filter((t) => !t.archived);
   if (q) {
@@ -91,7 +97,7 @@ function filterTopicsBySelection(topics: Topic[], query: string, quick: TopicQui
   }
   if (quick === "active") list = list.filter((t) => t.status === "working");
   else if (quick === "unread") list = list.filter((t) => t.unreadCount > 0);
-  else if (quick === "needs_reply") list = list.filter((t) => t.status === "needs_reply" || t.status === "error");
+  else if (quick === "needs_reply") list = list.filter((t) => isAttentionTopic(t, pending));
   else if (quick === "pinned") list = list.filter((t) => t.pinned);
   else if (quick === "subtopics") list = list.filter((t) => t.isSubtopic);
   return list;
@@ -388,7 +394,7 @@ function buildMobileChatsDisplay(
   topicPendingCounts: ReadonlyMap<string, number>,
   L: (zh: string, en: string) => string,
 ) {
-  const filtered = filterTopicsBySelection(topics, trimmedQuery, quick, selectedRail);
+  const filtered = filterTopicsBySelection(topics, trimmedQuery, quick, selectedRail, topicPendingCounts);
   const parentMap = new Map(workspaceTopics.map((t) => [t.id, getTopicDisplayTitle(t.title, L)]));
   const pool = defaultCollapsed ? topics : filtered;
   const candidates = trimmedQuery ? [] : pool.filter((t) => parentMap.has(t.id) && isHiddenSubtopic(t, topicPendingCounts));
