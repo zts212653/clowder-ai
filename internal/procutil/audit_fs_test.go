@@ -5,7 +5,6 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -308,15 +307,8 @@ func TestSQLiteOpenAudit(t *testing.T) {
 	}
 }
 
-// TestGoTestsParallelAudit prevents both serial-test regressions and unsafe parallel
-// tests across cmd/ and internal/:
-//   - every top-level func TestXxx(t *testing.T) that does not mutate process/package
-//     global state must call t.Parallel() directly in its top-level body (or carry an
-//     explicit `// serial: <reason>` doc comment);
-//   - conversely, no test (or parallel subtest) that mutates process/package global
-//     state — directly, via same-package helpers, or via repo global mutators — may
-//     call t.Parallel();
-//   - non-TestMain tests must use t.Setenv/t.Chdir rather than bare os.Setenv/os.Chdir.
+// TestGoTestsParallelAudit prevents serial-test regressions, unsafe parallel tests
+// mutating global state (directly or via repo setters), and bare os.Setenv/os.Chdir.
 func TestGoTestsParallelAudit(t *testing.T) {
 	t.Parallel()
 	_, prodFiles := loadRepoGoASTs(t)
@@ -325,8 +317,7 @@ func TestGoTestsParallelAudit(t *testing.T) {
 		dir := filepath.ToSlash(filepath.Dir(entry.rel))
 		prodByDir[dir] = append(prodByDir[dir], entry.file)
 	}
-	modPath := repoModulePath(t)
-	pkgMutators, exportedMutators := collectRepoGlobalMutators(modPath, prodByDir)
+	pkgMutators, exportedMutators := collectRepoGlobalMutators("github.com/meow-club/clowder-ai-air", prodByDir)
 
 	testFset, testFiles, parseErrs, err := parseRepoGoFiles(repoRootDir(t), true, parser.ParseComments)
 	if err != nil {
@@ -347,24 +338,8 @@ func TestGoTestsParallelAudit(t *testing.T) {
 	}
 }
 
-func repoModulePath(t *testing.T) string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(repoRootDir(t), "go.mod"))
-	if err != nil {
-		t.Fatalf("read go.mod: %v", err)
-	}
-	for _, line := range strings.Split(string(raw), "\n") {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
-			return strings.TrimSpace(rest)
-		}
-	}
-	t.Fatal("go.mod missing module directive")
-	return ""
-}
-
 var (
 	osEnvMutators        = map[string]bool{"Setenv": true, "Unsetenv": true, "Chdir": true, "Clearenv": true}
-	osExitOnly           = map[string]bool{"Exit": true}
 	serialQualifiedCalls = map[string]bool{
 		"os.Setenv": true, "os.Unsetenv": true, "os.Chdir": true, "os.Clearenv": true,
 		"log.SetOutput": true, "log.SetFlags": true, "log.SetPrefix": true,
@@ -436,31 +411,10 @@ func addPackageVars(dst map[string]bool, files ...*ast.File) {
 	}
 }
 
-func firstOSCall(body *ast.BlockStmt, imports map[string]string, names map[string]bool) string {
-	found := ""
-	ast.Inspect(body, func(n ast.Node) bool {
-		if found != "" {
-			return false
-		}
-		if c, ok := n.(*ast.CallExpr); ok {
-			if sel, ok := c.Fun.(*ast.SelectorExpr); ok && names[sel.Sel.Name] {
-				if id, ok := sel.X.(*ast.Ident); ok && imports[id.Name] == "os" {
-					found = "os." + sel.Sel.Name
-				}
-			}
-		}
-		return found == ""
-	})
-	return found
-}
-
-// collectRepoGlobalMutators inspects all production packages once to find top-level
-// functions that intentionally mutate process or package-global state (setters,
-// resets, plugin registries, global log/locale hooks). Read-through caches and
-// normal entrypoints without mutator names are excluded to avoid false positives.
+// collectRepoGlobalMutators discovers top-level production mutators (setters, resets,
+// plugin registries, global log/locale hooks) while ignoring read-through caches.
 func collectRepoGlobalMutators(modPath string, prodByDir map[string][]*ast.File) (map[string]map[string]string, map[string]string) {
-	pkgMutators := make(map[string]map[string]string, len(prodByDir))
-	exportedMutators := map[string]string{}
+	pkgMutators, exportedMutators := make(map[string]map[string]string, len(prodByDir)), map[string]string{}
 	type fnEntry struct {
 		dir, name string
 		fn        *ast.FuncDecl
@@ -476,7 +430,7 @@ func collectRepoGlobalMutators(modPath string, prodByDir map[string][]*ast.File)
 			imports := fileImportAliases(f)
 			for _, d := range f.Decls {
 				if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Body != nil && isGlobalMutatorFuncName(fn.Name.Name) {
-					allFns = append(allFns, fnEntry{dir: dir, name: fn.Name.Name, fn: fn, imports: imports, pkgVars: pkgVars})
+					allFns = append(allFns, fnEntry{dir, fn.Name.Name, fn, imports, pkgVars})
 				}
 			}
 		}
@@ -489,38 +443,24 @@ func collectRepoGlobalMutators(modPath string, prodByDir map[string][]*ast.File)
 			}
 			ctx := parallelAuditCtx{pkgVars: fe.pkgVars, prodMutators: pkgMutators[fe.dir], exportedMutators: exportedMutators}
 			if reason := ctx.mutationReason(fe.fn.Type.Params, fe.fn.Body, fe.imports, nil); reason != "" {
-				pkgMutators[fe.dir][fe.name] = reason
+				pkgMutators[fe.dir][fe.name], changed = reason, true
 				if token.IsExported(fe.name) {
 					exportedMutators[modPath+"/"+fe.dir+"."+fe.name] = reason
 				}
-				changed = true
 			}
 		}
 	}
 	return pkgMutators, exportedMutators
 }
 
-func auditPackageTestParallelism(
-	fset *token.FileSet,
-	prodFiles []*ast.File,
-	testFiles []parsedRepoGoFile,
-	prodMutators map[string]string,
-	exportedMutators map[string]string,
-) []string {
-	ctx := parallelAuditCtx{
-		pkgVars:          map[string]bool{},
-		prodMutators:     prodMutators,
-		exportedMutators: exportedMutators,
-	}
+func auditPackageTestParallelism(fset *token.FileSet, prodFiles []*ast.File, testFiles []parsedRepoGoFile, prodMutators, exportedMutators map[string]string) []string {
+	ctx := parallelAuditCtx{pkgVars: map[string]bool{}, prodMutators: prodMutators, exportedMutators: exportedMutators}
 	addPackageVars(ctx.pkgVars, prodFiles...)
 	for _, f := range prodFiles {
 		if f.Name != nil {
 			ctx.prodPkgName = f.Name.Name
 			break
 		}
-	}
-	for _, tf := range testFiles {
-		addPackageVars(ctx.pkgVars, tf.file)
 	}
 	type testEntry struct {
 		rel, tParam string
@@ -530,7 +470,9 @@ func auditPackageTestParallelism(
 	calls, serialReason, bareEnvCall := map[string][]string{}, map[string]string{}, map[string]string{}
 	subprocessHelper := map[string]bool{}
 	var tests []testEntry
-
+	for _, tf := range testFiles {
+		addPackageVars(ctx.pkgVars, tf.file)
+	}
 	for _, tf := range testFiles {
 		imports := fileImportAliases(tf.file)
 		for _, d := range tf.file.Decls {
@@ -542,18 +484,21 @@ func auditPackageTestParallelism(
 			if reason := ctx.mutationReason(fn.Type.Params, fn.Body, imports, nil); reason != "" && serialReason[name] == "" {
 				serialReason[name] = reason
 			}
-			if firstOSCall(fn.Body, imports, osExitOnly) != "" {
-				subprocessHelper[name] = true
-			}
-			if name != "TestMain" {
-				if envCall := firstOSCall(fn.Body, imports, osEnvMutators); envCall != "" {
-					bareEnvCall[name] = envCall
-				}
-			}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if c, ok := n.(*ast.CallExpr); ok {
-					if id, ok := c.Fun.(*ast.Ident); ok {
-						calls[name] = append(calls[name], id.Name)
+				c, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				switch fun := c.Fun.(type) {
+				case *ast.Ident:
+					calls[name] = append(calls[name], fun.Name)
+				case *ast.SelectorExpr:
+					if id, ok := fun.X.(*ast.Ident); ok && imports[id.Name] == "os" {
+						if fun.Sel.Name == "Exit" {
+							subprocessHelper[name] = true
+						} else if name != "TestMain" && bareEnvCall[name] == "" && osEnvMutators[fun.Sel.Name] {
+							bareEnvCall[name] = "os." + fun.Sel.Name
+						}
 					}
 				}
 				return true
@@ -582,8 +527,7 @@ func auditPackageTestParallelism(
 	var violations []string
 	for _, te := range tests {
 		loc := te.rel + ":" + strconv.Itoa(fset.Position(te.fn.Pos()).Line) + " (" + te.fn.Name.Name + ")"
-		hasPar := hasTopLevelParallel(te.fn.Body, te.tParam)
-		reason := serialReason[te.fn.Name.Name]
+		hasPar, reason := hasTopLevelParallel(te.fn.Body, te.tParam), serialReason[te.fn.Name.Name]
 		if envCall := bareEnvCall[te.fn.Name.Name]; envCall != "" {
 			violations = append(violations, loc+": uses bare "+envCall+" in test (use t.Setenv/t.Chdir instead)")
 		}
@@ -608,10 +552,8 @@ func auditPackageTestParallelism(
 				return true
 			}
 			lit, ok := c.Args[1].(*ast.FuncLit)
-			if !ok || lit.Type == nil || lit.Type.Params == nil || len(lit.Type.Params.List) != 1 || len(lit.Type.Params.List[0].Names) != 1 {
-				return true
-			}
-			if hasTopLevelParallel(lit.Body, lit.Type.Params.List[0].Names[0].Name) {
+			if ok && lit.Type != nil && lit.Type.Params != nil && len(lit.Type.Params.List) == 1 && len(lit.Type.Params.List[0].Names) == 1 &&
+				hasTopLevelParallel(lit.Body, lit.Type.Params.List[0].Names[0].Name) {
 				if subReason := ctx.mutationReason(lit.Type.Params, lit.Body, te.imports, serialReason); subReason != "" {
 					subLoc := te.rel + ":" + strconv.Itoa(fset.Position(lit.Pos()).Line) + " (" + te.fn.Name.Name + " subtest)"
 					violations = append(violations, subLoc+": subtest calls t.Parallel() while mutating global state ("+subReason+")")
