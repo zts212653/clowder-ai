@@ -113,12 +113,13 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 			hasFile = true
 			// Write directly into topicDir when topicId already preceded the file part;
 			// otherwise stream into stagingDir and atomically move once trailing fields arrive.
-			writeDir, dirStatus, dirErr := s.resolveAttachmentUploadDir(r.Context(), topicID)
+			resolvedTopicID, writeDir, dirStatus, dirErr := s.resolveAttachmentUploadDir(r.Context(), topicID)
 			if dirErr != nil {
 				_ = part.Close()
 				writeErr(w, dirStatus, dirErr)
 				return
 			}
+			topicID = resolvedTopicID
 			var status int
 			var werr error
 			attID, origName, stagedPath, headIsStkr, status, werr = writeUploadedAttachmentFile(
@@ -155,19 +156,13 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if resolved, rerr := s.resolveOptionalTopicIDErr(r.Context(), topicID); rerr != nil {
-		cleanupStaged()
-		writeErr(w, http.StatusConflict, rerr)
-		return
-	} else {
-		topicID = resolved
-	}
-	targetDir, status, err := s.resolveAttachmentUploadDir(r.Context(), topicID)
+	resolvedTopicID, targetDir, status, err := s.resolveAttachmentUploadDir(r.Context(), topicID)
 	if err != nil {
 		cleanupStaged()
 		writeErr(w, status, err)
 		return
 	}
+	topicID = resolvedTopicID
 	if nonce := r.Header.Get("X-Clowder-Draft-Upload"); nonce != "" && !wantSticker {
 		defer cleanupStaged()
 		commitDraftUpload(w, r, targetDir, topicID, nonce, origName, stagedPath)
@@ -190,27 +185,31 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusCreated, att)
 }
 
-func (s *Server) resolveAttachmentUploadDir(ctx context.Context, topicID string) (string, int, error) {
+func (s *Server) resolveAttachmentUploadDir(ctx context.Context, topicID string) (string, string, int, error) {
+	resolvedID, err := s.resolveOptionalTopicIDErr(ctx, topicID)
+	if err != nil {
+		return "", "", http.StatusConflict, err
+	}
+	topicID = resolvedID
 	var targetDir string
-	var err error
 	if topicID != "" {
 		if _, err := s.store.GetTopic(ctx, topicID); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				return "", http.StatusNotFound, err
+				return "", "", http.StatusNotFound, err
 			}
-			return "", http.StatusInternalServerError, err
+			return "", "", http.StatusInternalServerError, err
 		}
 		targetDir, err = s.engine.TopicAttachmentsDir(topicID)
 	} else {
 		targetDir, err = s.engine.StagingAttachmentsDir()
 	}
 	if err != nil {
-		return "", http.StatusServiceUnavailable, errors.New("attachment storage directory unavailable")
+		return "", "", http.StatusServiceUnavailable, errors.New("attachment storage directory unavailable")
 	}
 	if err := os.MkdirAll(targetDir, 0o700); err != nil {
-		return "", http.StatusInternalServerError, errors.New("failed to prepare attachment storage directory")
+		return "", "", http.StatusInternalServerError, errors.New("failed to prepare attachment storage directory")
 	}
-	return targetDir, 0, nil
+	return topicID, targetDir, 0, nil
 }
 
 func writeUploadedAttachmentFile(targetDir, rawFilename, headerContentType string, file io.Reader, maxBytes int64, wantSticker bool) (string, string, string, bool, int, error) {

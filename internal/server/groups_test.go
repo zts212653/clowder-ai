@@ -2101,7 +2101,7 @@ func TestGroupOutboundRosterChangeDuringUploadDowngradesToApproval(t *testing.T)
 	respCh := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		respCh <- doReq(t, srvA.Handler(), http.MethodPost, "/api/v1/groups/"+gid+"/messages", map[string]any{
-			"agentId": "banban", "text": "upload-race", "filePaths": []string{sample},
+			"agentId": "banban", "topicId": createdGroup.TopicID[:8], "text": "upload-race", "filePaths": []string{sample},
 		})
 	}()
 	select {

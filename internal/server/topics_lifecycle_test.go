@@ -1,10 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -764,6 +766,47 @@ func TestTopicShortPrefixHTTPMiddlewareAndConflict(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusConflict {
 			t.Errorf("%s ambiguous prefix got %d, want 409 (%s)", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 5. Multipart attachment upload handles short prefixes regardless of whether topicId precedes or trails file.
+	uploadAttachment := func(topicFirst bool, tid string) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		writeTopic := func() { _ = mw.WriteField("topicId", tid) }
+		writeFile := func() {
+			fw, _ := mw.CreateFormFile("file", "note.txt")
+			_, _ = fw.Write([]byte("hello"))
+		}
+		if topicFirst {
+			writeTopic()
+			writeFile()
+		} else {
+			writeFile()
+			writeTopic()
+		}
+		_ = mw.Close()
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3030/api/v1/attachments", &buf)
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	for _, topicFirst := range []bool{true, false} {
+		rec := uploadAttachment(topicFirst, "0303603c")
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("POST /api/v1/attachments topicFirst=%v unique prefix got %d %s", topicFirst, rec.Code, rec.Body.String())
+		}
+		var att map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &att)
+		gotURL, _ := att["url"].(string)
+		if !strings.HasPrefix(gotURL, "/api/v1/topics/"+legacy.ID+"/attachments/") {
+			t.Fatalf("POST /api/v1/attachments topicFirst=%v returned url=%q, want prefix /api/v1/topics/%s/attachments/", topicFirst, gotURL, legacy.ID)
+		}
+		ambRec := uploadAttachment(topicFirst, "cafe1234")
+		if ambRec.Code != http.StatusConflict {
+			t.Fatalf("POST /api/v1/attachments topicFirst=%v ambiguous prefix got %d, want 409 (%s)", topicFirst, ambRec.Code, ambRec.Body.String())
 		}
 	}
 }
