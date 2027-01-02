@@ -72,3 +72,49 @@ func TestRemoveNonExistentPreservesErrNotExist(t *testing.T) {
 		t.Fatalf("RemoveAll(missing) = %v, want nil", err)
 	}
 }
+
+func TestRemoveAllInRootClearsReadOnlyTreeWithoutTouchingLinkTarget(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	external := t.TempDir()
+	sentinel := filepath.Join(external, "keep.txt")
+	if err := os.WriteFile(sentinel, []byte("intact"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sentinel, 0o644) })
+
+	roDir := filepath.Join(base, "victim", "gomod", "pkg@v1")
+	if err := os.MkdirAll(roDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	roFile := filepath.Join(roDir, "mod.go")
+	if err := os.WriteFile(roFile, []byte("package mod"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := LinkDir(external, filepath.Join(base, "victim", "ext-link")); err != nil {
+		t.Fatalf("LinkDir: %v", err)
+	}
+	if err := os.Chmod(roDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(roDir, 0o755)
+		_ = os.Chmod(roFile, 0o644)
+	})
+
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	if err := RemoveAllInRoot(root, "victim"); err != nil {
+		t.Fatalf("RemoveAllInRoot(victim): %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(base, "victim")); !os.IsNotExist(err) {
+		t.Fatalf("expected victim removed, lstat err=%v", err)
+	}
+	if got, err := os.ReadFile(sentinel); err != nil || string(got) != "intact" {
+		t.Fatalf("external link target damaged: err=%v body=%q", err, string(got))
+	}
+}

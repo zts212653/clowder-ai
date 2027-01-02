@@ -229,3 +229,17 @@ func (e *Engine) CleanupStaleScratch(ctx context.Context, age time.Duration) {
 		}
 	}
 }
+
+// CleanupStaleAntigravitySessions removes expired, inactive Antigravity runtime
+// artifacts under Clowder's own account-profiles/antigravity directory.
+func (e *Engine) CleanupStaleAntigravitySessions(ctx context.Context, maxAge time.Duration) AntigravityGCResult {
+	return e.CleanupStaleAntigravitySessionsAt(ctx, maxAge, time.Now())
+}
+
+// CleanupStaleAntigravitySessionsAt runs Antigravity session artifact GC relative to now.
+func (e *Engine) CleanupStaleAntigravitySessionsAt(ctx context.Context, maxAge time.Duration, now time.Time) AntigravityGCResult {
+	if e == nil {
+		return AntigravityGCResult{}
+	}
+	return cleanupStaleAntigravitySessionsAt(ctx, e.DataPath(), e.store, e.IsTopicBusy, maxAge, now)
+}
