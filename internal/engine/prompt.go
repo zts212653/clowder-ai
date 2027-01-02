@@ -367,6 +367,7 @@ func writeSystemProtocolAndTools(b *strings.Builder, topic store.Topic, hasTeamm
 	}
 	if !isExternalPeer {
 		fmt.Fprintf(b, c.subtopicLineFmt, sv.cliCmd, sv.cliCmd, sv.cliCmd, sv.cliCmd)
+		fmt.Fprintf(b, c.topicWakeLineFmt, sv.cliCmd)
 	}
 }
 

@@ -358,7 +358,11 @@ func (e *Engine) settleWorkingTopic(topicID, excludeAgentID string, stopped bool
 			return true
 		}
 	} else {
-		if updated, err := e.store.UpdateTopicStatus(ctx, topicID, store.TopicIdle, "", ""); err == nil {
+		idleNote := ""
+		if !stopped {
+			idleNote = e.pendingWakeStatusNote(topicID)
+		}
+		if updated, err := e.store.UpdateTopicStatus(ctx, topicID, store.TopicIdle, idleNote, ""); err == nil {
 			e.publishTopicUpdated(updated)
 			if !stopped {
 				e.maybeNotifySpawnReturnOnIdle(ctx, updated, excludeAgentID, nil)
@@ -407,7 +411,11 @@ func (e *Engine) settleTopicWhenIdleWithReply(topicID, finishingAgentID, fallbac
 			e.publishTopicUpdated(updated)
 		}
 	} else if tp.Status != store.TopicError {
-		if updated, err := e.store.UpdateTopicStatus(ctx, topicID, store.TopicIdle, fallbackNote, ""); err == nil {
+		idleNote := fallbackNote
+		if idleNote == "" {
+			idleNote = e.pendingWakeStatusNote(topicID)
+		}
+		if updated, err := e.store.UpdateTopicStatus(ctx, topicID, store.TopicIdle, idleNote, ""); err == nil {
 			e.publishTopicUpdated(updated)
 			e.maybeNotifySpawnReturnOnIdle(ctx, updated, finishingAgentID, replyHint)
 		}

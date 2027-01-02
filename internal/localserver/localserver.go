@@ -556,6 +556,9 @@ func launchStartInstance(ctx context.Context, inst *Instance, taken *handoff.Tak
 		}
 	}
 	inst.srv.StartScheduler()
+	if resumedWakes := inst.eng.ResumeTopicWakes(context.Background()); resumedWakes > 0 {
+		log.Printf("resumed %d pending topic wake(s) from previous run", resumedWakes)
+	}
 	endlessTopicIDs := inst.eng.RecoverStartupTopics(context.Background(), plannedManifest, interrupted...)
 	if len(endlessTopicIDs) > 0 {
 		log.Printf("resumed %d endless topic(s) from previous run", len(endlessTopicIDs))

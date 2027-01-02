@@ -340,19 +340,30 @@ func (e *Engine) postUnclaimedReturn(ctx context.Context, target store.Topic, se
 	return tp, err
 }
 
-// tryDeliverSpawnReturnLiveSteer attempts one live mid-turn Steer when the target is
+type systemLiveSteerInput struct {
+	topicID             string
+	agent               store.Agent
+	senderName          string
+	content             string
+	steerText           string
+	routingNote         string
+	loc                 i18n.Locale
+	bypassEarlierSystem bool
+	eventMetaFn         func(activeMsgID string) *store.EventMeta
+	persistFailLogEvent string
+	successLogEvent     string
+}
+
+// tryLiveSteerSystemNotice attempts one live mid-turn Steer when the target is
 // actively running a public turn (locally or draining in a handover predecessor),
 // the queue is unpaused, and FIFO permits delivery.
-// Only urgent returns may bypass earlier system entries for the same agent.
-// It never holds e.mu or topicDrainLock across the Steer
-// I/O, never interrupts the running turn, and falls back to the persistent queue on any
-// non-delivery. The public system receipt is persisted only after Steer succeeds so a
-// fallback never leaves an orphan message or binds SourceMessageID prematurely.
-func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopicID string, ag store.Agent, senderName, content, goal, routingNote string, loc i18n.Locale, urgent bool) (bool, string) {
+// It never holds e.mu or topicDrainLock across the Steer I/O, never interrupts the
+// running turn, and persists the public system receipt only after Steer succeeds.
+func (e *Engine) tryLiveSteerSystemNotice(ctx context.Context, in systemLiveSteerInput) (bool, string) {
 	if e.isStopping() {
 		return false, "stopping"
 	}
-	qs, err := e.store.GetTopicQueueState(ctx, returnTopicID)
+	qs, err := e.store.GetTopicQueueState(ctx, in.topicID)
 	if err != nil {
 		return false, "queue_state_error"
 	}
@@ -360,27 +371,26 @@ func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopic
 		return false, "queue_paused"
 	}
 	for _, item := range qs.Items {
-		if urgent && item.SourceType == store.QueueSourceSystem {
+		if in.bypassEarlierSystem && item.SourceType == store.QueueSourceSystem {
 			continue
 		}
 		for _, targetID := range item.PendingTargets {
-			if targetID == ag.ID {
+			if targetID == in.agent.ID {
 				return false, "earlier_pending"
 			}
 		}
 	}
-	activeMsgID, ch, active := e.ActiveTurnInfo(returnTopicID, ag.ID)
+	activeMsgID, ch, active := e.ActiveTurnInfo(in.topicID, in.agent.ID)
 	if !active || ch != store.ChannelPublic {
 		if active {
 			return false, "not_public_turn"
 		}
 		return false, "no_active_turn"
 	}
-	steerText := buildSpawnReturnSteerText(content, goal, loc)
 	ok, steerErr := e.steerActive(steerRequest{
-		topicID:    returnTopicID,
-		agentID:    ag.ID,
-		text:       steerText,
+		topicID:    in.topicID,
+		agentID:    in.agent.ID,
+		text:       in.steerText,
 		publicOnly: true,
 	})
 	if steerErr != nil {
@@ -401,31 +411,55 @@ func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopic
 		return false, "guard_rejected"
 	}
 
-	if postMsgID := e.ActiveMessageID(returnTopicID, ag.ID); postMsgID != "" {
+	if postMsgID := e.ActiveMessageID(in.topicID, in.agent.ID); postMsgID != "" {
 		activeMsgID = postMsgID
 	}
-	injectedNote := i18n.Pick(loc, fmt.Sprintf("已实时注入给 %s", ag.DisplayName), fmt.Sprintf("Live-injected into %s's active turn", ag.DisplayName))
-	if strings.TrimSpace(routingNote) != "" {
-		injectedNote = routingNote + " · " + injectedNote
+	injectedNote := i18n.Pick(in.loc, fmt.Sprintf("已实时注入给 %s", in.agent.DisplayName), fmt.Sprintf("Live-injected into %s's active turn", in.agent.DisplayName))
+	if strings.TrimSpace(in.routingNote) != "" {
+		injectedNote = in.routingNote + " · " + injectedNote
+	}
+	var meta *store.EventMeta
+	if in.eventMetaFn != nil {
+		meta = in.eventMetaFn(activeMsgID)
 	}
 	msg, mErr := e.store.CreateMessage(ctx, store.Message{
-		TopicID:     returnTopicID,
+		TopicID:     in.topicID,
 		Channel:     store.ChannelPublic,
 		SenderType:  store.SenderSystem,
-		SenderName:  senderName,
-		Content:     content,
-		EventMeta:   subtopicReturnEventMeta(activeMsgID),
+		SenderName:  in.senderName,
+		Content:     in.content,
+		EventMeta:   meta,
 		RoutingNote: injectedNote,
 		Status:      store.StatusComplete,
 	})
 	if mErr != nil {
-		applog.Warn("engine", "subtopic.return_live_steer_persist_failed", "returnTopic", applog.ShortID(returnTopicID), "returnAgent", ag.ID, "detail", "steered but timeline persist failed", "err", mErr)
+		if in.persistFailLogEvent != "" {
+			applog.Warn("engine", in.persistFailLogEvent, "returnTopic", applog.ShortID(in.topicID), "returnAgent", in.agent.ID, "detail", "steered but timeline persist failed", "err", mErr)
+		}
 		return true, ""
 	}
-	e.broker.Publish(returnTopicID, SSEEvent{Type: "message_created", Data: msg})
-	_ = e.store.MarkMessagesSeen(ctx, returnTopicID, ag.ID, []string{msg.ID})
-	applog.Info("engine", "subtopic.return_live_steer", "returnTopic", applog.ShortID(returnTopicID), "returnAgent", ag.ID)
+	e.broker.Publish(in.topicID, SSEEvent{Type: "message_created", Data: msg})
+	_ = e.store.MarkMessagesSeen(ctx, in.topicID, in.agent.ID, []string{msg.ID})
+	if in.successLogEvent != "" {
+		applog.Info("engine", in.successLogEvent, "returnTopic", applog.ShortID(in.topicID), "returnAgent", in.agent.ID)
+	}
 	return true, ""
+}
+
+func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopicID string, ag store.Agent, senderName, content, goal, routingNote string, loc i18n.Locale, urgent bool) (bool, string) {
+	return e.tryLiveSteerSystemNotice(ctx, systemLiveSteerInput{
+		topicID:             returnTopicID,
+		agent:               ag,
+		senderName:          senderName,
+		content:             content,
+		steerText:           buildSpawnReturnSteerText(content, goal, loc),
+		routingNote:         routingNote,
+		loc:                 loc,
+		bypassEarlierSystem: urgent,
+		eventMetaFn:         subtopicReturnEventMeta,
+		persistFailLogEvent: "subtopic.return_live_steer_persist_failed",
+		successLogEvent:     "subtopic.return_live_steer",
+	})
 }
 
 func buildSpawnReturnSteerText(content, goal string, loc i18n.Locale) string {
