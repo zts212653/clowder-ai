@@ -516,6 +516,7 @@ interface AgentAvatarProps {
   size: AvatarSizeTier;
   agent?: Pick<Agent, "displayName" | "name" | "avatar" | "color" | "adapter">;
   showHarnessCorner?: boolean;
+  cornerAdapter?: string;
   shape?: "rounded" | "circle";
 }
 
@@ -523,6 +524,7 @@ export function AgentAvatar({
   agent,
   size,
   showHarnessCorner,
+  cornerAdapter,
   shape = "rounded",
 }: AgentAvatarProps) {
   const { uiStyle, presets } = useUIStyle();
@@ -594,9 +596,9 @@ export function AgentAvatar({
         <span
           className="agent-avatar-corner"
           style={{ width: cornerSize, height: cornerSize }}
-          title={getHarnessInfo(adapter).label}
+          title={getHarnessInfo(cornerAdapter || adapter).label}
         >
-          <HarnessGlyph adapter={adapter} size={Math.round(cornerSize * 0.64)} />
+          <HarnessGlyph adapter={cornerAdapter || adapter} size={Math.round(cornerSize * 0.64)} />
         </span>
       )}
     </span>

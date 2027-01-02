@@ -71,3 +71,9 @@ test("isAuthErrorText: detects genuine auth failures across zh and en signals", 
     assert.equal(isAuthErrorText(sample), true, `expected auth error for: ${sample}`);
   }
 });
+
+test("recognizes account eligibility failures", () => {
+  for (const text of ["账号需验证或不具备使用资格", "403 Your account must be verified", "verify-account", "Your Google account does not have an eligible Google AI Ultra plan."]) {
+    assert.equal(isAuthErrorText(text), true);
+  }
+});

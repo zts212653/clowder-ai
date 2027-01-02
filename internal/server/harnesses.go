@@ -314,7 +314,10 @@ func (s *Server) runHarnessProbe(baseCtx context.Context, ch chan struct{}, gen 
 	s.harnessState.authFailureMu.Lock()
 	for _, h := range detected {
 		if h.Installed && h.AuthStatus == runtime.AuthStateLoggedIn {
-			delete(s.harnessState.authFailures, makeAuthFailureKey(h.ID, managedBindings[h.ID]))
+			key := makeAuthFailureKey(h.ID, managedBindings[h.ID])
+			if probeSupersedesAuthFailure(s.harnessState.authFailures[key]) {
+				delete(s.harnessState.authFailures, key)
+			}
 		}
 	}
 	s.harnessState.authFailureMu.Unlock()

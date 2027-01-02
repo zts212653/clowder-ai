@@ -185,17 +185,15 @@ func (tr *turnRunner) drainStalledEvents(evCh <-chan runtime.Event, st *attemptS
 func (tr *turnRunner) handleTurnStall(runReqSessID string, stall turnStallInfo) bool {
 	if underlying := strings.TrimSpace(stall.underlyingErr); underlying != "" {
 		cls := ClassifyRuntimeError(nil, underlying)
-		multiRoute := len(tr.primaryAgent.EffectiveRoutes()) > 1
-		if cls.Kind == ErrorKindQuotaExhausted || (multiRoute && cls.Kind == ErrorKindRateLimit) {
-			tr.errText = underlying
-			if tr.tryQuotaFailover(cls) {
-				return true
-			}
-			if cls.Kind == ErrorKindQuotaExhausted {
-				tr.errPhase = "执行出错"
-				tr.finalCls = cls
-				return false
-			}
+		tr.errText = underlying
+		if !stall.toolPending && tr.tryQuotaFailover(cls) {
+			return true
+		}
+		switch cls.Kind {
+		case ErrorKindQuotaExhausted, ErrorKindAuth, ErrorKindInvalidModel, ErrorKindPermission:
+			tr.errPhase = "执行出错"
+			tr.finalCls = cls
+			return false
 		}
 	}
 

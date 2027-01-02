@@ -1,12 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { dshAuthHint } from "../lib/dshAuth";
 import {
   ChevronRight,
   Clock,
   Compass,
   CornerDownRight,
   ExternalLink,
-  LogIn,
   Users,
   Webhook,
 } from "lucide-react";
@@ -30,11 +28,12 @@ import {
   type AgentProcessSegment,
   type MessageTimelineBlock,
 } from "../lib/messageTimeline";
-import { AgentRuntimeBadges, getHarnessInfo, type resolveMessageRuntime } from "../ui/AgentAvatar";
+import { AgentRuntimeBadges, type resolveMessageRuntime } from "../ui/AgentAvatar";
 import {
   formatFullTime,
   formatTime,
   MessageTime,
+  AgentErrorBanner,
   SpawnedTopicLinks,
 } from "./ChatTimelineRowParts";
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
@@ -361,55 +360,6 @@ export function AgentTimelineBlocks(props: AgentTimelineBlocksProps) {
   );
 }
 
-function AgentErrorBanner({
-  errorText,
-  isAuthError,
-  ag,
-  topicId,
-  canRequestLogin,
-  onRequestHarnessLogin,
-}: {
-  errorText: string;
-  isAuthError: boolean;
-  ag?: Agent;
-  topicId: string;
-  canRequestLogin: boolean;
-  onRequestHarnessLogin?: (req: HarnessLoginRequest) => void;
-}) {
-  const { L } = useI18n();
-  return (
-    <div className="msg-error">
-      <span className="msg-error-text">{errorText.includes("model switch failed") ? L("切换模型失败，本轮未发送", "Model switch failed. Message not sent.") + " · " : ""}{errorText}</span>
-      {canRequestLogin && onRequestHarnessLogin && ag && !errorText.includes("model switch failed") && isAuthError && (
-        <button
-          type="button"
-          className="msg-error-login-btn"
-          onClick={() =>
-            onRequestHarnessLogin({
-              adapter: ag.adapter,
-              topicId,
-              agentId: ag.id,
-              agentName: ag.displayName,
-              reason: ag.adapter === "deepseek" ? dshAuthHint(errorText, L) : L(
-                `${ag.displayName} 未登录或登录已过期`,
-                `${ag.displayName} is not signed in or credentials expired`,
-              ),
-            })
-          }
-        >
-          <LogIn size={12} />
-          <span>
-            {L(
-              `${ag.adapter === "deepseek" ? "去配置" : "去登录"} ${getHarnessInfo(ag.adapter).label}`,
-              `${ag.adapter === "deepseek" ? "Configure" : "Sign in to"} ${getHarnessInfo(ag.adapter).label}`,
-            )}
-          </span>
-        </button>
-      )}
-    </div>
-  );
-}
-
 export interface AgentMessageExtrasProps {
   m: Message;
   ag?: Agent;
@@ -483,14 +433,7 @@ export function AgentMessageAttachmentsAndErrors(props: AgentMessageExtrasProps)
         />
       )}
       {m.errorText && (
-        <AgentErrorBanner
-          errorText={m.errorText}
-          isAuthError={props.isAuthError}
-          ag={props.ag}
-          topicId={props.topicId}
-          canRequestLogin={props.canRequestLogin}
-          onRequestHarnessLogin={props.onRequestHarnessLogin}
-        />
+        <AgentErrorBanner {...props} />
       )}
       <SpawnedTopicLinks topics={props.spawnedTopics} onSelectTopic={props.onSelectTopic} />
     </>

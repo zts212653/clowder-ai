@@ -27,12 +27,18 @@ const (
 	ErrorKindPermission      RuntimeErrorKind = "permission"
 )
 
+const (
+	AuthSummaryAccountIneligible   = "账号需验证或不具备使用资格"
+	AuthSummarySubscriptionInvalid = "订阅无效或已过期"
+)
+
 type ClassifiedError struct {
-	Kind           RuntimeErrorKind
-	Retryable      bool
-	SessionExpired bool
-	Summary        string
-	Hint           string
+	NoRouteFailover bool
+	Kind            RuntimeErrorKind
+	Retryable       bool
+	SessionExpired  bool
+	Summary         string
+	Hint            string
 }
 
 var (
@@ -150,6 +156,7 @@ var (
 		"no valid api key",
 	}
 
+	accountIneligiblePatterns = []string{"account must be verified", "verify-account", "does not have an eligible google ai ultra plan"}
 	subscriptionErrorPatterns = []string{
 		"subscription required",
 		"subscription expired",
@@ -425,10 +432,25 @@ func classifyFatalRuntimeError(raw, lower string, isModelCatalogFetchFailure boo
 	// Fatal: workspace/folder trust gate rejected non-interactive startup.
 	if containsAny(lower, workspaceTrustErrorPatterns...) {
 		return ClassifiedError{
-			Kind:    ErrorKindPermission,
-			Summary: "工作目录未获 CLI 信任",
-			Hint:    "请确认对应 CLI 已信任当前工作目录，或使用支持非交互信任的启动参数",
+			Kind:            ErrorKindPermission,
+			Summary:         "工作目录未获 CLI 信任",
+			NoRouteFailover: true,
+			Hint:            "请确认对应 CLI 已信任当前工作目录，或使用支持非交互信任的启动参数",
 		}, true
+	}
+
+	// Fatal: explicit model refusal (never retry).
+	if containsAny(lower, "stopreason=refusal", "模型拒绝响应") {
+		return ClassifiedError{
+			Kind:            ErrorKindPermission,
+			Summary:         "模型拒绝响应",
+			NoRouteFailover: true,
+			Hint:            "上游模型拒绝生成回复，请调整请求或切换成员",
+		}, true
+	}
+
+	if containsAny(lower, accountIneligiblePatterns...) {
+		return ClassifiedError{Kind: ErrorKindAuth, Summary: AuthSummaryAccountIneligible, Hint: "请完成账号验证或切换有使用资格的账号"}, true
 	}
 
 	// Fatal: CLI missing or explicit permission rejection.
@@ -458,7 +480,7 @@ func classifyFatalRuntimeError(raw, lower string, isModelCatalogFetchFailure boo
 			summary = "未配置有效 API Key"
 			hint = "请在「设置 → 账号」配置有效的 API Key 后重试"
 		} else if containsAny(lower, subscriptionErrorPatterns...) {
-			summary = "订阅无效或已过期"
+			summary = AuthSummarySubscriptionInvalid
 			hint = "请检查对应账号订阅状态或切换有效账号"
 		}
 		return ClassifiedError{
@@ -486,15 +508,6 @@ func classifyFatalRuntimeError(raw, lower string, isModelCatalogFetchFailure boo
 			Kind:    ErrorKindQuotaExhausted,
 			Summary: "配额或额度已用尽",
 			Hint:    "请检查账号用量配额或切换成员",
-		}, true
-	}
-
-	// Fatal: explicit model refusal (never retry).
-	if containsAny(lower, "stopreason=refusal", "模型拒绝响应") {
-		return ClassifiedError{
-			Kind:    ErrorKindPermission,
-			Summary: "模型拒绝响应",
-			Hint:    "上游模型拒绝生成回复，请调整请求或切换成员",
 		}, true
 	}
 

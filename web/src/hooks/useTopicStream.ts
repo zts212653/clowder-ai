@@ -1,4 +1,4 @@
-import { dshAuthHint } from "../lib/dshAuth";
+import { harnessAuthReason } from "../lib/authError";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
 import {
@@ -133,10 +133,7 @@ export function buildTopicMetaEventHandlers(params: TopicEventHandlersParams) {
           topicId: ev.topicId,
           agentId: ev.agentId,
           agentName: ev.agentName,
-          reason: ev.adapter === "deepseek" ? dshAuthHint(ev.error ?? "", tr) : tr(
-            `${ev.agentName || ev.adapter} 未登录或登录已过期`,
-            `${ev.agentName || ev.adapter} is not signed in or the session expired`,
-          ),
+          reason: harnessAuthReason(ev.adapter, ev.agentName || ev.adapter, ev.error ?? "", tr),
         },
       );
     },

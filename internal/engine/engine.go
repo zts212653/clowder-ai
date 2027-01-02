@@ -80,6 +80,7 @@ type TurnBindingRequest struct {
 	CurrentIndex int
 	TriedIndices []int
 	ErrorKind    RuntimeErrorKind
+	ErrorSummary string
 	ErrorText    string
 }
 

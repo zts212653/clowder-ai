@@ -145,6 +145,8 @@ test("detectTopicAlert: error & auth expiry transitions", () => {
     status: "error",
     statusNote: "Claude 登录凭证已过期，请重新登录",
   });
+  const verify = detectTopicAlert(working, makeTopic({ status: "error", statusNote: "账号需验证或不具备使用资格" }));
+  assert.equal(verify?.title, "需要验证账号 · 核心接口重构");
   const authAlert = detectTopicAlert(working, authErr);
   assert.ok(authAlert);
   assert.equal(authAlert.kind, "error");

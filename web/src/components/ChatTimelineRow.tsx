@@ -370,6 +370,7 @@ function AgentMessageRow({
       >
         <AgentAvatar
           agent={view.ag ?? buildFallbackAgentAvatar(m)}
+          cornerAdapter={m.usage?.adapter}
           size={AVATAR_SIZE.message}
           showHarnessCorner
         />

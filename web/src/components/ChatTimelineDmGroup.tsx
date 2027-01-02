@@ -15,7 +15,7 @@ import { TurnElapsed } from "../ui/LiveElapsed";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
 import { useTimelineActions, useTimelineEnv } from "./ChatTimelineContext";
-import { MessageAttachmentsStrip, MessageTime } from "./ChatTimelineRowParts";
+import { backupRoutePrefix, MessageAttachmentsStrip, MessageTime } from "./ChatTimelineRowParts";
 import { DevicePeerTopicChip, DmGroupTime, FriendPeerTopicChip, resolveDmGroupSummary } from "./FriendTimelineRows";
 import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
 import { MarkdownContent } from "./markdown/MarkdownContent";
@@ -256,7 +256,7 @@ function TimelineDmItem({
           {resendError}
         </div>
       )}
-      {dm.errorText && <div className="msg-error">{dm.errorText}</div>}
+      {dm.errorText && <div className="msg-error">{backupRoutePrefix(dm, agentMap.get(dm.agentId || ""))}{dm.errorText}</div>}
     </div>
   );
 }

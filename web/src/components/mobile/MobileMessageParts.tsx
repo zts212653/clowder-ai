@@ -336,7 +336,7 @@ function MobileAgentMessageHeader({
       <div className="m-msg-agent-who">
         <span className="msg-author-group">
           {agent ? (
-            <AgentAvatar agent={agent} size={AVATAR_SIZE.compact} showHarnessCorner />
+            <AgentAvatar agent={agent} size={AVATAR_SIZE.compact} showHarnessCorner cornerAdapter={msg.usage?.adapter} />
           ) : (
             <span className="m-sys-av">{L("猫", "C")}</span>
           )}

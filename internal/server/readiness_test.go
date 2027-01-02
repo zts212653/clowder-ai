@@ -704,3 +704,93 @@ func TestQuotaIsolationAndConfirmedHeadroomGuards(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentRoutesStickyAuthFailure(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ failure, primary, want string }{
+		{"403 Your account must be verified before it can continue using the Gemini API.", "", "pi,agy"},
+		{"Your Google account does not have an eligible Google AI Ultra plan.", "", "pi,agy"},
+		{"verify-account", "unclassified failure", "pi,agy"},
+		{"stopreason=refusal", "", "pi"},
+		{"workspace is not trusted", "", "pi"},
+	} {
+		t.Run(tc.failure, func(t *testing.T) {
+			ctx := context.Background()
+			srv, st, eng, _ := newTestServer(t)
+			reg := srv.runners
+			var calls []string
+			reg.Register("pi", &runtime.MockRunner{Handler: func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+				calls = append(calls, "pi")
+				emit(runtime.Event{Kind: runtime.EventError, Err: tc.failure})
+			}})
+			reg.Register("antigravity", &runtime.MockRunner{Handler: func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+				calls = append(calls, "agy")
+				if req.SessionID == "old-pi" {
+					t.Error("reused Pi session on AGY")
+				}
+				if tc.primary != "" {
+					emit(runtime.Event{Kind: runtime.EventError, Err: tc.primary})
+					return
+				}
+				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "new-agy"})
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+			}})
+			ag, err := st.CreateAgent(ctx, store.Agent{ID: "sticky", Name: "Sticky", DisplayName: "Sticky", Available: true, Routes: []store.AgentRoute{
+				{Adapter: "antigravity", Model: "gemini-4-neon"}, {Adapter: "pi", Model: "google/gemini-4-neon"},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tp, err := st.CreateTopic(ctx, store.Topic{Title: "sticky"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = st.UpsertAgentSession(ctx, store.AgentSession{TopicID: tp.ID, AgentID: ag.ID, CLISessionID: "old-pi", Route: &ag.Routes[1]}); err != nil {
+				t.Fatal(err)
+			}
+			run := func() {
+				if _, err := eng.PostUserMessage(ctx, engine.PostInput{TopicID: tp.ID, Content: "@Sticky hi"}); err != nil {
+					t.Fatal(err)
+				}
+				eng.Wait()
+			}
+			run()
+			sess, err := st.GetAgentSession(ctx, tp.ID, ag.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(calls, ",") != tc.want {
+				t.Fatalf("calls %q, want %q", calls, tc.want)
+			}
+			if tc.primary != "" || tc.want == "pi" {
+				if sess.Route != nil || sess.CLISessionID != "" {
+					t.Fatalf("stale binding %+v", sess)
+				}
+				return
+			}
+			if sess.CLISessionID != "new-agy" {
+				t.Fatalf("missing AGY binding %+v", sess)
+			}
+			srv.harnessState.detectFn = func(context.Context) []runtime.DetectedHarness {
+				return []runtime.DetectedHarness{{ID: "pi", Installed: true, AuthStatus: runtime.AuthStateLoggedIn}, {ID: "antigravity", Installed: true, AuthStatus: runtime.AuthStateLoggedIn}}
+			}
+			srv.ReconcileQuotaObserverUpdates(ctx, []accounts.AccountView{{Adapter: "pi", Active: true, Quota: &accounts.AccountQuota{}}})
+			if _, err = srv.getHarnesses(ctx, false); err != nil {
+				t.Fatal(err)
+			}
+			pi := ag.WithRoute(ag.Routes[1])
+			unavailable := func() bool { return srv.EvaluateAgentsReadiness(ctx, []store.Agent{pi})[0].RuntimeUnavailable }
+			if !unavailable() {
+				t.Fatal("probe erased verification failure")
+			}
+			run()
+			if strings.Join(calls, ",") != "pi,agy,agy" {
+				t.Fatal(calls)
+			}
+			srv.ClearAgentAuthFailure(pi)
+			if unavailable() {
+				t.Fatal("auth recovery blocked by spurious quota cooldown")
+			}
+		})
+	}
+}

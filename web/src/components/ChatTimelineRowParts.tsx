@@ -5,6 +5,7 @@ import {
   CornerDownRight,
   CornerUpLeft,
   GitBranch,
+  LogIn,
   Reply,
   X,
 } from "lucide-react";
@@ -18,6 +19,9 @@ import {
   type Topic,
   type Work,
 } from "../lib/api";
+import { harnessAuthReason } from "../lib/authError";
+import { getHarnessInfo } from "../ui/AgentAvatar";
+import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
 import { isStickerOnlyMessage } from "../lib/catEmotes";
 import {
   resendHumanDirectMessage,
@@ -595,6 +599,68 @@ export function UserMessageRow(props: UserMessageRowProps) {
         m.routingNote && <div className="msg-user-note">{m.routingNote}</div>
       )}
       <SpawnedTopicLinks topics={props.spawnedTopics} isUser onSelectTopic={props.onSelectTopic} />
+    </div>
+  );
+}
+
+export function backupRoutePrefix(m: Message, ag?: Agent) {
+  const actual = m.usage?.adapter?.trim();
+  return ag && actual && actual !== ag.adapter
+    ? tr("备选路由", "Backup route") + " · " + getHarnessInfo(actual).label + " · "
+    : "";
+}
+
+export function AgentErrorBanner({
+  m,
+  isAuthError,
+  ag,
+  topicId,
+  canRequestLogin,
+  onRequestHarnessLogin,
+}: {
+  m: Message;
+  isAuthError: boolean;
+  ag?: Agent;
+  topicId: string;
+  canRequestLogin: boolean;
+  onRequestHarnessLogin?: (req: HarnessLoginRequest) => void;
+}) {
+  const { L } = useI18n();
+  const errorText = m.errorText || "";
+  const actualAdapter = (m.usage?.adapter || ag?.adapter || "").trim();
+  const label = getHarnessInfo(actualAdapter).label;
+  const configure = actualAdapter === "deepseek";
+  const switchFailed = errorText.includes("model switch failed");
+  return (
+    <div className="msg-error">
+      <span className="msg-error-text">
+        {backupRoutePrefix(m, ag)}
+        {switchFailed ? L("切换模型失败，本轮未发送", "Model switch failed. Message not sent.") + " · " : ""}
+        {errorText}
+      </span>
+      {canRequestLogin && onRequestHarnessLogin && ag && !switchFailed && isAuthError && (
+        <button
+          type="button"
+          className="msg-error-login-btn"
+          onClick={() =>
+            onRequestHarnessLogin({
+              adapter: actualAdapter,
+              topicId,
+              agentId: ag.id,
+              agentName: ag.displayName,
+              reason: harnessAuthReason(actualAdapter, ag.displayName, errorText, L),
+            })
+          }
+        >
+          <LogIn size={12} />
+          <span>
+            {L(
+              `${configure ? "去配置" : "去登录"} ${label}`,
+              `${configure ? "Configure" : "Sign in to"} ${label}`,
+            )}
+          </span>
+        </button>
+      )}
     </div>
   );
 }
