@@ -1,5 +1,5 @@
 import { Music } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
   ensureHighlightLanguage,
@@ -29,8 +29,11 @@ import {
   type FileTabErrorInfo,
 } from "./CenterFileTabParts";
 import { useFileActions } from "../ui/FileContextMenu";
-import { ImageLightbox } from "./markdown/FilePreviewModal";
 import { MarkdownContent } from "./markdown/MarkdownContent";
+
+const ImageLightbox = lazy(() =>
+  import("./markdown/FilePreviewModal").then((m) => ({ default: m.ImageLightbox })),
+);
 import { VideoPreviewPlayer } from "./VideoPreviewPlayer";
 import { relayClient } from "../lib/relayClient";
 import { REMOTE_TUNNEL_MAX_VIDEO_BYTES } from "../lib/fileRef";
@@ -681,7 +684,9 @@ function FileTabContent(props: FileTabContentProps) {
         />
       )}
       {lightboxOpen && data?.isImage && data.rawUrl && (
-        <ImageLightbox src={data.rawUrl} alt={data.name} fileRef={actionPath} onClose={() => setLightboxOpen(false)} />
+        <Suspense fallback={null}>
+          <ImageLightbox src={data.rawUrl} alt={data.name} fileRef={actionPath} onClose={() => setLightboxOpen(false)} />
+        </Suspense>
       )}
     </div>
   );

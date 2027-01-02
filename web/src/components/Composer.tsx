@@ -1,7 +1,9 @@
 import { flushSync } from "react-dom";
 import { X } from "lucide-react";
 import {
+  Suspense,
   forwardRef,
+  lazy,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -57,8 +59,11 @@ import {
 import { useComposerAttachments } from "./composer/useComposerAttachments";
 import { useComposerCompletion } from "./composer/useComposerCompletion";
 import { useComposerRoutingPreview } from "./composer/useComposerRoutingPreview";
-import { ImageLightbox } from "./markdown/FilePreviewModal";
 import { QueueDockPanel } from "./QueueDockPanel";
+
+const ImageLightbox = lazy(() =>
+  import("./markdown/FilePreviewModal").then((m) => ({ default: m.ImageLightbox })),
+);
 import { MessageQuoteBar } from "../ui/MessageQuoteBar";
 import { ReturnKeyIcon } from "../ui/ReturnKeyIcon";
 import { RichComposerInput, type RichComposerHandle } from "./composer/RichComposerInput";
@@ -359,13 +364,15 @@ function ComposerFeedbackAndLightbox({
         </div>
       )}
       {lightboxImg && (
-        <ImageLightbox
-          src={lightboxImg.src}
-          alt={lightboxImg.alt}
-          items={lightboxImg.items}
-          initialIndex={lightboxImg.initialIndex}
-          onClose={onCloseLightbox}
-        />
+        <Suspense fallback={null}>
+          <ImageLightbox
+            src={lightboxImg.src}
+            alt={lightboxImg.alt}
+            items={lightboxImg.items}
+            initialIndex={lightboxImg.initialIndex}
+            onClose={onCloseLightbox}
+          />
+        </Suspense>
       )}
     </>
   );

@@ -4,7 +4,7 @@ import { api } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { buildSafeDownloadHref, isRelayTunneledMediaPath, resolveImageDownloadName } from "../../lib/mobileSheet";
 import { relayClient } from "../../lib/relayClient";
-import { isToolSnapshot, type LightboxImageItem } from "../../lib/topicImages";
+import { appendImageWidthParam, isToolSnapshot, type LightboxImageItem } from "../../lib/topicImages";
 import { useFileActions } from "../../ui/FileContextMenu";
 import { RelayImage, useRelayMediaUrl } from "../../ui/RelayImage";
 import {
@@ -217,7 +217,7 @@ function ImageLightboxFilmstrip({
               )}
               onClick={() => onSelect(idx)}
             >
-              <RelayImage src={item.src} alt={label} loading="lazy" />
+              <RelayImage src={appendImageWidthParam(item.src, 256)} alt={label} loading="lazy" />
             </button>
           );
         })}

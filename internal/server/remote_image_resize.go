@@ -2,16 +2,20 @@ package server
 
 import (
 	"bytes"
+	"container/list"
 	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
 	"image/jpeg"
-	_ "image/png"
+	"image/png"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
+	"strings"
+	"sync"
 
 	_ "golang.org/x/image/bmp"
 	"golang.org/x/image/draw"
@@ -22,7 +26,146 @@ import (
 
 const (
 	remoteImageMaxDecodePixels = 64_000_000 // guard against decompression bombs (~256 MiB RGBA ceiling)
+	previewMinWidth            = 64
+	previewMaxWidth            = 2560
+	previewJPEGQuality         = 86
+	previewCacheMaxBytes       = 16 * 1024 * 1024
+	previewCacheMaxEntries     = 128
 )
+
+type thumbCacheKey struct {
+	path     string
+	modUnix  int64
+	fileSize int64
+	maxW     int
+}
+
+type thumbCacheEntry struct {
+	key         thumbCacheKey
+	data        []byte
+	contentType string
+}
+
+type boundedThumbCache struct {
+	mu    sync.Mutex
+	order *list.List
+	byKey map[thumbCacheKey]*list.Element
+	bytes int
+}
+
+var sharedThumbCache = &boundedThumbCache{
+	order: list.New(),
+	byKey: make(map[thumbCacheKey]*list.Element),
+}
+
+func (c *boundedThumbCache) get(key thumbCacheKey) ([]byte, string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, ok := c.byKey[key]
+	if !ok {
+		return nil, "", false
+	}
+	c.order.MoveToFront(el)
+	entry := el.Value.(*thumbCacheEntry)
+	return entry.data, entry.contentType, true
+}
+
+func (c *boundedThumbCache) put(key thumbCacheKey, data []byte, contentType string) {
+	if len(data) == 0 || len(data) > previewCacheMaxBytes/2 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.byKey[key]; ok {
+		prev := el.Value.(*thumbCacheEntry)
+		c.bytes -= len(prev.data)
+		prev.data = data
+		prev.contentType = contentType
+		c.bytes += len(data)
+		c.order.MoveToFront(el)
+	} else {
+		el := c.order.PushFront(&thumbCacheEntry{key: key, data: data, contentType: contentType})
+		c.byKey[key] = el
+		c.bytes += len(data)
+	}
+	for c.order.Len() > previewCacheMaxEntries || c.bytes > previewCacheMaxBytes {
+		tail := c.order.Back()
+		if tail == nil {
+			break
+		}
+		ev := c.order.Remove(tail).(*thumbCacheEntry)
+		delete(c.byKey, ev.key)
+		c.bytes -= len(ev.data)
+	}
+}
+
+func parseRequestedImageWidth(r *http.Request) int {
+	raw := strings.TrimSpace(r.URL.Query().Get("w"))
+	if raw == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	if n < previewMinWidth {
+		return previewMinWidth
+	}
+	if n > previewMaxWidth {
+		return previewMaxWidth
+	}
+	return n
+}
+
+func isOpaqueImage(img image.Image) bool {
+	if op, ok := img.(interface{ Opaque() bool }); ok {
+		return op.Opaque()
+	}
+	return false
+}
+
+func encodeSizedPreview(f io.ReadSeeker, maxW int) ([]byte, string, bool, error) {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, "", false, err
+	}
+	cfg, format, err := image.DecodeConfig(f)
+	if err != nil {
+		return nil, "", false, err
+	}
+	if format == "gif" || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width <= maxW {
+		return nil, "", false, nil
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > remoteImageMaxDecodePixels {
+		return nil, "", false, errors.New("image dimensions exceed safe preview decode limit")
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, "", false, err
+	}
+	src, _, err := image.Decode(f)
+	if err != nil {
+		return nil, "", false, err
+	}
+	bounds := src.Bounds()
+	srcW, srcH := bounds.Dx(), bounds.Dy()
+	if srcW <= maxW || srcH <= 0 {
+		return nil, "", false, nil
+	}
+	targetH := max(int(int64(srcH)*int64(maxW)/int64(srcW)), 1)
+	dst := image.NewRGBA(image.Rect(0, 0, maxW, targetH))
+	draw.BiLinear.Scale(dst, dst.Bounds(), src, bounds, draw.Over, nil)
+
+	var buf bytes.Buffer
+	if !isOpaqueImage(src) {
+		if err := png.Encode(&buf, dst); err != nil {
+			return nil, "", false, err
+		}
+		return buf.Bytes(), "image/png", true, nil
+	}
+	if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: previewJPEGQuality}); err != nil {
+		return nil, "", false, err
+	}
+	return buf.Bytes(), "image/jpeg", true, nil
+}
 
 type remoteResizePreset struct {
 	maxDim  int
@@ -50,6 +193,30 @@ func serveFileOrRemotePreview(
 	isSafeInlineImage bool,
 	forceDownload bool,
 ) {
+	if isSafeInlineImage && !forceDownload {
+		if maxW := parseRequestedImageWidth(r); maxW > 0 {
+			key := thumbCacheKey{path: f.Name(), modUnix: info.ModTime().UnixNano(), fileSize: info.Size(), maxW: maxW}
+			data, ct, hit := sharedThumbCache.get(key)
+			if !hit {
+				var resized bool
+				var err error
+				data, ct, resized, err = encodeSizedPreview(f, maxW)
+				if err == nil && resized {
+					sharedThumbCache.put(key, data, ct)
+					hit = true
+				} else {
+					_, _ = f.Seek(0, io.SeekStart)
+				}
+			}
+			if hit && (!relay.IsRelayOnlyTunnel(r.Context()) || int64(len(data)) <= relay.MaxTunnelRawMediaBytes) {
+				if w.Header().Get("Cache-Control") == "" {
+					w.Header().Set("Cache-Control", "private, max-age=86400")
+				}
+				writeResizedPreviewResponse(w, r, safeName, info, ct, data)
+				return
+			}
+		}
+	}
 	if !relay.IsRelayOnlyTunnel(r.Context()) || info.Size() <= relay.MaxTunnelRawMediaBytes {
 		http.ServeContent(w, r, safeName, info.ModTime(), f)
 		return
@@ -63,12 +230,16 @@ func serveFileOrRemotePreview(
 		writeRemoteFileTooLarge(w, "图片超过 8 MB 远程传输上限且无法生成预览，请在电脑端查看")
 		return
 	}
-	w.Header().Set("Content-Type", "image/jpeg")
+	writeResizedPreviewResponse(w, r, safeName, info, "image/jpeg", preview)
+}
+
+func writeResizedPreviewResponse(w http.ResponseWriter, r *http.Request, safeName string, info os.FileInfo, contentType string, data []byte) {
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", attachmentImageSandboxCSP)
 	w.Header().Set("X-Clowder-Resized", "1")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename*=UTF-8''%s", url.PathEscape(safeName)))
-	http.ServeContent(w, r, safeName, info.ModTime(), bytes.NewReader(preview))
+	http.ServeContent(w, r, safeName, info.ModTime(), bytes.NewReader(data))
 }
 
 func writeRemoteFileTooLarge(w http.ResponseWriter, msg string) {

@@ -1,6 +1,6 @@
 import { useMobileDismiss } from "../../lib/mobileBack";
 import { Loader2, Maximize2 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   stickersApi,
   type Agent,
@@ -23,8 +23,9 @@ import { useI18n } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import { isStalePostSendEcho, isUncertainSendError } from "../../lib/mobileSheet";
 import type { LightboxOpenRequest } from "../../lib/topicImages";
-import { EmojiStickerPicker } from "../../ui/EmojiStickerPicker";
 import { MessageQuoteBar } from "../../ui/MessageQuoteBar";
+
+const EmojiStickerPicker = lazy(() => import("../../ui/EmojiStickerPicker").then((m) => ({ default: m.EmojiStickerPicker })));
 import { MobileAttachmentPicker } from "./MobileAttachmentPicker";
 import {
   MobileComposerAttachmentStrip,
@@ -763,14 +764,18 @@ export function MobileComposer(props: MobileComposerProps) {
             onSend={(delivery) => void c.handleSend(delivery)}
           />
         </div>
-        <EmojiStickerPicker
-          variant="mobile"
-          open={c.emojiOpen}
-          onClose={() => c.setEmojiOpen(false)}
-          onInsertToken={(token) => c.onDraftChange((prev) => ({ ...prev, text: prev.text + token }))}
-          onBackspace={() => c.onDraftChange((prev) => ({ ...prev, text: backspaceEmoteOrChar(prev.text) }))}
-          onSendSticker={c.sendSticker}
-        />
+        {c.emojiOpen && (
+          <Suspense fallback={null}>
+            <EmojiStickerPicker
+              variant="mobile"
+              open={c.emojiOpen}
+              onClose={() => c.setEmojiOpen(false)}
+              onInsertToken={(token) => c.onDraftChange((prev) => ({ ...prev, text: prev.text + token }))}
+              onBackspace={() => c.onDraftChange((prev) => ({ ...prev, text: backspaceEmoteOrChar(prev.text) }))}
+              onSendSticker={c.sendSticker}
+            />
+          </Suspense>
+        )}
         <MobileAttachmentPicker
           key={draftKey}
           draftKey={draftKey}

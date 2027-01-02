@@ -1,14 +1,24 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/gif"
+	"image/png"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/friends"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -584,16 +594,22 @@ func TestListTopicsSlimDeduplicatesProjectsAndOmitsPreview(t *testing.T) {
 	}
 
 	var slimResp struct {
-		Topics   []slimTopicWire `json:"topics"`
-		Projects []store.Project `json:"projects"`
+		Topics   []map[string]any `json:"topics"`
+		Projects []store.Project  `json:"projects"`
 	}
 	recSlim := getJSON(t, h, "/api/v1/topics?slim=1", &slimResp)
 	if len(slimResp.Topics) != 3 || len(slimResp.Projects) != 1 || slimResp.Projects[0].ID != proj.ID {
 		t.Fatalf("expected 3 slim topics + 1 deduplicated project, got topics=%d projects=%d", len(slimResp.Topics), len(slimResp.Projects))
 	}
 	for _, tp := range slimResp.Topics {
-		if tp.LastMessagePreview != "" || tp.LastMessageSender != "" || len(tp.Projects) != 0 || len(tp.ProjectIDs) != 1 || tp.ProjectIDs[0] != proj.ID {
-			t.Fatalf("unexpected slim topic shape: %+v", tp)
+		for _, omitted := range []string{"lastMessagePreview", "lastMessageSender", "projects", "endlessMode", "freshLoopMode", "pinned", "muted", "archived"} {
+			if _, exists := tp[omitted]; exists {
+				t.Fatalf("expected %q omitted in slim topic wire, got %+v", omitted, tp)
+			}
+		}
+		pids, _ := tp["projectIds"].([]any)
+		if len(pids) != 1 || pids[0] != proj.ID {
+			t.Fatalf("unexpected slim topic projectIds: %+v", tp["projectIds"])
 		}
 	}
 	if recSlim.Body.Len() >= recFull.Body.Len() {
@@ -618,5 +634,150 @@ func TestSlimHarnessesForAgentsKeepsDefaultAndActiveModelsOnly(t *testing.T) {
 	slim := slimHarnessesForAgents(harnesses, agents)
 	if len(slim) != 1 || len(slim[0].ModelOptions) != 2 || len(slim[0].Models) != 1 {
 		t.Fatalf("expected default + active agent model retained, got %+v", slim)
+	}
+}
+
+func TestSlimFriendsAndGroupsAvatarOptions(t *testing.T) {
+	t.Parallel()
+	const imgA = "data:image/png;base64,AAAA"
+	const imgB = "data:image/webp;base64,BBBB"
+
+	fSnap := friends.SnapshotView{
+		Profile:     friends.ProfileConfig{DisplayName: "Me", Avatar: imgA},
+		ExposedCats: []friends.FriendCat{{ID: "c1", Name: "Cat", Avatar: imgB}, {ID: "c2", Name: "Emoji", Avatar: "🐱"}},
+		Friends:     []friends.FriendView{{DeviceID: "d1", Name: "F1", Avatar: imgA, Cats: []friends.FriendCat{{ID: "fc1", Avatar: imgB}}}},
+	}
+	strippedFriends := maybeSlimFriendsSnapshot("0", fSnap)
+	if strippedFriends.Profile.Avatar != "" || strippedFriends.ExposedCats[0].Avatar != "" || strippedFriends.ExposedCats[1].Avatar != "🐱" || strippedFriends.Friends[0].Avatar != "" || strippedFriends.Friends[0].Cats[0].Avatar != "" {
+		t.Fatalf("expected data:image avatars stripped and emoji kept, got %+v", strippedFriends)
+	}
+	if fSnap.Profile.Avatar != imgA {
+		t.Fatalf("expected input snapshot not mutated")
+	}
+
+	gSnap := friends.GroupSnapshotView{
+		MyDeviceID: "me",
+		Groups: []friends.GroupView{{
+			ID: "g1",
+			Members: []store.CatGroupMember{
+				{DeviceID: "me", Avatar: imgA, Cats: []store.CatGroupCat{{ID: "c1", Avatar: imgB}, {ID: "c2", Avatar: "mono:cat"}}},
+				{DeviceID: "d1", Avatar: imgA, Cats: []store.CatGroupCat{{ID: "c3", Avatar: imgA}}},
+			},
+		}},
+	}
+	rawDedup, err := json.Marshal(maybeSlimGroupsSnapshot("1", "", gSnap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dedup struct {
+		Avatars map[string]string   `json:"avatars"`
+		Groups  []friends.GroupView `json:"groups"`
+	}
+	if err := json.Unmarshal(rawDedup, &dedup); err != nil {
+		t.Fatal(err)
+	}
+	if len(dedup.Avatars) != 2 || dedup.Groups[0].Members[0].Avatar != dedup.Groups[0].Members[1].Avatar || !strings.HasPrefix(dedup.Groups[0].Members[0].Avatar, "@av") {
+		t.Fatalf("expected 2 deduplicated avatars with @av refs, got %+v", dedup)
+	}
+	if dedup.Groups[0].Members[0].Cats[1].Avatar != "mono:cat" {
+		t.Fatalf("expected non-data avatar kept, got %q", dedup.Groups[0].Members[0].Cats[1].Avatar)
+	}
+
+	rawNoAv, err := json.Marshal(maybeSlimGroupsSnapshot("1", "0", gSnap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawNoAv), "data:image/") || strings.Contains(string(rawNoAv), `"avatars"`) {
+		t.Fatalf("expected data:image and avatars map omitted when avatars=0, got %s", string(rawNoAv))
+	}
+}
+
+func TestServeImageResizeParamAndCache(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	writePNG := func(name string, w, h int, alpha uint8) string {
+		img := image.NewNRGBA(image.Rect(0, 0, w, h))
+		c := color.NRGBA{R: 40, G: 120, B: 220, A: alpha}
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				img.SetNRGBA(x, y, c)
+			}
+		}
+		p := filepath.Join(dir, name)
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, buf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	opaquePath := writePNG("opaque.png", 1600, 1000, 255)
+	alphaPath := writePNG("alpha.png", 1600, 1000, 128)
+	smallPath := writePNG("small.png", 320, 200, 255)
+	gifPath := filepath.Join(dir, "anim.gif")
+	{
+		var buf bytes.Buffer
+		pal := image.NewPaletted(image.Rect(0, 0, 1200, 800), color.Palette{color.Black, color.White})
+		if err := gif.Encode(&buf, pal, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(gifPath, buf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	serve := func(url, path string, isSafeImg, download bool) *httptest.ResponseRecorder {
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, url, nil)
+		serveFileOrRemotePreview(rec, req, f, info, filepath.Base(path), isSafeImg, download)
+		return rec
+	}
+
+	rec1 := serve("/api/v1/attachments/a1?w=640", opaquePath, true, false)
+	if rec1.Code != http.StatusOK || rec1.Header().Get("X-Clowder-Resized") != "1" || rec1.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("expected resized JPEG, got status=%d ct=%q hdr=%q", rec1.Code, rec1.Header().Get("Content-Type"), rec1.Header().Get("X-Clowder-Resized"))
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(rec1.Body.Bytes()))
+	if err != nil || cfg.Width != 640 || cfg.Height != 400 {
+		t.Fatalf("expected 640x400 decoded size, got %dx%d err=%v", cfg.Width, cfg.Height, err)
+	}
+	rec1Hit := serve("/api/v1/attachments/a1?w=640", opaquePath, true, false)
+	if !bytes.Equal(rec1.Body.Bytes(), rec1Hit.Body.Bytes()) {
+		t.Fatalf("expected cached bytes to match")
+	}
+
+	recAlpha := serve("/api/v1/attachments/a2?w=640", alphaPath, true, false)
+	if recAlpha.Code != http.StatusOK || recAlpha.Header().Get("Content-Type") != "image/png" || recAlpha.Header().Get("X-Clowder-Resized") != "1" {
+		t.Fatalf("expected resized PNG for transparent image, got ct=%q hdr=%q", recAlpha.Header().Get("Content-Type"), recAlpha.Header().Get("X-Clowder-Resized"))
+	}
+
+	for _, tc := range []struct {
+		name     string
+		url      string
+		path     string
+		download bool
+	}{
+		{"no_upscale", "/api/v1/attachments/s?w=640", smallPath, false},
+		{"download", "/api/v1/attachments/a1?w=640&download=1", opaquePath, true},
+		{"no_param", "/api/v1/attachments/a1", opaquePath, false},
+		{"gif_skip", "/api/v1/attachments/g?w=640", gifPath, false},
+	} {
+		rec := serve(tc.url, tc.path, true, tc.download)
+		if rec.Code != http.StatusOK || rec.Header().Get("X-Clowder-Resized") != "" {
+			t.Fatalf("%s: expected original untouched, got status=%d hdr=%q", tc.name, rec.Code, rec.Header().Get("X-Clowder-Resized"))
+		}
 	}
 }
