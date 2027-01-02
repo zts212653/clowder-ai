@@ -14,6 +14,7 @@ import {
 } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
 import { GROUP_INSPECTOR_WIDTH_SPEC } from "../../lib/paneWidth";
+import { groupMembersOnlineFirst } from "../../lib/socialPresence";
 import {
   isDirectFriendGroup,
   resolveCatGroupDisplayName,
@@ -81,7 +82,7 @@ function GroupMembersSection({
         )}
       </div>
       <div>
-        {group.members.map((m) => {
+        {groupMembersOnlineFirst(group.members, myDeviceId).map((m) => {
           const isMe = m.deviceId === myDeviceId;
           const isMemberOwner = Boolean(ownerId && m.deviceId === ownerId);
           const displayName = m.displayName || m.deviceId.slice(0, 8);

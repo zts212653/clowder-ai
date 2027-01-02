@@ -7,6 +7,7 @@ import type {
   Topic,
 } from "./api.ts";
 import { effectiveReplyPolicy } from "./friendPrivacy.ts";
+import { friendsOnlineFirst } from "./socialPresence.ts";
 import { tr } from "./i18n.ts";
 import { buildSidebarSocialBuckets, type SidebarSocialItem } from "./sidebarCatGroups.ts";
 
@@ -140,7 +141,7 @@ export function filterMobileFriends(
   autoOnly: boolean,
 ): FriendView[] {
   const q = query.trim().toLowerCase();
-  return friends.filter((f) => {
+  const matches = friends.filter((f) => {
     if (autoOnly && effectiveReplyPolicy(f.replyPolicy) !== "auto") return false;
     if (!q) return true;
     return (
@@ -149,6 +150,7 @@ export function filterMobileFriends(
       f.cats.some((c) => c.name.toLowerCase().includes(q))
     );
   });
+  return friendsOnlineFirst(matches);
 }
 
 /**

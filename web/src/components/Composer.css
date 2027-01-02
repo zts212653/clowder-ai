@@ -596,7 +596,6 @@
   font-size: var(--text-xs);
 }
 
-.mention-item:hover,
 .mention-item.is-selected {
   background: var(--hover);
 }

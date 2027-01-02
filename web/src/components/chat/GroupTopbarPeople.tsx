@@ -44,7 +44,8 @@ export function GroupTopbarPeople({
   const lastPoint = useRef({ x: 0, y: 0 });
 
   const shown = people.length > MAX_SLOTS ? people.slice(0, MAX_SLOTS - 1) : people;
-  const person = shown.find((p) => p.deviceId === cardId);
+  const cardIndex = shown.findIndex((p) => p.deviceId === cardId);
+  const person = shown[cardIndex];
 
   const later = (run: () => void, ms: number) => {
     window.clearTimeout(timer.current);
@@ -87,16 +88,21 @@ export function GroupTopbarPeople({
   }, [open]);
 
   useLayoutEffect(() => {
+    if (!open) return;
+    if (cardIndex < 0) {
+      hide();
+      return;
+    }
     const root = rootRef.current;
     const card = cardRef.current;
     const anchor = root?.querySelector<HTMLElement>(".grp-topbar-person.is-on");
-    if (!open || !root || !card || !anchor) return;
+    if (!root || !card || !anchor) return;
     const bar = (root.closest(".chat-topbar") ?? root).getBoundingClientRect();
     // 按钮只有露出来的那一截，头像是靠右放的。
     const center = anchor.getBoundingClientRect().right - AVATAR_SIZE.control / 2;
     const left = Math.min(center - card.offsetWidth / 2, bar.right - 8 - card.offsetWidth);
     card.style.left = `${Math.max(left, bar.left + 8) - root.getBoundingClientRect().x}px`;
-  }, [open, cardId]);
+  }, [open, cardId, cardIndex, shown.length]);
 
   const ownerLine = person && (
     <>

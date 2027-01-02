@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
 import {
   applyCompletionReplacement,
   detectCompletionTrigger,
   filterAndRankMentions,
 } from "../src/lib/composerCompletion.ts";
 import { installImeKeyGate, isImeComposing } from "../src/lib/ime.ts";
+import { createMinimalReactDom, makeAgent, withViteSSR } from "./_helpers.ts";
 
 test("completion ignores URL paths, queries and fragments", () => {
   for (const text of ["HTTPS://a.test/@cla", "hTtP://a.test/?q=@all", "https://a/中文#ide"]) {
@@ -160,6 +163,51 @@ test("filterAndRankMentions: exact > prefix > substring preserving original orde
     ranked.map((x) => x.id),
     ["3", "2", "1"],
   );
+});
+
+test("group mentions keep the default target across reorders and reset it for a new query", async (t) => {
+  const dom = createMinimalReactDom();
+  const restore = dom.install();
+  const root = createRoot(dom.container as unknown as Element);
+  t.after(async () => {
+    await act(async () => root.unmount());
+    restore();
+  });
+  await withViteSSR(async (vite) => {
+    const { useComposerCompletion } = (await vite.ssrLoadModule(
+      "/src/components/composer/useComposerCompletion.ts",
+    )) as typeof import("../src/components/composer/useComposerCompletion.ts");
+    let menu!: ReturnType<typeof useComposerCompletion>;
+    const a = makeAgent({ id: "group-human:a", name: "Amy" });
+    const b = makeAgent({ id: "group-human:b", name: "Ada" });
+    const catA = makeAgent({ id: "group-cat:a:1", name: "Amy/Kit", aliases: ["Kit"] });
+    const catB = makeAgent({ id: "group-cat:b:2", name: "Ada/Kim", aliases: ["Kim"] });
+    function Harness({ text, agents }: { text: string; agents: typeof a[] }) {
+      menu = useComposerCompletion({
+        variant: "chat", isCatGroup: true, isFocused: true, hasProjects: false,
+        draftText: text, draftRef: { current: { text, attachments: [] } },
+        selection: { start: text.length, end: text.length }, setSelection() {}, setIsFocused() {},
+        availAgents: agents, harnesses: [], works: [], editorRef: { current: null },
+        composingRef: { current: false }, onDraftChange() {}, onClearSendError() {},
+      });
+      return null;
+    }
+    const selected = async (text: string, agents: typeof a[]) => {
+      await act(async () => root.render(React.createElement(Harness, { text, agents })));
+      return menu.mentionCandidates[menu.safeActiveIdx]?.id;
+    };
+    const ab = [a, b, catA, catB];
+    const ba = [b, a, catB, catA];
+    assert.equal(await selected("@", ab), a.id);
+    assert.equal(await selected("@", ba), a.id);
+    assert.equal(await selected("@A", ba), b.id);
+    assert.equal(await selected("@A", ab), b.id);
+    assert.equal(await selected("@Ki", []), undefined);
+    assert.equal(await selected("@Ki", ab), catA.id);
+    assert.equal(await selected("@Ki", ba), catA.id);
+    await act(async () => menu.setActiveIdx(0));
+    assert.equal(await selected("@Ki", ab), catB.id);
+  });
 });
 
 test("isImeComposing: handles native isComposing, keyCode 229, tracked state, and Safari Enter quirk", () => {
