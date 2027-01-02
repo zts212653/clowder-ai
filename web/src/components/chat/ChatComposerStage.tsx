@@ -1,5 +1,5 @@
 import { Upload } from "lucide-react";
-import { useMemo, type RefObject } from "react";
+import { Suspense, lazy, useMemo, type RefObject } from "react";
 import type {
   Agent,
   DeliveryMode,
@@ -14,8 +14,11 @@ import { useI18n } from "../../lib/i18n";
 import { isDirectFriendGroup } from "../../lib/sidebarCatGroups";
 import type { LightboxOpenRequest, resolveLightboxGallery } from "../../lib/topicImages";
 import { Composer, type ComposerHandle, type TopicDraft } from "../Composer";
-import { ImageLightbox } from "../markdown/FilePreviewModal";
 import { ReadingHandles } from "../ReadingHandles";
+
+const ImageLightbox = lazy(() =>
+  import("../markdown/FilePreviewModal").then((m) => ({ default: m.ImageLightbox })),
+);
 import { buildRoutingRefreshKey } from "./chatDerived";
 import type { ChatGroupContext } from "./ChatTopbar";
 import type { useChatDragAndCopy } from "./useChatDragAndCopy";
@@ -144,15 +147,17 @@ export function ChatComposerStage({
       )}
 
       {lightboxImg && resolvedLightbox && (
-        <ImageLightbox
-          src={lightboxImg.src}
-          alt={lightboxImg.alt}
-          fileRef={lightboxImg.fileRef}
-          items={resolvedLightbox.items}
-          initialIndex={resolvedLightbox.initialIndex}
-          onOpenFile={onOpenFile}
-          onClose={onCloseLightbox}
-        />
+        <Suspense fallback={null}>
+          <ImageLightbox
+            src={lightboxImg.src}
+            alt={lightboxImg.alt}
+            fileRef={lightboxImg.fileRef}
+            items={resolvedLightbox.items}
+            initialIndex={resolvedLightbox.initialIndex}
+            onOpenFile={onOpenFile}
+            onClose={onCloseLightbox}
+          />
+        </Suspense>
       )}
     </>
   );

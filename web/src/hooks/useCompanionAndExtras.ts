@@ -228,22 +228,40 @@ export function useCompanionAndExtras(options: UseCompanionAndExtrasOptions) {
   const [groupsSnapshot, setGroupsSnapshot] = useState<CatGroupSnapshot | null>(null);
   const [memorySettingsTick, setMemorySettingsTick] = useState(0);
   const [memoryFocusTick, setMemoryFocusTick] = useState(0);
+  const friendsAvatarsLoadedRef = useRef(false);
+  const groupsAvatarsLoadedRef = useRef(false);
+  const socialAvatarsLoadingRef = useRef(false);
 
-  const refreshFriends = useCallback(async () => {
+  const refreshFriends = useCallback(async (opts?: { avatars?: boolean }) => {
     try {
-      setFriendsSnapshot(await api.getFriends());
+      setFriendsSnapshot(await api.getFriends(opts));
+      if (opts?.avatars !== false) friendsAvatarsLoadedRef.current = true;
     } catch {
       // keep previous friends state if unavailable
     }
   }, []);
 
-  const refreshGroups = useCallback(async () => {
+  const refreshGroups = useCallback(async (opts?: { slim?: boolean; avatars?: boolean }) => {
     try {
-      setGroupsSnapshot(await api.getGroups());
+      setGroupsSnapshot(await api.getGroups(opts));
+      if (opts?.avatars !== false) groupsAvatarsLoadedRef.current = true;
     } catch {
       // keep previous groups state if unavailable
     }
   }, []);
+
+  const ensureSocialAvatarsLoaded = useCallback(() => {
+    const needFriends = !friendsAvatarsLoadedRef.current;
+    const needGroups = !groupsAvatarsLoadedRef.current;
+    if ((!needFriends && !needGroups) || socialAvatarsLoadingRef.current) return;
+    socialAvatarsLoadingRef.current = true;
+    const tasks: Promise<void>[] = [];
+    if (needFriends) tasks.push(refreshFriends());
+    if (needGroups) tasks.push(refreshGroups({ slim: true }));
+    void Promise.allSettled(tasks).finally(() => {
+      socialAvatarsLoadingRef.current = false;
+    });
+  }, [refreshFriends, refreshGroups]);
 
   const applyGroupWorking = useCallback((ev: GroupWorkingEvent) => {
     setGroupsSnapshot((prev) => {
@@ -258,8 +276,8 @@ export function useCompanionAndExtras(options: UseCompanionAndExtrasOptions) {
   }, []);
 
   useEffect(() => {
-    void refreshFriends();
-    void refreshGroups();
+    void refreshFriends({ avatars: false });
+    void refreshGroups({ slim: true, avatars: false });
   }, [refreshFriends, refreshGroups]);
 
   const friendsOnlineCount = useMemo(
@@ -278,6 +296,7 @@ export function useCompanionAndExtras(options: UseCompanionAndExtrasOptions) {
     groupsSnapshot,
     setGroupsSnapshot,
     refreshGroups,
+    ensureSocialAvatarsLoaded,
     applyGroupWorking,
     memorySettingsTick,
     setMemorySettingsTick,

@@ -1,6 +1,6 @@
 import type DOMPurifyNS from "dompurify";
 import { Check, ChevronDown, ChevronUp, Code2, Copy, Download, Eye, Maximize2, WrapText } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ensureHighlightLanguage,
   highlightCodeSync,
@@ -8,11 +8,14 @@ import {
   resolveHighlightLanguage,
 } from "../../lib/codeHighlight";
 import { useI18n } from "../../lib/i18n";
-import { HtmlVisualFrame } from "./HtmlVisualFrame";
 import { LightboxShell, SvgInlineFrame, SvgZoomLightbox, downloadSvgFile } from "./MediaLightbox";
 import { MermaidBlock } from "./MermaidBlock";
 import { prepareSvgForCanvas } from "./svgNormalize";
 import "./CodeBlock.css";
+
+const HtmlVisualFrame = lazy(() =>
+  import("./HtmlVisualFrame").then((m) => ({ default: m.HtmlVisualFrame })),
+);
 
 interface CodeBlockProps {
   className?: string;
@@ -470,14 +473,16 @@ export const CodeBlock = memo(function CodeBlock({
 
   if (showHtmlPreview) {
     return (
-      <HtmlVisualFrame
-        html={normalized}
-        topicId={topicId}
-        title={L("HTML 交互预览", "HTML Interactive Preview")}
-        onFillComposer={onFillComposer}
-        onSendPrompt={onSendPrompt}
-        onToggleSource={() => setHtmlPreviewMode(false)}
-      />
+      <Suspense fallback={null}>
+        <HtmlVisualFrame
+          html={normalized}
+          topicId={topicId}
+          title={L("HTML 交互预览", "HTML Interactive Preview")}
+          onFillComposer={onFillComposer}
+          onSendPrompt={onSendPrompt}
+          onToggleSource={() => setHtmlPreviewMode(false)}
+        />
+      </Suspense>
     );
   }
 

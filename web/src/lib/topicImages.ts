@@ -14,6 +14,27 @@ export interface LightboxOpenRequest extends LightboxImageItem {
   initialIndex?: number;
 }
 
+const SKIP_RESIZE_EXT_RE = /\.(?:svg|svgz|gif)(?:[?#&]|$)/i;
+
+/**
+ * Appends an optional `?w=<maxWidth>` preview width hint to local Clowder image endpoints
+ * so timeline thumbnails avoid decoding full Retina screenshots while lightbox/downloads
+ * continue fetching the untouched lossless original URL.
+ */
+export function appendImageWidthParam(url: string, maxWidth: number): string {
+  const s = url.trim();
+  if (!s || !Number.isFinite(maxWidth) || maxWidth <= 0) return url;
+  if (!s.startsWith("/api/v1/")) return url;
+  if (/(?:[?&])(?:w|download)=/i.test(s) || SKIP_RESIZE_EXT_RE.test(s)) return url;
+  const isAttachment =
+    s.startsWith("/api/v1/attachments/") || /^\/api\/v1\/topics\/[^/]+\/attachments\//.test(s);
+  const isTopicRawFile =
+    /^\/api\/v1\/topics\/[^/]+\/file\?/.test(s) && /(?:[?&])raw=(?:1|true)(?:&|$)/i.test(s);
+  if (!isAttachment && !isTopicRawFile) return url;
+  const sep = s.includes("?") ? "&" : "?";
+  return `${s}${sep}w=${Math.round(maxWidth)}`;
+}
+
 /**
  * Resolve a Markdown image `src` into a display URL and optional local fileRef.
  * Shared by MarkdownContent rendering and topic gallery extraction so URLs always match.

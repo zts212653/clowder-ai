@@ -189,7 +189,8 @@ export const friendsApi = {
       method: "DELETE",
     }),
 
-  getFriends: () => req<FriendsSnapshot>("/api/v1/friends"),
+  getFriends: (opts?: { avatars?: boolean }) =>
+    req<FriendsSnapshot>(opts?.avatars === false ? "/api/v1/friends?avatars=0" : "/api/v1/friends"),
   getFriendCard: () => req<FriendCard>("/api/v1/friends/card"),
   updateFriendsProfile: (patch: {
     activated?: boolean;

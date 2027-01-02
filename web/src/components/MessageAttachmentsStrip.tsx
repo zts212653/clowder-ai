@@ -18,6 +18,7 @@ import {
   writeTextToClipboard,
 } from "../lib/messageCopy";
 import { relayClient } from "../lib/relayClient";
+import { appendImageWidthParam } from "../lib/topicImages";
 import { toast } from "../lib/toast";
 import { useFileActions } from "../ui/FileContextMenu";
 import { FileTypeBadge } from "../ui/FileTypeIcon";
@@ -189,7 +190,7 @@ function UserAttachmentImages({
               }}
             >
               <RelayImage
-                src={item.src}
+                src={isSticker ? item.src : appendImageWidthParam(item.src, images.length === 1 ? 1280 : 640)}
                 alt={item.name}
                 loading="lazy"
                 onError={item.localPath ? () => onLocalImageError(item.localPath!) : undefined}

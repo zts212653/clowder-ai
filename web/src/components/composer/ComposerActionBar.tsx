@@ -1,12 +1,15 @@
 import { ArrowUp, ListPlus, Paperclip, Puzzle, Smile, Square, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Agent, DeliveryMode, DetectedHarness, LocalSticker, RoutingDecision } from "../../lib/api";
 import { isGroupHumanAgent, isGroupRemoteCatAgent } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
 import { relayClient } from "../../lib/relayClient";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
-import { EmojiStickerPicker } from "../../ui/EmojiStickerPicker";
 import { MemberMentionPicker } from "./MemberMentionPicker";
+
+const EmojiStickerPicker = lazy(() =>
+  import("../../ui/EmojiStickerPicker").then((m) => ({ default: m.EmojiStickerPicker })),
+);
 import { PluginViewFrame, usePluginSlots } from "../../ui/PluginViewFrame";
 import { TopicEffortPicker } from "./TopicEffortPicker";
 import { VoiceDictationControl } from "./VoiceDictationControl";
@@ -439,15 +442,17 @@ export function ComposerActionBar(props: ComposerActionBarProps) {
 
   return (
     <div className="composer-bar">
-      {props.onSendSticker && (
-        <EmojiStickerPicker
-          variant="desktop"
-          open={emojiOpen}
-          anchorRef={emojiBtnRef}
-          onClose={() => setEmojiOpen(false)}
-          onInsertToken={props.onInsertText}
-          onSendSticker={props.onSendSticker}
-        />
+      {props.onSendSticker && emojiOpen && (
+        <Suspense fallback={null}>
+          <EmojiStickerPicker
+            variant="desktop"
+            open={emojiOpen}
+            anchorRef={emojiBtnRef}
+            onClose={() => setEmojiOpen(false)}
+            onInsertToken={props.onInsertText}
+            onSendSticker={props.onSendSticker}
+          />
+        </Suspense>
       )}
       <div className="composer-left-tools">
         {props.leftSlot}

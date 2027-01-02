@@ -4,7 +4,7 @@ import { useI18n } from "../lib/i18n";
 import { buildMessageTimeline } from "../lib/messageTimeline";
 import { openWebLink } from "../lib/openRouter";
 import { basenameOf, type ProcessItem } from "../lib/processStepsModel";
-import { isToolSnapshot } from "../lib/topicImages";
+import { appendImageWidthParam, isToolSnapshot } from "../lib/topicImages";
 import { VIEW_CACHE_KEYS, fetchCached, getCached } from "../lib/viewCache";
 import { useFileActions } from "../ui/FileContextMenu";
 import { RelayImage } from "../ui/RelayImage";
@@ -163,7 +163,7 @@ function ToolImageTile({
       }}
     >
       <RelayImage
-        src={img.url}
+        src={appendImageWidthParam(img.url, 640)}
         alt={label}
         loading="lazy"
         onLoad={(e) => {

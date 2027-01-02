@@ -178,8 +178,32 @@ export function parseGroupFileAttachmentUrl(rawUrl?: string): { groupId: string;
   }
 }
 
+export type SlimCatGroupSnapshotWire = CatGroupSnapshot & {
+  avatars?: Record<string, string>;
+};
+
+export function hydrateSlimGroupsSnapshot(wire: SlimCatGroupSnapshotWire): CatGroupSnapshot {
+  const dict = wire.avatars;
+  if (!dict) return wire;
+  const resolve = (raw?: string) => (raw && raw.startsWith("@") ? (dict[raw.slice(1)] ?? raw) : raw);
+  for (const g of wire.groups ?? []) {
+    for (const m of g.members ?? []) {
+      m.avatar = resolve(m.avatar);
+      for (const c of m.cats ?? []) c.avatar = resolve(c.avatar);
+    }
+  }
+  const { avatars: _ignored, ...rest } = wire;
+  return rest;
+}
+
 export const groupsApi = {
-  getGroups: () => req<CatGroupSnapshot>("/api/v1/groups"),
+  getGroups: (opts?: { slim?: boolean; avatars?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (opts?.slim !== false) qs.set("slim", "1");
+    if (opts?.avatars === false) qs.set("avatars", "0");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<SlimCatGroupSnapshotWire>(`/api/v1/groups${suffix}`).then(hydrateSlimGroupsSnapshot);
+  },
   createGroup: (body: {
     name: string;
     myCatIds?: string[];

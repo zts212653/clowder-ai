@@ -8,7 +8,7 @@ import { SaveWorkProvider } from "../../ui/SaveWork";
 import { TopicLinkProvider, useTopicLinkContext } from "../../ui/TopicLinkContext";
 import { isPathUnderRoot } from "../scene/sceneUtils";
 import type { BrowsingWorktree } from "../../ui/WorktreePopover";
-import { OpenVisualContext } from "../markdown/HtmlVisualFrame";
+import { OpenVisualContext } from "../markdown/openVisualContext";
 import type { useAppModals } from "../../hooks/useAppModals";
 import type { useAppPreferences } from "../../hooks/useAppPreferences";
 import type { useCompanionAndExtras } from "../../hooks/useCompanionAndExtras";

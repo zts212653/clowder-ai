@@ -2,8 +2,11 @@ import type React from "react";
 import { Suspense, lazy } from "react";
 import type { OpenWork } from "../../ui/MessageWorkCard";
 import type { WorkShareContextProps } from "../../lib/workShare";
-import { HtmlVisualFrame } from "../markdown/HtmlVisualFrame";
 import type { Agent, Approval, ProjectWorktrees, Topic, Work } from "../../lib/api";
+
+const HtmlVisualFrame = lazy(() =>
+  import("../markdown/HtmlVisualFrame").then((m) => ({ default: m.HtmlVisualFrame })),
+);
 
 const BrowserTabView = lazy(() =>
   import("../BrowserTabView").then((m) => ({ default: m.BrowserTabView })),
@@ -274,15 +277,17 @@ export function WorkbenchTabContent(props: WorkbenchTabContentProps) {
 
   if (activeWorkbenchTab.kind === "visual") {
     return (
-      <HtmlVisualFrame
-        embedded
-        key={activeWorkbenchTab.id}
-        topicId={activeTopic.id}
-        title={activeWorkbenchTab.title}
-        html={activeWorkbenchTab.html}
-        file={activeWorkbenchTab.file}
-        onFillComposer={quoteInChat}
-      />
+      <Suspense fallback={null}>
+        <HtmlVisualFrame
+          embedded
+          key={activeWorkbenchTab.id}
+          topicId={activeTopic.id}
+          title={activeWorkbenchTab.title}
+          html={activeWorkbenchTab.html}
+          file={activeWorkbenchTab.file}
+          onFillComposer={quoteInChat}
+        />
+      </Suspense>
     );
   }
 

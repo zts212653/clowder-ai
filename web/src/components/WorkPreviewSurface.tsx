@@ -1,6 +1,6 @@
 import { WorkPreviewHtmlStage, WorkPreviewPdfStage } from "./works/WorkPreviewFrames";
 import { ChevronLeft, FileText, Music } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   workHTMLPreviewUrl,
@@ -15,8 +15,11 @@ import { interceptRemoteDownloadClick } from "../lib/desktopDownload";
 import { openExternalLink } from "../lib/openRouter";
 import { isOfficeDocument } from "../lib/workFileKind";
 import { resolveWorkOpenExternalUrl } from "../lib/workPreviewFit";
-import { ImageLightbox } from "./markdown/FilePreviewModal";
 import { MarkdownContent } from "./markdown/MarkdownContent";
+
+const ImageLightbox = lazy(() =>
+  import("./markdown/FilePreviewModal").then((m) => ({ default: m.ImageLightbox })),
+);
 import { VideoPreviewPlayer } from "./VideoPreviewPlayer";
 import { PluginViewFrame } from "../ui/PluginViewFrame";
 import { useWorkPreviewData } from "./works/useWorkPreviewData";
@@ -528,7 +531,11 @@ function WorkPreviewSurfaceFrame(p: WorkPreviewSurfaceFrameProps) {
         )}
       </div>
       <WorkFitMenu open={fit.fitMenuOpen} pos={fit.fitMenuPos} menuRef={fit.fitMenuRef} fitMode={fit.fitMode} onSelectFitMode={fit.selectFitMode} />
-      {imageZoomOpen && meta.activeKind === "image" && <ImageLightbox hideSaveWork src={rawUrl} alt={work.title} onClose={p.onCloseImageZoom} />}
+      {imageZoomOpen && meta.activeKind === "image" && (
+        <Suspense fallback={null}>
+          <ImageLightbox hideSaveWork src={rawUrl} alt={work.title} onClose={p.onCloseImageZoom} />
+        </Suspense>
+      )}
     </section>
   );
 }

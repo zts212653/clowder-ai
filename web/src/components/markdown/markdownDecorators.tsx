@@ -50,7 +50,11 @@ import {
   parseLoopDeepLink,
 } from "../../lib/loopLink";
 import { relayClient } from "../../lib/relayClient";
-import { resolveMarkdownImageSrc, type LightboxImageItem } from "../../lib/topicImages";
+import {
+  appendImageWidthParam,
+  resolveMarkdownImageSrc,
+  type LightboxImageItem,
+} from "../../lib/topicImages";
 import {
   buildTopicDeepLink,
   formatMessageChipFallbackLabel,
@@ -744,7 +748,7 @@ export function renderImageNode(
   return (
     <RelayImage
       {...rest}
-      src={resolved.url}
+      src={appendImageWidthParam(resolved.url, 1280)}
       alt={alt ?? ""}
       width={width}
       height={height}

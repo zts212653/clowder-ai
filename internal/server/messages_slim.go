@@ -3,10 +3,12 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/meow-club/clowder-ai-air/internal/friends"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -462,14 +464,32 @@ func compactMessagesForMobile(msgs []store.Message) []store.Message {
 	return out
 }
 
+// slimTopicWire embeds store.Topic and shadows zero-prone fields with omitempty so
+// `?slim=1` skips ~17 repeated default fields per topic while automatically inheriting new fields.
 type slimTopicWire struct {
 	store.Topic
-	Projects   []store.Project `json:"projects,omitempty"`
-	ProjectIDs []string        `json:"projectIds,omitempty"`
+	GroupName           string            `json:"groupName,omitempty"`
+	StatusNote          string            `json:"statusNote,omitempty"`
+	LastReadSeq         int64             `json:"lastReadSeq,omitempty"`
+	UnreadCount         int               `json:"unreadCount,omitempty"`
+	LeadAgentID         string            `json:"leadAgentId,omitempty"`
+	EndlessMode         bool              `json:"endlessMode,omitempty"`
+	EndlessRounds       int               `json:"endlessRounds,omitempty"`
+	FreshLoopMode       bool              `json:"freshLoopMode,omitempty"`
+	FreshLoopRounds     int               `json:"freshLoopRounds,omitempty"`
+	Projects            []store.Project   `json:"projects,omitempty"`
+	ProjectIDs          []string          `json:"projectIds,omitempty"`
+	PreferredAgentIDs   []string          `json:"preferredAgentIds,omitempty"`
+	AgentEfforts        map[string]string `json:"agentEfforts,omitempty"`
+	ParticipantAgentIDs []string          `json:"participantAgentIds,omitempty"`
+	Pinned              bool              `json:"pinned,omitempty"`
+	Muted               bool              `json:"muted,omitempty"`
+	SortOrder           int64             `json:"sortOrder,omitempty"`
+	Archived            bool              `json:"archived,omitempty"`
 }
 
-// slimTopicsForList deduplicates nested project objects into a top-level map table and
-// omits mobile-only preview fields when the desktop sidebar requests `?slim=1`.
+// slimTopicsForList deduplicates nested project objects into a top-level map table,
+// omits zero-valued fields, and drops mobile-only preview fields when `?slim=1`.
 func slimTopicsForList(topics []store.Topic) ([]slimTopicWire, []store.Project) {
 	seen := make(map[string]struct{})
 	projects := make([]store.Project, 0, 16)
@@ -486,12 +506,140 @@ func slimTopicsForList(topics []store.Topic) ([]slimTopicWire, []store.Project) 
 				}
 			}
 		}
+		tp.Projects = nil
 		tp.LastMessagePreview = ""
 		tp.LastMessageSender = ""
-		tp.Projects = nil
-		out[i] = slimTopicWire{Topic: tp, ProjectIDs: pids}
+		out[i] = slimTopicWire{
+			Topic: tp, GroupName: tp.GroupName, StatusNote: tp.StatusNote,
+			LastReadSeq: tp.LastReadSeq, UnreadCount: tp.UnreadCount, LeadAgentID: tp.LeadAgentID,
+			EndlessMode: tp.EndlessMode, EndlessRounds: tp.EndlessRounds,
+			FreshLoopMode: tp.FreshLoopMode, FreshLoopRounds: tp.FreshLoopRounds,
+			ProjectIDs: pids, PreferredAgentIDs: tp.PreferredAgentIDs,
+			AgentEfforts: tp.AgentEfforts, ParticipantAgentIDs: tp.ParticipantAgentIDs,
+			Pinned: tp.Pinned, Muted: tp.Muted, SortOrder: tp.SortOrder, Archived: tp.Archived,
+		}
 	}
 	return out, projects
+}
+
+func isDataImageURI(s string) bool {
+	return strings.HasPrefix(strings.TrimSpace(s), "data:image/")
+}
+
+func stripFriendCatAvatars(cats []friends.FriendCat) []friends.FriendCat {
+	if len(cats) == 0 {
+		return cats
+	}
+	out := make([]friends.FriendCat, len(cats))
+	copy(out, cats)
+	for i := range out {
+		if isDataImageURI(out[i].Avatar) {
+			out[i].Avatar = ""
+		}
+	}
+	return out
+}
+
+func maybeSlimFriendsSnapshot(queryAvatars string, snap friends.SnapshotView) friends.SnapshotView {
+	if queryAvatars != "0" && queryAvatars != "false" {
+		return snap
+	}
+	if isDataImageURI(snap.Profile.Avatar) {
+		snap.Profile.Avatar = ""
+	}
+	snap.ExposedCats = stripFriendCatAvatars(snap.ExposedCats)
+	if len(snap.Friends) > 0 {
+		fs := make([]friends.FriendView, len(snap.Friends))
+		copy(fs, snap.Friends)
+		for i := range fs {
+			if isDataImageURI(fs[i].Avatar) {
+				fs[i].Avatar = ""
+			}
+			fs[i].Cats = stripFriendCatAvatars(fs[i].Cats)
+		}
+		snap.Friends = fs
+	}
+	if len(snap.IncomingRequests) > 0 {
+		reqs := make([]friends.FriendRequestView, len(snap.IncomingRequests))
+		copy(reqs, snap.IncomingRequests)
+		for i := range reqs {
+			if isDataImageURI(reqs[i].Avatar) {
+				reqs[i].Avatar = ""
+			}
+			reqs[i].Cats = stripFriendCatAvatars(reqs[i].Cats)
+		}
+		snap.IncomingRequests = reqs
+	}
+	if len(snap.OutgoingRequests) > 0 {
+		reqs := make([]friends.FriendRequestView, len(snap.OutgoingRequests))
+		copy(reqs, snap.OutgoingRequests)
+		for i := range reqs {
+			if isDataImageURI(reqs[i].Avatar) {
+				reqs[i].Avatar = ""
+			}
+			reqs[i].Cats = stripFriendCatAvatars(reqs[i].Cats)
+		}
+		snap.OutgoingRequests = reqs
+	}
+	return snap
+}
+
+type slimGroupsSnapshotWire struct {
+	friends.GroupSnapshotView
+	Avatars map[string]string `json:"avatars,omitempty"`
+}
+
+func maybeSlimGroupsSnapshot(slimParam, avatarsParam string, snap friends.GroupSnapshotView) any {
+	stripAvatars := avatarsParam == "0" || avatarsParam == "false"
+	dedupAvatars := slimParam == "1" || slimParam == "true"
+	if !stripAvatars && !dedupAvatars {
+		return snap
+	}
+	avatarByData := make(map[string]string)
+	avatars := make(map[string]string)
+	intern := func(raw string) string {
+		if !isDataImageURI(raw) {
+			return raw
+		}
+		if stripAvatars {
+			return ""
+		}
+		if key, ok := avatarByData[raw]; ok {
+			return "@" + key
+		}
+		key := "av" + strconv.Itoa(len(avatarByData))
+		avatarByData[raw] = key
+		avatars[key] = raw
+		return "@" + key
+	}
+	if len(snap.Groups) > 0 {
+		gs := make([]friends.GroupView, len(snap.Groups))
+		copy(gs, snap.Groups)
+		for i := range gs {
+			if len(gs[i].Members) == 0 {
+				continue
+			}
+			ms := make([]store.CatGroupMember, len(gs[i].Members))
+			copy(ms, gs[i].Members)
+			for j := range ms {
+				ms[j].Avatar = intern(ms[j].Avatar)
+				if len(ms[j].Cats) > 0 {
+					cs := make([]store.CatGroupCat, len(ms[j].Cats))
+					copy(cs, ms[j].Cats)
+					for k := range cs {
+						cs[k].Avatar = intern(cs[k].Avatar)
+					}
+					ms[j].Cats = cs
+				}
+			}
+			gs[i].Members = ms
+		}
+		snap.Groups = gs
+	}
+	if len(avatars) == 0 {
+		return snap
+	}
+	return slimGroupsSnapshotWire{GroupSnapshotView: snap, Avatars: avatars}
 }
 
 // slimHarnessesForAgents keeps each harness's default model plus models actively

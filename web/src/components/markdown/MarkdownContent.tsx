@@ -1,7 +1,9 @@
 import React, {
   Children,
+  Suspense,
   createContext,
   isValidElement,
+  lazy,
   memo,
   useContext,
   useEffect,
@@ -25,9 +27,14 @@ import { useFileActions } from "../../ui/FileContextMenu";
 import type { OpenWork } from "../../ui/MessageWorkCard";
 import { useTopicLinkContext } from "../../ui/TopicLinkContext";
 import { CodeBlock } from "./CodeBlock";
-import { ImageLightbox } from "./FilePreviewModal";
 import { rehypeGithubHeadingSlugs } from "./githubCompat";
-import { HtmlVisualFrame } from "./HtmlVisualFrame";
+
+const ImageLightbox = lazy(() =>
+  import("./FilePreviewModal").then((m) => ({ default: m.ImageLightbox })),
+);
+const HtmlVisualFrame = lazy(() =>
+  import("./HtmlVisualFrame").then((m) => ({ default: m.HtmlVisualFrame })),
+);
 import {
   ALERT_ICONS,
   InsideLinkContext,
@@ -632,15 +639,16 @@ function MarkdownContentInner(props: MarkdownContentProps) {
         }
         if (seg.kind === "visual") {
           return (
-            <HtmlVisualFrame
-              key={`vis-${idx}-${seg.file}`}
-              file={seg.file}
-              title={seg.title}
-              topicId={topicId}
-              streaming={streaming}
-              onFillComposer={onFillComposer}
-              onSendPrompt={onSendPrompt}
-            />
+            <Suspense key={`vis-${idx}-${seg.file}`} fallback={null}>
+              <HtmlVisualFrame
+                file={seg.file}
+                title={seg.title}
+                topicId={topicId}
+                streaming={streaming}
+                onFillComposer={onFillComposer}
+                onSendPrompt={onSendPrompt}
+              />
+            </Suspense>
           );
         }
         return (
@@ -656,13 +664,15 @@ function MarkdownContentInner(props: MarkdownContentProps) {
       })}
 
       {lightboxImg && (
-        <ImageLightbox
-          src={lightboxImg.src}
-          alt={lightboxImg.alt}
-          fileRef={lightboxImg.fileRef}
-          onOpenFile={untrusted ? undefined : onOpenFile}
-          onClose={() => setLightboxImg(null)}
-        />
+        <Suspense fallback={null}>
+          <ImageLightbox
+            src={lightboxImg.src}
+            alt={lightboxImg.alt}
+            fileRef={lightboxImg.fileRef}
+            onOpenFile={untrusted ? undefined : onOpenFile}
+            onClose={() => setLightboxImg(null)}
+          />
+        </Suspense>
       )}
     </div>
   );
