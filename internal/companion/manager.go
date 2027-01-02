@@ -56,16 +56,7 @@ type Manager struct {
 	captures            []Capture
 	organizeRuns        []OrganizeRun
 	sessionDirs         *runtime.SessionScanDirs
-	organizing          bool
-	organizeScopeMsgIDs map[string]bool
-	organizeScopeSince  time.Time
-	organizeScopeActive bool
-	runUpdatedID        map[string]bool
-	runUpdatedProfileID map[string]bool
-	runLoopsAdded       int
-	runLoopsUpdated     map[string]bool
-	runLoopsClosed      map[string]bool
-	runSentSay          bool
+	activeRun           *organizeRunState
 	hasPendingBacklog   bool
 	version             string
 	startedAt           time.Time
@@ -212,7 +203,7 @@ func (m *Manager) loadLocked() error {
 	if m.loaded {
 		return nil
 	}
-	m.cfg = loadConfigFile(m.configPath(), Config{
+	m.cfg = loadJSONFile(m.configPath(), Config{
 		AutoOrganize:           true,
 		IntervalHours:          DefaultIntervalHours,
 		MaxProactivePerDay:     DefaultMaxProactivePerDay,
@@ -238,14 +229,11 @@ func (m *Manager) loadLocked() error {
 	return nil
 }
 
-func (m *Manager) saveAllLocked() error {
+func (m *Manager) saveConfigAndMemoriesLocked() error {
 	if err := m.saveConfigLocked(); err != nil {
 		return err
 	}
-	if err := m.saveMemoriesLocked(); err != nil {
-		return err
-	}
-	return m.saveLoopsLocked()
+	return m.saveMemoriesLocked()
 }
 
 func (m *Manager) saveConfigLocked() error {
@@ -475,7 +463,7 @@ func (m *Manager) ensureDailyTopic(ctx context.Context, loc i18n.Locale, mainAge
 	if m.store == nil {
 		if changed {
 			m.mu.Lock()
-			_ = m.saveAllLocked()
+			_ = m.saveConfigAndMemoriesLocked()
 			m.mu.Unlock()
 		}
 		return nil
@@ -547,7 +535,7 @@ func (m *Manager) ensureDailyTopic(ctx context.Context, loc i18n.Locale, mainAge
 		changed = true
 	}
 	if changed {
-		_ = m.saveAllLocked()
+		_ = m.saveConfigAndMemoriesLocked()
 	}
 	m.mu.Unlock()
 	return nil
@@ -618,7 +606,7 @@ func (m *Manager) Snapshot(ctx context.Context) (Snapshot, error) {
 	}
 	return Snapshot{
 		Config:          cfg,
-		Organizing:      m.isOrganizingLocked(),
+		Organizing:      m.activeRun != nil,
 		Memories:        mems,
 		Loops:           loops,
 		PendingCaptures: m.pendingCaptureCountLocked(),
@@ -701,7 +689,10 @@ func (m *Manager) UpdateConfig(ctx context.Context, in UpdateConfigInput) (Snaps
 		m.cfg.ProactiveCooldownHours = v
 	}
 	topicID = m.cfg.TopicID
-	err := m.saveAllLocked()
+	err := m.saveConfigLocked()
+	if err == nil && mainChanged {
+		err = m.saveMemoriesLocked()
+	}
 	m.mu.Unlock()
 	if err != nil {
 		return Snapshot{}, err

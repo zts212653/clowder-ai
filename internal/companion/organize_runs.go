@@ -58,11 +58,10 @@ func (m *Manager) recordOrganizeRunLocked(run OrganizeRun, manual bool) {
 	}
 	next := append(append([]OrganizeRun{}, m.organizeRuns...), run)
 	next = next[max(0, len(next)-maxOrganizeRuns):]
-	if err := atomicWriteJSON(m.organizeRunsPath(), next); err != nil {
+	if err := commitJSON(m.organizeRunsPath(), &m.organizeRuns, next); err != nil {
 		applog.Warn("companion", "organize_run_record_failed", "err", err)
 		return
 	}
-	m.organizeRuns = next
 }
 
 // ListOrganizeRuns returns the kept organize records, oldest first.

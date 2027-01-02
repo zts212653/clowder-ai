@@ -79,24 +79,14 @@ func loadJSONFile[T any](path string, fallback T) T {
 	return parsed
 }
 
-func loadConfigFile(path string, fallback Config) Config {
-	return loadJSONFile(path, fallback)
-}
-
-func loadLoopsFile(path string) []OpenLoop {
-	loops := loadJSONFile[[]OpenLoop](path, nil)
-	if loops == nil {
-		return []OpenLoop{}
+// commitJSON publishes the staged value only after the atomic write succeeds.
+// The caller holds m.mu and keeps the previous value intact until commit.
+func commitJSON[T any](path string, current *T, next T) error {
+	if err := atomicWriteJSON(path, next); err != nil {
+		return err
 	}
-	return loops
-}
-
-func loadCapturesFile(path string) []Capture {
-	captures := loadJSONFile[[]Capture](path, nil)
-	if captures == nil {
-		return []Capture{}
-	}
-	return captures
+	*current = next
+	return nil
 }
 
 // loadMemoriesFile returns (memories, exists, err).
@@ -319,11 +309,10 @@ func (m *Manager) RestoreMemory(ctx context.Context, id string, in RestoreMemory
 
 	next := cloneMemoriesSlice(m.memories)
 	next[idx] = cur
-	if err := atomicWriteJSON(m.memoriesPath(), next); err != nil {
+	if err := commitJSON(m.memoriesPath(), &m.memories, next); err != nil {
 		m.mu.Unlock()
 		return Memory{}, err
 	}
-	m.memories = next
 	m.mu.Unlock()
 
 	if cur.SyncCLI {

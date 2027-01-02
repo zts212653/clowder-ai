@@ -127,11 +127,10 @@ func (m *Manager) CreateMemory(ctx context.Context, in CreateMemoryInput) (Memor
 	normalizeMemory(&mem, maxOrder+1)
 	next := cloneMemoriesSlice(m.memories)
 	next = append(next, mem)
-	if err := atomicWriteJSON(m.memoriesPath(), next); err != nil {
+	if err := commitJSON(m.memoriesPath(), &m.memories, next); err != nil {
 		m.mu.Unlock()
 		return Memory{}, err
 	}
-	m.memories = next
 	m.mu.Unlock()
 	if mem.SyncCLI {
 		m.syncMemoryToLibrary(ctx, mem)
@@ -234,11 +233,10 @@ func (m *Manager) UpdateMemory(ctx context.Context, id string, in UpdateMemoryIn
 	normalizeMemory(&cur, idx+1)
 	next := cloneMemoriesSlice(m.memories)
 	next[idx] = cur
-	if err := atomicWriteJSON(m.memoriesPath(), next); err != nil {
+	if err := commitJSON(m.memoriesPath(), &m.memories, next); err != nil {
 		m.mu.Unlock()
 		return Memory{}, err
 	}
-	m.memories = next
 	if in.ByAgent && contentChanged {
 		m.recordRunMemoryUpdatedLocked(cur.ID)
 	}
@@ -332,11 +330,10 @@ func (m *Manager) DeleteMemoryChecked(ctx context.Context, id string, expectedVe
 	}
 	next := cloneMemoriesSlice(m.memories)
 	next = slices.Delete(next, idx, idx+1)
-	if err := atomicWriteJSON(m.memoriesPath(), next); err != nil {
+	if err := commitJSON(m.memoriesPath(), &m.memories, next); err != nil {
 		m.mu.Unlock()
 		return err
 	}
-	m.memories = next
 	var seedErr error
 	if slices.Contains(backfillPresetIDs, removed.ID) {
 		seedErr = m.markPresetSeededLocked(removed.ID)

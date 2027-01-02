@@ -304,13 +304,15 @@ func TestProactiveGateAndDeltaOrganize(t *testing.T) {
 		t.Fatalf("expected persisted LastOrganizeSummary=%q, got %q (err=%v)", res2.Summary, snapAfter.Config.LastOrganizeSummary, err)
 	}
 
-	if enSum := formatOrganizeSummary(i18n.LocaleEn, 1, 0, 0, 1, 1, 0, 0, 0, true); enSum != "Scanned 1 topic · updated 1 memory · updated 1 profile · 1 proactive check-in" {
+	single := OrganizeResult{ScannedTopics: 1, UpdatedIDs: []string{"a"}, UpdatedProfileIDs: []string{"b"}, ProactiveSent: true}
+	if enSum := single.summary(i18n.LocaleEn); enSum != "Scanned 1 topic · updated 1 memory · updated 1 profile · 1 proactive check-in" {
 		t.Fatalf("unexpected English singular organize summary: %q", enSum)
 	}
-	if enSum := formatOrganizeSummary(i18n.LocaleEn, 3, 0, 0, 2, 2, 1, 2, 1, false); enSum != "Scanned 3 topics · updated 2 memories · updated 2 profiles · closed 1 follow-up · updated 2 follow-ups · added 1 follow-up" {
+	multi := OrganizeResult{ScannedTopics: 3, UpdatedIDs: []string{"a", "b"}, UpdatedProfileIDs: []string{"c", "d"}, LoopsAdded: 1, LoopsUpdated: 2, LoopsClosed: 1}
+	if enSum := multi.summary(i18n.LocaleEn); enSum != "Scanned 3 topics · updated 2 memories · updated 2 profiles · closed 1 follow-up · updated 2 follow-ups · added 1 follow-up" {
 		t.Fatalf("unexpected English plural organize summary: %q", enSum)
 	}
-	if enSum := formatOrganizeSummary(i18n.LocaleEn, 0, 0, 0, 0, 0, 0, 0, 0, false); enSum != "Scanned 0 topics · updated 0 memories" {
+	if enSum := (OrganizeResult{}).summary(i18n.LocaleEn); enSum != "Scanned 0 topics · updated 0 memories" {
 		t.Fatalf("unexpected English zero organize summary: %q", enSum)
 	}
 
@@ -777,7 +779,7 @@ func TestOrganizerRetryAndInterruption(t *testing.T) {
 	reloaded := NewManager(m.dir, st, m.engine, m.runners)
 	reloaded.SetLibrarySyncer(lib.syncer())
 	snap, err := reloaded.Snapshot(ctx)
-	if err != nil || snap.Config.LastOrganizeError != expectedErr || snap.Config.LastOrganizeErrorDetail != "runner failed" || snap.Config.LastOrganizedAt != before.LastOrganizedAt || snap.Config.LastScannedCreatedAt != before.LastScannedCreatedAt || !m.hasPendingBacklog || m.organizing {
+	if err != nil || snap.Config.LastOrganizeError != expectedErr || snap.Config.LastOrganizeErrorDetail != "runner failed" || snap.Config.LastOrganizedAt != before.LastOrganizedAt || snap.Config.LastScannedCreatedAt != before.LastScannedCreatedAt || !m.hasPendingBacklog || m.activeRun != nil {
 		t.Fatalf("interruption changed state: %+v %v", snap.Config, err)
 	}
 	r.fn = func(context.Context, runtime.RunRequest) { t.Fatal("cancel lost cooldown") }
@@ -2122,5 +2124,40 @@ func TestOrganizerContextOverflow(t *testing.T) {
 		if !strings.Contains(msg, term) {
 			t.Errorf("%s trust error msg = %q, want %q", loc, msg, term)
 		}
+	}
+}
+
+func TestFailedLoopWritesStayOutOfSnapshotAndOrganizer(t *testing.T) {
+	t.Parallel()
+	m, _, _, runner, now := setupCompanionTest(t)
+	ctx := context.Background()
+	lp, err := m.CreateLoop(ctx, CreateLoopInput{Title: "回访", DueAt: "1h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(2 * time.Hour)
+	if err := os.Remove(m.loopsPath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(m.loopsPath(), "blocker"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runner.fn = func(ctx context.Context, _ runtime.RunRequest) {
+		done := "done"
+		_, add := m.CreateLoop(ctx, CreateLoopInput{Title: "重试"})
+		_, update := m.UpdateLoop(ctx, lp.ID, UpdateLoopInput{Status: &done})
+		remove := m.DeleteLoop(ctx, lp.ID)
+		if add == nil || update == nil || remove == nil {
+			t.Fatalf("expected write errors: %v %v %v", add, update, remove)
+		}
+	}
+	res, err := m.OrganizeNow(ctx, true)
+	if err != nil || !res.Ran || res.LoopsAdded+res.LoopsUpdated+res.LoopsClosed != 0 {
+		t.Fatalf("pass counted failed writes: %+v err=%v", res, err)
+	}
+	interval := 3
+	snap, err := m.UpdateConfig(ctx, UpdateConfigInput{IntervalHours: &interval})
+	if err != nil || snap.Config.IntervalHours != interval || len(snap.Loops) != 1 || snap.Loops[0] != lp {
+		t.Fatalf("unexpected state after independent config update: loops=%+v err=%v", snap.Loops, err)
 	}
 }

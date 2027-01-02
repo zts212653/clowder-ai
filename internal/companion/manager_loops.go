@@ -73,9 +73,11 @@ func (m *Manager) CreateLoop(ctx context.Context, in CreateLoopInput) (OpenLoop,
 		m.mu.Unlock()
 		return OpenLoop{}, err
 	}
-	m.loops = append([]OpenLoop{lp}, m.loops...)
-	m.recordRunLoopAddedLocked()
-	err := m.saveLoopsLocked()
+	next := append([]OpenLoop{lp}, m.loops...)
+	err := commitJSON(m.loopsPath(), &m.loops, next)
+	if err == nil {
+		m.recordRunLoopAddedLocked()
+	}
 	m.mu.Unlock()
 	if err != nil {
 		return OpenLoop{}, err
@@ -133,9 +135,12 @@ func (m *Manager) UpdateLoop(ctx context.Context, id string, in UpdateLoopInput)
 		m.mu.Unlock()
 		return OpenLoop{}, err
 	}
-	m.loops[idx] = lp
-	m.recordLoopRunChangeLocked(lp, prevStatus)
-	err := m.saveLoopsLocked()
+	next := m.cloneLoopsLocked()
+	next[idx] = lp
+	err := commitJSON(m.loopsPath(), &m.loops, next)
+	if err == nil {
+		m.recordLoopRunChangeLocked(lp, prevStatus)
+	}
 	m.mu.Unlock()
 	if err != nil {
 		return OpenLoop{}, err
@@ -214,16 +219,12 @@ func applyLoopUpdate(lp *OpenLoop, in UpdateLoopInput, now time.Time, resolvedTo
 }
 
 func (m *Manager) loadLoopsLocked() {
-	m.loops = loadLoopsFile(m.loopsPath())
+	m.loops = loadJSONFile(m.loopsPath(), []OpenLoop{})
 	for i := range m.loops {
 		if m.loops[i].Status != "done" {
 			m.loops[i].Status = "pending"
 		}
 	}
-}
-
-func (m *Manager) saveLoopsLocked() error {
-	return atomicWriteJSON(m.loopsPath(), m.loops)
 }
 
 func (m *Manager) cloneLoopsLocked() []OpenLoop {
@@ -243,8 +244,8 @@ func (m *Manager) DeleteLoop(ctx context.Context, id string) error {
 		m.mu.Unlock()
 		return ErrLoopNotFound
 	}
-	m.loops = slices.Delete(m.loops, idx, idx+1)
-	err := m.saveLoopsLocked()
+	next := slices.Delete(m.cloneLoopsLocked(), idx, idx+1)
+	err := commitJSON(m.loopsPath(), &m.loops, next)
 	m.mu.Unlock()
 	if err != nil {
 		return err

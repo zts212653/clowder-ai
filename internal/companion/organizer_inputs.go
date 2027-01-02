@@ -193,66 +193,41 @@ func effectiveMessageTime(dm store.RecentCrossTopicMessage) time.Time {
 	return dm.CreatedAt
 }
 
-func pluralEn(n int, singular, plural string) string {
-	if n == 1 {
-		return singular
-	}
-	return plural
-}
-
-func formatOrganizeSummary(loc i18n.Locale, scannedTopics, digestedCaptures, scannedExternalCLI, updatedMemories, updatedProfiles, loopsAdded, loopsUpdated, loopsClosed int, proactiveSent bool) string {
-	if i18n.IsEnglish(loc) {
-		parts := []string{
-			fmt.Sprintf("Scanned %d %s", scannedTopics, pluralEn(scannedTopics, "topic", "topics")),
+func (r OrganizeResult) summary(loc i18n.Locale) string {
+	var parts []string
+	count := func(n int, zh, en, singular, plural string) {
+		if i18n.IsEnglish(loc) {
+			word := plural
+			if n == 1 {
+				word = singular
+			}
+			parts = append(parts, fmt.Sprintf(en, n, word))
+		} else {
+			parts = append(parts, fmt.Sprintf(zh, n))
 		}
-		if digestedCaptures > 0 {
-			parts = append(parts, fmt.Sprintf("digested %d %s", digestedCaptures, pluralEn(digestedCaptures, "clip", "clips")))
-		}
-		if scannedExternalCLI > 0 {
-			parts = append(parts, fmt.Sprintf("scanned %d external CLI %s", scannedExternalCLI, pluralEn(scannedExternalCLI, "session", "sessions")))
-		}
-		parts = append(parts, fmt.Sprintf("updated %d %s", updatedMemories, pluralEn(updatedMemories, "memory", "memories")))
-		if updatedProfiles > 0 {
-			parts = append(parts, fmt.Sprintf("updated %d %s", updatedProfiles, pluralEn(updatedProfiles, "profile", "profiles")))
-		}
-		if loopsClosed > 0 {
-			parts = append(parts, fmt.Sprintf("closed %d %s", loopsClosed, pluralEn(loopsClosed, "follow-up", "follow-ups")))
-		}
-		if loopsUpdated > 0 {
-			parts = append(parts, fmt.Sprintf("updated %d %s", loopsUpdated, pluralEn(loopsUpdated, "follow-up", "follow-ups")))
-		}
-		if loopsAdded > 0 {
-			parts = append(parts, fmt.Sprintf("added %d %s", loopsAdded, pluralEn(loopsAdded, "follow-up", "follow-ups")))
-		}
-		if proactiveSent {
-			parts = append(parts, "1 proactive check-in")
-		}
-		return strings.Join(parts, " · ")
 	}
-	parts := []string{
-		fmt.Sprintf("扫描 %d 个话题", scannedTopics),
+	count(r.ScannedTopics, "扫描 %d 个话题", "Scanned %d %s", "topic", "topics")
+	if r.DigestedCaptures > 0 {
+		count(r.DigestedCaptures, "消化 %d 条见闻", "digested %d %s", "clip", "clips")
 	}
-	if digestedCaptures > 0 {
-		parts = append(parts, fmt.Sprintf("消化 %d 条见闻", digestedCaptures))
+	if r.ScannedExternalCLI > 0 {
+		count(r.ScannedExternalCLI, "扫描 %d 条外部 CLI 会话", "scanned %d external CLI %s", "session", "sessions")
 	}
-	if scannedExternalCLI > 0 {
-		parts = append(parts, fmt.Sprintf("扫描 %d 条外部 CLI 会话", scannedExternalCLI))
+	count(len(r.UpdatedIDs), "更新 %d 条记忆", "updated %d %s", "memory", "memories")
+	if n := len(r.UpdatedProfileIDs); n > 0 {
+		count(n, "更新 %d 份画像", "updated %d %s", "profile", "profiles")
 	}
-	parts = append(parts, fmt.Sprintf("更新 %d 条记忆", updatedMemories))
-	if updatedProfiles > 0 {
-		parts = append(parts, fmt.Sprintf("更新 %d 份画像", updatedProfiles))
+	if r.LoopsClosed > 0 {
+		count(r.LoopsClosed, "闭环 %d 条挂念", "closed %d %s", "follow-up", "follow-ups")
 	}
-	if loopsClosed > 0 {
-		parts = append(parts, fmt.Sprintf("闭环 %d 条挂念", loopsClosed))
+	if r.LoopsUpdated > 0 {
+		count(r.LoopsUpdated, "更新 %d 条挂念", "updated %d %s", "follow-up", "follow-ups")
 	}
-	if loopsUpdated > 0 {
-		parts = append(parts, fmt.Sprintf("更新 %d 条挂念", loopsUpdated))
+	if r.LoopsAdded > 0 {
+		count(r.LoopsAdded, "新增 %d 条挂念", "added %d %s", "follow-up", "follow-ups")
 	}
-	if loopsAdded > 0 {
-		parts = append(parts, fmt.Sprintf("新增 %d 条挂念", loopsAdded))
-	}
-	if proactiveSent {
-		parts = append(parts, "主动开口 1 次")
+	if r.ProactiveSent {
+		parts = append(parts, i18n.Pick(loc, "主动开口 1 次", "1 proactive check-in"))
 	}
 	return strings.Join(parts, " · ")
 }

@@ -55,11 +55,10 @@ func (m *Manager) AddCapture(ctx context.Context, in CreateCaptureInput) (Captur
 		m.mu.Unlock()
 		return Capture{}, false, err
 	}
-	if err := atomicWriteJSON(m.capturesPath(), next); err != nil {
+	if err := commitJSON(m.capturesPath(), &m.captures, next); err != nil {
 		m.mu.Unlock()
 		return Capture{}, false, err
 	}
-	m.captures = next
 	m.mu.Unlock()
 	m.publishUpdated(ctx)
 	return capItem, false, nil
@@ -108,11 +107,10 @@ func (m *Manager) DeleteCapture(ctx context.Context, id string) error {
 	next := make([]Capture, 0, len(m.captures)-1)
 	next = append(next, m.captures[:idx]...)
 	next = append(next, m.captures[idx+1:]...)
-	if err := atomicWriteJSON(m.capturesPath(), next); err != nil {
+	if err := commitJSON(m.capturesPath(), &m.captures, next); err != nil {
 		m.mu.Unlock()
 		return err
 	}
-	m.captures = next
 	m.mu.Unlock()
 	m.publishUpdated(ctx)
 	return nil
@@ -238,7 +236,7 @@ func selectPendingCaptureBatch(items []Capture, limit int) ([]Capture, bool) {
 }
 
 func (m *Manager) loadCapturesLocked() {
-	m.captures = loadCapturesFile(m.capturesPath())
+	m.captures = loadJSONFile(m.capturesPath(), []Capture{})
 	for i := range m.captures {
 		if m.captures[i].Status != "digested" {
 			m.captures[i].Status = "pending"

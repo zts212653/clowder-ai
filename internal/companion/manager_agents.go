@@ -58,7 +58,7 @@ func (m *Manager) HandleAgentDeleted(ctx context.Context, deletedID string) erro
 	topicID, _ := m.topicAndMainAgentLocked()
 	var saveErr error
 	if changed {
-		saveErr = m.saveAllLocked()
+		saveErr = m.saveConfigAndMemoriesLocked()
 	}
 	m.mu.Unlock()
 	if saveErr != nil {

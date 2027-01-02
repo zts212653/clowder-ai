@@ -146,7 +146,7 @@ func (m *Manager) resolveOrganizerTurnEnv(runCtx context.Context, topicID string
 	return agent, runner, cliEnv, stripEnv, cleanup, nil
 }
 
-func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st organizeRunState, agent store.Agent, deltaMsgs []store.RecentCrossTopicMessage, loopTopicMsgs map[string][]store.RecentCrossTopicMessage, pendingCaptures []Capture, extSessions []ExternalCLISessionSummary, since time.Time) (organizerTurnStats, error) {
+func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st *organizeRunState, agent store.Agent, deltaMsgs []store.RecentCrossTopicMessage, loopTopicMsgs map[string][]store.RecentCrossTopicMessage, pendingCaptures []Capture, extSessions []ExternalCLISessionSummary, since time.Time) (organizerTurnStats, error) {
 	if agent.ID == "" {
 		var err error
 		agent, err = m.store.GetAgent(ctx, st.cfg.MainAgentID)
