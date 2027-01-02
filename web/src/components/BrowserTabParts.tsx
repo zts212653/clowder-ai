@@ -203,7 +203,7 @@ export function BrowserAgentBar({
       changed: L("页面有变化", "Page changed"), dialog: L("等待处理弹窗", "Dialog open"),
     }[step.result];
     const count = step?.tool === "browser_type" ? L(`${step.count} 字`, `${step.count} chars`) : "";
-    const summary = step && [opLabel, step.target, count, outcome, `${step.ms} ms`].filter(Boolean).join(" · ");
+    const summary = step && [opLabel, count, outcome, `${step.ms} ms`, step.target].filter(Boolean).join(" · ");
     const page = step?.tool === "browser_type" ? undefined : state?.title;
     if (step?.result === "failed") cls = " is-error";
     body = (
