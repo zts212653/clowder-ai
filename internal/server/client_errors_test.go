@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/meow-club/clowder-ai-air/internal/server/diagnostics"
 )
 
 func newClientErrTestServer(t *testing.T) *Server {
@@ -19,9 +21,9 @@ func TestHandleClientErrorLogsAndValidates(t *testing.T) {
 	s := newClientErrTestServer(t)
 
 	var logged []string
-	s.diagnostics.clientErr.logFn = func(line string) {
+	s.diagnostics.clientErr.SetLogFn(func(line string) {
 		logged = append(logged, line)
-	}
+	})
 
 	// Valid desktop React error report
 	body := `{"kind":"react","message":"boom in ChatPane","stack":"TypeError: boom\n  at ChatPane","componentStack":"\n    at ChatPane\n    at App","url":"http://127.0.0.1:3030/?topic=t1","desktop":true}`
@@ -49,7 +51,7 @@ func TestHandleClientErrorLogsAndValidates(t *testing.T) {
 	}
 
 	// Oversized body -> 413
-	huge := bytes.Repeat([]byte("a"), maxClientErrorBodyBytes+100)
+	huge := bytes.Repeat([]byte("a"), diagnostics.MaxClientErrorBodyBytes+100)
 	reqBig := httptest.NewRequest(http.MethodPost, "/api/v1/client-errors", bytes.NewReader(huge))
 	rrBig := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rrBig, reqBig)
@@ -63,11 +65,11 @@ func TestHandleClientErrorRateLimit(t *testing.T) {
 	s := newClientErrTestServer(t)
 
 	var logged int
-	s.diagnostics.clientErr.logFn = func(_ string) {
+	s.diagnostics.clientErr.SetLogFn(func(_ string) {
 		logged++
-	}
+	})
 
-	for i := 0; i < maxClientErrorsPerMinute+10; i++ {
+	for i := 0; i < diagnostics.MaxClientErrorsPerMinute+10; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/client-errors", strings.NewReader(`{"kind":"error","message":"spam"}`))
 		rr := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rr, req)
@@ -75,7 +77,7 @@ func TestHandleClientErrorRateLimit(t *testing.T) {
 			t.Fatalf("expected 204 on request %d, got %d", i, rr.Code)
 		}
 	}
-	if logged != maxClientErrorsPerMinute {
-		t.Fatalf("expected rate limit cap %d, got %d", maxClientErrorsPerMinute, logged)
+	if logged != diagnostics.MaxClientErrorsPerMinute {
+		t.Fatalf("expected rate limit cap %d, got %d", diagnostics.MaxClientErrorsPerMinute, logged)
 	}
 }

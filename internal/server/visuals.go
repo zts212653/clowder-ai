@@ -404,7 +404,7 @@ func (s *Server) resolveTopicFileOnce(ctx context.Context, tp store.Topic, clean
 	// 3. Fallback: match bare filename or partial relative path against recent absolute paths
 	// read, edited, or referenced in this topic (handles files outside attached project roots
 	// and disambiguates duplicate basenames toward the file actually inspected in this topic).
-	if res, root, ok := s.findRelativePathInTopicContext(ctx, tp, cleanPath, ownRoots); ok {
+	if res, root, ok := findRelativePathInTopicContext(ctx, s.store, tp, cleanPath, ownRoots); ok {
 		return res, root, nil
 	}
 

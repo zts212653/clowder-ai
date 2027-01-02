@@ -160,12 +160,12 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	quote := s.resolveOutboundQuote(r.Context(), topicID, tp, tpErr == nil, body.Quote)
 	if tpErr == nil && store.IsGroupTopicExternalKey(tp.ExternalKey) {
 		s.handlePostGroupTopicMessage(w, r, tp, body.SenderName, body.Content, attachments, quote)
-		s.notifyTelemetryActivity()
+		s.diagnostics.telemetry.NotifyActivity()
 		return
 	}
 	if tpErr == nil && store.IsFriendTopicExternalKey(tp.ExternalKey) {
 		s.handlePostFriendDirectMessage(w, r, tp, body.SenderName, body.Content, attachments, quote)
-		s.notifyTelemetryActivity()
+		s.diagnostics.telemetry.NotifyActivity()
 		return
 	}
 	senderName := strings.TrimSpace(body.SenderName)
@@ -193,7 +193,7 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, err)
 		return
 	}
-	s.notifyTelemetryActivity()
+	s.diagnostics.telemetry.NotifyActivity()
 	writeJSON(w, http.StatusCreated, res)
 }
 
@@ -232,7 +232,7 @@ func (s *Server) handleSendPeerDM(w http.ResponseWriter, r *http.Request) {
 		writeErrOrNotFound(w, http.StatusBadRequest, err)
 		return
 	}
-	s.notifyTelemetryActivity()
+	s.diagnostics.telemetry.NotifyActivity()
 	writeJSON(w, http.StatusCreated, res)
 }
 

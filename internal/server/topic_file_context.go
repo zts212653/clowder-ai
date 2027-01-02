@@ -71,8 +71,9 @@ func newTopicPathMatcher(want string) *topicPathMatcher {
 // (e.g. "runtime.py" or "pkg/runtime.py") against explicit absolute file paths and
 // working directories referenced in recent non-DM messages of the same topic.
 // Most-recent tool calls take priority over earlier messages and workspace scans.
-func (s *Server) findRelativePathInTopicContext(
+func findRelativePathInTopicContext(
 	ctx context.Context,
+	st *store.Store,
 	tp store.Topic,
 	cleanPath string,
 	ownRoots []string,
@@ -81,7 +82,7 @@ func (s *Server) findRelativePathInTopicContext(
 	if !valid {
 		return "", "", false
 	}
-	page, err := s.store.ListMessagesPage(ctx, tp.ID, store.MessagePageOptions{
+	page, err := st.ListMessagesPage(ctx, tp.ID, store.MessagePageOptions{
 		Limit:     maxTopicPathContextMessages,
 		ExcludeDM: true,
 	})

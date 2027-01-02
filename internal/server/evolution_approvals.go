@@ -714,6 +714,6 @@ func (s *Server) handleGetApprovalEvolution(w http.ResponseWriter, r *http.Reque
 	if check.Reason != "" {
 		resp["undoBlockedReason"] = check.Reason
 	}
-	resp["evidenceDetails"] = s.evolutionEvidenceDetails(r.Context(), payload)
+	resp["evidenceDetails"] = evolutionEvidenceDetails(r.Context(), s.store, payload)
 	writeJSON(w, http.StatusOK, resp)
 }

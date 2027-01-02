@@ -33,15 +33,15 @@ func (s *Server) registerSystemAndPlatformRoutes() {
 	s.mux.HandleFunc("POST /api/v1/companion/say", s.withCompanion(s.handleCompanionSay))
 	s.mux.HandleFunc("PUT /api/v1/companion/greeting", s.withCompanion(s.handleSetCompanionGreeting))
 	s.mux.HandleFunc("DELETE /api/v1/companion/greeting", s.withCompanion(s.handleClearCompanionGreeting))
-	s.mux.HandleFunc("POST /api/v1/client-errors", s.handleClientError)
+	s.mux.HandleFunc("POST /api/v1/client-errors", s.diagnostics.clientErr.HandleClientError)
 	s.mux.HandleFunc("GET /api/v1/feedback/status", s.handleFeedbackStatus)
 	s.mux.HandleFunc("GET /api/v1/feedback/log-summary", s.handleFeedbackLogSummary)
 	s.mux.HandleFunc("POST /api/v1/feedback/submit", s.handleFeedbackSubmit)
 	s.mux.HandleFunc("POST /api/v1/feedback/records/sync", s.handleFeedbackRecordsSync)
 	s.mux.HandleFunc("POST /api/v1/feedback/records/remove", s.handleFeedbackRecordsRemove)
-	s.mux.HandleFunc("GET /api/v1/telemetry", s.handleGetTelemetry)
-	s.mux.HandleFunc("GET /api/v1/telemetry/preview", s.handleGetTelemetryPreview)
-	s.mux.HandleFunc("PUT /api/v1/telemetry", s.handlePutTelemetry)
+	s.mux.HandleFunc("GET /api/v1/telemetry", s.diagnostics.telemetry.HandleGet)
+	s.mux.HandleFunc("GET /api/v1/telemetry/preview", s.diagnostics.telemetry.HandlePreview)
+	s.mux.HandleFunc("PUT /api/v1/telemetry", s.diagnostics.telemetry.HandlePut)
 	s.mux.HandleFunc("GET /api/v1/update/auto-check", s.handleGetAutoCheck)
 	s.mux.HandleFunc("PUT /api/v1/update/auto-check", s.handleSetAutoCheck)
 	s.mux.HandleFunc("GET /api/v1/update/channel", s.handleGetUpdateChannel)
@@ -89,10 +89,10 @@ func (s *Server) registerSystemAndPlatformRoutes() {
 	s.mux.HandleFunc("GET /api/v1/plugins/{id}/view/{path...}", s.handlePluginView)
 
 	// Local Speech Plugin proxy (strict loopback forwarding; browser never talks directly to daemon port)
-	s.mux.HandleFunc("GET /api/v1/speech/status", s.handleSpeechStatus)
-	s.mux.HandleFunc("POST /api/v1/speech/prepare", s.handleSpeechPrepare)
-	s.mux.HandleFunc("DELETE /api/v1/speech/prepare", s.handleSpeechPrepare)
-	s.mux.HandleFunc("POST /api/v1/speech/transcribe", s.handleSpeechTranscribe)
+	s.mux.HandleFunc("GET /api/v1/speech/status", s.speechH.HandleStatus)
+	s.mux.HandleFunc("POST /api/v1/speech/prepare", s.speechH.HandlePrepare)
+	s.mux.HandleFunc("DELETE /api/v1/speech/prepare", s.speechH.HandlePrepare)
+	s.mux.HandleFunc("POST /api/v1/speech/transcribe", s.speechH.HandleTranscribe)
 }
 
 func (s *Server) registerAccountAndCollaborationRoutes() {
@@ -180,7 +180,7 @@ func (s *Server) registerWorkbenchEntityRoutes() {
 	// Agents
 	s.registerMigration()
 	s.mux.HandleFunc("GET /api/v1/agents", s.handleListAgents)
-	s.mux.HandleFunc("GET /api/v1/agent-templates", s.handleGetAgentTemplates)
+	s.mux.HandleFunc("GET /api/v1/agent-templates", handleGetAgentTemplates(s.store))
 	s.mux.HandleFunc("POST /api/v1/agents", s.handleCreateAgent)
 	s.mux.HandleFunc("POST /api/v1/agents/sync-detected", s.handleSyncDetectedAgents)
 	s.mux.HandleFunc("PUT /api/v1/agents/order", s.handleReorderAgents)
@@ -285,7 +285,7 @@ func (s *Server) registerTopicInteractionRoutes() {
 	s.mux.HandleFunc("GET /api/v1/topics/{id}/file", s.handleGetTopicFile)
 	s.mux.HandleFunc("POST /api/v1/topics/{id}/file/reveal", s.handleRevealTopicFile)
 	s.mux.HandleFunc("POST /api/v1/topics/{id}/file/open", s.handleOpenTopicFileDefault)
-	s.mux.HandleFunc("GET /api/v1/topics/{id}/files/search", s.handleSearchTopicFiles)
+	s.mux.HandleFunc("GET /api/v1/topics/{id}/files/search", handleSearchTopicFiles(s.store))
 
 	// Attachments (upload/staging + topic-scoped serving)
 	s.mux.HandleFunc("POST /api/v1/attachments", s.handleUploadAttachment)
@@ -429,11 +429,11 @@ func (s *Server) registerBuiltinMCPIngressAndUtilityRoutes() {
 	s.mux.HandleFunc("PUT /api/v1/usage/settings", s.handleSaveUsageSettings)
 
 	// Built-in interactive workbench terminals (in-memory PTY + WebSocket)
-	s.mux.HandleFunc("GET /api/v1/terminals", s.handleListTerminals)
-	s.mux.HandleFunc("POST /api/v1/terminals", s.handleCreateTerminal)
-	s.mux.HandleFunc("DELETE /api/v1/terminals/{id}", s.handleDeleteTerminal)
-	s.mux.HandleFunc("POST /api/v1/terminals/{id}/clear", s.handleClearTerminal)
-	s.mux.HandleFunc("GET /api/v1/terminals/{id}/ws", s.handleTerminalWS)
+	s.mux.HandleFunc("GET /api/v1/terminals", s.terminalH.HandleList)
+	s.mux.HandleFunc("POST /api/v1/terminals", s.terminalH.HandleCreate)
+	s.mux.HandleFunc("DELETE /api/v1/terminals/{id}", s.terminalH.HandleDelete)
+	s.mux.HandleFunc("POST /api/v1/terminals/{id}/clear", s.terminalH.HandleClear)
+	s.mux.HandleFunc("GET /api/v1/terminals/{id}/ws", s.terminalH.HandleWS)
 
 	// Local directory picker & repo file tree
 	s.mux.HandleFunc("GET /api/v1/fs/dirs", s.handleListDirs)

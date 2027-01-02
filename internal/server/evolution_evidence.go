@@ -28,7 +28,7 @@ type evolutionEvidenceDetail struct {
 // evolutionEvidenceDetails enriches up to 10 evidence references with public,
 // local-topic excerpts in one batched query. Friend/group, DM, incomplete or
 // missing messages are reported as missing without leaking text.
-func (s *Server) evolutionEvidenceDetails(ctx context.Context, p evolutionPayload) []evolutionEvidenceDetail {
+func evolutionEvidenceDetails(ctx context.Context, st *store.Store, p evolutionPayload) []evolutionEvidenceDetail {
 	limit := min(len(p.Evidence), evolutionEvidenceDetailLimit)
 	out := make([]evolutionEvidenceDetail, 0, limit)
 	if limit == 0 {
@@ -38,7 +38,7 @@ func (s *Server) evolutionEvidenceDetails(ctx context.Context, p evolutionPayloa
 	for _, ev := range p.Evidence[:limit] {
 		ids = append(ids, strings.TrimSpace(ev.MessageID))
 	}
-	msgs, err := s.store.GetPublicMessagesByIDs(ctx, ids)
+	msgs, err := st.GetPublicMessagesByIDs(ctx, ids)
 	if err != nil {
 		msgs = map[string]store.PublicEvidenceMessage{}
 	}

@@ -32,6 +32,9 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/scheduler"
+	"github.com/meow-club/clowder-ai-air/internal/server/diagnostics"
+	"github.com/meow-club/clowder-ai-air/internal/server/speech"
+	"github.com/meow-club/clowder-ai-air/internal/server/terminal"
 	"github.com/meow-club/clowder-ai-air/internal/storage"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 	"github.com/meow-club/clowder-ai-air/internal/term"
@@ -144,13 +147,6 @@ type serverUpdateState struct {
 	cliWorkingTopicsOverride func(context.Context) map[string][]cliupdate.WorkingTopicRef
 }
 
-type serverClientErrState struct {
-	mu          sync.Mutex
-	windowStart time.Time
-	count       int
-	logFn       func(string)
-}
-
 type serverFeedbackState struct {
 	mu            sync.Mutex
 	dataPath      string
@@ -158,9 +154,9 @@ type serverFeedbackState struct {
 }
 
 type serverDiagnosticsState struct {
-	clientErr serverClientErrState
+	clientErr *diagnostics.ClientErrorHandler
 	feedback  serverFeedbackState
-	telemetry *relay.TelemetryReporter
+	telemetry *diagnostics.TelemetryHandler
 }
 
 type serverLifecycle struct {
@@ -231,6 +227,8 @@ type Server struct {
 	commonsState serverCommonsState
 	updateState  serverUpdateState
 	diagnostics  serverDiagnosticsState
+	speechH      *speech.Handler
+	terminalH    *terminal.Handler
 	lifecycle    serverLifecycle
 	osHooks      serverOSHooks
 }
@@ -264,6 +262,9 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 		ingestLimiter: newIngestRateLimiter(defaultIngestRateLimit, defaultIngestRateWindow),
 		browserState: serverBrowserState{
 			relay: browser.NewRelay(),
+		},
+		diagnostics: serverDiagnosticsState{
+			clientErr: diagnostics.NewClientErrorHandler(),
 		},
 		lifecycle: serverLifecycle{
 			ctx:          lifeCtx,
@@ -314,7 +315,11 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 	s.loadBrowserConfig()
 	s.loadWebSearchConfig()
 	s.updateState.cliLoop = newCLIUpdateLoop(s)
-	s.initTelemetryReporter()
+	s.speechH = speech.NewHandler(func() *plugins.Manager { return s.plugins })
+	s.terminalH = terminal.NewHandler(s.terms, s.lifecycle.sseStopCh, isAllowedRequestOrigin)
+	s.diagnostics.telemetry = diagnostics.NewTelemetryHandler(st, s.serverVersion(), func() bool {
+		return s.currentHostRelayPolicy().DisablePublicRelay
+	})
 	if eng != nil {
 		eng.SetEventCheckRunner(func(ctx context.Context, req engine.EventCheckRequest) engine.EventCheckResult {
 			res := scheduler.RunWebhookCheck(ctx, scheduler.WebhookCheckRequest{

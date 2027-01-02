@@ -88,7 +88,7 @@ func TestTelemetryEndpointsAndRelayEndToEnd(t *testing.T) {
 	}
 
 	// 3. Trigger real send to relay hub and verify SQLite row persisted on relay side
-	if !srv.diagnostics.telemetry.SendIfDue(ctx) {
+	if !srv.diagnostics.telemetry.Reporter().SendIfDue(ctx) {
 		t.Fatalf("expected SendIfDue to transmit to test relay")
 	}
 	db, err := sql.Open("sqlite", filepath.ToSlash(filepath.Join(relayDir, "telemetry.db")))

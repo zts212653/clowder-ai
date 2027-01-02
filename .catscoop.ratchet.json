@@ -16,7 +16,7 @@
     "maxDebtMarkers": 0,
     "maxLayerViolations": 0,
     "maxGoSerialTests": 91,
-    "maxSharedStateSpread": 1350,
+    "maxSharedStateSpread": 1325,
     "newStateMaxFiles": 4,
     "newHostMaxFiles": 6
   },
@@ -54,10 +54,10 @@
     "internal/accounts::Manager.mu": 7,
     "internal/accounts::Manager.quotas": 7,
     "internal/accounts::Manager.vaultMu": 7,
-    "internal/companion::Manager.cfg.MainAgentID": 6,
+    "internal/companion::Manager.cfg.MainAgentID": 5,
     "internal/companion::Manager.loops": 6,
-    "internal/companion::Manager.memories": 7,
-    "internal/companion::Manager.mu": 14,
+    "internal/companion::Manager.memories": 6,
+    "internal/companion::Manager.mu": 5,
     "internal/companion::Manager.organizing": 5,
     "internal/engine::Engine.endless.timers": 6,
     "internal/engine::Engine.handover.draining": 10,
@@ -101,7 +101,6 @@
     "internal/relay::RoomStore.mu": 5,
     "internal/relay::configStore.mu": 6,
     "internal/server::Server.accounts": 7,
-    "internal/server::Server.plugins": 5,
     "internal/server::Server.remoteState.groups": 12,
     "internal/server::Server.remoteState.relay": 9,
     "internal/store::Store.hasTopicArchivedCol": 5
@@ -110,7 +109,7 @@
     "cmd/clowder-desktop::browserTab": 7,
     "cmd/clowder-desktop::desktopBridge": 9,
     "internal/accounts::Manager": 21,
-    "internal/companion::Manager": 14,
+    "internal/companion::Manager": 13,
     "internal/engine::Engine": 46,
     "internal/engine::turnRunner": 9,
     "internal/friends::GroupManager": 8,
@@ -119,7 +118,7 @@
     "internal/plugins::Manager": 11,
     "internal/relay::Hub": 13,
     "internal/relay::Manager": 11,
-    "internal/server::Server": 91,
+    "internal/server::Server": 83,
     "internal/store::Store": 33
   },
   "custom": {

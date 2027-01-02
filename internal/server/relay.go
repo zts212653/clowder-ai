@@ -24,7 +24,7 @@ func EmbeddedWebFS() (fs.FS, error) {
 func (s *Server) SetRelayManager(mgr *relay.Manager) {
 	s.remoteState.relay = mgr
 	if mgr != nil {
-		mgr.SetTunnelWSHandler(s.handleTunnelWS)
+		mgr.SetTunnelWSHandler(s.terminalH.HandleTunnelWS)
 		mgr.SetWebhookHandler(
 			func() { s.triggerWebhookNotify() },
 			func() { s.triggerWebhookSync(true) },

@@ -21,6 +21,14 @@ const systemRestartDispatchDelay = 120 * time.Millisecond
 
 func (s *Server) isDraining() bool { return s.lifecycle.draining.Load() }
 
+// SetDesktopEmbedded informs subsystems (such as anonymous telemetry) whether this server
+// is hosted inside clowder-desktop rather than running as a standalone CLI daemon.
+func (s *Server) SetDesktopEmbedded(desktop bool) {
+	if s.diagnostics.telemetry != nil {
+		s.diagnostics.telemetry.SetDesktopEmbedded(desktop)
+	}
+}
+
 func (s *Server) sseStopChan() <-chan struct{} { return s.lifecycle.sseStopCh }
 
 func (s *Server) lifecycleCtxErr() error {
