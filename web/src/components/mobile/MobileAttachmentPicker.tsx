@@ -21,7 +21,8 @@ export function MobileAttachmentPicker({
   onToggleExpand?: () => void;
 }) {
   const { L } = useI18n();
-  const photo = useRef<HTMLInputElement>(null);
+  const images = useRef<HTMLInputElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
   const video = useRef<HTMLInputElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const limitBytes = getAttachmentUploadLimitBytes(relayClient.isRelayOnlyMode());
@@ -55,16 +56,16 @@ export function MobileAttachmentPicker({
     onClose();
   };
 
-  const tiles = harmony
-    ? [
-        { id: "photo", Icon: Photo, label: L("相册", "Photos"), onClick: () => triggerFileInput(photo) },
-        { id: "files", Icon: FolderOpen, label: L("文件", "Files"), onClick: () => triggerFileInput(files) },
-      ]
-    : [
-        { id: "files", Icon: FolderOpen, label: L("相册/文件", "Files"), onClick: () => triggerFileInput(files) },
-        { id: "photo", Icon: Camera, label: L("拍照", "Camera"), onClick: () => triggerFileInput(photo) },
-        { id: "video", Icon: Video, label: L("录视频", "Video"), onClick: () => triggerFileInput(video) },
-      ];
+  const tiles = [
+    { id: "images", Icon: Photo, label: L("图片", "Photos"), onClick: () => triggerFileInput(images) },
+    { id: "files", Icon: FolderOpen, label: L("文件", "Files"), onClick: () => triggerFileInput(files) },
+    ...(!harmony
+      ? [
+          { id: "camera", Icon: Camera, label: L("拍照", "Camera"), onClick: () => triggerFileInput(camera) },
+          { id: "video", Icon: Video, label: L("录视频", "Video"), onClick: () => triggerFileInput(video) },
+        ]
+      : []),
+  ];
 
   if (onToggleExpand) {
     tiles.push({
@@ -81,16 +82,13 @@ export function MobileAttachmentPicker({
   // The tray closes on selection. Keep the inputs mounted until the native picker returns.
   return (
     <>
-      <input
-        hidden
-        type="file"
-        accept="image/*"
-        multiple={harmony}
-        capture={harmony ? undefined : "environment"}
-        ref={photo}
-        onChange={onChange}
-      />
-      <input hidden type="file" accept="video/*" capture="environment" ref={video} onChange={onVideo} />
+      <input hidden type="file" accept="image/*" multiple ref={images} onChange={onChange} />
+      {!harmony && (
+        <>
+          <input hidden type="file" accept="image/*" capture="environment" ref={camera} onChange={onChange} />
+          <input hidden type="file" accept="video/*" capture="environment" ref={video} onChange={onVideo} />
+        </>
+      )}
       <input hidden type="file" multiple ref={files} onChange={onChange} />
       {open && (
         <div

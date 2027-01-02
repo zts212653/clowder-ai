@@ -30,6 +30,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -202,6 +203,20 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
         showCameraError()
         cb?.onReceiveValue(null)
     }
+
+    private val pickSingleMediaLauncher =
+        registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            val cb = fileUploadCallback
+            fileUploadCallback = null
+            cb?.onReceiveValue(uri?.let { arrayOf(it) })
+        }
+
+    private val pickMultipleMediaLauncher =
+        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_VISUAL_MEDIA_ITEMS)) { uris ->
+            val cb = fileUploadCallback
+            fileUploadCallback = null
+            cb?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+        }
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -443,6 +458,24 @@ class MainActivity : AppCompatActivity(), AndroidBridgeHost {
                     requestCamera(capture)
                 }
                 return true
+            }
+            val visualMedia = visualMediaKindForInput(fileChooserParams?.isCaptureEnabled == true, acceptTypes)
+            if (visualMedia != null) {
+                val pickRequest = PickVisualMediaRequest(
+                    when (visualMedia) {
+                        VisualMediaKind.IMAGE -> ActivityResultContracts.PickVisualMedia.ImageOnly
+                        VisualMediaKind.VIDEO -> ActivityResultContracts.PickVisualMedia.VideoOnly
+                        VisualMediaKind.IMAGE_AND_VIDEO -> ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                    },
+                )
+                val launched = runCatching {
+                    if (allowMultiple) {
+                        pickMultipleMediaLauncher.launch(pickRequest)
+                    } else {
+                        pickSingleMediaLauncher.launch(pickRequest)
+                    }
+                }.isSuccess
+                if (launched) return true
             }
             val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)

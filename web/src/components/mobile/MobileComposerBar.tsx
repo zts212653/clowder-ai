@@ -308,8 +308,8 @@ function MobileComposerLeftControls({
       ? L("添加图片或文件（公网中继限 8 MB）", "Add photos or files (8 MB max via public relay)")
       : L("添加附件：选择图片或文件", "Add photos or files")
     : relayClient.isRelayOnlyMode()
-    ? L("添加附件：拍照、录视频或选择文件（公网中继限 8 MB）", "Add attachment: take a photo, record video or choose files (8 MB max via public relay)")
-    : L("添加附件：拍照、录视频或选择文件（直连无限制）", "Add attachment: take a photo, record video or choose files (unlimited over direct connection)");
+    ? L("添加附件：选择图片、文件或拍照录视频（公网中继限 8 MB）", "Add attachment: choose photos or files, take a photo, or record video (8 MB max via public relay)")
+    : L("添加附件：选择图片、文件或拍照录视频（直连无限制）", "Add attachment: choose photos or files, take a photo, or record video (unlimited over direct connection)");
   return (
     <div className="m-composer-left">
       <div className="m-composer-combo">
