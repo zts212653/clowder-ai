@@ -84,6 +84,7 @@ export {
 } from "./api/stickers.ts";
 export { systemApi } from "./api/system.ts";
 export {
+  isGlobalEventsConnected,
   reconnectGlobalEvents,
   resetGlobalEventsForTest,
   subscribeGlobalEvents,

@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -457,6 +458,102 @@ func compactMessagesForMobile(msgs []store.Message) []store.Message {
 			cp.ToolEvents = evs
 		}
 		out = append(out, cp)
+	}
+	return out
+}
+
+type slimTopicWire struct {
+	store.Topic
+	Projects   []store.Project `json:"projects,omitempty"`
+	ProjectIDs []string        `json:"projectIds,omitempty"`
+}
+
+// slimTopicsForList deduplicates nested project objects into a top-level map table and
+// omits mobile-only preview fields when the desktop sidebar requests `?slim=1`.
+func slimTopicsForList(topics []store.Topic) ([]slimTopicWire, []store.Project) {
+	seen := make(map[string]struct{})
+	projects := make([]store.Project, 0, 16)
+	out := make([]slimTopicWire, len(topics))
+	for i, tp := range topics {
+		var pids []string
+		if len(tp.Projects) > 0 {
+			pids = make([]string, 0, len(tp.Projects))
+			for _, p := range tp.Projects {
+				pids = append(pids, p.ID)
+				if _, ok := seen[p.ID]; !ok {
+					seen[p.ID] = struct{}{}
+					projects = append(projects, p)
+				}
+			}
+		}
+		tp.LastMessagePreview = ""
+		tp.LastMessageSender = ""
+		tp.Projects = nil
+		out[i] = slimTopicWire{Topic: tp, ProjectIDs: pids}
+	}
+	return out, projects
+}
+
+// slimHarnessesForAgents keeps each harness's default model plus models actively
+// assigned to configured agents so cold boot does not transfer ~1000 unused catalog entries.
+func slimHarnessesForAgents(harnesses []runtime.DetectedHarness, agents []store.Agent) []runtime.DetectedHarness {
+	usedByAdapter := make(map[string]map[string]struct{}, len(agents))
+	for _, a := range agents {
+		adapter := strings.ToLower(strings.TrimSpace(a.Adapter))
+		model := strings.ToLower(strings.TrimSpace(a.Model))
+		if adapter == "" || model == "" {
+			continue
+		}
+		if usedByAdapter[adapter] == nil {
+			usedByAdapter[adapter] = make(map[string]struct{})
+		}
+		usedByAdapter[adapter][model] = struct{}{}
+	}
+	out := make([]runtime.DetectedHarness, len(harnesses))
+	for i, h := range harnesses {
+		cp := h
+		used := usedByAdapter[strings.ToLower(strings.TrimSpace(h.ID))]
+		defModel := strings.ToLower(strings.TrimSpace(h.DefaultModel))
+		keepModel := func(id, resolved string, isDefault bool) bool {
+			if isDefault {
+				return true
+			}
+			lid := strings.ToLower(strings.TrimSpace(id))
+			lres := strings.ToLower(strings.TrimSpace(resolved))
+			if defModel != "" && (lid == defModel || lres == defModel) {
+				return true
+			}
+			if used != nil {
+				if _, ok := used[lid]; ok {
+					return true
+				}
+				if lres != "" {
+					if _, ok := used[lres]; ok {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		if len(h.ModelOptions) > 0 {
+			opts := make([]runtime.ModelOption, 0, 4)
+			for _, opt := range h.ModelOptions {
+				if keepModel(opt.ID, opt.ResolvedModel, opt.IsDefault) {
+					opts = append(opts, opt)
+				}
+			}
+			cp.ModelOptions = opts
+		}
+		if len(h.Models) > 0 {
+			models := make([]string, 0, 4)
+			for _, m := range h.Models {
+				if keepModel(m, "", false) {
+					models = append(models, m)
+				}
+			}
+			cp.Models = models
+		}
+		out[i] = cp
 	}
 	return out
 }

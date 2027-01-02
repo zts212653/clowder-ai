@@ -461,10 +461,9 @@
   gap: 2px;
   padding: 2px;
   border-radius: var(--r-sm);
-  background: color-mix(in srgb, var(--paper) 94%, transparent);
+  background: color-mix(in srgb, var(--paper) 96%, transparent);
   border: 1px solid var(--hairline);
   box-shadow: var(--shadow-island);
-  backdrop-filter: blur(6px);
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.14s ease;

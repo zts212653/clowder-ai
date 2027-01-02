@@ -12,7 +12,6 @@ import React, {
   type ReactNode,
 } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
-import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import type { Agent, Work } from "../../lib/api";
 import { buildMentionAliasTable } from "../../lib/composerHighlight";
@@ -125,30 +124,63 @@ const sanitizeSchema = {
 };
 
 type RehypePlugins = NonNullable<React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"]>;
+type RehypePluginEntry = RehypePlugins[number];
 
-const REHYPE_PLUGINS_BASE: RehypePlugins = [
-  rehypeRaw,
+const REHYPE_PLUGINS_PLAIN: RehypePlugins = [
   rehypeNormalizeLocalFileHrefs,
   [rehypeSanitize, sanitizeSchema],
   rehypeGithubHeadingSlugs,
 ];
 
-let rehypePluginsWithKatex: RehypePlugins | null = null;
-let katexLoadPromise: Promise<RehypePlugins | null> | null = null;
+let rehypeRawEntry: RehypePluginEntry | null = null;
+let rehypeRawPromise: Promise<RehypePluginEntry | null> | null = null;
+let rehypeKatexEntry: RehypePluginEntry | null = null;
+let katexLoadPromise: Promise<RehypePluginEntry | null> | null = null;
+const rehypeComboCache = new Map<string, RehypePlugins>();
 
-function loadKatexPlugins(): Promise<RehypePlugins | null> {
-  if (rehypePluginsWithKatex) return Promise.resolve(rehypePluginsWithKatex);
+function getCachedRehypePlugins(wantHtml: boolean, wantMath: boolean): RehypePlugins {
+  const raw = wantHtml ? rehypeRawEntry : null;
+  const katex = wantMath ? rehypeKatexEntry : null;
+  if (!raw && !katex) return REHYPE_PLUGINS_PLAIN;
+  const key = `${raw ? 1 : 0}:${katex ? 1 : 0}`;
+  let list = rehypeComboCache.get(key);
+  if (!list) {
+    list = [
+      ...(raw ? [raw] : []),
+      ...REHYPE_PLUGINS_PLAIN,
+      ...(katex ? [katex] : []),
+    ];
+    rehypeComboCache.set(key, list);
+  }
+  return list;
+}
+
+function loadRehypeRawPlugin(): Promise<RehypePluginEntry | null> {
+  if (rehypeRawEntry) return Promise.resolve(rehypeRawEntry);
+  if (!rehypeRawPromise) {
+    rehypeRawPromise = import("rehype-raw")
+      .then((mod) => {
+        rehypeRawEntry = mod.default;
+        return rehypeRawEntry;
+      })
+      .catch(() => {
+        rehypeRawPromise = null;
+        return null;
+      });
+  }
+  return rehypeRawPromise;
+}
+
+function loadKatexPlugin(): Promise<RehypePluginEntry | null> {
+  if (rehypeKatexEntry) return Promise.resolve(rehypeKatexEntry);
   if (!katexLoadPromise) {
     katexLoadPromise = Promise.all([
       import("rehype-katex"),
       import("katex/dist/katex.min.css"),
     ])
       .then(([mod]) => {
-        rehypePluginsWithKatex = [
-          ...REHYPE_PLUGINS_BASE,
-          [mod.default, { throwOnError: false, strict: false }],
-        ];
-        return rehypePluginsWithKatex;
+        rehypeKatexEntry = [mod.default, { throwOnError: false, strict: false }];
+        return rehypeKatexEntry;
       })
       .catch(() => {
         katexLoadPromise = null;
@@ -556,18 +588,30 @@ function MarkdownContentInner(props: MarkdownContentProps) {
     [renderContent, streaming, untrusted],
   );
   const needsKatex = preprocessed.hasMath;
-  const [katexPlugins, setKatexPlugins] = useState<RehypePlugins | null>(() => rehypePluginsWithKatex);
+  const needsHtml = preprocessed.hasHtml;
+  const [rawReady, setRawReady] = useState<boolean>(() => Boolean(rehypeRawEntry));
+  const [katexReady, setKatexReady] = useState<boolean>(() => Boolean(rehypeKatexEntry));
   useEffect(() => {
-    if (!needsKatex || katexPlugins) return;
+    if (!needsHtml || rawReady) return;
     let active = true;
-    void loadKatexPlugins().then((loaded) => {
-      if (active && loaded) setKatexPlugins(loaded);
+    void loadRehypeRawPlugin().then((loaded) => {
+      if (active && loaded) setRawReady(true);
     });
     return () => {
       active = false;
     };
-  }, [needsKatex, katexPlugins]);
-  const activeRehypePlugins = needsKatex && katexPlugins ? katexPlugins : REHYPE_PLUGINS_BASE;
+  }, [needsHtml, rawReady]);
+  useEffect(() => {
+    if (!needsKatex || katexReady) return;
+    let active = true;
+    void loadKatexPlugin().then((loaded) => {
+      if (active && loaded) setKatexReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [needsKatex, katexReady]);
+  const activeRehypePlugins = getCachedRehypePlugins(needsHtml && rawReady, needsKatex && katexReady);
   const { components, renderContextToken } = useMarkdownRenderContext({
     ...props,
     content: renderContent,

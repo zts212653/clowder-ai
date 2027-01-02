@@ -29,7 +29,6 @@ const IFRAME_COMPONENT_ALLOWLIST = new Set([
 const BACKDROP_FILTER_CSS_ALLOWLIST = new Set([
   "components/LibraryView.css",
   "components/markdown/ImageLightbox.css",
-  "styles/markdown.css",
   "styles/primitives.css",
   "styles/works.css",
 ]);

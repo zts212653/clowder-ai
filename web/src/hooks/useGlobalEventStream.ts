@@ -212,13 +212,11 @@ function buildGlobalEventHandlers(params: {
     void workspace.refreshAgents();
     void workspace.refreshProjects();
     void workspace.refreshTopics();
-    void workspace.refreshWorks();
+    if (workspace.worksLoadedRef.current) void workspace.refreshWorks();
     deleteCachedByPrefix(VIEW_CACHE_KEYS.commonsRowsPrefix);
-    void extras.refreshCommonsCount(true);
     void workspace.refreshSchedules();
-    void workspace.refreshInbox();
+    void workspace.refreshInbox({ pendingOnly: true });
     void extras.refreshCompanion();
-    void prefetchSocialState(true);
     extras.setCommonsRevision((n) => n + 1);
   };
   return {
@@ -266,7 +264,7 @@ function buildGlobalEventHandlers(params: {
     onAgentsChanged: ({ agents: nextAgents }: { agents?: Parameters<typeof workspace.setAgents>[0] }) => {
       if (nextAgents) workspace.setAgents(nextAgents);
       else void workspace.refreshAgents();
-      void extras.refreshHarnesses(false);
+      void extras.refreshHarnesses(false, { slim: true });
     },
     onPluginsUpdated: ({ presets }: { presets?: Parameters<typeof prefs.setCatPresets>[0] }) => {
       if (presets && presets.length > 0) prefs.setCatPresets(presets);
@@ -354,18 +352,14 @@ export function useGlobalEventStream({
     void workspace.refreshAgents();
     void workspace.refreshProjects();
     void workspace.refreshTopics();
-    void workspace.refreshWorks();
-    void extras.refreshCommonsCount();
     void workspace.refreshSchedules();
-    void workspace.refreshInbox();
+    void workspace.refreshInbox({ pendingOnly: true });
     void extras.refreshCompanion();
   }, [
     prefs.refreshUIStyle,
     workspace.refreshAgents,
     workspace.refreshProjects,
     workspace.refreshTopics,
-    workspace.refreshWorks,
-    extras.refreshCommonsCount,
     workspace.refreshSchedules,
     workspace.refreshInbox,
     extras.refreshCompanion,

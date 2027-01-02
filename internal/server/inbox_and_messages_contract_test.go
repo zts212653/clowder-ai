@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -548,5 +549,74 @@ func TestGetInboxPendingOnlySkipsHandledApprovals(t *testing.T) {
 	getJSON(t, h, "/api/v1/inbox?pendingOnly=1", &pendingResp)
 	if len(pendingResp.PendingApprovals) != 1 || len(pendingResp.HandledApprovals) != 0 || len(pendingResp.AttentionTopics) != 1 {
 		t.Fatalf("unexpected pendingOnly inbox: pending=%d handled=%d attention=%d", len(pendingResp.PendingApprovals), len(pendingResp.HandledApprovals), len(pendingResp.AttentionTopics))
+	}
+}
+
+func TestListTopicsSlimDeduplicatesProjectsAndOmitsPreview(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	srv, st, _, _ := newTestServer(t)
+	h := srv.Handler()
+
+	proj, err := st.EnsureProject(ctx, "demo-repo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		tp, err := st.CreateTopic(ctx, store.Topic{Title: fmt.Sprintf("T%d", i)}, []string{proj.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.CreateMessage(ctx, store.Message{
+			TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderUser,
+			SenderName: "Alice", Content: strings.Repeat("hello preview ", 8), Status: store.StatusComplete,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var fullResp struct {
+		Topics []store.Topic `json:"topics"`
+	}
+	recFull := getJSON(t, h, "/api/v1/topics", &fullResp)
+	if len(fullResp.Topics) != 3 || fullResp.Topics[0].LastMessagePreview == "" || len(fullResp.Topics[0].Projects) != 1 {
+		t.Fatalf("expected full topics with preview and nested projects, got %+v", fullResp.Topics)
+	}
+
+	var slimResp struct {
+		Topics   []slimTopicWire `json:"topics"`
+		Projects []store.Project `json:"projects"`
+	}
+	recSlim := getJSON(t, h, "/api/v1/topics?slim=1", &slimResp)
+	if len(slimResp.Topics) != 3 || len(slimResp.Projects) != 1 || slimResp.Projects[0].ID != proj.ID {
+		t.Fatalf("expected 3 slim topics + 1 deduplicated project, got topics=%d projects=%d", len(slimResp.Topics), len(slimResp.Projects))
+	}
+	for _, tp := range slimResp.Topics {
+		if tp.LastMessagePreview != "" || tp.LastMessageSender != "" || len(tp.Projects) != 0 || len(tp.ProjectIDs) != 1 || tp.ProjectIDs[0] != proj.ID {
+			t.Fatalf("unexpected slim topic shape: %+v", tp)
+		}
+	}
+	if recSlim.Body.Len() >= recFull.Body.Len() {
+		t.Fatalf("expected slim (%d) < full (%d)", recSlim.Body.Len(), recFull.Body.Len())
+	}
+}
+
+func TestSlimHarnessesForAgentsKeepsDefaultAndActiveModelsOnly(t *testing.T) {
+	t.Parallel()
+	harnesses := []runtime.DetectedHarness{{
+		ID:           "claude",
+		DefaultModel: "sonnet",
+		Models:       []string{"sonnet", "opus", "unused-1", "unused-2"},
+		ModelOptions: []runtime.ModelOption{
+			{ID: "sonnet", IsDefault: true},
+			{ID: "opus", ResolvedModel: "claude-opus-4"},
+			{ID: "unused-1"},
+			{ID: "unused-2"},
+		},
+	}}
+	agents := []store.Agent{{ID: "a1", Adapter: "claude", Model: "claude-opus-4"}}
+	slim := slimHarnessesForAgents(harnesses, agents)
+	if len(slim) != 1 || len(slim[0].ModelOptions) != 2 || len(slim[0].Models) != 1 {
+		t.Fatalf("expected default + active agent model retained, got %+v", slim)
 	}
 }
