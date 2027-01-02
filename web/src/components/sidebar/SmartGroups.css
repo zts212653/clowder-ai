@@ -215,21 +215,6 @@
   font-size: var(--text-xs);
 }
 .sg-steps [aria-current="true"],
-.sg-reopen {
-  color: var(--blue);
-}
-.sg-reopen {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  text-align: left;
-  border-radius: var(--r-sm);
-  padding: 4px 8px 4px 6px;
-  font-size: var(--text-sm);
-}
-.sg-reopen:hover {
-  background: var(--hover);
-}
 .sg-partial .sg-meter div {
   background: var(--amber);
 }

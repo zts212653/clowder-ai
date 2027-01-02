@@ -268,16 +268,6 @@
   margin-top: 0;
 }
 
-.acct-quota-hint {
-  font-size: var(--text-md);
-  color: var(--ink-2);
-  overflow-wrap: anywhere;
-}
-
-.acct-quota-hint.is-err {
-  color: var(--danger);
-}
-
 .acct-card-expand {
   padding: 12px 0;
   display: flex;

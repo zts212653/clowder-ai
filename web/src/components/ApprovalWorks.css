@@ -132,15 +132,6 @@
   color: var(--green);
   flex-shrink: 0;
 }
-.inbox-item-jump {
-  width: 100%;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  padding: 0;
-  border: 0;
-  cursor: pointer;
-}
 .approval-source {
   padding: 6px 16px;
   color: var(--ink-2);

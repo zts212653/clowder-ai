@@ -9,6 +9,7 @@ import {
 import { useI18n } from "../../lib/i18n";
 import { NO_PROJECT_GROUP_ID, type FolderUnreadSummary } from "../../lib/sidebarView";
 import { TopicGroupNameForm, type TopicGroupPanel } from "./TopicGroupsViews";
+import "../../ui/TopicContextMenu.css";
 
 type LocalizeFn = (zh: string, en: string) => string;
 

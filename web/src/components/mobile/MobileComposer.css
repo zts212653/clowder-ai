@@ -590,3 +590,8 @@
     font-size: max(16px, var(--font-size-content));
   }
 }
+
+.m-stop-all-row,
+.m-stop-all-row .m-bs-row-title {
+  color: var(--danger);
+}

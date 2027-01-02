@@ -157,9 +157,11 @@ class RelayClientManager {
       if (revision === this.ownedRevision) return snap;
       return;
     }
-    await this.syncOwnedNodes(snap.nodes, snap.relayUrl);
+    await this.syncOwnedNodes(snap.nodes, snap.relayUrl, revision);
+    if (revision !== this.ownedRevision) return;
     if (changed && !this.remoteDisabled && this.hosts.size > 0) {
       const tx = await this.loadTransport();
+      if (revision !== this.ownedRevision || this.remoteDisabled) return;
       this.getSocketPool(tx).ensureForAllHosts();
     }
     if (revision === this.ownedRevision) return snap;
@@ -181,11 +183,18 @@ class RelayClientManager {
     }
   }
 
-  async syncOwnedNodes(nodes: readonly OwnedNodeView[], fallbackRelayUrl = ""): Promise<void> {
+  async syncOwnedNodes(
+    nodes: readonly OwnedNodeView[],
+    fallbackRelayUrl = "",
+    expectedRevision?: number,
+  ): Promise<void> {
     if (this.relayShell) return;
     if (nodes.length === 0 && this.hosts.size === 0 && !this.transport) return;
     const tx = await this.loadTransport();
+    if (this.relayShell || this.remoteDisabled) return;
+    if (expectedRevision !== undefined && expectedRevision !== this.ownedRevision) return;
     if (await tx.mergeOwnedNodesIntoHostMap(this.hosts, nodes, fallbackRelayUrl, (id) => this.removeHost(id))) {
+      if (expectedRevision !== undefined && expectedRevision !== this.ownedRevision) return;
       this.installWakeListeners(tx);
       this.getSocketPool(tx).ensureForAllHosts();
       this.emit();
@@ -698,29 +707,17 @@ class RelayClientManager {
     deviceId?: string,
   ): () => void {
     const targetId = deviceId || this.activeHostId;
-    if (this.transport) {
-      const tx = this.transport;
-      return tx.openTunneledSSE({
-        sseId: tx.randomId("e"),
-        path,
-        ensureSession: () => this.ensureSession(targetId),
-        sendEncrypted: (sess, frame) => this.sendEncrypted(sess, frame),
-        onEvent,
-        onClose,
-      });
-    }
+    const open = (tx: RelayTransportModule) => tx.openTunneledSSE({
+      sseId: tx.randomId("e"), path,
+      ensureSession: () => this.ensureSession(targetId),
+      sendEncrypted: (sess, frame) => this.sendEncrypted(sess, frame),
+      onEvent, onClose,
+    });
+    if (this.transport) return open(this.transport);
     let closed = false;
     let innerClose: (() => void) | null = null;
     void this.loadTransport().then((tx) => {
-      if (closed) return;
-      innerClose = tx.openTunneledSSE({
-        sseId: tx.randomId("e"),
-        path,
-        ensureSession: () => this.ensureSession(targetId),
-        sendEncrypted: (sess, frame) => this.sendEncrypted(sess, frame),
-        onEvent,
-        onClose,
-      });
+      if (!closed) innerClose = open(tx);
     }).catch(() => {
       if (!closed) onClose?.();
     });
@@ -736,28 +733,18 @@ class RelayClientManager {
     deviceId?: string,
   ): { send: (data: string | Uint8Array) => void; close: () => void } {
     const targetId = deviceId || this.activeHostId;
-    if (this.transport) {
-      const tx = this.transport;
-      return tx.openTunneledWS({
-        wsId: tx.randomId("w"),
-        path,
-        handlers,
-        ensureSession: () => this.ensureSession(targetId),
-        sendEncrypted: (sess, frame) => this.sendEncrypted(sess, frame),
-      });
-    }
+    const open = (tx: RelayTransportModule) => tx.openTunneledWS({
+      wsId: tx.randomId("w"), path, handlers,
+      ensureSession: () => this.ensureSession(targetId),
+      sendEncrypted: (sess, frame) => this.sendEncrypted(sess, frame),
+    });
+    if (this.transport) return open(this.transport);
     let closed = false;
     let inner: { send: (data: string | Uint8Array) => void; close: () => void } | null = null;
     const queued: Array<string | Uint8Array> = [];
     void this.loadTransport().then((tx) => {
       if (closed) return;
-      inner = tx.openTunneledWS({
-        wsId: tx.randomId("w"),
-        path,
-        handlers,
-        ensureSession: () => this.ensureSession(targetId),
-        sendEncrypted: (sess, frame) => this.sendEncrypted(sess, frame),
-      });
+      inner = open(tx);
       for (const item of queued.splice(0)) inner.send(item);
     }).catch(() => {
       if (!closed) handlers.onClose?.("transport_load_failed");

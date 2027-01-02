@@ -4,7 +4,6 @@
 .file-ctx-menu {
   position: fixed;
   z-index: 320;
-  min-width: 184px;
   max-width: 268px;
   max-height: calc(100dvh - 16px);
   overflow-x: hidden;
@@ -17,6 +16,10 @@
   user-select: none;
   font-size: var(--text-md);
   outline: none;
+}
+
+.ctx-menu {
+  min-width: 184px;
 }
 
 .ctx-menu-group,

@@ -18,6 +18,7 @@ const PluginViewFrame = lazy(() =>
 );
 import { TopicEffortPicker } from "./TopicEffortPicker";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
+import "../../ui/PluginViewFrame.css";
 import { queueShortcutLabel } from "./composerUtils";
 
 const VoiceDictationControl = lazy(() =>

@@ -109,7 +109,3 @@
   flex-shrink: 0;
 }
 
-.m-stop-all-row,
-.m-stop-all-row .m-bs-row-title {
-  color: var(--danger);
-}
