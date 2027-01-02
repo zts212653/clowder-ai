@@ -60,11 +60,8 @@
 }
 
 .fp-menu-list {
-  padding: 4px 0 4px 6px;
+  padding-block: 4px;
   max-height: 256px;
-  overflow-x: hidden;
-  overflow-y: scroll;
-  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 2px;

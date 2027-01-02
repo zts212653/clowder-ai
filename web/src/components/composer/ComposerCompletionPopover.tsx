@@ -231,7 +231,7 @@ export function ComposerCompletionPopover({
       )}
 
       {activeKind === "mention" && (
-        <div ref={popoverRef} className={popClass}>
+        <div ref={popoverRef} className={`${popClass} pop-scroll`}>
           {mentionCandidates.map((item, idx) => (
             <MentionCandidateRow
               key={item.id}
@@ -245,7 +245,7 @@ export function ComposerCompletionPopover({
       )}
 
       {activeKind === "hash" && (
-        <div ref={popoverRef} className={`${popClass} is-wide`}>
+        <div ref={popoverRef} className={`${popClass} is-wide pop-scroll`}>
           {hashCandidates.map((cand, idx) => (
             <HashCandidateRow
               key={cand.id}

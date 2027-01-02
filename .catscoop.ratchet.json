@@ -61,6 +61,18 @@
       "direction": "lower",
       "limit": 641.2,
       "buffer": 180.1
+    },
+    "goFoundationBackedges": {
+      "direction": "lower",
+      "limit": 0
+    },
+    "webLibBackedges": {
+      "direction": "lower",
+      "limit": 0
+    },
+    "webUiBackedges": {
+      "direction": "lower",
+      "limit": 0
     }
   }
 }

@@ -370,7 +370,7 @@ function LeadPicker({
       </button>
       {open && (
         <div
-          className={`custom-pop lead-pick-menu${popUp ? " is-up" : ""}`}
+          className={`custom-pop lead-pick-menu pop-scroll${popUp ? " is-up" : ""}`}
           role="menu"
           aria-label={hasLead ? L("切换统筹", "Switch Lead") : L("设为本话题统筹", "Choose Topic Lead")}
           ref={fitAbove}

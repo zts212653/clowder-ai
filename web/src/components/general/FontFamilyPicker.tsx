@@ -222,7 +222,7 @@ function FontOptionList({
 }) {
   const { L } = useI18n();
   return (
-    <div ref={listRef} className="sf-list fp-list">
+    <div ref={listRef} className="sf-list fp-list pop-scroll">
       {items.length === 0 ? (
         <div className="sf-empty">{L("未找到匹配字体", "No matching fonts")}</div>
       ) : (

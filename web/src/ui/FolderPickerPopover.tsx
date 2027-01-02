@@ -242,7 +242,7 @@ function FolderPickerFallbackBrowser({ actions }: { actions: ReturnType<typeof u
         </button>
       </div>
       {errMsg && <div className="fp-err">{errMsg}</div>}
-      <div className="fp-menu-list">
+      <div className="fp-menu-list pop-scroll">
         {loadingDir ? (
           <div className="fp-empty">{L("正在读取目录…", "Loading folders…")}</div>
         ) : !dirListing || dirListing.dirs.length === 0 ? (
@@ -356,7 +356,7 @@ function FolderPickerProjectList({
   };
 
   return (
-    <div className="fp-menu-list" ref={listRef}>
+    <div className="fp-menu-list pop-scroll" ref={listRef}>
       {!listData.trimmedQuery && showNoneRow && (
         <FolderPickerNoneRow
           idx={listData.indexMap.get("__none__")}

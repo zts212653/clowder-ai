@@ -102,11 +102,9 @@
 }
 
 .model-pop-a-list {
+  --pop-scroll-inset: 8px;
   max-height: 196px;
-  overflow-x: hidden;
-  overflow-y: scroll;
-  overscroll-behavior: contain;
-  padding: 6px 2px 8px 8px;
+  padding-block: 6px 8px;
   display: flex;
   flex-direction: column;
   gap: 2px;

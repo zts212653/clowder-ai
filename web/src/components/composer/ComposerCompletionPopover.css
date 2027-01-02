@@ -6,13 +6,10 @@
   left: 0;
   width: min(340px, 100%);
   max-height: 230px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   background: var(--elevated);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-pop);
-  padding: 4px;
+  padding-block: 6px;
   z-index: 40;
   animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
