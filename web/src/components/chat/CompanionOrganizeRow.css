@@ -1,15 +1,45 @@
-/* Organize records in the companion chat. The line itself is the shared `.sys-anchor`. */
-.org-row .sys-anchor-inner {
-  align-items: center;
+/* Organize records in the companion chat: the shared `.sys-anchor` line laid out as a grid, so
+   the folded list sits in the line's own columns. Wider times grow to the left and longer text
+   to the right, so opening the list moves the line only when a narrow pane has no room left
+   for a dated time. */
+.sys-anchor.org-row {
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr) auto auto minmax(12px, 1fr);
+  align-items: baseline;
+  gap: 6px 8px;
+}
+
+.org-row::before {
+  grid-area: 1 / 1;
+  align-self: center;
+}
+
+.org-row::after {
+  grid-area: 1 / 4;
+  align-self: center;
+}
+
+.org-row > * {
   animation: orgFade 200ms ease;
 }
 
 .org-time {
+  grid-column: 1 / 3;
+  justify-self: end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-3);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
 }
 
-.sys-anchor .org-time {
-  margin-right: 4px;
+.org-row > :first-child {
+  grid-column: 2;
+}
+
+.org-row > .working-ring {
+  align-self: center;
 }
 
 .org-live {
@@ -52,35 +82,24 @@ button.org-name:hover {
   transform: rotate(180deg);
 }
 
-.org-list {
-  display: grid;
-  grid-template-columns: max-content minmax(0, max-content);
-  gap: 6px 16px;
-  width: max-content;
-  max-width: 100%;
-  margin: 8px auto 0;
-  font-size: var(--text-sm);
-  line-height: 1.5;
+.org-what {
+  grid-column: 3 / -1;
+  min-width: 0;
   color: var(--ink-2);
-  animation: orgFade 200ms ease;
+  overflow-wrap: anywhere;
 }
 
-.org-list .org-name {
+.org-what .org-name {
   font-weight: 400;
   color: var(--ink);
 }
 
-.org-list button.org-name:hover {
+.org-what button.org-name:hover {
   color: var(--blue);
 }
 
-.org-what {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
 .org-older {
-  grid-column: 1 / -1;
+  grid-column: 3 / -1;
   justify-self: start;
   margin-left: -4px;
 }
@@ -92,8 +111,7 @@ button.org-name:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .org-row .sys-anchor-inner,
-  .org-list {
+  .org-row > * {
     animation: none;
   }
 

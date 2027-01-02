@@ -20,7 +20,7 @@ export interface CompanionOrganizeView {
 function RunTime({ at }: { at: string }) {
   const { resolvedLocale } = useI18n();
   return (
-    <time className="org-time tnum" dateTime={at} title={formatMessageFullTime(at, resolvedLocale)}>
+    <time className="org-time" dateTime={at} title={formatMessageFullTime(at, resolvedLocale)}>
       {formatMessageTime(at, new Date(), resolvedLocale)}
     </time>
   );
@@ -56,12 +56,12 @@ export function CompanionOrganizeRow({
   const rest = live ? newestFirst : newestFirst.slice(1);
 
   const moreLabel = (n: number) => L(`还有 ${n} 次`, `${n} more`);
-  const renderRun = (run: CompanionOrganizeRun, verb: string) => {
+  const renderRun = (run: CompanionOrganizeRun) => {
     const { names, extras } = describeOrganizeRun(run, memoryTitles, agentNames, resolvedLocale);
     if (names.length + extras.length === 0) return L("没有需要更新的", "Nothing to update");
     return (
       <>
-        {names.length > 0 && verb}
+        {names.length > 0 && L("更新 ", "Updated ")}
         {names.map((n, i) => (
           <Fragment key={n.key}>
             {i > 0 && L("、", ", ")}
@@ -81,56 +81,52 @@ export function CompanionOrganizeRow({
   };
 
   return (
-    <div className={`org-row${open ? " is-open" : ""}`}>
-      <div className="sys-anchor">
-        <div className="sys-anchor-inner" role={live ? "status" : undefined} key={live ? "live" : "done"}>
-          {latest ? (
-            <span className="sys-anchor-text">
-              <RunTime at={latest.at} /> {renderRun(latest, L("更新了 ", "Updated "))}
-              {rest.length > 0 && (
-                <button
-                  type="button"
-                  className="org-more"
-                  aria-expanded={open}
-                  onClick={() => {
-                    onToggleBody();
-                    setOpen((v) => !v);
-                  }}
-                >
-                  {moreLabel(rest.length)}
-                  <ChevronDown size={12} aria-hidden="true" />
-                </button>
-              )}
-            </span>
-          ) : (
-            <>
-              <WorkingIndicator size={12} />
-              <span className="org-live">{L("正在整理记忆", "Organizing memories")}</span>
-            </>
-          )}
-        </div>
-      </div>
-      {open && rest.length > 0 && (
-        <div className="org-list">
-          {rest.slice(0, limit).map((run, i) => (
-            <Fragment key={`${run.at}-${rest.length - i}`}>
-              <RunTime at={run.at} />
-              <span className="org-what">{renderRun(run, "")}</span>
-            </Fragment>
-          ))}
-          {rest.length > limit && (
-            <button
-              type="button"
-              className="org-more org-older"
-              onClick={() => {
-                onToggleBody();
-                setLimit((n) => n + LIST_PAGE);
-              }}
-            >
-              {moreLabel(rest.length - limit)}
-            </button>
-          )}
-        </div>
+    <div className={`sys-anchor org-row${open ? " is-open" : ""}`}>
+      {latest ? (
+        <Fragment key="done">
+          <RunTime at={latest.at} />
+          <span className="sys-anchor-text">
+            {renderRun(latest)}
+            {rest.length > 0 && (
+              <button
+                type="button"
+                className="org-more"
+                aria-expanded={open}
+                onClick={() => {
+                  onToggleBody();
+                  setOpen((v) => !v);
+                }}
+              >
+                {moreLabel(rest.length)}
+                <ChevronDown size={12} aria-hidden="true" />
+              </button>
+            )}
+          </span>
+        </Fragment>
+      ) : (
+        <Fragment key="live">
+          <WorkingIndicator size={12} />
+          <span className="org-live" role="status">{L("正在整理记忆", "Organizing memories")}</span>
+        </Fragment>
+      )}
+      {open &&
+        rest.slice(0, limit).map((run, i) => (
+          <Fragment key={`${run.at}-${rest.length - i}`}>
+            <RunTime at={run.at} />
+            <span className="org-what">{renderRun(run)}</span>
+          </Fragment>
+        ))}
+      {open && rest.length > limit && (
+        <button
+          type="button"
+          className="org-more org-older"
+          onClick={() => {
+            onToggleBody();
+            setLimit((n) => n + LIST_PAGE);
+          }}
+        >
+          {moreLabel(rest.length - limit)}
+        </button>
       )}
     </div>
   );
