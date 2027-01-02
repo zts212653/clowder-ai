@@ -6,6 +6,7 @@ import { getTopicDraft } from "../../lib/draftStore";
 import { getAttachmentUploadLimitBytes } from "../../lib/fileRef";
 import { useI18n } from "../../lib/i18n";
 import { relayClient } from "../../lib/relayClient";
+import "./MobileAttachmentPicker.css";
 
 export function MobileAttachmentPicker({
   open,

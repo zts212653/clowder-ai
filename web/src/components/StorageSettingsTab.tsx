@@ -52,6 +52,8 @@ import {
   type StorageGroupInfo,
 } from "./StorageSummary";
 import "./StorageSettingsTab.css";
+import "./StorageBrowser.css";
+import "./StorageCleanup.css";
 
 type StorageOperation = "running" | "cleaning" | undefined;
 

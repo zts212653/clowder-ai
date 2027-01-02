@@ -1,0 +1,141 @@
+/* LibraryDetail — inline expanded detail panels, instruction set forms & editor inputs */
+
+.lib-detail {
+  padding: 4px 0 16px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lib-set + .lib-detail {
+  padding-left: 0;
+}
+
+.lib-detail.is-agent-detail {
+  gap: 4px;
+}
+
+.lib-detail-top,
+.lib-detail-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lib-detail-row-head {
+  flex-wrap: wrap;
+}
+
+.lib-detail-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lib-detail-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lib-detail-acts > .btn:is(.ghost, .danger-ghost):first-child {
+  margin-left: -8px;
+}
+
+.lib-lab {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.lib-aside {
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.lib-warn-box {
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--amber-tint);
+  border-radius: var(--r-sm);
+  padding: 8px 12px;
+}
+
+.lib-setadd {
+  padding-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.lib-setnew {
+  padding: 12px 0;
+  gap: 8px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+}
+
+.lib-setname {
+  max-width: 260px;
+}
+
+.lib-setname-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.lib-input,
+.lib-textarea {
+  border-radius: var(--r-sm);
+  border: 1px solid var(--hairline-strong);
+  background: var(--paper);
+  font-size: var(--text-md);
+  color: var(--ink-strong);
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.lib-input:focus,
+.lib-textarea:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-tint);
+}
+
+.lib-input {
+  height: 32px;
+  padding: 0 12px;
+}
+
+.lib-input.is-mono-input {
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+}
+
+.lib-textarea {
+  width: 100%;
+  min-height: 210px;
+  padding: 12px;
+  font-family: var(--font-code);
+  line-height: 1.5;
+  resize: vertical;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+}
+
+.lib-textarea::placeholder {
+  font-family: var(--font-body);
+  color: var(--ink-3);
+}
+
+@media (max-width: 720px) {
+  .lib-detail {
+    padding-left: 0;
+  }
+}

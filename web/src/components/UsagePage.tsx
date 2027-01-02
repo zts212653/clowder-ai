@@ -14,6 +14,7 @@ import { fmtDateRange, fmtMoney, type UsagePageProps, type UsageTab } from "./us
 import { useUsageData } from "./usage/useUsageData";
 import { useUsageFilters } from "./usage/useUsageFilters";
 import "./UsagePage.css";
+import "./usage/UsageCharts.css";
 import "./UsageQuotas.css";
 import "./UsagePriceModal.css";
 

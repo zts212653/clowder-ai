@@ -25,6 +25,7 @@ import { SearchField } from "../../ui/SearchField";
 import { RefreshSpinner } from "../../ui/WorkingIndicator";
 import { type BrowsingWorktree } from "../../ui/WorktreePopover";
 import "./ScenePanel.css";
+import "./SceneChanges.css";
 
 interface ScenePanelProps {
   runningPanel: ReactNode;

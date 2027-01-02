@@ -1,0 +1,234 @@
+/* ChatTopbar — breadcrumbs, repo switcher popover & workbench/pin header buttons */
+
+.icon-btn.has-wb-badge {
+  width: auto;
+  padding: 0 8px;
+  gap: 4px;
+}
+
+.chat-pin-btn {
+  width: 26px;
+  height: 26px;
+  color: var(--ink-3);
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.chat-pin-btn.is-pinned {
+  color: var(--blue);
+  background: var(--blue-tint);
+}
+
+.chat-pin-btn.is-pinned:hover {
+  color: var(--blue-hover);
+  background: color-mix(in srgb, var(--blue) 18%, transparent);
+}
+
+:root[data-theme="dark"] .chat-pin-btn.is-pinned:hover {
+  background: color-mix(in srgb, var(--blue) 26%, transparent);
+}
+
+.chat-pin-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.chat-wb-toggle-count {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.crumb-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.crumb-repo-wrap {
+  position: relative;
+  min-width: 0;
+  flex: 0 2 auto;
+  max-width: 200px;
+  margin-left: -8px;
+}
+
+.crumb-repo-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-md);
+  color: var(--ink-3);
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* The icon only stands in when a narrow topbar drops the name. */
+.crumb-repo-btn > svg {
+  display: none;
+  flex-shrink: 0;
+}
+
+.crumb-repo-btn:hover,
+.crumb-repo-btn.is-open {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.crumb-repo-name {
+  min-width: 0;
+  font-size: var(--text-md);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crumb-extra {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  font-family: var(--font-body);
+  flex-shrink: 0;
+}
+
+.crumb-sep {
+  color: var(--ink-3);
+  opacity: 0.65;
+  font-size: var(--text-md);
+  user-select: none;
+  flex-shrink: 0;
+  margin: 0 2px;
+}
+
+.crumb-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 304px;
+  max-height: min(360px, 60vh);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--elevated);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-pop);
+  padding: 6px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.crumb-repo-wrap .fp-pop {
+  left: 0;
+}
+
+.crumb-pop-head {
+  padding: 4px 8px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.crumb-pop-link {
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--blue);
+}
+
+.crumb-pop-link:hover {
+  background: var(--blue-tint);
+}
+
+.crumb-pop-empty {
+  padding: 8px;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
+.crumb-pop-row {
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.crumb-pop-row:hover {
+  background: var(--hover);
+}
+
+.crumb-pop-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.crumb-pop-name {
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crumb-pop-path {
+  font-family: var(--font-code);
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crumb-pop-rm {
+  border-radius: 4px;
+  color: var(--ink-3);
+}
+
+.crumb-pop-rm:hover {
+  background: var(--selected);
+  color: var(--danger);
+}
+
+.crumb-pop-divider {
+  height: 1px;
+  background: var(--hairline);
+  margin: 4px;
+}
+
+.crumb-pop-action {
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--blue);
+}
+
+.crumb-pop-action:hover {
+  background: var(--hover);
+}

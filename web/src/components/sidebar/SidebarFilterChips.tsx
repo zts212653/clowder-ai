@@ -9,6 +9,7 @@ import {
 } from "../../lib/topicFilter";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { SearchField } from "../../ui/SearchField";
+import "./SidebarFilterChips.css";
 
 const isMacPlatform =
   typeof navigator !== "undefined" &&

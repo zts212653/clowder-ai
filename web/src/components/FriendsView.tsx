@@ -29,6 +29,7 @@ import {
   useSocialPlazaState,
 } from "./friends/useFriendsHubState";
 import "./FriendsView.css";
+import "./friends/SocialRailPane.css";
 import "./friends/SocialPlaza.css";
 
 const GroupCreateModal = lazy(() =>

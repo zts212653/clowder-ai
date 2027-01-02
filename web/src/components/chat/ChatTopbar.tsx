@@ -26,6 +26,7 @@ import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { LeadRoster, type RsiBoardShortcut } from "../../ui/LeadRoster";
 import { TopicLineagePopover } from "../../ui/TopicLineagePopover";
 import { WorktreePopover, type BrowsingWorktree, type RemoveWorktrees, type SyncWorktrees } from "../../ui/WorktreePopover";
+import "./ChatTopbar.css";
 import { ChatTopbarRepoMenu, FriendThreadBreadcrumb } from "./ChatTopbarRepoMenu";
 import { GroupTopbarLeft, GroupTopbarRight } from "./ChatTopbarGroupHeader";
 import { TopbarAttentionTag, TopbarElevateTag, TopbarTopicStateChips } from "./TopbarAttentionTag";

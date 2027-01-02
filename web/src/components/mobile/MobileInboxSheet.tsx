@@ -6,6 +6,7 @@ import { ApprovalHistoryWorks } from "../ApprovalWorks";
 import { type EvolutionDetailOpenOptions } from "../EvolutionApprovalParts";
 import { InlineApprovalCard } from "../InlineApprovalCard";
 import type { MultiHostInboxEntry } from "./mobileTypes";
+import "./MobileInboxSheet.css";
 
 export interface MobileInboxTabProps {
   hosts: RelayHostState[];

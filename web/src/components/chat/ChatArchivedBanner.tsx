@@ -1,6 +1,7 @@
 import { Archive, ArchiveRestore, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../../lib/i18n";
+import "./ChatArchivedBanner.css";
 
 export function ChatArchivedBanner({
   topicId,

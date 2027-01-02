@@ -7,6 +7,7 @@ import {
   type TopicDraft,
 } from "../../lib/draftStore";
 import { useI18n } from "../../lib/i18n";
+import "./ComposerSendTray.css";
 
 interface ComposerSendTrayProps {
   recovery: SendRecovery | null;

@@ -19,6 +19,7 @@ import {
 } from "./accounts/accountUtils";
 import { useAccountsSnapshot } from "./accounts/useAccountsSnapshot";
 import "./AccountsSettingsTab.css";
+import "./accounts/AccountCard.css";
 import "../ui/HarnessLoginModal.css";
 
 interface AccountsSettingsTabProps {

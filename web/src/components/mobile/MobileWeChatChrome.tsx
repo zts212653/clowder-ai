@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, type ReactNode, type RefObject } from "
 import type { RelayHostState } from "../../lib/relayClient";
 import { SearchField } from "../../ui/SearchField";
 import { MobileHostPill } from "./MobileTabChrome";
+import "./MobileWeChatChrome.css";
 
 export interface MobileWxTabDef<T extends string> {
   id: T;

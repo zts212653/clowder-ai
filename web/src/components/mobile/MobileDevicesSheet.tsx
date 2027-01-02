@@ -19,6 +19,7 @@ import { relayClient, type RelayHostState } from "../../lib/relayClient";
 import { MobileBottomSheet } from "./MobileBottomSheet";
 import { useAndroidUpdateState } from "./MobileTabChrome";
 import type { ThemeChoice } from "./mobileTypes";
+import "./MobileDevicesSheet.css";
 
 function pickHostIcon(name: string) {
   const low = name.toLowerCase();

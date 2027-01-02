@@ -33,6 +33,8 @@ import { buildVisibleAgentsPatch } from "../lib/historyConflict";
 import { ALL_TOKEN, memoryVisibleTo, resolveVisibleIds } from "./companion/companionUtils";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
 import "./CompanionPanel.css";
+import "./companion/CompanionStatusStrip.css";
+import "./companion/CompanionLoopsTab.css";
 
 interface CompanionPanelProps {
   snapshot: CompanionSnapshot;

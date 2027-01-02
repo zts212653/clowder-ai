@@ -11,6 +11,7 @@ import { PluginAddPopover, type PluginAddPrefill } from "./plugins/PluginAddPopo
 import { PluginSettingsSubpage } from "./plugins/PluginSettingsSubpage";
 import { usePluginsActions, type PluginNotice } from "./plugins/usePluginsActions";
 import "./PluginsSettingsTab.css";
+import "./plugins/PluginSettingsSubpage.css";
 
 export { renderPluginIcon } from "./plugins/PluginIcon";
 

@@ -8,6 +8,7 @@ import {
   type SidebarRowContext,
   type UnitDragMeta,
 } from "./SidebarTopicRows";
+import "./SidebarTree.css";
 
 interface SidebarUnitsSharedProps {
   groupId: string;

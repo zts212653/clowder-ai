@@ -1,0 +1,54 @@
+/* MobileAttachmentPicker — Composer + media/file tray */
+
+.m-plus-tray {
+  width: 100%;
+  border-radius: var(--r-lg);
+  background: var(--canvas);
+  box-shadow: var(--card-shadow);
+  padding: 12px 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m-plus-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.m-plus-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.m-plus-tile-ico {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  color: var(--ink-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.m-plus-tile:active .m-plus-tile-ico {
+  background: var(--selected);
+}
+
+.m-plus-tile-lbl {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.m-plus-hint {
+  text-align: center;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}

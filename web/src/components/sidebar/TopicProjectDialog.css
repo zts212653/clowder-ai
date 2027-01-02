@@ -1,0 +1,51 @@
+/* TopicProjectDialog — primary project reassignment modal */
+
+.sb-topic-project {
+  max-height: 90dvh;
+  overflow: auto;
+  color: var(--ink-2);
+  font-size: var(--text-md);
+  line-height: 1.5;
+}
+
+.sb-topic-project strong,
+.sb-topic-project code {
+  display: block;
+  margin-top: 4px;
+}
+
+.sb-topic-project strong,
+.sb-topic-project code,
+.sb-topic-project div {
+  overflow-wrap: break-word;
+}
+
+.sb-topic-project strong {
+  color: var(--ink);
+  font-size: var(--text-lg);
+}
+
+.sb-topic-project code {
+  font-size: var(--text-sm);
+}
+
+.sb-topic-project .sf-trigger-sub {
+  flex-shrink: 0;
+}
+
+.sb-project-impact {
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.sb-topic-project [role="alert"] {
+  color: var(--danger);
+}
+
+.sb-topic-project footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

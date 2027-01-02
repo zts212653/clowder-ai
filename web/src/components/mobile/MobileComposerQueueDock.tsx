@@ -9,6 +9,7 @@ import {
 import type { DraftAttachment, TopicDraft } from "../../lib/draftStore";
 import { useI18n } from "../../lib/i18n";
 import { makeLocalAttachmentId } from "./useMobileComposerAttachments";
+import "./MobileComposerQueueDock.css";
 
 interface MobileComposerQueueDockProps {
   topicId: string;

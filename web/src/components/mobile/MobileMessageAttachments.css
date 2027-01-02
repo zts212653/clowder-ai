@@ -1,0 +1,97 @@
+/* MobileMessageAttachments — Image grid, sticker actions & file chips inside messages */
+
+.m-user-att-imgs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.m-user-att-imgs.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.m-user-att-img-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.m-user-att-img-btn {
+  border-radius: var(--r-md);
+  overflow: hidden;
+  display: block;
+  background: var(--paper);
+}
+
+.m-user-att-img-btn.is-sticker {
+  background: transparent;
+}
+
+.m-user-att-img {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+  border-radius: var(--r-md);
+}
+
+.m-user-att-img.is-sticker {
+  width: auto;
+  max-width: 128px;
+  max-height: 128px;
+  object-fit: contain;
+}
+
+.m-sticker-fav-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.m-sticker-fav-btn.is-saved {
+  color: var(--danger);
+}
+
+.m-user-att-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.m-user-att-chip {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  color: var(--ink-strong);
+  font-size: var(--text-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+.m-user-att-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 160px;
+}
+
+.m-user-att-chip-meta {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  flex-shrink: 0;
+}

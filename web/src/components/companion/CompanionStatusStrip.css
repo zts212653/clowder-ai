@@ -1,0 +1,136 @@
+/* CompanionStatusStrip — reflection / failure / unready status banners */
+
+.comp-reflect-strip {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.comp-failure {
+  flex-wrap: wrap;
+  color: var(--danger);
+  background: var(--danger-tint);
+  gap: 6px;
+}
+
+.comp-failure > span,
+.comp-failure button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.comp-failure > span {
+  margin-right: auto;
+}
+
+.comp-failure button {
+  padding: 4px;
+}
+
+.comp-failure button:hover {
+  text-decoration: underline;
+}
+
+.comp-failure button[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.comp-error-detail {
+  flex: 0 0 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: auto;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.comp-error-message {
+  color: var(--ink);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.comp-error-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.comp-unready {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  background: var(--amber-tint);
+  color: var(--ink);
+}
+
+.comp-unready-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.comp-unready-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+  color: var(--amber);
+}
+
+.comp-unready-sub {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  line-height: 1.5;
+  padding-left: 16px;
+}
+
+.comp-unready-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 12px;
+}
+
+.comp-unready-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-left: 12px;
+}
+
+.comp-unready-switcher-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px 4px 4px;
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  font-size: var(--text-sm);
+  color: var(--ink-strong);
+  transition: background 120ms ease;
+}
+
+.comp-unready-switcher-row:hover {
+  background: var(--hover);
+}
+
+.comp-unready-switcher-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -1,0 +1,197 @@
+/* StorageCleanup — cleanup progress/receipt, pinned cart footer, and confirmation sheet */
+
+.storage-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  box-shadow: var(--card-shadow);
+}
+
+.storage-receipt {
+  padding: 12px 16px;
+  background: var(--elevated);
+  border-radius: var(--r-md);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.storage-receipt-actions,
+.storage-failure-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.storage-receipt-note { font-size: var(--text-sm); color: var(--ink-2); }
+
+.storage-progress-bar {
+  display: flex;
+  height: 7px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--subtle);
+}
+
+.storage-failure {
+  margin: 4px 0 12px calc(28px + var(--st-extra));
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  background: var(--hover);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  display: grid;
+  gap: 6px;
+}
+
+/* Pinned selection cart footer */
+.storage-cart {
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px var(--st-side);
+  background: var(--paper);
+  border-top: 1px solid var(--hairline);
+  z-index: 6;
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-cart-summary {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-md);
+  color: var(--ink-strong);
+}
+
+.storage-cart-summary em {
+  margin-left: 12px;
+  font-size: var(--text-sm);
+  color: var(--st-review-ink);
+  font-style: normal;
+}
+
+/* Confirmation dialog sheet */
+.storage-confirm {
+  margin: auto;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-lg);
+  background: var(--elevated);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  width: min(480px, calc(100% - 24px));
+  max-width: none;
+  max-height: 90dvh;
+  overflow: hidden;
+  animation: storage-rise 0.15s ease-out;
+}
+
+.storage-confirm::backdrop { background: var(--scrim); }
+
+.storage-sheet {
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.storage-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 16px 16px 12px 24px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.storage-sheet-head h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 500;
+  color: var(--ink-strong);
+}
+
+.storage-sheet-body {
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 16px 24px;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.storage-sheet-lead {
+  margin: 0 0 6px;
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--ink-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-sheet-warn { margin: 0 0 8px; font-size: var(--text-sm); color: var(--st-review-ink); }
+.storage-target-list { display: grid; }
+.storage-target { padding: 12px 0; display: grid; gap: 4px; }
+.storage-target + .storage-target { border-top: 1px solid var(--hairline); }
+
+.storage-target-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.storage-target-head b { color: var(--ink-strong); font-weight: 500; }
+
+.storage-target-head strong {
+  white-space: nowrap;
+  color: var(--ink-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-target-path {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  word-break: break-all;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
+.storage-target-warn-note { color: var(--st-review-ink); }
+.storage-target-open { justify-self: start; margin-top: 2px; }
+.storage-dialog-err { margin: 8px 0 0; color: var(--danger); font-size: var(--text-sm); }
+
+.storage-sheet-ack {
+  border-top: 1px solid var(--hairline);
+  padding: 12px 24px 0;
+  display: grid;
+  gap: 6px;
+}
+
+.storage-sheet-ack small { color: var(--ink-2); font-size: var(--text-sm); }
+
+.storage-sheet-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 24px 16px;
+}
+
+@container (max-width: 710px) {
+  .storage-cart-summary em { display: block; margin: 2px 0 0; }
+}
+
+@container (max-width: 585px) {
+  .storage-failure { margin: 4px 12px 8px; }
+  .storage-cart-summary { flex-basis: 100%; }
+  .storage-cart { gap: 6px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .storage-confirm { animation: none; }
+}

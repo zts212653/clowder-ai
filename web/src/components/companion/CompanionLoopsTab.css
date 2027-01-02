@@ -1,0 +1,196 @@
+/* CompanionLoopsTab — Open Loops quick add, rows & completed drawer */
+
+.comp-quick-loop {
+  padding: 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.comp-loop-row {
+  padding: 12px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  transition: background 120ms ease;
+}
+
+.comp-loop-row:hover {
+  background: var(--hover);
+}
+
+.comp-loop-row.is-highlighted {
+  background: color-mix(in srgb, var(--amber) 12%, var(--paper));
+}
+
+:root[data-theme="dark"] .comp-loop-row.is-highlighted {
+  background: color-mix(in srgb, var(--amber) 20%, rgba(255, 255, 255, 0.04));
+}
+
+.comp-loop-row.is-done {
+  opacity: 0.52;
+}
+
+.comp-loop-row.is-done.is-highlighted {
+  opacity: 0.92;
+}
+
+.comp-loop-row.is-done .comp-loop-title {
+  text-decoration: line-through;
+}
+
+.comp-loop-check {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 1.5px solid var(--hairline-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: transparent;
+}
+
+.comp-loop-row:hover .comp-loop-check {
+  border-color: var(--ink-3);
+}
+
+.comp-loop-row.is-done .comp-loop-check {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+}
+
+.comp-loop-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.comp-loop-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.comp-loop-title {
+  overflow-wrap: anywhere;
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--ink-strong);
+}
+
+.comp-loop-when {
+  font-size: var(--text-xs);
+  color: var(--amber);
+  background: var(--amber-tint);
+  padding: 0 4px;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.comp-loop-desc {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  line-height: 1.5;
+  margin-top: 2px;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
+.comp-loop-source {
+  margin-top: 4px;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border-radius: 4px;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% + 4px);
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.comp-loop-source svg {
+  flex-shrink: 0;
+}
+
+.comp-loop-source span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comp-loop-source:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.comp-loop-foot {
+  flex-wrap: wrap;
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: -6px;
+}
+
+/* 给底部浮着的更新提示让位：提示高 32，上下各留 16 */
+.comp-loops-body {
+  padding-bottom: calc(32px + 16px * 2);
+  scroll-padding-bottom: calc(32px + 16px * 2);
+}
+
+.comp-done-head {
+  width: 100%;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  text-align: left;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: background 120ms ease, color 120ms ease;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  font-weight: 500;
+}
+
+.comp-done-head:hover {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+
+.comp-done-head[aria-expanded="true"] {
+  border-bottom: 1px solid var(--hairline);
+}
+
+.comp-done-head svg {
+  flex-shrink: 0;
+  transition: transform 120ms ease;
+}
+
+.comp-done-head[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .comp-done-head,
+  .comp-done-head svg {
+    transition: none;
+  }
+}
+
+.comp-done-more {
+  padding: 8px 12px 12px;
+  display: flex;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}

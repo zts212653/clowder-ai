@@ -10,6 +10,7 @@ import {
   IDLE_DICTATION, createVoiceSession, needsSpaceBetween,
   type DictationDeps, type DictationRuntime, type DictationState, type LocalizeFn, type SpeechStatus,
 } from "./voiceDictationSession";
+import "./VoiceDictationControl.css";
 
 const BAR_COUNT = 12;
 const fmtSec = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;

@@ -1,0 +1,115 @@
+/* MobileComposerSheets — Effort selector & stop-active-agents bottom sheets */
+
+.m-effort-agent-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 2px 4px;
+  flex-shrink: 0;
+}
+
+.m-effort-agent-tab {
+  height: 34px;
+  padding: 0 8px 0 6px;
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.m-effort-agent-tab.is-active {
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1.5px var(--blue);
+}
+
+.m-effort-agent-name {
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--ink-strong);
+}
+
+.m-effort-card {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.m-effort-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.m-effort-card-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.m-effort-base-hint {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.m-effort-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.m-effort-pill {
+  flex: 1 1 64px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--r-md);
+  background: var(--subtle);
+  color: var(--_ef-ink, var(--ink-2));
+  font-size: var(--text-md);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.m-effort-pill.is-active {
+  background: var(--_ef-bg, var(--blue-tint));
+  color: var(--_ef-ink, var(--blue));
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--_ef-ink, var(--blue)) 42%, transparent);
+}
+
+.m-effort-footnote {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
+.m-stop-row-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.m-stop-all-row,
+.m-stop-all-row .m-bs-row-title {
+  color: var(--danger);
+}
