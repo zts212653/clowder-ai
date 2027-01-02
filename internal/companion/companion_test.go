@@ -793,7 +793,7 @@ func TestOrganizerRetryAndInterruption(t *testing.T) {
 	add("新进展")
 	*now = now.Add(time.Hour)
 	r.fn = func(context.Context, runtime.RunRequest) { t.Fatal("restart trigger repeated") }
-	for _, loop := range m.loops {
+	for _, loop := range m.loops.clone() {
 		if loop.Status != "done" {
 			future := now.Add(24 * time.Hour).Format(time.RFC3339)
 			if _, err := m.UpdateLoop(ctx, loop.ID, UpdateLoopInput{DueAt: &future}); err != nil {
@@ -2136,10 +2136,10 @@ func TestFailedLoopWritesStayOutOfSnapshotAndOrganizer(t *testing.T) {
 		t.Fatal(err)
 	}
 	*now = now.Add(2 * time.Hour)
-	if err := os.Remove(m.loopsPath()); err != nil {
+	if err := os.Remove(m.loops.path); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(m.loopsPath(), "blocker"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(m.loops.path, "blocker"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	runner.fn = func(ctx context.Context, _ runtime.RunRequest) {

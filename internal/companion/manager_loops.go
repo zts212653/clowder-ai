@@ -8,12 +8,85 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
 var reRelativeDueOffset = regexp.MustCompile(`^\+?(\d+)([mhdw])$`)
+
+type loopStore struct {
+	mu     sync.Mutex
+	path   string
+	loaded bool
+	items  []OpenLoop
+}
+
+func newLoopStore(path string) *loopStore {
+	return &loopStore{path: path}
+}
+
+func (s *loopStore) loadLocked() {
+	if s.loaded {
+		return
+	}
+	s.items = loadJSONFile(s.path, []OpenLoop{})
+	for i := range s.items {
+		if s.items[i].Status != "done" {
+			s.items[i].Status = "pending"
+		}
+	}
+	s.loaded = true
+}
+
+func (s *loopStore) add(lp OpenLoop) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	next := append([]OpenLoop{lp}, s.items...)
+	return commitJSON(s.path, &s.items, next)
+}
+
+func (s *loopStore) update(id string, in UpdateLoopInput, now time.Time, resolvedTopicTitle string, hasResolvedTopicTitle bool) (OpenLoop, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	idx := findLoopIndex(s.items, id)
+	if idx < 0 {
+		return OpenLoop{}, "", ErrLoopNotFound
+	}
+	lp := s.items[idx]
+	prevStatus := lp.Status
+	if err := applyLoopUpdate(&lp, in, now, resolvedTopicTitle, hasResolvedTopicTitle); err != nil {
+		return OpenLoop{}, "", err
+	}
+	next := append([]OpenLoop{}, s.items...)
+	next[idx] = lp
+	if err := commitJSON(s.path, &s.items, next); err != nil {
+		return OpenLoop{}, "", err
+	}
+	return lp, prevStatus, nil
+}
+
+func (s *loopStore) delete(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	idx := findLoopIndex(s.items, id)
+	if idx < 0 {
+		return ErrLoopNotFound
+	}
+	next := slices.Delete(append([]OpenLoop{}, s.items...), idx, idx+1)
+	return commitJSON(s.path, &s.items, next)
+}
+
+func (s *loopStore) clone() []OpenLoop {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	return append([]OpenLoop{}, s.items...)
+}
 
 // CreateLoop adds a new open loop ("挂念").
 // Scheduling time is strictly driven by structured DueAt (RFC3339 or relative offset like "2h", "3d", "1w"),
@@ -68,20 +141,10 @@ func (m *Manager) CreateLoop(ctx context.Context, in CreateLoopInput) (OpenLoop,
 		CreatedAt:        nowStr,
 		UpdatedAt:        nowStr,
 	}
-	m.mu.Lock()
-	if err := m.loadLocked(); err != nil {
-		m.mu.Unlock()
+	if err := m.loops.add(lp); err != nil {
 		return OpenLoop{}, err
 	}
-	next := append([]OpenLoop{lp}, m.loops...)
-	err := commitJSON(m.loopsPath(), &m.loops, next)
-	if err == nil {
-		m.recordRunLoopAddedLocked()
-	}
-	m.mu.Unlock()
-	if err != nil {
-		return OpenLoop{}, err
-	}
+	m.recordRunLoopAdded()
 	m.publishUpdated(ctx)
 	return lp, nil
 }
@@ -118,33 +181,11 @@ func (m *Manager) UpdateLoop(ctx context.Context, id string, in UpdateLoopInput)
 	id = strings.TrimSpace(id)
 	resolvedTopicTitle, hasResolvedTopicTitle := m.resolveLoopSourceTopicTitle(ctx, in)
 
-	m.mu.Lock()
-	if err := m.loadLocked(); err != nil {
-		m.mu.Unlock()
-		return OpenLoop{}, err
-	}
-	idx := findLoopIndex(m.loops, id)
-	if idx < 0 {
-		m.mu.Unlock()
-		return OpenLoop{}, ErrLoopNotFound
-	}
-	lp := m.loops[idx]
-	prevStatus := lp.Status
-	now := m.nowFn()
-	if err := applyLoopUpdate(&lp, in, now, resolvedTopicTitle, hasResolvedTopicTitle); err != nil {
-		m.mu.Unlock()
-		return OpenLoop{}, err
-	}
-	next := m.cloneLoopsLocked()
-	next[idx] = lp
-	err := commitJSON(m.loopsPath(), &m.loops, next)
-	if err == nil {
-		m.recordLoopRunChangeLocked(lp, prevStatus)
-	}
-	m.mu.Unlock()
+	lp, prevStatus, err := m.loops.update(id, in, m.nowFn(), resolvedTopicTitle, hasResolvedTopicTitle)
 	if err != nil {
 		return OpenLoop{}, err
 	}
+	m.recordLoopRunChange(lp, prevStatus)
 	m.publishUpdated(ctx)
 	return lp, nil
 }
@@ -218,36 +259,9 @@ func applyLoopUpdate(lp *OpenLoop, in UpdateLoopInput, now time.Time, resolvedTo
 	return nil
 }
 
-func (m *Manager) loadLoopsLocked() {
-	m.loops = loadJSONFile(m.loopsPath(), []OpenLoop{})
-	for i := range m.loops {
-		if m.loops[i].Status != "done" {
-			m.loops[i].Status = "pending"
-		}
-	}
-}
-
-func (m *Manager) cloneLoopsLocked() []OpenLoop {
-	return append([]OpenLoop{}, m.loops...)
-}
-
 // DeleteLoop removes an open loop.
 func (m *Manager) DeleteLoop(ctx context.Context, id string) error {
-	id = strings.TrimSpace(id)
-	m.mu.Lock()
-	if err := m.loadLocked(); err != nil {
-		m.mu.Unlock()
-		return err
-	}
-	idx := findLoopIndex(m.loops, id)
-	if idx < 0 {
-		m.mu.Unlock()
-		return ErrLoopNotFound
-	}
-	next := slices.Delete(m.cloneLoopsLocked(), idx, idx+1)
-	err := commitJSON(m.loopsPath(), &m.loops, next)
-	m.mu.Unlock()
-	if err != nil {
+	if err := m.loops.delete(strings.TrimSpace(id)); err != nil {
 		return err
 	}
 	m.publishUpdated(ctx)

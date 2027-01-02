@@ -1,7 +1,8 @@
 package companion
 
 import (
-	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,7 +81,7 @@ func loadJSONFile[T any](path string, fallback T) T {
 }
 
 // commitJSON publishes the staged value only after the atomic write succeeds.
-// The caller holds m.mu and keeps the previous value intact until commit.
+// The caller holds the owning mutex and keeps the previous value intact until commit.
 func commitJSON[T any](path string, current *T, next T) error {
 	if err := atomicWriteJSON(path, next); err != nil {
 		return err
@@ -218,106 +219,46 @@ func normalizeMemorySource(source string) string {
 	return ""
 }
 
-// GetMemoryHistory returns the persisted content snapshots for one living memory item.
-func (m *Manager) GetMemoryHistory(ctx context.Context, id string) (MemoryHistoryView, error) {
-	_ = ctx
-	id = strings.TrimSpace(id)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := m.loadLocked(); err != nil {
-		return MemoryHistoryView{}, err
+func normalizeMemory(mem *Memory, fallbackOrder int) {
+	mem.Title = strings.TrimSpace(mem.Title)
+	mem.Prompt = strings.TrimSpace(mem.Prompt)
+	if mem.MaxChars < MinMaxChars {
+		mem.MaxChars = DefaultMaxChars
 	}
-	for i := range m.memories {
-		if m.memories[i].ID == id {
-			cloned := cloneMemory(m.memories[i])
-			hist := cloned.History
-			if hist == nil {
-				hist = []MemorySnapshot{}
-			}
-			return MemoryHistoryView{
-				ID:      cloned.ID,
-				Version: cloned.Version,
-				Pinned:  cloned.Pinned,
-				History: hist,
-			}, nil
-		}
+	if mem.MaxChars > MaxMaxChars {
+		mem.MaxChars = MaxMaxChars
 	}
-	return MemoryHistoryView{}, ErrMemoryNotFound
+	if mem.VisibleAgents == nil {
+		mem.VisibleAgents = []string{}
+	}
+	mem.VisibleAgents = dedupeStrings(mem.VisibleAgents)
+	if mem.Sources == nil {
+		mem.Sources = []string{}
+	}
+	mem.Sources = dedupeStrings(mem.Sources)
+	mem.Source = normalizeMemorySource(mem.Source)
+	if mem.SortOrder <= 0 {
+		mem.SortOrder = fallbackOrder
+	}
+	normalizeMemoryHistory(mem)
 }
 
-func (m *Manager) findMemoryCheckedLocked(loc i18n.Locale, id string, expectedVersion *int64) (int, Memory, error) {
-	if err := m.loadLocked(); err != nil {
-		return -1, Memory{}, err
-	}
-	for i := range m.memories {
-		if m.memories[i].ID != id {
+func dedupeStrings(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
 			continue
 		}
-		cur := cloneMemory(m.memories[i])
-		if expectedVersion != nil && *expectedVersion != cur.Version {
-			return -1, Memory{}, newMemoryConflictError(loc, cur, *expectedVersion)
-		}
-		return i, cur, nil
+		seen[s] = true
+		out = append(out, s)
 	}
-	return -1, Memory{}, ErrMemoryNotFound
+	return out
 }
 
-// RestoreMemory restores a living memory's content and sources from a saved snapshot version.
-// It preserves lock/pin/sync/visibility settings, pushes the current content as a snapshot first,
-// and persists to disk before updating in-memory state.
-func (m *Manager) RestoreMemory(ctx context.Context, id string, in RestoreMemoryInput) (Memory, error) {
-	if in.ByAgent {
-		return Memory{}, ErrMemoryLocked
-	}
-	if in.SnapshotVersion == nil || in.ExpectedVersion == nil {
-		return Memory{}, fmt.Errorf("%w: snapshotVersion and expectedVersion are required", ErrMemoryBadRequest)
-	}
-	loc := m.resolvedLocale(ctx)
-	id = strings.TrimSpace(id)
-
-	m.mu.Lock()
-	idx, cur, err := m.findMemoryCheckedLocked(loc, id, in.ExpectedVersion)
-	if err != nil {
-		m.mu.Unlock()
-		return Memory{}, err
-	}
-	var target *MemorySnapshot
-	for i := range cur.History {
-		if cur.History[i].Version == *in.SnapshotVersion {
-			s := cur.History[i]
-			target = &s
-			break
-		}
-	}
-	if target == nil {
-		m.mu.Unlock()
-		return Memory{}, ErrMemorySnapshotNotFound
-	}
-	trimmed := strings.TrimSpace(target.Content)
-	if err := checkMemoryContentLimit(loc, cur.ID, trimmed, clampMaxChars(cur.MaxChars)); err != nil {
-		m.mu.Unlock()
-		return Memory{}, err
-	}
-	now := m.nowFn()
-	appendMemorySnapshot(&cur, "before_restore", now)
-	cur.Content = trimmed
-	cur.Sources = dedupeStrings(target.Sources)
-	cur.Source = normalizeMemorySource(target.Source)
-	cur.UpdatedAt = now.UTC().Format(time.RFC3339)
-	cur.Version++
-	normalizeMemory(&cur, idx+1)
-
-	next := cloneMemoriesSlice(m.memories)
-	next[idx] = cur
-	if err := commitJSON(m.memoriesPath(), &m.memories, next); err != nil {
-		m.mu.Unlock()
-		return Memory{}, err
-	}
-	m.mu.Unlock()
-
-	if cur.SyncCLI {
-		m.syncMemoryToLibrary(ctx, cur)
-	}
-	m.publishUpdated(ctx)
-	return publicMemory(cur), nil
+func shortID(prefix string) string {
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	return prefix + hex.EncodeToString(b[:])
 }

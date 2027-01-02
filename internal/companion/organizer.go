@@ -96,8 +96,6 @@ func (m *Manager) tick(ctx context.Context) {
 
 	m.mu.Lock()
 	cfg := m.cfg
-	loops := m.cloneLoopsLocked()
-	pendingCaptures := m.pendingCaptureCountLocked()
 	_, startedAt := m.runtimeInfoLocked()
 	busy := m.activeRun != nil || now.Before(m.retryAfter)
 	hasBacklog := m.hasPendingBacklog
@@ -106,6 +104,8 @@ func (m *Manager) tick(ctx context.Context) {
 	if busy || !cfg.AutoOrganize {
 		return
 	}
+	loops := m.loops.clone()
+	pendingCaptures := m.captures.pendingCount()
 	// Skip background auto-organize quietly whenever the main cat is disabled or runtime-unavailable
 	// so we neither trigger doomed LLM turns nor spam warnings/retries until it becomes ready again.
 	if _, readyErr := m.CheckMainAgentReady(ctx); readyErr != nil {
@@ -326,15 +326,16 @@ func (m *Manager) OrganizeNow(ctx context.Context, manual bool) (res OrganizeRes
 
 func (m *Manager) beginOrganizeRun(manual bool) (*organizeRunState, OrganizeResult) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.activeRun != nil {
+		m.mu.Unlock()
 		return nil, OrganizeResult{Skipped: true, SkipReason: "正在整理中，请稍候"}
 	}
 	if !manual && m.nowFn().Before(m.retryAfter) {
+		m.mu.Unlock()
 		return nil, OrganizeResult{Skipped: true}
 	}
 	version, startedAt := m.runtimeInfoLocked()
-	m.activeRun = &organizeRunState{
+	st := &organizeRunState{
 		memoryIDs:    map[string]bool{},
 		profileIDs:   map[string]bool{},
 		loopsUpdated: map[string]bool{},
@@ -344,10 +345,13 @@ func (m *Manager) beginOrganizeRun(manual bool) (*organizeRunState, OrganizeResu
 		startedAt:    startedAt,
 		cfg:          m.cfg,
 		mems:         m.cloneMemoriesLocked(),
-		loops:        m.cloneLoopsLocked(),
-		captures:     m.cloneCapturesLocked(),
 	}
-	return m.activeRun, OrganizeResult{}
+	m.activeRun = st
+	m.mu.Unlock()
+
+	st.loops = m.loops.clone()
+	st.captures = m.captures.clone()
+	return st, OrganizeResult{}
 }
 
 func (m *Manager) resetRetryBackoffLocked() {
@@ -367,23 +371,25 @@ func (m *Manager) recordRunMemoryUpdatedLocked(id string) {
 	}
 }
 
-func (m *Manager) recordRunLoopAddedLocked() {
+func (m *Manager) recordRunLoopAdded() {
+	m.mu.Lock()
 	if run := m.activeRun; run != nil {
 		run.loopsAdded++
 	}
+	m.mu.Unlock()
 }
 
-func (m *Manager) recordLoopRunChangeLocked(lp OpenLoop, prevStatus string) {
-	run := m.activeRun
-	if run == nil {
-		return
+func (m *Manager) recordLoopRunChange(lp OpenLoop, prevStatus string) {
+	m.mu.Lock()
+	if run := m.activeRun; run != nil {
+		if lp.Status == "done" && prevStatus != "done" {
+			run.loopsClosed[lp.ID] = true
+			delete(run.loopsUpdated, lp.ID)
+		} else if !run.loopsClosed[lp.ID] {
+			run.loopsUpdated[lp.ID] = true
+		}
 	}
-	if lp.Status == "done" && prevStatus != "done" {
-		run.loopsClosed[lp.ID] = true
-		delete(run.loopsUpdated, lp.ID)
-	} else if !run.loopsClosed[lp.ID] {
-		run.loopsUpdated[lp.ID] = true
-	}
+	m.mu.Unlock()
 }
 
 func (m *Manager) recordRunProactiveSentLocked() {
@@ -441,9 +447,11 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 	}
 	interrupted := ctx.Err()
 	var (
-		logDetail string
-		backoff   time.Duration
-		failures  int
+		logDetail   string
+		backoff     time.Duration
+		failures    int
+		recordRun   *OrganizeRun
+		recordForce bool
 	)
 	switch {
 	case interrupted != nil:
@@ -465,14 +473,21 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 		}
 		m.resetRetryBackoffLocked()
 		m.hasPendingBacklog = res.HasMore
-		m.recordOrganizeRunLocked(newOrganizeRun(now, *res), manual)
+		run := newOrganizeRun(now, *res)
+		recordRun = &run
+		recordForce = manual
 	case manual: // nothing to go through, but the user asked for it
-		m.recordOrganizeRunLocked(newOrganizeRun(now, *res), true)
+		run := newOrganizeRun(now, *res)
+		recordRun = &run
+		recordForce = true
 	}
 	if interrupted == nil && (*runErr != nil || (res.Skipped && turnStats.SessionID != "")) {
 		_ = m.saveConfigLocked()
 	}
 	m.mu.Unlock()
+	if recordRun != nil {
+		m.runs.record(*recordRun, recordForce)
+	}
 	if interrupted != nil {
 		applog.Info("companion", "organize_interrupted", "elapsed", now.Sub(st.start), "err", interrupted)
 	} else if *runErr != nil && !manual {
@@ -493,11 +508,11 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 }
 
 func (m *Manager) commitOrganizeRunLocked(loc i18n.Locale, st *organizeRunState, res *OrganizeResult, now time.Time) error {
-	digested, commit, rollback, err := m.stageDigestedCapturesLocked(st.digestedCaptureIDs, now)
+	digestedIDs, err := m.captures.markDigested(st.digestedCaptureIDs, now)
 	if err != nil {
 		return fmt.Errorf("保存见闻消化状态失败: %w", err)
 	}
-	res.DigestedCaptures = digested
+	res.DigestedCaptures = len(digestedIDs)
 	res.UpdatedIDs = sortedMapKeys(st.memoryIDs)
 	res.UpdatedProfileIDs = sortedMapKeys(st.profileIDs)
 	res.LoopsAdded = st.loopsAdded
@@ -519,10 +534,9 @@ func (m *Manager) commitOrganizeRunLocked(loc i18n.Locale, st *organizeRunState,
 	next.RecentlyUpdatedIDs = res.UpdatedIDs
 	next.LastOrganizeSummary = res.Summary
 	if err := commitJSON(m.configPath(), &m.cfg, next); err != nil {
-		rollback()
+		m.captures.revertDigested(digestedIDs)
 		return fmt.Errorf("保存主猫整理状态失败: %w", err)
 	}
-	commit()
 	return nil
 }
 
