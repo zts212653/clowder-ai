@@ -10,6 +10,7 @@
 
 .mention-picker-trigger {
   height: 28px;
+  /* Aligns bare text with the input; states with a visible box reset this to 0. */
   margin-left: -8px;
   padding: 0 8px;
   border-radius: var(--r-sm);
@@ -33,7 +34,7 @@
   background: var(--paper);
   color: var(--ink-strong);
   box-shadow: 0 0 0 1px var(--hairline-strong);
-  padding: 0 8px;
+  margin-left: 0;
   --stack-ring: var(--paper);
 }
 
@@ -105,7 +106,7 @@
 .mention-picker-trigger.is-steer {
   background: var(--green-tint);
   color: var(--ink-strong);
-  padding: 0 8px;
+  margin-left: 0;
   gap: 4px;
 }
 
