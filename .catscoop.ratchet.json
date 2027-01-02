@@ -16,7 +16,7 @@
     "maxDebtMarkers": 0,
     "maxLayerViolations": 0,
     "maxGoSerialTests": 91,
-    "maxSharedStateSpread": 994,
+    "maxSharedStateSpread": 254,
     "newStateMaxFiles": 4,
     "newHostMaxFiles": 6
   },
@@ -24,7 +24,6 @@
   "funcs": {},
   "sharedStates": {
     "cmd/clowder-desktop::browserHost.active": 6,
-    "cmd/clowder-desktop::desktopShell.dataPath": 5,
     "cmd/clowder::version": 7,
     "internal/accounts::Manager.mu": 6,
     "internal/accounts::Manager.vaultMu": 7,
@@ -47,16 +46,8 @@
     "internal/engine::turnRunner.persistedSessID": 5,
     "internal/engine::turnRunner.seg": 7,
     "internal/engine::turnRunner.sessLastEffort": 5,
-    "internal/engine::turnRunner.task.topicID": 9,
     "internal/friends::Manager.live": 5,
     "internal/friends::Manager.mu": 6,
-    "internal/library::MCPServer.Args": 9,
-    "internal/library::MCPServer.Command": 7,
-    "internal/library::MCPServer.Env": 8,
-    "internal/library::MCPServer.Headers": 8,
-    "internal/library::MCPServer.Transport": 7,
-    "internal/library::MCPServer.URL": 8,
-    "internal/plugins::Manager.dir": 9,
     "internal/plugins::Manager.mu": 5,
     "internal/relay::RoomStore.mu": 5,
     "internal/store::Store.hasTopicArchivedCol": 5
