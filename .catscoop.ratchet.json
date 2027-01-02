@@ -16,23 +16,20 @@
     "maxDebtMarkers": 0,
     "maxLayerViolations": 0,
     "maxGoSerialTests": 91,
-    "maxSharedStateSpread": 91,
+    "maxSharedStateSpread": 25,
     "newStateMaxFiles": 4,
     "newHostMaxFiles": 6
   },
   "files": {},
   "funcs": {},
   "sharedStates": {
-    "internal/accounts::Manager.vaultMu": 7,
-    "internal/companion::Manager.mu": 10,
-    "internal/engine::Engine.mu": 7,
-    "internal/plugins::Manager.mu": 5
+    "internal/engine::Engine.mu": 7
   },
   "hostSpans": {
     "cmd/clowder-desktop::browserTab": 7,
     "cmd/clowder-desktop::desktopBridge": 9,
     "internal/accounts::Manager": 21,
-    "internal/companion::Manager": 13,
+    "internal/companion::Manager": 12,
     "internal/engine::Engine": 46,
     "internal/engine::turnRunner": 9,
     "internal/friends::GroupManager": 8,
