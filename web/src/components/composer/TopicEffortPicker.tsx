@@ -129,8 +129,10 @@ function useFitMenu() {
       pop.style.left = `${Math.max(left - box.left, Math.min(0, right - box.right))}px`;
     };
     fit();
-    window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
+    // After a window resize the composer settles once more, so follow every ancestor instead of the window.
+    const observer = new ResizeObserver(fit);
+    for (let el = ref.current?.parentElement; el; el = el.parentElement) observer.observe(el);
+    return () => observer.disconnect();
   });
   return ref;
 }
