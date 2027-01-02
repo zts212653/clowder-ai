@@ -184,7 +184,11 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 		}
 	}
 
-	taken := tryTakeHandover(opts, absData, ver)
+	taken, err := tryTakeHandover(opts, absData, ver)
+	if err != nil {
+		closeLogOnErr()
+		return nil, fmt.Errorf("hot handover take failed: %w", err)
+	}
 	cleanupTaken := func() {
 		if taken != nil {
 			taken.Close()
@@ -289,18 +293,19 @@ func resolveStartConfig(opts Options) (addr, absData, ver string, logCloser func
 	return addr, absData, ver, logCloser, nil
 }
 
-func tryTakeHandover(opts Options, absData, ver string) *handoff.Taken {
+func tryTakeHandover(opts Options, absData, ver string) (*handoff.Taken, error) {
 	if opts.SkipHandoverTake || !handoff.Supported() {
-		return nil
+		return nil, nil
 	}
 	taken, takeErr := handoff.Take(filepath.Dir(absData), absData, handoff.Hello{
 		PID:     os.Getpid(),
 		Version: ver,
 	}, 20*time.Second)
 	if takeErr != nil {
-		log.Printf("warn: hot handover take failed (falling back to normal listen): %v", takeErr)
+		log.Printf("error: hot handover take failed (aborting startup to protect running predecessor): %v", takeErr)
+		return nil, takeErr
 	}
-	return taken
+	return taken, nil
 }
 
 func recoverStoreOnStart(ctx context.Context, st *store.Store, taken *handoff.Taken) ([]handoff.ActiveSlot, []string) {

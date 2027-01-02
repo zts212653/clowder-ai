@@ -4,10 +4,12 @@ package handoff
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -23,7 +25,14 @@ func Supported() bool { return true }
 
 // sockRoom keeps Unix socket paths well inside sun_path limits (104B darwin / 108B linux)
 // while leaving room for sibling socket names ("s" and "b").
-const sockRoom = 100
+const (
+	sockRoom = 100
+	// Keep the SCM_RIGHTS frame below macOS's default 8 KiB Unix stream socket
+	// buffer so WriteMsgUnix never truncates on large Meta payloads, while still
+	// sending small payloads in a single message for older readers.
+	handoverFirstChunkMax = 4096
+	maxHandoverMetaBytes  = 4 << 20
+)
 
 func sockDir() (string, error) {
 	var tmp string
@@ -194,12 +203,29 @@ func (c *Conn) Give(f *os.File, m Meta) error {
 	if err := rc.Control(func(p uintptr) { fd = int(p) }); err != nil {
 		return err
 	}
-	n, oobn, err := c.c.WriteMsgUnix(b, unix.UnixRights(fd), nil)
+	_ = c.c.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	defer func() { _ = c.c.SetWriteDeadline(time.Time{}) }()
+
+	first := b
+	if len(first) > handoverFirstChunkMax {
+		first = b[:handoverFirstChunkMax]
+	}
+	n, oobn, err := c.c.WriteMsgUnix(first, unix.UnixRights(fd), nil)
 	if err != nil {
 		return err
 	}
-	if n != len(b) || oobn == 0 {
+	if n == 0 || oobn == 0 {
 		return errors.New("handover socket write truncated")
+	}
+	if n < len(b) {
+		rem := b[n:]
+		wn, werr := c.c.Write(rem)
+		if werr != nil {
+			return werr
+		}
+		if wn != len(rem) {
+			return io.ErrShortWrite
+		}
 	}
 	return nil
 }
@@ -257,7 +283,7 @@ func Take(dataDir, dataPath string, hello Hello, timeout time.Duration) (*Taken,
 		return fail(err)
 	}
 
-	buf := make([]byte, 64*1024)
+	buf := make([]byte, 16*1024)
 	oob := make([]byte, unix.CmsgSpace(4))
 	n, oobn, _, _, err := uc.ReadMsgUnix(buf, oob)
 	if err != nil {
@@ -276,8 +302,29 @@ func Take(dataDir, dataPath string, hello Hello, timeout time.Duration) (*Taken,
 	}
 	unix.CloseOnExec(fds[0])
 
+	raw := append([]byte(nil), buf[:n]...)
+	nl := bytes.IndexByte(raw, '\n')
+	for nl < 0 {
+		if len(raw) >= maxHandoverMetaBytes {
+			_ = unix.Close(fds[0])
+			return fail(errors.New("handover metadata exceeds size limit"))
+		}
+		rn, rerr := uc.Read(buf)
+		if rn > 0 {
+			raw = append(raw, buf[:rn]...)
+			nl = bytes.IndexByte(raw, '\n')
+		}
+		if nl >= 0 {
+			break
+		}
+		if rerr != nil {
+			_ = unix.Close(fds[0])
+			return fail(fmt.Errorf("read handover metadata: %w", rerr))
+		}
+	}
+
 	var m Meta
-	if err := json.Unmarshal([]byte(strings.TrimSpace(string(buf[:n]))), &m); err != nil {
+	if err := json.Unmarshal(bytes.TrimSpace(raw[:nl]), &m); err != nil {
 		_ = unix.Close(fds[0])
 		return fail(fmt.Errorf("parse handover metadata: %w", err))
 	}

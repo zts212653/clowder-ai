@@ -612,3 +612,69 @@ func TestHandoverStartSkipsCLIProbeEvenOnBlankDB(t *testing.T) {
 		t.Fatalf("tookOver=%v probeCalls=%d, want true / 0", inst.TookOver(), probeCalls.Load())
 	}
 }
+
+func TestSuccessorAbortsWithoutStealingLockWhenHandoverTakeFails(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "clowder.db")
+
+	// Seed an active streaming message; a failed handover takeover must never fall
+	// back to cold-starting and marking the predecessor's in-flight messages interrupted.
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: "Take Failure Guard", Status: store.TopicWorking}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	streamMsg, err := st.CreateMessage(ctx, store.Message{
+		TopicID: tp.ID, SenderType: store.SenderAgent, AgentID: "ghost", Content: "running", Status: store.StatusStreaming,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+
+	// Note: server.lock is intentionally NOT held, matching the exact window right
+	// after the predecessor called releaseServerLock() before Give().
+	ln, offer := openPeerHandoverOffer(t, dir, dbPath)
+	go func() {
+		aCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		conn, acceptErr := offer.Accept(aCtx)
+		if acceptErr != nil {
+			return
+		}
+		// Close without sending FD/Meta so handoff.Take returns a non-nil error.
+		conn.Close()
+	}()
+
+	inst, startErr := Start(ctx, Options{
+		Addr:             ln.Addr().String(),
+		DataPath:         dbPath,
+		Version:          "v2.1.5-new",
+		ManagedByDesktop: true,
+	})
+	if startErr == nil {
+		_ = inst.Close(ctx)
+		t.Fatal("expected Start to abort when active handover take fails instead of falling back to cold start")
+	}
+
+	// Predecessor must still be able to reclaim server.lock and find its streaming message intact.
+	lock, lockErr := handoff.AcquireServerLock(dbPath)
+	if lockErr != nil {
+		t.Fatalf("expected server.lock untouched after failed handover take: %v", lockErr)
+	}
+	lock.Release()
+
+	checkSt, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer checkSt.Close()
+	if m, err := checkSt.GetMessage(ctx, streamMsg.ID); err != nil || m.Status != store.StatusStreaming {
+		t.Fatalf("failed handover take corrupted predecessor streaming message: msg=%+v err=%v", m, err)
+	}
+}
