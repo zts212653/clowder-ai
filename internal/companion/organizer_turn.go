@@ -165,10 +165,7 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 	// (pending lists, closed-loop context and per-loop sections all render stored titles).
 	promptLoops := m.promptSafeLoops(ctx, st.loops, st.cfg.LastOrganizedAt)
 	sysPrompt, userPrompt := buildOrganizerPrompts(m.nowFn(), loc, st.cfg, st.mems, promptLoops, allAgents, deltaMsgs, loopTopicMsgs, pendingCaptures, extSessions, lessonsSnap)
-	m.mu.Lock()
-	socialHook := m.socialPromptFn
-	m.mu.Unlock()
-	if socialHook != nil {
+	if socialHook := m.socialPromptHook(); socialHook != nil {
 		if extra := strings.TrimSpace(socialHook(ctx, loc)); extra != "" {
 			userPrompt += "\n\n" + extra
 		}
@@ -188,18 +185,7 @@ func (m *Manager) runOrganizerTurn(ctx context.Context, loc i18n.Locale, st orga
 	}
 
 	scopeMsgIDs, evidenceSince := collectOrganizeEvidenceScope(deltaMsgs, loopTopicMsgs, since)
-	m.mu.Lock()
-	m.organizeScopeMsgIDs = scopeMsgIDs
-	m.organizeScopeSince = evidenceSince
-	m.organizeScopeActive = true
-	m.mu.Unlock()
-	defer func() {
-		m.mu.Lock()
-		m.organizeScopeActive = false
-		m.organizeScopeMsgIDs = nil
-		m.organizeScopeSince = time.Time{}
-		m.mu.Unlock()
-	}()
+	defer m.enterOrganizeScope(scopeMsgIDs, evidenceSince)()
 
 	rawCwd, err := os.MkdirTemp("", "clowder-companion-organize-*")
 	if err != nil {

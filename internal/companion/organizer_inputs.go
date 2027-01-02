@@ -21,14 +21,6 @@ const (
 	externalCLISnippetRunes    = 220
 )
 
-// SetSessionScanDirs overrides native CLI session directories (primarily for tests).
-func (m *Manager) SetSessionScanDirs(dirs runtime.SessionScanDirs) {
-	m.mu.Lock()
-	cp := dirs
-	m.sessionDirs = &cp
-	m.mu.Unlock()
-}
-
 // DefaultExternalCLIScanDirs locates only host-level external CLI session roots
 // (deliberately excluding Clowder's own account-profiles/ isolated directories so
 // background organizer or Clowder-managed runs are never scanned back as external sessions).
@@ -51,16 +43,6 @@ func DefaultExternalCLIScanDirs() runtime.SessionScanDirs {
 		dirs.GeminiDir = filepath.Join(geminiBase, "tmp")
 	}
 	return dirs
-}
-
-func (m *Manager) resolveExternalCLIScanDirs() (runtime.SessionScanDirs, bool) {
-	m.mu.Lock()
-	override := m.sessionDirs
-	m.mu.Unlock()
-	if override == nil {
-		return runtime.SessionScanDirs{}, false
-	}
-	return *override, true
 }
 
 func (m *Manager) externalCLISince(cfg Config, now time.Time) time.Time {

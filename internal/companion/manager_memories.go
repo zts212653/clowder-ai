@@ -433,3 +433,12 @@ func truncateRunes(s string, maxRunes int) string {
 	}
 	return strings.TrimSpace(b.String())
 }
+
+func (m *Manager) snapshotPromptState() (Config, []Memory, []OpenLoop, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.loadLocked(); err != nil {
+		return Config{}, nil, nil, false
+	}
+	return m.cfg, append([]Memory{}, m.memories...), append([]OpenLoop{}, m.loops...), true
+}

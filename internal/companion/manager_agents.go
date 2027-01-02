@@ -41,73 +41,70 @@ func (m *Manager) HandleAgentDeleted(ctx context.Context, deletedID string) erro
 		agents = m.evaluateAgentsReadiness(ctx, agents)
 	}
 
-	m.mu.Lock()
-	if err := m.loadLocked(); err != nil {
-		m.mu.Unlock()
-		return err
-	}
-
-	wasMain := m.cfg.MainAgentID == deletedID
-	newMainID := ""
-	changed := false
-
-	if wasMain {
-		m.cfg.LastOrganizeError = ""
-		m.cfg.LastOrganizeErrorDetail = ""
-		m.resetRetryBackoffLocked()
-		if picked, ok := pickDefaultMainAgent(agents); ok {
-			newMainID = picked.ID
-		}
-		m.cfg.MainAgentID = newMainID
-		changed = true
-	}
-	if m.cfg.Greeting != nil && m.cfg.Greeting.AgentID == deletedID {
-		m.cfg.Greeting.AgentID = ""
-		changed = true
-	}
-
-	var resyncMemories []Memory
-	for i := range m.memories {
-		vis := m.memories[i].VisibleAgents
-		if len(vis) == 0 {
-			continue
-		}
-		hasAll := false
-		for _, id := range vis {
-			if id == AllAgentsToken {
-				hasAll = true
-				break
+	var (
+		wasMain        bool
+		newMainID      string
+		changed        bool
+		topicID        string
+		resyncMemories []Memory
+	)
+	if err := m.withLoadedLocked(func() error {
+		wasMain = m.cfg.MainAgentID == deletedID
+		if wasMain {
+			m.cfg.LastOrganizeError = ""
+			m.cfg.LastOrganizeErrorDetail = ""
+			m.resetRetryBackoffLocked()
+			if picked, ok := pickDefaultMainAgent(agents); ok {
+				newMainID = picked.ID
 			}
-		}
-		if hasAll {
-			continue
-		}
-		memChanged := false
-		if wasMain && newMainID != "" && len(vis) == 1 && vis[0] == deletedID {
-			m.memories[i].VisibleAgents = []string{newMainID}
-			memChanged = true
-		} else if nextVis, removed := removeAgentFromVisibility(vis, deletedID); removed {
-			m.memories[i].VisibleAgents = nextVis
-			memChanged = true
-		}
-		if memChanged {
+			m.cfg.MainAgentID = newMainID
 			changed = true
-			if m.memories[i].SyncCLI {
-				memCopy := m.memories[i]
-				memCopy.VisibleAgents = append([]string{}, memCopy.VisibleAgents...)
-				resyncMemories = append(resyncMemories, memCopy)
+		}
+		if m.cfg.Greeting != nil && m.cfg.Greeting.AgentID == deletedID {
+			m.cfg.Greeting.AgentID = ""
+			changed = true
+		}
+
+		for i := range m.memories {
+			vis := m.memories[i].VisibleAgents
+			if len(vis) == 0 {
+				continue
+			}
+			hasAll := false
+			for _, id := range vis {
+				if id == AllAgentsToken {
+					hasAll = true
+					break
+				}
+			}
+			if hasAll {
+				continue
+			}
+			memChanged := false
+			if wasMain && newMainID != "" && len(vis) == 1 && vis[0] == deletedID {
+				m.memories[i].VisibleAgents = []string{newMainID}
+				memChanged = true
+			} else if nextVis, removed := removeAgentFromVisibility(vis, deletedID); removed {
+				m.memories[i].VisibleAgents = nextVis
+				memChanged = true
+			}
+			if memChanged {
+				changed = true
+				if m.memories[i].SyncCLI {
+					memCopy := m.memories[i]
+					memCopy.VisibleAgents = append([]string{}, memCopy.VisibleAgents...)
+					resyncMemories = append(resyncMemories, memCopy)
+				}
 			}
 		}
-	}
 
-	topicID := m.cfg.TopicID
-	var saveErr error
-	if changed {
-		saveErr = m.saveAllLocked()
-	}
-	m.mu.Unlock()
-	if saveErr != nil {
-		return saveErr
+		topicID = m.cfg.TopicID
+		if changed {
+			return m.saveAllLocked()
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 
 	if wasMain && newMainID != "" && m.store != nil && topicID != "" {

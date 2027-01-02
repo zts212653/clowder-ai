@@ -11,6 +11,7 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
+	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -571,4 +572,64 @@ func summarizeOrganizeInputs(deltaMsgs []store.RecentCrossTopicMessage, loopTopi
 		}
 	}
 	return len(topicSeen), latestEffective
+}
+
+// SetSocialPromptHook injects optional proactive Cat Social profile drafting instructions
+// into background organizer passes without coupling companion directly to internal/friends.
+func (m *Manager) SetSocialPromptHook(fn func(ctx context.Context, loc i18n.Locale) string) {
+	m.mu.Lock()
+	m.socialPromptFn = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) socialPromptHook() func(ctx context.Context, loc i18n.Locale) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.socialPromptFn
+}
+
+// MainAgentID returns the currently configured main companion agent ID, if available.
+func (m *Manager) MainAgentID(ctx context.Context) string {
+	if m == nil {
+		return ""
+	}
+	if a, err := m.CheckMainAgentReady(ctx); err == nil {
+		return a.ID
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cfg.MainAgentID
+}
+
+// SetSessionScanDirs overrides native CLI session directories (primarily for tests).
+func (m *Manager) SetSessionScanDirs(dirs runtime.SessionScanDirs) {
+	m.mu.Lock()
+	cp := dirs
+	m.sessionDirs = &cp
+	m.mu.Unlock()
+}
+
+func (m *Manager) resolveExternalCLIScanDirs() (runtime.SessionScanDirs, bool) {
+	m.mu.Lock()
+	override := m.sessionDirs
+	m.mu.Unlock()
+	if override == nil {
+		return runtime.SessionScanDirs{}, false
+	}
+	return *override, true
+}
+
+func (m *Manager) enterOrganizeScope(msgIDs map[string]bool, since time.Time) func() {
+	m.mu.Lock()
+	m.organizeScopeMsgIDs = msgIDs
+	m.organizeScopeSince = since
+	m.organizeScopeActive = true
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		m.organizeScopeActive = false
+		m.organizeScopeMsgIDs = nil
+		m.organizeScopeSince = time.Time{}
+		m.mu.Unlock()
+	}
 }
