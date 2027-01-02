@@ -323,6 +323,24 @@ func TestWindowsElevatePreviewIntegrityRSIPreflightAuditAndRevokeHTTP(t *testing
 	if _, err := st.SetTopicEndlessMode(ctx, tp.ID, false); err != nil {
 		t.Fatal(err)
 	}
+	// Switching to Fresh Loop mode must also block both resolving pending cards and new elevate requests.
+	mustJSON(t, doReq(t, h, http.MethodPatch, "/api/v1/topics/"+tp.ID, map[string]any{"freshLoopMode": true}, withLocal), http.StatusOK, nil)
+	for _, tc := range []struct {
+		name, path string
+		body       map[string]any
+	}{
+		{"resolve pending", "/api/v1/approvals/" + longResp.Approval.ID + "/resolve", map[string]any{"decision": "approve", "option": "session_5m"}},
+		{"elevate run", "/api/v1/elevate/run", map[string]any{"topicId": tp.ID, "fromAgentId": "codex", "command": "whoami"}},
+		{"propose approval", "/api/v1/approvals", map[string]any{"topicId": tp.ID, "fromAgentId": "codex", "kind": "action", "actionType": store.ActionWindowsElevate, "payload": map[string]any{"command": "whoami"}}},
+	} {
+		rec := doReq(t, h, http.MethodPost, tc.path, tc.body, withLocal)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("Fresh Loop %s: want 400, got %d: %s", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+	if _, err := st.SetTopicFreshLoopMode(ctx, tp.ID, false); err != nil {
+		t.Fatal(err)
+	}
 
 	// 3. Grant session, then verify deleted/unknown sender is rejected BEFORE executing (zero un-audited runs).
 	if _, err := srv.elevate.RunOrGrant(ctx, tp.ID, "human", time.Minute, elevate.ExecRequest{Command: "init"}); err != nil {

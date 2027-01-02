@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
@@ -10,13 +11,21 @@ import (
 )
 
 // buildFreshLoopPrompt constructs the minimal zero-history prompt for a Fresh Loop turn:
-// only the user's configured bootstrap prompt plus any new direct human public messages
-// posted after afterUserSeq (delivered once, then skipped on subsequent rounds).
+// the user's configured bootstrap prompt, any new direct human public messages posted
+// after afterUserSeq (delivered once), plus the current turn's explicit non-human wake
+// trigger (approval receipt, peer handoff return, subtopic return, or external event)
+// so collaborative/approval wakeups are never silently dropped while prior round history
+// and self-replies remain excluded.
 func buildFreshLoopPrompt(
 	promptText string,
+	selfID string,
+	agentNames map[string]string,
 	allMsgs []store.Message,
 	afterUserSeq int64,
+	trigger store.Message,
+	handoffGoal string,
 	loc i18n.Locale,
+	renderEvent func(store.Message, i18n.Locale) string,
 ) (TurnPromptResult, int64, []runtime.Attachment) {
 	c := turnCopyForLocale(loc)
 	var newHuman []store.Message
@@ -40,6 +49,19 @@ func buildFreshLoopPrompt(
 		}
 	}
 
+	goal := strings.TrimSpace(handoffGoal)
+	hasNonHumanTrigger := !isDirectHumanMessage(trigger) &&
+		(trigger.ID != "" || strings.TrimSpace(trigger.Content) != "" || len(trigger.Attachments) > 0 || len(trigger.WorkRefs) > 0) &&
+		!(trigger.SenderType == store.SenderAgent && trigger.AgentID == selfID && goal == "")
+	if hasNonHumanTrigger {
+		if trigger.ID != "" {
+			deliveredIDs = append(deliveredIDs, trigger.ID)
+		}
+		if len(trigger.Attachments) > 0 {
+			attachments = append(attachments, toRuntimeAttachments(trigger.Attachments)...)
+		}
+	}
+
 	var b strings.Builder
 	if trimmed := strings.TrimSpace(promptText); trimmed != "" {
 		b.WriteString(trimmed)
@@ -53,8 +75,20 @@ func buildFreshLoopPrompt(
 			if i > 0 {
 				b.WriteString("\n\n")
 			}
-			writeTurnTriggerSection(&b, "", nil, allMsgs, m, store.ChannelPublic, loc, c, nil)
+			writeTurnTriggerSection(&b, selfID, agentNames, allMsgs, m, store.ChannelPublic, loc, c, renderEvent)
 		}
+	}
+	if goal != "" {
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(strings.TrimRight(fmt.Sprintf(c.handoffGoalFmt, goal), "\n"))
+	}
+	if hasNonHumanTrigger {
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		writeTurnTriggerSection(&b, selfID, agentNames, allMsgs, trigger, store.ChannelPublic, loc, c, renderEvent)
 	}
 	if b.Len() == 0 {
 		b.WriteString(i18n.Pick(loc, "请开始新一轮工作。", "Start a new round."))
@@ -81,7 +115,15 @@ func (tr *turnRunner) initFreshLoopTurn(tp store.Topic, agentID, existingSessID 
 
 func (tr *turnRunner) prepareFreshLoopPrompt(latestTP store.Topic, allMsgs []store.Message, isDMTurn bool) TurnPromptResult {
 	res, deliveredSeq, flAttachments := buildFreshLoopPrompt(
-		latestTP.FreshLoopPrompt, allMsgs, latestTP.FreshLoopUserSeq, tr.turnLocale,
+		latestTP.FreshLoopPrompt,
+		tr.agent.ID,
+		tr.agentNames,
+		allMsgs,
+		latestTP.FreshLoopUserSeq,
+		tr.task.trigger,
+		tr.task.handoffGoal,
+		tr.turnLocale,
+		tr.e.formatExternalEventPromptForLocale,
 	)
 	tr.freshLoopDeliveredUserSeq = deliveredSeq
 	tr.freshLoopAttachments = flAttachments
@@ -115,4 +157,11 @@ func (tr *turnRunner) finalizeFreshLoopTurn(completed bool) {
 // bootstrap prompt (or existing public history) and no agent is currently running or queued.
 func (e *Engine) StartFreshLoopTopic(ctx context.Context, topicID string) (bool, error) {
 	return e.startLoopTopic(ctx, topicID, true)
+}
+
+func (e *Engine) resumeFreshLoopIfIdle(ctx context.Context, topicID string) {
+	if topicID == "" || e.isDraining() || e.isStopping() {
+		return
+	}
+	_, _ = e.StartFreshLoopTopic(ctx, topicID)
 }

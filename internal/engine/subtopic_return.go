@@ -113,7 +113,7 @@ func (e *Engine) maybeNotifySpawnReturnOnIdle(ctx context.Context, tp store.Topi
 	if tp.Archived || strings.TrimSpace(tp.ReturnTopicID) == "" || strings.TrimSpace(tp.ReturnAgentID) == "" || tp.ReturnTopicID == tp.ID {
 		return
 	}
-	if tp.EndlessMode || tp.NeedsReplyNote != "" || tp.Status != store.TopicIdle {
+	if tp.EndlessMode || tp.FreshLoopMode || tp.NeedsReplyNote != "" || tp.Status != store.TopicIdle {
 		return
 	}
 	if e.isShuttingDownOrPlannedRestart() {
@@ -121,6 +121,7 @@ func (e *Engine) maybeNotifySpawnReturnOnIdle(ctx context.Context, tp store.Topi
 	}
 	finalReply, ok := e.resolveFinalPublicReplyForReturn(ctx, tp.ID, replyHint)
 	if !ok {
+		e.resumeWaitingParentLoop(ctx, tp)
 		return
 	}
 	if e.isDraining() {
@@ -289,7 +290,7 @@ func (e *Engine) deliverSpawnReturn(ctx context.Context, returnTopicID, returnAg
 		return e.postUnclaimedReturn(ctx, retTP, senderName, content, joinNotes(routingNote, reason))
 	}
 
-	if urgent || !retTP.EndlessMode {
+	if urgent || (!retTP.EndlessMode && !retTP.FreshLoopMode) {
 		if ok, reason := e.tryDeliverSpawnReturnLiveSteer(ctx, returnTopicID, ag, senderName, content, goal, routingNote, loc, urgent); ok {
 			return retTP, nil
 		} else if reason != "" {

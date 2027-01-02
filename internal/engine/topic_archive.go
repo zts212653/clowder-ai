@@ -75,6 +75,7 @@ func (e *Engine) archiveOneTopic(ctx context.Context, topicID string, archivedAt
 	} else {
 		e.publishTopicUpdated(updated)
 	}
+	e.resumeWaitingParentLoop(ctx, updated)
 	return updated, nil
 }
 

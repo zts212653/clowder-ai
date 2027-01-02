@@ -637,6 +637,7 @@ func (e *Engine) stopRunning(topicID, agentID string, keepQueue bool) error {
 				err = errors.Join(err, stopErr)
 				continue
 			}
+			e.resumeWaitingParentLoop(ctx, tp)
 		}
 		e.publishTopicUpdated(tp)
 		if waiting {
