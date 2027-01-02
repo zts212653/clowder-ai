@@ -106,6 +106,109 @@ test("every CSS file under web/src is imported by at least one TS/TSX module", (
   assert.deepEqual(orphans, [], `Orphan CSS files not imported anywhere:\n${orphans.join("\n")}`);
 });
 
+// "module < sheet" pairs the import graph cannot judge, grouped by why they are fine.
+const LAZY_CSS_EXEMPT = new Set([
+  // The chunk imports a helper from the module; the styled part renders where the sheet is loaded.
+  "components/EvolutionApprovalParts.tsx < components/InlineApprovalCard.css",
+  "components/general/FactoryResetModal.tsx < components/GeneralSettingsTab.css",
+  "ui/WorkingIndicator.tsx < components/CLIToolsSettingsTab.css",
+  "ui/WorktreePopoverViews.tsx < ui/WorktreePopover.css",
+  // The markup is handed to a lazy shell (menu, lightbox) that loads the sheet.
+  "components/markdown/CodeBlock.tsx < components/markdown/MediaLightbox.css",
+  "components/markdown/TableBlock.tsx < components/markdown/MediaLightbox.css",
+  "components/scene/SceneWorkbenchHeader.tsx < ui/FileContextMenu.css",
+  "components/scene/SceneWorkbenchHeader.tsx < ui/GlobalContextMenu.css",
+  "ui/SaveWork.tsx < ui/GlobalContextMenu.css",
+  // The class is a per-caller variant, or ImageLightbox.css restyles it completely.
+  "components/RichSystemNotice.tsx < components/mobile/MobileMessageItem.css",
+  "components/VideoPreviewPlayer.tsx < components/works/WorkDetail.css",
+  "components/markdown/FilePreviewModal.tsx < components/markdown/MediaLightbox.css",
+  "ui/ViewerFindBar.tsx < components/CenterTabViewer.css",
+  "ui/WorktreePRHint.tsx < components/StorageSettingsTab.css",
+  "ui/WorktreePRHint.tsx < ui/WorktreePopover.css",
+  // Known gaps, still to fix: unstyled until the sheet's own view has been opened once.
+  "components/EvolutionDetailModal.tsx < components/InboxDrawer.css",
+  "components/VideoPreviewPlayer.tsx < components/CenterTabViewer.css",
+  "components/markdown/ImageLightboxParts.tsx < components/mobile/MobileMessageItem.css",
+  "components/scene/SceneWorkbenchHeader.tsx < components/BrowserTabView.css",
+  "components/works/workFormat.tsx < components/ApprovalWorks.css",
+  "ui/RelayImage.tsx < components/mobile/MobileMessageItem.css",
+]);
+
+test("a lazy chunk brings the CSS for every class its modules use", () => {
+  // Styles borrowed from another lazy chunk only show up after the user happens to open that chunk.
+  const code = new Map<string, { imports: string[]; lazy: string[]; tokens: Set<string> }>();
+  const files = new Set(walkFiles(SRC_DIR, [".css", ".ts", ".tsx"]));
+  for (const file of files) {
+    if (file.endsWith(".css")) continue;
+    const text = readCached(file);
+    const targets = (re: RegExp) =>
+      [...text.matchAll(re)].flatMap(([, spec]) => {
+        const base = path.resolve(path.dirname(file), spec);
+        return [base, `${base}.ts`, `${base}.tsx`, path.join(base, "index.ts")].find((f) => files.has(f)) ?? [];
+      });
+    code.set(file, {
+      imports: targets(/^(?:import|export)\s+(?!type\b|\{(?:\s*type\s[^,}]+,?)+\s*\}\s*from)(?:[^"';]*?\bfrom\s*)?["'](\.[^"']+)["']/gm),
+      lazy: targets(/\bimport\(\s*["'](\.[^"']+)["']\s*\)/g),
+      tokens: new Set([...text.matchAll(/["'`}\s]([a-z][\w]*(?:-[\w]+)+)(?=["'`$\s])/g)].map((m) => m[1])),
+    });
+  }
+  const closure = (entry: string) => {
+    const seen = new Set([entry]);
+    for (const file of seen) code.get(file)?.imports.forEach((f) => seen.add(f));
+    return seen;
+  };
+
+  // What is certainly loaded with a chunk: its own imports plus whatever every parent chunk already has.
+  const main = path.join(SRC_DIR, "main.tsx");
+  const chunks = new Map([[main, { own: closure(main), parents: new Set<string>(), loaded: files }]]);
+  for (const [entry, { own }] of chunks) {
+    for (const target of [...own].flatMap((f) => code.get(f)?.lazy ?? [])) {
+      if (!chunks.has(target)) chunks.set(target, { own: closure(target), parents: new Set(), loaded: files });
+      chunks.get(target)!.parents.add(entry);
+    }
+  }
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const chunk of chunks.values()) {
+      const parents = [...chunk.parents].map((p) => chunks.get(p)!.loaded);
+      const loaded = new Set([...files].filter((f) => chunk.own.has(f) || (parents.length > 0 && parents.every((p) => p.has(f)))));
+      if (loaded.size !== chunk.loaded.size) {
+        chunk.loaded = loaded;
+        changed = true;
+      }
+    }
+  }
+
+  // A class is defined where it stands alone as a selector; contextual tweaks elsewhere do not count.
+  const definedIn = new Map<string, string[]>();
+  for (const file of walkFiles(SRC_DIR, [".css"])) {
+    const selectors = stripCssComments(readCached(file))
+      .replace(/\{[^{}]*\}/g, "{}")
+      .replace(/@[^{};]*\{(?:[^{}]*\{\})*[^{}]*\}/g, "");
+    for (const m of selectors.matchAll(/(?<=^|[,};])\s*\.([\w-]+)\s*(?=[,{])/g)) {
+      definedIn.set(m[1], [...(definedIn.get(m[1]) ?? []), file]);
+    }
+  }
+
+  const missing = new Set<string>();
+  const exempted = new Set<string>();
+  for (const { own, loaded } of chunks.values()) {
+    for (const file of own) {
+      for (const cls of code.get(file)?.tokens ?? []) {
+        const sheets = definedIn.get(cls);
+        if (!sheets || sheets.some((f) => loaded.has(f))) continue;
+        const exempt = sheets.map((f) => `${relSrc(file)} < ${relSrc(f)}`).filter((pair) => LAZY_CSS_EXEMPT.has(pair));
+        exempt.forEach((pair) => exempted.add(pair));
+        if (exempt.length === 0) missing.add(`${relSrc(file)}: .${cls} is only defined in ${sheets.map(relSrc).join(", ")}`);
+      }
+    }
+  }
+  assert.deepEqual([...missing].sort(), [], `Move shared rules into a small CSS file both modules import:\n${[...missing].sort().join("\n")}`);
+  const stale = [...LAZY_CSS_EXEMPT].filter((pair) => !exempted.has(pair));
+  assert.deepEqual(stale, [], `Remove exemptions that no longer apply:\n${stale.join("\n")}`);
+});
+
 test("main.tsx loads base CSS layers (tokens -> primitives -> layout) before App", () => {
   const mainContent = fs.readFileSync(path.join(SRC_DIR, "main.tsx"), "utf8");
   const idxTokens = mainContent.indexOf('"./styles/tokens.css"');

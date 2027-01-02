@@ -320,53 +320,6 @@
   white-space: nowrap;
 }
 
-.git-diff-stat {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-family: var(--font-code);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.git-diff-stat .is-add {
-  color: var(--green);
-}
-
-.git-diff-stat .is-del {
-  color: var(--danger);
-}
-
-.git-status-badge {
-  font-family: var(--font-code);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  padding: 2px 6px;
-  border-radius: 4px;
-  flex-shrink: 0;
-}
-
-.git-status-badge.is-m {
-  background: var(--amber-tint);
-  color: var(--amber);
-}
-
-.git-status-badge.is-a,
-.git-status-badge.is-u {
-  background: var(--green-tint);
-  color: var(--green);
-}
-
-.git-status-badge.is-d {
-  background: var(--danger-tint);
-  color: var(--danger);
-}
-
-.git-status-badge.is-r {
-  background: var(--blue-tint);
-  color: var(--blue);
-}
-
 .diff-branch-pill,
 .diff-scope-pill {
   font-family: var(--font-code);

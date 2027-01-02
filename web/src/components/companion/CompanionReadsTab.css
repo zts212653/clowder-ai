@@ -1,6 +1,6 @@
 /* CompanionReadsTab — Hairline two-line list & push detail subpage for "见闻" (Scheme B) */
 
-.comp-read-tab-pending {
+.scene-tab-count.comp-read-tab-pending {
   color: var(--blue);
   font-weight: 500;
 }

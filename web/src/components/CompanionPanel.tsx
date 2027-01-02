@@ -32,6 +32,7 @@ import { CompanionStatusStrip } from "./companion/CompanionStatusStrip";
 import { buildVisibleAgentsPatch } from "../lib/historyConflict";
 import { ALL_TOKEN, memoryVisibleTo, resolveVisibleIds } from "./companion/companionUtils";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
+import "./scene/SceneTabs.css";
 import "./CompanionPanel.css";
 import "./companion/CompanionStatusStrip.css";
 import "./companion/CompanionLoopsTab.css";
