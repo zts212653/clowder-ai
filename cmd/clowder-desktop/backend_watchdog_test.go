@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
@@ -149,29 +150,32 @@ func TestBackendControllerShutdownManagedOnlyStopsManagedServer(t *testing.T) {
 	var alive atomic.Bool
 	alive.Store(true)
 
-	managedCtrl := newDesktopBackendController(&backendTarget{URL: "http://127.0.0.1:49997", Attached: false, PID: 1234}, "127.0.0.1:49997", dbPath, "v2.1.0", &quitting)
-	managedCtrl.queryRuntimeFn = func(context.Context, string) (handoff.RuntimeSnapshot, error) {
-		return handoff.RuntimeSnapshot{PID: 1234, ManagedByDesktop: true}, nil
-	}
-	managedCtrl.queryHealthFn = func(string) (handoff.HealthSnapshot, bool) {
-		return handoff.HealthSnapshot{Status: "ok"}, alive.Load()
-	}
-	managedCtrl.shutdownFn = func(_ context.Context, _, reason string) error {
-		calls++
-		lastReason = reason
-		go func() {
-			time.Sleep(40 * time.Millisecond)
-			alive.Store(false)
-			time.Sleep(40 * time.Millisecond)
-			handoff.RemoveStateIfOwner(dbPath, 1234)
-		}()
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := managedCtrl.ShutdownManaged(ctx, "desktop quit"); err != nil {
-		t.Fatalf("ShutdownManaged managed: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		managedCtrl := newDesktopBackendController(&backendTarget{URL: "http://127.0.0.1:49997", Attached: false, PID: 1234}, "127.0.0.1:49997", dbPath, "v2.1.0", &quitting)
+		managedCtrl.queryRuntimeFn = func(context.Context, string) (handoff.RuntimeSnapshot, error) {
+			return handoff.RuntimeSnapshot{PID: 1234, ManagedByDesktop: true}, nil
+		}
+		managedCtrl.queryHealthFn = func(string) (handoff.HealthSnapshot, bool) {
+			return handoff.HealthSnapshot{Status: "ok"}, alive.Load()
+		}
+		managedCtrl.shutdownFn = func(_ context.Context, _, reason string) error {
+			calls++
+			lastReason = reason
+			go func() {
+				time.Sleep(40 * time.Millisecond)
+				alive.Store(false)
+				time.Sleep(40 * time.Millisecond)
+				handoff.RemoveStateIfOwner(dbPath, 1234)
+			}()
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := managedCtrl.ShutdownManaged(ctx, "desktop quit"); err != nil {
+			t.Fatalf("ShutdownManaged managed: %v", err)
+		}
+		synctest.Wait()
+	})
 	if calls != 1 || lastReason != "desktop quit" {
 		t.Fatalf("expected 1 shutdown call with reason 'desktop quit', got calls=%d reason=%q", calls, lastReason)
 	}

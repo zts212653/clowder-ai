@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
@@ -304,7 +305,7 @@ func TestQuietSubtopicWithoutAvailableAgent(t *testing.T) {
 func TestSpawnThenConcurrentSubtopicsQueueSerially(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	sub1Gate, sub2Gate, claudeFirstStarted := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	sub1Gate, sub2Gate, claudeFirstStarted, claudeFirstRelease := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var claudeInFlight, maxConcurrentClaude atomic.Int32
 	var claudePrompts []string
 	var mu sync.Mutex
@@ -333,7 +334,7 @@ func TestSpawnThenConcurrentSubtopicsQueueSerially(t *testing.T) {
 			mu.Unlock()
 			if idx == 1 {
 				close(claudeFirstStarted)
-				time.Sleep(80 * time.Millisecond)
+				<-claudeFirstRelease
 			}
 			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "已处理回传"})
 		}
@@ -346,6 +347,11 @@ func TestSpawnThenConcurrentSubtopicsQueueSerially(t *testing.T) {
 	close(sub1Gate)
 	waitSignal(t, claudeFirstStarted, "timed out waiting for claude first return turn")
 	close(sub2Gate)
+	waitUntil(t, 5*time.Second, func() bool {
+		qs, qErr := st.GetTopicQueueState(ctx, src.ID)
+		return qErr == nil && len(qs.Items) >= 1
+	}, "timed out waiting for second subtopic return to enqueue while claude is busy")
+	close(claudeFirstRelease)
 	eng.Wait()
 
 	if maxConcurrentClaude.Load() != 1 {
@@ -713,72 +719,74 @@ func TestSpawnThenWaitsPastParallelGroupAndActionApproval(t *testing.T) {
 
 func TestSpawnReturnSuppressedDuringPlannedRestartAndRecoversAfterClearOrTTL(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	eng, st := setupTestEngine(t, func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
-		if req.AgentID == "codex" {
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "子任务已完成"})
-			return
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		eng, st := setupTestEngine(t, func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+			if req.AgentID == "codex" {
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "子任务已完成"})
+				return
+			}
+			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "收到子话题回传"})
+		})
+
+		src := mustTopic(t, st, store.Topic{Title: "主话题", LeadAgentID: "claude"})
+
+		// 1. Inside valid planned-restart window: --then return MUST stay suppressed.
+		if _, err := eng.PreparePlannedRestart(ctx, "window check"); err != nil {
+			t.Fatalf("PreparePlannedRestart: %v", err)
 		}
-		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "收到子话题回传"})
-	})
-
-	src := mustTopic(t, st, store.Topic{Title: "主话题", LeadAgentID: "claude"})
-
-	// 1. Inside valid planned-restart window: --then return MUST stay suppressed.
-	if _, err := eng.PreparePlannedRestart(ctx, "window check"); err != nil {
-		t.Fatalf("PreparePlannedRestart: %v", err)
-	}
-	resDuring := mustSpawn(t, eng, SpawnSubtopicRequest{
-		SourceTopicID: src.ID, Title: "窗口内子话题", Targets: []string{"codex"}, ThenNotify: "claude", Prompt: "窗口内执行",
-	})
-	eng.Wait()
-	if subDuring := mustGetTopic(t, st, resDuring.Topic.ID); subDuring.ReturnTopicID != src.ID {
-		t.Fatalf("expected return hook preserved during active planned-restart window, got %+v", subDuring)
-	}
-	if msgs := mustMessages(t, st, src.ID); len(msgs) != 0 {
-		t.Fatalf("expected no return message while planned-restart window is active, got %+v", msgs)
-	}
-
-	// 2. Explicit ClearPlannedRestart immediately restores --then return for new subtopics.
-	if err := eng.ClearPlannedRestart(ctx); err != nil {
-		t.Fatalf("ClearPlannedRestart: %v", err)
-	}
-	resCleared := mustSpawn(t, eng, SpawnSubtopicRequest{
-		SourceTopicID: src.ID, Title: "清理后子话题", Targets: []string{"codex"}, ThenNotify: "claude", Prompt: "清理后执行",
-	})
-	eng.Wait()
-	if subCleared := mustGetTopic(t, st, resCleared.Topic.ID); subCleared.ReturnTopicID != "" {
-		t.Fatalf("expected return hook consumed after ClearPlannedRestart, got %+v", subCleared)
-	}
-	if msgsAfterClear := mustMessages(t, st, src.ID); len(msgsAfterClear) < 2 || !strings.Contains(msgsAfterClear[0].Content, "清理后子话题") {
-		t.Fatalf("expected return receipt in source topic after ClearPlannedRestart, got %+v", msgsAfterClear)
-	}
-
-	// 3. After TTL expires without restart or manual clear: --then return auto-recovers and clears manifest.
-	eng.SetPlannedRestartTTL(30 * time.Millisecond)
-	if _, err := eng.PreparePlannedRestart(ctx, "abandoned ttl check"); err != nil {
-		t.Fatalf("PreparePlannedRestart 2: %v", err)
-	}
-	time.Sleep(50 * time.Millisecond)
-
-	resAfterTTL := mustSpawn(t, eng, SpawnSubtopicRequest{
-		SourceTopicID: src.ID, Title: "超时恢复子话题", Targets: []string{"codex"}, ThenNotify: "claude", Prompt: "TTL 过期后执行",
-	})
-	eng.Wait()
-	if subTTL := mustGetTopic(t, st, resAfterTTL.Topic.ID); subTTL.ReturnTopicID != "" {
-		t.Fatalf("expected return hook consumed after planned-restart TTL expiry, got %+v", subTTL)
-	}
-	if raw, err := st.GetSetting(ctx, PlannedRestartSettingKey); err != nil || raw != "" {
-		t.Fatalf("expected expired planned-restart manifest deleted automatically, got raw=%q err=%v", raw, err)
-	}
-	foundTTLReturn := false
-	for _, m := range mustMessages(t, st, src.ID) {
-		if m.SenderType == store.SenderSystem && strings.Contains(m.Content, "超时恢复子话题") {
-			foundTTLReturn = true
-			break
+		resDuring := mustSpawn(t, eng, SpawnSubtopicRequest{
+			SourceTopicID: src.ID, Title: "窗口内子话题", Targets: []string{"codex"}, ThenNotify: "claude", Prompt: "窗口内执行",
+		})
+		eng.Wait()
+		if subDuring := mustGetTopic(t, st, resDuring.Topic.ID); subDuring.ReturnTopicID != src.ID {
+			t.Fatalf("expected return hook preserved during active planned-restart window, got %+v", subDuring)
 		}
-	}
-	if !foundTTLReturn {
-		t.Fatalf("expected return receipt for TTL-recovered subtopic")
-	}
+		if msgs := mustMessages(t, st, src.ID); len(msgs) != 0 {
+			t.Fatalf("expected no return message while planned-restart window is active, got %+v", msgs)
+		}
+
+		// 2. Explicit ClearPlannedRestart immediately restores --then return for new subtopics.
+		if err := eng.ClearPlannedRestart(ctx); err != nil {
+			t.Fatalf("ClearPlannedRestart: %v", err)
+		}
+		resCleared := mustSpawn(t, eng, SpawnSubtopicRequest{
+			SourceTopicID: src.ID, Title: "清理后子话题", Targets: []string{"codex"}, ThenNotify: "claude", Prompt: "清理后执行",
+		})
+		eng.Wait()
+		if subCleared := mustGetTopic(t, st, resCleared.Topic.ID); subCleared.ReturnTopicID != "" {
+			t.Fatalf("expected return hook consumed after ClearPlannedRestart, got %+v", subCleared)
+		}
+		if msgsAfterClear := mustMessages(t, st, src.ID); len(msgsAfterClear) < 2 || !strings.Contains(msgsAfterClear[0].Content, "清理后子话题") {
+			t.Fatalf("expected return receipt in source topic after ClearPlannedRestart, got %+v", msgsAfterClear)
+		}
+
+		// 3. After TTL expires without restart or manual clear: --then return auto-recovers and clears manifest.
+		eng.SetPlannedRestartTTL(30 * time.Millisecond)
+		if _, err := eng.PreparePlannedRestart(ctx, "abandoned ttl check"); err != nil {
+			t.Fatalf("PreparePlannedRestart 2: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+
+		resAfterTTL := mustSpawn(t, eng, SpawnSubtopicRequest{
+			SourceTopicID: src.ID, Title: "超时恢复子话题", Targets: []string{"codex"}, ThenNotify: "claude", Prompt: "TTL 过期后执行",
+		})
+		eng.Wait()
+		if subTTL := mustGetTopic(t, st, resAfterTTL.Topic.ID); subTTL.ReturnTopicID != "" {
+			t.Fatalf("expected return hook consumed after planned-restart TTL expiry, got %+v", subTTL)
+		}
+		if raw, err := st.GetSetting(ctx, PlannedRestartSettingKey); err != nil || raw != "" {
+			t.Fatalf("expected expired planned-restart manifest deleted automatically, got raw=%q err=%v", raw, err)
+		}
+		foundTTLReturn := false
+		for _, m := range mustMessages(t, st, src.ID) {
+			if m.SenderType == store.SenderSystem && strings.Contains(m.Content, "超时恢复子话题") {
+				foundTTLReturn = true
+				break
+			}
+		}
+		if !foundTTLReturn {
+			t.Fatalf("expected return receipt for TTL-recovered subtopic")
+		}
+	})
 }

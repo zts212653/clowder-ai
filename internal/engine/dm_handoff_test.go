@@ -142,7 +142,10 @@ func TestSameTopicDMHandoffQueuesWhenSenderBusyWithoutDuplicateSteer(t *testing.
 		t.Fatalf("SendPeerDM: %v", err)
 	}
 	<-codexDone
-	time.Sleep(80 * time.Millisecond)
+	waitUntil(t, 5*time.Second, func() bool {
+		qs, qErr := st.GetTopicQueueState(context.Background(), tp.ID)
+		return qErr == nil && len(qs.Items) >= 1
+	}, "timed out waiting for DM handoff to enqueue while claude is busy")
 	close(releaseClaude)
 	eng.Wait()
 

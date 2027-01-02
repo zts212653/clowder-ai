@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
@@ -84,51 +85,53 @@ func TestMergeTimeIntervalsMS(t *testing.T) {
 func TestTurnRunnerToolDurationUnionAndAPIDuration(t *testing.T) {
 	t.Parallel()
 	t.Run("parallel and serial tools record union duration without exceeding wall", func(t *testing.T) {
-		eng, st := setupTestEngine(t, func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
-			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-union"})
-			// Serial tool 1: ~40ms
-			emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t1", ToolName: "bash"})
-			time.Sleep(40 * time.Millisecond)
-			emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "t1", ToolName: "bash", ToolStatus: "ok"})
+		synctest.Test(t, func(t *testing.T) {
+			eng, st := setupTestEngine(t, func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-union"})
+				// Serial tool 1: 40ms
+				emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t1", ToolName: "bash"})
+				time.Sleep(40 * time.Millisecond)
+				emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "t1", ToolName: "bash", ToolStatus: "ok"})
 
-			// Two overlapping parallel tools: t2 starts, 20ms later t3 starts, 40ms later t2 ends, 20ms later t3 ends.
-			// Sum of individual tool durations ~= 40 + 60 + 60 = 160ms; union ~= 40 + 80 = 120ms.
-			emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t2", ToolName: "bash"})
-			time.Sleep(20 * time.Millisecond)
-			emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t3", ToolName: "bash"})
-			time.Sleep(40 * time.Millisecond)
-			emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "t2", ToolName: "bash", ToolStatus: "ok"})
-			time.Sleep(20 * time.Millisecond)
-			emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "t3", ToolName: "bash", ToolStatus: "ok"})
+				// Two overlapping parallel tools: t2 starts, 20ms later t3 starts, 40ms later t2 ends, 20ms later t3 ends.
+				// Sum of individual tool durations = 40 + 60 + 60 = 160ms; union = 40 + 80 = 120ms.
+				emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t2", ToolName: "bash"})
+				time.Sleep(20 * time.Millisecond)
+				emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t3", ToolName: "bash"})
+				time.Sleep(40 * time.Millisecond)
+				emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "t2", ToolName: "bash", ToolStatus: "ok"})
+				time.Sleep(20 * time.Millisecond)
+				emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "t3", ToolName: "bash", ToolStatus: "ok"})
 
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "all done"})
-			emit(runtime.Event{Kind: runtime.EventUsage, OutputTokens: 200})
-		})
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "all done"})
+				emit(runtime.Event{Kind: runtime.EventUsage, OutputTokens: 200})
+			})
 
-		tp := mustTopicTitle(t, st, "union-test")
-		mustPost(t, eng, tp.ID, "@claude run tools")
-		msg := waitAgentComplete(t, st, tp.ID, "claude")
-		if msg.Usage == nil {
-			t.Fatal("expected usage on completed message")
-		}
-		var sumTools int64
-		for _, ev := range msg.ToolEvents {
-			if ev.Type == "tool_result" {
-				sumTools += ev.DurationMS
+			tp := mustTopicTitle(t, st, "union-test")
+			mustPost(t, eng, tp.ID, "@claude run tools")
+			msg := waitAgentComplete(t, st, tp.ID, "claude")
+			if msg.Usage == nil {
+				t.Fatal("expected usage on completed message")
 			}
-		}
-		if msg.Usage.ToolDurationMS <= 0 {
-			t.Fatalf("expected positive ToolDurationMS, got %+v", msg.Usage)
-		}
-		if msg.Usage.ToolDurationMS >= sumTools {
-			t.Fatalf("expected union ToolDurationMS (%d) < naive sum (%d)", msg.Usage.ToolDurationMS, sumTools)
-		}
-		if msg.Usage.ToolDurationMS > msg.Usage.DurationMS {
-			t.Fatalf("ToolDurationMS (%d) must not exceed DurationMS (%d)", msg.Usage.ToolDurationMS, msg.Usage.DurationMS)
-		}
-		if msg.Usage.APIDurationMS != 0 {
-			t.Fatalf("expected APIDurationMS=0 for non-reporting adapter, got %d", msg.Usage.APIDurationMS)
-		}
+			var sumTools int64
+			for _, ev := range msg.ToolEvents {
+				if ev.Type == "tool_result" {
+					sumTools += ev.DurationMS
+				}
+			}
+			if msg.Usage.ToolDurationMS <= 0 {
+				t.Fatalf("expected positive ToolDurationMS, got %+v", msg.Usage)
+			}
+			if msg.Usage.ToolDurationMS >= sumTools {
+				t.Fatalf("expected union ToolDurationMS (%d) < naive sum (%d)", msg.Usage.ToolDurationMS, sumTools)
+			}
+			if msg.Usage.ToolDurationMS > msg.Usage.DurationMS {
+				t.Fatalf("ToolDurationMS (%d) must not exceed DurationMS (%d)", msg.Usage.ToolDurationMS, msg.Usage.DurationMS)
+			}
+			if msg.Usage.APIDurationMS != 0 {
+				t.Fatalf("expected APIDurationMS=0 for non-reporting adapter, got %d", msg.Usage.APIDurationMS)
+			}
+		})
 	})
 
 	t.Run("preserves adapter DurationMS and accumulates APIDurationMS across attempts", func(t *testing.T) {
@@ -160,71 +163,73 @@ func TestTurnRunnerToolDurationUnionAndAPIDuration(t *testing.T) {
 	})
 
 	t.Run("background shell overlapping model generation is excluded while foreground parallel tools stay unioned", func(t *testing.T) {
-		eng, st := setupTestEngine(t, func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
-			emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-bg-replay"})
-			// Background shell stays open across active model commentary, usage increments, and foreground tools.
-			emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "bg-shell", ToolName: "shell"})
-			time.Sleep(15 * time.Millisecond)
-			// Model keeps generating (text + usage increment), proving bg-shell did not block the model.
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "Started background server, running checks..."})
-			emit(runtime.Event{Kind: runtime.EventUsage, OutputTokens: 120})
-			time.Sleep(80 * time.Millisecond)
+		synctest.Test(t, func(t *testing.T) {
+			eng, st := setupTestEngine(t, func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "sess-bg-replay"})
+				// Background shell stays open across active model commentary, usage increments, and foreground tools.
+				emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "bg-shell", ToolName: "shell"})
+				time.Sleep(15 * time.Millisecond)
+				// Model keeps generating (text + usage increment), proving bg-shell did not block the model.
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "Started background server, running checks..."})
+				emit(runtime.Event{Kind: runtime.EventUsage, OutputTokens: 120})
+				time.Sleep(80 * time.Millisecond)
 
-			// Meanwhile, model issues two truly blocking parallel foreground tools (~50ms union) with no model output during them.
-			emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "fg-1", ToolName: "shell"})
-			time.Sleep(15 * time.Millisecond)
-			emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "fg-2", ToolName: "shell"})
-			time.Sleep(25 * time.Millisecond)
-			emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "fg-1", ToolName: "shell", ToolStatus: "ok"})
-			time.Sleep(10 * time.Millisecond)
-			emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "fg-2", ToolName: "shell", ToolStatus: "ok"})
+				// Meanwhile, model issues two truly blocking parallel foreground tools (50ms union) with no model output during them.
+				emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "fg-1", ToolName: "shell"})
+				time.Sleep(15 * time.Millisecond)
+				emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "fg-2", ToolName: "shell"})
+				time.Sleep(25 * time.Millisecond)
+				emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "fg-1", ToolName: "shell", ToolStatus: "ok"})
+				time.Sleep(10 * time.Millisecond)
+				emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "fg-2", ToolName: "shell", ToolStatus: "ok"})
 
-			// Another background shell with NO visible text/thinking, only a usage advance during its lifetime.
-			emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "bg-usage-only", ToolName: "shell"})
-			time.Sleep(15 * time.Millisecond)
-			emit(runtime.Event{Kind: runtime.EventUsage, OutputTokens: 320})
-			time.Sleep(70 * time.Millisecond)
-			emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "bg-usage-only", ToolName: "shell", ToolStatus: "ok"})
+				// Another background shell with NO visible text/thinking, only a usage advance during its lifetime.
+				emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "bg-usage-only", ToolName: "shell"})
+				time.Sleep(15 * time.Millisecond)
+				emit(runtime.Event{Kind: runtime.EventUsage, OutputTokens: 320})
+				time.Sleep(70 * time.Millisecond)
+				emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "bg-usage-only", ToolName: "shell", ToolStatus: "ok"})
 
-			// Background shell finally exits after >215ms total.
-			emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "bg-shell", ToolName: "shell", ToolStatus: "ok"})
-			emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "\nAll checks passed."})
-			emit(runtime.Event{Kind: runtime.EventUsage, OutputTokens: 450})
+				// Background shell finally exits after 230ms total.
+				emit(runtime.Event{Kind: runtime.EventToolResult, ToolUseID: "bg-shell", ToolName: "shell", ToolStatus: "ok"})
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "\nAll checks passed."})
+				emit(runtime.Event{Kind: runtime.EventUsage, OutputTokens: 450})
+			})
+
+			tp := mustTopicTitle(t, st, "bg-shell-replay")
+			mustPost(t, eng, tp.ID, "@claude run checks")
+			msg := waitAgentComplete(t, st, tp.ID, "claude")
+			if msg.Usage == nil {
+				t.Fatal("expected usage on completed message")
+			}
+			var bgDur, fg1Dur, fg2Dur int64
+			for _, ev := range msg.ToolEvents {
+				if ev.Type != "tool_result" {
+					continue
+				}
+				switch ev.ID {
+				case "bg-shell":
+					bgDur = ev.DurationMS
+				case "fg-1":
+					fg1Dur = ev.DurationMS
+				case "fg-2":
+					fg2Dur = ev.DurationMS
+				}
+			}
+			if bgDur < 180 {
+				t.Fatalf("expected long bg-shell duration >= 180ms for realistic replay, got %d", bgDur)
+			}
+			// ToolDurationMS must exclude both background shells and only reflect the foreground union (50ms).
+			if msg.Usage.ToolDurationMS <= 0 {
+				t.Fatalf("expected foreground parallel tools to be recorded in ToolDurationMS, got %d", msg.Usage.ToolDurationMS)
+			}
+			if msg.Usage.ToolDurationMS >= bgDur {
+				t.Fatalf("ToolDurationMS (%d) must exclude background shell (%d)", msg.Usage.ToolDurationMS, bgDur)
+			}
+			if msg.Usage.ToolDurationMS >= fg1Dur+fg2Dur {
+				t.Fatalf("ToolDurationMS (%d) must be union (< fg1+fg2 = %d)", msg.Usage.ToolDurationMS, fg1Dur+fg2Dur)
+			}
 		})
-
-		tp := mustTopicTitle(t, st, "bg-shell-replay")
-		mustPost(t, eng, tp.ID, "@claude run checks")
-		msg := waitAgentComplete(t, st, tp.ID, "claude")
-		if msg.Usage == nil {
-			t.Fatal("expected usage on completed message")
-		}
-		var bgDur, fg1Dur, fg2Dur int64
-		for _, ev := range msg.ToolEvents {
-			if ev.Type != "tool_result" {
-				continue
-			}
-			switch ev.ID {
-			case "bg-shell":
-				bgDur = ev.DurationMS
-			case "fg-1":
-				fg1Dur = ev.DurationMS
-			case "fg-2":
-				fg2Dur = ev.DurationMS
-			}
-		}
-		if bgDur < 180 {
-			t.Fatalf("expected long bg-shell duration >= 180ms for realistic replay, got %d", bgDur)
-		}
-		// ToolDurationMS must exclude both background shells and only reflect the foreground union (~50ms).
-		if msg.Usage.ToolDurationMS <= 0 {
-			t.Fatalf("expected foreground parallel tools to be recorded in ToolDurationMS, got %d", msg.Usage.ToolDurationMS)
-		}
-		if msg.Usage.ToolDurationMS >= bgDur {
-			t.Fatalf("ToolDurationMS (%d) must exclude background shell (%d)", msg.Usage.ToolDurationMS, bgDur)
-		}
-		if msg.Usage.ToolDurationMS >= fg1Dur+fg2Dur {
-			t.Fatalf("ToolDurationMS (%d) must be union (< fg1+fg2 = %d)", msg.Usage.ToolDurationMS, fg1Dur+fg2Dur)
-		}
 	})
 }
 

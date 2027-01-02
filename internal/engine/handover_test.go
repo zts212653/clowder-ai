@@ -126,15 +126,11 @@ func TestEngineDrainBridgeSteerAndSSEMirroring(t *testing.T) {
 	}
 
 	engOld.Wait()
-	time.Sleep(60 * time.Millisecond)
-	bs.Close()
-
 	waitForTopicSSEEvent(t, sseCh, "message_done", 3*time.Second)
-
-	time.Sleep(80 * time.Millisecond)
-	if active := engNew.ActiveAgents(tp.ID); len(active) != 0 {
-		t.Fatalf("expected 0 active agents after drain, got %v", active)
-	}
+	waitUntil(t, 3*time.Second, func() bool {
+		return len(engNew.ActiveAgents(tp.ID)) == 0
+	}, "expected 0 active agents after drain")
+	bs.Close()
 }
 
 func TestEngineChainedMultiGenerationHandover(t *testing.T) {
@@ -219,14 +215,11 @@ func TestEngineChainedMultiGenerationHandover(t *testing.T) {
 	}
 
 	engA.Wait()
-	time.Sleep(60 * time.Millisecond)
-	bsA.Close()
-
 	waitForTopicSSEEvent(t, sseC, "message_done", 3*time.Second)
-	time.Sleep(80 * time.Millisecond)
-	if active := engC.ActiveAgents(tp.ID); len(active) != 0 {
-		t.Fatalf("expected 0 active agents on C after A drained, got %v", active)
-	}
+	waitUntil(t, 3*time.Second, func() bool {
+		return len(engC.ActiveAgents(tp.ID)) == 0
+	}, "expected 0 active agents on C after A drained")
+	bsA.Close()
 }
 
 func TestEngineUpstreamDropDoesNotInterruptHealthySibling(t *testing.T) {
@@ -295,7 +288,10 @@ func TestEngineUpstreamDropDoesNotInterruptHealthySibling(t *testing.T) {
 	close(releaseB)
 	engB.Wait()
 	bsB.Close()
-	time.Sleep(100 * time.Millisecond)
+	waitUntil(t, 3*time.Second, func() bool {
+		active := engC.ActiveAgents(tp.ID)
+		return len(active) == 1 && active[0] == ag1.ID
+	}, "expected B slot to clear on C while cat1 stays active")
 
 	// Healthy sibling A on bsA MUST remain streaming and active, and topic must stay working!
 	var cat1Status, cat2Status store.MessageStatus
@@ -322,12 +318,10 @@ func TestEngineUpstreamDropDoesNotInterruptHealthySibling(t *testing.T) {
 
 	close(releaseA)
 	engA.Wait()
-	time.Sleep(60 * time.Millisecond)
+	waitUntil(t, 3*time.Second, func() bool {
+		return len(engC.ActiveAgents(tp.ID)) == 0
+	}, "expected 0 active agents after A finishes")
 	bsA.Close()
-	time.Sleep(80 * time.Millisecond)
-	if active := engC.ActiveAgents(tp.ID); len(active) != 0 {
-		t.Fatalf("expected 0 active agents after A finishes, got %v", active)
-	}
 }
 
 func TestEngineDrainBridgeQueueHandoffAndActiveTurnInfo(t *testing.T) {
@@ -397,7 +391,9 @@ func TestEngineDrainBridgeQueueHandoffAndActiveTurnInfo(t *testing.T) {
 	engOld.Wait()
 	waitSignalTimeout(t, cat2Done, 5*time.Second, "timed out waiting for delegated handoff target cat2 to run on successor")
 	engNew.Wait()
-	time.Sleep(60 * time.Millisecond)
+	waitUntil(t, 3*time.Second, func() bool {
+		return len(engNew.ActiveAgents(tp.ID)) == 0
+	}, "expected drained cat1 slot to clear on successor")
 	bs.Close()
 
 	// Negative case: a draining cross-topic DM slot must still reject QueueHandoff across the bridge
@@ -450,7 +446,10 @@ func TestEngineDrainBridgeQueueHandoffAndActiveTurnInfo(t *testing.T) {
 	}
 	close(dmRelease)
 	engOld.Wait()
-	time.Sleep(60 * time.Millisecond)
+	waitUntil(t, 3*time.Second, func() bool {
+		_, _, active := engNew.ActiveTurnInfo(tp.ID, "cat1")
+		return !active
+	}, "expected drained remote DM slot to clear on successor")
 	bsDM.Close()
 }
 
