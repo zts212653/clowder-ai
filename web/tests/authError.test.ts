@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isAuthErrorText } from "../src/lib/authError.ts";
+import { extractAccountVerifyUrl, isAuthErrorText } from "../src/lib/authError.ts";
 
 test("isAuthErrorText: ignores NODE_TLS_REJECT_UNAUTHORIZED and benign diagnostic stderr", () => {
   const epipeWithNodeWarning = [
@@ -75,5 +75,16 @@ test("isAuthErrorText: detects genuine auth failures across zh and en signals", 
 test("recognizes account eligibility failures", () => {
   for (const text of ["账号需验证或不具备使用资格", "403 Your account must be verified", "verify-account", "Your Google account does not have an eligible Google AI Ultra plan."]) {
     assert.equal(isAuthErrorText(text), true);
+  }
+});
+
+test("account verification prefers the HTTPS action over documentation and upgrade links", () => {
+  const docs = "https://aistudio.google.com/docs/verification#verify-account";
+  const verify = "https://aistudio.google.com/verify-account";
+  const error = "403 Your account must be verified before it can continue using the Gemini API.";
+  assert.equal(extractAccountVerifyUrl(error + " Learn more at " + docs + ". Verify your account at " + verify + ". Upgrade at https://ai.dev/ultra,"), verify);
+  assert.equal(extractAccountVerifyUrl(error + " [" + docs + "]"), docs);
+  for (const text of ["401 unauthorized https://example.com/verify", "network error", error + " http://example.com/verify", error + " https://[bad/verify"]) {
+    assert.equal(extractAccountVerifyUrl(text), "");
   }
 });

@@ -5,6 +5,7 @@ import {
   CornerDownRight,
   CornerUpLeft,
   GitBranch,
+  ExternalLink,
   LogIn,
   Reply,
   X,
@@ -19,7 +20,7 @@ import {
   type Topic,
   type Work,
 } from "../lib/api";
-import { harnessAuthReason } from "../lib/authError";
+import { extractAccountVerifyUrl, harnessAuthReason } from "../lib/authError";
 import { getHarnessInfo } from "../ui/AgentAvatar";
 import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
 import { isStickerOnlyMessage } from "../lib/catEmotes";
@@ -631,6 +632,7 @@ export function AgentErrorBanner({
   const label = getHarnessInfo(actualAdapter).label;
   const configure = actualAdapter === "deepseek";
   const switchFailed = errorText.includes("model switch failed");
+  const verifyUrl = !switchFailed && isAuthError ? extractAccountVerifyUrl(errorText) : "";
   return (
     <div className="msg-error">
       <span className="msg-error-text">
@@ -638,6 +640,12 @@ export function AgentErrorBanner({
         {switchFailed ? L("切换模型失败，本轮未发送", "Model switch failed. Message not sent.") + " · " : ""}
         {errorText}
       </span>
+      {verifyUrl && (
+        <a className="msg-error-login-btn" href={verifyUrl} target="_blank" rel="noreferrer">
+          <ExternalLink size={12} />
+          {L("验证账号", "Verify account")}
+        </a>
+      )}
       {canRequestLogin && onRequestHarnessLogin && ag && !switchFailed && isAuthError && (
         <button
           type="button"

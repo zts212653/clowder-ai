@@ -7,6 +7,24 @@ export function isAccountIneligible(text: string): boolean {
   return /账号需验证或不具备使用资格|account must be verified|verify-account|does not have an eligible google ai ultra plan/i.test(text);
 }
 
+export function extractAccountVerifyUrl(text: string): string {
+  if (!isAccountIneligible(text)) return "";
+  let fallback = "";
+  for (const [raw] of text.matchAll(/\bhttps:\/\/[^\s<>"'，。；）]+/gi)) {
+    const link = raw.replace(/[.,;:)\]]+$/, "");
+    if (!/verify/i.test(link)) continue;
+    try {
+      const url = new URL(link);
+      if (url.protocol !== "https:") continue;
+      if (!/\/docs\//i.test(url.pathname)) return url.href;
+      fallback ||= url.href;
+    } catch {
+      // Ignore malformed links in CLI diagnostics.
+    }
+  }
+  return fallback;
+}
+
 const AUTH_CJK_RE =
   /登录或鉴权失效|登录凭证|登录已过期|重新登录|鉴权失效|鉴权失败|未登录|未授权|身份认证失败|认证失败|认证已过期/;
 

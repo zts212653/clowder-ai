@@ -1175,6 +1175,7 @@ a.msg-att-card-main {
 }
 
 .msg-error-login-btn {
+  text-decoration: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
