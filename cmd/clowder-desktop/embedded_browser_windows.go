@@ -48,9 +48,7 @@ func installBrowser(b *desktopBridge, win *application.WebviewWindow) {
 		bridge: b,
 		tabs:   make(map[string]*browserTab),
 	}
-	b.cbMu.Lock()
-	b.embedded = browser.command
-	b.cbMu.Unlock()
+	b.setEmbeddedHandler(browser.command)
 	b.mu.Lock()
 	if !b.closed {
 		browser.connect(b.browserShell)

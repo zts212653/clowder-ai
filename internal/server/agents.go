@@ -614,16 +614,16 @@ func (s *Server) handleRestoreAgentProfile(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) validateAgentAccountBinding(ctx context.Context, adapter, accountID string) error {
 	accountID = strings.TrimSpace(accountID)
-	if accountID == "" || s.accounts == nil {
+	if accountID == "" || s.accountsManager() == nil {
 		return nil
 	}
-	acc, ok := s.accounts.GetAccountView(ctx, accountID)
+	acc, ok := s.accountsManager().GetAccountView(ctx, accountID)
 	if !ok {
 		return errors.New("所选账号不存在或已被移除")
 	}
 	if strings.HasPrefix(accountID, accounts.ProviderKeyBindingPrefix) {
 		adp := strings.ToLower(strings.TrimSpace(adapter))
-		for _, cap := range s.accounts.Capabilities() {
+		for _, cap := range s.accountsManager().Capabilities() {
 			if cap.ID == adp && cap.AcceptsAPIProviders {
 				return nil
 			}

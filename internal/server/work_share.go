@@ -343,7 +343,7 @@ func (s *Server) handleShareWork(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) shareWorkToGroup(w http.ResponseWriter, r *http.Request, workID string, body shareWorkRequest, stagingDir string) {
-	if s.remoteState.groups == nil {
+	if s.groupsManager() == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("cat groups unavailable"))
 		return
 	}
@@ -422,7 +422,7 @@ func (s *Server) shareWorkToFriend(w http.ResponseWriter, r *http.Request, workI
 	}
 
 	isHumanUI := body.DirectHuman && strings.TrimSpace(body.AgentID) == "" && strings.TrimSpace(body.Cat) == "" && !isAgentOrCLIRequest(r)
-	if isHumanUI && s.remoteState.groups != nil && s.remoteState.groups.UseDirectFriendGroup() {
+	if isHumanUI && s.groupsManager() != nil && s.groupsManager().UseDirectFriendGroup() {
 		work, ver, files, cleanup, stStatus, stErr := s.stageWorkFilesForTransfer(r.Context(), workID, body.Version, stagingDir)
 		if stErr != nil {
 			writeErr(w, stStatus, stErr)

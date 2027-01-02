@@ -152,7 +152,7 @@ func (s *Server) handleRemoveFriend(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) leaveDirectGroupsForBlockedPeer(ctx context.Context, peerDeviceID string) {
-	gm := s.remoteState.groups
+	gm := s.groupsManager()
 	if gm == nil || s.store == nil {
 		return
 	}

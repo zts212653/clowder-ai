@@ -185,8 +185,8 @@ func (h providerImport) Validate(_ context.Context, _ store.Topic, raw json.RawM
 	result.Preview = make([]store.ApprovalPreviewRow, 0, len(list)+2)
 	result.Preview = append(result.Preview, store.ApprovalPreviewRow{Label: "旧目录", Value: src.Root})
 	syncLabel := "暂存账号保险库（暂未关联同步 CLI）"
-	if h.s != nil && h.s.accounts != nil {
-		if _, _, labels := installedTargetLabels(h.s.accounts.ProviderTargets()); len(labels) > 0 {
+	if h.s != nil && h.s.accountsManager() != nil {
+		if _, _, labels := installedTargetLabels(h.s.accountsManager().ProviderTargets()); len(labels) > 0 {
 			syncLabel = strings.Join(labels, "、")
 		}
 	}
@@ -209,7 +209,7 @@ func (h providerImport) Execute(ctx context.Context, a store.Approval) (any, str
 	if err := json.Unmarshal([]byte(a.PayloadJSON), &plan); err != nil {
 		return nil, "", err
 	}
-	if h.s.accounts == nil {
+	if h.s.accountsManager() == nil {
 		return nil, "", errors.New("账号管理未就绪")
 	}
 	src := migration.Detect(plan.SourceDir)
@@ -230,7 +230,7 @@ func (h providerImport) Execute(ctx context.Context, a store.Approval) (any, str
 	if fmt.Sprintf("%x", sha256.Sum256(b)) != plan.Digest {
 		return nil, "", errors.New("服务商配置已变化，请重新审批")
 	}
-	return importProviders(ctx, h.s.accounts, list, keys)
+	return importProviders(ctx, h.s.accountsManager(), list, keys)
 }
 
 func toAccountProviderRequests(in []migration.ImportedProvider) []accounts.CreateAPIProviderRequest {

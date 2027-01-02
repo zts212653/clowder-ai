@@ -53,19 +53,6 @@ type desktopSystemHandler interface {
 	QuitForRestart()
 }
 
-func (b *desktopBridge) SetSystemHandler(h desktopSystemHandler) {
-	b.cbMu.Lock()
-	b.systemCtrl = h
-	b.cbMu.Unlock()
-}
-
-func (b *desktopBridge) getSystemHandler() desktopSystemHandler {
-	b.cbMu.RLock()
-	h := b.systemCtrl
-	b.cbMu.RUnlock()
-	return h
-}
-
 func (b *desktopBridge) EmitSystemState(st desktopSystemState) {
 	b.emitSSE("system_state", st)
 }

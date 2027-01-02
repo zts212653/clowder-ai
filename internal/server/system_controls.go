@@ -103,8 +103,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		resp["version"] = ver
 	}
 	policy := s.currentHostRelayPolicy()
-	if s.remoteState.relay != nil {
-		policy = s.remoteState.relay.Policy()
+	if s.relayManager() != nil {
+		policy = s.relayManager().Policy()
 	}
 	if policy.DisableRemoteDevices {
 		resp["remoteDevicesDisabled"] = true

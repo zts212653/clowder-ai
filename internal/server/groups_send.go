@@ -76,17 +76,17 @@ func (s *Server) authorizeGroupAutoSend(ctx context.Context, groupID string) (ne
 		return true, nil
 	}
 	isDirect := false
-	if s.remoteState.groups != nil {
-		isDirect = s.remoteState.groups.IsDirectChat(ctx, g)
+	if s.groupsManager() != nil {
+		isDirect = s.groupsManager().IsDirectChat(ctx, g)
 	}
 	switch store.EffectiveGroupWakePolicy(g, isDirect) {
 	case store.GroupWakeAll:
 		return false, nil
 	case store.GroupWakeFriends:
-		if s.remoteState.groups == nil {
+		if s.groupsManager() == nil {
 			return true, nil
 		}
-		members, ok := s.remoteState.groups.VerifyAllRemoteMembersAreFriends(ctx, g.ID)
+		members, ok := s.groupsManager().VerifyAllRemoteMembersAreFriends(ctx, g.ID)
 		if !ok {
 			return true, nil
 		}
@@ -162,8 +162,8 @@ func (s *Server) downgradeGroupSendToApproval(
 func (s *Server) verifyGroupSendRecipients(ctx context.Context, groupID string, opts groupSendOpts) ([]string, error) {
 	var allowed []string
 	if len(opts.requiredMembers) > 0 {
-		if !s.remoteState.groups.VerifyRoomMembersSubset(ctx, groupID, opts.requiredMembers) {
-			_ = s.remoteState.groups.SyncAll(ctx)
+		if !s.groupsManager().VerifyRoomMembersSubset(ctx, groupID, opts.requiredMembers) {
+			_ = s.groupsManager().SyncAll(ctx)
 			return nil, relay.ErrRoomMembersChanged
 		}
 		allowed = opts.requiredMembers
@@ -186,7 +186,7 @@ func (s *Server) normalizeGroupSendMembersChanged(ctx context.Context, err error
 	if !errors.Is(err, relay.ErrRoomMembersChanged) {
 		return err
 	}
-	_ = s.remoteState.groups.SyncAll(ctx)
+	_ = s.groupsManager().SyncAll(ctx)
 	if len(opts.requiredMembers) == 0 && enforceAutoPolicy {
 		return errGroupSendApprovalRequired
 	}
@@ -201,7 +201,7 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 	agentID string,
 	opts groupSendOpts,
 ) (seq int64, topicID string, err error) {
-	if s.remoteState.groups == nil {
+	if s.groupsManager() == nil {
 		return 0, "", errors.New("cat groups unavailable")
 	}
 	if s.engine != nil {
@@ -210,7 +210,7 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 		}
 	}
 	if len(opts.requiredMembers) == 0 {
-		if peerID, isDirect := s.remoteState.groups.DirectChatPeer(ctx, g); isDirect && peerID != "" {
+		if peerID, isDirect := s.groupsManager().DirectChatPeer(ctx, g); isDirect && peerID != "" {
 			opts.requiredMembers = []string{s.groupMyDeviceID(), peerID}
 		}
 	}
@@ -226,7 +226,7 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 	refs := make([]friends.GroupFileRef, 0, len(files))
 	localAtts := make([]store.Attachment, 0, len(files))
 	for _, f := range files {
-		ref, uerr := s.remoteState.groups.UploadGroupFileWithSHA256(ctx, g.ID, f.Path, f.Name, f.MimeType, f.ApprovedSHA256, allowedMembers...)
+		ref, uerr := s.groupsManager().UploadGroupFileWithSHA256(ctx, g.ID, f.Path, f.Name, f.MimeType, f.ApprovedSHA256, allowedMembers...)
 		if uerr != nil {
 			return 0, g.TopicID, s.normalizeGroupSendMembersChanged(ctx, uerr, opts, enforceAutoPolicy)
 		}
@@ -251,7 +251,7 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 		if catName == "" {
 			catName = strings.TrimSpace(ag.Name)
 		}
-		rec, wire, serr := s.remoteState.groups.SendCatMessage(ctx, g.ID, ag.ID, catName, ag.Color, ag.Adapter, "", text, refs, allowedMembers...)
+		rec, wire, serr := s.groupsManager().SendCatMessage(ctx, g.ID, ag.ID, catName, ag.Color, ag.Adapter, "", text, refs, allowedMembers...)
 		if serr != nil {
 			return 0, g.TopicID, s.normalizeGroupSendMembersChanged(ctx, serr, opts, enforceAutoPolicy)
 		}
@@ -266,13 +266,13 @@ func (s *Server) sendStagedFilesToGroupWithOpts(
 		return rec.Seq, g.TopicID, nil
 	}
 
-	rec, wire, serr := s.remoteState.groups.SendHumanMessage(ctx, g.ID, text, refs, allowedMembers...)
+	rec, wire, serr := s.groupsManager().SendHumanMessage(ctx, g.ID, text, refs, allowedMembers...)
 	if serr != nil {
 		return 0, g.TopicID, s.normalizeGroupSendMembersChanged(ctx, serr, opts, enforceAutoPolicy)
 	}
 	if g.TopicID != "" && s.engine != nil {
 		myID := s.groupMyDeviceID()
-		members := s.remoteState.groups.ResolvedMembers(ctx, g)
+		members := s.groupsManager().ResolvedMembers(ctx, g)
 		localTargets := resolveLocalGroupWakeTargets(friends.IncomingMessageEvent{
 			Group:   g,
 			Members: members,
@@ -287,13 +287,13 @@ func (s *Server) handleRemoveGroupMember(w http.ResponseWriter, r *http.Request)
 	if s.rejectAgentOrCLIRequest(w, r, "仅主人本人可移出群成员") {
 		return
 	}
-	if s.remoteState.groups == nil {
+	if s.groupsManager() == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("cat groups unavailable"))
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	deviceID := strings.TrimSpace(r.PathValue("deviceId"))
-	snap, err := s.remoteState.groups.RemoveMember(r.Context(), id, deviceID)
+	snap, err := s.groupsManager().RemoveMember(r.Context(), id, deviceID)
 	if err != nil {
 		writeGroupErr(w, err)
 		return
@@ -305,7 +305,7 @@ func (s *Server) handleTransferGroupOwner(w http.ResponseWriter, r *http.Request
 	if s.rejectAgentOrCLIRequest(w, r, "仅主人本人可转让群主") {
 		return
 	}
-	if s.remoteState.groups == nil {
+	if s.groupsManager() == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("cat groups unavailable"))
 		return
 	}
@@ -317,7 +317,7 @@ func (s *Server) handleTransferGroupOwner(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	snap, err := s.remoteState.groups.TransferOwner(r.Context(), id, body.DeviceID)
+	snap, err := s.groupsManager().TransferOwner(r.Context(), id, body.DeviceID)
 	if err != nil {
 		writeGroupErr(w, err)
 		return

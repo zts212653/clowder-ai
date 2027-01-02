@@ -137,7 +137,7 @@ func (h groupWakeHandler) Validate(ctx context.Context, tp store.Topic, raw json
 	// Re-verify explicit @-mentions against the group's authoritative member roster so
 	// non-@ messages or fabricated target cats can never be turned into wake cards.
 	var members []store.CatGroupMember
-	if mgr := h.s.remoteState.groups; mgr != nil {
+	if mgr := h.s.groupsManager(); mgr != nil {
 		members = mgr.ResolvedMembers(ctx, g)
 	} else {
 		members, _ = h.s.store.ListCatGroupMembers(ctx, g.ID)
@@ -277,7 +277,7 @@ func (h groupWakeHandler) Execute(ctx context.Context, a store.Approval) (any, s
 		return nil, "", errors.New("目标猫已移出该猫猫群或不可用，无法唤醒")
 	}
 	// Decrypt any lazy group attachments so the woken local cats can read them directly.
-	if mgr := h.s.remoteState.groups; mgr != nil && len(srcMsg.Attachments) > 0 {
+	if mgr := h.s.groupsManager(); mgr != nil && len(srcMsg.Attachments) > 0 {
 		updated := false
 		atts := make([]store.Attachment, len(srcMsg.Attachments))
 		copy(atts, srcMsg.Attachments)
@@ -370,7 +370,7 @@ func (h groupSendHandler) Validate(ctx context.Context, _ store.Topic, raw json.
 	}
 
 	var members []store.CatGroupMember
-	if mgr := h.s.remoteState.groups; mgr != nil {
+	if mgr := h.s.groupsManager(); mgr != nil {
 		members = mgr.ResolvedMembers(ctx, g)
 	} else {
 		members, _ = h.s.store.ListCatGroupMembers(ctx, g.ID)
@@ -444,7 +444,7 @@ func (h groupSendHandler) Execute(ctx context.Context, a store.Approval) (any, s
 			})
 		}
 	}
-	isDirect := h.s.remoteState.groups != nil && h.s.remoteState.groups.IsDirectChat(ctx, g)
+	isDirect := h.s.groupsManager() != nil && h.s.groupsManager().IsDirectChat(ctx, g)
 	seq, _, serr := h.s.sendStagedFilesToGroupWithOpts(ctx, g, p.Text, staged, a.AgentID, groupSendOpts{approved: true})
 	if serr != nil {
 		if errors.Is(serr, relay.ErrRoomMembersChanged) {
@@ -564,7 +564,7 @@ func (s *Server) requestGroupSendApprovalWithCleanup(
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	isDirect := s.remoteState.groups != nil && s.remoteState.groups.IsDirectChat(ctx, g)
+	isDirect := s.groupsManager() != nil && s.groupsManager().IsDirectChat(ctx, g)
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":     "pending_approval",
 		"approvalId": a.ID,

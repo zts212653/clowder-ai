@@ -16,19 +16,6 @@ type desktopUpdateHandler interface {
 	OpenReleasePage() error
 }
 
-func (b *desktopBridge) SetUpdateHandler(h desktopUpdateHandler) {
-	b.cbMu.Lock()
-	b.updater = h
-	b.cbMu.Unlock()
-}
-
-func (b *desktopBridge) getUpdateHandler() desktopUpdateHandler {
-	b.cbMu.RLock()
-	h := b.updater
-	b.cbMu.RUnlock()
-	return h
-}
-
 func (b *desktopBridge) EmitUpdateStatus(st updater.UpdateStatus) {
 	b.emitSSE("update_state", st)
 }

@@ -267,7 +267,8 @@ func TestEvaluateAgentsQuotaExhaustionAwareness(t *testing.T) {
 	}
 
 	// Runtime cooldown for default-model Gemini must NOT borrow Claude pool's resetAt and must clear on fresh Gemini-healthy reconcile.
-	srvRec := &Server{accounts: mgr}
+	srvRec := &Server{}
+	srvRec.accounts.Store(mgr)
 	srvRec.harnessState.cache = []runtime.DetectedHarness{
 		{ID: "antigravity", Installed: true, AuthStatus: runtime.AuthStateLoggedIn, DefaultModel: "gemini-4-neon"},
 	}
@@ -286,7 +287,7 @@ func TestEvaluateAgentsQuotaExhaustionAwareness(t *testing.T) {
 	_ = os.WriteFile(freshVaultPath, freshVault, 0o600)
 	mgrFresh := newTestAccountsManager(freshVaultPath)
 	defer mgrFresh.Close()
-	srvRec.accounts = mgrFresh
+	srvRec.accounts.Store(mgrFresh)
 	srvRec.ReconcileQuotaObserverUpdates(ctx, []accounts.AccountView{{ID: "acc-banban", Adapter: accounts.AdapterAntigravity, Quota: freshQuota}})
 	if got := srvRec.EvaluateAgentsReadiness(ctx, []store.Agent{banbanDefault})[0]; got.QuotaExhausted {
 		t.Fatalf("fresh Gemini-healthy probe must clear default-model runtime cooldown even while Claude/GPT pool stays 100%%, got %+v", got)
@@ -387,7 +388,8 @@ func TestProbeLessAdapterUsesShortProgressiveCooldownAndAutoExpires(t *testing.T
 	_ = os.WriteFile(dshVault, dshRaw, 0o600)
 	dshMgr := newTestAccountsManager(dshVault)
 	defer dshMgr.Close()
-	dshSrv := &Server{accounts: dshMgr}
+	dshSrv := &Server{}
+	dshSrv.accounts.Store(dshMgr)
 	dshSrv.harnessState.cache = []runtime.DetectedHarness{{ID: accounts.AdapterDeepSeek, Installed: true, AuthStatus: runtime.AuthStateLoggedIn}}
 	dshEval := dshSrv.EvaluateAgentsReadiness(ctx, []store.Agent{
 		{ID: "dsh-official-member", Adapter: accounts.AdapterDeepSeek, Model: "deepseek-reasoner", Available: true},
@@ -636,7 +638,8 @@ func TestQuotaIsolationAndConfirmedHeadroomGuards(t *testing.T) {
 	}
 	mgr := newTestAccountsManager(vaultPath)
 	defer mgr.Close()
-	srv := &Server{accounts: mgr}
+	srv := &Server{}
+	srv.accounts.Store(mgr)
 	ext := `["clowder-opencode-go","deepseek-v4.1-flash"]`
 	srv.harnessState.cache = []runtime.DetectedHarness{
 		{ID: accounts.AdapterDeepSeek, Installed: true, AuthStatus: runtime.AuthStateLoggedIn, DefaultModel: ext, ModelOptions: []runtime.ModelOption{{ID: ext, IsDefault: true}}},
@@ -689,7 +692,8 @@ func TestQuotaIsolationAndConfirmedHeadroomGuards(t *testing.T) {
 			}
 			m := newTestAccountsManager(vp)
 			defer m.Close()
-			s := &Server{accounts: m}
+			s := &Server{}
+			s.accounts.Store(m)
 			a := store.Agent{ID: "x", AccountID: "acc", Adapter: tc.adapter, Model: tc.model}
 			k := memberQuotaFailureKeyForModel(a, tc.model)
 			s.harnessState.quotaExhaustions = map[agentQuotaFailureKey]agentQuotaExhaustion{

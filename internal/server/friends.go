@@ -137,11 +137,11 @@ func (s *Server) SetFriendsManager(mgr *friends.Manager) {
 // PauseFriendsLAN releases the isolated LAN direct listener and pauses group/friend background
 // writes before hot handover transfers directory ownership to the successor.
 func (s *Server) PauseFriendsLAN() {
-	if s.remoteState.relay != nil {
-		s.remoteState.relay.Close()
+	if s.relayManager() != nil {
+		s.relayManager().Close()
 	}
-	if s.remoteState.groups != nil {
-		s.remoteState.groups.Close()
+	if s.groupsManager() != nil {
+		s.groupsManager().Close()
 	}
 	if fm := s.friendsManager(); fm != nil {
 		fm.Close()
@@ -150,14 +150,14 @@ func (s *Server) PauseFriendsLAN() {
 
 // ResumeFriendsLAN restarts friends and groups background loops if a hot handover rolls back.
 func (s *Server) ResumeFriendsLAN() {
-	if s.remoteState.relay != nil {
-		s.remoteState.relay.Start()
+	if s.relayManager() != nil {
+		s.relayManager().Start()
 	}
 	if fm := s.friendsManager(); fm != nil {
 		fm.Start()
 	}
-	if s.remoteState.groups != nil {
-		s.remoteState.groups.Start()
+	if s.groupsManager() != nil {
+		s.groupsManager().Start()
 	}
 }
 
@@ -464,7 +464,7 @@ func (s *Server) handleUpdateFriend(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) directPeerOfGroup(ctx context.Context, g store.CatGroup) (string, bool) {
 	var members []store.CatGroupMember
-	if gm := s.remoteState.groups; gm != nil {
+	if gm := s.groupsManager(); gm != nil {
 		members = gm.ResolvedMembers(ctx, g)
 	} else if s.store != nil {
 		members, _ = s.store.ListCatGroupMembers(ctx, g.ID)
@@ -614,7 +614,7 @@ func (s *Server) handleEnsureFriendTopic(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusNotFound, friends.ErrFriendNotFound)
 		return
 	}
-	if s.remoteState.groups != nil && s.remoteState.groups.UseDirectFriendGroup() {
+	if s.groupsManager() != nil && s.groupsManager().UseDirectFriendGroup() {
 		tp, statusCode, err := s.ensureDirectFriendGroupTopic(r.Context(), f)
 		if err != nil {
 			writeErr(w, statusCode, err)

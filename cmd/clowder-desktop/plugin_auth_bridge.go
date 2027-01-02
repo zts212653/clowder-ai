@@ -129,19 +129,6 @@ func (c *desktopPluginAuthController) CaptureFeedbackAuth(
 	}, nil
 }
 
-func (b *desktopBridge) SetPluginAuthHandler(h desktopPluginAuthHandler) {
-	b.cbMu.Lock()
-	b.pluginAuthCtrl = h
-	b.cbMu.Unlock()
-}
-
-func (b *desktopBridge) getPluginAuthHandler() desktopPluginAuthHandler {
-	b.cbMu.RLock()
-	h := b.pluginAuthCtrl
-	b.cbMu.RUnlock()
-	return h
-}
-
 func (b *desktopBridge) registerPluginAuthRoutes(mux *http.ServeMux) {
 	b.handleRoute(mux, http.MethodPost, "/plugin-auth/capture", b.handlePluginAuthCapture)
 }

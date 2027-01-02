@@ -353,8 +353,8 @@ func (s *Server) handleListIngressSources(w http.ResponseWriter, r *http.Request
 	clipIngressSourcesForRead(sources)
 	relayBase := s.effectiveRelayBaseURL()
 	relayConnected := false
-	if s.remoteState.relay != nil {
-		relayConnected = s.remoteState.relay.Status().Connected
+	if s.relayManager() != nil {
+		relayConnected = s.relayManager().Status().Connected
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sources":        sources,

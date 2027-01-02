@@ -55,8 +55,8 @@ func (s *Server) publishUserProfileUpdated(prof store.UserProfile) {
 }
 
 func (s *Server) broadcastGroupProfileAsync() {
-	if s.remoteState.groups != nil {
-		s.remoteState.groups.BroadcastLocalProfileAsync()
+	if s.groupsManager() != nil {
+		s.groupsManager().BroadcastLocalProfileAsync()
 	}
 }
 

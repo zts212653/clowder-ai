@@ -461,7 +461,8 @@ func TestUnboundCodexProviderIgnoresOfficialAccounts(t *testing.T) {
 			t.Fatal(err)
 		}
 		mgr := newTestAccountsManager(path)
-		srv := Server{accounts: mgr}
+		var srv Server
+		srv.accounts.Store(mgr)
 		if got := mgr.CheckAgentAccountReadiness("codex", "").ExplicitlyInvalid; got != (lapsed != "") {
 			t.Fatal("unexpected official readiness", got)
 		}
