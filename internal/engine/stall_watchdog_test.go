@@ -506,7 +506,7 @@ func TestTurnActiveSubtopicCoordinatorCheckpoint(t *testing.T) {
 			})
 			db = st
 			eng.SetTurnStallConfigForTest(0, 0, 0, 0, 10*time.Millisecond, clk.Now)
-			eng.stallCfg.activeSubtopicCheckInterval = 30 * time.Minute
+			eng.runtimeCfg.stallCfg.activeSubtopicCheckInterval = 30 * time.Minute
 			parent = mustTopic(t, st, store.Topic{Title: "parent", LeadAgentID: "codex", EndlessMode: tc != "ordinary-parent"})
 			if tc == "paused-parent" {
 				if _, err := st.SetTopicQueuePaused(context.Background(), parent.ID, true, "manual"); err != nil {

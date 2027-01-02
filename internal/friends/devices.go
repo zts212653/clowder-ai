@@ -127,25 +127,31 @@ type nodePairAckPayload struct {
 
 // SetDeviceIncomingHandler wires the engine handler invoked when a same-sovereignty owned-device message arrives.
 func (m *Manager) SetDeviceIncomingHandler(fn DeviceIncomingHandler) {
-	m.mu.Lock()
+	m.devicesMu.Lock()
 	m.onDeviceMessage = fn
-	m.mu.Unlock()
+	m.devicesMu.Unlock()
+}
+
+func (m *Manager) deviceMessageHandler() DeviceIncomingHandler {
+	m.devicesMu.RLock()
+	defer m.devicesMu.RUnlock()
+	return m.onDeviceMessage
 }
 
 // SetDevicesUpdatedObserver registers a callback fired whenever owned devices or their reachability change.
 func (m *Manager) SetDevicesUpdatedObserver(fn func(OwnedNodesSnapshot)) {
-	m.mu.Lock()
+	m.devicesMu.Lock()
 	m.onDevicesUpdatedFn = fn
-	m.mu.Unlock()
+	m.devicesMu.Unlock()
 }
 
 func (m *Manager) notifyDevicesUpdated() {
 	if m.isClosed() {
 		return
 	}
-	m.mu.RLock()
+	m.devicesMu.RLock()
 	fn := m.onDevicesUpdatedFn
-	m.mu.RUnlock()
+	m.devicesMu.RUnlock()
 	if fn != nil {
 		fn(m.ListOwnedNodes(context.Background()))
 	}
@@ -333,18 +339,9 @@ func (m *Manager) ResolveOwnedNode(query string) (relay.OwnedNode, error) {
 
 // ListOwnedNodes returns this host's identity/LAN info and all linked same-sovereignty owned computers.
 func (m *Manager) ListOwnedNodes(ctx context.Context) OwnedNodesSnapshot {
-	m.mu.RLock()
-	lanPort := m.lanPort
-	lanListening := m.lanSrv != nil
-	liveCopy := make(map[string]LivePeerState, len(m.live))
-	for k, v := range m.live {
-		liveCopy[k] = v
-	}
-	catsCopy := make(map[string][]FriendCat, len(m.deviceCats))
-	for k, v := range m.deviceCats {
-		catsCopy[k] = append([]FriendCat(nil), v...)
-	}
-	m.mu.RUnlock()
+	lanPort, lanListening, _ := m.lanListenerStatus()
+	liveCopy := m.liveStateSnapshot()
+	catsCopy := m.deviceCatsSnapshot()
 
 	var rv relay.StatusView
 	if m.relayMgr != nil {
@@ -517,10 +514,7 @@ func (m *Manager) PairOwnedNode(ctx context.Context, rawInput, clientID, clientS
 	m.recordLiveState(saved.DeviceID, via, latency, activeAddr, via == ViaRelay)
 	m.notifyDevicesUpdated()
 
-	m.mu.RLock()
-	ls := m.live[saved.DeviceID]
-	m.mu.RUnlock()
-	return buildOwnedNodeView(saved, ls, cats), nil
+	return buildOwnedNodeView(saved, m.liveStateFor(saved.DeviceID), cats), nil
 }
 
 // ProbeOwnedNode checks live LAN/relay reachability and refreshes remote cats & LAN addresses.
@@ -576,11 +570,7 @@ func (m *Manager) ProbeOwnedNode(ctx context.Context, query string) (OwnedNodeVi
 		if errors.Is(err, ErrFriendOffline) {
 			m.recordLiveState(node.DeviceID, ViaOffline, 0, "", false)
 			m.notifyDevicesUpdated()
-			m.mu.RLock()
-			ls := m.live[node.DeviceID]
-			cats := append([]FriendCat(nil), m.deviceCats[node.DeviceID]...)
-			m.mu.RUnlock()
-			return buildOwnedNodeView(node, ls, cats), nil
+			return buildOwnedNodeView(node, m.liveStateFor(node.DeviceID), m.deviceCatsFor(node.DeviceID)), nil
 		}
 		return OwnedNodeView{}, err
 	}
@@ -592,11 +582,7 @@ func (m *Manager) ProbeOwnedNode(ctx context.Context, query string) (OwnedNodeVi
 	if updated.DeviceID == "" {
 		updated = node
 	}
-	m.mu.RLock()
-	ls := m.live[node.DeviceID]
-	cats := append([]FriendCat(nil), m.deviceCats[node.DeviceID]...)
-	m.mu.RUnlock()
-	return buildOwnedNodeView(updated, ls, cats), nil
+	return buildOwnedNodeView(updated, m.liveStateFor(node.DeviceID), m.deviceCatsFor(node.DeviceID)), nil
 }
 
 // UpdateOwnedNode renames a linked computer or updates its manual LAN addresses.
@@ -613,11 +599,7 @@ func (m *Manager) UpdateOwnedNode(deviceID string, name *string, manualLANAddrs 
 	if err != nil {
 		return OwnedNodeView{}, err
 	}
-	m.mu.RLock()
-	ls := m.live[saved.DeviceID]
-	cats := append([]FriendCat(nil), m.deviceCats[saved.DeviceID]...)
-	m.mu.RUnlock()
-	return buildOwnedNodeView(saved, ls, cats), nil
+	return buildOwnedNodeView(saved, m.liveStateFor(saved.DeviceID), m.deviceCatsFor(saved.DeviceID)), nil
 }
 
 // RemoveOwnedNode removes an owned host node from relay.json and clears cached state.
@@ -632,10 +614,10 @@ func (m *Manager) RemoveOwnedNode(deviceID string) error {
 	if err := m.relayMgr.RemoveNode(node.DeviceID); err != nil {
 		return err
 	}
-	m.mu.Lock()
+	m.devicesMu.Lock()
 	delete(m.deviceCats, node.DeviceID)
-	delete(m.live, node.DeviceID)
-	m.mu.Unlock()
+	m.devicesMu.Unlock()
+	m.clearLiveState(node.DeviceID)
 	return nil
 }
 
@@ -713,13 +695,30 @@ func (m *Manager) handleIncomingNodePair(ctx context.Context, id *relay.Identity
 	return SealPacket(id, saved.DeviceID, opened.FromSignPub, KindReply, ackBytes)
 }
 
+func (m *Manager) deviceCatsFor(deviceID string) []FriendCat {
+	m.devicesMu.RLock()
+	cats := append([]FriendCat(nil), m.deviceCats[deviceID]...)
+	m.devicesMu.RUnlock()
+	return cats
+}
+
+func (m *Manager) deviceCatsSnapshot() map[string][]FriendCat {
+	m.devicesMu.RLock()
+	cp := make(map[string][]FriendCat, len(m.deviceCats))
+	for k, v := range m.deviceCats {
+		cp[k] = append([]FriendCat(nil), v...)
+	}
+	m.devicesMu.RUnlock()
+	return cp
+}
+
 func (m *Manager) setDeviceCats(deviceID string, cats []FriendCat) {
 	if deviceID == "" {
 		return
 	}
-	m.mu.Lock()
+	m.devicesMu.Lock()
 	m.deviceCats[deviceID] = append([]FriendCat(nil), cats...)
-	m.mu.Unlock()
+	m.devicesMu.Unlock()
 }
 
 func (m *Manager) syncOwnedNodeMetadata(node relay.OwnedNode, remoteDeviceName string, remoteLANAddrs []string, remoteCats []FriendCat) {

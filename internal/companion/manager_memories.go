@@ -78,61 +78,60 @@ func (m *Manager) CreateMemory(ctx context.Context, in CreateMemoryInput) (Memor
 	if err := checkMemoryContentLimit(m.resolvedLocale(ctx), "", trimmedContent, maxChars); err != nil {
 		return Memory{}, err
 	}
-	m.mu.Lock()
-	if err := m.loadLocked(); err != nil {
-		m.mu.Unlock()
-		return Memory{}, err
-	}
-	maxOrder := 0
-	for _, existing := range m.memories {
-		if existing.SortOrder > maxOrder {
-			maxOrder = existing.SortOrder
+	var mem Memory
+	if err := m.withLoadedLocked(func() error {
+		maxOrder := 0
+		for _, existing := range m.memories {
+			if existing.SortOrder > maxOrder {
+				maxOrder = existing.SortOrder
+			}
 		}
-	}
-	autoUpd := true
-	if in.AutoUpdate != nil {
-		autoUpd = *in.AutoUpdate
-	}
-	syncCLI := false
-	if in.SyncCLI != nil {
-		syncCLI = *in.SyncCLI
-	}
-	vis := dedupeStrings(in.VisibleAgents)
-	if vis == nil {
-		vis = []string{}
-	}
-	prompt := strings.TrimSpace(in.Prompt)
-	if prompt == "" {
-		prompt = "从平时聊天中自然提炼关键规律，无依据时保持留空。"
-	}
-	sources := dedupeStrings(in.Sources)
-	if sources == nil {
-		sources = []string{}
-	}
-	nowStr := m.nowFn().UTC().Format(time.RFC3339)
-	mem := Memory{
-		ID:            shortID("mem_"),
-		Title:         title,
-		Prompt:        prompt,
-		MaxChars:      maxChars,
-		VisibleAgents: vis,
-		AutoUpdate:    autoUpd,
-		SyncCLI:       syncCLI,
-		Version:       1,
-		Content:       trimmedContent,
-		Sources:       sources,
-		UpdatedAt:     nowStr,
-		SortOrder:     maxOrder + 1,
-	}
-	normalizeMemory(&mem, maxOrder+1)
-	next := cloneMemoriesSlice(m.memories)
-	next = append(next, mem)
-	if err := atomicWriteJSON(m.memoriesPath(), next); err != nil {
-		m.mu.Unlock()
+		autoUpd := true
+		if in.AutoUpdate != nil {
+			autoUpd = *in.AutoUpdate
+		}
+		syncCLI := false
+		if in.SyncCLI != nil {
+			syncCLI = *in.SyncCLI
+		}
+		vis := dedupeStrings(in.VisibleAgents)
+		if vis == nil {
+			vis = []string{}
+		}
+		prompt := strings.TrimSpace(in.Prompt)
+		if prompt == "" {
+			prompt = "从平时聊天中自然提炼关键规律，无依据时保持留空。"
+		}
+		sources := dedupeStrings(in.Sources)
+		if sources == nil {
+			sources = []string{}
+		}
+		nowStr := m.nowFn().UTC().Format(time.RFC3339)
+		mem = Memory{
+			ID:            shortID("mem_"),
+			Title:         title,
+			Prompt:        prompt,
+			MaxChars:      maxChars,
+			VisibleAgents: vis,
+			AutoUpdate:    autoUpd,
+			SyncCLI:       syncCLI,
+			Version:       1,
+			Content:       trimmedContent,
+			Sources:       sources,
+			UpdatedAt:     nowStr,
+			SortOrder:     maxOrder + 1,
+		}
+		normalizeMemory(&mem, maxOrder+1)
+		next := cloneMemoriesSlice(m.memories)
+		next = append(next, mem)
+		if err := atomicWriteJSON(m.memoriesPath(), next); err != nil {
+			return err
+		}
+		m.memories = next
+		return nil
+	}); err != nil {
 		return Memory{}, err
 	}
-	m.memories = next
-	m.mu.Unlock()
 	if mem.SyncCLI {
 		m.syncMemoryToLibrary(ctx, mem)
 	}
@@ -171,81 +170,86 @@ func (m *Manager) UpdateMemory(ctx context.Context, id string, in UpdateMemoryIn
 	}
 	loc := m.resolvedLocale(ctx)
 	id = strings.TrimSpace(id)
-	m.mu.Lock()
-	idx, cur, err := m.findMemoryCheckedLocked(loc, id, in.ExpectedVersion)
-	if err != nil {
-		m.mu.Unlock()
+	var (
+		cur            Memory
+		prevSync       bool
+		contentChanged bool
+		configChanged  bool
+	)
+	if err := m.withLocked(func() error {
+		idx, found, err := m.findMemoryCheckedLocked(loc, id, in.ExpectedVersion)
+		if err != nil {
+			return err
+		}
+		cur = found
+		if in.ByAgent {
+			if !cur.AutoUpdate || cur.Pinned || in.AutoUpdate != nil || in.Pinned != nil ||
+				in.VisibleAgents != nil || in.Title != nil || in.Prompt != nil || in.MaxChars != nil || in.SyncCLI != nil {
+				return ErrMemoryLocked
+			}
+			if in.Sources != nil {
+				merged := dedupeStrings(append(append([]string{}, cur.Sources...), *in.Sources...))
+				in.Sources = &merged
+			}
+		}
+		effectiveMaxChars := clampMaxChars(cur.MaxChars)
+		if in.MaxChars != nil {
+			effectiveMaxChars = clampMaxChars(*in.MaxChars)
+		}
+		if in.Content != nil {
+			trimmedContent := strings.TrimSpace(*in.Content)
+			if err := checkMemoryContentLimit(loc, cur.ID, trimmedContent, effectiveMaxChars); err != nil {
+				return err
+			}
+		}
+		prevSync = cur.SyncCLI
+		now := m.nowFn()
+		prev := cloneMemory(cur)
+		contentChanged, configChanged = applyMemoryUpdate(&cur, in, now)
+		if !contentChanged && !configChanged {
+			return nil
+		}
+		if contentChanged {
+			reason := "manual"
+			if in.ByAgent {
+				reason = "agent"
+			}
+			cur.Content = prev.Content
+			cur.Sources = prev.Sources
+			cur.UpdatedAt = prev.UpdatedAt
+			appendMemorySnapshot(&cur, reason, now)
+			if in.Content != nil {
+				cur.Content = strings.TrimSpace(*in.Content)
+			}
+			if in.Sources != nil {
+				cur.Sources = dedupeStrings(*in.Sources)
+			}
+			cur.UpdatedAt = now.UTC().Format(time.RFC3339)
+			cur.Source = ""
+			if in.ByAgent {
+				cur.Source = memorySourceAuto
+			}
+			cur.Version++
+		} else if configChanged {
+			cur.Version++
+		}
+		normalizeMemory(&cur, idx+1)
+		next := cloneMemoriesSlice(m.memories)
+		next[idx] = cur
+		if err := atomicWriteJSON(m.memoriesPath(), next); err != nil {
+			return err
+		}
+		m.memories = next
+		if in.ByAgent && contentChanged {
+			m.recordRunMemoryUpdatedLocked(cur.ID)
+		}
+		return nil
+	}); err != nil {
 		return Memory{}, err
 	}
-	if in.ByAgent {
-		if !cur.AutoUpdate || cur.Pinned || in.AutoUpdate != nil || in.Pinned != nil ||
-			in.VisibleAgents != nil || in.Title != nil || in.Prompt != nil || in.MaxChars != nil || in.SyncCLI != nil {
-			m.mu.Unlock()
-			return Memory{}, ErrMemoryLocked
-		}
-		if in.Sources != nil {
-			merged := dedupeStrings(append(append([]string{}, cur.Sources...), *in.Sources...))
-			in.Sources = &merged
-		}
-	}
-	effectiveMaxChars := clampMaxChars(cur.MaxChars)
-	if in.MaxChars != nil {
-		effectiveMaxChars = clampMaxChars(*in.MaxChars)
-	}
-	if in.Content != nil {
-		trimmedContent := strings.TrimSpace(*in.Content)
-		if err := checkMemoryContentLimit(loc, cur.ID, trimmedContent, effectiveMaxChars); err != nil {
-			m.mu.Unlock()
-			return Memory{}, err
-		}
-	}
-	prevSync := cur.SyncCLI
-	now := m.nowFn()
-	prev := cloneMemory(cur)
-	contentChanged, configChanged := applyMemoryUpdate(&cur, in, now)
 	if !contentChanged && !configChanged {
-		m.mu.Unlock()
 		return publicMemory(cur), nil
 	}
-	if contentChanged {
-		reason := "manual"
-		if in.ByAgent {
-			reason = "agent"
-		}
-		cur.Content = prev.Content
-		cur.Sources = prev.Sources
-		cur.UpdatedAt = prev.UpdatedAt
-		appendMemorySnapshot(&cur, reason, now)
-		if in.Content != nil {
-			cur.Content = strings.TrimSpace(*in.Content)
-		}
-		if in.Sources != nil {
-			cur.Sources = dedupeStrings(*in.Sources)
-		}
-		cur.UpdatedAt = now.UTC().Format(time.RFC3339)
-		cur.Source = ""
-		if in.ByAgent {
-			cur.Source = memorySourceAuto
-		}
-		cur.Version++
-	} else if configChanged {
-		cur.Version++
-	}
-	normalizeMemory(&cur, idx+1)
-	next := cloneMemoriesSlice(m.memories)
-	next[idx] = cur
-	if err := atomicWriteJSON(m.memoriesPath(), next); err != nil {
-		m.mu.Unlock()
-		return Memory{}, err
-	}
-	m.memories = next
-	if in.ByAgent && contentChanged && m.organizing {
-		if m.runUpdatedID == nil {
-			m.runUpdatedID = map[string]bool{}
-		}
-		m.runUpdatedID[cur.ID] = true
-	}
-	m.mu.Unlock()
 	if cur.SyncCLI {
 		m.syncMemoryToLibrary(ctx, cur)
 	} else if prevSync {
@@ -323,30 +327,27 @@ func (m *Manager) DeleteMemoryByActor(ctx context.Context, id string, byAgent bo
 func (m *Manager) DeleteMemoryChecked(ctx context.Context, id string, expectedVersion *int64, byAgent bool) error {
 	loc := m.resolvedLocale(ctx)
 	id = strings.TrimSpace(id)
-	m.mu.Lock()
-	idx, removed, err := m.findMemoryCheckedLocked(loc, id, expectedVersion)
-	if err != nil {
-		m.mu.Unlock()
-		return err
-	}
-	if byAgent && (!removed.AutoUpdate || removed.Pinned) {
-		m.mu.Unlock()
-		return ErrMemoryLocked
-	}
-	next := cloneMemoriesSlice(m.memories)
-	next = slices.Delete(next, idx, idx+1)
-	err = atomicWriteJSON(m.memoriesPath(), next)
-	if err != nil {
-		m.mu.Unlock()
-		return err
-	}
-	m.memories = next
-	if slices.Contains(backfillPresetIDs, removed.ID) {
-		m.cfg.SeededPresetIDs = dedupeStrings(append(m.cfg.SeededPresetIDs, removed.ID))
-		err = m.saveConfigLocked()
-	}
-	m.mu.Unlock()
-	if err != nil {
+	var removed Memory
+	if err := m.withLocked(func() error {
+		idx, found, err := m.findMemoryCheckedLocked(loc, id, expectedVersion)
+		if err != nil {
+			return err
+		}
+		if byAgent && (!found.AutoUpdate || found.Pinned) {
+			return ErrMemoryLocked
+		}
+		next := cloneMemoriesSlice(m.memories)
+		next = slices.Delete(next, idx, idx+1)
+		if err := atomicWriteJSON(m.memoriesPath(), next); err != nil {
+			return err
+		}
+		m.memories = next
+		removed = found
+		if slices.Contains(backfillPresetIDs, removed.ID) {
+			return m.markPresetSeededLocked(removed.ID)
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	if removed.SyncCLI {
@@ -357,9 +358,7 @@ func (m *Manager) DeleteMemoryChecked(ctx context.Context, id string, expectedVe
 }
 
 func (m *Manager) syncMemoryToLibrary(ctx context.Context, mem Memory) {
-	m.mu.Lock()
-	syncer := m.librarySyncer
-	m.mu.Unlock()
+	syncer := m.getLibrarySyncer()
 	setID := managedLibraryPrefix + mem.ID
 	if strings.TrimSpace(mem.Content) == "" {
 		if syncer.Remove != nil {
@@ -391,9 +390,7 @@ func (m *Manager) syncMemoryToLibrary(ctx context.Context, mem Memory) {
 }
 
 func (m *Manager) removeMemoryFromLibrary(memID string) {
-	m.mu.Lock()
-	syncer := m.librarySyncer
-	m.mu.Unlock()
+	syncer := m.getLibrarySyncer()
 	if syncer.Remove == nil {
 		return
 	}
@@ -434,11 +431,138 @@ func truncateRunes(s string, maxRunes int) string {
 	return strings.TrimSpace(b.String())
 }
 
-func (m *Manager) snapshotPromptState() (Config, []Memory, []OpenLoop, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := m.loadLocked(); err != nil {
-		return Config{}, nil, nil, false
+func (m *Manager) loadMemoriesLocked(mainAgentID string, seededPresetIDs []string) ([]string, bool, error) {
+	parsedMemories, hasMemoriesFile, err := loadMemoriesFile(m.memoriesPath())
+	if err != nil {
+		return seededPresetIDs, false, err
 	}
-	return m.cfg, append([]Memory{}, m.memories...), append([]OpenLoop{}, m.loops...), true
+	if hasMemoriesFile {
+		m.memories = parsedMemories
+	} else {
+		m.memories = defaultPresetMemories(mainAgentID)
+		seededPresetIDs = dedupeStrings(append(seededPresetIDs, backfillPresetIDs...))
+	}
+	for i := range m.memories {
+		normalizeMemory(&m.memories[i], i+1)
+	}
+	backfilled := false
+	if hasMemoriesFile {
+		seededPresetIDs, backfilled = m.backfillNewPresetsLocked(mainAgentID, seededPresetIDs)
+	}
+	return seededPresetIDs, backfilled, nil
+}
+
+func (m *Manager) saveMemoriesLocked() error {
+	return atomicWriteJSON(m.memoriesPath(), m.memories)
+}
+
+func (m *Manager) cloneMemoriesLocked() []Memory {
+	return append([]Memory{}, m.memories...)
+}
+
+func (m *Manager) backfillNewPresetsLocked(mainAgentID string, seededPresetIDs []string) ([]string, bool) {
+	changed := false
+	for _, pid := range backfillPresetIDs {
+		if slices.Contains(seededPresetIDs, pid) {
+			continue
+		}
+		if !slices.ContainsFunc(m.memories, func(item Memory) bool { return item.ID == pid }) {
+			if preset, ok := presetMemoryByID(pid, mainAgentID); ok {
+				m.insertBackfillPresetLocked(preset)
+			}
+		}
+		seededPresetIDs = dedupeStrings(append(seededPresetIDs, pid))
+		changed = true
+	}
+	return seededPresetIDs, changed
+}
+
+func (m *Manager) insertBackfillPresetLocked(preset Memory) {
+	anchorIdx := -1
+	if preset.ID == "decisions" {
+		for _, anchorID := range []string{"projects", "persona"} {
+			if idx := slices.IndexFunc(m.memories, func(item Memory) bool { return item.ID == anchorID }); idx >= 0 {
+				anchorIdx = idx
+				break
+			}
+		}
+	}
+	if anchorIdx >= 0 {
+		anchorOrder := m.memories[anchorIdx].SortOrder
+		for i := range m.memories {
+			if m.memories[i].SortOrder > anchorOrder {
+				m.memories[i].SortOrder++
+			}
+		}
+		preset.SortOrder = anchorOrder + 1
+		normalizeMemory(&preset, preset.SortOrder)
+		m.memories = slices.Insert(m.memories, anchorIdx+1, preset)
+		return
+	}
+	maxOrder := 0
+	for _, existing := range m.memories {
+		if existing.SortOrder > maxOrder {
+			maxOrder = existing.SortOrder
+		}
+	}
+	preset.SortOrder = maxOrder + 1
+	normalizeMemory(&preset, preset.SortOrder)
+	m.memories = append(m.memories, preset)
+}
+
+func removeAgentFromVisibility(vis []string, targetID string) ([]string, bool) {
+	if len(vis) == 0 {
+		return vis, false
+	}
+	changed := false
+	out := make([]string, 0, len(vis))
+	for _, id := range vis {
+		if strings.TrimSpace(id) == targetID {
+			changed = true
+			continue
+		}
+		out = append(out, id)
+	}
+	return out, changed
+}
+
+func (m *Manager) rebindMainMemoryVisibilityLocked(oldMain, newMain string, fillEmpty bool) {
+	for i := range m.memories {
+		if fillEmpty && len(m.memories[i].VisibleAgents) == 0 {
+			m.memories[i].VisibleAgents = []string{newMain}
+		} else if oldMain != "" && len(m.memories[i].VisibleAgents) == 1 && m.memories[i].VisibleAgents[0] == oldMain {
+			m.memories[i].VisibleAgents = []string{newMain}
+		}
+	}
+}
+
+func (m *Manager) removeAgentFromMemoriesLocked(targetID, replaceSingleWith string, skipAllToken bool) (bool, []Memory) {
+	changed := false
+	var resync []Memory
+	for i := range m.memories {
+		vis := m.memories[i].VisibleAgents
+		if len(vis) == 0 {
+			continue
+		}
+		if skipAllToken && slices.Contains(vis, AllAgentsToken) {
+			continue
+		}
+		memChanged := false
+		if replaceSingleWith != "" && len(vis) == 1 && vis[0] == targetID {
+			m.memories[i].VisibleAgents = []string{replaceSingleWith}
+			memChanged = true
+		} else if nextVis, removed := removeAgentFromVisibility(vis, targetID); removed {
+			m.memories[i].VisibleAgents = nextVis
+			memChanged = true
+		}
+		if memChanged {
+			changed = true
+			if m.memories[i].SyncCLI {
+				memCopy := m.memories[i]
+				memCopy.VisibleAgents = append([]string{}, memCopy.VisibleAgents...)
+				resync = append(resync, memCopy)
+			}
+		}
+	}
+	return changed, resync
 }

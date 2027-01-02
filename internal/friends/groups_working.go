@@ -316,3 +316,15 @@ func (m *GroupManager) ensureTopicHook() TopicEnsurer {
 	defer m.mu.RUnlock()
 	return m.ensureTopicFn
 }
+
+func (m *GroupManager) incomingHook() IncomingMessageHandler {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.onIncomingFn
+}
+
+func (m *GroupManager) activatedHook() func() {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.onActivatedFn
+}

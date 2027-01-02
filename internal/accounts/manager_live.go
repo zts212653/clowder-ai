@@ -51,89 +51,132 @@ func (m *Manager) probeAllDriversLive(ctx context.Context) []liveProbeResult {
 	return results
 }
 
+func (m *Manager) cachedLiveIDLocked(adapter string) string { return m.cachedLiveIDs[adapter] }
+
+func (m *Manager) isLastConfirmedActive(adapter, accountID string) bool {
+	var ok bool
+	m.withStateLock(func() { ok = m.lastConfirmedActiveIDs[adapter] == accountID })
+	return ok
+}
+
+func (m *Manager) isLastLiveFound(adapter, accountID string) bool {
+	return m.lastLiveFoundIDs[adapter][accountID]
+}
+
+func (m *Manager) recordConfirmedLiveAccount(adapter, accountID string, invalidate bool) {
+	m.withStateLock(func() {
+		if invalidate {
+			m.invalidateLiveCacheLocked()
+		}
+		if m.cachedLiveIDs == nil {
+			m.cachedLiveIDs = map[string]string{}
+		}
+		if m.lastConfirmedActiveIDs == nil {
+			m.lastConfirmedActiveIDs = map[string]string{}
+		}
+		m.cachedLiveIDs[adapter] = accountID
+		m.lastConfirmedActiveIDs[adapter] = accountID
+	})
+}
+
+// withLiveVault probes host live credentials outside locks, merges them into the
+// vault under vaultMu, runs fn, and dispatches switch events after releasing vaultMu.
+func (m *Manager) withLiveVault(ctx context.Context, fn func(v *VaultFile, liveIDs map[string]string, switchEvents *[]SwitchEvent, changed bool) error) error {
+	results := m.probeAllDriversLive(ctx)
+	var switchEvents []SwitchEvent
+	err := m.withVaultLockErr(func() error {
+		v := m.readVaultLocked()
+		liveIDs, events, changed := m.applyLiveProbeLocked(&v, results)
+		switchEvents = events
+		return fn(&v, liveIDs, &switchEvents, changed)
+	})
+	m.notifySwitchEvents(switchEvents)
+	return err
+}
+
 // applyLiveProbeLocked merges already-probed host CLI credentials into v.
 // Hold vaultMu across the merge and commit. Probe and notify outside both locks.
 func (m *Manager) applyLiveProbeLocked(v *VaultFile, results []liveProbeResult) (liveIDs map[string]string, switchEvents []SwitchEvent, changed bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	liveIDs = map[string]string{}
-	if len(v.Accounts) > 0 {
-		filtered := v.Accounts[:0]
-		for _, a := range v.Accounts {
-			if isStaleDSHYAMLAccount(a) || isStalePiOAuthProfile(a) {
-				changed = true
-				continue
-			}
-			filtered = append(filtered, a)
-		}
-		v.Accounts = filtered
-	}
-
-	dismissedCounts := map[string]int{}
-	foundByAdapter := map[string]map[string]bool{}
-	for _, res := range results {
-		prevActiveID := m.lastConfirmedActiveIDs[res.adapter]
-		foundIDs := make(map[string]bool, len(res.found))
-		for _, inc := range res.found {
-			id := inc.ID
-			if id == "" {
-				id = stableAccountID(inc.Adapter, inc.User)
-			}
-			foundIDs[id] = true
-		}
-		foundByAdapter[res.adapter] = foundIDs
-
-		// Auto-clean stale dismissals once the host signs out or switches to a different account.
-		if len(v.DismissedLive) > 0 && res.adapter != "" {
-			for id, dismissedAdp := range v.DismissedLive {
-				if dismissedAdp == res.adapter && !foundIDs[id] {
-					delete(v.DismissedLive, id)
+	m.withStateLock(func() {
+		liveIDs = map[string]string{}
+		if len(v.Accounts) > 0 {
+			filtered := v.Accounts[:0]
+			for _, a := range v.Accounts {
+				if isStaleDSHYAMLAccount(a) || isStalePiOAuthProfile(a) {
 					changed = true
+					continue
 				}
+				filtered = append(filtered, a)
 			}
+			v.Accounts = filtered
 		}
 
-		credChanged := false
-		for _, inc := range res.found {
-			incID := inc.ID
-			if incID == "" {
-				incID = stableAccountID(inc.Adapter, inc.User)
+		dismissedCounts := map[string]int{}
+		foundByAdapter := map[string]map[string]bool{}
+		for _, res := range results {
+			prevActiveID := m.lastConfirmedActiveIDs[res.adapter]
+			foundIDs := make(map[string]bool, len(res.found))
+			for _, inc := range res.found {
+				id := inc.ID
+				if id == "" {
+					id = stableAccountID(inc.Adapter, inc.User)
+				}
+				foundIDs[id] = true
 			}
-			if _, dismissed := v.DismissedLive[incID]; dismissed && findAccountIndex(v.Accounts, incID, inc.Adapter) < 0 {
-				dismissedCounts[res.adapter]++
-				continue
-			}
-			var saved Account
-			var mutated, credentialChanged bool
-			v.Accounts, saved, mutated, credentialChanged = upsertAccount(v.Accounts, inc)
-			if res.activeID != "" && (inc.ID == res.activeID || saved.ID == res.activeID) {
-				liveIDs[res.adapter] = saved.ID
-			}
-			if mutated {
-				changed = true
-				if credentialChanged {
-					credChanged = true
+			foundByAdapter[res.adapter] = foundIDs
+
+			// Auto-clean stale dismissals once the host signs out or switches to a different account.
+			if len(v.DismissedLive) > 0 && res.adapter != "" {
+				for id, dismissedAdp := range v.DismissedLive {
+					if dismissedAdp == res.adapter && !foundIDs[id] {
+						delete(v.DismissedLive, id)
+						changed = true
+					}
 				}
 			}
-		}
-		nextActiveID := liveIDs[res.adapter]
-		if nextActiveID != "" {
-			if prevActiveID != "" && prevActiveID != nextActiveID {
-				switchEvents = mergeSwitchEvent(switchEvents, res.adapter, SwitchReasonActiveSwitch)
+
+			credChanged := false
+			for _, inc := range res.found {
+				incID := inc.ID
+				if incID == "" {
+					incID = stableAccountID(inc.Adapter, inc.User)
+				}
+				if _, dismissed := v.DismissedLive[incID]; dismissed && findAccountIndex(v.Accounts, incID, inc.Adapter) < 0 {
+					dismissedCounts[res.adapter]++
+					continue
+				}
+				var saved Account
+				var mutated, credentialChanged bool
+				v.Accounts, saved, mutated, credentialChanged = upsertAccount(v.Accounts, inc)
+				if res.activeID != "" && (inc.ID == res.activeID || saved.ID == res.activeID) {
+					liveIDs[res.adapter] = saved.ID
+				}
+				if mutated {
+					changed = true
+					if credentialChanged {
+						credChanged = true
+					}
+				}
+			}
+			nextActiveID := liveIDs[res.adapter]
+			if nextActiveID != "" {
+				if prevActiveID != "" && prevActiveID != nextActiveID {
+					switchEvents = mergeSwitchEvent(switchEvents, res.adapter, SwitchReasonActiveSwitch)
+				} else if credChanged {
+					switchEvents = mergeSwitchEvent(switchEvents, res.adapter, SwitchReasonCredentialRefresh)
+				}
+				if m.lastConfirmedActiveIDs == nil {
+					m.lastConfirmedActiveIDs = map[string]string{}
+				}
+				m.lastConfirmedActiveIDs[res.adapter] = nextActiveID
 			} else if credChanged {
 				switchEvents = mergeSwitchEvent(switchEvents, res.adapter, SwitchReasonCredentialRefresh)
 			}
-			if m.lastConfirmedActiveIDs == nil {
-				m.lastConfirmedActiveIDs = map[string]string{}
-			}
-			m.lastConfirmedActiveIDs[res.adapter] = nextActiveID
-		} else if credChanged {
-			switchEvents = mergeSwitchEvent(switchEvents, res.adapter, SwitchReasonCredentialRefresh)
 		}
-	}
-	m.lastDismissedLive = dismissedCounts
-	m.lastLiveFoundIDs = foundByAdapter
-	m.cachedLiveIDs = maps.Clone(liveIDs)
+		m.lastDismissedLive = dismissedCounts
+		m.lastLiveFoundIDs = foundByAdapter
+		m.cachedLiveIDs = maps.Clone(liveIDs)
+	})
 	return liveIDs, switchEvents, changed
 }
 
@@ -276,13 +319,13 @@ func (m *Manager) commitLiveForListLocked(v *VaultFile, sig string, results []li
 	if changed {
 		_ = m.writeVaultLocked(*v)
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.liveSyncTTL > 0 {
-		m.cachedDismissedLive = maps.Clone(dismissedLive)
-		m.liveSyncSpecSig = sig
-		m.liveSyncedAt = time.Now()
-	}
+	m.withStateLock(func() {
+		if m.liveSyncTTL > 0 {
+			m.cachedDismissedLive = maps.Clone(dismissedLive)
+			m.liveSyncSpecSig = sig
+			m.liveSyncedAt = time.Now()
+		}
+	})
 	return liveIDs, dismissedLive, switchEvents
 }
 
@@ -290,69 +333,84 @@ func (m *Manager) list(ctx context.Context, forceRefresh, snapshot bool) ListSna
 	specs := clowderruntime.AllSpecs()
 	sig := specSignature(specs)
 
-	m.vaultMu.Lock()
-	v := m.readVaultLocked()
-	m.mu.Lock()
-	liveIDs, dismissedLive, cacheHit := m.tryCachedLiveForListLocked(sig, forceRefresh, snapshot)
+	var v VaultFile
+	var liveIDs map[string]string
+	var dismissedLive map[string]int
+	var cacheHit bool
 	var waitFlight, myFlight chan struct{}
-	if !cacheHit && !forceRefresh && !snapshot {
-		if m.liveProbeFlight != nil {
-			waitFlight = m.liveProbeFlight
-		} else {
-			myFlight = make(chan struct{})
-			m.liveProbeFlight = myFlight
+	var switchEvents []SwitchEvent
+	var quotasCopy map[string]AccountQuota
+	var probesCopy map[string]APIProviderKeyProbe
+	m.withVaultLock(func() {
+		v = m.readVaultLocked()
+		m.withStateLock(func() {
+			liveIDs, dismissedLive, cacheHit = m.tryCachedLiveForListLocked(sig, forceRefresh, snapshot)
+			if cacheHit {
+				quotasCopy = m.cloneQuotasLocked()
+				probesCopy = m.cloneProviderProbesLocked()
+				return
+			}
+			if !forceRefresh && !snapshot {
+				if m.liveProbeFlight != nil {
+					waitFlight = m.liveProbeFlight
+				} else {
+					myFlight = make(chan struct{})
+					m.liveProbeFlight = myFlight
+				}
+			}
+		})
+	})
+	finishFlight := func() {
+		if myFlight == nil {
+			return
 		}
+		m.withStateLock(func() {
+			if m.liveProbeFlight == myFlight {
+				m.liveProbeFlight = nil
+			}
+		})
+		close(myFlight)
+		myFlight = nil
 	}
-	m.mu.Unlock()
+	defer finishFlight()
 	if waitFlight != nil {
-		m.vaultMu.Unlock()
 		canceled := false
 		select {
 		case <-waitFlight:
 		case <-ctx.Done():
 			canceled = true
 		}
-		m.vaultMu.Lock()
-		v = m.readVaultLocked()
-		m.mu.Lock()
-		liveIDs, dismissedLive, cacheHit = m.tryCachedLiveForListLocked(sig, forceRefresh, snapshot)
-		if !cacheHit && canceled {
-			liveIDs, dismissedLive, cacheHit = maps.Clone(m.cachedLiveIDs), maps.Clone(m.cachedDismissedLive), true
-		} else if !cacheHit && !forceRefresh && !snapshot && m.liveProbeFlight == nil {
-			myFlight = make(chan struct{})
-			m.liveProbeFlight = myFlight
-		}
-		m.mu.Unlock()
+		m.withVaultLock(func() {
+			v = m.readVaultLocked()
+			m.withStateLock(func() {
+				liveIDs, dismissedLive, cacheHit = m.tryCachedLiveForListLocked(sig, forceRefresh, snapshot)
+				if !cacheHit && canceled {
+					liveIDs, dismissedLive, cacheHit = maps.Clone(m.cachedLiveIDs), maps.Clone(m.cachedDismissedLive), true
+				} else if !cacheHit && !forceRefresh && !snapshot && m.liveProbeFlight == nil {
+					myFlight = make(chan struct{})
+					m.liveProbeFlight = myFlight
+				}
+				if cacheHit {
+					quotasCopy = m.cloneQuotasLocked()
+					probesCopy = m.cloneProviderProbesLocked()
+				}
+			})
+		})
 	}
-	finishFlight := func() {
-		if myFlight == nil {
-			return
-		}
-		m.mu.Lock()
-		if m.liveProbeFlight == myFlight {
-			m.liveProbeFlight = nil
-		}
-		m.mu.Unlock()
-		close(myFlight)
-		myFlight = nil
-	}
-	defer finishFlight()
-	var switchEvents []SwitchEvent
 	if !cacheHit {
-		m.vaultMu.Unlock()
 		results := m.probeAllDriversLive(ctx)
 		if !v.ProvidersSeeded {
 			m.discoverProviders()
 		}
-		m.vaultMu.Lock()
-		v = m.readVaultLocked()
-		liveIDs, dismissedLive, switchEvents = m.commitLiveForListLocked(&v, sig, results)
+		m.withVaultLock(func() {
+			v = m.readVaultLocked()
+			liveIDs, dismissedLive, switchEvents = m.commitLiveForListLocked(&v, sig, results)
+			m.withStateLock(func() {
+				quotasCopy = m.cloneQuotasLocked()
+				probesCopy = m.cloneProviderProbesLocked()
+			})
+		})
 	}
-	m.mu.Lock()
-	quotasCopy := m.cloneQuotasLocked()
-	probesCopy := maps.Clone(m.providerProbes)
-	m.mu.Unlock()
-	m.vaultMu.Unlock()
 	finishFlight()
 	// Cold snapshots discover identity only. Switch hooks also schedule network probes.
 	if !snapshot {
@@ -460,13 +518,14 @@ func (m *Manager) ActiveAccount(ctx context.Context, adapter string) (AccountVie
 // preferring the active live Codex account and falling back to another non-lapsed vault account.
 func (m *Manager) BestCodexAuth(ctx context.Context) (accessToken, accountID, email string, ok bool) {
 	v := m.readVault()
-	m.mu.Lock()
 	var liveID string
-	cacheHit := m.liveSyncTTL > 0 && !m.liveSyncedAt.IsZero() && time.Since(m.liveSyncedAt) < m.liveSyncTTL && m.cachedLiveIDs != nil
-	if cacheHit {
-		liveID = m.cachedLiveIDs[AdapterCodex]
-	}
-	m.mu.Unlock()
+	var cacheHit bool
+	m.withStateLock(func() {
+		cacheHit = m.liveSyncTTL > 0 && !m.liveSyncedAt.IsZero() && time.Since(m.liveSyncedAt) < m.liveSyncTTL && m.cachedLiveIDs != nil
+		if cacheHit {
+			liveID = m.cachedLiveIDs[AdapterCodex]
+		}
+	})
 
 	if !cacheHit {
 		if drv, hasCodex := m.Driver(AdapterCodex); hasCodex {
@@ -531,9 +590,8 @@ func (m *Manager) PrepareProbeRuntime(ctx context.Context, adapter string) (Prep
 	}
 
 	v := m.readVault()
-	m.mu.Lock()
-	activeID := m.cachedLiveIDs[adp]
-	m.mu.Unlock()
+	var activeID string
+	m.withStateLock(func() { activeID = m.cachedLiveIDs[adp] })
 	var selected *Account
 	for i := range v.Accounts {
 		a := &v.Accounts[i]

@@ -94,7 +94,7 @@ func (tr *turnRunner) dispatchAttemptEvent(st *attemptStreamState, ev runtime.Ev
 	case runtime.EventUsage:
 		return tr.handleUsageEvent(st, ev)
 	case runtime.EventError:
-		tr.errText = ev.Err
+		tr.setTurnErrorText(ev.Err)
 		return true
 	default:
 		return false
@@ -137,7 +137,7 @@ loop:
 					st.lastRetryErr = msg
 				}
 				if abortErr, shouldAbort := shouldAbortCLIRetry(ev); shouldAbort {
-					tr.errText = abortErr
+					tr.setTurnErrorText(abortErr)
 					tr.e.clearSlotHandle(tr.slot, handle)
 					if attemptCancel != nil {
 						attemptCancel()
@@ -192,25 +192,7 @@ func (tr *turnRunner) handleSessionInit(st *attemptStreamState, ev runtime.Event
 		}
 	}
 	now := time.Now().UTC()
-	if ev.SessionID != "" {
-		if ev.SessionID == tr.newSessID {
-			tr.seg.markSegSep() // re-announced: Claude starts another answer within the same turn
-		}
-		tr.newSessID = ev.SessionID
-		if ev.SessionID != tr.persistedSessID {
-			activeRoute := tr.activeRoute
-			if err := tr.e.store.UpsertAgentSession(context.Background(), store.AgentSession{
-				TopicID:      tr.task.topicID,
-				AgentID:      tr.agent.ID,
-				CLISessionID: ev.SessionID,
-				LastSeenSeq:  tr.sess.LastSeenSeq,
-				LastEffort:   tr.sessLastEffort,
-				Route:        &activeRoute,
-			}); err == nil {
-				tr.persistedSessID = ev.SessionID
-			}
-		}
-	}
+	tr.recordObservedSession(ev.SessionID)
 	if m := strings.TrimSpace(ev.Model); m != "" {
 		if tr.requestedModel == "" {
 			tr.requestedModel = m
@@ -220,7 +202,7 @@ func (tr *turnRunner) handleSessionInit(st *attemptStreamState, ev runtime.Event
 		}
 	}
 	if eff := strings.TrimSpace(ev.ReasoningEffort); eff != "" && (tr.effectiveEffort == "" || tr.effortSource == "default") {
-		tr.observedEffort = eff
+		tr.setObservedEffort(eff)
 	}
 	tr.publishLiveUsage(st.attemptUsage)
 	startedAt, _ := tr.e.updateSlotActivity(tr.slot, now, "")
@@ -256,7 +238,7 @@ func (tr *turnRunner) handleModelUpdate(st *attemptStreamState, ev runtime.Event
 		tr.reroutedFromEffort = fe
 	}
 	if eff := strings.TrimSpace(ev.ReasoningEffort); eff != "" {
-		tr.observedEffort = eff
+		tr.setObservedEffort(eff)
 		if tr.reroutedFromEffort == "" && tr.effectiveEffort != "" && tr.effortSource != "" && tr.effortSource != "default" && !strings.EqualFold(tr.effectiveEffort, eff) {
 			tr.reroutedFromEffort = tr.effectiveEffort
 		}

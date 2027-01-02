@@ -67,28 +67,6 @@ func atomicWriteJSON(path string, v any) error {
 	return procutil.WriteFileAtomic(path, b, 0o644)
 }
 
-func (m *Manager) saveAllLocked() error {
-	if err := atomicWriteJSON(m.configPath(), m.cfg); err != nil {
-		return err
-	}
-	if err := atomicWriteJSON(m.memoriesPath(), m.memories); err != nil {
-		return err
-	}
-	return atomicWriteJSON(m.loopsPath(), m.loops)
-}
-
-func (m *Manager) saveConfigLocked() error {
-	return atomicWriteJSON(m.configPath(), m.cfg)
-}
-
-func (m *Manager) saveMemoriesLocked() error {
-	return atomicWriteJSON(m.memoriesPath(), m.memories)
-}
-
-func (m *Manager) saveLoopsLocked() error {
-	return atomicWriteJSON(m.loopsPath(), m.loops)
-}
-
 func loadJSONFile[T any](path string, fallback T) T {
 	raw, err := os.ReadFile(path)
 	if err != nil || len(strings.TrimSpace(string(raw))) == 0 {

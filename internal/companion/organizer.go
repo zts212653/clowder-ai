@@ -11,7 +11,6 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
-	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
@@ -96,9 +95,9 @@ func (m *Manager) tick(ctx context.Context) {
 
 	m.mu.Lock()
 	cfg := m.cfg
-	loops := append([]OpenLoop{}, m.loops...)
-	pendingCaptures := countPendingCaptures(m.captures)
-	startedAt := m.startedAt
+	loops := m.cloneLoopsLocked()
+	pendingCaptures := m.pendingCaptureCountLocked()
+	_, startedAt := m.runtimeInfoLocked()
 	busy := m.organizing || now.Before(m.retryAfter)
 	hasBacklog := m.hasPendingBacklog
 	m.mu.Unlock()
@@ -338,20 +337,88 @@ func (m *Manager) beginOrganizeRun(manual bool) (organizeRunState, OrganizeResul
 	m.runLoopsUpdated = map[string]bool{}
 	m.runLoopsClosed = map[string]bool{}
 	m.runSentSay = false
+	version, startedAt := m.runtimeInfoLocked()
 	return organizeRunState{
 		start:     m.nowFn(),
-		version:   m.version,
-		startedAt: m.startedAt,
+		version:   version,
+		startedAt: startedAt,
 		cfg:       m.cfg,
-		mems:      append([]Memory{}, m.memories...),
-		loops:     append([]OpenLoop{}, m.loops...),
-		captures:  append([]Capture{}, m.captures...),
+		mems:      m.cloneMemoriesLocked(),
+		loops:     m.cloneLoopsLocked(),
+		captures:  m.cloneCapturesLocked(),
 	}, OrganizeResult{}, true
 }
 
 func (m *Manager) resetRetryBackoffLocked() {
 	m.retryAfter = time.Time{}
 	m.consecutiveFailures = 0
+}
+
+func (m *Manager) clearOrganizeErrorLocked() {
+	m.cfg.LastOrganizeError = ""
+	m.cfg.LastOrganizeErrorDetail = ""
+	m.resetRetryBackoffLocked()
+}
+
+func (m *Manager) isOrganizingLocked() bool {
+	return m.organizing
+}
+
+func (m *Manager) recordRunMemoryUpdatedLocked(id string) {
+	if !m.organizing {
+		return
+	}
+	if m.runUpdatedID == nil {
+		m.runUpdatedID = map[string]bool{}
+	}
+	m.runUpdatedID[id] = true
+}
+
+func (m *Manager) recordRunLoopAddedLocked() {
+	if m.organizing {
+		m.runLoopsAdded++
+	}
+}
+
+func (m *Manager) recordLoopRunChangeLocked(lp OpenLoop, prevStatus string) {
+	if !m.organizing {
+		return
+	}
+	if lp.Status == "done" && prevStatus != "done" {
+		if m.runLoopsClosed == nil {
+			m.runLoopsClosed = map[string]bool{}
+		}
+		m.runLoopsClosed[lp.ID] = true
+		delete(m.runLoopsUpdated, lp.ID)
+	} else if !m.runLoopsClosed[lp.ID] {
+		if m.runLoopsUpdated == nil {
+			m.runLoopsUpdated = map[string]bool{}
+		}
+		m.runLoopsUpdated[lp.ID] = true
+	}
+}
+
+func (m *Manager) recordRunProactiveSentLocked() {
+	if m.organizing {
+		m.runSentSay = true
+	}
+}
+
+// RecordAgentProfileUpdated records a member profile update performed by an agent
+// during an active organize pass so organize summaries accurately reflect profile writes.
+func (m *Manager) RecordAgentProfileUpdated(agentID string) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return
+	}
+	m.mu.Lock()
+	if m.organizing {
+		if m.runUpdatedProfileID == nil {
+			m.runUpdatedProfileID = map[string]bool{}
+		}
+		m.runUpdatedProfileID[agentID] = true
+	}
+	m.mu.Unlock()
 }
 
 func (m *Manager) scheduleRetryBackoffLocked(now time.Time, manual bool) (time.Duration, int) {
@@ -421,20 +488,20 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 		}
 	case !res.Skipped:
 		var (
-			nextCaptures  []Capture
-			digestedCount int
+			digestedCount   int
+			commitCaptures  = func() {}
+			rollbackCapture = func() {}
 		)
 		if len(digestedCaptureIDs) > 0 {
-			nextCaptures, digestedCount = m.prepareDigestedCapturesLocked(digestedCaptureIDs, now)
-			if digestedCount > 0 {
-				if err := atomicWriteJSON(m.capturesPath(), nextCaptures); err != nil {
-					persistErr := fmt.Errorf("保存见闻消化状态失败: %w", err)
-					_, logDetail, backoff, failures = m.recordOrganizeFailureLocked(loc, now, manual, persistErr)
-					*runErr = persistErr
-					*res = OrganizeResult{}
-					_ = m.saveConfigLocked()
-					break
-				}
+			var err error
+			digestedCount, commitCaptures, rollbackCapture, err = m.stageDigestedCapturesLocked(digestedCaptureIDs, now)
+			if err != nil {
+				persistErr := fmt.Errorf("保存见闻消化状态失败: %w", err)
+				_, logDetail, backoff, failures = m.recordOrganizeFailureLocked(loc, now, manual, persistErr)
+				*runErr = persistErr
+				*res = OrganizeResult{}
+				_ = m.saveConfigLocked()
+				break
 			}
 		}
 		nextCfg := m.cfg
@@ -453,18 +520,13 @@ func (m *Manager) finishOrganizeRun(ctx context.Context, manual bool, loc i18n.L
 		if err := atomicWriteJSON(m.configPath(), nextCfg); err != nil {
 			persistErr := fmt.Errorf("保存主猫整理状态失败: %w", err)
 			_, logDetail, backoff, failures = m.recordOrganizeFailureLocked(loc, now, manual, persistErr)
-			// Roll back captures disk state if config save failed while captures succeeded?
 			// Keeping captures pending in memory avoids silently dropping progress; attempt restore.
-			if digestedCount > 0 {
-				_ = atomicWriteJSON(m.capturesPath(), m.captures)
-			}
+			rollbackCapture()
 			*runErr = persistErr
 			*res = OrganizeResult{}
 			break
 		}
-		if digestedCount > 0 {
-			m.captures = nextCaptures
-		}
+		commitCaptures()
 		m.cfg = nextCfg
 		m.resetRetryBackoffLocked()
 		m.hasPendingBacklog = res.HasMore
@@ -574,49 +636,19 @@ func summarizeOrganizeInputs(deltaMsgs []store.RecentCrossTopicMessage, loopTopi
 	return len(topicSeen), latestEffective
 }
 
-// SetSocialPromptHook injects optional proactive Cat Social profile drafting instructions
-// into background organizer passes without coupling companion directly to internal/friends.
-func (m *Manager) SetSocialPromptHook(fn func(ctx context.Context, loc i18n.Locale) string) {
-	m.mu.Lock()
-	m.socialPromptFn = fn
-	m.mu.Unlock()
-}
-
-func (m *Manager) socialPromptHook() func(ctx context.Context, loc i18n.Locale) string {
+// ActiveOrganizeScope reports the exact input message IDs and lower time bound of
+// the currently running organizer session; the policy layer treats them as trusted evidence.
+func (m *Manager) ActiveOrganizeScope() (map[string]bool, time.Time, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.socialPromptFn
-}
-
-// MainAgentID returns the currently configured main companion agent ID, if available.
-func (m *Manager) MainAgentID(ctx context.Context) string {
-	if m == nil {
-		return ""
+	if !m.organizeScopeActive {
+		return nil, time.Time{}, false
 	}
-	if a, err := m.CheckMainAgentReady(ctx); err == nil {
-		return a.ID
+	ids := make(map[string]bool, len(m.organizeScopeMsgIDs))
+	for id := range m.organizeScopeMsgIDs {
+		ids[id] = true
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.cfg.MainAgentID
-}
-
-// SetSessionScanDirs overrides native CLI session directories (primarily for tests).
-func (m *Manager) SetSessionScanDirs(dirs runtime.SessionScanDirs) {
-	m.mu.Lock()
-	cp := dirs
-	m.sessionDirs = &cp
-	m.mu.Unlock()
-}
-
-func (m *Manager) resolveExternalCLIScanDirs() (runtime.SessionScanDirs, bool) {
-	m.mu.Lock()
-	override := m.sessionDirs
-	m.mu.Unlock()
-	if override == nil {
-		return runtime.SessionScanDirs{}, false
-	}
-	return *override, true
+	return ids, m.organizeScopeSince, true
 }
 
 func (m *Manager) enterOrganizeScope(msgIDs map[string]bool, since time.Time) func() {

@@ -191,12 +191,7 @@ func (seg *runSegment) rotateLocked(triggerMsgID string, meta *store.EventMeta, 
 
 	var startedAt, lastEventAt time.Time
 	if seg.slot != nil {
-		seg.eng.mu.Lock()
-		seg.slot.activeMsgID = newMsg.ID
-		seg.slot.liveTail = ""
-		startedAt = seg.slot.startedAt
-		lastEventAt = seg.slot.lastEventAt
-		seg.eng.mu.Unlock()
+		startedAt, lastEventAt = seg.eng.rotateSlotSegmentMsg(seg.slot, newMsg.ID)
 	}
 
 	seg.eng.broker.Publish(seg.topicID, SSEEvent{Type: "message_done", Data: sealed})

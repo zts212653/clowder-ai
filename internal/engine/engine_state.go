@@ -121,10 +121,28 @@ func (e *Engine) beginIngressDelegate(topic string) {
 	e.mu.Unlock()
 }
 
+func (e *Engine) isShuttingDownLocked() bool { return e.handover.shuttingDown }
+
+func (e *Engine) isDrainingLocked() bool { return e.handover.draining }
+
+func (e *Engine) isStoppingLocked() bool { return e.handover.shuttingDown || e.handover.draining }
+
+func (e *Engine) isStoppingOrResettingLocked() bool {
+	return e.handover.draining || e.handover.shuttingDown || e.handover.resetPending
+}
+
+func (e *Engine) isShuttingDownOrResettingLocked() bool {
+	return e.handover.shuttingDown || e.handover.resetPending
+}
+
+func (e *Engine) topicStopEpochLocked(topicID string) uint64 {
+	return e.slotCoord.topicStopEpoch[topicID]
+}
+
 func (e *Engine) isStopping() bool {
 	e.mu.Lock()
 	expired := e.expirePlannedRestartLocked(time.Now().UTC())
-	stopping := e.handover.shuttingDown || e.handover.draining
+	stopping := e.isStoppingLocked()
 	e.mu.Unlock()
 	if expired {
 		e.deleteExpiredPlannedRestartSetting()
@@ -134,14 +152,14 @@ func (e *Engine) isStopping() bool {
 
 func (e *Engine) isShuttingDown() bool {
 	e.mu.Lock()
-	shuttingDown := e.handover.shuttingDown
+	shuttingDown := e.isShuttingDownLocked()
 	e.mu.Unlock()
 	return shuttingDown
 }
 
 func (e *Engine) isStoppingOrResetting() bool {
 	e.mu.Lock()
-	stopping := e.handover.draining || e.handover.shuttingDown || e.handover.resetPending
+	stopping := e.isStoppingOrResettingLocked()
 	e.mu.Unlock()
 	return stopping
 }
@@ -200,16 +218,23 @@ func (e *Engine) topicHasBusyLocked(topicID, excludeAgentID string) bool {
 			return true
 		}
 	}
-	for k, list := range e.remoteSlots {
-		if k.topicID != topicID || len(list) == 0 {
-			continue
+	remoteBusy := false
+	e.forEachRemoteSlotLocked(func(k slotKey, _ []*remoteSlot) {
+		if k.topicID == topicID && !(excludeAgentID != "" && k.agentID == excludeAgentID) {
+			remoteBusy = true
 		}
-		if excludeAgentID != "" && k.agentID == excludeAgentID {
-			continue
-		}
+	})
+	return remoteBusy
+}
+
+func (e *Engine) hasSlotBusyOrQueued(topicID, agentID string) bool {
+	key := slotKey{topicID: topicID, agentID: agentID}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s := e.slots[key]; s != nil && (s.busy || len(s.queue) > 0) {
 		return true
 	}
-	return false
+	return e.hasRemoteSlotLocked(key)
 }
 
 func (e *Engine) topicHasBusy(topicID, excludeAgentID string) bool {
@@ -262,11 +287,11 @@ func (e *Engine) collectBusyTopicsLocked(topicIDs []string, skipTopicID, skipAge
 			add(k.topicID, "@"+k.agentID)
 		}
 	}
-	for k, list := range e.remoteSlots {
-		if want[k.topicID] && len(list) > 0 && !(k.topicID == skipTopicID && skipAgentID != "" && k.agentID == skipAgentID) {
+	e.forEachRemoteSlotLocked(func(k slotKey, _ []*remoteSlot) {
+		if want[k.topicID] && !(k.topicID == skipTopicID && skipAgentID != "" && k.agentID == skipAgentID) {
 			add(k.topicID, "@"+k.agentID)
 		}
-	}
+	})
 	for _, id := range topicIDs {
 		if e.slotCoord.pendingParallelFinals[id] > 0 {
 			add(id, "并行汇总")
@@ -303,7 +328,7 @@ func (e *Engine) claimArchiveOrCollectBusy(topicID string, targetIDs []string, f
 		key := slotKey{topicID: topicID, agentID: fromAgentID}
 		if s := e.slots[key]; s != nil && s.busy {
 			selfSlot = s
-		} else if len(e.remoteSlots[key]) > 0 {
+		} else if e.hasRemoteSlotLocked(key) {
 			return false, true, false, nil
 		}
 	}
@@ -386,7 +411,7 @@ func (e *Engine) appendQueuedTriggerIDs(topicID, agentID string, ids map[string]
 func (e *Engine) targetActiveWithStopEpoch(topicID, agentID string) (bool, uint64) {
 	key := slotKey{topicID: topicID, agentID: agentID}
 	e.mu.Lock()
-	active := (e.slots[key] != nil && e.slots[key].busy) || len(e.remoteSlots[key]) > 0
+	active := (e.slots[key] != nil && e.slots[key].busy) || e.hasRemoteSlotLocked(key)
 	stopEpoch := e.slotCoord.topicStopEpoch[topicID]
 	e.mu.Unlock()
 	return active, stopEpoch
@@ -411,7 +436,7 @@ func (e *Engine) queuePendingHandoffOnSlot(topicID, fromID string, incoming stor
 	key := slotKey{topicID: topicID, agentID: fromID}
 	s := e.slots[key]
 	if s == nil || !s.busy {
-		return slotHandoffOutcome{hasRemote: len(e.remoteSlots[key]) > 0, err: errNotInActiveTurn}
+		return slotHandoffOutcome{hasRemote: e.hasRemoteSlotLocked(key), err: errNotInActiveTurn}
 	}
 	if s.effectiveChannel() == store.ChannelDM && s.activeCrossTopicDM {
 		err := errors.New("跨话题私聊回合不能直接触发本话题公屏交接，请通过 peer send --topic <原话题ID> 回复对方")
@@ -475,6 +500,15 @@ func (e *Engine) bindSlotSegment(slot *agentSlot, msgID string, seg *runSegment)
 	slot.activeMsgID = msgID
 	slot.activeSeg = seg
 	e.mu.Unlock()
+}
+
+func (e *Engine) rotateSlotSegmentMsg(slot *agentSlot, msgID string) (startedAt, lastEventAt time.Time) {
+	e.mu.Lock()
+	slot.activeMsgID = msgID
+	slot.liveTail = ""
+	startedAt, lastEventAt = slot.startedAt, slot.lastEventAt
+	e.mu.Unlock()
+	return startedAt, lastEventAt
 }
 
 func (e *Engine) clearSlotSegment(slot *agentSlot, seg *runSegment) {
@@ -680,6 +714,58 @@ func (e *Engine) claimDelegatedPostCompletion(topicID, speakerID, replyMsgID, re
 	e.trackTaskLocked()
 	e.beginPendingDelegateLocked(topicID)
 	return true, false, nil
+}
+
+func (e *Engine) cancelAllWithReason(planned bool, _ string) {
+	now := time.Now().UTC()
+	var msgReason string
+	e.mu.Lock()
+	expired := e.expirePlannedRestartLocked(now)
+	isPlanned := planned || e.plannedRestart.active != nil
+	e.mu.Unlock()
+	if expired {
+		e.deleteExpiredPlannedRestartSetting()
+	}
+	if isPlanned {
+		msgReason = plannedRestartCancelMessage(e.resolvedLocale(context.Background()))
+	}
+	e.mu.Lock()
+	if !e.handover.shuttingDown {
+		e.handover.shuttingDown = true
+		e.plannedRestart.setShuttingDown = planned
+		if e.handover.shutdownCh != nil {
+			close(e.handover.shutdownCh)
+		}
+	} else if !planned {
+		e.plannedRestart.setShuttingDown = false
+	}
+	if planned {
+		if e.plannedRestart.active == nil {
+			e.plannedRestart.active = make(chan struct{})
+		}
+		if e.plannedRestart.expiresAt.IsZero() {
+			e.plannedRestart.expiresAt = now.Add(e.plannedRestart.ttl)
+		}
+	}
+	for _, s := range e.slots {
+		e.interruptQueueLocked(s)
+		if isPlanned && s.cancelReason == "" {
+			s.cancelReason = msgReason
+		}
+		if s.active != nil {
+			s.active()
+		}
+	}
+	e.cancelAllEndlessTimersLocked()
+	if !planned {
+		for _, up := range e.handover.upstreams {
+			if up != nil && up.cancel != nil {
+				up.cancel()
+			}
+		}
+	}
+	e.mu.Unlock()
+	e.stopAllTopicWakeTimers()
 }
 
 func (e *Engine) finalizeReconciledParallel(parentID, topicID, thenNotify string, hopDepth int, targets []string, outcomes map[string]store.MessageStatus, groupSuppress bool) {

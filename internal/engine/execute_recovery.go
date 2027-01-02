@@ -20,15 +20,14 @@ func (tr *turnRunner) handleStartError(runReqSessID string, runErr error) bool {
 	if tr.trySessionRebuild(runReqSessID, cls, "start", runErr.Error()) {
 		return true
 	}
-	tr.errText = runErr.Error()
+	tr.setTurnErrorText(runErr.Error())
 	if tr.tryQuotaFailover(cls) {
 		return true
 	}
 	if tr.tryTransientRetryAttempt(runReqSessID, cls, runErr.Error(), false) {
 		return true
 	}
-	tr.errPhase = "启动失败"
-	tr.finalCls = cls
+	tr.setTurnFailure("启动失败", "", cls)
 	return false
 }
 
@@ -102,13 +101,11 @@ func (tr *turnRunner) handleEmptyReplyGuard() bool {
 		return true
 	}
 
-	tr.errText = "模型未输出回复正文即提前结束回合"
-	tr.errPhase = "空回复异常"
-	tr.finalCls = ClassifiedError{
+	tr.setTurnFailure("空回复异常", "模型未输出回复正文即提前结束回合", ClassifiedError{
 		Kind:    ErrorKindTransient,
 		Summary: "模型空回复中断",
 		Hint:    "发送「继续」即可接着当前进度续跑",
-	}
+	})
 	return false
 }
 
@@ -237,7 +234,7 @@ func (tr *turnRunner) tryQuotaFailover(cls ClassifiedError) bool {
 
 func (tr *turnRunner) rebuildSessionFresh(phase, stepInput, detail string) {
 	tr.clearSessionBinding()
-	tr.requestedSessID, tr.newSessID, tr.persistedSessID, tr.sessLastEffort = "", "", "", ""
+	tr.resetSessionState(false)
 	tr.retriedFresh = true
 	tr.promptRes, tr.seenAtStart = tr.preparePrompt("")
 	tr.resetPrompt()
@@ -533,26 +530,6 @@ func formatRetryCountdown(stepInput string, remaining time.Duration) string {
 		ms = 1
 	}
 	return fmt.Sprintf("等待退避中，剩余 %dms 后自动%s…", ms, action)
-}
-
-func (tr *turnRunner) restoreSessionAfterZeroProgress(runReqSessID string) {
-	if tr.persistedSessID != runReqSessID {
-		if runReqSessID == "" {
-			_ = tr.e.store.ClearAgentSession(context.Background(), tr.task.topicID, tr.agent.ID)
-		} else {
-			_ = tr.e.store.UpsertAgentSession(context.Background(), store.AgentSession{
-				TopicID:      tr.task.topicID,
-				AgentID:      tr.agent.ID,
-				CLISessionID: runReqSessID,
-				LastSeenSeq:  tr.sess.LastSeenSeq,
-				LastEffort:   tr.sessLastEffort,
-				Route:        tr.sess.Route,
-			})
-		}
-		tr.persistedSessID = runReqSessID
-	}
-	tr.newSessID = runReqSessID
-	tr.requestedSessID = runReqSessID
 }
 
 func (tr *turnRunner) clearSessionBinding() {

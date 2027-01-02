@@ -52,7 +52,7 @@ func (e *Engine) attachBridge(ctx context.Context, slots []handoff.ActiveSlot, s
 	// Only needed to resolve relative paths in bridged tool events; absolute ones work without it.
 	topics, _ := e.store.ListWorktreeLiveTopicsByIDs(ctx, ids)
 	e.mu.Lock()
-	if e.handover.shuttingDown {
+	if e.isShuttingDownLocked() {
 		e.mu.Unlock()
 		if subCancel != nil {
 			subCancel()
@@ -275,7 +275,7 @@ func (e *Engine) removeUpstreamSlot(up *upstreamBridge, key slotKey, msgID strin
 		} else {
 			e.remoteSlots[key] = filtered
 		}
-		if e.handover.draining {
+		if e.isDrainingLocked() {
 			slotMsgID := msgID
 			if slotMsgID == "" {
 				slotMsgID = target.messageID
@@ -354,7 +354,7 @@ func (e *Engine) finishUpstreamDrain(up *upstreamBridge) {
 	for _, sl := range abandonedSlots {
 		if draining {
 			e.mu.Lock()
-			if e.handover.draining {
+			if e.isDrainingLocked() {
 				e.recordDrainedDuringHandoverLocked(sl.topicID, sl.agentID, sl.messageID, sl.channel, sl.returnToAgentID, false)
 			}
 			e.mu.Unlock()
@@ -682,17 +682,14 @@ func (e *Engine) cancelRemote(topicID, agentID string) bool {
 	e.mu.Lock()
 	seen := map[*handoff.BridgeClient]struct{}{}
 	var clients []*handoff.BridgeClient
-	for k, list := range e.remoteSlots {
+	for k := range e.remoteSlots {
 		if k.topicID != topicID || (agentID != "" && k.agentID != agentID) {
 			continue
 		}
-		for _, rs := range list {
-			if rs == nil || rs.client == nil {
-				continue
-			}
-			if _, ok := seen[rs.client]; !ok {
-				seen[rs.client] = struct{}{}
-				clients = append(clients, rs.client)
+		for _, bc := range e.remoteSlotClientsLocked(k) {
+			if _, ok := seen[bc]; !ok {
+				seen[bc] = struct{}{}
+				clients = append(clients, bc)
 			}
 		}
 	}
@@ -707,13 +704,7 @@ func (e *Engine) cancelRemote(topicID, agentID string) bool {
 func (e *Engine) tryQueueHandoffRemote(ctx context.Context, in QueueHandoffInput, fromID string) (QueueHandoffResult, bool, error) {
 	key := slotKey{topicID: strings.TrimSpace(in.TopicID), agentID: fromID}
 	e.mu.Lock()
-	list := e.remoteSlots[key]
-	clients := make([]*handoff.BridgeClient, 0, len(list))
-	for _, rs := range list {
-		if rs != nil && rs.client != nil {
-			clients = append(clients, rs.client)
-		}
-	}
+	clients := e.remoteSlotClientsLocked(key)
 	e.mu.Unlock()
 	if len(clients) == 0 {
 		return QueueHandoffResult{}, false, nil
@@ -729,13 +720,11 @@ func (e *Engine) tryQueueHandoffRemote(ctx context.Context, in QueueHandoffInput
 		Title:       in.Title,
 		Parallel:    in.Parallel,
 	}
-	var lastErr error
 	for _, bc := range clients {
 		callCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 		resp, err := bc.QueueHandoff(callCtx, req)
 		cancel()
 		if err != nil {
-			lastErr = err
 			continue
 		}
 		if resp.OK {
@@ -768,8 +757,44 @@ func (e *Engine) tryQueueHandoffRemote(ctx context.Context, in QueueHandoffInput
 			return QueueHandoffResult{}, true, errors.New(resp.Error)
 		}
 	}
-	if lastErr != nil {
-		return QueueHandoffResult{}, false, nil
-	}
 	return QueueHandoffResult{}, false, nil
+}
+
+func (e *Engine) hasRemoteSlotLocked(key slotKey) bool { return len(e.remoteSlots[key]) > 0 }
+
+func (e *Engine) forEachRemoteSlotLocked(fn func(slotKey, []*remoteSlot)) {
+	for k, list := range e.remoteSlots {
+		if len(list) > 0 {
+			fn(k, list)
+		}
+	}
+}
+
+func (e *Engine) remoteSlotClientsLocked(key slotKey) []*handoff.BridgeClient {
+	var out []*handoff.BridgeClient
+	for _, rs := range e.remoteSlots[key] {
+		if rs != nil && rs.client != nil {
+			out = append(out, rs.client)
+		}
+	}
+	return out
+}
+
+func (e *Engine) latestPublicRemoteMsgIDLocked(key slotKey) (string, bool) {
+	list := e.remoteSlots[key]
+	for i := len(list) - 1; i >= 0; i-- {
+		if rs := list[i]; rs != nil && normalizeChannel(rs.channel) == store.ChannelPublic {
+			return strings.TrimSpace(rs.messageID), true
+		}
+	}
+	return "", false
+}
+
+func (e *Engine) firstRemoteTurnInfoLocked(key slotKey) (string, store.MessageChannel, bool) {
+	for _, rs := range e.remoteSlots[key] {
+		if rs != nil {
+			return rs.messageID, normalizeChannel(rs.channel), true
+		}
+	}
+	return "", "", false
 }

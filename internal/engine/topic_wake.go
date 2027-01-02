@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -55,15 +56,16 @@ type topicWakeTimerEntry struct {
 }
 
 type engineTopicWakeState struct {
+	mu       sync.Mutex
 	timers   map[string]topicWakeTimerEntry
 	minDelay time.Duration
 	now      func() time.Time
 }
 
 func (e *Engine) topicWakeNow() time.Time {
-	e.mu.Lock()
+	e.topicWake.mu.Lock()
 	fn := e.topicWake.now
-	e.mu.Unlock()
+	e.topicWake.mu.Unlock()
 	if fn != nil {
 		return fn()
 	}
@@ -71,9 +73,9 @@ func (e *Engine) topicWakeNow() time.Time {
 }
 
 func (e *Engine) topicWakeMinDelay() time.Duration {
-	e.mu.Lock()
+	e.topicWake.mu.Lock()
 	d := e.topicWake.minDelay
-	e.mu.Unlock()
+	e.topicWake.mu.Unlock()
 	if d > 0 {
 		return d
 	}
@@ -82,10 +84,10 @@ func (e *Engine) topicWakeMinDelay() time.Duration {
 
 // SetTopicWakeConfigForTest overrides the minimum delay and clock for deterministic tests.
 func (e *Engine) SetTopicWakeConfigForTest(minDelay time.Duration, now func() time.Time) {
-	e.mu.Lock()
+	e.topicWake.mu.Lock()
 	e.topicWake.minDelay = minDelay
 	e.topicWake.now = now
-	e.mu.Unlock()
+	e.topicWake.mu.Unlock()
 }
 
 func formatTopicWakeStatusNote(wakeAt time.Time, loc i18n.Locale) string {
@@ -128,23 +130,25 @@ func (e *Engine) saveTopicWakesLocked(ctx context.Context, wakes map[string]Topi
 }
 
 func (e *Engine) stopTopicWakeTimer(topicID string) {
-	e.mu.Lock()
+	e.topicWake.mu.Lock()
 	if entry, ok := e.topicWake.timers[topicID]; ok {
 		if entry.timer != nil {
 			entry.timer.Stop()
 		}
 		delete(e.topicWake.timers, topicID)
 	}
-	e.mu.Unlock()
+	e.topicWake.mu.Unlock()
 }
 
-func (e *Engine) stopTopicWakeTimersLocked() {
+func (e *Engine) stopAllTopicWakeTimers() {
+	e.topicWake.mu.Lock()
 	for topicID, entry := range e.topicWake.timers {
 		if entry.timer != nil {
 			entry.timer.Stop()
 		}
 		delete(e.topicWake.timers, topicID)
 	}
+	e.topicWake.mu.Unlock()
 }
 
 func (e *Engine) armTopicWakeTimer(w TopicWake) {
@@ -152,16 +156,15 @@ func (e *Engine) armTopicWakeTimer(w TopicWake) {
 	if delay < 0 {
 		delay = 0
 	}
-	e.mu.Lock()
-	if e.handover.shuttingDown || e.handover.draining {
-		e.mu.Unlock()
+	stopEpoch, ok := e.activeStopEpoch(w.TopicID)
+	if !ok {
 		return
 	}
-	if prev, ok := e.topicWake.timers[w.TopicID]; ok && prev.timer != nil {
+	topicID, wakeID := w.TopicID, w.ID
+	e.topicWake.mu.Lock()
+	if prev, exists := e.topicWake.timers[topicID]; exists && prev.timer != nil {
 		prev.timer.Stop()
 	}
-	topicID, wakeID := w.TopicID, w.ID
-	stopEpoch := e.slotCoord.topicStopEpoch[topicID]
 	timer := time.AfterFunc(delay, func() {
 		e.fireTopicWake(topicID, wakeID, stopEpoch)
 	})
@@ -170,13 +173,25 @@ func (e *Engine) armTopicWakeTimer(w TopicWake) {
 		wakeAt: w.WakeAt,
 		timer:  timer,
 	}
-	e.mu.Unlock()
+	e.topicWake.mu.Unlock()
+	// Re-check stopping state after publishing the timer so a concurrent CancelAll/EnterDrainMode
+	// can never miss a timer armed across the lock handoff.
+	if e.isStopping() {
+		e.topicWake.mu.Lock()
+		if cur, exists := e.topicWake.timers[topicID]; exists && cur.id == wakeID {
+			if cur.timer != nil {
+				cur.timer.Stop()
+			}
+			delete(e.topicWake.timers, topicID)
+		}
+		e.topicWake.mu.Unlock()
+	}
 }
 
 func (e *Engine) pendingWakeStatusNote(topicID string) string {
-	e.mu.Lock()
+	e.topicWake.mu.Lock()
 	entry, ok := e.topicWake.timers[topicID]
-	e.mu.Unlock()
+	e.topicWake.mu.Unlock()
 	if !ok || entry.wakeAt.IsZero() {
 		return ""
 	}
@@ -412,11 +427,11 @@ func (e *Engine) fireTopicWake(topicID, wakeID string, stopEpoch uint64) {
 	_ = e.saveTopicWakesLocked(ctx, wakes)
 	e.topicWakeMu.Unlock()
 
-	e.mu.Lock()
+	e.topicWake.mu.Lock()
 	if entry, exists := e.topicWake.timers[topicID]; exists && entry.id == wakeID {
 		delete(e.topicWake.timers, topicID)
 	}
-	e.mu.Unlock()
+	e.topicWake.mu.Unlock()
 
 	if e.topicWakeCanceled(topicID, stopEpoch) {
 		return

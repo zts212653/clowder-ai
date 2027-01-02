@@ -214,6 +214,33 @@ func NewManager(vaultPath string) *Manager {
 	return m
 }
 
+func (m *Manager) withVaultLock(fn func()) {
+	m.vaultMu.Lock()
+	defer m.vaultMu.Unlock()
+	fn()
+}
+
+func (m *Manager) withVaultLockErr(fn func() error) error {
+	m.vaultMu.Lock()
+	defer m.vaultMu.Unlock()
+	return fn()
+}
+
+func (m *Manager) withStateLock(fn func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	fn()
+}
+
+func (m *Manager) isClosed() bool {
+	m.mu.Lock()
+	closed := m.closed
+	m.mu.Unlock()
+	return closed
+}
+
+func (m *Manager) isClosedLocked() bool { return m.closed }
+
 // Close cancels in-flight background quota probes and waits for them to exit so
 // vault files cannot be written after shutdown or handover.
 func (m *Manager) Close() {
@@ -685,7 +712,18 @@ func (m *Manager) quotaFor(id string) AccountQuota {
 
 func (m *Manager) quotaLocked(id string) AccountQuota { return m.quotas[id] }
 
+func (m *Manager) lookupQuotaLocked(id string) (AccountQuota, bool) {
+	q, ok := m.quotas[id]
+	return q, ok
+}
+
 func (m *Manager) setQuotaLocked(id string, q AccountQuota) { m.quotas[id] = q }
+
+func (m *Manager) deleteQuota(id string) {
+	m.mu.Lock()
+	delete(m.quotas, id)
+	m.mu.Unlock()
+}
 
 func (m *Manager) cloneQuotasLocked() map[string]AccountQuota {
 	out := make(map[string]AccountQuota, len(m.quotas))

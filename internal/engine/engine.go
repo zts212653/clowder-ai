@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -179,11 +178,22 @@ type accountLaunchState struct {
 	lastOwner slotKey
 }
 
-// engineSlotCoord groups per-topic stop-epoch, parallel-finalization counters, and
-// per-account launch stagger state guarded by Engine.mu.
+// engineSlotCoord groups per-topic stop-epoch and parallel-finalization counters
+// guarded by Engine.mu.
 type engineSlotCoord struct {
-	pendingParallelFinals   map[string]int
-	topicStopEpoch          map[string]uint64
+	pendingParallelFinals map[string]int
+	topicStopEpoch        map[string]uint64
+}
+
+// engineRuntimeConfig groups retry backoff, stall watchdog, and per-account launch stagger
+// settings under its own mutex (no shared invariants with Engine.slots or handover).
+type engineRuntimeConfig struct {
+	mu                      sync.Mutex
+	transientRetryDelays    []time.Duration
+	rateLimitRetryDelays    []time.Duration
+	rateLimitRetryDelaysSet bool
+	retryCountdownTick      time.Duration
+	stallCfg                turnStallConfig
 	accountLaunchStagger    time.Duration
 	accountLaunchStaggerSet bool
 	accountLaunchNext       map[accountLaunchKey]accountLaunchState
@@ -203,21 +213,17 @@ type Engine struct {
 	hooks          engineHooks
 	streams        engineStreamStore
 	topicDrain     engineTopicDrainLocks
+	runtimeCfg     engineRuntimeConfig
 
-	mu                      sync.Mutex
-	slots                   map[slotKey]*agentSlot
-	remoteSlots             map[slotKey][]*remoteSlot
-	handover                engineHandoverState
-	plannedRestart          enginePlannedRestartState
-	endless                 engineEndlessState
-	topicWake               engineTopicWakeState
-	slotCoord               engineSlotCoord
-	tasks                   engineTaskState
-	transientRetryDelays    []time.Duration
-	rateLimitRetryDelays    []time.Duration
-	rateLimitRetryDelaysSet bool
-	retryCountdownTick      time.Duration
-	stallCfg                turnStallConfig
+	mu             sync.Mutex
+	slots          map[slotKey]*agentSlot
+	remoteSlots    map[slotKey][]*remoteSlot
+	handover       engineHandoverState
+	plannedRestart enginePlannedRestartState
+	endless        engineEndlessState
+	topicWake      engineTopicWakeState
+	slotCoord      engineSlotCoord
+	tasks          engineTaskState
 
 	autoArchiveMu sync.Mutex
 	topicWakeMu   sync.Mutex
@@ -316,10 +322,14 @@ func New(st *store.Store, runners *runtime.Registry) *Engine {
 			ttl:     PlannedRestartTTL,
 			stagger: defaultPlannedRestartStagger,
 		},
-		transientRetryDelays: append([]time.Duration(nil), defaultTransientRetryDelays...),
-		rateLimitRetryDelays: append([]time.Duration(nil), defaultRateLimitRetryDelays...),
-		retryCountdownTick:   defaultRetryCountdownTick,
-		stallCfg:             defaultTurnStallConfig(),
+		runtimeCfg: engineRuntimeConfig{
+			transientRetryDelays: append([]time.Duration(nil), defaultTransientRetryDelays...),
+			rateLimitRetryDelays: append([]time.Duration(nil), defaultRateLimitRetryDelays...),
+			retryCountdownTick:   defaultRetryCountdownTick,
+			stallCfg:             defaultTurnStallConfig(),
+			accountLaunchStagger: defaultAccountLaunchStagger,
+			accountLaunchNext:    map[accountLaunchKey]accountLaunchState{},
+		},
 		endless: engineEndlessState{
 			tuning:          defaultEndlessTuning(),
 			timers:          map[string]endlessTimerEntry{},
@@ -333,8 +343,6 @@ func New(st *store.Store, runners *runtime.Registry) *Engine {
 		slotCoord: engineSlotCoord{
 			pendingParallelFinals: map[string]int{},
 			topicStopEpoch:        map[string]uint64{},
-			accountLaunchStagger:  defaultAccountLaunchStagger,
-			accountLaunchNext:     map[accountLaunchKey]accountLaunchState{},
 		},
 		streams: engineStreamStore{
 			bufs: map[string]*streamBuffer{},
@@ -351,72 +359,72 @@ func New(st *store.Store, runners *runtime.Registry) *Engine {
 // have not been overridden separately via SetRateLimitRetryDelays, they follow
 // this schedule so existing tests stay fast and deterministic.
 func (e *Engine) SetTransientRetryDelays(delays []time.Duration) {
-	e.mu.Lock()
-	e.transientRetryDelays = append([]time.Duration(nil), delays...)
-	if !e.rateLimitRetryDelaysSet {
-		e.rateLimitRetryDelays = append([]time.Duration(nil), delays...)
+	e.runtimeCfg.mu.Lock()
+	e.runtimeCfg.transientRetryDelays = append([]time.Duration(nil), delays...)
+	if !e.runtimeCfg.rateLimitRetryDelaysSet {
+		e.runtimeCfg.rateLimitRetryDelays = append([]time.Duration(nil), delays...)
 	}
-	e.mu.Unlock()
+	e.runtimeCfg.mu.Unlock()
 }
 
 func (e *Engine) getTransientRetryDelays() []time.Duration {
-	e.mu.Lock()
-	out := append([]time.Duration(nil), e.transientRetryDelays...)
-	e.mu.Unlock()
+	e.runtimeCfg.mu.Lock()
+	out := append([]time.Duration(nil), e.runtimeCfg.transientRetryDelays...)
+	e.runtimeCfg.mu.Unlock()
 	return out
 }
 
 // SetRateLimitRetryDelays overrides the bounded backoff schedule used specifically
 // for upstream QPM/RPM/429 rate-limit errors.
 func (e *Engine) SetRateLimitRetryDelays(delays []time.Duration) {
-	e.mu.Lock()
-	e.rateLimitRetryDelays = append([]time.Duration(nil), delays...)
-	e.rateLimitRetryDelaysSet = true
-	e.mu.Unlock()
+	e.runtimeCfg.mu.Lock()
+	e.runtimeCfg.rateLimitRetryDelays = append([]time.Duration(nil), delays...)
+	e.runtimeCfg.rateLimitRetryDelaysSet = true
+	e.runtimeCfg.mu.Unlock()
 }
 
 func (e *Engine) getRateLimitRetryDelays() []time.Duration {
-	e.mu.Lock()
-	out := append([]time.Duration(nil), e.rateLimitRetryDelays...)
-	e.mu.Unlock()
+	e.runtimeCfg.mu.Lock()
+	out := append([]time.Duration(nil), e.runtimeCfg.rateLimitRetryDelays...)
+	e.runtimeCfg.mu.Unlock()
 	return out
 }
 
 // SetAccountLaunchStagger overrides the minimum launch interval between turns
 // sharing the same (adapter, account). Passing <= 0 disables staggering.
 func (e *Engine) SetAccountLaunchStagger(d time.Duration) {
-	e.mu.Lock()
+	e.runtimeCfg.mu.Lock()
 	if d < 0 {
 		d = 0
 	}
-	e.slotCoord.accountLaunchStagger = d
-	e.slotCoord.accountLaunchStaggerSet = true
-	clear(e.slotCoord.accountLaunchNext)
-	e.mu.Unlock()
+	e.runtimeCfg.accountLaunchStagger = d
+	e.runtimeCfg.accountLaunchStaggerSet = true
+	clear(e.runtimeCfg.accountLaunchNext)
+	e.runtimeCfg.mu.Unlock()
 }
 
 // SetRetryCountdownTickForTest overrides the live countdown update interval emitted
 // during retry backoff (defaults to 1s).
 func (e *Engine) SetRetryCountdownTickForTest(d time.Duration) {
-	e.mu.Lock()
+	e.runtimeCfg.mu.Lock()
 	if d < 0 {
 		d = 0
 	}
-	e.retryCountdownTick = d
-	e.mu.Unlock()
+	e.runtimeCfg.retryCountdownTick = d
+	e.runtimeCfg.mu.Unlock()
 }
 
 func (e *Engine) getRetryCountdownTick() time.Duration {
-	e.mu.Lock()
-	d := e.retryCountdownTick
-	e.mu.Unlock()
+	e.runtimeCfg.mu.Lock()
+	d := e.runtimeCfg.retryCountdownTick
+	e.runtimeCfg.mu.Unlock()
 	return d
 }
 
 // SetTurnStallConfigForTest overrides the silent-turn watchdog thresholds and clock for deterministic tests.
 func (e *Engine) SetTurnStallConfigForTest(modelTimeout, toolTimeout, wakeGrace, wakeJump, checkInterval time.Duration, nowFn func() time.Time) {
-	e.mu.Lock()
-	e.stallCfg = turnStallConfig{
+	e.runtimeCfg.mu.Lock()
+	e.runtimeCfg.stallCfg = turnStallConfig{
 		modelTimeout:  modelTimeout,
 		toolTimeout:   toolTimeout,
 		wakeGrace:     wakeGrace,
@@ -424,13 +432,13 @@ func (e *Engine) SetTurnStallConfigForTest(modelTimeout, toolTimeout, wakeGrace,
 		checkInterval: checkInterval,
 		now:           nowFn,
 	}
-	e.mu.Unlock()
+	e.runtimeCfg.mu.Unlock()
 }
 
 func (e *Engine) getTurnStallConfig() turnStallConfig {
-	e.mu.Lock()
-	cfg := e.stallCfg
-	e.mu.Unlock()
+	e.runtimeCfg.mu.Lock()
+	cfg := e.runtimeCfg.stallCfg
+	e.runtimeCfg.mu.Unlock()
 	return cfg
 }
 
@@ -445,26 +453,26 @@ func (e *Engine) reserveAccountLaunchSlot(owner slotKey, adapter, accountID stri
 	if key.adapter == "" {
 		return 0
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if !e.slotCoord.accountLaunchStaggerSet && key.adapter == "mock" {
+	e.runtimeCfg.mu.Lock()
+	defer e.runtimeCfg.mu.Unlock()
+	if !e.runtimeCfg.accountLaunchStaggerSet && key.adapter == "mock" {
 		return 0
 	}
-	interval := e.slotCoord.accountLaunchStagger
+	interval := e.runtimeCfg.accountLaunchStagger
 	if interval <= 0 {
 		return 0
 	}
 	now := time.Now()
-	for k, st := range e.slotCoord.accountLaunchNext {
+	for k, st := range e.runtimeCfg.accountLaunchNext {
 		if !st.next.After(now) {
-			delete(e.slotCoord.accountLaunchNext, k)
+			delete(e.runtimeCfg.accountLaunchNext, k)
 		}
 	}
 	scheduled := now
-	if prev, ok := e.slotCoord.accountLaunchNext[key]; ok && prev.next.After(now) && prev.lastOwner != owner {
+	if prev, ok := e.runtimeCfg.accountLaunchNext[key]; ok && prev.next.After(now) && prev.lastOwner != owner {
 		scheduled = prev.next
 	}
-	e.slotCoord.accountLaunchNext[key] = accountLaunchState{
+	e.runtimeCfg.accountLaunchNext[key] = accountLaunchState{
 		next:      scheduled.Add(interval),
 		lastOwner: owner,
 	}
@@ -511,132 +519,9 @@ func (e *Engine) CancelAllForPlannedRestart(reason string) {
 	e.cancelAllWithReason(true, reason)
 }
 
-func (e *Engine) cancelAllWithReason(planned bool, _ string) {
-	now := time.Now().UTC()
-	var msgReason string
-	e.mu.Lock()
-	expired := e.expirePlannedRestartLocked(now)
-	isPlanned := planned || e.plannedRestart.active != nil
-	e.mu.Unlock()
-	if expired {
-		e.deleteExpiredPlannedRestartSetting()
-	}
-	if isPlanned {
-		msgReason = plannedRestartCancelMessage(e.resolvedLocale(context.Background()))
-	}
-
-	e.mu.Lock()
-	if !e.handover.shuttingDown {
-		e.handover.shuttingDown = true
-		e.plannedRestart.setShuttingDown = planned
-		if e.handover.shutdownCh != nil {
-			close(e.handover.shutdownCh)
-		}
-	} else if !planned {
-		e.plannedRestart.setShuttingDown = false
-	}
-	if planned {
-		if e.plannedRestart.active == nil {
-			e.plannedRestart.active = make(chan struct{})
-		}
-		if e.plannedRestart.expiresAt.IsZero() {
-			e.plannedRestart.expiresAt = now.Add(e.plannedRestart.ttl)
-		}
-	}
-	for _, s := range e.slots {
-		e.interruptQueueLocked(s)
-		if isPlanned && s.cancelReason == "" {
-			s.cancelReason = msgReason
-		}
-		if s.active != nil {
-			s.active()
-		}
-	}
-	e.cancelAllEndlessTimersLocked()
-	e.stopTopicWakeTimersLocked()
-	if !planned {
-		for _, up := range e.handover.upstreams {
-			if up != nil && up.cancel != nil {
-				up.cancel()
-			}
-		}
-	}
-	e.mu.Unlock()
-}
-
 func (e *Engine) ActiveAgents(topicID string) []string { return e.activeAgents(topicID, false) }
 
 func (e *Engine) ActivePublicAgents(topicID string) []string { return e.activeAgents(topicID, true) }
-
-func (e *Engine) activeAgents(topicID string, publicOnly bool) []string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	seen := map[string]struct{}{}
-	for k, s := range e.slots {
-		if k.topicID == topicID && s.busy && (!publicOnly || s.effectiveChannel() == store.ChannelPublic) {
-			seen[k.agentID] = struct{}{}
-		}
-	}
-	for k, list := range e.remoteSlots {
-		if k.topicID == topicID && len(list) > 0 && (!publicOnly || remoteSlotsPublic(list)) {
-			seen[k.agentID] = struct{}{}
-		}
-	}
-	out := make([]string, 0, len(seen))
-	for id := range seen {
-		out = append(out, id)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func remoteSlotsPublic(list []*remoteSlot) bool {
-	for _, rs := range list {
-		if rs != nil && normalizeChannel(rs.channel) == store.ChannelPublic {
-			return true
-		}
-	}
-	return false
-}
-
-// ActiveAgentsByTopic returns a snapshot of currently busy agent IDs grouped by topic ID.
-func (e *Engine) ActiveAgentsByTopic() map[string][]string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.activeAgentsByTopicLocked(false)
-}
-
-func (e *Engine) activeAgentsByTopicLocked(publicOnly bool) map[string][]string {
-	byTopic := map[string]map[string]struct{}{}
-	add := func(topicID, agentID string) {
-		set, ok := byTopic[topicID]
-		if !ok {
-			set = map[string]struct{}{}
-			byTopic[topicID] = set
-		}
-		set[agentID] = struct{}{}
-	}
-	for k, s := range e.slots {
-		if s.busy && (!publicOnly || s.effectiveChannel() == store.ChannelPublic) {
-			add(k.topicID, k.agentID)
-		}
-	}
-	for k, list := range e.remoteSlots {
-		if len(list) > 0 && (!publicOnly || remoteSlotsPublic(list)) {
-			add(k.topicID, k.agentID)
-		}
-	}
-	out := make(map[string][]string, len(byTopic))
-	for topicID, set := range byTopic {
-		ids := make([]string, 0, len(set))
-		for id := range set {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		out[topicID] = ids
-	}
-	return out
-}
 
 // ActiveAgentState exposes pure in-memory runtime telemetry for one active agent slot.
 // Reading this snapshot never mutates LastEventAt.
@@ -646,30 +531,6 @@ type ActiveAgentState struct {
 	Activity    string     `json:"activity,omitempty"`
 	StartedAt   time.Time  `json:"startedAt"`
 	LastEventAt *time.Time `json:"lastEventAt,omitempty"`
-}
-
-// ActiveAgentStates returns a read-only snapshot of active in-memory agent slots for topicID.
-func (e *Engine) ActiveAgentStates(topicID string) map[string]ActiveAgentState {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	out := map[string]ActiveAgentState{}
-	for k, s := range e.slots {
-		if k.topicID != topicID || !s.busy {
-			continue
-		}
-		st := ActiveAgentState{
-			AgentID:   k.agentID,
-			MessageID: s.activeMsgID,
-			Activity:  s.lastActivity,
-			StartedAt: s.startedAt,
-		}
-		if !s.lastEventAt.IsZero() {
-			ts := s.lastEventAt
-			st.LastEventAt = &ts
-		}
-		out[k.agentID] = st
-	}
-	return out
 }
 
 func (e *Engine) ArchiveTopic(ctx context.Context, topicID string) (store.Topic, error) {

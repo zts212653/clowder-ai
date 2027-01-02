@@ -265,6 +265,34 @@ func (fs *fileStore) setClosed(closed bool) {
 	fs.mu.Unlock()
 }
 
+func (fs *fileStore) read(fn func(st *FileState)) {
+	fs.mu.RLock()
+	defer fs.mu.RUnlock()
+	fn(&fs.state)
+}
+
+func (fs *fileStore) update(fn func(st *FileState) (save bool, err error)) error {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	if fs.closed {
+		return ErrManagerClosed
+	}
+	prev := fs.state
+	save, err := fn(&fs.state)
+	if err != nil {
+		fs.state = prev
+		return err
+	}
+	if !save {
+		return nil
+	}
+	if err := fs.saveLocked(); err != nil {
+		fs.state = prev
+		return err
+	}
+	return nil
+}
+
 func newFileStore(path string) (*fileStore, error) {
 	fs := &fileStore{path: path}
 	if err := fs.loadOrInit(); err != nil {
