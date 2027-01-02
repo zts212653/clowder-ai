@@ -318,6 +318,7 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 		IsAllowedHost:   isAllowedLocalHost,
 		IsAllowedOrigin: isAllowedRequestOrigin,
 	})
+	s.themeH.SetSourceResolver(s.resolveThemeSourceBytes)
 	s.queueH = queue.NewHandler(eng)
 	s.commonsH = commons.NewHandler(eng)
 	s.webSearchH = serverwebsearch.NewHandler(serverwebsearch.Deps{

@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
-import type { PluginInfo } from "./api";
-import { getActivePlugins, subscribeActivePlugins } from "./activePlugins";
-import { setWallpaperTheme } from "./wallpaperPrefs";
-import type { loadThemeSheet } from "./themeSheet";
+import type { PluginInfo } from "./api.ts";
+import { getActivePlugins, subscribeActivePlugins } from "./activePlugins.ts";
+import { setWallpaperTheme } from "./wallpaperPrefs.ts";
+import type { loadThemeSheet } from "./themeSheet.ts";
 
 const key = "clowder-appearance-plugin";
 const listeners = new Set<() => void>();
@@ -11,6 +11,53 @@ let state: State = {};
 let installed: Awaited<ReturnType<typeof loadThemeSheet>> | undefined;
 let request: AbortController | undefined;
 let synced = false;
+let tryOnSuspended = false;
+
+function reconcileAppearance() {
+  const wanted = synced ? state.pending ?? state.active?.id ?? state.unavailable?.id : read();
+  synced = true;
+  if (state.active && state.active.id !== wanted && !find(state.active.id)) {
+    detach();
+    remember();
+    update({ pending: state.pending });
+  }
+  if (wanted || state.failed || request) void selectAppearance(wanted);
+}
+
+export function setAppearanceTryOnSuspended(suspended: boolean) {
+  tryOnSuspended = suspended;
+  if (suspended) {
+    if (installed) {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== installed!.sheet);
+    }
+    return;
+  }
+  if (state.active && !find(state.active.id)) {
+    // Active theme was disabled/removed while try-on was open: drop stale sheet & preference,
+    // preserving a newer selection made in another window if any.
+    const saved = read();
+    const otherTabChoice = saved && saved !== state.active.id ? saved : undefined;
+    detach();
+    if (!otherTabChoice) remember();
+    update({});
+    if (otherTabChoice) void selectAppearance(otherTabChoice);
+    return;
+  }
+  if (installed && !document.adoptedStyleSheets.includes(installed.sheet)) {
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, installed.sheet];
+  }
+  if (state.active) {
+    document.documentElement.dataset.airTheme = state.active.id;
+  } else {
+    delete document.documentElement.dataset.airTheme;
+  }
+  if (synced) {
+    const saved = read();
+    if (saved !== (state.active?.id ?? null)) {
+      void selectAppearance(saved);
+    }
+  }
+}
 function subscribe(cb: () => void) {
   listeners.add(cb);
   return () => { listeners.delete(cb); };
@@ -110,16 +157,11 @@ export function initAppearance() {
   }
   // Wait for the first real plugin snapshot before inspecting a saved choice.
   subscribeActivePlugins(() => {
-    const wanted = synced ? state.pending ?? state.active?.id ?? state.unavailable?.id : read();
-    synced = true;
-    if (state.active && state.active.id !== wanted && !find(state.active.id)) {
-      detach();
-      remember();
-      update({ pending: state.pending });
-    }
-    if (wanted || state.failed || request) void selectAppearance(wanted);
+    if (tryOnSuspended) return;
+    reconcileAppearance();
   });
   window.addEventListener("storage", event => {
+    if (tryOnSuspended) return;
     if (synced && (event.key === key || event.key === null)) void selectAppearance(read());
   });
 }

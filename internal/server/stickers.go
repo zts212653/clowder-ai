@@ -12,11 +12,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
+	"github.com/meow-club/clowder-ai-air/internal/plugins"
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -411,6 +413,76 @@ func (s *Server) resolveStickerSourceFromAPIURL(r *http.Request, rawURL string) 
 	}
 
 	return "", "", http.StatusBadRequest, errors.New("仅支持收藏对话内的图片或表情")
+}
+
+// resolveThemeSourceBytes resolves an internal work version raw URL or attachment API URL
+// to its file bytes (bounded by plugins.ThemeUploadLimit). Never accepts arbitrary paths.
+func (s *Server) resolveThemeSourceBytes(r *http.Request, rawURL string) ([]byte, int, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return nil, http.StatusBadRequest, errors.New("缺少主题来源地址")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme != "" || u.Host != "" {
+		return nil, http.StatusBadRequest, errors.New("不支持的主题来源地址")
+	}
+	cleanPath := path.Clean(u.Path)
+	segs := strings.Split(strings.TrimPrefix(cleanPath, "/"), "/")
+
+	var filePath string
+	if len(segs) == 7 && segs[0] == "api" && segs[1] == "v1" && segs[2] == "works" && segs[4] == "versions" && segs[6] == "raw" {
+		worksRoot, werr := s.engineWorksRoot()
+		if werr != nil {
+			return nil, http.StatusServiceUnavailable, werr
+		}
+		workID, err1 := url.PathUnescape(segs[3])
+		verStr, err2 := url.PathUnescape(segs[5])
+		verNum, err3 := strconv.Atoi(strings.TrimSpace(verStr))
+		if err1 != nil || err2 != nil || err3 != nil || verNum <= 0 {
+			return nil, http.StatusBadRequest, errors.New("无效的作品版本地址")
+		}
+		_, ver, st, rerr := s.resolveWorkVersionByID(r.Context(), workID, verNum)
+		if rerr != nil {
+			return nil, st, rerr
+		}
+		if len(ver.Items) > 0 {
+			return nil, http.StatusUnprocessableEntity, errors.New("需要单个 ZIP 主题包")
+		}
+		resolved, rerr := procutil.ResolveWithinRoot(worksRoot, ver.StorageRelPath, procutil.ResolveRootOptions{RequireExisting: true})
+		if rerr != nil {
+			if errors.Is(rerr, os.ErrNotExist) {
+				return nil, http.StatusNotFound, errors.New("作品文件不存在")
+			}
+			return nil, http.StatusForbidden, errors.New("无效的作品路径")
+		}
+		filePath = resolved
+	} else {
+		fp, _, st, rerr := s.resolveStickerSourceFromAPIURL(r, rawURL)
+		if rerr != nil {
+			return nil, st, rerr
+		}
+		filePath = fp
+	}
+
+	f, err := os.Open(filePath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, http.StatusNotFound, errors.New("文件不存在")
+		}
+		return nil, http.StatusInternalServerError, err
+	}
+	defer f.Close()
+	if info, serr := f.Stat(); serr == nil && info.Size() > plugins.ThemeUploadLimit {
+		return nil, http.StatusRequestEntityTooLarge, plugins.ErrThemeSize
+	}
+	data, err := io.ReadAll(io.LimitReader(f, plugins.ThemeUploadLimit+1))
+	if err != nil {
+		return nil, http.StatusInternalServerError, err
+	}
+	if len(data) > plugins.ThemeUploadLimit {
+		return nil, http.StatusRequestEntityTooLarge, plugins.ErrThemeSize
+	}
+	return data, 0, nil
 }
 
 func (s *Server) handleGetStickerFile(w http.ResponseWriter, r *http.Request) {

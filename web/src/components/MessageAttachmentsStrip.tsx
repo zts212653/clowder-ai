@@ -20,9 +20,11 @@ import {
 import { relayClient } from "../lib/relayClient";
 import { appendImageWidthParam } from "../lib/topicImages";
 import { toast } from "../lib/toast";
+import { isThemePackageFileName } from "../lib/themeTryOn";
 import { useFileActions } from "../ui/FileContextMenu";
 import { FileTypeBadge } from "../ui/FileTypeIcon";
 import { RelayImage } from "../ui/RelayImage";
+import { ThemeAttachmentCard } from "./ThemeAttachmentCard";
 import "./MessageAttachmentsStrip.css";
 
 export function formatAttSize(n: number): string {
@@ -323,7 +325,7 @@ function UserAttachmentFiles({
             </span>
           </>
         );
-        return (
+        const cardNode = (
           <div
             key={card.key}
             className="msg-att-card"
@@ -412,6 +414,20 @@ function UserAttachmentFiles({
             </div>
           </div>
         );
+        const themeSourceUrl = card.attachment?.url?.trim();
+        if (themeSourceUrl && themeSourceUrl.startsWith("/api/v1/") && isThemePackageFileName(card.name)) {
+          return (
+            <ThemeAttachmentCard
+              key={card.key}
+              sourceUrl={themeSourceUrl}
+              fileName={card.name}
+              downloadHref={card.downloadHref}
+              sizeLabel={formatAttSize(card.attachment?.size ?? 0)}
+              fallback={cardNode}
+            />
+          );
+        }
+        return cardNode;
       })}
     </div>
   );

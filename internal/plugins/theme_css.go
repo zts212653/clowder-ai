@@ -20,10 +20,47 @@ var (
 	directAccent = regexp.MustCompile(`(?:^|;)\s*--blue\s*:\s*var\(\s*(--[a-zA-Z][a-zA-Z0-9_-]{0,63})\s*\)\s*(?:;|$)`)
 )
 
+type ThemePaletteSwatch struct {
+	Paper string `json:"paper,omitempty"`
+	Shell string `json:"shell,omitempty"`
+	Ink   string `json:"ink,omitempty"`
+	Blue  string `json:"blue,omitempty"`
+}
+
+type ThemeSwatches struct {
+	Light ThemePaletteSwatch `json:"light"`
+	Dark  ThemePaletteSwatch `json:"dark"`
+}
+
+func applySwatchDecls(dst *ThemePaletteSwatch, body string) {
+	for _, decl := range strings.Split(body, ";") {
+		colon := strings.IndexByte(decl, ':')
+		if colon <= 0 {
+			continue
+		}
+		key := strings.TrimSpace(decl[:colon])
+		val := strings.TrimSpace(decl[colon+1:])
+		if val == "" || strings.HasPrefix(strings.ToLower(val), "var(") {
+			continue
+		}
+		switch key {
+		case "--paper":
+			dst.Paper = val
+		case "--shell":
+			dst.Shell = val
+		case "--ink":
+			dst.Ink = val
+		case "--blue":
+			dst.Blue = val
+		}
+	}
+}
+
 type sheetInfo struct {
-	Text    string
-	Assets  []string
-	Aliases [2]string
+	Text     string
+	Assets   []string
+	Aliases  [2]string
+	Swatches ThemeSwatches
 }
 
 func themeRoot(id string) string { return `:root[data-air-theme="` + id + `"]` }
@@ -140,6 +177,12 @@ func scopeSheet(source, id, target string) (sheetInfo, error) {
 					if header == root && strings.Contains(body, ":") {
 						found = true
 					}
+					if header != root+`[data-theme="dark"]` {
+						applySwatchDecls(&result.Swatches.Light, body)
+					}
+					if header != root+`[data-theme="light"]` {
+						applySwatchDecls(&result.Swatches.Dark, body)
+					}
 					if m := directAccent.FindStringSubmatch(body); len(m) > 1 && m[1] != "--blue" {
 						if header != root+`[data-theme="dark"]` {
 							result.Aliases[0] = m[1]
@@ -173,6 +216,18 @@ type ThemeValues struct {
 
 var paletteKeys = []string{"shell", "canvas", "paper", "card", "subtle", "elevated", "ink", "ink-strong", "ink-2", "ink-3", "hairline", "blue", "blue-hover", "blue-solid", "blue-solid-hover", "blue-tint", "blue-on-solid"}
 var hexThemeColor = regexp.MustCompile(`^#[a-fA-F0-9]{6}([a-fA-F0-9]{2})?$`)
+
+// ThemePaletteKeys returns the ordered list of customizable color tokens (without leading "--").
+func ThemePaletteKeys() []string { return slices.Clone(paletteKeys) }
+
+// ThemeFontOptions returns supported preset font keywords.
+func ThemeFontOptions() []string { return []string{"system", "serif", "sans"} }
+
+// ThemeRadiusOptions returns supported preset radius keywords.
+func ThemeRadiusOptions() []string { return []string{"small", "medium", "large"} }
+
+// BuiltinThemeTemplates returns supported built-in template IDs for theme creation.
+func BuiltinThemeTemplates() []string { return []string{"minimal", "catcafe"} }
 
 // Keep the v1 declaration order stable: existing editor metadata verifies the exact suffix.
 var themeRadii = map[string]string{

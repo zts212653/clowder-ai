@@ -21,12 +21,18 @@ type AccessPolicy struct {
 
 // Handler serves local theme management endpoints with explicit narrow dependencies.
 type Handler struct {
-	plugins func() *plugins.Manager
-	access  AccessPolicy
+	plugins       func() *plugins.Manager
+	access        AccessPolicy
+	resolveSource func(r *http.Request, sourceURL string) ([]byte, int, error)
 }
 
 func NewHandler(pluginsFn func() *plugins.Manager, access AccessPolicy) *Handler {
 	return &Handler{plugins: pluginsFn, access: access}
+}
+
+// SetSourceResolver wires internal work/attachment URL byte resolution for inspect-source and import-source.
+func (h *Handler) SetSourceResolver(fn func(r *http.Request, sourceURL string) ([]byte, int, error)) {
+	h.resolveSource = fn
 }
 
 func (h *Handler) allowAccess(r *http.Request) bool {
@@ -70,7 +76,7 @@ func readUpload(w http.ResponseWriter, r *http.Request) (map[string][]byte, erro
 		switch key {
 		case "file":
 			limit = plugins.ThemeUploadLimit
-		case "mode", "name":
+		case "mode", "name", "targetRevision":
 			limit = 1024
 		default:
 			return nil, bad
@@ -157,6 +163,13 @@ func (h *Handler) HandleTheme(w http.ResponseWriter, r *http.Request) {
 		read = r.Pattern == "POST /api/v1/themes/inspect"
 		if read {
 			v, err = pm.InspectTheme(fields["file"])
+		} else if string(fields["mode"]) == "update" {
+			targetRev := strings.TrimSpace(string(fields["targetRevision"]))
+			if targetRev == "" {
+				httpx.WriteErr(w, http.StatusPreconditionRequired, plugins.ErrThemeChanged)
+				return
+			}
+			v, err = pm.UpdateThemeFromZip(fields["file"], match, targetRev)
 		} else {
 			v, err = pm.ImportTheme(fields["file"], match, string(fields["mode"]), string(fields["name"]))
 		}
@@ -191,4 +204,95 @@ func (h *Handler) HandleTheme(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusOK
 	}
 	httpx.WriteJSON(w, status, map[string]any{"id": v.Manifest.ID, "name": v.Manifest.Name, "etag": v.Revision, "plugins": list, "revision": rev})
+}
+
+type sourceRequest struct {
+	SourceURL      string `json:"sourceUrl"`
+	Mode           string `json:"mode,omitempty"`
+	Name           string `json:"name,omitempty"`
+	TargetRevision string `json:"targetRevision,omitempty"`
+}
+
+// HandleThemeSource inspects or imports a theme ZIP directly from a validated internal
+// work version or attachment API URL (no browser re-upload or arbitrary filesystem access).
+func (h *Handler) HandleThemeSource(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	isImport := r.Pattern == "POST /api/v1/themes/import-source"
+	if isImport {
+		if !h.allowAccess(r) {
+			httpx.WriteErr(w, http.StatusForbidden, errors.New("仅限本机外观设置"))
+			return
+		}
+	} else {
+		if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			httpx.WriteErr(w, http.StatusForbidden, errors.New("禁止跨站请求"))
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" && h.access.IsAllowedOrigin != nil && !h.access.IsAllowedOrigin(origin, r.Host) {
+			httpx.WriteErr(w, http.StatusForbidden, errors.New("禁止跨源请求"))
+			return
+		}
+	}
+	var pm *plugins.Manager
+	if h.plugins != nil {
+		pm = h.plugins()
+	}
+	if pm == nil || h.resolveSource == nil {
+		httpx.WriteErr(w, http.StatusServiceUnavailable, errors.New("theme source service unavailable"))
+		return
+	}
+	match := r.Header.Get("If-Match")
+	if isImport && match == "" {
+		httpx.WriteErr(w, http.StatusPreconditionRequired, plugins.ErrThemeChanged)
+		return
+	}
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+		httpx.WriteErr(w, http.StatusUnsupportedMediaType, errors.New("需要 JSON 参数"))
+		return
+	}
+	var req sourceRequest
+	if err := httpx.DecodeStrictJSONWithLimit(r, &req, 16<<10); err != nil {
+		writeThemeError(w, err)
+		return
+	}
+	data, status, err := h.resolveSource(r, req.SourceURL)
+	if err != nil {
+		if status == 0 {
+			status = http.StatusBadRequest
+		}
+		httpx.WriteErr(w, status, err)
+		return
+	}
+	if !isImport {
+		v, verr := pm.InspectTheme(data)
+		if verr != nil {
+			writeThemeError(w, verr)
+			return
+		}
+		w.Header().Set("ETag", v.Revision)
+		httpx.WriteJSON(w, http.StatusOK, v)
+		return
+	}
+	var v plugins.ThemePreview
+	var ierr error
+	if req.Mode == "update" {
+		if strings.TrimSpace(req.TargetRevision) == "" {
+			httpx.WriteErr(w, http.StatusPreconditionRequired, plugins.ErrThemeChanged)
+			return
+		}
+		v, ierr = pm.UpdateThemeFromZip(data, match, req.TargetRevision)
+	} else {
+		v, ierr = pm.ImportTheme(data, match, req.Mode, req.Name)
+	}
+	if ierr != nil {
+		writeThemeError(w, ierr)
+		return
+	}
+	w.Header().Set("ETag", v.Revision)
+	list, rev := pm.ListSnapshot()
+	statusCode := http.StatusCreated
+	if req.Mode == "update" {
+		statusCode = http.StatusOK
+	}
+	httpx.WriteJSON(w, statusCode, map[string]any{"id": v.Manifest.ID, "name": v.Manifest.Name, "etag": v.Revision, "plugins": list, "revision": rev})
 }

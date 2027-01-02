@@ -36,6 +36,8 @@ import {
 } from "./works/workFormat";
 import { WorkGallery } from "./works/WorkGallery";
 import { WorkPreviewHeader } from "./works/WorkPreviewHeader";
+import { WorkThemePreview } from "./works/WorkThemePreview";
+import { isThemePackageFileName } from "../lib/themeTryOn";
 import { workQuote } from "../lib/works";
 import { SelectionQuotePopover } from "../ui/SelectionQuotePopover";
 import { ViewerFindBar, ViewerFindButton, useViewerFind } from "../ui/ViewerFindBar";
@@ -245,10 +247,25 @@ function WorkPreviewStageContent(p: WorkPreviewStageContentProps) {
   const { L } = useI18n();
   const { work, activeVer, rawUrl, htmlMode, isHtmlPreview, data, fit } = p;
   const { activeKind, docKind, provider, shouldProbeHtml, textContent, textLoading } = data;
+  const [invalidThemeKey, setInvalidThemeKey] = useState<string | null>(null);
   const verKind = activeKind ?? work.kind;
+  const themeKey = `${work.id}:${activeVer.version}:${activeVer.fileName}`;
+  const handleInvalidTheme = useCallback(() => setInvalidThemeKey(themeKey), [themeKey]);
+  const showThemePreview =
+    isThemePackageFileName(activeVer.fileName) && invalidThemeKey !== themeKey;
   if (activeVer.items && activeVer.items.length > 1) {
     return <WorkGallery key={`${work.id}:${activeVer.version}`} workId={work.id}
       version={activeVer} items={activeVer.items} hostId={data.hostId} />;
+  }
+  if (showThemePreview) {
+    return (
+      <WorkThemePreview
+        key={themeKey}
+        sourceUrl={workVersionRawUrl(work.id, activeVer.version)}
+        fileName={activeVer.fileName}
+        onInvalid={handleInvalidTheme}
+      />
+    );
   }
 
   return (
