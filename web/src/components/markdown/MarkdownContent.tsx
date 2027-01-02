@@ -318,7 +318,7 @@ function createMarkdownComponents(
       if (alert) {
         const Icon = ALERT_ICONS[alert.kind];
         return (
-          <div className={`md-alert is-${alert.kind}`}>
+          <div className={`md-alert is-${alert.kind}`} data-alert-kind={alert.kind}>
             <div className="md-alert-title">
               <Icon size={13.5} />
               <span>{getAlertLabel(alert.kind, ctxRef.current.L)}</span>

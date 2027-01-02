@@ -435,12 +435,14 @@ export function renderInlineCodeNode(
             `打开作品 ${workRef.slug}${verText ? ` (${verText})` : ""}`,
             `Open work ${workRef.slug}${verText ? ` (${verText})` : ""}`,
           );
+      const workCopyText = verText ? `${label} ${verText}` : label;
       if (ctx.onOpenWork) {
         return (
           <button
             type="button"
             className="md-work-ref"
             title={tip}
+            data-copy-text={workCopyText}
             onClick={() => ctx.onOpenWork?.(matchedWork?.id ?? workRef.slug, workRef.version)}
           >
             <WorkRefKindIcon work={matchedWork} />
@@ -450,7 +452,7 @@ export function renderInlineCodeNode(
         );
       }
       return (
-        <span className="md-work-ref is-static" title={workRef.raw}>
+        <span className="md-work-ref is-static" title={workRef.raw} data-copy-text={workCopyText}>
           <WorkRefKindIcon work={matchedWork} />
           <span className="md-work-ref-label">{label}</span>
           {verText && <span className="md-work-ref-ver">{verText}</span>}

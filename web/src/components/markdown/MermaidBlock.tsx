@@ -285,7 +285,7 @@ export const MermaidBlock = memo(function MermaidBlock({ code, streaming = false
   const showingPreview = !streaming && mode === "preview" && Boolean(svg) && !error;
 
   return (
-    <div className="md-rich-block">
+    <div className="md-rich-block" data-code-lang="mermaid">
       <MermaidBlockHeader
         streaming={streaming}
         hasSvg={Boolean(svg)}

@@ -7,6 +7,7 @@ import {
 } from "../src/components/markdown/tableSerialize.ts";
 import {
   extractCleanElementText,
+  extractCleanSelectionPayloadIfSpecial,
   extractCleanSelectionTextIfSpecial,
   installRichCopyHandler,
   readCleanSelectionText,
@@ -19,6 +20,8 @@ interface FakeNode {
   tagName?: string;
   classes?: string[];
   attrs?: Record<string, string>;
+  checked?: boolean;
+  style?: { textAlign?: string };
   parentElement: FakeNode | null;
   firstChild: FakeNode | null;
   nextSibling: FakeNode | null;
@@ -100,11 +103,17 @@ function queryAll(root: FakeNode, sel: string, out: FakeNode[] = []): FakeNode[]
   return out;
 }
 
-function el(tagName: string, opts: { classes?: string[]; attrs?: Record<string, string> } = {}, children: FakeNode[] = []): FakeNode {
+function el(
+  tagName: string,
+  opts: { classes?: string[]; attrs?: Record<string, string>; checked?: boolean; textAlign?: string } = {},
+  children: FakeNode[] = [],
+): FakeNode {
   const classes = opts.classes ?? [];
   const attrs = opts.attrs ?? {};
   const node: FakeNode = {
     nodeType: 1, tagName: tagName.toUpperCase(), classes, attrs,
+    checked: opts.checked,
+    style: opts.textAlign ? { textAlign: opts.textAlign } : undefined,
     parentElement: null, firstChild: children[0] ?? null, nextSibling: null,
     children: children.filter((c) => c.nodeType === 1),
     classList: { contains: (cls) => classes.includes(cls) },
@@ -179,51 +188,140 @@ test("KaTeX inline, display, multiline, and missing-annotation fallback serializ
   assert.equal(serializeCleanDomText(noAnnotation as unknown as Node), "O(K²)");
 });
 
-test("strips UI chrome and restores mentions, mode chips, emotes, code blocks, and tables", () => {
+test("lists, task checkboxes, fenced code blocks, blockquotes, alerts, chips, and chrome stripping", () => {
   const richDoc = frag([
     el("p", {}, [
       el("span", { classes: ["md-mention-chip"], attrs: { "data-copy-text": "@斑斑" } }, [
         el("span", { classes: ["agent-avatar-wrap"] }, [textNode("斑")]),
         el("span", {}, [textNode("斑斑")]),
       ]),
-      textNode(" 看下 "),
-      el("span", { classes: ["md-mode-chip"], attrs: { "data-copy-text": "#execute" } }, [
-        el("svg", {}, [textNode("icon")]),
-        el("span", {}, [textNode("串行执行")]),
+      textNode(" 看 "),
+      el("button", { classes: ["md-work-ref"], attrs: { "data-copy-text": "实验报告 v2" } }, [
+        el("span", {}, [textNode("实验报告")]),
+        el("span", {}, [textNode("v2")]),
       ]),
       textNode(" "),
       el("img", { classes: ["md-cat-emote"], attrs: { alt: "[猫笑]" } }),
+      el("a", { attrs: { "data-footnote-backref": "" } }, [textNode("↩")]),
     ]),
-    el("div", { classes: ["md-code-block"] }, [
+    el("ul", { classes: ["contains-task-list"] }, [
+      el("li", { classes: ["task-list-item"] }, [
+        el("input", { attrs: { type: "checkbox" }, checked: true }),
+        textNode(" 已完成"),
+        el("ol", { attrs: { start: "3" } }, [
+          el("li", {}, [textNode("子步三")]),
+          el("li", {}, [textNode("子步四")]),
+        ]),
+      ]),
+      el("li", { classes: ["task-list-item"] }, [
+        el("input", { attrs: { type: "checkbox" }, checked: false }),
+        textNode(" 待办"),
+      ]),
+    ]),
+    el("div", { classes: ["md-code-block"], attrs: { "data-code-lang": "python" } }, [
       el("div", { classes: ["md-block-head"] }, [el("span", { classes: ["md-block-lang"] }, [textNode("python")]), el("button", {}, [textNode("复制")])]),
-      el("div", { classes: ["md-code-scroll"] }, [el("pre", { classes: ["md-code-pre"] }, [el("code", {}, [textNode("  x = 1\n  y = 2")])])]),
+      el("div", { classes: ["md-code-scroll"] }, [el("pre", { classes: ["md-code-pre"] }, [el("code", {}, [textNode("  x = ```1```\n  y = 2")])])]),
       el("button", { classes: ["md-code-fold-btn"] }, [textNode("展开全部 40 行")]),
+    ]),
+    el("div", { classes: ["md-rich-block"], attrs: { "data-code-lang": "mermaid" } }, [
+      el("div", { classes: ["md-block-head"] }, [textNode("Mermaid 复制")]),
+      el("div", { classes: ["md-mermaid-canvas"] }, [el("svg", {}, [textNode("DiagramNoise")])]),
+    ]),
+    el("blockquote", {}, [el("p", {}, [textNode("引用一句")])]),
+    el("div", { classes: ["md-alert", "is-warning"], attrs: { "data-alert-kind": "warning" } }, [
+      el("div", { classes: ["md-alert-title"] }, [textNode("注意")]),
+      el("div", { classes: ["md-alert-body"] }, [el("p", {}, [textNode("高风险操作")])]),
     ]),
     el("div", { classes: ["md-file-line"] }, [
       el("button", { classes: ["md-file-ln"] }, [textNode("12")]),
-      el("span", { classes: ["md-file-code"] }, [textNode("  return x + y;")]),
+      el("span", { classes: ["md-file-code"] }, [textNode("  return x;")]),
     ]),
-    el("div", { classes: ["md-file-truncated"] }, [textNode("已截取前 500 行")]),
     el("details", {}, [el("summary", {}, [textNode("属性 · 2")]), el("div", {}, [textNode("隐藏字段")])]),
     el("h2", { classes: ["sr-only"] }, [textNode("Footnotes")]),
   ]);
+
   assert.equal(
     serializeCleanDomText(richDoc as unknown as Node),
-    "@斑斑 看下 #execute [猫笑]\n\n  x = 1\n  y = 2\n\n  return x + y;\n属性 · 2",
+    [
+      "@斑斑 看 实验报告 v2 [猫笑]",
+      "",
+      "- [x] 已完成",
+      "  3. 子步三",
+      "  4. 子步四",
+      "- [ ] 待办",
+      "",
+      "````python",
+      "  x = ```1```",
+      "  y = 2",
+      "````",
+      "",
+      "> 引用一句",
+      "",
+      "> [!WARNING]",
+      "> 高风险操作",
+      "",
+      "  return x;",
+      "属性 · 2",
+    ].join("\n"),
+  );
+});
+
+test("table copying formats Markdown for full/partial selections, escapes pipes/breaks, and skips single-cell plain text", () => {
+  const fullTable = el("div", { classes: ["md-table-outer"] }, [
+    el("div", { classes: ["md-table-sticky-bar"] }, [el("div", { classes: ["md-table-actions"] }, [textNode("复制 展开")])]),
+    el("div", { classes: ["md-table-wrap"] }, [
+      el("table", {}, [
+        el("thead", {}, [el("tr", {}, [
+          el("th", { textAlign: "left" }, [textNode("算子")]),
+          el("th", { textAlign: "center" }, [textNode("备注")]),
+          el("th", { textAlign: "right" }, [textNode("复杂度")]),
+        ])]),
+        el("tbody", {}, [el("tr", {}, [
+          el("td", {}, [textNode("A|B"), el("br"), textNode("Line2")]),
+          el("td", {}, []),
+          el("td", {}, [katexInline("O(K^2)")]),
+        ])]),
+      ]),
+    ]),
+  ]);
+
+  assert.equal(
+    serializeCleanDomText(fullTable as unknown as Node),
+    "| 算子 | 备注 | 复杂度 |\n| :--- | :---: | ---: |\n| A\\|B<br>Line2 |  | $O(K^2)$ |",
   );
 
-  const table = el("table", {}, [
-    el("thead", {}, [el("tr", {}, [el("th", {}, [textNode("算子")]), el("th", {}, [textNode("备注")]), el("th", {}, [textNode("复杂度")])])]),
-    el("tbody", {}, [el("tr", {}, [el("td", {}, [textNode("Vector")]), el("td", {}, []), el("td", {}, [katexInline("O(K^2)")])])]),
+  // Fragment cloned from partial drag across thead + tbody without outer <table> wrapper
+  const headlessFrag = frag([
+    el("thead", {}, [el("tr", {}, [el("th", {}, [textNode("路径")]), el("th", {}, [textNode("复杂度")])])]),
+    el("tbody", {}, [el("tr", {}, [el("td", {}, [textNode("Vector")]), el("td", {}, [katexInline("O(K^2)")])])]),
   ]);
-  const extracted = extractTableFromElement(table as unknown as HTMLTableElement);
-  assert.deepEqual(extracted.rows, [["Vector", "", "$O(K^2)$"]]);
-  assert.equal(serializeTableMarkdown(extracted), "| 算子 | 备注 | 复杂度 |\n| --- | --- | --- |\n| Vector |  | $O(K^2)$ |");
-  assert.equal(serializeTableTsv(extracted), "算子\t备注\t复杂度\nVector\t\t$O(K^2)$");
+  assert.equal(
+    serializeCleanDomText(headlessFrag as unknown as Node),
+    "| 路径 | 复杂度 |\n| --- | --- |\n| Vector | $O(K^2)$ |",
+  );
+
+  // Partial body-only rows (no header -> no synthetic separator row)
+  const bodyRowsFrag = frag([
+    el("tr", {}, [el("td", {}, [textNode("Vector")]), el("td", {}, [textNode("慢")])]),
+    el("tr", {}, [el("td", {}, [textNode("Matrix")]), el("td", {}, [textNode("快")])]),
+  ]);
+  assert.equal(
+    serializeCleanDomText(bodyRowsFrag as unknown as Node),
+    "| Vector | 慢 |\n| Matrix | 快 |",
+  );
+
+  // Single cell fragment stays plain text (never wrapped in `| ... |`)
+  assert.equal(serializeCleanDomText(frag([el("td", {}, [textNode("Vector")])]) as unknown as Node), "Vector");
+
+  // tableSerialize.ts toolbar copy button parity
+  const tblEl = fullTable.querySelector!("table")!;
+  const extracted = extractTableFromElement(tblEl as unknown as HTMLTableElement);
+  assert.equal(serializeTableMarkdown(extracted), "| 算子 | 备注 | 复杂度 |\n| :--- | :---: | ---: |\n| A\\|B Line2 |  | $O(K^2)$ |");
+  assert.equal(serializeTableTsv(extracted), "算子\t备注\t复杂度\nA|B Line2\t\t$O(K^2)$");
   assert.equal(extractCleanElementText(el("span", {}, [textNode("plain")]) as unknown as Element), "plain");
 });
 
-test("selection range expansion, boundary guard, editable bypass, and document copy listener", () => {
+test("selection cleaning, partial <ol> numbering, dual plain+HTML table copy, and editable/plain pass-through", () => {
   const savedRange = (globalThis as Record<string, unknown>).Range;
   (globalThis as Record<string, unknown>).Range = { START_TO_START: 0, END_TO_END: 2 };
   const listeners = new Set<(e: ClipboardEvent) => void>();
@@ -252,14 +350,14 @@ test("selection range expansion, boundary guard, editable bypass, and document c
     ({ isCollapsed: false, rangeCount: 1, getRangeAt: () => range, toString: () => raw }) as unknown as Selection;
 
   try {
-    // Plain selection -> native pass-through
+    // 1. Plain selection -> native pass-through
     const plainLeaf = textNode("hello");
     plainLeaf.ownerDocument = doc;
     const plainSel = asSel({ ...mkRange(0, 5), startContainer: plainLeaf, endContainer: plainLeaf, commonAncestorContainer: plainLeaf, _fragment: frag([textNode("hello")]) }, "hello");
     assert.equal(extractCleanSelectionTextIfSpecial(plainSel), null);
     assert.equal(readCleanSelectionText(plainSel), "hello");
 
-    // Partial selection inside display math -> expands cloned range to full display formula
+    // 2. Partial selection inside display math -> expands cloned range to full display formula
     const mathEl = el("span", { classes: ["katex-display"], attrs: { "data-s": "0", "data-e": "10" } }, [katexInline("O(K^2)")]);
     const leaf = mathEl.querySelector!(".katex-html")!.firstChild!;
     leaf.ownerDocument = doc;
@@ -275,7 +373,7 @@ test("selection range expansion, boundary guard, editable bypass, and document c
     assert.equal(readCleanSelectionText(mathSel), "$$O(K^2)$$");
     assert.equal(expandedStart, mathEl);
 
-    // Selection starting at exact trailing boundary of math does NOT pull formula in
+    // 3. Selection starting at exact trailing boundary of math does NOT pull formula in
     const afterLeaf = textNode(" 后文");
     afterLeaf.ownerDocument = doc;
     let edgePulled = false;
@@ -286,12 +384,50 @@ test("selection range expansion, boundary guard, editable bypass, and document c
     assert.equal(extractCleanSelectionTextIfSpecial(edgeSel), null);
     assert.equal(edgePulled, false);
 
-    // Editable input bypass
+    // 4. Partial <ol> drag starting at item 2 keeps real numbering (2., 3.)
+    const li1 = el("li", {}, [textNode("第一步")]);
+    const li2 = el("li", {}, [textNode("第二步")]);
+    const li3 = el("li", {}, [textNode("第三步")]);
+    const ol = el("ol", {}, [li1, li2, li3]);
+    li2.firstChild!.ownerDocument = doc;
+    li3.firstChild!.ownerDocument = doc;
+    const partialOlSel = asSel({
+      ...mkRange(0, 6), startContainer: li2.firstChild!, endContainer: li3.firstChild!, commonAncestorContainer: ol,
+      _fragment: frag([el("li", {}, [textNode("第二步")]), el("li", {}, [textNode("第三步")])]),
+    }, "第二步\n第三步");
+    assert.equal(readCleanSelectionText(partialOlSel), "2. 第二步\n3. 第三步");
+
+    // 5. Pure table selection writes Markdown to text/plain AND clean <table> to text/html
+    const tblHost = el("div", {}, [textNode("")]);
+    tblHost.ownerDocument = doc;
+    const pureTableSel = asSel({
+      ...mkRange(0, 10), startContainer: tblHost, endContainer: tblHost, commonAncestorContainer: tblHost,
+      _fragment: frag([
+        el("thead", {}, [el("tr", {}, [el("th", {}, [textNode("算子")]), el("th", {}, [textNode("复杂度")])])]),
+        el("tbody", {}, [el("tr", {}, [el("td", {}, [textNode("Vector")]), el("td", {}, [katexInline("O(K^2)")])])]),
+      ]),
+    }, "算子\t复杂度");
+    const purePayload = extractCleanSelectionPayloadIfSpecial(pureTableSel);
+    assert.equal(purePayload?.plain, "| 算子 | 复杂度 |\n| --- | --- |\n| Vector | $O(K^2)$ |");
+    assert.equal(purePayload?.html, "<table><thead><tr><th>算子</th><th>复杂度</th></tr></thead><tbody><tr><td>Vector</td><td>$O(K^2)$</td></tr></tbody></table>");
+
+    // Mixed prose + table writes text/plain only (no partial styled HTML)
+    const mixedTableSel = asSel({
+      ...mkRange(0, 10), startContainer: tblHost, endContainer: tblHost, commonAncestorContainer: tblHost,
+      _fragment: frag([
+        el("p", {}, [textNode("总结：")]),
+        el("table", {}, [el("tbody", {}, [el("tr", {}, [el("td", {}, [textNode("A")]), el("td", {}, [textNode("B")])])])]),
+      ]),
+    }, "总结：\nA\tB");
+    const mixedPayload = extractCleanSelectionPayloadIfSpecial(mixedTableSel);
+    assert.equal(mixedPayload?.plain, "总结：\n\n| A | B |");
+    assert.equal(mixedPayload?.html, undefined);
+
+    // 6. Editable input bypass & global copy handler
     const ta = el("textarea", {}, [textNode("$x$")]);
     ta.ownerDocument = doc;
     assert.equal(extractCleanSelectionTextIfSpecial(asSel({ ...mkRange(0, 3), startContainer: ta, endContainer: ta, commonAncestorContainer: ta, _fragment: frag([katexInline("x")]) }, "$x$")), null);
 
-    // Global copy handler
     const uninstall = installRichCopyHandler(doc as unknown as Document);
     const written = new Map<string, string>();
     let prevented = false;
@@ -300,10 +436,11 @@ test("selection range expansion, boundary guard, editable bypass, and document c
       prevented = false;
       doc.dispatchCopy({ defaultPrevented: false, clipboardData: { setData: (k: string, v: string) => written.set(k, v) }, preventDefault: () => { prevented = true; } } as unknown as ClipboardEvent);
     };
-    activeSel = mathSel;
+    activeSel = pureTableSel;
     fire();
     assert.equal(prevented, true);
-    assert.equal(written.get("text/plain"), "$$O(K^2)$$");
+    assert.equal(written.get("text/plain"), "| 算子 | 复杂度 |\n| --- | --- |\n| Vector | $O(K^2)$ |");
+    assert.equal(written.get("text/html"), "<table><thead><tr><th>算子</th><th>复杂度</th></tr></thead><tbody><tr><td>Vector</td><td>$O(K^2)$</td></tr></tbody></table>");
 
     activeSel = plainSel;
     fire();

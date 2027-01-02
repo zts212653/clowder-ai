@@ -200,7 +200,7 @@ function SvgBlock({ code, streaming }: { code: string; streaming?: boolean }) {
   const showPreview = !streaming && mode === "preview" && Boolean(sanitizedSvg);
 
   return (
-    <div className="md-rich-block">
+    <div className="md-rich-block" data-code-lang="svg">
       <SvgBlockHeader
         streaming={streaming}
         hasSvg={Boolean(sanitizedSvg)}
@@ -296,6 +296,7 @@ function CodeBlockActions({
 
 function CodeBlockFrame({
   headerLabel,
+  codeLang,
   modalTitle,
   lineCount,
   copyText,
@@ -304,6 +305,7 @@ function CodeBlockFrame({
   renderModal,
 }: {
   headerLabel: string;
+  codeLang?: string;
   modalTitle: string;
   lineCount: number;
   copyText: string;
@@ -320,7 +322,7 @@ function CodeBlockFrame({
   const toggleWrap = () => setWrapped((v) => !v);
 
   return (
-    <div className="md-code-block">
+    <div className="md-code-block" data-code-lang={codeLang ?? ""}>
       <div className="md-block-head">
         <span className="md-block-lang">{headerLabel}</span>
         <div className="md-block-actions">
@@ -401,6 +403,7 @@ function DiffBlock({ code }: { code: string }) {
         `diff · ${lines.length} 行`,
         `diff · ${lines.length} ${lines.length === 1 ? "line" : "lines"}`,
       )}
+      codeLang="diff"
       modalTitle="diff"
       lineCount={lines.length}
       copyText={code}
@@ -503,6 +506,7 @@ export const CodeBlock = memo(function CodeBlock({
           ? L(" · 生成交互视图中…", " · Generating preview…")
           : "")
       }
+      codeLang={lang}
       modalTitle={lang || "text"}
       lineCount={lineCount}
       copyText={normalized}

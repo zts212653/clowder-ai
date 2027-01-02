@@ -1,4 +1,4 @@
-import { extractCleanElementText } from "../../lib/selectionText.ts";
+import { serializeCleanDomText } from "../../lib/selectionText.ts";
 
 export type TableAlign = "left" | "center" | "right" | null;
 
@@ -25,7 +25,7 @@ function readRowCells(tr: Element): string[] {
     (el) => el.tagName === "TH" || el.tagName === "TD",
   );
   return cells.map((cell) => {
-    const text = extractCleanElementText(cell);
+    const text = serializeCleanDomText(cell);
     return normalizeTableCellText(text);
   });
 }
