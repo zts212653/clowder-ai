@@ -235,7 +235,7 @@ func (devinDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, isAc
 	if len(bytes.TrimSpace(credRaw)) > 0 {
 		cred := clowderruntime.ParseDevinCredentialsTOML(credRaw)
 		if cred.HasWindsurfKey || m.devinServerURL != "" {
-			st, status, fetchErr := clowderruntime.FetchDevinUserStatus(ctx, m.httpClient, cred, m.devinServerURL)
+			st, status, fetchErr := clowderruntime.FetchDevinUserStatus(ctx, m.getHTTPClient(), cred, m.devinServerURL)
 			if fetchErr == nil {
 				ws := make([]QuotaWindow, 0, len(st.Windows))
 				for _, w := range st.Windows {

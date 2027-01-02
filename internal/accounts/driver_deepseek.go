@@ -159,7 +159,7 @@ func (deepseekDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _
 	}
 	req.Header.Set("Authorization", "Bearer "+stored.APIKey)
 	req.Header.Set("Accept", "application/json")
-	resp, err := m.httpClient.Do(req)
+	resp, err := m.getHTTPClient().Do(req)
 	if err != nil {
 		return AccountQuota{Error: fmt.Sprintf("请求失败: %v", err), ReadAt: &now}, false
 	}

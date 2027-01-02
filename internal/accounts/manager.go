@@ -661,10 +661,52 @@ func findAccountIndex(list []Account, query, adapterFilter string) int {
 }
 
 // SetHTTPClient overrides the HTTP client used for upstream quota and token probes.
-// Call before concurrent probes start (e.g. to block outbound internet traffic in unit tests).
 func (m *Manager) SetHTTPClient(client *http.Client) {
 	if m != nil && client != nil {
+		m.mu.Lock()
 		m.httpClient = client
+		m.mu.Unlock()
+	}
+}
+
+func (m *Manager) getHTTPClient() *http.Client {
+	m.mu.Lock()
+	c := m.httpClient
+	m.mu.Unlock()
+	return c
+}
+
+func (m *Manager) quotaFor(id string) AccountQuota {
+	m.mu.Lock()
+	q := m.quotas[id]
+	m.mu.Unlock()
+	return q
+}
+
+func (m *Manager) quotaLocked(id string) AccountQuota { return m.quotas[id] }
+
+func (m *Manager) setQuotaLocked(id string, q AccountQuota) { m.quotas[id] = q }
+
+func (m *Manager) cloneQuotasLocked() map[string]AccountQuota {
+	out := make(map[string]AccountQuota, len(m.quotas))
+	for k, v := range m.quotas {
+		out[k] = v
+	}
+	return out
+}
+
+func (m *Manager) OnProviderChange(fn func(string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onProviderChange = fn
+}
+
+func (m *Manager) notifyProviderChange(preset string) {
+	m.mu.Lock()
+	fn := m.onProviderChange
+	m.mu.Unlock()
+	if fn != nil {
+		fn(preset)
 	}
 }
 

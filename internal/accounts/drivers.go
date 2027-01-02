@@ -171,7 +171,7 @@ func (m *Manager) postOAuthTokenRefresh(ctx context.Context, tokenURL string, pa
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	resp, err := m.httpClient.Do(req)
+	resp, err := m.getHTTPClient().Do(req)
 	if err != nil {
 		return nil, false, err
 	}

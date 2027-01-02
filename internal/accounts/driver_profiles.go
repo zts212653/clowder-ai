@@ -363,7 +363,7 @@ func (piDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _ bool,
 		}
 		reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		q, status, err := clowderruntime.FetchGoogleAIUltraQuota(reqCtx, m.httpClient, m.googleAIUltraBaseURL, cred.Access)
+		q, status, err := clowderruntime.FetchGoogleAIUltraQuota(reqCtx, m.getHTTPClient(), m.googleAIUltraBaseURL, cred.Access)
 		if err != nil {
 			switch status {
 			case http.StatusUnauthorized:

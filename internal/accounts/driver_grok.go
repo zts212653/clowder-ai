@@ -229,14 +229,14 @@ func (grokDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, isAct
 
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	st, status, fetchErr := clowderruntime.FetchGrokBilling(reqCtx, m.httpClient, m.grokBaseURL, cred.Key)
+	st, status, fetchErr := clowderruntime.FetchGrokBilling(reqCtx, m.getHTTPClient(), m.grokBaseURL, cred.Key)
 	if status == http.StatusUnauthorized && !refreshed {
 		if fresh, freshRaw, fok := refreshGrokAccountAuth(ctx, m, acc, isActive); fok && fresh.Key != "" {
 			cred = fresh
 			if !jsonRawEqual(freshRaw, acc.Auth) {
 				updatedAuth = freshRaw
 			}
-			st, status, fetchErr = clowderruntime.FetchGrokBilling(reqCtx, m.httpClient, m.grokBaseURL, cred.Key)
+			st, status, fetchErr = clowderruntime.FetchGrokBilling(reqCtx, m.getHTTPClient(), m.grokBaseURL, cred.Key)
 		}
 	}
 	if fetchErr == nil && len(st.Windows) > 0 {

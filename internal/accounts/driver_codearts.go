@@ -257,7 +257,7 @@ func (codeartsDriver) ProbeQuota(ctx context.Context, m *Manager, acc Account, _
 		}, false
 	}
 
-	card, markLapsed, staleReason := usage.FetchCodeArtsQuota(ctx, m.httpClient, cred, m.codeartsInferHubURL, m.codeartsOpenGWURL, now)
+	card, markLapsed, staleReason := usage.FetchCodeArtsQuota(ctx, m.getHTTPClient(), cred, m.codeartsInferHubURL, m.codeartsOpenGWURL, now)
 	if staleReason != "" {
 		return AccountQuota{
 			Plan:    acc.Plan,

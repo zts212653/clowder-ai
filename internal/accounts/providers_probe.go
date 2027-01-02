@@ -49,9 +49,7 @@ func (m *Manager) probeProviderKey(ctx context.Context, providerID, keyID string
 		if reuse {
 			// ProbeAll already completed the account batch. Reuse even a failed
 			// result with an old ReadAt instead of probing the same key twice.
-			m.mu.Lock()
-			view = toAccountView(matched, false, m.quotas[matched.ID])
-			m.mu.Unlock()
+			view = toAccountView(matched, false, m.quotaFor(matched.ID))
 		} else {
 			var err error
 			view, err = m.ProbeQuota(ctx, matched.ID)
@@ -204,7 +202,7 @@ func (m *Manager) probeProviderKeyHTTP(ctx context.Context, prov APIProvider, ap
 }
 
 func (m *Manager) probeOpenCodeGoKeyHTTP(reqCtx context.Context, base, apiKey string, start, now time.Time) APIProviderKeyProbe {
-	card, err := usage.ProbeOpenCodeGoUsage(reqCtx, m.httpClient, base, apiKey, now)
+	card, err := usage.ProbeOpenCodeGoUsage(reqCtx, m.getHTTPClient(), base, apiKey, now)
 	result := APIProviderKeyProbe{ReadAt: &now, LatencyMs: time.Since(start).Milliseconds()}
 	if err != nil {
 		result.Invalid = errors.Is(err, usage.ErrGoInvalidKey)
@@ -229,7 +227,7 @@ func (m *Manager) probeDeepSeekBalanceHTTP(reqCtx context.Context, apiKey string
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Accept", "application/json")
-	resp, err := m.httpClient.Do(req)
+	resp, err := m.getHTTPClient().Do(req)
 	lat := time.Since(start).Milliseconds()
 	if err != nil {
 		return APIProviderKeyProbe{Error: fmt.Sprintf("连接失败: %v", err), LatencyMs: lat, ReadAt: &now}
@@ -274,7 +272,7 @@ func (m *Manager) probeOpenRouterCreditsHTTP(reqCtx context.Context, base, apiKe
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Accept", "application/json")
-	resp, err := m.httpClient.Do(req)
+	resp, err := m.getHTTPClient().Do(req)
 	lat := time.Since(start).Milliseconds()
 	if err != nil {
 		return APIProviderKeyProbe{Error: fmt.Sprintf("连接失败: %v", err), LatencyMs: lat, ReadAt: &now}, true
@@ -327,7 +325,7 @@ func (m *Manager) probeGenericModelsHTTP(reqCtx context.Context, prov APIProvide
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := m.httpClient.Do(req)
+	resp, err := m.getHTTPClient().Do(req)
 	lat := time.Since(start).Milliseconds()
 	if err != nil {
 		return APIProviderKeyProbe{Error: fmt.Sprintf("连接失败: %v", err), LatencyMs: lat, ReadAt: &now}
