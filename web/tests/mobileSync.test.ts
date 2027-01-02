@@ -809,6 +809,8 @@ test("mobile primary tabs render loading copy instead of false empty states whil
     const meta = buildProjectRailMeta(projects);
     assert.notEqual(meta.get("p-1")?.abbr, meta.get("p-2")?.abbr);
     const railTopics = [
+      makeTopic({ id: "recent", title: "最新闲聊", updatedAt: "2026-12-21T00:00:00Z", projects: [projects[0]] }),
+      makeTopic({ id: "reply", title: "旧待回复", status: "needs_reply", updatedAt: "2026-12-18T00:00:00Z", projects: [projects[0]] }),
       makeTopic({ id: "t-p1", title: "左轨实装", status: "working", unreadCount: 2, projects: [projects[0]] }),
       makeTopic({ id: "t-p1-pin", title: "置顶巡检", pinned: true, projects: [projects[0]] }),
       makeTopic({ id: "t-p3", title: "表格底栏", projects: [projects[2]] }),
@@ -834,7 +836,7 @@ test("mobile primary tabs render loading copy instead of false empty states whil
     }));
     assert.match(chatsRail, /aria-label="项目切换轨"/);
     assert.match(chatsRail, /aria-label="在 clowder-ai 新建话题"/);
-    assert.match(chatsRail, /左轨实装.*置顶常驻.*置顶巡检/s);
+    assert.match(chatsRail, /旧待回复.*左轨实装.*最新闲聊.*置顶常驻.*置顶巡检/s);
     assert.doesNotMatch(chatsRail, /表格底栏/);
     assert.doesNotMatch(chatsRail, /m-rail-proj-pill/);
 

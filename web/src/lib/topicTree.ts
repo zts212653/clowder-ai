@@ -51,6 +51,7 @@ export interface BuildSidebarTreeOptions {
   defaultCollapsedHidden?: boolean;
   expandedHiddenParentIds?: Readonly<Record<string, boolean>>;
   flatRoots?: boolean;
+  rootPriority?: (topic: Topic) => number;
   prioritizeActiveChildren?: boolean;
 }
 
@@ -345,7 +346,11 @@ export function buildSidebarTreeRows(
     });
   }
 
-  units.sort((a, b) => compareTreeSortMeta(a, b, sortBy));
+  const priority = options?.rootPriority;
+  units.sort((a, b) => {
+    const rank = priority ? priority(a.rows[0].topic) - priority(b.rows[0].topic) : 0;
+    return rank || compareTreeSortMeta(a, b, sortBy);
+  });
   return { hasTreeBranches, units, rows: units.flatMap((u) => u.rows) };
 }
 
