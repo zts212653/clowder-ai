@@ -10,23 +10,8 @@ import (
 
 	"github.com/meow-club/clowder-ai-air/internal/handoff"
 	"github.com/meow-club/clowder-ai-air/internal/updater"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
-
-func (u *desktopUpdater) SetDataPath(dataPath string) {
-	u.mu.Lock()
-	u.dataPath = strings.TrimSpace(dataPath)
-	u.mu.Unlock()
-}
-
-func (u *desktopUpdater) StopIdleWatcher() {
-	u.mu.Lock()
-	cancel := u.idleCancel
-	u.idleCancel = nil
-	u.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-}
 
 func (u *desktopUpdater) queryWorking(backendURL string) ([]string, error) {
 	if u.queryWorkingFn != nil {
@@ -51,21 +36,7 @@ func (u *desktopUpdater) armIdleRestartWatcher(install *updater.DesktopInstall, 
 	if install == nil {
 		return
 	}
-	u.mu.Lock()
-	if u.idleCancel != nil {
-		u.idleCancel()
-	}
-	watchCtx, cancel := context.WithCancel(context.Background())
-	u.idleCancel = cancel
-	pollInterval := u.idlePollInterval
-	if pollInterval <= 0 {
-		pollInterval = defaultIdlePollInterval
-	}
-	stableTicks := u.idleStableTicks
-	if stableTicks <= 0 {
-		stableTicks = defaultIdleStableTicks
-	}
-	u.mu.Unlock()
+	watchCtx, cancel, pollInterval, stableTicks := u.armIdleWatchState()
 
 	go func() {
 		defer cancel()
@@ -92,11 +63,7 @@ func (u *desktopUpdater) armIdleRestartWatcher(install *updater.DesktopInstall, 
 					idleCount = 0
 					if !sameStringSlice(lastWorking, working) {
 						lastWorking = append([]string(nil), working...)
-						u.updateStatus(func(st *updater.UpdateStatus) {
-							if st.State == updater.UpdateStateWaitingIdle {
-								st.WorkingTopics = working
-							}
-						})
+						u.setWaitingIdleWorkingTopics(working)
 					}
 					continue
 				}
@@ -113,10 +80,7 @@ func (u *desktopUpdater) armIdleRestartWatcher(install *updater.DesktopInstall, 
 }
 
 func (u *desktopUpdater) markQuietRestartForIdle() {
-	u.mu.Lock()
-	dataPath := u.dataPath
-	win := u.mainWin
-	u.mu.Unlock()
+	dataPath, win := u.quietRestartTarget()
 	if dataPath == "" {
 		return
 	}
@@ -124,6 +88,81 @@ func (u *desktopUpdater) markQuietRestartForIdle() {
 	hidden := (u.trayHidden != nil && u.trayHidden()) || (win != nil && win.IsMinimised())
 	if err := updater.MarkQuietRestart(filepath.Dir(dataPath), hidden); err != nil {
 		log.Printf("warn: mark quiet restart: %v", err)
+	}
+}
+
+func (u *desktopUpdater) preparePlannedRestart(ctx context.Context, backendURL, reason string) error {
+	if u.preparePlannedRestartFn != nil {
+		return u.preparePlannedRestartFn(ctx, reason)
+	}
+	if strings.TrimSpace(backendURL) != "" {
+		_, err := handoff.RequestPlannedRestart(ctx, backendURL, handoff.PlannedRestartRequest{Reason: reason})
+		return err
+	}
+	return nil
+}
+
+func (u *desktopUpdater) clearPlannedRestart(ctx context.Context, backendURL string) error {
+	if u.clearPlannedRestartFn != nil {
+		return u.clearPlannedRestartFn(ctx)
+	}
+	if strings.TrimSpace(backendURL) != "" {
+		return handoff.ClearPlannedRestart(ctx, backendURL)
+	}
+	return nil
+}
+
+func (u *desktopUpdater) scheduleRelaunch(install *updater.DesktopInstall, delay time.Duration) error {
+	if u.scheduleRelaunchFn != nil {
+		return u.scheduleRelaunchFn(install, delay)
+	}
+	return updater.ScheduleDesktopRelaunch(install, delay)
+}
+
+// quitForRelaunch terminates the outgoing desktop process cleanly after a
+// relauncher has been scheduled, armed with a bounded watchdog so a stalled
+// UI/WebView2/background teardown can never leave the relauncher blocked on
+// the OS single-instance lock.
+func (u *desktopUpdater) quitForRelaunch() {
+	u.StopIdleWatcher()
+	if u.quitting != nil {
+		u.quitting.Store(true)
+	}
+	if u.forceExitFn != nil {
+		timeout := u.quitWatchdogTimeout
+		if timeout <= 0 {
+			timeout = defaultQuitWatchdogTimeout
+		}
+		exitFn := u.forceExitFn
+		backendURL, attached := u.getBackend()
+		keepBackend := u.keepBackendOnQuit != nil && u.keepBackendOnQuit.Load()
+		go func() {
+			timer := time.NewTimer(timeout)
+			defer timer.Stop()
+			<-timer.C
+			log.Printf("warn: desktop quit exceeded %s during update relaunch; forcing exit so updated app can start", timeout)
+			releaseDesktopInstance()
+			if !keepBackend && !attached && strings.TrimSpace(backendURL) != "" {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = handoff.RequestShutdown(ctx, backendURL, "desktop update relaunch timeout")
+				cancel()
+			}
+			exitFn(0)
+		}()
+	}
+	if u.quitAppFn != nil {
+		u.quitAppFn()
+		return
+	}
+	if u.app != nil {
+		win := u.mainWin
+		app := u.app
+		application.InvokeAsync(func() {
+			if win != nil {
+				win.Hide()
+			}
+			app.Quit()
+		})
 	}
 }
 

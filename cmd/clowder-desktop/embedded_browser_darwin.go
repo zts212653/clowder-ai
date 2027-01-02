@@ -276,19 +276,18 @@ func installBrowser(b *desktopBridge, win *application.WebviewWindow) {
 	if win == nil {
 		return
 	}
-	b.attachBrowser(true, func(shell *desktopShell) func() {
+	if shell, ok := b.browserShellForAttach(true); ok {
 		browser.connect(shell)
 		h := browser
-		return func() {
+		b.setBrowserStop(func() {
 			h.stop()
-			// Close holds the bridge mutex. Queue disposal outside that lock.
 			go func() {
 				if application.Get() != nil {
 					application.InvokeAsync(h.shutdown)
 				}
 			}()
-		}
-	})
+		})
+	}
 	// Browser tabs are session-only. A main document reload unmounts React
 	// without guaranteeing cleanup effects or outstanding HTTP calls run.
 	win.OnWindowEvent(events.Mac.WebViewDidFinishNavigation, func(*application.WindowEvent) {

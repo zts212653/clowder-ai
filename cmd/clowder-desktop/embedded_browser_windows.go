@@ -49,10 +49,10 @@ func installBrowser(b *desktopBridge, win *application.WebviewWindow) {
 	}
 	browser.initTabs()
 	b.setEmbeddedHandler(browser.command)
-	b.attachBrowser(false, func(shell *desktopShell) func() {
+	if shell, ok := b.browserShellForAttach(false); ok {
 		browser.connect(shell)
-		return browser.stop
-	})
+		b.setBrowserStop(browser.stop)
+	}
 	// Browser tabs are session-only. A main document reload unmounts React
 	// without guaranteeing cleanup effects or outstanding HTTP calls run.
 	win.OnWindowEvent(events.Windows.WebViewNavigationCompleted, func(*application.WindowEvent) {
