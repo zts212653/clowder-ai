@@ -236,6 +236,7 @@ func (e *Engine) activeTopicIDsLocked() []string {
 func (e *Engine) EnterDrainMode(bridge *handoff.BridgeServer) {
 	e.mu.Lock()
 	e.handover.draining = true
+	e.stopTopicWakeTimersLocked()
 	e.handover.drainedDuringHandover = nil
 	e.handover.onSlotDrained = func(topicID, agentID, msgID string) {
 		if bridge != nil {
@@ -298,6 +299,7 @@ func (e *Engine) ExitDrainMode() {
 	if e.isStopping() {
 		return
 	}
+	e.ResumeTopicWakes(context.Background())
 	for _, sl := range pending {
 		e.reconcileCompletedUpstreamSlot(sl.TopicID, sl.AgentID, sl.MessageID, normalizeChannel(store.MessageChannel(sl.Channel)), sl.ReturnToAgentID)
 	}

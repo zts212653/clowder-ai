@@ -41,24 +41,29 @@ func runTopicCLI(args []string, defaultDB string, stdin io.Reader, out io.Writer
 		return runTopicArchiveCLI(rest, defaultDB, out, true)
 	case "unarchive", "restore":
 		return runTopicArchiveCLI(rest, defaultDB, out, false)
+	case "wake", "alarm":
+		return runTopicWakeCLI(rest, defaultDB, stdin, out)
 	default:
 		printTopicUsage(out)
-		return fmt.Errorf("unknown topic subcommand %q (expected: spawn | relations | detach | title | goal | projects | archive | unarchive)", sub)
+		return fmt.Errorf("unknown topic subcommand %q (expected: spawn | relations | detach | title | goal | projects | archive | unarchive | wake)", sub)
 	}
 }
 
 func printTopicUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage:")
-	fmt.Fprintln(w, "  clowder topic spawn <title> [--project <id|name|path>] [--standalone] [--to <agentIds>] [--then <agentId>] [--lead <agentId>] [--prompt <text|->] [--source-topic <id>] [--json]")
-	fmt.Fprintln(w, "    defaults to a child subtopic for splitting current work; pass --standalone (with --project if needed) when the user asks for a new topic / new session / another session")
-	fmt.Fprintln(w, "    --prompt - reads a non-empty UTF-8 prompt from stdin")
-	fmt.Fprintln(w, "  clowder topic relations [--topic <id>] [--json]")
-	fmt.Fprintln(w, "  clowder topic detach [--topic <id>] [--parent <id>] [--json]")
-	fmt.Fprintln(w, "  clowder topic title <title> [--topic <id>] [--from <agentId>] [--json]")
-	fmt.Fprintln(w, "  clowder topic goal <text|-> [--topic <id>] [--from <agentId>] [--json]")
-	fmt.Fprintln(w, "  clowder topic projects [<id|name|path>...] [--project <id|name|path>] [--clear] [--topic <id>] [--json]")
-	fmt.Fprintln(w, "  clowder topic archive [--topic <id>] [--subtree] [--force] [--from <agentId>] [--json]")
-	fmt.Fprintln(w, "  clowder topic unarchive [--topic <id>] [--from <agentId>] [--json]")
+	fmt.Fprint(w, `usage:
+  clowder topic spawn <title> [--project <id|name|path>] [--standalone] [--to <agentIds>] [--then <agentId>] [--lead <agentId>] [--prompt <text|->] [--source-topic <id>] [--json]
+    defaults to a child subtopic for splitting current work; pass --standalone (with --project if needed) when the user asks for a new topic / new session / another session
+    --prompt - reads a non-empty UTF-8 prompt from stdin
+  clowder topic relations [--topic <id>] [--json]
+  clowder topic detach [--topic <id>] [--parent <id>] [--json]
+  clowder topic title <title> [--topic <id>] [--from <agentId>] [--json]
+  clowder topic goal <text|-> [--topic <id>] [--from <agentId>] [--json]
+  clowder topic projects [<id|name|path>...] [--project <id|name|path>] [--clear] [--topic <id>] [--json]
+  clowder topic archive [--topic <id>] [--subtree] [--force] [--from <agentId>] [--json]
+  clowder topic unarchive [--topic <id>] [--from <agentId>] [--json]
+  clowder topic wake --in <duration>|--at <HH:MM|RFC3339> [--to <agentId>] [--topic <id>] [--json] <prompt|->
+  clowder topic wake [--status|--clear] [--topic <id>] [--json]
+`)
 }
 
 type multiStringFlag []string

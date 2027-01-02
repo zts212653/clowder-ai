@@ -65,6 +65,7 @@ func (e *Engine) archiveOneTopic(ctx context.Context, topicID string, archivedAt
 	}
 	e.cancelSlots(topicID, "")
 	e.CancelEndlessTimer(topicID)
+	_, _ = e.CancelTopicWake(ctx, topicID)
 	e.publishQueueUpdated(topicID)
 	for _, apr := range canceledApprovals {
 		e.publishApprovalUpdated(apr)

@@ -608,6 +608,15 @@ func (e *Engine) stopRunning(topicID, agentID string, keepQueue bool) error {
 	e.mu.Unlock()
 	var err error
 	// Slot drain settles active runs. Never write a snapshot's status over a later turn.
+	if agentID == "" {
+		if topicID != "" {
+			_, _ = e.CancelTopicWake(ctx, topicID)
+		} else {
+			for id := range runs {
+				_, _ = e.CancelTopicWake(ctx, id)
+			}
+		}
+	}
 	for _, id := range pause {
 		if clearQueue {
 			_, _, clearErr := e.store.ClearTopicQueue(ctx, id)

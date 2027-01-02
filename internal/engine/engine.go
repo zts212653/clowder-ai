@@ -205,6 +205,7 @@ type Engine struct {
 	handover                engineHandoverState
 	plannedRestart          enginePlannedRestartState
 	endless                 engineEndlessState
+	topicWake               engineTopicWakeState
 	slotCoord               engineSlotCoord
 	tasks                   engineTaskState
 	transientRetryDelays    []time.Duration
@@ -214,6 +215,7 @@ type Engine struct {
 	stallCfg                turnStallConfig
 
 	autoArchiveMu sync.Mutex
+	topicWakeMu   sync.Mutex
 }
 
 func normalizeChannel(ch store.MessageChannel) store.MessageChannel {
@@ -330,6 +332,9 @@ func New(st *store.Store, runners *runtime.Registry) *Engine {
 			cancelEpoch:     map[string]uint64{},
 			noToolStreak:    map[string]int{},
 			goalRefreshOpen: map[string]bool{},
+		},
+		topicWake: engineTopicWakeState{
+			timers: map[string]topicWakeTimerEntry{},
 		},
 		slotCoord: engineSlotCoord{
 			pendingParallelFinals: map[string]int{},
@@ -560,6 +565,7 @@ func (e *Engine) cancelAllWithReason(planned bool, _ string) {
 		}
 		delete(e.endless.timers, topicID)
 	}
+	e.stopTopicWakeTimersLocked()
 	if !planned {
 		for _, up := range e.handover.upstreams {
 			if up != nil && up.cancel != nil {

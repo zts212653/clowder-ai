@@ -678,6 +678,7 @@ func (s *Server) deleteTopicAndCleanup(ctx context.Context, tp store.Topic) erro
 	if s.engine != nil {
 		s.engine.Cancel(id, "")
 		s.engine.CancelEndlessTimer(id)
+		_, _ = s.engine.CancelTopicWake(ctx, id)
 	}
 	if err := s.store.DeleteTopic(ctx, id); err != nil {
 		return err

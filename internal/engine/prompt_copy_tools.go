@@ -11,6 +11,7 @@ type systemToolsPromptCopy struct {
 	peerDMSameFmt       string
 	peerDMNoTeamFmt     string
 	subtopicLineFmt     string
+	topicWakeLineFmt    string
 	outputHeading       string
 	richNative          string
 	scratchFmt          string
@@ -42,6 +43,7 @@ var zhSystemToolsCopy = systemToolsPromptCopy{
 	peerDMSameFmt:       "- **同伴私聊**（运行中实时注入，不污染主对话）：本话题 `%s peer send <同伴ID> \"...\"` · 跨话题 `%s peer send <成员ID> --topic <话题ID> \"...\"`。\n",
 	peerDMNoTeamFmt:     "- **跨话题私聊**（运行中实时注入，不污染主对话）：`%s peer send <成员ID> --topic <话题ID> \"...\"`。\n",
 	subtopicLineFmt:     "- **新开话题与子话题**：`%s topic spawn \"简短标题\" [--project <项目>] [--standalone] [--to <成员ID>] [--then <回传ID>] [--prompt \"目标\"]`（拆分当前任务用默认子话题；用户要新话题 / 新 session / 另一个会话时加 `--standalone` 开独立话题并按需 `--project`）· 同族/脱离/归档：`%s topic relations` / `%s topic detach` / `%s topic archive|unarchive`。\n",
+	topicWakeLineFmt:    "- **话题定时唤醒**（推荐用于延时复查/巡检）：`%s topic wake --in 15m \"复查指令\"`（或 `--at HH:MM` / `--clear` / `--status`），设完后**正常结束本回合**，勿用 CLI 内置 `schedule` 闹钟吊长回合空等。\n",
 	outputHeading:       "\n# 输出视图与全局作品库\n",
 	richNative:          "- **对话内渲染**：原生支持 GFM、KaTeX（`$...$`/`$$...$$`）、代码/`diff`、`mermaid`、`svg`、提示块（`> [!NOTE]`）、`<details>` 与点击预览代码路径。\n",
 	scratchFmt:          "- 临时构建、UAT、截图和日志只放 %s，会自动回收。禁止在盘根或仓库旁另建临时目录，正式产物入仓或用 clowder work publish 交稿。\n",
@@ -73,6 +75,7 @@ var enSystemToolsCopy = systemToolsPromptCopy{
 	peerDMSameFmt:       "- **Side-channel DM** (live-injected without cluttering main chat): same topic `%s peer send <agentId> \"...\"` · cross-topic `%s peer send <agentId> --topic <topicId> \"...\"`.\n",
 	peerDMNoTeamFmt:     "- **Cross-topic DM** (live-injected without cluttering main chat): `%s peer send <agentId> --topic <topicId> \"...\"`.\n",
 	subtopicLineFmt:     "- **New / Subtopics**: `%s topic spawn \"Short Title\" [--project <name-or-path>] [--standalone] [--to <agentId>] [--then <returnId>] [--prompt \"Goal\"]` (defaults to a child subtopic for splitting current work; when the user asks for a new topic / new session / another session, add `--standalone` and `--project` as needed) · `%s topic relations` / `%s topic detach` / `%s topic archive|unarchive`.\n",
+	topicWakeLineFmt:    "- **Delayed Topic Wake** (preferred for timed re-checks/patrols): `%s topic wake --in 15m \"follow-up\"` (or `--at HH:MM` / `--clear` / `--status`), then **end your turn cleanly** instead of holding a long turn open with CLI built-in `schedule` timers.\n",
 	outputHeading:       "\n# Rich Views & Global Works Gallery\n",
 	richNative:          "- **Inline rendering**: GFM, KaTeX (`$...$`/`$$...$$`), code/`diff`, `mermaid`, `svg`, alerts (`> [!NOTE]`), `<details>`, and clickable file paths.\n",
 	scratchFmt:          "- Put temporary builds, UAT, screenshots and logs only in %s, which is automatically cleaned. Avoid drive roots and repository siblings. Commit lasting files or use clowder work publish.\n",
