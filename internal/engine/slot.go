@@ -45,7 +45,7 @@ type queuedTask struct {
 	endlessTimerID      uint64
 	resumedSourceMsgID  string
 	restartTurn         bool
-	done                chan store.MessageStatus
+	onDone              func(store.MessageStatus)
 }
 
 type parallelGroup struct {
@@ -64,12 +64,8 @@ func (e *Engine) finishLocked(t queuedTask, status store.MessageStatus, suppress
 		g.outcomes[t.agentID] = status
 		e.finalizeParallelLocked(g)
 	}
-	if t.done == nil {
-		return
-	}
-	select {
-	case t.done <- status:
-	default:
+	if t.onDone != nil {
+		t.onDone(status)
 	}
 }
 
@@ -177,7 +173,7 @@ func (e *Engine) isAgentActive(topicID, agentID string) bool {
 	if s := e.slots[key]; s != nil && s.busy {
 		return true
 	}
-	return len(e.remoteSlots[key]) > 0
+	return e.hasRemoteSlotLocked(key)
 }
 
 // ActiveAccountTurnCounts returns the number of currently busy turns per
@@ -339,7 +335,12 @@ func (e *Engine) dispatchSequentialTargets(req dispatchRequest) {
 				routingNote:    req.routingNote,
 				hopDepth:       req.hopDepth,
 				prioritize:     req.prioritizeIDs[agentID],
-				done:           done,
+				onDone: func(st store.MessageStatus) {
+					select {
+					case done <- st:
+					default:
+					}
+				},
 			}); err != nil {
 				e.settleWorkingTopicIfIdle(req.topicID)
 				e.publishSystemNotice(req.topicID, fmt.Sprintf("@%s 队列已满，未入队", agentID))
@@ -359,7 +360,7 @@ func (e *Engine) dispatchParallelGroupTargets(req dispatchRequest, dispatchByTar
 		hopDepth:   req.hopDepth,
 		targets:    req.targets,
 		outcomes:   map[string]store.MessageStatus{},
-		stopEpoch:  e.slotCoord.topicStopEpoch[req.topicID],
+		stopEpoch:  e.topicStopEpochLocked(req.topicID),
 	}
 	e.mu.Unlock()
 	for _, id := range req.targets {
@@ -406,7 +407,7 @@ func (e *Engine) releaseParallelFinalLocked(topicID string) bool {
 	} else if n == 1 {
 		delete(e.slotCoord.pendingParallelFinals, topicID)
 	}
-	return !e.handover.draining && !e.handover.shuttingDown && !e.topicHasBusyLocked(topicID, "")
+	return !e.isStoppingLocked() && !e.topicHasBusyLocked(topicID, "")
 }
 func (e *Engine) releaseParallelTopic(topicID string) {
 	defer e.recordIngressReplies(topicID)
@@ -430,7 +431,7 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 	defer func() {
 		e.mu.Lock()
 		idle := e.releaseParallelFinalLocked(topicID)
-		stopped := e.slotCoord.topicStopEpoch[topicID] != g.stopEpoch
+		stopped := e.topicStopEpochLocked(topicID) != g.stopEpoch
 		e.mu.Unlock()
 		if stopped {
 			// Releasing the last slot after a stop is not successful completion.
@@ -478,7 +479,7 @@ func (e *Engine) finishParallelGroup(g *parallelGroup) {
 		content = fmt.Sprintf("%s。各方已回复完毕，待人类查看。", content)
 	}
 	e.mu.Lock()
-	stopped := e.handover.shuttingDown || e.handover.draining || e.slotCoord.topicStopEpoch[topicID] != g.stopEpoch
+	stopped := e.isStoppingLocked() || e.topicStopEpochLocked(topicID) != g.stopEpoch
 	e.mu.Unlock()
 	if stopped {
 		return
@@ -518,12 +519,12 @@ func (e *Engine) enqueue(task queuedTask) error {
 
 	e.mu.Lock()
 	expired = e.expirePlannedRestartLocked(time.Now().UTC())
-	if e.handover.shuttingDown || e.handover.resetPending {
+	if e.isShuttingDownOrResettingLocked() {
 		e.mu.Unlock()
 		return errors.New("engine is shutting down")
 	}
-	_, pending := e.plannedRestart.pending[key]
-	if task.restartTurn && !pending || task.requireStopEpoch && task.stopEpoch != e.slotCoord.topicStopEpoch[task.topicID] {
+	pending := e.hasPendingRestartLocked(key)
+	if task.restartTurn && !pending || task.requireStopEpoch && task.stopEpoch != e.topicStopEpochLocked(task.topicID) {
 		e.mu.Unlock()
 		return context.Canceled
 	}
@@ -531,7 +532,7 @@ func (e *Engine) enqueue(task queuedTask) error {
 		e.mu.Unlock()
 		return context.Canceled
 	}
-	if g := task.parallel; g != nil && g.stopEpoch != e.slotCoord.topicStopEpoch[task.topicID] {
+	if g := task.parallel; g != nil && g.stopEpoch != e.topicStopEpochLocked(task.topicID) {
 		e.mu.Unlock()
 		return context.Canceled
 	}
@@ -587,14 +588,7 @@ func (e *Engine) ActiveTurnInfo(topicID, agentID string) (string, store.MessageC
 	if s := e.slots[key]; s != nil && s.busy {
 		return s.activeMsgID, s.effectiveChannel(), true
 	}
-	if list := e.remoteSlots[key]; len(list) > 0 {
-		for _, rs := range list {
-			if rs != nil {
-				return rs.messageID, normalizeChannel(rs.channel), true
-			}
-		}
-	}
-	return "", "", false
+	return e.firstRemoteTurnInfoLocked(key)
 }
 
 // ActiveMessageID returns the currently active public streaming message ID for (topicID, agentID), if any.
@@ -682,13 +676,13 @@ func (e *Engine) dequeueSlotTask(key slotKey, s *agentSlot) (queuedTask, context
 		s.lastMsgID, s.lastChannel, s.lastReturnTo, s.lastCrossTopicDM = "", "", "", false
 		s.slotTurnState = slotTurnState{}
 		onDrained := e.handover.onSlotDrained
-		if e.handover.draining && lastMsgID != "" {
+		if e.isDrainingLocked() && lastMsgID != "" {
 			e.recordDrainedDuringHandoverLocked(key.topicID, key.agentID, lastMsgID, normalizeChannel(lastCh), lastReturnTo, false)
 		}
 		delete(e.slots, key)
 		stillBusy := e.topicHasBusyLocked(key.topicID, "")
 		stillCrossTopicDM := e.hasActiveCrossTopicDMLocked(key.topicID)
-		skipSettle := e.handover.draining || e.handover.shuttingDown || e.slotCoord.pendingParallelFinals[key.topicID] > 0
+		skipSettle := e.isStoppingLocked() || e.slotCoord.pendingParallelFinals[key.topicID] > 0
 		e.mu.Unlock()
 		if onDrained != nil {
 			onDrained(key.topicID, key.agentID, lastMsgID)

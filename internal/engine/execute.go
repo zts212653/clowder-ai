@@ -67,10 +67,8 @@ type turnRunner struct {
 	activeBindingCleanup     func()
 	bindingCleanupRegistered bool
 
-	seg       *runSegment
-	stopFlush chan struct{}
-	flushDone chan struct{}
-	flushOnce sync.Once
+	seg         *runSegment
+	stopFlushFn func()
 
 	promptRes                 TurnPromptResult
 	seenAtStart               int64
@@ -143,14 +141,81 @@ func (tr *turnRunner) runCleanups() {
 }
 
 func (tr *turnRunner) stopFlusher() {
-	if tr.stopFlush == nil {
+	if tr.stopFlushFn != nil {
+		tr.stopFlushFn()
+	}
+}
+
+func (tr *turnRunner) initSessionState(sessID string) {
+	tr.requestedSessID = sessID
+	tr.persistedSessID = sessID
+}
+
+func (tr *turnRunner) resetSessionState(clearInitial bool) {
+	if clearInitial {
+		tr.initialRequestedSessID = ""
+		tr.sessLastContextHash = ""
+	}
+	tr.requestedSessID = ""
+	tr.newSessID = ""
+	tr.persistedSessID = ""
+	tr.sessLastEffort = ""
+}
+
+func (tr *turnRunner) recordObservedSession(sessID string) {
+	if sessID == "" {
 		return
 	}
-	tr.flushOnce.Do(func() {
-		close(tr.stopFlush)
-		<-tr.flushDone
-	})
+	if sessID == tr.newSessID {
+		tr.seg.markSegSep() // re-announced: Claude starts another answer within the same turn
+	}
+	tr.newSessID = sessID
+	if sessID != tr.persistedSessID {
+		activeRoute := tr.activeRoute
+		if err := tr.e.store.UpsertAgentSession(context.Background(), store.AgentSession{
+			TopicID:      tr.task.topicID,
+			AgentID:      tr.agent.ID,
+			CLISessionID: sessID,
+			LastSeenSeq:  tr.sess.LastSeenSeq,
+			LastEffort:   tr.sessLastEffort,
+			Route:        &activeRoute,
+		}); err == nil {
+			tr.persistedSessID = sessID
+		}
+	}
 }
+
+func (tr *turnRunner) restoreSessionAfterZeroProgress(runReqSessID string) {
+	if tr.persistedSessID != runReqSessID {
+		if runReqSessID == "" {
+			_ = tr.e.store.ClearAgentSession(context.Background(), tr.task.topicID, tr.agent.ID)
+		} else {
+			_ = tr.e.store.UpsertAgentSession(context.Background(), store.AgentSession{
+				TopicID:      tr.task.topicID,
+				AgentID:      tr.agent.ID,
+				CLISessionID: runReqSessID,
+				LastSeenSeq:  tr.sess.LastSeenSeq,
+				LastEffort:   tr.sessLastEffort,
+				Route:        tr.sess.Route,
+			})
+		}
+		tr.persistedSessID = runReqSessID
+	}
+	tr.newSessID = runReqSessID
+	tr.requestedSessID = runReqSessID
+}
+
+func (tr *turnRunner) setTurnErrorText(text string) { tr.errText = text }
+
+func (tr *turnRunner) setTurnFailure(phase, text string, cls ClassifiedError) {
+	if text != "" {
+		tr.errText = text
+	}
+	tr.errPhase = phase
+	tr.finalCls = cls
+}
+
+func (tr *turnRunner) setObservedEffort(eff string) { tr.observedEffort = eff }
 
 func (e *Engine) executeTask(ctx context.Context, slot *agentSlot, task queuedTask) (status store.MessageStatus, suppressReturn bool) {
 	defer func() {
@@ -287,60 +352,6 @@ func newTurnRunner(e *Engine, ctx context.Context, slot *agentSlot, task queuedT
 		tr.cwd, tr.cwdErr = tr.slot.scratchDir, err
 	}
 	return tr, true
-}
-
-func (tr *turnRunner) buildTurnSystemPrompt(
-	agent store.Agent,
-	tp store.Topic,
-	allAgents []store.Agent,
-	apiURL, dataPath string,
-	turnLocale i18n.Locale,
-) (sysPrompt string, commonsSchema []string, compCtx string, compLive bool, fallbackInstr string, lineage TopicLineageContext) {
-	e := tr.e
-	ctx := tr.ctx
-
-	isExternalPeer := store.IsExternalContextTopicKey(tp.ExternalKey)
-	if apiURL != "" && dataPath != "" && !isExternalPeer {
-		schemaCtx, cancelSchema := context.WithTimeout(ctx, 2*time.Second)
-		commonsSchema, _ = store.CommonsSchema(schemaCtx, dataPath)
-		cancelSchema()
-	}
-
-	ph := e.snapshotPromptHooks()
-
-	if ph.fallbackInstructions != nil {
-		fallbackInstr = ph.fallbackInstructions(agent.Adapter)
-	}
-	lineage = e.buildTopicLineage(ctx, tp)
-	sysPrompt = BuildSystemPromptWithLineageAndLocale(agent, tp, allAgents, apiURL != "", lineage, turnLocale)
-	// Dedicated friend and cat-group topics receive external peer input and must never receive the owner's living memories.
-	if ph.companionPrompt != nil && !isExternalPeer {
-		rawComp, live := ph.companionPrompt(agent.ID, tp.ID)
-		compCtx = strings.TrimSpace(rawComp)
-		compLive = live
-	}
-	if apiURL != "" && ph.devicesPrompt != nil && !isExternalPeer {
-		if devCtx := strings.TrimSpace(ph.devicesPrompt(turnLocale)); devCtx != "" {
-			sysPrompt += "\n\n" + devCtx
-		}
-	}
-	isPeerSynced := store.IsGroupTopicExternalKey(tp.ExternalKey) || store.IsFriendTopicExternalKey(tp.ExternalKey)
-	if apiURL != "" && ph.friendsPrompt != nil && !isPeerSynced {
-		if frCtx := strings.TrimSpace(ph.friendsPrompt(turnLocale)); frCtx != "" {
-			sysPrompt += "\n\n" + frCtx
-		}
-	}
-	if ph.groupPrompt != nil && store.IsGroupTopicExternalKey(tp.ExternalKey) {
-		if grpCtx := strings.TrimSpace(ph.groupPrompt(tp.ID, turnLocale)); grpCtx != "" {
-			sysPrompt += "\n\n" + grpCtx
-		}
-	}
-	if ph.friendDirectPrompt != nil && store.IsFriendTopicExternalKey(tp.ExternalKey) {
-		if fdCtx := strings.TrimSpace(ph.friendDirectPrompt(tp.ID, turnLocale)); fdCtx != "" {
-			sysPrompt += "\n\n" + fdCtx
-		}
-	}
-	return sysPrompt, commonsSchema, compCtx, compLive, fallbackInstr, lineage
 }
 
 func (tr *turnRunner) preparePrompt(cliSessID string) (TurnPromptResult, int64) {
@@ -594,15 +605,22 @@ func (tr *turnRunner) startStreaming(msg store.Message) {
 	tr.seg = newRunSegment(e, tr.slot, tr.task, msg, tr.channel, sb)
 	e.bindSlotSegment(tr.slot, msg.ID, tr.seg)
 
-	tr.stopFlush = make(chan struct{})
-	tr.flushDone = make(chan struct{})
+	stopFlush := make(chan struct{})
+	flushDone := make(chan struct{})
+	var flushOnce sync.Once
+	tr.stopFlushFn = func() {
+		flushOnce.Do(func() {
+			close(stopFlush)
+			<-flushDone
+		})
+	}
 	go func() {
-		defer close(tr.flushDone)
+		defer close(flushDone)
 		ticker := time.NewTicker(streamPersistInterval)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-tr.stopFlush:
+			case <-stopFlush:
 				return
 			case <-ticker.C:
 				tr.seg.flush()

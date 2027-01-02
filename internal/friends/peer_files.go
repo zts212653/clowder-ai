@@ -25,45 +25,45 @@ var ErrDirectLANRequired = errors.New("文件超过公网中继单文件上限�
 // SetStorageDirs configures the protected data directory and exempt attachments/visuals directories
 // used by ValidateUploadPath when sending files to friends.
 func (m *Manager) SetStorageDirs(dataDir, attachmentsDir, visualsDir string) {
-	m.mu.Lock()
+	m.storageMu.Lock()
 	if strings.TrimSpace(dataDir) != "" {
 		m.dataDir = strings.TrimSpace(dataDir)
 	}
 	m.attachmentsDir = strings.TrimSpace(attachmentsDir)
 	m.visualsDir = strings.TrimSpace(visualsDir)
-	m.mu.Unlock()
+	m.storageMu.Unlock()
 }
 
 // DataDir returns the configured data directory for upload path security checks.
 func (m *Manager) DataDir() string {
-	m.mu.RLock()
+	m.storageMu.RLock()
 	d := m.dataDir
-	m.mu.RUnlock()
+	m.storageMu.RUnlock()
 	return d
 }
 
 // AttachmentsDir returns the configured attachments root directory exempt from dataDir blocking.
 func (m *Manager) AttachmentsDir() string {
-	m.mu.RLock()
+	m.storageMu.RLock()
 	d := m.attachmentsDir
-	m.mu.RUnlock()
+	m.storageMu.RUnlock()
 	return d
 }
 
 // VisualsDir returns the configured visuals root directory exempt from dataDir blocking.
 func (m *Manager) VisualsDir() string {
-	m.mu.RLock()
+	m.storageMu.RLock()
 	d := m.visualsDir
-	m.mu.RUnlock()
+	m.storageMu.RUnlock()
 	return d
 }
 
 // ValidateUploadPath resolves localPath (following symlinks/junctions) and blocks sensitive
 // credential/config directories using the same policy as Cat Groups.
 func (m *Manager) ValidateUploadPath(localPath string) (string, error) {
-	m.mu.RLock()
+	m.storageMu.RLock()
 	dataDir, attDir, visDir := m.dataDir, m.attachmentsDir, m.visualsDir
-	m.mu.RUnlock()
+	m.storageMu.RUnlock()
 	return ValidateUploadPathWithDirs(localPath, dataDir, attDir, visDir)
 }
 

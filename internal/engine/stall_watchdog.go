@@ -277,14 +277,13 @@ func (tr *turnRunner) drainStalledEvents(evCh <-chan runtime.Event, st *attemptS
 func (tr *turnRunner) handleTurnStall(runReqSessID string, stall turnStallInfo) bool {
 	if underlying := strings.TrimSpace(stall.underlyingErr); underlying != "" {
 		cls := ClassifyRuntimeError(nil, underlying)
-		tr.errText = underlying
+		tr.setTurnErrorText(underlying)
 		if (!stall.toolPending || cls.Kind == ErrorKindQuotaExhausted) && tr.tryQuotaFailover(cls) {
 			return true
 		}
 		switch cls.Kind {
 		case ErrorKindQuotaExhausted, ErrorKindAuth, ErrorKindInvalidModel, ErrorKindPermission:
-			tr.errPhase = "执行出错"
-			tr.finalCls = cls
+			tr.setTurnFailure("执行出错", "", cls)
 			return false
 		}
 	}
@@ -321,8 +320,7 @@ func (tr *turnRunner) handleTurnStall(runReqSessID string, stall turnStallInfo) 
 	} else if stall.afterWake {
 		summary = "系统休眠唤醒后无响应"
 	}
-	tr.errText, tr.errPhase = reason, "执行超时"
-	tr.finalCls = ClassifiedError{Kind: ErrorKindTransient, Summary: summary, Hint: hint}
+	tr.setTurnFailure("执行超时", reason, ClassifiedError{Kind: ErrorKindTransient, Summary: summary, Hint: hint})
 	return false
 }
 

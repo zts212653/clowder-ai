@@ -19,32 +19,38 @@ import (
 // Manager coordinates friend identity, LAN direct thin listener, blind relay fallback,
 // reachability probing, and synchronous message exchange.
 type Manager struct {
-	store           *fileStore
-	relayMgr        *relay.Manager
-	agentsFn        AgentProvider
-	onMessage       IncomingHandler
-	onDeviceMessage DeviceIncomingHandler
+	store     *fileStore
+	relayMgr  *relay.Manager
+	agentsFn  AgentProvider
+	onMessage IncomingHandler
 
 	lifeMu sync.Mutex
 	bg     bgGroup
 
-	mu                 sync.RWMutex
-	lanSrv             *lanServer
-	lanPort            int
-	lanErr             string
-	lanGen             uint64
-	reservedPorts      map[int]struct{}
-	live               map[string]LivePeerState
-	deviceCats         map[string][]FriendCat
-	outgoingProbing    map[string]struct{}
-	localRetryStop     chan struct{}
-	onUpdatedFn        func(SnapshotView)
+	mu               sync.RWMutex
+	lanSrv           *lanServer
+	lanPort          int
+	lanErr           string
+	lanGen           uint64
+	reservedPorts    map[int]struct{}
+	outgoingProbing  map[string]struct{}
+	localRetryStop   chan struct{}
+	onUpdatedFn      func(SnapshotView)
+	hasGroupsFn      func() bool
+	onGroupLANFileFn func(ctx context.Context, senderDeviceID, groupID string, ref PeerFileRef, stream *lanBundleStream) error
+
+	liveMu sync.RWMutex
+	live   map[string]LivePeerState
+
+	devicesMu          sync.RWMutex
+	onDeviceMessage    DeviceIncomingHandler
 	onDevicesUpdatedFn func(OwnedNodesSnapshot)
-	hasGroupsFn        func() bool
-	onGroupLANFileFn   func(ctx context.Context, senderDeviceID, groupID string, ref PeerFileRef, stream *lanBundleStream) error
-	isBlockedFn        func(deviceID string) bool
-	onBlockSyncFn      func(deviceID string, blocked bool)
-	isPlazaClosedFn    func() bool
+	deviceCats         map[string][]FriendCat
+
+	blockMu         sync.RWMutex
+	isBlockedFn     func(deviceID string) bool
+	onBlockSyncFn   func(deviceID string, blocked bool)
+	isPlazaClosedFn func() bool
 
 	mailboxMu      sync.Mutex
 	mailboxSyncing bool
@@ -63,6 +69,7 @@ type Manager struct {
 	sendOfflineRetryDelay time.Duration
 	relayConnectWait      time.Duration
 
+	storageMu      sync.RWMutex
 	dataDir        string
 	attachmentsDir string
 	visualsDir     string
@@ -172,34 +179,31 @@ func (m *Manager) HandleAgentDeleted(deletedID string) {
 		return
 	}
 	changed := false
-	m.store.mu.Lock()
-	if m.store.closed {
-		m.store.mu.Unlock()
-		return
-	}
-	p := m.store.state.Profile
-	if strings.TrimSpace(p.DefaultCatID) == deletedID {
-		p.DefaultCatID = ""
-		changed = true
-	}
-	if len(p.ExposedCatIDs) > 0 {
-		next := make([]string, 0, len(p.ExposedCatIDs))
-		for _, id := range p.ExposedCatIDs {
-			if strings.TrimSpace(id) == deletedID {
-				changed = true
-				continue
+	_ = m.store.update(func(st *FileState) (bool, error) {
+		p := st.Profile
+		if strings.TrimSpace(p.DefaultCatID) == deletedID {
+			p.DefaultCatID = ""
+			changed = true
+		}
+		if len(p.ExposedCatIDs) > 0 {
+			next := make([]string, 0, len(p.ExposedCatIDs))
+			for _, id := range p.ExposedCatIDs {
+				if strings.TrimSpace(id) == deletedID {
+					changed = true
+					continue
+				}
+				next = append(next, id)
 			}
-			next = append(next, id)
+			if changed {
+				p.ExposedCatIDs = next
+			}
 		}
-		if changed {
-			p.ExposedCatIDs = next
+		if !changed {
+			return false, nil
 		}
-	}
-	if changed {
-		m.store.state.Profile = p
-		_ = m.store.saveLocked()
-	}
-	m.store.mu.Unlock()
+		st.Profile = p
+		return true, nil
+	})
 	if changed {
 		m.notifyUpdated()
 	}
@@ -428,6 +432,15 @@ func (m *Manager) reconcileRelayDemand() {
 	m.relayMgr.WatchPeers(ids)
 }
 
+func (m *Manager) lanListenerStatus() (port int, listening bool, errText string) {
+	m.mu.RLock()
+	port = m.lanPort
+	listening = m.lanSrv != nil
+	errText = m.lanErr
+	m.mu.RUnlock()
+	return port, listening, errText
+}
+
 func (m *Manager) localLANAddrs() []string {
 	st := m.store.snapshot()
 	if !st.Profile.LANEnabled {
@@ -605,15 +618,8 @@ func (m *Manager) Snapshot(ctx context.Context) SnapshotView {
 		profile.ExtraLANAddrs = []string{}
 	}
 
-	m.mu.RLock()
-	lanPort := m.lanPort
-	lanListening := m.lanSrv != nil
-	lanErr := m.lanErr
-	liveCopy := make(map[string]LivePeerState, len(m.live))
-	for k, v := range m.live {
-		liveCopy[k] = v
-	}
-	m.mu.RUnlock()
+	lanPort, lanListening, lanErr := m.lanListenerStatus()
+	liveCopy := m.liveStateSnapshot()
 
 	var devID, fp, relayURL, relayErr string
 	var relayConnected, publicRelayDisabled bool
@@ -753,18 +759,6 @@ func (m *Manager) messageHandler() IncomingHandler {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.onMessage
-}
-
-func (m *Manager) deviceMessageHandler() DeviceIncomingHandler {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.onDeviceMessage
-}
-
-func (m *Manager) clearLiveState(deviceID string) {
-	m.mu.Lock()
-	delete(m.live, deviceID)
-	m.mu.Unlock()
 }
 
 func (m *Manager) detachOnClose() *lanServer {

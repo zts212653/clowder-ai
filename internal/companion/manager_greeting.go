@@ -75,7 +75,8 @@ func (m *Manager) SetGreeting(ctx context.Context, in SetGreetingInput) (Snapsho
 	agentID := strings.TrimSpace(in.AgentID)
 	if err := m.withLoadedLocked(func() error {
 		if agentID == "" {
-			agentID = strings.TrimSpace(m.cfg.MainAgentID)
+			_, mainID := m.topicAndMainAgentLocked()
+			agentID = strings.TrimSpace(mainID)
 		}
 		return nil
 	}); err != nil {
@@ -112,6 +113,14 @@ func (m *Manager) SetGreeting(ctx context.Context, in SetGreetingInput) (Snapsho
 
 	m.publishUpdated(ctx)
 	return m.Snapshot(ctx)
+}
+
+func (m *Manager) clearGreetingForAgentLocked(agentID string) bool {
+	if m.cfg.Greeting != nil && m.cfg.Greeting.AgentID == agentID {
+		m.cfg.Greeting.AgentID = ""
+		return true
+	}
+	return false
 }
 
 // ClearGreeting removes any active custom New Topic draft greeting so the UI falls back

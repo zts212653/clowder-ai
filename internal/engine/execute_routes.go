@@ -5,10 +5,66 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
+
+func (tr *turnRunner) buildTurnSystemPrompt(
+	agent store.Agent,
+	tp store.Topic,
+	allAgents []store.Agent,
+	apiURL, dataPath string,
+	turnLocale i18n.Locale,
+) (sysPrompt string, commonsSchema []string, compCtx string, compLive bool, fallbackInstr string, lineage TopicLineageContext) {
+	e := tr.e
+	ctx := tr.ctx
+
+	isExternalPeer := store.IsExternalContextTopicKey(tp.ExternalKey)
+	if apiURL != "" && dataPath != "" && !isExternalPeer {
+		schemaCtx, cancelSchema := context.WithTimeout(ctx, 2*time.Second)
+		commonsSchema, _ = store.CommonsSchema(schemaCtx, dataPath)
+		cancelSchema()
+	}
+
+	ph := e.snapshotPromptHooks()
+
+	if ph.fallbackInstructions != nil {
+		fallbackInstr = ph.fallbackInstructions(agent.Adapter)
+	}
+	lineage = e.buildTopicLineage(ctx, tp)
+	sysPrompt = BuildSystemPromptWithLineageAndLocale(agent, tp, allAgents, apiURL != "", lineage, turnLocale)
+	// Dedicated friend and cat-group topics receive external peer input and must never receive the owner's living memories.
+	if ph.companionPrompt != nil && !isExternalPeer {
+		rawComp, live := ph.companionPrompt(agent.ID, tp.ID)
+		compCtx = strings.TrimSpace(rawComp)
+		compLive = live
+	}
+	if apiURL != "" && ph.devicesPrompt != nil && !isExternalPeer {
+		if devCtx := strings.TrimSpace(ph.devicesPrompt(turnLocale)); devCtx != "" {
+			sysPrompt += "\n\n" + devCtx
+		}
+	}
+	isPeerSynced := store.IsGroupTopicExternalKey(tp.ExternalKey) || store.IsFriendTopicExternalKey(tp.ExternalKey)
+	if apiURL != "" && ph.friendsPrompt != nil && !isPeerSynced {
+		if frCtx := strings.TrimSpace(ph.friendsPrompt(turnLocale)); frCtx != "" {
+			sysPrompt += "\n\n" + frCtx
+		}
+	}
+	if ph.groupPrompt != nil && store.IsGroupTopicExternalKey(tp.ExternalKey) {
+		if grpCtx := strings.TrimSpace(ph.groupPrompt(tp.ID, turnLocale)); grpCtx != "" {
+			sysPrompt += "\n\n" + grpCtx
+		}
+	}
+	if ph.friendDirectPrompt != nil && store.IsFriendTopicExternalKey(tp.ExternalKey) {
+		if fdCtx := strings.TrimSpace(ph.friendDirectPrompt(tp.ID, turnLocale)); fdCtx != "" {
+			sysPrompt += "\n\n" + fdCtx
+		}
+	}
+	return sysPrompt, commonsSchema, compCtx, compLive, fallbackInstr, lineage
+}
 
 func (e *Engine) resolveTurnEffort(ctx context.Context, tp store.Topic, agent store.Agent, cliSessID, lastEffort, turnOverride string) (runEffort, recordedLastEffort, effectiveEffort, effortSource string) {
 	global := strings.TrimSpace(agent.ReasoningEffort)
@@ -140,7 +196,7 @@ func (tr *turnRunner) applyRouteBinding(binding TurnAccountBinding, isFailover b
 
 	if isFailover || routeChanged {
 		tr.observedModel = ""
-		tr.observedEffort = ""
+		tr.setObservedEffort("")
 		tr.modelRerouted = false
 		tr.reroutedFromModel = ""
 		primary := tr.primaryAgent.PrimaryRoute()
@@ -178,12 +234,7 @@ func (tr *turnRunner) applyRouteBinding(binding TurnAccountBinding, isFailover b
 		}
 	}
 	if resetSession {
-		tr.initialRequestedSessID = ""
-		tr.requestedSessID = ""
-		tr.newSessID = ""
-		tr.persistedSessID = ""
-		tr.sessLastEffort = ""
-		tr.sessLastContextHash = ""
+		tr.resetSessionState(true)
 	}
 	if (resetSession || promptChanged) && e != nil && e.store != nil {
 		tr.promptRes, tr.seenAtStart = tr.preparePrompt(tr.requestedSessID)

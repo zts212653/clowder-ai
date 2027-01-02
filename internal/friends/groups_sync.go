@@ -192,9 +192,7 @@ func (m *GroupManager) acceptSealedInvite(ctx context.Context, sealedB64 string)
 	if !m.IsFriend(fromDeviceID) {
 		return ErrUnauthorizedPeer
 	}
-	m.mu.RLock()
-	lanMgr := m.lanMgr
-	m.mu.RUnlock()
+	lanMgr := m.lanManager()
 	if lanMgr != nil && lanMgr.IsBlocked(fromDeviceID) {
 		return ErrUnauthorizedPeer
 	}
@@ -263,10 +261,7 @@ func (m *GroupManager) acceptSealedInvite(ctx context.Context, sealedB64 string)
 		}
 	}
 	topicID := ""
-	m.mu.RLock()
-	ensureTopic := m.ensureTopicFn
-	m.mu.RUnlock()
-	if ensureTopic != nil {
+	if ensureTopic := m.ensureTopicHook(); ensureTopic != nil {
 		tp, err := ensureTopic(ctx, inv.RoomID, cleanGroupName(inv.Name))
 		if err != nil {
 			return err
@@ -423,14 +418,9 @@ func (m *GroupManager) lookupGroupSenderPub(ctx context.Context, groupID, device
 			}
 		}
 	}
-	m.mu.RLock()
-	friendPubFn := m.friendSignPubFn
-	m.mu.RUnlock()
-	if friendPubFn != nil {
-		if pubB64, ok := friendPubFn(deviceID); ok && strings.TrimSpace(pubB64) != "" {
-			if raw, derr := relay.DecodeB64U(strings.TrimSpace(pubB64)); derr == nil && len(raw) == 65 {
-				return raw, true
-			}
+	if pubB64, ok := m.friendSignPub(deviceID); ok {
+		if raw, derr := relay.DecodeB64U(pubB64); derr == nil && len(raw) == 65 {
+			return raw, true
 		}
 	}
 	return nil, false
@@ -508,10 +498,7 @@ func (m *GroupManager) processIncomingRecordState(ctx context.Context, g *store.
 				if _, err := m.store.UpsertCatGroup(ctx, *g); err != nil {
 					return err
 				}
-				m.mu.RLock()
-				renameFn := m.renameTopicFn
-				m.mu.RUnlock()
-				if renameFn != nil && g.TopicID != "" {
+				if renameFn := m.renameTopicHook(); renameFn != nil && g.TopicID != "" {
 					_ = renameFn(ctx, g.TopicID, nextName)
 				}
 			}
@@ -529,10 +516,7 @@ func (m *GroupManager) processIncomingRecordState(ctx context.Context, g *store.
 		return nil
 	}
 
-	m.mu.RLock()
-	ensureTopic := m.ensureTopicFn
-	m.mu.RUnlock()
-	if ensureTopic != nil {
+	if ensureTopic := m.ensureTopicHook(); ensureTopic != nil {
 		tp, terr := ensureTopic(ctx, g.ID, g.Name)
 		if terr != nil {
 			return terr
@@ -545,10 +529,7 @@ func (m *GroupManager) processIncomingRecordState(ctx context.Context, g *store.
 		m.saveFileRefs(g.TopicID, wire.Files)
 	}
 
-	m.mu.RLock()
-	onIncoming := m.onIncomingFn
-	m.mu.RUnlock()
-	if onIncoming != nil {
+	if onIncoming := m.incomingHook(); onIncoming != nil {
 		members, err := m.store.ListCatGroupMembers(ctx, g.ID)
 		if err != nil {
 			return err
@@ -773,10 +754,7 @@ func (m *GroupManager) reconcileRelayWatch(ctx context.Context) {
 	}
 	if len(groups) > 0 {
 		m.relayMgr.SetDemandPeerRelay(true)
-		m.mu.RLock()
-		onAct := m.onActivatedFn
-		m.mu.RUnlock()
-		if onAct != nil {
+		if onAct := m.activatedHook(); onAct != nil {
 			onAct()
 		}
 	}

@@ -48,56 +48,69 @@ func (m *Manager) switchAccount(ctx context.Context, idOrQuery, expectedActiveID
 
 	results := m.probeAllDriversLive(ctx)
 
-	m.vaultMu.Lock()
-	v := m.readVaultLocked()
-	liveIDs, switchEvents, _ := m.applyLiveProbeLocked(&v, results)
+	var target Account
+	var drv AccountDriver
+	var switchEvents []SwitchEvent
+	var alreadyActive bool
+	var alreadySwitched bool
+	var earlyView AccountView
+	var earlyErr error
+	m.withVaultLock(func() {
+		v := m.readVaultLocked()
+		var liveIDs map[string]string
+		liveIDs, switchEvents, _ = m.applyLiveProbeLocked(&v, results)
 
-	idx := findAccountIndex(v.Accounts, q, "")
-	if idx < 0 {
-		m.vaultMu.Unlock()
-		m.notifySwitchEvents(switchEvents)
-		return AccountView{}, false, fmt.Errorf("未找到账号 %q", idOrQuery)
-	}
-	target := v.Accounts[idx]
-	if live := liveIDs[target.Adapter]; expectedActiveID != "" && live != expectedActiveID {
-		current := m.liveViewLocked(v, target.Adapter, live)
-		_ = m.writeVaultLocked(v)
-		m.vaultMu.Unlock()
-		m.notifySwitchEvents(switchEvents)
-		return current, true, nil
-	}
-	drv, ok := m.Driver(target.Adapter)
-	if !ok {
-		m.vaultMu.Unlock()
-		m.notifySwitchEvents(switchEvents)
-		return AccountView{}, false, fmt.Errorf("暂不支持切换 %s 账号", target.Adapter)
-	}
-	if target.Lapsed != "" {
-		m.vaultMu.Unlock()
-		m.notifySwitchEvents(switchEvents)
-		return AccountView{}, false, fmt.Errorf("账号「%s」登录已失效，请重新登录后再切换", target.DisplayAlias())
-	}
-	if len(bytes.TrimSpace(target.Auth)) == 0 {
-		m.vaultMu.Unlock()
-		m.notifySwitchEvents(switchEvents)
-		return AccountView{}, false, fmt.Errorf("账号「%s」缺少保存的凭证", target.DisplayAlias())
-	}
+		idx := findAccountIndex(v.Accounts, q, "")
+		if idx < 0 {
+			earlyErr = fmt.Errorf("未找到账号 %q", idOrQuery)
+			return
+		}
+		target = v.Accounts[idx]
+		if live := liveIDs[target.Adapter]; expectedActiveID != "" && live != expectedActiveID {
+			earlyView = m.liveViewLocked(v, target.Adapter, live)
+			_ = m.writeVaultLocked(v)
+			alreadySwitched = true
+			return
+		}
+		var ok bool
+		drv, ok = m.Driver(target.Adapter)
+		if !ok {
+			earlyErr = fmt.Errorf("暂不支持切换 %s 账号", target.Adapter)
+			return
+		}
+		if target.Lapsed != "" {
+			earlyErr = fmt.Errorf("账号「%s」登录已失效，请重新登录后再切换", target.DisplayAlias())
+			return
+		}
+		if len(bytes.TrimSpace(target.Auth)) == 0 {
+			earlyErr = fmt.Errorf("账号「%s」缺少保存的凭证", target.DisplayAlias())
+			return
+		}
 
-	if liveIDs[target.Adapter] == target.ID {
-		_ = m.writeVaultLocked(v)
-		qSnap := m.quotas[target.ID]
-		m.vaultMu.Unlock()
-		m.notifySwitchEvents(switchEvents)
-		return toAccountView(target, true, qSnap), false, nil
-	}
+		if liveIDs[target.Adapter] == target.ID {
+			_ = m.writeVaultLocked(v)
+			earlyView = toAccountView(target, true, m.quotaFor(target.ID))
+			alreadyActive = true
+			return
+		}
 
-	// Save outgoing live credentials to disk first so nothing is lost on switch.
-	if err := m.writeVaultLocked(v); err != nil {
-		m.vaultMu.Unlock()
+		// Save outgoing live credentials to disk first so nothing is lost on switch.
+		if err := m.writeVaultLocked(v); err != nil {
+			earlyErr = fmt.Errorf("保存当前凭证快照失败: %w", err)
+		}
+	})
+	if earlyErr != nil {
 		m.notifySwitchEvents(switchEvents)
-		return AccountView{}, false, fmt.Errorf("保存当前凭证快照失败: %w", err)
+		return AccountView{}, false, earlyErr
 	}
-	m.vaultMu.Unlock()
+	if alreadySwitched {
+		m.notifySwitchEvents(switchEvents)
+		return earlyView, true, nil
+	}
+	if alreadyActive {
+		m.notifySwitchEvents(switchEvents)
+		return earlyView, false, nil
+	}
 
 	if err := drv.WriteLive(ctx, m, target); err != nil {
 		m.notifySwitchEvents(switchEvents)
@@ -105,51 +118,43 @@ func (m *Manager) switchAccount(ctx context.Context, idOrQuery, expectedActiveID
 		return AccountView{}, false, err
 	}
 
-	m.vaultMu.Lock()
-	v = m.readVaultLocked()
-	idx = findAccountIndex(v.Accounts, target.ID, target.Adapter)
-	updatedTarget := target
-	if idx >= 0 {
-		v.Accounts[idx].InPool = true
-		v.Accounts[idx].SeenAt = time.Now().UTC()
-		v.Accounts[idx].UpdatedAt = time.Now().UTC()
-		updatedTarget = v.Accounts[idx]
-	}
-	delete(v.DismissedLive, target.ID)
-	_ = m.writeVaultLocked(v)
-	m.mu.Lock()
-	m.cachedLiveIDs[target.Adapter] = updatedTarget.ID
-	if m.lastConfirmedActiveIDs == nil {
-		m.lastConfirmedActiveIDs = map[string]string{}
-	}
-	m.lastConfirmedActiveIDs[target.Adapter] = updatedTarget.ID
-	m.mu.Unlock()
-	qSnap := m.quotas[target.ID]
-	adapter := target.Adapter
-	out := toAccountView(updatedTarget, true, qSnap)
-	m.vaultMu.Unlock()
+	var out AccountView
+	m.withVaultLock(func() {
+		v := m.readVaultLocked()
+		idx := findAccountIndex(v.Accounts, target.ID, target.Adapter)
+		updatedTarget := target
+		if idx >= 0 {
+			v.Accounts[idx].InPool = true
+			v.Accounts[idx].SeenAt = time.Now().UTC()
+			v.Accounts[idx].UpdatedAt = time.Now().UTC()
+			updatedTarget = v.Accounts[idx]
+		}
+		delete(v.DismissedLive, target.ID)
+		_ = m.writeVaultLocked(v)
+		m.recordConfirmedLiveAccount(target.Adapter, updatedTarget.ID, false)
+		out = toAccountView(updatedTarget, true, m.quotaFor(target.ID))
+	})
 
-	switchEvents = mergeSwitchEvent(switchEvents, adapter, SwitchReasonActiveSwitch)
+	switchEvents = mergeSwitchEvent(switchEvents, target.Adapter, SwitchReasonActiveSwitch)
 	m.notifySwitchEvents(switchEvents)
-	applog.Info("accounts", "switch.ok", "adapter", adapter, "account", target.DisplayAlias())
+	applog.Info("accounts", "switch.ok", "adapter", target.Adapter, "account", target.DisplayAlias())
 	return out, false, nil
 }
 
 // SwitchByAdapter matches an account within a specific adapter by id, alias, email, or user.
 func (m *Manager) SwitchByAdapter(ctx context.Context, adapter, query string) (AccountView, error) {
-	results := m.probeAllDriversLive(ctx)
-	m.vaultMu.Lock()
-	v := m.readVaultLocked()
-	_, switchEvents, _ := m.applyLiveProbeLocked(&v, results)
-	idx := findAccountIndex(v.Accounts, query, strings.ToLower(strings.TrimSpace(adapter)))
-	if idx < 0 {
-		m.vaultMu.Unlock()
-		m.notifySwitchEvents(switchEvents)
-		return AccountView{}, fmt.Errorf("未找到 %s 账号 %q", adapter, query)
+	var id string
+	err := m.withLiveVault(ctx, func(v *VaultFile, _ map[string]string, _ *[]SwitchEvent, _ bool) error {
+		idx := findAccountIndex(v.Accounts, query, strings.ToLower(strings.TrimSpace(adapter)))
+		if idx < 0 {
+			return fmt.Errorf("未找到 %s 账号 %q", adapter, query)
+		}
+		id = v.Accounts[idx].ID
+		return nil
+	})
+	if err != nil {
+		return AccountView{}, err
 	}
-	id := v.Accounts[idx].ID
-	m.vaultMu.Unlock()
-	m.notifySwitchEvents(switchEvents)
 	return m.Switch(ctx, id)
 }
 
@@ -160,31 +165,29 @@ func (m *Manager) Update(ctx context.Context, id string, patch UpdatePatch) (Acc
 			return AccountView{}, err
 		}
 	}
-	results := m.probeAllDriversLive(ctx)
-	m.vaultMu.Lock()
-	v := m.readVaultLocked()
-	liveIDs, switchEvents, _ := m.applyLiveProbeLocked(&v, results)
-	idx := findAccountIndex(v.Accounts, id, "")
-	if idx < 0 {
-		m.vaultMu.Unlock()
-		m.notifySwitchEvents(switchEvents)
-		return AccountView{}, fmt.Errorf("未找到账号 %q", id)
-	}
-	if patch.Alias != nil {
-		v.Accounts[idx].Alias = strings.TrimSpace(*patch.Alias)
-	}
-	if patch.InPool != nil {
-		v.Accounts[idx].InPool = *patch.InPool
-	}
-	v.Accounts[idx].UpdatedAt = time.Now().UTC()
-	if err := m.writeVaultLocked(v); err != nil {
-		m.vaultMu.Unlock()
-		m.notifySwitchEvents(switchEvents)
+	var view AccountView
+	err := m.withLiveVault(ctx, func(v *VaultFile, liveIDs map[string]string, _ *[]SwitchEvent, _ bool) error {
+		idx := findAccountIndex(v.Accounts, id, "")
+		if idx < 0 {
+			return fmt.Errorf("未找到账号 %q", id)
+		}
+		if patch.Alias != nil {
+			v.Accounts[idx].Alias = strings.TrimSpace(*patch.Alias)
+		}
+		if patch.InPool != nil {
+			v.Accounts[idx].InPool = *patch.InPool
+		}
+		v.Accounts[idx].UpdatedAt = time.Now().UTC()
+		if err := m.writeVaultLocked(*v); err != nil {
+			return err
+		}
+		acc := v.Accounts[idx]
+		view = toAccountView(acc, liveIDs[acc.Adapter] == acc.ID, m.quotaFor(acc.ID))
+		return nil
+	})
+	if err != nil {
 		return AccountView{}, err
 	}
-	view := toAccountView(v.Accounts[idx], liveIDs[v.Accounts[idx].Adapter] == v.Accounts[idx].ID, m.quotas[v.Accounts[idx].ID])
-	m.vaultMu.Unlock()
-	m.notifySwitchEvents(switchEvents)
 	return view, nil
 }
 
@@ -193,29 +196,28 @@ func (m *Manager) Update(ctx context.Context, id string, patch UpdatePatch) (Acc
 // still present in the host's live credential store, it is recorded in DismissedLive so
 // subsequent live sync passes do not immediately ghost-reimport it.
 func (m *Manager) Remove(ctx context.Context, id string) error {
-	results := m.probeAllDriversLive(ctx)
-	m.vaultMu.Lock()
-	v := m.readVaultLocked()
-	liveIDs, switchEvents, _ := m.applyLiveProbeLocked(&v, results)
-	idx := findAccountIndex(v.Accounts, id, "")
-	if idx < 0 {
-		m.vaultMu.Unlock()
-		m.notifySwitchEvents(switchEvents)
-		return fmt.Errorf("未找到账号 %q", id)
-	}
-	target := v.Accounts[idx]
-	isActive := liveIDs[target.Adapter] == target.ID
-	isLiveFound := m.lastLiveFoundIDs[target.Adapter][target.ID]
-
+	var target Account
+	var isActive, isLiveFound bool
 	var nextID string
-	for _, a := range v.Accounts {
-		if a.Adapter == target.Adapter && a.ID != target.ID && a.Lapsed == "" {
-			nextID = a.ID
-			break
+	err := m.withLiveVault(ctx, func(v *VaultFile, liveIDs map[string]string, _ *[]SwitchEvent, _ bool) error {
+		idx := findAccountIndex(v.Accounts, id, "")
+		if idx < 0 {
+			return fmt.Errorf("未找到账号 %q", id)
 		}
+		target = v.Accounts[idx]
+		isActive = liveIDs[target.Adapter] == target.ID
+		isLiveFound = m.isLastLiveFound(target.Adapter, target.ID)
+		for _, a := range v.Accounts {
+			if a.Adapter == target.Adapter && a.ID != target.ID && a.Lapsed == "" {
+				nextID = a.ID
+				break
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	m.vaultMu.Unlock()
-	m.notifySwitchEvents(switchEvents)
 
 	switchedBackup := false
 	if isActive && nextID != "" {
@@ -228,27 +230,24 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 	profileDir := m.accountProfileDir(target.Adapter, target.ID)
 	pmu := m.profileLock(profileDir)
 	pmu.Lock()
-	m.vaultMu.Lock()
-	v, err := m.loadVault()
-	if err != nil {
-		m.vaultMu.Unlock()
-		pmu.Unlock()
-		return err
-	}
-	v.Accounts = slices.DeleteFunc(v.Accounts, func(a Account) bool { return a.ID == target.ID })
-	if !switchedBackup && (isActive || isLiveFound) {
-		if v.DismissedLive == nil {
-			v.DismissedLive = map[string]string{}
+	err = m.withVaultLockErr(func() error {
+		v, err := m.loadVault()
+		if err != nil {
+			return err
 		}
-		v.DismissedLive[target.ID] = target.Adapter
-	}
-	err = m.writeVaultLocked(v)
-	if err == nil {
-		m.mu.Lock()
-		delete(m.quotas, target.ID)
-		m.mu.Unlock()
-	}
-	m.vaultMu.Unlock()
+		v.Accounts = slices.DeleteFunc(v.Accounts, func(a Account) bool { return a.ID == target.ID })
+		if !switchedBackup && (isActive || isLiveFound) {
+			if v.DismissedLive == nil {
+				v.DismissedLive = map[string]string{}
+			}
+			v.DismissedLive[target.ID] = target.Adapter
+		}
+		if err := m.writeVaultLocked(v); err != nil {
+			return err
+		}
+		m.deleteQuota(target.ID)
+		return nil
+	})
 	if err == nil {
 		if target.Adapter == AdapterClaude {
 			m.deleteClaudeKeychainEntries(ctx, profileDir, true)
@@ -308,25 +307,25 @@ func (m *Manager) ReorderAccounts(_ context.Context, adapter string, orderedIDs 
 	if _, ok := m.Driver(adp); !ok {
 		return fmt.Errorf("不支持的适配器 %q", adapter)
 	}
-	m.vaultMu.Lock()
-	defer m.vaultMu.Unlock()
-	v := m.readVaultLocked()
-	var slots []int
-	var subset []Account
-	for i, a := range v.Accounts {
-		if a.Adapter == adp {
-			slots = append(slots, i)
-			subset = append(subset, a)
+	return m.withVaultLockErr(func() error {
+		v := m.readVaultLocked()
+		var slots []int
+		var subset []Account
+		for i, a := range v.Accounts {
+			if a.Adapter == adp {
+				slots = append(slots, i)
+				subset = append(subset, a)
+			}
 		}
-	}
-	reordered, changed := reorderByIDs(subset, func(a Account) string { return a.ID }, orderedIDs)
-	if !changed {
-		return nil
-	}
-	for i, slot := range slots {
-		v.Accounts[slot] = reordered[i]
-	}
-	return m.writeVaultLocked(v)
+		reordered, changed := reorderByIDs(subset, func(a Account) string { return a.ID }, orderedIDs)
+		if !changed {
+			return nil
+		}
+		for i, slot := range slots {
+			v.Accounts[slot] = reordered[i]
+		}
+		return m.writeVaultLocked(v)
+	})
 }
 
 // RediscoverLive clears dismissed host-discovered accounts (for a single adapter or all adapters)
@@ -341,49 +340,45 @@ func (m *Manager) RediscoverLive(ctx context.Context, adapter string) (ImportRes
 
 	results := m.probeAllDriversLive(ctx)
 
-	m.vaultMu.Lock()
-	v := m.readVaultLocked()
-	existing := make(map[string]bool, len(v.Accounts))
-	for _, a := range v.Accounts {
-		existing[a.ID] = true
-	}
-	dismissedCleared := false
-	if adp == "" {
-		if len(v.DismissedLive) > 0 {
-			v.DismissedLive = nil
-			dismissedCleared = true
+	var res ImportResult
+	var switchEvents []SwitchEvent
+	writeErr := m.withVaultLockErr(func() error {
+		v := m.readVaultLocked()
+		existing := make(map[string]bool, len(v.Accounts))
+		for _, a := range v.Accounts {
+			existing[a.ID] = true
 		}
-	} else if len(v.DismissedLive) > 0 {
-		for id, dismissedAdp := range v.DismissedLive {
-			if dismissedAdp == adp {
-				delete(v.DismissedLive, id)
+		dismissedCleared := false
+		if adp == "" {
+			if len(v.DismissedLive) > 0 {
+				v.DismissedLive = nil
 				dismissedCleared = true
 			}
+		} else if len(v.DismissedLive) > 0 {
+			for id, dismissedAdp := range v.DismissedLive {
+				if dismissedAdp == adp {
+					delete(v.DismissedLive, id)
+					dismissedCleared = true
+				}
+			}
 		}
-	}
 
-	_, switchEvents, changed := m.applyLiveProbeLocked(&v, results)
-	var res ImportResult
-	for _, a := range v.Accounts {
-		if existing[a.ID] {
-			continue
+		var changed bool
+		_, switchEvents, changed = m.applyLiveProbeLocked(&v, results)
+		for _, a := range v.Accounts {
+			if existing[a.ID] || (adp != "" && a.Adapter != adp) {
+				continue
+			}
+			res.Imported++
+			res.Names = append(res.Names, a.DisplayAlias())
 		}
-		if adp != "" && a.Adapter != adp {
-			continue
+		if changed || dismissedCleared || res.Imported > 0 {
+			return m.writeVaultLocked(v)
 		}
-		res.Imported++
-		res.Names = append(res.Names, a.DisplayAlias())
-	}
-	var writeErr error
-	if changed || dismissedCleared || res.Imported > 0 {
-		writeErr = m.writeVaultLocked(v)
-	}
-	m.vaultMu.Unlock()
+		return nil
+	})
 	m.notifySwitchEvents(switchEvents)
-	if writeErr != nil {
-		return res, writeErr
-	}
-	return res, nil
+	return res, writeErr
 }
 
 // SetAutoSwitch toggles automatic failover switching on quota exhaustion for any registered adapter.
@@ -392,16 +387,21 @@ func (m *Manager) SetAutoSwitch(adapter string, enabled bool) (map[string]bool, 
 	if _, ok := m.Driver(adp); !ok {
 		return nil, fmt.Errorf("不支持的适配器 %q", adapter)
 	}
-	m.vaultMu.Lock()
-	defer m.vaultMu.Unlock()
-	v := m.readVaultLocked()
-	v.AutoSwitch[adp] = enabled
-	if err := m.writeVaultLocked(v); err != nil {
+	var cp map[string]bool
+	err := m.withVaultLockErr(func() error {
+		v := m.readVaultLocked()
+		v.AutoSwitch[adp] = enabled
+		if err := m.writeVaultLocked(v); err != nil {
+			return err
+		}
+		cp = map[string]bool{}
+		for k, val := range v.AutoSwitch {
+			cp[k] = val
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
-	}
-	cp := map[string]bool{}
-	for k, val := range v.AutoSwitch {
-		cp[k] = val
 	}
 	return cp, nil
 }
@@ -451,9 +451,7 @@ func (m *Manager) syncHostCredentialIfActive(ctx context.Context, drv AccountDri
 			}
 		}
 	} else if allowRevokedHeal && curLiveID == "" && acc.Adapter == AdapterKimi && clowderruntime.HasRevokedKimiCredential(m.kimiHomeFn()) {
-		m.mu.Lock()
-		needWrite = m.lastConfirmedActiveIDs[acc.Adapter] == acc.ID
-		m.mu.Unlock()
+		needWrite = m.isLastConfirmedActive(acc.Adapter, acc.ID)
 	}
 	if !needWrite {
 		return active, nil
@@ -461,17 +459,7 @@ func (m *Manager) syncHostCredentialIfActive(ctx context.Context, drv AccountDri
 	if err := drv.WriteLive(ctx, m, acc); err != nil {
 		return active, err
 	}
-	m.mu.Lock()
-	m.invalidateLiveCacheLocked()
-	if m.cachedLiveIDs == nil {
-		m.cachedLiveIDs = map[string]string{}
-	}
-	if m.lastConfirmedActiveIDs == nil {
-		m.lastConfirmedActiveIDs = map[string]string{}
-	}
-	m.cachedLiveIDs[acc.Adapter] = acc.ID
-	m.lastConfirmedActiveIDs[acc.Adapter] = acc.ID
-	m.mu.Unlock()
+	m.recordConfirmedLiveAccount(acc.Adapter, acc.ID, true)
 	return true, nil
 }
 
@@ -530,34 +518,34 @@ func (m *Manager) AddClaudeSetupToken(ctx context.Context, token, alias string) 
 
 func (m *Manager) saveImportedAccount(ctx context.Context, inc Account, alias string) (Account, AccountView, error) {
 	alias = strings.TrimSpace(alias)
-	results := m.probeAllDriversLive(ctx)
-	m.vaultMu.Lock()
-	v := m.readVaultLocked()
-	liveIDs, switchEvents, _ := m.applyLiveProbeLocked(&v, results)
 	var saved Account
-	var credChanged bool
-	v.Accounts, saved, _, credChanged = upsertAccount(v.Accounts, inc)
-	delete(v.DismissedLive, saved.ID)
-	if alias != "" {
-		for i := range v.Accounts {
-			if v.Accounts[i].ID == saved.ID {
-				v.Accounts[i].Alias = alias
-				saved = v.Accounts[i]
-				break
+	var view AccountView
+	err := m.withLiveVault(ctx, func(v *VaultFile, liveIDs map[string]string, switchEvents *[]SwitchEvent, _ bool) error {
+		var credChanged bool
+		v.Accounts, saved, _, credChanged = upsertAccount(v.Accounts, inc)
+		delete(v.DismissedLive, saved.ID)
+		if alias != "" {
+			for i := range v.Accounts {
+				if v.Accounts[i].ID == saved.ID {
+					v.Accounts[i].Alias = alias
+					saved = v.Accounts[i]
+					break
+				}
 			}
 		}
-	}
-	err := m.writeVaultLocked(v)
-	if err == nil && credChanged {
-		switchEvents = mergeAccountSwitchEvent(switchEvents, saved.Adapter, saved.ID, SwitchReasonCredentialRefresh)
-	}
-	qSnap := m.quotas[saved.ID]
-	m.vaultMu.Unlock()
-	m.notifySwitchEvents(switchEvents)
+		if err := m.writeVaultLocked(*v); err != nil {
+			return err
+		}
+		if credChanged {
+			*switchEvents = mergeAccountSwitchEvent(*switchEvents, saved.Adapter, saved.ID, SwitchReasonCredentialRefresh)
+		}
+		view = toAccountView(saved, liveIDs[saved.Adapter] == saved.ID, m.quotaFor(saved.ID))
+		return nil
+	})
 	if err != nil {
 		return Account{}, AccountView{}, err
 	}
-	return saved, toAccountView(saved, liveIDs[saved.Adapter] == saved.ID, qSnap), nil
+	return saved, view, nil
 }
 
 func (m *Manager) matchMagpieEntry(e magpieSavedLogin) (Account, bool) {
@@ -617,37 +605,28 @@ func (m *Manager) ImportFromMagpie(ctx context.Context) (ImportResult, error) {
 		return ImportResult{}, fmt.Errorf("解析 Magpie logins.json 失败: %w", err)
 	}
 
-	results := m.probeAllDriversLive(ctx)
-	m.vaultMu.Lock()
-	v := m.readVaultLocked()
-	_, switchEvents, _ := m.applyLiveProbeLocked(&v, results)
-
 	var res ImportResult
-	for _, e := range entries {
-		inc, matched := m.matchMagpieEntry(e)
-		if !matched {
-			continue
+	err = m.withLiveVault(ctx, func(v *VaultFile, _ map[string]string, switchEvents *[]SwitchEvent, _ bool) error {
+		for _, e := range entries {
+			inc, matched := m.matchMagpieEntry(e)
+			if !matched {
+				continue
+			}
+			if findAccountIndex(v.Accounts, inc.User, inc.Adapter) >= 0 {
+				res.Skipped++
+				continue
+			}
+			var saved Account
+			v.Accounts, saved, _, _ = upsertAccount(v.Accounts, inc)
+			delete(v.DismissedLive, saved.ID)
+			res.Imported++
+			res.Names = append(res.Names, saved.DisplayAlias())
+			*switchEvents = mergeAccountSwitchEvent(*switchEvents, saved.Adapter, saved.ID, SwitchReasonCredentialRefresh)
 		}
-		if findAccountIndex(v.Accounts, inc.User, inc.Adapter) >= 0 {
-			res.Skipped++
-			continue
+		if res.Imported > 0 {
+			return m.writeVaultLocked(*v)
 		}
-		var saved Account
-		v.Accounts, saved, _, _ = upsertAccount(v.Accounts, inc)
-		delete(v.DismissedLive, saved.ID)
-		res.Imported++
-		res.Names = append(res.Names, saved.DisplayAlias())
-		switchEvents = mergeAccountSwitchEvent(switchEvents, saved.Adapter, saved.ID, SwitchReasonCredentialRefresh)
-	}
-
-	var writeErr error
-	if res.Imported > 0 {
-		writeErr = m.writeVaultLocked(v)
-	}
-	m.vaultMu.Unlock()
-	m.notifySwitchEvents(switchEvents)
-	if writeErr != nil {
-		return res, writeErr
-	}
-	return res, nil
+		return nil
+	})
+	return res, err
 }

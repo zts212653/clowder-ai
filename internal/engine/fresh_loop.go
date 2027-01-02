@@ -105,12 +105,10 @@ func (tr *turnRunner) initFreshLoopTurn(tp store.Topic, agentID, existingSessID 
 		if existingSessID != "" {
 			_ = tr.e.store.ClearAgentSession(tr.ctx, tr.task.topicID, agentID)
 		}
-		tr.requestedSessID = ""
-		tr.persistedSessID = ""
+		tr.initSessionState("")
 		return
 	}
-	tr.requestedSessID = existingSessID
-	tr.persistedSessID = existingSessID
+	tr.initSessionState(existingSessID)
 }
 
 func (tr *turnRunner) prepareFreshLoopPrompt(latestTP store.Topic, allMsgs []store.Message, isDMTurn bool) TurnPromptResult {

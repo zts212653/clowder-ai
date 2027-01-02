@@ -245,14 +245,7 @@ func (m *GroupManager) RemoveMember(ctx context.Context, groupID, targetDeviceID
 		return GroupSnapshotView{}, mapOwnerActionHubErr(err)
 	}
 
-	m.syncMu.Lock()
-	if len(resp.Members) > 0 {
-		_ = m.reconcileRoster(ctx, g.ID, resp.Members)
-	}
-	if ownerID := strings.TrimSpace(resp.OwnerDeviceID); ownerID != "" {
-		_ = m.store.UpdateCatGroupOwner(ctx, g.ID, ownerID)
-	}
-	m.syncMu.Unlock()
+	m.applySyncedRosterAndOwner(ctx, g.ID, resp.Members, resp.OwnerDeviceID)
 
 	if fresh, ferr := m.store.GetCatGroup(ctx, g.ID); ferr == nil {
 		myName, myAvatar, _ := m.localProfile(ctx)
@@ -298,14 +291,7 @@ func (m *GroupManager) TransferOwner(ctx context.Context, groupID, targetDeviceI
 		return GroupSnapshotView{}, mapOwnerActionHubErr(err)
 	}
 
-	m.syncMu.Lock()
-	if len(resp.Members) > 0 {
-		_ = m.reconcileRoster(ctx, g.ID, resp.Members)
-	}
-	if ownerID := strings.TrimSpace(resp.OwnerDeviceID); ownerID != "" {
-		_ = m.store.UpdateCatGroupOwner(ctx, g.ID, ownerID)
-	}
-	m.syncMu.Unlock()
+	m.applySyncedRosterAndOwner(ctx, g.ID, resp.Members, resp.OwnerDeviceID)
 
 	if fresh, ferr := m.store.GetCatGroup(ctx, g.ID); ferr == nil && targetDeviceID != m.myDeviceID() {
 		myName, myAvatar, _ := m.localProfile(ctx)
@@ -325,6 +311,83 @@ func (m *GroupManager) TransferOwner(ctx context.Context, groupID, targetDeviceI
 type detachedGroup struct {
 	groupID string
 	topicID string
+}
+
+func (m *GroupManager) applySyncedRosterAndOwner(ctx context.Context, groupID string, members []relay.RoomMemberRecord, ownerDeviceID string) {
+	m.syncMu.Lock()
+	defer m.syncMu.Unlock()
+	if len(members) > 0 {
+		_ = m.reconcileRoster(ctx, groupID, members)
+	}
+	if ownerID := strings.TrimSpace(ownerDeviceID); ownerID != "" {
+		_ = m.store.UpdateCatGroupOwner(ctx, groupID, ownerID)
+	}
+}
+
+func (m *GroupManager) addGroupMember(ctx context.Context, groupID string, target InviteTarget, myName string) (store.CatGroup, bool, error) {
+	if strings.TrimSpace(target.DeviceID) == "" || strings.TrimSpace(target.SignPub) == "" {
+		return store.CatGroup{}, false, errors.New("缺少好友设备公钥信息")
+	}
+	// Read hints under the same lock as the join. Otherwise sync can ACK and
+	// prune newer profiles before the invitee is on the relay's recipient list.
+	m.syncMu.Lock()
+	defer m.syncMu.Unlock()
+
+	g, err := m.store.GetCatGroup(ctx, groupID)
+	if err != nil {
+		return g, false, err
+	}
+	members := m.resolvedMembers(ctx, g)
+	hints := make([]InviteMemberHint, 0, len(members)+1)
+	for _, mem := range members {
+		hints = append(hints, InviteMemberHint{
+			DeviceID:    mem.DeviceID,
+			SignPub:     mem.SignPub,
+			DisplayName: mem.DisplayName,
+			Avatar:      mem.Avatar,
+			Cats:        mem.Cats,
+		})
+	}
+	roomKind := "group"
+	if pid := strings.TrimSpace(g.DirectPeerID); pid != "" && pid != store.CatGroupModeMulti {
+		roomKind = "direct"
+	}
+	inviteBytes, err := json.Marshal(InvitePayload{
+		RoomID:      g.ID,
+		HubURL:      g.HubURL,
+		Name:        g.Name,
+		RoomKeyB64:  g.RoomKeyB64,
+		Epoch:       g.Epoch,
+		RoomKind:    roomKind,
+		InviterName: myName,
+		Members:     hints,
+	})
+	if err != nil {
+		return g, false, err
+	}
+	sealed, err := SealInviteForPeer(m.relayMgr.Identity(), target.DeviceID, target.SignPub, inviteBytes)
+	if err != nil {
+		return g, false, err
+	}
+	var resp struct {
+		Added bool `json:"added"`
+	}
+	err = m.doHubJSON(ctx, g.HubURL, http.MethodPost, "/relay/rooms/"+url.PathEscape(g.ID)+"/members", map[string]any{
+		"deviceId":     target.DeviceID,
+		"signPub":      target.SignPub,
+		"sealedInvite": sealed,
+	}, &resp)
+	if err == nil && resp.Added {
+		_ = m.store.UpsertCatGroupMember(ctx, store.CatGroupMember{
+			GroupID:     g.ID,
+			DeviceID:    target.DeviceID,
+			SignPub:     target.SignPub,
+			DisplayName: target.DisplayName,
+			Avatar:      store.SanitizeUserAvatarLenient(target.Avatar),
+			Cats:        sanitizeGroupCats(target.Cats),
+		})
+	}
+	return g, resp.Added, err
 }
 
 // cleanupDetachedGroups removes local topics/attachments and group rows for rooms where the hub

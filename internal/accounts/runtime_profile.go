@@ -57,24 +57,20 @@ func (m *Manager) GetAccountView(ctx context.Context, accountID string) (Account
 			Active:   k.Active,
 		}, true
 	}
-	results := m.probeAllDriversLive(ctx)
-	m.vaultMu.Lock()
-	v := m.readVaultLocked()
-	liveIDs, switchEvents, changed := m.applyLiveProbeLocked(&v, results)
-	if changed {
-		_ = m.writeVaultLocked(v)
-	}
-	idx := findAccountIndex(v.Accounts, accountID, "")
-	if idx < 0 {
-		m.vaultMu.Unlock()
-		m.notifySwitchEvents(switchEvents)
-		return AccountView{}, false
-	}
-	acc := v.Accounts[idx]
-	view := toAccountView(acc, liveIDs[acc.Adapter] == acc.ID, m.quotaLocked(acc.ID))
-	m.vaultMu.Unlock()
-	m.notifySwitchEvents(switchEvents)
-	return view, true
+	var view AccountView
+	var found bool
+	_ = m.withLiveVault(ctx, func(v *VaultFile, liveIDs map[string]string, _ *[]SwitchEvent, changed bool) error {
+		if changed {
+			_ = m.writeVaultLocked(*v)
+		}
+		if idx := findAccountIndex(v.Accounts, accountID, ""); idx >= 0 {
+			acc := v.Accounts[idx]
+			view = toAccountView(acc, liveIDs[acc.Adapter] == acc.ID, m.quotaFor(acc.ID))
+			found = true
+		}
+		return nil
+	})
+	return view, found
 }
 
 // accountProfileDir returns the deterministic persistent directory
@@ -174,28 +170,26 @@ func (m *Manager) prepareAccountRuntimeForAccount(ctx context.Context, drv Accou
 }
 
 func (m *Manager) resolveRuntimeAccount(ctx context.Context, adp, accountID string) (Account, string, error) {
-	results := m.probeAllDriversLive(ctx)
-	m.vaultMu.Lock()
-	v := m.readVaultLocked()
-	_, switchEvents, changed := m.applyLiveProbeLocked(&v, results)
-	if changed {
-		_ = m.writeVaultLocked(v)
+	var acc Account
+	var profileDir string
+	err := m.withLiveVault(ctx, func(v *VaultFile, _ map[string]string, _ *[]SwitchEvent, changed bool) error {
+		if changed {
+			_ = m.writeVaultLocked(*v)
+		}
+		idx := findAccountIndex(v.Accounts, accountID, adp)
+		if idx < 0 {
+			return fmt.Errorf("成员绑定的账号 %q 不存在或已移除，请在「设置 → 团队成员」重新选择账号", accountID)
+		}
+		acc = v.Accounts[idx]
+		if acc.Lapsed != "" {
+			return fmt.Errorf("成员绑定的账号「%s」已失效（%s），请先在「设置 → 账号」重新登录", acc.DisplayAlias(), acc.Lapsed)
+		}
+		profileDir = m.accountProfileDir(adp, acc.ID)
+		return nil
+	})
+	if err != nil {
+		return Account{}, "", err
 	}
-	idx := findAccountIndex(v.Accounts, accountID, adp)
-	if idx < 0 {
-		m.vaultMu.Unlock()
-		m.notifySwitchEvents(switchEvents)
-		return Account{}, "", fmt.Errorf("成员绑定的账号 %q 不存在或已移除，请在「设置 → 团队成员」重新选择账号", accountID)
-	}
-	acc := v.Accounts[idx]
-	if acc.Lapsed != "" {
-		m.vaultMu.Unlock()
-		m.notifySwitchEvents(switchEvents)
-		return Account{}, "", fmt.Errorf("成员绑定的账号「%s」已失效（%s），请先在「设置 → 账号」重新登录", acc.DisplayAlias(), acc.Lapsed)
-	}
-	profileDir := m.accountProfileDir(adp, acc.ID)
-	m.vaultMu.Unlock()
-	m.notifySwitchEvents(switchEvents)
 	return acc, profileDir, nil
 }
 
@@ -209,29 +203,34 @@ func (m *Manager) syncBackRuntimeAccount(drv AccountDriver, adp, accID, profileD
 	if !updated || len(bytes.TrimSpace(newAuth)) == 0 {
 		return
 	}
-	m.vaultMu.Lock()
-	v2 := m.readVaultLocked()
-	j := findAccountIndex(v2.Accounts, accID, adp)
-	batchAuth, active := m.activeProfileBatchAuth(profileDir, batch)
-	if j < 0 || !active || !jsonRawEqual(v2.Accounts[j].Auth, batchAuth) {
-		m.vaultMu.Unlock()
-		return
+	var latest Account
+	var batchAuth json.RawMessage
+	var synced bool
+	m.withVaultLock(func() {
+		v2 := m.readVaultLocked()
+		j := findAccountIndex(v2.Accounts, accID, adp)
+		var active bool
+		batchAuth, active = m.activeProfileBatchAuth(profileDir, batch)
+		if j < 0 || !active || !jsonRawEqual(v2.Accounts[j].Auth, batchAuth) {
+			return
+		}
+		if jsonRawEqual(newAuth, v2.Accounts[j].Auth) && (len(bytes.TrimSpace(newProf)) == 0 || jsonRawEqual(newProf, v2.Accounts[j].Profile)) {
+			return
+		}
+		v2.Accounts[j].Auth = cloneRaw(newAuth)
+		if len(bytes.TrimSpace(newProf)) > 0 {
+			v2.Accounts[j].Profile = cloneRaw(newProf)
+		}
+		v2.Accounts[j].UpdatedAt = time.Now().UTC()
+		if m.writeVaultLocked(v2) == nil {
+			m.updateProfileBatchAuth(profileDir, batch, newAuth)
+		}
+		latest = v2.Accounts[j]
+		synced = true
+	})
+	if synced {
+		_, _ = m.syncHostCredentialIfActive(syncCtx, drv, latest, batchAuth, false)
 	}
-	if jsonRawEqual(newAuth, v2.Accounts[j].Auth) && (len(bytes.TrimSpace(newProf)) == 0 || jsonRawEqual(newProf, v2.Accounts[j].Profile)) {
-		m.vaultMu.Unlock()
-		return
-	}
-	v2.Accounts[j].Auth = cloneRaw(newAuth)
-	if len(bytes.TrimSpace(newProf)) > 0 {
-		v2.Accounts[j].Profile = cloneRaw(newProf)
-	}
-	v2.Accounts[j].UpdatedAt = time.Now().UTC()
-	if m.writeVaultLocked(v2) == nil {
-		m.updateProfileBatchAuth(profileDir, batch, newAuth)
-	}
-	latest := v2.Accounts[j]
-	m.vaultMu.Unlock()
-	_, _ = m.syncHostCredentialIfActive(syncCtx, drv, latest, batchAuth, false)
 }
 
 // PrepareDefaultIsolatedRuntime returns an isolated config-home runtime for an unbound

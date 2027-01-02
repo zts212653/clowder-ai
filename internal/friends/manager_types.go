@@ -580,13 +580,59 @@ func lanCooldownSig(peerAddrs, localAddrs []string) string {
 	return strings.Join(peerAddrs, ",") + "|" + strings.Join(localAddrs, ",")
 }
 
+func (m *Manager) liveStateFor(deviceID string) LivePeerState {
+	m.liveMu.RLock()
+	cur := m.live[deviceID]
+	m.liveMu.RUnlock()
+	return cur
+}
+
+func (m *Manager) liveStateSnapshot() map[string]LivePeerState {
+	m.liveMu.RLock()
+	cp := make(map[string]LivePeerState, len(m.live))
+	for k, v := range m.live {
+		cp[k] = v
+	}
+	m.liveMu.RUnlock()
+	return cp
+}
+
+func (m *Manager) clearLiveState(deviceID string) {
+	m.liveMu.Lock()
+	delete(m.live, deviceID)
+	m.liveMu.Unlock()
+}
+
+func (m *Manager) recordPeerLiveSeen(deviceID string, online bool) bool {
+	m.liveMu.Lock()
+	defer m.liveMu.Unlock()
+	if m.isClosed() {
+		return false
+	}
+	cur := m.live[deviceID]
+	cur.RelayOnline = online
+	if !online {
+		cur.lanFailSig = ""
+		cur.lanFailUntil = time.Time{}
+	}
+	if !online && cur.Status == ViaRelay {
+		cur.Status = ViaOffline
+		cur.LatencyMS = 0
+	} else if online && (cur.Status == "" || cur.Status == ViaOffline) {
+		cur.Status = ViaRelay
+	}
+	cur.CheckedAt = time.Now().UTC().Format(time.RFC3339)
+	m.live[deviceID] = cur
+	return true
+}
+
 func (m *Manager) shouldSkipLANCooldown(deviceID, sig string, now time.Time) bool {
 	if deviceID == "" || sig == "" {
 		return false
 	}
-	m.mu.RLock()
+	m.liveMu.RLock()
 	cur := m.live[deviceID]
-	m.mu.RUnlock()
+	m.liveMu.RUnlock()
 	return cur.RelayOnline && cur.lanFailSig == sig && now.Before(cur.lanFailUntil)
 }
 
@@ -594,30 +640,30 @@ func (m *Manager) recordLANCooldown(deviceID, sig string, now time.Time) {
 	if deviceID == "" || sig == "" {
 		return
 	}
-	m.mu.Lock()
+	m.liveMu.Lock()
 	cur := m.live[deviceID]
 	cur.RelayOnline = true
 	cur.lanFailSig = sig
 	cur.lanFailUntil = now.Add(lanFailCooldown)
 	m.live[deviceID] = cur
-	m.mu.Unlock()
+	m.liveMu.Unlock()
 }
 
 func (m *Manager) clearLANCooldown(deviceID string) {
 	if deviceID == "" {
 		return
 	}
-	m.mu.Lock()
+	m.liveMu.Lock()
 	if cur, ok := m.live[deviceID]; ok && (cur.lanFailSig != "" || !cur.lanFailUntil.IsZero()) {
 		cur.lanFailSig = ""
 		cur.lanFailUntil = time.Time{}
 		m.live[deviceID] = cur
 	}
-	m.mu.Unlock()
+	m.liveMu.Unlock()
 }
 
 func (m *Manager) recordLiveState(deviceID string, via TransportVia, latency time.Duration, activeAddr string, relayOnline bool) {
-	m.mu.Lock()
+	m.liveMu.Lock()
 	cur := m.live[deviceID]
 	cur.Status = via
 	cur.LatencyMS = latency.Milliseconds()
@@ -633,7 +679,7 @@ func (m *Manager) recordLiveState(deviceID string, via TransportVia, latency tim
 	}
 	cur.CheckedAt = time.Now().UTC().Format(time.RFC3339)
 	m.live[deviceID] = cur
-	m.mu.Unlock()
+	m.liveMu.Unlock()
 }
 
 func (m *Manager) canRetryRelayDelivery() bool {

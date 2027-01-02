@@ -139,8 +139,8 @@ func (m *Manager) PostProactiveMessage(ctx context.Context, content, cue string)
 	var msg store.Message
 	var gated *SayResult
 	if err := m.withLoadedLocked(func() error {
-		topicID = m.cfg.TopicID
-		mainID := m.cfg.MainAgentID
+		var mainID string
+		topicID, mainID = m.topicAndMainAgentLocked()
 		if m.store == nil || topicID == "" {
 			return errors.New("companion topic is not ready")
 		}
@@ -173,7 +173,7 @@ func (m *Manager) PostProactiveMessage(ctx context.Context, content, cue string)
 			senderName = a.DisplayName
 		}
 		routingNote := "proactive"
-		if c := m.resolveProactiveCue(ctx, cue, m.loops, m.memories); c != "" {
+		if c := m.resolveProactiveCue(ctx, cue, m.cloneLoopsLocked(), m.cloneMemoriesLocked()); c != "" {
 			routingNote = "proactive:" + c
 		}
 		created, err := m.store.CreateMessage(ctx, store.Message{
@@ -193,9 +193,7 @@ func (m *Manager) PostProactiveMessage(ctx context.Context, content, cue string)
 		m.cfg.ProactiveDay = today
 		m.cfg.ProactiveSentToday = sentToday + 1
 		m.cfg.LastProactiveAt = now.UTC().Format(time.RFC3339)
-		if m.organizing {
-			m.runSentSay = true
-		}
+		m.recordRunProactiveSentLocked()
 		return m.saveConfigLocked()
 	}); err != nil {
 		return SayResult{}, err

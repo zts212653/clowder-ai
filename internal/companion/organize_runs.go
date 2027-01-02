@@ -45,6 +45,10 @@ func (r OrganizeRun) changedAnything() bool {
 
 func (m *Manager) organizeRunsPath() string { return filepath.Join(m.dir, "organize_runs.json") }
 
+func (m *Manager) loadOrganizeRunsLocked() {
+	m.organizeRuns = loadJSONFile[[]OrganizeRun](m.organizeRunsPath(), nil)
+}
+
 // recordOrganizeRunLocked appends one finished pass. Background passes that changed nothing
 // are dropped; a pass the user started always leaves a record. The record is display-only,
 // so a failed write is logged and never fails the pass itself.

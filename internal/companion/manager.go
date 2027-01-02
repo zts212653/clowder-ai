@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -90,25 +89,48 @@ func NewManager(dir string, st *store.Store, eng *engine.Engine, runners *runtim
 	}
 }
 
-// ActiveOrganizeScope reports the exact input message IDs and lower time bound of
-// the currently running organizer session; the policy layer treats them as trusted evidence.
-func (m *Manager) ActiveOrganizeScope() (map[string]bool, time.Time, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !m.organizeScopeActive {
-		return nil, time.Time{}, false
-	}
-	ids := make(map[string]bool, len(m.organizeScopeMsgIDs))
-	for id := range m.organizeScopeMsgIDs {
-		ids[id] = true
-	}
-	return ids, m.organizeScopeSince, true
-}
-
 func (m *Manager) SetLibrarySyncer(syncer LibrarySyncer) {
 	m.mu.Lock()
 	m.librarySyncer = syncer
 	m.mu.Unlock()
+}
+
+func (m *Manager) getLibrarySyncer() LibrarySyncer {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.librarySyncer
+}
+
+// SetSocialPromptHook injects optional proactive Cat Social profile drafting instructions
+// into background organizer passes without coupling companion directly to internal/friends.
+func (m *Manager) SetSocialPromptHook(fn func(ctx context.Context, loc i18n.Locale) string) {
+	m.mu.Lock()
+	m.socialPromptFn = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) socialPromptHook() func(ctx context.Context, loc i18n.Locale) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.socialPromptFn
+}
+
+// SetSessionScanDirs overrides native CLI session directories (primarily for tests).
+func (m *Manager) SetSessionScanDirs(dirs runtime.SessionScanDirs) {
+	m.mu.Lock()
+	cp := dirs
+	m.sessionDirs = &cp
+	m.mu.Unlock()
+}
+
+func (m *Manager) resolveExternalCLIScanDirs() (runtime.SessionScanDirs, bool) {
+	m.mu.Lock()
+	override := m.sessionDirs
+	m.mu.Unlock()
+	if override == nil {
+		return runtime.SessionScanDirs{}, false
+	}
+	return *override, true
 }
 
 // SetAgentReadinessResolver registers a runtime readiness evaluator (e.g. Server.EvaluateAgentsReadiness)
@@ -166,21 +188,17 @@ func (m *Manager) CheckMainAgentReady(ctx context.Context) (store.Agent, error) 
 	return agent, nil
 }
 
-// RecordAgentProfileUpdated records a member profile update performed by an agent
-// during an active organize pass so organize summaries accurately reflect profile writes.
-func (m *Manager) RecordAgentProfileUpdated(agentID string) {
-	agentID = strings.TrimSpace(agentID)
-	if agentID == "" {
-		return
+// MainAgentID returns the currently configured main companion agent ID, if available.
+func (m *Manager) MainAgentID(ctx context.Context) string {
+	if m == nil {
+		return ""
+	}
+	if a, err := m.CheckMainAgentReady(ctx); err == nil {
+		return a.ID
 	}
 	m.mu.Lock()
-	if m.organizing {
-		if m.runUpdatedProfileID == nil {
-			m.runUpdatedProfileID = map[string]bool{}
-		}
-		m.runUpdatedProfileID[agentID] = true
-	}
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	return m.cfg.MainAgentID
 }
 
 func (m *Manager) Dir() string { return m.dir }
@@ -203,39 +221,35 @@ func (m *Manager) loadLocked() error {
 	})
 	m.normalizeConfigLocked()
 
-	parsedMemories, hasMemoriesFile, err := loadMemoriesFile(m.memoriesPath())
+	seeded, backfilled, err := m.loadMemoriesLocked(m.cfg.MainAgentID, m.cfg.SeededPresetIDs)
 	if err != nil {
 		return err
 	}
-	if hasMemoriesFile {
-		m.memories = parsedMemories
-	} else {
-		m.memories = defaultPresetMemories(m.cfg.MainAgentID)
-		m.cfg.SeededPresetIDs = dedupeStrings(append(m.cfg.SeededPresetIDs, backfillPresetIDs...))
-	}
-	for i := range m.memories {
-		normalizeMemory(&m.memories[i], i+1)
-	}
-	if hasMemoriesFile && m.backfillNewPresetsLocked() {
+	m.cfg.SeededPresetIDs = seeded
+	if backfilled {
 		_ = m.saveMemoriesLocked()
 		_ = m.saveConfigLocked()
 	}
 
-	m.loops = loadLoopsFile(m.loopsPath())
-	for i := range m.loops {
-		if m.loops[i].Status != "done" {
-			m.loops[i].Status = "pending"
-		}
-	}
-	m.captures = loadCapturesFile(m.capturesPath())
-	for i := range m.captures {
-		if m.captures[i].Status != "digested" {
-			m.captures[i].Status = "pending"
-		}
-	}
-	m.organizeRuns = loadJSONFile[[]OrganizeRun](m.organizeRunsPath(), nil)
+	m.loadLoopsLocked()
+	m.loadCapturesLocked()
+	m.loadOrganizeRunsLocked()
 	m.loaded = true
 	return nil
+}
+
+func (m *Manager) saveAllLocked() error {
+	if err := m.saveConfigLocked(); err != nil {
+		return err
+	}
+	if err := m.saveMemoriesLocked(); err != nil {
+		return err
+	}
+	return m.saveLoopsLocked()
+}
+
+func (m *Manager) saveConfigLocked() error {
+	return atomicWriteJSON(m.configPath(), m.cfg)
 }
 
 func (m *Manager) normalizeConfigLocked() {
@@ -254,54 +268,26 @@ func (m *Manager) normalizeConfigLocked() {
 	m.cfg.SeededPresetIDs = dedupeStrings(m.cfg.SeededPresetIDs)
 }
 
-func (m *Manager) backfillNewPresetsLocked() bool {
-	changed := false
-	for _, pid := range backfillPresetIDs {
-		if slices.Contains(m.cfg.SeededPresetIDs, pid) {
-			continue
-		}
-		if !slices.ContainsFunc(m.memories, func(item Memory) bool { return item.ID == pid }) {
-			if preset, ok := presetMemoryByID(pid, m.cfg.MainAgentID); ok {
-				m.insertBackfillPresetLocked(preset)
-			}
-		}
-		m.cfg.SeededPresetIDs = dedupeStrings(append(m.cfg.SeededPresetIDs, pid))
-		changed = true
-	}
-	return changed
+func (m *Manager) topicAndMainAgentLocked() (string, string) {
+	return m.cfg.TopicID, m.cfg.MainAgentID
 }
 
-func (m *Manager) insertBackfillPresetLocked(preset Memory) {
-	anchorIdx := -1
-	if preset.ID == "decisions" {
-		for _, anchorID := range []string{"projects", "persona"} {
-			if idx := slices.IndexFunc(m.memories, func(item Memory) bool { return item.ID == anchorID }); idx >= 0 {
-				anchorIdx = idx
-				break
-			}
-		}
+func (m *Manager) markPresetSeededLocked(presetID string) error {
+	m.cfg.SeededPresetIDs = dedupeStrings(append(m.cfg.SeededPresetIDs, presetID))
+	return m.saveConfigLocked()
+}
+
+func (m *Manager) runtimeInfoLocked() (string, time.Time) {
+	return m.version, m.startedAt
+}
+
+func (m *Manager) snapshotPromptState() (Config, []Memory, []OpenLoop, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.loadLocked(); err != nil {
+		return Config{}, nil, nil, false
 	}
-	if anchorIdx >= 0 {
-		anchorOrder := m.memories[anchorIdx].SortOrder
-		for i := range m.memories {
-			if m.memories[i].SortOrder > anchorOrder {
-				m.memories[i].SortOrder++
-			}
-		}
-		preset.SortOrder = anchorOrder + 1
-		normalizeMemory(&preset, preset.SortOrder)
-		m.memories = slices.Insert(m.memories, anchorIdx+1, preset)
-		return
-	}
-	maxOrder := 0
-	for _, existing := range m.memories {
-		if existing.SortOrder > maxOrder {
-			maxOrder = existing.SortOrder
-		}
-	}
-	preset.SortOrder = maxOrder + 1
-	normalizeMemory(&preset, preset.SortOrder)
-	m.memories = append(m.memories, preset)
+	return m.cfg, m.cloneMemoriesLocked(), m.cloneLoopsLocked(), true
 }
 
 func normalizeMemory(mem *Memory, fallbackOrder int) {
@@ -474,25 +460,13 @@ func (m *Manager) ensureMainAgentLocked(agents []store.Agent) (store.Agent, bool
 			m.cfg.MainAgentID = picked.ID
 			changed = true
 			// Populate main-only preset visibility if initialized before agent list existed.
-			for i := range m.memories {
-				if len(m.memories[i].VisibleAgents) == 0 && oldMain == "" {
-					m.memories[i].VisibleAgents = []string{picked.ID}
-				} else if oldMain != "" && len(m.memories[i].VisibleAgents) == 1 && m.memories[i].VisibleAgents[0] == oldMain {
-					m.memories[i].VisibleAgents = []string{picked.ID}
-				}
-			}
+			m.rebindMainMemoryVisibilityLocked(oldMain, picked.ID, oldMain == "")
 		}
 	} else if !foundMain && len(agents) == 0 && oldMain != "" {
 		m.cfg.MainAgentID = ""
-		m.cfg.LastOrganizeError = ""
-		m.cfg.LastOrganizeErrorDetail = ""
-		m.resetRetryBackoffLocked()
+		m.clearOrganizeErrorLocked()
 		changed = true
-		for i := range m.memories {
-			if nextVis, removed := removeAgentFromVisibility(m.memories[i].VisibleAgents, oldMain); removed {
-				m.memories[i].VisibleAgents = nextVis
-			}
-		}
+		m.removeAgentFromMemoriesLocked(oldMain, "", false)
 	}
 	return mainAgent, foundMain, m.cfg.TopicID, changed, nil
 }
@@ -599,8 +573,9 @@ func (m *Manager) Snapshot(ctx context.Context) (Snapshot, error) {
 	cfg.LastOrganizeError, cfg.LastOrganizeErrorDetail = normalizeStoredOrganizeError(loc, cfg.LastOrganizeError, cfg.LastOrganizeErrorDetail)
 	cfg.RecentlyUpdatedIDs = append([]string{}, m.cfg.RecentlyUpdatedIDs...)
 	cfg.Greeting = activeGreetingAt(m.cfg.Greeting, m.nowFn())
-	mems := make([]Memory, len(m.memories))
-	for i, item := range m.memories {
+	rawMems := m.cloneMemoriesLocked()
+	mems := make([]Memory, len(rawMems))
+	for i, item := range rawMems {
 		item = publicMemory(item)
 		item.Title, item.Prompt = LocalizedMemoryDisplay(item, loc)
 		if v, ok := store.ClipRunes(item.Title, store.MaxTitleRunes); ok {
@@ -620,8 +595,9 @@ func (m *Manager) Snapshot(ctx context.Context) (Snapshot, error) {
 	sort.SliceStable(mems, func(i, j int) bool {
 		return mems[i].SortOrder < mems[j].SortOrder
 	})
-	loops := make([]OpenLoop, len(m.loops))
-	for i, lp := range m.loops {
+	rawLoops := m.cloneLoopsLocked()
+	loops := make([]OpenLoop, len(rawLoops))
+	for i, lp := range rawLoops {
 		if v, ok := store.ClipRunes(lp.Title, store.MaxTitleRunes); ok {
 			lp.Title = v
 			lp.Truncated = true
@@ -642,10 +618,10 @@ func (m *Manager) Snapshot(ctx context.Context) (Snapshot, error) {
 	}
 	return Snapshot{
 		Config:          cfg,
-		Organizing:      m.organizing,
+		Organizing:      m.isOrganizingLocked(),
 		Memories:        mems,
 		Loops:           loops,
-		PendingCaptures: countPendingCaptures(m.captures),
+		PendingCaptures: m.pendingCaptureCountLocked(),
 	}, nil
 }
 
@@ -683,15 +659,9 @@ func (m *Manager) UpdateConfig(ctx context.Context, in UpdateConfigInput) (Snaps
 	if in.MainAgentID != nil && m.cfg.MainAgentID != newMainAgent.ID {
 		oldMainID = m.cfg.MainAgentID
 		m.cfg.MainAgentID = newMainAgent.ID
-		m.cfg.LastOrganizeError = ""
-		m.cfg.LastOrganizeErrorDetail = ""
-		m.resetRetryBackoffLocked()
+		m.clearOrganizeErrorLocked()
 		mainChanged = true
-		for i := range m.memories {
-			if len(m.memories[i].VisibleAgents) == 1 && m.memories[i].VisibleAgents[0] == oldMainID {
-				m.memories[i].VisibleAgents = []string{newMainAgent.ID}
-			}
-		}
+		m.rebindMainMemoryVisibilityLocked(oldMainID, newMainAgent.ID, false)
 	}
 	if in.AutoOrganize != nil {
 		m.cfg.AutoOrganize = *in.AutoOrganize

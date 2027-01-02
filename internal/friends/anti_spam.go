@@ -54,23 +54,23 @@ func NormalizeFriendSource(raw string) string {
 
 // SetBlockChecker attaches an external block-list predicate (e.g. SocialManager) merged with friends.json.
 func (m *Manager) SetBlockChecker(fn func(deviceID string) bool) {
-	m.mu.Lock()
+	m.blockMu.Lock()
 	m.isBlockedFn = fn
-	m.mu.Unlock()
+	m.blockMu.Unlock()
 }
 
 // SetBlockSyncHook registers a callback fired when BlockDevice / UnblockDevice mutates the block list.
 func (m *Manager) SetBlockSyncHook(fn func(deviceID string, blocked bool)) {
-	m.mu.Lock()
+	m.blockMu.Lock()
 	m.onBlockSyncFn = fn
-	m.mu.Unlock()
+	m.blockMu.Unlock()
 }
 
 // SetPlazaClosedChecker attaches a predicate reporting whether local plaza gateMode is "closed".
 func (m *Manager) SetPlazaClosedChecker(fn func() bool) {
-	m.mu.Lock()
+	m.blockMu.Lock()
 	m.isPlazaClosedFn = fn
-	m.mu.Unlock()
+	m.blockMu.Unlock()
 }
 
 // SetNewThreadRateLimit overrides the per-friend unsolicited new-thread rate cap (used in tests).
@@ -82,9 +82,9 @@ func (m *Manager) SetNewThreadRateLimit(limit int, window time.Duration) {
 }
 
 func (m *Manager) isPlazaClosed() bool {
-	m.mu.RLock()
+	m.blockMu.RLock()
 	fn := m.isPlazaClosedFn
-	m.mu.RUnlock()
+	m.blockMu.RUnlock()
 	return fn != nil && fn()
 }
 
@@ -97,9 +97,9 @@ func (m *Manager) IsBlocked(deviceID string) bool {
 	if m.store != nil && m.store.isBlockedDevice(id) {
 		return true
 	}
-	m.mu.RLock()
+	m.blockMu.RLock()
 	fn := m.isBlockedFn
-	m.mu.RUnlock()
+	m.blockMu.RUnlock()
 	return fn != nil && fn(id)
 }
 
@@ -123,10 +123,10 @@ func (m *Manager) BlockDevice(ctx context.Context, deviceID string) (SnapshotVie
 	_, _, _ = m.store.removeIncomingRequest(cleanID)
 	_, _, _ = m.store.removeOutgoingRequest(cleanID)
 
-	m.mu.Lock()
-	delete(m.live, cleanID)
+	m.clearLiveState(cleanID)
+	m.blockMu.RLock()
 	syncFn := m.onBlockSyncFn
-	m.mu.Unlock()
+	m.blockMu.RUnlock()
 	if syncFn != nil {
 		syncFn(cleanID, true)
 	}
@@ -148,9 +148,9 @@ func (m *Manager) UnblockDevice(ctx context.Context, deviceID string) (SnapshotV
 	if err := m.store.removeBlockedDevice(cleanID); err != nil {
 		return SnapshotView{}, err
 	}
-	m.mu.RLock()
+	m.blockMu.RLock()
 	syncFn := m.onBlockSyncFn
-	m.mu.RUnlock()
+	m.blockMu.RUnlock()
 	if syncFn != nil {
 		syncFn(cleanID, false)
 	}
@@ -243,14 +243,16 @@ func (fs *fileStore) isBlockedDevice(deviceID string) bool {
 	if target == "" {
 		return false
 	}
-	fs.mu.RLock()
-	defer fs.mu.RUnlock()
-	for _, id := range fs.state.BlockedDeviceIDs {
-		if strings.EqualFold(strings.TrimSpace(id), target) {
-			return true
+	blocked := false
+	fs.read(func(st *FileState) {
+		for _, id := range st.BlockedDeviceIDs {
+			if strings.EqualFold(strings.TrimSpace(id), target) {
+				blocked = true
+				return
+			}
 		}
-	}
-	return false
+	})
+	return blocked
 }
 
 func (fs *fileStore) addBlockedDevice(deviceID string) error {
@@ -258,18 +260,15 @@ func (fs *fileStore) addBlockedDevice(deviceID string) error {
 	if target == "" {
 		return nil
 	}
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-	if fs.closed {
-		return ErrManagerClosed
-	}
-	for _, id := range fs.state.BlockedDeviceIDs {
-		if strings.EqualFold(strings.TrimSpace(id), target) {
-			return nil
+	return fs.update(func(st *FileState) (bool, error) {
+		for _, id := range st.BlockedDeviceIDs {
+			if strings.EqualFold(strings.TrimSpace(id), target) {
+				return false, nil
+			}
 		}
-	}
-	fs.state.BlockedDeviceIDs = append(fs.state.BlockedDeviceIDs, target)
-	return fs.saveLocked()
+		st.BlockedDeviceIDs = append(st.BlockedDeviceIDs[:len(st.BlockedDeviceIDs):len(st.BlockedDeviceIDs)], target)
+		return true, nil
+	})
 }
 
 func (fs *fileStore) removeBlockedDevice(deviceID string) error {
@@ -277,25 +276,22 @@ func (fs *fileStore) removeBlockedDevice(deviceID string) error {
 	if target == "" {
 		return nil
 	}
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-	if fs.closed {
-		return ErrManagerClosed
-	}
-	kept := fs.state.BlockedDeviceIDs[:0]
-	changed := false
-	for _, id := range fs.state.BlockedDeviceIDs {
-		if strings.EqualFold(strings.TrimSpace(id), target) {
-			changed = true
-			continue
+	return fs.update(func(st *FileState) (bool, error) {
+		kept := make([]string, 0, len(st.BlockedDeviceIDs))
+		changed := false
+		for _, id := range st.BlockedDeviceIDs {
+			if strings.EqualFold(strings.TrimSpace(id), target) {
+				changed = true
+				continue
+			}
+			kept = append(kept, id)
 		}
-		kept = append(kept, id)
-	}
-	if !changed {
-		return nil
-	}
-	fs.state.BlockedDeviceIDs = kept
-	return fs.saveLocked()
+		if !changed {
+			return false, nil
+		}
+		st.BlockedDeviceIDs = kept
+		return true, nil
+	})
 }
 
 func isRelayRateLimitedErr(err error) bool {

@@ -196,7 +196,7 @@ func (e *Engine) PreparePlannedRestart(ctx context.Context, reason string) (Plan
 			q := s.queue[0]
 			turn.TriggerMessageID, turn.ReturnToAgentID, turn.HopDepth, g = q.trigger.ID, q.returnToAgentID, q.hopDepth, q.parallel
 		}
-		if g != nil && !g.finalized && !g.voided && e.slotCoord.topicStopEpoch[k.topicID] == g.stopEpoch {
+		if g != nil && !g.finalized && !g.voided && e.topicStopEpochLocked(k.topicID) == g.stopEpoch {
 			if _, ok := indices[g]; !ok {
 				snapshot := PlannedRestartParallelGroup{
 					TopicID: g.topicID, ThenNotify: g.thenNotify, TriggerID: g.triggerID, HopDepth: g.hopDepth,
@@ -284,7 +284,7 @@ func (e *Engine) removePlannedRestart(ctx context.Context, expired bool) error {
 		return nil
 	}
 	e.clearPlannedRestartLocked()
-	stopping := e.handover.shuttingDown
+	stopping := e.isShuttingDownLocked()
 	e.mu.Unlock()
 	turns := e.plannedRestart.turns
 	e.plannedRestart.turns = nil
@@ -363,7 +363,7 @@ func (e *Engine) recoverPlannedRestartTurns(ctx context.Context, manifest Planne
 	e.RegisterRestartTurns(deduped)
 
 	e.mu.Lock()
-	if e.handover.shuttingDown {
+	if e.isShuttingDownLocked() {
 		e.mu.Unlock()
 		return
 	}
@@ -413,7 +413,7 @@ func (e *Engine) initPlannedRestartGroupsLocked(manifest PlannedRestartManifest)
 		groups[i+1] = &parallelGroup{
 			topicID: p.TopicID, targets: p.Targets, thenNotify: p.ThenNotify,
 			triggerID: p.TriggerID, hopDepth: p.HopDepth, outcomes: outcomes, suppressReturn: p.SuppressReturn,
-			stopEpoch: e.slotCoord.topicStopEpoch[p.TopicID],
+			stopEpoch: e.topicStopEpochLocked(p.TopicID),
 		}
 	}
 	return groups
@@ -555,7 +555,7 @@ func (e *Engine) runPlannedRestartRecovery(
 		}
 		delete(deferredEndless, g.topicID)
 		e.mu.Lock()
-		stopped := e.handover.shuttingDown || e.handover.draining || e.slotCoord.topicStopEpoch[g.topicID] != g.stopEpoch
+		stopped := e.isStoppingLocked() || e.topicStopEpochLocked(g.topicID) != g.stopEpoch
 		e.mu.Unlock()
 		if !stopped && ctx.Err() == nil {
 			_, _ = e.StartEndlessTopic(ctx, g.topicID)
@@ -563,14 +563,31 @@ func (e *Engine) runPlannedRestartRecovery(
 	}
 }
 
-func (e *Engine) hasSlotBusyOrQueued(topicID, agentID string) bool {
-	key := slotKey{topicID: topicID, agentID: agentID}
+func (e *Engine) RegisterRestartTurns(turns []PlannedRestartTurn) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if s := e.slots[key]; s != nil && (s.busy || len(s.queue) > 0) {
-		return true
+	if e.plannedRestart.pending != nil {
+		return
 	}
-	return len(e.remoteSlots[key]) > 0
+	e.plannedRestart.pending = make(map[slotKey]PlannedRestartTurn, len(turns))
+	for _, turn := range turns {
+		e.plannedRestart.pending[slotKey{turn.TopicID, turn.AgentID}] = turn
+	}
+}
+
+func (e *Engine) hasPendingRestartLocked(key slotKey) bool {
+	_, ok := e.plannedRestart.pending[key]
+	return ok
+}
+
+func (e *Engine) deletePendingRestartLocked(key slotKey) {
+	delete(e.plannedRestart.pending, key)
+}
+
+func (e *Engine) forEachPendingRestartLocked(fn func(slotKey, PlannedRestartTurn)) {
+	for k, t := range e.plannedRestart.pending {
+		fn(k, t)
+	}
 }
 
 func (e *Engine) hasPendingQueueTarget(ctx context.Context, topicID, agentID string) (bool, error) {
@@ -678,7 +695,7 @@ func (e *Engine) recoverOnePlannedRestartTurn(
 ) bool {
 	e.mu.Lock()
 	_, pending := e.plannedRestart.pending[slotKey{turn.TopicID, turn.AgentID}]
-	stopping := !pending || e.handover.shuttingDown || (g != nil && g.stopEpoch != e.slotCoord.topicStopEpoch[turn.TopicID])
+	stopping := !pending || e.isShuttingDownLocked() || (g != nil && g.stopEpoch != e.topicStopEpochLocked(turn.TopicID))
 	e.mu.Unlock()
 	if stopping || ctx.Err() != nil {
 		return false

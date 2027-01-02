@@ -360,7 +360,7 @@ func (e *Engine) continueEndlessIfActive(topicID, finishingAgentID string, reply
 	ctx := context.Background()
 	e.mu.Lock()
 	expired := e.expirePlannedRestartLocked(time.Now().UTC())
-	if e.handover.shuttingDown {
+	if e.isShuttingDownLocked() {
 		e.mu.Unlock()
 		if expired {
 			e.deleteExpiredPlannedRestartSetting()
@@ -603,7 +603,7 @@ func (e *Engine) scheduleLoopDispatch(
 	expectedEpoch uint64,
 ) error {
 	e.mu.Lock()
-	if e.handover.shuttingDown || e.endless.cancelEpoch[topicID] != expectedEpoch {
+	if e.isShuttingDownLocked() || e.endless.cancelEpoch[topicID] != expectedEpoch {
 		e.mu.Unlock()
 		return context.Canceled
 	}
@@ -615,7 +615,7 @@ func (e *Engine) scheduleLoopDispatch(
 	entryID := e.endless.timerSeq
 	timerCtx, cancel := context.WithCancel(context.Background())
 	e.endless.timers[topicID] = endlessTimerEntry{id: entryID, cancel: cancel}
-	stopEpoch := e.slotCoord.topicStopEpoch[topicID]
+	stopEpoch := e.topicStopEpochLocked(topicID)
 	e.mu.Unlock()
 
 	clearTimer := func() {
@@ -693,7 +693,7 @@ func (e *Engine) scheduleLoopDispatch(
 	}
 
 	e.mu.Lock()
-	if e.handover.shuttingDown || e.endless.timers[topicID].id != entryID {
+	if e.isShuttingDownLocked() || e.endless.timers[topicID].id != entryID {
 		e.mu.Unlock()
 		cancel()
 		return context.Canceled

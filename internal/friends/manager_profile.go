@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"strings"
-	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -62,23 +61,19 @@ func (m *Manager) Activate() error {
 	if m == nil || m.store == nil {
 		return nil
 	}
-	m.store.mu.Lock()
-	if m.store.closed {
-		m.store.mu.Unlock()
-		return ErrManagerClosed
-	}
-	alreadyExplicit := m.store.state.Activated != nil && *m.store.state.Activated
-	wasActive := m.store.state.IsActivated()
-	if !alreadyExplicit {
-		prevActivated := m.store.state.Activated
-		m.store.state.Activated = boolPtr(true)
-		if err := m.store.saveLocked(); err != nil {
-			m.store.state.Activated = prevActivated
-			m.store.mu.Unlock()
-			return err
+	wasActive := false
+	err := m.store.update(func(st *FileState) (bool, error) {
+		alreadyExplicit := st.Activated != nil && *st.Activated
+		wasActive = st.IsActivated()
+		if alreadyExplicit {
+			return false, nil
 		}
+		st.Activated = boolPtr(true)
+		return true, nil
+	})
+	if err != nil {
+		return err
 	}
-	m.store.mu.Unlock()
 
 	if !wasActive && !m.isClosed() {
 		m.reconcileLANListener()
@@ -95,33 +90,24 @@ func (m *Manager) Activate() error {
 // UpdateUserProfile updates only the host's human display name and/or avatar in friends.json
 // so General Settings and Friends "My Card" stay strictly synchronized.
 func (m *Manager) UpdateUserProfile(ctx context.Context, displayName *string, avatar *string) (SnapshotView, error) {
-	m.store.mu.Lock()
-	if m.store.closed {
-		m.store.mu.Unlock()
-		return SnapshotView{}, ErrManagerClosed
-	}
-	p := m.store.state.Profile
-	if displayName != nil {
-		v := sanitizeDisplayLabel(*displayName, 48)
-		if v != "" {
-			p.DisplayName = v
+	err := m.store.update(func(st *FileState) (bool, error) {
+		p := st.Profile
+		if displayName != nil {
+			v := sanitizeDisplayLabel(*displayName, 48)
+			if v != "" {
+				p.DisplayName = v
+			}
 		}
-	}
-	if avatar != nil {
-		clean, err := store.SanitizeUserAvatar(*avatar)
-		if err != nil {
-			m.store.mu.Unlock()
-			return SnapshotView{}, err
+		if avatar != nil {
+			clean, err := store.SanitizeUserAvatar(*avatar)
+			if err != nil {
+				return false, err
+			}
+			p.Avatar = clean
 		}
-		p.Avatar = clean
-	}
-	prev := m.store.state.Profile
-	m.store.state.Profile = p
-	err := m.store.saveLocked()
-	if err != nil {
-		m.store.state.Profile = prev
-	}
-	m.store.mu.Unlock()
+		st.Profile = p
+		return true, nil
+	})
 	if err != nil {
 		return SnapshotView{}, err
 	}
@@ -164,70 +150,57 @@ func (m *Manager) UpdateProfile(ctx context.Context, displayName *string, defaul
 		}
 	}
 
-	m.store.mu.Lock()
-	if m.store.closed {
-		m.store.mu.Unlock()
-		if preboundSrv != nil {
-			preboundSrv.Close()
-		}
-		return SnapshotView{}, ErrManagerClosed
-	}
-	p := m.store.state.Profile
-	if displayName != nil {
-		v := sanitizeDisplayLabel(*displayName, 48)
-		if v != "" {
-			p.DisplayName = v
-		}
-	}
-	if defaultCatID != nil {
-		p.DefaultCatID = strings.TrimSpace(*defaultCatID)
-	}
-	if exposedCatIDs != nil {
-		clean := make([]string, 0, len(*exposedCatIDs))
-		seen := map[string]bool{}
-		for _, id := range *exposedCatIDs {
-			id = strings.TrimSpace(id)
-			if id != "" && !seen[id] {
-				seen[id] = true
-				clean = append(clean, id)
+	err := m.store.update(func(st *FileState) (bool, error) {
+		p := st.Profile
+		if displayName != nil {
+			v := sanitizeDisplayLabel(*displayName, 48)
+			if v != "" {
+				p.DisplayName = v
 			}
 		}
-		p.ExposedCatIDs = clean
-	}
-	if p.DefaultCatID != "" {
-		found := false
-		for _, id := range p.ExposedCatIDs {
-			if id == p.DefaultCatID {
-				found = true
-				break
+		if defaultCatID != nil {
+			p.DefaultCatID = strings.TrimSpace(*defaultCatID)
+		}
+		if exposedCatIDs != nil {
+			clean := make([]string, 0, len(*exposedCatIDs))
+			seen := map[string]bool{}
+			for _, id := range *exposedCatIDs {
+				id = strings.TrimSpace(id)
+				if id != "" && !seen[id] {
+					seen[id] = true
+					clean = append(clean, id)
+				}
+			}
+			p.ExposedCatIDs = clean
+		}
+		if p.DefaultCatID != "" {
+			found := false
+			for _, id := range p.ExposedCatIDs {
+				if id == p.DefaultCatID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				p.ExposedCatIDs = append([]string{p.DefaultCatID}, p.ExposedCatIDs...)
 			}
 		}
-		if !found {
-			p.ExposedCatIDs = append([]string{p.DefaultCatID}, p.ExposedCatIDs...)
+		if acceptRequests != nil {
+			p.AcceptRequests = boolPtr(*acceptRequests)
 		}
-	}
-	if acceptRequests != nil {
-		p.AcceptRequests = boolPtr(*acceptRequests)
-	}
-	if lanEnabled != nil {
-		p.LANEnabled = *lanEnabled
-	}
-	if lanPort != nil {
-		p.LANPort = *lanPort
-	}
-	if extraLANAddrs != nil {
-		p.ExtraLANAddrs = cleanAddrList(*extraLANAddrs)
-	}
-	prevActivated := m.store.state.Activated
-	prevProfile := m.store.state.Profile
-	m.store.state.Activated = boolPtr(true)
-	m.store.state.Profile = p
-	err := m.store.saveLocked()
-	if err != nil {
-		m.store.state.Activated = prevActivated
-		m.store.state.Profile = prevProfile
-	}
-	m.store.mu.Unlock()
+		if lanEnabled != nil {
+			p.LANEnabled = *lanEnabled
+		}
+		if lanPort != nil {
+			p.LANPort = *lanPort
+		}
+		if extraLANAddrs != nil {
+			p.ExtraLANAddrs = cleanAddrList(*extraLANAddrs)
+		}
+		st.Activated = boolPtr(true)
+		st.Profile = p
+		return true, nil
+	})
 	if err != nil {
 		if preboundSrv != nil {
 			preboundSrv.Close()
@@ -344,29 +317,6 @@ func (m *Manager) acquireOutgoingProbe(deviceID string) (func(), bool) {
 		delete(m.outgoingProbing, deviceID)
 		m.mu.Unlock()
 	}, true
-}
-
-func (m *Manager) recordPeerLiveSeen(deviceID string, online bool) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.bg.isClosed() {
-		return false
-	}
-	cur := m.live[deviceID]
-	cur.RelayOnline = online
-	if !online {
-		cur.lanFailSig = ""
-		cur.lanFailUntil = time.Time{}
-	}
-	if !online && cur.Status == ViaRelay {
-		cur.Status = ViaOffline
-		cur.LatencyMS = 0
-	} else if online && (cur.Status == "" || cur.Status == ViaOffline) {
-		cur.Status = ViaRelay
-	}
-	cur.CheckedAt = time.Now().UTC().Format(time.RFC3339)
-	m.live[deviceID] = cur
-	return true
 }
 
 func (m *Manager) claimLocalRetryLoop(need bool) (context.Context, func(), <-chan struct{}, bool) {

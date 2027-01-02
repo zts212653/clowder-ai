@@ -97,7 +97,7 @@ func (e *Engine) steerLocal(req steerRequest) (bool, error) {
 
 	e.mu.Lock()
 	expired := e.expirePlannedRestartLocked(time.Now().UTC())
-	if e.handover.shuttingDown {
+	if e.isShuttingDownLocked() {
 		e.mu.Unlock()
 		if expired {
 			e.deleteExpiredPlannedRestartSetting()
@@ -195,8 +195,8 @@ func (tr *turnRunner) tryRecoverUnansweredHumanSteer(tailMsg store.Message, unan
 	}
 	e := tr.e
 	e.mu.Lock()
-	draining := e.handover.draining
-	stopping := e.handover.shuttingDown || e.handover.resetPending
+	draining := e.isDrainingLocked()
+	stopping := e.isShuttingDownOrResettingLocked()
 	e.mu.Unlock()
 	if stopping {
 		return false
@@ -368,11 +368,11 @@ func (e *Engine) OnAgentDeleted(ctx context.Context, agentID string, cleanup sto
 			s.active()
 		}
 	}
-	for k, list := range e.remoteSlots {
-		if k.agentID == agentID && len(list) > 0 {
+	e.forEachRemoteSlotLocked(func(k slotKey, _ []*remoteSlot) {
+		if k.agentID == agentID {
 			remoteTopics = append(remoteTopics, k.topicID)
 		}
-	}
+	})
 	e.mu.Unlock()
 
 	for _, topicID := range remoteTopics {
@@ -503,9 +503,9 @@ func (e *Engine) runningLocked() map[string]*RunningTopic {
 		}
 		return out[id]
 	}
-	for k, t := range e.plannedRestart.pending {
+	e.forEachPendingRestartLocked(func(k slotKey, t PlannedRestartTurn) {
 		topic(k.topicID).Members[k.agentID] = string(normalizeChannel(t.Channel))
-	}
+	})
 	for _, slot := range e.activeSlotsLocked() {
 		members := topic(slot.TopicID).Members
 		if members[slot.AgentID] != string(store.ChannelPublic) {
@@ -582,17 +582,15 @@ func (e *Engine) stopRunning(topicID, agentID string, keepQueue bool) error {
 			}
 			public = public || channel == string(store.ChannelPublic)
 			key := slotKey{id, member}
-			delete(e.plannedRestart.pending, key)
+			e.deletePendingRestartLocked(key)
 			if s := e.slots[key]; s != nil {
 				e.interruptQueueLocked(s)
 				if s.active != nil {
 					cancels = append(cancels, s.active)
 				}
 			}
-			for _, rs := range e.remoteSlots[key] {
-				if rs != nil && rs.client != nil {
-					remote[bridgeTarget{rs.client, id}] = true
-				}
+			for _, client := range e.remoteSlotClientsLocked(key) {
+				remote[bridgeTarget{client, id}] = true
 			}
 		}
 		// The last DM can also release a queued public message on drain.

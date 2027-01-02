@@ -79,7 +79,7 @@ func (e *Engine) ActiveSlots() []handoff.ActiveSlot {
 
 func (e *Engine) activeSlotsLocked() []handoff.ActiveSlot {
 	out := e.localActiveSlotsLocked()
-	for k, list := range e.remoteSlots {
+	e.forEachRemoteSlotLocked(func(k slotKey, list []*remoteSlot) {
 		for _, rs := range list {
 			if rs == nil {
 				continue
@@ -92,7 +92,7 @@ func (e *Engine) activeSlotsLocked() []handoff.ActiveSlot {
 				ReturnToAgentID: rs.returnToAgentID,
 			})
 		}
-	}
+	})
 	sortActiveSlots(out)
 	return out
 }
@@ -214,19 +214,17 @@ func (e *Engine) PauseForReset() ([]string, func()) {
 
 func (e *Engine) activeTopicIDsLocked() []string {
 	seen := map[string]struct{}{}
-	for k := range e.plannedRestart.pending {
+	e.forEachPendingRestartLocked(func(k slotKey, _ PlannedRestartTurn) {
 		seen[k.topicID] = struct{}{}
-	}
+	})
 	for k, s := range e.slots {
 		if s != nil && s.busy {
 			seen[k.topicID] = struct{}{}
 		}
 	}
-	for k, list := range e.remoteSlots {
-		if len(list) > 0 {
-			seen[k.topicID] = struct{}{}
-		}
-	}
+	e.forEachRemoteSlotLocked(func(k slotKey, _ []*remoteSlot) {
+		seen[k.topicID] = struct{}{}
+	})
 	out := make([]string, 0, len(seen))
 	for id := range seen {
 		out = append(out, id)
@@ -241,7 +239,6 @@ func (e *Engine) activeTopicIDsLocked() []string {
 func (e *Engine) EnterDrainMode(bridge *handoff.BridgeServer) {
 	e.mu.Lock()
 	e.handover.draining = true
-	e.stopTopicWakeTimersLocked()
 	e.handover.drainedDuringHandover = nil
 	e.handover.onSlotDrained = func(topicID, agentID, msgID string) {
 		if bridge != nil {
@@ -270,6 +267,7 @@ func (e *Engine) EnterDrainMode(bridge *handoff.BridgeServer) {
 		}
 	}
 	e.mu.Unlock()
+	e.stopAllTopicWakeTimers()
 
 	e.FlushActiveStreams()
 
@@ -455,20 +453,6 @@ func (e *Engine) lockRestartDispatch(ctx context.Context, shutdown <-chan struct
 	}
 }
 
-// RegisterRestartTurns makes pending turns visible before the HTTP server
-// accepts a second shutdown or a manual stop.
-func (e *Engine) RegisterRestartTurns(turns []PlannedRestartTurn) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.plannedRestart.pending != nil {
-		return
-	}
-	e.plannedRestart.pending = make(map[slotKey]PlannedRestartTurn, len(turns))
-	for _, turn := range turns {
-		e.plannedRestart.pending[slotKey{turn.TopicID, turn.AgentID}] = turn
-	}
-}
-
 func (e *Engine) withBusySlot(topicID, agentID string, fn func(*agentSlot)) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -493,7 +477,7 @@ func (e *Engine) forEachBusySlot(fn func(slotKey, *agentSlot)) {
 func (e *Engine) topicStopEpochValue(topicID string) uint64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.slotCoord.topicStopEpoch[topicID]
+	return e.topicStopEpochLocked(topicID)
 }
 
 func (e *Engine) isResetPending() bool {
@@ -519,11 +503,79 @@ func (e *Engine) activeApprovalHost(topicID, agentID string) (msgID string, defe
 	if s := e.slots[key]; s != nil && s.busy && s.activeMsgID != "" {
 		return s.activeMsgID, s.active != nil && !s.finalizing && s.effectiveChannel() == store.ChannelPublic
 	}
-	list := e.remoteSlots[key]
-	for i := len(list) - 1; i >= 0; i-- {
-		if rs := list[i]; rs != nil && normalizeChannel(rs.channel) == store.ChannelPublic {
-			return strings.TrimSpace(rs.messageID), true
+	return e.latestPublicRemoteMsgIDLocked(key)
+}
+
+func (e *Engine) activeAgents(topicID string, publicOnly bool) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if ids := e.activeAgentsByTopicLocked(publicOnly)[topicID]; len(ids) > 0 {
+		return ids
+	}
+	return []string{}
+}
+
+func remoteSlotsPublic(list []*remoteSlot) bool {
+	for _, rs := range list {
+		if rs != nil && normalizeChannel(rs.channel) == store.ChannelPublic {
+			return true
 		}
 	}
-	return "", false
+	return false
+}
+
+func (e *Engine) ActiveAgentsByTopic() map[string][]string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.activeAgentsByTopicLocked(false)
+}
+
+func (e *Engine) activeAgentsByTopicLocked(publicOnly bool) map[string][]string {
+	byTopic := map[string]map[string]struct{}{}
+	add := func(topicID, agentID string) {
+		set, ok := byTopic[topicID]
+		if !ok {
+			set = map[string]struct{}{}
+			byTopic[topicID] = set
+		}
+		set[agentID] = struct{}{}
+	}
+	for k, s := range e.slots {
+		if s.busy && (!publicOnly || s.effectiveChannel() == store.ChannelPublic) {
+			add(k.topicID, k.agentID)
+		}
+	}
+	e.forEachRemoteSlotLocked(func(k slotKey, list []*remoteSlot) {
+		if !publicOnly || remoteSlotsPublic(list) {
+			add(k.topicID, k.agentID)
+		}
+	})
+	out := make(map[string][]string, len(byTopic))
+	for topicID, set := range byTopic {
+		ids := make([]string, 0, len(set))
+		for id := range set {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		out[topicID] = ids
+	}
+	return out
+}
+
+func (e *Engine) ActiveAgentStates(topicID string) map[string]ActiveAgentState {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := map[string]ActiveAgentState{}
+	for k, s := range e.slots {
+		if k.topicID != topicID || !s.busy {
+			continue
+		}
+		st := ActiveAgentState{AgentID: k.agentID, MessageID: s.activeMsgID, Activity: s.lastActivity, StartedAt: s.startedAt}
+		if !s.lastEventAt.IsZero() {
+			ts := s.lastEventAt
+			st.LastEventAt = &ts
+		}
+		out[k.agentID] = st
+	}
+	return out
 }
