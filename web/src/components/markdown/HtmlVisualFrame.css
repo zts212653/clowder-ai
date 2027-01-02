@@ -67,6 +67,8 @@
 
 .md-visual-stage.is-clamped {
   overflow: hidden;
+  mask-image: linear-gradient(to bottom, black calc(100% - 44px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 44px), transparent 100%);
 }
 
 .md-visual-iframe {
@@ -83,7 +85,7 @@
   justify-content: center;
   margin-top: calc(-28px - 8px);
   padding: 16px 0 2px;
-  background: linear-gradient(to bottom, transparent, var(--paper) 68%);
+  background: transparent;
 }
 
 .md-visual-expand-bar.is-expanded {
