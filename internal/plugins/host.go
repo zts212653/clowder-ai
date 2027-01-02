@@ -718,12 +718,10 @@ type ActiveSpeechPlugin struct {
 
 // ActiveSpeechPlugin returns the active speech plugin, or "plugin_disabled" / "plugin_missing".
 func (m *Manager) ActiveSpeechPlugin() (ActiveSpeechPlugin, string) {
-	m.mu.RLock()
 	hasDisabled := false
 	var found *ActiveSpeechPlugin
-	for _, id := range m.order {
-		lp := m.loaded[id]
-		if lp == nil || lp.Manifest.Speech == nil || lp.Superseded {
+	for _, lp := range m.snapshotLoaded() {
+		if lp.Manifest.Speech == nil || lp.Superseded {
 			continue
 		}
 		if lp.Err != "" || !lp.Enabled || lp.Manifest.Service == nil {
@@ -740,7 +738,6 @@ func (m *Manager) ActiveSpeechPlugin() (ActiveSpeechPlugin, string) {
 		found = &ActiveSpeechPlugin{PluginID: lp.ID, StateDir: m.serviceStateDir(lp.ID), MaxAudioBytes: maxB, MaxDurationSeconds: maxS, ServiceRunning: true}
 		break
 	}
-	m.mu.RUnlock()
 	if found == nil {
 		if hasDisabled {
 			return ActiveSpeechPlugin{}, "plugin_disabled"

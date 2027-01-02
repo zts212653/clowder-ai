@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -366,43 +367,6 @@ func resolveBundledSkills(pluginID, pluginDir string, rels []string) []BundledSk
 	return out
 }
 
-// SetLibrarySyncer registers a unified host-level callback that mirrors bundled plugin
-// library resources (skills and MCP servers) into the native library on every reload.
-func (m *Manager) SetLibrarySyncer(fn func(BundledLibrary)) {
-	m.mu.Lock()
-	m.librarySyncer = fn
-	lib := m.activeBundledLibraryLocked()
-	hasLoaded := len(m.order) > 0
-	m.mu.Unlock()
-	if fn != nil && hasLoaded {
-		fn(lib)
-	}
-}
-
-// ActiveBundledLibrary returns all valid skills and MCP servers contributed by enabled, healthy plugins.
-func (m *Manager) ActiveBundledLibrary() BundledLibrary {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.activeBundledLibraryLocked()
-}
-
-func (m *Manager) activeBundledLibraryLocked() BundledLibrary {
-	var out BundledLibrary
-	for _, id := range m.order {
-		lp := m.loaded[id]
-		if lp == nil || lp.Err != "" || !lp.Enabled {
-			continue
-		}
-		if len(lp.Manifest.Skills) > 0 {
-			out.Skills = append(out.Skills, resolveBundledSkills(lp.ID, lp.Dir, lp.Manifest.Skills)...)
-		}
-		if len(lp.Manifest.MCPServers) > 0 {
-			out.MCPServers = append(out.MCPServers, resolveBundledMCPServers(lp.ID, lp.Dir, lp.Manifest.MCPServers)...)
-		}
-	}
-	return out
-}
-
 func lifecycleHookTimeout(spec *HookSpec, action string) time.Duration {
 	minTimeout := 60 * time.Second
 	if action == lifecycleActionInstall || action == lifecycleActionUpdate {
@@ -544,11 +508,9 @@ func (m *Manager) RemoveContext(ctx context.Context, id string) error {
 	if !validPluginIDRe.MatchString(id) {
 		return fmt.Errorf("无效的插件 id %q", id)
 	}
-	m.mu.RLock()
-	lp, loaded := m.loaded[id]
+	lp, loaded := m.loadedPlugin(id)
 	dirPath := filepath.Join(m.dir, id)
 	_, statErr := os.Stat(dirPath)
-	m.mu.RUnlock()
 
 	if !loaded && statErr != nil {
 		return fmt.Errorf("未找到插件 %q", id)
@@ -613,4 +575,26 @@ func (m *Manager) RemoveContext(ctx context.Context, id string) error {
 	finish(false)
 	m.Reload()
 	return nil
+}
+
+func readRegistryFile(dir string) RegistryFile {
+	reg := RegistryFile{
+		Version: 1,
+		Plugins: map[string]RegistryEntry{},
+	}
+	if strings.TrimSpace(dir) == "" {
+		return reg
+	}
+	p := filepath.Join(dir, RegistryFileName)
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return reg
+	}
+	if json.Unmarshal(raw, &reg) != nil || reg.Plugins == nil {
+		return RegistryFile{Version: 1, Plugins: map[string]RegistryEntry{}}
+	}
+	if reg.Version == 0 {
+		reg.Version = 1
+	}
+	return reg
 }

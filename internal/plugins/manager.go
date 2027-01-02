@@ -123,9 +123,78 @@ func NewManager(pluginsDir string, runners *runtime.Registry) *Manager {
 		bundledDirs: DefaultBundledPluginsDirs(),
 		runners:     runners,
 		loaded:      map[string]*loadedPlugin{},
+		discover:    &discoverState{repoMemo: map[string]discoverRepoMemo{}},
 	}
 	m.services = newServiceSupervisor(m.collectDesiredServices)
 	return m
+}
+
+func (m *Manager) snapshotBundledDirs() []string {
+	m.mu.RLock()
+	dirs := append([]string(nil), m.bundledDirs...)
+	m.mu.RUnlock()
+	return dirs
+}
+
+// snapshotLoaded returns an ordered snapshot of all loaded plugin descriptors under RLock.
+func (m *Manager) snapshotLoaded() []*loadedPlugin {
+	m.mu.RLock()
+	out := make([]*loadedPlugin, 0, len(m.order))
+	for _, id := range m.order {
+		if lp := m.loaded[id]; lp != nil {
+			out = append(out, lp)
+		}
+	}
+	m.mu.RUnlock()
+	return out
+}
+
+func (m *Manager) loadedPlugin(id string) (*loadedPlugin, bool) {
+	m.mu.RLock()
+	lp, ok := m.loaded[id]
+	m.mu.RUnlock()
+	return lp, ok
+}
+
+func (m *Manager) loadedPluginLocked(id string) *loadedPlugin {
+	return m.loaded[id]
+}
+
+// SetLibrarySyncer registers a unified host-level callback that mirrors bundled plugin
+// library resources (skills and MCP servers) into the native library on every reload.
+func (m *Manager) SetLibrarySyncer(fn func(BundledLibrary)) {
+	m.mu.Lock()
+	m.librarySyncer = fn
+	lib := m.activeBundledLibraryLocked()
+	hasLoaded := len(m.order) > 0
+	m.mu.Unlock()
+	if fn != nil && hasLoaded {
+		fn(lib)
+	}
+}
+
+// ActiveBundledLibrary returns all valid skills and MCP servers contributed by enabled, healthy plugins.
+func (m *Manager) ActiveBundledLibrary() BundledLibrary {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.activeBundledLibraryLocked()
+}
+
+func (m *Manager) activeBundledLibraryLocked() BundledLibrary {
+	var out BundledLibrary
+	for _, id := range m.order {
+		lp := m.loaded[id]
+		if lp == nil || lp.Err != "" || !lp.Enabled {
+			continue
+		}
+		if len(lp.Manifest.Skills) > 0 {
+			out.Skills = append(out.Skills, resolveBundledSkills(lp.ID, lp.Dir, lp.Manifest.Skills)...)
+		}
+		if len(lp.Manifest.MCPServers) > 0 {
+			out.MCPServers = append(out.MCPServers, resolveBundledMCPServers(lp.ID, lp.Dir, lp.Manifest.MCPServers)...)
+		}
+	}
+	return out
 }
 
 // SetBundledDirs overrides the read-only pre-installed plugin directories (used by tests or custom launchers).
@@ -703,28 +772,6 @@ func (lp *loadedPlugin) toInfoWithSettings(stored storedSettingsFile) PluginInfo
 
 func (m *Manager) readRegistryLocked() RegistryFile {
 	return readRegistryFile(m.dir)
-}
-
-func readRegistryFile(dir string) RegistryFile {
-	reg := RegistryFile{
-		Version: 1,
-		Plugins: map[string]RegistryEntry{},
-	}
-	if strings.TrimSpace(dir) == "" {
-		return reg
-	}
-	p := filepath.Join(dir, RegistryFileName)
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		return reg
-	}
-	if json.Unmarshal(raw, &reg) != nil || reg.Plugins == nil {
-		return RegistryFile{Version: 1, Plugins: map[string]RegistryEntry{}}
-	}
-	if reg.Version == 0 {
-		reg.Version = 1
-	}
-	return reg
 }
 
 func (m *Manager) writeRegistryLocked(reg RegistryFile) error {

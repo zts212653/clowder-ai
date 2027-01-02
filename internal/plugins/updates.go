@@ -87,29 +87,8 @@ func (m *Manager) runUpdates(ctx context.Context, ids []string, apply bool) []*u
 	type sourceKey struct{ kind, source, ref string }
 	groups := map[sourceKey][]*updateCandidate{}
 	var items []*updateCandidate
-	m.mu.RLock()
-	keys := m.order
-	if ids != nil {
-		keys = make([]string, 0, len(ids))
-		seen := map[string]bool{}
-		for _, id := range ids {
-			key := strings.ToLower(strings.TrimSpace(id))
-			if !seen[key] {
-				keys = append(keys, key)
-				seen[key] = true
-			}
-		}
-	}
-	for _, key := range keys {
-		lp := m.loaded[key]
-		if lp == nil {
-			if apply {
-				c := &updateCandidate{name: key, UpdateCheckItem: UpdateCheckItem{ID: key, ChangeType: "none"}}
-				c.fail(fmt.Errorf("未找到插件 %q", key))
-				items = append(items, c)
-			}
-			continue
-		}
+	addLoaded := func(lp *loadedPlugin) {
+		key := lp.ID
 		info := lp.toInfo()
 		e := lp.Entry
 		c := &updateCandidate{entry: e, name: info.Name, UpdateCheckItem: UpdateCheckItem{
@@ -121,13 +100,33 @@ func (m *Manager) runUpdates(ctx context.Context, ids []string, apply bool) []*u
 			groups[k] = append(groups[k], c)
 		} else if apply {
 			if ids == nil {
-				continue
+				return
 			}
 			c.fail(fmt.Errorf("不支持自动更新，请重新安装"))
 		}
 		items = append(items, c)
 	}
-	m.mu.RUnlock()
+	if ids == nil {
+		for _, lp := range m.snapshotLoaded() {
+			addLoaded(lp)
+		}
+	} else {
+		seen := map[string]bool{}
+		for _, id := range ids {
+			key := strings.ToLower(strings.TrimSpace(id))
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if lp, ok := m.loadedPlugin(key); ok && lp != nil {
+				addLoaded(lp)
+			} else if apply {
+				c := &updateCandidate{name: key, UpdateCheckItem: UpdateCheckItem{ID: key, ChangeType: "none"}}
+				c.fail(fmt.Errorf("未找到插件 %q", key))
+				items = append(items, c)
+			}
+		}
+	}
 	if apply {
 		defer func() {
 			needReload := false
@@ -312,7 +311,7 @@ func (m *Manager) comparePlugin(ctx context.Context, c *updateCandidate, root, c
 		m.mu.Unlock()
 		return err
 	}
-	if lp := m.loaded[c.ID]; !c.UpdateAvailable && lp != nil {
+	if lp := m.loadedPluginLocked(c.ID); !c.UpdateAvailable && lp != nil {
 		lp.Entry = entry
 	}
 	m.mu.Unlock()

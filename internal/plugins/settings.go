@@ -499,9 +499,7 @@ func (m *Manager) lookupHealthyPlugin(id string) (*loadedPlugin, error) {
 	if !validPluginIDRe.MatchString(id) {
 		return nil, fmt.Errorf("无效的插件 id %q", id)
 	}
-	m.mu.RLock()
-	lp, ok := m.loaded[id]
-	m.mu.RUnlock()
+	lp, ok := m.loadedPlugin(id)
 	if !ok || lp == nil {
 		return nil, fmt.Errorf("未找到插件 %q", id)
 	}

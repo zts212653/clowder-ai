@@ -21,9 +21,7 @@ func (m *Manager) suspendBundledUpgrades() func(reconcile bool) {
 	if strings.TrimSpace(m.dir) == "" {
 		return func(bool) {}
 	}
-	m.mu.RLock()
-	bundledDirs := append([]string(nil), m.bundledDirs...)
-	m.mu.RUnlock()
+	bundledDirs := m.snapshotBundledDirs()
 	if len(bundledDirs) == 0 {
 		return func(bool) {}
 	}

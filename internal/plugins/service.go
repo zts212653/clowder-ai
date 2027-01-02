@@ -668,12 +668,9 @@ func (m *Manager) serviceStateDir(id string) string {
 }
 
 func (m *Manager) collectDesiredServices() map[string]desiredPluginService {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
 	out := make(map[string]desiredPluginService)
-	for _, id := range m.order {
-		lp := m.loaded[id]
-		if lp == nil || lp.Manifest.Service == nil {
+	for _, lp := range m.snapshotLoaded() {
+		if lp.Manifest.Service == nil {
 			continue
 		}
 		d := desiredPluginService{

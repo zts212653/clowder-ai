@@ -314,9 +314,7 @@ func (m *Manager) WarmDiscoverCache(ctx context.Context) {
 
 // InvalidateDiscoverCache clears in-memory and on-disk plugin discovery caches.
 func (m *Manager) InvalidateDiscoverCache() {
-	m.mu.Lock()
 	st := m.discover
-	m.mu.Unlock()
 	if st != nil {
 		st.mu.Lock()
 		st.cached = nil
@@ -561,9 +559,7 @@ func (m *Manager) discoverMerged(ctx context.Context, st *discoverState, now tim
 }
 
 func (m *Manager) invalidateDiscoverCacheIfSourcesChanged() {
-	m.mu.Lock()
 	st := m.discover
-	m.mu.Unlock()
 	if st == nil {
 		return
 	}
@@ -663,11 +659,6 @@ func (m *Manager) cloneDiscoverResponseWithInstalled(resp DiscoverResponse) Disc
 }
 
 func (m *Manager) ensureDiscoverState() *discoverState {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.discover == nil {
-		m.discover = &discoverState{repoMemo: map[string]discoverRepoMemo{}}
-	}
 	return m.discover
 }
 
