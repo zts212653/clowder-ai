@@ -472,10 +472,6 @@
   color: var(--green);
 }
 
-.m-wx-sub-proj {
-  color: var(--ink-2);
-}
-
 .m-wx-pin-ico {
   color: var(--ink-3);
   opacity: 0.75;
@@ -515,15 +511,6 @@
 
 .m-wx-badge.is-working {
   background: var(--green);
-}
-
-.m-wx-work-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--green);
-  box-shadow: 0 0 0 3px var(--green-tint);
-  flex-shrink: 0;
 }
 
 /* Match the sibling chip's padding and icons without reducing the title's width. */
@@ -571,20 +558,6 @@
 .m-wx-sub-chip.is-working > span {
   background: var(--green-tint);
   color: var(--green);
-}
-
-.m-wx-more-row {
-  display: flex;
-  justify-content: space-between;
-  padding-inline: calc(16px + 46px + 12px) 16px;
-  color: var(--blue);
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-}
-
-.m-wx-more-row > button {
-  min-height: 44px;
-  min-width: 44px;
 }
 
 .m-wx-sub-chip:active > span {
@@ -702,15 +675,6 @@
 
 .m-wx-dir-ico.is-green {
   background: var(--green);
-}
-
-.m-wx-dir-ico.is-slate {
-  background: var(--ink-3);
-}
-
-.m-wx-dir-ico.is-proj {
-  background: var(--subtle);
-  color: var(--ink-2);
 }
 
 .m-wx-dir-body {

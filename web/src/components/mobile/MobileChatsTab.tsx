@@ -1,19 +1,7 @@
-import {
-  BellOff,
-  ChevronDown,
-  ChevronLeft,
-  CirclePlus,
-  CornerDownRight,
-  Infinity as InfinityIcon,
-  MessageSquare,
-  Pin,
-  Plus,
-} from "lucide-react";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Plus, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
-  isFriendThreadTopic,
-  isFriendTopic,
   isSocialChatTopic,
   type Agent,
   type FriendView,
@@ -25,42 +13,33 @@ import {
 import { useI18n } from "../../lib/i18n";
 import { resolveFriendThreadPeer } from "../../lib/friendPrivacy";
 import { useMobileDismiss } from "../../lib/mobileBack";
-import { formatWeChatTime } from "../../lib/mobileFriends";
 import type { RelayHostState } from "../../lib/relayClient";
-import { stripFriendTitlePrefix } from "../../lib/sidebarCatGroups";
 import { splitPinnedTopics } from "../../lib/sidebarView";
 import { isHiddenSubtopic, mergeTopicListByRead, upsertActiveTopic } from "../../lib/topicFilter";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
+import { collectAttachedHiddenSubtopicIds, indexHiddenSubtopics } from "../../lib/topicTree";
+import { SearchField } from "../../ui/SearchField";
+import { MobileChatsSearchPane, RailTopicRows, type ChatTree } from "./MobileChatsList";
 import {
-  buildSidebarTreeRows,
-  collectAttachedHiddenSubtopicIds,
-  indexHiddenSubtopics,
-  type HiddenSubtopicIndex,
-  type SidebarTreeRow,
-} from "../../lib/topicTree";
-import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
-import { FriendThreadAvatar } from "../../ui/HumanAvatar";
-import { WorkingIndicator } from "../../ui/WorkingIndicator";
-import {
+  buildProjectRailMeta,
   GENERAL_PROJECT_ID,
-  MessageSearchHitsSection,
-  MobileProjectsDirectory,
+  LIVE_RAIL_ID,
+  MobileProjectRail,
   MobileTopicActionSheet,
-  type MobileChatsDrill,
+  summarizeRailBucket,
+  type ProjectRailMeta,
 } from "./MobileChatsSubViews";
-import { MobileOfflineBanner, MobileUnpairedEmpty } from "./MobileTabChrome";
-import { MobileWxHeader, MobileWxScrollSearch, useLongPress } from "./MobileWeChatChrome";
-import { topicStatusClass, type TopicQuickFilter } from "./mobileTypes";
+import { MobileHostPill, MobileOfflineBanner, MobileUnpairedEmpty } from "./MobileTabChrome";
+import type { TopicQuickFilter } from "./mobileTypes";
+import "./MobileChatsRail.css";
 
-export type MobileChatsSubTab = "all" | "projects";
+export { buildProjectRailMeta };
 
 export interface MobileChatsView {
-  tab?: MobileChatsSubTab;
-  drill?: MobileChatsDrill | null;
+  rail?: string;
   searchOpen?: boolean;
   query?: string;
   quick?: TopicQuickFilter;
-  project?: string;
   expanded?: Record<string, boolean>;
 }
 
@@ -83,7 +62,7 @@ export interface MobileChatsTabProps {
   onOpenFriendChat?: (deviceId: string) => Promise<boolean> | void;
   openingFriendDeviceId?: string | null;
   onTopicsChange?: React.Dispatch<React.SetStateAction<Topic[]>>;
-  onOpenNewTopic: () => void;
+  onOpenNewTopic: (defaultProjectId?: string) => void;
   onOpenDevices: () => void;
   onRetryConnection: () => void;
   showToast?: (msg: string) => void;
@@ -91,15 +70,7 @@ export interface MobileChatsTabProps {
   onClearPendingShare?: () => void;
 }
 
-interface ChatTree {
-  parents: ReadonlyMap<string, string>;
-  hidden: HiddenSubtopicIndex;
-  defaultCollapsed: boolean;
-  expanded: Record<string, boolean>;
-  toggle: (id: string) => void;
-}
-
-function filterTopicsBySelection(topics: Topic[], query: string, quick: TopicQuickFilter, proj: string): Topic[] {
+function filterTopicsBySelection(topics: Topic[], query: string, quick: TopicQuickFilter, rail: string): Topic[] {
   const q = query.trim().toLowerCase();
   let list = topics.filter((t) => !t.archived);
   if (q) {
@@ -113,8 +84,10 @@ function filterTopicsBySelection(topics: Topic[], query: string, quick: TopicQui
     );
   }
   list = list.filter((t) => !isSocialChatTopic(t));
-  if (proj === GENERAL_PROJECT_ID) list = list.filter((t) => t.projects.length === 0);
-  else if (proj) list = list.filter((t) => t.projects.some((p) => p.id === proj));
+  if (quick === "all") {
+    if (rail === GENERAL_PROJECT_ID) list = list.filter((t) => t.projects.length === 0);
+    else if (rail && rail !== LIVE_RAIL_ID) list = list.filter((t) => t.projects.some((p) => p.id === rail));
+  }
   if (quick === "active") list = list.filter((t) => t.status === "working");
   else if (quick === "unread") list = list.filter((t) => t.unreadCount > 0);
   else if (quick === "needs_reply") list = list.filter((t) => t.status === "needs_reply" || t.status === "error");
@@ -123,321 +96,11 @@ function filterTopicsBySelection(topics: Topic[], query: string, quick: TopicQui
   return list;
 }
 
-function resolveTopicRowAgent(t: Topic, agentById: Map<string, Agent>): Agent | undefined {
-  for (const id of [t.leadAgentId, ...(t.activeAgentIds ?? []), ...(t.preferredAgentIds ?? []), ...(t.participantAgentIds ?? [])]) {
-    const agent = id ? agentById.get(id) : undefined;
-    if (agent) return agent;
-  }
-  return undefined;
-}
-
-function formatTopicSubtitle(
-  t: Topic,
-  agentById: Map<string, Agent>,
-  parentTitle: string | undefined,
-  hideProject: boolean,
-  L: (zh: string, en: string) => string,
-): { projectPrefix: string; body: string } {
-  const projectPrefix = parentTitle ? `↳ ${parentTitle}` : !hideProject ? t.projects[0]?.name ?? "" : "";
-  const preview = (t.lastMessagePreview ?? "").trim();
-  const rawSender = (t.lastMessageSender ?? "").trim();
-  const senderAgent = rawSender ? agentById.get(rawSender) : undefined;
-  const senderLabel = senderAgent ? senderAgent.displayName || senderAgent.name : rawSender;
-  const note = (t.needsReplyNote || t.statusNote || "").trim();
-  if (t.status === "error" && note) return { projectPrefix, body: note };
-  if (preview) {
-    const sep = L("：", ": ");
-    return { projectPrefix, body: senderLabel ? `${senderLabel}${sep}${preview}` : preview };
-  }
-  if (note) return { projectPrefix, body: note };
-  if (!parentTitle && hideProject && t.projects.length) return { projectPrefix: "", body: "" };
-  if (projectPrefix) return { projectPrefix: "", body: projectPrefix };
-  return { projectPrefix: "", body: isSocialChatTopic(t) ? L("好友与群聊", "Friends & Groups") : L("纯讨论", "General") };
-}
-
-function ChatTopicRow({
-  row,
-  tree,
-  isSelected,
-  hideProject,
-  agentById,
-  friendsByDeviceId,
-  resolvedLocale,
-  L,
-  onSelectTopic,
-  onOpenActions,
-}: {
-  row: SidebarTreeRow;
-  tree: ChatTree;
-  isSelected: boolean;
-  hideProject?: boolean;
-  agentById: Map<string, Agent>;
-  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
-  resolvedLocale?: Locale;
-  L: (zh: string, en: string) => string;
-  onSelectTopic: (tid: string) => void;
-  onOpenActions?: (topic: Topic) => void;
-}) {
-  const { topic: t, visualDepth: depth, descendantCount: count, descendantWorking, descendantWorkingCount, collapsed } = row;
-  const lp = useLongPress(onOpenActions);
-  const parentTitle = t.isSubtopic && !depth ? tree.parents.get(t.sourceTopicId ?? "") : undefined;
-  const label = descendantWorking ? `${descendantWorkingCount}/${count}` : count;
-  const isFriendThread = isFriendThreadTopic(t);
-  const rowAgent = isFriendThread ? undefined : resolveTopicRowAgent(t, agentById);
-  const timeLabel = formatWeChatTime(t.lastActivityAt || t.updatedAt, resolvedLocale);
-  const { projectPrefix, body } = formatTopicSubtitle(t, agentById, parentTitle, Boolean(hideProject), L);
-  const workingAgent = t.status === "working" ? (t.activeAgentIds?.[0] ? agentById.get(t.activeAgentIds[0]) : rowAgent) : undefined;
-  const workingLabel = workingAgent ? workingAgent.displayName || workingAgent.name : "";
-  const unreadHighlight = !t.muted && (t.unreadCount > 0 || t.status === "needs_reply");
-
-  const handleActivate = () => {
-    if (lp.consume()) return;
-    onSelectTopic(t.id);
-  };
-
-  return (
-    <div
-      className={`m-wx-row-wrap${t.pinned ? " is-pinned" : ""}${isSelected ? " is-selected" : ""}${unreadHighlight ? " is-unread" : ""}`}
-      style={depth > 0 ? { paddingInlineStart: depth * 18 } : undefined}
-    >
-      <button
-        type="button"
-        className="m-wx-row"
-        onClick={handleActivate}
-        onContextMenu={(e) => { if (onOpenActions) { e.preventDefault(); onOpenActions(t); } }}
-        onTouchStart={() => lp.start(t)}
-        onTouchEnd={lp.clear}
-        onTouchMove={lp.clear}
-        onTouchCancel={lp.clear}
-      >
-        {isFriendThread ? (
-          <FriendThreadAvatar topic={t} friendsByDeviceId={friendsByDeviceId} size={AVATAR_SIZE.hero} className="m-topic-friend" />
-        ) : rowAgent ? (
-          <AgentAvatar agent={rowAgent} size={AVATAR_SIZE.hero} showHarnessCorner={false} />
-        ) : (
-          <span className="m-topic-avatar-empty" aria-hidden="true"><MessageSquare size={18} strokeWidth={1.8} /></span>
-        )}
-        <span className="m-wx-row-body">
-          <span className="m-wx-row-top">
-            <span className="m-wx-row-name-wrap">
-              {t.pinned && <Pin size={11.5} className="m-wx-pin-ico" />}
-              <span className="m-wx-row-name">
-                {isFriendTopic(t) ? stripFriendTitlePrefix(getTopicDisplayTitle(t.title, L)) : getTopicDisplayTitle(t.title, L)}
-              </span>
-              {t.endlessMode && <InfinityIcon size={12.5} className="m-topic-endless-ico" />}
-              {t.muted && <BellOff size={11.5} className="muted-ico" aria-label={L("已开启消息免打扰", "Muted")} />}
-            </span>
-            {timeLabel && <span className="m-wx-time">{timeLabel}</span>}
-          </span>
-          <span className="m-wx-row-bottom">
-            <span className="m-wx-row-sub">
-              {t.status === "error" && <span className="m-wx-sub-tag is-err">{L("[出错]", "[Error]")}</span>}
-              {t.status === "needs_reply" && <span className="m-wx-sub-tag is-attn">{L("[等你回复]", "[Reply]")}</span>}
-              {t.status === "working" && (
-                <span className="m-wx-sub-tag is-work">
-                  {workingLabel ? L(`[${workingLabel} 干活中]`, `[${workingLabel} working]`) : L("[干活中]", "[Working]")}
-                </span>
-              )}
-              {t.status === "idle" && descendantWorking && (
-                <span className="m-wx-sub-tag is-work">
-                  {L(`[${descendantWorkingCount} 个子会话干活中]`, `[${descendantWorkingCount} subtopics working]`)}
-                </span>
-              )}
-              {projectPrefix && (<><span className="m-wx-sub-proj">{projectPrefix}</span>{" · "}</>)}
-              <span>{body}</span>
-            </span>
-            <span className="m-wx-tail">
-              {t.unreadCount > 0 ? (
-                <span
-                  className={t.muted ? "muted-unread-dot" : `m-wx-badge${t.status === "error" ? " is-error" : t.status === "needs_reply" ? " is-attention" : ""}`}
-                  aria-label={t.muted ? L(`${t.unreadCount} 条未读消息（已免打扰）`, `${t.unreadCount} unread (muted)`) : undefined}
-                >
-                  {t.muted ? null : t.unreadCount > 99 ? "99+" : t.unreadCount}
-                </span>
-              ) : t.status === "working" && !descendantWorking ? (
-                <WorkingIndicator size={12} />
-              ) : t.status === "needs_reply" || t.status === "error" ? (
-                <span className={`m-dot ${topicStatusClass(t.status)}`} />
-              ) : null}
-              {count > 0 && <span aria-hidden="true" className="m-wx-chip-space" data-count={label} />}
-            </span>
-          </span>
-        </span>
-      </button>
-      {count > 0 && (
-        <button
-          type="button"
-          className={`m-wx-sub-chip${descendantWorking ? " is-working" : ""}`}
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? L(`展开「${t.title}」的子话题`, `Expand subtopics of ${t.title}`) : L(`收起「${t.title}」的子话题`, `Collapse subtopics of ${t.title}`)}
-          onClick={() => tree.toggle(t.id)}
-        >
-          <span><CornerDownRight size={11} />{label}{!collapsed && <ChevronDown size={11} />}</span>
-        </button>
-      )}
-    </div>
-  );
-}
-
-function ChatTopicRows(props: {
-  topics: Topic[];
-  tree: ChatTree;
-  activeTopicId: string | undefined;
-  hideProject?: boolean;
-  agentById: Map<string, Agent>;
-  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
-  resolvedLocale?: Locale;
-  L: (zh: string, en: string) => string;
-  onSelectTopic: (tid: string) => void;
-  onOpenActions?: (topic: Topic) => void;
-}) {
-  const [limits, setLimits] = useState<Record<string, number>>({});
-  const { L } = props;
-  const tree = {
-    ...props.tree,
-    toggle: (id: string) => {
-      if (limits[id]) setLimits({ ...limits, [id]: 15 });
-      props.tree.toggle(id);
-    },
-  };
-  const { units } = buildSidebarTreeRows(props.topics, tree.defaultCollapsed ? {} : tree.expanded, props.activeTopicId, {
-    flatRoots: true,
-    hiddenSubtopics: tree.hidden,
-    defaultCollapsedHidden: tree.defaultCollapsed,
-    expandedHiddenParentIds: tree.expanded,
-    prioritizeActiveChildren: true,
-  });
-  return units.map(({ key, rows }) => {
-    const id = rows[0].topic.id;
-    const limit = limits[id] ?? 15;
-    const remaining = rows.length - 1 - limit;
-    return (
-      <Fragment key={key}>
-        {rows.slice(0, limit + 1).map((row) => (
-          <ChatTopicRow
-            key={row.key}
-            row={row}
-            tree={tree}
-            isSelected={row.topic.id === props.activeTopicId}
-            hideProject={props.hideProject}
-            agentById={props.agentById}
-            friendsByDeviceId={props.friendsByDeviceId}
-            resolvedLocale={props.resolvedLocale}
-            L={L}
-            onSelectTopic={props.onSelectTopic}
-            onOpenActions={props.onOpenActions}
-          />
-        ))}
-        {rows.length > 16 && (
-          <div className="m-wx-more-row">
-            {remaining > 0 && (
-              <button type="button" onClick={() => setLimits({ ...limits, [id]: limit + 30 })}>
-                {L(`展开更多（还有 ${remaining} 条）`, `Show more (${remaining} left)`)}
-              </button>
-            )}
-            <button type="button" onClick={() => tree.toggle(id)}>{L("收起", "Collapse")}</button>
-          </div>
-        )}
-      </Fragment>
-    );
-  });
-}
-
-function MobileChatsSearchPane({
-  view,
-  onChangeView,
-  trimmedQuery,
-  quickFilter,
-  filteredTopics,
-  orderedTopics,
-  tree,
-  msgHits,
-  searching,
-  activeTopicId,
-  agentById,
-  friendsByDeviceId,
-  resolvedLocale,
-  L,
-  onSelectTopic,
-  onOpenActions,
-}: {
-  view: MobileChatsView;
-  onChangeView: (next: MobileChatsView) => void;
-  trimmedQuery: string;
-  quickFilter: TopicQuickFilter;
-  filteredTopics: Topic[];
-  orderedTopics: Topic[];
-  tree: ChatTree;
-  msgHits: MessageSearchHit[];
-  searching: boolean;
-  activeTopicId: string | undefined;
-  agentById: Map<string, Agent>;
-  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
-  resolvedLocale?: Locale;
-  L: (zh: string, en: string) => string;
-  onSelectTopic: (tid: string, mid?: string, seq?: number) => void;
-  onOpenActions?: (t: Topic) => void;
-}) {
-  const quickChips: [TopicQuickFilter, string][] = [
-    ["active", L("干活中", "Working")],
-    ["needs_reply", L("待处理", "Attention")],
-    ["unread", L("未读", "Unread")],
-    ["pinned", L("置顶", "Pinned")],
-    ["subtopics", L("子话题", "Subtopics")],
-  ];
-  return (
-    <div className="m-wx-stream">
-      <div className="m-wx-search-quick">
-        <div className="m-wx-search-quick-hd">{L("按状态快速筛选", "Quick status filters")}</div>
-        <div className="m-wx-search-quick-grid">
-          {quickChips.map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              className={`m-wx-quick-chip${quickFilter === id ? " is-active" : ""}`}
-              onClick={() => onChangeView({ ...view, searchOpen: true, quick: quickFilter === id ? "all" : id })}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-      {(trimmedQuery || quickFilter !== "all") && (
-        <>
-          {filteredTopics.length > 0 ? (
-            <>
-              <div className="m-wx-sec-hd">
-                <span>{L("匹配话题", "Matching topics")}</span>
-                <span>{filteredTopics.length}</span>
-              </div>
-              <ChatTopicRows
-                topics={orderedTopics}
-                tree={tree}
-                activeTopicId={activeTopicId}
-                agentById={agentById}
-                friendsByDeviceId={friendsByDeviceId}
-                resolvedLocale={resolvedLocale}
-                L={L}
-                onSelectTopic={(tid) => onSelectTopic(tid)}
-                onOpenActions={onOpenActions}
-              />
-            </>
-          ) : (
-            <div className="m-bs-empty">{L("当前筛选下暂无话题", "No topics match this filter")}</div>
-          )}
-          {trimmedQuery && (
-            <MessageSearchHitsSection
-              hits={msgHits}
-              searching={searching}
-              agentById={agentById}
-              L={L}
-              onSelectHit={(tid, mid, seq) => onSelectTopic(tid, mid, seq)}
-            />
-          )}
-        </>
-      )}
-    </div>
-  );
+function statusUrgency(t: Topic): number {
+  if (t.status === "error") return 0;
+  if (t.status === "needs_reply") return 1;
+  if (t.status === "working") return 2;
+  return 3;
 }
 
 function useMobileTopicQuickActions({
@@ -491,6 +154,205 @@ function useMobileTopicQuickActions({
   };
 }
 
+function MobileChatsHeader({
+  inSearchMode,
+  activeHost,
+  hostConnecting,
+  query,
+  searchInput,
+  L,
+  onOpenDevices,
+  onOpenSearch,
+  onQueryChange,
+  onCloseSearch,
+}: {
+  inSearchMode: boolean;
+  activeHost: RelayHostState | undefined;
+  hostConnecting: boolean;
+  query: string;
+  searchInput: React.RefObject<HTMLInputElement | null>;
+  L: (zh: string, en: string) => string;
+  onOpenDevices: () => void;
+  onOpenSearch: () => void;
+  onQueryChange: (q: string) => void;
+  onCloseSearch: () => void;
+}) {
+  if (inSearchMode && activeHost) {
+    return (
+      <div className="m-wx-inline-search">
+        <div className="m-wx-inline-search-field">
+          <SearchField
+            inputRef={searchInput}
+            value={query}
+            onChange={onQueryChange}
+            variant="card"
+            size="md"
+            fullWidth
+            placeholder={L("搜索话题、项目或聊天内容…", "Search topics, projects, or messages…")}
+            ariaLabel={L("全局搜索对话", "Search conversations")}
+          />
+        </div>
+        <button type="button" className="m-wx-cancel-btn" onClick={onCloseSearch}>
+          {L("取消", "Cancel")}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <header className="m-rail-header">
+      <MobileHostPill
+        activeHost={activeHost}
+        hostConnecting={hostConnecting}
+        variant="inline"
+        L={L}
+        onOpenDevices={onOpenDevices}
+      />
+      {activeHost && (
+        <button
+          type="button"
+          className="m-rail-search-trigger"
+          onClick={onOpenSearch}
+          aria-label={L("搜索话题、项目或聊天内容", "Search topics, projects, or messages")}
+        >
+          <Search size={14} strokeWidth={2} />
+          <span>{L("搜索…", "Search…")}</span>
+        </button>
+      )}
+    </header>
+  );
+}
+
+function MobileChatsPane({
+  showRail,
+  paneTitle,
+  paneSubtitle,
+  selectedProject,
+  selectedRail,
+  newTopicDefaultProjectId,
+  primaryTopics,
+  pinnedIdleTopics,
+  tree,
+  activeTopicId,
+  projectMeta,
+  agentById,
+  friendsByDeviceId,
+  resolvedLocale,
+  L,
+  onOpenNewTopic,
+  onSelectTopic,
+  onOpenActions,
+}: {
+  showRail: boolean;
+  paneTitle: string;
+  paneSubtitle: string;
+  selectedProject: Project | undefined;
+  selectedRail: string;
+  newTopicDefaultProjectId: string | undefined;
+  primaryTopics: Topic[];
+  pinnedIdleTopics: Topic[];
+  tree: ChatTree;
+  activeTopicId: string | undefined;
+  projectMeta: ReadonlyMap<string, ProjectRailMeta>;
+  agentById: Map<string, Agent>;
+  friendsByDeviceId?: ReadonlyMap<string, FriendView>;
+  resolvedLocale?: Locale;
+  L: (zh: string, en: string) => string;
+  onOpenNewTopic: (defaultProjectId?: string) => void;
+  onSelectTopic: (tid: string) => void;
+  onOpenActions?: (t: Topic) => void;
+}) {
+  return (
+    <section className={`m-rail-pane${showRail ? "" : " is-full"}`}>
+      <div className="m-rail-pane-head">
+        <div className="m-rail-pane-meta">
+          <h1 className="m-rail-pane-title">{paneTitle}</h1>
+          <span className="m-rail-pane-sub">{paneSubtitle}</span>
+        </div>
+        <button
+          type="button"
+          className="m-rail-new-btn"
+          onClick={() => onOpenNewTopic(newTopicDefaultProjectId)}
+          aria-label={selectedProject ? L(`在 ${selectedProject.name} 新建话题`, `New topic in ${selectedProject.name}`) : L("新建话题", "New topic")}
+        >
+          <Plus size={14} strokeWidth={2.2} />
+          <span>{L("新建", "New")}</span>
+        </button>
+      </div>
+
+      <div className="m-rail-stream">
+        {primaryTopics.length === 0 && pinnedIdleTopics.length === 0 ? (
+          <div className="m-bs-empty">
+            {selectedProject
+              ? L(`「${selectedProject.name}」暂无会话，点右上角新建`, `No topics in ${selectedProject.name} yet`)
+              : L("当前筛选下暂无话题", "No topics match this filter")}
+          </div>
+        ) : (
+          <>
+            {primaryTopics.length > 0 && (
+              <RailTopicRows
+                topics={primaryTopics}
+                tree={tree}
+                activeTopicId={activeTopicId}
+                hideProject={Boolean(selectedProject) || selectedRail === GENERAL_PROJECT_ID}
+                projectMeta={projectMeta}
+                agentById={agentById}
+                friendsByDeviceId={friendsByDeviceId}
+                resolvedLocale={resolvedLocale}
+                L={L}
+                onSelectTopic={onSelectTopic}
+                onOpenActions={onOpenActions}
+              />
+            )}
+            {pinnedIdleTopics.length > 0 && (
+              <>
+                {primaryTopics.length > 0 && (
+                  <div className="m-rail-sec-hd">{L("置顶常驻", "Pinned")}</div>
+                )}
+                <RailTopicRows
+                  topics={pinnedIdleTopics}
+                  tree={tree}
+                  activeTopicId={activeTopicId}
+                  hideProject={Boolean(selectedProject) || selectedRail === GENERAL_PROJECT_ID}
+                  projectMeta={projectMeta}
+                  agentById={agentById}
+                  friendsByDeviceId={friendsByDeviceId}
+                  resolvedLocale={resolvedLocale}
+                  L={L}
+                  onSelectTopic={onSelectTopic}
+                  onOpenActions={onOpenActions}
+                />
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function useMobileMessageSearch(trimmedQuery: string, activeHost: RelayHostState | undefined) {
+  const [msgHits, setMsgHits] = useState<MessageSearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
+  const seqRef = useRef(0);
+  useEffect(() => {
+    const seq = ++seqRef.current;
+    if (!trimmedQuery || !activeHost?.online) {
+      setMsgHits([]);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      void api.search({ q: trimmedQuery, archived: "exclude", limit: 30 })
+        .then((res) => { if (seqRef.current === seq) setMsgHits(res.messages ?? []); })
+        .catch(() => { if (seqRef.current === seq) setMsgHits([]); })
+        .finally(() => { if (seqRef.current === seq) setSearching(false); });
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [trimmedQuery, activeHost?.deviceId, activeHost?.online]);
+  return { msgHits, searching };
+}
+
 export function MobileChatsTab(props: MobileChatsTabProps) {
   const {
     view, onChangeView, topicPendingCounts, activeHost, activeTopic, topics, projects,
@@ -500,13 +362,10 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
   } = props;
   const { resolvedLocale } = useI18n();
   const searchInput = useRef<HTMLInputElement>(null);
-  const { tab = "all", searchOpen = false, query = "", quick = "all", project = "", expanded = {} } = view;
+  const { searchOpen = false, query = "", quick = "all", expanded = {} } = view;
   const trimmedQuery = query.trim();
   const inSearchMode = searchOpen || Boolean(trimmedQuery);
-  const drill = inSearchMode ? null : view.drill;
-  const [msgHits, setMsgHits] = useState<MessageSearchHit[]>([]);
-  const [searching, setSearching] = useState(false);
-  const searchSeqRef = useRef(0);
+  const { msgHits, searching } = useMobileMessageSearch(trimmedQuery, activeHost);
   const actions = useMobileTopicQuickActions({ onTopicsChange, showToast, L });
 
   const closeSearch = useCallback(() => {
@@ -514,93 +373,96 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
     onChangeView({ ...view, searchOpen: false, query: "", quick: "all" });
   }, [onChangeView, view]);
   useMobileDismiss(inSearchMode, closeSearch);
-  useMobileDismiss(Boolean(drill) && !inSearchMode, () => onChangeView({ ...view, drill: null }));
   useEffect(() => { if (searchOpen) searchInput.current?.focus(); }, [searchOpen]);
 
-  useEffect(() => {
-    const seq = ++searchSeqRef.current;
-    if (!trimmedQuery || !activeHost?.online) { setMsgHits([]); setSearching(false); return; }
-    setSearching(true);
-    const timer = window.setTimeout(() => {
-      void api.search({ q: trimmedQuery, archived: "exclude", limit: 30 })
-        .then((res) => { if (searchSeqRef.current === seq) setMsgHits(res.messages ?? []); })
-        .catch(() => { if (searchSeqRef.current === seq) setMsgHits([]); })
-        .finally(() => { if (searchSeqRef.current === seq) setSearching(false); });
-    }, 220);
-    return () => window.clearTimeout(timer);
-  }, [trimmedQuery, activeHost?.deviceId, activeHost?.online]);
+  const projectMeta = useMemo(() => buildProjectRailMeta(projects), [projects]);
+  const selectedRail = view.rail === LIVE_RAIL_ID || view.rail === GENERAL_PROJECT_ID || (view.rail && projects.some((p) => p.id === view.rail))
+    ? view.rail
+    : LIVE_RAIL_ID;
+  const selectedProject = selectedRail !== LIVE_RAIL_ID && selectedRail !== GENERAL_PROJECT_ID
+    ? projects.find((p) => p.id === selectedRail)
+    : undefined;
 
-  const effectiveQuick: TopicQuickFilter = drill?.kind === "status" ? (drill.key as TopicQuickFilter) : quick;
-  const effectiveProject = drill?.kind === "project" ? drill.key : project;
-  const defaultCollapsed = effectiveQuick === "all" || effectiveQuick === "pinned";
-  const { filteredTopics, orderedTopics, hidden, parents } = useMemo(() => {
-    const filtered = filterTopicsBySelection(topics, trimmedQuery, effectiveQuick, effectiveProject);
-    const parentMap = new Map(topics.filter((t) => !t.archived && !isSocialChatTopic(t)).map((t) => [t.id, getTopicDisplayTitle(t.title, L)]));
+  const workspaceTopics = useMemo(
+    () => topics.filter((t) => !t.archived && !isSocialChatTopic(t)),
+    [topics],
+  );
+  const railStats = useMemo(() => {
+    const live = summarizeRailBucket(workspaceTopics, topicPendingCounts);
+    const general = summarizeRailBucket(workspaceTopics.filter((t) => t.projects.length === 0), topicPendingCounts);
+    const byProject = new Map(
+      projects.map((p) => [p.id, summarizeRailBucket(workspaceTopics.filter((t) => t.projects.some((tp) => tp.id === p.id)), topicPendingCounts)]),
+    );
+    return { live, general, byProject };
+  }, [workspaceTopics, projects, topicPendingCounts]);
+
+  const defaultCollapsed = quick === "all" || quick === "pinned";
+  const { filteredTopics, orderedTopics, pinnedIdleTopics, primaryTopics, hidden, parents } = useMemo(() => {
+    const filtered = filterTopicsBySelection(topics, trimmedQuery, quick, selectedRail);
+    const parentMap = new Map(workspaceTopics.map((t) => [t.id, getTopicDisplayTitle(t.title, L)]));
     const pool = defaultCollapsed ? topics : filtered;
     const candidates = trimmedQuery ? [] : pool.filter((t) => parentMap.has(t.id) && isHiddenSubtopic(t, topicPendingCounts));
     const ids = new Set(filtered.map((t) => t.id));
     const anchors = filtered.filter((t) => !isHiddenSubtopic(t, topicPendingCounts) || !ids.has(t.sourceTopicId ?? ""));
     const attached = collectAttachedHiddenSubtopicIds(anchors, candidates);
-    const { pinnedItems, regularItems } = splitPinnedTopics(filtered.filter((t) => !attached.has(t.id)));
-    return { filteredTopics: filtered, orderedTopics: [...pinnedItems, ...regularItems], hidden: indexHiddenSubtopics(candidates.filter((t) => attached.has(t.id))), parents: parentMap };
-  }, [topics, trimmedQuery, effectiveQuick, effectiveProject, defaultCollapsed, topicPendingCounts, L]);
+    const visibleRoots = filtered.filter((t) => !attached.has(t.id));
+    const { pinnedItems, regularItems } = splitPinnedTopics(visibleRoots);
+    const splitPinnedIdle = !trimmedQuery && quick === "all";
+    const pinnedIdle = splitPinnedIdle ? pinnedItems.filter((t) => t.status === "idle") : [];
+    const primary = splitPinnedIdle
+      ? [...pinnedItems.filter((t) => t.status !== "idle"), ...regularItems].sort((a, b) => statusUrgency(a) - statusUrgency(b))
+      : [...pinnedItems, ...regularItems];
+    return {
+      filteredTopics: filtered,
+      orderedTopics: [...pinnedItems, ...regularItems],
+      pinnedIdleTopics: pinnedIdle,
+      primaryTopics: primary,
+      hidden: indexHiddenSubtopics(candidates.filter((t) => attached.has(t.id))),
+      parents: parentMap,
+    };
+  }, [topics, workspaceTopics, trimmedQuery, quick, selectedRail, defaultCollapsed, topicPendingCounts, L]);
 
-  const projectDot = useMemo(() => {
-    let working = false;
-    for (const t of topics) {
-      if (t.archived || isSocialChatTopic(t)) continue;
-      if (t.status === "needs_reply" || t.status === "error") return "attn" as const;
-      if (t.status === "working") working = true;
-    }
-    return working ? ("active" as const) : undefined;
-  }, [topics]);
-
-  // Status filters start open. Keep their collapse overrides separate from normal expansions.
-  const prefix = defaultCollapsed ? "" : `${effectiveQuick}:`;
+  const prefix = defaultCollapsed ? "" : `${quick}:`;
   const tree: ChatTree = {
     parents, hidden, defaultCollapsed,
     expanded: prefix ? Object.fromEntries([...hidden.keys()].map((id) => [id, expanded[prefix + id]])) : expanded,
     toggle: (id) => onChangeView({ ...view, expanded: { ...expanded, [prefix + id]: !expanded[prefix + id] } }),
   };
 
+  const paneTitle = selectedProject
+    ? selectedProject.name
+    : selectedRail === GENERAL_PROJECT_ID
+      ? L("伙伴与纯讨论", "General & Companion")
+      : L("全部动态", "Active & All");
+  const paneBucket = selectedProject
+    ? railStats.byProject.get(selectedProject.id)
+    : selectedRail === GENERAL_PROJECT_ID
+      ? railStats.general
+      : railStats.live;
+  const visibleCount = primaryTopics.length + pinnedIdleTopics.length;
+  const paneSubtitle = paneBucket && paneBucket.working > 0
+    ? L(`${paneBucket.working} 干活中 · ${visibleCount} 条会话`, `${paneBucket.working} working · ${visibleCount} topics`)
+    : L(`${visibleCount} 条会话`, `${visibleCount} topics`);
+  const newTopicDefaultProjectId = selectedProject ? selectedProject.id : selectedRail === GENERAL_PROJECT_ID ? "" : undefined;
+  const showRail = projects.length > 0;
+  const actionFriendPeer = activeHost?.online && actions.actionTopic && friendsByDeviceId
+    ? resolveFriendThreadPeer(actions.actionTopic, friendsByDeviceId)
+    : null;
+
   return (
     <div className="m-tab-page">
-      {drill && !inSearchMode && activeHost ? (
-        <header className="m-sub-header">
-          <button type="button" className="m-head-back" onClick={() => onChangeView({ ...view, drill: null })}>
-            <ChevronLeft size={19} /><span>{L("项目", "Projects")}</span>
-          </button>
-          <h1 className="m-sub-title">{drill.title}</h1>
-          <button type="button" className="m-wx-ico-btn" onClick={onOpenNewTopic} aria-label={L("新建话题", "New topic")}>
-            <Plus size={18} />
-          </button>
-        </header>
-      ) : (
-        <MobileWxHeader
-          tabs={[{ id: "all", label: L("全部", "All") }, { id: "projects", label: L("项目", "Projects"), dot: projectDot }]}
-          activeTab={tab}
-          tabListLabel={L("对话视图切换", "Chats views")}
-          activeHost={activeHost}
-          hostConnecting={hostConnecting}
-          searchOpen={inSearchMode}
-          searchQuery={query}
-          searchPlaceholder={L("搜索话题、项目或聊天内容…", "Search topics, projects, or messages…")}
-          searchAriaLabel={L("全局搜索对话", "Search conversations")}
-          searchInputRef={searchInput}
-          L={L}
-          onSelectTab={(next) => onChangeView({ ...view, tab: next, drill: null })}
-          onSearchChange={(q) => onChangeView({ ...view, searchOpen: true, query: q })}
-          onCloseSearch={closeSearch}
-          onOpenDevices={onOpenDevices}
-          rightAction={
-            activeHost && (
-              <button type="button" className="m-wx-ico-btn" onClick={onOpenNewTopic} aria-label={L("新建话题", "New topic")} title={L("新建话题", "New topic")}>
-                <CirclePlus size={19} strokeWidth={1.85} />
-              </button>
-            )
-          }
-        />
-      )}
+      <MobileChatsHeader
+        inSearchMode={inSearchMode}
+        activeHost={activeHost}
+        hostConnecting={hostConnecting}
+        query={query}
+        searchInput={searchInput}
+        L={L}
+        onOpenDevices={onOpenDevices}
+        onOpenSearch={() => onChangeView({ ...view, searchOpen: true })}
+        onQueryChange={(q) => onChangeView({ ...view, searchOpen: true, query: q })}
+        onCloseSearch={closeSearch}
+      />
 
       {!activeHost ? (
         <MobileUnpairedEmpty
@@ -625,32 +487,39 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
             </div>
           )}
           {hostDataLoading ? (
-            <div className="m-wx-stream"><div className="m-bs-empty">{hostConnecting ? L("正在连接电脑…", "Connecting…") : L("正在加载话题…", "Loading topics…")}</div></div>
+            <div className="m-rail-stream"><div className="m-bs-empty">{hostConnecting ? L("正在连接电脑…", "Connecting…") : L("正在加载话题…", "Loading topics…")}</div></div>
           ) : (hostConfirmedOffline || hostLoadError) && topics.length === 0 ? (
-            <div className="m-wx-stream"><div className="m-bs-empty">{L("暂时无法获取话题，请检查电脑连接", "Topics unavailable. Check the computer connection.")}</div></div>
+            <div className="m-rail-stream"><div className="m-bs-empty">{L("暂时无法获取话题，请检查电脑连接", "Topics unavailable. Check the computer connection.")}</div></div>
           ) : inSearchMode ? (
             <MobileChatsSearchPane
-              view={view} onChangeView={onChangeView} trimmedQuery={trimmedQuery} quickFilter={quick}
-              filteredTopics={filteredTopics} orderedTopics={orderedTopics} tree={tree} msgHits={msgHits}
-              searching={searching} activeTopicId={activeTopic?.id} agentById={agentById}
+              quickFilter={quick} trimmedQuery={trimmedQuery}
+              filteredTopics={filteredTopics} orderedTopics={orderedTopics} tree={tree}
+              projectMeta={projectMeta} msgHits={msgHits} searching={searching}
+              activeTopicId={activeTopic?.id} agentById={agentById}
               friendsByDeviceId={friendsByDeviceId} resolvedLocale={resolvedLocale} L={L}
+              onSelectQuick={(next) => onChangeView({ ...view, searchOpen: true, quick: next })}
               onSelectTopic={onSelectTopic} onOpenActions={actions.open}
             />
-          ) : tab === "projects" && !drill ? (
-            <MobileProjectsDirectory topicPendingCounts={topicPendingCounts} topics={topics} projects={projects} L={L} onDrill={(d) => onChangeView({ ...view, tab: "projects", drill: d })} />
           ) : (
-            <div className="m-wx-stream">
-              {!drill && <MobileWxScrollSearch L={L} onOpen={() => onChangeView({ ...view, searchOpen: true })} />}
-              {orderedTopics.length === 0 ? (
-                <div className="m-bs-empty">{L("当前筛选下暂无话题", "No topics match this filter")}</div>
-              ) : (
-                <ChatTopicRows
-                  topics={orderedTopics} tree={tree} activeTopicId={activeTopic?.id}
-                  hideProject={drill?.kind === "project" && drill.key !== GENERAL_PROJECT_ID}
-                  agentById={agentById} friendsByDeviceId={friendsByDeviceId} resolvedLocale={resolvedLocale}
-                  L={L} onSelectTopic={(tid) => onSelectTopic(tid)} onOpenActions={actions.open}
+            <div className="m-rail-split">
+              {showRail && (
+                <MobileProjectRail
+                  projects={projects} projectMeta={projectMeta} selectedRail={selectedRail}
+                  liveStats={railStats.live} generalStats={railStats.general} projectStats={railStats.byProject}
+                  L={L} onSelectRail={(rail) => onChangeView({ ...view, rail, quick: "all" })}
                 />
               )}
+              <MobileChatsPane
+                showRail={showRail} paneTitle={paneTitle} paneSubtitle={paneSubtitle}
+                selectedProject={selectedProject} selectedRail={selectedRail}
+                newTopicDefaultProjectId={newTopicDefaultProjectId}
+                primaryTopics={primaryTopics} pinnedIdleTopics={pinnedIdleTopics} tree={tree}
+                activeTopicId={activeTopic?.id} projectMeta={projectMeta}
+                agentById={agentById} friendsByDeviceId={friendsByDeviceId}
+                resolvedLocale={resolvedLocale} L={L}
+                onOpenNewTopic={onOpenNewTopic} onSelectTopic={(tid) => onSelectTopic(tid)}
+                onOpenActions={actions.open}
+              />
             </div>
           )}
         </>
@@ -659,21 +528,11 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
       <MobileTopicActionSheet
         topic={actions.actionTopic}
         busy={actions.busy}
-        {...(() => {
-          const peer =
-            activeHost?.online && actions.actionTopic && friendsByDeviceId
-              ? resolveFriendThreadPeer(actions.actionTopic, friendsByDeviceId)
-              : null;
-          if (peer?.kind !== "friend" || !props.onOpenFriendChat) return {};
-          return {
-            friendPeerName: peer.name,
-            openingFriend: props.openingFriendDeviceId === peer.deviceId,
-            onOpenFriendChat: () => {
-              actions.close();
-              void props.onOpenFriendChat?.(peer.deviceId);
-            },
-          };
-        })()}
+        friendPeerName={actionFriendPeer?.kind === "friend" ? actionFriendPeer.name : undefined}
+        openingFriend={actionFriendPeer?.kind === "friend" && props.openingFriendDeviceId === actionFriendPeer.deviceId}
+        onOpenFriendChat={actionFriendPeer?.kind === "friend" && props.onOpenFriendChat
+          ? () => { actions.close(); void props.onOpenFriendChat?.(actionFriendPeer.deviceId); }
+          : undefined}
         L={L} onClose={actions.close}
         onTogglePin={actions.togglePin} onToggleRead={actions.toggleRead}
         onToggleMute={actions.toggleMute} onArchive={actions.archive}

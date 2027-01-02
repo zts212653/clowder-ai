@@ -2,20 +2,16 @@ import {
   Archive,
   Bell,
   BellOff,
-  ChevronRight,
-  Folder,
   Mail,
   MailOpen,
   MessageCircle,
   Pin,
   PinOff,
   Search,
-  Sparkles,
   X,
+  Zap,
 } from "lucide-react";
-import { useMemo } from "react";
 import {
-  isSocialChatTopic,
   type Agent,
   type MessageSearchHit,
   type Project,
@@ -27,12 +23,197 @@ import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { ChatBubbleIcon } from "../../ui/ChatBubbleIcon";
 import { MobileBottomSheet } from "./MobileBottomSheet";
 
+export const LIVE_RAIL_ID = "__live__";
 export const GENERAL_PROJECT_ID = "__general__";
 
-export interface MobileChatsDrill {
-  kind: "project" | "status";
-  key: string;
-  title: string;
+export interface ProjectRailMeta {
+  abbr: string;
+  tone: number;
+}
+
+export interface RailBucketStats {
+  working: number;
+  attention: number;
+  unread: number;
+}
+
+function hashTone(seed: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) % 6;
+}
+
+function rawProjectAbbr(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "P";
+  const parts = trimmed.split(/[-_\s/]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    const first = parts[0];
+    const last = parts[parts.length - 1];
+    if (/^[0-9]+[A-Za-z]$/.test(first)) return first.toUpperCase();
+    if (/^[A-Za-z0-9]/.test(first) && /^[A-Za-z0-9]/.test(last)) {
+      return (first[0] + last[0]).toUpperCase();
+    }
+    return [...trimmed.replace(/\s+/g, "")].slice(0, 2).join("");
+  }
+  const camel = trimmed.match(/[A-Z]/g);
+  if (camel && camel.length >= 2) return (camel[0] + camel[1]).toUpperCase();
+  const chars = [...trimmed];
+  if (chars.length <= 2) return trimmed.toUpperCase();
+  if (/^[A-Za-z]/.test(chars[0]) && /^[A-Za-z]/.test(chars[1])) {
+    return chars[0].toUpperCase() + chars[1].toLowerCase();
+  }
+  return chars.slice(0, 2).join("");
+}
+
+export function buildProjectRailMeta(projects: Project[]): Map<string, ProjectRailMeta> {
+  const map = new Map<string, ProjectRailMeta>();
+  const usedAbbr = new Set<string>();
+  const usedTones = new Set<number>();
+  for (const p of projects) {
+    let abbr = rawProjectAbbr(p.name);
+    if (usedAbbr.has(abbr.toLowerCase())) {
+      const parts = p.name.trim().split(/[-_\s/]+/).filter(Boolean);
+      const last = parts[parts.length - 1] ?? p.name.trim();
+      const chars = [...last];
+      const candidates: string[] = [];
+      if (chars.length >= 2) candidates.push(chars[0].toUpperCase() + chars[1].toLowerCase());
+      for (let i = 2; i < chars.length; i++) {
+        candidates.push(chars[0].toUpperCase() + chars[i].toLowerCase());
+      }
+      const unique = candidates.find((c) => !usedAbbr.has(c.toLowerCase()));
+      if (unique) abbr = unique;
+    }
+    usedAbbr.add(abbr.toLowerCase());
+
+    let tone = hashTone(p.id || p.name);
+    if (usedTones.size < 6 && usedTones.has(tone)) {
+      for (let step = 1; step < 6; step++) {
+        const next = (tone + step) % 6;
+        if (!usedTones.has(next)) {
+          tone = next;
+          break;
+        }
+      }
+    }
+    usedTones.add(tone);
+    map.set(p.id, { abbr, tone });
+  }
+  return map;
+}
+
+export function summarizeRailBucket(
+  list: Topic[],
+  topicPendingCounts: ReadonlyMap<string, number>,
+): RailBucketStats {
+  let working = 0;
+  let attention = 0;
+  let unread = 0;
+  for (const t of list) {
+    if (t.status === "working") working++;
+    if (t.status === "needs_reply" || t.status === "error") attention++;
+    if (!t.muted && t.unreadCount > 0 && !isHiddenSubtopic(t, topicPendingCounts)) {
+      unread += t.unreadCount;
+    }
+  }
+  return { working, attention, unread };
+}
+
+function RailIndicators({ stats }: { stats: RailBucketStats | undefined }) {
+  if (!stats) return null;
+  return (
+    <>
+      {stats.attention > 0 ? (
+        <span className="m-rail-count">{stats.attention > 99 ? "99+" : stats.attention}</span>
+      ) : stats.unread > 0 ? (
+        <span className="m-rail-count is-blue">{stats.unread > 99 ? "99+" : stats.unread}</span>
+      ) : null}
+      {stats.working > 0 && <span className="m-rail-dot" aria-hidden="true" />}
+    </>
+  );
+}
+
+export function MobileProjectRail({
+  projects,
+  projectMeta,
+  selectedRail,
+  liveStats,
+  generalStats,
+  projectStats,
+  L,
+  onSelectRail,
+}: {
+  projects: Project[];
+  projectMeta: ReadonlyMap<string, ProjectRailMeta>;
+  selectedRail: string;
+  liveStats: RailBucketStats;
+  generalStats: RailBucketStats;
+  projectStats: ReadonlyMap<string, RailBucketStats>;
+  L: (zh: string, en: string) => string;
+  onSelectRail: (railId: string) => void;
+}) {
+  return (
+    <nav className="m-rail-nav" aria-label={L("项目切换轨", "Project rail")}>
+      <button
+        type="button"
+        className={`m-rail-item${selectedRail === LIVE_RAIL_ID ? " is-active" : ""}`}
+        aria-pressed={selectedRail === LIVE_RAIL_ID}
+        onClick={() => onSelectRail(LIVE_RAIL_ID)}
+      >
+        <span className="m-rail-badge is-live">
+          <Zap size={16} strokeWidth={2} />
+          {liveStats.attention > 0 ? (
+            <span className="m-rail-count">{liveStats.attention > 99 ? "99+" : liveStats.attention}</span>
+          ) : liveStats.working > 0 ? (
+            <span className="m-rail-dot" aria-hidden="true" />
+          ) : null}
+        </span>
+        <span className="m-rail-name">{L("动态", "Live")}</span>
+      </button>
+
+      <div className="m-rail-div" />
+
+      {projects.map((p) => {
+        const meta = projectMeta.get(p.id) ?? { abbr: "P", tone: 0 };
+        const isActive = selectedRail === p.id;
+        return (
+          <button
+            key={p.id}
+            type="button"
+            className={`m-rail-item${isActive ? " is-active" : ""}`}
+            aria-pressed={isActive}
+            aria-label={p.name}
+            title={p.name}
+            onClick={() => onSelectRail(p.id)}
+          >
+            <span className="m-rail-badge" data-tone={meta.tone}>
+              {meta.abbr}
+              <RailIndicators stats={projectStats.get(p.id)} />
+            </span>
+            <span className="m-rail-name">{p.name}</span>
+          </button>
+        );
+      })}
+
+      <div className="m-rail-div" />
+
+      <button
+        type="button"
+        className={`m-rail-item${selectedRail === GENERAL_PROJECT_ID ? " is-active" : ""}`}
+        aria-pressed={selectedRail === GENERAL_PROJECT_ID}
+        onClick={() => onSelectRail(GENERAL_PROJECT_ID)}
+      >
+        <span className="m-rail-badge">
+          <ChatBubbleIcon size={16} strokeWidth={1.9} />
+          <RailIndicators stats={generalStats} />
+        </span>
+        <span className="m-rail-name">{L("伙伴", "General")}</span>
+      </button>
+    </nav>
+  );
 }
 
 export function MessageSearchHitsSection({
@@ -84,119 +265,6 @@ export function MessageSearchHitsSection({
         <div className="m-bs-empty">{L("没有匹配的聊天记录", "No matching messages")}</div>
       ) : null}
     </>
-  );
-}
-
-export function MobileProjectsDirectory({
-  topicPendingCounts,
-  topics,
-  projects,
-  L,
-  onDrill,
-}: {
-  topics: Topic[];
-  projects: Project[];
-  L: (zh: string, en: string) => string;
-  topicPendingCounts: ReadonlyMap<string, number>;
-  onDrill: (drill: MobileChatsDrill) => void;
-}) {
-  const workspaceTopics = useMemo(
-    () => topics.filter((t) => !t.archived && !isSocialChatTopic(t)),
-    [topics],
-  );
-  const workingCount = workspaceTopics.filter((t) => t.status === "working").length;
-  const attentionCount = workspaceTopics.filter(
-    (t) => t.status === "needs_reply" || t.status === "error",
-  ).length;
-  const visible = (t: Topic) => !isHiddenSubtopic(t, topicPendingCounts);
-  const generalCount = workspaceTopics.filter((t) => visible(t) && t.projects.length === 0).length;
-
-  return (
-    <div className="m-wx-dir-scroll">
-      <div className="m-wx-dir-group">
-        <button
-          type="button"
-          className="m-wx-dir-row"
-          onClick={() => onDrill({ kind: "status", key: "active", title: L("干活中", "Working") })}
-        >
-          <span className="m-wx-dir-ico is-green"><Sparkles size={17} strokeWidth={1.9} /></span>
-          <span className="m-wx-dir-body">
-            <span className="m-wx-dir-name"><span>{L("干活中", "Working")}</span></span>
-            <span className="m-wx-dir-sub">
-              {workingCount > 0 ? L(`${workingCount} 条话题正在执行`, `${workingCount} active topics`) : L("当前全部空闲", "All idle")}
-            </span>
-          </span>
-          {workingCount > 0 ? <span className="m-wx-badge is-working">{workingCount}</span> : <ChevronRight size={15} className="m-wx-dir-chev" />}
-        </button>
-
-        <button
-          type="button"
-          className="m-wx-dir-row"
-          onClick={() => onDrill({ kind: "status", key: "needs_reply", title: L("待你处理", "Needs attention") })}
-        >
-          <span className="m-wx-dir-ico is-amber"><Bell size={17} strokeWidth={1.9} /></span>
-          <span className="m-wx-dir-body">
-            <span className="m-wx-dir-name"><span>{L("待你处理", "Needs attention")}</span></span>
-            <span className="m-wx-dir-sub">
-              {attentionCount > 0 ? L("等你拍板或报错重试", "Waiting for reply or retry") : L("全部已处理", "All caught up")}
-            </span>
-          </span>
-          {attentionCount > 0 ? <span className="m-wx-badge is-error">{attentionCount}</span> : <ChevronRight size={15} className="m-wx-dir-chev" />}
-        </button>
-
-        <button
-          type="button"
-          className="m-wx-dir-row"
-          onClick={() => onDrill({ kind: "project", key: GENERAL_PROJECT_ID, title: L("纯讨论与好友来信", "General & Friend Threads") })}
-        >
-          <span className="m-wx-dir-ico is-slate"><ChatBubbleIcon size={17} strokeWidth={1.9} /></span>
-          <span className="m-wx-dir-body">
-            <span className="m-wx-dir-name"><span>{L("纯讨论与好友来信", "General & Friend Threads")}</span></span>
-            <span className="m-wx-dir-sub">{L(`${generalCount} 条未绑定项目的话题`, `${generalCount} standalone topics`)}</span>
-          </span>
-          <ChevronRight size={15} className="m-wx-dir-chev" />
-        </button>
-      </div>
-
-      <div className="m-wx-sec-hd">
-        <span>{L(`代码项目 · ${projects.length}`, `Projects · ${projects.length}`)}</span>
-      </div>
-
-      <div className="m-wx-dir-group">
-        {projects.length === 0 ? (
-          <div className="m-bs-empty">{L("还没有添加代码项目", "No projects yet")}</div>
-        ) : (
-          projects.map((p) => {
-            const members = workspaceTopics.filter((t) => t.projects.some((tp) => tp.id === p.id));
-            const pTopics = members.filter(visible);
-            const pUnread = pTopics.reduce((sum, t) => sum + (t.muted ? 0 : t.unreadCount), 0);
-            const pWorking = members.some((t) => t.status === "working");
-            const latest = pTopics[0];
-            return (
-              <button
-                key={p.id}
-                type="button"
-                className="m-wx-dir-row"
-                onClick={() => onDrill({ kind: "project", key: p.id, title: p.name })}
-              >
-                <span className="m-wx-dir-ico is-proj"><Folder size={17} strokeWidth={1.9} /></span>
-                <span className="m-wx-dir-body">
-                  <span className="m-wx-dir-name"><span>{p.name}</span></span>
-                  <span className="m-wx-dir-sub">
-                    {L(`${pTopics.length} 条话题`, `${pTopics.length} topics`)}
-                    {latest ? ` · ${getTopicDisplayTitle(latest.title, L)}` : ""}
-                  </span>
-                </span>
-                <span className="m-wx-tail">
-                  {pWorking && <span className="m-wx-work-dot" aria-hidden="true" />}
-                  {pUnread > 0 ? <span className="m-wx-badge">{pUnread > 99 ? "99+" : pUnread}</span> : <ChevronRight size={15} className="m-wx-dir-chev" />}
-                </span>
-              </button>
-            );
-          })
-        )}
-      </div>
-    </div>
   );
 }
 

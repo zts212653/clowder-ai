@@ -239,6 +239,7 @@ export function MobileTabBar({
 
 export interface MobileRelayOverlaysProps {
   sheet: MobileSheet;
+  newTopicDefaultProjectId?: string;
   initialPairError?: string;
   host: ReturnType<typeof useMobileHostSync>;
   session: ReturnType<typeof useMobileTopicSession>;
@@ -264,14 +265,15 @@ export interface MobileRelayOverlaysProps {
 
 export function MobileRelayOverlays(props: MobileRelayOverlaysProps) {
   const {
-    sheet, initialPairError, host, session, leadAgent, filePreview, lightboxImg,
+    sheet, newTopicDefaultProjectId, initialPairError, host, session, leadAgent, filePreview, lightboxImg,
     resolvedLightbox, evo, L, closeSheet, setLightboxImg,
     handleOpenFilePreview, showToast, onTopicCreated, onArchivedFallback, onSelectTopic,
   } = props;
   return (
     <>
       <MobileNewTopicSheet
-        open={sheet === "newTopic"} activeHost={host.activeHost} activeTopic={session.activeTopic}
+        open={sheet === "newTopic"} defaultProjectId={newTopicDefaultProjectId}
+        activeHost={host.activeHost} activeTopic={session.activeTopic}
         projects={host.projects} L={L} onClose={closeSheet} setTopics={host.setTopics}
         onTopicCreated={onTopicCreated}
         showToast={showToast}
