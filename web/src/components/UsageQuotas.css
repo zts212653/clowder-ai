@@ -1,4 +1,4 @@
-/* UsageQuotas — one box, one row per account, columns shared across rows */
+/* UsageQuotas — unified pool tables + compact horizontal single-account rows */
 
 .usage-reset-row {
   display: flex;
@@ -38,45 +38,197 @@
   container: usage-quotas / inline-size;
 }
 
-/* 所有账号共用这一套列：是谁、哪条额度、进度条、快慢、重置时间、比例 */
-.usage-quota-list {
-  display: grid;
-  grid-template-columns: 24.5rem fit-content(160px) minmax(6rem, 1fr) auto auto auto;
-  column-gap: 12px;
+.usage-quota-board {
+  --quota-who-col: 236px;
   margin-top: 4px;
   padding: 0;
+  overflow: hidden;
 }
 
-.usage-quota-row,
-.usage-quota-windows,
-.usage-quota-win {
+.usage-quota-pool.has-top {
+  border-top: 1px solid var(--hairline-strong);
+}
+
+.usage-quota-pool-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--scene-bg);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.usage-quota-pool-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--ink-strong);
+}
+
+.usage-quota-group-pills {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.usage-quota-group-pill {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.usage-quota-group-pill:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.usage-quota-group-pill.is-on {
+  background: var(--selected);
+  color: var(--ink-strong);
+  font-weight: 500;
+}
+
+.usage-quota-group-pill.is-sort-clear {
+  color: var(--blue);
+}
+
+.usage-quota-alert-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+  flex-shrink: 0;
+}
+
+.usage-quota-colhead {
   display: grid;
-  grid-template-columns: subgrid;
+  grid-template-columns: var(--quota-who-col) minmax(0, 1fr);
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.usage-quota-colhead-who {
+  padding: 6px 12px 6px 24px;
+}
+
+.usage-quota-colhead-cols {
+  border-left: 1px solid var(--hairline);
+  display: grid;
+}
+
+.usage-quota-colhead-cols > div {
+  padding: 6px 16px;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.usage-quota-colhead-cols > div + div {
+  border-left: 1px solid var(--hairline);
+}
+
+.usage-quota-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: 4px;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.usage-quota-sort-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.usage-quota-sort-btn.is-sorted {
+  color: var(--blue);
+  font-weight: 500;
+}
+
+.usage-quota-divider {
+  border-top: 1px solid var(--hairline-strong);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--scene-bg);
+  padding: 4px 16px;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.usage-quota-row-wrap + .usage-quota-row-wrap {
+  border-top: 1px solid var(--hairline);
 }
 
 .usage-quota-row {
-  grid-column: 1 / -1;
-  row-gap: 16px;
-  padding: 16px;
+  display: grid;
+  grid-template-columns: var(--quota-who-col) minmax(0, 1fr);
+  align-items: stretch;
+  min-height: 52px;
   outline-offset: -2px;
+  transition: background 120ms ease;
 }
 
-.usage-quota-row + .usage-quota-row {
-  border-top: 1px solid var(--hairline);
+.usage-quota-row:hover {
+  background: var(--hover);
+}
+
+.usage-quota-row.is-active-acct {
+  background: var(--scene-bg);
+}
+
+.usage-quota-row.is-dragging {
+  opacity: 0.42;
+}
+
+.usage-quota-row.is-drop-before {
+  box-shadow: inset 0 2px 0 var(--blue);
+}
+
+.usage-quota-row.is-drop-after {
+  box-shadow: inset 0 -2px 0 var(--blue);
 }
 
 .usage-quota-who {
   display: flex;
   align-items: center;
-  align-self: start;
-  gap: 12px;
+  gap: 6px;
+  padding: 8px 12px 8px 4px;
   min-width: 0;
-  min-height: 36px;
+}
+
+.usage-quota-grip {
+  width: 14px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+  cursor: grab;
+  flex-shrink: 0;
+}
+
+.usage-quota-grip:active {
+  cursor: grabbing;
 }
 
 .usage-quota-brand-icon {
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -93,9 +245,8 @@
 
 .usage-quota-name-row {
   display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 2px 8px;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -104,11 +255,13 @@
   font-weight: 500;
   color: var(--ink-strong);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .usage-quota-plan {
   min-width: 0;
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   color: var(--ink-3);
   white-space: nowrap;
   overflow: hidden;
@@ -119,20 +272,27 @@
   font-size: var(--text-xs);
   padding: 0 4px;
   border-radius: 4px;
-  background: var(--hover);
-  color: var(--ink-2);
+  background: var(--blue-tint);
+  color: var(--blue);
+  font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
-.usage-quota-pending {
-  font-size: var(--text-sm);
-  color: var(--ink-2);
+/* Second row holds secondary text on the left and hover actions on the right — never overlaps row 1 */
+.usage-quota-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 22px;
 }
 
 .usage-quota-acct {
-  font-size: var(--text-sm);
-  color: var(--ink-2);
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -141,73 +301,134 @@
 .usage-quota-acts {
   display: inline-flex;
   align-items: center;
+  gap: 2px;
   flex-shrink: 0;
 }
 
-.usage-quota-windows {
-  grid-column: 2 / -1;
-  row-gap: 8px;
-  align-content: center;
-  min-height: 36px;
-  font-size: var(--text-sm);
+.usage-quota-switch-btn {
+  height: 20px;
+  padding: 0 6px;
+  font-size: var(--text-xs);
+}
+
+.usage-quota-cells-wrap {
+  border-left: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+}
+
+.usage-quota-cells {
+  display: grid;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
   font-variant-numeric: tabular-nums;
 }
 
-.usage-quota-windows > * {
-  grid-column: 1 / -1;
+.usage-quota-cells-single {
+  border-left: 1px solid var(--hairline);
 }
 
-.usage-quota-group-label {
-  color: var(--ink-2);
-}
-
-.usage-quota-win + .usage-quota-group-label {
-  margin-top: 4px;
-}
-
-.usage-quota-win {
-  align-items: center;
-  color: var(--ink);
-}
-
-/* 进度条和快慢各占一列 */
-.usage-quota-win > .quota-bar-row {
-  display: contents;
-}
-
-.usage-quota-win .quota-pace-slot {
+.usage-quota-pool-slot {
   min-width: 0;
-  font-size: inherit;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
 
-.usage-quota-reset,
+.usage-quota-pool-slot + .usage-quota-pool-slot {
+  border-left: 1px solid var(--hairline);
+}
+
+.usage-quota-mobile-col {
+  display: none;
+  padding: 6px 16px 0;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.usage-quota-cell {
+  padding: 8px 16px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+}
+
+.usage-quota-cells > .usage-quota-cell + .usage-quota-cell {
+  border-left: 1px solid var(--hairline);
+}
+
+/* Keep the QuotaBar track + linear pace dot, omit verbose side text to stay minimal */
+.usage-quota-cell .quota-pace-slot {
+  display: none;
+}
+
+.usage-quota-cell-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.usage-quota-cell-left {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
 .usage-quota-pct {
-  text-align: right;
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink-strong);
+  white-space: nowrap;
+}
+
+.usage-quota-pct.is-danger {
+  color: var(--danger);
+}
+
+.usage-quota-wlabel {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
   white-space: nowrap;
 }
 
 .usage-quota-reset {
-  grid-column: 4;
-  font-weight: 400;
-  color: var(--ink-2);
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.usage-quota-pct {
-  grid-column: 5;
-  font-weight: 500;
-  color: var(--ink-strong);
+.usage-quota-reset.is-warn {
+  color: var(--amber);
 }
 
-/* 余额、状态这类没有进度条的，文字占满右侧 */
-.usage-quota-text {
-  grid-column: 2 / -1;
+.usage-quota-reset.is-danger {
+  color: var(--danger);
+}
+
+.usage-quota-bal {
+  padding: 8px 16px;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 2px 12px;
-  font-weight: 500;
-  color: var(--ink-strong);
-  overflow-wrap: anywhere;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.usage-quota-pending {
+  padding: 8px 16px;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
 }
 
 .usage-quota-legend {
@@ -219,8 +440,15 @@
   font-size: var(--text-sm);
   color: var(--danger);
   background: var(--danger-tint);
-  padding: 8px 12px;
+  padding: 6px 12px;
+  margin: 6px 12px;
   border-radius: var(--r-sm);
+}
+
+.usage-quota-trend-wrap {
+  border-top: 1px solid var(--hairline);
+  padding: 12px 16px;
+  background: var(--scene-bg);
 }
 
 .usage-quota-foot {
@@ -230,68 +458,89 @@
   gap: 4px 12px;
 }
 
-/* 走势、管理、刷新悬停才出；走势展开时留着，方便收起 */
+/* Hover-only secondary controls on fine pointers — collapse width when idle so secondary labels never clip */
 @media (hover: hover) {
-  .usage-quota-who .usage-quota-acts {
+  .usage-quota-who .usage-quota-acts,
+  .usage-quota-who .usage-quota-grip {
     transition: opacity 120ms ease;
   }
 
   .usage-quota-row:not(:hover, :focus-within, .is-open) .usage-quota-acts {
     opacity: 0;
+    max-width: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .usage-quota-row:not(:hover, :focus-within, .is-dragging) .usage-quota-grip {
+    opacity: 0;
   }
 }
 
-/* 窄的时候账号单独一行，额度放到下面 */
-@container usage-quotas (max-width: 62rem) {
-  .usage-quota-list {
-    grid-template-columns: fit-content(160px) minmax(6rem, 1fr) auto auto auto;
+/* Narrow container: wrap dense 4-col pools into 2x2 grid */
+@container usage-quotas (max-width: 56rem) {
+  .usage-quota-board {
+    --quota-who-col: 196px;
   }
 
-  .usage-quota-who,
-  .usage-quota-windows,
-  .usage-quota-row > .quota-trend {
-    grid-column: 1 / -1;
+  .usage-quota-colhead.is-dense {
+    display: none;
+  }
+
+  .usage-quota-cells.is-dense {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .usage-quota-cells.is-dense .usage-quota-mobile-col {
+    display: block;
+  }
+
+  .usage-quota-cells.is-dense .usage-quota-pool-slot:nth-child(odd) {
+    border-left: 0;
+  }
+
+  .usage-quota-cells.is-dense .usage-quota-pool-slot:nth-child(n + 3),
+  .usage-quota-cells.is-dense > .usage-quota-cell:nth-child(n + 3) {
+    border-top: 1px solid var(--hairline);
+  }
+
+  .usage-quota-cells.is-dense > .usage-quota-cell:nth-child(odd) {
+    border-left: 0;
+  }
+}
+
+/* Mobile / very narrow container: stack account header above windows */
+@container usage-quotas (max-width: 40rem) {
+  .usage-quota-colhead {
+    display: none;
   }
 
   .usage-quota-row {
-    row-gap: 12px;
+    grid-template-columns: 1fr;
   }
 
-  .usage-quota-windows {
-    min-height: 0;
-  }
-}
-
-/* 再窄就拆成两行：上面文字，下面进度条和快慢 */
-@container usage-quotas (max-width: 43rem) {
-  .usage-quota-list {
-    grid-template-columns: minmax(min-content, 1fr) auto auto;
+  .usage-quota-cells-wrap,
+  .usage-quota-cells-single {
+    border-left: 0;
+    border-top: 1px solid var(--hairline);
   }
 
-  .usage-quota-win {
-    row-gap: 4px;
+  .usage-quota-cells {
+    grid-template-columns: 1fr !important;
   }
 
-  .usage-quota-win > .usage-quota-reset {
-    grid-area: 1 / 2;
-    white-space: normal;
+  .usage-quota-mobile-col {
+    display: block;
   }
 
-  .usage-quota-pct {
-    grid-area: 1 / 3;
-  }
-
-  .usage-quota-win .quota-bar-track {
-    grid-area: 2 / 1 / auto / 3;
-  }
-
-  .usage-quota-win .quota-pace-slot {
-    grid-area: 2 / 3;
+  .usage-quota-pool-slot + .usage-quota-pool-slot,
+  .usage-quota-cells > .usage-quota-cell + .usage-quota-cell {
+    border-left: 0;
+    border-top: 1px solid var(--hairline);
   }
 }
 
 .quota-trend {
-  grid-column: 2 / -1;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;

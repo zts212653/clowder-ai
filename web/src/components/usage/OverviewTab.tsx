@@ -12,7 +12,7 @@ import type {
 import { useI18n } from "../../lib/i18n";
 import { OverviewBarChart } from "./OverviewBarChart";
 import { OverviewBreakdown } from "./OverviewBreakdown";
-import { QuotaProviderIcon, QuotaRow } from "./QuotaRow";
+import { QuotaBoard, QuotaProviderIcon } from "./QuotaRow";
 import { maskAccount, fmtResetCountdown, fmtDuration, fmtExact, fmtMoney, fmtNum, priceSourceLabel, type SortKey, type UsagePageProps } from "./usageFormat";
 
 export interface OverviewTabProps {
@@ -74,14 +74,10 @@ function OverviewQuotasSection({
   return (
     <section className="usage-quota-section">
       <div className="sec-head is-plain">
-        <span>{L("本机订阅额度", "Local Quotas")}</span>
-        <span className="sec-head-note">{cards.length}</span>
-        <span className="sec-head-note" title={L("圆点滑块位置代表当前时间下按匀速消耗的预期比例", "Dot marker shows expected linear pace at the current time")}>
-          {L("圆点为匀速预期", "Dot = linear pace")}
-        </span>
+        <span>{L("订阅额度", "Quotas")}</span>
         {quotas?.refreshing && cards.length > 0 && (
           <span className="sec-head-note" title={L("正在后台静默拉取最新订阅额度", "Refreshing latest quotas in the background")}>
-            {L("· 后台更新中…", "· Updating…")}
+            {L("· 更新中…", "· Updating…")}
           </span>
         )}
         <div className="sec-head-actions">
@@ -97,7 +93,7 @@ function OverviewQuotasSection({
             </button>
           )}
           <button type="button" className="btn ghost btn-sm" onClick={onToggleQuotaMode} title={L("切换显示剩余比例或已用比例", "Toggle between remaining and used percentage")}>
-            {quotaShowRemaining ? L("显示剩余", "Remaining") : L("显示已用", "Used")}
+            {quotaShowRemaining ? L("剩余", "Remaining") : L("已用", "Used")}
           </button>
           <button type="button" className="btn ghost btn-sm" onClick={onToggleMask} title={L("截图前隐藏账号邮箱", "Mask account emails before sharing screenshots")}>
             {maskAccounts ? <EyeOff size={12.5} /> : <Eye size={12.5} />}
@@ -131,22 +127,17 @@ function OverviewQuotasSection({
         </div>
       )}
       {cards.length > 0 && (
-        <div className="usage-quota-list unit-box">
-          {cards.map((card) => {
-            const refreshKey = card.accountId || card.provider;
-            return (
-              <QuotaRow
-                key={card.accountId || `${card.provider}-${card.account ?? ""}`}
-                card={card} onOpenAccountSettings={onOpenAccountSettings} nowMs={nowMs}
-                showRemaining={quotaShowRemaining} maskAccountName={maskAccounts}
-                showActiveBadge={(providerCardCounts.get(card.provider) ?? 0) > 1 && card.active === true}
-                bgRefreshing={Boolean(quotas?.refreshing)}
-                refreshing={refreshingAllQuotas || Boolean(refreshingProviders[refreshKey]) || Boolean(refreshingProviders[card.provider])}
-                onRefresh={() => onRefreshQuota(card.provider, card.accountId)}
-              />
-            );
-          })}
-        </div>
+        <QuotaBoard
+          cards={cards}
+          onOpenAccountSettings={onOpenAccountSettings}
+          nowMs={nowMs}
+          showRemaining={quotaShowRemaining}
+          maskAccounts={maskAccounts}
+          bgRefreshing={Boolean(quotas?.refreshing)}
+          refreshingAll={refreshingAllQuotas}
+          refreshingProviders={refreshingProviders}
+          onRefreshQuota={onRefreshQuota}
+        />
       )}
     </section>
   );

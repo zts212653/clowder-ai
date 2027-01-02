@@ -83,6 +83,18 @@ export function fmtResetCountdown(iso?: string, nowMs = Date.now(), locale?: Loc
   return tr(`${days}d ${hrs % 24}h 后重置`, `Resets in ${days}d ${hrs % 24}h`, locale);
 }
 
+export function fmtResetShort(iso?: string, nowMs = Date.now(), locale?: Locale): string {
+  if (!iso) return "";
+  const diff = new Date(iso).getTime() - nowMs;
+  if (Number.isNaN(diff) || diff <= 0) return tr("即将", "Soon", locale);
+  const mins = Math.floor(diff / 60000);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 48) return `${hrs}h ${mins % 60}m`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ${hrs % 24}h`;
+}
+
 export function maskAccount(s?: string): string {
   if (!s) return "";
   const at = s.indexOf("@");
