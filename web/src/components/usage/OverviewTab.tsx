@@ -12,7 +12,7 @@ import type {
 import { useI18n } from "../../lib/i18n";
 import { OverviewBarChart } from "./OverviewBarChart";
 import { OverviewBreakdown } from "./OverviewBreakdown";
-import { QuotaCardView, QuotaProviderIcon } from "./QuotaCardView";
+import { QuotaProviderIcon, QuotaRow } from "./QuotaRow";
 import { maskAccount, fmtResetCountdown, fmtDuration, fmtExact, fmtMoney, fmtNum, priceSourceLabel, type SortKey, type UsagePageProps } from "./usageFormat";
 
 export interface OverviewTabProps {
@@ -119,22 +119,23 @@ function OverviewQuotasSection({
               <button className="btn subtle btn-sm" disabled={busy} onClick={() => void activate(item)}>
                 {failed === key ? L("重试切号", "Retry") : L("切到该号", "Switch")}
               </button>
-              <button className="btn ghost btn-sm" onClick={() => focusQuotaCard("quota-" + card.accountId)}>{L("查看卡片", "View card")}</button>
+              <button className="btn ghost btn-sm" onClick={() => focusQuotaCard("quota-" + card.accountId)}>{L("查看", "View")}</button>
               <button className="btn ghost btn-sm" aria-label={L("本周期不再提醒", "Dismiss this cycle")} onClick={() => markCycles("dismissed", [item])}>×</button>
             </span>
           </div>;
         })}
       </div>}
-      <div className="usage-quotas-grid">
-        {cards.length === 0 && quotasLoading ? (
-          <div className="usage-quota-pending">
-            {L("正在读取本机各 CLI 订阅额度…", "Loading local CLI subscription quotas…")}
-          </div>
-        ) : (
-          cards.map((card) => {
+      {cards.length === 0 && quotasLoading && (
+        <div className="usage-quota-pending">
+          {L("正在读取本机各 CLI 订阅额度…", "Loading local CLI subscription quotas…")}
+        </div>
+      )}
+      {cards.length > 0 && (
+        <div className="usage-quota-list unit-box">
+          {cards.map((card) => {
             const refreshKey = card.accountId || card.provider;
             return (
-              <QuotaCardView
+              <QuotaRow
                 key={card.accountId || `${card.provider}-${card.account ?? ""}`}
                 card={card} onOpenAccountSettings={onOpenAccountSettings} nowMs={nowMs}
                 showRemaining={quotaShowRemaining} maskAccountName={maskAccounts}
@@ -144,9 +145,9 @@ function OverviewQuotasSection({
                 onRefresh={() => onRefreshQuota(card.provider, card.accountId)}
               />
             );
-          })
-        )}
-      </div>
+          })}
+        </div>
+      )}
     </section>
   );
 }

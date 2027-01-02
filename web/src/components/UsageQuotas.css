@@ -1,4 +1,4 @@
-/* UsageQuotas — provider quota cards grid, progress bars & refresh states */
+/* UsageQuotas — one box, one row per account, columns shared across rows */
 
 .usage-reset-row {
   display: flex;
@@ -34,32 +34,44 @@
   background: var(--amber);
 }
 
-.usage-quotas-grid {
-  align-items: start;
+.usage-quota-section {
+  container: usage-quotas / inline-size;
+}
+
+/* 所有账号共用这一套列：是谁、哪条额度、进度条、快慢、重置时间、比例 */
+.usage-quota-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
-  gap: 16px;
-  padding-top: 4px;
+  grid-template-columns: 328px fit-content(160px) minmax(0, 1fr) auto auto auto;
+  column-gap: 12px;
+  margin-top: 4px;
+  padding: 0;
 }
 
-.usage-quota-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.usage-quota-row,
+.usage-quota-windows,
+.usage-quota-win {
+  display: grid;
+  grid-template-columns: subgrid;
 }
 
-.usage-quota-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
+.usage-quota-row {
+  grid-column: 1 / -1;
+  row-gap: 16px;
+  padding: 16px;
+  outline-offset: -2px;
 }
 
-.usage-quota-brand {
+.usage-quota-row + .usage-quota-row {
+  border-top: 1px solid var(--hairline);
+}
+
+.usage-quota-who {
   display: flex;
   align-items: center;
+  align-self: start;
   gap: 12px;
   min-width: 0;
+  min-height: 36px;
 }
 
 .usage-quota-brand-icon {
@@ -73,6 +85,7 @@
 
 .usage-quota-meta {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
@@ -81,9 +94,8 @@
 .usage-quota-name-row {
   display: flex;
   align-items: baseline;
-  gap: 2px 8px;
+  gap: 8px;
   min-width: 0;
-  flex-wrap: wrap;
 }
 
 .usage-quota-name {
@@ -91,15 +103,15 @@
   font-weight: 500;
   color: var(--ink-strong);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .usage-quota-plan {
+  min-width: 0;
   font-size: var(--text-sm);
   color: var(--ink-3);
   white-space: nowrap;
-  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .usage-quota-active-pill {
@@ -125,82 +137,72 @@
   text-overflow: ellipsis;
 }
 
-/* 操作对着名称那行，余额对着账号那行，互不遮挡 */
-.usage-quota-right {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: space-between;
-  align-self: stretch;
-  flex-shrink: 0;
-}
-
 .usage-quota-acts {
   display: inline-flex;
   align-items: center;
-  margin: -4px -8px -4px 0;
-}
-
-.usage-quota-balance {
-  font-size: var(--text-md);
-  font-weight: 500;
-  color: var(--ink-strong);
-  font-variant-numeric: tabular-nums;
-}
-
-/* 有窗口额度时余额只是补充 */
-.usage-quota-card:has(.usage-quota-windows) .usage-quota-balance {
-  font-size: var(--text-sm);
-  font-weight: 400;
-  color: var(--ink-2);
+  flex-shrink: 0;
 }
 
 .usage-quota-windows {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  grid-column: 2 / -1;
+  row-gap: 8px;
+  align-content: center;
+  min-height: 36px;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-quota-windows > * {
+  grid-column: 1 / -1;
 }
 
 .usage-quota-group-label {
-  font-size: var(--text-sm);
   color: var(--ink-2);
+}
+
+.usage-quota-win + .usage-quota-group-label {
   margin-top: 4px;
 }
 
 .usage-quota-win {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.usage-quota-win-head {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: var(--text-sm);
-}
-
-.usage-quota-win-name {
   color: var(--ink);
 }
 
-.usage-quota-win-nums {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-variant-numeric: tabular-nums;
+/* 进度条和快慢各占一列 */
+.usage-quota-win > .quota-bar-row {
+  display: contents;
+}
+
+.usage-quota-win .quota-pace-slot {
+  min-width: 0;
+  font-size: inherit;
+}
+
+.usage-quota-reset,
+.usage-quota-pct {
+  text-align: right;
+  white-space: nowrap;
 }
 
 .usage-quota-reset {
+  grid-column: 4;
   color: var(--ink-2);
 }
 
 .usage-quota-pct {
+  grid-column: 5;
   font-weight: 500;
   color: var(--ink-strong);
-  min-width: 38px;
+}
+
+/* 余额、状态这类没有进度条的，文字占满右侧 */
+.usage-quota-text {
+  grid-column: 2 / -1;
   text-align: right;
+  font-weight: 500;
+  color: var(--ink-strong);
+  overflow-wrap: anywhere;
 }
 
 .usage-quota-legend {
@@ -218,38 +220,52 @@
 
 .usage-quota-foot {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 12px;
-  font-size: var(--text-sm);
-  color: var(--ink-2);
+  gap: 4px 12px;
 }
 
-/* 收起时只在走势那行放更新时间，窄卡片里不折行 */
-.quota-trend-head .usage-quota-until {
-  display: none;
-}
-
-/* 触屏点按有容差，操作和余额之间留开，免得误开账号管理 */
-@media (hover: none) {
-  .usage-quota-acts {
-    margin-bottom: 4px;
-  }
-}
-
-/* 管理、刷新和走势那行右侧的更新时间悬停才出 */
+/* 走势、管理、刷新悬停才出；走势展开时留着，方便收起 */
 @media (hover: hover) {
-  .usage-quota-acts,
-  .quota-trend .usage-quota-foot {
+  .usage-quota-who .usage-quota-acts {
     transition: opacity 120ms ease;
   }
 
-  .usage-quota-card:not(:hover, :focus-within) :is(.usage-quota-acts, .quota-trend .usage-quota-foot) {
+  .usage-quota-row:not(:hover, :focus-within, .is-open) .usage-quota-acts {
     opacity: 0;
   }
 }
 
+/* 窄的时候账号单独一行，额度放到下面 */
+@container usage-quotas (max-width: 860px) {
+  .usage-quota-list {
+    grid-template-columns: fit-content(160px) minmax(0, 1fr) auto auto auto;
+  }
+
+  .usage-quota-who,
+  .usage-quota-windows,
+  .usage-quota-row > .quota-trend {
+    grid-column: 1 / -1;
+  }
+
+  .usage-quota-row {
+    row-gap: 12px;
+  }
+
+  .usage-quota-windows {
+    min-height: 0;
+  }
+}
+
+/* 再窄就让快慢的文字让位给进度条，圆点还在 */
+@container usage-quotas (max-width: 480px) {
+  .usage-quota-win .quota-pace-slot {
+    display: none;
+  }
+}
+
 .quota-trend {
+  grid-column: 2 / -1;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
@@ -259,7 +275,7 @@
   overflow-wrap: anywhere;
 }
 .quota-trend-head, .quota-trend-key, .quota-trend-dates,
-.quota-trend-head > div, .quota-trend-groups {
+.quota-trend-head > div {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -275,10 +291,10 @@
   font: inherit;
   color: inherit;
 }
-.quota-trend-head > button { padding-left: 0; margin-left: -4px; }
+.quota-trend-head > div:last-child { margin-left: auto; }
 .quota-trend button:hover { background: var(--hover); }
 .quota-trend button[aria-pressed=true] { color: var(--ink-strong); background: var(--selected); }
-.quota-trend-plot { position: relative; height: 112px; margin: 8px 4px 4px 32px; cursor: crosshair; }
+.quota-trend-plot { position: relative; height: 112px; margin: 8px 0 4px calc(32px + 8px); cursor: crosshair; }
 .quota-trend-plot > span { position: absolute; right: calc(100% + 6px); white-space: nowrap; transform: translateY(-50%); }
 .quota-trend-plot svg { width: 100%; height: 100%; }
 .quota-trend-plot svg * { vector-effect: non-scaling-stroke; }
@@ -289,14 +305,3 @@
 
 .quota-error-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .quota-error-actions button { flex: none; color: var(--blue); background: none; border: 0; cursor: pointer; }
-
-.usage-quota-top, .usage-quota-win-head,
-.usage-quota-win-nums, .usage-quota-foot, .quota-error-actions {
-  flex-wrap: wrap;
-  row-gap: 4px;
-}
-.usage-quota-card, .usage-quota-right, .usage-quota-win-nums {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
