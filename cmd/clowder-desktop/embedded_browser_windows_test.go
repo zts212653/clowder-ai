@@ -192,11 +192,20 @@ func TestEmbeddedBrowserTopicCollabHoldAndKeepLimit(t *testing.T) {
 	if err := user.begin(req, func() {}); err != nil {
 		t.Fatal(err)
 	}
+	user.Step = &browserStep{Tool: req.Tool}
 	user.finish()
 	if user.Operation != "" || user.Operator != "agent-a" {
 		t.Fatalf("expected hold to keep operator after finish, got op=%q operator=%q", user.Operation, user.Operator)
 	}
-	user.stopCollabHold()
+	user.collabHold.Stop()
+	user.expireCollabHold()
+	if user.Step != nil || user.Operator != "" {
+		t.Fatal("collaboration strip still visible after expiry")
+	}
+	if err := user.begin(req, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	user.finish()
 	h.reap(browserRequest{Type: "reap_session", SessionID: "s1"})
 	if user.Operator != "" {
 		t.Fatalf("expected reap_session to clear collab hold, got operator=%q", user.Operator)

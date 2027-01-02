@@ -300,6 +300,8 @@ type relayTab struct {
 	interactive bool
 	maxChars    int
 	lastSession string
+	snapMode    string
+	snapHash    [32]byte
 }
 
 func (t *browserTab) stopCollabHold() {
@@ -415,6 +417,7 @@ func (t *browserTab) begin(req browserRequest, cancel context.CancelFunc) error 
 		t.reset.Store(true)
 		t.interactive, t.maxChars = false, 0
 		t.lastSession = req.SessionID
+		t.snapMode, t.snapHash = "", [32]byte{}
 	}
 	t.stopCollabHold()
 	t.Step = nil
@@ -425,6 +428,17 @@ func (t *browserTab) begin(req browserRequest, cancel context.CancelFunc) error 
 	t.emit()
 	return nil
 }
+func (t *browserTab) expireCollabHold() {
+	if !t.live() || t.Operation != "" || t.Paused || t.Owner != "" {
+		return
+	}
+	t.expireDialog()
+	t.Operator = ""
+	t.Step = nil
+	t.collabHold = nil
+	t.emit()
+}
+
 func (t *browserTab) finish() {
 	if !t.live() {
 		return
@@ -439,15 +453,7 @@ func (t *browserTab) finish() {
 			if application.Get() == nil {
 				return
 			}
-			application.InvokeAsync(func() {
-				if !t.live() || t.Operation != "" || t.Paused || t.Owner != "" {
-					return
-				}
-				t.expireDialog()
-				t.Operator = ""
-				t.collabHold = nil
-				t.emit()
-			})
+			application.InvokeAsync(t.expireCollabHold)
 		})
 	} else {
 		t.Operator = ""

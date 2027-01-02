@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -297,16 +298,23 @@ func (h *browserHost) handle(ctx context.Context, req browserRequest) (result br
 			tree, _ := out["treeMs"].(int64)
 			nav, _ := out["navMs"].(int64)
 			out["timing"] = [3]int64{ready + nav, time.Since(start).Milliseconds() - ready - nav - tree, tree}
-			if _, ok := out["snapshot"]; ok {
+			if snapshot, ok := out["snapshot"].(string); ok {
 				scoped := req.Tool == "browser_snapshot" && req.Args.Ref != ""
 				out["scoped"] = scoped
-				out["mode"] = fmt.Sprintf("%t/%d", req.Args.Interactive, req.Args.MaxChars)
+				mode := fmt.Sprintf("%t/%d", req.Args.Interactive, req.Args.MaxChars)
+				out["mode"] = mode
+				changed := out["changed"] == true
+				if err == nil && !scoped {
+					hash := sha256.Sum256([]byte(snapshot))
+					changed = changed || (t.snapMode == mode && t.snapHash != hash)
+					t.snapMode, t.snapHash = mode, hash
+				}
 				if req.Tool == "browser_snapshot" && !scoped && err == nil {
 					t.interactive, t.maxChars = req.Args.Interactive, req.Args.MaxChars
 				}
 				if out["fullSnapshot"] == nil && req.Tool != "browser_wait" {
 					step.Result = "sent"
-					if out["changed"] == true {
+					if changed {
 						step.Result = "changed"
 					}
 				}

@@ -282,13 +282,21 @@ func smokeEmbedded(ctx context.Context, h *browserHost, r *mcpbrowser.Relay, sit
 	if same, err := call("browser_scroll", browserMap{"amount": 1}); err != nil || !strings.Contains(string(same), "unconfirmed") {
 		return fmt.Errorf("scoped snapshot polluted baseline: %s %v", same, err)
 	}
+	if err = h.onUI(ctx, func() error {
+		if step := h.tabs["agent-3"].Step; step == nil || step.Result != "sent" {
+			return fmt.Errorf("unexpected scroll receipt: %#v", step)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
 	v, err = call("browser_type", browserMap{"ref": "e2", "text": "secret猫"})
 	if err != nil || strings.Contains(string(v), "truncated") {
 		return fmt.Errorf("mode lost %d %v", len(v), err)
 	}
 	if err = h.onUI(ctx, func() error {
 		step := h.tabs["agent-3"].Step
-		if step == nil || !strings.Contains(step.Target, "Search") || step.Count != 7 || strings.Contains(fmt.Sprint(step), "secret") {
+		if step == nil || step.Result != "changed" || !strings.Contains(step.Target, "Search") || step.Count != 7 || strings.Contains(fmt.Sprint(step), "secret") {
 			return fmt.Errorf("unsafe step %#v", step)
 		}
 		return nil

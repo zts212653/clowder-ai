@@ -519,13 +519,16 @@ func TestDarwinAgentDialogExpiresAtCollabHoldEnd(t *testing.T) {
 	// finish() arms the collaboration hold; the expiry callback calls
 	// expireDialog, which answers the native sheet and clears the engine dialog.
 	tab.Operator = "agent"
+	tab.Step = &browserStep{Tool: "browser_click"}
 	tab.finish()
 	if tab.collabHold == nil {
 		t.Fatal("expected collaboration hold timer")
 	}
-	tab.stopCollabHold()
-	tab.collabHold = nil
-	tab.expireDialog()
+	tab.collabHold.Stop()
+	tab.expireCollabHold()
+	if tab.Step != nil || tab.Operator != "" {
+		t.Fatal("collaboration strip still visible after expiry")
+	}
 	if len(tab.engine.Dialog()) != 0 || len(fn.answered) != 1 || fn.answered[0] != "a" {
 		t.Fatalf("dialog not released: dialog=%d answered=%v", len(tab.engine.Dialog()), fn.answered)
 	}
