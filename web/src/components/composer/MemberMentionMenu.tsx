@@ -174,7 +174,7 @@ export function MentionPickerMenu({
         )}
       </div>
 
-      <div className="member-pop-list">
+      <div className="member-pop-list pop-scroll">
         {groupHumans.map((a) => (
           <MentionPickerMemberRow
             key={a.id}
@@ -212,7 +212,7 @@ export function MentionPickerMenu({
             type="button"
             role="menuitemcheckbox"
             aria-checked={mentionedAll}
-            className={`member-pop-row${mentionedAll ? " is-selected" : ""}`}
+            className={`member-pop-row member-pop-all-row${mentionedAll ? " is-selected" : ""}`}
             onClick={onToggleAll}
           >
             <span className="member-pop-left">

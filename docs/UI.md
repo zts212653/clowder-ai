@@ -53,7 +53,7 @@
 | 弹窗 | `.modal` + `.modal-backdrop`（带 `ui-dialog-in` / `ui-scrim-in`） |
 | 停靠侧栏 / 抽屉 | `DockPane`（左右/底部滑轨，拖拽与内置浏览器自动关过渡；覆盖抽屉用 `ui-drawer-right-in`） |
 | 空状态 | `.empty-stage`：一个图标、一句话、一个按钮；页头不再放同一个按钮 |
-| 滚动条 | 直接写 `overflow: auto`，颜色和显隐由 `tokens.css` 统一给；窄面板加 `.thin-scroll`。不要自己写 `:hover::-webkit-scrollbar-thumb`，两个浏览器内核移入时都不重绘 |
+| 滚动条 | 直接写 `overflow: auto`，颜色和显隐由 `tokens.css` 统一给；窄面板加 `.thin-scroll`，弹出菜单的滚动列表加 `.pop-scroll` 保持左右留白对称。不要自己写 `:hover::-webkit-scrollbar-thumb`，两个浏览器内核移入时都不重绘 |
 
 公共件不够用就改公共件，不在页面里另写一份。
 

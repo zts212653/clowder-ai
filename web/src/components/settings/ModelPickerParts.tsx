@@ -205,7 +205,7 @@ export function ModelPickerList({
 }: ModelPickerListProps) {
   const { L } = useI18n();
   return (
-    <div className="model-pop-a-list thin-scroll">
+    <div className="model-pop-a-list pop-scroll">
       {showDefaultRow && (
         <button
           type="button"

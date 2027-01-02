@@ -407,10 +407,7 @@
   width: 276px;
   max-width: min(296px, calc(100vw - 16px));
   max-height: min(356px, 60vh);
-  padding: 6px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  padding-block: 6px;
   color: var(--ink);
 }
 

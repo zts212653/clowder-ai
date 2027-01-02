@@ -660,7 +660,7 @@ export function InboxDrawer({
         onChangeHostFilter={setHostFilter}
         onClose={onClose}
       />
-      <div className="inbox-list">
+      <div className="inbox-list pop-scroll">
         <InboxDrawerList
           tab={tab}
           visiblePending={visiblePending}

@@ -340,6 +340,40 @@
   cursor: default;
 }
 
+/* Symmetric scrollable popover list: keeps equal left/right inset whether
+ * overflowing or not, across desktop custom scrollbars (6px track) and touch
+ * overlays (0px). Override --pop-scroll-inset (>= 6px) for wider gutters. */
+.pop-scroll {
+  --pop-scroll-inset: 6px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline: var(--pop-scroll-inset);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  @supports selector(::-webkit-scrollbar) {
+    .pop-scroll {
+      overflow-x: hidden;
+      overflow-y: scroll;
+      padding-inline-end: calc(var(--pop-scroll-inset) - 6px);
+    }
+
+    .pop-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    .pop-scroll::-webkit-scrollbar-track {
+      margin: 4px 0;
+    }
+
+    .pop-scroll::-webkit-scrollbar-thumb {
+      border-width: 1px;
+    }
+  }
+}
+
 .custom-select-caret {
   color: var(--ink-3);
   flex-shrink: 0;
