@@ -858,3 +858,105 @@ func TestEngineWaitSynchronizesWithBridgeEventsAndShutdown(t *testing.T) {
 		t.Fatalf("late delegate after CancelAll must not spawn turns: before=%d after=%d", before, delegatedTurns.Load())
 	}
 }
+
+func TestSpawnReturnLiveSteerAcrossHandoverBridge(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		steerErr error
+	}{
+		{name: "live_steer_remote_slot"},
+		{name: "fallback_to_queue_on_unsupported", steerErr: runtime.ErrSteerUnsupported},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			dbPath := filepath.Join(t.TempDir(), "clowder.db")
+			stOld, stNew := openTestStore(t, dbPath), openTestStore(t, dbPath)
+			seedAgents(t, stOld,
+				store.Agent{ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "ctrl-steer", Aliases: []string{"claude"}, Available: true},
+				store.Agent{ID: "codex", Name: "codex", DisplayName: "Codex", Adapter: "mock-static", Aliases: []string{"codex"}, Available: true},
+			)
+			var steerFn func(context.Context, string) error
+			if tc.steerErr != nil {
+				steerFn = func(context.Context, string) error { return tc.steerErr }
+			}
+			oldRunner, newRunner := newControlledSteerRunner(steerFn), newControlledSteerRunner(nil)
+			t.Cleanup(oldRunner.Release)
+			t.Cleanup(newRunner.Release)
+
+			newEngine := func(st *store.Store, r *controlledSteerRunner) *Engine {
+				m := runtime.NewMockRunner()
+				m.Handler = staticReplyHandler("子任务已完成")
+				reg := runtime.NewDefaultRegistry()
+				reg.Register("ctrl-steer", r)
+				reg.Register("mock-static", m)
+				eng := New(st, reg)
+				eng.SetCLIEnv("http://127.0.0.1:0", "clowder", "")
+				eng.SetTransientRetryDelays(nil)
+				return eng
+			}
+			engOld, engNew := newEngine(stOld, oldRunner), newEngine(stNew, newRunner)
+			t.Cleanup(func() { engNew.Wait(); engOld.Wait() })
+
+			src := mustTopic(t, stOld, store.Topic{Title: "热重启总指挥-" + tc.name, LeadAgentID: "claude"})
+			mustPost(t, engOld, src.ID, "@claude 持续巡检")
+			waitSignal(t, oldRunner.started, "old turn did not start")
+
+			sock := filepath.Join(newBridgeSockDir(t, "clowder-ret-*"), "b")
+			bs := startBridge(t, sock, engOld, true)
+			slots := engOld.ActiveSlots()
+			if len(slots) != 1 || slots[0].TopicID != src.ID || slots[0].AgentID != "claude" {
+				t.Fatalf("unexpected active slots: %+v", slots)
+			}
+			engNew.AttachUpstreams(ctx, []handoff.UpstreamBridge{{BridgeSock: sock, ActiveSlots: slots}})
+
+			sub := mustSpawn(t, engNew, SpawnSubtopicRequest{
+				SourceTopicID: src.ID, Title: "跨代子任务", Targets: []string{"codex"},
+				ThenNotify: "claude", Prompt: "执行子任务", FromAgent: true, FromAgentID: "claude",
+			}).Topic
+
+			if tc.steerErr == nil {
+				waitUntil(t, 5*time.Second, func() bool {
+					return oldRunner.SteerCalls() == 1 && len(countSenderMessages(mustMessages(t, stNew, src.ID), store.SenderSystem)) == 1
+				}, "remote live steer delivered")
+				if qs, err := stNew.GetTopicQueueState(ctx, src.ID); err != nil || len(qs.Items) != 0 {
+					t.Fatalf("live-steered remote return must not enqueue, got %+v err=%v", qs, err)
+				}
+				if texts := oldRunner.SteerTexts(); len(texts) != 1 || !strings.Contains(texts[0], sub.ID) {
+					t.Fatalf("unexpected remote steer texts: %+v", texts)
+				}
+				if sysMsgs := countSenderMessages(mustMessages(t, stNew, src.ID), store.SenderSystem); sysMsgs[0].EventMeta == nil || sysMsgs[0].EventMeta.ExternalID != slots[0].MessageID {
+					t.Fatalf("expected receipt anchored to remote slot %q, got %+v", slots[0].MessageID, sysMsgs[0].EventMeta)
+				}
+				oldRunner.Release()
+				engOld.Wait()
+				bs.Close()
+				waitUntil(t, 5*time.Second, func() bool { return len(engNew.ActiveAgents(src.ID)) == 0 }, "remote slot drained")
+				if newRunner.RunCalls() != 0 {
+					t.Fatalf("live-steered return must not start an extra turn on successor, got %d", newRunner.RunCalls())
+				}
+				return
+			}
+
+			waitUntil(t, 5*time.Second, func() bool {
+				qs, err := stNew.GetTopicQueueState(ctx, src.ID)
+				return err == nil && len(qs.Items) == 1 && oldRunner.SteerCalls() == 1
+			}, "failed remote steer fell back to queue")
+			if sysMsgs := countSenderMessages(mustMessages(t, stNew, src.ID), store.SenderSystem); len(sysMsgs) != 0 {
+				t.Fatalf("failed remote steer must not pre-persist receipt, got %+v", sysMsgs)
+			}
+			oldRunner.Release()
+			engOld.Wait()
+			bs.Close()
+			newRunner.Release()
+			waitUntil(t, 5*time.Second, func() bool {
+				qs, err := stNew.GetTopicQueueState(ctx, src.ID)
+				return err == nil && len(qs.Items) == 0 && newRunner.RunCalls() == 1 && len(engNew.ActiveAgents(src.ID)) == 0
+			}, "fallback queue drained on successor after predecessor finished")
+		})
+	}
+}
