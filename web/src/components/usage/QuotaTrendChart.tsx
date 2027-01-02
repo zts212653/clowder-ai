@@ -8,17 +8,20 @@ const ranges: TrendRange[] = ["cycle", "24h", "7d", "30d"];
 const percent = (value: number) => Math.round(value * 10) / 10 + "%";
 
 interface Props {
+  /** 收起时不画，但组件留着，再展开还是上次选的分组和范围。 */
+  open: boolean;
   card: UsageQuotaCard;
   showRemaining: boolean;
   nowMs: number;
   foot?: ReactNode;
 }
 
-export function QuotaTrendChart({ card, showRemaining, nowMs, foot }: Props) {
+export function QuotaTrendChart({ open, card, showRemaining, nowMs, foot }: Props) {
   const { L } = useI18n();
   const [range, setRange] = useState<TrendRange>("cycle");
   const [group, setGroup] = useState<string>();
   const [hover, setHover] = useState<{ x: number; y: number }>();
+  if (!open) return null;
   const numeric = (card.windows ?? []).filter(w => !w.display && Number.isFinite(w.usedPercent));
   const groups = [...new Set(numeric.map(w => w.group ?? ""))];
   const current = group !== undefined && groups.includes(group) ? group : groups[0];

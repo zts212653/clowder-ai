@@ -65,20 +65,23 @@ function QuotaWindowRow({ w, nowMs, showRemaining }: {
   showRemaining: boolean;
 }) {
   const { L, resolvedLocale } = useI18n();
+  const reset = quotaNotStarted(w, nowMs)
+    ? L("尚未开始", "Not started")
+    : w.resetsAt && fmtResetCountdown(w.resetsAt, nowMs, resolvedLocale);
   if (w.display) {
     return (
       <div className="usage-quota-win">
         <span>{w.name}</span>
-        <span className="usage-quota-text">{w.display}</span>
+        <span className="usage-quota-text">
+          {reset && <span className="usage-quota-reset">{reset}</span>}
+          <span>{w.display}</span>
+        </span>
       </div>
     );
   }
   const used = Math.min(100, Math.max(0, w.usedPercent || 0));
   const fillPct = showRemaining ? 100 - used : used;
   const pace = computeQuotaPace(w, showRemaining, nowMs);
-  const reset = quotaNotStarted(w, nowMs)
-    ? L("尚未开始", "Not started")
-    : w.resetsAt && fmtResetCountdown(w.resetsAt, nowMs, resolvedLocale);
   return (
     <div className="usage-quota-win" title={pace?.tooltip}>
       <span>{w.name}</span>
@@ -192,11 +195,9 @@ export function QuotaRow({
         )}
       </div>
 
-      {showTrend && (
-        <QuotaTrendChart card={card} nowMs={nowMs} showRemaining={showRemaining} foot={freshness.length > 0 && (
-          <div className="usage-quota-foot">{freshness.map((t) => <span key={String(t)}>{t}</span>)}</div>
-        )} />
-      )}
+      <QuotaTrendChart open={showTrend} card={card} nowMs={nowMs} showRemaining={showRemaining} foot={freshness.length > 0 && (
+        <div className="usage-quota-foot">{freshness.map((t) => <span key={String(t)}>{t}</span>)}</div>
+      )} />
     </div>
   );
 }
