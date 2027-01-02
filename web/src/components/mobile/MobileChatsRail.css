@@ -334,6 +334,10 @@
   background: var(--blue-solid-hover);
 }
 
+.m-rail-new-btn:disabled {
+  opacity: 0.6;
+}
+
 .m-rail-stream {
   flex: 1;
   min-height: 0;
