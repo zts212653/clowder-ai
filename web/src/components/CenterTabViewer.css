@@ -441,6 +441,7 @@
   text-align: right;
   color: var(--ink-3);
   user-select: none;
+  -webkit-user-select: none;
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }

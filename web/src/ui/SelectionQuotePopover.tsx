@@ -8,6 +8,7 @@ import {
   type QuotePopoverPosition,
   type QuoteSource,
 } from "../lib/selectionQuote";
+import { readCleanSelectionText } from "../lib/selectionText";
 import "./SelectionQuotePopover.css";
 
 const EXCLUDED_EDITOR_SELECTOR = "input, textarea, [contenteditable='true'], [data-no-selection-quote]";
@@ -59,7 +60,7 @@ function readLiveSelectionState(
   ) {
     return null;
   }
-  const text = sel.toString();
+  const text = readCleanSelectionText(sel);
   if (!text.trim()) return null;
   const source = resolveSource(range, text);
   if (!source) return null;

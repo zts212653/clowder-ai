@@ -354,6 +354,7 @@ export function decorateMentions(
             key={`m-${idx}-${m.start}`}
             className={chipClass}
             title={rawToken}
+            data-copy-text={rawToken}
             style={
               !isHuman && m.agent.color
                 ? ({ "--mention-color": m.agent.color } as React.CSSProperties)
@@ -381,7 +382,7 @@ export function decorateMentions(
             : zhLabel
           : rawToken;
         parts.push(
-          <span key={`g-${idx}-${m.start}`} className="md-mention-chip is-group" title={rawToken}>
+          <span key={`g-${idx}-${m.start}`} className="md-mention-chip is-group" title={rawToken} data-copy-text={rawToken}>
             <Users size={11.5} className="md-mention-ico" />
             <span>{groupLabel}</span>
           </span>,
@@ -397,7 +398,7 @@ export function decorateMentions(
                 ? ctx.L("尖锐审校", "Critique")
                 : (MODE_DISPLAY_LABELS[key] ?? rawToken.slice(1));
         parts.push(
-          <span key={`t-${idx}-${m.start}`} className="md-mode-chip" title={rawToken}>
+          <span key={`t-${idx}-${m.start}`} className="md-mode-chip" title={rawToken} data-copy-text={rawToken}>
             <Hash size={11} className="md-mention-ico" />
             <span>{modeLabel}</span>
           </span>,

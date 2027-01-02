@@ -40,6 +40,7 @@ import {
 } from "../lib/contextMenu";
 import { useI18n } from "../lib/i18n";
 import { writeTextToClipboard } from "../lib/messageCopy";
+import { readCleanSelectionText } from "../lib/selectionText";
 import { openExternalLink, parseSafeExternalURL } from "../lib/openRouter";
 import { computeVerticalFocusIndex } from "../lib/sidebarKeyboard";
 import { toast } from "../lib/toast";
@@ -277,7 +278,7 @@ function useGlobalContextMenuGate(
         parseSafeExternalURL(
           targetEl?.closest<HTMLAnchorElement>("a[href]")?.getAttribute("href") ?? undefined,
         )?.url ?? null;
-      const selectedText = window.getSelection()?.toString() ?? "";
+      const selectedText = readCleanSelectionText(window.getSelection());
 
       dispatchDocumentContextMenu(
         e,

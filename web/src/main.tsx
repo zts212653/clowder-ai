@@ -16,6 +16,7 @@ import "./styles/staticStatus.css";
 import "./styles/mute.css";
 import { installGlobalErrorHandlers } from "./lib/clientError";
 import { installImeKeyGate } from "./lib/ime";
+import { installRichCopyHandler } from "./lib/selectionText";
 import { readCachedLocale, syncDocumentLang, tr } from "./lib/i18n";
 import { relayClient } from "./lib/relayClient";
 import { initFonts } from "./lib/fontPrefs";
@@ -81,6 +82,7 @@ async function bootstrap() {
   syncDocumentLang(readCachedLocale("local").resolvedLocale);
   installGlobalErrorHandlers();
   installImeKeyGate();
+  installRichCopyHandler();
   if (
     import.meta.env.DEV ||
     window.location.search.includes("layout-audit") ||

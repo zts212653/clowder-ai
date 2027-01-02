@@ -203,6 +203,8 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .md-root section.footnotes {
@@ -466,6 +468,8 @@
   box-shadow: var(--shadow-island);
   opacity: 0;
   pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
   transition: opacity 0.14s ease;
 }
 
@@ -814,6 +818,11 @@ button.md-loop-ref:hover {
   font-size: 1em;
 }
 
+.md-root .katex-mathml {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 /* Code blocks, Mermaid, SVG & Interactive HTML shared chrome */
 .md-code-block,
 .md-rich-block,
@@ -838,6 +847,8 @@ button.md-loop-ref:hover {
   padding: 4px 12px;
   border-bottom: 1px solid var(--hairline);
   background: color-mix(in srgb, var(--subtle) 75%, transparent);
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .md-visual-head .md-block-actions {
@@ -969,6 +980,8 @@ button.md-loop-ref:hover {
   font-size: var(--text-sm);
   color: var(--ink-2);
   background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .md-code-fold-btn:hover {
@@ -1050,6 +1063,8 @@ button.md-loop-ref:hover {
   border-top: 1px solid var(--hairline);
   font-size: var(--text-sm);
   color: var(--amber);
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* Table expanded modal inner stage (shell styles live in MediaLightbox.css) */
@@ -1138,6 +1153,7 @@ button.md-loop-ref:hover {
   text-align: right;
   color: var(--ink-3);
   user-select: none;
+  -webkit-user-select: none;
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
@@ -1175,4 +1191,6 @@ button.md-loop-ref:hover {
   font-size: var(--text-sm);
   color: var(--ink-3);
   border-top: 1px solid var(--hairline);
+  user-select: none;
+  -webkit-user-select: none;
 }
