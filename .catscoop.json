@@ -64,6 +64,68 @@
       "missingOk": false,
       "runOn": "both",
       "stage": "both"
+    },
+    {
+      "id": "web-lib-boundary",
+      "name": "前端基础库禁止反向依赖上层（纯内存 IR）",
+      "kind": "dep_guard",
+      "metric": "webLibBackedges",
+      "from": ["web/src/lib/**"],
+      "forbid": ["web/src/ui", "web/src/hooks", "web/src/components", "web/src/App.tsx", "web/src/main.tsx"],
+      "rule": "arch/web-lib-no-upward",
+      "severity": "hard",
+      "runOn": "both",
+      "stage": "both"
+    },
+    {
+      "id": "web-ui-boundary",
+      "name": "前端基础 UI 仅依赖 lib（纯内存 IR）",
+      "kind": "dep_guard",
+      "metric": "webUiBackedges",
+      "from": ["web/src/ui/**"],
+      "forbid": ["web/src/hooks", "web/src/components", "web/src/App.tsx", "web/src/main.tsx"],
+      "rule": "arch/web-ui-only-lib",
+      "severity": "hard",
+      "runOn": "both",
+      "stage": "both"
+    },
+    {
+      "id": "go-foundation-boundary",
+      "name": "Go 基础工具包禁止反向依赖业务与装配层（纯内存 IR）",
+      "kind": "dep_guard",
+      "metric": "goFoundationBackedges",
+      "from": [
+        "internal/procutil/**",
+        "internal/sqliteutil/**",
+        "internal/applog/**",
+        "internal/netproxy/**",
+        "internal/i18n/**",
+        "internal/opener/**",
+        "internal/mcpstdio/**",
+        "internal/handoff/**"
+      ],
+      "forbid": [
+        "cmd/clowder",
+        "cmd/clowder-desktop",
+        "internal/server",
+        "internal/localserver",
+        "internal/engine",
+        "internal/friends",
+        "internal/accounts",
+        "internal/companion",
+        "internal/library",
+        "internal/plugins",
+        "internal/relay",
+        "internal/scheduler",
+        "internal/browser",
+        "internal/updater",
+        "internal/usage",
+        "internal/memory"
+      ],
+      "rule": "arch/go-foundation-no-biz",
+      "severity": "hard",
+      "runOn": "both",
+      "stage": "both"
     }
   ],
   "metrics": [
@@ -133,6 +195,45 @@
       "direction": "higher",
       "decimals": 1,
       "expr": "testLoc / max(1, bizLoc) * 100"
+    },
+    {
+      "key": "webLibBackedges",
+      "name": "web/src/lib 反向依赖",
+      "short": "lib 逆向边",
+      "desc": "AGENTS.md 硬红线：禁止 web/src/lib 反向依赖 ui / hooks / components / App",
+      "unit": "条",
+      "color": "#dc2626",
+      "direction": "lower",
+      "threshold": 0,
+      "thresholdLabel": "零逆向红线",
+      "decimals": 0,
+      "ratchet": true
+    },
+    {
+      "key": "webUiBackedges",
+      "name": "web/src/ui 越层依赖",
+      "short": "ui 越层边",
+      "desc": "AGENTS.md 硬红线：web/src/ui 仅依赖 web/src/lib，禁止反向依赖 hooks / components / App",
+      "unit": "条",
+      "color": "#b91c1c",
+      "direction": "lower",
+      "threshold": 0,
+      "thresholdLabel": "零越层红线",
+      "decimals": 0,
+      "ratchet": true
+    },
+    {
+      "key": "goFoundationBackedges",
+      "name": "Go 基础包反向依赖",
+      "short": "Go 基础逆向",
+      "desc": "禁止 Go 基础包（procutil/sqliteutil/applog/netproxy/i18n/opener/mcpstdio/handoff）反向依赖业务或装配层",
+      "unit": "条",
+      "color": "#991b1b",
+      "direction": "lower",
+      "threshold": 0,
+      "thresholdLabel": "零逆向红线",
+      "decimals": 0,
+      "ratchet": true
     },
     {
       "key": "branchDensity",
