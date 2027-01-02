@@ -1,15 +1,19 @@
 package library
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
+	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
 const (
@@ -172,4 +176,104 @@ func writeSkillCopy(src, staged, h string) error {
 		return err
 	}
 	return nil
+}
+
+func buildProjectViews(lib *Library) []ProjectView {
+	projects := make([]ProjectView, 0, len(lib.Projects))
+	for _, p := range lib.Projects {
+		exists := false
+		inGit := false
+		if !procutil.IsUNCOrDevicePath(p.Dir) {
+			fi, serr := libraryPathStat(p.Dir)
+			exists = serr == nil && fi.IsDir()
+			if exists {
+				_, inGit = gitOf(p.Dir)
+			}
+		}
+		instr := p.Instr
+		truncated := false
+		if v, ok := store.ClipBytes(instr, store.MaxContentBytes); ok {
+			instr = v
+			truncated = true
+		}
+		projects = append(projects, ProjectView{
+			Dir:         p.Dir,
+			Name:        filepath.Base(p.Dir),
+			Exists:      exists,
+			InGit:       inGit,
+			Copy:        p.Copy,
+			Instr:       instr,
+			InstrAgents: nonNilStrings(p.InstrAgents),
+			Skills:      cloneStringSliceMap(p.Skills),
+			Servers:     cloneStringSliceMap(p.Servers),
+			PlacedCount: len(p.Placed) + len(p.MadeFiles) + len(p.InstrFiles),
+			Truncated:   truncated,
+		})
+	}
+	return projects
+}
+
+func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
+	return procutil.WriteFileAtomic(path, data, perm)
+}
+
+func (m *Manager) backupFile(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	ts := time.Now().Format("2006-01-02_15-04-05")
+	dst := filepath.Join(m.dir, "backups", ts, filepath.Base(path))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(dst, data, 0o600)
+}
+
+func (m *Manager) backupDir(src string, sub ...string) error {
+	if fi, err := os.Stat(src); err != nil || !fi.IsDir() {
+		return err
+	}
+	ts := time.Now().Format("2006-01-02_15-04-05")
+	parts := append([]string{m.dir, "backups", ts}, sub...)
+	dst := filepath.Join(parts...)
+	return copyDirContents(src, dst)
+}
+
+func nonNilStrings(in []string) []string {
+	out := make([]string, len(in))
+	copy(out, in)
+	return out
+}
+
+func cloneStringSliceMap(in map[string][]string) map[string][]string {
+	out := make(map[string][]string, len(in))
+	for k, v := range in {
+		out[k] = nonNilStrings(v)
+	}
+	return out
+}
+
+func uniqueSortedStrings(in []string) []string {
+	if len(in) == 0 {
+		return []string{}
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func generateShortID() string {
+	var b [5]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
 }

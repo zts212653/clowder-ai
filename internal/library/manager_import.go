@@ -127,36 +127,32 @@ func (m *Manager) ImportFromMagpie(sourceDir string, dryRun, takeover bool) (Imp
 		return res, nil
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	lib, _, err := m.loadLocked()
-	if err != nil {
-		return res, err
-	}
-	if src.CopySkills {
-		lib.SkillMode = "copy"
-	}
-
-	if err := m.importMagpieInstructions(lib, magpieLibDir, &src, setsToImport, filterKnown); err != nil {
-		return res, err
-	}
-	importMagpieMCP(lib, &src, filterKnown)
-	m.importMagpieSkills(lib, magpieLibDir, &src, filterKnown, &res)
-	importMagpieProjects(lib, &src, filterKnown)
-	importMagpieApplied(lib, &src, knownTargets)
-	lib.MagpieImported = true
-
-	if err := m.saveLocked(lib); err != nil {
-		return res, err
-	}
-	if takeover {
-		res.Sync = m.syncLocked(lib, m.targets())
-		if err := m.saveLocked(lib); err != nil {
-			return res, err
+	err = m.withLockedLibrary(func(lib *Library, _ bool) error {
+		if src.CopySkills {
+			lib.SkillMode = "copy"
 		}
-	}
-	return res, nil
+
+		if err := m.importMagpieInstructions(lib, magpieLibDir, &src, setsToImport, filterKnown); err != nil {
+			return err
+		}
+		importMagpieMCP(lib, &src, filterKnown)
+		m.importMagpieSkills(lib, magpieLibDir, &src, filterKnown, &res)
+		importMagpieProjects(lib, &src, filterKnown)
+		importMagpieApplied(lib, &src, knownTargets)
+		lib.MagpieImported = true
+
+		if err := m.saveLocked(lib); err != nil {
+			return err
+		}
+		if takeover {
+			res.Sync = m.syncLocked(lib, m.targets())
+			if err := m.saveLocked(lib); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return res, err
 }
 
 func validMagpieProjectDir(raw string) bool {

@@ -376,20 +376,18 @@ func (m *Manager) SetMCPAgents(name string, agents []string, all bool) (SyncResu
 func (m *Manager) mutateMCPWithCleanup(name string, cleanup bool, mutate func(*Library) error) (SyncResult, error) {
 	var cleanRes *MCPCleanupResult
 	if cleanup {
-		m.mu.Lock()
-		lib, _, err := m.loadLocked()
-		if err == nil {
-			if idx := slices.IndexFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name }); idx < 0 {
-				err = fmt.Errorf("MCP server %q not found", name)
-			} else {
-				cr, changed := m.cleanupLibraryMCPLocked(lib, lib.MCP[idx])
-				cleanRes = &cr
-				if changed {
-					err = m.saveLocked(lib)
-				}
+		err := m.withLockedLibrary(func(lib *Library, _ bool) error {
+			idx := slices.IndexFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name })
+			if idx < 0 {
+				return fmt.Errorf("MCP server %q not found", name)
 			}
-		}
-		m.mu.Unlock()
+			cr, changed := m.cleanupLibraryMCPLocked(lib, lib.MCP[idx])
+			cleanRes = &cr
+			if changed {
+				return m.saveLocked(lib)
+			}
+			return nil
+		})
 		if err != nil {
 			return SyncResult{Cleanup: cleanRes}, err
 		}
@@ -590,23 +588,19 @@ func (m *Manager) RemoveProject(dir string) (SyncResult, error) {
 			target = canon
 		}
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	lib, isFresh, err := m.loadLocked()
-	if err != nil {
-		return SyncResult{}, err
-	}
-	res, err := m.removeProject(lib, target)
-	if err != nil {
-		return SyncResult{}, err
-	}
-	if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
-		return res, err
-	}
-	if err := m.saveLocked(lib); err != nil {
-		return res, err
-	}
-	return res, nil
+	var res SyncResult
+	err := m.withLockedLibrary(func(lib *Library, isFresh bool) error {
+		var rErr error
+		res, rErr = m.removeProject(lib, target)
+		if rErr != nil {
+			return rErr
+		}
+		if err := m.materializeFreshBuiltinsLocked(lib, isFresh); err != nil {
+			return err
+		}
+		return m.saveLocked(lib)
+	})
+	return res, err
 }
 
 func (m *Manager) SetProjectInstructions(dir, instr string, agents []string) (SyncResult, error) {

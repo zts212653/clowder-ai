@@ -29,50 +29,42 @@ func (m *Manager) CleanupBuiltinMCPResidual(name string) (MCPCleanupResult, erro
 		return MCPCleanupResult{}, fmt.Errorf("%q is not a built-in Clowder MCP server", name)
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	lib, _, err := m.loadLocked()
-	if err != nil {
-		return MCPCleanupResult{}, err
-	}
-	if slices.ContainsFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name }) {
-		return MCPCleanupResult{}, fmt.Errorf("built-in Clowder MCP %q is already registered in library; uninstall it instead", name)
-	}
-
-	res, appliedChanged := m.cleanupMCPResidualLocked(lib, name, true)
-	if appliedChanged {
-		if err := m.saveLocked(lib); err != nil {
-			return res, err
+	var res MCPCleanupResult
+	err := m.withLockedLibrary(func(lib *Library, _ bool) error {
+		if slices.ContainsFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name }) {
+			return fmt.Errorf("built-in Clowder MCP %q is already registered in library; uninstall it instead", name)
 		}
-	}
-	return res, nil
+		var appliedChanged bool
+		res, appliedChanged = m.cleanupMCPResidualLocked(lib, name, true)
+		if appliedChanged {
+			return m.saveLocked(lib)
+		}
+		return nil
+	})
+	return res, err
 }
 
 // CleanupLibraryMCP backs up each user-level agent config file and removes entries
 // matching a disabled library MCP server name. Parse/read errors are reported in Failed.
 func (m *Manager) CleanupLibraryMCP(name string) (MCPCleanupResult, error) {
 	name = strings.TrimSpace(name)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	lib, _, err := m.loadLocked()
-	if err != nil {
-		return MCPCleanupResult{}, err
-	}
-	idx := slices.IndexFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name })
-	if idx < 0 {
-		return MCPCleanupResult{}, fmt.Errorf("MCP server %q not found", name)
-	}
-	if !lib.MCP[idx].Disabled {
-		return MCPCleanupResult{}, fmt.Errorf("disable MCP server %q before cleaning external configs", name)
-	}
-	res, appliedChanged := m.cleanupLibraryMCPLocked(lib, lib.MCP[idx])
-	if appliedChanged {
-		if err := m.saveLocked(lib); err != nil {
-			return res, err
+	var res MCPCleanupResult
+	err := m.withLockedLibrary(func(lib *Library, _ bool) error {
+		idx := slices.IndexFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name })
+		if idx < 0 {
+			return fmt.Errorf("MCP server %q not found", name)
 		}
-	}
-	return res, nil
+		if !lib.MCP[idx].Disabled {
+			return fmt.Errorf("disable MCP server %q before cleaning external configs", name)
+		}
+		var appliedChanged bool
+		res, appliedChanged = m.cleanupLibraryMCPLocked(lib, lib.MCP[idx])
+		if appliedChanged {
+			return m.saveLocked(lib)
+		}
+		return nil
+	})
+	return res, err
 }
 
 func (m *Manager) cleanupLibraryMCPLocked(lib *Library, srv MCPServer) (MCPCleanupResult, bool) {
@@ -134,8 +126,7 @@ func (m *Manager) cleanupMCPResidualLocked(lib *Library, name string, builtinOnl
 	}
 	sort.Strings(res.Removed)
 	sort.Strings(res.BackupPaths)
-	m.problems = mergeScopedProblems(m.problems, touchedScopes, "mcp", name, res.Sync.Problems)
-	m.writeSeq++
+	m.mergeScopedProblemsLocked(touchedScopes, "mcp", name, res.Sync.Problems)
 	return res, appliedChanged
 }
 
@@ -168,13 +159,16 @@ func (m *Manager) TakeoverDiscoveredMCP(name, sourceAgentID, variantID string, t
 }
 
 func (m *Manager) takeoverDiscoveredMCPLocked(name, sourceAgentID, variantID string, selected []string) (MCPTakeoverResult, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	var res MCPTakeoverResult
+	err := m.withLockedLibrary(func(lib *Library, isFresh bool) error {
+		var tErr error
+		res, tErr = m.takeoverDiscoveredMCPWithLib(lib, isFresh, name, sourceAgentID, variantID, selected)
+		return tErr
+	})
+	return res, err
+}
 
-	lib, isFresh, err := m.loadLocked()
-	if err != nil {
-		return MCPTakeoverResult{}, err
-	}
+func (m *Manager) takeoverDiscoveredMCPWithLib(lib *Library, isFresh bool, name, sourceAgentID, variantID string, selected []string) (MCPTakeoverResult, error) {
 	if slices.ContainsFunc(lib.MCP, func(s MCPServer) bool { return s.Name == name }) {
 		return MCPTakeoverResult{}, fmt.Errorf("MCP server %q already exists in library; local diff view is read-only", name)
 	}
@@ -283,8 +277,7 @@ func (m *Manager) takeoverDiscoveredMCPLocked(name, sourceAgentID, variantID str
 	if err := m.saveLocked(lib); err != nil {
 		return res, err
 	}
-	m.problems = mergeScopedProblems(m.problems, touchedScopes, "mcp", name, res.Sync.Problems)
-	m.writeSeq++
+	m.mergeScopedProblemsLocked(touchedScopes, "mcp", name, res.Sync.Problems)
 	return res, nil
 }
 

@@ -22,9 +22,7 @@ type resolvedConflictTask struct {
 // running a full Sync(). Used by CLI --all resolution.
 func (m *Manager) ListUnmanagedSkillConflicts() ([]SkillConflictItem, error) {
 	loc := m.resolvedLocale()
-	m.mu.RLock()
-	lib, _, err := m.loadReadOnlyLocked(loc)
-	m.mu.RUnlock()
+	lib, _, err := m.loadReadOnly(loc)
 	if err != nil {
 		return nil, err
 	}
@@ -89,23 +87,27 @@ func (m *Manager) ResolveSkillConflicts(action string, items []SkillConflictItem
 		}
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	var (
+		backups []SkillBackup
+		results []SkillConflictResolution
+		res     SyncResult
+	)
+	err := m.withLockedLibrary(func(lib *Library, isFresh bool) error {
+		targets := m.targets()
+		groups := groupSkillTargets(targets)
+		groupByAgent := buildGroupByAgent(groups)
+		skillByName := buildSkillIndex(lib)
+		tasks, initResults := normalizeConflictTasks(items, groupByAgent)
 
-	lib, isFresh, err := m.loadLocked()
-	if err != nil {
-		return nil, nil, SyncResult{}, err
-	}
-	targets := m.targets()
-	groups := groupSkillTargets(targets)
-	groupByAgent := buildGroupByAgent(groups)
-	skillByName := buildSkillIndex(lib)
-	tasks, results := normalizeConflictTasks(items, groupByAgent)
-
-	if action == SkillResolveActionTakeover {
-		return m.resolveTakeoverLocked(lib, isFresh, targets, skillByName, tasks, results)
-	}
-	return m.resolveStopLocked(lib, isFresh, targets, groups, skillByName, tasks, results)
+		var rErr error
+		if action == SkillResolveActionTakeover {
+			backups, results, res, rErr = m.resolveTakeoverLocked(lib, isFresh, targets, skillByName, tasks, initResults)
+		} else {
+			backups, results, res, rErr = m.resolveStopLocked(lib, isFresh, targets, groups, skillByName, tasks, initResults)
+		}
+		return rErr
+	})
+	return backups, results, res, err
 }
 
 func (m *Manager) resolveTakeoverLocked(
@@ -169,16 +171,15 @@ func (m *Manager) resolveTakeoverLocked(
 	if len(taskNames) > 0 {
 		res = m.syncWithOptions(lib, targets, syncGlobalSkills(uniqueSortedStrings(taskNames)...))
 	} else {
-		res = SyncResult{Problems: slices.Clone(m.problems)}
+		res = SyncResult{Problems: m.cloneProblemsLocked()}
 	}
 	if len(takeoverProblems) > 0 {
 		res.Problems = mergeTakeoverProblems(res.Problems, takeoverProblems)
-		m.problems = res.Problems
+		m.setProblemsLocked(res.Problems)
 	}
 	if err := m.saveLocked(lib); err != nil {
 		warn := Problem{Kind: "library", Item: "save", Error: err.Error()}
-		m.problems = append(slices.Clone(m.problems), warn)
-		res.Problems = m.problems
+		res.Problems = m.appendProblemLocked(warn)
 		msg := formatResolveSaveErr("配置保存失败，部分目录可能已变更", backupRoot, len(backups), err)
 		return backups, results, res, &SkillResolveError{
 			Err:     fmt.Errorf("%s", msg),
@@ -247,7 +248,7 @@ func (m *Manager) resolveStopLocked(
 	}
 
 	if !mutated {
-		return nil, results, SyncResult{Problems: slices.Clone(m.problems)}, nil
+		return nil, results, SyncResult{Problems: m.cloneProblemsLocked()}, nil
 	}
 	// Phase 1: persist updated distribution scope before touching local directories.
 	if err := m.saveLocked(lib); err != nil {
@@ -264,8 +265,7 @@ func (m *Manager) resolveStopLocked(
 	// Phase 2: persist updated applied state.
 	if err := m.saveLocked(lib); err != nil {
 		warn := Problem{Kind: "library", Item: "save", Error: err.Error()}
-		m.problems = append(slices.Clone(m.problems), warn)
-		res.Problems = m.problems
+		res.Problems = m.appendProblemLocked(warn)
 		return nil, results, res, &SkillResolveError{
 			Err:     fmt.Errorf("停止分发后同步状态保存失败（分发范围已更新，已备份 0 个目录）: %w", err),
 			Results: results,
