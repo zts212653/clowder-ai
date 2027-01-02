@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -724,4 +725,67 @@ func formatTopicErrorNote(agentName, phase string, cls ClassifiedError, rawErr s
 		return fmt.Sprintf("%s %s（%s）：%s", agentName, phase, cls.Summary, brief)
 	}
 	return fmt.Sprintf("%s %s：%s", agentName, phase, brief)
+}
+
+const maxParsedQuotaResetCooldown = 31 * 24 * time.Hour
+
+var (
+	quotaResetPrefixRe = regexp.MustCompile(`(?i)\b(?:resets?|try\s+again|retry)\s+in\s+`)
+	quotaResetTokenRe  = regexp.MustCompile(`(?i)^(\d+)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)`)
+)
+
+// ParseQuotaResetDuration extracts an explicit relative reset duration such as
+// "Resets in 1h11m39s." or "try again in 2 days, 3 hours" from upstream quota error text.
+func ParseQuotaResetDuration(errText string) (time.Duration, bool) {
+	loc := quotaResetPrefixRe.FindStringIndex(errText)
+	if loc == nil {
+		return 0, false
+	}
+	rest := errText[loc[1]:]
+	var total time.Duration
+	matched := 0
+	for len(rest) > 0 {
+		if matched > 0 {
+			rest = strings.TrimLeft(rest, " \t,")
+			if len(rest) > 4 && strings.EqualFold(rest[:3], "and") && (rest[3] == ' ' || rest[3] == '\t') {
+				rest = strings.TrimLeft(rest[3:], " \t")
+			}
+		}
+		m := quotaResetTokenRe.FindStringSubmatchIndex(rest)
+		if m == nil {
+			break
+		}
+		if end := m[1]; end < len(rest) {
+			if c := rest[end]; (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+				break
+			}
+		}
+		n, err := strconv.ParseInt(rest[m[2]:m[3]], 10, 64)
+		if err != nil || n < 0 {
+			return 0, false
+		}
+		var unit time.Duration
+		switch strings.ToLower(rest[m[4]:m[5]]) {
+		case "d", "day", "days":
+			unit = 24 * time.Hour
+		case "h", "hr", "hrs", "hour", "hours":
+			unit = time.Hour
+		case "m", "min", "mins", "minute", "minutes":
+			unit = time.Minute
+		case "s", "sec", "secs", "second", "seconds":
+			unit = time.Second
+		default:
+			return 0, false
+		}
+		if n > int64((maxParsedQuotaResetCooldown-total)/unit) {
+			return 0, false
+		}
+		total += time.Duration(n) * unit
+		matched++
+		rest = rest[m[1]:]
+	}
+	if matched == 0 || total <= 0 || total > maxParsedQuotaResetCooldown {
+		return 0, false
+	}
+	return total, true
 }
