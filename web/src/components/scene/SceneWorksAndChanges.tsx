@@ -1,5 +1,6 @@
 import "../../styles/works.css";
 import "./SceneWorksAndChanges.css";
+import "../GitFileStatus.css";
 import { ArrowUpRight, ChevronDown, ChevronRight, FolderOpen, MessageSquareQuote } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { Agent, GitDiffScope, GitRepoStatus, Work } from "../../lib/api";

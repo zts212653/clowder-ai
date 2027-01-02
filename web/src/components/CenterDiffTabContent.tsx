@@ -22,6 +22,7 @@ import { relayClient } from "../lib/relayClient";
 import type { WorkbenchTab } from "../lib/workbenchTabs";
 import { useFileActions } from "../ui/FileContextMenu";
 import { ViewerFindBar, ViewerFindButton, useViewerFind } from "../ui/ViewerFindBar";
+import "./GitFileStatus.css";
 
 type DiffCenterTab = Extract<WorkbenchTab, { kind: "diff" }>;
 

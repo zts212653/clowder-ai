@@ -1,0 +1,74 @@
+/* SceneTabs — tab strip shared by the right workbench and the Companion panel.
+   Loads before or after ScenePanel.css, so same-specificity overrides belong in this file. */
+
+.wb-tabs,
+.scene-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+}
+
+.wb-tabs {
+  gap: 4px;
+}
+
+.wb-tab,
+.scene-tab {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--ink-2);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.wb-tab:hover,
+.scene-tab:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.wb-tab.is-active,
+.scene-tab.is-active {
+  background: var(--selected);
+  color: var(--ink-strong);
+}
+
+.scene-tab-count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.scene-tab.is-active .scene-tab-count {
+  background: var(--paper);
+  color: var(--ink-strong);
+}
+
+@container scene (max-width: 420px) {
+  .scene-tab { padding-inline: 4px; gap: 4px; }
+  .scene-tab-count { display: none; }
+  .wb-tabs { min-width: 80px; }
+}
+@container scene (max-width: 325px) {
+  .scene-tab span { display: none; }
+  .scene-tab { width: 28px; justify-content: center; }
+}

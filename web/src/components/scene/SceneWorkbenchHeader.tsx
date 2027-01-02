@@ -26,6 +26,7 @@ import { FileTypeIcon } from "../../ui/FileTypeIcon";
 import { FolderPickerPopover } from "../../ui/FolderPickerPopover";
 import { relayClient } from "../../lib/relayClient";
 import type { PanelTab } from "./sceneUtils";
+import "./SceneTabs.css";
 
 interface SceneWorkbenchHeaderProps {
   topic: Topic;
