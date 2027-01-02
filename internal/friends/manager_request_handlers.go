@@ -11,25 +11,6 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-func (m *Manager) acquireOutgoingProbe(deviceID string) (func(), bool) {
-	m.mu.Lock()
-	if m.bg.isClosed() {
-		m.mu.Unlock()
-		return nil, false
-	}
-	if _, busy := m.outgoingProbing[deviceID]; busy {
-		m.mu.Unlock()
-		return nil, false
-	}
-	m.outgoingProbing[deviceID] = struct{}{}
-	m.mu.Unlock()
-	return func() {
-		m.mu.Lock()
-		delete(m.outgoingProbing, deviceID)
-		m.mu.Unlock()
-	}, true
-}
-
 // probeOutgoingRequest checks whether a peer who received our outgoing request has already
 // approved us while we were offline. If so, their signed ping reply promotes them to Friends.
 func (m *Manager) probeOutgoingRequest(parentCtx context.Context, deviceID string) {

@@ -309,9 +309,7 @@ func (m *Manager) processIncomingDeviceMessage(
 		return nil, errors.New("本机没有可调用的猫猫成员")
 	}
 
-	m.mu.RLock()
-	handler := m.onDeviceMessage
-	m.mu.RUnlock()
+	handler := m.deviceMessageHandler()
 	if handler == nil && len(req.Files) > 0 {
 		return nil, errors.New("device file receiver unavailable")
 	}

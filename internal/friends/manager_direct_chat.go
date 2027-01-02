@@ -121,9 +121,7 @@ func (m *Manager) processIncomingDirectChat(
 		return nil, err
 	}
 
-	m.mu.RLock()
-	handler := m.onMessage
-	m.mu.RUnlock()
+	handler := m.messageHandler()
 	if handler == nil && len(req.Files) > 0 {
 		return nil, errors.New("friend file receiver unavailable")
 	}

@@ -284,3 +284,35 @@ func (m *GroupManager) activeWorking(groupID string) []WorkingPayload {
 	}
 	return active
 }
+
+func (m *GroupManager) stopAllWorkingTimers() {
+	m.mu.Lock()
+	for groupID := range m.workingTimers {
+		m.stopWorkingTimerLocked(groupID)
+	}
+	m.mu.Unlock()
+}
+
+func (m *GroupManager) lanManager() *Manager {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.lanMgr
+}
+
+func (m *GroupManager) renameTopicHook() TopicRenamer {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.renameTopicFn
+}
+
+func (m *GroupManager) deleteTopicHook() TopicDeleter {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.deleteTopicFn
+}
+
+func (m *GroupManager) ensureTopicHook() TopicEnsurer {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.ensureTopicFn
+}

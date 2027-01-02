@@ -129,9 +129,7 @@ func (m *GroupManager) UpdateGroupSettings(ctx context.Context, groupID string, 
 		Online:        true,
 	})
 	if renamed {
-		m.mu.RLock()
-		renameFn := m.renameTopicFn
-		m.mu.RUnlock()
+		renameFn := m.renameTopicHook()
 		if renameFn != nil && updated.TopicID != "" {
 			_ = renameFn(ctx, updated.TopicID, updated.Name)
 		}
@@ -204,9 +202,7 @@ func (m *GroupManager) LeaveGroup(ctx context.Context, groupID string) (dissolve
 	if err != nil {
 		return res.Dissolved, err
 	}
-	m.mu.RLock()
-	delTopic := m.deleteTopicFn
-	m.mu.RUnlock()
+	delTopic := m.deleteTopicHook()
 	if delTopic != nil && topicID != "" {
 		_ = delTopic(ctx, topicID)
 	}
@@ -342,9 +338,7 @@ func (m *GroupManager) cleanupDetachedGroups(ctx context.Context, detached []det
 	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 
-	m.mu.RLock()
-	delTopic := m.deleteTopicFn
-	m.mu.RUnlock()
+	delTopic := m.deleteTopicHook()
 
 	for _, item := range detached {
 		if delTopic != nil && strings.TrimSpace(item.topicID) != "" {

@@ -129,9 +129,7 @@ func (m *Manager) RemoveFriend(ctx context.Context, deviceID string) (SnapshotVi
 	if !removed {
 		return SnapshotView{}, ErrFriendNotFound
 	}
-	m.mu.Lock()
-	delete(m.live, deviceID)
-	m.mu.Unlock()
+	m.clearLiveState(deviceID)
 	m.reconcileRelayDemand()
 	snap := m.Snapshot(ctx)
 	m.notifyUpdated()
