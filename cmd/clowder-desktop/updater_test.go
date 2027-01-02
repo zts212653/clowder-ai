@@ -73,6 +73,7 @@ func TestDesktopQuitForRelaunchWatchdogForcesExitOnStall(t *testing.T) {
 
 	u := newDesktopUpdater(nil, nil, "http://127.0.0.1:0", false, &quitting, nil, nil, "v2.0.9")
 	u.supportsHotHandoverFn = func() bool { return false }
+	u.preparePlannedRestartFn = func(context.Context, string) error { return nil }
 	u.quitWatchdogTimeout = 40 * time.Millisecond
 	u.quitAppFn = func() {
 		quitCalled.Store(true)
@@ -179,6 +180,18 @@ func TestDesktopTryRestartNowPreparesPlannedRestartBeforeRelaunchAndClearsOnFail
 	want := []string{"prepare:desktop update v2.0.10", "schedule", "quit"}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
 		t.Fatalf("unexpected restart sequence: got %v, want %v", got, want)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "save failed", 500) }))
+	defer srv.Close()
+	c := &desktopSystemController{scheduleRelaunchFn: func(time.Duration) error { t.Fatal("scheduled after save failure"); return nil }}
+	if err := c.executeManagedColdRestart(srv.URL, "test"); err == nil {
+		t.Fatal("manual restart ignored save failure")
+	}
+	u.preparePlannedRestartFn = func(context.Context, string) error { return errors.New("save failed") }
+	u.tryRestartNow(&updater.DesktopInstall{Kind: updater.DesktopKindWinDir}, "v2.0.10", true)
+	if len(order) != len(want) || u.Status().State != updater.UpdateStateError {
+		t.Fatal("save failure must abort relaunch")
 	}
 
 	// Case 2: If scheduleRelaunch fails, planned restart manifest is cleared cleanly.

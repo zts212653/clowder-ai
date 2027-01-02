@@ -30,6 +30,7 @@ const (
 // PlannedRestartTurn records one active local agent turn interrupted by a
 // planned cold restart/update so the successor instance can safely resume it.
 type PlannedRestartTurn struct {
+	TriggerMessageID     string               `json:"triggerMessageId,omitempty"`
 	Channel              store.MessageChannel `json:"channel,omitempty"`
 	ParallelGroup        int                  `json:"parallelGroup,omitempty"`
 	TopicID              string               `json:"topicId"`
@@ -52,12 +53,13 @@ type PlannedRestartParallelGroup struct {
 // PlannedRestartManifest is the one-shot handover snapshot persisted into the
 // existing `settings` table right before a planned cold restart/update.
 type PlannedRestartManifest struct {
-	ParallelGroups []PlannedRestartParallelGroup `json:"parallelGroups,omitempty"`
-	Version        int                           `json:"version"`
-	Reason         string                        `json:"reason,omitempty"`
-	CreatedAt      time.Time                     `json:"createdAt"`
-	ExpiresAt      time.Time                     `json:"expiresAt"`
-	Turns          []PlannedRestartTurn          `json:"turns"`
+	startupReceipts []string                      // created locally before dispatch, never persisted
+	ParallelGroups  []PlannedRestartParallelGroup `json:"parallelGroups,omitempty"`
+	Version         int                           `json:"version"`
+	Reason          string                        `json:"reason,omitempty"`
+	CreatedAt       time.Time                     `json:"createdAt"`
+	ExpiresAt       time.Time                     `json:"expiresAt"`
+	Turns           []PlannedRestartTurn          `json:"turns"`
 }
 
 // IsExpired reports whether the planned-restart manifest is past its TTL at now.
@@ -124,16 +126,11 @@ func (e *Engine) SetPlannedRestartTTL(d time.Duration) {
 	e.mu.Unlock()
 }
 
-func (e *Engine) plannedRestartTTLLocked() time.Duration {
-	if e.plannedRestart.ttl > 0 {
-		return e.plannedRestart.ttl
-	}
-	return PlannedRestartTTL
-}
-
 func (e *Engine) clearPlannedRestartLocked() {
-	e.plannedRestart.active = false
-	e.plannedRestart.reason = ""
+	if e.plannedRestart.active != nil {
+		close(e.plannedRestart.active)
+		e.plannedRestart.active = nil
+	}
 	e.plannedRestart.expiresAt = time.Time{}
 	if e.plannedRestart.setShuttingDown {
 		e.plannedRestart.setShuttingDown = false
@@ -145,7 +142,7 @@ func (e *Engine) clearPlannedRestartLocked() {
 func (e *Engine) isPlannedRestartActive() bool {
 	e.mu.Lock()
 	expired := e.expirePlannedRestartLocked(time.Now().UTC())
-	active := e.plannedRestart.active
+	active := e.plannedRestart.active != nil
 	e.mu.Unlock()
 	if expired {
 		e.deleteExpiredPlannedRestartSetting()
@@ -154,10 +151,7 @@ func (e *Engine) isPlannedRestartActive() bool {
 }
 
 func (e *Engine) expirePlannedRestartLocked(now time.Time) bool {
-	if !e.plannedRestart.active || e.plannedRestart.expiresAt.IsZero() {
-		return false
-	}
-	if !now.After(e.plannedRestart.expiresAt) {
+	if e.plannedRestart.active == nil || e.plannedRestart.expiresAt.IsZero() || !now.After(e.plannedRestart.expiresAt) {
 		return false
 	}
 	e.clearPlannedRestartLocked()
@@ -189,27 +183,24 @@ func (e *Engine) PreparePlannedRestart(ctx context.Context, reason string) (Plan
 	indices := map[*parallelGroup]int{}
 	turns := make([]PlannedRestartTurn, 0, len(e.slots))
 	for k, s := range e.slots {
-		if s == nil || !s.busy || s.active == nil {
+		if s == nil || !s.busy {
 			continue
 		}
-		if s.effectiveChannel() == store.ChannelDM {
-			turns = append(turns, PlannedRestartTurn{
-				Channel: store.ChannelDM, TopicID: k.topicID, AgentID: k.agentID,
-				InterruptedMessageID: s.activeMsgID, HopDepth: s.hopDepth,
-			})
-			continue
-		}
+		turn := PlannedRestartTurn{TopicID: k.topicID, AgentID: k.agentID, Channel: s.effectiveChannel(), InterruptedMessageID: s.activeMsgID,
+			TriggerMessageID: s.activeTriggerID, ReturnToAgentID: s.activeReturnTo, HopDepth: s.hopDepth}
 		g := s.activeParallel
+		if s.active == nil {
+			if len(s.queue) == 0 {
+				continue
+			}
+			q := s.queue[0]
+			turn.TriggerMessageID, turn.ReturnToAgentID, turn.HopDepth, g = q.trigger.ID, q.returnToAgentID, q.hopDepth, q.parallel
+		}
 		if g != nil && !g.finalized && !g.voided && e.slotCoord.topicStopEpoch[k.topicID] == g.stopEpoch {
 			if _, ok := indices[g]; !ok {
 				snapshot := PlannedRestartParallelGroup{
-					TopicID:        g.topicID,
-					ThenNotify:     g.thenNotify,
-					TriggerID:      g.triggerID,
-					HopDepth:       g.hopDepth,
-					Targets:        slices.Clone(g.targets),
-					Outcomes:       maps.Clone(g.outcomes),
-					SuppressReturn: g.suppressReturn,
+					TopicID: g.topicID, ThenNotify: g.thenNotify, TriggerID: g.triggerID, HopDepth: g.hopDepth,
+					Targets: slices.Clone(g.targets), Outcomes: maps.Clone(g.outcomes), SuppressReturn: g.suppressReturn,
 				}
 				complete := true
 				for _, id := range g.targets {
@@ -231,15 +222,14 @@ func (e *Engine) PreparePlannedRestart(ctx context.Context, reason string) (Plan
 				}
 			}
 		}
-		turns = append(turns, PlannedRestartTurn{
-			ParallelGroup:        indices[g],
-			TopicID:              k.topicID,
-			AgentID:              k.agentID,
-			InterruptedMessageID: s.activeMsgID,
-			ReturnToAgentID:      s.activeReturnTo,
-			HopDepth:             s.hopDepth,
-		})
+		turn.ParallelGroup = indices[g]
+		turns = append(turns, turn)
 	}
+	for _, turn := range e.plannedRestart.pending {
+		turn.ParallelGroup = 0 // indices belong to the previous manifest
+		turns = append(turns, turn)
+	}
+	turns, _ = dedupePlannedRestartTurns(turns)
 	sort.Slice(turns, func(i, j int) bool {
 		if turns[i].TopicID != turns[j].TopicID {
 			return turns[i].TopicID < turns[j].TopicID
@@ -248,30 +238,25 @@ func (e *Engine) PreparePlannedRestart(ctx context.Context, reason string) (Plan
 	})
 	now := time.Now().UTC()
 	prevActive := e.plannedRestart.active
-	prevReason := e.plannedRestart.reason
 	prevExpiresAt := e.plannedRestart.expiresAt
-	expiresAt := now.Add(e.plannedRestartTTLLocked())
-	e.plannedRestart.active = true
-	e.plannedRestart.reason = trimmedReason
+	expiresAt := now.Add(e.plannedRestart.ttl)
+	if prevActive == nil {
+		e.plannedRestart.active = make(chan struct{})
+	}
 	e.plannedRestart.expiresAt = expiresAt
 	e.mu.Unlock()
 
-	manifest := PlannedRestartManifest{
-		Version:        plannedRestartManifestVersion,
-		Reason:         trimmedReason,
-		CreatedAt:      now,
-		ExpiresAt:      expiresAt,
-		Turns:          turns,
-		ParallelGroups: groups,
-	}
+	manifest := PlannedRestartManifest{Version: plannedRestartManifestVersion, Reason: trimmedReason,
+		CreatedAt: now, ExpiresAt: expiresAt, Turns: turns, ParallelGroups: groups}
 	raw, err := json.Marshal(manifest)
 	if err == nil {
 		err = e.store.SetSetting(ctx, PlannedRestartSettingKey, string(raw))
 	}
 	if err != nil {
 		e.mu.Lock()
-		e.plannedRestart.active = prevActive
-		e.plannedRestart.reason = prevReason
+		if prevActive == nil {
+			e.clearPlannedRestartLocked()
+		}
 		e.plannedRestart.expiresAt = prevExpiresAt
 		e.mu.Unlock()
 		return PlannedRestartManifest{}, fmt.Errorf("persist planned restart manifest: %w", err)
@@ -293,7 +278,7 @@ func (e *Engine) ClearPlannedRestart(ctx context.Context) error {
 func (e *Engine) removePlannedRestart(ctx context.Context, expired bool) error {
 	e.plannedRestart.ioMu.Lock()
 	e.mu.Lock()
-	if expired && e.plannedRestart.active { // A newer snapshot won the race.
+	if expired && e.plannedRestart.active != nil { // A newer snapshot won the race.
 		e.mu.Unlock()
 		e.plannedRestart.ioMu.Unlock()
 		return nil
@@ -369,9 +354,13 @@ func (e *Engine) recoverPlannedRestartTurns(ctx context.Context, manifest Planne
 	}
 
 	deduped, manifestInterruptedMsgIDs := dedupePlannedRestartTurns(manifest.Turns)
+	for _, id := range manifest.startupReceipts {
+		manifestInterruptedMsgIDs[id] = true
+	}
 	if len(deduped) == 0 {
 		return
 	}
+	e.RegisterRestartTurns(deduped)
 
 	e.mu.Lock()
 	if e.handover.shuttingDown {
@@ -386,6 +375,7 @@ func (e *Engine) recoverPlannedRestartTurns(ctx context.Context, manifest Planne
 
 	go func() {
 		defer e.finishTask()
+		defer func() { e.mu.Lock(); e.plannedRestart.pending = nil; e.mu.Unlock() }()
 		e.runPlannedRestartRecovery(ctx, manifest, deduped, groups, skipTopics, manifestInterruptedMsgIDs, deferredEndless, stagger, shutdownCh)
 	}()
 }
@@ -421,14 +411,9 @@ func (e *Engine) initPlannedRestartGroupsLocked(manifest PlannedRestartManifest)
 		outcomes := map[string]store.MessageStatus{}
 		maps.Copy(outcomes, p.Outcomes)
 		groups[i+1] = &parallelGroup{
-			topicID:        p.TopicID,
-			targets:        p.Targets,
-			thenNotify:     p.ThenNotify,
-			triggerID:      p.TriggerID,
-			hopDepth:       p.HopDepth,
-			outcomes:       outcomes,
-			suppressReturn: p.SuppressReturn,
-			stopEpoch:      e.slotCoord.topicStopEpoch[p.TopicID],
+			topicID: p.TopicID, targets: p.Targets, thenNotify: p.ThenNotify,
+			triggerID: p.TriggerID, hopDepth: p.HopDepth, outcomes: outcomes, suppressReturn: p.SuppressReturn,
+			stopEpoch: e.slotCoord.topicStopEpoch[p.TopicID],
 		}
 	}
 	return groups
@@ -532,7 +517,15 @@ func (e *Engine) runPlannedRestartRecovery(
 				return
 			}
 		}
-		if e.recoverOnePlannedRestartTurn(ctx, manifest, turn, skipTopics, manifestInterruptedMsgIDs, batchCreatedMsgIDs, g) {
+		if !e.lockRestartDispatch(ctx, shutdownCh) {
+			return
+		}
+		ok := e.recoverOnePlannedRestartTurn(ctx, manifest, turn, skipTopics, manifestInterruptedMsgIDs, batchCreatedMsgIDs, g)
+		e.mu.Lock()
+		delete(e.plannedRestart.pending, slotKey{turn.TopicID, turn.AgentID})
+		e.mu.Unlock()
+		e.plannedRestart.ioMu.Unlock()
+		if ok {
 			dispatched++
 			if turn.Channel != store.ChannelDM {
 				delete(deferredEndless, turn.TopicID)
@@ -586,10 +579,8 @@ func (e *Engine) hasPendingQueueTarget(ctx context.Context, topicID, agentID str
 		return false, err
 	}
 	for _, item := range qs.Items {
-		for _, target := range item.PendingTargets {
-			if target == agentID {
-				return true, nil
-			}
+		if slices.Contains(item.PendingTargets, agentID) {
+			return true, nil
 		}
 	}
 	return false, nil
@@ -602,10 +593,9 @@ func isSupersedingAfterRestart(m store.Message, turn PlannedRestartTurn) bool {
 	if m.Channel != store.ChannelPublic {
 		return false
 	}
-	if m.SenderType == store.SenderAgent && m.AgentID == turn.AgentID {
-		return true
-	}
 	switch m.SenderType {
+	case store.SenderAgent:
+		return m.AgentID == turn.AgentID
 	case store.SenderUser, store.SenderEvent, store.SenderSchedule, store.SenderSystem:
 		return true
 	}
@@ -621,21 +611,27 @@ func (e *Engine) restartMessage(ctx context.Context, manifest PlannedRestartMani
 
 	approvalCards := map[string]bool{}
 	var interruptedMsg *store.Message
-	if turn.InterruptedMessageID != "" {
-		for i := range msgs {
-			if msgs[i].ID == turn.InterruptedMessageID {
-				interruptedMsg = &msgs[i]
-				break
-			}
-		}
+	if i := slices.IndexFunc(msgs, func(m store.Message) bool { return m.ID == turn.InterruptedMessageID }); i >= 0 {
+		interruptedMsg = &msgs[i]
 	}
-
 	for _, m := range msgs {
 		if interruptedMsg != nil && m.Seq <= interruptedMsg.Seq {
 			continue
 		}
 		if manifest.CreatedAt.IsZero() && interruptedMsg == nil {
 			continue
+		}
+		if turn.InterruptedMessageID == "" && turn.TriggerMessageID != "" && m.Channel == normalizeChannel(turn.Channel) {
+			if m.ID == turn.TriggerMessageID {
+				continue
+			}
+			if m.SenderType == store.SenderAgent && m.AgentID == turn.AgentID && m.TriggerMessageID == turn.TriggerMessageID {
+				if m.Status != store.StatusInterrupted {
+					return nil, false
+				}
+				interruptedMsg = &m
+				continue
+			}
 		}
 		if manifestInterruptedMsgIDs[m.ID] || batchCreatedMsgIDs[m.ID] {
 			continue
@@ -681,7 +677,8 @@ func (e *Engine) recoverOnePlannedRestartTurn(
 	batchCreatedMsgIDs map[string]bool, g *parallelGroup,
 ) bool {
 	e.mu.Lock()
-	stopping := e.handover.shuttingDown || (g != nil && g.stopEpoch != e.slotCoord.topicStopEpoch[turn.TopicID])
+	_, pending := e.plannedRestart.pending[slotKey{turn.TopicID, turn.AgentID}]
+	stopping := !pending || e.handover.shuttingDown || (g != nil && g.stopEpoch != e.slotCoord.topicStopEpoch[turn.TopicID])
 	e.mu.Unlock()
 	if stopping || ctx.Err() != nil {
 		return false
@@ -723,6 +720,7 @@ func (e *Engine) recoverOnePlannedRestartTurn(
 		return e.resumePlannedDM(ctx, turn, interruptedMsg, ag.DisplayName, batchCreatedMsgIDs)
 	}
 	if interruptedMsg != nil {
+		turn.InterruptedMessageID = interruptedMsg.ID
 		if interruptedMsg.Channel != store.ChannelPublic || interruptedMsg.Status != store.StatusInterrupted {
 			return false
 		}
@@ -752,16 +750,8 @@ func (e *Engine) recoverOnePlannedRestartTurn(
 	batchCreatedMsgIDs[sysMsg.ID] = true
 	e.broker.Publish(turn.TopicID, SSEEvent{Type: "message_created", Data: sysMsg})
 
-	e.updateTopicStatus(
-		turn.TopicID,
-		store.TopicWorking,
-		i18n.Pick(
-			loc,
-			fmt.Sprintf("%s 重启后自动续接中", ag.DisplayName),
-			fmt.Sprintf("%s auto-resuming after restart", ag.DisplayName),
-		),
-	)
-
+	e.updateTopicStatus(turn.TopicID, store.TopicWorking, i18n.Pick(loc,
+		fmt.Sprintf("%s 重启后自动续接中", ag.DisplayName), fmt.Sprintf("%s auto-resuming after restart", ag.DisplayName)))
 	if err := e.enqueue(queuedTask{
 		topicID:            turn.TopicID,
 		agentID:            turn.AgentID,
@@ -770,6 +760,7 @@ func (e *Engine) recoverOnePlannedRestartTurn(
 		parallel:           g,
 		routingNote:        routingNote,
 		hopDepth:           turn.HopDepth,
+		restartTurn:        true,
 		resumedSourceMsgID: turn.InterruptedMessageID,
 	}); err != nil {
 		applog.Warn("engine", "planned_restart.enqueue_failed", "topic", applog.ShortID(turn.TopicID), "agent", turn.AgentID, "err", err)

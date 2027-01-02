@@ -308,7 +308,7 @@ func TestCrossTopicDMHandoffStillRejectedWithGuidance(t *testing.T) {
 
 func TestPlannedRestartQuietDM(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"same", "cross", "one-way", "missing", "superseded", "wrong-agent", "public"} {
+	for _, mode := range []string{"same", "cross", "one-way", "missing", "superseded", "wrong-agent", "public", "queued"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
@@ -328,6 +328,9 @@ func TestPlannedRestartQuietDM(t *testing.T) {
 			case "public":
 				src.Channel = store.ChannelPublic
 			}
+			if mode == "queued" {
+				src.AgentID, src.RecipientAgentID, src.Status = "claude", "codex", store.StatusComplete
+			}
 			if mode != "missing" {
 				var err error
 				src, err = st.CreateMessage(ctx, src)
@@ -339,9 +342,19 @@ func TestPlannedRestartQuietDM(t *testing.T) {
 			}
 			before := len(mustMessages(t, st, tp.ID))
 			manifest := PlannedRestartManifest{Turns: []PlannedRestartTurn{{TopicID: tp.ID, AgentID: "codex", Channel: store.ChannelDM, InterruptedMessageID: src.ID}}}
+			if mode == "queued" {
+				manifest.Turns[0].InterruptedMessageID = ""
+				manifest.Turns[0].TriggerMessageID = src.ID
+			}
 			eng.RecoverPlannedRestartTurns(ctx, manifest, []string{tp.ID})
 			eng.Wait()
 			added := mustMessages(t, st, tp.ID)[before:]
+			if mode == "queued" {
+				if len(added) != 1 || added[0].Channel != store.ChannelDM || added[0].RecipientAgentID != "claude" || added[0].Content != "resumed" {
+					t.Fatalf("queued reply %+v", added)
+				}
+				return
+			}
 			if mode != "same" && mode != "cross" && mode != "one-way" {
 				if len(added) != 0 {
 					t.Fatal("unexpected recovery")

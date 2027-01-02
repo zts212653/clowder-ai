@@ -149,7 +149,7 @@ func (s *Store) PauseEndlessTopicIfActive(ctx context.Context, topicID, expected
 func (s *Store) CountPendingReturnSubtopics(ctx context.Context, parentTopicID string) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM topics c WHERE c.return_topic_id = ? AND c.return_agent_id != '' AND c.archived_at = '' AND (c.status = 'working' OR EXISTS(SELECT 1 FROM queue_entries q WHERE q.topic_id = c.id))`,
+		`SELECT COUNT(*) FROM topics c WHERE c.return_topic_id = ? AND c.return_agent_id != '' AND c.archived_at = '' AND (c.status = 'working' OR (c.queue_paused = 0 AND EXISTS(SELECT 1 FROM queue_entries q WHERE q.topic_id = c.id)))`,
 		parentTopicID,
 	).Scan(&n)
 	return n, err

@@ -265,7 +265,7 @@ func TestHandoverPreservesSubtopicReturnDrainedBeforeMiddleSnapshot(t *testing.T
 		}
 	}
 	// Simulate C's recoverStoreOnStart before attaching B's bridge.
-	if _, err := st.MarkInterruptedStreamingMessagesExcept(ctx, keepTopics, keepMsgs); err != nil {
+	if _, _, err := st.MarkInterruptedStreamingMessagesExcept(ctx, keepTopics, keepMsgs); err != nil {
 		t.Fatal(err)
 	}
 	c.AttachUpstreams(ctx, metaB.AllBridges())

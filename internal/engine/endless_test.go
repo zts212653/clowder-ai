@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -521,4 +522,210 @@ func TestEndlessGoalResumeChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("resume", "", "")
+}
+
+func TestPlannedRestartTwiceDuringStagger(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	started := make(chan struct{}, 10)
+	eng, st := setupTestEngine(t, func(ctx context.Context, _ runtime.RunRequest, _ func(runtime.Event)) { <-ctx.Done() })
+	eng.SetBeforeRunHook(func(ctx context.Context, req TurnBindingRequest) (TurnAccountBinding, error) {
+		started <- struct{}{}
+		if req.TopicID == "preparing" {
+			<-ctx.Done()
+		}
+		return TurnAccountBinding{}, nil
+	})
+	eng.SetPlannedRestartStagger(500 * time.Millisecond)
+	first := PlannedRestartManifest{CreatedAt: time.Now().UTC()}
+	for i := range 10 {
+		id := fmt.Sprintf("restart-%d", i)
+		if i == 0 {
+			id = "preparing"
+		}
+		tp := mustTopic(t, st, store.Topic{ID: id, Title: id})
+		first.Turns = append(first.Turns, PlannedRestartTurn{TopicID: tp.ID, AgentID: "claude"})
+	}
+	eng.RegisterRestartTurns(first.Turns)
+	snapshot, err := eng.PreparePlannedRestart(ctx, "before dispatch")
+	mustNoErr(t, err)
+	if len(snapshot.Turns) != 10 {
+		t.Fatal("lost pending turns before dispatch")
+	}
+	eng.RecoverStartupTopics(ctx, &first)
+	mustNoErr(t, eng.ClearPlannedRestart(ctx))
+	if got := len(eng.ActiveTopicIDs()); got != 10 {
+		t.Fatalf("active=%d", got)
+	}
+	waitSignal(t, started, "first dispatch")
+	time.Sleep(3 * time.Second)
+	second, err := eng.PreparePlannedRestart(ctx, "reopen")
+	mustNoErr(t, err)
+	eng.CancelAllForPlannedRestart("reopen")
+	eng.Wait()
+	if len(second.Turns) != 10 || len(started) >= 9 {
+		t.Fatalf("saved %d turns, %d started", len(second.Turns), 1+len(started))
+	}
+	next := newMockEngine(st, func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "done"})
+	})
+	cleanupEngine(t, next)
+	next.SetPlannedRestartStagger(0)
+	saved, ok, err := ConsumePlannedRestartManifest(ctx, st)
+	if err != nil || !ok {
+		t.Fatalf("consume: %v %v", ok, err)
+	}
+	next.RecoverStartupTopics(ctx, &saved)
+	next.Wait()
+	for _, turn := range first.Turns {
+		n := 0
+		for _, m := range mustMessages(t, st, turn.TopicID) {
+			if m.SenderType == store.SenderAgent && m.Status == store.StatusComplete {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("%s completed %d times", turn.TopicID, n)
+		}
+	}
+}
+
+func TestRestartLateInterruptedTrigger(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	var runs atomic.Int32
+	eng, st := setupTestEngine(t, func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+		runs.Add(1)
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+	})
+	eng.SetPlannedRestartStagger(0)
+	m := PlannedRestartManifest{CreatedAt: time.Now().Add(-time.Minute)}
+	for _, mode := range []string{"late", "new", "complete", "error", "wrong"} {
+		tp := mustTopicTitle(t, st, mode)
+		trigger, err := st.CreateMessage(ctx, store.Message{TopicID: tp.ID, SenderType: store.SenderSystem, Content: "resume", Status: store.StatusComplete})
+		mustNoErr(t, err)
+		m.Turns = append(m.Turns, PlannedRestartTurn{TopicID: tp.ID, AgentID: "claude", TriggerMessageID: trigger.ID})
+		reply := store.Message{TopicID: tp.ID, AgentID: "claude", SenderType: store.SenderAgent, TriggerMessageID: trigger.ID, Status: store.StatusInterrupted}
+		switch mode {
+		case "complete":
+			reply.Status = store.StatusComplete
+		case "error":
+			reply.Status = store.StatusError
+		case "wrong":
+			reply.TriggerMessageID = ""
+		}
+		_, err = st.CreateMessage(ctx, reply)
+		mustNoErr(t, err)
+		if mode == "new" {
+			_, err = st.CreateMessage(ctx, store.Message{TopicID: tp.ID, SenderType: store.SenderUser, Content: "stop", Status: store.StatusComplete})
+			mustNoErr(t, err)
+		}
+	}
+	eng.RecoverStartupTopics(ctx, &m)
+	eng.Wait()
+	if runs.Load() != 1 || len(mustMessages(t, st, m.Turns[0].TopicID)) != 4 {
+		t.Fatalf("late restart count=%d", runs.Load())
+	}
+}
+
+func TestRestartInterruptedChildren(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"idle", "error", "endless", "paused", "needs_reply"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			started := make(chan string, 4)
+			eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, _ func(runtime.Event)) {
+				started <- req.Prompt
+				<-ctx.Done()
+			})
+			parent := store.Topic{Title: mode, LeadAgentID: "claude", EndlessMode: mode == "endless"}
+			if mode == "error" || mode == "endless" {
+				parent.Status = store.TopicWorking
+			}
+			if mode == "needs_reply" {
+				parent.Status = store.TopicNeedsReply
+			}
+			p := mustTopic(t, st, parent)
+			if mode == "paused" {
+				_, err := st.SetTopicQueuePaused(ctx, p.ID, true, "manual")
+				mustNoErr(t, err)
+			}
+			child := store.Topic{Title: "old", Status: store.TopicError, SourceTopicID: p.ID, ReturnTopicID: p.ID, ReturnAgentID: "claude"}
+			old := mustTopic(t, st, child)
+			child.Status = store.TopicWorking
+			var children []string
+			for _, name := range []string{"alpha", "beta", "private"} {
+				child.Title = name
+				tp := mustTopic(t, st, child)
+				msg := store.Message{TopicID: tp.ID, SenderType: store.SenderAgent, AgentID: "codex", Status: store.StatusStreaming}
+				if name == "private" {
+					msg.Channel = store.ChannelDM
+					msg.RecipientAgentID = "claude"
+				} else {
+					children = append(children, tp.ID)
+				}
+				_, err := st.CreateMessage(ctx, msg)
+				mustNoErr(t, err)
+			}
+			raw, err := json.Marshal(PlannedRestartManifest{ExpiresAt: time.Now().Add(-time.Minute), Turns: []PlannedRestartTurn{{TopicID: children[0], AgentID: "codex"}}})
+			mustNoErr(t, err)
+			mustNoErr(t, st.SetSetting(ctx, PlannedRestartSettingKey, string(raw)))
+			if _, ok, err := ConsumePlannedRestartManifest(ctx, st); ok || err != nil {
+				t.Fatalf("expired manifest: %v %v", ok, err)
+			}
+			_, ids, err := st.MarkInterruptedStreamingMessagesExcept(ctx, nil, nil)
+			mustNoErr(t, err)
+			eng.RecoverStartupTopics(ctx, nil, ids...)
+			if mode == "idle" || mode == "endless" {
+				prompt := waitSignal(t, started, "missing parent wake")
+				if !strings.Contains(prompt, "alpha") || !strings.Contains(prompt, "beta") {
+					t.Errorf("incomplete prompt: %.400s", prompt)
+				}
+			} else {
+				want := p.Status
+				if mode == "error" {
+					want = store.TopicError
+				}
+				if got := mustGetTopic(t, st, p.ID); got.Status != want || len(eng.ActiveTopicIDs()) != 0 {
+					t.Fatalf("parent woke: %s", got.Status)
+				}
+			}
+			eng.CancelAll()
+			eng.Wait()
+			if len(started) != 0 || len(ids) != 2 || mustGetTopic(t, st, old.ID).ReturnTopicID == "" {
+				t.Fatal("duplicate wake or unrelated child included")
+			}
+			for _, id := range children {
+				if got := mustGetTopic(t, st, id); got.Status != store.TopicError || got.ReturnTopicID != "" {
+					t.Fatalf("child %s status=%s hook=%s", id, got.Status, got.ReturnTopicID)
+				}
+			}
+			var reports int
+			for _, msg := range mustMessages(t, st, p.ID) {
+				if msg.SenderType == store.SenderSystem && strings.Contains(msg.Content, "alpha") && strings.Contains(msg.Content, "beta") {
+					reports++
+				}
+			}
+			if reports != 1 {
+				t.Fatalf("reports=%d", reports)
+			}
+		})
+	}
+}
+
+func TestPausedChildQueueDoesNotBlockEndless(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, st := setupTestEngine(t, nil)
+	p := mustTopicTitle(t, st, "parent")
+	child := mustTopic(t, st, store.Topic{Title: "child", SourceTopicID: p.ID, ReturnTopicID: p.ID, ReturnAgentID: "claude"})
+	_, _, err := st.EnqueueTopicEntry(ctx, store.QueueEntry{TopicID: child.ID, SourceType: store.QueueSourceSystem, Content: "work", PendingTargets: []string{"codex"}})
+	mustNoErr(t, err)
+	for _, paused := range []bool{false, true} {
+		_, err = st.SetTopicQueuePaused(ctx, child.ID, paused, "manual")
+		mustNoErr(t, err)
+		if n, err := st.CountPendingReturnSubtopics(ctx, p.ID); err != nil || (n == 0) != paused {
+			t.Fatalf("paused=%v n=%d err=%v", paused, n, err)
+		}
+	}
 }
