@@ -160,6 +160,25 @@ function useLibrarySync({
   return { loading, applyView, runMutation };
 }
 
+/** 超过 400ms 才算慢：弹出处理中的提示，并返回 true；更快的操作不打扰。 */
+function useSlowBusy(busy: boolean) {
+  const { L } = useI18n();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!busy) return;
+    const timer = window.setTimeout(() => {
+      setSlow(true);
+      toast.info(L("资源库正在处理，请稍候…", "Processing library changes, please wait…"), { id: "library-busy", durationMs: 0 });
+    }, 400);
+    return () => {
+      window.clearTimeout(timer);
+      setSlow(false);
+      toast.dismiss("library-busy");
+    };
+  }, [busy, L]);
+  return slow;
+}
+
 function useMagpieImport(
   applyView: (v: LibraryViewData) => void,
   setBusy: (busy: boolean) => void,
@@ -377,6 +396,7 @@ export function LibraryView({
   const [data, setData] = useState<LibraryViewData | null>(cachedView);
   const [operation, setBusy] = useState<boolean | string>(false);
   const busy = Boolean(operation);
+  const slow = useSlowBusy(busy);
   const bannerRef = useRef<HTMLElement | null>(null);
 
   const setNotice = useCallback((next: LibraryNotice | null) => {
@@ -415,24 +435,22 @@ export function LibraryView({
       <LibraryTopbar
         tab={tab}
         data={data}
-        busy={busy}
+        busy={operation === true || slow}
         loading={loading}
         showReopenButton={showReopenButton}
         problemCount={problemCount}
         onSelectTab={setTab}
         onReopenProblems={handleReopenProblems}
-        onOpenMagpieImport={() => void handleOpenMagpieImport()}
-        onSyncNow={() => void runMutation(() => api.syncLibrary(), L("全量同步完成", "Full sync complete"))}
+        onOpenMagpieImport={() => {
+          if (!busy) void handleOpenMagpieImport();
+        }}
+        onSyncNow={() => {
+          if (!busy) void runMutation(() => api.syncLibrary(), L("全量同步完成", "Full sync complete"));
+        }}
       />
 
-      {busy && (
-        <div className="lib-banner" role="status" style={{ margin: "8px 24px 0" }}>
-          {L("资源库正在处理，请稍候…", "Processing library changes, please wait…")}
-        </div>
-      )}
-
       <LibrarySyncTarget.Provider value={typeof operation === "string" ? operation : ""}>
-      <div className="lib-body">
+      <div className={`lib-body${busy ? " is-busy" : ""}`}>
         <div className="lib-inner">
           {data && data.targets.length === 0 && (
             <div className="lib-banner">

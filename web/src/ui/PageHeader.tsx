@@ -71,7 +71,7 @@ export function PageHeaderTabs<T extends string>({ ariaLabel, items, value, onCh
             className={`seg-btn${active ? " is-active" : ""}`}
             onClick={() => onChange(item.id)}
           >
-            {item.label}
+            <span className="page-head-tab-label" data-label={item.label}>{item.label}</span>
             {!!item.count && <span className="page-head-count">{item.count}</span>}
           </button>
         );
