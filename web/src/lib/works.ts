@@ -195,12 +195,10 @@ export function pickRecentWorks(works: readonly Work[], limit = 3): Work[] {
     .slice(0, limit);
 }
 
-/** Pick the latest HTML board for an RSI topic, preferring `rsi-radar*` slugs. */
+/** Pick the latest `rsi-radar-*` HTML board for an RSI topic, else null. */
 export function pickRsiBoard(works: readonly Work[]): Work | null {
-  const html = works.filter((w) => w.kind === "html");
-  if (html.length === 0) return null;
-  const preferred = html.filter((w) => w.slug.startsWith("rsi-radar"));
-  return pickRecentWorks(preferred.length > 0 ? preferred : html, 1)[0] ?? null;
+  const boards = works.filter((w) => w.kind === "html" && w.slug.startsWith("rsi-radar-"));
+  return pickRecentWorks(boards, 1)[0] ?? null;
 }
 
 /**
