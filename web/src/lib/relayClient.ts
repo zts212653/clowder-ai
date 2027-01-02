@@ -194,7 +194,6 @@ class RelayClientManager {
     if (this.relayShell || this.remoteDisabled) return;
     if (expectedRevision !== undefined && expectedRevision !== this.ownedRevision) return;
     if (await tx.mergeOwnedNodesIntoHostMap(this.hosts, nodes, fallbackRelayUrl, (id) => this.removeHost(id))) {
-      if (expectedRevision !== undefined && expectedRevision !== this.ownedRevision) return;
       this.installWakeListeners(tx);
       this.getSocketPool(tx).ensureForAllHosts();
       this.emit();

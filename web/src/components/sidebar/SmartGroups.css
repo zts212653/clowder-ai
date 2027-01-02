@@ -214,7 +214,9 @@
   justify-content: space-between;
   font-size: var(--text-xs);
 }
-.sg-steps [aria-current="true"],
+.sg-steps [aria-current="true"] {
+  color: var(--blue);
+}
 .sg-partial .sg-meter div {
   background: var(--amber);
 }
