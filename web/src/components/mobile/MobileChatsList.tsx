@@ -221,6 +221,7 @@ function RailTopicRow({
 
 export function RailTopicRows(props: {
   topics: Topic[];
+  rootPriority?: (topic: Topic) => number;
   tree: ChatTree;
   activeTopicId: string | undefined;
   hideProject?: boolean;
@@ -243,6 +244,7 @@ export function RailTopicRows(props: {
   };
   const { units } = buildSidebarTreeRows(props.topics, tree.defaultCollapsed ? {} : tree.expanded, props.activeTopicId, {
     flatRoots: true,
+    rootPriority: props.rootPriority,
     hiddenSubtopics: tree.hidden,
     defaultCollapsedHidden: tree.defaultCollapsed,
     expandedHiddenParentIds: tree.expanded,
@@ -289,7 +291,7 @@ export function MobileChatsSearchPane({
   quickFilter,
   trimmedQuery,
   filteredTopics,
-  orderedTopics,
+  visibleRoots,
   tree,
   projectMeta,
   msgHits,
@@ -306,7 +308,7 @@ export function MobileChatsSearchPane({
   quickFilter: TopicQuickFilter;
   trimmedQuery: string;
   filteredTopics: Topic[];
-  orderedTopics: Topic[];
+  visibleRoots: Topic[];
   tree: ChatTree;
   projectMeta: ReadonlyMap<string, ProjectRailMeta>;
   msgHits: MessageSearchHit[];
@@ -353,7 +355,7 @@ export function MobileChatsSearchPane({
                 <span>{filteredTopics.length}</span>
               </div>
               <RailTopicRows
-                topics={orderedTopics}
+                topics={visibleRoots}
                 tree={tree}
                 activeTopicId={activeTopicId}
                 projectMeta={projectMeta}

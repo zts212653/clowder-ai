@@ -305,7 +305,7 @@ export function MobileProjectRail({
       ref={railRef}
       className={`m-rail-nav${collapsed ? " is-collapsed" : ""}`}
       aria-label={L("项目切换轨", "Project rail")}
-      aria-hidden={collapsed || undefined}
+      inert={collapsed}
     >
       <button
         type="button"
@@ -326,27 +326,29 @@ export function MobileProjectRail({
 
       <div className="m-rail-div" />
 
-      {projects.map((p) => {
-        const meta = projectMeta.get(p.id) ?? { abbr: "P", tone: 0 };
-        const isActive = selectedRail === p.id;
-        return (
-          <button
-            key={p.id}
-            type="button"
-            className={`m-rail-item${isActive ? " is-active" : ""}`}
-            aria-pressed={isActive}
-            aria-label={p.name}
-            title={p.name}
-            onClick={() => onSelectRail(p.id)}
-          >
-            <span className="m-rail-badge" data-tone={meta.tone}>
-              {meta.abbr}
-              <RailIndicators stats={projectStats.get(p.id)} />
-            </span>
-            <span className="m-rail-name">{p.name}</span>
-          </button>
-        );
-      })}
+      <div className="m-rail-projects">
+        {projects.map((p) => {
+          const meta = projectMeta.get(p.id) ?? { abbr: "P", tone: 0 };
+          const isActive = selectedRail === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              className={`m-rail-item${isActive ? " is-active" : ""}`}
+              aria-pressed={isActive}
+              aria-label={p.name}
+              title={p.name}
+              onClick={() => onSelectRail(p.id)}
+            >
+              <span className="m-rail-badge" data-tone={meta.tone}>
+                {meta.abbr}
+                <RailIndicators stats={projectStats.get(p.id)} />
+              </span>
+              <span className="m-rail-name">{p.name}</span>
+            </button>
+          );
+        })}
+      </div>
 
       <div className="m-rail-div" />
 

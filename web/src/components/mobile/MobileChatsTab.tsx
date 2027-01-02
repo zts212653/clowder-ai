@@ -14,7 +14,6 @@ import { useI18n } from "../../lib/i18n";
 import { resolveFriendThreadPeer } from "../../lib/friendPrivacy";
 import { useMobileDismiss } from "../../lib/mobileBack";
 import type { RelayHostState } from "../../lib/relayClient";
-import { splitPinnedTopics } from "../../lib/sidebarView";
 import { isHiddenSubtopic, mergeTopicListByRead, upsertActiveTopic } from "../../lib/topicFilter";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { collectAttachedHiddenSubtopicIds, indexHiddenSubtopics } from "../../lib/topicTree";
@@ -304,7 +303,7 @@ function MobileChatsPane({
         </button>
       </div>
 
-      <div className="m-rail-stream">
+      <div key={selectedRail} className="m-rail-stream">
         {primaryTopics.length === 0 && pinnedIdleTopics.length === 0 ? (
           <div className="m-bs-empty">
             {selectedProject
@@ -316,6 +315,7 @@ function MobileChatsPane({
             {primaryTopics.length > 0 && (
               <RailTopicRows
                 topics={primaryTopics}
+                rootPriority={statusUrgency}
                 tree={tree}
                 activeTopicId={activeTopicId}
                 hideProject={Boolean(selectedProject) || selectedRail === GENERAL_PROJECT_ID}
@@ -396,17 +396,13 @@ function buildMobileChatsDisplay(
   const anchors = filtered.filter((t) => !isHiddenSubtopic(t, topicPendingCounts) || !ids.has(t.sourceTopicId ?? ""));
   const attached = collectAttachedHiddenSubtopicIds(anchors, candidates);
   const visibleRoots = filtered.filter((t) => !attached.has(t.id));
-  const { pinnedItems, regularItems } = splitPinnedTopics(visibleRoots);
   const splitPinnedIdle = !trimmedQuery && quick === "all";
-  const pinnedIdle = splitPinnedIdle ? pinnedItems.filter((t) => t.status === "idle") : [];
-  const primary = splitPinnedIdle
-    ? [...pinnedItems.filter((t) => t.status !== "idle"), ...regularItems].sort((a, b) => statusUrgency(a) - statusUrgency(b))
-    : [...pinnedItems, ...regularItems];
+  const pinnedIdle = (t: Topic) => t.pinned && t.status === "idle";
   return {
     filteredTopics: filtered,
-    orderedTopics: [...pinnedItems, ...regularItems],
-    pinnedIdleTopics: pinnedIdle,
-    primaryTopics: primary,
+    visibleRoots,
+    pinnedIdleTopics: splitPinnedIdle ? visibleRoots.filter(pinnedIdle) : [],
+    primaryTopics: splitPinnedIdle ? visibleRoots.filter((t) => !pinnedIdle(t)) : visibleRoots,
     hidden: indexHiddenSubtopics(candidates.filter((t) => attached.has(t.id))),
     parents: parentMap,
   };
@@ -467,7 +463,7 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
   }, [workspaceTopics, projects, topicPendingCounts]);
 
   const defaultCollapsed = quick === "all" || quick === "pinned";
-  const { filteredTopics, orderedTopics, pinnedIdleTopics, primaryTopics, hidden, parents } = useMemo(
+  const { filteredTopics, visibleRoots, pinnedIdleTopics, primaryTopics, hidden, parents } = useMemo(
     () => buildMobileChatsDisplay(topics, workspaceTopics, trimmedQuery, quick, selectedRail, defaultCollapsed, topicPendingCounts, L),
     [topics, workspaceTopics, trimmedQuery, quick, selectedRail, defaultCollapsed, topicPendingCounts, L],
   );
@@ -544,7 +540,7 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
           ) : inSearchMode ? (
             <MobileChatsSearchPane
               quickFilter={quick} trimmedQuery={trimmedQuery}
-              filteredTopics={filteredTopics} orderedTopics={orderedTopics} tree={tree}
+              filteredTopics={filteredTopics} visibleRoots={visibleRoots} tree={tree}
               projectMeta={projectMeta} msgHits={msgHits} searching={searching}
               activeTopicId={activeTopic?.id} agentById={agentById}
               friendsByDeviceId={friendsByDeviceId} resolvedLocale={resolvedLocale} L={L}
