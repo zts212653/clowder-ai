@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { forgetPlaces, resetPlaces, stepPlace, visitPlace, type NavPlace } from "../lib/navHistory";
 import { installNavInput } from "../lib/navInput";
 import type { SocialHubTab } from "../lib/socialPlaza";
-import { usePluginSlots } from "../ui/PluginViewFrame";
+import { usePluginSlots } from "../ui/usePluginSlots";
 import type { useAppNavigationState } from "./useAppNavigation";
 
 interface NavigationHistoryOptions {

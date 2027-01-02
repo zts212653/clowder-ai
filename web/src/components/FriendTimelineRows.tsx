@@ -20,7 +20,7 @@ import { AgentAvatar, AVATAR_SIZE } from "../ui/AgentAvatar";
 import type { OpenWork } from "../ui/MessageWorkCard";
 import { MessageAttachmentsStrip, MessageTime, summarizeDMPreview } from "./ChatTimelineRowParts";
 import { TurnElapsed } from "../ui/LiveElapsed";
-import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
+import { AutoAllowWarningBadge } from "../ui/AutoAllowWarningBadge";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 
 export function DevicePeerTopicChip({

@@ -1,5 +1,7 @@
 import React, {
+  Suspense,
   createContext,
+  lazy,
   useCallback,
   useContext,
   useEffect,
@@ -26,8 +28,14 @@ import {
 } from "../lib/contextMenu";
 import { toast as globalToast } from "../lib/toast";
 import { openExternalLink, openTarget } from "../lib/openRouter";
-import { FileContextMenuView, LinkContextMenuView } from "./FileContextMenuViews";
 import "./FileContextMenu.css";
+
+const FileContextMenuView = lazy(() =>
+  import("./FileContextMenuViews").then((m) => ({ default: m.FileContextMenuView })),
+);
+const LinkContextMenuView = lazy(() =>
+  import("./FileContextMenuViews").then((m) => ({ default: m.LinkContextMenuView })),
+);
 
 export type MenuGroup = (close: () => void) => React.ReactNode;
 
@@ -303,35 +311,39 @@ function FileContextMenuPortal({
         {menu.group(closeMenu)}
       </div>
     ) : menu.kind === "link" ? (
-      <LinkContextMenuView
-        menuRef={menuRef}
-        x={menu.x}
-        y={menu.y}
-        menuPos={menuPos}
-        target={menu.target}
-        closeMenu={closeMenu}
-        openExternalURL={handlers.openExternalURL}
-        showToast={showToast}
-      />
+      <Suspense fallback={null}>
+        <LinkContextMenuView
+          menuRef={menuRef}
+          x={menu.x}
+          y={menu.y}
+          menuPos={menuPos}
+          target={menu.target}
+          closeMenu={closeMenu}
+          openExternalURL={handlers.openExternalURL}
+          showToast={showToast}
+        />
+      </Suspense>
     ) : (
-      <FileContextMenuView
-        menuRef={menuRef}
-        x={menu.x}
-        y={menu.y}
-        menuPos={menuPos}
-        target={menu.target}
-        projects={projects}
-        topicId={topicId}
-        revealLabel={revealLabel}
-        closeMenu={closeMenu}
-        onOpenFileTab={onOpenFileTab}
-        onRevealInFileTree={onRevealInFileTree}
-        revealInFileManager={handlers.revealInFileManager}
-        openInDefaultApp={handlers.openInDefaultApp}
-        quoteFile={handlers.quoteFile}
-        copyPath={handlers.copyPath}
-        showToast={showToast}
-      />
+      <Suspense fallback={null}>
+        <FileContextMenuView
+          menuRef={menuRef}
+          x={menu.x}
+          y={menu.y}
+          menuPos={menuPos}
+          target={menu.target}
+          projects={projects}
+          topicId={topicId}
+          revealLabel={revealLabel}
+          closeMenu={closeMenu}
+          onOpenFileTab={onOpenFileTab}
+          onRevealInFileTree={onRevealInFileTree}
+          revealInFileManager={handlers.revealInFileManager}
+          openInDefaultApp={handlers.openInDefaultApp}
+          quoteFile={handlers.quoteFile}
+          copyPath={handlers.copyPath}
+          showToast={showToast}
+        />
+      </Suspense>
     ),
     document.body,
   );

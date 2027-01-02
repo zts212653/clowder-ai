@@ -4,7 +4,7 @@ import { consumePendingHostJump } from "../lib/desktopHostSync";
 import type { FocusContext } from "../lib/notifications";
 import { persistTopicSelection, readInitialTopicSelection } from "../lib/scrollMemory";
 import { resolveViewedChatTopicId, type SocialHubTab } from "../lib/socialPlaza";
-import { usePluginSlots } from "../ui/PluginViewFrame";
+import { usePluginSlots } from "../ui/usePluginSlots";
 
 export type SecondaryNavView =
   | null

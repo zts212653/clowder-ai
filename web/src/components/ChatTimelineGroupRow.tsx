@@ -15,7 +15,7 @@ import {
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { HumanAvatar } from "../ui/HumanAvatar";
 import { MessageQuoteBar } from "../ui/MessageQuoteBar";
-import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
+import { AutoAllowWarningBadge } from "../ui/AutoAllowWarningBadge";
 import type { TimelineActions, TimelineEnv } from "./ChatTimelineContext";
 import {
   formatTime,

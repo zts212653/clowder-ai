@@ -5,11 +5,15 @@ import {
   FolderOpen,
   Plus,
 } from "lucide-react";
-import type { MutableRefObject, ReactNode } from "react";
+import { Suspense, lazy, type MutableRefObject, type ReactNode } from "react";
 import type { GroupChanges, Project, SuggestTask, Topic } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import type { FolderTopicIndicators } from "../../lib/sidebarView";
-import { SmartGroups, type SmartContext } from "./SmartGroups";
+import type { SmartContext } from "./SmartGroups";
+
+const SmartGroups = lazy(() =>
+  import("./SmartGroups").then((m) => ({ default: m.SmartGroups })),
+);
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import type { DragStateSnapshot, StartZoneDragOptions } from "./useSidebarDrag";
 
@@ -402,18 +406,20 @@ export function TopicGroupsOverlay({
   return (
     <>
       {smart && smartProject && (
-        <SmartGroups
-          {...context}
-          project={smartProject}
-          task={smartTask}
-          updateTask={(v) => onUpdateTask(smart.id, v)}
-          busy={busy}
-          error={error}
-          clearError={onClearError}
-          close={onCloseSmart}
-          newTopic={() => onNewSmartTopic(smart.id)}
-          apply={(changes) => onApplySmart(smartProject, changes)}
-        />
+        <Suspense fallback={null}>
+          <SmartGroups
+            {...context}
+            project={smartProject}
+            task={smartTask}
+            updateTask={(v) => onUpdateTask(smart.id, v)}
+            busy={busy}
+            error={error}
+            clearError={onClearError}
+            close={onCloseSmart}
+            newTopic={() => onNewSmartTopic(smart.id)}
+            apply={(changes) => onApplySmart(smartProject, changes)}
+          />
+        </Suspense>
       )}
       {popupNode}
     </>

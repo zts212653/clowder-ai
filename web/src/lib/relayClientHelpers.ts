@@ -12,13 +12,39 @@ import {
   type PairedHost,
 } from "./relayCrypto.ts";
 import { isAndroidApp, isAndroidKeepAliveActive } from "./androidBridge.ts";
-import { isHarmonyApp } from "./harmonyBridge.ts";
 import { tr } from "./i18n.ts";
+import {
+  ACTIVE_HOST_STORAGE_KEY,
+  buildRelaySnapshot,
+  guessPhoneNameFromUA,
+  readStoredActiveHostId,
+  resolvePhoneName,
+  resolveRelayOrigin,
+  writeStoredActiveHostId,
+  type PairPayloadOptions,
+  type PhoneNameNavigatorLike,
+  type RelayClientSnapshot,
+  type RelayHostState,
+} from "./relayLite.ts";
 import {
   formatRelayDropReason,
   randomId,
   type LiveSession,
 } from "./relayTunnelCodec.ts";
+
+export {
+  ACTIVE_HOST_STORAGE_KEY,
+  buildRelaySnapshot,
+  guessPhoneNameFromUA,
+  readStoredActiveHostId,
+  resolvePhoneName,
+  resolveRelayOrigin,
+  writeStoredActiveHostId,
+  type PairPayloadOptions,
+  type PhoneNameNavigatorLike,
+  type RelayClientSnapshot,
+  type RelayHostState,
+};
 
 export {
   RELAY_MAX_RAW_UPLOAD_BYTES,
@@ -47,35 +73,6 @@ export {
   type WireEnvelope,
 } from "./relayTunnelCodec.ts";
 
-export interface PairPayloadOptions {
-  clientName?: string;
-  clientKind?: "mobile" | "desktop";
-  activate?: boolean;
-  localDeviceId?: string;
-}
-
-export interface RelayHostState extends PairedHost {
-  online: boolean;
-  statusKnown: boolean;
-  sessionReady: boolean;
-  fullControl?: boolean;
-  via?: "lan" | "relay";
-  latencyMs?: number;
-  lastError?: string;
-  daemonVersion?: string;
-}
-
-export interface RelayClientSnapshot {
-  relayShell: boolean;
-  remoteMode: boolean;
-  fullControl: boolean;
-  hosts: RelayHostState[];
-  activeHostId: string;
-  activeHostVia?: "lan" | "relay";
-  relayConnected: boolean;
-  relayState: "idle" | "connecting" | "connected" | "reconnecting";
-}
-
 export interface HandshakeResp {
   deviceId: string;
   deviceName: string;
@@ -98,66 +95,6 @@ export interface PendingHandshake {
   resolve: (sess: LiveSession, resp: HandshakeResp) => void;
   reject: (err: Error) => void;
   timer: ReturnType<typeof setTimeout>;
-}
-
-export const ACTIVE_HOST_STORAGE_KEY = "clowder.relay.activeHostId";
-
-export interface PhoneNameNavigatorLike {
-  userAgent?: string;
-  userAgentData?: {
-    platform?: string;
-    mobile?: boolean;
-    getHighEntropyValues?: (hints: string[]) => Promise<{ model?: string }>;
-  };
-}
-
-const IGNORED_ANDROID_UA_TOKENS = new Set(["k", "wv", "mobile", "tablet", "u", "linux", "android"]);
-
-function cleanAndroidModelCandidate(raw: string): string {
-  const cleaned = raw.replace(/\s*Build\/.*$/i, "").trim();
-  if (!cleaned || cleaned.length <= 1) return "";
-  if (IGNORED_ANDROID_UA_TOKENS.has(cleaned.toLowerCase())) return "";
-  if (/^[a-z]{2}(?:-[a-z]{2}|-[A-Z]{2}|-Hans|-Hant)$/.test(cleaned)) return "";
-  return cleaned;
-}
-
-export function guessPhoneNameFromUA(ua: string, highEntropyModel?: string): string {
-  const modelHint = cleanAndroidModelCandidate(highEntropyModel || "");
-  if (/iPhone/i.test(ua)) return "iPhone Safari";
-  if (/iPad/i.test(ua)) return "iPad";
-  if (/Android/i.test(ua)) {
-    if (modelHint) return modelHint;
-    const m = ua.match(/Android [^;)]*;\s*([^)]+)\)/i);
-    if (m && m[1]) {
-      for (const part of m[1].split(";")) {
-        const candidate = cleanAndroidModelCandidate(part);
-        if (candidate) return candidate;
-      }
-    }
-    return tr("Android 手机", "Android phone");
-  }
-  if (modelHint) return modelHint;
-  return tr("远程浏览器", "Remote browser");
-}
-
-export async function resolvePhoneName(nav?: PhoneNameNavigatorLike): Promise<string> {
-  if (isHarmonyApp()) return tr("猫咖鸿蒙版", "Clowder for HarmonyOS");
-  const source =
-    nav ?? (typeof navigator !== "undefined" ? (navigator as PhoneNameNavigatorLike) : undefined);
-  if (!source) return tr("手机浏览器", "Mobile browser");
-  const ua = source.userAgent || "";
-  let modelHint = "";
-  if (typeof source.userAgentData?.getHighEntropyValues === "function") {
-    try {
-      const hints = await source.userAgentData.getHighEntropyValues(["model"]);
-      if (typeof hints?.model === "string") {
-        modelHint = hints.model;
-      }
-    } catch {
-      // Ignore client-hints permission/browser errors and fall back to UA parsing.
-    }
-  }
-  return guessPhoneNameFromUA(ua, modelHint);
 }
 
 export function toRelayClientWSURL(relayHttpBase: string, token?: string): string {
@@ -295,45 +232,6 @@ export function formatRelayHandshakeError(code?: string): string {
   return code || tr("连接失败", "Connection failed");
 }
 
-export function buildRelaySnapshot(params: {
-  relayShell: boolean;
-  remoteMode: boolean;
-  hosts: Iterable<RelayHostState>;
-  activeHostId: string;
-  sockets: Iterable<WebSocket>;
-  hasEverConnected: boolean;
-}): RelayClientSnapshot {
-  const hosts = Array.from(params.hosts, (h) => ({ ...h }));
-  let relayConnected = false;
-  const openState = typeof WebSocket !== "undefined" ? WebSocket.OPEN : 1;
-  for (const ws of params.sockets) {
-    if (ws.readyState === openState) {
-      relayConnected = true;
-      break;
-    }
-  }
-  let relayState: RelayClientSnapshot["relayState"] = "idle";
-  if (relayConnected) {
-    relayState = "connected";
-  } else if (hosts.length > 0) {
-    relayState = params.hasEverConnected ? "reconnecting" : "connecting";
-  }
-  const activeHost = params.activeHostId
-    ? hosts.find((h) => h.deviceId === params.activeHostId)
-    : undefined;
-  const fullControl = !params.remoteMode || (!params.relayShell && Boolean(activeHost?.fullControl ?? activeHost?.ownedNode));
-  return {
-    relayShell: params.relayShell,
-    remoteMode: params.remoteMode,
-    fullControl,
-    hosts,
-    activeHostId: params.activeHostId,
-    activeHostVia: activeHost?.via,
-    relayConnected,
-    relayState,
-  };
-}
-
 export function toPairedHostRecord(host: RelayHostState): PairedHost {
   return {
     deviceId: host.deviceId,
@@ -379,52 +277,6 @@ export function buildPendingHostStateFromPairing(
     online: true,
     statusKnown: true,
     sessionReady: false,
-  };
-}
-
-export function readStoredActiveHostId(): string {
-  try {
-    return typeof localStorage !== "undefined" ? (localStorage.getItem(ACTIVE_HOST_STORAGE_KEY) ?? "") : "";
-  } catch {
-    return "";
-  }
-}
-
-export function writeStoredActiveHostId(deviceId: string): void {
-  try {
-    if (typeof localStorage === "undefined") return;
-    if (deviceId) localStorage.setItem(ACTIVE_HOST_STORAGE_KEY, deviceId);
-    else localStorage.removeItem(ACTIVE_HOST_STORAGE_KEY);
-  } catch {
-    // ignore storage errors
-  }
-}
-
-function isLoopbackLocation(): boolean {
-  if (typeof window === "undefined" || !window.location?.hostname) return true;
-  const host = window.location.hostname.toLowerCase();
-  return host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1";
-}
-
-export async function resolveRelayOrigin(
-  hasHashPayload: boolean,
-): Promise<{ isRelay: boolean; confirmedLocal: boolean }> {
-  if (isAndroidApp() || hasHashPayload) return { isRelay: true, confirmedLocal: false };
-  if (typeof fetch === "function") {
-    try {
-      const res = await fetch("/api/v1/health", { cache: "no-store" });
-      if (res.ok) {
-        const data = (await res.json()) as { mode?: string; status?: string };
-        if (data.mode === "relay") return { isRelay: true, confirmedLocal: false };
-        if (data.status === "ok") return { isRelay: false, confirmedLocal: true };
-      }
-    } catch {
-      // Transient network error or relay 502/503 restart — do not confuse with confirmed local desktop.
-    }
-  }
-  return {
-    isRelay: !isLoopbackLocation() || Boolean(readStoredActiveHostId()),
-    confirmedLocal: false,
   };
 }
 

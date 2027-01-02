@@ -1,4 +1,4 @@
-import { Suspense, createContext, lazy, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight } from "lucide-react";
 import type { Agent, Approval, WorkCardRef } from "../lib/api";
 import { approvalWorks } from "../lib/approvalCard";
@@ -9,16 +9,11 @@ import { workQuote } from "../lib/works";
 import { LightboxShell } from "./markdown/MediaLightbox";
 import { workFormat } from "../ui/MessageWorkCard";
 import "./ApprovalWorks.css";
+export { InboxFeedback } from "./approvalContexts";
 
 const WorkPreviewSurface = lazy(() =>
   import("./WorkPreviewSurface").then((m) => ({ default: m.WorkPreviewSurface })),
 );
-
-export const InboxFeedback = createContext<{
-  approvalId: string;
-  item: WorkCardRef;
-  consume: () => void;
-} | null>(null);
 
 export function ApprovalWorks({ approval, onOpen, opened = [], variant = "card" }: {
   opened?: string[];

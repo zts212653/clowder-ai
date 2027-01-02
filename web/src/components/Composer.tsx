@@ -59,8 +59,10 @@ import {
 import { useComposerAttachments } from "./composer/useComposerAttachments";
 import { useComposerCompletion } from "./composer/useComposerCompletion";
 import { useComposerRoutingPreview } from "./composer/useComposerRoutingPreview";
-import { QueueDockPanel } from "./QueueDockPanel";
 
+const QueueDockPanel = lazy(() =>
+  import("./QueueDockPanel").then((m) => ({ default: m.QueueDockPanel })),
+);
 const ImageLightbox = lazy(() =>
   import("./markdown/FilePreviewModal").then((m) => ({ default: m.ImageLightbox })),
 );
@@ -769,16 +771,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   return (
     <div className="composer-wrap">
       <div className="composer-stack">
-        {topicId && onQueueChange && (
-          <QueueDockPanel
-            topicId={topicId}
-            queue={queue}
-            agents={agents}
-            activeAgents={activeAgents}
-            onQueueChange={onQueueChange}
-            onRecallDraft={ctrl.attachments.handleRecallDraft}
-            onError={ctrl.setSendError}
-          />
+        {topicId && onQueueChange && ((queue?.items?.length ?? 0) > 0 || Boolean(queue?.paused)) && (
+          <Suspense fallback={null}>
+            <QueueDockPanel
+              topicId={topicId}
+              queue={queue}
+              agents={agents}
+              activeAgents={activeAgents}
+              onQueueChange={onQueueChange}
+              onRecallDraft={ctrl.attachments.handleRecallDraft}
+              onError={ctrl.setSendError}
+            />
+          </Suspense>
         )}
         <ComposerSendTray
           recovery={ctrl.recovery}

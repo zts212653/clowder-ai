@@ -17,7 +17,7 @@ import { RefreshSpinner } from "../ui/WorkingIndicator";
 import { useTimelineActions, useTimelineEnv } from "./ChatTimelineContext";
 import { backupRoutePrefix, MessageAttachmentsStrip, MessageTime } from "./ChatTimelineRowParts";
 import { DevicePeerTopicChip, DmGroupTime, FriendPeerTopicChip, resolveDmGroupSummary } from "./FriendTimelineRows";
-import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
+import { AutoAllowWarningBadge } from "../ui/AutoAllowWarningBadge";
 import { MarkdownContent } from "./markdown/MarkdownContent";
 
 export interface TimelineDmGroupRowProps {

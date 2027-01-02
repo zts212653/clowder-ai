@@ -9,11 +9,14 @@ import { ChatBubbleIcon } from "../ui/ChatBubbleIcon";
 import { useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Agent } from "../lib/api";
-import type {
-  SidebarViewMenuPosition,
-  SidebarViewPrefs,
-  TopicGroupBy,
+import {
+  getGroupLabel,
+  getSortLabel,
+  type SidebarViewMenuPosition,
+  type SidebarViewPrefs,
+  type TopicGroupBy,
 } from "../lib/sidebarView";
+export { getGroupLabel, getSortLabel };
 import {
   NO_PROJECT_FILTER,
   type FilterProjectOption,
@@ -22,32 +25,11 @@ import {
   type TopicStatusFilter,
 } from "../lib/topicFilter";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
-import { tr, useI18n } from "../lib/i18n";
-import type { Locale } from "../lib/api";
+import { useI18n } from "../lib/i18n";
 import "./SidebarViewMenu.css";
 
 const GROUP_VALUES: TopicGroupBy[] = ["none", "project"];
 const SORT_VALUES: TopicSortBy[] = ["activity", "created", "manual"];
-
-export function getGroupLabel(value: TopicGroupBy, locale?: Locale): string {
-  switch (value) {
-    case "none":
-      return tr("不分组", "None", locale);
-    case "project":
-      return tr("按项目", "By Project", locale);
-  }
-}
-
-export function getSortLabel(value: TopicSortBy, locale?: Locale): string {
-  switch (value) {
-    case "activity":
-      return tr("最近活跃", "Recent Activity", locale);
-    case "created":
-      return tr("创建时间", "Date Created", locale);
-    case "manual":
-      return tr("手动排序", "Manual Order", locale);
-  }
-}
 
 interface SidebarViewMenuProps {
   popRef: RefObject<HTMLDivElement | null>;

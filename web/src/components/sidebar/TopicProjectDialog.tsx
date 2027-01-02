@@ -6,26 +6,11 @@ import { useI18n } from "../../lib/i18n";
 import { relayClient } from "../../lib/relayClient";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { useDialogFocusTrap } from "../../lib/useDialogFocusTrap";
-import { LocalFolderPicker, shortenHomePath } from "../../ui/FolderPickerPopover";
+import { shortenHomePath } from "../../lib/fileRef";
+import { LocalFolderPicker } from "../../ui/FolderPickerPopover";
 import { SelectField } from "../../ui/SelectField";
 import "./TopicProjectDialog.css";
-
-export function restoreTopicProjectFocus(sidebar: HTMLElement, topicId: string, trigger?: HTMLElement | null) {
-  const doc = sidebar.ownerDocument;
-  if (doc.activeElement && doc.activeElement !== doc.body && doc.activeElement !== doc.documentElement) return;
-  const focus = (el?: HTMLElement | null) => {
-    if (!el?.isConnected) return false;
-    el.focus({ preventScroll: true });
-    return doc.activeElement === el;
-  };
-  if (focus(trigger)) return;
-  for (const row of sidebar.querySelectorAll<HTMLElement>('.topic-row[tabindex="0"]:not(.is-archived)')) {
-    if (row.dataset.topicId === topicId && focus(row)) return;
-  }
-  if (!focus(sidebar.querySelector<HTMLElement>(".topic-row.is-selected"))) {
-    focus(sidebar.querySelector<HTMLElement>(".sb-new-topic-btn"));
-  }
-}
+export { restoreTopicProjectFocus } from "../../lib/sidebarView";
 
 interface DialogProps {
   topic: Topic;

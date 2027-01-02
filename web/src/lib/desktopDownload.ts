@@ -9,7 +9,7 @@ import {
 } from "./desktopBridge.ts";
 import { tr } from "./i18n.ts";
 import { relayClient } from "./relayClient.ts";
-import { responseToBlob } from "./relayLanStream.ts";
+import { responseToBlob } from "./relayLite.ts";
 import { toast } from "./toast.ts";
 
 export function installHarmonyLinks() {

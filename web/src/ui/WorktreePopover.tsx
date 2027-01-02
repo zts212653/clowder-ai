@@ -9,18 +9,21 @@ import type {
   Topic,
   WorktreeEntry,
 } from "../lib/api";
-import { shortenHomePath } from "./FolderPickerPopover";
+import { shortenHomePath } from "../lib/fileRef";
 import { useI18n } from "../lib/i18n";
 import {
-  resolveWorktreeAgent,
+  collectPeerWorkingAgents,
   WorktreeFallbackPill,
   WorktreePillTrigger,
+} from "./WorktreePopoverTrigger";
+import {
   WorktreePopoverFooter,
   WorktreePopoverHeader,
   WorktreeRow,
   type BrowsingWorktree,
   type WorktreeFilter,
 } from "./WorktreePopoverViews";
+import "./WorktreeTrigger.css";
 import "./WorktreePopover.css";
 
 export type { BrowsingWorktree };
@@ -34,6 +37,7 @@ interface WorktreePopoverProps {
   workingAgents: Agent[];
   isRouting: boolean;
   repos: ProjectWorktrees[];
+  initialOpen?: boolean;
   onSyncWorktrees?: SyncWorktrees;
   onSelectTopic: (topicId: string) => void;
   onBrowseWorktree: (wt: BrowsingWorktree) => void;
@@ -180,19 +184,6 @@ export function usePRVerification(enabled: boolean, topicId: string, selected: P
   return { activeRepo, hint: pendingKey ? current?.hint : undefined, verifying };
 }
 
-function collectPeerWorkingAgents(worktrees: WorktreeEntry[], currentPath: string | undefined, agents: Agent[]) {
-  const peers: { agent: Agent; branch: string }[] = [];
-  for (const wt of worktrees) {
-    if (wt.path === currentPath) continue;
-    for (const wa of wt.agents) {
-      if (!wa.working) continue;
-      if (peers.some((x) => x.agent.id === wa.agentId && x.branch === wt.branch)) continue;
-      peers.push({ agent: resolveWorktreeAgent(agents, wa), branch: wt.branch });
-    }
-  }
-  return peers;
-}
-
 interface WorktreePopoverDialogProps {
   popRef: React.RefObject<HTMLDivElement | null>;
   topicId: string;
@@ -337,8 +328,8 @@ function deriveRepoWorktreeSlices(activeRepo: ProjectWorktrees, filter: Worktree
   return { mainWt, derived, currentTopicWt, activeCount, removableList, peerWorkingAgents, filteredDerived };
 }
 
-function useWorktreePopoverState(topic: Topic, repos: ProjectWorktrees[], onSyncWorktrees?: SyncWorktrees) {
-  const [open, setOpen] = useState(false);
+function useWorktreePopoverState(topic: Topic, repos: ProjectWorktrees[], onSyncWorktrees?: SyncWorktrees, initialOpen = false) {
+  const [open, setOpen] = useState(initialOpen);
   const [filter, setFilter] = useState<WorktreeFilter>("all");
   const [selectedRepoId, setSelectedRepoId] = useState<string>("");
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
@@ -396,10 +387,10 @@ function useWorktreePopoverState(topic: Topic, repos: ProjectWorktrees[], onSync
 }
 
 export function WorktreePopover({
-  topic, agents, workingAgents, isRouting, repos,
+  topic, agents, workingAgents, isRouting, repos, initialOpen = false,
   onSyncWorktrees, onSelectTopic, onBrowseWorktree, onQuotePath, onRemoveWorktrees, onJumpStreaming,
 }: WorktreePopoverProps) {
-  const st = useWorktreePopoverState(topic, repos, onSyncWorktrees);
+  const st = useWorktreePopoverState(topic, repos, onSyncWorktrees, initialOpen);
 
   if (!st.activeRepo) {
     return <WorktreeFallbackPill workingAgents={workingAgents} isRouting={isRouting} onJumpStreaming={onJumpStreaming} />;

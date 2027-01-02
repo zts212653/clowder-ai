@@ -1,6 +1,9 @@
 import { CornerUpLeft, Info } from "lucide-react";
-import { FriendGlassBoxRow } from "./FriendTimelineRows";
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, lazy, memo, useLayoutEffect, useRef, useState } from "react";
+
+const FriendGlassBoxRow = lazy(() =>
+  import("./FriendTimelineRows").then((m) => ({ default: m.FriendGlassBoxRow })),
+);
 import {
   isAutoAuthorizedGroupReply,
   type ActiveAgentState,
@@ -10,7 +13,7 @@ import {
   type WorkCardRef,
 } from "../lib/api";
 import { extractFriendDeviceId } from "../lib/friendDm";
-import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
+import { AutoAllowWarningBadge } from "../ui/AutoAllowWarningBadge";
 import { MessageQuoteBar } from "../ui/MessageQuoteBar";
 import { resolveAgentLastEventMs } from "../lib/agentSilence";
 import { resolveAgentStartMs } from "../lib/liveElapsed";
@@ -57,7 +60,6 @@ import {
 } from "./ChatTimelineRowParts";
 import { WaitingDots } from "../ui/WorkingIndicator";
 
-export { TimelineDmGroupRow } from "./ChatTimelineDmGroup";
 export type { TimelineItem };
 
 function MessageInfo({ className, children }: { className: string; children: React.ReactNode }) {
@@ -502,21 +504,23 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
       ? env.friendsById?.get(friendDevId)?.replyPolicy
       : undefined;
     return (
-      <FriendGlassBoxRow
-        m={m}
-        topicId={env.topicId}
-        agents={env.mentionAgents}
-        agentMap={env.agentMap}
-        isHighlighted={props.isHighlighted}
-        friendReplyPolicy={friendReplyPolicy}
-        onTightenFriendPolicy={
-          env.canTightenFriendPolicy ? actions.onTightenFriendPolicy : undefined
-        }
-        onOpenFile={actions.onOpenFile}
-        onOpenWork={actions.onOpenWork}
-        onOpenLightbox={actions.onOpenLightbox}
-        onFillComposer={actions.onFillComposer}
-      />
+      <Suspense fallback={null}>
+        <FriendGlassBoxRow
+          m={m}
+          topicId={env.topicId}
+          agents={env.mentionAgents}
+          agentMap={env.agentMap}
+          isHighlighted={props.isHighlighted}
+          friendReplyPolicy={friendReplyPolicy}
+          onTightenFriendPolicy={
+            env.canTightenFriendPolicy ? actions.onTightenFriendPolicy : undefined
+          }
+          onOpenFile={actions.onOpenFile}
+          onOpenWork={actions.onOpenWork}
+          onOpenLightbox={actions.onOpenLightbox}
+          onFillComposer={actions.onFillComposer}
+        />
+      </Suspense>
     );
   }
 

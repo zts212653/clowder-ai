@@ -1,10 +1,16 @@
 import { ChevronDown, Compass, Infinity as InfinityIcon, RefreshCw, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { isAgentReady, type Agent } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { AVATAR_SIZE, AgentAvatar, resolveFormattedAgentRuntime } from "./AgentAvatar";
-import { EndlessGoalPopover, FreshLoopPopover } from "./LeadRosterEndless";
 import "./LeadRoster.css";
+
+const EndlessGoalPopover = lazy(() =>
+  import("./LeadRosterEndless").then((m) => ({ default: m.EndlessGoalPopover })),
+);
+const FreshLoopPopover = lazy(() =>
+  import("./LeadRosterEndless").then((m) => ({ default: m.FreshLoopPopover })),
+);
 
 export interface RsiBoardShortcut {
   version: number;
@@ -568,29 +574,33 @@ export function LeadRoster(props: LeadRosterProps) {
       )}
 
       {hasGoalPopover && panel === "goal" && onSaveEndlessGoal && (
-        <EndlessGoalPopover
-          anchorRef={endlessBtnRef}
-          endlessRounds={endlessRounds}
-          endlessRetrying={endlessRetrying}
-          endlessGoal={endlessGoal}
-          endlessGoalSource={endlessGoalSource}
-          busy={busy}
-          onClose={closePanel}
-          onStopEndless={() => void handleToggleEndless(false)}
-          onSaveEndlessGoal={onSaveEndlessGoal}
-        />
+        <Suspense fallback={null}>
+          <EndlessGoalPopover
+            anchorRef={endlessBtnRef}
+            endlessRounds={endlessRounds}
+            endlessRetrying={endlessRetrying}
+            endlessGoal={endlessGoal}
+            endlessGoalSource={endlessGoalSource}
+            busy={busy}
+            onClose={closePanel}
+            onStopEndless={() => void handleToggleEndless(false)}
+            onSaveEndlessGoal={onSaveEndlessGoal}
+          />
+        </Suspense>
       )}
 
       {hasFreshLoop && panel === "fresh" && onUpdateFreshLoop && (
-        <FreshLoopPopover
-          anchorRef={freshBtnRef}
-          freshLoopMode={freshLoopMode}
-          freshLoopRounds={freshLoopRounds}
-          freshLoopPrompt={freshLoopPrompt}
-          busy={busy}
-          onClose={closePanel}
-          onUpdateFreshLoop={onUpdateFreshLoop}
-        />
+        <Suspense fallback={null}>
+          <FreshLoopPopover
+            anchorRef={freshBtnRef}
+            freshLoopMode={freshLoopMode}
+            freshLoopRounds={freshLoopRounds}
+            freshLoopPrompt={freshLoopPrompt}
+            busy={busy}
+            onClose={closePanel}
+            onUpdateFreshLoop={onUpdateFreshLoop}
+          />
+        </Suspense>
       )}
     </div>
   );

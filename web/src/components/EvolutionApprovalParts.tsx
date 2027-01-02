@@ -1,17 +1,11 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import type { Approval, ApprovalResolveDecision } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { EvolutionDetailOpenerContext, type EvolutionDetailOpenOptions } from "./approvalContexts";
+
+export { EvolutionDetailOpenerContext, type EvolutionDetailOpenOptions };
 
 type LFn = (zh: string, en: string) => string;
-
-export interface EvolutionDetailOpenOptions {
-  hostId?: string;
-  hostName?: string;
-}
-
-export const EvolutionDetailOpenerContext = createContext<
-  ((approval: Approval, opts?: EvolutionDetailOpenOptions) => void) | null
->(null);
 
 export function profileFieldLabel(field: string, L: LFn) {
   const labels: Record<string, string> = {

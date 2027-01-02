@@ -1,7 +1,9 @@
 import { Suspense, lazy, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { InboxFeedback } from "../ApprovalWorks";
-import { FeedbackDraftOpenerContext } from "../FeedbackDraftApproval";
-import { EvolutionDetailOpenerContext } from "../EvolutionApprovalParts";
+import {
+  EvolutionDetailOpenerContext,
+  FeedbackDraftOpenerContext,
+  InboxFeedback,
+} from "../approvalContexts";
 import { ChatPane } from "../chat/ChatPane";
 import { FileActionProvider } from "../../ui/FileContextMenu";
 import { SaveWorkProvider } from "../../ui/SaveWork";

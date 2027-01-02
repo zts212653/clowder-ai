@@ -147,17 +147,7 @@ export function ownedNodeToPairedHost(node: OwnedNodeView, fallbackRelayUrl = ""
   };
 }
 
-export async function fetchLocalOwnedDevices(): Promise<OwnedNodesSnapshot | null> {
-  if (typeof fetch !== "function") return null;
-  try {
-    const res = await fetch("/api/v1/devices", { cache: "no-store" });
-    if (!res.ok) return null;
-    const snap = (await res.json()) as OwnedNodesSnapshot;
-    return snap.localDeviceId && Array.isArray(snap.nodes) ? snap : null;
-  } catch {
-    return null;
-  }
-}
+export { fetchLocalOwnedDevices } from "./relayLite.ts";
 
 function parseFetchErrorMessage(text: string, status: number): string {
   let msg = text;

@@ -1,56 +1,19 @@
 import { X } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  findContentProvider,
   getActivePlugins,
   resolveContentProviderSaveCopy,
-  slotOf,
-  subscribeActivePlugins,
-  syncActivePlugins,
-  type ActivePluginSlot,
 } from "../lib/activePlugins";
-import { api, subscribeGlobalEvents } from "../lib/api";
+import { api } from "../lib/api";
 import { tr, useI18n } from "../lib/i18n";
 import { handlePluginCopyText } from "../lib/pluginCopyText";
 import { handlePluginState } from "../lib/pluginState";
 import { relayClient } from "../lib/relayClient";
 import { useUIStyle } from "../lib/uiStyle";
 import "./PluginViewFrame.css";
-export type { ActivePluginSlot } from "../lib/activePlugins";
+export { useContentProvider, usePluginSlots, type ActivePluginSlot } from "./usePluginSlots";
 interface ContentSource { url: string; name: string; size?: number }
 const MAX_BYTES = 32 * 1024 * 1024;
-let booted = false;
-async function refreshPlugins() {
-  if (relayClient.isRemoteMode()) return;
-  const previous = getActivePlugins();
-  try {
-    const { plugins } = await api.listPlugins();
-    // A settings change or SSE update may have overtaken the initial request.
-    if (previous === getActivePlugins()) syncActivePlugins(plugins ?? []);
-  } catch { /* keep last known */ }
-}
-function subscribePlugins(cb: () => void) {
-  const unsubscribe = subscribeActivePlugins(cb);
-  if (!booted) {
-    booted = true;
-    subscribeGlobalEvents({
-      // The plugin registry may have changed while the event stream was offline.
-      onReady: () => { void refreshPlugins(); },
-      onPluginsUpdated: ({ plugins }) => syncActivePlugins(plugins ?? []),
-    });
-    void refreshPlugins();
-  }
-  return unsubscribe;
-}
-const useActivePlugins = () => useSyncExternalStore(subscribePlugins, getActivePlugins, getActivePlugins);
-export function usePluginSlots(slot: "composer_toolbar" | "sidebar_nav"): ActivePluginSlot[] {
-  const plugins = useActivePlugins();
-  if (relayClient.isRemoteMode()) return [];
-  return plugins.flatMap((p) => (p.uiSlots ?? []).filter((s) => s?.slot === slot && s.entry?.trim()).map((s) => slotOf(p, s.entry, s.title)));
-}
-export function useContentProvider(fileName?: string): ActivePluginSlot | null {
-  return findContentProvider(useActivePlugins(), fileName);
-}
 async function digestHex(bytes: ArrayBuffer): Promise<string> {
   if (!crypto?.subtle) throw new Error(tr("当前环境不支持文件校验", "File checksum is unavailable in this environment"));
   const digest = await crypto.subtle.digest("SHA-256", bytes);

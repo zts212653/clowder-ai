@@ -1,3 +1,4 @@
+import "../styles/works.css";
 import "./WorkCard.css";
 import { workCardHoverOrigin, workCardSecondaryLabel, workDocPreview } from "../lib/workFileKind";
 import { FileText, Film, Globe, Music, Play, Send } from "lucide-react";

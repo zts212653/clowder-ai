@@ -3,7 +3,7 @@ import { tr } from "./i18n.ts";
 import {
   RELAY_MAX_RAW_UPLOAD_BYTES,
   formatRemoteUploadTooLargeMessage,
-} from "./relayClientHelpers.ts";
+} from "./relayLite.ts";
 import { parseLoopDeepLink } from "./loopLink.ts";
 import { parseTopicDeepLink } from "./topicLink.ts";
 
@@ -24,6 +24,10 @@ export function isSafeDataImageUrl(value: string): boolean {
 
 export function isBareFileWithLineRef(value: string): boolean {
   return BARE_FILE_WITH_LINE_RE.test(value.trim());
+}
+
+export function shortenHomePath(p: string): string {
+  return p.replace(/^\/Users\/[^/]+/, "~").replace(/^\/home\/[^/]+/, "~");
 }
 
 /**

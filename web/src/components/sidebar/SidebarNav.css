@@ -1,0 +1,50 @@
+/* Sidebar primary destination row */
+.sb-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--hairline);
+  margin-bottom: 2px;
+  flex-shrink: 0;
+}
+
+.sb-nav-item {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--ink);
+  width: 100%;
+  text-align: left;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.sb-nav-item:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.sb-nav-item:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.sb-nav-item.is-selected {
+  background: var(--selected);
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
+.sb-nav-item > svg {
+  color: var(--ink-2);
+  flex-shrink: 0;
+}
+
+.sb-nav-item.is-selected > svg {
+  color: var(--ink-strong);
+}

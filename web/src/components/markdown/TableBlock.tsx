@@ -1,5 +1,7 @@
 import { Check, Copy, Maximize2, Table2 } from "lucide-react";
 import {
+  Suspense,
+  lazy,
   memo,
   useCallback,
   useEffect,
@@ -9,7 +11,10 @@ import {
   type ReactNode,
 } from "react";
 import { useI18n } from "../../lib/i18n";
-import { LightboxShell } from "./MediaLightbox";
+
+const LightboxShell = lazy(() =>
+  import("./MediaLightbox").then((m) => ({ default: m.LightboxShell })),
+);
 import {
   computeTableScrollState,
   extractTableFromElement,
@@ -38,57 +43,59 @@ function TableExpandedModal({
 }) {
   const { L } = useI18n();
   return (
-    <LightboxShell
-      size="table"
-      onClose={onClose}
-      title={
-        <div className="md-file-modal-title">
-          <Table2 size={14} className="md-table-modal-ico" />
-          <span className="md-lightbox-title">{L("表格预览", "Table Preview")}</span>
-          {dims.cols > 0 && (
-            <span className="md-file-modal-meta">
-              {L(
-                `${dims.cols} 列 · ${dims.rows} 行`,
-                `${dims.cols} ${dims.cols === 1 ? "col" : "cols"} · ${dims.rows} ${dims.rows === 1 ? "row" : "rows"}`,
-              )}
-            </span>
-          )}
-        </div>
-      }
-      controls={
-        <>
-          <button
-            type="button"
-            className={`md-head-btn${copiedKind === "md" ? " is-copied" : ""}`}
-            onClick={() => onCopy("md")}
-            title={L("复制为 Markdown", "Copy as Markdown")}
-          >
-            {copiedKind === "md" ? <Check size={12} /> : <Copy size={12} />}
-            <span>
-              {copiedKind === "md" ? L("已复制", "Copied") : L("复制 Markdown", "Copy Markdown")}
-            </span>
-          </button>
-          <button
-            type="button"
-            className={`md-head-btn${copiedKind === "tsv" ? " is-copied" : ""}`}
-            onClick={() => onCopy("tsv")}
-            title={L(
-              "复制为制表符分隔文本（可直接粘贴至 Excel / Numbers）",
-              "Copy as tab-separated values (paste into Excel / Numbers)",
+    <Suspense fallback={null}>
+      <LightboxShell
+        size="table"
+        onClose={onClose}
+        title={
+          <div className="md-file-modal-title">
+            <Table2 size={14} className="md-table-modal-ico" />
+            <span className="md-lightbox-title">{L("表格预览", "Table Preview")}</span>
+            {dims.cols > 0 && (
+              <span className="md-file-modal-meta">
+                {L(
+                  `${dims.cols} 列 · ${dims.rows} 行`,
+                  `${dims.cols} ${dims.cols === 1 ? "col" : "cols"} · ${dims.rows} ${dims.rows === 1 ? "row" : "rows"}`,
+                )}
+              </span>
             )}
-          >
-            {copiedKind === "tsv" ? <Check size={12} /> : <Copy size={12} />}
-            <span>
-              {copiedKind === "tsv" ? L("已复制", "Copied") : L("复制 TSV", "Copy TSV")}
-            </span>
-          </button>
-        </>
-      }
-    >
-      <div className="md-table-modal-stage md-root">
-        <table>{children}</table>
-      </div>
-    </LightboxShell>
+          </div>
+        }
+        controls={
+          <>
+            <button
+              type="button"
+              className={`md-head-btn${copiedKind === "md" ? " is-copied" : ""}`}
+              onClick={() => onCopy("md")}
+              title={L("复制为 Markdown", "Copy as Markdown")}
+            >
+              {copiedKind === "md" ? <Check size={12} /> : <Copy size={12} />}
+              <span>
+                {copiedKind === "md" ? L("已复制", "Copied") : L("复制 Markdown", "Copy Markdown")}
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`md-head-btn${copiedKind === "tsv" ? " is-copied" : ""}`}
+              onClick={() => onCopy("tsv")}
+              title={L(
+                "复制为制表符分隔文本（可直接粘贴至 Excel / Numbers）",
+                "Copy as tab-separated values (paste into Excel / Numbers)",
+              )}
+            >
+              {copiedKind === "tsv" ? <Check size={12} /> : <Copy size={12} />}
+              <span>
+                {copiedKind === "tsv" ? L("已复制", "Copied") : L("复制 TSV", "Copy TSV")}
+              </span>
+            </button>
+          </>
+        }
+      >
+        <div className="md-table-modal-stage md-root">
+          <table>{children}</table>
+        </div>
+      </LightboxShell>
+    </Suspense>
   );
 }
 

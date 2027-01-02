@@ -8,11 +8,21 @@ import {
   resolveHighlightLanguage,
 } from "../../lib/codeHighlight";
 import { useI18n } from "../../lib/i18n";
-import { LightboxShell, SvgInlineFrame, SvgZoomLightbox, downloadSvgFile } from "./MediaLightbox";
-import { MermaidBlock } from "./MermaidBlock";
 import { prepareSvgForCanvas } from "./svgNormalize";
 import "./CodeBlock.css";
 
+const LightboxShell = lazy(() =>
+  import("./MediaLightbox").then((m) => ({ default: m.LightboxShell })),
+);
+const SvgInlineFrame = lazy(() =>
+  import("./MediaLightbox").then((m) => ({ default: m.SvgInlineFrame })),
+);
+const SvgZoomLightbox = lazy(() =>
+  import("./MediaLightbox").then((m) => ({ default: m.SvgZoomLightbox })),
+);
+const MermaidBlock = lazy(() =>
+  import("./MermaidBlock").then((m) => ({ default: m.MermaidBlock })),
+);
 const HtmlVisualFrame = lazy(() =>
   import("./HtmlVisualFrame").then((m) => ({ default: m.HtmlVisualFrame })),
 );
@@ -188,7 +198,9 @@ function SvgBlock({ code, streaming }: { code: string; streaming?: boolean }) {
   );
 
   const handleDownloadSvg = () => {
-    downloadSvgFile(sanitizedSvg, "graphic.svg");
+    void import("./MediaLightbox").then(({ downloadSvgFile }) => {
+      downloadSvgFile(sanitizedSvg, "graphic.svg");
+    });
   };
 
   const handleCanvasClick = () => {
@@ -213,13 +225,15 @@ function SvgBlock({ code, streaming }: { code: string; streaming?: boolean }) {
       />
 
       {showPreview ? (
-        <SvgInlineFrame
-          className="md-svg-canvas"
-          html={inlineSvg.html}
-          width={inlineSvg.width}
-          height={inlineSvg.height}
-          onClick={handleCanvasClick}
-        />
+        <Suspense fallback={null}>
+          <SvgInlineFrame
+            className="md-svg-canvas"
+            html={inlineSvg.html}
+            width={inlineSvg.width}
+            height={inlineSvg.height}
+            onClick={handleCanvasClick}
+          />
+        </Suspense>
       ) : (
         <pre className="md-code-pre">
           <code>{code}</code>
@@ -227,12 +241,14 @@ function SvgBlock({ code, streaming }: { code: string; streaming?: boolean }) {
       )}
 
       {zoomOpen && zoomSvg && (
-        <SvgZoomLightbox
-          title={L("SVG 预览", "SVG Preview")}
-          svg={zoomSvg}
-          onDownload={handleDownloadSvg}
-          onClose={() => setZoomOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <SvgZoomLightbox
+            title={L("SVG 预览", "SVG Preview")}
+            svg={zoomSvg}
+            onDownload={handleDownloadSvg}
+            onClose={() => setZoomOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );
@@ -348,32 +364,34 @@ function CodeBlockFrame({
         </button>
       )}
       {modalOpen && (
-        <LightboxShell
-          size="table"
-          onClose={() => setModalOpen(false)}
-          title={
-            <div className="md-file-modal-title">
-              <Code2 size={14} className="md-table-modal-ico" />
-              <span className="md-lightbox-title">{modalTitle}</span>
-              {lineCount > 0 && (
-                <span className="md-file-modal-meta">
-                  {L(`${lineCount} 行`, `${lineCount} ${lineCount === 1 ? "line" : "lines"}`)}
-                </span>
-              )}
-            </div>
-          }
-          controls={
-            <CodeBlockActions
-              wrapped={wrapped}
-              copied={copied}
-              modal
-              onToggleWrap={toggleWrap}
-              onCopy={onCopy}
-            />
-          }
-        >
-          <div className={`md-code-modal-stage md-root${wrapped ? " is-wrap" : ""}`}>{renderModal()}</div>
-        </LightboxShell>
+        <Suspense fallback={null}>
+          <LightboxShell
+            size="table"
+            onClose={() => setModalOpen(false)}
+            title={
+              <div className="md-file-modal-title">
+                <Code2 size={14} className="md-table-modal-ico" />
+                <span className="md-lightbox-title">{modalTitle}</span>
+                {lineCount > 0 && (
+                  <span className="md-file-modal-meta">
+                    {L(`${lineCount} 行`, `${lineCount} ${lineCount === 1 ? "line" : "lines"}`)}
+                  </span>
+                )}
+              </div>
+            }
+            controls={
+              <CodeBlockActions
+                wrapped={wrapped}
+                copied={copied}
+                modal
+                onToggleWrap={toggleWrap}
+                onCopy={onCopy}
+              />
+            }
+          >
+            <div className={`md-code-modal-stage md-root${wrapped ? " is-wrap" : ""}`}>{renderModal()}</div>
+          </LightboxShell>
+        </Suspense>
       )}
     </div>
   );
@@ -470,7 +488,13 @@ export const CodeBlock = memo(function CodeBlock({
     [isSpecialBlock, normalized, canonicalLang, highlightTick],
   );
 
-  if (lang === "mermaid") return <MermaidBlock code={normalized} streaming={streaming} />;
+  if (lang === "mermaid") {
+    return (
+      <Suspense fallback={null}>
+        <MermaidBlock code={normalized} streaming={streaming} />
+      </Suspense>
+    );
+  }
   if (lang === "svg") return <SvgBlock code={normalized} streaming={streaming} />;
   if (lang === "diff" || lang === "patch") return <DiffBlock code={normalized} />;
 

@@ -10,14 +10,13 @@ import {
 import { ChatBubbleIcon } from "./ChatBubbleIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type DirListing, type Project } from "../lib/api";
+import { shortenHomePath } from "../lib/fileRef";
 import { isImeComposing } from "../lib/ime";
 import { useI18n } from "../lib/i18n";
 import { relayClient } from "../lib/relayClient";
 import "./FolderPickerPopover.css";
 
-export function shortenHomePath(p: string): string {
-  return p.replace(/^\/Users\/[^/]+/, "~").replace(/^\/home\/[^/]+/, "~");
-}
+export { shortenHomePath };
 
 interface FolderPickerPopoverProps {
   projects: Project[];

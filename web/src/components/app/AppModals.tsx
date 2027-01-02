@@ -1,7 +1,10 @@
 import { useCallback } from "react";
 import { openQuotaTrendFlow } from "../../lib/quotaDisplay";
 import React, { Suspense, lazy } from "react";
-import { UpdateNotice } from "../UpdateNotice";
+
+const UpdateNotice = lazy(() =>
+  import("../UpdateNotice").then((m) => ({ default: m.UpdateNotice })),
+);
 
 const HarnessLoginModal = lazy(() =>
   import("../../ui/HarnessLoginModal").then((m) => ({ default: m.HarnessLoginModal })),
@@ -297,17 +300,19 @@ export function AppModals(props: AppModalsProps) {
         </Suspense>
       )}
 
-      <UpdateNotice
-        usageActive={props.usageActive}
-        openUsage={openUsage}
-        notify={!props.windowState.windowFocused && !prefs.notificationPrefs.muted && prefs.notificationPrefs.desktopEnabled}
-        hideAppCornerPill={customDesktopTitlebar}
-        onOpenCLISettings={() => {
-          modals.setSettingsFocusMemberAdd(false);
-          modals.setSettingsInitialTab("cli");
-          modals.setSettingsOpen(true);
-        }}
-      />
+      <Suspense fallback={null}>
+        <UpdateNotice
+          usageActive={props.usageActive}
+          openUsage={openUsage}
+          notify={!props.windowState.windowFocused && !prefs.notificationPrefs.muted && prefs.notificationPrefs.desktopEnabled}
+          hideAppCornerPill={customDesktopTitlebar}
+          onOpenCLISettings={() => {
+            modals.setSettingsFocusMemberAdd(false);
+            modals.setSettingsInitialTab("cli");
+            modals.setSettingsOpen(true);
+          }}
+        />
+      </Suspense>
     </>
   );
 }

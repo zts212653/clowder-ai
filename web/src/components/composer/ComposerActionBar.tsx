@@ -1,5 +1,6 @@
 import { ArrowUp, ListPlus, Paperclip, Puzzle, Smile, Square, X } from "lucide-react";
-import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { getActivePlugins, subscribeActivePlugins } from "../../lib/activePlugins";
 import type { Agent, DeliveryMode, DetectedHarness, LocalSticker, RoutingDecision } from "../../lib/api";
 import { isGroupHumanAgent, isGroupRemoteCatAgent } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
@@ -10,11 +11,19 @@ import { MemberMentionPicker } from "./MemberMentionPicker";
 const EmojiStickerPicker = lazy(() =>
   import("../../ui/EmojiStickerPicker").then((m) => ({ default: m.EmojiStickerPicker })),
 );
-import { PluginViewFrame, usePluginSlots } from "../../ui/PluginViewFrame";
+import { usePluginSlots } from "../../ui/usePluginSlots";
+
+const PluginViewFrame = lazy(() =>
+  import("../../ui/PluginViewFrame").then((m) => ({ default: m.PluginViewFrame })),
+);
 import { TopicEffortPicker } from "./TopicEffortPicker";
-import { VoiceDictationControl } from "./VoiceDictationControl";
 import { WorkingIndicator } from "../../ui/WorkingIndicator";
 import { queueShortcutLabel } from "./composerUtils";
+
+const VoiceDictationControl = lazy(() =>
+  import("./VoiceDictationControl").then((m) => ({ default: m.VoiceDictationControl })),
+);
+const localSpeechActive = () => !relayClient.isRemoteMode() && getActivePlugins().some((p) => p.hasSpeech);
 
 interface ComposerActionBarProps {
   variant: "chat" | "draft";
@@ -70,15 +79,17 @@ function PluginPopoverDialog({
           <X size={13} />
         </button>
       </div>
-      <PluginViewFrame
-        mode="composer_toolbar"
-        pluginId={slot.pluginId}
-        entry={slot.entry}
-        title={slot.title}
-        className="plugin-popover-frame"
-        onInsertText={onInsertText}
-        onClose={() => onClose(false)}
-      />
+      <Suspense fallback={null}>
+        <PluginViewFrame
+          mode="composer_toolbar"
+          pluginId={slot.pluginId}
+          entry={slot.entry}
+          title={slot.title}
+          className="plugin-popover-frame"
+          onInsertText={onInsertText}
+          onClose={() => onClose(false)}
+        />
+      </Suspense>
     </div>
   );
 }
@@ -425,6 +436,7 @@ function ComposerSendControls({
 export function ComposerActionBar(props: ComposerActionBarProps) {
   const { L } = useI18n();
   const pluginSlots = usePluginSlots("composer_toolbar");
+  const hasSpeech = useSyncExternalStore(subscribeActivePlugins, localSpeechActive);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const emojiBtnRef = useRef<HTMLButtonElement>(null);
   useEffect(() => setEmojiOpen(false), [props.draftKey, props.topicId]);
@@ -521,11 +533,15 @@ export function ComposerActionBar(props: ComposerActionBarProps) {
           onInsertText={props.onInsertText}
         />
         {showPluginSep && <span className="composer-right-sep" aria-hidden="true" />}
-        <VoiceDictationControl
-          draftKey={props.draftKey}
-          topicId={props.topicId}
-          onInsertText={props.onInsertText}
-        />
+        {hasSpeech && (
+          <Suspense fallback={null}>
+            <VoiceDictationControl
+              draftKey={props.draftKey}
+              topicId={props.topicId}
+              onInsertText={props.onInsertText}
+            />
+          </Suspense>
+        )}
         <ComposerSendControls
           hasRunning={hasRunning}
           showOnlyStop={showOnlyStop}

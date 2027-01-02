@@ -5,7 +5,7 @@ import {
   PanelRight,
   Search,
 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   isAgentReady,
   type Agent,
@@ -24,12 +24,22 @@ import { relayClient } from "../../lib/relayClient";
 import { getTopicDisplayTitle } from "../../lib/topicTitle";
 import { AVATAR_SIZE, AgentAvatar } from "../../ui/AgentAvatar";
 import { LeadRoster, type RsiBoardShortcut } from "../../ui/LeadRoster";
-import { TopicLineagePopover } from "../../ui/TopicLineagePopover";
-import { WorktreePopover, type BrowsingWorktree, type RemoveWorktrees, type SyncWorktrees } from "../../ui/WorktreePopover";
+import type { BrowsingWorktree, RemoveWorktrees, SyncWorktrees } from "../../ui/WorktreePopover";
+import { WorktreePopoverTrigger } from "../../ui/WorktreePopoverTrigger";
 import "./ChatTopbar.css";
 import { ChatTopbarRepoMenu, FriendThreadBreadcrumb } from "./ChatTopbarRepoMenu";
-import { GroupTopbarLeft, GroupTopbarRight } from "./ChatTopbarGroupHeader";
 import { TopbarAttentionTag, TopbarElevateTag, TopbarTopicStateChips } from "./TopbarAttentionTag";
+import "./ChatCompanionTopbar.css";
+
+const TopicLineagePopover = lazy(() =>
+  import("../../ui/TopicLineagePopover").then((m) => ({ default: m.TopicLineagePopover })),
+);
+const GroupTopbarLeft = lazy(() =>
+  import("./ChatTopbarGroupHeader").then((m) => ({ default: m.GroupTopbarLeft })),
+);
+const GroupTopbarRight = lazy(() =>
+  import("./ChatTopbarGroupHeader").then((m) => ({ default: m.GroupTopbarRight })),
+);
 
 export interface ChatGroupContext {
   group: CatGroupView;
@@ -393,14 +403,16 @@ function NormalTopbarCrumb({
         </button>
       )}
 
-      {!editingTitle && onSelectTopic && (
-        <TopicLineagePopover
-          topic={topic}
-          relations={topicRelations}
-          onSelectTopic={onSelectTopic}
-          onSpawnSubtopic={onSpawnSubtopic}
-          onDetachTopic={onDetachTopic}
-        />
+      {!editingTitle && onSelectTopic && (topicRelations.length > 0 || Boolean(topic.sourceTopicId?.trim())) && (
+        <Suspense fallback={null}>
+          <TopicLineagePopover
+            topic={topic}
+            relations={topicRelations}
+            onSelectTopic={onSelectTopic}
+            onSpawnSubtopic={onSpawnSubtopic}
+            onDetachTopic={onDetachTopic}
+          />
+        </Suspense>
       )}
       {attentionTag}
     </div>
@@ -462,7 +474,7 @@ function NormalTopbarRight({
         />
       )}
       {onToggleFinder && <FinderToggleButton open={finderOpen} onToggle={onToggleFinder} L={L} />}
-      <WorktreePopover
+      <WorktreePopoverTrigger
         key={`${topic.id}\0${topic.projects.map((p) => p.path).join("\0")}`}
         topic={topic}
         agents={agents}
@@ -612,18 +624,20 @@ export function ChatTopbar({
             L={L}
           />
         ) : groupCtx ? (
-          <GroupTopbarLeft
-            group={groupCtx.group}
-            myDeviceId={groupCtx.myDeviceId}
-            friends={groupCtx.friends}
-            pinned={Boolean(topic.pinned)}
-            showRailToggle={groupCtx.showRailToggle}
-            onToggleRail={groupCtx.onToggleRail}
-            onRenameGroup={onRenameTopic}
-            onTogglePin={onTogglePin}
-            onOpenInspector={onToggleScene}
-            attentionTag={attentionTag}
-          />
+          <Suspense fallback={null}>
+            <GroupTopbarLeft
+              group={groupCtx.group}
+              myDeviceId={groupCtx.myDeviceId}
+              friends={groupCtx.friends}
+              pinned={Boolean(topic.pinned)}
+              showRailToggle={groupCtx.showRailToggle}
+              onToggleRail={groupCtx.onToggleRail}
+              onRenameGroup={onRenameTopic}
+              onTogglePin={onTogglePin}
+              onOpenInspector={onToggleScene}
+              attentionTag={attentionTag}
+            />
+          </Suspense>
         ) : (
           <NormalTopbarCrumb
             topic={topic}
@@ -667,19 +681,21 @@ export function ChatTopbar({
           <>
             <TopbarElevateTag topicId={topic.id} L={L} />
             {onToggleFinder && <FinderToggleButton open={finderOpen} onToggle={onToggleFinder} L={L} />}
-            <GroupTopbarRight
-              group={groupCtx.group}
-              myDeviceId={groupCtx.myDeviceId}
-              sceneOpen={sceneOpen}
-              privateThreadOpen={groupCtx.privateThreadOpen}
-              privateThreadCount={groupCtx.privateThreadCount}
-              privateThreadWorking={groupCtx.privateThreadWorking}
-              onTogglePrivateThread={groupCtx.onTogglePrivateThread}
-              onMentionCat={(text) => onMentionGroupCat?.(text)}
-              onOpenInvite={groupCtx.onOpenInvite}
-              onOpenSafetySettings={groupCtx.onOpenSafetySettings}
-              onToggleScene={onToggleScene}
-            />
+            <Suspense fallback={null}>
+              <GroupTopbarRight
+                group={groupCtx.group}
+                myDeviceId={groupCtx.myDeviceId}
+                sceneOpen={sceneOpen}
+                privateThreadOpen={groupCtx.privateThreadOpen}
+                privateThreadCount={groupCtx.privateThreadCount}
+                privateThreadWorking={groupCtx.privateThreadWorking}
+                onTogglePrivateThread={groupCtx.onTogglePrivateThread}
+                onMentionCat={(text) => onMentionGroupCat?.(text)}
+                onOpenInvite={groupCtx.onOpenInvite}
+                onOpenSafetySettings={groupCtx.onOpenSafetySettings}
+                onToggleScene={onToggleScene}
+              />
+            </Suspense>
           </>
         ) : (
           <NormalTopbarRight
