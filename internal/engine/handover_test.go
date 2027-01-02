@@ -4,8 +4,10 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -58,9 +60,12 @@ func TestEngineDrainBridgeSteerAndSSEMirroring(t *testing.T) {
 	started := make(chan struct{})
 	steeredText := make(chan string, 1)
 	release := make(chan struct{})
+	touched := filepath.Join(t.TempDir(), "a.go")
+	toolInput, _ := json.Marshal(map[string]string{"file_path": touched})
 
 	oldMock.SteerHandler = func(ctx context.Context, req runtime.RunRequest, steerCh <-chan string, emit func(runtime.Event)) {
 		emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "s-old"})
+		emit(runtime.Event{Kind: runtime.EventToolUse, ToolUseID: "t1", ToolName: "Read", ToolInput: string(toolInput)})
 		close(started)
 		select {
 		case s := <-steerCh:
@@ -87,9 +92,16 @@ func TestEngineDrainBridgeSteerAndSSEMirroring(t *testing.T) {
 	sock := filepath.Join(newBridgeSockDir(t, "clowder-br-*"), "b")
 	bs := startBridge(t, sock, engOld, true)
 
+	waitUntil(t, 3*time.Second, func() bool {
+		slots := engOld.ActiveSlots()
+		return len(slots) == 1 && len(slots[0].RecentPaths) == 1
+	}, "tool call to reach the slot")
 	slots := engOld.ActiveSlots()
 	if len(slots) != 1 || slots[0].TopicID != tp.ID || slots[0].AgentID != ag.ID {
 		t.Fatalf("unexpected active slots: %+v", slots)
+	}
+	if !slices.Equal(slots[0].RecentPaths, []string{touched}) {
+		t.Fatalf("handover lost the paths this turn touched: %v", slots[0].RecentPaths)
 	}
 
 	sseCh, unsub := engNew.Broker().Subscribe(tp.ID)

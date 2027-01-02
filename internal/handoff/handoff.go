@@ -47,6 +47,8 @@ type ActiveSlot struct {
 	MessageID       string `json:"messageId,omitempty"`
 	Channel         string `json:"channel,omitempty"`
 	ReturnToAgentID string `json:"returnToAgentId,omitempty"`
+	// RecentPaths lets the successor keep worktrees this turn touched from being cleaned up.
+	RecentPaths []string `json:"recentPaths,omitempty"`
 }
 
 // UpstreamBridge identifies a draining predecessor's Unix bridge socket and the

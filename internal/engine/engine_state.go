@@ -531,6 +531,32 @@ func (e *Engine) recordSlotToolCall(slot *agentSlot, now time.Time, actSummary s
 	e.mu.Unlock()
 }
 
+// liveWorktreeSlots lists running turns with the paths they touched, including turns a draining
+// predecessor still runs after a hot handover.
+func (e *Engine) liveWorktreeSlots() []rawLiveWorktreeSlot {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	live := make(map[slotKey]rawLiveWorktreeSlot)
+	for k, list := range e.remoteSlots {
+		for _, rs := range list {
+			ls := live[k]
+			ls.paths = append(ls.paths, rs.recentPaths...)
+			live[k] = ls
+		}
+	}
+	for k, s := range e.slots {
+		if s != nil && s.busy {
+			live[k] = rawLiveWorktreeSlot{activity: s.lastActivity, paths: append(live[k].paths, s.recentPaths...)}
+		}
+	}
+	out := make([]rawLiveWorktreeSlot, 0, len(live))
+	for k, ls := range live {
+		ls.topicID, ls.agentID = k.topicID, k.agentID
+		out = append(out, ls)
+	}
+	return out
+}
+
 func (e *Engine) slotHasQueuedOutcome(slot *agentSlot) bool {
 	e.mu.Lock()
 	queued := slot.pendingAction != nil || slot.pingReason != "" || slot.proposedApproval

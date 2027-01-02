@@ -45,6 +45,12 @@ func (e *Engine) attachBridge(ctx context.Context, slots []handoff.ActiveSlot, s
 	if client != nil {
 		subCtx, subCancel = context.WithCancel(ctx)
 	}
+	ids := make([]string, 0, len(slots))
+	for _, sl := range slots {
+		ids = append(ids, sl.TopicID)
+	}
+	// Only needed to resolve relative paths in bridged tool events; absolute ones work without it.
+	topics, _ := e.store.ListWorktreeLiveTopicsByIDs(ctx, ids)
 	e.mu.Lock()
 	if e.handover.shuttingDown {
 		e.mu.Unlock()
@@ -77,8 +83,12 @@ func (e *Engine) attachBridge(ctx context.Context, slots []handoff.ActiveSlot, s
 			messageID:       sl.MessageID,
 			channel:         normalizeChannel(store.MessageChannel(sl.Channel)),
 			returnToAgentID: sl.ReturnToAgentID,
+			recentPaths:     sl.RecentPaths,
 			client:          client,
 			done:            make(chan struct{}),
+		}
+		if projects := topics[sl.TopicID].Projects; len(projects) > 0 {
+			rs.cwd = projects[0].Path
 		}
 		up.slots[key] = rs
 		e.remoteSlots[key] = append(e.remoteSlots[key], rs)
@@ -148,6 +158,20 @@ func (e *Engine) handleBridgeEvent(up *upstreamBridge, ev handoff.BridgeEvent) {
 					if rs := up.slots[key]; rs != nil {
 						rs.messageID = statusEv.MessageID
 					}
+				}
+				e.mu.Unlock()
+			}
+		}
+		if ev.EventType == "tool_event" {
+			var toolEv struct {
+				AgentID string          `json:"agentId"`
+				Event   store.ToolEvent `json:"event"`
+			}
+			if json.Unmarshal(ev.EventData, &toolEv) == nil && toolEv.Event.Type == "tool_use" {
+				e.mu.Lock()
+				if rs := up.slots[slotKey{topicID: ev.TopicID, agentID: toolEv.AgentID}]; rs != nil {
+					paths, _ := extractPathsFromToolInput(toolEv.Event.Input, rs.cwd)
+					rs.recentPaths = appendRecentPaths(rs.recentPaths, paths, maxRecentPathsPerSlot)
 				}
 				e.mu.Unlock()
 			}

@@ -111,8 +111,8 @@ func TestTopicWorktreesDiscoveryAttributionAndRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Persist an agent message with a tool_use touching pendingFile to verify automatic attribution.
-	toolInputJSON, _ := json.Marshal(map[string]string{"file_path": pendingFile})
+	// Persist the tool_use that created the worktree to verify automatic attribution.
+	toolInputJSON, _ := json.Marshal(map[string]string{"command": "git worktree add \"" + wtPending + "\" -b feat/worktree-panel main"})
 	_, err = st.CreateMessage(ctx, store.Message{
 		TopicID:    tp.ID,
 		SenderType: store.SenderAgent,
@@ -122,7 +122,7 @@ func TestTopicWorktreesDiscoveryAttributionAndRemove(t *testing.T) {
 		ToolEvents: []store.ToolEvent{{
 			ID:       "tu-1",
 			Type:     "tool_use",
-			ToolName: "Edit",
+			ToolName: "Bash",
 			Input:    string(toolInputJSON),
 			Status:   "ok",
 		}},
@@ -266,6 +266,50 @@ func TestTopicWorktreesDiscoveryAttributionAndRemove(t *testing.T) {
 	defer last.Body.Close()
 	if _, err := os.Stat(scratch); last.StatusCode != http.StatusOK || !os.IsNotExist(err) {
 		t.Fatal("final removal left scratch", last.StatusCode, err)
+	}
+}
+
+func TestWorktreeOwnershipNeedsRealWork(t *testing.T) {
+	t.Parallel()
+	base := canonicalPath(t.TempDir())
+	repo, wt := filepath.Join(base, "repo"), filepath.Join(base, "wt")
+	list := []parsedWorktree{{Path: repo, Branch: "main", IsMain: true}, {Path: wt, Branch: "fix/caret"}}
+	canon := []string{repo, wt}
+	touch := engine.WorktreeUse{Paths: []string{filepath.Join(wt, "a.go")}}
+	created := []engine.WorktreeUse{{Paths: []string{wt}, Created: []string{wt}}}
+	sig := func(topic string, working bool, uses ...engine.WorktreeUse) engine.WorktreeAgentSignal {
+		s := engine.WorktreeAgentSignal{TopicID: topic, AgentID: topic, Working: working, Uses: uses}
+		if working {
+			s.Roots, s.Paths = []string{repo}, []string{wt}
+		}
+		return s
+	}
+	for _, tc := range []struct {
+		name        string
+		signals     []engine.WorktreeAgentSignal
+		owner       string
+		current     bool
+		inUse       bool
+		workingMain bool
+	}{
+		{name: "viewer only glanced", signals: []engine.WorktreeAgentSignal{sig("viewer", false, touch), sig("maker", false, created...)}, owner: "maker"},
+		{name: "glance with no known owner", signals: []engine.WorktreeAgentSignal{sig("viewer", false, touch, touch)}},
+		{name: "live glance blocks removal only", signals: []engine.WorktreeAgentSignal{sig("viewer", true, touch), sig("maker", false, created...)}, owner: "maker", inUse: true, workingMain: true},
+		{name: "live topic mounted on it", signals: []engine.WorktreeAgentSignal{{TopicID: "viewer", AgentID: "a", Working: true, Roots: []string{repo, wt}}}, inUse: true, workingMain: true},
+		{name: "teammates add up", signals: []engine.WorktreeAgentSignal{
+			{TopicID: "viewer", AgentID: "a", Uses: []engine.WorktreeUse{touch, touch}}, {TopicID: "viewer", AgentID: "b", Uses: []engine.WorktreeUse{touch}},
+		}, owner: "viewer", current: true},
+		{name: "viewer took the work over", signals: []engine.WorktreeAgentSignal{sig("maker", false, created...), sig("viewer", false, touch, touch, touch)}, owner: "viewer", current: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := attributeWorktreeSignals(list, canon, tc.signals, "viewer", nil)
+			if b := got[1]; b.topicID != tc.owner || b.isCurrent != tc.current || b.inUse != tc.inUse {
+				t.Fatalf("worktree = owner %q current %v inUse %v", b.topicID, b.isCurrent, b.inUse)
+			}
+			if working := len(got[0].workingActs) > 0; working != tc.workingMain {
+				t.Fatalf("main working = %v", working)
+			}
+		})
 	}
 }
 
@@ -636,7 +680,7 @@ func TestWorktreeBareLayoutMixedParentAndCancellation(t *testing.T) {
 	tpParentOnly, _ := st.CreateTopic(ctx, store.Topic{Title: "parent-only"}, []string{pParent.ID})
 	_, _ = st.CreateMessage(ctx, store.Message{
 		TopicID: tpParentOnly.ID, SenderType: store.SenderAgent, AgentID: "claude",
-		Content: "cd \"" + wt + "\" && git status", Status: store.StatusComplete,
+		ToolEvents: []store.ToolEvent{{ID: "u", Type: "tool_use", ToolName: "Bash", Input: "git worktree add \"" + wt + "\" -b feat/mixed"}}, Status: store.StatusComplete,
 	})
 	srv := &Server{store: st, engine: engine.New(st, runtime.NewDefaultRegistry())}
 	mixedProjects := []store.Project{pParent, pChild}

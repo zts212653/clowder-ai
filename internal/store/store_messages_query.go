@@ -264,7 +264,6 @@ type WorktreeSignalToolUse struct {
 // skipping thinking, tool_result payloads, attachments, and non-agent rows.
 type WorktreeSignalMessage struct {
 	AgentID   string
-	Content   string
 	ToolUses  []WorktreeSignalToolUse
 	CreatedAt time.Time
 }
@@ -277,13 +276,13 @@ func (s *Store) ListRecentWorktreeSignalMessages(ctx context.Context, topicID st
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		WITH recent AS (
-			SELECT seq, sender_type, agent_id, content, tool_events_json, created_at
+			SELECT seq, sender_type, agent_id, tool_events_json, created_at
 			FROM messages
 			WHERE topic_id = ?
 			ORDER BY seq DESC
 			LIMIT ?
 		)
-		SELECT r.agent_id, r.content,
+		SELECT r.agent_id,
 			CASE
 				WHEN r.tool_events_json != '' AND r.tool_events_json != '[]'
 				 AND instr(r.tool_events_json, '"tool_use"') > 0
@@ -314,7 +313,7 @@ func (s *Store) ListRecentWorktreeSignalMessages(ctx context.Context, topicID st
 	for rows.Next() {
 		var m WorktreeSignalMessage
 		var toolUsesRaw, createdRaw string
-		if err := rows.Scan(&m.AgentID, &m.Content, &toolUsesRaw, &createdRaw); err != nil {
+		if err := rows.Scan(&m.AgentID, &toolUsesRaw, &createdRaw); err != nil {
 			return nil, err
 		}
 		m.CreatedAt = parseStoreTime(createdRaw)

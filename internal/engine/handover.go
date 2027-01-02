@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -19,6 +20,8 @@ type remoteSlot struct {
 	messageID       string
 	channel         store.MessageChannel
 	returnToAgentID string
+	cwd             string
+	recentPaths     []string
 	delegated       bool
 	client          *handoff.BridgeClient
 	done            chan struct{}
@@ -58,6 +61,7 @@ func (e *Engine) localActiveSlotsLocked() []handoff.ActiveSlot {
 				MessageID:       s.activeMsgID,
 				Channel:         string(s.effectiveChannel()),
 				ReturnToAgentID: s.activeReturnTo,
+				RecentPaths:     slices.Clone(s.recentPaths),
 			})
 		}
 	}
@@ -135,6 +139,7 @@ func (e *Engine) SnapshotHandover() ([]handoff.ActiveSlot, []handoff.UpstreamBri
 				MessageID:       rs.messageID,
 				Channel:         string(normalizeChannel(rs.channel)),
 				ReturnToAgentID: rs.returnToAgentID,
+				RecentPaths:     slices.Clone(rs.recentPaths),
 			})
 		}
 		if len(slots) == 0 {

@@ -2,13 +2,17 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/meow-club/clowder-ai-air/internal/handoff"
+	"github.com/meow-club/clowder-ai-air/internal/procutil"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
@@ -285,13 +289,17 @@ func TestEventAndScheduleRoutingUseSlimHistory(t *testing.T) {
 
 // TestWorktreeHistoricalSignalsBoundedToRecentWindow verifies mergeHistoricalWorktreeSignals
 // reads only the newest maxHistoryMsgsPerScan messages instead of loading full history, while
-// still extracting paths from tool input and content inside that window.
+// counting only what agents did (tool input) inside that window, and that turns still draining
+// in a predecessor after a hot handover stay live.
 func TestWorktreeHistoricalSignalsBoundedToRecentWindow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	eng, st := setupTestEngine(t, nil)
 
-	root := t.TempDir()
+	root, err := procutil.EvalPath(t.TempDir())
+	if err != nil {
+		t.Fatalf("EvalPath: %v", err)
+	}
 	projDir := filepath.Join(root, "repo")
 	otherDir := filepath.Join(root, "other")
 	olderWT := filepath.Join(root, "repo-old-worktree")
@@ -322,7 +330,7 @@ func TestWorktreeHistoricalSignalsBoundedToRecentWindow(t *testing.T) {
 	// Old message (outside the newest 16) references an old worktree; recent one references the new worktree.
 	if _, err := st.CreateMessage(ctx, store.Message{
 		TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderAgent, AgentID: "claude",
-		Content: "cd \"" + olderWT + "\" && go test ./...", Status: store.StatusComplete,
+		ToolEvents: []store.ToolEvent{{ID: "u0", Type: "tool_use", ToolName: "Bash", Input: "cd \"" + olderWT + "\" && go test ./..."}}, Status: store.StatusComplete,
 	}); err != nil {
 		t.Fatalf("seed old msg: %v", err)
 	}
@@ -336,8 +344,9 @@ func TestWorktreeHistoricalSignalsBoundedToRecentWindow(t *testing.T) {
 	}
 	if _, err := st.CreateMessage(ctx, store.Message{
 		TopicID: tp.ID, Channel: store.ChannelPublic, SenderType: store.SenderAgent, AgentID: "claude",
-		Content: "cd \"" + newerWT + "\" && go test ./...", Thinking: "ignored thinking", Status: store.StatusComplete,
+		Content: "mentions " + olderWT, Thinking: "ignored thinking", Status: store.StatusStreaming,
 		ToolEvents: []store.ToolEvent{
+			{ID: "u1", Type: "tool_use", ToolName: "Bash", Input: "git worktree add \"" + newerWT + "\" -b fix/x main"},
 			{ID: "r1", Type: "tool_result", ToolName: "Edit", Output: filepath.Join(otherDir, "ignored.go")},
 		},
 	}); err != nil {
@@ -360,16 +369,23 @@ func TestWorktreeHistoricalSignalsBoundedToRecentWindow(t *testing.T) {
 	if err != nil || len(sigs) != 1 || sigs[0].TopicID != tp.ID {
 		t.Fatalf("expected 1 active topic signal, got %+v err=%v", sigs, err)
 	}
-	hasNewer := false
-	for _, p := range sigs[0].Paths {
-		if p == newerWT {
-			hasNewer = true
-		}
-		if p == olderWT || p == filepath.Join(otherDir, "ignored.go") {
-			t.Fatalf("unexpected leaked path %q in %v", p, sigs[0].Paths)
-		}
+	if sigs[0].Working || len(sigs[0].Uses) != 1 || !slices.Equal(sigs[0].Uses[0].Created, []string{newerWT}) {
+		t.Fatalf("expected only the newer worktree creation, got %+v", sigs[0])
 	}
-	if !hasNewer {
-		t.Fatalf("expected newer worktree path in signal paths, got %v", sigs[0].Paths)
+
+	// Both what it touched before the handover and what it touches after this inspection began count.
+	eng.AttachUpstreams(ctx, []handoff.UpstreamBridge{{ActiveSlots: []handoff.ActiveSlot{{TopicID: tp.ID, AgentID: "claude", MessageID: "m", RecentPaths: []string{olderWT}}}}})
+	event, _ := json.Marshal(map[string]any{"messageId": "m", "agentId": "claude", "event": store.ToolEvent{ID: "u2", Type: "tool_use", Input: "git -C ../repo-new-worktree status"}})
+	eng.handleBridgeEvent(eng.handover.upstreams[0], handoff.BridgeEvent{Kind: "sse", TopicID: tp.ID, EventType: "tool_event", EventData: event})
+	sigs, err = withHist()
+	if err != nil || len(sigs) != 1 || !sigs[0].Working || len(sigs[0].Uses) != 1 || !slices.Equal(sigs[0].Paths, []string{olderWT, newerWT}) {
+		t.Fatalf("expected the draining turn to stay live in its worktree, got %+v err=%v", sigs, err)
+	}
+	eng.mu.Lock()
+	eng.slots[slotKey{topicID: tp.ID, agentID: "claude"}] = &agentSlot{busy: true, recentPaths: []string{otherDir}}
+	eng.mu.Unlock()
+	sigs, err = withHist()
+	if err != nil || len(sigs) != 1 || !slices.Equal(sigs[0].Paths, []string{olderWT, newerWT, otherDir}) {
+		t.Fatalf("expected local and draining turns to both count, got %+v err=%v", sigs, err)
 	}
 }

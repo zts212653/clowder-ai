@@ -21,7 +21,7 @@ const (
 )
 
 // WorktreeAgentSignal captures either a live active agent or a recent historical agent
-// associated with a topic, together with paths/text hints used to attribute worktrees.
+// associated with a topic, together with the paths used to attribute worktrees.
 type WorktreeAgentSignal struct {
 	TopicID     string
 	TopicTitle  string
@@ -30,9 +30,16 @@ type WorktreeAgentSignal struct {
 	Adapter     string
 	Working     bool
 	Activity    string
-	Paths       []string
-	TextHints   []string
+	Roots       []string      // The topic's own project paths, set for live agents only.
+	Paths       []string      // Touched in the running turn: keeps a worktree from being removed, never claims it.
+	Uses        []WorktreeUse // Recent tool calls, oldest first. Counting them tells real work from a glance.
 	UpdatedAt   time.Time
+}
+
+// WorktreeUse is one tool call that named any path.
+type WorktreeUse struct {
+	Paths   []string
+	Created []string // `git worktree add` targets.
 }
 
 type worktreeSigKey struct {
@@ -41,17 +48,17 @@ type worktreeSigKey struct {
 }
 
 type rawLiveWorktreeSlot struct {
-	topicID   string
-	agentID   string
-	activity  string
-	paths     []string
-	startedAt time.Time
+	topicID  string
+	agentID  string
+	activity string
+	paths    []string
 }
 
 var (
-	reShellCD         = regexp.MustCompile(`(?m)(?:^|[;&|]\s*)cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))`)
-	reGitDashC        = regexp.MustCompile(`\bgit\s+-C\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))`)
-	reGitWorktreeAdd  = regexp.MustCompile(`\bgit\s+worktree\s+add\s+(?:(?:-b|-B)\s+\S+\s+)?(?:"([^"]+)"|'([^']+)'|([^\s;&|-][^\s;&|]*))`)
+	reShellCD  = regexp.MustCompile(`(?m)(?:^|[;&|]\s*)cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))`)
+	reGitDashC = regexp.MustCompile(`\bgit\s+-C\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))`)
+	// Anchored where a shell starts a command, so quoting or printing the text does not count.
+	reGitWorktreeAdd  = regexp.MustCompile(`(?m)(?:^|[;&|(]|\s-l?c\s+["'])\s*git\s+(?:-C\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s+)?worktree\s+add\s+(?:-[bB]\s+\S+\s+|-\S+\s+)*(?:"([^"]+)"|'([^']+)'|([^\s;&|"'-][^\s;&|"']*))`)
 	reAbsPathToken    = regexp.MustCompile(`(?:^|[\s"'(=:\x60])(/[^\s"'<>|;&,\x60\)\]]+)`)
 	reWinAbsPathToken = regexp.MustCompile(`(?:^|[\s"'(\x60=])([A-Za-z]:[\\/][^\s"'<>|;&,\x60\)\]]+)`)
 	reParentPathToken = regexp.MustCompile(`(?:^|[\s"'(=:\x60])(\.\.[\\/][^\s"'<>|;&,\x60\)\]]+)`)
@@ -105,6 +112,14 @@ func resolveCandidatePath(raw, cwd string) string {
 	return ""
 }
 
+// resolveCommandPath also accepts bare relative paths, for arguments known to be paths.
+func resolveCommandPath(raw, cwd string) string {
+	if !filepath.IsAbs(raw) {
+		raw = "./" + raw
+	}
+	return resolveCandidatePath(raw, cwd)
+}
+
 func extractPathsFromCommand(cmdText, cwd string) []string {
 	cmdText = strings.TrimSpace(cmdText)
 	if cmdText == "" || (!strings.ContainsAny(cmdText, `/\`) && !strings.Contains(cmdText, "..")) {
@@ -128,21 +143,22 @@ func extractPathsFromCommand(cmdText, cwd string) []string {
 	}
 	extractMatches(reShellCD)
 	extractMatches(reGitDashC)
-	extractMatches(reGitWorktreeAdd)
 	extractMatches(reParentPathToken)
 	extractMatches(reWinAbsPathToken)
 	extractMatches(reAbsPathToken)
 	return out
 }
 
-func extractPathsFromToolInput(toolName, rawInput, cwd string) []string {
+// extractPathsFromToolInput returns the paths a tool call named and the worktrees its command created.
+func extractPathsFromToolInput(rawInput, cwd string) (paths, created []string) {
 	raw := strings.TrimSpace(rawInput)
 	if raw == "" {
-		return nil
+		return nil, nil
 	}
-	var out []string
+	commands := []string{raw} // Plain command or path unless the input is JSON.
 	var obj map[string]any
 	if err := json.Unmarshal([]byte(raw), &obj); err == nil {
+		commands = nil
 		for _, k := range []string{
 			"file_path", "path", "filepath", "file", "target_file",
 			"workdir", "cwd", "directory", "dir",
@@ -150,19 +166,33 @@ func extractPathsFromToolInput(toolName, rawInput, cwd string) []string {
 		} {
 			if v, ok := obj[k].(string); ok {
 				if p := resolveCandidatePath(v, cwd); p != "" {
-					out = appendRecentPaths(out, []string{p}, 0)
+					paths = appendRecentPaths(paths, []string{p}, 0)
 				}
 			}
 		}
 		for _, k := range []string{"command", "cmd", "CommandLine", "script"} {
-			if v, ok := obj[k].(string); ok && strings.TrimSpace(v) != "" {
-				out = appendRecentPaths(out, extractPathsFromCommand(v, cwd), 0)
+			if v, ok := obj[k].(string); ok {
+				commands = append(commands, v)
 			}
 		}
-		return out
 	}
-	// Fallback for non-JSON plain command/path inputs.
-	return extractPathsFromCommand(raw, cwd)
+	for _, cmd := range commands {
+		paths = appendRecentPaths(paths, extractPathsFromCommand(cmd, cwd), 0)
+		if !strings.Contains(cmd, "worktree") {
+			continue
+		}
+		for _, m := range reGitWorktreeAdd.FindAllStringSubmatch(cmd, -1) {
+			base := cwd
+			if dir := m[1] + m[2] + m[3]; dir != "" {
+				base = resolveCommandPath(dir, cwd)
+			}
+			if p := resolveCommandPath(m[4]+m[5]+m[6], base); p != "" {
+				created = append(created, p)
+				paths = appendRecentPaths(paths, []string{p}, 0)
+			}
+		}
+	}
+	return paths, created
 }
 
 // PrepareWorktreeSignals reads history once per request when includeHistory is true.
@@ -213,8 +243,7 @@ func (e *Engine) PrepareWorktreeSignals(ctx context.Context, projectRoots []stri
 		}
 		for key, old := range history {
 			if live := signalsByKey[key]; live != nil {
-				live.Paths = appendRecentPaths(old.Paths, live.Paths, maxRecentPathsPerSlot*2)
-				live.TextHints = old.TextHints
+				live.Uses = old.Uses
 			} else {
 				signalsByKey[key] = old
 			}
@@ -296,20 +325,7 @@ func (e *Engine) collectLiveWorktreeSignals(
 	ensureAgentMap func() (map[string]store.Agent, error),
 	signalsByKey map[worktreeSigKey]*WorktreeAgentSignal,
 ) error {
-	var liveSlots []rawLiveWorktreeSlot
-	e.forEachBusySlot(func(k slotKey, s *agentSlot) {
-		var pathsCopy []string
-		if len(s.recentPaths) > 0 {
-			pathsCopy = append([]string(nil), s.recentPaths...)
-		}
-		liveSlots = append(liveSlots, rawLiveWorktreeSlot{
-			topicID:   k.topicID,
-			agentID:   k.agentID,
-			activity:  s.lastActivity,
-			paths:     pathsCopy,
-			startedAt: s.startedAt,
-		})
-	})
+	liveSlots := e.liveWorktreeSlots()
 	if len(liveSlots) == 0 {
 		return nil
 	}
@@ -347,11 +363,10 @@ func (e *Engine) collectLiveWorktreeSignals(
 		if displayName == "" {
 			displayName = ls.agentID
 		}
-		paths := append([]string(nil), ls.paths...)
-		// Include the topic's own mounted project path as lowest-priority fallback.
+		var roots []string
 		for _, p := range tp.Projects {
 			if cp := cleanProjectPath(p.Path); cp != "" {
-				paths = append([]string{cp}, paths...)
+				roots = append(roots, cp)
 			}
 		}
 		signalsByKey[worktreeSigKey{topicID: ls.topicID, agentID: ls.agentID}] = &WorktreeAgentSignal{
@@ -362,7 +377,8 @@ func (e *Engine) collectLiveWorktreeSignals(
 			Adapter:     ag.Adapter,
 			Working:     true,
 			Activity:    ls.activity,
-			Paths:       paths,
+			Roots:       roots,
+			Paths:       ls.paths,
 			UpdatedAt:   time.Now().UTC(),
 		}
 	}
@@ -406,16 +422,6 @@ func mergeMessageWorktreeSignal(
 	if m.AgentID == "" {
 		return
 	}
-	var msgPaths []string
-	for _, te := range m.ToolUses {
-		if te.Input != "" {
-			msgPaths = appendRecentPaths(msgPaths, extractPathsFromToolInput(te.ToolName, te.Input, primaryCwd), maxRecentPathsPerSlot)
-		}
-	}
-	if contentPaths := extractPathsFromCommand(m.Content, primaryCwd); len(contentPaths) > 0 {
-		msgPaths = appendRecentPaths(msgPaths, contentPaths, maxRecentPathsPerSlot)
-	}
-
 	key := worktreeSigKey{topicID: tp.ID, agentID: m.AgentID}
 	sig, exists := signalsByKey[key]
 	if !exists {
@@ -430,23 +436,13 @@ func mergeMessageWorktreeSignal(
 			AgentID:     m.AgentID,
 			DisplayName: displayName,
 			Adapter:     ag.Adapter,
-			Working:     false,
-			UpdatedAt:   m.CreatedAt,
 		}
 		signalsByKey[key] = sig
 	}
-	if len(msgPaths) > 0 {
-		// Prepend historical paths before live paths so live paths keep highest recency.
-		if sig.Working {
-			sig.Paths = appendRecentPaths(msgPaths, sig.Paths, maxRecentPathsPerSlot*2)
-		} else {
-			sig.Paths = appendRecentPaths(sig.Paths, msgPaths, maxRecentPathsPerSlot)
+	sig.UpdatedAt = m.CreatedAt // Messages arrive oldest first.
+	for _, te := range m.ToolUses {
+		if paths, created := extractPathsFromToolInput(te.Input, primaryCwd); len(paths) > 0 {
+			sig.Uses = append(sig.Uses, WorktreeUse{Paths: paths, Created: created})
 		}
-	}
-	if strings.TrimSpace(m.Content) != "" {
-		sig.TextHints = append(sig.TextHints, truncateRunes(m.Content, 320))
-	}
-	if !sig.Working && m.CreatedAt.After(sig.UpdatedAt) {
-		sig.UpdatedAt = m.CreatedAt
 	}
 }

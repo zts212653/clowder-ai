@@ -358,7 +358,7 @@ func (tr *turnRunner) handleToolUse(st *attemptStreamState, ev runtime.Event) {
 	}
 	evMsgID, rev, stampedTE := tr.seg.appendToolUse(te)
 	actSummary := summarizeToolActivity(ev.ToolName, ev.ToolInput)
-	toolPaths := extractPathsFromToolInput(ev.ToolName, ev.ToolInput, tr.cwd)
+	toolPaths, _ := extractPathsFromToolInput(ev.ToolInput, tr.cwd)
 	tr.e.recordSlotToolCall(tr.slot, nowUTC, actSummary, toolPaths)
 	tr.e.broker.Publish(tr.task.topicID, SSEEvent{
 		Type: "tool_event",
