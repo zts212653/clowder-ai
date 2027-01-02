@@ -14,10 +14,7 @@ func (e *Engine) resolveTurnEffort(ctx context.Context, tp store.Topic, agent st
 	global := strings.TrimSpace(agent.ReasoningEffort)
 	var def string
 	if global == "" {
-		e.hooks.mu.RLock()
-		lookup := e.hooks.turns.defaultEffort
-		e.hooks.mu.RUnlock()
-		if lookup != nil {
+		if lookup := e.defaultEffortLookup(); lookup != nil {
 			def = strings.TrimSpace(lookup(ctx, agent.Adapter, agent.Model))
 		}
 	}
@@ -204,9 +201,7 @@ func (tr *turnRunner) applyBeforeRunHook() {
 		tr.activeRoute = tr.agent.PrimaryRoute()
 		tr.activeAccountID = strings.TrimSpace(tr.activeRoute.AccountID)
 	}
-	e.hooks.mu.RLock()
-	beforeHook := e.hooks.turns.beforeRun
-	e.hooks.mu.RUnlock()
+	beforeHook := e.beforeRunHook()
 	if beforeHook == nil {
 		_ = tr.applyRouteBinding(TurnAccountBinding{}, false)
 		return

@@ -20,12 +20,7 @@ func (e *Engine) resolveUpstreamSlotMessage(ctx context.Context, topicID, agentI
 		return store.Message{}, false, nil
 	}
 	wantCh := normalizeChannel(slotChannel)
-	e.mu.Lock()
-	var localActiveMsgID string
-	if s := e.slots[slotKey{topicID: topicID, agentID: agentID}]; s != nil && s.busy {
-		localActiveMsgID = s.activeMsgID
-	}
-	e.mu.Unlock()
+	localActiveMsgID := e.localActiveMsgID(topicID, agentID)
 
 	if slotMsgID != "" {
 		msg, err := e.store.GetMessage(ctx, slotMsgID)
@@ -137,28 +132,6 @@ func (e *Engine) reconcileCompletedUpstreamSlot(topicID, agentID, msgID string, 
 	}
 }
 
-func (e *Engine) hasActiveOrQueuedTrigger(topicID, triggerMsgID string) bool {
-	if triggerMsgID == "" {
-		return false
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for k, s := range e.slots {
-		if k.topicID != topicID || s == nil {
-			continue
-		}
-		if s.busy && s.activeTriggerID == triggerMsgID {
-			return true
-		}
-		for _, task := range s.queue {
-			if task.trigger.ID == triggerMsgID {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func (e *Engine) isPostCompletionAlreadyFulfilled(ctx context.Context, topicID, speakerID string, reply store.Message) (bool, error) {
 	if e.hasActiveOrQueuedTrigger(topicID, reply.ID) {
 		return true, nil
@@ -206,52 +179,23 @@ func (e *Engine) hasTurnApproval(ctx context.Context, topicID, sourceMsgID strin
 	return false
 }
 
-func (e *Engine) markDelegateSeenLocked(replyMsgID string) bool {
-	if replyMsgID == "" {
-		return true
-	}
-	if e.handover.seenDelegates == nil {
-		e.handover.seenDelegates = map[string]struct{}{}
-	}
-	if _, seen := e.handover.seenDelegates[replyMsgID]; seen {
-		return false
-	}
-	if len(e.handover.seenDelegates) >= 256 {
-		e.handover.seenDelegates = map[string]struct{}{}
-	}
-	e.handover.seenDelegates[replyMsgID] = struct{}{}
-	return true
-}
-
 func (e *Engine) scheduleDelegatedPostCompletion(topicID, speakerID, replyMsgID, returnToAgentID string) bool {
 	if topicID == "" || speakerID == "" || replyMsgID == "" {
 		return false
 	}
-	e.mu.Lock()
-	if e.handover.draining {
-		e.recordDrainedDuringHandoverLocked(topicID, speakerID, replyMsgID, store.ChannelPublic, returnToAgentID, true)
-		onDel := e.handover.onDelegate
-		e.mu.Unlock()
-		if onDel != nil {
-			onDel(topicID, speakerID, replyMsgID, returnToAgentID)
-			return true
-		}
-		return false
+	runLocal, shuttingDown, onDel := e.claimDelegatedPostCompletion(topicID, speakerID, replyMsgID, returnToAgentID)
+	if onDel != nil {
+		onDel(topicID, speakerID, replyMsgID, returnToAgentID)
+		return true
 	}
-	if e.handover.shuttingDown {
-		e.mu.Unlock()
+	if shuttingDown {
 		applog.Warn("engine", "handover.delegate_dropped",
 			"topic", applog.ShortID(topicID), "speaker", speakerID, "reply", applog.ShortID(replyMsgID), "reason", "shutting_down")
 		return false
 	}
-	if !e.markDelegateSeenLocked(replyMsgID) {
-		e.mu.Unlock()
+	if !runLocal {
 		return false
 	}
-	e.trackTaskLocked()
-	e.beginPendingDelegateLocked(topicID)
-	e.mu.Unlock()
-
 	go func() {
 		defer e.finishTask()
 		e.runDelegatedPostCompletion(topicID, speakerID, replyMsgID, returnToAgentID)
@@ -344,27 +288,7 @@ func (e *Engine) tryReconcileParallelWorker(
 	if thenNotify == "" {
 		thenNotify = strings.TrimSpace(parent.AgentID)
 	}
-	e.mu.Lock()
-	if e.handover.draining || e.handover.shuttingDown {
-		e.mu.Unlock()
-		return true, "", nil
-	}
-	if !e.markDelegateSeenLocked("parallel:" + parent.ID) {
-		e.mu.Unlock()
-		return true, "", nil
-	}
-	g := &parallelGroup{
-		triggerID:      parent.ID,
-		topicID:        topicID,
-		thenNotify:     thenNotify,
-		hopDepth:       parent.HopDepth + 1,
-		targets:        targets,
-		outcomes:       outcomes,
-		stopEpoch:      e.slotCoord.topicStopEpoch[topicID],
-		suppressReturn: groupSuppress,
-	}
-	e.finalizeParallelLocked(g)
-	e.mu.Unlock()
+	e.finalizeReconciledParallel(parent.ID, topicID, thenNotify, parent.HopDepth+1, targets, outcomes, groupSuppress)
 	return true, "", nil
 }
 

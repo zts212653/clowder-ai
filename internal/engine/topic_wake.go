@@ -383,10 +383,7 @@ func (e *Engine) ResumeTopicWakes(ctx context.Context) int {
 }
 
 func (e *Engine) topicWakeCanceled(topicID string, stopEpoch uint64) bool {
-	e.mu.Lock()
-	canceled := e.slotCoord.topicStopEpoch[topicID] != stopEpoch
-	e.mu.Unlock()
-	return canceled
+	return e.topicStopEpochValue(topicID) != stopEpoch
 }
 
 func (e *Engine) fireTopicWake(topicID, wakeID string, stopEpoch uint64) {

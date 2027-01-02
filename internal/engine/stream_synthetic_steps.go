@@ -110,14 +110,11 @@ func (tr *turnRunner) handleRetryEvent(st *attemptStreamState, ev runtime.Event)
 			}
 		}
 		tr.closeActiveCLIRetry(st, now, ev.RetrySuccess, detail)
-		tr.e.mu.Lock()
-		tr.slot.lastEventAt = nowUTC
+		act := "重试失败"
 		if ev.RetrySuccess {
-			tr.slot.lastActivity = "重试完成，继续执行"
-		} else {
-			tr.slot.lastActivity = "重试失败"
+			act = "重试完成，继续执行"
 		}
-		tr.e.mu.Unlock()
+		tr.e.updateSlotActivity(tr.slot, nowUTC, act)
 		return
 	}
 
@@ -128,10 +125,7 @@ func (tr *turnRunner) handleRetryEvent(st *attemptStreamState, ev runtime.Event)
 		if detail == "" {
 			detail = retryLabel
 		}
-		tr.e.mu.Lock()
-		tr.slot.lastEventAt = nowUTC
-		tr.slot.lastActivity = retryLabel
-		tr.e.mu.Unlock()
+		tr.e.updateSlotActivity(tr.slot, nowUTC, retryLabel)
 		tr.publishSyntheticStepProgress(st.activeCLIRetryID, "", detail, true, nowUTC)
 		return
 	}
@@ -149,10 +143,7 @@ func (tr *turnRunner) handleRetryEvent(st *attemptStreamState, ev runtime.Event)
 		clipToolProgressTail(strings.TrimSpace(ev.Err), maxToolProgressPreviewBytes, maxToolProgressPreviewLines),
 		now,
 	)
-	tr.e.mu.Lock()
-	tr.slot.lastEventAt = nowUTC
-	tr.slot.lastActivity = retryLabel
-	tr.e.mu.Unlock()
+	tr.e.updateSlotActivity(tr.slot, nowUTC, retryLabel)
 }
 
 func (tr *turnRunner) startActiveCompaction(st *attemptStreamState, ev runtime.Event, now time.Time) {
@@ -194,14 +185,11 @@ func (tr *turnRunner) handleCompactionEvent(st *attemptStreamState, ev runtime.E
 		} else {
 			tr.closeActiveCompaction(st, now, ev.DurationMS, ev.CompactionSuccess, summaryInput, detail)
 		}
-		tr.e.mu.Lock()
-		tr.slot.lastEventAt = nowUTC
+		act := "上下文压缩失败"
 		if ev.CompactionSuccess {
-			tr.slot.lastActivity = "上下文压缩完成，继续执行"
-		} else {
-			tr.slot.lastActivity = "上下文压缩失败"
+			act = "上下文压缩完成，继续执行"
 		}
-		tr.e.mu.Unlock()
+		tr.e.updateSlotActivity(tr.slot, nowUTC, act)
 
 	case "progress":
 		if st.activeCompactionID == "" {
@@ -209,10 +197,7 @@ func (tr *turnRunner) handleCompactionEvent(st *attemptStreamState, ev runtime.E
 		} else if ev.Text != "" {
 			tr.publishSyntheticStepProgress(st.activeCompactionID, "", ev.Text, ev.ToolOutputReplace, nowUTC)
 		}
-		tr.e.mu.Lock()
-		tr.slot.lastEventAt = nowUTC
-		tr.slot.lastActivity = "正在压缩上下文"
-		tr.e.mu.Unlock()
+		tr.e.updateSlotActivity(tr.slot, nowUTC, "正在压缩上下文")
 
 	default: // "start"
 		if st.activeCompactionID == "" {
@@ -227,10 +212,7 @@ func (tr *turnRunner) handleCompactionEvent(st *attemptStreamState, ev runtime.E
 			nextInput := formatCompactionInput(st.activeCompactionTrigger, st.activeCompactionTokens, 0)
 			tr.publishSyntheticStepProgress(st.activeCompactionID, nextInput, strings.TrimSpace(ev.Text), true, nowUTC)
 		}
-		tr.e.mu.Lock()
-		tr.slot.lastEventAt = nowUTC
-		tr.slot.lastActivity = "正在压缩上下文"
-		tr.e.mu.Unlock()
+		tr.e.updateSlotActivity(tr.slot, nowUTC, "正在压缩上下文")
 	}
 }
 

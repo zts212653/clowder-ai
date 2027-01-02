@@ -40,20 +40,6 @@ type EventCheckResult struct {
 // EventCheckRunner executes a pre-flight check command for external event wake gating.
 type EventCheckRunner func(ctx context.Context, req EventCheckRequest) EventCheckResult
 
-// SetEventCheckRunner injects the cross-platform check script executor (backed by internal/scheduler).
-func (e *Engine) SetEventCheckRunner(fn EventCheckRunner) {
-	e.hooks.mu.Lock()
-	e.hooks.eventCheckRunner = fn
-	e.hooks.mu.Unlock()
-}
-
-func (e *Engine) getEventCheckRunner() EventCheckRunner {
-	e.hooks.mu.RLock()
-	fn := e.hooks.eventCheckRunner
-	e.hooks.mu.RUnlock()
-	return fn
-}
-
 func (e *Engine) evaluateWakeConditions(
 	ctx context.Context,
 	tp store.Topic,

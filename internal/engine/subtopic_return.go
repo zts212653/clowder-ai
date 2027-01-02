@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/applog"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
@@ -32,41 +31,11 @@ func subtopicReturnEventMeta(anchorMsgID string) *store.EventMeta {
 	}
 }
 
-func (e *Engine) activePublicStreamingMessageID(topicID string) string {
-	e.mu.Lock()
-	slots := e.activeSlotsLocked()
-	e.mu.Unlock()
-	for _, slot := range slots {
-		if slot.TopicID == topicID && slot.Channel == string(store.ChannelPublic) && slot.MessageID != "" {
-			return slot.MessageID
-		}
-	}
-	return ""
-}
-
-func (e *Engine) isShuttingDownOrPlannedRestart() bool {
-	e.mu.Lock()
-	expired := e.expirePlannedRestartLocked(time.Now().UTC())
-	active := e.handover.shuttingDown || e.plannedRestart.active != nil
-	e.mu.Unlock()
-	if expired {
-		e.deleteExpiredPlannedRestartSetting()
-	}
-	return active
-}
-
 func (e *Engine) canConsumeSpawnReturn(ctx context.Context, tp store.Topic, excludeAgentID string) bool {
 	if tp.Archived || strings.TrimSpace(tp.ReturnTopicID) == "" || strings.TrimSpace(tp.ReturnAgentID) == "" || tp.ReturnTopicID == tp.ID {
 		return false
 	}
-	if e.isShuttingDownOrPlannedRestart() {
-		return false
-	}
-	e.mu.Lock()
-	_, timerPending := e.endless.timers[tp.ID]
-	stillBusy := e.topicHasBusyLocked(tp.ID, excludeAgentID) || timerPending
-	e.mu.Unlock()
-	if stillBusy {
+	if e.isShuttingDownOrPlannedRestart() || e.busyOrEndlessPending(tp.ID, excludeAgentID) {
 		return false
 	}
 	qs, qErr := e.store.GetTopicQueueState(ctx, tp.ID)

@@ -98,9 +98,7 @@ func (e *Engine) reportHandoffFailure(topicID, what string, err error, excludeAg
 func (e *Engine) reportDeliveryFailure(topicID, what string, err error, excludeAgentID string, idleKnown ...bool) string {
 	idle := len(idleKnown) > 0 && idleKnown[0]
 	if len(idleKnown) == 0 {
-		e.mu.Lock()
-		idle = !e.topicHasBusyLocked(topicID, excludeAgentID)
-		e.mu.Unlock()
+		idle = !e.topicHasBusy(topicID, excludeAgentID)
 	}
 	applog.Error("engine", "delivery.failed", "topic", applog.ShortID(topicID), "what", what, "err", err)
 	text := fmt.Sprintf("%s：%v", what, err)
@@ -280,36 +278,6 @@ func (e *Engine) handlePostCompletionWithReturn(topicID string, speaker store.Ag
 	e.settleTopicWhenIdleWithReply(topicID, speaker.ID, "", &reply)
 }
 
-func (e *Engine) topicHasBusyLocked(topicID, excludeAgentID string) bool {
-	if e.slotCoord.pendingParallelFinals[topicID] > 0 || e.handover.pendingDelegates[topicID] > 0 {
-		return true
-	}
-	for k, s := range e.slots {
-		if k.topicID != topicID {
-			continue
-		}
-		if excludeAgentID != "" && k.agentID == excludeAgentID {
-			if len(s.queue) > 0 {
-				return true
-			}
-			continue
-		}
-		if s.busy || len(s.queue) > 0 {
-			return true
-		}
-	}
-	for k, list := range e.remoteSlots {
-		if k.topicID != topicID || len(list) == 0 {
-			continue
-		}
-		if excludeAgentID != "" && k.agentID == excludeAgentID {
-			continue
-		}
-		return true
-	}
-	return false
-}
-
 // settleWorkingTopicIfIdle runs as a safety net when the last slot for a topic drains
 // (preventing a parallel sibling race where both slots see each other busy before
 // returning to drainSlot). It only transitions if the topic is still in `working`.
@@ -325,13 +293,6 @@ func (e *Engine) settleInterruptedDM(tp store.Topic, agentID string) {
 			e.maybeNotifySpawnReturnOnIdle(ctx, updated, agentID, nil)
 		}
 	}
-}
-
-func (e *Engine) busyOrEndlessPending(topicID, excludeAgentID string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	_, timerPending := e.endless.timers[topicID]
-	return e.topicHasBusyLocked(topicID, excludeAgentID) || timerPending
 }
 
 // settleWorkingTopicIfIdleExcluding settles a `working` topic once no slot other than
@@ -384,11 +345,7 @@ func (e *Engine) settleTopicWhenIdle(topicID, finishingAgentID, fallbackNote str
 }
 
 func (e *Engine) settleTopicWhenIdleWithReply(topicID, finishingAgentID, fallbackNote string, replyHint *store.Message) {
-	e.mu.Lock()
-	draining := e.handover.draining
-	onDel := e.handover.onDelegate
-	otherBusy := e.topicHasBusyLocked(topicID, finishingAgentID)
-	e.mu.Unlock()
+	draining, onDel, otherBusy := e.handoverDelegateState(topicID, finishingAgentID)
 	if draining {
 		if !otherBusy && onDel != nil && replyHint != nil && replyHint.ID != "" {
 			onDel(topicID, finishingAgentID, replyHint.ID, "")

@@ -161,18 +161,12 @@ func (e *Engine) executeTask(ctx context.Context, slot *agentSlot, task queuedTa
 		}
 	}()
 
-	tr := &turnRunner{
-		e:        e,
-		ctx:      ctx,
-		slot:     slot,
-		task:     task,
-		errPhase: "执行出错",
+	tr, ok := newTurnRunner(e, ctx, slot, task)
+	if !ok {
+		return
 	}
 	defer tr.runCleanups()
 
-	if !tr.prepare() {
-		return
-	}
 	if store.IsGroupTopicExternalKey(tr.tp.ExternalKey) && tr.channel != store.ChannelDM {
 		stopGroupWorking := e.startGroupTurnWorking(tr.task.topicID, tr.agent)
 		tr.addCleanup(stopGroupWorking)
@@ -192,19 +186,15 @@ func (e *Engine) executeTask(ctx context.Context, slot *agentSlot, task queuedTa
 	return tr.finalize()
 }
 
-func (tr *turnRunner) prepare() bool {
-	e := tr.e
-	ctx := tr.ctx
-	task := tr.task
-
+func newTurnRunner(e *Engine, ctx context.Context, slot *agentSlot, task queuedTask) (*turnRunner, bool) {
 	agent, err := e.store.GetResolvedAgent(ctx, task.agentID)
 	if err != nil {
 		e.updateTopicStatus(task.topicID, store.TopicError, fmt.Sprintf("未找到成员 %q", task.agentID))
-		return false
+		return nil, false
 	}
 	tp, err := e.store.GetTopic(ctx, task.topicID)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	runner, err := e.runners.Get(agent.Adapter)
 	if err != nil {
@@ -217,7 +207,7 @@ func (tr *turnRunner) prepare() bool {
 	}
 	if err != nil {
 		e.updateTopicStatus(task.topicID, store.TopicError, err.Error())
-		return false
+		return nil, false
 	}
 
 	allAgents, _ := e.listResolvedAgents(ctx)
@@ -228,57 +218,52 @@ func (tr *turnRunner) prepare() bool {
 
 	sess, _ := e.store.GetAgentSession(ctx, task.topicID, agent.ID)
 	apiURL, binPath, dataPath := e.getCLIEnv()
-	tr.apiURL = apiURL
-	tr.binPath = binPath
-	tr.dataPath = dataPath
-
 	turnLocale := e.resolvedLocale(ctx)
-	sysPrompt, commonsSchema, compCtx, compLive, fallbackInstr, lineage := tr.buildTurnSystemPrompt(agent, tp, allAgents, apiURL, dataPath, turnLocale)
+
 	var concurrentPeers []ConcurrentPeerHint
 	if apiURL != "" {
 		concurrentPeers = e.SameProjectActivePeers(ctx, tp, agentNames)
 	}
 	exhaustedPeers := CollectExhaustedPeerHints(agent.ID, allAgents, turnLocale)
-
 	spec, _ := runtime.FindSpec(agent.Adapter)
+	primaryRoute := agent.PrimaryRoute()
 
-	tr.primaryAgent = agent
-	tr.activeRoute = agent.PrimaryRoute()
-	tr.activeRouteIdx = 0
-	tr.activeAccountID = strings.TrimSpace(tr.activeRoute.AccountID)
-	tr.agent = agent
-	tr.tp = tp
-	tr.runner = runner
-	tr.allAgents = allAgents
-	tr.agentNames = agentNames
+	tr := &turnRunner{
+		e:                    e,
+		ctx:                  ctx,
+		slot:                 slot,
+		task:                 task,
+		errPhase:             "执行出错",
+		apiURL:               apiURL,
+		binPath:              binPath,
+		dataPath:             dataPath,
+		primaryAgent:         agent,
+		activeRoute:          primaryRoute,
+		activeRouteIdx:       0,
+		activeAccountID:      strings.TrimSpace(primaryRoute.AccountID),
+		agent:                agent,
+		tp:                   tp,
+		runner:               runner,
+		allAgents:            allAgents,
+		agentNames:           agentNames,
+		sess:                 sess,
+		sessLastEffort:       sess.LastEffort,
+		sessLastContextHash:  sess.LastContextHash,
+		turnLocale:           turnLocale,
+		concurrentPeers:      concurrentPeers,
+		exhaustedPeers:       exhaustedPeers,
+		spec:                 spec,
+		channel:              normalizeChannel(task.replyChannel),
+		requestedModel:       strings.TrimSpace(agent.Model),
+		retryDelays:          e.getTransientRetryDelays(),
+		rateLimitRetryDelays: e.getRateLimitRetryDelays(),
+	}
 
 	// Defer setting slot.activeAdapter/activeAccountID until applyBeforeRunHook binds the
 	// actual route so same-model balancing never counts this turn against route[0] prematurely.
-	tr.addCleanup(func() {
-		e.mu.Lock()
-		tr.slot.activeAdapter = ""
-		tr.slot.activeAccountID = ""
-		e.mu.Unlock()
-	})
-	tr.sess = sess
-	tr.sessLastEffort = sess.LastEffort
-	tr.sessLastContextHash = sess.LastContextHash
-	tr.turnLocale = turnLocale
-	tr.sysPrompt = sysPrompt
-	tr.commonsSchema = commonsSchema
-	tr.compCtx = compCtx
-	tr.compLive = compLive
-	tr.fallbackInstr = fallbackInstr
-	tr.lineage = lineage
-	tr.concurrentPeers = concurrentPeers
-	tr.exhaustedPeers = exhaustedPeers
-	tr.spec = spec
-	tr.channel = normalizeChannel(task.replyChannel)
+	tr.addCleanup(func() { e.setSlotActiveRoute(tr.slot, "", "") })
+	tr.sysPrompt, tr.commonsSchema, tr.compCtx, tr.compLive, tr.fallbackInstr, tr.lineage = tr.buildTurnSystemPrompt(agent, tp, allAgents, apiURL, dataPath, turnLocale)
 	tr.initFreshLoopTurn(tp, agent.ID, sess.CLISessionID)
-	tr.requestedModel = strings.TrimSpace(agent.Model)
-	tr.retryDelays = e.getTransientRetryDelays()
-	tr.rateLimitRetryDelays = e.getRateLimitRetryDelays()
-
 	tr.promptRes, tr.seenAtStart = tr.preparePrompt(tr.requestedSessID)
 
 	if len(tp.Projects) > 0 {
@@ -299,7 +284,7 @@ func (tr *turnRunner) prepare() bool {
 	if len(tp.Projects) == 0 {
 		tr.cwd, tr.cwdErr = tr.slot.scratchDir, err
 	}
-	return true
+	return tr, true
 }
 
 func (tr *turnRunner) buildTurnSystemPrompt(
@@ -530,9 +515,7 @@ func (tr *turnRunner) createMessageAndPrepareEnv() (store.Message, bool) {
 		return store.Message{}, false
 	}
 
-	e.mu.Lock()
-	initStartedAt := tr.slot.startedAt
-	e.mu.Unlock()
+	initStartedAt, _ := e.updateSlotActivity(tr.slot, time.Time{}, "")
 	workingData := map[string]any{"agentId": tr.agent.ID, "status": "working", "messageId": msg.ID}
 	if !initStartedAt.IsZero() {
 		workingData["startedAt"] = initStartedAt.Format(time.RFC3339Nano)
@@ -607,10 +590,7 @@ func (tr *turnRunner) startStreaming(msg store.Message) {
 	e := tr.e
 	sb := e.registerStream(tr.task.topicID, msg.ID)
 	tr.seg = newRunSegment(e, tr.slot, tr.task, msg, tr.channel, sb)
-	e.mu.Lock()
-	tr.slot.activeMsgID = msg.ID
-	tr.slot.activeSeg = tr.seg
-	e.mu.Unlock()
+	e.bindSlotSegment(tr.slot, msg.ID, tr.seg)
 
 	tr.stopFlush = make(chan struct{})
 	tr.flushDone = make(chan struct{})
@@ -636,11 +616,7 @@ func (tr *turnRunner) stopStreaming() {
 		return
 	}
 	tr.e.unregisterStream(tr.seg.currentMsgID())
-	tr.e.mu.Lock()
-	if tr.slot.activeSeg == tr.seg {
-		tr.slot.activeSeg = nil
-	}
-	tr.e.mu.Unlock()
+	tr.e.clearSlotSegment(tr.slot, tr.seg)
 }
 
 func (tr *turnRunner) resetPrompt() {
@@ -738,10 +714,10 @@ func (tr *turnRunner) runAttempts() {
 			break
 		}
 
-		tr.bindActiveHandle(handle)
+		tr.e.bindSlotHandle(tr.slot, handle)
 		attemptUsage, stall := tr.consumeAttemptEvents(handle, tr.attempt, attemptCancel)
 		attemptCancel()
-		tr.clearActiveHandle(handle)
+		tr.e.clearSlotHandle(tr.slot, handle)
 		tr.mergeUsage(attemptUsage)
 
 		if tr.ctx.Err() != nil {
@@ -775,19 +751,4 @@ func (tr *turnRunner) runAttempts() {
 		tr.finalCls = cls
 		break
 	}
-}
-
-func (tr *turnRunner) bindActiveHandle(handle runtime.RunHandle) {
-	tr.e.mu.Lock()
-	tr.slot.handle = handle
-	tr.slot.closeHandleReadyLocked()
-	tr.e.mu.Unlock()
-}
-
-func (tr *turnRunner) clearActiveHandle(handle runtime.RunHandle) {
-	tr.e.mu.Lock()
-	if tr.slot.handle == handle {
-		tr.slot.handle = nil
-	}
-	tr.e.mu.Unlock()
 }

@@ -30,14 +30,7 @@ func (e *Engine) SendPeerDM(ctx context.Context, in PeerDMInput) (PeerDMResult, 
 	}
 
 	// Record that the sender actively sent a DM to (toTopic, toID) during this turn so we don't duplicate on turn end.
-	e.mu.Lock()
-	if s := e.slots[slotKey{topicID: fromTopic.ID, agentID: fromAgent.ID}]; s != nil && s.busy {
-		if s.dmSentTargets == nil {
-			s.dmSentTargets = map[slotKey]bool{}
-		}
-		s.dmSentTargets[slotKey{topicID: toTopic.ID, agentID: toAgent.ID}] = true
-	}
-	e.mu.Unlock()
+	e.recordSenderDMTarget(fromTopic.ID, fromAgent.ID, toTopic.ID, toAgent.ID)
 
 	return e.deliverPeerDM(ctx, fromTopic, toTopic, fromAgent, toAgent, content, isCrossTopic)
 }
@@ -244,16 +237,6 @@ func formatPeerDMSteerText(loc i18n.Locale, fromAgent store.Agent, fromTopic sto
 	)
 }
 
-func (e *Engine) isAgentInActiveDMTurn(topicID, agentID string) bool {
-	if strings.TrimSpace(agentID) == "" {
-		return false
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	s := e.slots[slotKey{topicID: topicID, agentID: strings.TrimSpace(agentID)}]
-	return s != nil && s.busy && s.effectiveChannel() == store.ChannelDM
-}
-
 func (e *Engine) resumePlannedDM(ctx context.Context, turn PlannedRestartTurn, src *store.Message, name string, created map[string]bool) bool {
 	// A second exit may precede creation of the private reply. Reuse only a
 	// trigger addressed to this exact slot, preserving one-way reply semantics.
@@ -326,15 +309,6 @@ func (s *agentSlot) isCrossTopicDM() bool {
 	return s.lastCrossTopicDM
 }
 
-func (e *Engine) hasActiveCrossTopicDMLocked(topicID string) bool {
-	for k, s := range e.slots {
-		if k.topicID == topicID && s.busy && s.isCrossTopicDM() {
-			return true
-		}
-	}
-	return false
-}
-
 func applyTopicRuntimeProjection(tp *store.Topic, activePublic []string, hasCrossDM bool) {
 	tp.ActiveAgentIDs = activePublic
 	if !tp.Archived && tp.Status != store.TopicWorking && hasCrossDM {
@@ -362,15 +336,7 @@ func (e *Engine) ProjectTopicViews(topics []store.Topic) {
 	if e == nil || len(topics) == 0 {
 		return
 	}
-	e.mu.Lock()
-	publicByTopic := e.activeAgentsByTopicLocked(true)
-	crossDMByTopic := map[string]bool{}
-	for k, s := range e.slots {
-		if s.busy && s.isCrossTopicDM() {
-			crossDMByTopic[k.topicID] = true
-		}
-	}
-	e.mu.Unlock()
+	publicByTopic, crossDMByTopic := e.projectTopicRuntimeMaps()
 
 	for i := range topics {
 		tid := topics[i].ID

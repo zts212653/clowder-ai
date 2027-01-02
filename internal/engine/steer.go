@@ -512,7 +512,7 @@ func (e *Engine) runningLocked() map[string]*RunningTopic {
 			members[slot.AgentID] = slot.Channel
 		}
 	}
-	for id := range e.endless.timers {
+	for _, id := range e.endlessWaitingTopicIDsLocked() {
 		topic(id).Waiting = true
 	}
 	return out

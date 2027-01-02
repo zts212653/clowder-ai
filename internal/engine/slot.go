@@ -527,7 +527,7 @@ func (e *Engine) enqueue(task queuedTask) error {
 		e.mu.Unlock()
 		return context.Canceled
 	}
-	if task.endlessRound > 0 && (e.endless.cancelEpoch[task.topicID] != task.endlessEpoch || e.endless.timers[task.topicID].id != task.endlessTimerID) {
+	if task.endlessRound > 0 && !e.matchesEndlessTimerLocked(task.topicID, task.endlessEpoch, task.endlessTimerID) {
 		e.mu.Unlock()
 		return context.Canceled
 	}
