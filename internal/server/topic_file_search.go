@@ -44,31 +44,33 @@ type topicFileSearchHit struct {
 	score       int
 }
 
-func (s *Server) handleSearchTopicFiles(w http.ResponseWriter, r *http.Request) {
-	topicID := strings.TrimSpace(r.PathValue("id"))
-	tp, err := s.store.GetTopic(r.Context(), topicID)
-	if err != nil {
-		writeErrOrNotFound(w, http.StatusInternalServerError, err)
-		return
-	}
-
-	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-	limit := defaultFileSearchCap
-	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
-		if n, convErr := strconv.Atoi(raw); convErr == nil && n > 0 {
-			limit = n
+func handleSearchTopicFiles(st *store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		topicID := strings.TrimSpace(r.PathValue("id"))
+		tp, err := st.GetTopic(r.Context(), topicID)
+		if err != nil {
+			writeErrOrNotFound(w, http.StatusInternalServerError, err)
+			return
 		}
-	}
-	if limit > maxFileSearchCap {
-		limit = maxFileSearchCap
-	}
-	if len(tp.Projects) == 0 {
-		writeJSON(w, http.StatusOK, map[string]any{"files": []topicFileSearchHit{}})
-		return
-	}
 
-	hits := searchTopicProjectFiles(tp.Projects, q, limit)
-	writeJSON(w, http.StatusOK, map[string]any{"files": hits})
+		q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+		limit := defaultFileSearchCap
+		if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+			if n, convErr := strconv.Atoi(raw); convErr == nil && n > 0 {
+				limit = n
+			}
+		}
+		if limit > maxFileSearchCap {
+			limit = maxFileSearchCap
+		}
+		if len(tp.Projects) == 0 {
+			writeJSON(w, http.StatusOK, map[string]any{"files": []topicFileSearchHit{}})
+			return
+		}
+
+		hits := searchTopicProjectFiles(tp.Projects, q, limit)
+		writeJSON(w, http.StatusOK, map[string]any{"files": hits})
+	}
 }
 
 func searchTopicProjectFiles(projects []store.Project, q string, limit int) []topicFileSearchHit {

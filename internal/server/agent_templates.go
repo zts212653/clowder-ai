@@ -272,34 +272,36 @@ func buildAgentTemplatesCatalog(style store.UIStyle, loc i18n.Locale) AgentTempl
 	}
 }
 
-func (s *Server) handleGetAgentTemplates(w http.ResponseWriter, r *http.Request) {
-	style, _ := s.store.GetUIStyle(r.Context())
-	loc := s.store.GetResolvedLocale(r.Context())
+func handleGetAgentTemplates(st *store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		style, _ := st.GetUIStyle(r.Context())
+		loc := st.GetResolvedLocale(r.Context())
 
-	if rawStyle := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("style"))); rawStyle != "" {
-		switch rawStyle {
-		case string(store.UIStyleMinimal):
-			style = store.UIStyleMinimal
-		case string(store.UIStyleCatCafe):
-			style = store.UIStyleCatCafe
-		default:
-			writeErr(w, http.StatusBadRequest, errInvalidTemplateParam("style"))
-			return
+		if rawStyle := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("style"))); rawStyle != "" {
+			switch rawStyle {
+			case string(store.UIStyleMinimal):
+				style = store.UIStyleMinimal
+			case string(store.UIStyleCatCafe):
+				style = store.UIStyleCatCafe
+			default:
+				writeErr(w, http.StatusBadRequest, errInvalidTemplateParam("style"))
+				return
+			}
 		}
-	}
-	if rawLoc := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("locale"))); rawLoc != "" {
-		switch rawLoc {
-		case "zh", "zh-cn", "zh-sg", "zh-tw", "zh-hk":
-			loc = i18n.LocaleZhCN
-		case "en", "en-us", "en-gb", "en-au", "en-ca":
-			loc = i18n.LocaleEn
-		default:
-			writeErr(w, http.StatusBadRequest, errInvalidTemplateParam("locale"))
-			return
+		if rawLoc := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("locale"))); rawLoc != "" {
+			switch rawLoc {
+			case "zh", "zh-cn", "zh-sg", "zh-tw", "zh-hk":
+				loc = i18n.LocaleZhCN
+			case "en", "en-us", "en-gb", "en-au", "en-ca":
+				loc = i18n.LocaleEn
+			default:
+				writeErr(w, http.StatusBadRequest, errInvalidTemplateParam("locale"))
+				return
+			}
 		}
-	}
 
-	writeJSON(w, http.StatusOK, buildAgentTemplatesCatalog(style, loc))
+		writeJSON(w, http.StatusOK, buildAgentTemplatesCatalog(style, loc))
+	}
 }
 
 type invalidTemplateParamError string
