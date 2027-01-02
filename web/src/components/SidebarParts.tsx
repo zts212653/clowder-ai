@@ -18,7 +18,7 @@ import { SidebarTopicRow, type SidebarRowContext } from "./sidebar/SidebarTopicR
 import { SidebarUnitsList } from "./sidebar/SidebarUnitsList";
 import type { useSidebarState } from "./sidebar/useSidebarState";
 import { useSidebarOverlayScroll } from "./sidebar/useSidebarViewMenu";
-import { SidebarViewMenu, getSortLabel } from "./SidebarViewMenu";
+import { SidebarViewMenu } from "./SidebarViewMenu";
 import {
   TopicContextMenu,
   type TopicContextMenuState,
@@ -269,8 +269,7 @@ export function SidebarMainSection({
   manual: TopicGroupsManual;
   rowCtx: SidebarRowContext;
 }) {
-  const { resolvedLocale, L } = useI18n();
-  const sortLabel = getSortLabel(state.viewPrefs.sortBy, resolvedLocale);
+  const { L } = useI18n();
   const mainSectionTitle = state.archivedOnly
     ? L("已归档话题", "Archived topics")
     : state.filterActive
@@ -299,11 +298,6 @@ export function SidebarMainSection({
               title={L("已显示全部隐藏子话题", "Showing all hidden subtopics")}
             >
               {L("含子话题", "Subtopics")}
-            </span>
-          )}
-          {state.viewPrefs.sortBy !== "activity" && (
-            <span className="sb-sort-hint" title={sortLabel}>
-              {sortLabel}
             </span>
           )}
         </span>
