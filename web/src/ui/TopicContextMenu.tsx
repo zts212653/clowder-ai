@@ -492,43 +492,27 @@ function TopicContextLifecycleActions({
           </button>
         ))}
       {!groupTopic && !isCompanionDailyTopic(topic) && onDeleteTopic && (
-        <>
-          <button
-            type="button"
-            role="menuitem"
-            className={`topic-ctx-item is-danger${confirmDelete ? " is-confirming" : ""}`}
-            aria-describedby={confirmDelete ? "topic-ctx-delete-hint" : undefined}
-            onMouseEnter={scheduleCloseSub}
-            onClick={() => {
-              if (!confirmDelete) {
-                onSetConfirmDelete(true);
-                return;
-              }
-              onClose();
-              onDeleteTopic(topic);
-            }}
-          >
-            <Trash2 size={14} className="topic-ctx-ico" />
-            <span className="topic-ctx-label">
-              {confirmDelete
-                ? L("再次点击确认彻底删除", "Click again to delete permanently")
-                : L("彻底删除", "Delete permanently")}
-            </span>
-          </button>
-          {confirmDelete && (
-            <div id="topic-ctx-delete-hint" className="topic-ctx-delete-hint" role="note">
-              {topic.status === "working"
-                ? L(
-                    "将停止当前运行并清空记录，不会删除本地工作区文件",
-                    "Stops active run and deletes history — workspace files are untouched",
-                  )
-                : L(
-                    "仅删除话题与聊天记录，不会删除本地工作区文件",
-                    "Deletes chat history only — workspace files are untouched",
-                  )}
-            </div>
-          )}
-        </>
+        <button
+          type="button"
+          role="menuitem"
+          className={`topic-ctx-item is-danger${confirmDelete ? " is-confirming" : ""}`}
+          onMouseEnter={scheduleCloseSub}
+          onClick={() => {
+            if (!confirmDelete) {
+              onSetConfirmDelete(true);
+              return;
+            }
+            onClose();
+            onDeleteTopic(topic);
+          }}
+        >
+          <Trash2 size={14} className="topic-ctx-ico" />
+          <span className="topic-ctx-label">
+            {confirmDelete
+              ? L("再次点击确认彻底删除", "Click again to delete permanently")
+              : L("彻底删除", "Delete permanently")}
+          </span>
+        </button>
       )}
     </div>
   );
