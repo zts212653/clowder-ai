@@ -321,7 +321,10 @@ func (s *Server) handleElevateRun(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	topicID := strings.TrimSpace(body.TopicID)
+	topicID, ok := s.resolveOptionalTopicID(r.Context(), w, body.TopicID)
+	if !ok {
+		return
+	}
 	if topicID == "" {
 		writeErr(w, http.StatusBadRequest, errors.New("topicId 不能为空"))
 		return

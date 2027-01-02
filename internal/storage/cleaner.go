@@ -10,7 +10,7 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
 )
 
-var topicID = regexp.MustCompile(`^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
+var topicID = regexp.MustCompile(`^(?:[a-f0-9]{10}|[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12})$`)
 var workID = regexp.MustCompile(`^wk_[a-f0-9]{8}-[a-f0-9]$`)
 var ErrUnsafe = errors.New("storage item unavailable or no longer safe to clean")
 

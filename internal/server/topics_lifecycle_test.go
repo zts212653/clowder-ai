@@ -601,7 +601,12 @@ func TestTopicListAndGetReflectCrossTopicDMWorkingOrder(t *testing.T) {
 func TestTopicShortPrefixHTTPMiddlewareAndConflict(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	srv, st, _, _ := newTestServer(t)
+	srv, st, eng, _ := newTestServer(t)
+	eng.SetCLIEnv("", "", filepath.Join(t.TempDir(), "test.db"))
+	ag, err := st.CreateAgent(ctx, store.Agent{Name: "Claude", Adapter: "mock", Available: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := srv.Handler()
 
 	legacy, err := st.CreateTopic(ctx, store.Topic{ID: "0303603c-1be7-4a00-b9e7-386dcac07408", Title: "旧长话题"}, nil)
@@ -681,5 +686,84 @@ func TestTopicShortPrefixHTTPMiddlewareAndConflict(t *testing.T) {
 	h.ServeHTTP(shortRec, httptest.NewRequest(http.MethodGet, "/api/v1/topics/03036", nil))
 	if shortRec.Code != http.StatusNotFound {
 		t.Fatalf("too-short prefix got %d, want 404", shortRec.Code)
+	}
+
+	// 4. Query-param and JSON-body topicId entries: works publish/list, approvals list/propose, schedule.create payload, and POST /topics sourceTopicId.
+	localWork := filepath.Join(t.TempDir(), "report.md")
+	if err := os.WriteFile(localWork, []byte("# hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	workBody, _ := json.Marshal(map[string]any{"topicId": "0303603c", "path": localWork, "title": "短前缀交稿"})
+	workReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3030/api/v1/works/from-local", strings.NewReader(string(workBody)))
+	workReq.RemoteAddr = "127.0.0.1:12345"
+	workRec := httptest.NewRecorder()
+	h.ServeHTTP(workRec, workReq)
+	if workRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/v1/works/from-local by prefix got %d %s", workRec.Code, workRec.Body.String())
+	}
+
+	var worksResp struct {
+		Works []store.Work `json:"works"`
+	}
+	getJSON(t, h, "/api/v1/works?topicId=0303603c", &worksResp)
+	if len(worksResp.Works) != 1 || worksResp.Works[0].TopicID != legacy.ID {
+		t.Fatalf("GET /api/v1/works?topicId=prefix got %+v", worksResp.Works)
+	}
+
+	// schedule.create approval with short topic prefix in both top-level topicId and payload.topicId.
+	schedApprReq := fmt.Sprintf(`{"topicId":"0303603c","fromAgentId":%q,"kind":"action","actionType":"schedule.create","payload":{"name":"巡检","cronExpr":"0 9 * * *","prompt":"检查","topicMode":"reuse","topicId":"0303603c"}}`, ag.ID)
+	schedApprRec := httptest.NewRecorder()
+	h.ServeHTTP(schedApprRec, httptest.NewRequest(http.MethodPost, "/api/v1/approvals", strings.NewReader(schedApprReq)))
+	if schedApprRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/v1/approvals schedule.create by prefix got %d %s", schedApprRec.Code, schedApprRec.Body.String())
+	}
+	var createdAppr store.Approval
+	_ = json.Unmarshal(schedApprRec.Body.Bytes(), &createdAppr)
+	if createdAppr.TopicID != legacy.ID || !strings.Contains(createdAppr.PayloadJSON, legacy.ID) {
+		t.Fatalf("expected canonical topic ID persisted in approval & payload, got topicId=%q payload=%s", createdAppr.TopicID, createdAppr.PayloadJSON)
+	}
+
+	var apprListResp struct {
+		Approvals []store.Approval `json:"approvals"`
+	}
+	getJSON(t, h, "/api/v1/approvals?topicId=0303603c", &apprListResp)
+	if len(apprListResp.Approvals) != 1 || apprListResp.Approvals[0].TopicID != legacy.ID {
+		t.Fatalf("GET /api/v1/approvals?topicId=prefix got %+v", apprListResp.Approvals)
+	}
+
+	// POST /api/v1/topics with short sourceTopicId.
+	createRec := httptest.NewRecorder()
+	h.ServeHTTP(createRec, httptest.NewRequest(http.MethodPost, "/api/v1/topics", strings.NewReader(`{"title":"关联子话题","sourceTopicId":"0303603c"}`)))
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/v1/topics sourceTopicId by prefix got %d %s", createRec.Code, createRec.Body.String())
+	}
+	var createdTP store.Topic
+	_ = json.Unmarshal(createRec.Body.Bytes(), &createdTP)
+	if createdTP.SourceTopicID != legacy.ID {
+		t.Fatalf("expected canonical sourceTopicId=%q, got %q", legacy.ID, createdTP.SourceTopicID)
+	}
+
+	// Ambiguous prefix returns 409 Conflict across all newly wired query and body entries.
+	ambigWorkBody, _ := json.Marshal(map[string]any{"topicId": "cafe1234", "path": localWork})
+	for _, tc := range []struct {
+		name   string
+		method string
+		url    string
+		body   string
+	}{
+		{"works list", http.MethodGet, "/api/v1/works?topicId=cafe1234", ""},
+		{"approvals list", http.MethodGet, "/api/v1/approvals?topicId=cafe1234", ""},
+		{"works from-local", http.MethodPost, "/api/v1/works/from-local", string(ambigWorkBody)},
+		{"schedule.create payload", http.MethodPost, "/api/v1/approvals", fmt.Sprintf(`{"topicId":"0303603c","fromAgentId":%q,"kind":"action","actionType":"schedule.create","payload":{"name":"巡检","cronExpr":"0 9 * * *","prompt":"检查","topicMode":"reuse","topicId":"cafe1234"}}`, ag.ID)},
+		{"approval top topicId", http.MethodPost, "/api/v1/approvals", fmt.Sprintf(`{"topicId":"cafe1234","fromAgentId":%q,"kind":"decision","title":"拍板","options":[{"id":"a","label":"A"}]}`, ag.ID)},
+		{"create topic sourceTopicId", http.MethodPost, "/api/v1/topics", `{"title":"冲突","sourceTopicId":"cafe1234"}`},
+	} {
+		req := httptest.NewRequest(tc.method, "http://127.0.0.1:3030"+tc.url, strings.NewReader(tc.body))
+		req.RemoteAddr = "127.0.0.1:12345"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusConflict {
+			t.Errorf("%s ambiguous prefix got %d, want 409 (%s)", tc.name, rec.Code, rec.Body.String())
+		}
 	}
 }

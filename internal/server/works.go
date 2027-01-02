@@ -408,7 +408,10 @@ func (s *Server) finalizeWorkPublication(ctx context.Context, topicID, agentID, 
 }
 
 func (s *Server) resolveWorkTopicMeta(ctx context.Context, rawTopicID string, allowMissing bool) (topicID, topicTitle, projectName string, status int, err error) {
-	topicID = strings.TrimSpace(rawTopicID)
+	topicID, err = s.resolveOptionalTopicIDErr(ctx, rawTopicID)
+	if err != nil {
+		return "", "", "", http.StatusConflict, err
+	}
 	if topicID == "" {
 		return "", "", "", 0, nil
 	}

@@ -135,6 +135,10 @@ func (s *Server) handleCreateApproval(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, errors.New("外部 @ 唤醒审批卡由服务端接收管线自动生成，不允许外部提交"))
 		return
 	}
+	var ok bool
+	if body.TopicID, ok = s.resolveOptionalTopicID(r.Context(), w, body.TopicID); !ok {
+		return
+	}
 	created, err := s.engine.CreateApproval(r.Context(), engine.CreateApprovalInput{
 		TopicID:         body.TopicID,
 		SourceMessageID: body.SourceMessageID,

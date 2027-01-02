@@ -42,7 +42,10 @@ func (s *Server) handleOpenWork(w http.ResponseWriter, r *http.Request) {
 	if ver <= 0 {
 		ver = work.LatestVersion
 	}
-	topicID := strings.TrimSpace(req.TopicID)
+	topicID, ok := s.resolveOptionalTopicID(r.Context(), w, req.TopicID)
+	if !ok {
+		return
+	}
 	if topicID == "" {
 		topicID = work.TopicID
 	}

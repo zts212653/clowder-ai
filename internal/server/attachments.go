@@ -155,6 +155,13 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if resolved, rerr := s.resolveOptionalTopicIDErr(r.Context(), topicID); rerr != nil {
+		cleanupStaged()
+		writeErr(w, http.StatusConflict, rerr)
+		return
+	} else {
+		topicID = resolved
+	}
 	targetDir, status, err := s.resolveAttachmentUploadDir(r.Context(), topicID)
 	if err != nil {
 		cleanupStaged()

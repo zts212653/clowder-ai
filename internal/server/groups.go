@@ -726,11 +726,13 @@ func (s *Server) handleSendGroupMessageCLI(w http.ResponseWriter, r *http.Reques
 	if !isExplicitHuman {
 		needApproval, _ = s.authorizeGroupAutoSend(r.Context(), g.ID)
 	}
-	approvalTopicID := strings.TrimSpace(body.TopicID)
+	approvalTopicID, ok := s.resolveOptionalTopicID(r.Context(), w, body.TopicID)
+	if !ok {
+		return
+	}
 	if needApproval && approvalTopicID == "" {
 		approvalTopicID = g.TopicID
 	}
-
 	var stagedFiles []stagedWorkShareFile
 	for _, fp := range body.FilePaths {
 		fp = strings.TrimSpace(fp)

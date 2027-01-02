@@ -470,12 +470,8 @@ func (s *Server) handleListPeerTopics(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	currentTopicID, ok := s.resolveOptionalTopicID(r.Context(), w, q.Get("currentTopicId"))
-	if !ok {
-		return
-	}
 	topics, err := s.engine.ListPeerTopics(r.Context(), engine.ListPeerTopicsOptions{
-		CurrentTopicID:  currentTopicID,
+		CurrentTopicID:  strings.TrimSpace(q.Get("currentTopicId")),
 		OnlyActive:      parseBool(q.Get("active")),
 		OnlySameProject: parseBool(q.Get("sameProject")),
 		IncludeCurrent:  parseBool(q.Get("includeCurrent")),
@@ -497,15 +493,11 @@ func (s *Server) handlePeekPeerTopic(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	viewerTopicID, ok := s.resolveOptionalTopicID(r.Context(), w, q.Get("viewerTopicId"))
-	if !ok {
-		return
-	}
 	peek, err := s.engine.PeekTopic(
 		r.Context(),
 		topicID,
 		strings.TrimSpace(q.Get("viewerAgentId")),
-		viewerTopicID,
+		strings.TrimSpace(q.Get("viewerTopicId")),
 		limit,
 	)
 	if err != nil {

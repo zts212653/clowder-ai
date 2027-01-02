@@ -133,6 +133,9 @@ func (h *ingressCreateApprovalHandler) Validate(ctx context.Context, topic store
 	if p.DefaultProjectID == "" && len(topic.Projects) > 0 {
 		p.DefaultProjectID = topic.Projects[0].ID
 	}
+	if p.DefaultTopicID, err = h.server.resolveOptionalTopicIDErr(ctx, p.DefaultTopicID); err != nil {
+		return engine.ApprovalValidation{}, err
+	}
 	cand := h.buildCandidate(&p)
 	p.MaxWakesPerHour = &cand.MaxWakesPerHour
 	p.WakeCheckTimeoutSec = &cand.WakeCheckTimeoutSec
@@ -214,6 +217,13 @@ func (h *ingressUpdateApprovalHandler) Validate(ctx context.Context, _ store.Top
 	cur, err := h.server.store.GetIngressSource(ctx, p.SourceID)
 	if err != nil {
 		return engine.ApprovalValidation{}, fmt.Errorf("未找到外部事件源 %q: %w", p.SourceID, err)
+	}
+	if p.DefaultTopicID != nil {
+		resolved, rErr := h.server.resolveOptionalTopicIDErr(ctx, *p.DefaultTopicID)
+		if rErr != nil {
+			return engine.ApprovalValidation{}, rErr
+		}
+		p.DefaultTopicID = &resolved
 	}
 	next, _, _, err := h.server.applyIngressSourcePatch(ctx, cur, p.ingressSourcePatch)
 	if err != nil {

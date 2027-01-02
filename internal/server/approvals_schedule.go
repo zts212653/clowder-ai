@@ -48,6 +48,9 @@ func (h *scheduleCreateApprovalHandler) Validate(ctx context.Context, topic stor
 	if err != nil {
 		return engine.ApprovalValidation{}, err
 	}
+	if p.TopicID, err = h.server.resolveOptionalTopicIDErr(ctx, p.TopicID); err != nil {
+		return engine.ApprovalValidation{}, err
+	}
 	if err := h.server.validateScheduleReuseTopic(ctx, p.TopicMode, p.TopicID); err != nil {
 		return engine.ApprovalValidation{}, err
 	}
@@ -531,6 +534,13 @@ func (h *scheduleUpdateApprovalHandler) Validate(ctx context.Context, _ store.To
 	cur, err := h.server.store.GetSchedule(ctx, p.ScheduleID)
 	if err != nil {
 		return engine.ApprovalValidation{}, fmt.Errorf("未找到定时任务 %q: %w", p.ScheduleID, err)
+	}
+	if p.TopicID != nil {
+		resolved, rErr := h.server.resolveOptionalTopicIDErr(ctx, *p.TopicID)
+		if rErr != nil {
+			return engine.ApprovalValidation{}, rErr
+		}
+		p.TopicID = &resolved
 	}
 	next, err := h.applyUpdate(ctx, cur, &p)
 	if err != nil {
