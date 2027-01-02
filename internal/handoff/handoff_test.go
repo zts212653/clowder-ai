@@ -5,11 +5,13 @@ package handoff
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -127,6 +129,122 @@ func TestSocketHandoverZeroDowntime(t *testing.T) {
 	resp2.Body.Close()
 	if string(body2) != "new" {
 		t.Fatalf("expected new, got %q", string(body2))
+	}
+}
+
+func TestSocketHandoverLargeMeta(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	dataPath := filepath.Join(dataDir, "clowder.db")
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	addr := ln.Addr().String()
+
+	offer, err := Open(dataDir, dataPath)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer offer.Close()
+
+	// Rewrite pointer PID to our live parent PID so Take() treats the offer as a
+	// peer without mutating the package-level selfPID hook.
+	ptrPath := filepath.Join(dataDir, pointerName)
+	rawPtr, err := os.ReadFile(ptrPath)
+	if err != nil {
+		t.Fatalf("read pointer: %v", err)
+	}
+	var p pointer
+	if err := json.Unmarshal(rawPtr, &p); err != nil {
+		t.Fatalf("unmarshal pointer: %v", err)
+	}
+	p.PID = os.Getppid()
+	rewritten, _ := json.Marshal(p)
+	if err := os.WriteFile(ptrPath, rewritten, 0o600); err != nil {
+		t.Fatalf("write pointer: %v", err)
+	}
+
+	// Build a Meta payload well above macOS's 8 KiB Unix stream socket buffer
+	// and the old 64 KiB single-read buffer (40 active slots x 16 paths).
+	slots := make([]ActiveSlot, 0, 40)
+	for i := range 40 {
+		paths := make([]string, 0, 16)
+		for j := range 16 {
+			paths = append(paths, fmt.Sprintf("/Users/example/repos/clowder-ai-worktrees/topic-%02d/internal/pkg/sub_%02d/file_%02d.go", i, j, j))
+		}
+		slots = append(slots, ActiveSlot{
+			TopicID:     fmt.Sprintf("topic-%02d", i),
+			AgentID:     "antigravity",
+			MessageID:   fmt.Sprintf("msg-%02d", i),
+			RecentPaths: paths,
+		})
+	}
+	wantMeta := Meta{
+		Addr:        addr,
+		PID:         os.Getppid(),
+		Version:     "v2.1.5-large-meta-test",
+		ActiveSlots: slots,
+		Upstreams: []UpstreamBridge{{
+			BridgeSock:  filepath.Join(offer.Dir(), "b"),
+			ActiveSlots: slots[:10],
+		}},
+	}
+	encoded, err := json.Marshal(wantMeta)
+	if err != nil {
+		t.Fatalf("marshal wantMeta: %v", err)
+	}
+	if len(encoded) <= 64*1024 {
+		t.Fatalf("expected test Meta > 64 KiB, got %d bytes", len(encoded))
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		conn, aerr := offer.Accept(ctx)
+		if aerr != nil {
+			errCh <- aerr
+			return
+		}
+		defer conn.Close()
+		f, ferr := ln.(*net.TCPListener).File()
+		if ferr != nil {
+			errCh <- ferr
+			return
+		}
+		gerr := conn.Give(f, wantMeta)
+		_ = f.Close()
+		if gerr != nil {
+			errCh <- gerr
+			return
+		}
+		errCh <- conn.AwaitAck(5 * time.Second)
+	}()
+
+	taken, err := Take(dataDir, dataPath, Hello{PID: os.Getpid() + 1, Version: "v2-large"}, 5*time.Second)
+	if err != nil {
+		t.Fatalf("Take large Meta (%d bytes): %v", len(encoded), err)
+	}
+	defer taken.Listener.Close()
+
+	if len(taken.Meta.ActiveSlots) != len(wantMeta.ActiveSlots) {
+		t.Fatalf("active slots mismatch: got %d want %d", len(taken.Meta.ActiveSlots), len(wantMeta.ActiveSlots))
+	}
+	last := len(wantMeta.ActiveSlots) - 1
+	if !slices.Equal(taken.Meta.ActiveSlots[last].RecentPaths, wantMeta.ActiveSlots[last].RecentPaths) {
+		t.Fatalf("last slot RecentPaths corrupted: got %v want %v", taken.Meta.ActiveSlots[last].RecentPaths, wantMeta.ActiveSlots[last].RecentPaths)
+	}
+	if len(taken.Meta.Upstreams) != 1 || len(taken.Meta.Upstreams[0].ActiveSlots) != 10 {
+		t.Fatalf("upstreams mismatch: %+v", taken.Meta.Upstreams)
+	}
+	if err := taken.Ack(); err != nil {
+		t.Fatalf("Ack: %v", err)
+	}
+	if err := <-errCh; err != nil {
+		t.Fatalf("offer side error: %v", err)
 	}
 }
 
