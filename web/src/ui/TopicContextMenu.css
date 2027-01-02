@@ -75,14 +75,6 @@
   color: var(--danger);
 }
 
-.topic-ctx-delete-hint {
-  padding: 2px 8px 4px;
-  font-size: var(--text-xs);
-  line-height: 1.25;
-  color: var(--ink-3);
-  white-space: normal;
-}
-
 .topic-ctx-ico {
   flex-shrink: 0;
   color: var(--ink-2);
