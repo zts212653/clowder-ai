@@ -1,6 +1,7 @@
 /* Organize records in the companion chat: the shared `.sys-anchor` line laid out as a grid, so
-   the folded list sits in the line's own columns. Wider times grow to the left, longer text to
-   the right, and opening the list leaves the line where it was. */
+   the folded list sits in the line's own columns. Wider times grow to the left and longer text
+   to the right, so opening the list moves the line only when a narrow pane has no room left
+   for a dated time. */
 .sys-anchor.org-row {
   display: grid;
   grid-template-columns: minmax(min-content, 1fr) auto auto minmax(12px, 1fr);
@@ -28,6 +29,9 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   color: var(--ink-3);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
 }
 
 .org-row > :first-child {
