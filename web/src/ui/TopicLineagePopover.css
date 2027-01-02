@@ -140,37 +140,7 @@
   color: var(--ink-strong);
 }
 
-/* Quiet parent breadcrumb link in the 46px header */
-.crumb-parent-btn {
-  height: 26px;
-  padding: 0 6px;
-  border-radius: var(--r-sm);
-  font-size: var(--text-md);
-  color: var(--ink-2);
-  min-width: 0;
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 0 3 auto;
-  transition: background 120ms ease, color 120ms ease;
-}
-
-.crumb-parent-btn:hover {
-  background: var(--hover);
-  color: var(--ink-strong);
-}
-
 @container chat-topbar (max-width: 720px) {
-  .crumb-parent-btn {
-    max-width: 104px;
-  }
-
-  /* The status tag takes the parent's room; the lineage menu still leads back to it. */
-  .crumb-wrap:has(> .status-tag) > :is(.crumb-parent-btn, .crumb-parent-btn + .crumb-sep) {
-    display: none;
-  }
-
   .lineage-pop-wrap {
     position: static;
   }
@@ -187,12 +157,5 @@
 
   .lineage-trigger-compact {
     display: inline;
-  }
-}
-
-@container chat-topbar (max-width: 560px) {
-  .crumb-parent-btn,
-  .crumb-parent-btn + .crumb-sep {
-    display: none;
   }
 }

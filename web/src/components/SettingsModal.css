@@ -247,3 +247,13 @@
     grid-template-columns: 1fr;
   }
 }
+
+.acct-quota-hint {
+  font-size: var(--text-md);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.acct-quota-hint.is-err {
+  color: var(--danger);
+}

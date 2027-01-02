@@ -582,3 +582,33 @@
     }
   }
 }
+
+.m-dev-row {
+  min-height: 46px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.m-dev-row.is-selected {
+  background: var(--selected);
+}
+
+.m-dev-label {
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--ink-strong);
+}
+
+.m-dev-update-pill {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--blue);
+  background: var(--blue-tint);
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}

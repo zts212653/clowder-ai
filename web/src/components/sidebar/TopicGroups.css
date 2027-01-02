@@ -358,3 +358,18 @@ body:not(.is-dragging-topic) .tg-head:is(:hover, :focus-visible, :has(:focus-vis
   font-size: var(--text-sm);
   color: var(--ink-3);
 }
+
+.sg-reopen {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  border-radius: var(--r-sm);
+  padding: 4px 8px 4px 6px;
+  font-size: var(--text-sm);
+  color: var(--blue);
+}
+
+.sg-reopen:hover {
+  background: var(--hover);
+}

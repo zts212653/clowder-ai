@@ -306,3 +306,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.inbox-item-jump {
+  width: 100%;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}

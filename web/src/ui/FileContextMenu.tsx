@@ -28,8 +28,10 @@ import {
 } from "../lib/contextMenu";
 import { toast as globalToast } from "../lib/toast";
 import { openExternalLink, openTarget } from "../lib/openRouter";
-import "./FileContextMenu.css";
 
+const ActionContextMenuView = lazy(() =>
+  import("./FileContextMenuViews").then((m) => ({ default: m.ActionContextMenuView })),
+);
 const FileContextMenuView = lazy(() =>
   import("./FileContextMenuViews").then((m) => ({ default: m.FileContextMenuView })),
 );
@@ -100,9 +102,15 @@ function useFileMenuBehavior(
   topicId: string,
   menu: MenuState | null,
   setMenu: React.Dispatch<React.SetStateAction<MenuState | null>>,
-  menuRef: React.RefObject<HTMLDivElement | null>,
+  menuRef: React.MutableRefObject<HTMLDivElement | null>,
 ) {
+  const [menuEl, setMenuEl] = useState<HTMLDivElement | null>(null);
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
+
+  const setMenuNode = useCallback((node: HTMLDivElement | null) => {
+    menuRef.current = node;
+    setMenuEl(node);
+  }, [menuRef]);
 
   useEffect(() => {
     setMenu(null);
@@ -138,21 +146,20 @@ function useFileMenuBehavior(
   }, [menu, menuRef, setMenu]);
 
   useLayoutEffect(() => {
-    if (!menu) {
+    if (!menu || !menuEl) {
       setMenuPos(null);
       return;
     }
-    const el = menuRef.current;
     const pad = 8;
-    const width = el?.offsetWidth ?? 220;
-    const height = el?.offsetHeight ?? 240;
+    const width = menuEl.offsetWidth;
+    const height = menuEl.offsetHeight;
     setMenuPos({
       left: Math.max(pad, Math.min(menu.x, window.innerWidth - width - pad)),
       top: Math.max(pad, Math.min(menu.y, window.innerHeight - height - pad)),
     });
-  }, [menu, menuRef]);
+  }, [menu, menuEl]);
 
-  return menuPos;
+  return { menuPos, setMenuNode };
 }
 
 function buildQuotedFileRef(fileRef: string, projects: Project[]): string {
@@ -292,7 +299,7 @@ function FileContextMenuPortal({
   showToast,
 }: {
   menu: MenuState;
-  menuRef: React.RefObject<HTMLDivElement | null>;
+  menuRef: React.Ref<HTMLDivElement>;
   menuPos: { left: number; top: number } | null;
   projects: Project[];
   topicId: string;
@@ -305,11 +312,14 @@ function FileContextMenuPortal({
 }) {
   return createPortal(
     menu.kind === "actions" ? (
-      <div ref={menuRef} role="menu" className="file-ctx-menu"
-        style={{ ...menuPos, visibility: menuPos ? "visible" : "hidden" }}
-        onContextMenu={e => e.preventDefault()}>
-        {menu.group(closeMenu)}
-      </div>
+      <Suspense fallback={null}>
+        <ActionContextMenuView
+          menuRef={menuRef}
+          menuPos={menuPos}
+          group={menu.group}
+          closeMenu={closeMenu}
+        />
+      </Suspense>
     ) : menu.kind === "link" ? (
       <Suspense fallback={null}>
         <LinkContextMenuView
@@ -380,7 +390,7 @@ export function FileActionProvider({
   );
 
   const closeMenu = useCallback(() => setMenu(null), []);
-  const menuPos = useFileMenuBehavior(topicId, menu, setMenu, menuRef);
+  const { menuPos, setMenuNode } = useFileMenuBehavior(topicId, menu, setMenu, menuRef);
   const dismissExternalRef = useRef(() => setMenu(null));
 
   useEffect(() => subscribeExternalContextMenuClose(dismissExternalRef.current), []);
@@ -439,7 +449,7 @@ export function FileActionProvider({
       {menu && (
         <FileContextMenuPortal
           menu={menu}
-          menuRef={menuRef}
+          menuRef={setMenuNode}
           menuPos={menuPos}
           projects={projects}
           topicId={topicId}

@@ -11,7 +11,7 @@ import {
   Link2,
   MessageSquareQuote,
 } from "lucide-react";
-import type { RefObject } from "react";
+import type { Ref } from "react";
 import { api, topicFileRawUrl, type Project } from "../lib/api";
 import { supportsEmbeddedBrowser } from "../lib/desktopBridge";
 import { interceptRemoteDownloadClick } from "../lib/desktopDownload";
@@ -31,7 +31,33 @@ import {
   parseSafeExternalURL,
 } from "../lib/openRouter";
 import { SaveWorkButton } from "./SaveWork";
-import type { FileContextTarget, LinkContextTarget } from "./FileContextMenu";
+import type { FileContextTarget, LinkContextTarget, MenuGroup } from "./FileContextMenu";
+import "./GlobalContextMenu.css";
+import "./FileContextMenu.css";
+
+export function ActionContextMenuView({
+  menuRef,
+  menuPos,
+  group,
+  closeMenu,
+}: {
+  menuRef: Ref<HTMLDivElement>;
+  menuPos: { left: number; top: number } | null;
+  group: MenuGroup;
+  closeMenu: () => void;
+}) {
+  return (
+    <div
+      ref={menuRef}
+      role="menu"
+      className="file-ctx-menu"
+      style={{ ...menuPos, visibility: menuPos ? "visible" : "hidden" }}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {group(closeMenu)}
+    </div>
+  );
+}
 
 function LinkContextOpenGroup({
   target,
@@ -238,7 +264,7 @@ export function LinkContextMenuView({
   openExternalURL,
   showToast,
 }: {
-  menuRef: RefObject<HTMLDivElement | null>;
+  menuRef: Ref<HTMLDivElement>;
   x: number;
   y: number;
   menuPos: { left: number; top: number } | null;
@@ -511,7 +537,7 @@ export function FileContextMenuView({
   copyPath,
   showToast,
 }: {
-  menuRef: RefObject<HTMLDivElement | null>;
+  menuRef: Ref<HTMLDivElement>;
   x: number;
   y: number;
   menuPos: { left: number; top: number } | null;
