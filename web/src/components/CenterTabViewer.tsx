@@ -41,6 +41,7 @@ import { PluginViewFrame, useContentProvider } from "../ui/PluginViewFrame";
 import { RelayImage, useRelayMediaUrl } from "../ui/RelayImage";
 import { SelectionQuotePopover } from "../ui/SelectionQuotePopover";
 import { ViewerFindBar, ViewerFindButton, useViewerFind } from "../ui/ViewerFindBar";
+import "./CenterViewerFallback.css";
 import "./CenterTabViewer.css";
 
 export { makeDiffCenterTab, makeFileCenterTab, makeWorkCenterTab, type CenterTab } from "../lib/workbenchTabs";

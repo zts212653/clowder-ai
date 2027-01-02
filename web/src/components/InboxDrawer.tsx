@@ -16,6 +16,7 @@ import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { EVOLUTION_APPLY_ACTION, classifyApprovalState } from "../lib/approvalCard";
 import { tr, useI18n } from "../lib/i18n";
 import type { Locale } from "../lib/api";
+import "./InboxKindChip.css";
 import "./InboxDrawer.css";
 
 export type InboxFilterKind = "all" | "action" | "decision" | "attention";

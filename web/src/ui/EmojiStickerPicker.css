@@ -220,6 +220,17 @@
   display: block;
 }
 
+.ep-sticker-tile .m-img-skeleton {
+  min-width: 0;
+  min-height: 0;
+}
+
+.ep-sticker-tile .m-img-fallback {
+  padding: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
 .ep-sticker-acts {
   position: absolute;
   top: 3px;

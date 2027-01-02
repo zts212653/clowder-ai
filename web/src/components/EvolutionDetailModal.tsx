@@ -19,6 +19,7 @@ import { relayClient } from "../lib/relayClient";
 import { useDialogFocusTrap } from "../lib/useDialogFocusTrap";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { profileFieldLabel } from "./EvolutionApprovalParts";
+import "./InboxKindChip.css";
 import "./EvolutionDetailModal.css";
 
 type LFn = (zh: string, en: string) => string;

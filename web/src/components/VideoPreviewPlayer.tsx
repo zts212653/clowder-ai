@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { REMOTE_TUNNEL_MAX_VIDEO_BYTES } from "../lib/fileRef";
 import { useI18n } from "../lib/i18n";
 import { relayClient } from "../lib/relayClient";
+import "./CenterViewerFallback.css";
 import "./VideoPreviewPlayer.css";
 
 type VideoPhase = "loading" | "ready" | "buffering" | "seeking" | "error";

@@ -142,13 +142,3 @@
   padding-inline: 12px;
   box-sizing: border-box;
 }
-.approval-recovery {
-  display: flex;
-  gap: 8px;
-  justify-content: center;
-  flex-wrap: wrap;
-}
-.approval-recovery .work-act-btn {
-  border: 1px solid var(--hairline);
-  padding: 6px 12px;
-}

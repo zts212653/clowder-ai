@@ -1,0 +1,46 @@
+/* InboxKindChip — approval status chip, shared by the inbox and the evolution detail modal */
+
+.inbox-kind-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--hover);
+  color: var(--ink-2);
+}
+
+.inbox-kind-chip.is-action {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.inbox-kind-chip.is-decision {
+  background: rgba(14, 124, 134, 0.11);
+  color: #0b6670;
+}
+
+:root[data-theme="dark"] .inbox-kind-chip.is-decision {
+  background: rgba(56, 178, 172, 0.16);
+  color: #63d2c8;
+}
+
+.inbox-kind-chip.is-ping {
+  background: var(--amber-tint);
+  color: var(--amber);
+}
+
+.inbox-kind-chip.is-error {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.inbox-kind-chip.is-approved {
+  background: var(--green-tint);
+  color: var(--green);
+}

@@ -1,0 +1,21 @@
+/* RelayImage — placeholder and failure states while an image travels over the relay.
+   `span` outranks the image class the caller passes along, whatever order the sheets load in. */
+
+span.m-img-skeleton {
+  display: inline-block;
+  min-width: 88px;
+  min-height: 72px;
+  border-radius: var(--r-sm);
+  background: var(--subtle);
+}
+
+span.m-img-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  background: var(--subtle);
+  color: var(--ink-3);
+  font-size: var(--text-sm);
+}
