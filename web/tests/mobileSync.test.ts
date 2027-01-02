@@ -721,6 +721,37 @@ test("mobile chats expose nested topics without losing pinned, pending, filtered
   });
 });
 
+test("mobile attention count, filter and project dot exclude hidden subtopics and muted topics", async () => {
+  await withViteSSR(async (vite) => {
+    const { MobileChatsTab } = await vite.ssrLoadModule("/src/components/mobile/MobileChatsTab.tsx");
+    const base = { isSubtopic: true, sourceTopicId: "root", status: "error" as const };
+    const topics = [
+      makeTopic({ id: "root", title: "父话题" }),
+      makeTopic({ ...base, id: "hidden-err", title: "隐藏报错分支" }),
+      makeTopic({ id: "muted-err", title: "静音报错主话题", muted: true, status: "error" }),
+      makeTopic({ ...base, id: "pin-err", title: "置顶报错分支", pinned: true }),
+      makeTopic({ ...base, id: "pending-err", title: "待审批报错分支" }),
+      makeTopic({ id: "main-err", title: "普通报错主话题", status: "error" }),
+    ];
+    const render = (list: typeof topics, view = {}, pending = new Map<string, number>()) =>
+      renderToStaticMarkup(React.createElement(MobileChatsTab, {
+        activeHost: { deviceId: "test", online: true }, topics: list, agentById: new Map(),
+        projects: [{ id: "p1", name: "测试项目" }],
+        topicPendingCounts: pending, L: (zh: string) => zh, view, onChangeView() {},
+      }));
+    const noiseOnly = topics.slice(0, 3);
+    assert.doesNotMatch(render(noiseOnly), /m-rail-count/);
+    assert.doesNotMatch(render(noiseOnly, { searchOpen: true, quick: "needs_reply" }), /隐藏报错分支|静音报错主话题/);
+    const pending = new Map([["pending-err", 1]]);
+    const railHtml = render(topics, {}, pending);
+    assert.match(railHtml, /m-rail-count">3</);
+    const listHtml = render(topics, { searchOpen: true, quick: "needs_reply" }, pending);
+    for (const title of ["置顶报错分支", "待审批报错分支", "普通报错主话题"]) assert.match(listHtml, new RegExp(title));
+    assert.doesNotMatch(listHtml, /隐藏报错分支|静音报错主话题/);
+    assert.match(render([topics[0], topics[4]], {}, pending), /m-rail-count">1</);
+  });
+});
+
 test("mobile primary tabs render loading copy instead of false empty states while hostDataLoading is true", async () => {
   const host = {
     deviceId: "dev-1",

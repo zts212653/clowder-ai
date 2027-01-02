@@ -69,6 +69,16 @@ export function isHiddenSubtopic(t: Topic, pending?: ReadonlyMap<string, number>
   return Boolean(t.isSubtopic && !t.pinned && !pending?.has(t.id));
 }
 
+export function isAttentionTopic(t: Topic, pending?: ReadonlyMap<string, number>): boolean {
+  return (
+    !t.archived &&
+    !t.muted &&
+    !isSocialChatTopic(t) &&
+    !isHiddenSubtopic(t, pending) &&
+    (t.status === "needs_reply" || t.status === "error")
+  );
+}
+
 export function pickDefaultWorkspaceTopicId(
   topics: readonly Topic[],
   excludeId?: string,
