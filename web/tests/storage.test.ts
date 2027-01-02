@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { isOpenPRWorktree, buildCleanupReceipt, reviewStorageCount, worktreeLabel, activeCleanableStorageCount, applyStorageScanEvent, isEntryCached, isGroupCached, isStorageErrorVisible, shellCleanupCounts, storageErrorKey, storageUpdate, cleanableStorageCount, cleanupReason, groupSize, aggregateStorage, canRevealStorage, storageRepos, canPrioritize, mergedWorktrees, storageRows, storageSelection, storageSize, storageCategoryKey, storageEntryTier, storageDisplayParts, sortStorageRows } from "../src/lib/storage.ts";
-import { verifiedHeads, selectedRepository, canBrowseWorktree } from "../src/lib/worktree.ts";
+import { verifiedHeads, selectedRepository, canBrowseWorktree, isBulkRemovable } from "../src/lib/worktree.ts";
 import type { WorktreeEntry, ProjectWorktrees, StorageSnapshot, StorageEntry } from "../src/lib/api.ts";
 
 test("batch cleanup includes only visible worktrees eligible for cleanup", () => {
@@ -285,6 +285,12 @@ test("dirty open PR requires review", () => {
   assert.ok(isOpenPRWorktree(e));
   assert.equal(reviewStorageCount([e]), 1);
   assert.deepEqual(mergedWorktrees([e]), []);
+});
+
+test("worktrees without commits are never cleaned in bulk", () => {
+  const e = { group: "worktrees", cleanKind: "merged_worktree", lifecycle: "no_commits", projectId: "p" } as StorageEntry;
+  assert.deepEqual([reviewStorageCount([e]), cleanableStorageCount([e])], [1, 0]);
+  assert.deepEqual(["merged", "no_commits"].map(lifecycle => isBulkRemovable({ removable: true, lifecycle } as WorktreeEntry)), [true, false]);
 });
 
 test("ranked storage display parts, tiers, sorting, and repoName search work together", () => {

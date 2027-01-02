@@ -48,7 +48,7 @@ export interface WorktreeEntry {
   branch: string;
   head?: string;
   isMain: boolean;
-  lifecycle: "main" | "working" | "pending" | "dirty" | "unmerged" | "merged" | "locked" | "check_failed" | "";
+  lifecycle: "main" | "working" | "pending" | "dirty" | "unmerged" | "merged" | "no_commits" | "locked" | "check_failed" | "";
   removable: boolean;
   prunable?: boolean;
   topicId?: string;

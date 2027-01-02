@@ -92,6 +92,9 @@ function detailExplanation(
     const prPrefix = e.pr?.state === "OPEN" ? L(`PR #${e.pr.number} 仍在进行中。`, `PR #${e.pr.number} is still open. `) : "";
     return prPrefix + L("分支尚未合并，移除工位会保留本地分支。", "Branch is not merged; removing the worktree keeps the local branch.");
   }
+  if (e.lifecycle === "no_commits") {
+    return L("工位没有提交过，清理时将复核后尝试删除对应本地分支。", "Worktree has no commits; cleanup will verify and try to remove its local branch.");
+  }
   if (e.lifecycle === "merged" || e.cleanKind === "merged_worktree") {
     return L("工位已合并，清理时将复核后尝试删除对应本地分支。", "Worktree is merged; cleanup will verify and try to remove the merged local branch.");
   }

@@ -98,6 +98,7 @@ function buildStorageCopy(L: BilingualFn) {
     main: L("主仓库", "Main"),
     pending: L("有改动或未合并", "Changed or unmerged"),
     merged: L("已合并", "Merged"),
+    no_commits: L("无提交", "No commits"),
   };
   const reasons: Record<string, string> = {
     ...lifecycle,

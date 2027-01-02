@@ -8,6 +8,11 @@ export function canBrowseWorktree(tree: Pick<WorktreeEntry, "prunable" | "browsa
   return !tree.prunable && tree.browsable !== false;
 }
 
+/** A worktree without commits may be about to get its first one, so it is only removed one at a time. */
+export function isBulkRemovable(tree: Pick<WorktreeEntry, "removable" | "lifecycle">) {
+  return tree.removable && tree.lifecycle !== "no_commits";
+}
+
 /** Identifies what the user saw: the same path may later hold another branch or commit. */
 export function worktreeKey(tree: Pick<WorktreeEntry, "path" | "branch" | "head">) {
   return JSON.stringify([tree.path, tree.branch, tree.head]);
