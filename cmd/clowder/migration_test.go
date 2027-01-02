@@ -68,6 +68,15 @@ func TestMigrationCLI(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
+	for arg, want := range map[string]string{"inherit": "", "5m": "5m", "1h": "1h"} {
+		if err := runAgentCLI([]string{"update", "cat", "--claude-cache-ttl", arg}, "", nil, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		<-calls // existing member
+		if got := <-calls; got.body["claudeCacheTtl"] != want {
+			t.Fatal(got)
+		}
+	}
 	// agent create via flags defaults available=true and customName=true
 	if err := runAgentCLI([]string{"create", "--name", "mimi", "--adapter", "claude", "--model", "claude-opus-4-6"}, "", nil, io.Discard); err != nil {
 		t.Fatal(err)

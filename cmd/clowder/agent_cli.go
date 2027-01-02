@@ -42,8 +42,8 @@ func runAgentCLI(args []string, defaultDB string, in io.Reader, out io.Writer) e
 func printAgentUsage(w io.Writer) {
 	fmt.Fprint(w, cliT(`用法:
   clowder agent list [--json]
-  clowder agent create [--from <id|名称>] [--name <name>] [--display-name <text>] [--adapter <id>] [--model <m>] [--effort <e>] [--codex-service-tier inherit|default|priority] [--color <hex>] [--avatar <v>] [--account <id>] [--role <模板>] [--summary <text>] [--strengths <text>] [--cautions <text>] [--personality <text>] [--moments <text>] [--available=<bool>] [--custom-name=<bool>] [<json>|-]
-  clowder agent update <id> [--name <name>] [--display-name <text>] [--adapter <id>] [--model <m>] [--effort <e>] [--codex-service-tier inherit|default|priority] [--color <hex>] [--avatar <v>] [--account <id>] [--available=<bool>] [--custom-name=<bool>] [<json>|-]
+  clowder agent create [--from <id|名称>] [--name <name>] [--display-name <text>] [--adapter <id>] [--model <m>] [--effort <e>] [--codex-service-tier inherit|default|priority] [--claude-cache-ttl inherit|5m|1h] [--color <hex>] [--avatar <v>] [--account <id>] [--role <模板>] [--summary <text>] [--strengths <text>] [--cautions <text>] [--personality <text>] [--moments <text>] [--available=<bool>] [--custom-name=<bool>] [<json>|-]
+  clowder agent update <id> [--name <name>] [--display-name <text>] [--adapter <id>] [--model <m>] [--effort <e>] [--codex-service-tier inherit|default|priority] [--claude-cache-ttl inherit|5m|1h] [--color <hex>] [--avatar <v>] [--account <id>] [--available=<bool>] [--custom-name=<bool>] [<json>|-]
   clowder agent rm <id|名称>... [--reason <text>] [--api <url>] [--json]
   clowder agent profile list [--json]
   clowder agent profile set <id|名称> [--summary <text>] [--strengths <text>] [--cautions <text>] [--personality <text>] [--moments <text>] [--sources <a,b>] [--json]
@@ -52,8 +52,8 @@ func printAgentUsage(w io.Writer) {
   clowder agent profile restore <id|名称> --snapshot <version> --expected-version <version> [--field <summary|strengths|cautions|personality|moments>] [--as-agent] [--json]
 `, `Usage:
   clowder agent list [--json]
-  clowder agent create [--from <id|name>] [--name <name>] [--display-name <text>] [--adapter <id>] [--model <m>] [--effort <e>] [--codex-service-tier inherit|default|priority] [--color <hex>] [--avatar <v>] [--account <id>] [--role <template>] [--summary <text>] [--strengths <text>] [--cautions <text>] [--personality <text>] [--moments <text>] [--available=<bool>] [--custom-name=<bool>] [<json>|-]
-  clowder agent update <id> [--name <name>] [--display-name <text>] [--adapter <id>] [--model <m>] [--effort <e>] [--codex-service-tier inherit|default|priority] [--color <hex>] [--avatar <v>] [--account <id>] [--available=<bool>] [--custom-name=<bool>] [<json>|-]
+  clowder agent create [--from <id|name>] [--name <name>] [--display-name <text>] [--adapter <id>] [--model <m>] [--effort <e>] [--codex-service-tier inherit|default|priority] [--claude-cache-ttl inherit|5m|1h] [--color <hex>] [--avatar <v>] [--account <id>] [--role <template>] [--summary <text>] [--strengths <text>] [--cautions <text>] [--personality <text>] [--moments <text>] [--available=<bool>] [--custom-name=<bool>] [<json>|-]
+  clowder agent update <id> [--name <name>] [--display-name <text>] [--adapter <id>] [--model <m>] [--effort <e>] [--codex-service-tier inherit|default|priority] [--claude-cache-ttl inherit|5m|1h] [--color <hex>] [--avatar <v>] [--account <id>] [--available=<bool>] [--custom-name=<bool>] [<json>|-]
   clowder agent rm <id|name>... [--reason <text>] [--api <url>] [--json]
   clowder agent profile list [--json]
   clowder agent profile set <id|name> [--summary <text>] [--strengths <text>] [--cautions <text>] [--personality <text>] [--moments <text>] [--sources <a,b>] [--json]
@@ -75,6 +75,7 @@ func printAgentWriteUsage(w io.Writer, sub string) {
   --model <model>               模型 ID
   --effort <level>              思考强度（如 low / medium / high）
   --codex-service-tier <tier>   Codex 服务档位（inherit | default | priority）
+  --claude-cache-ttl <ttl>      Claude 缓存时长（inherit | 5m | 1h）
   --color <hex>                 头像底色（十六进制）
   --avatar <value>              头像（URL / Data URL / 标识）
   --account <id>                绑定账号 ID
@@ -96,6 +97,7 @@ Flags:
   --model <model>               Model ID
   --effort <level>              Reasoning effort (e.g. low / medium / high)
   --codex-service-tier <tier>   Codex service tier (inherit | default | priority)
+  --claude-cache-ttl <ttl>      Claude prompt cache TTL (inherit | 5m | 1h)
   --color <hex>                 Avatar color (hex)
   --avatar <value>              Avatar (URL / data URL / identifier)
   --account <id>                Bound account ID
@@ -121,6 +123,7 @@ Notes:
   --model <model>               模型 ID（可用 clowder cli models 查询）
   --effort <level>              思考强度（如 low / medium / high）
   --codex-service-tier <tier>   Codex 服务档位（inherit | default | priority）
+  --claude-cache-ttl <ttl>      Claude 缓存时长（inherit | 5m | 1h）
   --color <hex>                 头像底色（十六进制，默认按适配器配色）
   --avatar <value>              头像（URL / Data URL / 标识）
   --account <id>                绑定账号 ID（可用 clowder accounts list 查询）
@@ -149,6 +152,7 @@ Flags:
   --model <model>               Model ID (run 'clowder cli models' to inspect)
   --effort <level>              Reasoning effort (e.g. low / medium / high)
   --codex-service-tier <tier>   Codex service tier (inherit | default | priority)
+  --claude-cache-ttl <ttl>      Claude prompt cache TTL (inherit | 5m | 1h)
   --color <hex>                 Avatar color (hex; defaults to adapter theme color)
   --avatar <value>              Avatar (URL / data URL / identifier)
   --account <id>                Bound account ID (run 'clowder accounts list' to inspect)

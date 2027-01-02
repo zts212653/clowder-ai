@@ -33,14 +33,24 @@ func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"agents": agents})
 }
 
-func normalizeAgentTier(a *store.Agent) error {
-	switch a.CodexServiceTier {
+func normalizeAgentRouteOptions(adapter string, codexServiceTier, claudeCacheTTL *string) error {
+	*codexServiceTier = strings.TrimSpace(*codexServiceTier)
+	switch *codexServiceTier {
 	case "", "default", "priority":
 	default:
 		return errors.New("invalid codexServiceTier")
 	}
-	if a.Adapter != "codex" {
-		a.CodexServiceTier = ""
+	if !strings.EqualFold(strings.TrimSpace(adapter), "codex") {
+		*codexServiceTier = ""
+	}
+	*claudeCacheTTL = strings.TrimSpace(*claudeCacheTTL)
+	switch *claudeCacheTTL {
+	case "", "5m", "1h":
+	default:
+		return errors.New("invalid claudeCacheTtl")
+	}
+	if !strings.EqualFold(strings.TrimSpace(adapter), "claude") {
+		*claudeCacheTTL = ""
 	}
 	return nil
 }
@@ -61,18 +71,6 @@ func (s *Server) validateAgentNameUnique(ctx context.Context, candidate store.Ag
 	return existing, nil
 }
 
-func normalizeRouteTier(r *store.AgentRoute) error {
-	switch strings.TrimSpace(r.CodexServiceTier) {
-	case "", "default", "priority":
-	default:
-		return errors.New("invalid codexServiceTier")
-	}
-	if !strings.EqualFold(strings.TrimSpace(r.Adapter), "codex") {
-		r.CodexServiceTier = ""
-	}
-	return nil
-}
-
 func (s *Server) validateAgentRoutes(ctx context.Context, a *store.Agent) error {
 	if len(a.Routes) > 0 {
 		for i := range a.Routes {
@@ -83,7 +81,7 @@ func (s *Server) validateAgentRoutes(ctx context.Context, a *store.Agent) error 
 			if _, err := s.runners.Get(a.Routes[i].Adapter); err != nil {
 				return err
 			}
-			if err := normalizeRouteTier(&a.Routes[i]); err != nil {
+			if err := normalizeAgentRouteOptions(a.Routes[i].Adapter, &a.Routes[i].CodexServiceTier, &a.Routes[i].ClaudeCacheTTL); err != nil {
 				return err
 			}
 			if err := s.validateAgentAccountBinding(ctx, a.Routes[i].Adapter, a.Routes[i].AccountID); err != nil {
@@ -96,7 +94,7 @@ func (s *Server) validateAgentRoutes(ctx context.Context, a *store.Agent) error 
 	if _, err := s.runners.Get(a.Adapter); err != nil {
 		return err
 	}
-	if err := normalizeAgentTier(a); err != nil {
+	if err := normalizeAgentRouteOptions(a.Adapter, &a.CodexServiceTier, &a.ClaudeCacheTTL); err != nil {
 		return err
 	}
 	if err := s.validateAgentAccountBinding(ctx, a.Adapter, a.AccountID); err != nil {
@@ -308,6 +306,7 @@ type agentUpdatePayload struct {
 	Model            *string             `json:"model"`
 	ReasoningEffort  *string             `json:"reasoningEffort"`
 	CodexServiceTier *string             `json:"codexServiceTier"`
+	ClaudeCacheTTL   *string             `json:"claudeCacheTtl"`
 	Routes           *[]store.AgentRoute `json:"routes"`
 	RoutePolicy      *string             `json:"routePolicy"`
 	Aliases          *[]string           `json:"aliases"`
@@ -438,6 +437,9 @@ func (s *Server) prepareAgentPatch(
 		}
 		if req.CodexServiceTier != nil {
 			patch.CodexServiceTier = *req.CodexServiceTier
+		}
+		if req.ClaudeCacheTTL != nil {
+			patch.ClaudeCacheTTL = *req.ClaudeCacheTTL
 		}
 		// Switching harness clears any stale account binding unless the caller passed a valid account for the new adapter.
 		if patch.Adapter != existing.Adapter && strings.TrimSpace(patch.AccountID) == existing.AccountID {

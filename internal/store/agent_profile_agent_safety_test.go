@@ -95,7 +95,7 @@ func TestAgentProfileGuardAndManualSnapshotProtection(t *testing.T) {
 		t.Fatalf("auto profile JSON must persist source auto: %s", raw)
 	}
 	if runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64" {
-		if unsafe.Sizeof(AgentProfile{}) != 184 || unsafe.Sizeof(Agent{}) != 512 {
+		if unsafe.Sizeof(AgentProfile{}) != 184 || unsafe.Sizeof(Agent{}) != 528 {
 			t.Fatalf("profile/agent layout grew: profile=%d agent=%d", unsafe.Sizeof(AgentProfile{}), unsafe.Sizeof(Agent{}))
 		}
 	}

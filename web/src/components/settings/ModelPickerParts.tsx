@@ -381,6 +381,43 @@ function ModelPickerSpeedSection({
   );
 }
 
+function ModelPickerCacheTTLSection({
+  cacheTtl,
+  onSelectCacheTtl,
+}: {
+  cacheTtl: NonNullable<Agent["claudeCacheTtl"]>;
+  onSelectCacheTtl: (ttl: NonNullable<Agent["claudeCacheTtl"]>) => void;
+}) {
+  const { L } = useI18n();
+  return (
+    <div className="model-pop-a-thinking">
+      <div className="model-pop-a-thinking-head">
+        <span className="model-pop-a-thinking-title">{L("缓存时长", "Cache TTL")}</span>
+        <span className="model-speed-note">{L("下次独立运行生效", "Applies to the next run")}</span>
+      </div>
+      <div className="model-pop-a-track" role="group" aria-label={L("缓存时长", "Cache TTL")}>
+        {(["", "5m", "1h"] as const).map((ttl) => (
+          <button
+            key={ttl}
+            type="button"
+            className={cacheTtl === ttl ? "model-pop-a-pill is-active" : "model-pop-a-pill"}
+            aria-pressed={cacheTtl === ttl}
+            onClick={() => onSelectCacheTtl(ttl)}
+          >
+            {ttl === "" ? L("跟随 CLI", "Follow CLI") : ttl === "5m" ? L("5 分钟", "5 min") : L("1 小时", "1 hour")}
+          </button>
+        ))}
+      </div>
+      <div className="model-speed-note">
+        {L(
+          "减少多猫等待时的缓存失效；API 按量写入成本略高（2× vs 1.25×），部分中转可能不支持。",
+          "Reduces cache misses while waiting on other members; pay-as-you-go API cache writes cost more (2× vs 1.25×), and some proxies may not support 1h.",
+        )}
+      </div>
+    </div>
+  );
+}
+
 interface ModelPickerFooterProps {
   adapter: string;
   currentTitle: string;
@@ -389,10 +426,12 @@ interface ModelPickerFooterProps {
   reasoningEffort: string;
   defaultEffortHint: string;
   serviceTier: NonNullable<Agent["codexServiceTier"]>;
+  cacheTtl: NonNullable<Agent["claudeCacheTtl"]>;
   fastSupported?: boolean;
   alternative?: ModelOption;
   onSelectEffort: (effort: string) => void;
   onSelectTier: (tier: NonNullable<Agent["codexServiceTier"]>) => void;
+  onSelectCacheTtl: (ttl: NonNullable<Agent["claudeCacheTtl"]>) => void;
   onSelectAlternative: (opt: ModelOption) => void;
   onRefresh: () => void;
   onClose: () => void;
@@ -436,6 +475,13 @@ export function ModelPickerFooter(props: ModelPickerFooterProps) {
           onSelectTier={props.onSelectTier}
           onSelectAlternative={props.onSelectAlternative}
           onRefresh={props.onRefresh}
+        />
+      )}
+
+      {props.adapter === "claude" && (
+        <ModelPickerCacheTTLSection
+          cacheTtl={props.cacheTtl}
+          onSelectCacheTtl={props.onSelectCacheTtl}
         />
       )}
     </div>

@@ -175,6 +175,37 @@ func TestAgentServiceTierHTTP(t *testing.T) {
 	send(http.MethodPatch, "/speed", `{"adapter":"claude"}`, http.StatusOK, "")
 }
 
+func TestAgentClaudeCacheTTLHTTP(t *testing.T) {
+	t.Parallel()
+	srv, _, _, _ := newTestServer(t)
+	h := srv.Handler()
+	send := func(method, path, body string, want int, wantTTL string) store.Agent {
+		t.Helper()
+		var a store.Agent
+		var dst any
+		if want < 400 {
+			dst = &a
+		}
+		doJSON(t, h, method, "/api/v1/agents"+path, body, want, dst)
+		if want < 400 && a.ClaudeCacheTTL != wantTTL {
+			t.Fatalf("%s %s claudeCacheTtl=%q want %q", method, path, a.ClaudeCacheTTL, wantTTL)
+		}
+		return a
+	}
+	send(http.MethodPost, "", `{"name":"bad-ttl","adapter":"claude","claudeCacheTtl":"2h"}`, http.StatusBadRequest, "")
+	send(http.MethodPost, "", `{"id":"codex-clear","name":"codex-clear","adapter":"codex","claudeCacheTtl":"1h"}`, http.StatusCreated, "")
+	send(http.MethodPost, "", `{"id":"cache-cat","name":"cache-cat","adapter":"claude","claudeCacheTtl":"1h"}`, http.StatusCreated, "1h")
+	send(http.MethodPatch, "/cache-cat", `{"available":true}`, http.StatusOK, "1h")
+	send(http.MethodPatch, "/cache-cat", `{"claudeCacheTtl":"30m"}`, http.StatusBadRequest, "")
+	send(http.MethodPatch, "/cache-cat", `{"claudeCacheTtl":"5m"}`, http.StatusOK, "5m")
+	send(http.MethodPatch, "/cache-cat", `{"claudeCacheTtl":""}`, http.StatusOK, "")
+	multi := send(http.MethodPatch, "/cache-cat", `{"routes":[{"adapter":"claude","model":"opus","claudeCacheTtl":"1h"},{"adapter":"codex","model":"gpt-5","codexServiceTier":"priority","claudeCacheTtl":"5m"}]}`, http.StatusOK, "1h")
+	if len(multi.Routes) != 2 || multi.Routes[0].ClaudeCacheTTL != "1h" || multi.Routes[1].ClaudeCacheTTL != "" || multi.Routes[1].CodexServiceTier != "priority" {
+		t.Fatalf("unexpected multi-route normalization: %+v", multi.Routes)
+	}
+	send(http.MethodPatch, "/cache-cat", `{"routes":[{"adapter":"codex"}]}`, http.StatusOK, "")
+}
+
 func TestAgentTemplatesRuneLimitsAndToneMatrix(t *testing.T) {
 	t.Parallel()
 	wantRoles := []string{"general", "pm", "se", "ux", "rd"}

@@ -112,6 +112,29 @@ func TestAgentRoutesPersistenceSyncAndCleanup(t *testing.T) {
 		t.Fatalf("expected primary account cleared in both top-level and routes[0], got %+v", afterPrimaryDel)
 	}
 
+	// 5b. ClearAgentAccountID preserves route-scoped claude_cache_ttl.
+	clMulti, err := st.CreateAgent(ctx, Agent{
+		ID: "cl-multi", Name: "ClaudeMulti", DisplayName: "ClaudeMulti",
+		Routes: []AgentRoute{
+			{Adapter: "claude", AccountID: "cl-1", Model: "claude-opus-4-6", ClaudeCacheTTL: "1h"},
+			{Adapter: "claude", AccountID: "cl-2", Model: "claude-sonnet-4-6", ClaudeCacheTTL: "5m"},
+		},
+		Available: true,
+	})
+	if err != nil {
+		t.Fatalf("create cl-multi: %v", err)
+	}
+	if clMulti.ClaudeCacheTTL != "1h" || len(clMulti.Routes) != 2 || clMulti.Routes[1].ClaudeCacheTTL != "5m" {
+		t.Fatalf("unexpected cl-multi routes: %+v", clMulti)
+	}
+	if err := st.ClearAgentAccountID(ctx, "cl-1"); err != nil {
+		t.Fatalf("clear cl-1: %v", err)
+	}
+	afterClDel, _ := st.GetAgent(ctx, clMulti.ID)
+	if afterClDel.AccountID != "" || afterClDel.ClaudeCacheTTL != "1h" || afterClDel.Routes[0].ClaudeCacheTTL != "1h" || afterClDel.Routes[1].ClaudeCacheTTL != "5m" {
+		t.Fatalf("expected claude_cache_ttl preserved after ClearAgentAccountID, got %+v", afterClDel)
+	}
+
 	// 6. Legacy empty route_json backfills route ownership on 1->N upgrade and clears if unattributed on N->1 shrink.
 	tpLeg, _ := st.CreateTopic(ctx, Topic{Title: "legacy-upgrade"}, nil)
 	_ = st.UpsertAgentSession(ctx, AgentSession{TopicID: tpLeg.ID, AgentID: single.ID, CLISessionID: "sess-legacy-a"})

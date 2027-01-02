@@ -169,6 +169,7 @@ function MemberHarnessRow({
                       model: "",
                       reasoningEffort: "",
                       codexServiceTier: "",
+                      claudeCacheTtl: "",
                     });
                     setOpenPop("none");
                   }}
@@ -218,6 +219,7 @@ function MemberModelRow({
   const model = route.model ?? "";
   const effort = route.reasoningEffort ?? "";
   const serviceTier = route.codexServiceTier ?? "";
+  const cacheTtl = route.claudeCacheTtl ?? "";
   const effortTooltip = formatEffortTooltip(effort || view.defaultEffort, !effort);
   const displayModelTitle = model
     ? view.selectedOpt
@@ -263,15 +265,21 @@ function MemberModelRow({
                 : "Fast"}
           </span>
         )}
+        {route.adapter === "claude" && cacheTtl && (
+          <span className="inset-effort-tag">
+            {L(`${cacheTtl} 缓存`, `${cacheTtl} cache`)}
+          </span>
+        )}
         <ChevronDown size={13} className="custom-select-caret" />
       </button>
 
       {openPop === "model" && (
         <ModelPickerPopover
           adapter={route.adapter} harness={view.harness} options={view.modelOptions}
-          model={model} reasoningEffort={effort} serviceTier={serviceTier}
+          model={model} reasoningEffort={effort} serviceTier={serviceTier} cacheTtl={cacheTtl}
           fastSupported={fastSupported}
           onSelectTier={(codexServiceTier) => onChangeRoute({ ...route, codexServiceTier })}
+          onSelectCacheTtl={(claudeCacheTtl) => onChangeRoute({ ...route, claudeCacheTtl })}
           scanning={scanning} hasReadinessBanner={Boolean(selectedAgent?.runtimeUnavailable)}
           anchorRef={modelTriggerRef}
           onSelectModel={(nextModel, nextEffort, shouldClose) => {
@@ -381,6 +389,11 @@ function MemberRouteItem({
               )}
               {route.adapter === "codex" && route.codexServiceTier === "priority" && (
                 <span className="inset-effort-tag">Fast</span>
+              )}
+              {route.adapter === "claude" && route.claudeCacheTtl && (
+                <span className="inset-effort-tag">
+                  {L(`${route.claudeCacheTtl} 缓存`, `${route.claudeCacheTtl} cache`)}
+                </span>
               )}
             </span>
             <span className="member-route-line2">

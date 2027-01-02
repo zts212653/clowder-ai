@@ -108,6 +108,7 @@ export interface AgentRoute {
   model?: string;
   reasoningEffort?: string;
   codexServiceTier?: "" | "default" | "priority";
+  claudeCacheTtl?: "" | "5m" | "1h";
 }
 
 export interface Agent {
@@ -122,6 +123,7 @@ export interface Agent {
   model: string;
   reasoningEffort: string;
   codexServiceTier?: "" | "default" | "priority";
+  claudeCacheTtl?: "" | "5m" | "1h";
   routes?: AgentRoute[];
   routePolicy?: AgentRoutePolicy;
   aliases: string[];

@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS agents (
 	model TEXT NOT NULL DEFAULT '',
 	reasoning_effort TEXT NOT NULL DEFAULT '',
 	codex_service_tier TEXT NOT NULL DEFAULT '',
+	claude_cache_ttl TEXT NOT NULL DEFAULT '',
 	routes_json TEXT NOT NULL DEFAULT '',
 	route_policy TEXT NOT NULL DEFAULT '',
 	aliases_json TEXT NOT NULL DEFAULT '[]',

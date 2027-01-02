@@ -115,6 +115,7 @@ var columnMigrationStatements = []string{
 	`ALTER TABLE topics ADD COLUMN fresh_loop_rounds INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE topics ADD COLUMN fresh_loop_prompt TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE topics ADD COLUMN fresh_loop_user_seq INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE agents ADD COLUMN claude_cache_ttl TEXT NOT NULL DEFAULT ''`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

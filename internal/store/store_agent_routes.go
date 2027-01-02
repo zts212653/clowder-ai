@@ -95,19 +95,19 @@ func (s *Store) ClearAgentAccountID(ctx context.Context, accountID string) error
 		return nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, adapter, account_id, model, reasoning_effort, codex_service_tier, routes_json
+		SELECT id, adapter, account_id, model, reasoning_effort, codex_service_tier, claude_cache_ttl, routes_json
 		FROM agents
 		WHERE account_id = ? OR instr(routes_json, ?) > 0`, accountID, accountID)
 	if err != nil {
 		return err
 	}
 	type agentRow struct {
-		id, adapter, accountID, model, effort, tier, routesRaw string
+		id, adapter, accountID, model, effort, tier, cacheTTL, routesRaw string
 	}
 	var candidates []agentRow
 	for rows.Next() {
 		var r agentRow
-		if err := rows.Scan(&r.id, &r.adapter, &r.accountID, &r.model, &r.effort, &r.tier, &r.routesRaw); err == nil {
+		if err := rows.Scan(&r.id, &r.adapter, &r.accountID, &r.model, &r.effort, &r.tier, &r.cacheTTL, &r.routesRaw); err == nil {
 			candidates = append(candidates, r)
 		}
 	}
@@ -137,6 +137,7 @@ func (s *Store) ClearAgentAccountID(ctx context.Context, accountID string) error
 					row.model = routes[0].Model
 					row.effort = routes[0].ReasoningEffort
 					row.tier = routes[0].CodexServiceTier
+					row.cacheTTL = routes[0].ClaudeCacheTTL
 				}
 			}
 		}
@@ -145,9 +146,9 @@ func (s *Store) ClearAgentAccountID(ctx context.Context, accountID string) error
 		}
 		if _, err := s.db.ExecContext(ctx, `
 			UPDATE agents
-			SET adapter = ?, account_id = ?, model = ?, reasoning_effort = ?, codex_service_tier = ?, routes_json = ?, updated_at = ?
+			SET adapter = ?, account_id = ?, model = ?, reasoning_effort = ?, codex_service_tier = ?, claude_cache_ttl = ?, routes_json = ?, updated_at = ?
 			WHERE id = ?`,
-			row.adapter, row.accountID, row.model, row.effort, row.tier, marshalAgentRoutes(routes), now, row.id,
+			row.adapter, row.accountID, row.model, row.effort, row.tier, row.cacheTTL, marshalAgentRoutes(routes), now, row.id,
 		); err != nil {
 			return err
 		}

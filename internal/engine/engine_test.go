@@ -2034,6 +2034,29 @@ func TestFastNoticeOncePerSession(t *testing.T) {
 	}
 }
 
+func TestClaudeCacheTTLForwardedToRunner(t *testing.T) {
+	t.Parallel()
+	var gotTTL string
+	eng, st := setupTestEngine(t, func(ctx context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		gotTTL = req.ClaudeCacheTTL
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+	})
+	ctx := t.Context()
+	a, err := st.GetAgent(ctx, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.ClaudeCacheTTL = "1h"
+	if _, err := st.UpdateAgent(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	tp := mustTopicTitle(t, st, "cache-ttl")
+	mustPostWait(t, eng, tp.ID, "@claude hi")
+	if gotTTL != "1h" {
+		t.Fatalf("RunRequest.ClaudeCacheTTL = %q, want %q", gotTTL, "1h")
+	}
+}
+
 func TestWorkRefsOnlyMessageIncludedInPromptAndEndlessTrigger(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -713,6 +713,7 @@ func (tr *turnRunner) runAttempts() {
 			Model:            tr.agent.Model,
 			ReasoningEffort:  runEffort,
 			CodexServiceTier: tr.agent.CodexServiceTier,
+			ClaudeCacheTTL:   tr.agent.ClaudeCacheTTL,
 			Cwd:              tr.cwd,
 			IsScratch:        len(tr.tp.Projects) == 0,
 			AdditionalDirs:   tr.additionalDirs,

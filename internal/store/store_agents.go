@@ -378,7 +378,7 @@ func applyUniqueStarterAgentName(tmpl *Agent, existing []Agent, style UIStyle, l
 
 func (s *Store) ListAgents(ctx context.Context) ([]Agent, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, display_name, custom_name, avatar, color, adapter, account_id, model, reasoning_effort, codex_service_tier,
+		SELECT id, name, display_name, custom_name, avatar, color, adapter, account_id, model, reasoning_effort, codex_service_tier, claude_cache_ttl,
 		       routes_json, route_policy, aliases_json, profile_json, available, sort_order, created_at, updated_at
 		FROM agents ORDER BY sort_order ASC, created_at ASC, id ASC`)
 	if err != nil {
@@ -399,7 +399,7 @@ func (s *Store) ListAgents(ctx context.Context) ([]Agent, error) {
 
 func (s *Store) GetAgent(ctx context.Context, id string) (Agent, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, name, display_name, custom_name, avatar, color, adapter, account_id, model, reasoning_effort, codex_service_tier,
+		SELECT id, name, display_name, custom_name, avatar, color, adapter, account_id, model, reasoning_effort, codex_service_tier, claude_cache_ttl,
 		       routes_json, route_policy, aliases_json, profile_json, available, sort_order, created_at, updated_at
 		FROM agents WHERE id = ?`, id)
 	a, err := scanAgent(row)
@@ -436,6 +436,9 @@ func ValidateAgentFields(a *Agent) error {
 	default:
 		return errors.New("invalid routePolicy")
 	}
+	if err := validateAgentRouteOptions(a.CodexServiceTier, a.ClaudeCacheTTL); err != nil {
+		return err
+	}
 	if len(a.Routes) > MaxAgentRoutes {
 		return fmt.Errorf("routes exceeds maximum of %d", MaxAgentRoutes)
 	}
@@ -446,11 +449,23 @@ func ValidateAgentFields(a *Agent) error {
 		if err := CheckMaxRunes("model", r.Model, MaxTitleRunes); err != nil {
 			return err
 		}
-		switch strings.TrimSpace(r.CodexServiceTier) {
-		case "", "default", "priority":
-		default:
-			return errors.New("invalid codexServiceTier")
+		if err := validateAgentRouteOptions(r.CodexServiceTier, r.ClaudeCacheTTL); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+func validateAgentRouteOptions(codexServiceTier, claudeCacheTTL string) error {
+	switch strings.TrimSpace(codexServiceTier) {
+	case "", "default", "priority":
+	default:
+		return errors.New("invalid codexServiceTier")
+	}
+	switch strings.TrimSpace(claudeCacheTTL) {
+	case "", "5m", "1h":
+	default:
+		return errors.New("invalid claudeCacheTtl")
 	}
 	return nil
 }
@@ -494,10 +509,10 @@ func (s *Store) CreateAgent(ctx context.Context, a Agent) (Agent, error) {
 
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO agents (
-			id, name, display_name, custom_name, avatar, color, adapter, account_id, model, reasoning_effort, codex_service_tier,
+			id, name, display_name, custom_name, avatar, color, adapter, account_id, model, reasoning_effort, codex_service_tier, claude_cache_ttl,
 			routes_json, route_policy, aliases_json, profile_json, available, sort_order, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.ID, a.Name, a.DisplayName, boolToInt(a.CustomName), a.Avatar, a.Color, a.Adapter, a.AccountID, a.Model, a.ReasoningEffort, a.CodexServiceTier,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ID, a.Name, a.DisplayName, boolToInt(a.CustomName), a.Avatar, a.Color, a.Adapter, a.AccountID, a.Model, a.ReasoningEffort, a.CodexServiceTier, a.ClaudeCacheTTL,
 		marshalAgentRoutes(a.Routes), a.RoutePolicy, marshalJSON(a.Aliases, "[]"), marshalAgentProfile(a.Profile),
 		boolToInt(a.Available), a.SortOrder, formatSortableTimestamp(now), formatSortableTimestamp(now),
 	)
@@ -535,10 +550,10 @@ func (s *Store) UpdateAgent(ctx context.Context, a Agent) (Agent, error) {
 	// concurrent profile update cannot be overwritten by a routine settings save.
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE agents SET
-			name = ?, display_name = ?, custom_name = ?, avatar = ?, color = ?, adapter = ?, account_id = ?, model = ?, reasoning_effort = ?, codex_service_tier = ?,
+			name = ?, display_name = ?, custom_name = ?, avatar = ?, color = ?, adapter = ?, account_id = ?, model = ?, reasoning_effort = ?, codex_service_tier = ?, claude_cache_ttl = ?,
 			routes_json = ?, route_policy = ?, aliases_json = ?, available = ?, updated_at = ?
 		WHERE id = ?`,
-		a.Name, a.DisplayName, boolToInt(a.CustomName), a.Avatar, a.Color, a.Adapter, a.AccountID, a.Model, a.ReasoningEffort, a.CodexServiceTier,
+		a.Name, a.DisplayName, boolToInt(a.CustomName), a.Avatar, a.Color, a.Adapter, a.AccountID, a.Model, a.ReasoningEffort, a.CodexServiceTier, a.ClaudeCacheTTL,
 		marshalAgentRoutes(a.Routes), a.RoutePolicy, marshalJSON(a.Aliases, "[]"),
 		boolToInt(a.Available), formatSortableTimestamp(a.UpdatedAt), a.ID,
 	)

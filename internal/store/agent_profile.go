@@ -304,7 +304,7 @@ func scanAgentWithRaw(r scanner) (Agent, string, error) {
 	var routesRaw, aliasesRaw, profRaw, createdRaw, updatedRaw string
 	var customName, avail int
 	err := r.Scan(
-		&a.ID, &a.Name, &a.DisplayName, &customName, &a.Avatar, &a.Color, &a.Adapter, &a.AccountID, &a.Model, &a.ReasoningEffort, &a.CodexServiceTier,
+		&a.ID, &a.Name, &a.DisplayName, &customName, &a.Avatar, &a.Color, &a.Adapter, &a.AccountID, &a.Model, &a.ReasoningEffort, &a.CodexServiceTier, &a.ClaudeCacheTTL,
 		&routesRaw, &a.RoutePolicy, &aliasesRaw, &profRaw, &avail, &a.SortOrder, &createdRaw, &updatedRaw,
 	)
 	if err != nil {
@@ -320,6 +320,7 @@ func scanAgentWithRaw(r scanner) (Agent, string, error) {
 		a.Model = primary.Model
 		a.ReasoningEffort = primary.ReasoningEffort
 		a.CodexServiceTier = primary.CodexServiceTier
+		a.ClaudeCacheTTL = primary.ClaudeCacheTTL
 	}
 	a.Aliases = []string{}
 	unmarshalJSON(aliasesRaw, &a.Aliases)
@@ -332,7 +333,7 @@ func scanAgentWithRaw(r scanner) (Agent, string, error) {
 
 func (s *Store) getAgentWithRawProfile(ctx context.Context, id string) (Agent, string, error) {
 	a, raw, err := scanAgentWithRaw(s.db.QueryRowContext(ctx, `
-		SELECT id, name, display_name, custom_name, avatar, color, adapter, account_id, model, reasoning_effort, codex_service_tier,
+		SELECT id, name, display_name, custom_name, avatar, color, adapter, account_id, model, reasoning_effort, codex_service_tier, claude_cache_ttl,
 		       routes_json, route_policy, aliases_json, profile_json, available, sort_order, created_at, updated_at
 		FROM agents WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
