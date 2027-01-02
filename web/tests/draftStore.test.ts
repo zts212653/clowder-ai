@@ -127,10 +127,12 @@ test("legacy clowder-drafts-v1 migrates once without overwriting newer single ke
       both: { text: "legacy-should-lose", attachments: [] },
     }),
     "clowder-draft:v1:both": JSON.stringify({ text: "single-wins", attachments: [] }),
+    "clowder-draft:v1:blank": JSON.stringify({ text: "\n", attachments: [] }),
   });
   withWindow(storage, () => {
     assert.equal(getTopicDraft("old").text, "from-legacy");
     assert.equal(getTopicDraft("both").text, "single-wins");
+    assert.equal(getTopicDraft("blank"), EMPTY_DRAFT, "a leftover newline reopens as an empty draft");
     assert.equal(storage.data.has(DRAFTS_STORAGE_KEY), false);
 
     deleteTopicDraft("old");
