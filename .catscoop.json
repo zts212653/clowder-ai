@@ -1,5 +1,8 @@
 {
   "version": 1,
+  "exclude": [
+    "site/tailwind.css"
+  ],
   "brand": {
     "title": "猫咖防腐化监控",
     "icon": "web/public/icon-192-dark.png"
@@ -152,7 +155,7 @@
         {
           "type": "kpi_strip",
           "title": "猫咖专属护栏",
-          "metrics": ["agentsMdKB", "bootDocsKB", "entryJsGzipKB", "entryCssGzipKB", "testDensity", "branchDensity"]
+          "metrics": ["agentsMdKB", "bootDocsKB", "entryJsGzipKB", "entryCssGzipKB", "sharedStateSpread", "testDensity", "branchDensity"]
         },
         {
           "type": "trend_chart",
