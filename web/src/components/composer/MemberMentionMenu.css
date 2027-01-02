@@ -36,7 +36,7 @@
   background: var(--elevated);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-pop);
-  padding: 4px;
+  padding: 6px 0;
   z-index: 50;
   animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
@@ -50,6 +50,7 @@
 }
 
 .member-pop-head {
+  margin: 0 6px;
   padding: 4px 8px 6px;
   font-size: var(--text-xs);
   font-weight: 500;
@@ -72,9 +73,6 @@
 
 .member-pop-list {
   max-height: 312px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -197,8 +195,13 @@
   flex-shrink: 0;
 }
 
+.member-pop-all-row {
+  margin: 0 6px;
+  width: calc(100% - 12px);
+}
+
 .member-pop-sep {
   height: 1px;
   background: var(--hairline);
-  margin: 4px;
+  margin: 4px 6px;
 }

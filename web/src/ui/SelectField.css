@@ -320,11 +320,8 @@
 }
 
 .sf-list {
-  padding: 4px;
+  padding-block: 6px;
   max-height: 244px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 2px;
