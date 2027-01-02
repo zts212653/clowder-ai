@@ -184,6 +184,8 @@
 
   --card-shadow: 0 1px 2px rgba(45, 36, 26, 0.038), 0 0 0 1px rgba(60, 50, 38, 0.068);
   --shadow-island: 0 1px 2px rgba(56, 40, 24, 0.045), 0 0 0 1px rgba(74, 56, 38, 0.065);
+  --shadow-pop: 0 10px 26px rgba(56, 40, 24, 0.095), 0 2px 6px rgba(56, 40, 24, 0.045),
+    0 0 0 1px rgba(74, 56, 38, 0.075);
   --scrollbar-thumb: rgba(74, 56, 38, 0.16);
   --scrollbar-thumb-hover: rgba(74, 56, 38, 0.3);
   --scrollbar-thumb-active: rgba(74, 56, 38, 0.42);
@@ -217,6 +219,8 @@
 
   --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 0 0 1px rgba(255, 244, 232, 0.075);
   --shadow-island: 0 1px 2px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(255, 244, 232, 0.068);
+  --shadow-pop: 0 12px 28px rgba(10, 7, 4, 0.48), 0 2px 6px rgba(10, 7, 4, 0.3),
+    0 0 0 1px rgba(255, 244, 232, 0.11);
   --scrollbar-thumb: rgba(255, 244, 232, 0.16);
   --scrollbar-thumb-hover: rgba(255, 244, 232, 0.3);
   --scrollbar-thumb-active: rgba(255, 244, 232, 0.42);
