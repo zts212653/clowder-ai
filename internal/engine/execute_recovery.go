@@ -129,11 +129,26 @@ func (tr *turnRunner) routeFailoverEligible(cls ClassifiedError, multiRoute bool
 	}
 }
 
-// Never replay a turn after model output or tool execution.
+func (tr *turnRunner) formattedTurnError(totalRetries int) string {
+	if tr.quotaSwitchNotice != "" {
+		return tr.quotaSwitchNotice + "\n" + tr.errText
+	}
+	return formatErrorForUser(tr.finalCls, tr.errText, totalRetries)
+}
+
+func (tr *turnRunner) topicErrorNote(totalRetries int) string {
+	if tr.quotaSwitchNotice != "" {
+		return tr.quotaSwitchNotice
+	}
+	return formatTopicErrorNote(tr.agent.DisplayName, tr.errPhase, tr.finalCls, tr.errText, totalRetries)
+}
+
+// Never replay a turn after visible output or tool execution.
 func (tr *turnRunner) tryQuotaFailover(cls ClassifiedError) bool {
 	routes := tr.primaryAgent.EffectiveRoutes()
 	multiRoute := len(routes) > 1
-	if !tr.routeFailoverEligible(cls, multiRoute) || tr.hasModelProgress || tr.hasVisibleReply || tr.toolUseCount > 0 {
+	midTurn := tr.hasVisibleReply || tr.toolUseCount > 0
+	if !tr.routeFailoverEligible(cls, multiRoute) || (multiRoute && (midTurn || tr.hasModelProgress)) {
 		return false
 	}
 	maxHops := 1
@@ -157,12 +172,26 @@ func (tr *turnRunner) tryQuotaFailover(cls ClassifiedError) bool {
 		ErrorKind:    cls.Kind,
 		ErrorSummary: cls.Summary,
 		ErrorText:    tr.errText,
+
+		FailedAccountID: tr.activeAccountID,
+		MidTurn:         midTurn,
 	})
 	if !switched {
 		return false
 	}
+	if midTurn {
+		if newBinding.SwitchedWithoutReplay {
+			msg := fmt.Sprintf(i18n.Pick(tr.turnLocale, "已自动切换至可用账号「%s」，原成员当前可用，请先核对已完成的操作后继续，避免重复执行。", "Switched to %q. The same agent can continue. Check completed actions first to avoid repeating them."), newBinding.AccountLabel)
+			tr.recordRecoveryStep("quota-switch", i18n.Pick(tr.turnLocale, "自动切号", "Account switch"), msg, tr.errText, 0)
+			tr.quotaSwitchNotice = msg
+		}
+		return false
+	}
 	if err := tr.applyRouteBinding(newBinding, true); err != nil {
 		return false
+	}
+	if tr.hasModelProgress {
+		tr.seg.markSegSep()
 	}
 	tr.quotaFailoverHops++
 	tr.transientRetries = 0
@@ -286,7 +315,7 @@ func (tr *turnRunner) tryTransientRetryAttempt(runReqSessID string, cls Classifi
 // when another topic is concurrently running on the same (adapter, account) and the upstream
 // message does not unambiguously indicate billing exhaustion or a known plan reset window.
 func (tr *turnRunner) retryClassForError(cls ClassifiedError, rawErr string) ClassifiedError {
-	if cls.Kind != ErrorKindQuotaExhausted || tr.hasVisibleReply || isHardQuotaUnmistakable(rawErr) {
+	if cls.Kind != ErrorKindQuotaExhausted || tr.hasVisibleReply || tr.toolUseCount > 0 || isHardQuotaUnmistakable(rawErr) {
 		return cls
 	}
 	if !tr.e.hasConcurrentSameAccountTurn(tr.task.topicID, tr.agent.ID, tr.agent.Adapter, tr.activeAccountID) {

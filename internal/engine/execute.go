@@ -99,6 +99,8 @@ type turnRunner struct {
 	effortSource          string
 	lastPublishedUsage    store.Usage
 
+	quotaSwitchNotice string
+
 	turnStart          time.Time
 	firstContentAt     time.Time
 	toolUseCount       int

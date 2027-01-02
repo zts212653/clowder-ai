@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -249,5 +250,68 @@ func TestAutoScheduleAndEventWakesSkipQuotaExhaustedTargets(t *testing.T) {
 	}
 	if f, b := snapshot(); f != 1 || b != 2 {
 		t.Fatalf("events must never wake exhausted feng, got feng=%d banban=%d", f, b)
+	}
+}
+
+func TestMidTurnQuotaSwitch(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		event           runtime.EventKind
+		multi, noBackup bool
+	}{
+		{"tool", runtime.EventToolUse, false, false},
+		{"reply", runtime.EventTextDelta, false, false},
+		{"thinking", runtime.EventThinkingDelta, false, false},
+		{"multi", runtime.EventToolUse, true, false},
+		{"no backup", runtime.EventToolUse, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := store.Agent{ID: "claude", Name: "Claude", Adapter: "mock", Available: true}
+			if tc.multi {
+				agent.Routes = []store.AgentRoute{{Adapter: "mock", Model: "a"}, {Adapter: "mock", Model: "b"}}
+			}
+			var runs, reports, hooks atomic.Int32
+			eng, st := setupEngineWithSelf(t, func(_ *Engine, _ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+				if runs.Add(1) > 1 {
+					emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "ok"})
+					return
+				}
+				emit(runtime.Event{Kind: runtime.EventSessionInit, SessionID: "old-session"})
+				emit(runtime.Event{Kind: tc.event, Text: "progress", ToolName: "shell", ToolUseID: "t1"})
+				emit(runtime.Event{Kind: runtime.EventError, Err: "429 每日Token上限(TPD)"})
+			}, agent)
+			eng.SetBeforeRunHook(func(context.Context, TurnBindingRequest) (TurnAccountBinding, error) {
+				return TurnAccountBinding{AccountID: "old"}, nil
+			})
+			eng.SetQuotaExhaustedObserver(func(store.Agent, string) { reports.Add(1) })
+			replay := tc.event == runtime.EventThinkingDelta
+			eng.SetOnQuotaExhaustedHook(func(_ context.Context, r TurnBindingRequest) (TurnAccountBinding, bool) {
+				hooks.Add(1)
+				if r.FailedAccountID != "old" || r.MidTurn == replay {
+					t.Errorf("wrong account or replay mode: %+v", r)
+				}
+				return TurnAccountBinding{AccountID: "new", AccountLabel: "BackupAcct", SwitchedWithoutReplay: r.MidTurn}, !tc.noBackup
+			})
+			tp := mustTopicTitle(t, st, tc.name)
+			mustPostWait(t, eng, tp.ID, "@claude 开始")
+			msgs := mustMessages(t, st, tp.ID)
+			last := msgs[len(msgs)-1]
+			if (hooks.Load() == 0) != tc.multi || (reports.Load() == 1) != (tc.multi || tc.noBackup) {
+				t.Fatalf("hooks=%d reports=%d", hooks.Load(), reports.Load())
+			}
+			if replay {
+				if runs.Load() != 2 || last.Status != store.StatusComplete {
+					t.Fatalf("thinking retry: runs=%d status=%s", runs.Load(), last.Status)
+				}
+			} else if runs.Load() != 1 || last.Status != store.StatusError {
+				t.Fatalf("unsafe replay: runs=%d status=%s", runs.Load(), last.Status)
+			} else if !tc.multi && !tc.noBackup {
+				sess, _ := st.GetAgentSession(context.Background(), tp.ID, agent.ID)
+				if sess.CLISessionID != "" || !strings.Contains(last.ErrorText, "BackupAcct") || !strings.Contains(mustGetTopic(t, st, tp.ID).StatusNote, "BackupAcct") {
+					t.Fatalf("session=%q error=%q", sess.CLISessionID, last.ErrorText)
+				}
+			}
+		})
 	}
 }

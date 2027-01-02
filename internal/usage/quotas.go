@@ -254,7 +254,7 @@ func (qs *QuotaService) TriggerBackgroundRefresh(onlyProvider string, force bool
 		}()
 		ctx, cancel := context.WithTimeout(qs.lifeCtx, defaultQuotaBgProbeTimeout)
 		defer cancel()
-		qs.refreshSync(ctx, force, onlyProvider, 0, true)
+		qs.refreshSync(ctx, force, onlyProvider, 0, onlyProvider == "" || !force)
 	}()
 }
 

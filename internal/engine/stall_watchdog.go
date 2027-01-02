@@ -278,7 +278,7 @@ func (tr *turnRunner) handleTurnStall(runReqSessID string, stall turnStallInfo) 
 	if underlying := strings.TrimSpace(stall.underlyingErr); underlying != "" {
 		cls := ClassifyRuntimeError(nil, underlying)
 		tr.errText = underlying
-		if !stall.toolPending && tr.tryQuotaFailover(cls) {
+		if (!stall.toolPending || cls.Kind == ErrorKindQuotaExhausted) && tr.tryQuotaFailover(cls) {
 			return true
 		}
 		switch cls.Kind {

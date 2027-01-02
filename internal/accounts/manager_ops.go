@@ -33,9 +33,14 @@ type magpieSavedLogin struct {
 // Switch atomically swaps the host CLI's credential to the target account (single-holder handoff):
 // outgoing refreshed credentials are first saved back to the vault before writing target credentials.
 func (m *Manager) Switch(ctx context.Context, idOrQuery string) (AccountView, error) {
+	view, _, err := m.switchAccount(ctx, idOrQuery, "")
+	return view, err
+}
+
+func (m *Manager) switchAccount(ctx context.Context, idOrQuery, expectedActiveID string) (AccountView, bool, error) {
 	q := strings.TrimSpace(idOrQuery)
 	if q == "" {
-		return AccountView{}, errors.New("account id is required")
+		return AccountView{}, false, errors.New("account id is required")
 	}
 
 	m.switchMu.Lock()
@@ -51,24 +56,31 @@ func (m *Manager) Switch(ctx context.Context, idOrQuery string) (AccountView, er
 	if idx < 0 {
 		m.vaultMu.Unlock()
 		m.notifySwitchEvents(switchEvents)
-		return AccountView{}, fmt.Errorf("未找到账号 %q", idOrQuery)
+		return AccountView{}, false, fmt.Errorf("未找到账号 %q", idOrQuery)
 	}
 	target := v.Accounts[idx]
+	if live := liveIDs[target.Adapter]; expectedActiveID != "" && live != expectedActiveID {
+		current := m.liveViewLocked(v, target.Adapter, live)
+		_ = m.writeVaultLocked(v)
+		m.vaultMu.Unlock()
+		m.notifySwitchEvents(switchEvents)
+		return current, true, nil
+	}
 	drv, ok := m.Driver(target.Adapter)
 	if !ok {
 		m.vaultMu.Unlock()
 		m.notifySwitchEvents(switchEvents)
-		return AccountView{}, fmt.Errorf("暂不支持切换 %s 账号", target.Adapter)
+		return AccountView{}, false, fmt.Errorf("暂不支持切换 %s 账号", target.Adapter)
 	}
 	if target.Lapsed != "" {
 		m.vaultMu.Unlock()
 		m.notifySwitchEvents(switchEvents)
-		return AccountView{}, fmt.Errorf("账号「%s」登录已失效，请重新登录后再切换", target.DisplayAlias())
+		return AccountView{}, false, fmt.Errorf("账号「%s」登录已失效，请重新登录后再切换", target.DisplayAlias())
 	}
 	if len(bytes.TrimSpace(target.Auth)) == 0 {
 		m.vaultMu.Unlock()
 		m.notifySwitchEvents(switchEvents)
-		return AccountView{}, fmt.Errorf("账号「%s」缺少保存的凭证", target.DisplayAlias())
+		return AccountView{}, false, fmt.Errorf("账号「%s」缺少保存的凭证", target.DisplayAlias())
 	}
 
 	if liveIDs[target.Adapter] == target.ID {
@@ -76,21 +88,21 @@ func (m *Manager) Switch(ctx context.Context, idOrQuery string) (AccountView, er
 		qSnap := m.quotas[target.ID]
 		m.vaultMu.Unlock()
 		m.notifySwitchEvents(switchEvents)
-		return toAccountView(target, true, qSnap), nil
+		return toAccountView(target, true, qSnap), false, nil
 	}
 
 	// Save outgoing live credentials to disk first so nothing is lost on switch.
 	if err := m.writeVaultLocked(v); err != nil {
 		m.vaultMu.Unlock()
 		m.notifySwitchEvents(switchEvents)
-		return AccountView{}, fmt.Errorf("保存当前凭证快照失败: %w", err)
+		return AccountView{}, false, fmt.Errorf("保存当前凭证快照失败: %w", err)
 	}
 	m.vaultMu.Unlock()
 
 	if err := drv.WriteLive(ctx, m, target); err != nil {
 		m.notifySwitchEvents(switchEvents)
 		applog.Error("accounts", "switch.fail", "adapter", target.Adapter, "account", target.DisplayAlias(), "err", err)
-		return AccountView{}, err
+		return AccountView{}, false, err
 	}
 
 	m.vaultMu.Lock()
@@ -120,7 +132,7 @@ func (m *Manager) Switch(ctx context.Context, idOrQuery string) (AccountView, er
 	switchEvents = mergeSwitchEvent(switchEvents, adapter, SwitchReasonActiveSwitch)
 	m.notifySwitchEvents(switchEvents)
 	applog.Info("accounts", "switch.ok", "adapter", adapter, "account", target.DisplayAlias())
-	return out, nil
+	return out, false, nil
 }
 
 // SwitchByAdapter matches an account within a specific adapter by id, alias, email, or user.
