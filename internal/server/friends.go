@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
@@ -719,18 +718,7 @@ func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request)
 		validatedFiles = append(validatedFiles, realPath)
 	}
 
-	guardNotice := ""
-	var guardToken uint64
-	if !body.DirectHuman {
-		willSendDirectly := friends.EffectiveReplyPolicy(f) == friends.ReplyPolicyAuto
-		guardNotice, guardToken = s.broadcastGuard().reserveAgentSend(body.AgentID, f.DeviceID, body.Text, willSendDirectly, time.Now())
-		defer func() {
-			if guardToken != 0 {
-				s.broadcastGuard().releaseAgentSend(guardToken)
-			}
-		}()
-	}
-	needApproval := !body.DirectHuman && (friends.EffectiveReplyPolicy(f) == friends.ReplyPolicyAskBeforeSend || guardNotice != "")
+	needApproval := !body.DirectHuman && friends.EffectiveReplyPolicy(f) == friends.ReplyPolicyAskBeforeSend
 	workPaths, topicID, workCleanup, stStatus, stErr := s.stageFriendSendWorkRefs(r.Context(), f, rawWorks, strings.TrimSpace(body.TopicID), needApproval)
 	if stErr != nil {
 		writeErr(w, stStatus, stErr)
@@ -768,7 +756,6 @@ func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request)
 		Text:           strings.TrimSpace(body.Text),
 		FilePaths:      validatedFiles,
 		ThreadID:       resolvedThreadID,
-		GuardNotice:    guardNotice,
 	}
 	if needApproval {
 		s.requestFriendApprovalWithCleanup(w, r, f, p, topicID, body.AgentID, workCleanup)
@@ -795,6 +782,5 @@ func (s *Server) handleSendFriendMessage(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	guardToken = 0
 	writeJSON(w, http.StatusOK, res)
 }

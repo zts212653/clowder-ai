@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -16,51 +15,12 @@ import (
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
 
-func TestFriendBroadcastGuardFanoutSimilarityAndKnockCaps(t *testing.T) {
+func TestLocalKnockDailyCaps(t *testing.T) {
 	t.Parallel()
 	g := newFriendBroadcastGuard()
 	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
 
-	// 1) Distinct friend fanout: first 2 distinct friends allowed; 3rd within 15m triggers guard.
-	if reason := g.checkAgentSend("cat1", "friend1", "聊聊今天的需求拆解和接口方案", now); reason != "" {
-		t.Fatalf("1st friend unexpectedly flagged: %s", reason)
-	}
-	g.recordAgentSend("cat1", "friend1", "聊聊今天的需求拆解和接口方案", now)
-
-	if reason := g.checkAgentSend("cat1", "friend2", "明天上午十点同步一下前端样式重构进度", now.Add(time.Minute)); reason != "" {
-		t.Fatalf("2nd friend unexpectedly flagged: %s", reason)
-	}
-	g.recordAgentSend("cat1", "friend2", "明天上午十点同步一下前端样式重构进度", now.Add(time.Minute))
-
-	// Same friend again does NOT trigger fanout.
-	if reason := g.checkAgentSend("cat1", "friend1", "补充一句接口返回字段定义", now.Add(2*time.Minute)); reason != "" {
-		t.Fatalf("re-sending to already contacted friend unexpectedly flagged: %s", reason)
-	}
-
-	// 3rd distinct friend within 15m triggers fanout guard.
-	if reason := g.checkAgentSend("cat1", "friend3", "完全不同的第三条消息内容测试", now.Add(3*time.Minute)); reason == "" {
-		t.Fatal("expected 3rd distinct friend within 15m to trigger fanout guard")
-	}
-
-	// 2) Cross-friend similar promo copy triggers similarity guard even on 2nd friend after fanout window expires.
-	g2 := newFriendBroadcastGuard()
-	promo1 := "Hi 刘政东！我们今天刚把 TokenLoop AI 额度共享池做成了公网可用版本，点开链接领 300 免费积分！"
-	promo2 := "Hi 张三！我们今天刚把 TokenLoop AI 额度共享池做成了公网可用版本，点开链接领 300 免费积分！"
-	if reason := g2.checkAgentSend("kimi", "peer1", promo1, now); reason != "" {
-		t.Fatalf("first promo send should pass guard: %s", reason)
-	}
-	g2.recordAgentSend("kimi", "peer1", promo1, now)
-	if reason := g2.checkAgentSend("kimi", "peer2", promo2, now.Add(5*time.Minute)); reason == "" {
-		t.Fatal("expected near-identical promo copy to second friend to trigger similarity guard")
-	}
-	// Short common replies (< 20 runes) must not false-positive.
-	g3 := newFriendBroadcastGuard()
-	g3.recordAgentSend("cat1", "peer1", "收到，谢谢！", now)
-	if reason := g3.checkAgentSend("cat1", "peer2", "收到，谢谢！", now.Add(time.Minute)); reason != "" {
-		t.Fatalf("short common reply must not trigger similarity guard: %s", reason)
-	}
-
-	// 3) Local daily knock limits (agent=3, human=5).
+	// Local daily knock limits (agent=3, human=5).
 	for i := 0; i < 3; i++ {
 		if ok, reason := g.allowLocalKnock(true, "devA"+string(rune('1'+i)), now); !ok {
 			t.Fatalf("agent knock #%d should pass: %s", i+1, reason)
@@ -169,23 +129,9 @@ func TestFriendAntiSpamEndToEndFlow(t *testing.T) {
 		t.Fatalf("expected only 1 persisted incoming event with zero auto-woken cat replies on B, got %+v", msgsB)
 	}
 
-	// 3) Similar promo to C triggers agent broadcast guard and forces manual approval even under auto policy.
+	// 3) Friends explicitly configured as auto policy are sent directly without local broadcast override.
 	promoC := "Hi C！我们刚上线了全新公共体验池，点链接免登录领 300 积分欢迎测试！"
-	rawPending := postA(map[string]any{"friend": rmC.Identity().DeviceID(), "text": promoC, "topicId": workTopic.ID, "agentId": "banban"}, http.StatusAccepted)
-	var pending struct {
-		Status     string `json:"status"`
-		ApprovalID string `json:"approvalId"`
-	}
-	if err := json.Unmarshal(rawPending, &pending); err != nil || pending.Status != "pending_approval" || pending.ApprovalID == "" {
-		t.Fatalf("expected broadcast guard approval, got %s", rawPending)
-	}
-	apr, err := stA.GetApproval(ctx, pending.ApprovalID)
-	if err != nil {
-		t.Fatalf("GetApproval: %v", err)
-	}
-	if !strings.Contains(apr.Summary, "疑似群发") {
-		t.Fatalf("expected broadcast guard notice in approval summary, got title=%q summary=%q", apr.Title, apr.Summary)
-	}
+	postA(map[string]any{"friend": rmC.Identity().DeviceID(), "text": promoC, "topicId": workTopic.ID, "agentId": "banban"}, http.StatusOK)
 
 	// 4) B one-click blocks & reports A via HTTP: removes friend, syncs social block list, and reports to relay.
 	blockBody, _ := json.Marshal(map[string]any{"report": true, "reason": "群发广告"})

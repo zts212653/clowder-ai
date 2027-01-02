@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/friends"
@@ -26,7 +25,6 @@ type friendSendPayload struct {
 	FileSHA256     []string `json:"fileSHA256,omitempty"`
 	FilePaths      []string `json:"filePaths,omitempty"`
 	ThreadID       string   `json:"threadId,omitempty"`
-	GuardNotice    string   `json:"guardNotice,omitempty"`
 }
 
 type friendSendHandler struct{ s *Server }
@@ -104,11 +102,6 @@ func (h friendSendHandler) Validate(ctx context.Context, tp store.Topic, raw jso
 	preview := []store.ApprovalPreviewRow{
 		{Label: "收件人", Value: f.Name + " · " + f.DeviceID},
 		{Label: "目标猫", Value: target},
-	}
-	if notice := strings.TrimSpace(p.GuardNotice); notice != "" {
-		result.Title = "⚠️ " + result.Title
-		result.Summary = notice
-		preview = append(preview, store.ApprovalPreviewRow{Label: "群发防线", Value: notice})
 	}
 	if p.Text != "" {
 		preview = append(preview, store.ApprovalPreviewRow{Label: "待发正文", Value: p.Text, Mono: true})
@@ -199,7 +192,6 @@ func (h friendSendHandler) Execute(ctx context.Context, a store.Approval) (any, 
 	if err != nil {
 		return nil, "", err
 	}
-	h.s.broadcastGuard().recordAgentSend(a.AgentID, p.FriendDeviceID, p.Text, time.Now())
 	return res, "好友消息已发送", nil
 }
 
