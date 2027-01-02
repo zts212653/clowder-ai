@@ -1,238 +1,16 @@
 package server
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/relay"
 	"github.com/meow-club/clowder-ai-air/internal/store"
 )
-
-type httpRawToolEventsMessage struct {
-	store.Message
-	ToolEvents json.RawMessage `json:"toolEvents,omitempty"`
-}
-
-// slimToolEventWire decodes/re-encodes ToolEvent JSON without unescaping giant input/output strings.
-type slimToolEventWire struct {
-	ID           string            `json:"id"`
-	Type         string            `json:"type"`
-	ToolName     string            `json:"toolName"`
-	Input        json.RawMessage   `json:"input,omitempty"`
-	Output       json.RawMessage   `json:"output,omitempty"`
-	Status       string            `json:"status,omitempty"`
-	ExitCode     *int              `json:"exitCode,omitempty"`
-	DurationMS   int64             `json:"durationMs,omitempty"`
-	TextOffset   int               `json:"textOffset,omitempty"`
-	RefMessageID string            `json:"refMessageId,omitempty"`
-	Images       []store.ToolImage `json:"images,omitempty"`
-	Timestamp    time.Time         `json:"timestamp"`
-}
-
-var (
-	jsonEllipsisRaw    = json.RawMessage(`"…"`)
-	jsonEmptyStringRaw = json.RawMessage(`""`)
-)
-
-func hasNonEmptyJSONString(raw json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) <= 2 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, jsonEmptyStringRaw) {
-		return false
-	}
-	if len(trimmed) <= 64 {
-		var s string
-		if err := json.Unmarshal(trimmed, &s); err == nil {
-			return strings.TrimSpace(s) != ""
-		}
-	}
-	return true
-}
-
-func slimToolEventsRaw(raw json.RawMessage) (json.RawMessage, bool) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) <= 2 || bytes.Equal(trimmed, []byte("null")) {
-		return raw, false
-	}
-	var wire []slimToolEventWire
-	if err := json.Unmarshal(trimmed, &wire); err != nil {
-		return raw, false
-	}
-	slimmed := false
-	for i := range wire {
-		ev := &wire[i]
-		switch ev.Type {
-		case "steer":
-			// Keep steer senderName/preview intact for inline timeline dividers.
-		case "thinking":
-			hasContent := hasNonEmptyJSONString(ev.Output) || hasNonEmptyJSONString(ev.Input)
-			if len(ev.Input) > 0 || (len(ev.Output) > 0 && !bytes.Equal(ev.Output, jsonEllipsisRaw)) {
-				slimmed = true
-			}
-			ev.Input = nil
-			if hasContent {
-				ev.Output = jsonEllipsisRaw
-			} else {
-				ev.Output = nil
-			}
-		default:
-			if hasNonEmptyJSONString(ev.Input) || hasNonEmptyJSONString(ev.Output) {
-				slimmed = true
-			}
-			if len(ev.ToolName) > 64 {
-				ev.ToolName = truncateRunes(ev.ToolName, 64)
-				slimmed = true
-			}
-			ev.Input = nil
-			ev.Output = nil
-		}
-	}
-	if !slimmed {
-		return raw, false
-	}
-	out, err := json.Marshal(wire)
-	if err != nil {
-		return raw, false
-	}
-	return out, true
-}
-
-func slimToolEventsSlice(events []store.ToolEvent) ([]store.ToolEvent, bool) {
-	if len(events) == 0 {
-		return events, false
-	}
-	slimmed := false
-	out := make([]store.ToolEvent, len(events))
-	for i, ev := range events {
-		switch ev.Type {
-		case "steer":
-			out[i] = ev
-		case "thinking":
-			hasContent := strings.TrimSpace(ev.Output) != "" || strings.TrimSpace(ev.Input) != ""
-			if ev.Input != "" || (ev.Output != "" && ev.Output != "…") {
-				slimmed = true
-			}
-			ev.Input = ""
-			if hasContent {
-				ev.Output = "…"
-			} else {
-				ev.Output = ""
-			}
-			out[i] = ev
-		default:
-			if ev.Input != "" || ev.Output != "" {
-				slimmed = true
-			}
-			if len(ev.ToolName) > 64 {
-				ev.ToolName = truncateRunes(ev.ToolName, 64)
-				slimmed = true
-			}
-			ev.Input = ""
-			ev.Output = ""
-			out[i] = ev
-		}
-	}
-	if !slimmed {
-		return events, false
-	}
-	return out, true
-}
-
-func slimMessagesForSummary(msgs []store.Message) {
-	for i := range msgs {
-		m := &msgs[i]
-		if m.Status == store.StatusStreaming {
-			continue
-		}
-		changed := false
-		if len(m.Thinking) > 120 {
-			m.Thinking = truncateRunes(m.Thinking, 120)
-			changed = true
-		}
-		if len(m.RawToolEvents) > 0 {
-			if nextRaw, ok := slimToolEventsRaw(m.RawToolEvents); ok {
-				m.RawToolEvents = nextRaw
-				changed = true
-			}
-		} else if len(m.ToolEvents) > 0 {
-			if nextSlice, ok := slimToolEventsSlice(m.ToolEvents); ok {
-				m.ToolEvents = nextSlice
-				changed = true
-			}
-		}
-		if changed {
-			m.ToolEventsSlimmed = true
-		}
-	}
-}
-
-func wrapMessagesForHTTP(msgs []store.Message) any {
-	hasRaw := false
-	for i := range msgs {
-		if msgs[i].Status != store.StatusStreaming && len(msgs[i].RawToolEvents) > 0 {
-			hasRaw = true
-			break
-		}
-	}
-	if !hasRaw {
-		return msgs
-	}
-	out := make([]any, len(msgs))
-	for i := range msgs {
-		m := msgs[i]
-		if m.Status != store.StatusStreaming && len(m.RawToolEvents) > 0 {
-			out[i] = httpRawToolEventsMessage{
-				Message:    m,
-				ToolEvents: m.RawToolEvents,
-			}
-		} else {
-			out[i] = m
-		}
-	}
-	return out
-}
-
-func truncateRunes(s string, max int) string {
-	if max <= 0 || len(s) <= max {
-		return s
-	}
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s
-	}
-	return string(runes[:max]) + "…"
-}
-
-func compactMessagesForMobile(msgs []store.Message) []store.Message {
-	out := make([]store.Message, 0, len(msgs))
-	for _, m := range msgs {
-		if m.Channel == store.ChannelDM {
-			continue
-		}
-		cp := m
-		if len(cp.Thinking) > 1200 {
-			cp.Thinking = truncateRunes(cp.Thinking, 1200)
-		}
-		if len(cp.ToolEvents) > 0 {
-			evs := make([]store.ToolEvent, len(cp.ToolEvents))
-			for i, ev := range cp.ToolEvents {
-				ev.Input = truncateRunes(ev.Input, 400)
-				ev.Output = truncateRunes(ev.Output, 400)
-				ev.Images = nil
-				evs[i] = ev
-			}
-			cp.ToolEvents = evs
-		}
-		out = append(out, cp)
-	}
-	return out
-}
 
 func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	topicID := r.PathValue("id")
@@ -254,14 +32,14 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 		limit, _ = strconv.Atoi(raw)
 	}
 	compact := q.Get("compact") == "1" || q.Get("compact") == "true"
-	stepsSummary := !compact && strings.EqualFold(strings.TrimSpace(q.Get("steps")), "summary")
+	stepsSummary := strings.EqualFold(strings.TrimSpace(q.Get("steps")), "summary")
 
 	page, err := s.store.ListMessagesPage(r.Context(), topicID, store.MessagePageOptions{
 		AfterSeq:      afterSeq,
 		BeforeSeq:     beforeSeq,
 		Limit:         limit,
 		ExcludeDM:     compact,
-		RawToolEvents: !compact,
+		RawToolEvents: !compact || stepsSummary,
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -269,10 +47,10 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	msgs := page.Messages
 	s.engine.HydrateStreamingMessages(topicID, msgs)
-	if compact {
+	if stepsSummary {
+		slimMessagesForSummary(msgs, compact)
+	} else if compact {
 		msgs = compactMessagesForMobile(msgs)
-	} else if stepsSummary {
-		slimMessagesForSummary(msgs)
 	}
 	var oldestSeq int64
 	if len(msgs) > 0 {

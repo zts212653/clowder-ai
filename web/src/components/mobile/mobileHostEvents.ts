@@ -13,6 +13,7 @@ import {
   type Topic,
   type UIStyleSnapshot,
 } from "../../lib/api";
+import { resolveInboxAttentionTopics } from "../../lib/desktopHostSync";
 import { buildInboxPendingEntries } from "../../lib/inbox";
 import { applyGroupWorkingUpdate } from "../../lib/mobileFriends";
 import { loadMobileHostAppearance } from "../../lib/mobileHostAppearance";
@@ -103,23 +104,28 @@ export async function fetchAllOnlineHostsInbox(): Promise<{
   activeHandled: Approval[] | null;
 }> {
   const onlineHosts = relayClient.getSnapshot().hosts.filter((h) => h.online);
+  const activeHostId = relayClient.getActiveHostId();
   const nextMap: Record<string, MultiHostInboxEntry[]> = {};
   let activeHandled: Approval[] | null = null;
   await Promise.all(
     onlineHosts.map(async (host) => {
       try {
-        const res = await relayClient.request("/api/v1/inbox", { method: "GET" }, host.deviceId);
+        const isActive = host.deviceId === activeHostId;
+        const inboxPath = isActive ? "/api/v1/inbox" : "/api/v1/inbox?pendingOnly=1";
+        const res = await relayClient.request(inboxPath, { method: "GET" }, host.deviceId);
         if (!res.ok) return;
         const inbox = res.json<InboxSnapshot>();
-        const topicsRes = await relayClient.request("/api/v1/topics", { method: "GET" }, host.deviceId);
-        const hostTopics = topicsRes.ok ? (topicsRes.json<{ topics: Topic[] }>().topics ?? []) : [];
+        const hostTopics = await resolveInboxAttentionTopics(inbox, async () => {
+          const topicsRes = await relayClient.request("/api/v1/topics", { method: "GET" }, host.deviceId);
+          return topicsRes.ok ? (topicsRes.json<{ topics: Topic[] }>().topics ?? []) : [];
+        });
         const entries = buildInboxPendingEntries(inbox.pendingApprovals ?? [], hostTopics);
         nextMap[host.deviceId] = entries.map((e) => ({
           ...e,
           hostId: host.deviceId,
           hostName: host.deviceName,
         }));
-        if (host.deviceId === relayClient.getActiveHostId()) {
+        if (isActive) {
           activeHandled = inbox.handledApprovals ?? [];
         }
       } catch {

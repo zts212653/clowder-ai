@@ -22,6 +22,7 @@ import { useI18n } from "../../lib/i18n";
 import { buildMessageContextMenuItems } from "../../lib/messageContextMenu";
 import { writeTextToClipboard } from "../../lib/messageCopy";
 import { isFirstUnreadView, type ReplyFoldMode } from "../../lib/messageFold";
+import { resolveQuoteJumpTargetId } from "../../lib/messageQuote";
 import { isOptimisticMessageId } from "../../lib/optimisticMessages";
 import {
   formatSelectionQuote,
@@ -253,6 +254,9 @@ function TimelineItemEntry({
       viewProps.orderedMessages &&
       isHumanDirectAlreadyResent(viewProps.orderedMessages, m.id, directInfo),
   );
+  const quoteTargetId = m.quote
+    ? resolveQuoteJumpTargetId(m.quote, viewProps.messageById, viewProps.orderedMessages)
+    : null;
 
   return (
     <TimelineMessageRow
@@ -272,6 +276,7 @@ function TimelineItemEntry({
       approval={msgApproval}
       spawnedTopics={viewProps.spawnedByMessage.get(m.id)}
       humanDirectAlreadyResent={humanDirectAlreadyResent}
+      quoteTargetId={quoteTargetId}
     />
   );
 }
@@ -364,8 +369,6 @@ function useChatTimelineEnv(viewProps: ChatTimelineViewProps): TimelineEnv {
       groupMembers: viewProps.groupMembers,
       activeGroup: viewProps.activeGroup,
       myDeviceId: viewProps.myDeviceId,
-      messageById: viewProps.messageById,
-      orderedMessages: viewProps.orderedMessages,
       friendsById: viewProps.friendsById,
       canQuoteMessage,
       canMentionGroupMember,
@@ -382,7 +385,7 @@ function useChatTimelineEnv(viewProps: ChatTimelineViewProps): TimelineEnv {
       viewProps.topic.id, viewProps.topic.externalKey, viewProps.replyFoldMode,
       viewProps.agents, viewProps.mentionAgents, viewProps.agentMap,
       viewProps.works, viewProps.worksById, viewProps.groupMembers, viewProps.activeGroup,
-      viewProps.myDeviceId, viewProps.messageById, viewProps.orderedMessages,
+      viewProps.myDeviceId,
       viewProps.friendsById,
       canQuoteMessage, canMentionGroupMember,
       canResolveApproval, canRequestLogin, canSpawnFromMessage, canSelectTopic, canBringBackToChat,

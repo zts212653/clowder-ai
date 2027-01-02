@@ -158,13 +158,15 @@ function useMobileRelayDerived(
   timelineItems: ReturnType<typeof groupTimelineItems>["items"],
   lightboxImg: LightboxOpenRequest | null,
 ) {
-  const topicImages = useMemo(
-    () => collectTopicImages(session.messages, session.activeTopicId || undefined),
-    [session.messages, session.activeTopicId],
-  );
   const resolvedLightbox = useMemo(
-    () => (lightboxImg ? resolveLightboxGallery(lightboxImg, topicImages) : null),
-    [lightboxImg, topicImages],
+    () =>
+      lightboxImg
+        ? resolveLightboxGallery(
+            lightboxImg,
+            collectTopicImages(session.messages, session.activeTopicId || undefined),
+          )
+        : null,
+    [lightboxImg, session.messages, session.activeTopicId],
   );
   const leadAgent = useMemo(
     () =>

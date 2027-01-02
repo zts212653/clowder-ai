@@ -34,6 +34,7 @@ export type ProcessItem =
       status: "running" | "ok" | "error";
       exitCode?: number;
       durationMs?: number;
+      count?: number;
     };
 
 export interface DiffLine {
@@ -384,6 +385,7 @@ export function tryParseUnifiedDiff(rawOutput: string): DiffLine[] | null {
 function mergeToolResultIntoTimeline(
   items: ProcessItem[],
   toolIndexById: Map<string, number>,
+  unmatchedToolUseIdx: Set<number>,
   ev: ToolEvent,
   index: number,
   locale?: Locale,
@@ -393,7 +395,7 @@ function mergeToolResultIntoTimeline(
   if (matchIdx === undefined) {
     for (let j = items.length - 1; j >= 0; j--) {
       const cand = items[j];
-      if (cand.kind === "tool" && (cand.status === "running" || cand.rawOutput === "") && (!ev.toolName || cand.toolName === ev.toolName)) {
+      if (cand.kind === "tool" && unmatchedToolUseIdx.has(j) && (cand.status === "running" || cand.rawOutput === "") && (!ev.toolName || cand.toolName === ev.toolName)) {
         matchIdx = j;
         break;
       }
@@ -402,6 +404,7 @@ function mergeToolResultIntoTimeline(
   const nextStatus: "ok" | "error" =
     ev.status === "error" || (typeof ev.exitCode === "number" && ev.exitCode !== 0) ? "error" : "ok";
   if (matchIdx !== undefined) {
+    unmatchedToolUseIdx.delete(matchIdx);
     const target = items[matchIdx];
     if (target.kind === "tool") {
       target.rawOutput = ev.output ?? "";
@@ -440,6 +443,7 @@ function mergeToolResultIntoTimeline(
     rawInput, rawOutput: ev.output ?? "",
     images: ev.images && ev.images.length > 0 ? [...ev.images] : undefined,
     status: nextStatus, exitCode: ev.exitCode, durationMs: ev.durationMs,
+    count: ev.count && ev.count > 1 ? ev.count : undefined,
   });
 }
 
@@ -458,6 +462,7 @@ export function buildProcessTimeline(
   const skipTargetSummary = Boolean(opts?.skipTargetSummary);
   const items: ProcessItem[] = [];
   const toolIndexById = new Map<string, number>();
+  const unmatchedToolUseIdx = new Set<number>();
   let hasInlineThinking = false;
 
   for (let i = 0; i < events.length; i++) {
@@ -477,10 +482,12 @@ export function buildProcessTimeline(
         rawInput: ev.input ?? "", rawOutput: ev.output ?? "",
         status: isStreaming ? "running" : ev.status === "error" ? "error" : "ok",
         exitCode: ev.exitCode, durationMs: ev.durationMs,
+        count: ev.count && ev.count > 1 ? ev.count : undefined,
       });
+      unmatchedToolUseIdx.add(idx);
       if (ev.id) toolIndexById.set(ev.id, idx);
     } else if (ev.type === "tool_result") {
-      mergeToolResultIntoTimeline(items, toolIndexById, ev, i, locale, skipTargetSummary);
+      mergeToolResultIntoTimeline(items, toolIndexById, unmatchedToolUseIdx, ev, i, locale, skipTargetSummary);
     }
   }
 
@@ -581,11 +588,12 @@ export function summarizeProcessTimeline(
     if (item.kind === "thinking") {
       thinkingCount++;
     } else {
+      const n = item.count && item.count > 1 ? item.count : 1;
       if (item.category === "compaction") {
-        if (item.status === "ok") counts.compaction++;
-        else if (item.status === "error") failedCompactions++;
+        if (item.status === "ok") counts.compaction += n;
+        else if (item.status === "error") failedCompactions += n;
       } else {
-        counts[item.category]++;
+        counts[item.category] += n;
       }
       if (item.status === "running") {
         runningTool = item;

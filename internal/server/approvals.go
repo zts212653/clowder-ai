@@ -75,15 +75,19 @@ type cancelApprovalRequest struct {
 
 func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	pendingOnly := r.URL.Query().Get("pendingOnly") == "1" || r.URL.Query().Get("pendingOnly") == "true"
 	pending, err := s.store.ListApprovals(ctx, store.ApprovalFilter{Status: "pending", Limit: 200})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	handled, err := s.store.ListApprovals(ctx, store.ApprovalFilter{Status: "handled", Limit: 100})
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
+	handled := []store.Approval{}
+	if !pendingOnly {
+		handled, err = s.store.ListApprovals(ctx, store.ApprovalFilter{Status: "handled", Limit: 100})
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
 	}
 	attention, err := s.store.ListAttentionTopics(ctx)
 	if err != nil {
@@ -91,9 +95,11 @@ func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clipApprovalsForRead(pending)
-	clipApprovalsForRead(handled)
 	sanitizeApprovalsForRead(pending)
-	sanitizeApprovalsForRead(handled)
+	if len(handled) > 0 {
+		clipApprovalsForRead(handled)
+		sanitizeApprovalsForRead(handled)
+	}
 	clipTopicsForRead(attention)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"pendingApprovals": pending,

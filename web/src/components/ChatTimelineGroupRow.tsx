@@ -12,7 +12,6 @@ import {
   speakerContent,
   type TimelineSpeaker,
 } from "../lib/messagePresentation";
-import { resolveQuoteJumpTargetId } from "../lib/messageQuote";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { HumanAvatar } from "../ui/HumanAvatar";
 import { MessageQuoteBar } from "../ui/MessageQuoteBar";
@@ -131,6 +130,7 @@ export interface GroupSpeakerRowProps {
   searchHit: boolean;
   firstUnreadView?: boolean;
   spawnedTopics?: Topic[];
+  quoteTargetId?: string | null;
   env: TimelineEnv;
   actions: TimelineActions;
   group: TimelineSpeaker;
@@ -145,6 +145,7 @@ export function GroupSpeakerRow({
   searchHit,
   firstUnreadView,
   spawnedTopics,
+  quoteTargetId,
   env,
   actions,
   group,
@@ -158,9 +159,6 @@ export function GroupSpeakerRow({
   const showGroupAutoBadge = group.kind === "cat" && isAutoAuthorizedGroupReply(m);
   const groupAlreadyTightened = env.activeGroup?.wakePolicy === "confirm";
   const hasTime = Boolean(formatTime(m.createdAt));
-  const quoteTargetId = m.quote
-    ? resolveQuoteJumpTargetId(m.quote, env.messageById, env.orderedMessages)
-    : null;
   const quoteEl = m.quote ? (
     <MessageQuoteBar
       variant="message"

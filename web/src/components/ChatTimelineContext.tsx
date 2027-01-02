@@ -74,8 +74,6 @@ export interface TimelineEnv {
   groupMembers?: readonly CatGroupMember[];
   activeGroup?: CatGroupView | null;
   myDeviceId?: string;
-  messageById?: ReadonlyMap<string, Message>;
-  orderedMessages?: readonly Message[];
   friendsById?: ReadonlyMap<string, FriendView>;
   canQuoteMessage: boolean;
   canMentionGroupMember: boolean;

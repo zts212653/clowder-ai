@@ -288,7 +288,20 @@ function summarizeFoldSlice(blocks: readonly MessageTimelineBlock[]): {
   for (const b of blocks) {
     if (b.kind !== "steps") continue;
     stepCount++;
-    for (const ev of b.events) if (ev.type === "tool_use") toolCallCount++;
+    let hasToolUse = false;
+    for (const ev of b.events) {
+      if (ev.type === "tool_use") {
+        hasToolUse = true;
+        toolCallCount += ev.count && ev.count > 1 ? ev.count : 1;
+      }
+    }
+    if (!hasToolUse) {
+      for (const ev of b.events) {
+        if (ev.type === "tool_result") {
+          toolCallCount += ev.count && ev.count > 1 ? ev.count : 1;
+        }
+      }
+    }
   }
   return { stepCount, toolCallCount };
 }

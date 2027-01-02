@@ -623,3 +623,29 @@ test("partitionAgentProcessBlocks preserves latest prose before a trailing steer
     assert.equal(part[2].kind === "block" && part[2].block.kind, "steer", st.name);
   }
 });
+
+test("partitionAgentProcessBlocks counts aggregated slimmed tool_result events accurately without marking pending", () => {
+  const content = "步骤一\n\n步骤二\n\n最终结论";
+  const o1 = "步骤一".length;
+  const o2 = o1 + 2 + "步骤二".length;
+  const slimBlocks = buildMessageTimeline(
+    makeMsg({
+      content,
+      createdAt: "2026-12-27T10:00:00Z",
+      toolEventsSlimmed: true,
+      toolEvents: [
+        { id: "", type: "tool_result", toolName: "shell", status: "ok", count: 5, textOffset: o1, durationMs: 2400, timestamp: "2026-12-27T10:00:03Z" },
+        { id: "", type: "tool_result", toolName: "read_file", status: "ok", count: 3, timestamp: "" },
+        { id: "", type: "tool_result", toolName: "edit_file", status: "ok", count: 2, textOffset: o2, durationMs: 1100, timestamp: "2026-12-27T10:00:05Z" },
+      ],
+    }),
+  );
+  assert.equal(slimBlocks.filter((b) => b.kind === "steps").length, 2);
+  assert.equal(slimBlocks.every((b) => b.kind !== "steps" || !b.hasPendingTools), true);
+  const part = partitionAgentProcessBlocks(slimBlocks);
+  assert.equal(part[0].kind, "fold");
+  if (part[0].kind === "fold") {
+    assert.equal(part[0].stepCount, 2);
+    assert.equal(part[0].toolCallCount, 10);
+  }
+});

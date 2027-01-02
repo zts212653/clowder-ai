@@ -33,7 +33,7 @@ import { useI18n } from "../../lib/i18n";
 import { resolveTopicAttentionTargets } from "../../lib/inbox";
 import { DEFAULT_REPLY_FOLD_MODE, type ReplyFoldMode } from "../../lib/messageFold";
 import { buildQuoteFromMessage } from "../../lib/messageQuote";
-import { resolveLightboxGallery, type LightboxOpenRequest } from "../../lib/topicImages";
+import { collectTopicImages, resolveLightboxGallery, type LightboxOpenRequest } from "../../lib/topicImages";
 import { useUserProfile } from "../../lib/uiStyle";
 import type { HarnessLoginRequest } from "../../ui/HarnessLoginModal";
 import type { OpenWork } from "../../ui/MessageWorkCard";
@@ -438,10 +438,16 @@ export function ChatPane(props: ChatPaneProps) {
     focusMessageSeq: props.focusMessageSeq,
     onFocusMessageHandled: props.onFocusMessageHandled,
   });
-  const attentionTargets = useMemo(
-    () => resolveTopicAttentionTargets(topic, props.pendingApprovals ?? [], scroll.orderedMessages),
-    [topic, props.pendingApprovals, scroll.orderedMessages],
-  );
+  const prevAttentionRef = useRef<string[]>([]);
+  const attentionTargets = useMemo(() => {
+    const next = resolveTopicAttentionTargets(topic, props.pendingApprovals ?? [], scroll.orderedMessages);
+    const prev = prevAttentionRef.current;
+    if (prev.length === next.length && next.every((id, i) => prev[i] === id)) {
+      return prev;
+    }
+    prevAttentionRef.current = next;
+    return next;
+  }, [topic, props.pendingApprovals, scroll.orderedMessages]);
   const attentionCursorRef = useRef(0);
   useEffect(() => {
     attentionCursorRef.current = 0;
@@ -463,12 +469,12 @@ export function ChatPane(props: ChatPaneProps) {
   const cbs = useChatSendCallbacks(props, scroll.pinBottomForSend);
   const entryReadState = useTopicEntryReadState(topic);
   const derived = useChatPaneDerived({
-    topic, messages, orderedMessages: scroll.orderedMessages, agents, harnesses,
+    topic, orderedMessages: scroll.orderedMessages, agents, harnesses,
     activeAgents, works, allTopics, companionSnapshot, onSpawnSubtopic: props.onSpawnSubtopic,
   });
   const resolvedLightbox = useMemo(
-    () => (lightboxImg ? resolveLightboxGallery(lightboxImg, derived.topicImages) : null),
-    [lightboxImg, derived.topicImages],
+    () => (lightboxImg ? resolveLightboxGallery(lightboxImg, collectTopicImages(messages, topic.id)) : null),
+    [lightboxImg, messages, topic.id],
   );
   const searchId =
     props.searchTarget && props.searchTarget === props.focusMessageId

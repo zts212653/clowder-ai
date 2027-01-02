@@ -428,6 +428,8 @@ func TestListMessagesStepsSummaryAndDetailContract(t *testing.T) {
 				Images:    []store.ToolImage{{URL: "/api/v1/topics/" + tp.ID + "/attachments/timg_abc", Name: "shot.png"}},
 				Timestamp: ts.Add(time.Second),
 			},
+			{ID: "t-1b", Type: "tool_use", ToolName: "run_command", Input: `{"cmd":"ls"}`, Status: "pending", TextOffset: 0, Timestamp: ts.Add(1100 * time.Millisecond)},
+			{ID: "t-1b", Type: "tool_result", ToolName: "run_command", Output: "ok", Status: "ok", ExitCode: &exitZero, DurationMS: 100, Timestamp: ts.Add(1200 * time.Millisecond)},
 			{ID: "t-2", Type: "tool_use", ToolName: bigToolName, Status: "ok", Timestamp: ts.Add(1500 * time.Millisecond)},
 			{ID: "st-1", Type: "steer", ToolName: "steer", Input: "用户", Output: "改下方案", RefMessageID: "ref-1", TextOffset: 5, Timestamp: ts.Add(2 * time.Second)},
 		},
@@ -460,23 +462,36 @@ func TestListMessagesStepsSummaryAndDetailContract(t *testing.T) {
 	}
 
 	gotDone := sumResp.Messages[0]
-	if !gotDone.ToolEventsSlimmed || len(gotDone.ToolEvents) != 5 {
-		t.Fatalf("unexpected slimmed done message: %+v", gotDone)
+	if !gotDone.ToolEventsSlimmed || len(gotDone.ToolEvents) != 4 {
+		t.Fatalf("unexpected slimmed done message (want 4 aggregated events): %+v", gotDone.ToolEvents)
 	}
-	if gotDone.ToolEvents[0].Output != "…" || gotDone.ToolEvents[0].DurationMS != 420 {
-		t.Fatalf("expected thinking event slimmed, got %+v", gotDone.ToolEvents[0])
+	// Block 0: thinking placeholder carries exact wall-clock span [ts-250ms, ts+1500ms] = 1750ms.
+	if gotDone.ToolEvents[0].Type != "thinking" || gotDone.ToolEvents[0].Output != "…" || gotDone.ToolEvents[0].DurationMS != 1750 {
+		t.Fatalf("expected thinking summary with exact block span 1750ms, got %+v", gotDone.ToolEvents[0])
 	}
-	if gotDone.ToolEvents[1].Input != "" || gotDone.ToolEvents[1].ToolName != "run_command" {
-		t.Fatalf("expected tool_use input stripped, got %+v", gotDone.ToolEvents[1])
+	// Both paired run_command calls collapse into 1 summary tool_result with count=2 and preserved image.
+	if gotDone.ToolEvents[1].Type != "tool_result" || gotDone.ToolEvents[1].ToolName != "run_command" ||
+		gotDone.ToolEvents[1].Count != 2 || gotDone.ToolEvents[1].Input != "" || gotDone.ToolEvents[1].Output != "" ||
+		len(gotDone.ToolEvents[1].Images) != 1 {
+		t.Fatalf("expected aggregated run_command summary with count=2 & image, got %+v", gotDone.ToolEvents[1])
 	}
-	if gotDone.ToolEvents[2].Output != "" || len(gotDone.ToolEvents[2].Images) != 1 || gotDone.ToolEvents[2].DurationMS != 1250 {
-		t.Fatalf("expected tool_result output stripped with images/duration preserved, got %+v", gotDone.ToolEvents[2])
+	if gotDone.ToolEvents[2].Type != "tool_result" || len(gotDone.ToolEvents[2].ToolName) > 80 {
+		t.Fatalf("expected oversized toolName truncated, got %+v", gotDone.ToolEvents[2])
 	}
-	if len(gotDone.ToolEvents[3].ToolName) > 80 {
-		t.Fatalf("expected oversized toolName truncated, got len=%d", len(gotDone.ToolEvents[3].ToolName))
+	if gotDone.ToolEvents[3].Type != "steer" || gotDone.ToolEvents[3].Input != "用户" || gotDone.ToolEvents[3].Output != "改下方案" || gotDone.ToolEvents[3].RefMessageID != "ref-1" {
+		t.Fatalf("expected steer event intact, got %+v", gotDone.ToolEvents[3])
 	}
-	if gotDone.ToolEvents[4].Type != "steer" || gotDone.ToolEvents[4].Input != "用户" || gotDone.ToolEvents[4].Output != "改下方案" || gotDone.ToolEvents[4].RefMessageID != "ref-1" {
-		t.Fatalf("expected steer event intact, got %+v", gotDone.ToolEvents[4])
+
+	// compact=1&steps=summary must combine DM/image stripping with block-level summary slimming (never inflate).
+	var compactSumResp struct {
+		Messages []store.Message `json:"messages"`
+	}
+	recCompactSummary := getJSON(t, h, "/api/v1/topics/"+tp.ID+"/messages?limit=20&steps=summary&compact=1", &compactSumResp)
+	if recCompactSummary.Body.Len() > recSummary.Body.Len() {
+		t.Fatalf("expected compact=1&steps=summary (%d) <= steps=summary (%d)", recCompactSummary.Body.Len(), recSummary.Body.Len())
+	}
+	if len(compactSumResp.Messages) != 2 || !compactSumResp.Messages[0].ToolEventsSlimmed || len(compactSumResp.Messages[0].ToolEvents[1].Images) != 0 {
+		t.Fatalf("expected compact+summary slimmed with images stripped, got %+v", compactSumResp.Messages)
 	}
 
 	gotLive := sumResp.Messages[1]
@@ -492,10 +507,46 @@ func TestListMessagesStepsSummaryAndDetailContract(t *testing.T) {
 	}
 	getJSON(t, h, "/api/v1/topics/"+tp.ID+"/messages/"+doneMsg.ID+"/steps", &detailResp)
 	if detailResp.MessageID != doneMsg.ID || detailResp.Thinking != bigThinking ||
-		len(detailResp.ToolEvents) != 5 || detailResp.ToolEvents[1].Input != bigInput ||
-		detailResp.ToolEvents[2].Output != bigOutput || detailResp.ToolEvents[3].ToolName != bigToolName {
-		t.Fatalf("unexpected detail response: id=%s thinkingLen=%d", detailResp.MessageID, len(detailResp.Thinking))
+		len(detailResp.ToolEvents) != 7 || detailResp.ToolEvents[1].Input != bigInput ||
+		detailResp.ToolEvents[2].Output != bigOutput || detailResp.ToolEvents[5].ToolName != bigToolName {
+		t.Fatalf("unexpected detail response: id=%s thinkingLen=%d events=%d", detailResp.MessageID, len(detailResp.Thinking), len(detailResp.ToolEvents))
 	}
 	doJSON(t, h, http.MethodGet, "/api/v1/topics/"+otherTopic.ID+"/messages/"+doneMsg.ID+"/steps", nil, http.StatusNotFound, nil)
 	doJSON(t, h, http.MethodGet, "/api/v1/topics/"+tp.ID+"/messages/no-such-msg/steps", nil, http.StatusNotFound, nil)
+}
+
+func TestGetInboxPendingOnlySkipsHandledApprovals(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	srv, st, _, _ := newTestServer(t)
+	h := srv.Handler()
+
+	tp, err := st.CreateTopic(ctx, store.Topic{Title: "Pending Attention", Status: store.TopicNeedsReply}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateApproval(ctx, store.Approval{
+		TopicID: tp.ID, Kind: store.ApprovalKindAction, ActionType: "test.pending", Title: "Need OK", Status: store.ApprovalPending,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateApproval(ctx, store.Approval{
+		TopicID: tp.ID, Kind: store.ApprovalKindAction, ActionType: "test.done", Title: "Old Handled", Status: store.ApprovalApproved,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var fullResp, pendingResp struct {
+		PendingApprovals []store.Approval `json:"pendingApprovals"`
+		HandledApprovals []store.Approval `json:"handledApprovals"`
+		AttentionTopics  []store.Topic    `json:"attentionTopics"`
+	}
+	getJSON(t, h, "/api/v1/inbox", &fullResp)
+	if len(fullResp.PendingApprovals) != 1 || len(fullResp.HandledApprovals) != 1 || len(fullResp.AttentionTopics) != 1 {
+		t.Fatalf("unexpected full inbox: pending=%d handled=%d attention=%d", len(fullResp.PendingApprovals), len(fullResp.HandledApprovals), len(fullResp.AttentionTopics))
+	}
+	getJSON(t, h, "/api/v1/inbox?pendingOnly=1", &pendingResp)
+	if len(pendingResp.PendingApprovals) != 1 || len(pendingResp.HandledApprovals) != 0 || len(pendingResp.AttentionTopics) != 1 {
+		t.Fatalf("unexpected pendingOnly inbox: pending=%d handled=%d attention=%d", len(pendingResp.PendingApprovals), len(pendingResp.HandledApprovals), len(pendingResp.AttentionTopics))
+	}
 }

@@ -229,6 +229,7 @@ type ToolEvent struct {
 	TextOffset   int         `json:"textOffset,omitempty"`
 	RefMessageID string      `json:"refMessageId,omitempty"`
 	Images       []ToolImage `json:"images,omitempty"`
+	Count        int         `json:"count,omitempty"`
 	Timestamp    time.Time   `json:"timestamp"`
 }
 
