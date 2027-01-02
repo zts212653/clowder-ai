@@ -1,10 +1,14 @@
 import { ArrowUpRight, Folder, FolderPlus, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import type { FriendView, Project, Topic } from "../../lib/api";
+import { shortenHomePath } from "../../lib/fileRef";
 import { resolveFriendThreadPeer } from "../../lib/friendPrivacy";
 import { useI18n } from "../../lib/i18n";
-import { FolderPickerPopover, shortenHomePath } from "../../ui/FolderPickerPopover";
 import { HumanAvatar } from "../../ui/HumanAvatar";
+
+const FolderPickerPopover = lazy(() =>
+  import("../../ui/FolderPickerPopover").then((m) => ({ default: m.FolderPickerPopover })),
+);
 
 function RepoSummaryRow({
   repo,
@@ -235,19 +239,21 @@ export function ChatTopbarRepoMenu({
       )}
 
       {repoMenuMode === "picker" && (
-        <FolderPickerPopover
-          projects={projects}
-          selectedPaths={attachedPaths}
-          disabledPaths={attachedPaths}
-          onSelectProject={async (p) => {
-            await onAttachRefProject(p.id);
-          }}
-          onSelectPath={async (dirPath) => {
-            await onAttachRefPath(dirPath);
-          }}
-          onDeleteProject={onDeleteProject}
-          onClose={() => setRepoMenuMode("closed")}
-        />
+        <Suspense fallback={null}>
+          <FolderPickerPopover
+            projects={projects}
+            selectedPaths={attachedPaths}
+            disabledPaths={attachedPaths}
+            onSelectProject={async (p) => {
+              await onAttachRefProject(p.id);
+            }}
+            onSelectPath={async (dirPath) => {
+              await onAttachRefPath(dirPath);
+            }}
+            onDeleteProject={onDeleteProject}
+            onClose={() => setRepoMenuMode("closed")}
+          />
+        </Suspense>
       )}
     </div>
   );

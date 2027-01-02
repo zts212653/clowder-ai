@@ -11,7 +11,7 @@ import {
   Users,
 } from "lucide-react";
 import { ChatBubbleIcon } from "../ui/ChatBubbleIcon";
-import { usePluginSlots, type ActivePluginSlot } from "../ui/PluginViewFrame";
+import { usePluginSlots, type ActivePluginSlot } from "../ui/usePluginSlots";
 import { WorkingIndicator } from "../ui/WorkingIndicator";
 import { useI18n } from "../lib/i18n";
 import {

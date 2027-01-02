@@ -29,8 +29,8 @@ const IFRAME_COMPONENT_ALLOWLIST = new Set([
 const BACKDROP_FILTER_CSS_ALLOWLIST = new Set([
   "components/LibraryView.css",
   "components/markdown/ImageLightbox.css",
+  "components/works/WorkDetail.css",
   "styles/primitives.css",
-  "styles/works.css",
 ]);
 
 function normalizeRelPath(file: string): string {

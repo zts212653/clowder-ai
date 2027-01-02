@@ -1,5 +1,5 @@
 import { ArrowDown } from "lucide-react";
-import { Fragment, useCallback, useMemo, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, Suspense, lazy, useCallback, useMemo, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import {
   isAgentReady,
   type ActiveAgentState,
@@ -34,7 +34,6 @@ import { toast } from "../../lib/toast";
 import { getStyleCopy, useUIStyle, useUserProfile } from "../../lib/uiStyle";
 import { SelectionQuotePopover } from "../../ui/SelectionQuotePopover";
 import {
-  TimelineDmGroupRow,
   TimelineMessageRow,
   type TimelineItem,
 } from "../ChatTimelineRow";
@@ -44,8 +43,17 @@ import {
   type TimelineActionsInput,
   type TimelineEnv,
 } from "../ChatTimelineContext";
-import { ProfileApprovalGroup } from "../InlineApprovalCard";
-import { CompanionOrganizeRow, type CompanionOrganizeView } from "./CompanionOrganizeRow";
+import type { CompanionOrganizeView } from "./CompanionOrganizeRow";
+
+const CompanionOrganizeRow = lazy(() =>
+  import("./CompanionOrganizeRow").then((m) => ({ default: m.CompanionOrganizeRow })),
+);
+const TimelineDmGroupRow = lazy(() =>
+  import("../ChatTimelineDmGroup").then((m) => ({ default: m.TimelineDmGroupRow })),
+);
+const ProfileApprovalGroup = lazy(() =>
+  import("../InlineApprovalCard").then((m) => ({ default: m.ProfileApprovalGroup })),
+);
 import { placeOrganizeRuns } from "../../lib/companionOrganize";
 import { profileRounds } from "../../lib/approvalCard";
 import { ChatTurnRail } from "./ChatTurnRail";
@@ -166,8 +174,10 @@ function VisibleTimelineEntries({ viewProps }: { viewProps: ChatTimelineViewProp
     const key = item.kind === "dm_group" ? item.id : item.message.id;
     const rows = rounds.get(key);
     if (rows && timelineActions.onResolveApproval) return rows.length ? (
-      <ProfileApprovalGroup key={key} rows={rows} agents={viewProps.agentMap}
-        highlighted={viewProps.highlightedMsgId} onResolve={timelineActions.onResolveApproval} />
+      <Suspense key={key} fallback={null}>
+        <ProfileApprovalGroup rows={rows} agents={viewProps.agentMap}
+          highlighted={viewProps.highlightedMsgId} onResolve={timelineActions.onResolveApproval} />
+      </Suspense>
     ) : null;
     return <TimelineItemEntry key={key} item={item} absIdx={visibleRange.startIndex + index} viewProps={viewProps} />;
   });
@@ -191,7 +201,11 @@ function EntriesWithOrganizeRuns({ entries, organize, viewProps }: {
   const rowAfter = (absIdx: number) => {
     const batch = slots.get(absIdx);
     const live = organize.live && absIdx === timelineItems.length - 1;
-    return batch || live ? <CompanionOrganizeRow {...rowProps} runs={batch ?? []} live={live} /> : null;
+    return batch || live ? (
+      <Suspense fallback={null}>
+        <CompanionOrganizeRow {...rowProps} runs={batch ?? []} live={live} />
+      </Suspense>
+    ) : null;
   };
   return (
     <>
@@ -221,11 +235,13 @@ function TimelineItemEntry({
         ? viewProps.highlightedMsgId
         : null;
     return (
-      <TimelineDmGroupRow
-        groupId={item.id}
-        messages={item.messages}
-        highlightedDmId={highlightedDmId}
-      />
+      <Suspense fallback={null}>
+        <TimelineDmGroupRow
+          groupId={item.id}
+          messages={item.messages}
+          highlightedDmId={highlightedDmId}
+        />
+      </Suspense>
     );
   }
 

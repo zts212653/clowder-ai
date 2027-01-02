@@ -1,5 +1,5 @@
 import { relayClient } from "../relayClient.ts";
-import { responseToBlob } from "../relayLanStream.ts";
+import { responseToBlob } from "../relayLite.ts";
 import { tr } from "../i18n.ts";
 
 export class ApiError extends Error {

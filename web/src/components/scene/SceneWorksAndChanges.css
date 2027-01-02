@@ -1,0 +1,55 @@
+/* ============================================================
+ * Topic Right-Panel Works Tab
+ * ============================================================ */
+
+/* ScenePanel topic works list */
+.scene-works-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px 16px;
+}
+
+.scene-work-row {
+  width: 100%;
+  padding: 8px;
+  border-radius: var(--r-sm);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.scene-work-row:hover {
+  background: var(--hover);
+}
+
+.scene-work-row:hover .tree-quote-btn {
+  display: inline-flex;
+}
+
+.scene-work-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scene-work-title {
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--ink-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scene-work-sub {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

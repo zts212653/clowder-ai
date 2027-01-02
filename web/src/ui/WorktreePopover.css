@@ -1,164 +1,25 @@
-/* WorktreePopover — unified live status + worktree capsule & popover */
+/* WorktreePopover — popover panel styles (trigger pill lives in WorktreeTrigger.css) */
 
-.working-avatar-stack {
-  display: inline-flex;
-  align-items: center;
-}
-
-.working-avatar-item {
-  display: inline-flex;
-  border-radius: 999px;
-  position: relative;
-}
-
-.working-avatar-item + .working-avatar-item {
-  margin-left: -4px;
-}
-
-.working-avatar-item .agent-avatar {
-  border-radius: 999px !important;
-  background: var(--paper) !important;
-  box-shadow: 0 0 0 1.5px var(--paper);
-}
-
-:root[data-theme="dark"] .working-avatar-item .agent-avatar {
-  background: var(--elevated) !important;
-}
-
-.working-avatar-more {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  padding-right: 4px;
-  margin-left: -2px;
-  font-variant-numeric: tabular-nums;
-}
-
-.working-routing-dots {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.working-routing-dots i {
-  display: block;
-  width: 3.5px;
-  height: 3.5px;
-  border-radius: 50%;
-  background: currentColor;
-  animation: clowderWaveDot 1.35s ease-in-out infinite;
-}
-
-.working-routing-dots i:nth-child(2) {
-  animation-delay: 0.16s;
-}
-
-.working-routing-dots i:nth-child(3) {
-  animation-delay: 0.32s;
-}
-
-.live-wt-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.live-wt-pill {
-  height: 28px;
-  padding: 0 8px;
-  border-radius: var(--r-sm);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-sm);
-  color: var(--ink);
-  max-width: 310px;
-  transition: background 120ms ease, color 120ms ease;
-}
-
-.live-wt-pill:hover,
-.live-wt-pill.is-open {
-  background: var(--selected);
-  color: var(--ink-strong);
-}
-
-.live-wt-pill.is-working {
-  background: var(--blue-tint);
-  color: var(--ink-strong);
-}
-
-.live-wt-pill.is-working:hover,
-.live-wt-pill.is-working.is-open {
-  background: rgba(35, 131, 226, 0.16);
-}
-
-:root[data-theme="dark"] .live-wt-pill.is-working:hover,
-:root[data-theme="dark"] .live-wt-pill.is-working.is-open {
-  background: rgba(59, 147, 236, 0.25);
-}
-
-.live-wt-ico,
 .wt-branch-ico {
   color: var(--ink-3);
   display: inline-flex;
   flex-shrink: 0;
 }
 
-.live-wt-ico.is-active {
-  color: var(--ink-2);
-}
-
-.live-wt-ico.is-blue {
-  color: var(--blue);
-}
-
-.live-wt-branch {
-  font-family: var(--font-code);
-  font-size: var(--text-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 146px;
-}
-
-.wt-pill-peers,
 .wt-agents {
   display: inline-flex;
   align-items: center;
 }
 
-.wt-pill-peer-av,
 .wt-agent-av {
   position: relative;
   display: inline-flex;
   margin-left: -6px;
-}
-
-.wt-agent-av {
   border-radius: 50%;
 }
 
-.wt-pill-peer-av:first-child,
 .wt-agent-av:first-child {
   margin-left: 0;
-}
-
-@container chat-topbar (max-width: 720px) {
-  .live-wt-pill {
-    max-width: none;
-    padding: 0 8px;
-    gap: 4px;
-  }
-
-  .live-wt-branch {
-    display: none;
-  }
-}
-
-@container chat-topbar (max-width: 440px) {
-  .wt-pill-peers {
-    display: none;
-  }
 }
 
 .wt-popover {
@@ -450,23 +311,6 @@
 .wt-item:focus-within .wt-orphan-btn,
 .wt-item.is-confirming .wt-orphan-btn {
   display: none;
-}
-
-.wt-agent-working-dot {
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--blue);
-  box-shadow: 0 0 0 1.5px var(--elevated);
-  animation: clowderDotBreath 1.8s ease-in-out infinite;
-}
-
-.wt-agent-working-dot.is-sm {
-  width: 6px;
-  height: 6px;
 }
 
 .wt-item-sub {

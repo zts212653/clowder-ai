@@ -1,5 +1,5 @@
 import { Plus, SlidersHorizontal } from "lucide-react";
-import { useRef, type ComponentProps, type RefObject } from "react";
+import { Suspense, lazy, useRef, type RefObject } from "react";
 import type { Agent, Topic } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import {
@@ -10,7 +10,7 @@ import {
   flatListLimitKey,
   type FlatVisibleWindow,
 } from "../lib/sidebarFolderWindow";
-import { canDragUnitInZone } from "../lib/sidebarView";
+import { canDragUnitInZone, type SidebarViewMenuPosition } from "../lib/sidebarView";
 import { SidebarFilterChips } from "./sidebar/SidebarFilterChips";
 import { SidebarPinnedSection } from "./sidebar/SidebarPinnedSection";
 import { FolderMoreRow, SidebarProjectGroups } from "./sidebar/SidebarProjectGroups";
@@ -18,13 +18,16 @@ import { SidebarTopicRow, type SidebarRowContext } from "./sidebar/SidebarTopicR
 import { SidebarUnitsList } from "./sidebar/SidebarUnitsList";
 import type { useSidebarState } from "./sidebar/useSidebarState";
 import { useSidebarOverlayScroll } from "./sidebar/useSidebarViewMenu";
-import { SidebarViewMenu } from "./SidebarViewMenu";
-import {
-  TopicContextMenu,
-  type TopicContextMenuState,
-} from "../ui/TopicContextMenu";
+import type { TopicContextMenuState } from "../ui/TopicContextMenu";
 import type { useTopicGroups } from "./sidebar/TopicGroups";
 import "./sidebar/SidebarSections.css";
+
+const SidebarViewMenu = lazy(() =>
+  import("./SidebarViewMenu").then((m) => ({ default: m.SidebarViewMenu })),
+);
+const TopicContextMenu = lazy(() =>
+  import("../ui/TopicContextMenu").then((m) => ({ default: m.TopicContextMenu })),
+);
 
 type SidebarStateResult = ReturnType<typeof useSidebarState>;
 type TopicGroupsManual = ReturnType<typeof useTopicGroups>;
@@ -489,7 +492,7 @@ export function SidebarOverlays({
 }: {
   filterOpen: boolean;
   popRef: RefObject<HTMLDivElement | null>;
-  popPos: ComponentProps<typeof SidebarViewMenu>["popPos"];
+  popPos: SidebarViewMenuPosition | null;
   state: SidebarStateResult;
   agents: Agent[];
   manualContext: (t: Topic, organizeAll: boolean) => void;
@@ -523,57 +526,62 @@ export function SidebarOverlays({
   return (
     <>
       {filterOpen && (
-        <SidebarViewMenu
-          popRef={popRef}
-          popPos={popPos}
-          viewPrefs={state.viewPrefs}
-          onChangeGroupBy={state.handleChangeGroupBy}
-          onChangeSortBy={state.handleChangeSortBy}
-          hiddenSubtopicsCount={state.hiddenSubtopicsCount}
-          onToggleShowHiddenSubtopics={state.handleToggleShowHiddenSubtopics}
-          filter={state.filter}
-          filterActive={state.filterActive}
-          matchedCount={state.mainList.length}
-          statusCounts={state.statusCounts}
-          filterProjects={state.filterProjects}
-          unassignedCount={state.unassignedCount}
-          agents={agents}
-          onToggleStatus={state.toggleStatus}
-          onToggleProject={state.toggleProject}
-          onToggleAgent={state.toggleAgent}
-          onResetFilters={state.resetFilters}
-          hasCustomProjectOrder={state.hasCustomProjectOrder}
-          onResetProjectOrder={state.resetProjectOrder}
-        />
+        <Suspense fallback={null}>
+          <SidebarViewMenu
+            popRef={popRef}
+            popPos={popPos}
+            viewPrefs={state.viewPrefs}
+            onChangeGroupBy={state.handleChangeGroupBy}
+            onChangeSortBy={state.handleChangeSortBy}
+            hiddenSubtopicsCount={state.hiddenSubtopicsCount}
+            onToggleShowHiddenSubtopics={state.handleToggleShowHiddenSubtopics}
+            filter={state.filter}
+            filterActive={state.filterActive}
+            matchedCount={state.mainList.length}
+            statusCounts={state.statusCounts}
+            filterProjects={state.filterProjects}
+            unassignedCount={state.unassignedCount}
+            agents={agents}
+            onToggleStatus={state.toggleStatus}
+            onToggleProject={state.toggleProject}
+            onToggleAgent={state.toggleAgent}
+            onResetFilters={state.resetFilters}
+            hasCustomProjectOrder={state.hasCustomProjectOrder}
+            onResetProjectOrder={state.resetProjectOrder}
+          />
+        </Suspense>
       )}
-      <TopicContextMenu
-        onGroup={manualContext}
-        menu={ctxMenu}
-        liveTopic={ctxMenuTopic}
-        friendPeerName={ctxMenuFriendPeerName}
-        onOpenFriendChat={onOpenFriendChat}
-        canInsertToComposer={Boolean(
-          onInsertTopicRef &&
-            ctxMenu &&
-            (newTopicActive ||
-              (chatViewActive && activeTopicId && ctxMenu.topic.id !== activeTopicId)),
-        )}
-        isManuallyUnread={Boolean(ctxMenu && ctxMenu.topic.id === manuallyUnreadTopicId)}
-        onClose={onCloseContextMenu}
-        onTogglePin={onTogglePin}
-        onToggleMute={onToggleMute ? (tp) => { void onToggleMute(tp); } : undefined}
-        onStartRename={onStartRename}
-        onChooseProject={onChooseProject}
-        onSpawnSubtopic={onSpawnSubtopic}
-        onDetachTopic={onDetachTopic}
-        onInsertTopicRef={onInsertTopicRef}
-        onMarkTopicUnread={onMarkTopicUnread}
-        onMarkTopicRead={onMarkTopicRead}
-        onArchiveTopic={onArchiveTopic}
-        onUnarchiveTopic={onUnarchiveTopic}
-        onDeleteTopic={onDeleteTopic}
-        onNotify={onNotify}
-      />
+      {ctxMenu && (
+        <Suspense fallback={null}>
+          <TopicContextMenu
+            onGroup={manualContext}
+            menu={ctxMenu}
+            liveTopic={ctxMenuTopic}
+            friendPeerName={ctxMenuFriendPeerName}
+            onOpenFriendChat={onOpenFriendChat}
+            canInsertToComposer={Boolean(
+              onInsertTopicRef &&
+                (newTopicActive ||
+                  (chatViewActive && activeTopicId && ctxMenu.topic.id !== activeTopicId)),
+            )}
+            isManuallyUnread={ctxMenu.topic.id === manuallyUnreadTopicId}
+            onClose={onCloseContextMenu}
+            onTogglePin={onTogglePin}
+            onToggleMute={onToggleMute ? (tp) => { void onToggleMute(tp); } : undefined}
+            onStartRename={onStartRename}
+            onChooseProject={onChooseProject}
+            onSpawnSubtopic={onSpawnSubtopic}
+            onDetachTopic={onDetachTopic}
+            onInsertTopicRef={onInsertTopicRef}
+            onMarkTopicUnread={onMarkTopicUnread}
+            onMarkTopicRead={onMarkTopicRead}
+            onArchiveTopic={onArchiveTopic}
+            onUnarchiveTopic={onUnarchiveTopic}
+            onDeleteTopic={onDeleteTopic}
+            onNotify={onNotify}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

@@ -33,8 +33,36 @@ function stripUnusedFontAssets(): Plugin {
   };
 }
 
+/**
+ * ReactMarkdown only parses Markdown into HAST and never runs remark-stringify.
+ * Drop the unused `toMarkdownExtensions` registrations from `remark-gfm` and
+ * `remark-math` so Rollup tree-shakes `mdast-util-to-markdown`, `markdown-table`,
+ * and all GFM/math serializer modules out of the entry chunk.
+ */
+function stripRemarkStringifiers(): Plugin {
+  const targetRe = /[/\\](remark-gfm|remark-math)[/\\]lib[/\\]index\.js(?:$|\?)/;
+  return {
+    name: "clowder-strip-remark-stringifiers",
+    enforce: "pre",
+    transform(code, id) {
+      if (!targetRe.test(id)) return null;
+      const next = code
+        .replace(/,\s*(?:gfm|math)ToMarkdown\b/g, "")
+        .replace(
+          /\r?\n\s*const toMarkdownExtensions\s*=\s*\r?\n\s*data\.toMarkdownExtensions \|\| \(data\.toMarkdownExtensions = \[\]\)/g,
+          "",
+        )
+        .replace(/\r?\n\s*toMarkdownExtensions\.push\((?:gfm|math)ToMarkdown\([^)]*\)\)/g, "");
+      if (next === code) {
+        this.error(`stripRemarkStringifiers did not match ${id}; update plugin regex`);
+      }
+      return { code: next, map: null };
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [stripUnusedFontAssets(), react()],
+  plugins: [stripUnusedFontAssets(), stripRemarkStringifiers(), react()],
   resolve: {
     // Unify transitive katex versions pulled in by rehype-katex (0.16) and mermaid (0.18)
     // onto the single workspace katex package so it is never bundled twice.

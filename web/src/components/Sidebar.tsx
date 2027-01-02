@@ -1,5 +1,5 @@
 import { Cat, Inbox, Plus } from "lucide-react";
-import { type MutableRefObject, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, type MutableRefObject, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   isAgentReady,
   type Agent,
@@ -19,13 +19,23 @@ import {
   DEFAULT_NEW_TOPIC_BUTTON_POSITION,
   type NewTopicButtonPosition,
 } from "../lib/newTopicPrefs";
-import { freeTopicProject, NO_PROJECT_GROUP_ID, type LocateSidebarTopic } from "../lib/sidebarView";
+import {
+  freeTopicProject,
+  getSortLabel,
+  NO_PROJECT_GROUP_ID,
+  restoreTopicProjectFocus,
+  type LocateSidebarTopic,
+} from "../lib/sidebarView";
 import { getTopicDisplayTitle } from "../lib/topicTitle";
 import { getStyleCopy, useUIStyle } from "../lib/uiStyle";
 import { AVATAR_SIZE, AgentAvatar } from "../ui/AgentAvatar";
 import { PartnerStatusLine } from "./sidebar/PartnerStatusLine";
+import "./sidebar/SidebarNav.css";
 import { SidebarSearchStrip } from "./sidebar/SidebarFilterChips";
-import { restoreTopicProjectFocus, TopicProjectDialog } from "./sidebar/TopicProjectDialog";
+
+const TopicProjectDialog = lazy(() =>
+  import("./sidebar/TopicProjectDialog").then((m) => ({ default: m.TopicProjectDialog })),
+);
 import type { SidebarRowContext } from "./sidebar/SidebarTopicRows";
 import { useSidebarDrag } from "./sidebar/useSidebarDrag";
 import { useSidebarFeedback, useSidebarNavigation } from "./sidebar/useSidebarFeedback";
@@ -36,7 +46,6 @@ import {
   SidebarOverlays,
   SidebarTopicListArea,
 } from "./SidebarParts";
-import { getSortLabel } from "./SidebarViewMenu";
 import type { TopicContextMenuState } from "../ui/TopicContextMenu";
 import { useTopicGroups } from "./sidebar/TopicGroups";
 import { WorkingIndicator } from "../ui/WorkingIndicator";
@@ -651,19 +660,21 @@ export function Sidebar(props: SidebarProps) {
         </div>
       )}
       {projectTarget && projectTopic && !projectTopic.archived && (
-        <TopicProjectDialog
-          key={projectTopic.id} topic={projectTopic} projects={props.projects ?? []}
-          hasFamily={!!projectTopic.sourceTopicId || props.topics.some((t) => t.sourceTopicId === projectTopic.id)}
-          onSave={props.onSetPrimaryProject}
-          onRegisterProjectPath={props.onRegisterProjectPath}
-          onClose={(saved) => {
-            if (saved) {
-              const title = getTopicDisplayTitle(projectTopic.title, L);
-              ctrl.feedback.showCtxToast(L(`已将「${title}」的主项目设为「${saved.name}」`, `Set “${saved.name}” as the primary project for “${title}”.`));
-            }
-            setProjectTarget(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <TopicProjectDialog
+            key={projectTopic.id} topic={projectTopic} projects={props.projects ?? []}
+            hasFamily={!!projectTopic.sourceTopicId || props.topics.some((t) => t.sourceTopicId === projectTopic.id)}
+            onSave={props.onSetPrimaryProject}
+            onRegisterProjectPath={props.onRegisterProjectPath}
+            onClose={(saved) => {
+              if (saved) {
+                const title = getTopicDisplayTitle(projectTopic.title, L);
+                ctrl.feedback.showCtxToast(L(`已将「${title}」的主项目设为「${saved.name}」`, `Set “${saved.name}” as the primary project for “${title}”.`));
+              }
+              setProjectTarget(null);
+            }}
+          />
+        </Suspense>
       )}
       <SidebarOverlays
         onChooseProject={setProjectTarget}

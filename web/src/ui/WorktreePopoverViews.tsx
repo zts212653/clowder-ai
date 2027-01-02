@@ -7,15 +7,20 @@ import {
 } from "lucide-react";
 import type {
   Agent,
-  ProjectWorktrees,
-  WorktreeAgent,
   WorktreeEntry,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { canBrowseWorktree, worktreeKey } from "../lib/worktree";
 import { AVATAR_SIZE, AgentAvatar } from "./AgentAvatar";
-import { shortenHomePath } from "./FolderPickerPopover";
-import { RefreshSpinner, WaitingDots, WorkingIndicator } from "./WorkingIndicator";
+import { shortenHomePath } from "../lib/fileRef";
+import { RefreshSpinner, WorkingIndicator } from "./WorkingIndicator";
+import {
+  resolveWorktreeAgent,
+  WorktreeFallbackPill,
+  WorktreePillTrigger,
+} from "./WorktreePopoverTrigger";
+
+export { resolveWorktreeAgent, WorktreeFallbackPill, WorktreePillTrigger };
 
 export interface BrowsingWorktree {
   projectId: string;
@@ -25,192 +30,6 @@ export interface BrowsingWorktree {
 }
 
 export type WorktreeFilter = "all" | "active" | "removable";
-
-export function resolveWorktreeAgent(agents: Agent[], wa: WorktreeAgent): Agent {
-  const existing = agents.find((a) => a.id === wa.agentId);
-  if (existing) return existing;
-  return {
-    id: wa.agentId,
-    name: wa.agentId,
-    displayName: wa.displayName || wa.agentId,
-    avatar: "",
-    color: "#2383e2",
-    adapter: wa.adapter || "mock",
-    model: "",
-    reasoningEffort: "",
-    aliases: [],
-    available: true,
-    createdAt: "",
-    updatedAt: "",
-  };
-}
-
-export function WorktreeFallbackPill({
-  workingAgents,
-  isRouting,
-  onJumpStreaming,
-}: {
-  workingAgents: Agent[];
-  isRouting: boolean;
-  onJumpStreaming?: () => void;
-}) {
-  const { L } = useI18n();
-  const visibleWorkingAgents = workingAgents.slice(0, 3);
-  const extraWorkingCount = Math.max(0, workingAgents.length - visibleWorkingAgents.length);
-  const isTopicWorking = workingAgents.length > 0 || isRouting;
-  const workingNamesLabel = workingAgents.map((a) => a.displayName).join(L("、", ", "));
-
-  if (!isTopicWorking) return null;
-  if (visibleWorkingAgents.length > 0) {
-    const content = (
-      <>
-        <WorkingIndicator size={12} />
-        <span className="working-avatar-stack">
-          {visibleWorkingAgents.map((a) => (
-            <span key={a.id} className="working-avatar-item">
-              <AgentAvatar agent={a} size={AVATAR_SIZE.compact} />
-            </span>
-          ))}
-        </span>
-        {extraWorkingCount > 0 && (
-          <span className="working-avatar-more">+{extraWorkingCount}</span>
-        )}
-      </>
-    );
-    if (onJumpStreaming) {
-      return (
-        <button
-          type="button"
-          className="status-tag is-working-avatars is-clickable"
-          title={L(`${workingNamesLabel} 正在处理（点击定位）`, `${workingNamesLabel} working (click to jump)`)}
-          aria-label={L(`${workingNamesLabel} 正在处理`, `${workingNamesLabel} working`)}
-          onClick={onJumpStreaming}
-        >
-          {content}
-        </button>
-      );
-    }
-    return (
-      <span
-        className="status-tag is-working-avatars"
-        title={L(`${workingNamesLabel} 正在处理`, `${workingNamesLabel} working`)}
-        aria-label={L(`${workingNamesLabel} 正在处理`, `${workingNamesLabel} working`)}
-      >
-        {content}
-      </span>
-    );
-  }
-  return (
-    <span
-      className="status-tag is-working-routing"
-      title={L("正在分派成员", "Assigning member")}
-      aria-label={L("正在分派成员", "Assigning member")}
-    >
-      <WorkingIndicator size={12} />
-      <WaitingDots />
-    </span>
-  );
-}
-
-interface WorktreePillTriggerProps {
-  open: boolean;
-  isTopicWorking: boolean;
-  workingAgents: Agent[];
-  activeRepo: ProjectWorktrees;
-  currentTopicWt: WorktreeEntry | undefined;
-  derivedCount: number;
-  peerWorkingAgents: { agent: Agent; branch: string }[];
-  onToggle: () => void;
-}
-
-export function WorktreePillTrigger({
-  open,
-  isTopicWorking,
-  workingAgents,
-  activeRepo,
-  currentTopicWt,
-  derivedCount,
-  peerWorkingAgents,
-  onToggle,
-}: WorktreePillTriggerProps) {
-  const { L } = useI18n();
-  const visibleWorkingAgents = workingAgents.slice(0, 3);
-  const extraWorkingCount = Math.max(0, workingAgents.length - visibleWorkingAgents.length);
-  const workingNamesLabel = workingAgents.map((a) => a.displayName).join(L("、", ", "));
-  const branchLabel = currentTopicWt?.branch ?? activeRepo.mainBranch ?? "HEAD";
-
-  return (
-    <button
-      type="button"
-      className={`live-wt-pill${isTopicWorking ? " is-working" : ""}${open ? " is-open" : ""}`}
-      aria-expanded={open}
-      aria-haspopup="dialog"
-      title={
-        isTopicWorking
-          ? L(
-              `${workingNamesLabel || "成员"}活跃中 · 点击查看 Worktree`,
-              `${workingNamesLabel || "Members"} active · View worktrees`,
-            )
-          : L(
-              `查看 ${activeRepo.repoName} 的 Worktree 与成员分布`,
-              `View worktrees and active members for ${activeRepo.repoName}`,
-            )
-      }
-      onClick={onToggle}
-    >
-      {isTopicWorking ? (
-        <>
-          <WorkingIndicator size={12} />
-          {visibleWorkingAgents.length > 0 ? (
-            <span className="working-avatar-stack">
-              {visibleWorkingAgents.map((a) => (
-                <span key={a.id} className="working-avatar-item">
-                  <AgentAvatar agent={a} size={AVATAR_SIZE.compact} />
-                </span>
-              ))}
-            </span>
-          ) : (
-            <WaitingDots />
-          )}
-          {extraWorkingCount > 0 && (
-            <span className="working-avatar-more">+{extraWorkingCount}</span>
-          )}
-          <span className="live-wt-ico is-blue" aria-hidden="true">
-            <GitFork size={13} strokeWidth={1.9} />
-          </span>
-          <span className="live-wt-branch">{branchLabel}</span>
-        </>
-      ) : (
-        <>
-          <span
-            className={`live-wt-ico${currentTopicWt && !currentTopicWt.isMain ? " is-active" : ""}`}
-            aria-hidden="true"
-          >
-            <GitFork size={13} strokeWidth={1.9} />
-          </span>
-          <span className="live-wt-branch">{branchLabel}</span>
-          {derivedCount > 0 && peerWorkingAgents.length > 0 && (
-            <span className="wt-pill-peers">
-              {peerWorkingAgents.slice(0, 2).map((p) => (
-                <span
-                  key={`${p.agent.id}:${p.branch}`}
-                  className="wt-pill-peer-av"
-                  title={L(
-                    `${p.agent.displayName} 活跃于 ${p.branch}`,
-                    `${p.agent.displayName} active on ${p.branch}`,
-                  )}
-                >
-                  <AgentAvatar agent={p.agent} size={AVATAR_SIZE.compact} />
-                  <span className="wt-agent-working-dot is-sm" />
-                </span>
-              ))}
-            </span>
-          )}
-        </>
-      )}
-    </button>
-  );
-}
 
 function WorktreeRowTag({ wt }: { wt: WorktreeEntry }) {
   const { L } = useI18n();

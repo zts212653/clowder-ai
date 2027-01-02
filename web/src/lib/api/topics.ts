@@ -2,7 +2,7 @@ import { relayClient } from "../relayClient.ts";
 import {
   RELAY_MAX_RAW_UPLOAD_BYTES,
   formatRemoteUploadTooLargeMessage,
-} from "../relayClientHelpers.ts";
+} from "../relayLite.ts";
 import { tr } from "../i18n.ts";
 import { ApiError, assertMutePersisted, req } from "./client.ts";
 import type {

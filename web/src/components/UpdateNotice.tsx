@@ -5,7 +5,7 @@ import { markCycles, unnotified, useReminderSwitch, useResetReminders } from "..
 import { fmtResetCountdown } from "./usage/usageFormat";
 import { WorkingIndicator, RefreshSpinner } from "../ui/WorkingIndicator";
 import { AlertCircle, ArrowUp, WifiOff, X } from "lucide-react";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { Suspense, lazy, useEffect, useRef, useSyncExternalStore } from "react";
 import {
   applyAppUpdate,
   dismissUpdateNotice,
@@ -33,8 +33,11 @@ import {
 } from "../lib/cliUpdate";
 import { useI18n } from "../lib/i18n";
 import { shouldShowAppCornerPill } from "../lib/titlebarUpdate";
-import { UpdateModal } from "./UpdateModal";
 import "./UpdateNotice.css";
+
+const UpdateModal = lazy(() =>
+  import("./UpdateModal").then((m) => ({ default: m.UpdateModal })),
+);
 
 function formatTag(raw?: string): string {
   const s = (raw || "").trim();
@@ -423,7 +426,11 @@ export function UpdateNotice({ usageActive, notify, openUsage, onOpenCLISettings
           )}
         </div>
       )}
-      <UpdateModal update={update} />
+      {modalOpen && (
+        <Suspense fallback={null}>
+          <UpdateModal update={update} />
+        </Suspense>
+      )}
     </>
   );
 }

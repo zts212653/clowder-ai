@@ -1,6 +1,9 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavRail } from "../NavRail";
-import { NewTopicDraft } from "../NewTopicDraft";
+
+const NewTopicDraft = lazy(() =>
+  import("../NewTopicDraft").then((m) => ({ default: m.NewTopicDraft })),
+);
 import { PaneResizer, usePersistedPaneWidth } from "../../ui/PaneResizer";
 import { Sidebar } from "../Sidebar";
 import { SidebarToggle } from "../SidebarToggle";
@@ -321,8 +324,9 @@ function AppNewTopicDraftSlot({
     return () => { mounted.current = false; };
   }, []);
   return (
-    <NewTopicDraft
-      loopDraftKey={nav.loopDraftKey}
+    <Suspense fallback={null}>
+      <NewTopicDraft
+        loopDraftKey={nav.loopDraftKey}
       projects={workspace.projects}
       agents={workspace.agents}
       harnesses={extras.harnesses}
@@ -365,7 +369,8 @@ function AppNewTopicDraftSlot({
         }
         void workspace.refreshTopics(error => reportTopicRefreshFailure(created.id, error));
       }}
-    />
+      />
+    </Suspense>
   );
 }
 

@@ -11,6 +11,7 @@ export interface RelaySocketPoolHooks {
   onSocketClosed: (key: string) => void;
   onStateChange: () => void;
   createSocket?: (url: string) => WebSocket;
+  sockets?: Map<string, WebSocket>;
 }
 
 export function relaySocketKey(relayUrl: string, token?: string): string {
@@ -22,7 +23,7 @@ export function relaySocketKey(relayUrl: string, token?: string): string {
  * including watch subscriptions, idle activity timestamps, and exponential backoff reconnects.
  */
 export class RelaySocketPool {
-  readonly sockets = new Map<string, WebSocket>();
+  readonly sockets: Map<string, WebSocket>;
   private lastActivity = new Map<string, number>();
   private reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private reconnectAttempts = new Map<string, number>();
@@ -31,6 +32,7 @@ export class RelaySocketPool {
 
   constructor(hooks: RelaySocketPoolHooks) {
     this.hooks = hooks;
+    this.sockets = hooks.sockets ?? new Map<string, WebSocket>();
   }
 
   get hasEverConnected(): boolean {

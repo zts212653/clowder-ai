@@ -7,13 +7,11 @@ import "./styles/tokens.css";
 import "./styles/primitives.css";
 import "./styles/primitives-overlays.css";
 import "./styles/layout.css";
-import { ResetProgress } from "./components/general/FactoryResetModal";
 import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./styles/markdown.css";
 import "./styles/markdown-blocks.css";
 import "./styles/hljs.css";
-import "./styles/works.css";
 import "./styles/staticStatus.css";
 import "./styles/mute.css";
 import { installGlobalErrorHandlers } from "./lib/clientError";
@@ -93,7 +91,11 @@ async function bootstrap() {
     void import("./lib/layoutAudit").then((m) => m.initLayoutAudit());
   }
   const root = createRoot(document.getElementById("root")!);
-  onResetAccepted((pid, dir, locale) => root.render(<ResetProgress pid={pid} dir={dir} locale={locale} />));
+  onResetAccepted((pid, dir, locale) => {
+    void import("./components/general/FactoryResetModal").then(({ ResetProgress }) => {
+      root.render(<ResetProgress pid={pid} dir={dir} locale={locale} />);
+    });
+  });
   root.render(
     <StrictMode>
       <ErrorBoundary>

@@ -1,7 +1,7 @@
 import { ApiError } from "./api/client.ts";
 import { downloadBlobFile } from "./desktopDownload.ts";
 import { relayClient } from "./relayClient.ts";
-import { responseToBlob } from "./relayLanStream.ts";
+import { responseToBlob } from "./relayLite.ts";
 import { tr } from "./i18n.ts";
 
 export function galleryZipName(name: string) {

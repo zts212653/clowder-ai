@@ -2,6 +2,8 @@
 // Mirrors internal/relay/lan_stream.go byte-for-byte: 256 KiB binary AES-256-GCM chunks,
 // zero base64 inflation, constant-memory FormData/Blob streaming, and zero blocking of control/SSE.
 
+import { responseToBlob } from "./relayLite.ts";
+export { responseToBlob };
 import { b64StdEncode, type BrowserStreamCipher } from "./relayCrypto.ts";
 import {
   randomId,
@@ -477,17 +479,6 @@ function isImmutableCacheControl(value: string): boolean {
   if (!tokens.includes("immutable") || tokens.includes("no-store") || tokens.includes("no-cache")) return false;
   const maxAge = parts.find((d) => d.startsWith("max-age="));
   return !maxAge || Number(maxAge.slice(8).trim()) > 0;
-}
-
-export function responseToBlob(
-  res: TunneledResponse,
-  fallbackMime = "application/octet-stream",
-): Blob {
-  const mime = getResponseContentType(res.headers, fallbackMime);
-  if (typeof res.toBlob === "function") {
-    return res.toBlob(mime);
-  }
-  return new Blob([res.bytes as BlobPart], { type: mime });
 }
 
 export const RELAY_RANGE_MEDIA_CHUNK_BYTES = 2 * 1024 * 1024;

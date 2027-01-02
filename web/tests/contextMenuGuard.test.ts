@@ -311,7 +311,7 @@ test("AST guard: every specialized context menu host calls mutual-exclusion bus 
 });
 
 const ALLOWED_SELF_SUPPRESS_CONTEXT_MENU_HOSTS = new Set([
-  "ui/GlobalContextMenu.tsx",
+  "ui/GlobalContextMenuSurface.tsx",
   "ui/TopicContextMenu.tsx",
   "ui/FileContextMenu.tsx",
   "ui/FileContextMenuViews.tsx",

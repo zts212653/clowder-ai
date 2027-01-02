@@ -5,8 +5,12 @@ import {
   b64uEncode,
 } from "./relayCrypto.ts";
 import { routeTunnelWSFrame, teardownTunnelWSStreams, type ActiveWS } from "./relayTunnelWS.ts";
+import {
+  RELAY_MAX_RAW_UPLOAD_BYTES,
+  formatRemoteUploadTooLargeMessage,
+} from "./relayLite.ts";
+export { RELAY_MAX_RAW_UPLOAD_BYTES, formatRemoteUploadTooLargeMessage };
 import { tr } from "./i18n.ts";
-import type { Locale } from "./api.ts";
 
 export type { ActiveWS };
 
@@ -79,7 +83,6 @@ export interface LiveSession {
 
 // Keep in sync with internal/relay/ws_transport.go (wsMaxSendEnvelope / MaxTunnelRawMediaBytes).
 export const RELAY_MAX_SEND_ENVELOPE_BYTES = 15 * 1024 * 1024;
-export const RELAY_MAX_RAW_UPLOAD_BYTES = 8 * 1024 * 1024;
 export const td = new TextDecoder();
 export const te = new TextEncoder();
 export const SUPPORTS_GZIP_STREAM = typeof DecompressionStream !== "undefined";
@@ -128,15 +131,6 @@ export function encodeTunnelFrameWithinBudget(
     throw new Error(formatRelayFrameTooLargeMessage());
   }
   return pt;
-}
-
-export function formatRemoteUploadTooLargeMessage(fileName?: string, locale?: Locale): string {
-  const name = fileName || tr("文件", "File", locale);
-  return tr(
-    `${name} 超过公网中继 8 MB 上限（局域网/本机直连无限制）`,
-    `${name} exceeds the 8 MB public relay limit (unlimited over LAN/local direct)`,
-    locale,
-  );
 }
 
 function base64EncodedLength(rawBytes: number): number {

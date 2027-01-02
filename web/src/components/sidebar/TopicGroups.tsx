@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
   subscribeGlobalEvents,
@@ -18,8 +18,14 @@ import {
 } from "../../lib/sidebarView";
 import { autoGroupToast } from "../../lib/smartGroups";
 import type { SmartContext } from "./SmartGroups";
-import { TopicGroupBatchList, type BatchState } from "./TopicGroupBatchList";
-import { TopicGroupPopup } from "./TopicGroupPopup";
+import type { BatchState } from "./TopicGroupBatchList";
+
+const TopicGroupBatchList = lazy(() =>
+  import("./TopicGroupBatchList").then((m) => ({ default: m.TopicGroupBatchList })),
+);
+const TopicGroupPopup = lazy(() =>
+  import("./TopicGroupPopup").then((m) => ({ default: m.TopicGroupPopup })),
+);
 import {
   SuggestProgressButton,
   TopicGroupActionButton,
@@ -418,26 +424,28 @@ function buildTopicGroupRenderers({
   const panelProject = ui.panel?.project ? latest(ui.panel.project) : undefined;
   const popupNode =
     ui.panel && !(ui.panel.mode === "edit" && ui.panel.name) ? (
-      <TopicGroupPopup
-        panel={ui.panel}
-        project={panelProject}
-        pool={pool}
-        unreadSummary={findFolderUnreadSummary(projectGroups, panelProject?.id, ui.panel.name)}
-        busy={ui.busy}
-        error={ui.error}
-        hasProjectTopics={panelProject ? hasTopics(panelProject) : false}
-        canDeleteProject={canDeleteProject}
-        onOpen={ui.open}
-        onMarkAllRead={canMarkRead ? (ids) => void markFolderRead(ids) : undefined}
-        onMoveGroupStep={moveGroupStep}
-        onOrganize={(proj) => organize(proj)}
-        onOpenSmart={(proj) => void openSmart(proj)}
-        onDeleteProject={(proj) => void deleteProject(proj)}
-        onDissolveGroup={(proj, n) => void save(proj, "DELETE", { name: n })}
-        onMove={move}
-        onRenameGroup={renameGroup}
-        onCreateGroup={createGroup}
-      />
+      <Suspense fallback={null}>
+        <TopicGroupPopup
+          panel={ui.panel}
+          project={panelProject}
+          pool={pool}
+          unreadSummary={findFolderUnreadSummary(projectGroups, panelProject?.id, ui.panel.name)}
+          busy={ui.busy}
+          error={ui.error}
+          hasProjectTopics={panelProject ? hasTopics(panelProject) : false}
+          canDeleteProject={canDeleteProject}
+          onOpen={ui.open}
+          onMarkAllRead={canMarkRead ? (ids) => void markFolderRead(ids) : undefined}
+          onMoveGroupStep={moveGroupStep}
+          onOrganize={(proj) => organize(proj)}
+          onOpenSmart={(proj) => void openSmart(proj)}
+          onDeleteProject={(proj) => void deleteProject(proj)}
+          onDissolveGroup={(proj, n) => void save(proj, "DELETE", { name: n })}
+          onMove={move}
+          onRenameGroup={renameGroup}
+          onCreateGroup={createGroup}
+        />
+      </Suspense>
     ) : null;
 
   return { actions, isMenuOpen, openFolderMenu, section, popupNode };
@@ -559,22 +567,24 @@ export function useTopicGroups(
     openFolderMenu,
     section,
     batchList: ui.batch && activeBatchProject && (
-      <TopicGroupBatchList
-        batch={ui.batch}
-        project={activeBatchProject}
-        rows={rows}
-        pool={pool}
-        busy={ui.busy}
-        error={ui.error}
-        hasPanel={Boolean(ui.panel)}
-        onChangeIds={(ids) => ui.setBatch({ ...ui.batch!, ids })}
-        onMove={move}
-        onOpenMove={(project, topics, x, y) => ui.open({ project, topics, mode: "move", x, y })}
-        onClose={() => {
-          ui.setBatch(undefined);
-          ui.open();
-        }}
-      />
+      <Suspense fallback={null}>
+        <TopicGroupBatchList
+          batch={ui.batch}
+          project={activeBatchProject}
+          rows={rows}
+          pool={pool}
+          busy={ui.busy}
+          error={ui.error}
+          hasPanel={Boolean(ui.panel)}
+          onChangeIds={(ids) => ui.setBatch({ ...ui.batch!, ids })}
+          onMove={move}
+          onOpenMove={(project, topics, x, y) => ui.open({ project, topics, mode: "move", x, y })}
+          onClose={() => {
+            ui.setBatch(undefined);
+            ui.open();
+          }}
+        />
+      </Suspense>
     ),
     saveGroupOrder,
     moveTopicToGroup,

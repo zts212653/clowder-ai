@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowUpRight } from "lucide-react";
-import { createContext, useContext, useState } from "react";
+import { useContext, useState } from "react";
 import { api, type Approval, type ApprovalResolveDecision } from "../lib/api";
 import {
   hasNonEmptyFeedbackDraft,
@@ -10,13 +10,9 @@ import {
   type FeedbackType,
 } from "../lib/feedback";
 import { useI18n } from "../lib/i18n";
+import { FeedbackDraftOpenerContext, type FeedbackDraftOpener } from "./approvalContexts";
 
-export interface FeedbackDraftOpener {
-  openPrefill: (draft: FeedbackDraft) => void;
-  openFeedbackTab: () => void;
-}
-
-export const FeedbackDraftOpenerContext = createContext<FeedbackDraftOpener | null>(null);
+export { FeedbackDraftOpenerContext, type FeedbackDraftOpener };
 
 interface ConflictState {
   existing: FeedbackDraft;

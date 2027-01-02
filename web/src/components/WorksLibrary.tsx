@@ -1,3 +1,4 @@
+import "../styles/works.css";
 import { Layers, LayoutGrid, List, Send } from "lucide-react";
 import { useMemo, useState } from "react";
 import { type Agent, type Work, type WorkKind, type WorkVersion } from "../lib/api";

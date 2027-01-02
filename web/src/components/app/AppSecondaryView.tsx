@@ -8,7 +8,9 @@ import type { Topic } from "../../lib/api";
 import type { SidebarSocialItem } from "../../lib/sidebarCatGroups";
 import type { SocialHubTab } from "../../lib/socialPlaza";
 import type { usePersistedPaneWidth } from "../../ui/PaneResizer";
-import { PluginViewFrame } from "../../ui/PluginViewFrame";
+const PluginViewFrame = lazy(() =>
+  import("../../ui/PluginViewFrame").then((m) => ({ default: m.PluginViewFrame })),
+);
 
 const DataView = lazy(() =>
   import("../DataView").then((m) => ({ default: m.DataView })),
@@ -171,13 +173,15 @@ export function AppSecondaryView(props: AppSecondaryViewProps) {
 
   if (nav.activeSidebarSlot) {
     return (
-      <PluginViewFrame
-        mode="sidebar_nav"
-        pluginId={nav.activeSidebarSlot.pluginId}
-        entry={nav.activeSidebarSlot.entry}
-        title={nav.activeSidebarSlot.title}
-        onClose={nav.clearPluginNav}
-      />
+      <Suspense fallback={null}>
+        <PluginViewFrame
+          mode="sidebar_nav"
+          pluginId={nav.activeSidebarSlot.pluginId}
+          entry={nav.activeSidebarSlot.entry}
+          title={nav.activeSidebarSlot.title}
+          onClose={nav.clearPluginNav}
+        />
+      </Suspense>
     );
   }
   if (nav.friendsOpen) {

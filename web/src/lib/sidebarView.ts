@@ -1,5 +1,6 @@
-import type { Project, Topic } from "./api";
+import type { Locale, Project, Topic } from "./api";
 import { formatLocaleTag, tr } from "./i18n.ts";
+import { type TopicGroupBy } from "./sidebarPrefs.ts";
 import {
   compareActivityTimestampsDesc,
   compareTopicsBySort,
@@ -62,6 +63,43 @@ export {
   settleReorderSuccess,
   type ReorderRollbackTracker,
 } from "./sidebarReorder.ts";
+
+export function getGroupLabel(value: TopicGroupBy, locale?: Locale): string {
+  switch (value) {
+    case "none":
+      return tr("不分组", "None", locale);
+    case "project":
+      return tr("按项目", "By Project", locale);
+  }
+}
+
+export function getSortLabel(value: TopicSortBy, locale?: Locale): string {
+  switch (value) {
+    case "activity":
+      return tr("最近活跃", "Recent Activity", locale);
+    case "created":
+      return tr("创建时间", "Date Created", locale);
+    case "manual":
+      return tr("手动排序", "Manual Order", locale);
+  }
+}
+
+export function restoreTopicProjectFocus(sidebar: HTMLElement, topicId: string, trigger?: HTMLElement | null) {
+  const doc = sidebar.ownerDocument;
+  if (doc.activeElement && doc.activeElement !== doc.body && doc.activeElement !== doc.documentElement) return;
+  const focus = (el?: HTMLElement | null) => {
+    if (!el?.isConnected) return false;
+    el.focus({ preventScroll: true });
+    return doc.activeElement === el;
+  };
+  if (focus(trigger)) return;
+  for (const row of sidebar.querySelectorAll<HTMLElement>('.topic-row[tabindex="0"]:not(.is-archived)')) {
+    if (row.dataset.topicId === topicId && focus(row)) return;
+  }
+  if (!focus(sidebar.querySelector<HTMLElement>(".topic-row.is-selected"))) {
+    focus(sidebar.querySelector<HTMLElement>(".sb-new-topic-btn"));
+  }
+}
 
 export const NO_PROJECT_GROUP_ID = "__none__";
 export const PROJECT_GROUP_MAX_NEST_DEPTH = 1;

@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useId,
@@ -43,8 +45,11 @@ import { useCompanionOrganizeRuns } from "./useCompanionOrganizeRuns";
 import type { ComposerHandle } from "../Composer";
 import { ChatArchivedBanner } from "./ChatArchivedBanner";
 import { ChatComposerStage } from "./ChatComposerStage";
-import { ChatMessageFinder } from "./ChatMessageFinder";
 import { ChatTimelineView } from "./ChatTimelineView";
+
+const ChatMessageFinder = lazy(() =>
+  import("./ChatMessageFinder").then((m) => ({ default: m.ChatMessageFinder })),
+);
 import { ChatTopbar, type ChatGroupContext, type ChatTopbarTopicActions } from "./ChatTopbar";
 import { useChatDragAndCopy } from "./useChatDragAndCopy";
 import {
@@ -55,7 +60,6 @@ import {
 } from "./useChatPaneHelpers";
 import { useChatTimelineScroll, type SeqLoader } from "./useChatTimelineScroll";
 import "./ChatPane.css";
-import "../CompanionPanel.css";
 
 interface ChatPaneProps extends Partial<ChatTopbarTopicActions> {
   readingWidth?: number;
@@ -507,15 +511,17 @@ export function ChatPane(props: ChatPaneProps) {
       />
       {props.topSlot}
       {!props.hideTopbar && finderOpen && (
-        <ChatMessageFinder
-          key={topic.id}
-          topicId={topic.id}
-          leadAgentId={topic.leadAgentId}
-          agents={agents}
-          focusTick={finderFocusTick}
-          onJump={props.onSearchHit}
-          onClose={() => setFinderOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <ChatMessageFinder
+            key={topic.id}
+            topicId={topic.id}
+            leadAgentId={topic.leadAgentId}
+            agents={agents}
+            focusTick={finderFocusTick}
+            onJump={props.onSearchHit}
+            onClose={() => setFinderOpen(false)}
+          />
+        </Suspense>
       )}
       <ChatPaneTimelineSlot
         props={props}

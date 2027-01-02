@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronRight,
   Clock,
@@ -41,8 +41,11 @@ import { useFileActions } from "../ui/FileContextMenu";
 import { HandoffNotice } from "./HandoffNotice";
 import { TurnElapsed } from "../ui/LiveElapsed";
 import type { HarnessLoginRequest } from "../ui/HarnessLoginModal";
-import { InlineApprovalCard } from "./InlineApprovalCard";
 import type { ApprovalResolver } from "./ChatTimelineContext";
+
+const InlineApprovalCard = lazy(() =>
+  import("./InlineApprovalCard").then((m) => ({ default: m.InlineApprovalCard })),
+);
 import { MarkdownContent } from "./markdown/MarkdownContent";
 import { MessageWorkCard, type OpenWork } from "../ui/MessageWorkCard";
 import { useTopicLinkContext } from "../ui/TopicLinkContext";
@@ -403,13 +406,15 @@ export function AgentMessageAttachmentsAndErrors(props: AgentMessageExtrasProps)
         </div>
       )}
       {props.approval && props.onResolveApproval && (
-        <InlineApprovalCard
-          onOpenWork={props.onOpenWork}
-          onFillComposer={props.onFillComposer}
-          approval={props.approval}
-          agents={props.agents}
-          onResolve={props.onResolveApproval}
-        />
+        <Suspense fallback={null}>
+          <InlineApprovalCard
+            onOpenWork={props.onOpenWork}
+            onFillComposer={props.onFillComposer}
+            approval={props.approval}
+            agents={props.agents}
+            onResolve={props.onResolveApproval}
+          />
+        </Suspense>
       )}
       {m.pingReason && (
         <div className="ping-note">
@@ -727,13 +732,15 @@ export function SystemMessageRow({
         </div>
       )}
       {approval && onResolveApproval && (
-        <InlineApprovalCard
-          onOpenWork={onOpenWork}
-          onFillComposer={onFillComposer}
-          approval={approval}
-          agents={agents}
-          onResolve={onResolveApproval}
-        />
+        <Suspense fallback={null}>
+          <InlineApprovalCard
+            onOpenWork={onOpenWork}
+            onFillComposer={onFillComposer}
+            approval={approval}
+            agents={agents}
+            onResolve={onResolveApproval}
+          />
+        </Suspense>
       )}
     </div>
   );

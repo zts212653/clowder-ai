@@ -1,3 +1,5 @@
+import "../styles/works.css";
+import "./works/WorkDetail.css";
 import { WorkPreviewHtmlStage, WorkPreviewPdfStage } from "./works/WorkPreviewFrames";
 import { ChevronLeft, FileText, Music } from "lucide-react";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
