@@ -29,7 +29,7 @@ import { useTopicStream } from "./hooks/useTopicStream";
 import { useTopicWorkbench } from "./hooks/useTopicWorkbench";
 import { useTopicWorktrees } from "./hooks/useTopicWorktrees";
 import { useWorkspaceData } from "./hooks/useWorkspaceData";
-import { isCompanionDailyTopic, isSocialChatTopic, type Approval, type Topic, type Work } from "./lib/api";
+import { isCompanionDailyTopic, isGlobalEventsConnected, isSocialChatTopic, type Approval, type Topic, type Work } from "./lib/api";
 import {
   getCLIUpdateBadgeCount,
   getCLIUpdateState,
@@ -112,6 +112,18 @@ function useAppTopicCoordination(params: {
     onOpenSearch: () => modals.openSearch(),
   });
   nav.closeRefPickerRef.current = () => workbench.setRefPickerOpen(false);
+
+  const needsWorks = Boolean(
+    nav.worksOpen ||
+      workbench.sceneOpen ||
+      activeTopic?.endlessMode ||
+      stream.resolvedTopicMessages.some(
+        (m) => (m.workRefs?.length ?? 0) > 0 || m.content.includes("work:"),
+      ),
+  );
+  useEffect(() => {
+    if (needsWorks) workspace.ensureWorksLoaded();
+  }, [needsWorks, workspace.ensureWorksLoaded]);
 
   const { setFocusComposerTick } = workbench;
   const { setInboxOpen } = nav;
@@ -235,8 +247,8 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
   useEffect(() => {
     const wasFocused = prevWindowFocusedRef.current;
     prevWindowFocusedRef.current = focusState.windowFocused;
-    if (!wasFocused && focusState.windowFocused) {
-      void workspace.refreshInbox();
+    if (!wasFocused && focusState.windowFocused && !isGlobalEventsConnected()) {
+      void workspace.refreshInbox({ pendingOnly: true });
       void workspace.refreshTopics();
     }
   }, [focusState.windowFocused, workspace.refreshInbox, workspace.refreshTopics]);
@@ -299,7 +311,7 @@ function useAppRuntimeState(nav: ReturnType<typeof useAppNavigationState>) {
         const next = !prev;
         if (next) {
           void workspace.refreshInbox();
-          void workspace.refreshTopics();
+          if (!isGlobalEventsConnected()) void workspace.refreshTopics();
           onOpenExtra?.();
         }
         return next;

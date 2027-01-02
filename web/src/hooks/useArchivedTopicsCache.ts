@@ -36,7 +36,7 @@ export function useArchivedTopicsCache(
     const before = new Map(knownTopicsRef.current);
     setArchivedTopicsLoading(true);
     try {
-      const archivedList = await api.listTopics({ archived: "only" });
+      const archivedList = await api.listTopics({ archived: "only", slim: true });
       if (seq !== archivedRefreshSeqRef.current) return;
       const { known: nextKnown, items: mergedArchived } = reconcileTopicList(
         before, knownTopicsRef.current, archivedList, "archived",

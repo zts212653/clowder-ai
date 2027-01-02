@@ -9,7 +9,6 @@ import {
   type GroupWorkingEvent,
   type Topic,
 } from "../lib/api";
-import { prefetchSocialState } from "../lib/socialPlaza";
 import { VIEW_CACHE_KEYS, fetchCached, subscribeCached } from "../lib/viewCache";
 import { stabilizeStringMap } from "../lib/topicLink";
 
@@ -33,22 +32,29 @@ function useHarnessesAndCommons() {
   const commonsCountReqSeqRef = useRef(0);
   const harnessesReqSeqRef = useRef(0);
 
-  const refreshHarnesses = useCallback(async (force = true): Promise<DetectedHarness[] | null> => {
-    const seq = ++harnessesReqSeqRef.current;
-    try {
-      const list = await fetchCached(VIEW_CACHE_KEYS.harnesses, () => api.listHarnesses(force), { force });
-      if (seq !== harnessesReqSeqRef.current) return null;
-      syncDetectedHarnesses(list);
-      setHarnesses(list);
-      setHarnessesError("");
-      return list;
-    } catch (e) {
-      if (seq === harnessesReqSeqRef.current) {
-        setHarnessesError(e instanceof Error ? e.message : String(e));
+  const refreshHarnesses = useCallback(
+    async (force = true, opts?: { slim?: boolean }): Promise<DetectedHarness[] | null> => {
+      const seq = ++harnessesReqSeqRef.current;
+      try {
+        // Slim cold-boot probe keeps only default + active-agent models and never poisons the
+        // full catalog cache used by SettingsModal / ModelPickerPopover.
+        const list = opts?.slim
+          ? await api.listHarnesses(false, { slim: true })
+          : await fetchCached(VIEW_CACHE_KEYS.harnesses, () => api.listHarnesses(force), { force });
+        if (seq !== harnessesReqSeqRef.current) return null;
+        syncDetectedHarnesses(list);
+        setHarnesses(list);
+        setHarnessesError("");
+        return list;
+      } catch (e) {
+        if (seq === harnessesReqSeqRef.current) {
+          setHarnessesError(e instanceof Error ? e.message : String(e));
+        }
+        return null;
       }
-      return null;
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
     return subscribeCached<DetectedHarness[]>(VIEW_CACHE_KEYS.harnesses, (next) => {
@@ -60,7 +66,7 @@ function useHarnessesAndCommons() {
 
   useEffect(() => {
     const force = harnessesRefreshTick > 0;
-    void refreshHarnesses(force);
+    void refreshHarnesses(force, force ? undefined : { slim: true });
   }, [harnessesRefreshTick, refreshHarnesses]);
 
   useEffect(() => {
@@ -254,7 +260,6 @@ export function useCompanionAndExtras(options: UseCompanionAndExtrasOptions) {
   useEffect(() => {
     void refreshFriends();
     void refreshGroups();
-    void prefetchSocialState();
   }, [refreshFriends, refreshGroups]);
 
   const friendsOnlineCount = useMemo(

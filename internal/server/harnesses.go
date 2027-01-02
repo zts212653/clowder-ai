@@ -567,6 +567,10 @@ func (s *Server) handleListHarnesses(w http.ResponseWriter, r *http.Request) {
 	if len(cached) == 0 {
 		cached = runtime.BuildLocalHarnessSkeletons()
 	}
+	if q := r.URL.Query().Get("slim"); q == "1" || q == "true" {
+		agents, _ := s.store.ListAgents(r.Context())
+		cached = slimHarnessesForAgents(cached, agents)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"harnesses": cached})
 }
 
