@@ -320,6 +320,7 @@ func (h *browserHost) command(c browserCommand) (browserState, error) {
 			return t.snapshot(), nil
 		}
 		t.URL = u
+		t.domReady = false
 		t.Loading = true
 		t.Error = ""
 		if t.web != nil {

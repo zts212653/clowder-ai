@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/meow-club/clowder-ai-air/internal/applog"
@@ -138,7 +139,7 @@ type sessionState struct {
 	// tabLastUsed tracks agent-owned tabs for this session for LRU eviction.
 	tabLastUsed map[tabKey]time.Time
 	// lastSnapshots stores the last accessibility snapshot per tab for incremental diffing.
-	lastSnapshots map[tabKey]string
+	lastSnapshots map[tabKey]snapshotBaseline
 }
 
 type tabKey struct {
@@ -567,7 +568,7 @@ func (r *Relay) ensureSessionLocked(sessionID string) *sessionState {
 		st = &sessionState{
 			id:            sessionID,
 			tabLastUsed:   map[tabKey]time.Time{},
-			lastSnapshots: map[tabKey]string{},
+			lastSnapshots: map[tabKey]snapshotBaseline{},
 		}
 		r.sessions[sessionID] = st
 	}
@@ -638,11 +639,12 @@ func (r *Relay) Call(ctx context.Context, sessionID, tool string, args map[strin
 	}
 
 	if resp.Err != nil {
+		applog.Info("browser", "step", "tool", tool, "failed", true)
 		return nil, fmt.Errorf("%s: %s", resp.Err.Code, resp.Err.Message)
 	}
 
 	// Post-process result: track tab ownership, enforce maxTabs LRU eviction, and diff snapshots
-	return r.postProcessResult(ctx, ec, sessionID, resp.Result, tool == "browser_tabs" && args["action"] == "list"), nil
+	return r.postProcessResult(ctx, ec, sessionID, resp.Result, tool, tool == "browser_tabs" && args["action"] == "list"), nil
 }
 
 type extToolResult struct {
@@ -651,6 +653,9 @@ type extToolResult struct {
 	ClosedTabIDs []int            `json:"closedTabIds,omitempty"`
 	URL          string           `json:"url,omitempty"`
 	Title        string           `json:"title,omitempty"`
+	Mode         string           `json:"mode,omitempty"`
+	Scoped       bool             `json:"scoped,omitempty"`
+	Timing       []int64          `json:"timing,omitempty"`
 	Snapshot     string           `json:"snapshot,omitempty"`
 	FullSnapshot bool             `json:"fullSnapshot,omitempty"`
 	Text         string           `json:"text,omitempty"`
@@ -663,12 +668,13 @@ type extImagePayload struct {
 	Data     string `json:"data"`
 }
 
-func (r *Relay) postProcessResult(ctx context.Context, ec *extConn, sessionID string, raw json.RawMessage, list bool) json.RawMessage {
+func (r *Relay) postProcessResult(ctx context.Context, ec *extConn, sessionID string, raw json.RawMessage, tool string, list bool) json.RawMessage {
 	var parsed extToolResult
 	if json.Unmarshal(raw, &parsed) != nil {
 		return raw
 	}
-
+	rawChars := utf8.RuneCountInString(parsed.Snapshot) + utf8.RuneCountInString(parsed.Text)
+	truncated := strings.Contains(parsed.Snapshot, "... (truncated")
 	evictions := map[*extConn][]int{}
 	r.mu.Lock()
 	if ec.retired {
@@ -725,11 +731,11 @@ func (r *Relay) postProcessResult(ctx context.Context, ec *extConn, sessionID st
 	}
 
 	// Incremental snapshot diffing when not forced to full snapshot
-	if parsed.Snapshot != "" && parsed.TabID > 0 {
+	if !parsed.Scoped && parsed.TabID > 0 && (parsed.Snapshot != "" || parsed.Mode != "") {
 		prev := st.lastSnapshots[tabKey{ec.id, parsed.TabID}]
-		st.lastSnapshots[tabKey{ec.id, parsed.TabID}] = parsed.Snapshot
-		if !parsed.FullSnapshot && prev != "" {
-			if diffed, ok := diffSnapshots(prev, parsed.Snapshot); ok {
+		st.lastSnapshots[tabKey{ec.id, parsed.TabID}] = snapshotBaseline{parsed.Mode, parsed.Snapshot}
+		if !parsed.FullSnapshot && prev.mode == parsed.Mode {
+			if diffed, ok := diffSnapshots(prev.text, parsed.Snapshot); ok {
 				parsed.Snapshot = diffed
 			}
 		}
@@ -747,6 +753,11 @@ func (r *Relay) postProcessResult(ctx context.Context, ec *extConn, sessionID st
 		}()
 	}
 
+	var timing [3]int64
+	copy(timing[:], parsed.Timing)
+	parsed.Timing, parsed.Mode, parsed.Scoped = nil, "", false
+	applog.Info("browser", "step", "tool", tool, "tab", parsed.TabID, "ready_ms", timing[0], "action_ms", timing[1], "tree_ms", timing[2],
+		"raw_chars", rawChars, "sent_chars", utf8.RuneCountInString(parsed.Snapshot)+utf8.RuneCountInString(parsed.Text), "truncated", truncated)
 	out, err := json.Marshal(parsed)
 	if err != nil {
 		return raw

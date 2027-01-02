@@ -17,10 +17,15 @@ type target struct {
 	id    int
 }
 
+type elementRef struct {
+	target
+	label string
+}
+
 // Engine belongs to one tab. Serialize commands on the host, events may arrive concurrently.
 type Engine struct {
 	Transport
-	refs map[string]target
+	refs map[string]elementRef
 	seq  int
 	Events
 }
@@ -119,9 +124,9 @@ func (e *Engine) Snapshot(ctx context.Context, interactive bool, root string, li
 	}
 	prev := map[target]string{}
 	for ref, t := range e.refs {
-		prev[t] = ref
+		prev[t.target] = ref
 	}
-	next := map[string]target{}
+	next := map[string]elementRef{}
 	var lines []string
 	found := root == ""
 	var render func(frameTree, int) error
@@ -147,12 +152,15 @@ func (e *Engine) Snapshot(ctx context.Context, interactive bool, root string, li
 					found = true
 				}
 			}
+			const layers = "dialog alertdialog menu listbox"
+			const notices = "alert status"
 			var walk func(string, int)
 			walk = func(id string, d int) {
 				n := nodes[id]
 				if n == nil || limit < 0 {
 					return
 				}
+				delete(nodes, id)
 				role, name := n.Role.String(), clean(n.Name.String(), 200)
 				action := has("button link textbox searchbox combobox listbox option checkbox radio switch slider spinbutton tab menuitem menuitemcheckbox menuitemradio treeitem gridcell columnheader rowheader summary", role)
 				line := ""
@@ -163,13 +171,13 @@ func (e *Engine) Snapshot(ctx context.Context, interactive bool, root string, li
 					if base > 0 && name != "" {
 						line = "iframe " + strconv.Quote(name)
 					}
-				case interactive && !action && role != "heading":
+				case interactive && !action && !has(layers+" "+notices+" heading", role):
 				case role == "StaticText":
 					if name != "" {
 						line = "text " + strconv.Quote(name)
 					}
 					leaf = true
-				case action || name != "" || has("heading main navigation dialog alertdialog alert status banner complementary contentinfo form region table list listitem img", role):
+				case action || name != "" || has("heading main navigation menu dialog alertdialog alert status banner complementary contentinfo form region table list listitem img", role):
 					ref := ""
 					if n.BackendDOMNodeID > 0 && (action || has("dialog alertdialog img region", role)) {
 						t := target{f.Frame.ID, n.BackendDOMNodeID}
@@ -178,7 +186,7 @@ func (e *Engine) Snapshot(ctx context.Context, interactive bool, root string, li
 							e.seq++
 							ref = fmt.Sprintf("e%d", e.seq)
 						}
-						next[ref] = t
+						next[ref] = elementRef{t, strings.TrimSpace(role + " " + clean(name, 48))}
 					}
 					line = n.line(role, name, ref)
 					leaf = action && !interactive && !has("listbox combobox treeitem gridcell", role)
@@ -196,6 +204,16 @@ func (e *Engine) Snapshot(ctx context.Context, interactive bool, root string, li
 				if !leaf {
 					for _, child := range n.ChildIDs {
 						walk(child, d)
+					}
+				}
+			}
+			if root == "" {
+				for _, roles := range []string{layers, notices} {
+					for i := range tree.Nodes {
+						n := &tree.Nodes[i]
+						if !n.Ignored && has(roles, n.Role.String()) {
+							walk(n.NodeID, base)
+						}
 					}
 				}
 			}
@@ -225,4 +243,5 @@ func (e *Engine) Snapshot(ctx context.Context, interactive bool, root string, li
 }
 
 // ResetRefs invalidates all element handles after a document change.
-func (e *Engine) ResetRefs() { e.refs = nil }
+func (e *Engine) ResetRefs()              { e.refs = nil }
+func (e *Engine) Label(ref string) string { return e.refs[ref].label }

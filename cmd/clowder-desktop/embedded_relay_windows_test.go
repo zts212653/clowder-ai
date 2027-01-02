@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -48,6 +49,15 @@ func TestEmbeddedLive(t *testing.T) {
 	blocked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("host received a blocked request") }))
 	defer blocked.Close()
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow.png" {
+			time.Sleep(2500 * time.Millisecond)
+			return
+		}
+		if r.URL.Path == "/large" {
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<img src="/slow.png"><button onclick="setTimeout(()=>document.querySelector('dialog').show(),400)">Show</button><input aria-label="Search"><table>`, strings.Repeat("<tr><td>"+strings.Repeat("x", 100)+"</td></tr>", 820), `</table><dialog aria-label="Details"><button>Apply</button></dialog>`)
+			return
+		}
 		if r.URL.Path == "/redirect" {
 			http.Redirect(w, r, blocked.URL, 302)
 			return
@@ -135,7 +145,26 @@ func TestEmbeddedLive(t *testing.T) {
 	}
 }
 func smokeEmbedded(ctx context.Context, h *browserHost, r *mcpbrowser.Relay, site, file string) error {
-	call := func(tool string, args browserMap) (json.RawMessage, error) { return r.Call(ctx, "test", tool, args) }
+	call := func(tool string, args browserMap) (json.RawMessage, error) {
+		body, err := json.Marshal(browserMap{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": browserMap{"name": tool, "arguments": args}})
+		if err != nil {
+			return nil, err
+		}
+		req := httptest.NewRequestWithContext(ctx, "POST", "/", bytes.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Host = "127.0.0.1"
+		req.Header.Set(mcpbrowser.SessionHeader, "test")
+		req.Header.Set("X-Clowder-Topic-Id", "smoke")
+		req.Header.Set("X-Clowder-Agent-Id", "tester")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeMCP(w, req)
+		var response struct{ Result *struct{ IsError bool } }
+		if json.Unmarshal(w.Body.Bytes(), &response) != nil || response.Result == nil || response.Result.IsError {
+			return nil, fmt.Errorf("MCP %s", w.Body.String())
+		}
+		return w.Body.Bytes(), nil
+	}
 	if _, err := call("browser_scroll", browserMap{"amount": 1.5}); err == nil || !strings.Contains(err.Error(), "BAD_ARGS") {
 		return fmt.Errorf("bad args: %v", err)
 	}
@@ -235,6 +264,47 @@ func smokeEmbedded(ctx context.Context, h *browserHost, r *mcpbrowser.Relay, sit
 	if r.CleanAll(ctx) != 1 {
 		return fmt.Errorf("user tab reaped")
 	}
-	_, err = call("browser_snapshot", browserMap{"tab": "t2"})
-	return err
+	if _, err = call("browser_snapshot", browserMap{"tab": "t2"}); err != nil {
+		return err
+	}
+	start := time.Now()
+	v, err = call("browser_tabs", browserMap{"action": "new", "url": site + "/large"})
+	if err != nil || !strings.Contains(string(v), "truncated") || time.Since(start) >= 2500*time.Millisecond {
+		return fmt.Errorf("slow snapshot %v %d %v", time.Since(start), len(v), err)
+	}
+	fmt.Printf("large snapshot before image completion %v\n", time.Since(start))
+	if _, err = call("browser_snapshot", browserMap{"interactive": true, "maxChars": 1000}); err != nil {
+		return err
+	}
+	if _, err = call("browser_snapshot", browserMap{"ref": "e1"}); err != nil {
+		return err
+	}
+	if same, err := call("browser_scroll", browserMap{"amount": 1}); err != nil || !strings.Contains(string(same), "unconfirmed") {
+		return fmt.Errorf("scoped snapshot polluted baseline: %s %v", same, err)
+	}
+	v, err = call("browser_type", browserMap{"ref": "e2", "text": "secret猫"})
+	if err != nil || strings.Contains(string(v), "truncated") {
+		return fmt.Errorf("mode lost %d %v", len(v), err)
+	}
+	if err = h.onUI(ctx, func() error {
+		step := h.tabs["agent-3"].Step
+		if step == nil || !strings.Contains(step.Target, "Search") || step.Count != 7 || strings.Contains(fmt.Sprint(step), "secret") {
+			return fmt.Errorf("unsafe step %#v", step)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if _, err = call("browser_wait", browserMap{"seconds": 2.6}); err != nil {
+		return err
+	}
+	v, err = call("browser_click", browserMap{"ref": "e1"})
+	if err != nil || !strings.Contains(string(v), "Apply") {
+		return fmt.Errorf("delayed dialog %s %v", v, err)
+	}
+	v, err = call("browser_snapshot", nil)
+	if err != nil || !strings.Contains(string(v), "truncated") || strings.Count(string(v), "Apply") != 1 {
+		return fmt.Errorf("missing or duplicate dialog %d %v", len(v), err)
+	}
+	return nil
 }

@@ -59,7 +59,7 @@ function getWorkbenchTabTooltip(tab: WorkbenchTab, L: ReturnType<typeof useI18n>
   if (tab.kind === "browser") {
     const base = tab.url || tab.title;
     if (tab.paused) return L(`${base}（已暂停操控）`, `${base} (Paused)`);
-    if (tab.operation) return L(`${base}（Agent 操控中）`, `${base} (Agent controlling)`);
+    if (tab.operation) return L(`${base}（猫猫正在操作，点击查看此页）`, `${base} (Agent controlling, click to view)`);
     if (tab.owner) return L(`${base}（Agent 托管页）`, `${base} (Agent-managed tab)`);
     return base;
   }
@@ -135,7 +135,10 @@ function WorkbenchTabItem({
       onKeyDown={(e) => onKeyDown(e, tab.id)}
     >
       <WorkbenchTabIcon tab={tab} />
-      <span className="wb-tab-name">{tab.title}</span>
+      <span className="wb-tab-name">
+        {tab.kind === "browser" && tab.operation && !tab.paused && !isActive && L("查看此页 · ", "View tab · ")}
+        {tab.title}
+      </span>
       {tab.kind === "browser" && tab.paused ? (
         <span className="wb-tab-dot is-paused" title={L("已暂停操作", "Paused")} aria-hidden="true" />
       ) : tab.kind === "browser" && tab.operation ? (

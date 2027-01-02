@@ -29,6 +29,11 @@ const ExtensionFolder = "Clowder Browser Extension"
 //go:embed ext
 var extFiles embed.FS
 
+//go:embed ext/settle.js
+var settleModule string
+
+func SettleScript() string { return strings.TrimPrefix(settleModule, "export default ") }
+
 // ExtensionVersion returns the version string from ext/manifest.json.
 func ExtensionVersion() string {
 	b, err := extFiles.ReadFile("ext/manifest.json")

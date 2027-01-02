@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type browserRequest struct {
@@ -49,9 +50,10 @@ func (h *browserHost) reap(req browserRequest) browserMap {
 			if len(t.engine.Dialog()) != 0 {
 				t.fail(t.answerDialog(false, ""))
 			}
-			if t.collabHold != nil || (t.Operator != "" && t.Operation == "") {
+			if t.Step != nil || t.collabHold != nil || (t.Operator != "" && t.Operation == "") {
 				t.stopCollabHold()
 				t.Operator = ""
+				t.Step = nil
 				t.emit()
 			}
 		}
@@ -211,6 +213,7 @@ func (h *browserHost) handle(ctx context.Context, req browserRequest) (result br
 	var t *browserTab
 	var out browserMap
 	var created bool
+	start := time.Now()
 	err := h.onUI(ctx, func() error {
 		before := h.seq
 		var err error
@@ -241,7 +244,29 @@ func (h *browserHost) handle(ctx context.Context, req browserRequest) (result br
 	if err = h.onUI(op, func() error { return t.begin(req, cancel) }); err != nil {
 		return nil, err
 	}
-	defer func() { _ = h.onUI(h.lifetime, func() error { t.finish(); return nil }) }()
+	step := browserStep{Tool: req.Tool, Agent: req.AgentID, Result: "done"}
+	if req.Tool == "browser_type" {
+		step.Count = utf8.RuneCountInString(req.Args.Text)
+	}
+	defer func() {
+		_ = h.onUI(h.lifetime, func() error {
+			if !t.Paused {
+				step.MS = time.Since(start).Milliseconds()
+				if retErr != nil {
+					step.Result = "failed"
+				} else if len(t.engine.Dialog()) > 0 {
+					step.Result = "dialog"
+				}
+				t.Step = &step
+			}
+			t.finish()
+			return nil
+		})
+	}()
+	if req.Tool != "browser_snapshot" && req.Tool != "browser_text" {
+		req.Args.Interactive, req.Args.MaxChars = t.interactive, t.maxChars
+	}
+
 	out = browserMap{}
 	if req.Tool == "browser_dialog" {
 		accept := req.Args.Accept == nil || *req.Args.Accept
@@ -258,7 +283,34 @@ func (h *browserHost) handle(ctx context.Context, req browserRequest) (result br
 		})
 	} else if len(t.engine.Dialog()) == 0 {
 		if err = t.prepare(op); err == nil {
+			ready := time.Since(start).Milliseconds()
+			if labeler, ok := any(&t.engine).(interface{ Label(string) string }); ok {
+				step.Target = labeler.Label(req.Args.Ref)
+			}
+			if req.Tool == "browser_click" && req.Args.X != nil && req.Args.Y != nil {
+				step.Target = fmt.Sprintf("(%.0f, %.0f)", *req.Args.X, *req.Args.Y)
+			}
+			if req.Tool == "browser_type" && req.Args.Text != "" && strings.Contains(step.Target, req.Args.Text) {
+				step.Target = ""
+			}
 			err = t.execute(op, req, created, out)
+			tree, _ := out["treeMs"].(int64)
+			nav, _ := out["navMs"].(int64)
+			out["timing"] = [3]int64{ready + nav, time.Since(start).Milliseconds() - ready - nav - tree, tree}
+			if _, ok := out["snapshot"]; ok {
+				scoped := req.Tool == "browser_snapshot" && req.Args.Ref != ""
+				out["scoped"] = scoped
+				out["mode"] = fmt.Sprintf("%t/%d", req.Args.Interactive, req.Args.MaxChars)
+				if req.Tool == "browser_snapshot" && !scoped && err == nil {
+					t.interactive, t.maxChars = req.Args.Interactive, req.Args.MaxChars
+				}
+				if out["fullSnapshot"] == nil && req.Tool != "browser_wait" {
+					step.Result = "sent"
+					if out["changed"] == true {
+						step.Result = "changed"
+					}
+				}
+			}
 		}
 	}
 	if err != nil && !errors.Is(err, errModal) {

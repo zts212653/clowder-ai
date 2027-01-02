@@ -262,6 +262,7 @@ func (h *browserHost) control(t *browserTab, action string) (browserState, error
 		t.Owner = ""
 		t.scheduleSuspend()
 	}
+	t.Step = nil
 	t.Paused = action != "resume"
 	if t.Paused || action == "keep" {
 		t.stopCollabHold()
@@ -295,6 +296,9 @@ type relayTab struct {
 	cancel      context.CancelFunc
 	collabHold  *time.Timer
 	reset       atomic.Bool
+	domReady    bool
+	interactive bool
+	maxChars    int
 	lastSession string
 }
 
@@ -379,7 +383,7 @@ func (t *browserTab) ready(ctx context.Context) error {
 			if t.Error != "" {
 				return errors.New(t.Error)
 			}
-			ready = t.platformReady() && (!t.Loading || len(t.engine.Dialog()) != 0)
+			ready = t.platformReady() && (!t.Loading || t.domReady || len(t.engine.Dialog()) != 0)
 			return nil
 		})
 		if err != nil || ready {
@@ -409,9 +413,11 @@ func (t *browserTab) begin(req browserRequest, cancel context.CancelFunc) error 
 	}
 	if t.lastSession != req.SessionID {
 		t.reset.Store(true)
+		t.interactive, t.maxChars = false, 0
 		t.lastSession = req.SessionID
 	}
 	t.stopCollabHold()
+	t.Step = nil
 	t.Operator = req.AgentID
 	t.Operation = req.Tool
 	t.used = time.Now()

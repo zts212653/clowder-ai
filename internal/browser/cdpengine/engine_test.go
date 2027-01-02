@@ -47,6 +47,9 @@ func TestFrameSnapshot(t *testing.T) {
 			t.Fatal(s, err)
 		}
 	}
+	if label := e.Label("e1"); label != "button Save" {
+		t.Fatalf("unexpected action target %s", label)
+	}
 	s, err := e.Snapshot(t.Context(), false, "e3", 0)
 	if err != nil || strings.Contains(s, "Save") || !strings.Contains(s, "Help") {
 		t.Fatal(s, err)

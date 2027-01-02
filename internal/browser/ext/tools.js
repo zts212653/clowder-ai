@@ -21,12 +21,8 @@ async function resolveTabRef(ctx, tabId, ref) {
   return resolveRef(tabId, refMeta);
 }
 
-async function settleAndSnapshot(ctx, tabId, { screenshot = false, delayMs = 0 } = {}) {
-  if (delayMs > 0) {
-    await sleep(delayMs);
-  } else {
-    await waitForPageSettle(tabId);
-  }
+async function settleAndSnapshot(ctx, tabId, { screenshot = false } = {}) {
+  if (!ctx.tabDialogs.has(tabId)) await waitForPageSettle(tabId);
   const res = await ctx.snapshotOfTab(tabId);
   if (screenshot) res.image = await captureScreenshot(tabId);
   return { ...res, ownedTabId: tabId };
@@ -90,7 +86,7 @@ async function handleNavigate(ctx, tabId, args) {
     throw codedError("Provide url or go (back/forward/reload).", "BAD_ARGS");
   }
   await waitForTabComplete(tabId);
-  ctx.tabRefs.delete(tabId);
+  ctx.tabRefs.get(tabId)?.clear();
   const res = await ctx.snapshotOfTab(tabId);
   return { ...res, ownedTabId: tabId, fullSnapshot: true };
 }
@@ -154,7 +150,7 @@ async function handleHover(ctx, tabId, args) {
     x: target.box.cx,
     y: target.box.cy,
   });
-  return settleAndSnapshot(ctx, tabId, { delayMs: 180 });
+  return settleAndSnapshot(ctx, tabId);
 }
 
 async function handleSelect(ctx, tabId, args) {
@@ -194,7 +190,7 @@ async function handleScroll(ctx, tabId, args) {
       expression: `window.scrollBy(${dx}, ${dy})`,
     });
   }
-  return settleAndSnapshot(ctx, tabId, { delayMs: 160 });
+  return settleAndSnapshot(ctx, tabId);
 }
 
 async function handleUpload(ctx, tabId, args) {
@@ -208,25 +204,18 @@ async function handleUpload(ctx, tabId, args) {
 }
 
 async function handleWait(ctx, tabId, args) {
-  if (args.seconds) {
-    const sec = Math.min(60, Math.max(0.1, Number(args.seconds)));
-    return settleAndSnapshot(ctx, tabId, { delayMs: sec * 1000 });
-  }
-  const timeoutMs = Math.min(60000, Math.max(1000, (Number(args.timeout) || 10) * 1000));
-  const deadline = Date.now() + timeoutMs;
+  if (args.seconds) await sleep(Math.min(60, Math.max(0.1, Number(args.seconds))) * 1000);
+  const deadline = Date.now() + Math.min(60000, Math.max(1000, (Number(args.timeout) || 10) * 1000));
   while (Date.now() < deadline) {
     const tab = await chrome.tabs.get(tabId);
-    if (args.url && (tab.url || "").includes(args.url)) break;
-    if (args.text || args.textGone) {
-      const textVal = await evaluateScript(tabId, `() => document.body?.innerText || ""`).catch(() => "");
-      const bodyStr = String(textVal || "");
-      if (args.text && bodyStr.includes(args.text)) break;
-      if (args.textGone && !bodyStr.includes(args.textGone)) break;
+    const body = args.text || args.textGone ? await evaluateScript(tabId, "() => document.body?.innerText") : "";
+    if ((!args.url || tab.url?.includes(args.url)) && typeof body === "string" &&
+        (!args.text || body.includes(args.text)) && (!args.textGone || !body.includes(args.textGone))) {
+      return { ...await ctx.snapshotOfTab(tabId), ownedTabId: tabId };
     }
     await sleep(250);
   }
-  const res = await ctx.snapshotOfTab(tabId);
-  return { ...res, ownedTabId: tabId };
+  throw codedError("Timed out waiting for all page conditions.", "TIMEOUT");
 }
 
 async function handleScreenshot(ctx, tabId, args) {

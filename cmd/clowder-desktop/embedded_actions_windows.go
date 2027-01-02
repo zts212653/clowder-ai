@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
+	mcpbrowser "github.com/meow-club/clowder-ai-air/internal/browser"
 	"github.com/meow-club/clowder-ai-air/internal/browser/cdpengine"
 )
 
@@ -65,9 +67,22 @@ func (t *browserTab) execute(ctx context.Context, r browserRequest, created bool
 	if len(e.Dialog()) > 0 {
 		return nil
 	}
+	if snapshot && out["fullSnapshot"] == nil && r.Tool != "browser_wait" {
+		observe, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+		change, err := e.Evaluate(observe, "", mcpbrowser.SettleScript())
+		cancel()
+		if string(change) == "true" {
+			out["changed"] = true
+		}
+		if err != nil && !errors.Is(err, context.DeadlineExceeded) && !t.reset.Load() {
+			return err
+		}
+	}
+	ready := time.Now()
 	if err = t.ready(ctx); err != nil {
 		return err
 	}
+	out["navMs"] = time.Since(ready).Milliseconds()
 	if t.reset.Swap(false) {
 		e.ResetRefs()
 	}
@@ -76,7 +91,9 @@ func (t *browserTab) execute(ctx context.Context, r browserRequest, created bool
 		if r.Tool == "browser_snapshot" {
 			root = a.Ref
 		}
+		start := time.Now()
 		out["snapshot"], err = e.Snapshot(ctx, a.Interactive, root, a.MaxChars)
+		out["treeMs"] = time.Since(start).Milliseconds()
 		if err != nil {
 			return err
 		}

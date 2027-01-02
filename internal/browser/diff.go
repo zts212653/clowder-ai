@@ -2,15 +2,25 @@ package browser
 
 import "strings"
 
+type snapshotBaseline struct{ mode, text string }
+
+func diffNotice(curr string) string {
+	const notice = "Action dispatched; outcome unconfirmed. No change detected in the captured content."
+	if strings.Contains(curr, "(truncated") {
+		return notice + " Snapshot truncated."
+	}
+	return notice
+}
+
 // diffSnapshots compares a previous accessibility snapshot against the current one.
 // Returns (output, isDiff). When the page changed dramatically or no previous snapshot
 // exists, returns the full current snapshot so the agent never loses context.
 func diffSnapshots(prev, curr string) (string, bool) {
+	if prev == curr {
+		return diffNotice(curr), true
+	}
 	if strings.TrimSpace(prev) == "" {
 		return curr, false
-	}
-	if prev == curr {
-		return "(no page changes)", true
 	}
 
 	prevLines := strings.Split(prev, "\n")
@@ -53,7 +63,7 @@ func diffSnapshots(prev, curr string) (string, bool) {
 
 	totalChanged := len(removed) + len(added)
 	if totalChanged == 0 {
-		return "(no page changes)", true
+		return diffNotice(curr), true
 	}
 	// If more than 65% of the new page changed (e.g. navigation or major rerender), send full snapshot.
 	if len(currLines) > 0 && totalChanged*100 > len(currLines)*130 {
@@ -61,6 +71,9 @@ func diffSnapshots(prev, curr string) (string, bool) {
 	}
 
 	var sb strings.Builder
+	if strings.Contains(curr, "(truncated") {
+		sb.WriteString("Snapshot truncated.\n")
+	}
 	sb.WriteString("Page changes since last snapshot:\n")
 	for _, l := range removed {
 		sb.WriteString(l)

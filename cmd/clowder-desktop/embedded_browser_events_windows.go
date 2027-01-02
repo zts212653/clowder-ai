@@ -34,6 +34,7 @@ func (t *browserTab) listen(obj *wvObject, slot int, fn func(*wvObject) error) e
 			44: "d4c185fe-c81c-4989-97af-2d3fa7ab5651",
 			21: "ef381bf9-afa8-4e37-91c4-8ac48524bdfb",
 			55: "ab00b74c-15f1-4646-80e8-e76341d25d71",
+			64: "4bac7e9c-199e-49ed-87ed-249303acf019",
 			46: "f5f2b923-953e-4042-9f95-f3a118e1afd4",
 		}[slot])
 	}
@@ -53,6 +54,21 @@ func (t *browserTab) attach() error {
 		return err
 	}
 	t.ext, _ = t.web.query(iid("A0D6DF20-3B92-416D-AA0C-437A9C727857")) // Optional TrySuspend.
+	if t.ext != nil {
+		if err := t.listen(t.ext, 64, func(a *wvObject) error {
+			var id uint64
+			if err := a.call(3, uintptr(unsafe.Pointer(&id))); err != nil {
+				return err
+			}
+			if id == t.NavigationID && t.Loading {
+				t.domReady = true
+				t.changed()
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
 	h := t.host
 	for slot, fn := range map[int]func(*wvObject) error{
 		15: func(*wvObject) error {
@@ -152,6 +168,8 @@ func (t *browserTab) startNavigation(a *wvObject) error {
 	if err = a.call(9, uintptr(unsafe.Pointer(&navID))); err != nil {
 		return err
 	}
+	t.domReady = false
+	t.reset.Store(true)
 	t.NavigationID = navID
 	t.URL = u
 	t.Loading = true
@@ -209,7 +227,6 @@ func (t *browserTab) completed(a *wvObject) error {
 		return err
 	}
 	t.complete(id, ok != 0, status, code)
-	t.reset.Store(true)
 	t.scheduleSuspend()
 	return t.metadata(nil)
 }

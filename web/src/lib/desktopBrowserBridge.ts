@@ -5,6 +5,7 @@ export interface BrowserState {
   owner?: string;
   operator?: string;
   operation?: string;
+  step?: { tool: string; agent: string; target: string; count: number; result: "done" | "failed" | "dialog" | "sent" | "changed"; ms: number };
   paused?: boolean;
   managedCount?: number;
   limit?: { tabId: string; title: string; pinned: boolean }[];

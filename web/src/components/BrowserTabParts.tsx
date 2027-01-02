@@ -134,11 +134,13 @@ export function BrowserAgentBar({
   const isManaged = Boolean(state?.owner);
   const isPaused = Boolean(state?.paused);
   const isActing = Boolean(state?.operation) && !isPaused;
-  const isHolding = !isManaged && !isPaused && !isActing && Boolean(state?.operator);
+  const step = !isPaused && !isActing ? state?.step : undefined;
+  const isHolding = Boolean(step || (!isManaged && !isPaused && !isActing && state?.operator));
   if (!disconnected && !isActing && !isHolding && !isPaused && !isManaged && !eventBanner) return null;
 
-  const operatorAgent = state?.operator ? agents.find((a) => a.id === state.operator) : undefined;
-  const operatorName = operatorAgent?.name || state?.operator || L("猫猫", "Agent");
+  const operator = state?.operator || step?.agent;
+  const operatorAgent = operator ? agents.find((a) => a.id === operator) : undefined;
+  const operatorName = operatorAgent?.name || operator || L("猫猫", "Agent");
   const avatar = operatorAgent ? (
     <AgentAvatar agent={operatorAgent} size={AVATAR_SIZE.control} />
   ) : (
@@ -194,16 +196,27 @@ export function BrowserAgentBar({
       </>
     );
   } else if (isActing || isHolding) {
-    const opLabel = formatBrowserOperationLabel(state?.operation, L);
+    const opLabel = formatBrowserOperationLabel(state?.operation || step?.tool, L);
+    const outcome = step && {
+      done: L("已完成", "Done"), failed: L("失败", "Failed"),
+      sent: L("已派发，结果未确认", "Sent, outcome unconfirmed"),
+      changed: L("页面有变化", "Page changed"), dialog: L("等待处理弹窗", "Dialog open"),
+    }[step.result];
+    const count = step?.tool === "browser_type" ? L(`${step.count} 字`, `${step.count} chars`) : "";
+    const summary = step && [opLabel, step.target, count, outcome, `${step.ms} ms`].filter(Boolean).join(" · ");
+    const page = step?.tool === "browser_type" ? undefined : state?.title;
+    if (step?.result === "failed") cls = " is-error";
     body = (
       <>
         <strong>{operatorName}</strong>{" "}
-        {isHolding
+        {summary ? <span title={[summary, page].filter(Boolean).join(" · ")}>
+          {summary}{page && <span className="browser-agent-sub"> · {page}</span>}
+        </span> : isHolding
           ? L("正在协同（空闲间隙可随时接管）", "co-operating (ready to take over)")
           : isManaged
             ? L(`正在操控托管页 · ${opLabel}`, `operating managed tab · ${opLabel}`)
             : L(`正在协同操控 · ${opLabel}`, `co-operating · ${opLabel}`)}
-        {inlineBanner || (!isManaged && <span className="browser-agent-sub"> · {L("永不关闭你的标签页", "Never closes your tab")}</span>)}
+        {inlineBanner || (!step && !isManaged && <span className="browser-agent-sub"> · {L("永不关闭你的标签页", "Never closes your tab")}</span>)}
       </>
     );
     actions = (
