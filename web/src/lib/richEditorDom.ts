@@ -5,6 +5,14 @@ function normalizeTextValue(raw: string): string {
   return raw.replace(/\u00a0/g, " ");
 }
 
+/**
+ * A <br> that closes its parent draws no extra line: it is either our own marked sentinel or
+ * the filler browsers add after deleting next to a pill. Only the <br>s before it are newlines.
+ */
+function isFillerBr(el: HTMLElement): boolean {
+  return el.hasAttribute(TRAILING_BR_ATTR) || (el.tagName === "BR" && !el.nextSibling);
+}
+
 function serializeChildList(nodes: NodeListOf<ChildNode> | ChildNode[]): string {
   let out = "";
   const arr = Array.from(nodes);
@@ -16,19 +24,13 @@ function serializeChildList(nodes: NodeListOf<ChildNode> | ChildNode[]): string 
     }
     if (node.nodeType !== Node.ELEMENT_NODE) continue;
     const el = node as HTMLElement;
-    if (el.hasAttribute(TRAILING_BR_ATTR)) {
-      continue;
-    }
+    if (isFillerBr(el)) continue;
     const token = el.getAttribute(TOKEN_ATTR);
     if (token !== null) {
       out += token;
       continue;
     }
     if (el.tagName === "BR") {
-      // A lone trailing <br> left by browser contentEditable when empty should serialize as "".
-      if (arr.length === 1 && !el.previousSibling && !el.nextSibling) {
-        continue;
-      }
       out += "\n";
       continue;
     }
@@ -58,7 +60,7 @@ function nodeSerializedLength(node: Node): number {
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return 0;
   const el = node as HTMLElement;
-  if (el.hasAttribute(TRAILING_BR_ATTR)) return 0;
+  if (isFillerBr(el)) return 0;
   const token = el.getAttribute(TOKEN_ATTR);
   if (token !== null) return token.length;
   if (el.tagName === "BR") return 1;
@@ -157,7 +159,7 @@ export function findDomPointForOffset(
 
     if (child.nodeType === Node.ELEMENT_NODE) {
       const el = child as HTMLElement;
-      if (el.hasAttribute(TRAILING_BR_ATTR)) {
+      if (isFillerBr(el)) {
         return { container: root, offset: i };
       }
       const token = el.getAttribute(TOKEN_ATTR);
@@ -193,10 +195,6 @@ export function findDomPointForOffset(
     }
   }
 
-  const last = children[children.length - 1];
-  if (last?.nodeType === Node.ELEMENT_NODE && (last as HTMLElement).hasAttribute(TRAILING_BR_ATTR)) {
-    return { container: root, offset: Math.max(0, children.length - 1) };
-  }
   return { container: root, offset: children.length };
 }
 
@@ -216,16 +214,22 @@ export function setSelectionFromTextOffsets(
   sel.addRange(range);
 }
 
+/** Native focus() drops a missing caret at the start, so place it at the end beforehand. */
+export function focusEditorAtCaretOrEnd(root: HTMLElement, value: string): void {
+  if (!getTextOffsetsFromSelection(root)) setSelectionFromTextOffsets(root, value.length);
+  root.focus();
+}
+
 /**
- * Checks whether the current DOM child list already has clean flat structure
+ * Checks whether a DOM already serializing to `text` also has clean flat structure
  * and exact chip tokens matching `expectedChipTokens`.
  */
 export function domChipsMatch(
   root: HTMLElement,
   expectedChipTokens: readonly string[],
-  expectedText: string,
+  text: string,
 ): boolean {
-  if (expectedText === "") {
+  if (text === "") {
     return root.childNodes.length === 0;
   }
   const tokens: string[] = [];
@@ -246,7 +250,7 @@ export function domChipsMatch(
   for (let i = 0; i < tokens.length; i++) {
     if (tokens[i] !== expectedChipTokens[i]) return false;
   }
-  return serializeEditorDom(root) === expectedText;
+  return true;
 }
 
 /**

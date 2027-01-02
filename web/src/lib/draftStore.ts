@@ -109,7 +109,8 @@ function storedAttachments(items: DraftAttachment[]): DraftAttachment[] {
 function sanitizeDraft(raw: unknown): TopicDraft | null {
   if (!raw || typeof raw !== "object") return null;
   const val = raw as { text?: unknown; attachments?: unknown; quote?: unknown };
-  const text = typeof val.text === "string" ? val.text : "";
+  // Blank-only text is the residue of a composer that looked empty, never something worth restoring.
+  const text = typeof val.text === "string" && val.text.trim() ? val.text : "";
   const attachments: DraftAttachment[] = Array.isArray(val.attachments)
     ? storedAttachments(val.attachments as DraftAttachment[])
     : [];

@@ -36,6 +36,7 @@ import {
   domChipsMatch,
   findAdjacentChipRangeForDelete,
   findDomPointForOffset,
+  focusEditorAtCaretOrEnd,
   getTextOffsetsFromSelection,
   serializeEditorDom,
   setSelectionFromTextOffsets,
@@ -67,6 +68,7 @@ interface PendingSelection {
 interface RichEditorDomSyncArgs {
   editorRef: RefObject<HTMLDivElement | null>;
   urlHighlight: string;
+  historyKey?: string;
   value: string;
   agents: Agent[];
   presets: CatCafePreset[];
@@ -85,22 +87,34 @@ interface RichEditorDomSyncArgs {
 
 function useRichEditorChipsSync(args: Omit<RichEditorDomSyncArgs, "urlHighlight">) {
   const {
-    editorRef, value, agents, presets, works, topicTitles, loopTitles,
+    editorRef, historyKey, value, agents, presets, works, topicTitles, loopTitles,
     caretTick, resolvedLocale, composingRef, focusedRef, pendingSelectionRef,
     lastSelectionRef, setPillHosts, onSelectionChange,
   } = args;
+  const shownKeyRef = useRef(historyKey);
 
   useLayoutEffect(() => {
     const root = editorRef.current;
     if (!root || composingRef.current) return;
 
     const pending = pendingSelectionRef.current;
-    const liveSel = pending
-      ? { start: pending.start, end: pending.end }
-      : focusedRef.current
-        ? (getTextOffsetsFromSelection(root) ?? lastSelectionRef.current)
-        : undefined;
-    const activeCaret = liveSel && liveSel.start === liveSel.end ? liveSel.start : undefined;
+    const end = value.length;
+    const domSel = getTextOffsetsFromSelection(root);
+    // The DOM still shows the previous text here; offsets into it mean nothing once it is replaced.
+    const textReplaced = serializeEditorDom(root) !== value;
+    // Setting a selection also moves focus here. Only switching topics may do that, and only when
+    // the caret was in the composer and the keyboard is not busy elsewhere (arrowing the sidebar).
+    const topicSwitched = shownKeyRef.current !== historyKey;
+    shownKeyRef.current = historyKey;
+    const keepCaret = focusedRef.current ||
+      (topicSwitched && domSel !== null && !document.activeElement?.matches(":focus-visible"));
+    const restoreTarget = pending ?? (
+      !keepCaret ? null
+        : textReplaced ? { start: end, end, focus: false }
+          : { ...(domSel ?? lastSelectionRef.current), focus: false }
+    );
+    const activeCaret =
+      restoreTarget && restoreTarget.start === restoreTarget.end ? restoreTarget.start : undefined;
 
     const segments = tokenizeComposerHighlights(
       value, agents, presets, activeCaret, works, topicTitles, loopTitles,
@@ -108,7 +122,7 @@ function useRichEditorChipsSync(args: Omit<RichEditorDomSyncArgs, "urlHighlight"
     const chipSegments = segments.filter((s) => s.isChip);
     const expectedTokens = chipSegments.map((s) => s.text);
 
-    if (domChipsMatch(root, expectedTokens, value)) {
+    if (!textReplaced && domChipsMatch(root, expectedTokens, value)) {
       setPillHosts((prev) => refreshPillHostsMetadata(prev, chipSegments));
       if (pending) {
         pendingSelectionRef.current = null;
@@ -124,21 +138,18 @@ function useRichEditorChipsSync(args: Omit<RichEditorDomSyncArgs, "urlHighlight"
     root.replaceChildren(frag);
     setPillHosts(nextHosts);
 
-    const restoreTarget = pending
-      ? { start: pending.start, end: pending.end, focus: pending.focus }
-      : focusedRef.current && liveSel
-        ? { start: Math.min(liveSel.start, value.length), end: Math.min(liveSel.end, value.length), focus: false }
-        : null;
-
     pendingSelectionRef.current = null;
     if (restoreTarget) {
       if (restoreTarget.focus) root.focus();
       setSelectionFromTextOffsets(root, restoreTarget.start, restoreTarget.end);
       lastSelectionRef.current = { start: restoreTarget.start, end: restoreTarget.end };
       onSelectionChange(lastSelectionRef.current);
+    } else if (domSel) {
+      // Rebuilding collapses a leftover selection to the start, where later typing would land.
+      window.getSelection()?.removeAllRanges();
     }
   }, [
-    value, agents, presets, works, topicTitles, loopTitles, caretTick,
+    historyKey, value, agents, presets, works, topicTitles, loopTitles, caretTick,
     onSelectionChange, resolvedLocale, editorRef, composingRef, focusedRef,
     pendingSelectionRef, lastSelectionRef, setPillHosts,
   ]);
@@ -187,6 +198,7 @@ function useRichEditorImperativeHandle(
     pendingSelectionRef,
     lastSelectionRef,
     readLiveSelection,
+    syncSelectionNow,
     replaceTextRange,
     clearHistory,
     onSelectionChange,
@@ -198,6 +210,7 @@ function useRichEditorImperativeHandle(
     pendingSelectionRef: MutableRefObject<PendingSelection | null>;
     lastSelectionRef: MutableRefObject<{ start: number; end: number }>;
     readLiveSelection: () => { start: number; end: number };
+    syncSelectionNow: () => void;
     replaceTextRange: (start: number, end: number, insertText: string) => void;
     clearHistory: () => void;
     onSelectionChange: (sel: { start: number; end: number }) => void;
@@ -210,14 +223,9 @@ function useRichEditorImperativeHandle(
       focus: () => {
         const el = editorRef.current;
         if (!el) return;
-        el.focus();
+        focusEditorAtCaretOrEnd(el, valueRef.current);
         focusedRef.current = true;
-        if (!getTextOffsetsFromSelection(el)) {
-          const endPos = valueRef.current.length;
-          setSelectionFromTextOffsets(el, endPos, endPos);
-          lastSelectionRef.current = { start: endPos, end: endPos };
-          onSelectionChange(lastSelectionRef.current);
-        }
+        syncSelectionNow();
       },
       blur: () => editorRef.current?.blur(),
       get value() {
@@ -252,6 +260,7 @@ function useRichEditorImperativeHandle(
       pendingSelectionRef,
       lastSelectionRef,
       readLiveSelection,
+      syncSelectionNow,
       replaceTextRange,
       clearHistory,
       onSelectionChange,
@@ -489,7 +498,7 @@ function useRichEditorInternalRefs(value: string, autoFocus: boolean) {
 
   useEffect(() => {
     if (autoFocus && editorRef.current) {
-      editorRef.current.focus();
+      focusEditorAtCaretOrEnd(editorRef.current, valueRef.current);
       focusedRef.current = true;
     }
     return () => {
@@ -557,7 +566,7 @@ export const RichComposerInput = forwardRef<RichComposerHandle, RichComposerInpu
     });
 
     useRichEditorDomSync({
-      editorRef: refs.editorRef, urlHighlight, value, agents, presets, works,
+      editorRef: refs.editorRef, urlHighlight, historyKey, value, agents, presets, works,
       topicTitles, loopTitles, caretTick, resolvedLocale, composingRef: refs.composingRef,
       focusedRef: refs.focusedRef, pendingSelectionRef: refs.pendingSelectionRef,
       lastSelectionRef: refs.lastSelectionRef, setPillHosts, onSelectionChange,
