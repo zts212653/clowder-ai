@@ -44,6 +44,7 @@
   display: flex;
   overflow: hidden;
   background: var(--shell);
+  touch-action: pan-y;
 }
 
 .m-rail-nav {
@@ -59,6 +60,13 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+  transition: margin-inline-start 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+
+.m-rail-nav.is-collapsed {
+  margin-inline-start: calc(-1 * 64px);
+  opacity: 0;
+  pointer-events: none;
 }
 
 .m-rail-div {
@@ -213,6 +221,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  transition: border-top-left-radius 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .m-rail-pane.is-full {
@@ -221,13 +230,53 @@
 }
 
 .m-rail-pane-head {
-  padding: 12px 12px 8px 16px;
+  padding: 12px 12px 8px 12px;
   border-bottom: 1px solid var(--hairline);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.m-rail-pane-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.m-rail-toggle-btn {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.m-rail-toggle-btn:active {
+  background: var(--selected);
+  color: var(--ink-strong);
+}
+
+.m-rail-toggle-dot {
+  position: absolute;
+  top: 6px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 1.5px var(--paper);
+}
+
+.m-rail-toggle-dot.is-attn {
+  background: var(--danger);
 }
 
 .m-rail-pane-meta {
@@ -429,10 +478,19 @@
 
 @media (hover: hover) and (pointer: fine) {
   .m-rail-row:hover,
-  .m-rail-search-trigger:hover {
+  .m-rail-search-trigger:hover,
+  .m-rail-toggle-btn:hover {
     background: var(--hover);
+    color: var(--ink-strong);
   }
   .m-rail-item:not(.is-active):hover {
     background: var(--hover);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m-rail-nav,
+  .m-rail-pane {
+    transition: none;
   }
 }

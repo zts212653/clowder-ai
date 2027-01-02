@@ -11,6 +11,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { useCallback, useEffect, useRef, type RefObject, type TouchEvent } from "react";
 import {
   type Agent,
   type MessageSearchHit,
@@ -25,6 +26,146 @@ import { MobileBottomSheet } from "./MobileBottomSheet";
 
 export const LIVE_RAIL_ID = "__live__";
 export const GENERAL_PROJECT_ID = "__general__";
+export const RAIL_WIDTH_PX = 64;
+const EDGE_BACK_GUARD_PX = 24;
+
+export function resolveRailSwipeAxis(dx: number, dy: number): "horizontal" | "vertical" | null {
+  const adx = Math.abs(dx);
+  const ady = Math.abs(dy);
+  if (adx < 10 && ady < 10) return null;
+  if (adx > ady * 1.15) return "horizontal";
+  if (ady > adx * 0.85) return "vertical";
+  return null;
+}
+
+export function computeRailOpenPx(startCollapsed: boolean, dx: number): number {
+  const base = startCollapsed ? 0 : RAIL_WIDTH_PX;
+  return Math.max(0, Math.min(RAIL_WIDTH_PX, base + dx));
+}
+
+export function resolveRailSwipeRelease(
+  startCollapsed: boolean,
+  openPx: number,
+  velocityX: number,
+): boolean {
+  if (velocityX <= -0.25) return true;
+  if (velocityX >= 0.25) return false;
+  return startCollapsed ? openPx < RAIL_WIDTH_PX * 0.4 : openPx < RAIL_WIDTH_PX * 0.6;
+}
+
+export function useMobileRailSwipe({
+  enabled,
+  collapsed,
+  railRef,
+  onSetCollapsed,
+}: {
+  enabled: boolean;
+  collapsed: boolean;
+  railRef: RefObject<HTMLElement | null>;
+  onSetCollapsed: (next: boolean) => void;
+}) {
+  const gestureRef = useRef<{
+    id: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastTime: number;
+    vx: number;
+    axis: "horizontal" | "vertical" | null;
+    startCollapsed: boolean;
+    openPx: number;
+  } | null>(null);
+
+  const clearInlineStyle = useCallback(() => {
+    const el = railRef.current;
+    if (!el) return;
+    el.style.transition = "";
+    el.style.marginInlineStart = "";
+    el.style.opacity = "";
+    el.style.pointerEvents = "";
+  }, [railRef]);
+
+  useEffect(() => {
+    if (!enabled) clearInlineStyle();
+  }, [enabled, clearInlineStyle]);
+
+  const onTouchStart = useCallback(
+    (e: TouchEvent<HTMLElement>) => {
+      if (!enabled || gestureRef.current || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      // Leave the far-left edge free for OS back-swipe gestures.
+      if (touch.clientX < EDGE_BACK_GUARD_PX) return;
+      gestureRef.current = {
+        id: touch.identifier,
+        startX: touch.clientX,
+        startY: touch.clientY,
+        lastX: touch.clientX,
+        lastTime: e.timeStamp || Date.now(),
+        vx: 0,
+        axis: null,
+        startCollapsed: collapsed,
+        openPx: collapsed ? 0 : RAIL_WIDTH_PX,
+      };
+    },
+    [enabled, collapsed],
+  );
+
+  const onTouchMove = useCallback(
+    (e: TouchEvent<HTMLElement>) => {
+      const g = gestureRef.current;
+      if (!g) return;
+      const touch = Array.from(e.touches).find((t) => t.identifier === g.id);
+      if (!touch) return;
+      const dx = touch.clientX - g.startX;
+      const dy = touch.clientY - g.startY;
+      if (!g.axis) {
+        const nextAxis = resolveRailSwipeAxis(dx, dy);
+        if (!nextAxis) return;
+        // Ignore outward drags that cannot move the rail further.
+        if (nextAxis === "horizontal" && ((g.startCollapsed && dx < 0) || (!g.startCollapsed && dx > 0))) {
+          g.axis = "vertical";
+          return;
+        }
+        g.axis = nextAxis;
+      }
+      if (g.axis !== "horizontal") return;
+      const now = e.timeStamp || Date.now();
+      const dt = now - g.lastTime;
+      if (dt > 0) g.vx = (touch.clientX - g.lastX) / dt;
+      g.lastX = touch.clientX;
+      g.lastTime = now;
+      g.openPx = computeRailOpenPx(g.startCollapsed, dx);
+      const el = railRef.current;
+      if (el) {
+        el.style.transition = "none";
+        el.style.marginInlineStart = `${g.openPx - RAIL_WIDTH_PX}px`;
+        el.style.opacity = `${Math.round((g.openPx / RAIL_WIDTH_PX) * 100) / 100}`;
+        el.style.pointerEvents = "none";
+      }
+    },
+    [railRef],
+  );
+
+  const finishGesture = useCallback(
+    (commit: boolean) => {
+      const g = gestureRef.current;
+      gestureRef.current = null;
+      if (!g || g.axis !== "horizontal") return;
+      clearInlineStyle();
+      if (!commit) return;
+      const nextCollapsed = resolveRailSwipeRelease(g.startCollapsed, g.openPx, g.vx);
+      if (nextCollapsed !== g.startCollapsed) onSetCollapsed(nextCollapsed);
+    },
+    [clearInlineStyle, onSetCollapsed],
+  );
+
+  return {
+    onTouchStart,
+    onTouchMove,
+    onTouchEnd: () => finishGesture(true),
+    onTouchCancel: () => finishGesture(false),
+  };
+}
 
 export interface ProjectRailMeta {
   abbr: string;
@@ -137,6 +278,8 @@ function RailIndicators({ stats }: { stats: RailBucketStats | undefined }) {
 }
 
 export function MobileProjectRail({
+  railRef,
+  collapsed,
   projects,
   projectMeta,
   selectedRail,
@@ -146,6 +289,8 @@ export function MobileProjectRail({
   L,
   onSelectRail,
 }: {
+  railRef?: RefObject<HTMLElement | null>;
+  collapsed?: boolean;
   projects: Project[];
   projectMeta: ReadonlyMap<string, ProjectRailMeta>;
   selectedRail: string;
@@ -156,7 +301,12 @@ export function MobileProjectRail({
   onSelectRail: (railId: string) => void;
 }) {
   return (
-    <nav className="m-rail-nav" aria-label={L("项目切换轨", "Project rail")}>
+    <nav
+      ref={railRef}
+      className={`m-rail-nav${collapsed ? " is-collapsed" : ""}`}
+      aria-label={L("项目切换轨", "Project rail")}
+      aria-hidden={collapsed || undefined}
+    >
       <button
         type="button"
         className={`m-rail-item${selectedRail === LIVE_RAIL_ID ? " is-active" : ""}`}

@@ -1,4 +1,4 @@
-import { Plus, Search } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
@@ -27,6 +27,7 @@ import {
   MobileProjectRail,
   MobileTopicActionSheet,
   summarizeRailBucket,
+  useMobileRailSwipe,
   type ProjectRailMeta,
 } from "./MobileChatsSubViews";
 import { MobileHostPill, MobileOfflineBanner, MobileUnpairedEmpty } from "./MobileTabChrome";
@@ -37,6 +38,7 @@ export { buildProjectRailMeta };
 
 export interface MobileChatsView {
   rail?: string;
+  railCollapsed?: boolean;
   searchOpen?: boolean;
   query?: string;
   quick?: TopicQuickFilter;
@@ -224,6 +226,8 @@ function MobileChatsHeader({
 
 function MobileChatsPane({
   showRail,
+  railCollapsed,
+  railAlertDot,
   paneTitle,
   paneSubtitle,
   selectedProject,
@@ -238,11 +242,14 @@ function MobileChatsPane({
   friendsByDeviceId,
   resolvedLocale,
   L,
+  onToggleRail,
   onOpenNewTopic,
   onSelectTopic,
   onOpenActions,
 }: {
   showRail: boolean;
+  railCollapsed: boolean;
+  railAlertDot: "attn" | "active" | undefined;
   paneTitle: string;
   paneSubtitle: string;
   selectedProject: Project | undefined;
@@ -257,16 +264,34 @@ function MobileChatsPane({
   friendsByDeviceId?: ReadonlyMap<string, FriendView>;
   resolvedLocale?: Locale;
   L: (zh: string, en: string) => string;
+  onToggleRail: () => void;
   onOpenNewTopic: (defaultProjectId?: string) => void;
   onSelectTopic: (tid: string) => void;
   onOpenActions?: (t: Topic) => void;
 }) {
   return (
-    <section className={`m-rail-pane${showRail ? "" : " is-full"}`}>
+    <section className={`m-rail-pane${!showRail || railCollapsed ? " is-full" : ""}`}>
       <div className="m-rail-pane-head">
-        <div className="m-rail-pane-meta">
-          <h1 className="m-rail-pane-title">{paneTitle}</h1>
-          <span className="m-rail-pane-sub">{paneSubtitle}</span>
+        <div className="m-rail-pane-head-left">
+          {showRail && (
+            <button
+              type="button"
+              className="m-rail-toggle-btn"
+              onClick={onToggleRail}
+              aria-expanded={!railCollapsed}
+              aria-label={railCollapsed ? L("展开项目栏", "Show project rail") : L("收起项目栏", "Hide project rail")}
+              title={railCollapsed ? L("展开项目栏（也可右滑）", "Show project rail (or swipe right)") : L("收起项目栏（也可左滑）", "Hide project rail (or swipe left)")}
+            >
+              {railCollapsed ? <PanelLeftOpen size={16} strokeWidth={1.85} /> : <PanelLeftClose size={16} strokeWidth={1.85} />}
+              {railCollapsed && railAlertDot && (
+                <span className={`m-rail-toggle-dot${railAlertDot === "attn" ? " is-attn" : ""}`} aria-hidden="true" />
+              )}
+            </button>
+          )}
+          <div className="m-rail-pane-meta">
+            <h1 className="m-rail-pane-title">{paneTitle}</h1>
+            <span className="m-rail-pane-sub">{paneSubtitle}</span>
+          </div>
         </div>
         <button
           type="button"
@@ -353,6 +378,40 @@ function useMobileMessageSearch(trimmedQuery: string, activeHost: RelayHostState
   return { msgHits, searching };
 }
 
+function buildMobileChatsDisplay(
+  topics: Topic[],
+  workspaceTopics: Topic[],
+  trimmedQuery: string,
+  quick: TopicQuickFilter,
+  selectedRail: string,
+  defaultCollapsed: boolean,
+  topicPendingCounts: ReadonlyMap<string, number>,
+  L: (zh: string, en: string) => string,
+) {
+  const filtered = filterTopicsBySelection(topics, trimmedQuery, quick, selectedRail);
+  const parentMap = new Map(workspaceTopics.map((t) => [t.id, getTopicDisplayTitle(t.title, L)]));
+  const pool = defaultCollapsed ? topics : filtered;
+  const candidates = trimmedQuery ? [] : pool.filter((t) => parentMap.has(t.id) && isHiddenSubtopic(t, topicPendingCounts));
+  const ids = new Set(filtered.map((t) => t.id));
+  const anchors = filtered.filter((t) => !isHiddenSubtopic(t, topicPendingCounts) || !ids.has(t.sourceTopicId ?? ""));
+  const attached = collectAttachedHiddenSubtopicIds(anchors, candidates);
+  const visibleRoots = filtered.filter((t) => !attached.has(t.id));
+  const { pinnedItems, regularItems } = splitPinnedTopics(visibleRoots);
+  const splitPinnedIdle = !trimmedQuery && quick === "all";
+  const pinnedIdle = splitPinnedIdle ? pinnedItems.filter((t) => t.status === "idle") : [];
+  const primary = splitPinnedIdle
+    ? [...pinnedItems.filter((t) => t.status !== "idle"), ...regularItems].sort((a, b) => statusUrgency(a) - statusUrgency(b))
+    : [...pinnedItems, ...regularItems];
+  return {
+    filteredTopics: filtered,
+    orderedTopics: [...pinnedItems, ...regularItems],
+    pinnedIdleTopics: pinnedIdle,
+    primaryTopics: primary,
+    hidden: indexHiddenSubtopics(candidates.filter((t) => attached.has(t.id))),
+    parents: parentMap,
+  };
+}
+
 export function MobileChatsTab(props: MobileChatsTabProps) {
   const {
     view, onChangeView, topicPendingCounts, activeHost, activeTopic, topics, projects,
@@ -362,11 +421,22 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
   } = props;
   const { resolvedLocale } = useI18n();
   const searchInput = useRef<HTMLInputElement>(null);
-  const { searchOpen = false, query = "", quick = "all", expanded = {} } = view;
+  const railRef = useRef<HTMLElement>(null);
+  const { searchOpen = false, query = "", quick = "all", expanded = {}, railCollapsed = false } = view;
   const trimmedQuery = query.trim();
   const inSearchMode = searchOpen || Boolean(trimmedQuery);
   const { msgHits, searching } = useMobileMessageSearch(trimmedQuery, activeHost);
   const actions = useMobileTopicQuickActions({ onTopicsChange, showToast, L });
+  const setRailCollapsed = useCallback(
+    (next: boolean) => onChangeView({ ...view, railCollapsed: next }),
+    [onChangeView, view],
+  );
+  const railSwipe = useMobileRailSwipe({
+    enabled: projects.length > 0 && !inSearchMode,
+    collapsed: railCollapsed,
+    railRef,
+    onSetCollapsed: setRailCollapsed,
+  });
 
   const closeSearch = useCallback(() => {
     searchInput.current?.blur();
@@ -397,30 +467,10 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
   }, [workspaceTopics, projects, topicPendingCounts]);
 
   const defaultCollapsed = quick === "all" || quick === "pinned";
-  const { filteredTopics, orderedTopics, pinnedIdleTopics, primaryTopics, hidden, parents } = useMemo(() => {
-    const filtered = filterTopicsBySelection(topics, trimmedQuery, quick, selectedRail);
-    const parentMap = new Map(workspaceTopics.map((t) => [t.id, getTopicDisplayTitle(t.title, L)]));
-    const pool = defaultCollapsed ? topics : filtered;
-    const candidates = trimmedQuery ? [] : pool.filter((t) => parentMap.has(t.id) && isHiddenSubtopic(t, topicPendingCounts));
-    const ids = new Set(filtered.map((t) => t.id));
-    const anchors = filtered.filter((t) => !isHiddenSubtopic(t, topicPendingCounts) || !ids.has(t.sourceTopicId ?? ""));
-    const attached = collectAttachedHiddenSubtopicIds(anchors, candidates);
-    const visibleRoots = filtered.filter((t) => !attached.has(t.id));
-    const { pinnedItems, regularItems } = splitPinnedTopics(visibleRoots);
-    const splitPinnedIdle = !trimmedQuery && quick === "all";
-    const pinnedIdle = splitPinnedIdle ? pinnedItems.filter((t) => t.status === "idle") : [];
-    const primary = splitPinnedIdle
-      ? [...pinnedItems.filter((t) => t.status !== "idle"), ...regularItems].sort((a, b) => statusUrgency(a) - statusUrgency(b))
-      : [...pinnedItems, ...regularItems];
-    return {
-      filteredTopics: filtered,
-      orderedTopics: [...pinnedItems, ...regularItems],
-      pinnedIdleTopics: pinnedIdle,
-      primaryTopics: primary,
-      hidden: indexHiddenSubtopics(candidates.filter((t) => attached.has(t.id))),
-      parents: parentMap,
-    };
-  }, [topics, workspaceTopics, trimmedQuery, quick, selectedRail, defaultCollapsed, topicPendingCounts, L]);
+  const { filteredTopics, orderedTopics, pinnedIdleTopics, primaryTopics, hidden, parents } = useMemo(
+    () => buildMobileChatsDisplay(topics, workspaceTopics, trimmedQuery, quick, selectedRail, defaultCollapsed, topicPendingCounts, L),
+    [topics, workspaceTopics, trimmedQuery, quick, selectedRail, defaultCollapsed, topicPendingCounts, L],
+  );
 
   const prefix = defaultCollapsed ? "" : `${quick}:`;
   const tree: ChatTree = {
@@ -445,6 +495,7 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
     : L(`${visibleCount} 条会话`, `${visibleCount} topics`);
   const newTopicDefaultProjectId = selectedProject ? selectedProject.id : selectedRail === GENERAL_PROJECT_ID ? "" : undefined;
   const showRail = projects.length > 0;
+  const railAlertDot = railStats.live.attention > 0 ? "attn" : railStats.live.working > 0 ? "active" : undefined;
   const actionFriendPeer = activeHost?.online && actions.actionTopic && friendsByDeviceId
     ? resolveFriendThreadPeer(actions.actionTopic, friendsByDeviceId)
     : null;
@@ -501,22 +552,25 @@ export function MobileChatsTab(props: MobileChatsTabProps) {
               onSelectTopic={onSelectTopic} onOpenActions={actions.open}
             />
           ) : (
-            <div className="m-rail-split">
+            <div className="m-rail-split" {...railSwipe}>
               {showRail && (
                 <MobileProjectRail
+                  railRef={railRef} collapsed={railCollapsed}
                   projects={projects} projectMeta={projectMeta} selectedRail={selectedRail}
                   liveStats={railStats.live} generalStats={railStats.general} projectStats={railStats.byProject}
                   L={L} onSelectRail={(rail) => onChangeView({ ...view, rail, quick: "all" })}
                 />
               )}
               <MobileChatsPane
-                showRail={showRail} paneTitle={paneTitle} paneSubtitle={paneSubtitle}
+                showRail={showRail} railCollapsed={railCollapsed} railAlertDot={railAlertDot}
+                paneTitle={paneTitle} paneSubtitle={paneSubtitle}
                 selectedProject={selectedProject} selectedRail={selectedRail}
                 newTopicDefaultProjectId={newTopicDefaultProjectId}
                 primaryTopics={primaryTopics} pinnedIdleTopics={pinnedIdleTopics} tree={tree}
                 activeTopicId={activeTopic?.id} projectMeta={projectMeta}
                 agentById={agentById} friendsByDeviceId={friendsByDeviceId}
                 resolvedLocale={resolvedLocale} L={L}
+                onToggleRail={() => setRailCollapsed(!railCollapsed)}
                 onOpenNewTopic={onOpenNewTopic} onSelectTopic={(tid) => onSelectTopic(tid)}
                 onOpenActions={actions.open}
               />
