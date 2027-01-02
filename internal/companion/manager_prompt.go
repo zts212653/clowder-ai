@@ -21,15 +21,10 @@ func (m *Manager) BuildPromptContext(agentID, topicID string) string {
 // (agentID, topicID) is the main cat's persistent daily companion topic (which stays live-updated
 // on resume turns, whereas regular project topics only receive living memory on their initial turn).
 func (m *Manager) BuildPromptContextWithMode(agentID, topicID string) (string, bool) {
-	m.mu.Lock()
-	if err := m.loadLocked(); err != nil {
-		m.mu.Unlock()
+	cfg, mems, loops, ok := m.snapshotPromptState()
+	if !ok {
 		return "", false
 	}
-	cfg := m.cfg
-	mems := append([]Memory{}, m.memories...)
-	loops := append([]OpenLoop{}, m.loops...)
-	m.mu.Unlock()
 
 	sort.SliceStable(mems, func(i, j int) bool {
 		return mems[i].SortOrder < mems[j].SortOrder
