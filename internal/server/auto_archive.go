@@ -89,18 +89,22 @@ func (l *autoArchiveLoop) runOnce(parent context.Context) {
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
-	defer cancel()
 	res, err := l.engine.SweepAutoArchive(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Printf("warn: topic auto-archive sweep failed: %v", err)
 		}
+		cancel()
 		return
 	}
 	l.engine.CleanupStaleScratch(ctx, 72*time.Hour)
+	cancel()
 	if res.ArchivedCount > 0 {
 		log.Printf("auto-archived %d inactive topic(s)", res.ArchivedCount)
 	}
+	gcCtx, gcCancel := context.WithTimeout(parent, 2*time.Minute)
+	defer gcCancel()
+	l.engine.CleanupStaleAntigravitySessions(gcCtx, engine.DefaultAntigravitySessionMaxAge)
 }
 
 type topicAutoArchiveResponse struct {

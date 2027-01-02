@@ -658,6 +658,44 @@ func (s *Store) UpsertAgentSession(ctx context.Context, sess AgentSession) error
 	return err
 }
 
+// CLISessionRef summarizes a persisted CLI session binding alongside its topic liveness.
+type CLISessionRef struct {
+	SessionID      string
+	TopicID        string
+	TopicStatus    TopicStatus
+	TopicArchived  bool
+	SessionUpdated time.Time
+	TopicUpdated   time.Time
+}
+
+// ListCLISessionRefs returns every non-empty persisted CLI session binding joined with its topic state.
+func (s *Store) ListCLISessionRefs(ctx context.Context) ([]CLISessionRef, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT s.cli_session_id, s.topic_id, COALESCE(t.status, ''), COALESCE(t.archived_at, ''), s.updated_at, COALESCE(t.updated_at, '')
+		FROM agent_sessions s
+		LEFT JOIN topics t ON t.id = s.topic_id
+		WHERE s.cli_session_id != ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []CLISessionRef
+	for rows.Next() {
+		var ref CLISessionRef
+		var statusRaw, archivedRaw, sessUpdatedRaw, topicUpdatedRaw string
+		if err := rows.Scan(&ref.SessionID, &ref.TopicID, &statusRaw, &archivedRaw, &sessUpdatedRaw, &topicUpdatedRaw); err != nil {
+			return nil, err
+		}
+		ref.TopicStatus = TopicStatus(statusRaw)
+		ref.TopicArchived = strings.TrimSpace(archivedRaw) != ""
+		ref.SessionUpdated, _ = time.Parse(time.RFC3339Nano, sessUpdatedRaw)
+		ref.TopicUpdated, _ = time.Parse(time.RFC3339Nano, topicUpdatedRaw)
+		out = append(out, ref)
+	}
+	return out, rows.Err()
+}
+
 // ClearAllAgentSessions clears all persisted CLI session bindings for an agent across
 // every topic (used when the agent switches harness or independently bound account).
 func (s *Store) ClearAllAgentSessions(ctx context.Context, agentID string) error {
