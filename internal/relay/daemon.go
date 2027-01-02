@@ -269,9 +269,7 @@ func (m *Manager) Start() {
 	cfg, _ := m.store.snapshot()
 	m.mu.Lock()
 	m.closed = false
-	m.store.mu.Lock()
-	m.store.closed = false
-	m.store.mu.Unlock()
+	m.store.setClosed(false)
 	demand := m.demandPeerRelay || m.demandWebhookRelay
 	p := m.policy
 	m.mu.Unlock()
@@ -284,9 +282,7 @@ func (m *Manager) Start() {
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true
-	m.store.mu.Lock()
-	m.store.closed = true
-	m.store.mu.Unlock()
+	m.store.setClosed(true)
 	m.mu.Unlock()
 	m.disableRemoteAccess()
 	m.stopLoop()
@@ -561,53 +557,6 @@ func (m *Manager) runSingleConn(parentCtx context.Context, cfg Config, effURL st
 	}
 }
 
-func (m *Manager) dialAndRegisterRelay(ctx context.Context, cfg Config, wsURL string, isCustom bool, id *IdentityKey) (*websocket.Conn, error) {
-	conn, err := dialRelayWebSocket(ctx, cfg, wsURL, isCustom)
-	if err != nil {
-		return nil, fmt.Errorf("连接中继失败: %w", err)
-	}
-	conn.SetReadLimit(wsReadLimit)
-
-	// Step 1: Receive challenge and sign deviceId registration.
-	chCtx, chCancel := context.WithTimeout(ctx, registerTimeout)
-	chEnv, err := readEnvelope(chCtx, conn)
-	chCancel()
-	if err != nil || chEnv.Op != "challenge" || chEnv.Nonce == "" {
-		_ = conn.Close(websocket.StatusNormalClosure, "")
-		return nil, fmt.Errorf("中继握手异常")
-	}
-
-	devID := id.DeviceID()
-	sig, err := id.Sign(BuildRegisterTranscript(devID, chEnv.Nonce))
-	if err != nil {
-		_ = conn.Close(websocket.StatusNormalClosure, "")
-		return nil, err
-	}
-	if err := writeEnvelope(ctx, conn, &m.writeMu, Envelope{
-		Op: "register", DeviceID: devID, DeviceName: cfg.DeviceName,
-		SignPub: B64U(id.PublicBytes()), Sig: B64U(sig), ProtoVer: RelayProtoVersion,
-	}); err != nil {
-		_ = conn.Close(websocket.StatusNormalClosure, "")
-		return nil, err
-	}
-
-	ackCtx, ackCancel := context.WithTimeout(ctx, registerTimeout)
-	ackEnv, err := readEnvelope(ackCtx, conn)
-	ackCancel()
-	if err != nil {
-		_ = conn.Close(websocket.StatusNormalClosure, "")
-		return nil, err
-	}
-	if ackEnv.Op != "registered" {
-		_ = conn.Close(websocket.StatusNormalClosure, "")
-		if ackEnv.Error != "" {
-			return nil, errors.New(ackEnv.Error)
-		}
-		return nil, errors.New("中继拒绝注册")
-	}
-	return conn, nil
-}
-
 func (m *Manager) activateRelayConn(conn *websocket.Conn, cancel context.CancelFunc) []string {
 	m.mu.Lock()
 	m.activeConn = conn
@@ -749,4 +698,74 @@ func (m *Manager) sendSessionError(ctx context.Context, conn *websocket.Conn, se
 		SessionID: sessionID,
 		Error:     msg,
 	})
+}
+
+func (m *Manager) SetTunnelWSHandler(fn TunnelWSHandler) {
+	m.mu.Lock()
+	m.wsHandler = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) tunnelWSHandler() TunnelWSHandler {
+	m.mu.RLock()
+	fn := m.wsHandler
+	m.mu.RUnlock()
+	return fn
+}
+
+// Policy returns the active host-enforced relay policy.
+func (m *Manager) Policy() Policy {
+	m.mu.RLock()
+	p := m.policy
+	m.mu.RUnlock()
+	return p
+}
+
+func (m *Manager) swapPolicy(p Policy) (prev Policy, demand bool) {
+	m.mu.Lock()
+	prev = m.policy
+	m.policy = p
+	demand = m.demandPeerRelay || m.demandWebhookRelay
+	m.mu.Unlock()
+	return prev, demand
+}
+
+func (m *Manager) clearDisconnectedState() {
+	m.mu.Lock()
+	m.lastError = ""
+	m.connected = false
+	m.mu.Unlock()
+}
+
+func (m *Manager) sessionFor(sid string) *daemonSession {
+	m.mu.RLock()
+	sess := m.sessions[sid]
+	m.mu.RUnlock()
+	return sess
+}
+
+func (m *Manager) pairedCallback() func(PairedClient) {
+	m.mu.RLock()
+	fn := m.onPairedFn
+	m.mu.RUnlock()
+	return fn
+}
+
+func (m *Manager) attachHandshakeSession(ctx context.Context, conn *websocket.Conn, sess *daemonSession, clientSignPub string, isDirect bool) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cfg, _ := m.store.snapshot()
+	if ctx.Err() != nil || m.closed || m.policy.DisableRemoteDevices || !cfg.Enabled || (!isDirect && m.activeConn != conn) ||
+		!cfg.isAuthorizedClient(sess.clientID, clientSignPub) ||
+		(sess.isOwnedNode && !cfg.isAuthorizedOwnedNode(sess.clientID, clientSignPub)) {
+		return "remote_devices_disabled"
+	}
+	if prev := m.sessions[sess.sessionID]; prev != nil {
+		if prev.conn != conn {
+			return "session_id_conflict"
+		}
+		prev.closeAllSSE()
+	}
+	m.sessions[sess.sessionID] = sess
+	return ""
 }

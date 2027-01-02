@@ -2,7 +2,6 @@ package relay
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -174,6 +173,123 @@ func (h *Hub) EnableRooms(dir string, opts ...RoomStoreOptions) error {
 	return nil
 }
 
+// EnableCommunity opens and attaches the Cat Social plaza SQLite store onto this hub.
+func (h *Hub) EnableCommunity(dir string) error {
+	cs, err := OpenCommunityStore(dir)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	old := h.community
+	h.community = cs
+	h.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+	return nil
+}
+
+func (h *Hub) closeCommunity() {
+	h.mu.Lock()
+	cs := h.community
+	h.community = nil
+	h.mu.Unlock()
+	if cs != nil {
+		_ = cs.Close()
+	}
+}
+
+func (h *Hub) communityStore() *CommunityStore {
+	h.mu.RLock()
+	cs := h.community
+	h.mu.RUnlock()
+	return cs
+}
+
+// EnableTelemetry opens and attaches the anonymous usage telemetry store onto this hub.
+func (h *Hub) EnableTelemetry(dir string) error {
+	ts, err := OpenTelemetryStore(dir)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	old := h.telemetry
+	h.telemetry = ts
+	h.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+	return nil
+}
+
+// SetTelemetryAdminToken configures the optional admin token that enables the
+// /relay/telemetry web dashboard and read-only aggregation endpoints.
+func (h *Hub) SetTelemetryAdminToken(token string) {
+	h.mu.Lock()
+	h.telemetryAdminToken = strings.TrimSpace(token)
+	h.mu.Unlock()
+}
+
+func (h *Hub) closeTelemetry() {
+	h.mu.Lock()
+	ts := h.telemetry
+	h.telemetry = nil
+	h.mu.Unlock()
+	if ts != nil {
+		_ = ts.Close()
+	}
+}
+
+func (h *Hub) telemetryDashboardDeps() (*TelemetryStore, string) {
+	h.mu.RLock()
+	ts := h.telemetry
+	tok := h.telemetryAdminToken
+	h.mu.RUnlock()
+	return ts, tok
+}
+
+func (h *Hub) roomStore() *RoomStore {
+	h.mu.RLock()
+	rs := h.rooms
+	h.mu.RUnlock()
+	return rs
+}
+
+func (h *Hub) protocolDocState() (rs *RoomStore, tokenRequired bool, version string) {
+	h.mu.RLock()
+	rs = h.rooms
+	tokenRequired = h.token != ""
+	version = strings.TrimSpace(h.version)
+	h.mu.RUnlock()
+	return rs, tokenRequired, version
+}
+
+func (h *Hub) notifyDaemon(deviceID string, env Envelope) {
+	h.mu.RLock()
+	target := h.daemons[deviceID]
+	h.mu.RUnlock()
+	if target != nil {
+		_ = target.enqueue(env)
+	}
+}
+
+func (h *Hub) broadcastToDaemons(deviceIDs []string, excludeDeviceID string, env Envelope) {
+	h.mu.RLock()
+	targets := make([]*hubDaemon, 0, len(deviceIDs))
+	for _, id := range deviceIDs {
+		if id == "" || id == excludeDeviceID {
+			continue
+		}
+		if dm := h.daemons[id]; dm != nil {
+			targets = append(targets, dm)
+		}
+	}
+	h.mu.RUnlock()
+	for _, dm := range targets {
+		_ = dm.enqueue(env)
+	}
+}
+
 // Close sends StatusGoingAway to active WebSockets, stops pending timers, and closes attached stores.
 func (h *Hub) Close() {
 	h.mu.Lock()
@@ -329,29 +445,6 @@ func (h *Hub) healthSnapshot() map[string]any {
 	return snap
 }
 
-func (h *Hub) handleHealth(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(h.healthSnapshot())
-}
-
-func (h *Hub) checkAccessToken(r *http.Request) bool {
-	if h.token == "" {
-		return true
-	}
-	got := ""
-	if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(auth), "bearer ") {
-		got = strings.TrimSpace(auth[7:])
-	}
-	if got == "" {
-		got = strings.TrimSpace(r.URL.Query().Get("token"))
-	}
-	if len(got) != len(h.token) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(h.token)) == 1
-}
-
 func (h *Hub) handleDaemonWS(w http.ResponseWriter, r *http.Request) {
 	if !h.checkAccessToken(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -396,56 +489,6 @@ func (h *Hub) handleDaemonWS(w http.ResponseWriter, r *http.Request) {
 		}
 		h.dispatchDaemonEnvelope(d, env)
 	}
-}
-
-func (h *Hub) authenticateDaemonWS(ctx context.Context, conn *websocket.Conn, cancel context.CancelFunc) (*hubDaemon, bool) {
-	// Step 1: Challenge daemon to prove ownership of deviceId private key.
-	nonceBytes, err := RandomBytes(24)
-	if err != nil {
-		return nil, false
-	}
-	nonceB64 := B64U(nonceBytes)
-	d := &hubDaemon{conn: conn, watched: make(map[string]struct{}), cancel: cancel}
-	if err := writeEnvelope(ctx, conn, &d.writeMu, Envelope{Op: "challenge", Nonce: nonceB64}); err != nil {
-		return nil, false
-	}
-
-	regCtx, regCancel := context.WithTimeout(ctx, registerTimeout)
-	regEnv, err := readEnvelope(regCtx, conn)
-	regCancel()
-	if err != nil || regEnv.Op != "register" {
-		_ = writeEnvelope(ctx, conn, &d.writeMu, Envelope{Op: "error", Error: "expected register"})
-		log.Printf("relay hub: daemon auth failed reason=expected_register")
-		return nil, false
-	}
-	pubRaw, err := DecodeB64U(regEnv.SignPub)
-	if err != nil {
-		_ = writeEnvelope(ctx, conn, &d.writeMu, Envelope{Op: "error", Error: "invalid signPub"})
-		return nil, false
-	}
-	sigRaw, err := DecodeB64U(regEnv.Sig)
-	if err != nil {
-		_ = writeEnvelope(ctx, conn, &d.writeMu, Envelope{Op: "error", Error: "invalid signature"})
-		return nil, false
-	}
-	expectedID := KeyIDFromPublicBytes(pubRaw)
-	if regEnv.DeviceID == "" || regEnv.DeviceID != expectedID {
-		_ = writeEnvelope(ctx, conn, &d.writeMu, Envelope{Op: "error", Error: "deviceId mismatch"})
-		return nil, false
-	}
-	if !VerifyRawSignature(pubRaw, BuildRegisterTranscript(expectedID, nonceB64), sigRaw) {
-		_ = writeEnvelope(ctx, conn, &d.writeMu, Envelope{Op: "error", Error: "invalid registration signature"})
-		log.Printf("relay hub: daemon auth failed device=%s reason=bad_sig", redactLogDeviceID(expectedID))
-		return nil, false
-	}
-	d.deviceID = expectedID
-	d.signPub = strings.TrimSpace(regEnv.SignPub)
-	d.deviceName = strings.TrimSpace(regEnv.DeviceName)
-	d.protoVer = regEnv.ProtoVer
-	if d.protoVer < 1 {
-		d.protoVer = 1
-	}
-	return d, true
 }
 
 func (h *Hub) registerDaemon(d *hubDaemon) bool {
@@ -533,48 +576,6 @@ func (h *Hub) forwardDaemonSessionEnvelope(d *hubDaemon, env Envelope) {
 		}
 		h.mu.Unlock()
 	}
-}
-
-func replaceWatchers[W comparable](index map[string]map[W]struct{}, watcher W, oldWatched, nextWatched map[string]struct{}) {
-	for id := range oldWatched {
-		if _, keep := nextWatched[id]; keep {
-			continue
-		}
-		if set := index[id]; set != nil {
-			delete(set, watcher)
-			if len(set) == 0 {
-				delete(index, id)
-			}
-		}
-	}
-	for id := range nextWatched {
-		if _, had := oldWatched[id]; had {
-			continue
-		}
-		set := index[id]
-		if set == nil {
-			set = make(map[W]struct{}, 1)
-			index[id] = set
-		}
-		set[watcher] = struct{}{}
-	}
-}
-
-func dedupeWatchIDs(deviceIDs []string, selfID string) (map[string]struct{}, []string) {
-	next := make(map[string]struct{}, len(deviceIDs))
-	ordered := make([]string, 0, len(deviceIDs))
-	for _, id := range deviceIDs {
-		id = strings.TrimSpace(id)
-		if id == "" || id == selfID {
-			continue
-		}
-		if _, dup := next[id]; dup {
-			continue
-		}
-		next[id] = struct{}{}
-		ordered = append(ordered, id)
-	}
-	return next, ordered
 }
 
 func (h *Hub) watchSnapshotsLocked(op string, ordered []string) []Envelope {

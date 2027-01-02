@@ -82,35 +82,10 @@ func IsCustomRelayURL(customURL string) bool {
 	return isCustomRelayURLWithPolicy(customURL, Policy{})
 }
 
-// ResetCustomRelay clears any persisted custom relayUrl and token back to the policy default.
-// Returns changed=false with zero disk writes when already on default.
-func (cs *configStore) ResetCustomRelay() (bool, error) {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	if cs.cfg.RelayURL == "" && cs.cfg.Token == "" {
-		return false, nil
-	}
-	next := cloneConfig(cs.cfg)
-	next.RelayURL = ""
-	next.Token = ""
-	if err := cs.commitLocked(next); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
 func isResetCustomRelayRequest(enabled *bool, relayURL *string, token *string, deviceName *string) bool {
 	return enabled == nil && deviceName == nil &&
 		relayURL != nil && strings.TrimSpace(*relayURL) == "" &&
 		(token == nil || strings.TrimSpace(*token) == "")
-}
-
-// Policy returns the active host-enforced relay policy.
-func (m *Manager) Policy() Policy {
-	m.mu.RLock()
-	p := m.policy
-	m.mu.RUnlock()
-	return p
 }
 
 // PreviewPolicy computes the effective relay URL and auth token that would become
@@ -135,11 +110,7 @@ func (m *Manager) PreviewPolicy(p Policy) (string, string) {
 // is automatically cleared back to the plugin default so users are never stranded without a UI tab to edit it.
 // It immediately stops or reconciles any active outbound tunnel when the effective target changes.
 func (m *Manager) SetPolicy(p Policy) {
-	m.mu.Lock()
-	prev := m.policy
-	m.policy = p
-	demand := m.demandPeerRelay || m.demandWebhookRelay
-	m.mu.Unlock()
+	prev, demand := m.swapPolicy(p)
 
 	managedDefault := p.DisableRemoteDevices && NormalizeRelayHTTPBase(p.DefaultRelayURL) != "" && EffectiveDefaultRelayURL(p) != ""
 	if prev == p && !managedDefault {
@@ -174,10 +145,7 @@ func (m *Manager) SetPolicy(p Policy) {
 	if shouldRun {
 		m.ensureLoopRunning()
 	} else {
-		m.mu.Lock()
-		m.lastError = ""
-		m.connected = false
-		m.mu.Unlock()
+		m.clearDisconnectedState()
 	}
 	m.notifyStatus()
 	m.notifyNodesChanged()

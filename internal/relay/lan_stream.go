@@ -95,21 +95,14 @@ func (m *Manager) ServeDirectStream(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(directStreamReadLimit)
 
 	ctx, cancel := context.WithCancel(r.Context())
-	m.mu.Lock()
-	if m.checkRemoteAccessLocked() != nil {
-		m.mu.Unlock()
+	if !m.registerDirectConn(conn, cancel) {
 		cancel()
 		_ = conn.CloseNow()
 		return
 	}
-	m.direct[conn] = cancel
-	m.directWG.Add(1)
-	m.mu.Unlock()
 	defer func() {
 		cancel()
-		m.mu.Lock()
-		delete(m.direct, conn)
-		m.mu.Unlock()
+		m.unregisterDirectConn(conn, false)
 		_ = conn.CloseNow()
 		m.directWG.Done()
 	}()
@@ -215,10 +208,7 @@ func (m *Manager) authenticateDirectStream(
 		return nil, nil, streamRequestMeta{}, nil, nil, false
 	}
 
-	m.mu.RLock()
-	sess := m.sessions[sid]
-	localHandler := m.localHandler
-	m.mu.RUnlock()
+	sess, localHandler := m.directSessionAndHandler(sid)
 	if sess == nil || !sess.isDirect || sess.cipher == nil {
 		_ = conn.Close(websocket.StatusPolicyViolation, "unauthorized_stream")
 		return nil, nil, streamRequestMeta{}, nil, nil, false

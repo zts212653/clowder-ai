@@ -521,12 +521,7 @@ func (h *Hub) handlePeerMailboxEnqueue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// If the recipient reconnected concurrently while this packet was being enqueued, wake them immediately.
-	h.mu.RLock()
-	target := h.daemons[toID]
-	h.mu.RUnlock()
-	if target != nil {
-		_ = target.enqueue(Envelope{Op: "peer_mailbox_notify", DeviceID: toID})
-	}
+	h.notifyDaemon(toID, Envelope{Op: "peer_mailbox_notify", DeviceID: toID})
 
 	writeRoomJSON(w, http.StatusOK, map[string]any{
 		"ok":        true,

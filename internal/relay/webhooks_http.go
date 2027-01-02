@@ -64,14 +64,7 @@ func (h *Hub) SetWebhookOptions(opt WebhookOptions) {
 		}
 		h.webhooks.mu.Unlock()
 	}
-	h.mu.Lock()
-	if opt.IngestPerIPMin > 0 {
-		h.webhookIPLimit = newRateCounterLimiter(opt.IngestPerIPMin, time.Minute)
-	}
-	if opt.IngestPerTokenMin > 0 {
-		h.webhookTokenLimit = newRateCounterLimiter(opt.IngestPerTokenMin, time.Minute)
-	}
-	h.mu.Unlock()
+	h.setWebhookRateLimits(opt.IngestPerIPMin, opt.IngestPerTokenMin)
 }
 
 func (h *Hub) registerWebhookRoutes(mux *http.ServeMux) {
@@ -186,12 +179,7 @@ func (h *Hub) handlePublicWebhookPost(w http.ResponseWriter, r *http.Request) {
 
 	// Best-effort lightweight wake signal if the daemon is currently connected.
 	// Always respond identically (202) regardless of device online state.
-	h.mu.RLock()
-	target := h.daemons[deviceID]
-	h.mu.RUnlock()
-	if target != nil {
-		_ = target.enqueue(Envelope{Op: "webhook_notify", DeviceID: deviceID})
-	}
+	h.notifyDaemon(deviceID, Envelope{Op: "webhook_notify", DeviceID: deviceID})
 	writeRoomJSON(w, http.StatusAccepted, map[string]any{"accepted": true})
 }
 

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -121,27 +122,10 @@ func (m *Manager) handleHandshakeInitOn(ctx context.Context, conn *websocket.Con
 		sseCancel:   make(map[string]context.CancelFunc),
 		wsConns:     make(map[string]*tunnelWSConn),
 	}
-	m.mu.Lock()
-	// Authentication and key derivation run outside the session lock. Recheck
-	// the live grant here so Close/revoke cannot miss a half-built session.
-	cfg, _ := m.store.snapshot()
-	if ctx.Err() != nil || m.closed || m.policy.DisableRemoteDevices || !cfg.Enabled || (!isDirect && m.activeConn != conn) ||
-		!cfg.isAuthorizedClient(sess.clientID, initMsg.ClientSignPub) ||
-		(sess.isOwnedNode && !cfg.isAuthorizedOwnedNode(sess.clientID, initMsg.ClientSignPub)) {
-		m.mu.Unlock()
-		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, "remote_devices_disabled")
+	if errCode := m.attachHandshakeSession(ctx, conn, sess, initMsg.ClientSignPub, isDirect); errCode != "" {
+		m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, errCode)
 		return
 	}
-	if prev := m.sessions[env.SessionID]; prev != nil {
-		if prev.conn != conn {
-			m.mu.Unlock()
-			m.sendSessionErrorWithMu(ctx, conn, writeMu, env.SessionID, "session_id_conflict")
-			return
-		}
-		prev.closeAllSSE()
-	}
-	m.sessions[env.SessionID] = sess
-	m.mu.Unlock()
 
 	if err := writeEnvelope(ctx, conn, writeMu, Envelope{
 		Op:        "hs_resp",
@@ -233,9 +217,7 @@ func (m *Manager) buildHandshakeResponse(id *IdentityKey, sessionID string, init
 }
 
 func (m *Manager) notifyNewlyPairedClient(clientID string) {
-	m.mu.RLock()
-	onPaired := m.onPairedFn
-	m.mu.RUnlock()
+	onPaired := m.pairedCallback()
 	if onPaired == nil {
 		return
 	}
@@ -286,9 +268,7 @@ func (m *Manager) sendEncryptedFrame(ctx context.Context, conn *websocket.Conn, 
 }
 
 func (m *Manager) handleEncryptedFrame(ctx context.Context, conn *websocket.Conn, env Envelope, work *sync.WaitGroup) {
-	m.mu.RLock()
-	sess := m.sessions[env.SessionID]
-	m.mu.RUnlock()
+	sess := m.sessionFor(env.SessionID)
 	if sess == nil || (sess.conn != nil && sess.conn != conn) {
 		return
 	}
@@ -528,3 +508,50 @@ func (w *tunnelSSEWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 func (w *tunnelSSEWriter) Flush() {}
+
+func (m *Manager) dialAndRegisterRelay(ctx context.Context, cfg Config, wsURL string, isCustom bool, id *IdentityKey) (*websocket.Conn, error) {
+	conn, err := dialRelayWebSocket(ctx, cfg, wsURL, isCustom)
+	if err != nil {
+		return nil, fmt.Errorf("连接中继失败: %w", err)
+	}
+	conn.SetReadLimit(wsReadLimit)
+
+	// Step 1: Receive challenge and sign deviceId registration.
+	chCtx, chCancel := context.WithTimeout(ctx, registerTimeout)
+	chEnv, err := readEnvelope(chCtx, conn)
+	chCancel()
+	if err != nil || chEnv.Op != "challenge" || chEnv.Nonce == "" {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		return nil, fmt.Errorf("中继握手异常")
+	}
+
+	devID := id.DeviceID()
+	sig, err := id.Sign(BuildRegisterTranscript(devID, chEnv.Nonce))
+	if err != nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		return nil, err
+	}
+	if err := writeEnvelope(ctx, conn, &m.writeMu, Envelope{
+		Op: "register", DeviceID: devID, DeviceName: cfg.DeviceName,
+		SignPub: B64U(id.PublicBytes()), Sig: B64U(sig), ProtoVer: RelayProtoVersion,
+	}); err != nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		return nil, err
+	}
+
+	ackCtx, ackCancel := context.WithTimeout(ctx, registerTimeout)
+	ackEnv, err := readEnvelope(ackCtx, conn)
+	ackCancel()
+	if err != nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		return nil, err
+	}
+	if ackEnv.Op != "registered" {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		if ackEnv.Error != "" {
+			return nil, errors.New(ackEnv.Error)
+		}
+		return nil, errors.New("中继拒绝注册")
+	}
+	return conn, nil
+}
