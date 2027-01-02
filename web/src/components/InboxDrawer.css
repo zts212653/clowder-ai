@@ -84,9 +84,7 @@
 .inbox-list {
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: scroll;
-  overflow-x: hidden;
-  padding: 4px;
+  padding-block: 6px;
   display: flex;
   flex-direction: column;
   gap: 2px;

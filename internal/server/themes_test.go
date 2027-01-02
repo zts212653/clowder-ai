@@ -102,7 +102,6 @@ func testThemeRoutes(t *testing.T) {
 }
 
 func TestThemeSourceInspectAndImportFromWork(t *testing.T) {
-	t.Parallel()
 	srv, pm, home := newPluginTestServer(t)
 	srv.engine.SetCLIEnv("http://127.0.0.1:3030", "clowder", filepath.Join(home, "clowder.db"))
 	pm.SetBundledDirs()

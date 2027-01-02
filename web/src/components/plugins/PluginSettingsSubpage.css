@@ -214,7 +214,7 @@
 .plg-agent-name, .plg-agent-placeholder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plg-agent-placeholder { color: var(--ink-3); }
 .plg-agent-caret { color: var(--ink-3); flex-shrink: 0; }
-.plg-agent-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 40; min-width: 200px; max-height: 240px; overflow-x: hidden; overflow-y: auto; padding: 4px; border-radius: var(--r-md); background: var(--elevated); box-shadow: var(--shadow-pop); display: flex; flex-direction: column; gap: 2px; animation: ui-pop-in var(--motion-pop) var(--ease-standard); }
+.plg-agent-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 40; min-width: 200px; max-height: 240px; padding-block: 6px; border-radius: var(--r-md); background: var(--elevated); box-shadow: var(--shadow-pop); display: flex; flex-direction: column; gap: 2px; animation: ui-pop-in var(--motion-pop) var(--ease-standard); }
 .plg-agent-opt { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: var(--r-sm); font-size: var(--text-md); color: var(--ink-strong); text-align: left; }
 .plg-agent-opt:hover { background: var(--hover); }
 .plg-agent-opt.is-selected { background: var(--selected); }

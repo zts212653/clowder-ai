@@ -69,7 +69,7 @@ export function PluginAgentPicker({
         <ChevronDown size={13} className="plg-agent-caret" />
       </button>
       {open && (
-        <div className="plg-agent-menu" role="listbox" aria-label={label}>
+        <div className="plg-agent-menu pop-scroll" role="listbox" aria-label={label}>
           <button type="button" role="option" aria-selected={!value} className={`plg-agent-opt${!value ? " is-selected" : ""}`} onClick={() => pick("")}>
             <span className="plg-agent-opt-empty">{emptyText}</span>
             {!value && <Check size={13} className="plg-agent-check" />}

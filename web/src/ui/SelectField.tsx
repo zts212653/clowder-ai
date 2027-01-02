@@ -273,7 +273,7 @@ function SelectFieldPopover<T extends string>(p: SelectFieldPopoverProps<T>) {
           onQueryChange={p.onQueryChange}
         />
       )}
-      <div ref={p.listRef} className="sf-list">
+      <div ref={p.listRef} className="sf-list pop-scroll">
         {p.filteredOptions.length === 0 ? (
           <div className="sf-empty">{p.resolvedEmptyText}</div>
         ) : (
