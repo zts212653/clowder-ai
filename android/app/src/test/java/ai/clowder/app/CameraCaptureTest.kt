@@ -29,6 +29,29 @@ class CameraCaptureTest {
     }
 
     @Test
+    fun onlyNonCaptureVisualMediaInputsRouteToPhotoPicker() {
+        assertEquals(VisualMediaKind.IMAGE, visualMediaKindForInput(false, listOf("image/*")))
+        assertEquals(VisualMediaKind.IMAGE, visualMediaKindForInput(false, listOf("image/png", "image/jpeg", "image/webp")))
+        assertEquals(VisualMediaKind.IMAGE, visualMediaKindForInput(false, listOf("image/png,image/jpeg,image/webp,image/gif")))
+        assertEquals(VisualMediaKind.IMAGE, visualMediaKindForInput(false, listOf(".png", ".jpg")))
+        assertEquals(VisualMediaKind.VIDEO, visualMediaKindForInput(false, listOf("video/*")))
+        assertEquals(VisualMediaKind.IMAGE_AND_VIDEO, visualMediaKindForInput(false, listOf("image/*", "video/*")))
+        assertNull(visualMediaKindForInput(true, listOf("image/*")))
+        assertNull(visualMediaKindForInput(true, listOf("video/*")))
+        for (types in listOf(
+            emptyList(),
+            listOf(""),
+            listOf("*/*"),
+            listOf("application/pdf"),
+            listOf(".zip", "application/zip"),
+            listOf("image/*", "application/pdf"),
+            listOf("image/*", "*/*"),
+        )) {
+            assertNull(visualMediaKindForInput(false, types))
+        }
+    }
+
+    @Test
     fun cancelledOrEmptyResultsAreDiscardedAndSuccessfulFilesSurviveUntilWebViewCloses() {
         val files = CameraFiles(cache.root)
         val photo = files.begin(CameraCapture.PHOTO)

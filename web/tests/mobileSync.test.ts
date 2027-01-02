@@ -470,13 +470,15 @@ test("mobile composer supports newline, separate camera modes, unrestricted file
         updateTopicDraft("mobile-video-test", { text: "", attachments: [] });
         assert.match(html, /<textarea[^>]*enterkeyhint="enter"/i, "mobile keyboards should offer a newline");
         const inputs = html.match(/<input[^>]*type="file"[^>]*>/gi) ?? [];
-        const multi = inputs.find((tag) => /\bmultiple\b/i.test(tag));
-        assert.ok(multi, "keep multi-file uploads");
-        assert.doesNotMatch(multi, /\b(?:capture|accept)=/i, "the general picker must stay unrestricted");
+        const imageMulti = inputs.find((tag) => tag.includes('accept="image/*"') && /\bmultiple\b/i.test(tag));
+        assert.ok(imageMulti, "dedicated multi-image picker must exist");
+        assert.doesNotMatch(imageMulti, /\bcapture=/i, "image picker must not force camera capture");
+        const fileMulti = inputs.find((tag) => /\bmultiple\b/i.test(tag) && !/\baccept=/i.test(tag));
+        assert.ok(fileMulti, "keep unrestricted multi-file uploads");
+        assert.doesNotMatch(fileMulti, /\b(?:capture|accept)=/i, "the general picker must stay unrestricted");
         for (const media of ["image", "video"]) {
-          const capture = inputs.find((tag) => tag.includes(`accept="${media}/*"`));
+          const capture = inputs.find((tag) => tag.includes(`accept="${media}/*"`) && /\bcapture="environment"/.test(tag));
           assert.ok(capture, `missing ${media} capture input`);
-          assert.match(capture, /\bcapture="environment"/);
           assert.doesNotMatch(capture, /\bmultiple\b/);
         }
         const directPickerHtml = renderToStaticMarkup(
@@ -485,6 +487,9 @@ test("mobile composer supports newline, separate camera modes, unrestricted file
         assert.doesNotMatch(directPickerHtml, /Infinity/i, "direct mode picker must not render Infinity MB");
         assert.match(directPickerHtml, /不限制单个文件大小/);
         assert.match(directPickerHtml, /class="m-plus-tray"/);
+        assert.match(directPickerHtml, />图片</);
+        assert.match(directPickerHtml, />文件</);
+        assert.doesNotMatch(directPickerHtml, /相册\/文件/);
         assert.match(directPickerHtml, /全屏稿纸/);
         assert.match(html, /class="m-composer-grab"[^>]*aria-expanded="false"/);
         assert.match(html, /class="m-composer-combo"/);

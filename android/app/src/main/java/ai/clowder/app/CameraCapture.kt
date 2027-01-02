@@ -26,6 +26,45 @@ internal enum class CameraCapture(val action: String, val suffix: String) {
     }
 }
 
+internal enum class VisualMediaKind {
+    IMAGE,
+    VIDEO,
+    IMAGE_AND_VIDEO,
+}
+
+internal const val MAX_VISUAL_MEDIA_ITEMS = 16
+
+private val IMAGE_EXTENSIONS = setOf(
+    ".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".avif", ".bmp",
+)
+private val VIDEO_EXTENSIONS = setOf(
+    ".mp4", ".mov", ".webm", ".mkv", ".m4v", ".3gp",
+)
+
+internal fun visualMediaKindForInput(capture: Boolean, rawTypes: List<String>): VisualMediaKind? {
+    if (capture) return null
+    val tokens = rawTypes
+        .flatMap { it.split(',') }
+        .map { it.trim().lowercase() }
+        .filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return null
+    var hasImage = false
+    var hasVideo = false
+    for (token in tokens) {
+        when {
+            token.startsWith("image/") || token in IMAGE_EXTENSIONS -> hasImage = true
+            token.startsWith("video/") || token in VIDEO_EXTENSIONS -> hasVideo = true
+            else -> return null
+        }
+    }
+    return when {
+        hasImage && hasVideo -> VisualMediaKind.IMAGE_AND_VIDEO
+        hasImage -> VisualMediaKind.IMAGE
+        hasVideo -> VisualMediaKind.VIDEO
+        else -> null
+    }
+}
+
 internal data class VideoRequest(val draftKey: String, val direct: Boolean)
 internal fun VideoRequest?.sizeHint(): Long? = if (this?.direct == true) null else MAX_CAMERA_COPY_BYTES
 
