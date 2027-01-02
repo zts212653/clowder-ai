@@ -152,6 +152,7 @@
   flex-direction: column;
   gap: 8px;
   text-align: left;
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .fd-conn-pop-head {
@@ -223,6 +224,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .fd-pop-item {

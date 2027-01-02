@@ -335,6 +335,7 @@
   display: flex;
   flex-direction: column;
   position: relative;
+  animation: ui-subpage-in var(--motion-panel) var(--ease-standard);
 }
 
 .social-thread-detail > .chat-col {
@@ -377,26 +378,7 @@
   }
 }
 
-.social-thread-pane[data-overlay="true"] {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 30;
-  width: min(100%, 360px);
-  box-shadow: var(--shadow-panel);
-}
-
 @media (max-width: 760px) {
-  .social-thread-pane {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 30;
-    width: min(100%, 420px) !important;
-    box-shadow: var(--shadow-panel);
-  }
   .social-thread-pane > .pane-resizer {
     display: none;
   }

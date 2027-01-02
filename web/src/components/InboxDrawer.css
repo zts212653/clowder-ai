@@ -10,6 +10,7 @@
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+  animation: ui-pop-in var(--motion-overlay) var(--ease-standard);
 }
 
 .inbox-drawer-head {

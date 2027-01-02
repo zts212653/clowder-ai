@@ -8,6 +8,7 @@ import { usePageTab } from "../lib/navHistory";
 import { MemoryView } from "./MemoryView";
 import { PageHeader, PageHeaderTabs } from "../ui/PageHeader";
 import { RefreshSpinner } from "../ui/WorkingIndicator";
+import { DockPane } from "../ui/DockPane";
 import { DataRowDrawer } from "./dataview/DataRowDrawer";
 import { DataRowsGrid } from "./dataview/DataRowsGrid";
 import { DataSchemaPanel } from "./dataview/DataSchemaPanel";
@@ -334,23 +335,25 @@ function CommonsDataContentArea({
         onSelectRow={data.selectRow}
         onChangeOffset={data.setOffset}
       />
-      {drawerOpen && data.selectedRowKey && (
-        <DataRowDrawer
-          selectedTable={data.selectedTable}
-          selectedRowKey={data.selectedRowKey}
-          selectedRowIndex={selectedRowIndex}
-          selectedRowFromPage={selectedRowFromPage}
-          rowsPage={data.rowsPage}
-          fallbackColumns={activeTableSummary?.columns ?? []}
-          rowDetail={data.rowDetail}
-          rowDetailLoading={data.rowDetailLoading}
-          keyCols={cols.keyCols}
-          copiedKey={copiedKey}
-          onSelectRowKey={(key) => data.selectRow(key)}
-          onClose={() => data.selectRow(null)}
-          onCopy={onCopy}
-        />
-      )}
+      <DockPane open={drawerOpen} side="bottom">
+        {drawerOpen && data.selectedRowKey && (
+          <DataRowDrawer
+            selectedTable={data.selectedTable}
+            selectedRowKey={data.selectedRowKey}
+            selectedRowIndex={selectedRowIndex}
+            selectedRowFromPage={selectedRowFromPage}
+            rowsPage={data.rowsPage}
+            fallbackColumns={activeTableSummary?.columns ?? []}
+            rowDetail={data.rowDetail}
+            rowDetailLoading={data.rowDetailLoading}
+            keyCols={cols.keyCols}
+            copiedKey={copiedKey}
+            onSelectRowKey={(key) => data.selectRow(key)}
+            onClose={() => data.selectRow(null)}
+            onCopy={onCopy}
+          />
+        )}
+      </DockPane>
     </>
   );
 }

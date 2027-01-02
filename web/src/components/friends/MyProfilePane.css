@@ -116,6 +116,7 @@
   flex-direction: column;
   gap: 2px;
   text-align: left;
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .mycard-pop-cap {

@@ -281,6 +281,7 @@
   display: flex;
   flex-direction: column;
   height: 100%;
+  animation: ui-subpage-in var(--motion-panel) var(--ease-standard);
 }
 
 .comp-back-btn {
@@ -520,6 +521,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .comp-pop-title {

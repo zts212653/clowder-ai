@@ -38,6 +38,7 @@
   box-shadow: var(--shadow-pop);
   padding: 4px;
   z-index: 50;
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .member-pop.is-up {

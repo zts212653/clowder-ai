@@ -13,6 +13,7 @@
   flex-direction: column;
   overflow: hidden;
   color: var(--ink);
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .work-share-pop-head {

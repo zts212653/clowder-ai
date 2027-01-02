@@ -4,6 +4,7 @@ import { NavRail } from "../NavRail";
 const NewTopicDraft = lazy(() =>
   import("../NewTopicDraft").then((m) => ({ default: m.NewTopicDraft })),
 );
+import { DockPane } from "../../ui/DockPane";
 import { PaneResizer, usePersistedPaneWidth } from "../../ui/PaneResizer";
 import { Sidebar } from "../Sidebar";
 import { SidebarToggle } from "../SidebarToggle";
@@ -156,71 +157,73 @@ function AppSidebarSlot({
 
   return (
     <>
-      <Sidebar
-        onOpenMemberSettings={modals.openMemberSettings}
-        onGroupsChanged={workspace.applyGroups}
-        onSetPrimaryProject={actions.handleSetTopicPrimaryProject}
-        onRegisterProjectPath={actions.handleRegisterProjectPath}
-        projects={workspace.projects}
-        unassignedTopicGroups={workspace.unassignedTopicGroups}
-        width={prefs.effectiveSidebarWidth}
-        hidden={prefs.sidebarCollapsed}
-        topics={displayTopics}
-        archivedTopics={workspace.archivedTopics}
-        archivedTopicsCount={workspace.archivedTopicsCount}
-        archivedTopicsLoading={workspace.archivedTopicsLoading}
-        onEnsureArchivedTopics={workspace.ensureArchivedTopicsLoaded}
-        agents={workspace.agents}
-        activeTopicId={nav.activeTopicId}
-        chatViewActive={nav.chatViewActive}
-        newTopicActive={nav.showDraftCanvas}
-        inboxActive={nav.inboxOpen}
-        inboxPendingCount={inboxPendingCount}
-        inboxButtonRef={nav.inboxButtonRef}
-        companion={extras.companion}
-        companionTopic={companionTopic}
-        onOpenCompanion={onOpenCompanion}
-        friends={extras.friendsSnapshot?.friends}
-        onOpenFriendChat={onOpenFriendChat}
-        topicPendingCounts={windowState.topicPendingCounts}
-        activeScheduleTopicIds={workspace.activeScheduleTopicIds}
-        notificationsMuted={prefs.notificationPrefs.muted}
-        onToggleMute={() => prefs.setNotificationPrefs((prev) => ({ ...prev, muted: !prev.muted }))}
-        hideTopSearchBar={nav.customDesktopTitlebar}
-        topHostSwitcher={topHostSwitcher}
-        newTopicButtonPosition={prefs.newTopicButtonPosition}
-        onSelectTopic={nav.openTopicById}
-        onToggleInbox={nav.toggleInboxDrawer}
-        onNewTopic={() => nav.startNewTopic()}
-        onTogglePin={onTogglePin}
-        onToggleMuteTopic={onToggleMuteTopic}
-        locateTopicRef={locateTopicRef}
-        onRenameTopic={async (t, nextTitle) => {
-          const trimmed = nextTitle.trim();
-          if (!trimmed) return;
-          workspace.updateKnownTopic(await api.updateTopic(t.id, { title: trimmed }));
-        }}
-        onInsertTopicRef={(t) => {
-          const targetDraftKey = nav.showDraftCanvas
-            ? nav.loopDraftKey ?? newTopicDraftKey(relayClient.getActiveHostId())
-            : nav.activeTopicId;
-          if (targetDraftKey) insertDraftInlineTokens(targetDraftKey, [buildTopicDeepLink(t.id)]);
-        }}
-        onMarkTopicUnread={(t) => void workspace.handleMarkTopicUnread(t)}
-        onMarkTopicRead={(t) => void workspace.handleMarkTopicRead(t)}
-        onMarkTopicsRead={(ids) => workspace.handleMarkTopicsRead(ids)}
-        manuallyUnreadTopicId={workspace.manuallyUnreadTopicId}
-        onReorderTopics={actions.handleReorderTopics}
-        onArchiveTopic={(t) => void actions.handleArchiveTopic(t)}
-        onUnarchiveTopic={(t) => void actions.handleUnarchiveTopic(t.id)}
-        onDeleteTopic={(t) => void actions.handleDeleteTopicPermanently(t.id)}
-        onSpawnSubtopic={(src) => void actions.handleSpawnSubtopic(src)}
-        onDetachTopic={(t) => void actions.handleDetachTopic(t)}
-        onNewTopicWithProject={nav.startNewTopic}
-        onDeleteProject={actions.handleDeleteProject}
-        onOpenSearch={modals.openSearch}
-        onSearchQueryChange={modals.setSidebarQuery}
-      />
+      <DockPane open={!prefs.sidebarCollapsed} side="left" size={prefs.effectiveSidebarWidth} keepMounted>
+        <Sidebar
+          onOpenMemberSettings={modals.openMemberSettings}
+          onGroupsChanged={workspace.applyGroups}
+          onSetPrimaryProject={actions.handleSetTopicPrimaryProject}
+          onRegisterProjectPath={actions.handleRegisterProjectPath}
+          projects={workspace.projects}
+          unassignedTopicGroups={workspace.unassignedTopicGroups}
+          width={prefs.effectiveSidebarWidth}
+          hidden={prefs.sidebarCollapsed}
+          topics={displayTopics}
+          archivedTopics={workspace.archivedTopics}
+          archivedTopicsCount={workspace.archivedTopicsCount}
+          archivedTopicsLoading={workspace.archivedTopicsLoading}
+          onEnsureArchivedTopics={workspace.ensureArchivedTopicsLoaded}
+          agents={workspace.agents}
+          activeTopicId={nav.activeTopicId}
+          chatViewActive={nav.chatViewActive}
+          newTopicActive={nav.showDraftCanvas}
+          inboxActive={nav.inboxOpen}
+          inboxPendingCount={inboxPendingCount}
+          inboxButtonRef={nav.inboxButtonRef}
+          companion={extras.companion}
+          companionTopic={companionTopic}
+          onOpenCompanion={onOpenCompanion}
+          friends={extras.friendsSnapshot?.friends}
+          onOpenFriendChat={onOpenFriendChat}
+          topicPendingCounts={windowState.topicPendingCounts}
+          activeScheduleTopicIds={workspace.activeScheduleTopicIds}
+          notificationsMuted={prefs.notificationPrefs.muted}
+          onToggleMute={() => prefs.setNotificationPrefs((prev) => ({ ...prev, muted: !prev.muted }))}
+          hideTopSearchBar={nav.customDesktopTitlebar}
+          topHostSwitcher={topHostSwitcher}
+          newTopicButtonPosition={prefs.newTopicButtonPosition}
+          onSelectTopic={nav.openTopicById}
+          onToggleInbox={nav.toggleInboxDrawer}
+          onNewTopic={() => nav.startNewTopic()}
+          onTogglePin={onTogglePin}
+          onToggleMuteTopic={onToggleMuteTopic}
+          locateTopicRef={locateTopicRef}
+          onRenameTopic={async (t, nextTitle) => {
+            const trimmed = nextTitle.trim();
+            if (!trimmed) return;
+            workspace.updateKnownTopic(await api.updateTopic(t.id, { title: trimmed }));
+          }}
+          onInsertTopicRef={(t) => {
+            const targetDraftKey = nav.showDraftCanvas
+              ? nav.loopDraftKey ?? newTopicDraftKey(relayClient.getActiveHostId())
+              : nav.activeTopicId;
+            if (targetDraftKey) insertDraftInlineTokens(targetDraftKey, [buildTopicDeepLink(t.id)]);
+          }}
+          onMarkTopicUnread={(t) => void workspace.handleMarkTopicUnread(t)}
+          onMarkTopicRead={(t) => void workspace.handleMarkTopicRead(t)}
+          onMarkTopicsRead={(ids) => workspace.handleMarkTopicsRead(ids)}
+          manuallyUnreadTopicId={workspace.manuallyUnreadTopicId}
+          onReorderTopics={actions.handleReorderTopics}
+          onArchiveTopic={(t) => void actions.handleArchiveTopic(t)}
+          onUnarchiveTopic={(t) => void actions.handleUnarchiveTopic(t.id)}
+          onDeleteTopic={(t) => void actions.handleDeleteTopicPermanently(t.id)}
+          onSpawnSubtopic={(src) => void actions.handleSpawnSubtopic(src)}
+          onDetachTopic={(t) => void actions.handleDetachTopic(t)}
+          onNewTopicWithProject={nav.startNewTopic}
+          onDeleteProject={actions.handleDeleteProject}
+          onOpenSearch={modals.openSearch}
+          onSearchQueryChange={modals.setSidebarQuery}
+        />
+      </DockPane>
 
       {!prefs.sidebarCollapsed && (
         <PaneResizer

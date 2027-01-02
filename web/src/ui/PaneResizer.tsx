@@ -12,7 +12,10 @@ import "./PaneResizer.css";
 export function useObservedParentWidth(ref: RefObject<HTMLElement | null>): number {
   const [width, setWidth] = useState(0);
   useEffect(() => {
-    const parent = ref.current?.parentElement;
+    let parent = ref.current?.parentElement ?? null;
+    while (parent && (parent.classList.contains("dock-pane-inner") || parent.classList.contains("dock-pane"))) {
+      parent = parent.parentElement;
+    }
     if (!parent) return;
     const sync = () => setWidth(Math.round(parent.clientWidth));
     sync();

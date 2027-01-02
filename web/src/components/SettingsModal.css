@@ -11,6 +11,7 @@
   display: flex;
   overflow: hidden;
   outline: none;
+  animation: ui-dialog-in var(--motion-overlay) var(--ease-standard);
 }
 
 .settings-nav {

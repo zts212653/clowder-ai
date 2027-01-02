@@ -15,6 +15,7 @@
   color: var(--ink-strong, #171715);
   user-select: none;
   overscroll-behavior: contain;
+  animation: ui-scrim-in var(--motion-fast) ease-out;
 }
 
 [data-theme="dark"] .md-lightbox-backdrop.img-lb-backdrop {

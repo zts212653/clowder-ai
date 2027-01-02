@@ -593,6 +593,7 @@
   color: var(--blue);
   font-size: var(--text-md);
   font-weight: 500;
+  animation: ui-dialog-in var(--motion-overlay) var(--ease-standard);
 }
 
 /* Native OS file-drop hover highlight injected by Wails on [data-file-drop-target] */

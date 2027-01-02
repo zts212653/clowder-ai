@@ -11,6 +11,7 @@
   box-shadow: var(--shadow-pop);
   overflow: hidden;
   flex-shrink: 0;
+  animation: ui-pop-in var(--motion-overlay) var(--ease-standard);
 }
 
 .cmf-head {

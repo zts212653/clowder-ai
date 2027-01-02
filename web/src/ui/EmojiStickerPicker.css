@@ -13,6 +13,7 @@
   flex-direction: column;
   overflow: hidden;
   z-index: var(--z-popover);
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .ep-mobile-tray {

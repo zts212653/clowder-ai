@@ -148,6 +148,7 @@
   box-shadow: var(--shadow-pop);
   overflow: hidden auto;
   color: var(--ink);
+  animation: ui-pop-in var(--motion-pop) var(--ease-standard);
 }
 
 .endless-goal-head {
