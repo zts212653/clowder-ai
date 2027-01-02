@@ -21,7 +21,7 @@ import (
 // SetAccountsManager attaches the multi-account vault manager and wires cross-module
 // invalidation (harnesses, quota cards, Codex websearch fallback, and opt-in auto-switch).
 func (s *Server) SetAccountsManager(mgr *accounts.Manager) {
-	s.accounts = mgr
+	s.accounts.Store(mgr)
 	if mgr == nil {
 		return
 	}
@@ -179,11 +179,11 @@ func (s *Server) handleSingleRouteQuotaExhausted(ctx context.Context, mgr *accou
 }
 
 func (s *Server) requireAccounts(w http.ResponseWriter) *accounts.Manager {
-	if s.accounts == nil {
+	if s.accountsManager() == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("multi-account manager not initialized"))
 		return nil
 	}
-	return s.accounts
+	return s.accountsManager()
 }
 
 func localizeAccountView(v accounts.AccountView, loc i18n.Locale) accounts.AccountView {

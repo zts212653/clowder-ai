@@ -562,8 +562,8 @@ func (s *Server) executeSocialKnockWithOrigin(ctx context.Context, in socialKnoc
 	if in.SignPub != "" {
 		if pubRaw, err := relay.DecodeB64U(in.SignPub); err == nil && len(pubRaw) == 65 && relay.KeyIDFromPublicBytes(pubRaw) == devID {
 			relayURL := ""
-			if s.remoteState.relay != nil {
-				relayURL = s.remoteState.relay.EffectiveRelayURL()
+			if s.relayManager() != nil {
+				relayURL = s.relayManager().EffectiveRelayURL()
 			}
 			if cardCode, cerr := friends.EncodePermanentCard(friends.CardPayload{
 				DeviceID: devID,

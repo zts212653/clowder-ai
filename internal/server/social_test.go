@@ -495,7 +495,7 @@ func TestSocialFeedHTMLInterceptionReturnsReadable502(t *testing.T) {
 	}))
 	defer htmlRelay.Close()
 	htmlURL := htmlRelay.URL
-	if _, err := srv.remoteState.relay.UpdateConfig(nil, &htmlURL, nil, nil); err != nil {
+	if _, err := srv.relayManager().UpdateConfig(nil, &htmlURL, nil, nil); err != nil {
 		t.Fatalf("switch relay to html mock: %v", err)
 	}
 	resp, err := http.Get(apiTS.URL + "/api/v1/social/feed")

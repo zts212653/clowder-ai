@@ -132,7 +132,7 @@ func (s *Server) handlePairDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(body.ClientID) == "" && strings.TrimSpace(body.ClientSignPub) == "" {
-		if rm := s.remoteState.relay; rm != nil {
+		if rm := s.relayManager(); rm != nil {
 			if id := rm.Identity(); id != nil {
 				body.ClientID = id.DeviceID()
 				body.ClientSignPub = relay.B64U(id.PublicBytes())
@@ -153,7 +153,7 @@ func (s *Server) handlePairDevice(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSignDeviceHandshake(w http.ResponseWriter, r *http.Request) {
-	rm := s.remoteState.relay
+	rm := s.relayManager()
 	if rm == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("relay manager unavailable"))
 		return
@@ -189,7 +189,7 @@ func (s *Server) handleIssueDeviceClientVoucher(w http.ResponseWriter, r *http.R
 		writeErr(w, http.StatusForbidden, errors.New("remote client identity unavailable"))
 		return
 	}
-	rm := s.remoteState.relay
+	rm := s.relayManager()
 	if rm == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("relay manager unavailable"))
 		return
@@ -283,7 +283,7 @@ func (s *Server) handleSendDeviceMessage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if rm := s.remoteState.relay; rm != nil {
+	if rm := s.relayManager(); rm != nil {
 		if err := rm.CheckRemoteAccess(); err != nil {
 			writeRelayError(w, err)
 			return

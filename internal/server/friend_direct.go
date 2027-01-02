@@ -632,7 +632,7 @@ func (s *Server) ensureDirectFriendGroupTopic(ctx context.Context, f friends.Fri
 	}
 
 	syncCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	activeRoomMembers, err := s.remoteState.groups.SyncRoomsStrict(syncCtx)
+	activeRoomMembers, err := s.groupsManager().SyncRoomsStrict(syncCtx)
 	cancel()
 	if err != nil {
 		return store.Topic{}, http.StatusBadGateway, err
@@ -663,7 +663,7 @@ func (s *Server) ensureDirectFriendGroupTopic(ctx context.Context, f friends.Fri
 		if needSave && s.store != nil {
 			if upgraded, uerr := s.store.UpsertCatGroup(ctx, g); uerr == nil {
 				g = upgraded
-				s.remoteState.groups.NotifyUpdated(ctx)
+				s.groupsManager().NotifyUpdated(ctx)
 			}
 		}
 		tp, err := s.engine.EnsureGroupTopic(ctx, g.ID, g.Name)
@@ -681,7 +681,7 @@ func (s *Server) ensureDirectFriendGroupTopic(ctx context.Context, f friends.Fri
 	}
 
 	groupName := s.defaultDirectFriendGroupName(ctx)
-	created, err := s.remoteState.groups.CreateDirectChat(ctx, groupName, myCatIDs, friendToInviteTarget(confirmedFriend), "")
+	created, err := s.groupsManager().CreateDirectChat(ctx, groupName, myCatIDs, friendToInviteTarget(confirmedFriend), "")
 	if err != nil {
 		return store.Topic{}, http.StatusBadGateway, err
 	}

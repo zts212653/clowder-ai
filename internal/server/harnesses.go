@@ -258,8 +258,8 @@ func (s *Server) runHarnessProbe(baseCtx context.Context, doneBg func(), ch chan
 
 	if refresh {
 		runtime.HydrateProcessPATH(true)
-		if s.accounts != nil {
-			s.accounts.InvalidateCache()
+		if s.accountsManager() != nil {
+			s.accountsManager().InvalidateCache()
 		}
 	}
 	if baseCtx.Err() != nil {
@@ -279,11 +279,11 @@ func (s *Server) runHarnessProbe(baseCtx context.Context, doneBg func(), ch chan
 	if detectFn != nil {
 		detected = detectFn(probeCtx)
 	} else {
-		if baseCtx.Err() == nil && s.accounts != nil {
-			_ = s.accounts.ReconcileDSHProviders()
+		if baseCtx.Err() == nil && s.accountsManager() != nil {
+			_ = s.accountsManager().ReconcileDSHProviders()
 		}
 		detected = runtime.DetectLocalHarnesses(probeCtx)
-		if baseCtx.Err() == nil && s.accounts != nil {
+		if baseCtx.Err() == nil && s.accountsManager() != nil {
 			managedCtx, managedCancel := context.WithTimeout(baseCtx, 15*time.Second)
 			managedBindings, hostLoggedOut = s.enrichHarnessesFromManagedAccounts(managedCtx, detected)
 			managedCancel()
@@ -333,7 +333,7 @@ func (s *Server) runHarnessProbe(baseCtx context.Context, doneBg func(), ch chan
 // ONLY when an installed CLI's host probe explicitly reported logged_out, and replaces
 // the harness auth & model catalog ONLY when the managed account itself verifies logged_in.
 func (s *Server) enrichHarnessesFromManagedAccounts(ctx context.Context, detected []runtime.DetectedHarness) (map[string]string, map[string]string) {
-	if s == nil || s.accounts == nil || len(detected) == 0 || ctx.Err() != nil {
+	if s == nil || s.accountsManager() == nil || len(detected) == 0 || ctx.Err() != nil {
 		return nil, nil
 	}
 	type probeOutcome struct {
@@ -352,7 +352,7 @@ func (s *Server) enrichHarnessesFromManagedAccounts(ctx context.Context, detecte
 		wg.Add(1)
 		go func(idx int, orig runtime.DetectedHarness) {
 			defer wg.Done()
-			prep, ok, err := s.accounts.PrepareProbeRuntime(ctx, orig.ID)
+			prep, ok, err := s.accountsManager().PrepareProbeRuntime(ctx, orig.ID)
 			if err != nil || !ok {
 				return
 			}
@@ -467,12 +467,12 @@ func (s *Server) maybeAutoProvisionAgentsWithAccounts(ctx context.Context, ready
 	}
 	s.harnessState.autoProvisionMu.Lock()
 	defer s.harnessState.autoProvisionMu.Unlock()
-	if s.accounts != nil && len(accountByAdapter) > 0 {
+	if s.accountsManager() != nil && len(accountByAdapter) > 0 {
 		filteredAdapters := make([]string, 0, len(readyAdapters))
 		filteredBindings := make(map[string]string, len(accountByAdapter))
 		for _, adp := range readyAdapters {
 			if accID := strings.TrimSpace(accountByAdapter[adp]); accID != "" {
-				if s.accounts.CheckAgentAccountReadiness(adp, accID).ExplicitlyInvalid {
+				if s.accountsManager().CheckAgentAccountReadiness(adp, accID).ExplicitlyInvalid {
 					continue
 				}
 				filteredBindings[adp] = accID

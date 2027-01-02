@@ -21,8 +21,8 @@ func (s *Server) validateUploadPathBase(rawPath string) (string, error) {
 	if fm := s.friendsManager(); fm != nil {
 		return fm.ValidateUploadPath(rawPath)
 	}
-	if s.remoteState.groups != nil {
-		return s.remoteState.groups.ValidateUploadPath(rawPath)
+	if s.groupsManager() != nil {
+		return s.groupsManager().ValidateUploadPath(rawPath)
 	}
 	dataDir, attDir, visDir := s.resolveStorageDirsForUpload()
 	return friends.ValidateUploadPathWithDirs(rawPath, dataDir, attDir, visDir)
@@ -62,7 +62,7 @@ func (s *Server) validateFriendUploadPath(rawPath string) (string, error) {
 }
 
 func (s *Server) handleGetGroupFile(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.groups == nil {
+	if s.groupsManager() == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("cat groups unavailable"))
 		return
 	}
@@ -72,7 +72,7 @@ func (s *Server) handleGetGroupFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, friends.ErrInvalidGroupIdentifier)
 		return
 	}
-	att, err := s.remoteState.groups.DownloadGroupFile(r.Context(), groupID, fileID)
+	att, err := s.groupsManager().DownloadGroupFile(r.Context(), groupID, fileID)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -171,7 +171,7 @@ func serveGroupFilePreview(
 }
 
 func (s *Server) handleMaterializeGroupFile(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.groups == nil {
+	if s.groupsManager() == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("cat groups unavailable"))
 		return
 	}
@@ -189,7 +189,7 @@ func (s *Server) handleMaterializeGroupFile(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusBadRequest, friends.ErrInvalidGroupIdentifier)
 		return
 	}
-	att, err := s.remoteState.groups.DownloadGroupFile(r.Context(), g.ID, fileID)
+	att, err := s.groupsManager().DownloadGroupFile(r.Context(), g.ID, fileID)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
@@ -211,7 +211,7 @@ type groupFileListItem struct {
 }
 
 func (s *Server) handleListGroupFiles(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.groups == nil {
+	if s.groupsManager() == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("cat groups unavailable"))
 		return
 	}
@@ -220,7 +220,7 @@ func (s *Server) handleListGroupFiles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	label, isDirect := s.resolveGroupDisplayContext(r.Context(), g, s.remoteState.groups.ResolvedMembers(r.Context(), g))
+	label, isDirect := s.resolveGroupDisplayContext(r.Context(), g, s.groupsManager().ResolvedMembers(r.Context(), g))
 	topicID := strings.TrimSpace(g.TopicID)
 	if topicID == "" {
 		if tp, terr := s.store.GetTopicByExternalKey(r.Context(), store.GroupTopicExternalKey(g.ID)); terr == nil {
@@ -234,7 +234,7 @@ func (s *Server) handleListGroupFiles(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
-		attDir := s.remoteState.groups.AttachmentsDir()
+		attDir := s.groupsManager().AttachmentsDir()
 		isRemote := relay.IsRemoteTunnel(r.Context())
 		for _, m := range attMsgs {
 			sender := strings.TrimSpace(m.SenderName)
@@ -286,8 +286,8 @@ func (s *Server) resolveGroupForRead(ctx context.Context, query string) (store.C
 		disp := strings.TrimSpace(g.Name)
 		names := []string{disp}
 		var alts []string
-		if s.remoteState.groups != nil {
-			members := s.remoteState.groups.ResolvedMembers(ctx, g)
+		if s.groupsManager() != nil {
+			members := s.groupsManager().ResolvedMembers(ctx, g)
 			if lbl, isDirect := s.resolveGroupDisplayContext(ctx, g, members); isDirect {
 				if lbl != "" {
 					alts = append(alts, lbl)

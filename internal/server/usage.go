@@ -90,10 +90,10 @@ func billingResolverFromSnapshot(snap accounts.ListSnapshot) usage.BillingResolv
 }
 
 func (s *Server) usageBillingResolver() usage.BillingResolver {
-	if s.accounts == nil {
+	if s.accountsManager() == nil {
 		return func(string, string) string { return "unknown" }
 	}
-	return billingResolverFromSnapshot(s.accounts.Snapshot())
+	return billingResolverFromSnapshot(s.accountsManager().Snapshot())
 }
 
 func (s *Server) usageContext(ctx context.Context) context.Context {
@@ -243,8 +243,8 @@ func (s *Server) handleRefreshUsageQuotas(w http.ResponseWriter, r *http.Request
 
 func (s *Server) quotaResponse(ctx context.Context, force bool, provider, id string, days int) usage.QuotasResponse {
 	var res usage.QuotasResponse
-	if force && id != "" && s.accounts != nil {
-		_, _ = s.accounts.ProbeQuota(ctx, id)
+	if force && id != "" && s.accountsManager() != nil {
+		_, _ = s.accountsManager().ProbeQuota(ctx, id)
 		res = s.quotas.Snapshot(ctx, days)
 	} else {
 		res = s.quotas.GetQuotas(ctx, force, provider, days)

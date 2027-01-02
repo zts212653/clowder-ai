@@ -301,6 +301,71 @@ func (b *desktopBridge) getBadgeController() desktopBadgeController {
 	return ctrl
 }
 
+func (b *desktopBridge) SetDownloadHandler(h desktopDownloadHandler) {
+	b.cbMu.Lock()
+	b.downloadCtrl = h
+	b.cbMu.Unlock()
+}
+
+func (b *desktopBridge) getDownloadHandler() desktopDownloadHandler {
+	b.cbMu.RLock()
+	h := b.downloadCtrl
+	b.cbMu.RUnlock()
+	return h
+}
+
+func (b *desktopBridge) SetPluginAuthHandler(h desktopPluginAuthHandler) {
+	b.cbMu.Lock()
+	b.pluginAuthCtrl = h
+	b.cbMu.Unlock()
+}
+
+func (b *desktopBridge) getPluginAuthHandler() desktopPluginAuthHandler {
+	b.cbMu.RLock()
+	h := b.pluginAuthCtrl
+	b.cbMu.RUnlock()
+	return h
+}
+
+func (b *desktopBridge) SetSystemHandler(h desktopSystemHandler) {
+	b.cbMu.Lock()
+	b.systemCtrl = h
+	b.cbMu.Unlock()
+}
+
+func (b *desktopBridge) getSystemHandler() desktopSystemHandler {
+	b.cbMu.RLock()
+	h := b.systemCtrl
+	b.cbMu.RUnlock()
+	return h
+}
+
+func (b *desktopBridge) SetUpdateHandler(h desktopUpdateHandler) {
+	b.cbMu.Lock()
+	b.updater = h
+	b.cbMu.Unlock()
+}
+
+func (b *desktopBridge) getUpdateHandler() desktopUpdateHandler {
+	b.cbMu.RLock()
+	h := b.updater
+	b.cbMu.RUnlock()
+	return h
+}
+
+func (b *desktopBridge) setEmbeddedHandler(fn func(browserCommand) (browserState, error)) {
+	b.cbMu.Lock()
+	b.embedded = fn
+	b.cbMu.Unlock()
+}
+
+func (b *desktopBridge) getEmbeddedHandler() func(browserCommand) (browserState, error) {
+	b.cbMu.RLock()
+	fn := b.embedded
+	b.cbMu.RUnlock()
+	return fn
+}
+
 func (b *desktopBridge) SetUIReadyHandler(fn func()) {
 	b.mu.Lock()
 	b.onUIReady = fn

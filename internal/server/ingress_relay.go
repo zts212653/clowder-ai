@@ -27,10 +27,10 @@ const (
 var errWebhookRelayUnavailable = errors.New("当前未配置可用中继地址，无法启用公网 Webhook")
 
 func (s *Server) effectiveRelayBaseURL() string {
-	if s.remoteState.relay == nil {
+	if s.relayManager() == nil {
 		return ""
 	}
-	return strings.TrimRight(strings.TrimSpace(s.remoteState.relay.EffectiveRelayURL()), "/")
+	return strings.TrimRight(strings.TrimSpace(s.relayManager().EffectiveRelayURL()), "/")
 }
 
 func (s *Server) decorateIngressSource(sec store.IngressSourceSecret) store.IngressSource {
@@ -78,7 +78,7 @@ func (s *Server) publishIngressSourcesChanged() {
 }
 
 func (s *Server) reconcileWebhookRelayDemand(ctx context.Context) bool {
-	if s.remoteState.relay == nil || s.store == nil {
+	if s.relayManager() == nil || s.store == nil {
 		return false
 	}
 	secs, err := s.store.ListIngressSourceSecrets(ctx)
@@ -92,14 +92,14 @@ func (s *Server) reconcileWebhookRelayDemand(ctx context.Context) bool {
 			break
 		}
 	}
-	s.remoteState.relay.SetDemandWebhookRelay(need)
+	s.relayManager().SetDemandWebhookRelay(need)
 	return need
 }
 
 // syncSingleWebhookRoute registers or revokes a source's public route on the active relay.
 // Registration failures are returned directly so callers never persist or advertise a 404 URL.
 func (s *Server) syncSingleWebhookRoute(ctx context.Context, sec store.IngressSourceSecret) error {
-	mgr := s.remoteState.relay
+	mgr := s.relayManager()
 	wantActive := sec.Enabled && sec.RelayEnabled && strings.TrimSpace(sec.RelayToken) != ""
 	if mgr == nil || mgr.Identity() == nil || mgr.EffectiveRelayURL() == "" {
 		if wantActive {
@@ -127,7 +127,7 @@ func (s *Server) syncSingleWebhookRoute(ctx context.Context, sec store.IngressSo
 }
 
 func (s *Server) deleteSingleWebhookRoute(ctx context.Context, sourceID string) {
-	mgr := s.remoteState.relay
+	mgr := s.relayManager()
 	if mgr == nil || mgr.Identity() == nil {
 		return
 	}
@@ -145,7 +145,7 @@ func (s *Server) deleteSingleWebhookRoute(ctx context.Context, sourceID string) 
 }
 
 func (s *Server) cleanupOldRelayWebhookRoutes(ctx context.Context, oldURL, oldToken string) {
-	mgr := s.remoteState.relay
+	mgr := s.relayManager()
 	if mgr == nil || strings.TrimSpace(oldURL) == "" {
 		return
 	}
@@ -157,7 +157,7 @@ func (s *Server) cleanupOldRelayWebhookRoutes(ctx context.Context, oldURL, oldTo
 }
 
 func (s *Server) rollbackWebhookRoutesAt(baseURL, authToken string, routeIDs []string) {
-	mgr := s.remoteState.relay
+	mgr := s.relayManager()
 	if mgr == nil || len(routeIDs) == 0 || strings.TrimSpace(baseURL) == "" {
 		return
 	}
@@ -172,7 +172,7 @@ func (s *Server) rollbackWebhookRoutesAt(baseURL, authToken string, routeIDs []s
 // registered on the target relay BEFORE mutating relay config or revoking the old relay.
 // Returns the registered route IDs so callers can roll them back if config persistence fails.
 func (s *Server) preRegisterActiveWebhookRoutes(ctx context.Context, prevURL, nextURL, nextToken string, activeRoutes map[string]string) ([]string, error) {
-	mgr := s.remoteState.relay
+	mgr := s.relayManager()
 	if mgr == nil || strings.TrimSpace(nextURL) == "" || len(activeRoutes) == 0 {
 		return nil, nil
 	}
@@ -201,7 +201,7 @@ func (s *Server) switchRelayWithWebhookGuard(
 	mustSwitchOnPreRegFail func(prevURL, nextURL string) bool,
 	apply func(prevURL, nextURL string, preRegErr error) error,
 ) (preRegErr, applyErr error) {
-	mgr := s.remoteState.relay
+	mgr := s.relayManager()
 	if mgr == nil {
 		return nil, nil
 	}
@@ -264,7 +264,7 @@ func (s *Server) triggerWebhookNotify() {
 }
 
 func (s *Server) enqueueWebhookSync(reconcileRoutes, forceFetch bool) {
-	if s.isDraining() || s.remoteState.relay == nil {
+	if s.isDraining() || s.relayManager() == nil {
 		return
 	}
 	s.remoteState.webhookSyncMu.Lock()
@@ -338,7 +338,7 @@ func (s *Server) listActiveWebhookRoutes(ctx context.Context, devID string) (map
 }
 
 func (s *Server) reconcileAllWebhookRoutes(parentCtx context.Context) {
-	mgr := s.remoteState.relay
+	mgr := s.relayManager()
 	if mgr == nil || s.store == nil || mgr.EffectiveRelayURL() == "" {
 		return
 	}
@@ -410,7 +410,7 @@ func (s *Server) syncRelayWebhooksOnce(parentCtx context.Context) {
 // When no public webhook source is locally enabled and forceFetch is false, it skips the
 // network round-trip completely to avoid probing relays unnecessarily.
 func (s *Server) syncRelayWebhooks(parentCtx context.Context, forceFetch bool) {
-	mgr := s.remoteState.relay
+	mgr := s.relayManager()
 	if mgr == nil || s.store == nil || s.engine == nil || mgr.EffectiveRelayURL() == "" {
 		return
 	}

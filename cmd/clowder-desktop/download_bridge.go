@@ -52,19 +52,6 @@ type desktopDownloadHandler interface {
 	Reveal(token string) (string, int, error)
 }
 
-func (b *desktopBridge) SetDownloadHandler(h desktopDownloadHandler) {
-	b.cbMu.Lock()
-	b.downloadCtrl = h
-	b.cbMu.Unlock()
-}
-
-func (b *desktopBridge) getDownloadHandler() desktopDownloadHandler {
-	b.cbMu.RLock()
-	h := b.downloadCtrl
-	b.cbMu.RUnlock()
-	return h
-}
-
 func (b *desktopBridge) registerDownloadRoutes(mux *http.ServeMux) {
 	b.handleRoute(mux, http.MethodPost, "/download/save", b.handleDownloadSave)
 	b.handleRoute(mux, http.MethodPost, "/download/reveal", b.handleDownloadReveal)

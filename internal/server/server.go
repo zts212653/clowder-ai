@@ -53,9 +53,9 @@ type serverLibraryState struct {
 }
 
 type serverRemoteState struct {
-	relay                 *relay.Manager
+	relay                 atomic.Pointer[relay.Manager]
 	friends               atomic.Pointer[friends.Manager]
-	groups                *friends.GroupManager
+	groups                atomic.Pointer[friends.GroupManager]
 	social                *friends.SocialManager
 	guardOnce             sync.Once
 	broadcastGuard        *friendBroadcastGuard
@@ -201,7 +201,7 @@ type Server struct {
 	storage       *storage.Manager
 	companionMu   sync.Mutex
 	companion     *companion.Manager
-	accounts      *accounts.Manager
+	accounts      atomic.Pointer[accounts.Manager]
 	plugins       *plugins.Manager
 	webSearch     *websearch.Service
 	terms         *term.Manager
@@ -365,10 +365,10 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 		eng.SetQuotaExhaustedObserver(s.ReportAgentQuotaExhausted)
 		eng.SetTurnSuccessObserver(s.onTurnSuccess)
 		eng.SetBeforeRunHook(func(ctx context.Context, req engine.TurnBindingRequest) (engine.TurnAccountBinding, error) {
-			return s.prepareTurnAccountBinding(ctx, s.accounts, req)
+			return s.prepareTurnAccountBinding(ctx, s.accountsManager(), req)
 		})
 		eng.SetOnQuotaExhaustedHook(func(ctx context.Context, req engine.TurnBindingRequest) (engine.TurnAccountBinding, bool) {
-			return s.handleTurnQuotaExhausted(ctx, s.accounts, req)
+			return s.handleTurnQuotaExhausted(ctx, s.accountsManager(), req)
 		})
 		s.fsWatcher = newFSWatcher(func(topicID string, ev engine.SSEEvent) {
 			eng.Broker().Publish(topicID, ev)
@@ -386,6 +386,10 @@ func New(st *store.Store, eng *engine.Engine, runners *runtime.Registry) *Server
 }
 
 func (s *Server) SetCommonsDataPath(dataPath string) { s.commonsH.SetDataPath(dataPath) }
+
+func (s *Server) accountsManager() *accounts.Manager   { return s.accounts.Load() }
+func (s *Server) relayManager() *relay.Manager         { return s.remoteState.relay.Load() }
+func (s *Server) groupsManager() *friends.GroupManager { return s.remoteState.groups.Load() }
 
 func (s *Server) onTurnSuccess(agent store.Agent) {
 	s.ClearAgentAuthFailure(agent)
@@ -596,15 +600,15 @@ func (s *Server) StartScheduler() {
 	if s.quotas != nil {
 		s.quotas.StartBackgroundRefresh()
 	}
-	if s.remoteState.relay != nil {
+	if s.relayManager() != nil {
 		s.reconcileWebhookRelayDemand(s.lifeCtxOrBg())
-		s.remoteState.relay.Start()
+		s.relayManager().Start()
 	}
 	if fm := s.friendsManager(); fm != nil {
 		fm.Start()
 	}
-	if s.remoteState.groups != nil {
-		s.remoteState.groups.Start()
+	if s.groupsManager() != nil {
+		s.groupsManager().Start()
 	}
 	if s.diagnostics.telemetry != nil {
 		s.diagnostics.telemetry.Start()
@@ -682,8 +686,8 @@ func (s *Server) Close() error {
 	if s.quotas != nil {
 		s.quotas.Close()
 	}
-	if s.accounts != nil {
-		s.accounts.Close()
+	if s.accountsManager() != nil {
+		s.accountsManager().Close()
 	}
 	s.StopStreams()
 	if s.browserState.relay != nil {

@@ -18,8 +18,8 @@ import (
 // SetGroupsManager wires the Cat Groups E2EE collaboration manager onto HTTP server and engine.
 func (s *Server) SetGroupsManager(mgr *friends.GroupManager) {
 	s.remoteState.reservedPortsMu.Lock()
-	s.remoteState.groups = mgr
-	relayMgr := s.remoteState.relay
+	s.remoteState.groups.Store(mgr)
+	relayMgr := s.relayManager()
 	s.remoteState.reservedPortsMu.Unlock()
 	if mgr == nil {
 		return
@@ -253,7 +253,7 @@ func (s *Server) handleLocalGroupCatReply(ctx context.Context, mgr *friends.Grou
 func (s *Server) wireFriendsGroupHooks() {
 	s.remoteState.reservedPortsMu.Lock()
 	fm := s.friendsManager()
-	gm := s.remoteState.groups
+	gm := s.groupsManager()
 	s.remoteState.reservedPortsMu.Unlock()
 	if fm != nil && s.store != nil {
 		fm.SetHasGroupsProvider(func() bool {
@@ -306,8 +306,8 @@ func (s *Server) bindGroupFriendProviders(mgr *friends.GroupManager) {
 }
 
 func (s *Server) groupMyDeviceID() string {
-	if s.remoteState.relay != nil && s.remoteState.relay.Identity() != nil {
-		return s.remoteState.relay.Identity().DeviceID()
+	if s.relayManager() != nil && s.relayManager().Identity() != nil {
+		return s.relayManager().Identity().DeviceID()
 	}
 	return ""
 }
@@ -320,7 +320,7 @@ func (s *Server) previewGroupRouting(ctx context.Context, tp store.Topic, conten
 		Layer:          "group_mention",
 		Reason:         "猫猫群未显式 @ 群内猫（普通发言不唤醒）",
 	}
-	mgr := s.remoteState.groups
+	mgr := s.groupsManager()
 	if mgr == nil || strings.TrimSpace(content) == "" {
 		return dec
 	}
@@ -448,7 +448,7 @@ func (s *Server) handlePostGroupTopicMessage(
 	attachments []store.Attachment,
 	quote *store.MessageQuote,
 ) {
-	mgr := s.remoteState.groups
+	mgr := s.groupsManager()
 	if mgr == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("cat groups unavailable"))
 		return
@@ -526,7 +526,7 @@ func (s *Server) handlePostGroupTopicMessage(
 }
 
 func (s *Server) handleGetGroups(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.groups == nil {
+	if s.groupsManager() == nil {
 		p := s.currentHostRelayPolicy()
 		writeJSON(w, http.StatusOK, friends.GroupSnapshotView{
 			HubAvailable:            false,
@@ -536,7 +536,7 @@ func (s *Server) handleGetGroups(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, maybeSlimGroupsSnapshot(r.URL.Query().Get("slim"), r.URL.Query().Get("avatars"), s.remoteState.groups.Snapshot(r.Context())))
+	writeJSON(w, http.StatusOK, maybeSlimGroupsSnapshot(r.URL.Query().Get("slim"), r.URL.Query().Get("avatars"), s.groupsManager().Snapshot(r.Context())))
 }
 
 func writeGroupErr(w http.ResponseWriter, err error) {
@@ -555,7 +555,7 @@ func writeGroupErr(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.groups == nil {
+	if s.groupsManager() == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("cat groups unavailable"))
 		return
 	}
@@ -570,7 +570,7 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	targets := s.resolveFriendInviteTargets(r.Context(), body.FriendDeviceIDs)
-	view, err := s.remoteState.groups.CreateGroup(r.Context(), body.Name, body.MyCatIDs, targets, body.HubURL)
+	view, err := s.groupsManager().CreateGroup(r.Context(), body.Name, body.MyCatIDs, targets, body.HubURL)
 	if err != nil {
 		writeGroupErr(w, err)
 		return
@@ -579,7 +579,7 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.groups == nil {
+	if s.groupsManager() == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("cat groups unavailable"))
 		return
 	}
@@ -593,7 +593,7 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	view, err := s.remoteState.groups.UpdateGroupSettings(r.Context(), id, body.Name, body.MyCatIDs, body.WakePolicy)
+	view, err := s.groupsManager().UpdateGroupSettings(r.Context(), id, body.Name, body.MyCatIDs, body.WakePolicy)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -602,7 +602,7 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleInviteGroupMembers(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.groups == nil {
+	if s.groupsManager() == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("cat groups unavailable"))
 		return
 	}
@@ -620,25 +620,25 @@ func (s *Server) handleInviteGroupMembers(w http.ResponseWriter, r *http.Request
 		return
 	}
 	for _, t := range targets {
-		if err := s.remoteState.groups.InviteMember(r.Context(), id, t); err != nil {
+		if err := s.groupsManager().InviteMember(r.Context(), id, t); err != nil {
 			writeGroupErr(w, err)
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, s.remoteState.groups.Snapshot(r.Context()))
+	writeJSON(w, http.StatusOK, s.groupsManager().Snapshot(r.Context()))
 }
 
 func (s *Server) handleLeaveGroup(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.groups == nil {
+	if s.groupsManager() == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("cat groups unavailable"))
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	isDirect := false
 	if existing, gerr := s.store.GetCatGroup(r.Context(), id); gerr == nil {
-		isDirect = s.remoteState.groups.IsDirectChat(r.Context(), existing)
+		isDirect = s.groupsManager().IsDirectChat(r.Context(), existing)
 	}
-	dissolved, err := s.remoteState.groups.LeaveGroup(r.Context(), id)
+	dissolved, err := s.groupsManager().LeaveGroup(r.Context(), id)
 	if err != nil {
 		writeGroupErr(w, err)
 		return
@@ -647,20 +647,20 @@ func (s *Server) handleLeaveGroup(w http.ResponseWriter, r *http.Request) {
 		"ok":        true,
 		"dissolved": dissolved,
 		"isDirect":  isDirect,
-		"snapshot":  s.remoteState.groups.Snapshot(r.Context()),
+		"snapshot":  s.groupsManager().Snapshot(r.Context()),
 	})
 }
 
 func (s *Server) handleSyncGroups(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.groups == nil {
+	if s.groupsManager() == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("cat groups unavailable"))
 		return
 	}
-	if err := s.remoteState.groups.SyncAll(r.Context()); err != nil {
+	if err := s.groupsManager().SyncAll(r.Context()); err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.remoteState.groups.Snapshot(r.Context()))
+	writeJSON(w, http.StatusOK, s.groupsManager().Snapshot(r.Context()))
 }
 
 func engineGroupDeliveryFromCatSend(g store.CatGroup, seq int64, myDeviceID string, wire friends.WireMessage, atts []store.Attachment) engine.GroupIncomingDelivery {
@@ -682,7 +682,7 @@ func engineGroupDeliveryFromCatSend(g store.CatGroup, seq int64, myDeviceID stri
 }
 
 func (s *Server) handleSendGroupMessageCLI(w http.ResponseWriter, r *http.Request) {
-	if s.remoteState.groups == nil {
+	if s.groupsManager() == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("cat groups unavailable"))
 		return
 	}
@@ -795,6 +795,6 @@ func (s *Server) handleSendGroupMessageCLI(w http.ResponseWriter, r *http.Reques
 		writeErr(w, groupSendHTTPStatus(serr), serr)
 		return
 	}
-	isDirect := s.remoteState.groups.IsDirectChat(r.Context(), g)
+	isDirect := s.groupsManager().IsDirectChat(r.Context(), g)
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "seq": seq, "groupId": g.ID, "files": len(stagedFiles), "isDirect": isDirect})
 }

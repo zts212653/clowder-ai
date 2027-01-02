@@ -395,7 +395,7 @@ func (s *Server) resolveStickerSourceFromAPIURL(r *http.Request, rawURL string) 
 
 	// Case 3: /api/v1/groups/{groupId}/files/{fileId}
 	if len(segs) == 6 && segs[0] == "api" && segs[1] == "v1" && segs[2] == "groups" && segs[4] == "files" {
-		if s.remoteState.groups == nil {
+		if s.groupsManager() == nil {
 			return "", "", http.StatusServiceUnavailable, errors.New("cat groups unavailable")
 		}
 		groupID, err1 := url.PathUnescape(segs[3])
@@ -403,7 +403,7 @@ func (s *Server) resolveStickerSourceFromAPIURL(r *http.Request, rawURL string) 
 		if err1 != nil || err2 != nil || !friends.IsSafeGroupIdentifier(groupID) || !friends.IsSafeGroupIdentifier(fileID) {
 			return "", "", http.StatusBadRequest, friends.ErrInvalidGroupIdentifier
 		}
-		att, err := s.remoteState.groups.DownloadGroupFile(r.Context(), groupID, fileID)
+		att, err := s.groupsManager().DownloadGroupFile(r.Context(), groupID, fileID)
 		if err != nil {
 			return "", "", http.StatusNotFound, err
 		}

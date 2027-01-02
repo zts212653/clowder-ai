@@ -219,11 +219,11 @@ func (s *Server) evaluateSingleAgentQuota(
 	effectiveModel := resolveAgentQuotaModel(adapter, a.Model, harnessMap)
 
 	var accountStatus accounts.AgentQuotaStatus
-	if s.accounts != nil && agentUsesNativeSubscriptionQuota(a, effectiveModel) {
+	if s.accountsManager() != nil && agentUsesNativeSubscriptionQuota(a, effectiveModel) {
 		if allowAutoSwitch {
-			accountStatus = s.accounts.CheckAgentQuotaStatus(adapter, a.AccountID, effectiveModel, now)
+			accountStatus = s.accountsManager().CheckAgentQuotaStatus(adapter, a.AccountID, effectiveModel, now)
 		} else {
-			accountStatus = s.accounts.CheckPinnedAccountQuotaStatus(adapter, a.AccountID, effectiveModel, now)
+			accountStatus = s.accountsManager().CheckPinnedAccountQuotaStatus(adapter, a.AccountID, effectiveModel, now)
 		}
 		if accountStatus.Exhausted {
 			a.QuotaExhausted = true
@@ -354,8 +354,8 @@ func (s *Server) evaluateSingleAgentReadinessWithHostAuth(
 
 	// Explicit account / API provider key binding overrides host default login state.
 	if strings.TrimSpace(a.AccountID) != "" {
-		if s.accounts != nil {
-			if st := s.accounts.CheckAgentAccountReadiness(adapter, a.AccountID); st.ExplicitlyInvalid {
+		if s.accountsManager() != nil {
+			if st := s.accountsManager().CheckAgentAccountReadiness(adapter, a.AccountID); st.ExplicitlyInvalid {
 				a.RuntimeUnavailable = true
 				a.RuntimeUnavailableReason = st.Reason
 				return a
@@ -393,8 +393,8 @@ func (s *Server) evaluateSingleAgentReadinessWithHostAuth(
 	}
 	h := harnessMap[adapter]
 	providerReady := h.AuthStatus == runtime.AuthStateLoggedIn && strings.TrimSpace(h.AuthProvider) != ""
-	if s.accounts != nil && !providerReady {
-		if st := s.accounts.CheckAgentAccountReadiness(adapter, ""); st.ExplicitlyInvalid {
+	if s.accountsManager() != nil && !providerReady {
+		if st := s.accountsManager().CheckAgentAccountReadiness(adapter, ""); st.ExplicitlyInvalid {
 			a.RuntimeUnavailable = true
 			a.RuntimeUnavailableReason = st.Reason
 			return a
@@ -490,8 +490,8 @@ func (s *Server) agentSupportsQuotaProbe(agent store.Agent) bool {
 	if !agentUsesNativeSubscriptionQuota(agent, s.resolveAgentQuotaModel(agent)) {
 		return false
 	}
-	if s != nil && s.accounts != nil {
-		return s.accounts.AccountHasAuthoritativeQuota(agent.Adapter, agent.AccountID)
+	if s != nil && s.accountsManager() != nil {
+		return s.accountsManager().AccountHasAuthoritativeQuota(agent.Adapter, agent.AccountID)
 	}
 	return usage.SupportsDirectQuota(agent.Adapter)
 }
@@ -569,8 +569,8 @@ func (s *Server) ReportAgentQuotaExhausted(agent store.Agent, _ string) {
 
 	var resetAt *time.Time
 	expiresAt := now.Add(defaultRuntimeQuotaCooldown)
-	if hasProbe && s.accounts != nil {
-		st := s.accounts.CheckAgentQuotaStatus(adapter, agent.AccountID, effectiveModel, now)
+	if hasProbe && s.accountsManager() != nil {
+		st := s.accountsManager().CheckAgentQuotaStatus(adapter, agent.AccountID, effectiveModel, now)
 		if st.ResetAt != nil && st.ResetAt.After(now) {
 			cp := st.ResetAt.UTC()
 			resetAt = &cp
@@ -711,13 +711,13 @@ func (s *Server) ReconcileQuotaObserverUpdates(ctx context.Context, views []acco
 			}
 			continue
 		}
-		if !refreshedAdapters[k.adapter] || s.accounts == nil {
+		if !refreshedAdapters[k.adapter] || s.accountsManager() == nil {
 			continue
 		}
 		if strings.HasPrefix(k.accountID, accounts.ProviderKeyBindingPrefix) || isExternalProvider(k.adapter, k.provider) {
 			continue
 		}
-		st := s.accounts.CheckAgentQuotaGroupStatus(k.adapter, k.accountID, k.modelGroup, now)
+		st := s.accountsManager().CheckAgentQuotaGroupStatus(k.adapter, k.accountID, k.modelGroup, now)
 		if st.ConfirmedHeadroom && st.ReadAt != nil && st.ReadAt.After(rec.recordedAt) {
 			delete(s.harnessState.quotaExhaustions, k)
 		} else if st.Exhausted && st.ResetAt != nil && st.ResetAt.After(now) {
