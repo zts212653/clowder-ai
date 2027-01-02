@@ -341,7 +341,8 @@ func (e *Engine) postUnclaimedReturn(ctx context.Context, target store.Topic, se
 }
 
 // tryDeliverSpawnReturnLiveSteer attempts one live mid-turn Steer when the target is
-// actively running a public turn locally, the queue is unpaused, and FIFO permits delivery.
+// actively running a public turn (locally or draining in a handover predecessor),
+// the queue is unpaused, and FIFO permits delivery.
 // Only urgent returns may bypass earlier system entries for the same agent.
 // It never holds e.mu or topicDrainLock across the Steer
 // I/O, never interrupts the running turn, and falls back to the persistent queue on any
@@ -350,9 +351,6 @@ func (e *Engine) postUnclaimedReturn(ctx context.Context, target store.Topic, se
 func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopicID string, ag store.Agent, senderName, content, goal, routingNote string, loc i18n.Locale, urgent bool) (bool, string) {
 	if e.isStopping() {
 		return false, "stopping"
-	}
-	if e.hasRemoteSlot(returnTopicID, ag.ID) {
-		return false, "remote_slot"
 	}
 	qs, err := e.store.GetTopicQueueState(ctx, returnTopicID)
 	if err != nil {
@@ -384,7 +382,6 @@ func (e *Engine) tryDeliverSpawnReturnLiveSteer(ctx context.Context, returnTopic
 		agentID:    ag.ID,
 		text:       steerText,
 		publicOnly: true,
-		localOnly:  true,
 	})
 	if steerErr != nil {
 		switch {
