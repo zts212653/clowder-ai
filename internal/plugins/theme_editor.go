@@ -204,7 +204,7 @@ func (m *Manager) snapshotTheme(id string, reg RegistryFile) (ThemePreview, erro
 	if !validPluginIDRe.MatchString(id) || !validThemePath(id) {
 		return ThemePreview{}, errPackage
 	}
-	lp := m.loaded[id]
+	lp := m.loadedPluginLocked(id)
 	if lp == nil || lp.Err != "" || lp.Manifest.Theme == nil || lp.Superseded {
 		return ThemePreview{}, errPackage
 	}
