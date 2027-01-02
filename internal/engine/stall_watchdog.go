@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -95,19 +97,79 @@ func (w *turnStallWatchdog) onEvent(progressed bool) {
 	}
 }
 
-func (st *attemptStreamState) pendingToolWait() (bool, string) {
+type pendingWaitInfo struct {
+	toolPending        bool
+	toolName           string
+	scheduled          bool
+	scheduledRecurring bool
+	scheduledDeadline  time.Time
+}
+
+func parseScheduledWaitSpec(toolName, rawInput string) (wait time.Duration, recurring bool, ok bool) {
+	norm := strings.ToLower(strings.TrimSpace(toolName))
+	norm = strings.TrimPrefix(norm, "run ")
+	norm = strings.ReplaceAll(norm, "-", "_")
+	norm = strings.ReplaceAll(norm, " ", "_")
+	if norm != "schedule" {
+		return 0, false, false
+	}
+	var payload struct {
+		DurationSeconds float64 `json:"DurationSeconds"`
+		CronExpression  string  `json:"CronExpression"`
+	}
+	if err := json.Unmarshal([]byte(rawInput), &payload); err != nil {
+		return 0, false, false
+	}
+	if payload.DurationSeconds > 0 && !math.IsNaN(payload.DurationSeconds) && !math.IsInf(payload.DurationSeconds, 0) && payload.DurationSeconds <= 365*24*3600 {
+		return time.Duration(payload.DurationSeconds * float64(time.Second)), false, true
+	}
+	if strings.TrimSpace(payload.CronExpression) != "" {
+		return 0, true, true
+	}
+	return 0, false, false
+}
+
+func (st *attemptStreamState) pendingToolWait() pendingWaitInfo {
 	var oldestAt time.Time
 	var oldestName string
 	found := false
+
+	var schedFound bool
+	var schedRecurring bool
+	var schedDeadline time.Time
+	var schedName string
+
 	for id, span := range st.toolSpans {
+		rec := st.toolUses[id]
+		if wait, recurring, ok := parseScheduledWaitSpec(rec.name, rec.input); ok {
+			if !schedFound {
+				schedFound = true
+				schedName = strings.TrimSpace(rec.name)
+			}
+			if recurring {
+				schedRecurring = true
+			} else if d := span.startedAt.Add(wait); d.After(schedDeadline) {
+				schedDeadline = d
+			}
+			continue
+		}
 		if span.modelMoved {
 			continue
 		}
 		if !found || span.startedAt.Before(oldestAt) {
-			found, oldestAt, oldestName = true, span.startedAt, strings.TrimSpace(st.toolUses[id].name)
+			found, oldestAt, oldestName = true, span.startedAt, strings.TrimSpace(rec.name)
 		}
 	}
-	return found, oldestName
+	if schedFound {
+		return pendingWaitInfo{
+			toolPending:        true,
+			toolName:           schedName,
+			scheduled:          true,
+			scheduledRecurring: schedRecurring,
+			scheduledDeadline:  schedDeadline,
+		}
+	}
+	return pendingWaitInfo{toolPending: found, toolName: oldestName}
 }
 
 func (tr *turnRunner) checkStallTick(wd *turnStallWatchdog, st *attemptStreamState, attempt int) *turnStallInfo {
@@ -115,7 +177,7 @@ func (tr *turnRunner) checkStallTick(wd *turnStallWatchdog, st *attemptStreamSta
 	wallDelta := now.Round(0).Sub(wd.lastCheckAt.Round(0))
 	monoDelta := now.Sub(wd.lastCheckAt)
 	wd.lastCheckAt = now
-	toolPending, toolName := st.pendingToolWait()
+	wait := st.pendingToolWait()
 
 	if th := wd.sleepThreshold(); th > 0 && (wallDelta >= th || monoDelta >= th) {
 		wd.nextActiveCheckAt = now.Add(wd.cfg.activeSubtopicCheckInterval)
@@ -123,22 +185,43 @@ func (tr *turnRunner) checkStallTick(wd *turnStallWatchdog, st *attemptStreamSta
 		applog.Warn("engine", "turn.wake_detected",
 			"topic", applog.ShortID(tr.task.topicID), "agent", tr.agent.ID, "adapter", tr.agent.Adapter,
 			"wallDelta", wallDelta.Round(time.Second), "monoDelta", monoDelta.Round(time.Second),
-			"grace", wd.cfg.wakeGrace, "toolPending", toolPending)
+			"grace", wd.cfg.wakeGrace, "toolPending", wait.toolPending)
 		return nil
 	}
 
 	var stall *turnStallInfo
 	if !wd.wakeDeadline.IsZero() {
+		if wait.scheduled && (wait.scheduledRecurring || now.Before(wait.scheduledDeadline)) {
+			return nil
+		}
 		if !now.Before(wd.wakeDeadline) {
-			stall = &turnStallInfo{toolPending: toolPending, toolName: toolName, afterWake: true, silentFor: now.Sub(wd.lastActivityAt), threshold: wd.cfg.wakeGrace}
+			stall = &turnStallInfo{toolPending: wait.toolPending, toolName: wait.toolName, afterWake: true, silentFor: now.Sub(wd.lastActivityAt), threshold: wd.cfg.wakeGrace}
+		}
+	} else if wait.scheduled {
+		if wait.scheduledRecurring {
+			return nil
+		}
+		grace := wd.cfg.modelTimeout
+		if grace <= 0 {
+			grace = wd.cfg.toolTimeout
+		}
+		if grace > 0 {
+			deadline := wait.scheduledDeadline.Add(grace)
+			if !now.Before(deadline) {
+				threshold := deadline.Sub(wd.lastActivityAt)
+				if threshold < grace {
+					threshold = grace
+				}
+				stall = &turnStallInfo{toolPending: true, toolName: wait.toolName, silentFor: now.Sub(wd.lastActivityAt), threshold: threshold}
+			}
 		}
 	} else {
 		limit := wd.cfg.modelTimeout
-		if toolPending {
+		if wait.toolPending {
 			limit = wd.cfg.toolTimeout
 		}
 		if silent := now.Sub(wd.lastActivityAt); limit > 0 && silent >= limit {
-			stall = &turnStallInfo{toolPending: toolPending, toolName: toolName, silentFor: silent, threshold: limit}
+			stall = &turnStallInfo{toolPending: wait.toolPending, toolName: wait.toolName, silentFor: silent, threshold: limit}
 		}
 	}
 	if stall == nil {

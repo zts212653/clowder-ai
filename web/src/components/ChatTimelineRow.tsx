@@ -24,6 +24,7 @@ import { resolveMessageMentionHandle } from "../lib/messageContextMenu";
 import { buildMessageTimeline } from "../lib/messageTimeline";
 import { formatDrawerModelLine } from "../lib/topicEffort";
 import { useAgentSilenceHint } from "../lib/useAgentSilenceHint";
+import { hasPendingScheduleWait } from "../lib/processStepsModel";
 import {
   AVATAR_SIZE,
   AgentAvatar,
@@ -492,7 +493,8 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
   const agentStartMs = isAgentStreaming
     ? resolveAgentStartMs(props.agentRuntimeState, m)
     : null;
-  const silentHint = useAgentSilenceHint(isAgentStreaming, agentLastEventMs);
+  const isScheduleWaiting = isAgentStreaming && hasPendingScheduleWait(m.toolEvents);
+  const silentHint = useAgentSilenceHint(isAgentStreaming && !isScheduleWaiting, agentLastEventMs);
 
   if (classified.kind === "friend_glass") {
     const friendDevId = extractFriendDeviceId(m);
