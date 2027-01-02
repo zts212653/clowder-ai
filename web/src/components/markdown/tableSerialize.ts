@@ -1,3 +1,5 @@
+import { serializeCleanDomText } from "../../lib/selectionText.ts";
+
 export type TableAlign = "left" | "center" | "right" | null;
 
 export interface ExtractedTable {
@@ -23,7 +25,7 @@ function readRowCells(tr: Element): string[] {
     (el) => el.tagName === "TH" || el.tagName === "TD",
   );
   return cells.map((cell) => {
-    const text = (cell as HTMLElement).innerText ?? cell.textContent ?? "";
+    const text = serializeCleanDomText(cell);
     return normalizeTableCellText(text);
   });
 }

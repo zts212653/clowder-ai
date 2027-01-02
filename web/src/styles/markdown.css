@@ -1176,3 +1176,10 @@ button.md-loop-ref:hover {
   color: var(--ink-3);
   border-top: 1px solid var(--hairline);
 }
+
+/* Non-content Markdown chrome excluded from drag selection */
+.md-root :is(.sr-only, .katex-mathml, a[data-footnote-backref]),
+.md-table-actions, .md-block-head, .md-code-fold-btn, .md-block-warn, .md-file-ln, .md-file-truncated {
+  user-select: none;
+  -webkit-user-select: none;
+}

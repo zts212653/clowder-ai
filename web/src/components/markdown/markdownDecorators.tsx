@@ -354,6 +354,7 @@ export function decorateMentions(
             key={`m-${idx}-${m.start}`}
             className={chipClass}
             title={rawToken}
+            data-copy-text={rawToken}
             style={
               !isHuman && m.agent.color
                 ? ({ "--mention-color": m.agent.color } as React.CSSProperties)
@@ -381,7 +382,7 @@ export function decorateMentions(
             : zhLabel
           : rawToken;
         parts.push(
-          <span key={`g-${idx}-${m.start}`} className="md-mention-chip is-group" title={rawToken}>
+          <span key={`g-${idx}-${m.start}`} className="md-mention-chip is-group" title={rawToken} data-copy-text={rawToken}>
             <Users size={11.5} className="md-mention-ico" />
             <span>{groupLabel}</span>
           </span>,
@@ -397,7 +398,7 @@ export function decorateMentions(
                 ? ctx.L("尖锐审校", "Critique")
                 : (MODE_DISPLAY_LABELS[key] ?? rawToken.slice(1));
         parts.push(
-          <span key={`t-${idx}-${m.start}`} className="md-mode-chip" title={rawToken}>
+          <span key={`t-${idx}-${m.start}`} className="md-mode-chip" title={rawToken} data-copy-text={rawToken}>
             <Hash size={11} className="md-mention-ico" />
             <span>{modeLabel}</span>
           </span>,
@@ -434,12 +435,14 @@ export function renderInlineCodeNode(
             `打开作品 ${workRef.slug}${verText ? ` (${verText})` : ""}`,
             `Open work ${workRef.slug}${verText ? ` (${verText})` : ""}`,
           );
+      const workCopyText = verText ? `${label} ${verText}` : label;
       if (ctx.onOpenWork) {
         return (
           <button
             type="button"
             className="md-work-ref"
             title={tip}
+            data-copy-text={workCopyText}
             onClick={() => ctx.onOpenWork?.(matchedWork?.id ?? workRef.slug, workRef.version)}
           >
             <WorkRefKindIcon work={matchedWork} />
@@ -449,7 +452,7 @@ export function renderInlineCodeNode(
         );
       }
       return (
-        <span className="md-work-ref is-static" title={workRef.raw}>
+        <span className="md-work-ref is-static" title={workRef.raw} data-copy-text={workCopyText}>
           <WorkRefKindIcon work={matchedWork} />
           <span className="md-work-ref-label">{label}</span>
           {verText && <span className="md-work-ref-ver">{verText}</span>}

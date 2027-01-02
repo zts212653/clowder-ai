@@ -29,6 +29,7 @@ import {
   resolveChatMessageSenderLabel,
   type QuoteSource,
 } from "../../lib/selectionQuote";
+import { readCleanSelectionText } from "../../lib/selectionText";
 import { toast } from "../../lib/toast";
 import { getStyleCopy, useUIStyle, useUserProfile } from "../../lib/uiStyle";
 import { SelectionQuotePopover } from "../../ui/SelectionQuotePopover";
@@ -432,7 +433,7 @@ function useChatTimelineContextMenu(params: {
         const range = sel.getRangeAt(0);
         const container = e.currentTarget;
         if (container.contains(range.startContainer) && container.contains(range.endContainer)) {
-          const rawSel = sel.toString();
+          const rawSel = readCleanSelectionText(sel);
           if (rawSel.trim()) {
             selectedText = rawSel;
             const insideSameMessage =
