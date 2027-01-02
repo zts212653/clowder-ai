@@ -10,10 +10,10 @@ import {
   type Message,
   type MessageQuote,
   type Topic,
+  type TopicRelation,
   type Work,
 } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import { collectTopicImages } from "../../lib/topicImages";
 import { computeTopicRelations } from "../../lib/topicTree";
 import type { TopicDraft } from "../Composer";
 import {
@@ -149,9 +149,36 @@ export function useTopicEntryReadState(topic: Topic) {
   return entryReadStateRef.current;
 }
 
+function stabilizeArrayBy<T>(
+  prev: T[],
+  next: T[],
+  sameItem: (a: T, b: T) => boolean,
+): T[] {
+  if (prev.length === next.length && next.every((item, i) => sameItem(prev[i], item))) {
+    return prev;
+  }
+  return next;
+}
+
+function stabilizeSpawnedMap(
+  prev: Map<string, Topic[]>,
+  next: Map<string, Topic[]>,
+): Map<string, Topic[]> {
+  if (prev.size === 0 && next.size === 0) return prev;
+  let allSame = prev.size === next.size;
+  for (const [msgId, list] of next) {
+    const prevList = prev.get(msgId);
+    if (prevList && prevList.length === list.length && prevList.every((t, i) => t === list[i])) {
+      next.set(msgId, prevList);
+    } else {
+      allSame = false;
+    }
+  }
+  return allSame ? prev : next;
+}
+
 export function useChatPaneDerived({
   topic,
-  messages,
   orderedMessages,
   agents,
   harnesses,
@@ -162,7 +189,6 @@ export function useChatPaneDerived({
   onSpawnSubtopic,
 }: {
   topic: Topic;
-  messages: Message[];
   orderedMessages: Message[];
   agents: Agent[];
   harnesses: DetectedHarness[];
@@ -181,7 +207,6 @@ export function useChatPaneDerived({
       agents[0] ??
       null
     : null;
-  const topicImages = useMemo(() => collectTopicImages(messages, topic.id), [messages, topic.id]);
   const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const agentEffortsKey = useMemo(() => {
     const efforts = topic.agentEfforts;
@@ -200,21 +225,42 @@ export function useChatPaneDerived({
     () => new Map(orderedMessages.map((m) => [m.id, m])),
     [orderedMessages],
   );
-  const workingAgents = useMemo(
-    () => collectWorkingAgents(activeAgents, orderedMessages, agentMap),
-    [activeAgents, orderedMessages, agentMap],
-  );
+  const prevWorkingRef = useRef<Agent[]>([]);
+  const workingAgents = useMemo(() => {
+    const next = stabilizeArrayBy(
+      prevWorkingRef.current,
+      collectWorkingAgents(activeAgents, orderedMessages, agentMap),
+      (a, b) => a === b,
+    );
+    prevWorkingRef.current = next;
+    return next;
+  }, [activeAgents, orderedMessages, agentMap]);
   const lastStreamingPublicMsg = useMemo(
     () => findLastStreamingPublicMessage(orderedMessages),
     [orderedMessages],
   );
   const endlessRetrying = isEndlessRetrying(topic, lastStreamingPublicMsg);
-  const topicRelations = useMemo(() => computeTopicRelations(topic, allTopics), [topic, allTopics]);
+  const topicParentId = topic.sourceTopicId?.trim() || "";
+  const prevRelationsRef = useRef<TopicRelation[]>([]);
+  const topicRelations = useMemo(() => {
+    const next = stabilizeArrayBy(
+      prevRelationsRef.current,
+      computeTopicRelations({ id: topic.id, sourceTopicId: topicParentId } as Topic, allTopics),
+      (a, b) => a.role === b.role && a.topic === b.topic,
+    );
+    prevRelationsRef.current = next;
+    return next;
+  }, [topic.id, topicParentId, allTopics]);
   const parentRelation = topicRelations.find((r) => r.role === "parent") ?? null;
-  const spawnedByMessage = useMemo(
-    () => buildSpawnedByMessageMap(allTopics, topic.id),
-    [allTopics, topic.id],
-  );
+  const prevSpawnedRef = useRef<Map<string, Topic[]>>(new Map());
+  const spawnedByMessage = useMemo(() => {
+    const next = stabilizeSpawnedMap(
+      prevSpawnedRef.current,
+      buildSpawnedByMessageMap(allTopics, topic.id),
+    );
+    prevSpawnedRef.current = next;
+    return next;
+  }, [allTopics, topic.id]);
   const handleSpawnFromMessage = useCallback(
     (msg: Message) => {
       if (!onSpawnSubtopic || isCompanionTopic) return;
@@ -230,7 +276,7 @@ export function useChatPaneDerived({
   );
 
   return {
-    isCompanionTopic, isFriendTopicView, companionMainAgent, topicImages, agentMap, agentRuntimeMetaById,
+    isCompanionTopic, isFriendTopicView, companionMainAgent, agentMap, agentRuntimeMetaById,
     worksById, messageById, workingAgents, lastStreamingPublicMsg, endlessRetrying,
     topicRelations, parentRelation, spawnedByMessage, handleSpawnFromMessage,
   };

@@ -47,6 +47,21 @@ export function consumeOpenLocalDevicesSettings(): boolean {
 }
 
 /**
+ * Prefers `inbox.attentionTopics` returned directly by `/api/v1/inbox` so background
+ * multi-host polling never fetches the full `/api/v1/topics` list. Falls back to
+ * `fetchTopicsFallback` only when talking to a legacy daemon that omits `attentionTopics`.
+ */
+export async function resolveInboxAttentionTopics(
+  inbox: InboxSnapshot,
+  fetchTopicsFallback: () => Promise<Topic[]>,
+): Promise<Topic[]> {
+  if (Array.isArray(inbox.attentionTopics)) {
+    return inbox.attentionTopics;
+  }
+  return fetchTopicsFallback();
+}
+
+/**
  * Fetches the local daemon's pending inbox entries directly via native fetch
  * (used when the desktop shell is currently viewing a remote host).
  */
@@ -55,15 +70,15 @@ export async function fetchLocalHostInboxEntries(
 ): Promise<CrossHostInboxEntry[]> {
   if (typeof fetch !== "function" || relayClient.isRelayShell()) return [];
   try {
-    const [inboxRes, topicsRes] = await Promise.all([
-      fetch("/api/v1/inbox", { cache: "no-store" }),
-      fetch("/api/v1/topics", { cache: "no-store" }),
-    ]);
+    const inboxRes = await fetch("/api/v1/inbox?pendingOnly=1", { cache: "no-store" });
     if (!inboxRes.ok) return [];
     const inbox = (await inboxRes.json()) as InboxSnapshot;
-    const topics = topicsRes.ok
-      ? (((await topicsRes.json()) as { topics?: Topic[] }).topics ?? [])
-      : [];
+    const topics = await resolveInboxAttentionTopics(inbox, async () => {
+      const topicsRes = await fetch("/api/v1/topics", { cache: "no-store" });
+      return topicsRes.ok
+        ? (((await topicsRes.json()) as { topics?: Topic[] }).topics ?? [])
+        : [];
+    });
     return buildInboxPendingEntries(inbox.pendingApprovals ?? [], topics).map((e) => ({
       ...e,
       hostId: LOCAL_HOST_ID,
@@ -81,13 +96,21 @@ export async function fetchRemoteHostInboxEntries(
   host: Pick<RelayHostState, "deviceId" | "deviceName">,
 ): Promise<CrossHostInboxEntry[]> {
   try {
-    const [inboxRes, topicsRes] = await Promise.all([
-      relayClient.request("/api/v1/inbox", { method: "GET", timeoutMs: 8000 }, host.deviceId),
-      relayClient.request("/api/v1/topics", { method: "GET", timeoutMs: 8000 }, host.deviceId),
-    ]);
+    const inboxRes = await relayClient.request(
+      "/api/v1/inbox?pendingOnly=1",
+      { method: "GET", timeoutMs: 8000 },
+      host.deviceId,
+    );
     if (!inboxRes.ok) return [];
     const inbox = inboxRes.json<InboxSnapshot>();
-    const topics = topicsRes.ok ? (topicsRes.json<{ topics?: Topic[] }>().topics ?? []) : [];
+    const topics = await resolveInboxAttentionTopics(inbox, async () => {
+      const topicsRes = await relayClient.request(
+        "/api/v1/topics",
+        { method: "GET", timeoutMs: 8000 },
+        host.deviceId,
+      );
+      return topicsRes.ok ? (topicsRes.json<{ topics?: Topic[] }>().topics ?? []) : [];
+    });
     return buildInboxPendingEntries(inbox.pendingApprovals ?? [], topics).map((e) => ({
       ...e,
       hostId: host.deviceId,

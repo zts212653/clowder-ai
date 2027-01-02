@@ -32,7 +32,6 @@ import {
 import { tr, useI18n } from "../lib/i18n";
 import { extractStandaloneLocalFileRefs } from "../lib/localFileBlocks";
 import { getUserPrimaryCopyMode } from "../lib/messageCopy";
-import { resolveQuoteJumpTargetId } from "../lib/messageQuote";
 import { formatMessageFullTime, formatMessageTime } from "../lib/messageTime";
 import { MessageTime } from "../ui/MessageTime";
 import {
@@ -442,8 +441,7 @@ export interface UserMessageRowProps {
   agents: Agent[];
   works?: readonly Work[];
   groupMembers?: readonly CatGroupMember[];
-  messageById?: ReadonlyMap<string, Message>;
-  orderedMessages?: readonly Message[];
+  quoteTargetId?: string | null;
   humanDirectAlreadyResent?: boolean;
   isHighlighted: boolean;
   isCopied: boolean;
@@ -493,9 +491,7 @@ export function UserMessageRow(props: UserMessageRowProps) {
   const optEntry = useOptimisticEntry(m.id);
   const isOptSending = optimistic && optEntry?.status !== "failed";
   const isOptFailed = optimistic && optEntry?.status === "failed";
-  const quoteTargetId = m.quote
-    ? resolveQuoteJumpTargetId(m.quote, props.messageById, props.orderedMessages)
-    : null;
+  const quoteTargetId = props.quoteTargetId ?? null;
 
   return (
     <div

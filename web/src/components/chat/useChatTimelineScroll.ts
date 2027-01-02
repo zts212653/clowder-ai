@@ -668,10 +668,31 @@ export function useChatTimelineScroll({
   );
 
   const orderedMessages = useMemo(() => sortTimelineMessages(messages), [messages]);
-  const { items: timelineItems, redirects } = useMemo(
-    () => groupTimelineItems(orderedMessages, topicExternalKey),
-    [orderedMessages, topicExternalKey],
-  );
+  const prevWorkRefsByMsgRef = useRef<Map<string, NonNullable<Extract<TimelineItem, { kind: "message" }>["workRefs"]>>>(new Map());
+  const { items: timelineItems, redirects } = useMemo(() => {
+    const grouped = groupTimelineItems(orderedMessages, topicExternalKey);
+    const prevByMsg = prevWorkRefsByMsgRef.current;
+    const nextByMsg = new Map<string, NonNullable<Extract<TimelineItem, { kind: "message" }>["workRefs"]>>();
+    for (const it of grouped.items) {
+      if (it.kind !== "message" || !it.workRefs) continue;
+      const prev = prevByMsg.get(it.message.id);
+      const same =
+        prev &&
+        prev.length === it.workRefs.length &&
+        prev.every(
+          (w, i) =>
+            w.workId === it.workRefs![i].workId &&
+            w.version === it.workRefs![i].version &&
+            w.slug === it.workRefs![i].slug &&
+            w.title === it.workRefs![i].title,
+        );
+      const stable = same ? prev : it.workRefs;
+      it.workRefs = stable;
+      nextByMsg.set(it.message.id, stable);
+    }
+    prevWorkRefsByMsgRef.current = nextByMsg;
+    return grouped;
+  }, [orderedMessages, topicExternalKey]);
   const visibleRange = resolveWindowRange(windowAnchor, topicId, timelineItems);
   const hasHiddenTail = visibleRange.endIndex < timelineItems.length;
   const visibleItems = useMemo(

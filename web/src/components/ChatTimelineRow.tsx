@@ -10,7 +10,6 @@ import {
   type WorkCardRef,
 } from "../lib/api";
 import { extractFriendDeviceId } from "../lib/friendDm";
-import { resolveQuoteJumpTargetId } from "../lib/messageQuote";
 import { AutoAllowWarningBadge } from "../ui/OutboundSafetyUI";
 import { MessageQuoteBar } from "../ui/MessageQuoteBar";
 import { resolveAgentLastEventMs } from "../lib/agentSilence";
@@ -210,6 +209,7 @@ export interface TimelineMessageRowProps {
   approval?: Approval;
   spawnedTopics?: Topic[];
   humanDirectAlreadyResent?: boolean;
+  quoteTargetId?: string | null;
 }
 
 function resolveAgentMessageDisplay(
@@ -422,10 +422,11 @@ function AgentMessageRow({
             variant="message"
             quote={m.quote}
             groupMembers={env.groupMembers}
-            onJump={(() => {
-              const targetId = resolveQuoteJumpTargetId(m.quote, env.messageById, env.orderedMessages);
-              return targetId ? () => actions.onJumpToMessage(targetId) : undefined;
-            })()}
+            onJump={
+              props.quoteTargetId
+                ? () => actions.onJumpToMessage(props.quoteTargetId!)
+                : undefined
+            }
           />
         )}
         <AgentTimelineBlocks
@@ -525,8 +526,7 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
         agents={env.mentionAgents}
         works={env.works}
         groupMembers={env.groupMembers}
-        messageById={env.messageById}
-        orderedMessages={env.orderedMessages}
+        quoteTargetId={props.quoteTargetId}
         isHighlighted={props.isHighlighted}
         isCopied={props.isCopied}
         onOpenFile={actions.onOpenFile}
@@ -553,6 +553,7 @@ export const TimelineMessageRow = memo(function TimelineMessageRow(props: Timeli
         searchHit={props.searchHit}
         firstUnreadView={props.firstUnreadView}
         spawnedTopics={props.spawnedTopics}
+        quoteTargetId={props.quoteTargetId}
         env={env}
         actions={actions}
         group={classified.group}

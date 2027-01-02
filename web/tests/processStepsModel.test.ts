@@ -175,3 +175,25 @@ test("context_compaction steps classify cleanly and render distinct live and set
   assert.equal(summarizeProcessTimeline(doneItems, false, true, 3100, "zh").text, "压缩了 1 次上下文");
   assert.equal(summarizeProcessTimeline(doneItems, false, true, 3100, "en").text, "Compacted context");
 });
+
+test("summarizeProcessTimeline expands aggregated count on slimmed summary events", () => {
+  const items = buildProcessTimeline(
+    {
+      status: "complete",
+      toolEvents: [
+        { id: "", type: "tool_result", toolName: "shell", status: "ok", count: 7, durationMs: 4200, timestamp: "" },
+        { id: "", type: "tool_result", toolName: "read_file", status: "ok", count: 4, timestamp: "" },
+        { id: "", type: "tool_result", toolName: "edit_file", status: "ok", timestamp: "" },
+        { id: "", type: "tool_result", toolName: "context_compaction", status: "ok", count: 2, timestamp: "" },
+        { id: "", type: "tool_result", toolName: "context_compaction", status: "error", timestamp: "" },
+      ],
+    },
+    "zh",
+    { skipTargetSummary: true },
+  );
+  assert.equal(items.length, 5);
+  const zh = summarizeProcessTimeline(items, false, true, 4200, "zh");
+  assert.equal(zh.text, "运行了 7 个命令、读取了 4 个文件、编辑了 1 个文件 并 压缩了 2 次上下文");
+  assert.equal(zh.meta, "4.2s");
+  assert.equal(zh.live, false);
+});

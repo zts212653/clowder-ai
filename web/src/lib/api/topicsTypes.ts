@@ -280,6 +280,7 @@ export interface ToolEvent {
   textOffset?: number;
   refMessageId?: string;
   images?: ToolImage[];
+  count?: number;
   timestamp: string;
 }
 

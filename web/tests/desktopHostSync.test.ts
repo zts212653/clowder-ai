@@ -8,6 +8,7 @@ import {
   mergeCrossHostPendingEntries,
   pickNextDesktopHostId,
   requestOpenLocalDevicesSettings,
+  resolveInboxAttentionTopics,
   setPendingHostJump,
   type CrossHostInboxEntry,
 } from "../src/lib/desktopHostSync.ts";
@@ -174,4 +175,34 @@ test("scrollMemory topic selection isolates remote host scope from local host se
     if (origWindow === undefined) delete (globalThis as Record<string, unknown>).window;
     else (globalThis as Record<string, unknown>).window = origWindow;
   }
+});
+
+test("resolveInboxAttentionTopics skips /api/v1/topics when inbox.attentionTopics is present and falls back for legacy hosts", async () => {
+  const attn = [makeTopic("t-attn", "needs_reply", "2026-12-27T10:00:00Z")];
+  let fallbackCalls = 0;
+  const fallback = async () => {
+    fallbackCalls += 1;
+    return [makeTopic("t-legacy", "error", "2026-12-27T09:00:00Z")];
+  };
+
+  const direct = await resolveInboxAttentionTopics(
+    { pendingApprovals: [], handledApprovals: [], attentionTopics: attn },
+    fallback,
+  );
+  assert.equal(fallbackCalls, 0);
+  assert.equal(direct, attn);
+
+  const emptyDirect = await resolveInboxAttentionTopics(
+    { pendingApprovals: [], handledApprovals: [], attentionTopics: [] },
+    fallback,
+  );
+  assert.equal(fallbackCalls, 0);
+  assert.deepEqual(emptyDirect, []);
+
+  const legacy = await resolveInboxAttentionTopics(
+    { pendingApprovals: [], handledApprovals: [] } as never,
+    fallback,
+  );
+  assert.equal(fallbackCalls, 1);
+  assert.equal(legacy[0]?.id, "t-legacy");
 });
