@@ -1,5 +1,5 @@
 import { ChevronDown, Infinity as InfinityIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Agent, DetectedHarness, RoutingDecision } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { summarizeRoutingPreview } from "../../lib/routingPreview";
@@ -21,6 +21,7 @@ interface TopicEffortPickerProps {
   agentEfforts: Record<string, string>;
   onChangeAgentEfforts: (next: Record<string, string>) => void | Promise<void>;
   routingPreview?: RoutingDecision | null;
+  completionOpen: boolean;
   onFocusInput?: () => void;
 }
 
@@ -250,6 +251,7 @@ export function TopicEffortPicker({
   agentEfforts,
   onChangeAgentEfforts,
   routingPreview = null,
+  completionOpen,
   onFocusInput,
 }: TopicEffortPickerProps) {
   const { L } = useI18n();
@@ -257,17 +259,23 @@ export function TopicEffortPicker({
   const [activeTabId, setActiveTabId] = useState("");
   const wrapRef = useRef<HTMLDivElement>(null);
 
+  // Both open in the same spot above the composer.
+  useLayoutEffect(() => {
+    if (completionOpen) setOpen(false);
+  }, [completionOpen]);
+
   useEffect(() => {
     if (!open) return;
     const handlePointerDown = (e: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation(); // the composer also uses Escape, to drop its quote
-        setOpen(false);
-        onFocusInput?.();
-      }
+      if (e.key !== "Escape") return;
+      const target = e.target as HTMLElement;
+      if (target.isContentEditable) e.stopPropagation(); // the composer also uses Escape, to drop its quote
+      setOpen(false);
+      // Not from a dialog on top (global search): its keystrokes would go to the composer behind it.
+      if (target === document.body || wrapRef.current?.contains(target)) onFocusInput?.();
     };
     document.addEventListener("mousedown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown, true);

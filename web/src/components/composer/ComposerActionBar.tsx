@@ -48,6 +48,7 @@ interface ComposerActionBarProps {
   sending: boolean;
   hasUploading: boolean;
   sendLabel: string;
+  completionOpen: boolean;
   onFocusInput: () => void;
   onInsertText: (text: string) => void;
   onPickFilesClick: () => void;
@@ -488,6 +489,7 @@ export function ComposerActionBar(props: ComposerActionBarProps) {
             agentEfforts={props.agentEfforts ?? {}}
             onChangeAgentEfforts={props.onChangeAgentEfforts}
             routingPreview={props.effectiveRoutingPreview}
+            completionOpen={props.completionOpen}
             onFocusInput={props.onFocusInput}
           />
         )}

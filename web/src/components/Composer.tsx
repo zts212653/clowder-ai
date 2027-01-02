@@ -472,6 +472,7 @@ function ComposerBoxContent(c: ComposerBoxContentProps) {
         sending={c.sending}
         hasUploading={c.hasUploading}
         sendLabel={presentation.sendLabel}
+        completionOpen={completion.activeKind !== null || completion.showUnmatchedMentionHint}
         onFocusInput={() => c.editorRef.current?.focus()}
         onInsertText={(text) => c.editorRef.current?.insertTextAtSelection(text)}
         onPickFilesClick={attachments.handlePickFilesClick}
