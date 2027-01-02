@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -196,5 +197,153 @@ func TestTopicWakeLiveSteersActivePublicTurn(t *testing.T) {
 	eng.Wait()
 	if runner.RunCalls() != 1 {
 		t.Fatalf("live-steered wake must not start a duplicate turn, runs=%d", runner.RunCalls())
+	}
+}
+
+func TestTopicWakeExplicitAgentUnavailableDoesNotReassign(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openTestStore(t, "")
+	seedAgents(t, st,
+		store.Agent{ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "mock", Available: true},
+		store.Agent{ID: "codex", Name: "codex", DisplayName: "Codex", Adapter: "mock", Available: true},
+	)
+	var ranAgents []string
+	mock := runtime.NewMockRunner()
+	mock.Handler = func(_ context.Context, req runtime.RunRequest, emit func(runtime.Event)) {
+		ranAgents = append(ranAgents, req.AgentID)
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "should not run"})
+	}
+	reg := runtime.NewDefaultRegistry()
+	reg.Register("mock", mock)
+	eng := New(st, reg)
+	eng.SetTopicWakeConfigForTest(1*time.Millisecond, nil)
+	t.Cleanup(func() { eng.CancelAll(); eng.Wait() })
+
+	tp := mustTopic(t, st, store.Topic{Title: "指定成员删除", LeadAgentID: "claude"})
+	if _, err := eng.SetTopicWake(ctx, SetTopicWakeInput{
+		TopicID: tp.ID, AgentID: "claude", Prompt: "仅限 claude 执行",
+		WakeAt: time.Now().UTC().Add(120 * time.Millisecond).Format(time.RFC3339Nano),
+	}); err != nil {
+		t.Fatalf("SetTopicWake: %v", err)
+	}
+	if err := st.DeleteAgent(ctx, "claude"); err != nil {
+		t.Fatalf("DeleteAgent: %v", err)
+	}
+
+	waitUntil(t, 3*time.Second, func() bool {
+		got := mustGetTopic(t, st, tp.ID)
+		return got.Status == store.TopicNeedsReply && len(countSenderMessages(mustMessages(t, st, tp.ID), store.SenderSystem)) == 1
+	}, "unclaimed wake receipt posted and topic marked needs_reply")
+	eng.Wait()
+
+	if len(ranAgents) != 0 {
+		t.Fatalf("explicit unavailable agent must never fall back to another agent, ran=%v", ranAgents)
+	}
+	if note := mustGetTopic(t, st, tp.ID).StatusNote; strings.HasPrefix(note, topicWakeNotePrefixZh) {
+		t.Fatalf("stale wake status note must be replaced, got %q", note)
+	}
+}
+
+func TestTopicWakeMissedWhileRunningIsSkipped(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openTestStore(t, "")
+	seedAgents(t, st, store.Agent{ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "mock", Available: true})
+	ran := 0
+	mock := runtime.NewMockRunner()
+	mock.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+		ran++
+		emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "late"})
+	}
+	reg := runtime.NewDefaultRegistry()
+	reg.Register("mock", mock)
+	eng := New(st, reg)
+	base := time.Now().UTC()
+	cur := base
+	eng.SetTopicWakeConfigForTest(1*time.Millisecond, func() time.Time { return cur })
+	t.Cleanup(func() { eng.CancelAll(); eng.Wait() })
+
+	tp := mustTopic(t, st, store.Topic{Title: "运行中休眠错过", LeadAgentID: "claude"})
+	w, err := eng.SetTopicWake(ctx, SetTopicWakeInput{
+		TopicID: tp.ID, AgentID: "claude", Prompt: "一小时前到期", DelaySeconds: 60,
+	})
+	if err != nil {
+		t.Fatalf("SetTopicWake: %v", err)
+	}
+	eng.stopTopicWakeTimer(tp.ID)
+	cur = base.Add(1 * time.Hour)
+	eng.fireTopicWake(tp.ID, w.ID, 0)
+	eng.Wait()
+
+	if ran != 0 {
+		t.Fatalf("missed wake (>2m late) must not run, ran=%d", ran)
+	}
+	if note := mustGetTopic(t, st, tp.ID).StatusNote; note != "" {
+		t.Fatalf("missed wake must clear idle wake status note, got %q", note)
+	}
+}
+
+func TestTopicWakeAbortsWhenStoppedOrArchivedDuringDelivery(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"stop", "archive"} {
+		action := action
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			st := openTestStore(t, "")
+			seedAgents(t, st, store.Agent{ID: "claude", Name: "claude", DisplayName: "Claude", Adapter: "mock", Available: true})
+			ran := 0
+			mock := runtime.NewMockRunner()
+			mock.Handler = func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+				ran++
+				emit(runtime.Event{Kind: runtime.EventTextDelta, Text: "must not run"})
+			}
+			reg := runtime.NewDefaultRegistry()
+			reg.Register("mock", mock)
+			eng := New(st, reg)
+			eng.SetTopicWakeConfigForTest(1*time.Millisecond, nil)
+			t.Cleanup(func() { eng.CancelAll(); eng.Wait() })
+
+			tp := mustTopic(t, st, store.Topic{Title: "投递竞态-" + action, LeadAgentID: "claude"})
+			inResolve := make(chan struct{}, 1)
+			releaseResolve := make(chan struct{})
+			var hookActive atomic.Bool
+			eng.SetAgentReadinessResolver(func(_ context.Context, agents []store.Agent) []store.Agent {
+				if hookActive.CompareAndSwap(true, false) {
+					inResolve <- struct{}{}
+					<-releaseResolve
+				}
+				return agents
+			})
+
+			if _, err := eng.SetTopicWake(ctx, SetTopicWakeInput{
+				TopicID: tp.ID, AgentID: "claude", Prompt: "竞态唤醒",
+				WakeAt: time.Now().UTC().Add(80 * time.Millisecond).Format(time.RFC3339Nano),
+			}); err != nil {
+				t.Fatalf("SetTopicWake: %v", err)
+			}
+			hookActive.Store(true)
+			waitSignal(t, inResolve, "fireTopicWake did not reach agent resolution")
+
+			if action == "stop" {
+				if err := eng.StopRunning(tp.ID, ""); err != nil {
+					t.Fatalf("StopRunning: %v", err)
+				}
+			} else {
+				if _, err := eng.SetTopicArchive(ctx, TopicArchiveInput{TopicID: tp.ID, Archived: true}); err != nil {
+					t.Fatalf("SetTopicArchive: %v", err)
+				}
+			}
+			close(releaseResolve)
+			eng.Wait()
+
+			if ran != 0 {
+				t.Fatalf("%s during delivery must abort wake execution, ran=%d", action, ran)
+			}
+			if msgs := mustMessages(t, st, tp.ID); len(msgs) != 0 {
+				t.Fatalf("%s during delivery must not create messages, got %d", action, len(msgs))
+			}
+		})
 	}
 }

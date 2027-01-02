@@ -191,10 +191,16 @@ func (tr *turnRunner) checkStallTick(wd *turnStallWatchdog, st *attemptStreamSta
 
 	var stall *turnStallInfo
 	if !wd.wakeDeadline.IsZero() {
-		if wait.scheduled && (wait.scheduledRecurring || now.Before(wait.scheduledDeadline)) {
-			return nil
+		deadline := wd.wakeDeadline
+		if wait.scheduled {
+			if wait.scheduledRecurring {
+				return nil
+			}
+			if schedGrace := wait.scheduledDeadline.Add(wd.cfg.wakeGrace); schedGrace.After(deadline) {
+				deadline = schedGrace
+			}
 		}
-		if !now.Before(wd.wakeDeadline) {
+		if !now.Before(deadline) {
 			stall = &turnStallInfo{toolPending: wait.toolPending, toolName: wait.toolName, afterWake: true, silentFor: now.Sub(wd.lastActivityAt), threshold: wd.cfg.wakeGrace}
 		}
 	} else if wait.scheduled {
@@ -207,6 +213,9 @@ func (tr *turnRunner) checkStallTick(wd *turnStallWatchdog, st *attemptStreamSta
 		}
 		if grace > 0 {
 			deadline := wait.scheduledDeadline.Add(grace)
+			if actDeadline := wd.lastActivityAt.Add(grace); actDeadline.After(deadline) {
+				deadline = actDeadline
+			}
 			if !now.Before(deadline) {
 				threshold := deadline.Sub(wd.lastActivityAt)
 				if threshold < grace {

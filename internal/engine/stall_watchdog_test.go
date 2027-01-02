@@ -817,6 +817,74 @@ func TestStallWatchdogRespectsScheduledWaitAfterModelMoved(t *testing.T) {
 		}
 	})
 
+	t.Run("sleep_mid_timer_preserves_wake_grace_after_due", func(t *testing.T) {
+		t.Parallel()
+		base := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+		now := base
+		wd := newTurnStallWatchdog(turnStallConfig{
+			modelTimeout: 10 * time.Minute, toolTimeout: 30 * time.Minute,
+			wakeGrace: 2 * time.Minute, wakeJump: 60 * time.Second, checkInterval: 15 * time.Second,
+			now: func() time.Time { return now },
+		})
+		st := &attemptStreamState{
+			toolSpans: map[string]*activeToolSpan{"s1": {startedAt: base, modelMoved: true}},
+			toolUses:  map[string]toolUseRecord{"s1": {name: "Run schedule", input: `{"DurationSeconds":2100}`}},
+		}
+		tr := &turnRunner{task: queuedTask{topicID: "t1"}, agent: store.Agent{ID: "antigravity", Adapter: "antigravity"}}
+
+		// Tick cleanly to 10:10, then simulate a 5m laptop sleep jump to 10:15.
+		for step := 1; step <= 40; step++ {
+			now = base.Add(time.Duration(step) * 15 * time.Second)
+			if got := tr.checkStallTick(wd, st, 0); got != nil {
+				t.Fatalf("unexpected stall before sleep at %v: %+v", now.Sub(base), got)
+			}
+		}
+		now = base.Add(15 * time.Minute)
+		if got := tr.checkStallTick(wd, st, 0); got != nil {
+			t.Fatalf("sleep wake detection tick must not stall: %+v", got)
+		}
+		// Advance to 35m00s (due) and 36m45s (inside wakeGrace after due) -> must NOT stall yet.
+		for step := 61; step <= 36*4+3; step++ {
+			now = base.Add(time.Duration(step) * 15 * time.Second)
+			if got := tr.checkStallTick(wd, st, 0); got != nil {
+				t.Fatalf("must preserve wakeGrace after scheduled due time, stalled at %v: %+v", now.Sub(base), got)
+			}
+		}
+		// At 37m00s (35m due + 2m wakeGrace), catch unclosed broken timer.
+		now = base.Add(37 * time.Minute)
+		if got := tr.checkStallTick(wd, st, 0); got == nil || !got.toolPending || !got.afterWake {
+			t.Fatalf("expected afterWake tool stall at 37m, got %+v", got)
+		}
+	})
+
+	t.Run("recent_real_activity_prevents_stall_past_due_plus_grace", func(t *testing.T) {
+		t.Parallel()
+		base := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+		now := base
+		wd := newTurnStallWatchdog(turnStallConfig{
+			modelTimeout: 10 * time.Minute, toolTimeout: 30 * time.Minute,
+			checkInterval: 15 * time.Second, now: func() time.Time { return now },
+		})
+		st := &attemptStreamState{
+			toolSpans: map[string]*activeToolSpan{"s1": {startedAt: base, modelMoved: true}},
+			toolUses:  map[string]toolUseRecord{"s1": {name: "Run schedule", input: `{"DurationSeconds":60}`}},
+		}
+		tr := &turnRunner{task: queuedTask{topicID: "t1"}, agent: store.Agent{ID: "antigravity", Adapter: "antigravity"}}
+
+		// Real model activity arrives at 10m45s (just before 1m due + 10m grace).
+		now = base.Add(10*time.Minute + 45*time.Second)
+		wd.onEvent(true)
+		now = base.Add(11 * time.Minute) // only 15s since real activity
+		if got := tr.checkStallTick(wd, st, 0); got != nil {
+			t.Fatalf("must not stall 15s after real activity, got %+v", got)
+		}
+		// Stalls only once a full grace window elapses after the last real activity.
+		now = base.Add(20*time.Minute + 45*time.Second)
+		if got := tr.checkStallTick(wd, st, 0); got == nil || !got.toolPending {
+			t.Fatalf("expected stall 10m after last real activity, got %+v", got)
+		}
+	})
+
 	t.Run("cron_schedule_never_stalls", func(t *testing.T) {
 		t.Parallel()
 		base := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)

@@ -70,11 +70,11 @@ func TestTopicWakeCLIRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected status output: %q", out.String())
 	}
 
-	// 3. Replace using --at HH:MM and stdin prompt.
+	// 3. Replace using --at HH:MM and stdin prompt (explicit empty --to avoids inheriting host CLOWDER_AGENT_ID).
 	futureAt := time.Now().Add(2 * time.Hour).Format("15:04")
 	out.Reset()
 	if err := runTopicCLI([]string{
-		"wake", "--api", ts.URL, "--topic", tp.ID, "--at", futureAt, "-",
+		"wake", "--api", ts.URL, "--topic", tp.ID, "--to", "", "--at", futureAt, "-",
 	}, "", strings.NewReader("从 stdin 读取的巡检提示\n"), &out); err != nil {
 		t.Fatalf("topic wake --at: %v", err)
 	}

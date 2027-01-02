@@ -161,8 +161,9 @@ func (e *Engine) armTopicWakeTimer(w TopicWake) {
 		prev.timer.Stop()
 	}
 	topicID, wakeID := w.TopicID, w.ID
+	stopEpoch := e.slotCoord.topicStopEpoch[topicID]
 	timer := time.AfterFunc(delay, func() {
-		e.fireTopicWake(topicID, wakeID)
+		e.fireTopicWake(topicID, wakeID, stopEpoch)
 	})
 	e.topicWake.timers[topicID] = topicWakeTimerEntry{
 		id:     wakeID,
@@ -381,7 +382,7 @@ func (e *Engine) ResumeTopicWakes(ctx context.Context) int {
 	return len(toArm)
 }
 
-func (e *Engine) fireTopicWake(topicID, wakeID string) {
+func (e *Engine) fireTopicWake(topicID, wakeID string, stopEpoch uint64) {
 	if !e.startTask() {
 		return
 	}
@@ -413,42 +414,46 @@ func (e *Engine) fireTopicWake(topicID, wakeID string) {
 	}
 	e.mu.Unlock()
 
+	if e.topicDrainStopped(topicID, stopEpoch) {
+		return
+	}
 	tp, err := e.store.GetTopic(ctx, topicID)
 	if err != nil || tp.Archived {
 		return
 	}
-	loc := e.resolvedLocale(ctx)
-	targetID := strings.TrimSpace(w.AgentID)
-	var ag store.Agent
-	if targetID != "" {
-		if resolved, aErr := e.getResolvedAgent(ctx, targetID); aErr == nil && resolved.IsCallable() && !resolved.QuotaExhausted {
-			ag = resolved
-		} else {
-			targetID = ""
+
+	// Enforce the same 2-minute missed-run policy while running (e.g. after laptop sleep)
+	// as ResumeTopicWakes enforces on startup (ADR 015).
+	if e.topicWakeNow().UTC().Sub(w.WakeAt) > topicWakeMissedGrace {
+		applog.Warn("engine", "topic_wake.skipped_missed", "topic", applog.ShortID(topicID), "wakeAt", w.WakeAt.Format(time.RFC3339))
+		if tp.Status == store.TopicIdle && isTopicWakeStatusNote(tp.StatusNote) {
+			if updated, uErr := e.store.UpdateTopicStatus(ctx, topicID, store.TopicIdle, "", ""); uErr == nil {
+				e.publishTopicUpdated(updated)
+			}
 		}
-	}
-	if targetID == "" {
-		agents, aErr := e.listResolvedAgents(ctx)
-		if aErr != nil {
-			return
-		}
-		history, _ := e.store.ListRoutingHistory(ctx, topicID)
-		targets := ResolveExplicitOrFallbackRouting("", tp, agents, history, true).TargetAgentIDs
-		if len(targets) == 0 {
-			applog.Warn("engine", "topic_wake.no_target", "topic", applog.ShortID(topicID))
-			return
-		}
-		resolved, aErr := e.getResolvedAgent(ctx, targets[0])
-		if aErr != nil || !resolved.IsCallable() || resolved.QuotaExhausted {
-			return
-		}
-		ag = resolved
+		return
 	}
 
+	loc := e.resolvedLocale(ctx)
 	senderName := i18n.Pick(loc, "定时唤醒", "Scheduled Wake")
 	routingNote := i18n.Pick(loc, "话题定时唤醒", "Topic wake")
 	header := i18n.Pick(loc, "[定时唤醒]", "[Scheduled Wake]")
 	content := header + "\n" + w.Prompt
+
+	ag, unavailableReason := e.resolveTopicWakeTarget(ctx, tp, strings.TrimSpace(w.AgentID), loc)
+	if e.topicDrainStopped(topicID, stopEpoch) {
+		return
+	}
+	if freshTP, fErr := e.store.GetTopic(ctx, topicID); fErr != nil || freshTP.Archived {
+		return
+	} else {
+		tp = freshTP
+	}
+	if unavailableReason != "" {
+		applog.Warn("engine", "topic_wake.target_unavailable", "topic", applog.ShortID(topicID), "agent", strings.TrimSpace(w.AgentID), "reason", unavailableReason)
+		_, _ = e.postUnclaimedReturn(ctx, tp, senderName, content, joinNotes(routingNote, unavailableReason))
+		return
+	}
 
 	applog.Info("engine", "topic_wake.fired", "topic", applog.ShortID(topicID), "agent", ag.ID)
 	if ok, _ := e.tryLiveSteerSystemNotice(ctx, systemLiveSteerInput{
@@ -462,7 +467,18 @@ func (e *Engine) fireTopicWake(topicID, wakeID string) {
 	}); ok {
 		return
 	}
-	if _, _, err := e.store.EnqueueTopicEntry(ctx, store.QueueEntry{
+
+	mu := e.topicDrainLock(topicID)
+	mu.Lock()
+	if e.topicDrainStopped(topicID, stopEpoch) {
+		mu.Unlock()
+		return
+	}
+	if freshTP, fErr := e.store.GetTopic(ctx, topicID); fErr != nil || freshTP.Archived {
+		mu.Unlock()
+		return
+	}
+	_, _, enqErr := e.store.EnqueueTopicEntry(ctx, store.QueueEntry{
 		TopicID:        topicID,
 		SourceType:     store.QueueSourceSystem,
 		SenderName:     senderName,
@@ -470,10 +486,49 @@ func (e *Engine) fireTopicWake(topicID, wakeID string) {
 		PendingTargets: []string{ag.ID},
 		Mode:           string(ModeExecute),
 		RoutingNote:    routingNote,
-	}); err != nil {
-		applog.Warn("engine", "topic_wake.enqueue_failed", "topic", applog.ShortID(topicID), "err", err)
+	})
+	mu.Unlock()
+	if enqErr != nil {
+		applog.Warn("engine", "topic_wake.enqueue_failed", "topic", applog.ShortID(topicID), "err", enqErr)
 		return
 	}
 	e.publishQueueUpdated(topicID)
-	e.tryDrainTopic(topicID)
+	if !e.topicDrainStopped(topicID, stopEpoch) {
+		e.tryDrainTopic(topicID)
+	}
+}
+
+// resolveTopicWakeTarget resolves the target agent for a topic wake.
+// An explicit agentID is strictly honored and never reassigned to another agent;
+// default routing runs only when no agentID was specified.
+func (e *Engine) resolveTopicWakeTarget(ctx context.Context, tp store.Topic, explicitAgentID string, loc i18n.Locale) (store.Agent, string) {
+	if explicitAgentID != "" {
+		ag, err := e.getResolvedAgent(ctx, explicitAgentID)
+		if err != nil || !ag.IsCallable() || ag.QuotaExhausted {
+			reason := i18n.Pick(loc, "指定成员不可用，已跳过自动唤醒", "Specified member unavailable; auto-wake skipped")
+			if err == nil && ag.QuotaExhausted {
+				reason = quotaSkipWakeNote([]store.Agent{ag}, loc)
+			}
+			return store.Agent{}, reason
+		}
+		return ag, ""
+	}
+	agents, err := e.listResolvedAgents(ctx)
+	if err != nil {
+		return store.Agent{}, i18n.Pick(loc, "接收成员不可用，已跳过自动唤醒", "Recipient unavailable; auto-wake skipped")
+	}
+	history, _ := e.store.ListRoutingHistory(ctx, tp.ID)
+	targets := ResolveExplicitOrFallbackRouting("", tp, agents, history, true).TargetAgentIDs
+	if len(targets) == 0 {
+		return store.Agent{}, i18n.Pick(loc, "当前无可用成员，已跳过自动唤醒", "No available member; auto-wake skipped")
+	}
+	ag, err := e.getResolvedAgent(ctx, targets[0])
+	if err != nil || !ag.IsCallable() || ag.QuotaExhausted {
+		reason := i18n.Pick(loc, "接收成员不可用，已跳过自动唤醒", "Recipient unavailable; auto-wake skipped")
+		if err == nil && ag.QuotaExhausted {
+			reason = quotaSkipWakeNote([]store.Agent{ag}, loc)
+		}
+		return store.Agent{}, reason
+	}
+	return ag, ""
 }
