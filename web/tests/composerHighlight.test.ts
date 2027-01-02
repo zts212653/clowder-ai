@@ -326,13 +326,14 @@ test("tokenizeComposerHighlights: folds known cat emotes immediately while ignor
   assert.equal(editingInside.some((s) => s.kind === "emote"), false);
 });
 
-test("pickRsiBoard prefers newest rsi-radar HTML, falls back to newest HTML, else null", () => {
+test("pickRsiBoard picks newest rsi-radar-* HTML only, else null", () => {
   const w = (id: string, slug: string, kind: Work["kind"], updatedAt: string): Work =>
     ({ id, slug, title: id, kind, latestVersion: 1, versions: [], createdAt: updatedAt, updatedAt });
   assert.equal(pickRsiBoard([w("doc", "rsi-radar-doc", "doc", "2026-12-04T00:00:00Z")]), null);
   const olderRadar = w("r1", "rsi-radar-main", "html", "2026-12-01T00:00:00Z");
   const newerRadar = w("r2", "rsi-radar-v2", "html", "2026-12-02T00:00:00Z");
   const newestHtml = w("h1", "other-board", "html", "2026-12-03T00:00:00Z");
-  assert.equal(pickRsiBoard([newestHtml, olderRadar, newerRadar])?.id, "r2");
-  assert.equal(pickRsiBoard([newestHtml, w("d1", "notes", "doc", "2026-12-04T00:00:00Z")])?.id, "h1");
+  const nearPrefix = w("h2", "rsi-radarfoo", "html", "2026-12-05T00:00:00Z");
+  assert.equal(pickRsiBoard([nearPrefix, newestHtml, olderRadar, newerRadar])?.id, "r2");
+  assert.equal(pickRsiBoard([nearPrefix, newestHtml, w("d1", "notes", "doc", "2026-12-04T00:00:00Z")]), null);
 });
