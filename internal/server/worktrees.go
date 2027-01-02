@@ -230,13 +230,17 @@ type worktreeAttrBucket struct {
 	topicTitle      string
 	topicHasWorking bool
 	isCurrent       bool
+	inUse           bool // A live agent is mounted on it or touched it this turn, whoever owns it.
 	workingActs     []string
 }
+
+// A glance (reading a diff, listing a folder) takes a call or two; working in a worktree takes more.
+// Creating one counts as work right away.
+const minWorktreeUses = 3
 
 func attributeWorktreeSignals(
 	rawList []parsedWorktree,
 	canonByIdx []string,
-	mainWT parsedWorktree,
 	signals []engine.WorktreeAgentSignal,
 	currentTopicID string,
 	canonCache map[string]string,
@@ -245,82 +249,74 @@ func attributeWorktreeSignals(
 	for i := range buckets {
 		buckets[i].seenAgent = map[string]int{}
 	}
-	if len(signals) == 0 {
-		return buckets
-	}
-	if canonCache == nil {
-		canonCache = map[string]string{}
-	}
-	mainDirName := filepath.Base(mainWT.Path)
-
-	for _, sig := range signals {
-		targetIdx := matchSignalToWorktree(rawList, canonByIdx, mainWT.Branch, mainDirName, sig, canonCache)
-		if targetIdx < 0 {
-			continue
-		}
-		mergeSignalIntoWorktreeBucket(&buckets[targetIdx], sig, currentTopicID)
-	}
-	return buckets
-}
-
-func matchSignalToWorktree(
-	rawList []parsedWorktree,
-	canonByIdx []string,
-	mainBranch, mainDirName string,
-	sig engine.WorktreeAgentSignal,
-	canonCache map[string]string,
-) int {
-	matchPath := func(candidate string, allowMain bool) int {
-		c := canonicalPathCached(candidate, canonCache)
-		if c == "" {
-			return -1
-		}
-		bestIdx, bestLen := -1, -1
-		for i, wtCanon := range canonByIdx {
-			if (!allowMain && rawList[i].IsMain) || wtCanon == "" {
-				continue
-			}
-			if isPathWithin(c, wtCanon) && len(wtCanon) > bestLen {
-				bestIdx, bestLen = i, len(wtCanon)
-			}
-		}
-		return bestIdx
-	}
-
-	// 1. Prefer most recent path matching any derived worktree.
-	for p := len(sig.Paths) - 1; p >= 0; p-- {
-		if idx := matchPath(sig.Paths[p], false); idx >= 0 {
+	matched := map[string]int{}
+	// match returns the innermost worktree holding path, or -1.
+	match := func(path string) int {
+		if idx, ok := matched[path]; ok {
 			return idx
 		}
-	}
-	// 2. Secondary fallback: explicit dir name or branch name mentioned in agent output.
-	for h := len(sig.TextHints) - 1; h >= 0; h-- {
-		txt := sig.TextHints[h]
-		if txt == "" {
-			continue
-		}
-		for i, w := range rawList {
-			if w.IsMain {
-				continue
-			}
-			dirBase := filepath.Base(w.Path)
-			if dirBase != "" && dirBase != mainDirName && len(dirBase) >= 4 && strings.Contains(txt, dirBase) {
-				return i
-			}
-			if !w.Detached && w.Branch != "" && len(w.Branch) >= 4 && w.Branch != mainBranch && strings.Contains(txt, w.Branch) {
-				return i
+		best := -1
+		if c := canonicalPathCached(path, canonCache); c != "" {
+			for i, root := range canonByIdx {
+				if root != "" && isPathWithin(c, root) && (best < 0 || len(root) > len(canonByIdx[best])) {
+					best = i
+				}
 			}
 		}
+		matched[path] = best
+		return best
 	}
-	// 3. If actively working and no derived worktree matched, attribute to main worktree.
-	if sig.Working {
-		for p := len(sig.Paths) - 1; p >= 0; p-- {
-			if idx := matchPath(sig.Paths[p], true); idx >= 0 {
-				return idx
+	// Uses add up per topic, so a teammate's single look lands where the topic already works.
+	topicUses := map[string][]int{}
+	lastUse := make([][]int, len(signals))
+	for n, sig := range signals {
+		if sig.Working {
+			for _, p := range slices.Concat(sig.Roots, sig.Paths) {
+				if i := match(p); i >= 0 {
+					buckets[i].inUse = true
+				}
+			}
+		}
+		if topicUses[sig.TopicID] == nil {
+			topicUses[sig.TopicID] = make([]int, len(rawList))
+		}
+		lastUse[n] = make([]int, len(rawList))
+		for at, use := range sig.Uses {
+			hits := map[int]int{}
+			for _, p := range use.Paths {
+				hits[match(p)] = 1
+			}
+			for _, p := range use.Created {
+				hits[match(p)] = minWorktreeUses
+			}
+			for i, weight := range hits {
+				if i >= 0 && !rawList[i].IsMain {
+					topicUses[sig.TopicID][i] += weight
+					lastUse[n][i] = at + 1
+				}
 			}
 		}
 	}
-	return -1
+	for n, sig := range signals {
+		// Home is the worktree this agent last used, among those its topic really works in.
+		home := -1
+		for i, at := range lastUse[n] {
+			if at > 0 && topicUses[sig.TopicID][i] >= minWorktreeUses && (home < 0 || at > lastUse[n][home]) {
+				home = i
+			}
+		}
+		if home < 0 && sig.Working {
+			for _, root := range sig.Roots {
+				if home = match(root); home >= 0 {
+					break
+				}
+			}
+		}
+		if home >= 0 {
+			mergeSignalIntoWorktreeBucket(&buckets[home], sig, currentTopicID)
+		}
+	}
+	return buckets
 }
 
 func mergeSignalIntoWorktreeBucket(b *worktreeAttrBucket, sig engine.WorktreeAgentSignal, currentTopicID string) {
@@ -384,7 +380,7 @@ func buildWorktreeEntryView(
 		return agents[a].DisplayName < agents[c].DisplayName
 	})
 
-	hasWorking := len(b.workingActs) > 0
+	hasWorking := len(b.workingActs) > 0 || b.inUse
 	activity := ""
 	if len(b.workingActs) == 1 {
 		activity = b.workingActs[0]
@@ -403,6 +399,9 @@ func buildWorktreeEntryView(
 		removable               bool
 		status                  *storage.WorktreeStatus
 	)
+	if summary && hasWorking {
+		lifecycle = "working" // Lets an open popover drop its stale removable state.
+	}
 	if !summary || w.IsMain {
 		if storageScan {
 			status = &storage.WorktreeStatus{}

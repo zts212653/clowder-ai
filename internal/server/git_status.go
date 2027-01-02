@@ -404,7 +404,7 @@ func (s *Server) inspectTopicGitRepos(ctx context.Context, tp store.Topic, scope
 			if !mainWT.Detached {
 				mainBranch = mainWT.Branch
 			}
-			buckets := attributeWorktreeSignals(dr.list, canonByIdx, mainWT, signals, tp.ID, canonCache)
+			buckets := attributeWorktreeSignals(dr.list, canonByIdx, signals, tp.ID, canonCache)
 			for i, w := range dr.list {
 				if w.Prunable || w.Path == "" || canonByIdx[i] == "" || seenPath[canonByIdx[i]] {
 					continue

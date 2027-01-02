@@ -231,7 +231,7 @@ func (inspection repoInspection) views(ctx context.Context, currentTopicID strin
 				}
 			}
 		}
-		buckets := attributeWorktreeSignals(rawList, canonByIdx, mainWT, signals, currentTopicID, canonCache)
+		buckets := attributeWorktreeSignals(rawList, canonByIdx, signals, currentTopicID, canonCache)
 		entries := make([]worktreeEntryView, len(rawList))
 		runWorktreeWorkers(ctx, len(rawList), func(i int) {
 			w := rawList[i]

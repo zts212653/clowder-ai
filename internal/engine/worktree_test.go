@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/meow-club/clowder-ai-air/internal/procutil"
@@ -72,7 +74,7 @@ func TestExtractPathsFromToolInput(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := extractPathsFromToolInput("Bash", tc.raw, cwd)
+			got, _ := extractPathsFromToolInput(tc.raw, cwd)
 			found := false
 			for _, p := range got {
 				if p == tc.want {
@@ -84,6 +86,36 @@ func TestExtractPathsFromToolInput(t *testing.T) {
 				t.Fatalf("expected %q in %v", tc.want, got)
 			}
 		})
+	}
+}
+
+func TestCreatedWorktreesNeedARealCommand(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cwd, wt := filepath.Join(root, "repo"), filepath.Join(root, "wt")
+	nested := filepath.Join(cwd, ".worktrees", "x")
+	for cmd, want := range map[string]string{
+		`git worktree add ../wt -b fix/x main`:                                      wt,
+		`git fetch -q; git worktree add --detach ../wt`:                             wt,
+		`git worktree add -f -b fix/x "../wt" main`:                                 wt,
+		`/bin/zsh -lc 'git worktree add ../wt'`:                                     wt,
+		`git worktree add ./.worktrees/x x`:                                         nested,
+		`git worktree add .worktrees/x x`:                                           nested,
+		`git -C ../other worktree add wt`:                                           filepath.Join(root, "other", "wt"),
+		`git -C "` + filepath.Join(root, "b", "repo") + `" worktree add ../wt -b x`: filepath.Join(root, "b", "wt"),
+		`echo 'git worktree add ../wt'`:                                             "",
+		`grep -rn "git worktree add ../wt" docs`:                                    "",
+		`git worktree remove ../wt`:                                                 "",
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		paths, created := extractPathsFromToolInput(string(raw), cwd)
+		if got := strings.Join(created, ","); got != want {
+			t.Errorf("%s: created %q, want %q", cmd, got, want)
+		}
+		// What a turn created must also count as touched, or cleanup could remove it mid-turn.
+		if want != "" && !slices.Contains(paths, want) {
+			t.Errorf("%s: %q missing from touched paths %v", cmd, want, paths)
+		}
 	}
 }
 
