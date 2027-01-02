@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -670,6 +671,43 @@ func TestRoomJoinSeqBlocksPreJoinHistoryPreservingOfflineSync(t *testing.T) {
 	if gotC := syncMsgs(idC); len(gotC) != 1 || gotC[0].Seq != 2 {
 		t.Fatalf("new member C should receive post-join seq=2, got %+v", gotC)
 	}
+}
+
+func TestRoomListKeepsMembershipSnapshotAcrossRecreation(t *testing.T) {
+	t.Parallel()
+	rs, err := OpenRoomStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs.Close()
+
+	ctx := t.Context()
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 16 {
+			if _, err := rs.CreateRoom(ctx, "same", "alice", "pub"); err != nil {
+				t.Error(err)
+				return
+			}
+			if _, _, _, err := rs.LeaveRoom(ctx, "same", "alice"); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	for range 32 {
+		rooms, err := rs.ListRoomsForDevice(ctx, "alice")
+		if err != nil {
+			t.Error(err)
+			break
+		}
+		for _, room := range rooms {
+			if len(room.Members) != 1 || room.Members[0].DeviceID != "alice" {
+				t.Errorf("room summary and membership disagree: %+v", room)
+			}
+		}
+	}
+	wg.Wait()
 }
 
 func TestRoomStoreSynchronousNormalAndProtoUpdateMonotonic(t *testing.T) {

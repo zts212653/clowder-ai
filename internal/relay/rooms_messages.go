@@ -31,9 +31,6 @@ func (rs *RoomStore) AppendMessage(ctx context.Context, roomID, senderDeviceID, 
 		epoch = 1
 	}
 
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-
 	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {
 		return RoomMessageRecord{}, nil, false, err
@@ -179,9 +176,6 @@ func (rs *RoomStore) SyncMessages(ctx context.Context, roomID, requesterDeviceID
 		limit = 200
 	}
 
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-
 	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, nil, "", err
@@ -243,9 +237,6 @@ func (rs *RoomStore) AckMessages(ctx context.Context, roomID, requesterDeviceID 
 	if seq < 0 {
 		seq = 0
 	}
-
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
 
 	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {

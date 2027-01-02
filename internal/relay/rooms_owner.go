@@ -50,10 +50,13 @@ func (rs *RoomStore) LeaveRoom(ctx context.Context, roomID, deviceID string) (re
 	if err := validateRoomID(roomID); err != nil {
 		return nil, "", false, err
 	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-
-	tx, err := rs.db.BeginTx(ctx, nil)
+	// Keep the connection through RemoveAll: a new room can reuse the same ID.
+	conn, err := rs.db.Conn(ctx)
+	if err != nil {
+		return nil, "", false, err
+	}
+	defer conn.Close()
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, "", false, err
 	}
@@ -110,9 +113,6 @@ func (rs *RoomStore) RemoveMember(ctx context.Context, roomID, actorDeviceID, ta
 		return nil, "", ErrRoomCannotRemoveSelf
 	}
 
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-
 	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, "", err
@@ -159,9 +159,6 @@ func (rs *RoomStore) TransferOwner(ctx context.Context, roomID, actorDeviceID, t
 	if targetDeviceID == "" {
 		return "", nil, ErrRoomMemberNotFound
 	}
-
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
 
 	tx, err := rs.db.BeginTx(ctx, nil)
 	if err != nil {
