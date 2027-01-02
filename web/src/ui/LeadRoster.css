@@ -15,7 +15,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
+  height: 28px;
   padding: 0 6px 0 4px;
   border-radius: var(--r-sm);
   color: var(--ink-strong);
@@ -327,7 +327,7 @@
 }
 
 .lead-pill:hover {
-  background: var(--selected);
+  background: var(--hover);
 }
 
 .lead-pill-name {
@@ -368,45 +368,51 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
+  height: 28px;
   min-width: 0;
   padding: 0 8px 0 6px;
   border-radius: var(--r-sm);
   color: inherit;
   font: inherit;
   font-size: var(--text-md);
+  font-weight: 500;
   cursor: pointer;
-  transition: background 120ms ease;
+  transition: background 120ms ease, color 120ms ease;
 }
 
-/* Darker than the pill around it: this part is a button of its own. */
 .lead-pick-wrap > .lead-pick:is(:hover, [aria-expanded="true"]) {
-  background: var(--selected-strong);
+  background: var(--selected);
   color: var(--ink-strong);
 }
 
-/* As wide as a face, so the label sits over the names below. */
 .lead-equal-ico {
   display: inline-flex;
+  align-items: center;
   justify-content: center;
-  width: 18px;
   color: var(--ink-3);
+  flex-shrink: 0;
 }
 
-/* Its edges line up with the button's, and so do the faces and names inside. */
+.lead-pick-chev {
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+/* Right-aligned .custom-pop identity menu so wide menus expand cleanly into open space without clipping right edges. */
 .custom-pop.lead-pick-menu {
   top: calc(100% + 6px);
-  left: 0;
-  min-width: 100%;
-  max-height: min(326px, 60vh);
-  padding: 2px;
+  right: 0;
+  left: auto;
+  width: 276px;
+  max-width: min(296px, calc(100vw - 16px));
+  max-height: min(356px, 60vh);
+  padding: 6px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   color: var(--ink);
 }
 
-/* Opening upwards it grows leftwards, so a long name never runs off the page. */
 .custom-pop.lead-pick-menu.is-up {
   top: auto;
   right: 0;
@@ -414,20 +420,47 @@
   left: auto;
 }
 
-.lead-pick-menu .lead-pick {
-  padding: 0 6px 0 4px;
+.lead-pick-sec {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.lead-pick-menu .lead-pick:hover {
-  background: var(--hover);
+.lead-pick-item {
+  min-height: 32px;
 }
 
-.lead-pick-menu .lead-pill-name {
+.lead-pick-item .custom-pop-label {
+  color: var(--ink-strong);
+}
+
+.lead-pick-item .custom-pop-meta {
+  font-size: var(--text-xs);
   max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.lead-pick-menu .is-quota-exhausted > :first-child {
+.lead-pick-item.is-quota-exhausted > :first-child {
   opacity: 0.56;
+}
+
+.lead-pick-reset .custom-pop-label {
+  color: var(--ink-2);
+}
+
+.lead-pick-reset:hover .custom-pop-label {
+  color: var(--ink-strong);
+}
+
+.lead-pick-reset-ico {
+  width: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+  flex-shrink: 0;
 }
 
 @container chat-topbar (max-width: 720px) {
@@ -441,12 +474,8 @@
     gap: 4px;
   }
 
-  :is(.lead-pill, .lead-pick-wrap > .lead-pick) > .lead-pill-name {
+  :is(.lead-pill, .lead-pick-wrap > .lead-pick) > :is(.lead-pill-name, .lead-pick-chev) {
     display: none;
-  }
-
-  .lead-pick-menu .lead-pill-name {
-    max-width: 72px;
   }
 }
 

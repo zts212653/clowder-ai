@@ -1,8 +1,8 @@
-import { Compass, Infinity as InfinityIcon, RefreshCw, X } from "lucide-react";
+import { ChevronDown, Compass, Infinity as InfinityIcon, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { isAgentReady, type Agent } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { AVATAR_SIZE, AgentAvatar } from "./AgentAvatar";
+import { AVATAR_SIZE, AgentAvatar, resolveFormattedAgentRuntime } from "./AgentAvatar";
 import { EndlessGoalPopover, FreshLoopPopover } from "./LeadRosterEndless";
 import "./LeadRoster.css";
 
@@ -305,6 +305,8 @@ function LeadSelectedPill({
       {picker ? (
         <LeadPicker
           {...picker}
+          hasLead
+          onClearLead={onClearLead}
           label={L(`统筹：${leadAgent.displayName}，换一只猫`, `Lead: ${leadAgent.displayName}. Choose another`)}
         >
           {identity}
@@ -324,20 +326,33 @@ interface LeadPickerProps {
   open: boolean;
   popUp: boolean;
   busy: boolean;
+  hasLead?: boolean;
   onToggle: () => void;
   onPick: (agentId: string) => void;
+  onClearLead?: () => void;
 }
 
-/** The Lead stays put; the others hang in a menu of their own, as wide as the button and face under face. */
-function LeadPicker({ children, label, candidates, open, popUp, busy, onToggle, onPick }: LeadPickerProps) {
+/** Trigger stays put; candidates open in a standard .custom-pop identity menu with right-aligned model hints. */
+function LeadPicker({
+  children,
+  label,
+  candidates,
+  open,
+  popUp,
+  busy,
+  hasLead,
+  onToggle,
+  onPick,
+  onClearLead,
+}: LeadPickerProps) {
   const { L } = useI18n();
   // Opening upwards: a long draft pushes the button towards the top, so stop at the edge of the page.
   const fitAbove = useCallback(
-    (menu: HTMLSpanElement | null) => {
+    (menu: HTMLDivElement | null) => {
       const page = popUp ? menu?.closest("section") : null;
       if (!menu || !page) return;
       const room = menu.getBoundingClientRect().bottom - page.getBoundingClientRect().top - 8;
-      menu.style.maxHeight = `min(326px, 60vh, ${room}px)`;
+      menu.style.maxHeight = `min(356px, 60vh, ${room}px)`;
     },
     [popUp],
   );
@@ -345,32 +360,64 @@ function LeadPicker({ children, label, candidates, open, popUp, busy, onToggle, 
     <span className="lead-pick-wrap">
       <button type="button" className="lead-pick" aria-expanded={open} aria-label={label} onClick={onToggle}>
         {children}
+        <ChevronDown className="lead-pick-chev" size={12} aria-hidden="true" />
       </button>
       {open && (
-        <span className={`custom-pop lead-pick-menu${popUp ? " is-up" : ""}`} ref={fitAbove}>
+        <div
+          className={`custom-pop lead-pick-menu${popUp ? " is-up" : ""}`}
+          role="menu"
+          aria-label={hasLead ? L("切换统筹", "Switch Lead") : L("设为本话题统筹", "Choose Topic Lead")}
+          ref={fitAbove}
+        >
+          <div className="custom-pop-sec lead-pick-sec">
+            <span>{hasLead ? L("切换统筹", "Switch Lead") : L("设为本话题统筹", "Choose Topic Lead")}</span>
+            <span>{L("模型", "Model")}</span>
+          </div>
           {candidates.map((a) => {
             const quotaHint = a.quotaExhausted
               ? a.quotaExhaustedReason || L("额度已耗尽", "Quota exhausted")
               : "";
+            const runtime = resolveFormattedAgentRuntime(a);
+            const modelMeta = runtime.modelShortLabel || runtime.harnessLabel || a.adapter;
             const baseTitle = L(`设 ${a.displayName} 为本话题统筹`, `Set ${a.displayName} as Topic Lead`);
-            const title = quotaHint ? `${baseTitle} · ${quotaHint}` : baseTitle;
+            const titleParts = [baseTitle, runtime.fullText, quotaHint].filter(Boolean);
+            const title = titleParts.join(" · ");
             return (
               <button
                 key={a.id}
                 type="button"
+                role="menuitem"
                 disabled={busy}
-                className={`lead-pick${quotaHint ? " is-quota-exhausted" : ""}`}
+                className={`custom-pop-item lead-pick-item${quotaHint ? " is-quota-exhausted" : ""}`}
                 title={title}
                 aria-label={title}
                 onClick={() => onPick(a.id)}
               >
-                <AgentAvatar agent={a} size={AVATAR_SIZE.compact} />
-                <span className="lead-pill-name">{a.displayName}</span>
-                {quotaHint && <span className="lead-quota-dot" />}
+                <AgentAvatar agent={a} size={AVATAR_SIZE.control} />
+                <span className="custom-pop-label">{a.displayName}</span>
+                {quotaHint && <span className="lead-quota-dot" aria-hidden="true" />}
+                {modelMeta && <span className="custom-pop-meta">{modelMeta}</span>}
               </button>
             );
           })}
-        </span>
+          {hasLead && onClearLead && (
+            <>
+              <div className="custom-pop-div" />
+              <button
+                type="button"
+                role="menuitem"
+                disabled={busy}
+                className="custom-pop-item lead-pick-item lead-pick-reset"
+                onClick={onClearLead}
+              >
+                <span className="lead-pick-reset-ico" aria-hidden="true">
+                  <Compass size={14} />
+                </span>
+                <span className="custom-pop-label">{L("恢复全员平等", "All members equal")}</span>
+              </button>
+            </>
+          )}
+        </div>
       )}
     </span>
   );
