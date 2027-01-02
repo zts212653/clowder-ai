@@ -206,7 +206,7 @@ func (rs *RoomStore) putRoomFileWithQuota(
 		abortUpload()
 		return RoomFileMeta{}, ErrRoomSingleMemberUpload
 	}
-	blobSeq := rs.nextBlobSeq.Add(1)
+	blobSeq := rs.allocBlobSeq()
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO room_files (file_id, room_id, uploader_device_id, size_bytes, sha256, blob_seq, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		meta.FileID, meta.RoomID, meta.UploaderDeviceID, meta.SizeBytes, meta.SHA256, blobSeq, meta.CreatedAt, meta.ExpiresAt,

@@ -36,21 +36,11 @@ type Hub struct {
 	webhooks            *webhookStore
 	rooms               *RoomStore
 	telemetry           *TelemetryStore
-	telemetryLimit      *rateCounterLimiter
 	telemetryAdminToken string
-	telemetryAuthLimit  *rateCounterLimiter
 	community           *CommunityStore
-	communityLimit      *rateCounterLimiter
-
-	roomCreateIPLimit    *rateCounterLimiter
-	roomCreateDevLimit   *rateCounterLimiter
-	roomMsgDevLimit      *rateCounterLimiter
-	fileUploadCountLimit *rateCounterLimiter
-	fileUploadBytesLimit *rateCounterLimiter
-	webhookIPLimit       *rateCounterLimiter
-	webhookTokenLimit    *rateCounterLimiter
-	fanout               *peerFanoutGuard
-	conns                *connLimiter
+	limits              *hubRateLimits
+	fanout              *peerFanoutGuard
+	conns               *connLimiter
 
 	roomReplayMu sync.Mutex
 	roomReplays  map[string]time.Time
@@ -110,33 +100,24 @@ type hubSession struct {
 // NewHub creates a stateless blind relay hub. webFS may be nil in headless tests.
 func NewHub(token string, webFS fs.FS, version string) *Hub {
 	return &Hub{
-		token:                strings.TrimSpace(token),
-		webFS:                webFS,
-		version:              version,
-		startedAt:            time.Now(),
-		offlineGrace:         defaultOfflineGrace,
-		daemons:              make(map[string]*hubDaemon),
-		clients:              make(map[*hubClient]struct{}),
-		clientWatchers:       make(map[string]map[*hubClient]struct{}),
-		daemonWatchers:       make(map[string]map[*hubDaemon]struct{}),
-		sessions:             make(map[string]*hubSession),
-		offlineTimers:        make(map[string]*time.Timer),
-		invites:              newBlindInviteStore(),
-		mailbox:              newPeerMailboxStore(),
-		webhooks:             newWebhookStore(),
-		roomReplays:          make(map[string]time.Time),
-		telemetryLimit:       newRateCounterLimiter(telemetryRateMaxPerIP, telemetryRateWindow),
-		telemetryAuthLimit:   newRateCounterLimiter(telemetryAuthRateMaxPerIP, telemetryAuthRateWindow),
-		communityLimit:       newRateCounterLimiter(communityWriteRateMax, communityWriteRateWindow),
-		roomCreateIPLimit:    newRateCounterLimiter(DefaultRoomCreateMaxPerIPHour, time.Hour),
-		roomCreateDevLimit:   newRateCounterLimiter(DefaultRoomCreateMaxPerDevHour, time.Hour),
-		roomMsgDevLimit:      newRateCounterLimiter(DefaultRoomMsgMaxPerDevMin, time.Minute),
-		fileUploadCountLimit: newRateCounterLimiter(DefaultFileUploadMaxPerIPMin, time.Minute),
-		fileUploadBytesLimit: newRateCounterLimiter(DefaultFileUploadBytesPerIPDay, 24*time.Hour),
-		webhookIPLimit:       newRateCounterLimiter(DefaultWebhookIngestPerIPMin, time.Minute),
-		webhookTokenLimit:    newRateCounterLimiter(DefaultWebhookIngestPerTokenMin, time.Minute),
-		fanout:               newPeerFanoutGuard(),
-		conns:                &connLimiter{perIP: make(map[string]int), maxPerIP: DefaultMaxConnsPerIP, maxTotal: maxRelayConns},
+		token:          strings.TrimSpace(token),
+		webFS:          webFS,
+		version:        version,
+		startedAt:      time.Now(),
+		offlineGrace:   defaultOfflineGrace,
+		daemons:        make(map[string]*hubDaemon),
+		clients:        make(map[*hubClient]struct{}),
+		clientWatchers: make(map[string]map[*hubClient]struct{}),
+		daemonWatchers: make(map[string]map[*hubDaemon]struct{}),
+		sessions:       make(map[string]*hubSession),
+		offlineTimers:  make(map[string]*time.Timer),
+		invites:        newBlindInviteStore(),
+		mailbox:        newPeerMailboxStore(),
+		webhooks:       newWebhookStore(),
+		roomReplays:    make(map[string]time.Time),
+		limits:         newHubRateLimits(),
+		fanout:         newPeerFanoutGuard(),
+		conns:          &connLimiter{perIP: make(map[string]int), maxPerIP: DefaultMaxConnsPerIP, maxTotal: maxRelayConns},
 	}
 }
 

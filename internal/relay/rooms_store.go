@@ -125,6 +125,10 @@ type RoomStore struct {
 	nextBlobSeq atomic.Int64
 }
 
+func (rs *RoomStore) allocBlobSeq() int64 {
+	return rs.nextBlobSeq.Add(1)
+}
+
 // OpenRoomStore initializes <dir>/rooms.db and <dir>/blobs for encrypted group room storage.
 func OpenRoomStore(dir string, opts ...RoomStoreOptions) (*RoomStore, error) {
 	dir = strings.TrimSpace(dir)

@@ -100,7 +100,7 @@ func extractWebhookHeaders(h http.Header) map[string]string {
 func (h *Hub) handlePublicWebhookPost(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	ip := extractClientIP(r)
-	if !h.webhookIPLimit.allow(ip, now) {
+	if !h.allowWebhookIP(ip, now) {
 		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 		return
 	}
@@ -120,7 +120,7 @@ func (h *Hub) handlePublicWebhookPost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	if !h.webhookTokenLimit.allow(tokenHash, now) {
+	if !h.allowWebhookToken(tokenHash, now) {
 		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 		return
 	}

@@ -67,6 +67,36 @@ func (h *Hub) SetMaxConnsPerIP(n int) {
 	h.conns.mu.Unlock()
 }
 
+// hubRateLimits owns all configurable in-memory anti-abuse limiters for Hub.
+type hubRateLimits struct {
+	mu                   sync.RWMutex
+	telemetryLimit       *rateCounterLimiter
+	telemetryAuthLimit   *rateCounterLimiter
+	communityLimit       *rateCounterLimiter
+	roomCreateIPLimit    *rateCounterLimiter
+	roomCreateDevLimit   *rateCounterLimiter
+	roomMsgDevLimit      *rateCounterLimiter
+	fileUploadCountLimit *rateCounterLimiter
+	fileUploadBytesLimit *rateCounterLimiter
+	webhookIPLimit       *rateCounterLimiter
+	webhookTokenLimit    *rateCounterLimiter
+}
+
+func newHubRateLimits() *hubRateLimits {
+	return &hubRateLimits{
+		telemetryLimit:       newRateCounterLimiter(telemetryRateMaxPerIP, telemetryRateWindow),
+		telemetryAuthLimit:   newRateCounterLimiter(telemetryAuthRateMaxPerIP, telemetryAuthRateWindow),
+		communityLimit:       newRateCounterLimiter(communityWriteRateMax, communityWriteRateWindow),
+		roomCreateIPLimit:    newRateCounterLimiter(DefaultRoomCreateMaxPerIPHour, time.Hour),
+		roomCreateDevLimit:   newRateCounterLimiter(DefaultRoomCreateMaxPerDevHour, time.Hour),
+		roomMsgDevLimit:      newRateCounterLimiter(DefaultRoomMsgMaxPerDevMin, time.Minute),
+		fileUploadCountLimit: newRateCounterLimiter(DefaultFileUploadMaxPerIPMin, time.Minute),
+		fileUploadBytesLimit: newRateCounterLimiter(DefaultFileUploadBytesPerIPDay, 24*time.Hour),
+		webhookIPLimit:       newRateCounterLimiter(DefaultWebhookIngestPerIPMin, time.Minute),
+		webhookTokenLimit:    newRateCounterLimiter(DefaultWebhookIngestPerTokenMin, time.Minute),
+	}
+}
+
 // RoomRateLimitOptions overrides default in-memory room & file anti-abuse limits.
 type RoomRateLimitOptions struct {
 	CreatePerIPHour  int64
@@ -78,58 +108,79 @@ type RoomRateLimitOptions struct {
 
 // SetRoomRateLimits configures anti-abuse rate limits for room creation, messages, and file uploads.
 func (h *Hub) SetRoomRateLimits(opt RoomRateLimitOptions) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.limits.mu.Lock()
+	defer h.limits.mu.Unlock()
 	if opt.CreatePerIPHour > 0 {
-		h.roomCreateIPLimit = newRateCounterLimiter(opt.CreatePerIPHour, time.Hour)
+		h.limits.roomCreateIPLimit = newRateCounterLimiter(opt.CreatePerIPHour, time.Hour)
 	}
 	if opt.CreatePerDevHour > 0 {
-		h.roomCreateDevLimit = newRateCounterLimiter(opt.CreatePerDevHour, time.Hour)
+		h.limits.roomCreateDevLimit = newRateCounterLimiter(opt.CreatePerDevHour, time.Hour)
 	}
 	if opt.MsgPerDevMin > 0 {
-		h.roomMsgDevLimit = newRateCounterLimiter(opt.MsgPerDevMin, time.Minute)
+		h.limits.roomMsgDevLimit = newRateCounterLimiter(opt.MsgPerDevMin, time.Minute)
 	}
 	if opt.UploadPerIPMin > 0 {
-		h.fileUploadCountLimit = newRateCounterLimiter(opt.UploadPerIPMin, time.Minute)
+		h.limits.fileUploadCountLimit = newRateCounterLimiter(opt.UploadPerIPMin, time.Minute)
 	}
 	if opt.UploadBytesPerIP < 0 {
-		h.fileUploadBytesLimit = nil
+		h.limits.fileUploadBytesLimit = nil
 	} else if opt.UploadBytesPerIP > 0 {
-		h.fileUploadBytesLimit = newRateCounterLimiter(opt.UploadBytesPerIP, 24*time.Hour)
+		h.limits.fileUploadBytesLimit = newRateCounterLimiter(opt.UploadBytesPerIP, 24*time.Hour)
 	}
 }
 
 func (h *Hub) setWebhookRateLimits(ingestPerIPMin, ingestPerTokenMin int64) {
-	h.mu.Lock()
+	h.limits.mu.Lock()
 	if ingestPerIPMin > 0 {
-		h.webhookIPLimit = newRateCounterLimiter(ingestPerIPMin, time.Minute)
+		h.limits.webhookIPLimit = newRateCounterLimiter(ingestPerIPMin, time.Minute)
 	}
 	if ingestPerTokenMin > 0 {
-		h.webhookTokenLimit = newRateCounterLimiter(ingestPerTokenMin, time.Minute)
+		h.limits.webhookTokenLimit = newRateCounterLimiter(ingestPerTokenMin, time.Minute)
 	}
-	h.mu.Unlock()
+	h.limits.mu.Unlock()
+}
+
+func (h *Hub) allowWebhookIP(ip string, now time.Time) bool {
+	h.limits.mu.RLock()
+	lim := h.limits.webhookIPLimit
+	h.limits.mu.RUnlock()
+	return lim == nil || lim.allow(ip, now)
+}
+
+func (h *Hub) allowWebhookToken(tokenHash string, now time.Time) bool {
+	h.limits.mu.RLock()
+	lim := h.limits.webhookTokenLimit
+	h.limits.mu.RUnlock()
+	return lim == nil || lim.allow(tokenHash, now)
 }
 
 func (h *Hub) allowCommunityWrite(deviceID string) bool {
-	h.mu.RLock()
-	lim := h.communityLimit
-	h.mu.RUnlock()
+	h.limits.mu.RLock()
+	lim := h.limits.communityLimit
+	h.limits.mu.RUnlock()
 	return lim == nil || lim.allow("dev:"+deviceID, time.Now())
 }
 
 func (h *Hub) allowTelemetryIngest(ip string) bool {
-	h.mu.RLock()
-	lim := h.telemetryLimit
-	h.mu.RUnlock()
+	h.limits.mu.RLock()
+	lim := h.limits.telemetryLimit
+	h.limits.mu.RUnlock()
+	return lim == nil || lim.allow(ip, time.Now())
+}
+
+func (h *Hub) allowTelemetryAuth(ip string) bool {
+	h.limits.mu.RLock()
+	lim := h.limits.telemetryAuthLimit
+	h.limits.mu.RUnlock()
 	return lim == nil || lim.allow(ip, time.Now())
 }
 
 func (h *Hub) allowRoomCreate(ip, deviceID string) bool {
 	now := time.Now()
-	h.mu.RLock()
-	ipLim := h.roomCreateIPLimit
-	devLim := h.roomCreateDevLimit
-	h.mu.RUnlock()
+	h.limits.mu.RLock()
+	ipLim := h.limits.roomCreateIPLimit
+	devLim := h.limits.roomCreateDevLimit
+	h.limits.mu.RUnlock()
 	if ipLim != nil && !ipLim.allow("ip:"+ip, now) {
 		return false
 	}
@@ -140,18 +191,18 @@ func (h *Hub) allowRoomCreate(ip, deviceID string) bool {
 }
 
 func (h *Hub) allowRoomMessage(deviceID string) bool {
-	h.mu.RLock()
-	lim := h.roomMsgDevLimit
-	h.mu.RUnlock()
+	h.limits.mu.RLock()
+	lim := h.limits.roomMsgDevLimit
+	h.limits.mu.RUnlock()
 	return lim == nil || lim.allow("dev:"+deviceID, time.Now())
 }
 
 func (h *Hub) allowFileUploadStart(ip string, contentLen int64) bool {
 	now := time.Now()
-	h.mu.RLock()
-	cntLim := h.fileUploadCountLimit
-	byteLim := h.fileUploadBytesLimit
-	h.mu.RUnlock()
+	h.limits.mu.RLock()
+	cntLim := h.limits.fileUploadCountLimit
+	byteLim := h.limits.fileUploadBytesLimit
+	h.limits.mu.RUnlock()
 	if cntLim != nil && !cntLim.allow("ip:"+ip, now) {
 		return false
 	}
@@ -166,9 +217,9 @@ func (h *Hub) allowFileUploadStart(ip string, contentLen int64) bool {
 
 func (h *Hub) makeUploadByteReserver(ip string) func(written int64) (func(), error) {
 	return func(written int64) (func(), error) {
-		h.mu.RLock()
-		byteLim := h.fileUploadBytesLimit
-		h.mu.RUnlock()
+		h.limits.mu.RLock()
+		byteLim := h.limits.fileUploadBytesLimit
+		h.limits.mu.RUnlock()
 		if byteLim == nil {
 			return func() {}, nil
 		}

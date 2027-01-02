@@ -102,7 +102,7 @@ func (rs *RoomStore) putPeerFileWithQuota(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	blobSeq := rs.nextBlobSeq.Add(1)
+	blobSeq := rs.allocBlobSeq()
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO peer_files (file_id, uploader_device_id, recipient_device_id, size_bytes, sha256, blob_seq, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		meta.FileID, meta.UploaderDeviceID, meta.RecipientDeviceID, meta.SizeBytes, meta.SHA256, blobSeq, meta.CreatedAt, meta.ExpiresAt,

@@ -234,46 +234,12 @@ func (m *Manager) authenticateDirectStream(
 		return nil, nil, streamRequestMeta{}, nil, nil, false
 	}
 
-	sess.mu.Lock()
-	if sess.closed {
-		sess.mu.Unlock()
-		_ = conn.Close(websocket.StatusPolicyViolation, "session_closed")
+	if rejectReason, ok := sess.openDirectStream(streamID, streamSeq, cancel); !ok {
+		_ = conn.Close(websocket.StatusPolicyViolation, rejectReason)
 		return nil, nil, streamRequestMeta{}, nil, nil, false
 	}
-	if sess.maxStreamSeq > maxUsedStreamsPerSess && streamSeq <= sess.maxStreamSeq-maxUsedStreamsPerSess {
-		sess.mu.Unlock()
-		_ = conn.Close(websocket.StatusPolicyViolation, "replayed_stream")
-		return nil, nil, streamRequestMeta{}, nil, nil, false
-	}
-	if sess.seenStreamSeq == nil {
-		sess.seenStreamSeq = make(map[uint64]struct{})
-	}
-	if _, dup := sess.seenStreamSeq[streamSeq]; dup {
-		sess.mu.Unlock()
-		_ = conn.Close(websocket.StatusPolicyViolation, "replayed_stream")
-		return nil, nil, streamRequestMeta{}, nil, nil, false
-	}
-	sess.seenStreamSeq[streamSeq] = struct{}{}
-	if streamSeq > sess.maxStreamSeq {
-		sess.maxStreamSeq = streamSeq
-		if sess.maxStreamSeq > maxUsedStreamsPerSess && len(sess.seenStreamSeq) > maxUsedStreamsPerSess {
-			cutoff := sess.maxStreamSeq - maxUsedStreamsPerSess
-			for oldSeq := range sess.seenStreamSeq {
-				if oldSeq <= cutoff {
-					delete(sess.seenStreamSeq, oldSeq)
-				}
-			}
-		}
-	}
-	if sess.streamCancels == nil {
-		sess.streamCancels = make(map[string]context.CancelFunc)
-	}
-	sess.streamCancels[streamID] = cancel
-	sess.mu.Unlock()
 	cleanup := func() {
-		sess.mu.Lock()
-		delete(sess.streamCancels, streamID)
-		sess.mu.Unlock()
+		sess.unregisterDirectStream(streamID)
 	}
 	return sess, sc, meta, localHandler, cleanup, true
 }

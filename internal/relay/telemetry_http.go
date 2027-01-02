@@ -123,7 +123,7 @@ func (h *Hub) handleTelemetryAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setTelemetrySecurityHeaders(w)
-	if h.telemetryAuthLimit != nil && !h.telemetryAuthLimit.allow(extractClientIP(r), time.Now()) {
+	if !h.allowTelemetryAuth(extractClientIP(r)) {
 		http.Error(w, "too many attempts, please retry later", http.StatusTooManyRequests)
 		return
 	}

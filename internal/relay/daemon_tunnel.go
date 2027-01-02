@@ -16,9 +16,238 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 )
+
+type daemonSession struct {
+	sessionID     string
+	clientID      string
+	cipher        *SessionCipher
+	conn          *websocket.Conn
+	writeMu       *sync.Mutex
+	isDirect      bool
+	isOwnedNode   bool
+	mu            sync.Mutex
+	sseCancel     map[string]context.CancelFunc
+	wsConns       map[string]*tunnelWSConn
+	streamCancels map[string]context.CancelFunc
+	maxStreamSeq  uint64
+	seenStreamSeq map[uint64]struct{}
+	closed        bool
+}
+
+func (s *daemonSession) closeAllSSE() {
+	s.mu.Lock()
+	s.closed = true
+	cancels := s.sseCancel
+	s.sseCancel = nil
+	wsConns := s.wsConns
+	s.wsConns = nil
+	streamCancels := s.streamCancels
+	s.streamCancels = nil
+	s.seenStreamSeq = nil
+	s.mu.Unlock()
+	for _, fn := range cancels {
+		fn()
+	}
+	for _, wc := range wsConns {
+		wc.closeLocal()
+	}
+	for _, fn := range streamCancels {
+		fn()
+	}
+}
+
+func (s *daemonSession) registerSSE(id string, cancel context.CancelFunc) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	if prev := s.sseCancel[id]; prev != nil {
+		prev()
+	}
+	s.sseCancel[id] = cancel
+	return true
+}
+
+func (s *daemonSession) unregisterSSE(id string) {
+	s.mu.Lock()
+	if s.sseCancel != nil {
+		delete(s.sseCancel, id)
+	}
+	s.mu.Unlock()
+}
+
+func (s *daemonSession) cancelSSE(id string) {
+	s.mu.Lock()
+	cancel := s.sseCancel[id]
+	delete(s.sseCancel, id)
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (s *daemonSession) registerWS(id string, wc *tunnelWSConn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	if s.wsConns == nil {
+		s.wsConns = make(map[string]*tunnelWSConn)
+	}
+	if prev := s.wsConns[id]; prev != nil {
+		prev.closeLocal()
+	}
+	s.wsConns[id] = wc
+	return true
+}
+
+func (s *daemonSession) unregisterWS(id string, wc *tunnelWSConn) {
+	s.mu.Lock()
+	if s.wsConns != nil && s.wsConns[id] == wc {
+		delete(s.wsConns, id)
+	}
+	s.mu.Unlock()
+}
+
+func (s *daemonSession) getWS(id string) *tunnelWSConn {
+	s.mu.Lock()
+	wc := s.wsConns[id]
+	s.mu.Unlock()
+	return wc
+}
+
+func (s *daemonSession) takeWS(id string) *tunnelWSConn {
+	s.mu.Lock()
+	wc := s.wsConns[id]
+	if wc != nil {
+		delete(s.wsConns, id)
+	}
+	s.mu.Unlock()
+	return wc
+}
+
+func (s *daemonSession) openDirectStream(streamID string, streamSeq uint64, cancel context.CancelFunc) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return "session_closed", false
+	}
+	if s.maxStreamSeq > maxUsedStreamsPerSess && streamSeq <= s.maxStreamSeq-maxUsedStreamsPerSess {
+		return "replayed_stream", false
+	}
+	if s.seenStreamSeq == nil {
+		s.seenStreamSeq = make(map[uint64]struct{})
+	}
+	if _, dup := s.seenStreamSeq[streamSeq]; dup {
+		return "replayed_stream", false
+	}
+	s.seenStreamSeq[streamSeq] = struct{}{}
+	if streamSeq > s.maxStreamSeq {
+		s.maxStreamSeq = streamSeq
+		if s.maxStreamSeq > maxUsedStreamsPerSess && len(s.seenStreamSeq) > maxUsedStreamsPerSess {
+			cutoff := s.maxStreamSeq - maxUsedStreamsPerSess
+			for oldSeq := range s.seenStreamSeq {
+				if oldSeq <= cutoff {
+					delete(s.seenStreamSeq, oldSeq)
+				}
+			}
+		}
+	}
+	if s.streamCancels == nil {
+		s.streamCancels = make(map[string]context.CancelFunc)
+	}
+	s.streamCancels[streamID] = cancel
+	return "", true
+}
+
+func (s *daemonSession) unregisterDirectStream(streamID string) {
+	s.mu.Lock()
+	delete(s.streamCancels, streamID)
+	s.mu.Unlock()
+}
+
+const (
+	relayMinBackoff        = 500 * time.Millisecond
+	relayMaxBackoff        = 2 * time.Minute
+	relayDisconnectLogWait = 5 * time.Minute
+)
+
+type reconnectPolicy struct {
+	backoff    time.Duration
+	lastLogAt  time.Time
+	suppressed int
+}
+
+func (p *reconnectPolicy) reset() { *p = reconnectPolicy{} }
+
+func (p *reconnectPolicy) nextDelay() time.Duration {
+	if p.backoff <= 0 {
+		p.backoff = relayMinBackoff
+	}
+	wait := jitterDuration(p.backoff)
+	p.backoff = min(p.backoff*2, relayMaxBackoff)
+	return wait
+}
+
+func (p *reconnectPolicy) shouldLogDisconnect(now time.Time) (bool, int) {
+	if p.lastLogAt.IsZero() || now.Sub(p.lastLogAt) >= relayDisconnectLogWait {
+		suppressed := p.suppressed
+		p.lastLogAt, p.suppressed = now, 0
+		return true, suppressed
+	}
+	p.suppressed++
+	return false, 0
+}
+
+func (m *Manager) runSingleConn(parentCtx context.Context, cfg Config, effURL string, isCustom bool, id *IdentityKey) (bool, error) {
+	wsURL := BuildDaemonWSURL(effURL)
+	if wsURL == "" {
+		return false, ErrInvalidRelayURL
+	}
+	ctx, cancel := context.WithCancel(parentCtx)
+	var work sync.WaitGroup
+	defer work.Wait()
+	defer cancel()
+
+	conn, err := m.dialAndRegisterRelay(ctx, cfg, wsURL, isCustom, id)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+
+	connectedAt := time.Now()
+	watched := m.activateRelayConn(conn, cancel)
+	log.Printf("relay: connected to %s as %s (%s)", effURL, cfg.DeviceName, id.DeviceID())
+	if len(watched) > 0 {
+		_ = writeEnvelope(ctx, conn, &m.writeMu, Envelope{Op: "peer_watch", DeviceIDs: watched})
+	}
+	startPingLoop(ctx, conn, cancel, func() {
+		log.Printf("relay: ping timeout after %d consecutive misses (uptime %s), reconnecting", wsPingMaxMisses, time.Since(connectedAt).Round(time.Second))
+	})
+	defer m.deactivateRelayConn(conn)
+
+	for {
+		env, err := readEnvelope(ctx, conn)
+		if err != nil {
+			return true, err
+		}
+		m.dispatchRelayEnvelope(ctx, conn, cfg, id, env, &work)
+	}
+}
+
+func (m *Manager) sendSessionError(ctx context.Context, conn *websocket.Conn, sessionID, msg string) {
+	_ = writeEnvelope(ctx, conn, &m.writeMu, Envelope{
+		Op:        "error",
+		SessionID: sessionID,
+		Error:     msg,
+	})
+}
 
 type remoteTunnelCtxKey struct{}
 type directTunnelCtxKey struct{}
@@ -308,13 +537,7 @@ func (m *Manager) handleEncryptedFrame(ctx context.Context, conn *websocket.Conn
 	case "sse_open":
 		work.Go(func() { m.dispatchSSE(ctx, conn, sess, tf) })
 	case "sse_close":
-		sess.mu.Lock()
-		cancel := sess.sseCancel[tf.ID]
-		delete(sess.sseCancel, tf.ID)
-		sess.mu.Unlock()
-		if cancel != nil {
-			cancel()
-		}
+		sess.cancelSSE(tf.ID)
 	case "ws_open":
 		m.dispatchWS(ctx, conn, sess, tf, work)
 	case "ws_msg":
@@ -444,25 +667,14 @@ func (m *Manager) dispatchSSE(ctx context.Context, conn *websocket.Conn, sess *d
 		baseCtx = WithOwnedNodeTunnel(baseCtx)
 	}
 	sseCtx, sseCancel := context.WithCancel(baseCtx)
-	sess.mu.Lock()
-	if sess.closed {
-		sess.mu.Unlock()
+	if !sess.registerSSE(tf.ID, sseCancel) {
 		sseCancel()
 		return
 	}
-	if prev := sess.sseCancel[tf.ID]; prev != nil {
-		prev()
-	}
-	sess.sseCancel[tf.ID] = sseCancel
-	sess.mu.Unlock()
 
 	defer func() {
 		sseCancel()
-		sess.mu.Lock()
-		if sess.sseCancel != nil {
-			delete(sess.sseCancel, tf.ID)
-		}
-		sess.mu.Unlock()
+		sess.unregisterSSE(tf.ID)
 		_ = m.sendEncryptedFrame(ctx, conn, sess, TunnelFrame{Type: "sse_close", ID: tf.ID})
 	}()
 
