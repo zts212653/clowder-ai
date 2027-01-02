@@ -261,6 +261,29 @@ func writeClaudeSystemPromptTempFile(prompt string) (string, error) {
 	return tmpPath, nil
 }
 
+func claudeRunEnv(req RunRequest) []string {
+	strip := []string{"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"}
+	ttl := strings.TrimSpace(req.ClaudeCacheTTL)
+	if ttl != "5m" && ttl != "1h" {
+		return sanitizeEnvForRequest(req, strip...)
+	}
+	envCopy := make(map[string]string, len(req.Env)+2)
+	for k, v := range req.Env {
+		if strings.EqualFold(k, "CLAUDE_CODE_PROMPT_CACHE_TTL") || strings.EqualFold(k, "ENABLE_PROMPT_CACHING_1H") {
+			continue
+		}
+		envCopy[k] = v
+	}
+	envCopy["CLAUDE_CODE_PROMPT_CACHE_TTL"] = ttl
+	if ttl == "1h" {
+		envCopy["ENABLE_PROMPT_CACHING_1H"] = "1"
+	} else {
+		strip = append(strip, "ENABLE_PROMPT_CACHING_1H")
+	}
+	req.Env = envCopy
+	return sanitizeEnvForRequest(req, strip...)
+}
+
 func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (RunHandle, error) {
 	bin := r.Binary
 	if bin == "" {
@@ -276,7 +299,7 @@ func (r *ClaudeRunner) Run(ctx context.Context, req RunRequest) (RunHandle, erro
 		args = r.Args
 	}
 
-	env := sanitizeEnvForRequest(req, "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
+	env := claudeRunEnv(req)
 	parser := newClaudeStreamParser()
 	if strings.TrimSpace(req.Env["CLAUDE_CONFIG_DIR"]) == "" && strings.TrimSpace(req.Env["CLAUDE_CODE_OAUTH_TOKEN"]) == "" {
 		parser.onRateLimit = bindClaudeRateLimit(ctx)

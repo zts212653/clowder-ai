@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { Agent } from "../src/lib/api.ts";
+import { withViteSSR } from "./_helpers.ts";
 import {
   applyAgentOrder,
   buildMemberSyncSignature,
@@ -34,6 +37,7 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     model: overrides.model ?? "",
     reasoningEffort: overrides.reasoningEffort ?? "",
     codexServiceTier: overrides.codexServiceTier,
+    claudeCacheTtl: overrides.claudeCacheTtl,
     routes: overrides.routes,
     routePolicy: overrides.routePolicy,
     aliases: overrides.aliases ?? [],
@@ -135,6 +139,95 @@ test("member speed persists independently, resets explicitly and clears on adapt
     assert.ok(reset.ok && hasMemberChanges(reset.payload, fast));
     assert.equal(reset.payload.codexServiceTier, "");
   }
+});
+
+test("claude cache TTL persists per route, resets explicitly, clears on adapter change, and renders only for claude", async () => {
+  const saved = makeAgent({ adapter: "claude" });
+  const oneHour = { ...saved, claudeCacheTtl: "1h" as const };
+  const change = buildMemberUpdatePayload(oneHour, "", saved);
+  assert.ok(change.ok && hasMemberChanges(change.payload, saved));
+  assert.equal(change.payload.claudeCacheTtl, "1h");
+  assert.notEqual(buildMemberSyncSignature(oneHour, "catcafe"), buildMemberSyncSignature(saved, "catcafe"));
+
+  for (const draft of [saved, { ...oneHour, adapter: "codex" }]) {
+    const reset = buildMemberUpdatePayload(draft, "", oneHour);
+    assert.ok(reset.ok && hasMemberChanges(reset.payload, oneHour));
+    assert.equal(reset.payload.claudeCacheTtl, "");
+  }
+
+  const multi = withUpdatedAgentRoutes(saved, [
+    { adapter: "claude", model: "claude-opus-4-6", claudeCacheTtl: "1h" },
+    { adapter: "claude", model: "claude-sonnet-4-6", claudeCacheTtl: "5m" },
+    { adapter: "codex", model: "gpt-5", claudeCacheTtl: "1h", codexServiceTier: "priority" },
+  ]);
+  assert.equal(multi.claudeCacheTtl, "1h");
+  assert.deepEqual(
+    multi.routes?.map((r) => [r.adapter, r.claudeCacheTtl, r.codexServiceTier]),
+    [
+      ["claude", "1h", ""],
+      ["claude", "5m", ""],
+      ["codex", "", "priority"],
+    ],
+  );
+
+  await withViteSSR(async (vite) => {
+    const { ModelPickerFooter } = await vite.ssrLoadModule("/src/components/settings/ModelPickerParts.tsx");
+    const { MemberRuntimeCard } = await vite.ssrLoadModule("/src/components/settings/MemberRuntimeCard.tsx");
+    const renderFooter = (adapter: string, cacheTtl: "" | "5m" | "1h" = "1h") =>
+      renderToStaticMarkup(
+        React.createElement(ModelPickerFooter, {
+          adapter,
+          currentTitle: "Opus",
+          currentSub: "claude-opus-4-6",
+          availableEfforts: ["low", "high"],
+          reasoningEffort: "high",
+          defaultEffortHint: "high",
+          serviceTier: "",
+          cacheTtl,
+          onSelectEffort: () => {},
+          onSelectTier: () => {},
+          onSelectCacheTtl: () => {},
+          onSelectAlternative: () => {},
+          onRefresh: () => {},
+          onClose: () => {},
+        }),
+      );
+
+    const claudeHtml = renderFooter("claude", "1h");
+    assert.match(claudeHtml, /缓存时长/);
+    assert.match(claudeHtml, /跟随 CLI/);
+    assert.match(claudeHtml, /5 分钟/);
+    assert.match(claudeHtml, /1 小时/);
+    assert.match(claudeHtml, /2× vs 1\.25×/);
+    assert.doesNotMatch(renderFooter("codex", "1h"), /缓存时长/);
+    assert.doesNotMatch(renderFooter("antigravity", "1h"), /缓存时长/);
+
+    const renderCard = (draft: Agent) =>
+      renderToStaticMarkup(
+        React.createElement(MemberRuntimeCard, {
+          draft,
+          selectedAgent: draft,
+          aliasesText: "",
+          harnesses: [],
+          installedHarnesses: [],
+          missingHarnesses: [],
+          accountsSnap: null,
+          openPop: "none",
+          setOpenPop: () => {},
+          scanning: false,
+          isComposingRef: { current: false },
+          updateMemberDraft: () => {},
+          flushPendingMemberSave: () => {},
+          loadHarnesses: async () => true,
+          onAgentsChanged: () => {},
+          onOpenAccountsTab: () => {},
+        }),
+      );
+
+    assert.match(renderCard(oneHour), /1h 缓存/);
+    assert.match(renderCard({ ...saved, claudeCacheTtl: "5m" }), /5m 缓存/);
+    assert.doesNotMatch(renderCard(saved), /(?:1h|5m) 缓存/);
+  });
 });
 
 test("missing model tier metadata is distinct from an explicit empty list", () => {

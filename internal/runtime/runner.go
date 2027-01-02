@@ -119,6 +119,7 @@ type RunRequest struct {
 	Model            string
 	ReasoningEffort  string
 	CodexServiceTier string
+	ClaudeCacheTTL   string
 	Cwd              string
 	IsScratch        bool
 	AdditionalDirs   []string

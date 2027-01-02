@@ -23,6 +23,7 @@ export interface MemberSavePayload {
   model: string;
   reasoningEffort: string;
   codexServiceTier: NonNullable<Agent["codexServiceTier"]>;
+  claudeCacheTtl: NonNullable<Agent["claudeCacheTtl"]>;
   routes?: AgentRoute[];
   routePolicy?: AgentRoutePolicy;
   aliases: string[];
@@ -32,12 +33,14 @@ export interface MemberSavePayload {
 export function normalizeAgentRoute(r: AgentRoute): AgentRoute {
   const adapter = (r.adapter ?? "").trim();
   const tier = adapter === "codex" ? (r.codexServiceTier ?? "") : "";
+  const cacheTtl = adapter === "claude" ? (r.claudeCacheTtl ?? "") : "";
   return {
     adapter,
     accountId: (r.accountId ?? "").trim(),
     model: (r.model ?? "").trim(),
     reasoningEffort: (r.reasoningEffort ?? "").trim(),
     codexServiceTier: tier,
+    claudeCacheTtl: cacheTtl,
   };
 }
 
@@ -46,7 +49,7 @@ export function normalizeAgentRoutePolicy(raw?: string): "priority" | "balance" 
 }
 
 export function getEffectiveAgentRoutes(
-  agent: Pick<Agent, "adapter" | "accountId" | "model" | "reasoningEffort" | "codexServiceTier" | "routes">,
+  agent: Pick<Agent, "adapter" | "accountId" | "model" | "reasoningEffort" | "codexServiceTier" | "claudeCacheTtl" | "routes">,
 ): AgentRoute[] {
   if (agent.routes && agent.routes.length > 0) {
     return agent.routes.map(normalizeAgentRoute);
@@ -58,6 +61,7 @@ export function getEffectiveAgentRoutes(
       model: agent.model ?? "",
       reasoningEffort: agent.reasoningEffort ?? "",
       codexServiceTier: agent.codexServiceTier ?? "",
+      claudeCacheTtl: agent.claudeCacheTtl ?? "",
     }),
   ];
 }
@@ -86,6 +90,7 @@ export function withUpdatedAgentRoutes(
     model: primary.model ?? "",
     reasoningEffort: primary.reasoningEffort ?? "",
     codexServiceTier: primary.adapter === "codex" ? primary.codexServiceTier ?? "" : "",
+    claudeCacheTtl: primary.adapter === "claude" ? primary.claudeCacheTtl ?? "" : "",
     routes: normalized.length > 1 ? normalized : undefined,
     routePolicy: policy,
   };
@@ -232,7 +237,7 @@ function serializeRoutesSig(routes: readonly AgentRoute[]): string {
   return routes
     .map((raw) => {
       const r = normalizeAgentRoute(raw);
-      return `${r.adapter}\0${r.accountId ?? ""}\0${r.model ?? ""}\0${r.reasoningEffort ?? ""}\0${r.codexServiceTier ?? ""}`;
+      return `${r.adapter}\0${r.accountId ?? ""}\0${r.model ?? ""}\0${r.reasoningEffort ?? ""}\0${r.codexServiceTier ?? ""}\0${r.claudeCacheTtl ?? ""}`;
     })
     .join("\x1f");
 }
@@ -324,6 +329,7 @@ export function buildMemberSyncSignature(agent: Agent, uiStyle: string): string 
     agent.model,
     agent.reasoningEffort ?? "",
     agent.codexServiceTier ?? "",
+    agent.claudeCacheTtl ?? "",
     serializeRoutesSig(routes),
     normalizeAgentRoutePolicy(agent.routePolicy),
     agent.available ? "1" : "0",
@@ -394,6 +400,7 @@ export function buildMemberUpdatePayload(
     model: primary.model ?? "",
     reasoningEffort: primary.reasoningEffort ?? "",
     codexServiceTier: primary.adapter === "codex" ? primary.codexServiceTier ?? "" : "",
+    claudeCacheTtl: primary.adapter === "claude" ? primary.claudeCacheTtl ?? "" : "",
     aliases: parseMemberAliases(aliasesText),
     available: draft.available,
   };
@@ -441,6 +448,7 @@ export function hasMemberChanges(payload: MemberSavePayload, saved: Agent): bool
     payload.accountId !== (saved.accountId ?? "") ||
     payload.model !== saved.model ||
     payload.codexServiceTier !== (saved.codexServiceTier ?? "") ||
+    payload.claudeCacheTtl !== (saved.claudeCacheTtl ?? "") ||
     payload.reasoningEffort !== (saved.reasoningEffort ?? "") ||
     payload.available !== saved.available
   ) {

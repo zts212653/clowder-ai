@@ -322,3 +322,44 @@ sleep 30
 		}
 	})
 }
+
+func TestClaudeRunnerAppliesCacheTTLEnvToSubprocess(t *testing.T) {
+	tmpDir := t.TempDir()
+	script := filepath.Join(tmpDir, "fake-claude-env.sh")
+	body := `#!/bin/sh
+IFS= read -r _line || exit 1
+printf '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"ttl=%s|1h=%s"}]}}\n' "${CLAUDE_CODE_PROMPT_CACHE_TTL:-<unset>}" "${ENABLE_PROMPT_CACHING_1H:-<unset>}"
+printf '{"type":"result","subtype":"success","session_id":"s1"}\n'
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+	t.Setenv("ENABLE_PROMPT_CACHING_1H", "1")
+	t.Setenv("CLAUDE_CODE_PROMPT_CACHE_TTL", "host")
+
+	for _, tc := range []struct {
+		ttl  string
+		want string
+	}{
+		{"", "ttl=host|1h=1"},
+		{"5m", "ttl=5m|1h=<unset>"},
+		{"1h", "ttl=1h|1h=1"},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		h, err := (&ClaudeRunner{Binary: script}).Run(ctx, RunRequest{Prompt: "hi", ClaudeCacheTTL: tc.ttl})
+		if err != nil {
+			cancel()
+			t.Fatalf("ttl=%q Run: %v", tc.ttl, err)
+		}
+		var out strings.Builder
+		for ev := range h.Events() {
+			if ev.Kind == EventTextDelta {
+				out.WriteString(ev.Text)
+			}
+		}
+		cancel()
+		if out.String() != tc.want {
+			t.Fatalf("ttl=%q subprocess env = %q, want %q", tc.ttl, out.String(), tc.want)
+		}
+	}
+}

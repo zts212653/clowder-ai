@@ -64,6 +64,7 @@ func parseAgentWriteFlags(rest []string) (map[string]any, agentWriteExtras, []st
 		"--name": "name", "-name": "name", "--display-name": "displayName", "-display-name": "displayName",
 		"--adapter": "adapter", "-adapter": "adapter", "--model": "model", "-model": "model",
 		"--codex-service-tier": "codexServiceTier", "-codex-service-tier": "codexServiceTier",
+		"--claude-cache-ttl": "claudeCacheTtl", "-claude-cache-ttl": "claudeCacheTtl",
 		"--effort": "reasoningEffort", "-effort": "reasoningEffort", "--color": "color", "-color": "color",
 		"--avatar": "avatar", "-avatar": "avatar", "--account": "accountId", "-account": "accountId",
 	}
@@ -129,7 +130,7 @@ func parseAgentWriteFlags(rest []string) (map[string]any, agentWriteExtras, []st
 			if err != nil {
 				return nil, extras, nil, "", err
 			}
-			if field == "codexServiceTier" && v == "inherit" {
+			if (field == "codexServiceTier" || field == "claudeCacheTtl") && v == "inherit" {
 				v = ""
 			}
 			flags[field], i = v, nextIdx
@@ -294,6 +295,7 @@ func applyAgentCloneDefaults(base, fromRef string, patch map[string]any) error {
 		setIfUnset("model", src.Model)
 		setIfUnset("reasoningEffort", src.ReasoningEffort)
 		setIfUnset("codexServiceTier", src.CodexServiceTier)
+		setIfUnset("claudeCacheTtl", src.ClaudeCacheTTL)
 		setIfUnset("accountId", src.AccountID)
 		setIfUnset("color", src.Color)
 	}

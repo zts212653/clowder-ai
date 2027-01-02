@@ -115,8 +115,10 @@ interface ModelPickerPopoverProps {
   model: string;
   reasoningEffort: string;
   serviceTier?: Agent["codexServiceTier"];
+  cacheTtl?: Agent["claudeCacheTtl"];
   fastSupported?: boolean;
   onSelectTier: (tier: NonNullable<Agent["codexServiceTier"]>) => void;
+  onSelectCacheTtl: (ttl: NonNullable<Agent["claudeCacheTtl"]>) => void;
   scanning: boolean;
   hasReadinessBanner: boolean;
   anchorRef: RefObject<HTMLElement | null>;
@@ -287,7 +289,7 @@ function useModelPickerDerived({
 }
 
 export function ModelPickerPopover(props: ModelPickerPopoverProps) {
-  const { adapter, harness, options, model, reasoningEffort, serviceTier = "", fastSupported } = props;
+  const { adapter, harness, options, model, reasoningEffort, serviceTier = "", cacheTtl = "", fastSupported } = props;
   const { L } = useI18n();
   const popRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
@@ -361,10 +363,12 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps) {
         reasoningEffort={reasoningEffort}
         defaultEffortHint={d.defaultEffortHint}
         serviceTier={serviceTier}
+        cacheTtl={cacheTtl}
         fastSupported={fastSupported}
         alternative={alternative}
         onSelectEffort={props.onSelectEffort}
         onSelectTier={props.onSelectTier}
+        onSelectCacheTtl={props.onSelectCacheTtl}
         onSelectAlternative={(opt) => {
           setQuery("");
           props.onSelectModel(

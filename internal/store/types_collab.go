@@ -189,6 +189,7 @@ type AgentRoute struct {
 	Model            string `json:"model,omitempty"`
 	ReasoningEffort  string `json:"reasoningEffort,omitempty"`
 	CodexServiceTier string `json:"codexServiceTier,omitempty"`
+	ClaudeCacheTTL   string `json:"claudeCacheTtl,omitempty"`
 }
 
 // NormalizeAgentRoute trims route fields without mutating adapter-specific flags
@@ -199,6 +200,7 @@ func NormalizeAgentRoute(r AgentRoute) AgentRoute {
 	r.Model = strings.TrimSpace(r.Model)
 	r.ReasoningEffort = strings.TrimSpace(r.ReasoningEffort)
 	r.CodexServiceTier = strings.TrimSpace(r.CodexServiceTier)
+	r.ClaudeCacheTTL = strings.TrimSpace(r.ClaudeCacheTTL)
 	return r
 }
 
@@ -237,6 +239,7 @@ type Agent struct {
 	Model                    string       `json:"model"`
 	ReasoningEffort          string       `json:"reasoningEffort"`
 	CodexServiceTier         string       `json:"codexServiceTier,omitempty"`
+	ClaudeCacheTTL           string       `json:"claudeCacheTtl,omitempty"`
 	Routes                   []AgentRoute `json:"routes,omitempty"`
 	RoutePolicy              string       `json:"routePolicy,omitempty"`
 	Aliases                  []string     `json:"aliases"`
@@ -262,6 +265,7 @@ func (a Agent) PrimaryRoute() AgentRoute {
 		Model:            a.Model,
 		ReasoningEffort:  a.ReasoningEffort,
 		CodexServiceTier: a.CodexServiceTier,
+		ClaudeCacheTTL:   a.ClaudeCacheTTL,
 	})
 }
 
@@ -294,6 +298,7 @@ func (a Agent) WithRoute(r AgentRoute) Agent {
 	a.Model = nr.Model
 	a.ReasoningEffort = nr.ReasoningEffort
 	a.CodexServiceTier = nr.CodexServiceTier
+	a.ClaudeCacheTTL = nr.ClaudeCacheTTL
 	a.Routes = nil
 	return a
 }

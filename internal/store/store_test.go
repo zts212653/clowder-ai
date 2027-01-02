@@ -2340,6 +2340,9 @@ func TestAgentTierMigration(t *testing.T) {
 		if _, err := s.db.Exec("ALTER TABLE agents DROP COLUMN codex_service_tier"); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := s.db.Exec("ALTER TABLE agents DROP COLUMN claude_cache_ttl"); err != nil {
+			t.Fatal(err)
+		}
 	}()
 	s, err = Open(path)
 	if err != nil {
@@ -2347,7 +2350,7 @@ func TestAgentTierMigration(t *testing.T) {
 	}
 	defer s.Close()
 	a, err := s.GetAgent(t.Context(), "old")
-	if err != nil || a.CodexServiceTier != "" {
+	if err != nil || a.CodexServiceTier != "" || a.ClaudeCacheTTL != "" {
 		t.Fatal(a, err)
 	}
 	for _, tier := range []string{"priority", "default", ""} {
@@ -2359,6 +2362,20 @@ func TestAgentTierMigration(t *testing.T) {
 		if err != nil || got.CodexServiceTier != tier {
 			t.Fatal(got, err)
 		}
+	}
+	for _, ttl := range []string{"1h", "5m", ""} {
+		a.ClaudeCacheTTL = ttl
+		if _, err := s.UpdateAgent(t.Context(), a); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.GetAgent(t.Context(), a.ID)
+		if err != nil || got.ClaudeCacheTTL != ttl {
+			t.Fatal(got, err)
+		}
+	}
+	a.ClaudeCacheTTL = "2h"
+	if _, err := s.UpdateAgent(t.Context(), a); err == nil {
+		t.Fatal("expected invalid claudeCacheTtl to be rejected")
 	}
 }
 
