@@ -1,4 +1,5 @@
 import { AtSign, Check, Infinity as InfinityIcon, Square, Users, X } from "lucide-react";
+import type { CSSProperties } from "react";
 import type { Agent, DetectedHarness } from "../../lib/api";
 import { isGroupHumanAgent, isGroupRemoteCatAgent } from "../../lib/groupMentions";
 import { useI18n } from "../../lib/i18n";
@@ -335,6 +336,9 @@ function MobileEffortCard({
   const pickEffort = (nextEffort: string) => {
     void onChangeAgentEfforts(computeNextAgentEfforts(agentEfforts, agent, nextEffort, meta.defaultEffort));
   };
+  // Up to five levels share one row; more split into two, so the last one never takes a row to itself.
+  const count = meta.efforts.length;
+  const cols = count > 5 ? Math.ceil(count / 2) : count;
 
   return (
     <div className="m-bs-group m-effort-card">
@@ -359,6 +363,7 @@ function MobileEffortCard({
 
       <div
         className="m-effort-grid"
+        style={{ "--effort-cols": cols } as CSSProperties}
         role="radiogroup"
         aria-label={L("选择思考强度", "Choose reasoning effort")}
       >

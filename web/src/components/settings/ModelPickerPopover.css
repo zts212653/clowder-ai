@@ -295,6 +295,7 @@
 
 .model-pop-a-track {
   display: flex;
+  flex-wrap: wrap;
   padding: 4px;
   border-radius: var(--r-md);
   background: var(--subtle);
@@ -304,7 +305,6 @@
 .model-pop-a-pill {
   display: block;
   flex: 1;
-  min-width: 0;
   line-height: 1.25;
   text-align: center;
   padding: 6px 4px;
@@ -313,8 +313,6 @@
   font-weight: 500;
   color: var(--ink-2);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .model-pop-a-pill:hover {

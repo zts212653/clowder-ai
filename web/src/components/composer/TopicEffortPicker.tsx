@@ -106,6 +106,37 @@ function TopicEffortAgentTabs({
   );
 }
 
+/** Keeps the menu inside the window and any pane that clips it: shifts sideways first, then narrows and wraps. */
+function useFitMenu() {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const fit = () => {
+      const pop = ref.current;
+      if (!pop) return;
+      let left = 0;
+      let right = window.innerWidth;
+      for (let el = pop.parentElement; el; el = el.parentElement) {
+        if (getComputedStyle(el).overflowX === "visible") continue;
+        const clip = el.getBoundingClientRect();
+        left = Math.max(left, clip.left);
+        right = Math.min(right, clip.right);
+      }
+      left += 6;
+      right -= 6;
+      pop.style.left = "0px";
+      pop.style.setProperty("--effort-room", `${right - left}px`);
+      const box = pop.getBoundingClientRect();
+      pop.style.left = `${Math.max(left - box.left, Math.min(0, right - box.right))}px`;
+    };
+    fit();
+    // After a window resize the composer settles once more, so follow every ancestor instead of the window.
+    const observer = new ResizeObserver(fit);
+    for (let el = ref.current?.parentElement; el; el = el.parentElement) observer.observe(el);
+    return () => observer.disconnect();
+  });
+  return ref;
+}
+
 function TopicEffortPopover({
   popoverAgents,
   activeAgent,
@@ -131,9 +162,11 @@ function TopicEffortPopover({
       : L("CLI默认", "CLI default");
   const activeOverride = active.override;
   const activeSelected = active.effective;
+  const popRef = useFitMenu();
 
   return (
     <div
+      ref={popRef}
       className="topic-effort-pop"
       role="dialog"
       aria-label={L("本话题思考强度", "Topic reasoning effort")}
