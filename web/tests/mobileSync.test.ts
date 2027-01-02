@@ -852,6 +852,46 @@ test("mobile primary tabs render loading copy instead of false empty states whil
     }));
     assert.match(lockedSheet, /在 heinote 新建话题/);
 
+    // Swipe-to-collapse rail: collapsed view expands pane full-width, keeps accessible toggle + alert dot, and gesture thresholds work cleanly.
+    const {
+      computeRailOpenPx,
+      resolveRailSwipeAxis,
+      resolveRailSwipeRelease,
+    } = await vite.ssrLoadModule("/src/components/mobile/MobileChatsSubViews.tsx");
+    assert.equal(resolveRailSwipeAxis(4, 3), null);
+    assert.equal(resolveRailSwipeAxis(-22, 6), "horizontal");
+    assert.equal(resolveRailSwipeAxis(8, 24), "vertical");
+    assert.equal(computeRailOpenPx(false, -30), 34);
+    assert.equal(computeRailOpenPx(false, -90), 0);
+    assert.equal(computeRailOpenPx(true, 40), 40);
+    assert.equal(resolveRailSwipeRelease(false, 52, -0.4), true);
+    assert.equal(resolveRailSwipeRelease(true, 10, 0.35), false);
+    assert.equal(resolveRailSwipeRelease(false, 20, 0), true);
+    assert.equal(resolveRailSwipeRelease(true, 30, 0), false);
+
+    const collapsedRail = renderToStaticMarkup(React.createElement(MobileChatsTab, {
+      view: { rail: "p-1", railCollapsed: true },
+      onChangeView() {},
+      activeHost: host,
+      activeTopic: undefined,
+      topicPendingCounts: new Map(),
+      topics: railTopics,
+      projects,
+      agentById: new Map(),
+      hostConnecting: false,
+      hostDataLoading: false,
+      hostConfirmedOffline: false,
+      hostLoadError: "",
+      L,
+      onSelectTopic() {},
+      onOpenNewTopic() {},
+      onOpenDevices() {},
+      onRetryConnection() {},
+    }));
+    assert.match(collapsedRail, /m-rail-nav is-collapsed/);
+    assert.match(collapsedRail, /m-rail-pane is-full/);
+    assert.match(collapsedRail, /aria-label="展开项目栏".*m-rail-toggle-dot/s);
+
     // MobileFriendsSheet Scheme B renders dual-tab header (消息 | 通讯录), 2x2 group collage, and clean stream without per-row online dots.
     const { default: MobileFriendsSheet } = await vite.ssrLoadModule("/src/components/mobile/MobileFriendsSheet.tsx");
     const friendsHtml = renderToStaticMarkup(React.createElement(MobileFriendsSheet, {
