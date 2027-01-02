@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/meow-club/clowder-ai-air/internal/accounts"
+	"github.com/meow-club/clowder-ai-air/internal/engine"
 	"github.com/meow-club/clowder-ai-air/internal/i18n"
 	"github.com/meow-club/clowder-ai-air/internal/runtime"
 	"github.com/meow-club/clowder-ai-air/internal/store"
@@ -555,7 +556,7 @@ func (s *Server) scheduleQuotaCooldownExpiry(key agentQuotaFailureKey, recordedA
 // as delegated/plugin CLIs without a quota API) use short progressive provisional cooldowns
 // with automatic expiry broadcast so transient concurrency errors never deadlock delegation
 // for 30 minutes.
-func (s *Server) ReportAgentQuotaExhausted(agent store.Agent, _ string) {
+func (s *Server) ReportAgentQuotaExhausted(agent store.Agent, errText string) {
 	if s == nil {
 		return
 	}
@@ -577,6 +578,14 @@ func (s *Server) ReportAgentQuotaExhausted(agent store.Agent, _ string) {
 			expiresAt = cp
 		}
 	}
+	parsedDur, hasParsedReset := engine.ParseQuotaResetDuration(errText)
+	if hasParsedReset {
+		parsed := now.Add(parsedDur).UTC()
+		if resetAt == nil || parsed.After(*resetAt) {
+			resetAt = &parsed
+			expiresAt = parsed
+		}
+	}
 
 	key := memberQuotaFailureKeyForModel(agent, effectiveModel)
 	var scheduleExpiry time.Duration
@@ -591,17 +600,21 @@ func (s *Server) ReportAgentQuotaExhausted(agent store.Agent, _ string) {
 		resetAt:    resetAt,
 	}
 	if !hasProbe {
-		consecutive := 1
-		if existed && prev.provisional && now.Sub(prev.recordedAt) <= unverifiableQuotaBackoffWindow {
-			consecutive = prev.consecutive + 1
+		if hasParsedReset {
+			scheduleExpiry = parsedDur
+		} else {
+			consecutive := 1
+			if existed && prev.provisional && now.Sub(prev.recordedAt) <= unverifiableQuotaBackoffWindow {
+				consecutive = prev.consecutive + 1
+			}
+			cooldown := s.unverifiableQuotaCooldownLocked(consecutive)
+			exp := now.Add(cooldown)
+			rec.expiresAt = exp
+			rec.resetAt = &exp
+			rec.consecutive = consecutive
+			rec.provisional = true
+			scheduleExpiry = cooldown
 		}
-		cooldown := s.unverifiableQuotaCooldownLocked(consecutive)
-		exp := now.Add(cooldown)
-		rec.expiresAt = exp
-		rec.resetAt = &exp
-		rec.consecutive = consecutive
-		rec.provisional = true
-		scheduleExpiry = cooldown
 	}
 	s.harnessState.quotaExhaustions[key] = rec
 	s.harnessState.quotaExhaustedMu.Unlock()

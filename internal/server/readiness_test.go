@@ -798,3 +798,67 @@ func TestAgentRoutesStickyAuthFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestParseQuotaResetDurationAndReportCooldown(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		in   string
+		want time.Duration
+		ok   bool
+	}{
+		{"agy hms", "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h11m39s.", time.Hour + 11*time.Minute + 39*time.Second, true},
+		{"agy hours", "Individual quota reached. Resets in 12h.", 12 * time.Hour, true},
+		{"agy multi-day hours", "Resets in 120h31m9s.", 120*time.Hour + 31*time.Minute + 9*time.Second, true},
+		{"days words and comma", "Quota exceeded, try again in 2 days, 3 hours and 15 minutes.", 51*time.Hour + 15*time.Minute, true},
+		{"retry seconds", "HTTP 429: retry in 45s", 45 * time.Second, true},
+		{"reject zero", "Resets in 0s.", 0, false},
+		{"reject ms suffix", "Resets in 500ms.", 0, false},
+		{"reject months suffix", "Resets in 2months.", 0, false},
+		{"reject absurdly large", "Resets in 999999h.", 0, false},
+		{"no reset text", "HTTP 429: quota exceeded", 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := engine.ParseQuotaResetDuration(tc.in)
+			if ok != tc.ok || got != tc.want {
+				t.Fatalf("engine.ParseQuotaResetDuration(%q) = (%v, %v), want (%v, %v)", tc.in, got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+
+	ctx := context.Background()
+	st, err := store.OpenTest(filepath.Join(t.TempDir(), "quota-reset.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	reg := runtime.NewDefaultRegistry()
+	eng := engine.New(st, reg)
+	srv := New(st, eng, reg)
+	defer srv.Close()
+	srv.harnessState.cache = []runtime.DetectedHarness{
+		{ID: accounts.AdapterAntigravity, Installed: true, AuthStatus: runtime.AuthStateLoggedIn},
+		{ID: accounts.AdapterDevin, Installed: true, AuthStatus: runtime.AuthStateLoggedIn},
+	}
+
+	agy := store.Agent{ID: "agy-1", Adapter: accounts.AdapterAntigravity, AccountID: "acc-1", Model: "gemini-4-neon", Available: true}
+	srv.ReportAgentQuotaExhausted(agy, "Individual quota reached. Resets in 1h11m39s.")
+	eval := srv.EvaluateAgentsReadiness(ctx, []store.Agent{agy})[0]
+	if !eval.QuotaExhausted || eval.QuotaResetAt == nil {
+		t.Fatalf("expected parsed resetAt on exhausted agent, got %+v", eval)
+	}
+	if delta := time.Until(*eval.QuotaResetAt); delta < 70*time.Minute || delta > 73*time.Minute {
+		t.Fatalf("expected ~1h11m39s resetAt, got delta=%v", delta)
+	}
+
+	// Probe-less adapter with explicit reset duration uses parsed reset instead of provisional backoff.
+	devin := store.Agent{ID: "devin-1", Adapter: accounts.AdapterDevin, Available: true}
+	srv.ReportAgentQuotaExhausted(devin, "Quota exhausted. Resets in 2h.")
+	srv.harnessState.quotaExhaustedMu.RLock()
+	rec := srv.harnessState.quotaExhaustions[memberQuotaFailureKeyForModel(devin, srv.resolveAgentQuotaModel(devin))]
+	srv.harnessState.quotaExhaustedMu.RUnlock()
+	if rec.provisional || rec.resetAt == nil || rec.expiresAt.Sub(rec.recordedAt) != 2*time.Hour {
+		t.Fatalf("expected non-provisional 2h cooldown for explicit reset, got %+v", rec)
+	}
+}
