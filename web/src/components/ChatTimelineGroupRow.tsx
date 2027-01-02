@@ -102,11 +102,12 @@ function PeerMessageEar({
   );
 }
 
-function GroupSpeakerAvatar({ group, clickable }: { group: TimelineSpeaker; clickable: boolean }) {
+function GroupSpeakerAvatar({ group, clickable, cornerAdapter }: { cornerAdapter?: string; group: TimelineSpeaker; clickable: boolean }) {
   if (group.kind !== "human") {
     return (
       <AgentAvatar
         agent={group.catAgent}
+        cornerAdapter={cornerAdapter}
         size={AVATAR_SIZE.message}
         showHarnessCorner={group.kind === "cat" || group.known}
       />
@@ -204,7 +205,7 @@ export function GroupSpeakerRow({
       data-scroll-anchor={m.id}
     >
       <SpeakerMention part="avatar" mention={mention} onMention={actions.onMentionGroupMember}>
-        <GroupSpeakerAvatar group={group} clickable={Boolean(mention.handle)} />
+        <GroupSpeakerAvatar group={group} cornerAdapter={m.usage?.adapter} clickable={Boolean(mention.handle)} />
       </SpeakerMention>
       <div className="msg-agent-col">
         <div className="msg-agent-head">

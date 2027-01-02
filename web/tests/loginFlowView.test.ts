@@ -56,5 +56,6 @@ test("terminalLoginCommandForAdapter prefers declared method command over adapte
   assert.equal(terminalLoginCommandForAdapter("codearts", "codearts", methods, "device"), "codearts auth login --device");
   assert.equal(terminalLoginCommandForAdapter("codearts", "codearts", methods), "codearts auth login");
   assert.equal(terminalLoginCommandForAdapter("customcli", "mybin"), "mybin login");
+  assert.equal(terminalLoginCommandForAdapter("pi"), "pi auth login <provider>");
   assert.equal(terminalLoginCommandForAdapter("devin"), "devin auth login");
 });

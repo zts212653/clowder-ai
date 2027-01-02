@@ -612,6 +612,9 @@ func (tr *turnRunner) persistSessionBinding(msg store.Message, initialSeq int64,
 		tr.clearSessionBinding()
 		return
 	}
+	if tr.clearStaleNonPrimaryStickyOnZeroProgressError(msg) {
+		return
+	}
 	watermark := tr.seenAtStart
 	if !didSplit && msg.Seq == initialSeq && msg.Seq > watermark {
 		watermark = msg.Seq

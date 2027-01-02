@@ -697,14 +697,14 @@ func (s *Server) ReconcileQuotaObserverUpdates(ctx context.Context, views []acco
 			hasHealthyView = true
 			if id := strings.TrimSpace(v.ID); id != "" {
 				k := makeAuthFailureKey(adp, id)
-				if _, ok := s.harnessState.authFailures[k]; ok {
+				if reason, ok := s.harnessState.authFailures[k]; ok && probeSupersedesAuthFailure(reason) {
 					delete(s.harnessState.authFailures, k)
 					authCleared = true
 				}
 			}
 			if v.Active {
 				k := makeAuthFailureKey(adp, "")
-				if _, ok := s.harnessState.authFailures[k]; ok {
+				if reason, ok := s.harnessState.authFailures[k]; ok && probeSupersedesAuthFailure(reason) {
 					delete(s.harnessState.authFailures, k)
 					authCleared = true
 				}

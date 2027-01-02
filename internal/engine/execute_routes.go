@@ -184,6 +184,7 @@ func (tr *turnRunner) applyRouteBinding(binding TurnAccountBinding, isFailover b
 		}
 	}
 	if resetSession {
+		tr.initialRequestedSessID = ""
 		tr.requestedSessID = ""
 		tr.newSessID = ""
 		tr.persistedSessID = ""
@@ -225,4 +226,16 @@ func (tr *turnRunner) applyBeforeRunHook() {
 	if err := tr.applyRouteBinding(binding, false); err != nil {
 		tr.accountBindErr = err
 	}
+}
+
+func (tr *turnRunner) clearStaleNonPrimaryStickyOnZeroProgressError(msg store.Message) bool {
+	if msg.Status != store.StatusError || tr.hasModelProgress || tr.sess.Route == nil {
+		return false
+	}
+	routes := tr.primaryAgent.EffectiveRoutes()
+	if len(routes) <= 1 || routes[0].SameSlot(*tr.sess.Route) {
+		return false
+	}
+	tr.clearSessionBinding()
+	return true
 }

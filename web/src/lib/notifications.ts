@@ -16,7 +16,7 @@ export {
   subscribeThemeDark,
   updateBrowserAttentionBadge,
 };
-import { isAuthErrorText } from "./authError.ts";
+import { isAccountIneligible, isAuthErrorText } from "./authError.ts";
 import {
   clearDesktopNativeNotification,
   fetchDesktopNotificationPermission,
@@ -323,7 +323,9 @@ export function detectTopicAlert(
   if (enteredError || errorChanged) {
     const body = nextStatusNote || tr("成员运行异常，点击查看详情", "Member error — click for details");
     const prefix = isAuthErrorText(body)
-      ? tr("需要重新登录", "Sign-in required")
+      ? isAccountIneligible(body)
+        ? tr("需要验证账号", "Account verification required")
+        : tr("需要重新登录", "Sign-in required")
       : tr("出错了", "Error");
     return {
       kind: "error",

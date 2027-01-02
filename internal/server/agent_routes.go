@@ -313,7 +313,7 @@ func (s *Server) prepareTurnAccountBinding(ctx context.Context, mgr *accounts.Ma
 func (s *Server) handleTurnQuotaExhausted(ctx context.Context, mgr *accounts.Manager, req engine.TurnBindingRequest) (engine.TurnAccountBinding, bool) {
 	routes := req.Agent.EffectiveRoutes()
 	if len(routes) <= 1 {
-		if len(req.TriedIndices) > 1 {
+		if req.ErrorKind != engine.ErrorKindQuotaExhausted || len(req.TriedIndices) > 1 {
 			return engine.TurnAccountBinding{}, false
 		}
 		return s.handleSingleRouteQuotaExhausted(ctx, mgr, req.Agent)
@@ -337,8 +337,17 @@ func (s *Server) handleTurnQuotaExhausted(ctx context.Context, mgr *accounts.Man
 		if err == nil {
 			// Report the failed route once only when actually failing over away from it;
 			// when no fallback exists, finalize reports the terminal failed route once.
-			if req.CurrentRoute != nil && req.ErrorKind != engine.ErrorKindRateLimit {
-				s.ReportAgentQuotaExhausted(req.Agent.WithRoute(*req.CurrentRoute), req.ErrorText)
+			if req.CurrentRoute != nil {
+				failed := req.Agent.WithRoute(*req.CurrentRoute)
+				switch req.ErrorKind {
+				case engine.ErrorKindQuotaExhausted:
+					s.ReportAgentQuotaExhausted(failed, req.ErrorText)
+				case engine.ErrorKindAuth:
+					if req.ErrorSummary == "" {
+						req.ErrorSummary = req.ErrorText
+					}
+					s.ReportAgentAuthFailure(failed, req.ErrorSummary)
+				}
 			}
 			return binding, true
 		}
@@ -383,4 +392,9 @@ func (s *Server) prepareIsolatedRouteBinding(
 	binding.Route = &r
 	binding.RouteIndex = routeIdx
 	return binding, nil
+}
+
+// Login and quota probes cannot prove inference eligibility.
+func probeSupersedesAuthFailure(reason string) bool {
+	return reason != engine.AuthSummaryAccountIneligible && reason != engine.AuthSummarySubscriptionInvalid
 }

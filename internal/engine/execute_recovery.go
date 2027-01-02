@@ -117,13 +117,28 @@ func (tr *turnRunner) handleEmptyReplyGuard() bool {
 	return false
 }
 
-// tryQuotaFailover performs bounded reactive route/account failover when a member
-// hits HTTP 429 / quota exhaustion before any tool execution or model output progress.
+func (tr *turnRunner) routeFailoverEligible(cls ClassifiedError, multiRoute bool) bool {
+	if cls.NoRouteFailover {
+		return false
+	}
+	if !multiRoute {
+		return cls.Kind == ErrorKindQuotaExhausted
+	}
+	switch cls.Kind {
+	case ErrorKindSessionExpired, ErrorKindContextOverflow:
+		return false
+	case ErrorKindTransient:
+		return tr.transientRetries >= len(tr.retryDelays)
+	default:
+		return true
+	}
+}
+
+// Never replay a turn after model output or tool execution.
 func (tr *turnRunner) tryQuotaFailover(cls ClassifiedError) bool {
 	routes := tr.primaryAgent.EffectiveRoutes()
 	multiRoute := len(routes) > 1
-	eligible := cls.Kind == ErrorKindQuotaExhausted || (multiRoute && cls.Kind == ErrorKindRateLimit)
-	if !eligible || tr.hasModelProgress || tr.hasVisibleReply || tr.toolUseCount > 0 {
+	if !tr.routeFailoverEligible(cls, multiRoute) || tr.hasModelProgress || tr.hasVisibleReply || tr.toolUseCount > 0 {
 		return false
 	}
 	maxHops := 1
@@ -147,6 +162,7 @@ func (tr *turnRunner) tryQuotaFailover(cls ClassifiedError) bool {
 		CurrentIndex: tr.activeRouteIdx,
 		TriedIndices: slices.Clone(tr.triedRouteIndices),
 		ErrorKind:    cls.Kind,
+		ErrorSummary: cls.Summary,
 		ErrorText:    tr.errText,
 	})
 	if !switched {
@@ -156,9 +172,10 @@ func (tr *turnRunner) tryQuotaFailover(cls ClassifiedError) bool {
 		return false
 	}
 	tr.quotaFailoverHops++
+	tr.transientRetries = 0
 	tr.publishLiveUsage(nil)
 
-	stepMsg := i18n.Pick(tr.turnLocale, "当前路由额度已耗尽，已自动切换至下一路由重试", "Current route quota exhausted; switched to next route")
+	stepMsg := i18n.Pick(tr.turnLocale, "当前账号额度已耗尽，已自动切号重试", "Quota exhausted; switched accounts")
 	targetParts := []string{}
 	if tr.executedAccount != "" {
 		targetParts = append(targetParts, tr.executedAccount)
@@ -166,21 +183,18 @@ func (tr *turnRunner) tryQuotaFailover(cls ClassifiedError) bool {
 	if tr.activeRoute.Model != "" {
 		targetParts = append(targetParts, tr.activeRoute.Model)
 	}
-	if len(targetParts) > 0 {
-		targetDesc := strings.Join(targetParts, " · ")
-		if len(routes) > 1 {
-			stepMsg = i18n.Pick(
-				tr.turnLocale,
-				fmt.Sprintf("当前路由额度已耗尽，已自动顺延至路由 #%d（%s）重试", tr.activeRouteIdx+1, targetDesc),
-				fmt.Sprintf("Quota exhausted; failed over to route #%d (%s)", tr.activeRouteIdx+1, targetDesc),
-			)
-		} else {
-			stepMsg = i18n.Pick(
-				tr.turnLocale,
-				fmt.Sprintf("当前账号额度已耗尽，已自动切换至「%s」重试", tr.executedAccount),
-				fmt.Sprintf("Quota exhausted; switched to %q", tr.executedAccount),
-			)
+	if multiRoute {
+		reason := cls.Summary
+		if reason == "" {
+			reason = "当前路由不可用"
 		}
+		target := fmt.Sprintf("#%d", tr.activeRouteIdx+1)
+		if len(targetParts) > 0 {
+			target += " · " + strings.Join(targetParts, " · ")
+		}
+		stepMsg = i18n.Pick(tr.turnLocale, reason+"，已自动切换至路由 "+target+" 重试", "Route unavailable; switched to route "+target)
+	} else if tr.executedAccount != "" {
+		stepMsg = i18n.Pick(tr.turnLocale, fmt.Sprintf("当前账号额度已耗尽，已自动切换至「%s」重试", tr.executedAccount), fmt.Sprintf("Quota exhausted; switched to %q", tr.executedAccount))
 	}
 	toolLabel := i18n.Pick(tr.turnLocale, "自动切路由重试", "Auto route failover")
 	if len(routes) <= 1 {

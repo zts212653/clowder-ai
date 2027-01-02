@@ -285,3 +285,24 @@ func TestRateLimitBackoffEmitsLiveCountdownProgress(t *testing.T) {
 		t.Fatalf("expected recovery after countdown, got status=%q content=%q err=%q", last.Status, last.Content, last.ErrorText)
 	}
 }
+
+func TestSingleRouteNonQuotaFailureDoesNotSwitchAccount(t *testing.T) {
+	t.Parallel()
+	for _, failure := range []string{"403 Your account must be verified", "unclassified failure"} {
+		t.Run(failure, func(t *testing.T) {
+			eng, st := setupTestEngine(t, func(_ context.Context, _ runtime.RunRequest, emit func(runtime.Event)) {
+				emit(runtime.Event{Kind: runtime.EventError, Err: failure})
+			})
+			eng.SetOnQuotaExhaustedHook(func(context.Context, TurnBindingRequest) (TurnAccountBinding, bool) {
+				t.Error("unexpected host account switch")
+				return TurnAccountBinding{}, false
+			})
+			tp := mustTopicTitle(t, st, "single")
+			mustPostWait(t, eng, tp.ID, "@claude hi")
+			msgs := mustMessages(t, st, tp.ID)
+			if last := msgs[len(msgs)-1]; last.Status != store.StatusError || !strings.Contains(last.ErrorText, failure) {
+				t.Fatalf("lost failure: %s", last.ErrorText)
+			}
+		})
+	}
+}

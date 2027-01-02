@@ -60,6 +60,8 @@ export function terminalLoginCommandForAdapter(
   }
   const id = adapter.trim().toLowerCase();
   switch (id) {
+    case "pi":
+      return "pi auth login <provider>";
     case "devin":
       return "devin auth login";
     case "claude":
